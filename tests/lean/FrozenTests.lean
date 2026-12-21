@@ -513,18 +513,55 @@ def sysRefSrc (g : String) : String :=
       (e.splitOn "[driver.hidden-sysdef]").length == 2
   | .ok _ => false
 #guard match compileSrc "c17" (sysRefSrc "static void g(void) { __asm__(\"nop\"); }") (events := sysEvents) with
-  | .error e => e.startsWith "lean-cc: src/m.c (frozen): " && (e.splitOn "has assembly (an asm statement)").length == 2
+  | .error e => e.startsWith "lean-cc: src/m.c (frozen): " && (e.splitOn "has assembly (an asm statement)").length == 2 &&
+      (e.splitOn "[driver.hidden-sysdef]").length == 2
   | .ok _ => false
 #guard ((compileSrc "c17" (sysRefSrc "static inline int g(int x) { return h(x); }") (events := sysEvents)).toOption.map
   (·.unit.functions.filter (·.body.isSome) |>.map (·.name))) == some #["f"]
--- The source path's diagnostic is the same function's.
-#guard match LeanCFrontend.elaborate {} (sysRefSrc "static int g(int x) { return h(x); }") "src/m.c" with
+-- `prunedHiddenRef`: `h` declared hidden and not defined, referred to by
+-- an unused `static inline` helper (which `prunedEmittedRef` does not
+-- count), is refused; with a helper that is not inline, both checks find
+-- it, and the hidden reference's diagnostic is the one given.
+def sysHidSrc (g : String) : String :=
+  s!"#line 1 \"<cfrontend-include>/h.h\"\n__attribute__((visibility(\"hidden\"))) int h(int x);\n{g}\n#line 4 \"src/m.c\"\nint f(int x) \{ return x; }\n"
+#guard ["static inline int g(int x) { return h(x); }", "static int g(int x) { return h(x); }"].all fun g =>
+  match compileSrc "c17" (sysHidSrc g) (events := sysEvents) with
+  | .error e => (e.splitOn "refers to h, which this unit declares visibility(\"hidden\")").length == 2 &&
+      (e.splitOn "a name with external linkage").length == 1 && (e.splitOn "[driver.hidden-sysdef]").length == 2
+  | .ok _ => false
+-- The checks run before the checks of the pruned unit: with a kept
+-- definition the slice refuses (a `long double` function), the pruned
+-- helper's refusal is the one given.
+def sysRefSlice : String :=
+  "#line 1 \"<cfrontend-include>/h.h\"\nint h(int x);\nstatic int g(int x) { return h(x); }\n#line 4 \"src/m.c\"\nlong double f(long double x) { return x; }\n"
+#guard match compileSrc "c17" sysRefSlice (events := sysEvents) with
+  | .error e => (e.splitOn "[driver.hidden-sysdef]").length == 2 && (e.splitOn "outside the slice (").length == 1
+  | .ok _ => false
+-- The frozen record's replay (`AstRecord.checkFrozen`) runs them whatever
+-- the record's unit: with the unit the replay recomputes (the branch that
+-- skips the checks of the pruned unit), and with another valid unit (the
+-- branch that runs them first).
+def replayRefused (src : String) (equalUnit : Bool) : Bool :=
+  match LeanCFrontend.elaborate {} src "src/m.c" with
   | .ok e =>
-    let q := VerifiedCC.Frontend.Slice.prune (· == "<cfrontend-include>/h.h") e.program
-    match FrozenIntake.prunedRefs "x" e.program q, prunedRefRefusal? "x" e.program q with
-    | .error a, some b => a == b
-    | _, _ => false
+    let r : Pinned.Record := { manifest := plainManifest.digest, main := "src/m.c", events := sysEvents }
+    match FrozenIntake.pruned "the record's AST" plainManifest r e.program with
+    | .ok u =>
+      let other := match LeanCFrontend.elaborate {} "int f(int x) { return x; }\n" "src/m.c" with
+        | .ok o => (Ast.JsonCodec.encodeChecked o.program).toOption.getD ""
+        | .error _ => ""
+      let doc := if equalUnit then (Ast.JsonCodec.encodeChecked u).toOption.getD "" else other
+      !doc.isEmpty && match AstRecord.checkFrozen LeanCFrontend.Json.null plainManifest r e.program u doc none with
+        | .error msg => (msg.splitOn "[driver.hidden-sysdef]").length == 2
+        | .ok _ => false
+    | .error _ => false
   | .error _ => false
+#guard replayRefused (sysRefSrc "static int g(int x) { return h(x); }") true
+#guard replayRefused (sysRefSrc "static int g(int x) { return h(x); }") false
+#guard replayRefused sysRefSlice false
+-- The controls: without the helper's reference the replay passes the
+-- checks (its refusal, if any, is not theirs).
+#guard !replayRefused (sysRefSrc "static inline int g(int x) { return h(x); }") true
 -- A location spelled as the lookup path, `frontend/h.h`, is not the
 -- frontend's header as a pinned run names it, so `g` there is user and kept.
 #guard ((compileSrc "c17" ("#line 1 \"frontend/h.h\"\nstatic int g(int x) { return x; }\n#line 3 \"src/m.c\"\nint f(int x) { return x; }\n")
