@@ -969,6 +969,21 @@ def copyF : Cfg.Func :=
 #guard (scratchDefs (selFunc [] copyF)).length = 8
 #guard (scratchDefs (selFunc [] copyF)).Nodup
 
+/- The compiled code runs the tail-recursive `selBody` and `selBlocks`
+(their `@[csimp]` lemmas), so long bodies and many blocks do not grow the
+native stack: the compiled `selBlock` calls `selBodyImpl` and not
+`selBody`, and the compiled `selFunc` calls `selBlocksImpl` and not
+`selBlocks`. -/
+open Lean in
+#eval show CoreM _root_.Unit from do
+  let has (s p : String) : Bool := (s.splitOn p).length > 1
+  for (caller, impl, spec) in [(``selBlock, "Select.selBodyImpl ", "Select.selBody "),
+      (``selFunc, "Select.selBlocksImpl ", "Select.selBlocks ")] do
+    let some d := IR.findEnvDecl (← getEnv) caller | throwError "no compiled code for {caller}"
+    let code := toString (format d)
+    unless has code impl && !has code spec do
+      throwError "the compiled {caller} does not call {impl}only:\n{code}"
+
 /-- A structure assignment's copy with padding offsets 1 and 12: after
 the pieces, byte stores of 0 at those offsets from the register that
 holds the destination (the last piece's base), and no further scratch;
@@ -987,21 +1002,6 @@ def copyPadF : Cfg.Func :=
   | .store .b8 a2 (.imm 0) :: .store .b8 a1 (.imm 0) :: .store .b8 a0 (.reg _) :: _ =>
     a2.disp == 12 && a1.disp == 1 && a2.base == a0.base && a1.base == a0.base && a2.index.isNone && a1.index.isNone
   | _ => false
-
-/- The compiled code runs the tail-recursive `selBody` and `selBlocks`
-(their `@[csimp]` lemmas), so long bodies and many blocks do not grow the
-native stack: the compiled `selBlock` calls `selBodyImpl` and not
-`selBody`, and the compiled `selFunc` calls `selBlocksImpl` and not
-`selBlocks`. -/
-open Lean in
-#eval show CoreM _root_.Unit from do
-  let has (s p : String) : Bool := (s.splitOn p).length > 1
-  for (caller, impl, spec) in [(``selBlock, "Select.selBodyImpl ", "Select.selBody "),
-      (``selFunc, "Select.selBlocksImpl ", "Select.selBlocks ")] do
-    let some d := IR.findEnvDecl (← getEnv) caller | throwError "no compiled code for {caller}"
-    let code := toString (format d)
-    unless has code impl && !has code spec do
-      throwError "the compiled {caller} does not call {impl}only:\n{code}"
 
 /-- The new entry block's label is above all of `allF`'s. -/
 theorem all_entry : (selFunc [] allF).entry = 4 := by decide +kernel

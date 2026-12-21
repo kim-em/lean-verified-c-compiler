@@ -683,6 +683,16 @@ root = "scripts/tracker/classics"
 srcs = ["inssort.c"]
 link = true
 run = true
+
+[[program]]
+name = "tagsort"
+title = "Insertion sort of tagged values (assignment of a structure holding a union)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["tagsort.c"]
+link = true
+run = true
 witness = "aggregates"
 
 [[program]]
