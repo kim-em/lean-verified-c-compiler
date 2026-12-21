@@ -34,10 +34,13 @@ mt_modules=$(IFS=,; echo "${mt_mods[*]}")
 # (dangling or to a device) or a FIFO included, and so cannot take over a
 # file created after the test above it. The cleanup removes the probe only
 # when this run created it (`owned`), and is registered before the claim.
-# HUP, INT and TERM are deferred across the claim (`sig`), so a run stopped
-# there either has not created the probe or records that it owns it; the
-# claiming process blocks them too before it creates the file. A probe left
-# by SIGKILL makes later runs refuse until it is removed by hand.
+# HUP, INT and TERM are deferred in the script across the claim (`sig`),
+# and the claiming process (exec'd in the command substitution, so no
+# intermediate shell a group signal could stop) blocks them before it
+# creates the file and reports success once open(2) has created it. So a run
+# stopped there either has not created the probe or records that it owns
+# it. A probe left by SIGKILL makes later runs refuse until it is removed by
+# hand.
 probe=VerifiedCC/StatementDepsProbe.lean
 owned=0; scratch=; sig=
 cleanup() {
@@ -52,18 +55,22 @@ occupied() {
   echo "statement-deps: $probe already exists; it is not this run's probe, so it is left as it is: move it away and run again" >&2
   exit 2
 }
-if [ -e "$probe" ] || [ -L "$probe" ]; then occupied; fi
+if [ -L "$probe" ] || [ -e "$probe" ]; then occupied; fi
 trap 'sig=129' HUP; trap 'sig=130' INT; trap 'sig=143' TERM
-err=$(python3 -I -c '
+# The descriptor is left to the claimer's exit to close: ownership follows
+# from open(2) alone, whatever close(2) reports.
+r=0
+err=$(exec python3 -I -c '
 import os, signal, sys
 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP, signal.SIGINT, signal.SIGTERM})
 try:
-    os.close(os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644))
+    os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
 except FileExistsError:
-    sys.exit(3)
+    os._exit(3)
 except OSError as e:
-    print(e.strerror or e, file=sys.stderr); sys.exit(4)
-' "$probe" 2>&1); r=$?
+    print(e.strerror or e, file=sys.stderr); sys.stderr.flush(); os._exit(4)
+os._exit(0)
+' "$probe" 2>&1) || r=$?
 if [ "$r" -eq 0 ]; then owned=1; fi
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 if [ -n "$sig" ]; then exit "$sig"; fi

@@ -4447,64 +4447,100 @@ else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-
 if [ "$r" -eq 0 ]; then pass "logic-imports: VerifiedCCLogic imports only the specification, nothing trusted imports it, and the checks fail on planted imports"
 else fail "logic-imports: exit $r: $(grep -m3 -E 'FAIL|logic-imports:' "$out/logic-imports.log")"; fi
 # --- statement-deps.sh leaves a file it did not create at its probe path
-#     as it is (#1186). Over a regular file, a dangling symbolic link or a
-#     link to a device it refuses to run (exit 2, naming the path) and
-#     leaves the entry as it was; with the path free, it creates the probe
-#     (a fake `lake` on PATH sees a regular file there when the first build
-#     starts, and fails it) and removes it when it stops; if its scratch
-#     directory cannot be made after the claim, it stops before any build
-#     and removes the probe too. Each run is a copy of the script and its
-#     theorem lists in a scratch tree (absolute, under $TMPDIR), read by
-#     bash, under a deadline.
-sd_case() {  # NAME: run the copy; its exit status in sdr, its output in $sd/out
-  env -u mt_list TMPDIR="$sdp" PATH="$sd/bin:$PATH" timeout -k 10 120 bash "$sd/scripts/statement-deps.sh" > "$sd/out" 2>&1; sdr=$?
+#     as it is (#1186). Over a regular file, a FIFO, or a symbolic link
+#     (dangling, to a device, to a regular file) it refuses to run (exit 2,
+#     naming the path), starts no build, and leaves the entry (the same
+#     inode, held by a hard link) and a link's target as they were; with
+#     VerifiedCC/ missing it reports that it cannot create the probe. With
+#     the path free it creates the probe (a fake `lake` on PATH sees a
+#     regular file there at the first build, which it fails) and removes it
+#     when it stops; if its scratch directory cannot be made after the claim,
+#     it stops before any build and removes the probe too. Each run is a
+#     copy of the script and its theorem lists in a scratch tree (absolute,
+#     under $TMPDIR), read by bash, under a deadline.
+sd_case() {  # run the copy: its exit status in sdr, its output in $sd/out
+  env -u mt_list -u mt_stmt TMPDIR="$sdp" PATH="$sd/bin:$PATH" timeout -k 10 120 bash "$sd/scripts/statement-deps.sh" > "$sd/out" 2>&1; sdr=$?
 }
-sd_ok=1
-IFS= read -r -d '' sdp < <(realpath -ez -- "${TMPDIR:-/var/tmp}") && [ -d "$sdp" ] && sd=$(mktemp -d "$sdp/vcc-sdeps.XXXXXX") \
-  && mkdir -p "$sd/scripts" "$sd/VerifiedCC" "$sd/bin" \
-  && cp "$root"/scripts/statement-deps.sh "$root"/scripts/main-theorems.sh \
-    "$root"/scripts/main-theorems.txt "$root"/scripts/main-statements.txt "$sd/scripts/" \
-  && printf '#!/usr/bin/env bash\nif [ -f VerifiedCC/StatementDepsProbe.lean ] && [ ! -L VerifiedCC/StatementDepsProbe.lean ]; then echo claimed; else echo unclaimed; fi >> %s\nexit 1\n' "$(sq "$sd/lake.log")" > "$sd/bin/lake" \
-  && chmod +x "$sd/bin/lake" || { sd_ok=0; fail "#1186: setup of the statement-deps probe tests"; }
+sd_log() { : > "$sd/lake.log" && [ -f "$sd/lake.log" ]; }       # a fresh, empty Lake log
+sd_nobuild() { [ -f "$sd/lake.log" ] && [ ! -s "$sd/lake.log" ]; }  # no Lake command ran
+sd_id() { stat -c %d:%i -- "$1"; }                                 # the entry itself (a link not followed)
+sd=; sdp=; sd_ok=0
+if IFS= read -r -d '' sdp < <(realpath -ez -- "${TMPDIR:-/var/tmp}") && [ -d "$sdp" ] \
+   && sd=$(mktemp -d "$sdp/vcc-sdeps.XXXXXX") && [ -d "$sd" ]; then
+  sd_ok=1
+  mkdir -p "$sd/scripts" "$sd/VerifiedCC" "$sd/bin" \
+    && cp "$root"/scripts/statement-deps.sh "$root"/scripts/main-theorems.sh \
+      "$root"/scripts/main-theorems.txt "$root"/scripts/main-statements.txt "$sd/scripts/" \
+    && printf '#!/usr/bin/env bash\nif [ -f VerifiedCC/StatementDepsProbe.lean ] && [ ! -L VerifiedCC/StatementDepsProbe.lean ]; then c=claimed; else c=unclaimed; fi\necho "$1 $c" >> %s\nexit 1\n' "$(sq "$sd/lake.log")" > "$sd/bin/lake" \
+    && chmod +x "$sd/bin/lake" || { sd_ok=2; fail "#1186: setup of the statement-deps probe tests"; }
+else sd=; fail "#1186: no scratch directory for the statement-deps probe tests"; fi
 if [ "$sd_ok" = 1 ]; then
   sp="$sd/VerifiedCC/StatementDepsProbe.lean"
   refusal="statement-deps: VerifiedCC/StatementDepsProbe.lean already exists"
-  # A regular file: refused, the same file (inode) with the same bytes, no build.
-  if printf 'theorem mine : True := trivial\n' > "$sp" && cp "$sp" "$sd/mine.lean" && ino=$(stat -c %i "$sp"); then
-    : > "$sd/lake.log"; sd_case
-    if [ "$sdr" -eq 2 ] && [ -f "$sp" ] && [ ! -L "$sp" ] && [ "$(stat -c %i "$sp")" = "$ino" ] && cmp -s "$sp" "$sd/mine.lean" \
-       && has -F "$refusal" < "$sd/out" && [ ! -s "$sd/lake.log" ]; then
-      pass "#1186: statement-deps.sh refuses to run over a regular file at its probe path, which survives (the same file, unchanged)"
-    else fail "#1186: statement-deps.sh with a regular file at its probe path: exit $sdr: $(head -2 "$sd/out")"; fi
+  # sd_refused WHAT: the run refused, naming the path, with no build, and the
+  # entry is the one held at $sd/hold.
+  sd_refused() {
+    if [ "$sdr" -eq 2 ] && has -F "$refusal" < "$sd/out" && sd_nobuild && [ "$(sd_id "$sp")" = "$(sd_id "$sd/hold")" ]; then return 0; fi
+    fail "#1186: statement-deps.sh over $1 at its probe path: exit $sdr: $(head -2 "$sd/out")"; return 1
+  }
+  # A regular file: the same file with the same bytes.
+  if printf 'theorem mine : True := trivial\n' > "$sp" && cp "$sp" "$sd/mine.lean" && ln "$sp" "$sd/hold" && sd_log; then
+    sd_case
+    sd_refused "a regular file" && { [ -f "$sp" ] && [ ! -L "$sp" ] && cmp -s "$sp" "$sd/mine.lean" \
+      && pass "#1186: statement-deps.sh refuses to run over a regular file at its probe path, which survives (the same file, unchanged)" \
+      || fail "#1186: statement-deps.sh over a regular file: the file changed"; }
   else fail "#1186: setup: a regular file at the probe path"; fi
-  # Symbolic links, dangling and to a device: refused, the link as it was.
-  for tgt in "$sd/nowhere" /dev/null; do
-    if rm -f "$sp" && ln -s "$tgt" "$sp"; then
-      : > "$sd/lake.log"; sd_case
-      if [ "$sdr" -eq 2 ] && [ -L "$sp" ] && [ "$(readlink "$sp")" = "$tgt" ] && has -F "$refusal" < "$sd/out" \
-         && [ ! -s "$sd/lake.log" ] && { [ "$tgt" = /dev/null ] || { [ ! -e "$tgt" ] && [ ! -L "$tgt" ]; }; }; then
-        pass "#1186: statement-deps.sh refuses to run over a symbolic link at its probe path ($([ "$tgt" = /dev/null ] && echo "to /dev/null" || echo dangling)), and leaves it as it was"
-      else fail "#1186: statement-deps.sh with a link to $tgt at its probe path: exit $sdr: $(head -2 "$sd/out")"; fi
+  # A FIFO: still the same FIFO (an open for writing would block: the deadline).
+  if rm -f "$sp" "$sd/hold" && mkfifo "$sp" && ln "$sp" "$sd/hold" && sd_log; then
+    sd_case
+    sd_refused "a FIFO" && { [ -p "$sp" ] && pass "#1186: statement-deps.sh refuses to run over a FIFO at its probe path, which survives" \
+      || fail "#1186: statement-deps.sh over a FIFO: it is no longer one"; }
+  else fail "#1186: setup: a FIFO at the probe path"; fi
+  # Symbolic links: the same link, to the same target; a regular target keeps its bytes.
+  printf 'sentinel\n' > "$sd/sentinel" && cp "$sd/sentinel" "$sd/sentinel.orig" || fail "#1186: setup: the sentinel file"
+  for tgt in "$sd/nowhere" /dev/null "$sd/sentinel"; do
+    if rm -f "$sp" "$sd/hold" && ln -s "$tgt" "$sp" && ln -P "$sp" "$sd/hold" && sd_log; then
+      sd_case
+      if sd_refused "a link to $tgt"; then
+        if [ -L "$sp" ] && [ "$(readlink "$sp")" = "$tgt" ] && case "$tgt" in
+             /dev/null) true ;;
+             "$sd/sentinel") [ -f "$tgt" ] && [ ! -L "$tgt" ] && cmp -s "$tgt" "$sd/sentinel.orig" ;;
+             *) [ ! -e "$tgt" ] && [ ! -L "$tgt" ] ;;
+           esac; then
+          pass "#1186: statement-deps.sh refuses to run over a symbolic link at its probe path ($(case "$tgt" in /dev/null) echo "to /dev/null" ;; "$sd/sentinel") echo "to a regular file" ;; *) echo dangling ;; esac)), and leaves it and its target as they were"
+        else fail "#1186: statement-deps.sh over a link to $tgt: the link or its target changed"; fi
+      fi
     else fail "#1186: setup: a link to $tgt at the probe path"; fi
   done
-  # The path free: claimed (a regular file when the build starts), then removed.
-  if rm -f "$sp" && [ ! -e "$sp" ] && [ ! -L "$sp" ]; then
-    : > "$sd/lake.log"; sd_case
-    if [ "$sdr" -eq 2 ] && has -F "do not build" < "$sd/out" && [ "$(head -1 "$sd/lake.log")" = claimed ] \
+  rm -f "$sp" "$sd/hold"
+  # VerifiedCC/ missing: a creation error, not an occupied path, and no build.
+  if [ ! -e "$sp" ] && [ ! -L "$sp" ] && mv "$sd/VerifiedCC" "$sd/VerifiedCC.away" && sd_log; then
+    sd_case
+    if [ "$sdr" -eq 2 ] && has -F "cannot create the probe VerifiedCC/StatementDepsProbe.lean" < "$sd/out" \
+       && ! has -F "already exists" < "$sd/out" && sd_nobuild && [ ! -e "$sd/VerifiedCC" ]; then
+      pass "#1186: statement-deps.sh that cannot create its probe (no VerifiedCC/) says so, and starts no build"
+    else fail "#1186: statement-deps.sh with VerifiedCC/ missing: exit $sdr: $(head -2 "$sd/out")"; fi
+    mv "$sd/VerifiedCC.away" "$sd/VerifiedCC" || fail "#1186: setup: VerifiedCC/ restored"
+  else fail "#1186: setup: VerifiedCC/ moved away"; fi
+  # The path free: claimed (a regular file at the first build, the only Lake command), then removed.
+  if [ -d "$sd/VerifiedCC" ] && [ ! -e "$sp" ] && [ ! -L "$sp" ] && sd_log; then
+    sd_case
+    if [ "$sdr" -eq 2 ] && has -F "do not build" < "$sd/out" && [ "$(cat "$sd/lake.log")" = "build claimed" ] \
        && [ ! -e "$sp" ] && [ ! -L "$sp" ]; then
       pass "#1186: statement-deps.sh with its probe path free creates the probe before its first build and removes it when it stops"
-    else fail "#1186: statement-deps.sh with its probe path free: exit $sdr, lake saw '$(head -1 "$sd/lake.log")', probe $( { [ -e "$sp" ] || [ -L "$sp" ]; } && echo left || echo removed): $(head -2 "$sd/out")"; fi
+    else fail "#1186: statement-deps.sh with its probe path free: exit $sdr, lake saw '$(head -2 "$sd/lake.log" | tr '\n' ' ')', probe $( { [ -e "$sp" ] || [ -L "$sp" ]; } && echo left || echo removed): $(head -2 "$sd/out")"; fi
     # Its scratch directory cannot be made: stopped before any build, the probe removed.
-    if printf '#!/usr/bin/env bash\nexit 1\n' > "$sd/bin/mktemp" && chmod +x "$sd/bin/mktemp"; then
-      : > "$sd/lake.log"; sd_case
-      if [ "$sdr" -eq 2 ] && has -F "mktemp -d failed" < "$sd/out" && [ ! -s "$sd/lake.log" ] && [ ! -e "$sp" ] && [ ! -L "$sp" ]; then
+    if printf '#!/usr/bin/env bash\nexit 1\n' > "$sd/bin/mktemp" && chmod +x "$sd/bin/mktemp" && sd_log; then
+      sd_case
+      if [ "$sdr" -eq 2 ] && has -F "mktemp -d failed" < "$sd/out" && sd_nobuild && [ ! -e "$sp" ] && [ ! -L "$sp" ]; then
         pass "#1186: statement-deps.sh whose scratch directory cannot be made stops before any build and removes the probe it created"
       else fail "#1186: statement-deps.sh with mktemp failing: exit $sdr: $(head -2 "$sd/out")"; fi
     else fail "#1186: setup: a failing mktemp"; fi
   else fail "#1186: setup: the probe path freed"; fi
 fi
-if [ -n "${sd-}" ] && [ -d "$sd" ]; then rm -rf "$sd" && [ ! -e "$sd" ] || fail "#1186: the probe tests' scratch $sd could not be removed"; fi
-unset sd
+# Only the scratch directory made above is removed.
+if [ "$sd_ok" != 0 ]; then rm -rf "$sd" && [ ! -e "$sd" ] || fail "#1186: the probe tests' scratch $sd could not be removed"; fi
+sd=
 # --- The dependency-pin check fails on each kind of drift (its self-test).
 python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log" 2>&1; r=$?
 if [ "$r" -eq 0 ] && has -m1 '^SKIP' < "$out/dep-pins-selftest.log"; then pass "dep-pins: the check fails on each kind of checkout drift it covers ($(grep -m1 '^SKIP' "$out/dep-pins-selftest.log"))"
