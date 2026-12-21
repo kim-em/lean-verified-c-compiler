@@ -26,7 +26,7 @@ open VerifiedCC.C
 /-- An announced 16-byte buffer at `0x7f00`. -/
 def bufBlk : Block :=
   { size := 16, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x7f00, exposed := true,
-    born := 0, died := none, shared := true, owner := .envHeap, volatile := [], kind := .object true, ty := .unknown }
+    born := 0, died := none, shared := true, owner := .envHeap, kind := .object true, ty := .unknown }
 
 /-- A callable target for the same check: `h` (`SemTestsR2.LH`), shared
 at 64, beside the buffer at `0x7f00`. Here only the buffer stops the
@@ -35,7 +35,7 @@ def hcBlk : Block := SemTests.blk0 .untyped 1 1 (.function (some 0) "h") .unit (
 
 def hcMem : Mem :=
   { blocks := fun b => if b = 0 then some hcBlk else if b = 1 then some bufBlk else none, next := 2,
-    clock := 1, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false, retMasks := [] }
+    clock := 1, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false, retMasks := [], handoffViews := [] }
 
 theorem hcMem_block {b : BlockId} {blk : Block} (h : hcMem.blocks b = some blk) :
     (b = 0 ∧ blk = hcBlk) ∨ (b = 1 ∧ blk = bufBlk) := by

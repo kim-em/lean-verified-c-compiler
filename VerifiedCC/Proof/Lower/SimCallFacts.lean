@@ -56,7 +56,11 @@ theorem call_typed {fl : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr
     (hinv : InvAt fl ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
     ∃ Y, Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl = true ∧
       Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl = true := by
-  obtain ⟨⟨P, -, htr, -⟩, -⟩ := hinv.typed
+  obtain ⟨ht, -⟩ := hinv.typed
+  rcases ht with ⟨P, -, htr, -⟩ | ⟨_, _, _, _, ⟨_, _, hse, _⟩ | hse⟩
+  rotate_left
+  · exact absurd rfl (sePre_pos hse hp).not_call
+  · exact absurd rfl (sePost_pos hse hp).not_call
   obtain ⟨⟨c', l', hs⟩, -⟩ := tr_op (plug_TR hp htr).1
   refine ⟨actY P a, ?_⟩
   cases fl with
@@ -259,12 +263,12 @@ theorem retTyR_of_sig {fl : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTy
     | false =>
       simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft
       rcases hft.2 with h | h
-      · exact .inl h
+      · exact .inl (Typed.sigTyOk_slice h)
       · exact .inr (.inr h)
     | true =>
       simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft
       rcases hft.2 with (h | h) | h
-      · exact .inl h
+      · exact .inl (Typed.sigTyOk_slice h)
       · exact .inr (.inl h)
       · exact .inr (.inr h)
   have hret : sig.ret = styOf? Target.x86_64_linux fty.ret.ty fl := by
@@ -294,7 +298,7 @@ theorem retTyR_of_sig {fl : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTy
         exfalso
         simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft
         rcases hft.2 with h | h
-        · exact absurd (Progress.slice_notFlt h) (by rw [hq]; simp [C.isFltTy])
+        · exact absurd (Progress.slice_notFlt (Typed.sigTyOk_slice h)) (by rw [hq]; simp [C.isFltTy])
         · exact hv (void_of_isVoidTy h)
       | true =>
         rw [hq] at ht

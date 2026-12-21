@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.SimStmt
+import VerifiedCC.Proof.Lower.SEMatch
 
 /-!
 # Step lemmas: statements, the end of a statement
@@ -40,7 +41,7 @@ theorem StmtIHAt.via {n : Nat} (IH : StmtIHAt fl EM ps us E n) (hS : SettingAt f
     (hst : C.Step (srcL ps) E log s₀ none (.stmt s k a stk m)) (hlt : CMeas (.stmt s k a stk m) < n)
     (hms : MSAt EM ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m)) (hinv : InvAt fl ps s₀)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : ReachAt fl EM ps us E i (s₀, log) l t' :=
-  Reach.prepend (cstar1 hst) (IH hlt hms (InvAt.cstep hS.units hS.objs hS.novol hst hinv) h)
+  Reach.prepend (cstar1 hst) (IH hlt hms (InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hst hinv) h)
 
 /-- `StmtIHAt.via` without the floats slice. -/
 theorem StmtIH.via {n : Nat} (IH : StmtIH EM ps us E n) (hS : Setting ps us) {log i S K a' stk' m' s₀ s k a stk m l t'}
@@ -135,5 +136,19 @@ theorem null_run (hS : SettingAt fl ps us) {n : Nat} (IH : StmtIHAt fl EM ps us 
     cases h
     exact reach_step .nullSwitch (.stmt (i := meas .skip K₀) (X := X₀) hA hX hV (.run (LowSAt.null (n := 0)) hk'
       (by simp [cfg_skip, flatS]) hm) (Nat.le_refl _) hstk hd)
+  | @stmtExpr _ body e k' _ _ hk' =>
+    -- The end of a statement expression at statement position: C ends
+    -- it silently (`seEnd_run`), at the same target state.
+    obtain ⟨_, _, _, _, _, _, hgk⟩ := hinv.sinv
+    have hh : Progress.SEHole e := by
+      rcases hgk with hgk | ⟨h, -⟩
+      · exact hgk.2.2.2.1
+      · cases h
+    rcases seEnd_run (L := srcL ps) (E := E) (a'.ctx us) a'.temps (body := body) (k := k') (a := a) (stk := stk) (m := m)
+      (log := log) hh with hs | hb
+    · refine Reach.prepend hs (IH ?_ (.stmt hA hX hV (.run (LowSAt.null (n := 0)) hk' (by simpa [flatS] using hc) hm) hi
+        hstk hd) (InvAt.star hS.units hS.objs hS.novol hs hinv) h)
+      simp only [CMeas, kMeas] at hlt ⊢; omega
+    · exact .inl hb
 
 end VerifiedCC.Proof.Lower

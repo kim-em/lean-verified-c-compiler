@@ -13,7 +13,7 @@ When one of our units contributes a common symbol (`ourCommonNames`,
 issue #1068), the linked-image check reads more than the image: GNU ld's
 link map and the selected static inputs it names. This module collects
 that evidence into an `InputWitness`, the data
-`ImageCheck.checkFileCommons` checks:
+`ImageCommons.checkFileCommons` checks:
 
 * `readRelObj` reads an input's section headers and `.symtab`
   (section 3's `InputSec` and `InputSym`), x86-64 `ET_REL` only;
@@ -559,7 +559,8 @@ def inputOf (occ : Nat) (name : String) (b : ByteArray) : Except String InputObj
 text of GNU ld's map, the directory the link ran in (`linkDir`, section
 2; `none`: the current directory) and the image:
 
-* the selected static inputs, in map order, one occurrence each: every
+* the selected static inputs, one occurrence each, numbered in this
+  order (archive-table members first, each part in map order): every
   member of the archive table, resolved among the archives the `LOAD`
   rows name (`memberCandidates`: exactly one member, and no direct `LOAD`
   object of the same path, else an error), then every `LOAD` row naming
@@ -578,7 +579,7 @@ text of GNU ld's map, the directory the link ran in (`linkDir`, section
 * `needed`, the image's `DT_NEEDED` names (`imageNeeded`).
 
 The association of section 4 is not collected: the checker derives it
-from the witness (`ImageCheck.checkFileCommons`; settled item 21).
+from the witness (`ImageCommons.checkFileCommons`; settled item 21).
 Ownership, occurrence and order rules are the checker's too. -/
 def collectWitness (mapText : String) (linkDir : Option String) (image : Elf.File) :
     IO (Except CollectError InputWitness) := do

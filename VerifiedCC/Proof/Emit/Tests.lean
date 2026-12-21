@@ -65,7 +65,7 @@ private def slotTy : Nat → LeanCFrontend.Ast.QualType
 def sumto : Mx.Func where
   name := { name := "sumto" }
   sig := { params := [.cint], ret := some .cint }
-  slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }]
+  slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }]
   params := [(.b32, v 0)]
   entry := 0
   blocks := [

@@ -330,6 +330,9 @@ image's bytes `b`, the text of the link's map (`mapText`; `none`: no
 `--link-map`) and the directory the link ran in (`linkDir`). In order:
 a registered unit (`commonRegistered`, one per such unit: it has no
 source; this precedes the map's absence); no map (`commonNoMap`); the
+image's parse and its dynamic refusals (`ImageCommons.dynProblems`:
+`commonShared`, `commonDynamic`, `commonCopy`, before any map row or
+replay is read); the
 witness (`CommonEvidence.collectWitness`; a map line it cannot read is
 `commonMapUnreadable`, an input it cannot read or identify
 `commonInputUnknown`); then each unit's replayed object
@@ -345,6 +348,11 @@ def commonInputs (units : List (CompiledUnit × ReplaySrc)) (b : ByteArray) (map
   let f ← match VerifiedCC.Target.Elf.parse b with
     | .ok f => pure f
     | .error e => return .error [.elf e]
+  -- The parsed image's dynamic refusals (section 6), before the map and
+  -- the replays are read: a map or replay error does not mask them.
+  let dyn := VerifiedCC.Target.ImageCommons.dynProblems f
+    (VerifiedCC.Target.ImageCommons.ourCommonNames (units.map (·.1)))
+  unless dyn.isEmpty do return .error dyn
   let w ← match ← Driver.CommonEvidence.collectWitness text linkDir f with
     | .ok w => pure w
     | .error (.map m) => return .error [.commonMapUnreadable m]
@@ -363,23 +371,6 @@ def commonInputs (units : List (CompiledUnit × ReplaySrc)) (b : ByteArray) (map
     | .ok o => objs := objs.push o
     | .error e => return .error [.commonUnitInput u.name e]
   return .ok (w, objs.toList)
-
-/-- The image and the model `checkFileCommons` accepted (section 5.7: the
-driver keeps the accepted pair, for the freestanding start-call check,
-since `ImageCheck.model`'s `Link.link` has no common): the stages of the
-check (`ImageCommons.commonStage`) run again on the same inputs. `none`
-when they do not pass. -/
-def commonsAccepted (b : ByteArray) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : String)
-    (protos : List ForeignFn) (w : VerifiedCC.Target.CommonEvidence.InputWitness)
-    (objs : List VerifiedCC.Target.ImageCommons.UnitObj) :
-    Option (VerifiedCC.Target.Elf.File × VerifiedCC.Target.Link.Linked) :=
-  match VerifiedCC.Target.Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
-  | .error _ => none
-  | .ok (f, R) =>
-    match VerifiedCC.Target.ImageCommons.commonStage f R units foreign envRet protos
-        (VerifiedCC.Target.ImageCommons.canonWitness w) objs with
-    | .ok (_, M) => some (f, M.L)
-    | .error _ => none
 
 /-- **The common-aware discard classification** (section 5.6) of the
 units `units`, all of them, before any is filtered out, in an image with
@@ -422,10 +413,14 @@ def uncheckedCommonRefusal (out why : String) (units : List CompiledUnit) : Opti
 (`SHN_COMMON` or `SHN_X86_64_LCOMMON`, read by `CommonEvidence.readRelObj`),
 or `none` when it cannot be read: the pre-scan's verdict on a record's
 owner for a link outside the check's scope (`UnitRecord.prescan`'s
-`walk`; settled item 23). -/
+`walk`; settled item 23). An object with no `SHT_SYMTAB` section (one
+`objcopy --strip-all` made, which keeps the record) has no table to read,
+so `none`, not "no common row": `readRelObj` reads no rows from it, and
+its section list says why (#1115's sixth review). -/
 def commonRowsOf (b : ByteArray) : Option Bool :=
   match Driver.CommonEvidence.readRelObj b with
-  | .ok (_, syms) => some (syms.any fun s => s.place matches .common ..)
+  | .ok (secs, syms) =>
+    if secs.any (·.type == 2) then some (syms.any fun s => s.place matches .common ..) else none
   | .error _ => none
 
 /-- **`commonUnchecked`** (settled items 22 and 23): the refusal of the
@@ -435,17 +430,49 @@ verdicts `owners` (`commonRowsOf` of each object the pre-scan found
 carrying its record; `none`, a table that cannot be read or a note with
 no object): refused when an owner has a common row, when one's table
 cannot be read, or when there is no owner; `none` (the link's note, as
-before) when every owner was read and has no common row. -/
-def uncheckedOwnersRefusal (out why unit e : String) (owners : List (Option Bool)) : Option String :=
+before) when every owner was read and has no common row. `unsure`, when
+given, says why owners the link may not have included are judged too
+(settled item 25 (d): a link with no map the driver can read). -/
+def uncheckedOwnersRefusal (out why unit e : String) (owners : List (Option Bool))
+    (unsure : Option String := none) : Option String :=
   let what := if owners.isEmpty then some "no object of the link's inputs carrying its record was read"
     else if owners.any (· == some true) then some "an object carrying its record has a common symbol"
     else if owners.any (· == none) then some "the symbol table of an object carrying its record cannot be read, or its record is in assembly this link assembles"
     else none
   what.map fun w =>
-    s!"lean-cc: {out}: commonUnchecked: the link is outside the linked-image check's scope ({why}), and the lean-cc unit {unit} it includes cannot be replayed ({e}), and {w}, so it may contribute a common symbol; a link that may hold a unit with a common symbol is checked or refused, never only noted"
+    s!"lean-cc: {out}: commonUnchecked: the link is outside the linked-image check's scope ({why}), and the lean-cc unit {unit} it includes cannot be replayed ({e}), and {w}{(unsure.map (", " ++ ·)).getD ""}, so it may contribute a common symbol; a link that may hold a unit with a common symbol is checked or refused, never only noted"
+
+/-- What replaying one record of a link outside the check's scope gave:
+its unit, or the name of the unit and why it cannot be replayed. -/
+inductive UncheckedReplay where
+  | unit (u : CompiledUnit)
+  | failed (unit e : String)
+
+/-- **The verdict on a link outside the check's scope** (settled items
+22, 23 and 25 of #1068): the refusal of the final link `out`, for the
+reason `why`, with the units `here` compiled in the invocation and the
+records `recs` of the inputs the link included, each with the verdicts
+on the objects carrying it and why some of them are judged though the
+link may not have included them (`uncheckedOwnersRefusal`), or `none`
+(its note). Each record is replayed by `replay`: a unit that replays is
+judged with `here` (`uncheckedCommonRefusal`); one that fails, or whose
+replay throws, is judged by its owners. -/
+def uncheckedVerdict (out why : String) (here : List CompiledUnit)
+    (recs : List (String × List (Option Bool) × Option String)) (replay : String → IO UncheckedReplay) :
+    IO (Option String) := do
+  let mut seen := here.toArray
+  for (r, owners, unsure) in recs do
+    let res ← try replay r catch ex => pure (.failed (UnitRecord.recordName r) s!"its replay failed: {ex}")
+    match res with
+    | .unit u => seen := seen.push u
+    | .failed unit e =>
+      if let some m := uncheckedOwnersRefusal out why unit e owners unsure then return some m
+  return uncheckedCommonRefusal out why seen.toList
 
 /-- `checkPath`, with the image and model a link with our commons was
-accepted with (`commonsAccepted`; `none` for any other link). When a unit
+accepted with (`ImageCommons.checkFileCommonsWith`'s, from the run that
+gave the verdict, `checkFileCommons_accepted`; `none` for any other
+link). When a unit
 contributes a common (`ourCommonNames units` nonempty) the check is
 `checkFileCommons`, with the evidence `commons` (`commonInputs`; none
 given: `commonNoMap`); otherwise it is `checkFile`, as before. -/
@@ -469,9 +496,8 @@ def checkPathWith (path : String) (units : List CompiledUnit) (foreign : List Fo
   match commons.getD (.error [.commonNoMap]) with
   | .error ps => return (err ++ ps.map toString, none)
   | .ok (w, objs) =>
-    let ps := VerifiedCC.Target.ImageCommons.checkFileCommons b lst units foreign envRet start iface protos w objs
-    let acc := if err.isEmpty && ps.isEmpty then commonsAccepted b units foreign envRet protos w objs else none
-    return (err ++ ps.map toString, acc)
+    let (ps, acc) := VerifiedCC.Target.ImageCommons.checkFileCommonsWith b lst units foreign envRet start iface protos w objs
+    return (err ++ ps.map toString, if err.isEmpty then acc else none)
 
 /-- Check the linked file `path`, with the `--start` option `start`
 (`startFor`); the problems, as lines. Without a
@@ -482,6 +508,28 @@ def checkPath (path : String) (units : List CompiledUnit) (foreign : List Foreig
     (protos : List ForeignFn := []) (snapshot : Option (ByteArray × IO String) := none)
     (commons : Option CommonInputs := none) : IO (List String) :=
   (·.1) <$> checkPathWith path units foreign envRet start objdump iface protos snapshot commons
+
+/-- Is the image `b` a dynamically linked non-PIE executable (`ET_EXEC`
+with a dynamic section, without `DF_1_PIE`)? Its C units' addresses of a
+function none of them defines are refused (`FnAddr.linkNoPieRefusal`).
+An image that does not parse is not, nor is a PIE GNU ld linked at a
+fixed address (`ET_EXEC` with `DF_1_PIE`, `-pie -Wl,-Ttext-segment=`):
+the check refuses each with its own diagnostic. -/
+def dynamicNonPie (b : ByteArray) : Bool :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .ok f => f.header.type == VerifiedCC.Target.Elf.ET_EXEC && !f.dynamic.isEmpty &&
+      ((f.tag 0x6ffffffb).getD 0) &&& VerifiedCC.Target.Elf.File.DF_1_PIE == 0
+  | .error _ => false
+
+/-- Is the image `b` a shared object (`Elf.File.isShared`, without
+`DF_1_PIE`)? Its C units' addresses of a function with external linkage
+are refused (`FnAddr.sharedRefusal`). An image that does not parse is
+not, nor is a static PIE (`DF_1_PIE` without a program interpreter): the
+check refuses each with its own diagnostic. -/
+def sharedImage (b : ByteArray) : Bool :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .ok f => f.isShared && ((f.tag 0x6ffffffb).getD 0) &&& VerifiedCC.Target.Elf.File.DF_1_PIE == 0
+  | .error _ => false
 
 /-- The bytes of the driver's startup code (`Driver.startupAsm`) after
 its `call main` (`e8` and a 32-bit displacement): `movl %eax, %edi`,
@@ -1263,6 +1311,24 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
     -- (#447).
     if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then
       return ← fail "lean-cc: --check-image: the given units (--unit, --c-unit) have no code or data, so nothing would be compared with a model"
+    -- In a dynamically linked non-PIE executable, the C units' addresses
+    -- of a function none of them defines with external linkage
+    -- (`FnAddr.linkNoPieRefusal`); in a shared object, their addresses of
+    -- any function with external linkage (`FnAddr.sharedRefusal`), as a
+    -- PIC compile refuses them. Of one snapshot of the image, which the
+    -- check and the disassembler then read too; only when a C unit takes
+    -- such an address (`FnAddr.firstExternalAddr`), as either refusal
+    -- needs, so that other checks disassemble the file itself, needing
+    -- no scratch directory (fn-ptr F3a's ninth review).
+    if !loaderOnly && srcs.toList.any (fun s => (FnAddr.firstExternalAddr s.1).isSome) then
+      let b ← match imageBytes with
+        | some b => pure b
+        | none => IO.FS.readBinFile path
+      imageBytes := some b
+      if dynamicNonPie b then
+        if let some e := FnAddr.linkNoPieRefusal (srcs.toList.map (·.1)) then return ← fail e
+      if sharedImage b then
+        if let some e := FnAddr.sharedRefusal (srcs.toList.map (·.1)) then return ← fail e
     -- The loader's view alone needs no model (so no environment return
     -- label) and no objdump (PR 18's third review).
     let ifc : Option VerifiedCC.Target.Open.Iface := if registryUnits then none else some (CUnit.ifaceOfTagged srcs.toList)
@@ -1294,9 +1360,14 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
       -- `Open.declsFit`; PR 21's second review). A registry unit has no
       -- source, so a mix is checked without it.
       else do
-        -- The C units link as C (`C.Linked.WF`, `CLinkCheck`).
-        let wf := if registryUnits then [] else
-          ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
+        -- The C units link as C (`C.Linked.WF`, `CLinkCheck`), with
+        -- registry units too (#1177). In a mixed run it covers the
+        -- `--c-unit` sources alone: a symbol one of them declares and a
+        -- registry unit defines is an unresolved external to it, which
+        -- `C.Linked.WF` allows. So it refuses only a conflict among the
+        -- C units themselves, or a member type of their declarations
+        -- that the slice refuses (`enumUnitsOK`).
+        let wf := ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
         pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
           envRet start objdump ifc (if registryUnits then [] else CUnit.protosOfTagged srcs.toList)
           (snap.map (·, scratch)) commons))

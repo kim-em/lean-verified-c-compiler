@@ -897,13 +897,15 @@ one per object, foreign components marked foreign), and the proved
 instance is `LinkedFrom compileObj …` (`compileObj` is `compileUnit`
 with the compiler-side fields forgotten; `Main.linkedFromObj_of` turns
 it into the proofs' `LinkedFromObj` over `compileUnit`); the target
-is `Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))`
-from `Open.init s₀` (`ifaceOf T units` in the target-parametric
-`RefinesAt` and `SafeAt`, of which the statements are the instances at
-`Target.x86_64_linux`)
+is `Open.lts (Open.image L st F)` from `Open.init s₀`, where
+`S := srcAt T units foreign` is the resolved source (`srcJ T units`
+with the units' commons that a foreign regular definition overrides
+rewritten to retained declarations, `C.Linked.overrideCommons`) and `F := Open.ifaceOf S (units.map (·.1.unitTag))` its interface (in the
+target-parametric `RefinesAt` and `SafeAt`, of which the statements are
+the instances at `Target.x86_64_linux`); the source premise is `S.WF`
 under `Open.LinkLoaded … prof` (`Link.LinkLoaded` and the boundary's
 addresses); the conclusions are stated through the boundary relation
-`abiRel T units L st` (`Abi.EvMatch`), not on equal traces: refinement's
+`abiRel F L st` (`Abi.EvMatch`), not on equal traces: refinement's
 is `RefinesBy (abiRel …)`; no-stuck's, for every target behaviour, a
 source behaviour it improves (`ImprovesBy (abiRel …)`) that is not
 stuck; safety's, a source behaviour that the target's matches
@@ -918,10 +920,10 @@ parameter of `TotalStatement`, proved at two instances:
 `Main.compile_total`) and `TotalWTStatement` (`WellTyped
 Target.x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p`,
 `Main.compile_total_wt`). The source's
-initial state is one of `ImageStart T units L s₀`'s (`∃ c₀, ImageStart T
-units L s₀ c₀ ∧ …`: for a startup memory `m` of the source, `C.InitMem`,
+initial state is one of `ImageStart units S L s₀`'s (`∃ c₀, ImageStart
+units S L s₀ c₀ ∧ …`: for a startup memory `m` of `S`, `C.InitMem`,
 that matches the loaded image, `ImageMem`, the waiting state
-`(.wait [] (pin T units L m), [])` of its pinned form (the image's
+`(.wait [] (pin units S L m), [])` of its pinned form (the image's
 placement recorded), or undefined behaviour from startup if that form's
 initialisers are not defined; so the safety premise asks
 safety of the image-matching starts only;
@@ -932,7 +934,7 @@ undefined behaviour; the target keeps no trace. Theorem 2' assumes the
 intake predicate `Main.Intake` of each unit (`Slice.InSlice ∧
 Frontend.Typed ∧ Proof.Progress.Scoped`), under which lane A proves
 progress (`C.progress_units`); the safe-program corollary assumes `Safe`
-from every image-matching initial state (`ImageStart T units L s₀`). The pipeline checks between
+from every image-matching initial state (`ImageStart units S L s₀`). The pipeline checks between
 passes (`Compile.checkLowered`: `Typed`, `Scoped`, `Lc.Ok`;
 `Compile.checkLinearised`, after milestone 9's second prune,
 `Cfg.prune`: the back end's `ready`, for x86-64 lane D's `ShapeExtra`,
@@ -1044,8 +1046,8 @@ and compatible types of its declarations), a premise on the link
 configuration.
 `E.imageArea` must contain the loaded image's footprint, a premise on
 `E` of all three statements (decision 12, option a: `∀ x,
-Open.footprint L st (ifaceOf Target.x86_64_linux units) x → E.imageArea
-x`, `ifaceOf T units` in `RefinesAt` and `SafeAt`; the footprint is
+Open.footprint L st F x → E.imageArea x`, with `F` the interface of
+the resolved source above; the footprint is
 the stack with the 16 bytes below it (for a shared object,
 `Link.Linked.profile`, the 16 bytes alone), the `.text` hull, our pieces of
 every kind and the symbol table's objects, `Target/X64/Open.lean`): the
@@ -1763,7 +1765,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   excludes them (`Bridge.StartMem.noOther`), and admitting them needs the
   layout to know the foreign writable data. A declaration (not a
   definition) of a `const` object, `const volatile` included, is
-  read-only in `Lc.Global`, as its C block is (`C.objKind`): a store to
+  read-only in `Lc.Global`, as its C block is (`InitBlock.objEnv`, or its
+  declared type, `C.ConstAt`): a store to
   it is undefined in C and refused by `Mx`, and a foreign definition in
   read-only memory satisfies it. Only a `const` object is read-only
   (`Lower.global`: a `const` type, `C.constObj`, and the frontend's

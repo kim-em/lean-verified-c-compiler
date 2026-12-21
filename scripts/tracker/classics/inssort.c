@@ -5,10 +5,10 @@
  * records by score, then a stability check and a fingerprint of the
  * sorted records (software tracker, docs/TRACKER.md).
  *
- * The aggregates demo: its only construct outside lean-cc's intake is a
- * copy by assignment of a structure with padding bytes (C17 6.5.16.1,
- * 6.2.6.1p6; the grade is one byte, followed by padding before the
- * score), so it needs no other unblocker. It prints with putchar.
+ * The former aggregates demo (tagsort.c took the role over): a copy by
+ * assignment of a structure with padding bytes (C17 6.5.16.1, 6.2.6.1p6;
+ * the grade is one byte, followed by padding before the score), which
+ * lean-cc compiles since #1162. It prints with putchar.
  */
 #include <stdio.h>
 

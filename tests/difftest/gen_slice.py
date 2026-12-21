@@ -12,8 +12,10 @@ and calls back from it into named functions of the unit. They never use
 `for`, `do`, `break`, `continue`, `switch`, `goto`, any type other than
 `int`, `int *`, `int [N]` and `void` (as a return type), function
 pointers, casts, pointer subtraction, string, character or floating
-literals, or varargs. (The opt-in feature `fnptr` adds function pointers,
-which are outside the slice, for later slices; `loops` adds `do`,
+literals, or varargs. (The opt-in feature `fnptr` adds function pointers:
+the lexical check refuses them all, and the real slice check refuses a
+function-pointer parameter, `dt_apply`'s, until fn-ptr F3b, and admits
+function-pointer locals called indirectly since F3a; `loops` adds `do`,
 `for`, `break` and `continue`, `switch` adds `switch` statements,
 `goto` adds labels and `goto`, `bits` GCC's byte swaps and bit
 counts, `memcpy` `__builtin_memcpy` of a literal size, `const` `const`
@@ -71,7 +73,7 @@ INT_MIN = -2147483648
 
 # Feature name -> (default on?, description).
 FEATURES = {
-    "fnptr": (False, "pointers to functions of type int (*)(int, int) (outside the slice)"),
+    "fnptr": (False, "pointers to functions of type int (*)(int, int) (outside the lexical first slice; the real intake admits them since fn-ptr F3a, but not a function-pointer parameter such as dt_apply's until F3b)"),
     "callback": (True, "calls from the environment back into the unit's named dt_unit_cb"),
     "ptrinit": (True, "global pointers initialised with addresses"),
     "void": (True, "functions returning void"),

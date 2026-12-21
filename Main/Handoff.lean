@@ -112,15 +112,30 @@ theorem place_component {secs : List Elf.Section} {syms : List Elf.Symbol} {name
   simpa [secPiece] using hp
 
 /-- The checker's units of the compiled objects `objs`, named `names`
-(`List.zip`: give as many names as objects, or the extra ones are dropped). -/
+(`List.zip`: give at least as many names as objects; the extra ones are
+dropped, `unitsOf_take`). -/
 def unitsOf (names : List String) (objs : List Object) : List CompiledUnit :=
   (names.zip objs).map fun x => unitOf x.1 x.2
+
+/-- `unitsOf` drops the names past the objects: it reads only the first
+`objs.length` of them. -/
+theorem unitsOf_take (names : List String) (objs : List Object) :
+    unitsOf (names.take objs.length) objs = unitsOf names objs := by
+  induction objs generalizing names with
+  | nil => simp [unitsOf]
+  | cons o os ih =>
+    cases names with
+    | nil => simp [unitsOf]
+    | cons n ns =>
+      have := ih ns
+      simp only [unitsOf, List.length_cons, List.take_succ_cons, List.zip_cons_cons, List.map_cons] at this ⊢
+      rw [this]
 
 /-- **Components as `LinkedFrom`**: the common part of
 `linkedFrom_of_placed` and the biased half of `linkedFrom_of_check`
 (docs/design/IMAGE-CHECK.md, section 7): when the objects `objs` are those
-the statements' compiler gives (`compileObj`), there are as many names and
-components as objects, each component is its object's at that
+the statements' compiler gives (`compileObj`), there are at least as many
+names as objects and as many components, each component is its object's at that
 component's bases, each base meets its section's alignment, the foreign
 components are foreign, and the components followed by the foreign ones
 link with the common bases `commons` to `L` (`Link.linkWith`), then `L`
@@ -129,7 +144,7 @@ bases, with those common bases and foreign components. -/
 theorem linkedFrom_of_components
     {units : List (Compile.Opts × LeanCFrontend.Ast.Program)} {objs : List Object}
     (hobjs : units.mapM (fun u => Compile.compileObj u.1 u.2) = .ok objs)
-    {names : List String} (hn : names.length = objs.length) {ours : List Component}
+    {names : List String} (hn : objs.length ≤ names.length) {ours : List Component}
     (hlu : ours.length = objs.length)
     (hcomp : ∀ (i : Nat) (h1 : i < ours.length) (h2 : i < objs.length),
       ours[i] = objs[i].component (ours[i].pieces.map (·.base)))
@@ -140,7 +155,7 @@ theorem linkedFrom_of_components
     {prof : Profile} {L : Linked} (hl : linkWith commons (ours ++ fcs) envRet prof = .ok L) :
     Main.LinkedFrom Compile.compileObj units (ours.map fun c => c.pieces.map (·.base)) commons fcs envRet L prof := by
   obtain ⟨hlo, -⟩ := mapM_getElem hobjs
-  have hcl : (unitsOf names objs).length = objs.length := by simp [unitsOf, hn]
+  have hcl : (unitsOf names objs).length = objs.length := by simp [unitsOf]; omega
   have hcu : ∀ (i : Nat) (h1 : i < (unitsOf names objs).length) (h2 : i < objs.length),
       (unitsOf names objs)[i] = unitOf names[i] objs[i] := by
     intro i h1 h2
@@ -198,7 +213,7 @@ foreign component. -/
 theorem linkedFrom_of_placed
     {units : List (Compile.Opts × LeanCFrontend.Ast.Program)} {objs : List Object}
     (hobjs : units.mapM (fun u => Compile.compileObj u.1 u.2) = .ok objs)
-    {names : List String} (hn : names.length = objs.length)
+    {names : List String} (hn : objs.length ≤ names.length)
     {secs : List Elf.Section} {syms : List Elf.Symbol} {ours : List Component}
     (hu : (unitsOf names objs).mapM (place secs syms) = .ok ours)
     (hal : alignErrors (placements (unitsOf names objs) ours) = [])
@@ -207,7 +222,7 @@ theorem linkedFrom_of_placed
     Main.LinkedFrom Compile.compileObj units (ours.map fun c => c.pieces.map (·.base)) commons [fc] envRet L prof := by
   obtain ⟨hlo, -⟩ := mapM_getElem hobjs
   obtain ⟨hlu, hpu⟩ := mapM_getElem hu
-  have hcl : (unitsOf names objs).length = objs.length := by simp [unitsOf, hn]
+  have hcl : (unitsOf names objs).length = objs.length := by simp [unitsOf]; omega
   have hplace : ∀ (i : Nat) (h1 : i < ours.length) (h2 : i < objs.length),
       place secs syms (unitOf (names[i]'(by omega)) objs[i]) = .ok ours[i] := by
     intro i h1 h2
@@ -258,7 +273,7 @@ link. -/
 theorem linkedFrom_of_check {b : ByteArray} {listing : String}
     {units : List (Compile.Opts × LeanCFrontend.Ast.Program)} {objs : List Object}
     (hobjs : units.mapM (fun u => Compile.compileObj u.1 u.2) = .ok objs)
-    {names : List String} (hn : names.length = objs.length)
+    {names : List String} (hn : objs.length ≤ names.length)
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
     {protos : List ForeignFn} (h : checkFile b listing (unitsOf names objs) foreign envRet start iface protos = []) :
     ∃ f R L ours fc L', Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧
@@ -305,7 +320,7 @@ theorem linkedFrom_of_check {b : ByteArray} {listing : String}
   refine ⟨{ A with link := PieTransfer.Rebase.link_rebase hl hfits }, ?_⟩
   obtain ⟨hlo, -⟩ := mapM_getElem hobjs
   obtain ⟨hlu, hpu⟩ := mapM_getElem hu
-  have hcl : (unitsOf names objs).length = objs.length := by simp [unitsOf, hn]
+  have hcl : (unitsOf names objs).length = objs.length := by simp [unitsOf]; omega
   have hplace : ∀ (i : Nat) (h1 : i < ours.length) (h2 : i < objs.length),
       place f.sections f.definedSymbols (unitOf (names[i]'(by omega)) objs[i]) = .ok ours[i] := by
     intro i h1 h2

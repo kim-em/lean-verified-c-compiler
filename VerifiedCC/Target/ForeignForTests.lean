@@ -31,12 +31,15 @@ components:
   (`defsApart_tag_refused`), as it does a regular `.Lvx`
   (`defsApart_lv_refused`); `.comm slot,4,4` passes (`defsApart_ok`).
 
-The inherited-size case (an unsized input definition fits no storage
-need; an explicitly sized one does) is `ProviderFitTests.unsized` and
+The inherited-size case (an unsized input definition fits no positive
+storage need; an explicitly sized one does) is `ProviderFitTests.unsized` and
 `ProviderFitTests.sized`.
 
-`EXT` in these comments stands for the C storage-class keyword for external
-linkage, which may not be spelt in Lean source.
+`EXT` in these comments stands for the C storage-class specifier that the
+audit forbids spelling in Lean source (C17 6.7.1). Every declaration
+written with it here is at file scope with no earlier declaration of its
+name in view, so it has external linkage (C17 6.2.2p4; after a visible
+declaration with internal linkage it would take that linkage instead).
 -/
 
 namespace VerifiedCC.Main.ForeignForTests

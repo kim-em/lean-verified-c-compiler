@@ -9,6 +9,7 @@ import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsMainArgv
 import VerifiedCC.C.SemTestsEvalOrderSteps
 import VerifiedCC.Proof.CStep.Snap
+import VerifiedCC.Target.AbiTests
 
 /-!
 # The statements' linked source `srcAt`, over AST units (issue #1076)
@@ -70,8 +71,11 @@ checked C replays are PR 4's):
   (`Driver.CLinkCheck.wfCheck_sound`), so `default_srcAt_WF` is the
   statements' premise itself.
 
-`EXT` in these comments stands for the C storage-class keyword for external
-linkage, which may not be spelt in Lean source.
+`EXT` in these comments stands for the C storage-class specifier that the
+audit forbids spelling in Lean source (C17 6.7.1). Every declaration
+written with it here is at file scope with no earlier declaration of its
+name in view, so it has external linkage (C17 6.2.2p4; after a visible
+declaration with internal linkage it would take that linkage instead).
 -/
 
 namespace VerifiedCC.Main.SrcAtTests
@@ -172,6 +176,16 @@ theorem common_not_overridden : overriddenCommons uR [fXC] = [] := by decide +ke
 theorem common_own_objs : (Open.ifaceOf (srcAt Target.x86_64_linux uR [fXC]) ["u1"]).objs.any (·.1 == "x") = false := by
   decide +kernel
 
+/-- And `x` stays A's own definition in `srcAt`: one definition, of unit
+0, A's common `x` (against a resolved source that lost `x`). -/
+theorem weak_own_def :
+    ((srcAt Target.x86_64_linux uR [fXW]).objDefs ⟨none, "x"⟩).map (fun (u, g) => (u, g.name, g.status)) =
+      [(0, "x", gx.status)] := by decide +kernel
+
+theorem common_own_def :
+    ((srcAt Target.x86_64_linux uR [fXC]).objDefs ⟨none, "x"⟩).map (fun (u, g) => (u, g.name, g.status)) =
+      [(0, "x", gx.status)] := by decide +kernel
+
 /-! ## A strong definition shadows a common, through `srcAt` -/
 
 /-- Unit A: the common `x`, then `int y;` and `int *p = &y;`; unit B:
@@ -243,26 +257,30 @@ theorem dP_facts : dP.1 = 0 ∧ dP.2.align = 8 ∧ dP.2.threadLocal = false ∧ 
 def bxR : C.Block :=
   { size := 4, align := 4, contents := fun i => .int ((C.bytesOfInt 4 7).getD i 0), alive := true, addr := some 4096,
     exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env,
-    volatile := [], ty := SR.declTy dX.1 dX.2.type }
+    ty := SR.declTy dX.1 dX.2.type }
 
 /-- `p`, the environment's, at `0x2000`, holding the whole pointer `&x`. -/
 def bpR : C.Block :=
   { size := 8, align := 8, contents := fun i => if i < 8 then .frag (.blk 0 0) i else .undef, alive := true,
     addr := some 8192, exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env,
-    volatile := [], ty := SR.declTy dP.1 dP.2.type }
+    ty := SR.declTy dP.1 dP.2.type }
 
 /-- `g`, A's, at `0x3000`. -/
 def bgR : C.Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 12288, exposed := true, born := 0,
-    died := none, volatile := [], shared := true, kind := .function (some 0) "g", owner := .unit, ty := .untyped }
+    died := none, shared := true, kind := .function (some 0) "g", owner := .unit, ty := .untyped }
 
-def mR : C.Mem :=
+def mR₀ : C.Mem :=
   { blocks := fun b => match b with
       | 0 => some bxR
       | 1 => some bpR
       | 2 => some bgR
       | _ => none,
-    next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `mR₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def mR : C.Mem := { mR₀ with handoffViews := [mR₀.sharedView] }
 
 theorem mR_cases (b : C.BlockId) (blk : C.Block) (h : mR.blocks b = some blk) :
     (b = 0 ∧ blk = bxR) ∨ (b = 1 ∧ blk = bpR) ∨ (b = 2 ∧ blk = bgR) := by
@@ -282,7 +300,7 @@ environment's. -/
 theorem mR_init : C.InitMem SR mR := by
   refine ⟨by rw [sr_syms, sr_strs]; decide, rfl, fun b s h => ?_, fun i x h => by simp [sr_strs] at h,
     fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, VerifiedCC.C.SemTestsMainArgv.consistent_grid _ mR_grid rfl⟩,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, VerifiedCC.C.SemTestsMainArgv.consistent_grid _ mR_grid rfl⟩,
     fun _ _ => rfl, fun _ _ => rfl, fun b blk hb => ?_, fun b blk hb => ?_⟩
   · rw [sr_syms] at h
     match b, h with
@@ -292,7 +310,7 @@ theorem mR_init : C.InitMem SR mR := by
       refine ⟨bxR, rfl, .objEnv (u := dX.1) (g := dX.2) (by rw [sr_decls_x]; exact List.mem_singleton_self _)
         (List.isEmpty_iff.mp (by decide +kernel)) ?_
         h2.symm (fun d hd' => by rw [sr_decls_x, List.mem_singleton] at hd'; subst hd'; rw [h2]; exact Nat.dvd_refl _)
-        (by rw [h4]; rfl) rfl (by decide) (by rw [sr_decls_x, List.flatMap_singleton, h4, h1]; decide +kernel)
+        (by rw [sr_decls_x, List.any_cons, List.any_nil, h4]; rfl) rfl (by decide)
         ⟨_, by rw [sr_decls_x]; exact List.mem_singleton_self _, rfl, by rw [h4, h1]; decide +kernel⟩,
         rfl, rfl, rfl⟩
       intro d hd' n hn
@@ -306,7 +324,7 @@ theorem mR_init : C.InitMem SR mR := by
       refine ⟨bpR, rfl, .objEnv (u := dP.1) (g := dP.2) (by rw [sr_decls_p]; exact List.mem_singleton_self _)
         (List.isEmpty_iff.mp (by decide +kernel)) ?_
         h2.symm (fun d hd' => by rw [sr_decls_p, List.mem_singleton] at hd'; subst hd'; rw [h2]; exact Nat.dvd_refl _)
-        (by rw [h4]; rfl) rfl (by decide) (by rw [sr_decls_p, List.flatMap_singleton, h4, h1]; decide +kernel)
+        (by rw [sr_decls_p, List.any_cons, List.any_nil, h4]; rfl) rfl (by decide)
         ⟨_, by rw [sr_decls_p]; exact List.mem_singleton_self _, rfl, by rw [h4, h1]; decide +kernel⟩,
         rfl, rfl, rfl⟩
       intro d hd' n hn
@@ -314,10 +332,10 @@ theorem mR_init : C.InitMem SR mR := by
       subst hd'
       rw [h4, h1] at hn
       injection hn
-    | 2, h => cases h; exact ⟨bgR, rfl, .fnUnit rfl rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 2, h => cases h; exact ⟨bgR, rfl, .fnUnit rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 3, h => cases h
   · rw [sr_syms, sr_strs] at h₁
-    exact absurd h₂ (by simp [mR]; omega)
+    exact absurd h₂ (by simp [mR, mR₀]; omega)
   · match b, h with
     | _ + 3, _ => rfl
   · intro i hi
@@ -492,8 +510,9 @@ theorem g_boots_returns_seven :
 file: it is `mR` with `p` holding `&x`'s address, `0x1000`, as eight
 `.int` bytes, the representation an `ImageMem` startup memory gives an
 environment-owned object, whose bytes are the loaded ones the loader wrote
-(C17 6.6p9: `&x` is an address constant; 6.7.9p4: the initializer of an
-object with static storage duration is a constant expression). The run
+(the scalar initializer `&x` is an address constant, C17 6.6p9, as
+6.7.9p4 requires of the expressions in an initializer of an object with
+static storage duration). The run
 below starts from `C.openInit` with it; `mI_image` below relates it to a
 loaded image. The load of `p`
 (C17 6.3.2.1p2) decodes them as an integer (`Decode.ptrInts`) and finds
@@ -504,7 +523,10 @@ load through it (C17 6.5.3.2p4) gives 7 (`gI_returns_seven`). -/
 /-- `p`, the environment's, holding `&x`'s address as image bytes. -/
 def bpI : C.Block := { bpR with contents := fun i => .int ((C.bytesOfInt 8 4096).getD i 0) }
 
-def mI : C.Mem := { mR with blocks := fun b => if b = 1 then some bpI else mR.blocks b }
+def mI₀ : C.Mem := { mR₀ with blocks := fun b => if b = 1 then some bpI else mR₀.blocks b }
+
+/-- `mI₀` with its own shared view as the one view at a handoff. -/
+def mI : C.Mem := { mI₀ with handoffViews := [mI₀.sharedView] }
 
 theorem mI_cases (b : C.BlockId) (blk : C.Block) (h : mI.blocks b = some blk) :
     (b = 0 ∧ blk = bxR) ∨ (b = 1 ∧ blk = bpI) ∨ (b = 2 ∧ blk = bgR) := by
@@ -523,7 +545,7 @@ theorem mI_grid : VerifiedCC.C.SemTestsMainArgv.Grid mI := by
 theorem mI_init : C.InitMem SR mI := by
   refine ⟨by rw [sr_syms, sr_strs]; decide, rfl, fun b s h => ?_, fun i x h => by simp [sr_strs] at h,
     fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, VerifiedCC.C.SemTestsMainArgv.consistent_grid _ mI_grid rfl⟩,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, VerifiedCC.C.SemTestsMainArgv.consistent_grid _ mI_grid rfl⟩,
     fun _ _ => rfl, fun _ _ => rfl, fun b blk hb => ?_, fun b blk hb => ?_⟩
   · rw [sr_syms] at h
     match b, h with
@@ -533,7 +555,7 @@ theorem mI_init : C.InitMem SR mI := by
       refine ⟨bxR, rfl, .objEnv (u := dX.1) (g := dX.2) (by rw [sr_decls_x]; exact List.mem_singleton_self _)
         (List.isEmpty_iff.mp (by decide +kernel)) ?_
         h2.symm (fun d hd' => by rw [sr_decls_x, List.mem_singleton] at hd'; subst hd'; rw [h2]; exact Nat.dvd_refl _)
-        (by rw [h4]; rfl) rfl (by decide) (by rw [sr_decls_x, List.flatMap_singleton, h4, h1]; decide +kernel)
+        (by rw [sr_decls_x, List.any_cons, List.any_nil, h4]; rfl) rfl (by decide)
         ⟨_, by rw [sr_decls_x]; exact List.mem_singleton_self _, rfl, by rw [h4, h1]; decide +kernel⟩,
         rfl, rfl, rfl⟩
       intro d hd' n hn
@@ -547,7 +569,7 @@ theorem mI_init : C.InitMem SR mI := by
       refine ⟨bpI, rfl, .objEnv (u := dP.1) (g := dP.2) (by rw [sr_decls_p]; exact List.mem_singleton_self _)
         (List.isEmpty_iff.mp (by decide +kernel)) ?_
         h2.symm (fun d hd' => by rw [sr_decls_p, List.mem_singleton] at hd'; subst hd'; rw [h2]; exact Nat.dvd_refl _)
-        (by rw [h4]; rfl) rfl (by decide) (by rw [sr_decls_p, List.flatMap_singleton, h4, h1]; decide +kernel)
+        (by rw [sr_decls_p, List.any_cons, List.any_nil, h4]; rfl) rfl (by decide)
         ⟨_, by rw [sr_decls_p]; exact List.mem_singleton_self _, rfl, by rw [h4, h1]; decide +kernel⟩,
         rfl, rfl, rfl⟩
       intro d hd' n hn
@@ -555,10 +577,10 @@ theorem mI_init : C.InitMem SR mI := by
       subst hd'
       rw [h4, h1] at hn
       injection hn
-    | 2, h => cases h; exact ⟨bgR, rfl, .fnUnit rfl rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 2, h => cases h; exact ⟨bgR, rfl, .fnUnit rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 3, h => cases h
   · rw [sr_syms, sr_strs] at h₁
-    exact absurd h₂ (by simp [mI, mR]; omega)
+    exact absurd h₂ (by simp [mI, mI₀, mR₀]; omega)
   · match b, h with
     | _ + 3, _ => rfl
   · intro i hi
@@ -694,7 +716,10 @@ the loaded bytes as integers. So the statements' initial state from it,
 very state (`image_returns_seven`: `Main.pin` adds the image's placement
 constraints, `Main.pins`, here `cI`, which the grid placement satisfies). The
 control: with the loaded byte at `0x2001` (the second byte of the
-address, `0x10`) changed, `mI` matches no such image (`image_bytes_checked`). -/
+address, `0x10`) changed, `mI` matches no such image (`image_bytes_checked`).
+Both hold of concrete loaded states too: `imgState` has those bytes
+(`imgState_bytes`, so `imgState_returns_seven`), and `badState`, the
+same with the byte changed, matches no image (`badState_unmatched`). -/
 
 /-- The link at `mI`'s addresses. -/
 def LI : Link.Linked where
@@ -789,6 +814,58 @@ theorem image_bytes_checked (s₀ : MachineState) (hb : Target.X64.byte s₀.dat
   rw [addrI_p] at ha; cases ha
   rw [hb] at hw; cases hw
   revert hc; decide
+
+/-- `x`'s loaded bytes, `7`, by address. -/
+def imgX (a : Nat) : BitVec 8 := (C.bytesOfInt 4 7).getD (a - 4096) 0
+
+/-- `p`'s loaded bytes, `&x`'s address `0x1000`, by address. -/
+def imgP (a : Nat) : BitVec 8 := (C.bytesOfInt 8 4096).getD (a - 8192) 0
+
+/-- A loaded data memory: `x`'s four bytes at `0x1000`, `p`'s eight at
+`0x2000`, nothing else mapped. -/
+def imgMem : DataMem := AbiTests.fill imgP (AbiTests.fill imgX ∅ 4096 4) 8192 8
+
+/-- A loaded state with `imgMem`. -/
+def imgState : MachineState := ⟨{ dmem := imgMem }, 0⟩
+
+theorem byte_imgMem (a : Nat) :
+    Target.X64.byte imgMem a =
+      if 8192 ≤ a ∧ a < 8192 + 8 then some (imgP a) else if 4096 ≤ a ∧ a < 4096 + 4 then some (imgX a) else none := by
+  unfold imgMem
+  rw [AbiTests.byte_fill _ _ _ _ (by omega), AbiTests.byte_fill _ _ _ _ (by omega)]
+  have he : Target.X64.byte (∅ : DataMem) a = none := by unfold Target.X64.byte; split <;> simp
+  rw [he]
+
+/-- **`imgState` has the image's bytes**, so `image_returns_seven` holds
+of a concrete loaded state, not only under the hypothesis. -/
+theorem imgState_bytes : ImageBytes imgState := by
+  refine ⟨fun i hi => ?_, fun i hi => ?_⟩
+  · show Target.X64.byte imgMem (4096 + i) = _
+    rw [byte_imgMem, AbiTests.ite_f' (by omega), AbiTests.ite_t' (by omega)]
+    simp [imgX]
+  · show Target.X64.byte imgMem (8192 + i) = _
+    rw [byte_imgMem, AbiTests.ite_t' (by omega)]
+    simp [imgP]
+
+/-- `image_returns_seven` at `imgState`. -/
+theorem imgState_returns_seven :
+    Main.ImageStart uR SR LI imgState (.wait [] (Main.pin uR SR LI mI), []) ∧
+    ∃ sn m', VerifiedCC.Sem.Star (C.openLTS SR C.EnvSpec.any) (.wait [] (Main.pin uR SR LI mI), [])
+      [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]
+      (.wait [] m', [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]) :=
+  image_returns_seven imgState imgState_bytes
+
+/-- The control's state: `imgState` with `p`'s second byte, at `0x2001`,
+`0x20` instead of `0x10`. -/
+def badState : MachineState := ⟨{ dmem := imgMem.insert (BitVec.ofNat 64 0x2001) (UInt8.ofBitVec 0x20) }, 0⟩
+
+/-- **The control, at a concrete state**: `badState` matches no image of
+`LI` with `mI`. -/
+theorem badState_unmatched : ¬ Main.ImageMem uR SR LI badState mI :=
+  image_bytes_checked badState (by
+    show Target.X64.byte (imgMem.insert _ _) 0x2001 = _
+    rw [AbiTests.byte_ins _ (by omega)]
+    rfl)
 
 /-! ## `wfCheck` on the rewritten AST -/
 

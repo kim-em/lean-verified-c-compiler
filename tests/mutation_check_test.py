@@ -1714,7 +1714,8 @@ try:
           mc.trusted("VerifiedCC/Target/ImageCheck.lean")
           and not mc.trusted("VerifiedCC/Target/ImageCheckTests.lean")
           and not mc.trusted("VerifiedCC/Target/ImageFast.lean")
-          and mc.trusted("VerifiedCCSpec/C/Step.lean") and not mc.trusted("Driver/Build.lean"))
+          and mc.trusted("VerifiedCCSpec/C/Step.lean") and mc.trusted("Driver/Build.lean") and not mc.trusted("Driver.lean")
+          and not mc.trusted("VerifiedCC/IR/Lc/Lower.lean") and not mc.trusted("tests/lean/DriverTests.lean"))
     # --- scripts/mutation_trim.py: the document's rows and sections.
     import mutation_trim as mt  # noqa: E402
     doc = "\n".join([
@@ -1732,7 +1733,7 @@ try:
     check("trim_doc: a section naming no mutation stays", "### Unrelated" in new and "A note naming no mutation." in new)
     # --- scripts/mutation_trim.py: the script's entries and comments.
     src = "\n".join([
-        'DRV_X = "Driver/X.lean"', "MUTATIONS = [",
+        'DRV_X = "VerifiedCC/IR/X.lean"', "MUTATIONS = [",
         '    dict(id="k", what="", file="VerifiedCCSpec/S.lean", hunks=[], test=("t", "t")),', "]", "",
         "# A maintenance note standing alone.", "",
         "# The driver's block.", "MUTATIONS += [",
@@ -1740,13 +1741,13 @@ try:
     new, dropped = mt.trim_script(src)
     check("trim_script: the untrusted entry, its empty block and its constant go",
           dropped == ["g"] and 'id="g"' not in new and "The driver's block." not in new
-          and "Driver/X.lean" not in new and 'id="k"' in new)
+          and "VerifiedCC/IR/X.lean" not in new and 'id="k"' in new)
     check("trim_script: a comment that stood alone before the run stays",
           "# A maintenance note standing alone." in new)
     shared = "\n".join([
         "MUTATIONS = [",
         '    dict(id="k", what="", file="VerifiedCCSpec/S.lean", hunks=[], test=("t", "t")), '
-        'dict(id="g", what="", file="Driver/X.lean", hunks=[], test=("t", "t")),', "]", ""])
+        'dict(id="g", what="", file="VerifiedCC/IR/X.lean", hunks=[], test=("t", "t")),', "]", ""])
     try:
         mt.trim_script(shared)
         check("trim_script: entries sharing a line are refused", False)
@@ -1755,7 +1756,7 @@ try:
     lastb = "\n".join([
         "MUTATIONS = [",
         '    dict(id="k", what="", file="VerifiedCCSpec/S.lean", hunks=[], test=("t", "t")),',
-        '    dict(id="g", what="", file="Driver/X.lean", hunks=[], test=("t", "t"))]', ""])
+        '    dict(id="g", what="", file="VerifiedCC/IR/X.lean", hunks=[], test=("t", "t"))]', ""])
     try:
         mt.trim_script(lastb)
         check("trim_script: an entry sharing the closing bracket is refused", False)
@@ -1765,7 +1766,7 @@ try:
         "MUTATIONS = [",
         '    dict(id="k", what="λ", file="VerifiedCCSpec/S.lean",',
         '         hunks=[("fun x ↦ x", "fun x ↦ λ")], test=("t", "t")),',
-        '    dict(id="g", what="", file="Driver/X.lean", hunks=[], test=("t", "t")),', "]", ""])
+        '    dict(id="g", what="", file="VerifiedCC/IR/X.lean", hunks=[], test=("t", "t")),', "]", ""])
     new, dropped = mt.trim_script(uni)
     check("trim_script: an entry with non-ASCII text on its last line owns its lines",
           dropped == ["g"] and 'hunks=[("fun x ↦ x", "fun x ↦ λ")]' in new)
@@ -1774,23 +1775,23 @@ try:
         '    dict(id="k", what="", file="VerifiedCCSpec/S.lean",',
         '         hunks=[("""a\n\n\n\n\nb""", "c")], test=("t", "t")),', "]", "",
         "MUTATIONS += [",
-        '    dict(id="g", what="", file="Driver/X.lean", hunks=[], test=("t", "t")),', "]", "", "", "", ""])
+        '    dict(id="g", what="", file="VerifiedCC/IR/X.lean", hunks=[], test=("t", "t")),', "]", "", "", "", ""])
     new, _ = mt.trim_script(blanks)
     check("trim_script: blank lines inside a kept hunk's string are kept, byte for byte",
           '"""a\n\n\n\n\nb"""' in new)
     shared_const = "\n".join([
-        'OTHER = 1; DRV_Y = "Driver/Y.lean"', "MUTATIONS = [",
+        'OTHER = 1; DRV_Y = "VerifiedCC/IR/Y.lean"', "MUTATIONS = [",
         '    dict(id="k", what="", file="VerifiedCCSpec/S.lean", hunks=[], test=("t", "t")),',
         '    dict(id="g", what="", file=DRV_Y, hunks=[], test=("t", "t")),', "]", ""])
     new, _ = mt.trim_script(shared_const)
     check("trim_script: a constant sharing its line with other code is left, the other code kept",
           "OTHER = 1" in new)
     multi_const = "\n".join([
-        "DRV_Z = (", '    "Driver/Z.lean")', "MUTATIONS = [",
+        "DRV_Z = (", '    "VerifiedCC/IR/Z.lean")', "MUTATIONS = [",
         '    dict(id="k", what="", file="VerifiedCCSpec/S.lean", hunks=[], test=("t", "t")),',
         '    dict(id="g", what="", file=DRV_Z, hunks=[], test=("t", "t")),', "]", ""])
     new, _ = mt.trim_script(multi_const)
-    check("trim_script: a constant on several lines is removed whole", "DRV_Z" not in new and "Driver/Z" not in new)
+    check("trim_script: a constant on several lines is removed whole", "DRV_Z" not in new and "VerifiedCC/IR/Z" not in new)
     note = "\n".join([
         "## Mutations and results", "", "Intro naming `keep-a` and `gone-a`.", "",
         "## Sec", "", "About `keep-b`.", "",
@@ -1802,7 +1803,9 @@ try:
     check("trim_doc: a deleted mutation named under *Mutations and results* is reported",
           ("## Mutations and results", ["gone-a"]) in mixed)
     check("trusted: a path with .. is not trusted",
-          not mc.trusted("VerifiedCCSpec/../Driver/Build.lean") and not mc.trusted("/VerifiedCCSpec/X.lean"))
+          not mc.trusted("VerifiedCCSpec/../VerifiedCC/IR/Lc/Lower.lean") and not mc.trusted("Driver/../tests/lean/DriverTests.lean") and not mc.trusted("/VerifiedCCSpec/X.lean")
+          and not mc.trusted("Driver/../Driver/Build.lean") and not mc.trusted("Driver/./Build.lean")
+          and not mc.trusted("Driver//Build.lean"))
     check("mutation_trim: an unknown option is refused before anything is read or written",
           mt.main(["--dryrun"]) == 2 and mt.main(["--help"]) == 0)
     nested = "\n".join([
@@ -1844,7 +1847,7 @@ try:
         "MUTATIONS = [",
         '    dict(id="k", what="", file="VerifiedCCSpec/S.lean", hunks=[], test=("t", "t")),', "]",
         "MUTATIONS += [",
-        '    dict(id="g", what="", file="Driver/X.lean", hunks=[], test=("t", "t")),', "]; OTHER = 42", ""])
+        '    dict(id="g", what="", file="VerifiedCC/IR/X.lean", hunks=[], test=("t", "t")),', "]; OTHER = 42", ""])
     try:
         mt.trim_script(sharedb)
         check("trim_script: an emptied block sharing its closing line is refused", False)
@@ -2415,8 +2418,19 @@ sys.exit(mc.exit_status(mc.main, ["-j", "2"] + (["--keep"] if mode == "keep" els
           mc.lib_roots(libt) == [(".", [["Main"]]), ("tests/lean", [["DriverTests"], ["A", "B"]]),
                                  ("src", [["Lib"]])])
     rlibs = mc.lib_roots(ROOT)
-    check("lib_roots: the repository's VerifiedCC library, and a Tests library from tests/lean holding DriverTests",
+    check("lib_roots: the repository's VerifiedCC library, and a library from tests/lean holding DriverTests",
           (".", [["VerifiedCC"]]) in rlibs and any(d == "tests/lean" and ["DriverTests"] in r for d, r in rlibs))
+    # The fixture libraries (lakefile.toml, issue #1109): each library with
+    # `needs` is a default target, since no default target imports its
+    # modules, and the five that hold the readers are there.
+    import tomllib  # Python 3.11
+    with open(os.path.join(ROOT, "lakefile.toml"), "rb") as f:
+        lconf = tomllib.load(f)
+    fixture_libs = {lib["name"] for lib in lconf.get("lean_lib", []) if lib.get("needs")}
+    check("lakefile: every library with `needs` (a fixture library) is a default target, and the five readers' are there",
+          fixture_libs <= set(lconf.get("defaultTargets", []))
+          and {"IntakeFixtureTests", "AcceptFixtureTests", "LinkImageFixtureTests", "DriverFixtureTests",
+               "FrozenKernelFixtureTests"} <= fixture_libs)
     check("hunk_errors: a missing file is reported, one of an uninstalled package skipped",
           any(e.startswith("nofile:") for e in errs) and not any(e.startswith("pkg:") for e in errs))
     check("hunk_errors: a missing file of an installed package is reported",

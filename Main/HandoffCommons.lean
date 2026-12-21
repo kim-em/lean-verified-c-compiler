@@ -38,20 +38,6 @@ namespace VerifiedCC.Main.Handoff
 open VerifiedCC.Target VerifiedCC.Target.Link VerifiedCC.Target.ImageCheck VerifiedCC.Target.LinkCheck
 open VerifiedCC.Backend.X64 (Object)
 
-/-- The checker's units of `objs` named by `names` are those named by
-`names`' first `objs.length` entries: `unitsOf` pairs them in order and
-drops a surplus name. -/
-theorem unitsOf_take (names : List String) (objs : List Object) :
-    unitsOf names objs = unitsOf (names.take objs.length) objs := by
-  unfold unitsOf
-  congr 1
-  induction objs generalizing names with
-  | nil => simp
-  | cons o objs ih =>
-    cases names with
-    | nil => simp
-    | cons n names => simp only [List.length_cons, List.take_succ_cons, List.zip_cons_cons, ← ih]
-
 /-- **The checker's placement as `LinkedFrom`, with any foreign
 components**: `linkedFrom_of_placed` with the foreign components `fcs`
 for its one foreign component, and at least as many names as objects
@@ -66,17 +52,15 @@ theorem linkedFrom_of_placedWith
     {fcs : List Component} (hfc : ∀ c ∈ fcs, c.foreign = true) {commons : List (Label × Nat)} {envRet : Label}
     {prof : Profile} {L : Linked} (hl : linkWith commons (ours ++ fcs) envRet prof = .ok L) :
     Main.LinkedFrom Compile.compileObj units (ours.map fun c => c.pieces.map (·.base)) commons fcs envRet L prof := by
-  rw [unitsOf_take names objs] at hu hal
-  have hn' : (names.take objs.length).length = objs.length := by simp; omega
   obtain ⟨hlo, -⟩ := mapM_getElem hobjs
   obtain ⟨hlu, hpu⟩ := mapM_getElem hu
-  have hcl : (unitsOf (names.take objs.length) objs).length = objs.length := by simp [unitsOf, hn']
+  have hcl : (unitsOf names objs).length = objs.length := by simp [unitsOf]; omega
   have hplace : ∀ (i : Nat) (h1 : i < ours.length) (h2 : i < objs.length),
-      place secs syms (unitOf ((names.take objs.length)[i]'(by omega)) objs[i]) = .ok ours[i] := by
+      place secs syms (unitOf (names[i]'(by omega)) objs[i]) = .ok ours[i] := by
     intro i h1 h2
     have := hpu i (by omega) h1
     simpa [unitsOf] using this
-  exact linkedFrom_of_components hobjs hn' (by omega)
+  exact linkedFrom_of_components hobjs hn (by omega)
     (fun i h1 h2 => place_component (hplace i h1 h2))
     (fun i h1 h2 => (place_unitOf (hplace i h1 h2)).2.1)
     (fun x hx => by simpa using LinkCheck.filterMap_nil hal x hx) hfc hl

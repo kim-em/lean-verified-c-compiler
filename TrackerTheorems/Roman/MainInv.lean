@@ -63,8 +63,8 @@ variable {L : Linked} {E : EnvSpec} {u bl rb bp bc : Nat} {b : BlockId} {M M' : 
 
 /-- `buf`'s block, as a call of `roman` needs it. -/
 theorem RInv.buf (h : RInv L E u bl rb bp bc b M) : BufBlk b M := by
-  obtain ⟨blk, hb, -, ha, hk, hs, -, -, hv⟩ := h.cb
-  exact ⟨blk, hb, ha, hk, hs, hv, h.priv b (Nat.le_refl _) (by bomega) blk hb⟩
+  obtain ⟨blk, hb, -, ha, hk, hs, -, -, hv, hcf⟩ := h.cb
+  exact ⟨blk, hb, ha, hk, hs, hv, h.priv b (Nat.le_refl _) (by bomega) blk hb, hcf⟩
 
 /-- What a call of `roman` needs of the memory. -/
 theorem RInv.rmInv (h : RInv L E u bl rb bp bc b M) : RmInv u bl rb b M := ⟨h.rm, h.lb, h.buf⟩
@@ -234,7 +234,7 @@ theorem reach_puReadyR (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (h
   have hP₀ : P log := by simpa using hP [] ⟨[], decimal v, [], rfl, .nil, .inl rfl⟩
   have h0 : (0 : Int) ≤ v := by omega
   have h1 : (v : Int) < 2 ^ 64 := by exact_mod_cast hv
-  refine reach_ready1_internal notAsm_discard hfa (pu_callsInternal hLp hi.pb)
+  refine reach_ready1_internal notAsm_discard (pu_callsInternal hLp hi.pb)
     ⟨_, pu_callStep hLp rfl hi.ok hi.pb he h0 h1 hfa⟩ hP₀ fun st hs => ?_
   rw [pu_callStep_inv hLp hi.pb h0 h1 hs]
   refine pu_spec hLp hW v hv M log _ hi.ok hi.ext hi.pb hP fun evs M₂ hw hk₂ hok₂ hext₂ => ?_
@@ -247,7 +247,7 @@ with `RInv`, makes the call for `ch`, back with `RInv` and the blocks
 below `b + 6` as they were (`reach_putchar`). -/
 theorem reach_pcReadyR (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (hi : RInv L E u bl rb bp bc b M)
     {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos} {e : Ast.Expr} (he : e.ty.ty = .int .int) {w : Int}
-    {ch : Char} (hch : charArg ch = BitVec.ofInt 32 w) {fpa : Footprint} (hfa : Reads fpa)
+    {ch : Char} (hch : charArg ch = BitVec.ofInt 32 w) {fpa : Footprint}
     (hP : ∀ p, WritesPre [ch] p → P (log ++ p))
     (hk : ∀ evs M', Writes [ch] evs → RInv L E u bl rb bp bc b M' → Low b M M' →
       Reach (openLTS L E) (fun c => P c.2) W Q (.stmt .null K (mA u b) [] M', log ++ evs)) :
@@ -261,7 +261,7 @@ theorem reach_pcReadyR (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (h
   have hP₀ : P log := by simpa using hP [] ⟨[], [ch], [], rfl, .nil, .inl rfl⟩
   have hok : ∃ h t' knr, ExtCallOK L E M (mA u b).unit "putchar" pcFty [e.ty.ty] [.int w] h t' knr := by
     rw [he]; exact hi.ext.callOK hd₀ rfl _
-  refine reach_putchar hW hLp.contract hLp.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ he (scalar_int hT)
+  refine reach_putchar hW hLp.contract hLp.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ he (scalar_int hT)
     (signed_int hT) rfl (by rw [hT]; rfl) hok hi.ok.envClosed hP₀ ?_ ?_
   · intro sp
     rw [← hch]

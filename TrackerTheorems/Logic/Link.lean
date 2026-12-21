@@ -281,7 +281,7 @@ theorem hasLayout_agree : hasLayout ⟨L', a⟩ = hasLayout ⟨L, a⟩ := by
   simp only [hasLayout.eq_def, nameSize_agree hA]
 
 theorem volTouch_agree : VolTouch ⟨L', a⟩ = VolTouch ⟨L, a⟩ := by
-  funext e blk off n
+  funext e blk off n mask
   simp only [VolTouch, namedObj_agree hA, hasLayout_agree hA, hA.target, hA.comps]
 
 theorem volTouchAgg_agree : VolTouchAgg ⟨L', a⟩ = VolTouchAgg ⟨L, a⟩ := by
@@ -289,7 +289,7 @@ theorem volTouchAgg_agree : VolTouchAgg ⟨L', a⟩ = VolTouchAgg ⟨L, a⟩ := 
   simp only [VolTouchAgg, namedObj_agree hA, hasLayout_agree hA]
 
 theorem bfTouch_agree : BFTouch ⟨L', a⟩ = BFTouch ⟨L, a⟩ := by
-  funext x c i blk off n
+  funext x c i blk bf o
   simp only [BFTouch, namedObj_agree hA, hA.comps, volTouch_agree hA]
 
 end Designation

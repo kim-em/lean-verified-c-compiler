@@ -35,8 +35,11 @@ source units (ASTs) and foreign components:
   does an allocation whose suffix is only there (`common_suffix_not_in_link`,
   with the accepting control `common_both_in_link`).
 
-`EXT` in these comments stands for the C storage-class keyword for external
-linkage, which may not be spelt in Lean source.
+`EXT` in these comments stands for the C storage-class specifier that the
+audit forbids spelling in Lean source (C17 6.7.1). Every declaration
+written with it here is at file scope with no earlier declaration of its
+name in view, so it has external linkage (C17 6.2.2p4; after a visible
+declaration with internal linkage it would take that linkage instead).
 -/
 
 namespace VerifiedCC.Main.ProviderForTests
