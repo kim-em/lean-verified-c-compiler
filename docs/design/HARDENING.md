@@ -931,8 +931,8 @@ design note before its first PR*.
   TRUSTED 7a (#879), vacuous for every compiled body (what it refuses
   today is an unchecked inline body in `sharedFunctions`, #880, which
   frozen compilation and a supplied AST record of either producer can
-  carry, holding a VLA allocation or an embedder `__builtin_alloca`
-  call with `allocaDecl`); it is what establishes the static
+  carry, holding a VLA allocation or a `__builtin_alloca` call,
+  lean-c-frontend#365's `Builtin.alloca none none`); it is what establishes the static
   premise below for every unit the flag covers. The refusal is a driver
   gate (`CUnit.dynAllocGate`: trusted driver code, re-run on replay from
   the recorded setting) of the AST predicate `VerifiedCC.C.hasDynAlloc`

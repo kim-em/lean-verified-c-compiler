@@ -115,6 +115,9 @@ structure ARel (fa : Cfg.FAct) (a : Act) : Prop where
   top : fa.base ≤ FL.top
   lo : FL.stackLo + fa.fl.size ≤ fa.base
   heap : a.heap = fa.heap
+  /-- The flat stack pointer is the static frame's floor, `Mx`'s
+  (`Cfg.FAct.SpStatic`; selection refuses the dynamic allocations). -/
+  spFloor : fa.SpStatic
 
 /-- `body` and `term` are the rest of a block of `fn`. -/
 def BodyOf (fn : Cfg.Func) (body : List Cfg.Inst) (term : Cfg.Term) : Prop :=
@@ -178,9 +181,10 @@ theorem Act.inSlot_eq {a : Act} {fa : Cfg.FAct} (hs : a.fn.slots = fa.fn.slots) 
 theorem ARel.reserved {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a) :
     a.reserved = fa.reserved := by
   have hs : a.fn.slots = fa.fn.slots := by rw [h.fn]; rfl
+  have hsp : fa.sp = fa.base - fa.fl.size := h.spFloor.1
   funext x
-  simp only [Act.reserved, Cfg.FAct.reserved, Act.sp, Cfg.FAct.sp, Act.inSlot_eq hs h.on.base h.on.frame,
-    h.on.base, h.on.frame]
+  simp only [Act.reserved, Cfg.FAct.reserved, Cfg.FAct.inDyn, h.spFloor.2, List.any_nil, Bool.not_false,
+    Bool.and_true, Act.sp, hsp, Act.inSlot_eq hs h.on.base h.on.frame, h.on.base, h.on.frame]
   by_cases h1 : fa.base - fa.fl.size ≤ x <;> by_cases h2 : x < fa.base <;> simp [h1, h2]
 
 theorem FrRel.reserved {gs : List Cfg.Unit} {FL : FlatLayout} {mf : Mx.Frame} {ff : Cfg.FFrame}
@@ -189,9 +193,14 @@ theorem FrRel.reserved {gs : List Cfg.Unit} {FL : FlatLayout} {mf : Mx.Frame} {f
   | internal ha _ => exact ha.reserved
   | pending ha _ _ => exact ha.reserved
 
+theorem ARel.sp_le {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act}
+    (h : ARel gs opt FL fa a) : fa.sp ≤ fa.base := by
+  have : fa.sp = fa.base - fa.fl.size := h.spFloor.1
+  omega
+
 theorem ARel.sp {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a) :
     a.sp = fa.sp := by
-  simp only [Act.sp, Cfg.FAct.sp, h.on.base, h.on.frame]
+  simp only [Act.sp, h.on.base, h.on.frame]; exact h.spFloor.1.symm
 
 theorem StkRel.reserved_at {gs : List Cfg.Unit} {FL : FlatLayout} (x : Nat) :
     ∀ {stk : List Mx.Frame} {fstk : List Cfg.FFrame}, StkRel gs FL stk fstk →

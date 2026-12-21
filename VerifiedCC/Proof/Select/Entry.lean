@@ -294,7 +294,7 @@ theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a :
         simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hdp
         obtain ⟨hid, hsz⟩ := hdp
         subst hid
-        obtain ⟨o', ho', hdo, hof, -⟩ := hfl.slot d hd
+        obtain ⟨o', ho', hdo, hof, -⟩ := hfl.slot8 d hd
         rw [ho] at ho'
         obtain rfl : o = o' := Option.some.inj ho'
         have hoB : o ≤ a.base := by omega
@@ -380,7 +380,7 @@ theorem bindParams_some {FL : FlatLayout} {fn : Cfg.Func} {fl : FrameLayout} {B 
       simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hdp
       obtain ⟨hid, hsz⟩ := hdp
       subst hid
-      obtain ⟨o, ho, hdo, hof, -⟩ := hfl.slot d hd
+      obtain ⟨o, ho, hdo, hof, -⟩ := hfl.slot8 d hd
       have hw8 : t'.width / 8 = (width t').bytes := (width_bytes t').symm
       obtain ⟨m₁, hw⟩ := writeBytes_some (m := m) (a := B - o) (bs := Flat.bytesOf x (t'.width / 8)) (by
         intro i hi

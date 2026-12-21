@@ -131,11 +131,17 @@ instructions that follow, and any line row the assembler writes for it
 goes into `.debug_line` (one with no instruction after it in its section
 gives none), which the model does not describe either; the file table
 it numbers into (`Program.files`) is a field of the program, not an
-item. -/
+item. Nor does a `.comm` item (`Item.comm`): it prints the `.comm`
+directive of a common symbol in the section instead of after the
+sections, and occupies no bytes in it; the symbol is the program's
+(`Object.Models`' `noLocalCommon`, `noCommonLabel`, `SymDef.Models`),
+and for a global common its position changes nothing the assembler
+allocates. -/
 def itemsModel : Nat → List (Item X86Asm.x86_64) → Option (List Link.SDir)
   | _, [] => some []
   | pos, .cfi _ :: its => itemsModel pos its
   | pos, .loc _ _ _ :: its => itemsModel pos its
+  | pos, .comm _ :: its => itemsModel pos its
   | pos, it :: its => do
     let d ← itemDir pos it
     let ds ← itemsModel (pos + d.size) its
@@ -163,27 +169,57 @@ structure ObjSection.Models (s : ObjSection) (sec : Section X86Asm.x86_64) : Pro
   dirs : itemsModel 0 sec.items = some s.dirs
   align : s.align = alignOf sec.items
 
+/-- **The form of a definition is its symbol's** (docs/design/COMMONS.md,
+section 4): a `regular` definition is a symbol defined at a label
+(`Definition.atLabel`), and a `common a` one is a common symbol
+(`Definition.common`, `.comm`) of alignment `a`, by a model row that is
+not weak and an object; `SymDef.Models`' `binding` and `type` relate
+those flags to the symbol's (so the symbol is global and an object). Its
+size is `SymDef.Models.size`'s. -/
+def SymDef.FormModels (d : Link.SymDef) (sym : Symbol) : Prop :=
+  match sym.definition, d.form with
+  | some (.atLabel ..), .regular => True
+  | some (.common _ a), .common a' => a = a' ∧ d.weak = false ∧ d.func = false
+  | _, _ => False
+
 /-- A symbol definition of the model is the program's symbol `sym`: its
-name, binding and type, and its size (`.size`), which for a size up to
-an end label is the size of the directives between the two labels (`0`
-if the end label is the symbol's own). -/
+name, binding and type, its form (`SymDef.FormModels`), and its size
+(`.size`, or a common's size), which for a size up to an end label is
+the size of the directives between the two labels (`0` if the end label
+is the symbol's own). -/
 structure SymDef.Models (sections : List ObjSection) (d : Link.SymDef) (sym : Symbol) : Prop where
   name : sym.name = d.name
   binding : sym.binding = if d.weak then .weak else .global
   type : sym.type = if d.func then .function else .object
+  form : SymDef.FormModels d sym
   size : match sym.definition with
     | some (.atLabel (.bytes n) _) => n = d.size
     | some (.atLabel (.untilLabel e) _) => (e = d.name ∧ d.size = 0) ∨ ∃ s ∈ sections, ∃ pre mid post,
         s.dirs = pre ++ ⟨.label d.name, 0⟩ :: mid ++ ⟨.label e, 0⟩ :: post ∧ (mid.map (·.size)).sum = d.size
-    | _ => False
+    | some (.common n _) => n = d.size
+    | none => False
+
+/-- **No model section has a label of a common symbol** of the program
+(`Symbol.isCommon`): the linker allocates a common's storage, and a
+label of its name in the object would be a second definition of it
+(`Link.SymDef.commonValid`). -/
+def Object.noCommonLabel (asm : VerifiedAsm.Program X86Asm.x86_64) (sections : List ObjSection) : Prop :=
+  ∀ sym ∈ asm.symbols, sym.isCommon = true → ∀ s ∈ sections, ∀ x ∈ s.dirs, x.directive ≠ .label sym.name
 
 /-- **The model is the program's** (decision 53): the sections are the
 program's, in order, each named once (the assembler concatenates
 sections of one name, which the model does not), and the symbol
 definitions are exactly its defined symbols of non-local binding, each
-named once. The program has no common symbols (`.comm`), whose storage
-the assembler allocates outside its sections, and each section's start
-label is a symbol it keeps. -/
+named once, global commons (`.comm`) included, each with its form
+(`SymDef.FormModels`; docs/design/COMMONS.md, section 4). No section
+has a label of a common symbol (`Object.noCommonLabel`). The program has
+no local common (`.local` then `.comm`), whose storage the assembler
+allocates in the object's own `.bss`, outside the model's items, and
+each section's start label is a symbol it keeps. The correspondence is
+exact for a program whose symbols have distinct names, as
+`Object.checked` gives (`Program.check`); in the bare predicate, two
+program symbols of one name may both be accounted for by one model row
+(`globals`), whose form and size `syms` checks against only one of them. -/
 structure Object.Models (asm : VerifiedAsm.Program X86Asm.x86_64) (sections : List ObjSection)
     (defs : List Link.SymDef) : Prop where
   length : sections.length = asm.sections.length
@@ -193,7 +229,8 @@ structure Object.Models (asm : VerifiedAsm.Program X86Asm.x86_64) (sections : Li
   defNames : (defs.map (·.name)).Nodup
   globals : ∀ sym ∈ asm.symbols, sym.binding ≠ .local → sym.definition.isSome →
     ∃ d ∈ defs, d.name = sym.name
-  noCommon : ∀ sym ∈ asm.symbols, sym.isCommon = false
+  noLocalCommon : ∀ sym ∈ asm.symbols, sym.isCommon = true → sym.binding ≠ .local
+  noCommonLabel : Object.noCommonLabel asm sections
   /-- Each section's start label is a defined local symbol, so the
   assembler keeps it and the driver finds the section's placement
   through it. -/
