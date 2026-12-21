@@ -199,7 +199,7 @@ plan = "the-compiler"
 milestone = "4 (language slices)"
 prs = []
 issues = []
-note = "block-scope statics are in since #711 (name.N, labelled tag.name.N), but for one whose identifier is str or one Names.nameOk refuses; no PR is open for what remains"
+note = "block-scope statics are in since #711 (name.owner.N since lean-c-frontend#405, labelled tag.name.owner.N), but for one whose identifier is str or one Names.nameOk refuses; no PR is open for what remains"
 
 [[unblocker]]
 id = "driver"
@@ -507,7 +507,7 @@ unblocker = "functions"
 # String literals are in the slice, as expressions and as addresses in
 # static initialisers: in ordinary source a literal's object is refused
 # only when a declaration has its name as an assembler name
-# (`__asm__(".str.0")`), a naming clash; the catch-all also takes the
+# (`__asm__(".str.main.0")`), a naming clash; the catch-all also takes the
 # other slice.string reasons (a literal of 2 ^ 32 code units or more).
 [[rule]]
 code = "slice.string"
@@ -518,6 +518,15 @@ unblocker = "names"
 [[rule]]
 code = "slice.type"
 type = "\\baligned\\("
+unblocker = "attributes"
+
+# A GNU may_alias type ('may_alias int', lean-c-frontend#480), first, as
+# an aligned one: refused in any type by the slice's qualifiers
+# (Slice.sliceQuals), and with its own code in the unit's declarations
+# and table (Slice.checkMayAlias, below).
+[[rule]]
+code = "slice.type"
+type = "\\bmay_alias\\b"
 unblocker = "attributes"
 
 [[rule]]
@@ -954,6 +963,10 @@ unblocker = "frontend"
 
 [[rule]]
 code = "slice.align"
+unblocker = "attributes"
+
+[[rule]]
+code = "slice.may-alias"
 unblocker = "attributes"
 
 # The builtin nodes of lean-c-frontend f8a2f9da (#230, #195) that the

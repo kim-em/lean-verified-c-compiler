@@ -141,7 +141,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `650ee909` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `d4fe3bf7` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -259,7 +259,7 @@ this implementation, not of C:
 * `Frontend.Names` (`VerifiedCCSpec/Frontend/Names.lean`): every symbol of
   the unit (the objects and functions it defines, or declares and uses,
   and the symbols its initialisers take the address of, other than the
-  unit's string literals' `.str.N`, which `Slice.stringsOk` checks) is an
+  unit's string literals' `.str.owner.N`, which `Slice.stringsOk` checks) is an
   ASCII identifier that is neither `_GLOBAL_OFFSET_TABLE_` nor starts with
   `__vcc_`, and no two objects or functions of the unit share a symbol.
   Identifiers beginning with an underscore and an uppercase letter, or
@@ -275,14 +275,17 @@ this implementation, not of C:
   compiler's `tag.name` labels of internal symbols. The one dotted
   symbol taken is a block-scope static object's (6.2.4p3, no linkage,
   6.2.2p6; `Names.blockStatic`): the frontend lifts it to a global
-  `name.N` (its identifier, `.` and a number unique in the unit), a
+  `name.owner.N` (its identifier, `.`, its owner, the function
+  definition it is in, `.` and a number unique within the owner,
+  lean-c-frontend#405; an owner that is not an identifier, such as a
+  later definition's `f.def1`, is refused, `Slice.ownedTail`), a
   definition with one block-scope `static` declaration, labelled
-  `tag.name.N`, as an object and as an address in an initialiser.
+  `tag.name.owner.N`, as an object and as an address in an initialiser.
   Its semantics is that of any static of the unit (one object,
   initialised before startup, alive for the whole execution, C17
   6.2.4p3; *The startup state*, `InitMem`),
   so the lift adds no undefined behaviour. One identifier is refused,
-  `str`: `tag.str.N` is the label `tag'..str.N` of a string literal of
+  `str`: `tag.str.f.N` is the label `tag'..str.f.N` of a string literal of
   another unit when `tag` is `tag'` with a `.` appended, which the
   unit tags `Opts.TagOk` allows (`tests/intake/reject/block-static-str.c`;
   docs/TRUST.md, *Totality's domain*). The frontend gives
@@ -1168,6 +1171,22 @@ undefined (an `int` member of one structure read through a pointer to
 another structure type that overlaps it) is defined here: more defined
 than C, which only restricts the compiler (no type-based alias analysis,
 no assumption that pointers to distinct structure types do not alias). <a id="c17-3"></a>*More defined than C17 (6.5p7): forbids* type-based alias analysis (GCC's `-fstrict-aliasing`, on from `-O2`), the profile field `aliasing` (*The profile and its costs*).
+
+GNU `may_alias` (lean-c-frontend#480: `Quals.mayAlias` on a scalar,
+pointer or `void` type, `Composite.mayAlias` on a structure or union
+defined with it) exempts the accesses through such a type from 6.5p7.
+The intake refuses every type that has it, at any depth, and every
+structure or union of the unit's table defined with it (`slice.may-alias`,
+`Slice.checkMayAlias`, for the unit's declarations and table;
+`Slice.sliceQuals` and `Slice.plainQuals` for the other types, the target
+of a pointer cast, `slice.type`; tests/intake/reject/may-alias-*.c), a
+restriction outside C17, which has no such attribute. The
+semantics itself would need no change, since it enforces no effective
+types, but the intake reads 6.5p7 in one place: `slice.call-order`'s
+`Slice.mayMeet` takes two accesses of different sizes, neither a byte
+access, never to meet (`Slice.sizeMayAlias`), which a may-alias lvalue
+falsifies; and the semantics compares types with their qualifiers, which
+now include `mayAlias` (`QualType.same`).
 
 ### Alignment
 
@@ -10486,7 +10505,7 @@ A string literal is an array object of static storage duration, of
 (`L`, `int` on x86-64), `char16_t` (`u`, `unsigned short`) or `char32_t`
 (`U`, `unsigned int`), holding the literal's code units and a
 terminating null (C17 6.4.5p6). The frontend gives each unit's literals
-as `StringData` (a symbol `.str.N` of the unit, the element type and the
+as `StringData` (a symbol `.str.owner.N` of the unit, lean-c-frontend#405, the element type and the
 code units, null included; adjacent literals already concatenated,
 6.4.5p5), and an occurrence of a literal as `stringLit` of its symbol.
 
@@ -10512,9 +10531,9 @@ stays private (`str_startup_witness`). `InitMem` fixes no particular
 address. The statements' initial states (`Main.ImageMem`, ledger
 decision 49:d) count the blocks of the static objects
 (`Linked.statics`: the symbols, then the literals, each named
-`⟨some u, ".str.N"⟩` after its unit), and put each at its label's
+`⟨some u, ".str.owner.N"⟩` after its unit), and put each at its label's
 address in the link: for a literal the label its unit's object gives
-it, `tag..str.N` (`Main.imageLabel`, `Open.localLabel`), revealed or not
+it, `tag..str.owner.N` (`Main.imageLabel`, `Open.localLabel`), revealed or not
 (`Main.pins`, which the initial memory records, `Main.pin`). The
 compiler emits each retained literal at that label (`Lower.strGlobal`,
 in `.rodata`), and its proofs relate the literal's startup block
@@ -10686,24 +10705,27 @@ startup memory holds them like any other static initialiser.
 * A literal as an expression in a function body is in the intake: the
   compiler gives each of a unit's `StringData` entries that survive
   `Slice.prune` a read-only object of the unit (`Lower.strGlobal`, of
-  its code units), emitted in `.rodata` at the label `tag..str.N`
+  its code units), emitted in `.rodata` at the label `tag..str.owner.N`
   (`Main.imageLabel`, ledger decision 49:d), and lowers `stringLit` to
   its address. `InSlice.strings` (`slice.string`, `Slice.stringsOk`)
   refuses a unit whose literal objects are not as the compiler emits
   them: a literal whose symbol a declaration of the unit has, or an
   earlier literal of the unit, an empty one, one of `2 ^ 32` code
   units or more, one whose element type is not 1, 2 or 4 bytes wide or
-  whose code units do not fit it, or one not named `.str.N` with `N`
-  decimal (`Slice.litName`); the frontend gives none of these, except
-  that when a declaration's assembler name is a literal's
-  (`extern int x __asm__(".str.0");`) it renames the literal
-  (`.str.0.1`), which `Slice.litName` refuses. A
+  whose code units do not fit it, or one not named `.str.owner.N`, the
+  owner an identifier and `N` decimal (`Slice.litName`,
+  `Slice.ownedTail`); the frontend gives none of these, except that when
+  a declaration's assembler name is a literal's (`extern int x
+  __asm__(".str.main.0");`) it renames the literal (`.str.main.0.0`),
+  and it names a literal by a later definition (`.str.f.def1.0`, after a
+  `gnu_inline` one) or a declaration (`.str.f.decl0.0`), all of which
+  `Slice.litName` refuses, a restriction. A
   literal's address in a static initialiser (`static char *p = "hi";`)
   is in the intake: `Frontend.Names` checks the symbols an initialiser
   takes the address of other than the unit's literals' (`Names.isLit`),
   whose names `Slice.stringsOk` checks instead, and the compiler emits
   the address word as a relocation against the unit's internal object of
-  the literal, labelled `tag..str.N` (`Emit.refLabel`, `refInternal`;
+  the literal, labelled `tag..str.owner.N` (`Emit.refLabel`, `refInternal`;
   `Main.DataImageProof.refLabel_addr`). An array
   initialised from a literal is in the intake (docs/design/SLICES.md,
   *Arrays initialised from string literals*), by two paths (a later
@@ -10995,7 +11017,14 @@ so they are paired in order (DriverTests `link_compat_c17`; the driver's
 guard on atomic members refuses them anyway), or where the 64-bit hashes by which a key
 records its nested anonymous members' keys collide (`canonKey`): such
 units are refused, the check being
-sound, not complete. Enumerated types are
+sound, not complete. The frontend's own linking marks an incomplete
+entry that units complete differently elsewhere as compatible with each
+of those completions (`Composite.linkedForward`,
+`Compatible.linkedTag`, lean-c-frontend#495, as 6.2.7p1 allows:
+compatibility across units is not transitive); the intake takes single
+units, whose tables list none, and refuses an entry that lists any
+(`Slice.checkIncomplete`), so the slice's typing compares composite
+types by entry alone. Enumerated types are
 compared through their entries too (`Linked.enumRel`, `enumMatch`;
 6.2.7p1): across units, the same tag (or none for both) and, if both are
 complete, the same constants, names and values, in any order (a

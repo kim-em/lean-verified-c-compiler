@@ -380,7 +380,7 @@ def IntKind.show : IntKind → String
 def Quals.show (q : Quals) : String :=
   (if q.const then "const " else "") ++ (if q.volatile then "volatile " else "") ++
     (if q.restrict then "restrict " else "") ++
-    (if q.align == 0 then "" else s!"aligned({q.align}) ")
+    (if q.align == 0 then "" else s!"aligned({q.align}) ") ++ (if q.mayAlias then "may_alias " else "")
 
 /-- No qualifier, no alignment of an aligned typedef (`Quals.align`,
 GNU `__attribute__((aligned(N)))` on a typedef or at a pointer
@@ -5172,12 +5172,13 @@ def checkMayAlias (p : Program) : Result :=
       (match f.body with
        | some b => b.params.any (fun x => held x.var.type || held x.incoming) || b.locals.any (held ·.type)
        | none => false)
-  let table (msg : String) : Result := { rejections := #[{ id := "slice.may-alias", message := msg }] }
+  let table (d : Composite) (msg : String) : Result :=
+    { rejections := #[{ id := "slice.may-alias", message := msg, loc := d.defRange.map (·.start) }] }
   let comps : Result := p.composites.toList.foldl (fun acc d =>
     if d.mayAlias then
-      acc ++ table s!"the structure or union{tagOf d} is defined with may_alias, outside the slice"
+      acc ++ table d s!"the structure or union{tagOf d} is defined with may_alias, outside the slice"
     else if d.members.any (held ·.type) then
-      acc ++ table s!"a member of the structure or union{tagOf d} has a may_alias type, outside the slice"
+      acc ++ table d s!"a member of the structure or union{tagOf d} has a may_alias type, outside the slice"
     else acc) ok
   let globals : Result := (p.globals.toList ++ p.sharedGlobals.toList).foldl (fun acc g =>
     if held g.type then acc ++ reject "slice.may-alias" g.loc

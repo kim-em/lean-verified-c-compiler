@@ -1857,6 +1857,19 @@ def gPremise (p : Ast.Program) : Bool :=
 /-- A rejection's id, message and position. -/
 def rejOf (r : Slice.Rejection) : String × String × Option SrcPos := (r.id, r.message, r.loc)
 
+/-- The fixture's incomplete entry `s` marked as linked forward to entry
+0 (`Composite.linkedForward`, which only the frontend's linking sets,
+lean-c-frontend#495). -/
+def withLinked (p : Ast.Program) : Ast.Program :=
+  { p with composites := p.composites.map fun d => if d.complete then d else { d with linkedForward := #[0] } }
+
+/-- **No linked forward entry** (`Slice.checkIncomplete`): an entry that
+lists completions of other units is refused, every entry of the table
+whether or not the unit uses it, as no single translation unit has one. -/
+theorem linked_forward_refused : True := by
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withLinked p)).toList.map rejOf) (some [("slice.type", "the structure or union table has an entry 's' that a link made compatible with completions of its tag in other units (linkedForward), which no translation unit has", none)])
+  trivial
+
 theorem incomplete_with_members : True := by
   run_tac expectEq (incompleteProg.map gPremise) (some true)
   run_tac expectEq (incompleteProg.map fun p => (p.composites.any (!·.complete), (Slice.check p).toList.map (·.id))) (some (true, []))

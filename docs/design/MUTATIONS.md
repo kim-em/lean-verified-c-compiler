@@ -1952,8 +1952,8 @@ within the first slice's symbol names (`Frontend.Names`) and bounds
 (`Frontend.Bounds`) compiles. `Names` rejects a symbol of the unit (an
 object or function it defines, or declares and uses, or a symbol an
 initialiser takes the address of other than the unit's string literals'
-`.str.N`, which `Slice.stringsOk` checks) that is not
-an ASCII identifier (or a block-scope static's `name.N`, `name` an
+`.str.owner.N`, which `Slice.stringsOk` checks) that is not
+an ASCII identifier (or a block-scope static's `name.owner.N`, `name` an
 ASCII identifier `Names.nameOk` takes, not `str`), `_GLOBAL_OFFSET_TABLE_` or `__vcc_…` (C17 7.1.3
 reserves both; an `__asm__` label is outside C17), and two entities of
 the unit with one symbol. `Bounds` rejects an object of the unit of
@@ -2472,6 +2472,10 @@ already compiles.
 | `m4s-store-padding` | C/Mem | setBytes: a store clobbers the bytes after it | C/SemTestsStructs `member_store_keeps_padding` | not measured |
 | `m4s-compok-packed` | Frontend/Slice | compOk: packed structures | tests/lean/StructsTests `comp_ok` | not measured |
 | `m4s-incomplete-members` | Frontend/Slice | checkIncomplete: an incomplete table entry that lists members is admitted | tests/lean/StructsTests `incomplete_with_members` | not measured |
+| `m4s-linked-forward` | Frontend/Slice | checkIncomplete: an entry that lists completions of other units (linkedForward) is admitted | tests/lean/StructsTests `linked_forward_refused` | not measured |
+| `m4s-may-alias-composite` | Frontend/Slice | checkMayAlias: a structure or union defined with may_alias is admitted | tests/lean/IntakeTests `may_alias_composite_rejected` | not measured |
+| `m4s-may-alias-held` | Frontend/Slice | QualType.mayAliasHeld: a may_alias qualifier is not seen | tests/lean/IntakeTests `may_alias_rejected` | not measured |
+| `m4s-may-alias-quals` | Frontend/Slice | Slice.sliceQuals: a may_alias type is a slice type | tests/lean/IntakeTests `may_alias_rejected` | not measured |
 | `m4s-compok-fam` | Frontend/Slice | compOk: flexible array members | tests/lean/StructsTests `comp_ok` | not measured |
 | `m4s-compok-empty` | Frontend/Slice | compOk: empty structures | tests/lean/StructsTests `comp_ok` | not measured |
 | `m4s-member-offset-bound` | Frontend/Slice | checkMember: any member offset | tests/lean/StructsTests `member_ok` | not measured |
