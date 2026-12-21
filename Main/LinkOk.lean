@@ -695,6 +695,330 @@ theorem winningDef_foreign (hO : OursOk units ours) {n : Label} (hn : n ∉ defi
     exact LinkWithFacts.find_id hnd' hfi
   · rw [hyd]; exact hd
 
+/-! ### The common allocations -/
+
+theorem foldl_size_eq {n : Label} : ∀ {ds : List Link.SymDef}, (∀ d ∈ ds, d.form = .regular) → ∀ m : Nat,
+    ds.foldl (fun m d => if d.name == n && d.form != .regular then max m d.size else m) m = m
+  | [], _, _ => rfl
+  | d :: ds, h, m => by
+    rw [List.foldl_cons, h d List.mem_cons_self]
+    have : (d.name == n && (Link.SymDef.Form.regular != Link.SymDef.Form.regular)) = false := by
+      simp
+    rw [this, if_neg (by simp)]
+    exact foldl_size_eq (fun d hd => h d (List.mem_cons_of_mem _ hd)) m
+
+/-- Our units request no common, so no allocation has a part of ours. -/
+theorem ourCommonSize_zero (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof)
+    (n : Label) : Link.ourCommonSize (ours ++ foreign) n = 0 := by
+  unfold Link.ourCommonSize
+  apply foldl_size_eq
+  intro d hd
+  obtain ⟨c, hc, hd⟩ := List.mem_flatMap.mp hd
+  obtain ⟨hc, hnf⟩ := List.mem_filter.mp hc
+  rcases List.mem_append.mp hc with h | h
+  · exact hO.regular c h d hd
+  · simp [hF.isForeign c h] at hnf
+
+theorem mem_commonAllocs {cs : List Link.Component} {n : Label} {s o b : Nat}
+    (h : (n, s, o, b) ∈ Link.commonAllocs commons cs) :
+    (∃ a, (n, s, a) ∈ Link.commonResolved cs) ∧ (n, b) ∈ commons ∧ o = Link.ourCommonSize cs n := by
+  unfold Link.commonAllocs at h
+  obtain ⟨⟨n', s', a⟩, hm, he⟩ := List.mem_filterMap.mp h
+  dsimp only at he
+  split at he
+  · rename_i x b' hf
+    simp only [Option.some.injEq, Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := he
+    have hx : (x, b') ∈ commons.filter (·.1 == n') := by rw [hf]; simp
+    obtain ⟨h1, h2⟩ := List.mem_filter.mp hx
+    have : x = n' := by simpa using h2
+    subst this
+    exact ⟨⟨a, hm⟩, h1, rfl⟩
+  · cases he
+
+theorem mem_commonResolved {cs : List Link.Component} {n : Label} {s a : Nat}
+    (h : (n, s, a) ∈ Link.commonResolved cs) :
+    Link.expectedResolution (Link.linkContributions cs) n = some (.commonStorage s a) := by
+  unfold Link.commonResolved at h
+  obtain ⟨n', -, he⟩ := List.mem_filterMap.mp h
+  split at he
+  · rename_i s' a' hr
+    simp only [Option.some.injEq, Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl, rfl⟩ := he
+    exact hr
+  · cases he
+
+theorem filterMap_map_sublist {α β γ : Type} {f : α → Option β} {g : β → γ} {k : α → γ}
+    (h : ∀ a b, f a = some b → g b = k a) : ∀ l : List α, ((l.filterMap f).map g).Sublist (l.map k)
+  | [] => .slnil
+  | a :: l => by
+    cases hf : f a with
+    | none => simp only [List.filterMap_cons, hf, List.map_cons]; exact (filterMap_map_sublist h l).cons _
+    | some b =>
+      simp only [List.filterMap_cons, hf, List.map_cons, h a b hf]
+      exact (filterMap_map_sublist h l).cons_cons _
+
+theorem eraseDups_nodup {α : Type} [BEq α] [LawfulBEq α] : ∀ (l : List α), l.eraseDups.Nodup
+  | [] => List.nodup_nil
+  | a :: l => by
+    rw [List.eraseDups_cons, List.nodup_cons]
+    refine ⟨fun hm => ?_, eraseDups_nodup _⟩
+    rw [List.mem_eraseDups, List.mem_filter] at hm
+    simp at hm
+  termination_by l => l.length
+  decreasing_by exact Nat.lt_succ_of_le (List.length_filter_le _ _)
+
+theorem commonResolved_nodup (cs : List Link.Component) : ((Link.commonResolved cs).map (·.1)).Nodup := by
+  have hs := filterMap_map_sublist (g := fun x : Label × Nat × Nat => x.1) (k := id) (f := fun n =>
+      match Link.expectedResolution (Link.linkContributions cs) n with
+      | some (.commonStorage s a) => some (n, s, a)
+      | _ => none) (by intro a b h; split at h <;> first | (cases h; rfl) | cases h)
+    ((cs.flatMap (·.defs)).map (·.name)).eraseDups
+  rw [List.map_id] at hs
+  exact hs.nodup (eraseDups_nodup _)
+
+theorem commonAllocs_nodup (cs : List Link.Component) : ((Link.commonAllocs commons cs).map (·.1)).Nodup := by
+  have hs := filterMap_map_sublist (g := fun x : Label × Nat × Nat × Nat => x.1) (k := fun x : Label × Nat × Nat => x.1)
+    (f := fun (x : Label × Nat × Nat) => match commons.filter (·.1 == x.1) with
+      | [(_, b)] => some (x.1, x.2.1, Link.ourCommonSize cs x.1, b)
+      | _ => none) (by intro a b h; split at h <;> first | (cases h; rfl) | cases h) (Link.commonResolved cs)
+  exact hs.nodup (commonResolved_nodup cs)
+
+/-- The piece of a common allocation of size `s` at `b` when our units
+have no part of it: foreign `.bss`, labelled `n` at its start. -/
+def cpiece (n : Label) (s b : Nat) : Link.Piece :=
+  { foreign := true, kind := .bss, base := b, dirs := [⟨.label n, 0⟩, Link.blank s] }
+
+theorem cpiece_labels (n : Label) (s b : Nat) : (cpiece n s b).labels = [n] := rfl
+
+theorem cps_eq (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof) :
+    commonPiecesOf commons (ours ++ foreign) =
+      (Link.commonAllocs commons (ours ++ foreign)).flatMap fun x => if 0 < x.2.1 then [cpiece x.1 x.2.1 x.2.2.2] else [] := by
+  unfold commonPiecesOf
+  apply LinkWithFacts.flatMap_congr'
+  intro ⟨n, s, o, b⟩ hx
+  obtain ⟨-, -, ho⟩ := mem_commonAllocs hx
+  rw [ho, ourCommonSize_zero hO hF]
+  unfold Link.commonPiecesFor cpiece
+  by_cases hs : 0 < s <;> simp [hs]
+
+theorem mem_cps (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof) {q : Link.Piece}
+    (hq : q ∈ commonPiecesOf commons (ours ++ foreign)) :
+    ∃ n s o b, (n, s, o, b) ∈ Link.commonAllocs commons (ours ++ foreign) ∧ 0 < s ∧ q = cpiece n s b := by
+  rw [cps_eq hO hF, List.mem_flatMap] at hq
+  obtain ⟨⟨n, s, o, b⟩, hx, hq⟩ := hq
+  dsimp only at hq
+  split at hq
+  · rename_i hs; exact ⟨n, s, o, b, hx, hs, List.mem_singleton.mp hq⟩
+  · cases hq
+
+theorem flatMap_ite_sublist {α β : Type} (p : α → Bool) (g : α → β) : ∀ l : List α,
+    (l.flatMap fun x => if p x then [g x] else []).Sublist (l.map g)
+  | [] => .slnil
+  | a :: l => by
+    simp only [List.flatMap_cons, List.map_cons]
+    cases p a
+    · exact (flatMap_ite_sublist p g l).cons _
+    · exact (flatMap_ite_sublist p g l).cons_cons _
+
+theorem cps_labels_sub (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof) :
+    ((commonPiecesOf commons (ours ++ foreign)).flatMap Link.Piece.labels).Sublist
+      ((Link.commonAllocs commons (ours ++ foreign)).map (·.1)) := by
+  rw [cps_eq hO hF, List.flatMap_assoc]
+  have : ∀ x : Label × Nat × Nat × Nat,
+      ((if 0 < x.2.1 then [cpiece x.1 x.2.1 x.2.2.2] else []).flatMap Link.Piece.labels) =
+        if decide (0 < x.2.1) then [x.1] else [] := by
+    intro x; by_cases h : 0 < x.2.1 <;> simp [h, cpiece_labels]
+  simp only [this]
+  exact flatMap_ite_sublist (fun x : Label × Nat × Nat × Nat => decide (0 < x.2.1))
+    (fun x : Label × Nat × Nat × Nat => x.1) _
+
+/-- A name resolving to common storage is defined by a foreign common. -/
+theorem common_foreign_def (hO : OursOk units ours) {n : Label} {s a : Nat}
+    (h : Link.expectedResolution (Link.linkContributions (ours ++ foreign)) n = some (.commonStorage s a)) :
+    ∃ c ∈ ours ++ foreign, c ∉ ours ∧ ∃ d ∈ c.defs, d.name = n := by
+  obtain ⟨y, hy, hyn, s', hf⟩ := LinkWithFacts.commonStorage_align h
+  obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hy
+  obtain ⟨c, hc, hd, -⟩ := LinkWithFacts.linkInputs_mem hz
+  refine ⟨c, List.mem_of_getElem? hc, fun hco => ?_, z.2, hd, by simpa [Link.SymDef.contribution] using hyn⟩
+  have := hO.regular c hco z.2 hd
+  unfold Link.SymDef.contribution at hf
+  simp only [this] at hf
+  cases hw : z.2.weak <;> simp [hw] at hf
+
+/-! ### The placed pieces -/
+
+/-- What `Apart` reads of a piece. -/
+def pkey (p : Link.Piece) : Nat × Nat × Nat := (p.base, p.hi, p.kind.rank)
+
+def KApart (x y : Nat × Nat × Nat) : Prop :=
+  (x.1 ≤ y.1 → x.2.1 ≤ y.1 ∧ x.2.2 ≤ y.2.2) ∧ (y.1 < x.1 → y.2.1 ≤ x.1 ∧ y.2.2 ≤ x.2.2)
+
+theorem pairwise_apart_iff (l : List Link.Piece) : l.Pairwise Apart ↔ (l.map pkey).Pairwise KApart := by
+  rw [List.pairwise_map]; rfl
+
+/-- `linkWith`'s pieces before sorting: the components', erased
+(`eraseWith`), then the common pieces. -/
+def placedPiecesW (commons : List (Label × Nat)) (cs : List Link.Component) : List Link.Piece :=
+  (cs.zipIdx.flatMap fun x => x.1.pieces.map fun p => Link.eraseWith cs x.2 p x.1) ++ commonPiecesOf commons cs
+
+theorem placedW_fst (cs : List Link.Component) :
+    (LinkWithFacts.placedW commons cs).map (·.1) = Link.sortBy (·.base) (placedPiecesW commons cs) := by
+  unfold LinkWithFacts.placedW
+  rw [LinkWithFacts.sortBy_map_fst (fun y : Link.Piece × Option Nat => y.1.base) (fun p : Link.Piece => p.base)
+    (fun _ => rfl)]
+  congr 1
+  simp only [List.map_append, List.map_flatMap, List.map_map, Function.comp_def, List.map_id']
+  rfl
+
+/-- **A placed piece is one of ours as it is, or foreign and opaque.** -/
+theorem placed_cases (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof)
+    {q : Link.Piece} (hq : q ∈ placedPiecesW commons (ours ++ foreign)) :
+    (q.foreign = false ∧ ∃ c ∈ ours, ∃ p ∈ c.pieces, q = { p with foreign := false }) ∨
+      (q.foreign = true ∧ ∀ d ∈ q.dirs, (∃ l, d = ⟨.label l, 0⟩) ∨ d.directive = .byteArray ByteArray.empty) := by
+  rcases List.mem_append.mp hq with hq | hq
+  · obtain ⟨⟨c, i⟩, hci, hq⟩ := List.mem_flatMap.mp hq
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
+    have hc : (ours ++ foreign)[i]? = some c := by simpa using List.mem_zipIdx_iff_getElem?.mp hci
+    rcases idx_cases hF hc with ⟨-, hc'⟩ | ⟨-, hc', hf⟩
+    · exact .inl ⟨rfl.trans (hO.notForeign c (List.mem_of_getElem? hc')) |>.symm ▸ by
+        rw [eraseWith_foreign, hO.notForeign c (List.mem_of_getElem? hc')], c, List.mem_of_getElem? hc', p, hp,
+        eraseWith_ours hO hF hc' p⟩
+    · refine .inr ⟨by rw [eraseWith_foreign, hf], fun d hd => ?_⟩
+      rcases mem_eraseWith_dirs hd with hd | ⟨hd, -⟩
+      · exact hF.opaqueDirs c (List.mem_of_getElem? hc') p hp d hd
+      · exact .inr hd
+  · obtain ⟨n, s, o, b, -, -, rfl⟩ := mem_cps hO hF hq
+    refine .inr ⟨rfl, fun d hd => ?_⟩
+    simp only [cpiece, List.mem_cons, List.mem_nil_iff, or_false] at hd
+    rcases hd with rfl | rfl
+    · exact .inl ⟨n, rfl⟩
+    · exact .inr rfl
+
+theorem placed_keys (cs : List Link.Component) :
+    (placedPiecesW commons cs).map pkey = (cs.flatMap (·.pieces) ++ commonPiecesOf commons cs).map pkey := by
+  unfold placedPiecesW
+  rw [List.map_append, List.map_append]
+  congr 1
+  rw [List.map_flatMap, List.map_flatMap]
+  have : ∀ x : Link.Component × Nat, (x.1.pieces.map fun p => Link.eraseWith cs x.2 p x.1).map pkey = x.1.pieces.map pkey := by
+    intro x
+    rw [List.map_map]
+    apply List.map_congr_left
+    intro p _
+    simp only [Function.comp_apply, pkey, eraseWith_base, eraseWith_hi, eraseWith_kind]
+  simp only [this]
+  rw [flatMap_fst (fun c : Link.Component => c.pieces.map pkey), List.zipIdx_map_fst]
+
+/-- The labels the link keeps of the components `cs`, the first at index `k`. -/
+def keptOfW (all cs : List Link.Component) (k : Nat) : List Label :=
+  (cs.zipIdx k).flatMap fun x => (x.1.pieces.map fun p => Link.eraseWith all x.2 p x.1).flatMap Link.Piece.labels
+
+theorem keptOfW_ours (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof) :
+    keptOfW (ours ++ foreign) ours 0 = ours.flatMap Link.Component.labels := by
+  unfold keptOfW
+  rw [show ours.flatMap Link.Component.labels = (ours.zipIdx.map Prod.fst).flatMap Link.Component.labels by
+    rw [List.zipIdx_map_fst], ← flatMap_fst]
+  apply LinkWithFacts.flatMap_congr'
+  intro ⟨c, i⟩ hx
+  have hc : ours[i]? = some c := by simpa using List.mem_zipIdx_iff_getElem?.mp hx
+  simp only [List.flatMap_map, Link.Component.labels]
+  apply LinkWithFacts.flatMap_congr'
+  intro p _
+  rw [eraseWith_ours hO hF hc]; rfl
+
+theorem keptOfW_foreign (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof) :
+    keptOfW (ours ++ foreign) foreign ours.length = keptLabels units foreign := by
+  unfold keptOfW keptLabels
+  rw [List.zipIdx_eq_map_add, List.flatMap_map]
+  apply LinkWithFacts.flatMap_congr'
+  intro ⟨c, j⟩ hx
+  have hc : foreign[j]? = some c := by simpa using List.mem_zipIdx_iff_getElem?.mp hx
+  simp only [List.flatMap_map, Link.Component.labels]
+  rw [List.filter_flatMap]
+  apply LinkWithFacts.flatMap_congr'
+  intro p _
+  rw [eraseWith_labels]
+  apply List.filter_congr
+  intro l _
+  exact keeps_foreign hO hF hc l
+
+theorem mem_keptLabels {l : Label} : l ∈ keptLabels units foreign ↔
+    ∃ j c, foreign[j]? = some c ∧ l ∈ c.labels ∧ keepsLabel units foreign j c l = true := by
+  unfold keptLabels
+  simp only [List.mem_flatMap, List.mem_filter]
+  constructor
+  · rintro ⟨⟨c, j⟩, hx, hl, hk⟩
+    exact ⟨j, c, by simpa using List.mem_zipIdx_iff_getElem?.mp hx, hl, hk⟩
+  · rintro ⟨j, c, hc, hl, hk⟩
+    exact ⟨(c, j), List.mem_zipIdx_iff_getElem?.mpr (by simpa using hc), hl, hk⟩
+
+/-- A foreign label of a name the units define does not survive. -/
+theorem kept_not_defined (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof) {l : Label}
+    (h : l ∈ keptLabels units foreign) : l ∉ definedNames units := by
+  intro hd
+  obtain ⟨j, c, hc, hl, hk⟩ := mem_keptLabels.mp h
+  obtain ⟨d, hdc, hdn, hdr⟩ := hF.definedLabels c (List.mem_of_getElem? hc) l hl hd
+  obtain ⟨c', hc', d', hd', rfl⟩ := hO.definedHas l hd
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hc'
+  obtain ⟨x, hx, -, hres, -⟩ := ours_res (foreign := foreign) (commons := commons) (envRet := envRet) (prof := prof)
+    hO hF hi hd'
+  have hil : i < ours.length := (List.getElem?_eq_some_iff.mp hi).1
+  rw [← keeps_foreign hO hF hc] at hk
+  unfold ErasedW Link.keepsLabel at hk
+  have hany : c.defs.any (fun e => e.name == d'.name && e.form == .regular) = true :=
+    List.any_eq_true.mpr ⟨d, hdc, by simp [hdn, hdr]⟩
+  rw [hany, hres] at hk
+  simp only [Bool.true_and, Bool.not_not, beq_iff_eq] at hk
+  omega
+
+/-- **The labels of the placed pieces are distinct.** -/
+theorem placed_labels_nodup (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof) :
+    ((placedPiecesW commons (ours ++ foreign)).flatMap Link.Piece.labels).Nodup := by
+  have he : (placedPiecesW commons (ours ++ foreign)).flatMap Link.Piece.labels =
+      (keptOfW (ours ++ foreign) ours 0 ++ keptOfW (ours ++ foreign) foreign ours.length) ++
+        (commonPiecesOf commons (ours ++ foreign)).flatMap Link.Piece.labels := by
+    unfold placedPiecesW keptOfW
+    rw [List.flatMap_append, List.flatMap_assoc, List.zipIdx_append, List.flatMap_append, Nat.zero_add]
+  rw [he, keptOfW_ours hO hF, keptOfW_foreign hO hF]
+  have hcs := cps_labels_sub hO hF
+  have hcn : ((commonPiecesOf commons (ours ++ foreign)).flatMap Link.Piece.labels).Nodup :=
+    hcs.nodup (commonAllocs_nodup _)
+  have hcin : ∀ l ∈ (commonPiecesOf commons (ours ++ foreign)).flatMap Link.Piece.labels,
+      l ∈ commons.map (·.1) ∧ ∃ s a, (l, s, a) ∈ Link.commonResolved (ours ++ foreign) := by
+    intro l hl
+    obtain ⟨⟨n, s, o, b⟩, hx, rfl⟩ := List.mem_map.mp (hcs.subset hl)
+    obtain ⟨⟨a, ha⟩, hb, -⟩ := mem_commonAllocs hx
+    exact ⟨List.mem_map.mpr ⟨(n, b), hb, rfl⟩, s, a, ha⟩
+  have hKC := hF.labelsNodup
+  rw [List.nodup_append] at hKC ⊢
+  refine ⟨?_, hcn, ?_⟩
+  · rw [List.nodup_append]
+    refine ⟨hO.labelsNodup, hKC.1, ?_⟩
+    intro l hl l' hl' heq
+    subst heq
+    obtain ⟨c, hc, hlc⟩ := List.mem_flatMap.mp hl
+    rcases hO.labelsIn c hc l hlc with h | h
+    · exact hF.labelsApart l hl' h
+    · exact kept_not_defined hO hF hl' h
+  · intro l hl l' hl' heq
+    subst heq
+    obtain ⟨hlc, s, a, hr⟩ := hcin l hl'
+    rcases List.mem_append.mp hl with hl | hl
+    · obtain ⟨c, hc, hlc'⟩ := List.mem_flatMap.mp hl
+      have hres := mem_commonResolved hr
+      obtain ⟨c'', hc''m, hc''o, d'', hd'', hn''⟩ := common_foreign_def hO hres
+      rcases hO.labelsIn c hc l hlc' with h | h
+      · rcases List.mem_append.mp hc''m with h' | h'
+        · exact hc''o h'
+        · exact hF.defsApart c'' h' d'' hd'' (hn'' ▸ h)
+      · obtain ⟨c', hc', d', hd', hn'⟩ := hO.definedHas l h
+        obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hc'
+        obtain ⟨x, -, -, hres', -⟩ := ours_res (foreign := foreign) (commons := commons) (envRet := envRet)
+          (prof := prof) hO hF hi hd'
+        rw [hn', hres] at hres'; cases hres'
+    · exact hKC.2.2 l hl l hlc rfl
+
 end link
 
 end VerifiedCC.Main.LinkOk
