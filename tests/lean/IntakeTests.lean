@@ -3276,3 +3276,30 @@ function type is the slice's, refused for another reason (here
   (fun ms => ms.any fun m => m.startsWith "the called pointer has type" && holds m "without a prototype") == some true
 #guard (msgs? "int (* volatile p)(int); int main(void) { return p(1); }").map
   (fun ms => ms.any (holds · "though its function type is the slice's")) == some true
+
+/-! The reserved builtin names (`Slice.checkBuiltinNames`, fn-ptr F3a's
+twenty-fourth review): the `alias` targets, own and shared, which no C
+source the frontend accepts reaches alone (it refuses an alias of an
+undefined name, and a definition of a builtin's name is refused by its
+name), and a symbol given by a label. -/
+private def aliasFn (t : String) (own : Bool) : FunctionDecl :=
+  if own then { mkFn "f" "t.c" .external [] #[] ret0 with ownAttrs := some { aliasOf := some t } }
+  else { mkFn "f" "t.c" .external [] #[] ret0 with attrs := { aliasOf := some t } }
+#guard idsOf (checkBuiltinNames (unit #[aliasFn "__builtin_abs" false])).rejections == ["slice.builtin"]
+#guard idsOf (checkBuiltinNames (unit #[aliasFn "__builtin_abs" true])).rejections == ["slice.builtin"]
+#guard idsOf (checkBuiltinNames (unit #[aliasFn "g" false])).rejections == []
+#guard idsOf (checkBuiltinNames { unit #[] with sharedFunctions := #[aliasFn "__builtin_abs" false] }).rejections
+  == ["slice.builtin"]
+#guard idsOf (checkBuiltinNames
+    (unitG #[{ mkGlob "g" intQ with attrs := { aliasOf := some "__builtin_x" } }] #[])).rejections == ["slice.builtin"]
+#guard idsOf (checkBuiltinNames
+    (unitG #[{ mkGlob "g" intQ with ownAttrs := some { aliasOf := some "__builtin_x" } }] #[])).rejections
+  == ["slice.builtin"]
+#guard idsOf (checkBuiltinNames { unit #[] with sharedGlobals := #[{ mkGlob "g" intQ with symbol := "__builtin_x" }] }).rejections
+  == ["slice.builtin"]
+#guard idsOf (checkBuiltinNames { unit #[fnSym "__builtin_abs"] with typedefs := #[("__builtin_t", intQ)] }).rejections
+  == ["slice.builtin", "slice.builtin"]
+-- A file-scope typedef name (no position in the AST, so not a reject
+-- fixture, whose diagnostics are located) and, in a block, none.
+#guard ids? "typedef int __builtin_xyz; int main(void) { __builtin_xyz v = 0; return v; }" == some ["slice.builtin"]
+#guard ids? "int main(void) { typedef int __builtin_xyz; __builtin_xyz v = 0; return v; }" == some []

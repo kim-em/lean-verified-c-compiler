@@ -4623,10 +4623,10 @@ if [ -f "$e" ] && grep -F -- "$root/tests/intake/reject/fnptr-qual-call.c:9:" "$
      | grep -E -- ': error: the called pointer .*: it points to a qualified function type, .*\[slice\.type\]$' >/dev/null; then
   pass "intake: fnptr-qual-call.c's call through the pointer is refused at line 9, naming the qualified function type"
 else fail "intake: fnptr-qual-call.c: no slice.type for the called pointer at line 9: $(head -3 "$e" 2>/dev/null)"; fi
-# The same for the use's or the declaration's own diagnostic in eight
+# The same for the use's or the declaration's own diagnostic in eleven
 # more fixtures, each of which another diagnostic could otherwise satisfy
-# (fn-ptr F3a's twenty-first and twenty-third reviews): FILE:LINE, then
-# the pattern.
+# (fn-ptr F3a's twenty-first, twenty-third and twenty-fourth reviews):
+# FILE:LINE, then the pattern.
 while IFS='|' read -r fx ln pat; do
   e="$out/reject-$fx.err"
   if [ -f "$e" ] && grep -F -- "$root/tests/intake/reject/$fx:$ln:" "$e" | grep -E -- "$pat" >/dev/null; then
@@ -4641,6 +4641,9 @@ fnptr-builtin-static.c|6|: error: the address of the GNU builtin '__builtin_putc
 fnptr-builtin-table.c|7|: error: the address of the GNU builtin '__builtin_abs' is outside the slice .*\[slice\.builtin\]$
 fnptr-builtin-shared.c|9|: error: an explicit declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
 builtin-shared-objptr.c|6|: error: an explicit declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-object.c|6|: error: a declaration of the object '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-object-label.c|5|: error: the object 'x' has the __asm__ label '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-shared-object.c|6|: error: a declaration of the object '__builtin_xyz', a GNU builtin's reserved name .*\[slice\.builtin\]$
 PINS
 # The string fixtures' refusals end normally: status 1 and the driver's
 # summary last. The designated volatile one is refused by the driver
