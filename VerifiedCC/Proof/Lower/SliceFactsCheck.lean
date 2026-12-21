@@ -58,6 +58,20 @@ theorem foldl_empty' {α : Type} (st : Result → α → Result)
 theorem reject_ne (id : String) (loc : SrcPos) (msg : String) : (reject id loc msg).rejections.isEmpty = false :=
   rfl
 
+/-- A result beginning with a rejection has a rejection (a VLA node's
+refusal, with its operands' checks beside it, `checkExpr`). -/
+theorem reject_append_ne (id : String) (loc : SrcPos) (msg : String) (a : Result) :
+    (reject id loc msg ++ a).rejections.isEmpty = false := by
+  show (#[_] ++ a.rejections).isEmpty = false
+  simp
+
+theorem reject_append_ne' (id : String) (loc : SrcPos) (msg : String) (a : Result) :
+    (reject id loc msg ++ a).rejections ≠ #[] := by
+  intro h
+  have := reject_append_ne id loc msg a
+  rw [h] at this
+  cases this
+
 /-- A result ending in a rejection has a rejection. -/
 theorem append_reject_ne (a : Result) (id : String) (loc : SrcPos) (msg : String) :
     (a ++ reject id loc msg).rejections.isEmpty = false := by
@@ -66,6 +80,18 @@ theorem append_reject_ne (a : Result) (id : String) (loc : SrcPos) (msg : String
   · rw [rej_append] at h
     have := (isEmpty_append.1 h).2
     rw [reject_ne] at this
+    cases this
+
+/-- A `vlaExit` statement is refused (`slice.vla`), its jump's checks beside
+the refusal. -/
+theorem vlaExit_ne (loc : SrcPos) (names : Array String) (j : Stmt) (fl : Bool) :
+    (checkStmt loc (.vlaExit names j) fl).rejections.isEmpty = false := by
+  cases h : (checkStmt loc (.vlaExit names j) fl).rejections.isEmpty
+  · rfl
+  · simp only [checkStmt] at h
+    rw [rej_append, isEmpty_append] at h
+    have := h.1
+    rw [append_reject_ne] at this
     cases this
 
 /-- The facts of an object of the slice (`checkLocal`): an object of

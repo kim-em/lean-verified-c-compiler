@@ -147,7 +147,7 @@ open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne)
 variably modified object: it leaves `vmLive` as it is. -/
 theorem after_slice {loc : SrcPos} {s : Stmt} (h : (Slice.checkStmt loc s true).rejections.isEmpty = true)
     (l : Live) : l.after s = l := by
-  cases s <;> first | rfl | simp [Slice.checkStmt, reject_ne] at h
+  cases s <;> first | rfl | simp [Slice.checkStmt, reject_ne, VerifiedCC.Proof.Lower.SliceCheck.reject_append_ne] at h | (rw [VerifiedCC.Proof.Lower.SliceCheck.vlaExit_ne] at h; cases h)
 
 theorem exprScoped_of {Γ : Env} {inScope : List String} (hvm : NoVLA Γ) (hsc : ∀ x ∈ Γ.scope, x ∈ inScope)
     {e : Expr} (hw : ExprWT Γ e) : Typed.exprScoped inScope e = true := by
@@ -244,10 +244,9 @@ theorem scoped_of : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List Str
   | .vlaBound .., _, _, _, _, _, _, hc | .vlaAlloc .., _, _, _, _, _, _, hc | .vlaFree _, _, _, _, _, _, _, hc
   | .vmDecl _, _, _, _, _, _, _, hc | .vmStatic .., _, _, _, _, _, _, hc
   | .asm .., _, _, _, _, _, _, hc | .pragma _, _, _, _, _, _, _, hc | .computedGoto _, _, _, _, _, _, _, hc => by
-    simp [Slice.checkStmt, reject_ne] at hc
+    simp [Slice.checkStmt, reject_ne, VerifiedCC.Proof.Lower.SliceCheck.reject_append_ne] at hc
   | .vlaExit .., _, _, _, _, _, _, hc => by
-    simp only [Slice.checkStmt] at hc
-    rw [VerifiedCC.Proof.Lower.SliceCheck.append_reject_ne] at hc
+    rw [VerifiedCC.Proof.Lower.SliceCheck.vlaExit_ne] at hc
     cases hc
 
 theorem scopedList_of : ∀ (ss : List Stmt) {Γ : Env} {loc : SrcPos} {inScope : List String}, StmtsWT Γ ss →
@@ -263,7 +262,7 @@ theorem scopedList_of : ∀ (ss : List Stmt) {Γ : Env} {loc : SrcPos} {inScope 
         show (n, true) ∉ Γ.vmLive.after s
         rw [after_slice hc.1]; exact hvm.vm n, hvm.inl⟩
       exact ⟨(scoped_of s h1 hvm hsc hc.1 :), (scopedList_of ss h2 hvm' hsc hc.2 :)⟩
-    all_goals simp [Slice.checkStmt, reject_ne] at hc
+    all_goals simp [Slice.checkStmt, reject_ne, VerifiedCC.Proof.Lower.SliceCheck.reject_append_ne', rej_append, Slice.reject] at hc
 end
 
 end VerifiedCC.Proof.WellTyped

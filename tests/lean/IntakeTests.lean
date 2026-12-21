@@ -2315,8 +2315,8 @@ private def vlaPtrLv : Expr :=
 /-- The frontend's three VLA nodes are refused by their own rule
 (`slice.vla`), not only by their operands' types; the updates on a
 modifiable pointer-to-VLA lvalue, as the frontend builds them. The
-decision-72 traversals (`Slice.ExprNode.facts`) do not count these nodes'
-own writes, which is sound only while this refusal stands. -/
+decision-72 traversals (`Slice.ExprNode.facts`) count the updates' own
+read and write (`vla_update_facts` below). -/
 theorem vla_nodes_forbidden :
     ((ExprNode.forbidden? (.vlaBoundExpr "__vla_bound.0" (ex (.intConst 1) ulQ) (ex (.intConst 1) ulQ))).map (·.1),
       (ExprNode.forbidden? (.vmPtrCompoundAssign vlaPtrLv (ex (.intConst 1) ulQ)
@@ -2532,7 +2532,9 @@ out of the statement expression would free the arrays though it stays in
 their scope (docs/C-SEMANTICS.md, *Not covered, stuck*), besides the
 `vlaExit`'s own refusal, also inside a compound literal's initialiser
 (`return (int){ ({ goto out; 0; }) };`); `return 0;` there has the
-latter only. -/
+latter only. The returned value is checked beside them (pre-7b-4a), so
+the statement expression and the compound literal are refused for
+themselves too. -/
 def vlaRet (e : Expr) : Program := withP #[.vlaExit #["a"] (.ret (some e))]
 
 theorem vla_ret_stmt_expr_rejected :
@@ -2541,9 +2543,11 @@ theorem vla_ret_stmt_expr_rejected :
         intQ))).toList.map (·.message),
       (check (vlaRet i0)).toList.map (·.message)) =
       (["a return whose value has a statement expression, in the scope of a variable length array, is outside the slice: a jump out of the statement expression would free the arrays though it stays in their scope",
-        "variable length arrays and variably modified types are outside the slice"],
+        "variable length arrays and variably modified types are outside the slice",
+        "statement expressions are outside the slice"],
        ["a return whose value has a statement expression, in the scope of a variable length array, is outside the slice: a jump out of the statement expression would free the arrays though it stays in their scope",
-        "variable length arrays and variably modified types are outside the slice"],
+        "variable length arrays and variably modified types are outside the slice",
+        "compound literals are outside the slice"],
        ["variable length arrays and variably modified types are outside the slice"]) := by
   decide +kernel
 
@@ -3370,3 +3374,176 @@ theorem unproto_param_passed :
       (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.function",
       (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.type") = (true, false, true) := by
   decide +kernel
+
+/-! ### The VLA statements' and nodes' operands (pre-7b-4a)
+
+While `slice.vla` refuses every VLA statement and node, the intake's
+other checks reach the expressions only those statements and nodes
+contain (docs/design/VLA.md, section 3.1, *The ordinary traversal*, *The
+composite walkers*, *The decision-72 passes*): a bound, a canonical size,
+a stride, the value of a `vlaExit` return. Each fixture asserts the
+operand's own diagnostic beside `slice.vla`, with a control whose
+operand is in the slice. -/
+
+/-- The rejections of `check`, with their messages. -/
+private def msgs? (src : String) : Option (List (String × String)) :=
+  (elab? src).map fun p => (check p).toList.map fun r => (r.id, r.message)
+
+/-- `check` reports `slice.vla`, and a rejection `id` whose message
+contains `frag`. -/
+private def vlaAnd (id frag : String) (src : String) : Bool :=
+  match msgs? src with
+  | some rs => rs.any (fun r => r.1 == id && (r.2.splitOn frag).length > 1) && rs.any (·.1 == "slice.vla")
+  | none => false
+
+/-- `check` reports `slice.vla`, and no rejection `id`. -/
+private def vlaOnly (id : String) (src : String) : Bool :=
+  match ids? src with
+  | some rs => rs.contains "slice.vla" && !rs.contains id
+  | none => false
+
+private def ldCall : String := "a call has type 'long double'"
+
+-- The ordinary traversal (`checkStmt`, `checkExpr`): a call of a
+-- `long double` function, outside the slice, only in a declarator's bound
+-- (`vlaBound`), a type name's bound (`vlaBoundExpr`), a `vmPtrAdd`'s index
+-- and a `vlaExit` return.
+#guard vlaAnd "slice.type" ldCall "long double g(void); int f(void) { int a[(g(), 1)]; return sizeof a; }"
+#guard !vlaAnd "slice.type" ldCall "int g(void); int f(void) { int a[(g(), 1)]; return sizeof a; }"
+#guard vlaAnd "slice.type" ldCall "long double g(void); int f(void) { return (int)sizeof(int[(g(), 1)]); }"
+#guard !vlaAnd "slice.type" ldCall "int g(void); int f(void) { return (int)sizeof(int[(g(), 1)]); }"
+#guard vlaAnd "slice.conv" "from 'long double'" "long double g(void); int f(int n, int (*p)[n]) { return (p + (int)g()) != 0; }"
+#guard !vlaAnd "slice.conv" "from 'long double'" "long g(void); int f(int n, int (*p)[n]) { return (p + (int)g()) != 0; }"
+#guard vlaAnd "slice.type" ldCall "long double g(void); int f(int n) { int a[n]; a[0] = 1; return (int)g(); }"
+#guard !vlaAnd "slice.type" ldCall "long g(void); int f(int n) { int a[n]; a[0] = 1; return (int)g(); }"
+
+/-- The VLA statements' operands, on hand-built ASTs: a `long double`
+operand (`ld0`) only there is refused for its type (`slice.type`) beside
+the VLA refusal, an `int` one (`i0`) is not. -/
+theorem vla_bound_operand_checked :
+    (idsOf (check (inBody #[.vlaBound "b" ld0])), idsOf (check (inBody #[.vlaBound "b" i0]))) =
+      (["slice.vla", "slice.type"], ["slice.vla"]) := by
+  decide +kernel
+
+theorem vla_alloc_operand_checked :
+    (idsOf (check (inBody #[.vlaAlloc "a" ld0 16])), idsOf (check (inBody #[.vlaAlloc "a" i0 16]))) =
+      (["slice.vla", "slice.type"], ["slice.vla"]) := by
+  decide +kernel
+
+theorem vla_exit_operand_checked :
+    (idsOf (check (inBody #[.vlaExit #["a"] (.ret (some ld0))])),
+      idsOf (check (inBody #[.vlaExit #["a"] (.ret (some i0))]))) =
+      (["slice.vla", "slice.type"], ["slice.vla"]) := by
+  decide +kernel
+
+/-- The VLA expression nodes' operands: `vlaSizeof`'s size, both of a
+`vlaBoundExpr`'s, and the `vmPtr*` nodes', a stride among them. -/
+theorem vla_sizeof_operand_checked :
+    (idsOf (check (inBody #[.expr (ex (.vlaSizeof intQ ld0) ulQ)])),
+      idsOf (check (inBody #[.expr (ex (.vlaSizeof intQ i0) ulQ)]))) =
+      (["slice.vla", "slice.type"], ["slice.vla"]) := by
+  decide +kernel
+
+theorem vla_bound_expr_operands_checked :
+    (idsOf (check (inBody #[.expr (ex (.vlaBoundExpr "b" ld0 i0) intQ)])),
+      idsOf (check (inBody #[.expr (ex (.vlaBoundExpr "b" i0 ld0) intQ)])),
+      idsOf (check (inBody #[.expr (ex (.vlaBoundExpr "b" i0 i0) intQ)]))) =
+      (["slice.vla", "slice.type"], ["slice.vla", "slice.type"], ["slice.vla"]) := by
+  decide +kernel
+
+theorem vm_ptr_add_operands_checked :
+    (idsOf (check (inBody #[.expr (ex (.vmPtrAdd i0 i0 ld0 false) intQ)])),
+      idsOf (check (inBody #[.expr (ex (.vmPtrAdd i0 i0 i0 false) intQ)])),
+      idsOf (check (inBody #[.expr (ex (.vmPtrDiff i0 ld0 i0) intQ)]))) =
+      (["slice.vla", "slice.type"], ["slice.vla"], ["slice.vla", "slice.type"]) := by
+  decide +kernel
+
+theorem vm_ptr_update_operands_checked :
+    (idsOf (check (inBody #[.expr (ex (.vmPtrCompoundAssign i0 i0 ld0 false) intQ)])),
+      idsOf (check (inBody #[.expr (ex (.vmPtrIncDec true true i0 ld0) intQ)])),
+      idsOf (check (inBody #[.expr (ex (.vmPtrIncDec true true i0 i0) intQ)]))) =
+      (["slice.vla", "slice.type"], ["slice.vla", "slice.type"], ["slice.vla"]) := by
+  decide +kernel
+
+-- The composite walkers (`compStmt`, `compNode`): a member of a packed
+-- structure (`slice.member`) only in a declarator's bound, a type name's
+-- bound and a `vlaExit` return's value.
+private def packedS : String := "struct __attribute__((packed)) S { char c; int n; }; "
+private def memberMsg : String := "a member of a structure or union outside the slice"
+#guard vlaAnd "slice.member" memberMsg (packedS ++ "int f(struct S *p) { int a[p->n]; a[0] = 1; return a[0]; }")
+#guard vlaAnd "slice.member" memberMsg (packedS ++ "int f(struct S *p) { return (int)sizeof(int[p->n]); }")
+#guard vlaAnd "slice.member" memberMsg (packedS ++ "int f(struct S *p, int n) { int a[n]; a[0] = 1; return p->n; }")
+#guard vlaOnly "slice.member" (packedS ++ "int f(struct S *p, int n) { int a[n]; a[0] = 1; return p != 0; }")
+
+-- The decision-72 passes (`d72Stmt`, `Stmt.addrLocals`): the bound of
+-- a declarator (`vlaBound`) is a full expression, refused as the same
+-- bound in a type name already is (`slice.builtin-rmw`); so is a `vlaExit`
+-- return's value; and the address `&i` taken only in a bound makes `i`'s
+-- `++` one the builtin may reach (with `&j` there instead, it is not).
+private def rmwMsg : String := "an overflow builtin and a '++', '--' or compound assignment"
+#guard vlaAnd "slice.builtin-rmw" rmwMsg
+  "int f(void) { int i = 0; (void)sizeof(int[(i++ + __builtin_add_overflow(5, 0, &i), 2)]); return i; }"
+#guard vlaAnd "slice.builtin-rmw" rmwMsg
+  "int f(void) { int i = 0; { int a[(i++ + __builtin_add_overflow(5, 0, &i), 2)]; a[0] = 1; } return i; }"
+#guard vlaOnly "slice.builtin-rmw"
+  "int f(void) { int i = 0; { int a[(i + __builtin_add_overflow(5, 0, &i), 2)]; a[0] = 1; } return i; }"
+#guard vlaAnd "slice.builtin-rmw" rmwMsg
+  "int f(int n) { int i = 0; int a[n]; a[0] = 1; return i++ + __builtin_add_overflow(5, 0, &i); }"
+#guard vlaOnly "slice.builtin-rmw"
+  "int f(int n) { int i = 0; int a[n]; a[0] = 1; return i + __builtin_add_overflow(5, 0, &i); }"
+#guard vlaAnd "slice.builtin-rmw" rmwMsg ("void use(int *); int f(void) { int i = 0, j; { int a[(use(&i), 1)]; a[0] = 0; } " ++
+  "(void)(i++ + __builtin_add_overflow(1, 0, &j)); return 0; }")
+#guard vlaOnly "slice.builtin-rmw" ("void use(int *); int f(void) { int i = 0, j; { int a[(use(&j), 1)]; a[0] = 0; } " ++
+  "(void)(i++ + __builtin_add_overflow(1, 0, &j)); return 0; }")
+
+-- The updates' own read and write (`ExprNode.facts`): `p++` and `p += 1`
+-- on a pointer to a VLA, unsequenced with a call and a later read of `p`
+-- that C17 may order after the call's body (6.5.2.2p10, 6.5.2.4p2,
+-- 6.5.13p4, 6.5.16.2p3), are `slice.call-order`; with no access to `p`
+-- beside the call they are not.
+private def callOrderMsg : String := "an expression with a call, and a write inside it"
+/-- `vmPtrIncDec` and `vmPtrCompoundAssign` beside a call (pre-7b-4a). -/
+theorem vla_update_facts : True := by
+  run_tac do
+    let pre := "int one(void); int f(int n) { int a[2][n]; int (*p)[n] = a; return "
+    unless vlaAnd "slice.call-order" callOrderMsg (pre ++ "(p++, 0) + (one() && p != a); }") &&
+        vlaAnd "slice.call-order" callOrderMsg (pre ++ "(p += 1, 0) + (one() && p != a); }") &&
+        vlaOnly "slice.call-order" (pre ++ "(p++, 0) + one(); }") &&
+        vlaOnly "slice.call-order" (pre ++ "(p += 1, 0) + one(); }") do
+      throwError "the VLA updates' facts"
+  trivial
+
+/-! ### `prune` keeps the backing global of a retained `vmStatic` marker
+
+A system header's `h` with a block-scope `static` pointer to a VLA type,
+reached only through its marker (`vmStatic`, which `C.stmtRefs` does not
+count; `Slice.stmtVmStatics` does), elaborated outside the driver profile
+(`Elab.elaborate {}`, which elaborates VLAs): with `h` called from the
+main file, the pruned unit keeps the lifted global and passes the
+frontend's checker, and the intake still refuses it (`slice.vla`); with
+`h` unused, both go (docs/design/VLA.md, section 3.1; C17 6.7.6.2p2). -/
+
+private def vmStaticHdr (caller : String) : String :=
+  "# 1 \"/usr/include/h.h\" 1 3\n" ++
+  "static inline int h(int n) { typedef int Row[n]; static Row *p; return n; }\n" ++
+  "# 2 \"t.c\" 2\n" ++ caller
+
+/-- The symbols of the globals `prune` keeps, whether the pruned unit
+passes `checkWellTyped`, and whether the intake refuses it (`slice.vla`). -/
+private def prunedVm? (src : String) : Option (List String × Bool × Bool) :=
+  let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate {} sys tu
+  if ds'.any (·.severity == .error) then none else
+  let (q, rs) := intake sys.contains p
+  some (q.globals.toList.map (·.symbol), Check.checkWellTyped Target.x86_64_linux q matches .ok (),
+    rs.any (·.id == "slice.vla"))
+
+/-- The marker is the only mention of the lifted static in `h`'s body. -/
+private def markerOnly? (src : String) : Option (List String × Bool) :=
+  (elab? src).bind fun p => (p.functions.find? (·.name == "h")).bind fun f => f.body.map fun b =>
+    (stmtVmStatics b.body, (VerifiedCC.C.stmtRefs b.body).contains "p.1")
+
+#guard markerOnly? (vmStaticHdr "int f(void) { return h(1); }\n") == some (["p.1"], false)
+#guard prunedVm? (vmStaticHdr "int f(void) { return h(1); }\n") == some (["p.1"], true, true)
+#guard prunedVm? (vmStaticHdr "int f(void) { return 0; }\n") == some ([], true, false)

@@ -1151,6 +1151,17 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
       some ("slice.fenv", "a floating-point operation in the scope of #pragma STDC FENV_ACCESS ON is outside the slice")
     else none
 
+/-- The expression nodes of variable length arrays and variably modified
+types (`vlaSizeof`, `vlaBoundExpr`, the four `vmPtr*` nodes): refused
+(`slice.vla`, `ExprNode.forbidden?`), and their operands checked beside
+the refusal (`checkExpr`, `checkNode`), so that a call or a type outside
+the slice that only such an operand reaches is reported with its own
+diagnostic (docs/design/VLA.md, section 3.1, *The ordinary traversal*). -/
+def ExprNode.isVla : ExprNode → Bool
+  | .vlaSizeof .. | .vlaBoundExpr .. | .vmPtrAdd .. | .vmPtrDiff .. | .vmPtrCompoundAssign ..
+  | .vmPtrIncDec .. => true
+  | _ => false
+
 /-- An expression whose value is discarded (an expression statement,
 which a `for` loop's first clause also is, the loop's third clause, a
 comma's left operand) is an rvalue: the
@@ -1555,7 +1566,7 @@ slice, and so is an expression or a variable of a floating type
 def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false) → Result
   | .mk node ty _ loc, discarded, false =>
     match ExprNode.forbidden? node with
-    | some (id, msg) => reject id loc msg
+    | some (id, msg) => reject id loc msg ++ (if ExprNode.isVla node then checkNode loc ty node else ok)
     | none =>
       match node with
       -- A string literal designates its array object (`C.Red.stringLit`;
@@ -1582,7 +1593,7 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
     | .floatConst _ => checkTy loc (ExprNode.what node) ty true
     | _ =>
     match ExprNode.forbidden? node with
-    | some (id, msg) => reject id loc msg
+    | some (id, msg) => reject id loc msg ++ (if ExprNode.isVla node then checkNode loc ty node true else ok)
     | none =>
       match node with
       | .var _ | .deref .. | .member _ _ _ | .stringLit _ =>
@@ -1738,10 +1749,17 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- their operand and result types. The name the builtin was called by
   -- (`__builtin_clzl` or `__builtin_clzll`) does not change what it does.
   | .builtin b args _ _, fl => checkBuiltinTy loc b args ty ++ checkArgs args fl
+  -- The VLA nodes (`ExprNode.isVla`), refused by `checkExpr`
+  -- (`slice.vla`), which checks their operands here beside the refusal:
+  -- a bound, a canonical size and a stride, as ordinary expressions.
+  | .vlaSizeof _ e, fl => checkExpr e (floats := fl)
+  | .vlaBoundExpr _ e r, fl => checkExpr e (floats := fl) ++ checkExpr r (floats := fl)
+  | .vmPtrAdd a b c _, fl | .vmPtrDiff a b c, fl | .vmPtrCompoundAssign a b c _, fl =>
+    checkExpr a (floats := fl) ++ checkExpr b (floats := fl) ++ checkExpr c (floats := fl)
+  | .vmPtrIncDec _ _ a b, fl => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   -- Rejected by `checkExpr` (`ExprNode.forbidden?`; a floating constant
   -- with `floats` is checked there).
-  | .floatConst _, _ | .complexConst .., _ | .vlaSizeof .., _
-  | .vmPtrAdd .., _ | .vmPtrDiff .., _ | .vlaBoundExpr .., _ | .vmPtrCompoundAssign .., _ | .vmPtrIncDec .., _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
+  | .floatConst _, _ | .complexConst .., _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
   | .vaArg _, _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _ | .atomicStore .., _
   | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _ | .atomicFence _, _
   | .atomicSignalFence _, _ => ok
@@ -2624,16 +2642,20 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   -- Lifting this refusal: keep the dedicated refusals of the VLA cases
   -- the semantics makes more undefined than C17 (docs/C-SEMANTICS.md,
   -- *Intake refusals for VLAs*: `vlaExitRetStmtExpr`, `vmPtrDiffFixed`,
-  -- and `compShallowOk`'s), and teach the decision-72 pass (`d72Stmt`,
-  -- `Stmt.addrLocals`) the VLA statements' expressions (`vlaBound`,
-  -- `vlaAlloc`, the `ret` of a `vlaExit`), which it skips while this
-  -- refusal stands.
-  | st@(.vlaExit ..), _ =>
+  -- and `compShallowOk`'s). The expressions the VLA statements reach (a
+  -- bound, a canonical size, the jump a `vlaExit` wraps) are checked
+  -- beside the refusal, as ordinary ones (docs/design/VLA.md, section
+  -- 3.1, *The ordinary traversal*).
+  | st@(.vlaExit _ j), fl =>
     (if vlaExitRetStmtExpr st then
       reject "slice.vla" loc "a return whose value has a statement expression, in the scope of a variable length array, is outside the slice: a jump out of the statement expression would free the arrays though it stays in their scope"
      else ok) ++
-    reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice"
-  | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vmDecl _, _ | .vmStatic .., _ =>
+    reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice" ++
+    checkStmt loc j fl
+  | .vlaBound _ e, fl | .vlaAlloc _ e _, fl =>
+    reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice" ++
+    checkExpr e (floats := fl)
+  | .vlaFree _, _ | .vmDecl _, _ | .vmStatic .., _ =>
     reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice"
   | .asm .., _ => reject "slice.asm" loc "asm statements are outside the slice"
   | .pragma d, _ => reject "slice.pragma" d.loc s!"a #pragma in a function body ('{d.text}') is outside the slice"
@@ -3485,9 +3507,14 @@ def compNode (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos) : E
   | .cond c a b => compExpr cs fs c ++ compExpr cs fs a ++ compExpr cs fs b
   | .call fn args fty _ => checkUnprotoCall fs loc fn fty args ++ compExpr cs fs fn ++ compArgs cs fs args
   | .builtin _ args _ _ => compArgs cs fs args
+  -- The VLA nodes (refused by `checkExpr`, `slice.vla`): their operands,
+  -- a bound, a canonical size, a stride, which only they may reach.
+  | .vlaSizeof _ e => compExpr cs fs e
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b => compExpr cs fs a ++ compExpr cs fs b
+  | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .vmPtrCompoundAssign a b c _ =>
+      compExpr cs fs a ++ compExpr cs fs b ++ compExpr cs fs c
   -- Rejected by `checkExpr`.
-  | .compoundLit _ _ | .stmtExpr _ _ _ | .vlaSizeof .. | .vmPtrAdd .. | .vmPtrDiff .. | .complexPart ..
-  | .vlaBoundExpr .. | .vmPtrCompoundAssign .. | .vmPtrIncDec ..
+  | .compoundLit _ _ | .stmtExpr _ _ _ | .complexPart ..
   | .intPtrAddAssign .. | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicRMW ..
   | .atomicCompareExchange .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => ok
 
@@ -3620,6 +3647,10 @@ def compStmt (cs : Array Composite) (fs : Array FunctionDecl) (vars : List Local
   | .switch e b, fl => compExpr cs fs e ++ compStmt cs fs vars e.loc b fl
   | .case _ _ b, fl | .default b, fl | .label _ b, fl => compStmt cs fs vars loc b fl
   | .ret (some e), _ => compExpr cs fs e
+  -- The VLA statements (refused by `checkStmt`, `slice.vla`): a bound, a
+  -- canonical size, and the jump a `vlaExit` wraps (a return's value).
+  | .vlaBound _ e, _ | .vlaAlloc _ e _, _ => compExpr cs fs e
+  | .vlaExit _ j, fl => compStmt cs fs vars loc j fl
   | _, _ => ok
 
 def compStmts (cs : Array Composite) (fs : Array FunctionDecl) (vars : List LocalVar) (loc : SrcPos) : Array Stmt → (floats : Bool := false) → Result
@@ -4099,6 +4130,32 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
       rootRead := if root then some w else none,
       nWrites := if root || !track then 0 else 1,
       nestedWrites := if root || !track then [] else [⟨w, if track then AccSet.meet w (fa.accs.add w 1) else 0, false, false, 0⟩] } ++ fa
+  -- The read-modify-writes of a pointer to a VLA (refused, `slice.vla`):
+  -- as `ptrCompoundAssign` and `ptrIncDec` (one read and one store of
+  -- `a`, C17 6.5.16.2p3, 6.5.2.4p2, 6.5.3.1p2), with the stride `s`, which
+  -- reads the saved bounds, a value computation before the store
+  -- (lean-c-frontend docs/AST.md, *Variably modified types*).
+  | .vmPtrCompoundAssign a b s _, root =>
+    let fa := Expr.facts cs addr track a
+    let fb := Expr.facts cs addr track b
+    let fs := Expr.facts cs addr track s
+    let w : Access := if track then Access.of addr a else (none, none)
+    { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
+      rmw := if root then [] else [Expr.localName? a],
+      accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,
+      rootRead := if root then some w else none,
+      nWrites := if root || !track then 0 else 1,
+      nestedWrites := if root || !track then [] else [⟨w, if track then AccSet.meet w (((fa.accs.union fb.accs).union fs.accs).add w 1) else 0, false, false, 0⟩] } ++ fa ++ fb ++ fs
+  | .vmPtrIncDec _ _ a s, root =>
+    let fa := Expr.facts cs addr track a
+    let fs := Expr.facts cs addr track s
+    let w : Access := if track then Access.of addr a else (none, none)
+    { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
+      rmw := if root then [] else [Expr.localName? a],
+      accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,
+      rootRead := if root then some w else none,
+      nWrites := if root || !track then 0 else 1,
+      nestedWrites := if root || !track then [] else [⟨w, if track then AccSet.meet w ((fa.accs.union fs.accs).add w 1) else 0, false, false, 0⟩] } ++ fa ++ fs
   | .builtin b args _ _, _ =>
     { builtin := match b with | .memcpy | .overflow _ => true | _ => false } ++
       (Expr.argsFacts cs addr track args).callee
@@ -4120,13 +4177,8 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   | .arith _ _ a b _, _ | .cmp _ _ a b _, _ | .ptrAdd a b _ _, _ | .ptrDiff a b _, _
   | .intPtrAddAssign a b _ _, _ | .atomicStore a b _ _, _
   | .atomicExchange a b _ _, _ | .atomicRMW _ a b _ _, _
-  -- The VLA nodes are refused (`slice.vla`; IntakeTests
-  -- `vla_nodes_forbidden`, mutants `s1-vla-bound-expr`, `s1-vla-ptr-rmw`);
-  -- their own writes are not counted here, and lifting that refusal must
-  -- count them.
-  | .vlaBoundExpr _ a b, _ | .vmPtrIncDec _ _ a b, _ => Expr.facts cs addr track a ++ Expr.facts cs addr track b
-  | .vmPtrAdd c t e _, _ | .vmPtrDiff c t e, _ | .atomicCompareExchange c t e _ _ _ _ _, _
-  | .vmPtrCompoundAssign c t e _, _ =>
+  | .vlaBoundExpr _ a b, _ => Expr.facts cs addr track a ++ Expr.facts cs addr track b
+  | .vmPtrAdd c t e _, _ | .vmPtrDiff c t e, _ | .atomicCompareExchange c t e _ _ _ _ _, _ =>
     Expr.facts cs addr track c ++ Expr.facts cs addr track t ++ Expr.facts cs addr track e
   | .var _, _ | .intConst _, _ | .floatConst _, _ | .complexConst .., _ | .stringLit _, _
   | .sizeofType .., _ | .alignofType .., _ | .atomicFence _, _ | .atomicSignalFence _, _
@@ -4280,6 +4332,10 @@ def Stmt.addrLocals : Stmt → List String
   | .for c st b _ =>
     (c.map Expr.addrLocals).getD [] ++ (st.map Expr.addrLocals).getD [] ++ Stmt.addrLocals b
   | .case _ _ b | .default b | .label _ b => Stmt.addrLocals b
+  -- The VLA statements' expressions: a bound, a canonical size, the jump
+  -- a `vlaExit` wraps.
+  | .vlaBound _ e | .vlaAlloc _ e _ => Expr.addrLocals e
+  | .vlaExit _ j => Stmt.addrLocals j
   | _ => []
   termination_by structural x => x
 
@@ -4462,6 +4518,11 @@ def d72Stmt (cs : Array Composite) (addr : List String) : Stmt → Result
   | .switch e b => d72Full cs addr e ++ d72Stmt cs addr b
   | .case _ _ b | .default b | .label _ b => d72Stmt cs addr b
   | .ret (some e) => d72Full cs addr e
+  -- A VLA declarator's bound (`vlaBound`) and its allocation's canonical
+  -- size (`vlaAlloc`), each a full expression (C17 6.7.6.2p5, 6.8p4), and
+  -- the jump a `vlaExit` wraps (a return's value).
+  | .vlaBound _ e | .vlaAlloc _ e _ => d72Full cs addr e
+  | .vlaExit _ j => d72Stmt cs addr j
   | _ => ok
   termination_by structural x => x
 
@@ -4729,12 +4790,37 @@ definition with internal linkage that nothing kept refers to does not
 change the program's behaviour: no other unit can name it (C11 6.2.2p3),
 and no kept definition does. -/
 
+mutual
+/-- The block-scope `static` objects of a variably modified type a
+statement declares (`vmStatic`, whose symbol is the lifted global's):
+`VerifiedCC.C.stmtRefs` does not count the marker as a reference, while
+the frontend's checker needs the global the marker names, so that
+`prune` keeps a lifted static that only its marker mentions
+(`static inline int h(int n) { typedef int Row[n]; static Row *p; return
+n; }` in a system header; C17 6.7.6.2p2; docs/design/VLA.md, section
+3.1). -/
+def stmtVmStatics : Stmt → List String
+  | .vmStatic s _ => [s]
+  | .block _ body => stmtArrVmStatics body
+  | .ite _ t e => stmtVmStatics t ++ stmtVmStatics e
+  | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b | .case _ _ b | .default b | .label _ b
+  | .vlaExit _ b => stmtVmStatics b
+  | _ => []
+
+def stmtArrVmStatics : Array Stmt → List String
+  | ⟨ss⟩ => stmtListVmStatics ss
+
+def stmtListVmStatics : List Stmt → List String
+  | [] => []
+  | st :: ss => stmtVmStatics st ++ stmtListVmStatics ss
+end
+
 /-- The global symbols a definition refers to, as for the symbols of a
 linked program (`VerifiedCC.C.usedSyms`): in a function's body, and as
 addresses in an object's initialiser. -/
 def funRefs (f : FunctionDecl) : List String :=
   match f.body with
-  | some b => VerifiedCC.C.stmtRefs b.body
+  | some b => VerifiedCC.C.stmtRefs b.body ++ stmtVmStatics b.body
   | none => []
 
 def globalRefs (g : GlobalVar) : List String :=
