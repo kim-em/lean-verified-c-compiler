@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Heapsort.SiftSpec
 import TrackerTheorems.Heapsort.HeapRead
+import TrackerTheorems.Heapsort.PrintFacts
 import TrackerTheorems.Logic.Bits
 import VerifiedCCLogic.Cond
 import VerifiedCCLogic.IncDec
@@ -94,13 +95,6 @@ theorem sLV_int {x : String} (hx : x = "i" ∨ x = "n" ∨ x = "c") : IntVar L.t
 theorem sLV_t_obj {u : Nat} (hC : L.comps u = program.composites) : LocalObj L.target (L.comps u) (sLV "t") 8 4 := by
   rw [hT, hC]; exact ⟨rfl, rfl, rfl, rfl, by decide, by decide, .inl (by decide), by decide⟩
 
-theorem access_tInt : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT]; rfl
-theorem access_tUInt : accessOf L.target tUInt = some (.int 4 false, 4) := by rw [hT]; rfl
-
-theorem convInt_int' {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31) : convInt L.target .int x = x := by
-  have hw : L.target.intWidth .int = 32 := by rw [hT]; rfl
-  exact convInt_signed (by decide) (by rw [hT]; rfl) (by rw [hw]; decide) (by rw [hw]; simpa using h0)
-    (by rw [hw]; simpa using h1)
 end
 
 /-- **The heap's context in an activation of `sift`'s body.** -/
@@ -124,7 +118,7 @@ theorem pureVal_rdI {x : String} {bx : BlockId} (hx : x = "i" ∨ x = "n" ∨ x 
     pureVal ⟨L, A⟩ M (rdI x l₁ l₂) = some v := by
   simp only [pureVal]
   rw [readVal_eq rfl (hA.declVol (by rcases hx with rfl | rfl | rfl <;> simp)) (show refBlock ⟨L, A⟩ (.local x) = some bx from hb)
-    (access_tInt hT), hc]
+    (access_int hT), hc]
 
 /-- `x + 1`, `int`, for `x` (`i`, `n` or `c`) holding `0 ≤ v < 2 ^ 31 - 1`. -/
 theorem pureVal_plus1 {x : String} {bx : BlockId} (hx : x = "i" ∨ x = "n" ∨ x = "c") (hb : A.locals x = some bx)

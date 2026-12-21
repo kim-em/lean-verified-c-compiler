@@ -63,7 +63,7 @@ theorem inc_decI (hT : L.target = Target.x86_64_linux) (hA : MA u b A) {x : Stri
   cell := hc
   arith := ⟨.int, true, 32, rfl, rfl, by
     simp only [Bool.false_eq_true, ↓reduceIte]
-    rw [convInt_int' hT (by omega) h1, intArith_sub_signed ⟨by omega, by omega⟩]⟩
+    rw [convInt_int hT (by omega) h1, intArith_sub_signed ⟨by omega, by omega⟩]⟩
 end
 
 /-! ### The build loop -/
@@ -108,7 +108,7 @@ theorem build_loop [E.PreTrue] (hL : SiftLink L u bs bh) (hs : SiftSpec L E u bh
       rw [hi₁.ci]; congr 1; push_cast; omega
     -- `i--`
     refine exec_nullForIncDec (inc_decI hT hA (.inl rfl) hA.i hci₁ (by omega) (by omega) l₁) ?_
-    rw [convInt_int' hT (by omega) (by omega)]
+    rw [convInt_int hT (by omega) (by omega)]
     exact ih (by omega) A _ _ hA (hi₁.storeI (by omega) (by omega)) (by rw [← he]; rfl)
 
 /-- **The build loop's block**: `i = N / 2 - 1`, then the loop
@@ -267,7 +267,7 @@ theorem sort_loop [E.PreTrue] (hL : SiftLink L u bs bh) (hs : SiftSpec L E u bh)
     -- `n--`
     have hA' := hA.bindT M.next
     refine exec_nullForIncDec (inc_decI hT hA' (.inr rfl) hA'.n hi'.cnv (by omega) (by omega) l₁) ?_
-    rw [convInt_int' hT (by omega) (by omega)]
+    rw [convInt_int hT (by omega) (by omega)]
     have hi₂ := hi'.storeN (n' := ((m + 1 : Nat) : Int) - 1) (by omega) (by omega)
     rw [show ((m + 1 : Nat) : Int) - 1 = (m : Int) by push_cast; omega] at hi₂ ⊢
     exact ih (by omega) _ _ _ hA' hi₂ (by rw [← he]; rfl)

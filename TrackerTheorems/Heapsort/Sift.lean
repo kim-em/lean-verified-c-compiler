@@ -103,7 +103,7 @@ theorem sift_tail (hL : SiftLink L u bs bh) {m : Mem} (hB : SBase m bh) {n : Nat
         some ((child a i n : Nat) : Int) := by
       rw [swapMem, heapSet, cellVal_eqB (setMem_blocks_ne (by bomega)), cellVal_eqB (setMem_blocks_ne (by bomega)), hcC]
     refine exec_nullSeq (exec_assignStmt ⟨⟨.local "i", tInt, le[0]!, rfl, by simp [refBlock, hA'.i], rfl,
-      hA'.declVol (by simp), access_tInt hT⟩, cellAt_of_cellVal hP₁.ci,
+      hA'.declVol (by simp), access_int hT⟩, cellAt_of_cellVal hP₁.ci,
       pureVal_rdI hT hA' (.inr (.inr rfl)) siftIAct_c hcC₁ _ _⟩ (exec_nullSeqEnd (exec_nullEnd ?_)))
     have hP₂ := hP₁.storeI (child a i n) (by omega)
     have hcl := hP₂.close
@@ -111,12 +111,6 @@ theorem sift_tail (hL : SiftLink L u bs bh) {m : Mem} (hB : SBase m bh) {n : Nat
         ((child a i n : Nat) : Int)).next = M.next := by rw [storeMem_next, heapSet, setMem_next]
     rw [e] at hcl
     exact exec_nullFor (hnext h2 hk' _ _ _ hA' hcl)
-/-- `0` converted to `unsigned` by assignment. -/
-theorem pureVal_cvU0 {A : Act} {M : Mem} (hT : L.target = Target.x86_64_linux) (l₀ l₁ : SrcPos) :
-    pureVal ⟨L, A⟩ M (.mk (.conv .assign (cI 0 l₀) false false) tUInt .rvalue l₁) = some 0 := by
-  simp only [pureVal, intConvKind, intTy, Ast.Expr.ty, QualType.ty, QualType.quals, Option.map_some]
-  simp (config := { decide := true }) only [↓reduceIte]
-  rw [hT]; rfl
 
 /-- **A pass of `sift`'s loop**, from its head (`SFrame`), `i < n`: a
 `return` at `c >= n` or at the test of the keys, otherwise the end of
@@ -159,21 +153,7 @@ theorem sift_pass (hL : SiftLink L u bs bh) {m : Mem} (hB : SBase m bh) {n : Nat
       some ((2 * i + 1 : Nat) : Int) := by
     rw [cellVal_storeMem' hcc₁, hcI.wrap (by simp only [VerifiedCC.Logic.Fits, ↓reduceIte]; omega)]
   -- `struct rec t = { 0, 0 };`
-  have hct₂ := hP₂.ct
-  obtain ⟨blkt, hbt, hokt⟩ := hct₂
-  have hok' : ∀ off, 4 ∣ off → off + 4 ≤ 8 → ReadOK blkt off 4 4 := fun off h4 hle =>
-    ⟨by decide, hokt.2.1, by simp [Block.isObject, hokt.2.2.1], by have := hokt.2.2.2.1; omega, hokt.2.2.2.2.1, h4,
-      by decide, hokt.2.2.2.2.2.2⟩
-  have hC' : L.comps (siftIAct A M.next).unit = program.composites := by rw [hA'.unit]; exact hL.comps
-  refine exec_initZeros (b := M.next + 1) siftIAct_t (hA'.lv_eq (by simp)) rfl (by simp) rfl
-    (by rw [hC', hT]; rfl) hbt hokt.2.1 hokt.2.2.2.1 ?_ (exec_nullSeq ?_)
-  · intro s hs
-    simp at hs
-    rcases hs with rfl | rfl
-    · exact .inr ⟨_, _, rfl, ⟨0, tUInt, 4, false, 4, by rw [hC', hT]; rfl, by rw [hC', hT]; rfl, rfl,
-        access_tUInt hT, hok' 0 (by decide) (by decide), by decide⟩, pureVal_cvU0 hT _ _⟩
-    · exact .inr ⟨_, _, rfl, ⟨4, tUInt, 4, false, 4, by rw [hC', hT]; rfl, by rw [hC', hT]; rfl, rfl,
-        access_tUInt hT, hok' 4 (by decide) (by decide), by decide⟩, pureVal_cvU0 hT _ _⟩
+  refine exec_initT ((hA.inner M.next).heapCtx hL) siftIAct_t (hA'.lv_eq (by simp)) rfl hP₂.ct lt (exec_nullSeq ?_)
   have hP₃ := hP₂.setNew (.inr rfl) 0 (zeroBytes 8)
   have hc₃ : cellVal (setMem (storeMem M₁ M.next 4 ((2 * i + 1 : Nat) : Int)) (M.next + 1) 0 (zeroBytes 8))
       M.next 4 true 4 = some ((2 * i + 1 : Nat) : Int) := by
@@ -201,14 +181,14 @@ theorem sift_pass (hL : SiftLink L u bs bh) {m : Mem} (hB : SBase m bh) {n : Nat
       · exact absurd rfl h1
     have hch : child a i n = 2 * i + 2 := by unfold child; simp [hcond]
     refine exec_incDecStmt (b := M.next) (r := ((2 * i + 1 : Nat) : Int) + 1)
-      ⟨⟨.local "c", tInt, l₂, rfl, by simp [refBlock, siftIAct_c], rfl, hA'.declVol (by simp), access_tInt hT, rfl⟩,
+      ⟨⟨.local "c", tInt, l₂, rfl, by simp [refBlock, siftIAct_c], rfl, hA'.declVol (by simp), access_int hT, rfl⟩,
         hc₄, .int, true, 32, rfl, rfl, ?_⟩ ?_
-    · rw [convInt_int' hT (by omega) (by omega)]
+    · rw [convInt_int hT (by omega) (by omega)]
       exact intArith_add_signed (w := 32) ⟨by omega, by omega⟩
     have hP₅ := hP₄.storeC (convInt L.target .int (((2 * i + 1 : Nat) : Int) + 1))
     have hc₅ : cellVal (storeMem M₄ M.next 4 (convInt L.target .int (((2 * i + 1 : Nat) : Int) + 1))) M.next 4 true 4 =
         some ((child a i n : Nat) : Int) := by
-      rw [cellVal_storeMem' hP₄.cc, convInt_int' hT (by omega) (by omega), hcI.wrap (by simp only [VerifiedCC.Logic.Fits, ↓reduceIte]; omega),
+      rw [cellVal_storeMem' hP₄.cc, convInt_int hT (by omega) (by omega), hcI.wrap (by simp only [VerifiedCC.Logic.Fits, ↓reduceIte]; omega),
         hch]
       simp only [Option.some.injEq]; push_cast; omega
     exact sift_tail hL hB hn5 hK hk hnext h2 hfit hR hA hP₅ hc₅
