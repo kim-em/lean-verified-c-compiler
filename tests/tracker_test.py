@@ -959,6 +959,19 @@ try:
                       link=lr_[0], run=lr_[1], witness=wit_)
               and isinstance(r_.get("title"), str) and r_["title"].strip() != ""
               and all(isinstance(d_, str) and d_.startswith("-") for d_ in r_.get("defs", [])))
+    # The rows that share a source: each demo's option exactly, and each
+    # plain row built as it is (theorem-ast.py takes a record = "repo"
+    # classic only without defs).
+    for name_, defs_ in (("isqrt-fp", ["-fno-omit-frame-pointer"]), ("crc32-g3", ["-g3"]),
+                         ("isqrt", None), ("crc32", None)):
+        r_ = rows_by_name_.get(name_, {})
+        plain_ = name_.split("-")[0]
+        want_ = dict(name=name_, kind="classic", record="repo", root="scripts/tracker/classics",
+                     srcs=[plain_ + ".c"], link=True, run=True)
+        if defs_ is not None:
+            want_.update(defs=defs_, witness=DEMOS[name_][1])
+        check(f"demos: {name_} builds {plain_}.c " + (f"with exactly {defs_}" if defs_ else "with no defs and no witness"),
+              {k_: v_ for k_, v_ in r_.items() if k_ != "title"} == want_)
     check("demos: every row with a witness is one of the demos",
           sorted(n_ for n_, p_ in rows_by_name_.items() if "witness" in p_) == sorted(DEMOS))
     for name_, (src_, wit_) in DEMOS.items():
@@ -1602,7 +1615,7 @@ try:
                 out_, st_, why_ = demo_run(src_, cc_, lv_, row_.get("defs", []), link_)
                 if why_ or (link_ and out_ != want_):
                     wrong_.append(why_ or f"{cc_} {lv_}: output differs")
-            check(f"demos: {src_} " + ("prints its reference output and exits 0" if link_ else "compiles alone")
+            check(f"demos: {name_} ({src_}) " + ("prints its reference output and exits 0" if link_ else "compiles alone")
                   + " under " + ("gcc and clang" if shutil.which("clang") else "gcc") + " at -O0 to -Os"
                   + (f": {wrong_[:3]}" if wrong_ else ""), not wrong_)
 

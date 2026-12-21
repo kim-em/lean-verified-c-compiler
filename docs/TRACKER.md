@@ -761,8 +761,8 @@ option for its construct (`-fvisibility=protected` for `pic`,
 `return-void-expr`) sets it in its row's `defs`. Two of those sources
 are built by a second row as well, without the option: `isqrt-fp` and
 `crc32-g3` are the demos, and the `isqrt` and `crc32` rows, which
-lean-cc compiles, can carry sample theorems (which `theorem-ast.py`
-takes only of a classic built without `defs`). `trace.c`
+lean-cc compiles, can carry sample theorems (`theorem-ast.py` takes
+a `record = "repo"` classic only without `defs`). `trace.c`
 (`varargs-defs`) is a library unit, compiled with `-c` and neither linked
 nor run: a variadic definition that reads its arguments needs a
 `va_list` object, which lean-cc refuses for another reason, so it
