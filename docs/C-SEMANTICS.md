@@ -5731,6 +5731,22 @@ restores main's early read:
    untaken `?:` arm included (`RExpr.earlyOk`; `flag ? __builtin_popcount(n)
    : 1` with `flag` zero), kept out by `slice.vla` (#320).
 
+Pre-7b-4b's typing facts leave five more obligations of the lifting PR
+(docs/design/VLA.md, section 3.1, *As built (pre-7b-4b)*), each met there
+or refused:
+6. a call of a function the unit declares and does not define, with a
+   variably modified parameter, fails `Typed` even with its `vla` flag:
+   `Typed.usedDeclsOk` and `Typed.sliceSig` use `QualType.slice?`, not
+   `Slice.QualType.vmSlice?`;
+7. a pointer to a VLA as an operand of a condition, `&&`, `||`, `?:`, a
+   comma or `&` is checked by `Typed`'s non-VLA arms even with `vla`;
+8. a VLA of structures or unions has no slice type
+   (`Slice.QualType.vlaArr?`'s elements are `QualType.elem?`'s);
+9. `Slice.checkGlobal` refuses the lifted global of a `vmStatic` marker as
+   `slice.type`: it does not use `Slice.QualType.liftedObject?`;
+10. `Typed.jumps` does not check the jump a `vlaExit` wraps against its
+    `break` and `continue` context.
+
 A model restriction is behind `slice.vla` as well: a type name's bound
 too large for `size_t` has no step (`Red.vlaBoundL`, *Bounds in type
 names* above), where C17 asks only a positive value (6.7.6.2p5), so a

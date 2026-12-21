@@ -104,12 +104,24 @@ theorem locals_node {Γ : Env} (hvm : NoVLA Γ) : ∀ (n : ExprNode) (ty : QualT
   | .compoundAssign _ _ a b _ _ _ _, _, _, _, hw, x, hx | .ptrCompoundAssign a b _ _, _, _, _, hw, x, hx
   | .intPtrAddAssign a b _ _, _, _, _, hw, x, hx | .atomicStore a b _ _, _, _, _, hw, x, hx
   | .atomicExchange a b _ _, _, _, _, hw, x, hx | .atomicRMW _ a b _ _, _, _, _, hw, x, hx
-  | .vlaBoundExpr _ a b, _, _, _, hw, x, hx | .vmPtrIncDec _ _ a b, _, _, _, hw, x, hx => by
+  | .vmPtrIncDec _ _ a b, _, _, _, hw, x, hx => by
     have iha := locals_expr hvm a
     have ihb := locals_expr hvm b
     simp only [Typed.nodeLocals, List.mem_append] at hx
     replace hw : ExprWT _ _ := hw.elim id id
     cases hw <;> exact hx.elim (iha (.inl ‹_›) x) (ihb (.inl ‹_›) x)
+  -- A type name's bound object is in scope (`ExprWT.vlaBoundExpr`).
+  | .vlaBoundExpr y a b, _, _, _, hw, x, hx => by
+    have iha := locals_expr hvm a
+    have ihb := locals_expr hvm b
+    simp only [Typed.nodeLocals, List.mem_cons, List.mem_append] at hx
+    replace hw : ExprWT _ _ := hw.elim id id
+    cases hw with
+    | vlaBoundExpr _ hy _ _ ha hb =>
+      rcases hx with rfl | hx | hx
+      · exact hy
+      · exact iha (.inl ha) x hx
+      · exact ihb (.inl hb) x hx
   | .cond a b d, _, _, _, hw, x, hx | .vmPtrAdd a b d _, _, _, _, hw, x, hx
   | .vmPtrDiff a b d, _, _, _, hw, x, hx | .atomicCompareExchange a b d _ _ _ _ _, _, _, _, hw, x, hx
   | .vmPtrCompoundAssign a b d _, _, _, _, hw, x, hx => by
