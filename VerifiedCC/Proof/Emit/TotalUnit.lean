@@ -616,7 +616,7 @@ open Proof.Lower.SliceCheck (rej_append isEmpty_append foldl_empty) in
 theorem slice_global (h : Slice.InSlice p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
     (hd : g.status ≠ .declaration) : (Slice.checkGlobal g true).rejections.isEmpty = true := by
   have hdf := (Proof.Lower.SliceRefs.check_parts h).1
-  unfold Proof.Lower.SliceRefs.defsOf at hdf
+  unfold Proof.Lower.SliceRefs.defsOf Proof.Lower.SliceRefs.defs₀Of at hdf
   rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hdf
   have hgs := hdf.1.1
   have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (Slice.checkGlobal g true).rejections)
@@ -668,6 +668,7 @@ theorem slice_align_le {g : GlobalVar} {fl : Bool} (h : (Slice.checkGlobal g fl)
              simp only [Target.x86_64_linux]; (repeat' split) <;> decide)
         | ptr => simp [Slice.Ty.size]
         | comp => simp [Slice.Ty.size]
+        | fn => simp [Slice.Ty.size]
         | void => simp [Slice.Ty.size]
         | arr => simp [Slice.Ty.size]
         | flt k => cases k <;> decide
@@ -962,22 +963,6 @@ theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p true = .ok
 
 /-! #### `unitChecks` -/
 
-theorem mapM_some_length {α β : Type} {f : α → Option β} :
-    ∀ {l : List α} {r : List β}, l.mapM f = some r → r.length = l.length
-  | [], r, h => by simp at h; subst h; rfl
-  | a :: l, r, h => by
-    rw [List.mapM_cons] at h
-    cases ha : f a with
-    | none => rw [ha] at h; cases h
-    | some b =>
-      cases hl : l.mapM f with
-      | none => rw [ha, hl] at h; cases h
-      | some r' =>
-        rw [ha, hl] at h
-        simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at h
-        subst h
-        simp [mapM_some_length hl]
-
 theorem sig_params_length {f : FunType} {fl : Bool} {sig : Sig} (h : Lower.sigOf? Target.x86_64_linux f fl = some sig) :
     sig.params.length = f.params.length :=
   mapM_some_length (Proof.Lower.sigOf?_params h)
@@ -995,7 +980,7 @@ theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toLi
     simp only [Typed.func, Bool.and_eq_true] at htf
     have hfo := htf.1.1.1.1.1.2
     simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hfo
-    exact hfo.1.2
+    exact fun q hq => (hfo.1.2 q hq).imp_left Typed.sigTyOk_slice
   | none =>
     rw [funTy_none hb]
     have hu : f.symbol ∈ C.usedSyms p := by
@@ -1010,7 +995,7 @@ theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toLi
       · rw [List.contains_iff_mem.2 hu] at h; cases h
       · exact h
     simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hsl
-    exact hsl.1
+    exact fun q hq => (hsl.1 q hq).imp_left Typed.sigTyOk_slice
 
 /-- **`unitChecks`: every function's parameters fit the banks**
 (`regsFit`): at most 22 of class INTEGER and eight of class SSE, counted
@@ -1115,7 +1100,7 @@ theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret :
         decide_eq_true_eq] at har
       have hca := har.2.resolve_left (by rw [← hvar, hv]; decide)
       simp only [Frontend.Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hft
-      rw [sigOf?_classes hft.1.2 hsig]
+      rw [sigOf?_classes (fun q hq => (hft.1.2 q hq).imp_left Frontend.Typed.sigTyOk_slice) hsig]
       have hcc := count_classes (Frontend.Slice.callType fty args).params
       exact regsFit_of_counts (hcc.1 ▸ hca.1) (hcc.2 ▸ hca.2)
   · have hs' : sigOf? Target.x86_64_linux (Frontend.Slice.defType d b) true = some sig := by
@@ -1194,7 +1179,25 @@ theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.used
           simp only [Option.map_some, Option.some.injEq] at hr hrfl
           simp only [Option.all_some, hr, hrfl, sseWidthOk_sty]
     simpa [regsFit, hret] using hfit
-  | callInd _ _ _ => exact h.elim
+  | callInd _ rs ret =>
+    -- A call through a pointer to a function (fn-ptr F2): its arguments
+    -- and result are of class INTEGER (`MCall`), at most `maxCallArgs`.
+    obtain ⟨hl, hfl, hrfl⟩ := h
+    simp only [callArgsOk]
+    have hint : intArgs rs = rs := List.filter_eq_self.2 fun x hx => List.all_eq_true.1 hfl x hx
+    have hsse : sseArgs rs = [] := List.filter_eq_nil_iff.2 fun x hx => by
+      simpa using List.all_eq_true.1 hfl x hx
+    have hw1 : rs.all (fun x => sseWidthOk x.flt x.w) = true := List.all_eq_true.2 fun x hx => by
+      have := List.all_eq_true.1 hfl x hx
+      simp only [Bool.not_eq_eq_eq_not, Bool.not_true] at this
+      simp [sseWidthOk, this]
+    have hw2 : ret.all (fun p => sseWidthOk p.2.1 p.1) = true := by
+      cases ret with
+      | none => rfl
+      | some r => simp only [Option.all_some, Bool.not_eq_eq_eq_not, Bool.not_true] at hrfl; simp [sseWidthOk, hrfl]
+    rw [hint, hsse, hw1, hw2, Bool.and_true, Bool.and_true, List.length_nil]
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Nat.zero_le, and_true]
+    exact Nat.le_trans hl (by decide)
   | _ => rfl
 
 /-- **`unitChecks`: a selected call of a function the unit does not

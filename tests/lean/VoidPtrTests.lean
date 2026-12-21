@@ -502,9 +502,9 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "struct __attribute__((aligned(16))) s { int a; }; const struct s *f(const void *v) { return (const struct s *)v; }") []
   run_tac expectEq (reasons "struct __attribute__((aligned(16))) s { int a; }; const struct s *f(void **v) { return (const struct s *)v; }") []
   run_tac expectEq (rejections "struct s { long a; }; struct s *f(void **v) { return (struct s *)v; }") []
-  -- A conversion from a function pointer stays refused (`slice.type`, and
-  -- a `slice.conv` of another check).
-  run_tac expectEq (reasons "struct s { int a; }; struct s *f(int (*p)(void)) { return (struct s *)p; }") ["slice.type", "slice.type", "slice.conv", "slice.type"]
+  -- A conversion from a function pointer stays refused (`slice.conv`),
+  -- and the parameter is fn-ptr F3b's (`slice.type`).
+  run_tac expectEq (reasons "struct s { int a; }; struct s *f(int (*p)(void)) { return (struct s *)p; }") ["slice.type", "slice.conv"]
   -- The intake no longer refuses the conversions `Slice.checkBackCast`'s
   -- size check refused (since #755 PR 2): between pointer types of the
   -- slice, the source's pointee not `void`, the destination's an integer

@@ -34,7 +34,10 @@ LAUNCH_ERROR = "launch-error"
 # The code model of milestone 3 (docs/TESTING.md, *Code model*): non-PIC
 # objects in non-PIE executables. Every compile of the harnesses passes
 # CODE_MODEL_CC (the reference, the compiler under test, the runtime, the
-# sanitizer and init-guard builds) and every link CODE_MODEL_LD (gcc's
+# sanitizer and init-guard builds, and the slice check, whose verdict
+# depends on it: a non-PIE compile refuses an imported function's
+# address, [driver.fn-addr-nopie], and the preprocessor's __PIE__ selects
+# the source) and every link CODE_MODEL_LD (gcc's
 # links and the compiler under test's own), whatever the host gcc's
 # default: a PIE-default gcc would otherwise reject the valid non-PIE
 # objects of the compiler under test (R_X86_64_32). PIE and PIC are later
@@ -185,7 +188,7 @@ def probe_slice(argv, scratch):
         f.write(PROBE_SRC)
     with open(bad, "w") as f:
         f.write(OUT_OF_SLICE_SRC)
-    st, _, err = run(argv + ["-fsyntax-only", good], timeout=120)
+    st, _, err = run(argv + ["-fsyntax-only", good] + CODE_MODEL_CC, timeout=120)
     msg = err.decode(errors="replace").strip()
     if st == LAUNCH_ERROR:
         return "unavailable", msg
@@ -329,6 +332,72 @@ STMT_EXPR_ATTR_MSG = (
     "it the type void after a fallthrough or assume attribute statement, and the scan cannot rule "
     "that out here (issue #997; refused until lean-c-frontend fixes it) [driver.stmt-expr-attr]")
 GNU_FOLD_MSGS = (ALIGNOF_FUNCTION_MSG, ALIGNOF_ASSIGN_MSG, STMT_EXPR_ATTR_MSG)
+# The driver's refusals, after the frontend, of a function's address by
+# code model (Driver/FnAddr.lean, picRefusal and noPieRefusal), located
+# at FILE:L or FILE:L:C, of the function N: FN_ADDR_PIC_BEFORE N
+# FN_ADDR_PIC_MID `outside the verified subset` FN_ADDR_PIC_AFTER
+# ` [driver.fn-addr-pic]`, and the same with FN_ADDR_NOPIE_*.
+FN_ADDR_BEFORE = "the address of '"
+FN_ADDR_PIC_MID = "', a function with external linkage, taken in a PIC compile (-fpic or -fPIC) is "
+FN_ADDR_PIC_AFTER = (
+    " (a -shared link binds a library's references to its exported functions locally, "
+    "-Bsymbolic-functions, so a non-PIE consumer's canonical PLT address of the same function could "
+    "compare unequal to it, which C17 6.5.9p6 excludes; docs/design/CODE-MODELS.md \u00a710). Direct "
+    "calls are not affected, nor is a static function's address; to compile it, give the function "
+    "internal linkage (static), or call it directly, or, if a unit of the executable defines it, compile "
+    "as a PIE (-fPIE, or the host compiler's default where that is PIE) rather than with -fpic; a shared "
+    "library's function's address needs the GOT (and an address word in our data naming one, a loader "
+    "write the model does not check yet), which lean-cc does not emit yet (#859)")
+FN_ADDR_NOPIE_MID = (
+    "', a function with external linkage this unit only declares, taken in a non-PIE compile "
+    "(-fno-pie, or the host compiler's default where that is not PIE), is ")
+FN_ADDR_NOPIE_AFTER = (
+    " (if a shared library defines the function, a non-PIE link resolves our PC-relative reference to a "
+    "PLT entry of the executable's, which is "
+    "the function's address only if the link makes it the canonical one; a shared library that binds "
+    "its own references locally, or whose function the link does not give a canonical entry, takes it "
+    "at another address, and the two compare unequal, which C17 6.5.9p6 excludes; an address word in "
+    "our data, with no canonical entry, the loader may resolve to the library's own address instead, "
+    "which the model, with the function's block at the PLT entry, does not give it; "
+    "docs/design/CODE-MODELS.md section 2). Direct calls are not affected; to compile it, "
+    "call it directly, or define it in this unit, or compile this unit with -fPIE and link it -no-pie "
+    "with a lean-cc C unit that defines it with external linkage, or, if a unit of the executable "
+    "defines it, compile and link as a PIE (-fPIE -pie, or the host compiler's default where that is "
+    "PIE); a PIE takes a shared library's function's address through the GOT (and an address word in "
+    "our data naming one, by a loader write the model does not check yet), which lean-cc does not "
+    "emit yet (#859)")
+FN_ADDR = [re.compile(re.escape(FN_ADDR_BEFORE) + r"[A-Za-z_$][A-Za-z0-9_$]*" + re.escape(
+    mid + "outside the verified subset" + after + f" [driver.{code}]"))
+    for mid, after, code in ((FN_ADDR_PIC_MID, FN_ADDR_PIC_AFTER, "fn-addr-pic"),
+                             (FN_ADDR_NOPIE_MID, FN_ADDR_NOPIE_AFTER, "fn-addr-nopie"))]
+# lean-cc's refusal of a hidden library name N, which only -c prints
+# (Driver/CUnit.lean's hiddenLibraryRefusal, for the input PATH):
+# `lean-cc: PATH: N` HIDDEN_LIB_BEFORE `outside the verified subset`
+# HIDDEN_LIB_AFTER ` [driver.hidden-library]` (harness_test.py checks the
+# texts against the driver's).
+HIDDEN_LIB_BEFORE = " would be hidden (by -fvisibility=hidden or a visibility attribute), which is "
+HIDDEN_LIB_AFTER = (
+    ": it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins "
+    "call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set "
+    "that contains the names GCC may emit calls of on its own (memset, say), whose undefined symbol GCC 11 makes "
+    "default, so the linked visibility would depend on GCC's code (issue #245, docs/COMPLETENESS.md); rename it, "
+    "or make its effective visibility default: replace an explicit visibility(\"hidden\") with "
+    "visibility(\"default\"), and under -fvisibility=hidden give a definition without an attribute "
+    "visibility(\"default\")")
+# The frontend's refusal (Driver/Frontend.lean, hiddenCallTarget) of an
+# explicit visibility("hidden") on such a name, which -fsyntax-only prints
+# too: `lean-cc: PATH: ` FE_HIDDEN_BEFORE `N is outside the verified
+# subset` FE_HIDDEN_AFTER ` [driver.hidden-library]`.
+FE_HIDDEN_BEFORE = 'the visibility("hidden") of '
+FE_HIDDEN_AFTER = (
+    ": it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins "
+    "call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set "
+    "that contains the names GCC may emit calls of on its own (it can lower a loop to a call of memset or memcpy and "
+    "discard a call the source writes, and it calls libgcc's helpers), and GCC 11 gives the undefined symbol of such "
+    "a call default visibility whatever the declaration's attribute, so the object's visibility of such a name could "
+    "depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute or replace it with "
+    "visibility(\"default\") (under -fvisibility=hidden, a definition without an attribute is hidden too: give it "
+    "visibility(\"default\"))")
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.
@@ -360,10 +429,11 @@ def driver_failed(err, path=None):
 
 def subset_reason(line, path):
     """Is LINE, in full, one of lean-cc's subset refusals of the input
-    PATH? `lean-cc: PATH: ` and one of the overflow messages or the
-    <threads.h> refusal of a C99 unit (`THREADS_C99`), or
-    `lean-cc: FILE:L[:C]: ` (FILE holding no ": ") and the folded-'%',
-    _Bool-initialiser or one of issue #980's GNU-fold messages
+    PATH? `lean-cc: PATH: ` and one of the overflow messages, the
+    <threads.h> refusal of a C99 unit (`THREADS_C99`) or a hidden-library
+    refusal (`hidden_lib_refusal`), or `lean-cc: FILE:L[:C]: ` (FILE
+    holding no ": ") and the folded-'%', _Bool-initialiser,
+    function-address (`FN_ADDR`) or one of issue #980's GNU-fold messages
     (`GNU_FOLD_MSGS`), to the end of the line."""
     if not line.startswith("lean-cc: "):
         return False
@@ -380,7 +450,43 @@ def subset_reason(line, path):
         loc = rest[:-len(m) - 2]
         if rest.endswith(": " + m) and ": " not in loc and POSITION.fullmatch(loc):
             return True
-    return False
+    # (FILE holds no ": ", so the message starts after the first one.)
+    loc, _, msg = rest.partition(": ")
+    if POSITION.fullmatch(loc) and any(r.fullmatch(msg) for r in FN_ADDR):
+        return True
+    return hidden_lib_refusal(line, path)
+
+
+def hidden_lib_refusal(line, src):
+    """Is LINE, in full, lean-cc's hidden-library refusal of SRC (the
+    object's, CUnit's, or the frontend's of an explicit attribute)?"""
+    head = f"lean-cc: {src}: "
+    ident = r"[A-Za-z_][A-Za-z0-9_]*"
+    tail = HIDDEN_LIB_BEFORE + "outside the verified subset" + HIDDEN_LIB_AFTER + " [driver.hidden-library]"
+    fe_tail = " is outside the verified subset" + FE_HIDDEN_AFTER + " [driver.hidden-library]"
+    if not (src and line.startswith(head)):
+        return False
+    if line.endswith(tail) and re.fullmatch(ident, line[len(head):-len(tail)]):
+        return True
+    return (line.startswith(head + FE_HIDDEN_BEFORE) and line.endswith(fe_tail)
+            and re.fullmatch(ident, line[len(head) + len(FE_HIDDEN_BEFORE):-len(fe_tail)]) is not None)
+
+
+# lean-cc -v's preamble (Driver/Build.lean's verboseBanner: the version,
+# the target, the host toolchain's heading and its version line) and its
+# steps (showStep, a space and the command), which precede a refusal on
+# standard error.
+VERBOSE_BANNER = re.compile(r"^lean-cc version \S+ \(lean-verified-c-compiler\)$")
+VERBOSE_NEXT = ["Target: x86_64-pc-linux-gnu", "Host toolchain (preprocessing, assembly and linking):"]
+VERBOSE_STEP = re.compile(r"^ \S")
+
+
+def strip_verbose(lines):
+    """LINES without lean-cc -v's preamble and steps, if they start with
+    its preamble; otherwise LINES."""
+    if len(lines) >= 4 and VERBOSE_BANNER.match(lines[0]) and lines[1:3] == VERBOSE_NEXT:
+        return [l for l in lines[4:] if not VERBOSE_STEP.match(l)]
+    return lines
 
 
 def is_driver_refusal(st, err, path=None):
@@ -398,7 +504,8 @@ def is_driver_refusal(st, err, path=None):
     text = err.decode(errors="replace") if isinstance(err, bytes) else err
     # Split on newlines only: a file name may hold \v, \f or U+2028,
     # which splitlines would treat as line breaks.
-    lines = [l for l in text.split("\n") if l.strip()]
+    # (After lean-cc -v's preamble and steps, if any.)
+    lines = strip_verbose([l for l in text.split("\n") if l.strip()])
     if st != 1 or len(lines) < 2 or not DRIVER_REFUSED.match(lines[-1]):
         return False
     body = lines[:-1]
@@ -408,7 +515,7 @@ def is_driver_refusal(st, err, path=None):
     return first == len(body) - 1 and subset_reason(body[first], path)
 
 
-def slice_check(argv, path, timeout=120, exempt=()):
+def slice_check(argv, path, timeout=120, exempt=(), model=None):
     """(verdict, diagnostics) of one file under the real slice check.
     verdict is "in" (exit 0), "out" (exit 1 with at least one
     `file:line:col: error:` diagnostic: the frontend or the slice check
@@ -417,8 +524,16 @@ def slice_check(argv, path, timeout=120, exempt=()):
     a timeout, a death by signal, another status, or a failure without a
     diagnostic. A checker error is never a rejection, so it cannot
     silently remove a program from a run. A rejection whose every reason
-    is in `exempt` is "in" (see below)."""
-    st, _, err = run(argv + ["-fsyntax-only", path], timeout=timeout)
+    is in `exempt` is "in" (see below).
+
+    The check runs in the code model of the compiles (`model`, by default
+    CODE_MODEL_CC), whatever the checker's own default: the verdict
+    depends on it (a non-PIE compile refuses an imported function's
+    address, [driver.fn-addr-nopie]; `__PIE__` selects source). The flags
+    follow the path, so a configured checker's own arguments keep their
+    places."""
+    st, _, err = run(argv + ["-fsyntax-only", path] + (CODE_MODEL_CC if model is None else model),
+                     timeout=timeout)
     msg = decode(err, 2000)
     if st == 0:
         return "in", msg

@@ -120,6 +120,9 @@ structure Func where
   /-- At entry the parameter slots are allocated and hold the arguments,
   as for `Lc`. -/
   params : List (SlotId × Sty)
+  /-- For a variadic definition, its named parameters' initial offsets,
+  as `Lc.Func.va`. -/
+  va : Option (Nat × Nat × Nat) := none
   entry : Label
   blocks : List (Label × Block)
   /-- The presumed source positions of the blocks' code, by label

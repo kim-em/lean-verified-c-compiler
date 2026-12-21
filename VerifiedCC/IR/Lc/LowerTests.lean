@@ -1474,6 +1474,49 @@ theorem typed_callee_compat :
       (true, false, false, false) := by
   decide
 
+/-- A function pointer `fp` of type `int (*)(int)` (fn-ptr F3a), as a value. -/
+def fnPtrTyI : LeanCFrontend.Ast.QualType := .mk (.pointer (.mk (.function (.mk intTy [intTy] false true)) {} none)) {} none
+def calleeFp : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) fnPtrTyI .lvalue pos0) false false []) fnPtrTyI .rvalue
+    pos0
+
+/-- A call through a function pointer (fn-ptr F3a) is through its
+pointee's type (`Typed.fnPtrTo`), not another (of another arity, or
+variadic; `typed_fnptr_callee_types`: of the same arity), and `Typed`'s object
+pointer predicates exclude it (`isPtr`, `qIsPtr`) where `isFnPtrE`
+admits it. -/
+theorem typed_fnptr_callee :
+    (Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] false true) calleeFp,
+      Frontend.Typed.calleeCompat ctxG (.mk intTy [] false true) calleeFp,
+      Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] true true) calleeFp,
+      Frontend.Typed.isPtr calleeFp, Frontend.Typed.qIsPtr fnPtrTyI, Frontend.Typed.isFnPtrE calleeFp) =
+      (true, false, false, false, false, true) := by
+  decide +kernel
+
+/-- Nor through a function type of the same arity with another parameter
+or result type (`int (long)`, `long (int)`). -/
+theorem typed_fnptr_callee_types :
+    (Frontend.Typed.calleeCompat ctxG (.mk intTy [.mk (.int .long) {} none] false true) calleeFp,
+      Frontend.Typed.calleeCompat ctxG (.mk (.mk (.int .long) {} none) [intTy] false true) calleeFp) =
+      (false, false) := by
+  decide +kernel
+
+/-- A function pointer to `int (int, ..., int)` with `n` parameters, as a
+value. -/
+def fnPtrTyN (n : Nat) : LeanCFrontend.Ast.QualType :=
+  .mk (.pointer (.mk (.function (.mk intTy (List.replicate n intTy) false true)) {} none)) {} none
+def calleeFpN (n : Nat) : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) (fnPtrTyN n) .lvalue pos0) false false []) (fnPtrTyN n) .rvalue
+    pos0
+
+/-- `Typed`'s own bound on a call through a function pointer
+(`Slice.maxCallArgs`): 22 parameters pass, 23 do not. -/
+theorem typed_fnptr_callee_bound :
+    (Frontend.Typed.calleeCompat ctxG (.mk intTy (List.replicate 22 intTy) false true) (calleeFpN 22),
+      Frontend.Typed.calleeCompat ctxG (.mk intTy (List.replicate 23 intTy) false true) (calleeFpN 23)) =
+      (true, false) := by
+  decide +kernel
+
 /-- The declarations of a unit with every parameter made `int *`. -/
 def ptrParamDecls (p : Ast.Program) : Ast.Program :=
   { p with functions := p.functions.map fun f => if f.body.isNone then
@@ -1993,15 +2036,26 @@ def extSigsAny (src : String) (d f : String) : Option (List Sig × List Sig) :=
         ((u.decls.filter (·.name.name == d)).map (·.sig), callSigs fn.body)
     | .error _ => none
 
+/-- `extSigsAny` with the calls' trailing argument types (`Sig.vaTys`)
+dropped, and those types' shapes apart: whether each is a pointer. -/
+def extSigsVa (src : String) (d f : String) : Option (List Sig × List Sig × List (List Bool)) :=
+  (extSigsAny src d f).map fun (ds, cs) =>
+    (ds, cs.map ({ · with vaTys := [] }), cs.map fun s => s.vaTys.map fun | .pointer _ => true | _ => false)
+
 -- A variadic one's: the declaration marks its named parameters, the call
 -- its arguments too, a pointer to a function passed through `...` among
--- them (C17 6.5.2.2p7).
-#guard extSigsAny "typedef int (*FP)(void); FP pick(void *, ...); FP g(void *p, FP f) { return pick(p, f); }" "pick" "g" =
+-- them (C17 6.5.2.2p7); the call records the trailing argument's C type,
+-- a pointer (`Sig.vaTys`, for `IR.VaEntry`).
+#guard extSigsVa "typedef int (*FP)(void); FP pick(void *, ...); FP g(void *p, FP f) { return pick(p, f); }" "pick" "g" =
   some ([{ params := [.ptr], ret := some .ptr, fnParams := [false], fnRet := true }],
-    [{ params := [.ptr, .ptr], ret := some .ptr, fnParams := [false, true], fnRet := true }])
+    [{ params := [.ptr, .ptr], ret := some .ptr, fnParams := [false, true], fnRet := true }], [[true]])
 -- An external function's declaration and its call carry the same marks.
 #guard extSigsAny "typedef int (*FP)(void); FP pick(FP, int *); FP g(FP f, int *p) { return pick(f, p); }" "pick" "g" =
   let s : Sig := { params := [.ptr, .ptr], ret := some .ptr, fnParams := [true, false], fnRet := true }
   some ([s], [s])
+-- A call through a type that is not variadic records no trailing type.
+#guard extSigsVa "int pick(int, int); int g(int a) { return pick(a, a); }" "pick" "g" =
+  let s : Sig := { params := [.cint, .cint], ret := some .cint, fnParams := [false, false] }
+  some ([s], [s], [[]])
 
 end VerifiedCC.IR.Lc.LowerTests

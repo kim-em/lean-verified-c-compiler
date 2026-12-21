@@ -39,6 +39,19 @@ inductive RefusalCode where
   a name this unit declares hidden and does not define, or that GCC at -O0 may
   emit with assembly or a reference to a name with external linkage. -/
   | hiddenSysdef
+  /-- The address of a function with external linkage in a PIC compile,
+  or, at `--check-image` of a shared object, taken by one of its C units
+  (`FnAddr.sharedRefusal`; a driver `-shared` link takes PIC units only,
+  whose compiles refused it already) (`Driver.FnAddr`;
+  docs/design/CODE-MODELS.md §10). -/
+  | fnAddrPic
+  /-- The address of a function the unit only declares, with external
+  linkage, in a non-PIE compile, or, in a dynamically linked non-PIE
+  executable, of a function no kept lean-cc C unit of the link defines,
+  at its checked link (not one outside the check's scope,
+  `Build.uncheckedReason`) or `--check-image` (`Driver.FnAddr`;
+  docs/design/CODE-MODELS.md §2). -/
+  | fnAddrNoPie
   /-- GNU `__alignof__` of an expression that may designate a function
   declared `aligned` above 1, which the pinned frontend folds to 1 when it
   does (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
@@ -69,6 +82,8 @@ def RefusalCode.name : RefusalCode → String
   | .visibility => "visibility"
   | .hiddenLibrary => "hidden-library"
   | .hiddenSysdef => "hidden-sysdef"
+  | .fnAddrPic => "fn-addr-pic"
+  | .fnAddrNoPie => "fn-addr-nopie"
   | .alignofFunction => "alignof-function"
   | .alignofAssign => "alignof-assign"
   | .stmtExprAttr => "stmt-expr-attr"
