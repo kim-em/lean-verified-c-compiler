@@ -239,7 +239,7 @@ theorem qual_void_trip_designation :
       addrObj qtrip = some ui ∧ addrObj ucVoid = some ui := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, rfl, rfl⟩ <;>
   · rcases h with h | h
-    · cases h
+    · cases h.1
     · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- `(int *)(unsigned char *)&u.i`. -/
@@ -264,7 +264,7 @@ theorem char_trip_designation :
       addrObj ctripAddr = some ui := by
   refine ⟨fun h => ?_, rfl, fun h => ?_, rfl, fun h => ?_, rfl⟩ <;>
   · rcases h with h | h
-    · cases h
+    · cases h.1
     · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- `(0, &u.i)`. -/
@@ -280,7 +280,7 @@ theorem comma_designation :
       addrObj commaUi = some ui ∧ addrObj commaUi = addrObj addrUi := by
   refine ⟨fun h => ?_, fun h => ?_, rfl, rfl⟩ <;>
   · rcases h with h | h
-    · cases h
+    · cases h.1
     · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- `struct fs { int x; }`, `union fsu { struct fs s; volatile int v; }`
@@ -340,7 +340,7 @@ theorem first_member_designation :
       ¬ VolTouch Xfs (some uSx) (SemTestsVolatile.vB 4) 0 4 (fun _ => 255) ∧ addrObj intOfUS = some uS := by
   refine ⟨fun h => ?_, fun h => ?_, rfl⟩ <;>
   · rcases h with h | h
-    · cases h
+    · cases h.1
     · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- `(int *)&*&u.s`, `((union fsu *)&u.s)->s.x`. -/
@@ -391,7 +391,7 @@ theorem first_member_deref_back :
         (.mk (.pointer (.mk (.composite 0) { const := true } none)) {} none)) ptrTy) = some uS := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_, rfl, rfl, rfl, rfl⟩ <;>
   · rcases h with h | h
-    · cases h
+    · cases h.1
     · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- `((union fsu *)(&u.s + 0))->s.x`. -/
@@ -405,7 +405,7 @@ def back0USx : Ast.Expr :=
 theorem first_member_add0_back : ¬ VolTouch Xfs (some back0USx) (SemTestsVolatile.vB 4) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 def bfZ0 : BitFieldLayout := { unitOffset := 0, unitSize := 4, bitPos := 0, width := 0, «signed» := true }
@@ -467,7 +467,7 @@ theorem first_member_decay_zero_width :
         (.mk (.pointer fsuTy) {} none)) = none := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, rfl⟩ <;>
   · rcases h with h | h
-    · cases h
+    · cases h.1
     · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- `(unsigned int *)&u.i`. -/
@@ -489,7 +489,7 @@ theorem sign_cast_designation :
       (SemTestsVolatile.vB 16) 0 4 (fun _ => 255) ∧ addrObj uintOfVUi = some ui := by
   refine ⟨fun h => ?_, rfl, fun h => ?_, rfl⟩ <;>
   · rcases h with h | h
-    · cases h
+    · cases h.1
     · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- `(int *)(volatile int *)&u`. -/
@@ -530,7 +530,7 @@ theorem memcpy_union_cast_whole :
     addrObj intOfU = some varFsu ∧ ¬ VolTouch Xfs (some varFsu) (cB Xfs 4 fsuTy) 0 4 (fun _ => 255) := by
   refine ⟨rfl, fun h => ?_⟩
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **So does one to a volatile initial member**: `((struct fs *)&o)->x`
@@ -541,7 +541,7 @@ theorem first_member_volatile :
     VolTouch Xfo (some (.mk (.member (.mk (.deref fsOfO true) fsTy .lvalue default) 0 0) intTy .lvalue default))
       (cB Xfo 4 foTy) 0 4 (fun _ => 255) ∧
     VolTouch Xfo (some (.mk (.deref fsOfO true) fsTy .lvalue default)) (cB Xfo 4 foTy) 0 4 (fun _ => 255) :=
-  ⟨Or.inl rfl, Or.inl rfl⟩
+  ⟨Or.inl ⟨rfl, 0, 0, by decide, by decide, by decide⟩, Or.inl ⟨rfl, 0, 0, by decide, by decide, by decide⟩⟩
 
 /-- `(int *)((unsigned char *)&u.i + 1 - 1)`. -/
 def ctripArith : Ast.Expr :=
@@ -577,7 +577,7 @@ theorem array_compat_designation : samePointee (.mk (.pointer int2Ty) {} none) (
     addrObj uwaCast = some uwa ∧ ¬ VolTouch XU (some uwa) (cB XU 16 SemTestsVolatile.uwQT) 0 8 (fun _ => 255) := by
   refine ⟨rfl, rfl, fun h => ?_⟩
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 def cint2Ty : QualType := .mk (.array cintTy (.fixed 2)) {} none
@@ -661,7 +661,7 @@ theorem enum_member_designation :
         .lvalue default)) (cB XE 8 uevTy) 5 1 (fun _ => 255) := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, Block.not_volBits_of_noVolBitsB (by decide +kernel)⟩ <;>
   · rcases h with h | h
-    · cases h
+    · cases h.1
     · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- `union { volatile enum E x; unsigned char b[16]; }`. -/
@@ -1241,8 +1241,8 @@ nothing**: the access is of the field `f` (`BFTouch`, by designation),
 not of the byte; `s.v` is volatile. -/
 theorem bf_shared_byte : ¬ BFTouch XB2 varS 0 0 (cB XB2 4 sbTy) bfF0 0 ∧
     BFTouch XB2 varS 0 1 (cB XB2 4 sbTy) bfV3 0 := by
-  refine ⟨fun h => ?_, Or.inr rfl⟩
-  rcases h with h | h <;> cases h
+  refine ⟨fun h => ?_, ⟨Or.inr rfl, 0, 3, by decide, by decide, by decide⟩⟩
+  rcases h with ⟨h | h, -⟩ <;> cases h
 
 /-- `struct { volatile unsigned : 3; unsigned m : 5; }`: an unnamed
 volatile bit-field of width 3 beside `m` in one four-byte unit. -/
@@ -1437,7 +1437,7 @@ theorem named_block_mask :
       VolTouch Xfvs (some (.mk (.var (.local "s")) fvTy .lvalue default)) fv1Blk 9 1 (fun _ => 255) := by
   refine ⟨fun h => ?_, Or.inr ⟨(9, 16), by decide, Block.volBits_255 9 (by decide) (by decide) (by decide +kernel)⟩⟩
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- An object of type `t` (`struct fv`, or `union fu` holding one), so
@@ -1568,7 +1568,7 @@ theorem agg_vol_union_member_not_ub :
     ¬ VolTouchAgg Xuf (some varUf) (SemTestsVolatile.vB 4) 0 4 := by
   refine ⟨fun h => ?_, fun h => (by cases h), fun h => by cases h⟩
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- `*p`, for `union uf *p`: it names no object. -/

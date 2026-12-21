@@ -2619,7 +2619,7 @@ theorem not_volTouch {X : Ctx} {e : Option Ast.Expr} {blk : Block} {off n : Nat}
     have hv := he t v p loc hnm
     split
     · split
-      · simp only [hv, Bool.false_eq_true, false_or, not_exists, not_and]
+      · simp only [hv, Bool.false_eq_true, false_and, false_or, not_exists, not_and]
         exact fun _ _ => hn _ _
       · exact hn _ _
     · exact hn _ _

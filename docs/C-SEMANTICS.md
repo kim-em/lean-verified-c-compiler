@@ -7204,7 +7204,12 @@ flexible array member differently: `tail[1]` against `tail[]`,
 `subscript_member_not_touch`, and `global_member_designation` for a
 global), and neither does `n.s.a` for a
 structure `s` with a volatile member in a union `n`
-(`nested_member_not_touch`). Otherwise the lvalue is through a pointer
+(`nested_member_not_touch`). A character access that overlaps a
+volatile member's bytes is undefined, also through the address of the
+non-volatile object containing it: `*(unsigned char *)&s` for `struct S
+{ volatile int v; int i; } s` reads a byte of `v`, and so refers to an
+object defined `volatile` through a non-volatile lvalue (6.7.3p6).
+Otherwise the lvalue is through a pointer
 (`*p`, `p[i]`, `p->f`), and the memory keeps no more of what the pointer
 designates than its block and offset, or the access leaves the named
 object's bytes (`s.a[1]` for `struct { int a[1]; volatile int v; } s`

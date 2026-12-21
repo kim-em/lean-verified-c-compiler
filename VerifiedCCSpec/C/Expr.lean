@@ -3256,7 +3256,8 @@ bit-field), through the lvalue `e` when there is one, touches an object
 defined `volatile`. When `e` names its object (`namedObj`) and the
 access lies in the bytes of the instance of that object it falls in, by
 designation: that object, or one it is a member of, is declared
-`volatile`, or the access meets the bytes of one of its own volatile
+`volatile` and the access has a bit (`mask`: an access of no bits
+touches nothing), or the access meets the bytes of one of its own volatile
 subobjects (`volRanges` of its type, over the object's bytes) at a bit
 the block's declared type makes volatile too (`Block.VolBits`: the
 block's type is the defining unit's, and a compatible declaration in
@@ -3280,7 +3281,8 @@ def VolTouch (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) (mask :
     match loc off with
     | some (lo, hi) =>
       if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then
-        v = true ∨ ∃ r ∈ volRanges X.L.target (X.L.comps X.act.unit) (hi.getD blk.size - lo) t,
+        (v = true ∧ ∃ j k, off ≤ j ∧ j < off + n ∧ (mask j).getLsbD k = true) ∨
+        ∃ r ∈ volRanges X.L.target (X.L.comps X.act.unit) (hi.getD blk.size - lo) t,
           blk.VolBits (max (r.1 + lo) off) (min (r.2 + lo) (off + n) - max (r.1 + lo) off) mask
       else blk.VolBits off n mask
     | none => blk.VolBits off n mask
@@ -3347,7 +3349,8 @@ through the lvalue `x.f`, touches an object defined `volatile`. When
 `x` names a structure or union of entry `c` (`namedObj`) whose bytes
 hold the access, by designation: the access is of the field, which is
 defined `volatile` when `x`'s object, or one it is a member of, is, or
-the member is declared `volatile`; so `s.f` touches nothing in `struct
+the member is declared `volatile`, and the field has a bit (`bfMask`);
+so `s.f` touches nothing in `struct
 { unsigned f : 3; volatile unsigned v : 3; } s`, though `f` and `v`
 share a byte. Otherwise, as `VolTouch` judges `x`, by the field's bits
 (`bfMask`): `p->f` through a pointer to such a structure touches no
@@ -3359,7 +3362,8 @@ def BFTouch (X : Ctx) (x : Ast.Expr) (c : CompositeId) (i : Nat) (blk : Block) (
     match loc (o + bfCoverOff bf) with
     | some (lo, hi) =>
       if c' = c ∧ lo ≤ o + bfCoverOff bf ∧ o + bfCoverOff bf + bfCoverLen bf ≤ hi.getD blk.size then
-        v = true ∨ mb.type.quals.volatile = true
+        (v = true ∨ mb.type.quals.volatile = true) ∧
+          ∃ j k, o + bfCoverOff bf ≤ j ∧ j < o + bfCoverOff bf + bfCoverLen bf ∧ (bfMask bf o j).getLsbD k = true
       else VolTouch X (some x) blk (o + bfCoverOff bf) (bfCoverLen bf) (bfMask bf o)
     | none => VolTouch X (some x) blk (o + bfCoverOff bf) (bfCoverLen bf) (bfMask bf o)
   | _, _ => VolTouch X (some x) blk (o + bfCoverOff bf) (bfCoverLen bf) (bfMask bf o)

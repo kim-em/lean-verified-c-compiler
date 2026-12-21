@@ -197,7 +197,7 @@ theorem copy_v_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) 
     Step ctxF.L E log (.expr (copyR nodeV) c k actF stk SemTestsMemcpy.mcMem) none .wrong :=
   .exprUBSome (r' := .hole []) (e' := .hole []) .here
     (.volCopy (q := .blk 1 0) (by decide) (.inl ⟨rfl, rfl⟩)
-      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (.inl rfl))
+      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (.inl ⟨rfl, _, 0, Nat.le_refl _, by omega, by decide⟩))
 
 /-- **The elaborated copy to `d` takes its step.** -/
 theorem copy_d_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
@@ -260,7 +260,7 @@ theorem copy_d_not_ub : ¬ RedUB ctxF (copyR nodeD) SemTestsMemcpy.mcMem := by
   | volCopy _ hq hr _ hv =>
     rcases hq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases hr <;>
     · rcases hv with h | h
-      · cases h
+      · cases h.1
       · obtain ⟨r, hr, -⟩ := h
         have h0 : ∀ k, volRanges ctxF.L.target (ctxF.L.comps ctxF.act.unit) k intT = [] := fun _ => rfl
         simp only [h0] at hr

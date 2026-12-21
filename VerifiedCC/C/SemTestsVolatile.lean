@@ -1891,7 +1891,7 @@ theorem volRanges_u_n : volRanges T unitU.composites 4 uTy = [(0, 4)] ∧ volRan
 theorem union_member_not_touch (blk : Block) : ¬ VolTouch XU (some ui) blk 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
-  · cases h
+  · cases h.1
   · obtain ⟨r, hr, -⟩ := h
     cases hr
 
@@ -1925,8 +1925,14 @@ theorem union_member_write_not_volObj (m : Mem) (h : RedUB XU uiStore m) :
 theorem nested_member_not_touch : ¬ VolTouch XU (some nsa) (uB 16 nTy) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
+
+/-- **A named access of no bits touches nothing**, even of the object
+declared `volatile`: `w`, through an empty mask (`VolTouch` asks the
+named shortcut for an accessed bit). -/
+theorem named_empty_mask_not_touch : ¬ VolTouch XU (some (varU "w" intTy)) (uB 16 vintTy) 0 4 (fun _ => 0) := by
+  rintro (⟨-, j, k, -, -, hk⟩ | ⟨r, -, j, k, -, -, hk, -⟩) <;> simp at hk
 
 /-- **Through a named lvalue, a declared `volatile` object is touched**:
 `w` (a volatile local), `u.v` and `n.s.v` (volatile members), and `sa`
@@ -1938,7 +1944,7 @@ theorem named_touch :
       VolTouch XU (some (mem' (varU "u" uTy) 0 0 intTy)) (uB 16 uTy) 0 4 (fun _ => 255) ∧
       VolTouch XU (some (mem' ns 1 1 intTy)) (uB 16 nTy) 4 4 (fun _ => 255) ∧
       VolTouch XU (some (varU "sa" saQT)) (uB 8 saQT) 0 8 (fun _ => 255) :=
-  ⟨.inl rfl, .inl rfl, .inl rfl, .inr ⟨(4, 8), by decide, Block.volBits_255 4 (by decide) (by decide) (by decide +kernel)⟩⟩
+  ⟨.inl ⟨rfl, _, 0, Nat.le_refl _, by omega, by decide⟩, .inl ⟨rfl, _, 0, Nat.le_refl _, by omega, by decide⟩, .inl ⟨rfl, _, 0, Nat.le_refl _, by omega, by decide⟩, .inr ⟨(4, 8), by decide, Block.volBits_255 4 (by decide) (by decide) (by decide +kernel)⟩⟩
 
 /-- **`n` or `n.s` whole touches no volatile bit** (`Block.VolBits`):
 `n.s.v`'s bytes, 4 to 8, are in `n.s`'s volatile ranges (`volRanges`),
@@ -1950,9 +1956,9 @@ theorem named_union_whole_not_touch :
     ¬ VolTouch XU (some (varU "n" nTy)) (uB 16 nTy) 0 8 (fun _ => 255) ∧
       ¬ VolTouch XU (some ns) (uB 16 nTy) 0 8 (fun _ => 255) := by
   refine ⟨fun h => ?_, fun h => ?_⟩ <;> rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **`(&u)->i` is `u.i`** (C17 6.5.2.3p4): `*&u` designates `u`. -/
@@ -1963,7 +1969,7 @@ def arrowUi : Ast.Expr :=
 theorem arrow_member_not_touch : ¬ VolTouch XU (some arrowUi) (uB 16 uTy) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- An index that is not a constant: `k`. -/
@@ -1983,10 +1989,10 @@ def uaElem : Ast.Expr :=
 theorem subscript_member_not_touch : ¬ VolTouch XU (some (mem' uaElem 0 1 intTy)) (vB 16) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
-theorem subscript_vol_member_touch : VolTouch XU (some (mem' uaElem 0 0 intTy)) (uB 16 uaQT) 0 4 (fun _ => 255) := .inl rfl
+theorem subscript_vol_member_touch : VolTouch XU (some (mem' uaElem 0 0 intTy)) (uB 16 uaQT) 0 4 (fun _ => 255) := .inl ⟨rfl, _, 0, Nat.le_refl _, by omega, by decide⟩
 
 /-- **`ua[1].i` is element 1's `i`**: an access at byte 4, in `ua[1]`,
 through `ua[k].i` touches nothing, through `ua[k].v` it does; an access
@@ -1994,10 +2000,10 @@ at byte 8, past `ua`'s two elements, is judged by the block's bits (of a block o
 theorem subscript_later_member_not_touch : ¬ VolTouch XU (some (mem' uaElem 0 1 intTy)) (vB 16) 4 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
-theorem subscript_later_vol_member_touch : VolTouch XU (some (mem' uaElem 0 0 intTy)) (uB 16 uaQT) 4 4 (fun _ => 255) := .inl rfl
+theorem subscript_later_vol_member_touch : VolTouch XU (some (mem' uaElem 0 0 intTy)) (uB 16 uaQT) 4 4 (fun _ => 255) := .inl ⟨rfl, _, 0, Nat.le_refl _, by omega, by decide⟩
 
 theorem subscript_past_array_bytes :
     VolTouch XU (some (mem' uaElem 0 1 intTy)) (uBT 12 (vBytes 12)) 8 4 (fun _ => 255) :=
@@ -2012,7 +2018,7 @@ def uaDeref : Ast.Expr :=
 theorem deref_array_member_not_touch : ¬ VolTouch XU (some (mem' uaDeref 0 1 intTy)) (vB 16) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **An access out of the designated object's bytes is judged by the
@@ -2034,14 +2040,14 @@ theorem addr_subscript_not_touch :
     ¬ VolTouch XU (some (mem' (addrSub (varU "u" uTy) (idxC 0)) 0 1 intTy)) (vB 16) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 theorem addr_subscript_var_not_touch :
     ¬ VolTouch XU (some (mem' (addrSub (varU "u" uTy) idxV) 0 1 intTy)) (uB 16 uTy) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 theorem addr_subscript_past_bytes :
@@ -2066,14 +2072,14 @@ theorem nested_subscript_const_not_touch :
     ¬ VolTouch XU (some (mem' (ssA (idxC 1) (idxC 0)) 0 1 intTy)) (vB 16) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 theorem nested_subscript_inner_const_not_touch :
     ¬ VolTouch XU (some (mem' (ssA idxV (idxC 0)) 0 1 intTy)) (uB 16 ssQT) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 theorem nested_subscript_bytes :
@@ -2088,7 +2094,7 @@ theorem nested_subscript_const_expr_not_touch :
     ¬ VolTouch XU (some (mem' (ssA idxV oneMinusOne) 0 1 intTy)) (vB 16) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **`ss[k].a[1 / 2].i` too**: `/` truncates (C17 6.5.5p6), so `1 / 2`
@@ -2099,7 +2105,7 @@ theorem nested_subscript_const_div_not_touch :
     ¬ VolTouch XU (some (mem' (ssA idxV oneHalf) 0 1 intTy)) (vB 16) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **`4294967295U + 1U` is `0`** (C17 6.2.5p9: unsigned arithmetic
@@ -2115,7 +2121,7 @@ theorem nested_subscript_const_wrap_not_touch :
     ¬ VolTouch XU (some (mem' (ssA idxV uWrap) 0 1 intTy)) (vB 16) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 theorem constVal_ops :
@@ -2161,7 +2167,7 @@ theorem nested_subscript_const_cmp_not_touch :
     ¬ VolTouch XU (some (mem' (ssA idxV oneEqZero) 0 1 intTy)) (vB 16) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **`(&ua[0])[1].i` is `ua[1].i`** (C17 6.5.6p8: `&ua[0]` points into
@@ -2179,7 +2185,7 @@ theorem elem_addr_subscript_not_touch :
       ¬ VolTouch XU (some (mem' (addrSub (uaAt (idxC 1)) (idxC 0)) 0 1 intTy)) (vB 16) 4 4 (fun _ => 255) := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩ <;>
   · rcases h with h | h
-    · cases h
+    · cases h.1
     · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **A copy from `&u.i` copies `u.i`** (`RedUB.volCopy` by `addrObj`):
@@ -2191,9 +2197,9 @@ def addrArg (e : Ast.Expr) : Ast.Expr :=
 theorem memcpy_member_designation :
     ¬ VolTouch XU ((some (addrArg (mem' (varU "u" uTy) 0 1 intTy))).bind addrObj) (uB 4 uTy) 0 4 (fun _ => 255) ∧
       VolTouch XU ((some (addrArg (mem' (varU "u" uTy) 0 0 vintTy))).bind addrObj) (uB 4 uTy) 0 4 (fun _ => 255) := by
-  refine ⟨fun h => ?_, .inl rfl⟩
+  refine ⟨fun h => ?_, .inl ⟨rfl, _, 0, Nat.le_refl _, by omega, by decide⟩⟩
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- `__builtin_memcpy(d, &u.i, 4)` with `u` at block 0 (bytes 0 to 4
@@ -2230,7 +2236,7 @@ theorem memcpy_member_not_volCopy (h : RedUB XU mcUR mcUMem) :
       exact absurd hv (Block.not_volBits_of_volFree (by decide) _ _ _)
     · cases hr; simp [mcUMem] at hb; subst hb
       rcases hv with h | h
-      · cases h
+      · cases h.1
       · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **A subscript out of its array is judged by the bytes**: `sa.a[1]`
@@ -2246,7 +2252,7 @@ theorem subscript_out_of_array_touch :
       ¬ VolTouch XU (some saA) (uB 8 saQT) 0 4 (fun _ => 255) := by
   refine ⟨Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel), fun h => ?_⟩
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **A global's member, by its declaration**: `g.i` for a global
@@ -2256,9 +2262,9 @@ def varG (x : String) (t : QualType) : Ast.Expr := .mk (.var (.global x)) t .lva
 theorem global_member_designation :
     ¬ VolTouch XU (some (mem' (varG "g" uTy) 0 1 intTy)) (uB 16 uTy) 0 4 (fun _ => 255) ∧
       VolTouch XU (some (mem' (varG "g" uTy) 0 0 intTy)) (uB 16 uTy) 0 4 (fun _ => 255) := by
-  refine ⟨fun h => ?_, .inl rfl⟩
+  refine ⟨fun h => ?_, .inl ⟨rfl, _, 0, Nat.le_refl _, by omega, by decide⟩⟩
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **A global of a type incomplete in this unit is judged by the
@@ -2292,9 +2298,9 @@ theorem identity_cast_designation :
     ¬ VolTouch XU (some (castStar .cast ui ptrTy ptrTy)) (uB 16 uTy) 0 4 (fun _ => 255) ∧
       ¬ VolTouch XU (some (castStar .pointerToPointer ui ptrTy cptrIntTy)) (uB 16 uTy) 0 4 (fun _ => 255) ∧
       VolTouch XU (some (castStar .pointerToPointer (mem' (varU "u" uTy) 0 0 vintTy) vptrIntTy ptrTy)) (uB 16 uTy) 0 4 (fun _ => 255) := by
-  refine ⟨fun h => ?_, fun h => ?_, .inl rfl⟩ <;>
+  refine ⟨fun h => ?_, fun h => ?_, .inl ⟨rfl, _, 0, Nat.le_refl _, by omega, by decide⟩⟩ <;>
   · rcases h with h | h
-    · cases h
+    · cases h.1
     · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **Through a pointer to the union, by the block's bits**:
@@ -2339,7 +2345,7 @@ theorem char_and_void_trip_designation :
       addrObj ucOfUi = some ui ∧ addrObj tripUi = some ui ∧ addrObj ucTripUi = some ui := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_, rfl, rfl, rfl⟩ <;>
   · rcases h with h | h
-    · cases h
+    · cases h.1
     · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **`addrObj` likewise**: a copy from `(void *)&u.i` or `(const int *)&u.i`
@@ -2726,7 +2732,7 @@ theorem memcpy_named_partial :
       VolTouch XU ((some (addrArg (varU "sa" (.mk (.composite 3) {} none)))).bind addrObj) (uB 16 saQT) 0 8 (fun _ => 255) := by
   refine ⟨fun h => ?_, .inr ⟨(4, 8), by decide, Block.volBits_255 4 (by decide) (by decide) (by decide +kernel)⟩⟩
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **One byte of `volatile int va[1]`** (the array passed, decayed)
@@ -2755,7 +2761,7 @@ def ovfU (res : Ast.Expr) : RExpr :=
 
 theorem ovf_member_designation :
     (accessed (ovfU (addrArg ui))) = some (.blk 0 0, intTy, some ui) ∧
-      VolTouch XU (some (mem' (varU "u" uTy) 0 0 vintTy)) (uB 16 uTy) 0 4 (fun _ => 255) := ⟨rfl, .inl rfl⟩
+      VolTouch XU (some (mem' (varU "u" uTy) 0 0 vintTy)) (uB 16 uTy) 0 4 (fun _ => 255) := ⟨rfl, .inl ⟨rfl, _, 0, Nat.le_refl _, by omega, by decide⟩⟩
 
 theorem ovf_member_not_volObj (m : Mem) (h : RedUB XU (ovfU (addrArg ui)) m) :
     ∃ m₁, Mem.RevealMore m m₁ ∧ ¬ ∃ r' m', Red XU (ovfU (addrArg ui)) m₁ r' m' := by
@@ -2790,7 +2796,7 @@ def fsA : Ast.Expr :=
 theorem memcpy_named_flex_enum : ¬ VolTouch XU ((some (decayArg fsA)).bind addrObj) (uB 16 fsQT) 12 1 (fun _ => 255) := by
   intro h
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **A copy from `&uw.a[0]` of `uw.a`'s bytes is a copy of `uw.a`**
@@ -2807,7 +2813,7 @@ theorem memcpy_first_element_array :
       ¬ VolTouch XU ((some (addrArg uwA0)).bind addrObj) (vB 16) 0 8 (fun _ => 255) := by
   refine ⟨fun h => ?_, fun h => ?_⟩ <;>
   · rcases h with h | h
-    · cases h
+    · cases h.1
     · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **`&(&uw.a[0])[0]` is `uw.a` too** (C17 6.5.6p8, 6.5.3.2p3): `addrObj`
@@ -2827,7 +2833,7 @@ theorem memcpy_nested_element_array :
       ¬ VolTouch XU (addrObj uwAA0) (uB 16 uwQT) 0 8 (fun _ => 255) := by
   refine ⟨rfl, rfl, fun h => ?_⟩
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **A copy from `uw.a + 0` is a copy of `uw.a`** (C17 6.5.6p8,
@@ -2839,7 +2845,7 @@ theorem memcpy_ptr_add_array :
     addrObj uwPlus0 = some uwA ∧ ¬ VolTouch XU (addrObj uwPlus0) (uB 16 uwQT) 0 8 (fun _ => 255) := by
   refine ⟨rfl, fun h => ?_⟩
   rcases h with h | h
-  · cases h
+  · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **`(int)1.5` is 1** (C17 6.6p6: a floating constant cast to an

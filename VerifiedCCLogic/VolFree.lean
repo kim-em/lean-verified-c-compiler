@@ -29,15 +29,18 @@ def qtNoVol : QualType → Bool
 /-- `compNoVol cs f c`: no member of composite `c` of the table `cs` is
 `volatile` at any array depth, and, to `f` levels of nesting, nor is any
 member of a structure or union a member contains (by value or as array
-elements). Only the composites reached from `c` are read. A nesting
-deeper than `f` fails the check. -/
+elements). An unnamed bit-field is padding, not a member (C17
+6.7.2.1p12), and holds no leaf (`Leaf`), so it is skipped. Only the
+composites reached from `c` are read. A nesting deeper than `f` fails
+the check. -/
 def compNoVol (cs : Array Composite) : Nat → Option Nat → Bool
   | _, none => true
   | 0, some _ => false
   | f + 1, some c =>
     match cs[c]? with
     | none => true
-    | some d => d.members.all fun mb => qtNoVol mb.type && compNoVol cs f (qtComp mb.type)
+    | some d => d.members.all fun mb =>
+        (mb.name.isNone && mb.bitField.isSome) || (qtNoVol mb.type && compNoVol cs f (qtComp mb.type))
 
 /-- The objects of `O` have no `volatile` subobject or member: its type
 has none (`qtNoVol`), and nor does a member of a structure or union an
@@ -88,17 +91,27 @@ theorem qtNoVol_quals : ∀ {t : QualType}, qtNoVol t = true → t.quals.volatil
 section
 variable {O : ObjType}
 
-/-- A member of a composite that passes `compNoVol` is not `volatile` at
-any array depth, and the composites it contains pass it. -/
+/-- A member of a composite that passes `compNoVol`, other than an
+unnamed bit-field, is not `volatile` at any array depth, and the
+composites it contains pass it. -/
 private theorem member_of_compNoVol {cs : Array Composite} {f c : Nat} {d : Composite} {i : Nat} {mb : Member}
-    (h : compNoVol cs f (some c) = true) (hd : cs[c]? = some d) (hm : d.members[i]? = some mb) :
+    (h : compNoVol cs f (some c) = true) (hd : cs[c]? = some d) (hm : d.members[i]? = some mb)
+    (hn : mb.name.isSome = true ∨ mb.bitField = none) :
     qtNoVol mb.type = true ∧ ∃ f', compNoVol cs f' (qtComp mb.type) = true := by
   cases f with
   | zero => simp [compNoVol] at h
   | succ f =>
-    simp only [compNoVol, hd, Array.all_eq_true, Bool.and_eq_true] at h
+    simp only [compNoVol, hd, Array.all_eq_true] at h
     obtain ⟨hi, rfl⟩ := Array.getElem?_eq_some_iff.1 hm
-    exact ⟨(h i hi).1, f, (h i hi).2⟩
+    have h' := h i hi
+    have hskip : (d.members[i].name.isNone && d.members[i].bitField.isSome) = false := by
+      rcases hn with hn | hn
+      · cases hname : d.members[i].name with
+        | none => rw [hname] at hn; cases hn
+        | some _ => rfl
+      · simp [hn]
+    simp only [hskip, Bool.false_or, Bool.and_eq_true] at h'
+    exact ⟨h'.1, f, h'.2⟩
 
 /-- Along a subobject of a `volFree` type: its type is not `volatile` at
 any array depth, its inherited qualifiers not `volatile`, and the
@@ -111,7 +124,7 @@ private theorem sub_volFree (hO : objVolFree O = true) {n p o t q} (h : Sub O n 
   | self => exact ⟨ht, qtNoVol_quals ht, _, hc⟩
   | member _ hd hm _ ih =>
     obtain ⟨-, hq, f, hf⟩ := ih
-    obtain ⟨hmb, hr⟩ := member_of_compNoVol hf hd hm
+    obtain ⟨hmb, hr⟩ := member_of_compNoVol hf hd hm (.inr ‹_›)
     refine ⟨hmb, ?_, hr⟩
     simp only [Quals.union, qtNoVol_quals hmb, hq, Bool.or_self]
   | elem _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
@@ -127,9 +140,10 @@ theorem not_volatileAt_of_volFree (hO : objVolFree O = true) (n j k : Nat) : ¬ 
   have hq' : q.volatile = false := by
     cases hl with
     | scalar hs => exact (sub_volFree hO hs).2.1
-    | bitField hs hd hm =>
+    | bitField hs hd hm hbf _ _ hhb =>
       obtain ⟨-, hq₀, f, hf⟩ := sub_volFree hO hs
-      have hmb := (member_of_compNoVol hf hd hm).1
+      simp only [memberHasBit, hbf] at hhb
+      have hmb := (member_of_compNoVol hf hd hm (.inl hhb.1)).1
       simp only [Quals.union, qtNoVol_quals hmb, hq₀, Bool.or_self]
     | pad hs => exact (sub_volFree hO hs).2.1
     | unionRepr hs => exact (sub_volFree hO hs).2.1
