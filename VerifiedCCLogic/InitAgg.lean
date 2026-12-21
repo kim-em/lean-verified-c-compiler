@@ -192,7 +192,7 @@ def slotWeight : InitSlot → Nat
 
 theorem readAt_zeroMem {m : Mem} {b : BlockId} {blk : Block} {n off kk al : Nat} (hb : m.blocks b = some blk)
     (hok : ReadOK blk off kk al) : ReadAt (zeroMem m b n) b off kk al :=
-  ⟨_, zeroMem_blocks_self hb, by simpa [ReadOK, Block.isObject, Mem.setBytes] using hok⟩
+  readAt_setMem ⟨blk, hb, hok⟩
 
 theorem notAsm_initHold {b ty pre path e post} : NotAsm (.initHold b ty pre path e post) := by
   intro _ _ _ _ _ h; cases h
