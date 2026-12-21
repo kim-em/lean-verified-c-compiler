@@ -227,6 +227,8 @@ def check_artifact(files, run_url=None):
                 or (cc is not None and argv != cc) or b["host"].get("pinned_cpu") != PINNED.CPU):
             raise ValueError(f"{n} is not by the nightly recipe ({got}, cc_argv {argv!r}, cflags {b.get('cflags')!r}, "
                              f"ldflags {b.get('ldflags')!r}, CPU {b['host'].get('pinned_cpu')!r})")
+        if b["protocol"].get("manifest") != "tests/MANIFEST":
+            raise ValueError(f"{n} was measured against {b['protocol'].get('manifest')!r}, not tests/MANIFEST")
         inputs = b["protocol"].get("inputs")
         hexes = lambda d: isinstance(d, dict) and d and all(isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v)
                                                             for v in d.values())

@@ -347,7 +347,9 @@ def measure(names, lean_cc, out, extra, run_sh=None, log=print, idle_wait=None):
         cmd = ["bash", run_sh, "--cc", cc, *flags, "--out", dest, *extra]
         log("pinned: " + " ".join(cmd))
         sys.stdout.flush()
-        rc = subprocess.run(cmd).returncode
+        # run.sh verifies against tests/MANIFEST: BENCH_MANIFEST (the tests'
+        # override) is not passed on.
+        rc = subprocess.run(cmd, env={k: v for k, v in os.environ.items() if k != "BENCH_MANIFEST"}).returncode
         # A workload that fails (lean-cc refusing it) is recorded in the
         # file and exits 1; any other exit, or a file that is not whole, is
         # a failed configuration.

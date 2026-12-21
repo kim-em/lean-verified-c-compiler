@@ -339,8 +339,8 @@ check("pinned complete_results: a whole file is complete; one without every outc
       and not cr("gcc-O1", dict(good_b, workloads=dict(good_b["workloads"], fib=None)))
       and not cr("lean-cc-O1", dict(failed_b, failures=["x"]), 1)
       and not cr("lean-cc-O1", dict(failed_b, failures=dict(failed_b["failures"], **{ALL_W[0]: 1})), 1)
-      and not cr("lean-cc-O1", dict(good_b, failures={}), 1)
-      and not cr("gcc-O1", failed_b, 1) and not cr("clang-O1", failed_b, 1) and not cr("gcc-O1", failed_b, 0))
+      and not cr("lean-cc-O1", dict(good_b, failures={}, cc_version=failed_b["cc_version"]), 1)
+      and not cr("gcc-O1", failed_b, 1) and not cr("clang-O1", failed_b, 0) and not cr("gcc-O1", failed_b, 0))
 check("pinned complete_results: a lean-cc file whose compiler did not answer its version probe (a binary the "
       "loader refused: every workload failed) is not a measurement",
       not cr("lean-cc-O1", dict(failed_b, cc_version="unknown"), 1)
@@ -366,9 +366,15 @@ argv_log = os.path.join(SCRATCH, "argv.txt")
 stub2 = os.path.join(SCRATCH, "stub-argv.sh")
 os.environ["ARGV_LOG"] = argv_log
 with open(stub2, "w") as f:
-    f.write('printf "%s\\n" "$@" > "$ARGV_LOG"\n'
+    f.write('printf "%s\\n" "$@" > "$ARGV_LOG"; echo "${BENCH_MANIFEST-unset}" > "$ARGV_LOG.manifest"\n'
             f"out=; while [ $# -gt 0 ]; do [ \"$1\" = --out ] && out=$2; shift; done; echo '{GOOD}' > \"$out\"\n")
-pinned.measure(["lean-cc-O1"], "/x y/lean-cc", os.path.join(SCRATCH, "pin-out3"), [], run_sh=stub2, log=log.append)
+os.environ["BENCH_MANIFEST"] = "/elsewhere/MANIFEST"
+try:
+    pinned.measure(["lean-cc-O1"], "/x y/lean-cc", os.path.join(SCRATCH, "pin-out3"), [], run_sh=stub2, log=log.append)
+finally:
+    del os.environ["BENCH_MANIFEST"]
+check("pinned measure: run.sh runs without BENCH_MANIFEST (tests/MANIFEST, which the tracker requires)",
+      open(argv_log + ".manifest").read().strip() == "unset")
 argv = open(argv_log).read().splitlines()
 check("pinned measure: a lean-cc path with a space stays one compiler path",
       argv[argv.index("--cc") + 1] == "'/x y/lean-cc'"

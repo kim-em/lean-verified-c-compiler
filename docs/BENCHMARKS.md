@@ -887,7 +887,8 @@ uploading `pinned` job (that attempt's) succeeded and which is a complete
 measurement of its set by the current recipe (every configuration's
 results file, each of its configuration, the protocol version,
 `NIGHTLY_PROTOCOL`, compiler, CPU and flags, measured at `pinned.json`'s
-commit in that workflow run, dated, with input fingerprints and
+commit in that workflow run against `tests/MANIFEST` (`measure` does
+not pass `BENCH_MANIFEST` on), dated, with input fingerprints and
 `pinned.json`'s idle verdict, and with one outcome per workload
 `pinned.json` lists: a result with its sizes, a passed output check and,
 unless sizes only, five finite timed samples and their spread, or, for

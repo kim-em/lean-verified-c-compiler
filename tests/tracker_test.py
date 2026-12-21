@@ -7214,6 +7214,25 @@ def fp_mod_(name_, **proto_):
     return json.dumps(b_)
 
 
+def fp_same_(set_, **prov_):
+    """Set SET_'s valid files with these pinned.json fields changed, and the
+    same values in every results file (its source's commit or run, its idle
+    verdict), so that only pinned.json's own check can refuse them."""
+    f_ = fp_files_(set_, "g", **prov_)
+    for n_ in list(f_):
+        if n_ == "pinned.json":
+            continue
+        b_ = json.loads(f_[n_])
+        if "commit" in prov_:
+            b_["source"]["commit"] = prov_["commit"]
+        if "run" in prov_:
+            b_["source"]["run"] = prov_["run"]
+        if "idle_wait" in prov_:
+            b_["pinned_idle_wait"] = prov_["idle_wait"]
+        f_[n_] = json.dumps(b_)
+    return f_
+
+
 def fp_top_(name_, **top_):
     """Configuration NAME_'s valid results file with only these fields changed."""
     return json.dumps(dict(json.loads(fp_res_(name_, "g")), **top_))
@@ -7261,7 +7280,11 @@ check("fetch_pinned: a timed file where the sizes file belongs is refused, its p
           fp_full_good_, **{"gcc-Os-size.json": fp_mod_("gcc-Os-size", size_only=False)})))), ValueError))
 fp_bad_ = {
     "a results file that is not JSON": dict(fp_good_, **{"gcc-O1.json": "{"}),
-    "a results file of another schema": dict(fp_good_, **{"gcc-O1.json": json.dumps({"schema": "x"})}),
+    "a results file of another schema": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", schema="x")}),
+    "a results file of another compiler, by its version": dict(fp_good_, **{"gcc-O1.json": fp_top_(
+        "gcc-O1", cc_version="clang version 20.1.8")}),
+    "a results file measured against another manifest": dict(fp_good_, **{"gcc-O1.json": fp_mod_(
+        "gcc-O1", manifest="tests/other-MANIFEST")}),
     "a results file of another configuration": dict(fp_good_, **{"gcc-O1.json": fp_res_("gcc-O1", "g", like_="gcc-O2")}),
     "a sizes file where a timed one belongs": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", size_only=True)}),
     "a not-target-mode run": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", mode="host")}),
@@ -7292,7 +7315,7 @@ fp_bad_ = {
                                                                                        pinned_idle_wait=None)}),
     "a results file whose idle verdict is not pinned.json's": dict(fp_good_, **{"pinned.json": json.dumps(dict(
         json.loads(fp_good_["pinned.json"]), idle_wait=dict(FP_IDLE_, reached=False)))}),
-    "pinned.json without its run": fp_files_("index", "g", run=None),
+    "pinned.json without its run": fp_same_("index", run=None),
     "pinned.json without its workloads": fp_files_("index", "g", workloads=None),
     "a workload missing from one file": dict(fp_good_, **{"clang-O1.json": fp_top_("clang-O1", workloads={
         k_: v_ for k_, v_ in json.loads(fp_res_("clang-O1", "g"))["workloads"].items() if k_ != "fib"})}),
@@ -7318,14 +7341,14 @@ fp_bad_ = {
     "another CPU": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", host=dict(
         json.loads(fp_res_("gcc-O1", "g"))["host"], pinned_cpu=7))}),
     "no input fingerprints": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", inputs=None)}),
-    "pinned.json without the idle verdict": fp_files_("index", "g", idle_wait=None),
+    "pinned.json without the idle verdict": fp_same_("index", idle_wait=None),
     "a results file of another commit": dict(fp_good_, **{"lean-cc-O1.json": fp_res_("lean-cc-O1", "g", "d" * 40)}),
     "a configuration missing": {k_: v_ for k_, v_ in fp_good_.items() if k_ != "clang-O1.json"},
     "an extra configuration": dict(fp_good_, **{"gcc-O2.json": fp_res_("gcc-O2", "g")}),
     "pinned.json of another schema": dict(fp_good_, **{"pinned.json": json.dumps(dict(json.loads(fp_good_["pinned.json"]), schema="x"))}),
     "pinned.json naming configurations missing": fp_files_("index", "g", missing=["clang-O1"]),
     "pinned.json with another set's configurations": fp_files_("index", "g", configs=fp.SETS["full"]),
-    "pinned.json without a commit": fp_files_("index", "g", commit=None),
+    "pinned.json without a commit": fp_same_("index", commit=None),
     "pinned.json that is not JSON": dict(fp_good_, **{"pinned.json": "["}),
 }
 fp_badres_ = {w_: raises(lambda f_=f_: fp.check_artifact(fp.unpack(fp_zip_(f_))), (ValueError, KeyError, TypeError))
@@ -7367,13 +7390,14 @@ with zipfile.ZipFile(fp_dz_, "w", zipfile.ZIP_DEFLATED) as z_:
 fp_dz_ = bytearray(fp_dz_.getvalue())
 for k_ in range(200, 260):
     fp_dz_[k_] ^= 0x5a
+fp_log4_, fp_log8_ = [], []
 fp_paths4_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch4"),
                       get=fp_api_([fp_run_(11, "a"), fp_run_(12, "b"), fp_run_(13, "c")],
                                   {11: fp_ok_, 12: fp_ok_, 13: fp_ok_},
                                   {11: fp_art_(11, 110), 12: fp_art_(12, 120), 13: fp_art_(13, 130)},
                                   {110: fp_zip_(fp_files_("full", "full")), 120: fp_zip_({"evil.sh": "x"}),
                                    130: bytes(fp_dz_)}),
-                      log=fp_log_.append)
+                      log=fp_log4_.append)
 # A member in a compression method zipfile cannot read, and an encrypted
 # member: the headers' method and flags of a stored zip changed.
 def fp_patch_zip_(raw_, method_=None, flags_=None):
@@ -7396,13 +7420,18 @@ fp_paths8_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch8"),
                                   {11: fp_art_(11, 110), 12: fp_art_(12, 120), 13: fp_art_(13, 130)},
                                   {110: fp_zip_(fp_files_("full", "full")), 120: fp_patch_zip_(fp_odd_, method_=99),
                                    130: fp_patch_zip_(fp_odd_, flags_=1)}),
-                      log=fp_log_.append)
-check("fetch_pinned: an artefact in a compression method zipfile cannot read, or encrypted, is skipped",
+                      log=fp_log8_.append)
+fp_why_ = lambda log_, rid_: [l_ for l_ in log_ if f"run {rid_}: skipped (" in l_]
+check("fetch_pinned: an artefact in a compression method zipfile cannot read, or encrypted, is skipped, each "
+      f"with its reason (log: {fp_log8_})",
       {os.path.basename(os.path.dirname(x_)) for x_ in fp_paths8_} == {"11"}
-      and any("run 12: skipped" in l_ for l_ in fp_log_) and any("run 13: skipped" in l_ for l_ in fp_log_))
-check("fetch_pinned: a malformed or damaged artefact is skipped, and an older one read",
+      and len(fp_why_(fp_log8_, 12)) == 1 and "compression method" in fp_why_(fp_log8_, 12)[0]
+      and len(fp_why_(fp_log8_, 13)) == 1 and "encrypted" in fp_why_(fp_log8_, 13)[0])
+check("fetch_pinned: a malformed or damaged artefact is skipped, each with its reason, and an older one read "
+      f"(log: {fp_log4_})",
       {os.path.basename(os.path.dirname(x_)) for x_ in fp_paths4_} == {"11"}
-      and any("run 12: skipped" in l_ for l_ in fp_log_) and any("run 13: skipped" in l_ for l_ in fp_log_))
+      and len(fp_why_(fp_log4_, 12)) == 1 and "unexpected member 'evil.sh'" in fp_why_(fp_log4_, 12)[0]
+      and len(fp_why_(fp_log4_, 13)) == 1 and "unexpected member" not in fp_why_(fp_log4_, 13)[0])
 # A read error of an older run's jobs while searching for the full set
 # keeps the index set already chosen, and the search goes on.
 import urllib.error  # noqa: E402
