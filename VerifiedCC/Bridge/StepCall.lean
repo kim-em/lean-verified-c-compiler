@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Bridge.CallLemmas
+import VerifiedCC.Bridge.VaEntry
 
 /-!
 # The memory bridge: calls
@@ -318,6 +318,171 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
         cases callsOf FL none fa.base fstk <;> rfl
       room := ⟨⟨hroom', hroom⟩, fun _ _ _ _ _ h => by cases h⟩
       va := hvaW }
+
+/-- **An internal call into a variadic function**: the flat machine binds
+the named parameters in the callee's frame (`enter_sim`), and writes the
+register save area at its frame offset and the overflow area at the
+caller's aligned stack pointer, in the caller's outgoing area
+(`FVaEntry`); such an entry exists (`fvaEntry_exists`), and each is
+related to the source's (`va_mem`): its two new blocks are placed there. -/
+theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
+    {g : Callee} {sig : Sig} {args : List AExpr} {body : List Inst} {term : Term} {fstk : List FFrame}
+    {f : FMem} {ca : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {log : List Event}
+    (hI : Inv gs E FL m₀ ta (.run fa (.op (.call dst g sig args) :: body) term fstk f)
+      (.run (.op (.call dst g sig args) :: body) term ca stk m) log)
+    {vs : List Val} {u : Nat} {fn : Func} {σ : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
+    {eb : Cfg.Block} {sym : C.Sym} {fl : FrameLayout} {fvs : List FVal} {gp fp o : Nat}
+    {bvf : Option VaFrame} {bva : List BlockId} {m'' : Mem}
+    (hev : evalList instrSem (ca.ctx gs) ca.temps args = some vs) (hvo : fn.va = some (gp, fp, o))
+    (hsig : SigFits fn.va fn.sig sig)
+    (hbp : BindParams fn u (fun _ => none) m fn.params (namedArgs fn.va fn.params.length vs) σ m' bs)
+    (hva : VaEntry LeanCFrontend.Target.x86_64_linux ca.unit fn.va sig.vaTys (vs.drop fn.params.length) m' bs
+      bvf bva m'')
+    (hent : fn.block fn.entry = some eb)
+    (hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m) none
+      (.run eb.body eb.term { Act.start u fn σ bva with va := bvf } (.internal dst body term ca :: stk) m''))
+    (hfd : findDef gs sym = some (u, fn)) (hfr : FL.frame (symOfRef u fn.name) = some fl)
+    (hfit : FL.stackLo + fl.size ≤ frameBase fa.sp) (hfev : fa.evalList FL args = some fvs) :
+    ∃ f', bindParams (slotAddrAt fl (frameBase fa.sp)) f fn.params (namedArgs fn.va fn.params.length fvs) = some f' ∧
+      (fvaSize fn.va (fvs.drop fn.params.length) ≤ argWindow →
+        ∃ f'', FVaEntry fl (frameBase fa.sp) fn.va (fvs.drop fn.params.length) f' f'') ∧
+      ∀ f'', FVaEntry fl (frameBase fa.sp) fn.va (fvs.drop fn.params.length) f' f'' →
+        fvaSize fn.va (fvs.drop fn.params.length) ≤ argWindow →
+      ∃ ta', Inv gs E FL m₀ ta' (.run ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap,
+          frameBase fa.sp - fl.size, [], 0⟩ eb.body eb.term
+          (.internal { fa with vaOut := fvaSize fn.va (fvs.drop fn.params.length) } dst body term :: fstk) f'')
+        (.run eb.body eb.term { Act.start u fn σ bva with va := bvf } (.internal dst body term ca :: stk) m'')
+        (log ++ []) := by
+  obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped, hheap, hcalls, hroom, hvaI⟩ := hI
+  obtain ⟨-, -, hM, hsr, ha, hs, hfi⟩ := hrel
+  have hmem := findDef_mem hfd
+  have hfok := funcOk_of_mem hok hmem
+  obtain ⟨fl', hfr', hflwf⟩ := hwf.frame u fn hmem
+  rw [hfr] at hfr'; cases hfr'
+  have h16 := hwf.stackLo
+  have htop := hwf.top
+  have hsp := fits_sp_le hfits
+  have hstop := stkSp_le_top hnest
+  have hBle := frameBase_le fa.sp
+  have hspE := hfits.sp_eq
+  have hflo := hfits.lo
+  have hcal := hfits.caller
+  have hhi := hfits.hi
+  have hAW : argWindow = 128 := rfl
+  have hRS : vaRegSaveSize = 176 := rfl
+  -- The caller keeps its outgoing area: the call is through a variadic type.
+  have hvb : sig.va = true := hsig.va (by rw [hvo]; rfl)
+  have hco : ca.fn.callsOut = true := callsOut_of_va hcode hvb
+  have hroomc : fa.Room := room_of_ext ha hco
+  have hcwf : fa.fl.WF fa.fn := by rw [ha.fn]; exact ha.frame.2
+  have hout : fa.fl.outArea = argWindow := hcwf.outCalls (by rw [ha.fn]; exact hco)
+  have hrm := hroomc.1
+  -- The arguments: the named ones, then the trailing ones.
+  obtain ⟨fvs', hfev', hlr, hlen⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
+  have hfev'' : fa.evalList FL args = some fvs' := hfev'
+  rw [hfev] at hfev''; cases hfev''
+  have htys : args.map (·.1) = sig.params := call_typed hok hcode
+  rw [htys] at hlr
+  have hn : (fn.params.map (·.2)).length = fn.params.length := List.length_map ..
+  have hpre : fn.params.map (·.2) <+: sig.params := by rw [hfok.sig]; exact hsig.params
+  have hslen : sig.params.length = vs.length := by rw [← htys, List.length_map, hlen]
+  obtain ⟨hlr₁, hlr₂⟩ := LRel.zip_take_drop fn.params.length hlr hslen
+  have htake : sig.params.take fn.params.length = fn.params.map (·.2) := by
+    rw [← hn]; exact (List.prefix_iff_eq_take.1 hpre).symm
+  rw [htake] at hlr₁
+  have hna : ∀ {α : Type} (xs : List α), namedArgs fn.va fn.params.length xs = xs.take fn.params.length := by
+    intro α xs; simp [namedArgs, hvo]
+  rw [hna] at hbp
+  rw [hna]
+  -- The callee's frame is free.
+  have hocc : Occ fn fl (frameBase fa.sp) ta m [] := by
+    intro b blk x hb hal hx
+    rcases run_above hown ha hs hfits hnest hvaI.2 (fun _ h1 h2 => run_below_held hfits hnest h1 h2) b blk x hb hal hx
+      with hout' | hge
+    · unfold OutStack at hout'; omega
+    · omega
+  obtain ⟨f', ta', hbind, hI', hext, hold, haddr', hmapeq, -, hnd, hL, hN, hσo⟩ :=
+    bind_sim hflwf (frameBase_mod _) (by omega) (by omega) (hok.slotPos u fn hmem) hbp hM hocc (by simp)
+      hfok.paramsNodup hlr₁ (fun _ _ h => by cases h) (fun x h1 h2 => hmapped x (by omega) (by omega))
+  -- The register save area's offset, and the vector cursor past the INTEGER registers.
+  obtain ⟨r, hr, hr16, hrh, hro, hrd⟩ := hflwf.va (by rw [hvo]; rfl)
+  have hfpG : vaGpEnd ≤ fp := by
+    have h1 := hok.vaFix u fn hmem _ hvo
+    have h2 := fvaFixed_fp fn.params
+    rw [← h1] at h2; exact h2
+  have hBm : (frameBase fa.sp) % 16 = 0 := frameBase_mod _
+  refine ⟨f', hbind, fun hw => ?_, fun f'' hfe hw => ?_⟩
+  · rw [hvo] at hw ⊢
+    refine fvaEntry_exists hr hfpG (fun i hi => ?_) (fun i hi => ?_) (by omega)
+    · rw [hmapeq]; exact hmapped _ (by omega) (by omega)
+    · rw [hmapeq]; exact hmapped _ (by omega) (by omega)
+  rw [hvo] at hva hfe hw
+  rw [hvo]
+  cases hfe with
+  | @va _ _ _ _ _ r' rb ob f₁ _ hr' hrl hol hsl hw₁ hw₂ =>
+  rw [hr] at hr'; cases hr'
+  cases hva with
+  | @va _ _ _ _ _ _ _ lay osz hlay hpl =>
+  -- The trailing arguments' layouts agree.
+  have hvt := hsig.vaTys (by rw [hvo]; rfl)
+  have hsn : fn.sig.params.length = fn.params.length := by rw [← hfok.sig, List.length_map]
+  rw [hsn] at hvt
+  have hlr₂' := hlr₂.imp (fun _ _ h => ArgRel.ext hext h)
+  obtain ⟨hosz, hlay'⟩ := vaLayout_rel (u := ca.unit) hvt hlr₂' (by simp [List.length_drop, hslen]) hlay
+  have hN' : fvaSize (some (gp, fp, o)) (fvs.drop fn.params.length) = max osz 1 := by
+    simp only [fvaSize, hosz]
+  rw [hN'] at hol hw ⊢
+  have hS : ∀ s ∈ lay, FSlotOK ta' m' rb ob osz s := by
+    intro s hs'
+    obtain ⟨y, hy, hpl', hl', hr''⟩ := LRel.mem_left hlay' s hs'
+    obtain ⟨hl8, hpf⟩ := fvaLayout_slot _ _ _ _ y hy
+    rw [hosz] at hpf
+    exact ⟨y.2, by rw [hpl']; exact hsl y hy, hl', hr'', hl8, by rw [hpl']; exact hpf⟩
+  -- The two areas are clear.
+  have hnx : ∀ b blk, m'.blocks b = some blk → b < m'.next := fun b blk h => (hI'.alloc b).1 (by simp [h])
+  have hcR : Clear ta' m' (frameBase fa.sp - r) (frameBase fa.sp - r + vaRegSaveSize) := by
+    intro b blk x hb hal hx
+    cases hm : m.blocks b with
+    | some blk₀ =>
+      have := hold b blk₀ hm; rw [hb] at this; cases this
+      rw [hext.ta_eq b (by simp [hm])] at hx
+      rcases hocc b blk x hm hal hx with h | h | ⟨_, h, _⟩
+      · left; omega
+      · right; omega
+      · cases h
+    | none =>
+      obtain ⟨hbs, -, -, -, -, -⟩ := hN b blk hb hm
+      obtain ⟨-, s, d, blk', hσ, hd, hb', -, -, hsz⟩ := hL b hbs
+      rw [hb] at hb'; cases hb'
+      obtain ⟨blk₂, a, hb₂, hta, hsa⟩ := haddr' s b hσ
+      rw [hx] at hta; cases hta
+      obtain ⟨hdm, hdi⟩ := slotDecl_mem hd
+      simp only [slotAddrAt, Option.map_eq_some_iff] at hsa
+      obtain ⟨o', ho', rfl⟩ := hsa
+      obtain ⟨o'', ho'', hdo, hos, -⟩ := hflwf.slot d hdm
+      rw [hdi, ho'] at ho''; cases ho''
+      have hmt := hrd d hdm o' (by rw [hdi]; exact ho')
+      simp only [Meets] at hmt
+      rw [hsz]
+      omega
+  have hcO : Clear ta' m' (frameBase fa.sp) (frameBase fa.sp + max osz 1) := by
+    intro b blk x hb hal hx
+    cases hm : m.blocks b with
+    | some blk₀ =>
+      have := hold b blk₀ hm; rw [hb] at this; cases this
+      rw [hext.ta_eq b (by simp [hm])] at hx
+      rcases run_above_out hown ha hs hfits hnest hvaI.2 (fun _ h1 h2 => run_below_held hfits hnest h1 h2)
+          (by omega) b blk x hm hal hx with h | h
+      · unfold OutStack at h; omega
+      · right; omega
+    | none =>
+      obtain ⟨-, -, -, -, -, x', hx', h1, h2⟩ := hN b blk hb hm
+      rw [hx] at hx'; cases hx'
+      left; omega
+  obtain ⟨hI'', he₂, hsh⟩ := va_mem (xr := frameBase fa.sp - r) (B := frameBase fa.sp) hI' (by omega) (by omega)
+    hBm (by omega) (by omega) hcR hcO (fun i hi => by rw [hmapeq]; exact hmapped _ (by omega) (by omega))
+    (fun i hi => by rw [hmapeq]; exact hmapped _ (by omega) (by omega)) hrl hol hw₁ hw₂ hS
+  sorry
 
 end VerifiedCC.Bridge.CallStep
 

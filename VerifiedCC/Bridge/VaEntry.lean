@@ -295,7 +295,8 @@ theorem va_mem {ta : TA} {m : Mem} {f f₁ f₂ : FMem} {xr B osz : Nat} {rb ob 
     MemInv (extTa (extTa ta m.next xr) (m.next + 1) B)
         ((vaAlloc m osz).1.vaInstall (vaAlloc m osz).2.1 (vaAlloc m osz).2.2 lay) f₂ ∧
       MemExt ta (extTa (extTa ta m.next xr) (m.next + 1) B) m
-        ((vaAlloc m osz).1.vaInstall (vaAlloc m osz).2.1 (vaAlloc m osz).2.2 lay) := by
+        ((vaAlloc m osz).1.vaInstall (vaAlloc m osz).2.1 (vaAlloc m osz).2.2 lay) ∧
+      SameShape (vaAlloc m osz).1 ((vaAlloc m osz).1.vaInstall (vaAlloc m osz).2.1 (vaAlloc m osz).2.2 lay) := by
   have hv : vaRegSaveSize = 176 := rfl
   have hI₁ := hI.allocAt (n := vaRegSaveSize) (al := 16) (ty := .untyped) (kind := .object true) (owner := .unit)
     (rl := false) (by decide) hxr hxr0 (by omega) hcR hmR
@@ -351,7 +352,7 @@ theorem va_mem {ta : TA} {m : Mem} {f f₁ f₂ : FMem} {xr B osz : Nat} {rb ob 
       have h2 : b < m.next := (hI.alloc b).1 (by simp [h])
       rw [e] at h2; exact Nat.lt_irrefl _ (Nat.lt_of_succ_lt h2)
     simp [vaAlloc, alloc_blocks, this, h1, h]
-  obtain ⟨hI₄, he₄, -⟩ := vaInstall_inv (m₀ := (vaAlloc m osz).1) (lay := lay) (fun s hs => by
+  obtain ⟨hI₄, he₄, hs₄⟩ := vaInstall_inv (m₀ := (vaAlloc m osz).1) (lay := lay) (fun s hs => by
       obtain ⟨ws, hin, hl, hr, hl8, hpf⟩ := hS s hs
       obtain ⟨pl, bs, arg, gp, fp, ovf⟩ := s
       cases pl with
@@ -378,7 +379,7 @@ theorem va_mem {ta : TA} {m : Mem} {f f₁ f₂ : FMem} {xr B osz : Nat} {rb ob 
           rw [hfO _ (by omega) (by omega), show B + o + i - B = o + i by omega]
           exact this)
     _ hI₃ (MemExt.refl _ _) (SameShape.refl _)
-  exact ⟨hI₄, he.trans he₄⟩
+  exact ⟨hI₄, he.trans he₄, hs₄⟩
 
 /-! ### The flat entry exists -/
 
