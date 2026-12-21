@@ -2723,20 +2723,22 @@ theorem cellsEq_revealMore {m m₁ : Mem} (h : Mem.RevealMore m m₁) : CellsEq 
   fun b => shapeOf_revealMore h b
 
 /-- An access touches no volatile object when its lvalue names none
-declared `volatile` and its block has no volatile bytes. -/
-theorem not_volTouch {X : Ctx} {e : Option Ast.Expr} {blk : Block} {off n : Nat}
-    (he : ∀ t v p loc, e.bind (namedObj X) = some (t, v, p, loc) → v = false) (hb : blk.volatile = []) :
-    ¬ VolTouch X e blk off n := by
+declared `volatile` and its block has no volatile bit. -/
+theorem not_volTouch {X : Ctx} {e : Option Ast.Expr} {blk : Block} {off n : Nat} {mask : Nat → BitVec 8}
+    (he : ∀ t v p loc, e.bind (namedObj X) = some (t, v, p, loc) → v = false) (hb : blockVolFree blk = true) :
+    ¬ VolTouch X e blk off n mask := by
+  have hn := fun off n => blockVolFree_not_volBits hb off n mask
   unfold VolTouch
   split
-  · rename_i t v p loc hn
-    have hv := he t v p loc hn
+  · rename_i t v p loc hnm
+    have hv := he t v p loc hnm
     split
     · split
-      · simp [hv, VolHitIn, hb]
-      · simp [VolHit, hb]
-    · simp [VolHit, hb]
-  · simp [VolHit, hb]
+      · simp only [hv, Bool.false_eq_true, false_and, false_or, not_exists, not_and]
+        exact fun _ _ => hn _ _
+      · exact hn _ _
+    · exact hn _ _
+  · exact hn _ _
 
 theorem namedObj_var {X : Ctx} {r : VarRef} {t : QualType} {c : ValueCat} {l : SrcPos} (hd : declVol X r = false) :
     ∀ t' v p loc, namedObj X (.mk (.var r) t c l) = some (t', v, p, loc) → v = false := by

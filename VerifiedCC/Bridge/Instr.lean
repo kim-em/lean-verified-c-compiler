@@ -76,9 +76,9 @@ theorem Avoids.keeps {ta' : TA} {m' : Mem} {R : Nat → Bool} {sel : Block → B
 
 The flat machine's ordinary accesses refuse the layout's volatile bytes
 (`Cfg.ordReserved`, `FlatLayout.vols`; volatile part (c), c-1c-ii-b).
-Such a byte meets no live object except as one of that object's own
-volatile bytes (`VolAt`), so an access the source makes, which hits no
-volatile byte of its object (`IR.NoVolHit`), touches none (`VolAt`,
+Such a byte meets no live object except as a byte of that object with
+a volatile bit (`VolAt`), so an access the source makes, which hits no
+volatile bit of its object (`IR.NoVolHit`), touches none (`VolAt`,
 `Bridge/Init.lean`). -/
 
 /-- With no bytes, `VolAt` is trivial. -/
@@ -86,7 +86,7 @@ theorem VolAt.of_false {V : Nat → Bool} (h : ∀ x, V x = false) : VolAt ta m 
   fun _ _ a i _ _ _ _ _ hv => absurd hv (by rw [h (a + i)]; decide)
 
 /-- An access of `n` bytes at offset `off` of a live object that hits
-none of its volatile bytes touches no byte of `V`. -/
+none of its volatile bits touches no byte of `V`. -/
 theorem VolAt.byte {V : Nat → Bool} (h : VolAt ta m V) {b : BlockId} {blk : Block} {a off n i : Nat}
     (hb : m.blocks b = some blk) (hal : blk.alive = true) (ho : blk.isObject = true) (hta : ta b = some a)
     (hoff : off + n ≤ blk.size) (hnv : NoVolHit m b off n) (hi : i < n) : V (a + off + i) = false := by
@@ -94,9 +94,9 @@ theorem VolAt.byte {V : Nat → Bool} (h : VolAt ta m V) {b : BlockId} {blk : Bl
   | false => rfl
   | true =>
     exfalso
-    obtain ⟨-, r, hr, h1, h2, h3⟩ :=
+    obtain ⟨j, k, h1, h2, hk, hj⟩ :=
       h b blk a (off + i) hb hal ho hta (by omega) (by rw [← Nat.add_assoc]; exact hv)
-    exact hnv blk hb ⟨by omega, r, hr, by omega, by omega, h3⟩
+    exact hnv blk hb ⟨j, k, by omega, by omega, hk, hj⟩
 
 theorem VolAt.touches {V : Nat → Bool} (h : VolAt ta m V) {b : BlockId} {blk : Block} {a off n : Nat}
     (hb : m.blocks b = some blk) (hal : blk.alive = true) (ho : blk.isObject = true) (hta : ta b = some a)
@@ -116,7 +116,7 @@ theorem VolAt.keeps {ta' : TA} {m' : Mem} {V : Nat → Bool} (h : VolAt ta m V) 
     rw [hb'] at h₁; cases h₁
     have ho' : blk.isObject = true := by unfold Block.isObject at ho ⊢; rw [← e4]; exact ho
     rw [hta b (by simp [hb])] at hta'
-    rw [hk.vol b blk blk' hb hb']
+    rw [volBits_congr (hk.ty b blk blk' hb hb') e1]
     exact h b blk a i hb (e3 ▸ hal) ho' hta' (e1 ▸ hi) hv
 
 theorem touches_or (R V : Nat → Bool) (a n : Nat) :

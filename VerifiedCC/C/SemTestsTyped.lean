@@ -612,7 +612,7 @@ theorem no_leaf_no_attr :
 /-- A live block of `size` bytes of declared type `ty`. -/
 def blkT (ty : DeclTy) (size : Nat) : Block :=
   { size, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, volatile := [], kind := .object true, owner := .unit, ty }
+    died := none, kind := .object true, owner := .unit, ty }
 
 /-- **A declared type gives the block its attributes**: `const int x`'s
 block is `const`, and `struct R`'s has the run's memory location. -/

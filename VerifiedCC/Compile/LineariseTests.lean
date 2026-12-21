@@ -59,7 +59,7 @@ def set2 : Instr := .set x1 (.const (s := true) (w := .b32) 2)
 /-- `int`, the slots' declared type. -/
 def intQ : LeanCFrontend.Ast.QualType := .mk (.int .int) {} none
 
-def slots4 : List SlotDecl := [⟨0, 4, 4, [], false, intQ⟩, ⟨1, 4, 4, [], false, intQ⟩, ⟨2, 4, 4, [], false, intQ⟩, ⟨3, 4, 4, [], false, intQ⟩]
+def slots4 : List SlotDecl := [⟨0, 4, 4, false, intQ⟩, ⟨1, 4, 4, false, intQ⟩, ⟨2, 4, 4, false, intQ⟩, ⟨3, 4, 4, false, intQ⟩]
 
 def fnOf (body : Lc.Stmt) : Lc.Func :=
   { name := ⟨"f", false⟩, sig := { params := [], ret := none }, slots := slots4, params := [], body }
@@ -446,7 +446,7 @@ theorem lin_death_order (E : EnvSpec) :
   ⟨by decide, by decide, rfl, rfl, _, _, _, _, _, _, _,
     .dynAlloc (sz := 4) (d := ⟨9⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
     .alloc (.cons rfl ⟨_, consistent_spread ((spread_empty.allocDyn (by decide) _).alloc (by decide) (by decide)
-      (by decide) _ _ _ _ _)⟩ .nil),
+      (by decide) _ _ _ _)⟩ .nil),
     .op rfl rfl (.set (v := .int 1) (by decide)),
     .retInternal (v := .int 1) (by decide) (by simp [C.Val.Indet]), rfl, rfl, rfl, by decide, by decide, by decide⟩
 
@@ -487,10 +487,10 @@ theorem lin_loop_merged_free (E : EnvSpec) :
       (m₅.blocks 1).bind (·.died) = some 2 ∧ (m₅.blocks 0).bind (·.died) = some 3 :=
   ⟨by decide, by decide, rfl, rfl, _, _, _, _, _, _, _, _, _, _,
     .jump (blk := blk loopCode (.jump ⟨0, []⟩)) ⟨rfl, [], rfl, rfl, rfl⟩,
-    .alloc (.cons rfl ⟨_, consistent_spread (spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _ _)⟩ .nil),
+    .alloc (.cons rfl ⟨_, consistent_spread (spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _)⟩ .nil),
     .op rfl rfl (.set (v := .int 1) (by decide)),
     .dynAlloc (sz := 4) (d := ⟨9⟩) (by decide) rfl
-      ⟨_, consistent_spread ((spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _ _).allocDyn (by decide) _)⟩,
+      ⟨_, consistent_spread ((spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _).allocDyn (by decide) _)⟩,
     .op rfl rfl (.set (v := .int 2) (by decide)), .free, .jump (blk := blk [] (.ret none [])) ⟨rfl, [], rfl, rfl, rfl⟩,
     .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, by decide, by decide, by decide, by decide⟩
 
@@ -597,11 +597,11 @@ theorem lin_ret_death_order (E : EnvSpec) :
     .alloca (sz := 4) (by decide) ⟨_, consistent_spread s₂⟩,
     .dynAlloc (sz := 8) (d := ⟨8⟩) (by decide) rfl ⟨_, consistent_spread s₃⟩,
     .dynAlloc (sz := 8) (d := ⟨9⟩) (by decide) rfl ⟨_, consistent_spread s₄⟩,
-    .alloc (.cons rfl ⟨_, consistent_spread (s₄.alloc (by decide) (by decide) (by decide) _ _ _ _ _)⟩ .nil),
+    .alloc (.cons rfl ⟨_, consistent_spread (s₄.alloc (by decide) (by decide) (by decide) _ _ _ _)⟩ .nil),
     .op rfl rfl (.store (q := .blk 4 0) (v := .int 5) (by decide) (by decide)
-      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl (by writable_bytes) rfl) (.of_nil fun blk h => by cases h; rfl)),
+      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl (by writable_bytes) rfl) (.of_none fun blk h => by cases h; intro j k hv; simp [C.Block.VolatileAt, C.Mem.setBytes] at hv)),
     .op rfl rfl (.load (q := .blk 4 0) (by decide) (Mem.Load.mk (.blk rfl rfl rfl (by decide) ?_) rfl
-      (.int (ints := [5, 0, 0, 0]) ?_ ?_)) (.of_nil fun blk h => by cases h; rfl)),
+      (.int (ints := [5, 0, 0, 0]) ?_ ?_)) (.of_none fun blk h => by cases h; intro j k hv; simp [C.Block.VolatileAt, C.Mem.setBytes] at hv)),
     .retInternal (v := .int 5) (by decide) (by simp [C.Val.Indet]), ?_, rfl, by decide, by decide, by decide,
     by decide, by decide, by decide, by decide, by decide⟩
   · intro pl ⟨hc, _⟩
@@ -687,13 +687,13 @@ theorem lin_goto_dyn (E : EnvSpec) :
       (m₄.blocks 1).bind (·.died) = some 2 ∧ (m₄.blocks 0).bind (·.died) = some 3 ∧
       a₆.live = [2] ∧ a₆.slots 1 = some 2 ∧ (m₆.blocks 2).bind (·.died) = some 5 :=
   ⟨by decide, by decide, rfl, rfl, _, _, _, _, _, _, _, _, _, _, _,
-    .alloc (.cons rfl ⟨_, consistent_spread (spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _ _)⟩ .nil),
+    .alloc (.cons rfl ⟨_, consistent_spread (spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _)⟩ .nil),
     .op rfl rfl (.set (v := .int 1) (by decide)),
     .dynAlloc (sz := 4) (d := ⟨9⟩) (by decide) rfl
-      ⟨_, consistent_spread ((spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _ _).allocDyn (by decide) _)⟩,
+      ⟨_, consistent_spread ((spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _).allocDyn (by decide) _)⟩,
     .free,
-    .alloc (.cons rfl ⟨_, consistent_spread ((((spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _ _).allocDyn
-      (by decide) _).freeAll _).alloc (by decide) (by decide) (by decide) _ _ _ _ _)⟩ .nil),
+    .alloc (.cons rfl ⟨_, consistent_spread ((((spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _).allocDyn
+      (by decide) _).freeAll _).alloc (by decide) (by decide) (by decide) _ _ _ _)⟩ .nil),
     .jump (blk := blk [] (.ret none [])) ⟨rfl, [], rfl, rfl, rfl⟩,
     .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, by decide, rfl, by decide, by decide, rfl, rfl,
     by decide⟩
@@ -957,7 +957,7 @@ theorem lin_exit_live (E : EnvSpec) :
     .free,
     .jump (blk := blk exitLiveAfter (.ret none [])) ⟨rfl, [], rfl, rfl, rfl⟩,
     .op rfl rfl (.store (q := .blk 0 0) (v := .int 5) (by decide) (by decide)
-      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl (by writable_bytes) rfl) (.of_nil fun blk h => by cases h; rfl)),
+      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl (by writable_bytes) rfl) (.of_none fun blk h => by cases h; intro j k hv; simp [C.Block.VolatileAt, C.Mem.setBytes] at hv)),
     .free,
     .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, rfl, rfl, by decide, by decide, rfl,
     rfl, by decide⟩
@@ -1002,7 +1002,7 @@ theorem lin_switch_scope (E : EnvSpec) :
     .branch (b := false) (blk := blk [] t4) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
     .branch (b := true) (blk := blk [.alloc [0]] (.jump ⟨1, []⟩)) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
     .alloc (.cons rfl ⟨_, consistent_spread ((spread_empty.allocDyn (by decide) _).alloc (by decide) (by decide)
-      (by decide) _ _ _ _ _)⟩ .nil),
+      (by decide) _ _ _ _)⟩ .nil),
     .jump (blk := blk [.op set2, .free [0]] (.jump ⟨2, []⟩)) ⟨rfl, [], rfl, rfl, rfl⟩,
     .op rfl rfl (.set (v := .int 2) (by decide)),
     .free,
@@ -1112,13 +1112,13 @@ theorem lin_alloca_scope (E : EnvSpec) :
       a₃.live = [0, 1] ∧ a₄.live = [1] ∧ (m₄.blocks 0).bind (·.died) = some 2 ∧ m₄.aliveB 1 = true ∧
       (m₆.blocks 1).bind (·.died) = some 3 := by
   refine ⟨rfl, rfl, _, _, _, _, _, _, _, _, _,
-    .alloc (.cons rfl ⟨_, consistent_spread (spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _ _)⟩ .nil),
+    .alloc (.cons rfl ⟨_, consistent_spread (spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _)⟩ .nil),
     .op rfl rfl (.set (v := .int 1) (by decide)),
     .alloca (sz := 4) (by decide) ⟨_, consistent_spread ((spread_empty.alloc (by decide) (by decide) (by decide)
-      _ _ _ _ _).allocDyn (by decide) _)⟩,
+      _ _ _ _).allocDyn (by decide) _)⟩,
     .free,
     .op rfl rfl (.store (q := .blk 1 0) (v := .int 7) (by decide) (by decide)
-      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl (by writable_bytes) rfl) (.of_nil fun blk h => by cases h; rfl)),
+      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl (by writable_bytes) rfl) (.of_none fun blk h => by cases h; intro j k hv; simp [C.Block.VolatileAt, C.Mem.setBytes] at hv)),
     .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, by decide, by decide, by decide⟩
   intro pl ⟨hc, _⟩
   have := (hc.1 1 _ rfl).1

@@ -5125,9 +5125,9 @@ or not the unit uses it. Its members would otherwise reach the
 semantics: when this unit declares an object of its type and leaves it
 unused, another unit uses a compatible complete declaration of it, and
 the environment supplies it (C17 6.2.7p1-2; `C.CompMatch` compares the
-members of complete entries only), its block's volatile bytes
-(`C.volRanges`, `InitBlock.objEnv`, over every declaration) include
-those the malformed members contribute. The first such entry is
+members of complete entries only), its block's declared type
+(`InitBlock.objEnv`, one of the declarations') could be this unit's,
+with the malformed members. The first such entry is
 reported, with no source position (a malformed entry has no reliable
 one). -/
 def checkIncomplete (p : Program) : Result :=

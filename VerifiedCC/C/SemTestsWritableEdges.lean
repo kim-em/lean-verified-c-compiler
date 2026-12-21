@@ -209,6 +209,7 @@ def eBlk : Block := wblk OE 8
 not `const`, though the other bits of byte 4, `a`'s, are. -/
 theorem bf_writable_e_b : eBlk.BFWritable (bfL 4 6 4) 0 := by
   refine ⟨rfl, fun j k h1 h2 hm ⟨_, hc⟩ => ?_⟩
+  rw [bfMask, if_neg (by omega)] at hm
   have hk := bf_mask_bit hm
   have hcov : bfCoverOff (bfL 4 6 4) = 4 ∧ bfCoverLen (bfL 4 6 4) = 2 := by decide
   rw [hcov.1, Nat.zero_add] at h1 h2 hm; rw [hcov.2] at h2

@@ -1452,7 +1452,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
           [.agg ((List.replicate 4 0).map .int)] a' m₃ bs ∧
         (m₃.blocks 1).map (fun blk => (List.range 4).map blk.contents) = some ((List.replicate 4 0).map .int) ∧
         ∀ s, ¬ Step L2u E log (.wait stk gMem) (some (.callIn 64 [.agg (List.replicate 4 0)] [] 0 0)) s := by
-  have hcons : (gMem.alloc 4 4 (L2u.declTy 1 uTy) [] (.object true) .unit false).1.Consistent (fun b => if b = 0 then 64 else 4096) := by
+  have hcons : (gMem.alloc 4 4 (L2u.declTy 1 uTy) (.object true) .unit false).1.Consistent (fun b => if b = 0 then 64 else 4096) := by
     refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
       simp [Mem.alloc, Mem.update, gMem, mem1] at hc⟩
     · by_cases h0 : b = 0
@@ -1462,7 +1462,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
         · subst h1; simp [Mem.alloc, Mem.update, gMem, mem1] at hb; subst hb
           exact ⟨by decide, by decide, by decide, fun _ h => by cases h⟩
         · simp [Mem.alloc, Mem.update, gMem, mem1, h0, h1] at hb
-    · have hb01 : ∀ x, (gMem.alloc 4 4 (L2u.declTy 1 uTy) [] (.object true) .unit false).1.blocks x ≠ none → x = 0 ∨ x = 1 := by
+    · have hb01 : ∀ x, (gMem.alloc 4 4 (L2u.declTy 1 uTy) (.object true) .unit false).1.blocks x ≠ none → x = 0 ∨ x = 1 := by
         intro x hx; by_cases h0 : x = 0
         · exact .inl h0
         · by_cases h1 : x = 1
@@ -1690,7 +1690,7 @@ def ptParam : Param := { var := ptVar, incoming := ptTy }
 /-- The block `Mem.alloc` makes in the empty memory. -/
 def allocBlk (n al : Nat) (k : BlockKind) (ty : DeclTy) : Block :=
   { size := n, align := al, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := k, owner := .unit, volatile := [], ty }
+    died := none, kind := k, owner := .unit, ty }
 
 /-- A `struct pt` parameter: its 16-byte object, block 0, holds the
 bytes the argument's store writes (`PadStore`). -/
@@ -1715,7 +1715,7 @@ theorem bind_agg_param (a' : Act) (m' : Mem) (bs : List BlockId) (h : BindParams
 
 /-- The placement at 4096 of one block allocated in the empty memory. -/
 theorem consistent_alloc (n al : Nat) (ty : DeclTy) (k : BlockKind) (hal : 4096 % al = 0) (hn : 4096 + n ≤ Mem.addrBound) :
-    (Mem.empty.alloc n al ty [] k .unit false).1.Consistent (fun _ => 4096) := by
+    (Mem.empty.alloc n al ty k .unit false).1.Consistent (fun _ => 4096) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [Mem.alloc, Mem.update, Mem.empty] at hc⟩
   · by_cases h0 : b = 0 <;> simp [Mem.alloc, Mem.update, Mem.empty, h0] at hb
     subst hb; exact Block.placed_of_le hal (by show 0 < 4096; decide) hn fun _ h => by cases h
@@ -1982,8 +1982,7 @@ theorem init_agg_value_bytes (E : EnvSpec) (log : List Event) (k : Cont) (stk : 
 
 /-- The block of `volatile struct b o` (12 bytes, all volatile). -/
 def mVb : Mem :=
-  mem1 { objWith 12 (.object true) (.int 7) (L.declTy 0 (.mk (.composite 8) { volatile := true } none)) with
-    volatile := [(0, 12)] }
+  mem1 (objWith 12 (.object true) (.int 7) (L.declTy 0 (.mk (.composite 8) { volatile := true } none)))
 
 /-- `volatile struct b o = { .s = v };`: the member `s` has volatile type
 (C11 6.5.2.3p3) though its declared type has no qualifier, so its whole
@@ -2253,8 +2252,7 @@ theorem assign_enum_missing_node (r : Ast.Expr) :
 
 /-- The block of `const struct vs s` (4 bytes, `v` volatile). -/
 def mVs : Mem :=
-  mem1 { objWith 4 (.object false) (.int 7) (L.declTy 0 (.mk (.composite 6) { const := true } none)) with
-    volatile := [(0, 4)] }
+  mem1 (objWith 4 (.object false) (.int 7) (L.declTy 0 (.mk (.composite 6) { const := true } none)))
 
 /-- `const struct vs s = f();`, for `struct vs { volatile int v; }` and `f`
 falling off its end, is undefined too (C11 6.9.1p12): the missing value

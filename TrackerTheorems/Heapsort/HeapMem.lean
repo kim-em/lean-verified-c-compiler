@@ -135,14 +135,15 @@ structure HeapOK (blk : Block) : Prop where
   kind : blk.kind = .object true
   size : blk.size = 40000
   align : blk.align = 16
-  vol : blk.volatile = []
+  vol : blockVolFree blk = true
   shared : blk.shared = false
   constFree : blockConstFree blk = true
 
 theorem HeapOK.setBytes {blk : Block} (h : HeapOK blk) (off : Nat) (bs : List AByte) :
     HeapOK (Mem.setBytes blk off bs) := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := h
-  exact ⟨h1, h2, h3, h4, h5, h6, by simpa [Mem.setBytes, blockConstFree] using h7⟩
+  exact ⟨h1, h2, h3, h4, by simpa [Mem.setBytes, blockVolFree] using h5, h6,
+    by simpa [Mem.setBytes, blockConstFree] using h7⟩
 
 theorem HeapOK.isObject {blk : Block} (h : HeapOK blk) : blk.isObject = true := by
   simp [Block.isObject, h.kind]

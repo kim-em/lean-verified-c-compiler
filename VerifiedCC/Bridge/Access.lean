@@ -605,11 +605,11 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
       · exact Or.inr ⟨ta', m', .write he hwr haw, hI', (memExt_update (x := Mem.setBytes blk (a - base) [.int v]) he.1 rfl id).trans hle, hc'⟩
     · exact Or.inl (.writeBad fun b blk base h hw => hex ⟨b, blk, base, h, hw⟩)
   | @alloc f₀ f₁ x n ops hfree _ ih =>
-    let m₀ := (m.alloc n 1 .unknown [] (.object true) .envHeap false).1
-    have hblk₀ : m₀.blocks m.next = some (newBlock m n 1 .unknown [] (.object true) .envHeap false) := by
+    let m₀ := (m.alloc n 1 .unknown (.object true) .envHeap false).1
+    have hblk₀ : m₀.blocks m.next = some (newBlock m n 1 .unknown (.object true) .envHeap false) := by
       simp [m₀, alloc_blocks]
     by_cases hok : 0 < n ∧ (∀ i, i < n → ¬ A (x + i)) ∧
-        Mem.ValidAddr m₀ m.next (newBlock m n 1 .unknown [] (.object true) .envHeap false) x
+        Mem.ValidAddr m₀ m.next (newBlock m n 1 .unknown (.object true) .envHeap false) x
     · obtain ⟨hn, hnA, hva⟩ := hok
       obtain ⟨-, hpos, hlt, hdis, -⟩ := id hva
       -- No live block meets the new one.
@@ -637,8 +637,8 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
         hI.allocAt (n := n) (al := 1) (kind := .object true) (owner := .envHeap) hn (Nat.mod_one _) hpos hlt
           hclear fun i hi => (hfree i hi).2
       have hI₁ := hI₀.expose (b := m.next) (a := x) (sh := true) hblk₀ (by simp [extTa]) (fun _ => rfl)
-      have hext₀ := hI.memExt_alloc x n 1 .unknown [] (.object true) .envHeap (rl := false)
-      have hc₁ : Covered (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 .unknown [] (.object true) .envHeap false) x true) O := by
+      have hext₀ := hI.memExt_alloc x n 1 .unknown (.object true) .envHeap (rl := false)
+      have hc₁ : Covered (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 .unknown (.object true) .envHeap false) x true) O := by
         intro b blk a h hal hadd hta i hi
         by_cases hbb : b = m.next
         · subst hbb; simp [exposeM] at h; subst h; simp at hadd
@@ -648,7 +648,7 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
       rcases ih hI₁ hc₁ with h | ⟨ta', m', haw, hI', hle, hc'⟩
       · exact Or.inl (.alloc hn hnA hblk₀ hva hI₁.keepsBound h)
       · refine Or.inr ⟨ta', m', .alloc hn hnA hblk₀ hva hI₁.keepsBound haw, hI', ?_, hc'⟩
-        exact (hext₀.trans (memExt_update (x := (newBlock m n 1 .unknown [] (.object true) .envHeap false).flags (some x) true true)
+        exact (hext₀.trans (memExt_update (x := (newBlock m n 1 .unknown (.object true) .envHeap false).flags (some x) true true)
           hblk₀ rfl (by simp [newBlock]))).trans hle
     · refine Or.inl (.allocBad ?_)
       by_cases hn : n = 0

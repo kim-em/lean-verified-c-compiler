@@ -51,13 +51,20 @@ def FunInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatL
     blk.alive = true ∧ blk.owner ≠ .envHeap ∧ ∃ s, genv s = some b ∧ ta b = FL.symAddr s ∧
       isFuncSym gs s = true ∧ FunKindOK gs s uo x
 
-/-- Every byte of `V` inside a live object is a volatile byte of that
-object (`C.VolHit` of its volatile ranges): of the layout's volatile
-bytes (`FlatLayout.volB`), which the flat machine's ordinary accesses
-refuse (`Cfg.ordReserved`; volatile part (c), c-1c-ii-b). -/
+/-- Every byte of `V` inside a live object is a byte of that object with
+a volatile bit (`Block.VolBits`, of its declared type): of the layout's
+volatile bytes (`FlatLayout.volB`), which the flat machine's ordinary
+accesses refuse (`Cfg.ordReserved`; volatile part (c), c-1c-ii-b). -/
 def VolAt (ta : TA) (m : Mem) (V : Nat → Bool) : Prop :=
   ∀ b blk a i, m.blocks b = some blk → blk.alive = true → blk.isObject = true → ta b = some a →
-    i < blk.size → V (a + i) = true → C.VolHit blk.volatile i 1
+    i < blk.size → V (a + i) = true → blk.VolBits i 1 (fun _ => 255)
+
+/-- A block's volatile bits are its declared type's, over its size: two
+blocks of the same declared type and size have the same. -/
+theorem volBits_congr {blk blk' : C.Block} (ht : blk'.ty = blk.ty) (hs : blk'.size = blk.size)
+    {off n : Nat} {mask : Nat → BitVec 8} : blk'.VolBits off n mask ↔ blk.VolBits off n mask := by
+  unfold C.Block.VolBits C.Block.VolatileAt
+  rw [ht, hs]
 
 /-- The relation between startup memories, for a given target placement. -/
 structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatLayout) (ta : TA)

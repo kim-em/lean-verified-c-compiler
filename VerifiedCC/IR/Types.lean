@@ -97,9 +97,6 @@ structure SlotDecl where
   id : SlotId
   size : Nat
   align : Nat
-  /-- The bytes of the object's volatile-qualified subobjects
-  (`C.volRanges`), which its block records (`C.Mem.Block.volatile`). -/
-  volatile : List (Nat × Nat)
   /-- The object is in C17 6.3.2.1p2's case, as `C.regLikeIn` takes it
   (named, not a parameter, with no alignment or initialiser, never
   addressed nor assigned to), which its block records

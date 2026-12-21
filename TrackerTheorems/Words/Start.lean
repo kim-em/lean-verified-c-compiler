@@ -51,7 +51,7 @@ theorem objSize_hex : objSize (linked o).target ((linked o).comps 0) (staticDef 
 
 theorem initBytes_hex : initBytes (linked o) 0 (staticDef "hex") 17 = some hxBytes := by rfl
 
-theorem volRanges_hex : volRanges (linked o).target ((linked o).comps 0) 17 (staticDef "hex").type = [] := by rfl
+theorem volFreeIn_hex : volFreeIn ((linked o).comps 0) (staticDef "hex").type = true := by rfl
 
 end
 
@@ -66,7 +66,7 @@ theorem init_hex {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
       blk.shared = false ∧ blk.exposed = false := by
   have hs : (linked o).syms[0]? = some ⟨some 0, "hex"⟩ := by rw [linked_syms]; rfl
   obtain ⟨blk, hb, hi⟩ := init_obj hm hs (objDefs_hex o) (funDecls_hex o) (objSize_hex o) (initBytes_hex o)
-    (volRanges_hex o)
+    (volFreeIn_hex o)
   obtain ⟨hsh, hex, -⟩ := init_private hm (noInitAddrs_linked o) hs rfl hb hi.owner
   exact ⟨blk, hb, hi, hi.getBytes, hi.kind, by rw [hi.align, staticDef_hex_align], hsh, hex⟩
 

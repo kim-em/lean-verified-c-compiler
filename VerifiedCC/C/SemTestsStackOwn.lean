@@ -46,7 +46,7 @@ def L0 : Linked := { target := .x86_64_linux, profile := fun _ => VerifiedCC.C.P
 /-- An announced 16-byte buffer at `a`. -/
 def bufBlk (a : Nat) : Block :=
   { size := 16, align := 1, contents := fun _ => .undef, alive := true, addr := some a, exposed := true,
-    born := 0, died := none, shared := true, owner := .envHeap, volatile := [], kind := .object true, ty := .unknown }
+    born := 0, died := none, shared := true, owner := .envHeap, kind := .object true, ty := .unknown }
 
 /-- A memory holding only the announced buffer at `a` (block 0). -/
 def bufMem (a : Nat) : Mem :=

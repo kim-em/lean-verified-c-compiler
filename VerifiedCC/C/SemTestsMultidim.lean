@@ -181,7 +181,7 @@ def actM : Act := Act.start 0 (fd "f" .external .external none) bodyM
 theorem localAlign_mat : localAlign T #[] lvA = 16 := rfl
 
 /-- The memory after `a`'s allocation. -/
-def mA : Mem := (Mem.empty.alloc 24 16 (L2.declTy actM.unit lvA.type) [] (.object true) .unit false).1
+def mA : Mem := (Mem.empty.alloc 24 16 (L2.declTy actM.unit lvA.type) (.object true) .unit false).1
 
 theorem mA_consistent : mA.Consistent (fun _ => 16) := by
   refine ⟨fun b blk h => ?_, fun b b' blk blk' hne h h' _ _ => ?_, fun c hc => by simp [mA, Mem.alloc, Mem.update, Mem.empty] at hc⟩

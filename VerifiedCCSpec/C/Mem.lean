@@ -110,17 +110,6 @@ structure Block where
   Representation only: every allocation sets `fun _ => none`, and no
   rule reads or sets it until the rule that enforces 6.5p7. -/
   eff : Nat → Option (ObjType × Nat × Nat) := fun _ => none
-  /-- The bytes of the volatile-qualified subobjects of the object, as
-  ranges `[lo, hi)` (`C.volRanges` of the type it is defined with;
-  milestone 4, volatile). They judge an access through a non-volatile
-  lvalue (C17 6.7.3p7 (N1570's p6), `RedUB.volObj`, `RedUB.volCopy`) only where its
-  designation does not (`C.VolTouch`): a named lvalue, `u.i` beside a
-  volatile `u.v`, is judged by the object it designates, so a hit on
-  these bytes alone is not undefined; an access through a pointer the
-  designation does not follow, or out of the named object's bytes, is
-  undefined when it meets one. Set at every allocation, with no
-  default. -/
-  volatile : List (Nat × Nat)
   /-- An automatic object that could have been declared with the
   `register` storage class and is uninitialised (C17 6.3.2.1p2), as
   `regLikeIn` takes it: named, not a parameter, declared with no
@@ -156,6 +145,13 @@ def Block.VolatileAt (blk : Block) (j k : Nat) : Prop :=
   match blk.ty with
   | .declared O => j < blk.size ∧ C.VolatileAt O blk.size j k
   | .untyped | .unknown => False
+
+/-- Some bit `mask j` of a byte `j` in `[off, off + n)` of the block is
+volatile (`Block.VolatileAt`: volatile at every leaf covering it). A
+byte access touches all eight bits of its bytes; a bit-field access
+the field's bits. -/
+def Block.VolBits (blk : Block) (off n : Nat) (mask : Nat → BitVec 8) : Prop :=
+  ∃ j k, off ≤ j ∧ j < off + n ∧ (mask j).getLsbD k = true ∧ blk.VolatileAt j k
 
 /-- Byte `j` of the block lies in an atomic object (`C.AtomicAt` of its
 declared type), for a byte of the block; never without a declared type. -/
@@ -372,13 +368,14 @@ def update (m : Mem) (b : BlockId) (blk : Block) : Mem :=
 
 /-- Allocate a fresh block of `size` bytes, alignment `align`, declared
 type `ty` (`Block.ty`), with indeterminate contents and no stored
-effective-type tag (`Block.eff`); `volatile` is the bytes of its volatile-qualified subobjects
-(`Block.volatile`). Every argument is given at each allocation site. -/
-def alloc (m : Mem) (size align : Nat) (ty : DeclTy) (volatile : List (Nat × Nat)) (kind : BlockKind)
+effective-type tag (`Block.eff`); which of its bits are `const` or
+volatile is its declared type's (`Block.ConstAt`, `Block.VolatileAt`).
+Every argument is given at each allocation site. -/
+def alloc (m : Mem) (size align : Nat) (ty : DeclTy) (kind : BlockKind)
     (owner : Owner) (regLike : Bool) : Mem × BlockId :=
   let blk : Block := { size, align, contents := fun _ => .undef, alive := true, addr := none,
                        exposed := false, born := m.clock, died := none, kind, owner, ty,
-                       eff := fun _ => none, volatile, regLike }
+                       eff := fun _ => none, regLike }
   ({ (m.update m.next blk) with next := m.next + 1, clock := m.clock + 1 }, m.next)
 
 /-- End the lifetime of a block. -/

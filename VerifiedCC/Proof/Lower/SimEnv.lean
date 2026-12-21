@@ -108,7 +108,7 @@ theorem objPos_readOK {m m' : Mem} {a v} (h : ReadOK m a v m') (hp : ObjPos m) :
   obtain ⟨_, _, _, _, _, h2, _, h4⟩ := h
   exact objPos_exposeClosure h4 (objPos_exposeFrags h2 hp)
 
-theorem objPos_alloc {m : Mem} (hp : ObjPos m) {n al ty v k o} {rl : Bool} (hn : 0 < n) : ObjPos (m.alloc n al ty v k o rl).1 := by
+theorem objPos_alloc {m : Mem} (hp : ObjPos m) {n al ty k o} {rl : Bool} (hn : 0 < n) : ObjPos (m.alloc n al ty k o rl).1 := by
   intro b blk hb hal hob
   rw [alloc_blocks] at hb
   split at hb
@@ -214,9 +214,9 @@ structure DefOKAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionB
   /-- Its result is no structure or union, so not returned in memory
   (`C.retInMem`): the call in has no result object. -/
   retNotComp : ∀ c, d.type.ret.ty ≠ .composite c
-  /-- Its parameters have no volatile part (`objsNoVol_of_lower`), so binding
+  /-- Its parameters have no volatile bit (`objsNoVol_of_lower`), so binding
   them keeps `InvAt.novol` (`noVolMem_bindParams`). -/
-  novol : ∀ p ∈ body.params.toList, ∀ n, C.volRanges Target.x86_64_linux P.composites n p.var.type = []
+  novol : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type
 
 /-- `DefOKAt` without the floats slice. -/
 abbrev DefOK := DefOKAt false
@@ -505,8 +505,8 @@ theorem retBreach_withExt (log : List C.Event) (m : C.Mem) (d) : C.RetBreach log
   unfold C.RetBreach; split <;> exact Iff.rfl
 
 /-- The invariants after a C step, given the positive sizes of its
-memory's live objects and that every block's volatile range list is
-empty (`NoVolMem`). -/
+memory's live objects and that no block has a volatile bit
+(`NoVolMem`). -/
 theorem InvAt.step (hU : Progress.UnitsAt fl (srcL ps)) {s s' : C.State} {l} (hst : C.Step (srcL ps) E log s l s')
     (hinv : InvAt fl ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) (hnv : ∀ m, memOf s' = some m → NoVolMem m) :
     InvAt fl ps s' :=
@@ -804,7 +804,7 @@ theorem callIn_step (hU : Progress.UnitsAt fl (srcL ps)) (hl : ps.mapM (lowerAt 
       cases h₄
       exact objPos_bindParams hb' hok.pos (objPos_ofAbiList hv' (objPos_envOps hops' (wait_objPos hinv)))) fun m₄ h₄ => by
       cases h₄
-      exact noVolMem_bindParams hb' (fun p hp n => by rw [CStep.comps_of_unit hP]; exact hok.novol p hp n)
+      exact noVolMem_bindParams hb' (fun p hp => by rw [CStep.comps_of_unit hP]; exact hok.novol p hp)
         (noVolMem_ofAbiList hv' (noVolMem_envOps hops' (hinv.novol _ rfl)))
 
 /-- A callback whose parameters cannot be placed, in `Lc`, cannot be in

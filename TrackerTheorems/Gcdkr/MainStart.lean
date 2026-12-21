@@ -27,7 +27,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 /-- The block of `main`'s local `x`, of 8 bytes, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (M : Mem) : Mem × BlockId :=
   M.alloc 8 (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type)
-    (volRanges L.target (L.comps u) 8 (mLV x).type) (.object true) .unit (regLikeIn mainBody (mLV x))
+    (.object true) .unit (regLikeIn mainBody (mLV x))
 
 /-- The memory once `main`'s four locals are allocated. -/
 abbrev mAlloc (L : Linked) (u : Nat) (M : Mem) : Mem :=
@@ -38,7 +38,7 @@ variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem lAlloc_eq {x : String} (hx : x ∈ mNames) (M : Mem) :
-    lAlloc L u x M = M.alloc 8 8 (L.declTy u tULong) [] (.object true) .unit (regLikeIn mainBody (mLV x)) := by
+    lAlloc L u x M = M.alloc 8 8 (L.declTy u tULong) (.object true) .unit (regLikeIn mainBody (mLV x)) := by
   simp only [mNames, List.mem_cons, List.not_mem_nil, or_false] at hx
   rcases hx with rfl | rfl | rfl | rfl <;> (simp only [lAlloc]; rw [hT]; rfl)
 
@@ -110,15 +110,15 @@ theorem Allocd.zero (h : MemOK m₀) : Allocd m₀ 0 m₀ where
   cell _ h := absurd h (Nat.not_lt_zero _)
   blk _ h := absurd h (Nat.not_lt_zero _)
 
-theorem Allocd.step {n : Nat} (h : Allocd m₀ n M) {ty : DeclTy} (hty : tyConstFree ty = true) {rl : Bool} :
-    Allocd m₀ (n + 1) (M.alloc 8 8 ty [] (.object true) .unit rl).1 where
+theorem Allocd.step {n : Nat} (h : Allocd m₀ n M) {ty : DeclTy} (hvty : tyVolFree ty = true) (hty : tyConstFree ty = true) {rl : Bool} :
+    Allocd m₀ (n + 1) (M.alloc 8 8 ty (.object true) .unit rl).1 where
   ok := h.ok.alloc (by decide) (by decide)
   next := by simp [Mem.alloc, h.next, Nat.add_assoc]
   old c hc := by rw [alloc_blocks_ne (by rw [h.next]; bomega), h.old c hc]
   ext := h.ext
   cell k hk := by
     by_cases e : k = n
-    · subst e; rw [← h.next]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) hty
+    · subst e; rw [← h.next]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) hvty hty
     · obtain ⟨blk, hb, hr⟩ := h.cell k (by omega)
       exact ⟨blk, by rw [alloc_blocks_ne (by rw [h.next]; bomega), hb], hr⟩
   blk k hk := by
@@ -141,8 +141,9 @@ theorem mPre_alloc {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux) 
     MPre m₀ (fun _ => none) (mAlloc L u m₀) := by
   simp only [mAlloc, lAlloc_eq hT (show "i" ∈ mNames by simp [mNames]), lAlloc_eq hT (show "j" ∈ mNames by simp [mNames]),
     lAlloc_eq hT (show "l" ∈ mNames by simp [mNames]), lAlloc_eq hT (show "sum" ∈ mNames by simp [mNames])]
+  have hvf : tyVolFree (L.declTy u tULong) = true := tyVolFree_declared rfl rfl
   have hcf : tyConstFree (L.declTy u tULong) = true := tyConstFree_declared rfl rfl
-  exact (((((Allocd.zero h).step hcf).step hcf).step hcf).step hcf).toPre
+  exact (((((Allocd.zero h).step hvf hcf).step hvf hcf).step hvf hcf).step hvf hcf).toPre
 
 /-- **A store to a local**, `v` in range: the local `k` holds `v`. -/
 theorem MPre.store (h : MPre m₀ f M) {k : Nat} (hk : k < 4) {v : Nat} (hv : v < 2 ^ 64) :

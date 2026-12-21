@@ -105,21 +105,39 @@ theorem padStore_self {T : Target} {cs : Array Composite} {t : CType} {n : Nat} 
   have hi : i < n := hn ▸ (List.getElem?_eq_some_iff.mp h1).1
   exact .inl ⟨rfl, fun h => absurd h (hp i hi)⟩
 
+/-- No candidate referent of an access to a `volFree` block is volatile
+(`Block.VolAggAt`): every subobject's inherited qualifiers are not
+`volatile` (`sub_volFree`). -/
+theorem not_volAggAt_of_volFree {blk : Block} (hb : blockVolFree blk = true) (off n : Nat) :
+    ¬ blk.VolAggAt off n := by
+  unfold Block.VolAggAt
+  unfold blockVolFree at hb
+  cases hty : blk.ty with
+  | declared O =>
+    rw [hty] at hb
+    simp only [tyVolFree] at hb
+    rintro (⟨⟨p, q, t', c, hs, hc, hn⟩, hall⟩ | ⟨-, ⟨p, o, q, t', s, hs, hsz, h1, h2⟩, hall⟩)
+    · have := hall p q t' c hs hc hn; rw [(sub_volFree hb hs).2.1] at this; cases this
+    · have := hall p o q t' s hs hsz h1 h2; rw [(sub_volFree hb hs).2.1] at this; cases this
+  | untyped => exact id
+  | unknown => exact id
+
 /-- A whole access touches no volatile object when its lvalue names none
-declared `volatile` and its block has no volatile bytes. -/
+declared `volatile` and its block's declared type has no volatile bit. -/
 theorem not_volTouchAgg {X : Ctx} {e : Option Ast.Expr} {blk : Block} {off n : Nat}
-    (he : ∀ t v p loc, e.bind (namedObj X) = some (t, v, p, loc) → v = false) (hb : blk.volatile = []) :
+    (he : ∀ t v p loc, e.bind (namedObj X) = some (t, v, p, loc) → v = false) (hb : blockVolFree blk = true) :
     ¬ VolTouchAgg X e blk off n := by
+  have hn := not_volAggAt_of_volFree hb off n
   unfold VolTouchAgg
   split
-  · rename_i t v p loc hn
-    have hv := he t v p loc hn
+  · rename_i t v p loc hnm
+    have hv := he t v p loc hnm
     split
     · split
       · simp [hv]
-      · simp [VolHit, hb]
-    · simp [VolHit, hb]
-  · simp [VolHit, hb]
+      · exact hn
+    · exact hn
+  · exact hn
 
 theorem accessOf_composite {T : Target} {t : QualType} {c : CompositeId} (h : t.ty = .composite c) :
     accessOf T t = none := by
@@ -279,7 +297,7 @@ theorem AsgAgg.not_redUB_conv (h : AsgAgg X m lhs src b off b' off' n al bs) {ks
     · exact not_slice_conv_comp hc hs
     · exact not_nullptr_conv_comp hc hs
   | nullptrAccess hn => exact not_nullptr_conv_comp hc hn
-  | volAgg hacc _ _ _ _ _ hres _ hb _ hvt =>
+  | volAgg hacc _ _ _ _ _ hres _ hb hvt =>
     obtain ⟨_, -, hkk⟩ := h.src_done hk (by cases ks <;> simp_all [accessed, RExpr.done])
     cases hkk
     simp only [accessed, Option.some.injEq, Prod.mk.injEq] at hacc
@@ -444,7 +462,7 @@ theorem AsgAgg.not_redUB_node (h : AsgAgg X m lhs src b off b' off' n al bs) {kl
   | volCplxStore hv => simp [h.nonvol] at hv
   | bitField _ hbf _ => cases hbf; cases hl
   | volBitField _ _ _ _ _ hbf => cases hbf; cases hl
-  | volAgg hacc _ _ _ _ _ hres _ hb _ hvt =>
+  | volAgg hacc _ _ _ _ _ hres _ hb hvt =>
     obtain ⟨p, f₁, v₀, f₂, rfl, rfl, he⟩ := accessed_assign hacc
     simp only [Prod.mk.injEq] at he
     obtain ⟨rfl, rfl, rfl⟩ := he

@@ -75,7 +75,7 @@ theorem declVol_mA {x : String} (hx : x = "recs" ∨ x = "s" ∨ x = "i") :
 
 theorem mLV_recs_obj (hT : L.target = Target.x86_64_linux) (hC : L.comps u = program.composites) :
     LocalObj L.target (L.comps u) (mLV "recs") 48 16 := by
-  rw [hT, hC]; exact ⟨rfl, rfl, rfl, by decide +kernel, by decide, by decide, .inr (by decide), by decide⟩
+  rw [hT, hC]; exact ⟨rfl, rfl, by decide +kernel, by decide +kernel, by decide, by decide, .inr (by decide), by decide⟩
 
 theorem mLV_s_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (mLV "s") 4 false := by
   rw [hT]; exact IntVar.x86 rfl rfl (by simp [x86Ints])

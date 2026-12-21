@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import VerifiedCC.C.SemTestsVarargs
+import VerifiedCC.C.VolChecks
 import VerifiedCC.C.WritableFacts
 
 /-!
@@ -88,12 +89,12 @@ def LS : Linked := { target := Target.x86_64_linux, profile := fun _ => Verified
 /-- `s`'s block, at 64, exposed and shared. -/
 def sBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 64, exposed := true, born := 0,
-    died := none, shared := true, kind := .function (some 0) "s", owner := .unit, volatile := [], ty := .untyped }
+    died := none, shared := true, kind := .function (some 0) "s", owner := .unit, ty := .untyped }
 /-- The environment's object for the result, at 4096: 24 bytes, aligned
 to 8, writable. -/
 def bufBlk : Block :=
   { size := 24, align := 8, contents := fun _ => .undef, alive := true, addr := some 4096, exposed := true, born := 0,
-    died := none, shared := true, kind := .object true, owner := .envHeap, volatile := [], ty := .unknown }
+    died := none, shared := true, kind := .object true, owner := .envHeap, ty := .unknown }
 
 def mem (bs : BlockId → Option Block) : Mem :=
   { blocks := bs, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id,
@@ -102,8 +103,13 @@ def mem (bs : BlockId → Option Block) : Mem :=
 def mGood : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some bufBlk else none
 /-- `s` alone: nothing at 4096. -/
 def mBad : Mem := mem fun b => if b = 0 then some sBlk else none
-/-- `s` and a writable volatile object at 4096, of the result's size. -/
-def mVol : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some { bufBlk with volatile := [(0, 24)] } else none
+/-- `volatile long[3]`, 24 bytes, every bit volatile. -/
+def vArr : QualType := .mk (.array (.mk (.int .long) { volatile := true } none) (.fixed 3)) {} none
+
+/-- `s` and a writable volatile object at 4096, of the result's size: its
+declared type is `volatile long[3]`. -/
+def mVol : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some { bufBlk with
+  ty := .declared { target := .x86_64_linux, unit := 0, comps := #[], enums := #[], type := vArr } } else none
 /-- `s` and a writable object at 4096 too short for the result: 16
 bytes. -/
 def mShort : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some { bufBlk with size := 16 } else none
@@ -150,7 +156,7 @@ theorem good_callIn :
   .callIn trivial target_good s_covered .nil
     (.mem (by decide) (.ptr (fun _ h => nomatch h) (.one (v := 4096) buf_cand buf_only_cand)) rfl rfl
       (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl (by writable_bytes)
-      (by rintro ⟨-, _, h, -⟩; cases h) .nil)
+      (by rintro ⟨_, _, -, -, -, h⟩; simp [Block.VolatileAt, bufBlk] at h) .nil)
     rfl .nil (Mem.not_envMeets_zero _ _)
 
 /-! ### A bad address -/
@@ -219,16 +225,16 @@ theorem short_no_inArgs : ¬ ∃ m₂ vs dest, InArgs LS mShort 0 sF sBody [.mk 
       have h24 : (LS.comps 0)[0].size = 24 := rfl
       omega
 
-/-- `mVol`'s only object is volatile throughout its 24 bytes. -/
+/-- `mVol`'s only object is of 24 bytes, its first bit volatile. -/
 theorem vol_obj (b : BlockId) (blk : Block) (hb : mVol.bumpAmb.blocks b = some blk) (ho : blk.isObject) :
-    blk.volatile = [(0, 24)] ∧ blk.size = 24 := by
+    blk.VolatileAt 0 0 ∧ blk.size = 24 := by
   by_cases h0 : b = 0
   · subst h0
     simp only [Mem.bumpAmb, mVol, mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [sBlk, Block.isObject] at ho
   · by_cases h1 : b = 1
     · subst h1
       simp only [Mem.bumpAmb, mVol, mem, Nat.one_ne_zero, ↓reduceIte, Option.some.injEq] at hb; subst hb
-      exact ⟨rfl, rfl⟩
+      exact ⟨Block.volatileAt_of_volAtB (by decide +kernel), rfl⟩
     · simp [Mem.bumpAmb, mVol, mem, h0, h1] at hb
 
 theorem resolve_off {m : Mem} {q : Ptr} {n al : Nat} {b : BlockId} {off : Nat} (h : Mem.Resolve m q n al b off) :
@@ -243,7 +249,7 @@ theorem vol_no_inArgs : ¬ ∃ m₂ vs dest, InArgs LS mVol 0 sF sBody [.mk 64 4
   rintro ⟨m₂, vs, dest, h⟩
   cases h with
   | scalar hr => exact absurd hr (by decide)
-  | mem _ ha hn _ hres hb _ hv =>
+  | @mem a args m₀ p n al b off blk m₂ vs _ ha hn _ hres hb _ hv =>
     cases hn
     cases ha with
     | funPtr hf => cases hf
@@ -252,8 +258,8 @@ theorem vol_no_inArgs : ¬ ∃ m₂ vs dest, InArgs LS mVol 0 sF sBody [.mk 64 4
       rw [hb] at hb'; cases hb'
       obtain ⟨hvol, hsz⟩ := vol_obj _ _ hb ho
       have h24 : (LS.comps 0)[0].size = 24 := rfl
-      rw [hvol] at hv
-      exact hv ⟨by omega, _, List.mem_singleton.2 rfl, by simp only; omega, by simp only; omega, by decide⟩
+      obtain rfl : off = 0 := by omega
+      exact hv ⟨0, 0, Nat.le_refl _, by omega, by decide, hvol⟩
 
 /-- **Nor does a call in without the address read as one.** -/
 theorem no_inArgs_nil {m : Mem} : ¬ ∃ m₂ vs dest, InArgs LS m 0 sF sBody [] m₂ vs dest := by

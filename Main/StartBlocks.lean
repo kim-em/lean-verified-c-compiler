@@ -236,7 +236,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     {b : C.BlockId} {s : C.Sym} (hbs : (srcL ps).syms[b]? = some s) {blk : C.Block}
     (hb : m₀.blocks b = some blk) (hib : C.InitBlock (srcL ps) s blk) (halive : blk.alive = true)
     (hborn : blk.born = 0) (hdied : blk.died = none)
-    (hvol : ∀ a i, FL.symAddr s = some a → i < blk.size → FL.volB (a + i) = true → C.VolHit blk.volatile i 1) :
+    (hvol : ∀ a i, FL.symAddr s = some a → i < blk.size → FL.volB (a + i) = true → blk.VolBits i 1 (fun _ => 255)) :
     Bridge.StartBlock (middles os lcs) FL s blk := by
   have hs : s ∈ (srcL ps).syms := List.mem_of_getElem? hbs
   have hsize := startSize_of (os := os) hl hwf s hs blk hib
@@ -347,7 +347,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
         rcases hwf.oneKind _ hs with h | h
         · rw [h] at hx'; cases hx'
         · exact hdecl h
-  | @objUnit u g n bs _ hd hsz' _ hsize' hal hk ho _ _ hty =>
+  | @objUnit u g n bs _ hd hsz' _ hsize' hal hk ho _ hty =>
     have hdef : (u, g) ∈ (srcL ps).objDefs s := hd ▸ List.mem_singleton_self _
     obtain ⟨hdecl, hst⟩ := objDefs_mem hdef
     obtain ⟨P, hP, hg, hgs⟩ := objDecls_inv hdecl
@@ -437,7 +437,7 @@ theorem startBlock_lit (hl : ps.mapM lower = .ok lcs) {FL : Bridge.FlatLayout}
     (hS : C.StrBlock (srcL ps).target x.2 blk) (halive : blk.alive = true) (hborn : blk.born = 0)
     (hdied : blk.died = none) (hrevealed : ∀ a, blk.addr = some a → FL.symAddr ⟨some x.1, x.2.symbol⟩ = some a)
     (hvol : ∀ a i, FL.symAddr ⟨some x.1, x.2.symbol⟩ = some a → i < blk.size → FL.volB (a + i) = true →
-      C.VolHit blk.volatile i 1) :
+      blk.VolBits i 1 (fun _ => 255)) :
     Bridge.StartBlock (middles os lcs) FL ⟨some x.1, x.2.symbol⟩ blk := by
   obtain ⟨P, hP, hd⟩ := Proof.Lower.strs_mem hx
   obtain ⟨U, hU, hlow, hy⟩ := lit_global hl hP hd
@@ -476,7 +476,7 @@ theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     (hrev : ∀ b s blk a, (srcL ps).statics[b]? = some s → m₀.blocks b = some blk → blk.addr = some a →
       FL.symAddr s = some a)
     (hvc : ∀ b s blk a i, (srcL ps).statics[b]? = some s → m₀.blocks b = some blk → FL.symAddr s = some a →
-      i < blk.size → FL.volB (a + i) = true → C.VolHit blk.volatile i 1) :
+      i < blk.size → FL.volB (a + i) = true → blk.VolBits i 1 (fun _ => 255)) :
     Bridge.StartMem (middles os lcs) FL m₀ where
   next := by rw [syms_eq hl]; exact hnext
   clock := hm.clock

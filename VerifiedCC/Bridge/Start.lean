@@ -104,9 +104,9 @@ units' or the environment's static storage). -/
   /-- An object block is an object of the units (C11 6.2.7p2: a symbol the
   units declare as a function is not an object). -/
   object : ∀ w, blk.kind = .object w → ∃ u g y, gs[u]? = some g ∧ y ∈ g.globals ∧ symOfRef u y.name = s
-  /-- The layout's volatile bytes in the symbol's extent are volatile
-  bytes of its block (volatile part (c), c-1c-ii-b). -/
-  vol : ∀ a i, FL.symAddr s = some a → i < blk.size → FL.volB (a + i) = true → C.VolHit blk.volatile i 1
+  /-- The layout's volatile bytes in the symbol's extent are bytes of
+  its block with a volatile bit (volatile part (c), c-1c-ii-b). -/
+  vol : ∀ a i, FL.symAddr s = some a → i < blk.size → FL.volB (a + i) = true → blk.VolBits i 1 (fun _ => 255)
 
 /-- A startup memory of the units: one block per symbol, as `StartBlock`
 describes; nothing else; the only comparisons recorded put a symbol's

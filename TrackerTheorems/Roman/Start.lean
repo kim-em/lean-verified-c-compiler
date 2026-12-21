@@ -58,8 +58,9 @@ theorem objSize_letters : objSize (linked o).target ((linked o).comps 0) (static
 
 theorem initBytes_letters : initBytes (linked o) 0 (staticDef "letters") 8 = some lrBytes := by rfl
 
-theorem volRanges_letters : volRanges (linked o).target ((linked o).comps 0) 8 (staticDef "letters").type = [] := by
-  rfl
+theorem volFreeIn_letters : volFreeIn ((linked o).comps 0) (staticDef "letters").type = true := by
+  have hc : (linked o).comps 0 = (linked default).comps 0 := rfl
+  rw [hc]; decide +kernel
 
 end
 
@@ -75,7 +76,7 @@ theorem init_letters {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
       blk.shared = false ∧ blk.exposed = false ∧ blockConstFree blk = false := by
   have hs : (linked o).syms[0]? = some ⟨some 0, "letters"⟩ := by rw [linked_syms]; rfl
   obtain ⟨blk, hb, hi⟩ := init_obj hm hs (objDefs_letters o) (funDecls_letters o) (objSize_letters o)
-    (initBytes_letters o) (volRanges_letters o)
+    (initBytes_letters o) (volFreeIn_letters o)
   obtain ⟨hsh, hex, -⟩ := init_private hm (noInitAddrs_linked o) hs rfl hb hi.owner
   have hty := init_obj_ty hm hs (objDefs_letters o) (funDecls_letters o) hb
   exact ⟨blk, hb, hi, hi.getBytes, hi.kind, by rw [hi.align, staticDef_letters_align],

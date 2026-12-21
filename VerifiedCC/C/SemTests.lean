@@ -417,7 +417,7 @@ def fxBytes (n : Nat) : DeclTy := fixTy (fxArr (fxQ .char) n)
 bytes and alignment `align`, holding `byte`. -/
 def blk0 (ty : DeclTy) (size align : Nat) (kind : BlockKind) (owner : Owner) (addr : Option Nat) (shared : Bool)
     (byte : AByte := .int 0) : Block :=
-  { size, align, contents := fun _ => byte, alive := true, addr, exposed := shared, born := 0, died := none, volatile := [],
+  { size, align, contents := fun _ => byte, alive := true, addr, exposed := shared, born := 0, died := none,
     shared, kind, owner, ty }
 
 def mem1 (blk : Block) : Mem := { blocks := fun b => if b = 0 then some blk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }

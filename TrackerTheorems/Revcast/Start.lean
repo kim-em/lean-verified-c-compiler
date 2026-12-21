@@ -58,8 +58,9 @@ theorem objSize_text : objSize (linked o).target ((linked o).comps 0) (staticDef
 
 theorem initBytes_text : initBytes (linked o) 0 (staticDef "text") 31 = some txBytes := by rfl
 
-theorem volRanges_text : volRanges (linked o).target ((linked o).comps 0) 31 (staticDef "text").type = [] := by
-  rfl
+theorem volFreeIn_text : volFreeIn ((linked o).comps 0) (staticDef "text").type = true := by
+  have hc : (linked o).comps 0 = (linked default).comps 0 := rfl
+  rw [hc]; decide +kernel
 
 end
 
@@ -74,7 +75,7 @@ theorem init_text {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
       blk.shared = false ∧ blk.exposed = false ∧ blockConstFree blk = true := by
   have hs : (linked o).syms[0]? = some ⟨some 0, "text"⟩ := by rw [linked_syms]; rfl
   obtain ⟨blk, hb, hi⟩ := init_obj hm hs (objDefs_text o) (funDecls_text o) (objSize_text o)
-    (initBytes_text o) (volRanges_text o)
+    (initBytes_text o) (volFreeIn_text o)
   obtain ⟨hsh, hex, -⟩ := init_private hm (noInitAddrs_linked o) hs rfl hb hi.owner
   have hty := init_obj_ty hm hs (objDefs_text o) (funDecls_text o) hb
   exact ⟨blk, hb, hi, hi.getBytes, hi.kind, by rw [hi.align, staticDef_text_align],

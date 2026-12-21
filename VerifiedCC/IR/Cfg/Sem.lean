@@ -396,18 +396,18 @@ forms do not carry yet: the VLA lowering adds it, docs/design/VLA.md).
 Milestone 9 (docs/design/VLA.md sections 4.1 and 4.2), shared by `Lc`
 and `Cfg`. -/
 def _root_.VerifiedCC.IR.allocDyn (m : Mem) (n : Int) (kind : C.BlockKind) : Mem × BlockId :=
-  m.alloc (C.vlaBytes n) DynDecl.align .untyped [] kind .unit false
+  m.alloc (C.vlaBytes n) DynDecl.align .untyped kind .unit false
 
 /-- `allocDyn` for `alloca` is exactly C's `Step.alloca` allocation. -/
 theorem _root_.VerifiedCC.IR.allocDyn_alloca (m : Mem) (n : Int) :
-    IR.allocDyn m n (.object true) = m.alloc (C.vlaBytes n) C.allocaAlign .untyped [] (.object true) .unit false := rfl
+    IR.allocDyn m n (.object true) = m.alloc (C.vlaBytes n) C.allocaAlign .untyped (.object true) .unit false := rfl
 
 /-- `allocDyn` for a variable length array is C's `vlaAllocV`
 allocation, for its alignment (`vlaAlign`) of 16 and no volatile
 bytes, but with no declared type (C's is `vlaTy`'s instance, which the
 VLA lowering will carry). -/
 theorem _root_.VerifiedCC.IR.allocDyn_vla (m : Mem) (n : Int) (al : Nat) (h : C.vlaAlign al = 16) (w : Bool) :
-    IR.allocDyn m n (.object w) = m.alloc (C.vlaBytes n) (C.vlaAlign al) .untyped [] (.object w) .unit false := by
+    IR.allocDyn m n (.object w) = m.alloc (C.vlaBytes n) (C.vlaAlign al) .untyped (.object w) .unit false := by
   rw [h]; rfl
 
 /-- Allocate new instances of the slots `ss` of `f`, in order (as
@@ -419,9 +419,9 @@ inductive AllocSlots (f : Func) (u : Nat) : (SlotId → Option BlockId) → Mem 
     (SlotId → Option BlockId) → Mem → List BlockId → Prop
   | nil {σ m} : AllocSlots f u σ m [] σ m []
   | cons {σ m s ss d σ' m' bs} : f.slotDecl s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit d.regLike).1 pl) →
-      AllocSlots f u (setSlot σ s (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit d.regLike).2) (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit d.regLike).1 ss σ' m' bs →
-      AllocSlots f u σ m (s :: ss) σ' m' ((m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit d.regLike).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit d.regLike).1 pl) →
+      AllocSlots f u (setSlot σ s (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit d.regLike).2) (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit d.regLike).1 ss σ' m' bs →
+      AllocSlots f u σ m (s :: ss) σ' m' ((m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit d.regLike).2 :: bs)
 
 /-- Allocate the parameter slots of `f` and initialise them with the arguments
 (as `C.BindParams`, C11 6.9.1p10). -/
@@ -429,11 +429,11 @@ inductive BindParams (f : Func) (u : Nat) : (SlotId → Option BlockId) → Mem 
     (SlotId → Option BlockId) → Mem → List BlockId → Prop
   | nil {σ m} : BindParams f u σ m [] [] σ m []
   | cons {σ m s t ps v vs d m₂ σ' m' bs} : f.slotDecl s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit false).1 pl) →
-      (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit false).1.Initialise (chunkOf t) d.align (.blk (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit false).2 0) v
-        (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit false).2 0 m₂ →
-      BindParams f u (setSlot σ s (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit false).2) m₂ ps vs σ' m' bs →
-      BindParams f u σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit false).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).1 pl) →
+      (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).1.Initialise (chunkOf t) d.align (.blk (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).2 0) v
+        (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).2 0 m₂ →
+      BindParams f u (setSlot σ s (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).2) m₂ ps vs σ' m' bs →
+      BindParams f u σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).2 :: bs)
 
 /-- A fresh activation of `fn` of unit `u`, its parameters bound. -/
 def Act.start (u : Nat) (fn : Func) (σ : SlotId → Option BlockId) (bs : List BlockId) : Act :=

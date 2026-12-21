@@ -86,7 +86,7 @@ theorem small_consistent (m : Mem) (h : Small m) : Mem.Consistent m (fun b => 16
     exact key b b' _ _ hne h₂ h₂'
 
 theorem small_alloc (m : Mem) (n al : Nat) (ty : DeclTy) (h : Small m) (hn : m.next < 8) (h₁ : n ≤ 16) (h₂ : al ∣ 16) :
-    Small (m.alloc n al ty [] (.object true) .unit false).1 := by
+    Small (m.alloc n al ty (.object true) .unit false).1 := by
   refine ⟨fun b blk hb => ?_, h.2⟩
   simp only [Mem.alloc, Mem.update] at hb
   split at hb
@@ -113,6 +113,6 @@ theorem small_store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) (b off 
 /-- The block of a parameter, fresh at clock `t`. -/
 def parBlk (t : Nat) (ty : DeclTy) : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := t,
-    died := none, volatile := [], kind := .object true, owner := .unit, ty }
+    died := none, kind := .object true, owner := .unit, ty }
 
 end VerifiedCC.C.SemTestsR1

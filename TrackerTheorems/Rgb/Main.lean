@@ -28,7 +28,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 
 /-- The block of `main`'s local `x`, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (M : Mem) : Mem × BlockId :=
-  M.alloc 4 (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type) (volRanges L.target (L.comps u) 4 (mLV x).type)
+  M.alloc 4 (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type)
     (.object true) .unit (regLikeIn mainBody (mLV x))
 
 section
@@ -36,7 +36,7 @@ variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem lAlloc_eq {x : String} (hx : x = "a" ∨ x = "sum") (M : Mem) :
-    lAlloc L u x M = M.alloc 4 4 (L.declTy u (mLV x).type) [] (.object true) .unit (regLikeIn mainBody (mLV x)) := by
+    lAlloc L u x M = M.alloc 4 4 (L.declTy u (mLV x).type) (.object true) .unit (regLikeIn mainBody (mLV x)) := by
   simp only [lAlloc, mLV_type hx]
   rw [hT]; rcases hx with rfl | rfl <;> rfl
 
@@ -112,12 +112,12 @@ theorem main_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Print
   have hcellA : CellAt (lAlloc L u "sum" (lAlloc L u "a" m₀).1).1 m₀.next 4 4 := by
     rw [lAlloc_eq hT (.inr rfl)]
     obtain ⟨blk, hblk, hrest⟩ : CellAt (lAlloc L u "a" m₀).1 m₀.next 4 4 := by
-      rw [lAlloc_eq hT (.inl rfl)]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
+      rw [lAlloc_eq hT (.inl rfl)]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
     exact ⟨blk, by rw [alloc_blocks_ne (by simp [Mem.alloc]), hblk], hrest⟩
   have hcellS : CellAt (lAlloc L u "sum" (lAlloc L u "a" m₀).1).1 (m₀.next + 1) 4 4 := by
     rw [lAlloc_eq hT (.inr rfl)]
     have : (lAlloc L u "a" m₀).1.next = m₀.next + 1 := by simp [Mem.alloc]
-    rw [← this]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
+    rw [← this]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
   have hold₂ : ∀ c, c < m₀.next → (lAlloc L u "sum" (lAlloc L u "a" m₀).1).1.blocks c = m₀.blocks c := fun c hc => by
     rw [lAlloc_eq hT (.inr rfl), alloc_blocks_ne (by simp [Mem.alloc]; bomega), lAlloc_eq hT (.inl rfl),
       alloc_blocks_ne (by bomega)]

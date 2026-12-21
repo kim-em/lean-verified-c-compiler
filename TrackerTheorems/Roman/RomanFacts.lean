@@ -168,7 +168,7 @@ volatile bytes, holding `"IVXLCDM"` and its null, and of a declared
 type with a `const` bit (`blockConstFree` false). -/
 def LetBlock (bl : BlockId) (m : Mem) : Prop :=
   ∃ blk, m.blocks bl = some blk ∧ blk.alive = true ∧ blk.kind = .object true ∧ blk.size = 8 ∧ blk.align = 1 ∧
-    blk.volatile = [] ∧ Mem.getBytes blk 0 8 = lrBytes ∧ blockConstFree blk = false
+    blockVolFree blk = true ∧ Mem.getBytes blk 0 8 = lrBytes ∧ blockConstFree blk = false
 
 theorem LetBlock.of_blocks {bl : BlockId} {m m' : Mem} (h : LetBlock bl m) (e : m'.blocks bl = m.blocks bl) :
     LetBlock bl m' := by
@@ -178,7 +178,7 @@ theorem LetBlock.of_blocks {bl : BlockId} {m m' : Mem} (h : LetBlock bl m) (e : 
 bytes, with no volatile bytes, of a declared type with no `const` bit. -/
 def BufBlk (bd : BlockId) (m : Mem) : Prop :=
   ∃ blk, m.blocks bd = some blk ∧ blk.alive = true ∧ blk.kind = .object true ∧ 16 ≤ blk.size ∧
-    blk.volatile = [] ∧ blk.shared = false ∧ blockConstFree blk = true
+    blockVolFree blk = true ∧ blk.shared = false ∧ blockConstFree blk = true
 
 theorem BufBlk.of_blocks {bd : BlockId} {m m' : Mem} (h : BufBlk bd m) (e : m'.blocks bd = m.blocks bd) :
     BufBlk bd m' := by

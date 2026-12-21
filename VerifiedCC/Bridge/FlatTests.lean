@@ -221,7 +221,7 @@ private def slotTy : Nat → LeanCFrontend.Ast.QualType
   | 8 => .mk (.int .long) {} none
   | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
 
-def slot0 : SlotDecl := { id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }
+def slot0 : SlotDecl := { id := 0, size := 4, align := 4, type := slotTy 4 }
 
 def fSym : C.Sym := ⟨none, "f"⟩
 def gSym : C.Sym := ⟨none, "g"⟩

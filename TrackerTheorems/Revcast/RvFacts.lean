@@ -52,7 +52,7 @@ structure RvLink (L : Linked) (u : Nat) : Prop where
 with no volatile bytes, of a declared type with no `const` bit. -/
 def TxBlk (m : Mem) : Prop :=
   ∃ blk, m.blocks 0 = some blk ∧ blk.alive = true ∧ blk.kind = .object true ∧ blk.size = 31 ∧
-    blk.volatile = [] ∧ blk.shared = false ∧ blockConstFree blk = true
+    blockVolFree blk = true ∧ blk.shared = false ∧ blockConstFree blk = true
 
 /-- **`text`'s bytes**: byte `x < 31`, read as a `char`, is `f x`. -/
 def TxHas (m : Mem) (f : Nat → Int) : Prop := ∀ x, x < 31 → cellValAt m 0 x 1 true 1 = some (f x)
@@ -329,7 +329,7 @@ theorem TxHas.of_blocks {m m' : Mem} {f : Nat → Int} (h : TxHas m f) (e : m'.b
 theorem TxBlk.setMem {m : Mem} (h : TxBlk m) (off : Nat) (bs : List AByte) : TxBlk (setMem m 0 off bs) := by
   obtain ⟨blk, hb, ha, hk, hs, hv, hsh, hcf⟩ := h
   exact ⟨_, setMem_blocks_self hb, by simpa [Mem.setBytes] using ha, by simpa [Mem.setBytes] using hk,
-    by simpa [Mem.setBytes] using hs, by simpa [Mem.setBytes] using hv, by simpa [Mem.setBytes] using hsh,
+    by simpa [Mem.setBytes] using hs, by simpa [Mem.setBytes, blockVolFree] using hv, by simpa [Mem.setBytes] using hsh,
     by simpa [Mem.setBytes, blockConstFree] using hcf⟩
 
 theorem TxBlk.priv {m : Mem} (h : TxBlk m) : ∀ blk, m.blocks 0 = some blk → blk.shared = false := by

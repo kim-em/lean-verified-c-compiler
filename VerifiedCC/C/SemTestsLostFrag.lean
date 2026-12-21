@@ -88,7 +88,7 @@ open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsMemcpy
 holding `bytes`. -/
 def objN (ty : DeclTy) (n al : Nat) (bytes : Nat → AByte) : Block :=
   { size := n, align := al, contents := bytes, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, volatile := [], owner := .unit, ty }
+    died := none, kind := .object true, owner := .unit, ty }
 
 /-- `p`: an `int *` holding the eight fragments of `&local`. -/
 def pBlk : Block := objN (fixTy (fxPtr (fxQ .int))) 8 8 fun j => if j < 8 then .frag (.blk 2 0) j else .undef

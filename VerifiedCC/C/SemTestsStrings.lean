@@ -247,12 +247,12 @@ theorem str_links : LX.WF := by
 /-- `p`'s block: a writable pointer object holding the literal's address. -/
 def bP : Block :=
   { size := 8, align := 8, contents := fun i => (fragsOf 1).getD i .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object true, owner := .unit, ty := LS.declTy 0 (gP .internal).type }
+    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .unit, ty := LS.declTy 0 (gP .internal).type }
 
 /-- The literal's block, read-only. -/
 def bS : Block :=
   { size := 3, align := 1, contents := fun i => (unitBytes 1 [104, 105, 0]).getD i .undef, alive := true,
-    addr := none, exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit, ty := LS.declTy 0 (strTy sHi) }
+    addr := none, exposed := false, born := 0, died := none, shared := false, kind := .object false, owner := .unit, ty := LS.declTy 0 (strTy sHi) }
 
 def mS : Mem := { blocks := fun b => if b = 0 then some bP else if b = 1 then some bS else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -296,13 +296,13 @@ theorem str_startup_witness : InitMem LS mS := by
     match b, h with
     | 0, h =>
       cases h
-      exact ⟨bP, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl rfl, rfl, rfl, rfl⟩
+      exact ⟨bP, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hst] at h
     match i, h with
     | 0, h =>
       cases h
-      exact ⟨bS, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
+      exact ⟨bS, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hs, hst] at h₁
     have : mS.next = 2 := rfl
@@ -415,13 +415,13 @@ theorem str_exported_witness : InitMem LX mX := by
     match b, h with
     | 0, h =>
       cases h
-      exact ⟨bPX, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl rfl, rfl, rfl, rfl⟩
+      exact ⟨bPX, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hst] at h
     match i, h with
     | 0, h =>
       cases h
-      exact ⟨bSX, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
+      exact ⟨bSX, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hs, hst] at h₁
     have : mX.next = 2 := rfl
@@ -479,7 +479,7 @@ def LD : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 element (C17 6.4.5p6). -/
 def bX : Block :=
   { size := 2, align := 1, contents := fun i => (unitBytes 1 [120, 0]).getD i .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit,
+    exposed := false, born := 0, died := none, shared := false, kind := .object false, owner := .unit,
     ty := LD.declTy 0 (arrTy 2) }
 
 /-- **The type of an ordinary literal**: `"x"` is a `char[2]`, its
@@ -681,7 +681,7 @@ size, alignment and declared type are its declaration's. -/
 def blkL (ty : QualType) : Block :=
   { size := (objSize T (LS.comps 0) ty.ty).getD 0, align := (objAlign T (LS.comps 0) ty.ty).getD 1,
     contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, volatile := [], kind := .object true, owner := .unit, ty := LS.declTy 0 ty }
+    died := none, kind := .object true, owner := .unit, ty := LS.declTy 0 ty }
 
 def mL (ty : QualType) : Mem :=
   { blocks := fun b => if b = 0 then some (blkL ty) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
@@ -777,7 +777,7 @@ def LC : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 /-- An automatic `struct S` at block 0, its first four bytes `1, 0, 0, 0`. -/
 def blkC : Block :=
   { size := 8, align := 4, contents := fun i => if i = 0 then .int 1 else if i < 4 then .int 0 else .undef,
-    alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    alive := true, addr := none, exposed := false, born := 0, died := none, kind := .object true, owner := .unit,
     ty := LC.declTy 0 (sTy {}) }
 
 def mC : Mem := { blocks := fun b => if b = 0 then some blkC else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }

@@ -1061,7 +1061,7 @@ def sadd : RExpr := .op saddN scharTy [.loc (.blk 0 0) [], .val (.int intMax) []
 /-- `c`'s declared type. -/
 def scTy : DeclTy := SemTests.fixTy vscharTy
 
-theorem bmem_resolve {ty vol} (m : Mem) (hb : m.blocks 0 = some (bBlk0 ty vol)) : m.Resolve (.blk 0 0) 1 1 0 0 :=
+theorem bmem_resolve {ty} (m : Mem) (hb : m.blocks 0 = some (bBlk0 ty)) : m.Resolve (.blk 0 0) 1 1 0 0 :=
   .blk hb rfl rfl (by simp [bBlk0]) (fun _ _ => Nat.mod_one _)
 
 /-- **`c += INT_MAX` has a step** in `bmem`: with block 1 placed at 256,
@@ -1769,12 +1769,12 @@ given up, `alloca` allocates its block, added to the function's
 outermost block (`Step.alloca`), wherever a placement holds it (C17
 6.5.16.2p3, 6.5.2.2p10: the read comes after the call). -/
 theorem vm_rmw_held_drop_alloca (L' : Linked) (E : EnvSpec) (log : List Event) (a : Act) (stk : List Frame) (m : Mem)
-    (hpl : ∃ pl, Mem.Consistent (m.alloc (vlaBytes 1) allocaAlign .untyped [] (.object true) .unit false).1 pl) :
+    (hpl : ∃ pl, Mem.Consistent (m.alloc (vlaBytes 1) allocaAlign .untyped (.object true) .unit false).1 pl) :
     RExpr.rmwOpen heldA = true ∧ Red ⟨L', a⟩ heldA m droppedA m ∧ RExpr.rmwOpen droppedA = false ∧
       Step L' E log (.expr droppedA .discard (.endBlock [0] .stop) a stk m) none
         (.expr (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.ptr (.blk m.next 0)) []])
           .discard (.endBlock [0, m.next] .stop) a stk
-          (m.alloc (vlaBytes 1) allocaAlign .untyped [] (.object true) .unit false).1) :=
+          (m.alloc (vlaBytes 1) allocaAlign .untyped (.object true) .unit false).1) :=
   ⟨rfl, .vmCompoundDrop (.inr ⟨_, _, _, _, _, _, .hole [], .hole [], rfl, .here, by simp [RExpr.done]⟩), rfl,
     .alloca (noConflict_le1 _ (by simp [droppedA, readyA, RExpr.touched, touchedList])) rfl rfl (.kid (i := 2) rfl .here) hpl⟩
 

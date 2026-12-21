@@ -510,6 +510,10 @@ import VerifiedCC.C.SemTestsQualCmp
 import VerifiedCC.C.SemTestsPtrBytes
 import VerifiedCC.C.SemTestsPtrBytesRed
 import VerifiedCC.C.MemRep
+import VerifiedCC.C.VolFacts
+import VerifiedCC.C.VolChecks
+import VerifiedCC.C.SemTestsVolBits
+import VerifiedCC.C.SemTestsVolBitsAsm
 import VerifiedCC.C.WritableFacts
 import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsLostFrag

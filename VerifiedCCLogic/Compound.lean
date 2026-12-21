@@ -98,7 +98,7 @@ theorem update_setBytes_getBytes {m : Mem} {b : BlockId} {blk : Block} (hb : m.b
 theorem cellVal_update_setBytes {m : Mem} {b : BlockId} {blk : Block} {n : Nat} {s : Bool} {al : Nat}
     (hok : CellOK blk n al) {bs : List AByte} (hl : bs.length = n) :
     cellVal (m.update b (Mem.setBytes blk 0 bs)) b n s al = (intsOf bs).map (intOfBytes s) := by
-  have hok' : CellOK (Mem.setBytes blk 0 bs) n al := by simpa [CellOK, Mem.setBytes, blockConstFree] using hok
+  have hok' : CellOK (Mem.setBytes blk 0 bs) n al := by simpa [CellOK, Mem.setBytes, blockConstFree, blockVolFree] using hok
   have hg := getBytes_setBytes blk bs
   rw [hl] at hg
   simp [cellVal, Mem.update, hok', hg]

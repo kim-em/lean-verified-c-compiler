@@ -58,8 +58,9 @@ theorem staticDef_heap_init : (staticDef "heap").init = none := by rfl
 theorem initBytes_heap : initBytes (linked o) 0 (staticDef "heap") 40000 = some zeroHeapBytes :=
   initBytes_none 40000 staticDef_heap_init
 
-theorem volRanges_heap : volRanges (linked o).target ((linked o).comps 0) 40000 (staticDef "heap").type = [] := by
-  rfl
+theorem volFreeIn_heap : volFreeIn ((linked o).comps 0) (staticDef "heap").type = true := by
+  have hc : (linked o).comps 0 = (linked default).comps 0 := rfl
+  rw [hc]; decide +kernel
 
 end
 
@@ -73,7 +74,7 @@ theorem init_heap {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
       blk.align = 16 ∧ blk.shared = false ∧ blk.exposed = false ∧ blockConstFree blk = true := by
   have hs : (linked o).syms[0]? = some ⟨some 0, "heap"⟩ := by rw [linked_syms]; rfl
   obtain ⟨blk, hb, hi⟩ := init_obj hm hs (objDefs_heap o) (funDecls_heap o) (objSize_heap o)
-    (initBytes_heap o) (volRanges_heap o)
+    (initBytes_heap o) (volFreeIn_heap o)
   obtain ⟨hsh, hex, -⟩ := init_private hm (noInitAddrs_linked o) hs rfl hb hi.owner
   have hty := init_obj_ty hm hs (objDefs_heap o) (funDecls_heap o) hb
   exact ⟨blk, hb, hi, hi.kind, by rw [hi.align, staticDef_heap_align], hsh, hex,

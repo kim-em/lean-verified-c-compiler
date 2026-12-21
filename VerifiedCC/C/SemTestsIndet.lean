@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsFloatFrontend
+import VerifiedCC.C.VolChecks
 
 /-!
 # Tests: a character read of a never-written byte (the indeterminate-read fix, C1)
@@ -452,7 +453,7 @@ theorem bR_not_ub : ¬ RedUB ctxA bR uMem := by
     simp only [accessed, bR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, -, rfl⟩ := ha
     simp only [uMem, mem1] at hb; split at hb <;> simp only [Option.some.injEq, reduceCtorEq] at hb; subst hb
     simp only [VolTouch, Option.bind_some, show namedObj ctxA (lc boolTy) = none from rfl] at ht
-    simp [VolHit, uBlk, blk0] at ht
+    exact absurd ht (Block.not_volBits_of_volFree (by decide) _ _ _)
   | _ => (try cases ‹BFRedex _ _›) <;> simp_all [vaAccessed, bR, lc, boolTy]
 
 /-- The read of `c` itself (`uc = c`'s read): the load steps whatever the
@@ -514,7 +515,7 @@ theorem ldR_not_ub : ¬ RedUB ctxA ldR uMem := by
     simp only [accessed, ldR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, -, rfl⟩ := ha
     simp only [uMem, mem1] at hb; split at hb <;> simp only [Option.some.injEq, reduceCtorEq] at hb; subst hb
     simp only [VolTouch, Option.bind_some, show namedObj ctxA (lc ucTy) = none from rfl] at ht
-    simp [VolHit, uBlk, blk0] at ht
+    exact absurd ht (Block.not_volBits_of_volFree (by decide) _ _ _)
   | _ => (try cases ‹BFRedex _ _›) <;> simp_all [vaAccessed, ldR, lc, ucTy]
 
 def rvI1 : Ast.Expr := .mk (.intConst 1) intTy .rvalue default
@@ -594,7 +595,7 @@ theorem regLike_ldR_not_ub : ¬ RedUB ctxA ldR cMem := by
     simp only [accessed, ldR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, -, rfl⟩ := ha
     simp only [cMem, mem1] at hb; split at hb <;> simp only [Option.some.injEq, reduceCtorEq] at hb; subst hb
     simp only [VolTouch, Option.bind_some, show namedObj ctxA (lc ucTy) = none from rfl] at ht
-    simp [VolHit, cBlk, blk0] at ht
+    exact absurd ht (Block.not_volBits_of_volFree (by decide) _ _ _)
   | _ => (try cases ‹BFRedex _ _›) <;> simp_all [vaAccessed, ldR, lc, ucTy]
 
 /-- The footprint of `ldR`'s read. -/

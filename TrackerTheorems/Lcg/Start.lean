@@ -56,8 +56,9 @@ theorem objSize_next : objSize (linked o).target ((linked o).comps 0) (staticDef
 
 theorem initBytes_next : initBytes (linked o) 0 (staticDef "next") 8 = some nextBytes := by rfl
 
-theorem volRanges_next : volRanges (linked o).target ((linked o).comps 0) 8 (staticDef "next").type = [] := by
-  rfl
+theorem volFreeIn_next : volFreeIn ((linked o).comps 0) (staticDef "next").type = true := by
+  have hc : (linked o).comps 0 = (linked default).comps 0 := rfl
+  rw [hc]; decide +kernel
 
 end
 
@@ -72,7 +73,7 @@ theorem init_next {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
       blk.align = 8 ∧ blk.shared = false ∧ blk.exposed = false ∧ blockConstFree blk = true := by
   have hs : (linked o).syms[0]? = some ⟨some 0, "next.0"⟩ := by rw [linked_syms]; rfl
   obtain ⟨blk, hb, hi⟩ := init_obj hm hs (objDefs_next o) (funDecls_next o) (objSize_next o)
-    (initBytes_next o) (volRanges_next o)
+    (initBytes_next o) (volFreeIn_next o)
   obtain ⟨hsh, hex, -⟩ := init_private hm (noInitAddrs_linked o) hs rfl hb hi.owner
   have hty := init_obj_ty hm hs (objDefs_next o) (funDecls_next o) hb
   exact ⟨blk, hb, hi, hi.kind, by rw [hi.align, staticDef_next_align], hsh, hex,
