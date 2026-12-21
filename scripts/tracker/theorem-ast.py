@@ -232,6 +232,10 @@ def elaborate(row, lean_cc):
     doc = r["unit"]["document"]
     if hashlib.sha256(doc.encode("utf-8")).hexdigest() != r["unit"]["sha256"]:
         raise RuntimeError("the record's unit document does not have the record's digest")
+    fetched = fetched_reads(r)
+    if fetched:
+        raise RuntimeError(f"{row['src']}: a source of this repository that includes a fetched record's file"
+                           f" ({', '.join(fetched)}) is not supported for a theorem's program yet")
     inputs = r["intakeInputs"]
     if inputs.get("kind") != "system-files":
         raise RuntimeError(f"unexpected intake inputs: {inputs.get('kind')}")
@@ -246,6 +250,28 @@ def elaborate(row, lean_cc):
     if sha256_file(os.path.join(REPO, row["src"])) != src_sha:
         raise RuntimeError(f"{row['src']} changed while lean-cc compiled it; run again")
     return doc, headers, command_of(row), src_sha
+
+
+def fetched_reads(r):
+    """The files the record's preprocessing read (`source.reads`) that are
+    a fetched record's: under the repository's `.cache/bench` or the
+    configured bench cache ($BENCH_CACHE, an empty value meaning unset),
+    by any spelling (a relative name is the compile's, from the
+    repository's root). A unit that reads one holds third-party text
+    (C17 5.1.1.1p1, 6.10.2p3), whether or not its tokens come from a
+    system file, so it is no committed module's. RuntimeError if the
+    record has no read list."""
+    reads = (r.get("source") or {}).get("reads")
+    if not (isinstance(reads, list) and all(isinstance(x, str) for x in reads)):
+        raise RuntimeError("the record has no list of the files its preprocessing read (source.reads)")
+    caches = {os.path.realpath(os.path.join(REPO, ".cache", "bench")),
+              os.path.realpath(os.environ.get("BENCH_CACHE") or os.path.join(REPO, ".cache", "bench"))}
+    out = []
+    for x in reads:
+        real = os.path.realpath(os.path.join(REPO, x))
+        if any(real == c or real.startswith(c + os.sep) for c in caches):
+            out.append(x)
+    return sorted(set(out))
 
 
 def module_text(row, doc, headers, command, src_sha):

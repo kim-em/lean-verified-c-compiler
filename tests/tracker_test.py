@@ -3876,6 +3876,58 @@ try:
           [x_["results"]["lean-cc"]["-O1"]["status"] for x_ in (nob1_, nob2_, nob3_, nob4_)]
           == ["error", "error", "ok", "error"]
           and "the compile exited 0 but wrote no object" in json.dumps(nob1_.get("other_errors")))
+    # theorem-ast.py's committed path: the record is accepted only from a
+    # compile that wrote its object, and a unit whose preprocessing read a
+    # fetched record's file is refused, though that file gives no system
+    # file (a quoted include into .cache/bench, or into $BENCH_CACHE
+    # elsewhere). The stand-in writes the record it is given (EREC) and its
+    # object unless NOOBJ is set.
+    el_cc_ = ('rec=; obj=; prev=\nfor a; do [ "$prev" = -o ] && obj=$a; case $a in -fvcc-ast-record=*) '
+              'rec=${a#-fvcc-ast-record=};; esac; prev=$a; done\n'
+              'cp "$EREC" "$rec"\n[ -n "${NOOBJ:-}" ] || echo obj > "$obj"\n')
+    el_bin_ = os.path.join(work, "el-lean-cc")
+    with open(el_bin_, "w") as f:
+        f.write("#!/bin/sh\n" + el_cc_)
+    os.chmod(el_bin_, 0o755)
+    el_cache_ = os.path.join(work, "el-cache")
+    os.makedirs(os.path.join(el_cache_, "r"), exist_ok=True)
+
+    def el_(reads, noobj=False, cache=None):
+        doc_ = "unit document"
+        rec_ = os.path.join(work, "el-rec.json")
+        with open(rec_, "w") as f:
+            json.dump({"unit": {"document": doc_, "sha256": hashlib.sha256(doc_.encode()).hexdigest()},
+                       "intakeInputs": {"kind": "system-files", "systemFiles": []},
+                       "source": {"reads": reads}}, f)
+        saved_ = {k_: os.environ.get(k_) for k_ in ("EREC", "NOOBJ", "BENCH_CACHE")}
+        os.environ["EREC"] = rec_
+        if noobj:
+            os.environ["NOOBJ"] = "1"
+        if cache:
+            os.environ["BENCH_CACHE"] = cache
+        try:
+            tam_.elaborate(dict(program="x", namespace="N", src="scripts/tracker/classics/wc.c", defs=[]), el_bin_)
+            return None
+        except RuntimeError as e:
+            return str(e)
+        finally:
+            for k_, v_ in saved_.items():
+                if v_ is None:
+                    os.environ.pop(k_, None)
+                else:
+                    os.environ[k_] = v_
+    el_ok_ = el_(["/usr/include/stdio.h"])
+    el_noobj_ = el_(["/usr/include/stdio.h"], noobj=True)
+    el_rel_ = el_([".cache/bench/r/x.h"])
+    el_abs_ = el_([os.path.join(el_cache_, "r", "x.h")], cache=el_cache_)
+    el_none_ = el_(None)
+    check("theorem-ast: a committed row's record is refused from a compile that wrote no object, or with no read"
+          " list; a unit that read a fetched record's file (under .cache/bench, or the configured cache"
+          " elsewhere) is refused though the file gives no system file",
+          el_ok_ is None and el_noobj_ is not None and "wrote no object" in el_noobj_
+          and el_rel_ is not None and "includes a fetched record's file (.cache/bench/r/x.h)" in el_rel_
+          and el_abs_ is not None and "includes a fetched record's file" in el_abs_
+          and el_none_ is not None and "source.reads" in el_none_)
     # Its published build: the step's link arguments, redacted, in order;
     # its page's Source row names the external and generated units as such.
     clb_ = cl_["programs"][0]["build"]
