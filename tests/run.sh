@@ -4662,6 +4662,34 @@ if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
    && ! has -F -- "[profile.alloca]" < "$e"; then
   pass "intake: alloca-redeclaration.c is refused by an error at the call, not by profile.alloca"
 else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
+# The refusals of _Bool read a volatile _Bool as _Bool (Slice.notBoolTy,
+# c-2a-iii-0): volatile-bool-compound.c, -incdec.c and -param.c each carry
+# the _Bool refusal and, beside it, the refusal of the volatile lvalue
+# ('*') or parameter ('b') at its own type; their controls,
+# volatile-int-rmw.c and volatile-int-param.c, carry the same subject's
+# refusal at 'volatile int' and none of the three _Bool refusals.
+vb_cmp="a compound assignment to a _Bool is outside the slice \\[slice\\.expr\\]$"
+vb_inc="'\\+\\+' or '--' of a _Bool is outside the slice \\[slice\\.expr\\]$"
+vb_par="a _Bool parameter of the function 'f' is outside the slice \\[slice\\.type\\]$"
+vt_tail=", outside the slice .*\\[slice\\.type\\]$"
+for c in "volatile-bool-compound.c|$vb_cmp|'\\*' has type 'volatile _Bool'" \
+         "volatile-bool-incdec.c|$vb_inc|'\\*' has type 'volatile _Bool'" \
+         "volatile-bool-param.c|$vb_par|'b' in 'f' has type 'volatile _Bool'"; do
+  n=${c%%|*}; rest=${c#*|}; re=${rest%%|*}; vt=${rest#*|}$vt_tail; e="$out/reject-$n.err"
+  if [ -f "$e" ] && has -E -- "$n:5:[0-9]+: error: $re" < "$e" && has -E -- "$n:5:[0-9]+: error: $vt" < "$e"; then
+    pass "intake: $n carries the _Bool refusal and the volatile type's"
+  else fail "intake: $n: expected the _Bool refusal and the volatile type's; $(head -3 "$e" 2>/dev/null)"; fi
+done
+# volatile-int-rmw.c's two lvalues, '*p += 256' and '(*p)++', at columns
+# 27 and 39, each carry the refusal.
+for c in "volatile-int-rmw.c|27 39|'\\*' has type 'volatile int'" "volatile-int-param.c|[0-9]+|'b' in 'f' has type 'volatile int'"; do
+  n=${c%%|*}; rest=${c#*|}; cols=${rest%%|*}; vt=${rest#*|}$vt_tail; e="$out/reject-$n.err"
+  ok=1; for col in $cols; do has -E -- "$n:5:$col: error: $vt" 2>/dev/null < "$e" || ok=0; done
+  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$ok" = 1 ] \
+     && ! has -E -- "$vb_cmp|$vb_inc|$vb_par" < "$e"; then
+    pass "intake: $n is refused for the volatile type, with no _Bool refusal"
+  else fail "intake: $n: expected the volatile type's refusal and no _Bool refusal; $(head -3 "$e" 2>/dev/null)"; fi
+done
 # extern-incomplete-array.c's three refusals (#1107): the decay of `a`
 # (slice.conv) and its type (slice.type) at the use, and the declaration
 # (slice.type).
