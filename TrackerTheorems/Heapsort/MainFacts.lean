@@ -383,6 +383,25 @@ theorem mpv_sumRhs {s j : Nat} (hs : cellVal M (b + 2) 8 false 8 = some (s : Int
   rw [show (4294967295 : Int) = ((2 ^ 32 - 1 : Nat) : Int) by rfl,
     intArith_bitAnd_mask (Nat.mod_lt _ (by decide)) (by decide), e]
 
+/-- **The serial added** `heap[i].serial`, converted to `unsigned long`,
+for `i` holding `j < 5000`. -/
+theorem mpv_serUL {j : Nat} (hc : cellVal M (b + 3) 4 true 4 = some (j : Int)) (hj : j < 5000)
+    (l₁ l₂ : SrcPos) (lh : List SrcPos) (l : SrcPos) :
+    pureVal ⟨L, A⟩ M (toUL (serE (rdI "i" l₁ l₂) lh) l) = some ((a j).2 : Int) := by
+  have hT := hL.target
+  have hX : HeapCtx ⟨L, A⟩ bh := hA.heapCtx hL
+  have hs := (hF j hj).2
+  have hv : pureVal ⟨L, A⟩ M (serE (rdI "i" l₁ l₂) lh) = some ((a j).2 : Int) := by
+    rw [serE, pureVal_memberInt rfl (volFree_memberH hX _ lh (by decide) _ _)
+      (locVal_serialH hX hH (mpv_rdI hT hA (.inl rfl) hA.i hc _ _) hj lh _ _)
+      (show accessOf L.target tUInt = some (.int 4 false, 4) by rw [hT]; rfl), hH.serial hj hs]
+  rw [pureVal]
+  all_goals try (simp; done)
+  rw [hv]
+  simp (config := { decide := true }) only [intConvKind, intTy, Ast.Expr.ty, QualType.ty, QualType.quals,
+    ↓reduceIte, Option.map_some]
+  rw [convInt_ulong hT (by omega) (by omega)]
+
 /-- **The printed key** `heap[i * (N / 10)].key`, converted to
 `unsigned long`, for `i` holding `j < 10`: the key of record `500 j`. -/
 theorem mpv_printArg {j : Nat} (hc : cellVal M (b + 3) 4 true 4 = some (j : Int)) (hj : j < 10)
