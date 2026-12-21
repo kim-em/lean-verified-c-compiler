@@ -778,13 +778,15 @@ slice check instead, `Slice.checkVaArgs`, at most 22 INTEGER ones, six in
 registers and 16 on the stack, `Slice.maxCallArgs`, and eight SSE ones,
 `Slice.maxSseArgs`; objects below
 `2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names` (symbols, other than the unit's string
-literals' `.str.N`, which `Slice.stringsOk` checks, are ASCII identifiers,
+literals' `.str.owner.N`, which `Slice.stringsOk` checks, are ASCII identifiers,
 neither `_GLOBAL_OFFSET_TABLE_` nor `__vcc_…`, C17 7.1.3, or a
-block-scope static object's `name.N`, its identifier taken by
-`Names.nameOk` and not `str`; no two
+block-scope static object's `name.owner.N`, its identifier taken by
+`Names.nameOk` and not `str`, the owner an identifier and `N` decimal
+(`Slice.ownedTail`; the frontend numbers its generated symbols within
+their owner, lean-c-frontend#405); no two
 entities of a unit share a symbol). The `str` exclusion is a limit of
-the labels, not of C: a static `str.N` of a unit whose tag is `t.`
-would have the label `t..str.N` of a string literal of the unit tagged
+the labels, not of C: a static `str.f.N` of a unit whose tag is `t.`
+would have the label `t..str.f.N` of a string literal of the unit tagged
 `t`, and `Opts.TagOk` allows both tags. Both are trusted: a weaker
 predicate would make the theorem stronger, a stronger one would leave
 programs out unnoticed, so they are written to be read, tested

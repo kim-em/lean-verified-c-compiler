@@ -40,7 +40,7 @@ theorem qual_nonvol {q : QualType}
   rcases h with h | h
   · simp only [Slice.QualType.slice?] at h
     split at h
-    · rename_i hq; simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hq; exact hq.1
+    · rename_i hq; simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hq; exact hq.1.1
     · cases h
   · unfold Slice.QualType.flt? at h
     split at h <;> (try split at h) <;> simp_all [Slice.sliceQuals, QualType.quals]

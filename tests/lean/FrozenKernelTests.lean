@@ -38,7 +38,7 @@ tests/driver/frozen-kernel.sh checks the fixture against, so that a
 change to any of them is a change to this module too. -/
 def fixtureDigests : List (String × String) :=
   [("m.json", "397056fd3de6366af985da8feeec637612fec09378efd1c549b521e07c099c3d"),
-   ("m.records/k.c.json", "c3d57844cbeeb4f6930ffc1c1bf739100f76c436bce969011a788c98b60c722f"),
+   ("m.records/k.c.json", "d75be3c2bdc58f9e5f9613e4e3d6ca5a82d07c3047dd3c3d356607442c5b02f1"),
    ("src/k.c", "64ccf70cea4de32e304448ab0f4977c3dac83ba7e6d0eca07ef8b43c6e7fb195"),
    ("src/local.h", "c7800e319d923b4e6e9bc1f1233990d4f8b548b377e7ca6dbe05847c328aeae4"),
    ("sys/inner.h", "690193d4025ed353e8629f0a345be92633c7757904009b2e96cf1907b25bdb67"),

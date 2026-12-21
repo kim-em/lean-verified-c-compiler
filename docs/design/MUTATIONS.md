@@ -1956,8 +1956,8 @@ within the first slice's symbol names (`Frontend.Names`) and bounds
 (`Frontend.Bounds`) compiles. `Names` rejects a symbol of the unit (an
 object or function it defines, or declares and uses, or a symbol an
 initialiser takes the address of other than the unit's string literals'
-`.str.N`, which `Slice.stringsOk` checks) that is not
-an ASCII identifier (or a block-scope static's `name.N`, `name` an
+`.str.owner.N`, which `Slice.stringsOk` checks) that is not
+an ASCII identifier (or a block-scope static's `name.owner.N`, `name` an
 ASCII identifier `Names.nameOk` takes, not `str`), `_GLOBAL_OFFSET_TABLE_` or `__vcc_…` (C17 7.1.3
 reserves both; an `__asm__` label is outside C17), and two entities of
 the unit with one symbol. `Bounds` rejects an object of the unit of
@@ -1979,7 +1979,7 @@ of the checked unit), whatever its `definition` field says.
 | `names2-linkage` | Frontend/Names | blockStatic: any linkage | IntakeTests `names_block_static_rejected` | not measured |
 | `names2-status` | Frontend/Names | blockStatic: any status | IntakeTests `names_block_static_rejected` | not measured |
 | `names2-decl` | Frontend/Names | blockStatic: any declarations | IntakeTests `names_block_static_rejected` | not measured |
-| `names2-number` | Frontend/Names | numbered: any suffix | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-number` | Frontend/Names | numbered: any suffix, not an owner, a dot and a number | IntakeTests `names_block_static_rejected` | not measured |
 | `names2-prefix` | Frontend/Names | numbered: any prefix | IntakeTests `names_block_static_rejected` | not measured |
 | `names2-symok` | Frontend/Names | symOk: statics refused | IntakeTests `names_block_static_accepted` | not measured |
 | `bounds1-size` | Frontend/Bounds | maxObjSize: `2 ^ 62 + 1` | IntakeTests `bounds_size_rejected` | not measured |
@@ -2477,6 +2477,13 @@ already compiles.
 | `m4s-store-padding` | C/Mem | setBytes: a store clobbers the bytes after it | C/SemTestsStructs `member_store_keeps_padding` | not measured |
 | `m4s-compok-packed` | Frontend/Slice | compOk: packed structures | tests/lean/StructsTests `comp_ok` | not measured |
 | `m4s-incomplete-members` | Frontend/Slice | checkIncomplete: an incomplete table entry that lists members is admitted | tests/lean/StructsTests `incomplete_with_members` | not measured |
+| `m4s-linked-forward` | Frontend/Slice | checkIncomplete: an entry that lists completions of other units (linkedForward) is admitted | tests/lean/StructsTests `linked_forward_refused` | not measured |
+| `m4s-may-alias-composite` | Frontend/Slice | checkMayAlias: a structure or union defined with may_alias is admitted | tests/lean/IntakeTests `may_alias_composite_rejected` | not measured |
+| `m4s-may-alias-member` | Frontend/Slice | checkMayAlias: a member of the table with a may_alias type is admitted | tests/lean/IntakeTests `may_alias_member_fn_rejected` | not measured |
+| `m4s-may-alias-global` | Frontend/Slice | checkMayAlias: an object with a may_alias type gets no slice.may-alias | tests/lean/IntakeTests `may_alias_rejected` | not measured |
+| `m4s-may-alias-function` | Frontend/Slice | checkMayAlias: a function with a may_alias type in its type, parameters or locals gets no slice.may-alias | tests/lean/IntakeTests `may_alias_member_fn_rejected` | not measured |
+| `m4s-may-alias-held` | Frontend/Slice | QualType.mayAliasHeld: a may_alias qualifier is not seen | tests/lean/IntakeTests `may_alias_rejected` | not measured |
+| `m4s-may-alias-quals` | Frontend/Slice | Slice.sliceQuals: a may_alias type is a slice type | tests/lean/IntakeTests `may_alias_rejected` | not measured |
 | `m4s-compok-fam` | Frontend/Slice | compOk: flexible array members | tests/lean/StructsTests `comp_ok` | not measured |
 | `m4s-compok-empty` | Frontend/Slice | compOk: empty structures | tests/lean/StructsTests `comp_ok` | not measured |
 | `m4s-member-offset-bound` | Frontend/Slice | checkMember: any member offset | tests/lean/StructsTests `member_ok` | not measured |
@@ -4201,8 +4208,10 @@ proofs that use them, below).
 | `strx-empty` | Frontend/Slice | strOk: a literal may have no code unit | tests/lean/IntakeTests `string_unit_checked` | |
 | `strx-width` | Frontend/Slice | strOk: a code unit may be 8 bytes wide | tests/lean/IntakeTests `string_unit_names` | |
 | `strx-range` | Frontend/Slice | strOk: a code unit may be out of its width's range | tests/lean/IntakeTests `string_unit_checked` | |
-| `strx-name-digits` | Frontend/Slice | litName: `.str.` followed by any characters | tests/lean/IntakeTests `string_unit_names` | |
-| `strx-name-empty` | Frontend/Slice | litName: `.str.` with no digit | tests/lean/IntakeTests `string_unit_names` | |
+| `strx-name-digits` | Frontend/Slice | ownedTail (litName, Names.numbered): the number after the owner may hold any characters | tests/lean/IntakeTests `string_unit_names` | |
+| `strx-name-empty` | Frontend/Slice | ownedTail (litName, Names.numbered): no digit after the owner | tests/lean/IntakeTests `string_unit_names` | |
+| `strx-owner-empty` | Frontend/Slice | ownedTail: an empty owner is taken | tests/lean/IntakeTests `string_unit_owned_names` | not measured |
+| `strx-owner-start` | Frontend/Slice | ownedTail: the owner may start with a digit | tests/lean/IntakeTests `string_unit_owned_names` | not measured |
 | `strx-name-asked` | Frontend/Slice | litOk: the literal's name is not asked | Proof/Emit/TotalUnit `litName_of_stringsOk` | `plain_of` (the emitted label is no other symbol's); not measured |
 | `strx-size` | Frontend/Slice | litOk: a literal may have `2 ^ 32` code units or more | Proof/Emit/TotalUnit `lit_align` (the object's size below `2 ^ 63`) | not measured |
 | `str-block-unit` | C/Program | Linked.strBlock: the unit is not compared (another unit's `.str.0`) | `str_per_unit` | |

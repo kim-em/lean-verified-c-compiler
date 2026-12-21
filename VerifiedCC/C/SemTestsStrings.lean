@@ -78,25 +78,25 @@ def bodyOf (p : Ast.Program) : List Stmt :=
   | some { body := some { body := .block _ ss, .. }, .. } => ss.toList
   | _ => []
 
-/-- A typed initialiser that is the literal `.str.0`, decayed, converted
+/-- A typed initialiser that is the literal `.str.s.0`, decayed, converted
 to another pointer type. -/
 def decayedLit : StaticInit → Bool
   | StaticInit.scalar (Expr.mk (ExprNode.conv ConvKind.pointerToPointer
       (Expr.mk (ExprNode.conv ConvKind.arrayDecay (Expr.mk (ExprNode.stringLit s) _ _ _) _ _ _) _ _ _) _ _ _) _ _ _) =>
-    s == ".str.0"
+    s == ".str.s.0"
   | _ => false
 
-/-- `const char *s = "hi";`: one literal, `.str.0`, of `char`, holding
+/-- `const char *s = "hi";`: one literal, `.str.s.0`, of `char`, holding
 `h i \0`, and the initialiser of `s` is its address (with the typed
 initialiser the decayed literal). -/
 theorem frontend_ptr_init : True := by
   run_tac do
     let p ← parseOk "const char *s = \"hi\";"
-    unless lits p == [(.char, [104, 105, 0])] && p.strings.toList.map (·.symbol) == [".str.0"] do
+    unless lits p == [(.char, [104, 105, 0])] && p.strings.toList.map (·.symbol) == [".str.s.0"] do
       throwError m!"strings: {repr (lits p)}"
     match p.globals.toList with
     | [g] =>
-      unless (g.init.map (·.flat)) == some #[.addr ".str.0" 0] do throwError "the flat initialiser"
+      unless (g.init.map (·.flat)) == some #[.addr ".str.s.0" 0] do throwError "the flat initialiser"
       unless (g.init.map (decayedLit ·.typed)) == some true do throwError "the typed initialiser"
     | _ => throwError "globals"
   trivial
