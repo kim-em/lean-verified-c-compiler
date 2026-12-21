@@ -61,8 +61,10 @@
 # `env -i` with PATH, HOME, TMPDIR, LANG, LEAN_NUM_THREADS,
 # LAKE_ARTIFACT_CACHE, LAKE_CACHE_DIR and VCC_GATE_ENV=1, running
 # `tests/run.sh --gate --only AREAS`, which runs every area outside it
-# (and when a PATH entry is relative or in the checkout, or elan would not
-# run its lean-toolchain); the planner needs --gate-env to skip any area. Files under HOME (elan,
+# (and when a PATH entry is relative or in the checkout, or links into it,
+# or elan would not run its lean-toolchain); the planner needs --gate-env
+# to skip any area, and the gate honours a skip, even with no area to
+# run, only when `tests/run.sh --gate --check-env` exits 0 there. Files under HOME (elan,
 # git configuration, the Lake and header caches) are the gate host's.
 # Three rules hold whatever an entry says: any change to tests/run.sh
 # counts for every area (its blocks share setup, files and state); a
