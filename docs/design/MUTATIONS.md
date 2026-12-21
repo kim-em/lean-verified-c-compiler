@@ -6893,6 +6893,19 @@ was run once and killed by its named test.
 | `m4vc1-early-volobj-expose` | C/Expr | RedUB.earlyVolObj: the early read is judged where the load would expose an object, an order Red.compoundRead does not take | C/SemTestsEvalOrder `early_read_vol_expose_not_ub` | not measured |
 | `m4vc1-addrobj-qual-conv` | C/Expr | addrObjP: a qualification conversion drops a pending conversion | C/SemTestsVolCases `first_member_deref_back` | not measured |
 
+**Equivalent mutants, removed (PR 3d, #1048).** Two former rows,
+`m4vc1-ptrobj-char-add0` and `m4vc1-ptrobj-char-addr`, mutated
+`ptrObj`'s shortcut branches for a pending conversion through a
+character or `void` pointer, `p + 0` (`ptrAdd`, `constOff … == some 0`)
+and `&*p` (`addrOf (deref p)`), to `if false`. They are equivalent: in a
+well-typed AST, `p + 0` and `&*p` have `p`'s type, so the general path
+(`pendAcc pd ty acc`, then `constOff … == some 0` or `none`) gives the
+same designation as the shortcut. The only difference is an `acc` reset
+that `VolTouch`'s location check cannot observe. The two survived every
+test, and were removed with the coordinator's agreement. Removing the
+redundant branches themselves is a proposed trusted simplification,
+#1053.
+
 ## Objects that cannot be placed below the bound (issue #309)
 
 | Mutation | File | Change | Designated test | Also rejected by |
