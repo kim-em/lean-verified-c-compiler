@@ -169,19 +169,17 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(int n, int m) { int a[4] = {[0 ... 1] = n, [2 ... 3] = m}; return a[0]; }" ==
   some ["slice.range", "slice.range", "slice.range"]
 -- A block-scope static range whose constant value names an object it
--- does not evaluate: the pinned frontend holds it in a temporary all the
--- same and refuses it as not constant (GCC accepts it), and with both
--- elements overridden the intake refuses the temporary; the list, the
--- one-element range and the file-scope range pass `Slice.check` (the
--- source driver refuses them first, `driver.bool-init`;
--- docs/COMPLETENESS.md, *GNU range designators*).
+-- does not evaluate: the pinned frontend folds it with no temporary
+-- (lean-c-frontend#439), as GCC accepts it, and the intake admits it, with
+-- both elements overridden too; the list, the one-element range and the
+-- file-scope range pass `Slice.check` (the source driver refuses them
+-- first, `driver.bool-init`; docs/COMPLETENESS.md, *GNU range designators*).
 #guard
   let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c"
     "int f(int n) { static int a[2] = {[0 ... 1] = 0 && n}; return a[0]; }"
-  !ds.any (·.severity == .error) &&
-    ((Elab.elaborate {} sys tu).2.filter (·.severity == .error)).map (·.message) ==
-      #["initializer element is not constant: an object's value"]
-#guard ids? "int f(int n) { static int a[2] = {[0 ... 1] = 0 && n, [0] = 1, [1] = 2}; return a[0]; }" == some ["slice.range"]
+  !ds.any (·.severity == .error) && !(Elab.elaborate {} sys tu).2.any (·.severity == .error)
+#guard ids? "int f(int n) { static int a[2] = {[0 ... 1] = 0 && n}; return a[0]; }" == some []
+#guard ids? "int f(int n) { static int a[2] = {[0 ... 1] = 0 && n, [0] = 1, [1] = 2}; return a[0]; }" == some []
 #guard ids? "int f(int n) { static int a[2] = {0 && n, 0 && n}; return a[0]; }" == some []
 #guard ids? "int f(int n) { static int a[1] = {[0 ... 0] = 0 && n}; return a[0]; }" == some []
 #guard ids? "int n; int a[2] = {[0 ... 1] = 0 && n}; int f(void) { return a[0]; }" == some []
@@ -241,14 +239,12 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- An address test of the object inside a value that reads another
 -- object: refused, conservatively (docs/COMPLETENESS.md).
 #guard ids? "int f(int n) { int a[2] = {1, n + (a != 0)}; return a[1]; }" == some ["slice.init-order"]
--- An array compound literal of the array's type, which the frontend
--- elaborates as the braced list (GNU, `compoundAsList?`): accepted as
--- `{1, 2}`, though GCC 11.5 refuses an array compound literal for an
--- automatic array, whatever its elements (lvcc #829), and refused as
--- `{1, a[0]}` is; a constant one for a block-scope static array GCC
--- accepts.
-#guard ids? "int f(void) { int a[2] = (int[2]){1, 2}; return a[1]; }" == some []
-#guard ids? "int f(void) { int a[2] = (int[2]){1, a[0]}; return a[1]; }" == some ["slice.init-order"]
+-- An automatic array initialised from an array compound literal: the
+-- pinned frontend refuses it (`init.array`, lean-c-frontend#444), as GCC
+-- 11.5 does, whatever its elements (lvcc #829); a constant one for a
+-- block-scope static array GCC accepts.
+#guard ids? "int f(void) { int a[2] = (int[2]){1, 2}; return a[1]; }" == none
+#guard ids? "int f(void) { int a[2] = (int[2]){1, a[0]}; return a[1]; }" == none
 #guard ids? "int f(void) { static int a[2] = (int[2]){1, 2}; return a[1]; }" == some []
 #guard ids? "int f(void) { int a[2] = {[1] = a[0]}; return a[1]; }" == some ["slice.init-order"]
 /-- Refused: in an array of scalars (`selfReadAt?`), a read of an
@@ -742,7 +738,7 @@ private def ret0 : Stmt := .block #[] #[.ret (some (.mk (.intConst 0) intQ .rval
 /-- `return g();` -/
 private def retCall (g : String) : Stmt :=
   .block #[] #[.ret (some (.mk (.call (.mk (.conv .functionDecay
-      (.mk (.var (.global g)) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")) #[]
+      (.mk (.var (.global g)) intQ .lvalue (at_ "t.c")) false false []) intQ .rvalue (at_ "t.c")) #[]
     (.mk intQ [] false true) false) intQ .rvalue (at_ "t.c")))]
 
 private def unit (fs : Array FunctionDecl) : Program :=
@@ -827,7 +823,7 @@ private def sizeQ : QualType := .mk (.int .ulong) {} none
 private def ulc (v : Int) : Expr := .mk (.intConst v) sizeQ .rvalue (at_ "t.c")
 private def sizeofQ (v : Nat) : Expr := .mk (.sizeofType intQ v false) sizeQ .rvalue (at_ "t.c")
 private def convUl (k : ConvKind) (v : Int) (cast : Bool := false) : Expr :=
-  .mk (.conv k (.mk (.intConst v) intQ .rvalue (at_ "t.c")) cast false) sizeQ .rvalue (at_ "t.c")
+  .mk (.conv k (.mk (.intConst v) intQ .rvalue (at_ "t.c")) cast false []) sizeQ .rvalue (at_ "t.c")
 
 /-- The sizes of `__builtin_memcpy` the slice admits (`memcpyLen?`): a
 constant or `sizeof` of type `size_t` from 0 to 4096 (`16UL`, `sizeof x`),
@@ -846,13 +842,13 @@ private def vpQ : QualType := .mk (.pointer voidQ) {} none
 private def mcIntPtrQ : QualType := .mk (.pointer intQ) {} none
 /-- A null `int *` converted to `void *`: a `__builtin_memcpy` pointer. -/
 private def vp0 : Expr :=
-  .mk (.conv .pointerToPointer (.mk (.conv .nullToPointer i0 false false) mcIntPtrQ .rvalue (at_ "t.c")) false false)
+  .mk (.conv .pointerToPointer (.mk (.conv .nullToPointer i0 false false []) mcIntPtrQ .rvalue (at_ "t.c")) false false [])
     vpQ .rvalue (at_ "t.c")
 private def mc : Expr := bi .memcpy #[vp0, vp0, ulc 0] vpQ
 /-- `e` converted to `const void *`, as a source operand is. -/
 private def cvp (e : Expr) : Expr :=
-  .mk (.conv .pointerToPointer e false false) (.mk (.pointer (.mk .void { const := true } none)) {} none) .rvalue (at_ "t.c")
-private def toVoid (e : Expr) : Expr := .mk (.conv .toVoid e true false) voidQ .rvalue (at_ "t.c")
+  .mk (.conv .pointerToPointer e false false []) (.mk (.pointer (.mk .void { const := true } none)) {} none) .rvalue (at_ "t.c")
+private def toVoid (e : Expr) : Expr := .mk (.conv .toVoid e true false []) voidQ .rvalue (at_ "t.c")
 
 /-- The value of `__builtin_memcpy` (a `void *`, outside the slice's
 types) is admitted only where it is discarded (`checkExpr`'s
@@ -878,7 +874,7 @@ theorem memcpy_size_erased_vm_rejected :
   decide +kernel
 
 private def convOf (q : QualType) : Expr :=
-  .mk (.conv .cast (.mk (.intConst 16) q .rvalue (at_ "t.c")) true false) sizeQ .rvalue (at_ "t.c")
+  .mk (.conv .cast (.mk (.intConst 16) q .rvalue (at_ "t.c")) true false []) sizeQ .rvalue (at_ "t.c")
 
 /-- A size of `__builtin_memcpy` that converts a constant has it of an
 integer type of the slice, `const` or not (issue #28: the judgement also
@@ -1416,7 +1412,7 @@ theorem user_range_name_accepted :
 
 /-- `i`, read: a replicated range value. -/
 private def readI : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "i")) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")
+  .mk (.conv .lvalue (.mk (.var (.local "i")) intQ .lvalue (at_ "t.c")) false false []) intQ .rvalue (at_ "t.c")
 
 /-- Two stores of one read of `i`, at one position, and two of a constant. -/
 private def twoReads : List InitStep := [.store #[.element 0] readI, .store #[.element 1] readI]
@@ -1443,7 +1439,7 @@ theorem range_replicated_rejected :
 
 /-- `i` read at byte offset `o`. -/
 private def readAt (o : Nat) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "i")) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue
+  .mk (.conv .lvalue (.mk (.var (.local "i")) intQ .lvalue (at_ "t.c")) false false []) intQ .rvalue
     { file := "t.c", line := 1, col := o, offset := o }
 /-- The constant 0 at byte offset `o`. -/
 private def zeroAt (o : Nat) : Expr := .mk (.intConst 0) intQ .rvalue { file := "t.c", line := 1, col := o, offset := o }
@@ -1504,7 +1500,7 @@ private def setS : Expr :=
 /-- `set(&s)` at byte offset 5: a call (a side effect) whose argument
 names `s`. -/
 private def callS : Expr :=
-  .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "set")) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue
+  .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "set")) intQ .lvalue (at_ "t.c")) false false []) intQ .rvalue
       (at_ "t.c")) #[.mk (.addrOf (.mk (.var (.local "s")) intQ .lvalue (at_ "t.c"))) intQ .rvalue (at_ "t.c")]
     (.mk intQ [] false true) false) intQ .rvalue { file := "t.c", line := 1, col := 5, offset := 5 }
 
@@ -2363,12 +2359,12 @@ theorem asm_shared_rejected :
       (ExprNode.forbidden? (.var (.global "s" none))).map (·.1),
       idsOf (checkNode (at_ "t.c") intQ (.var (.global "s" (some "y")))).rejections,
       idsOf (checkCallee (at_ "t.c") (.mk (.conv .functionDecay (.mk (.var (.global "t" (some "h"))) intQ .lvalue
-        (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")) (.mk intQ [] false true) #[]).rejections) =
+        (at_ "t.c")) false false []) intQ .rvalue (at_ "t.c")) (.mk intQ [] false true) #[]).rejections) =
     (some "slice.asm-shared", none, ["slice.asm-shared"], ["slice.asm-shared"]) := by
   decide +kernel
 private def ipQ : QualType := .mk (.pointer intQ) {} none
 private def pLv : Expr := .mk (.var (.local "p")) ipQ .lvalue (at_ "t.c")
-private def pV : Expr := ex (.conv .lvalue pLv false false) ipQ
+private def pV : Expr := ex (.conv .lvalue pLv false false []) ipQ
 private def pVar : LocalVar := { name := "p", source := "p", type := ipQ, align := 8, loc := at_ "t.c" }
 /-- `int f(void) { int *p; ss; return 0; }` -/
 private def withP (ss : Array Stmt) : Program :=
@@ -2408,10 +2404,10 @@ identical types; another integer conversion kind between identical
 pointer types (which the frontend never emits, `Scoped`'s note), and a
 `cast` of a pointer to an integer type, are refused. -/
 theorem identity_cast_accepted :
-    (idsOf (check (withP #[.expr (ex (.conv .cast pV false false) ipQ)])),
-      idsOf (check (withP #[.expr (ex (.conv .pointerToPointer pV false false) ipQ)])),
-      idsOf (check (withP #[.expr (ex (.conv .assign pV false false) ipQ)])),
-      idsOf (check (withP #[.expr (ex (.conv .cast pV false false) intQ)]))) =
+    (idsOf (check (withP #[.expr (ex (.conv .cast pV false false []) ipQ)])),
+      idsOf (check (withP #[.expr (ex (.conv .pointerToPointer pV false false []) ipQ)])),
+      idsOf (check (withP #[.expr (ex (.conv .assign pV false false []) ipQ)])),
+      idsOf (check (withP #[.expr (ex (.conv .cast pV false false []) intQ)]))) =
       ([], [], ["slice.conv"], ["slice.conv"]) := by
   decide +kernel
 
@@ -2433,7 +2429,7 @@ theorem identity_cast_compat :
 (`Slice.identityPtrCast` asks a pointer): an integer conversion to
 `_Bool` is refused (its conversion is `toBool`). -/
 theorem identity_cast_int :
-    idsOf (check (inBody #[.expr (ex (.conv .cast (ex (.intConst 0) boolQ) false false) boolQ)])) =
+    idsOf (check (inBody #[.expr (ex (.conv .cast (ex (.intConst 0) boolQ) false false []) boolQ)])) =
       ["slice.conv"] := by
   decide +kernel
 
@@ -2442,7 +2438,7 @@ theorem identity_cast_int :
 (`punBase`): `*(int *)n` is in (#440 PR 3b), and a byte member through
 `(struct s *)n` stays refused (`slice.pun`, `.base` mode). -/
 theorem intToPtr_pun :
-    (tcIn (ex (.conv .intToPointer i0 false false) ipQ), punBase (ex (.conv .intToPointer i0 false false) ipQ)) =
+    (tcIn (ex (.conv .intToPointer i0 false false []) ipQ), punBase (ex (.conv .intToPointer i0 false false []) ipQ)) =
       (true, true) := by
   decide
 
@@ -2450,11 +2446,11 @@ private def ucQ : QualType := .mk (.int .uchar) {} none
 private def ucpQ : QualType := .mk (.pointer ucQ) {} none
 private def sQ : QualType := .mk (.composite 0) {} none
 /-- `(unsigned char *)n`, a byte pointer converted from an integer. -/
-private def ucN : Expr := ex (.conv .intToPointer i0 false false) ucpQ
+private def ucN : Expr := ex (.conv .intToPointer i0 false false []) ucpQ
 /-- `(unsigned char *)&v` for a variable `v` of type `q`. -/
 private def ucView (q : QualType) : Expr :=
   ex (.conv .pointerToPointer (ex (.addrOf (.mk (.var (.local "x")) q .lvalue (at_ "t.c"))) (.mk (.pointer q) {} none))
-    false false) ucpQ
+    false false []) ucpQ
 
 /-- #361 P1's recognised forms: `punBase` follows pointer arithmetic and
 `&*` (`(unsigned char *)n + 1`, `&*(unsigned char *)n`); `varView` takes
@@ -2478,8 +2474,8 @@ exposes nothing (the guards above cover an address, whose exposure
 startup memory does not keep). An integer-to-pointer one is admitted
 (#440 PR 3b). -/
 private def ptrToIntE : Expr :=
-  ex (.conv .pointerToInt (ex (.conv .nullToPointer i0 false false) ipQ) false false) longQ
-private def intToPtrE : Expr := ex (.conv .intToPointer i0 false false) ipQ
+  ex (.conv .pointerToInt (ex (.conv .nullToPointer i0 false false []) ipQ) false false []) longQ
+private def intToPtrE : Expr := ex (.conv .intToPointer i0 false false []) ipQ
 /-- `ptrToIntE` at another position. -/
 private def ptrToIntAt9 : Expr :=
   match ptrToIntE with | .mk n q k _ => .mk n q k { at_ "t.c" with offset := 9 }
@@ -3283,7 +3279,7 @@ message (#335). -/
 /-- `int g(int, ...)`, the callee of the tests below. -/
 private def vaTy : FunType := .mk intQ [intQ] true true
 private def vaFn : Expr :=
-  .mk (.conv .functionDecay (.mk (.var (.global "g" none)) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")
+  .mk (.conv .functionDecay (.mk (.var (.global "g" none)) intQ .lvalue (at_ "t.c")) false false []) intQ .rvalue (at_ "t.c")
 private def lQ : QualType := .mk (.int .long) {} none
 private def l0 : Expr := .mk (.intConst 0) lQ .rvalue (at_ "t.c")
 
@@ -3408,7 +3404,7 @@ theorem variadic_callType :
 to it (C17 6.3.2.1p4). -/
 private def nrFn : Expr :=
   let fq : QualType := .mk (.function (.mk intQ [] false true)) {} none
-  .mk (.conv .functionDecay (.mk (.var (.global "g" none)) fq .lvalue (at_ "t.c")) false false) (.mk (.pointer fq) {} none)
+  .mk (.conv .functionDecay (.mk (.var (.global "g" none)) fq .lvalue (at_ "t.c")) false false []) (.mk (.pointer fq) {} none)
     .rvalue (at_ "t.c")
 
 /-- `_Noreturn` functions (C17 6.7.4p8): a `_Noreturn` definition `f`,
@@ -3875,10 +3871,10 @@ theorem vla_addr_locals :
 private def pQ : QualType :=
   .mk (.pointer (.mk (.array intQ (.variable "__vla_bound.0")) {} none)) {} none
 private def vpLv : Expr := .mk (.var (.local "p")) pQ .lvalue (at_ "t.c")
-private def bRd : Expr := ex (.conv .lvalue (.mk (.var (.local "b")) ulQ .lvalue (at_ "t.c")) false false) ulQ
+private def bRd : Expr := ex (.conv .lvalue (.mk (.var (.local "b")) ulQ .lvalue (at_ "t.c")) false false []) ulQ
 private def qDeref : Expr :=
   let ppQ : QualType := .mk (.pointer pQ) {} none
-  .mk (.deref (ex (.conv .lvalue (.mk (.var (.local "q")) ppQ .lvalue (at_ "t.c")) false false) ppQ) false) pQ
+  .mk (.deref (ex (.conv .lvalue (.mk (.var (.local "q")) ppQ .lvalue (at_ "t.c")) false false []) ppQ) false) pQ
     .lvalue (at_ "t.c")
 private def uCs : Array Composite :=
   #[{ tag := none, isUnion := true, members := #[], size := 8, align := 8, complete := true,

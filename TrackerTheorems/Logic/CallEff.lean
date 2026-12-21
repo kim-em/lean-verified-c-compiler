@@ -141,7 +141,7 @@ end
 /-- `(T)g(e₁, …, eₙ)`: the cast's node. -/
 abbrev castCN (rg : VarRef) (tg : QualType) (lvg : SrcPos) (pTg : QualType) (lfg : SrcPos) (es : Array Ast.Expr)
     (ftyg : FunType) (geng : Bool) (tyg : QualType) (catg : ValueCat) (lg : SrcPos) (fe : Bool) : ExprNode :=
-  .conv .cast (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg) true fe
+  .conv .cast (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg) true fe []
 
 /-- `(T)g(e₁, …, eₙ)`. -/
 abbrev castCE (rg : VarRef) (tg : QualType) (lvg : SrcPos) (pTg : QualType) (lfg : SrcPos) (es : Array Ast.Expr)
@@ -287,8 +287,8 @@ section
 variable {X : Ctx} {m m' : Mem} {e : Ast.Expr} {fe : Bool} {tyc : QualType} {w w' : Int}
 
 theorem CastV.step {k r₀ x k' : RExpr} {k₁ k₂ : IntKind} (he : e.ty.ty = .int k₁) (htc : tyc.ty = .int k₂)
-    (hw : convInt X.L.target k₂ w = w') (h : CastV (.conv .cast e true fe) tyc w w' k) (hp : Plug k r₀ x k')
-    (hr : Red X r₀ m x m') : m' = m ∧ CastV (.conv .cast e true fe) tyc w w' k' ∧ μ k' < μ k := by
+    (hw : convInt X.L.target k₂ w = w') (h : CastV (.conv .cast e true fe []) tyc w w' k) (hp : Plug k r₀ x k')
+    (hr : Red X r₀ m x m') : m' = m ∧ CastV (.conv .cast e true fe []) tyc w w' k' ∧ μ k' < μ k := by
   cases h with
   | op hf =>
     rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₁', hp₁, rfl⟩
@@ -299,7 +299,7 @@ theorem CastV.step {k r₀ x k' : RExpr} {k₁ k₂ : IntKind} (he : e.ty.ty = .
   | val => obtain ⟨rfl, rfl⟩ := plug_val hp; cases hr
 
 theorem CastV.redexes {L : Linked} {a : Act} {k : RExpr} {k₁ k₂ : IntKind} (he : e.ty.ty = .int k₁)
-    (htc : tyc.ty = .int k₂) (h : CastV (.conv .cast e true fe) tyc w w' k) : Redexes L a m k := by
+    (htc : tyc.ty = .int k₂) (h : CastV (.conv .cast e true fe []) tyc w w' k) : Redexes L a m k := by
   cases h with
   | op =>
     refine .op (.inl (inert_cast_op (k₁ := k₁) (k₂ := k₂) (by simp) (by intro v fp he; cases he; exact ⟨_, rfl⟩)
@@ -348,7 +348,7 @@ theorem CastV.not_plugRet_hole {nd : ExprNode} {k y k' : RExpr} {fp : Footprint}
   | val => cases (plugRet_val hp).1
 
 theorem CastV.progress {k : RExpr} {k₁ k₂ : IntKind} (he : e.ty.ty = .int k₁) (htc : tyc.ty = .int k₂)
-    (h : CastV (.conv .cast e true fe) tyc w w' k) (hd : k.done = none) :
+    (h : CastV (.conv .cast e true fe []) tyc w w' k) (hd : k.done = none) :
     ∃ r₀ x k', Plug k r₀ x k' ∧ r₀.isBuiltin = false ∧ Red X r₀ m x m := by
   cases h with
   | op => exact ⟨_, _, _, .here, rfl, .conv (.int (.inr (.inr (.inr (.inr rfl)))) he htc)⟩

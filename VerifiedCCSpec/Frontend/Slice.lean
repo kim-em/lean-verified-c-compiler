@@ -927,7 +927,7 @@ def ExprNode.what : ExprNode → String
   | .sizeofType .. => "sizeof" | .alignofType .. => "_Alignof"
   | .labelAddr .. => "the address of a label"
   | .vlaSizeof .. => "sizeof of a variable length array"
-  | .conv k _ _ _ => s!"the {ConvKind.show k}" | .unary .. => "a unary operator" | .logNot _ => "'!'"
+  | .conv k _ _ _ _ => s!"the {ConvKind.show k}" | .unary .. => "a unary operator" | .logNot _ => "'!'"
   | .arith .. => "an arithmetic operator" | .cmp .. => "a comparison"
   | .ptrAdd .. => "pointer arithmetic" | .ptrDiff .. => "pointer subtraction"
   | .vmPtrAdd .. => "pointer arithmetic on a variably modified type"
@@ -954,7 +954,7 @@ mode and raises exception flags. The flag is checked on every node that
 has it, whatever its kind; the slice has no floating-point operations at
 all, so every flagged node is refused. -/
 def ExprNode.fenvAccess : ExprNode → Bool
-  | .conv _ _ _ f | .arith _ _ _ _ f | .cmp _ _ _ _ f | .compoundAssign _ _ _ _ _ _ _ f
+  | .conv _ _ _ f _ | .arith _ _ _ _ f | .cmp _ _ _ _ f | .compoundAssign _ _ _ _ _ _ _ f
   | .incDec _ _ _ _ _ f | .builtin _ _ _ f => f
   | .atomicRMW (.arith _ _ _ _ _ f) .. => f
   | _ => false
@@ -1046,7 +1046,7 @@ def memcpyLen? : Expr → Option Int
   -- The constant converted has an integer type of the slice, not
   -- `volatile` (issue #28: the judgement admits an enumerated, `__int128`
   -- or `volatile` one, which the frontend never gives a literal).
-  | .mk (.conv k (.mk (.intConst v) ty₀ _ _) _ _) ty _ _ =>
+  | .mk (.conv k (.mk (.intConst v) ty₀ _ _) _ _ _) ty _ _ =>
     if (k == .assign || k == .cast) && isIntTy ty₀ then memcpySize? ty v else none
   | _ => none
 
@@ -1083,7 +1083,7 @@ def Expr.readsNothing : Expr → Bool
 
 def ExprNode.readsNothing : ExprNode → Bool
   | .var _ | .intConst _ | .floatConst _ | .stringLit _ | .sizeofType .. | .alignofType .. => true
-  | .conv k e _ _ => k != .lvalue && k != .pointerToInt && k != .intToPointer && Expr.readsNothing e
+  | .conv k e _ _ _ => k != .lvalue && k != .pointerToInt && k != .intToPointer && Expr.readsNothing e
   | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => Expr.readsNothing e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b => Expr.readsNothing a && Expr.readsNothing b
@@ -1133,7 +1133,7 @@ def Expr.anyNode (f : ExprNode → Bool) : Ast.Expr → Bool
 def ExprNode.anyKid (f : ExprNode → Bool) : ExprNode → Bool
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => false
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => Expr.anyNode f e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -1354,7 +1354,7 @@ and `q + 0` to `q`):
 `!C.qualOnlyPtrConv start dst || cls start`, the terms of the
 `pointerToPointer` arms of `C.elemRepr`, `C.arrRepr` and `C.ptrCast`. -/
 def startsCls (m : ReprMode) (dst : QualType) : Expr → List Bool
-  | .mk (.conv .pointerToPointer x _ _) .. | .mk (.conv .cast x _ _) .. => startsCls m dst x
+  | .mk (.conv .pointerToPointer x _ _ _) .. | .mk (.conv .cast x _ _ _) .. => startsCls m dst x
   | .mk (.comma _ r) .. | .mk (.assign _ r) .. => startsCls m dst r
   | .mk (.cond _ t e) .. => startsCls m dst t ++ startsCls m dst e
   | .mk (.addrOf (.mk (.deref q _) ..)) .. => startsCls m dst q
@@ -1374,16 +1374,16 @@ arm of `k ? &g.c : (void *)0`, the frontend's `nullToPointer` of a
 `nullToPointer`) is one too; the integer constant `0` converted to a
 pointer is not. -/
 def convIn : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) dst .. => !identityConv x.ty dst || convIn x
-  | .mk (.conv .nullToPointer x _ _) dst .. =>
+  | .mk (.conv .pointerToPointer x _ _ _) dst .. => !identityConv x.ty dst || convIn x
+  | .mk (.conv .nullToPointer x _ _ _) dst .. =>
     ((x.ty.ty matches .pointer _) && !identityConv x.ty dst) || convIn x
-  | .mk (.conv .cast x _ _) .. => convIn x
+  | .mk (.conv .cast x _ _ _) .. => convIn x
   | .mk (.comma _ r) .. => convIn r
   | .mk (.assign _ r) .. => convIn r
   | .mk (.cond _ t e) .. => convIn t || convIn e
   | .mk (.ptrAdd q _ _ _) .. => convIn q
   | .mk (.addrOf a) .. => convIn a
-  | .mk (.conv .arrayDecay a _ _) .. => convIn a
+  | .mk (.conv .arrayDecay a _ _ _) .. => convIn a
   | .mk (.member e ..) .. => convIn e
   | .mk (.deref q _) .. => convIn q
   | _ => false
@@ -1410,8 +1410,8 @@ through a conversion between different types (`convIn`:
 `*(k ? &g.c : (char *)&g.i)`, refused); `*(k ? &g.c : q)`, with none, is
 not. -/
 def mixedConv : Bool → ReprMode → Expr → Bool
-  | _, m, .mk (.conv .pointerToPointer x _ _) dst .. => mixed (startsCls m dst x) || mixedStarts m x
-  | c, m, .mk (.conv .cast x _ _) .. => mixedConv c m x
+  | _, m, .mk (.conv .pointerToPointer x _ _ _) dst .. => mixed (startsCls m dst x) || mixedStarts m x
+  | c, m, .mk (.conv .cast x _ _ _) .. => mixedConv c m x
   | c, m, .mk (.comma _ r) .. => mixedConv c m r
   | c, m, .mk (.assign _ r) .. => mixedConv c m r
   | c, m, .mk (.cond _ t e) .. =>
@@ -1422,14 +1422,14 @@ def mixedConv : Bool → ReprMode → Expr → Bool
   | c, .arr, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv c .arr q
   | _, .arr, .mk (.addrOf _) .. => false
   | c, m, .mk (.addrOf a) .. => mixedLv c (m matches .base) a
-  | c, m, .mk (.conv .arrayDecay a _ _) .. => mixedLv c (m matches .base) a
+  | c, m, .mk (.conv .arrayDecay a _ _ _) .. => mixedLv c (m matches .base) a
   | _, _, _ => false
 termination_by structural _ _ e => e
 /-- `mixedConv` below a conversion of each start of the chain `x` (as
 `startsCls`). -/
 def mixedStarts : ReprMode → Expr → Bool
-  | m, .mk (.conv .pointerToPointer x _ _) .. => mixedStarts m x
-  | m, .mk (.conv .cast x _ _) .. => mixedStarts m x
+  | m, .mk (.conv .pointerToPointer x _ _ _) .. => mixedStarts m x
+  | m, .mk (.conv .cast x _ _ _) .. => mixedStarts m x
   | m, .mk (.comma _ r) .. => mixedStarts m r
   | m, .mk (.assign _ r) .. => mixedStarts m r
   | m, .mk (.cond _ t e) .. => mixedStarts m t || mixedStarts m e
@@ -1441,7 +1441,7 @@ def mixedStarts : ReprMode → Expr → Bool
   | m, .mk (.ptrAdd q _ _ _) .. => mixedConv true m q
   | .arr, .mk (.addrOf _) .. => false
   | m, .mk (.addrOf a) .. => mixedLv true (m matches .base) a
-  | m, .mk (.conv .arrayDecay a _ _) .. => mixedLv true (m matches .base) a
+  | m, .mk (.conv .arrayDecay a _ _ _) .. => mixedLv true (m matches .base) a
   | _, _ => false
 termination_by structural _ e => e
 /-- `mixedConv` through the lvalue `a` whose address or decay the
@@ -1464,9 +1464,9 @@ by a call, possibly through a chain of pointer conversions and identity
 casts applied to it directly. `C.elemRepr` flags such a pointer whatever
 the conversions; `C.ptrCast` still judges its conversion chain. -/
 def directBase : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. => directBase x
-  | .mk (.conv .cast x _ _) .. => directBase x
-  | .mk (.conv .lvalue _ _ _) .. => true
+  | .mk (.conv .pointerToPointer x _ _ _) .. => directBase x
+  | .mk (.conv .cast x _ _ _) .. => directBase x
+  | .mk (.conv .lvalue _ _ _ _) .. => true
   | .mk (.call ..) .. => true
   | _ => false
 termination_by structural q => q
@@ -1477,9 +1477,9 @@ to it directly: the bases of an element access `slice.pun` admits
 (`goodPun`). `C.elemRepr` flags an access through a conversion from an
 integer as it does one through a pointer read from an object. -/
 def punBase : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. => punBase x
-  | .mk (.conv .cast x _ _) .. => punBase x
-  | .mk (.conv .intToPointer _ _ _) .. => true
+  | .mk (.conv .pointerToPointer x _ _ _) .. => punBase x
+  | .mk (.conv .cast x _ _ _) .. => punBase x
+  | .mk (.conv .intToPointer _ _ _ _) .. => true
   -- Since #361 P1: pointer arithmetic, of any offset, and `&*q` (which is
   -- `q`, 6.5.3.2p3), at any place in the chain. `C.elemRepr` and
   -- `C.arrRepr` flag an access through every such chain, as they flag
@@ -1508,8 +1508,8 @@ pointer variable's (`((unsigned char *)&p)[0]`): a byte read of a
 pointer object is docs/C-SEMANTICS.md `c17-143` and `c17-144`'s, whose
 inline spellings stay refused. -/
 def varView : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. => varView x
-  | .mk (.conv .cast x _ _) .. => varView x
+  | .mk (.conv .pointerToPointer x _ _ _) .. => varView x
+  | .mk (.conv .cast x _ _ _) .. => varView x
   | .mk (.ptrAdd q _ _ _) .. => varView q
   | .mk (.addrOf (.mk (.var _) vty _ _)) .. => (C.chunkOf Target.x86_64_linux vty.ty matches some (.int ..))
   | _ => false
@@ -1536,7 +1536,7 @@ conditionals, `&*q` and `q + 0`) has a type other than `dst` other than
 in qualifiers (`identityConv` false, also of a pointer pointee): the
 chain is not a round trip. -/
 def startsTC (dst : QualType) : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. | .mk (.conv .cast x _ _) .. => startsTC dst x
+  | .mk (.conv .pointerToPointer x _ _ _) .. | .mk (.conv .cast x _ _ _) .. => startsTC dst x
   | .mk (.comma _ r) .. | .mk (.assign _ r) .. => startsTC dst r
   | .mk (.cond _ t e) .. => startsTC dst t || startsTC dst e
   | .mk (.addrOf (.mk (.deref q _) ..)) .. => startsTC dst q
@@ -1553,16 +1553,16 @@ integer (`(struct s *)n`, admitted since #440 PR 3b) is one too: like a
 type-changing pointer conversion, `C.ptrCast` flags a member access
 through it as a possible representation access. -/
 def tcIn : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) dst .. =>
+  | .mk (.conv .pointerToPointer x _ _ _) dst .. =>
     ((!(dst.ty matches .pointer (.mk .void _ _))) && startsTC dst x) || tcIn x
-  | .mk (.conv .intToPointer _ _ _) .. => true
-  | .mk (.conv .cast x _ _) .. => tcIn x
+  | .mk (.conv .intToPointer _ _ _ _) .. => true
+  | .mk (.conv .cast x _ _ _) .. => tcIn x
   | .mk (.comma _ r) .. => tcIn r
   | .mk (.assign _ r) .. => tcIn r
   | .mk (.cond _ t e) .. => tcIn t || tcIn e
   | .mk (.ptrAdd q _ _ _) .. => tcIn q
   | .mk (.addrOf a) .. => tcIn a
-  | .mk (.conv .arrayDecay a _ _) .. => tcIn a
+  | .mk (.conv .arrayDecay a _ _ _) .. => tcIn a
   | .mk (.member e ..) .. => tcIn e
   | .mk (.deref q _) .. => tcIn q
   | _ => false
@@ -1758,8 +1758,8 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- Refused by `ExprNode.forbidden?` before this is reached.
   | .labelAddr .., _ =>
     reject "slice.label-address" loc "the address of a label ('&&label', a GNU extension) is outside the slice"
-  | .conv .toVoid e _ _, fl => checkConv loc .toVoid e.ty ty fl ++ checkExpr e (discarded := true) (floats := fl)
-  | .conv k e _ _, fl => checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
+  | .conv .toVoid e _ _ _, fl => checkConv loc .toVoid e.ty ty fl ++ checkExpr e (discarded := true) (floats := fl)
+  | .conv k e _ _ _, fl => checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
   | .unary _ k e, false =>
     (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
       checkExpr e
@@ -1818,7 +1818,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     match ty.ty with
     | .composite _ =>
       match b with
-      | .mk (.conv .lvalue e _ _) rty _ _ =>
+      | .mk (.conv .lvalue e _ _ _) rty _ _ =>
         if aggAssignShape ty a e rty then checkExpr a (floats := fl) ++ checkExpr e (floats := fl)
         else reject "slice.type" loc aggShapeMsg
       | _ => reject "slice.type" loc aggRhsMsg
@@ -1904,7 +1904,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
 `void *` or `const void *`; the pointer is checked as an expression
 (`Typed` checks that it has a pointer type of the slice). -/
 def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
-  | .mk (.conv .pointerToPointer e _ _) ty _ _, fl =>
+  | .mk (.conv .pointerToPointer e _ _ _) ty _ _, fl =>
     if isVoidPtrTy ty then checkExpr e (floats := fl) else
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
@@ -1983,9 +1983,9 @@ arguments, if it is variadic, of the slice's scalar types or, with
 `floats`, `double` (`checkVaArgs`, `checkVaArgTy`). -/
 def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (floats : Bool := false) : Result :=
   match fn with
-  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _ _) _ _ _ =>
     refer f ++ checkFunType loc f fty floats ++ checkVaArgs loc f fty args floats
-  | .mk (.conv .functionDecay (.mk (.var (.global _ (some n))) _ _ _) _ _) _ _ _ =>
+  | .mk (.conv .functionDecay (.mk (.var (.global _ (some n))) _ _ _) _ _ _) _ _ _ =>
     reject "slice.asm-shared" loc s!"a call through '{n}', another name of a symbol that __asm__ labels share, is outside the slice"
   | _ => reject "slice.expr" loc "only direct calls of a named function are in the slice"
 
@@ -2091,7 +2091,7 @@ def Expr.floatValued : Expr → Bool
       Expr.anyNode (fun
         | .arith _ k _ _ _ | .unary _ k _ => !(k matches .signed _ || k matches .unsigned _)
         | .cmp _ k _ _ _ => !(k matches .signed _ || k matches .unsigned _ || k matches .pointer)
-        | .conv _ (.mk _ (.mk (.float _) _ _) _ _) _ _ | .conv _ (.mk _ (.mk (.complex _) _ _) _ _) _ _ => true
+        | .conv _ (.mk _ (.mk (.float _) _ _) _ _) _ _ _ | .conv _ (.mk _ (.mk (.complex _) _ _) _ _) _ _ _ => true
         | _ => false) e
 
 /-- The first of two adjacent positions with the same offset. -/
@@ -2277,7 +2277,7 @@ initialisation step's path. -/
 def Expr.selfPath? (x : String) : Expr → Option (List SubobjectStep)
   | .mk (.var (.local y)) _ _ _ => if y == x then some [] else none
   | .mk (.member e c i) _ _ _ => (Expr.selfPath? x e).map (· ++ [.member c i])
-  | .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay e _ _) _ _ _) (.mk (.intConst k) _ _ _) _ false) _ _ _) true) _ _ _ =>
+  | .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay e _ _ _) _ _ _) (.mk (.intConst k) _ _ _) _ false) _ _ _) true) _ _ _ =>
     if 0 ≤ k then (Expr.selfPath? x e).map (· ++ [.element k.toNat]) else none
   | _ => none
 
@@ -2291,7 +2291,7 @@ expression, which the slice refuses (`slice.expr`), is not looked into. -/
 def Expr.selfUsesStored (x : String) (writes : List (List SubobjectStep)) : Expr → Bool
   | e@(.mk n _ _ _) => !Expr.mentionsLocal x e || match n with
     | .conv .lvalue .. => false
-    | .conv _ a _ _ | .unary _ _ a | .logNot a => Expr.selfUsesStored x writes a
+    | .conv _ a _ _ _ | .unary _ _ a | .logNot a => Expr.selfUsesStored x writes a
     | .arith _ _ a b _ | .cmp _ _ a b _ | .logAnd a b | .logOr a b | .comma a b =>
       Expr.selfUsesStored x writes a && Expr.selfUsesStored x writes b
     | .cond c a b =>
@@ -3558,7 +3558,7 @@ a prototype of a function declared with one is not checked here.
 -/
 def unprotoCallOk (fs : Array FunctionDecl) (fn : Expr) (fty : FunType) (args : Array Expr) : Bool :=
   match fn with
-  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _ _) _ _ _ =>
     match fs.toList.find? (·.symbol == f) with
     | some d =>
       d.type.prototyped && fty.prototyped ||
@@ -3580,7 +3580,7 @@ def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty :
     Result :=
   if unprotoCallOk fs fn fty args then ok else
     reject "slice.call" loc (match fn with
-      | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
+      | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _ _) _ _ _ =>
         match fs.toList.find? (·.symbol == f) with
         | some d =>
           if d.type.prototyped && !fty.prototyped then
@@ -3630,7 +3630,7 @@ def compNode (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos) : E
   | .member e c i => checkMember cs loc c i ++ compExpr cs fs e
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. => ok
-  | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .bitField e _ _
+  | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .bitField e _ _
   | .incDec _ _ e _ _ _ | .vaArg e => compExpr cs fs e
   | .ptrIncDec _ _ e _ => checkPtrComp cs loc e ++ compExpr cs fs e
   | .ptrAdd a b _ _ | .ptrDiff a b _ | .ptrCompoundAssign a b _ _ =>
@@ -3987,7 +3987,7 @@ def Expr.unionPath (cs : Array Composite) : Expr → Bool
 /-- The pointer is the address of such a subobject (`Expr.unionPath`),
 or an element offset from one: `&g.s`, `g.b` decayed, `g.b + 1`. -/
 def Expr.unionPtr (cs : Array Composite) : Expr → Bool
-  | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => Expr.unionPath cs e
+  | .mk (.conv .arrayDecay e _ _ _) _ _ _ | .mk (.addrOf e) _ _ _ => Expr.unionPath cs e
   | .mk (.ptrAdd q _ _ _) _ _ _ => Expr.unionPtr cs q
   | _ => false
   termination_by structural x => x
@@ -4041,7 +4041,7 @@ pointer arithmetic (`buf + i`, `&x.b[0] + 1`). A conversion other than
 an array's decay, a conditional, a comma, an assignment or a load does
 not show one. -/
 def Expr.ptrBase? : Expr → Option (Bool × String)
-  | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => Expr.baseName? e
+  | .mk (.conv .arrayDecay e _ _ _) _ _ _ | .mk (.addrOf e) _ _ _ => Expr.baseName? e
   | .mk (.ptrAdd q _ _ _) _ _ _ => Expr.ptrBase? q
   | _ => none
   termination_by structural x => x
@@ -4326,7 +4326,7 @@ def Expr.facts (cs : Array Composite) (addr : List String) (track : Bool) : Expr
 
 def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : ExprNode → (root : Bool := false) → FullFacts
   | .member e c _, _ => { unionAcc := if compIsUnion cs c then 1 else 0 } ++ Expr.facts cs addr track e
-  | .conv .toVoid e _ _, root => Expr.facts cs addr track e root
+  | .conv .toVoid e _ _ _, root => Expr.facts cs addr track e root
   | .assign a b, root =>
     let ops := FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b)
     let w : Access := if track then Access.of addr a else (none, none)
@@ -4397,7 +4397,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   | .call f args _ _, _ =>
     (FullFacts.sib track (Expr.facts cs addr track f) (Expr.argsFacts cs addr track args)).callee
   | .deref e _, _ => { deref := true } ++ Expr.facts cs addr track e
-  | .conv .lvalue e _ _, _ =>
+  | .conv .lvalue e _ _ _, _ =>
     let fe := Expr.facts cs addr track e
     let r := Access.of addr e
     { accs := if track then [(r, 1)] else [], accsN := if track then [(r, 1)] else [] } ++
@@ -4414,7 +4414,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
       accsN := if ft.manyAccs || fe.manyAccs || 64 < ft.accs.length + fe.accs.length then [] else
         AccSet.union ft.accsN fe.accsN }
     FullFacts.seq track (Expr.facts cs addr track c) arms true
-  | .vlaSizeof _ e, _ | .conv _ e _ _, _ | .unary _ _ e, _ | .logNot e, _ | .addrOf e, _
+  | .vlaSizeof _ e, _ | .conv _ e _ _ _, _ | .unary _ _ e, _ | .logNot e, _ | .addrOf e, _
   | .bitField e _ _, _ | .complexPart _ e, _ | .vaArg e, _ | .atomicLoad e _ _, _ => Expr.facts cs addr track e
   | .arith _ _ a b _, _ | .cmp _ _ a b _, _ | .ptrAdd a b _ _, _ | .ptrDiff a b _, _
   | .intPtrAddAssign a b _ _, _ | .atomicStore a b _ _, _
@@ -4555,8 +4555,8 @@ def Expr.addrLocals : Expr → List String
 
 def ExprNode.addrLocals : ExprNode → List String
   | .addrOf e => (Expr.baseLocal? e).toList ++ Expr.addrLocals e
-  | .conv .arrayDecay e _ _ => (Expr.baseLocal? e).toList ++ Expr.addrLocals e
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .member e _ _
+  | .conv .arrayDecay e _ _ _ => (Expr.baseLocal? e).toList ++ Expr.addrLocals e
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => Expr.addrLocals e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -4652,13 +4652,13 @@ byte-value imprecisions (docs/C-SEMANTICS.md, `slice.union-addr`). -/
 /-- The function a call designates directly, by the symbol's own name
 (`f(...)`). -/
 def Expr.directCallee? : Expr → Option String
-  | .mk (.conv .functionDecay (.mk (.var (.global s)) _ _ _) _ _) _ _ _ => some s
+  | .mk (.conv .functionDecay (.mk (.var (.global s)) _ _ _) _ _ _) _ _ _ => some s
   | _ => none
 
 /-- The pointer is the value of parameter `x` moved by pointer
 arithmetic (`p`, `p + k`). -/
 def Expr.paramChain (x : String) : Expr → Bool
-  | .mk (.conv .lvalue (.mk (.var (.local y)) _ _ _) _ _) _ _ _ => y == x
+  | .mk (.conv .lvalue (.mk (.var (.local y)) _ _ _) _ _ _) _ _ _ => y == x
   | .mk (.ptrAdd q _ _ _) _ _ _ => Expr.paramChain x q
   | _ => false
 
@@ -4680,7 +4680,7 @@ literals). -/
 def ExprNode.anyOperand (g : Expr → Bool) : ExprNode → Bool
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => false
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => g e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -4711,9 +4711,9 @@ arithmetic other than under `*` or further arithmetic (`q = p + 1`,
 it is taken, by `&` or an array's decay (`&p[1]`, `p->arr`); or a
 statement expression or compound literal names `x`. -/
 def ExprNode.leaksParam (x : String) : ExprNode → Bool
-  | .deref _ _ | .conv .lvalue _ _ _ => false
+  | .deref _ _ | .conv .lvalue _ _ _ _ => false
   | .ptrAdd _ i _ _ => Expr.carriesParam x i
-  | .addrOf e | .conv .arrayDecay e _ _ => Expr.paramDeref x e || Expr.carriesParam x e
+  | .addrOf e | .conv .arrayDecay e _ _ _ => Expr.paramDeref x e || Expr.carriesParam x e
   | .compoundLit p s => ExprNode.anyKid (ExprNode.namesLocal x) (.compoundLit p s)
   | .stmtExpr a b c => ExprNode.anyKid (ExprNode.namesLocal x) (.stmtExpr a b c)
   | n => ExprNode.anyOperand (Expr.carriesParam x) n
@@ -4778,8 +4778,8 @@ end
 of one (`Expr.unionPath`), taken by `&` or by an array's decay, under
 pointer conversions: what `d72Arg` exempts for a confined parameter. -/
 def Expr.unionArg (cs : Array Composite) : Expr → Bool
-  | .mk (.conv .pointerToPointer e _ _) _ _ _ => Expr.unionArg cs e
-  | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => Expr.unionPath cs e
+  | .mk (.conv .pointerToPointer e _ _ _) _ _ _ => Expr.unionArg cs e
+  | .mk (.conv .arrayDecay e _ _ _) _ _ _ | .mk (.addrOf e) _ _ _ => Expr.unionPath cs e
   | _ => false
 
 /-- Parameter `i` of the function with symbol `s` is confined: the unit
@@ -4807,11 +4807,11 @@ def d72Expr (cs : Array Composite) (conf : String → Nat → Bool) : Expr → R
 def d72Node (cs : Array Composite) (conf : String → Nat → Bool) (loc : SrcPos) : ExprNode → Result
   | .member e _ _ => d72Expr cs conf e
   | .addrOf e => unionAddr cs loc e ++ d72Expr cs conf e
-  | .conv .arrayDecay e _ _ => unionAddr cs loc e ++ d72Expr cs conf e
+  | .conv .arrayDecay e _ _ _ => unionAddr cs loc e ++ d72Expr cs conf e
   | .deref p _ => d72Ptr cs conf p
   | .builtin _ args _ _ => d72Args cs conf args
   | .call f args _ _ => d72Expr cs conf f ++ d72CallArgs cs conf (Expr.directCallee? f) args
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => d72Expr cs conf e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -4833,7 +4833,7 @@ designates the subobject (*Byte accesses through a member*), so it is no
 `[slice.union-addr]`; its operands are checked. Under pointer arithmetic,
 only an array's elements are exempt (`d72PtrArith`). -/
 def d72Ptr (cs : Array Composite) (conf : String → Nat → Bool) : Expr → Result
-  | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => d72Expr cs conf e
+  | .mk (.conv .arrayDecay e _ _ _) _ _ _ | .mk (.addrOf e) _ _ _ => d72Expr cs conf e
   | .mk (.ptrAdd q i _ _) _ _ _ => d72PtrArith cs conf q ++ d72Expr cs conf i
   | .mk n _ _ loc => d72Node cs conf loc n
   termination_by structural x => x
@@ -4847,7 +4847,7 @@ semantics classifies the access a representation access; with the
 literal `0` (`*(&g.c + 0)`) `C.elemRepr` recognises the member, and the
 refusal is conservative. -/
 def d72PtrArith (cs : Array Composite) (conf : String → Nat → Bool) : Expr → Result
-  | .mk (.conv .arrayDecay e _ _) _ _ _ => d72Expr cs conf e
+  | .mk (.conv .arrayDecay e _ _ _) _ _ _ => d72Expr cs conf e
   | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => d72PtrArith cs conf p
   | .mk (.ptrAdd q i _ _) _ _ _ => d72PtrArith cs conf q ++ d72Expr cs conf i
   | .mk n _ _ loc => d72Node cs conf loc n
@@ -4884,8 +4884,8 @@ union, or of a subobject of one, taken by `&` or by an array's decay,
 under pointer conversions, is no `[slice.union-addr]` (*Member addresses
 confined to a callee*); its operand is checked. -/
 def d72Arg (cs : Array Composite) (conf : String → Nat → Bool) : Expr → Result
-  | .mk (.conv .pointerToPointer e _ _) _ _ _ => d72Arg cs conf e
-  | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => d72Expr cs conf e
+  | .mk (.conv .pointerToPointer e _ _ _) _ _ _ => d72Arg cs conf e
+  | .mk (.conv .arrayDecay e _ _ _) _ _ _ | .mk (.addrOf e) _ _ _ => d72Expr cs conf e
   | .mk n _ _ loc => d72Node cs conf loc n
   termination_by structural x => x
 end
@@ -4926,7 +4926,7 @@ store, call, builtin or read of a volatile object (C17 5.1.2.3p2), by its
 form alone, so a call or builtin with no side effect is excluded too;
 its operands are `Expr.anyNode`'s. -/
 def ExprNode.noEffect : ExprNode → Bool
-  | .conv .lvalue e _ _ => !e.ty.quals.volatile
+  | .conv .lvalue e _ _ _ => !e.ty.quals.volatile
   | .var _ | .intConst _ | .floatConst _ | .stringLit _ | .sizeofType .. | .alignofType ..
   | .conv .. | .unary .. | .logNot _ | .deref .. | .addrOf _ | .member .. | .arith .. | .cmp ..
   | .ptrAdd .. | .ptrDiff .. | .logAnd .. | .logOr .. | .comma .. | .cond .. => true
@@ -4950,7 +4950,7 @@ def Expr.aggPlaced : Expr → Bool
 
 def ExprNode.aggPlaced : ExprNode → Bool
   | .comma a b => Expr.aggPlaced a && Expr.aggPlaced b
-  | .conv .toVoid e _ _ => Expr.aggPlaced e
+  | .conv .toVoid e _ _ _ => Expr.aggPlaced e
   | .assign a b =>
     if ExprNode.isAggAssign (.assign a b) then
       !Expr.anyNode (fun n => !ExprNode.noEffect n) a && !Expr.anyNode (fun n => !ExprNode.noEffect n) b
@@ -5302,7 +5302,7 @@ def exprVmStatics : Expr → List String
 def nodeVmStatics : ExprNode → List String
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .labelAddr .. | .atomicFence _ | .atomicSignalFence _ => []
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprVmStatics e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -5357,7 +5357,7 @@ def nodeStrs : ExprNode → List String
   | .stringLit s => [s]
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => []
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprStrs e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b

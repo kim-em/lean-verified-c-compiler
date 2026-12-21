@@ -400,10 +400,10 @@ theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool
 
 /-- The lowering of a structure assignment `l = e` (`e` under its lvalue
 conversion): the two addresses, then the `copy` of the structure's size. -/
-theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe : Bool} {rty : QualType} {c : ValueCat}
+theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c : ValueCat}
     {lc : LeanCFrontend.SrcPos} {fl : Bool} {k : Nat} (h : l.ty.ty = .composite k)
     (hok : Frontend.Slice.copyOk X.P.composites k = true) :
-    rvalueNode X ty (.assign l (.mk (.conv .lvalue e cf fe) rty c lc)) fl = (do
+    rvalueNode X ty (.assign l (.mk (.conv .lvalue e cf fe rp) rty c lc)) fl = (do
       let a ← lvalue X l fl
       let b ← lvalue X e fl
       match C.objSize X.T X.P.composites l.ty.ty with
@@ -625,7 +625,7 @@ cast; each of type `size_t`, from 0 to 4096. -/
 theorem memcpyLen_shape {nd : ExprNode} {ty c l} {v : Int} (h : Slice.memcpyLen? (.mk nd ty c l) = some v) :
     (Slice.QualType.slice? ty = some (.int .ulong) ∧ 0 ≤ v ∧ v ≤ 4096) ∧
     (nd = .intConst v ∨ (∃ t, ∃ n : Nat, ∃ e, nd = .sizeofType t n e ∧ v = n) ∨
-      ∃ k ity ic il cf fe, nd = .conv k (.mk (.intConst v) ity ic il) cf fe ∧ (k = .assign ∨ k = .cast)) := by
+      ∃ k ity ic il cf fe rp, nd = .conv k (.mk (.intConst v) ity ic il) cf fe rp ∧ (k = .assign ∨ k = .cast)) := by
   cases nd with
   | intConst w =>
     obtain ⟨rfl, hs⟩ := memcpySize_some (by simpa only [Slice.memcpyLen?] using h)
@@ -643,7 +643,7 @@ theorem memcpyLen_shape {nd : ExprNode} {ty c l} {v : Int} (h : Slice.memcpyLen?
       split at h
       · rename_i hk
         obtain ⟨rfl, hs⟩ := memcpySize_some h
-        refine ⟨hs, .inr (.inr ⟨k, ity, ic, il, cf, fe, rfl, ?_⟩)⟩
+        refine ⟨hs, .inr (.inr ⟨k, ity, ic, il, cf, fe, _, rfl, ?_⟩)⟩
         cases k <;> first | exact .inl rfl | exact .inr rfl | (exfalso; simp only [Bool.and_eq_true] at hk; exact absurd hk.1 (by decide))
       · cases h
     | _ => simp [Slice.memcpyLen?] at h

@@ -329,7 +329,7 @@ operand as the frontend gives it. -/
 partial def cmpLefts : Ast.Expr → List Ast.Expr
   | .mk (.cmp _ _ l r _) _ _ _ => l :: cmpLefts l ++ cmpLefts r
   | .mk (.arith _ _ l r _) _ _ _ => cmpLefts l ++ cmpLefts r
-  | .mk (.conv _ e _ _) _ _ _ => cmpLefts e
+  | .mk (.conv _ e _ _ _) _ _ _ => cmpLefts e
   | _ => []
 
 /-- **The frontend's promotion of a bit-field, as the redexes see it**
@@ -351,9 +351,9 @@ int f(void) { return (s.a < -1) + (s.b < -1); }"
       | throwError "no f"
     let some e := ss.toList.findSome? (fun | .ret (some e) => some e | _ => none) | throwError "no return"
     let shapes := (cmpLefts e).map fun
-      | .mk (.conv .intPromotion (.mk (.conv .lvalue d@(.mk (.bitField _ _ i) _ _ _) _ _) _ _ _) _ _) ty _ _ =>
+      | .mk (.conv .intPromotion (.mk (.conv .lvalue d@(.mk (.bitField _ _ i) _ _ _) _ _ _) _ _ _) _ _ _) ty _ _ =>
           some (i, ty.ty, (kidsOf d.node).map List.length)
-      | .mk (.conv .lvalue d@(.mk (.bitField _ _ i) _ _ _) _ _) ty _ _ => some (i, ty.ty, (kidsOf d.node).map List.length)
+      | .mk (.conv .lvalue d@(.mk (.bitField _ _ i) _ _ _) _ _ _) ty _ _ => some (i, ty.ty, (kidsOf d.node).map List.length)
       | _ => none
     expectEq "promotions" shapes [some (0, .int .int, some 1), some (1, .int .uint, some 1)]
   trivial
@@ -441,14 +441,14 @@ theorem bfAt (c i : Nat) (bf : BitFieldLayout) (mb : Member) (k : IntKind) (bs :
 /-- **`g1.a` reads −1** (`Red.bfLoad`), with the field's own bits as its
 footprint; memory is unchanged. -/
 theorem bf_load_value :
-    Red X (.op (.conv .lvalue (fE 0 0 intTy) false false) intTy [bfL 0 0 intTy (.blk 0 0)]) (memB gccS1)
+    Red X (.op (.conv .lvalue (fE 0 0 intTy) false false []) intTy [bfL 0 0 intTy (.blk 0 0)]) (memB gccS1)
       (.val (.int (-1)) (bfFoot bfA false 0 0)) (memB gccS1) :=
   Red.bfLoad (bty := intTy) rfl (bfAt 0 0 bfA s1Members[0]! .int gccS1 true rfl rfl rfl rfl) (by decide)
     (bfRead_ints rfl rfl (by decide))
 
 /-- **`g1.d` (straddling into the next byte) reads 5.** -/
 theorem bf_load_straddle :
-    Red X (.op (.conv .lvalue (fE 0 3 ulongTy) false false) ulongTy [bfL 0 3 ulongTy (.blk 0 0)]) (memB gccS1)
+    Red X (.op (.conv .lvalue (fE 0 3 ulongTy) false false []) ulongTy [bfL 0 3 ulongTy (.blk 0 0)]) (memB gccS1)
       (.val (.int 5) (bfFoot bfD false 0 0)) (memB gccS1) :=
   Red.bfLoad (bty := ulongTy) rfl (bfAt 0 3 bfD s1Members[3]! .ulong gccS1 true rfl rfl rfl rfl) (by decide)
     (bfRead_ints rfl rfl (by decide))
@@ -467,7 +467,7 @@ offset 16): it reads −3 (`101`), and `s[1].a = 1` leaves `s[0].a` (−1)
 as it was; the footprints of `s[0].a` and `s[1].a` do not conflict. -/
 theorem bf_element_offset :
     ¬ Conflict (bfFoot bfA true 0 0) (bfFoot bfA true 0 16) ∧
-    Red X (.op (.conv .lvalue (fE 0 0 intTy) false false) intTy [bfL 0 0 intTy (.blk 0 16)]) memArr
+    Red X (.op (.conv .lvalue (fE 0 0 intTy) false false []) intTy [bfL 0 0 intTy (.blk 0 16)]) memArr
         (.val (.int (-3)) (bfFoot bfA false 0 16)) memArr ∧
       ∃ m', Red X (.op (.assign (fE 0 0 intTy) (ex (.intConst 1) intTy)) intTy [bfL 0 0 intTy (.blk 0 16), .val (.int 1) []])
           memArr (.val (.int 1) (bfFoot bfA true 0 16)) m' ∧
@@ -800,7 +800,7 @@ theorem bf_fcompound_snan :
   | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 /-- `s.a = <r>` with `r` the conversion of a `double` to `unsigned`. -/
-def fltR : Ast.Expr := ex (.conv .assign (ex (.var (.local "x")) (.mk (.float .double) {} none)) false false) uintTy
+def fltR : Ast.Expr := ex (.conv .assign (ex (.var (.local "x")) (.mk (.float .double) {} none)) false false []) uintTy
 
 /-- **A floating value assigned to a bit-field must fit it** (C17
 6.3.1.4p1, 6.7.2.1p10): `s.b = 8.0` for `unsigned b:5` stores 8, but
@@ -903,12 +903,12 @@ theorem bf_unfolds : kidsOf (.bitField sE 0 0) = some [sE] := rfl
 
 /-- The redexes of these tests are bit-field accesses (`BFRedex`). -/
 theorem bf_load_redex (p : Ptr) (fp : Footprint := []) :
-    BFRedex X.L.target (.op (.conv .lvalue (fE 0 0 intTy) false false) intTy [bfL 0 0 intTy p fp]) := .load rfl rfl
+    BFRedex X.L.target (.op (.conv .lvalue (fE 0 0 intTy) false false []) intTy [bfL 0 0 intTy p fp]) := .load rfl rfl
 
 /-- **Reading a bit-field of a null pointer is undefined** (`p->a` with
 `p` null: no object, 6.5.2.3p4; `RedUB.bitField`). -/
 theorem bf_null_ub (m : Mem) :
-    RedUB X (.op (.conv .lvalue (fE 0 0 intTy) false false) intTy [bfL 0 0 intTy (.addr 0)]) m := by
+    RedUB X (.op (.conv .lvalue (fE 0 0 intTy) false false []) intTy [bfL 0 0 intTy (.addr 0)]) m := by
   refine .bitField .refl (bf_load_redex _) ?_
   rintro ⟨r', m', h⟩
   cases h with
@@ -933,7 +933,7 @@ theorem bf_null_designator_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k
 /-- **A bit-field of a structure that does not fit its object is
 undefined**: `p->a` for a `p` into a 16-byte object at offset 8. -/
 theorem bf_too_short_ub :
-    RedUB X (.op (.conv .lvalue (fE 0 0 intTy) false false) intTy [bfL 0 0 intTy (.blk 0 8)]) (memB gccS1) := by
+    RedUB X (.op (.conv .lvalue (fE 0 0 intTy) false false []) intTy [bfL 0 0 intTy (.blk 0 8)]) (memB gccS1) := by
   refine .bitField .refl (bf_load_redex _) ?_
   rintro ⟨r', m', h⟩
   cases h with
@@ -1184,9 +1184,9 @@ asks no `BFClash`): the designator's footprint has the increment's
 unsettled write to `s[0].a`, which the load reads. **`s[(s[0].a++,
 0)].a` is defined**: the comma settles the increment. -/
 theorem bf_load_clash :
-    RedUB X (.op (.conv .lvalue (fE 0 0 intTy) false false) intTy
+    RedUB X (.op (.conv .lvalue (fE 0 0 intTy) false false []) intTy
       [bfL 0 0 intTy (.blk 0 0) (bfFoot bfA false 0 0 ++ bfFoot bfA true 0 0)]) (memB gccS1) ∧
-    Red X (.op (.conv .lvalue (fE 0 0 intTy) false false) intTy
+    Red X (.op (.conv .lvalue (fE 0 0 intTy) false false []) intTy
         [bfL 0 0 intTy (.blk 0 0) (Footprint.settle (bfFoot bfA false 0 0 ++ bfFoot bfA true 0 0))]) (memB gccS1)
       (.val (.int (-1)) (Footprint.settle (bfFoot bfA false 0 0 ++ bfFoot bfA true 0 0) ++ bfFoot bfA false 0 0))
       (memB gccS1) := by
@@ -1207,8 +1207,8 @@ theorem bf_load_clash :
 /-- **A volatile bit-field access is not a bit-field redex**, and has no
 step: it is stuck (outside the semantics), not undefined. -/
 theorem bf_volatile_stuck (m : Mem) (r' : RExpr) (m' : Mem) :
-    ¬ BFRedex X.L.target (.op (.conv .lvalue (fE 1 0 volIntTy) false false) volIntTy [bfL 1 0 volIntTy (.blk 0 0)]) ∧
-      ¬ Red X (.op (.conv .lvalue (fE 1 0 volIntTy) false false) volIntTy [bfL 1 0 volIntTy (.blk 0 0)]) m r' m' := by
+    ¬ BFRedex X.L.target (.op (.conv .lvalue (fE 1 0 volIntTy) false false []) volIntTy [bfL 1 0 volIntTy (.blk 0 0)]) ∧
+      ¬ Red X (.op (.conv .lvalue (fE 1 0 volIntTy) false false []) volIntTy [bfL 1 0 volIntTy (.blk 0 0)]) m r' m' := by
   refine ⟨fun h => ?_, fun h => ?_⟩
   · cases h with | load hv => exact absurd hv (by decide)
   · cases h with
@@ -1218,7 +1218,7 @@ theorem bf_volatile_stuck (m : Mem) (r' : RExpr) (m' : Mem) :
 /-- **Nor is a bit-field of an enumerated type** (outside the semantics,
 as an enumerated object is). -/
 theorem bf_enum_not_redex (p : Ptr) :
-    ¬ BFRedex X.L.target (.op (.conv .lvalue (fE 0 0 (.mk (.enum 0) {} none)) false false) intTy
+    ¬ BFRedex X.L.target (.op (.conv .lvalue (fE 0 0 (.mk (.enum 0) {} none)) false false []) intTy
       [bfL 0 0 (.mk (.enum 0) {} none) p]) := by
   intro h; cases h with | load _ hk => cases hk
 
@@ -1544,7 +1544,7 @@ theorem frontend_union_store : True := by
       | throwError "no f"
     let five : Ast.Expr → Bool
       | .mk (.intConst 5) _ _ _ => true
-      | .mk (.conv _ (.mk (.intConst 5) _ _ _) _ _) _ _ _ => true
+      | .mk (.conv _ (.mk (.intConst 5) _ _ _) _ _ _) _ _ _ => true
       | _ => false
     let some ci := p.composites.toList.findIdx? (·.tag == some "U") | throwError "no U"
     let raw := ss.toList.any fun
