@@ -35,10 +35,11 @@ encoding differs from a GNU common in ways the link can observe:
   `-fcommon`'s `.comm` among them. The host linker still produces the
   executable, but the check refuses it.
 
-`TotalStatement` also leaves the data binding implicit. It names the
-exported functions, and gives each name the units define an object entry
-of the right kind, strong, in a successful model link, whose winner rule
-and label checks imply a binding; it does not state the exact provider,
+`TotalStatement` also leaves the data binding implicit. It gives the
+compiled objects, for each name the units define, an object entry of the
+right kind, strong; then it promises a successful model link, whose
+winner rule and label checks imply a binding, and names the exported
+functions; it does not state the exact provider,
 its address or the source extent there. Option (a) weakened
 that to "strong or common", which the proof discharges from
 `d.weak = d.common` without consulting the source.
@@ -239,9 +240,13 @@ def interfaceNames (units : List (Opts × Ast.Program)) : List Label
   names), and a label directive of `n` in one of component `j`'s pieces
   of `L` is at `a` (the one such directive, shared by the component's
   rows of `n`). The realiser reads that input definition's size, which the
-  output symbol row does not determine. The need is met there:
-  * for `code`, the piece is `.text` and `p.base ≤ a < p.hi`;
-  * for `storage sz al w`, `a % al = 0`; the provider's own object, of
+  output symbol row does not determine. The need is met there, by the
+  same `ProviderFits need d p` that `providerFits` states (section 4),
+  so the row is a function exactly when the need is `code`:
+  * for `code`, `(L.providerDef n).func`, the piece is `.text` and
+    `p.base ≤ a < p.hi`;
+  * for `storage sz al w`, `(L.providerDef n).func = false`,
+    `a % al = 0`; the provider's own object, of
     the input definition's size `m` (`(L.providerDef n).size`), has `sz ≤ m` and
     `[a, a + m)` inside the piece; and the piece is `.data` or `.bss`
     when `w` holds, else `.rodata`, `.data` or `.bss`.
@@ -417,7 +422,9 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
   `volsFit`), in `ImageMem`'s pins, in `abiRel`'s ranges and in the
   checker's calls alike. A common that a foreign strong definition
   provides is then an object of the environment in `F.objs`, with the
-  source's size and alignment. `declsFit` checks its foreign piece, and
+  source's size; its alignment comes from `F.objs` and `F.objAligns`
+  together (an unused aligned `extern int a[];` contributes only to the
+  latter). `declsFit` checks its foreign piece, and
   its disjointness from the other sized environment objects (`F.objs`;
   TRUST.md, *Distinct foreign definitions*), so two such objects at one
   address are refused as today.
@@ -474,8 +481,9 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
   `linkWith`: the foreign suffix of an allocation whose nonforeign
   prefix is nonempty (a foreign-only common's allocation is not a tail).
   (The motivating case and its tests: #1076.)
-* **A foreign-only common** (no unit of ours has a common definition of
-  the name): its whole allocation is a foreign piece, and when our units
+* **A foreign-only common** (common storage wins with only foreign
+  requests; a foreign `.comm x` beside our `int x = 7;` has no
+  allocation): its whole allocation is a foreign piece, and when our units
   declare and retain the name it is an environment object of the source
   interface. So
   `declsFit` finds it in a foreign piece, as for any environment object.
@@ -586,8 +594,8 @@ Tests (`ObjModelsTests`, the fixture repairs and the mutant): #1075.
   with a weak definition (`weakCall`) is checked by the existing
   `weakTies` rule, as today.
 * **RELRO ranges across foreign owners.** `linkWith`'s
-  `relroCandidates` drops a candidate range only when it meets a
-  *nonforeign* piece of another component, or a nonforeign common piece
+  `relroCandidates` keeps only nonempty ranges, and drops a nonempty
+  candidate only when it meets a *nonforeign* piece of another component, or a nonforeign common piece
   of the link (`L.commonPieces`, `owner = none`; an unreferenced `const`
   common has no `Component.writable` row, so `relroKept` alone would not
   protect it); pieces of other foreign components do not drop it (settled
@@ -741,7 +749,7 @@ refuses one that fails it. The resolution and
   * **Same-name rows share one label.** A foreign component has at most
     one label of each name, before erasure, so its several regular rows
     for one name (two weak ones, or a weak then a strong) all describe
-    the object at that label; `linkWith` refuses a component with two
+    the symbol at that label (an object or a function); `linkWith` refuses a component with two
     labels of one name. The winning row's size is then checked at the
     one label, and erasure keeps or drops that label with the component.
     Inputs that need separate locations for one name in one component
@@ -795,7 +803,9 @@ refuses one that fails it. The resolution and
 * two commons of one name in our units with a volatile part, surviving
   the rewrites (#979).
 
-A lean-cc common linked with GCC's `.comm` of the same name now merges.
+A lean-cc common linked with GCC's `.comm` of the same name now merges
+when common storage wins, and both are preempted together by a strong
+regular definition, subject to the admission checks above.
 
 ## 7. Archive extraction is an input
 
@@ -847,8 +857,10 @@ contributes a common, `ourCommonNames units`. That set comes from the
 units (the replay), not from the reconstruction, so the reconstruction
 cannot empty it.
 
-**What the check establishes.** Every accepted full verdict whose units
-are all replayed from C or a frozen AST (each `--c-unit`, each
+**What the check establishes.** (For the repository's compiler: a
+verdict witnesses the checker's own replay compiler, and the theorem
+applies under the compiler and pin correspondence of IMAGE-CHECK.md's
+handoff.) Every accepted full verdict whose units are all replayed from C or a frozen AST (each `--c-unit`, each
 `--ast-record`, or each unit record the image carries) is a `linkWith`
 verdict (`LinkedFrom`), the opaque path included. A verdict that
 includes a registered `--unit` (a compiled fixture, with no source; a
@@ -864,14 +876,27 @@ included; shared libraries are section 9's); the image's storage for
 the name is the model's (the linker's common allocation, or the exact
 input provider); and a foreign regular winner is sized and meets the
 source's need on its input extent. `L.resolution n = expectedResolution
-… n` then follows by `linkWith`'s definition. A source-bearing accepted
-verdict also establishes the loader premise `Open.LinkLoaded` on the
-same `srcAt` interface and `LinkedFrom` witness, its strengthened
-`declsFit` included: no interface extent, a source extent or a visible
-range from another symbol's recorded size, meets a split tail (section
-3). The evidence obligations above do not imply it (a foreign `y` whose
-source extent ends at our `x` but whose recorded size reaches into
-`x`'s tail), so the checker checks it, as it checks `declsFit` today. The evidence structure,
+… n` over the model components' contributions then follows by
+`linkWith`'s definition. `srcAt` (`overriddenCommons`) reads the
+resolution over the AST contributions (`inputContributions`) instead,
+and the handoff has no `(srcJ …).WF` (two commons of different
+effective alignments can fail it and still be aligned declarations of
+one foreign strong provider in `srcAt`). The bridge is a per-unit
+contribution lemma with no linked-source premise: a successful
+compilation's object contributes, up to permutation, exactly
+`sourceContributions` of its unit (proved with the emission, PR 4;
+used by the handoff, PR 3). With it the two resolutions are equal. A source-bearing accepted
+verdict also establishes, on the same `srcAt` interface and
+`LinkedFrom` witness, the file-side facts of the loader premise, the
+strengthened `declsFit` included: no interface extent, a source extent
+or a visible range from another symbol's recorded size, meets a split
+tail (section 3). The evidence obligations above do not imply it (a
+foreign `y` whose source extent ends at our `x` but whose recorded size
+reaches into `x`'s tail), so the checker checks it, as it checks
+`declsFit` today. `Open.LinkLoaded` itself, which also speaks of the
+running state `s₀` (the unmapped guard, the mapped stack), then follows
+under the existing runtime loader premises, as in today's handoff
+(IMAGE-CHECK.md); the file verdict does not establish those. The evidence structure,
 the input witness and its model-to-input association, the replay
 checkability and partial-discard rules, and the tests are PR 2's spec
 (#1068); the source-relative part is PR 3's (#1076).
@@ -905,8 +930,9 @@ The argument has three parts.
    reads only names to which some unit has a common definition, so
    `srcAt` is the same whether `n` was provided by a foreign common or a
    foreign regular definition. In both cases `n` is an environment
-   object of the interface, a sized `F.objs` entry with the source's
-   size and alignment. (A name with only incomplete declarations would
+   object of the interface: a sized `F.objs` entry with the source's
+   size, its alignment from `F.objs` and `F.objAligns` together (an
+   unused aligned `extern int a[];` contributes to the latter). (A name with only incomplete declarations would
    be an `F.objAligns`-only entry, whose size `objsFit` does not check;
    its `Need` is `none`, and the slice refuses a used global of
    incomplete-only type, section 3.)
@@ -966,8 +992,11 @@ PR 2.
   resolve our commons statically while dynamically linking libc; what is
   limited is the dynamic binding of `ourCommonNames`, and those names in
   `lib` links. Static resolution and runtime binding have different
-  evidence, so the first implementation refuses every case in which the
-  binding of one of those names would be dynamic. The
+  evidence, so the first implementation's full model verdicts refuse every case
+  in which the binding of one of those names would be dynamic (a driver
+  link on a documented unchecked path, such as `-z lazy`, is not such a
+  verdict), and a common-bearing `lib` check is refused
+  unconditionally. The
   refusals are at the image-check and driver layer, not in
   `Link.linkWith`, whose static resolution of a `lib` link is the same as
   an executable's. They are keyed by name, for every name in
@@ -1018,10 +1047,14 @@ PR 2.
 
 docs/C-SEMANTICS.md, *Common symbols* and the c17-164 row, are updated
 in the emission PR. The row is *More defined than C17 (6.9p5, J.2;
-J.5.11 describes the extension)*. It forbids treating a program as undefined on
-account of the definition count under 6.9p5 when one external object has
-two or more external definitions, at least one of them common and at most one strong
-regular:
+J.5.11 describes the extension)*. It has two parts. The C part forbids treating a program as undefined on
+account of the definition count under 6.9p5 when our C units give one
+external object two or more external definitions, at least one of them
+common and at most one strong regular. The ELF part is the link rule
+beside it: common requests and at most one strong external ELF
+definition (ours or foreign) provide one object, whether or not the C
+count exceeds one (a C `int x;` beside a sized assembly `x` is one C
+definition). The definitions counted:
 
 * the common ones: compatible tentative definitions whose resolved
   `GlobalVar.common` is true (under `-fcommon`, or with the `common`
@@ -1140,8 +1173,8 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    * `Link.link` unchanged, and the `linkWith []` transfer from it, under
      its premises (section 4);
    * **`linkWith`'s RELRO candidate filter** (`relroCandidates`;
-     settled items 13, 14): a candidate is dropped only when it meets
-     another component's nonforeign piece or a nonforeign common piece,
+     settled items 13, 14): a nonempty candidate is dropped only when it
+     meets another component's nonforeign piece or a nonforeign common piece,
      and the later `relroKept` filter keeps its separate writable-extent
      rule; `Link.link`'s results unchanged;
      tested by the two-GCC-object PIE regression and an unreferenced
@@ -1161,7 +1194,8 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    and `LinkedFrom` with `commons`; `srcJ`, `srcAt`, and the refinement
    statements over `srcAt` with the premise `(srcAt …).WF`; the
    connection of PR 2's evidence to `LinkedFrom`, with the strengthened
-   `declsFit` on `srcAt` (section 8); the source gates
+   `declsFit` on `srcAt` and the per-unit contribution bridge (section
+   8); the source gates
    replaced by `wfCheck` on `srcAt`; the totality proof
    for links without our commons; the source-relative part of the image
    check; TRUST.md's totality and *Known weakness* text; the goldens.
@@ -1172,7 +1206,8 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    commuting proof; `const` writability from the type; the C-SEMANTICS
    row and the prose of section 10; the proofs with commons; the goldens
    with the intake lift. Carried from #1054: the intake lift,
-   `Lc.Global.common`, the C-side tests (`common_strong_refused` stays
+   `Lc.Global.common`, the per-unit contribution lemma of section 8 (no
+   linked-source premise), the C-side tests (`common_strong_refused` stays
    as the raw-entry guard). A `const` common is `.comm`, writable `.bss`
    when common storage wins. Not carried: the weak-`.bss` emission,
    `SymDef.common`, `commonForeign`, the #1054 `globalKind` rule, the
