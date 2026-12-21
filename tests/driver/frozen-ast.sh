@@ -416,6 +416,28 @@ done
   -o r3.o -fvcc-ast-record=r3.o.vcc.json -fPIE > r3.log 2>&1 && fail "refuse: another manifest accepted" \
   || { has "names the manifest" < r3.log && [ ! -e r3.o ] && pass "refuse: a manifest other than the record's" \
        || fail "refuse: manifest: $(tail -1 r3.log)"; }
+# A document that does not declare the pinned encoder's capabilities (one
+# from an earlier frontend) is refused: the record would claim them.
+python3 -I -c 'import json, sys
+d = json.load(open(sys.argv[1])); d.pop("capabilities", None); json.dump(d, open(sys.argv[2], "w"))' fa.ast.json nocap.ast.json
+"$cc" --compile-frozen --ast=nocap.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o rc.o -fvcc-ast-record=rc.o.vcc.json -fPIE > rc.log 2>&1 && fail "refuse: a document without the capabilities accepted" \
+  || { has "does not declare the capabilities" < rc.log && [ ! -e rc.o ] && [ ! -e rc.o.vcc.json ] \
+       && pass "refuse: a document without the pinned encoder's capabilities, nothing written" \
+       || fail "refuse: capabilities: $(tail -1 rc.log)"; }
+# Each capability is required, not just one: a document keeping only the
+# other is refused, naming the missing one.
+for keep in sizeof-erased-vm used-externals; do
+  case $keep in sizeof-erased-vm) miss=used-externals ;; *) miss=sizeof-erased-vm ;; esac
+  python3 -I -c 'import json, sys
+d = json.load(open(sys.argv[1])); assert sys.argv[3] in d["capabilities"], d.get("capabilities")
+d["capabilities"] = [sys.argv[3]]; json.dump(d, open(sys.argv[2], "w"))' fa.ast.json "one-$keep.ast.json" "$keep"
+  rm -f rk.o rk.o.vcc.json
+  "$cc" --compile-frozen --ast="one-$keep.ast.json" --pinned-record=fa.record.json --manifest=a/m.json --package=pkg     -o rk.o -fvcc-ast-record=rk.o.vcc.json -fPIE > rk.log 2>&1 && fail "refuse: a document with only $keep accepted"     || { has -F -- "does not declare the capabilities [$miss] of" < rk.log \
+         && [ ! -e rk.o ] && [ ! -e rk.o.vcc.json ] \
+         && pass "refuse: a document with only $keep, naming $miss, nothing written" \
+         || fail "refuse: only $keep: $(tail -1 rk.log)"; }
+done
 # No output overwrites an input, or the other output through a hard link.
 cp fa.ast.json in.ast.json
 "$cc" --compile-frozen --ast=in.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \

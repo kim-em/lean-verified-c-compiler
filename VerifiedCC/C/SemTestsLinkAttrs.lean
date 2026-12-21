@@ -3828,4 +3828,11 @@ theorem mix_boots (E : EnvSpec) (ch : LinkChoice) (hch : ch = allInl ∨ ch = no
   all_goals
     exact ⟨(_, .run _ []), rfl, (CStep.boot (E := E) hm hs ⟨_, _, rfl, rfl, rfl, rfl, .inl rfl, rfl, rfl⟩ .nil :)⟩
 
+/-- Rewriting a unit's references keeps the `erasedVM` marker of
+`sizeofType` and `alignofType` (lean-c-frontend#386), which the intake
+refuses (`slice.vla`), so that no linked unit loses it. -/
+theorem mapNode_keeps_erasedVM (r : RefMap) (loc : SrcPos) (t : QualType) (v : Nat) :
+    mapNode r loc (.sizeofType t v true) = .sizeofType t v true ∧
+      mapNode r loc (.alignofType t v true) = .alignofType t v true := ⟨rfl, rfl⟩
+
 end VerifiedCC.C.SemTestsLinkAttrs

@@ -187,6 +187,14 @@ theorem ite_ok {b : Bool} {id : String} {loc : SrcPos} {msg : String}
   · simp [reject_ne] at h
   · rfl
 
+/-- `ite_ok` with an else branch that rejects either way. -/
+theorem ite_ok_ite {b c : Bool} {id id' : String} {loc loc' : SrcPos} {msg msg' : String}
+    (h : (if b = true then Slice.ok else if c = true then Slice.reject id loc msg
+      else Slice.reject id' loc' msg').rejections.isEmpty = true) : b = true := by
+  cases b
+  · cases c <;> simp [reject_ne] at h
+  · rfl
+
 /-- A designator: the forms that `checkExpr` checks against the object
 types. -/
 def Desig : ExprNode → Prop
