@@ -18,6 +18,12 @@ packagesDir (which Lake writes there; this check needs it):
 3. origin's configured URL (before any insteadOf rewrite) is the
    manifest's url;
 4. `git status --porcelain` is empty, ignoring the package's .lake/build;
+   no index entry is marked assume-unchanged or skip-worktree and the
+   checkout is not sparse (either would hide a file's state from status);
+   and each tracked regular file's bytes, as they are (`git hash-object
+   --no-filters`), are its blob at HEAD (status compares them after git's
+   conversions, such as core.autocrlf, which can make changed bytes read
+   as clean);
 5. each requirement of the package's own configuration (the manifest's
    configFile) is a package of the manifest. Skipped, with a note, when
    that configuration is Lean or Python is older than 3.11 (tomllib).
@@ -135,6 +141,51 @@ def requirements(d, cfg):
     return [r["name"] for r in reqs], None
 
 
+def hidden_state(d):
+    """What git status cannot see in the checkout at D: marked index
+    entries, a sparse checkout, and tracked files whose bytes are not
+    their blobs at HEAD. Problem strings (none: none found)."""
+    out = []
+    rc, flags, err = git(d, "ls-files", "-v", "-z")
+    if rc != 0:
+        return [f"git ls-files failed in the checkout ({err})"]
+    marked = [e[2:] for e in flags.split("\0") if e and (e[0].islower() or e[0] == "S")]
+    if marked:
+        out.append(f"an index entry is marked assume-unchanged or skip-worktree (first: {marked[0]!r}): git status cannot see its changes")
+    rc, sparse, err = git(d, "config", "--bool", "core.sparseCheckout")
+    if rc not in (0, 1):
+        out.append(f"git config failed in the checkout ({err})")
+    elif sparse == "true":
+        out.append("the checkout is sparse (core.sparseCheckout): git status cannot see the files it omits")
+    rc, tree, err = git(d, "ls-tree", "-r", "-z", "--full-tree", "HEAD")
+    if rc != 0:
+        return out + [f"git ls-tree failed in the checkout ({err})"]
+    blobs, paths = [], []
+    for e in tree.split("\0"):
+        meta, _, path = e.partition("\t")
+        f = meta.split(" ")
+        if len(f) == 3 and f[0] in ("100644", "100755") and f[1] == "blob":
+            if "\n" in path:
+                return out + [f"a tracked path holds a newline ({path!r}): its bytes cannot be compared"]
+            blobs.append(f[2])
+            paths.append(path)
+    if paths:
+        env = {k: v for k, v in os.environ.items() if k not in DROPPED and not re.match(r"GIT_CONFIG_(KEY|VALUE)_", k)}
+        try:
+            r = subprocess.run(["git", "-C", d, "hash-object", "--no-filters", "--stdin-paths"], capture_output=True, env=env,
+                               input=os.fsencode("\n".join(paths) + "\n"))
+        except (OSError, ValueError) as e:
+            return out + [f"git hash-object could not run ({e})"]
+        got = os.fsdecode(r.stdout).split()
+        if r.returncode != 0 or len(got) != len(blobs):
+            out.append(f"git hash-object failed in the checkout ({os.fsdecode(r.stderr).strip()})")
+        else:
+            diff = [pth for pth, a, b in zip(paths, got, blobs) if a != b]
+            if diff:
+                out.append(f"a tracked file's bytes are not its blob at HEAD (first: {diff[0]!r}), though git status may call it clean")
+    return out
+
+
 def check(root):
     """(problems, notes) for the workspace ROOT."""
     pkgs, pkgs_dir = load(root)
@@ -160,6 +211,7 @@ def check(root):
             problems.append(f"{name}: {rel} is not a git checkout of its own (git finds {top!r})")
             continue
         rc, head, err = git(d, "rev-parse", "--verify", "--end-of-options", "HEAD")
+        head_rc = rc
         if rc != 0:
             problems.append(f"{name}: the checkout has no HEAD commit ({err})")
         elif head != p.get("rev"):
@@ -178,6 +230,8 @@ def check(root):
         elif status:
             problems.append(f"{name}: the checkout has local changes or untracked files (first: {status.splitlines()[0]!r}); "
                             "save any work, then remove the directory and run lake build")
+        elif head_rc == 0:  # clean by status, at a commit: what status cannot see
+            problems.extend(f"{name}: {x}" for x in hidden_state(d))
         reqs, why = requirements(d, p["configFile"])
         if why and why.startswith("!"):
             problems.append(f"{name}: {why[1:]}")
@@ -371,6 +425,25 @@ def selftest_cases():
         put(pkg, {"B.lean": "def b := 1\n"})
         expect("an untracked file fails", root, "(first: '?? B.lean')")
         os.remove(os.path.join(pkg, "B.lean"))
+        g("update-index", "--assume-unchanged", "A.lean")
+        expect("an assume-unchanged entry fails", root, "is marked assume-unchanged or skip-worktree (first: 'A.lean')")
+        g("update-index", "--no-assume-unchanged", "A.lean")
+        g("update-index", "--skip-worktree", "A.lean")
+        expect("a skip-worktree entry fails", root, "is marked assume-unchanged or skip-worktree (first: 'A.lean')")
+        g("update-index", "--no-skip-worktree", "A.lean")
+        g("config", "core.sparseCheckout", "true")
+        expect("a sparse checkout fails", root, "the checkout is sparse")
+        g("config", "--unset", "core.sparseCheckout")
+        # CRLF under core.autocrlf=input, added: the same blob, status clean.
+        g("config", "core.autocrlf", "input")
+        with open(os.path.join(pkg, "A.lean"), "w", newline="") as fh:
+            fh.write("def a := 2\r\n")
+        g("add", "A.lean")
+        st = g("status", "--porcelain")
+        expect("bytes git's conversion calls clean fail (status: %r)" % st, root, "a tracked file's bytes are not its blob at HEAD (first: 'A.lean')")
+        g("config", "--unset", "core.autocrlf")
+        g("reset", "-q", "--hard", new)
+        expect("the restored checkout passes", root)
         # Credentials in a URL are not printed.
         g("config", "--replace-all", "remote.origin.url", "https://u:s3cret@github.com/t/dep")
         got, _ = check(root)

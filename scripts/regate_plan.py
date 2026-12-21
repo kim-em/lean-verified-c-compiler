@@ -94,8 +94,9 @@ The environment contract. An area's verdict is also a function of the
 environment it runs in, which no manifest lists. So a skip is sound only
 for an area run as the gate runs it:
   env -i PATH=... HOME=... TMPDIR=... LANG=... LEAN_NUM_THREADS=...
-         LAKE_ARTIFACT_CACHE=... LAKE_CACHE_DIR=... VCC_GATE_ENV=1 \
-    tests/run.sh --gate --only AREAS
+         LAKE_ARTIFACT_CACHE=... LAKE_CACHE_DIR=...
+         PYTHONDONTWRITEBYTECODE=1 PYTHONPYCACHEPREFIX=/var/tmp/gate-pycache
+         VCC_GATE_ENV=1 tests/run.sh --gate --only AREAS
 (each allowlisted variable passed only if set). tests/run.sh --gate
 checks that: without VCC_GATE_ENV=1, or with any other exported
 variable, or with a newline in PATH or an entry that is not an absolute
@@ -122,6 +123,24 @@ configuration (~/.gitconfig, ~/.config/git/), Lake's artifact cache
 (~/.cache, LeanCFrontend.Headers.directory), and, for a python3 run
 without -I, the user site directory (~/.local/lib/python*/). These are
 the gate host's, the same on both sides of a merge.
+
+The fresh worktree (coordinator ruling, round-21 checkpoint). A gate
+reuses an earlier run's results (a skip, or a check's or area's earlier
+verdict) only from a run in a fresh worktree: one vcc-newwt made for that
+head, never used for an earlier gate, its dependency checkouts the pinned
+ones (scripts/dep_pins.py), the areas run in the environment above.
+Anything else takes a full run. The gate (gate.sh) checks freshness
+itself, before the build: vcc-newwt writes the full HEAD sha to
+`$(git rev-parse --absolute-git-dir)/vcc-fresh-head` (the worktree's
+private git directory, outside the checkout); the gate renames it to
+`vcc-fresh-head.used` (so a worktree is fresh for one gate), and
+requires HEAD to equal it, `git status --porcelain --ignored
+--untracked-files=normal` to print nothing or exactly `!! .lake/`, `git
+ls-files -v` to show only `H ` entries, and no sparse checkout; failing
+any, genv=1 (`fresh=no: REASON`). tests/run.sh --gate --check-env is
+sampled before the build and after every check, and both must exit 0
+with the same state line; after the run the checkout holds the run's
+own tests/out/ and __pycache__/, which that check allows.
 
 What counts as a changed input of an entry:
   - tests/run.sh, for an area: any change (its blocks share setup,
@@ -193,6 +212,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANIFEST = "tests/area-inputs.toml"
@@ -303,6 +323,27 @@ class Repo:
 
 # --- The manifest ------------------------------------------------------------
 
+def load_tomlsubset():
+    """scripts/tracker/tomlsubset.py, compiled from its source as it is
+    now: never from a __pycache__ file, which an earlier checkout's
+    source of the same size and second could have left, and nothing
+    written. Its module object (cached; raises OSError or SyntaxError)."""
+    mod = sys.modules.get("_regate_tomlsubset")
+    if mod is None:
+        path = os.path.join(ROOT, "scripts", "tracker", "tomlsubset.py")
+        with open(path, "rb") as f:
+            code = compile(f.read(), path, "exec", dont_inherit=True)
+        mod = types.ModuleType("_regate_tomlsubset")
+        mod.__file__ = path
+        sys.modules["_regate_tomlsubset"] = mod
+        try:
+            exec(code, mod.__dict__)
+        except BaseException:
+            del sys.modules["_regate_tomlsubset"]
+            raise
+    return mod
+
+
 def toml_loads(s, label):
     try:
         import tomllib  # Python 3.11
@@ -313,13 +354,10 @@ def toml_loads(s, label):
             return tomllib.loads(s)
         except tomllib.TOMLDecodeError as e:
             raise PlanError(f"{label}: {e}")
-    sys.path.insert(0, os.path.join(ROOT, "scripts", "tracker"))
     try:
-        import tomlsubset
-    except ImportError as e:
+        tomlsubset = load_tomlsubset()
+    except (OSError, SyntaxError, ImportError) as e:
         raise PlanError(f"no TOML reader: {e}")
-    finally:
-        sys.path.pop(0)
     try:
         return tomlsubset.loads(s)
     except tomlsubset.TomlError as e:
@@ -702,7 +740,10 @@ def target_roots(lf):
 # Keys naming targets Lake builds whatever the imports say: prerequisites,
 # link inputs (moreLinkObjs, moreLinkLibs) and elaboration inputs
 # (plugins, dynlibs), at the package, library or executable level.
-PREREQ_KEYS = ("needs", "extraDepTargets", "moreLinkObjs", "moreLinkLibs", "plugins", "dynlibs")
+# precompileModules and precompileLibrary too: a precompiled library's
+# shared facet builds all its roots, whatever the importer reaches.
+PREREQ_KEYS = ("needs", "extraDepTargets", "moreLinkObjs", "moreLinkLibs", "plugins", "dynlibs",
+               "precompileModules", "precompileLibrary")
 
 
 class Graph:
@@ -1557,12 +1598,38 @@ def selftest():
             errs = manifest_errors(load_manifest(mtext, MANIFEST), f.read())
         check(f"{MANIFEST} has one entry per tests/run.sh area and every check" + ("" if not errs else ": " + "; ".join(errs)),
               errs == [])
-        sys.path.insert(0, os.path.join(ROOT, "scripts", "tracker"))
-        try:
-            import tomlsubset
-        finally:
-            sys.path.pop(0)
+        tomlsubset = load_tomlsubset()
         sub = tomlsubset.loads(mtext)
+        # A stale __pycache__ file (compiled from other source of the same
+        # size and modification second) is not what load_tomlsubset runs;
+        # the control, a plain import, runs it.
+        import importlib
+        import py_compile
+        with tempfile.TemporaryDirectory() as td:
+            tdir = os.path.join(td, "scripts", "tracker")
+            os.makedirs(tdir)
+            src = os.path.join(tdir, "tomlsubset.py")
+            with open(src, "w") as f:
+                f.write("X = 2\n")
+            py_compile.compile(src, cfile=importlib.util.cache_from_source(src), doraise=True)
+            st = os.stat(src)
+            with open(src, "w") as f:
+                f.write("X = 1\n")
+            os.utime(src, ns=(st.st_atime_ns, st.st_mtime_ns))
+            saved_root, saved_mods = ROOT, {k: sys.modules.pop(k) for k in ("_regate_tomlsubset", "tomlsubset") if k in sys.modules}
+            globals()["ROOT"] = td
+            sys.path.insert(0, tdir)
+            try:
+                fresh = load_tomlsubset().X
+                importlib.invalidate_caches()
+                stale = importlib.import_module("tomlsubset").X
+            finally:
+                sys.path.pop(0)
+                globals()["ROOT"] = saved_root
+                for k in ("_regate_tomlsubset", "tomlsubset"):
+                    sys.modules.pop(k, None)
+                sys.modules.update(saved_mods)
+        check("the fallback TOML reader runs its source, not a stale __pycache__ file a plain import runs", (fresh, stale) == (1, 2))
         try:
             import tomllib
         except ImportError:
@@ -2291,8 +2358,11 @@ def selftest_repo(scratch, check):
                              "tests/x.txt": "1\n"})
     m_plg = branch("m-plg", {"lakefile.toml": PLANT_LAKE.replace('name = "p"\n', 'name = "p"\nplugins = ["+Solo"]\n', 1),
                              "tests/x.txt": "1\n"})
-    check("plan: a target's moreLinkObjs, and the package's plugins, make every module count",
-          plan(h_solo, m_mlo)["areas"] == plan(h_solo, m_plg)["areas"] == wide("intake,driver", "intake,driver,lint"))
+    m_pcl = branch("m-pcl", {"lakefile.toml": PLANT_LAKE.replace('root = "Drv.Main"\n', 'root = "Drv.Main"\nprecompileModules = true\n'),
+                             "tests/x.txt": "1\n"})
+    check("plan: a target's moreLinkObjs or precompileModules, and the package's plugins, make every module count",
+          plan(h_solo, m_mlo)["areas"] == plan(h_solo, m_plg)["areas"] == plan(h_solo, m_pcl)["areas"]
+          == wide("intake,driver", "intake,driver,lint"))
     c_ll = branch("c-ll", {"lakefile.lean": "import Lake\n"})
     check("plan: a lakefile.lean throughout (Lake's configuration, unread here) makes every module count",
           plan(branch("h-ll", {"Solo.lean": "def solo := 2\n"}, c_ll), branch("m-ll", {"tests/x.txt": "1\n"}, c_ll),

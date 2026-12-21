@@ -70,7 +70,8 @@ fi
 # --gate: the merge gate's run. scripts/regate_plan.py skips an area only
 # for a run in the gate's fixed environment (its docstring's contract):
 # `env -i` with only PATH, HOME, TMPDIR, LANG, LEAN_NUM_THREADS,
-# LAKE_ARTIFACT_CACHE and LAKE_CACHE_DIR, and the marker VCC_GATE_ENV=1.
+# LAKE_ARTIFACT_CACHE, LAKE_CACHE_DIR, PYTHONDONTWRITEBYTECODE and
+# PYTHONPYCACHEPREFIX, and the marker VCC_GATE_ENV=1.
 # Without the marker, or with any other exported variable (but those
 # bash sets itself, and this script's self-test marker in its self-test
 # mode), or with an exported function (BASH_FUNC_*), --only
@@ -118,7 +119,7 @@ if [ "$gate" = 1 ]; then
     if [ "$kv" = "$gate_env" ]; then gate_env=; else gate_env=${gate_env#*$'\n'}; fi
     v=${kv%%=*}
     case $v in
-      PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR) gate_rec+="$kv"$'\n' ;;
+      PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|PYTHONDONTWRITEBYTECODE|PYTHONPYCACHEPREFIX) gate_rec+="$kv"$'\n' ;;
       VCC_GATE_ENV|PWD|OLDPWD|SHLVL|_) ;;
       VCC_RUN_SH_SELFTEST) [ "$selftest" = 1 ] || gate_extra+=" variable:$v" ;;
       BASH_FUNC_*) gate_extra+=" function:${v#BASH_FUNC_}" ;;
@@ -244,19 +245,11 @@ if [ "$gate" = 1 ]; then
   fi
   # --check-env also needs the dependency checkouts to be the pinned
   # ones, clean (scripts/dep_pins.py, as the run's preflight below: an
-  # area run would stop there), with no index entry of theirs marked and
-  # no sparse checkout; .lake/ is otherwise outside the state.
+  # area run would stop there), at the manifest's own paths, with no
+  # index entry marked, no sparse checkout, and their files' bytes their
+  # blobs; .lake/ is otherwise outside the state.
   if [ "$check_env" = 1 ]; then
     (cd "$root" && python3 -I scripts/dep_pins.py > /dev/null 2>&1) || gate_extra+=" deps:not-the-pinned-checkouts"
-    for d in "$root"/.lake/packages/*/; do
-      [ -e "$d.git" ] || continue
-      if ! f=$(git -C "$d" ls-files -v 2> /dev/null) || ! sp=$(git -C "$d" config --bool core.sparseCheckout 2> /dev/null; [ $? -le 1 ]); then
-        gate_extra+=" deps:status-unknown"
-      else
-        case $'\n'"$f" in *$'\n'[a-zS]' '*) gate_extra+=" deps:index-flags" ;; esac
-        [ "$sp" = true ] && gate_extra+=" deps:sparse"
-      fi
-    done
   fi
   if [ "${VCC_GATE_ENV:-}" != 1 ] || [ -n "$gate_extra" ]; then
     gate_why="not the gate's environment (VCC_GATE_ENV=${VCC_GATE_ENV:-unset}; reasons:${gate_extra:- none})"
@@ -275,7 +268,7 @@ if [ "$gate" = 1 ]; then
     # earlier run's results only from a run whose check printed the same
     # line, before the run and after it.
     if ! gate_state=$( {
-          for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR; do
+          for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR PYTHONDONTWRITEBYTECODE PYTHONPYCACHEPREFIX; do
             case $'\n'"$gate_rec" in *$'\n'"$v="*) ;; *) printf 'env %s unset\n' "$v" ;; esac
           done
           printf '%s' "$gate_rec" | while IFS= read -r l; do printf 'env %q\n' "$l"; done
@@ -283,7 +276,7 @@ if [ "$gate" = 1 ]; then
             b=$(cd "$root/.cache/bench" && pwd -P) || exit 1
             find "$b" -mindepth 1 \( -path "$b/build" -o -path "$b/results" -o -path "$b/.tmp.*" -o -path "$b/.lock.*" \) -prune \
               -o -printf 'cache %P %y %m %s %l\n' || exit 1
-          fi; } | LC_ALL=C sort | sha256sum; st=("${PIPESTATUS[@]}"); [ "${st[0]}" = 0 ] && [ "${st[2]}" = 0 ]) \
+          fi; } | LC_ALL=C sort | sha256sum; st=("${PIPESTATUS[@]}"); [ "${st[*]}" = "0 0 0" ]) \
         || ! echo "state=${gate_state%% *}"; then
       echo "run.sh --gate --check-env: the local inputs could not be read, or the state not printed" >&2; exit 1
     fi
@@ -6168,7 +6161,7 @@ gate_git() { gate_gitc "$gate_repo" "$@" > /dev/null; }
 gate_set() {
   gate_dir=$(mktemp -d "$gate_tmp/run-sh-gate.XXXXXX") && [ -d "$gate_dir" ] || { gate_dir=; return 1; }
   gate_repo=$(cd "$gate_dir" && pwd -P)/repo
-  mkdir "$gate_dir/home" "$gate_dir/bad" "$gate_dir/good" "$gate_dir/fails" "$gate_dir/link" "$gate_dir/mid" \
+  mkdir "$gate_dir/home" "$gate_dir/bad" "$gate_dir/good" "$gate_dir/fails" "$gate_dir/link" "$gate_dir/mid" "$gate_dir/badsort" \
     "$gate_dir/unlisted" "$gate_dir/chain" "$gate_dir/ext" "$gate_dir/dep" "$gate_repo" "$gate_repo/tests" \
     "$gate_repo/scripts" "$gate_repo/.cache" "$gate_repo/.lake" "$gate_repo/.lake/packages" || return 1
   cp "$root/tests/run.sh" "$gate_repo/tests/run.sh" && cp "$root/lean-toolchain" "$gate_repo/lean-toolchain" \
@@ -6187,7 +6180,8 @@ gate_set() {
   printf '#!/bin/sh\necho "%s (overridden by '"'"'%s/lean-toolchain'"'"')"\n' "$tc" "$gate_repo" > "$gate_dir/good/elan" || return 1
   printf '#!/bin/sh\necho "leanprover/lean4:v0.0.0 (overridden by '"'"'%s/lean-toolchain'"'"')"\n' "$gate_repo" > "$gate_dir/bad/elan" || return 1
   printf '#!/bin/sh\necho "%s (overridden by '"'"'%s/lean-toolchain'"'"')"\nexit 42\n' "$tc" "$gate_repo" > "$gate_dir/fails/elan" || return 1
-  chmod +x "$gate_dir/good/elan" "$gate_dir/bad/elan" "$gate_dir/fails/elan" || return 1
+  printf '#!/bin/sh\ncat > /dev/null\nexit 2\n' > "$gate_dir/badsort/sort" || return 1
+  chmod +x "$gate_dir/good/elan" "$gate_dir/bad/elan" "$gate_dir/fails/elan" "$gate_dir/badsort/sort" || return 1
   # A link into the checkout; one in a directory searchable but not
   # listable (the scan fails, where permissions bind); one whose chain
   # passes through the checkout (tests/hop) and ends outside it; an
@@ -6218,17 +6212,17 @@ gate_probe() { local pa=$1 r; shift; local args=(); while [ "$1" != -- ]; do arg
   echo "$r:$?"; }
 gate_run() { local o=$1; shift; gate_probe "$gate_base" --only="$o" -- "$@"; }
 all_areas=$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | paste -sd, -)
-g_in=$(gate_run scripts VCC_GATE_ENV=1); g_nomark=$(gate_run scripts); g_extra=$(gate_run scripts VCC_GATE_ENV=1 CC_UNDER_TEST=x)
+g_in=$(gate_run scripts VCC_GATE_ENV=1); g_py=$(gate_run scripts VCC_GATE_ENV=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPYCACHEPREFIX=/var/tmp/gate-pycache); g_nomark=$(gate_run scripts); g_extra=$(gate_run scripts VCC_GATE_ENV=1 CC_UNDER_TEST=x)
 g_fn=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_gcc%%=() {  command gcc "$@"; }')
 g_sed=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_sed%%=() {  return 1; }')
 g_decl=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_declare%%=() {  return 0; }')
 g_odd=$(gate_run scripts VCC_GATE_ENV=1 'foo-bar=visible')
 g_stale=$(gate_run not-an-area); g_bad=$(gate_run not-an-area VCC_GATE_ENV=1)
 g_all="$all_areas:0"
-if [ "$g_in" = scripts:0 ] && [ "$g_nomark" = "$g_all" ] && [ "$g_extra" = "$g_all" ] && [ "$g_fn" = "$g_all" ] \
+if [ "$g_in" = scripts:0 ] && [ "$g_py" = scripts:0 ] && [ "$g_nomark" = "$g_all" ] && [ "$g_extra" = "$g_all" ] && [ "$g_fn" = "$g_all" ] \
     && [ "$g_sed" = "$g_all" ] && [ "$g_decl" = "$g_all" ] && [ "$g_odd" = "$g_all" ] && [ "$g_stale" = "$g_all" ] && [ "$g_bad" = ":2" ]; then
-  pass "run.sh --gate: --only holds in the gate's environment; without VCC_GATE_ENV=1, with another variable (one bash does not list too) or an exported function (one shadowing declare or sed too), every area runs (an --only list is then not read); in it, an unknown area is refused"
-else fail "run.sh --gate: in [$g_in] no marker [$g_nomark] extra [$g_extra] function [$g_fn] sed [$g_sed] declare [$g_decl] odd name [$g_odd] stale [$g_stale] bad [$g_bad]"; fi
+  pass "run.sh --gate: --only holds in the gate's environment (with its Python bytecode settings too); without VCC_GATE_ENV=1, with another variable (one bash does not list too) or an exported function (one shadowing declare or sed too), every area runs (an --only list is then not read); in it, an unknown area is refused"
+else fail "run.sh --gate: in [$g_in] python [$g_py] no marker [$g_nomark] extra [$g_extra] function [$g_fn] sed [$g_sed] declare [$g_decl] odd name [$g_odd] stale [$g_stale] bad [$g_bad]"; fi
 # Round 14 F04, F05, rounds 15-18: PATH entries, and elan (one that
 # reports another toolchain, one that reports this one but fails).
 g_p=; g_n=0
@@ -6281,24 +6275,35 @@ echo x >> "$g_dep/lakefile.toml"; g_dd=$(gate_ce "$gate_base"); gate_gitc "$g_de
 gate_gitc "$g_dep" update-index --assume-unchanged lakefile.toml; g_da=$(gate_ce "$gate_base")
 gate_gitc "$g_dep" update-index --no-assume-unchanged lakefile.toml
 # PATH not inherited (bash then sets its own, unexported) and PATH
-# inherited with that same value: different states.
+# inherited with that same value: different states. Bash's own PATH is
+# the host's, so these two run only when it finds no elan (one the
+# probes do not control); otherwise they are reported skipped.
 g_tmo=$(type -P timeout); g_dpath=$(env -i /bin/bash --norc --noprofile -c 'printf %s "$PATH"')
-g_nopath=$(r=$(env -i HOME="$gate_dir/home" VCC_GATE_ENV=1 VCC_RUN_SH_SELFTEST=1 "$g_tmo" 60 /bin/bash "$gate_repo/tests/run.sh" \
-  --selftest-areas --gate --check-env 2>&1); echo "$r:$?")
-g_defpath=$(gate_ce "$g_dpath")
+g_pathok=1 g_pathnote=
+if [ -n "$(env -i PATH="$g_dpath" /bin/bash --norc --noprofile -c 'command -v elan')" ]; then
+  g_pathnote=" (the PATH-presence pair skipped: bash's default PATH finds an elan)"
+else
+  g_nopath=$(r=$(env -i HOME="$gate_dir/home" VCC_GATE_ENV=1 VCC_RUN_SH_SELFTEST=1 "$g_tmo" 60 /bin/bash "$gate_repo/tests/run.sh" \
+    --selftest-areas --gate --check-env 2>&1); echo "$r:$?")
+  g_defpath=$(gate_ce "$g_dpath")
+  [[ $g_nopath =~ ^$g_hex$ ]] && [[ $g_defpath =~ ^$g_hex$ ]] && [ "$g_nopath" != "$g_defpath" ] || g_pathok=0
+fi
+# A sort that reads its input whole, then fails: no state line.
+g_sort=$(gate_ce "$gate_dir/badsort:$gate_base")
 echo '#' >> "$gate_repo/tests/run.sh"; g_c6=$(gate_ce "$gate_base")
 gate_unset
 g_states=$(printf '%s\n' "$g_c0" "$g_lang" "$g_c4" "$g_mode" | sort -u | wc -l)
 if [[ $g_c0 =~ ^$g_hex$ ]] && [[ $g_lang =~ ^$g_hex$ ]] && [[ $g_c4 =~ ^$g_hex$ ]] && [[ $g_mode =~ ^$g_hex$ ]] && [[ $g_lnk =~ ^$g_hex$ ]] \
     && [ "$g_c0b" = "$g_c0" ] && [ "$g_c0c" = "$g_c0" ] && [ "$g_states" = 4 ] && [ "$g_lnk" = "$g_mode" ] && [ "$g_c2" = ":2" ] && [ "$g_c3" = 2 ] \
-    && [[ $g_sub =~ ^$g_hex$ ]] && [ "$g_sub" != "$g_mode" ] && [[ $g_nopath =~ ^$g_hex$ ]] && [[ $g_defpath =~ ^$g_hex$ ]] \
-    && [ "$g_nopath" != "$g_defpath" ] && [ "$g_crlf" = "$g_why checkout:bytes-not-its-commit):1" ] \
-    && [ "$g_dd" = "$g_why deps:not-the-pinned-checkouts):1" ] && [ "$g_da" = "$g_why deps:index-flags):1" ] \
+    && [[ $g_sub =~ ^$g_hex$ ]] && [ "$g_sub" != "$g_mode" ] && [ "$g_pathok" = 1 ] \
+    && [ "$g_sort" = "run.sh --gate --check-env: the local inputs could not be read, or the state not printed:1" ] \
+    && [ "$g_crlf" = "$g_why checkout:bytes-not-its-commit):1" ] \
+    && [ "$g_dd" = "$g_why deps:not-the-pinned-checkouts):1" ] && [ "$g_da" = "$g_why deps:not-the-pinned-checkouts):1" ] \
     && [ "$g_c1" = "$g_why PATH-entry:''):1" ] && [ "$g_c5" = "$g_why checkout:not-its-commit):1" ] \
     && [ "$g_ign" = "$g_why checkout:ignored-local-file:'stray'):1" ] && [ "$g_au" = "$g_why checkout:index-flags):1" ] \
     && [ "$g_c6" = "$g_why checkout:not-its-commit checkout:bytes-not-its-commit):1" ]; then
-  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode, a record replaced by a link to it, an allowlisted value, and PATH inherited rather than bash's own each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, an assume-unchanged entry, bytes git's conversions call clean, a dirty dependency checkout or one with an assume-unchanged entry), running nothing; with --only, or without --gate, refused"
-else fail "run.sh --gate --check-env: in [$g_c0|$g_c0b|$g_c0c] lang [$g_lang] cache [$g_c4] mode [$g_mode] sub-link [$g_sub] link [$g_lnk] out [$g_c1] untracked [$g_c5] ignored [$g_ign] assume [$g_au] crlf [$g_crlf] dep dirty [$g_dd] dep assume [$g_da] no PATH [$g_nopath] default PATH [$g_defpath] modified [$g_c6] with --only [$g_c2] without --gate [$g_c3]"; fi
+  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode, a record replaced by a link to it, an allowlisted value, and PATH inherited rather than bash's own each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, an assume-unchanged entry, bytes git's conversions call clean, a dirty dependency checkout or one with an assume-unchanged entry), running nothing, and no state line when a step of its digest fails; with --only, or without --gate, refused$g_pathnote"
+else fail "run.sh --gate --check-env: in [$g_c0|$g_c0b|$g_c0c] lang [$g_lang] cache [$g_c4] mode [$g_mode] sub-link [$g_sub] link [$g_lnk] out [$g_c1] untracked [$g_c5] ignored [$g_ign] assume [$g_au] crlf [$g_crlf] dep dirty [$g_dd] dep assume [$g_da] no PATH [${g_nopath:-}] default PATH [${g_defpath:-}] sort [$g_sort] modified [$g_c6] with --only [$g_c2] without --gate [$g_c3]"; fi
 fi
 # The blocks themselves, by the textual convention (lines that are exactly
 # `if area NAME; then` and `fi # NAME`, from column 0; not shell parsing):

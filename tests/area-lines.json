@@ -208,9 +208,8 @@
   ]
  },
  "scripts/dep_pins.py": {
-  "digest": "cf28f4da4af5997177851cdca17457f1c4dbc15310dd91a5e3c41c70fc0c8962",
+  "digest": "ada32aa7367aabdc8f0cde9f7b48e3cbf6325829bf9c337c4aa31a6c5cd3e11a",
   "none": [
-   "\"\"\"dep_pins.py: check that the dependency checkouts are the pinned ones.\n\nThreat model: accidental staleness only, meaning a checkout left at an old\nrevision, an uncommitted edit, or a wrong remote. Nobody is crafting a\nhostile .lake/packages or git config.\n\nUsage: python3 -I scripts/dep_pins.py [--root DIR]      (Python 3.8 or later)\npython3 -I scripts/dep_pins.py --selftest\n\nRun it after `lake build`: Lake moves each checkout of the dependency\ngraph to its pin when it loads the workspace (a manifest entry no package\nrequires any more is not checked out: run lake update). For each package\nof DIR/lake-manifest.json (DIR defaults to .), in the manifest's\npackagesDir (which Lake writes there; this check needs it):\n1. the package directory exists;\n2. `git rev-parse --verify HEAD` there is the manifest's rev;\n3. origin's configured URL (before any insteadOf rewrite) is the\nmanifest's url;\n4. `git status --porcelain` is empty, ignoring the package's .lake/build;\n5. each requirement of the package's own configuration (the manifest's\nconfigFile) is a package of the manifest. Skipped, with a note, when\nthat configuration is Lean or Python is older than 3.11 (tomllib).\n\nIts inputs are this repository's lake-manifest.json as Lake writes it\nhere, and it runs with a plain git environment: a manifest shape this\nrepository does not use (a subDir, or a configFile that is not a .toml or\n.lean file name) is refused as unreadable rather than modelled.\n\nIt reports one line per problem. It does not decide whether a build used\nstale outputs: only a clean build settles that (README).\n\nExit status: 0 when every check that applies passes (skips are noted), 1\nwhen one fails, 2 for a usage error or a lake-manifest.json that cannot\nbe read.\n\"\"\"",
    "import contextlib",
    "import io",
    "import json",
@@ -274,7 +273,16 @@
    "write(rev=lean)",
    "report(\"without tomllib, the requirements are skipped with a printed note naming the configuration, and exit 0\",\nrc == 0 and len(lines) == 2\nand lines[0] == \"dep-pins: note: Dep: its requirements were not checked: reading its configuration lakefile.toml needs Python 3.11 (tomllib)\",\n(rc, lines))",
    "bc = commit({\"lakefile.toml\": bad}, \"a bad config\")",
-   "with open(os.path.join(root, \"lake-manifest.json\"), \"w\") as fh:"
+   "with open(os.path.join(root, \"lake-manifest.json\"), \"w\") as fh:",
+   "\"\"\"dep_pins.py: check that the dependency checkouts are the pinned ones.\n\nThreat model: accidental staleness only, meaning a checkout left at an old\nrevision, an uncommitted edit, or a wrong remote. Nobody is crafting a\nhostile .lake/packages or git config.\n\nUsage: python3 -I scripts/dep_pins.py [--root DIR]      (Python 3.8 or later)\npython3 -I scripts/dep_pins.py --selftest\n\nRun it after `lake build`: Lake moves each checkout of the dependency\ngraph to its pin when it loads the workspace (a manifest entry no package\nrequires any more is not checked out: run lake update). For each package\nof DIR/lake-manifest.json (DIR defaults to .), in the manifest's\npackagesDir (which Lake writes there; this check needs it):\n1. the package directory exists;\n2. `git rev-parse --verify HEAD` there is the manifest's rev;\n3. origin's configured URL (before any insteadOf rewrite) is the\nmanifest's url;\n4. `git status --porcelain` is empty, ignoring the package's .lake/build;\nno index entry is marked assume-unchanged or skip-worktree and the\ncheckout is not sparse (either would hide a file's state from status);\nand each tracked regular file's bytes, as they are (`git hash-object\n--no-filters`), are its blob at HEAD (status compares them after git's\nconversions, such as core.autocrlf, which can make changed bytes read\nas clean);\n5. each requirement of the package's own configuration (the manifest's\nconfigFile) is a package of the manifest. Skipped, with a note, when\nthat configuration is Lean or Python is older than 3.11 (tomllib).\n\nIts inputs are this repository's lake-manifest.json as Lake writes it\nhere, and it runs with a plain git environment: a manifest shape this\nrepository does not use (a subDir, or a configFile that is not a .toml or\n.lean file name) is refused as unreadable rather than modelled.\n\nIt reports one line per problem. It does not decide whether a build used\nstale outputs: only a clean build settles that (README).\n\nExit status: 0 when every check that applies passes (skips are noted), 1\nwhen one fails, 2 for a usage error or a lake-manifest.json that cannot\nbe read.\n\"\"\"",
+   "expect(\"a skip-worktree entry fails\", root, \"is marked assume-unchanged or skip-worktree (first: 'A.lean')\")",
+   "expect(\"an assume-unchanged entry fails\", root, \"is marked assume-unchanged or skip-worktree (first: 'A.lean')\")",
+   "expect(\"bytes git's conversion calls clean fail (status: %r)\" % st, root, \"a tracked file's bytes are not its blob at HEAD (first: 'A.lean')\")",
+   "g(\"update-index\", \"--assume-unchanged\", \"A.lean\")",
+   "g(\"update-index\", \"--no-assume-unchanged\", \"A.lean\")",
+   "g(\"update-index\", \"--no-skip-worktree\", \"A.lean\")",
+   "g(\"update-index\", \"--skip-worktree\", \"A.lean\")",
+   "with open(os.path.join(pkg, \"A.lean\"), \"w\", newline=\"\") as fh:"
   ]
  },
  "scripts/pipefail-lint.sh": {
@@ -448,7 +456,6 @@
    "pass \"run.sh refuses a used record of kind tool\"",
    "else fail \"run.sh kind tool: wrong diagnostic: $(tail -2 \"$t/kind.log\")\"; fi",
    "printf '[dl]\\nkind: bench\\nfetch: %s d/f.c https://raw.githubusercontent.com/o/r/%s/d/f.c\\n' \"$dl_sha\" \"$dl_rev\" > \"$t/dl/MANIFEST\"",
-   "timeout 120 env PATH=\"$t/dl/bin:$PATH\" STUB_LOG=\"$t/dl/log\" STUB_BODY=$'payload\\n' BENCH_CACHE=\"$t/dl/cache\" \\\nBENCH_MANIFEST=\"$t/dl/MANIFEST\" \"$@\" > \"$t/dl/out.log\" 2>&1",
    "pass \"run.sh refuses a checksum mismatch in a used record\"",
    "else fail \"run.sh checksum mismatch: wrong diagnostic: $(tail -2 \"$t/sum.log\")\"; fi",
    "# results record that run.py cleared them.",
@@ -456,7 +463,6 @@
    "else fail \"run.sh CCC_OVERRIDE_OPTIONS: $(cat \"$t/envcc.seen\" 2>/dev/null | head -2) $(tail -2 \"$t/envcc.log\")\"; fi",
    "pass \"run.sh probes the compiler's version with the run's --no-default-config\"",
    "else fail \"run.sh --no-default-config version probe: $(tail -2 \"$t/cfgcc.log\")\"; fi",
-   "BENCH_CACHE=\"$t/nocache\" ci_run \"$rel/src/pkg/a.c\" ci-outside \\\n&& json_has \"$t/ci-outside.json\" \"\\\"$rel/src/pkg/a.c\\\" in d[\\\"compile_time\\\"]\" \\\n&& pass \"--compile-input outside the cache needs no cache\" \\\n|| fail \"--compile-input outside the cache: $(tail -3 \"$t/ci-outside.log\")\"",
    "# \"$t/deep/cache\", not the lexical \"$t/cache\". run.py must check",
    "# bench/expected.tsv in a full run, and fingerprinted.",
    "json_has \"$t/full.json\" 'all(d[\"workloads\"][n][\"check\"] == \"ok\" and d[\"workloads\"][n][\"manifest_record\"] == \"repo\" and d[\"workloads\"][n][\"suite\"] == \"Classics\" for n in (\"fib\", \"hanoi\")) and all(d[\"protocol\"][\"inputs\"][\"repo\"][\"scripts/tracker/classics/\" + f] == __import__(\"hashlib\").sha256(open(\"scripts/tracker/classics/\" + f, \"rb\").read()).hexdigest() for f in (\"fib.c\", \"hanoi.c\"))' \\\n&& pass \"a full run measures and checks the classics fib and hanoi, with no manifest record\" || fail \"classics in a full run\"",
@@ -622,7 +628,8 @@
    "pass \"fetch.sh --verify-only refuses a symlinked record directory\"",
    "else fail \"fetch.sh symlinked record: wrong diagnostic: $(tail -2 \"$t/reclink-fetch.log\")\"; fi",
    "bench/fetch.sh --verify-only sqlite > /dev/null 2>&1 \\\n&& fail \"fetch.sh: unlisted file in a symlinked record directory accepted\" \\\n|| pass \"fetch.sh: unlisted file in a symlinked record directory refused\"",
-   "# ownership against, and have fetch.sh verify, the same directory: a"
+   "# ownership against, and have fetch.sh verify, the same directory: a",
+   "timeout 120 env PATH=\"$t/dl/bin:$PATH\" STUB_LOG=\"$t/dl/log\" STUB_BODY=$'payload\\n' BENCH_CACHE=\"$t/dl/cache\" \\\nBENCH_MANIFEST=\"$t/dl/MANIFEST\" \"$@\" > \"$t/dl/out.log\" 2>&1"
   ],
   "script:bench/compare.py": [
    "py bench/compare.py \"$t/full.json\" \"$t/full.json\" --json \"$t/cmp-full.json\" > /dev/null \\\n&& json_has \"$t/cmp-full.json\" '\"bg-nbody\" in d[\"excluded\"] and \"bg-nbody\" not in d[\"runtime\"]' \\\n&& pass \"compare.py excludes a workload with wrong output\" || fail \"compare.py: wrong-output workload not excluded\"",
@@ -723,7 +730,8 @@
    "if bench/run.sh --cc gcc -O1 --compile-time-only --compile-reps 1 --cpu -1 --tag \"fresh-$n\" \\\n--compile-input=\"$v\" --out \"$rel/$n.json\" > \"$t/$n.log\" 2>&1; then",
    "FAKE_COREMARK=$1 bench/run.sh --cc gcc -O1 --workloads coremark --mode \"$2\" --reps 1 --warmup 0 \\\n--cpu -1 --out \"$rel/cm-$1-$2.json\" > \"$t/cm.log\" 2>&1",
    "FAKE_COREMARK=val-short BENCH_MANIFEST=\"$t/MANIFEST-size\" bench/run.sh --cc gcc -O0 --size-only --cpu -1 --out \"$rel/size.json\" > /dev/null 2>&1",
-   "bench/run.sh --cc gcc -O0 --cpu -1 --reps 1 --warmup 0 --compile-reps 1 --out \"$rel/full.json\" > /dev/null 2>&1"
+   "bench/run.sh --cc gcc -O0 --cpu -1 --reps 1 --warmup 0 --compile-reps 1 --out \"$rel/full.json\" > /dev/null 2>&1",
+   "BENCH_CACHE=\"$t/nocache\" ci_run \"$rel/src/pkg/a.c\" ci-outside \\\n&& json_has \"$t/ci-outside.json\" \"\\\"$rel/src/pkg/a.c\\\" in d[\\\"compile_time\\\"]\" \\\n&& pass \"--compile-input outside the cache needs no cache\" \\\n|| fail \"--compile-input outside the cache: $(tail -3 \"$t/ci-outside.log\")\""
   ],
   "script:scripts/codegen-baseline.sh target:lean-cc": [
    "rc=0; bash scripts/codegen-baseline.sh --corpus \"$rc_\" --seeds 0 --reps 1 --out \"$rc_/t.tsv\" 2> \"$rc_/err\" || rc=$?"
@@ -2037,7 +2045,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "9cdea552c47e2fa3afa75508eaf378d6c7d334de5ed63e39596387eb019a8d02",
+  "digest": "67e16769d49f1fa7f4dbb6fd6cbf4ccab17d1f75e0d39c4c948a01dd625cb9e0",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2260,7 +2268,6 @@
    "# LEAN_CC or LEAN_AR (docs/DRIVER.md), and Lake's Lean override inputs",
    "# (LAKE_OVERRIDE_LEAN, LEAN_SYSROOT, LEAN, LEAN_PATH, LEAN_SRC_PATH).",
    "lake_run() {",
-   "lake_bg env -C \"$lk/pkg\" -u LEAN_CC -u LEAN_AR -u LAKE_OVERRIDE_LEAN -u LEAN_SYSROOT -u LEAN -u LEAN_PATH \\\n-u LEAN_SRC_PATH -u LEAN_GITHASH LAKE_ARTIFACT_CACHE=false elan run \"$lake_tc\" \"$@\"; }",
    "# tests/MANIFEST) have their recorded sha256, and the whole installed",
    "local lean_prefix cflags githash want_sum got_sum rel",
    "ELAN_HOME=$(realpath -m -- \"$ELAN_HOME\") || { fail \"lake: cannot resolve elan's home\"; return; }",
@@ -2363,7 +2370,6 @@
    "lake_clean",
    "fi # lake",
    "# --gate: the merge gate's run. scripts/regate_plan.py skips an area only",
-   "# LAKE_ARTIFACT_CACHE and LAKE_CACHE_DIR, and the marker VCC_GATE_ENV=1.",
    "--gate) [ \"$gate\" = 0 ] || { echo \"run.sh: --gate given twice; $usage\" >&2; exit 2; }; gate=1; shift ;;",
    "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py\"",
    "# fixture is PR 1b's), and float-arrays.c and float-quals.c, whose",
@@ -2390,11 +2396,11 @@
    "# (.lake/, tests/out/, .cache/, __pycache__/); no index entry marked",
    "'!! .lake/'|'!! tests/out/'|'!! .cache/'|'!! __pycache__/'|'!! '*/__pycache__/) ;;",
    "echo \"run.sh --gate --check-env: the local inputs could not be read, or the state not printed\" >&2; exit 1",
-   "# no sparse checkout; .lake/ is otherwise outside the state.",
    "# ones, clean (scripts/dep_pins.py, as the run's preflight below: an",
-   "PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR) gate_rec+=\"$kv\"$'\\n' ;;",
-   "for d in \"$root\"/.lake/packages/*/; do",
-   "for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR; do"
+   "# LAKE_ARTIFACT_CACHE, LAKE_CACHE_DIR, PYTHONDONTWRITEBYTECODE and",
+   "# blobs; .lake/ is otherwise outside the state.",
+   "PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|PYTHONDONTWRITEBYTECODE|PYTHONPYCACHEPREFIX) gate_rec+=\"$kv\"$'\\n' ;;",
+   "for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR PYTHONDONTWRITEBYTECODE PYTHONPYCACHEPREFIX; do"
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
@@ -2521,7 +2527,8 @@
    "lake_bg \"$cc\" --check-image=\"$exe\" > \"$lk/chk-lazy.log\" 2>&1; lz=$?",
    "lake_bg \"$cc\" --check-image=\"$exe\" > \"$lk/chk-now.log\" 2>&1; chk=$?",
    "cc=\"$root/.lake/build/bin/lean-cc\"",
-   "if command -v lake > /dev/null && ! (cd \"$root\" && lake --no-build build lean-cc > /dev/null 2>&1); then"
+   "if command -v lake > /dev/null && ! (cd \"$root\" && lake --no-build build lean-cc > /dev/null 2>&1); then",
+   "lake_bg env -C \"$lk/pkg\" -u LEAN_CC -u LEAN_AR -u LAKE_OVERRIDE_LEAN -u LEAN_SYSROOT -u LEAN -u LEAN_PATH \\\n-u LEAN_SRC_PATH -u LEAN_GITHASH LAKE_ARTIFACT_CACHE=false elan run \"$lake_tc\" \"$@\"; }"
   ],
   "target:opt-timer": [
    "timer_refuses \"not an option opt-timer takes\" -fno-plt \"$fx/b.c\"",
