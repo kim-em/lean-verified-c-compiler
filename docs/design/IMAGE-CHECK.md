@@ -189,9 +189,13 @@ full lift, of which `toImage` needs only the snapshot part.
   the common bases `commons` and the foreign components `foreign`, and
   the statements read the source those components resolve, `srcAt T
   units foreign` (VerifiedCCSpec/Correctness.lean; docs/design/COMMONS.md,
-  section 3; with no common of ours it is `srcOf`). How a checker
-  verdict with commons gives `LinkedFrom` is PR 2's (#1068) and PR 3's
-  replay (COMMONS.md, section 8);
+  section 3; with no common of ours it is `srcOf`). The delivered
+  handoff is the opaque path: `Main.Handoff.linkedFrom_of_check` takes a
+  passing `checkFile` to a `Link.linkWith []` witness `L'`, with no
+  common bases (`ImageOpaque.checkFile_nil_linkWith`, PR 2, #1068). The
+  bridge from a commons-aware verdict (`checkFileCommons`, its replay)
+  to `LinkedFrom` with common bases is follow-up work (COMMONS.md,
+  section 8);
 - footprint coverage, exactly as `SafeStatement` states it:
   `∀ x, Open.footprint L st F x → E.imageArea x`, with `F` the
   interface `Open.ifaceOf (srcAt T units foreign) tags` (see
@@ -203,11 +207,15 @@ full lift, of which `toImage` needs only the snapshot part.
   lemma that transports them to such an `E`. So reusing one proof across
   builds with different layouts or PIE biases needs one of these for
   each build;
-- the source link's well-formedness (`(srcAt T units foreign).WF`). It is checked at
-  link time by a decision procedure proved sound
-  (`Driver.CLinkCheck.wfCheck`, `wfCheck_sound`; `docs/TRUST.md`). The
-  AST-only check runs it on the replayed list, so the handoff supplies
-  it together with `LinkedFrom`;
+- the source link's well-formedness (`(srcAt T units foreign).WF`).
+  The driver's entry points check the raw source (`srcOf`) at link time
+  by a decision procedure proved sound (`Driver.CLinkCheck.wfCheck`,
+  `wfCheck_sound`; `docs/TRUST.md`), and `linkedFrom_of_check` does not
+  return a source `WF`. For units the compiler accepts today the premise
+  follows by a proof transport: `LinkedFrom compileObj` gives
+  `srcAt T units foreign = srcOf T units` (`Main.srcAt_of_linkedFrom`),
+  so the raw verdict is the resolved one. A resolved-source verdict for
+  the commons path is pending with the bridge above;
 - `Open.LinkLoaded`, the loader assumption, which stays trusted.
 
 The guarantee is about the target semantics `Open.lts` as decision 50's
@@ -733,8 +741,12 @@ enters a theorem: `toImage` is conditional on `LinkedFrom`, and the
 consumer's guarantee states that the run of the checker is trusted.
 The facts the run supplies are bound to the exact file it read, to the
 replayed objects, and to the bases and foreign components of the model
-it built. The consumer's `LinkedFrom` is for that model, not for one
-the consumer chooses. `docs/TRUST.md`'s loader assumption still applies
+it built. The consumer's `LinkedFrom` is for a link determined by that
+model, not for one the consumer chooses: on the opaque path the checker's
+model `L` is a `Link.link` result, and the `LinkedFrom` witness is `L'`,
+the `Link.linkWith []` link of the same components, with `L`'s pieces,
+boundary, symbols, volatile table and image facts transported to it
+(`ImageOpaque.checkFile_nil_linkWith`, `Main.Handoff.linkedFrom_of_check`). `docs/TRUST.md`'s loader assumption still applies
 (*The loader assumption*: the image the check reads is the one the OS
 loads). The certificate reader and the AST codec are trusted too. The
 comparison is of the decoded programs, structurally, after the

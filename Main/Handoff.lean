@@ -293,7 +293,8 @@ theorem linkedFrom_of_check {b : ByteArray} {listing : String}
     simp only [Elf.File.BiasOk, hpi, ite_true] at hβ
     exact PieTransfer.fits_of (PieTransfer.pieProblems_nil hpi hpie).2.2.2 hβ.2
   have hfits' : PieTransfer.Rebase.Fits β L' := fun q hq => hfits q (hpc ▸ hq)
-  -- `L'` resolves no name to common storage, so no alignment constrains `β`.
+  -- `L'` resolves no name to common storage, so no common-allocation alignment constrains `β`
+  -- (section alignment still does, through `BiasOk` and `A.aligned`).
   have hw := PieTransfer.Rebase.linkWith_rebase β hok hfits' fun n s a hra => by
     rw [hres n] at hra
     cases hwd : winningDef (ours ++ [fc]) n <;> rw [hwd] at hra <;> cases hra

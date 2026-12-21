@@ -952,11 +952,16 @@ type. They carry no signature, so the interface asks nothing of an
 unused header declaration, and nothing of a used one's arity: how a call
 appears on the machine is `AbiMatch`'s. `objs`: the objects our units
 declare, no unit defines and some unit uses or retains (as
-`C.InitBlock.objEnv`; a retained declaration, `C.Linked.retained`, is a
-common the statements' `srcAt` makes a declaration of an object foreign
-code provides), with the size of each complete declaration and its
-alignment; `objAligns`: (label, alignment) pairs, the alignments of
-their declarations of no size; `vols`: the objects with a volatile part (*Volatile accesses*
+`C.InitBlock.objEnv`), with the size `C.objSize` gives each of their
+declarations and its alignment; `objAligns`: (label, alignment) pairs,
+the alignments of their declarations to which `C.objSize` gives no
+size. A retained declaration (`C.Linked.retained`) is a common that a
+rewrite of the source made a declaration, of one of two origins: the
+statements' `srcAt` makes it a declaration of an object foreign code
+provides (`C.Linked.overrideCommons`), and its object, which no unit
+then defines, is in `objs` (the intake sizes a common); `srcJ` makes it a declaration of an object
+another unit defines strongly (`C.Linked.dropShadowedCommons`), and its
+object, which that unit defines, is in neither list; `vols`: the objects with a volatile part (*Volatile accesses*
 below). The open process `image L st F` records our code (`ourText`:
 our `.text` pieces), the foreign code (the foreign `.text` pieces), every
 piece's range, the foreign function symbols' addresses (`foreignFuns`),
@@ -1326,12 +1331,16 @@ keeps, and none of a section `--gc-sections` discarded.
 the foreign suffix `[b + o, b + s)` of a common allocation whose first
 `o` bytes are our units' object, `Link.commonTailFor`; the
 environment's storage outside the interface, which it may change
-unlisted), no interface extent meets a tail: neither the source extent
-`[a, a + n)` of an entry of `F.objs`, nor the recorded range of an
-object symbol the interface declares (`objRanges`, the symbol table's
-address and size, the ranges of `Image.visible` besides our pieces), so
-a symbol whose recorded size reaches into a tail is refused even when
-its source extent ends before it; and the label of an `F.objAligns`
+unlisted), every interface range `[lo, hi)` ends at or before each
+tail's start or starts at or past its end (`hi ≤ tlo` or `thi ≤ lo`, for
+the tail `[tlo, thi)`): both the source extent `[a, a + n)` of an entry
+of `F.objs` and the recorded range of an object symbol the interface
+declares (`objRanges`, the symbol table's address and size, the ranges
+of `Image.visible` besides our pieces). A range may end exactly at a
+tail's start or begin exactly at its end; an empty range strictly
+inside a tail fails both inequalities and is refused, though it holds
+no byte. A symbol whose recorded size reaches into a tail is refused
+even when its source extent ends before it; and the label of an `F.objAligns`
 entry with no `F.objs` entry has an address at or past the end of every
 tail, since the C semantics gives its block a positive size
 (`C.InitBlock.objEnv`) with no checked extent, and a block starting
@@ -1523,8 +1532,10 @@ units' interface) are their extents at their labels' addresses. The
 loader assumption (`LinkLoaded.volsFit`) asks each one, at an address
 `a` and of size `n`, to keep `[a, a + n)` apart from the declared extent
 of every other object our units declare and no unit defines
-(`Iface.objs`): `LinkLoaded.declsFit` compares only the extents of
-`Iface.objs`, so an overlapping foreign definition would otherwise leave
+(`Iface.objs`): `LinkLoaded.declsFit`'s non-overlap clause, (b),
+compares only the extents of `Iface.objs` (clause (f) also reads
+recorded ranges and the placement of size-free declarations, but only
+against split common tails), so an overlapping foreign definition would otherwise leave
 ordinary accesses to it inside the volatile range, unmatched (Codex's
 sixth review of PR #142). It holds when the units have no volatile
 object, and the linked-image check does not check it. These are
