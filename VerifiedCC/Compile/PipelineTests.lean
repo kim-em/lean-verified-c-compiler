@@ -184,7 +184,7 @@ def freesIn (order : List SlotId) (slots : List SlotDecl := []) : Cfg.Unit :=
 #guard (checkLinearised acceptAll (freesIn [2])).isOk
 -- The earlier checks win over the dynamic one.
 #guard readyError (checkLinearised refuseAll (freesIn [1]))
-#guard let g := freesIn [1] [{ id := 0, size := 8, align := 32, volatile := [] }]
+#guard let g := freesIn [1] [{ id := 0, size := 8, align := 32 }]
   !progExtra g && !IR.Cfg.DynOk.checkUnit g &&
     match checkLinearised acceptAll g with
     | .error (.internal "pipeline" m) => (m.splitOn "progExtra").length > 1

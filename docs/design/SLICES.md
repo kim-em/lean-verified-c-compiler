@@ -96,8 +96,8 @@ model*).
   (`Slice.intToIntConv`; see *`_Bool`* below). The intake also accepts the tag
   `defaultArgPromotion` between integer types (`Slice.checkConv`, with
   the same meaning, `convInt`), which the frontend makes for the
-  arguments of a call without a prototype (in the slice for a static
-  definition: *Functions without a prototype*, below) and the
+  arguments of a call without a prototype (in the slice for a
+  definition of the unit: *Functions without a prototype*, below) and the
   trailing arguments of a variadic call (6.5.2.2p6, p7; in the slice
   since *Calls of variadic functions*, below).
 * Arithmetic, comparisons, compound assignment and `++`/`--` are in the
@@ -179,8 +179,8 @@ stays refused, and so does the alignment of an aligned typedef.
   "const or not, not volatile".
 * `const` changes no value, size, alignment or access (C17 6.2.5p26),
   and the semantics already reads it from the declared type: an object
-  defined with a `const` type is read-only (`C.objKind`,
-  `C.localKind`), a store to it is undefined (6.7.3p6, `Mem.Store`), and
+  defined with a `const` type is read-only (its block's declared type,
+  `C.Block.ConstAt`, `Block.WritableAt`), a store to it is undefined (6.7.3p6, `Mem.Store`), and
   its initialiser is an initialisation (`Mem.Initialise`), which a
   read-only object admits (docs/C-SEMANTICS.md, *Accesses*). The
   lowering already followed it: a `const` global is a read-only object
@@ -194,8 +194,8 @@ stays refused, and so does the alignment of an aligned typedef.
   relocation in `.data` instead of a copy relocation, and the checked
   link fails with `LinkError.undefinedRef` (docs/design/CODE-MODELS.md,
   section 1). A `const`
-  local's slot is read-only (`SlotDecl.writable`) and its initialiser an
-  `init`, not a `store`. Writing through a cast to a `const` object is
+  local's slot is read-only by its declared type (`SlotDecl.type`) and
+  its initialiser an `init`, not a `store`. Writing through a cast to a `const` object is
   undefined; the compiler does not detect it.
 * `restrict` is ignored by the semantics (docs/C-SEMANTICS.md: a
   violation is undefined, 6.7.3.1p4, so running the program as if the
@@ -408,7 +408,8 @@ unblocker's PR B), structure parameters and results
 structures (`packed.c`), alignments above 16 (`struct-align.c`),
 member alignment specifiers (`struct-member-alignas.c`, refused by the
 driver on the syntax tree, `Driver.alignedMemberAt`, since the frontend
-keeps only the effective alignment), uninitialised automatic unions, structures holding one, and
+keeps only the effective alignment), uninitialised automatic unions, structures holding one (unless
+every member of the union covers all of it, `Slice.unionFull`), and
 `register`-like structures (`struct-union-uninit.c`,
 `struct-holds-union-uninit.c`, `struct-uninit-reglike.c`), `volatile` members (`struct-volatile-member.c`),
 enumerated members reached through a pointer member
@@ -1387,12 +1388,13 @@ eight SSE arguments (`unclassified` on the tracker since `bounds` was
 retired, #755), `long double` and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).
 
-## Functions without a prototype (the `functions` unblocker, PR B)
+## Functions without a prototype (the `functions` unblocker, PR B and its successor)
 
 The intake admits a function without a prototype (C17 6.7.6.3p14: a K&R
 definition with an identifier list, or a definition `T f() { ... }`,
-6.9.1p7: neither gives a prototype) when it is a static function the unit
-defines, and a call through a type without a prototype when it is a
+6.9.1p7: neither gives a prototype) when the unit defines it, at any
+linkage (static ones since PR B, external ones since the definitions PR
+that followed), and a call through a type without a prototype when it is a
 direct call of such a definition, the function's type (merged over its
 declarations) having no prototype (`Slice.checkFunction`,
 `Slice.unprotoCallOk`, `slice.call`). The call must pass as many
@@ -1410,18 +1412,40 @@ exceptions. The call is typed at the arguments' types (`Typed.node'`,
 `Lower`, `Lower.sigOf?` of `Slice.callType`), which is the signature the
 definition is lowered at (`Lower.func`, `Lower.sigOf?` of
 `Slice.defType`), the two types being compatible. `scripts/tracker/classics/gcdkr.c`
-compiles.
+and `powkr.c` compile.
+
+Another unit, or the environment, may call an external definition
+without a prototype. Another unit of the program calls it through a
+prototype (a declaration without one is refused, below), which converts
+the arguments to its parameter types (6.5.2.2p7). C checks the call
+against the definition: the converted arguments must agree with the
+parameters' passed types, without the exceptions of 6.5.2.2p6, which
+need a call without a prototype (`C.ArgsOK` in `C.CallStep.internal`),
+and the link checks every prototype of the symbol against the promoted
+parameter types (6.7.6.3p15, 6.2.7p2; `C.Linked.WF.knrProto`, the
+driver's link check). The call is lowered at the prototype's signature
+and the definition at its parameters' declared types, which C's check
+makes the same signature (`Proof.Lower.call_sig_old`). The environment
+calls in at the parameters' passed types (`C.Step.callIn`, `InArgs`),
+the declared ones in the slice. `tests/fixtures/knr-proto` calls a K&R
+definition and one with an empty list from another unit, and
+`tests/run.sh` refuses the links of prototypes that disagree (`int
+f(int);` against `int f() { ... }`, `int g(long);` against a K&R `int`
+parameter). `int main() { ... }` and a K&R `main(argc, argv)` are taken
+(`tests/intake/accept/main-empty.c`, `accept-libc/main-knr.c`).
 
 Refused, with their C17 status:
 
-* an external function without a prototype, a declaration of a symbol
-  the unit uses or a definition the intake keeps (another unit or the
-  environment can call or define it, and the slice lowers such a call by
-  a prototype; an unused declaration, `int unused();`, skips this
-  intake prototype check, though it still takes part in the link's
-  compatibility check when its symbol is in the program, C17 6.2.7p2): defined by C17, a slice restriction
-  (`tests/intake/reject/knr.c`, `knr-empty-ext.c` for an external
-  definition with an empty list, `unproto.c`);
+* a function without a prototype that the unit uses and does not
+  define: external (another unit or the environment defines it, and the
+  slice lowers such a call by a prototype; an unused declaration,
+  `int unused();`, skips this intake prototype check, though it still
+  takes part in the link's compatibility check when its symbol is in
+  the program, C17 6.2.7p2): defined by C17, a slice restriction
+  (`unproto.c`; issue #1153 for calls through such a declaration);
+  static: not C17 (6.9p3, a constraint: the unit must define an
+  internal-linkage identifier it uses), refused by `checkStaticDecl`
+  too;
 * a call through a type without a prototype of a function whose type
   has one (`int f(); ... f(1) ... int f(int x) { ... }`): defined by C17
   when the promoted arguments are compatible with the parameters
@@ -1471,12 +1495,14 @@ every function block that exists, that it is the link's definition of
 its symbol or the environment's (`FunBlocks`, an invariant of `InvAt`,
 `InvAt.funs`, for every function symbol so that other callers can use
 it; that the blocks exist at startup is `InitMem`'s), and
-`Proof/Lower/CallTarget.lean` shows that for a static definition the
-definition the call reaches is the unit's own (`callTarget`), at the
-type the intake checked. Tests: `tests/intake/accept/knr-static.c` (K&R
+`Proof/Lower/CallTarget.lean` shows that for a definition of the
+caller's unit, of any linkage, the definition the call reaches is the
+unit's own (`callTarget`), at the type the intake checked. Tests:
+`tests/intake/accept/knr-static.c` (K&R
 and `()` definitions, an `int` passed a promoted `signed char`, an
 order-sensitive `long` pair beyond 32 bits, a pointer and no parameter,
-a typed null pointer, run against gcc), the reject fixtures above
+a typed null pointer, run against gcc), `tests/intake/accept/knr-ext.c`
+(external K&R and `()` definitions), the reject fixtures above
 (`knr-long-arg.c` with the call in an initialiser, `knr-int-zero.c` an
 integer zero for a pointer parameter, `knr-proto-after.c` the prototype
 after the definition), `tests/run.sh`'s parameter bounds of a K&R
@@ -1485,13 +1511,14 @@ seventh and 22nd observed, 23 refused at both), its K&R parameter
 refusals (a `volatile int` for its type alone, a `float` as passed
 with another type) and its admitted `double` parameter (compiled and
 run, a `2.5` argument observed), the merged-prototype
-diagnostic of `knr-later-proto.c`, `IntakeTests.unproto_call_checked` and `unproto_function_checked`,
+diagnostic of `knr-later-proto.c`, `IntakeTests.unproto_call_checked`, `unproto_call_message` and `unproto_function_checked`,
 and `VerifiedCC/Proof/Lower/SInvAtTests.lean`'s K&R `float` and `double`
 cases (a direct call passing a `float` as a `double` lowers at the
 flag, at `double` signatures; eight `double` parameters admitted, nine
-refused at the definition and the call). `scripts/tracker/classics/powkr.c`, with external K&R
-definitions, is the functions unblocker's only-blocker demo now that
-`gcdkr.c` compiles.
+refused at the definition and the call). `scripts/tracker/classics/fwdcall.c`, with calls
+through `T f();` declarations of later prototype-form definitions, is
+the functions unblocker's only-blocker demo now that `gcdkr.c` and
+`powkr.c` compile.
 
 ## `_Noreturn` functions (the `functions` unblocker)
 
@@ -1813,15 +1840,12 @@ arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
   g = {.n = 3};` is in; an automatic one with that initialiser
   is refused, `slice.init`: MultidimTests `multidim_programs`).
 
-Decision 72: one case admitted here is less defined than C17,
-c17-153 (#783): the decay of `*p` for a pointer to an array of fixed
-length that the compiled unit receives from foreign code (a result, an
-argument, shared storage or, where c17-154's rebuilt pointer gives a block, a startup value; no cast needed for a member
-`int rows[][3]`, docs/C-SEMANTICS.md, c17-153) designating an empty
-flexible array member, asks
-the row's bytes, where C17 6.7.2.1p18 defines it; it stays admitted until
-the semantic fix (`SemTestsMultidim.flex_row_decay_stuck` pins it). The
-others are more defined: row bounds are the whole object's (c17-17,
+Decision 72: the departures from C17 that the decay and row rules
+admit here are all more defined. The decay of `*p` for a pointer to an array asks no bytes (c17-160, since
+#783): a row one past the end of its object, or only partly in it,
+decays, as an empty flexible array member's as-if element may be there
+(C17 6.7.2.1p18; `SemTestsMultidim.flex_row_decay`, a pointer to such a
+member from foreign code); row bounds are the whole object's (c17-17,
 c17-104), and the decay of `*p` through an ambiguous pointer commits
 nothing (c17-108); a `register` array of arrays and an `int a[static
 2][3]` parameter reach the compiler as their one-dimensional forms did
@@ -1833,7 +1857,7 @@ Tests: tests/lean/MultidimTests.lean (`object_multidim`,
 `ptr_to_array_types` and `decay_row`, with their mutations, and the
 regressions `backcast_array`, `multidim_programs` and
 `multidim_outside`), VerifiedCC/C/SemTestsMultidim.lean
-(`frontend_row_stride`, `flex_row_decay_stuck`) and
+(`frontend_row_stride`, `flex_row_decay`, `row_decay_one_past`) and
 `tests/intake/accept/arrays2d.c` (its output compared with gcc's). Two
 reject tests, `ptr-to-array.c` and `matrix.c`, are accepted now and
 removed. Missing: automatic initialisers of arrays of arrays, arrays of

@@ -2,6 +2,7 @@ import VerifiedCCSpec.Correctness
 import Main.Compose
 import Main.Start
 import Main.StartSize
+import Main.StartVols
 import Main.StartMem
 import Main.DataImage
 import Main.StartBlocks

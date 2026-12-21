@@ -170,6 +170,12 @@ inductive LowKAt (fl : Bool) : SCtx → C.Cont → List St → Lc.Cont → Prop
   /-- The end of a `switch` body: the `block` the lowered `switch` runs
   its body in (`Lc.Step.switchV`), which `exit 0` leaves. -/
   | endSwitch {X k K} : LowKAt fl X k (kflat K).1 (kflat K).2 → LowKAt fl X.switchBody (.endSwitch k) [] (.block K)
+  /-- The rest of a statement expression at statement position
+  (`Frontend.Stmt.voidStmtExpr?`), after its statements: nothing of its
+  own in the lowered code, whose statements are those of the
+  continuation. C fills the hole with `.void`, converts or passes it on
+  and discards it, silently (`C.Step.stmtExprVoid`). -/
+  | stmtExpr {X body e k L B} : LowKAt fl X k L B → LowKAt fl X (.stmtExpr [] none body e .discard k) L B
 
 /-- `LowKAt` without the floats slice. -/
 abbrev LowK := LowKAt false
@@ -214,6 +220,9 @@ theorem lowK_break {fl X k L B} (h : LowKAt fl X k L B) {d : Nat} (hd : X.brk = 
   | @endSwitch _ _ K hk _ =>
     simp only [SCtx.switchBody, Option.some.injEq] at hd; subst hd
     exact ⟨[], _, K, _, rfl, rfl, hk, rfl, rfl⟩
+  | stmtExpr _ ih =>
+    obtain ⟨bs, k', K', X', h₁, h₂, h₃, h₄⟩ := ih hd
+    exact ⟨bs, k', K', X', by simp [C.Cont.breakOut, h₁], h₂, h₃, h₄⟩
 
 /-- `continue`, lowered to `exit d`, leaves the same blocks as the C
 semantics' `continue`, to where the end of the loop's body continues: the
@@ -249,6 +258,9 @@ theorem lowK_continue {fl X k L B} (h : LowKAt fl X k L B) {d : Nat} (hd : X.con
     refine ⟨bs, k', K', X', h₁, ?_, h₃, h₄, h₅, h₆⟩
     show K.exitOut d' = _
     rw [exitOut_kflat]; exact h₂
+  | stmtExpr _ ih =>
+    obtain ⟨bs, k', K', X', h₁, h₂, h₃, h₄⟩ := ih hd
+    exact ⟨bs, k', K', X', by simp [C.Cont.continueAt, h₁], h₂, h₃, h₄⟩
 
 /-- The blocks the activation frees when it returns: those of the
 enclosing blocks, the same in both. -/
@@ -267,6 +279,7 @@ theorem lowK_scopes {fl X k L B} (h : LowKAt fl X k L B) : k.scopes = B.scopes :
   | @endSwitch _ _ K _ ih =>
     show _ = K.scopes
     rw [scopes_kflat K]; exact ih
+  | stmtExpr _ ih => simpa [C.Cont.scopes] using ih
 
 /-- A continuation that only the end of the block around a loop's body
 reaches, up to `kflat`. -/
@@ -286,6 +299,7 @@ theorem LowKAt.block_congr {fl X k K₀ K} (h : LowKAt fl X k [] (.block K₀)) 
   | loopForTest hk ht hb hs hK₀ => cases hB; exact .loopForTest hk ht hb hs (he.trans hK₀)
   | loopForNone hk hb hs hK₀ => cases hB; exact .loopForNone hk hb hs (he.trans hK₀)
   | endSwitch hk => cases hB; rw [← he] at hk; exact .endSwitch hk
+  | stmtExpr _ ih => exact .stmtExpr (ih he hL hB)
 
 
 /-! ### The code of an expression runs as a list of statements -/

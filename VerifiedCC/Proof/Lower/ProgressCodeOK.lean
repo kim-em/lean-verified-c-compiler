@@ -243,43 +243,47 @@ theorem switch_stOK {fn : Lc.Func} {X : SCtx} {body n b n' B} {w s} (x : Expr (.
     obtain ⟨y, -, hy⟩ := List.mem_map.1 this
     exact hs.1 y sl hy
 
-theorem lowS_allOK {fn X s n S₀ n' B} (h : LowSAt fl X s n S₀ n') (hc : CtxOK fn X B) : AllOK fn (flatS S₀) B := by
-  cases h with
-  | expr hl => rw [(lowR_plain hl).seqFlat]; exact (lowR_plain hl).allOK
-  | init _ _ hi => rw [flatS_seqList]; exact lowIs_allOK hi
-  | @block _ xs _ _ ss _ _ hx _ =>
+mutual
+theorem lowS_allOK {fn X s n S₀ n' B} (h : LowSAt fl X s n S₀ n') (hc : CtxOK fn X B) : AllOK fn (flatS S₀) B :=
+  match h with
+  | .expr hl => by rw [(lowR_plain hl).seqFlat]; exact (lowR_plain hl).allOK
+  | .stmtExpr _ _ hl => by rw [flatS_seqList]; exact lowSL_allOK hc hl
+  | .init _ _ hi => by rw [flatS_seqList]; exact lowIs_allOK hi
+  | .block (xs := xs) (ss := ss) hx _ => by
     refine AllOK.cons (fun s hs => ?_) AllOK.nil
     have : some s ∈ xs.toList.map X.E.slotOf := by rw [hx]; exact List.mem_map_of_mem hs
     obtain ⟨x, -, hx'⟩ := List.mem_map.1 this
     exact hc.slots.1 x s hx'
-  | ite hc' _ _ => exact ((condS_plain hc').append (Plain.ite _ _ _)).allOK
-  | «while» | doWhile | forTest | forNone => exact AllOK.cons (by trivial) AllOK.nil
-  | brk hk => exact AllOK.cons (hc.brk _ hk) AllOK.nil
-  | cont hk => exact AllOK.cons (hc.cont _ hk) AllOK.nil
-  | retSome hl =>
+  | .ite hc' _ _ => ((condS_plain hc').append (Plain.ite _ _ _)).allOK
+  | .while .. | .doWhile .. | .forTest .. | .forNone .. => AllOK.cons (by trivial) AllOK.nil
+  | .brk hk => AllOK.cons (hc.brk _ hk) AllOK.nil
+  | .cont hk => AllOK.cons (hc.cont _ hk) AllOK.nil
+  | .retSome hl => by
     show AllOK fn (flatS (seqList _) ++ [_]) B
     rw [(lowR_plain hl).seqFlat]; exact (lowR_plain hl).allOK.append (AllOK.cons (by trivial) AllOK.nil)
-  | retNone => exact AllOK.cons (by trivial) AllOK.nil
-  | null => exact AllOK.nil
-  | switch hv hb =>
+  | .retNone => AllOK.cons (by trivial) AllOK.nil
+  | .null => AllOK.nil
+  | .switch hv hb => by
     cases hv with
     | mk hl =>
       show AllOK fn (flatS (seqList _) ++ [_]) B
       rw [(lowR_plain hl).seqFlat]
       exact (lowR_plain hl).allOK.append (AllOK.cons (switch_stOK _ hb hc.slots) AllOK.nil)
-  | case _ | dflt _ | label _ _ => exact AllOK.cons trivial AllOK.nil
-  | goto hl => exact AllOK.cons (hc.slots.2 _ _ hl) AllOK.nil
+  | .case .. | .dflt .. | .label .. => AllOK.cons trivial AllOK.nil
+  | .goto hl => AllOK.cons (hc.slots.2 _ _ hl) AllOK.nil
 
 theorem lowSL_allOK {fn X B} (hc : CtxOK fn X B) :
     ∀ {ss n sts n'}, LowSLAt fl X ss n sts n' → AllOK fn (sts.flatMap flatS) B
   | _, _, _, _, .nil => AllOK.nil
   | _, _, _, _, .cons hs hss => by rw [List.flatMap_cons]; exact (lowS_allOK hs hc).append (lowSL_allOK hc hss)
+end
 
 theorem lowK_allOK {fn X k L B} (h : LowKAt fl X k L B) (hs : SlotsDecl fn X.E) : AllOK fn L B := by
   induction h with
   | stop => exact AllOK.nil
   | seq hsl hk ih => exact (lowSL_allOK ((LowKAt.seq hsl hk).ctxOK hs) hsl).append (ih hs)
   | endBlock | loopWhile | loopDo | loopForTest | loopForNone | endSwitch => exact AllOK.nil
+  | stmtExpr _ ih => exact ih hs
 
 /-- What the lowered code runs after C has ended a loop's body
 (`StR.ahead`). -/
@@ -291,6 +295,7 @@ theorem lowK_block_allOK {fn X k L B} (h : LowKAt fl X k L B) (hs : SlotsDecl fn
     intro hL K₀ hB
     exact ih hs (List.append_eq_nil_iff.1 hL).2 K₀ hB
   | endBlock => intro _ _ h; cases h
+  | stmtExpr _ ih => exact ih hs
   | loopWhile _ _ _ hK₀ => intro _ K₀ h; cases h; rw [hK₀]; exact AllOK.nil
   | loopDo _ _ ht hK₀ =>
     intro _ K₀ h; cases h; rw [hK₀]; exact (testS_plain ht).allOK
