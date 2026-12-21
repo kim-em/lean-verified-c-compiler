@@ -857,7 +857,9 @@ freestanding link's `main` check, `CLinkCheck.mainProblem`, refuses
 first; and a link that seems to have discarded every unit it includes
 is refused, `ImageCheck.allDiscarded`), a link that includes none of the
 recorded units (an archive of lean-cc's units of which it took no
-member), or whose kept units have no code or data. In each such executable link
+member), or whose kept units have no code or data (a kept unit whose
+only definitions are common symbols is not one of these: its commons
+are checked, through the link's evidence, docs/design/COMMON-EVIDENCE.md). In each such executable link
 the driver notes on standard error that the check was not run, or
 refuses the link under `-fvcc-require-image-check`; a `-shared` link
 refuses each of these cases, and static and lazy links, outright (any
@@ -1761,7 +1763,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   excludes them (`Bridge.StartMem.noOther`), and admitting them needs the
   layout to know the foreign writable data. A declaration (not a
   definition) of a `const` object, `const volatile` included, is
-  read-only in `Lc.Global`, as its C block is (`C.objKind`): a store to
+  read-only in `Lc.Global`, as its C block is (`InitBlock.objEnv`, or its
+  declared type, `C.ConstAt`): a store to
   it is undefined in C and refused by `Mx`, and a foreign definition in
   read-only memory satisfies it. Only a `const` object is read-only
   (`Lower.global`: a `const` type, `C.constObj`, and the frontend's

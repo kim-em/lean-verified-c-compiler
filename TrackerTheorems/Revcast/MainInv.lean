@@ -166,7 +166,7 @@ with `MInv`, makes the call for `ch`, back with `MInv` and the blocks
 below `b + 2` as they were (`reach_putchar`). -/
 theorem reach_pcReadyM (hL : MLink L E u) (hW : ∀ c, PutW c → W c) (hi : MInv L E u b M)
     {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos} {e : Ast.Expr} (he : e.ty.ty = .int .int) {w : Int}
-    {ch : Char} (hch : charArg ch = BitVec.ofInt 32 w) {fpa : Footprint} (hfa : Reads fpa)
+    {ch : Char} (hch : charArg ch = BitVec.ofInt 32 w) {fpa : Footprint}
     (hP : ∀ p, WritesPre [ch] p → P (log ++ p))
     (hk : ∀ evs M', Writes [ch] evs → MInv L E u b M' → (∀ c, M'.blocks c = M.blocks c) →
       Reach (openLTS L E) (fun c => P c.2) W Q (.stmt .null K (mA u b) [] M', log ++ evs)) :
@@ -179,7 +179,7 @@ theorem reach_pcReadyM (hL : MLink L E u) (hW : ∀ c, PutW c → W c) (hi : MIn
   have hP₀ : P log := by simpa using hP [] ⟨[], [ch], [], rfl, .nil, .inl rfl⟩
   have hok : ∃ h t' knr, ExtCallOK L E M (mA u b).unit "putchar" pcFty [e.ty.ty] [.int w] h t' knr := by
     rw [he]; exact hi.ext.callOK hd₀ rfl _
-  refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa hi.pc he (by rw [hT]; rfl)
+  refine reach_putchar hW hL.contract hL.noret notAsm_discard hi.pc he (by rw [hT]; rfl)
     (by rw [hT]; rfl) rfl (by rw [hT]; rfl) hok hi.ok.envClosed hi.ok.sharedResolved hP₀ ?_ ?_
   · intro sp
     rw [← hch]

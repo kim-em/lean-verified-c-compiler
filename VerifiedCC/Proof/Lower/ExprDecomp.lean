@@ -148,7 +148,7 @@ whose result goes to the temporary `n₂` after the operands'
   | call {fl fn args fty gen ty kf ks n callee n₁ vs n₂ sig dst r n'} : MCalleeAt X G ρ m fl kf n [] callee n₁ →
       MArgsAt X G ρ m fl ks n₁ [] vs n₂ → sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → CallRes sig dst n₂ r n' →
       ArgsTy fl args.toList vs → CalleeOf X fn callee →
-      OwnAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n [.instr (.call dst callee sig vs)] r n'
+      OwnAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n [.instr (.call dst callee { sig with vaTys := vaTysOf fty args } vs)] r n'
   -- The floats slice (`fl = true`; `MRAt`'s floating constructors, their
   -- operands' code all run).
   /-- A conversion involving a floating type: its `FltConvR` statement. -/
@@ -912,18 +912,18 @@ theorem dec_copy {d s k ty ks n ca pd ps v n₁ nm fe} (hv : Frontend.Slice.memc
       (∀ ρ' m' ks' c, MArgsAt X G ρ' m' fl ks' n c [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
         AgreeBelow n ρ ρ' →
         MRAt X G ρ' m' fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ([] ++ ks')) n
-          (c ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)]) (some ⟨.ptr, pd⟩) n₁) →
+          (c ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])]) (some ⟨.ptr, pd⟩) n₁) →
       DecompAt L a X G Y ρ m fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ([] ++ ks)) n ca
-        (fun ρ' m' e c => MRAt X G ρ' m' fl e n (c ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)])
+        (fun ρ' m' e c => MRAt X G ρ' m' fl e n (c ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])])
           (some ⟨.ptr, pd⟩) n₁))
     (hg : GR L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks))
     (ht : TRAt Y fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks)) :
     DecompAt L a X G Y ρ m fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n
-      (ca ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)]) (MRPAt X G fl n (some ⟨.ptr, pd⟩) n₁) := by
+      (ca ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])]) (MRPAt X G fl n (some ⟨.ptr, pd⟩) n₁) := by
   by_cases h0 : ca = []
   · subst h0; simpa using DecompAt.own (.copy (.start hv hargs)) hg ht
   · have d := dargs h0 fun ρ' m' ks' c h _ => by simpa using MRAt.memcpy hv h
-    have := DecompAt.lift IsCtx.id (Nat.le_refl _) d (rest := [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)])
+    have := DecompAt.lift IsCtx.id (Nat.le_refl _) d (rest := [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])])
       (Q := MRPAt X G fl n (some ⟨.ptr, pd⟩) n₁) fun _ _ _ _ hp _ => hp
     simpa using this
 
@@ -935,7 +935,7 @@ theorem dec_assignAggOp {lv e cf fe rp rty c' l' ty kl ke n p n₁ ce q n₂ k s
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
     (ht : TRAt Y fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])) :
     DecompAt L a X G Y ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])
-      n (ce ++ [.instr (.copy p q sz)]) (MRPAt X G fl n none n₂) := by
+      n (ce ++ [.instr (.copy p q sz (Compile.aggPad X.T X.P.composites k sz))]) (MRPAt X G fl n none n₂) := by
   by_cases h0 : ce = []
   · subst h0; simpa using DecompAt.own (.copy (.aggOp hk hl he hz)) hg ht
   · have hK : IsCtx (fun x => C.RExpr.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
@@ -985,7 +985,7 @@ theorem dec_assignAgg {lv e cf fe rp rty c' l' ty kl n cl p n₁ ce q n₂ k sz}
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]))
     (ht : TRAt Y fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])) :
     DecompAt L a X G Y ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])
-      n (cl ++ ce ++ [.instr (.copy p q sz)]) (MRPAt X G fl n none n₂) := by
+      n (cl ++ ce ++ [.instr (.copy p q sz (Compile.aggPad X.T X.P.composites k sz))]) (MRPAt X G fl n none n₂) := by
   by_cases h0 : cl = []
   · subst h0
     have hkid : C.kidsOf (.conv .lvalue e cf fe rp) = some [e] := rfl
@@ -994,7 +994,7 @@ theorem dec_assignAgg {lv e cf fe rp rty c' l' ty kl n cl p n₁ ce q n₂ k sz}
     simpa using dec_assignAggOp hk hl (.src he) hz
       (fun h1 h2 h3 => de h1 (gr_src h2) (tr_src h3)) hg' ht'
   · exact (DecompAt.lift (isCtx_two_left _ _ _) (Nat.le_refl _) (da h0 (gr_kid hg (by simp)) (tr_kid ht (by simp)))
-      (rest := ce ++ [.instr (.copy p q sz)]) fun ρ' m' e' c h _ => by
+      (rest := ce ++ [.instr (.copy p q sz (Compile.aggPad X.T X.P.composites k sz))]) fun ρ' m' e' c h _ => by
         simpa using MRAt.assignAgg (cf := cf) (fe := fe) (rty := rty) (c' := c') (l' := l') (ty := ty) hk h he hz).code
       (by simp)
 
@@ -1090,6 +1090,10 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
     DecompAt L a X G Y ρ m fl (.src e) n code (MRPAt X G fl n r n')
   | _, _, _, _, _, _, .intConst _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .sizeofType _, hc, _, _ | _, _, _, _, _, _, .alignofType _, hc, _, _ => absurd rfl hc
+  | _, _, _, _, _, _, .vload _ _ _ hw _, _, hg, _ | _, _, _, _, _, _, .vassign _ _ _ _ hw _, _, hg, _
+  | _, _, _, _, _, _, .vcompound _ _ _ _ _ _ _ hw, _, hg, _ | _, _, _, _, _, _, .vptrCompound _ _ _ _ hw _, _, hg, _
+  | _, _, _, _, _, _, .vincDec _ _ _ _ _ hw, _, hg, _ | _, _, _, _, _, _, .vptrIncDec _ _ hw _, _, hg, _ =>
+    (ge_not_volNode hg hw).elim
   | _, _, _, _, _, _, .load hl hs hal, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_load (.src hl) hs hal (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .arrayDecay hl, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>

@@ -292,8 +292,8 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     obtain ⟨-, ⟨blkc, hbc, halc, hkc⟩⟩ := hi₃.inv.pb
     refine Exec.reach (exec_call1 notAsm_discard (refBlock_global (a := mAt u b c) hL.pl.resolvePc)
       (pv_digitV hT hi₃.inv.cv (by omega) (by omega) ld') _ .src) hP₀ ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
-    refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl
+    rintro _ ⟨fpa, -, rfl⟩
+    refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
       (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₃.inv.ext.callOK hd₀ rfl _) hi₃.inv.ok.envClosed hi₃.inv.ok.sharedResolved hP₀
       ?_ ?_
     · intro sp
@@ -313,8 +313,8 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     obtain ⟨-, ⟨blkc, hbc, halc, hkc⟩⟩ := hi₄.inv.pb
     refine Exec.reach (exec_call1 notAsm_discard (refBlock_global (a := mAt u b c) hL.pl.resolvePc) (v := 32) rfl _
       .src) hPa ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
-    refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl
+    rintro _ ⟨fpa, -, rfl⟩
+    refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
       (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₄.inv.ext.callOK hd₀ rfl _) hi₄.inv.ok.envClosed hi₄.inv.ok.sharedResolved hPa
       ?_ ?_
     · intro sp
@@ -352,7 +352,7 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     rintro _ ⟨fpa, hfa, rfl⟩
     have hz0 : -2 ^ 63 ≤ reported j := by omega
     have hz1 : reported j < 2 ^ 63 := by omega
-    refine reach_ready1_internal notAsm_discard hfa (pl_callsInternal hL.pl hi₅.inv.pb)
+    refine reach_ready1_internal notAsm_discard (pl_callsInternal hL.pl hi₅.inv.pb)
       ⟨_, pl_callStep hL.pl rfl hi₅.inv.ok hi₅.inv.pb rfl hz0 hz1 hfa⟩ hPb fun st hs => ?_
     rw [pl_callStep_inv hL.pl hi₅.inv.pb hz0 hz1 hs]
     refine hp hW (reported j) ⟨by omega, by omega⟩ _ _ _ hi₅.inv.ok hi₅.inv.ext hi₅.inv.pb (fun p hp' => ?_)
@@ -375,8 +375,8 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     obtain ⟨-, ⟨blkc, hbc, halc, hkc⟩⟩ := hi₆.inv.pb
     refine Exec.reach (exec_call1 notAsm_discard (refBlock_global (a := mAt u b c) hL.pl.resolvePc) (v := 10) rfl _
       .src) (by simpa only [List.append_assoc] using hPc) ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
-    refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl
+    rintro _ ⟨fpa, -, rfl⟩
+    refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
       (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₆.inv.ext.callOK hd₀ rfl _) hok₃.envClosed hok₃.sharedResolved
       (by simpa only [List.append_assoc] using hPc) ?_ ?_
     · intro sp

@@ -77,7 +77,8 @@ theorem eval_conv_inv {w s w' s'} {e : Expr (.int w s)} {v : C.Val}
 theorem ptrConv_conv {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType}
     {kp ki : C.RExpr} {n n₁ n₂ n₃ : Nat} {vp : Expr .ptr} {vi : AExpr} {cx : List St} {x : Expr .ptr}
     {s : St} {rest : List St}
-    (henv : NodeEnv X G L a m) (hg : GR L a (.op (.ptrAdd p i sz sub) ty [kp, ki]))
+    (henv : NodeEnv X G L a (.op (.ptrAdd p i sz sub) ty [kp, ki]) m)
+    (hg : GR L a (.op (.ptrAdd p i sz sub) ty [kp, ki]))
     (ht : TRAt Y fl (.op (.ptrAdd p i sz sub) ty [kp, ki]))
     (hmp : MRAt X G ρ m fl kp n [] (some ⟨.ptr, vp⟩) n₁) (hmi : MRAt X G ρ m fl ki n₁ [] (some vi) n₂)
     (hx : PtrAddR vp sz vi sub n₂ cx x n₃) (hvi : ValOk i.ty (some vi)) (hc : s :: rest = cx) :

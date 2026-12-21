@@ -127,14 +127,17 @@ class Config:
         return [o]
 
     def lexical_allow(self):
-        """The lexical fallback checks the first slice, as the real check
-        does: an opt-in future-slice feature (fnptr) is generated but never
-        allowed into it; the integer types (ints), the byte swaps and
-        bit counts (bits), __builtin_memcpy (memcpy), the qualifiers
-        const and restrict (const), void * (voidptr) and char and
-        unsigned char arrays initialised from string literals, with
-        sizeof of a literal (strinit), are in it."""
-        return tuple(f for f in ("ints", "bits", "memcpy", "const", "voidptr", "strinit") if f in self.features)
+        """The lexical fallback approximates the real check for the
+        generated forms (it is lexical: `int (*p)() = g;` passes its
+        fnptr allowance and fails intake, see the reducer guard below):
+        the integer types (ints), the byte swaps and bit counts (bits),
+        __builtin_memcpy (memcpy), the qualifiers const and restrict
+        (const), void * (voidptr), char and unsigned char arrays
+        initialised from string literals, with sizeof of a literal
+        (strinit), and function pointers, parameters included (fnptr,
+        since fn-ptr F3b-i), are in it."""
+        return tuple(f for f in ("ints", "bits", "memcpy", "const", "voidptr", "strinit", "fnptr")
+                     if f in self.features)
 
     def lexical_unreducible(self):
         """Why a case of this run cannot be reduced under the lexical
@@ -148,8 +151,11 @@ class Config:
         a +voidptr case is reduced under the real slice check only. So is
         a +strinit case: the strinit allowance admits its forms in
         contexts the intake refuses (see `check_slice.strinit_ok`; a
-        `sizeof LIT` call in an array bound, a declaration jumped over)."""
-        for f in ("voidptr", "strinit"):
+        `sizeof LIT` call in an array bound, a declaration jumped over).
+        So is a +fnptr case: the fnptr allowance admits an unprototyped
+        pointer type, `int (*p)() = g;`, which C17 allows (6.7.6.3p15)
+        and the intake refuses (`Slice.Ty.fn` is prototyped)."""
+        for f in ("voidptr", "strinit", "fnptr"):
             if self.slice_argv is None and f in self.features:
                 return f"a +{f} case is reduced only under the real slice check (lean-cc -fsyntax-only)"
         return None
@@ -448,51 +454,9 @@ def crash_in(text):
 # the column (gcc's -fno-show-column, which --cc may pass); never a
 # warning's text, nor a source excerpt (tool_lines).
 CUT_DIAG = re.compile(r"^" + TOOL_HEADER + FIRST_LOC + r"(fatal )?error: ")
-# lean-cc's refusal, as `-c` only prints it, of a hidden library name
-# (Driver/CUnit.lean's hiddenLibraryRefusal, for the input PATH and the
-# name N): `lean-cc: PATH: N` HIDDEN_LIB_BEFORE `outside the verified
-# subset` HIDDEN_LIB_AFTER ` [driver.hidden-library]` (harness_test.py
-# checks the texts against the driver's).
-HIDDEN_LIB_BEFORE = " would be hidden (by -fvisibility=hidden or a visibility attribute), which is "
-HIDDEN_LIB_AFTER = (
-    ": it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins "
-    "call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set "
-    "that contains the names GCC may emit calls of on its own (memset, say), whose undefined symbol GCC 11 makes "
-    "default, so the linked visibility would depend on GCC's code (issue #245, docs/COMPLETENESS.md); rename it, "
-    "or make its effective visibility default: replace an explicit visibility(\"hidden\") with "
-    "visibility(\"default\"), and under -fvisibility=hidden give a definition without an attribute "
-    "visibility(\"default\")")
-
-
-# The frontend's refusal (Driver/Frontend.lean, hiddenCallTarget) of an
-# explicit visibility("hidden") on such a name: `lean-cc: PATH: `
-# FE_HIDDEN_BEFORE `N is outside the verified subset` FE_HIDDEN_AFTER
-# ` [driver.hidden-library]`.
-FE_HIDDEN_BEFORE = 'the visibility("hidden") of '
-FE_HIDDEN_AFTER = (
-    ": it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins "
-    "call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set "
-    "that contains the names GCC may emit calls of on its own (it can lower a loop to a call of memset or memcpy and "
-    "discard a call the source writes, and it calls libgcc's helpers), and GCC 11 gives the undefined symbol of such "
-    "a call default visibility whatever the declaration's attribute, so the object's visibility of such a name could "
-    "depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute or replace it with "
-    "visibility(\"default\") (under -fvisibility=hidden, a definition without an attribute is hidden too: give it "
-    "visibility(\"default\"))")
-
-
-def hidden_lib_refusal(line, src):
-    """Is LINE, in full, lean-cc's hidden-library refusal of SRC (the
-    object's, CUnit's, or the frontend's of an explicit attribute)?"""
-    head = f"lean-cc: {src}: "
-    ident = r"[A-Za-z_][A-Za-z0-9_]*"
-    tail = HIDDEN_LIB_BEFORE + "outside the verified subset" + HIDDEN_LIB_AFTER + " [driver.hidden-library]"
-    fe_tail = " is outside the verified subset" + FE_HIDDEN_AFTER + " [driver.hidden-library]"
-    if not (src and line.startswith(head)):
-        return False
-    if line.endswith(tail) and re.fullmatch(ident, line[len(head):-len(tail)]):
-        return True
-    return (line.startswith(head + FE_HIDDEN_BEFORE) and line.endswith(fe_tail)
-            and re.fullmatch(ident, line[len(head) + len(FE_HIDDEN_BEFORE):-len(fe_tail)]) is not None)
+# lean-cc's hidden-library refusals (harness.hidden_lib_refusal).
+HIDDEN_LIB_BEFORE, HIDDEN_LIB_AFTER = harness.HIDDEN_LIB_BEFORE, harness.HIDDEN_LIB_AFTER
+FE_HIDDEN_BEFORE, FE_HIDDEN_AFTER = harness.FE_HIDDEN_BEFORE, harness.FE_HIDDEN_AFTER
 
 
 def compile_refusal(st, text, src):
@@ -503,18 +467,12 @@ def compile_refusal(st, text, src):
     lines = [l for l in text.split("\n") if l.strip()]
     if lines and harness.DRIVER_REFUSED.match(lines[-1]):
         lines = lines[:-1]
-    if len(lines) >= 4 and VERBOSE_BANNER.match(lines[0]) and lines[1:3] == VERBOSE_NEXT:
-        # (-v's banner, with the host's version line, and its steps.)
-        lines = [l for l in lines[4:] if not VERBOSE_STEP.match(l)]
+    # (-v's banner, with the host's version line, and its steps.)
+    lines = harness.strip_verbose(lines)
     return (st == 1 and bool(lines) and nonfatal_only(lines[:-1])
-            and (bool(harness.subset_reason(lines[-1], src)) or hidden_lib_refusal(lines[-1], src)))
+            and bool(harness.subset_reason(lines[-1], src)))
 
 
-# lean-cc -v's preamble (Driver/Build.lean's verboseBanner) and its
-# steps (showStep, a space and the command).
-VERBOSE_BANNER = re.compile(r"^lean-cc version \S+ \(lean-verified-c-compiler\)$")
-VERBOSE_NEXT = ["Target: x86_64-pc-linux-gnu", "Host toolchain (preprocessing, assembly and linking):"]
-VERBOSE_STEP = re.compile(r"^ \S")
 UNLOCATED_NONFATAL = re.compile(r"^lean-cfront: (warning|note): ")
 ID_END = re.compile(r" \[[a-z0-9.-]+\]$")
 
@@ -995,7 +953,7 @@ def resolve_slice(a, scratch):
     argv = harness.slice_argv(a.slice_check)
     st, why = harness.probe_slice(argv, scratch)
     if st == "ready":
-        print(f"difftest: slice check: {' '.join(argv)} -fsyntax-only")
+        print(f"difftest: slice check: {' '.join(argv)} -fsyntax-only FILE {' '.join(harness.CODE_MODEL_CC)}")
         return argv
     if a.slice == "on" or st == "broken" and (a.slice_check or os.environ.get("SLICE_CHECK")):
         print(f"difftest: --slice on, but the slice check is {st}: {why}", file=sys.stderr)

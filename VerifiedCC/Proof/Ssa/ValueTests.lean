@@ -126,12 +126,12 @@ def memF : C.Mem := C.SemTests.mem1 fBlk
 def evF : C.Event := .callIn 64 [] [] 0 0
 
 theorem track_entry {f : Func} (hname : f.name.name = "f") (hsig : f.abiParams = []) (hps : f.params = [])
-    {eb : Block} (heb : f.block f.entry = some eb) :
+    (hva : f.va = none) {eb : Block} (heb : f.block f.entry = some eb) :
     Track [unitOf f] {} memF (.run eb.body eb.term (Act.start 0 f (fun _ => none) []) [] memF, [evF]) [(f.entry, 0)] := by
   have hs : Step instrSem [unitOf f] {} [] (.wait [] memF) (some evF)
       (.run eb.body eb.term (Act.start 0 f (fun _ => none) []) (recordEv [] evF) memF) :=
     Step.callIn (m₂ := memF) (vs := []) (σ := fun _ => none) (m₃ := memF) (bs := []) trivial
-      ⟨0, fBlk, "f", rfl, rfl, rfl, rfl, rfl, by simp [funcIn, unitOf, hname]⟩ .nil (by rw [hsig]; exact .nil)
+      ⟨0, fBlk, "f", rfl, rfl, rfl, rfl, rfl, by simp [funcIn, unitOf, hname], hva⟩ .nil (by rw [hsig]; exact .nil)
       (by rw [hps]; exact .nil) heb (fun ⟨_, _, _, _, _, _, _, hlt, _⟩ => absurd hlt (Nat.lt_irrefl 0))
   exact Track.step Track.start ⟨hs, rfl⟩
 
@@ -147,7 +147,7 @@ the execution's point `(0, 2)` the value lemma gives `y = x + 1 = 3`. -/
 theorem vf_reach (hssa : SsaInt (unitOf vf)) :
     ∃ a₂ : Act, Track [unitOf vf] {} memF (.run [] vfTerm a₂ [] memF, [evF]) [(0, 2)] ∧
       a₂.temps ⟨.cint, y⟩ = .int 3 ∧ e1.eval (a₂.ctx [unitOf vf]) a₂.temps = some (a₂.temps ⟨.cint, y⟩) :=
-  vf_run (singleton_ssa hssa) rfl (track_entry (eb := blk [] vfBody vfTerm) rfl rfl rfl rfl)
+  vf_run (singleton_ssa hssa) rfl (track_entry (eb := blk [] vfBody vfTerm) rfl rfl rfl rfl rfl)
 
 /-- **`vg` from the start**: called in, it runs `x := 2` and its jump;
 at the execution's point `(1, 0)`, block 1 is reachable and the entry's
@@ -155,7 +155,7 @@ equation, in scope by dominance, gives `x = 2`. -/
 theorem vg_reach (hssa : SsaInt (unitOf vg)) :
     ∃ a : Act, Track [unitOf vg] {} memF (.run [] (.ret (some ⟨.cint, tx⟩)) a [] memF, [evF]) [(1, 0)] ∧
       Reachable vg 1 ∧ a.temps ⟨.cint, x⟩ = .int 2 := by
-  have t₀ := track_entry (f := vg) (eb := blk [] [.op (.set x (c 2))] (go 1)) rfl rfl rfl rfl
+  have t₀ := track_entry (f := vg) (eb := blk [] [.op (.set x (c 2))] (go 1)) rfl rfl rfl rfl rfl
   let a₀ := Act.start 0 vg (fun _ => none) []
   let a₁ : Act := { a₀ with temps := a₀.temps.set ⟨.cint, x⟩ (.int 2) }
   let blk₁ : Block := blk [] [] (.ret (some ⟨.cint, tx⟩))

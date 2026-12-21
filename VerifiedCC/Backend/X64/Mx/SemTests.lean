@@ -135,7 +135,7 @@ private def slotTy : Nat → LeanCFrontend.Ast.QualType
 /-- `inc(x) = x + 1`, at 32 bits. -/
 def incF : Func :=
   { name := { name := "inc" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }], params := [(.b32, r 0)], entry := 0, blocks := [(0, incB)] }
+    slots := [{ id := 0, size := 8, align := 8, type := slotTy 8 }], params := [(.b32, r 0)], entry := 0, blocks := [(0, incB)] }
 
 /-- `deep()` calls `inc`; its frame is large. -/
 def deepF : Func :=
@@ -421,7 +421,7 @@ theorem vol_unresolved_wrong :
 /-- A function of the one instruction `i`, with slot 0 declared. -/
 def oneF (i : Instr) : Func :=
   { name := { name := "one" }, sig := { params := [], ret := none },
-    slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }], params := [], entry := 0,
+    slots := [{ id := 0, size := 8, align := 8, type := slotTy 8 }], params := [], entry := 0,
     blocks := [(0, { params := [], body := [i], term := .ret none })] }
 
 /-- A volatile access may name only declared slots (`Instr.slots`): its

@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsCallSpecBase
 import VerifiedCC.C.SemTestsEnumAbi
 import VerifiedCC.C.SemTestsVarargs
@@ -694,9 +695,9 @@ theorem h_total {stk m log fa args ops lo top} (hs : CallerStack stk) (hw : MInv
 /-- `h` keeps every invariant `Inv` that holds after the call's
 operations, where those leave the baseline invariant, and that resolving
 the shared bytes' dead fragments (`Mem.RevealShared`) and recording a
-return's mask (`Mem.recordRet`) keep: it never yields, and its return
+return's mask and view (`Mem.recordRet`) keep: it never yields, and its return
 shares nothing new, so it returns in the memory it started in, with the
-shared dead fragments resolved and the return's mask recorded. The return `KeepsInv.ret` asks about is the invocation's
+shared dead fragments resolved and the return's mask and view recorded. The return `KeepsInv.ret` asks about is the invocation's
 own (`invDepth 0 t = some 0`): a later call's return need not keep
 `Inv` (`h_keeps_flag`). -/
 theorem h_keeps_of {Inv : Mem → Prop} {stk m log fa args ops lo top} (hs : CallerStack stk)
@@ -750,7 +751,7 @@ def hBlk : Block := blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 64) t
 
 /-- `h`'s block and a second block `b₁`. -/
 def hMem2 (b₁ : Block) : Mem :=
-  { blocks := fun b => if b = 0 then some hBlk else if b = 1 then some b₁ else none, next := 2, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some hBlk else if b = 1 then some b₁ else none, next := 2, clock := 1, retMasks := [], handoffViews := [],
     ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem hMem2_block {b₁ : Block} {b : BlockId} {blk : Block} (h : (hMem2 b₁).blocks b = some blk) :
@@ -799,7 +800,7 @@ theorem hMem2_target (b₁ : Block) : CallInTarget LH (hMem2 b₁) 64 0 hF hBody
 /-- A 16-byte buffer the environment announced at `0x7f00`. -/
 def stkBuf : Block :=
   { size := 16, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x7f00, exposed := true,
-    born := 0, died := none, shared := true, owner := .envHeap, volatile := [], kind := .object true, ty := .unknown }
+    born := 0, died := none, shared := true, owner := .envHeap, kind := .object true, ty := .unknown }
 
 theorem stkBuf_meets : (hMem2 stkBuf).EnvMeets 0x7000 0x8000 :=
   ⟨1, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩
@@ -1001,14 +1002,14 @@ theorem envPlace_needs_label : ¬ EnvPlaceStep {} (.wait [] SemTestsDeep.mFr, []
 /-- A shared `char` 0, at the fragment's address in `mFr`. -/
 def intSh : Block :=
   { size := 1, align := 1, contents := fun _ => .int 0, alive := true, addr := some (Mem.addrBound - 8),
-    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := fxChar }
+    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, ty := fxChar }
 
 /-- `mFr` with `intSh` as block 3, overlapping the fragment (a memory no
 placement makes consistent, which `EnvPlaceStep` is stated for). -/
 def mFrI : Mem :=
   { blocks := fun b => if b = 0 then some SemTestsDeep.bigSh else if b = 1 then some SemTestsDeep.fragSh
       else if b = 2 then some SemTestsDeep.oneBlk else if b = 3 then some intSh else none,
-    next := 4, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 4, clock := 1, retMasks := [], handoffViews := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem mFrI_no_reveal : ¬ ∃ m' a, mFrI.Reveal 2 m' a := by
   rintro ⟨m', a, h⟩
@@ -1139,7 +1140,7 @@ theorem flagMem_minv : MInv (hMem2 flagBlk) := hMem2_minv rfl rfl rfl rfl
 def flagSet : Mem := (hMem2 flagBlk).update 1 (Mem.setBytes flagBlk 0 [.int 1])
 
 theorem flag_write {A : Nat → Prop} : (hMem2 flagBlk).EnvOps A [.write 128 1] flagSet :=
-  .write (b := 1) (blk := flagBlk) (base := 128) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ rfl .nil
+  .write (b := 1) (blk := flagBlk) (base := 128) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ (by writable_bytes) .nil
 
 /-- `h` is still the target at 64 after the write. -/
 theorem flagSet_target : CallInTarget LH flagSet 64 0 hF hBody :=
@@ -1261,7 +1262,7 @@ def unplacedBlk : Block := blk0 (fxBytes Mem.addrBound) Mem.addrBound 1 (.object
 def ucMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "cb") .unit (some 64) true)
       else if b = 1 then some unplacedBlk else none,
-    next := 2, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 open SemTestsEnumAbi in
 theorem ucMem_target {u d body} (ht : CallInTarget LUc ucMem 64 u d body) : u = 0 ∧ d = cbDecl ∧ body = cbBody := by
@@ -1358,7 +1359,7 @@ theorem p_admits : CallAdmits LP EnvSpec.any (fnMem "p") 64 [.mk 32 7] [] := by
   rcases ha with ⟨-, hl⟩ | ⟨hm⟩
   all_goals try exact nomatch hm
   obtain ⟨rfl, rfl⟩ := p_decode hl
-  have hc : Mem.Consistent ((fnMem "p").alloc 4 4 (LP.declTy 0 pN.var.type) [] (localKind intTy) .unit false).1 (fun b => if b = 0 then 64 else 128) := by
+  have hc : Mem.Consistent ((fnMem "p").alloc 4 4 (LP.declTy 0 pN.var.type) (.object true) .unit false).1 (fun b => if b = 0 then 64 else 128) := by
     refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [Mem.alloc, Mem.update, fnMem, mem1]⟩
     · by_cases h0 : b = 0
       · subst h0; simp [Mem.alloc, Mem.update, fnMem, mem1] at hb; subst hb; simp [blk0, Block.Fits, Mem.addrBound]
@@ -1417,16 +1418,16 @@ theorem pUMem_target {fa u d body} (ht : CallInTarget LP pUMem fa u d body) : fa
 65, so no binding of `p`'s parameter exists. -/
 theorem pU_no_bind {vs} : ¬ ∃ a' m₃ bs, BindParams LP (Act.start 0 pF pBody) pUMem pBody.params.toList vs a' m₃ bs := by
   rintro ⟨a', m₃, bs, hb⟩
-  have key : ∀ n ty vr k pl, ¬ Mem.Consistent (pUMem.alloc n pN.var.align ty vr k .unit false).1 pl := by
-    intro n ty vr k pl ⟨hc, _, hk⟩
+  have key : ∀ n ty k pl, ¬ Mem.Consistent (pUMem.alloc n pN.var.align ty k .unit false).1 pl := by
+    intro n ty k pl ⟨hc, _, hk⟩
     have h1 := (hc 1 _ (by simp [Mem.alloc, Mem.update, pUMem, fnMem, mem1]; rfl)).1
     have h2 := hk ⟨.blk 1 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, pUMem])
     simp [Mem.locOf, pN] at h1 h2
     omega
   cases hb with
-  | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ _ pl hc
-  | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ _ pl hc
-  | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ _ pl hc
+  | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
 
 theorem pU_decode : OfAbiList LP.target (LP.comps 0) (LP.enums 0) pUMem
     (pBody.params.toList.map (·.incoming.ty.nonAtomic)) [.mk 32 7] pUMem [.int 7] :=
@@ -1463,16 +1464,16 @@ placed at 65. -/
 theorem pv_no_bind {vs} :
     ¬ ∃ a' m₃ bs, BindParams LPV (Act.start 0 pvF pvBody) pvMem.bumpAmb pvBody.params.toList vs a' m₃ bs := by
   rintro ⟨a', m₃, bs, hb⟩
-  have key : ∀ n ty vr k pl, ¬ Mem.Consistent (pvMem.bumpAmb.alloc n pvP.var.align ty vr k .unit false).1 pl := by
-    intro n ty vr k pl ⟨hc, _, hk⟩
+  have key : ∀ n ty k pl, ¬ Mem.Consistent (pvMem.bumpAmb.alloc n pvP.var.align ty k .unit false).1 pl := by
+    intro n ty k pl ⟨hc, _, hk⟩
     have h1 := (hc 1 _ (by simp [Mem.alloc, Mem.update, Mem.bumpAmb, pvMem, fnMem, mem1]; rfl)).1
     have h2 := hk ⟨.blk 1 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, Mem.bumpAmb, pvMem])
     simp [Mem.locOf, pvP] at h1 h2
     omega
   cases hb with
-  | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ _ pl hc
-  | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ _ pl hc
-  | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ _ pl hc
+  | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
 
 /-- **`CallAdmits` binds after a decoding that changes the memory**: a
 null argument to `pv` decodes (`pv_decode`, bumping the ambiguity
@@ -1561,16 +1562,16 @@ at 65, so no binding of `p`'s parameter exists. -/
 theorem rk_no_bind {vs} :
     ¬ ∃ a' m₃ bs, BindParams LP (Act.start 0 pF pBody) rkMem₂ pBody.params.toList vs a' m₃ bs := by
   rintro ⟨a', m₃, bs, hb⟩
-  have key : ∀ n ty vr k pl, ¬ Mem.Consistent (rkMem₂.alloc n pN.var.align ty vr k .unit false).1 pl := by
-    intro n ty vr k pl ⟨hc, _, hk⟩
+  have key : ∀ n ty k pl, ¬ Mem.Consistent (rkMem₂.alloc n pN.var.align ty k .unit false).1 pl := by
+    intro n ty k pl ⟨hc, _, hk⟩
     have h1 := (hc 2 _ (by simp [Mem.alloc, Mem.update, rkMem₂, rkMemOf, SemTestsCallInVis.mem]; rfl)).1
     have h2 := hk ⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, rkMem₂, rkMemOf])
     simp [Mem.locOf, pN] at h1 h2
     omega
   cases hb with
-  | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ _ pl hc
-  | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ _ pl hc
-  | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ _ pl hc
+  | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
 
 /-- **`CallAdmits` judges the target after the operations**: from
 `rkMem`, where no call in at 64 can start `p` (its block is not shared),
@@ -1715,7 +1716,7 @@ def hgMem : Mem :=
   { blocks := fun b =>
       if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 64) true)
       else if b = 1 then some (blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 80) true) else none,
-    next := 2, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- `g`'s block and `h`'s both at 64: an arbitrary memory in which a
 call in at 64 may start either. -/
@@ -1723,7 +1724,7 @@ def hgMem64 : Mem :=
   { blocks := fun b =>
       if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 64) true)
       else if b = 1 then some (blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 64) true) else none,
-    next := 2, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- A call in at 64 in `hgMem64` may start `h`. -/
 theorem hg64_h : CallInTarget LHG hgMem64 64 0 hF hBody := ⟨1, _, "h", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -1795,7 +1796,7 @@ to `f` in fragments), with `h` shared at 64 too (block 2). -/
 def fhMem (f : Block) : Mem :=
   { blocks := fun b => if b = 0 then some f else if b = 1 then some bufBlk
       else if b = 2 then some (blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 64) true) else none,
-    next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 open SemTestsCallInVis in
 /-- Reading the buffer's first byte shares `f`, as in `read_shares`. -/
@@ -1849,7 +1850,7 @@ def at64 (k₀ k₁ : BlockKind) : Mem :=
   { blocks := fun b =>
       if b = 0 then some (blk0 (byteTy k₀) 1 1 k₀ .unit (some 64) true)
       else if b = 1 then some (blk0 (byteTy k₁) 1 1 k₁ .unit (some 64) true) else none,
-    next := 2, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- **`SymAddr` tells units apart**: unit 0's static `h` has one
 definition, but at 64 in `at64` a call in may start unit 1's static `h`
@@ -1991,7 +1992,7 @@ def oBuf : Block :=
 def oMemOf (o : Block) (cs : List PlaceCon) (e : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true)
       else if b = 1 then some oBuf else if b = 2 then some o else none,
-    next := 3, clock := 1, retMasks := [], constraints := cs, extDefs := e, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 3, clock := 1, retMasks := [], handoffViews := [], constraints := cs, extDefs := e, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 /-- After the read revealed `o` at `a`, exposed and shared it. -/
 def oAt (cs : List PlaceCon) (e : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) (a : Nat) : Mem :=
   oMemOf { oBlk with addr := some a, exposed := true, shared := true } cs e
@@ -2069,8 +2070,8 @@ where `o` is: no binding of `p`'s parameter exists. -/
 theorem o5_no_bind {vs} :
     ¬ ∃ a' m₃ bs, BindParams LP (Act.start 0 pF pBody) (oAt cs5 (fun _ => none) 68) pBody.params.toList vs a' m₃ bs := by
   rintro ⟨a', m₃, bs, hb⟩
-  have key : ∀ n ty vr k pl, 0 < n → ¬ Mem.Consistent ((oAt cs5 (fun _ => none) 68).alloc n pN.var.align ty vr k .unit false).1 pl := by
-    intro n ty vr k pl hn ⟨hc, hdis, hk⟩
+  have key : ∀ n ty k pl, 0 < n → ¬ Mem.Consistent ((oAt cs5 (fun _ => none) 68).alloc n pN.var.align ty k .unit false).1 pl := by
+    intro n ty k pl hn ⟨hc, hdis, hk⟩
     have h2 := (hc 2 _ (by simp [Mem.alloc, Mem.update, oAt, oMemOf]; rfl)).2.2.2 68 rfl
     have h3 := hk ⟨.blk 3 0, .addr (BitVec.ofNat 64 68), true⟩ (by simp [Mem.alloc, Mem.update, oAt, oMemOf, cs5])
     have hd := hdis 2 3 _ _ (by decide) (by simp [Mem.alloc, Mem.update, oAt, oMemOf]; rfl)
@@ -2082,12 +2083,12 @@ theorem o5_no_bind {vs} :
   | cons hsz _ hpl _ _ =>
     obtain ⟨pl, hc⟩ := hpl
     have hn : _ = some 4 := hsz.symm.trans (by decide)
-    exact key _ _ _ _ pl (by cases hn; decide) hc
+    exact key _ _ _ pl (by cases hn; decide) hc
   | consFlt hsz _ hpl _ _ _ =>
     obtain ⟨pl, hc⟩ := hpl
     have hn : _ = some 4 := hsz.symm.trans (by decide)
-    exact key _ _ _ _ pl (by cases hn; decide) hc
-  | consAgg _ _ _ hn hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ _ pl hn hc
+    exact key _ _ _ pl (by cases hn; decide) hc
+  | consAgg _ _ _ hn hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hn hc
 
 /-- **`CallAdmits` asks about every outcome of the operations**: the read
 reveals `o` at 68 (`o5_read68`), where `n` has no placement
@@ -2150,16 +2151,16 @@ which its alignment 4 rules out: no binding of `p`'s parameter. -/
 theorem fuc_no_bind {vs} :
     ¬ ∃ a' m₃ bs, BindParams LP (Act.start 0 pF pBody) (fucAt 64) pBody.params.toList vs a' m₃ bs := by
   rintro ⟨a', m₃, bs, hb⟩
-  have key : ∀ n ty vr k pl, ¬ Mem.Consistent ((fucAt 64).alloc n pN.var.align ty vr k .unit false).1 pl := by
-    intro n ty vr k pl ⟨hc, _, hk⟩
+  have key : ∀ n ty k pl, ¬ Mem.Consistent ((fucAt 64).alloc n pN.var.align ty k .unit false).1 pl := by
+    intro n ty k pl ⟨hc, _, hk⟩
     have h1 := (hc 2 _ (by simp [Mem.alloc, Mem.update, fucAt, fuAt, SemTestsCallInVis.mem]; rfl)).1
     have h2 := hk ⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, fucAt, cs6])
     simp [Mem.locOf, pN] at h1 h2
     omega
   cases hb with
-  | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ _ pl hc
-  | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ _ pl hc
-  | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ _ pl hc
+  | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
 
 /-- **`CallAdmits` constrains a target callable in only some outcomes**:
 the read reveals `p` at 64 (`fuc_read64`), where it cannot bind
@@ -2193,7 +2194,7 @@ theorem o_inv_used {spec : CallSpec} {log : List Event}
     (hc : ∃ m₁, (oMemOf oBlk [] fun _ => none).EnvOps (EnvSpec.any.area log) [.read 128 68] m₁ ∧
       ContractOK LP EnvSpec.any log m₁ [] (.callIn 64 [.mk 32 7] [.read 128 68] 0 0))
     (hpre : spec.pre ⟨Event.eraseLog ((oMemOf oBlk [] fun _ => none).histView log), [.mk 32 7], [.read 128 68],
-      (oMemOf oBlk [] fun _ => none).sharedView⟩)
+      (oMemOf oBlk [] fun _ => none).sharedView, (oMemOf oBlk [] fun _ => none).lastView⟩)
     (hadm : CallAdmits LP EnvSpec.any (oMemOf oBlk [] fun _ => none) 64 [.mk 32 7] [.read 128 68])
     (hinv : ∀ m₁, (oMemOf oBlk [] fun _ => none).EnvOps (EnvSpec.any.area log) [.read 128 68] m₁ → AtSixtyEight m₁) :
     CallInTotal LP EnvSpec.any spec [] (oMemOf oBlk [] fun _ => none) log 64 [.mk 32 7] [.read 128 68] 0 0 ∧
@@ -2213,7 +2214,7 @@ theorem o_inv_not_every :
 /-- A top-level caller that calls in only when `o` is a shared object at
 68: it permits the outcome of `.read 128 68` that reveals `o` at 68,
 not the one at 324. -/
-def e68 : EnvSpec := { topLevel := fun _ V _ => V.blocks ⟨68, 1, .object true .unit⟩ }
+def e68 : EnvSpec := { topLevel := fun _ _ V _ => V.blocks ⟨68, 1, .object true .unit⟩ }
 
 theorem o_read68 : Mem.ReadOK (oMemOf oBlk [] fun _ => none) 128 68 (oAt [] (fun _ => none) 68) :=
   o_read (o_valid (by decide) (by decide) (.inl (by decide)) (by simp))
@@ -2249,7 +2250,7 @@ theorem o_permit_applies {Inv : Mem → Prop} {sym : Sym} {spec : CallSpec} {log
     (hinv : ∀ m₁, (oMemOf oBlk [] fun _ => none).EnvOps (e68.area log) [.read 128 68] m₁ → Inv m₁)
     (hs : SymAddr LP e68 (oMemOf oBlk [] fun _ => none) [.read 128 68] sym 64)
     (hpre : spec.pre ⟨Event.eraseLog ((oMemOf oBlk [] fun _ => none).histView log), [.mk 32 7], [.read 128 68],
-      (oMemOf oBlk [] fun _ => none).sharedView⟩)
+      (oMemOf oBlk [] fun _ => none).sharedView, (oMemOf oBlk [] fun _ => none).lastView⟩)
     (hadm : CallAdmits LP e68 (oMemOf oBlk [] fun _ => none) 64 [.mk 32 7] [.read 128 68]) :
     CallInTotal LP e68 spec [] (oMemOf oBlk [] fun _ => none) log 64 [.mk 32 7] [.read 128 68] 0 0 ∧
       KeepsInv LP e68 Inv [] (oMemOf oBlk [] fun _ => none) log 64 [.mk 32 7] [.read 128 68] 0 0 :=
@@ -2276,7 +2277,7 @@ block 2, the next block, at 65 (an arbitrary memory). -/
 def pkMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "k") .unit (some 64) true)
       else if b = 1 then some (blk0 .untyped 0 1 (.function (some 0) "p") .unit (some 64) true) else none,
-    next := 2, clock := 1, retMasks := [], constraints := [⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩], ambRep := id,
+    next := 2, clock := 1, retMasks := [], handoffViews := [], constraints := [⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩], ambRep := id,
     vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem pk_block {b : BlockId} {blk : Block} (h : pkMem.blocks b = some blk) :
@@ -2292,21 +2293,21 @@ theorem pk_block {b : BlockId} {blk : Block} (h : pkMem.blocks b = some blk) :
 65, so no binding of `p`'s parameter exists. -/
 theorem pk_p_no_bind {vs} : ¬ ∃ a' m₃ bs, BindParams LPK (Act.start 0 pF pBody) pkMem pBody.params.toList vs a' m₃ bs := by
   rintro ⟨a', m₃, bs, hb⟩
-  have key : ∀ n ty vr k pl, ¬ Mem.Consistent (pkMem.alloc n pN.var.align ty vr k .unit false).1 pl := by
-    intro n ty vr k pl ⟨hc, _, hk⟩
+  have key : ∀ n ty k pl, ¬ Mem.Consistent (pkMem.alloc n pN.var.align ty k .unit false).1 pl := by
+    intro n ty k pl ⟨hc, _, hk⟩
     have h1 := (hc 2 _ (by simp [Mem.alloc, Mem.update, pkMem]; rfl)).1
     have h2 := hk ⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, pkMem])
     simp [Mem.locOf, pN] at h1 h2
     omega
   cases hb with
-  | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ _ pl hc
-  | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ _ pl hc
-  | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ _ pl hc
+  | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
 
 /-- `k`'s `c`, one byte with alignment 1, can be placed at 65: the
 argument 7 binds it. -/
 theorem pk_k_binds : ∃ a' m₃ bs, BindParams LPK (Act.start 0 kF kBody) pkMem kBody.params.toList [.int 7] a' m₃ bs := by
-  have hc : Mem.Consistent (pkMem.alloc 1 1 (LPK.declTy 0 kP.var.type) [] (localKind kP.var.type) .unit false).1
+  have hc : Mem.Consistent (pkMem.alloc 1 1 (LPK.declTy 0 kP.var.type) (.object true) .unit false).1
       (fun b => if b = 2 then 65 else 64) := by
     refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => ?_⟩
     · rcases b with _ | _ | _ | b <;> simp [Mem.alloc, Mem.update, pkMem] at hb <;> subst hb <;>
@@ -2348,8 +2349,8 @@ theorem q2_no_bind {vs} :
     ¬ ∃ a' m₃ bs, BindParams LQ2 (Act.start 0 q2F q2Body) q2Mem q2Body.params.toList vs a' m₃ bs := by
   rintro ⟨a', m₃, bs, hb⟩
   have key : ∀ m' : Mem, m'.next = 2 → m'.constraints = q2Mem.constraints →
-      ∀ n ty vr k pl, ¬ Mem.Consistent (m'.alloc n qB.var.align ty vr k .unit false).1 pl := by
-    intro m' hn hcs n ty vr k pl ⟨hc, _, hk⟩
+      ∀ n ty k pl, ¬ Mem.Consistent (m'.alloc n qB.var.align ty k .unit false).1 pl := by
+    intro m' hn hcs n ty k pl ⟨hc, _, hk⟩
     have h1 := (hc 2 _ (by simp [Mem.alloc, Mem.update, hn]; rfl)).1
     have h2 := hk ⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, hcs, q2Mem])
     simp [Mem.locOf, qB, hn] at h1 h2
@@ -2358,9 +2359,9 @@ theorem q2_no_bind {vs} :
       ¬ BindParams LQ2 a m₂ [qB] vs a' m₃ bs := by
     intro a m₂ vs a' m₃ bs hn hcs hb
     cases hb with
-    | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ hn hcs _ _ _ _ pl hc
-    | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ hn hcs _ _ _ _ pl hc
-    | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ hn hcs _ _ _ _ pl hc
+    | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ hn hcs _ _ _ pl hc
+    | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ hn hcs _ _ _ pl hc
+    | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ hn hcs _ _ _ pl hc
   have hl : q2Body.params.toList = [qA, qB] := rfl
   rw [hl] at hb
   cases hb with
@@ -2501,7 +2502,7 @@ theorem t_trap_rejected : ¬ CallInTotal LT EnvSpec.any (retSpec seven) [] (fnMe
   hT.trap [] _ none _ t_runs.1 t_runs.2 (by simp [InCall, invDepth]) rfl
 
 /-- `x`'s block pending, the environment in control. -/
-def xWait : State := .wait [.asm xInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 xF xBody)] (fnMem "x")
+def xWait : State := .wait [.asm xInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 xF xBody)] (fnMem "x").pushView
 
 /-- `x`'s run to its block. Its outcomes there are single steps, apart
 (`CallInTotal.halt` and `trap` take the last step separately). -/
@@ -2612,7 +2613,7 @@ def LY : Linked := { LH with units := [{ unitH with functions := #[yF] }] }
 def yMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "y") .unit (some 64) true)
       else if b = 1 then some privBlk else none,
-    next := 2, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- The memory `y`'s block shares: block 1, now shared. -/
 def yShared : Mem := yMem.update 1 { privBlk with exposed := true, shared := true }
@@ -2647,14 +2648,14 @@ block 1 and passes control to the environment. -/
 
 theorem y_runs :
     Star (openLTS LY Eno) (.wait [] yMem, []) [hCall, .asm nopInfo []]
-      (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared, [hCall, .asm nopInfo []]) := by
+      (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared.pushView, [hCall, .asm nopInfo []]) := by
   have h1 : (openLTS LY Eno).step (.wait [] yMem, []) (some hCall)
       (.stmt yBody.body (.endBlock [] .stop) (Act.start 0 yF yBody) [] yMem, [hCall]) :=
     ⟨Step.callIn (bs := []) trivial ⟨0, _, "y", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       (by decide) .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
   have h2 : (openLTS LY Eno).step
       (.stmt yBody.body (.endBlock [] .stop) (Act.start 0 yF yBody) [] yMem, [hCall]) (some (.asm nopInfo []))
-      (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared,
+      (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared.pushView,
         [hCall, .asm nopInfo []]) := by
     refine ⟨Step.asmS0 rfl .refl (fun b blk hb => ?_) ?_ trivial, rfl⟩
     · rcases yMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl

@@ -19,10 +19,9 @@ Build-time tests, on C sources parsed and elaborated by the frontend
 * the source predicates: a unit outside the slice or with a
   function of 23 parameters is rejected with its reasons (`Slice`,
   `Bounds`);
-* every program of `tests/intake/accept` satisfies `Typed` and lowers
-  to a well-formed unit
-  (`Lc.Ok`) whose symbols are the C semantics' (`C.unitSyms`), and every
-  program of `tests/intake/reject` is rejected.
+* the intake corpus (`tests/intake/accept` and `tests/intake/reject`)
+  is checked in `SliceCorpusTests`, a module of a fixture library
+  (lakefile.toml).
 
 Owner: lane A.
 -/
@@ -80,7 +79,7 @@ def Instr.tag : Instr → String
   | .ptrToInt .. => "ptrToInt"
   | .intToPtr .. => "intToPtr"
   | .ptrTruth .. => "ptrTruth"
-  | .copy _ _ n => s!"copy {n}"
+  | .copy _ _ n pad => s!"copy {n}{if pad.isEmpty then "" else s!" pad {pad}"}"
   | .call _ (.direct f) _ args => s!"call {f.name}/{args.length}"
   | .call .. => "call indirect"
   | .farith _ op _ _ => s!"farith {reprStr op}"
@@ -375,16 +374,16 @@ System V AMD64 ABI §3.1.2). -/
   | .ok u => u.funcs.map (fun fn => (fn.params.map (·.1), fn.slots.map fun d => (d.id, d.size, d.align)))
   | .error _ => []) = [([0, 1], [(0, 4, 4), (1, 8, 8), (2, 20, 16), (3, 8, 8)])]
 
-/- A `const` object (outside the slice, but lowered): its slot is
-read-only, as the C semantics' `localKind` makes its block, and its
-initialiser is an `init` (`Mem.Initialise`, which a read-only object
-admits), not a `store`; a `const` parameter's slot is read-only too, and
-the other objects' slots writable. -/
+/- A `const` object (outside the slice, but lowered): its slot keeps its
+`const` declared type, which makes its block's bits read-only as the C
+semantics' (`C.Block.ConstAt`), and its initialiser is an `init`
+(`Mem.Initialise`, which a `const` object admits), not a `store`; a
+`const` parameter's slot is `const` too, and the other objects' are not. -/
 #guard (match parse "int f(const int p, int q) { const int c = p; int d = c; const int a[2] = {1}; return d; }" with
   | .ok prog => match Lower.unit Target.x86_64_linux prog with
-    | .ok u => u.funcs.map fun fn => fn.slots.map fun d => (d.id, d.writable)
+    | .ok u => u.funcs.map fun fn => fn.slots.map fun d => (d.id, C.constObj d.type)
     | .error _ => []
-  | .error _ => []) = [[(0, false), (1, true), (2, false), (3, true), (4, false)]]
+  | .error _ => []) = [[(0, true), (1, false), (2, true), (3, false), (4, true)]]
 #guard bodyTagsAny "int f(void) { const int c = 1; return c; }" "f" =
   ["scope [0]", "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
    "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ret value", "end"]
@@ -531,10 +530,6 @@ def retInner (p : Ast.Program) : Ast.Program :=
 def cSyms (p : Ast.Program) : List (String × Bool) :=
   (C.unitSyms 0 p).map fun s => (s.name, s.unit.isSome)
 
-/-- The fixtures the driver's frontend profile refuses whose tree, elaborated
-without it, is in the slice. -/
-def profileOnly : List String := ["/atomic-lock-free.c", "/atomic-struct.c"]
-
 /-- Whether `src` has a line that is a preprocessing directive: past
 blanks, a `#`, then blanks and a letter (the directive's name). A line
 marker (`# 1 "f.h" 1 3`), which preprocessed text keeps, is not one,
@@ -547,59 +542,13 @@ def hasDirective (src : String) : Bool :=
       | [] => false
     | _ => false
 
-/-- Lower every accepted program (well formed, with the C symbols) and
-reject every rejected one but `profileOnly`'s; an exception fails the
-build. -/
-def checkSlice : IO PUnit := do
-  let dir : System.FilePath := "tests/intake"
-  for (sub, accept) in [("accept", true), ("reject", false)] do
-    let files ← (dir / sub).readDir
-    let cs := files.filter (·.path.extension == some "c")
-    if cs.isEmpty then throw (IO.userError s!"no C files in {dir / sub}")
-    for f in cs do
-      let src ← IO.FS.readFile f.path
-      -- `parse` reads the text without a preprocessor: a program with a
-      -- preprocessing directive (`#include`, `#define`, `#if`, ...) is
-      -- the driver's test (`tests/run.sh`), which preprocesses it.
-      if hasDirective src then continue
-      -- So is a program the driver refuses on the syntax tree, before the
-      -- intake (`Driver.alignedMemberAt`).
-      if (src.splitOn "expect: slice.member-align").length > 1 then continue
-      -- A rejection the driver makes before elaboration is not the
-      -- intake's (`Driver/CaseRange.lean`: the frontend drops the label,
-      -- so the elaborated program is in the slice).
-      if !accept && (src.splitOn "expect: slice.case-range").length > 1 then continue
-      -- Nor one the driver makes from the source tokens, of an attribute
-      -- that the frontend discards (`Driver/PlacementAttr.lean`): the
-      -- elaborated program no longer shows it, so lowering cannot check
-      -- the expected diagnostic, which the driver's harness does.
-      if !accept && (src.splitOn "expect: slice.placement-attribute").length > 1 then continue
-      -- Nor one the driver's frontend profile refuses during elaboration,
-      -- before the slice check, whose unprofiled tree is in the slice
-      -- (`Driver/Frontend.lean`, `frontendProfile`: a folded
-      -- `__atomic_is_lock_free` is in the slice once elaborated, and so
-      -- is atomic-struct.c's tree, whose one `_Atomic` is an unused
-      -- external declaration that the slice check does not see). The
-      -- other profile fixtures that reach `parse` (no `#include`) and
-      -- elaborate are still checked to be rejected.
-      if !accept && profileOnly.any (f.path.toString.endsWith ·) then continue
-      match parse src with
-      | .error e =>
-        -- A program the frontend rejects is not a test of the lowering.
-        if accept then throw (IO.userError s!"{f.path}: {e}")
-      | .ok p₀ =>
-        -- Pruned with no system header (see `Slice.prune`).
-        let p := Frontend.Slice.prune (fun _ => false) p₀
-        match lower p, accept with
-        | .ok u, true =>
-          unless Frontend.Typed p do throw (IO.userError s!"{f.path}: not Typed")
-          unless Lc.Ok u do throw (IO.userError s!"{f.path}: lowered to a unit that is not Lc.Ok")
-          unless u.syms.map (fun r => (r.name, r.internal)) == cSyms p do
-            throw (IO.userError s!"{f.path}: the lowered symbols are not the C semantics' symbols")
-        | .error e, true => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
-        | .ok _, false => throw (IO.userError s!"{f.path}: lowered, but outside the slice")
-        | .error (.rejected _), false => pure ()
-        | .error e, false => throw (IO.userError s!"{f.path}: not rejected: {reprStr e}")
+/-- The C files under `dir`, at any depth, sorted by path: the files
+lakefile.toml's `input_dir` of `dir` hashes (`System.FilePath.walkDir`,
+filtered on the extension `c`; issue #1109): the same set of files, so
+that a reader's trace has every file it reads. -/
+def cFilesUnder (dir : System.FilePath) : IO (Array System.FilePath) := do
+  let ps ← (← dir.walkDir).filterM fun p => return p.extension == some "c" && !(← p.isDir)
+  return ps.qsort (toString · < toString ·)
 
 /-! ### A null pointer constant of pointer type -/
 
@@ -748,16 +697,15 @@ theorem typed_compound_conv :
 -- The frontend's compound assignments are `Typed`.
 #guard typedAfter "void f(int x, int y) { x += y; x <<= y; x %= y; }" id = some true
 
-#eval checkSlice
 
 /-! ### `const` objects
 
-A `const` object's block is read-only in the C semantics (`localKind`),
-and its initialiser is an initialisation (`Mem.Initialise`), which a
-read-only object admits. The lowering declares its slot read-only
-(`SlotDecl.writable`, so that `AllocSlots` allocates the same kind of
-block) and lowers its initialiser to an `init`, not a `store` (which
-would be undefined on a read-only object). -/
+A `const` object's block is read-only in the C semantics by its declared
+type (`C.Block.ConstAt`), and its initialiser is an initialisation
+(`Mem.Initialise`), which a `const` object admits. The lowering gives its
+slot the object's type (`SlotDecl.type`, so that `AllocSlots` allocates
+the same block) and lowers its initialiser to an `init`, not a `store`
+(which would be undefined on a `const` object). -/
 
 def cintTy : Ast.QualType := .mk (.int .int) { const := true } none
 
@@ -781,9 +729,9 @@ def writes : Lc.Stmt → List Bool
 
 theorem lower_const_local :
     (match Lower.func Target.x86_64_linux default constFn constBody with
-      | .ok fn => (fn.slots.map (·.writable), writes fn.body)
-      | .error _ => ([], [])) = ([false, true], [true]) := by
-  decide
+      | .ok fn => (fn.slots.map (C.constObj ·.type), writes fn.body)
+      | .error _ => ([], [])) = ([true, false], [true]) := by
+  decide +kernel
 
 /-! ### A result that is a function pointer
 
@@ -805,7 +753,7 @@ def lowers (f : Ast.FunctionDecl) : Option Bool :=
 theorem lower_fnptr_ret :
     (lowers (retPtrFn (.mk (.function (.mk intTy [] false true)) {} none)), lowers (retPtrFn intTy)) =
       (some true, some false) := by
-  decide
+  decide +kernel
 
 /-! ### Builtins (milestone 4)
 
@@ -857,6 +805,15 @@ are rejected. -/
 #guard (bodyTags "void f(char *p, char *q) { for (__builtin_memcpy(p, q, 5); 0;) ; }" "f").filter
   (·.startsWith "copy") = ["copy 5"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, -1); }" = ["slice.expr"]
+-- A structure assignment's copy carries the structure's padding offsets
+-- (`Compile.aggPad`), which the copy zeroes; `__builtin_memcpy`'s none.
+#guard (bodyTags "struct s { char c; int a; } x, y; void f(void) { x = y; }" "f").filter
+  (·.startsWith "copy") = ["copy 8 pad [1, 2, 3]"]
+#guard (bodyTags "struct s { char c; int a; }; void f(struct s *p) { *p = *p; }" "f").filter
+  (·.startsWith "copy") = ["copy 8 pad [1, 2, 3]"]
+#guard (bodyTags "struct s { double d; unsigned char a[4081]; } x, y; void f(void) { x = y; }" "f").filter
+  (·.startsWith "copy") = ["copy 4096 pad [4089, 4090, 4091, 4092, 4093, 4094, 4095]"]
+#guard rejections "struct s { double d; unsigned char a[4081]; } x, y; void f(void) { x = y; }" = []
 #guard (rejections "void f(void *p, char *q) { __builtin_memcpy(p, q, 1); }").contains "slice.expr"
 -- A `void *` source is converted to `const void *`, and accepted.
 #guard (bodyTags "void f(char *p, void *q) { __builtin_memcpy(p, q, 1); }" "f").filter
@@ -977,7 +934,7 @@ theorem lower_trap :
     (match Lower.func Target.x86_64_linux default trapFn trapBody with
       | .ok fn => (tags fn.body).contains "trap"
       | .error _ => false) = true := by
-  decide
+  decide +kernel
 
 /-! ### The lowered byte swaps and bit counts
 
@@ -1086,14 +1043,14 @@ theorem typed_loop_conds :
     (stmtOk (.doWhile .null readP), stmtOk (.doWhile .null voidP)) = (true, false) ∧
     (stmtOk (.for (some readP) (some voidP) .null .none), stmtOk (.for (some voidP) none .null .none),
       stmtOk (.for none none .null .none)) = (true, false, true) := by
-  decide
+  decide +kernel
 
 theorem typed_loop_parts :
     (stmtOk (.doWhile (.expr (nullP voidP)) readP), stmtOk (.doWhile .null (nullP voidP)),
       stmtOk (.for (some (nullP voidP)) none .null .none),
       stmtOk (.for none (some (nullP voidP)) .null .none), stmtOk (.for none none (.expr (nullP voidP)) .none)) =
       (false, false, false, false, false) := by
-  decide
+  decide +kernel
 
 /-- `stmtOk` with `floats`, the arms `Typed.check` uses. -/
 def stmtOkF (s : Ast.Stmt) : Bool := Frontend.Typed.stmt ctxPv intTy s true
@@ -1107,7 +1064,7 @@ theorem typed_loop_conds_flt :
     (stmtOkF (.for (some readP) (some voidP) .null .none), stmtOkF (.for (some oneF) none .null .none),
       stmtOkF (.for (some voidP) none .null .none), stmtOkF (.for none none .null .none)) =
       (true, true, false, true) := by
-  decide
+  decide +kernel
 
 theorem typed_loop_parts_flt :
     (stmtOkF (.doWhile (.expr (nullP voidP)) readP), stmtOkF (.doWhile .null (nullP voidP)),
@@ -1117,7 +1074,7 @@ theorem typed_loop_parts_flt :
     -- A floating body and step are typed with floats too.
     (stmtOkF (.doWhile (.expr oneF) readP), stmtOkF (.for none (some oneF) .null .none),
       stmtOkF (.for none none (.expr oneF) .none)) = (true, true, true) := by
-  decide
+  decide +kernel
 
 theorem typed_jumps :
     (Frontend.Typed.jumps false false .break, Frontend.Typed.jumps false false .continue,
@@ -1168,7 +1125,7 @@ theorem typed_switch :
         .case 2147483648 2147483648 .null])),
       stmtOk (.switch zeroL (.switch zeroC (.case 2147483648 2147483648 .null)))) =
       (false, true, false, false) := by
-  decide
+  decide +kernel
 
 /-- A bit-field width type (`IntKind.bits`, the frontend's type of a
 bit-field member read) is no operand type of a byte swap or bit count,
@@ -1195,7 +1152,7 @@ theorem typed_labels :
       (true, false, false, true) ∧
     (stmtOk (.label "L" .null), stmtOk (.label "L" (.expr (nullP voidP))), stmtOk (.goto "L")) =
       (true, false, true) := by
-  decide
+  decide +kernel
 
 /-- The condition, the step and the body of a loop are scoped
 (`Typed.stmtScoped`), also the body alone of a `do` loop with a
@@ -1208,7 +1165,7 @@ theorem typed_loop_scoped :
       Frontend.Typed.stmtScoped [] (.doWhile .null zeroC),
       Frontend.Typed.stmtScoped ["p"] (.for (some readP) (some readP) (.doWhile (.expr readP) readP) .none)) =
       (false, false, false, false, false, true, true) := by
-  decide
+  decide +kernel
 
 /-- `int f(void) { body }`. -/
 def jumpBody (body : Ast.Stmt) : Ast.FunctionBody := { params := #[], locals := #[], body }
@@ -1217,7 +1174,7 @@ theorem typed_func_jumps :
     (Frontend.Typed.func Target.x86_64_linux default constFn (jumpBody (.block #[] #[.break])),
       Frontend.Typed.func Target.x86_64_linux default constFn (jumpBody (.for none none (.block #[] #[.break]) .none))) =
       (false, true) := by
-  decide
+  decide +kernel
 
 /-! ### The unit's declarations
 
@@ -1267,7 +1224,7 @@ theorem lower_const_decl :
   decide
 
 /-- Only a `const` object is read-only: the frontend's placement flag on a
-definition whose type is not `const` (writable in C, `C.objKind`) is
+definition whose type is not `const` (writable in C: no bit of it is `C.ConstAt`) is
 ignored, so the object is not placed in `.rodata`; on a `const`
 definition it is kept. -/
 theorem lower_readonly_nonconst :
@@ -1277,6 +1234,33 @@ theorem lower_readonly_nonconst :
         (·.readOnly)) =
       (some false, some true) := by
   decide
+
+/-- `struct { enum E e; }`, whose member's size `objSize` does not give,
+so that `Compile.constCovered` cannot find a leaf for its bits, and
+`struct { int i; }`, which it covers. -/
+def enumStruct : Ast.Composite :=
+  { tag := none, isUnion := false,
+    members := #[{ name := some "e", type := .mk (.enum 0) {} none, offset := 0, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def intStruct : Ast.Composite :=
+  { tag := none, isUnion := false,
+    members := #[{ name := some "i", type := intTy, offset := 0, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+/-- A `const` definition the frontend places read-only keeps the flag
+only when `Compile.constCovered` finds every bit of it `const`: `const
+struct { enum E e; }` is lowered writable, `const struct { int i; }`
+read-only. -/
+theorem lower_readonly_covered :
+    ((Lower.global Target.x86_64_linux #[enumStruct]
+        { constDecl .definition (.mk (.composite 0) { const := true } none) with readOnly := true }).toOption.map
+        (·.readOnly),
+      (Lower.global Target.x86_64_linux #[intStruct]
+        { constDecl .definition (.mk (.composite 0) { const := true } none) with readOnly := true }).toOption.map
+        (·.readOnly)) =
+      (some false, some true) := by
+  decide +kernel
 
 /-! ### Globals of positive size
 
@@ -1489,6 +1473,82 @@ theorem typed_callee_compat :
       Frontend.Typed.calleeCompat { ctxG with P := declsProg } (.mk intTy [] false true) calleeG) =
       (true, false, false, false) := by
   decide
+
+/-- A function pointer `fp` of type `int (*)(int)` (fn-ptr F3a), as a value. -/
+def fnPtrTyI : LeanCFrontend.Ast.QualType := .mk (.pointer (.mk (.function (.mk intTy [intTy] false true)) {} none)) {} none
+def calleeFp : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) fnPtrTyI .lvalue pos0) false false []) fnPtrTyI .rvalue
+    pos0
+
+/-- A call through a function pointer (fn-ptr F3a) is through its
+pointee's type (`Typed.fnPtrTo`), not another (of another arity, or
+variadic; `typed_fnptr_callee_types`: of the same arity), and `Typed`'s object
+pointer predicates exclude it (`isPtr`, `qIsPtr`) where `isFnPtrE`
+admits it. -/
+theorem typed_fnptr_callee :
+    (Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] false true) calleeFp,
+      Frontend.Typed.calleeCompat ctxG (.mk intTy [] false true) calleeFp,
+      Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] true true) calleeFp,
+      Frontend.Typed.isPtr calleeFp, Frontend.Typed.qIsPtr fnPtrTyI, Frontend.Typed.isFnPtrE calleeFp) =
+      (true, false, false, false, false, true) := by
+  decide +kernel
+
+/-- The pointer to `int (void)` that `g` decays to. -/
+def fnPtrTyV : LeanCFrontend.Ast.QualType := .mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none
+def convG (dst : Ast.QualType) : Ast.Expr := .mk (.conv .pointerToPointer calleeG false false []) dst .rvalue pos0
+def addrG (ty : Ast.QualType) : Ast.Expr :=
+  .mk (.addrOf (.mk (.var (.global "g")) (.mk (.function (.mk intTy [] false true)) {} none) .lvalue pos0)) ty .rvalue pos0
+
+/-- A conversion between two pointers to functions is `Typed` (fn-ptr
+F3b-i, C17 6.3.2.3p8), one to `void *` is not; `&g` at a pointer to a
+function is, at `g`'s slice type only (as `g`'s decay). `Typed` does not
+check the C type of the result exactly (its object-pointer arm takes the
+result types `qIsPtr` recognises, slice object pointers and `void *`, so
+a function-pointer result of the wrong slice type is refused, as here):
+`WellTyped` does. -/
+theorem typed_fnptr_conv_addr :
+    (Frontend.Typed.expr ctxG (convG fnPtrTyI), Frontend.Typed.expr ctxG (convG (.mk (.pointer (.mk .void {} none)) {} none)),
+      Frontend.Typed.expr ctxG (addrG fnPtrTyV), Frontend.Typed.expr ctxG (addrG fnPtrTyI)) =
+      (true, false, true, false) := by
+  decide +kernel
+
+/-- A `void *` value, the null pointer constant converted, is `Typed`;
+its conversion to a pointer to a function is not, a refusal by type
+(`Typed.node'` needs both ends to be pointers to functions), though C17
+converts this null pointer (6.3.2.3p4; of a non-null value it is no C17
+conversion, p1, p8). -/
+def nullV : Ast.Expr :=
+  .mk (.conv .nullToPointer (.mk (.intConst 0) intTy .rvalue pos0) false false [])
+    (.mk (.pointer (.mk .void {} none)) {} none) .rvalue pos0
+theorem typed_voidptr_to_fnptr :
+    (Frontend.Typed.expr ctxG nullV,
+      Frontend.Typed.expr ctxG (.mk (.conv .pointerToPointer nullV false false []) fnPtrTyV .rvalue pos0)) =
+      (true, false) := by
+  decide +kernel
+
+/-- Nor through a function type of the same arity with another parameter
+or result type (`int (long)`, `long (int)`). -/
+theorem typed_fnptr_callee_types :
+    (Frontend.Typed.calleeCompat ctxG (.mk intTy [.mk (.int .long) {} none] false true) calleeFp,
+      Frontend.Typed.calleeCompat ctxG (.mk (.mk (.int .long) {} none) [intTy] false true) calleeFp) =
+      (false, false) := by
+  decide +kernel
+
+/-- A function pointer to `int (int, ..., int)` with `n` parameters, as a
+value. -/
+def fnPtrTyN (n : Nat) : LeanCFrontend.Ast.QualType :=
+  .mk (.pointer (.mk (.function (.mk intTy (List.replicate n intTy) false true)) {} none)) {} none
+def calleeFpN (n : Nat) : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) (fnPtrTyN n) .lvalue pos0) false false []) (fnPtrTyN n) .rvalue
+    pos0
+
+/-- `Typed`'s own bound on a call through a function pointer
+(`Slice.maxCallArgs`): 22 parameters pass, 23 do not. -/
+theorem typed_fnptr_callee_bound :
+    (Frontend.Typed.calleeCompat ctxG (.mk intTy (List.replicate 22 intTy) false true) (calleeFpN 22),
+      Frontend.Typed.calleeCompat ctxG (.mk intTy (List.replicate 23 intTy) false true) (calleeFpN 23)) =
+      (true, false) := by
+  decide +kernel
 
 /-- The declarations of a unit with every parameter made `int *`. -/
 def ptrParamDecls (p : Ast.Program) : Ast.Program :=
@@ -1817,6 +1877,293 @@ with it (`Typed.checkAt true`, `Typed.check`'s pin). -/
 -- (an integer result, the load discarded), against an address alone.
 #guard typedAt "int f(double *p, int i) { (void)p[i]; return 0; }" = some (false, true)
 #guard typedAt "double *f(double *p) { return p + 1; }" = some (true, true)
+/-- `Typed.checkAt` of a source at every value of its flags, in the
+order `(floats, vla, vol)` = `fff, fft, ftf, ftt, tff, tft, ttf, ttt`. -/
+def typedFlags (src : String) : Option (List Bool) :=
+  match parse src with
+  | .ok p => some ([false, true].flatMap fun fl => [false, true].flatMap fun vl => [false, true].map fun vo =>
+      Frontend.Typed.checkAt fl p vl vo)
+  | .error _ => none
+
+/- The flag `vol` (volatile part (c), c-2a-iii-0): a volatile scalar
+lvalue is refused at `vol := false`, the language the compiler accepts
+(`Typed.check`), and typed at `vol := true`, read, stored and
+read-modify-written; at `vla := true` the variably modified views
+(`vmSlice?`) stay strict, so it is refused there. -/
+#guard typedFlags "int f(volatile int *p) { return *p; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(volatile int *p) { *p = 3; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(volatile int *p) { *p += 256; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(volatile int *p) { (*p)++; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(volatile int *p) { --*p; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(volatile int *p) { (*p)--; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "_Bool f(volatile _Bool *p) { *p = 1; return *p; }" = some [false, true, false, false, false, true, false, false]
+-- A refusal of `_Bool` reads a `volatile _Bool` as `_Bool` at `vol :=
+-- true` (`qIsBool` at `sliceAt? vol`): its compound assignment, `++` and
+-- `--` (`node'`), and a `volatile _Bool` parameter (`func`), against
+-- the `volatile int` controls above and here; its floating compound
+-- assignment is refused as any volatile one is (below).
+#guard typedFlags "void f(volatile _Bool *p) { *p += 256; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(volatile _Bool *p) { (*p)++; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(volatile _Bool *p) { --*p; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(volatile _Bool *p, double d) { *p += d; }" = some [false, false, false, false, false, false, false, false]
+-- A compound assignment computed in a floating type keeps its left
+-- operand strict (`nodeF`): C17 6.5.16.2p3 computes `x += 1.0` in
+-- `double`, and the C semantics has no volatile step for it
+-- (`Red.fcompound` takes a nonvolatile object, `C.VolRMWRedex` an integer
+-- computation), through a pointer or on a direct object; the ordinary
+-- `int` control is typed with the floats slice, and so is a volatile read
+-- feeding floating arithmetic at `vol := true`.
+#guard typedFlags "void f(volatile int *p, double d) { *p += d; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int main(void) { static volatile int x = 0; x += 1.0; return x; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int main(void) { static volatile int x = 0; x -= 1.0; return 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int main(void) { static volatile int x = 0; x *= 2.0; return 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int main(void) { static volatile int x = 0; x /= 2.0; return 0; }" = some [false, false, false, false, false, false, false, false]
+-- In `float` too (C17 6.3.1.8p1), against the ordinary control.
+#guard typedFlags "int main(void) { static volatile int x = 0; x += 1.0f; return 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int main(void) { static int x = 0; x += 1.0f; return 0; }" = some [false, false, false, false, true, true, true, true]
+#guard typedFlags "void f(int *p, double d) { *p += d; }" = some [false, false, false, false, true, true, true, true]
+#guard typedFlags "double f(volatile int *p, double d) { return *p + d; }" = some [false, false, false, false, false, true, false, false]
+#guard typedFlags "int f(volatile _Bool b) { return b; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int f(volatile int b) { return b; }" = some [false, true, false, false, false, true, false, false]
+-- A cast's result is unqualified (C17 6.5.4p5): `(volatile _Bool)x` is
+-- `toBool` to `_Bool`, at every flag.
+#guard typedFlags "int f(int x) { return (volatile _Bool)x; }" = some [true, true, true, true, true, true, true, true]
+/-- The type of the `toBool` conversion a `return (T)x;` elaborates to,
+under its conversion to the result type. -/
+def castBoolTy (src : String) : Option Ast.QualType :=
+  match parse src with
+  | .ok p => match (p.functions[0]?.bind (·.body.map (·.body)) : Option Ast.Stmt) with
+    | some (.block _ #[.ret (some (.mk (.conv .assign (.mk (.conv .toBool _ _ _ _) bty _ _) _ _ _) _ _ _))]) => some bty
+    | _ => none
+  | .error _ => none
+#guard castBoolTy "int f(int x) { return (volatile _Bool)x; }" = some (.mk (.int .bool) {} none)
+#guard castBoolTy "" = none
+-- A volatile pointer object, compound-assigned and incremented; a direct
+-- volatile object, incremented (C17 6.5.2.4p2, 6.5.3.1p2); and the same
+-- refused at `vla := true`, where `vol` has no effect (`func`, `checkAt`),
+-- in a VLA bound too.
+#guard typedFlags "void f(int *a) { int *volatile p = a; p += 1; p++; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(void) { static volatile int x = 1; ++x; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "volatile int v = 2; void f(void) { int a[v++]; (void)sizeof a; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int v = 2; void f(void) { int a[v++]; (void)sizeof a; }" = some [false, false, true, true, false, false, true, true]
+-- `__builtin_memcpy`'s pointer operands are strict (`memcpyPtrOk`): a
+-- pointer to a volatile object converted to `void *` or `const void *`
+-- is refused at every flag; the control is typed.
+#guard typedFlags "void f(volatile int *p, int *q) { __builtin_memcpy((void *)p, q, 0); }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(volatile int *p, int *q) { __builtin_memcpy(q, (const void *)p, 0); }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(int *p, int *q) { __builtin_memcpy(p, q, 4); }" = some [true, true, true, true, true, true, true, true]
+-- A pointer to a variable length array is a `memcpy` operand at `vla :=
+-- true` (`isVPtr`), as source or destination; a volatile pointer object
+-- is one at `vol := true`, its value being unqualified (C17 6.3.2.1p2).
+#guard typedFlags "void f(int n, int (*a)[n], int *p) { __builtin_memcpy(p, a, 4); }" = some [false, false, true, true, false, false, true, true]
+#guard typedFlags "void f(int n, int (*a)[n], int *p) { __builtin_memcpy(a, p, 4); }" = some [false, false, true, true, false, false, true, true]
+#guard typedFlags "void f(int *a, int *q) { int *volatile p = a; __builtin_memcpy(q, p, 4); }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(int *a, int *q) { int *volatile p = a; __builtin_memcpy(p, q, 4); }" = some [false, true, false, false, false, true, false, false]
+-- A used declaration whose type points to a volatile object, with no
+-- call (`usedDeclsOk` at `vol && !vla`); a volatile `++` in a GNU
+-- statement expression (its `stmts`), against the ordinary control.
+#guard typedFlags "int g(volatile int *); static int (*p)(volatile int *) = g; int main(void) { return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int f(void) { static volatile int x = 1; ({ if (1) ++x; }); return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int f(void) { static int x = 1; ({ if (1) ++x; }); return 0; }" = some [true, true, true, true, true, true, true, true]
+-- A volatile read as a call's argument (`argList`), and a call whose
+-- signature has pointers to volatile (C17 6.3.2.1p2, 6.5.2.2p2, p5,
+-- p7); volatile reads and updates in a `for` condition, step and body, a
+-- `do` body and condition, a `switch` condition and labelled body, an `if`
+-- condition and both arms, and a `while` condition and body.
+#guard typedFlags "int g(int); int f(void) { static volatile int v = 1; return g(v); }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "volatile int *g(volatile int *); volatile int *f(volatile int *p) { return g(p); }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int f(void) { static volatile int v = 2; for (; v; --v) { do { --v; } while (v); } return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int f(void) { static volatile int v = 2; switch (v) { case 2: return v; } return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int f(void) { static volatile int v = 2; if (v) { v = 1; } else { --v; } while (v) --v; return 0; }" = some [false, true, false, false, false, true, false, false]
+-- The strict sites at `vol := true`: an overflow builtin's target; a
+-- structure assignment from or to a volatile structure, or of a structure
+-- with a volatile member; a volatile array initialized in part (`.zero`)
+-- or by a string literal (`.string`) (C17 6.7.9p14, p19, p21); against
+-- the ordinary controls and a fully enumerated volatile initializer.
+#guard typedFlags "void f(void) { volatile int x; __builtin_add_overflow(1, 2, &x); }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(void) { int x; __builtin_add_overflow(1, 2, &x); }" = some [true, true, true, true, true, true, true, true]
+#guard typedFlags "struct S { int a; }; void f(volatile struct S *p, struct S *q) { *p = *q; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "struct S { int a; }; void f(volatile struct S *p, struct S *q) { *q = *p; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "struct S { int a; }; void f(struct S *p, struct S *q) { *q = *p; }" = some [true, true, true, true, true, true, true, true]
+#guard typedFlags "struct T { volatile int a; }; void f(struct T *p, struct T *q) { *q = *p; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(void) { volatile int a[2] = {1}; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(void) { volatile int a[2] = {1, 2}; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(void) { volatile char a[2] = \"x\"; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(void) { char a[2] = \"x\"; }" = some [true, true, true, true, true, true, true, true]
+-- A volatile read as an initializer's value (C17 6.7.9p11); a GNU
+-- empty initializer of a volatile array, one zero step over the whole
+-- array, against the ordinary control; a string literal into a member
+-- array of a volatile structure (`volAbove`; C17 6.5.2.3p3, 6.7.9p14),
+-- against the ordinary structure.
+#guard typedFlags "int f(void) { static volatile int v = 1; int x = v; return x; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(void) { volatile int a[2] = {}; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(void) { int a[2] = {}; }" = some [true, true, true, true, true, true, true, true]
+#guard typedFlags "struct I { char a[2]; }; struct O { volatile struct I i; }; void f(void) { struct O o = { .i.a = \"x\" }; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "struct I { char a[2]; }; struct O { struct I i; }; void f(void) { struct O o = { .i.a = \"x\" }; }" = some [true, true, true, true, true, true, true, true]
+
+/-- A `volatile` integer type of the kind `k`, a pointer `p` to it, and
+the function whose only object is `p`. -/
+def volTy (k : IntKind) : Ast.QualType := .mk (.int k) { volatile := true } none
+def volPtrTy (k : IntKind) : Ast.QualType := .mk (.pointer (volTy k)) {} none
+def ctxVol (k : IntKind) : Frontend.Typed.Ctx :=
+  { P := default, vars := [{ name := "p", type := volPtrTy k, align := 8, loc := pos0 }] }
+/-- `*p`, a volatile lvalue, and `(*p)++` and `*p += 256` on it, as the
+frontend gives them. -/
+def volDeref (k : IntKind) : Ast.Expr :=
+  .mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) (volPtrTy k) .lvalue pos0) false false []) (volPtrTy k)
+    .rvalue pos0) false) (volTy k) .lvalue pos0
+def volInc (k : IntKind) : Ast.Expr :=
+  .mk (.incDec false true (volDeref k) (.signed 32) intTy false) (.mk (.int k) {} none) .rvalue pos0
+def volAdd (k : IntKind) : Ast.Expr :=
+  .mk (.compoundAssign .add (.signed 32) (volDeref k) (.mk (.intConst 256) intTy .rvalue pos0) intTy .usualArith .assign false)
+    (.mk (.int k) {} none) .rvalue pos0
+
+/-- **The flag `vol`'s refusals of `_Bool`** (c-2a-iii-0): at `vol :=
+true`, `(*p)++` and `*p += 256` on a `volatile int` are typed and on a
+`volatile _Bool` refused (`qIsBool` reads it as `_Bool`); at `vol :=
+false` all four are refused, a volatile lvalue having no slice type. -/
+theorem typed_vol_bool_rmw :
+    (Frontend.Typed.expr (ctxVol .int) (volInc .int) false false true = true ∧
+      Frontend.Typed.expr (ctxVol .bool) (volInc .bool) false false true = false) ∧
+    (Frontend.Typed.expr (ctxVol .int) (volAdd .int) false false true = true ∧
+      Frontend.Typed.expr (ctxVol .bool) (volAdd .bool) false false true = false) ∧
+    (Frontend.Typed.expr (ctxVol .int) (volInc .int) = false ∧ Frontend.Typed.expr (ctxVol .int) (volAdd .int) = false) ∧
+    (Frontend.Typed.expr (ctxVol .bool) (volInc .bool) = false ∧ Frontend.Typed.expr (ctxVol .bool) (volAdd .bool) = false) := by
+  decide
+
+/-- `*p += 1.0` for `p` a pointer to `q`, computed in `double`, as the
+frontend gives it, and the function whose only object is `p`. -/
+def ctxPtr (q : Ast.QualType) : Frontend.Typed.Ctx :=
+  { P := default, vars := [{ name := "p", type := .mk (.pointer q) {} none, align := 8, loc := pos0 }] }
+def fAddTo (q : Ast.QualType) : Ast.Expr :=
+  .mk (.compoundAssign .add .double
+    (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) (.mk (.pointer q) {} none) .lvalue pos0) false false [])
+      (.mk (.pointer q) {} none) .rvalue pos0) false) q .lvalue pos0)
+    (.mk (.floatConst (.binary64 0x3FF0000000000000)) (.mk (.float .double) {} none) .rvalue pos0)
+    (.mk (.float .double) {} none) .usualArith .assign false) (.mk (.int .int) {} none) .rvalue pos0
+
+/-- **A floating compound assignment keeps its left operand strict**
+(c-2a-iii-0): at `vol := true`, `*p += 1.0` on a `volatile int` is
+refused, the C semantics having no volatile step computed in `double`
+(`Red.fcompound`, `C.VolRMWRedex`); on an `int` it is typed with the
+floats slice, at either `vol`. -/
+theorem typed_vol_fcompound_strict :
+    Frontend.Typed.expr (ctxPtr (volTy .int)) (fAddTo (volTy .int)) true false true = false ∧
+      Frontend.Typed.expr (ctxPtr intTy) (fAddTo intTy) true false true = true ∧
+      Frontend.Typed.expr (ctxPtr intTy) (fAddTo intTy) true = true := by
+  decide
+
+/-- The intake's refusal of `_Bool` reads a `volatile _Bool` as `_Bool`
+(`Slice.notBoolTy`), and not a `volatile int`. -/
+theorem slice_notBool_vol : Frontend.Slice.notBoolTy (volTy .bool) = false ∧ Frontend.Slice.notBoolTy (volTy .int) = true := by decide
+
+-- The selectors at `vol := true` (`sliceV?`, `elemV?`): a fixed array of
+-- volatile elements, nested; no zero-length row; a volatile `double`
+-- element refused (`QualType.flt?`'s qualifiers); a GNU type alignment
+-- (`Quals.align`) refused; at `vol := false`, the strict views.
+#guard Frontend.Slice.QualType.sliceAt? true (.mk (.pointer (.mk (.array (.mk (.array (volTy .int) (.fixed 3)) {} none) (.fixed 2)) {} none)) {} none) =
+  some (.ptr (.arr (.arr (.int .int) 3) 2))
+#guard Frontend.Slice.QualType.sliceAt? false (.mk (.pointer (.mk (.array (.mk (.array (volTy .int) (.fixed 3)) {} none) (.fixed 2)) {} none)) {} none) = none
+#guard Frontend.Slice.QualType.elemAt? true (.mk (.array (volTy .int) (.fixed 2)) {} none) = some (.arr (.int .int) 2)
+#guard Frontend.Slice.QualType.elemAt? false (.mk (.array (volTy .int) (.fixed 2)) {} none) = none
+#guard Frontend.Slice.QualType.elemAt? true (.mk (.array (volTy .int) (.fixed 0)) {} none) = none
+#guard Frontend.Slice.QualType.elemAt? true (.mk (.array (volTy .int) .incomplete) {} none) = none
+#guard Frontend.Slice.QualType.elemAt? true (.mk (.float .double) { volatile := true } none) = none
+#guard Frontend.Slice.QualType.elemAt? true (.mk (.float .double) {} none) = some (.flt .double)
+#guard Frontend.Slice.QualType.sliceAt? true (.mk (.int .int) { volatile := true, align := 8 } none) = none
+#guard Frontend.Slice.QualType.sliceAt? true (volTy .int) = some (.int .int)
+#guard Frontend.Slice.QualType.sliceAt? false (volTy .int) = none
+-- A pointer to `volatile void` and to a volatile composite (`sliceV?`'s
+-- two pointer-target arms); `float` as `double` (`QualType.flt?`); the
+-- integer kinds outside `intKindOk` (`__int128`, `unsigned __int128`,
+-- a bit-field's), refused volatile too, against `long`.
+#guard Frontend.Slice.QualType.sliceAt? true (.mk (.pointer (.mk .void { volatile := true } none)) {} none) = some (.ptr .void)
+#guard Frontend.Slice.QualType.sliceAt? false (.mk (.pointer (.mk .void { volatile := true } none)) {} none) = none
+#guard Frontend.Slice.QualType.sliceAt? true (.mk (.pointer (.mk (.composite 0) { volatile := true } none)) {} none) = some (.ptr (.comp 0))
+#guard Frontend.Slice.QualType.sliceAt? false (.mk (.pointer (.mk (.composite 0) { volatile := true } none)) {} none) = none
+#guard Frontend.Slice.QualType.elemAt? true (.mk (.float .float) { volatile := true } none) = none
+#guard Frontend.Slice.QualType.elemAt? true (.mk (.float .float) {} none) = some (.flt .float)
+#guard Frontend.Slice.QualType.sliceAt? true (.mk (.int .int128) { volatile := true } none) = none
+#guard Frontend.Slice.QualType.sliceAt? true (.mk (.int .uint128) { volatile := true } none) = none
+#guard Frontend.Slice.QualType.sliceAt? true (.mk (.int (.bits true 3)) { volatile := true } none) = none
+#guard Frontend.Slice.QualType.sliceAt? true (.mk (.int .long) { volatile := true } none) = some (.int .long)
+
+/-- `int (*)(int)`, a pointer to a function of the slice (fn-ptr F3a). -/
+def fnIntPtrTy : Ast.QualType :=
+  .mk (.pointer (.mk (.function (.mk (.mk (.int .int) {} none) [.mk (.int .int) {} none] false true)) {} none)) {} none
+
+/-- **A pointer to a function at `vol := true`** (c-2a-iii-0, with fn-ptr
+F3a): `sliceV?` gives it `slice?`'s type, its signature strict, so
+`vol := true` keeps every function pointer `vol := false` has. -/
+theorem slice_sliceV_fnptr :
+    Frontend.Slice.QualType.sliceAt? true fnIntPtrTy = Frontend.Slice.QualType.sliceAt? false fnIntPtrTy ∧
+      (Frontend.Slice.QualType.sliceAt? false fnIntPtrTy).isSome = true := by
+  decide
+
+-- Calls through, comparisons of and null constants for function
+-- pointers are typed at `vol := true` wherever at `vol := false`; a
+-- volatile function pointer object is read at `vol := true`; a signature
+-- with a pointer to volatile stays strict (refused at every flag).
+#guard typedFlags "int g(int x) { return x; } int f(void) { int (*p)(int) = g; return p(1); }" = some [true, true, false, false, true, true, false, false]
+#guard typedFlags "int g(int x) { return x; } int f(void) { int (*p)(int) = g; return p == g; }" = some [true, true, false, false, true, true, false, false]
+#guard typedFlags "int g(int x) { return x; } int f(void) { int (*p)(int) = 0; return p != 0; }" = some [true, true, true, true, true, true, true, true]
+#guard typedFlags "int g(int x) { return x; } int f(void) { int (*volatile p)(int) = g; return p(1); }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int g(volatile int *x) { return *x; } int f(volatile int *q) { int (*p)(volatile int *) = g; return p(q); }" = some [false, false, false, false, false, false, false, false]
+
+/-- `void (*volatile)(void)`: a volatile object holding a pointer to a
+function. -/
+def volFnPtrTy : Ast.QualType :=
+  .mk (.pointer (.mk (.function (.mk (.mk .void {} none) [] false true)) {} none)) { volatile := true } none
+
+/-- The source of `vol_fnptr_accesses`: a call through a volatile
+function pointer object `fp` (a read of it) and a store to it. -/
+def volFnPtrSrc : String :=
+  "void g(void){} void (* volatile fp)(void) = g; int main(void){ fp(); fp = g; return 0; }"
+
+-- At `vol := true` (and not `vla`) the program is typed; the frontend
+-- gives `fp` the volatile type `volFnPtrTy`.
+#guard typedFlags volFnPtrSrc = some [false, true, false, false, false, true, false, false]
+#guard (match parse volFnPtrSrc with
+  | .ok p => (p.globals.toList.find? (fun (g : Ast.GlobalVar) => g.symbol == "fp")).map (·.type)
+  | .error _ => none) = some volFnPtrTy
+-- After fn-ptr F3b-i's merge with the flag: its arms keep the volatile
+-- object typed at `vol := true` alone, as above. `&g` stored to it (the
+-- `&f` arm), a function-pointer argument read from it (a parameter of a
+-- function pointer type), a conversion between two function pointer
+-- types of its value (the fn-to-fn `pointerToPointer` arm) and `&*fp`
+-- (the `deref` arm under `&`).
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = &g; int main(void){ fp(); fp = &g; return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = g; void run(void (*cb)(void)) { cb(); } int main(void){ run(fp); return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int h(int x) { return x; } int (* volatile fp)(int) = h; int main(void){ long (*q)(long) = (long (*)(long))fp; return q == 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = g; int main(void){ (&*fp)(); return 0; }" = some [false, true, false, false, false, true, false, false]
+
+/-- **Each access to a volatile function pointer object is a volatile
+access** (c-2a-iii-0, with fn-ptr F3a): the C semantics judges the read
+of `fp` (its lvalue conversion, the callee of `fp()`) and the store
+`fp = g` as `C.VolRedex`es, so they step only by `C.VolStep` (an event)
+or are undefined (`Step.volUB`), never a plain `Red.load`/`Red.assign`
+(which ask a non-volatile lvalue). -/
+theorem vol_fnptr_accesses (e l : Ast.Expr) (he : e.ty = volFnPtrTy) (hl : l.ty = volFnPtrTy) :
+    (∀ (a b c) (ty : Ast.QualType) p fp,
+      C.VolRedex Target.x86_64_linux (.op (.conv .lvalue e a b c) ty [.loc p fp])) ∧
+    (∀ (r : Ast.Expr) (ty : Ast.QualType) p fp v fv,
+      C.VolRedex Target.x86_64_linux (.op (.assign l r) ty [.loc p fp, .val v fv])) := by
+  refine ⟨fun a b c ty p fp => ?_, fun r ty p fp v fv => ?_⟩ <;>
+    simp only [C.VolRedex, he, hl] <;> exact ⟨rfl, by decide, by simp [volFnPtrTy, C.IsCplx, Ast.QualType.ty]⟩
+
+/-- **`Progress.convOk`'s body is the one it had before the flag `vol`**
+(c-2a-iii-0): its `Typed.isPtr e` now takes `vol := false` by default,
+which moves its statement-deps fingerprint; written out, at the strict
+view `QualType.slice?`, the body is main's (with fn-ptr F3a's exclusion
+of a pointer to a function), by `rfl`. -/
+theorem convOk_body_pin (k : Ast.ConvKind) (e : Ast.Expr) :
+    Proof.Progress.convOk k e =
+      !(Frontend.Typed.intConv k && k != .cast &&
+        (match Frontend.Slice.QualType.slice? e.ty with
+          | some (.ptr (.fn _ _)) => false
+          | some (.ptr _) => true
+          | _ => false)) := rfl
+
 /-- `double`, and the constant `1.0`. -/
 def dblTy : Ast.QualType := .mk (.float .double) {} none
 def oneD : Ast.Expr := .mk (.floatConst (.binary64 0x3FF0000000000000)) dblTy .rvalue pos0
@@ -1840,7 +2187,7 @@ def dblUnit : Ast.Program := { (default : Ast.Program) with functions := #[dblFn
 floating result is refused off the floats slice, and accepted by the
 typing facts of the language the compiler accepts. -/
 theorem typed_check_pin : (Frontend.Typed.checkAt false dblUnit, Frontend.Typed.check dblUnit) = (false, true) := by
-  decide
+  decide +kernel
 
 /- Each operand is checked once (`Typed.fltNode`): 40 nested floating
 conditionals check in linear time. -/
@@ -2009,15 +2356,26 @@ def extSigsAny (src : String) (d f : String) : Option (List Sig × List Sig) :=
         ((u.decls.filter (·.name.name == d)).map (·.sig), callSigs fn.body)
     | .error _ => none
 
+/-- `extSigsAny` with the calls' trailing argument types (`Sig.vaTys`)
+dropped, and those types' shapes apart: whether each is a pointer. -/
+def extSigsVa (src : String) (d f : String) : Option (List Sig × List Sig × List (List Bool)) :=
+  (extSigsAny src d f).map fun (ds, cs) =>
+    (ds, cs.map ({ · with vaTys := [] }), cs.map fun s => s.vaTys.map fun | .pointer _ => true | _ => false)
+
 -- A variadic one's: the declaration marks its named parameters, the call
 -- its arguments too, a pointer to a function passed through `...` among
--- them (C17 6.5.2.2p7).
-#guard extSigsAny "typedef int (*FP)(void); FP pick(void *, ...); FP g(void *p, FP f) { return pick(p, f); }" "pick" "g" =
+-- them (C17 6.5.2.2p7); the call records the trailing argument's C type,
+-- a pointer (`Sig.vaTys`, for `IR.VaEntry`).
+#guard extSigsVa "typedef int (*FP)(void); FP pick(void *, ...); FP g(void *p, FP f) { return pick(p, f); }" "pick" "g" =
   some ([{ params := [.ptr], ret := some .ptr, fnParams := [false], fnRet := true }],
-    [{ params := [.ptr, .ptr], ret := some .ptr, fnParams := [false, true], fnRet := true }])
+    [{ params := [.ptr, .ptr], ret := some .ptr, fnParams := [false, true], fnRet := true }], [[true]])
 -- An external function's declaration and its call carry the same marks.
 #guard extSigsAny "typedef int (*FP)(void); FP pick(FP, int *); FP g(FP f, int *p) { return pick(f, p); }" "pick" "g" =
   let s : Sig := { params := [.ptr, .ptr], ret := some .ptr, fnParams := [true, false], fnRet := true }
   some ([s], [s])
+-- A call through a type that is not variadic records no trailing type.
+#guard extSigsVa "int pick(int, int); int g(int a) { return pick(a, a); }" "pick" "g" =
+  let s : Sig := { params := [.cint, .cint], ret := some .cint, fnParams := [false, false] }
+  some ([s], [s], [[]])
 
 end VerifiedCC.IR.Lc.LowerTests

@@ -1,0 +1,374 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.SimCallFacts
+import VerifiedCC.Proof.Common.CompatSig
+
+/-!
+# Calls into a variadic definition: what both sides agree on
+
+The facts the simulation of `C.CallStep.internalVa` by `Lc`'s
+`CallStep.internal` with a variadic entry (`IR.VaEntry.va`) needs
+(varargs-defs 1a-i-L):
+
+* `snapLens_cslice`, `snapLens_elem`, `snapLens_sliceQ`,
+  `snapLens_fltQ`, `argList_snap`: the types of a typed call's arguments
+  have no variable length, so C's snapshot of them (`C.snapLens`) is the
+  identity: the trailing types C lays out are the ones the call's
+  signature records (`Sig.vaTys`);
+* `argsOK_take`, `pw_take`: the named arguments of a variadic call agree
+  with the parameters as a call that is not variadic does (`C.ArgsOK`);
+* `paramsCompatIn_length`, `compatTy_fun_variadic`: a function type
+  compatible with a prototyped variadic one is prototyped and variadic,
+  with as many parameters (`C.funCompatIn`);
+* `mapM_append_some`, `sigOf?_prefix`, `call_sigFits_va`,
+  `typed_params_length`, `callDefOK_va`, `callTarget_va`, `vaTys_eq`, `func_va_some`,
+  `sigFits_vaTys`: the call's signature fits the definition's lowering
+  (`IR.SigFits`), its trailing types are the ones C lays out, and the
+  lowering records C's offsets past the named parameters;
+* `setAt_ext`, `vaInstall_ext`, `memEq_vaEntry`: C's entry memory is
+  `Lc`'s up to the environment's definitions (`C.Mem.MemEq`).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+
+/-! ### No variable length in a typed argument -/
+
+mutual
+/-- A slice type has no variable length: C's snapshot keeps it. -/
+theorem snapLens_cslice (a : C.Act) (m : C.Mem) :
+    ∀ (t : CType) {τ : Slice.Ty}, Slice.CType.slice? t = some τ → C.snapLens a m t = t
+  | .int _, _, _ => rfl
+  | .pointer (.mk t q w), τ, h => by
+    have ht : C.snapLens a m t = t := by
+      cases t with
+      | composite c => rfl
+      | void => rfl
+      | function f =>
+        -- A pointer to a function of the slice (fn-ptr F3a): its result
+        -- is `void` or a slice type, which has no variable length.
+        obtain ⟨⟨r, rq, rw⟩, ps, v, pr⟩ := f
+        have hr : C.snapLens a m r = r := by
+          cases hrs : Slice.CType.slice? r with
+          | some t => exact snapLens_cslice a m r hrs
+          | none =>
+            cases r with
+            | void => rfl
+            | _ => first | rfl | simp [Slice.CType.slice?, Slice.fnRet?, Slice.QualType.slice?, hrs] at h
+        simp only [C.snapLens, hr]
+      | _ =>
+        simp only [Slice.CType.slice?] at h
+        obtain ⟨τ', hτ', -⟩ := Option.map_eq_some_iff.1 h
+        exact snapLens_elem a m _ hτ'
+    simp only [C.snapLens, ht]
+  | .void, _, h => by simp [Slice.CType.slice?] at h
+  | .enum _, _, h => by simp [Slice.CType.slice?] at h
+  | .float _, _, h => by simp [Slice.CType.slice?] at h
+  | .complex _, _, h => by simp [Slice.CType.slice?] at h
+  | .array _ _, _, h => by simp [Slice.CType.slice?] at h
+  | .function _, _, h => by simp [Slice.CType.slice?] at h
+  | .composite _, _, h => by simp [Slice.CType.slice?] at h
+  | .nullptr, _, h => by simp [Slice.CType.slice?] at h
+  | .atomic _ _ _, _, h => by simp [Slice.CType.slice?] at h
+
+/-- Nor has an element type of the slice. -/
+theorem snapLens_elem (a : C.Act) (m : C.Mem) :
+    ∀ (q : QualType) {τ : Slice.Ty}, Slice.QualType.elem? q = some τ → C.snapLens a m q.ty = q.ty
+  | .mk (.array e (.fixed n)) q w, τ, h => by
+    simp only [Slice.QualType.elem?] at h
+    split at h
+    · obtain ⟨τ', hτ', -⟩ := Option.map_eq_some_iff.1 h
+      have he := snapLens_elem a m e hτ'
+      obtain ⟨t, q', w'⟩ := e
+      simp only [QualType.ty] at he ⊢
+      simp only [C.snapLens, he]
+    · cases h
+  | .mk (.array _ .incomplete) _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | .mk (.array _ (.variable _)) _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | .mk (.array _ .unspecified) _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | .mk (.float _) _ _, _, _ => rfl
+  | .mk (.int k) q w, τ, h => rfl
+  | .mk (.pointer p) q w, τ, h => by
+    simp only [Slice.QualType.elem?] at h
+    split at h
+    · exact snapLens_cslice a m (.pointer p) h
+    · cases h
+  | .mk .void _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | .mk (.enum _) _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | .mk (.complex _) _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | .mk (.function _) _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | .mk (.composite _) _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | .mk .nullptr _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | .mk (.atomic _ _ _) _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+end
+
+/-- A slice type has no variable length. -/
+theorem snapLens_sliceQ (a : C.Act) (m : C.Mem) {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
+    C.snapLens a m q.ty = q.ty := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
+  exact snapLens_cslice a m t ht
+
+/-- Nor has a floating type of the slice. -/
+theorem snapLens_fltQ (a : C.Act) (m : C.Mem) {q : QualType} (h : (Slice.QualType.flt? q).isSome = true) :
+    C.snapLens a m q.ty = q.ty := by
+  obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+  obtain ⟨ht, -, -⟩ := Progress.flt?_inv hk
+  rw [ht]; rfl
+
+/-- **The arguments of a typed call have no variable length**, at
+either flag: C's snapshot of their types is the identity. This is the
+current slice, which has no variably modified type (`slice?` refuses
+them); a slice with them would need the snapshot in `Sig.vaTys`. -/
+theorem argList_snap (a : C.Act) (m : C.Mem) {X : Typed.Ctx} : ∀ {fl : Bool} {es : List Ast.Expr} {qs : List QualType},
+    Typed.argList X es qs fl = true → ∀ x ∈ es, C.snapLens a m x.ty.ty = x.ty.ty
+  | _, [], [], _, x, hx => by cases hx
+  | false, e :: es, q :: qs, h, x, hx => by
+    simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq] at h
+    rcases List.mem_cons.1 hx with rfl | hx
+    · have hs : (Slice.QualType.slice? x.ty).isSome = true := by
+        show (Typed.tyOf x).isSome = true; rw [h.1.1.2]; exact h.1.2
+      exact snapLens_sliceQ a m hs
+    · exact argList_snap a m h.2 x hx
+  | true, e :: es, q :: qs, h, x, hx => by
+    simp only [Typed.argList, Bool.and_eq_true, Bool.or_eq_true] at h
+    rcases List.mem_cons.1 hx with rfl | hx
+    · obtain ⟨⟨⟨-, hsv⟩, hq⟩, -⟩ := h
+      simp only [Typed.sameVal, Bool.and_eq_true, beq_iff_eq, Progress.optFk_beq] at hsv
+      rcases hq with hq | hq
+      · exact snapLens_sliceQ a m (by rw [hsv.1]; exact hq)
+      · exact snapLens_fltQ a m (by rw [hsv.2]; exact hq)
+    · exact argList_snap a m h.2 x hx
+  | fl, [], _ :: _, h, _, _ => by cases fl <;> simp [Typed.argList] at h
+  | fl, _ :: _, [], h, _, _ => by cases fl <;> simp [Typed.argList] at h
+
+/-! ### The named arguments -/
+
+/-- **The named arguments of a variadic call** agree with the parameters
+as a call's that is not variadic do. -/
+theorem argsOK_take {T : Target} {compat : CType → CType → Prop} {exc : Bool} :
+    ∀ {as ps : List CType} {vs : List C.Val}, C.ArgsOK T compat exc true as ps vs →
+      C.ArgsOK T compat exc false (as.take ps.length) ps (vs.take ps.length) ∧
+        ps.length ≤ as.length ∧ ps.length ≤ vs.length
+  | _, _, _, .nil => ⟨.nil, Nat.le_refl _, Nat.le_refl _⟩
+  | _, _, _, .extra _ => ⟨.nil, Nat.zero_le _, Nat.zero_le _⟩
+  | _, _, _, .cons hc h =>
+    have ih := argsOK_take h
+    ⟨.cons hc ih.1, Nat.succ_le_succ ih.2.1, Nat.succ_le_succ ih.2.2⟩
+
+theorem pw_take {α β : Type} {R : α → β → Prop} : ∀ {l : List α} {r : List β} (n : Nat), Pw R l r →
+    Pw R (l.take n) (r.take n)
+  | _, _, 0, _ => by simp only [List.take_zero]; exact .nil
+  | _, _, _ + 1, .nil => .nil
+  | _, _, n + 1, .cons h hs => .cons h (pw_take n hs)
+
+/-! ### Compatible variadic types -/
+
+theorem paramsCompatIn_length {R : Nat → Nat → Bool} {E : C.EnumCmp} :
+    ∀ {ps ps' : List QualType}, C.paramsCompatIn R E ps ps' = true → ps.length = ps'.length
+  | [], [], _ => rfl
+  | .mk _ _ _ :: _, .mk _ _ _ :: _, h => by
+    simp only [C.paramsCompatIn, Bool.and_eq_true] at h
+    simp [paramsCompatIn_length h.2]
+  | [], _ :: _, h => by simp [C.paramsCompatIn] at h
+  | _ :: _, [], h => by simp [C.paramsCompatIn] at h
+
+/-- **A function type compatible with a prototyped variadic one** is
+prototyped and variadic, with as many parameters (`C.funCompatIn`; C17
+6.7.6.3p15 for a declarator that is not a definition). -/
+theorem compatTy_fun_variadic {L : C.Linked} {u₁ u₂ : Nat} {f g : FunType}
+    (h : L.CompatTy u₁ u₂ (.function f) (.function g)) (hf : f.variadic = true) (hp : f.prototyped = true) :
+    g.prototyped = true ∧ g.variadic = true ∧ g.params.length = f.params.length := by
+  obtain ⟨R, -, -, h⟩ := h
+  simp only [C.tyCompatIn] at h
+  obtain ⟨r, ps, v, p⟩ := f
+  obtain ⟨r', ps', v', p'⟩ := g
+  simp only [FunType.prototyped, FunType.variadic, FunType.params] at hf hp ⊢
+  subst hf hp
+  cases p' <;> simp only [C.funCompatIn, Bool.and_eq_true, Bool.true_and, Bool.and_true, ite_true,
+    Bool.false_eq_true, ite_false, Bool.not_true, beq_iff_eq] at h
+  · exact absurd h.2 (by simp)
+  · exact ⟨rfl, h.2.1.symm, (paramsCompatIn_length h.2.2).symm⟩
+
+/-! ### The signature of a call into a variadic definition -/
+
+theorem mapM_append_some {α β : Type} {f : α → Option β} :
+    ∀ {xs ys : List α} {zs : List β}, (xs ++ ys).mapM f = some zs →
+      ∃ zs₁, xs.mapM f = some zs₁ ∧ zs₁ <+: zs ∧ zs₁.length = xs.length
+  | [], _, _, _ => ⟨[], rfl, List.nil_prefix, rfl⟩
+  | x :: xs, ys, zs, h => by
+    simp only [List.cons_append, List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨z, hz, zs', hzs', rfl⟩ := h
+    obtain ⟨zs₁, h₁, hp, hl⟩ := mapM_append_some hzs'
+    refine ⟨z :: zs₁, ?_, List.cons_prefix_cons.2 ⟨rfl, hp⟩, by simp [hl]⟩
+    simp [List.mapM_cons, hz, h₁]
+
+/-- **The signature of a type's prototype prefix**: a type whose
+parameters start another's, with its result, has a signature whose
+parameters and marks start the other's, with its result
+(`IR.SigFits`). -/
+theorem sigOf?_prefix {T : Target} {fl : Bool} {r : QualType} {ps qs : List QualType} {v v' p p' : Bool} {s' : Sig}
+    (h : sigOf? T (.mk r (ps ++ qs) v' p') fl = some s') :
+    ∃ s, sigOf? T (.mk r ps v p) fl = some s ∧ s.params <+: s'.params ∧ s.ret = s'.ret ∧
+      s.fnParams = s'.fnParams.take s.params.length ∧ s.fnRet = s'.fnRet := by
+  simp only [sigOf?, FunType.params, FunType.ret, Option.bind_eq_bind, Option.bind_eq_some_iff] at h ⊢
+  obtain ⟨zs, hzs, h⟩ := h
+  obtain ⟨zs₁, h₁, hp, hl⟩ := mapM_append_some hzs
+  have hm : fnMarks ps = (fnMarks (ps ++ qs)).take zs₁.length := by
+    simp [fnMarks, hl, List.map_append, List.take_left']
+  split at h
+  · cases h
+    exact ⟨_, ⟨zs₁, h₁, rfl⟩, hp, rfl, hm, rfl⟩
+  · simp only [Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨t, ht, rfl⟩ := h
+    refine ⟨{ params := zs₁, ret := some t, fnParams := fnMarks ps, fnRet := isFnPtr r.ty }, ⟨zs₁, h₁, ?_⟩, hp, rfl,
+      hm, rfl⟩
+    simp [ht]
+
+/-- **A call into a variadic definition fits it** (`IR.SigFits`): the
+call passes its arguments at the type `Slice.callType`, the call type's
+named parameters then the trailing arguments' types, whose signature
+starts with the call type's prototype's, the definition's
+(`sigOf?_compatIn`). -/
+theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {x : Nat × Nat × Nat}
+    (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
+    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
+    (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hva : fn.va = some x) :
+    SigFits fn.va fn.sig sig := by
+  obtain ⟨hfp, hfv, -⟩ := compatTy_fun_variadic hc hdv hdp
+  obtain ⟨-, hfs, -⟩ := func_inv hf
+  rw [Frontend.Slice.defType_of_prototyped hdp] at hfs
+  obtain ⟨R, -, -, hc'⟩ := hc
+  simp only [C.tyCompatIn] at hc'
+  obtain ⟨r, ps, v, p⟩ := fty
+  simp only [FunType.prototyped, FunType.variadic] at hfp hfv
+  subst hfp hfv
+  have hct : Frontend.Slice.callType (.mk r ps true true) cargs =
+      .mk r (ps ++ (cargs.toList.drop ps.length).map (·.ty)) false true := by
+    simp [Frontend.Slice.callType, FunType.variadic, FunType.params, FunType.ret]
+  rw [hct] at hsig
+  obtain ⟨s, hs, hp, hr, hm, hfr⟩ := sigOf?_prefix (v := true) (p := true) hsig
+  have he : fn.sig = s := VerifiedCC.Proof.Common.sigOf?_compatIn Target.x86_64_linux hc' hdp rfl hfs hs
+  subst he
+  rw [hva]
+  simp only [SigFits, Option.isSome_some, ↓reduceIte]
+  exact ⟨hp, hr, hm, hfr⟩
+
+/-- A definition `Typed.func` accepts has as many parameters as the type
+it is entered at. -/
+theorem typed_params_length {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (ht : Typed.func Target.x86_64_linux P d body fl = true) :
+    body.params.toList.length = (Frontend.Slice.defType d body).params.length := by
+  cases fl with
+  | false =>
+    simp only [Typed.func, Bool.and_eq_true, beq_iff_eq] at ht
+    simpa using congrArg List.length ht.1.1.1.1.1.1.2
+  | true =>
+    simp only [Typed.func, Bool.and_eq_true, beq_iff_eq] at ht
+    simpa using congrArg List.length ht.1.1.1.1.1.1.1.2
+
+/-- **A direct call of a variadic definition** is into one with a
+prototype: `Slice.callType` is never variadic (`callType_variadic`), so
+the alternative of `Slice.CallDefOK` that enters the definition at it
+does not apply to a variadic one. -/
+theorem callDefOK_va {d : FunctionDecl} {fty : FunType} {cargs : Array Expr} (h : Frontend.Slice.CallDefOK d fty cargs)
+    (hv : d.type.variadic = true) : d.type.prototyped = true := by
+  rcases h with ⟨hp, -⟩ | ⟨b, -, hc⟩
+  · exact hp
+  · have := VerifiedCC.Proof.Common.funCompat_variadic hc (by simp) (by simp)
+    simp [hv] at this
+
+/-- **A call into a variadic definition is into one with a prototype**,
+whichever way the call reaches it (`Slice.CallDefOK`, or through a
+prototype into an old-style one): a variadic definition `Typed.func`
+accepts has one (`Typed.func_variadicProto`). -/
+theorem callTarget_va {fl : Bool} {T : Target} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
+    {cargs : Array Expr}
+    (h : Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true))
+    (htf : Typed.func T P d body fl = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
+  rcases h with h | -
+  · exact callDefOK_va h hv
+  · exact Typed.func_variadicProto htf hv
+
+/-- **The trailing argument types** a call into a variadic definition
+records (`Sig.vaTys`, `vaTysOf`) are the ones C lays out: past the
+definition's parameters, as many as the call's prototype has, and kept by
+C's snapshot (`argList_snap`). -/
+theorem vaTys_eq {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
+    {cargs : Array Expr} {L : C.Linked} {u₁ u₂ : Nat} {a : C.Act} {m : C.Mem}
+    (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
+    (htf : Typed.func Target.x86_64_linux P d body fl = true)
+    (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
+    (hsnap : ∀ x ∈ cargs.toList, C.snapLens a m x.ty.ty = x.ty.ty) :
+    vaTysOf fty cargs = (cargs.toList.map (C.snapLens a m ·.ty.ty)).drop body.params.size := by
+  obtain ⟨hfp, hfv, hl⟩ := compatTy_fun_variadic hc hdv hdp
+  have hn : fty.params.length = body.params.size := by
+    rw [hl, ← Frontend.Slice.defType_of_prototyped hdp body, ← typed_params_length htf, Array.length_toList]
+  rw [List.map_congr_left hsnap]
+  simp [vaTysOf, hfp, hfv, hn, List.map_drop]
+
+/-- A variadic definition's lowering records the offsets C computes past
+its named parameters (`Lower.vaOf`, `C.vaFixed`). -/
+theorem func_va_some {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    {x : Nat × Nat × Nat} (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (hdv : d.type.variadic = true)
+    (hx : C.vaFixed Target.x86_64_linux 0 C.vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some x) :
+    fn.va = some x := by
+  have h := func_va hf
+  simp only [vaOf, hdv, ↓reduceIte, hx] at h
+  injection h with h; exact h.symm
+
+/-- A variadic entry's fit ignores the call's trailing types. -/
+theorem sigFits_vaTys {va : Option (Nat × Nat × Nat)} {f s : Sig} (hv : va.isSome = true)
+    (h : SigFits va f { s with vaTys := [] }) : SigFits va f s := by
+  unfold SigFits at h ⊢; simp only [hv, ↓reduceIte] at h ⊢; exact h
+
+/-! ### The entry's memory, up to the environment's definitions -/
+
+theorem setAt_ext {d} (m : C.Mem) (b off : Nat) (bs : List C.AByte) :
+    (m.setAt b off bs).withExt d = (m.withExt d).setAt b off bs := by
+  unfold C.Mem.setAt
+  cases h : m.blocks b with
+  | none => simp only [show (m.withExt d).blocks b = none from h]
+  | some blk => simp only [show (m.withExt d).blocks b = some blk from h]; rfl
+
+theorem vaInstall_ext {d} (R O : Nat) (lay : List C.VaSlot) :
+    ∀ m : C.Mem, (m.vaInstall R O lay).withExt d = (m.withExt d).vaInstall R O lay := by
+  induction lay with
+  | nil => intro m; rfl
+  | cons x r ih =>
+    intro m
+    obtain ⟨pl, bs, arg, gp, fp, ovf⟩ := x
+    cases pl with
+    | reg off =>
+      simp only [C.Mem.vaInstall]
+      rw [ih, ← setAt_ext]; rfl
+    | ovf off =>
+      simp only [C.Mem.vaInstall]
+      rw [ih, ← setAt_ext]; rfl
+
+/-- **The memory of a variadic entry, up to the environment's
+definitions**: C's areas and layout after its binding (on `Lc`'s memory
+with C's `extDefs`) are `Lc`'s (`IR.vaAlloc`). -/
+theorem memEq_vaEntry (m : C.Mem) (e : String → Option (Nat × Ast.FunType × Bool)) (osz : Nat) (lay : List C.VaSlot) :
+    C.Mem.MemEq ((((m.withExt e).alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc (max osz 1) 16 .untyped
+        (.object true) .unit false).1.vaInstall ((m.withExt e).alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).2
+        (((m.withExt e).alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc (max osz 1) 16 .untyped
+          (.object true) .unit false).2 lay)
+      ((IR.vaAlloc m osz).1.vaInstall (IR.vaAlloc m osz).2.1 (IR.vaAlloc m osz).2.2 lay) := by
+  have h : (((m.withExt e).alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc (max osz 1) 16 .untyped
+        (.object true) .unit false).1.vaInstall ((m.withExt e).alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).2
+        (((m.withExt e).alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc (max osz 1) 16 .untyped
+          (.object true) .unit false).2 lay =
+      ((IR.vaAlloc m osz).1.vaInstall (IR.vaAlloc m osz).2.1 (IR.vaAlloc m osz).2.2 lay).withExt e := by
+    rw [vaInstall_ext]; rfl
+  rw [h]; rfl
+
+end VerifiedCC.Proof.Lower

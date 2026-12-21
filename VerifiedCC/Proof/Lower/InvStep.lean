@@ -47,6 +47,11 @@ theorem objPos_bumpAmb {m : Mem} (hp : ObjPos m) : ObjPos m.bumpAmb := hp
 
 theorem objPos_bindExt {m : Mem} (hp : ObjPos m) (sym h t knr) : ObjPos (m.bindExt sym h t knr) := hp
 
+/-- Pushing or popping a view at a handoff (#699) keeps the blocks. -/
+theorem objPos_pushView {m : Mem} (hp : ObjPos m) : ObjPos m.pushView := hp
+
+theorem objPos_popView {m : Mem} (hp : ObjPos m) : ObjPos m.popView := hp
+
 /-- Writing bytes into a block keeps its size, liveness and kind. -/
 theorem objPos_setBytes {m : Mem} (hp : ObjPos m) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk)
     (off : Nat) (bs : List AByte) : ObjPos (m.update b (setBytes blk off bs)) :=
@@ -222,10 +227,25 @@ theorem ObjsPos.params {ps : List Program} [Profiles ps] (h : ObjsPos ps) {u sym
 
 variable {ps : List Program} [Profiles ps] {E : C.EnvSpec} {log : List C.Event}
 
+/-- Installing a variadic layout keeps every block's size, liveness and kind. -/
+theorem objPos_vaInstall {m : C.Mem} (hp : ObjPos m) (R O : C.BlockId) (lay : List C.VaSlot) :
+    ObjPos (m.vaInstall R O lay) := by
+  intro b blk hb hal hob
+  obtain ⟨blk₀, hb₀, e⟩ := CStep.vaInstall_blocks R O lay m b blk hb
+  rw [e] at hal hob ⊢
+  exact hp b blk₀ hb₀ hal hob
+
+/-- And its volatile range lists. -/
+theorem noVolMem_vaInstall {m : C.Mem} (hp : NoVolMem m) (R O : C.BlockId) (lay : List C.VaSlot) :
+    NoVolMem (m.vaInstall R O lay) := by
+  intro b blk hb
+  obtain ⟨blk₀, hb₀, e⟩ := CStep.vaInstall_blocks R O lay m b blk hb
+  rw [e]
+  exact hp b blk₀ hb₀
+
 /-- **Every step of the C semantics keeps live objects of positive
 size**, given the objects of the units' definitions positive sizes. -/
 theorem objPos_step (hO : ObjsPos ps)
-    (hnv : ∀ {u sym d body}, (srcL ps).funDefIn u sym = some (d, body) → d.type.variadic = false)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :
     ∀ m, memOf s' = some m → ObjPos m := by
   have hp : ∀ m, memOf s = some m → ObjPos m := hinv.pos
@@ -245,26 +265,33 @@ theorem objPos_step (hO : ObjsPos ps)
   | exprStep _ _ hr => cases hm'; exact objPos_red hr (hp _ rfl)
   | vol _ hpl hv =>
     -- No volatile access in the slice (`GR.not_volStep`).
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
+    · exact ((sePre_pos hp hpl).no_vol hv).elim
   | volRMW _ hpl hv =>
     -- Nor a volatile read-modify-write (`GR.not_volRMW`).
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
+    · exact ((sePre_pos hp hpl.plug).no_volRMW hv).elim
   | atomic _ hpl _ ha =>
     -- No atomic operation in the slice (`GR.not_atomicStep`).
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomic ha).elim
   | atomicVol _ hpl hv =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomicVol hv).elim
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       cases hm'; exact objPos_bindParams hb (hO.params hdef) (hp _ rfl)
-    | internalVa _ _ _ _ _ _ _ hdef hv => rw [hnv hdef] at hv; cases hv
+    | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+      cases hm'
+      exact objPos_vaInstall (objPos_alloc (objPos_alloc (objPos_bindParams hb (hO.params hdef) (hp _ rfl))
+        (by decide)) (Nat.lt_of_lt_of_le Nat.zero_lt_one (Nat.le_max_right _ _))) _ _ _
     | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs =>
-      cases hm'; exact objPos_bindExt (objPos_revealShared hrs (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl)))) _ _ _ _
+      cases hm'; exact objPos_pushView (objPos_bindExt (objPos_revealShared hrs (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl)))) _ _ _ _)
     | placeRefused => cases hm'
   | initV _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
   | initNullptr _ _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
@@ -278,7 +305,7 @@ theorem objPos_step (hO : ObjsPos ps)
   | retOutMem _ h | retOutMemMissing _ h | retOutMemRefused _ h | retOutMemMissingRefused _ h =>
     exact nomatch hinv.1.2.2.2.symm.trans h
   | retOut _ _ hr hx hrs => cases hm'; exact objPos_recordRet (objPos_revealShared hrs (objPos_exposeClosure hx (objPos_freeAll _ (objPos_toAbiRet hr (hp _ rfl)))))
-  | extRet _ hops hv _ => cases hm'; exact objPos_ofAbiRet hv (objPos_envOps hops (hp _ rfl))
+  | extRet _ hops hv _ => cases hm'; exact objPos_popView (objPos_ofAbiRet hv (objPos_envOps hops (hp _ rfl)))
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     cases hm'; exact objPos_bindParams hb (hO.params hdef) (objPos_inArgs hv (objPos_envOps hops (hp _ rfl)))
@@ -293,8 +320,9 @@ theorem objPos_step (hO : ObjsPos ps)
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim
   | alloca _ hb _ hpl =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
+    · exact absurd rfl (plugRet_pos (fun h => sePre_pos hp h) hpl).not_builtinOp
   | gotoS _ _ _ hen =>
     cases hm'
     exact (Proof.CStep.Enter.allocs (P := fun a m => ActIn (srcL ps) a ∧ ObjPos m)
@@ -322,27 +350,26 @@ theorem objPos_step (hO : ObjsPos ps)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
 theorem ObjsNoVol.locals {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {a : C.Act} (ha : ActIn (srcL ps) a) :
-    ∀ x lv, a.localVar x = some lv → ∀ n, C.volRanges Target.x86_64_linux ((srcL ps).comps a.unit) n lv.type = [] := by
+    ∀ x lv, a.localVar x = some lv → C.TyNoVol ((srcL ps).comps a.unit) lv.type := by
   intro x lv hlv
   obtain ⟨sym, hd⟩ := ha
   exact h _ _ _ _ hd lv (List.mem_of_find?_eq_some hlv)
 
 theorem ObjsNoVol.params {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {u sym d body}
     (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∀ p ∈ body.params.toList, ∀ n, C.volRanges Target.x86_64_linux ((srcL ps).comps u) n p.var.type = [] :=
-  fun p hp n => h _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp)) n
+    ∀ p ∈ body.params.toList, C.TyNoVol ((srcL ps).comps u) p.var.type :=
+  fun p hp => h _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
 
-/-- **Every step of the C semantics keeps every block's volatile range
-list empty** (`NoVolMem`), given empty ones for the objects of the units'
-definitions (`ObjsNoVol`): the other operations keep each block's
-volatile range list, or allocate blocks with an empty one. Its scope:
+/-- **Every step of the C semantics keeps every block free of volatile
+bits** (`NoVolMem`), given declared types with none for the objects of
+the units' definitions (`ObjsNoVol`): the other operations keep each
+block's declared type and size, or allocate blocks with none. Its scope:
 a state of the full invariant (`InvAt`: `acts` identifies each
 activation's function and body with a linked definition, whose
 declaration allocation uses; `novol` gives the incoming memory; `sinv`
-excludes cases such as an atomic redex), and definitions that are not
-variadic (`hnv`, which `InvAt.cstep` derives) (`noVolMem_red`, `noVolMem_envOps`, …). -/
+excludes cases such as an atomic redex) (`noVolMem_red`,
+`noVolMem_envOps`, …); a variadic entry's two areas have none. -/
 theorem noVolMem_step (hV : ObjsNoVol ps)
-    (hnv : ∀ {u sym d body}, (srcL ps).funDefIn u sym = some (d, body) → d.type.variadic = false)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :
     ∀ m, memOf s' = some m → NoVolMem m := by
   have hp : ∀ m, memOf s = some m → NoVolMem m := hinv.novol
@@ -361,22 +388,29 @@ theorem noVolMem_step (hV : ObjsNoVol ps)
   | continueS => cases hm'; exact noVolMem_freeAll _ (hp _ rfl)
   | exprStep _ _ hr => cases hm'; exact noVolMem_red hr (hp _ rfl)
   | vol _ hpl hv =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
+    · exact ((sePre_pos hp hpl).no_vol hv).elim
   | volRMW _ hpl hv =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
+    · exact ((sePre_pos hp hpl.plug).no_volRMW hv).elim
   | atomic _ hpl _ ha =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomic ha).elim
   | atomicVol _ hpl hv =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomicVol hv).elim
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       cases hm'; exact noVolMem_bindParams hb (hV.params hdef) (hp _ rfl)
-    | internalVa _ _ _ _ _ _ _ hdef hv => rw [hnv hdef] at hv; cases hv
+    | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+      cases hm'
+      exact noVolMem_vaInstall (noVolMem_alloc (noVolMem_alloc (noVolMem_bindParams hb (hV.params hdef) (hp _ rfl))
+        (t := .untyped) trivial) (t := .untyped) trivial) _ _ _
     | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs =>
       cases hm'
       have h₁ := noVolMem_revealShared hrs (noVolMem_exposeClosure hx (noVolMem_toAbiList ht (hp _ rfl))); exact h₁
@@ -396,7 +430,7 @@ theorem noVolMem_step (hV : ObjsNoVol ps)
     have h₁ := noVolMem_revealShared hrs (noVolMem_exposeClosure hx (noVolMem_freeAll _ (noVolMem_toAbiRet hr (hp _ rfl))))
     exact h₁
   | retOutRefused => cases hm'
-  | extRet _ hops hv _ => cases hm'; exact noVolMem_ofAbiRet hv (noVolMem_envOps hops (hp _ rfl))
+  | extRet _ hops hv _ => cases hm'; have h₁ := noVolMem_ofAbiRet hv (noVolMem_envOps hops (hp _ rfl)); exact h₁
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     cases hm'; exact noVolMem_bindParams hb (hV.params hdef) (noVolMem_inArgs hv (noVolMem_envOps hops (hp _ rfl)))
@@ -410,8 +444,9 @@ theorem noVolMem_step (hV : ObjsNoVol ps)
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim
   | alloca _ hb _ hpl =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
+    · exact absurd rfl (plugRet_pos (fun h => sePre_pos hp h) hpl).not_builtinOp
   | gotoS _ _ _ hen =>
     cases hm'
     exact (Proof.CStep.Enter.allocs (P := fun a m => ActIn (srcL ps) a ∧ NoVolMem m)
@@ -440,8 +475,7 @@ theorem noVolMem_step (hV : ObjsNoVol ps)
 /-- **The invariants along every C step.** -/
 theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl ps s) : InvAt fl ps s' :=
-  InvAt.step hU h hinv (objPos_step hO (fun hd => Progress.def_noVariadic hU hd) h hinv)
-    (noVolMem_step hV (fun hd => Progress.def_noVariadic hU hd) h hinv)
+  InvAt.step hU h hinv (objPos_step hO h hinv) (noVolMem_step hV h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
 theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)

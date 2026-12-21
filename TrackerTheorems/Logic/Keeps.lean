@@ -61,8 +61,8 @@ theorem OneMore.constraints {T X : Mem} (h : OneMore T X) : X.constraints = T.co
 namespace OneMore
 
 /-- An allocation is one more block. -/
-theorem alloc (T : Mem) (size align : Nat) (ty : DeclTy) (vr : List (Nat × Nat)) (kd : BlockKind) (o : Owner)
-    (rl : Bool) : OneMore T (T.alloc size align ty vr kd o rl).1 where
+theorem alloc (T : Mem) (size align : Nat) (ty : DeclTy) (kd : BlockKind) (o : Owner)
+    (rl : Bool) : OneMore T (T.alloc size align ty kd o rl).1 where
   next := by simp [Mem.alloc]
   clock := by simp [Mem.alloc]
   old b hb := by simp [Mem.alloc, Mem.update, show b ≠ T.next by bomega]
@@ -116,10 +116,10 @@ theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Keeps m₁ m₂) (h₂ : Keeps m₂
     have e₁ := h₁.rest; have e₂ := h₂.rest
     cases m₁; cases m₂; cases m₃
     simp only [Mem.mk.injEq] at e₁ e₂ ⊢
-    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7, h8⟩ := e₁
-    obtain ⟨-, -, -, g1, g2, g3, g4, -, g6, g7, g8⟩ := e₂
+    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7, h8, h9⟩ := e₁
+    obtain ⟨-, -, -, g1, g2, g3, g4, -, g6, g7, g8, g9⟩ := e₂
     exact ⟨trivial, trivial, trivial, g1.trans h1, g2.trans h2, g3.trans h3, g4.trans h4, trivial, g6.trans h6,
-      g7.trans h7, g8.trans h8⟩
+      g7.trans h7, g8.trans h8, g9.trans h9⟩
   ext := h₂.ext.trans h₁.ext
 
 /-- **A call reads alike**: a memory that keeps a fresh `m` has `m`'s
@@ -193,12 +193,12 @@ theorem scope {T X m₂ : Mem} (hX : OneMore T X) (h : Keeps X m₂) : Keeps T (
 /-- **A whole call**: the callee's parameter block, allocated and
 initialised in `m`, whatever the body does in between that keeps it
 (`Keeps m₁ m₂`), dies at the return: a scope of one block (`scope`). -/
-theorem call {m m₂ : Mem} {size align : Nat} {ty : DeclTy} {vr : List (Nat × Nat)} {kd : BlockKind} {n : Nat} {x : Int}
+theorem call {m m₂ : Mem} {size align : Nat} {ty : DeclTy} {kd : BlockKind} {n : Nat} {x : Int}
     (_hf : Mem.Fresh m)
-    (h : Keeps (storeMem (m.alloc size align ty vr kd .unit false).1 m.next n x) m₂) :
+    (h : Keeps (storeMem (m.alloc size align ty kd .unit false).1 m.next n x) m₂) :
     Keeps m (m₂.freeAll [m.next]) := by
   rw [storeMem_eq_setMem] at h
-  exact scope ((OneMore.alloc m size align ty vr kd .unit false).setNew 0 _) h
+  exact scope ((OneMore.alloc m size align ty kd .unit false).setNew 0 _) h
 
 /-- The frame with the definitions bound set to `X` on both sides. -/
 theorem setExt {m m₂ : Mem} (h : Keeps m m₂) (X : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
@@ -260,10 +260,10 @@ theorem blocks_of {m m₂ : Mem} (hk : KeepsE m m₂) (hf : Mem.Fresh m) {b : Bl
   unfold KeepsE at hk; exact hk.blocks_of hf hb
 
 /-- **A whole call** (`Keeps.call`). -/
-theorem call {m m₂ : Mem} {size align : Nat} {ty : DeclTy} {vr : List (Nat × Nat)} {kd : BlockKind} {n : Nat} {x : Int}
-    (hf : Mem.Fresh m) (h : KeepsE (storeMem (m.alloc size align ty vr kd .unit false).1 m.next n x) m₂) :
+theorem call {m m₂ : Mem} {size align : Nat} {ty : DeclTy} {kd : BlockKind} {n : Nat} {x : Int}
+    (hf : Mem.Fresh m) (h : KeepsE (storeMem (m.alloc size align ty kd .unit false).1 m.next n x) m₂) :
     KeepsE m (m₂.freeAll [m.next]) := by
-  have e : (storeMem (m.alloc size align ty vr kd .unit false).1 m.next n x).extDefs = m.extDefs := by
+  have e : (storeMem (m.alloc size align ty kd .unit false).1 m.next n x).extDefs = m.extDefs := by
     unfold storeMem; split <;> rfl
   unfold KeepsE at h ⊢
   rw [e] at h

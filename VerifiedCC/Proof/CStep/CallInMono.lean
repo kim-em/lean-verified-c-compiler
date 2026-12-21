@@ -111,7 +111,7 @@ theorem funKeep_envOps {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : E
     exact (funKeep_update (bx' := setBytes blk (a - base) [.int v]) hs.1 rfl id rfl rfl rfl).trans
       (ih ((envOps_pres h₁) hw).1)
   | @alloc m _ a n ops blk hn ha hb hv hk hrest ih =>
-    have h₁ : EnvOps A m [.alloc a n] ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+    have h₁ : EnvOps A m [.alloc a n] ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) := .alloc hn ha hb hv hk .nil
     refine FunKeep.trans ?_ (ih ((envOps_pres h₁) hw).1)
     intro b' blk' hb' _ hal hsh _

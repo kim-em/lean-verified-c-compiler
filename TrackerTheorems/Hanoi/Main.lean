@@ -152,7 +152,7 @@ theorem reach_print (hL : Link L u bh bm bk N) (hLp : PLink L E u bp bc) (hW : �
   refine Exec.reach (exec_call1 notAsm_discard (refBlock_m hLp.resolve)
     (pv_static hT hL (a := mAct u) rfl hs hr hc) _ .src) hP₀ ?_
   rintro _ ⟨fpa, hfa, rfl⟩
-  refine reach_ready1_internal notAsm_discard hfa (pu_callsInternal hLp hpb)
+  refine reach_ready1_internal notAsm_discard (pu_callsInternal hLp hpb)
     ⟨_, pu_callStep hLp rfl hok hpb rfl (by omega) h1 hfa⟩ hP₀ fun st hst => ?_
   rw [pu_callStep_inv hLp hpb (by omega) h1 hst]
   refine pu_spec hLp hW v hv m log _ hok hext hpb hP fun evs m₂ hw hk₂ hok₂ hext₂ => ?_
@@ -186,8 +186,8 @@ theorem reach_putc (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) {ch : 
   obtain ⟨-, blkc, hbc, halc, hkc⟩ := hpb
   refine Exec.reach (exec_call1 notAsm_discard (refBlock_m hLp.resolvePc) (v := x) pv_const _ .src)
     hP ?_
-  rintro _ ⟨fpa, hfa, rfl⟩
-  refine reach_putchar hW hLp.contract hLp.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
+  rintro _ ⟨fpa, -, rfl⟩
+  refine reach_putchar hW hLp.contract hLp.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
     (signed_int hT) rfl (by rw [hT]; rfl) (hext.callOK hd₀ rfl _) hok.envClosed hok.sharedResolved hP (fun sp => by rw [← hx]; exact hP₁ sp) ?_
   intro sp h t' knr rv ops hok' hr
   rw [← hx] at hr ⊢
