@@ -1547,7 +1547,13 @@ def holdsLeaf (leaf : CType → Bool) (s : Std.HashSet Nat) : CType → Bool
 
 /-- A token that may form a pointer value: an identifier not in `ok`
 (`IntNames.ok`: the admitted enumeration constants and integer typedef
-names), `&`, or a string literal. -/
+names), `&`, or a string literal. Two pointer values form without one,
+and the scan relies on the frontend's refusals for them: an integer cast
+to a pointer (`(int *)16`), whose arithmetic the fold refuses as not
+constant (`StaticInit.ptrAddStep` takes no integer-valued pointer), and
+a compound literal's decay (`(double[]){1.0}`), which names its object
+once only, so no difference or comparison of two pointers into it can
+be written. -/
 def ptrFormTok (ok : Std.HashSet String) : TokKind → Bool
   | .ident n => !ok.contains n
   | .punct .amp | .str _ => true

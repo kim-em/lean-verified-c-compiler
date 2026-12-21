@@ -296,7 +296,14 @@ and a pointer one that also has a token that may spell a pointer to `void`
 (the `void` keyword, a `typeof` keyword or any typedef name, in the tokens
 after preprocessing, so `NULL` counts), as the frontend's mistaken
 constant must (`driver.null-cond-float`, `Driver/BoolInit.lean`,
-`floatCondPtrs`; tests/intake/driver-reject/null-cond-{float,ptr}-*.c),
+`floatCondPtrs`; tests/intake/driver-reject/null-cond-{float,ptr}-*.c;
+a pointer in a structure or union that also holds a floating member is
+judged as a floating one in any part of the initialiser the scan does
+not place in a known member; the two pointer values that form without
+such a token, an integer cast to a pointer such as `(int *)16` and a
+compound literal's decay, rely on the frontend's refusals: the fold
+refuses arithmetic on the first as not constant, and the second names
+its object once, so no difference or comparison within it can be written),
 correct conditionals too (`static char *s = 1 ? "a" : NULL;`), and a conditional beside a floating typedef name
 (`(real)(1 ? 2 : 3)` with `typedef double real;`), which is no integer
 typedef name.

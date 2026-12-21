@@ -2019,6 +2019,24 @@ theorem null_cond_float_scan : True := by
   -- object holding its address.
   run_tac expectEq (floatCondCols "int a[4];\nstatic double *pd = &(double){ (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a };") (some [(2, 44), (2, 44)])
   run_tac expectEq (floatCondCols "int a[4];\nstatic double d = (char *)((1 ? a : (void *)0) + 1) - (char *)a;") (some [(2, 31)])
+  -- A union's member, placed by the typed initialiser: by its own kind
+  -- (round 4 on PR #1149, P3-3).
+  run_tac expectEq (floatCondCols "int a[4];\nunion U { int *p; double x; } u = { 1 ? a : (void *)0 };") (some [(2, 39)])
+  run_tac expectEq (floatCondCols "int a[4];\nunion U { int *p; double x; } u = { 1 ? a : 0 };") (some [])
+  run_tac expectEq (floatCondCols "int a[4];\nunion U { int *p; long k; } u = { 1 ? a : 0 };") (some [])
+  -- Atomic leaves, and an object with thread storage duration.
+  run_tac expectEq (floatCondCols "int a[4];\nstatic int *_Atomic p = ((1 ? a : (void *)(void *)0) + 1 == a + 1) ? a : 0;") (some [(2, 29)])
+  run_tac expectEq (floatCondCols "int a[4];\nstatic _Atomic double d = (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a;") (some [(2, 39)])
+  run_tac expectEq (floatCondCols "int a[4];\n_Thread_local double d = (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a;") (some [(2, 38)])
+  -- An element the typed initialiser places no scalar in (an overridden
+  -- designator): by the floating rule in a structure holding a floating
+  -- member, though it is a pointer member's, else by the pointer rule.
+  run_tac expectEq (floatCondCols "int a[4];\nstruct S { double x; int *p; } s = { .p = 1 ? a : 0, .p = a, .x = 1.0 };") (some [(2, 45)])
+  run_tac expectEq (floatCondCols "int a[4];\nstruct S { long k; int *p; } s = { .p = 1 ? a : 0, .p = a, .k = 1 };") (some [])
+  run_tac expectEq (floatCondCols "int a[4];\nstruct S { long k; int *p; } s = { .p = 1 ? a : (void *)0, .p = a, .k = 1 };") (some [(2, 43)])
+  -- A pointer leaf with a `?` and a `void` spelling but no token that may
+  -- form a pointer: admitted.
+  run_tac expectEq (floatCondCols "static void *p = 1 ? (void *)0 : 0;") (some [])
   -- Over-refused too: a floating typedef name, as a cast next to a `?`,
   -- is an identifier `IntNames.ok` does not take.
   run_tac expectEq (floatCondCols "typedef double real;\nstatic double d = (real)(1 ? 2 : 3);") (some [(2, 28)])
