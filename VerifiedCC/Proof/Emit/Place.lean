@@ -51,6 +51,17 @@ theorem SeqWp.monoF {F F' : Fault → Prop} (hF : ∀ f, F f → F' f) {Q : Mach
   | _, [], _, h => h
   | _, _ :: _, _, h => WpF.monoF hF (WpF.mono (fun _ h => ⟨h.1, SeqWp.monoF hF h.2⟩) h)
 
+theorem WpA.monoF {m : DataMem} {A : DataAccess → Prop} {F F' : Fault → Prop} {Q : MachineState → Prop}
+    (hF : ∀ f, F f → F' f) {e : Effects} (h : WpA I m A F Q e) : WpA I m A F' Q e :=
+  ⟨WpF.monoF hF h.1, h.2⟩
+
+theorem SeqWpA.monoF {A : DataAccess → Prop} {F F' : Fault → Prop} (hF : ∀ f, F f → F' f)
+    {Q : MachineData → Prop} :
+    ∀ {pc : Int64} {code : List (Kraken.Sized Directive)} {s : MachineData},
+      SeqWpA I F A Q pc code s → SeqWpA I F' A Q pc code s
+  | _, [], _, h => h
+  | _, _ :: _, _, h => WpA.monoF hF (WpA.mono (fun _ h => ⟨h.1, SeqWpA.monoF hF h.2⟩) h)
+
 /-- `code` sits at indices `[j, j + code.length)` of the executable. -/
 def PlacedAt (I : Image) (j : Nat) (code : List (Kraken.Sized Directive)) : Prop :=
   ∀ m, m < code.length → I.exe.program[j + m]? = code[m]?
