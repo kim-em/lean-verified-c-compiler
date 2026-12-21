@@ -135,6 +135,33 @@ theorem groupBy_getD {α : Type} (key : α → Label) (n : Label) :
 def groupByK {α κ : Type} [BEq κ] [Hashable κ] (key : α → κ) (xs : List α) : Std.HashMap κ (List α) :=
   xs.foldr (fun x m => m.insert (key x) (x :: m.getD (key x) [])) {}
 
+/-- Whether the elements of `xs` are distinct, in one pass
+(`nodup_of_distinctB`). -/
+def distinctB {α : Type} [BEq α] [Hashable α] (xs : List α) : Bool :=
+  (xs.foldl (fun (p : Std.HashSet α × Bool) x => (p.1.insert x, p.2 && !p.1.contains x)) ({}, true)).2
+
+theorem distinctB_go {α : Type} [BEq α] [Hashable α] [LawfulBEq α] [LawfulHashable α] :
+    ∀ (xs : List α) (s : Std.HashSet α) (ok : Bool) (pre : List α), (∀ z, s.contains z = true ↔ z ∈ pre) →
+      (xs.foldl (fun (p : Std.HashSet α × Bool) x => (p.1.insert x, p.2 && !p.1.contains x)) (s, ok)).2 = true →
+        ok = true ∧ xs.Nodup ∧ ∀ x ∈ xs, x ∉ pre
+  | [], _, ok, _, _, h => by simpa using h
+  | x :: xs, s, ok, pre, hs, h => by
+    rw [List.foldl_cons] at h
+    have hs' : ∀ z, (s.insert x).contains z = true ↔ z ∈ x :: pre := fun z => by
+      rw [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq, hs, List.mem_cons, eq_comm]
+    obtain ⟨hok, hn, hpre⟩ := distinctB_go xs (s.insert x) _ (x :: pre) hs' h
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hok
+    have hx : x ∉ pre := fun hm => by rw [← hs] at hm; rw [hm] at hok; exact Bool.false_ne_true hok.2.symm
+    refine ⟨hok.1, List.nodup_cons.mpr ⟨fun hm => hpre x hm (List.mem_cons_self ..), hn⟩, ?_⟩
+    intro y hy
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact hx
+    · exact fun hm => hpre y hy (List.mem_cons_of_mem _ hm)
+
+theorem nodup_of_distinctB {α : Type} [BEq α] [Hashable α] [LawfulBEq α] [LawfulHashable α] {xs : List α}
+    (h : distinctB xs = true) : xs.Nodup :=
+  (distinctB_go xs {} true [] (fun z => by simp) h).2.1
+
 /-! ## The names and the replayed objects -/
 
 /-- **The names to which a unit of ours contributes a common request**:
@@ -750,6 +777,10 @@ def gather (f : Elf.File) (units : List CompiledUnit) (fnNames : Std.HashSet Lab
   need (w.inputs.flatMap (formProblemsOf ns))
   need (unitProblems w units objs)
   let assoc := associate (uo.filterMap id) evs order
+  -- Injective, checked before any component is built: two units' replays
+  -- can name one selected input (each lookup finding it once).
+  need (if distinctB (assoc.map (·.2)) then [] else
+    [.commonUnitInput "" "two units, or a unit and an evidence input, are associated with one selected input"])
   need (if (order.filterMap ((ofFirst (evs.map fun o => (o.name, o)))[·]?)).length == evs.length then []
     else [.commonOrderUnknown "the evidence inputs' spellings are not unique in the input order"])
   need (assignProblems ns w)
@@ -1431,8 +1462,8 @@ owner and spelling rules hold; every row of our names has an admitted
 form; each unit's input is the one occurrence carrying its note and its
 `UnitIdentity` holds; the input order the association is read in (our
 units', then the evidence occurrences, from one `SORT`-free statement;
-the association, `associate`, is total and injective by construction)
-is read; and no
+the association, `associate`, is total by construction, and injective
+as checked: no selected input is associated twice) is read; and no
 active assignment targets our names. -/
 structure WitnessValid (units : List CompiledUnit) (objs : List UnitObj) (w : InputWitness) : Prop where
   occs : (w.inputs.map (·.occ)).Nodup
@@ -1440,7 +1471,9 @@ structure WitnessValid (units : List CompiledUnit) (objs : List UnitObj) (w : In
   forms : w.inputs.flatMap (formProblemsOf (Std.HashSet.ofList (ourCommonNames units))) = []
   unitInputs : unitProblems w units objs = []
   order : ∃ order, orderOf w.inputs w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
-      (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)).map (·.name)) = .ok order
+      (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)).map (·.name)) = .ok order ∧
+    ((associate ((noteOccs w objs).filterMap id) (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w
+      (noteOccs w objs)) order).map (·.2)).Nodup
   assigns : assignProblems (Std.HashSet.ofList (ourCommonNames units)) w = []
 
 /-- The pre-model phases' success: the dynamic refusals passed, the
@@ -1460,6 +1493,7 @@ theorem gather_ok {f : Elf.File} {units : List CompiledUnit} {fnNames : Std.Hash
   obtain ⟨order, ho, h⟩ := bind_ok h
   obtain ⟨h3, h⟩ := need_ok h
   obtain ⟨h4, h⟩ := need_ok h
+  obtain ⟨hinj, h⟩ := need_ok h
   obtain ⟨-, h⟩ := need_ok h
   obtain ⟨h7, h⟩ := need_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
@@ -1468,7 +1502,12 @@ theorem gather_ok {f : Elf.File} {units : List CompiledUnit} {fnNames : Std.Hash
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
   cases h
-  exact ⟨h1, ⟨hd, h2, h3, h4, ⟨order, mapError_ok ho⟩, h7⟩, rfl, order, mapError_ok ho, rfl⟩
+  have hn : ((associate ((noteOccs w objs).filterMap id) (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w
+      (noteOccs w objs)) order).map (·.2)).Nodup := by
+    split at hinj
+    · rename_i hb; exact nodup_of_distinctB hb
+    · cases hinj
+  exact ⟨h1, ⟨hd, h2, h3, h4, ⟨order, mapError_ok ho, hn⟩, h7⟩, rfl, order, mapError_ok ho, rfl⟩
 
 
 /-- **An image row of `n`** as phase 1 selects it (`imageRowOf`): a row
@@ -1542,6 +1581,7 @@ theorem gather_imageRows {f : Elf.File} {units : List CompiledUnit} {fnNames : S
   obtain ⟨-, h⟩ := need_ok h
   obtain ⟨-, h⟩ := need_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨-, h⟩ := need_ok h
   obtain ⟨-, h⟩ := need_ok h
   obtain ⟨-, h⟩ := need_ok h
   obtain ⟨-, h⟩ := need_ok h

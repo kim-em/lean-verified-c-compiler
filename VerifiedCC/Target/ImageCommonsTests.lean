@@ -345,6 +345,28 @@ theorem contract_kind : True := by
   run_tac (expectEq (run (f := gFile 13) (R := gRaw 13) (contracts := [{ name := "g", arity := 0 }])) [.foreignMissing "g"])
   trivial
 
+/-- A declaration-only unit `nm` of ours, and the noted `e.o` (no
+sections of its own beyond an empty `.text`, no symbols) with its
+replay. -/
+def declUnit (nm : String) : CompiledUnit := { name := nm, pieces := [], defs := [] }
+def eObj : InputObj := { occ := 3, name := "e.o", notes := ["rec-e"], secs := [nullSec, iText], syms := [] }
+def eRep : UnitObj := { note := "rec-e", secs := eObj.secs, syms := eObj.syms }
+def eRow : MapRow := { name := ".text", owner := "e.o", out := some ".text", addr := 0x401020, size := 0, stmt := textStmt }
+def eRows : List MapRow := cRows.take 3 ++ [eRow] ++ cRows.drop 3
+def eWit : InputWitness :=
+  { cWit with inputs := [aObj, bObj, sObj, eObj], rows := eRows, symRows := [{ row := 5, addr := 0x404000, text := "x" }] }
+
+/-- **No selected input is associated twice** (P2-3): our common unit and
+a declaration-only unit with `e.o`'s replay are accepted; two
+declaration-only units given that one replay each find `e.o` once and
+pass `UnitIdentity`, but are associated with one input, and refused
+(`commonUnitInput`). -/
+theorem assoc_injective : True := by
+  run_tac (expectEq (tags (run eWit (units := [aUnit, declUnit "e"]) (objs := [aRep, eRep]))) [])
+  run_tac (expectEq (run eWit (units := [aUnit, declUnit "d", declUnit "e"]) (objs := [aRep, eRep, eRep]))
+      [.commonUnitInput "" "two units, or a unit and an evidence input, are associated with one selected input"])
+  trivial
+
 /-! ## A regular foreign winner -/
 
 /-- `b.o` with a strong `x` in `.data`: the image's `x` is its row. -/
