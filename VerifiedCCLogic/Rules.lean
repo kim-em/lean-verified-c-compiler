@@ -284,6 +284,14 @@ theorem exec_nullFor {c : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk 
     Exec L E log Q (.stmt .null (.loopFor c none body i k) a stk m) :=
   Exec.det .nullFor (by intro l s hs; cases hs <;> simp_all) h
 
+/-- **`break`** (C17 6.8.6.3): execution continues after the innermost
+enclosing loop or `switch` (`Cont.breakOut`), the blocks of the scopes it
+leaves freed. -/
+theorem exec_break {k k' : Cont} {bs : List BlockId} {a stk m} (hb : k.breakOut = some (bs, k'))
+    (h : Exec L E log Q (.stmt .null k' a stk (m.freeAll bs))) :
+    Exec L E log Q (.stmt .break k a stk m) :=
+  Exec.det (.breakS hb) (by intro l s hs; cases hs; simp_all) h
+
 /-- **A `for` loop cut at its test**, as `exec_loop` cuts a `while`. -/
 theorem exec_loopFor {c : Option Ast.Expr} {st : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk}
     (inv : Mem → Prop) (μ : Mem → Nat)
@@ -376,16 +384,20 @@ theorem Exec.both {R : State → Prop} {s : State} (h₁ : Exec L E log Q s) (h�
     | step _ _ hn₂ => exact .step hp hl fun s' hs => ih s' hs (hn₂ s' hs)
 
 /-- A return to the environment ends what `Exec` can say: its only
-silent steps are undefined. -/
-theorem exec_ret_top {v : Val} {k a m} (h : Exec L E log Q (.ret v k a [] m)) (hw : ¬ Q .wrong) :
-    Q (.ret v k a [] m) := by
+silent steps are undefined, or (a result object that is gone,
+`Step.retOutMemGone`) the environment's violation. -/
+theorem exec_ret_top {v : Val} {k a m} (h : Exec L E log Q (.ret v k a [] m)) (hw : ¬ Q .wrong)
+    (hwe : ¬ Q .envWrong) : Q (.ret v k a [] m) := by
   cases h with
   | done hq => exact hq
   | step hp _ hn =>
     obtain ⟨s', hs⟩ := hp
-    have : s' = .wrong := by cases hs <;> first | rfl | simp_all
-    subst this
-    exact absurd rfl ((hn _ hs).not_wrong hw)
+    have : s' = .wrong ∨ s' = .envWrong := by cases hs <;> first | exact .inl rfl | exact .inr rfl | simp_all
+    rcases this with rfl | rfl
+    · exact absurd rfl ((hn _ hs).not_wrong hw)
+    · cases hn _ hs with
+      | done hq => exact absurd hq hwe
+      | step hp' _ _ => obtain ⟨_, h⟩ := hp'; cases h
 
 /-- **Two postconditions of returns to the environment agree**: if every
 execution from `s` returns with `Q` and every one returns with `R`,
@@ -397,10 +409,10 @@ theorem exec_ret_agree {R : State → Prop} {s : State} (h₁ : Exec L E log Q s
   rcases hc with ⟨hq, hr⟩ | ⟨hr, hq⟩
   · obtain ⟨v, k, a, m, he⟩ := hQ _ hq
     rw [he] at hq hr
-    exact ⟨_, hq, exec_ret_top hr hwR⟩
+    exact ⟨_, hq, exec_ret_top hr hwR fun h => by obtain ⟨_, _, _, _, he⟩ := hR _ h; cases he⟩
   · obtain ⟨v, k, a, m, he⟩ := hR _ hr
     rw [he] at hq hr
-    exact ⟨_, exec_ret_top hq hwQ, hr⟩
+    exact ⟨_, exec_ret_top hq hwQ (fun h => by obtain ⟨_, _, _, _, he⟩ := hQ _ h; cases he), hr⟩
 
 /-! ### The rules with computed values
 

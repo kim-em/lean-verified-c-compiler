@@ -561,9 +561,8 @@ whole (`Mem.wholePtr`), whose decoding depends on nothing else. Other bytes
 read as a pointer are an integer's (`Mem.Decode.ptrInts`,
 `Mem.Decode.fnInts`), whose decoding depends on the memory when it is
 made: on the bytes' own fragments, whose referents, for a fragment
-whose normalised pointer designates a block, must be alive and placed
-for the bytes to have an integer value (`RevealFrags`, `intBytes`; a
-fragment of a bare address gives its byte directly), and on the candidates for the resulting pointer (the
+whose normalised pointer designates a block, must be placed for the
+bytes to have an integer value (`RevealFrags`, `intBytes`), and on the candidates for the resulting pointer (the
 objects, or for a function pointer the functions, exposed and alive, and
 for an object pointer the ambiguity identifier it takes), or
 indeterminate: none, conservatively, so that read is made when the
@@ -661,7 +660,7 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   | .call f args _ _ => some (f :: args.toList)
   | .builtin b args _ _ => builtinKids b args
   | .complexPart _ e => some [e]
-  -- Varargs: `va_arg(ap, T)` (`Red.vaArgReg`, `Red.vaArgOvf`).
+  -- Varargs: `va_arg(ap, T)` (`Red.vaArgReg` ... `Red.vaArgSseOvf`).
   | .vaArg ap => some [ap]
   -- A bit-field member: its operand, the structure or union designator
   -- (`Red.bfLoad` and the other bit-field rules consume the node).
@@ -757,6 +756,14 @@ structure Act where
   offsets `va_start` writes (`CallStep.internalVa`); `none` for any other
   activation (docs/C-SEMANTICS.md, *Variadic functions*). -/
   va : Option VaFrame
+  /-- For an activation the environment started by a call in to a
+  definition whose result is returned in memory (`retInMem`), the object
+  the caller provided for the result, at the address the call passed
+  first (`InArgs.mem`); its return to the environment stores the value
+  there (`Step.retOutMem`). `none` for any other activation, every one
+  the units start included (`Act.start`), whose return passes the value
+  as it is (`Step.retInternal`). -/
+  resDest : Option Ptr := none
 
 /-- The declaration of an automatic object of the activation. -/
 def Act.localVar (a : Act) (x : String) : Option LocalVar :=
@@ -1218,11 +1225,18 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   | intConst {v ty cat loc m} : Red X (.src (.mk (.intConst v) ty cat loc)) m (.val (.int v) []) m
   /-- `sizeof` of a type that is not a variable length array (C11
   6.5.3.4p2): an integer constant, the size the frontend computed, of
-  type `size_t`. The operand is not evaluated. -/
-  | sizeofType {t v ty cat loc m} : Red X (.src (.mk (.sizeofType t v) ty cat loc)) m (.val (.int v) []) m
+  type `size_t`. The operand is not evaluated. The marker `e` (`erasedVM`:
+  the operand as written, which the frontend dropped, had a variable
+  length array declarator's size expression, whose evaluation C17
+  6.7.6.2p5 leaves unspecified where it cannot change the result (and
+  6.5.3.4p2 evaluates the operand of a `sizeof` of a variable length
+  array type; `_Alignof`'s, 6.5.3.4p3, is not evaluated), or a variably
+  modified operand of GNU `typeof`, the frontend's extension) changes neither; the intake refuses a marked node
+  (`slice.vla`). -/
+  | sizeofType {t v e ty cat loc m} : Red X (.src (.mk (.sizeofType t v e) ty cat loc)) m (.val (.int v) []) m
   /-- `_Alignof` (C11 6.5.3.4p3): an integer constant, the alignment the
   frontend computed, of type `size_t`. -/
-  | alignofType {t v ty cat loc m} : Red X (.src (.mk (.alignofType t v) ty cat loc)) m (.val (.int v) []) m
+  | alignofType {t v e ty cat loc m} : Red X (.src (.mk (.alignofType t v e) ty cat loc)) m (.val (.int v) []) m
   /-- A floating constant (C11 6.4.4.2): the bit pattern the frontend
   gives it, in its type's format (`fltConst`; a pattern of another
 format has no rule). -/
@@ -2181,7 +2195,10 @@ format has no rule). -/
   allows. A function that returns without its `va_end` (undefined,
   7.16.1.3p2) is defined here, as with GCC: a refinement; so is a
   `va_end` in another function than its `va_start`'s (7.16.1p1 asks the
-  same one), as `Mem.vaLive` is by location, not by activation. -/
+  same one), as `Mem.vaLive` is by location, not by activation, for a
+  list either premise covers: an environment's list with no mark whose
+  `gp_offset` it left unwritten, or neither of whose pointers has
+  provenance, has no step. -/
   | vaEnd {args nm fe ty p fp m b off blk} : m.Resolve (m.norm p) vaListSize 8 b off →
       m.blocks b = some blk → blk.isWritable →
       (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, VaListGet m p b off m₁ gp ovf reg ∧ VaStarted ovf reg) →
@@ -2215,8 +2232,11 @@ format has no rule). -/
   va_arg Macro*): with `gp_offset` at most `48 - 8 w` for a `T` of `w`
   eightbytes, the value is read at `reg_save_area + gp_offset`, and
   `gp_offset` goes up by `8 w`. The slot read must hold the next
-  argument in the call's order (`Mem.vaSlots`: an argument whose cursor is
-  the `va_list`'s `gp_offset` and `overflow_arg_area`, `VaCursor`): reading past the
+  argument of its class (`Mem.vaSlots`: an argument whose recorded
+  cursor is the `va_list`'s `gp_offset` and `overflow_arg_area`,
+  `VaCursor`; `fp_offset` is not compared, so an `int` stays readable
+  after a later `double` was read from a vector register, though not
+  after one read from the overflow area moved the shared cursor): reading past the
   last argument is undefined (7.16.1.1p2: "if there is no actual next
   argument"), and so is reading a later one, as a one-eightbyte `T` can
   in a register while the next argument, a 16-byte one, is on the stack
@@ -2239,16 +2259,16 @@ format has no rule). -/
   `va_arg` on it is undefined (7.16.1.1p2: `ap` initialised by
   `va_start` or `va_copy`, 7.16.1.3p2), and so is one whose
   `reg_save_area` has no provenance (null, as in a `static va_list` never
-  started; `va_start` and `va_copy` leave it pointing at a register save
-  area): `Mem.PtrAdd` has no step from an address. -/
-  | vaArgReg {ap ty p fp m b off m₁ gp ovf reg w c bo oo q bq oq m₂ v u t blk} :
+  started; the units' `va_start` leaves it pointing at a register save
+  area, and `va_copy` preserves the source's bytes): `Mem.PtrAdd` has no step from an address. -/
+  | vaArgReg {ap ty p fp m b off m₁ gp ovf reg w c bo oo q bq oq m₂ v u t sf blk} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
-      ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
+      ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
         VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
-      (∀ u' t' gp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', bo', oo') →
+      (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →
         VaShape X.act m ty.ty t') →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b off ((bytesOfInt 4 (gp + 8 * w)).map .int))
@@ -2263,19 +2283,66 @@ format has no rule). -/
   neither has no step for a 16-byte `T`. An ambiguous `overflow_arg_area` is read at its second block
   (`VaCursor`), and the read commits it there, as an access does
   (`Mem.commit`). The slot and type checks are `vaArgReg`'s. -/
-  | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo blo o' bq oq m₂ v u t blk} :
+  | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo blo o' bq oq m₂ v u t sf blk} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
       VaCursor m₁ ovf bo oo →
       m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
       o' = vaOvfOff blo w oo →
       (m₁.commit ovf true).Load c 8 (.blk bo o') bq oq m₂ v →
-      ((m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
+      ((m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
-      (∀ u' t' gp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', bo', oo') →
+      (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →
         VaShape X.act m ty.ty t') →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w))))
+  /-- `va_arg(ap, T)` for `T` of the SSE class (`double` or `float`;
+  `vaClass`), from the register save area, as the psABI's algorithm
+  reads it (§3.5.7): with `fp_offset`, read as an `unsigned int` at
+  offset 4 of the structure, at most `176 - 16`, the value is read at
+  `reg_save_area + fp_offset`, and `fp_offset` goes up by 16. (For `double`, GCC tests
+  `fp_offset > 175` instead, which agrees on every offset the layout
+  produces; GCC traps on `va_arg(ap, float)`, which can only step here
+  from an environment's area, `VaEnvArea`: a model extension, as a
+  variadic `float` arrives promoted, C17 6.5.2.2p7.) The list is read by `VaListGetFp`, which decodes
+  `fp_offset` and the two pointers but not `gp_offset`, which the read
+  does not use. The checks
+  are `vaArgReg`'s, with the slot's cursor matched on `fp_offset` and
+  `overflow_arg_area`: the other bank's register offset is ignored, so
+  a `va_arg` of one class does not ask that the register arguments of
+  the other class before it were read (C17 7.16.1.1p2 makes reading out
+  of order undefined: a refinement, as GCC's expansion reads them so;
+  docs/C-SEMANTICS.md, *Variadic functions*), but the shared
+  `overflow_arg_area` must still be where the slot's record has it. An
+  argument of the other class in a recorded slot fails the type check
+  (`VaArgOK`); an environment-owned area is read as bytes (`VaEnvArea`,
+  by the block's owner: writes into an area the units own leave its
+  records in force), at any type of the class. -/
+  | vaArgSse {ap ty p fp m b off m₁ fo ovf reg c q bq oq m₂ v u t sg bo oo blk} :
+      vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target ty.ty = some c →
+      VaListGetFp m p b off m₁ fo ovf reg → fo + 16 ≤ vaFpEnd →
+      m₁.PtrAdd (m₁.norm reg) fo q → (m₁.commitAdd reg fo).Load c 8 q bq oq m₂ v →
+      ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧
+          VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
+      m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
+      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
+        (m₂.setAt b (off + 4) ((bytesOfInt 4 (fo + 16)).map .int))
+  /-- `va_arg(ap, T)` for `T` of the SSE class from the overflow area,
+  once the vector registers are used up (`fp_offset` above `176 - 16`):
+  the value is read at `overflow_arg_area`, and `overflow_arg_area` goes
+  past it by 8 (psABI §3.5.7). The checks are `vaArgSse`'s, but
+  `overflow_arg_area` must name an area (`VaCursor`) even for an
+  environment-owned one, as it is the address read. -/
+  | vaArgSseOvf {ap ty p fp m b off m₁ fo ovf reg c bo oo bq oq m₂ v u t sg blk} :
+      vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target ty.ty = some c →
+      VaListGetFp m p b off m₁ fo ovf reg → vaFpEnd < fo + 16 →
+      VaCursor m₁ ovf bo oo →
+      (m₁.commit ovf true).Load c 8 (.blk bo oo) bq oq m₂ v →
+      ((m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
+        VaEnvArea m₁ bq) →
+      m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
+      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
+        (m₂.setAt b (off + 8) (ptrFrags (.blk bo (oo + 8))))
 
   -- Structures and unions as values (milestone 4, the ABI step).
   /-- Lvalue conversion of a structure or union (C11 6.3.2.1p2): its
@@ -2407,8 +2474,10 @@ has a volatile member. -/
   nor may a call start elsewhere while the read is held
   (`RExpr.rmwOpen`, `Step.call`). The bytes are decoded when the
   compound steps (`compoundHeld`). The read must leave the memory as it
-  is (`m₁ = m`: it exposes no object, commits no ambiguous pointer and
-  picks no byte, `Mem.LoadChar.pick`); a
+  is (`m₁ = m`: it exposes no object, records no dead block's address,
+  `Mem.RevealDead`, commits no ambiguous pointer and picks no byte,
+  `Mem.LoadChar.pick`; the premise is on the current memory, so a read
+  that changes it now may be held later, once it no longer does); a
   read that would change it is made when the compound steps, so no
   order joins an early read's value to a late read's effects (and a
   character read of an indeterminate (`.undef`) byte is not held as `.undef` while
@@ -2640,10 +2709,10 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   -- refuses them (`slice.expr`, as `fabs` at every type).
   | .builtin .fabs .., ty => ty.ty = .float .double
   -- Varargs: `va_start`, `va_end`, `va_copy`, and `va_arg` at a type of
-  -- the INTEGER class (`Red.vaStart` ... `Red.vaArgOvf`), on a target
+  -- the INTEGER or SSE class (`vaClass`; `Red.vaStart` ... `Red.vaArgSseOvf`), on a target
   -- with System V's `va_list` (the rules' layout; AAPCS64's is not modelled).
   | .builtin .vaStart .., _ | .builtin .vaEnd .., _ | .builtin .vaCopy .., _ => T.vaList = .sysvX86_64
-  | .vaArg _, ty => T.vaList = .sysvX86_64 ∧ (vaWords T ty.ty).isSome ∧ (chunkOf T ty.ty).isSome
+  | .vaArg _, ty => T.vaList = .sysvX86_64 ∧ (vaClass T ty.ty).isSome ∧ (chunkOf T ty.ty).isSome
   | .builtin b .., _ => bitWidthOk b = true
   | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>
@@ -2878,7 +2947,7 @@ def bfAccessed : RExpr → Option (Ast.Expr × CompositeId × Nat × QualType ×
 
 /-- The `va_list` structures a varargs redex accesses, with every operand
 evaluated, as its `Red` rule does (`vaStart`, `vaEnd`, `vaCopy`,
-`vaArgReg`, `vaArgOvf`): each pointer operand, with the operand's
+`vaArgReg`, `vaArgOvf`, `vaArgSse`, `vaArgSseOvf`): each pointer operand, with the operand's
 expression. -/
 def vaAccessed : RExpr → List (Ptr × Option Ast.Expr)
   | .op (.builtin .vaStart args _ _) _ [.val (.ptr p) _] => [(p, args.toList[0]?)]
@@ -2905,8 +2974,8 @@ designation needs; `none` for any other
 expression. -/
 def constVal (T : Target) : Ast.Expr → Option Int
   | .mk (.intConst v) _ _ _ => some v
-  | .mk (.sizeofType _ n) _ _ _ => some n
-  | .mk (.alignofType _ n) _ _ _ => some n
+  | .mk (.sizeofType _ n _) _ _ _ => some n
+  | .mk (.alignofType _ n _) _ _ _ => some n
   | .mk (.conv ck (.mk (.floatConst n) (.mk (.float fk) _ _) _ _) _ _) (.mk (.int ik) _ _) _ _ =>
     match fltFmt T fk with
     | some f =>
@@ -3583,9 +3652,8 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   would pick) leaves the memory as it is (a read into an
   integer of a pointer's bytes, which exposes the pointer's object, is
   made only when the compound steps) and its bytes can be held
-  (`heldBytes`: an indeterminate pointer's bytes, which a load reads
-  without changing the memory, `Mem.Decode.ptrIndet`, are not, so that
-  read too is made only when the compound steps). The load is `Mem.Load`,
+  (`heldBytes` rejects a non-whole pointer representation that decodes
+  as `.mixed`, `Mem.Decode.ptrIndet`, so that read too is made only when the compound steps). The load is `Mem.Load`,
   which commits no pick: a character read of an indeterminate byte
   (`Mem.LoadChar.pick`), which `Red.compoundRead` makes only when the
   compound steps, is judged here too, as the access is undefined
@@ -3633,8 +3701,8 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   type `va_list` (C17 7.16p3, 7.16.1), so that is an access through a
   non-volatile lvalue (6.7.3p6): `va_start(*(va_list *)&ap, n)`. Only
   where the rules apply (`RedInSlice`: System V's `va_list`, and
-  `va_arg` of a type of the INTEGER class); `va_arg(ap, double)` stays a
-  refusal. -/
+  `va_arg` of a type of the INTEGER or the SSE class);
+  `va_arg(ap, long double)` stays a refusal. -/
   | volVa {r m p a b off blk} : (p, a) ∈ vaAccessed r → m.Resolve (m.norm p) vaListSize 8 b off →
       m.blocks b = some blk → VolTouch X (a.bind addrObj) blk off vaListSize →
       RedInSlice X.L.target r → RedUB X r m

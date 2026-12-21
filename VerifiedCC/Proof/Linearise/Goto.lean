@@ -459,7 +459,7 @@ theorem goto_spec {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slot
       refine .top ?_
       rw [hPdef, ← hbs]
       exact List.map_congr_left fun x hx => hout x fun h => hfP x (hrestF x (mem_frameSlots.1 h)) hx
-    have hbd : a.fn.body.dyn (labs a.fn.body) [] [] = some [] := hds
+    have hbd : a.fn.body.dyn (labs a.fn.body) [] [] = some [] := hds.1
     obtain ⟨T', Δt, Δt', env', kt', st', hk', hs', hb', hd'⟩ :=
       cands_si hl a.fn.body htop (stmtOK_body hck) hbd hbuilt hmem.1 hall
     obtain ⟨t₀, st₀, hcode, -⟩ := label_code hl (labelId_of_hits hmem.2) hb'
@@ -492,18 +492,50 @@ theorem goto_spec {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slot
 
 /-! ### `switch` -/
 
-/-- The `case` and `default` labels of a `switch` body run with the
-`switch`'s stack. -/
-theorem switchStacks_mem {Λ : Nat → List SlotId} {Δ : List SlotId} {body : Lc.Stmt}
-    (h : body.switchStacks Λ Δ = true) {fs : List Lc.PathFrame} {t : Lc.Stmt} (hm : (fs, t) ∈ body.cands false)
-    (hnl : ∀ l b, t ≠ .label l b) {l : Nat} (hl : t.labelId = some l) : Λ l = Δ := by
+/-- A `switch`'s `case` labels run with the `switch`'s stack. -/
+theorem switchStacks_case {Λ : Nat → List SlotId} {Δ : List SlotId} {body : Lc.Stmt}
+    (h : body.switchStacks Λ Δ = true) {fs : List Lc.PathFrame} {l : Nat} {lo hi : Int} {b : Lc.Stmt}
+    (hm : (fs, .case l lo hi b) ∈ body.cands false) : Λ l = Δ := by
   unfold Lc.Stmt.switchStacks at h
-  have := List.all_eq_true.1 h _ hm
-  cases t with
-  | label l' b => exact absurd rfl (hnl l' b)
-  | _ => simp_all [Lc.Stmt.labelId]
+  have := List.all_eq_true.1 (Bool.and_eq_true _ _ ▸ h).1 _ hm
+  simpa using this
 
-/-- **What a `switch` enters**: at a `case` or `default` label `t` of
+/-- The `default` a `switch` falls back to (`seek .dflt`, the target of
+`switchFallback`) runs with the `switch`'s stack. -/
+theorem switchStacks_dflt {Λ : Nat → List SlotId} {Δ : List SlotId} {body : Lc.Stmt}
+    (h : body.switchStacks Λ Δ = true) {fs : List Lc.PathFrame} {t : Lc.Stmt}
+    (hd : Lc.seek .dflt body = some (fs, t)) {l : Nat} (hl : t.labelId = some l) : Λ l = Δ := by
+  unfold Lc.Stmt.switchStacks at h
+  have := (Bool.and_eq_true _ _ ▸ h).2
+  rw [hd] at this
+  simp only [hl, Option.getD_some] at this
+  simpa using this
+
+/-- **The label a `switch` selects runs with the `switch`'s stack**: a
+`case` label (`switchStacks_case`), or the `default` it falls back to
+(`switchStacks_dflt`). -/
+theorem switchStacks_sel {Λ : Nat → List SlotId} {Δ : List SlotId} {body : Lc.Stmt}
+    (h : body.switchStacks Λ Δ = true) {n : Int} {fs : List Lc.PathFrame} {t : Lc.Stmt}
+    (hsel : Lc.selectCase n body = some (fs, t)) {l : Nat} (hl : t.labelId = some l) : Λ l = Δ := by
+  unfold Lc.selectCase at hsel
+  cases h1 : Lc.seek (.case n) body with
+  | some p =>
+    rw [h1] at hsel
+    simp only [Option.orElse_some, Option.some.injEq] at hsel
+    subst hsel
+    obtain ⟨hm, hh⟩ := Lc.mem_of_seek h1
+    cases t with
+    | case l' lo hi b =>
+      simp only [Lc.Stmt.labelId, Option.some.injEq] at hl
+      subst hl
+      exact switchStacks_case h hm
+    | _ => simp [Lc.JumpTo.hits] at hh
+  | none =>
+    rw [h1] at hsel
+    simp only [Option.orElse_none] at hsel
+    exact switchStacks_dflt h hsel hl
+
+/-- **What a `switch` enters**: at the label `t` it selects (`hsel`) in
 its body, through the frames `fs`, whose slots are bound once and are
 not those of an enclosing scope, a parameter or a dynamic slot; after
 `Lc` enters them, the code of `t` implements it, run with the
@@ -515,7 +547,7 @@ theorem switch_enter {a : Lc.Act} (hck : a.fn.check = true) {T : List (List Slot
     (hs : StmtOK a.fn.body (lineariseFunc a.fn) env (.switch e body))
     (hd : (Lc.Stmt.switch e body).dyn (labs a.fn.body) T Δ = some Δ)
     (hb : Built (lineariseFunc a.fn) (go body (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2)
-    (hm : (fs, t) ∈ body.cands false) (hnl : ∀ l b, t ≠ .label l b) :
+    (hm : (fs, t) ∈ body.cands false) {n : Int} (hsel : Lc.selectCase n body = some (fs, t)) :
     ∃ l, t.labelId = some l ∧ (Lc.PathFrame.scopes fs).flatten.Nodup ∧
       (∀ x ∈ (Lc.PathFrame.scopes fs).flatten, x ∉ scopeSlots env ++ (lineariseFunc a.fn).params.map (·.1)) ∧
       (∀ x ∈ (Lc.PathFrame.scopes fs).flatten, x ∉ (lineariseFunc a.fn).dyns.map (·.id)) ∧
@@ -543,7 +575,7 @@ theorem switch_enter {a : Lc.Act} (hck : a.fn.check = true) {T : List (List Slot
     cands_si hl body (.block hk' (mat_runs hl hb.go)) (hs.switch _) hdb hb hm hbk
   obtain ⟨t₀, st₀, hcode, -⟩ := label_code hl hlab hb'
   have hΔt := dyn_labelled hlab hd'
-  have hΔ := switchStacks_mem hsw hm hnl hlab
+  have hΔ := switchStacks_sel hsw hsel hlab
   exact ⟨env', T', kt', st', Δt', hk'', hs', hb', hcode.symm, by rw [← hΔ, hΔt]; exact hd'⟩
 
 /-! ### The shape of the code of a jump -/

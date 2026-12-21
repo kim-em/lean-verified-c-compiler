@@ -302,6 +302,13 @@ construct must be refused on AArch64:
   `_Alignas(16) char a[15]`, alignment 16 on both targets, so a rule
   that recomputes natural alignment for short arrays is caught; C17
   6.2.8, 6.7.5p7). x86-64's value is unchanged.
+- **A structure result returned in memory** (Quake Q5 PR C1a-i). On
+  `x86_64_linux` its address is a call in's first argument
+  (`C.retInMem`, `C.InArgs.mem`, `C.Step.retOutMem`). `C.retInMem` is
+  false on `aarch64_linux`, so such a definition stays outside the
+  covered domain there. AAPCS64 passes an indirect result's address in
+  `x8`, which is no argument register, so its rule needs an input
+  outside `InArgs`' argument list: a later branch of its own.
 - **Variadic definitions on AArch64.** On `aarch64_linux`
   (`vaList = .aapcs64`), the semantics is explicitly outside its domain
   at a call to a variadic function of our units (`C.VaCallOut`,
@@ -372,8 +379,8 @@ construct must be refused on AArch64:
   NaN's bits (`C.FltConv` and the floating-point profile,
   docs/PROFILE.md; C17 6.5.4p5 for the cast, and 6.5.4p6 for the
   conversion of an operand with extra range and precision), with a bit-identity control.
-- **The linker-script rules** (`C/LinkAttrs.lean`: `ldAssigned`,
-  `ldProvided`, `sectionOK`) encode the x86-64 GNU linker's default
+- **The linker-script rules** (`C/Program.lean`: `ldAssigned`;
+  `C/LinkAttrs.lean`: `ldProvided`, `sectionOK`) encode the x86-64 GNU linker's default
   script. The pinned AArch64 default script also assigns
   `__bss_start__`, `__bss_end__`, `_bss_end__` and `__end__`
   unconditionally, none of them in the x86-64 `ldAssigned` list (S4
@@ -472,7 +479,7 @@ floating row); the `CplxOpOk` cases are F2's tests.
 | Construct | Today on x86-64 | First AArch64 phase | Reason on AArch64 |
 |---|---|---|---|
 | floating objects, values, named-parameter signatures and operations, as the integer slice (`checkAt false`) refuses them (not `sizeof` of a floating type, not a floating member that only occupies storage, as in `struct S { double x; } g; int main(void) { return sizeof g; }`, which the x86-64 intake accepts and is a parity fixture, and, since #869, not arrays of `float` and `double` and pointers to them, which `checkAt false` admits as storage and addresses, though no floating value: their element reads and writes need the flag, and a floating element's designator is refused even under `&`, so `&a[1]` and `&*p` are refused there while `a + 1` and `p` are not) | accepted since #692's S3b (`Slice.check` is `checkAt true`), and since #869 arrays of floating types, their element accesses and pointers to them too (`long double` values and standalone objects and qualified floating types stay refused), so the AArch64 refusal is by target | F1 | Kraken has no FP model on AArch64 |
-| unnamed floating arguments of a variadic call (`sink(0, x)` with `float x`) | refused even with the floats flag (`checkVaArgs`) | F3 | AAPCS64 variadic passing of the promoted `double` in the FP bank; its fixture observes the `double` there |
+| unnamed `double` arguments of a variadic call, a promoted `float` included (`sink(0, x)` with `float x`) | accepted since #868 (`x` promoted to `double`, `checkVaArgs`, `checkVaArgTy`), so the AArch64 refusal is by target (a `long double` one stays refused on both, by the slice's policy) | F3 | AAPCS64 variadic passing of the promoted `double` in the FP bank; its fixture observes the `double` there |
 | complex objects and arithmetic | refused by the intake, by type and node | F2 | the intake's refusal; once F2 admits complex types, `CplxOpOk`'s guarded quotient is either given an AArch64 rule or kept refused (section 2.1) |
 | variadic definitions | refused (`checkFunction`) | F3 | AAPCS64 `va_list` rules (section 2.1) |
 | composite parameters and results | refused (not representable in the IR's signatures) | F2, fixed: phase B never admits them, even if x86-64 does first | AAPCS64 aggregate rules (section 4): the classifier's composite stages, the ABI relation's aggregate cases, their proofs and F2's tests; until then this row keeps AArch64 refusing them |

@@ -123,6 +123,7 @@ import VerifiedCC.Proof.Opt.TEq
 import VerifiedCC.Proof.Opt.Plan
 import VerifiedCC.Proof.Opt.Pass
 import VerifiedCC.Proof.Opt.ExprMap
+import VerifiedCC.Proof.Opt.MapSsa
 import VerifiedCC.Proof.Opt.Fold
 import VerifiedCC.Proof.Opt.Schedule
 import VerifiedCC.Proof.Opt.Slots
@@ -189,6 +190,7 @@ import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.CopyFacts
 import VerifiedCC.Frontend.IdentityCastFacts
 import VerifiedCC.Frontend.IntKindFacts
+import VerifiedCC.Frontend.PunFacts
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCC.Proof.Lower.Expr
 import VerifiedCC.Proof.Lower.IntKinds
@@ -333,6 +335,8 @@ import VerifiedCC.Proof.Ssa.Correct
 import VerifiedCC.Proof.Ssa.Preserve
 import VerifiedCC.Proof.Ssa.Fresh
 import VerifiedCC.Proof.Ssa.Form
+import VerifiedCC.Proof.Ssa.Value
+import VerifiedCC.Proof.Ssa.ValueTests
 import VerifiedCC.IR.Cfg.LtsTests
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.SymsUnique
@@ -428,8 +432,10 @@ import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.AbiEvents
 import VerifiedCC.Proof.CStep.CallInMono
 import VerifiedCC.Proof.CStep.RetAligned
+import VerifiedCC.Proof.CStep.RetMem
 import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsCallInVis
+import VerifiedCC.C.SemTestsRetMem
 import VerifiedCC.Proof.CStep.Plug
 import VerifiedCC.Proof.CStep.Jump
 import VerifiedCC.Proof.CallSpec.EnvClosed
@@ -514,11 +520,17 @@ import VerifiedCC.C.SemTestsSnap
 import VerifiedCC.Sem.MatchTests
 -- Linkage attributes and inline-only definitions (semantics first).
 import VerifiedCC.C.SemTestsLinkAttrs
+import VerifiedCC.C.SemTestsCommon
+import VerifiedCC.C.SemTestsCommonAgree
+import VerifiedCC.C.ObjDefs
 import VerifiedCC.C.SemTestsLinkAttrsFrontend
 import VerifiedCC.C.VisErase
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Emit.LayoutVolTests
+import VerifiedCC.Proof.Emit.QuietInTests
+import VerifiedCC.Proof.Emit.QuietVolDepsTests
+import VerifiedCC.Proof.Emit.CallVolTests
 import VerifiedCC.Proof.Alloc.Lookup
 import VerifiedCC.Proof.Alloc.Exec
 import VerifiedCC.Proof.Alloc.Rel

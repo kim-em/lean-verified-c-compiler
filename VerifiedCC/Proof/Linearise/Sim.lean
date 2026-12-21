@@ -626,7 +626,7 @@ theorem callStep_cfg (hok : ∀ U ∈ us, OkD U) {a : Lc.Act} {k : Lc.Cont} {dst
       (k := .scope bs .stop) (a := { Lc.Act.start u lf with slots := σ }) (L := bs)
       (stk := .internal dst body term (cact a L) :: stk)
       (stk' := .internal dst k a :: stk') (m := m') (env := []) hlf hdl
-      ⟨_, _, [], htop, stmtOK_body hlf, hbuilt, rfl, hdl⟩ (by simpa [Lc.Cont.scopes] using (LR.nil : LR _ σ [] bs bs))
+      ⟨_, _, [], htop, stmtOK_body hlf, hbuilt, rfl, hdl.1⟩ (by simpa [Lc.Cont.scopes] using (LR.nil : LR _ σ [] bs bs))
       (fun y b hy _ => bindParams_none hbp hy)
       (Suffix.blk hentry) (.cons (.internal hck hds hk hLR hax hsuf) hs)
     have hc : cact { Lc.Act.start u lf with slots := σ } bs = Cfg.Act.start u (lineariseFunc lf) σ bs := by
@@ -1069,7 +1069,7 @@ theorem case_target_goal {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj
     (hr : Runs (lineariseFunc a.fn) lb (enterTail (Lc.PathFrame.scopes fs) (t.labelId.getD 0)))
     (hblk : (lineariseFunc a.fn).block lb = some blk) (hstk : StackR stk stk') (hi : body.scopeCount + 1 < i) :
     Goal us E i (.stmt (.switch e body) k a stk' m) lg none (.run blk.body blk.term (cact a L) stk m) := by
-  obtain ⟨l, hlab, hfnd, hout, hdyn, hent⟩ := switch_enter hck hk hs hd hbb hm (selectCase_not_label hsel)
+  obtain ⟨l, hlab, hfnd, hout, hdyn, hent⟩ := switch_enter hck hk hs hd hbb hm hsel
   have hj : JumpStep us a (.switch e body) k fs (.block k) t := .inr ⟨w, sg, e, body, n, rfl, hev, hsel, rfl⟩
   obtain ⟨ys, xs, hkb, -⟩ := hk.base
   have hKb : ∃ ys, (Lc.Cont.block k).base = .scope ys .stop := ⟨_, hkb⟩

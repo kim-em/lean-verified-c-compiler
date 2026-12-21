@@ -8,6 +8,7 @@ import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Lower.LinChecks
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Proof.Prune.Basic
+import VerifiedCC.Proof.Ssa.Form
 
 /-!
 # The passes' input: `Pre` of the middle end's output
@@ -33,6 +34,11 @@ headers the passes keep):
 
 The prune keeps the headers and a subset of the blocks, so it keeps
 each of these.
+
+The schedule also takes SSA of the non-floating temporaries
+(`Cfg.SsaInt`) of each unit (`ssaInt_middle`): SSA construction's
+(`Ssa.construct_ssaInt`), from `Cfg.Ok` and the blocks' distinct
+parameters of the pruned linearised unit.
 -/
 
 namespace VerifiedCC.Compile.Linearise
@@ -187,5 +193,10 @@ theorem pre_middle {lc : Lc.Unit} (hok : Lc.Ok lc) (hpos : ∀ fn ∈ (middle lc
     exact callTyped_of ((hb fn hfn (l, blk) hl).1 i hi)
   · intro fn hfn l blk hl
     exact retTyped_of (hb fn hfn (l, blk) hl).2
+
+/-- **SSA of the non-floating temporaries of the middle end's output**
+for an `Lc.Ok` unit. -/
+theorem ssaInt_middle {lc : Lc.Unit} (hok : Lc.Ok lc) : Cfg.SsaInt (middle lc) :=
+  Proof.Ssa.construct_ssaInt (Proof.Prune.prune_ok (Linearise.ok hok)) (noParams_prune (Linearise.noParams hok))
 
 end VerifiedCC.Proof.Opt

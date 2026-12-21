@@ -202,8 +202,9 @@ inductive Event where
   /-- **The environment calls, at address `fa`, a definition outside the
   ABI relation's domain** (decision 50, docs/design/ABI-MATCH.md,
   section 4), after `ops`: a definition the environment may call
-  (`CallInTarget`) that is not `DefCovered` (an aggregate parameter or
-  result, a `long double`, a `va_list` parameter, ...). It carries no
+  (`CallInTarget`) that is not `DefCovered` (an aggregate parameter, an
+  aggregate result other than one returned in memory, `retInMem`, a
+  `long double`, a `va_list` parameter, ...). It carries no
   arguments: the semantics does not read them, as the call is the
   environment's violation at once (`EnvViolation`), and the theorems give
   such a call no guarantee. A call in to a covered definition is a
@@ -482,15 +483,18 @@ inductive ArgView where
 
 /-- A variadic argument slot of a shared `va_list` area (`Mem.vaSlots`),
 by address: the slot holds an argument that the call from unit `unit`
-passed with the promoted type `ty`, and it is the next argument when the
-`va_list`'s `gp_offset` is `gp` and its `overflow_arg_area` is the
-address `overflow`: none unless that area is in a live shared block with
-a revealed address, so a private overflow area's placement is not in
-the view. -/
+passed with the promoted type `ty`, and it is the next argument in the
+call's order when the `va_list`'s `gp_offset` is `gp`, its `fp_offset`
+`fp` and its `overflow_arg_area` the address `overflow` (a `va_arg`
+compares only its own bank's offset and `overflow_arg_area`,
+docs/C-SEMANTICS.md, c17-165): none unless that area is in a
+live shared block with a revealed address, so a private overflow area's
+placement is not in the view. -/
 structure VaSlotView where
   unit : Nat
   ty : LeanCFrontend.Ast.CType
   gp : Nat
+  fp : Nat
   overflow : Option Nat
 
 /-- **The shared view** (`Mem.sharedView`): the memory the environment
@@ -567,8 +571,8 @@ and their bytes, masked where the source has no integer value, and the
 def sharedView (m : Mem) : SharedView where
   blocks B := ∃ b, m.shBlock? b = some B
   byte a v := ∃ b blk base, m.SharedAt a b blk base ∧ intByte m (blk.contents (a - base)) = some v
-  vaSlot a s := ∃ b B off u t gp bo o, m.shBlock? b = some B ∧ a = B.base + off ∧
-    m.vaSlots b off = some (u, t, gp, bo, o) ∧ s = ⟨u, t, gp, (m.shBlock? bo).map (·.base + o)⟩ ∧
+  vaSlot a s := ∃ b B off u t gp fp bo o, m.shBlock? b = some B ∧ a = B.base + off ∧
+    m.vaSlots b off = some (u, t, gp, fp, bo, o) ∧ s = ⟨u, t, gp, fp, (m.shBlock? bo).map (·.base + o)⟩ ∧
     off < B.size ∧ B.kind ≠ .function
   vaLive a := ∃ b B off, m.shBlock? b = some B ∧ a = B.base + off ∧ m.vaLive b off = true ∧
     off + 24 ≤ B.size ∧ B.kind ≠ .function

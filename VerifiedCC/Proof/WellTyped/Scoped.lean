@@ -166,7 +166,7 @@ theorem scN_builtin {B : List String} {loc : SrcPos} {ty : QualType} {b : Builti
       rcases hx with rfl | rfl | rfl
       · exact ptr _ (by simp) ha
       · exact ptr _ (by simp) hs
-      · exact scE_memcpyLen (ite_ok hn)
+      · exact scE_memcpyLen (ite_ok_ite hn)
     | [], hc, _ | [_], hc, _ | [_, _], hc, _ | _ :: _ :: _ :: _ :: _, hc, _ =>
       simp [checkNode, reject_ne] at hc
   all_goals
@@ -195,7 +195,7 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
       exact ⟨rfl, scE_of e hl hc.2⟩
     all_goals
       simp only [checkNode, rej_append, isEmpty_append] at hc
-      exact ⟨convOk_of hc.1.2, scE_of e hl hc.2⟩
+      exact ⟨convOk_of hc.1, scE_of e hl hc.2⟩
   | .unary _ _ e, _, _, _, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals] at hl

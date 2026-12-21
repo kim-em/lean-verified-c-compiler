@@ -46,12 +46,12 @@ def GuardBig (E : ECtx) : Prop := E.I.base.guardLo + 4096 ≤ E.I.base.stackLo
 
 /-! ## Runs that fault -/
 
-variable {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap}
+variable {I : Open.Image} {R : List (Nat × Nat)} {ctl : List Open.Ctl} {h : Open.Heap}
 
 /-- A run of the open process all of whose paths fault is a big step of
 a faulted source. -/
-theorem evI_fault_of_oreach {E : ECtx} (hX : E.X.volRanges = []) :
-    ∀ {n : Nat} {t : MachineState}, OReach E.I ctl h (fun _ => False) n t →
+theorem evI_fault_of_oreach {E : ECtx} (hq : ∀ {l}, QuietIn R l → LblBy E.EM l []) :
+    ∀ {n : Nat} {t : MachineState}, OReachIn E.I R ctl h (fun _ => False) n t →
       EvI E.EM E.tgt E.src (Match E) .fault (.run t ctl h)
   | _, _, .done hq => hq.elim
   | _, t, .step (n := n) h₁ h₂ h₃ => by
@@ -59,8 +59,8 @@ theorem evI_fault_of_oreach {E : ECtx} (hX : E.X.volRanges = []) :
     · obtain ⟨l, t', ht'⟩ := h₃; exact ⟨l, t', ht'⟩
     · obtain ⟨hl, ht'⟩ := h₁ l t' hs
       rcases ht' with rfl | ⟨s', rfl⟩
-      · exact .inr ⟨ECtx.quiet hX hl, .inl trivial⟩
-      · exact .inr ⟨ECtx.quiet hX hl, .inr (evI_fault_of_oreach hX (h₂ l s' hs))⟩
+      · exact .inr ⟨hq hl, .inl trivial⟩
+      · exact .inr ⟨hq hl, .inr (evI_fault_of_oreach hq (h₂ l s' hs))⟩
 
 /-- The first directive of placed runnable code, an instruction. -/
 theorem oreach_head {Q : MachineState → Prop} {n j : Nat} {c : Kraken.Sized Directive}
@@ -69,55 +69,33 @@ theorem oreach_head {Q : MachineState → Prop} {n j : Nat} {c : Kraken.Sized Di
     (hi : c.directive = .instr i) (hpc : s.pc = I.base.exe.addrOf j)
     (hF : ∀ f, F f → GuardFault I.base s.data.dmem f ∧ StackInstr i)
     (hw : letI := I.base.exe.labels; letI := I.base.exe.resolver
-      WpF I.base s.data.dmem F (OReach I ctl h Q n)
+      WpA I.base s.data.dmem (SpanAvoid R) F (OReachIn I R ctl h Q n)
         (Directive.interp c.directive s.data ⟨s.pc, I.base.exe.addrOf (j + 1)⟩
           (fun d => .done ⟨d, I.base.exe.addrOf (j + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
-    OReach I ctl h Q (n + 1) s := by
+    OReachIn I R ctl h Q (n + 1) s := by
   obtain ⟨hc, -⟩ := hP.cons
   obtain ⟨hk, -⟩ := hR.cons
   rcases hk with ⟨i', hi', hk⟩ | hz
   · rw [hi] at hi'; cases hi'
-    exact OReach.instr hG hk hpc hF (by rw [← hi]; exact hw)
+    exact OReachIn.instrA hG hk hpc hF (by rw [← hi]; exact hw)
   · exact absurd hz (Nat.pos_iff_ne_zero.mp (hG.instrSized c (List.mem_of_getElem? hc) i hi))
 
 section probe
 variable [Kraken.Labels] [SymbolResolver] {J : X64.Image} {F : Fault → Prop} {Q : MachineState → Prop}
+  {Av : DataAccess → Prop}
   {s : MachineData} {p : Std.Rco Int64} {next : MachineData → Effects} {jmp : Int64 → MachineData → Effects}
-
-/-- `sub rsp, n` (any resolver). -/
-theorem wp_subRspC {n : Nat} (hp : J.canExec p)
-    (hn : ∀ d, RegRes s (s.regs.set64 .rsp (s.regs.get64 .rsp - BitVec.ofNat 64 n)) d → WpF J s.dmem F Q (next d)) :
-    WpF J s.dmem F Q (Directive.interp (i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat n))))) s p next jmp) := by
-  simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
-    MachineData.set, Reg.interp, ConstExpr.interp!]
-  refine ⟨hp, hn _ ?_⟩
-  simp [RegRes, MachineData.setReg, Reg64s.set, Reg64s.get, Reg.base, Reg.offset, BitVec.drop, BitVec.take]
-
-/-- The stack probe `cmp byte [rsp], 0` (any resolver): flags only. -/
-theorem wp_probeC {bs : List (BitVec 8)} (hp : J.canExec p)
-    (hr : readBytes (byte s.dmem) (s.regs.get64 .rsp).toNat 1 = some bs)
-    (hn : ∀ st, WpF J s.dmem F Q (next { s with status := st })) :
-    WpF J s.dmem F Q (Directive.interp (i64 (w := .W8) (.cmp (.mem (Ad .rsp 0)) (.imm (.int64 0)))) s p next jmp) := by
-  simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
-    MachineData.load, MachineData.set, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
-  refine ⟨hp, ?_⟩
-  rw [addr_eq _ _, addr_ofNat]
-  refine (wp_read _ _ ?_ _).mpr ?_
-  · exact (readBytes_ofNat hr (by decide)).symm ▸ rfl
-  simp only [Width.bytes, Nat.add_zero, loadInt_some hr]
-  exact hn _
 
 theorem wp_probe_none' (hp : J.canExec p)
     (hr : readBytes (byte s.dmem) (s.regs.get64 .rsp).toNat 1 = none)
     (htop : byte s.dmem (2 ^ 64 - 1) = none)
     (hf : F (.noRead (accSpan (s.regs.get64 .rsp) 1))) :
-    WpF J s.dmem F Q (Directive.interp (i64 (w := .W8) (.cmp (.mem (Ad .rsp 0)) (.imm (.int64 0)))) s p next jmp) := by
-  simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
+    WpA J s.dmem Av F Q (Directive.interp (i64 (w := .W8) (.cmp (.mem (Ad .rsp 0)) (.imm (.int64 0)))) s p next jmp) := by
+  simp only [i64, Directive.interp, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.load, MachineData.set, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
-  refine ⟨hp, ?_⟩
+  refine wpA_exec hp ?_
   rw [addr_eq _ _, addr_ofNat]
   simp only [Nat.add_zero, BitVec.ofNat_toNat, BitVec.setWidth_eq]
-  exact wp_read_none _ _ hr htop hf _
+  exact wpA_read_none _ _ hr htop hf _
 
 end probe
 
@@ -134,14 +112,15 @@ when `r - k` is below the stack, and otherwise the run continues from the
 next directive with `rsp = r - k` and memory unchanged. -/
 theorem growStep_run {M j k : Nat} {rest : List (Kraken.Sized Directive)} {s : MachineState}
     (hG : ExeGood I.base) (hgb : I.base.guardLo + 4096 ≤ I.base.stackLo)
+    (hAv : ∀ lo n, I.base.stackLo ≤ lo → lo + n ≤ I.base.top → NatAv (SpanAvoid R) lo n)
     (hP : PlacedAt I.base j (sized (growStep k) ++ rest)) (hR : ORunnable I ctl j (sized (growStep k) ++ rest))
     (hpc : s.pc = I.base.exe.addrOf j) (hsh : MemShape I s.data.dmem)
     (hk0 : 0 < k) (hk : k ≤ 4096)
     (hlo : I.base.stackLo ≤ (s.data.regs.get64 .rsp).toNat) (htop : (s.data.regs.get64 .rsp).toNat < I.base.top)
     (hcont : I.base.stackLo ≤ (s.data.regs.get64 .rsp).toNat - k → ∀ s' : MachineState,
       s'.pc = I.base.exe.addrOf (j + 2) → (s'.data.regs.get64 .rsp).toNat = (s.data.regs.get64 .rsp).toNat - k →
-      s'.data.dmem = s.data.dmem → OReach I ctl h (fun _ => False) M s') :
-    OReach I ctl h (fun _ => False) (M + 2) s := by
+      s'.data.dmem = s.data.dmem → OReachIn I R ctl h (fun _ => False) M s') :
+    OReachIn I R ctl h (fun _ => False) (M + 2) s := by
   letI := I.base.exe.labels; letI := I.base.exe.resolver
   have hsz : sized (growStep k) ++ rest =
       ⟨i64 (.sub (.reg (r64 .rsp)) (.imm (.int64 (Int64.ofNat k)))), dirSize (i64 (.sub (.reg (r64 .rsp)) (.imm (.int64 (Int64.ofNat k)))))⟩ ::
@@ -158,9 +137,10 @@ theorem growStep_run {M j k : Nat} {rest : List (Kraken.Sized Directive)} {s : M
   refine oreach_head (F := fun _ => False) hG (by rw [← hsz]; rw [hsz]; exact hP) (by exact hR) rfl hpc
     (fun f hf => hf.elim) ?_
   rw [hpc]
-  refine wp_subRspC hex0 fun d hd => ?_
+  refine wp_subRsp' hex0 fun d hd _ => ?_
   obtain ⟨hdr, hdm, hdf⟩ := hd
-  simp only [WpF]
+  simp only [WpA, WpF, AccA]
+  refine ⟨?_, trivial⟩
   -- the probe
   have hrsp : (d.regs.get64 .rsp).toNat = (s.data.regs.get64 .rsp).toNat - k := by
     rw [hdr, get64_set64_same, BitVec.toNat_sub_of_le (by
@@ -182,8 +162,9 @@ theorem growStep_run {M j k : Nat} {rest : List (Kraken.Sized Directive)} {s : M
     refine oreach_head (F := fun _ => False) (n := M) hG hP1 hR1 rfl rfl (fun f hf => hf.elim) ?_
     simp only []
     rw [atReg_rsp0]
-    refine wp_probeC hex1 hbs fun st => ?_
-    simp only [WpF]
+    refine wp_probe' hex1 hbs (hAv _ _ (by rw [hrsp]; omega) (by rw [hrsp]; omega)) fun st => ?_
+    simp only [WpA, WpF, AccA]
+    refine ⟨?_, trivial⟩
     exact hcont hin _ (by simp) (by simpa using hrsp) (by simpa using hdm)
   · -- in the guard: the probe faults
     have hnone : byte d.dmem (d.regs.get64 .rsp).toNat = none := by
@@ -207,13 +188,14 @@ theorem sized_growStep_length (k : Nat) : (sized (growStep k)).length = 2 := rfl
 /-- **The prologue's growth faults** when the frame does not fit: from
 `rsp = r` in the stack with `r < stackLo + n`, every path of `grow n`
 (then anything) reaches the permitted fault. -/
-theorem grow_fault (hG : ExeGood I.base) (hgb : I.base.guardLo + 4096 ≤ I.base.stackLo) :
+theorem grow_fault (hG : ExeGood I.base) (hgb : I.base.guardLo + 4096 ≤ I.base.stackLo)
+    (hAv : ∀ lo n, I.base.stackLo ≤ lo → lo + n ≤ I.base.top → NatAv (SpanAvoid R) lo n) :
     ∀ (n j : Nat) (rest : List (Kraken.Sized Directive)) (s : MachineState),
       PlacedAt I.base j (sized (grow n) ++ rest) → ORunnable I ctl j (sized (grow n) ++ rest) →
       s.pc = I.base.exe.addrOf j → MemShape I s.data.dmem →
       I.base.stackLo ≤ (s.data.regs.get64 .rsp).toNat → (s.data.regs.get64 .rsp).toNat < I.base.top →
       (s.data.regs.get64 .rsp).toNat < I.base.stackLo + n →
-      OReach I ctl h (fun _ => False) (grow n).length s
+      OReachIn I R ctl h (fun _ => False) (grow n).length s
   | n, j, rest, s, hP, hR, hpc, hsh, hlo, htop, hlt => by
     rw [grow] at hP hR ⊢
     split
@@ -223,7 +205,7 @@ theorem grow_fault (hG : ExeGood I.base) (hgb : I.base.guardLo + 4096 ≤ I.base
       · omega
       · rename_i h0
         simp only [h0, ite_false] at hP hR
-        have := growStep_run (h := h) (M := 0) hG hgb hP hR hpc hsh (by omega) (by unfold guardSize at hle; omega) hlo htop
+        have := growStep_run (h := h) (M := 0) hG hgb hAv hP hR hpc hsh (by omega) (by unfold guardSize at hle; omega) hlo htop
           (fun hin => by omega)
         simpa [growStep] using this
     · rename_i hle
@@ -232,9 +214,9 @@ theorem grow_fault (hG : ExeGood I.base) (hgb : I.base.guardLo + 4096 ≤ I.base
       have hP2 := hP.append.2
       have hR2 := hR.append.2
       rw [sized_growStep_length] at hP2 hR2
-      have := growStep_run (h := h) (M := (grow (n - guardSize)).length) hG hgb hP hR hpc hsh (by unfold guardSize; omega)
+      have := growStep_run (h := h) (M := (grow (n - guardSize)).length) hG hgb hAv hP hR hpc hsh (by unfold guardSize; omega)
         (by unfold guardSize; omega) hlo htop fun hin s' hpc' hrsp' hdm' =>
-          grow_fault hG hgb (n - guardSize) (j + 2) rest s' hP2 hR2 hpc' (by rw [hdm']; exact hsh)
+          grow_fault hG hgb hAv (n - guardSize) (j + 2) rest s' hP2 hR2 hpc' (by rw [hdm']; exact hsh)
             (by rw [hrsp']; unfold guardSize at hin; exact hin) (by rw [hrsp']; omega)
             (by rw [hrsp']; unfold guardSize at hle ⊢; omega)
       rw [List.length_append, show (growStep guardSize).length = 2 from rfl]
@@ -263,7 +245,7 @@ theorem emitSim_pfault {E : ECtx} (hP : Placed E) (hGB : GuardBig E) :
     ∀ s ctl h, OInv E.I (.run s ctl h) → PFault E s ctl → SimAtI E (.run s ctl h) .fault := by
   intro s ctl h hi hpf
   obtain ⟨u, un, fi, f, hu, hf, hpc, henv, hlo, htop, hlt⟩ := hpf
-  refine .inr (evI_fault_of_oreach hP.quietVol (n := (grow ((Frame.ofFunc f (E.al f)).size - 8)).length) ?_)
+  refine .inr (evI_fault_of_oreach (fun h => ECtx.quiet h) (n := (grow ((Frame.ofFunc f (E.al f)).size - 8)).length) ?_)
   have hpl := hP.func u un fi f hu hf
   have hrun := placed_func_runnable hP hu hf henv
   have hcode : sized (emitFunc (E.opts u) (E.fns u) fi f (E.al f)) =
@@ -288,7 +270,7 @@ theorem emitSim_pfault {E : ECtx} (hP : Placed E) (hGB : GuardBig E) :
   have hpc1 : s.pc = E.I.base.exe.addrOf (E.pl.entry u fi + (sized (entryLabels (E.opts u) fi f)).length) := by
     rw [entryLabels_addr hpl0, hpc]; rfl
   have h16 := size_ge16 f (E.al f)
-  exact grow_fault hP.good hGB _ _ _ s hpl1 hrun1 hpc1 hi.1 (by omega) (by omega) (by omega)
+  exact grow_fault hP.good hGB (fun _ _ h1 h2 => natAv_stack hP h1 h2) _ _ _ s hpl1 hrun1 hpc1 hi.1 (by omega) (by omega) (by omega)
 
 /-! ## The registers of a new activation of a call in -/
 
@@ -883,15 +865,13 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       simp [Mx.envReserved, hx.2]
     · simp [Mx.envReserved, hw]
   have hfidx : fidx E a = un.funcs.idxOf fn := by simp [fidx, a, Mx.enter, hu]
-  refine ⟨rfl, rfl, by show pc = _; rw [hpcE, hfidx]; rfl, by show d'.regs.rsp.toNat + 8 = r + 8; omega,
-    fun q hq => ?_, fun j p hj => ?_, fun v hv hnp => ?_, ?_⟩
-  · obtain ⟨i, hpi, hsi⟩ := mem_paramSrcs.mp hq
-    replace hpi : fn.params[i]? = some q.1 := hpi
-    replace hsi : (argSrcs fn.pflt)[i]? = some (some q.2) := hsi
-    refine entryRegs_param dflt fn.params _ (hEI.paramsNodup u un fn hu hfm) i q.1 _ hpi ?_
-    rw [inXs_get, hpi]
-    simp only [Option.map_some, inVal_src hsi, Option.getD_some]
-  · obtain ⟨i, hpi, hbi, hci⟩ := stackParams_getElem?.mp hj
+  -- each stack parameter's bytes in the caller's frame, below the top, and its value
+  have hsb : ∀ j (p : Bits × Mx.VReg), (stackParams fn.params fn.pflt)[j]? = some p →
+      r + 8 + 8 * j + p.1.bytes ≤ E.I.base.top ∧
+      ∃ bs, readBytes (byte d'.dmem) (r + 8 + 8 * j) p.1.bytes = some bs ∧
+        a.regs p.2 = Val.zext p.1 (Mx.ofBytes bs) ∧ bs.length = p.1.bytes := by
+    intro j p hj
+    obtain ⟨i, hpi, hbi, hci⟩ := stackParams_getElem?.mp hj
     replace hpi : fn.params[i]? = some p := hpi
     replace hbi : fn.pflt[i]? = some false := hbi
     replace hci : (fn.pflt.take i).count false = Backend.X64.argRegs.length + j := hci
@@ -907,13 +887,25 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
     have hρ : a.regs p.2 = Val.zext p.1 (Mx.ofBytes bs) :=
       entryRegs_param dflt fn.params _ (hEI.paramsNodup u un fn hu hfm) _ p _ hpi
         (by rw [inXs_get, hpi]; simp only [Option.map_some, hy, Option.getD_some])
+    refine ⟨by rw [hr] at hle; omega, bs, by rw [← hr]; exact hbs, hρ, hl⟩
+  refine ⟨rfl, rfl, by show pc = _; rw [hpcE, hfidx]; rfl, by show d'.regs.rsp.toNat + 8 = r + 8; omega,
+    fun q hq => ?_, fun j p hj => ?_, fun j p hj => ?_, fun v hv hnp => ?_, ?_⟩
+  · obtain ⟨i, hpi, hsi⟩ := mem_paramSrcs.mp hq
+    replace hpi : fn.params[i]? = some q.1 := hpi
+    replace hsi : (argSrcs fn.pflt)[i]? = some (some q.2) := hsi
+    refine entryRegs_param dflt fn.params _ (hEI.paramsNodup u un fn hu hfm) i q.1 _ hpi ?_
+    rw [inXs_get, hpi]
+    simp only [Option.map_some, inVal_src hsi, Option.getD_some]
+  · obtain ⟨-, bs, hbs, hρ, hl⟩ := hsb j p hj
     rw [hρ, zext_ofBytes hl]
     have htl := hP.topLe
     refine ⟨?_, bs, ?_, rfl⟩
     · show r + 8 + 8 * j + p.1.bytes ≤ 2 ^ 64
-      rw [hr] at hle; omega
+      have := (hsb j p hj).1; omega
     · show readBytes (byte d'.dmem) (r + 8 + 8 * j) p.1.bytes = some bs
-      rw [← hr]; exact hbs
+      exact hbs
+  · show r + 8 + 8 * j + p.1.bytes ≤ E.I.base.top
+    exact (hsb j p hj).1
   · have hρv : entryRegs fn.params (inXs fn.params fn.pflt d' (Open.bound E.I ctl)) dflt v = dflt v := entryRegs_other dflt fn.params _ hnp
     refine homeIn_of (fun S hS => ?_) (fun k hk => ?_)
     · have hS' : (E.al fn).loc v = .reg S := hS
