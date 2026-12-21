@@ -29,14 +29,22 @@ declarations come from (`intakeInputs.systemFiles`) with theirs. A read
 file is named as the record names it (relative to the repository's root,
 or an absolute system path), but for the frontend's own header cache,
 `<cfrontend-include>/NAME` (its directory depends on the host's
-`$XDG_CACHE_HOME` or `$HOME`).
+`$XDG_CACHE_HOME` or `$HOME`). The compile and the record's reading are
+collect.py's own (`Program.fixed_compile_cmd`, `recording_compile`,
+`unit_record`), so the evidence collect.py records for the page is
+compared with the manifest field for field.
+
+Beside them, one `[[program]]` table per such row records what else the
+page compares (requirement 3): the row's build mode (`link`, `run`), its
+defines (`defs`), its arguments (`args_given`, whether the row has
+`args` at all, and `args`), its link arguments (`libs`) and its stdin
+file's SHA-256 (`stdin_sha256`, empty for none).
 """
 import hashlib
 import json
 import os
 import re
 import shlex
-import subprocess
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,10 +53,14 @@ CACHE_REL = os.path.join(".cache", "bench")
 GENERATED = "TrackerTheorems/Generated/"
 MANIFEST = "TrackerTheorems/Generated.toml"
 LEVEL = "-O1"
-# The frontend's header cache (lean-c-frontend's `include-VERSION-HASH`
-# under `$XDG_CACHE_HOME/cfrontend` or `$HOME/.cache/cfrontend`).
-FRONTEND_INCLUDE = re.compile(r"^/.*/cfrontend/include-[^/]+/(.+)$")
 LEAN_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def value_sha256(v):
+    """The SHA-256 of the JSON value V, canonically written: how the page
+    compares a row's defines, arguments and link arguments, as given
+    (collect.py's `theorem_inputs`), with no host path published."""
+    return hashlib.sha256(json.dumps(v, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 class UnitsError(Exception):
@@ -79,89 +91,88 @@ def is_units_row(p):
                                  len(p.get("srcs", [])) + len(p.get("repo_srcs", [])) != 1)
 
 
+def collect_module():
+    return load_module("tracker_collect", os.path.join(HERE, "collect.py"))
+
+
 def plan(row, p):
     """The row's units: a list of dicts with `src` (relative to the
     repository), `module` (the theorems.toml `ast` entry), `namespace`
     (the row's namespace and the module's file name) and `argv` (the
-    compile's arguments after the compiler, with `OBJ` and `REC` for the
-    object and the record). UnitsError for a row this kind does not
-    take."""
+    compile's arguments after the compiler, collect.py's
+    `Program.fixed_compile_cmd`, with `OBJ` for the object), and the row's
+    `[[program]]` table (`program`). UnitsError for a row this kind does
+    not take."""
     if p.get("gen") or p.get("gen_srcs"):
         raise UnitsError(f"{row['program']}: a generation step is not supported for a theorem's program yet")
     br = load_module("bench_run", os.path.join(REPO, "bench", "run.py"))
-    co = load_module("tracker_collect", os.path.join(HERE, "collect.py"))
+    co = collect_module()
     prog = co.Program(p, br, os.path.join(REPO, CACHE_REL))
-    srcs = [os.path.relpath(s, REPO) for s in prog.srcs]
-    prog.incs = [os.path.relpath(i, REPO) for i in prog.incs]
     asts = row["asts"]
-    if len(asts) != len(srcs):
-        raise UnitsError(f"{row['program']}: ast names {len(asts)} modules, and the program has {len(srcs)} units"
-                         f" ({', '.join(srcs)})")
+    if len(asts) != len(prog.srcs):
+        raise UnitsError(f"{row['program']}: ast names {len(asts)} modules, and the program has {len(prog.srcs)}"
+                         f" units ({', '.join(os.path.relpath(s, REPO) for s in prog.srcs)})")
     third_party = p.get("record") != "repo"
     out = []
-    for src, mod in zip(srcs, asts):
+    for src, mod in zip(prog.srcs, asts):
+        cmd = prog.fixed_compile_cmd("CC", LEVEL, src, "OBJ")
+        if cmd is None:
+            raise UnitsError(f"{row['program']}: {os.path.relpath(src, REPO)} has no path relative to the"
+                             " repository's root (collect.py's fixed_path)")
         if third_party and not mod.startswith(GENERATED):
             raise UnitsError(f"{row['program']}: {mod}: a unit of a fetched record is generated under {GENERATED}"
                              " (third-party code is not committed)")
         stem = os.path.splitext(os.path.basename(mod))[0]
         if not LEAN_IDENT.fullmatch(stem):
             raise UnitsError(f"{row['program']}: {mod}: its file name is no Lean identifier")
-        argv = prog.compile_cmd("CC", LEVEL, src, "OBJ")[1:]
-        out.append(dict(src=src, module=mod, namespace=f"{row['namespace']}.{stem}", argv=argv))
+        out.append(dict(src=cmd[-3], module=mod, namespace=f"{row['namespace']}.{stem}", argv=cmd[1:]))
     if len({u["namespace"] for u in out}) != len(out):
         raise UnitsError(f"{row['program']}: two of its modules have one file name")
-    return out
+    stdin = None
+    if p.get("stdin"):
+        q = os.path.join(REPO, p["stdin"])
+        if not os.path.isfile(q):
+            raise UnitsError(f"{row['program']}: its stdin file {p['stdin']} is absent")
+        stdin = sha256_file(q)
+    program = dict(program=row["program"], link=prog.link, run=prog.run, defs=list(prog.defs),
+                   args_given="args" in p, args=list(p.get("args", [])), libs=list(prog.libs),
+                   stdin_sha256=stdin or "")
+    return out, program
 
 
 def shown(path):
-    """A read file's name as the manifest records it."""
-    m = FRONTEND_INCLUDE.match(path)
-    return f"<cfrontend-include>/{m.group(1)}" if m else path
+    """A read file's name as the manifest records it (collect.py's read_name)."""
+    return collect_module().read_name(path)
 
 
 def elaborate(u, lean_cc):
     """The unit's entry of the manifest and its document, compiling it as
-    planned. Missing when its source is absent (an unfetched record)."""
+    planned (collect.py's recording_compile and unit_record). Missing when
+    its source is absent (an unfetched record)."""
     src = os.path.join(REPO, u["src"])
     if not os.path.isfile(src):
         raise Missing(f"{u['src']} is absent (fetch its record with bench/fetch.sh into {CACHE_REL})")
+    co = collect_module()
     src_sha = sha256_file(src)
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
-        rec = os.path.join(d, "unit.rec.json")
         argv = [os.path.join(d, "unit.o") if a == "OBJ" else a for a in u["argv"]]
-        cmd = [lean_cc, *argv, "-fvcc-ast-record=" + rec]
-        r = subprocess.run(cmd, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        if r.returncode != 0:
-            raise RuntimeError(f"lean-cc failed on {u['src']} (exit status {r.returncode}):\n{r.stdout}")
-        co = load_module("tracker_collect", os.path.join(HERE, "collect.py"))
-        if co.failure_in(co.join_refusals(co.lines_of(r.stdout), u["src"])):
-            raise RuntimeError(f"lean-cc failed on {u['src']} (a bug line or panic, exit status 0):\n{r.stdout}")
-        with open(rec, encoding="utf-8") as f:
-            j = json.load(f)
-    doc = j["unit"]["document"]
-    if hashlib.sha256(doc.encode("utf-8")).hexdigest() != j["unit"]["sha256"]:
-        raise RuntimeError(f"{u['src']}: the record's unit document does not have the record's digest")
-    reads = j["source"]["reads"]
-    if reads is None:
-        raise RuntimeError(f"{u['src']}: the record does not name the files its preprocessing read")
-
-    def digest(p):
-        q = p if os.path.isabs(p) else os.path.join(REPO, p)
-        if not os.path.isfile(q):
-            raise RuntimeError(f"{u['src']}: the record names a file {p!r} that is no existing file")
-        return sha256_file(q)
-    sysf = j["intakeInputs"]["systemFiles"]
-    for h in sysf:
-        if not (os.path.isabs(h) and os.path.isfile(h)):
-            raise RuntimeError(f"{u['src']}: the record names a system file {h!r} that is no existing absolute path")
+        rc, out, j, _ = co.recording_compile(lean_cc, argv, d)
+    if rc != 0:
+        raise RuntimeError(f"lean-cc failed on {u['src']} (exit status {rc}):\n{out}")
+    if co.failure_in(co.join_refusals(co.lines_of(out), u["src"])):
+        raise RuntimeError(f"lean-cc failed on {u['src']} (a bug line or panic, exit status 0):\n{out}")
+    if j is None:
+        raise RuntimeError(f"{u['src']}: lean-cc wrote no AST record")
+    try:
+        ev = co.unit_record(j, u["src"])
+    except ValueError as e:
+        raise RuntimeError(f"{u['src']}: {e}") from e
     if sha256_file(src) != src_sha:
         raise RuntimeError(f"{u['src']} changed while lean-cc compiled it; run again")
     entry = dict(module=u["module"], namespace=u["namespace"], source=u["src"], source_sha256=src_sha,
-                 command=shlex.join(["lean-cc", *u["argv"][:-3], u["src"]]),
-                 document_sha256=j["unit"]["sha256"],
-                 reads=[f"{digest(p)}  {shown(p)}" for p in sorted(reads, key=shown)],
-                 headers=[f"{sha256_file(h)}  {h}" for h in sorted(sysf)])
-    return entry, doc
+                 command=shlex.join(["lean-cc", *u["argv"][:-2]]),
+                 document_sha256=ev["document_sha256"], reads=ev["reads"], headers=ev["headers"])
+    return entry, j["unit"]["document"]
 
 
 def module_text(entry, doc, lean_string, program, k, n):
@@ -199,46 +210,71 @@ end {entry["namespace"]}
 
 KEYS = ("program", "index", "module", "namespace", "source", "source_sha256", "command", "document_sha256",
         "reads", "headers")
+PROGRAM_KEYS = ("program", "link", "run", "defs", "args_given", "args", "libs", "stdin_sha256")
 
 
-def manifest_text(entries):
-    """The manifest, its `[[unit]]` tables in the given order."""
+def _table(name, keys, e):
+    out = [f"[[{name}]]"]
+    for k in keys:
+        v = e[k]
+        if isinstance(v, list):
+            out.append(f"{k} = [")
+            out.extend(f"  {json.dumps(x)}," for x in v)
+            out.append("]")
+        else:
+            out.append(f"{k} = {json.dumps(v)}")
+    return out + [""]
+
+
+def manifest_text(programs, entries):
+    """The manifest: each row's `[[program]]` table, then its `[[unit]]`
+    tables, the rows in the given order (`programs`)."""
     out = ["# Generated by scripts/tracker/theorem-ast.py: the units of the sample theorems whose",
            "# program modules are generated, not committed (scripts/tracker/theoremunits.py).", ""]
-    for e in entries:
-        out.append("[[unit]]")
-        for k in KEYS:
-            v = e[k]
-            if isinstance(v, list):
-                out.append(f"{k} = [")
-                out.extend(f"  {json.dumps(x)}," for x in v)
-                out.append("]")
-            else:
-                out.append(f"{k} = {json.dumps(v)}")
-        out.append("")
+    for p in programs:
+        out += _table("program", PROGRAM_KEYS, p)
+        for e in entries:
+            if e["program"] == p["program"]:
+                out += _table("unit", KEYS, e)
     return "\n".join(out)
 
 
-def read_manifest(tomlsubset):
-    """The manifest's units, or [] if it does not exist."""
-    path = os.path.join(REPO, MANIFEST)
+def read_manifest(tomlsubset, path=None):
+    """The manifest's (programs, units), or ([], []) if it does not exist."""
+    path = path or os.path.join(REPO, MANIFEST)
     if not os.path.exists(path):
-        return []
+        return [], []
     doc = tomlsubset.load(path)
-    if set(doc) - {"unit"}:
-        raise UnitsError(f"{MANIFEST}: holds [[unit]] tables only")
-    units = doc.get("unit", [])
+    if set(doc) - {"unit", "program"}:
+        raise UnitsError(f"{MANIFEST}: holds [[program]] and [[unit]] tables only")
+    units, programs = doc.get("unit", []), doc.get("program", [])
     for e in units:
         if set(e) != set(KEYS):
             raise UnitsError(f"{MANIFEST}: a unit has exactly the keys {list(KEYS)}")
-    return units
+    for e in programs:
+        if set(e) != set(PROGRAM_KEYS):
+            raise UnitsError(f"{MANIFEST}: a program has exactly the keys {list(PROGRAM_KEYS)}")
+    names = [e["program"] for e in programs]
+    if len(set(names)) != len(names):
+        raise UnitsError(f"{MANIFEST}: a program has two [[program]] tables")
+    for n in names:
+        idx = [e["index"] for e in units if e["program"] == n]
+        if idx != list(range(len(idx))) or not idx:
+            raise UnitsError(f"{MANIFEST}: {n}'s units are not indexed 0, 1, ... in order")
+    if {e["program"] for e in units} - set(names):
+        raise UnitsError(f"{MANIFEST}: a unit's program has no [[program]] table")
+    return programs, units
 
 
 def headers_here(entry):
-    """The headers of `entry` whose digest on this host differs."""
+    """The headers of `entry` whose digest on this host differs (the
+    frontend's own, `<cfrontend-include>/`, come with lean-cc and are
+    compared through the reads)."""
     out = []
     for line in entry["headers"]:
         sha, p = line.split("  ", 1)
+        if p.startswith("<cfrontend-include>/"):
+            continue
         try:
             ok = sha256_file(p) == sha
         except OSError:
