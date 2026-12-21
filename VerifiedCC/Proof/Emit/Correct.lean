@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Backend.X64.EmitLayout
 import VerifiedCC.Proof.Emit.SeqInstr
 import VerifiedCC.Proof.Emit.ArgSrcs
 import VerifiedCC.Proof.Emit.Names
@@ -362,9 +363,10 @@ def ECtx.src (E : ECtx) : LTS Mx.State C.Event := Mx.lts E.P E.FL E.O
 def ECtx.tgt (E : ECtx) : LTS Open.OState Abi.X64Event := Open.lts E.I
 
 /-- The boundary relation's context of the emission proof: the link's
-symbol addresses, and no volatile range (the lowering refuses an object
-with a volatile part, `IfaceMx.noVol`, so `Open.volRangesOf` is empty). -/
-def ECtx.X (E : ECtx) : Abi.Ctx := ⟨E.abiAddr, []⟩
+symbol addresses, and the layout's volatile ranges (`FlatLayout.vols`,
+which `Emit.layout` takes from the link, `Open.volRangesOf`), so that the
+source's ordinary accesses and the boundary refuse the same bytes. -/
+def ECtx.X (E : ECtx) : Abi.Ctx := ⟨E.abiAddr, E.FL.vols⟩
 
 /-- The boundary relation the emission proof's traces are compared
 through (`Abi.EvMatch`). -/
@@ -924,7 +926,7 @@ theorem init_match (E : ECtx) (htop : E.FL.top = E.I.base.top) (s₀ : MachineSt
 /-- The context of a link of emitted units. -/
 def ctxOf (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj) (L : Link.Linked)
     (st : Link.Linked.Stack) (F : Open.Iface) (pl : Placement) : ECtx :=
-  { I := Open.image L st F, P := ms, opts := optsOf os, FL := Emit.layout L objs st, pl, al,
+  { I := Open.image L st F, P := ms, opts := optsOf os, FL := Emit.layout L objs st F, pl, al,
     abiAddr := Open.addrNat L }
 
 /-- **`Emit.correct` from its obligations**, for one context. -/
@@ -1014,10 +1016,6 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
   oneKind : ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), ms[u]? = some un → ms[u']? = some un' →
     y ∈ un.globals → (r ∈ un'.decls.map (·.name) ∨ r ∈ un'.funcs.map (·.name)) →
     Cfg.symOfRef u y.name ≠ Cfg.symOfRef u' r
-  /-- No object has a volatile part (`Open.volsOf`; milestone 4: the
-  lowering refuses one until volatile part (c)), so the boundary relation
-  has no volatile range (`Open.volRangesOf`). -/
-  noVol : F.vols = []
 
 /-- **`Emit.correct`, its statement** (the former chain field `emit_correct` without the
 `WF` conjunct, for the units `ms` with options `os`): the units
@@ -1025,7 +1023,21 @@ emit to `objs` with an assignment `al` valid for each of their functions
 (`Assignment.Valid`: injective, registers only from `allocatable`), which, placed at `bases`, link with
 foreign components into `L`, loaded with interface `F`; then the open
 process of `L` refines `Mx.lts` of the units under `Emit.layout`, from
-the loaded machine's memory and the layout's top of the stack. -/
+the loaded machine's memory and the layout's top of the stack, through
+the boundary relation with the link's volatile ranges
+(`Open.volRangesOf`, which are `Emit.layout`'s, `ECtx.X`).
+
+The premise that those ranges are empty is the one emptiness fact of
+the emission proof (`Placed.quietVol`): it stands for the
+label-avoidance threading volatile part (c), c-2, owes (issue #998),
+that every access an ordinary instruction makes touches no volatile
+range, threaded through `WpF` and `OReach` at every machine-memory site
+(about 300 uses across 25 files of Proof/Emit). The chain discharges it
+from the lowering, which refuses every volatile object of static storage
+duration (`Proof.Iface.vols_of`). The premise that no byte of those
+ranges lies in the stack (`Placed.volsOff`) makes the stack's accesses
+avoid them (`Placed.spanAvoid_stack`); the chain discharges it from the
+layout's well-formedness (`Bridge.FlatLayout.WF.volB_stack`). -/
 def EmitCorrectStatement : Prop :=
   ∀ (prof : Link.Profile) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj) (bases : List (List Nat))
     (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
@@ -1036,9 +1048,10 @@ def EmitCorrectStatement : Prop :=
     (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
     (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
-    Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
-    RefinesBy (Abi.EvMatch ⟨Open.addrNat L, []⟩) (Open.lts (Open.image L st F)) (Open.init s₀)
-      (Mx.lts ms (Emit.layout L objs st) (.windows (Emit.layout L objs st))) (Mx.init (Emit.layout L objs st) (flatOf s₀))
+    Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → Open.volRangesOf L st F = [] →
+    (∀ x, st.stackLo ≤ x → x < st.top → (Emit.layout L objs st F).volB x = false) →
+    RefinesBy (Abi.EvMatch ⟨Open.addrNat L, Open.volRangesOf L st F⟩) (Open.lts (Open.image L st F)) (Open.init s₀)
+      (Mx.lts ms (Emit.layout L objs st F) (.windows (Emit.layout L objs st F))) (Mx.init (Emit.layout L objs st F) (flatOf s₀))
 
 /-- **The reduction**: `Emit.correct` follows from a placement with the
 obligations for every link of emitted units. The obligations may assume
@@ -1054,10 +1067,12 @@ theorem correct_of_sims (hw : WriteWZext)
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
-      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → ∃ pl, EmitSim (ctxOf os ms al objs L st F pl)) :
+      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → Open.volRangesOf L st F = [] →
+      (∀ x, st.stackLo ≤ x → x < st.top → (Emit.layout L objs st F).volB x = false) →
+      ∃ pl, EmitSim (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement := by
-  intro prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
-  obtain ⟨pl, hs⟩ := h hw prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
+  intro prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hqv hvo
+  obtain ⟨pl, hs⟩ := h hw prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hqv hvo
   exact correct_of_sim hs (ctx_top os ms al objs L st F pl) s₀ (memShape_init hld)
 
 end VerifiedCC.Proof.Emit

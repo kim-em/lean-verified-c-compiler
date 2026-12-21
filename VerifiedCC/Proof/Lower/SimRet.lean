@@ -179,7 +179,7 @@ theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt fl ps) {
       rw [hk, ← freeAll_ext]; exact hx.ext _
     have hst : C.Step (srcL ps) E log (.ret v k a stk m) (some (.retOut r sn))
         (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₃.sharedMask))) (m₃.withExt m.extDefs).recordRet) :=
-      C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hr' hx' (hsn.ext _)
+      C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hinv.1.2.2.2 hr' hx' (hsn.ext _)
     refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn r).recordEv _)
       (memEq_withExt m₃.recordRet m.extDefs), ?_⟩)⟩
     exact InvAt.step hU hst hinv (fun m₄ h₄ => by
@@ -200,8 +200,8 @@ theorem retOutUB_step (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
-    refine ⟨_, .retOutUB (hs.notInternal hn) (.inl hinv.1.2.1) (fun t ht c hc => by
-      simp at ht; subst ht; exact absurd hc (hinv.1.2.2 c)) ?_, .inl rfl⟩
+    refine ⟨_, .retOutUB (hs.notInternal hn) hinv.1.2.2.2 (.inl hinv.1.2.1) (fun t ht c hc => by
+      simp at ht; subst ht; exact absurd hc (hinv.1.2.2.1 c)) ?_, .inl rfl⟩
     rintro ⟨m₁, r, h⟩
     rw [retTyR_nonAtomic hrt] at h
     have := (toAbiRetAt_c hrt h).ext m'.extDefs

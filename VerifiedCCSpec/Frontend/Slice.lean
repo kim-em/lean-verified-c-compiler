@@ -199,8 +199,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   `__real__` and `__imag__`, atomic operations (with the calls of the
   generic `libatomic` helpers that the frontend's lowering of one
   generates, `generated`), `sizeof` of a variable
-  length array, arithmetic on pointers to one, a cast of a pointer to
-  its own type (an identity `cast`), and a floating operation in the scope of
+  length array, arithmetic on pointers to one, a cast of a function
+  pointer to its own type (an object pointer's is admitted since #808,
+  `identityPtrCast`), and a floating operation in the scope of
   `#pragma STDC FENV_ACCESS ON` (its `fenvAccess` flag, also a
   parameter's conversion at entry). No `asm` statements, `#pragma`s in a
   function body, or the variable length array statements (`vlaBound`,
@@ -608,6 +609,15 @@ def identityConv (src dst : QualType) : Bool :=
   | some a, some b => a == b
   | _, _ => false
 
+/-- A cast of a pointer of the slice to its own type (`(char *)s` for a
+`char *s`; the frontend's identity `cast`, lean-c-frontend `docs/AST.md`,
+*Conversions*): the value is unchanged (C17 6.5.4p5, 6.3p2;
+`C.Conv.castPtr`, which asks the two types to be compatible,
+`C.tyCompat`). Issue #808. -/
+def identityPtrCast (k : ConvKind) (src dst : QualType) : Bool :=
+  k == .cast && (QualType.slice? src matches some (.ptr _)) && identityConv src dst &&
+    C.tyCompat src.ty dst.ty
+
 /-- A conversion between two integer types of the slice (C17 6.3.1.1,
 6.3.1.3): the integer promotions, the usual arithmetic conversions,
 conversion as if by assignment, argument conversions and casts. Not to
@@ -816,30 +826,22 @@ def ExprNode.fenvAccess : ExprNode → Bool
 pointer constants, casts to `void`, conversions between integer types
 (not to `_Bool`), between pointer types of the slice (`ptrToPtrConv`,
 `void *` included), between object pointer and integer types of the
-slice, either way (`ptrToIntConv`, `intToPtrConv`), and conversions of
-a scalar to `_Bool`. A function designator decays only as a callee
+slice, either way (`ptrToIntConv`, `intToPtrConv`), casts of an object
+pointer of the slice to its own type (`identityPtrCast`, #808), and
+conversions of a scalar to `_Bool`. A function designator decays only as a callee
 (`checkCallee`), so its decay is rejected here. -/
 def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false) : Result :=
   match k with
   | .lvalue | .nullToPointer | .toVoid => ok
   | .intPromotion | .usualArith | .assign | .cast | .defaultArgPromotion =>
-    if intToIntConv src dst then ok
+    -- An identity cast of a pointer (`identityPtrCast`, #808) is a no-op.
+    if intToIntConv src dst || identityPtrCast k src dst then ok
     else match floats with
     | false =>
-      -- The frontend makes a cast of a pointer to its own type an identity
-      -- `cast` (lean-c-frontend `docs/AST.md`, *Conversions*), which the
-      -- semantics' `Conv.int` does not cover.
-      if identityConv src dst then
-        reject "slice.conv" loc
-          s!"a cast of '{QualType.show src}' to its own type (an identity pointer cast) is outside the slice"
-      else
-        reject "slice.conv" loc
-          s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only conversions between integer types, not to _Bool)"
+      reject "slice.conv" loc
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only conversions between integer types, not to _Bool)"
     | true =>
       if fltConvOk k src dst then ok
-      else if identityConv src dst then
-        reject "slice.conv" loc
-          s!"a cast of '{QualType.show src}' to its own type (an identity pointer cast) is outside the slice"
       else
         reject "slice.conv" loc
           s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only conversions between integer and floating types, not to _Bool)"
@@ -1789,15 +1791,28 @@ def intCount (ts : List QualType) : Nat := (ts.filter (!sseTy ·)).length
 /-- The number of types of class SSE in `ts` (`sseTy`). -/
 def sseCount (ts : List QualType) : Nat := (ts.filter sseTy).length
 
+/-- A trailing argument of a variadic call, of type `q` after the
+default argument promotions (C17 6.5.2.2p7): a scalar type of the slice
+(`QualType.slice?`), or, with `floats`, unqualified `double` (#868). A
+`float` argument is promoted to `double`, so none is passed as a `float`;
+one would be refused, as would a `long double`. -/
+def checkVaArgTy (loc : SrcPos) (name : String) (q : QualType) (floats : Bool) : Result :=
+  match floats, QualType.slice? q, QualType.flt? q with
+  | _, some _, _ => ok
+  | true, none, some .double => ok
+  | true, none, _ => reject "slice.type" loc
+      s!"a variadic argument of '{name}' has type '{QualType.show q}', outside the slice (only the integer types other than __int128, double, and pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile, and double unqualified)"
+  | false, none, _ => checkTy loc s!"a variadic argument of '{name}'" q
+
 /-- The trailing arguments of a call through a variadic function type
-`fty` (those past its named parameters, `Slice.callType`): each has a
-scalar type of the slice after the default argument promotions (C17
-6.5.2.2p7), not a floating type, whatever `floats` says, and not a
+`fty` (those past its named parameters, `Slice.callType`): each has,
+after the default argument promotions (C17 6.5.2.2p7), a scalar type of
+the slice or, with `floats`, `double` (`checkVaArgTy`), and not a
 structure or union (`C.VarAggs`); and the call passes, at the types of
 `callType`, at most `maxCallArgs` arguments of class INTEGER and
-`maxSseArgs` of class SSE (its named floating ones, with the floats
-flag). -/
-def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) : Result :=
+`maxSseArgs` of class SSE (its floating ones, named and trailing, with
+the floats flag). -/
+def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) (floats : Bool := false) : Result :=
   if fty.variadic then
     (if intCount (callType fty args).params ≤ maxCallArgs then ok else
       reject "slice.call" loc
@@ -1806,17 +1821,17 @@ def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Exp
       reject "slice.call" loc
         s!"a call of the variadic function '{name}' passes {sseCount (callType fty args).params} arguments of class SSE; the slice passes at most {maxSseArgs}, all in registers") ++
     (args.toList.drop fty.params.length).foldl
-      (fun acc a => acc ++ checkTy loc s!"a variadic argument of '{name}'" a.ty) ok
+      (fun acc a => acc ++ checkVaArgTy loc name a.ty floats) ok
   else ok
 
 /-- The callee of a call: the decayed designator of a named function,
 called through a function type of the slice, with its trailing
-arguments, if it is variadic, of the slice's scalar types
-(`checkVaArgs`). -/
+arguments, if it is variadic, of the slice's scalar types or, with
+`floats`, `double` (`checkVaArgs`, `checkVaArgTy`). -/
 def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (floats : Bool := false) : Result :=
   match fn with
   | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
-    refer f ++ checkFunType loc f fty floats ++ checkVaArgs loc f fty args
+    refer f ++ checkFunType loc f fty floats ++ checkVaArgs loc f fty args floats
   | .mk (.conv .functionDecay (.mk (.var (.global _ (some n))) _ _ _) _ _) _ _ _ =>
     reject "slice.asm-shared" loc s!"a call through '{n}', another name of a symbol that __asm__ labels share, is outside the slice"
   | _ => reject "slice.expr" loc "only direct calls of a named function are in the slice"
@@ -2772,8 +2787,7 @@ mutual
 /-- The typed static initialiser the frontend keeps beside the flattened
 bytes (PR 10, second review): its scalar expressions are checked like an
 automatic initialiser's (`checkExpr`), so a conversion or form outside the
-slice is rejected even when its value flattens to allowed bytes (`int a;
-int *p = (int *)&a;`, an identity cast, is the address of `a`). A
+slice is rejected even when its value flattens to allowed bytes. A
 pointer-to-integer conversion the frontend retains in a static
 initializer, as it does of an address (`unsigned long t = (unsigned
 long)&x;`, which C17 6.6p10 leaves to the implementation and GCC
@@ -2824,9 +2838,9 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
   checkObjTy g.loc what g.type floats ++ checkAlign g.loc what g.type g.align floats ++ checkAttrs g.loc what g.attrs ++
   (if g.threadLocal then
     reject "slice.global" g.loc s!"{what} is thread-local; thread-local storage is a later slice" else ok) ++
-  -- A common symbol (GCC's `common` attribute) is merged by the linker
-  -- with the others of its name and with a definition, which the
-  -- semantics' linking (a tentative definition is a definition) does not do.
+  -- A common symbol (GCC's `common` attribute): the semantics merges the
+  -- common definitions of a name (`Linked.objDefs`), but the compiler
+  -- emits no common symbol (`.comm`) yet.
   (if g.common then
     reject "slice.global" g.loc s!"{what} is a common symbol (the common attribute), outside the slice" else ok) ++
   -- GNU labels as values (lean-c-frontend#283): an object whose
@@ -3874,12 +3888,36 @@ the way, does not. -/
 def Expr.mayOverlap (cs : Array Composite) (e : Expr) : Bool :=
   Expr.unionPath cs e || Expr.derefBase e
 
-/-- The object the lvalue names, if it is a variable (`x`), with whether
-it is automatic. -/
-def Expr.varName? : Expr → Option (Bool × String)
+mutual
+/-- The variable an lvalue is part of, with whether it is automatic,
+when its syntax shows one: the variable (`x`), a member of an lvalue that
+is part of it (`x.m`, `x.s.a`), or a dereference of a pointer into it
+(`Expr.ptrBase?`: `x.b[i]`, `*(&x.b[0] + 1)`, `(&x)->m`, `buf[n]` for an
+array `buf`). Such an access is to the variable's block or undefined:
+the variable designates its block (`Red.localVar`, `Red.globalVar`), and a member
+step (`Red.member`), `&`, an array's decay and pointer arithmetic (`Mem.PtrAdd`, only
+within the block and one past its end) keep its block, so it never
+touches another variable's bytes (`Touch.Same` needs the same block). -/
+def Expr.baseName? : Expr → Option (Bool × String)
   | .mk (.var (.local x)) _ _ _ => some (true, x)
   | .mk (.var (.global x)) _ _ _ => some (false, x)
+  | .mk (.member e _ _) _ _ _ => Expr.baseName? e
+  | .mk (.deref p _) _ _ _ => Expr.ptrBase? p
   | _ => none
+  termination_by structural x => x
+
+/-- The variable from whose block a pointer is derived, when its syntax shows one
+(`Expr.baseName?`): the address of an lvalue that is part of it, by `&`
+or by an array's decay (`&x`, `&x.m`, `buf`), or such a pointer moved by
+pointer arithmetic (`buf + i`, `&x.b[0] + 1`). A conversion other than
+an array's decay, a conditional, a comma, an assignment or a load does
+not show one. -/
+def Expr.ptrBase? : Expr → Option (Bool × String)
+  | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => Expr.baseName? e
+  | .mk (.ptrAdd q _ _ _) _ _ _ => Expr.ptrBase? q
+  | _ => none
+  termination_by structural x => x
+end
 
 /-- The size of an access of type `t`, when it is a slice scalar. -/
 def accessSize (t : QualType) : Option Nat := (QualType.slice? t).map Ty.size
@@ -3891,15 +3929,17 @@ def sizeMayAlias : Option Nat → Option Nat → Bool
   | some a, some b => a == b || a == 1 || b == 1
   | _, _ => true
 
-/-- An access, by the variable it names (if it names one, with whether it
-is an automatic object whose address the function never takes, which no
-pointer reaches) and its size (`accessSize`). -/
+/-- An access, by the variable it is part of (`Expr.baseName?`, if its
+syntax shows one, with whether it is an automatic object whose address,
+or any part's, the function never takes, by `&` or an array's decay, which
+no pointer reaches) and its size
+(`accessSize`). -/
 abbrev Access := Option (Bool × String) × Option Nat
 
 /-- The access of lvalue `e`; `addr` lists the automatic objects whose
 address the function takes. -/
 def Access.of (addr : List String) (e : Expr) : Access :=
-  (match Expr.varName? e with
+  (match Expr.baseName? e with
     | some (true, x) => some (!addr.contains x, x)
     | some (false, x) => some (false, x)
     | none => none, accessSize e.ty)
@@ -3909,9 +3949,11 @@ def Access.unreached : Access → Bool
   | (some (u, _), _) => u
   | _ => false
 
-/-- Two accesses may be to one object: they do not name two different
-variables, neither is an access through a pointer while the other names
-an automatic object no pointer reaches (`Access.unreached`), and their
+/-- Two accesses may be to one object: they are not parts of two
+different variables (`Expr.baseName?`: `buf[n]` and `len`, `g.a` and
+`x`, are not), neither is an access through a pointer whose syntax shows
+no variable while the other is part of an automatic object no pointer
+reaches (`Access.unreached`), and their
 sizes may alias (`sizeMayAlias`). Two accesses naming such an object do
 meet: a call sequenced after a write to it can reveal the order by its
 own effects (`(n = 1, set()) + (flag && n)`, with `flag` 0 initially and
@@ -4371,9 +4413,11 @@ unsequenced access to any of those bytes, and the read with an
 unsequenced write to any of them: also to another member of a union
 holding the structure, reached through a pointer, where C17 has distinct
 objects (6.5p2, 6.2.5p20), and also where a call's body orders the two
-(6.5.2.2p10; `fullChecks`' call-order check does not relate a whole
-access to a named automatic object whose address the function never
-takes to that object's members). The slice admits a structure assignment
+(6.5.2.2p10; `fullChecks`' call-order check relates a whole access to
+the members of the same variable, `Expr.baseName?`, and pairs accesses
+through pointers whose syntax shows no variable, but it applies only to a
+full expression with a call, and this placement is checked whatever it
+finds). The slice admits a structure assignment
 only where no access is unsequenced with its store and no write with its
 read: as the whole of its full expression, or on a path from its root
 through successive comma operands (the right one only under a cast to

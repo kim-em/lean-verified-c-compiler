@@ -782,6 +782,16 @@ root = "scripts/tracker/classics"
 srcs = ["digits.c"]
 link = true
 run = true
+
+[[program]]
+name = "cursor"
+title = "Decimal digits through a global output cursor"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["cursor.c"]
+link = true
+run = true
 witness = "d72-sequencing"
 
 [[program]]
@@ -803,7 +813,6 @@ root = "scripts/tracker/classics"
 srcs = ["revcast.c"]
 link = true
 run = true
-witness = "void-ptr"
 
 [[program]]
 name = "rgb"

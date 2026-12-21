@@ -1097,10 +1097,10 @@ variable {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap} {σ : Type}
 
 /-- **A run to states that are `EvI` of the same source state is `EvI`**,
 with an invariant `Inv` of the open process's states kept by its steps. -/
-theorem evI_of_oreach (hq : ∀ {l}, Quiet l → LblBy EM l []) {Inv : Open.OState → Prop}
+theorem evI_of_oreach {R : List (Nat × Nat)} (hq : ∀ {l}, QuietIn R l → LblBy EM l []) {Inv : Open.OState → Prop}
     (hInv : ∀ t l t', Inv t → Open.Step I t l t' → Inv t')
     {Q : MachineState → Prop} (hQ : ∀ t, Q t → Inv (.run t ctl h) → EvI EM (Open.lts I) S M s₀ (.run t ctl h)) :
-    ∀ {n : Nat} {t : MachineState}, OReach I ctl h Q n t → Inv (.run t ctl h) →
+    ∀ {n : Nat} {t : MachineState}, OReachIn I R ctl h Q n t → Inv (.run t ctl h) →
       EvI EM (Open.lts I) S M s₀ (.run t ctl h)
   | _, _, .done hq', hi => hQ _ hq' hi
   | _, t, .step h₁ h₂ h₃, hi => by
@@ -1157,8 +1157,8 @@ theorem entryCont_of_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : Par
   · obtain ⟨hk0, hl, -⟩ := id hent
     subst hk0; subst hl
     obtain ⟨n, hr⟩ := entry_reach hP hI hPF hRa hMA hsh hb hent
-    exact evI_of_oreach (fun h => ECtx.quiet h) (fun t l t' => hSh t l t') key hr hi
+    exact evI_of_oreach (fun h => ECtx.quietNil hP.quietVol h) (fun t l t' => hSh t l t') key hr hi
   · obtain ⟨n, hr⟩ := cont_reach hP hRa hMA hsh hcont
-    exact evI_of_oreach (fun h => ECtx.quiet h) (fun t l t' => hSh t l t') key hr hi
+    exact evI_of_oreach (fun h => ECtx.quietNil hP.quietVol h) (fun t l t' => hSh t l t') key hr hi
 
 end VerifiedCC.Proof.Emit

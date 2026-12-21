@@ -10,6 +10,7 @@ import Driver.CheckImage
 import Driver.CLinkCheck
 import Driver.UnitRecord
 import Driver.AstRecord
+import Driver.DebugRead
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Target.ImageTests
 import VerifiedCCSpec.C.LinkAttrs
@@ -1581,6 +1582,242 @@ def frontendErrors (d : LeanCFrontend.Dialect) (src : String) : List String :=
   let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull d "test.c" src
   let errs (ds : Array LeanCFrontend.Diagnostic) := ((ds.filter (·.severity == .error)).map (·.id)).toList
   if ds.any (·.severity == .error) then errs ds else errs (LeanCFrontend.Elab.elaborate opts sys tu).2
+
+/-- The code `Driver.GnuFold.defectIn` gives the GNU C17 unit `pre` with
+`int main(void) { return e; }` after it (issue #980), with its line and
+column: `none` if the frontend rejects the unit, `some none` if the scan
+refuses nothing. -/
+def gnuFoldAt (pre e : String) : Option (Option (String × Nat × Nat)) :=
+  let src := pre ++ "\nint main(void) { return " ++ e ++ "; }\n"
+  let d := ({} : LeanCFrontend.Options).dialect
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull d "test.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds) := LeanCFrontend.Elab.elaborate { dialect := d } sys tu
+  if ds.any (·.severity == .error) then none else
+  some ((GnuFold.defectIn d "test.c" src p).map fun (c, q) =>
+    ((match c with
+      | .alignofFunction => "alignof-function"
+      | .alignofAssign => "alignof-assign"
+      | .stmtExprDecl => "stmt-expr-decl"
+      | .stmtExprAttr => "stmt-expr-attr"), q.line, q.col))
+
+/-- `gnuFoldAt`'s code for each operand of `es`. -/
+def gnuFolds (pre : String) (es : List String) : List (Option (Option String)) :=
+  es.map fun e => (gnuFoldAt pre e).map (·.map (·.1))
+
+/-- The units with `pre` and each of `es` all elaborate, and the scan
+refuses each with `code` (or, for `none`, admits each). -/
+def gnuFoldAll (pre : String) (es : List String) (code : Option String) : Bool :=
+  (gnuFolds pre es).all (· == some code)
+
+def gfPre1 : String :=
+  "void g(void) __attribute__((aligned(32)));\nvoid h(void) __attribute__((aligned));\n" ++
+  "void k(void) __attribute__((aligned(1)));\nvoid f(void);\ntypedef void F(void);"
+
+/-- File-scope typedefs whose member, tag and parameter names are
+objects too. -/
+def gfPreNames : String :=
+  "\ntypedef struct { long value; } Value;\nlong value;\ntypedef int (*Reader)(int fd);\nlong fd;" ++
+  "\ntypedef struct tg Tg;\nlong tg;"
+
+def gfPre2 : String := "long x[4], y[4];\nlong *p = x, *q = y;\nlong l;\nlong *fn(long *);"
+
+/-- Issue #980, `driver.alignof-function`: GNU `__alignof__` of an
+expression that may designate a function declared `aligned` above 1
+(GCC: the function's alignment; the pinned frontend: 1) is refused,
+through parentheses, `*&`, `*`, a cast to the function's pointer type, a
+zero offset, `__extension__`, `_Generic` and an integer-cast offset
+(`*((int)0 + g)`); the rvalues (`&g`, `g()`,
+`0, g`, `g + 0`), an indirection through a cast to a pointer to a type
+spelled with keywords (`*(char *)g`, GCC's 1), a type name, and a
+function with no `aligned` above 1 are not. Each value was compared with
+GCC 11's. `*(0, g)` and `*(F *)g` are right (1) but refused: the scan
+does not tell them from `*(void (*)(void))g`. -/
+theorem gnu_fold_alignof_function : True := by
+  run_tac expectEq (gnuFoldAll gfPre1 ["__alignof__(g)", "__alignof__ g", "__alignof__((g))",
+    "__alignof__(*&g)", "__alignof__(*g)", "__alignof__(**g)", "__alignof__(*&*&g)",
+    "__alignof__(*(void (*)(void))g)", "__alignof__(*(void (*)(void))(long)g)", "__alignof(g)",
+    "__alignof__(_Generic(0, int: g))", "__alignof__(*(g + 0))", "__alignof__(*(g + 1 - 1))",
+    "__alignof__(__extension__ g)", "__alignof__(*__extension__ g)", "__alignof__(*(g))",
+    "__alignof__(h)", "__alignof__ g + 1", "__alignof__(*(0, g))", "__alignof__(*(F *)g)",
+    "__alignof__(*((int)0 + g))", "__alignof__(*((char)0 + g))", "__alignof__(*((long)0 + &g))",
+    "__alignof__(*((int)1 + g - 1))", "__alignof__ * __extension__ (void (*)(void)) g",
+    "__alignof__ * __extension__ (void (*)(void)) &g",
+    "({ typedef void (*K)(void); __alignof__ * (K) g; })",
+    "({ typedef void (*K)(void); __alignof__(*(K) &g); })",
+    "({ typedef long K; __alignof__ * (void (*)(void)) (K) g; })",
+    "__alignof__(*((char *)g - (char *)g + g))", "__alignof__(*((char *)0, g))",
+    "__alignof__(((char *)g)[1])", "__alignof__(0[(char *)g])", "__alignof__(_Generic(0, int: &g))", "__alignof__(*((char *)g - (char *)g + &g))"]
+    (some "alignof-function")) true
+  -- Names of a file-scope typedef declaration other than its declarator
+  -- (a member, a tag, a prototype's parameter) are no typedef names.
+  run_tac expectEq (gnuFoldAll (gfPre1 ++ gfPreNames) ["__alignof__((fd) + g)",
+    "__alignof__((value) + g)"] none) true
+  -- A file-scope typedef name that a local object hides elsewhere.
+  run_tac expectEq (gnuFoldAll (gfPre1 ++ "\ntypedef long K;\nvoid u(void) { int K; (void)K; }")
+    ["__alignof__ * (void (*)(void)) (K) g"] (some "alignof-function")) true
+  run_tac expectEq (gnuFoldAll gfPre1 ["__alignof__(&g)", "__alignof__(&*g)", "__alignof__(*(char *)g)",
+    "__alignof__(*(char *)&g)", "__alignof__(*(long *)g)", "__alignof__(*((char *)g + 1))",
+    "__alignof__(*(void *)g)", "__alignof__(*(char *)(long)g)",
+    "__alignof__(0, g)", "__alignof__(g + 0)", "__alignof__(g())", "__alignof__(({ g; }))",
+    "__alignof__(f)", "__alignof__(*f)", "__alignof__(*&f)", "__alignof__(k)",
+    "__alignof__(__typeof__(g))", "__alignof__(void (void))", "sizeof(g)",
+    "__alignof__(__extension__ (void *)g)", "__alignof__(__extension__ (long)0, g)",
+    "__alignof__(*(__extension__ (char *)g))", "__alignof__(*__extension__ (char *)g)"] none) true
+  -- Located at the `__alignof__`.
+  run_tac expectEq (gnuFoldAt gfPre1 "__alignof__(g)") (some (some ("alignof-function", 6, 25)))
+  trivial
+
+/-- Issue #980, `driver.alignof-assign`: GNU `__alignof__` of an
+indirection through a cast of an assignment's result (GCC: the alignment
+of the assigned pointer's target, 8; the pinned frontend: that of the
+indirection's type) is refused, for `=`, `+=` and `-=`, through further
+casts, `&*`, a zero offset, a subscript either way round, `__extension__`
+`_Generic` and `__real__`; with no cast (`*(p = q)`), under `__imag__`, with no assignment
+(`*(char *)p`), as an rvalue, through a call's argument or a builtin's,
+or for `p++`, it is not. Each value was compared with GCC 11's.
+`*(long *)(p = q)` and `*(char *)(l = 8)` are right but refused: the scan
+does not see the types. -/
+theorem gnu_fold_alignof_assign : True := by
+  run_tac expectEq (gnuFoldAll gfPre2 ["__alignof__(*(char *)(p = q))", "__alignof__(*(char *)(p += 1))",
+    "__alignof__(*(char *)(p -= 1))", "__alignof__(*(int *)(p = q))", "__alignof__(*(char *)(long)(p = q))",
+    "__alignof__(*(char *)(void *)(p = q))", "__alignof__(*(char *)&*(p = q))",
+    "__alignof__(((char *)(p = q))[0])", "__alignof__(0[(char *)(p = q)])",
+    "__alignof__(*(char *)((p = q) + 0))", "__alignof__(*((char *)(p = q) + 0))",
+    "__alignof__(*(char *)(__extension__ (p = q)))", "__alignof__(_Generic(0, int: *(char *)(p = q)))",
+    "__alignof__(*(long *)(p = q))", "__alignof__(*(char *)(l = 8))",
+    "__alignof__(__real__ *(char *)(p = q))", "__alignof__(__real__ (*(int *)(p = q)))",
+    "__alignof__(__real__ ((char *)(p -= 1))[0])",
+    "__alignof__ * __extension__ (char *) __extension__ (p = q)",
+    "__alignof__(*(char *)(p = 0))", "__alignof__(*(char *)(int)(long)(p = q))",
+    "__alignof__(((char *)(p = q))[1])", "__alignof__(*((long)0 + (p = q)))",
+    "__alignof__ (* __extension__ (char *) &*(p = q))",
+    "({ typedef char *T; __alignof__(*(T) &*(p = q)); })",
+    "({ typedef char *T; __alignof__ * (T) &*(p = q); })",
+    "({ typedef char *T; __alignof__ * (T) __extension__ (p = q); })"] (some "alignof-assign")) true
+  run_tac expectEq (gnuFoldAll gfPre2 ["__alignof__(*(p = q))", "__alignof__(*(char *)p)",
+    "__alignof__((char *)(p = q))", "__alignof__(*(char *)(p = q) + 0)", "__alignof__(p = q)",
+    "__alignof__(*(char *)fn(p = q))", "__alignof__(*(p = (long *)x))", "__alignof__(*(char *)(p++))",
+    "__alignof__(*(char *)__builtin_expect((long)(p = q), 0))", "__alignof__(__imag__ *(char *)(p = q))",
+    "__alignof__(*((p) + (l = 0)))", "__alignof__(*(p + sizeof(int) + (l = 0)))",
+    "__alignof__(*(p + (int){0} + (l = 0)))", "__alignof__(*(fn(p) + (l = 0)))"] none) true
+  run_tac expectEq (gnuFoldAll (gfPre2 ++ gfPreNames) ["__alignof__(*(p + (fd) + (l = 0)))",
+    "__alignof__(*(p + (value) + (l = 0)))", "__alignof__(*(p + (tg) + (l = 0)))"] none) true
+  run_tac expectEq (gnuFoldAt gfPre2 "__alignof__(*(char *)(p = q))") (some (some ("alignof-assign", 5, 25)))
+  trivial
+
+/-- The storage-class keyword of external linkage, spelt in pieces (the
+source names it nowhere, `scripts/audit_source.py`). -/
+def extKw : String := "ext" ++ "ern"
+
+-- `GnuFold.Scan.linkageKw` takes the keyword token `extKw` lexes to,
+-- and not the other storage classes.
+#guard (LeanCFrontend.Syntax.lex ({} : LeanCFrontend.Options).dialect "t.c"
+    (extKw ++ " static typedef int")).1.toList.filterMap (fun t => match t.kind with
+      | .kw k => some (GnuFold.Scan.linkageKw k) | _ => none) == [true, false, false, false]
+
+/-- Issue #980, `driver.stmt-expr-decl`: a statement expression whose last
+block item is a declaration GCC skips (a typedef, a tag declaration, a
+function's, also through a function typedef or `typeof`, one with the
+storage class of external linkage), after an expression statement, in the
+operand of `sizeof`, an alignof, `typeof` or `_Generic` (GCC: the
+expression's type; the pinned frontend: `void`) is refused, past null
+statements, through `__extension__` and nested in another; with the
+declaration first, with a last declaration of an object (which GCC does
+not skip: `void` for both), after a statement other than an expression
+statement, or with no expression statement, it is not. Each value was
+compared with GCC 11's. `({ (void)1; typedef int T; })` and `({ 1L; int
+(x); })` are right (both `void`) but refused. -/
+theorem gnu_fold_stmt_expr_decl : True := by
+  run_tac expectEq (gnuFoldAll "typedef long L;\ntypedef int F(void);" ["sizeof (({ 1L; typedef int T; }))",
+    "sizeof ({ 1L; typedef int T; })", "sizeof (({ 1L; struct S; }))", "sizeof (({ 1L; int g(void); }))",
+    "sizeof (({ 1L; typedef int T; ; }))", "sizeof (({ 1L; typedef int T; typedef int U; }))",
+    "__alignof__(({ 1L; typedef int T; }))", "_Generic(({ 1L; typedef int T; }), long: 1, default: 2)",
+    "sizeof (__typeof__(({ 1L; typedef int T; })))", "sizeof (({ 1L; enum { E }; }))",
+    "sizeof (({ 1L; " ++ extKw ++ " int y; }))", "sizeof (({ 1L; struct S { int a; }; }))",
+    "sizeof (({ 1L; " ++ extKw ++ " int g(void); }))", "sizeof (1 ? ({ 1L; typedef int T; }) : 2L)",
+    "sizeof (({ 1L; __extension__ typedef int T; }))", "sizeof (({ ({ 1L; typedef int T; }); }))",
+    "sizeof (({ 1L; int (g)(void); }))", "sizeof (({ 1L; int g(void) __asm__(\"gg\"); }))",
+    "sizeof (({ 1L; struct S { int a; } typedef T; }))", "sizeof (__extension__ ({ 1L; typedef int T; }))",
+    "sizeof (({ (void)1; typedef int T; }))", "sizeof (({ 1L; F g; }))", "sizeof (({ 1L; F g, h; }))",
+    "sizeof (({ typedef int G(void); 1L; G g; }))", "sizeof (({ 1L; __typeof__(main) g; }))",
+    "sizeof (({ 1L; int (x); }))", "sizeof (({ typedef int L(void); 1L; L y; }))",
+    "sizeof (({ 1L; _Atomic L; }))", "sizeof (({ 1L; volatile _Atomic L; }))",
+    "sizeof (({ 1L; __attribute__((fallthrough)); typedef int T; }))",
+    "sizeof (({ 1L; typedef int T; __attribute__((unused)); }))",
+    "sizeof (({ 1L; __attribute__((unused)); typedef int T; }))",
+    "sizeof (({ 1L; typedef int T; __attribute__(()); }))",
+    "sizeof (({ 1L; __attribute__(()); typedef int T; }))",
+    "sizeof (({ 1L; typedef int T; __attribute__((assume(1))); }))",
+    "sizeof (({ 1L; typedef int T; __attribute__((unused, fallthrough)); }))",
+    "sizeof (({ 1L; typedef int T; __attribute__((fallthrough)); }))"] (some "stmt-expr-decl")) true
+  run_tac expectEq (gnuFoldAll "typedef long L;\ntypedef int F(void);" ["sizeof (({ 1L; int x; }))", "sizeof (({ 1L; int x = 2; }))",
+    "sizeof (({ 1L; _Static_assert(1, \"\"); }))", "sizeof (({ typedef int T; 1L; }))",
+    "sizeof (({ typedef int T; }))", "sizeof (({ 1L; static int z; }))", "sizeof (({ 1L; int g(void), x; }))",
+    "sizeof (({ 1L; int a[2]; }))", "sizeof (({ 1L; typedef int T; int y; }))",
+    "sizeof (({ 1L; int y; typedef int T; }))", "sizeof (({ 1L; L x; }))", "sizeof (({ 1L; L *x; }))",
+    "sizeof (({ 1L; register int r; }))", "sizeof (({ 1L; if (1) 2; typedef int T; }))",
+    "sizeof (({ 1L; { } }))", "sizeof (({ 1L; int x; x; }))", "sizeof (({ 1L; do { } while (0); typedef int T; }))",
+    "sizeof (({ 1L; F *g; }))", "sizeof (({ 1L; L y; }))", "sizeof (({ 1L; _Atomic L y; }))",
+    "sizeof (({ 1L; _Atomic(L) y; }))"] none) true
+  -- A last expression statement naming a member, tag or parameter of a
+  -- file-scope typedef declaration is an expression statement.
+  run_tac expectEq (gnuFoldAll gfPreNames ["sizeof (({ 1L; value; }))", "sizeof (({ 1L; fd; }))",
+    "sizeof (({ 1L; tg; }))"] none) true
+  run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; typedef int T; }))") (some (some ("stmt-expr-decl", 2, 33)))
+  trivial
+
+/-- Issue #997, `driver.stmt-expr-attr`: a statement expression that ends
+in a GNU attribute statement (past null statements, static assertions
+and further attribute statements), after an expression statement, in the
+operand of `sizeof`, an alignof, `typeof` or `_Generic` (GCC 14: `void`;
+the pinned frontend: the expression's type) is refused; with the
+attribute statement first, with no attribute statement, or with a
+declaration or a compound statement before the attribute statement (both
+`void`), it is not. Each value was compared with GCC 14's. An ignored attribute
+(`unused`, or an empty `__attribute__(())`), a `char` expression, a
+labelled attribute statement and one nested in an enclosing statement
+expression's discarded item are right but refused. -/
+theorem gnu_fold_stmt_expr_attr : True := by
+  run_tac expectEq (gnuFoldAll "" ["sizeof (({ 1L; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; __attribute__((__fallthrough__)); }))", "sizeof (({ 1L; __attribute__((assume(1))); }))",
+    "sizeof (({ 1L; __attribute__((fallthrough)); ; }))", "sizeof (({ 1L; ; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; __attribute__((fallthrough)); _Static_assert(1, \"\"); }))",
+    "sizeof (({ 1L; __attribute__((fallthrough)); __attribute__((fallthrough)); }))",
+    "_Generic(({ 1L; __attribute__((fallthrough)); }), long: 8, default: 1)",
+    "sizeof (__typeof__(({ 1L; __attribute__((fallthrough)); })))",
+    "__alignof__(({ 1L; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; __attribute__((unused)); }))", "sizeof (({ (char)1; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; L: __attribute__((fallthrough)); }))",
+    "sizeof (__extension__ ({ 1L; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; __attribute__(()); }))",
+    "sizeof (({ 1L; __attribute__((fallthrough));\n#pragma GCC diagnostic push\n}))",
+    "sizeof (({ ({ 1L; __attribute__((fallthrough)); }); 2; }))"] (some "stmt-expr-attr")) true
+  -- The frontend rejects an attribute statement after `__extension__`.
+  run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; __extension__ __attribute__((fallthrough)); }))") none
+  -- A compound literal in an unbraced control body does not end the
+  -- statement (both `void`); a brace after a label in one does.
+  run_tac expectEq (gnuFoldAll "struct S { long x; };\nint p;" ["sizeof (({ 1L; if (p) (struct S){1}.x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; if (p) 2; else (struct S){1}.x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; for (; p;) (struct S){1}.x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; while (p) (struct S){1}.x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; switch (p) (struct S){1}.x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; if (p) ((struct S){1}).x; __attribute__((fallthrough)); }))"] none) true
+  run_tac expectEq (gnuFoldAll "int p;" ["sizeof (({ 1L; if (p) L: { } 1L; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; if (p) { } 1L; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
+  -- Through unary prefix operators; and a last item that may be a
+  -- declaration through a typedef name (right, but refused).
+  run_tac expectEq (gnuFoldAll "long x;\ntypedef long T;" ["sizeof *({ &x; __attribute__((fallthrough)); })",
+    "__alignof__ *({ &x; __attribute__((fallthrough)); })",
+    "sizeof (({ 1L; T *p; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
+  run_tac expectEq (gnuFoldAll "" ["sizeof (({ __attribute__((fallthrough)); 1L; }))", "sizeof (({ 1L; ; }))",
+    "sizeof (({ 1L; L: ; }))",
+    "sizeof (({ 1L; int x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; { } __attribute__((fallthrough)); }))"] none) true
+  -- Not in an observer's operand.
+  run_tac expectEq (gnuFoldAll "long x;" ["sizeof x * ({ 1L; __attribute__((fallthrough)); })"] none) true
+  run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; __attribute__((fallthrough)); }))") (some (some ("stmt-expr-attr", 2, 33)))
+  trivial
 
 /-- Issue #62: in C23 a cast to `typeof(true)` (and `typeof_unqual`, and
 GNU `__typeof__`) converts to `_Bool` with no `_Bool` keyword, and the
@@ -4181,6 +4418,15 @@ theorem timing_appends : True := by
   run_tac do expectEq (← timingAppends) [true, true, true, true, true, true, true]
   trivial
 
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
 /-- The middle end's outcome counts through the object and the report
 (docs/design/OPT.md, section 2.3, *Reporting*): four recorded groups.
 The first and the fourth reuse one compiled object (tag `u`), reported
@@ -4235,7 +4481,7 @@ def timingOutcomes : IO Bool := do
           simp at this }
   let badAlign : VerifiedCC.Compile.Opt.Pass :=
     { name := "badAlign", prep := fun g => { unit := g }, needsSsa := false, levels := [.O1]
-      run := fun _ f => .changed { f with slots := f.slots ++ [{ id := 998, size := 4, align := 3, volatile := [] }] }
+      run := fun _ f => .changed { f with slots := f.slots ++ [{ id := 998, size := 4, align := 3, volatile := [], type := slotTy 4 }] }
         fun e => by
           have := congrArg (fun f : VerifiedCC.IR.Cfg.Func => f.slots.length) e
           simp at this }
@@ -5230,3 +5476,85 @@ open Driver.DepFile in
     "-Xpreprocessor", "-MM", "x.c"]).map Driver.cppUser ==
   some #["-Xpreprocessor", "-MT", "-Xpreprocessor", "-MF", "-Xpreprocessor", "-M", "-Xpreprocessor", "-include",
     "-Xpreprocessor", "-MM", "-M"]
+
+-- The debug-section read-back's verdict (D1b3b-ii, `DebugRead.verdict`):
+-- a unit expecting DWARF 5 against compilation units of each kind. The
+-- last two arguments: an input of the checked link, and one with exactly
+-- one unit record.
+section DebugVerdict
+open Driver.DebugRead
+private def eA : Expect := { what := "a.c", name := "a.c", dir := "/w", present := true, version := 5 }
+private def cuA (v : Nat) (lv : Option Nat) : CU := { version := v, name := some "a.c", compDir := some "/w", lineVersion := lv }
+private def cuX : CU := { version := 5, name := some "x.s", compDir := some "/w", lineVersion := some 5 }
+private def dbgOf (us : List CU) : Debug := { present := true, compressed := false, units := us }
+private def none' : Debug := { present := false, compressed := false, units := [] }
+private def okV (r : Except String (Option String)) : Bool := match r with | .ok none => true | _ => false
+private def noteV (r : Except String (Option String)) : Bool := match r with | .ok (some _) => true | _ => false
+private def errV (r : Except String (Option String)) : Bool := match r with | .error _ => true | _ => false
+private def errHas (r : Except String (Option String)) (t : String) : Bool :=
+  match r with | .error e => (e.splitOn t).length > 1 | _ => false
+-- Its own compilation unit passes, as an exclusive input and in an image;
+-- another unit's is refused in an exclusive input and allowed elsewhere.
+#guard okV (verdict "o" (dbgOf [cuA 5 (some 5)]) [eA] true true) && okV (verdict "i" (dbgOf [cuA 5 (some 5)]) [eA] false false)
+#guard errHas (verdict "o" (dbgOf [cuA 5 (some 5), cuX]) [eA] true true) "not its lean-cc unit's" &&
+  okV (verdict "o" (dbgOf [cuA 5 (some 5), cuX]) [eA] true false) && okV (verdict "i" (dbgOf [cuA 5 (some 5), cuX]) [eA] false false)
+-- The version in the unit header and in the line program's header, each
+-- alone, and a unit without a line program.
+#guard errHas (verdict "i" (dbgOf [cuA 4 (some 5)]) [eA] false false) "of version 4," &&
+  errHas (verdict "i" (dbgOf [cuA 5 (some 4)]) [eA] false false) "line table of version 4" &&
+  errHas (verdict "i" (dbgOf [cuA 5 none]) [eA] false false) "with no DW_AT_stmt_list" &&
+  errHas (verdict "i" (dbgOf [cuA 5 (some 5), cuA 3 (some 3)]) [eA] false false) "of version 3," &&
+  okV (verdict "i" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA] false false)
+-- No compilation unit of the name and directory, or one in another directory.
+#guard errHas (verdict "i" (dbgOf [cuX]) [eA] false false) "has 0 compilation units" &&
+  errHas (verdict "i" (dbgOf [{ cuA 5 (some 5) with compDir := some "/v" }]) [eA] false false) "has 0 compilation units"
+-- One compilation unit does not satisfy two units of its pair; two do,
+-- and in an exclusive input exactly as many as its units.
+#guard errHas (verdict "o" (dbgOf [cuA 5 (some 5)]) [eA, { eA with what := "b" }] true false) "has 1 compilation units" &&
+  okV (verdict "o" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA, { eA with what := "b" }] true false) &&
+  errHas (verdict "o" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA] true true) "has 2 compilation units"
+-- A unit expecting none (level 0, or no code) with one of its name; an
+-- exclusive input of such a unit with debug sections at all (a line
+-- table alone, say).
+#guard errHas (verdict "i" (dbgOf [cuA 5 (some 5)]) [{ eA with present := false }] false false) "records no debug information" &&
+  okV (verdict "i" (dbgOf [cuX]) [{ eA with present := false }] false false) &&
+  errHas (verdict "o" (dbgOf []) [{ eA with present := false }] true true) "records no debug information (debug level 0" &&
+  okV (verdict "o" (dbgOf []) [{ eA with present := false }] true false)
+-- Two units of one pair with other settings: ambiguous (the message
+-- names it; each control alone passes).
+#guard errHas (verdict "i" (dbgOf [cuA 5 (some 5), cuA 4 (some 4)]) [eA, { eA with what := "b", version := 4 }] false false) "cannot be told apart" &&
+  errHas (verdict "i" (dbgOf [cuA 5 (some 5)]) [eA, { eA with what := "b", present := false }] false false) "cannot be told apart" &&
+  okV (verdict "i" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA, { eA with what := "b" }] false false)
+-- Two units expecting none (data-only units, whose pair is ("", dir))
+-- at different versions, beside another unit's compilation unit: not
+-- ambiguous, since neither expects a version.
+#guard okV (verdict "i" (dbgOf [cuX]) [{ eA with name := "", present := false, version := 3 },
+    { eA with what := "b", name := "", present := false, version := 4 }] false false)
+-- No debug sections: refused for an input expecting them (exclusive or
+-- not), a note for an image, nothing when none is expected.
+#guard errHas (verdict "o" none' [eA] true true) "has no .debug_info or .debug_line section" &&
+  errHas (verdict "o" none' [eA, { eA with what := "b" }] true false) "has no .debug_info or .debug_line section" &&
+  noteV (verdict "i" none' [eA] false false) &&
+  okV (verdict "o" none' [{ eA with present := false }] true true) &&
+  okV (verdict "i" none' [{ eA with present := false }] false false)
+-- Compressed sections: refused whenever there are units to check.
+#guard errHas (verdict "i" { present := true, compressed := true, units := [] } [eA] false false) "compressed" &&
+  errHas (verdict "i" { present := true, compressed := true, units := [] } [eA] false false) "LTO debug section is refused once decompressed too" &&
+  errHas (verdict "o" { present := true, compressed := true, units := [] } [{ eA with present := false }] true false) "compressed" &&
+  errHas (verdict "i" { present := true, compressed := true, units := [] } [{ eA with present := false }] false false) "compressed" &&
+  okV (verdict "i" { present := true, compressed := true, units := [] } [] false false)
+-- The LEB128 reader: 624485 is e5 8e 26; 2^64 - 1 takes ten bytes, the
+-- last 01; a tenth byte above 01, or an eleventh, is refused.
+#guard match uleb ⟨#[0xe5, 0x8e, 0x26]⟩ 0 with | .ok (624485, 3) => true | _ => false
+#guard match uleb ⟨#[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]⟩ 0 with | .ok (v, 10) => v == 2 ^ 64 - 1 | _ => false
+#guard match uleb ⟨#[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02]⟩ 0 with | .error _ => true | _ => false
+#guard match uleb ⟨#[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x80, 0x00]⟩ 0 with | .error _ => true | _ => false
+#guard match uleb ⟨#[0x80]⟩ 0 with | .error _ => true | _ => false
+-- A string that is not UTF-8 (Latin-1 "café") reads as no string, with
+-- its byte length; the replacement character itself is a string.
+#guard match strAt ⟨#[0x63, 0x61, 0x66, 0xe9, 0x00]⟩ 0 with | .ok (none, 4) => true | _ => false
+#guard match strAt ("\uFFFD".toUTF8.push 0) 0 with | .ok (some s, 3) => s == "\uFFFD" | _ => false
+#guard match strAt ⟨#[0x63, 0x61]⟩ 0 with | .error _ => true | _ => false
+-- A signed LEB128 of ten bytes (a negative 64-bit value) is skipped.
+#guard match lebEnd ⟨#[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f]⟩ 0 with | .ok 10 => true | _ => false
+end DebugVerdict

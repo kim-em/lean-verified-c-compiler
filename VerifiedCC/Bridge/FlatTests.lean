@@ -169,7 +169,16 @@ theorem flt_abi_bits :
 
 /-! ### A program -/
 
-def slot0 : SlotDecl := { id := 0, size := 4, align := 4, volatile := [] }
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
+def slot0 : SlotDecl := { id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }
 
 def fSym : C.Sym := ⟨none, "f"⟩
 def gSym : C.Sym := ⟨none, "g"⟩
@@ -1351,5 +1360,21 @@ theorem dyn_ptr_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p q : E
     FStep gs FL (.run a (.op (.ptrAddDyn ⟨0⟩ p k false st) :: b) t stk m) none .wrong ∧
       FStep gs FL (.run a (.op (.ptrDiffDyn ⟨0⟩ p q st) :: b) t stk m) none .wrong :=
   ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl⟩
+
+/-! ### Atomic operations (interim, docs/design/ATOMICS.md)
+
+Until PR A2, an atomic operation has a flat step, to `.wrong`
+(`FAct.instr` gives it none), and `Bridge.ProgOk.static` excludes it
+(`StaticInst`; `Proof.Select.OkTests.atomic_not_progOk`). -/
+
+theorem atomic_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p : Expr .ptr) (v : Expr .cint)
+    (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) :
+    FStep gs FL (.run a (.op (.aload (t := .cint) ⟨0⟩ p 4 .seqCst false) :: b) t stk m) none .wrong ∧
+      FStep gs FL (.run a (.op (.astore p v 4 .release) :: b) t stk m) none .wrong ∧
+      FStep gs FL (.run a (.op (.armw .add ⟨0⟩ p v 4 .relaxed false) :: b) t stk m) none .wrong ∧
+      FStep gs FL (.run a (.op (.afence .seqCst) :: b) t stk m) none .wrong :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl,
+    .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl⟩
+
 
 end VerifiedCC.Bridge.FlatTests

@@ -201,7 +201,8 @@ entered at (`func`, `Slice.defType`: its own type, or, for one without
 a prototype, its result and declared parameter types), so a variadic
 definition fails it. `Slice` checks more:
 `Slice.checkFunType` accepts a variadic prototype, `Slice.checkVaArgs`
-refuses floating trailing arguments whatever the flag and bounds the
+admits a floating trailing argument only as a `double` with the flag
+(`Slice.checkVaArgTy`) and bounds the
 argument count (as `callArity` here), and `Slice.checkFunction` refuses
 variadic definitions with their own message. `Slice.callType` always
 has a prototype, even for a call through a type without one (whose
@@ -448,8 +449,11 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .conv .pointerToInt e _ _, fl => expr X e fl && isPtr e && (qIsIntTy ty && !qIsBool ty)
   | .conv .intToPointer e _ _, fl => expr X e fl && isIntTy e && qIsPtr ty
   -- Between integer types, never to `_Bool` (whose conversion is
-  -- `toBool`, not `convInt`'s truncation by the lowering's `convTo`).
-  | .conv k e _ _, fl => intConv k && expr X e fl && isIntTy e && (qIsIntTy ty && !qIsBool ty)
+  -- `toBool`, not `convInt`'s truncation by the lowering's `convTo`); or
+  -- a cast of a pointer to its own type (`Slice.identityPtrCast`, #808:
+  -- `C.Conv.castPtr`, the value unchanged).
+  | .conv k e _ _, fl => intConv k && expr X e fl &&
+      ((isIntTy e && (qIsIntTy ty && !qIsBool ty)) || Slice.identityPtrCast k e.ty ty)
   | .unary _ k e, fl => arithOk k (tyOf e) && expr X e fl && isIntTy e && QualType.slice? ty == tyOf e
   | .logNot e, fl => expr X e fl && isScalar e && qIsInt ty
   | .arith op k a b _, fl => arithOk k (tyOf a) && expr X a fl && expr X b fl && isIntTy a && rightOk op a b &&

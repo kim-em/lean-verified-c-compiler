@@ -22,7 +22,8 @@ pending events of a `State.emit` counted with the trace).
 * every memory operation of the semantics keeps the masks (`rm_*`, one
   per memory function and relation): only `Mem.recordRet` changes them;
 * every step of the open semantics keeps the alignment
-  (`retAligned_step`): `Step.retOut` adds one mask and one `retOut`; no
+  (`retAligned_step`): `Step.retOut`, `Step.retOutMem` and
+  `Step.retOutMemMissing` each add one mask and one `retOut`; no
   other step adds a mask, and the only other step that adds a `retOut`
   to the trace (`emitCons`) moves one a `State.emit` already counts (a
   volatile access or a volatile read-modify-write emits no `retOut`,
@@ -64,7 +65,7 @@ elab "rm_sat" : tactic => withMainContext do
     `VerifiedCC.Proof.CStep.rm_exposeStep, `VerifiedCC.Proof.CStep.rm_exposeClosure,
     `VerifiedCC.Proof.CStep.rm_revealMore, `VerifiedCC.Proof.CStep.rm_readOK,
     `VerifiedCC.Proof.CStep.rm_envOps,
-    `VerifiedCC.Proof.CStep.rm_aLoad, `VerifiedCC.Proof.CStep.rm_aStore, `VerifiedCC.Proof.CStep.rm_aRmw, `VerifiedCC.Proof.CStep.rm_aCasFail, `VerifiedCC.Proof.CStep.rm_casWriteBack, `VerifiedCC.Proof.CStep.rm_bfRead, `VerifiedCC.Proof.CStep.rm_bfWrite, `VerifiedCC.Proof.CStep.rm_vaPtrField, `VerifiedCC.Proof.CStep.rm_vaListGet, `VerifiedCC.Proof.CStep.rm_conv, `VerifiedCC.Proof.CStep.rm_toAbi, `VerifiedCC.Proof.CStep.rm_volAbi, `VerifiedCC.Proof.CStep.rm_toAbiList, `VerifiedCC.Proof.CStep.rm_ofAbi, `VerifiedCC.Proof.CStep.rm_ofAbiList, `VerifiedCC.Proof.CStep.rmf_allocTls,
+    `VerifiedCC.Proof.CStep.rm_aLoad, `VerifiedCC.Proof.CStep.rm_aStore, `VerifiedCC.Proof.CStep.rm_aRmw, `VerifiedCC.Proof.CStep.rm_aCasFail, `VerifiedCC.Proof.CStep.rm_casWriteBack, `VerifiedCC.Proof.CStep.rm_bfRead, `VerifiedCC.Proof.CStep.rm_bfWrite, `VerifiedCC.Proof.CStep.rm_vaPtrField, `VerifiedCC.Proof.CStep.rm_vaListGet, `VerifiedCC.Proof.CStep.rm_conv, `VerifiedCC.Proof.CStep.rm_toAbi, `VerifiedCC.Proof.CStep.rm_volAbi, `VerifiedCC.Proof.CStep.rm_toAbiList, `VerifiedCC.Proof.CStep.rm_ofAbi, `VerifiedCC.Proof.CStep.rm_ofAbiList, `VerifiedCC.Proof.CStep.rm_inArgs, `VerifiedCC.Proof.CStep.rmf_allocTls,
     `VerifiedCC.Proof.CStep.rm_allocLocals, `VerifiedCC.Proof.CStep.rm_enter, `VerifiedCC.Proof.CStep.rm_bindParams, `VerifiedCC.Proof.CStep.rm_toAbiRet, `VerifiedCC.Proof.CStep.rm_ofAbiRet, `VerifiedCC.Proof.CStep.rm_asmShare, `VerifiedCC.Proof.CStep.rm_asmOps, `VerifiedCC.Proof.CStep.rm_asmArgs, `VerifiedCC.Proof.CStep.rm_asmStores,
     `VerifiedCC.Proof.CStep.rm_atomicRMWNew, `VerifiedCC.Proof.CStep.rm_atomicSame, `VerifiedCC.Proof.CStep.rm_atomicStep, `VerifiedCC.Proof.CStep.rm_red, `VerifiedCC.Proof.CStep.rm_revealPick, `VerifiedCC.Proof.CStep.rm_redStar, `VerifiedCC.Proof.CStep.rm_volRMW, `VerifiedCC.Proof.CStep.rm_volStep, `VerifiedCC.Proof.CStep.rm_atomicVolStep,
     `VerifiedCC.Proof.CStep.ev_volStep, `VerifiedCC.Proof.CStep.ev_atomicVolStep, `VerifiedCC.Proof.CStep.ev_volRMW,
@@ -89,8 +90,8 @@ elab "rm_sat" : tactic => withMainContext do
 /-! ### The memory functions keep the masks -/
 
 @[simp] theorem rmf_update (m : Mem) (b blk) : (m.update b blk).retMasks = m.retMasks := rfl
-@[simp] theorem rmf_alloc (m : Mem) (size align vol kind owner rl) :
-    (m.alloc size align vol kind owner rl).1.retMasks = m.retMasks := rfl
+@[simp] theorem rmf_alloc (m : Mem) (size align ty vol kind owner rl) :
+    (m.alloc size align ty vol kind owner rl).1.retMasks = m.retMasks := rfl
 @[simp] theorem rmf_free (m : Mem) (b blk) : (m.free b blk).retMasks = m.retMasks := rfl
 @[simp] theorem rmf_freeAll : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).retMasks = m.retMasks
   | _, [] => rfl
@@ -216,6 +217,11 @@ theorem rm_ofAbi {T cs es} {m m' : Mem} {t a v} (h : OfAbi T cs es m t a m' v) :
 theorem rm_ofAbiList {T cs es} {m m' : Mem} {ts as vs} (h : OfAbiList T cs es m ts as m' vs) : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
 
+theorem rm_inArgs {L : Linked} {m m' : Mem} {u d body args vs dest} (h : InArgs L m u d body args m' vs dest) :
+    m'.retMasks = m.retMasks := by
+  cases h with
+  | scalar _ h => exact rm_ofAbiList h
+  | mem _ ha _ _ _ _ _ _ h => rw [rm_ofAbiList h, rm_ofAbi ha]
 theorem rm_allocLocals {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs) :
     m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close

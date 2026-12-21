@@ -65,7 +65,8 @@ namespace VerifiedCC.C.SemTestsCompLitBF
 open Lean Elab Tactic
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy)
-open VerifiedCC.C.SemTestsCompLit (litName lvOf actOf litN litSrc litMem bfNone XV bfsTy LV slots_nil slots_open slots_lit)
+open VerifiedCC.C.SemTestsCompLit (litName lvOf actOf litN litSrc litMem litBlk oldMem bfNone XV bfsTy LV
+  slots_nil slots_open slots_lit)
 open VerifiedCC.C.SemTestsBitfields (bfA bfB s1Ty outerTy blkO afterStore memB blkB bfRead_ints exposeFrags_ints
   uintTy eB fltR)
 
@@ -170,6 +171,10 @@ def stA : Array InitStep := #[.store #[.member 5 0] one, .zero #[.member 5 1]]
 /-- An open slot of a `struct bfs` literal (`litOpen`). -/
 abbrev o : RExpr := litOpen litName bfsTy
 
+/-- A fresh `struct bfs` literal (8 bytes, 4-aligned, as `memSmall`), with
+`i` in block 1. -/
+def bfsMem : Mem := litMem bfsTy 8 true LV 4
+
 /-- The field's initialisation footprint (`bfInitFoot`): `a` fills no byte. -/
 def wA : Footprint := bfInitFoot bfA 0 0
 
@@ -180,7 +185,7 @@ the field's width with the field's store footprint, settled
 (`Red.litStoreBF`), `b` is zeroed, and the literal designates its object,
 where `a` reads 1. -/
 theorem lit_bf_store_runs :
-    ∃ m₁, Red (XV bfsTy) (litSrc bfsTy stA) litMem (.op (litN stA) bfsTy [.val .void [], o, o]) m₁ ∧
+    ∃ m₁, Red (XV bfsTy) (litSrc bfsTy stA) bfsMem (.op (litN stA) bfsTy [.val .void [], o, o]) m₁ ∧
     Red (XV bfsTy) (.op (litN stA) bfsTy [.val .void [], o, o]) m₁
       (.op (litN stA) bfsTy [.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy [] (.src one), o, o]) m₁ ∧
     ∃ m₂, Red (XV bfsTy) (.op (litN stA) bfsTy [.val .void [], .val (.int 1) [], o]) m₁
@@ -190,7 +195,7 @@ theorem lit_bf_store_runs :
     Red (XV bfsTy) (.op (litN ⟨[]⟩) bfsTy [.val .void (wA ++ byteWrites 0 4 4)]) m₃
       (.loc (.blk 0 0) (wA ++ byteWrites 0 4 4)) m₃ ∧
     Mem.BFRead m₃ bfA 0 0 m₃ (.int 1) := by
-  refine ⟨_, .litStartAgg (n := 8) (blk := SemTestsMemcpy.obj16 (fun _ => .undef)) rfl rfl rfl noVol_bfs
+  refine ⟨_, .litStartAgg (n := 8) (blk := litBlk bfsTy 8 (fun _ => .undef) true LV 4) rfl rfl rfl noVol_bfs
       (.inr noConst_bfs) rfl rfl rfl (by decide) noMis_bfs
       (noRange2 _ _ fun st hst p e h => by rcases hst with rfl | rfl <;> cases h; intro _ _ _ _ _ h; cases h)
       noFlex_bfs,
@@ -220,9 +225,9 @@ stores (6.7.9p23; a converted value only first, `lit_bf_conv_waits`), after the 
 steps taken settled (they are sequenced before it). -/
 theorem lit_bf_any_order (fp : Footprint) :
     Red (XV bfsTy) (.op (litN #[.store #[.member 5 1] one, .store #[.member 5 0] one]) bfsTy [.val .void fp, o, o])
-        litMem
+        bfsMem
       (.op (litN #[.store #[.member 5 1] one, .store #[.member 5 0] one]) bfsTy
-        [.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy fp.settle (.src one), o, o]) litMem :=
+        [.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy fp.settle (.src one), o, o]) bfsMem :=
   .litPickBF (i := 1) rfl rfl rfl bfs_a (slots_open (slots_open slots_nil)) (by decide)
 
 /-! ### Through members: `struct Outer { char c; struct S1 inner; }` -/
@@ -333,9 +338,9 @@ theorem bf_store_none (e : Ast.Expr) (v : Val) (m : Mem)
 `Red.litBFIndet` an indeterminate value, and the held `.void` is
 neither. -/
 theorem lit_bf_void_ub :
-    RedUB (XV bfsTy) (.op (litN #[.store #[.member 5 0] one]) bfsTy [.val .void [], .val .void []]) litMem ∧
+    RedUB (XV bfsTy) (.op (litN #[.store #[.member 5 0] one]) bfsTy [.val .void [], .val .void []]) bfsMem ∧
       ¬ ∃ r' m', Red (XV bfsTy) (.op (litN #[.store #[.member 5 0] one]) bfsTy [.val .void [], .val .void []])
-        litMem r' m' :=
+        bfsMem r' m' :=
   ⟨.litStoreBFUB rfl rfl rfl bfs_a (fun ⟨_, _, h, _⟩ => by cases h) (fun h => by cases h) slots_nil,
     (bf_store_none _ _ _ (fun _ _ _ h => by cases h) rfl)⟩
 
@@ -361,9 +366,9 @@ with no value held `x` is not evaluated first (`Red.litPickBF`; a store
 to `a`, no subobject, is not `Red.litPick`'s either). -/
 theorem lit_bf_conv_waits (fp : Footprint) :
     ¬ Red (XV bfsTy) (.op (litN #[.store #[.member 5 1] one, .store #[.member 5 0] fltI]) bfsTy [.val .void fp, o, o])
-        litMem
+        bfsMem
       (.op (litN #[.store #[.member 5 1] one, .store #[.member 5 0] fltI]) bfsTy
-        [.seqd (litN ⟨[.store #[.member 5 0] fltI]⟩) bfsTy fp.settle (.src fltI), o, o]) litMem := by
+        [.seqd (litN ⟨[.store #[.member 5 0] fltI]⟩) bfsTy fp.settle (.src fltI), o, o]) bfsMem := by
   intro h
   cases h with
   | @litPick x steps hs ty fp m lv path e off sty i hlv hst =>
@@ -412,8 +417,9 @@ theorem lit_bf_int_wraps :
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) slots_nil,
     bfRead_ints rfl rfl (by decide)⟩
 
-/-- A 2-byte block: room for `a`'s byte, not for its 4-byte unit. -/
-def memSmall : Mem := SemTests.mem1 (SemTests.blk0 2 4 (.object true) .unit none false)
+/-- A 2-byte block of the literal: room for `a`'s byte, not for its
+4-byte unit. -/
+def memSmall : Mem := SemTests.mem1 (SemTests.blk0 (SemTestsCompLit.LV.declTy 0 bfsTy) 2 4 (.object true) .unit none false)
 
 theorem noBFInit_small (b : BlockId) : ¬ BFInit memSmall b 0 bfA := by
   rintro ⟨blk, hb, -, -, hle⟩
@@ -575,7 +581,8 @@ def mComp : Composite :=
     size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
 def PF : Program := { SemTestsBitfields.P with composites := #[fComp, gComp, hComp, mComp] }
-def XF : Ctx := { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [PF] }, act := actOf (.mk (.composite 0) {} none) }
+def LF : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [PF] }
+def XF : Ctx := { L := LF, act := actOf (.mk (.composite 0) {} none) }
 def fTy : QualType := .mk (.composite 0) {} none
 
 /-- **The bytes a bit-field fills are covered by its step** (`stepsCover`),
@@ -644,22 +651,22 @@ over the earlier instance's bytes (`SemTestsCompLit.oldMem`, every byte
 1), keeping them (the field is not cleared before its initialiser is
 evaluated), and the store writes the new value, 2. -/
 theorem lit_bf_reeval_full :
-    Red XF (litSrc fTy #[.store #[.member 0 0] one]) SemTestsCompLit.oldMem
+    Red XF (litSrc fTy #[.store #[.member 0 0] one]) (oldMem fTy 4 LF)
         (.op (litN #[.store #[.member 0 0] one]) fTy [.val .void [], litOpen litName fTy])
-        (SemTestsCompLit.oldMem.update 0 (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .int 1)) 0
+        ((oldMem fTy 4 LF).update 0 (Mem.setBytes (litBlk fTy 4 (fun _ => .int 1) true LF) 0
           (List.replicate 4 (.int 1)))) ∧
-    ∃ m', Red XF (.op (litN #[.store #[.member 0 0] one]) fTy [.val .void [], .val (.int 2) []]) SemTestsCompLit.oldMem
+    ∃ m', Red XF (.op (litN #[.store #[.member 0 0] one]) fTy [.val .void [], .val (.int 2) []]) (oldMem fTy 4 LF)
         (.op (litN ⟨[]⟩) fTy [.val .void (bfInitFoot bfF32 0 0)]) m' ∧ Mem.BFRead m' bfF32 0 0 m' (.int 2) := by
   refine ⟨?_, _, .litStoreBF (z := 2) rfl rfl rfl rfl ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
       (.mk (fill := [0, 0, 0, 0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) slots_nil, bfRead_ints rfl rfl (by decide)⟩
   have h := Red.litStartAgg (X := XF) (x := litName) (steps := #[.store #[.member 0 0] one]) (ty := fTy)
-    (cat := .lvalue) (loc := default) (m := SemTestsCompLit.oldMem) (b := 0) (lv := lvOf fTy) (n := 4)
-    (blk := SemTestsMemcpy.obj16 (fun _ => .int 1)) rfl rfl rfl noVol_f (.inr noConst_f) rfl rfl rfl (by decide)
+    (cat := .lvalue) (loc := default) (m := oldMem fTy 4 LF) (b := 0) (lv := lvOf fTy) (n := 4)
+    (blk := litBlk fTy 4 (fun _ => .int 1) true LF) rfl rfl rfl noVol_f (.inr noConst_f) rfl rfl rfl (by decide)
     noMis_f (SemTestsCompLit.noRange1 _ fun _ _ h => by cases h; intro _ _ _ _ _ h; cases h) noFlex_f
   have e : ((List.range 4).map fun j =>
       if stepsCover XF.L.target (XF.L.comps XF.act.unit) (lvOf fTy).type [.store #[.member 0 0] one] j ||
-        (SemTestsMemcpy.obj16 (fun _ => .int 1)).contents j != .undef then
-        (SemTestsMemcpy.obj16 (fun _ => .int 1)).contents j else .int 0) = List.replicate 4 (.int 1) := by
+        (litBlk fTy 4 (fun _ => .int 1) true LF).contents j != .undef then
+        (litBlk fTy 4 (fun _ => .int 1) true LF).contents j else .int 0) = List.replicate 4 (.int 1) := by
     decide
   rw [e] at h
   exact h
@@ -737,7 +744,7 @@ theorem frontend_lit_bf_union_array : True := by
 /-! ### Picking the bit-field after a literal's start -/
 
 def hTy : QualType := .mk (.composite 2) {} none
-def XH : Ctx := { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [PF] }, act := actOf hTy }
+def XH : Ctx := { L := LF, act := actOf hTy }
 
 theorem noVol_h : ¬ VolPart (XH.L.comps XH.act.unit) hTy := by
   intro h
@@ -800,12 +807,12 @@ member's** (6.7.9p23): `(struct H){.x = 7, .a = 2}`, its steps in the
 frontend's layout order, `x` then `a`, with distinct values, starts and
 then evaluates the store of `a` first, `x`'s left pending. -/
 theorem lit_bf_pick_after_start :
-    ∃ m₁, Red XH (litSrc hTy stH) litMem (.op (litN stH) hTy [.val .void [], litOpen litName hTy, litOpen litName hTy])
-        m₁ ∧
+    ∃ m₁, Red XH (litSrc hTy stH) (litMem hTy 8 true LF)
+        (.op (litN stH) hTy [.val .void [], litOpen litName hTy, litOpen litName hTy]) m₁ ∧
       Red XH (.op (litN stH) hTy [.val .void [], litOpen litName hTy, litOpen litName hTy]) m₁
         (.op (litN stH) hTy
           [.seqd (litN ⟨[.store #[.member 2 1] two]⟩) hTy [] (.src two), litOpen litName hTy, litOpen litName hTy]) m₁ :=
-  ⟨_, .litStartAgg (n := 8) (blk := SemTestsMemcpy.obj16 (fun _ => .undef)) rfl rfl rfl noVol_h
+  ⟨_, .litStartAgg (n := 8) (blk := litBlk hTy 8 (fun _ => .undef) true LF) rfl rfl rfl noVol_h
       (.inr noConst_h) rfl rfl rfl (by decide) noMis_h
       (noRange2 _ _ fun st hst p e h => by rcases hst with rfl | rfl <;> cases h <;> intro _ _ _ _ _ h <;> cases h)
       noFlex_h,

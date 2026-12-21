@@ -218,7 +218,7 @@ stays refused, and so does the alignment of an aligned typedef.
     (`[conv.discards-qualifiers]`). A write
     through the cast pointer is defined when the object was not
     defined `const` (6.7.3p6; `accept/const.c`). An identity `cast` (to the same type, qualifiers
-  included) stays refused.
+  included) of an object pointer is admitted since #808 (*`void *`*).
 * `Typed` compares slice types, so it is unchanged: the operands of an
   assignment, the arguments of a call and the parameters of a definition
   have one slice type whatever their qualifiers. The totality proof from
@@ -880,8 +880,9 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   later operation that needs the alignment (an `int` load), not at a
   null comparison or a one-byte copy, so the direct spelling is less
   defined than that one. A cast of a pointer to its
-  own type, the frontend's identity `cast`, stays refused
-  (`tests/intake/reject/ptrcast.c`); `pointerToInt` and `intToPointer`
+  own type, the frontend's identity `cast`, is admitted since #808
+  (`Slice.identityPtrCast`, `C.Conv.castPtr`: the value unchanged;
+  `tests/intake/accept/ptrcast.c`); `pointerToInt` and `intToPointer`
   are admitted since #440 PR 3b (*Pointers and integers (#440 PR 3b)*).
 * `Slice.checkCondArms` (interim, Codex rounds 5 to 8 on #221): an
   access through `q` is refused (`slice.expr`,
@@ -1315,7 +1316,11 @@ number of SSE arguments (`Frame.alSet`, psABI 3.5.7): since #692's S3b
 the shipped C intake admits floating named parameters of a variadic
 call, so `v(2.5, 1)` against `int v(double, ...)` sets it to exactly 1
 (`Frame.alSet`), and with none it is 0; tests/abi/s3-22int-double
-checks the psABI's bound, from 1 to 8, at the callee.
+checks the psABI's bound, from 1 to 8, at the callee. Since #868 a
+`double` trailing argument is in too (`printf("%f", x)`; a `float` one
+reaches the call promoted to `double`), counted with the named ones
+against the eight SSE ones and passed, as they are, in the next vector
+register, `%al` counting it.
 
 * `Slice.checkVaArgs` refuses a variadic call passing more than 22
   INTEGER or more than eight SSE arguments (`Slice.intCount` counts every
@@ -1327,8 +1332,8 @@ checks the psABI's bound, from 1 to 8, at the callee.
   a floating named parameter takes a vector register and counts
   against the eight SSE ones, the shipped intake admitting them since
   #692's S3b), and a trailing argument whose type is not an integer or
-  pointer type of the slice (`slice.type`; a `double` trailing argument
-  is refused, #868, though it would go in a vector register). `Typed.callArity` states the count, which the
+  pointer type of the slice nor, since #868, `double` (`slice.type`,
+  `Slice.checkVaArgTy`: a `long double` or structure one, say). `Typed.callArity` states the count, which the
   emission proof needs (for a call through a variadic prototype,
   `Bounds` bounds only its fixed parameters; a call without a prototype
   it bounds at its arguments, `Slice.callType`, *Functions without a
@@ -1358,13 +1363,16 @@ its output and its library calls compared with gcc's), the Lean tests
 `variadic_call_checked`, `variadic_callType` and
 `variadic_definition_refused` (tests/lean/IntakeTests.lean) and
 `typed_callArity` (IR/Lc/LowerTests), with their mutations, `tests/intake/reject/variadic.c` (a
-definition), `variadic-many.c` (23 arguments), `variadic-double.c` and
-`variadic-struct.c`, and the ABI test's varargs calls
-(`tests/abi/varargs/`, TESTING.md, with stack arguments and a callee
-that overwrites them). Missing: calls passing more than 22 INTEGER or
+definition), `variadic-many.c` (23 arguments), `variadic-sse-nine.c`
+(nine SSE arguments), `variadic-long-double.c` and
+`variadic-struct.c`, `tests/intake/accept-libc/printf-double.c`
+(`double` and promoted `float` trailing arguments: one, two and eight,
+and two after integer stack arguments), and the ABI test's varargs calls
+(`tests/abi/varargs/`, TESTING.md, with stack arguments, a callee
+that overwrites them, and `double` trailing arguments read back by
+GCC's `va_arg` with `%al` checked, #868). Outside the compiler slice: calls passing more than 22 INTEGER or
 eight SSE arguments (`unclassified` on the tracker since `bounds` was
-retired, #755), floating
-and aggregate trailing arguments, and variadic definitions
+retired, #755), `long double` and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).
 
 ## Functions without a prototype (the `functions` unblocker, PR B)

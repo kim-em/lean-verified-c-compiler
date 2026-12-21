@@ -45,15 +45,16 @@ theorem simAt_flt {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
     cases i <;> first | exact absurd hi id | exact List.append_ne_nil_of_right_ne_nil _ (stV_ne_nil _ _ _)
   have hW := fun {v} (hv : v ∈ a.fn.vregs) => homeWritable_of_body hP hbody hin hv
   have hV := fun {v} (hv : v ∈ a.fn.vregs) => homeVal_of_body hbody hv
+  have hA := fun v (hv : v ∈ i.vregs) => homeAv_of_body hP hbody hin (hvs v hv)
   have wrong : Mx.exec E.P E.FL (Mx.accReserved E.FL a stk) a m i = .wrong →
       SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := fun he =>
-    .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong (by rw [hP.ord]; exact he)) (Star.refl _), Or.inl trivial⟩
+    .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong (exec_ord_wrong he)) (Star.refl _), Or.inl trivial⟩
   cases i with
   | fbin f op dst x y =>
     exact simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
       (X := Mx.fput (farithBits op f (Mx.fget f (a.regs x)) (Mx.fget f (a.regs y)))) (by simp [Mx.Instr.vregs])
       rfl fun Q hS hQ => instr_fbin hS hsafe hvs (hV (hvs x (by simp [Mx.Instr.vregs])))
-        (hV (hvs y (by simp [Mx.Instr.vregs]))) (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+        (hV (hvs y (by simp [Mx.Instr.vregs]))) (hW (hvs dst (by simp [Mx.Instr.vregs]))) hA hQ
   | fneg f dst x =>
     cases hv : (C.fltNeg f (fltVal f (Mx.fget f (a.regs x)))).bind (fltBits f) with
     | none => exact wrong (by simp [Mx.exec, hv, bind, Mx.Res.ofOption])
@@ -61,12 +62,12 @@ theorem simAt_flt {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
       exact simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst) (X := Mx.fput v)
         (by simp [Mx.Instr.vregs]) (by simp [Mx.exec, hv, bind, Mx.Res.ofOption]; rfl)
         fun Q hS hQ => instr_fneg hv hS (hV (hvs x (by simp [Mx.Instr.vregs])))
-          (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+          (hW (hvs dst (by simp [Mx.Instr.vregs]))) hA hQ
   | fcvt f f' dst x =>
     exact simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
       (X := Mx.fput (fconvBits f f' (Mx.fget f (a.regs x)))) (by simp [Mx.Instr.vregs])
       rfl fun Q hS hQ => instr_fcvt hS (hV (hvs x (by simp [Mx.Instr.vregs])))
-        (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+        (hW (hvs dst (by simp [Mx.Instr.vregs]))) hA hQ
   | itof w sg f dst x =>
     cases hv : fltBits f (intToFltS sg f (ival sg (Mx.low w (a.regs x)))) with
     | none => exact wrong (by simp [Mx.exec, hv, bind, Mx.Res.ofOption])
@@ -74,7 +75,7 @@ theorem simAt_flt {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
       exact simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst) (X := Mx.fput v)
         (by simp [Mx.Instr.vregs]) (by simp [Mx.exec, hv, bind, Mx.Res.ofOption]; rfl)
         fun Q hS hQ => instr_itof hv hS (hV (hvs x (by simp [Mx.Instr.vregs])))
-          (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+          (hW (hvs dst (by simp [Mx.Instr.vregs]))) hA hQ
   | ftoi f w sg dst x =>
     cases ht : fltToIntS w sg f (fltVal f (Mx.fget f (a.regs x))) with
     | none => exact wrong (by simp [Mx.exec, ht, bind, Mx.Res.ofOption])
@@ -83,21 +84,21 @@ theorem simAt_flt {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
         (X := (BitVec.ofInt w.n t).setWidth 64)
         (by simp [Mx.Instr.vregs]) (by simp [Mx.exec, ht, bind, Mx.Res.ofOption]; rfl)
         fun Q hS hQ => instr_ftoi ht hS (hV (hvs x (by simp [Mx.Instr.vregs])))
-          (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+          (hW (hvs dst (by simp [Mx.Instr.vregs]))) hA hQ
   | fsetcc f op dst x y =>
     exact simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
       (X := BitVec.ofNat 64 (fcmpK f op (Mx.fget f (a.regs x)) (Mx.fget f (a.regs y))).toNat)
       (by simp [Mx.Instr.vregs])
       (by simp only [Mx.exec, fltCmp_eq, bind, Mx.Res.ofOption]; rw [← boolBits_val]; rfl)
       fun Q hS hQ => instr_fsetcc hS hsafe hvs (hV (hvs x (by simp [Mx.Instr.vregs])))
-        (hV (hvs y (by simp [Mx.Instr.vregs]))) (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+        (hV (hvs y (by simp [Mx.Instr.vregs]))) (hW (hvs dst (by simp [Mx.Instr.vregs]))) hA hQ
   | ftest f dst x =>
     exact simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
       (X := BitVec.ofNat 64 (fcmpK f .ne (Mx.fget f (a.regs x)) 0).toNat)
       (by simp [Mx.Instr.vregs])
       (by simp only [Mx.exec, fltTruth_eq, bind, Mx.Res.ofOption]; rw [← boolBits_val]; rfl)
       fun Q hS hQ => instr_ftest hS hsafe hvs (hV (hvs x (by simp [Mx.Instr.vregs])))
-        (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+        (hW (hvs dst (by simp [Mx.Instr.vregs]))) hA hQ
   | _ => exact absurd hi id
 
 end VerifiedCC.Proof.Emit

@@ -87,8 +87,8 @@ theorem funBlocks_setBytes {m : Mem} (hp : FunBlocks L m) {b : BlockId} {blk : B
     (off : Nat) (bs : List AByte) : FunBlocks L (m.update b (setBytes blk off bs)) :=
   funBlocks_update hp fun uo x hk => hp b blk hb uo x hk
 
-theorem funBlocks_alloc {m : Mem} (hp : FunBlocks L m) {n al v k o} {rl : Bool} (hk : NotFn k) :
-    FunBlocks L (m.alloc n al v k o rl).1 := by
+theorem funBlocks_alloc {m : Mem} (hp : FunBlocks L m) {n al ty v k o} {rl : Bool} (hk : NotFn k) :
+    FunBlocks L (m.alloc n al ty v k o rl).1 := by
   intro b blk hb uo x hk'
   rw [alloc_blocks] at hb
   split at hb
@@ -177,6 +177,13 @@ theorem funBlocks_ofAbiList {T : Target} {cs es} {m m' : Mem} {ts as vs} (h : Of
   | nil => exact hp
   | cons h _ ih => exact ih (funBlocks_ofAbi h hp)
 
+
+/-- A call in's arguments (`InArgs`) keep `FunBlocks`. -/
+theorem funBlocks_inArgs {m m' : Mem} {u d body args vs dest} (h : InArgs L m u d body args m' vs dest)
+    (hp : FunBlocks L m) : FunBlocks L m' := by
+  cases h with
+  | scalar _ h => exact funBlocks_ofAbiList h hp
+  | mem _ ha _ _ _ _ _ _ h => exact funBlocks_ofAbiList h (funBlocks_ofAbi ha hp)
 theorem funBlocks_ofAbiRet {L : Linked} {cs es} {m m' : Mem} {t r v} (h : OfAbiRet L cs es m t r m' v) (hp : FunBlocks L m) : FunBlocks L m' := by
   cases h with
   | void => exact hp

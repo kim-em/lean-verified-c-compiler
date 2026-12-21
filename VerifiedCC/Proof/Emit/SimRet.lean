@@ -314,15 +314,26 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
     d.regs.get64 .rsp = s.data.regs.get64 .rsp + BitVec.ofNat 64 c.fr.size ∧
     (v.isSome → d.regs.get64 .rax = x) ∧ (v.isSome → a.fn.rflt → xlo d .mm0 = x) ∧
     t = ⟨d, Int64.ofBitVec (ofBytes bs)⟩
-  have hw : SeqWp E.I.base (fun _ => False)
-      (JumpWp E.I.base (fun _ => False) (E.I.base.exe.addrOf (j + 1 + rest.length))
+  have hFA : FrameAv (SpanAvoid E.X.volRanges) s.data c.fr := by
+    have := frameAv_at hP hrest.frameOK hsp; rw [← hcfr] at this; exact this
+  have hw : SeqWpA E.I.base (fun _ => False) (SpanAvoid E.X.volRanges)
+      (JumpWpA E.I.base (fun _ => False) (SpanAvoid E.X.volRanges) (E.I.base.exe.addrOf (j + 1 + rest.length))
         ⟨i64 (w := .W64) .ret, dirSize (i64 (w := .W64) .ret)⟩ J)
       (E.I.base.exe.addrOf j) (c0 :: rest) s.data := by
     rw [← hX, ← hXdef]
     rw [← hX, ← hXdef] at hS
+    have h8 : 8 ≤ c.fr.size := by rw [hcfr']; omega
     refine seq_ret (callerView E a s.data.regs.get64 s.data.dmem) hS hjex (x := x) (fun w r hv => ?_)
       (fun q hq => ?_) (fun q hq => ?_)
-      (by rw [hcfr']; omega) ?_ ?_ fun d h1 h2 h3 h4 h5 h6 h7 =>
+      h8 ?_ ?_
+      (fun w r hv => by
+        rw [hcfr]; exact homeAv_of_body hP ⟨hpc0, hsp, hhomes, hrest⟩ hin (hvv w r hv))
+      (fun q hq => hFA.at (by
+        obtain ⟨r, o⟩ := q
+        have hq' : (r, o) ∈ (Frame.ofFunc a.fn (E.al a.fn)).saves := by rw [← hcfr']; exact hq
+        have := save_below_ret hq'
+        unfold Frame.rspOff; omega))
+      (hFA.at (by omega)) fun d h1 h2 h3 h4 h5 h6 h7 =>
         ⟨d, h1, h2, fun r hr => ?_, h5, h6, fun hv hf => h7 hv (by rw [hcrf]; exact hf), rfl⟩
     · rw [hxv w r hv, hcfr]; exact homeVal_of_body ⟨hpc0, hsp, hhomes, hrest⟩ (hvv w r hv)
     · have := allocatable_not_scratch (saves_allocatable (f := a.fn) (al := E.al a.fn) (by rw [← hcfr']; exact hq))
@@ -392,7 +403,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
       unfold Bridge.Flat.frameBase Mx.Act.sp; have := hcin.2.1; omega
     have hlt : a.base < 2 ^ 64 := by
       rw [hbase, hcsp]; unfold Mx.Act.sp; have := hcin.2.1; have := hcin.2.2.1; have := hcin.2.2.2; omega
-    refine Or.inr (ev_of_seqJump (fun h => ECtx.quiet h) hP.good c0 hi0 rest _ rfl j s hplj hrunj hpc hw ?_)
+    refine Or.inr (ev_of_seqJumpA (fun h => ECtx.quiet h) hP.good c0 hi0 rest _ rfl j s hplj hrunj hpc hw ?_)
     rintro t' ⟨d, hd1, hd2, hd3, hd4, hd5, hd6, rfl⟩
     obtain ⟨bb, hbb, his, htt, hcall⟩ := hcs
     have hk' : k' < bb.body.length := by
@@ -434,7 +445,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
     have hra0 := hraEq ra' hra'
     have hlt : a.base < 2 ^ 64 := by rw [← hsp']; exact sv.rsp.toNat_lt_size
     refine Or.inr ⟨_, ev_of_oreach' (k := 1) (Q := J) (fun h => ECtx.quiet h) ?_
-      (oreach_of_seqJump hP.good (c0 :: rest) _ rfl j s hplj hrunj hpc (by rw [hlenX]; exact hw))⟩
+      (oreach_of_seqJumpA hP.good (c0 :: rest) _ rfl j s hplj hrunj hpc (by rw [hlenX]; exact hw))⟩
     rintro t' ⟨d, hd1, hd2, hd3, hd4, hd5, hd6, rfl⟩
     have hdrsp : (d.regs.get64 .rsp).toNat = a.base := hrsp' d hd4 hlt
     have hkeep : ∀ r ∈ allocatable, d.regs.get64 r = savedView sv r := by
@@ -513,7 +524,6 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
     | unimpl _ hn => exact absurd hin hn
     | callOut _ hn => exact absurd hin hn
     | retOut => exact .inl ⟨[.retOut v' (byte d.dmem)], _, Abi.EvMatch.one ⟨hret, rfl⟩, hsrc, hwm⟩
-
 
 /-- **The `ret` field of `EmitSim`**, with the positions after a call in
 or a call (`EntryContSim`) as for `jmp`. -/

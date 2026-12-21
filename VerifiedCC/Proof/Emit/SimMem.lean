@@ -514,6 +514,32 @@ theorem opVal_of_read {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Act}
     rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (addrOf_lt hp), kw_bytes]
     exact readBytes_agree hmem hR hr
 
+/-- Bytes `Mx`'s ordinary access allows are no volatile byte, so their
+accesses avoid the volatile ranges. -/
+theorem natAv_ord {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {p n : Nat}
+    (h : ∀ i < n, Mx.ordReserved E.FL a stk (p + i) = false) : NatAv (SpanAvoid E.X.volRanges) p n :=
+  fun _ h1 h2 => spanAvoid_ord (a := a) (stk := stk) (by
+    simp only [Bridge.Flat.touches, List.any_eq_false, List.mem_range]
+    intro i hi; simp [h i hi]) h1 h2
+
+/-- **An operand the source reads ordinarily is read by accesses avoiding
+the volatile ranges.** -/
+theorem opMemAv_of_read {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat}
+    {stk : List Mx.Frame} {ctl : List Open.Ctl} {m : Mx.FMem} (hbody : BodyAt E s a l k stk ctl)
+    (w : Bits) {o : Mx.Opnd} (hv : ∀ v ∈ o.vregs, v ∈ a.fn.vregs) {x : BitVec 64}
+    (hrd : Mx.readOp E.FL (Mx.ordReserved E.FL a stk) a m w o = .ok x) :
+    OpMemAv (ectxOf E a.unit (fidx E a) a.fn) E.I.base (SpanAvoid E.X.volRanges) s.data w o := by
+  cases o with
+  | mem ad =>
+    obtain ⟨p, bs, hp, hl, -⟩ := readOp_mem_ok hrd
+    obtain ⟨hR, -⟩ := loadBytes_ok hl
+    intro A hA
+    have he := AddrVal.unique hA (addrVal_of_body hP hbody hbody.2.2.2.frameOK.frameIn
+      (fun v hv' => hv v (by simpa [Mx.Opnd.vregs] using hv')) hp)
+    rw [he, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (addrOf_lt hp), kw_bytes]
+    exact natAv_ord hR
+  | _ => trivial
+
 /-! ## `store` -/
 
 /-- **No read-only byte of the image is writable in `Mx`**
@@ -682,7 +708,7 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
     (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) (hHR : HeapRO E.I h) :
     SimAt E (.run s ctl h) (.run a (.store w x o :: is) term stk m) := by
   rcases exec_store_cases E.P E.FL (Mx.accReserved E.FL a stk) a m w x o with hw | ⟨ρ, m', hex⟩
-  · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong (by rw [hP.ord]; exact hw)) (Star.refl _), Or.inl trivial⟩
+  · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong (exec_ord_wrong hw)) (Star.refl _), Or.inl trivial⟩
   obtain ⟨v, p, hrd, hp, hst, rfl⟩ := exec_store_ok hex
   obtain ⟨hRro, hmap, rfl⟩ := storeBytes_ok hst
   rw [bytesOf_length] at hRro hmap
@@ -730,11 +756,21 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
     obtain ⟨d, ds, hds⟩ := List.exists_cons_of_ne_nil hne
     obtain ⟨i', hi'⟩ := hall d (by rw [hds]; exact List.mem_cons_self ..)
     exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
+  rcases exec_ord E.P E.FL a stk m (.store w x o) with hwr | heq
+  · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong hwr) (Star.refl _), Or.inl trivial⟩
+  -- the source's ordinary step reads and writes no volatile byte
+  obtain ⟨v', p', hrdo, hpo, hsto, -⟩ := exec_store_ok (heq.trans hex)
+  obtain rfl : p = p' := Option.some.inj (hp.symm.trans hpo)
+  obtain ⟨hRo, -, -⟩ := storeBytes_ok hsto
+  rw [bytesOf_length] at hRo
   refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv rfl hne'
     (Q := fun e => RegsKeep s.data e scratchRegs ∧ e.df = s.data.df ∧
       e.dmem = Mem.storeInt s.data.dmem (BitVec.ofNat 64 p) (kw w).bytes ((v.truncate (kw w).bits).toInt))
-    (instr_store hS hsafe hvs hov hA (by rw [hpA, kw_bytes]; exact hold) hW fun e h1 h2 h3 => ⟨h1, h2, h3⟩)
-    fun e ⟨hke, hdfe, hme⟩ => ⟨_, Plus.step (l := none) (Mx.Step.exec (by rw [hP.ord]; exact hex)) (Star.refl _),
+    (instr_store hS hsafe hvs hov hA (by rw [hpA, kw_bytes]; exact hold) hW
+      (fun v hv => homeAv_of_body hP hbody hin (hvs v hv))
+      (opMemAv_of_read hP hbody w (fun v hv => hvs v (by simp [Mx.Instr.vregs, hv])) hrdo)
+      (by rw [hpA, kw_bytes]; exact natAv_ord fun i hi => (hRo i hi).1) fun e h1 h2 h3 => ⟨h1, h2, h3⟩)
+    fun e ⟨hke, hdfe, hme⟩ => ⟨_, Plus.step (l := none) (Mx.Step.exec (by rw [heq]; exact hex)) (Star.refl _),
       (store_inv hP hN hhp hdf hmem hbody (fun i hi => (hRro i hi).1) hend hke hdfe hme).2.toMatch hhp hb hdrop hterm⟩
 
 /-! ## Every instruction other than a call, at a body position -/
@@ -773,15 +809,20 @@ theorem simAt_straightM {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
     (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) (hi : StraightK i) :
     SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
   have hib : i ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
-  cases hr : Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m (opndOf i).1 (opndOf i).2 with
+  have hov : ∀ v ∈ (opndOf i).2.vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib (by
+    cases i <;> first | exact absurd hi id | simp_all [opndOf, Mx.Instr.vregs, Mx.Opnd.vregs])
+  cases hro : Mx.readOp E.FL (Mx.ordReserved E.FL a stk) a m (opndOf i).1 (opndOf i).2 with
   | wrong =>
-    exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong (by rw [hP.ord]; exact exec_straight_wrong hi hr)) (Star.refl _),
+    exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong (exec_straight_wrong hi hro)) (Star.refl _),
       Or.inl trivial⟩
-  | stuck => exact absurd hr (readOp_ne_stuck _ _ _ _ _ _)
+  | stuck => exact absurd hro (readOp_ne_stuck _ _ _ _ _ _)
   | ok v =>
+    have hr : Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m (opndOf i).1 (opndOf i).2 = .ok v := by
+      rcases readOp_ord E.FL a stk m (opndOf i).1 (opndOf i).2 with h' | h'
+      · rw [hro] at h'; cases h'
+      · rw [← h', hro]
     exact simAt_straight hP hhp hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv hi hr
-      (opVal_of_read hP hbody hmem _ (fun v hv => vregs_of_block hb hib (by
-        cases i <;> first | exact absurd hi id | simp_all [opndOf, Mx.Instr.vregs, Mx.Opnd.vregs])) hr)
+      (opVal_of_read hP hbody hmem _ hov hr) (opMemAv_of_read hP hbody _ hov hro)
 
 /-- **`lea` at a body position**: an undefined address is `wrong`. -/
 theorem simAt_leaM {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
@@ -858,17 +899,27 @@ theorem vexec_vstore_cases (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R Ro : N
         · split at hs <;> cases hs
 
 /-- The code of a store up to its access: the operand into `rax`, the
-address into `rcx`. -/
-theorem seq_storePre {I : Image} {F : Fault → Prop} {Q : MachineData → Prop} {pc : Int64} {s : MachineData}
+address into `rcx`, every access granted satisfying `Av`. -/
+theorem seq_storePre {I : Image} {F : Fault → Prop} {Av : DataAccess → Prop} {Q : MachineData → Prop}
+    {pc : Int64} {s : MachineData}
     {c : SCtx} {w : Bits} {a : Mx.Addr} {o : Mx.Opnd} {A x : BitVec 64}
     (hS : Spans I pc (sized (c.ldOp w .rax o ++ c.addr a)))
     (hx : OpVal c I s w o x) (hok : OpOK c o) (ha : AddrVal c I s a A) (ho : AddrOut c a [.rax, .rcx, .rdx])
+    (hvo : OpAv c I Av s w o) (hva : AddrAv c Av s a)
     (hQ : ∀ e, RegEffect s e [.rax, .rcx, .rdx] → e.regs.get64 .rax = x → e.regs.get64 .rcx = A → Q e) :
-    SeqWp I F Q pc (sized (c.ldOp w .rax o ++ c.addr a)) s :=
-  seq_then (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = x) hS
-    (fun hS1 hk => seq_ldOp hS1 (by decide) hx hok fun d h1 h2 => hk d ⟨h1, h2⟩)
-    fun d ⟨h1, h2⟩ hS2 => seq_addr hS2 (ha.keep h1 ho) (IndexOut.mono ho.2 (by simp)) fun e he heA =>
-      hQ e (RegEffect.comp h1 he (by simp) (by simp)) (by rw [he.regs .rax (by simp), h2]) heA
+    SeqWpA I F Av Q pc (sized (c.ldOp w .rax o ++ c.addr a)) s :=
+  seq_thenA (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = x) hS
+    (fun hS1 hk => seq_ldOp hS1 (by decide) hx hok hvo fun d h1 h2 => hk d ⟨h1, h2⟩)
+    fun d ⟨h1, h2⟩ hS2 => seq_addr hS2 (ha.keep h1 ho) (IndexOut.mono ho.2 (by simp)) (hva.keep h1 (by simp))
+      fun e he heA => hQ e (RegEffect.comp h1 he (by simp) (by simp)) (by rw [he.regs .rax (by simp), h2]) heA
+
+/-- A label after straight-line code is run as nothing, with no access. -/
+theorem SeqWpA.snoc_label {I : Image} {F : Fault → Prop} {Av : DataAccess → Prop} {Q : MachineData → Prop}
+    {pc : Int64} {a : Code} {l : Kraken.Label} {s : MachineData}
+    (h : SeqWpA I F Av Q pc (sized a) s) : SeqWpA I F Av Q pc (sized (a ++ [.label l])) s := by
+  rw [sized_append]
+  refine SeqWpA.append (SeqWpA.mono (fun d hd => ?_) h)
+  exact SeqWp.toA_noAcc (code := [.label l]) ⟨by noacc, trivial⟩ (SeqWp.snoc_label (a := []) hd)
 
 /-- **`vstore` at a body position**: when the source's `vexec`
 succeeds, the store's code, whose last instruction's step, labelled
@@ -888,7 +939,8 @@ theorem simAt_vstore {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : Store
     hw | ⟨ev, ρ, m', hex⟩
   · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.volWrong hw) (Star.refl _), Or.inl trivial⟩
   obtain ⟨v, p, hrd, hp, hst, rfl, rfl⟩ := vexec_vstore_ok hex
-  rw [hP.ord] at hrd
+  have hrdo := hrd
+  replace hrd := readOp_ord_ok hrd
   obtain ⟨hRro, hmap, rfl⟩ := storeBytes_ok hst
   rw [bytesOf_length] at hRro hmap
   have hok := hbody.2.2.2.frameOK
@@ -900,6 +952,11 @@ theorem simAt_vstore {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : Store
   have hsafe : HomesSafe (E.al a.fn) a.fn.vregs := Assignment.Valid.homesSafe (hP.valid.of hok)
   have hov := opVal_of_read hP hbody hmem w (o := o) (fun v hv => hvs v (by simp [Mx.Instr.vregs, hv])) hrd
   have hA := addrVal_of_body hP hbody hin (fun v hv => hvs v (by simp [Mx.Instr.vregs, hv])) hp
+  have hvo : OpAv (ectxOf E a.unit (fidx E a) a.fn) E.I.base (SpanAvoid E.X.volRanges) s.data w o :=
+    opAv_of (fun v hv => homeAv_of_body hP hbody hin (hvs v (by simp [Mx.Instr.vregs, hv])))
+      (opMemAv_of_read hP hbody w (fun v hv => hvs v (by simp [Mx.Instr.vregs, hv])) hrdo)
+  have hva : AddrAv (ectxOf E a.unit (fidx E a) a.fn) (SpanAvoid E.X.volRanges) s.data x :=
+    addrAv_of fun v hv => homeAv_of_body hP hbody hin (hvs v (by simp [Mx.Instr.vregs, hv]))
   have hp64 := addrOf_lt hp
   have hpA : (BitVec.ofNat 64 p).toNat = p := by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hp64]
   have hmapM : ∀ i < w.bytes, (byte s.data.dmem (p + i)).isSome := fun i hi => by
@@ -959,9 +1016,9 @@ theorem simAt_vstore {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : Store
         c.instrAt l k (.vstore w x o) := by rw [← hcdef]; rfl
     rw [this, hcode]; simp; omega
   refine simAt_body_last hP hu hf rfl hb hdrop hbody.1 henv (by rw [hcdef]; exact hcode')
-    (SeqWp.snoc_label (seq_storePre (F := fun _ => False) (Q := fun e => RegEffect s.data e [.rax, .rcx, .rdx] ∧
+    (SeqWpA.snoc_label (seq_storePre (F := fun _ => False) (Q := fun e => RegEffect s.data e [.rax, .rcx, .rdx] ∧
       e.regs.get64 .rax = v ∧ e.regs.get64 .rcx = BitVec.ofNat 64 p) hSpre
-      hov hokO hA hao
+      hov hokO hA hao hvo hva
       fun e h1 h2 h3 => ⟨h1, h2, h3⟩)) ?_
   intro t htpc hexec _ ⟨hm, hmx, hmA⟩
   have hrA : (t.data.regs.get64 .rcx).toNat = p := by rw [hmA, hpA]
@@ -1068,6 +1125,8 @@ theorem simAt_vload {E : ECtx} (hP : Placed E)
   have hvs : ∀ v ∈ (Mx.Instr.vload w d x).vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
   have hsafe : HomesSafe (E.al a.fn) a.fn.vregs := Assignment.Valid.homesSafe (hP.valid.of hok)
   have hA := addrVal_of_body hP hbody hin (fun v hv => hvs v (by simp [Mx.Instr.vregs, hv])) hp
+  have hva : AddrAv (ectxOf E a.unit (fidx E a) a.fn) (SpanAvoid E.X.volRanges) s.data x :=
+    addrAv_of fun v hv => homeAv_of_body hP hbody hin (hvs v (by simp [Mx.Instr.vregs, hv]))
   have hp64 := addrOf_lt hp
   have hpA : (BitVec.ofNat 64 p).toNat = p := by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hp64]
   have hwB : 0 < w.bytes := by cases w <;> decide
@@ -1102,8 +1161,8 @@ theorem simAt_vload {E : ECtx} (hP : Placed E)
     rw [hP.cont _ _ _ _ _ _ _ _ hu hf hb hk, hcdef]
     simp only [callPre, hi', List.length_append, List.length_cons, List.length_nil]; omega
   refine simAt_body_last hP hu hf rfl hb hdrop hbody.1 henv (by rw [hcdef]; exact hcode')
-    (SeqWp.snoc_label (seq_addr (F := fun _ => False) (Q := fun e => RegEffect s.data e [.rcx, .rdx] ∧
-      e.regs.get64 .rcx = BitVec.ofNat 64 p) hSpre hA hix fun e h1 h2 => ⟨h1, h2⟩)) ?_
+    (SeqWpA.snoc_label (seq_addr (F := fun _ => False) (Q := fun e => RegEffect s.data e [.rcx, .rdx] ∧
+      e.regs.get64 .rcx = BitVec.ofNat 64 p) hSpre hA hix hva fun e h1 h2 => ⟨h1, h2⟩)) ?_
   intro t htpc hexec hnx ⟨hm, hmA⟩
   have hrA : (t.data.regs.get64 .rcx).toNat = p := by rw [hmA, hpA]
   have hr : readBytes (byte t.data.dmem) (t.data.regs.get64 .rcx).toNat (kw w).bytes = some bs := by

@@ -74,10 +74,10 @@ open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsMemcpy
 /-- `unsigned int`. -/
 def uQT : QualType := .mk (.int .uint) {} none
 
-/-- A live, writable 4-byte object holding `bytes`, never placed. -/
+/-- A live, writable `unsigned int` holding `bytes`, never placed. -/
 def obj4 (bytes : Nat → AByte) : Block :=
   { size := 4, align := 4, contents := bytes, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, volatile := [] }
+    died := none, kind := .object true, volatile := [], owner := .unit, ty := fixTy uQT }
 
 /-- `x` after its bytes 1 to 3 are written: byte 0 never written. The
 fixture's known bytes are 1, 2 and 3 (the program writes zeros), so the
@@ -209,7 +209,8 @@ theorem return_saved_wrong (L : Linked) (E : EnvSpec) (log : List Event) (k : Co
   cases h with
   | retInternal hp _ => exact absurd hp hnp
   | retIndetUB _ => exact ⟨rfl, rfl⟩
-  | retOut hne _ _ _ => exact absurd rfl (hne _ _ _ _ _)
+  | retOut hne _ _ _ _ => exact absurd rfl (hne _ _ _ _ _)
+  | retOutMemGone hne => exact absurd rfl (hne _ _ _ _ _)
   | _ => first | exact ⟨rfl, rfl⟩ | contradiction | simp_all
 
 /-- **The control**: returning a determinate value into `main` (0, one of

@@ -64,15 +64,6 @@
 # --- Intake PRs in flight ---------------------------------------------------
 
 [[unblocker]]
-id = "void-ptr"
-title = "Conversions to and from void * (and other pointer conversions)"
-order = 12
-plan = "milestones"
-milestone = "4 (language slices)"
-prs = []
-issues = []
-
-[[unblocker]]
 id = "provenance"
 title = "Subobject provenance (type-punned accesses written inline, back-casts to an enclosing object)"
 order = 32
@@ -83,12 +74,12 @@ issues = [361]
 
 [[unblocker]]
 id = "floats"
-title = "Floating types beyond scalars: qualified ones, floating variadic arguments"
+title = "Floating types beyond scalars: qualified ones"
 order = 14
 plan = "milestones"
 milestone = "4 (floats)"
 prs = []
-issues = [692, 868, 870]
+issues = [692, 870]
 
 # --- The rest of milestone 4 ------------------------------------------------
 
@@ -236,8 +227,8 @@ order = 35
 plan = "the-source-semantics"
 milestone = ""
 prs = []
-issues = [319]
-note = "what the guards refuse: docs/C-SEMANTICS.md, slice.call-order and slice.builtin-rmw; #319 is the slice.builtin-rmw case; slice.call-order has no issue yet"
+issues = [319, 786]
+note = "what the guards refuse: docs/C-SEMANTICS.md, slice.call-order and slice.builtin-rmw; #319 is the slice.builtin-rmw case, #786 the slice.call-order refusals in real code"
 
 # --- Code models and later language slices ----------------------------------
 
@@ -292,7 +283,7 @@ title = "Atomics (_Atomic and the __atomic builtins)"
 order = 52
 plan = "milestones"
 milestone = "9 (atomics); 10 (concurrency)"
-prs = []
+prs = [1010]
 issues = []
 
 [[unblocker]]
@@ -399,7 +390,7 @@ plan = ""
 milestone = ""
 prs = []
 issues = []
-no_demo = "a refusal no rule maps, or one without a code: a gap in this table or in lean-cc's diagnostics, not a construct; or an intake limit (bounds.*, slice.call, the pointer-subtraction bound) mapped here once no collected program reached it"
+no_demo = "a refusal no rule maps, or one without a code: a gap in this table or in lean-cc's diagnostics, not a construct; or an intake limit (bounds.*, slice.call, the pointer-subtraction bound) mapped here once no collected program reached it; or, since void-ptr was retired (#808 admitted the identity pointer casts, its last refusals), a 'void' type or a pointer conversion that no other rule claims"
 
 # --- Rules ------------------------------------------------------------------
 
@@ -564,10 +555,12 @@ code = "slice.type"
 type = "\\b(float|double)\\b"
 unblocker = "floats"
 
+# A 'void' type no other rule claims: void-ptr's until it was retired
+# (#808), and no collected program has one.
 [[rule]]
 code = "slice.type"
 type = "\\bvoid\\b"
-unblocker = "void-ptr"
+unblocker = "unclassified"
 
 # The intake names an enumerated type 'an enumerated type'.
 [[rule]]
@@ -670,10 +663,29 @@ code = "slice.conv"
 type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
 unblocker = "floats"
 
+# A conversion between pointer types one of which is outside the slice
+# for its pointee (sqlite3-shell's 'pointer to volatile unsigned int' to
+# 'pointer to void', and its 'pointer to pointer to a function type' to
+# 'pointer to void'): the restricted type's unblocker, as the first
+# match, so the catch-all below does not make it unclassified (each `also`
+# rule above that fits only appends its unblocker after the first match's).
+[[rule]]
+code = "slice.conv"
+type = "\\bvolatile\\b"
+unblocker = "volatile"
+
+[[rule]]
+code = "slice.conv"
+type = "\\ba function type\\b"
+unblocker = "fn-ptr"
+
+# A pointer conversion no typed rule above claims: void-ptr's until it
+# was retired (#808 admitted the identity pointer casts, its last
+# refusals); no collected program has one.
 [[rule]]
 code = "slice.conv"
 match = "pointer"
-unblocker = "void-ptr"
+unblocker = "unclassified"
 
 [[rule]]
 code = "slice.conv"
@@ -1027,6 +1039,17 @@ unblocker = "driver"
 [[rule]]
 code = ["driver.visibility", "driver.hidden-library", "driver.hidden-sysdef"]
 unblocker = "pic"
+
+# GNU constants the pinned frontend folds to values other than GCC's,
+# which the driver refuses (Driver/GnuFold.lean, issue #980): __alignof__
+# of a function declared aligned, __alignof__ of an indirection through a
+# cast of an assignment's result, and a statement expression ending in a
+# declaration GCC skips, in sizeof, an alignof, typeof or _Generic; and
+# (issue #997) one ending in an attribute statement there. Each is lifted
+# with the frontend's fix.
+[[rule]]
+code = ["driver.alignof-function", "driver.alignof-assign", "driver.stmt-expr-decl", "driver.stmt-expr-attr"]
+unblocker = "gnu-ext"
 
 # The driver's refusal of an option it rejects by design (Driver/Flags.lean).
 [[rule]]

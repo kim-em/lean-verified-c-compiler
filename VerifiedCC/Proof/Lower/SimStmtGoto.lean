@@ -219,7 +219,7 @@ theorem goto_run (hS : SettingAt fl ps us) {EM : EMatch} {log i S K a' stk' m' l
     rw [hkp'] at hkp''; cases hkp''
     rw [← hsc, ← hsc₁] at hall
     obtain ⟨a₂, m₂, k₂, heC, hr₂, hfn, hbd, hu, hm₂, hk₂⟩ :=
-      enterR (L := srcL ps) hp₁ hok hr (fun xs h y hy => (hsz xs h y hy).imp fun _ h => h.1) hm hk₁ hen
+      enterR (L := srcL ps) hp₁ ⟨hA.declTy, hok⟩ hr (fun xs h y hy => (hsz xs h y hy).imp fun _ h => h.1) hm hk₁ hen
     have ha₂ := lc_enter_act hen
     have hA₂ : ActRAt fl ps us P a₂ a₂' := by
       rw [ha₂]
@@ -234,7 +234,7 @@ theorem goto_run (hS : SettingAt fl ps us) {EM : EMatch} {log i S K a' stk' m' l
     rw [← hsc, ← hsc₁] at hall
     have hnoC : ¬ ∃ a₂ m₂ k₂, C.Enter (srcL ps) a m rest k₁ a₂ m₂ k₂ := by
       rintro ⟨a₂, m₂, k₂, heC⟩
-      exact hno (enterR_c (K := K₁) hp₁ hok hm heC)
+      exact hno (enterR_c (K := K₁) hp₁ ⟨hA.declTy, hok⟩ hm heC)
     exact reach_wrong (.gotoUB hseek hkp hall hsz hnoC)
 
 end VerifiedCC.Proof.Lower

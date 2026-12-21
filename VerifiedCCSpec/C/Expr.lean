@@ -757,6 +757,14 @@ structure Act where
   offsets `va_start` writes (`CallStep.internalVa`); `none` for any other
   activation (docs/C-SEMANTICS.md, *Variadic functions*). -/
   va : Option VaFrame
+  /-- For an activation the environment started by a call in to a
+  definition whose result is returned in memory (`retInMem`), the object
+  the caller provided for the result, at the address the call passed
+  first (`InArgs.mem`); its return to the environment stores the value
+  there (`Step.retOutMem`). `none` for any other activation, every one
+  the units start included (`Act.start`), whose return passes the value
+  as it is (`Step.retInternal`). -/
+  resDest : Option Ptr := none
 
 /-- The declaration of an automatic object of the activation. -/
 def Act.localVar (a : Act) (x : String) : Option LocalVar :=
@@ -1163,6 +1171,16 @@ def snapLens (a : Act) (m : Mem) : CType → CType
   | .atomic t sz al => .atomic (snapLens a m t) sz al
   | .function (.mk (.mk t q w) ps v pr) => .function (.mk (.mk (snapLens a m t) q w) ps v pr)
   | t => t
+
+/-- The type of a variable length array object at its declaration in
+the activation `a`: each variable length with a saved bound replaced by
+its value, also behind pointers, atomic types and function return types
+(`snapLens`: `int (*a[m])[n]` gets both), the constant lengths kept
+(C17 6.7.6.2p5: the size of each instance of a variable length array
+type does not change during its lifetime). The declared type of its
+block (`Block.ty`). -/
+def vlaTy (a : Act) (m : Mem) : QualType → QualType
+  | .mk t q w => .mk (snapLens a m t) q w
 
 /-- The type `T` of a `va_arg(ap, T)` in the activation `a` agrees, in its
 evaluated lengths, with the type `t` the caller passed, where both are

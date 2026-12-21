@@ -206,13 +206,13 @@ def npTy : QualType := .mk .nullptr {} none
 
 def boolQT : QualType := .mk (.int .bool) {} none
 
-def B0 : Block := blk0 8 8 (.object true) .unit none false
+def B0 : Block := blk0 (fixTy npTy) 8 8 (.object true) .unit none false
 
 /-- An 8-byte zeroed object at block 0, aligned to 8. -/
 def ptrObj : Mem := mem1 B0
 
 /-- The same object, dead. -/
-def deadObj : Mem := mem1 { blk0 8 8 (.object true) .unit none false with alive := false }
+def deadObj : Mem := mem1 { blk0 (fixTy npTy) 8 8 (.object true) .unit none false with alive := false }
 
 def npVar : Ast.Expr := .mk (.var (.local "n")) npTy .lvalue default
 
@@ -279,7 +279,7 @@ theorem nullptr_load_bad_rep_ub : RedUB ctxA npLoad badObj := by
 
 /-- Reading an uninitialised `nullptr_t` object is undefined (C23
 7.21.2p3: no null pointer's representation). -/
-theorem nullptr_load_undef_ub : RedUB ctxA npLoad (mem1 (blk0 8 8 (.object true) .unit none false .undef)) := by
+theorem nullptr_load_undef_ub : RedUB ctxA npLoad (mem1 (blk0 (fixTy npTy) 8 8 (.object true) .unit none false .undef)) := by
   refine .nullptrAccess ⟨rfl, rfl⟩ .refl ?_
   rintro ⟨_, _, h₀⟩
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
@@ -293,7 +293,7 @@ theorem nullptr_load_undef_ub : RedUB ctxA npLoad (mem1 (blk0 8 8 (.object true)
       | blk hb' =>
         simp only [mem1] at hb' hb; cases hb; cases hb'
         generalize hv : (Val.int 0) = v at hd
-        have hbs : ∀ m'' : Mem, Mem.intBytes m'' (Mem.getBytes (blk0 8 8 (.object true) .unit none false .undef) 0 8) =
+        have hbs : ∀ m'' : Mem, Mem.intBytes m'' (Mem.getBytes (blk0 (fixTy npTy) 8 8 (.object true) .unit none false .undef) 0 8) =
             none := fun _ => rfl
         cases hd with
         | int _ hi => cases (hbs _).symm.trans hi
@@ -313,7 +313,7 @@ theorem exposeFrags_noFrag {m m' : Mem} {bs : List AByte} (h : Mem.ExposeFrags m
 of a pointer to block 1, not yet placed; the other bytes are zero. -/
 def pBlk0 : Block :=
   { size := 8, align := 8, contents := fun i => if i = 0 then .frag (.blk 1 0) 0 else .int 0, alive := true,
-    addr := some 16, exposed := false, born := 0, died := none, volatile := [] }
+    addr := some 16, exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := fixTy npTy }
 
 def pmem : Mem :=
   { blocks := fun b => if b = 0 then some pBlk0 else if b = 1 then some SemTestsVolatile.bBlk1 else none,
@@ -509,7 +509,7 @@ def longQT : QualType := .mk (.int .long) {} none
 def lVar : Ast.Expr := .mk (.var (.local "i")) longQT .lvalue default
 
 /-- A 16-byte shared object at address 4096: a `long` 1 at offset 0. -/
-def lBlk : Block := { blk0 16 8 (.object true) .unit (some 4096) true with
+def lBlk : Block := { blk0 (fixTy (fxArr (fxQ .long) 2)) 16 8 (.object true) .unit (some 4096) true with
   contents := fun i => if i = 0 then .int 1 else .int 0 }
 
 def lObj : Mem := mem1 lBlk
@@ -542,9 +542,17 @@ theorem intPtrAdd_long :
 def ucIQT : QualType := .mk (.int .uchar) {} none
 def cVar : Ast.Expr := .mk (.var (.local "c")) ucIQT .lvalue default
 
-/-- Two bytes at address 16: `c` (offset 0, never written, not
-`register`-like) and the `char` it is added to (offset 1). -/
-def cBlk : Block := blk0 2 1 (.object true) .unit (some 16) true .undef
+/-- The two bytes' declaration: `struct { unsigned char c; char d; }`. -/
+def cdComp : Composite :=
+  { tag := none, isUnion := false, size := 2, align := 1, complete := true, hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "c", type := ucIQT, offset := 0, align := 1 },
+      { name := some "d", type := fxQ .char, offset := 1, align := 1 }] }
+
+/-- Two bytes at address 16: `c` (offset 0, an `unsigned char`, never
+written, not `register`-like) and the `char` it is added to (offset 1). -/
+def cBlk : Block :=
+  blk0 (.declared { target := .x86_64_linux, unit := 0, comps := #[cdComp], enums := #[], type := .mk (.composite 0) {} none })
+    2 1 (.object true) .unit (some 16) true .undef
 def cObj : Mem := mem1 cBlk
 /-- `cObj` once `c`'s byte is picked as 0. -/
 def cBlk0 : Block := Mem.setBytes cBlk 0 [.int 0]
@@ -695,7 +703,7 @@ theorem intPtrAdd_oob_ub :
         | indet _ _ _ hi => cases (hbs _).symm.trans hi
 
 /-- An `int` holding 1 in a 16-byte object at `0x80000000`. -/
-def hBlk : Block := { blk0 16 8 (.object true) .unit (some 0x80000000) true with
+def hBlk : Block := { blk0 (fxInts 4) 16 8 (.object true) .unit (some 0x80000000) true with
   contents := fun i => if i = 0 then .int 1 else .int 0 }
 
 def hObj : Mem := mem1 hBlk
@@ -839,7 +847,7 @@ def actX : Act :=
 reached): its bytes become indeterminate. -/
 theorem init_indet (E : EnvSpec) (k : Cont) (stk : List Frame) :
     Step L2 E log (.stmt (.init "x" #[]) k actX stk intObj) none
-      (.stmt .null k actX stk (intObj.update 0 (Mem.setBytes (blk0 8 4 (.object true) .unit none false) 0
+      (.stmt .null k actX stk (intObj.update 0 (Mem.setBytes (blk0 (fxInts 2) 8 4 (.object true) .unit none false) 0
         (List.replicate 4 .undef)))) :=
   .initIndet rfl rfl rfl rfl rfl (by decide)
 

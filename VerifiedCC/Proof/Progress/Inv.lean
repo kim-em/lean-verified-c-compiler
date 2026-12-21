@@ -292,6 +292,9 @@ structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
   defn : ∃ sym, L.funDefIn a.unit sym = some (a.fn, a.body)
   /-- Distinct locals have distinct blocks. -/
   inj : ∀ x y b, a.locals x = some b → a.locals y = some b → x = y
+  /-- It has no result object (`Act.resDest`): no function of the units
+  returns a structure (`InArgs.scalar_of_notComp`). -/
+  resDest : a.resDest = none
 
 /-- A suspended full expression, with one call hole, typed at the flag
 `fl`. -/
@@ -340,7 +343,7 @@ def SInvAt (fl : Bool) (L : Linked) : State → Prop
       ∃ P B, L.units[a.unit]? = some P ∧ (GR L a e ∨ SEAt fl P a B e c) ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
         GoodCAt fl L P a B c ∧ GoodKAt fl P a B k
   | .ret _ k a stk m => MemOKAt fl L m k.scopes stk ∧ noAbiTy L.target a.fn.type.ret.ty = false ∧
-      ∀ c, a.fn.type.ret.ty ≠ .composite c
+      (∀ c, a.fn.type.ret.ty ≠ .composite c) ∧ a.resDest = none
   | .wait stk m => MemOKAt fl L m [] stk
   | .wrong | .envWrong | .halted | .trapped => True
   | .emit _ s => SInvAt fl L s

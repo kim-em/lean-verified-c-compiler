@@ -67,8 +67,8 @@ theorem noVolMem_setBytes {m : Mem} (hp : NoVolMem m) {b : BlockId} {blk : Block
     (off : Nat) (bs : List AByte) : NoVolMem (m.update b (setBytes blk off bs)) :=
   noVolMem_update hp (hp b blk hb)
 
-theorem noVolMem_alloc {m : Mem} (hp : NoVolMem m) {n al v k o} {rl : Bool} (hv : v = []) :
-    NoVolMem (m.alloc n al v k o rl).1 := by
+theorem noVolMem_alloc {m : Mem} (hp : NoVolMem m) {n al t v k o} {rl : Bool} (hv : v = []) :
+    NoVolMem (m.alloc n al t v k o rl).1 := by
   intro b blk hb
   rw [alloc_blocks] at hb
   split at hb
@@ -172,6 +172,14 @@ theorem noVolMem_ofAbiList {T : Target} {cs es} {m m' : Mem} {ts as vs} (h : OfA
   induction h with
   | nil => exact hp
   | cons h _ ih => exact ih (noVolMem_ofAbi h hp)
+
+/-- A call in's arguments (`InArgs`) keep `NoVolMem`: the result
+object's address, if any, then the parameters'. -/
+theorem noVolMem_inArgs {L : Linked} {m m' : Mem} {u d body args vs dest} (h : InArgs L m u d body args m' vs dest)
+    (hp : NoVolMem m) : NoVolMem m' := by
+  cases h with
+  | scalar _ h => exact noVolMem_ofAbiList h hp
+  | mem _ ha _ _ _ _ _ _ h => exact noVolMem_ofAbiList h (noVolMem_ofAbi ha hp)
 
 theorem noVolMem_ofAbiRet {L : Linked} {cs es} {m m' : Mem} {t r v} (h : OfAbiRet L cs es m t r m' v)
     (hp : NoVolMem m) : NoVolMem m' := by
