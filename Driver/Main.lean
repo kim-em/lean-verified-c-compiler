@@ -10,6 +10,7 @@ import Driver.CLinkCheck
 import Driver.UnitRecord
 import Driver.AstRecord
 import Driver.Frozen
+import Driver.FnAddr
 import Driver.DebugRead
 
 /-!
@@ -161,6 +162,10 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
       | .error e => die e
     let ik ← checkC ref fo i (macroPrefixMaps o.codegen.prefixMaps)
     let p := ik.unit
+    -- In a PIC compile, the address of a function with external linkage
+    -- is refused (`Driver.FnAddr`, docs/design/CODE-MODELS.md §10), and in
+    -- a non-PIE one, that of a function the unit only declares (§2).
+    if let some e := FnAddr.addrRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) (CUnit.codeModelOf o.pieLevel o.picLevel == .nonPic) p then die e
     -- The profile with the edition of the dialect the unit was elaborated
     -- under (`Options.cProfile`), whatever `settings` says of it.
     let profile := { settings.profile with std := o.cProfile.std }
@@ -742,7 +747,10 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     let mut failed := 0
     for i in cs do
       match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroPrefixMaps o.codegen.prefixMaps)) with
-      | .ok _ => pure ()
+      | .ok p =>
+        -- The PIC and non-PIE refusals, as at the compile (`Driver.FnAddr`).
+        if let some e := FnAddr.addrRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) (CUnit.codeModelOf o.pieLevel o.picLevel == .nonPic) p then
+          IO.eprintln e; failed := failed + 1
       | .error e => IO.eprintln e; failed := failed + 1
     if failed > 0 then die s!"lean-cc: {failed} of {cs.size} C inputs rejected"
     return
@@ -1313,14 +1321,31 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           -- directory, where the link ran (docs/design/COMMON-EVIDENCE.md,
           -- section 2), and each unit's replayed object, printed as it
           -- was compiled and assembled by the driver's assembler.
-          -- The staged image is read once for such a link: the evidence,
-          -- the disassembler's private copy and the verdict all read these
-          -- bytes (`postLink`'s `snapshot`), as `--check-image` does.
-          let (commons, snapshot) ← if (VerifiedCC.Target.ImageCommons.ourCommonNames cus).isEmpty then pure (none, none)
-            else do
-              let b ← IO.FS.readBinFile path
-              let units := us.map fun u => (CUnit.unitOfObj u.path u.obj, CheckImage.ReplaySrc.record u.record u.obj)
-              pure (some (← CheckImage.commonInputs units b (some mapText) none mkTempDir), some (b, mkTempDir))
+          -- In a dynamically linked non-PIE executable, the kept units'
+          -- addresses of a function none of them defines with external
+          -- linkage (`FnAddr.linkNoPieRefusal`): those compiled as PIEs,
+          -- which their compile did not refuse; the image's kind is needed
+          -- only when a kept unit takes such an address
+          -- (`FnAddr.firstDeclaredAddr`).
+          -- The staged image is read once when either needs it: the
+          -- evidence, the non-PIE check, the disassembler's private copy
+          -- and the verdict all read these bytes (`postLink`'s
+          -- `snapshot`), as `--check-image` does, with no second read.
+          let needCommons := !(VerifiedCC.Target.ImageCommons.ourCommonNames cus).isEmpty
+          let needNoPie := !o.shared && us.any (fun u => (FnAddr.firstDeclaredAddr u.prog).isSome)
+          let bytes? ← if needCommons || needNoPie then some <$> IO.FS.readBinFile path else pure none
+          let snapshot := bytes?.map fun b => (b, mkTempDir)
+          let commons ← match bytes? with
+            | some b =>
+              if needCommons then do
+                let units := us.map fun u => (CUnit.unitOfObj u.path u.obj, CheckImage.ReplaySrc.record u.record u.obj)
+                pure (some (← CheckImage.commonInputs units b (some mapText) none mkTempDir))
+              else pure none
+            | none => pure none
+          if needNoPie then
+            if let some b := bytes? then
+              if CheckImage.dynamicNonPie b then
+                if let some e := FnAddr.linkNoPieRefusal (us.map (·.prog)) then die e
           -- The environment's return label: `__vcc_env_ret` (the driver's
           -- startup code), else `_start` (glibc's; `CheckImage.envRetFor`).
           let accepted ← timed ref "check-image" (CheckImage.postLink path

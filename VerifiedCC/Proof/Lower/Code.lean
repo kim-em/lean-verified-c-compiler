@@ -96,6 +96,16 @@ def directOf : Ast.Expr → Option String
   | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _ _) _ _ _ => some f
   | _ => none
 
+/-- A call through a pointer to a function (fn-ptr F3a) is through a
+prototyped type (`Slice.unprotoCallOk` of a callee that is not a named
+function). -/
+theorem unprotoCallOk_indirect {fs fn fty args} (h : Frontend.Slice.unprotoCallOk fs fn fty args = true)
+    (hd : directOf fn = none) : fty.prototyped = true := by
+  unfold Frontend.Slice.unprotoCallOk at h
+  split at h
+  · simp [directOf] at hd
+  · exact h
+
 /-- A structure the lowering of an assignment copies (`rvalueNode`): one
 the slice assigns (`Slice.copyOk`), of size `sz`. -/
 def AggCopy (X : ECtx) (k sz : Nat) : Prop :=

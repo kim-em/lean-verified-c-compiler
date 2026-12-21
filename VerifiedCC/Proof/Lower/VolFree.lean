@@ -137,6 +137,9 @@ theorem good_of_checks {fl : Bool} {cs : Array Composite} {loc loc' : SrcPos} {w
       · simp [reject_ne] at h2
     | none =>
       rw [hco] at h1
+      simp only at h1
+      split at h1
+      · simp [reject_ne] at h1
       cases fl with
       | false => simp [reject_ne] at h1
       | true =>
@@ -345,8 +348,11 @@ theorem global_checkedAt {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : Glo
       rw [ite_eq_left_of_eq_true _ _ (eq_true (by simp [hdecl, hm]))] at this
       exact this
     · unfold defsOf at hd
-      rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hd
-      have hgs := hd.1.1
+      rw [rej_append, isEmpty_append] at hd
+      have hd := hd.1
+      unfold defs₀Of at hd
+      rw [rej_append, isEmpty_append] at hd
+      have hgs := hd.1
       have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal g fl).rejections)
         (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
       simpa [hdecl] using this

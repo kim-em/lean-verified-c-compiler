@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCCSpec.Frontend.Typed
+import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.CopyFacts
 
 /-!
@@ -37,6 +38,7 @@ def sty : Ty → Sty
   | .ptr _ => .ptr
   | .comp _ => .ptr
   | .void => .ptr
+  | .fn _ _ => .ptr
   -- Only a pointer's target, never a value's type (`Slice.Ty.arr`).
   | .arr _ _ => .ptr
   -- Only a pointer's target or an array's element, never a value's type
@@ -82,7 +84,12 @@ theorem ctype_slice {t : CType} {τ : Ty} (h : Slice.CType.slice? t = some τ) :
   · split at h
     · cases h; exact .inr ⟨_, _, rfl, rfl⟩
     · cases h
-  · rename_i q _ _
+  · split at h
+    · split at h
+      · cases h; exact .inr ⟨_, _, rfl, rfl⟩
+      · cases h
+    · cases h
+  · rename_i q _ _ _
     obtain ⟨σ, -, h⟩ := Option.map_eq_some_iff.1 h
     exact .inr ⟨q, σ, rfl, h.symm⟩
   · cases h
@@ -119,7 +126,8 @@ of a fixed, positive length of them (`Slice.QualType.elem?`). -/
 theorem ptr_slice {q : QualType} {τ : Ty} (h : Slice.CType.slice? (.pointer q) = some τ) :
     (∃ c qs w, q = .mk (.composite c) qs w ∧ τ = .ptr (.comp c)) ∨
       (∃ qs w, q = .mk .void qs w ∧ τ = .ptr .void) ∨
-      ∃ τ', Slice.QualType.elem? q = some τ' ∧ τ = .ptr τ' := by
+      (∃ τ', Slice.QualType.elem? q = some τ' ∧ τ = .ptr τ') ∨
+      ∃ f qs w r ps, q = .mk (.function f) qs w ∧ τ = .ptr (.fn r ps) := by
   obtain ⟨t, qs, w⟩ := q
   cases t
   case composite c =>
@@ -134,11 +142,101 @@ theorem ptr_slice {q : QualType} {τ : Ty} (h : Slice.CType.slice? (.pointer q) 
     split at h
     · cases h; exact ⟨qs, w, rfl, rfl⟩
     · cases h
+  case function f =>
+    right; right; right
+    obtain ⟨r, ps, v, p⟩ := f
+    simp only [Slice.CType.slice?] at h
+    split at h
+    · split at h
+      · cases h; exact ⟨_, qs, w, _, _, rfl, rfl⟩
+      · cases h
+    · cases h
   all_goals
-    right; right
+    right; right; left
     simp only [Slice.CType.slice?, Option.map_eq_some_iff] at h
     obtain ⟨σ, h1, h2⟩ := h
     exact ⟨σ, h1, h2.symm⟩
+
+/-- No slice type is a function type: `Slice.Ty.fn` is only a pointee. -/
+theorem slice_ne_fn {q : QualType} {r : Slice.Ty} {ps : Slice.TyList} :
+    Slice.QualType.slice? q ≠ some (.fn r ps) := by
+  intro h
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
+  rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
+
+/-- No element type of the slice (`Slice.QualType.elem?`) is a function
+type. -/
+theorem elem_ne_fn {q : QualType} {r : Slice.Ty} {ps : Slice.TyList} :
+    Slice.QualType.elem? q ≠ some (.fn r ps) := by
+  intro h
+  obtain ⟨t, qs, w⟩ := q
+  cases t with
+  | array e n =>
+    cases n with
+    | fixed n =>
+      simp only [Slice.QualType.elem?] at h
+      split at h
+      · obtain ⟨_, -, h'⟩ := Option.map_eq_some_iff.1 h; cases h'
+      · cases h
+    | _ => simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | float k =>
+    cases k <;> simp only [Slice.QualType.elem?] at h <;> split at h <;> cases h
+  | _ =>
+    simp only [Slice.QualType.elem?] at h
+    split at h
+    · rcases ctype_slice h with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
+    · cases h
+
+/-- A slice type is a pointer to a function exactly when its slice type
+is one (`Slice.Ty.isFnPtr`, fn-ptr F3a). -/
+theorem isFnPtr_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
+    isFnPtr q.ty = τ.isFnPtr := by
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
+  rcases ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+  · rfl
+  · rcases ptr_slice ht with ⟨c, qs', w', rfl, h'⟩ | ⟨qs', w', rfl, h'⟩ | ⟨τ'', h1, h'⟩ | ⟨f, qs', w', r, ps, rfl, h'⟩
+    · cases h'; rfl
+    · cases h'; rfl
+    · cases h'
+      obtain ⟨t'', qs'', w''⟩ := q'
+      have hnf : ∀ f, t'' ≠ .function f := by
+        rintro f rfl; simp [Slice.QualType.elem?, Slice.CType.slice?] at h1
+      cases τ' with
+      | fn r ps => exact absurd h1 elem_ne_fn
+      | _ =>
+        cases t'' <;> first | rfl | exact absurd rfl (hnf _)
+    · cases h'; rfl
+
+/-- A type holding no pointer to a function (`Slice.CType.fnPtrHeld`)
+is no pointer to a function. -/
+theorem isFnPtr_noFn {t : CType} (h : Slice.CType.fnPtrHeld t = false) : isFnPtr t = false := by
+  unfold isFnPtr
+  split
+  · simp [Slice.CType.fnPtrHeld] at h
+  · rfl
+
+/-- An object or `void` pointer of the typing (`Typed.qIsPtr`): a pointer
+slice type whose pointee is no function (fn-ptr F3a). -/
+theorem qIsPtr_inv {q : QualType} (h : Typed.qIsPtr q = true) :
+    ∃ τ, Slice.QualType.slice? q = some (.ptr τ) ∧ ∀ r ps, τ ≠ .fn r ps := by
+  unfold Typed.qIsPtr at h
+  cases hq : Slice.QualType.slice? q with
+  | none => rw [hq] at h; cases h
+  | some σ =>
+    rw [hq] at h
+    cases σ with
+    | ptr τ =>
+      cases τ with
+      | fn => simp at h
+      | _ => exact ⟨_, rfl, fun _ _ h => by cases h⟩
+    | _ => cases h
+
+theorem isPtr_inv {e : Ast.Expr} (h : Typed.isPtr e = true) :
+    ∃ τ, Slice.QualType.slice? e.ty = some (.ptr τ) ∧ ∀ r ps, τ ≠ .fn r ps :=
+  qIsPtr_inv (q := e.ty) h
+
+theorem isFnPtr_ptr_obj {τ : Ty} (h : ∀ r ps, τ ≠ .fn r ps) : (Ty.ptr τ).isFnPtr = false := by
+  cases τ <;> first | rfl | exact absurd rfl (h _ _)
 
 /-- The lowering's scalar type of an integer kind of the slice. -/
 theorem styOf?_int {k : IntKind} (hk : Slice.intKindOk k = true) :
@@ -286,6 +384,7 @@ theorem kindR_of_arithOk {k : ArithKind} {τ : Ty} (hk : Typed.arithOk k (some �
   | ptr _ => simp [Typed.arithOk] at hk
   | comp _ => simp [Typed.arithOk] at hk
   | void => simp [Typed.arithOk] at hk
+  | fn _ _ => simp [Typed.arithOk] at hk
   | arr _ _ => simp [Typed.arithOk] at hk
   | flt _ => simp [Typed.arithOk] at hk
   | vla _ => simp [Typed.arithOk] at hk
@@ -339,6 +438,7 @@ theorem tyOf_intTy {e : Ast.Expr} (h : Typed.isIntTy e = true) : ∃ k, Typed.ty
 theorem tyOf_ptr {e : Ast.Expr} (h : Typed.isPtr e = true) : ∃ τ, Typed.tyOf e = some (.ptr τ) := by
   unfold Typed.isPtr at h
   split at h
+  · cases h
   · exact ⟨_, by assumption⟩
   · cases h
 
@@ -382,6 +482,7 @@ theorem ne_bool_arith {k : ArithKind} {q : QualType} {kc : IntKind}
 theorem slice_ptr {q : QualType} (h : Typed.qIsPtr q = true) : ∃ τ, Slice.QualType.slice? q = some (.ptr τ) := by
   unfold Typed.qIsPtr at h
   split at h
+  · cases h
   · exact ⟨_, by assumption⟩
   · cases h
 
@@ -508,11 +609,11 @@ theorem sigOf?_ok {f : FunType} (h : Typed.funTypeOk f = true) :
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (hl q (by simp))
       obtain ⟨ps, hps2⟩ := ih fun q' hq' => hl q' (by simp [hq'])
       exact ⟨sty τ :: ps, by simp [List.mapM_cons, styOf?_slice hτ, hps2]⟩
-  have hps' := key f.params hps
+  have hps' := key f.params fun q hq => Typed.sigTyOk_slice (hps q hq)
   obtain ⟨ps, hps2⟩ := hps'
   simp only [sigOf?, hps2, Option.pure_def, Option.bind_eq_bind, Option.bind_some]
   rcases hret with hret | hret
-  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hret
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (Typed.sigTyOk_slice hret)
     refine ⟨{ params := ps, ret := some (sty τ), fnParams := fnMarks f.params, fnRet := isFnPtr f.ret.ty }, ?_, fun τ' hτ' => by rw [hτ] at hτ'; cases hτ'; rfl⟩
     have hs := styOf?_slice hτ
     obtain ⟨t, qs, w, hq, -, ht⟩ := slice_ty hτ
@@ -547,10 +648,10 @@ theorem sigOf?_fl {T : Target} {f : FunType} (h : Typed.funTypeOk f = true) {fl 
       simp only [List.mapM_cons, styOf?_true (slice_not_float hτ), ih fun q' hq' => hl q' (by simp [hq'])]
   have hr : ∀ k, f.ret.ty ≠ .float k := by
     rcases hret with hret | hret
-    · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hret; exact slice_not_float hτ
+    · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (Typed.sigTyOk_slice hret); exact slice_not_float hτ
     · exact void_not_float hret
   unfold sigOf?
-  rw [key _ hps]
+  rw [key _ fun q hq => Typed.sigTyOk_slice (hps q hq)]
   generalize f.ret.ty = t at hr ⊢
   cases t with
   | void => rfl
@@ -706,6 +807,20 @@ theorem memcpyLen_spec {e : Ast.Expr} {v : Int} (h : Slice.memcpyLen? e = some v
 theorem ptr_of {e : Ast.Expr} (h : Typed.isPtr e = true) : ∃ τ, Slice.QualType.slice? e.ty = some (.ptr τ) :=
   tyOf_ptr h
 
+/-- A pointer to a function of the slice (fn-ptr F3a) has a pointer
+slice type. -/
+theorem fnPtr_of {e : Ast.Expr} (h : Typed.isFnPtrE e = true) : ∃ τ, Slice.QualType.slice? e.ty = some (.ptr τ) := by
+  unfold Typed.isFnPtrE Typed.tyOf at h
+  cases hq : Slice.QualType.slice? e.ty with
+  | none => rw [hq] at h; cases h
+  | some τ =>
+    rw [hq] at h
+    cases τ <;> first | exact ⟨_, rfl⟩ | simp [Slice.Ty.isFnPtr] at h
+
+theorem ptrOrFn_of {e : Ast.Expr} (h : (Typed.isPtr e || Typed.isFnPtrE e) = true) :
+    ∃ τ, Slice.QualType.slice? e.ty = some (.ptr τ) :=
+  (Bool.or_eq_true_iff.1 h).elim ptr_of fnPtr_of
+
 theorem scalar_of {e : Ast.Expr} (h : Typed.isScalar e = true) : ∃ τ, Slice.QualType.slice? e.ty = some τ :=
   tyOf_scalar h
 
@@ -720,6 +835,17 @@ theorem valOk_ptr {ty : QualType} (h : Typed.qIsPtr ty = true) (e : Expr .ptr) :
   valOk_some fun τ hτ => by
     obtain ⟨τ', h'⟩ := slice_ptr h
     rw [h'] at hτ; cases hτ; rfl
+
+/-- A pointer to a function of the slice (fn-ptr F3a) is lowered as a
+pointer. -/
+theorem valOk_fnPtr {ty : QualType} (h : Typed.qIsFnPtr ty = true) (e : Expr .ptr) : ValOk ty (some ⟨.ptr, e⟩) :=
+  valOk_some fun τ hτ => by
+    unfold Typed.qIsFnPtr at h; rw [hτ] at h
+    cases τ <;> first | rfl | simp [Slice.Ty.isFnPtr] at h
+
+theorem valOk_ptrFn {ty : QualType} (h : (Typed.qIsPtr ty || Typed.qIsFnPtr ty) = true) (e : Expr .ptr) :
+    ValOk ty (some ⟨.ptr, e⟩) :=
+  (Bool.or_eq_true_iff.1 h).elim (fun h => valOk_ptr h e) (fun h => valOk_fnPtr h e)
 
 theorem valOk_sty {ty : QualType} {τ : Ty} (hτ : Slice.QualType.slice? ty = some τ) (e : Expr (sty τ)) :
     ValOk ty (some ⟨sty τ, e⟩) :=
