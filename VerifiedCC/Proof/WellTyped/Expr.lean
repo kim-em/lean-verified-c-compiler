@@ -115,14 +115,14 @@ theorem ObjTy.of_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
 theorem ObjTy.not_void {q : QualType} (h : ObjTy q) : q.ty ≠ .void := by
   obtain ⟨t, qs, w⟩ := q
   intro hv; simp only [QualType.ty] at hv; subst hv
-  rcases h with h | h | h <;> simp [Slice.QualType.object?, Slice.QualType.compObject?, Slice.QualType.slice?, Slice.QualType.flt?,
-    Slice.CType.slice?] at h
+  rcases h with h | h | h | h <;> simp [Slice.QualType.object?, Slice.QualType.compObject?, Slice.QualType.slice?, Slice.QualType.flt?,
+    Slice.CType.slice?, Slice.QualType.incArrElem?] at h
 
 theorem ObjTy.not_fun {q : QualType} (h : ObjTy q) (f : FunType) : q.ty ≠ .function f := by
   obtain ⟨t, qs, w⟩ := q
   intro hv; simp only [QualType.ty] at hv; subst hv
-  rcases h with h | h | h <;> simp [Slice.QualType.object?, Slice.QualType.compObject?, Slice.QualType.slice?, Slice.QualType.flt?,
-    Slice.CType.slice?] at h
+  rcases h with h | h | h | h <;> simp [Slice.QualType.object?, Slice.QualType.compObject?, Slice.QualType.slice?, Slice.QualType.flt?,
+    Slice.CType.slice?, Slice.QualType.incArrElem?] at h
 
 
 /-! ### Floating types
@@ -144,7 +144,7 @@ theorem ValTy.fltTy {q : QualType} (h : ValTy q) : FltTy q := by
 
 theorem ObjTy.fltTy {q : QualType} (h : ObjTy q) : FltTy q := by
   intro k ht
-  rcases h with h | h | h
+  rcases h with h | h | h | h
   · obtain ⟨t, qs, w⟩ := q
     simp only [QualType.ty] at ht; subst ht
     simp [Slice.QualType.object?, Slice.QualType.slice?, Slice.CType.slice?] at h
@@ -154,6 +154,9 @@ theorem ObjTy.fltTy {q : QualType} (h : ObjTy q) : FltTy q := by
   · obtain ⟨k', hk'⟩ := Option.isSome_iff_exists.1 h
     have := (flt_parts hk').2.1
     rw [ht] at this; cases this; exact hk'
+  · obtain ⟨t, qs, w⟩ := q
+    simp only [QualType.ty] at ht; subst ht
+    simp [Slice.QualType.incArrElem?] at h
 
 /-- **Floating types up to typedef names**: two types of the slice whose
 erasures agree have one floating type. -/
@@ -1479,9 +1482,9 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
       generalize x.ty = xty at hxa hxo
       obtain ⟨xt, xq, xw⟩ := xty
       simp only [QualType.ty] at hxa; subst hxa
-      rcases hxo with h | h | h <;> cases n <;>
+      rcases hxo with h | h | h | h <;> cases n <;>
         simp [Slice.QualType.object?, Slice.QualType.compObject?, Slice.QualType.slice?, Slice.CType.slice?,
-          Slice.QualType.flt?] at h
+          Slice.QualType.flt?, Slice.QualType.incArrElem?] at h
     case toVoid =>
       obtain ⟨hxc, hT⟩ := hm
       have hxe := ihd hx (hs.child hxs hc hsub) hxc
@@ -2483,7 +2486,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
             have hgc := hS.globalChecked _ (hS.prog ▸ hg) (hgs ▸ hfu)
             unfold Slice.checkGlobal at hgc
             simp only [rej_append, isEmpty_append] at hgc
-            exact ObjTy.not_fun (checkObjTy_ok hgc.1.1.1.1.1.1.1) g' hg'
+            exact ObjTy.not_fun (globalTy_ok hgc.1.1.1.1.1.1.1) g' hg'
           | varFunction hC'' hcat'' hf hfs hq hcomp =>
             rw [hft'] at hcomp
             have hf' : _ ∈ X.P.functions.toList := hS.prog ▸ hf

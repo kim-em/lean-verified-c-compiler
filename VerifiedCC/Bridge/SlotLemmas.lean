@@ -622,7 +622,7 @@ theorem readOnlyB_stack {FL : FlatLayout} {gs : List Cfg.Unit} (hwf : FL.WF gs) 
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hsa
       have hmem : (Cfg.symOfRef u y.name, y.size) ∈ symsOf gs := by
         unfold symsOf; rw [List.mem_flatMap]
-        exact ⟨(g, u), hgu, by unfold unitSymSizes; simp only [List.mem_append, List.mem_map]; exact .inl (.inl ⟨y, hy, rfl⟩)⟩
+        exact ⟨(g, u), hgu, mem_unitSymSizes_global hy (.inr (by omega))⟩
       have hout := (hwf.sym _ _ _ hmem hb).2.2
       omega
     · cases hsa

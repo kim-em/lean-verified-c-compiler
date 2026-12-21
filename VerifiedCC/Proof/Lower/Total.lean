@@ -379,9 +379,15 @@ theorem unit_ok {p : Program} {fl : Bool} (h : Frontend.TypedAt fl p)
   dsimp only
   obtain ⟨gs, hgs⟩ := ex_mapM (f := Lower.global Target.x86_64_linux p.composites)
     (l := p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol) fun g hg' => by
-    obtain ⟨sz, hsz, -⟩ := option_any (hg g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2)
     have hvg := hv g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2
-    exact ⟨_, by unfold Lower.global; rw [hvg, hsz]; rfl⟩
+    rcases Bool.or_eq_true_iff.1 (hg g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2) with h | h
+    · obtain ⟨sz, hsz, -⟩ := option_any h
+      exact ⟨_, by unfold Lower.global; rw [hvg, hsz]; rfl⟩
+    · cases hsz : C.objSize Target.x86_64_linux p.composites g.type.ty with
+      | some sz => exact ⟨_, by unfold Lower.global; rw [hvg, hsz]; rfl⟩
+      | none =>
+        simp only [Bool.and_eq_true] at h
+        exact ⟨_, by unfold Lower.global; simp [hvg, hsz, h.1, h.2]; rfl⟩
   refine ex_bind_prop (Q := fun _ => True) ⟨gs, hgs, trivial⟩ fun _ _ => ?_
   refine ex_bind_prop (ex_filterMapM_map (l := p.functions.toList) (g := fun fn : Lc.Func => fn.name.name)
     (k := fun f => if f.body.isSome then some f.symbol else none) (R := fun fn => fn.check = true)

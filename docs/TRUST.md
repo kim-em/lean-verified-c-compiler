@@ -1985,9 +1985,12 @@ assumes of the other code in the process:
   address (`Main.pin`, `Main.pins`), so the source cannot place an
   unshared `static volatile` object at another such object's linked
   address, and a target accessing the wrong object does not match. Each
-  range is its object's C size (`volRangesOf`): the semantics has no
-  object of incomplete array type (`C.DeclTypeOK`, #1107), so every
-  volatile object the units define, or declare and use, has one.
+  range is its object's C size (`volRangesOf`): a used declaration of
+  an array of unknown size with a volatile part (`extern volatile int
+  v[];`) is refused, a model restriction (`C.Linked.WF.volSized`, #1207:
+  taking such an array's volatile bytes from its definition is that
+  issue's PR 3), so every volatile object the units define, or declare
+  and use, has one.
   (Before #29, `Main.ImageMem` fixed only the revealed blocks, and the
   guarantee for an unshared static volatile object was per address, not
   per object: the coordinator's ruling Q1:a during PR C2's planning.)
@@ -2114,11 +2117,16 @@ assumes of the other code in the process:
   complete type the model gives no size, such as an enumerated type), whether or not that unit uses it and
   whether or not another unit's declaration gives the symbol a size,
   and `declsFit` (d) checks each one's alignment. Such an entry's
-  declaration is unused in its unit: a used declaration has a size
-  (`C.Linked.WF.objTypes`, `C.DeclTypeOK`), so every object our units
-  declare and use is in `F.objs`, and its block's size
-  (`C.InitBlock.objEnv`) is that size. **The semantics has no object of
-  incomplete array type** (#1107): the environment's block of an
+  declaration is unused in its unit: a used declaration of an object no
+  C unit defines has a size (`C.Linked.WF.envSized`, `C.DeclTypeOK`), so
+  every such object our units declare and use is in `F.objs`, and its
+  block's size (`C.InitBlock.objEnv`) is that size. A used `extern int
+  a[];` (an array of unknown size of sized elements, `C.incElemSize`) is
+  admitted when one of our C units defines `a`: its block is the
+  definition's (`C.InitBlock.objUnit`), of the definition's complete
+  type (C17 6.7.6.2p4, 6.2.7p2; #1207). **The semantics has no object of
+  incomplete array type that no C unit defines**, a model restriction
+  (`C.Linked.WF.envSized`; #1107, #1207): the environment's block of an
   `extern int a[];` that no declaration completes would have no bound,
   since `Main.ImageMem` ties a block's bytes and address to the image
   but not its size, and a startup memory with a block shorter than the
@@ -2126,7 +2134,8 @@ assumes of the other code in the process:
   from which a defined `a[1]` is undefined. Admitting such objects first
   requires tying that block's size to the image's symbol size in
   `ImageMem`, a change to VerifiedCCSpec/Correctness.lean, with the
-  matching fit in `Open.LinkLoaded`. Every
+  matching fit in `Open.LinkLoaded` (#1207's PR 2, decision 193;
+  linker-defined arrays, #1221). Every
   declared foreign function (`F.extNames`) and every external has an
   address inside a foreign `.text` piece whose labels include it, and its
   link symbol is marked as a function (`declsFit`). An `F.extNames`

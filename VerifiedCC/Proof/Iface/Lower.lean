@@ -107,16 +107,56 @@ theorem unit_globals {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (h
   cases h
   exact ⟨gs, forall₂_of_mapM hgs, rfl⟩
 
+/-- A lowered object's name, size, alignment and whether it is a
+definition. Its size is its type's (`C.objSize`), or `0` for a
+declaration of an array of unknown size (`C.incElemSize`, #1207), whose
+extent is its definition's. -/
 theorem global_ok {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
     (h : Lower.global T cs g = .ok y) :
-    y.name = refOf g.symbol g.linkage ∧ C.objSize T cs g.type.ty = some y.size ∧ y.align = g.align ∧
+    y.name = refOf g.symbol g.linkage ∧
+      (C.objSize T cs g.type.ty = some y.size ∨
+        (C.objSize T cs g.type.ty = none ∧ g.status = .declaration ∧ y.size = 0)) ∧ y.align = g.align ∧
       (y.init.isSome = true ↔ g.status ≠ .declaration) := by
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨sz, hsz, h⟩ := bind_ok h
   cases h
-  refine ⟨rfl, liftOpt_ok hsz, rfl, ?_⟩
-  cases g.status <;> simp <;> decide
+  refine ⟨rfl, ?_, rfl, ?_⟩
+  · have hs := liftOpt_ok hsz
+    cases ho : C.objSize T cs g.type.ty with
+    | some n => rw [ho] at hs; exact .inl hs
+    | none =>
+      rw [ho] at hs
+      simp only [Option.none_or] at hs
+      split at hs
+      · rename_i hc
+        simp only [Bool.and_eq_true] at hc
+        cases hs
+        exact .inr ⟨rfl, by have h := hc.1; generalize g.status = st at h; cases st <;> first | rfl | exact absurd h (by decide), rfl⟩
+      · cases hs
+  · cases g.status <;> simp <;> decide
+
+/-- A lowered object whose type has a size has that size. -/
+theorem global_size {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs g = .ok y) (hs : (C.objSize T cs g.type.ty).isSome = true) :
+    C.objSize T cs g.type.ty = some y.size := by
+  rcases (global_ok h).2.1 with h1 | ⟨h1, -⟩
+  · exact h1
+  · rw [h1] at hs; cases hs
+
+/-- A lowered object of positive size has its type's size. -/
+theorem global_size_pos {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs g = .ok y) (hp : 0 < y.size) : C.objSize T cs g.type.ty = some y.size := by
+  rcases (global_ok h).2.1 with h1 | ⟨-, -, h1⟩
+  · exact h1
+  · omega
+
+/-- A lowered definition has its type's size. -/
+theorem global_size_def {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs g = .ok y) (hd : g.status ≠ .declaration) : C.objSize T cs g.type.ty = some y.size := by
+  rcases (global_ok h).2.1 with h1 | ⟨-, h1, -⟩
+  · exact h1
+  · exact absurd h1 hd
 
 /-- A lowered object has no volatile part (milestone 4: `Lower.global`
 refuses one until volatile part (c)). -/

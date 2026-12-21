@@ -555,6 +555,7 @@ import VerifiedCC.C.SemTestsLinkAttrs
 import VerifiedCC.C.SemTestsCommon
 import VerifiedCC.C.SemTestsCommonAgree
 import VerifiedCC.C.ObjDefs
+import VerifiedCC.C.DeclType
 import VerifiedCC.C.SemTestsLinkAttrsFrontend
 import VerifiedCC.C.VisErase
 import VerifiedCC.Target.ImageFast

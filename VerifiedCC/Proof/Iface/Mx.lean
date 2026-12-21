@@ -339,7 +339,7 @@ theorem declExt_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     rw [hsym, h] at this
     cases this
 
-theorem objDecl_of (hl : ps.mapM lower = .ok lcs) :
+theorem objDecl_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un →
       y ∈ un.globals → y.init = none → y.name.internal = false →
       (∀ (u' : Nat) (un' : Mx.Unit) (y' : Lc.Global), ((Select.selUnits O (middles os lcs)).map prepare)[u']? = some un' →
@@ -350,7 +350,7 @@ theorem objDecl_of (hl : ps.mapM lower = .ok lcs) :
   rcases global_of_mem (lower_ok hlow).2.2 (mem_globals_ms hy) with ⟨g, hg, hk, hgy⟩ | ⟨d, -, rfl⟩
   rotate_left
   · simp [Lower.strGlobal] at hi
-  obtain ⟨hn, hsz, hal, -⟩ := global_ok hgy
+  obtain ⟨hn, -, hal, -⟩ := global_ok hgy
   rw [hn] at hint hall
   have hlk := refOf_internal.1 hint
   have hs : (srcL ps).syms.contains ⟨none, g.symbol⟩ = true := by
@@ -370,6 +370,18 @@ theorem objDecl_of (hl : ps.mapM lower = .ok lcs) :
     have := hall u' _ y' (ms_get_of hU') (globals_ms_mem hy') (by rw [hn'', hlk', hn', hlk])
     rw [this] at hini'
     exact absurd (hini'.2 hst) (by simp)
+  -- No unit defines it: its used declaration has a size (`C.Linked.WF.envSized`).
+  have hsz : C.objSize Target.x86_64_linux P.composites g.type.ty = some y.size := by
+    have hd := mem_objDecls hP hg
+    simp only [C.symOf, hlk] at hd
+    have hu : (srcL ps).DeclUsed (u, g) := by
+      unfold kept at hk
+      rcases Bool.or_eq_true_iff.1 hk with h | h
+      · exact .inl (fun he => by rw [he] at h; exact absurd h (by decide))
+      · exact .inr ⟨P, hP, List.contains_iff_mem.1 h⟩
+    have := hwf.envSized _ (List.contains_iff_mem.1 hs) hnd (u, g) hd hu
+    rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP] at this
+    exact global_size hgy this
   simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.objsOf, List.mem_filterMap, List.mem_flatMap]
   refine ⟨P, List.mem_of_getElem? hP, g, hg, ?_⟩
   rw [hlk, hnd, hs]
@@ -423,8 +435,9 @@ theorem objLocalDef_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
 theorem sameSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un →
       ((Select.selUnits O (middles os lcs)).map prepare)[u']? = some un' → y ∈ un.globals → y' ∈ un'.globals →
+      (y.init.isSome = true ∨ 0 < y.size) → (y'.init.isSome = true ∨ 0 < y'.size) →
       Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y.size = y'.size := by
-  intro u u' un un' y y' hu hu' hy hy' hsym
+  intro u u' un un' y y' hu hu' hy hy' hp hp' hsym
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
   obtain ⟨P', U', hP', hU', hlow', rfl⟩ := unit_of hl hu'
   rcases global_of_mem (lower_ok hlow).2.2 (mem_globals_ms hy) with ⟨g, hg, hk, hgy⟩ | ⟨d, hd, rfl⟩ <;>
@@ -435,8 +448,16 @@ theorem sameSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
   · rw [(global_ok hgy').1, cfg_symOfRef_refOf, lit_symOfRef] at hsym
     exact absurd hsym (lit_ne_symOf hP hP' hlow hd (.inl ⟨g', hg', rfl⟩))
   · rw [lit_eq hP hP' hlow hd hd' hsym]
-  obtain ⟨hn, hsz, -, -⟩ := global_ok hgy
-  obtain ⟨hn', hsz', -, -⟩ := global_ok hgy'
+  obtain ⟨hn, -, -, hini⟩ := global_ok hgy
+  obtain ⟨hn', -, -, hini'⟩ := global_ok hgy'
+  have hsz : C.objSize Target.x86_64_linux P.composites g.type.ty = some y.size := by
+    rcases hp with hp | hp
+    · exact global_size_def hgy (hini.1 hp)
+    · exact global_size_pos hgy hp
+  have hsz' : C.objSize Target.x86_64_linux P'.composites g'.type.ty = some y'.size := by
+    rcases hp' with hp' | hp'
+    · exact global_size_def hgy' (hini'.1 hp')
+    · exact global_size_pos hgy' hp'
   rw [hn, hn', cfg_symOfRef_refOf, cfg_symOfRef_refOf] at hsym
   have hs := mem_syms hP (global_unitSyms (u := u) hg hk)
   have h1 := mem_objDecls hP hg
@@ -557,8 +578,10 @@ theorem volsOf_mem (hl : ps.mapM lower = .ok lcs) {tags : List String} {l : Stri
   · next hc =>
     rw [Bool.and_eq_true] at hc
     obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hc.2
-    obtain ⟨-, hsz, -, -⟩ := global_ok hgy
-    have hs : C.objSize (srcL ps).target P.composites g.type.ty = some y.size := hsz
+    have hs : C.objSize (srcL ps).target P.composites g.type.ty = some y.size := by
+      cases hos : C.objSize Target.x86_64_linux P.composites g.type.ty with
+      | none => simp [hos] at he
+      | some n => rw [← hos]; exact global_size hgy (by simp [hos])
     rw [hs] at he
     cases he
     exact ⟨u, P, tag, U, g, y, hP, ht, hU, hg, hc.1, hc.2, hgy, hy, rfl, rfl⟩
@@ -574,7 +597,7 @@ theorem ifaceMx (hl : ps.mapM lower = .ok lcs)
   extDecl := extDecl_of hl
   callDecl := callDecl_of he hlen
   declExt := declExt_of hl hwf
-  objDecl := objDecl_of hl
+  objDecl := objDecl_of hl hwf
   objLocalDef := objLocalDef_of hl hwf
   sameSize := sameSize_of hl hwf
   alignDiv := alignDiv_of hl hwf he hlen

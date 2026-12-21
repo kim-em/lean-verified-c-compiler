@@ -746,16 +746,16 @@ theorem readOnlyB_stack (hwf : FL.WF gs) {x : Nat} (h1 : FL.stackLo ≤ x) (h2 :
   intro ⟨g, u⟩ hm hy
   simp only [List.any_eq_true, Bool.and_eq_true] at hy
   obtain ⟨y, hy, -, hsa⟩ := hy
-  have hmem : (symOfRef u y.name, y.size) ∈ symsOf gs := by
-    simp only [symsOf, List.mem_flatMap]
-    exact ⟨(g, u), hm, by simp [unitSymSizes]; exact .inl ⟨y, hy, rfl, rfl⟩⟩
   revert hsa
   cases ha : FL.symAddr (symOfRef u y.name) with
   | none => simp
   | some a =>
   intro hsa
-  have hout := (hwf.sym _ _ _ hmem ha).2.2
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hsa
+  have hmem : (symOfRef u y.name, y.size) ∈ symsOf gs := by
+    simp only [symsOf, List.mem_flatMap]
+    exact ⟨(g, u), hm, mem_unitSymSizes_global hy (.inr (by omega))⟩
+  have hout := (hwf.sym _ _ _ hmem ha).2.2
   omega
 
 /-! ### Functions -/

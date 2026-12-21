@@ -765,7 +765,8 @@ theorem dataImagePiece : DataImagePiece := by
     obtain ⟨U, hU, hPU⟩ := lower_get_left hlow hPu
     have hU' := (lower_ok hPU).2.2
     obtain ⟨y, hy, hgy⟩ := mem_of_global hU' hg (kept_of_def hst)
-    obtain ⟨hyn, hysz, -, -⟩ := global_ok hgy
+    obtain ⟨hyn, -, -, -⟩ := global_ok hgy
+    have hysz := Proof.Iface.global_size_def hgy hst
     have hyn' : y.size = n := by
       have : C.objSize Target.x86_64_linux P.composites g.type.ty = some n := by
         rw [← VerifiedCC.Proof.CStep.comps_of_unit (L := srcOf .x86_64_linux units) hPu]; exact hn

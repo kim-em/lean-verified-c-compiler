@@ -36,10 +36,11 @@ open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
 
 /-- `C.DeclTypeOK`, decided. -/
 def declTypeOKB (T : Target) (cs : Array Composite) (t : CType) : Bool :=
-  (objSize T cs t).isSome
+  (objSize T cs t).isSome || (incElemSize T cs t).isSome
 
 theorem declTypeOKB_sound {T : Target} {cs : Array Composite} {t : CType}
-    (h : declTypeOKB T cs t = true) : DeclTypeOK T cs t := h
+    (h : declTypeOKB T cs t = true) : DeclTypeOK T cs t := by
+  simpa [declTypeOKB, DeclTypeOK] using h
 
 /-- `C.Linked.DeclUsed`, decided. -/
 def declUsedB (L : Linked) (d : Nat × GlobalVar) : Bool :=
@@ -887,6 +888,52 @@ theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
           have k2 := key _ hm'
           exact ⟨k2.1.trans k1.1.symm, k2.2.trans k1.2.symm⟩
 
+/-- `C.Linked.WF.elemDiv` and `C.Linked.WF.envSized` on one symbol,
+decided: the element size of each used declaration of an array of
+unknown length divides every declared size of the object, and an object
+no unit defines has a size in each of its used declarations (issue
+#1207). -/
+def incArrOKB (L : Linked) (s : Sym) : Bool :=
+  (L.objDecls s).all (fun d => !declUsedB L d ||
+    match incElemSize L.target (L.comps d.1) d.2.type.ty with
+    | some e => (L.objDecls s).all fun d' =>
+        match objSize L.target (L.comps d'.1) d'.2.type.ty with
+        | some n => n % e == 0
+        | none => true
+    | none => true) &&
+  (!(L.objDefs s).isEmpty ||
+    (L.objDecls s).all fun d => !declUsedB L d || (objSize L.target (L.comps d.1) d.2.type.ty).isSome) &&
+  (L.objDecls s).all fun d => !declUsedB L d || !(incElemSize L.target (L.comps d.1) d.2.type.ty).isSome ||
+    !hasVolatile d.2.type
+
+theorem incArrOKB_sound {L : Linked} {s : Sym} (h : incArrOKB L s = true) :
+    (∀ d ∈ L.objDecls s, L.DeclUsed d → ∀ d' ∈ L.objDecls s, ∀ e n,
+      incElemSize L.target (L.comps d.1) d.2.type.ty = some e →
+      objSize L.target (L.comps d'.1) d'.2.type.ty = some n → e ∣ n) ∧
+    (L.objDefs s = [] → ∀ d ∈ L.objDecls s, L.DeclUsed d →
+      (objSize L.target (L.comps d.1) d.2.type.ty).isSome) ∧
+    (∀ d ∈ L.objDecls s, L.DeclUsed d →
+      (incElemSize L.target (L.comps d.1) d.2.type.ty).isSome → hasVolatile d.2.type = false) := by
+  simp only [incArrOKB, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨⟨h1, h2⟩, h3⟩ := h
+  refine ⟨fun d hd hu d' hd' e n he hn => ?_, fun hdefs d hd hu => ?_, fun d hd hu hi => ?_⟩
+  rotate_left 2
+  · rcases h3 d hd with (h | h) | h
+    · rw [declUsedB_complete hu] at h; cases h
+    · rw [hi] at h; cases h
+    · exact h
+  · rcases h1 d hd with h | h
+    · rw [declUsedB_complete hu] at h; cases h
+    · rw [he] at h
+      have := (List.all_eq_true.1 h) d' hd'
+      rw [hn] at this
+      exact Nat.dvd_of_mod_eq_zero (by simpa using this)
+  · rcases h2 with h | h
+    · simp [hdefs] at h
+    · rcases h d hd with h | h
+      · rw [declUsedB_complete hu] at h; cases h
+      · exact h
+
 /-- The conditions of `C.Linked.WF` on one symbol, checked (soundly),
 and the compiler slice's refusal of thread-local objects unless
 `allowTls` (`symOK` refuses them; `coreProblem` asks whether that
@@ -919,7 +966,8 @@ def symOKPre (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bo
   (L.funDecls s).all (fun d => d.2.attrs.visOnly) &&
   (L.funDecls s).all (fun d => decide (d.2.definition ≠ .inlineOnly)) &&
   (L.objDefs s).all (fun d => (L.objDecls s).all fun d' => decide (d'.2.align ∣ d.2.align)) &&
-  (L.objDefs s).all (initOKB L)
+  (L.objDefs s).all (initOKB L) &&
+  incArrOKB L s
 
 /-- The conditions of `C.Linked.WF` on one symbol, checked (soundly),
 and the compiler slice's refusal of thread-local objects unless
@@ -1040,6 +1088,13 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
           d.2.2.params.all (fun p => !(p.incoming.ty.isAtomic && promoChanges p.incoming.ty)) = true) ∧
     (s.unit.isSome → (L.objDefs s).length + (L.funDefs s).length = 1) ∧
     (∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) d.2.type.ty) ∧
+    (∀ d ∈ L.objDecls s, L.DeclUsed d → ∀ d' ∈ L.objDecls s, ∀ e n,
+      incElemSize L.target (L.comps d.1) d.2.type.ty = some e →
+      objSize L.target (L.comps d'.1) d'.2.type.ty = some n → e ∣ n) ∧
+    (L.objDefs s = [] → ∀ d ∈ L.objDecls s, L.DeclUsed d →
+      (objSize L.target (L.comps d.1) d.2.type.ty).isSome) ∧
+    (∀ d ∈ L.objDecls s, L.DeclUsed d →
+      (incElemSize L.target (L.comps d.1) d.2.type.ty).isSome → hasVolatile d.2.type = false) ∧
     (∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome) ∧
     (∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s, ∀ n n',
       objSize L.target (L.comps d.1) d.2.type.ty = some n →
@@ -1058,9 +1113,11 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
         ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
           volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type) := by
   simp only [symOK, symOKWith, symOKPre, Bool.false_or, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, hz⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩, h15⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, hz⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩, hia⟩, h15⟩ := h
+  have hia := incArrOKB_sound hia
   refine ⟨h1, ?_, fun d hd d' hd' => ?_, fun d hd d' hd' => compatTyB_sound (h4 d hd d' hd'), ?_, ?_,
-    fun d hd hu => declTypeOKB_sound (by simpa [declUsedB_complete hu] using h7 d hd), h8, ?_, fun d hd => by simpa using h9 d hd, h10, h11, h12, h13,
+    fun d hd hu => declTypeOKB_sound (by simpa [declUsedB_complete hu] using h7 d hd), hia.1, hia.2.1, hia.2.2, h8, ?_,
+    fun d hd => by simpa using h9 d hd, h10, h11, h12, h13,
     fun d hd => initOKB_sound (h14 d hd), fun d hd hc => ?_⟩
   · simpa [Bool.or_eq_true, List.isEmpty_iff] using h2
   · exact ⟨(h3 d hd d' hd').1, compatTyB_sound (h3 d hd d' hd').2⟩
@@ -1090,17 +1147,18 @@ theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
   exact ⟨ht, fun s m => (k s m).1, fun s m => (k s m).2.1, fun s m => (k s m).2.2.1,
     fun s m => (k s m).2.2.2.1, fun s m => (k s m).2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.1,
     fun s m => (k s m).2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.1,
-    fun s m => (k s m).2.2.2.2.2.2.2.2.1,
+    fun s m => (k s m).2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.1,
+    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.1,
     -- `wfCore` refuses every thread-local object (`symOK`), which gives
     -- `tlsAgree`, `tlsNoAddr` and `tlsNoRef`.
     fun s m d hd d' hd' => by
-      rw [(k s m).2.2.2.2.2.2.2.2.2.1 d hd, (k s m).2.2.2.2.2.2.2.2.2.1 d' hd'],
-    fun _ _ _ _ _ _ _ _ _ _ s' _ hs' d' hd' => (k s' (List.mem_of_getElem? hs')).2.2.2.2.2.2.2.2.2.1 d' hd',
+      rw [(k s m).2.2.2.2.2.2.2.2.2.2.2.2.1 d hd, (k s m).2.2.2.2.2.2.2.2.2.2.2.2.1 d' hd'],
+    fun _ _ _ _ _ _ _ _ _ _ s' _ hs' d' hd' => (k s' (List.mem_of_getElem? hs')).2.2.2.2.2.2.2.2.2.2.2.2.1 d' hd',
     fun _ P hP => noTlsRef_sound (hn P (List.mem_of_getElem? hP)),
-    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.1,
+    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
     fun s m => visDefB_sound (hv s m),
-    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2, hnr⟩
+    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2, hnr⟩
 
 /-- No declaration of the symbol `s`, used or not, names a structure or
 union that has, or reaches through its members, a member of an
@@ -1297,11 +1355,22 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
       -- the smaller one is first: say so in either order.
       else if !commonsBaseB L s then
         s!"the common definitions of '{s.name}' differ in alignment, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
-      -- A used declaration whose type the semantics gives no size, such
-      -- as an array of unknown size (`C.DeclTypeOK`, #1107): not a
-      -- disagreement between declarations.
+      -- A used declaration whose type the semantics gives no size and
+      -- that is no array of unknown size of sized elements
+      -- (`C.DeclTypeOK`): not a disagreement between declarations.
       else if (L.objDecls s).any (fun d => declUsedB L d && !declTypeOKB L.target (L.comps d.1) d.2.type.ty) then
-        s!"a used declaration of '{s.name}' has a type the C semantics gives no size, such as an array of unknown size (a model restriction, #1107: C.DeclTypeOK, C.Linked.WF.objTypes)"
+        s!"a used declaration of '{s.name}' has a type the C semantics gives no size, and is no array of unknown size of elements with one (a model restriction: C.DeclTypeOK, C.Linked.WF.objTypes)"
+      -- An array of unknown size with a volatile part (`volSized`), an
+      -- array of unknown size that no unit defines (`envSized`), or one
+      -- whose element size does not divide the object's (`elemDiv`).
+      else if (L.objDecls s).any (fun d => declUsedB L d &&
+          (incElemSize L.target (L.comps d.1) d.2.type.ty).isSome && hasVolatile d.2.type) then
+        s!"a used declaration of '{s.name}' is an array of unknown size with a volatile part, such as 'extern volatile T a[]': the C semantics does not yet take the volatile bytes of such an array from its definition (a model restriction, #1207: C.Linked.WF.volSized)"
+      else if (L.objDefs s).isEmpty &&
+          (L.objDecls s).any (fun d => declUsedB L d && (objSize L.target (L.comps d.1) d.2.type.ty).isNone) then
+        s!"a used declaration of '{s.name}' is an array of unknown size, and no C unit compiled here defines it: the C semantics takes the extent of such an array from its definition in a C unit, not yet from one outside them, such as a C library's, an assembly file's or another compiler's (a model restriction, #1207: C.Linked.WF.envSized)"
+      else if !incArrOKB L s then
+        s!"the element size of a used declaration of '{s.name}' as an array of unknown size does not divide the size of its definition or of another declaration (a model restriction: C.Linked.WF.elemDiv, #1207)"
       else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
     | none =>
       match L.syms.find? (!visDefB L U ·) with

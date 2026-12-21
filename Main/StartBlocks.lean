@@ -387,7 +387,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
         · exact Proof.Iface.lit_ne_symOf hP' hP₀ hlow hd' (.inr ⟨f, hf, rfl⟩) (hys'.trans hfs.symm)
     refine ⟨halive, hborn, hdied, hsize, (by rw [hsize']; exact Proof.Lower.objDef_pos hT hdef hsz'), ?_,
       hrevealed, hexposed, fun _ => ho, fun _ => .inl ⟨u, G, y, hG, hy, hyini.2 hst, hys.trans hgs⟩,
-      fun hw => ⟨hro hw, u, G, y, hG, hy, hys.trans hgs, hro hw u G y hG hy (hyini.2 hst) (hys.trans hgs)⟩,
+      fun hw => ⟨hro hw, u, G, y, hG, hy, hys.trans hgs, hro hw u G y hG hy (hyini.2 hst) (hys.trans hgs), .inl (hyini.2 hst)⟩,
       ?_, (by rw [ho]; decide), fun _ _ => ⟨u, G, y, hG, hy, hys.trans hgs⟩, hvol⟩
     · intro a ha
       rw [hal, ← hyal]
@@ -405,6 +405,31 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
         rcases hwf.oneKind _ hs with h | h
         · rw [h] at hmem; cases hmem
         · have := mem_funDecls hP hf; rw [hfs, h] at this; cases this
+    -- One of its used declarations, lowered with the block's size: no unit
+    -- defines it, so it has a size (`C.Linked.WF.envSized`), the block's.
+    have hobjp : ∃ u G y, (middles os lcs)[u]? = some G ∧ y ∈ G.globals ∧ Cfg.symOfRef u y.name = s ∧
+        0 < y.size := by
+      obtain ⟨u', P, hP, ⟨g', hg', hk', hgs⟩ | ⟨f, hf, -, hfs⟩⟩ := sym_source hs
+      · obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
+        obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg' hk'
+        obtain ⟨hname, -, -, -⟩ := global_ok hgy
+        have hd := mem_objDecls hP hg'
+        rw [hgs] at hd
+        have hu : (srcL ps).DeclUsed (u', g') := by
+          unfold kept at hk'
+          rcases Bool.or_eq_true_iff.1 hk' with h | h
+          · exact .inl (fun he => by rw [he] at h; exact absurd h (by decide))
+          · exact .inr ⟨P, hP, List.contains_iff_mem.1 h⟩
+        have hes := hwf.envSized _ hs hdefs _ hd hu
+        rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP] at hes
+        have hsz := Proof.Iface.global_size hgy hes
+        have := hsizes _ hd _ (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hsz)
+        exact ⟨u', _, y, gs_get hU, (middleAt_globals _ U).symm ▸ hy,
+          by rw [hname, cfg_symOfRef_refOf, hgs], by omega⟩
+      · exfalso
+        rcases hwf.oneKind _ hs with h | h
+        · rw [h] at hmem; cases hmem
+        · have := mem_funDecls hP hf; rw [hfs, h] at this; cases this
     -- A block a store may write has a declaration that is not `const`,
     -- so no object of the units for its symbol is read-only.
     have hro : Bridge.wSel blk = true → ∀ u G (y : Lc.Global), (middles os lcs)[u]? = some G → y ∈ G.globals →
@@ -417,7 +442,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     refine ⟨halive, hborn, hdied, hsize, hpos, ?_, hrevealed, hexposed, fun h => (hnoAddr h).elim,
       (fun h => by rw [ho] at h; cases h),
       fun hw => ⟨fun u G y hG hy _ hys => hro hw u G y hG hy hys,
-        by obtain ⟨u, G, y, hG, hy, hys⟩ := hobj; exact ⟨u, G, y, hG, hy, hys, hro hw u G y hG hy hys⟩⟩,
+        by obtain ⟨u, G, y, hG, hy, hys, hp⟩ := hobjp; exact ⟨u, G, y, hG, hy, hys, hro hw u G y hG hy hys, .inr hp⟩⟩,
       ?_, (by rw [ho]; decide), fun _ _ => hobj, hvol⟩
     · intro a ha
       obtain ⟨a', ha'⟩ := henvAddr ho

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsLinkAttrs
+import VerifiedCC.C.DeclType
 
 /-!
 # Common symbols (GCC's `-fcommon`, C17 J.5.11)
@@ -75,7 +76,7 @@ theorem common_wf : LC2.WF := by
     intro u P hP g hg i hi
     rcases u with _ | _ | u <;> simp [LC2, LOf] at hP <;> subst hP <;> simp [unitOf] at hg <;> subst hg <;>
       simp [gc, gv] at hi
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP; simp only [LC2, LOf, List.mem_cons, List.not_mem_nil, or_false] at hP
     rcases hP with rfl | rfl <;> rfl
   all_goals intro s hs'; rw [common_syms, List.mem_singleton] at hs'; subst hs'
@@ -88,7 +89,8 @@ theorem common_wf : LC2.WF := by
     (intro n hn; simp [gc, gv] at hn) |
     (intro n hn; exact ⟨_, rfl, by simp⟩) |
     exact ⟨⟨fun n n' h h' => by injection h.symm.trans h', fun n n' h h' => by injection h.symm.trans h'⟩,
-      fun n n' h h' => by injection h.symm.trans h', fun n n' h h' => by injection h.symm.trans h'⟩
+      fun n n' h h' => by injection h.symm.trans h', fun n n' h h' => by injection h.symm.trans h'⟩ |
+    ((repeat' (first | apply And.intro | intro _)) <;> first | exact .inl (by decide) | exact absurd ‹VerifiedCC.C.incElemSize _ _ _ = some _› (VerifiedCC.C.incElemSize_ne_some (by decide)) | exact absurd ‹(VerifiedCC.C.incElemSize _ _ _).isSome = true› (VerifiedCC.C.not_incElem (by decide)) | decide)
 
 /-- Common symbols go through resolution (they are not `Linked.plain`,
 so its checks apply to them: `ResolveOK.asmPlain`, `ldAssign`,

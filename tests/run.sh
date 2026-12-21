@@ -4603,16 +4603,44 @@ if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
    && ! has -F -- "[profile.alloca]" < "$e"; then
   pass "intake: alloca-redeclaration.c is refused by an error at the call, not by profile.alloca"
 else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
-# extern-incomplete-array.c's three refusals (#1107): the decay of `a`
-# (slice.conv) and its type (slice.type) at the use, and the declaration
-# (slice.type).
-e="$out/reject-extern-incomplete-array.c.err"
-if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
-   && has -E -- "extern-incomplete-array\.c:8:22: error: an array-to-pointer decay .*\[slice\.conv\]$" < "$e" \
-   && has -E -- "extern-incomplete-array\.c:8:22: error: a variable has type .*\[slice\.type\]$" < "$e" \
-   && has -E -- "extern-incomplete-array\.c:7:12: error: the global 'a' has type .*\[slice\.type\]$" < "$e"; then
-  pass "intake: extern-incomplete-array.c refuses the decay, the use and the declaration"
-else fail "intake: extern-incomplete-array.c: expected slice.conv and slice.type at 8:22 and slice.type at 7:12; $(head -3 "$e" 2>/dev/null)"; fi
+# Arrays of unknown size (C17 6.2.5p22, 6.7.6.2p4; issue #1207): a used
+# `extern int a[];` takes its extent from the definition another C unit
+# compiled here gives (C.InitBlock's objUnit), and runs as gcc's build of
+# the same units: a read of the definition's last element, through the
+# declaration and through `extern int m[][3]`'s rows. Defined outside the
+# C units (by gcc's object here), the link check refuses it as a model
+# restriction (C.Linked.WF.envSized: the extent of a foreign definition is
+# #1207's PR 2). A volatile one is the intake's refusal (milestone 4) and
+# C.Linked.WF.volSized's (DriverTests.link_check_multidim); the address of
+# the whole array is the intake's (extern-incomplete-array-addr.c, #1220).
+o="$out/extern-incomplete"; mkdir -p "$o"
+printf 'extern int a[];\nextern int m[][3];\nint main(void) { return a[9] + m[1][2] + m[0][0] - 23; }\n' > "$o/use.c"
+printf 'int a[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};\nint m[2][3] = {{7, 1, 2}, {3, 4, 6}};\n' > "$o/def.c"
+if gcc "$o/use.c" "$o/def.c" -o "$o/gcc-run" && "$o/gcc-run"; then
+  if "$cc" "$o/use.c" "$o/def.c" -o "$o/run" 2>"$o/run.err" && "$o/run"; then
+    pass "extern arrays of unknown size: 'a[9]' and 'm[1][2]' read the other unit's definitions, as gcc's build"
+  else fail "extern arrays of unknown size: lean-cc's build: $? $(head -3 "$o/run.err")"; fi
+else fail "extern arrays of unknown size: gcc's build of use.c and def.c does not return 0"; fi
+printf 'extern int a[];\nint main(void) { return a[1]; }\n' > "$o/env.c"
+printf 'int a[4] = {1, 2, 3, 4};\n' > "$o/envdef.c"
+if ! gcc -c "$o/envdef.c" -o "$o/envdef.o"; then
+  fail "extern arrays of unknown size: gcc does not compile envdef.c"
+elif "$cc" "$o/env.c" "$o/envdef.o" -o "$o/env" 2>"$o/env.err"; then
+  fail "extern arrays of unknown size: a used 'a' that only a foreign object defines must be refused"
+elif grep -q "the C units do not link: .*no C unit compiled here defines it.*#1207: C.Linked.WF.envSized" "$o/env.err" && [ ! -e "$o/env" ]; then
+  pass "extern arrays of unknown size: a used 'a' that only a foreign object defines is refused (C.Linked.WF.envSized)"
+else fail "extern arrays of unknown size: env.c: $(head -3 "$o/env.err")"; fi
+# A same-unit forward declaration of an internal array of unknown size
+# (musl's towctrans.c, `static const unsigned char tab[];`, then its
+# definition): a tentative definition of incomplete type with internal
+# linkage, undefined by C17 6.9.2p3, which GCC completes. The intake
+# keeps refusing a use of it with the incomplete type (issue #1234).
+printf 'static const unsigned char tab[];\nint main(void) { return tab[2] - 3; }\nstatic const unsigned char tab[] = {1, 2, 3};\n' > "$o/fwd.c"
+if "$cc" -fsyntax-only "$o/fwd.c" 2>"$o/fwd.err"; then
+  fail "extern arrays of unknown size: a forward 'static' array of unknown size must be refused (#1234)"
+elif grep -q "has no external linkage.*issue #1234).*\[slice.expr\]" "$o/fwd.err"; then
+  pass "extern arrays of unknown size: a forward 'static' array of unknown size is refused (#1234)"
+else fail "extern arrays of unknown size: fwd.c: $(head -3 "$o/fwd.err")"; fi
 # knr-later-proto.c's refusal names the merged-prototype restriction.
 e="$out/reject-knr-later-proto.c.err"
 if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \

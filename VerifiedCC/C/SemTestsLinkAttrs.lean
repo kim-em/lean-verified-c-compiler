@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.C.LinkAttrs
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsMainArgv
+import VerifiedCC.C.DeclType
 
 /-!
 # Regression tests of the C semantics: linkage attributes and inline-only definitions
@@ -382,8 +383,8 @@ theorem weak_call_resolved_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) 
   · intro k hk; simp at hk; subst hk; rfl
 
 /-- An undefined weak array `xs` (declared `int xs[4]` with `weak`, and
-not defined; the semantics has no object of incomplete array type,
-`DeclTypeOK`): the decay of `xs` is a null
+not defined; the semantics has no object of incomplete array type that
+no unit defines, `Linked.WF.envSized`): the decay of `xs` is a null
 pointer (not a decay of `*(int (*)[4])0`, which designates no array), so
 `xs != 0` is false and `int *p = xs;` holds a null pointer. -/
 def arrTy : QualType := .mk (.array intTy (.fixed 4)) {} none
@@ -1638,7 +1639,7 @@ theorem mix_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LMix.r
     exact fun s hs => List.isEmpty_iff.1 (this s hs)
   have hod : ∀ s ∈ (LMix.resolveWith LinkEnv.plain ch).syms, (LMix.resolveWith LinkEnv.plain ch).objDefs s = [] := by
     intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil, keepFirstCommon_nil]
-  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rcases hch with rfl | rfl <;> decide⟩
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rcases hch with rfl | rfl <;> decide⟩
   · rcases hch with rfl | rfl <;> decide
   · rcases hch with rfl | rfl <;> decide
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
@@ -1656,6 +1657,7 @@ theorem mix_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LMix.r
   all_goals first
     | (intro s hs d hd; rw [ho s hs] at hd; cases hd)
     | (intro s hs d hd; rw [hod s hs] at hd; cases hd)
+    | (intro s hs _ d hd; rw [ho s hs] at hd; cases hd)
     | (rcases hch with rfl | rfl <;> decide)
     | (apply tlsNoRef_of; rcases hch with rfl | rfl <;> decide)
 
@@ -1671,7 +1673,7 @@ theorem var_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LVar.r
     exact fun s hs => List.isEmpty_iff.1 (this s hs)
   have hod : ∀ s ∈ (LVar.resolveWith LinkEnv.plain ch).syms, (LVar.resolveWith LinkEnv.plain ch).objDefs s = [] := by
     intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil, keepFirstCommon_nil]
-  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rcases hch with rfl | rfl <;> decide⟩
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rcases hch with rfl | rfl <;> decide⟩
   · rcases hch with rfl | rfl <;> decide
   · rcases hch with rfl | rfl <;> decide
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
@@ -1689,6 +1691,7 @@ theorem var_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LVar.r
   all_goals first
     | (intro s hs d hd; rw [ho s hs] at hd; cases hd)
     | (intro s hs d hd; rw [hod s hs] at hd; cases hd)
+    | (intro s hs _ d hd; rw [ho s hs] at hd; cases hd)
     | (rcases hch with rfl | rfl <;> decide)
     | (apply tlsNoRef_of; rcases hch with rfl | rfl <;> decide)
 
@@ -2419,7 +2422,7 @@ theorem noreturn_alias_links : ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolve
   have hod : ∀ s ∈ ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).syms,
       ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).objDefs s = [] := by
     intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil, keepFirstCommon_nil]
-  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · decide
   · decide
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
@@ -2440,6 +2443,7 @@ theorem noreturn_alias_links : ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolve
   all_goals first
     | (intro s hs d hd; rw [ho s hs] at hd; cases hd)
     | (intro s hs d hd; rw [hod s hs] at hd; cases hd)
+    | (intro s hs _ d hd; rw [ho s hs] at hd; cases hd)
     | decide
     | (apply tlsNoRef_of; decide)
 
@@ -3468,7 +3472,7 @@ theorem lp'_wf : LP'.WF := by
   have hs : LP'.syms = [⟨none, "p"⟩] := by decide
   have hfd : (LP'.funDecls ⟨none, "p"⟩).isEmpty = true := by decide
   have hfD : (LP'.funDefs ⟨none, "p"⟩).isEmpty = true := by decide
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · decide
   all_goals first
     | (apply tlsNoRef_of; decide)
@@ -3485,7 +3489,16 @@ theorem lp'_wf : LP'.WF := by
     | (intro d hd _
        have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, (objSize LP'.target (LP'.comps d.1) d.2.type.ty).isSome := by
          decide
-       exact key d hd)
+       exact .inl (key d hd))
+    | (intro d hd _ d' _ e n he _
+       have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, (objSize LP'.target (LP'.comps d.1) d.2.type.ty).isSome := by
+         decide
+       exact absurd he (VerifiedCC.C.incElemSize_ne_some (key d hd)))
+    | (intro d hd _ hi
+       have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, (objSize LP'.target (LP'.comps d.1) d.2.type.ty).isSome := by
+         decide
+       exact absurd hi (VerifiedCC.C.not_incElem (key d hd)))
+    | (intro h; exact absurd h (by decide))
     | (have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, ∀ d' ∈ LP'.objDecls ⟨none, "p"⟩,
           objSize LP'.target (LP'.comps d.1) d.2.type.ty = objSize LP'.target (LP'.comps d'.1) d'.2.type.ty := by
         decide

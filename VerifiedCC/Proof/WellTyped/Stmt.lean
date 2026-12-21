@@ -148,7 +148,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
       · split at h
         · rw [List.mem_singleton] at h; subst h; exact init_zero hO hv
         · cases h
-      · refine initStep_of hS hO.target (hO.good v hv) (hO.obj v hv) (hst st h) (hcs st h) (hms st h) ?_
+      · refine initStep_of hS hO.target (hO.good v hv) (hO.obj v hv) (hO.size v hv) (hst st h) (hcs st h) (hms st h) ?_
         intro s hs
         have harr : C.stepArrRefs steps = C.stepListRefs steps.toList := by cases steps; rfl
         exact hr s (by simp only [C.stmtRefs, harr]; exact stepListRefs_mem h s hs)

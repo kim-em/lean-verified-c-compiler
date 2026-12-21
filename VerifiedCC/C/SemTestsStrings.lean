@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.DeclType
 import VerifiedCCSpec.C.Step
 import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
@@ -228,12 +229,12 @@ theorem str_links : LX.WF := by
     intro u P hP g _ _ _ _ _ g' hg' _
     rcases u with _ | u <;> simp [LX] at hP
     subst hP; simp [unitS] at hg'; subst hg'; rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP; simp only [LX, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
     implies_true, List.length_nil, List.length_singleton]
-  all_goals first | decide | trivial | exact ⟨trivial, Linked.compatTy_none (by decide)⟩ |
+  all_goals first | (exact .inl (by decide)) | (intro _ _ _ he _; exact absurd he (VerifiedCC.C.incElemSize_ne_some (by decide))) | (intro _ he; exact absurd he (VerifiedCC.C.not_incElem (by decide))) | (intro _ _; decide) | decide | trivial | exact ⟨trivial, Linked.compatTy_none (by decide)⟩ |
     (intro i hi sym off hm b s' hr hb _ _
      simp only [gP, Option.some.injEq] at hi; subst hi
      simp only [List.mem_cons, List.not_mem_nil, or_false, DataItem.addr.injEq] at hm
@@ -242,7 +243,8 @@ theorem str_links : LX.WF := by
      rw [h1] at hr; cases hr; rw [hs] at hb; cases hb) |
     exact fun _ => rfl | (intro n n' h h'; rw [h] at h'; exact Option.some.inj h') |
     (intro h; exact absurd h (by decide)) |
-    (intro n hn; obtain rfl : n = 8 := Option.some.inj (hn.symm.trans rfl); exact ⟨fragsOf 1, by decide, rfl⟩)
+    (intro n hn; obtain rfl : n = 8 := Option.some.inj (hn.symm.trans rfl); exact ⟨fragsOf 1, by decide, rfl⟩) |
+    ((repeat' (first | apply And.intro | intro _)) <;> first | exact .inl (by decide) | exact absurd ‹VerifiedCC.C.incElemSize _ _ _ = some _› (VerifiedCC.C.incElemSize_ne_some (by decide)) | exact absurd ‹(VerifiedCC.C.incElemSize _ _ _).isSome = true› (VerifiedCC.C.not_incElem (by decide)) | decide)
 
 /-- `p`'s block: a writable pointer object holding the literal's address. -/
 def bP : Block :=

@@ -743,6 +743,20 @@ def QualType.compObject? : QualType → Option (Nat × Nat)
     if sliceQuals q && sliceQuals q' && n > 0 then some (c, n) else none
   | _ => none
 
+/-- The element type of an array of unknown length whose elements are
+of an object type of the slice that is no structure or union
+(`QualType.object?`: a scalar, or a fixed array of them), with the
+slice's qualifiers: the type of a declaration `extern T a[];` that is
+no definition (C17 6.7.6.2p4; issue #1207). The array stays incomplete
+in the unit; its extent is its definition's in another unit
+(`C.Linked.WF.envSized`, `C.Linked.WF.elemDiv`). Its decay (`a`,
+`a[i]`) is in the slice (`checkConv`), `&a` is not (#1220), and an
+array of unknown length of structures or unions is not yet either
+(#1233). -/
+def QualType.incArrElem? : QualType → Option QualType
+  | .mk (.array e .incomplete) q _ => if sliceQuals q && (QualType.object? e).isSome then some e else none
+  | _ => none
+
 /-- The type is `void`, unqualified. -/
 def isVoidTy : QualType → Bool
   | .mk .void q _ => plainQuals q
@@ -885,6 +899,14 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
         "(only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
     | false => typeReject loc what q
       "(only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
+
+/-- A global's or a variable's designator type: an object type of the
+slice (`checkObjTy`), or, for a global declared as an array of unknown
+length, that type (`QualType.incArrElem?`; issue #1207). -/
+def checkDesigTy (loc : SrcPos) (what : String) (node : ExprNode) (q : QualType) (floats : Bool := false) : Result :=
+  match node, QualType.incArrElem? q with
+  | .var (.global _ none), some _ => ok
+  | _, _ => checkObjTy loc what q floats
 
 /-- Check a parameter or result type of a function: a slice type
 (`checkTy`), and not one holding a pointer to a function (fn-ptr F3b's:
@@ -1305,7 +1327,13 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
     -- The operand is a designator of array type (`checkExpr` checks it),
     -- and the result a pointer to its element: a slice type, or since
     -- aggregates PR C an array of them (`QualType.elem?`: `int a[2][3]`
-    -- decays to `int (*)[3]`, C17 6.3.2.1p3).
+    -- decays to `int (*)[3]`, C17 6.3.2.1p3). An array of unknown length
+    -- (`extern int a[];`, `QualType.incArrElem?`, issue #1207) decays
+    -- likewise to a pointer to its element.
+    match QualType.incArrElem? src, QualType.slice? dst with
+    | some e, some (.ptr e') => if QualType.elem? e == some e' then ok else
+        reject "slice.conv" loc "an array-to-pointer decay to another type"
+    | _, _ =>
     match QualType.object?  src, QualType.slice? dst with
     | some _, some (.ptr e') => match src with
       | .mk (.array e (.fixed _)) _ _ => if QualType.elem? e == some e' then ok else
@@ -2072,6 +2100,8 @@ def refusedOpWhy (loc : SrcPos) (ty : QualType) : ExprNode → Result
   | .addrOf e =>
     match e.ty.ty with
     | .function _ => reject "slice.expr" loc "the address of a function ('&f') is outside the slice until fn-ptr F3b (a function designator decays to its address without '&')"
+    | .array _ .incomplete => reject "slice.expr" loc
+        s!"the address of an array of unknown size ('&a', of type '{QualType.show ty}') is outside the slice (issue #1220); its decay ('a', 'a[i]') is in it"
     | _ => ok
   | _ => ok
 
@@ -2129,7 +2159,7 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
       match node with
       -- A string literal designates its array object (`C.Red.stringLit`;
       -- the unit's literals are checked by `checkStrings`).
-      | .var _ | .deref .. | .member _ _ _ | .stringLit _ => checkObjTy loc (ExprNode.what node) ty ++ checkNode loc ty node
+      | .var _ | .deref .. | .member _ _ _ | .stringLit _ => checkDesigTy loc (ExprNode.what node) node ty ++ checkNode loc ty node
       -- Its value (the destination, a `void *`) is admitted only where it is
       -- discarded: an intake policy (the lowering gives it, as `Red.memcpy`
       -- does), kept from before `void *` was a slice type.
@@ -2155,7 +2185,7 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
     | none =>
       match node with
       | .var _ | .deref .. | .member _ _ _ | .stringLit _ =>
-        checkObjTy loc (ExprNode.what node) ty true ++ checkNode loc ty node true
+        checkDesigTy loc (ExprNode.what node) node ty true ++ checkNode loc ty node true
       | .builtin .memcpy .. =>
         if discarded then checkNode loc ty node true else
           reject "slice.expr" loc
@@ -3558,7 +3588,10 @@ end
 
 def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
   let what := s!"the global '{g.name}'"
-  checkObjTy g.loc what g.type floats ++ checkAlign g.loc what g.type g.align floats ++ checkAttrs g.loc what g.attrs ++
+  -- A declaration of an array of unknown length (`extern int a[];`,
+  -- `QualType.incArrElem?`, issue #1207), whose extent is its definition's.
+  (if g.status == .declaration && (QualType.incArrElem? g.type).isSome then ok else checkObjTy g.loc what g.type floats) ++
+    checkAlign g.loc what g.type g.align floats ++ checkAttrs g.loc what g.attrs ++
   (if g.threadLocal then
     reject "slice.global" g.loc s!"{what} is thread-local; thread-local storage is a later slice" else ok) ++
   -- A common symbol (GCC's `common` attribute): the semantics merges the
@@ -5695,6 +5728,89 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
     | some b => acc ++ d72Stmt p.composites (confinedParam p) (Stmt.addrLocals b.body) b.body
     | none => acc) ok
 
+mutual
+/-- The globals a designator of an array type of unknown length names
+(`var (.global s _)` of type `T[]`), at any depth of the expression, as
+`C.exprRefs` walks it (#1207, #1234). -/
+def incArrRefs : Expr → List String
+  | .mk n ty _ _ =>
+    (match n, ty.ty with
+      | .var (.global s _), .array _ .incomplete => [s]
+      | _, _ => []) ++ incArrNodeRefs n
+
+def incArrNodeRefs : ExprNode → List String
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => []
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ _ => incArrRefs e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
+      incArrRefs a ++ incArrRefs b
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ =>
+      incArrRefs a ++ incArrRefs b ++ incArrRefs c
+  | .call f args _ _ => incArrRefs f ++ incArrListRefs args.toList
+  | .builtin _ args _ _ => incArrListRefs args.toList
+  | .compoundLit _ steps => incArrStepRefs steps.toList
+  | .stmtExpr _ body v => incArrStmtListRefs body.toList ++ incArrOptRefs v
+
+def incArrListRefs : List Expr → List String
+  | [] => []
+  | e :: es => incArrRefs e ++ incArrListRefs es
+
+def incArrOptRefs : Option Expr → List String
+  | none => []
+  | some e => incArrRefs e
+
+def incArrStepRefs : List InitStep → List String
+  | [] => []
+  | .store _ e :: st => incArrRefs e ++ incArrStepRefs st
+  | _ :: st => incArrStepRefs st
+
+def incArrStmtRefs : Stmt → List String
+  | .expr e => incArrRefs e
+  | .init _ steps => incArrStepRefs steps.toList
+  | .block _ body => incArrStmtListRefs body.toList
+  | .ite c t e => incArrRefs c ++ incArrStmtRefs t ++ incArrStmtRefs e
+  | .while c b | .switch c b => incArrRefs c ++ incArrStmtRefs b
+  | .doWhile b c => incArrStmtRefs b ++ incArrRefs c
+  | .for c st b _ => incArrOptRefs c ++ incArrOptRefs st ++ incArrStmtRefs b
+  | .case _ _ b | .default b | .label _ b => incArrStmtRefs b
+  | .ret e => incArrOptRefs e
+  | .vlaBound _ e | .vlaAlloc _ e _ => incArrRefs e
+  | .vlaExit _ j => incArrStmtRefs j
+  | .asm _ outs ins => incArrListRefs outs.toList ++ incArrListRefs ins.toList
+  | .computedGoto e => incArrRefs e
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => []
+
+def incArrStmtListRefs : List Stmt → List String
+  | [] => []
+  | st :: ss => incArrStmtRefs st ++ incArrStmtListRefs ss
+end
+
+/-- **A designator of an array of unknown length names a global with
+external linkage** (#1207, #1234): `static T a[];`, a tentative definition
+with internal linkage of an incomplete type (C17 6.9.2p3, undefined), is
+refused where a use sees its incomplete type, also when a later
+definition in the unit completes it. The frontend merges the two (or
+completes a lone one with one element, as GCC does); whether to give it
+that meaning is #1234's question. The function bodies' designators and
+those of the static initialisers' scalar expressions are looked at. -/
+def checkIncArrLinkage (p : Program) : Result :=
+  let uses := p.functions.toList.flatMap (fun f => match f.body with
+      | some b => incArrStmtRefs b.body
+      | none => []) ++
+    p.globals.toList.flatMap (fun g => match g.init with
+      | some i => incArrListRefs (VerifiedCC.C.staticScalars i.typed)
+      | none => [])
+  p.globals.toList.foldl (fun acc g =>
+    if g.linkage != .external && uses.contains g.symbol then acc ++ reject "slice.expr" g.loc
+      s!"the array '{g.name}' is used with a type of unknown size but has no external linkage (a tentative definition 'static T a[];' of incomplete type, C17 6.9.2p3), outside the slice (issue #1234)"
+    else acc) ok
+
 /-- **No incomplete entry with members**: in the table the frontend saves
 after elaboration, an entry left incomplete (a structure or union
 declared and never defined, C17 6.7.2.3p7-9; complete at the end of its
@@ -5939,7 +6055,7 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
     (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections) ++
-    (checkIncomplete p).rejections ++ (checkMayAlias p).rejections
+    (checkIncomplete p).rejections ++ (checkMayAlias p ++ checkIncArrLinkage p).rejections
 
 /-- **The intake's decision for the language the compiler accepts**:
 `checkAt` with the floats slice. This is the one place the slice's

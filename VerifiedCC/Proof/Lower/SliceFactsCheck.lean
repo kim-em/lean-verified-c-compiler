@@ -413,4 +413,26 @@ theorem object_of_slice {q : QualType} {t : Ty} (h : QualType.slice? q = some t)
 
 end SliceCheck
 
+/-- The type `QualType.incArrElem?` admits (an array of unknown length of
+elements of an object type of the slice, #1207) has an element size
+(`C.incElemSize`). -/
+theorem incElemSize_of_incArrElem {q : QualType} (h : (QualType.incArrElem? q).isSome = true) (cs : Array Composite) :
+    (C.incElemSize Target.x86_64_linux cs q.ty).isSome = true := by
+  obtain ⟨t, qs, w⟩ := q
+  cases t
+  case array e len =>
+    cases len <;> simp only [QualType.incArrElem?, Option.isSome_none, Bool.false_eq_true] at h
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      obtain ⟨⟨τ, n⟩, ho⟩ := Option.isSome_iff_exists.1 hc.2
+      obtain ⟨hn, hs⟩ := SliceCheck.object_size ho
+      have := Nat.mul_pos hn (Lower.SliceCheck.ty_size_pos τ)
+      have he := hs cs
+      simp only [QualType.ty, C.incElemSize, Option.isSome_filter]
+      change Option.any _ (C.objSize Target.x86_64_linux cs e.ty) = true
+      rw [he]; simp [this]
+    · cases h
+  all_goals simp [QualType.incArrElem?] at h
+
 end VerifiedCC.Proof.Lower

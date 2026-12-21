@@ -1197,7 +1197,11 @@ signature of the slice (`usedDeclsOk`), every
 global object the unit defines, or declares and uses (`C.usedSyms`, as
 `Lower.unit` keeps them: the objects that get a startup block or reach
 the lowering), has a type of positive size (C17 6.7.6.2p1: an array's
-length is greater than zero, so `int a[0]` is a constraint violation).
+length is greater than zero, so `int a[0]` is a constraint violation),
+or, when it is a declaration and no definition, is an array of unknown
+length of elements of positive size (`C.incElemSize`, `extern int a[];`,
+C17 6.7.6.2p4, issue #1207), whose extent is its definition's in
+another unit (`C.Linked.WF.envSized` refuses one no unit defines).
 (Every global's alignment being a positive power of two is the source
 restriction `Bounds.alignPow2`: the frontend's `WellTyped` does not
 state it, so it is not a typing fact; PR 21's fourth review.) An unused declaration takes no part in the program, so it
@@ -1209,7 +1213,8 @@ def checkAt (floats : Bool) (p : Program) (vla : Bool := false) : Bool :=
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
   (p.functions.toList.map (·.symbol)).Nodup &&
   (p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol).all
-    (fun g => (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·)) &&
+    (fun g => (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·) ||
+      (g.status == .declaration && (C.incElemSize Target.x86_64_linux p.composites g.type.ty).isSome)) &&
   p.functions.toList.all (fun f => match f.body with
     | some b => func Target.x86_64_linux p f b floats vla
     | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) &&

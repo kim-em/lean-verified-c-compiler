@@ -50,16 +50,19 @@ theorem gs_get {u : Nat} {U : Lc.Unit} (hU : lcs[u]? = some U) : (middles os lcs
   middles_get hU
 
 omit [Profiles ps] in
-/-- A kept object of a unit is a lowered global of its symbol, of its type's size. -/
+/-- A kept object of a unit, a definition or of positive size, is a
+lowered global of its symbol, of its type's size. -/
 theorem global_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {g : GlobalVar} (hg : g ∈ P.globals.toList) (hk : kept P g = true) {n : Nat}
-    (hn : C.objSize Target.x86_64_linux P.composites g.type.ty = some n) :
+    (hn : C.objSize Target.x86_64_linux P.composites g.type.ty = some n) (hp : g.status ≠ .declaration ∨ 0 < n) :
     (C.symOf u g.symbol g.linkage, n) ∈ Bridge.symsOf (middles os lcs) := by
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hk
-  obtain ⟨hname, hsz, -, -⟩ := global_ok hgy
+  obtain ⟨hname, -, -, hini⟩ := global_ok hgy
+  have hsz := Proof.Iface.global_size hgy (by rw [hn]; rfl)
   rw [hn] at hsz; cases hsz
   have := Bridge.global_mem_symsOf (gs := middles os lcs) (gs_get hU) (y := y) ((middleAt_globals _ U).symm ▸ hy)
+    (hp.imp hini.2 id)
   rwa [hname, cfg_symOfRef_refOf] at this
 
 omit [Profiles ps] in
@@ -81,7 +84,7 @@ theorem lit_symsOf (hl : ps.mapM lower = .ok lcs) {L : C.Linked} (hu : L.units =
   obtain ⟨P, hP, hd⟩ := Proof.Lower.strs_mem hx
   rw [hu] at hP
   obtain ⟨U, hU, -, hy⟩ := lit_global hl hP hd
-  exact Bridge.global_mem_symsOf (gs := middles os lcs) (gs_get hU) ((middleAt_globals _ U).symm ▸ hy)
+  exact Bridge.global_mem_symsOf (gs := middles os lcs) (gs_get hU) ((middleAt_globals _ U).symm ▸ hy) (.inl rfl)
 
 omit [Profiles ps] in
 /-- A defined function of a unit is a lowered function of its symbol. -/
@@ -178,15 +181,23 @@ theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     obtain ⟨hdecl, hst⟩ := objDefs_mem (hd ▸ List.mem_singleton_self _)
     obtain ⟨P, hP, hg, rfl⟩ := objDecls_inv hdecl
     rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP] at hsz
-    exact global_symsOf hl hP hg (kept_of_def hst) hsz
-  | objEnv hmem _ hsizes =>
+    exact global_symsOf hl hP hg (kept_of_def hst) hsz (.inl hst)
+  | objEnv hmem hdefs hsizes =>
     obtain ⟨u, P, hP, ⟨g, hg, hk, rfl⟩ | ⟨f, hf, -, rfl⟩⟩ := sym_source hs
     · obtain ⟨U, -, hlow⟩ := lower_get_left hl hP
       have ht := (lower_ok hlow).2.1
-      obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1
-        (Option.isSome_of_any (VerifiedCC.Frontend.TypedAt.globalSize (fl := true) ht g hg hk))
+      -- No unit defines it: its used declaration has a size (`C.Linked.WF.envSized`).
+      have hu : (srcL ps).DeclUsed (u, g) := by
+        unfold kept at hk
+        rcases Bool.or_eq_true_iff.1 hk with h | h
+        · exact .inl (fun he => by rw [he] at h; exact absurd h (by decide))
+        · exact .inr ⟨P, hP, List.contains_iff_mem.1 h⟩
+      have hes := hwf.envSized _ hs hdefs (u, g) (mem_objDecls hP hg) hu
+      rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP] at hes
+      obtain ⟨n, hn, hpos⟩ := (Option.any_eq_true _ _).1
+        (VerifiedCC.Frontend.TypedAt.globalSize_sized (fl := true) ht hg hk hes)
       rw [hsizes _ (mem_objDecls hP hg) n (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hn)]
-      exact global_symsOf hl hP hg hk hn
+      exact global_symsOf hl hP hg hk hn (.inr (by simpa using hpos))
     · exfalso
       rcases hwf.oneKind _ hs with h | h
       · rw [h] at hmem; cases hmem

@@ -2765,24 +2765,49 @@ such a member is not refused (`struct T { struct S s; int x; } t = {.x
 is not an object type of the slice as an object's own type
 (`Slice.QualType.object?`; as a member, see above), nor is a pointer to
 an array of them a slice type (`Slice.QualType.elem?`).
-**No objects of incomplete array type.** An array of unknown length
-(`extern int a[];`, `extern int m[][3];`, `extern struct S s[];`) is not
-a declared type of the semantics (`DeclTypeOK` asks a size, `objSize`;
-`SemTestsR2.extern_array_refused`); a declaration of it its unit uses
-fails the link check, also where another unit defines the object
-(`int m[2][3]`, a compatible type, 6.7.6.2p6), and the intake refuses
-its uses (its decay and `&a`, `slice.conv` and `slice.type`;
-tests/intake/reject/extern-incomplete-array.c). An unused declaration of
-one may still sit beside a sized declaration of the object, which gives
-the size. The reason is the image (#1107): nothing ties the size of the
-environment's block of an object no declaration sizes to its foreign
-definition (`Main.ImageMem` ties its bytes and its address to the image,
-not its size), so a startup memory with a block shorter than the
-definition would be an initial state the statements may choose, from
-which a defined access past its end is undefined. Admitting such
-objects first requires tying that block's size to the image's symbol
-size in `ImageMem`, a change to VerifiedCCSpec/Correctness.lean, with the
-loader assumption's matching fit (`Open.LinkLoaded`). Arrays of variable
+**Objects of incomplete array type** (#1207). A declaration of an array
+of unknown length whose elements have a size (`extern int a[];`,
+`extern int m[][3];`; `incElemSize`) is a declared type of the
+semantics (`DeclTypeOK`; `SemTestsR2.extern_array_declType`). Its type
+stays incomplete in the declaring unit (C17 6.2.5p22); the object is
+the one the link resolves the symbol to, whose block
+`InitBlock.objUnit` sizes from the definition, of a complete compatible
+type (6.7.6.2p4, 6.2.7p2, `Linked.WF.defTypes`), so beside `int
+a[10]`, `a[9]` reads the definition's last element and `a[10]` is past
+its end. The element's size divides the definition's
+(`Linked.WF.elemDiv`, which compatibility already implies). Four model
+restrictions remain, each a refusal, not a meaning:
+- a used declaration of one that no C unit compiled here defines (its
+  definition a C library's, an assembly file's or another compiler's):
+  the link check refuses it (`Linked.WF.envSized`;
+  `SemTestsR2.extern_array_env_refused`). Nothing ties the size of the
+  environment's block of an object no declaration sizes to its foreign
+  definition (`Main.ImageMem` ties its bytes and its address to the
+  image, not its size; #1107), so a startup memory with a block shorter
+  than the definition would be an initial state the statements may
+  choose, from which a defined access past its end would be undefined.
+  Admitting it requires tying that block's size to the image's symbol
+  size in `ImageMem`, a change to VerifiedCCSpec/Correctness.lean, with
+  the loader assumption's matching fit (`Open.LinkLoaded`): #1207's PR
+  2 (decision 193); linker-defined arrays (`__ehdr_start[]`) are #1221.
+  An unused declaration of one may still sit beside a sized declaration
+  of the object, which gives the size;
+- a used one with a volatile part (`extern volatile int v[];`), also
+  beside a definition (`Linked.WF.volSized`; the intake refuses volatile
+  objects too, milestone 4): a unit's volatile bytes
+  come from its own declarations' types, and taking such an array's
+  from its definition is #1207's PR 3;
+- the address of the whole array (`&a`, of type `int (*)[]`), which
+  the intake refuses (tests/intake/reject/extern-incomplete-array-addr.c,
+  #1220); its decay (`a`, `a[i]`) is in the slice. The intake admits
+  such a declaration only of elements that are object types of the
+  slice (`Slice.QualType.incArrElem?`), not yet of structures or
+  unions, which the link check admits (#1233);
+- a use of incomplete array type of a global without external linkage,
+  as `static T a[];` before its definition in the unit (a tentative
+  definition of incomplete type, undefined by C17 6.9.2p3; GCC completes
+  it): the intake refuses it (`Slice.checkIncArrLinkage`, #1234).
+Arrays of variable
 length are the VLA slice's.
 <a id="c17-168"></a>*Less defined than C17 (6.2.7p2, 6.7.2.2p4): kept out by* `slice.type` (an enumerated type is no type of the slice, `CType.slice?`, so a used declaration of one is refused; an unused one is never accessed by the units). `InitBlock.objEnv` sizes an environment object's block only from `objSize` of its declarations, which gives no size for an enumerated type, so an object no unit defines declared only as `extern enum E a[4];` may have a block of any positive size, 4 bytes say, and an access to `a[3]` would be undefined; fix: size it by `typedSize` ([#987](https://github.com/kim-em/lean-verified-c-compiler/issues/987)).
 
@@ -11111,8 +11136,9 @@ symbol in the program (6.9p5), as `Linked.objDefs` counts them
 (*Common symbols*); a symbol is an object or a function, not
 both; all declarations of a symbol have compatible types (6.2.7p2), with
 identical qualifiers for objects (6.7.3p10); objects are declared with a
-type of the slice, with a size (so not as an array of unknown length,
-*No objects of incomplete array type*), except a declaration its unit does
+type of the slice, with a size or as an array of unknown length of
+elements with one that a C unit defines (*Objects of incomplete array
+type*), except a declaration its unit does
 not use (`Linked.DeclUsed`), which may have any type, `struct s;
 extern struct s g;` included (6.7.2.3p8), as long as it is compatible
 with the others and its alignment divides the definition's (C17
@@ -12675,8 +12701,8 @@ static storage duration are initialised before program startup):
   bit-field, 6.7.9p9), so more defined than C (*Structures and unions*,
   *Padding*); the size is `objSize` with the defining unit's table. <a id="c17-76"></a>*More defined than C17 (6.7.9p9, 6.7.9p10, 6.2.6.1p6): forbids* emitting other values for those bytes, or folding a character read of one to a value other than zero: the padding of an explicitly initialised object (an implicitly initialised object's padding is zero under 6.7.9p10 already), and, for any static union, the bytes beyond its initialised member (the first named member when 6.7.9p10 initialises it implicitly, the designated one otherwise), which 6.2.6.1p7 leaves unspecified (`static union { unsigned char c; unsigned char a[2]; } u;`, the second byte of `a`; with `= { .a = {1, 2} }` that byte is initialised to 2 and not in the tail);
 * an object no unit defines (`extern`), owned by the environment, of the
-  size its declarations give (a used one gives it: there is no object
-  of incomplete array type, *No objects of incomplete array type*),
+  size its declarations give (a used one gives it: there is no such
+  object of incomplete array type, *Objects of incomplete array type*),
   aligned for every declaration (6.7.5p8: `_Alignas(32) extern int x;`
   in one unit and `extern int x;` in another give an alignment of 32,
   `env_obj_align_all_decls`), read-only if its type is `const`;
@@ -17736,7 +17762,7 @@ assignment, the event of a callback that is undefined, typed static
 initialisers, indirection before array decay, K&R parameters on entry
 and against prototypes, external calls against the definition's type,
 callbacks into K&R definitions, out-of-range placements at
-pointer-to-integer conversions, the refusal of external incomplete arrays,
+pointer-to-integer conversions, external incomplete arrays (a declared type; refused with no defining unit),
 unresolved internal-linkage references, impossible reads, contracts and
 divergence, and contracts and observable I/O.
 `VerifiedCC/C/SemTestsConvAlign.lean` covers the alignment a checked

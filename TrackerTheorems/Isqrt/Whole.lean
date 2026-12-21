@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.DeclType
 import TrackerTheorems.Isqrt.Main
 import TrackerTheorems.Isqrt.Spec
 import TrackerTheorems.Top.Startup
@@ -201,6 +202,9 @@ theorem linked_wf : (linked o).WF where
     · rw [funDefs_pu]; rfl
     · cases hu
   objTypes := by intro s hs d hd; exact (objDecls_cases o hs hd).elim
+  elemDiv := by intro s hs d hd; exact (objDecls_cases o hs hd).elim
+  envSized := by intro s hs _ d hd; exact (objDecls_cases o hs hd).elim
+  volSized := by intro s hs d hd; exact (objDecls_cases o hs hd).elim
   defTypes := by intro s hs d hd; rw [objDefs_nil o hs] at hd; cases hd
   sameSize := by intro s hs d hd; exact (objDecls_cases o hs hd).elim
   tlsAgree := by intro s hs d hd; exact (objDecls_cases o hs hd).elim

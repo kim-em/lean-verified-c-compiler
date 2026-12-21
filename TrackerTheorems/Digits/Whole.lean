@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.DeclType
 import TrackerTheorems.Digits.Main
 import TrackerTheorems.Digits.Start
 import TrackerTheorems.Top.Startup
@@ -186,7 +187,22 @@ theorem linked_wf : (linked o).WF where
     rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first | (simp; done) | cases hu
   objTypes := by
     intro s hs d hd _
-    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> unfold VerifiedCC.C.DeclTypeOK <;>
+    refine .inl ?_
+    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> 
+      simp only [objSize_buf o, objSize_len o, objSize_pend o] <;> rfl
+  elemDiv := by
+    intro s hs d hd _ _ _ e _ he _
+    refine absurd he (VerifiedCC.C.incElemSize_ne_some ?_)
+    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> 
+      simp only [objSize_buf o, objSize_len o, objSize_pend o] <;> rfl
+  envSized := by
+    intro s hs _ d hd _
+    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> 
+      simp only [objSize_buf o, objSize_len o, objSize_pend o] <;> rfl
+  volSized := by
+    intro s hs d hd _ he
+    refine absurd he (VerifiedCC.C.not_incElem ?_)
+    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> 
       simp only [objSize_buf o, objSize_len o, objSize_pend o] <;> rfl
   defTypes := by
     intro s hs d hd

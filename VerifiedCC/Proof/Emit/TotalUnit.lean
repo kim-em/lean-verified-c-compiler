@@ -751,7 +751,8 @@ theorem align_of (hs : Slice.InSlice p) (hb : Bounds p) (ht : Typed p)
   rcases mglobal_src hu hy hi with ⟨g, hg, hk, hgy, hd, hit⟩ | ⟨d, hd, rfl, rfl⟩
   rotate_left
   · exact lit_align hs.strings hd
-  obtain ⟨-, hsz, hal, -⟩ := global_ok hgy
+  obtain ⟨-, -, hal, -⟩ := global_ok hgy
+  have hsz := Proof.Iface.global_size_def hgy hd
   have hpow := bounds_aligns hb
   simp only [Bounds.alignPow2, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hpow
   have hp := (hpow g hg).2

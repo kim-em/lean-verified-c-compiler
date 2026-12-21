@@ -451,7 +451,7 @@ def readOnly (x : Nat) : Bool :=
 `Bridge.symsOf` for `Cfg` units). -/
 def symsOf : List (C.Sym × Nat) :=
   P.zipIdx.flatMap fun (g, u) =>
-    g.globals.map (fun x => (Cfg.symOfRef u x.name, x.size)) ++
+    (g.globals.filter (fun x => x.init.isSome || 0 < x.size)).map (fun x => (Cfg.symOfRef u x.name, x.size)) ++
       g.decls.map (fun d => (Cfg.symOfRef u d.name, 1)) ++ g.funcs.map (fun f => (Cfg.symOfRef u f.name, 1))
 
 /-- The bytes a program store may write, with the environment's live

@@ -1007,9 +1007,12 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
   definition). -/
   objLocalDef : ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ms[u]? = some un → y ∈ un.globals →
     y.name.internal = true → ∃ y' ∈ un.globals, y'.name = y.name ∧ y'.init.isSome
-  /-- The declarations of one object have one size (`C.Linked.WF.sameObjType`). -/
+  /-- The declarations of one object have one size (`C.Linked.WF.sameObjType`),
+  but for a declaration of an array of unknown size (`C.incElemSize`,
+  #1207), lowered with size `0`: its extent is its definition's. -/
   sameSize : ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
-    y ∈ un.globals → y' ∈ un'.globals → Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y.size = y'.size
+    y ∈ un.globals → y' ∈ un'.globals → (y.init.isSome = true ∨ 0 < y.size) → (y'.init.isSome = true ∨ 0 < y'.size) →
+    Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y.size = y'.size
   /-- Every declaration's alignment is positive and divides the
   definition's (`C.Linked.WF.alignDef`). -/
   alignDiv : ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
