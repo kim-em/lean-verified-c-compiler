@@ -135,6 +135,17 @@ theorem groupBy_getD {α : Type} (key : α → Label) (n : Label) :
 def groupByK {α κ : Type} [BEq κ] [Hashable κ] (key : α → κ) (xs : List α) : Std.HashMap κ (List α) :=
   xs.foldr (fun x m => m.insert (key x) (x :: m.getD (key x) [])) {}
 
+theorem groupByK_getD {α κ : Type} [BEq κ] [Hashable κ] [LawfulBEq κ] (key : α → κ) (k : κ) :
+    ∀ xs : List α, (groupByK key xs).getD k [] = xs.filter (key · == k)
+  | [] => by simp [groupByK]
+  | x :: xs => by
+    have ih := groupByK_getD key k xs
+    simp only [groupByK, List.foldr_cons] at ih ⊢
+    rw [Std.HashMap.getD_insert, List.filter_cons]
+    by_cases h : key x = k
+    · subst h; simp [ih]
+    · simp [h, ih]
+
 /-- Whether the elements of `xs` are distinct, in one pass
 (`nodup_of_distinctB`). -/
 def distinctB {α : Type} [BEq α] [Hashable α] (xs : List α) : Bool :=
@@ -1119,6 +1130,9 @@ def phase4Name (f : Elf.File) (m : Std.HashMap Label Int64) (isExt : Label → B
     (cm : Std.HashMap Nat Nat) (byName : Std.HashMap Label (List WRow))
     (g : Gathered) (k : Nat) (n : Label) : List Problem :=
   if indexCanon idx n != witnessCanonIdx cm byName n then [.commonContribution n] else
+  -- The model's resolution is the one phase 2 predicted, and checked the
+  -- allocation or the placement of.
+  if decide (indexResolution idx n ≠ predictIdx cm byName n) then [.commonContribution n] else
   match indexResolution idx n, g.imageRows[n]? with
   | some (.commonStorage s _), some sym => finalRowProblems m isExt symIdx rIdx hidden n sym s Elf.STT_OBJECT
   | some (.regular x), some sym =>
@@ -1800,9 +1814,215 @@ theorem finalRowProblems_nil {L : Linked} {R : RawImage} {units : List CompiledU
     · cases h
   · cases h
 
+/-- **The common allocation of `n`** (section 5.3, phase 2; COMMONS.md
+section 8), of size `s` and alignment `a`, at the image row `sym`, as
+`allocOf` checks it, in the witness's terms: the image row is in an
+ordinary section; a kept `COMMON` row `r` of the map (the `i`-th) has
+one symbol row of `n`, at the row's address, and holds its extent; the
+common table's one row of `n` is of size `s` and names `r`'s owner,
+which has a common request of `n` among the witness rows `rows`; the
+image section holding the extent is `r`'s output section, writable,
+allocated, `SHT_NOBITS` and not TLS; and the base is aligned to `a`. -/
+structure AllocFact (f : Elf.File) (w : InputWitness) (rows : List WRow) (n : Label) (s a : Nat)
+    (sym : Elf.Symbol) : Prop where
+  ordinary : Elf.SHN_UNDEF < sym.shndx ∧ sym.shndx < Elf.SHN_LORESERVE
+  kept : ∃ r i, w.rows[i]? = some r ∧ r.name = "COMMON" ∧ r.out.isSome = true ∧
+    (∃ y ∈ w.symRows, y.row = i ∧ y.text = n ∧ y.addr = sym.value) ∧
+    r.addr ≤ sym.value ∧ sym.value + s ≤ r.addr + r.size ∧
+    (∃ c, w.allocs.filter (·.name == n) = [c] ∧ c.size = s ∧ c.file = r.owner) ∧
+    (∃ x ∈ rows, x.sym.name = n ∧ x.input = r.owner ∧ ∃ cs ca cl, x.form = .common cs ca cl) ∧
+    ∃ sec, f.sections[sym.shndx]? = some sec ∧ sec.name = r.out.getD "" ∧ sec.addr ≤ sym.value ∧
+      sym.value + s ≤ sec.addr + sec.size ∧ sec.type = Elf.SHT_NOBITS ∧ sec.alloc = true ∧ sec.write = true ∧
+      sec.tls = false
+  aligned : sym.value % a = 0
+
+theorem allocOf_ok {f : Elf.File} {w : InputWitness} {rows : List WRow} {n : Label} {s a b : Nat}
+    {img : Option Elf.Symbol}
+    (h : allocOf f (allocIdx w) (rows.filter (·.sym.name == n)) n s a img = .ok b) :
+    ∃ sym, img = some sym ∧ sym.value = b ∧ AllocFact f w rows n s a sym := by
+  unfold allocOf at h
+  simp only [allocIdx, groupBy_getD] at h
+  split at h
+  rotate_left
+  · simp [throw, throwThe, MonadExceptOf.throw] at h
+  rename_i c hc
+  split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h; done))
+  split at h
+  · split at h
+    · simp [throw, throwThe, MonadExceptOf.throw] at h
+    · have hne : ∀ (p : Bool) (e1 e2 : Problem),
+          (if p = true then throw e1 else throw e2 : Except Problem Nat) ≠ .ok b := by
+        intro p e1 e2; cases p <;> simp [throw, throwThe, MonadExceptOf.throw]
+      exact absurd h (hne _ _ _)
+  rename_i sym
+  split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h; done))
+  rename_i hord
+  split at h
+  rotate_left
+  · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+  rename_i x hkept
+  simp only [pure, Except.pure, bind, Except.bind] at h
+  split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+  rename_i hys
+  split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+  rename_i hext
+  split at h
+  · rename_i y _
+    split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    rename_i hown
+    split at h
+    rotate_left
+    · simp [throw, throwThe, MonadExceptOf.throw] at h
+    rename_i _ sec hsec
+    split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    rename_i hs
+    split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    rename_i htab
+    split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    rename_i hal
+    simp only [Except.ok.injEq] at h
+    subst h
+    refine ⟨sym, rfl, rfl, ?_⟩
+    have hc' : w.allocs.filter (·.name == n) = [c] := by
+      revert hc
+      cases w.allocs.filter (·.name == n) with
+      | nil => simp
+      | cons c' t => cases t with
+        | nil => simp only [Option.some.injEq]; intro hc; rw [hc]
+        | cons _ _ => simp
+    obtain ⟨r, i⟩ := x
+    have hm : (r, i) ∈ [(r, i)] := List.mem_singleton_self _
+    rw [← hkept, List.mem_filter, List.mem_filterMap] at hm
+    obtain ⟨⟨i', -, hi'⟩, hrk⟩ := hm
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hi'
+    obtain ⟨r', hr', rfl, rfl⟩ := hi'
+    simp only [List.getElem?_toArray] at hr'
+    simp only [Bool.and_eq_true, beq_iff_eq] at hrk
+    simp only [groupByK_getD, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hys
+    obtain ⟨hy1, hy2⟩ := hys
+    obtain ⟨y, hy⟩ : ∃ y, y ∈ w.symRows.filter (fun y => (y.row, y.text) == (i', n)) :=
+      List.exists_mem_of_length_pos (by omega)
+    have hya := hy2 y hy
+    rw [List.mem_filter] at hy
+    obtain ⟨hy, hyk⟩ := hy
+    simp only [beq_iff_eq, Prod.mk.injEq] at hyk hya
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hext hord
+    simp only [List.any_eq_true, List.mem_filter, Bool.and_eq_true, beq_iff_eq] at hown
+    obtain ⟨x, ⟨hx, hxn⟩, hxo, hxf⟩ := hown
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.not_eq_true'] at hs
+    simp only [Bool.and_eq_true, beq_iff_eq] at htab
+    simp only [beq_iff_eq] at hal
+    have hxf' : ∃ cs ca cl, x.form = .common cs ca cl := by
+      revert hxf; cases x.form <;> simp
+    exact ⟨hord, ⟨r', i', hr', hrk.2, hrk.1, ⟨y, hy, hyk.1, hyk.2, hya⟩, hext.1, hext.2, ⟨c, hc', htab.1, htab.2⟩,
+      ⟨x, hx, hxn, hxo, hxf'⟩, sec, hsec, hs.1.1.1.1.1.1, hs.1.1.1.1.1.2, hs.1.1.1.1.2, hs.1.1.1.2, hs.1.1.2, hs.1.2,
+      hs.2⟩, hal⟩
+  · split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    rename_i hown
+    split at h
+    rotate_left
+    · simp [throw, throwThe, MonadExceptOf.throw] at h
+    rename_i _ sec hsec
+    split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    rename_i hs
+    split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    rename_i htab
+    split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    rename_i hal
+    simp only [Except.ok.injEq] at h
+    subst h
+    refine ⟨sym, rfl, rfl, ?_⟩
+    have hc' : w.allocs.filter (·.name == n) = [c] := by
+      revert hc
+      cases w.allocs.filter (·.name == n) with
+      | nil => simp
+      | cons c' t => cases t with
+        | nil => simp only [Option.some.injEq]; intro hc; rw [hc]
+        | cons _ _ => simp
+    obtain ⟨r, i⟩ := x
+    have hm : (r, i) ∈ [(r, i)] := List.mem_singleton_self _
+    rw [← hkept, List.mem_filter, List.mem_filterMap] at hm
+    obtain ⟨⟨i', -, hi'⟩, hrk⟩ := hm
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hi'
+    obtain ⟨r', hr', rfl, rfl⟩ := hi'
+    simp only [List.getElem?_toArray] at hr'
+    simp only [Bool.and_eq_true, beq_iff_eq] at hrk
+    simp only [groupByK_getD, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hys
+    obtain ⟨hy1, hy2⟩ := hys
+    obtain ⟨y, hy⟩ : ∃ y, y ∈ w.symRows.filter (fun y => (y.row, y.text) == (i', n)) :=
+      List.exists_mem_of_length_pos (by omega)
+    have hya := hy2 y hy
+    rw [List.mem_filter] at hy
+    obtain ⟨hy, hyk⟩ := hy
+    simp only [beq_iff_eq, Prod.mk.injEq] at hyk hya
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hext hord
+    simp only [List.any_eq_true, List.mem_filter, Bool.and_eq_true, beq_iff_eq] at hown
+    obtain ⟨x, ⟨hx, hxn⟩, hxo, hxf⟩ := hown
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.not_eq_true'] at hs
+    simp only [Bool.and_eq_true, beq_iff_eq] at htab
+    simp only [beq_iff_eq] at hal
+    have hxf' : ∃ cs ca cl, x.form = .common cs ca cl := by
+      revert hxf; cases x.form <;> simp
+    exact ⟨hord, ⟨r', i', hr', hrk.2, hrk.1, ⟨y, hy, hyk.1, hyk.2, hya⟩, hext.1, hext.2, ⟨c, hc', htab.1, htab.2⟩,
+      ⟨x, hx, hxn, hxo, hxf'⟩, sec, hsec, hs.1.1.1.1.1.1, hs.1.1.1.1.1.2, hs.1.1.1.1.2, hs.1.1.1.2, hs.1.1.2, hs.1.2,
+      hs.2⟩, hal⟩
+
+theorem filterMapM_loop_ok {α β ε : Type} {g : α → Except ε (Option β)} :
+    ∀ (xs : List α) (acc ys : List β), List.filterMapM.loop g xs acc = .ok ys → ∀ x ∈ xs, ∃ r, g x = .ok r
+  | [], _, _, _, x, hx => by simp at hx
+  | y :: xs, acc, ys, h, x, hx => by
+    unfold List.filterMapM.loop at h
+    obtain ⟨o, ho, h⟩ := bind_ok h
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact ⟨o, ho⟩
+    · cases o with
+      | none => exact filterMapM_loop_ok xs acc ys h x hx
+      | some b => exact filterMapM_loop_ok xs (b :: acc) ys h x hx
+
+/-- **Every predicted common allocation was checked** (section 5.3,
+phase 2): for each name of ours that the witness predicts common
+storage of size `s` and alignment `a`, its image row is selected and
+`AllocFact` holds of it. -/
+theorem gather_allocs {f : Elf.File} {units : List CompiledUnit} {fnNames : Std.HashSet Label}
+    {w : InputWitness} {objs : List UnitObj} {g : Gathered}
+    (h : gather f units fnNames w objs = .ok g) :
+    ∀ n ∈ ourCommonNames units, ∀ s a, predict g.assoc g.rows n = some (.commonStorage s a) →
+      ∃ sym, g.imageRows[n]? = some sym ∧ AllocFact f w g.rows n s a sym := by
+  unfold gather at h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨rows, -, h⟩ := bind_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨allocs, ha, h⟩ := bind_ok h
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  subst h
+  intro n hn s a hp
+  have ha' := mapError_ok ha
+  unfold List.filterMapM at ha'
+  obtain ⟨r, hr⟩ := filterMapM_loop_ok _ _ _ ha' n hn
+  simp only [predictIdx_eq] at hr
+  simp only at hp
+  rw [hp] at hr
+  obtain ⟨b, hb, -⟩ := bind_ok hr
+  rw [groupBy_getD] at hb
+  obtain ⟨sym, hs, -, hf⟩ := allocOf_ok hb
+  exact ⟨sym, hs, hf⟩
+
 /-- **The storage fact** of `n` (section 5.3, phase 4), keyed by its
 resolution in `L`: for common storage, the image's row of `n` is the
-final row of the allocation's size; for a regular winner, the row the
+final row of the allocation's size, and the allocation is witnessed
+(`AllocFact`: the kept `COMMON` row and its symbol row, the common
+table's owner, the `SHT_NOBITS` output section and extent, and the
+alignment); for a regular winner, the row the
 witness selects by `InputDefId` is in a section of its input, placed at
 `a` in the output section `out`, and the image's row of `n` is at the
 placed `a + value`, in the image section `out` holding the placed
@@ -1814,7 +2034,8 @@ resolution is never accepted. -/
 def StorageFact (f : Elf.File) (R : RawImage) (L : Linked) (units : List CompiledUnit) (w : InputWitness)
     (g : Gathered) (n : Label) : Prop :=
   match L.resolution n with
-  | some (.commonStorage s _) => ∃ sym, g.imageRows[n]? = some sym ∧ FinalRow L R units n sym s Elf.STT_OBJECT
+  | some (.commonStorage s a) => ∃ sym, g.imageRows[n]? = some sym ∧ FinalRow L R units n sym s Elf.STT_OBJECT ∧
+      AllocFact f w g.rows n s a sym
   | some (.regular x) => ∃ r sym sk v isec a out, rowOfId g.assoc g.rows x = some r ∧ g.imageRows[n]? = some sym ∧
       r.sym.place = .section sk v ∧ ((byOccOf w)[r.occ]?).bind (·.secs[secIndexOf r.sym.place]?) = some isec ∧
       g.placed[(r.occ, sk)]? = some (a, out) ∧ sym.value = a + v ∧
@@ -1831,20 +2052,30 @@ theorem phase4Name_nil {f : Elf.File} {R : RawImage} {L : Linked} {units : List 
     (h : phase4Name f (labelMap L) (fun x => ((extMap L)[x]?).isSome) (modelIndex L) (provIndex L) (ownerBases L)
       (L.symbols.foldr (fun d s => s.insert d.name d) {})
       (R.symbols.foldr (fun d s => s.insert d.name d) {}) (Std.HashSet.ofList (units.flatMap (·.hidden)))
-      (byOccOf w) (compOf g.assoc) (groupBy (·.sym.name) g.rows) g units.length n = []) :
+      (byOccOf w) (compOf g.assoc) (groupBy (·.sym.name) g.rows) g units.length n = [])
+    (halloc : ∀ s a, predict g.assoc g.rows n = some (.commonStorage s a) →
+      ∃ sym, g.imageRows[n]? = some sym ∧ AllocFact f w g.rows n s a sym) :
     modelCanon L n = witnessCanon g.assoc g.rows n ∧ StorageFact f R L units w g n := by
   have hm : ∀ l, (labelMap L)[l]? = L.addr l := fun l => congrFun (labelMap_get L) l
   unfold phase4Name at h
-  rw [indexCanon_eq, indexResolution_eq, witnessCanonIdx_eq] at h
+  rw [indexCanon_eq, indexResolution_eq, witnessCanonIdx_eq, predictIdx_eq] at h
   simp only [rowOfIdx_eq] at h
   split at h
   · cases h
   rename_i hc
+  split at h
+  · cases h
+  rename_i hpr
+  simp only [ne_eq, decide_eq_true_eq, Decidable.not_not] at hpr
   refine ⟨by simpa using hc, ?_⟩
   unfold StorageFact
   split at h
-  · rename_i s _ sym hr hi
-    rw [hr]; exact ⟨sym, hi, finalRowProblems_nil h⟩
+  · rename_i s a sym hr hi
+    rw [hr]
+    obtain ⟨sym', hi', haf⟩ := halloc s a (hpr ▸ hr)
+    rw [hi] at hi'
+    cases hi'
+    exact ⟨sym, hi, finalRowProblems_nil h, haf⟩
   · rename_i x sym hr hi
     rw [hr]
     split at h
@@ -2041,7 +2272,7 @@ theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List Co
       have h4' := List.flatMap_eq_nil_iff.mp h4
       have hph : ∀ n ∈ ourCommonNames units, modelCanon M.L n = witnessCanon g.assoc g.rows n ∧
           StorageFact f R M.L units (focusOf units objs (canonWitness w)) g n := fun n hn =>
-        phase4Name_nil (h4' n (hnames ▸ hn))
+        phase4Name_nil (h4' n (hnames ▸ hn)) (gather_allocs hg n hn)
       refine ⟨f, R, M.ours, M.foreign, M.commons, M.L, g, M, rfl, hr, hours, hlink', hg, hm, rfl, rfl, rfl, rfl,
         hif, ⟨hassoc, fun n hn => (hph n hn).1, fun n hn => (hph n hn).2, gather_imageRows hg, ?_, ?_⟩,
         ⟨(dynProblems_facts hdyn).1, (dynProblems_facts hdyn).2.1, (dynProblems_facts hdyn).2.2,
