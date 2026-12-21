@@ -139,6 +139,9 @@ theorem kernel_intake_checks_pruned :
 -- system through its root, and the classification names it as its
 -- locations do, `<cfrontend-include>/math.h` (`SystemFiles.presumedName`,
 -- #1111), by the kernel.
+-- `fm`'s record names the same manifest (so the theorems below run under
+-- the manifest its record was written under).
+#guard manifest.digest == fm.record.manifest
 theorem kernel_frontend_system_files :
     SystemFiles.systemFiles manifest fm.record = ["<cfrontend-include>/math.h", "sys/math.h"] := by
   decide +kernel
