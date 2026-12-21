@@ -149,7 +149,9 @@ fixture directories before the first sample). The gate resolves one
 worktree, its git directory and the expected sha once, with no GIT_*
 variable inherited, and every git command, the lock, the marker, the
 reported sha, the planner's inputs and both samples use that worktree;
-HEAD must still equal the expected sha at each sample. One gate runs per worktree at a time
+HEAD must still equal the expected sha at each sample (else genv=1,
+`head-moved`). A caller reads genv: anything but 0 or n/a means every
+check and area is re-run, even when areas=skip. One gate runs per worktree at a time
 (a lock in the worktree's private git directory; a second gate exits
 2). An empty plan (no area to run) is a skip only with genv=0, and then
 reads `areas=skip (plan: none)`; otherwise every area runs. tests/run.sh --gate --check-env adds its own
