@@ -1600,11 +1600,16 @@ theorem secLabels_lower : ∀ (pos : Nat) (es : List EItem),
     | align k => exact secLabels_lower _ es
 
 /-- The model's labels are the program's (`emit`'s label check). -/
+theorem emitUnit_model : (emitUnit o m a).sections = (uParts o m a).map fun x =>
+    { kind := x.1, start := startLabel o x.1, dirs := (EItem.lower 0 (.dir (.label (startLabel o x.1)) :: x.2)).2,
+      align := secAlign m x.1 } := by
+  simp only [emitUnit, List.map_map]; rfl
+
 theorem secLabels_emitUnit : secLabels (emitUnit o m a).sections = (labelsOf (emitUnit o m a).asm).map (·.1) := by
-  rw [emitUnit_labels]
-  simp only [emitUnit, secLabels, List.flatMap_map, uParts]
+  rw [emitUnit_labels, emitUnit_model]
+  simp only [secLabels, List.flatMap_map]
   refine flatMap_congr' fun x _ => ?_
-  rw [secLabels_lower]; rfl
+  exact (secLabels_lower 0 _).trans rfl
 
 theorem mem_zipIdx_fst {α : Type} {l : List α} {p : α × Nat} (h : p ∈ l.zipIdx) : p.1 ∈ l := by
   have := List.mem_map_of_mem (f := Prod.fst) h

@@ -2059,7 +2059,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
           have hgc := hS.globalChecked _ (hS.prog ▸ hg) (hgs ▸ hfu)
           unfold Slice.checkGlobal at hgc
           simp only [rej_append, isEmpty_append] at hgc
-          exact ObjTy.not_fun (checkObjTy_ok hgc.1.1.1.1.1.1.1) g' hg'
+          exact ObjTy.not_fun (checkObjTy_ok hgc.1.1.1.1.1.1) g' hg'
         | varFunction hC'' hcat'' hf hfs hq hcomp =>
           rw [hft'] at hcomp
           have hf' : _ ∈ X.P.functions.toList := hS.prog ▸ hf

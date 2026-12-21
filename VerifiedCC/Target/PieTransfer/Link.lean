@@ -250,9 +250,15 @@ def roObjErrs (cs : List Component) (envRet : Label) : List LinkError :=
         else some (LinkError.readOnlyObject l)
       | none => none
 
+def commonForeignErrs (cs : List Component) : List LinkError :=
+  cs.flatMap fun c => if c.foreign then [] else
+    (c.defs.filter (·.common)).filterMap fun d => match winner cs d.name with
+      | some (j, _) => if (cs[j]?.map Component.foreign).getD true then some (LinkError.commonForeign d.name) else none
+      | none => none
+
 def linkErrs (cs : List Component) (envRet : Label) : List LinkError :=
   multiErrs cs ++ undefErrs cs ++ notLabelErrs cs ++ noArityErrs cs ++ (linkL0 cs envRet).wfErrors ++
-    envErrs cs envRet ++ roObjErrs cs envRet
+    envErrs cs envRet ++ roObjErrs cs envRet ++ commonForeignErrs cs
 
 theorem link_eq (cs : List Component) (envRet : Label) :
     link cs envRet = if (linkErrs cs envRet).isEmpty then .ok (linkL cs envRet) else .error (linkErrs cs envRet) :=
@@ -292,6 +298,11 @@ theorem envErrs_rebase (cs : List Component) (envRet : Label) :
     envErrs (cs.map (·.rebase β)) envRet = envErrs cs envRet := by
   simp only [envErrs, linkL0_rebase, linked_pieces, List.any_map, Function.comp_def, piece_foreign, piece_kind,
     piece_labels]
+  rfl
+
+theorem commonForeignErrs_rebase (cs : List Component) :
+    commonForeignErrs (cs.map (·.rebase β)) = commonForeignErrs cs := by
+  simp [commonForeignErrs, List.flatMap_map, winner_rebase, List.getElem?_map, Option.map_map, Function.comp_def]
   rfl
 
 theorem roObjErrs_rebase {cs : List Component} {envRet : Label} (hwf : (linkL0 cs envRet).wfErrors = [])
@@ -371,12 +382,12 @@ theorem link_rebase {cs : List Component} {envRet : Label} {L : Linked} (h : lin
     subst hL
     have hE' : linkErrs cs envRet = [] := List.isEmpty_iff.mp hE
     simp only [linkErrs, List.append_eq_nil_iff] at hE'
-    obtain ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩ := hE'
+    obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := hE'
     have hβ0 : Rebase.Fits β (linkL0 cs envRet) := fun p hp => hβ p (by rw [linkL_pieces]; exact hp)
     have : linkErrs (cs.map (·.rebase β)) envRet = [] := by
       simp only [linkErrs, List.append_eq_nil_iff, multiErrs_rebase, undefErrs_rebase,
-        notLabelErrs_rebase, noArityErrs_rebase, envErrs_rebase, linkL0_rebase]
-      refine ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, wf_rebase h5 hβ0⟩, h6⟩, ?_⟩
+        notLabelErrs_rebase, noArityErrs_rebase, envErrs_rebase, linkL0_rebase, commonForeignErrs_rebase]
+      refine ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, wf_rebase h5 hβ0⟩, h6⟩, ?_⟩, h8⟩
       exact roObjErrs_rebase β h5 hβ0 h7
     rw [this, linkL_rebase β h5 hβ0]; rfl
   · cases h
