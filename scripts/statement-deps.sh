@@ -32,7 +32,8 @@ case $scratch in /*) ;; *) scratch=$PWD/$scratch ;; esac
 trap 'rm -rf -- "$scratch"' EXIT
 # The self-test's probe module lives in this run's own directory, as the
 # top-level module StatementDepsProbe, so the self-test writes, replaces
-# or removes nothing under VerifiedCC/ or .lake/build (#1186). It needs no
+# or removes nothing under VerifiedCC/ or .lake/build (#1186), unless
+# TMPDIR itself is under one of them. It needs no
 # import beyond Lean's implicit Init, so it is compiled with `lean -o`, not
 # by Lake, and found through LEAN_PATH, with its directory ahead of Lake's.
 pdir=$scratch/probe
@@ -41,7 +42,7 @@ mkdir -- "$pdir" || { echo "statement-deps: cannot create $pdir" >&2; exit 2; }
 probe=$pdir/StatementDepsProbe.lean
 # probe_lean ARG...: lean, in Lake's environment, with $pdir first on LEAN_PATH.
 probe_lean() {
-  lake env bash -c 'LEAN_PATH="$1${LEAN_PATH:+:$LEAN_PATH}"; export LEAN_PATH; shift; exec lean "$@"' probe_lean "$pdir" "$@"
+  lake env sh -c 'LEAN_PATH="$1${LEAN_PATH:+:$LEAN_PATH}"; export LEAN_PATH; shift; exec lean "$@"' probe_lean "$pdir" "$@"
 }
 # probe_build: compile $probe; a failed compile leaves no older .olean behind.
 probe_build() {
