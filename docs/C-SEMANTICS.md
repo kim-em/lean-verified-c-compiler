@@ -13649,21 +13649,24 @@ over-approximation, and refuses more than the programs it is for:
   in. Nor are pairs no call can separate (`Slice.NestedWrite`): a
   call's body cannot run between two accesses both in its designator and
   arguments, both before a sequence point before it or both after one
-  after it, both in the operands of an operator whose own access
-  follows it (an access follows its operands' value computations, 6.5p1,
-  6.5.16p3, and so their calls), or when one is in the other arm of a
-  conditional from it; the root's store and read follow every call, so a
-  write every call precedes is not paired with them. Such a pair, if
-  the two meet, is unsequenced in C17 as here, and undefined in both
-  (6.5p2): `B->b[B->n++] = c` after `(B->n < B->size || grow(B))` and a
+  after it, both after it as an operator's own access (an access follows
+  its operands' value computations, 6.5p1, 6.5.16p3, and so their calls)
+  and a write in its operands that also follows the call, or when one is
+  in the other arm of a conditional from it; the root's store and read follow every call, so a
+  write every call precedes is not paired with them. Such a pair is
+  unsequenced in C17 as here, and if the two touch one scalar object,
+  undefined in both (6.5p2); where the semantics takes distinct union
+  members for one object, through pointers the environment hands over,
+  it is undefined here only, as it is without a call (*Pointers the
+  environment hands over*, which these spellings widen): `B->b[B->n++] = c` after `(B->n < B->size || grow(B))` and a
   comma (Lua's `luaL_addchar`), `s->a = t->c = f()` with `s` and `t`
   parameters (zlib's `strm->adler = state->check = adler32(...)`), the
   store and increment of Expat's `poolAppendChar` in the arm after a
   call in the condition, and `h(x = 1, x)` stay in; `((x = 1) + x) +
   f()`, `(x = 1) + (f(), x)`, `(x = f()) + x` and `(x = 1) + h(x)` do
-  not, nor does `s->a = t->c = f()` with `s` a global, whose read may
-  follow `f`'s body where the store to `t->c`, if `t` points to `s`,
-  precedes it. Two
+  not, nor does `s->a = t->c = f()` with `s` a global: the load of
+  `s` may precede `f`'s body and the store to `t->c` follows it, and the
+  check pairs the two, of the same size, conservatively. Two
   accesses may be to one object (`Slice.mayMeet`) unless they are parts
   of two different variables (`Slice.Expr.baseName?`: the variable, a
   member of such a part, or a dereference of the address of one, taken
@@ -14232,7 +14235,10 @@ profile refusal):
   `void f(unsigned *pi, unsigned char *pc) { *pi = (*pc = 1); }` is
   spuriously undefined when the environment passes `&u.i` and `&u.b[0]`
   of a union of its own, and `void f(int *p, unsigned *q) { (*p = 1) +
-  *q; }` with `&u.i` and `&u.u`. The units' code cannot see the union;
+  *q; }` with `&u.i` and `&u.u`; since d72-sequencing S2 also with a call
+  that cannot separate the two, `h(*p = 1, *q = 2U)`, `(f(), (*p = 1) +
+  (int)(*q = 2U))`, `*p = (int)(*q = f()) + 1` (`slice.call-order`,
+  *The decision-72 refusals*). The units' code cannot see the union;
   keeping these out means refusing every unsequenced pair of accesses
   through pointers with a write, such as `s->buf[s->len++] = c` with a
   `char *buf`. The same holds for a union of the units whose address

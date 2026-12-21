@@ -1254,16 +1254,16 @@ theorem d72_call_order_base :
 /-- Which calls can separate a pair (`Slice.NestedWrite`): a call's body
 can run between a write and an access not sequenced with it only when
 it may run before one and after the other (6.5.2.2p10). Not when both
-are in its arguments, both after it across a sequence point, both in
-operands of an operator whose access follows it, or when it is in the
-other arm of a conditional from one of them; such a pair, if the two
-meet, is undefined in C17 too (6.5p2). -/
+are in its arguments, both after it across a sequence point, both
+after it as an operator's access and a write in its operands, or when
+it is in the other arm of a conditional from one of them; such a pair,
+if the two touch one scalar object, is undefined in C17 too (6.5p2). -/
 theorem d72_call_order_sep : True := by
   -- admitted: Lua's `luaL_addchar`, the call before a comma, both accesses after it
   run_tac expectEq (ids? "struct B { char *b; unsigned long n, size; }; int grow(struct B *); void add(struct B *B, char c) { ((void)(B->n < B->size || grow(B)), (B->b[B->n++] = c)); }") (some [])
   -- admitted: zlib's `strm->adler = state->check = adler32(...)`, the call before both stores
   run_tac expectEq (ids? "struct S { unsigned long a; }; struct T { unsigned long c; }; unsigned long f(void); void g(struct S *s, struct T *t) { s->a = t->c = f(); }") (some [])
-  -- refused: the same with `s` global, whose read may follow the call's body where the store `t->c` (to `s`, if `t` points there) precedes it
+  -- refused: the same with `s` global: its load may precede the call's body and the store to `t->c` follows it, a same-size pair the check pairs conservatively
   run_tac expectEq (ids? "struct S { unsigned long a; } *s; struct T { unsigned long c; } *t; unsigned long f(void); void g(void) { s->a = t->c = f(); }") (some ["slice.call-order"])
   -- admitted: Expat's `poolAppendChar`, the call in the condition, the accesses in an arm
   run_tac expectEq (ids? "struct P { char *ptr, *end; } *pool; int grow(struct P *); int app(char c) { return (pool->ptr == pool->end && !grow(pool)) ? 0 : ((*(pool->ptr)++ = c), 1); }") (some [])
@@ -1293,6 +1293,14 @@ theorem d72_call_order_sep : True := by
   run_tac expectEq (ids? "int x; int h(int); int g(void) { return (x = 1) + h(x); }") (some ["slice.call-order"])
   -- refused: a read through a pointer stored beside a call
   run_tac expectEq (ids? "char *p, *q; int f(void); int g(void) { return *((p = q) + f()); }") (some ["slice.call-order"])
+  -- refused: a builtin's arguments, a call in one may run between a write in another and a read after it
+  run_tac expectEq (ids? "int x, out; int peek(void); void g(void) { __builtin_add_overflow(x = 1, peek() && x, &out); }") (some ["slice.call-order"])
+  -- admitted: a write whose only call is in the other arm
+  run_tac expectEq (ids? "int x; int f(void); int g(int k) { return (k ? (x = 1) : f()) + x; }") (some [])
+  -- refused: one read after a call, another in the other arm from it
+  run_tac expectEq (ids? "int x; int peek(void); int g(int k) { return (x = 1) + (k ? (peek() && x) : x); }") (some ["slice.call-order"])
+  -- admitted: the root compound read and a write every call precedes
+  run_tac expectEq (ids? "int x; int f(void); void g(void) { x += (f(), x = 1, 1); }") (some [])
   trivial
 
 -- Packed members with variable length arrays (docs/C-SEMANTICS.md,

@@ -3924,12 +3924,14 @@ a call cannot separate two accesses both before it or both after it, or
 when either is in the other arm of a conditional from it. Fields:
 * `reach`: some call is not in the other arm of a conditional from the
   write (it may run when the write does);
-* `precede`: some call may run after the write, the write being before
-  it or not sequenced with it, and not in the other arm from it (the root's
+* `precede`: some call's body may run after the write: the write is
+  sequenced before it, or indeterminately sequenced with it
+  (6.5.2.2p10), and not in the other arm from it (the root's
   store and read follow every call, so only such a call can separate the
   write from them);
-* `pending`: an access that may meet it (`mayMeet`) is not sequenced
-  with it, and no call yet can run between them;
+* `pending`: when it was formed, a pair of the write with an access that
+  may meet it (`mayMeet`), not sequenced with it, had no call that could
+  run between them (`bad` takes precedence once one joins);
 * `bad`: such an access is not sequenced with it, and a call can run
   between them: the pair the check refuses.
 A pair stays `pending` until an operand not sequenced with both, with a
@@ -3976,8 +3978,8 @@ def NestedWrite.join (track : Bool) (ws : List NestedWrite) (n : Nat) (others ot
 
 /-- The writes of an operand of a sequenced operator, the other operand
 having `n` calls, all after them when `before` (and before them
-otherwise): those calls run when the writes do, but cannot separate a
-pair within the operand; when `before`, each may run after the writes.
+otherwise): those calls, when they run (an operand of `&&`, `||` or
+`?:` may be skipped), cannot separate a pair within the operand; when `before`, each may run after the writes.
 Each write is also sequenced with the other operand's accesses, and,
 when `before`, before the root's store; when `call`, a call that is
 evaluated whenever they are follows them across the sequence point,
@@ -4231,9 +4233,10 @@ initialiser's value).
   it),
   so it can order two of them when one precedes the body and the other
   follows it (it cannot when both are in its arguments, both before a
-  sequence point before it or after one after it, both in operands of
-  an operator whose access follows it, or when one is in the other arm of
-  a conditional from it), and the program can depend on which
+  sequence point before it or after one after it, both after it as an
+  operator's own access and a write in that operator's operands that
+  also follows the call, or when one is in the other arm of a
+  conditional from it), and the program can depend on which
   order it took: with `x = y = flag = 0`, `*pick() += (x = 1, 1)` (`pick`
   returning `x ? &x : &y`), `(x = 1) + (peek() && x)`, `((x = 1) +
   mark()) + (flag && x)` (`mark` doing `flag = x` and returning 0), `(x =
@@ -4254,7 +4257,13 @@ initialiser's value).
   root compound assignment's read after a write the semantics marks
   settled by a call (`NestedWrite.byCall`). Nor are pairs no call can
   separate: such a pair is unsequenced in C17 as in the semantics, so
-  an execution where the two meet is undefined in both (6.5p2):
+  an execution where the two touch one scalar object is undefined in
+  both (6.5p2). Where the semantics takes two distinct objects for one
+  (`Touch.Same`, union members of the same size at the same offset
+  reached through pointers the environment hands over), it is
+  undefined here only, a documented imprecision this rule does not
+  keep out, as it is not kept out without a call (docs/C-SEMANTICS.md,
+  *Pointers the environment hands over*):
   `B->b[B->n++] = c` after `(B->n < B->size || grow(B))` and a comma
   (Lua's `luaL_addchar`), `s->a = t->c = f()` (the call precedes both
   stores), and `h(x = 1, x)` (both precede `h`'s body).
