@@ -118,7 +118,7 @@ def r (i : Nat) : VReg := ⟨i⟩
 
 /-- A frame of 24 bytes: slot 0 (8 bytes) at `B - 16`; the return
 address at `B - 8`, a spill slot at `B - 24`. -/
-def fr : FrameLayout := { size := 24, slotOff := fun s => if s = 0 then some 16 else none }
+def fr : FrameLayout := { size := 24, outArea := 0, slotOff := fun s => if s = 0 then some 16 else none }
 
 /-- The body of `inc`. -/
 def incB : Block := { params := [], body := [.alu .add .b32 (r 1) (r 0) (.imm 1)], term := .ret (some (.b32, r 1)) }
@@ -148,7 +148,7 @@ def kG : Lc.Global := { name := { name := "k" }, size := 8, align := 8, readOnly
 def U : Unit := { target := "x86_64-linux", globals := [kG], decls := [], funcs := [incF, deepF] }
 
 /-- `deep`'s frame: `0x2F8` bytes, no slots. -/
-def deepFr : FrameLayout := { size := 0x2F8, slotOff := fun _ => none }
+def deepFr : FrameLayout := { size := 0x2F8, outArea := 0, slotOff := fun _ => none }
 
 def FL : FlatLayout :=
   { symAddr := fun s => if s = ⟨none, "inc"⟩ then some 0x1000 else if s = ⟨none, "k"⟩ then some 0x2000 else none,
@@ -166,7 +166,7 @@ def act0 (ρ : Regs) : Act := { unit := 0, fn := incF, base := 0x400, frame := f
 return address, as emission's frames of a function that calls out: the
 pending call's argument window `[0x360, 0x3E8)` leaves the return address
 `0x3F8` reserved. -/
-def frP : FrameLayout := { size := 0x98, slotOff := fun s => if s = 0 then some 16 else none }
+def frP : FrameLayout := { size := 0x98, outArea := 128, slotOff := fun s => if s = 0 then some 16 else none }
 
 def actP (ρ : Regs) : Act := { act0 ρ with frame := frP }
 
