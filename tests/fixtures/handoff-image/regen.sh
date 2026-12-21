@@ -12,7 +12,7 @@ here="$root/tests/fixtures/handoff-image"
 work=$(mktemp -d -p /var/tmp handoff-image.XXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 cd "$root"
-HANDOFF_ASM_OUT="$work/u.s" TMPDIR="$work" lake lean scripts/HandoffImageEmit.lean
+HANDOFF_ASM_OUT="$work/u.s" TMPDIR="$work" lake env lean --run scripts/HandoffImageEmit.lean
 gcc -c "$work/u.s" -o "$work/u.o"
 gcc -c "$here/start.s" -o "$work/start.o"
 ld -static --emit-relocs -z noseparate-code "$work/start.o" "$work/u.o" -o "$work/image"
