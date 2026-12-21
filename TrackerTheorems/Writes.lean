@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Common
+import TrackerTheorems.Env
 import TrackerTheorems.Logic.Putchar
 
 /-!
@@ -22,10 +23,6 @@ progress (`WritesPre.prepend`).
 namespace TrackerTheorems.Common
 
 open VerifiedCC VerifiedCC.C VerifiedCC.Logic
-
-/-- The `int` argument of `putchar` for the character `ch` (an ASCII
-character: the programs pass digits, spaces and newlines). -/
-def charArg (ch : Char) : BitVec 32 := BitVec.ofNat 32 ch.toNat
 
 /-- **The events of the calls `putchar(c)` for each character of `s`**,
 in order, each answered as `putchar`'s contract allows (it wrote the

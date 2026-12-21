@@ -11,12 +11,12 @@ import TrackerTheorems.Common
 
 For any link and environment, and a program meant to write `out`: the
 states a derivation of the run passes (`Run.Reach` with the invariant
-`RunPrefix out`) wait at the top level (`TopW`: before the call in, or
+`RunPrefix {} out`) wait at the top level (`TopW`: before the call in, or
 after `main` returned 0) or in a call of `putchar` (`PutW`), together
 `WaitS`, and it ends at `Done` (the final state `.halted` after the run,
 `Common.Run`). From the start, with the empty trace, such a derivation
 gives no undefined behaviour, and every behaviour the outcome
-`Common.Outcome out` (`outcome_of_reach`): a finite one ends at a
+`Common.Outcome {} out` (`outcome_of_reach`): a finite one ends at a
 state of the derivation, so at `Done`, or waiting at the top level
 (the environment stopped), or with a step to `envWrong` from a waiting
 state (a breach, with an event); an infinite one stays for ever in a
@@ -33,7 +33,7 @@ variable (out : String)
 /-- **A state waiting at the top level**, the environment in control
 and nothing pending: before `main` is called in, or after it returned 0. -/
 def TopW (c : State × List Event) : Prop :=
-  (∃ m, c.1 = .wait [] m) ∧ (c.2 = [] ∨ Returned out c.2)
+  (∃ m, c.1 = .wait [] m) ∧ (c.2 = [] ∨ Returned {} out c.2)
 
 /-- The waiting states of the derivation: at the top level, or in a call
 of `putchar`. -/
@@ -41,7 +41,7 @@ def WaitS (c : State × List Event) : Prop := PutW c ∨ TopW out c
 
 /-- The end of the run: the modeled final state `.halted`, after a trace
 that is the run (`Run`, ending with the `.exit 0` response). -/
-def Done (c : State × List Event) : Prop := c.1 = .halted ∧ Run out c.2
+def Done (c : State × List Event) : Prop := c.1 = .halted ∧ Run {} out c.2
 
 section
 variable {out} {L : Linked} {E : EnvSpec}
@@ -100,14 +100,14 @@ theorem length_traceUpTo_le {c : State × List Event} (x : InfExec (openLTS L E)
 documentation): from the start, with the empty trace, no undefined
 behaviour, and every behaviour has the outcome `Outcome out`. -/
 theorem outcome_of_reach {c₀ : State × List Event} (hc₀ : c₀.2 = [])
-    (h : Reach (openLTS L E) (fun c => RunPrefix out c.2) (WaitS out) (Done out) c₀) :
-    Safe (openLTS L E) c₀ ∧ ∀ b, Behaves (openLTS L E) c₀ b → Outcome out b := by
+    (h : Reach (openLTS L E) (fun c => RunPrefix {} out c.2) (WaitS out) (Done out) c₀) :
+    Safe (openLTS L E) c₀ ∧ ∀ b, Behaves (openLTS L E) c₀ b → Outcome {} out b := by
   have hbad : ∀ s₁ l s₂, (openLTS L E).envBad s₁ → ¬ (openLTS L E).step s₁ l s₂ :=
     fun _ _ _ hb => envBad_no_step hb
   have hQ : ∀ q l s', Done out q → ¬ (openLTS L E).step q l s' := fun _ _ _ hq => done_no_step hq
   have hlog : ∀ {tr s'}, Star (openLTS L E) c₀ tr s' → s'.2 = tr := fun hst => by rw [star_log hst, hc₀]; simp
   -- The ends a derivation's state is not.
-  have hends : ∀ {s'}, Reach (openLTS L E) (fun c => RunPrefix out c.2) (WaitS out) (Done out) s' →
+  have hends : ∀ {s'}, Reach (openLTS L E) (fun c => RunPrefix {} out c.2) (WaitS out) (Done out) s' →
       ¬ (openLTS L E).ub s' ∧ ¬ (openLTS L E).envBad s' ∧ ¬ (openLTS L E).trap s' := by
     intro s' hR
     cases hR with
@@ -179,9 +179,9 @@ theorem outcome_of_reach {c₀ : State × List Event} (hc₀ : c₀.2 = [])
         rw [hsil n, show n + 1 = n + 1 + 0 from rfl] at hs
         rcases hw with hw | hw
         · have hl : (x.st n).2 = tr := by rw [silent_log x hsil n, hlog hst]
-          obtain ⟨-, p, cv, hp⟩ := hw
+          obtain ⟨-, p, cv, sp, hp⟩ := hw
           rw [hl] at hp hi
-          exact ⟨⟨p, cv, hp⟩, hi⟩
+          exact ⟨⟨p, "putchar", [.mk 32 cv], sp, [], by simpa using hp, ⟨.putchar, by simp, rfl⟩, by simp⟩, hi⟩
         · exact absurd hs (top_no_silent hw)
     · exact absurd (x.start ▸ x.steps 0) (hbad _ _ _ he)
   | @react tr x hx =>
