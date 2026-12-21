@@ -3895,7 +3895,9 @@ def sizeMayAlias : Option Nat → Option Nat → Bool
 different classes are never compatible, nor qualified versions, nor
 signed and unsigned versions, of each other: the integer kinds `short`
 to `unsigned __int128` by their size (not the character types, `_Bool`,
-an enumerated type or a bit-field's kind), all pointer types, `float`,
+an enumerated type, or `IntKind.bits`, a narrower bit-field's kind; a
+full-width bit-field has its declared kind, and is a member access, so
+never the variable side), all pointer types, `float`,
 `double`. None for every other type, a character type among them, which
 may access any object (6.5p7). -/
 def accessClass (t : QualType) : Option String :=
@@ -3914,16 +3916,18 @@ def accessClass (t : QualType) : Option String :=
 a part of it) and its class (`accessClass`), may be to the same object
 without an access C17 already makes undefined (6.5p7): unless one names
 a variable and the classes differ. A variable's effective type is its
-declared type (6.5p6), the type of the access naming it, so an access to
+declared type (6.5p6), with which the type of the access naming it is
+compatible (6.2.7p2; the class test needs only that), so an access to
 its stored value of a type of another class, none of the types 6.5p7
 allows (a type compatible with it, or a qualified or a signed or
 unsigned version of one, or a character type; and the aggregate or
 union access types 6.5p7 also allows have no class here), is undefined.
-A member access never names a variable itself: after a store to `u.l`,
-reading `u.d` reinterprets the stored bytes (6.5.2.3p3), so a member's
-type is not the bytes' effective type. A variable named itself may
-still be kept apart from a member access of another class, as in
-SQLite's `pMem->u.r` against `ix`. -/
+A member access never names a variable itself: a union's members are
+overlapping objects, and reading `u.d` after a store to `u.l`
+reinterprets the union's representation (6.5.2.3p3 and its footnote),
+so a member's type does not decide which accesses may reach its bytes.
+A variable named itself may still be kept apart from a member access of
+another class, as in SQLite's `pMem->u.r` against `ix`. -/
 def typeMayAlias : Option (Bool × String) → Option (Bool × String) → Bool
   | some (x, k), some (y, l) => k == l || !(x || y)
   | _, _ => true

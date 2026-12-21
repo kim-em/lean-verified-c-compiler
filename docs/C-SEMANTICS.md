@@ -13754,13 +13754,13 @@ over-approximation, and refuses more than the programs it is for:
   of it) and the other's type is of another class (`Slice.typeMayAlias`,
   `Slice.accessClass`: the integer kinds `short` to `unsigned __int128`
   by size, not the character types, `_Bool`, enumerated types or
-  bit-field kinds; all pointer types; `float`; `double`; coarser than
+  `IntKind.bits`, a narrower bit-field's kind; all pointer types; `float`; `double`; coarser than
   compatibility). A variable's effective type is its declared type
   (6.5p6), and an access of a type of another class is none 6.5p7
   allows, so if the two share bytes the execution is undefined in C17
   whatever their order, and if they share none in one block, they do
-  not conflict here either (`Touch.Same` needs shared bytes in one
-  block). C17's 6.5p7 is the premise for dropping the pair from this
+  not conflict here either (for these positive-width scalar touches,
+  `Touch.Same` needs shared bytes in one block). C17's 6.5p7 is the premise for dropping the pair from this
   intake refusal only: execution still uses the profile's unchecked
   effective types (*Effective types*): SQLite's
   `sqlite3RealSameAsInt(pMem->u.r, (ix = sqlite3RealToI64(pMem->u.r)))`,

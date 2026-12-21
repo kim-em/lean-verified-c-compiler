@@ -1406,7 +1406,7 @@ theorem d72_call_order_base :
 /-- The effective type rule (`Slice.typeMayAlias`, 6.5p6, 6.5p7): an
 access naming a variable itself does not meet an access of a type of
 another class (`Slice.accessClass`: the standard and extended integer
-kinds but the character types and `_Bool`, no enum or bit-field kind, by
+kinds but the character types and `_Bool`, no enum or `IntKind.bits`, by
 size; pointers; `float`; `double`), which would be undefined if it
 reached the variable's bytes. A member access never counts as naming
 the variable (a union member's bytes may be read through another
@@ -1430,6 +1430,11 @@ theorem d72_call_order_type : True := by
   run_tac expectEq (ids? "double x; long *p; int f(void); double g(void) { return x += (f() + (*p = 1)); }") (some [])
   -- admitted: two accesses through pointers of different sizes (`sizeMayAlias`, not the types)
   run_tac expectEq (ids? "int *pick(void); long *p; long g(void) { return *pick() + (*p = 1L); }") (some [])
+  -- admitted: SQLite's own expression, a union member read beside the store to an address-taken local
+  run_tac expectEq (ids? "struct Mem { union { double r; long i; } u; }; void take(long *); int same(double, long); long toi(double); int g(struct Mem *p) { long ix; take(&ix); return same(p->u.r, (ix = toi(p->u.r))); }") (some [])
+  -- admitted: a nested increment and a nested compound assignment of a `long` variable, a `double` read beside a call
+  run_tac expectEq (ids? "long x; double *p; int tick(void); int g(void) { return (x++, tick()) + (*p != 0); }") (some [])
+  run_tac expectEq (ids? "long x; double *p; int tick(void); int g(void) { return (x += 1, tick()) + (*p != 0); }") (some [])
   -- refused: the same class, signed and unsigned versions of one size
   run_tac expectEq (ids? "long x; unsigned long *q; long f(void); long g(void) { return (x = 1) + (long)*q + f(); }") (some ["slice.call-order"])
   -- refused: `long` and `long long`, one class, conservatively
@@ -1441,12 +1446,17 @@ theorem d72_call_order_type : True := by
   -- refused: `signed char` and `_Bool` accesses have no class either
   run_tac expectEq (ids? "long x; signed char *c; long f(void); long g(void) { return (x = 1) + *c + f(); }") (some ["slice.call-order"])
   run_tac expectEq (ids? "long x; _Bool *c; long f(void); long g(void) { return (x = 1) + *c + f(); }") (some ["slice.call-order"])
+  -- refused: a character variable written, a `long` read: the written side has no class
+  run_tac expectEq (ids? "char x; long *p; long f(void); long g(void) { return (x = 1) + *p + f(); }") (some ["slice.call-order"])
   -- refused: a part of a variable, a structure's member
   run_tac expectEq (ids? "struct S { long a; } s; double *p; double f(void); double g(void) { return (s.a = 1) + *p + f(); }") (some ["slice.call-order"])
   -- refused: a part of a variable, a union's member, which another member's type may read
   run_tac expectEq (ids? "union U { long l; double d; } u; double *p; double f(void); double g(void) { return (u.l = 1) + *p + f(); }") (some ["slice.union-unseq", "slice.call-order"])
   -- refused: neither names a variable
   run_tac expectEq (ids? "long *q; double *p; double f(void); double g(void) { return (*q = 1) + *p + f(); }") (some ["slice.call-order"])
+  -- an `_Atomic` variable has no class (`CType.atomic`) and is refused as atomic anyway
+  run_tac expectEq ((ids? "_Atomic long x; double *p; long f(void); int g(void) { return (x += f()) + (*p > 0); }").map (·.contains "slice.atomic")) (some true)
+  run_tac expectEq ((ids? "_Atomic long x; long *p; long f(void); int g(void) { return (x += f()) + (*p > 0); }").map (·.contains "slice.atomic")) (some true)
   trivial
 
 -- Packed members with variable length arrays (docs/C-SEMANTICS.md,
