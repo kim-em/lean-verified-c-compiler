@@ -46,6 +46,11 @@ the rules this file tests, all of them `Cfg`'s own:
   dying in allocation order after the static instance), `alloca_fail_size`,
   `dynAlloc_rebinds` (a new instance after the old one's end rebinds the
   slot), `dynAlloc_readonly` (a `const` array's block);
+  `alloca_fresh_stale_binding` (an `alloca` after a VLA's end takes a
+  block that is not the slot's stale binding, nor live, nor any slot's),
+  `dynAlloc_fresh_across_call` (a one-site loop's VLA live across an
+  external call: freed after the call returns, and at the site again it
+  has no live instance and the next allocation binds a new block);
 * calls: `call_internal_silent`, `call_external_event` (`CallStep`),
   `extRet_sets_dst` (`Step.extRet`, `Act.setDst`);
 * symbols: `syms_shared_and_static` (`syms`, `resolve`);
@@ -1011,5 +1016,107 @@ theorem dynAlloc_readonly (E : EnvSpec) :
       (.run [] (.ret none) a' [] (allocDyn Mem.empty 4 (.object false)).1) ∧
       ((allocDyn Mem.empty 4 (.object false)).1.blocks 0).map (·.kind) = some (.object false) :=
   ⟨_, .dynAlloc (sz := 4) (d := ⟨6, false⟩) rfl rfl ⟨_, allocDyn_consistent 4 _ (by decide)⟩, rfl⟩
+
+/-! #### Milestone 9: fresh allocations (`Proof/Opt/SlotsDyn.lean`'s conclusions) -/
+
+/-- `alloca` after a VLA's end, the slot map still binding the dead
+block: `alloc [0]` (block 0, live), `dynAlloc 3` (block 1), `free [3]`
+(block 1 dead, slot 3 still bound to it), then `alloca`, whose block is
+the memory's `next`, 2: neither the stale binding of slot 3, nor live,
+nor any slot's current instance (both conclusions of `FreshAllocas`). -/
+theorem alloca_fresh_stale_binding (E : EnvSpec) :
+    ∃ a₁ a₂ a₃ a₄ m₁ m₂ m₃ m₄,
+      Step R [] E [] (.run [.alloc [0], .dynAlloc 3 (sz 4), .free [3], .alloca xp (sz 4)] (.ret none) (act dynFn Temps.init) [] Mem.empty)
+        none (.run [.dynAlloc 3 (sz 4), .free [3], .alloca xp (sz 4)] (.ret none) a₁ [] m₁) ∧
+      Step R [] E [] (.run [.dynAlloc 3 (sz 4), .free [3], .alloca xp (sz 4)] (.ret none) a₁ [] m₁)
+        none (.run [.free [3], .alloca xp (sz 4)] (.ret none) a₂ [] m₂) ∧
+      Step R [] E [] (.run [.free [3], .alloca xp (sz 4)] (.ret none) a₂ [] m₂) none (.run [.alloca xp (sz 4)] (.ret none) a₃ [] m₃) ∧
+      Step R [] E [] (.run [.alloca xp (sz 4)] (.ret none) a₃ [] m₃) none (.run [] (.ret none) a₄ [] m₄) ∧
+      a₃.slots 0 = some 0 ∧ a₃.slots 3 = some 1 ∧ a₃.live = [0] ∧ m₃.aliveB 1 = false ∧ m₃.next = 2 ∧
+      m₃.next ≠ 1 ∧ m₃.next ∉ a₃.live ∧ (∀ y, a₃.slots y ≠ some 2) ∧
+      a₄.temps ⟨_, xp⟩ = .ptr (.blk 2 0) ∧ a₄.live = [0, 2] := by
+  refine ⟨_, _, _, _, _, _, _, _, .alloc (.cons rfl ⟨_, mem1_consistent⟩ .nil),
+    .dynAlloc (sz := 4) (d := ⟨3, true⟩) rfl rfl ⟨_, consistent_spread (spread_mem1.allocDyn (by decide) _)⟩,
+    .free, .alloca (sz := 4) rfl ⟨_, consistent_spread (((spread_mem1.allocDyn (by decide) _).freeAll _).allocDyn (by decide) _)⟩, ?_⟩
+  refine ⟨rfl, rfl, rfl, by decide, rfl, by decide, by decide, fun y => ?_, by simp [Temps.set]; rfl, rfl⟩
+  by_cases h3 : y = 3
+  · subst h3; simp only [setSlot]; decide
+  · by_cases h0 : y = 0
+    · subst h0; simp only [setSlot, h3]; decide
+    · simp [setSlot, act, h3, h0]
+
+/-- The function `g` of `unitG` with the dynamic slot 3 and one block,
+label 0: `dynAlloc 3 4`, a call of the external `h`, `free [3]`, and a
+jump back to its own start, the one allocation site of slot 3. -/
+def loopBody : List Inst := [.dynAlloc 3 (sz 4), .op (.call none (.direct ⟨"h", false⟩) voidSig []), .free [3]]
+def loopBlk : Block := { params := [], body := loopBody, term := .jump ⟨0, []⟩ }
+def loopG : Func := { gFn with dyns := [⟨3, true⟩], blocks := [(0, loopBlk)] }
+def unitLoop : Unit := { unitG with funcs := [loopG] }
+def actLoop : Act := { callerG with fn := loopG }
+
+/-- The blocks of `memGH` fit `Spread`'s placement. -/
+theorem memGH_spread : Spread memGH := by
+  refine ⟨rfl, fun b blk hb => ?_⟩
+  by_cases h1 : b = 1
+  · subst h1; simp [memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+  · by_cases h0 : b = 0
+    · subst h0; simp [memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    · simp [memGH, Mem.alloc, Mem.update, Mem.empty, h0, h1] at hb
+
+/-- `memGH` with a VLA's block (2). -/
+def memL1 : Mem := (allocDyn memGH 4 (.object true)).1
+
+/-- No block of `memL1` is exposed, and none is large enough to hold a
+pointer, so nothing is reachable from no roots: the external call shares
+nothing. -/
+theorem memL1_closed : Mem.ExposeClosure [] memL1 memL1 := by
+  have hs : ∀ b blk, memL1.blocks b = some blk → blk.exposed = false ∧ blk.size ≤ 4 := by
+    intro b blk hb
+    by_cases h2 : b = 2
+    · subst h2; simp [memL1, allocDyn, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    · have : memGH.blocks b = some blk := by
+        simpa [memL1, allocDyn, Mem.alloc, Mem.update, show memGH.next = 2 from rfl, h2] using hb
+      exact ⟨(memGH_blocks b blk this).1, by rw [(memGH_blocks b blk this).2]; decide⟩
+  refine .done fun b blk hr _ => ?_
+  obtain ⟨-, ⟨blk', hb, he⟩ | ⟨v, hv, -⟩ | ⟨b', blk', i, hb', -, -, hi, -⟩⟩ := hr
+  · rw [(hs b blk' hb).1] at he; cases he
+  · cases hv
+  · have := (hs b' blk' hb').2; omega
+
+/-- **A one-site loop's VLA across a suspension**: `dynAlloc 3` binds
+slot 3 to block 2; the call of `h` suspends the activation with the VLA
+live; the environment takes its turn (`envStep` with no operations: a
+reduced form of a callback, which would call into the units and return
+out before the call resumes, not run here) and returns; the `free [3]`
+ends the instance, and the jump reaches the allocation site
+again. There the old binding (block 2) has no live instance
+(`FreshDynAllocs`'s conclusion, `instances [3] = []`) though the slot
+map still names it, and the next allocation binds slot 3 to a new block,
+3. -/
+theorem dynAlloc_fresh_across_call :
+    ∃ a₁ a₂ a₃ a₄ m₂ m₄,
+      Step R [unitLoop] EnvSpec.any [] (.run loopBody (.jump ⟨0, []⟩) actLoop [] memGH) none
+        (.run (loopBody.drop 1) (.jump ⟨0, []⟩) a₁ [] memL1) ∧
+      Step R [unitLoop] EnvSpec.any [] (.run (loopBody.drop 1) (.jump ⟨0, []⟩) a₁ [] memL1) (some (.extCall "h" [] 0))
+        (.wait [.pending "h" [] [] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1) ∧
+      Step R [unitLoop] EnvSpec.any [] (.wait [.pending "h" [] [] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1)
+        (some (.envStep [])) (.wait [.pending "h" [] [.envStep []] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1) ∧
+      Step R [unitLoop] EnvSpec.any [] (.wait [.pending "h" [] [.envStep []] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1)
+        (some (.extRet none [])) (.run [.free [3]] (.jump ⟨0, []⟩) a₁ [] memL1) ∧
+      Step R [unitLoop] EnvSpec.any [] (.run [.free [3]] (.jump ⟨0, []⟩) a₁ [] memL1) none (.run [] (.jump ⟨0, []⟩) a₂ [] m₂) ∧
+      Step R [unitLoop] EnvSpec.any [] (.run [] (.jump ⟨0, []⟩) a₂ [] m₂) none (.run loopBody (.jump ⟨0, []⟩) a₃ [] m₂) ∧
+      Step R [unitLoop] EnvSpec.any [] (.run loopBody (.jump ⟨0, []⟩) a₃ [] m₂) none
+        (.run (loopBody.drop 1) (.jump ⟨0, []⟩) a₄ [] m₄) ∧
+      a₁.slots 3 = some 2 ∧ a₁.live = [2] ∧ a₃.slots 3 = some 2 ∧ a₃.instances [3] = [] ∧ m₂.aliveB 2 = false ∧
+      a₄.slots 3 = some 3 ∧ a₄.live = [3] := by
+  refine ⟨_, _, _, _, _, _,
+    .dynAlloc (sz := 4) (d := ⟨3, true⟩) rfl rfl ⟨_, consistent_spread (memGH_spread.allocDyn (by decide) _)⟩,
+    .call (.external (p := .blk 0 0) (b := 0) (vs := []) ?_ rfl rfl rfl rfl rfl
+      (by intro ds hds d hd; simp [unitLoop, unitG] at hds; subst hds; simp at hd; subst hd; intro; rfl) .nil rfl memL1_closed),
+    .envStep .nil, .extRet .nil .void (C.RetBreach.nil _), .free, .jump (blk := loopBlk) ⟨rfl, [], rfl, rfl, rfl⟩,
+    .dynAlloc (sz := 4) (d := ⟨3, true⟩) rfl rfl
+      ⟨_, consistent_spread (((memGH_spread.allocDyn (by decide) _).freeAll _).allocDyn (by decide) _)⟩, ?_⟩
+  · decide
+  · exact ⟨rfl, rfl, rfl, by decide, by decide, rfl, rfl⟩
 
 end VerifiedCC.IR.Cfg.SemTests

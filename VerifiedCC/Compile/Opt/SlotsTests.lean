@@ -15,7 +15,9 @@ and out of scopes, `switch` into a scope), and rejects hand-built
 functions that allocate a live slot. `linearise_slotDisc` and
 `ssa_slotDisc` prove that every `Lc.Ok` unit's middle-end output has a
 discipline (`SlotDisc`); that the inference finds one is not proved, and
-these tests exercise it on the programs listed. Every test of a lowered
+these tests exercise it on the programs listed. A `dynAlloc` or an
+`alloca` between two allocations of a live slot is rejected, and
+accepted with a `free` of the slot before the second. Every test of a lowered
 program also checks the number of functions, so a program that fails to
 parse or lower (giving the empty unit) fails its test.
 -/
@@ -107,6 +109,17 @@ def badFn : Cfg.Func := fn [] [(0, ⟨[], [.alloc [1], .alloc [1]], .ret none⟩
   (1, ⟨[], [.free [1]], jmp 2⟩), (3, ⟨[], [.free [1]], jmp 2⟩), (2, ⟨[], [.alloc [1]], .ret none⟩)]))
 -- An unreachable block is checked too (from the empty set).
 #guard !SlotDisc.check (unitOf (fn [] [(0, ⟨[], [], .ret none⟩), (5, ⟨[], [.alloc [1], .alloc [1]], .ret none⟩)]))
+
+-- The two dynamic instructions leave the set unchanged (milestone 9):
+-- a `dynAlloc` (of the declared dynamic slot 2) or an `alloca` between
+-- two `alloc [1]`s does not hide that slot 1 is still live, so the
+-- second `alloc` is rejected; with a `free [1]` before it, accepted.
+def withDyn (f : Cfg.Func) : Cfg.Func := { f with dyns := [{ id := 2 }] }
+def n8 : Expr .size := .const 8
+#guard !SlotDisc.check (unitOf (withDyn (fn [] [(0, ⟨[], [.alloc [1], .dynAlloc 2 n8, .alloc [1]], .ret none⟩)])))
+#guard SlotDisc.check (unitOf (withDyn (fn [] [(0, ⟨[], [.alloc [1], .dynAlloc 2 n8, .free [1], .alloc [1]], .ret none⟩)])))
+#guard !SlotDisc.check (unitOf (fn [] [(0, ⟨[], [.alloc [1], .alloca ⟨7⟩ n8, .alloc [1]], .ret none⟩)]))
+#guard SlotDisc.check (unitOf (fn [] [(0, ⟨[], [.alloc [1], .alloca ⟨7⟩ n8, .free [1], .alloc [1]], .ret none⟩)]))
 
 /-! ### More lowered programs -/
 

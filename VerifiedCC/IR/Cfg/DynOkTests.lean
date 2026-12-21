@@ -34,7 +34,13 @@ hand-built functions:
   block names, keeps the kept blocks' position entries and the table
   aligned, and records an import witness, once, for each (symbol, kind)
   pair, a direct call or an address, that only removed blocks refer to,
-  no kept block of the unit refers to, and the unit does not define.
+  no kept block of the unit refers to, and the unit does not define;
+* the first prune through `middle`, from a hand-built `Lc` function: a
+  labelled dead call is removed and recorded, the reachable `alloca`
+  kept;
+* SSA construction of a one-site dynamic loop back to the entry (a new
+  entry, the size's temporary renamed) and constant folding of a
+  dynamic allocation's size keep `DynOk.check`'s acceptance.
 
 The pipeline's static example (`return; dead: side();`) is in
 `Compile/PipelineTests.lean`.
@@ -476,6 +482,81 @@ def addrFoldOut : Cfg.Unit × List (String × Nat × Nat × Nat) :=
 
 #guard (prune (unitOf [addrFold])).imports == [(side, .addr)] && addrFoldOut.1.imports == [(side, .addr)] &&
   addrFoldOut.2 == [("fold", 1, 0, 0)] && decide (VerifiedCC.Proof.Opt.Foreign addrFoldOut.1 (side, .addr))
+-- The first prune, from a hand-built `Lc` function through `middle`
+-- (the fixtures above start after linearisation): `alloca` then `return`,
+-- and a labelled call of the declared external `side` after it
+-- (`return; dead: side(); return;`), which linearisation keeps as a
+-- block no edge reaches. Linearised, the call is there; through `middle`
+-- (linearisation, the prune, SSA) the dead block is gone, the reachable
+-- `alloca` survives, and the removed call is an import witness. Without
+-- the prune, SSA alone keeps the call and records no witness.
+def isCall : Inst → Bool | .op (.call ..) => true | _ => false
+def isAlloca : Inst → Bool | .alloca .. => true | _ => false
+
+def lcDead : Lc.Func :=
+  { name := { name := "t" }, sig := { params := [], ret := none }, slots := [], params := [],
+    body := .seq (.alloca ⟨7⟩ n8) (.seq (.ret none)
+      (.label 0 (.seq (.instr (.call none (.direct side) { params := [], ret := none } [])) (.ret none)))) }
+def lcDeadUnit : Lc.Unit :=
+  { target := "", globals := [], decls := [⟨side, { params := [], ret := none }, false⟩], funcs := [lcDead] }
+
+#guard lcDead.check &&
+  (linearise lcDeadUnit).funcs.all (fun f => f.blocks.length == 2 && f.blocks.any (·.2.body.any isCall)) &&
+  (ssa (linearise lcDeadUnit)).imports.isEmpty &&
+  (ssa (linearise lcDeadUnit)).funcs.all (fun f => f.blocks.any (·.2.body.any isCall))
+#guard let g := middle lcDeadUnit
+  g.funcs.length == 1 &&
+  g.funcs.all (fun f => f.blocks.map (·.1) == [f.entry] && !f.blocks.any (·.2.body.any isCall) &&
+    f.blocks.any (·.2.body.any isAlloca) && checkFunc f && DynOk.check f) &&
+  g.imports == [(side, .call)]
+
+/-! ### Dynamic functions through SSA and folding -/
+
+/-- The temporary the first `dynAlloc` of `f` takes its size from. -/
+def sizeTemp (f : Func) : Option Nat :=
+  f.blocks.findSome? fun lb => lb.2.body.findSome? fun | .dynAlloc _ (.temp x) => some x.idx | _ => none
+
+/-- The temporary the first `set` of `f` assigns. -/
+def setTemp (f : Func) : Option Nat :=
+  f.blocks.findSome? fun lb => lb.2.body.findSome? fun | .op (.set x _) => some x.idx | _ => none
+
+/-- The first `dynAlloc` size of `f`, printed. -/
+def sizeExpr (f : Func) : Option String :=
+  f.blocks.findSome? fun lb => lb.2.body.findSome? fun | .dynAlloc _ n => some (reprStr n) | _ => none
+
+-- A one-site loop at the entry: the size computed in temporary 3, the
+-- dynamic slot 1 allocated from it, used (its address taken), freed, and
+-- a branch back to the entry or to a return. SSA construction adds a new
+-- entry (the old entry has a predecessor) jumping to the old one,
+-- renames temporary 3 at its `set` and at the `dynAlloc` alike, and the
+-- output is still well formed and accepted by `DynOk.check`.
+def ssaLoop : Func :=
+  fn [1] [(0, ⟨[], [.op (.set (tsz 3) n8), .dynAlloc 1 (.temp (tsz 3)), .op (.ptrToInt (tsz 4) (.slot 1)), .free [1]],
+    .branch (.const 1 : Expr .cint) ⟨0, []⟩ ⟨1, []⟩⟩), (1, ⟨[], [], ret⟩)]
+
+#guard let g := Compile.Ssa.func ssaLoop
+  accepts ssaLoop && Compile.Ssa.ok ssaLoop && !(ssaLoop.blocks.map (·.1)).contains g.entry &&
+    g.blocks.length == ssaLoop.blocks.length + 1 &&
+    ((g.blocks.lookup g.entry).map fun b => (b.body.isEmpty, b.term.edges.map (·.target))) == some (true, [ssaLoop.entry]) &&
+    sizeTemp ssaLoop == some 3 && setTemp ssaLoop == some 3 &&
+    (sizeTemp g).isSome && sizeTemp g != some 3 && sizeTemp g == setTemp g &&
+    checkFunc g && DynOk.check g
+
+-- A dynamic allocation whose size is `2 + 6`, its slot used and freed:
+-- folding rewrites the size to the constant 8 (reported as a change),
+-- keeps the use and the `free`, and the output is still well formed and
+-- accepted by `DynOk.check`.
+def foldDyn : Func :=
+  fn [1] [(0, ⟨[], [.dynAlloc 1 (.bin .add (.const 2) (.const 6)), .op (.ptrToInt (tsz 4) (.slot 1)), .free [1]], ret⟩)]
+
+#guard let g := Opt.fold.unit (unitOf [foldDyn])
+  accepts foldDyn && sizeExpr foldDyn != some (reprStr n8) &&
+    (Opt.fold.apply (unitOf [foldDyn])).2 == ("fold", 1, 0, 0) &&
+    g.funcs.map sizeExpr == [some (reprStr n8)] &&
+    g.funcs.all fun f => f.blocks.all (·.2.body.length == 3) &&
+      f.blocks.any (·.2.body.any fun | .op (.ptrToInt _ (.slot 1)) => true | _ => false) &&
+      f.blocks.any (·.2.body.any fun | .free [1] => true | _ => false) && checkFunc f && DynOk.check f
+
 -- A unit with no dynamic function is returned as it is.
 #guard (prune (unitOf [unreachedStatic])).funcs.length == 1 && ((prune (unitOf [unreachedStatic])).funcs.head?.map
   (·.blocks.length)) == some 2 && (prune (unitOf [unreachedStatic])).imports == []
