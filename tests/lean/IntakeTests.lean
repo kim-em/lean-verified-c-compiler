@@ -2401,6 +2401,29 @@ theorem sizeof_alignof_erased_vm_rejected :
       idsOf (check (inBody #[.expr (ex (.alignofType intQ 4 true) ulQ)])) = ["slice.vla"] := by
   decide +kernel
 
+/-- `({})`: a statement expression with no objects, no statements, no
+value and the type `void`. -/
+private def seV : Expr := ex (.stmtExpr #[] #[] none) voidQ
+/-- `(void)e`, its conversion marked `fenvAccess` or not. -/
+private def toVoidF (e : Expr) (fe : Bool) : Expr := ex (.conv .toVoid e true fe) voidQ
+/-- glibc's assert shape `((void)l, ({}))`. -/
+private def seComma (l : Expr) : Expr := ex (.comma (toVoidF l false) seV) voidQ
+
+/-- The expression around a statement expression at statement position
+(`checkSEShell`) is checked as any other: a conversion to `void` marked
+`fenvAccess` is refused (`slice.fenv`), as the outer cast and as the
+comma's left operand, and so is a left `sizeof` whose result type is
+volatile (`slice.type`) or whose operand had a size expression the
+frontend dropped (`erasedVM`, `slice.vla`). The unmarked forms are
+admitted. -/
+theorem stmt_expr_stmt_shell_checked :
+    idsOf (check (inBody #[.expr seV, .expr (toVoidF seV false), .expr (seComma (ex (.sizeofType intQ 4 false) ulQ))])) = [] ∧
+      idsOf (check (inBody #[.expr (toVoidF seV true)])) = ["slice.fenv"] ∧
+      idsOf (check (inBody #[.expr (ex (.comma (toVoidF (ex (.sizeofType intQ 4 false) ulQ) true) seV) voidQ)])) = ["slice.fenv"] ∧
+      idsOf (check (inBody #[.expr (seComma (ex (.sizeofType intQ 4 false) (.mk (.int .ulong) { volatile := true } none)))])) = ["slice.type"] ∧
+      (idsOf (check (inBody #[.expr (seComma (ex (.sizeofType intQ 4 true) ulQ))]))).contains "slice.vla" := by
+  decide +kernel
+
 /-- A node flagged `fenvAccess` (in the scope of `#pragma STDC FENV_ACCESS
 ON`) is refused; the same node without the flag is accepted. -/
 theorem fenv_rejected :

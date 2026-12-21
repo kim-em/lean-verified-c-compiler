@@ -10017,6 +10017,11 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("      (if seStmtsOk body then ok else", "      (if true then ok else")],
          test=(INTAKE_TESTS, "stmt_expr_stmt_refused")),
+    dict(id="se-slice-shell",
+         what="Slice.checkStmt: the expression around a statement expression at statement position is not checked",
+         file=SLICE,
+         hunks=[("      checkSEShell fl e ++ checkStmts e.loc body fl", "      checkStmts e.loc body fl")],
+         test=(INTAKE_TESTS, "stmt_expr_stmt_shell_checked")),
 ]
 
 # GNU extended inline assembly: the semantics of `asm` blocks
