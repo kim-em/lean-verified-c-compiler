@@ -1267,16 +1267,28 @@ def focusSymRows (objs : List UnitObj) (ns : Std.HashSet Label) (w : InputWitnes
     (fun m ((_, i), j) => m.insert i j) {}
   w.symRows.filterMap fun y => (idx[y.row]?).map fun j => { y with row := j }
 
+/-- The rows `rows`, each statement's map line renumbered to its place
+among the rows' distinct statement lines in order of first appearance.
+The renumbering is injective on those lines, so it keeps the grouping
+`statements` reads (a statement is its line and text), and drops where
+the map printed the selector: moving an unrelated row across it, which
+shifts every later line, leaves the result alone. -/
+def renumberStmts (rows : List MapRow) : List MapRow :=
+  let lines := dedup (rows.filterMap fun r => r.stmt.map (·.1))
+  let idx : Std.HashMap Nat Nat := lines.zipIdx.foldl (fun m (n, i) => m.insert n i) {}
+  rows.map fun r => { r with stmt := r.stmt.map fun (n, t) => (idx.getD n 0, t) }
+
 /-- **The witness the evidence reads** (settled item 16): the relevant
 inputs, in the order of their identities, renumbered `0, 1, ...` in that
-order; their map rows and the symbol rows under them; the common table's
-rows and the assignments of our names. The unassociated inputs, their
+order; their map rows, their statements renumbered (`renumberStmts`),
+and the symbol rows under them; the common table's rows and the
+assignments of our names. The unassociated inputs, their
 identities and their map rows are gone, so where they sit, and what they
 are numbered, cannot reach the verdict after intake
 (`checkFileCommons_unassoc`). -/
 def focus (objs : List UnitObj) (ns : Std.HashSet Label) (w : InputWitness) : InputWitness :=
   { inputs := (relevantInputs objs ns w).zipIdx.map fun (o, i) => { o with occ := i },
-    rows := relevantRows objs ns w, symRows := focusSymRows objs ns w,
+    rows := renumberStmts (relevantRows objs ns w), symRows := focusSymRows objs ns w,
     assigns := w.assigns.filter (ns.contains ·.target), allocs := w.allocs.filter (ns.contains ·.name),
     loads := [], needed := [] }
 
@@ -2377,14 +2389,18 @@ theorem OwnOK_erase {ns : Std.HashSet Label} {xs : List InputObj} {rows : List M
   exact Iff.rfl
 
 theorem OwnOK_perm {ns : Std.HashSet Label} {xs xs' : List InputObj} {rows rows' : List MapRow}
-    (hx : xs.Perm xs') (hr : rows.Perm rows') (h : OwnOK ns xs rows) : OwnOK ns xs' rows' := by
+    (hx : xs.Perm xs') (hr : (rows.map (·.owner)).Perm (rows'.map (·.owner))) (h : OwnOK ns xs rows) :
+    OwnOK ns xs' rows' := by
   have hc : ∀ n, (rows.map (·.owner)).contains n = (rows'.map (·.owner)).contains n := fun n => by
-    rw [Bool.eq_iff_iff, List.contains_iff_mem, List.contains_iff_mem]; exact (hr.map _).mem_iff
+    rw [Bool.eq_iff_iff, List.contains_iff_mem, List.contains_iff_mem]; exact hr.mem_iff
   obtain ⟨h1, h2, h3, h4⟩ := h
-  refine ⟨fun r hr' => (hx.map _).mem_iff.mp (h1 r (hr.mem_iff.mpr hr')), fun o ho => h2 o (hx.mem_iff.mpr ho),
+  refine ⟨fun r hr' => ?_, fun o ho => h2 o (hx.mem_iff.mpr ho),
     fun o ho => by rw [← hc]; exact h3 o (hx.mem_iff.mpr ho), fun o ho => ?_⟩
-  rw [← hc, ← (hx.map (·.name)).count_eq]
-  exact h4 o (hx.mem_iff.mpr ho)
+  · obtain ⟨r0, hr0, he⟩ := List.mem_map.mp (hr.mem_iff.mpr (List.mem_map_of_mem (f := (·.owner)) hr'))
+    rw [← he]
+    exact (hx.map _).mem_iff.mp (h1 r0 hr0)
+  · rw [← hc, ← (hx.map (·.name)).count_eq]
+    exact h4 o (hx.mem_iff.mpr ho)
 
 theorem forms_perm {ns : Std.HashSet Label} {xs xs' : List InputObj} (hx : (xs.map eraseOcc).Perm (xs'.map eraseOcc))
     (h : xs.flatMap (formProblemsOf ns) = []) : xs'.flatMap (formProblemsOf ns) = [] := by
@@ -2431,9 +2447,11 @@ distinct occurrence identities, such that:
 * their other inputs are a permutation of each other up to their
   identities (`h2`): they may be numbered anyhow, and interleaved
   anyhow among the relevant ones;
-* the relevant inputs' map rows are equal, in map order (`h3`), and the
-  map rows are a permutation of each other (`h4`): the other inputs'
-  rows may sit anywhere;
+* the relevant inputs' map rows are equal, in map order, up to a
+  consistent renumbering of their statements' map lines
+  (`renumberStmts`, `h3`), and the map rows' owners are a permutation of
+  each other (`h4`): the other inputs' rows may sit anywhere, and
+  moving them shifts no verdict;
 * the symbol rows under the relevant inputs' rows, renumbered to them,
   are equal (`h5`), and so are the common table's rows and the
   assignments of our names (`h6`, `h7`).
@@ -2450,9 +2468,9 @@ theorem checkFileCommons_unassoc {b : ByteArray} {listing : String} {units : Lis
     (h2 : ((w.inputs.filter fun o => !relevant (noteSet objs) (Std.HashSet.ofList (ourCommonNames units)) o).map
       eraseOcc).Perm
       ((w'.inputs.filter fun o => !relevant (noteSet objs) (Std.HashSet.ofList (ourCommonNames units)) o).map eraseOcc))
-    (h3 : relevantRows objs (Std.HashSet.ofList (ourCommonNames units)) w =
-      relevantRows objs (Std.HashSet.ofList (ourCommonNames units)) w')
-    (h4 : w.rows.Perm w'.rows)
+    (h3 : renumberStmts (relevantRows objs (Std.HashSet.ofList (ourCommonNames units)) w) =
+      renumberStmts (relevantRows objs (Std.HashSet.ofList (ourCommonNames units)) w'))
+    (h4 : (w.rows.map (·.owner)).Perm (w'.rows.map (·.owner)))
     (h5 : focusSymRows objs (Std.HashSet.ofList (ourCommonNames units)) w =
       focusSymRows objs (Std.HashSet.ofList (ourCommonNames units)) w')
     (h6 : w.allocs.filter (fun c => (Std.HashSet.ofList (ourCommonNames units)).contains c.name) =
@@ -2485,12 +2503,12 @@ theorem checkFileCommons_unassoc {b : ByteArray} {listing : String} {units : Lis
     have sw := split w
     rw [h1] at sw
     exact sw.trans (((List.Perm.refl _).append h2).trans (split w').symm)
-  have hrows : (canonWitness w).rows.Perm (canonWitness w').rows := h4
+  have hrows : ((canonWitness w).rows.map (·.owner)).Perm ((canonWitness w').rows.map (·.owner)) := h4
   have hpre : ∀ f, preStage f units (canonWitness w) objs = .ok () ↔ preStage f units (canonWitness w') objs = .ok () := by
     intro f
     rw [preStage_ok_iff, preStage_ok_iff, ownerProblems_nil_iff, ownerProblems_nil_iff, hfoc]
     have ho : ∀ {v v' : InputWitness}, ((canonWitness v).inputs.map eraseOcc).Perm ((canonWitness v').inputs.map eraseOcc) →
-        (canonWitness v).rows.Perm (canonWitness v').rows →
+        ((canonWitness v).rows.map (·.owner)).Perm ((canonWitness v').rows.map (·.owner)) →
         OwnOK (Std.HashSet.ofList (ourCommonNames units)) (canonWitness v).inputs (canonWitness v).rows →
         OwnOK (Std.HashSet.ofList (ourCommonNames units)) (canonWitness v').inputs (canonWitness v').rows :=
       fun hp hr h => OwnOK_erase.mpr (OwnOK_perm hp hr (OwnOK_erase.mp h))

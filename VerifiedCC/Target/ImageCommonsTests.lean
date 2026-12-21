@@ -608,22 +608,31 @@ def hRow : MapRow :=
 /-- The fixture with the helper last, its row last. -/
 def hWit : InputWitness := { cWit with inputs := [aObj, bObj, sObj, hObj], rows := cRows ++ [hRow] }
 
+/-- A map row's statement line moved by `d`, as a map with `d` more
+lines above it prints it. -/
+def shiftStmt (d : Nat) (r : MapRow) : MapRow := { r with stmt := r.stmt.map fun (n, t) => (n + d, t) }
+
 /-- The helper first, every input renumbered (the relevant `a.o` and
-`b.o` keep their relative order), the helper's row first; the symbol
-row's index follows the moved `COMMON` row. -/
+`b.o` keep their relative order), the helper's row first, under a
+selector printed above the others, so every other selector's line moves
+down by 3 (the map rows of `hWit` keep their lines); the symbol row's
+index follows the moved `COMMON` row. -/
 def hWit' : InputWitness :=
   { cWit with
     inputs := [{ hObj with occ := 0 }, { sObj with occ := 1 }, { aObj with occ := 4 }, { bObj with occ := 6 }]
-    rows := hRow :: cRows
+    rows := { hRow with stmt := some (8, " *(.text.unlikely .text.*_unlikely)") } :: cRows.map (shiftStmt 3)
     symRows := [{ row := 5, addr := 0x404000, text := "x" }] }
 
 /-- **Settled item 16, evaluated** (`checkFileCommons_unassoc` proves it
 in general): the helper moved, renumbered and interleaved, with its map
-row elsewhere, leaves the focused witness and the verdict unchanged,
-accepted and refused alike. -/
+row elsewhere and every selector line after it moved, leaves the
+focused witness and the verdict unchanged, accepted and refused alike.
+The relevant rows' lines differ (`h3` holds only up to `renumberStmts`). -/
 theorem unassoc_helper : True := by
   run_tac (expectEq (tags (run hWit)) [])
   run_tac (expectEq (tags (run hWit')) [])
+  run_tac (expectEq (relevantRows [aRep] (Std.HashSet.ofList ["x"]) hWit ==
+      relevantRows [aRep] (Std.HashSet.ofList ["x"]) hWit') false)
   run_tac (expectEq (focusOf [aUnit] [aRep] (canonWitness hWit) == focusOf [aUnit] [aRep] (canonWitness hWit'))
       true)
   run_tac (expectEq (tags (run { hWit' with assigns := [{ addr := 0, target := "x" }] }))
