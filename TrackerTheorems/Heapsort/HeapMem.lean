@@ -28,7 +28,7 @@ a record see (`HeapHolds.key`, `HeapHolds.serial`, `HeapHolds.recAt`); a
 write of a record's 8 bytes (`heapSet_setMem`, `HeapHolds.setMem`), or of
 its two members in turn (`setBytes_append`), replaces that record
 (`updA`); and that a memory kept from `heapSet m bh a` holds `a`
-(`HeapHolds.of_keeps`).
+(`HeapHolds.of_keeps`; but for constraints, `HeapHolds.of_keepsP`).
 -/
 
 namespace TrackerTheorems.Heapsort
@@ -323,6 +323,12 @@ of `heap`'s shape, holds `a`. -/
 theorem HeapHolds.of_keeps {blk : Block} (hb : m.blocks bh = some blk) (hok : HeapOK blk) (hlt : bh < m.next)
     (hk : Keeps (heapSet m bh a) m') : HeapHolds bh m' a :=
   (heapHolds_heapSet hb hok).of_blocks (hk.old bh (by rw [heapSet, setMem_next]; exact hlt))
+
+/-- **A memory kept but for its constraints from `heapSet m bh a`**
+(`KeepsP`) holds `a`. -/
+theorem HeapHolds.of_keepsP {blk : Block} (hb : m.blocks bh = some blk) (hok : HeapOK blk) (hlt : bh < m.next)
+    (hk : KeepsP (heapSet m bh a) m') : HeapHolds bh m' a :=
+  (heapHolds_heapSet hb hok).of_blocks (hk.old (by rw [heapSet, setMem_next]; exact hlt))
 
 end
 
