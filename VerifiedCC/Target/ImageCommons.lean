@@ -943,4 +943,115 @@ theorem checkFileCommons_unassoc_perm {b : ByteArray} {listing : String} {units 
   · have : occDistinct w = false := by simp [occDistinct, hn]
     simp [this]
 
+
+/-! ## What an accepted verdict establishes (section 5.7) -/
+
+theorem need_ok {α : Type} {ps : List Problem} {k : Unit → Except (List Problem) α} {x : α}
+    (h : (need ps >>= k) = .ok x) : ps = [] ∧ k () = .ok x := by
+  unfold need at h
+  by_cases he : ps.isEmpty
+  · simp only [he, ite_true, bind, Except.bind] at h; exact ⟨List.isEmpty_iff.mp he, h⟩
+  · simp [he, bind, Except.bind] at h
+
+theorem bind_ok {α β ε : Type} {x : Except ε α} {k : α → Except ε β} {y : β}
+    (h : (x >>= k) = .ok y) : ∃ a, x = .ok a ∧ k a = .ok y := by
+  cases x with
+  | error e => simp [bind, Except.bind] at h
+  | ok a => exact ⟨a, rfl, h⟩
+
+theorem mapError_ok {α ε ε' : Type} {x : Except ε α} {f : ε → ε'} {a : α} (h : x.mapError f = .ok a) :
+    x = .ok a := by
+  cases x with
+  | error e => simp [Except.mapError] at h
+  | ok b => simp only [Except.mapError, Except.ok.injEq] at h; rw [h]
+
+/-- **Every name with a common-storage resolution has its alignment among
+`commonAligns`** (obligation (a)): it has a common-form input
+definition. -/
+theorem mem_commonAligns {L : Linked} {n : Label} {s a : Nat}
+    (h : L.resolution n = some (.commonStorage s a)) : (n, a) ∈ commonAligns L (modelIndex L) := by
+  unfold commonAligns
+  rw [List.mem_filterMap]
+  refine ⟨n, ?_, by rw [indexResolution_eq, h]⟩
+  rw [List.mem_eraseDups, List.mem_map]
+  unfold Linked.resolution expectedResolution at h
+  simp only at h
+  split at h
+  · cases h
+  · cases h
+  · split at h
+    · simp at h
+    · rename_i hrs
+      apply Classical.byContradiction
+      intro hno
+      apply hrs
+      unfold commonRequests
+      rw [List.filterMap_eq_nil_iff]
+      rintro ⟨x, c⟩ hy
+      rw [List.mem_filter, List.mem_map] at hy
+      obtain ⟨⟨⟨x', d⟩, hd, he⟩, hn⟩ := hy
+      simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      cases hf : d.form with
+      | regular => cases hw : d.weak <;> simp [SymDef.contribution, hf, hw]
+      | common al =>
+        exact absurd ⟨(x', d), List.mem_filter.mpr ⟨hd, by simp [hf]⟩, by simpa [SymDef.contribution] using hn⟩ hno
+
+
+/-- A successful `linkWith` is well formed (`Linked.wfErrors`). -/
+theorem linkWith_wf {commons : List (Label × Nat)} {cs : List Component} {envRet : Label} {prof : Profile}
+    {L : Linked} (h : linkWith commons cs envRet prof = .ok L) : L.wfErrors = [] := by
+  obtain ⟨-, he, rfl⟩ := LinkWithFacts.linkWith_ok h
+  simp only [LinkWithFacts.linkWithErrs, List.append_eq_nil_iff] at he
+  exact (LinkWithFacts.wfErrors_congr rfl rfl).trans he.1.1.2
+
+theorem biasAlignProblems_split {f : Elf.File} {units : List CompiledUnit} {iface : Option Open.Iface}
+    {aligns : List (Label × Nat)} (h : biasAlignProblems f units iface aligns = []) :
+    biasAlignProblems f units iface = [] ∧ ∀ x ∈ aligns, x.2 ≠ 0 ∧ f.biasAlign % x.2 = 0 := by
+  unfold biasAlignProblems at h ⊢
+  simp only [List.append_eq_nil_iff] at h
+  refine ⟨by simp only [h.1.1, h.1.2, List.filterMap_nil, List.append_nil], fun x hx => ?_⟩
+  have := List.filterMap_eq_nil_iff.mp h.2 x hx
+  revert this
+  split
+  · rename_i hc; intro _; simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at hc; exact hc
+  · intro h; cases h
+
+/-- **The checks after the model** establish `ImageFacts`, with the
+common alignments `aligns` covering every common-storage resolution of
+`L` (`mem_commonAligns`), and section 6's copy check. -/
+theorem postProblems_facts {f : Elf.File} {R : RawImage} {L : Linked} {listing : String} {start : Option Label}
+    {iface : Option Open.Iface} {protos contracts : List ForeignFn} {units : List CompiledUnit}
+    {aligns : List (Label × Nat)}
+    (h : postProblems f R L (labelMap L) listing start iface protos contracts units aligns = [])
+    (hwf : L.wfErrors = [])
+    (hca : ∀ n s a, L.resolution n = some (.commonStorage s a) → (n, a) ∈ aligns) :
+    ImageFacts f R L listing start iface protos contracts units ∧ copyIntoProblems f L = [] := by
+  unfold postProblems at h
+  simp only [List.append_eq_nil_iff, List.map_eq_nil_iff] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, hrel⟩, hrb⟩, him⟩, har⟩, -⟩, hif⟩, hpie⟩, hsh⟩, hcopy⟩ := h
+  rw [checkFast_eq] at hc
+  rw [relocProblemsFast_eq] at hrel
+  rw [readBackProblemsFast_eq] at hrb
+  rw [imageProblemsFast_eq] at him
+  replace hpie := pieProblemsFast_nil hpie
+  have hpie0 : pieProblems f L units iface = [] ∧ (f.isPie = true → ∀ x ∈ aligns, x.2 ≠ 0 ∧ f.biasAlign % x.2 = 0) := by
+    unfold pieProblems at hpie ⊢
+    by_cases hp : f.isPie
+    · simp only [hp, ite_true, List.append_eq_nil_iff] at hpie ⊢
+      have hb := biasAlignProblems_split hpie.1.2
+      exact ⟨⟨⟨hpie.1.1, hb.1⟩, hpie.2⟩, fun _ => hb.2⟩
+    · simp [hp]
+  have him' := him
+  unfold imageProblems at him'
+  simp only [List.append_eq_nil_iff] at him'
+  obtain ⟨⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, hz⟩, -⟩ := him'
+  have hent := fun (hsf : f.isShared = false) =>
+    entryProblems_nil (by simpa only [entryProblemsOf, hsf, Bool.false_eq_true, ite_false] using he)
+  refine ⟨⟨hc, hrel, hrb, him, hpie0.1, hwf, check_initMem L R hc, check_code_unmapped L R hc,
+    segmentProblems_nil hs, roSegmentProblems_nil hro, boundaryProblems_nil hb, exportProblems_nil hx,
+    fun hsf => (hent hsf).1, fun hsf => (hent hsf).2.1, fun hsf => (hent hsf).2.2, zeroPieceProblems_nil hz,
+    arityProblems_nil har, fun F hF => ifaceProblems_nil (addrOfMap_labelMap L) (by subst hF; exact hif),
+    by rwa [labelMap_get] at hsh, fun hp n s a hr => hpie0.2 hp _ (hca n s a hr)⟩, hcopy⟩
+
 end VerifiedCC.Target.ImageCommons
