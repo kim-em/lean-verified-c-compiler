@@ -5490,6 +5490,10 @@ a member*).
 | `cm-assign-result-member` | C/Expr | Red.assign: the store is recorded as a member access whatever its lvalue, so (g.i = 1) + (*q = 5) is defined | C/SemTestsCharMember `assign_deref_conflicts` | not measured |
 | `cm-volrmw-incdec-result-repr` | C/VolRMW | VolRMW.incDec: the increment's read and write are recorded as member accesses whatever the lvalue, so (*q)++ + g.i is defined | C/SemTestsCharMember `vol_incdec_deref_touch` | not measured |
 | `cm-member-cast-none` | C/Expr | lvRepr: a member access is never a representation access, so ((union u *)&g.i)->c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `mr-exempt-none` | C/Expr | MemberRepr: no member designation is exempt, so ((union u *)&g.i)->c in a declared union u is a representation access | C/SemTestsMemberRepr `backcast_member_repr` | not measured |
+| `mr-scalar-none` | C/Expr | scalarAt: no scalar is ever found, so ((union u *)&g.i)->c in a declared union u is a representation access | C/SemTestsMemberRepr `backcast_member_repr` | not measured |
+| `mr-untyped-flag` | C/Expr | MemberRepr: a member designation in storage with no declared type keeps lvRepr's flag | C/SemTestsMemberRepr `untyped_member_repr` | not measured |
+| `mr-addr-ptradd` | C/Expr | memberAddr: an element reached by pointer arithmetic is no member designation, so the expat shape ((const struct ne *)enc)->type[i] is a representation access | C/SemTestsMemberRepr `expat_member_repr` | not measured |
 | `cm-memberbase-deref` | C/Expr | memberBaseCast: a member through a dereference is never through a converted pointer | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
 | `cm-memberbase-member` | C/Expr | memberBaseCast: a member of a member is not looked through, so ((struct s *)&g)->m.c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
 | `cm-ptrcast-conv` | C/Expr | ptrCast: a pointer conversion to another type is not a cast | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
