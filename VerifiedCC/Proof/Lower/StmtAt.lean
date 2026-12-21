@@ -82,14 +82,14 @@ theorem msAt_reach {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us)
         dsimp only at he hms₂; subst he
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
-        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs hS.novol hs₂ hinv) h)
+        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) h)
     · rcases exprMatch_call (E := E) (log := log) hS hms hinv with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, -⟩
       · exact call_reach hS hms hinv hr h
       · obtain ⟨c₂, l₂⟩ := s₂
         dsimp only at he hms₂; subst he
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
-        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs hS.novol hs₂ hinv) h)
+        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) h)
   | ret hA hk hrv hstk hd hm =>
     exact Matched.reach (ret_step (i := i) hS.units hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm) hinv h)
   | wait hstk hd hm =>

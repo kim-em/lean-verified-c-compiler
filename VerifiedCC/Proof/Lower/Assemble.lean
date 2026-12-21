@@ -77,7 +77,7 @@ theorem RelAt.reach {fl : Bool} (hS : SettingAt fl ps us) {i : Nat} {t : Lc.Stat
     · exact .inr ⟨by simpa using hs.trans hp, hi⟩
   refine .inr ⟨i', s', ⟨hl'.symm, ?_⟩, hp⟩
   rcases hr with hms' | hb
-  · exact .inr ⟨s'.1, .refl _, hms', InvAt.star hS.units hS.objs hS.novol hst₀ hinv⟩
+  · exact .inr ⟨s'.1, .refl _, hms', InvAt.star hS.units hS.objs (SettingAt.novol hS) hst₀ hinv⟩
   · exact .inl hb
 
 /-- The step lemmas of one C step reach. -/

@@ -768,36 +768,25 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
   · exact absurd hu hnw
 
 /-- **A floating `++` whose lowered store has no step is undefined**: of
-`double d = 0.0; ++d;`, where the store of `1.0` fails (as for a
-read-only object designated by a non-`const` lvalue, C17 6.7.3p6), the
-load and the `farith` step, and `MidHAt.step`'s no-step branch makes C's
-redex go wrong (`Wrongs`). -/
+`double d = 0.0; ++d;`, at the stage after the `farith` (the loaded `0.0`
+in temporary 0, the sum `1.0` in temporary 1), where the store of `1.0`
+fails (as for a read-only object designated by a non-`const` lvalue, C17
+6.7.3p7), `MidHAt.step`'s no-step branch makes C's redex go wrong. The
+stage is built directly (`FIncStage.s₂`), so the conclusion comes from
+the stuck store, not from an earlier step's undefined-behaviour arm. -/
 example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
-    (hva : VolAccAt L A (.op (.incDec true true l k ct fe) ty [.loc p []]) m)
+    (hva : VolAccAt L A (.op (.incDec true true l k ct fe) ty [.loc p fp]) m)
     (hv : l.ty.quals.volatile = false) (hacc : C.accessOf Target.x86_64_linux l.ty = some (.flt .f64, al))
     (hk : C.arithFltOf Target.x86_64_linux k = some .f64)
     (hs : C.FltIncDecInSlice Target.x86_64_linux k l.ty.ty ct.ty) (hra : ReadsBelow 0 a)
-    (hq : a.eval G ρ = some (.ptr p)) {mL : C.Mem} (hm : C.Mem.MemEq m mL) {ρ₁ : Cfg.Temps} {mL₁ : C.Mem}
-    (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind Target.x86_64_linux l.ty)) mL ρ₁ mL₁)
-    (hx : ρ₁ ⟨.flt .f64, ⟨0⟩⟩ = .f64 0)
-    (hn : ¬ ∃ ρ' mL', InstrStep G (ρ₁.set ⟨.flt .f64, ⟨0 + 1⟩⟩ (.f64 0x3FF0000000000000))
-      (.store a (.temp (⟨0 + 1⟩ : Temp (.flt .f64))) al) mL₁ ρ' mL') :
-    Wrongs L A (.op (.incDec true true l k ct fe) ty [.loc p []]) m := by
-  have hE : EnterOK L A G ρ m mL true (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind Target.x86_64_linux l.ty)) 0 (fincSets 0 a al .f64 true)
-      (some (if true then ⟨.flt .f64, .temp ⟨0 + 1⟩⟩ else ⟨.flt .f64, .temp ⟨0⟩⟩)) (0 + 2)
-      (.op (.incDec true true l k ct fe) ty [.loc p []]) :=
-    enter_fincDec hT hv hacc hk hs hra (Nat.le_refl _) hq hm hva
-  rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
-  · exact hwr
-  have hw' : C.RedWrong ⟨L, A⟩ h' m → Wrongs L A (.op (.incDec true true l k ct fe) ty [.loc p []]) m :=
-    fun hu => ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
-  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₁).1 _ _
-      (.farith (va := .f64 0) (vb := C.fltOne .f64) (r := .f64 0x3FF0000000000000) (by simp [Expr.eval, hx])
-        (fltOneE_eval .f64) (.f64 rfl (by decide +kernel)))
-    with ⟨-, hM₂⟩ | ⟨h, -⟩ | hu
-  rotate_left; · simp at h
-  · exact hw' hu
-  exact hw' ((MidHAt.step hT hw hpos (hva.star hrs) hM₂).2 hn)
+    (hl : m.Load (.flt .f64) al p b off m₁ (.f64 0))
+    (hq : a.eval G ρ = some (.ptr p)) {mL : C.Mem} (hm : C.Mem.MemEq m₁ mL)
+    (hn : ¬ ∃ ρ' mL', InstrStep G
+      ((ρ.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0)).set ⟨.flt .f64, ⟨0 + 1⟩⟩ (.f64 0x3FF0000000000000))
+      (.store a (.temp (⟨0 + 1⟩ : Temp (.flt .f64))) al) mL ρ' mL') :
+    C.RedWrong ⟨L, A⟩ (.op (.incDec true true l k ct fe) ty [.loc p fp]) m :=
+  (MidHAt.step (rest := []) hT hw hpos hva (.fincDec (n₀ := 0) hv hacc hk hs hl hq hra (Nat.le_refl _)
+    (.s₂ (.f64 rfl (by decide +kernel))) hm)).2 hn
 
 /-- **`float d = 0.0f; d--;`, from the lowered load to the store**: the
 load enters `MidHAt true` (`enter_fincDec`); `MidHAt.step` takes the
