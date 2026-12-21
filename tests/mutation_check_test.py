@@ -702,16 +702,19 @@ try:
         saved_td, saved_def = tempfile.tempdir, mc.SCRATCH_DEFAULT
         tf_default, disk = os.path.join(work, "tempfile-default"), os.path.join(work, "disk")
         given, ro, plain = os.path.join(work, "given"), os.path.join(work, "read-only"), os.path.join(work, "plain")
-        for dd in (tf_default, disk, given, ro):
+        unsearchable = os.path.join(work, "unsearchable")
+        for dd in (tf_default, disk, given, ro, unsearchable):
             os.makedirs(dd)
         with open(plain, "w", encoding="utf-8") as fh:
             fh.write("not a directory\n")
         os.chmod(ro, 0o555)
+        os.chmod(unsearchable, 0o600)
 
         def lands(env, default):
             """(scratch_root(), the parent of a new scratch dir, whether that
-            dir still exists after remove_scratch), with only ENV of the
-            three variables set and SCRATCH_DEFAULT = DEFAULT."""
+            dir was a directory before remove_scratch and is gone after it),
+            with only ENV of the three variables set and SCRATCH_DEFAULT =
+            DEFAULT."""
             for v in ("TMPDIR", "TEMP", "TMP"):
                 os.environ.pop(v, None)
             os.environ.update(env)
@@ -719,29 +722,82 @@ try:
             tempfile.tempdir = tf_default
             root = mc.scratch_root()
             d = mc.scratch_dir("vcc-mutation-root-test-")
+            made = os.path.isdir(d)
             mc.remove_scratch(d)
-            return root, os.path.dirname(d), os.path.exists(d)
+            return root, os.path.dirname(d), made and not os.path.exists(d)
         try:
-            cases = [("unset", {}, disk, (disk, disk, False)),
-                     ("all empty", {"TMPDIR": "", "TEMP": "", "TMP": ""}, disk, (disk, disk, False)),
-                     ("unset, the default missing", {}, os.path.join(work, "none"), (None, tf_default, False)),
-                     ("unset, the default a regular file", {}, plain, (None, tf_default, False)),
-                     ("TMPDIR empty, TEMP set", {"TMPDIR": "", "TEMP": given}, disk, (None, tf_default, False))]
-            if os.geteuid() != 0:  # root can write anywhere
-                cases.append(("unset, the default not writable", {}, ro, (None, tf_default, False)))
+            cases = [("unset", {}, disk, (disk, disk, True)),
+                     ("all empty", {"TMPDIR": "", "TEMP": "", "TMP": ""}, disk, (disk, disk, True)),
+                     ("unset, the default missing", {}, os.path.join(work, "none"), (None, tf_default, True)),
+                     ("unset, the default a regular file", {}, plain, (None, tf_default, True)),
+                     ("TMPDIR empty, TEMP set", {"TMPDIR": "", "TEMP": given}, disk, (None, tf_default, True))]
+            if os.geteuid() != 0:  # CAP_DAC_OVERRIDE (root) bypasses these mode bits
+                cases += [("unset, the default not writable", {}, ro, (None, tf_default, True)),
+                          ("unset, the default not searchable", {}, unsearchable, (None, tf_default, True))]
             # tempfile's own choice (its cache, here) decides, not the variable's value.
-            cases += [(v + " set", {v: given}, disk, (None, tf_default, False)) for v in ("TMPDIR", "TEMP", "TMP")]
+            cases += [(v + " set", {v: given}, disk, (None, tf_default, True)) for v in ("TMPDIR", "TEMP", "TMP")]
             bad = [label for label, env, default, want in cases if lands(env, default) != want]
         finally:
             os.chmod(ro, 0o755)
+            os.chmod(unsearchable, 0o755)
             for v in ("TMPDIR", "TEMP", "TMP"):
                 os.environ.pop(v, None)
             os.environ.update(saved_env)
             tempfile.tempdir, mc.SCRATCH_DEFAULT = saved_td, saved_def
         check("scratch_dir: with none of TMPDIR, TEMP and TMP non-empty, scratch goes to SCRATCH_DEFAULT (/var/tmp) "
-              "if that is a writable directory, otherwise to tempfile's choice; with any of them non-empty, to "
+              "if that is a writable and searchable directory, otherwise to tempfile's choice; with any of them non-empty, to "
               "tempfile's choice"
               + (": wrong for " + ", ".join(bad) if bad else ""), not bad and mc.SCRATCH_DEFAULT == "/var/tmp")
+        # Every process the checker starts gets TMPDIR from child_env, so
+        # nothing it (or Lake, Lean, the C compiler, a test under it) writes
+        # falls back to /tmp: statically, every subprocess call passes
+        # env=child_env(...), and nothing else starts a process; and what a
+        # child sees, before main's work/tmp exists and after.
+        import ast
+        with open(os.path.join(ROOT, "scripts", "mutation_check.py"), encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        spawns, unrouted, other = 0, [], []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            mod = node.func.value.id if isinstance(node.func.value, ast.Name) else None
+            if mod == "subprocess" and node.func.attr in ("Popen", "run", "call", "check_call", "check_output", "getoutput",
+                                                          "getstatusoutput"):
+                spawns += 1
+                env = [k.value for k in node.keywords if k.arg == "env"]
+                if not (env and isinstance(env[0], ast.Call) and isinstance(env[0].func, ast.Name)
+                        and env[0].func.id == "child_env"):
+                    unrouted.append(node.lineno)
+            elif (mod == "os" and (node.func.attr in ("system", "popen", "fork", "forkpty", "posix_spawn", "posix_spawnp")
+                                   or node.func.attr.startswith(("exec", "spawn")))) or mod in ("pty", "asyncio"):
+                other.append(node.lineno)
+        check("child_env: every subprocess call of mutation_check.py passes env=child_env(...), and nothing else "
+              "starts a process" + (f": lines {unrouted + other}" if unrouted or other else ""),
+              spawns >= 5 and not unrouted and not other)
+        saved_env = {v: os.environ.pop(v) for v in ("TMPDIR", "TEMP", "TMP") if v in os.environ}
+        saved_td, saved_def, saved_ct = tempfile.tempdir, mc.SCRATCH_DEFAULT, list(mc._CHILD_TMP)
+        own = os.path.join(work, "child-tmp")
+        os.makedirs(own, exist_ok=True)
+        try:
+            mc.SCRATCH_DEFAULT, tempfile.tempdir = disk, tf_default
+            mc._CHILD_TMP.clear()
+            before = mc.child_env()["TMPDIR"]
+            mc._CHILD_TMP.append(own)
+            seen = saved_run(["sh", "-c", 'printf %s "$TMPDIR"'], work)
+            gv = saved_run(["sh", "-c", 'printf %s "$TMPDIR"'], work, tmpdir=given)
+            mc._CHILD_TMP.clear()
+            os.environ["TMPDIR"] = given
+            tempfile.tempdir = None  # tempfile caches its choice
+            caller = mc.child_env()["TMPDIR"]
+        finally:
+            for v in ("TMPDIR", "TEMP", "TMP"):
+                os.environ.pop(v, None)
+            os.environ.update(saved_env)
+            tempfile.tempdir, mc.SCRATCH_DEFAULT = saved_td, saved_def
+            mc._CHILD_TMP[:] = saved_ct
+        check("child_env: a child's TMPDIR is SCRATCH_DEFAULT before main's work/tmp exists, work/tmp after, "
+              "run's tmpdir when given, and the caller's TMPDIR's choice when set",
+              (before, seen, gv, caller) == (disk, (0, own), (0, given), given))
         per = {"A": {"modules": {"A": rec(["I"]), "I": rec([]), "N": rec([])}},
                "B": {"modules": {"B": rec(["I"]), "I": rec([])}}}
         asked = []
@@ -1742,7 +1798,9 @@ try:
     check("run: a lake command runs with LAKE_ARTIFACT_CACHE=false",
           seen[0][1] is not None and seen[0][1].get("LAKE_ARTIFACT_CACHE") == "false"
           and seen[0][1].get("PATH") == os.environ.get("PATH"))
-    check("run: another command keeps the caller's environment", seen[1][1] is None)
+    check("run: another command keeps the caller's environment, with TMPDIR set (child_env)",
+          seen[1][1] is not None and bool(seen[1][1].get("TMPDIR"))
+          and {k: v for k, v in seen[1][1].items() if k != "TMPDIR"} == {k: v for k, v in os.environ.items() if k != "TMPDIR"})
     with open(os.path.join(ROOT, "scripts", "mutation_check.py"), encoding="utf-8") as f:
         msrc = f.read()
     import ast  # noqa: E402
