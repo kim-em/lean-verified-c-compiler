@@ -2272,7 +2272,7 @@ try:
           fibrow_ is not None and f'<td class="thm"><span class="summary">{html.escape(fib_sum_)}</span>' in fibrow_.group(0)
           and "<code" not in fibrow_.group(0) and "proofs named" not in fibrow_.group(0)
           and fib_sum_ in html.unescape(text["p/fib.html"])
-          and '<code class="fact">def CSpec : Prop := Common.CSpecOf program (Common.Says (Common.Piece &#x27;\\n&#x27; 38 &quot;39088169&quot;))</code>' in text["p/fib.html"]
+          and '<code class="fact">def CSpec : Prop := Common.CSpecOf [program] {} (Common.Says {} (Common.Piece &#x27;\\n&#x27; 38 &quot;39088169&quot;))</code>' in text["p/fib.html"]
           and all(f"<code>{n}</code>" in text["p/fib.html"] for n in ("CSpec", "MachineSpec"))
           and "proofs named: c_spec, machine_spec" in text["p/fib.html"]
           and cmrow_ is not None and 'class="thm"' not in cmrow_.group(0)
