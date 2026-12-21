@@ -1250,7 +1250,7 @@ theorem vAgg_resolve : vAggMem.Resolve (vAggMem.norm (.blk 0 0)) 16 8 0 0 :=
 /-- **A whole read or assignment of a structure through a non-volatile
 lvalue of a volatile object is undefined** (`RedUB.volAgg`; the lvalue
 names nothing here, so by its candidate referents, `Block.VolAggAt`:
-the one subobject of type `struct pt` at the access is `vs` itself,
+the one structure or union of 16 bytes at the access is `vs` itself,
 volatile): `s = *(struct pt *)&vs` and `*(struct pt *)&vs = t`. -/
 theorem agg_vol_ub :
     RedUB SemTestsStructAbi.X (.op (.conv .lvalue (SemTestsStructAbi.lv SemTestsStructs.ptTy) false false)
@@ -1258,8 +1258,8 @@ theorem agg_vol_ub :
     RedUB SemTestsStructAbi.X (.op (.assign (SemTestsStructAbi.lv SemTestsStructs.ptTy)
       (SemTestsStructAbi.rd SemTestsStructs.ptTy)) SemTestsStructs.ptTy
       [.loc (.blk 0 0) [], .val (.agg SemTestsStructAbi.ones) []]) vAggMem := by
-  have hv : vAggBlk.VolAggAt SemTestsStructAbi.X.L SemTestsStructAbi.X.act.unit 0 16 SemTestsStructs.ptTy :=
-    Block.volAggAt_exact VolFacts.volDepth rfl rfl (by decide +kernel) (by decide +kernel) (by decide +kernel)
+  have hv : vAggBlk.VolAggAt 0 16 :=
+    Or.inl (VolFacts.aggExact VolFacts.volDepth (by decide +kernel) (by decide +kernel))
   exact ⟨.volAgg (c := 0) rfl rfl SemTestsStructAbi.pt_novol rfl rfl rfl vAgg_resolve (fun _ _ _ _ h => by cases h) rfl
       hv,
     .volAgg (c := 0) rfl rfl SemTestsStructAbi.pt_novol rfl rfl rfl vAgg_resolve
@@ -1386,14 +1386,14 @@ theorem agg_vol_flex_not_ub (ty : QualType) (hty : ty = fvTy ∨ ty = fuTy) :
   intro h
   rcases hty with rfl | rfl <;>
   cases h with
-  | volAgg ha _ _ hc _ _ hr _ hb hv =>
+  | volAgg ha _ _ hc hn _ hr _ hb hv =>
     simp only [accessed, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨rfl, rfl, rfl⟩ := ha
     cases hc
+    obtain rfl : _ = 16 := Option.some.inj (hn.symm.trans rfl)
     simp only [fvMem, SemTests.mem1] at hb; split at hb <;> cases hb
     cases hr with
     | blk _ _ _ _ _ =>
-      exact absurd hv (VolFacts.not_touchAgg_of rfl
-        (Block.not_volAggAt_exact VolFacts.volDepth rfl rfl (by decide +kernel) (by decide +kernel)))
+      exact absurd hv (VolFacts.not_touchAgg_of rfl (VolFacts.notAggExact VolFacts.volDepth (by decide +kernel)))
   | placed _ hr _ => exact absurd hr.2.2 (by decide)
   | nullptrAccess hn => cases hn.2
   | volObj ha _ _ hc =>
@@ -1490,7 +1490,7 @@ through `u` touches no volatile bit either (`VolTouch`): each bit of
 `s.tail`'s is also `i`'s, which is not volatile. -/
 theorem agg_vol_union_member_not_ub :
     ¬ VolTouch Xuf (some varUf) ufBlk 0 4 (fun _ => 255) ∧
-    ¬ VolTouchAgg Xuf (some varUf) ufBlk 0 4 ufTy := by
+    ¬ VolTouchAgg Xuf (some varUf) ufBlk 0 4 := by
   refine ⟨fun h => ?_, fun h => by cases h⟩
   rcases h with h | h
   · cases h
@@ -1502,19 +1502,19 @@ def starPuf : Ast.Expr :=
     (.mk (.pointer ufTy) {} none) .rvalue default) false) ufTy .lvalue default
 
 /-- **Through a pointer, such a copy is judged by its candidate
-referents** (`Block.VolAggAt`): `v = *p` with `p = &u` refers to `u`,
-the one subobject of type `union uf` at the access, not volatile, so it
-touches nothing, as C17 has it (6.7.2.1p18: the copy leaves `s.tail`
+referents** (`Block.VolAggAt`): `v = *p` with `p = &u` may refer to
+`u` or `u.s`, the structures and unions of 4 bytes at the access, not
+volatile, so it touches nothing, as C17 has it (6.7.2.1p18: the copy leaves `s.tail`
 out). -/
-theorem union_ptr_copy_flex_not_touch : ¬ VolTouchAgg Xuf (some starPuf) ufBlk 0 4 ufTy :=
-  VolFacts.not_touchAgg_of rfl (Block.not_volAggAt_exact VolFacts.volDepth rfl rfl (by decide +kernel) (by decide +kernel))
+theorem union_ptr_copy_flex_not_touch : ¬ VolTouchAgg Xuf (some starPuf) ufBlk 0 4 :=
+  VolFacts.not_touchAgg_of rfl (VolFacts.notAggExact VolFacts.volDepth (by decide +kernel))
 
 /-- **A copy of a named union with a bit-field is judged by the
 object**: `t = s.u` for a `struct spb s`, of the one byte of `union pb`,
 is judged by `s.u`, not volatile, and does not reach the volatile `s.c`
 at byte 1 (`VolTouchAgg`). -/
 theorem agg_named_bitfield_union_not_touch :
-    ¬ VolTouchAgg Xspb (some sU) { blk 2 with ty := Xspb.L.declTy 0 spbTy } 0 1 pbTy :=
+    ¬ VolTouchAgg Xspb (some sU) { blk 2 with ty := Xspb.L.declTy 0 spbTy } 0 1 :=
   fun h => by cases h
 
 /-! ### Atomic operations -/
