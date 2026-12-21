@@ -252,6 +252,24 @@ def elaborate(row, lean_cc):
     return doc, headers, command_of(row), src_sha
 
 
+# The metadata a module's doc comment shows (the command, the source's and
+# the headers' paths) may hold anything a path or a define may: escaped so
+# that it can neither close nor open a Lean block comment, nor break a
+# line (a backslash before `\\`, `/`, `-` or `n`), and read back by
+# uncomment (generate.py has its own reader of the same escapes).
+COMMENT_ESC = {"\\": "\\\\", "\n": "\\n"}
+COMMENT_UNESC = re.compile(r"\\(.)")
+
+
+def comment(text):
+    out = "".join(COMMENT_ESC.get(c, c) for c in text)
+    return out.replace("-/", "-\\/").replace("/-", "/\\-")
+
+
+def uncomment(text):
+    return COMMENT_UNESC.sub(lambda m: "\n" if m.group(1) == "n" else m.group(1), text)
+
+
 def fetched_reads(r):
     """The files the record's preprocessing read (`source.reads`) that are
     a fetched record's: under the repository's `.cache/bench` or the
@@ -276,7 +294,7 @@ def fetched_reads(r):
 
 def module_text(row, doc, headers, command, src_sha):
     title = row["program"]
-    hl = "\n".join(f"    {h}  {p}" for h, p in headers)
+    hl = "\n".join(f"    {h}  {comment(p)}" for h, p in headers)
     return f"""/-
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
@@ -290,11 +308,11 @@ Written by `scripts/tracker/theorem-ast.py` (docs/TRACKER.md, *Theorems*),
 and checked by the `theorems` area of `tests/run.sh`. `program` is the
 post-intake unit that
 
-    {command}
+    {comment(command)}
 
 compiles, run from the repository's root, from the source
 
-Source: {src_sha}  {row["src"]}
+Source: {src_sha}  {comment(row["src"])}
 Document: {hashlib.sha256(doc.encode("utf-8")).hexdigest()}
 
 the unit document of its AST
@@ -341,7 +359,7 @@ def listed_headers(text):
     got = [HEADER_LINE.match(x) for x in block]
     if len(got) != n or not all(got):
         return None
-    out = [(m.group(1), m.group(2)) for m in got]
+    out = [(m.group(1), uncomment(m.group(2))) for m in got]
     if len({p for _, p in out}) != n or not all(os.path.isabs(p) for _, p in out):
         return None
     return out

@@ -2495,6 +2495,21 @@ try:
           " prerequisite",
           cg_[0][0] == 0 and "SKIP rgb: this host's system headers" in cg_[0][1]
           and cg_[1][0] == 1 and "FAIL rgb: a missing prerequisite: this host's system headers" in cg_[1][1])
+    # The module's doc comment shows its metadata escaped: a define or path
+    # holding `-/` or `/-` (or a backslash, or a newline) neither closes nor
+    # opens a comment, and reads back as given (theorem-ast's header list,
+    # generate.py's source and defines).
+    erow_ = dict(program="x", namespace="TrackerTheorems.X", src="scripts/a-/b.c", defs=['-DTEXT="a-/b\\c"'])
+    etext_ = tam_.module_text(erow_, "d", [("1" * 64, "/usr/include/x-/y.h")], tam_.command_of(erow_), "0" * 64)
+    ebody_ = etext_.split("/-!", 1)[1].split("\n-/\n", 1)[0]
+    ecmd_ = re.search(r"^    (lean-cc .*)$", etext_, re.M).group(1)
+    esrc_ = re.search(r"^Source: [0-9a-f]{64}  (.+)$", etext_, re.M).group(1)
+    check("theorem-ast: a program module's command, source and header paths are escaped in its doc comment, which"
+          " they cannot close or open, and read back as given",
+          "-/" not in ebody_ and "/-" not in ebody_
+          and tam_.listed_headers(etext_) == [("1" * 64, "/usr/include/x-/y.h")]
+          and gen.uncomment(esrc_) == "scripts/a-/b.c"
+          and [x_ for x_ in shlex.split(gen.uncomment(ecmd_)) if x_.startswith("-D")] == erow_["defs"])
     check("statement_lines: a plain comment is no doc comment; a blank line inside a body does not end it;"
           " the next top-level item does",
           gen.statement_lines(src_, "S", "x") == (2, 5) and gen.statement_lines(src_, "T", "x") == (7, 10))

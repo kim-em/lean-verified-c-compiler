@@ -1918,6 +1918,13 @@ def statement_body(text, defline, last):
     return "\n".join(text.split("\n")[defline - 1:last])
 
 
+def uncomment(text):
+    """A program module's doc-comment metadata read back: theorem-ast.py
+    escapes a backslash before `\\`, `/`, `-` and `n` (a newline), so that
+    the text cannot close or open the comment."""
+    return re.sub(r"\\(.)", lambda m: "\n" if m.group(1) == "n" else m.group(1), text)
+
+
 def load_theorems(path=THEOREMS, root=REPO):
     """{program: {"file", "ast", "statements": [(name, first, last)],
     "summary", "fact", "proofs", "rev", "bench"}} of theorems.toml (docs/TRACKER.md,
@@ -1964,12 +1971,12 @@ def load_theorems(path=THEOREMS, root=REPO):
         # path all of the rest of the line), normalized as collect.py's
         # display_path normalizes a repository source.
         srcm = re.search(r"^Source: ([0-9a-f]{64})  (.+)$", ast_text, re.M) if ast_text is not None else None
-        src = os.path.normpath(srcm.group(2)) if srcm else None
+        src = os.path.normpath(uncomment(srcm.group(2))) if srcm else None
         src_sha = srcm.group(1) if srcm else None
         # The defines of the command it records (`    lean-cc ARGS`).
         cmdm = re.search(r"^    (lean-cc .*)$", ast_text, re.M) if ast_text is not None else None
         try:
-            defs = [x for x in shlex.split(cmdm.group(1)) if x.startswith(("-D", "-U"))] if cmdm else None
+            defs = [x for x in shlex.split(uncomment(cmdm.group(1))) if x.startswith(("-D", "-U"))] if cmdm else None
         except ValueError:
             defs = None
         out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": rev, "summary": r["summary"],
