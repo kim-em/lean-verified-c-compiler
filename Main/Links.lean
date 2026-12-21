@@ -845,10 +845,11 @@ theorem Setting.at_of_lt (hS : Setting units lcs objs bases) {i : Nat} (hi : i <
   obtain ⟨b, hb⟩ : ∃ b, bases[i]? = some b := ⟨_, List.getElem?_eq_getElem (by rw [hS.blen]; exact hi)⟩
   have hmem : lcs[i] ∈ lcs := List.getElem_mem hlc
   have htag : TagOk o.unitTag := hS.tags _ (List.mem_of_getElem? hu)
-  have hck := hS.pipe.2.2.2.2.2 _ (List.mem_of_getElem? (middles_get (os := units.map (·.1)) hU))
+  have hm := List.mem_of_getElem? (middles_get (os := units.map (·.1)) hU)
+  have hck := hS.pipe.2.2.2.2.2 _ hm
   rw [show optsAt (units.map (·.1)) i = o from hopt] at hck
   refine ⟨o, P, lcs[i], obj, b, hu, hU, hlow, ho, hb, hS.bs i obj b ho hb, hem, ?_, ?_, htag⟩
-  · exact Proof.Destruct.prepare_ok (Select.Select.ok_of_cfgOk (middleAt_cfgOk (hS.pipe.2.2.2.2.1 _ hmem) hck.2)
+  · exact Proof.Destruct.prepare_ok (Select.Select.ok_of_cfgOk (middleAt_cfgOk (hS.pipe.2.2.2.2.1 _ hmem).1 hck.2)
       hck.1)
   · exact Proof.Destruct.namesOk'_prepare (namesOk'_of hlow htag)
 
@@ -954,7 +955,7 @@ theorem Setting.ext_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA 
     have hext := refOf_internal.mp hi'
     have hsym : C.symOf i g.symbol g.linkage = ⟨none, y.1.name.name⟩ := by
       rw [hn]; simp [C.symOf, hext, Lower.refOf]
-    exact ⟨hsym ▸ mem_syms hP (global_unitSyms hg hk), .inr ⟨(i, g), hsym ▸ objDefs_iff.mpr ⟨mem_objDecls hP hg, hst'⟩, rfl⟩⟩
+    exact ⟨hsym ▸ mem_syms hP (global_unitSyms hg hk), .inr ⟨(i, g), hsym ▸ objDefs_of (mem_objDecls hP hg) hst' (noCommon_of_lower hA.low hg hst'), rfl⟩⟩
 
 theorem Setting.defined_of_ext (hS : Setting units lcs objs bases) {i o P U obj b}
     (hA : At units lcs objs bases i o P U obj b) {l : String} (hx : ExtSym (mOf o U) l) : l ∈ definedNames units := by
@@ -972,7 +973,7 @@ theorem Setting.ext_of_defined (hS : Setting units lcs objs bases) {n : String} 
   simp only at hu; subst hu
   rcases hd with hd | hd
   · obtain ⟨⟨i, g⟩, hx⟩ := List.exists_mem_of_ne_nil _ hd
-    obtain ⟨hdec, hst⟩ := objDefs_iff.mp hx
+    obtain ⟨hdec, hst⟩ := objDefs_mem hx
     obtain ⟨P, hP, hg, hsym⟩ := objDecls_inv hdec
     obtain ⟨hext, hsn⟩ := symOf_none hsym
     obtain ⟨o, U, obj, b, hA⟩ := hS.at_of_ps hP
@@ -1098,7 +1099,7 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
   have hwf : (srcL (units.map (·.2))).WF := hS.wf
   have hs0 := mem_syms hP (global_unitSyms hg0 hk)
   have hdef : (i, g0) ∈ (srcL (units.map (·.2))).objDefs (C.symOf i g0.symbol g0.linkage) :=
-    objDefs_iff.mpr ⟨mem_objDecls hP hg0, hst⟩
+    objDefs_of (mem_objDecls hP hg0) hst (noCommon_of_lower hA.low hg0 hst)
   obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp (hwf.defTypes _ hs0 _ hdef)
   obtain ⟨bs, hbs, -⟩ := hwf.initOK _ hs0 _ hdef n hn
   simp only [C.initBytes, hini, Option.map_eq_some_iff] at hbs
@@ -1314,7 +1315,7 @@ theorem Setting.writable_ok (hS : Setting units lcs objs bases) {c : Link.Compon
           · unfold C.Linked.funDefs; rw [h]; rfl
         have hod : (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs ⟨none, g.name.name⟩ ≠ [] := fun h => hdef ⟨h, hfd⟩
         obtain ⟨⟨j, g1⟩, hx1⟩ := List.exists_mem_of_ne_nil _ hod
-        obtain ⟨hdec1, hst1⟩ := objDefs_iff.mp hx1
+        obtain ⟨hdec1, hst1⟩ := objDefs_mem hx1
         obtain ⟨P1, hP1, hg1, hsym1⟩ := objDecls_inv hdec1
         obtain ⟨hext1, hsn1⟩ := symOf_none hsym1
         have hc1 : C.constObj g1.type = false := by

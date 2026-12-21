@@ -96,7 +96,7 @@ def exprAddrs : Expr → List (String × SrcPos)
 def nodeAddrs : ExprNode → List (String × SrcPos)
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => []
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprAddrs e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -107,7 +107,7 @@ def nodeAddrs : ExprNode → List (String × SrcPos)
   | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
   | .vmPtrCompoundAssign a b c _ =>
       exprAddrs a ++ exprAddrs b ++ exprAddrs c
-  | .call (.mk (.conv .functionDecay (.mk (.var (.global _ _)) _ _ _) _ _) _ _ _) args _ _ => exprArrAddrs args
+  | .call (.mk (.conv .functionDecay (.mk (.var (.global _ _)) _ _ _) _ _ _) _ _ _) args _ _ => exprArrAddrs args
   | .call f args _ _ => exprAddrs f ++ exprArrAddrs args
   | .builtin _ args _ _ => exprArrAddrs args
   | .compoundLit _ steps => stepArrAddrs steps
@@ -217,7 +217,7 @@ def picRefusal (pic : Bool) (P : Program) : Option String :=
 `s`, taken `how`. -/
 def noPieText (s how remedy : String) : String × String :=
   (s!"the address of '{s}', a function with external linkage {how}, is ",
-   s!" (a non-PIE link resolves our PC-relative reference to a PLT entry of the executable's, which is the function's address only if the link makes it the canonical one; a shared library that binds its own references locally, or whose function the link does not give a canonical entry, takes it at another address, and the two compare unequal, which C17 6.5.9p6 excludes; an address word in our data, with no canonical entry, the loader may resolve to the library's own address instead, which the model, with the function's block at the PLT entry, does not give it; docs/design/CODE-MODELS.md section 2). Direct calls are not affected; to compile it, call it directly, or {remedy}, or, if a unit of the executable defines it, compile and link as a PIE (-fPIE -pie, or the host compiler's default where that is PIE); a PIE takes a shared library's function's address through the GOT (and an address word in our data naming one, by a loader write the model does not check yet), which lean-cc does not emit yet (#859)")
+   s!" (if a shared library defines the function, a non-PIE link resolves our PC-relative reference to a PLT entry of the executable's, which is the function's address only if the link makes it the canonical one; a shared library that binds its own references locally, or whose function the link does not give a canonical entry, takes it at another address, and the two compare unequal, which C17 6.5.9p6 excludes; an address word in our data, with no canonical entry, the loader may resolve to the library's own address instead, which the model, with the function's block at the PLT entry, does not give it; docs/design/CODE-MODELS.md section 2). Direct calls are not affected; to compile it, call it directly, or {remedy}, or, if a unit of the executable defines it, compile and link as a PIE (-fPIE -pie, or the host compiler's default where that is PIE); a PIE takes a shared library's function's address through the GOT (and an address word in our data naming one, by a loader write the model does not check yet), which lean-cc does not emit yet (#859)")
 
 /-- The refusal, in a non-PIE compile (`nonPie`), of the first address of
 a function `P` only declares (`firstDeclaredAddr`), if any: the compile

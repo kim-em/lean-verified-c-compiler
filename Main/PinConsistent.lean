@@ -79,27 +79,18 @@ literals that the environment cannot reach at startup, `C.ExportReach`;
 a literal passed to `puts`, say, becomes reachable later).
 
 The lemma is stated for `compileObj` and not for an arbitrary
-`Compiler`, for two reasons:
-* The link premises do not establish that the extents of the units'
-  own source blocks are pairwise disjoint: of the object extents,
-  `declsFit` and `objsFit` check the foreign objects' only (`declsFit`
-  also checks the foreign functions, and that every label our pieces
-  mention resolves). A compiler that put two ordinary internal statics
-  at one address would link, and the pins would then be inconsistent.
-  For `compileObj`, a source block's size is its lowered symbol's
-  (`startSize_of` for a symbol's block, `lit_symsOf` for a string
-  literal's), emission gives the symbol its label and its place in its
-  section, the placed link gives the label its address, and the
-  layout gives the extents (`layout_wf`): distinct symbols at disjoint,
-  aligned, positive addresses below `2 ^ 47`.
-* The block of an environment object that the units declare only as an
-  array of unknown length, and do not define, has a size the environment
-  chooses (`C.InitBlock.objEnv`: positive, a whole number of elements).
-  `ImageMem` asks a loaded byte at each of its offsets, but does not tie
-  the size to the foreign symbol's recorded extent. Such a block could
-  cover one of the units' unrevealed statics in mapped memory.
-  `compileObj` refuses units that use such an object: the intake's
-  `Typed` asks every used global for a size (`startSize_of`). -/
+`Compiler` because the link premises do not establish that the extents
+of the units' own source blocks are pairwise disjoint: of the object
+extents, `declsFit` and `objsFit` check the foreign objects' only
+(`declsFit` also checks the foreign functions, and that every label our
+pieces mention resolves). A compiler that put two ordinary internal
+statics at one address would link, and the pins would then be
+inconsistent. For `compileObj`, a source block's size is its lowered
+symbol's (`startSize_of` for a symbol's block, `lit_symsOf` for a string
+literal's), emission gives the symbol its label and its place in its
+section, the placed link gives the label its address, and the layout
+gives the extents (`layout_wf`): distinct symbols at disjoint, aligned,
+positive addresses below `2 ^ 47`. -/
 theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {s₀ : MachineState} {m : C.Mem}
@@ -115,7 +106,7 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
   have hga := Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI
-  have hWF := layout_wf hp hb hbs hl hld (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI hga)
+  have hWF := layout_wf hp hb hbs hl hld (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI hga (vols_in hp hb hbs hf hl hwf hld))
   have hlw : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P := by
     intro P hP'
@@ -125,7 +116,7 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
   -- symbol or a string literal, `C.Linked.statics`) has a layout address,
   -- which is its label's address in the link.
   have hrev : ∀ b s blk a, (srcOf .x86_64_linux units).statics[b]? = some s → m.blocks b = some blk →
-      blk.addr = some a → (X64.Emit.layout L objs st).symAddr s = some a := by
+      blk.addr = some a → (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a := by
     intro b s blk a hbs' hblk ha
     have hmem : s ∈ IR.Cfg.syms (middles (units.map (·.1)) lcs) := by rw [syms_eq hlw]; exact List.mem_of_getElem? hbs'
     obtain ⟨n, hn⟩ : ∃ n, (s, n) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) := by
@@ -146,6 +137,7 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
     exact ha'
   have hnext : m.next = (srcOf .x86_64_linux units).statics.length := hi.1
   have hsm := startMem_of hlw hwf hT (funcSymsUnique_of_pipeline hp hwf) hga hm hnext hrev
+    (vols_correspond hp hb hbs hf hl hwf hld hm)
   exact ⟨_, Bridge.StartMem.consistent hWF (startMem_pin hp hWF hsm)⟩
 
 /-- **Every initial state of `ImageStart` is undefined behaviour from

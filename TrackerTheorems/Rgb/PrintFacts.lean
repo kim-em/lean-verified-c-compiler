@@ -46,14 +46,14 @@ theorem prBodyAct_v (u : Nat) (b : BlockId) : (prBodyAct u b).locals "v" = some 
 
 /-- `i`'s block, allocated in `M`. -/
 abbrev iAlloc (L : Linked) (u : Nat) (M : Mem) : Mem × BlockId :=
-  M.alloc 4 (localAlign L.target (L.comps u) prLV) (volRanges L.target (L.comps u) 4 prLV.type)
-    (localKind prLV.type) (regLike := regLikeIn prBody prLV)
+  M.alloc 4 (localAlign L.target (L.comps u) prLV) (L.declTy u prLV.type) (volRanges L.target (L.comps u) 4 prLV.type)
+    (localKind prLV.type) .unit (regLikeIn prBody prLV)
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem iAlloc_eq (M : Mem) : iAlloc L u M = M.alloc 4 4 [] (.object true) .unit (regLikeIn prBody prLV) := by
+theorem iAlloc_eq (M : Mem) : iAlloc L u M = M.alloc 4 4 (L.declTy u prLV.type) [] (.object true) .unit (regLikeIn prBody prLV) := by
   simp only [iAlloc, prLV_type]
   rw [hT]; rfl
 
@@ -173,7 +173,7 @@ theorem pureVal_digitR {L : Linked} {u : Nat} {b bh : BlockId} {M : Mem} (hT : L
   obtain ⟨-, hint, hlt, -⟩ := hexBytes_digit _ hd
   have hsz := hok.2.2.1
   have hrd := pureVal_globalElem (X := prCtx L u b) (m := M) (sz := 1) (sb := true) (el := tCC) (t := tHex)
-    (pt := tPCC) (pt' := tPCC) (ty := tC) (cat := .rvalue) (f₁ := false) (f₂ := false) (f₃ := false) (f₄ := false)
+    (pt := tPCC) (pt' := tPCC) (ty := tC) (cat := .rvalue) (f₁ := false) (f₂ := false) (f₃ := false) (f₄ := false) (rp := []) (rp₂ := [])
     (l := l[0]!) (l₁ := l[1]!) (l₂ := l[2]!) (l₃ := l[3]!) (l₄ := l[4]!)
     hu find_hex hexG_type rfl rfl rfl hres hb (by rw [decayExtent_hex hT]; exact hok)
     (pureVal_idxR hT hv hi hi32 (l.drop 6)) (by omega) (by omega) rfl (access_tCC hT)
@@ -187,4 +187,5 @@ theorem pureVal_digitR {L : Linked} {u : Nat} {b bh : BlockId} {M : Mem} (hT : L
       (by omega)]
   · intro _ _ _ h; cases h
   · intro _ _ _ _ h; cases h
+  · intro _ _ _ _ _ h; cases h
 end TrackerTheorems.Rgb

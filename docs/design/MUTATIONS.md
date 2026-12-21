@@ -1305,7 +1305,6 @@ on the whole list kills 171/171 mutants by their named tests.
 | `c-r2-ext-def-type` | C/Step | ExtCallOK: the call is checked against every declaration too, so a call compatible with the definition but not with a declaration is undefined | C/SemTestsR2 `ext_call_def_type_ok` | none |
 | `c-r2-callin-knr` | C/Step | CallInTarget: the environment may call only prototyped definitions, not K&R ones | C/SemTestsR2 `callIn_knr_ok` | none |
 | `c-r2-ptrtoint-placement` | C/Expr | RedUB.ptrToIntRange: a placement putting the address out of range is not undefined when another placement fits ((int)&x for an unrevealed x) | C/SemTestsR2 `ptrToInt_high_placement_ub` | none |
-| `c-r2-extern-array-size` | C/Program | InitBlock.objEnv: an external incomplete array may have any size (one byte for extern int a[]) | C/SemTestsR2 `extern_array_size` | none |
 | `c-r2-local-def` | C/Program | Linked.WF.localDef: a used internal-linkage function need not be defined in its unit | C/SemTestsR2 `static_fn_undefined_unlinkable` | none |
 | `c-r2-impossible-read` | C/Step | EnvViolation: a return the contract forbids is a violation even if a read in it disagrees with memory | C/SemTestsR2 `impossible_read_not_envbad` | none |
 | `c-r2-idle-contract` | C/Step | Step.envIdle needs the contract's `diverge` (reverted rule; PR 21 round 2: idling is unconditional) | C/SemTestsR2 `exit_idle_stays` | none |
@@ -1879,9 +1878,10 @@ the units only declare has an alignment every declaration's divides
 
 `Typed.check` asks a type of positive size only of the objects a unit
 defines, or declares and uses (`C.usedSyms`, as `Lower.unit` keeps
-them): an unused declaration gets no startup block and is not lowered, so
-`long double unused;` (`double unused;` before the floats slice gave
-`double` a size) or `int unused[];` declared and never used does not stop
+them): an unused declaration is not lowered, and gets no startup block
+when no other verified unit contributes its symbol, so
+`extern long double unused;` (`extern double unused;` before the floats slice gave
+`double` a size) or `extern int unused[];` declared and never used does not stop
 compilation (`tests/intake/accept/unused-ldouble.c`,
 `unused-incomplete.c`, compiled by `Compile.PipelineTests`).
 
@@ -1897,8 +1897,8 @@ it and uses it), every declaration of it, used in its own unit or not,
 as `C.InitBlock.objEnv` asks of the environment's block; an object only
 declared, used by no unit, is not listed, so a normal link does not
 fail `declsFit` on it (as `extOf` intercepts used declarations only).
-The declarations of such an object that have no size (an array of
-unknown length) give their alignments (`Iface.objAligns`,
+The declarations of such an object that have no size (unused ones, as
+of an incomplete structure type) give their alignments (`Iface.objAligns`,
 `Open.objAlignsOf`), which `declsFit` checks against the object's
 address: `objEnv` aligns the block to every declaration's alignment.
 
@@ -2355,6 +2355,11 @@ loop (C17 6.8.6.2p1, 6.8.6.3p1).
 | `m4-dowhile-body` | Frontend/Typed | Typed.stmt: the body of a do statement is not typed | IR/Lc/LowerTests `typed_loop_parts` | not measured |
 | `m4-for-scalar` | Frontend/Typed | Typed.stmt: the condition of a for statement need not be scalar | IR/Lc/LowerTests `typed_loop_conds` | not measured |
 | `m4-for-step` | Frontend/Typed | Typed.stmt: the step of a for statement is not typed | IR/Lc/LowerTests `typed_loop_parts` | not measured |
+| `m4-dowhile-scalar-flt` | Frontend/Typed | Typed.stmt with floats: the condition of a do statement need not be scalar or floating | IR/Lc/LowerTests `typed_loop_conds_flt` | not measured |
+| `m4-dowhile-body-flt` | Frontend/Typed | Typed.stmt with floats: the body of a do statement is not typed | IR/Lc/LowerTests `typed_loop_parts_flt` | not measured |
+| `m4-for-scalar-flt` | Frontend/Typed | Typed.stmt with floats: the condition of a for statement need not be scalar or floating | IR/Lc/LowerTests `typed_loop_conds_flt` | not measured |
+| `m4-for-step-flt` | Frontend/Typed | Typed.stmt with floats: the step of a for statement is not typed | IR/Lc/LowerTests `typed_loop_parts_flt` | not measured |
+| `m4-for-body-flt` | Frontend/Typed | Typed.stmt with floats: the body of a for statement is not typed | IR/Lc/LowerTests `typed_loop_parts_flt` | not measured |
 | `m4-for-scoped` | Frontend/Typed | Typed.stmtScoped: the condition of a for statement is not scoped | IR/Lc/LowerTests `typed_loop_scoped` | not measured |
 | `m4-dowhile-scoped` | Frontend/Typed | Typed.stmtScoped: the condition of a do statement is not scoped | IR/Lc/LowerTests `typed_loop_scoped` | not measured |
 | `m4-slice1-dowhile-cond` | Frontend/Slice | Slice.checkStmt: the condition of a do statement is not checked | tests/lean/IntakeTests `doWhile_parts_checked` | not measured |
@@ -2454,10 +2459,10 @@ already compiles.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m4s-compsize-complete` | C/Value | compSize: an incomplete structure has a size | C/SemTestsStructs `incomplete_no_size` | not measured |
-| `m4s-objsize-array` | C/Value | objSize: an array of structures has one element's size | C/SemTestsStructs `struct_layout` | not measured |
-| `m4s-elemsize-comp` | C/Value | objSize: no size for a structure | C/SemTestsStructs `struct_layout` | not measured |
-| `m4s-memberof-index` | C/Value | memberOf: member `i` is entry `i + 1` | C/SemTestsStructs `struct_layout` | not measured |
+| `m4s-compsize-complete` | C/Layout | compSize: an incomplete structure has a size | C/SemTestsStructs `incomplete_no_size` | not measured |
+| `m4s-objsize-array` | C/Layout | objSize: an array of structures has one element's size | C/SemTestsStructs `struct_layout` | not measured |
+| `m4s-elemsize-comp` | C/Layout | objSize: no size for a structure | C/SemTestsStructs `struct_layout` | not measured |
+| `m4s-memberof-index` | C/Layout | memberOf: member `i` is entry `i + 1` | C/SemTestsStructs `struct_layout` | not measured |
 | `m4s-subobject-member-offset` | C/Subobject | subobject: a member at its structure's offset | C/SemTestsStructs `struct_subobject` | not measured |
 | `m4s-subobject-elem-rest` | C/Subobject | subobject: a subobject of an element at the element's offset | C/SemTestsStructs `struct_subobject` | not measured |
 | `m4s-subobject-bitfield` | C/Subobject | subobject: a bit-field is a subobject | C/SemTestsStructs `bitfield_no_subobject` | not measured |
@@ -2466,6 +2471,7 @@ already compiles.
 | `m4s-member-lvalue` | C/Expr | NodeInSlice: a member of a non-lvalue | C/SemTestsStructs `member_needs_lvalue` | not measured |
 | `m4s-store-padding` | C/Mem | setBytes: a store clobbers the bytes after it | C/SemTestsStructs `member_store_keeps_padding` | not measured |
 | `m4s-compok-packed` | Frontend/Slice | compOk: packed structures | tests/lean/StructsTests `comp_ok` | not measured |
+| `m4s-incomplete-members` | Frontend/Slice | checkIncomplete: an incomplete table entry that lists members is admitted | tests/lean/StructsTests `incomplete_with_members` | not measured |
 | `m4s-compok-fam` | Frontend/Slice | compOk: flexible array members | tests/lean/StructsTests `comp_ok` | not measured |
 | `m4s-compok-empty` | Frontend/Slice | compOk: empty structures | tests/lean/StructsTests `comp_ok` | not measured |
 | `m4s-member-offset-bound` | Frontend/Slice | checkMember: any member offset | tests/lean/StructsTests `member_ok` | not measured |
@@ -2875,6 +2881,7 @@ The intake is unchanged (closing is not in the main theorems).
 | `ma-alloc-owner` | C/Args | Mem.allocArg: the arguments' objects are the units' | C/SemTestsMainArgv `argStrs_shared` | not measured |
 | `ma-alloc-exposed` | C/Args | Mem.allocArg: the arguments' objects are not exposed | C/SemTestsMainArgv `argStrs_shared` | not measured |
 | `ma-alloc-addr` | C/Args | Mem.allocArg: the arguments' objects are not at the addresses the environment chose | C/SemTestsMainArgv `argStrs_shared` | not measured |
+| `ma-alloc-ty` | C/Args | Mem.allocArg: the arguments' objects have an unknown declared type | C/SemTestsMainArgv `args_untyped` | not measured |
 | `ma-params-int` | C/Args | ArgvParams: argc may have any type | C/SemTestsMainArgv `long_argc_not_booted` | not measured |
 | `ma-boot-vol` | C/Closed | CStep.boot: volatile parameters of main are not initialised by volatile writes | C/SemTestsMainArgv `vol_argc_booted` | not measured |
 | `ma-params-const` | C/Args | ArgvParams: the characters may be qualified (const char **argv) | C/SemTestsMainArgv `const_argv_not_booted` | not measured |
@@ -3179,7 +3186,7 @@ mutations cover them).
 
 `float _Complex` and `double _Complex` in the C semantics
 (`VerifiedCCSpec/C/Complex.lean` and the complex rules of `Mem.lean`,
-`Value.lean`, `Expr.lean`, `Step.lean` and `Float.lean`;
+`Layout.lean`, `Value.lean`, `Expr.lean`, `Step.lean` and `Float.lean`;
 docs/C-SEMANTICS.md, *Complex types*). One mutation per rule or premise,
 each killed by a definitions-only test in
 `VerifiedCC/C/SemTestsComplex.lean`. A mutation of GCC's multiplication
@@ -3313,8 +3320,8 @@ After PR #441 (issue #418) removed `arrayBase`, the hunk follows
 | `cx-decode-order` | C/Mem | cplxOfBytes: a double _Complex is read imaginary part first | C/SemTestsComplex `decode_parts` | not measured |
 | `cx-decode-rule` | C/Mem | Decode.cplx: the bytes of a complex value read as an indeterminate value | C/SemTestsComplex `decode_parts` | not measured |
 | `cx-chunk-size` | C/Mem | Chunk.size: a complex chunk has the size of one part | C/SemTestsComplex `layout` | not measured |
-| `cx-size` | C/Value | scalarSize: a complex type has the size of its real type | C/SemTestsComplex `layout` | not measured |
-| `cx-align` | C/Value | scalarAlign: a complex type has twice its real type's alignment | C/SemTestsComplex `layout` | not measured |
+| `cx-size` | C/Layout | scalarSize: a complex type has the size of its real type | C/SemTestsComplex `layout` | not measured |
+| `cx-align` | C/Layout | scalarAlign: a complex type has twice its real type's alignment | C/SemTestsComplex `layout` | not measured |
 | `cx-chunkof` | C/Value | chunkOf: a complex type is accessed as one real part | C/SemTestsComplex `layout` | not measured |
 | `cx-compat` | C/Value | tyCompat: all complex types are compatible | C/SemTestsComplex `compat` | not measured |
 | `cx-builtin-settle` | C/Expr | Red.builtinComplex: the operands' accesses are not settled when the builtin returns | C/SemTestsComplex `builtinComplex_args_settled` | not measured |
@@ -3383,7 +3390,7 @@ After PR #441 (issue #418) removed `arrayBase`, the hunk follows
 | `cx-same-part-place` | C/Expr | Touch.Same: an access of a whole complex object and any overlapping part access are to the same location, so a part of a narrower complex union member conflicts with a wider one | C/SemTestsComplex `union_cplx_members_defined` | not measured |
 | `cx-same-bytes-kind` | C/Expr | Touch.Same: a whole complex access and a part access of the same bytes are to the same location, so a float _Complex union member conflicts with a part of a double _Complex one | C/SemTestsComplex `union_cplx_members_defined` | not measured |
 | `cx-same-bytes-plain` | C/Expr | Touch.Same: a whole complex access and a plain access of the same bytes are to the same location, so a float _Complex union member conflicts with an unsigned long one | C/SemTestsComplex `union_cplx_members_defined` | not measured |
-| `cx-cplxfmt-ldbl` | C/Complex | cplxFmt: long double _Complex has values where long double has the format of a double | C/SemTestsComplex `layout_ldbl64` | not measured |
+| `cx-cplxfmt-ldbl` | C/Layout | cplxFmt: long double _Complex has values where long double has the format of a double | C/SemTestsComplex `layout_ldbl64` | not measured |
 | `cx-store-touch` | C/Expr | Red.assign: a store records a plain access, not of a whole complex object or a part | C/SemTestsComplex `cplx_store_touches` | not measured |
 | `cx-fcompound-touch` | C/Expr | Red.fcompound: the read and write of a complex part are plain accesses | C/SemTestsComplex `cplx_part_update_touches` | not measured |
 | `cx-fincdec-touch` | C/Expr | Red.fincDec: the read and write of a complex part are plain accesses | C/SemTestsComplex `cplx_part_update_touches` | not measured |
@@ -3430,7 +3437,11 @@ AST (`vla_nodes_rejected`).
 | `cfr-slice-freefloat` | Frontend/Slice | checkGlobal: an initialiser with a free floating result is accepted | tests/lean/IntakeTests `freeFloat_rejected` | not measured |
 | `cfr-slice-fenv` | Frontend/Slice | forbidden?: a node flagged fenvAccess is accepted | tests/lean/IntakeTests `fenv_rejected` | not measured |
 | `cfr-slice-quals-align` | Frontend/Slice | plainQuals: a type with an alignment is plain | tests/lean/IntakeTests `aligned_type_rejected` | not measured |
-| `cfr-slice-identity-cast` | Frontend/Slice | checkConv: an identity pointer cast is accepted | tests/lean/IntakeTests `identity_cast_rejected` | not measured |
+| `cfr-slice-identity-cast` | Frontend/Slice | checkConv: a cast of a pointer to its own type is refused | tests/lean/IntakeTests `identity_cast_accepted` | not measured |
+| `cfr-slice-identity-cast-kind` | Frontend/Slice | identityPtrCast: an integer conversion kind other than cast between identical pointer types is accepted | tests/lean/IntakeTests `identity_cast_accepted` | not measured |
+| `cfr-slice-identity-cast-ptr` | Frontend/Slice | identityPtrCast: a cast of an integer to its own type is taken as an identity pointer cast | tests/lean/IntakeTests `identity_cast_int` | not measured |
+| `cfr-slice-identity-cast-compat` | Frontend/Slice | identityPtrCast: a cast between incompatible pointer types of one slice type is accepted | tests/lean/IntakeTests `identity_cast_compat` | not measured |
+| `cfr-slice-identity-cast-same` | Frontend/Slice | identityPtrCast: a cast to a compatible pointer type outside the slice is accepted | tests/lean/IntakeTests `identity_cast_compat` | not measured |
 | `cfr-slice-unmodelled-member` | Frontend/Slice | memberOk: a complex or atomic member is accepted | tests/lean/StructsTests `comp_unmodelled_member` | not measured |
 | `cfr-link-unmodelled-reach` | Frontend/Slice | linkFree: a complex or atomic member reached through a pointer member is accepted | tests/lean/StructsTests `unmodelled_reach` | not measured |
 
@@ -3475,18 +3486,7 @@ sixth review of PR #142).
 | `m4vb-vol-single` | Target/X64/Open | Step.vol: further accesses allowed | OpenVolTests `vol_two_accesses_no_step` | not measured |
 | `m4vb-vol-value` | Target/X64/Open | Step.vol: a write's value read before the step | OpenVolTests `vol_write_event` | not measured |
 | `m4vb-image-vol` | Target/X64/Open | image: an empty table | OpenVolTests `image_vol` | not measured |
-| `m4vb-range-size` | Target/X64/Open | volRangesOf: no symbol size fallback | OpenVolTests `image_volRanges` | not measured |
-| `m4vb-volsfit` | Target/X64/Open | volsFit: a zero-size symbol allowed | OpenVolTests `vols_fit` | not measured |
-| `m4vb-volsfit-elems` | Target/X64/Open | volsFit: a symbol size not a whole number of elements allowed | OpenVolTests `vols_fit` | not measured |
-| `m4vb-volsfit-func` | Target/X64/Open | volsFit: a function symbol allowed | OpenVolTests `vols_fit` | not measured |
-| `m4vb-volsfit-piece` | Target/X64/Open | volsFit: an extent outside a foreign data piece allowed | OpenVolTests `vols_fit_placed` | not measured |
-| `m4vb-volsfit-disjoint` | Target/X64/Open | volsFit: an extent overlapping another object allowed | OpenVolTests `vols_fit_placed` | not measured |
-| `m4vb-volsfit-sizeless` | Target/X64/Open | volsFit: an extent overlapping a declared object of no size allowed | OpenVolTests `vols_fit_placed` | not measured |
-| `m4vb-volsfit-complete` | Target/X64/Open | volsFit: a volatile object with a C size not checked | OpenVolTests `vols_fit_complete` | not measured |
-| `m4vb-volsfit-sizeless-elems` | Target/X64/Open | volsFit: a declaration of no size with a symbol not a whole number of its elements | OpenVolTests `vols_fit_complete` | not measured |
-| `m4vb-volsfit-zero` | Target/X64/Open | volsFit: a declaration of no size with a zero-size symbol counts as empty | OpenVolTests `vols_fit_complete` | not measured |
-| `m4vb-volsof-elemsize` | Target/X64/Open | volsOf: element size 1 for an array of unknown length | OpenVolTests `iface_vols` | not measured |
-| `m4vb-volsof-complete` | Target/X64/Open | volsOf: no completion by another declaration | OpenVolTests `iface_vols` | not measured |
+| `m4vb-volsfit-disjoint` | Target/X64/Open | volsFit: a volatile extent overlapping a declared foreign object allowed | OpenVolTests `vols_fit_placed` | not measured |
 | `m4vb-volsof-volatile` | Target/X64/Open | volsOf: every object volatile | OpenVolTests `iface_vols` | not measured |
 | `m4vb-volsof-unused` | Target/X64/Open | volsOf: unused declarations kept | OpenVolTests `iface_vols` | not measured |
 | `m4vb-link-foreign` | Target/X64/Link | link: foreign components' entries kept | OpenVolTests `link_vols_ours` | not measured |
@@ -3538,6 +3538,13 @@ now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 | `la-open-carry` | C/LinkAttrs | openLTSA: a step may change the resolution | C/SemTestsLinkAttrs `mix_resolution_kept` | not measured |
 | `la-closed-step` | C/LinkAttrs | closedLTSA: no step | C/SemTestsLinkAttrs `mix_closed_steps` | not measured |
 | `la-inline-noreturn-any` | C/LinkAttrs | ResolveOK.inlineNoreturn: another unit may declare the inline-only function _Noreturn | C/SemTestsLinkAttrs `inline_noreturn_other_refused` | not measured |
+| `la-noreturn-names-any` | C/Program | Linked.noreturnNamesOK: a _Noreturn symbol may have two C names in the link | C/SemTestsLinkAttrs `noreturn_two_names_refused` | not measured |
+| `la-noreturn-names-shared` | C/Program | Linked.noreturnNamesOK: the other C names of a symbol (sharedFunctions) are not seen | C/SemTestsLinkAttrs `noreturn_two_names_shared_refused` | not measured |
+| `la-alias-name` | C/LinkAttrs | Linked.resolveFun: a redirected alias keeps its own C name | C/SemTestsLinkAttrs `noreturn_alias_resolved` | not measured |
+| `la-alias-decls` | C/LinkAttrs | Linked.resolvedName: only an alias's own entry takes the target's C name | C/SemTestsLinkAttrs `noreturn_alias_decls_resolved` | not measured |
+| `la-alias-identifier` | C/LinkAttrs | Linked.resolvedName: a declaration whose C name is its symbol is taken for the alias | C/SemTestsLinkAttrs `noreturn_alias_identifier` | not measured |
+| `la-alias-defname` | C/LinkAttrs | Linked.resolvedName: a redirected alias takes the target's symbol, not its C name | C/SemTestsLinkAttrs `noreturn_alias_decls_resolved` | not measured |
+| `la-alias-shared` | C/LinkAttrs | Linked.resolveUnit: the other C names of a symbol keep the alias's symbol | C/SemTestsLinkAttrs `noreturn_alias_shared` | not measured |
 | `la-weak-inline` | C/LinkAttrs | ResolveOK.weakInline: an inline definition may be weak | C/SemTestsLinkAttrs `weak_inline_refused` | not measured |
 | `la-bound-ext` | C/LinkAttrs | Linked.boundRef: a static spelled like a section bound is the bound | C/SemTestsLinkAttrs `bound_static_not_ref` | not measured |
 | `la-ro-nested` | C/LinkAttrs | roObj: const only one array level down counts | C/SemTestsLinkAttrs `section_2d_const_refused` | not measured |
@@ -3560,7 +3567,17 @@ now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 | `la-inline-attrs` | C/LinkAttrs | ResolveOK.inlineAttrs: an inline-only definition may have symbol attributes | C/SemTestsLinkAttrs `inline_attrs_refused` | not measured |
 | `la-inline-fresh` | C/LinkAttrs | ResolveOK.fresh: a copy may take the name of a function | C/SemTestsLinkAttrs `inline_fresh_refused` | not measured |
 | `la-inline-inj` | C/LinkAttrs | ResolveOK.copyInj: two inline-only definitions may share a copy | C/SemTestsLinkAttrs `inline_copy_inj_refused` | not measured |
-| `la-common` | C/LinkAttrs | ResolveOK.noCommon: a common symbol is accepted | C/SemTestsLinkAttrs `common_refused` | not measured |
+| `c-common-keep-all` | C/Program | Linked.objDefs: every common definition of a name is a definition, not only the first | C/SemTestsCommon `common_one_def` | not measured |
+| `c-common-align` | C/Program | Linked.WF.commons: the common definitions of a name may have different alignments | C/SemTestsCommon `common_align_refused` | not measured |
+| `c-common-vol` | C/Program | Linked.WF.commons: the common definitions of a name may give it different volatile bytes | C/SemTestsCommon `common_vol_refused` | not measured |
+| `c-common-init` | C/Program | Linked.WF.commons: a common definition may have an initialiser | C/SemTestsCommon `common_init_refused` | not measured |
+| `c-common-ld-name` | C/Program | Linked.WF.commons: a common definition may have a symbol GNU ld's script assigns | C/SemTestsCommon `common_wf_ld_name_refused` | not measured |
+| `c-common-weak-alt` | C/Program | Linked.WF.commons: a common definition may have a weak alternate name in its unit | C/SemTestsCommon `common_wf_weak_alt_refused` | not measured |
+| `la-common-weak` | C/LinkAttrs | ResolveOK.commonWeak: a common symbol may be weak | C/SemTestsCommon `common_weak_refused` | not measured |
+| `la-common-weak-shared` | C/LinkAttrs | ResolveOK.commonWeak: a common symbol may have a weak alternate name | C/SemTestsCommon `common_weak_shared_refused` | not measured |
+| `la-common-weak-merged` | C/LinkAttrs | ResolveOK.commonWeak: a definition of a common's name may be weak only by another name's weak | C/SemTestsCommon `common_weak_merged_refused` | not measured |
+| `la-asm-goto` | C/LinkAttrs | asmTemplates: the target of a computed goto is not scanned | C/SemTestsCommon `common_goto_asm_refused` | not measured |
+| `la-asm-shared` | C/LinkAttrs | asmTemplates: the bodies of sharedFunctions are not scanned | C/SemTestsCommon `common_shared_asm_refused` | not measured |
 | `la-obj-section` | C/LinkAttrs | ResolveOK.objSection: an object may be in any section | C/SemTestsLinkAttrs `obj_section_refused` | not measured |
 | `la-section-tls` | C/LinkAttrs | ResolveOK.objSection: a thread-local object may have a section | C/SemTestsLinkAttrs `section_tls_refused` | not measured |
 | `la-gone-tls` | C/LinkAttrs | ResolveOK.goneDecls: a removed symbol's declarations may disagree on _Thread_local | C/SemTestsLinkAttrs `gone_tls_refused` | not measured |
@@ -3595,8 +3612,10 @@ now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 | `la-no-bounds` | C/LinkAttrs | ResolveOK.noBounds: the units may refer to their sections' __start_/__stop_ bounds | C/SemTestsLinkAttrs `section_bounds_refused` | not measured |
 | `la-vis-def` | C/LinkAttrs | Linked.visOK: a hidden reference may be to a symbol no unit defines | C/SemTestsLinkAttrs `hidden_undefined_refused` | not measured |
 | `la-inline-knr` | C/LinkAttrs | ResolveOK.inlineProto: an inline-only definition may have a K&R body | C/SemTestsLinkAttrs `inline_knr_refused` | not measured |
-| `la-typed-refs` | C/LinkAttrs | ResolveOK.weakRefs: a strong reference kept only by a typed initialiser may stay undefined | C/SemTestsLinkAttrs `typed_ref_undef_refused` | not measured |
-| `la-typed-bounds` | C/LinkAttrs | Linked.boundsFree: a typed initialiser may refer to a section's bounds | C/SemTestsLinkAttrs `typed_bounds_refused` | not measured |
+| `la-typed-refs` | C/LinkAttrs | retired (issue #922): `C.usedSyms` counts typed initialisers' references, so `liveTypedRefs P` adds nothing to `liveUsedSyms P` in `ResolveOK.weakRefs` and removing it is an equivalent mutant; `prog-used-typed` reverts the append itself | — | — |
+| `la-typed-bounds` | C/LinkAttrs | retired (issue #922): as `la-typed-refs`, for `Linked.boundsFree` | — | — |
+| `prog-used-typed` | C/Program | C.usedSyms: a name only a typed static initialiser keeps is not used (no block) | C/SemTestsR2 `typed_only_ref_block` | not measured |
+| `slice-prune-typed` | Frontend/Slice | Slice.globalRefs: the pruning removes a system object only a typed initialiser names | DriverTests `prune_keeps_typed_only` | not measured |
 | `la-vis-ext` | C/LinkAttrs | Linked.visOK: a hidden internal definition needs an external definition | C/SemTestsLinkAttrs `hidden_static_used_ok` | not measured |
 | `la-section-kinds` | C/LinkAttrs | ResolveOK.sectionKinds: one section of a unit may hold code and data | C/SemTestsLinkAttrs `section_conflict_refused` | not measured |
 | `la-inline-main` | C/LinkAttrs | Linked.noInlineMain: main may be inline | C/SemTestsLinkAttrs `inline_main_refused` | not measured |
@@ -3615,7 +3634,7 @@ now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 | `la-null-items` | C/LinkAttrs | ResolveOK.nullItems: a null symbol may be in a static initialiser with a nonzero offset | C/SemTestsLinkAttrs `weak_null_offset_refused` | not measured |
 | `la-noreturn-main` | C/LinkAttrs | Linked.noInlineMain: main may be _Noreturn | C/SemTestsLinkAttrs `noreturn_main_refused` | not measured |
 | `la-inert-syms` | C/LinkAttrs | Linked.inertObj/inertFun: a declaration of a symbol of the link is inert | C/SemTestsLinkAttrs `live_decl_attrs_stripped` | not measured |
-| `la-typed-kept` | C/LinkAttrs | ResolveOK.typedKept: a typed initialiser's reference may stop resolving | C/SemTestsLinkAttrs `typed_kept_refused` | not measured |
+| `la-typed-kept` | C/LinkAttrs | retired (issue #922): `C.usedSyms` counts typed initialisers' references, so the links `typed_kept_refused` and `typed_dropped_refused` refused now keep the reference's block (`typed_kept_resolves`, `typed_dropped_resolves`) and no known link breaks `ResolveOK.typedKept`; proving it redundant, and removing it, is a follow-up | — | — |
 | `la-gone-decls` | C/LinkAttrs | ResolveOK.goneDecls: the declarations of a symbol resolution removes may have incompatible types | C/SemTestsLinkAttrs `null_decls_refused` | not measured |
 | `la-inline-asm` | C/LinkAttrs | ResolveOK.inlineAsm: an inline-only definition may have an assembler name | C/SemTestsLinkAttrs `inline_asm_refused` | not measured |
 | `la-gone-kind` | C/LinkAttrs | ResolveOK.goneKind: a symbol resolution removes may be declared an object and a function | C/SemTestsLinkAttrs `null_kind_refused` | not measured |
@@ -3656,12 +3675,12 @@ now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 | `la-pack-len` | C/LinkAttrs | nodePacks: __builtin_va_arg_pack_len() is not a use of the pack | C/SemTestsLinkAttrs `inline_variadic_never` | not measured |
 | `la-pack-variadic` | C/LinkAttrs | inlineUsable: every variadic inline-only definition counts as using the pack | C/SemTestsLinkAttrs `inline_variadic_never` | not measured |
 | `la-dot-syms` | C/LinkAttrs | symSpellOK: a symbol may begin with '.' | C/SemTestsLinkAttrs `sym_spell_cases` | not measured |
-| `la-ld-assign` | C/LinkAttrs | ldAssigned: _end is not among the symbols GNU ld assigns | C/SemTestsLinkAttrs `ld_assign_refused` | not measured |
+| `la-ld-assign` | C/Program | ldAssigned: _end is not among the symbols GNU ld assigns | C/SemTestsLinkAttrs `ld_assign_refused` | not measured |
 | `la-ld-env` | C/LinkAttrs | ResolveOK.ldEnv: the environment may leave a PROVIDE symbol undefined | C/SemTestsLinkAttrs `ld_env_refused` | not measured |
-| `la-ld-dynamic` | C/LinkAttrs | ldAssigned: _DYNAMIC is not among the symbols GNU ld makes | C/SemTestsLinkAttrs `ld_dynamic_refused` | not measured |
+| `la-ld-dynamic` | C/Program | ldAssigned: _DYNAMIC is not among the symbols GNU ld makes | C/SemTestsLinkAttrs `ld_dynamic_refused` | not measured |
 | `la-quote-syms` | C/LinkAttrs | symSpellOK: a symbol may have any character | C/SemTestsLinkAttrs `space_sym_refused` | not measured |
 | `la-digit-syms` | C/LinkAttrs | symStart: a symbol may begin with a digit | C/SemTestsLinkAttrs `digit_sym_refused` | not measured |
-| `la-ld-eh-frame` | C/LinkAttrs | ldAssigned: __GNU_EH_FRAME_HDR is not among the symbols GNU ld makes | C/SemTestsLinkAttrs `ld_eh_frame_refused` | not measured |
+| `la-ld-eh-frame` | C/Program | ldAssigned: __GNU_EH_FRAME_HDR is not among the symbols GNU ld makes | C/SemTestsLinkAttrs `ld_eh_frame_refused` | not measured |
 | `la-ld-refs` | C/LinkAttrs | ResolveOK.ldRefs: a function may declare a symbol only GNU ld defines | C/SemTestsLinkAttrs `ld_ref_refused` | not measured |
 | `la-ld-ref-provided` | C/LinkAttrs | Linked.ldRefOK: a PROVIDE name the environment strongly defines may not be referred to | C/SemTestsLinkAttrs `ld_ref_foreign_def` | not measured |
 | `la-ld-ref-bound` | C/LinkAttrs | Linked.ldRefOK: a section bound of no unit's section may be referred to | C/SemTestsLinkAttrs `bound_foreign_refused` | not measured |
@@ -3793,9 +3812,12 @@ still refuses both. The bit-field rules of literals (`Red.litPickBF` to
 
 One mutation per new rule of docs/C-SEMANTICS.md, *Variadic functions*
 (and for the `variadic = false` premise the rule adds to
-`CallStep.internal` and `internalVol`). `va_arg_reads_slot` is the test
-that every `va_arg` step reads a slot holding an argument of an agreeing
-type; the tests of the undefined cases (`va_arg_past_last_no_step`,
+`CallStep.internal` and `internalVol`). `va_arg_reads_slot` is the test,
+on the fixtures' shape (`ap` at block 0, the areas at blocks 1 and 2,
+whole pointers), that every INTEGER `va_arg` step from an area the units own reads a
+slot holding an argument of an agreeing type, and
+`va_arg_sse_reads_slot` its SSE counterpart (an environment-owned area
+is read as bytes, `VaEnvArea`); the tests of the undefined cases (`va_arg_past_last_no_step`,
 `va_arg_int_as_long_no_step`, ...) are built on it. `va-inexact-union`, `va-inexact-atomic`, `va-inexact-complex`
 and `va-inexact-vla` were retired by #183, which makes `tyCompatIn`
 compare unions, atomic, complex and variable length array types as C17
@@ -3834,13 +3856,24 @@ the flexible-array flag (*The last gaps of type compatibility*):
 | `va-arg-ovf-slot` | C/Expr | Red.vaArgOvf: an overflow slot holding no argument may be read | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
 | `va-arg-ovf-round` | C/Expr | Red.vaArgOvf: a 16-byte read is not rounded up to 16 | C/SemTestsVarargs `va_arg_overflow_int128` | not measured |
 | `va-arg-ovf-advance` | C/Expr | Red.vaArgOvf: `overflow_arg_area` does not advance | C/SemTestsVarargs `va_arg_overflow` | not measured |
+| `va-next-sse-bank` | C/Varargs | vaNext: an SSE argument in a vector register takes a general-purpose register too | C/SemTestsVarargs `layout_double_reg` | not measured |
+| `va-next-sse-ovf` | C/Varargs | vaNext: an SSE argument in the overflow area takes 16 bytes, not 8 | C/SemTestsVarargs `layout_double_stack` | not measured |
+| `va-class-double` | C/Varargs | vaClass: a floating type has no class, so a `double` has no layout | C/SemTestsVarargs `layout_double_reg` | not measured |
+| `va-entry-fp` | C/Step | CallStep.internalVa: `fp_offset` starts at 0, not past the general-purpose registers | C/SemTestsVarargs `call_va_frame` | not measured |
+| `va-arg-sse-advance` | C/Expr | Red.vaArgSse: `fp_offset` advances by 8, not 16 | C/SemTestsVarargs `va_arg_double_reg` | not measured |
+| `va-arg-sse-needs-gp` | C/Expr | Red.vaArgSse: the list must also read as `VaListGet`, so an indeterminate `gp_offset` blocks an SSE read | C/SemTestsVarargs `va_arg_double_no_gp` | not measured |
+| `va-get-fp-field` | C/Varargs | VaListGetFp: decodes `gp_offset` in place of `fp_offset` | C/SemTestsVarargs `getFp_fields` | not measured |
+| `va-arg-sse-cursor` | C/Expr | Red.vaArgSse: the register slot's record is not matched on `overflow_arg_area` | C/SemTestsVarargs `va_arg_sse_reads_slot` | not measured |
+| `va-arg-sse-type` | C/Expr | Red.vaArgSse: no type check against the slot's argument | C/SemTestsVarargs `va_arg_sse_reads_slot` | not measured |
+| `va-arg-sse-ovf-type` | C/Expr | Red.vaArgSseOvf: no type check against the slot's argument | C/SemTestsVarargs `va_arg_sse_reads_slot` | not measured |
+| `va-arg-sse-ovf-advance` | C/Expr | Red.vaArgSseOvf: `overflow_arg_area` advances by 16 past a `double`, not 8 | C/SemTestsVarargs `va_arg_double_ovf` | not measured |
 | `va-inslice` | C/Expr | NodeInSlice: `va_arg` is not of the slice (stuck, not undefined) | C/SemTestsVarargs `va_inSlice` | not measured |
 | `va-internal-variadic` | C/Step | CallStep.internal: may enter a variadic definition, without its frame | C/SemTestsVarargs `call_va_frame` | not measured |
 | `va-internalvol-variadic` | C/Step | CallStep.internalVol: the same | C/SemTestsVarargs `call_va_frame` | not measured |
 | `va-entry-gp` | C/Step | CallStep.internalVa: `gp_offset` ignores the named parameters | C/SemTestsVarargs `call_va_frame` | not measured |
 | `va-arg-order` | C/Expr | Red.vaArgReg: the slot read need not be the next argument | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
 | `va-start-ovfoff` | C/Varargs | vaListBytes: `overflow_arg_area` ignores the named stack parameters | C/SemTestsVarargs `vaListBytes_frame` | not measured |
-| `va-callub-out` | C/Step | Step.callUB: a variadic call with a floating argument is undefined | C/SemTestsVarargs `callUB_notVa` | not measured |
+| `va-callub-out` | C/Step | Step.callUB: a variadic call outside the domain (`VaCallOut`, such as one passing a `long double`) is undefined | C/SemTestsVarargs `vaCallOut_no_ub` | not measured |
 | `va-entry-areas` | C/Step | CallStep.internalVa: the areas do not end when the function returns | C/SemTestsVarargs `call_va_frame` | not measured |
 | `va-cursor-amb` | C/Varargs | VaCursor: an ambiguous overflow pointer is not read as one past the overflow area's end | C/SemTestsVarargs `va_arg_after_ambiguous_ovf` | not measured |
 | `va-callout-void` | C/Step | VaCallOut: a missing value of floating type puts the call outside the domain | C/SemTestsVarargs `call_va_missing_not_out` | not measured |
@@ -4307,8 +4340,8 @@ used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 
 ## Arrays of arrays in the C semantics (semantics first)
 
-`objSize`, `objAlign`, `rowAlign` (`ptrAlign`) (`C/Value.lean`), `arrayExtent` (`C/Expr.lean`),
-`subobject`, `holdsComp` (`C/Step.lean`) and `constObj`
+`objSize`, `objAlign` (`C/Layout.lean`), `rowAlign` (`ptrAlign`) (`C/Value.lean`), `arrayExtent` (`C/Expr.lean`),
+`subobject`, `holdsComp` (`C/Subobject.lean`) and `constObj`
 (`C/Program.lean`) through arrays of arrays at any depth, checked by
 `C/SemTestsMultidim.lean`. The intake admits arrays of arrays of
 the integer and pointer types of the slice since aggregates PR C (*Arrays of arrays and pointers to arrays
@@ -4317,8 +4350,8 @@ through one, the object's own or a member's (`Slice.rowsOnPath`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `md-objsize-depth` | C/Value | objSize: an array of arrays has no size | C/SemTestsMultidim `block_enters` | |
-| `md-objalign-depth` | C/Value | objAlign: an array of arrays has no alignment | C/SemTestsMultidim `layout` | |
+| `md-objsize-depth` | C/Layout | objSize: an array of arrays has no size | C/SemTestsMultidim `block_enters` | |
+| `md-objalign-depth` | C/Layout | objAlign: an array of arrays has no alignment | C/SemTestsMultidim `layout` | |
 | `md-extent-row` | C/Expr | arrayExtent: an array of rows of unknown length asks a scalar element's size | C/SemTestsMultidim `extent` | |
 | `md-subobject-elem` | C/Subobject | subobject: no path into an array of arrays | C/SemTestsMultidim `paths` | |
 | `md-constobj-depth` | C/Program | constObj: only one level of arrays | C/SemTestsMultidim `const_any_depth` | |
@@ -4539,8 +4572,9 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-alloca-ub` | C/Step | Step.allocaUB: an alloca that no placement holds is not undefined | VerifiedCC/C/SemTestsVla `alloca_huge_ub` | not measured |
 | `vla-alloca-ub-placeable` | C/Step | Step.allocaUB: an alloca that a placement holds may also be undefined | VerifiedCC/C/SemTestsVla `alloca_placeable_not_ub` | not measured |
 | `vla-alloca-unfold` | C/Expr | Red.allocaUnfold: alloca's operand is dropped | VerifiedCC/C/SemTestsVla `alloca_unfolds` | not measured |
-| `vla-isalloca` | C/Vla | IsAlloca: an embedder builtin named __builtin_alloca is alloca without its declaration | VerifiedCC/C/SemTestsVla `alloca_needs_decl` | not measured |
-| `vla-isalloca-first` | C/Vla | IsAlloca: any declaration of the name in the table counts, not the one the frontend used | VerifiedCC/C/SemTestsVla `alloca_first_decl` | not measured |
+| `vla-isalloca-embedder` | C/Vla | IsAlloca: an embedder builtin (one named __builtin_alloca, say) is alloca | VerifiedCC/C/SemTestsVla `alloca_boundary` | not measured |
+| `vla-isalloca-aligned` | C/Vla | IsAlloca: __builtin_alloca_with_align is alloca, its alignment ignored | VerifiedCC/C/SemTestsVla `alloca_boundary` | not measured |
+| `vla-dyn-alloca-node` | C/Vla | allocaNode: the plain alloca node is no dynamic allocation (the gate's predicate misses it) | VerifiedCC/C/SemTestsVla `dyn_alloca_node` | not measured |
 | `vla-extent-rows` | C/Expr | arrayExtent: a fixed-length array of VLA rows asks nothing, so a one-past designator decays | VerifiedCC/C/SemTestsVla `vla_rows_extent` | not measured |
 | `vla-bytes-min` | C/Vla | vlaBytes: a request of no bytes is a block of no bytes | VerifiedCC/C/SemTestsVla `alloca_zero_unique` | not measured |
 | `vla-extent-align` | C/Expr | arrayExtent: a fixed-length array of VLA rows asks no alignment | VerifiedCC/C/SemTestsVla `vla_rows_extent` | not measured |
@@ -4603,7 +4637,11 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-sizeknown` | C/Step | Step.vlaAllocUB: an allocation whose exact size nothing computes is undefined, not stuck | VerifiedCC/C/SemTestsVla `vla_alloc_unknown_stuck` | not measured |
 | `vla-exact-layout` | C/Expr | vlaExact: the innermost element is sized by the slice's scalars only, not the frontend's layout | VerifiedCC/C/SemTestsVla `vla_alloc_long_double_wrapped_ub` | not measured |
 | `vla-const-depth` | C/Vla | vlaConst: only the outermost element type's const counts | VerifiedCC/C/SemTestsVla `vla_alloc_const_2d` | not measured |
-| `vla-alloca-decl` | C/Vla | allocaDecl: alloca's operand is an int, not a size_t | VerifiedCC/C/SemTestsVlaFrontend `frontend_alloca` | not measured |
+| `vla-alloca-rmw` | C/Step | Step.alloca: alloca starts while a read-modify-write has made its read and not its store | VerifiedCC/C/SemTestsVla `alloca_waits_rmw` | not measured |
+| `vla-allocaub-rmw` | C/Step | Step.allocaUB: an unplaceable alloca is undefined while a read-modify-write has made its read and not its store | VerifiedCC/C/SemTestsVla `alloca_ub_after_rmw` | not measured |
+| `vla-callready-alloca` | C/Expr | CallReadyIn: a ready alloca is no call ready, so a held read is not given up for it | VerifiedCC/C/SemTestsVla `alloca_ready` | not measured |
+| `vla-earlyok-alloca-src` | C/EvalOrder | nodeEarlyOk: an alloca not yet reached forbids an early read, as a builtin does | VerifiedCC/C/SemTestsVla `alloca_arm_early_read` | not measured |
+| `vla-earlyok-alloca-op` | C/Expr | RExpr.earlyOk: an unfolded alloca forbids an early read, as a builtin does | VerifiedCC/C/SemTestsVla `alloca_arm_early_read` | not measured |
 | `vla-alloca-bycall` | C/Step | Step.alloca: the return settles the operand as a sequence point, not as a call's | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
 | `vla-addbase` | C/Step | Cont.addBase: the block is not added to the function's outermost block | VerifiedCC/C/SemTestsVla `alloca_survives_break` | not measured |
 | `vla-boundexpr-settle` | C/Expr | Red.vlaBoundL: the size's accesses are dropped once the bound is stored | VerifiedCC/C/SemTestsVla `vla_bound_expr_stores` | not measured |
@@ -4623,6 +4661,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-compound-stride-held` | C/Expr | Red.vmCompoundStrideHeld: the index is started as the element size | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_stride` | not measured |
 | `vla-compound-held-mem` | C/Expr | Red.vmCompoundHeld: the update reads the memory as it is now, not the held bytes | VerifiedCC/C/SemTestsVolRMW `vm_ptr_sub_held` | not measured |
 | `vla-compound-drop-keeps` | C/Expr | Red.vmCompoundDrop: the held read is kept when the element size has a call ready | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop` | not measured |
+| `vla-compound-drop-native` | C/Expr | Red.vmCompoundDrop: only an ordinary call ready in the element size gives the held read up, not a ready alloca | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop_alloca` | not measured |
 | `vla-heldread-stride` | C/Expr | heldRead: a held read with the element size started is not a read-modify-write in progress | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_open` | not measured |
 | `atom-volstep-exchange-event` | C/Step | AtomicVolStep.exchange: the event's read and written values swapped | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
 | `atom-volredex-exchange` | C/Atomic | AtomicVolRedex: a volatile exchange is not a volatile atomic redex (a silent step) | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
@@ -5047,8 +5086,8 @@ their named tests.
 
 
 Atomics under the sequential semantics (`VerifiedCCSpec/C/Atomic.lean`,
-the atomic rules of `Step.lean`, and the atomic cases of `Value.lean`
-and `Expr.lean`; docs/C-SEMANTICS.md, *Atomics*). One mutation per rule
+the atomic rules of `Step.lean`, and the atomic cases of `Layout.lean`,
+`Value.lean` and `Expr.lean`; docs/C-SEMANTICS.md, *Atomics*). One mutation per rule
 or premise, each killed by a definitions-only test, most in
 `VerifiedCC/C/SemTestsAtomics.lean` and some in the files that test the
 rule the atomics extend (`SemTestsFloat`, `SemTestsVarargs`, as the
@@ -5196,9 +5235,9 @@ each batch was run once on its own.
 | `atom-stepvol-record` | C/Step | Step.atomicVol: not recorded | C/SemTestsAtomics `step_atomicVol` | not measured |
 | `atom-ub-placed` | C/Step | Step.atomicUB: no `RevealMore` | C/SemTestsAtomics `atomic_placement_ub` | not measured |
 | `atom-volub-placed` | C/Step | Step.atomicVolUB: never | C/SemTestsAtomics `step_atomicVolUB` | not measured |
-| `atom-scalar-int-size` | C/Value | atomicScalarOk: integer size unchecked | C/SemTestsAtomics `atomic_types` | not measured |
-| `atom-scalar-ldouble` | C/Value | atomicScalarOk: `long double` accepted | C/SemTestsAtomics `atomic_types` | not measured |
-| `atom-align-base` | C/Value | scalarAlign: the base's alignment | C/SemTestsAtomics `atomic_types` | not measured |
+| `atom-scalar-int-size` | C/Layout | atomicScalarOk: integer size unchecked | C/SemTestsAtomics `atomic_types` | not measured |
+| `atom-scalar-ldouble` | C/Layout | atomicScalarOk: `long double` accepted | C/SemTestsAtomics `atomic_types` | not measured |
+| `atom-align-base` | C/Layout | scalarAlign: the base's alignment | C/SemTestsAtomics `atomic_types` | not measured |
 | `atom-chunk-sign` | C/Value | chunkOf: atomic integers unsigned | C/SemTestsAtomics `atomic_types` | not measured |
 | `atom-chunk-bool` | C/Value | chunkOf: atomic `_Bool` a byte | C/SemTestsAtomics `atomic_types` | not measured |
 | `atom-chunk-fnptr` | C/Value | chunkOf: atomic function pointer `.ptr` | C/SemTestsAtomics `atomic_types` | not measured |
@@ -5217,8 +5256,7 @@ each batch was run once on its own.
 | `atom-casfail-expected` | C/Atomic | AtomicStep.casFail: expected value in label | C/SemTestsAtomics `cas_failure` | not measured |
 | `atom-promo-atomic` | C/Value | promoChanges: atomic parameter never promotes | C/SemTestsAtomics `atomic_promo` | not measured |
 | `atom-vol-silent` | C/Step | Step.atomic: volatile load or store also silent | C/SemTestsAtomics `atomic_vol_not_silent` | not measured |
-| `atom-callin-nonatomic` | C/Step | Step.callIn: atomic parameter type to OfAbiList | C/SemTestsFloat `callIn_dbl` (imported first; `SemTestsAtomics.callIn_atomic_param` checks it too) | not measured |
-| `atom-envviol-nonatomic` | C/Step | EnvViolation.callIn: atomic parameter type to OfAbiList | C/SemTestsAtomics `callIn_atomic_param` | not measured |
+| `atom-callin-nonatomic` | C/Step | InArgs.scalar: atomic parameter type to OfAbiList (Step.callIn, Step.callInVol, Step.callInUB, EnvViolation.callIn) | C/SemTestsFloat `callIn_dbl` (imported first; `SemTestsAtomics.callIn_atomic_param` checks it too) | not measured |
 | `atom-ubsome-back` | C/Atomic | AtomicUBSome.farithBack: undefined when the result converts back | C/SemTestsAtomics `rmw_one_no_ubsome` | not measured |
 | `atom-casok-expected-val` | C/Atomic | AtomicStep.casOk: object's value for `*expected`'s in label | C/SemTestsAtomics `cas_ptr_provenance` | not measured |
 | `atom-volredex-store` | C/Atomic | AtomicVolRedex: volatile store not one | C/SemTestsAtomics `atomic_vol_store_not_silent` | not measured |
@@ -5229,7 +5267,6 @@ each batch was run once on its own.
 | `atom-writeback-writable` | C/Atomic | Mem.CasWriteBack: read-only `*expected` written | C/SemTestsAtomics `cas_weak_readonly_ub` | not measured |
 | `atom-settlecall` | C/Atomic | AtomicStep.rmw: operands settled as by a sequence point | C/SemTestsAtomics `atomic_call_compound_ok` | not measured |
 | `atom-noabity-atomic` | C/Float | noAbiTy: atomic `long double` has an ABI value | C/SemTestsAtomics `atomic_ldbl64` | not measured |
-| `atom-callinvol-nonatomic` | C/Step | Step.callInVol: atomic parameter type to OfAbiList | C/SemTestsAtomics `callInVol_atomic_param` | not measured |
 | `atom-opin-conv` | C/Atomic | AtomicRMWOpIn: floating conversions not checked (`FltCompoundInSlice` dropped) | C/SemTestsAtomics `rmw_float_in` | not measured |
 | `atom-nodein-rmw-nonatomic` | C/Atomic | AtomicNodeIn: read-modify-write checked on the atomic object type | C/SemTestsAtomics `atomic_ldbl64_rmw` | not measured |
 | `atom-entry-atomic` | C/Step | entryVal: no conversion to a K&R atomic integer parameter | C/SemTestsAtomics `knr_atomic_bool_bind` | not measured |
@@ -5239,7 +5276,7 @@ each batch was run once on its own.
 | `atom-noreturn-nonatomic` | C/Step | Step.extRetNoreturnUB: atomic result type to OfAbiRet | C/SemTestsAtomics `noreturn_atomic_ext_ret_ub` | not measured |
 | `atom-va-argsok-nonatomic` | C/Step | CallStep.internalVa: ArgsOK of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_param` | not measured |
 | `atom-va-fixed-nonatomic` | C/Step | CallStep.internalVa: vaFixed of the atomic parameter type | C/SemTestsVarargs `call_va_frame` | not measured |
-| `atom-vacallout-argsok-nonatomic` | C/Step | VaCallOut: ArgsOK of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_double_out` | not measured |
+| `atom-vacallout-argsok-nonatomic` | C/Step | VaCallOut: ArgsOK of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_long_double_out` | not measured |
 | `atom-vacallout-fixed-nonatomic` | C/Step | VaCallOut: vaFixed of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_not_out` | not measured |
 | `atom-volstore-mem` | C/Step | AtomicVolStep.store: the memory before the write kept | C/SemTestsAtomics `atomic_vol_store` | not measured |
 | `atom-va-ret-nonatomic` | C/Step | CallStep.internalVa: an atomic structure result entered | C/SemTestsVarargs `call_va_no_struct_ret` | not measured |
@@ -5376,7 +5413,7 @@ still refuses them. The named tests are in
 | `m4sv-ofabi-size` | C/Value | OfAbi.agg: any number of bytes | C/SemTestsStructAbi `ofAbi_agg_size` | not measured |
 | `m4sv-ofabi-bool` | C/Value | OfAbi.agg: every byte 0 or 1 | C/SemTestsStructAbi `ofAbi_agg_bool_any` | not measured |
 | `m4sv-padstore-undef` | C/Value | PadStore: indeterminate padding stored as such | C/SemTestsStructAbi `pad_store_fills` | not measured |
-| `m4sv-padat-cover` | C/Value | PadAt: a member's data byte is padding | C/SemTestsStructAbi `pad_at_padding` | not measured |
+| `m4sv-padat-cover` | C/Layout | PadAt: a member's data byte is padding | C/SemTestsStructAbi `pad_at_padding` | not measured |
 | `m4sv-initagg-whole` | C/Step | initAgg: `struct s l = e;` zeroed first | C/SemTestsStructAbi `init_whole_no_zero` | not measured |
 | `m4sv-consagg-volin` | C/Step | consAgg: a parameter with a volatile member is bound | C/SemTestsStructAbi `bind_vol_member_param` | not measured |
 | `m4sv-overlap-trailing` | C/Expr | AggSrcOverlap: the footprint's first accesses | C/SemTestsStructAbi `assign_agg_overlap_comma` | not measured |
@@ -5384,18 +5421,18 @@ still refuses them. The named tests are in
 | `m4sv-padstore-frag` | C/Value | PadStore: a fragment kept in padding | C/SemTestsStructAbi `pad_store_no_frag` | not measured |
 | `m4sv-membervalagg-fp` | C/Expr | Red.memberValAgg: the value's footprint | C/SemTestsStructAbi `member_val_agg_source` | not measured |
 | `m4sv-envviolation-extret-unit` | C/Step | EnvViolation.extRet: unit 0's table | C/SemTestsStructAbi `extRet_agg_unit_table` | not measured |
-| `m4sv-layoutsize` | C/Value | layoutSize: an array member has no storage size | C/SemTestsStructAbi `pad_at_md` | not measured |
-| `m4sv-layoutsize-float` | C/Value | layoutSize: no size for a long double member | C/SemTestsStructAbi `pad_at_ldouble` | not measured |
+| `m4sv-layoutsize` | C/Layout | layoutSize: an array member has no storage size | C/SemTestsStructAbi `pad_at_md` | not measured |
+| `m4sv-layoutsize-float` | C/Layout | layoutSize: no size for a long double member | C/SemTestsStructAbi `pad_at_ldouble` | not measured |
 | `m4sv-toabi-padstore` | C/Value | ToAbi.agg: outgoing padding as stored | C/SemTestsStructAbi `toAbi_agg_pad_any` | not measured |
-| `m4sv-laidout-size` | C/Value | LaidOut: a member of unknown size counts | C/SemTestsStructAbi `pad_store_enum_out` | not measured |
+| `m4sv-laidout-size` | C/Layout | LaidOut: a member of unknown size counts | C/SemTestsStructAbi `pad_store_enum_out` | not measured |
 | `m4sv-toabi-size` | C/Value | ToAbi.agg: any number of bytes | C/SemTestsStructAbi `toAbi_agg_size` | not measured |
 | `m4sv-expraggub` | C/Step | exprAggUB: no step is stuck | C/SemTestsStructAbi `load_agg_oob_wrong` | not measured |
 | `m4sv-aggnode-laidout` | C/Expr | AggNodeIn: unknown layout is a node | C/SemTestsStructAbi `enum_struct_out` | not measured |
 | `m4sv-aggslaidout` | C/Step | AggsLaidOut: unknown layout counts | C/SemTestsStructAbi `enum_struct_out` | not measured |
 | `m4sv-extcall-unit` | C/Step | CallStep.external: unit 0's table | C/SemTestsStructAbi `extCall_agg_step` | not measured |
 | `m4sv-retout-unit` | C/Step | Step.retOut: unit 0's table | C/SemTestsStructAbi `retOut_agg_step` | not measured |
-| `m4sv-bitfield-bytes` | C/Value | memberCovers: a bit-field's whole unit | C/SemTestsStructAbi `pad_at_bitfield` | not measured |
-| `m4sv-flt-tail` | C/Value | PadAt.flt: no long double tail | C/SemTestsStructAbi `pad_at_ldouble_tail` | not measured |
+| `m4sv-bitfield-bytes` | C/Layout | memberCovers: a bit-field's whole unit | C/SemTestsStructAbi `pad_at_bitfield` | not measured |
+| `m4sv-flt-tail` | C/Layout | PadAt.flt: no long double tail | C/SemTestsStructAbi `pad_at_ldouble_tail` | not measured |
 | `m4sv-inits-whole` | C/Step | Step.initS: whole initialiser does not start | C/SemTestsStructAbi `init_whole_starts` | not measured |
 | `m4sv-callready` | C/Step | Step.callUB: a dead callee with an unlaid-out argument is stuck | C/SemTestsStructAbi `callUB_dead_callee` | not measured |
 | `m4sv-callready-compat` | C/Step | CallReady: an incompatible call with an unlaid-out argument is stuck | C/SemTestsStructAbi `callUB_incompat` | not measured |
@@ -5406,8 +5443,8 @@ still refuses them. The named tests are in
 | `m4sv-intvolagg-ub` | C/Step | Step.callUB: a call with a volatile-member parameter is undefined | C/SemTestsStructAbi `int_vol_agg_not_ub` | not measured |
 | `m4sv-initaggub-volfirst` | C/Step | Step.initAggUB: the missing value into a volatile-member structure is stuck | C/SemTestsStructAbi `init_vol_missing_wrong` | not measured |
 | `m4sv-aggnode-volfirst` | C/Expr | AggNodeIn: assigning the missing value to a volatile-member structure is stuck | C/SemTestsStructAbi `assign_vol_missing_node` | not measured |
-| `m4sv-laidout-fam` | C/Value | LaidOut: a flexible array member needs a size | C/SemTestsStructAbi `laidOut_fam` | not measured |
-| `m4sv-padat-fam` | C/Value | PadAt: a flexible array member's bytes are no padding | C/SemTestsStructAbi `fam_tail_pad` | not measured |
+| `m4sv-laidout-fam` | C/Layout | LaidOut: a flexible array member needs a size | C/SemTestsStructAbi `laidOut_fam` | not measured |
+| `m4sv-padat-fam` | C/Layout | PadAt: a flexible array member's bytes are no padding | C/SemTestsStructAbi `fam_tail_pad` | not measured |
 | `m4sv-aggnode-member-void` | C/Expr | AggNodeIn: an enumerated member of the missing value is stuck | C/SemTestsStructAbi `agg_node_enum_member` | not measured |
 | `m4sv-castagg-tmp` | C/Expr | Red.castAgg: the cast of a structure with an array part is not marked as a temporary | C/SemTestsStructAbi `cast_agg_tmp` | not measured |
 | `m4sv-membervalagg-vol` | C/Expr | Red.memberValAgg: a member with a volatile part of a value is not selected | C/SemTestsStructAbi `member_val_agg_vol` | not measured |
@@ -5415,7 +5452,7 @@ still refuses them. The named tests are in
 | `m4sv-volin-fam` | C/Value | VolIn: a flexible array member's volatile elements count | C/SemTestsStructAbi `fam_vol_novol` | not measured |
 | `m4sv-tmpmark` | C/Expr | TmpFp: a value through a temporary is not marked | C/SemTestsStructAbi `cond_tmp_branch` | not measured |
 | `m4sv-volin-unnamed` | C/Value | VolIn: an unnamed volatile bit-field counts | C/SemTestsStructAbi `unnamed_vol_novol` | not measured |
-| `m4sv-covers-unnamed` | C/Value | memberCovers: an unnamed bit-field covers the bytes of its bits | C/SemTestsStructAbi `pad_at_unnamed_bitfield` | not measured |
+| `m4sv-covers-unnamed` | C/Layout | memberCovers: an unnamed bit-field covers the bytes of its bits | C/SemTestsStructAbi `pad_at_unnamed_bitfield` | not measured |
 | `m4sv-initaggub-void` | C/Step | Step.initAggUB: the missing value into an unlaid-out structure is stuck | C/SemTestsStructAbi `init_enum_missing_wrong` | not measured |
 | `m4sv-initstore-volabove` | C/Step | Step.initStore: a structure store under a volatile object has a rule | C/SemTestsStructAbi `init_vol_outer_member_stuck` | not measured |
 | `m4sv-extret-step-unit` | C/Step | Step.extRet: unit 0's table | C/SemTestsStructAbi `extRet_agg_step` | not measured |
@@ -5476,6 +5513,22 @@ a member*).
 | `cm-assign-result-member` | C/Expr | Red.assign: the store is recorded as a member access whatever its lvalue, so (g.i = 1) + (*q = 5) is defined | C/SemTestsCharMember `assign_deref_conflicts` | not measured |
 | `cm-volrmw-incdec-result-repr` | C/VolRMW | VolRMW.incDec: the increment's read and write are recorded as member accesses whatever the lvalue, so (*q)++ + g.i is defined | C/SemTestsCharMember `vol_incdec_deref_touch` | not measured |
 | `cm-member-cast-none` | C/Expr | lvRepr: a member access is never a representation access, so ((union u *)&g.i)->c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `mr-exempt-none` | C/Expr | MemberRepr: no member path is exempt, so ((union u *)&g.i)->c in a declared union u is a representation access | C/SemTestsMemberRepr `backcast_member_repr` (intended; not run) | not measured |
+| `mr-leaf-none` | C/Expr | pathAt: no path ends at a scalar, so ((union u *)&g.i)->c in a declared union u is a representation access | C/SemTestsMemberRepr `backcast_member_repr` (intended; not run) | not measured |
+| `mr-untyped-flag` | C/Expr | MemberRepr: a member path in storage with no declared type keeps lvRepr's flag | C/SemTestsMemberRepr `untyped_member_repr` (intended; not run) | not measured |
+| `mr-addr-ptradd` | C/Expr | addrPath: an index on a member array's decay is no step, so the expat shape ((const struct ne *)enc)->type[i] is a representation access | C/SemTestsMemberRepr `expat_member_repr` (intended; not run) | not measured |
+| `mr-root-any` | C/Expr | MemberRepr: the declared type need not be the path's composite, so ((union q *)&g2.i)->d in a declared union w is a member access | C/SemTestsMemberRepr `other_union_repr` (intended; not run) | not measured |
+| `mr-size-pin` | C/Expr | MemberRepr: the block need not have its declared type's size, so ((union u *)&g.i)->c in an 8-byte block is a member access | C/SemTestsMemberRepr `oversized_block_repr` (intended; not run) | not measured |
+| `mr-one-index` | C/Expr | MemberRepr: a path may have two element steps, so ((union m2 *)&g3.i)->a[0][2] at a[1][0]'s byte is a member access | C/SemTestsMemberRepr `two_index_repr` (intended; not run) | not measured |
+| `mr-ptrroot-any` | C/Expr | ptrRoot: a pointer form it does not recognise (not a conversion, a load, an address or a decay) may start a path, so ((union u *)(&g.c + 2 - 2))->c is a member access | C/SemTestsMemberRepr `arith_root_repr` (intended; not run) | not measured |
+| `mr-ptrroot-addr` | C/Expr | ptrRoot: the address of a flagged lvalue over a root base may start a path, so ((union w *)&((struct fake *)&g2.i)->first)->c is a member access | C/SemTestsMemberRepr `fake_root_repr` (intended; not run) | not measured |
+| `mr-no-restart` | C/Expr | memberPath: a member access through a dereference starts a path anew after the inner path is rejected, so (((union z *)&k.i)->arr + 2 - 2)->b has a path | C/SemTestsMemberRepr `restart_after_index_path` (intended; not run) | not measured |
+| `mr-leaf-off` | C/Expr | pathAt: the leaf does not check the offset, so the int member lvalue ((union u *)&g.i)->i is classified as a member access at the interior offset 1 | C/SemTestsMemberRepr `leaf_interior_repr` (intended; not run) | not measured |
+| `mr-leaf-type` | C/Expr | pathAt: the leaf does not check the access's type, so a char access at the start of the int member i is a member access | C/SemTestsMemberRepr `leaf_type_repr` (intended; not run) | not measured |
+| `mr-lvbase-deref` | C/Expr | lvBase: a member of any dereference is a root base, so ((union U5 *)&(&g5.s + 2 - 2)->b)->c is a member access | C/SemTestsMemberRepr `arith_addr_root_repr` (intended; not run) | not measured |
+| `mr-ptrroot-decay-lvrepr` | C/Expr | ptrRoot: the decay of a flagged member over a root base may start a path, so ((union U5 *)((struct fake *)&g5.i)->a)->c is a member access | C/SemTestsMemberRepr `fake_decay_root_repr` (intended; not run) | not measured |
+| `mr-zero-len` | C/Expr | ptrRoot: the decay of an array with no element may start a path, so ((union U0 *)&g0.a->b)->c through a zero-length g0.a is a member access | C/SemTestsMemberRepr `zero_len_addr_root_repr` (intended; not run) | not measured |
+| `mr-index-nested` | C/Expr | addrPath: an index after an index is followed, so *(((union v *)&h.i)->s.a + 2 - 2) is a member access | C/SemTestsMemberRepr `nested_index_repr` (intended; not run) | not measured |
 | `cm-memberbase-deref` | C/Expr | memberBaseCast: a member through a dereference is never through a converted pointer | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
 | `cm-memberbase-member` | C/Expr | memberBaseCast: a member of a member is not looked through, so ((struct s *)&g)->m.c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
 | `cm-ptrcast-conv` | C/Expr | ptrCast: a pointer conversion to another type is not a cast | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
@@ -5792,6 +5845,10 @@ killed in their named tests.
 | `s1-asm-shared-callee` | Frontend/Slice | Slice.checkCallee: a call through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |
 | `s1-vla-bound-expr` | Frontend/Slice | Slice.ExprNode.forbidden?: a variable length array bound in a type name is not forbidden | tests/lean/IntakeTests `vla_nodes_forbidden` | |
 | `s1-vla-ptr-rmw` | Frontend/Slice | Slice.ExprNode.forbidden?: a compound assignment, '++' or '--' on a pointer to a variable length array is not forbidden | tests/lean/IntakeTests `vla_nodes_forbidden` | |
+| `s1-sizeof-erased-vm` | Frontend/Slice | Slice.ExprNode.forbidden?: a sizeof or alignof marked erasedVM is not forbidden | tests/lean/IntakeTests `sizeof_alignof_erased_vm_rejected` | |
+| `s1-memcpy-erased-vm` | Frontend/Slice | Slice.memcpyLen?: a sizeof marked erasedVM is a __builtin_memcpy size | tests/lean/IntakeTests `memcpy_size_erased_vm_rejected` | |
+| `s1-memcpy-erased-vm-id` | Frontend/Slice | Slice.checkNode: a __builtin_memcpy size marked erasedVM is refused as slice.expr, not slice.vla | tests/lean/IntakeTests `memcpy_size_erased_vm_rejected` | |
+| `s1-fn-type-quals` | Frontend/Slice | Slice.checkFunction: a function declared with a qualified function type is accepted | tests/lean/IntakeTests `function_type_quals_rejected` | |
 | `vlab-ptrcast` | C/Expr | ptrCast: a pointer conversion under a VLA type name's bound (`vlaBoundExpr`) is not seen | C/SemTestsCharMember `vla_bound_transparent` | |
 | `vlab-elemrepr` | C/Expr | elemRepr: a member's address under the bound is taken for a representation access | C/SemTestsCharMember `vla_bound_transparent` | |
 | `vlab-arrrepr` | C/Expr | arrRepr: a pointer into a member array under the bound is taken for one into a representation | C/SemTestsCharMember `vla_bound_transparent` | |
@@ -6027,7 +6084,7 @@ killed by the named test of `VerifiedCC/Target/ObjModelsTests.lean`.
 | `m53-obj-globals` | Target/X64/Obj | Object.Models: a defined global symbol of the program need not be a definition | Target/ObjModelsTests `globals_rejected` | not measured |
 | `m53-obj-names` | Target/X64/Obj | Object.Models: two program sections may have one name | Target/ObjModelsTests `names_rejected` | not measured |
 | `m53-obj-defnames` | Target/X64/Obj | Object.Models: two definitions may have one name | Target/ObjModelsTests `defNames_rejected` | not measured |
-| `m53-obj-nocommon` | Target/X64/Obj | Object.Models: the program may have common symbols | Target/ObjModelsTests `noCommon_rejected` | not measured |
+| `m53-obj-nocommon` | Target/X64/Obj | Object.Models: the program may have a local common symbol | Target/ObjModelsTests `localCommon_rejected` | not measured |
 | `m53-layout-jmp` | Target/X64/Obj | layoutBranch: a jmp to a label is not refused, so it gets its near size | Target/ObjModelsTests `jmp_refused` | not measured |
 | `m53-layout-jcc` | Target/X64/Obj | layoutBranch: a jcc is not refused, so it gets its near size | Target/ObjModelsTests `jcc_refused` | not measured |
 | `m53-layout-jrcxz` | Target/X64/Obj | layoutBranch: a jrcxz is not refused, whatever its reach | Target/ObjModelsTests `jrcxz_refused` | not measured |
@@ -6114,13 +6171,31 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 | `m72-builtin-rmw-memcpy` | Frontend/Slice | Slice.ExprNode.facts: __builtin_memcpy does not count as a callee-like builtin for slice.builtin-rmw | tests/lean/StructsTests `d72_builtin_rmw` | not measured |
 | `m72-call-order` | Frontend/Slice | Slice.fullChecks: a call, with a write and another access that may meet it, is not refused (slice.call-order) | tests/lean/StructsTests `d72_call_order` | tests/run.sh (not measured) |
 | `m72-call-order-local` | Frontend/Slice | Slice.Access.of: an automatic object whose address is never taken is not flagged unreached, so it counts as reachable through a pointer (Access.unreached unchanged) | tests/lean/StructsTests `d72_call_order` | not measured |
-| `m72-call-order-inner` | Frontend/Slice | Slice.ExprNode.facts: a simple assignment's own operands' value computations count as unsequenced with its store (compound assignments and increments unchanged) | tests/lean/StructsTests `d72_call_order` | not measured |
-| `m72-call-order-seq` | Frontend/Slice | Slice.NestedWrite.seq: accesses across a sequence point from a write count as unsequenced with it | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-inner` | Frontend/Slice | Slice.ExprNode.facts: a simple assignment's store, when its operands hold a call, is paired with its own operands' accesses, as if not sequenced after their value computations (6.5.16p3) | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-seq` | Frontend/Slice | Slice.FullFacts.seq: a write before a sequence point is paired with the accesses after it, as if not sequenced with them (NestedWrite.join in place of NestedWrite.seq, which also drops its beforeRoot, byCall and condCalls updates) | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-call-order-before` | Frontend/Slice | Slice.FullFacts.callee: a write in a call's arguments counts as unsequenced with the root's store | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-sib` | Frontend/Slice | Slice.FullFacts.sib: two operands not sequenced with each other are combined without pairing a write of one with the other's accesses | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-promote` | Frontend/Slice | Slice.NestedWrite.join: a call beside both members of a pending pair does not make it separable | tests/lean/StructsTests `d72_call_order_sep` | not measured |
+| `m72-call-order-reach` | Frontend/Slice | Slice.NestedWrite.join: a call of the write's own operand (one it follows) does not separate it from an access beside it | tests/lean/StructsTests `d72_call_order_sep` | not measured |
+| `m72-call-order-args` | Frontend/Slice | Slice.FullFacts.callee: an access in a call's arguments keeps counting as one no call may run with, so a write beside the call is not separated from it | tests/lean/StructsTests `d72_call_order_sep` | not measured |
+| `m72-call-order-access` | Frontend/Slice | Slice.NestedWrite.pairAccess: a write in an operand, which a call there may follow, is not separated from the operator's access | tests/lean/StructsTests `d72_call_order_sep` | not measured |
+| `m72-call-order-arms` | Frontend/Slice | Slice.ExprNode.facts: a call in one arm of a conditional counts as one that may run with the accesses of the other | tests/lean/StructsTests `d72_call_order_sep` | not measured |
+| `m72-call-order-root-precede` | Frontend/Slice | Slice.fullChecks: a write that every call precedes still pairs with the root's store and read | tests/lean/StructsTests `d72_call_order_sep` | not measured |
 | `m72-call-order-sure` | Frontend/Slice | Slice.FullFacts.seq: a call in an operand that may be skipped counts as settling the writes before it | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-call-order-many` | Frontend/Slice | Slice.fullChecks: an expression past the cap (64 accesses or 64 nested writes, counted before merging) passes the call-order check | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-base` | Frontend/Slice | Slice.Expr.ptrBase?: a pointer whose syntax shows no variable (a loaded pointer) is taken as into one variable, so its dereference meets no other variable | tests/lean/StructsTests `d72_call_order_base` | not measured |
+| `m72-call-order-base-cast` | Frontend/Slice | Slice.Expr.ptrBase?: a conversion of a pointer into a variable keeps the variable | tests/lean/StructsTests `d72_call_order_base` | not measured |
+| `m72-call-order-base-same` | Frontend/Slice | Slice.Expr.baseName?: a dereference adds a suffix to the variable's key, so a part reached through it no longer meets the variable itself (*&x against x) | tests/lean/StructsTests `d72_call_order_base` | not measured |
+| `m72-call-order-base-member` | Frontend/Slice | Slice.Expr.baseName?: a member step adds a suffix to the variable's key, so a member no longer meets a whole access of the variable (x.m against x = y) | tests/lean/StructsTests `agg_assign_placed` | not measured |
+| `m72-call-order-base-p2p` | Frontend/Slice | Slice.Expr.ptrBase?: a pointer-to-pointer conversion keeps the variable | tests/lean/StructsTests `d72_call_order_conv` | not measured |
 | `m72-call-order-size` | Frontend/Slice | Slice.sizeMayAlias: accesses of any two sizes count as possibly to one object | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-union-addr-decay` | Frontend/Slice | Slice.d72Node: a union member array's decay is not checked (`slice.union-addr`) | tests/lean/StructsTests `d72_union_addr` | not measured |
+| `m72-union-addr-confined-linkage` | Frontend/Slice | Slice.confinedParam: the internal-linkage requirement is removed, so a function with external linkage counts as a confined callee | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
+| `m72-union-addr-confined-leak` | Frontend/Slice | Slice.ExprNode.leaksParam: an operand carrying the parameter or its value (an assignment, a call's argument, a comparison, a conversion, ++) is not a leak | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
+| `m72-union-addr-confined-addr` | Frontend/Slice | Slice.ExprNode.leaksParam: the address of an lvalue reached through the parameter (&p[1], p->arr) is not a leak | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
+| `m72-union-addr-confined-root` | Frontend/Slice | Slice.Expr.confines: a full expression that is the parameter's value itself (return p, an initialiser q = p) is not a leak | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
+| `m72-union-addr-confined-write` | Frontend/Slice | Slice.Expr.confines: a full expression dereferencing the parameter may write anything (through it, a global) | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
+| `m72-union-addr-confined-addrlocals` | Frontend/Slice | Slice.confinedParam: every automatic object of the callee counts as unreached, its address taken or not | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
 | `m72-check-hooked` | Frontend/Slice | Slice.checkAt: the decision-72 refusals are not part of the intake | tests/lean/StructsTests `d72_checked` | tests/run.sh (not measured) |
 
 ## Aggregates PR A: automatic structures without an initialiser
@@ -6213,6 +6288,47 @@ a size), which no table `compOk` admits can tell apart.
 | `agg-b-typed-copyok` | Frontend/Typed | aggAssignOk: `copyOk` not asked | tests/lean/StructsTests `typed_agg_assign` | not measured |
 | `agg-b-typed-conv` | Frontend/Typed | aggAssignOk: any conversion of a designator typed, not only the lvalue conversion | tests/lean/StructsTests `typed_agg_assign` | not measured |
 
+## Quake Q5 PR C1a-i: a structure result returned in memory
+
+The rules mutated here are `C.retInMem`, `C.DefCovered`, `C.inShapes`,
+`C.InArgs`, `C.EnvRespOK` (through `C.InArgsDecode`), `C.Step.retOut`
+and `C.Step.retOutMemGone`; see their definitions. The twelve
+mutations below, of a bound, a premise or a case, are not yet run (the
+weekly hosted run takes them); each changes a rule one assertion of
+`VerifiedCC/C/SemTestsRetMem.lean` rejects.
+
+The same PR re-anchored the 23 mutations whose hunks quoted a call in's
+`OfAbiList` premise, `Act.start` in a call in's binding, `CallInShape`'s
+shapes or `DefCovered`'s result clause (`c-r2-callin-ub-event`,
+`fknr-callinub-always`, `m50-defcov-sig`, `m50-defcov-ret`,
+`c1-callinshape-covered`, `c1-callinshape-shapes`,
+`c1-callinshape-nonatomic`, `c1-step-callin-covered`,
+`c1-step-callinvol-covered`, `c1-step-callinub-covered`,
+`rf-envresp-decode-callin`, `cv-callin-before`, `cv-callinvol-before`,
+`cv-callinub-before`, `atom-callin-nonatomic` and the eight
+`cs-admits-*`), to `InArgs` and `Act.startIn`, with unchanged tests.
+For a result not returned in memory, the separate reads of a call in's
+arguments as the parameters' non-atomic types are now `InArgs.scalar`'s
+one (`InArgs.mem` and `InArgsDecode` have their own), so
+`atom-callin-nonatomic` mutates that branch for every rule that uses
+`InArgs`, and `atom-envviol-nonatomic` and `atom-callinvol-nonatomic` are
+withdrawn.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `q5-retinmem-size` | C/AbiDomain | retInMem: a structure of more than 8 bytes returned in memory | C/SemTestsRetMem `not_retInMem_16` | not measured |
+| `q5-retinmem-union` | C/AbiDomain | retInMem: a union returned in memory | C/SemTestsRetMem `not_retInMem_union` | not measured |
+| `q5-retinmem-complete` | C/AbiDomain | retInMem: an incomplete structure returned in memory | C/SemTestsRetMem `not_retInMem_incomplete` | not measured |
+| `q5-retinmem-target` | C/AbiDomain | retInMem: on any target (AArch64 included) | C/SemTestsRetMem `not_retInMem_aarch64` | not measured |
+| `q5-defcov-retmem` | C/AbiDomain | DefCovered: a result returned in memory not covered | C/SemTestsRetMem `s_covered` | not measured |
+| `q5-inshapes-addr` | C/Step | inShapes: no address first | C/SemTestsRetMem `s_inShapes` | not measured |
+| `q5-inargs-scalar-retinmem` | C/Step | InArgs.scalar: a result returned in memory read without its address | C/SemTestsRetMem `no_inArgs_nil` | not measured |
+| `q5-inargs-mem-resolve` | C/Step | InArgs.mem: the address need not resolve to an object of the result's size and alignment | C/SemTestsRetMem `short_no_inArgs` | not measured |
+| `q5-inargs-mem-volatile` | C/Step | InArgs.mem: the result object may have a volatile part | C/SemTestsRetMem `vol_no_inArgs` | not measured |
+| `q5-respok-resolve` | C/Step | EnvRespOK: a call in's result object looked for in the memory before its operations | C/SemTestsRetMem `bad_respOK` | not measured |
+| `q5-retout-nodest` | C/Step | Step.retOut: a return with a result object may skip the store | C/SemTestsRetMem `ret_dest_steps` | not measured |
+| `q5-gone-wrong` | C/Step | Step.retOutMemGone: undefined, not the environment's violation | C/SemTestsRetMem `gone_envWrong` | not measured |
+
 ## #440 PR 3b: conversions between pointers and integers
 
 The intake predicates `Slice.ptrToIntConv` and `Slice.intToPtrConv`,
@@ -6233,7 +6349,6 @@ test is the one it is listed with, to be confirmed by the weekly run).
 | `m440b-inttoptr-src` | Frontend/Slice | Slice.intToPtrConv: any operand type converts to a pointer | tests/lean/IntakeTests `conv_ptr_int_edges` | not measured |
 | `m440b-tcin-inttoptr` | Frontend/Slice | Slice.tcIn: a conversion from an integer is not type-changing, so a member access through it passes slice.pun | tests/lean/IntakeTests `intToPtr_pun` | not measured |
 | `m440b-punbase-inttoptr` | Frontend/Slice | Slice.punBase: a conversion from an integer is not a base, so an element access through it is refused | tests/lean/IntakeTests `intToPtr_pun` | not measured |
-| `m440b-directbase-wide` | Frontend/Slice | Slice.directBase: a conversion from an integer is a direct base, so checkBackCast admits (struct S *)(int *)n | tests/lean/IntakeTests `intToPtr_pun` | not measured |
 | `m440b-pure-conv` | Frontend/Slice | Expr.readsNothing: a conversion between a pointer and an integer is pure, so an out-of-order initialiser or a GNU range may reorder or replicate it | tests/lean/IntakeTests `ptr_int_conv_impure` | not measured |
 | `m440b-inttoptr-sibling` | Frontend/Slice | Slice.intToPtrSiblingAt?: an integer-to-pointer conversion with another impure value of the same initialiser is admitted | tests/lean/IntakeTests `intToPtr_sibling` | not measured |
 | `m440b-static-ptrtoint` | Frontend/Slice | Slice.checkStaticInit: a pointer-to-integer conversion in a static initializer is admitted | tests/lean/IntakeTests `static_ptrToInt_rejected` | not measured |
@@ -6269,15 +6384,9 @@ conversions between pointer types of the slice pass the type check
 | `vp-condarms-mixedaddrderef` | Frontend/Slice | mixedStarts: `&*q` taken for a start | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-convin` | Frontend/Slice | mixedConv: a conditional above every conversion is never judged (`*(k ? (char *)(void *)&g.c : q)` loses its `slice.expr`, keeping `slice.union-addr`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-convin-identity` | Frontend/Slice | convIn: a qualifier-only `pointerToPointer` node counts | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-backcast-off` | Frontend/Slice | checkBackCast: the composite-destination branch disabled (`slice.pun` may still refuse an access) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-backcast-direct` | Frontend/Slice | checkBackCast: a pointer read from an object or returned by a call not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-backcast-roundtrip` | Frontend/Slice | checkBackCast: a round trip not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-backcast-null` | Frontend/Slice | checkBackCast: a null pointer constant not recognised (`p == (void *)0` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-nullstart-chain` | Frontend/Slice | nullStart: a chain of pointer conversions not followed | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-align-restored` | Frontend/Slice | checkBackCast: the scalar size refusal restored (before #755 PR 2: `(int *)(unsigned char *)p` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-align-restored` | Frontend/Slice | checkNode (its `.conv` arm): the scalar size refusal restored (before #755 PR 2: `(int *)(unsigned char *)p` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-direct-lvalue` | Frontend/Slice | directBase: a pointer read from an object not a recognised base | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-direct-call` | Frontend/Slice | directBase: a call's result not a recognised base | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-direct-chain` | Frontend/Slice | directBase: a chain of conversions not followed (`(struct s *)(void *)p` refused) | tests/lean/VoidPtrTests `voidptr_conversions` | not measured |
 | `vp-starttc-identity` | Frontend/Slice | startsTC: every start changes the type | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-starttc-chain` | Frontend/Slice | startsTC: a chain not followed past a conversion | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-pun-off` | Frontend/Slice | checkCondArms: the `slice.pun` check removed (the mixed-arm rejection stays, so a mixed conditional cast is still refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
@@ -6634,8 +6743,8 @@ match.
 | `c1-callinshape-no-target` | C/Step | CallInShape: where no function may be called, only the empty argument list fits | C/SemTestsAbiShape `callIn_no_target` | not measured |
 | `c1-callinshape-any` | C/Step | CallInShape: any argument list fits at any address, a covered definition's too | C/SemTestsAbiShape `callIn_arity_impossible` | not measured |
 | `c1-callinshape-covered` | C/Step | CallInShape: a definition that is not covered has callIn shapes too | C/SemTestsStructAbi `callIn_agg_uncovered` | not measured |
-| `c1-callinshape-shapes` | C/Step | CallInShape: the arguments' shapes are not compared with the parameters' | C/SemTestsFloat `callIn_dbl_readable` | not measured |
-| `c1-callinshape-nonatomic` | C/Step | CallInShape: an atomic parameter's shape is its atomic type's (none) | C/SemTestsAtomics `callIn_atomic_param` | not measured |
+| `c1-callinshape-shapes` | C/Step | CallInShape: the arguments' shapes are not compared with the incoming shapes (inShapes) | C/SemTestsFloat `callIn_dbl_readable` | not measured |
+| `c1-callinshape-nonatomic` | C/Step | inShapes: an atomic parameter's shape is its atomic type's (none) | C/SemTestsAtomics `callIn_atomic_param` | not measured |
 | `c1-retshape-void` | C/Step | RetShape: a void call cannot return | C/SemTestsAbiShape `extRet_void_violation` | not measured |
 | `c1-retshape-val` | C/Step | RetShape: a result of any shape fits | C/SemTestsEnumAbi `ext_enum_ret_bad_width` | not measured |
 | `c1-retshape-mismatch` | C/Step | RetShape: a void result of a value call, or a value of a void call, fits | C/SemTestsAbiShape `extRet_missing_impossible` | not measured |
@@ -6846,7 +6955,7 @@ was run once and killed by its named test.
 | `m4vc1-asm-vol-items` | C/Step | Step.asmVolUB: a block whose operands have no meaning (`AsmItemsOK`) is undefined, not a refusal | C/SemTestsVolCases `asm_vol_mixed_not_ub` | not measured |
 | `m4vc1-volobj-slice` | C/Expr | RedUB.volObj: a node outside the slice (GNU `v += &g`) is undefined, not a refusal | C/SemTestsVolCases `vol_fnptr_add_not_ub` | not measured |
 | `m4vc1-volobj-nullptr` | C/Expr | RedUB.volObj: a `nullptr_t` access, outside `NodeInSlice`, is not judged | C/SemTestsVolCases `nullptr_vol_read_ub` | not measured |
-| `m4vc1-volva-slice` | C/Expr | RedUB.volVa: `va_arg` of a `double`, outside the slice, is undefined, not a refusal | C/SemTestsVolCases `va_vol_double_not_ub` | not measured |
+| `m4vc1-volva-slice` | C/Expr | RedUB.volVa: `va_arg` of a `long double`, outside the slice, is undefined, not a refusal | C/SemTestsVolCases `va_vol_long_double_not_ub` | not measured |
 | `m4vc1-volranges-unnamed` | C/Volatile | compRanges: an unnamed volatile bit-field, padding, has volatile bytes | C/SemTestsVolCases `volRanges_unnamed_bitfield` | not measured |
 | `m4vc1-volagg-flex` | C/Expr | RedUB.volAgg: a whole read or assignment is judged at all its bytes, a flexible array member's too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
 | `m4vc1-aggcopy-flex` | C/Volatile | aggCopyRanges: a structure's copy accesses its flexible array member's bytes too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
@@ -7120,7 +7229,7 @@ keeps the representative idempotent.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `c440-char-read-exposes` | C/Mem | Decode.int: an integer read of a pointer's fragment reveals its object without exposing it, so, for an object not yet exposed, v[7] = v[7] loses *p | C/SemTestsPtrBytes `char_read_exposes` | not measured |
-| `c440-expose-skip` | C/Mem | ExposeFrags.fragDead: a live pointer's fragment may be skipped, so a character read of it need not expose its object | C/SemTestsPtrBytes `expose_known` | not measured |
+| `c440-expose-skip` | C/Mem | ExposeFrags.fragDead: a live pointer's fragment may be skipped (no reveal of a dead block either), so a character read of it need not expose its object | C/SemTestsPtrBytes `expose_known` | not measured |
 | `c440-cand-unexposed` | C/Mem | Cand: an unexposed object is a candidate, so v[7] = 0 with no read, of an object not yet exposed, keeps *p | C/SemTestsPtrBytes `no_cand` | not measured |
 | `c440-inttoptr-none-any` | C/Mem | IntToPtr.none: an address with a candidate may still convert to empty provenance, so a reload after v[7] = v[7] may lose *p | C/SemTestsPtrBytes `charcopy_reload_every` | not measured |
 | `c440-inttoptr-two-upper` | C/Mem | IntToPtr.two: an address at the boundary of two exposed objects converts to the upper one, not an ambiguity | C/SemTestsPtrBytes `boundary_load` | not measured |
@@ -7179,7 +7288,8 @@ declaration reached again, `Step.initIndet`)
 of an object that is not `register`-like picks the byte and writes it
 back (`Mem.LoadChar.pick`); a `register`-like object's byte stored as `.undef`
 (`Block.regLike`, set at `AllocLocals` from `regLikeIn`, C17 6.3.2.1p2)
-and a dead pointer's fragment still read as `.undef`. `RedUB.picked`
+and, at C1 (before C2a, section *A dead pointer's fragment reads as its address byte* below),
+a dead pointer's fragment still read as `.undef`. `RedUB.picked`
 makes a redex undefined when some pick of the byte it reads as a
 character (`RedReadsChar`, `readTarget`) leaves it no step.
 
@@ -7198,7 +7308,7 @@ they follow the move and were not rerun.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `ix-pick-reglike` | C/Mem | LoadChar.pick: a register-like object's never-written byte is picked too | C/SemTestsIndet `regLike_read_only` | not measured |
-| `ix-pick-written` | C/Mem | LoadChar.pick: any byte read as indeterminate is picked, a dead pointer's fragment included | C/SemTestsIndet `frag_read_only` | not measured |
+| `ix-pick-written` | C/Mem | LoadChar.pick: any byte of a block whose regLike is false read as indeterminate may also be picked, a fragment of a pointer into a missing block included | C/SemTestsIndet `frag_read_only` | not measured |
 | `ix-pick-writeback` | C/Mem | LoadChar.pick: the picked byte is not written back, so a later read may differ | C/SemTestsIndet `pick_read` | not measured |
 | `ix-reglike-any` | C/Mem | LoadChar.regLike: any object's never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
 | `ix-undef-any` | C/Mem | LoadChar.undef: a never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
@@ -7824,6 +7934,8 @@ registered mutation names.
 | `sf-beside-any` | Frontend/SystemFiles | roleOf: every search with a recorded includer directory is a beside hit, also a quoted search that fell back to the search list | tests/lean/SystemFilesTests `quoted_fallback_system` | not measured |
 | `sf-user-role` | Frontend/SystemFiles | systemFiles: an unplaced (user) role does not seed the user files | tests/lean/SystemFilesTests `conflicting_user_role` | not measured |
 | `sf-dirof-slash` | Frontend/SystemFiles | dirOf: no final `/`, which changes the directories that match a beside hit's | tests/lean/SystemFilesTests `dirOf_cases` | FrozenTests' `dirOf` comparison; not measured |
+| `sf-presumed-none` | Frontend/SystemFiles | systemFiles: each system lookup path listed as recorded, not as locations name it (`presumedName`), so the entry of a frontend header's lookup under its `<cfrontend-include>/` name is omitted | tests/lean/SystemFilesTests `frontend_presumed_name` | FrozenTests' `#guard`s on the frontend's `<math.h>`; not measured |
+| `sf-presumed-collide` | Frontend/SystemFiles | systemFiles: a system name kept though a user included path has the same name (a root named `<cfrontend-include>`) | tests/lean/SystemFilesTests `presumed_collision_user` | not measured |
 
 ## The stack frontier (milestone 11, S1b2)
 
@@ -7860,6 +7972,30 @@ startup step at `main`'s address.
 | `open-envmem-heap-after` | Target/X64/Open | EnvMem: the final Scribble sees the heap before the operations | Target/OpenTests `envMem_alloc_write_keeps` | Target/OpenTests `envMem_free_then_change`; not measured |
 | `m50-callin-lo` | Target/X64/Abi | AbiMatch: a call in's stack bottom need not be the machine's | Target/AbiTests `not_abiMatch_callIn_lo` | Target/AbiTests `not_abiMatch_callIn_lo_below`; not measured |
 
+## `_Noreturn` functions (the `functions` unblocker)
+
+Registered, not run (the merge policy runs mutations weekly on the
+hosted runner, never on the merge path). The intake no longer refuses
+`_Noreturn` functions, only `main` declared so (C17 6.7.4p4), one with
+the symbol `main`, and those whose symbol is not their C name or is
+shared with another C name (`Slice.checkNoreturn`). The driver's
+refusal of promises GCC ignores (`Driver.NoreturnAttr`) is untrusted
+code, so it has no mutations here: its tests are `DriverTests
+noreturn_attrs` (the scanner), `DriverTests noreturn_builtins` (the
+built-in table, explicit spellings included), `DriverTests
+noreturn_bare_name` (names without a following `(`), `DriverTests
+noreturn_queries` (feature queries) and the `tests/run.sh` intake
+cases.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `nr-main-accepted` | Frontend/Slice | checkNoreturn: main may be _Noreturn | tests/lean/IntakeTests `noreturn_checked` | not measured |
+| `nr-main-symbol` | Frontend/Slice | checkNoreturn: a _Noreturn entry named main by its assembler name only loses its main diagnosis | tests/lean/IntakeTests `noreturn_checked` | not measured |
+| `nr-main-name` | Frontend/Slice | checkNoreturn: a _Noreturn main with another assembler name loses its main diagnosis | tests/lean/IntakeTests `noreturn_checked` | not measured |
+| `nr-asm-accepted` | Frontend/Slice | checkNoreturn: both assembler-name refusals are disabled (another symbol, or a symbol shared with another name) | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
+| `nr-shared-accepted` | Frontend/Slice | checkNoreturn: another C name of a _Noreturn function's symbol (sharedFunctions) is not seen | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
+| `nr-unused-decls` | Frontend/Slice | checkAt: checkNoreturn sees only the unit's definitions | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
+
 ## The stack the units' calls hold (#645 PR C2a)
 
 Registered and run once on the PR (all killed by their named test).
@@ -7892,6 +8028,24 @@ killed by its named test.
 | `c-viol-callin-meets` | C/Step | EnvViolation (callIn): a call in meeting a live announcement is no violation | C/SemTestsStackOwnCall `callIn_callable_envWrong` | not measured |
 | `c-envstep-image` | C/Step | Step.envStep: the operations are judged over the image's area only | C/SemTestsStackOwn `alloc_frames_no_step` | not measured |
 | `c-extret-guard` | C/Step | Step.extRet: a return leaving an announcement below the witness still resumes the caller | C/SemTestsStackOwn `ret_leak_only_envWrong` | not measured |
+
+## Functions without a prototype (the `functions` unblocker, PR B)
+
+Registered and run once on the PR (the merge policy runs mutations
+weekly on the hosted runner, never on the merge path).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `knr-extern-accepted` | Frontend/Slice | checkFunction: a function without a prototype need not be a static definition | tests/lean/IntakeTests `unproto_function_checked` | not measured |
+| `knr-proto-accepted` | Frontend/Slice | checkFunction: a K&R definition of a function with a prototype is accepted | tests/lean/IntakeTests `unproto_function_checked` | not measured |
+| `knr-call-compat` | Frontend/Slice | unprotoCallOk: a call without a prototype need not match the definition's parameters | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+| `knr-param-erase` | Frontend/Slice | checkFunction: without the floats flag, a K&R `float` parameter passed as a `double` loses its "passed with another type" refusal (`slice.function`; the declared `float` keeps its `slice.type`) | tests/lean/IntakeTests `unproto_param_passed` | not measured |
+| `knr-comp-roots` | Frontend/Slice | funRoots: a definition's roots come from its own type, so a K&R definition's parameters are no roots of `checkLinkReach` | tests/lean/StructsTests `enum_reach_knr` | not measured |
+| `knr-call-def-proto` | Frontend/Slice | unprotoCallOk: a call without a prototype of a definition whose type has one is accepted | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+| `knr-call-undeclared` | Frontend/Slice | unprotoCallOk: a call without a prototype of a function the unit does not declare is accepted | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+| `knr-call-decl` | Frontend/Slice | unprotoCallOk: the call's type need not be compatible with the callee's declared type | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+| `knr-call-params` | Frontend/Slice | unprotoCallOk: a type without a prototype may have a parameter list | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+| `knr-deftype-own` | Frontend/Slice | defType: a definition without a prototype is entered at its own type | tests/lean/IntakeTests `unproto_call_checked` | not measured |
 
 ## The lean-c-frontend 14f507a3 repin (its decision 56)
 
@@ -8015,6 +8169,40 @@ after a stored address as its witness (`void *a[2] = {a, (a[0] = 0,
 (`m4s-r1-union-init`, `m4s-r3-comp-init-struct`): 8/8 killed by their
 named tests.
 
+## Typed blocks: subobjects and per-bit attributes (c17-profile PR 3b, #597)
+
+The subobjects of a block's declared type (`Sub`, `Leaf`) and the
+attributes they give (`ConstAt`, `VolatileAt`, `AtomicAt`), in
+`VerifiedCCSpec/C/Layout.lean` (docs/design/C17-PROFILE.md, sections 4.2
+and 4.3). The tests are `VerifiedCC/C/SemTestsTyped.lean`; `typedSize`'s
+complex arm is what makes the initialisation rules' sizes agree with
+`Sub`'s (`typedSize_of_objSize`, `VerifiedCC/Proof/CStep/Sub.lean`): on
+x86-64 the two sizes coincide, so no semantics test on that target can tell them apart.
+
+All nineteen were run on 2026-12-20, and each was killed by the test it names.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tb-sub-member-quals` | C/Layout | Sub.member: no inherited qualifiers | C/SemTestsTyped `sub_cp_a` | not measured |
+| `tb-sub-elem-quals` | C/Layout | Sub.elem: no inherited qualifiers | C/SemTestsTyped `sub_varr1` | not measured |
+| `tb-sub-elem-stride` | C/Layout | Sub.elem: element `i` at byte `i` | CStep/Sub `sub_of_subobject` (the initialisation rules' stride; `SemTestsTyped` imports it) | not measured |
+| `tb-sub-fam-fit` | C/Layout | Sub.famElem: two elements' room needed | C/SemTestsTyped `sub_f_a1` | not measured |
+| `tb-sub-fam-first-byte` | C/Layout | Sub.famElem: the element's first byte suffices | C/SemTestsTyped `f10_fam_bound` | not measured |
+| `tb-sub-fam-in-fit` | C/Layout | Sub.famElemIn: no fit in the union-held structure | C/SemTestsTyped `sub_w` | not measured |
+| `tb-typedsize-atomic` | C/Layout | typedSize: an atomic type of an incomplete base sized | C/SemTestsTyped `typedSize_atomic_incomplete` | not measured |
+| `tb-typedsize-complex` | C/Layout | typedSize: a complex type's size from `layoutSize` | CStep/Sub `typedSize_of_objSize` | not measured |
+| `tb-leaf-union-repr` | C/Layout | Leaf.unionRepr: never | C/SemTestsTyped `union_v_not_const` | not measured |
+| `tb-leaf-union-unnamed` | C/Layout | Leaf.unionRepr: an unnamed bit-field as an alternative | C/SemTestsTyped `union_unnamed_const` | not measured |
+| `tb-constat-some` | C/Layout | ConstAt: some leaf, not every one | C/SemTestsTyped `union_v_not_const` | not measured |
+| `tb-volatileat-any` | C/Layout | VolatileAt: every bit with a leaf | C/SemTestsTyped `constAt_x` | not measured |
+| `tb-leaf-pad-none` | C/Layout | Leaf.pad: never | C/SemTestsTyped `q_pad_leaf` | not measured |
+| `tb-envview-ty` | C/Env | Mem.envView: `ty` and `eff` visible to `asm` | C/SemTestsTyped `envView_ty` | not measured |
+| `tb-atomicat-any` | C/Layout | AtomicAt: every byte with a leaf | C/SemTestsTyped `plain_w` | not measured |
+| `tb-leaf-tail-quals` | C/Layout | Leaf.tail: the reserved byte without the element's `const` | C/SemTestsTyped `reserved_byte` | not measured |
+| `tb-blk-volatileat-guard` | C/Mem | Block.VolatileAt: no `j < blk.size` | C/SemTestsTyped `blk_guard_vol_atomic` | not measured |
+| `tb-blk-atomicat-guard` | C/Mem | Block.AtomicAt: no `j < blk.size` | C/SemTestsTyped `blk_guard_vol_atomic` | not measured |
+| `tb-memloc-run-contiguous` | C/Layout | MemLoc.bfRun: a run over ordinary members | C/SemTestsTyped `memLoc_b_not_a` | not measured |
+
 ## Arrays of floating types and pointers to them (#869)
 
 `Slice.Ty.flt` is a pointer's target and an array's element only
@@ -8031,3 +8219,117 @@ on the PR.
 | `fl869-object-double` | Frontend/Slice | QualType.object?: an array of `double` is no object type | tests/lean/IntakeTests `flt_array_object` | the floating-array `#guard`s |
 | `fl869-object-count` | Frontend/Slice | QualType.object?: an array of `float` counts one element | tests/lean/IntakeTests `flt_array_object` | not measured |
 | `fl869-size` | Frontend/Slice | Ty.size: a floating element has size 1, so `checkAlign` refuses its type's alignment | tests/lean/IntakeTests `flt_array_align` | the floating-array `#guard`s |
+
+## Qualified floating types (#870)
+
+`QualType.flt?`, `elem?` and `object?` take the slice's qualifiers
+(`sliceQuals`) for `float` and `double` (docs/design/FLOATS.md, section
+18). The mutations revert one arm each to `plainQuals` (so a `const`
+form is refused), weaken one to the alignment check alone (so a
+`volatile` form is admitted), or weaken one to the volatile check alone
+(the `-align` mutations, so a form with an aligned typedef's alignment is
+admitted). Registered on #1016; not yet run.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fl870-flt-plain` | Frontend/Slice | QualType.flt?: a `const double` is no floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | the qualified-floating `#guard`s |
+| `fl870-flt-vol` | Frontend/Slice | QualType.flt?: a `volatile float` is a floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | the `volatile` floating `#guard`s |
+| `fl870-elem-vol` | Frontend/Slice | QualType.elem?: a `volatile float` is an element, so a pointer to `volatile float` is admitted | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-object-vol` | Frontend/Slice | QualType.object?: an array of `volatile double` is an object type | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-elem-plain` | Frontend/Slice | QualType.elem?: a `const double` is no element, so a pointer to `const double` is refused | tests/lean/IntakeTests `flt_quals_slice` | the qualified-pointee `#guard`s |
+| `fl870-object-plain` | Frontend/Slice | QualType.object?: an array of `const float` is no object type | tests/lean/IntakeTests `flt_quals_slice` | the qualified-array `#guard`s |
+| `fl870-flt-float-plain` | Frontend/Slice | QualType.flt?: a `const float` is no floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-elem-float-plain` | Frontend/Slice | QualType.elem?: a `const float` is no element, so a pointer to `const float` is refused | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-object-double-plain` | Frontend/Slice | QualType.object?: an array of `const double` is no object type | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-flt-double-vol` | Frontend/Slice | QualType.flt?: a `volatile double` is a floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-elem-double-vol` | Frontend/Slice | QualType.elem?: a `volatile double` is an element, so a pointer to `volatile double` is admitted | tests/lean/IntakeTests `flt_ptr_slice` | not measured |
+| `fl870-object-float-vol` | Frontend/Slice | QualType.object?: an array of `volatile float` is an object type | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-flt-d-align` | Frontend/Slice | QualType.flt?: an aligned `double` is a floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-flt-f-align` | Frontend/Slice | QualType.flt?: a `const` aligned `float` is a floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-elem-d-align` | Frontend/Slice | QualType.elem?: an aligned `double` is an element, so a pointer to one is admitted | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-elem-f-align` | Frontend/Slice | QualType.elem?: an aligned `float` is an element, so a pointer to one is admitted | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-object-d-align` | Frontend/Slice | QualType.object?: an array of aligned `double` is an object type | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-object-f-align` | Frontend/Slice | QualType.object?: an array of aligned `float` is an object type | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+
+
+## A dead pointer's fragment reads as its address byte (C2a of #267's indeterminate-read fix)
+
+The rules are `Mem.intByte`, `Mem.fragAddr`, `Mem.RevealDead`,
+`Mem.DeadAddr`, `Mem.ExposeFrags` and `Mem.AllPlaced`; each mutation in
+the table weakens one of them, as its Change column says.
+Registered and run once on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c2a-fragaddr-live` | C/Mem | Mem.fragAddr: a dead block's fragment has no address, so a copied pointer byte is lost when its pointee dies | C/SemTestsLostFrag `decode_dead_mk` | not measured |
+| `c2a-deadaddr-any` | C/Mem | Mem.DeadAddr: any positive, aligned, bounded address, also one over an object alive with the dead block | C/SemTestsLostFrag `deadAddr_avoids_live` | not measured |
+| `c2a-revealdead-unrecorded` | C/Mem | Mem.RevealDead.fresh: the revealed address is not recorded, so intByte stays none (a character read gives undef) | C/SemTestsLostFrag `own_unplaced_reads` | not measured |
+| `c2a-expose-noreveal` | C/Mem | ExposeFrags.fragDead: a dead block with no address is not revealed, so intByte stays none (a character read gives undef) | C/SemTestsLostFrag `ownU_expose` | not measured |
+| `c2a-allplaced-live` | C/Asm | Mem.AllPlaced: only the live blocks need an address, so an asm entry can leave a dead block unplaced | C/SemTestsAsm `asm_entry_places_dead` | not measured |
+
+## An allocated `STT_COMMON` is an object; only an `STT_NOTYPE` label is made a function (#1068)
+
+The reader classifies an `STT_OBJECT` or allocated `STT_COMMON` row as an
+object (`Elf.objType`, `RawSym.obj`) on its static, dynamic and
+localised paths, and marks an `STT_NOTYPE` definition `RawSym.notype` in
+its static and dynamic definition conversions (a PLT entry it makes for
+an import is a function); `ImageCheck.modelWith` makes a contract's
+symbol a function only for an `STT_FUNC` or `STT_NOTYPE` row. Each
+mutation in the table undoes one of these, as its Change column says.
+Runs of 2026-12-21 on the PR (`scripts/mutation-check.sh -j 4`): these
+mutations and `so-locals-size` and `so-locals-type`, whose text the PR
+changed, 10/10 killed by their named test; then, with
+`contract_kind_paths` added, the four it now kills first, retargeted to
+it, 4/4 killed by it.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `img-contract-any-kind` | ImageCheck | modelWith: a contract makes a foreign symbol of any ELF type a function | ImageTests `contract_kind_by_type` | not measured |
+| `img-contract-not-obj` | ImageCheck | modelWith: a contract makes any symbol that is not an object a function (the rule before #1068) | ImageTests `contract_kind_by_type` | not measured |
+| `img-contract-uncontracted` | ImageCheck | modelWith: an `STT_NOTYPE` label is a function without a contract | ImageTests `contract_kind_by_type` | not measured |
+| `common-not-object` | Target/Elf | objType: an allocated STT_COMMON is not an object | ImageTests `contract_kind_paths` (ElfTests `common_is_object` too, after it) | not measured |
+| `common-local-dropped` | Target/Elf | localCandidate: a local STT_COMMON is not in a shared object's loader view | ImageTests `contract_kind_paths` (ElfTests `common_is_object` too, after it) | not measured |
+| `notype-static-lost` | Target/Elf | rawSymbols: a symbol-table row of no type is not marked notype | ImageTests `contract_kind_by_type` | not measured |
+| `notype-dyn-lost` | Target/Elf | dynDefSymbols: a dynamic row of no type is not marked notype | ImageTests `contract_kind_paths` (ElfTests `common_is_object` too, after it) | not measured |
+| `notype-dyn-broad` | Target/Elf | dynDefSymbols: a dynamic row of any type but a function's or an object's is marked notype | ImageTests `contract_kind_paths` (ElfTests `common_is_object` too, after it) | not measured |
+
+## Common symbols (issue #1075, docs/design/COMMONS.md)
+
+The rules are `SymDef.commonValid`, `expectedResolution`,
+`inputDefsFrom`, `keepsLabel`, `Link.linkWith`'s guards, `itemsModel`'s
+`.comm` item,
+`commonBaseErrors`, `commonPiecesFor`, `commonTailFor`,
+`Linked.relroCandidatesWith`, `Object.Models`' `noCommonLabel` and
+`SymDef.FormModels`; each mutation in the table changes one of them, as
+its Change column says (most weaken a rule; `m53-obj-comm-item` and
+`q7-multi-common` instead refuse a valid input). `m53-obj-nocommon` now weakens the local-common
+guard (`noLocalCommon`) that replaced `noCommon`, and the mutations of
+`Link.link` whose text `linkWith` repeats carry enough context to name
+`Link.link`'s copy. Registered and run once on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `q7-common-weak` | Target/X64/Link | SymDef.commonValid: a weak common is valid | Target/LinkTests `bad_common_guards` | not measured |
+| `q7-common-func` | Target/X64/Link | SymDef.commonValid: a function common is valid | Target/LinkTests `bad_common_guards` | not measured |
+| `q7-common-pow2` | Target/X64/Link | SymDef.commonValid: a common's alignment need not be a power of two | Target/LinkTests `bad_common_guards` | not measured |
+| `q7-common-label` | Target/X64/Link | SymDef.commonValid: a common may name a label of its component | Target/LinkTests `bad_common_label` | not measured |
+| `q7-res-align-first` | Target/X64/Link | expectedResolution: the common storage takes the first request's alignment, not the largest | Target/LinkTests `common_two_maxima` | not measured |
+| `q7-res-weak-common` | Target/X64/Link | expectedResolution: the first weak definition beats a common | Target/LinkTests `res_weak_loses_to_common` | not measured |
+| `q7-input-nth` | Target/X64/Link | inputDefsFrom: nth counts every earlier definition, not those of the same name | Target/LinkTests `res_identity_by_name` | not measured |
+| `q7-erase-common` | Target/X64/Link | keepsLabel: a regular row of a common-storage name keeps its label | Target/LinkTests `res_weak_loses_to_common` | not measured |
+| `q7-two-labels` | Target/X64/Link | linkWith: a foreign component may have two labels of one name before erasure | Target/LinkTests `two_erased_labels` | not measured |
+| `q7-multi-common` | Target/X64/Link | linkWith: two common requests of a name are a multiple definition | Target/LinkTests `common_storage` | not measured |
+| `q7-notlabel-common` | Target/X64/Link | linkWith: a common definition must name a label (defNotLabel) | Target/LinkTests `common_storage` | not measured |
+| `q7-base-align` | Target/X64/Link | commonBaseErrors: a common base need not be a multiple of the alignment | Target/LinkTests `common_base_causes` | not measured |
+| `q7-common-ours-foreign` | Target/X64/Link | commonPiecesFor: our part of a common allocation is a foreign piece | Target/LinkTests `common_storage` | not measured |
+| `q7-common-tail` | Target/X64/Link | commonTailFor: the split tail starts at the allocation's base | Target/LinkTests `common_storage` | not measured |
+| `q7-common-symbol` | Target/X64/Link | linkWith: a common allocation's output symbol has size 0 | Target/LinkTests `common_storage` | not measured |
+| `q7-relro-with-foreign` | Target/X64/Link | relroCandidatesWith: another foreign component's piece drops a range | Target/LinkTests `relro_two_gcc_kept` | not measured |
+| `q7-relro-with-common` | Target/X64/Link | relroCandidatesWith: a nonforeign common piece does not drop a range | Target/LinkTests `relro_const_common_dropped` | not measured |
+| `q7-relro-with-owner` | Target/X64/Link | relroCandidatesWith: an input piece is classified by its own flag, not its component | Target/LinkTests `relro_placed_owner` | not measured |
+| `q7-two-labels-twice` | Target/X64/Link | linkWith: a duplicate label that survives erasure is reported before erasure too | Target/LinkTests `two_labels_refused` | not measured |
+| `m53-obj-comm-item` | Target/X64/Obj | itemsModel: a .comm item in a section has no model, so the object is refused | Target/ObjModelsTests `common_models_inline` | not measured |
+| `m53-obj-common-label` | Target/X64/Obj | Object.Models: a common symbol may name a label in a section | Target/ObjModelsTests `common_label_rejected` | not measured |
+| `m53-obj-common-align` | Target/X64/Obj | SymDef.FormModels: a common's alignment need not be the definition's | Target/ObjModelsTests `common_align_rejected` | not measured |
+| `m53-obj-common-size` | Target/X64/Obj | SymDef.Models: a common's size need not be the definition's | Target/ObjModelsTests `common_size_rejected` | not measured |
+| `m53-obj-form-mixed` | Target/X64/Obj | SymDef.FormModels: a regular definition may model a common symbol | Target/ObjModelsTests `form_regular_vs_comm` | not measured |

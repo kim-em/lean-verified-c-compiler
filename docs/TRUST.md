@@ -87,11 +87,12 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag prof cm hidden lvl p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl } p)`:
+  (`compileProgram path tag prof cm hidden lvl lines maps p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl, debugLines := lines, debugPrefixMap := maps } p)`:
   the profile, the code model, the effective visibility (`hidden`:
-  `-fvisibility=hidden`, #245) and the optimisation level it is given
-  reach the `Opts` of the statements; that the driver gives the profile
+  `-fvisibility=hidden`, #245), the optimisation level and the line
+  rows (`lines`, *The line rows* below) it is given reach the `Opts` of
+  the statements; that the driver gives the profile
   its flags, its `-std=` or a record select (`Codegen.profile`,
   `Options.withStd`, a record's dialect), the code model of the PIE and
   PIC levels they select (`CUnit.codeModelOf` of `Options.pieLevel` and
@@ -147,14 +148,45 @@ units; to conclude that an executable `lean-cc` produced behaves as its
 C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
   (lean-c-frontend), and the external preprocessor when it is used.
-  A known wrong value in it, which the intake does not yet refuse:
-  GNU `__alignof__` applied to an expression that designates an object
-  declared with an alignment other than its type's (`aligned`, raised or
-  lowered) folds to a constant that, for some spellings, is not GCC's
-  (`extern long a __attribute__((aligned(4)));`: `__alignof__(*&a)` is
-  8, GCC gives 4; with `aligned(16)`, 8 for GCC's 16), at the pins
-  before and after #887 (lean-c-frontend#356; the driver's refusal is
-  #899);
+  Known wrong values in it (GCC's, compared with GCC 11 and 14), all in
+  GNU extensions and present at `9d5795b4` and `a467f1b8` alike, refused
+  by the driver on the source path, #980 (`Driver/GnuFold.lean`, a scan of
+  the preprocessed tokens, since the folded constant names nothing in the
+  elaborated program; `--compile-frozen` has no tokens to scan, and a
+  frozen unit's theorem is about the AST as given): GNU `__alignof__` of a function declared
+  `aligned(N)` folds to 1 (`__alignof__(g)`, GCC gives N; `driver.alignof-function`); of
+  the pointee of a pointer assignment's result, to the outer type's
+  alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q` is 1,
+  GCC gives 8; also for `p += 1` and `p -= i`; `driver.alignof-assign`);
+  and a statement expression whose body ends in a declaration that
+  defines no object (a typedef, `extern int x;`, a prototype, a tag) has
+  type `void`, so that its `sizeof` is 1 (`sizeof (({ 1L; typedef int
+  T; }))`, GCC gives 8, skipping the declaration; a result-type
+  difference, which also changes `__alignof__` and a `_Generic`
+  selection on it; `driver.stmt-expr-decl`). These scans are guards
+  outside the verified specification, not a check the theorems rely on:
+  for a unit they admit, this bullet's trust in the frontend's
+  elaboration stands as before (and the driver's trusted data flow,
+  below, is unchanged); the module's docstring gives the shapes they
+  refuse. Reported to lean-c-frontend (PR #978's review,
+  round 1); each refusal is lifted, with its bullet here, when the
+  frontend's fix is pinned. A fourth, new at `a467f1b8`,
+  GNU `__alignof__` of a comma expression folded from its right operand
+  only (`__alignof__(*(char *)(tick(), p))` is 8, GCC gives 1), is
+  refused on the source path (`driver.alignof-comma`). A fifth, at both
+  pins, issue #997: a statement expression that ends in a GNU attribute
+  statement after an expression statement has the expression's type,
+  where GCC gives `void` (`sizeof (({ 1L; __attribute__((fallthrough));
+  }))` is 8, GCC gives 1), refused on the source path
+  (`driver.stmt-expr-attr`, `Driver/GnuFold.lean`). And on
+  `--compile-frozen` only, from a producer that runs the pinned frontend
+  without its VLA refusal: a statement expression the frontend folds
+  away drops a marked (`erasedVM`) `sizeof` or alignof in it, so the
+  document has no marked node for the intake to refuse
+  (`(void)({ (sizeof(int (*)[++n]), x); });` keeps no `sizeofType`),
+  though it declares the capability `sizeof-erased-vm`; a frozen unit's
+  theorem is about the AST as given (PR #978's review, round 3; reported
+  to lean-c-frontend);
 - the frontend's private header cache (`LeanCFrontend.Headers.directory`,
   under `XDG_CACHE_HOME` or `HOME`'s `.cache`; with neither set, the
   frontend's probe fails, `cpp.probe`). At lean-c-frontend `92db4912`,
@@ -210,6 +242,44 @@ C source, one trusts:
   of native primitives (*Native code*, below);
 - every external-function contract: foreign code keeps the boundary's
   conventions (the open semantics' assumptions).
+
+**Known frontend defects.** The frontend's elaboration is trusted
+(above). Its known miscompiles of defined programs at the pinned
+lean-c-frontend (docs/TOOLCHAIN.md), units whose elaborated program
+behaves differently from the source, are those GNU folds the driver
+refuses on the source path for agreement with GCC (#980 and #997,
+above); there are no others. The theorems would still hold of the
+elaborated program; what would fail is applying them to the source
+text. A new one is refused by the driver with a scan of the preprocessed
+unit's tokens until the fix that lifts it is pinned (ledger 173 F); such
+a scan reads source text, so a frozen unit (docs/LVCC-COMPILE.md,
+*Frozen units*), whose intake runs no check that needs tokens
+(`Driver/FrozenIntake.lean`), is not covered by it.
+
+The earlier miscompiles of #837, #829 and #844 (items 1 to 4, v1, v2,
+v4, v11 and v12) are fixed in the frontend pinned by #887, and #899's
+first form (`__alignof__` of an object declared with another alignment,
+`__alignof__(a)` and `__alignof__(*&a)`, #844's v10) by
+lean-c-frontend#356 at the pin of #978, `a467f1b8`
+(tests/intake/accept/alignof-expr-aligned.c). #899's second form
+(lean-c-frontend#462: GNU `__alignof__` of an indirection through a
+pointer cast of a cast pointer offset gave the cast type's alignment,
+`__alignof__(*(char *)(long *)((char *)p + 8))` with `long *p` 1, GCC 8;
+also with `- 8`, `&((char *)p)[8]`, a subscript and a `short *` outer
+cast), which the driver refused with every expression operand that may
+convert a pointer (`driver.alignof-expr`), is fixed by
+lean-c-frontend#481 at the current pin, which gives GCC 14's value or
+refuses the operand (`unsupported.alignof-expr`;
+tests/intake/accept/alignof-cast-offset.c and alignof-cast.c,
+tests/lean/DriverTests.lean `alignof_cast_gcc`). They need no
+refusal: their reproducers give GCC's values, or are refused by the
+slice (#829's volatile compound literals now reach it, `slice.type`).
+This was checked against GCC 11 on 21 Dec, again at the pin of #978,
+and against GCC 11 and 14 at the current pin.
+The other differences these issues record are not miscompiles: #829's
+override of a non-volatile literal's member keeps a value C17 allows
+(DR 413), and #844's item 5 (a GNU enumerator wider than `int`) follows
+GCC 14.
 
 **Future work, not trusted yet because not done yet.** Inline assembly
 (`asm` statements, `slice.asm`) and the C the cumulative intake does not
@@ -271,6 +341,65 @@ driver that chooses and records the same unintended level passes its
 own check); those remain the obligations above. It covers the checked
 units' linked code and data, not the C library's, and record contents
 stay untrusted.
+
+**The line rows.** At a debug level above 0 (`-g`, `-g1`, `-g2`) a unit
+is compiled with `Compile.Opts.debugLines`, under which emission writes
+`.loc` line rows and their `.file` table (docs/DRIVER.md, *Line
+tables*). The statements quantify over each unit's `Opts`, this field
+included, and no execution rule reads the rows (`itemsModel` passes over
+them, above), so they hold for either value and for links that mix
+them. As with the level, what the driver is trusted for is which value
+reaches `compileProgram`: that `compileToAsm` passes
+`Codegen.debugLines` (the `driver-eq` and `emit-eq` equations of
+`main-compiler.txt` take it as a parameter, as they take the level);
+that the record writer (`CUnit.recordOf`, `UnitRecord.debugWord`)
+stores the level and DWARF version the unit was compiled at, and the
+replay (`UnitRecord.decode`, `CUnit.replayDriverOptions`,
+`CUnit.compileRecorded`) recompiles with them; that the AST record's
+identity names the value its unit was compiled with; that the checker
+of a record written for a compiled unit (`AstRecord.checkSource`)
+compares the recorded level and version with the unit note's, while the
+checker of a frozen record (`AstRecord.checkFrozen`) requires level 0
+and version 0; and that
+a frozen compile and `ImageCert.check`'s reconstruction use `false`, the
+only value a frozen unit is compiled with. The same holds of the debug
+prefix maps (`Compile.Opts.debugPrefixMap`, D1b3b), which rewrite the
+file table's names: the statements cover every value; the driver is
+trusted for passing `Codegen.debugPrefixMap` (the `driver-eq` and
+`emit-eq` equations take it as a parameter too), for recording it in the
+unit note (`UnitRecord.Record.debugMaps`) and the AST record
+(`config.codegen.debugPrefixMap`, which the identity names), for the
+replay's compiling with the recorded maps and the AST record's check
+comparing them with the note's, and for `[]` in a frozen compile, in
+`ImageCert.check`'s reconstruction and in `AstRecord.checkFrozen`'s
+requirement. A unit's DWARF version and its compilation directory are
+assembler inputs (`Build.debugAsmArgs`: `--gdwarf-N` and the
+compilation directory's `--debug-prefix-map` rule; `Build.assembleEnv`'s
+`PWD`), outside the printed assembly and so outside the record's hash,
+and so is the `.file 0` line the driver puts before the printed program
+under DWARF 5 (`CUnit.file0Asm`), a function of the record (the version, the
+directory, the source path and the maps) and of the compiled unit, which
+the replay regenerates. Two things are read back from the debug
+sections and compared with the record (`Driver.DebugRead`, D1b3b-ii):
+the DWARF version, and whether the sections are present, which follows
+from the recorded level and whether the unit has code. The checked link
+reads them in its C inputs that carry source records. `--check-image`
+reads them in the image, in its record-based mode, for the source units
+the link kept. Each compilation unit is matched to a C unit by its name
+and directory, which are read from its root entry. The two versions are
+read from separate headers: the unit's header and its line program's
+header. The rest of the sections is unread. When a unit being checked
+expects a compilation unit, an image without debug sections gets a note,
+not a verdict, and an input of the checked link without them is refused.
+The reader must be able to step over every root entry's attributes
+and read each named line program's version and bounded prologue length. Only the compilation units that carry a checked unit's name
+and directory are compared with records; in an input with several
+records, or in an image, others are not compared. Compressed sections are refused, not read
+(#990). This reader is trusted (docs/DRIVER.md, *The debug-section
+read-back*).
+The sections GNU `as` writes from the rows (`.debug_line`,
+`.debug_info` and their companions) are not loaded and not in the
+model: the rows are unverified metadata.
 
 **The middle end's outcome counts.** `X64.Obj.passes` holds, for each
 middle-end pass a unit's level ran, how many of its functions the pass
@@ -347,7 +476,11 @@ of the computed list, which tests/lean/FrozenTests.lean checks.
 Its inputs are lean-c-frontend's pinned records, so
 `LeanCFrontend.Pinned.Manifest`, `Root`, `Record`, `Event` and
 `InternalCpp.FileQuery` are frontend types the specification now depends
-on, and it uses the frontend's `InternalCpp.joinPath`. `Manifest`, `Root`,
+on, and it uses the frontend's `InternalCpp.joinPath`, `Pinned.frontendRoot`
+and `Headers.presumedDir` (`presumedName`: a pinned run's locations name
+a frontend header found under `frontend/` in `<cfrontend-include>/`,
+#290, and the classification names the system files as locations do).
+`Manifest`, `Root`,
 `Record` and `Event` are defined in `LeanCFrontend.Pinned`, the only
 module that defines them. `FileQuery` is a type that `Event` refers to,
 defined in `LeanCFrontend.Preprocess.Internal.State`. The module imports
@@ -377,9 +510,10 @@ The classification decides only which definitions are prunable.
 attribute that its reference scan finds no kept definition referring to.
 So a file wrongly taken as system loses unused internal definitions, and
 the unit compiled, the one the theorems are about, is the pruned one. The
-scan can miss a reference that only a typed static initializer keeps
-(#503). The driver's intake then refuses the pruned unit, because it runs
-the frontend's checker on it again (`FrozenIntake.checkPruned`).
+scan reads typed static initializers too (`Slice.globalRefs`, #922; it
+missed a reference only one keeps, #503). Should it miss one, the
+driver's intake refuses the pruned unit, because it runs the frontend's
+checker on it again (`FrozenIntake.checkPruned`).
 `SystemFiles.intake` is the slice intake alone, without that check, so a
 consumer that needs the pruned unit to be well typed checks it. The driver
 shares only the classification and the pruning with it. The driver's
@@ -440,14 +574,25 @@ is gone: *Totality's link conjunct*, below):
   and symbols (`Object.Models`, `VerifiedCCSpec/Target/X64/Obj.lean`,
   decision 53):
   - the program names each section once (the assembler would
-    concatenate two of one name) and has no common symbols (whose
-    storage the assembler allocates outside its sections);
+    concatenate two of one name), and each of its common symbols
+    (`.comm`, which the model's sections do not hold: the linker
+    allocates their storage) is global and names no label in a section
+    (`noCommonLabel`); a common symbol's model definition is a common
+    request of its size and alignment (`SymDef.form = .common align`,
+    an object, not weak; `SymDef.FormModels`), and a symbol defined at a
+    label corresponds to a regular one (docs/design/COMMONS.md, section
+    4). A `.comm` item placed in a section occupies no bytes there
+    (`itemsModel` passes over it). A local common is
+    refused by `noLocalCommon`, and a weak one because its definition
+    would have to be both weak (`SymDef.Models.binding`) and not
+    (`ObjModelsTests.weakCommon_rejected`). Our compiler emits no common
+    symbol, so its objects meet these vacuously;
   - each model section is the program section of the same index and
     kind, opened by its start label, which is a defined local symbol
     (so the assembler keeps it), and its alignment is the largest of its
     alignment items;
-  - each item other than a CFI directive or a `.loc` line entry has its
-    model directive, in order: a Kraken directive is itself, in
+  - each item other than a CFI directive, a `.loc` line entry or a
+    `.comm` item has its model directive, in order: a Kraken directive is itself, in
     its size (`dirSize?`: an instruction's is the asm library's
     encoder's, `X86Asm.Encode.encode`, near form, the encoding the
     linked-image check compares with), and zero fill and alignment
@@ -565,7 +710,7 @@ would fit:
   X86Asm.x86_64` and whose sections are Kraken directives);
 - the C memory: `C.Mem.addrBound := 2 ^ 47`, x86-64's lower canonical
   half (an AArch64 user address space is usually `2 ^ 48`), and the
-  System V layouts assumed in `C/Value.lean`'s documentation;
+  System V layouts assumed in `C/Layout.lean`'s documentation;
 - the C semantics' System V rules, which take `T` but follow x86-64
   whatever it is: `C.localAlign` gives an automatic array of 16 bytes or
   more 16-byte alignment (the SysV x86-64 rule, GCC's behaviour there);
@@ -693,10 +838,13 @@ definition, though C17 6.9p3 does (a constraint, which GCC diagnoses in
 pedantic C17): such a unit is inside the totality domain. The units' own linking
 conditions, a premise, are the model's well-formedness check
 (`C.Linked.WF`), not a complete C17 link check. It compares the
-declarations of a name only among the symbols the units define or use
-(`Linked.syms`), so `extern int x;` in one unit and `extern long x;` in
-another, with `x` unused, pass, though C17 6.2.2p2 and 6.2.7p2 ask
-compatible types. And it compares alignments by divisibility
+types of a name's declarations only among the symbols the units define
+or use (`Linked.syms`), so `extern int x;` in one unit and `extern long
+x;` in another, with `x` unused, pass, though C17 6.2.2p2 and 6.2.7p2 ask
+compatible types. Its name guard (`Linked.WF.noreturnNames`) compares
+every function declaration with external linkage, used or not: an unused `_Noreturn int f(void);`
+in one unit and an unused `int r(void) __asm__("f");` in another fail
+it. And it compares alignments by divisibility
 (`Linked.WF.alignDef`), not the specifiers C17 6.7.5p8 asks to be
 equivalent, so `_Alignas(16) int g[6] = {1};` with `extern
 _Alignas(4) int g[6];` in another unit passes the intake and the link
@@ -844,21 +992,23 @@ and `Typed`, are the language the compiler accepts, defined as the `true`
 instances: the pin lives in the two definitions `Slice.check := checkAt
 true` and `Typed.check := checkAt true`, which are what to read to know
 whether floats are in the accepted language. They are: `float` and
-`double` objects, parameters and results, unqualified in the elaborated
-AST (a `const double` object or named parameter is `slice.type`), with their
+`double` objects, parameters and results, with the slice's qualifiers
+in the elaborated AST (`const` or `restrict`, never `volatile`, since
+#870; a `volatile double` object is `slice.type`), with their
 arithmetic, comparisons, conversions, truth values, compound assignments
 and increments, and calls passing them, at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart (`Bounds.tooMany`,
-`Slice.checkVaArgs`). Outside it even so: `long double` values and
+`Slice.checkVaArgs`), a variadic call's trailing `double` arguments
+among them since #868 (`Slice.checkVaArgTy`). Outside it even so: `long double` values and
 standalone objects (a member that only occupies storage, used through
-`sizeof`, stays in), qualified floating types (a `const double`
-object, element or pointee), the run-time floating
+`sizeof`, stays in), `volatile` floating types (#1004; since #870
+`const` and `restrict` ones are in, with the slice's qualifiers,
+`Slice.sliceQuals`), the run-time floating
 builtin nodes (`__builtin_fabs`, `__builtin_sqrt`; the library's `fabs`
-and `sqrt` from `<math.h>` are ordinary external calls), floating
-trailing arguments of a variadic call, and, of a unit the frontend
+and `sqrt` from `<math.h>` are ordinary external calls), and, of a unit the frontend
 elaborates, a file-scope `#pragma STDC FENV_ACCESS` (`slice.fenv`) and
 any pragma in a function body (`slice.pragma`). Inside it: since #869,
-arrays of unqualified `float` and `double`, to any depth, and pointers
+arrays of `float` and `double`, to any depth, and pointers
 to them (`Slice.Ty.flt`, only a pointer's target or an array's element:
 `QualType.object?`, `QualType.elem?`), with their element accesses, and
 a structure's or a union's floating array member, defined, initialised
@@ -928,8 +1078,10 @@ each function definition (`Typed.func`, `func_of`) from its
 `FunctionBodyWT` and the slice's checks of it: the objects' types, sizes
 and alignments from `Slice.checkLocal` and `Slice.checkCompObj`
 (`local_ok`), each parameter's slice type, its prototype's, from the
-judgement's `ParamsOK` (`param_slice`; the slice refuses K&R
-definitions, where the passed type is the promoted one), the body's
+judgement's `ParamsOK` (`param_slice`), or, for a static definition
+without a prototype, its parameters' declared types (`Slice.defType`;
+the slice refuses a parameter whose passed type, the promoted one, is
+another), the body's
 statements (`stmt_of`), the objects they name being in scope
 (`scoped_of`), `break` and `continue` inside their loops and `switch`es
 (`jumps_of`), and the labels and `goto`s (`labelsOk_of`). The facts of an
@@ -941,7 +1093,10 @@ discarded (`res_disc`; `__builtin_memcpy` is admitted only there). A
 call's direct callee, which is not an expression the slice checks on its
 own (`Slice.checkCallee`), is a case of the call's: it is compatible
 with the unit's declaration, `C.funCompat`, from the judgement's
-`Compatible` (`res_call`). An initialisation step's subobject
+`Compatible` when the declaration and the call's type both have a
+prototype, and otherwise, for a direct call without a prototype of a
+static definition, from `Slice.unprotoCallOk`
+(`Slice.unprotoCall_compat`; `res_call`). An initialisation step's subobject
 (`C.subobject`) is the one the judgement types (`pathType`), and has no
 volatile part, as no structure or union of the slice has one at any
 depth (`initStep_of`). A string step (`InitStep.string path units
@@ -1494,10 +1649,52 @@ assumes of the other code in the process:
   argument shapes, is the C semantics' (`C.CallInTarget`,
   `C.CallInShape`); where the arguments are is `AbiMatch`'s
   (`ArgsInAt`).
+- **A result returned in memory (psABI §3.2.3; Quake Q5 PR C1a-i).**
+  Sketch; the definitions are normative: `C.retInMem` in
+  `VerifiedCCSpec/C/AbiDomain.lean`; `C.InArgs`, `C.InArgsDecode`,
+  `C.inShapes`, `C.Step.retOutMem`, `C.Step.retOutMemMissing` and
+  `C.Step.retOutMemGone` in `VerifiedCCSpec/C/Step.lean`. A call in to a
+  covered definition whose result `C.retInMem` puts in memory passes the
+  address of the space for the result as its first, INTEGER, argument,
+  and a return with a value stores the result there and returns the
+  address as an INTEGER result. The relation is unchanged
+  (`Abi.AbiMatch`, `RetAt`). The environment must provide the object
+  `C.InArgs.mem` describes, for the whole call. A call in of the right
+  shapes (`C.CallInShape`) whose operations take place and that provides
+  none is its violation (`EnvViolation`; for operations that fail at
+  placement, see `C.EnvRespOK`). So is a return with a value after the
+  object is gone (`C.Step.retOutMemGone`; the space is the caller's, for
+  the result alone); a return with no value does not check the object
+  (`C.Step.retOutMemMissing`). The premise also has what the semantics does not
+  check:
+  - None of the result's bytes may be volatile where the semantics
+    records no volatility (an announced object, or foreign storage no
+    unit declares). This is a restriction of the model on the foreign
+    caller: GCC may pass `&r` itself for `volatile struct S r = f();`,
+    where a complying caller passes a temporary and copies it.
+  - The space must not overlap any data the callee can reach by another
+    name (psABI §3.2.3), so a caller lowering `g = f()` must not pass
+    `&g` when `f` can read `g`; the semantics stores the result where it
+    is given.
+  - On an executable's executions, foreign space on the modelled stack
+    cannot be used: the executable's footprint reserves the whole stack
+    (`Open.footprint`, below), so a caller that passes a buffer of its
+    own frame (`%rsp`, as GCC does for `struct S r = f();`) is the
+    environment's violation. A live, aligned, writable object of the
+    units there (a local whose address they gave the environment) can
+    still be the destination when it meets `C.InArgs.mem`.
+
+  A return with a value can have no step when the store has no padding
+  layout (#972); PR C1b closes that before the slice admits structure
+  results. The slice admits no such definition yet, so the premise
+  constrains no execution of the current units. On AArch64, AAPCS64
+  passes the address of an indirect result in `x8`, no argument
+  register: a later branch (docs/design/AARCH64.md).
 - **The shape of a call in or a return (decision 50).** A call in whose
   argument count or shapes (`AbiShape`: an integer width, an SSE width,
-  an aggregate size) differ from the definition's parameters, and a
-  return from the environment (`extRet`) whose shape differs from the
+  an aggregate size) differ from the definition's incoming list (its
+  parameters, after a result returned in memory's address, `C.inShapes`),
+  and a return from the environment (`extRet`) whose shape differs from the
   pending call's result type,
   cannot happen (`CallInShape`, `RetShape`, `tyShape`): the register
   file always holds some value of the right shape, so such an event is
@@ -1667,7 +1864,8 @@ assumes of the other code in the process:
     from startup that has a memory, its `retMasks` has as many entries
     as the trace has `retOut`s (`retAligned_reachable` for the open
     semantics, `cRetAligned_reachable` for the closed one; every rule
-    but `Step.retOut` keeps the masks, `retAligned_step`). A terminated
+    but `Step.retOut`, `Step.retOutMem` and `Step.retOutMemMissing` keeps
+    the masks, `retAligned_step`). A terminated
     state has no memory and no masks, which is why `CallInTotal`'s
     `halt` and `trap` project the trace with the masks of the state
     before the last step. `C.CallInTotal` and `C.CImplementsFrom`
@@ -1708,17 +1906,18 @@ assumes of the other code in the process:
   static object whose label the link places, revealed or not, to that
   address (`Main.pin`, `Main.pins`), so the source cannot place an
   unshared `static volatile` object at another such object's linked
-  address, and a target accessing the wrong object does not match. For an object of no C size (an array of unknown length that no
-  declaration completes) the range is its symbol's extent
-  (`volRangesOf`, `volsFit`), which need not be its block's size (the
-  environment's choice, `C.InitBlock.objEnv`): the per-object
-  guarantee covers the bytes of the range inside the pinned block, and
-  the bytes of the range past it are matched by address only (the
-  source may place another object there).
+  address, and a target accessing the wrong object does not match. Each
+  range is its object's C size (`volRangesOf`): the semantics has no
+  object of incomplete array type (`C.DeclTypeOK`, #1107), so every
+  volatile object the units define, or declare and use, has one.
   (Before #29, `Main.ImageMem` fixed only the revealed blocks, and the
   guarantee for an unshared static volatile object was per address, not
   per object: the coordinator's ruling Q1:a during PR C2's planning.)
-  The slice refuses `volatile`, so no compiled unit has one yet.
+  The slice refuses `volatile` on the objects and accesses it checks (an
+  unused declaration, and an unused table entry's members, are not
+  checked for it; the incomplete-entry check covers the whole table),
+  so no compiled
+  unit's linked modelled storage has a volatile byte yet.
 - **Memory.** Unlisted, the environment changes only the free stack and a
   pending call out's argument window outside the live recorded
   allocations (`Open.FreeStack`, over the heap before the operations for
@@ -1828,8 +2027,7 @@ assumes of the other code in the process:
   least as large (`objsFit`), at an address that is a multiple of the
   declarations' alignment, with its declared extent inside one foreign
   non-`.text` piece, disjoint from the declared extents of the other
-  `F.objs` objects (an `F.objAligns`-only symbol's extent is compared
-  only by `volsFit`, below, when volatile ranges are selected). `F.objAligns`
+  `F.objs` objects. `F.objAligns`
   has an entry for each unit whose merged declaration of such a used,
   undefined symbol (its `GlobalVar`: `extern int a[]; extern int a[4];`
   in one unit is one sized declaration) has no size there (`C.objSize`
@@ -1837,18 +2035,20 @@ assumes of the other code in the process:
   structure or union type incomplete in that unit, C17 6.2.5p22, or a
   complete type the model gives no size, such as an enumerated type), whether or not that unit uses it and
   whether or not another unit's declaration gives the symbol a size,
-  and `declsFit` (d) checks each one's alignment; an object
-  our units declare and use only without a size (`extern
-  int a[];` with no complete declaration, in `F.objAligns` alone) is checked
-  by `declsFit` and `objsFit` only for an address that is a multiple of
-  its declarations' alignment (`declsFit` (d)), so its block's size
-  (`C.InitBlock.objEnv`) is not tied to the symbol's extent; whenever
-  volatile ranges are selected, `volsFit`, below, also checks such a
-  symbol's extent (nonzero, a multiple of its element's size where the
-  element is a scalar, else of 1, and apart
-  from the selected volatile ranges of other labels, whether or not the object is
-  volatile; for one with a volatile part that extent is its volatile
-  range), still not the block's size; every
+  and `declsFit` (d) checks each one's alignment. Such an entry's
+  declaration is unused in its unit: a used declaration has a size
+  (`C.Linked.WF.objTypes`, `C.DeclTypeOK`), so every object our units
+  declare and use is in `F.objs`, and its block's size
+  (`C.InitBlock.objEnv`) is that size. **The semantics has no object of
+  incomplete array type** (#1107): the environment's block of an
+  `extern int a[];` that no declaration completes would have no bound,
+  since `Main.ImageMem` ties a block's bytes and address to the image
+  but not its size, and a startup memory with a block shorter than the
+  foreign definition would be an `ImageStart` the statements may choose,
+  from which a defined `a[1]` is undefined. Admitting such objects first
+  requires tying that block's size to the image's symbol size in
+  `ImageMem`, a change to VerifiedCCSpec/Correctness.lean, with the
+  matching fit in `Open.LinkLoaded`. Every
   declared foreign function (`F.extNames`) and every external has an
   address inside a foreign `.text` piece whose labels include it, and its
   link symbol is marked as a function (`declsFit`). An `F.extNames`
@@ -1856,10 +2056,16 @@ assumes of the other code in the process:
   check's contract rule already refuses an image without one, so this
   missing-address strengthening makes the driver accept no fewer images.
   (The image check's object-kind rule does add a refusal: a declared
-  foreign function whose selected ELF symbol is an `STT_OBJECT`, global,
-  weak or a shared object's localised definition, `RawSym.obj`, is not
-  made a function by its contract; one of any other kind the reader keeps
-  is, `STT_FUNC` and `STT_NOTYPE` among them.)
+  foreign function whose selected ELF symbol is not an `STT_FUNC` is
+  made a function by its contract only if it is an `STT_NOTYPE`
+  (`RawSym.notype`); an `STT_OBJECT` or an allocated `STT_COMMON` (the
+  ELF gABI's *Symbol Table* has it keep the type `STT_COMMON`, which the
+  reader classifies as an object; #1068), global, weak
+  or a shared object's localised definition, `RawSym.obj`, is not, even
+  in an executable section, nor is a symbol of any other type. An
+  `STT_GNU_IFUNC` symbol never reaches this rule: the reader refuses a
+  file with a selected global or weak `.symtab` definition of one or any
+  `.dynsym` entry of one, and keeps no local one.)
   That makes its
   address a foreign function symbol's, which `ForeignRet` excludes as a
   return address: a call in's return address can equal the start of a
@@ -1870,11 +2076,8 @@ assumes of the other code in the process:
   the link placed, so a section `--gc-sections` discarded is not one.
   Both are
   decidable checks of the linked program (as is `LinkLoaded.volsFit`,
-  milestone 4, `Open.volsFit`: the symbol table must give each
-  volatile object of no C size an extent, sized as the recorded `k` of
-  `Open.VolExtent.elems` asks and, at an address, in one foreign data
-  piece, and each volatile object's extent must keep apart from the
-  other declared objects' extents that `volsFit` lists; it
+  milestone 4, `Open.volsFit`: each volatile object's extent must keep
+  apart from the declared extents of the objects of `F.objs`; it
   holds when the units have no volatile object, as every unit the
   compiler accepts until volatile part (c), and the linked-image check
   does not check it). Rejecting an image that fails these checks is
@@ -1899,10 +2102,9 @@ assumes of the other code in the process:
   that places a compatible object elsewhere (a read-only object in an
   executable section by a linker script, say) is rejected though its C
   is defined, which is sound but incomplete (Codex's seventh review of
-  PR #142). Neither
-  `objsFit` nor `volsFit` distinguishes a symbol whose size is missing
+  PR #142). `objsFit` does not distinguish a symbol whose size is missing
   (an ELF symbol with no recorded size, as for a hand-written
-  definition) from one that is too small, so a failure of either is a
+  definition) from one that is too small, so a failure of it is a
   failure to establish an object's extent from the symbol table, not
   evidence of undefined C: the loader rejects such an image, which is
   sound but incomplete (Codex's sixth review of PR #142). The
@@ -1954,8 +2156,9 @@ assumes of the other code in the process:
   list, are those docs/C-SEMANTICS.md, `c17-154`, gives (blocking on
   #818): once the block the pointer normalises to at the use
   (`C.Mem.norm`) has died, an equality comparison, a test against null
-  or for truth, a conversion to an integer, passing or returning it, and
-  a read of a byte copied from it that still holds a fragment of it. A foreign object that the linked units declare and one of
+  or for truth, a conversion to an integer, and passing or returning it
+  (a read of a byte copied from it is `C.Mem.intByte`'s, docs/C-SEMANTICS.md
+  `c17-143`). A foreign object that the linked units declare and one of
   them uses has its block from startup (`C.Linked.syms`, `C.usedSyms`,
   `C.InitBlock.objEnv`, under the conditions given there), so it is
   among the candidates for an address inside or one past that modelled
@@ -2049,7 +2252,16 @@ assumes of the other code in the process:
   only if it meets no other component's piece and no object our units
   may modify (`Linked.relroKept`): no kept range holds a byte of another
   component's piece or of a nonempty extent of an object our units may
-  modify. Our units' components carry no ranges (`relro := []`), so
+  modify. The link with commons (`Link.linkWith`, docs/design/COMMONS.md;
+  the main correctness statements still use `Link.link`) filters the
+  candidates first by the placed owner (`Linked.relroCandidatesWith`): a
+  nonempty candidate is dropped when it meets a nonempty piece of
+  another component that is not foreign, or a nonforeign common piece
+  (our part of a common allocation); a range meeting only other foreign
+  components' pieces or the foreign tail of a common allocation survives
+  the candidate filter; `relroKept` then drops, as for `Link.link`, a
+  range that meets an object our units may modify, even when every piece
+  it meets is foreign. Our units' components carry no ranges (`relro := []`), so
   every range is a foreign component's, and no range makes our data
   read-only, whatever the foreign components Theorem 1 quantifies over. Third, the linked-image check refuses every image whose
   model dropped a range: `ImageCheck.modelWith` compares the file's
@@ -2309,7 +2521,7 @@ with the concurrency statements. **Handing over covers every form of the address
 - **Foreign code hands units no pointer into or just past private
   thread-local storage** (CONCURRENCY.md, 2.3): a foreign operation that gives a unit a
   pointer into or just past a thread-local object no unit declares (a foreign `tls_end()` returning `local + 2` for its `_Thread_local int local[2]`), in any form (above), by a response, by
-  publishing it in memory a unit reads, or as an argument of a call into a unit (a callback's or a start routine's), is `envBad`; separately, a foreign thread-local object's initial pointer to or just past a foreign private object (`static int payload = 7; _Thread_local int *p = &payload;`, or `&payload + 1`, in a foreign unit, a `.tdata` initialiser) is integer bytes in the source, at startup and at each `spawn`, as a pointer in foreign data is (*The source's initial state* above). The original object has no block at startup, so a unit's load rebuilds it from the candidate blocks live and exposed at the load (`C.Mem.IntToPtr`): empty provenance, one candidate's block (an exposed neighbour's, an announced mapping's, or the object's own where restriction 8 of docs/C-SEMANTICS.md lets an announcement before the load give it one), or an ambiguity between a block that ends at the address and one that begins there. The rebuilt pointer behaves as its provenance does, not as the original pointer's, so a use that C17 defines for the original can be `wrong` in the source, or give another result. For example, with empty provenance: an access through it, `Mem.Resolve`; pointer arithmetic, `Mem.PtrAdd`, `p + n`, `p++`, `&p[i]` and `&p->m` included; a pointer subtraction or relational comparison, `Mem.SameObj`; a zero-length `__builtin_memcpy`, `Mem.ZeroArg`, 7.24.1p2 (6.6p7, p9, 6.7.9p4, 6.2.4p4, 6.5.6p7-p9, 6.5.8p5). With a block's provenance: such an operation outside that block, as `p - 1` from its start, and, once the block the value normalises to at the use (`C.Mem.norm`) has died, every use that needs the pointer live (`C.Mem.LivePtr`: an equality comparison, both operands normalised, a test against null or for truth, a conversion to an integer, passing or returning it, a volatile access of a pointer object holding it), and, read after that block has died, a byte copied from its representation that still holds a fragment of the rebuilt pointer, which then reads as indeterminate (`C.Mem.intByte`; a byte already read as an integer keeps its value) ([docs/C-SEMANTICS.md, `c17-154`](C-SEMANTICS.md#c17-154)). The premise is that **no unit's execution depends on the original pointer's provenance**: an execution in which a unit, on the initial value of a foreign thread-local `p` whose initialiser points into or just past foreign private storage (in the initial thread's instance or in one created at a `spawn`), or on a pointer, integer or byte derived from it, evaluates an operation whose source outcome for the rebuilt pointer is not the one C17 gives the original (the uses above are examples, not a complete list; [docs/C-SEMANTICS.md, `c17-154`](C-SEMANTICS.md#c17-154), blocking on [#818](https://github.com/kim-em/lean-verified-c-compiler/issues/818)), or in which such a pointer, or its integer or byte representation (`(uintptr_t)(void *)p`, 7.20.1.4, 6.3.2.3p1), reaches, as an argument or through memory, a contract whose rule validates it or accesses through it for the program (a named library contract or a foreign function's own, CONCURRENCY.md 2.6) and whose check or access then fails, or gives another result, where C17's would succeed (`strlen(p)`, whose program-origin read fails `SharedAt` when no block shared at the read covers the address; a zero-length `memcpy`'s validation, 7.24.1p2), is outside the theorem. An execution in which every use of such a pointer has the outcome C17 gives the original stays in; a non-volatile copy of the whole pointer (`C.Mem.Decode.ptrWhole`) always does. This is a hypothesis on the execution, not a condition the loader can check (foreign bytes are integers and the link model has no foreign relocations), and the implementing PR (C6, CONCURRENCY.md 6.2, which lists them) states it for the startup state and for each `spawn`, with regressions, at startup and at a `spawn`, that evaluate `p + 1` without a dereference and, for an initialiser `&payload + 1`, `p - 1`, each with no candidate at the load (empty provenance), one at each that loads `p` while an exposed neighbour that begins at its address lives, saves it, and tests the saved copy against null after the neighbour has died, and one in which a foreign `tls_end()` returns `local + 2` and the unit evaluates `tls_end() - 1`, `envBad` at the return, with its integer-return variant (CONCURRENCY.md 6.2; docs/C-SEMANTICS.md, *Restrictions*, 7). The `envBad` premise holds
+  publishing it in memory a unit reads, or as an argument of a call into a unit (a callback's or a start routine's), is `envBad`; separately, a foreign thread-local object's initial pointer to or just past a foreign private object (`static int payload = 7; _Thread_local int *p = &payload;`, or `&payload + 1`, in a foreign unit, a `.tdata` initialiser) is integer bytes in the source, at startup and at each `spawn`, as a pointer in foreign data is (*The source's initial state* above). The original object has no block at startup, so a unit's load rebuilds it from the candidate blocks live and exposed at the load (`C.Mem.IntToPtr`): empty provenance, one candidate's block (an exposed neighbour's, an announced mapping's, or the object's own where restriction 8 of docs/C-SEMANTICS.md lets an announcement before the load give it one), or an ambiguity between a block that ends at the address and one that begins there. The rebuilt pointer behaves as its provenance does, not as the original pointer's, so a use that C17 defines for the original can be `wrong` in the source, or give another result. For example, with empty provenance: an access through it, `Mem.Resolve`; pointer arithmetic, `Mem.PtrAdd`, `p + n`, `p++`, `&p[i]` and `&p->m` included; a pointer subtraction or relational comparison, `Mem.SameObj`; a zero-length `__builtin_memcpy`, `Mem.ZeroArg`, 7.24.1p2 (6.6p7, p9, 6.7.9p4, 6.2.4p4, 6.5.6p7-p9, 6.5.8p5). With a block's provenance: such an operation outside that block, as `p - 1` from its start, and, once the block the value normalises to at the use (`C.Mem.norm`) has died, every use that needs the pointer live (`C.Mem.LivePtr`: an equality comparison, both operands normalised, a test against null or for truth, a conversion to an integer, passing or returning it, a volatile access of a pointer object holding it); a byte copied from its representation reads, after that block has died too, as the byte of its address (`C.Mem.intByte`, `C.Mem.fragAddr`) ([docs/C-SEMANTICS.md, `c17-154`](C-SEMANTICS.md#c17-154)). The premise is that **no unit's execution depends on the original pointer's provenance**: an execution in which a unit, on the initial value of a foreign thread-local `p` whose initialiser points into or just past foreign private storage (in the initial thread's instance or in one created at a `spawn`), or on a pointer, integer or byte derived from it, evaluates an operation whose source outcome for the rebuilt pointer is not the one C17 gives the original (the uses above are examples, not a complete list; [docs/C-SEMANTICS.md, `c17-154`](C-SEMANTICS.md#c17-154), blocking on [#818](https://github.com/kim-em/lean-verified-c-compiler/issues/818)), or in which such a pointer, or its integer or byte representation (`(uintptr_t)(void *)p`, 7.20.1.4, 6.3.2.3p1), reaches, as an argument or through memory, a contract whose rule validates it or accesses through it for the program (a named library contract or a foreign function's own, CONCURRENCY.md 2.6) and whose check or access then fails, or gives another result, where C17's would succeed (`strlen(p)`, whose program-origin read fails `SharedAt` when no block shared at the read covers the address; a zero-length `memcpy`'s validation, 7.24.1p2), is outside the theorem. An execution in which every use of such a pointer has the outcome C17 gives the original stays in; a non-volatile copy of the whole pointer (`C.Mem.Decode.ptrWhole`) always does. This is a hypothesis on the execution, not a condition the loader can check (foreign bytes are integers and the link model has no foreign relocations), and the implementing PR (C6, CONCURRENCY.md 6.2, which lists them) states it for the startup state and for each `spawn`, with regressions, at startup and at a `spawn`, that evaluate `p + 1` without a dereference and, for an initialiser `&payload + 1`, `p - 1`, each with no candidate at the load (empty provenance), one at each that loads `p` while an exposed neighbour that begins at its address lives, saves it, and tests the saved copy against null after the neighbour has died, and one in which a foreign `tls_end()` returns `local + 2` and the unit evaluates `tls_end() - 1`, `envBad` at the return, with its integer-return variant (CONCURRENCY.md 6.2; docs/C-SEMANTICS.md, *Restrictions*, 7). The `envBad` premise holds
   except `errno`'s slot, shared through `tlsShare`, which its owning thread registers before any foreign operation, on any thread, exposes it or before another thread accesses it, even when the address stays in foreign code (exposing an unregistered slot, or another thread's access to one, is `envBad`). This is apart from
   the premise on foreign C++ thread-local destructors.
 - **Later threads are laid out as the target's `spawn` step requires** (CONCURRENCY.md, 2.4): the premise is 2.4's whole layout predicate, with its owner-only rule for the library's part of a TLS area (a thread-library contract's access to another thread's descriptor at and above `fsBase`, a joiner's futex wait, is that contract's, and a foreign POSIX call's on any thread whose ID foreign code holds, `pthread_getschedparam`, or on every thread for a process-wide call, the `setuid` family's `__nptl_setxid`, the foreign contract's and not sharing (above), as is the loader's copy of a module's initial-exec TLS initialiser into every thread's static TLS on a foreign `dlopen`, except a foreign join or detach of a thread a unit created, which stays `envBad` above). Among its conditions, each new thread's TLS instances are mapped and aligned at `fsBase + offset`, its stack, guard page and TLS area lie below `2^47` and above the null page, the guard page is unmapped and adjacent, the area is disjoint from the image and live environment allocations, no thread's buffer holds a store to it, and it misses every region still reserved for a live thread or for the last thread through exit processing. A layout that breaks them has no target `spawn` transition, so the execution is outside the theorem from that point, before any source `envBad`; the initial thread's TLS is instead checked at startup (`Tso.MainTls`). Likewise no later foreign object announcement (`EnvOp.alloc`, a POSIX-created worker's `&local` passed to a callback) overlaps a region reserved for a thread's stack or TLS area: such an announcement has no target transition and is outside the concurrent target's coverage.
@@ -2753,8 +2965,17 @@ written, `Driver.VisAttr`, below). What is trusted:
   hidden symbol for it (`Emit.undefVis`). Resolution's `visDef` also
   reads typed initialisers, so a reference only there (`_Bool b = s;`)
   to a hidden `s` that no unit defines is admitted by `Linked.WF` and
-  has no resolution; the driver refuses
-  every such initialiser (`Driver.BoolInit`). Resolving units whose
+  has no resolution. Sketch; the docstrings are normative
+  (`Driver.BoolInit.boolInitPtrs`, `Driver.BoolInit.compInitBad`): the
+  driver's source path refuses some such initialisers in the unit it
+  checks, with two gates: `Driver.BoolInit` (a `_Bool`'s `s`, and the
+  integer objects' and members' initialisers it scans) and the slice
+  check, which refuses some forms `Driver.BoolInit` passes
+  (`slice.builtin` for an overflow predicate in a pointer member). Not
+  all: a pointer condition stays in the typed initialiser
+  (lean-c-frontend#367), so a pointer object's or pointer member's
+  `(a + 1) ? &b : 0` keeps `a` there only and passes both gates
+  (tests/run.sh's `ri-922-cond`; issue #922). Resolving units whose
   only attributes are visibilities, on their primary entries (`globals`,
   `functions`; the shared-name entries' are not erased), with no
   inline-only definition, merged zero runs, not `Linked.plain`, in an
@@ -2909,7 +3130,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
-  (`vcc-unit-6`) and the AST record carry the visibility, and the
+  (`vcc-unit-8`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
 ### The dynamic loader (lane D, dynamically linked executables)
@@ -4160,7 +4381,7 @@ relocations against `.text`. These unwind tables are
   `__builtin_alloca` call anywhere in the unit), not by `compileObj`, so
   the totality statements and `Correctness.lean` are unchanged. The
   setting is recorded in both unit notes (`UnitRecord.Record.stackClash`,
-  `vcc-unit-6`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
+  `vcc-unit-8`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
   record (`config.codegen.stackClashProtection`), and every path that
   compiles or replays a unit re-runs the gate from the setting it
   compiles or replays under (the compile, the frozen compile, a note's

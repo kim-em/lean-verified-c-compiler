@@ -13,6 +13,9 @@ of a link has a slot discipline (`Opt.SlotDisc`), then in every state the
 linked program reaches, from any startup memory and in any environment,
 an `alloc` names distinct slots none of whose current binding is in the
 activation's live list (`Bridge.FreshAllocs'`: `a.instances ss = []`).
+It takes `Cfg.Ok` too: an `alloc` names static slots only, which are not
+the function's dynamic slots. The dynamic allocations' freshness is in
+`Proof/Opt/SlotsDyn.lean`.
 An older instance of a slot rebound by a second parameter of the same
 slot could stay live; `Cfg.FuncOk.paramsNodup` (of every function, by `Cfg.Ok`) excludes that case from
 `Pre`, and the theorem does not need it. The proof is an invariant of the linked
@@ -24,8 +27,10 @@ inherit freshness from).
 The invariant (`ActDisc`), for each activation, running or suspended,
 whose block continues with `body` and `term`: for some annotation `A`
 checked of its function, and some set `D` from which the rest of the
-block respects `A`, every slot outside `D` has its current binding
-absent from the live list; the
+block respects `A`, every static slot outside `D` has its current
+binding absent from the live list (a `dynAlloc` or an `alloca` leaves
+`D` unchanged); the function is `FuncOk`, and the rest of the block
+allocates no dynamic slot by `alloc`; the
 live list has no duplicates, and its instances and the slots' current
 instances are below the memory's next block identifier, which
 allocation takes. So `alloc ss` with `ss` outside `D` finds none of
@@ -52,8 +57,8 @@ invariant tracks (the slots' current instances and the live list, which
 it bounds below `next`). Absence from the memory's block table is not
 claimed here, and the invariant does not give it; the other slots keep
 their instances. -/
-theorem allocSlots_fresh {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId}
-    {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.AllocSlots f σ m ss σ' m' bs) :
+theorem allocSlots_fresh {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId}
+    {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.AllocSlots f u σ m ss σ' m' bs) :
     (∀ b ∈ bs, m.next ≤ b) ∧ bs.Nodup ∧ ∀ x, x ∉ ss → σ' x = σ x := by
   induction h with
   | nil => exact ⟨fun _ h => (by cases h), List.nodup_nil, fun _ _ => rfl⟩
@@ -68,9 +73,9 @@ theorem allocSlots_fresh {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {
       rw [hsl x hx.2, Bridge.WaitStep.setSlot_ne hx.1]
 
 /-- `BindParams`: as `allocSlots_fresh`, for the parameter slots. -/
-theorem bindParams_fresh {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)}
+theorem bindParams_fresh {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)}
     {vs : List Val} {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
-    (h : Cfg.BindParams f σ m ps vs σ' m' bs) :
+    (h : Cfg.BindParams f u σ m ps vs σ' m' bs) :
     (∀ b ∈ bs, m.next ≤ b) ∧ bs.Nodup ∧ ∀ x, x ∉ ps.map (·.1) → σ' x = σ x := by
   induction h with
   | nil => exact ⟨fun _ h => (by cases h), List.nodup_nil, fun _ _ => rfl⟩
@@ -85,8 +90,8 @@ theorem bindParams_fresh {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {
     · simp only [List.map_cons, List.mem_cons, not_or] at hx
       rw [hsl x hx.2, Bridge.WaitStep.setSlot_ne hx.1]
 
-theorem allocSlots_bound {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId}
-    {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.AllocSlots f σ m ss σ' m' bs) :
+theorem allocSlots_bound {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId}
+    {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.AllocSlots f u σ m ss σ' m' bs) :
     (∀ x b, σ x = some b → b < m.next) → ∀ x b, σ' x = some b → b < m'.next := by
   induction h with
   | nil => exact id
@@ -107,8 +112,10 @@ checked annotation, of block entries; `D` is the set at this point
 inside the block (`A` at the entry, transferred through the instructions
 already run), from which the rest of the block respects `A`. -/
 def ActDisc (n : Nat) (a : Act) (body : List Inst) (term : Term) : Prop :=
-  (∃ A, funcOk a.fn A = true ∧ ∃ D, tailOk A D body term = true ∧ ∀ s, s ∉ D → a.instances [s] = []) ∧
-    (∀ x b, a.slots x = some b → b < n) ∧ (∀ b ∈ a.live, b < n) ∧ a.live.Nodup
+  (∃ A, funcOk a.fn A = true ∧ ∃ D, tailOk A D body term = true ∧
+      ∀ s, s ∉ D → s ∉ a.fn.dynIds → a.instances [s] = []) ∧
+    (∀ x b, a.slots x = some b → b < n) ∧ (∀ b ∈ a.live, b < n) ∧ a.live.Nodup ∧
+    FuncOk a.fn ∧ ∀ i ∈ body, ∀ s ∈ i.allocSlots, s ∉ a.fn.dynIds
 
 def FrameDisc (n : Nat) : Frame → Prop
   | .internal _ body term a => ActDisc n a body term
@@ -122,7 +129,8 @@ def Disc : State → Prop
 
 theorem ActDisc.mono {n n' : Nat} {a : Act} {body term} (h : ActDisc n a body term) (hn : n ≤ n') :
     ActDisc n' a body term :=
-  ⟨h.1, fun x b hx => Nat.lt_of_lt_of_le (h.2.1 x b hx) hn, fun b hb => Nat.lt_of_lt_of_le (h.2.2.1 b hb) hn, h.2.2.2⟩
+  ⟨h.1, fun x b hx => Nat.lt_of_lt_of_le (h.2.1 x b hx) hn, fun b hb => Nat.lt_of_lt_of_le (h.2.2.1 b hb) hn,
+    h.2.2.2⟩
 
 theorem FrameDisc.mono {n n' : Nat} {fr : Frame} (h : FrameDisc n fr) (hn : n ≤ n') : FrameDisc n' fr := by
   cases fr <;> exact ActDisc.mono h hn
@@ -151,9 +159,9 @@ theorem stk_recordEv {stk : List Frame} {n : Nat} (h : ∀ fr ∈ stk, FrameDisc
 list only. -/
 theorem ActDisc.congr {n : Nat} {a a' : Act} {body term} (h : ActDisc n a body term) (hf : a'.fn = a.fn)
     (hs : a'.slots = a.slots) (hl : a'.live = a.live) : ActDisc n a' body term := by
-  obtain ⟨⟨A, hA, D, hD, hi⟩, h2, h3, h4⟩ := h
-  refine ⟨⟨A, hf ▸ hA, D, hD, fun s hs' => ?_⟩, hs ▸ h2, hl ▸ h3, hl ▸ h4⟩
-  simp only [Act.instances, hs, hl]; exact hi s hs'
+  obtain ⟨⟨A, hA, D, hD, hi⟩, h2, h3, h4, h5, h6⟩ := h
+  refine ⟨⟨A, hf ▸ hA, D, hD, fun s hs' hd => ?_⟩, hs ▸ h2, hl ▸ h3, hl ▸ h4, hf ▸ h5, hf ▸ h6⟩
+  simp only [Act.instances, hs, hl]; exact hi s hs' (hf ▸ hd)
 
 theorem ActDisc.setDst {n : Nat} {a : Act} {body term} (h : ActDisc n a body term) (dst : Option ATemp) (v : Val) :
     ActDisc n (a.setDst dst v) body term := by
@@ -163,8 +171,8 @@ theorem ActDisc.setDst {n : Nat} {a : Act} {body term} (h : ActDisc n a body ter
 set. -/
 theorem ActDisc.op {n : Nat} {a : Act} {i : Instr} {body term} (h : ActDisc n a (.op i :: body) term) :
     ActDisc n a body term := by
-  obtain ⟨⟨A, hA, D, hD, hi⟩, h2⟩ := h
-  exact ⟨⟨A, hA, D, by simpa [tailOk] using hD, hi⟩, h2⟩
+  obtain ⟨⟨A, hA, D, hD, hi⟩, h2, h3, h4, h5, h6⟩ := h
+  exact ⟨⟨A, hA, D, by simpa [tailOk] using hD, hi⟩, h2, h3, h4, h5, fun i hi s hs => h6 i (List.mem_cons_of_mem _ hi) s hs⟩
 
 theorem funcOk_block {f : Func} {A : Label → List SlotId} (h : funcOk f A = true) {l : Label} {blk : Block}
     (hb : f.block l = some blk) : tailOk A (A l) blk.body blk.term = true := by
@@ -182,25 +190,27 @@ theorem funcOk_params {f : Func} {A : Label → List SlotId} (h : funcOk f A = t
 theorem ActDisc.take {n : Nat} {a : Act} {term : Term} {e : Edge} (h : ActDisc n a [] term) (he : e ∈ term.edges)
     {blk : Block} (hb : a.fn.block e.target = some blk) (a' : Act) (hf : a'.fn = a.fn) (hs : a'.slots = a.slots)
     (hl : a'.live = a.live) : ActDisc n a' blk.body blk.term := by
-  obtain ⟨⟨A, hA, D, hD, hi⟩, h2, h3, h4⟩ := h
+  obtain ⟨⟨A, hA, D, hD, hi⟩, h2, h3, h4, h5, -⟩ := h
   have hsub : ∀ s ∈ D, s ∈ A e.target := by
     simp only [tailOk, List.all_eq_true, decide_eq_true_eq] at hD
     exact hD e he
-  refine ⟨⟨A, hf ▸ hA, A e.target, ?_, fun s hs' => ?_⟩, hs ▸ h2, hl ▸ h3, hl ▸ h4⟩
+  refine ⟨⟨A, hf ▸ hA, A e.target, ?_, fun s hs' hd => ?_⟩, hs ▸ h2, hl ▸ h3, hl ▸ h4, hf ▸ h5, ?_⟩
   · exact funcOk_block hA hb
   · simp only [Act.instances, hs, hl]
-    exact hi s fun hd => hs' (hsub s hd)
+    exact hi s (fun hd => hs' (hsub s hd)) (hf ▸ hd)
+  · rw [hf]; exact h5.allocs _ _ (Bridge.CallStep.lookup_mem' hb)
 
 /-- A fresh activation of a function with a slot discipline, its
 parameters bound, at its entry block. -/
-theorem start_disc {fn : Func} (hfn : FuncDisc fn) {m : Mem} {vs : List Val} {σ : SlotId → Option BlockId}
-    {m' : Mem} {bs : List BlockId} (hbp : Cfg.BindParams fn (fun _ => none) m fn.params vs σ m' bs)
+theorem start_disc {fn : Func} (hfn : FuncDisc fn) (hfo : FuncOk fn) {u₀ : Nat} {m : Mem} {vs : List Val} {σ : SlotId → Option BlockId}
+    {m' : Mem} {bs : List BlockId} (hbp : Cfg.BindParams fn u₀ (fun _ => none) m fn.params vs σ m' bs)
     {eb : Block} (heb : fn.block fn.entry = some eb) (u : Nat) :
     ActDisc m'.next (Act.start u fn σ bs) eb.body eb.term := by
   obtain ⟨A, hA⟩ := hfn
   obtain ⟨-, hnd, hsl⟩ := bindParams_fresh hbp
   have hok := Compile.Linearise.start_ok hbp u fn
-  refine ⟨⟨A, hA, A fn.entry, funcOk_block hA heb, fun s hs => ?_⟩, hok.1, fun b hb => ?_, hnd⟩
+  refine ⟨⟨A, hA, A fn.entry, funcOk_block hA heb, fun s hs _ => ?_⟩, hok.1, fun b hb => ?_, hnd, hfo,
+    hfo.allocs _ _ (Bridge.CallStep.lookup_mem' heb)⟩
   · have : σ s = none := by
       rw [hsl s fun hp => hs (funcOk_params hA s hp)]
     simp [Act.instances, Act.start, this]
@@ -223,9 +233,50 @@ theorem callInTarget_disc (hg : ∀ g ∈ gs, SlotDisc g) {m : Mem} {fa u : Nat}
   obtain ⟨_, _, _, _, _, _, _, _, hf⟩ := h
   exact funcIn_disc hg hf
 
+theorem funcIn_ok (hok : ∀ g ∈ gs, Cfg.Ok g) {u : Nat} {sym : String} {fn : Func}
+    (h : Cfg.funcIn gs u sym = some fn) : FuncOk fn := by
+  unfold Cfg.funcIn at h
+  split at h
+  · rename_i g hgu
+    exact hok g (List.mem_of_getElem? hgu) fn (List.mem_of_find?_eq_some h)
+  · cases h
+
+theorem callInTarget_ok (hok : ∀ g ∈ gs, Cfg.Ok g) {m : Mem} {fa u : Nat} {fn : Func}
+    (h : Cfg.CallInTarget gs m fa u fn) : FuncOk fn := by
+  obtain ⟨_, _, _, _, _, _, _, _, hf⟩ := h
+  exact funcIn_ok hok hf
+
+/-- A declared dynamic slot is one of the function's dynamic slots. -/
+theorem mem_dynIds_of_dynDecl {f : Func} {s : SlotId} {d : DynDecl} (h : f.dynDecl s = some d) : s ∈ f.dynIds := by
+  have hm := List.mem_of_find?_eq_some h
+  have he := List.find?_some h
+  simp only [beq_iff_eq] at he
+  exact List.mem_map.2 ⟨d, hm, he⟩
+
+/-- A new block (at the memory's `next`) leaves the slots outside the
+set unbound or dead: the activation's identifiers are below `next`. -/
+theorem instances_push {a : Act} {n : Nat} {b : BlockId} (h2 : ∀ x c, a.slots x = some c → c < n) (hb : n ≤ b)
+    {x : SlotId} (hx : a.instances [x] = []) (L : List BlockId) (hL : ∀ c ∈ L, c ∈ b :: a.live) :
+    (([x].filterMap a.slots).filter (· ∈ L)) = [] := by
+  simp only [Act.instances, List.filterMap_cons, List.filterMap_nil] at hx ⊢
+  cases hσ : a.slots x with
+  | none => rfl
+  | some c =>
+    rw [hσ] at hx
+    simp only [List.filter_cons, List.filter_nil, decide_eq_true_eq] at hx ⊢
+    split at hx
+    · cases hx
+    · rename_i hnl
+      have hcb : c ≠ b := fun e => Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (e ▸ h2 x c hσ) hb)
+      simp only [ite_eq_right_iff, List.cons_ne_nil, imp_false]
+      intro hc
+      rcases List.mem_cons.1 (hL c hc) with e | e
+      · exact hcb e
+      · exact hnl e
+
 open VerifiedCC.Bridge in
 /-- **The invariant is kept by every step.** -/
-theorem disc_step (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Event} {l : Option Event}
+theorem disc_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Event} {l : Option Event}
     (hs : (Cfg.lts gs E).step s l s') (h : Disc s.1) : Disc s'.1 := by
   obtain ⟨s, lg⟩ := s
   obtain ⟨s', lg'⟩ := s'
@@ -244,7 +295,7 @@ theorem disc_step (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Even
     cases hc with
     | internal _ _ _ _ _ _ hf _ _ hbp heb =>
       have hn := (VerifiedCC.Bridge.LiveOwner.bindParams hbp).1.next
-      refine ⟨start_disc (funcIn_disc hg hf) hbp heb _, ?_⟩
+      refine ⟨start_disc (funcIn_disc hg hf) (funcIn_ok hok hf) hbp heb _, ?_⟩
       intro fr hf'
       rcases List.mem_cons.1 hf' with rfl | hf'
       · exact h.1.op.mono hn
@@ -261,13 +312,13 @@ theorem disc_step (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Even
     have hk := VerifiedCC.Bridge.LiveOwner.allocSlots hal
     have hn := hk.1.next
     obtain ⟨hge, hnd, hsl⟩ := allocSlots_fresh hal
-    obtain ⟨⟨A, hA, D, hD, hi⟩, h2, h3, h4⟩ := h.1
+    obtain ⟨⟨A, hA, D, hD, hi⟩, h2, h3, h4, h5, h6⟩ := h.1
     simp only [tailOk, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hD
     obtain ⟨⟨-, -⟩, hD⟩ := hD
-    refine ⟨⟨⟨A, hA, ss ++ D, hD, fun x hx => ?_⟩, allocSlots_bound hal h2, ?_, ?_⟩,
-      stk_mono h.2 hn⟩
+    refine ⟨⟨⟨A, hA, ss ++ D, hD, fun x hx hxd => ?_⟩, allocSlots_bound hal h2, ?_, ?_, h5,
+      fun i hi s hs => h6 i (List.mem_cons_of_mem _ hi) s hs⟩, stk_mono h.2 hn⟩
     · simp only [List.mem_append, not_or] at hx
-      have hx' := hi x hx.2
+      have hx' := hi x hx.2 hxd
       simp only [Act.instances, List.filterMap_cons, List.filterMap_nil] at hx' ⊢
       rw [hsl x hx.1]
       cases hσ : a.slots x with
@@ -291,10 +342,11 @@ theorem disc_step (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Even
   | allocUB => trivial
   | @free ss body term a stk m =>
     have hn := (OwnK.freeAll m (a.instances ss)).next
-    obtain ⟨⟨A, hA, D, hD, hi⟩, h2, h3, h4⟩ := h.1
+    obtain ⟨⟨A, hA, D, hD, hi⟩, h2, h3, h4, h5, h6⟩ := h.1
     have hlive : Cfg.eraseEach a.live (a.instances ss) = a.live.filter (· ∉ a.instances ss) :=
       Compile.Linearise.eraseEach_nodup _ h4
-    refine ⟨⟨⟨A, hA, D.filter (· ∉ ss), by simpa [tailOk] using hD, fun x hx => ?_⟩, ?_, ?_, ?_⟩, stk_mono h.2 hn⟩
+    refine ⟨⟨⟨A, hA, D.filter (· ∉ ss), by simpa [tailOk] using hD, fun x hx hxd => ?_⟩, ?_, ?_, ?_, h5,
+      fun i hi s hs => h6 i (List.mem_cons_of_mem _ hi) s hs⟩, stk_mono h.2 hn⟩
     · cases hσ : a.slots x with
       | none => simp [Act.instances, hσ]
       | some b =>
@@ -309,7 +361,7 @@ theorem disc_step (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Even
             apply hbi
             simp only [Act.instances, List.mem_filter, List.mem_filterMap, decide_eq_true_eq]
             exact ⟨⟨x, hss, hσ⟩, hbl⟩
-          · have hx' := hi x hD'
+          · have hx' := hi x hD' hxd
             simp [Act.instances, hσ, hbl] at hx'
         generalize Cfg.eraseEach a.live (a.instances ss) = L at hb ⊢
         simp [Act.instances, hσ, hb]
@@ -319,10 +371,44 @@ theorem disc_step (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Even
       exact Nat.lt_of_lt_of_le (h3 b (List.mem_filter.1 hb').1) hn
     · show (Cfg.eraseEach a.live (a.instances ss)).Nodup
       rw [hlive]; exact h4.filter _
-  -- Milestone 9's dynamic allocations: `tailOk` refuses them (until PR 1d).
-  | dynAlloc | alloca =>
-    obtain ⟨⟨A, hA, D, hD, hi⟩, -⟩ := h.1
-    simp [tailOk] at hD
+  -- A dynamic allocation takes the memory's `next`, which no slot of the
+  -- activation names; a `dynAlloc`'s slot is dynamic, outside the claim.
+  | @dynAlloc s n body term a stk m sz d _ hdd _ =>
+    obtain ⟨⟨A, hA, D, hD, hi⟩, h2, h3, h4, h5, h6⟩ := h.1
+    have hn : m.next ≤ (allocDyn m sz (.object d.writable)).1.next := Nat.le_succ _
+    have hb : (allocDyn m sz (.object d.writable)).2 = m.next := rfl
+    have hsd := mem_dynIds_of_dynDecl hdd
+    refine ⟨⟨⟨A, hA, D, by simpa [tailOk] using hD, fun x hx hxd => ?_⟩, fun x b hx => ?_, fun b hb' => ?_, ?_, h5,
+      fun i hi s hs => h6 i (List.mem_cons_of_mem _ hi) s hs⟩, stk_mono h.2 hn⟩
+    · have hxs : x ≠ s := fun e => hxd (e ▸ hsd)
+      show ([x].filterMap (Cfg.setSlot a.slots s _)).filter _ = []
+      simp only [List.filterMap_cons, List.filterMap_nil, Cfg.setSlot, hxs, if_false]
+      exact instances_push h2 (Nat.le_of_eq hb.symm) (hi x hx hxd) _ fun c hc => hc
+    · change Cfg.setSlot a.slots s _ x = some b at hx
+      unfold Cfg.setSlot at hx
+      split at hx
+      · cases hx; rw [hb]; exact Nat.lt_succ_self _
+      · exact Nat.lt_of_lt_of_le (h2 x b hx) hn
+    · rcases List.mem_cons.1 hb' with rfl | hb'
+      · rw [hb]; exact Nat.lt_succ_self _
+      · exact Nat.lt_of_lt_of_le (h3 b hb') hn
+    · exact List.nodup_cons.2 ⟨fun hm => Nat.lt_irrefl _ (hb ▸ h3 _ hm), h4⟩
+  | @alloca x n body term a stk m sz _ _ =>
+    obtain ⟨⟨A, hA, D, hD, hi⟩, h2, h3, h4, h5, h6⟩ := h.1
+    have hn : m.next ≤ (allocDyn m sz (.object true)).1.next := Nat.le_succ _
+    have hb : (allocDyn m sz (.object true)).2 = m.next := rfl
+    refine ⟨⟨⟨A, hA, D, by simpa [tailOk] using hD, fun y hy hyd => ?_⟩, fun y b hy => Nat.lt_of_lt_of_le (h2 y b hy) hn,
+      fun b hb' => ?_, ?_, h5, fun i hi s hs => h6 i (List.mem_cons_of_mem _ hi) s hs⟩, stk_mono h.2 hn⟩
+    · exact instances_push h2 (Nat.le_of_eq hb.symm) (hi y hy hyd) _ fun c hc => by
+        rcases List.mem_append.1 hc with hc | hc
+        · exact List.mem_cons_of_mem _ hc
+        · rw [List.mem_singleton.1 hc]; exact List.mem_cons_self ..
+    · rcases List.mem_append.1 hb' with hb' | hb'
+      · exact Nat.lt_of_lt_of_le (h3 b hb') hn
+      · rw [List.mem_singleton.1 hb', hb]; exact Nat.lt_succ_self _
+    · refine List.nodup_append.2 ⟨h4, List.nodup_cons.2 ⟨List.not_mem_nil, List.nodup_nil⟩, fun b hb' c hc e => ?_⟩
+      rw [List.mem_singleton.1 hc, hb] at e
+      exact Nat.lt_irrefl _ (e ▸ h3 b hb')
   | dynAllocUB | allocaUB => trivial
   | jump ht =>
     obtain ⟨hb, vs, -, -, rfl⟩ := ht
@@ -352,7 +438,7 @@ theorem disc_step (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Even
     exact ⟨(ActDisc.setDst hfr _ _).mono hn, stk_mono (fun fr hf => h fr (List.mem_cons_of_mem _ hf)) hn⟩
   | callIn _ hct hops hoa hbp heb =>
     have hn := (((OwnK.envOps hops).trans (OwnK.ofAbiList hoa)).trans (VerifiedCC.Bridge.LiveOwner.bindParams hbp).1).next
-    exact ⟨start_disc (callInTarget_disc hg hct) hbp heb _, stk_recordEv (stk_mono h hn) _⟩
+    exact ⟨start_disc (callInTarget_disc hg hct) (callInTarget_ok hok hct) hbp heb _, stk_recordEv (stk_mono h hn) _⟩
   | callInUB => trivial
   | exit => trivial
   | abort => trivial
@@ -365,25 +451,25 @@ theorem disc_step (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Even
     · exact (h fr (List.mem_cons_of_mem _ hf)).mono hn
   | envBad _ => trivial
 
-theorem disc_star (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Event} {tr : List Event}
-    (hs : Star (Cfg.lts gs E) s tr s') (h : Disc s.1) : Disc s'.1 := by
+theorem disc_star (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Event}
+    {tr : List Event} (hs : Star (Cfg.lts gs E) s tr s') (h : Disc s.1) : Disc s'.1 := by
   induction hs with
   | refl => exact h
-  | step h₁ _ ih => exact ih (disc_step hg h₁ h)
+  | step h₁ _ ih => exact ih (disc_step hok hg h₁ h)
 
 /-- **A slot discipline of every unit gives fresh allocations**
 (docs/design/OPT.md, section 2.2): in every execution of the linked
 units, from any startup memory, in any environment, an `alloc` names
 distinct slots, none whose current binding is in the activation's live
-list. -/
-theorem freshAllocs_of_slotDisc (hg : ∀ g ∈ gs, SlotDisc g) (E : EnvSpec) (m₀ : Mem) :
+list. The slots of an `alloc` are static (`Cfg.FuncOk.allocs`). -/
+theorem freshAllocs_of_slotDisc (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g) (E : EnvSpec) (m₀ : Mem) :
     Bridge.FreshAllocs' gs E m₀ := by
   intro tr ss body term a stk m lg h
   have hd : Disc (Cfg.State.run (.alloc ss :: body) term a stk m) :=
-    disc_star (s := (.wait [] m₀, [])) hg h (by simp [Disc])
-  obtain ⟨⟨⟨A, -, D, hD, hi⟩, -⟩, -⟩ := hd
+    disc_star (s := (.wait [] m₀, [])) hok hg h (by simp [Disc])
+  obtain ⟨⟨⟨A, -, D, hD, hi⟩, -, -, -, -, h6⟩, -⟩ := hd
   simp only [tailOk, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hD
   obtain ⟨⟨hnd, hout⟩, -⟩ := hD
-  exact ⟨hnd, fun x hx => hi x (by simpa using hout x hx)⟩
+  exact ⟨hnd, fun x hx => hi x (by simpa using hout x hx) (h6 _ List.mem_cons_self x (by simpa [Inst.allocSlots] using hx))⟩
 
 end VerifiedCC.Proof.Opt

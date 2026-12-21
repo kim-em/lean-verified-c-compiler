@@ -45,8 +45,8 @@ theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
   match s, hrel, hown, hfn, hcode, hreach, hheap with
   | .run body' term' a stk m, ⟨hb, ht, hMI, hsr, ha, hs, hfi⟩, hown, hfn, hcode, hreach, hheap =>
     subst hb; subst ht
-    -- No dynamic pointer operation (`OpsStatic`).
-    have hd : i.isDyn = false := hops _ _ _ _ _ hcode.1
+    -- No atomic operation (`OpsStatic`).
+    have hat : i.isAtomic = false := hops _ _ _ _ _ hcode.1
     have hsym := ha.addrSym hsr
     have hslot : AddrRel ta m (a.ctx gs).slot fa.slotAddr := ha.slots
     have hρ : TempsRel ta m a.temps fa.temps := ha.temps
@@ -56,12 +56,13 @@ theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
     cases hst with
     | instr hf =>
       rename_i temps f'
+      rw [ordReserved_eq] at hf
       have hv := FAct.instr_isVol hf
       by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
       · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
         obtain ⟨ρ', m', temps₂, f₂, heq, hs', hI', hext, hk, hρ'⟩ :=
-          instr_sim hMI hsym hslot hρ hfi.reserved (show HeapInv gs FL ta m fa.heap from hheap).writable
-            (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _) hd hs₁
+          instr_sim hMI hsym hslot hρ hfi.reserved hfi.vol (show HeapInv gs FL ta m fa.heap from hheap).writable
+            (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _) hat hs₁
         rw [hf] at heq; cases heq
         have h0 := ha.keeps hext hk
         have hstep : Step instrSem gs E log (.run (.op i :: body) term a stk m) none
@@ -69,21 +70,24 @@ theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
         refine .inr ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
         refine ⟨reach_step hreach hstep,
           ⟨rfl, rfl, hI', hsr.ext hext, ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive⟩,
-            hs.keeps hext hk, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4⟩, hgeo.2⟩, hown.keeps hk, hfn.keeps hk, ?_, ?_, hheap.keeps hk,
+            hs.keeps hext hk, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4, hgeo.1.5⟩, hgeo.2⟩, hown.keeps hk, hfn.keeps hk, ?_, ?_, hheap.keeps hk,
           by show activeCalls _ = _; simp only [Option.toList, List.append_nil]; exact hcalls, hroom⟩
         · obtain ⟨⟨hu, l', blk, hl, hsuf, hterm⟩, hstk⟩ := hcode
           exact ⟨⟨hu, l', blk, hl, (List.suffix_cons _ _).trans hsuf, hterm⟩, hstk⟩
         · exact hmap.instr hf
       · exact .inl (bad hv hex)
     | instrWrong _ hv hf =>
+      rw [ordReserved_eq] at hf
       by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
       · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-        obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hMI hsym hslot hρ hfi.reserved (show HeapInv gs FL ta m fa.heap from hheap).writable
-            (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _) hd hs₁
+        obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hMI hsym hslot hρ hfi.reserved hfi.vol (show HeapInv gs FL ta m fa.heap from hheap).writable
+            (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _) hat hs₁
         rw [hf] at heq; cases heq
       · exact .inl (bad hv hex)
     | call => simp [isCall] at hi
     | callWrong => simp [isCall] at hi
+    | dynFault h => simp [FAct.dynSize] at h
+    | dynWrong h => rcases h with h | ⟨_, h, _⟩ <;> simp [FAct.dynSize] at h
     | vol hv hf =>
       rename_i ev temps f'
       by_cases hex : ∃ ev ρ' m', VolInstrStep (a.ctx gs) a.temps i m ev ρ' m'
@@ -97,7 +101,7 @@ theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
         refine .inr ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
         refine ⟨reach_step hreach hstep,
           ⟨rfl, rfl, hI', hsr.ext hext, ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive⟩,
-            TermStep.StackRel.recordEv (hs.keeps hext hk) _, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4⟩, hgeo.2⟩, (by have h := hown.keeps hk; simp only [liveOf, memOf, TermStep.stkLive_recordEv]; exact h), hfn.keeps hk, ?_, ?_,
+            TermStep.StackRel.recordEv (hs.keeps hext hk) _, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4, hgeo.1.5⟩, hgeo.2⟩, (by have h := hown.keeps hk; simp only [liveOf, memOf, TermStep.stkLive_recordEv]; exact h), hfn.keeps hk, ?_, ?_,
           hheap.keeps hk, by show activeCalls _ = _; simp only [Option.toList]; rw [activeCalls_snoc, hs'.next_eq]; exact hcalls,
           hroom⟩
         · obtain ⟨⟨hu, l', blk, hl, hsuf, hterm⟩, hstk⟩ := hcode
@@ -120,6 +124,12 @@ theorem SlotStep.freeSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List I
     (hst : FStep gs FL (.run fa (.free ss :: body) term fstk f) l t') : StepGoal gs E FL m₀ s log l t' := by
   obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap, hheap, hcalls, hroom⟩ := hI
   cases hst
+  case dynFault => exact absurd ‹FAct.dynSize FL _ _ = some (some _)› (by simp [FAct.dynSize])
+  case dynWrong => exact absurd ‹FAct.dynSize FL _ _ = some none ∨ _› (by simp [FAct.dynSize])
+  case freeDyn =>
+    -- A static activation has no dynamic segment to pop.
+    obtain ⟨rfl, -⟩ := List.append_eq_nil_iff.1 (hgeo.1.dyn_nil ▸ ‹fa.dyn = _ ++ _›).symm
+    simp at ‹List.getLast? _ = some _›
   match s, hrel, hown, hfn, hcode, hreach, hheap with
   | .run body' term' a stk m, ⟨hb, ht, hMI, hsr, ha, hs, hfi⟩, hown, hfn, hcode, hreach, hheap =>
     subst hb; subst ht
@@ -179,7 +189,8 @@ theorem SlotStep.freeSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List I
             obtain ⟨_, _, _, _, _, _, _, h6⟩ := freeAll_back _ m hb
             rw [hsame b (h6 hal).2] at hb
             exact hC b blk' y hb hal how hy),
-          hfi.readOnly.alive halive, hfi.covered.alive halive⟩⟩,
+          hfi.readOnly.alive halive, hfi.covered.alive halive,
+          VolAt.alive hfi.vol halive⟩⟩,
       ⟨hf, hn⟩, hown', ?_, ?_, hmap,
       hheap.step fun b blk' hb hal => .inl ⟨blk', halive b blk' hb hal, hal, rfl, rfl, rfl, rfl, id⟩,
       by show activeCalls _ = _; simp only [Option.toList, List.append_nil]; exact hcalls, hroom⟩
@@ -204,13 +215,15 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
     (hst : FStep gs FL (.run fa (.alloc ss :: body) term fstk f) l t') : StepGoal gs E FL m₀ s log l t' := by
   obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap, hheap, hcalls, hroom⟩ := hI
   cases hst
+  case dynFault => exact absurd ‹FAct.dynSize FL _ _ = some (some _)› (by simp [FAct.dynSize])
+  case dynWrong => exact absurd ‹FAct.dynSize FL _ _ = some none ∨ _› (by simp [FAct.dynSize])
   match s, hrel, hown, hfn, hcode, hreach, hheap with
   | .run body' term' a stk m, ⟨hb, ht, hMI, hsr, ha, hs, hfi⟩, hown, hfn, hcode, hreach, hheap =>
     subst hb; subst ht
     obtain ⟨hf, hn⟩ := hgeo
     obtain ⟨hcd, hstk⟩ := hcode
     have hdecl := hcd.slotDecl hok
-    by_cases hex : ∃ σ m' bs, Cfg.AllocSlots a.fn a.slots m ss σ m' bs
+    by_cases hex : ∃ σ m' bs, Cfg.AllocSlots a.fn a.unit a.slots m ss σ m' bs
     rotate_left
     · refine .inl ⟨_, Star.single (l := none) (cstep (Step.allocUB (fun sl hsl => ?_) hex)), Or.inl trivial⟩
       obtain ⟨d, hd⟩ := hdecl sl hsl; rw [hd]; rfl
@@ -221,20 +234,20 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
     have hWF := ha.frame.2
     have htop := hwf.top; have hlo := hwf.stackLo
     have hsp := stkSp_le_top hn
-    have h1 := hf.caller; have h2 := hf.hi; have h3 := hf.lo; have h4 := hf.base16
+    have h1 := hf.caller; have h2 := hf.hi; have h3 := hf.lo; have := hf.sp_eq; have h4 := hf.base16
     -- The bounds of a slot of the running function.
     have hbd : ∀ sl d o, a.fn.slotDecl sl = some d → fa.fl.slotOff sl = some o →
         d ∈ a.fn.slots ∧ d.id = sl ∧ d.size + 8 ≤ o ∧ o ≤ fa.fl.size ∧ 0 < d.align ∧ 16 % d.align = 0 ∧
           o % d.align = 0 := by
       intro sl d o hd ho
       obtain ⟨hdm, hid⟩ := slotDecl_mem hd
-      obtain ⟨o', ho', g1, g2, g3, g4, g5⟩ := hWF.slot d hdm
+      obtain ⟨o', ho', g1, g2, g3, g4, g5⟩ := hWF.slot8 d hdm
       rw [hid, ho] at ho'; cases ho'
       exact ⟨hdm, hid, g1, g2, g3, g4, g5⟩
     have hoff : ∀ sl d, a.fn.slotDecl sl = some d → ∃ o, fa.fl.slotOff sl = some o := by
       intro sl d hd
       obtain ⟨hdm, hid⟩ := slotDecl_mem hd
-      obtain ⟨o, ho, -⟩ := hWF.slot d hdm
+      obtain ⟨o, ho, -⟩ := hWF.slot8 d hdm
       exact ⟨o, hid ▸ ho⟩
     -- A live instance is not at another slot's place.
     have hpl : ∀ sl ∈ ss, ∃ d o, SlotPlace a.fn fa.fl fa.base f sl d o ∧
@@ -255,7 +268,7 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
         · refine Classical.byContradiction fun hc => ?_
           have hxy : y ≤ max (fa.base - o) y := Nat.le_max_right _ _
           obtain ⟨c, hcm, hh⟩ := run_frame_held hf hn (x := max (fa.base - o) y)
-            (by simp only [FAct.sp]; omega) (by omega)
+            (by omega) (by omega)
           exact hnh (max (fa.base - o) y - y) (by omega) c hcm (by rwa [Nat.add_sub_cancel' hxy])
         · rcases List.mem_append.1 hl with hl | hl
           · obtain ⟨sl', d', o', blk', hsl', hd', hdm', hid', ho', hta, g1', g2', hb', -, -, hsz⟩ := ha.slotAt hl
@@ -305,10 +318,10 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
         slots := by
           intro sl b hsb
           by_cases hsl : sl ∈ ss
-          · obtain ⟨b', d, o, blk, hσb', -, -, ho, hy, hblk, -⟩ := hss sl hsl
+          · obtain ⟨b', d, o, blk, hσb', -, hd, ho, hy, hblk, -⟩ := hss sl hsl
             change σ' sl = some b at hsb
             rw [hsb] at hσb'; cases hσb'
-            exact ⟨blk, _, hblk, hy, by simp [FAct.slotAddr, slotAddrAt, ho]⟩
+            exact ⟨blk, _, hblk, hy, by rw [FAct.slotAddr_decl (ha.fn ▸ hd)]; simp [slotAddrAt, ho]⟩
           · change σ' sl = some b at hsb
             rw [hσ sl hsl] at hsb
             exact ha.slots.ext hext sl b hsb
@@ -366,7 +379,7 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
         rw [hown₀] at how; cases how
     refine .inr ⟨_, .inr (.inr ⟨ta', ?_⟩), plus1 hstep⟩
     refine ⟨reach_step hreach hstep,
-      ⟨rfl, rfl, hMI', hsr.ext hext, ha', hs', ⟨reserved_run hlo.2 hf hn hown' ha' hs' hC', ?_, ?_⟩⟩,
+      ⟨rfl, rfl, hMI', hsr.ext hext, ha', hs', ⟨reserved_run hlo.2 hf hn hown' ha' hs' hC', ?_, ?_, ?_⟩⟩,
       ⟨hf, hn⟩, hown', ?_, ⟨hcd.tail, hstk⟩, hmap, ?_, by show activeCalls _ = _; simp only [Option.toList, List.append_nil]; exact hcalls, hroom⟩
     · intro b blk' y i hb hal ho hw hy hi
       rcases hcases b blk' hb with hb0 | hb0
@@ -386,6 +399,15 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
         rw [hb] at hblk; cases hblk
         rw [hsz] at hi
         exact .inr ⟨by omega, by omega⟩
+    · intro b blk' y i hb hal ho hy hi hv
+      rcases hcases b blk' hb with hb0 | hb0
+      · rw [hta b blk' hb0] at hy
+        exact hfi.vol b blk' y i hb0 hal ho hy hi hv
+      · obtain ⟨sl, d, o, blk, -, -, -, -, hy', hblk, ⟨hsz, -⟩, g1, g2⟩ := hbsi b hb0
+        have e := Option.some.inj (hy.symm.trans hy'); subst e
+        rw [hb] at hblk; cases hblk
+        rw [hsz] at hi
+        rw [hwf.volB_stack (by omega) (by omega)] at hv; cases hv
     · intro b blk' uo x hb hkd
       change m'.blocks b = some blk' at hb
       rcases hcases b blk' hb with hb0 | hb0
@@ -405,6 +427,15 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
         rw [hsz]; omega
 
 /-- **`alloc` and `free`.** -/
+theorem dynSim (hok : ProgOk gs) : DynSim gs E FL m₀ := by
+  intro ta a i body term fstk f s log l t' hi hI _
+  have hr := hI.rel
+  have hc := hI.code
+  cases s <;> try exact hr.elim
+  obtain ⟨rfl, rfl, -⟩ := hr
+  have := (static_of_code hok.static hc.1).1 i List.mem_cons_self
+  cases i <;> simp_all [Inst.isDyn, StaticInst]
+
 theorem slotSim (hwf : FL.WF gs) (hok : ProgOk gs) (hfresh : FreshAllocs' gs E m₀) : SlotSim gs E FL m₀ := by
   intro ta a i body term fstk f s log l t' hi hI hst
   obtain ⟨ss, rfl | rfl⟩ := hi

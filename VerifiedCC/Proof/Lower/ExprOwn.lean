@@ -117,12 +117,12 @@ theorem head_valSet {fl : Bool} {v fp n t x n'} {e : Expr t} (he : e.eval G ρ =
 
 /-- A conversion of an operand of a floating type, whose value is an
 integer one, has no C step. -/
-theorem conv_flt_wrongs {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
+theorem conv_flt_wrongs {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
     {v : Expr (.int w s)} {fk : FloatKind} {k₂ : IntKind}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hn : C.NodeInSlice L.target (.conv ck e cf fe) ty)
+    (hn : C.NodeInSlice L.target (.conv ck e cf fe rp) ty)
     (he : e.ty.ty = .float fk) (hty : ty.ty = .int k₂) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) :
-    Wrongs L a (.op (.conv ck e cf fe) ty [k]) m := by
+    Wrongs L a (.op (.conv ck e cf fe rp) ty [k]) m := by
   rcases hk with ⟨x, fp, hs, hx⟩ | hw
   · refine Wrongs.pre (hs.ctx (isCtx_one _ _)) (Wrongs.of_nored (inSlice1 rfl hn) ?_)
     rintro ⟨r', m', hred⟩
@@ -178,11 +178,11 @@ theorem head_arith {fl fe : Bool} {op ak x y ty ka kb n va n₁ vb n₂ r} (hg :
       obtain ⟨rfl, h'⟩ := step_arith hn hk har hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi; exact CUm.of_cu h')
     (rb_temp (by omega)) (by omega) (step_arith_stuck hn hk har hca hcb)
 
-theorem head_convInt {fl cf fe : Bool} {ck e ty k n w s v n₁ w' s'} (hT : X.T = L.target)
+theorem head_convInt {fl cf fe : Bool} {rp} {ck e ty k n w s v n₁ w' s'} (hT : X.T = L.target)
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hg : GR L a (.op (.conv ck e cf fe) ty [k])) (ht : TRAt Y fl (.op (.conv ck e cf fe) ty [k]))
+    (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y fl (.op (.conv ck e cf fe rp) ty [k]))
     (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁) (hs : styOf? X.T ty.ty fl = some (.int w' s')) :
-    HeadOKAt L a X G ρ m fl (.op (.conv ck e cf fe) ty [k]) n (.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))) []
+    HeadOKAt L a X G ρ m fl (.op (.conv ck e cf fe rp) ty [k]) n (.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))) []
       (some ⟨.int w' s', .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
@@ -204,23 +204,29 @@ theorem head_convInt {fl cf fe : Bool} {ck e ty k n w s v n₁ w' s'} (hT : X.T 
     obtain ⟨fk, hfk⟩ := Option.isSome_iff_exists.mp hfe
     have hw := conv_flt_wrongs hck hn (flt?_ty hfk) hk₂ hcu
     exact ⟨fun _ _ _ _ => .inl hw, fun _ => hw⟩
-  have hnb : k₂ ≠ .bool := by
+  -- An identity pointer cast's result is a pointer, not an integer.
+  have hnid : ∀ k' q, Slice.identityPtrCast k' q ty ≠ true := fun k' q hid => by
+    obtain ⟨-, ⟨τ, hτ⟩, hd, -⟩ := identityPtrCast_spec hid
+    obtain ⟨t, qs, w₀, hq, -, ht⟩ := slice_ty (hd.trans hτ)
+    rw [hq] at hk₂
+    rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, rfl, -⟩
+    · cases h'
+    · cases hk₂
+  have hA : Typed.isIntTy e = true ∧ Typed.qIsIntTy ty = true ∧ Typed.qIsBool ty = false := by
     rcases hck with rfl | rfl | rfl | rfl | rfl <;>
-    · simp only [Typed.node', Typed.intConv, Bool.and_eq_true, Bool.not_eq_true'] at hty
-      exact ne_bool_of hty.2.1 hty.2.2 hk₂
-  have he : ∃ k₁, e.ty.ty = .int k₁ := by
-    rcases hck with rfl | rfl | rfl | rfl | rfl <;>
-    · simp only [Typed.node', Typed.intConv, Bool.and_eq_true, Bool.not_eq_true'] at hty
-      exact intTy_ty hty.1.2
+    · simp only [Typed.node', Typed.intConv, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hty
+      exact hty.2.resolve_right (hnid _ _)
+  have hnb : k₂ ≠ .bool := ne_bool_of hA.2.1 hA.2.2 hk₂
+  have he : ∃ k₁, e.ty.ty = .int k₁ := intTy_ty hA.1
   exact HeadOKAt.instr rfl (fun ρ' m' hi => by
       obtain ⟨rfl, h'⟩ := step_convInt hT.symm hck hn he hk₂ hs hnb hcu (hb.2.2 _ rfl) hi; exact CUm.of_cu h')
     (rb_temp (by omega)) (by omega) (step_convInt_stuck hck hn he hk₂ hcu)
 
-theorem head_ptrToInt {fl cf fe : Bool} {e ty k n p n₁ w s} (hT : X.T = L.target)
-    (hg : GR L a (.op (.conv .pointerToInt e cf fe) ty [k]))
-    (ht : TRAt Y fl (.op (.conv .pointerToInt e cf fe) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁)
+theorem head_ptrToInt {fl cf fe : Bool} {rp} {e ty k n p n₁ w s} (hT : X.T = L.target)
+    (hg : GR L a (.op (.conv .pointerToInt e cf fe rp) ty [k]))
+    (ht : TRAt Y fl (.op (.conv .pointerToInt e cf fe rp) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁)
     (hs : styOf? X.T ty.ty fl = some (.int w s)) :
-    HeadOKAt L a X G ρ m fl (.op (.conv .pointerToInt e cf fe) ty [k]) n (.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)) []
+    HeadOKAt L a X G ρ m fl (.op (.conv .pointerToInt e cf fe rp) ty [k]) n (.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)) []
       (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
@@ -382,12 +388,12 @@ theorem load_bool_val {m m' : C.Mem} {al p b off} {v : C.Val} (h : m.Load .bool 
 neither, C's load is undefined (C17 6.2.6.1p5): with the addresses the
 load revealed fixed in advance (`load_placed`), C's load has no step
 (`RedUB.placed`). -/
-theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {n₁ al : Nat} {pa : Expr .ptr} {ρ' m'}
+theorem step_loadBool {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {n₁ al : Nat} {pa : Expr .ptr} {ρ' m'}
     (hw : C.MInv m) (hpos : ObjPos m)
     (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (.bool, al))
     (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
     (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp (.int .b8 false)) pa al (readKind L.target e.ty)) m ρ' m') :
-    CUm L a G ρ' (.op (.conv .lvalue e cf fe) ty [k]) m m' (some ⟨.int .b8 false, .temp ⟨n₁⟩⟩) := by
+    CUm L a G ρ' (.op (.conv .lvalue e cf fe rp) ty [k]) m m' (some ⟨.int .b8 false, .temp ⟨n₁⟩⟩) := by
   have hf : readKind L.target e.ty = .plain := by unfold readKind; rw [hacc]
   rw [hf] at h
   cases h with
@@ -395,10 +401,10 @@ theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨.int .b8 false, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
     refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
     rw [← eval_agree hag _ hr, hp] at hq; cases hq
-    by_cases hc : C.WriteClash fp ⟨false, b, off, C.Chunk.bool.size, false, false, C.lvRepr e, C.touchKind C.Chunk.bool e⟩
+    by_cases hc : C.WriteClash fp ⟨false, b, off, C.Chunk.bool.size, false, false, C.MemberRepr m b off e, C.touchKind C.Chunk.bool e⟩
     · exact CUm.loadClash hv hacc hl hc
     have hok := valR_set (G := G) (ρ := ρ) (x := n₁) (load_tyOK hl)
-    have hin : C.RedInSlice L.target (.op (.conv .lvalue e cf fe) ty [.loc q fp]) :=
+    have hin : C.RedInSlice L.target (.op (.conv .lvalue e cf fe rp) ty [.loc q fp]) :=
       inSlice1 rfl ⟨hv, by rw [hacc]; rfl⟩
     have hL := hl
     cases hl with
@@ -434,16 +440,16 @@ section
 variable (hA : AtomR X G L a)
 include hA
 
-theorem head_load {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n p n₁ t al} (hT : X.T = L.target)
-    (hT' : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
-    (hg : GR L a (.op (.conv .lvalue e cf fe) ty [k])) (ht : TRAt Y fl (.op (.conv .lvalue e cf fe) ty [k]))
+theorem head_load {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n p n₁ t al} (hT : X.T = L.target)
+    (hT' : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m) (hnv : NoVolMem m)
+    (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [k])) (ht : TRAt Y fl (.op (.conv .lvalue e cf fe rp) ty [k]))
     (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.T ty.ty fl = some t) (hal : C.alignOf X.T e.ty.ty = some al) :
-    HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T e.ty))) []
+    HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T e.ty))) []
       (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MLAt.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MLAt.bounds hl
-  have hna : ∀ c l, ¬ AggSrcT Y fl (.mk (.conv .lvalue e cf fe) ty c l) := by
-    rintro _ _ ⟨_, _, _, _, _, _, k', he, hk', -⟩
+  have hna : ∀ c l, ¬ AggSrcT Y fl (.mk (.conv .lvalue e cf fe rp) ty c l) := by
+    rintro _ _ ⟨_, _, _, _, _, _, _, k', he, hk', -⟩
     simp only [Ast.Expr.mk.injEq] at he
     rw [← he.2.1] at hk'; exact styOf?_noComp hs k' hk'
   have hne : ∀ k', e.ty.ty ≠ .composite k' := by
@@ -479,14 +485,14 @@ theorem head_load {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e t
   rw [hT]
   rcases hcr with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_load hv hacc' hcu hb.2.2 hi) (rb_temp (by omega)) (by omega)
-      (hP.loadStuck hv hacc' (.refl _) hcu)
+      (fun h => hP.loadStuck hv hacc' (.refl _) hcu h hnv)
   · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_loadBool hw hpos hv hacc' hcu hb.2.2 hi) (rb_temp (by omega))
-      (by omega) (hP.loadStuck hv hacc' (.inr (.inl ⟨rfl, rfl⟩)) hcu)
+      (by omega) (fun h => hP.loadStuck hv hacc' (.inr (.inl ⟨rfl, rfl⟩)) hcu h hnv)
   · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_loadFn hv hacc' hcu hb.2.2 hi) (rb_temp (by omega)) (by omega)
-      (hP.loadStuck hv hacc' (.inr (.inr ⟨rfl, rfl⟩)) hcu)
+      (fun h => hP.loadStuck hv hacc' (.inr (.inr ⟨rfl, rfl⟩)) hcu h hnv)
 
 theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv ty kl kr n p n₁ t v n₂ al} (hT : X.T = L.target)
-    (hT' : L.target = Target.x86_64_linux)
+    (hT' : L.target = Target.x86_64_linux) (hnv : NoVolMem m)
     (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl (.op (.assign lv rv) ty [kl, kr]))
     (hl : MLAt X G ρ m fl kl n [] p n₁) (hs : styOf? X.T lv.ty.ty fl = some t)
     (hr : MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂) (hal : C.alignOf X.T lv.ty.ty = some al) :
@@ -512,7 +518,7 @@ theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv t
   obtain ⟨c, hacc', hch⟩ := hfin
   exact HeadOKAt.instr rfl (fun ρ' m' hi => by
       have h2 := step_assign (rv := rv) (ty := ty) hv hacc' hch hcl hcr hi; rw [h2.1]; exact h2.2) br.2.2 (by omega)
-    (hP.assignStuck hv hacc' hch hcl hcr)
+    (fun h => hP.assignStuck hv hacc' hch hcl hcr h hnv)
 
 omit hA in
 /-- A typed pointer type has a non-function pointee type (`void`
@@ -536,10 +542,10 @@ theorem qIsPtr_obj {ty : QualType} (h : Typed.qIsPtr ty = true) :
 
 /-- **An integer to pointer conversion** (admitted since #440 PR 3b): the
 lowered `intToPtr` is C's `Conv.intToPtr`, to a pointer to an object type. -/
-theorem head_intToPtr {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n w s v n₁}
-    (hg : GR L a (.op (.conv .intToPointer e cf fe) ty [k]))
-    (ht : TRAt Y fl (.op (.conv .intToPointer e cf fe) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁) :
-    HeadOKAt L a X G ρ m fl (.op (.conv .intToPointer e cf fe) ty [k]) n (.instr (.intToPtr ⟨n₁⟩ v)) []
+theorem head_intToPtr {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n w s v n₁}
+    (hg : GR L a (.op (.conv .intToPointer e cf fe rp) ty [k]))
+    (ht : TRAt Y fl (.op (.conv .intToPointer e cf fe rp) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁) :
+    HeadOKAt L a X G ρ m fl (.op (.conv .intToPointer e cf fe rp) ty [k]) n (.instr (.intToPtr ⟨n₁⟩ v)) []
       (some ⟨.ptr, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h

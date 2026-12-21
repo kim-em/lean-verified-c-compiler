@@ -10,9 +10,10 @@ import VerifiedCCSpec.Frontend.Typed
 `C.progress` (`VerifiedCC/Proof/Progress/Main.lean`) holds of the
 units in the first slice with the typing facts of `Typed` and these two
 decidable facts about the AST, which the frontend's output has when
-it is `WellTyped` and `InSlice` (`WellTyped.scoped_of_wt`; the slice
-refuses the one frontend output that would break the second, below). `Typed` now states both too (its scoping check
-`Typed.stmtScoped`, and integer conversions of integer operands only),
+it is `WellTyped` and `InSlice` (`WellTyped.scoped_of_wt`). `Typed` now states both too (its scoping check
+`Typed.stmtScoped`, and integer conversion kinds of integer operands
+only, or a `cast` of a pointer to its own type, `Slice.identityPtrCast`,
+#808),
 so `Scoped p` follows from `Typed p` and `InSlice p`
 (`WellTyped.scoped_of_typed`, `VerifiedCC/Proof/WellTyped/Scoped.lean`);
 the points below give each fact's reason:
@@ -27,13 +28,13 @@ the points below give each fact's reason:
   `locals`, would be stuck. The frontend resolves names lexically
   (`LocalVar.name`: "shadowing is resolved"), so its output never does
   this.
-* **No integer conversion of a pointer.** An integer conversion kind
-  (`intPromotion`, `usualArith`, `defaultArgPromotion`, `assign`,
-  `cast`) is not applied to a pointer operand of the slice (see
-  `convOk`). An AST may
+* **No integer conversion of a pointer, other than a cast.** An integer
+  conversion kind other than `cast` (`intPromotion`, `usualArith`,
+  `defaultArgPromotion`, `assign`) is not applied to a pointer operand
+  of the slice (see `convOk`). An AST may
   have one between two identical pointer types, which the lowering would
   treat as a no-op. For `cast` the C semantics has a rule
-  (`Conv.castPtr`), but for the other kinds it has none (`Conv.int` is
+  (`Conv.castPtr`, #808), but for the other kinds it has none (`Conv.int` is
   for integers) and does not count it as undefined, so
   `int x, *p, *q = &x; p = (conv assign q);` would be stuck.
   The frontend emits one only for a cast of a pointer to its own type
@@ -41,9 +42,8 @@ the points below give each fact's reason:
   lean-c-frontend `docs/AST.md`, *Conversions*); it leaves an implicit
   conversion between identical pointer types out, and uses
   `pointerToPointer` between different ones (`Elab/Expr.lean`,
-  `convertAssign`, and `Elab/Body.lean`, `castConv`). The slice refuses
-  the identity cast (`Slice.checkConv`), so this never refuses a unit in
-  the slice.
+  `convertAssign`, and `Elab/Body.lean`, `castConv`), so this never
+  refuses a unit in the slice.
 
 The first is a gap between an AST and the frontend's output, not between
 the C semantics and C: a C program never has that form.
@@ -56,25 +56,34 @@ namespace VerifiedCC.Proof.Progress
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
 
 /-- A conversion that `Scoped` admits: not an integer conversion kind
-applied to a pointer. -/
-def convOk (k : ConvKind) (e : Expr) : Bool := !(Typed.intConv k && Typed.isPtr e)
+other than `cast` applied to a pointer. -/
+def convOk (k : ConvKind) (e : Expr) : Bool := !(Typed.intConv k && k != .cast && Typed.isPtr e)
 
 mutual
-/-- Every local `e` names is in `B`, and no integer conversion kind is
-applied to a pointer in it. -/
+/-- Every local `e` names is in `B`, and no integer conversion kind other
+than `cast` is applied to a pointer in it (`convOk`). -/
 def scE (B : List String) : Expr → Bool
   | .mk n _ _ _ => scN B n
 
 def scN (B : List String) : ExprNode → Bool
   | .var (.local x) => decide (x ∈ B)
-  | .conv k e _ _ => convOk k e && scE B e
+  | .conv k e _ _ _ => convOk k e && scE B e
   | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ | .incDec _ _ e _ _ _
   | .ptrIncDec _ _ e _ => scE B e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b | .comma a b | .assign a b
   | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _ => scE B a && scE B b
   | .cond c a b => scE B c && scE B a && scE B b
   | .call f args _ _ => scE B f && scArgs B args
+  -- Every builtin, `__builtin_alloca` (`IsAlloca`) included: its operands.
   | .builtin _ args _ _ => scArgs B args
+  -- The VLA nodes (refused, `slice.vla`): a type name's bound object is
+  -- in scope, and so are the locals of their operands, the saved bounds
+  -- a canonical size or a stride reads among them (C17 6.2.1p4, p7,
+  -- 6.2.4p6).
+  | .vlaBoundExpr b s r => decide (b ∈ B) && scE B s && scE B r
+  | .vlaSizeof _ e => scE B e
+  | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .vmPtrCompoundAssign a b c _ => scE B a && scE B b && scE B c
+  | .vmPtrIncDec _ _ a s => scE B a && scE B s
   | _ => true
 
 def scArgs (B : List String) : Array Expr → Bool
@@ -109,6 +118,17 @@ def scS (B : List String) : Stmt → Bool
   | .ret (some e) => scE B e
   | .switch e b => scE B e && scS B b
   | .case _ _ s | .default s | .label _ s => scS B s
+  -- The VLA statements (refused, `slice.vla`): a declarator's bound
+  -- object, the arrays a cleanup frees and a variably modified object
+  -- marked are in scope, and so are the locals of a bound, of a canonical
+  -- size and of the jump a `vlaExit` wraps. An array is in no block's
+  -- list: its scope begins at its allocation (`scSL`, `Typed.vlaAllocs`;
+  -- C17 6.2.1p7, 6.2.4p7).
+  | .vlaBound b e => decide (b ∈ B) && scE B e
+  | .vlaAlloc _ e _ => scE B e
+  | .vlaFree xs => xs.toList.all (· ∈ B)
+  | .vlaExit xs j => xs.toList.all (· ∈ B) && scS B j
+  | .vmDecl x => decide (x ∈ B)
   | _ => true
 
 def scSs (B : List String) : Array Stmt → Bool
@@ -116,7 +136,7 @@ def scSs (B : List String) : Array Stmt → Bool
 
 def scSL (B : List String) : List Stmt → Bool
   | [] => true
-  | s :: ss => scS B s && scSL B ss
+  | s :: ss => scS B s && scSL (Typed.vlaAllocs s ++ B) ss
 end
 
 /-- The decidable check: every function the unit defines uses only

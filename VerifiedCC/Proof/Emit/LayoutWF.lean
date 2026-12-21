@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Backend.X64.EmitLayout
 import VerifiedCC.Proof.Emit.PlacedLink
 import VerifiedCC.Proof.Emit.LinkFacts
 import VerifiedCC.Compile.Pipeline
@@ -11,7 +12,7 @@ import VerifiedCC.Proof.Select.Syms
 /-!
 # The layout emission gives the linked image is well formed
 
-`Bridge.FlatLayout.WF` of `Emit.layout L objs st` for the linearised units
+`Bridge.FlatLayout.WF` of `Emit.layout L objs st F` for the linearised units
 `gs`, emitted after selection and register allocation, from the link,
 the loader and emission (`layout_wf_of_gaps`):
 
@@ -29,6 +30,8 @@ the loader and emission (`layout_wf_of_gaps`):
 
 What is not derived yet is gathered in `LayoutGaps`:
 
+* `vols`: every volatile byte lies in a symbol's extent (`FlatLayout.WF.vols`),
+  which the chain derives from the lowering;
 * `globalAlign`, `sym`, `oneSize`, `disjoint`: the symbols' fields of
   `FlatLayout.WF` as they are. They need the link's placement of every
   symbol (ours in our pieces; the environment's from `L.symbols` with
@@ -149,7 +152,7 @@ theorem callsOut_selFunc (opt : List Rules.Rule) (f : Cfg.Func) (h : f.callsOut 
     next dst g sig args =>
       refine ⟨.call g (Select.selArgs (Select.ET opt) args k').2.1 (Select.selDst sig.ret dst), ?_, ?_⟩
       · rw [Select.selInst_op, Select.selInstr_direct]; exact List.mem_append_right _ (List.mem_singleton_self _)
-      · simp only [outInstr, h, Bool.true_or]
+      · simpa only [outInstr, Select.selArgs_length] using h
     next dst p sig args =>
       exact ⟨_, by rw [Select.selInst_op, Select.selInstr_indirect]; exact List.mem_append_right _ (List.mem_singleton_self _),
         rfl⟩
@@ -158,17 +161,19 @@ theorem callsOut_selFunc (opt : List Rules.Rule) (f : Cfg.Func) (h : f.callsOut 
   exact callsOut_prepare (List.mem_cons_of_mem _ hk)
     (by rw [Select.selBlock_body]; exact List.mem_append_left _ (hk' i hi)) ho
 
-/-- **Emission's frame is well formed for the function** whose slot
-identifiers are distinct and whose slots' alignments divide 16: the frame
-of any machine function `mf` with the function's slots (its selection,
-after register allocation), whatever its registers, that has the
-outgoing area if the function may call out. -/
+/-- **Emission's frame is well formed for the function** with no dynamic
+allocation (header size 8) whose slot identifiers are distinct and whose
+slots' alignments divide 16: the frame of any machine function `mf` with
+the function's slots (its selection, after register allocation),
+whatever its registers, that has the outgoing area if the function may
+call out. -/
 theorem frameOf_wf (f : Cfg.Func) (mf : Mx.Func) (hslots : mf.slots = f.slots) (a : Assignment)
-    (hnd : (f.slots.map (·.id)).Nodup)
+    (hnd : (f.slots.map (·.id)).Nodup) (hh : f.headerSize = 8)
     (hal : ∀ d ∈ f.slots, 0 < d.align ∧ 16 % d.align = 0) (hco : f.callsOut = true → callsOut mf = true) :
     (frameOf mf a).WF f := by
   have hL := ofFunc_layout mf a
   have hsize : (frameOf mf a).size = (Frame.ofFunc mf a).size := rfl
+  have hO : (frameOf mf a).outArea = outAreaOf mf := rfl
   have hsave : Frame.saveBase mf ≤ (Frame.ofFunc mf a).size := by
     have := hL.edgeEnd; rw [hL.edgeBase, hL.spillBase] at this; omega
   have hat : ∀ d ∈ f.slots, ∀ o, (frameOf mf a).slotOff d.id = some o →
@@ -180,7 +185,11 @@ theorem frameOf_wf (f : Cfg.Func) (mf : Mx.Func) (hslots : mf.slots = f.slots) (
     have hsa : slotAlign d.align = d.align := by unfold slotAlign; simp [hal d hd]
     rw [hsa] at h3
     exact ⟨by omega, by rw [hsize]; omega, h3⟩
-  refine ⟨hL.size16, hL.size8, ?_, ?_, ?_⟩
+  have h1 := hL.outEnd
+  have h2 := hL.edgeBase
+  have h3 := hL.spillBase
+  have h4 := hL.slotEnd
+  refine ⟨hL.size16, ?_, ?_, ?_, fun hc => ?_, ?_, ?_⟩
   · intro d hd
     obtain ⟨Z, h1, h2, -, -, -⟩ := layoutSlots_spec 8 mf.slots
     have hsome : ((frameOf mf a).slotOff d.id).isSome := by
@@ -190,7 +199,7 @@ theorem frameOf_wf (f : Cfg.Func) (mf : Mx.Func) (hslots : mf.slots = f.slots) (
       rw [h2, hslots]; exact List.mem_map_of_mem hd
     obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hsome
     obtain ⟨h1, h2, h3⟩ := hat d hd o ho
-    exact ⟨o, ho, h1, h2, (hal d hd).1, (hal d hd).2, h3⟩
+    exact ⟨o, ho, hh ▸ h1, h2, (hal d hd).1, (hal d hd).2, h3⟩
   · intro d hd d' hd' hne o o' ho ho'
     have hx := find_id_eq_of_nodup hnd hd
     have hy := find_id_eq_of_nodup hnd hd'
@@ -200,31 +209,32 @@ theorem frameOf_wf (f : Cfg.Func) (mf : Mx.Func) (hslots : mf.slots = f.slots) (
     obtain ⟨b1, b2, -⟩ := hat d' hd' o' ho'
     unfold Meets
     omega
-  · intro hc
-    have hout : outAreaOf mf = 128 := by simp [outAreaOf, hco hc, outArea]
-    have h1 := hL.outEnd
-    have h2 := hL.edgeBase
-    have h3 := hL.spillBase
-    have h4 := hL.slotEnd
-    unfold Flat.argWindow
-    refine ⟨by rw [hsize]; omega, fun d _ o ho => ?_⟩
-    obtain ⟨s, -, -, h4, -⟩ := slotOff_at ho
-    rw [hsize]; omega
+  · rw [hO]; unfold outAreaOf Bridge.outAreaFor; split <;> simp
+  · rw [hO]; simp only [outAreaOf, Bridge.outAreaFor, hco hc, ↓reduceIte]
+  · rw [hO, hh, hsize]; omega
+  · intro d _ o ho
+    obtain ⟨s, -, -, h5, -⟩ := slotOff_at ho
+    rw [hO, hsize]; omega
 
 /-! ## The layout -/
 
 /-- What `layout_wf_of_gaps` does not derive (see the module
 documentation). -/
 structure LayoutGaps (os : List Opts) (gs : List Cfg.Unit) (objs : List Obj) (L : Link.Linked)
-    (st : Link.Linked.Stack) : Prop where
+    (st : Link.Linked.Stack) (F : Open.Iface) : Prop where
   globalAlign : ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a,
-    (Emit.layout L objs st).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0
-  symAddr : ∀ s n, (s, n) ∈ symsOf gs → s ∈ Cfg.syms gs → ((Emit.layout L objs st).symAddr s).isSome
-  sym : ∀ s n a, (s, n) ∈ symsOf gs → (Emit.layout L objs st).symAddr s = some a → 0 < a ∧
+    (Emit.layout L objs st F).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0
+  symAddr : ∀ s n, (s, n) ∈ symsOf gs → s ∈ Cfg.syms gs → ((Emit.layout L objs st F).symAddr s).isSome
+  sym : ∀ s n a, (s, n) ∈ symsOf gs → (Emit.layout L objs st F).symAddr s = some a → 0 < a ∧
     a + n ≤ C.Mem.addrBound ∧ (a + n + 16 ≤ st.stackLo ∨ st.top ≤ a)
   oneSize : ∀ s n n', (s, n) ∈ symsOf gs → (s, n') ∈ symsOf gs → n = n'
   disjoint : ∀ s n s' n' a a', (s, n) ∈ symsOf gs → (s', n') ∈ symsOf gs → s ≠ s' →
-    (Emit.layout L objs st).symAddr s = some a → (Emit.layout L objs st).symAddr s' = some a' → ¬ Meets a n a' n'
+    (Emit.layout L objs st F).symAddr s = some a → (Emit.layout L objs st F).symAddr s' = some a' → ¬ Meets a n a' n'
+  /-- Every volatile byte of the layout (`Open.volRangesOf`) lies in the
+  extent of a symbol of the units: the link's volatile objects are the
+  units' objects (`Main.vols_in`, from the lowering). -/
+  vols : ∀ x, (Emit.layout L objs st F).volB x = true →
+    ∃ s n a, (s, n) ∈ symsOf gs ∧ (Emit.layout L objs st F).symAddr s = some a ∧ a ≤ x ∧ x < a + n
 
 theorem funcsOf_get {gs : List Cfg.Unit} {u : Nat} {f : Cfg.Func} (h : (u, f) ∈ funcsOf gs) :
     ∃ (g : Cfg.Unit) (fi : Nat), gs[u]? = some g ∧ g.funcs[fi]? = some f := by
@@ -242,8 +252,9 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {O : Nat → Lis
     (hl : os.length = ((Select.selUnits O gs).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → b.length = o.sections.length)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
-    (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) (G : LayoutGaps os gs objs L st) :
-    (Emit.layout L objs st).WF gs := by
+    (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) (hh : ∀ u f, (u, f) ∈ Bridge.funcsOf gs → f.headerSize = 8)
+    (G : LayoutGaps os gs objs L st F) :
+    (Emit.layout L objs st F).WF gs := by
   have hguard := hld.boundary.guard
   have horder := hld.link.loaded.order
   have hcan := hld.link.loaded.canonical
@@ -253,7 +264,7 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {O : Nat → Lis
     (fun u o b ho hb' => Nat.le_of_eq (hbs u o b ho hb').symm)
   refine ⟨⟨by show 16 ≤ st.stackLo; omega, hal.1⟩,
     ⟨horder.2, hal.2, by show st.top ≤ 2 ^ 47; exact hcan.2.1⟩, ?_, G.globalAlign, G.symAddr, G.sym, G.oneSize,
-    G.disjoint⟩
+    G.disjoint, G.vols⟩
   intro u f hf
   obtain ⟨g, fi, hg, hfi⟩ := funcsOf_get hf
   have hgm : g ∈ gs := List.mem_of_getElem? hg
@@ -261,7 +272,7 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {O : Nat → Lis
     (prepare (selectWith (O u) g)) fi (prepareFunc (Select.selFunc (O u) f))
     (by show ((Select.selUnits O gs).map prepare)[u]? = _; simp [Select.selUnits, hg])
     (by show ((g.funcs.map (Select.selFunc (O u))).map prepareFunc)[fi]? = _; rw [List.getElem?_map, List.getElem?_map, hfi]; rfl)
-  refine ⟨_, hpl, frameOf_wf f _ rfl _ ?_ ?_ (callsOut_selFunc (O u) f)⟩
+  refine ⟨_, hpl, frameOf_wf f _ rfl _ ?_ (hh u f hf) ?_ (callsOut_selFunc (O u) f)⟩
   · have := hok g hgm f (List.mem_of_getElem? hfi)
     exact this.slotIds
   · intro d hd

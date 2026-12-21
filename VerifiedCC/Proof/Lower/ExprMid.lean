@@ -59,7 +59,7 @@ theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E l
   obtain ⟨rfl, hkf⟩ := cfg_consD (by rw [hcode]; rfl) hns
   have hw : C.MInv m := hinv.sinv.1.1
   have hpos : ObjPos m := hinv.pos m rfl
-  have hstep := MidHAt.step (L := srcL ps) (A := a) hS.units.target hw hpos hH
+  have hstep := MidHAt.step (L := srcL ps) (A := a) hS.units.target hw hpos (hinv.novol m rfl) hH
   have hcfg : (cfg .skip K).1 = rest ++ tail₀ ++ tail := by simp [cfg, flatS, hkf]
   have hcfg2 : (cfg .skip K).2 = (cfg (.instr i₀) K).2 := rfl
   have hlt : meas .skip K < meas (.instr i₀) K := by simp [meas, stSize]

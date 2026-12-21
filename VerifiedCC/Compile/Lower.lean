@@ -440,7 +440,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     | .int w s => pure (some ⟨.int w s, constOf w s v⟩)
     | .ptr => fail "a pointer-typed integer constant"
     | .flt _ => fail "a floating-typed integer constant"
-  | .sizeofType _ v, fl | .alignofType _ v, fl => do
+  | .sizeofType _ v _, fl | .alignofType _ v _, fl => do
     -- `sizeof` and `_Alignof` (`Red.sizeofType`, `Red.alignofType`): the
     -- frontend's constant, as an integer constant.
     match ← styOf X.T ty fl with
@@ -454,28 +454,28 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     | .flt .f32, .binary32 b => pure (some ⟨.flt .f32, .fconst (f := .f32) b⟩)
     | .flt .f64, .binary64 b => pure (some ⟨.flt .f64, .fconst (f := .f64) b⟩)
     | _, _ => fail "a floating constant of another format than its type's"
-  | .conv .lvalue e _ _, fl => do
+  | .conv .lvalue e _ _ _, fl => do
     let a ← lvalue X e fl
     let t ← styOf X.T ty fl
     let al ← alignOfQ X.T e.ty
     let x ← fresh t
     emitI (.load x a al (readKind X.T e.ty))
     pure (some ⟨t, .temp x⟩)
-  | .conv .arrayDecay e _ _, fl | .conv .functionDecay e _ _, fl => do
+  | .conv .arrayDecay e _ _ _, fl | .conv .functionDecay e _ _ _, fl => do
     pure (some ⟨.ptr, ← lvalue X e fl⟩)
-  | .conv .toVoid e _ _, fl => do
+  | .conv .toVoid e _ _ _, fl => do
     let _ ← rvalue X e fl
     pure none
-  | .conv .nullToPointer e _ _, fl => do
+  | .conv .nullToPointer e _ _ _, fl => do
     -- A pointer operand (a null pointer constant of pointer type) is
     -- kept, as the C semantics keeps it (`Conv.nullPtr`); any other gives
     -- the null pointer (`Conv.nullInt`: the integer must be 0).
     match ← rvalue X e fl with
     | some ⟨.ptr, p⟩ => pure (some ⟨.ptr, p⟩)
     | _ => pure (some ⟨.ptr, .null⟩)
-  | .conv .pointerToPointer e _ _, fl => do
+  | .conv .pointerToPointer e _ _ _, fl => do
     pure (some ⟨.ptr, ← asTy .ptr (← needVal (← rvalue X e fl))⟩)
-  | .conv .pointerToInt e _ _, fl => do
+  | .conv .pointerToInt e _ _ _, fl => do
     let p ← asTy .ptr (← needVal (← rvalue X e fl))
     match ← styOf X.T ty fl with
     | .int w s =>
@@ -484,27 +484,29 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       pure (some ⟨.int w s, .temp x⟩)
     | .ptr => fail "a pointer-to-integer conversion to a pointer"
     | .flt _ => fail "a pointer-to-integer conversion to a floating type"
-  | .conv .intToPointer e _ _, fl => do
+  | .conv .intToPointer e _ _ _, fl => do
     let ⟨_, _, v⟩ ← asInt (← needVal (← rvalue X e fl))
     let x ← fresh .ptr
     emitI (.intToPtr x v)
     pure (some ⟨.ptr, .temp x⟩)
-  | .conv .toBool e _ _, fl => do
+  | .conv .toBool e _ _ _, fl => do
     -- `(v != 0)` as a `_Bool` (`C.Conv.toBool`): as `!`, on the truth
     -- value of an integer, a pointer or a floating value (`condOf`).
     let v ← needVal (← rvalue X e fl)
     let ⟨_, _, c⟩ ← condOf v fl
     some <$> setFresh ⟨.int .b8 false, .conv (.cmp .ne c (constOf _ _ 0))⟩
-  | .conv .toTransparentUnion _ _ _, _ => fail "a conversion to a transparent union"
-  | .conv _ e _ _, false => do
+  | .conv .toTransparentUnion _ _ _ _, _ => fail "a conversion to a transparent union"
+  | .conv _ e _ _ _, false => do
     -- Integer to integer: promotions, usual arithmetic conversions,
-    -- default argument promotions, assignment conversions and casts.
+    -- default argument promotions, assignment conversions and casts;
+    -- or a cast of a pointer to its own type (`Slice.identityPtrCast`),
+    -- the value itself.
     let v ← needVal (← rvalue X e)
     let t ← styOf X.T ty
     match v.1, t with
     | .ptr, .ptr => pure (some v)
     | _, _ => some <$> convFresh t v
-  | .conv _ e _ _, true => do
+  | .conv _ e _ _ _, true => do
     -- As without `floats`, and the conversions involving a floating
     -- type (`fltConvFresh`); one to `_Bool` is `toBool`, never these.
     let v ← needVal (← rvalue X e true)
@@ -635,7 +637,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     match l.ty.ty with
     | .composite k =>
       match r with
-      | .mk (.conv .lvalue e _ _) _ _ _ =>
+      | .mk (.conv .lvalue e _ _ _) _ _ _ =>
         -- A structure assignment (`Red.loadAgg` of `e`, then
         -- `Red.assignAgg`): the two addresses, then a `copy` of the
         -- structure's bytes. The structure has no padding (`Slice.copyOk`,
@@ -768,7 +770,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     pure (some ⟨.ptr, .temp (if pre then q' else q)⟩)
   | .call fn args fty _, fl => do
     let callee ← match fn with
-      | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ => do
+      | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _ _) _ _ _ => do
         pure (Callee.direct (← symRef X f))
       | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn fl))))
     let vs ← rvalueArgs X args fl
@@ -1275,18 +1277,20 @@ def refOf (symbol : String) (l : Linkage) : SymRef := ⟨symbol, l != .external�
 volatile (`C.volRanges`, which looks only at the structures and unions
 the slot's type holds), one in C17 6.3.2.1p2's case `register`-like
 (`C.regLikeIn`, which gives the condition), of the alignment of the
-object's block (`C.localAlign`). -/
+object's block (`C.localAlign`), of its declared type with the unit's
+tables (`SlotDecl.type`, `Func.tables`, as `C.Linked.declTy`). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
     Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
     let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
-    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type, regLike := C.regLikeIn body v } : SlotDecl)
+    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type, regLike := C.regLikeIn body v,
+               type := v.type } : SlotDecl)
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
     pure (i, t)
   let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
-    (sigOf? T f.type floats)
+    (sigOf? T (Frontend.Slice.defType f body) floats)
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
                            lab := fun x => L.idxOf? (some x) }, vars }
@@ -1296,7 +1300,8 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
   -- The presumed positions of the body's nodes (`LowerPos.sitePos`),
   -- which no semantics reads.
   let d := LowerPos.defPos f
-  pure { name := refOf f.symbol f.linkage, sig, slots, params, body := b,
+  pure { name := refOf f.symbol f.linkage, sig, slots,
+         tables := { target := T, comps := P.composites, enums := P.enums }, params, body := b,
          pos := LowerPos.sitePos d body b, declPos := some d }
 
 /-- Lower a global object. A tentative definition is zero-initialised

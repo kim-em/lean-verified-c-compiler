@@ -48,19 +48,19 @@ structure PlInv (L : Linked) (E : EnvSpec) (u : Nat) (m : Mem) (x : Int) (M : Me
 section
 variable {L : Linked} {E : EnvSpec} {u : Nat} {m : Mem} {x : Int} {M : Mem}
 
-theorem plEntry_eq (m : Mem) (v : Int) : plEntry m v = pushCell m 8 v := by
+theorem plEntry_eq (m : Mem) (v : Int) : plEntry L u m v = pushCell m 8 (L.declTy u plParam.var.type) v := by
   simp only [plEntry, plBody_params, pushArgs, pushVal]; rfl
 
 /-- **The entry memory** of a call `print_long(v)`. -/
 theorem PlInv.entry (hT : L.target = Target.x86_64_linux) (hok : MemOK m) (hext : ExtInv L E u pcFty m) {v : Int}
-    (hv : PlArg v) : PlInv L E u m v (plEntry m v) := by
+    (hv : PlArg v) : PlInv L E u m v (plEntry L u m v) := by
   have hargs : ArgsFit L.target plBody.params.toList [.int v] := by
     rw [plBody_params]; exact .int (plParam_int hT) (by simp only [Fits, ↓reduceIte]; unfold PlArg at hv; omega) .nil
-  refine ⟨?_, hext.of_ext (pushArgs_pushed hargs m).ext, PushedE.of_pushed (pushArgs_pushed hargs m), ?_, ?_⟩
+  refine ⟨?_, hext.of_ext (pushArgs_pushed (dt := L.declTy u) hargs m).ext, PushedE.of_pushed (pushArgs_pushed (dt := L.declTy u) hargs m), ?_, ?_⟩
   · rw [plEntry_eq]
     exact (hok.alloc (by decide) (by decide)).storeMem (fun blk hb => by
       simp [Mem.alloc, Mem.update] at hb; rw [← hb]) 8 _
-  · have := pushArgs_cell hargs m 0 (by simp) rfl (n := 8) (sg := true) (plParam_int hT)
+  · have := pushArgs_cell (dt := L.declTy u) hargs m 0 (by simp) rfl (n := 8) (sg := true) (plParam_int hT)
     simpa using this
   · simp [plEntry, plBody_params, pushArgs, pushVal, pushCell, storeMem, Mem.alloc, Mem.update, Mem.setBytes]
 
@@ -113,7 +113,7 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
       (∀ evs m₂ (a' : Act), Writes (longText v) evs → a'.fn = plDecl → KeepsE m m₂ → MemOK m₂ →
         ExtInv L E u pcFty m₂ → Reach (openLTS L E) (fun c => P c.2) W Q (.ret .void .stop a' stk m₂, log ++ evs)) →
       Reach (openLTS L E) (fun c => P c.2) W Q
-        (.stmt plBody.body (.endBlock (List.range' m.next 1) .stop) (plAct u m.next) stk (plEntry m v), log) from
+        (.stmt plBody.body (.endBlock (List.range' m.next 1) .stop) (plAct u m.next) stk (plEntry L u m v), log) from
     by intro P W Q hW v hv; exact H _ hW v rfl hv
   intro n
   induction n using Nat.strongRecOn with
@@ -234,11 +234,11 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
       Writes.single hr'
     have hP₁ := hPh _ (WritesPre.done hw₁)
     have hv0 : -2 ^ 63 < v := hv.1
-    have hasg : Asg (plCtx L u m.next) ((plEntry m v).bindExt "putchar" hh t' knr)
+    have hasg : Asg (plCtx L u m.next) ((plEntry L u m v).bindExt "putchar" hh t' knr)
         (.mk (.var (.local "v")) tL .lvalue q) (negL l₁) m.next 8 true 8 (-v) :=
       ⟨⟨.local "v", tL, q, rfl, plAct_v u m.next, rfl, rfl, access_tL hT⟩,
-        cellAt_of_cellVal (m := (plEntry m v).bindExt "putchar" hh t' knr) he.cv,
-        hneg (M := (plEntry m v).bindExt "putchar" hh t' knr) he.cv hv0 hv.2 l₁⟩
+        cellAt_of_cellVal (m := (plEntry L u m v).bindExt "putchar" hh t' knr) he.cv,
+        hneg (M := (plEntry L u m v).bindExt "putchar" hh t' knr) he.cv hv0 hv.2 l₁⟩
     refine reach_of_rule (fun h => only_discardV.exec (exec_nullSeq (exec_assignStmt hasg
       (exec_nullSeqEnd (exec_nullEnd (exec_nullSeq h)))))) hP₁ ?_
     have e : -v = (n : Int) := by omega
@@ -251,7 +251,7 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
     have e : v = (n : Int) := by omega
     have htext : longText v = [] ++ decimal n := by
       rw [longText, signedDecimal_nonneg (by omega)]; simp only [List.nil_append]; congr 1; omega
-    have hi : PlInv L E u m n (plEntry m v) := ⟨he.ok, he.ext, he.pe, he.cv.trans (by rw [e]), he.vblk⟩
+    have hi : PlInv L E u m n (plEntry L u m v) := ⟨he.ok, he.ext, he.pe, he.cv.trans (by rw [e]), he.vblk⟩
     have := tail [] _ [] htext .nil hi
     rwa [List.append_nil] at this
 

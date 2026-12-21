@@ -1214,13 +1214,16 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
     !strongOurs.contains s.name && inForeign s.value
   -- A declared foreign function is a function with its contract's arity
   -- when the ELF type of the symbol the reader selected is a function's
-  -- or none (an assembly label may be `STT_NOTYPE`); an `STT_OBJECT`
-  -- stays an object, whatever section it is in, a shared object's
-  -- localised definition included (C17 6.2.7p2: a function's
-  -- declaration does not fit an object's definition).
+  -- or none (an assembly label may be `STT_NOTYPE`, `RawSym.notype`); an
+  -- object (`STT_OBJECT`, or an allocated `STT_COMMON`, which keeps the
+  -- type `STT_COMMON`: ELF gABI, *Symbol Table*; the reader classifies
+  -- it as an object, `RawSym.obj`) stays one, whatever section it is in, a shared object's localised definition included (C17
+  -- 6.2.7p2: a function's declaration does not fit an object's
+  -- definition); a symbol of any other type is not made a function
+  -- either.
   let fdefs : List SymDef := fsyms.map fun s =>
     let decl := (foreign.find? (·.name == s.name)).map (·.arity)
-    { name := s.name, weak := s.weak, func := s.func || (decl.isSome && !s.obj), size := s.size, arity := decl }
+    { name := s.name, weak := s.weak, func := s.func || (decl.isSome && s.notype), size := s.size, arity := decl }
   let envLabel ← match syms.filter (·.name == envRet) with
     | [s] => pure (if fsyms.any (·.name == envRet) then [] else [(envRet, s.value)])
     | _ => throw [Problem.envRetMissing envRet]
@@ -2023,15 +2026,24 @@ units declare (`Open.Iface.objs`, `objAligns`) divides the alignment
 every bias is a multiple of (`Elf.File.biasAlign`): a PIE's
 `Elf.File.loadAlign`, the larger of the page and the largest `p_align`
 of the loadable segments, which the kernel's bias is a multiple of, or
-a shared object's page. The declared objects are checked only when an
-interface is supplied (`iface`); without one, the pieces alone. -/
-def biasAlignProblems (f : Elf.File) (units : List CompiledUnit) (iface : Option Open.Iface) : List Problem :=
+a shared object's page. The units' pieces and the supplied common
+alignments are always checked; an interface (`iface`) adds its declared
+objects. The common alignments `commonAligns` are the winning ones of a
+link with commons (`Link.Linked.resolution`; docs/design/COMMONS.md,
+section 5), foreign requests included: a common base moves with the
+bias, so its alignment must divide every bias
+(`PieTransfer.Rebase.linkWith_rebase`). The checker's own links have no
+common yet, so it passes none; PR 2 (#1068) passes the foreign ones. -/
+def biasAlignProblems (f : Elf.File) (units : List CompiledUnit) (iface : Option Open.Iface)
+    (commonAligns : List (Label × Nat) := []) : List Problem :=
   (units.flatMap fun u => u.pieces.filterMap fun p =>
     if p.align != 0 && f.biasAlign % p.align == 0 then none else some (.biasAlign s!"a piece of unit {u.name}" p.align)) ++
   (match iface with
-   | some F => (F.objs.map (fun (x : Label × Nat × Nat) => (x.1, x.2.2)) ++ F.objAligns.map (fun (x : Label × Nat × Nat) => (x.1, x.2.1))).filterMap fun (x : Label × Nat) =>
+   | some F => (F.objs.map (fun (x : Label × Nat × Nat) => (x.1, x.2.2)) ++ F.objAligns).filterMap fun (x : Label × Nat) =>
        if x.2 != 0 && f.biasAlign % x.2 == 0 then none else some (.biasAlign s!"the declared object {x.1}" x.2)
-   | none => [])
+   | none => []) ++
+  commonAligns.filterMap fun (n, a) =>
+    if a != 0 && f.biasAlign % a == 0 then none else some (.biasAlign s!"the common allocation {n}" a)
 
 /-- **Rule 4: every piece ends inside the loadable segments.** Each
 piece of the model, ours or foreign, ends by the end of some loadable
@@ -2535,7 +2547,7 @@ def declsFitWith (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
         decide (a < p.hi)) &&
       L.symbols.any fun d => d.name == g && d.func
     | none => false) &&
-  (F.objAligns.all fun (l, al, _) => decide (0 < al) &&
+  (F.objAligns.all fun (l, al) => decide (0 < al) &&
     match addr l with
     | some a => decide (a % al = 0)
     | none => false) &&
@@ -2616,7 +2628,7 @@ def declsFitFast (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
     | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
     | _, _ => true) &&
   ((F.extNames ++ L.externs.map (·.1)).all (funFits addr tl fs)) &&
-  (F.objAligns.all fun (l, al, _) => decide (0 < al) &&
+  (F.objAligns.all fun (l, al) => decide (0 < al) &&
     match addr l with
     | some a => decide (a % al = 0)
     | none => false) &&
@@ -2670,9 +2682,9 @@ def ifaceProblems (L : Linked) (F : Open.Iface) (addr : Label → Option Nat := 
       | some a, some a' => !(decide (a + x.2.1 ≤ a') || decide (a' + y.2.1 ≤ a))
       | _, _ => false
     -- (d): an incomplete declaration's alignment.
-    let alignBad (x : Label × Nat × Nat) : Bool := !(decide (0 < x.2.1) &&
+    let alignBad (x : Label × Nat) : Bool := !(decide (0 < x.2) &&
       match addr x.1 with
-      | some a => decide (a % x.2.1 = 0)
+      | some a => decide (a % x.2 = 0)
       | none => false)
     let objs := ((F.objs.filter fun x => placedBad x || overlaps x).map (·.1) ++
       (F.objAligns.filter alignBad).map (·.1)).eraseDups

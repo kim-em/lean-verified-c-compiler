@@ -282,6 +282,9 @@ structure Func where
   sig : Sig
   /-- Every automatic object: parameters and block-scope objects. -/
   slots : List SlotDecl
+  /-- The tables interpreting the slots' types (`SlotDecl.type`): the
+  target and the function's unit's composite and enum tables. -/
+  tables : ObjTables := {}
   /-- The dynamic slots (milestone 9: the variable length arrays), apart
   from the static `slots`. -/
   dyns : List DynDecl := []
@@ -441,6 +444,9 @@ def _root_.VerifiedCC.IR.Instr.slotRefs : Instr → List SlotId
   | .vstore p v _ => p.slotRefs ++ v.slotRefs
   | .ptrAddDyn _ p k _ st => p.slotRefs ++ k.slotRefs ++ st.slotRefs
   | .ptrDiffDyn _ p q st => p.slotRefs ++ q.slotRefs ++ st.slotRefs
+  | .aload _ p _ _ _ => p.slotRefs
+  | .astore p v _ _ | .armw _ _ p v _ _ _ => p.slotRefs ++ v.slotRefs
+  | .afence _ => []
 
 /-- The temporaries an instruction reads or writes, with their types. -/
 def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
@@ -461,6 +467,10 @@ def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
   | .vstore p v _ => p.temps ++ v.temps
   | .ptrAddDyn x p k _ st => (x.idx, .ptr) :: p.temps ++ k.temps ++ st.temps
   | .ptrDiffDyn x p q st => (x.idx, .offset) :: p.temps ++ q.temps ++ st.temps
+  | .aload (t := t) x p _ _ _ => (x.idx, t) :: p.temps
+  | .astore p v _ _ => p.temps ++ v.temps
+  | .armw (t := t) _ x p v _ _ _ => (x.idx, t) :: p.temps ++ v.temps
+  | .afence _ => []
 
 /-- A call agrees with its signature: the arguments have the parameter
 types, the destination (if any) the result type. -/
@@ -512,17 +522,16 @@ def Stmt.binders : Stmt → List SlotId
   | .block b | .loop b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b | .dynExit _ b => b.binders
   | .scope ss b => ss ++ b.binders
 
+/-- A jump: what a `dynExit` wraps (`exit`, `goto` or `ret`). -/
+def Stmt.isJump : Stmt → Bool
+  | .exit _ | .goto _ _ | .ret _ => true
+  | _ => false
+
 /-- Every `exit` leaves only enclosing `block`s and `loop`s (`depth` of
 them enclose the statement); every call agrees with its signature; every
-`return` returns a value of the result type `ret` (none for `void`).
-
-**Interim (milestone 9, PR 1b):** a dynamic statement (`dynAlloc`,
-`dynFree`, `dynExit`, `alloca`) fails the check, so `Lc.Ok`, the premise
-of `Linearise.correct`, excludes them; the lowering produces none yet
-(the VLA objects' statements from milestone 9's PR 3, `alloca` from PR
-7c-2), and PR 1d, which proves their linearisation, replaces this with
-their own conditions
-(docs/design/VLA.md section 4.1: a `dynExit`'s `j` a jump). -/
+`return` returns a value of the result type `ret` (none for `void`); a
+`dynExit`'s `j` is a jump (`exit`, `goto` or `ret`, docs/design/VLA.md
+section 4.1), so not another `dynExit`. -/
 def Stmt.check (ret : Option Sty) (depth : Nat) : Stmt → Bool
   | .skip => true
   | .instr i => i.sigOk
@@ -534,27 +543,43 @@ def Stmt.check (ret : Option Sty) (depth : Nat) : Stmt → Bool
   | .exit n => decide (n < depth)
   | .ret v => v.map (·.1) == ret
   | .goto _ _ | .trap => true
-  | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => false
+  | .dynAlloc .. | .dynFree _ | .alloca .. => true
+  | .dynExit _ j => j.isJump && j.check ret depth
 
-/-- The checks of one function: its slot declarations are distinct and
-aligned, its parameters and its scopes' slots are declared slots, each
+/-- The dynamic slots a statement's `dynAlloc`, `dynFree` and `dynExit`
+name. -/
+def Stmt.dynSlots : Stmt → List SlotId
+  | .dynAlloc s _ => [s]
+  | .dynFree ss => ss
+  | .dynExit ss j => ss ++ j.dynSlots
+  | .seq a b | .ite _ a b => a.dynSlots ++ b.dynSlots
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => b.dynSlots
+  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap | .alloca .. => []
+
+/-- The declaration facts of the dynamic slots (docs/design/VLA.md
+section 4.1): the identifiers of `slots` and `dyns` are distinct
+together, and every `dynAlloc`, `dynFree` and `dynExit` names a declared
+dynamic slot. With `Func.check`'s requirement that every slot a scope
+binds is in `slots`, no `scope` names a dynamic slot
+(`Func.scope_not_dyn`). -/
+def Func.dynDeclsOk (f : Func) : Bool :=
+  (f.slots.map (·.id) ++ f.dyns.map (·.id)).Nodup && f.body.dynSlots.all (· ∈ f.dyns.map (·.id))
+
+/-- The checks of one function: its slot declarations are aligned
+(`Func.dynDeclsOk` makes them distinct), its parameters and its scopes' slots are declared slots, each
 bound once, the parameters have the signature's types, and its body
 passes `Stmt.check`; its labels are `0`, ..., `n - 1`, each once (the
 linearised code's blocks of the labelled statements), and every `goto`
-passes `Stmt.gotosOk`. (Temporaries are identified with their types,
+passes `Stmt.gotosOk`; its dynamic slots have the declaration facts of
+`Func.dynDeclsOk`. (Temporaries are identified with their types,
 `ATemp`, so a number used at two types is two temporaries; and a slot
 that is not declared has no instance, so naming one is undefined
 behaviour of the instruction, not an ill-formed function. Neither is
-checked here: `Expr.slotRefs` and `Stmt.temps` remain for diagnostics.)
-
-**Interim (milestone 9, PR 1b):** the function has no dynamic slots
-(`dyns = []`), as it has no dynamic statement (`Stmt.check`); PR 1d
-replaces this with the declaration facts of docs/design/VLA.md section
-4.1. -/
+checked here: `Expr.slotRefs` and `Stmt.temps` remain for diagnostics.) -/
 def Func.check (f : Func) : Bool :=
   let ids := f.slots.map (·.id)
   let bound := f.params.map (·.1) ++ f.body.binders
-  f.dyns.isEmpty && ids.Nodup && f.slots.all (0 < ·.align) &&
+  f.dynDeclsOk && f.slots.all (0 < ·.align) &&
   bound.Nodup && bound.all (· ∈ ids) &&
   f.params.map (·.2) == f.sig.params &&
   f.body.check f.sig.ret 0 &&
@@ -569,27 +594,24 @@ def Stmt.isStatic : Stmt → Bool
   | .block b | .loop b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b | .scope _ b => b.isStatic
   | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => false
 
-/-- A checked statement is static (interim, `Stmt.check`). -/
-theorem Stmt.isStatic_of_check : ∀ (s : Stmt) {r : Option Sty} {d : Nat}, s.check r d = true → s.isStatic = true
-  | .skip, _, _, _ | .exit _, _, _, _ | .ret _, _, _, _ | .instr _, _, _, _ | .goto _ _, _, _, _
-  | .trap, _, _, _ => rfl
-  | .seq a b, _, _, h | .ite _ a b, _, _, h => by
-    simp only [Stmt.check, Bool.and_eq_true] at h
-    simp only [Stmt.isStatic, Bool.and_eq_true]
-    exact ⟨a.isStatic_of_check h.1, b.isStatic_of_check h.2⟩
-  | .block b, _, _, h | .loop b, _, _, h | .label _ b, _, _, h | .case _ _ _ b, _, _, h | .dflt _ b, _, _, h
-  | .scope _ b, _, _, h => by
-    simp only [Stmt.check] at h; exact b.isStatic_of_check h
-  | .switch _ b, _, _, h => by
-    simp only [Stmt.check, Bool.and_eq_true] at h; exact b.isStatic_of_check h.1
-  | .dynAlloc .., _, _, h | .dynFree _, _, _, h | .dynExit .., _, _, h | .alloca .., _, _, h => by
-    simp [Stmt.check] at h
+/-- A static statement names no dynamic slot. -/
+theorem Stmt.dynSlots_of_static : ∀ {s : Stmt}, s.isStatic = true → s.dynSlots = []
+  | .skip, _ | .exit _, _ | .ret _, _ | .instr _, _ | .goto _ _, _ | .trap, _ => rfl
+  | .seq a b, h | .ite _ a b, h => by
+    simp only [Stmt.isStatic, Bool.and_eq_true] at h
+    simp [Stmt.dynSlots, dynSlots_of_static h.1, dynSlots_of_static h.2]
+  | .block b, h | .loop b, h | .label _ b, h | .case _ _ _ b, h | .dflt _ b, h | .switch _ b, h
+  | .scope _ b, h => by simp only [Stmt.isStatic] at h; simp [Stmt.dynSlots, dynSlots_of_static h]
+  | .dynAlloc .., h | .dynFree _, h | .dynExit .., h | .alloca .., h => by simp [Stmt.isStatic] at h
 
-theorem Func.dyns_of_check {f : Func} (h : f.check = true) : f.dyns = [] := by
-  unfold Func.check at h
-  cases hd : f.dyns with
-  | nil => rfl
-  | cons => simp [hd] at h
+/-- No `scope` of a checked function names a dynamic slot. -/
+theorem Func.scope_not_dyn {f : Func} (h : f.check = true) :
+    ∀ x ∈ f.params.map (·.1) ++ f.body.binders, x ∉ f.dyns.map (·.id) := by
+  intro x hx hd
+  simp only [Func.check, Func.dynDeclsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  have hnd := h.1.1.1.1.1.1.1.1.1.1
+  have hb := h.1.1.1.1.1.1.2 x hx
+  exact (List.nodup_append.1 hnd).2.2 x hb x hd rfl
 
 /-- The checks of a unit: its functions' names are distinct, and each
 function is well formed. -/
@@ -601,5 +623,336 @@ linearisation's totality (`Linearise.ok`). -/
 def Ok (u : Unit) : Prop := u.check = true
 
 instance (u : Unit) : Decidable (Ok u) := inferInstanceAs (Decidable (_ = true))
+
+
+/-! ### Dynamic scoping (`Lc.DynScoped`, milestone 9)
+
+docs/design/VLA.md section 4.1. The dynamic slots live at a point of a
+function body form a stack, innermost first, determined by the
+statement structure: a `dynAlloc s` pushes `s`, a `dynFree ss` pops `ss`.
+`Stmt.dyn Λ T Δ s` follows `s` from the stack `Δ`, with `Λ` the stack at
+each label and `T` the stacks at the ends of the enclosing `block`s,
+`loop`s and `switch`es (innermost first, `exit n`'s targets), and gives
+the stack where `s` falls through, or `none` if `s` breaks the
+discipline:
+
+* a `dynAlloc s` pushes a slot not on the stack;
+* a `dynFree ss` pops exactly the top segment `ss` (innermost first);
+* every way out of the sequence in which a `dynAlloc s` lies passes a
+  `dynFree` or `dynExit` naming `s`: a compound statement (an `ite`'s
+  arms, a `block`, `loop`, `scope` or `switch` body) falls through with
+  the stack it started with; a jump (`exit`, `goto`, `ret`) needs its
+  target's stack (`T`, `Λ`, `[]`), and a `dynExit ss j` pops the top
+  segment `ss` on the way out of `j` (a jump falls through with the stack
+  it started with: there is no fallthrough);
+* a labelled statement has its label's stack `Λ l`, so every edge into
+  it (the fallthrough, a `goto`, a `switch`'s dispatch to a `case` or
+  `default` label) agrees;
+* an `alloca` occurs where the stack is empty (V1, as `Cfg.DynOk`);
+* each dynamic slot has at most one `dynAlloc` site (`Func.OneDynSite`,
+  a conjunct of `Func.DynScoped`): the stacks name instances by their
+  slots, which is sound only when a slot has one site.
+
+The stack at each label is the stack at its position (`Stmt.labelStacks`,
+`Func.dynLabels`), so `Func.DynScoped`, the function body running from
+and falling through with the empty stack, is a computable predicate:
+`decide` decides it. -/
+
+/-- The stack where `s` falls through, from `Δ` before it, by the
+structure only (`Stmt.dyn` without its checks). -/
+def Stmt.dynOut (Δ : List SlotId) : Stmt → List SlotId
+  | .seq a b => b.dynOut (a.dynOut Δ)
+  | .label _ b | .case _ _ _ b | .dflt _ b => b.dynOut Δ
+  | .dynAlloc s _ => s :: Δ
+  | .dynFree ss => Δ.drop ss.length
+  | _ => Δ
+
+/-- The stack at each labelled statement of `s` (`label`, `case`,
+`dflt`), from `Δ` before `s`, in order. -/
+def Stmt.labelStacks (Δ : List SlotId) : Stmt → List (Nat × List SlotId)
+  | .seq a b => a.labelStacks Δ ++ b.labelStacks (a.dynOut Δ)
+  | .ite _ a b => a.labelStacks Δ ++ b.labelStacks Δ
+  | .block b | .loop b | .scope _ b | .switch _ b => b.labelStacks Δ
+  | .label l b | .case l _ _ b | .dflt l b => (l, Δ) :: b.labelStacks Δ
+  | _ => []
+
+/-- The stack a jump's target needs: `exit n`'s enclosing construct's
+(`T`), `goto l`'s label's (`Λ`), and none for `ret`. -/
+def Stmt.jumpStack (Λ : Nat → List SlotId) (T : List (List SlotId)) : Stmt → Option (List SlotId)
+  | .exit n => T[n]?
+  | .goto l _ => some (Λ l)
+  | .ret _ => some []
+  | _ => none
+
+/-- The labels a `switch` body's dispatch can reach have the stack `Δ`:
+its `case` labels (outside nested `switch`es), and the `default` label
+the dispatch falls back to (`seek .dflt`, the first; a later `default`
+is reached by fallthrough only). -/
+def Stmt.switchStacks (Λ : Nat → List SlotId) (Δ : List SlotId) (b : Stmt) : Bool :=
+  ((b.cands false).all fun p => match p.2 with
+    | .case l .. => Λ l == Δ
+    | _ => true) &&
+  match seek .dflt b with
+  | some (_, t) => Λ (t.labelId.getD 0) == Δ
+  | none => true
+
+/-- **The dynamic stack discipline**: the stack where `s` falls through,
+from `Δ`, or `none` (see the section's description). -/
+def Stmt.dyn (Λ : Nat → List SlotId) : List (List SlotId) → List SlotId → Stmt → Option (List SlotId)
+  | _, Δ, .skip | _, Δ, .instr _ | _, Δ, .trap => some Δ
+  | T, Δ, .seq a b => (a.dyn Λ T Δ).bind fun Δ₁ => b.dyn Λ T Δ₁
+  | T, Δ, .ite _ a b => if a.dyn Λ T Δ = some Δ ∧ b.dyn Λ T Δ = some Δ then some Δ else none
+  | T, Δ, .block b | T, Δ, .loop b => if b.dyn Λ (Δ :: T) Δ = some Δ then some Δ else none
+  | T, Δ, .scope _ b => if b.dyn Λ T Δ = some Δ then some Δ else none
+  | T, Δ, .switch _ b =>
+    if b.dyn Λ (Δ :: T) Δ = some Δ ∧ b.switchStacks Λ Δ = true then some Δ else none
+  | T, Δ, .exit n => if T[n]? = some Δ then some Δ else none
+  | _, Δ, .ret _ => if Δ = [] then some Δ else none
+  | _, Δ, .goto l _ => if Λ l = Δ then some Δ else none
+  | T, Δ, .label l b | T, Δ, .case l _ _ b | T, Δ, .dflt l b => if Λ l = Δ then b.dyn Λ T Δ else none
+  | _, Δ, .dynAlloc s _ => if s ∈ Δ then none else some (s :: Δ)
+  | _, Δ, .dynFree ss => if ss <+: Δ then some (Δ.drop ss.length) else none
+  | T, Δ, .dynExit ss j =>
+    if ss <+: Δ ∧ j.jumpStack Λ T = some (Δ.drop ss.length) then some Δ else none
+  | _, Δ, .alloca .. => if Δ = [] then some Δ else none
+
+/-- The stacks of `ps` in an array indexed by label, the first entry of
+each label winning (`List.lookup`'s choice). -/
+def labelTable (ps : List (Nat × List SlotId)) : Array (List SlotId) :=
+  ps.foldr (fun p a => a.setIfInBounds p.1 p.2) (Array.replicate ((ps.map (·.1)).foldr max 0 + 1) [])
+
+theorem size_labelTable_fold (n : Nat) : ∀ ps : List (Nat × List SlotId),
+    (ps.foldr (fun p a => a.setIfInBounds p.1 p.2) (Array.replicate n [])).size = n
+  | [] => by simp
+  | p :: ps => by simp [size_labelTable_fold n ps]
+
+theorem labelTable_fold (n : Nat) : ∀ ps : List (Nat × List SlotId), (∀ p ∈ ps, p.1 < n) → ∀ l < n,
+    ((ps.foldr (fun p a => a.setIfInBounds p.1 p.2) (Array.replicate n []))[l]?).getD [] = (ps.lookup l).getD []
+  | [], _, l, hl => by simp [hl]
+  | p :: ps, h, l, hl => by
+    have ih := labelTable_fold n ps (fun q hq => h q (List.mem_cons_of_mem _ hq)) l hl
+    simp only [List.foldr_cons]
+    rw [Array.getElem?_setIfInBounds]
+    by_cases he : p.1 = l
+    · subst he; simp [size_labelTable_fold, hl, List.lookup]
+    · have : (l == p.1) = false := by simpa [beq_iff_eq] using Ne.symm he
+      simp [he, this, ih, List.lookup]
+
+theorem labelTable_max_ge : ∀ (xs : List Nat) (x : Nat), x ∈ xs → x ≤ xs.foldr max 0
+  | [], _, h => by cases h
+  | y :: ys, x, h => by
+    simp only [List.mem_cons] at h; simp only [List.foldr_cons]
+    rcases h with rfl | h
+    · exact Nat.le_max_left _ _
+    · exact Nat.le_trans (labelTable_max_ge ys x h) (Nat.le_max_right _ _)
+
+theorem labelTable_getD (ps : List (Nat × List SlotId)) (l : Nat) :
+    ((labelTable ps)[l]?).getD [] = (ps.lookup l).getD [] := by
+  unfold labelTable
+  by_cases hl : l < (ps.map (·.1)).foldr max 0 + 1
+  · exact labelTable_fold _ ps (fun p hp => Nat.lt_succ_of_le (labelTable_max_ge _ _ (List.mem_map_of_mem hp))) l hl
+  · rw [Array.getElem?_eq_none (by rw [size_labelTable_fold]; omega)]
+    cases h : ps.lookup l with
+    | none => rfl
+    | some v =>
+      exfalso; apply hl
+      obtain ⟨p, hp, rfl⟩ : ∃ p ∈ ps, p.1 = l := by
+        clear hl; induction ps with
+        | nil => simp at h
+        | cons q qs ih =>
+          unfold List.lookup at h
+          split at h
+          · rename_i hq; exact ⟨q, List.mem_cons_self .., (beq_iff_eq.mp hq).symm⟩
+          · obtain ⟨p, hp, he⟩ := ih h; exact ⟨p, List.mem_cons_of_mem _ hp, he⟩
+      exact Nat.lt_succ_of_le (labelTable_max_ge _ _ (List.mem_map_of_mem hp))
+
+/-- The stacks of the labels, for constant-time lookup: an array indexed
+by label (`labelTable`) when the labels are dense (the largest at most
+`4 * n + 16` for `n` entries, as in a checked function, whose labels are
+`0`, ..., `n - 1`), and the list itself otherwise, so that storage stays
+proportional to the number of labels. -/
+structure LabelTab where
+  dense : Option (Array (List SlotId))
+  stacks : List (Nat × List SlotId)
+
+/-- Build the table of `ps` once. -/
+def labelTab (ps : List (Nat × List SlotId)) : LabelTab where
+  dense := if (ps.map (·.1)).foldr max 0 ≤ 4 * ps.length + 16 then some (labelTable ps) else none
+  stacks := ps
+
+/-- The stack at label `l`, `[]` for a label with none. -/
+def LabelTab.get (t : LabelTab) (l : Nat) : List SlotId :=
+  match t.dense with
+  | some a => (a[l]?).getD []
+  | none => (t.stacks.lookup l).getD []
+
+theorem labelTab_get (ps : List (Nat × List SlotId)) (l : Nat) :
+    (labelTab ps).get l = (ps.lookup l).getD [] := by
+  unfold labelTab LabelTab.get
+  split <;> rename_i h <;> split at h
+  · cases h; exact labelTable_getD ps l
+  · cases h
+  · cases h
+  · rfl
+
+/-- The stack at label `l` of the function body (`Stmt.labelStacks`), from
+its table (`labelTab`); `Func.dynLabels_eq` gives it as the list lookup.
+The decision of `Func.DynScoped` (`Func.dynScopedB`) builds the table
+once and passes `LabelTab.get` of it. -/
+def Func.dynLabels (f : Func) : Nat → List SlotId := (labelTab (f.body.labelStacks [])).get
+
+theorem Func.dynLabels_eq (f : Func) (l : Nat) : f.dynLabels l = ((f.body.labelStacks []).lookup l).getD [] :=
+  labelTab_get _ l
+
+/-- The slots of the `dynAlloc`s of `s`, one entry per allocation site:
+`List.count x s.dynSites` is the number of sites of slot `x`. -/
+def Stmt.dynSites : Stmt → List SlotId
+  | .seq a b | .ite _ a b => a.dynSites ++ b.dynSites
+  | .block b | .loop b | .scope _ b | .switch _ b | .label _ b | .case _ _ _ b | .dflt _ b => b.dynSites
+  | .dynAlloc s _ => [s]
+  | .dynExit _ j => j.dynSites
+  | _ => []
+
+/-- **Each dynamic slot has at most one allocation site** in the function
+body. `Stmt.dyn` compares stacks of slots, so it identifies an instance
+by its slot; with one site per slot, two equal stacks hold the same
+instances (an instance of a slot is that one site's allocation, last
+run). Legitimate reuse of a slot goes through its one site, run again
+(a loop). -/
+def Func.OneDynSite (f : Func) : Prop := f.body.dynSites.Nodup
+
+instance (f : Func) : Decidable f.OneDynSite := inferInstanceAs (Decidable (List.Nodup _))
+
+theorem Func.oneDynSite_iff (f : Func) : f.OneDynSite ↔ ∀ x, List.count x f.body.dynSites ≤ 1 :=
+  List.nodup_iff_count
+
+/-- **`Lc.DynScoped`** (docs/design/VLA.md section 4.1): the function body
+keeps the dynamic stack discipline (`Stmt.dyn`), from the empty stack to
+the empty stack, with the stacks of its labels at their positions, and
+each dynamic slot has at most one allocation site (`Func.OneDynSite`,
+so that a slot names one instance). A premise of `Linearise.correct`. -/
+def Func.DynScoped (f : Func) : Prop := f.body.dyn f.dynLabels [] [] = some [] ∧ f.OneDynSite
+
+/-- The decision of `Func.DynScoped`: the label table is built here, once,
+and `Stmt.dyn` reads it through a closure over it. -/
+def Func.dynScopedB (f : Func) : Bool :=
+  let t := labelTab (f.body.labelStacks [])
+  f.body.dyn t.get [] [] == some [] && decide f.OneDynSite
+
+theorem Func.dynScopedB_iff (f : Func) : f.dynScopedB = true ↔ f.DynScoped := by
+  simp [Func.dynScopedB, Func.DynScoped, Func.dynLabels]
+
+instance (f : Func) : Decidable f.DynScoped := decidable_of_iff _ f.dynScopedB_iff
+
+/-- Every function of the unit is `DynScoped`. -/
+def Unit.DynScoped (u : Unit) : Prop := ∀ f ∈ u.funcs, f.DynScoped
+
+instance (u : Unit) : Decidable u.DynScoped := inferInstanceAs (Decidable (∀ f ∈ u.funcs, _))
+
+/-- In a statement with no dynamic statement, every label's stack is the
+empty one. -/
+theorem Stmt.labelStacks_static : ∀ (s : Stmt), s.isStatic = true → ∀ p ∈ s.labelStacks [], p.2 = []
+  | .seq a b, h, p, hp => by
+    simp only [Stmt.isStatic, Bool.and_eq_true] at h
+    have ha : a.dynOut [] = [] := Stmt.dynOut_static a h.1
+    simp only [Stmt.labelStacks, ha, List.mem_append] at hp
+    exact hp.elim (a.labelStacks_static h.1 p) (b.labelStacks_static h.2 p)
+  | .ite _ a b, h, p, hp => by
+    simp only [Stmt.isStatic, Bool.and_eq_true] at h
+    simp only [Stmt.labelStacks, List.mem_append] at hp
+    exact hp.elim (a.labelStacks_static h.1 p) (b.labelStacks_static h.2 p)
+  | .block b, h, p, hp | .loop b, h, p, hp | .scope _ b, h, p, hp | .switch _ b, h, p, hp =>
+    b.labelStacks_static h p hp
+  | .label _ b, h, p, hp | .case _ _ _ b, h, p, hp | .dflt _ b, h, p, hp => by
+    simp only [Stmt.labelStacks, List.mem_cons] at hp
+    rcases hp with rfl | hp
+    · rfl
+    · exact b.labelStacks_static h p hp
+  | .skip, _, p, hp | .instr _, _, p, hp | .exit _, _, p, hp | .ret _, _, p, hp | .goto _ _, _, p, hp
+  | .trap, _, p, hp => by simp [Stmt.labelStacks] at hp
+  | .dynAlloc .., h, _, _ | .dynFree _, h, _, _ | .dynExit .., h, _, _ | .alloca .., h, _, _ => by
+    simp [Stmt.isStatic] at h
+where
+  /-- A static statement falls through with the stack it started with. -/
+  Stmt.dynOut_static : ∀ (s : Stmt), s.isStatic = true → s.dynOut [] = []
+    | .seq a b, h => by
+      simp only [Stmt.isStatic, Bool.and_eq_true] at h
+      simp only [Stmt.dynOut, Stmt.dynOut_static a h.1, Stmt.dynOut_static b h.2]
+    | .label _ b, h | .case _ _ _ b, h | .dflt _ b, h => by
+      simp only [Stmt.dynOut]; exact Stmt.dynOut_static b h
+    | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .goto _ _, _ | .trap, _ | .ite .., _ | .block _, _
+    | .loop _, _ | .scope .., _ | .switch .., _ => rfl
+    | .dynAlloc .., h | .dynFree _, h | .dynExit .., h | .alloca .., h => by simp [Stmt.isStatic] at h
+
+/-- A checked statement with no dynamic statement keeps the discipline at
+the empty stack, where every label and every enclosing construct has the
+empty stack. -/
+theorem Stmt.dyn_static {Λ : Nat → List SlotId} (hΛ : ∀ l, Λ l = []) :
+    ∀ (s : Stmt) {r : Option Sty} (T : List (List SlotId)), (∀ Δ ∈ T, Δ = []) → s.isStatic = true →
+      s.check r T.length = true → s.dyn Λ T [] = some []
+  | .skip, _, _, _, _, _ | .instr _, _, _, _, _, _ | .trap, _, _, _, _, _ | .ret _, _, _, _, _, _ => rfl
+  | .goto l _, _, _, _, _, _ => by simp [Stmt.dyn, hΛ]
+  | .exit n, _, T, hT, _, hc => by
+    simp only [Stmt.check, decide_eq_true_eq] at hc
+    have : T[n]? = some [] := by
+      rw [List.getElem?_eq_getElem hc, hT _ (List.getElem_mem hc)]
+    simp [Stmt.dyn, this]
+  | .seq a b, _, T, hT, h, hc | .ite _ a b, _, T, hT, h, hc => by
+    simp only [Stmt.isStatic, Stmt.check, Bool.and_eq_true] at h hc
+    simp [Stmt.dyn, a.dyn_static hΛ T hT h.1 hc.1, b.dyn_static hΛ T hT h.2 hc.2]
+  | .block b, _, T, hT, h, hc | .loop b, _, T, hT, h, hc => by
+    simp only [Stmt.isStatic, Stmt.check] at h hc
+    have := b.dyn_static hΛ ([] :: T) (by simpa using hT) h hc
+    simp [Stmt.dyn, this]
+  | .scope _ b, _, T, hT, h, hc => by
+    simp only [Stmt.isStatic, Stmt.check] at h hc
+    simp [Stmt.dyn, b.dyn_static hΛ T hT h hc]
+  | .label _ b, _, T, hT, h, hc | .case _ _ _ b, _, T, hT, h, hc | .dflt _ b, _, T, hT, h, hc => by
+    simp only [Stmt.isStatic, Stmt.check] at h hc
+    simp [Stmt.dyn, hΛ, b.dyn_static hΛ T hT h hc]
+  | .switch _ b, _, T, hT, h, hc => by
+    simp only [Stmt.isStatic, Stmt.check, Bool.and_eq_true] at h hc
+    have := b.dyn_static hΛ ([] :: T) (by simpa using hT) h hc.1
+    have hs : b.switchStacks Λ [] = true := by
+      simp only [Stmt.switchStacks, Bool.and_eq_true, List.all_eq_true]
+      refine ⟨fun p _ => ?_, ?_⟩
+      · split <;> simp [hΛ]
+      · split <;> simp [hΛ]
+    simp [Stmt.dyn, this, hs]
+  | .dynAlloc .., _, _, _, h, _ | .dynFree _, _, _, _, h, _ | .dynExit .., _, _, _, h, _
+  | .alloca .., _, _, _, h, _ => by simp [Stmt.isStatic] at h
+
+theorem lookup_mem' {β : Type} : ∀ {xs : List (Nat × β)} {l : Nat} {b : β}, xs.lookup l = some b → (l, b) ∈ xs
+  | [], _, _, h => by simp [List.lookup] at h
+  | (k, v) :: xs, l, b, h => by
+    by_cases hk : l = k
+    · subst hk; simp [List.lookup] at h; subst h; exact List.mem_cons_self ..
+    · have hb' : (l == k) = false := by simpa using hk
+      simp only [List.lookup, hb'] at h
+      exact List.mem_cons_of_mem _ (lookup_mem' h)
+
+/-- A static statement has no allocation site. -/
+theorem Stmt.dynSites_of_static : ∀ {s : Stmt}, s.isStatic = true → s.dynSites = []
+  | .skip, _ | .exit _, _ | .ret _, _ | .instr _, _ | .goto _ _, _ | .trap, _ => rfl
+  | .seq a b, h | .ite _ a b, h => by
+    simp only [Stmt.isStatic, Bool.and_eq_true] at h
+    simp [Stmt.dynSites, dynSites_of_static h.1, dynSites_of_static h.2]
+  | .block b, h | .loop b, h | .label _ b, h | .case _ _ _ b, h | .dflt _ b, h | .switch _ b, h
+  | .scope _ b, h => by simp only [Stmt.isStatic] at h; simp [Stmt.dynSites, dynSites_of_static h]
+  | .dynAlloc .., h | .dynFree _, h | .dynExit .., h | .alloca .., h => by simp [Stmt.isStatic] at h
+
+/-- **A checked function with no dynamic statement is `DynScoped`.** -/
+theorem Func.dynScoped_static {f : Func} (hc : f.body.check f.sig.ret 0 = true) (h : f.body.isStatic = true) :
+    f.DynScoped := by
+  have hΛ : ∀ l, f.dynLabels l = [] := by
+    intro l
+    rw [Func.dynLabels_eq]
+    cases hl : (f.body.labelStacks []).lookup l with
+    | none => rfl
+    | some Δ =>
+      simp only [Option.getD_some]
+      exact Stmt.labelStacks_static f.body h (l, Δ) (lookup_mem' hl)
+  refine ⟨f.body.dyn_static hΛ [] (by simp) h hc, ?_⟩
+  unfold Func.OneDynSite; rw [Stmt.dynSites_of_static h]; exact List.nodup_nil
 
 end VerifiedCC.IR.Lc

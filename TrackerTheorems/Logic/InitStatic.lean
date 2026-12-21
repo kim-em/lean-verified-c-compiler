@@ -214,7 +214,7 @@ theorem initMem_word (hm : InitMem L m) (hna : noInitAddrs L = true) {b' : Nat} 
       have hdm : (u, g) ∈ L.objDefs s' := by rw [hd]; simp
       have hf := (List.all_eq_true.mp ((List.all_eq_true.mp hna) s' hsm)) (u, g) hdm
       exact (intCase bs (initBytes_int hf hbs) (hc i)).elim
-    | objEnv _ _ _ _ _ _ hk hown =>
+    | objEnv _ _ _ _ _ hk hown =>
       exact envCase hown (by simp [Block.isObject, hk, objKind])
   by_cases h2 : b' < L.syms.length + L.strs.length
   · obtain ⟨x, hx⟩ : ∃ x, L.strs[b' - L.syms.length]? = some x :=
@@ -278,7 +278,7 @@ theorem initMem_died (hm : InitMem L m) {b : Nat} {blk : Block} (hb : m.blocks b
   · obtain ⟨blk₀, hb₀, -, -, -, hd⟩ := hm.blocks b _ (List.getElem?_eq_getElem h1)
     rw [hb] at hb₀; cases hb₀; exact hd
   by_cases h2 : b < L.syms.length + L.strs.length
-  · obtain ⟨blk₀, hb₀, -, -, -, hd⟩ := hm.strs (b - L.syms.length) _ (List.getElem?_eq_getElem (by omega))
+  · obtain ⟨blk₀, hb₀, -, -, -, hd, -⟩ := hm.strs (b - L.syms.length) _ (List.getElem?_eq_getElem (by omega))
     rw [show L.syms.length + (b - L.syms.length) = b by omega, hb] at hb₀; cases hb₀; exact hd
   have hlt : b < m.next := Nat.lt_of_not_le fun h => by rw [hm.noOther b h] at hb; cases hb
   obtain ⟨blk₀, hb₀, hst⟩ := hm.envStatic b (by omega) hlt

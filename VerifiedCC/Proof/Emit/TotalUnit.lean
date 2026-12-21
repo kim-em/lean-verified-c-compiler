@@ -9,6 +9,7 @@ import VerifiedCCSpec.Frontend.Names
 import VerifiedCC.Proof.Lower.SliceRefs
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Opt.Middle
+import VerifiedCC.Proof.Opt.X64
 
 /-!
 # Emission's premises, of the selected unit
@@ -226,10 +227,23 @@ theorem arr_foldl_empty_st {α β : Type} (st : Array β → α → Array β) (r
   have : st = fun acc x => acc ++ r x := by funext acc x; exact hst acc x
   subst this; exact arr_foldl_empty r
 
+/-- The type `Bounds` checks a function at: a definition's, the type it
+is entered at (`Slice.defType`); a declaration's, its own. -/
+def funTy (f : FunctionDecl) : FunType :=
+  match f.body with
+  | some b => Slice.defType f b
+  | none => f.type
+
+theorem funTy_some {f : FunctionDecl} {b : FunctionBody} (h : f.body = some b) : funTy f = Slice.defType f b := by
+  simp [funTy, h]
+
+theorem funTy_none {f : FunctionDecl} (h : f.body = none) : funTy f = f.type := by
+  simp [funTy, h]
+
 /-- What `Bounds` checks of a function. -/
 def funRej (p : Ast.Program) (f : FunctionDecl) : Array Slice.Rejection :=
   match f.body with
-  | some b => Bounds.tooMany f.loc s!"the function '{f.name}'" f.type ++ Bounds.checkStmt b.body
+  | some b => Bounds.tooMany f.loc s!"the function '{f.name}'" (Slice.defType f b) ++ Bounds.checkStmt b.body
   | none => if (C.usedSyms p).contains f.symbol then Bounds.tooMany f.loc s!"the function '{f.name}'" f.type else #[]
 
 theorem bounds_parts (h : Bounds p) : (∀ f ∈ p.functions.toList, (funRej p f).isEmpty = true) ∧
@@ -349,15 +363,17 @@ theorem regsFit_of_counts {l : List Bool} (h1 : l.count false ≤ Bounds.maxPara
 per register class. -/
 theorem bounds_fun_cls (h : Bounds p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
     (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) :
-    Slice.intCount f.type.params ≤ Bounds.maxParams ∧ Slice.sseCount f.type.params ≤ 8 := by
+    Slice.intCount (funTy f).params ≤ Bounds.maxParams ∧ Slice.sseCount (funTy f).params ≤ 8 := by
   have := (bounds_parts h).1 f hf
   unfold funRej at this
   cases hb : f.body with
   | some b =>
     rw [hb] at this; simp only at this
+    rw [funTy_some hb]
     exact tooMany_ok (isEmpty_append.1 this).1
   | none =>
     rw [hb] at this; simp only at this
+    rw [funTy_none hb]
     have hu : f.symbol ∈ C.usedSyms p := by
       rcases hk with hk | hk
       · rw [hb] at hk; cases hk
@@ -369,10 +385,10 @@ theorem bounds_fun_cls (h : Bounds p) {f : FunctionDecl} (hf : f ∈ p.functions
 as `sigOf?` lowers them, given parameters of the slice's signatures. -/
 theorem bounds_fun (h : Bounds p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
     (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) {sig : Sig}
-    (hq : ∀ q ∈ f.type.params, (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true)
-    (hsig : sigOf? Target.x86_64_linux f.type true = some sig) : regsFit (sig.params.map Sty.isFlt) = true := by
+    (hq : ∀ q ∈ (funTy f).params, (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true)
+    (hsig : sigOf? Target.x86_64_linux (funTy f) true = some sig) : regsFit (sig.params.map Sty.isFlt) = true := by
   rw [sigOf?_classes hq hsig]
-  have hc := count_classes f.type.params
+  have hc := count_classes (funTy f).params
   have hb := bounds_fun_cls h hf hk
   exact regsFit_of_counts (hc.1 ▸ hb.1) (hc.2 ▸ hb.2)
 
@@ -581,7 +597,6 @@ theorem slice_global (h : Slice.InSlice p) {g : GlobalVar} (hg : g ∈ p.globals
   unfold Proof.Lower.SliceRefs.defsOf Proof.Lower.SliceRefs.defs₀Of at hdf
   rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hdf
   have hgs := hdf.1.1
-  rw [← Array.foldl_toList] at hgs
   have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (Slice.checkGlobal g true).rejections)
     (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
   have hd' : (g.status == .declaration) = false := by
@@ -635,6 +650,7 @@ theorem slice_align_le {g : GlobalVar} {fl : Bool} (h : (Slice.checkGlobal g fl)
         | void => simp [Slice.Ty.size]
         | arr => simp [Slice.Ty.size]
         | flt k => cases k <;> decide
+        | vla => simp [Slice.Ty.size]
       · omega
     · exact nomatch h2
 
@@ -934,15 +950,17 @@ signatures (`Typed.funTypeOk` of a definition, `Typed.sliceSig` of a used
 declaration, with the floats slice). -/
 theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
     (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) :
-    ∀ q ∈ f.type.params, (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
+    ∀ q ∈ (funTy f).params, (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
   cases hb : f.body with
   | some b =>
+    rw [funTy_some hb]
     have htf := Proof.Lower.typed_func' ht hf hb
     simp only [Typed.func, Bool.and_eq_true] at htf
     have hfo := htf.1.1.1.1.1.2
     simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hfo
     exact fun q hq => (hfo.1.2 q hq).imp_left Typed.sigTyOk_slice
   | none =>
+    rw [funTy_none hb]
     have hu : f.symbol ∈ C.usedSyms p := by
       rcases hk with hk | hk
       · rw [hb] at hk; cases hk
@@ -966,6 +984,7 @@ theorem funcsFit_of (hq : lower p = .ok q) :
   intro f hf
   obtain ⟨fd, hfd, b, hbd, fn, hfn, hfb, rfl, -⟩ := mfunc_src hu hf
   have hsig := (Proof.Lower.func_inv hfb).2.1
+  rw [← funTy_some hbd] at hsig
   have hk : fd.body.isSome = true ∨ fd.symbol ∈ C.usedSyms p := .inl (by simp [hbd])
   simpa [Mx.Func.pflt, Select.selFunc] using bounds_fun hb hfd hk (params_ok ht hfd hk) hsig
 
@@ -975,7 +994,8 @@ theorem declsFit_of (hq : lower p = .ok q) :
   obtain ⟨-, hb, -, ht, hu⟩ := src_of_lower hq
   intro d hd
   rw [(select_middleAt oa q).2.1] at hd
-  obtain ⟨f, hf, -, hc, hsig, -⟩ := decl_of_mem hu hd
+  obtain ⟨f, hf, hfb, hc, hsig, -⟩ := decl_of_mem hu hd
+  rw [← funTy_none hfb] at hsig
   have hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p := .inr (List.contains_iff_mem.1 hc)
   exact bounds_fun hb hf hk (params_ok ht hf hk) hsig
 
@@ -1015,15 +1035,16 @@ theorem declLinkage_fun (hn : Names p) {s : String} {d : FunctionDecl}
     exact (List.nodup_append.1 hnd).2.2 _ (List.mem_map.2 ⟨g, hgm, hgs⟩) _ (List.mem_map.2 ⟨d, hdm, hds⟩) rfl
 
 /-- What a selected call (`MCall`) calls: a function `d` of the unit,
-used by it, by its reference, whose type's signature is the call's or,
-for a variadic type, a prefix of it with the same result; the call's
+used by it, by its reference, whose signature (at `funTy`: a
+definition's at the type it is entered at) is the call's or, for a
+variadic type, a prefix of it with the same result; the call's
 classes fit the banks (`regsFit`: `Bounds` for a non-variadic type,
 `Typed.callArity` for a variadic one), and its widths and classes are
 its signature's. -/
 theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret : Option (Bits × Bool × Option Mx.VReg)}
     (h : MCall p (C.usedSyms p) (.call f rs ret)) :
     ∃ d ∈ p.functions.toList, ∃ dsig sig, f = Lower.refOf d.symbol d.linkage ∧ d.symbol ∈ C.usedSyms p ∧
-      Lower.sigOf? Target.x86_64_linux d.type true = some dsig ∧ dsig.params <+: sig.params ∧ dsig.ret = sig.ret ∧
+      Lower.sigOf? Target.x86_64_linux (funTy d) true = some dsig ∧ dsig.params <+: sig.params ∧ dsig.ret = sig.ret ∧
       (d.type.variadic = false → dsig = sig) ∧ regsFit (sig.params.map Sty.isFlt) = true ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
       rs.map (·.flt) = sig.params.map Sty.isFlt ∧ ret.map (·.2.1) = sig.ret.map Sty.isFlt := by
@@ -1034,28 +1055,37 @@ theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret :
   subst hds
   rw [declLinkage_fun hn hd] at hl
   cases hl
-  have hdp := Proof.Lower.SliceRefs.used_decl_prototyped hs hdm hu
-  obtain ⟨s₀, hs₀, hpre, hret, -⟩ := Proof.Common.sigOf?_callType hsig
-  have hvar : d.type.variadic = fty.variadic := Proof.Common.funCompat_variadic hc hdp hpr
-  have hd₀ : Lower.sigOf? Target.x86_64_linux d.type true = some s₀ := by
-    rw [Proof.Common.sigOf?_compat _ hc hdp hpr]; exact hs₀
-  have hnv : d.type.variadic = false → s₀ = sig := fun hv => by
-    rw [Frontend.Slice.callType_of_not_variadic (hvar ▸ hv), hs₀] at hsig
-    exact Option.some.inj hsig
-  refine ⟨d, hdm, s₀, sig, rfl, hu, hd₀, hpre, hret, hnv, ?_, hw, hr, hfl, hrfl⟩
-  cases hv : d.type.variadic with
-  | false =>
-    rw [← hnv hv]
-    have hk : d.body.isSome = true ∨ d.symbol ∈ C.usedSyms p := .inr hu
+  have hk : d.body.isSome = true ∨ d.symbol ∈ C.usedSyms p := .inr hu
+  rcases hpr with ⟨hdp, hpr⟩ | ⟨b, hb', hcomp⟩
+  · have hft' : funTy d = d.type := by
+      cases hbd : d.body with
+      | none => exact funTy_none hbd
+      | some b => rw [funTy_some hbd, Frontend.Slice.defType_of_prototyped hdp]
+    obtain ⟨s₀, hs₀, hpre, hret, -⟩ := Proof.Common.sigOf?_callType hsig
+    have hvar : d.type.variadic = fty.variadic := Proof.Common.funCompat_variadic hc hdp hpr
+    have hd₀ : Lower.sigOf? Target.x86_64_linux (funTy d) true = some s₀ := by
+      rw [hft', Proof.Common.sigOf?_compat _ hc hdp hpr]; exact hs₀
+    have hnv : d.type.variadic = false → s₀ = sig := fun hv => by
+      rw [Frontend.Slice.callType_of_not_variadic (hvar ▸ hv) hpr, hs₀] at hsig
+      exact Option.some.inj hsig
+    refine ⟨d, hdm, s₀, sig, rfl, hu, hd₀, hpre, hret, hnv, ?_, hw, hr, hfl, hrfl⟩
+    cases hv : d.type.variadic with
+    | false =>
+      rw [← hnv hv]
+      exact bounds_fun hb hdm hk (params_ok ht hdm hk) hd₀
+    | true =>
+      simp only [Frontend.Typed.callArity, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+        decide_eq_true_eq] at har
+      have hca := har.2.resolve_left (by rw [← hvar, hv]; decide)
+      simp only [Frontend.Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hft
+      rw [sigOf?_classes (fun q hq => (hft.1.2 q hq).imp_left Frontend.Typed.sigTyOk_slice) hsig]
+      have hcc := count_classes (Frontend.Slice.callType fty args).params
+      exact regsFit_of_counts (hcc.1 ▸ hca.1) (hcc.2 ▸ hca.2)
+  · have hs' : sigOf? Target.x86_64_linux (Frontend.Slice.defType d b) true = some sig := by
+      rw [Proof.Common.sigOf?_compat _ hcomp (by simp) (by simp)]; exact hsig
+    have hd₀ : Lower.sigOf? Target.x86_64_linux (funTy d) true = some sig := by rw [funTy_some hb']; exact hs'
+    refine ⟨d, hdm, sig, sig, rfl, hu, hd₀, List.prefix_refl _, rfl, fun _ => rfl, ?_, hw, hr, hfl, hrfl⟩
     exact bounds_fun hb hdm hk (params_ok ht hdm hk) hd₀
-  | true =>
-    simp only [Frontend.Typed.callArity, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
-      decide_eq_true_eq] at har
-    have hca := har.2.resolve_left (by rw [← hvar, hv]; decide)
-    simp only [Frontend.Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hft
-    rw [sigOf?_classes (fun q hq => (hft.1.2 q hq).imp_left Frontend.Typed.sigTyOk_slice) hsig]
-    have hcc := count_classes (Frontend.Slice.callType fty args).params
-    exact regsFit_of_counts (hcc.1 ▸ hca.1) (hcc.2 ▸ hca.2)
 
 theorem mfunc_named (hu : Lower.unit Target.x86_64_linux p true = .ok q) {d : FunctionDecl} (hd : d ∈ p.functions.toList)
     {b : FunctionBody} (hb : d.body = some b) :
@@ -1166,6 +1196,7 @@ theorem callDeclared_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.us
           (selectWith opt (middleAt oa q)).decls := by
         rw [(select_middleAt oa q).2.1, Proof.Lower.unit_decls hu]
         refine List.mem_filterMap.2 ⟨d, hd, ?_⟩
+        rw [funTy_none hb] at hsig
         simp [hb, hus, hsig]
       have hany : (selectWith opt (middleAt oa q)).decls.any (fun d' => d'.name == Lower.refOf d.symbol d.linkage &&
           (if d'.variadic then (d'.sig.params.map Mx.styKey).isPrefixOf (rs.map Mx.argKey)
@@ -1196,7 +1227,8 @@ variable {p : Ast.Program} {q : Lc.Unit} {o oa : Opts} {opt : List Rules.Rule}
 (`Opt.pre_middle`, with positive slot sizes from the lowering's
 `progExtra`). -/
 theorem pre_of_lower (hq : lower p = .ok q) : Proof.Opt.Pre (middle q) := by
-  have hx := Proof.Ssa.ssa_progExtra (Proof.Lower.lin_checks_of_lower (src_of_lower hq).1 hq).2
+  have hl := Proof.Lower.lin_checks_of_lower (src_of_lower hq).1 hq
+  have hx := Proof.Ssa.ssa_progExtra (Proof.Opt.progExtra_prune hl.1 hl.2)
   refine Proof.Opt.pre_middle (Proof.Lower.lower_lcOk hq) fun fn hfn d hd => ?_
   simp only [progExtra, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hx
   exact ((hx fn hfn).1 d hd).1

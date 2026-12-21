@@ -49,7 +49,7 @@ abbrev lvU (x : String) (l : SrcPos) : Expr := .mk (.var (.local x)) tU .lvalue 
 
 /-- The `int` constant `v` converted (`k`) to `unsigned`. -/
 abbrev cvI (k : ConvKind) (v : Int) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv k (.mk (.intConst v) tI .rvalue l₁) false false) tU .rvalue l₂
+  .mk (.conv k (.mk (.intConst v) tI .rvalue l₁) false false []) tU .rvalue l₂
 
 /-- `a = 0`. -/
 abbrev zeroA (l : List SrcPos) : Stmt :=

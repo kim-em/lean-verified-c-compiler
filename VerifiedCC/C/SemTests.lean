@@ -37,6 +37,11 @@ namespace VerifiedCC.C
 theorem PlugRed.of_plug {e r r' e' : RExpr} (hb : r.isBuiltin = false) (h : Plug e r r' e') : PlugRed e r r' e' := by
   rw [PlugRed, if_neg (by simp [hb])]; exact h
 
+/-- A `Plug` position, its result forgotten: `plugRet_plug`'s shape, for a
+proof that takes either (the `vla-alloca-plugret` mutant gives
+`Step.alloca` a `Plug` premise). -/
+theorem plug_ex {e r r' e' : RExpr} (h : Plug e r r' e') : ∃ e₁, Plug e r r' e₁ := ⟨_, h⟩
+
 /-- A `PlugRet` position is a `Plug` one. -/
 theorem plugRet_plug {e r r' e' : RExpr} (h : PlugRet e r r' e') : ∃ e₁, Plug e r r' e₁ := by
   induction h with
@@ -157,9 +162,9 @@ theorem popcount_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Fo
 /-- `sizeof` and `_Alignof` of a type are the constants the frontend
 computed (here `sizeof(long)` and `_Alignof(long)`, 8), and the operand
 is not evaluated. -/
-theorem sizeof_alignof_value (X : Ctx) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :
-    Red X (.src (.mk (.sizeofType (.mk (.int .long) {} none) 8) ty cat loc)) m (.val (.int 8) []) m ∧
-      Red X (.src (.mk (.alignofType (.mk (.int .long) {} none) 8) ty cat loc)) m (.val (.int 8) []) m :=
+theorem sizeof_alignof_value (X : Ctx) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) (e : Bool) :
+    Red X (.src (.mk (.sizeofType (.mk (.int .long) {} none) 8 e) ty cat loc)) m (.val (.int 8) []) m ∧
+      Red X (.src (.mk (.alignofType (.mk (.int .long) {} none) 8 e) ty cat loc)) m (.val (.int 8) []) m :=
   ⟨.sizeofType, .alignofType⟩
 
 /-- `__builtin_clz(0)` has no step: in the slice (`NodeInSlice`), it is
@@ -230,6 +235,7 @@ theorem unsupported_builtin_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualTy
   cases h with
   | unfold hk => cases hk
   | vmUnfold hk => cases hk
+  | allocaUnfold hb => simp [IsAlloca] at hb
 
 /-- A byte swap or bit count at a width outside this slice's set
 (`bitWidthOk`; here a 128-bit byte swap, which the frontend never gives)
@@ -246,6 +252,7 @@ theorem bswap128_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : 
   cases h with
   | unfold hk => cases hk
   | vmUnfold hk => cases hk
+  | allocaUnfold hb => simp [IsAlloca] at hb
 
 /-- A bit count at a width outside the slice's set (`.clz 16`) is stuck
 too: `kidsOf` does not unfold it, and with an evaluated operand it is not
@@ -260,6 +267,7 @@ theorem clz16_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : Val
   cases h with
   | unfold hk => cases hk
   | vmUnfold hk => cases hk
+  | allocaUnfold hb => simp [IsAlloca] at hb
 
 /-! ### Arrays (`int table[4]`, as in the shared two-unit fixture) -/
 
@@ -382,12 +390,35 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
 
 /-! ### Memories for the access tests -/
 
-/-- A live block 0 at `addr` (if revealed), of `size` bytes and alignment
-`align`, holding `byte`. -/
-def blk0 (size align : Nat) (kind : BlockKind) (owner : Owner) (addr : Option Nat) (shared : Bool)
+/-- The declared type `t` of a hand-built object of unit 0 on x86-64,
+for a type that needs no composite or enum table (`Linked.declTy`'s
+shape). -/
+def fixTy (t : QualType) : DeclTy :=
+  .declared { target := .x86_64_linux, unit := 0, comps := #[], enums := #[], type := t }
+
+/-- The integer type of kind `k`, with qualifiers `q`. -/
+def fxQ (k : IntKind) (q : Quals := {}) : QualType := .mk (.int k) q none
+/-- `t[n]`. -/
+def fxArr (t : QualType) (n : Nat) : QualType := .mk (.array t (.fixed n)) {} none
+/-- `t *`. -/
+def fxPtr (t : QualType) : QualType := .mk (.pointer t) {} none
+
+/-- The declared types the access tests' objects use most. -/
+def fxInt : DeclTy := fixTy (fxQ .int)
+def fxCInt : DeclTy := fixTy (fxQ .int { const := true })
+def fxChar : DeclTy := fixTy (fxQ .char)
+def fxLong : DeclTy := fixTy (fxQ .long)
+/-- `int[n]`. -/
+def fxInts (n : Nat) : DeclTy := fixTy (fxArr (fxQ .int) n)
+/-- `char[n]`, for an object that is a run of bytes. -/
+def fxBytes (n : Nat) : DeclTy := fixTy (fxArr (fxQ .char) n)
+
+/-- A live block 0 at `addr` (if revealed), of declared type `ty`, `size`
+bytes and alignment `align`, holding `byte`. -/
+def blk0 (ty : DeclTy) (size align : Nat) (kind : BlockKind) (owner : Owner) (addr : Option Nat) (shared : Bool)
     (byte : AByte := .int 0) : Block :=
   { size, align, contents := fun _ => byte, alive := true, addr, exposed := shared, born := 0, died := none, volatile := [],
-    shared, kind, owner }
+    shared, kind, owner, ty }
 
 def mem1 (blk : Block) : Mem := { blocks := fun b => if b = 0 then some blk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -413,7 +444,7 @@ theorem placement_one (blk : Block) (a : Nat) (h₁ : a % blk.align = 0) (h₂ :
     · simp [mem1, h] at hb
 
 /-- An unrevealed 8-byte `int` pair object, aligned to 4. -/
-def intObj : Mem := mem1 (blk0 8 4 (.object true) .unit none false)
+def intObj : Mem := mem1 (blk0 (fxInts 2) 8 4 (.object true) .unit none false)
 
 /-- An `int` access at offset 1 is misaligned in a placement (the block
 at 8), so it is undefined (C11 6.3.2.3p7). -/
@@ -426,12 +457,12 @@ theorem misaligned_int_ub (b off : Nat) : ¬ Mem.Resolve intObj (.blk 0 1) 4 4 b
 
 /-- A byte access at offset 1 is aligned in every placement. -/
 theorem byte_access_unaligned_ok : Mem.Resolve intObj (.blk 0 1) 1 1 0 1 :=
-  .blk (blk := blk0 8 4 (.object true) .unit none false) rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)
+  .blk (blk := blk0 (fxInts 2) 8 4 (.object true) .unit none false) rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)
 
 /-- Storing to a read-only object (a `const` global) is undefined (C11
 6.7.3p6). -/
 theorem store_readonly_ub (b off : Nat) (m' : Mem) :
-    ¬ Mem.Store (mem1 (blk0 4 4 (.object false) .unit none false)) (.int 4 true) 4 (.blk 0 0) (.int 1) b off m' := by
+    ¬ Mem.Store (mem1 (blk0 fxCInt 4 4 (.object false) .unit none false)) (.int 4 true) 4 (.blk 0 0) (.int 1) b off m' := by
   intro h
   cases h with
   | mk hr hb hw _ =>
@@ -449,7 +480,7 @@ theorem bool_two_ub (m m' : Mem) (v : Val) : ¬ Mem.Decode m .bool [.int 2] m' v
   | indet _ _ _ hb => simp [Mem.intBytes, Mem.intByte] at hb
 
 /-- An `int` object revealed at `2 ^ 32`. -/
-def highObj : Mem := mem1 (blk0 4 4 (.object true) .unit (some 4294967296) true)
+def highObj : Mem := mem1 (blk0 fxInt 4 4 (.object true) .unit (some 4294967296) true)
 
 /-- Converting a pointer whose address does not fit `int` to `int` is
 undefined (C11 6.3.2.3p6): no conversion. -/
@@ -478,7 +509,7 @@ theorem ptrToInt_out_of_range_ub (m' : Mem) (v : Val) :
 
 /-- Two live objects, 0 and 1. -/
 def twoObjs : Mem :=
-  { blocks := fun b => if b ≤ 1 then some (blk0 4 4 (.object true) .unit none false) else none, next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b ≤ 1 then some (blk0 fxInt 4 4 (.object true) .unit none false) else none, next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `&x < &y` for distinct objects is undefined (C11 6.5.8p5); within
 one object it is defined. -/
@@ -604,7 +635,7 @@ theorem env_alloc_shared (m' : Mem) (h : Mem.EnvOps EnvSpec.any.imageArea Mem.em
     exact ⟨_, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- A unit object, shared, at 16. -/
-def sharedUnitObj : Mem := mem1 (blk0 4 4 (.object true) .unit (some 16) true)
+def sharedUnitObj : Mem := mem1 (blk0 fxInt 4 4 (.object true) .unit (some 16) true)
 
 /-- The environment may not free the units' objects: no `EnvOps`, and a
 contract violation. -/
@@ -640,7 +671,7 @@ theorem contract_rejects_ret (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (m 
 
 /-- The startup-like memory of `L2` with `add`'s block not shared. -/
 def addUnshared : Mem :=
-  { blocks := fun b => if b = 2 then some (blk0 1 1 (.function (some 1) "add") .unit none false) else none,
+  { blocks := fun b => if b = 2 then some (blk0 .untyped 1 1 (.function (some 1) "add") .unit none false) else none,
     next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The environment can call only functions shared with it. -/

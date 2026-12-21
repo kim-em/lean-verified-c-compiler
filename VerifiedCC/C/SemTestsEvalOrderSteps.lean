@@ -142,14 +142,14 @@ def aW : Act := { unit := 0, fn := default, body := default, locals := fun _ => 
 /-- A startup block of the unit's: `n` zero bytes (a tentative
 definition, C17 6.9.2p2, 6.7.9p10), shared, exposed and at its load
 address `addr`, as an external object is (`InitMem`). -/
-def zeroBlk (n al addr : Nat) : Block :=
+def zeroBlk (n al addr : Nat) (ty : DeclTy) : Block :=
   { size := n, align := al, contents := fun i => (List.replicate n (.int 0 : AByte)).getD i .undef, alive := true,
     addr := some addr, exposed := true, born := 0, died := none, shared := true, kind := .object true,
-    owner := .unit, volatile := [] }
+    owner := .unit, volatile := [], ty := ty }
 
 /-- `g` (block 0, `g.i` zero) and `a` (block 1, zeros). -/
-def gBlk : Block := zeroBlk 4 4 4096
-def aBlk : Block := zeroBlk 16 16 8192
+def gBlk : Block := zeroBlk 4 4 4096 (LW.declTy 0 wTy)
+def aBlk : Block := zeroBlk 16 16 8192 (LW.declTy 0 aTy)
 def m0 : Mem :=
   { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some aBlk else none, next := 2, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -163,14 +163,14 @@ theorem m0_init : InitMem LW m0 := by
     intro b blk hb
     rcases b with _ | _ | b <;> simp [m0, gBlk, aBlk, zeroBlk] at hb <;> subst hb <;> simp
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | _ | b
     · cases h
-      exact ⟨gBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide), rfl, rfl, rfl⟩
+      exact ⟨gBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide) rfl, rfl, rfl, rfl⟩
     · cases h
-      exact ⟨aBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide), rfl, rfl, rfl⟩
+      exact ⟨aBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide) rfl, rfl, rfl, rfl⟩
     · simp at h
   · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | _ | b <;> simp [m0] at h1 h2 <;> omega
   · intro b h; rcases b with _ | _ | b <;> simp [m0] at h ⊢
@@ -179,6 +179,7 @@ theorem m0_init : InitMem LW m0 := by
     rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> simp only [gBlk, aBlk, zeroBlk, true_iff]
     · exact .sym (s := ⟨none, "g"⟩) (by rw [hs]; rfl) rfl
     · exact .sym (s := ⟨none, "a"⟩) (by rw [hs]; rfl) rfl
+  · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
@@ -192,13 +193,13 @@ def incGiN : ExprNode := .incDec false true giE (.signed 32) intTy false
 /-- `g.b[g.i++]`: the decay of `g.b`, plus the index, its indirection, and
 the load, promoted to `int`. -/
 def gbE : Ast.Expr := ex (.member gV 1 1) (.mk (.array charTy (.fixed 4)) {} none)
-def decayGbN : ExprNode := .conv .arrayDecay gbE false false
+def decayGbN : ExprNode := .conv .arrayDecay gbE false false []
 def addGbN : ExprNode := .ptrAdd (rv decayGbN (ptrTo charTy)) (rv incGiN intTy) 1 false
 def derefGbN : ExprNode := .deref (rv addGbN (ptrTo charTy)) true
-def loadGbN : ExprNode := .conv .lvalue (ex derefGbN charTy) false false
-def promoN : ExprNode := .conv .intPromotion (rv loadGbN charTy) false false
+def loadGbN : ExprNode := .conv .lvalue (ex derefGbN charTy) false false []
+def promoN : ExprNode := .conv .intPromotion (rv loadGbN charTy) false false []
 /-- `a[g.b[g.i++]]++`. -/
-def decayAN : ExprNode := .conv .arrayDecay aV false false
+def decayAN : ExprNode := .conv .arrayDecay aV false false []
 def addAN : ExprNode := .ptrAdd (rv decayAN (ptrTo intTy)) (rv promoN intTy) 4 false
 def derefAN : ExprNode := .deref (rv addAN (ptrTo intTy)) true
 def incAN : ExprNode := .incDec false true (ex derefAN intTy) (.signed 32) intTy false
@@ -206,7 +207,7 @@ def incAN : ExprNode := .incDec false true (ex derefAN intTy) (.signed 32) intTy
 def zeroE : Ast.Expr := rv (.intConst 0) intTy
 def add0N : ExprNode := .ptrAdd (rv decayAN (ptrTo intTy)) zeroE 4 false
 def deref0N : ExprNode := .deref (rv add0N (ptrTo intTy)) true
-def load0N : ExprNode := .conv .lvalue (ex deref0N intTy) false false
+def load0N : ExprNode := .conv .lvalue (ex deref0N intTy) false false []
 /-- `a[g.b[g.i++]]++ + a[0]`. -/
 def plusN : ExprNode := .arith .add (.signed 32) (rv incAN intTy) (rv load0N intTy) false
 def fullE : Ast.Expr := rv plusN intTy
@@ -219,7 +220,7 @@ open Lean Elab Tactic VerifiedCC.C.SemTestsSmallGapsFrontend
 /-- `e` with its source positions dropped, for the nodes of `fullE`. -/
 partial def noLoc : Ast.Expr → Ast.Expr
   | .mk n ty cat _ => .mk (match n with
-    | .conv k e a b => .conv k (noLoc e) a b
+    | .conv k e a b _ => .conv k (noLoc e) a b []
     | .arith o k a b f => .arith o k (noLoc a) (noLoc b) f
     | .ptrAdd a b sz s => .ptrAdd (noLoc a) (noLoc b) sz s
     | .deref e s => .deref (noLoc e) s

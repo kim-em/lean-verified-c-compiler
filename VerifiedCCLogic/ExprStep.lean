@@ -16,6 +16,12 @@ kind of step: a silent `Step.exprStep` that leaves the memory as it is,
 to another partly evaluated tree of smaller work (`step_PE`), and it has
 one (`step_PE_exists`). So it evaluates silently to its value
 (`exec_PE`).
+
+The steps of an expression whose redexes are `InertA` (as `Inert`, but
+a node on structure or union values allowed when it has a step after
+any further revealing of addresses, so that `Step.exprAggUB` does not
+apply) are ordinary `Red` steps (`step_inertA`); an `Inert` redex is
+`InertA` (`Inert.toA`), so `step_inert` is a case of it.
 -/
 
 namespace VerifiedCC.Logic
@@ -72,13 +78,31 @@ theorem plugRet_PE {X : Ctx} {m : Mem} {r r₀ x r' : RExpr} (hp : PlugRet r r�
       match i, hk with
       | 0, hk => simp at hk; subst hk; exact ih ha
       | 1, hk => simp at hk; subst hk; exact ih hb
+    | member _ hk' =>
+      match i, hk with
+      | 0, hk => simp at hk; subst hk; exact ih hk'
+    | mload _ hk' =>
+      match i, hk with
+      | 0, hk => simp at hk; subst hk; exact ih hk'
+    | mpload _ hk' =>
+      match i, hk with
+      | 0, hk => simp at hk; subst hk; exact ih hk'
+    | addrOf _ hk' =>
+      match i, hk with
+      | 0, hk => simp at hk; subst hk; exact ih hk'
+    | pconv _ hk' =>
+      match i, hk with
+      | 0, hk => simp at hk; subst hk; exact ih hk'
+    | pcast _ hk' =>
+      match i, hk with
+      | 0, hk => simp at hk; subst hk; exact ih hk'
   | seqd _ _ => intro e he; cases he
   | pend _ _ => intro e he; cases he
 
 /-- A partly evaluated read is of a non-volatile integer or pointer
 lvalue. -/
-theorem PE.load_ty {X : Ctx} {m : Mem} {e₀ e : Ast.Expr} {cst fe : Bool} {ty : QualType} {kids : List RExpr}
-    (h : PE X m e₀ (.op (.conv .lvalue e cst fe) ty kids)) :
+theorem PE.load_ty {X : Ctx} {m : Mem} {e₀ e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {kids : List RExpr}
+    (h : PE X m e₀ (.op (.conv .lvalue e cst fe rp) ty kids)) :
     e.ty.quals.volatile = false ∧ ((∃ ik, e.ty.ty = .int ik) ∨ ∃ q, e.ty.ty = .pointer q) := by
   cases h with
   | load hpv _ =>
@@ -96,15 +120,24 @@ theorem PE.load_ty {X : Ctx} {m : Mem} {e₀ e : Ast.Expr} {cst fe : Bool} {ty :
     obtain ⟨hit, -⟩ := dload_facts hpv
     obtain ⟨ik, htk, _, htv⟩ := intTy_ty hit
     exact ⟨by simpa [Ast.Expr.ty] using htv, .inl ⟨ik, by simpa [Ast.Expr.ty] using htk⟩⟩
+  | mload hpv _ =>
+    obtain ⟨hit, -⟩ := mload_facts hpv
+    obtain ⟨ik, htk, _, htv⟩ := intTy_ty hit
+    exact ⟨by simpa [Ast.Expr.ty] using htv, .inl ⟨ik, by simpa [Ast.Expr.ty] using htk⟩⟩
+  | mpload hpv _ =>
+    obtain ⟨hpt, -⟩ := mpload_facts hpv
+    obtain ⟨q', htq, htv⟩ := ptrTy_ty hpt
+    exact ⟨by simpa [Ast.Expr.ty] using htv, .inr ⟨q', by simpa [Ast.Expr.ty] using htq⟩⟩
 
 theorem PE.not_src_stmtExpr {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {xs body v ty cat loc}
     (h : PE X m e₀ (.src (.mk (.stmtExpr xs body v) ty cat loc))) : False := by
   cases h with
   | src hg =>
-    rcases hg with hv | ⟨_, _, _, heq, _⟩ | hv | ⟨_, _, _, _, heq, _⟩
+    rcases hg with hv | ⟨_, _, _, heq, _⟩ | hv | ⟨_, _, _, _, heq, _⟩ | ⟨_, _, _, _, _, heq, _⟩
     · simp [pureVal] at hv
     · cases heq
     · simp [ptrVal] at hv
+    · cases heq
     · cases heq
 
 theorem not_callStep {L : Linked} {E : EnvSpec} {log : List Event} {m : Mem} {e : Ast.Expr} {r : RExpr}
@@ -126,10 +159,16 @@ theorem PE.not_volRedex {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {r : RExpr} (h : P
   | pload hpv hk =>
     have := (PE.pload hpv hk).load_ty.1
     rcases hk.var_cases with rfl | ⟨_, _, rfl⟩ <;> simp [VolRedex, this] at hvr
-  | @conv k _ _ _ _ _ _ _ hk₁ => revert hvr hk₁; cases k <;> simp [VolRedex, intConvKind]
+  | @conv k _ _ _ _ _ _ _ _ hk₁ => revert hvr hk₁; cases k <;> simp [VolRedex, intConvKind]
   | dload hpv hk =>
     have := (PE.dload hpv hk).load_ty.1
     rcases hk.deref_cases with rfl | ⟨_, rfl, -⟩ | ⟨_, _, _, _, rfl⟩ <;> simp [VolRedex, this] at hvr
+  | mload hpv hk =>
+    have := (PE.mload hpv hk).load_ty.1
+    rcases hk.member_cases with rfl | ⟨_, rfl, -⟩ | ⟨_, _, _, _, rfl⟩ <;> simp [VolRedex, this] at hvr
+  | mpload hpv hk =>
+    have := (PE.mpload hpv hk).load_ty.1
+    rcases hk.member_cases with rfl | ⟨_, rfl, -⟩ | ⟨_, _, _, _, rfl⟩ <;> simp [VolRedex, this] at hvr
   | _ => simp [VolRedex] at hvr
 
 theorem PE.not_atomicStep {X Y : Ctx} {m : Mem} {e₀ : Ast.Expr} {r : RExpr} (h : PE X m e₀ r)
@@ -155,11 +194,20 @@ theorem PE.not_aggNodeIn {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {n ty kids} (h : 
     obtain ⟨-, ⟨ik, htk⟩ | ⟨q, htk⟩⟩ := (PE.load hpv hk).load_ty <;> simp [AggNodeIn, htk] at hagg
   | pload hpv hk =>
     obtain ⟨-, ⟨ik, htk⟩ | ⟨q, htk⟩⟩ := (PE.pload hpv hk).load_ty <;> simp [AggNodeIn, htk] at hagg
-  | @conv k _ _ _ _ _ _ _ hk₁ hv =>
+  | @conv k _ _ _ _ _ _ _ _ hk₁ hv =>
     obtain ⟨⟨ie, hie⟩, ⟨k₂, htk⟩, -⟩ := conv_facts hk₁ hv
     revert hagg hk₁; cases k <;> simp [AggNodeIn, intConvKind, hie]
   | dload hv hk =>
     obtain ⟨-, ⟨ik, htk⟩ | ⟨q, htk⟩⟩ := (PE.dload hv hk).load_ty <;> simp [AggNodeIn, htk] at hagg
+  | mload hv hk =>
+    obtain ⟨-, ⟨ik, htk⟩ | ⟨q, htk⟩⟩ := (PE.mload hv hk).load_ty <;> simp [AggNodeIn, htk] at hagg
+  | mpload hv hk =>
+    obtain ⟨-, ⟨ik, htk⟩ | ⟨q, htk⟩⟩ := (PE.mpload hv hk).load_ty <;> simp [AggNodeIn, htk] at hagg
+  | member hv =>
+    obtain ⟨q, hq⟩ := isSome_iff'.mp hv
+    obtain ⟨q₀, hq₀, -⟩ := locVal_member_inv hq
+    rcases locVal_cases hq₀ with ⟨_, _, _, _, rfl, -⟩ | ⟨_, _, _, _, rfl, -⟩ | ⟨_, _, _, _, _, rfl⟩ <;>
+      simp [AggNodeIn, Ast.Expr.cat] at hagg
   | _ => simp [AggNodeIn] at hagg
 
 theorem PE.not_volRMW {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {r : RExpr} (h : PE X m e₀ r) {T P m₀ evs r' m'}
@@ -171,7 +219,7 @@ theorem PE.not_volRMWRedex {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {r : RExpr} (h 
   cases h with
   | load _ hk => rcases hk.var_cases with rfl | ⟨_, _, rfl⟩ <;> simp [VolRMWRedex] at hvr
   | pload _ hk => rcases hk.var_cases with rfl | ⟨_, _, rfl⟩ <;> simp [VolRMWRedex] at hvr
-  | @conv k _ _ _ _ _ _ _ hk₁ => revert hvr hk₁; cases k <;> simp [VolRMWRedex, intConvKind]
+  | @conv k _ _ _ _ _ _ _ _ hk₁ => revert hvr hk₁; cases k <;> simp [VolRMWRedex, intConvKind]
   | _ => simp [VolRMWRedex] at hvr
 
 /-- **The steps of a partly evaluated expression.** -/
@@ -304,11 +352,51 @@ theorem PE.inert {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} {r : RExpr} (h 
   notUB := h.not_redUB
   slice := progress_slice (cellsEq_refl m) h
 
-/-- **The steps of an expression whose every redex is inert**: ordinary
-`Red` steps. -/
-theorem step_inert {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont} {a : Act}
+/-! ### Redexes whose structure nodes have steps -/
+
+/-- As `Inert`, but a node on structure or union values (`AggNodeIn`)
+is allowed when, with its operands evaluated, it has a step in every
+memory with more addresses revealed (`Mem.RevealMore`), so that
+`Step.exprAggUB` does not apply. -/
+structure InertA (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop where
+  notBuiltin : r.isBuiltin = false
+  notCall : ∀ fn args fty gen ty kids, r ≠ .op (.call fn args fty gen) ty kids
+  notVol : ∀ m₀ ev r' m', ¬ VolStep L r m₀ ev r' m'
+  notVolRedex : ¬ VolRedex L.target r
+  notAtomic : ∀ Y m₀ acc r' m', ¬ AtomicStep Y r m₀ acc r' m'
+  notAtomicVol : ∀ a' m₀ ev r' m', ¬ AtomicVolStep L a' r m₀ ev r' m'
+  notAtomicRedex : ¬ AtomicRedex L.target r
+  notAtomicUBSome : ∀ Y m₀, ¬ AtomicUBSome Y r m₀
+  aggStep : ∀ n ty kids, r = .op n ty kids → (∀ k ∈ kids, k.done.isSome) →
+    AggNodeIn L.target (L.comps a.unit) n ty kids → ∀ m₁, Mem.RevealMore m m₁ →
+    ∃ r' m', Red ⟨L, a⟩ r m₁ r' m'
+  notStmtExpr : ∀ xs body v ty cat loc, r ≠ .src (.mk (.stmtExpr xs body v) ty cat loc)
+  notVolRMW : ∀ T P m₀ evs r' m', ¬ VolRMW T P r m₀ evs r' m'
+  notVolRMWRedex : ¬ VolRMWRedex L.target r
+  notUB : ¬ RedUB ⟨L, a⟩ r m
+  slice : RedInSlice L.target r → ∃ r' m', Red ⟨L, a⟩ r m r' m'
+
+theorem Inert.toA {L : Linked} {a : Act} {m : Mem} {r : RExpr} (h : Inert L a m r) : InertA L a m r where
+  notBuiltin := h.notBuiltin
+  notCall := h.notCall
+  notVol := h.notVol
+  notVolRedex := h.notVolRedex
+  notAtomic := h.notAtomic
+  notAtomicVol := h.notAtomicVol
+  notAtomicRedex := h.notAtomicRedex
+  notAtomicUBSome := h.notAtomicUBSome
+  aggStep := fun n ty kids he _ hagg => absurd hagg (h.notAgg n ty kids he)
+  notStmtExpr := h.notStmtExpr
+  notVolRMW := h.notVolRMW
+  notVolRMWRedex := h.notVolRMWRedex
+  notUB := h.notUB
+  slice := h.slice
+
+/-- **The steps of an expression whose every redex is `InertA`**:
+ordinary `Red` steps. -/
+theorem step_inertA {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont} {a : Act}
     {stk : List Frame} {m : Mem}
-    (hp : ∀ r₀ x r', Plug r r₀ x r' → Inert L a m r₀) (hpr : ∀ r₀ x r', PlugRet r r₀ x r' → Inert L a m r₀)
+    (hp : ∀ r₀ x r', Plug r r₀ x r' → InertA L a m r₀) (hpr : ∀ r₀ x r', PlugRet r r₀ x r' → InertA L a m r₀)
     (hnc : ¬ ExprConflict r) (hd : r.done = none) (hc : NotAsm c)
     {l : Option Event} {s : State} (hs : Step L E log (.expr r c k a stk m) l s) :
     l = none ∧ ∃ r₀ x r' m', Plug r r₀ x r' ∧ Red ⟨L, a⟩ r₀ m x m' ∧ s = .expr r' c k a stk m' := by
@@ -346,12 +434,24 @@ theorem step_inert {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c 
   case atomicUBSome => exact (hp _ _ _ ‹Plug _ _ _ _›).notAtomicUBSome _ _ ‹AtomicUBSome _ _ _›
   case callUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notCall _ _ _ _ _ _ rfl
   case callPreUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notCall _ _ _ _ _ _ rfl
-  case exprAggUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notAgg _ _ _ rfl ‹AggNodeIn _ _ _ _ _›
+  case exprAggUB =>
+    exact ‹¬ ∃ _ _, _› ((hp _ _ _ ‹Plug _ _ _ _›).aggStep _ _ _ rfl ‹∀ k ∈ _, _› ‹AggNodeIn _ _ _ _ _› _
+      ‹Mem.RevealMore _ _›)
   case stmtExprS => exact (hp _ _ _ ‹Plug _ _ _ _›).notStmtExpr _ _ _ _ _ _ rfl
   case stmtExprUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notStmtExpr _ _ _ _ _ _ rfl
   case volRMW => exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).notVolRMW _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _›
   case volRMWReadConflictUB =>
     exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).notVolRMW _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _›
   case volRMWUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notVolRMWRedex ‹VolRMWRedex _ _›
+
+/-- **The steps of an expression whose every redex is inert**: ordinary
+`Red` steps (`step_inertA`, an inert redex having no structure node). -/
+theorem step_inert {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont} {a : Act}
+    {stk : List Frame} {m : Mem}
+    (hp : ∀ r₀ x r', Plug r r₀ x r' → Inert L a m r₀) (hpr : ∀ r₀ x r', PlugRet r r₀ x r' → Inert L a m r₀)
+    (hnc : ¬ ExprConflict r) (hd : r.done = none) (hc : NotAsm c)
+    {l : Option Event} {s : State} (hs : Step L E log (.expr r c k a stk m) l s) :
+    l = none ∧ ∃ r₀ x r' m', Plug r r₀ x r' ∧ Red ⟨L, a⟩ r₀ m x m' ∧ s = .expr r' c k a stk m' :=
+  step_inertA (fun _ _ _ h => (hp _ _ _ h).toA) (fun _ _ _ h => (hpr _ _ _ h).toA) hnc hd hc hs
 
 end VerifiedCC.Logic

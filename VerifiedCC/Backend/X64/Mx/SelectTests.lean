@@ -115,13 +115,22 @@ def incB : Cfg.Block :=
     body := [.op (.load (ti 0) (.slot 0) 4 .plain), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
     term := .ret (some ⟨.cint, .temp (ti 1)⟩) }
 
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
 def incF : Cfg.Func :=
   { name := { name := "inc" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0, blocks := [(0, incB)] }
+    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }], params := [(0, .cint)], entry := 0, blocks := [(0, incB)] }
 
 def incMx : Mx.Func :=
   { name := { name := "inc" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(.b32, paramReg 0)], entry := 1,
+    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }], params := [(.b32, paramReg 0)], entry := 1,
     blocks := [
       (1, { params := [],
             body := [.store .b32 { base := .slot 0 } (.reg (paramReg 0))],
@@ -150,11 +159,11 @@ def incMxU : Mx.Unit := { selectWith [] incU with funcs := [incMx] }
           term := .ret (some (.b32, tempReg (ti 1))) })] }]
 
 /-- `inc`'s frame: 16 bytes, slot 0 at `B - 16`. -/
-def fr : FrameLayout := { size := 16, slotOff := fun s => if s = 0 then some 16 else none }
+def fr : FrameLayout := { size := 16, outArea := 0, slotOff := fun s => if s = 0 then some 16 else none }
 
 def FL : FlatLayout :=
   { symAddr := fun s => if s = ⟨none, "inc"⟩ then some 0x1000 else none,
-    frame := fun s => if s = ⟨none, "inc"⟩ then some fr else none, stackLo := 0x100, top := 0x400 }
+    frame := fun s => if s = ⟨none, "inc"⟩ then some fr else none, stackLo := 0x100, top := 0x400, vols := [] }
 
 def mem0 : FMem := fun x => if 0x100 ≤ x ∧ x < 0x400 then some 0 else none
 
@@ -282,7 +291,7 @@ def undefU : Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], 
 
 def FLu : FlatLayout :=
   { symAddr := fun s => if s = ⟨none, "u"⟩ then some 0x1000 else none,
-    frame := fun s => if s = ⟨none, "u"⟩ then some fr else none, stackLo := 0x100, top := 0x400 }
+    frame := fun s => if s = ⟨none, "u"⟩ then some fr else none, stackLo := 0x100, top := 0x400, vols := [] }
 
 def Lu := lts [undefU] FLu (.windows FLu)
 
@@ -632,15 +641,15 @@ def optB : Cfg.Block :=
 
 def optF : Cfg.Func :=
   { name := { name := "opt" }, sig := { params := [.cint, .ptr, .offset], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [] }, { id := 1, size := 8, align := 8, volatile := [] },
-      { id := 2, size := 8, align := 8, volatile := [] }],
+    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }, { id := 1, size := 8, align := 8, volatile := [], type := slotTy 8 },
+      { id := 2, size := 8, align := 8, volatile := [], type := slotTy 8 }],
     params := [(0, .cint), (1, .ptr), (2, .offset)], entry := 0, blocks := [(0, optB)] }
 
 def optU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [optF] }
 
 /-- The options of a unit compiled at `lvl` (`Opts.optLevel`). -/
 def optsAt (lvl : Compile.OptLevel) : Compile.Opts :=
-  { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic, optLevel := lvl }
+  { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic, optLevel := lvl }
 
 /-- The code the pipeline's selection (`selectFor`) gives at `-O1`. -/
 def optCode : List Mx.Instr := (selectFor (optsAt .O1) optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)
@@ -838,7 +847,7 @@ def allB : Cfg.Block :=
 
 def allF : Cfg.Func :=
   { name := { name := "all" }, sig := { params := [.cint, .ptr], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [] }, { id := 1, size := 4, align := 4, volatile := [] }, { id := 2, size := 8, align := 8, volatile := [] }],
+    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }, { id := 1, size := 4, align := 4, volatile := [], type := slotTy 4 }, { id := 2, size := 8, align := 8, volatile := [], type := slotTy 8 }],
     params := [(0, .cint), (2, .ptr)], entry := 1,
     blocks := [(0, allB), (1, { params := [], body := [], term := .jump ⟨0, [⟨.cint, .temp (ti 1)⟩]⟩ }),
       (2, { params := [], body := [], term := .ret (some ⟨.cint, .temp (ti 1)⟩) }),
@@ -877,7 +886,7 @@ condition's `setcc`) and block 1's instruction (the addition) both write
 scratch registers. -/
 def twoF : Cfg.Func :=
   { name := { name := "two" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0,
+    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }], params := [(0, .cint)], entry := 0,
     blocks := [
       (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 .plain)],
             term := .branch (.cmp .lt (.temp (ti 0)) (.const 3)) ⟨1, []⟩ ⟨1, []⟩ }),
@@ -895,7 +904,7 @@ argument) and a jump (its edge argument), each followed by another tile
 that writes scratch. -/
 def callJumpF : Cfg.Func :=
   { name := { name := "cj" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0,
+    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }], params := [(0, .cint)], entry := 0,
     blocks := [
       (0, { params := [],
             body := [.op (.load (ti 0) (.slot 0) 4 .plain),
@@ -916,7 +925,7 @@ scratch register), and block 2, after it in block order, writes scratch
 too. -/
 def retF : Cfg.Func :=
   { name := { name := "r" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0,
+    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }], params := [(0, .cint)], entry := 0,
     blocks := [
       (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 .plain)],
             term := .branch (.temp (ti 0)) ⟨1, []⟩ ⟨2, []⟩ }),
@@ -932,7 +941,7 @@ argument is moved into a scratch register, and block 2, the false
 edge's target, writes scratch too. -/
 def branchF : Cfg.Func :=
   { name := { name := "b" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0,
+    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }], params := [(0, .cint)], entry := 0,
     blocks := [
       (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 .plain)],
             term := .branch (.temp (ti 0)) ⟨1, [⟨.cint, .const 1⟩]⟩ ⟨2, [⟨.cint, .const 2⟩]⟩ }),
@@ -948,7 +957,7 @@ chunk, then five 1-byte chunks, each through its own scratch register),
 then another addition. -/
 def copyF : Cfg.Func :=
   { name := { name := "c" }, sig := { params := [.ptr, .ptr], ret := some .cint },
-    slots := [{ id := 0, size := 8, align := 8, volatile := [] }, { id := 1, size := 8, align := 8, volatile := [] }],
+    slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }, { id := 1, size := 8, align := 8, volatile := [], type := slotTy 8 }],
     params := [(0, .ptr), (1, .ptr)], entry := 0,
     blocks := [
       (0, { params := [],
@@ -1004,10 +1013,10 @@ theorem regs_disjoint : tempReg (⟨0⟩ : Temp .cint) ≠ tempReg (⟨0⟩ : Te
 def dummyF : Mx.Func :=
   { name := { name := "d" }, sig := { params := [], ret := none }, slots := [], params := [], entry := 0, blocks := [] }
 
-def dummyFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0, top := 0 }
+def dummyFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0, top := 0, vols := [] }
 
 def dummyAct (ρ : Regs) : Act :=
-  { unit := 0, fn := dummyF, base := 0, frame := { size := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
+  { unit := 0, fn := dummyF, base := 0, frame := { size := 0, outArea := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
     heap := [] }
 
 /-- Run straight-line code from registers `ρ` (no memory access). -/

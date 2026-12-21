@@ -254,7 +254,7 @@ no completion. -/
 theorem ptrStage_stuck {cs cs' : List St} {i : Instr} {ρ' : Cfg.Temps} {m' : C.Mem} {p : C.Ptr}
     {fp : C.Footprint} {b off : Nat} (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
     (h : PtrStage G ρ n a al sz x m₁ δ cs ρ' m') (hc : cs = .instr i :: cs')
-    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m' ρ'' m'') : ¬ PTail r δ sz p fp al b off m₁ x := by
+    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m' ρ'' m'') (hnv : NoVolMem m₁) : ¬ PTail r δ sz p fp al b off m₁ x := by
   rintro ⟨q, q', m₂, rfl, hpa, hst, -⟩
   apply hn
   have hld := ptrStage_loaded h
@@ -284,7 +284,7 @@ theorem ptrStage_stuck {cs cs' : List St} {i : Instr} {ρ' : Cfg.Temps} {m' : C.
     obtain ⟨rfl, rfl⟩ := hc
     rename_i q₀' hpa₀
     cases ptrAdd_det hpa hpa₀
-    exact ⟨_, _, .store (by rw [← eval_agree hag _ hra]; exact ha) hx hst⟩
+    exact ⟨_, _, .store (by rw [← eval_agree hag _ hra]; exact ha) hx hst ((noVolMem_commitAdd hnv _ _).hit _ _ _)⟩
 
 /-- **The lowered store of the stages**: the lowered memory after it is
 the store of the computed pointer into the memory after the `ptrAdd`. -/
@@ -344,7 +344,7 @@ abbrev ptrIncRedex (pre inc : Bool) (l : Ast.Expr) (sz : Nat) (ty : QualType) (p
 against the writes of `i`): undefined. -/
 theorem ptrCompound_conflict (hT : L.target = T) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T l.ty = some (.ptr, al)) (hl : m.Load .ptr al p b off m₁ x)
-    (hnc : ¬ C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.lvRepr l, .plain⟩ f₂) :
+    (hnc : ¬ C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, .plain⟩ f₂) :
     C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
   subst hT
   refine .inl ⟨⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩, ?_⟩
@@ -361,8 +361,8 @@ theorem ptrCompound_conflict (hT : L.target = T) (hv : l.ty.quals.volatile = fal
 
 /-- **`p += i` is undefined** if the load's result has no completion. -/
 theorem ptrCompound_wrong (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.lvRepr l, .plain⟩ f₂)
-    (hl : m.Load .ptr al p b off m₁ x) (ht : ¬ PTail (C.lvRepr l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ x) :
+    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, .plain⟩ f₂)
+    (hl : m.Load .ptr al p b off m₁ x) (ht : ¬ PTail (C.MemberRepr m b off l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ x) :
     C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
   subst hT
   exact (combinedLoadUB ⟨L, A⟩).ptrCompound hw hpos hv hacc hnc hl ht
@@ -371,7 +371,7 @@ theorem ptrCompound_wrong (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) 
 completion. -/
 theorem ptrIncDec_wrong (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T l.ty = some (.ptr, al)) (hl : m.Load .ptr al p b off m₁ x)
-    (ht : ¬ PTail (C.lvRepr l) (if inc then 1 else -1) sz p fp al b off m₁ x) :
+    (ht : ¬ PTail (C.MemberRepr m b off l) (if inc then 1 else -1) sz p fp al b off m₁ x) :
     C.RedWrong ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m := by
   subst hT
   exact (combinedLoadUB ⟨L, A⟩).ptrIncDec hw hpos hv hacc hl ht
@@ -381,17 +381,17 @@ the combined step, with the memory after the lowered store; or the redex
 is undefined. Its value is the stored pointer. -/
 theorem ptrCompound_store {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
     (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.lvRepr l, .plain⟩ f₂)
+    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, .plain⟩ f₂)
     (hl : m.Load .ptr al p b off m₁ x) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
     (h : PtrStage G ρ n a al sz x m₁ (if sub then -y else y) cs ρ' m') (hc : cs = [.instr ins])
     (hs : InstrStep G ρ' ins m' ρ'' m₂) :
     (ρ'' = ρ' ∧ ∃ xt q', cs = [.instr (.store a (.temp (⟨xt⟩ : Temp .ptr)) al)] ∧
       (Expr.temp (⟨xt⟩ : Temp .ptr)).eval G ρ' = some (.ptr q') ∧
       C.Red ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m
-        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, C.lvRepr l, .plain⟩, ⟨true, b, off, 8, false, false, C.lvRepr l, .plain⟩])) m₂) ∨
+        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, C.MemberRepr m b off l, .plain⟩, ⟨true, b, off, 8, false, false, C.MemberRepr m b off l, .plain⟩])) m₂) ∨
       C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
   obtain ⟨rfl, xt, q, q', b', off', hx, rfl, hpa, hst, hcs⟩ := ptrStage_store ha hra h hc hs
-  by_cases ht : PTail (C.lvRepr l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ (.ptr q)
+  by_cases ht : PTail (C.MemberRepr m b off l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ (.ptr q)
   · obtain ⟨q₀, q₀', m₂', hq, hpa', hst', hwc⟩ := ht
     cases hq
     cases ptrAdd_det hpa hpa'
@@ -412,10 +412,10 @@ theorem ptrIncDec_store {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' 
     (ρ'' = ρ' ∧ ∃ xt q q', cs = [.instr (.store a (.temp (⟨xt⟩ : Temp .ptr)) al)] ∧
       (Expr.temp (⟨xt⟩ : Temp .ptr)).eval G ρ' = some (.ptr q') ∧ x = .ptr q ∧
       C.Red ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m
-        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, C.lvRepr l, .plain⟩, ⟨true, b, off, 8, false, false, C.lvRepr l, .plain⟩])) m₂) ∨
+        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, C.MemberRepr m b off l, .plain⟩, ⟨true, b, off, 8, false, false, C.MemberRepr m b off l, .plain⟩])) m₂) ∨
       C.RedWrong ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m := by
   obtain ⟨rfl, xt, q, q', b', off', hx, rfl, hpa, hst, hcs⟩ := ptrStage_store ha hra h hc hs
-  by_cases ht : PTail (C.lvRepr l) (if inc then 1 else -1) sz p fp al b off m₁ (.ptr q)
+  by_cases ht : PTail (C.MemberRepr m b off l) (if inc then 1 else -1) sz p fp al b off m₁ (.ptr q)
   · obtain ⟨q₀, q₀', m₂', hq, hpa', hst', hwc⟩ := ht
     cases hq
     cases ptrAdd_det hpa hpa'

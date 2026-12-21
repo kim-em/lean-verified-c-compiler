@@ -7,6 +7,7 @@ import VerifiedCC.Proof.Lower.Progress
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Common.CompatSig
+import VerifiedCC.Proof.Lower.CallTarget
 
 /-!
 # Step lemmas: calls
@@ -20,7 +21,8 @@ The steps of `Lc` at a call instruction, once C has its operands ready
 * `lc_of_c`: **whenever C can make the call, so can `Lc`**, the same
   way (the converse of the step lemmas): the callee block is the same,
   the definition's lowering `Lc` runs (`funcIn_of_funDefInAt`) has the
-  call's signature (`call_sig`), the arguments are not indeterminate
+  call's signature (`call_sig` for a prototyped definition,
+  `call_sig_def` through `Slice.CallDefOK` for a static K&R one), the arguments are not indeterminate
   (C passes them, `Passable`), and the parameters are bound alike
   (`bindParams_c`); an external call has the same ABI values
   (`toAbiList_c`) and sharing. `Lc` checks no precondition of a library
@@ -155,6 +157,208 @@ theorem params_not_bool {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
 theorem funTypeOk_proto {fl : Bool} {f : FunType} (h : Typed.funTypeOk f fl = true) : f.prototyped = true := by
   cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true] at h <;> exact h.1.1.2
 
+/-! ### A call through a prototype of a definition without one
+
+A call through a pointer to a function (fn-ptr F3a) is through a
+prototyped type (`Slice.unprotoCallOk`), and may reach a static K&R
+definition of a unit (one whose address the unit took). C checks such a
+call (`C.CallStep.internal`): the call's type is compatible with the
+definition's (`Linked.CompatTy`), and each argument with the type its
+parameter is passed as (`ArgsOK`, without the K&R exception, as the call
+is through a prototype). The slice receives each parameter at its
+declared type (`DefSliceAt.params`), so the definition's entry type
+(`Slice.defType`) lowers as the call's type: argument by argument, and
+for the result through the compatibility of the two types. -/
+
+/-- Two qualified types with the same slice and floating types, one of
+them some, lower alike. -/
+theorem styOf?_sameVal {fl : Bool} {a b : QualType} (hs : Slice.QualType.slice? a = Slice.QualType.slice? b)
+    (hf : Slice.QualType.flt? a = Slice.QualType.flt? b)
+    (h : (Slice.QualType.slice? a).isSome = true ∨ (Slice.QualType.flt? a).isSome = true) :
+    styOf? Target.x86_64_linux a.ty fl = styOf? Target.x86_64_linux b.ty fl := by
+  rcases h with h | h
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
+    rw [styOf?_sliceFl hτ, styOf?_sliceFl (hs ▸ hτ)]
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp h
+    rw [flt?_ty hk, flt?_ty (hf ▸ hk)]
+
+/-- An argument `Typed.argList` admits lowers as its parameter's type. -/
+theorem argList_sty {Y : Typed.Ctx} {fl : Bool} {e : Ast.Expr} {es : List Ast.Expr} {q : QualType}
+    {qs : List QualType} (h : Typed.argList Y (e :: es) (q :: qs) fl = true) :
+    styOf? Target.x86_64_linux q.ty fl = styOf? Target.x86_64_linux e.ty.ty fl ∧
+      Typed.argList Y es qs fl = true := by
+  cases fl with
+  | false =>
+    simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq, Typed.tyOf] at h
+    obtain ⟨⟨⟨-, h₁⟩, h₂⟩, h₃⟩ := h
+    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h₂
+    exact ⟨by rw [styOf?_sliceFl hτ, styOf?_sliceFl (h₁.trans hτ)], h₃⟩
+  | true =>
+    simp only [Typed.argList, Typed.sameVal, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at h
+    obtain ⟨⟨⟨-, h₁, h₂⟩, h₃⟩, h₄⟩ := h
+    have h₁' : Slice.QualType.slice? q = Slice.QualType.slice? e.ty := by simpa using h₁.symm
+    have h₂' : Slice.QualType.flt? q = Slice.QualType.flt? e.ty := (fltKind_beq.mp h₂).symm
+    exact ⟨styOf?_sameVal h₁' h₂' h₃, h₄⟩
+
+/-- The parameters of a definition the slice receives at their declared
+types (`DefSliceAt.params`), called through a prototype whose arguments
+`Typed.argList` admits and C finds compatible with the types the
+parameters are passed as (`ArgsOK`): they lower as the prototype's. -/
+theorem params_agree {fl : Bool} {Y : Typed.Ctx} {T : Target} {L : C.Linked} {u₁ u₂ : Nat} :
+    ∀ {es : List Ast.Expr} {qs : List QualType} {ps : List Param} {vs : List C.Val},
+      Typed.argList Y es qs fl = true →
+      C.ArgsOK T (L.CompatTy u₁ u₂) false false (es.map (·.ty.ty)) (ps.map (·.incoming.ty)) vs →
+      (∀ p ∈ ps, (∃ τ, Slice.QualType.slice? p.var.type = some τ ∧ Slice.QualType.slice? p.incoming = some τ ∧
+        p.var.align = τ.size) ∨ (fl = true ∧ ∃ k, Slice.QualType.flt? p.var.type = some k ∧
+          Slice.QualType.flt? p.incoming = some k ∧ p.var.align = Slice.fltAlign k)) →
+      Pw (fun (q q' : QualType) => ∀ y y', styOf? Target.x86_64_linux q.ty fl = some y →
+        styOf? Target.x86_64_linux q'.ty fl = some y' → y = y') qs (ps.map (·.var.type))
+  | [], [], [], _, _, _, _ => .nil
+  | e :: es, q :: qs, p :: ps, _, ha, hargs, hp => by
+    obtain ⟨he, ha'⟩ := argList_sty ha
+    cases hargs with
+    | cons hc hargs' =>
+      refine .cons ?_ (params_agree ha' hargs' fun p' hp' => hp p' (List.mem_cons_of_mem _ hp'))
+      intro y y' hy hy'
+      rcases hc with ⟨R, -, -, hc⟩ | ⟨h, -⟩
+      · -- The parameter's declared type lowers as its passed one.
+        have hvi : styOf? Target.x86_64_linux p.incoming.ty fl = styOf? Target.x86_64_linux p.var.type.ty fl := by
+          rcases hp p (List.mem_cons_self ..) with ⟨τ, h₁, h₂, -⟩ | ⟨rfl, k, h₁, h₂, -⟩
+          · rw [styOf?_sliceFl h₁, styOf?_sliceFl h₂]
+          · rw [flt?_ty h₁, flt?_ty h₂]
+        have h₁ := Proof.Common.styOfK?_compatIn_right Target.x86_64_linux hc (he ▸ hy)
+        have h₂ := Proof.Common.styOfK?_of_styOf? Target.x86_64_linux
+          (C.Linked.enumRel L u₁ u₂).right (hvi.trans hy')
+        rw [h₁] at h₂; exact Option.some.inj h₂
+      · cases h
+  | [], [], _ :: _, _, _, hargs, _ => by cases hargs
+  | [], _ :: _, _, _, ha, _, _ | _ :: _, [], _, _, ha, _, _ => by cases fl <;> simp [Typed.argList] at ha
+  | _ :: _, _ :: _, [], _, _, hargs, _ => by cases hargs with | extra h => cases h
+
+theorem mapM_agree {α β γ : Type} {f : α → Option γ} {g : β → Option γ} {R : α → β → Prop}
+    (hR : ∀ a b, R a b → ∀ y y', f a = some y → g b = some y' → y = y') :
+    ∀ {as : List α} {bs : List β} {ss ss' : List γ}, Pw R as bs → as.mapM f = some ss →
+      bs.mapM g = some ss' → ss = ss'
+  | [], [], ss, ss', .nil, h, h' => by simp at h h'; rw [h, h']
+  | a :: as, b :: bs, ss, ss', .cons hab hr, h, h' => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h h'
+    obtain ⟨y, hy, ys, hys, rfl⟩ := h
+    obtain ⟨y', hy', ys', hys', rfl⟩ := h'
+    rw [hR a b hab y y' hy hy', mapM_agree hR hr hys hys']
+
+/-- Two function types whose parameters and results lower alike, with
+the same marks, have the same signature. -/
+theorem sigOf?_agree {fl : Bool} {T : Target} {f g : FunType} {s s' : Sig}
+    (hp : ∀ ss ss', f.params.mapM (fun q => styOf? T q.ty fl) = some ss →
+      g.params.mapM (fun q => styOf? T q.ty fl) = some ss' → ss = ss')
+    (hm : fnMarks f.params = fnMarks g.params)
+    (hr : ∀ y y', styOf? T f.ret.ty fl = some y → styOf? T g.ret.ty fl = some y' → y = y')
+    (hv : f.ret.ty = .void ↔ g.ret.ty = .void) (hrf : isFnPtr f.ret.ty = isFnPtr g.ret.ty)
+    (hs : sigOf? T f fl = some s) (hs' : sigOf? T g fl = some s') : s = s' := by
+  obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f
+  obtain ⟨⟨r', rq', rw'⟩, ps', v', p'⟩ := g
+  simp only [sigOf?, FunType.params, FunType.ret, QualType.ty, Option.bind_eq_bind,
+    Option.bind_eq_some_iff] at hs hs' hp hm hr hv hrf
+  obtain ⟨ss, hss, hs⟩ := hs
+  obtain ⟨ss', hss', hs'⟩ := hs'
+  obtain rfl := hp ss ss' hss hss'
+  rw [← hm] at hs'
+  generalize fnMarks ps = fns at hs hs'
+  by_cases hrv : r = .void
+  · subst hrv
+    rw [hv.1 rfl] at hs'
+    simp only [Option.pure_def, Option.some.injEq] at hs hs'
+    rw [← hs, ← hs']
+  · have hrv' : r' ≠ .void := fun h => hrv (hv.2 h)
+    have e1 : ∀ x, (match r with
+        | .void => (pure { params := ss, ret := none, fnParams := fns } : Option Sig)
+        | t => do pure { params := ss, ret := some (← styOf? T t fl), fnParams := fns, fnRet := isFnPtr t }) = some x →
+        ∃ y, styOf? T r fl = some y ∧ x = { params := ss, ret := some y, fnParams := fns, fnRet := isFnPtr r } := by
+      intro x hx; cases r <;> first | exact absurd rfl hrv | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hx; obtain ⟨y, hy, rfl⟩ := hx; exact ⟨y, hy, rfl⟩)
+    have e2 : ∀ x, (match r' with
+        | .void => (pure { params := ss, ret := none, fnParams := fns } : Option Sig)
+        | t => do pure { params := ss, ret := some (← styOf? T t fl), fnParams := fns, fnRet := isFnPtr t }) = some x →
+        ∃ y, styOf? T r' fl = some y ∧ x = { params := ss, ret := some y, fnParams := fns, fnRet := isFnPtr r' } := by
+      intro x hx; cases r' <;> first | exact absurd rfl hrv' | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hx; obtain ⟨y, hy, rfl⟩ := hx; exact ⟨y, hy, rfl⟩)
+    obtain ⟨y, hy, rfl⟩ := e1 s hs
+    obtain ⟨y', hy', rfl⟩ := e2 s' hs'
+    rw [hr y y' hy hy', hrf]
+
+/-- A function type `Typed.funTypeOk` accepts has no parameter that is a
+pointer to a function. -/
+theorem fnMarks_funTypeOk {fl : Bool} {f : FunType} (h : Typed.funTypeOk f fl = true) :
+    fnMarks f.params = f.params.map fun _ => false := by
+  unfold fnMarks
+  apply List.map_congr_left
+  intro q hq
+  cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
+  · exact SF.isFnPtr_sliceFlt (.inl (h.1.2 q hq))
+  · exact SF.isFnPtr_sliceFlt (h.1.2 q hq)
+
+/-- **The lowered signatures agree** for a call through a prototype of a
+definition without one, from C's checks of the call. -/
+theorem call_sig_knr {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    {fty : FunType} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {Y : Typed.Ctx} {cargs : Array Ast.Expr} {vs : List C.Val}
+    (hdp : d.type.prototyped = false) (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hsl : SF.DefSliceAt fl d body)
+    (hft : Typed.funTypeOk fty fl = true) (hsig : sigOf? Target.x86_64_linux fty fl = some sig)
+    (hc : L.CompatTy u₂ u₁ (.function d.type) (.function fty))
+    (hal : Typed.argList Y cargs.toList fty.params fl = true)
+    (hargs : C.ArgsOK L.target (L.CompatTy u₁ u₂) false false (cargs.toList.map (·.ty.ty))
+      (body.params.toList.map (·.incoming.ty)) vs) :
+    fn.sig = sig := by
+  obtain ⟨-, hfs, -⟩ := func_inv hf
+  have hdt : Slice.defType d body = .mk d.type.ret (body.params.toList.map (·.var.type)) d.type.variadic true := by
+    simp [Slice.defType, hdp]
+  rw [hdt] at hfs
+  have hagree := params_agree hal hargs hsl.params
+  have hft' := hsl.fnTy
+  rw [hdt] at hft'
+  obtain ⟨R, -, -, hc⟩ := hc
+  obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := fty
+  have hr : C.tyCompatIn R (L.enumRel u₂ u₁) d.type.ret.ty r = true := by
+    revert hc
+    generalize d.type = D
+    intro hc
+    obtain ⟨⟨r₀, rq₀, rw₀⟩, ps₀, v₀, p₀⟩ := D
+    simp only [C.tyCompatIn, C.funCompatIn, C.qtCompatIn, Bool.and_eq_true] at hc
+    exact hc.1.2
+  refine (sigOf?_agree (f := .mk ⟨r, rq, rw⟩ ps v p) (g := .mk d.type.ret _ d.type.variadic true) ?_ ?_ ?_ ?_ ?_ hsig hfs).symm
+  · intro ss ss' h h'
+    exact mapM_agree (fun a b hab => hab) hagree h h'
+  · rw [fnMarks_funTypeOk hft, fnMarks_funTypeOk hft']
+    simp only [FunType.params, List.map_const']
+    exact congrArg (List.replicate · false) (SF.pw_length hagree)
+  · intro y y' hy hy'
+    have h₁ := Proof.Common.styOfK?_compatIn_left Target.x86_64_linux hr hy
+    have h₂ := Proof.Common.styOfK?_of_styOf? Target.x86_64_linux (L.enumRel u₂ u₁).left hy'
+    exact Option.some.inj (h₁.symm.trans h₂)
+  · refine ⟨fun h => ?_, fun h => ?_⟩
+    · have h' : r = .void := h
+      subst h'
+      exact Proof.Common.tyCompatIn_void_right hr
+    · have h' : d.type.ret.ty = .void := h
+      rw [h'] at hr
+      exact Proof.Common.tyCompatIn_void_left hr
+  · exact (Proof.Common.isFnPtr_compatIn hr).symm
+
+/-- The definition C calls is received at its declared types
+(`SF.DefSliceAt`). -/
+theorem def_slice {fl : Bool} (hS : SettingAt fl ps us) {u sym d body}
+    (hd : (srcL ps).funDefIn u sym = some (d, body)) : SF.DefSliceAt fl d body := by
+  unfold C.Linked.funDefIn at hd
+  cases hP : ps[u]? with
+  | none => simp [hP] at hd
+  | some P =>
+    simp only [hP] at hd
+    cases hf : P.functions.toList.find? (·.symbol == sym) with
+    | none => simp [hf] at hd
+    | some f =>
+      simp only [hf, Option.map_eq_some_iff, Prod.mk.injEq] at hd
+      obtain ⟨b, hfb, rfl, rfl⟩ := hd
+      exact SF.defSlice hS.lower hP (List.mem_of_find?_eq_some hf) hfb
+
 /-- **Whenever C can make the call, so can `Lc`.** -/
 theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' dst f sig args
     cargs fty vp vs fps} (hm₁ : MemEq m₁ m')
@@ -163,23 +367,48 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
     (habi : Pw (AbiTyRAt fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)))
     (hfits : Pw ArgFits (args.map (·.1)) vs)
     (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
-    (hft : Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl = true)
+    (hft : Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl = true) {Y : Typed.Ctx}
+    (hal : Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl = true)
+    (hcd : ∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+      blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
+      Frontend.Slice.CallDefOK d fty cargs ∨ fty.prototyped = true)
+    (hcx : ∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+      blk.kind = .function none sym → fty.prototyped = true)
     (h : CInt (srcL ps) a m₁ cargs fty vp vs fps ∨ CExt (srcL ps) E log a m₁ cargs fty vp vs fps) :
     ∃ l s, Lc.CallStep us log a' K stk' m' (.call dst f sig args) l s := by
   rcases h with ⟨p, b, blk, u, sym, d, body, a'', m'', bs, rfl, -, hn, hb, hal', hk, hdef, hcomp, hargs, hpass,
     hbind⟩ | ⟨p, b, blk, sym, hu, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, hext, -, hta, hlen, hx⟩
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
-    -- A call into a definition of the units is through a type that is not
-    -- variadic (the definition is not), so it passes its arguments as it.
-    have hnv := Proof.Common.compatTy_fun_not_variadic hcomp hok.variadic
-      (by rw [← Frontend.Slice.callType_prototyped fty cargs]; exact funTypeOk_proto hft)
-    rw [Frontend.Slice.callType_of_not_variadic hnv] at hsig hft
+    -- The call's signature is the definition's: through compatible
+    -- prototypes, or at the type the definition is entered at
+    -- (`Slice.CallDefOK`).
     rw [hok.variadic, hok.incoming_nonAtomic] at hargs
+    have hsg : fn.sig = sig := by
+      have hcase : fty.prototyped = true ∨ ∃ b', d.body = some b' ∧
+          C.funCompat (Frontend.Slice.defType d b') (Frontend.Slice.callType fty cargs) = true := by
+        rcases hcd _ _ _ _ _ _ _ rfl hn hb hk hdef with (⟨-, hfp⟩ | h) | hfp
+        · exact .inl hfp
+        · exact .inr h
+        · exact .inl hfp
+      rcases hcase with hfp | ⟨b', hb', hc'⟩
+      · -- A call into a definition of the units is through a type that is
+        -- not variadic (the definition is not), so it passes its
+        -- arguments as it: through compatible prototypes, or through a
+        -- prototype of a definition without one (`call_sig_knr`, a call
+        -- through a pointer to a function, fn-ptr F3a).
+        have hnv := Proof.Common.compatTy_fun_not_variadic hcomp hok.variadic hfp
+        rw [Frontend.Slice.callType_of_not_variadic hnv hfp] at hsig hft hal
+        cases hdp : d.type.prototyped
+        · rw [hfp] at hargs
+          exact call_sig_knr hdp hf (def_slice hS hdef) hft hsig hcomp hal hargs
+        · exact call_sig hdp hf hft hsig hcomp
+      · obtain ⟨P', hP'⟩ := Progress.funDefIn_unit hdef
+        rw [(Progress.funDefIn_mem hP' hdef).2] at hb'; cases hb'
+        exact call_sig_def hf hc' hsig
     have hpi := incoming_slice hS hdef
-    have hsg := call_sig htf hf hft hsig hcomp
     have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) hpi (params_not_bool htf)
     have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
-    obtain ⟨σ', hbl⟩ := bindParams_c (σ := fun _ => none) hbind (by rw [hcs]; exact hok.entry.params) hids
+    obtain ⟨σ', hbl⟩ := bindParams_c (σ := fun _ => none) hbind (declTy_of_func hP hf) (by rw [hcs]; exact hok.entry.params) hids
     have hbl' := hbl.ext m'.extDefs
     rw [hm₁] at hbl'
     exact ⟨_, _, .internal hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
@@ -188,8 +417,7 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
     rw [hm₁] at hta'
     -- Lane E6's check of the call's signature against the units'
     -- declarations, from C's check against the environment's definition.
-    have hproto : fty.prototyped = true := by
-      rw [← Frontend.Slice.callType_prototyped fty cargs]; exact funTypeOk_proto hft
+    have hproto : fty.prototyped = true := hcx _ _ _ _ rfl hn hb hk
     have hes := Proof.Common.extSigOK_of_extCallOK Target.x86_64_linux hext hproto hsig (us.map (·.decls))
       (decls_protoAt hS.lower sym)
     exact ⟨_, _, .external (w := 0) hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
@@ -215,13 +443,63 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
     (h : Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr e c k a stk m, log) l t' := by
   rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, gen, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hrmw, hplug, hvals, huniq, hcv,
-    hev, habi, hfits, hsig, hdst, hXE, hXV, hsusp⟩
+    hev, habi, hfits, hsig, hdst, hco, hXE, hXV, hsusp⟩
   · exact .inl hbad
   cases hms with
   | expr hA _ _ _ _ hstk hdc => ?_
   obtain ⟨e', hpe'⟩ := hplug (.hole fps.flatten)
-  have hinv₁ : InvAt fl ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs hst hinv
+  have hinv₁ : InvAt fl ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs hS.novol hst hinv
   obtain ⟨Y, hal, hft⟩ := call_typed hinv₁ hpe'
+  -- The definition C enters is the one the call is checked against
+  -- (`callTarget`): through the block of the callee's symbol.
+  obtain ⟨P, hP, hcc, hup⟩ := call_callee hinv₁ hpe'
+  -- The definition C enters is the one a direct call is checked against
+  -- (`callTarget`): through the block of the callee's symbol. A call
+  -- through a pointer to a function (fn-ptr F3a) is through a prototype
+  -- (`Slice.unprotoCallOk`), and C's checks of it fix its signature
+  -- (`call_sig_knr`, `call_sig`).
+  obtain ⟨hcd, hcx⟩ : (∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+      blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
+      Frontend.Slice.CallDefOK d fty cargs ∨ fty.prototyped = true) ∧
+      (∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+      blk.kind = .function none sym → fty.prototyped = true) := by
+    cases hg : directOf fn with
+    | none =>
+      have hpro := unprotoCallOk_indirect hup hg
+      exact ⟨fun _ _ _ _ _ _ _ _ _ _ _ _ => .inr hpro, fun _ _ _ _ _ _ _ _ => hpro⟩
+    | some g =>
+      obtain ⟨d₀, hfd, hcdo⟩ := callee_decl ⟨hcc, hup⟩ hg
+      obtain ⟨ln, hln, rfl⟩ := (hXE P hP ▸ hco) g hg
+      have hP₀ := hA.prog
+      rw [hP] at hP₀; cases hP₀
+      have hsym := (hA.atomR hS.lower).sym g ln hln
+      obtain ⟨bg, hres, hvpe⟩ : ∃ bg, (srcL ps).resolve a.unit g = some bg ∧ C.Val.ptr (.blk bg 0) = vp := by
+        simp only [Cfg.calleeVal, hsym, Option.map_eq_some_iff] at hcv
+        exact hcv
+      have hfb : FunBlocks (srcL ps) m₁ := hinv₁.funs m₁ rfl
+      have hcd : ∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+          blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
+          Frontend.Slice.CallDefOK d fty cargs := by
+        intro p b blk u sym d body hvp hn hb hk hdef
+        rw [← hvpe] at hvp; cases hvp
+        cases hn
+        have ⟨hA', hB'⟩ := (callTarget hS.lower hP hfd hres hfb hb).1 u sym d body hk hdef
+        rcases hcdo with ⟨hdp₀, hfp⟩ | ⟨b₀, hb₀, hc⟩
+        · cases hdp : d.type.prototyped
+          · rw [hB' hdp] at hdp; rw [hdp₀] at hdp; cases hdp
+          · exact .inl ⟨hdp, hfp⟩
+        · obtain ⟨rfl, -⟩ := hA' b₀ hb₀
+          exact .inr ⟨b₀, hb₀, hc⟩
+      have hcx : ∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
+          blk.kind = .function none sym → fty.prototyped = true := by
+        intro p b blk sym hvp hn hb hk
+        rw [← hvpe] at hvp; cases hvp
+        cases hn
+        have hnb := (callTarget hS.lower hP hfd hres hfb hb).2 sym hk
+        rcases hcdo with ⟨-, hfp⟩ | ⟨b₀, hb₀, -⟩
+        · exact hfp
+        · rw [hnb] at hb₀; cases hb₀
+      exact ⟨fun p b blk u sym d body hvp hn hb hk hdef => .inl (hcd p b blk u sym d body hvp hn hb hk hdef), hcx⟩
   have hsusp' : SuspRAt EM ps us fl e' c k a dst K a' := ⟨_, X, hA, hXE _ hA.prog, hXV, hsusp e' hpe'⟩
   by_cases hC : ∃ l s, C.CallStep (srcL ps) E log e₁ c k a stk m₁ l s
   case neg =>
@@ -243,7 +521,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
   | instrUB hc _ _ => simp [Cfg.isCall] at hc
   | vol hv => cases hv
   | volUB hv => cases hv
-  | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hft hinfo) hno
+  | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hft hal hcd hcx hinfo) hno
   | call hcall => ?_
   cases hcall with
   | internal hcv' hev' hcb hfi hsg _ hb =>

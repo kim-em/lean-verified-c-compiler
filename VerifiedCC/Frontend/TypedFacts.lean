@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Frontend.Typed
+import VerifiedCC.Frontend.CallTypeFacts
 
 /-!
 # The conjuncts of `Typed.check`, by name
@@ -66,7 +67,7 @@ theorem Typed.usedDecls (h : Typed p) : Typed.usedDeclsOk p true = true := by
 theorem Typed.func_noVariadic {T : Target} {d : FunctionDecl} {body : FunctionBody}
     (h : Typed.func T p d body = true) : d.type.variadic = false := by
   simp only [Typed.func, Typed.funTypeOk, Bool.and_eq_true, Bool.not_eq_true'] at h
-  exact h.1.1.1.1.1.2.1.1.1
+  exact (Slice.defType_variadic d body).symm.trans h.1.1.1.1.1.2.1.1.1
 
 /-- A function `Typed.func` accepts has no volatile parameter (they are
 of slice types, which are not `volatile`). -/
@@ -109,16 +110,16 @@ theorem Typed.func_noVariadicAt {fl : Bool} {T : Target} {d : FunctionDecl} {bod
   cases fl
   · exact Typed.func_noVariadic h
   · simp only [Typed.func, Typed.funTypeOk, Bool.and_eq_true, Bool.not_eq_true'] at h
-    exact h.1.1.1.1.1.2.1.1.1
+    exact (Slice.defType_variadic d body).symm.trans h.1.1.1.1.1.2.1.1.1
 
 /-- A floating type of the slice is not `volatile` (`QualType.flt?`
-asks plain qualifiers). -/
+asks the slice's qualifiers, `sliceQuals`). -/
 theorem flt_notVolatile {t : QualType} (h : (Slice.QualType.flt? t).isSome = true) : t.quals.volatile = false := by
   obtain ⟨t, qs, w⟩ := t
   show qs.volatile = false
   cases t <;> simp [Slice.QualType.flt?] at h
   rename_i k
-  cases k <;> simp [Slice.plainQuals, Quals.isNone] at h <;> exact h.1.1.2
+  cases k <;> simp [Slice.sliceQuals] at h <;> exact h.1
 
 /-- `Typed.func_noVolParam` at either flag: a floating parameter's type
 is unqualified (`QualType.flt?`). -/

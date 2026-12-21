@@ -50,6 +50,10 @@ theorem RC.sub {r : Result} {l l' : List String} (h : RC r l) (hs : ∀ s ∈ l'
 theorem RC.reject {id : String} {loc : SrcPos} {msg : String} (l : List String) : RC (reject id loc msg) l :=
   fun h => nomatch h
 
+theorem RC.rejectApp {id : String} {loc : SrcPos} {msg : String} {a : Result} (l : List String) :
+    RC (Slice.reject id loc msg ++ a) l :=
+  fun h => by rw [VerifiedCC.Proof.Lower.SliceCheck.reject_append_ne] at h; cases h
+
 theorem RC.refer (s : String) : RC (refer s) [s] := by
   intro _ x hx; rw [List.mem_singleton] at hx; subst hx; exact Array.mem_singleton.2 rfl
 
@@ -71,7 +75,7 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl
   | false =>
     unfold checkExpr
     cases hf : Slice.ExprNode.forbidden? n with
-    | some msg => exact RC.reject l
+    | some msg => exact RC.rejectApp l
     | none =>
       simp only
       split
@@ -98,7 +102,7 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl
     split
     · next v => exact absurd rfl (hfc v)
     · cases hf : Slice.ExprNode.forbidden? n with
-      | some msg => exact RC.reject l
+      | some msg => exact RC.rejectApp l
       | none =>
         simp only
         split
@@ -132,7 +136,7 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl
 /-- The size of `__builtin_memcpy` names no symbol. -/
 theorem memcpyLen_refs {k : Expr} {v : Int} (h : memcpyLen? k = some v) : C.exprRefs k = [] := by
   obtain ⟨nd, ty, c, l⟩ := k
-  rcases (memcpyLen_shape h).2 with rfl | ⟨t, n, rfl, -⟩ | ⟨k, ity, ic, il, cf, fe, rfl, -⟩ <;>
+  rcases (memcpyLen_shape h).2 with rfl | ⟨t, n, e, rfl, -⟩ | ⟨k, ity, ic, il, cf, fe, rp, rfl, -⟩ <;>
     simp [C.exprRefs, C.nodeRefs]
 
 theorem memcpy_rc {nm : String} {fe fl : Bool} {loc : SrcPos} {ty : QualType} {a b k : Expr}
@@ -140,14 +144,17 @@ theorem memcpy_rc {nm : String} {fe fl : Bool} {loc : SrcPos} {ty : QualType} {a
     RC (checkNode loc ty (.builtin .memcpy ⟨[a, b, k]⟩ nm fe) fl) (C.nodeRefs (.builtin .memcpy ⟨[a, b, k]⟩ nm fe)) := by
   simp only [checkNode, C.nodeRefs, C.exprArrRefs, C.exprListRefs, List.append_nil]
   have hl : RC (if (memcpyLen? k).isSome = true then ok else
-      reject "slice.expr" loc
+      if (match k.node with | .sizeofType _ _ true | .alignofType _ _ true => true | _ => false) then
+        reject "slice.vla" k.loc
+          "a sizeof or alignof whose operand, which the frontend drops, had a variable length array declarator's size expression or a variably modified typeof operand (erasedVM) is outside the slice"
+      else reject "slice.expr" loc
         "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an integer type of the slice, not volatile (not an enumerated one); other constant expressions, such as 1 + 1, are refused")
       (C.exprRefs k) := by
     split
     · rename_i hk
       obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hk
       rw [memcpyLen_refs hv]; exact RC.nil _
-    · exact RC.reject _
+    · split <;> (simp only [Bool.false_eq_true, ↓reduceIte]; exact RC.reject _)
   refine RC.sub (((RC.skip ha).app hb).app hl) ?_
   intro s h; simpa [List.append_assoc] using h
 
@@ -158,9 +165,7 @@ theorem fnDesig_rc (loc : SrcPos) (e : Expr) (fl : Bool)
     RC (checkFnDesignator loc e fl) (C.exprRefs e) := by
   unfold checkFnDesignator
   split
-  · split
-    · exact RC.reject _
-    · exact RC.sub (RC.refer _) (by simp [C.nodeRefs, C.exprRefs])
+  · exact RC.sub (RC.refer _) (by simp [C.nodeRefs, C.exprRefs])
   · exact RC.reject _
   · exact absurd rfl (hd _ _ _ _ _)
   · exact RC.reject _
@@ -177,7 +182,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .intConst _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.nil _
   | .floatConst _, _, _, _, _, _ => RC.nil _
   | .stringLit _, _, _, _, _, _ => RC.nil _
-  | .conv k (.mk n t c' l') _ _, _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
+  | .conv k (.mk n t c' l') _ _ _, _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
     cases k
     case functionDecay =>
       simp only [checkNode]
@@ -205,7 +210,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
     split
     · split
       · split
-        · rename_i e _ _ _ _ _ _ _
+        · rename_i e _ _ _ _ _ _ _ _
           simpa [C.exprRefs, C.nodeRefs] using RC.app (expr_rc a) (expr_rc e)
         · exact RC.reject _
       · exact RC.reject _
@@ -251,12 +256,12 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .stmtExpr _ _ _, _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
   | .sizeofType .., _, _, _, _, _ | .alignofType .., _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.nil _
   | .complexConst .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .vlaSizeof .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .vmPtrAdd .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .vmPtrDiff .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .vlaBoundExpr .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .vmPtrCompoundAssign .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .vmPtrIncDec .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .vlaSizeof .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
+  | .vmPtrAdd .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
+  | .vmPtrDiff .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
+  | .vlaBoundExpr .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
+  | .vmPtrCompoundAssign .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
+  | .vmPtrIncDec .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
   | .var (.global _ (some _)), _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
   | .complexPart .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
   | .intPtrAddAssign .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
@@ -269,18 +274,18 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .atomicSignalFence .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
 
 theorem calleeDirect_inv {fn : Expr} (h : calleeDirect fn = true) :
-    ∃ f x t c l cf fe t' c' l', fn = .mk (.conv .functionDecay (.mk (.var (.global f x)) t c l) cf fe) t' c' l' := by
+    ∃ f x t c l cf fe rp t' c' l', fn = .mk (.conv .functionDecay (.mk (.var (.global f x)) t c l) cf fe rp) t' c' l' := by
   unfold calleeDirect at h
   split at h
-  · exact ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩
+  · exact ⟨_, _, _, _, _, _, _, _, _, _, _, rfl⟩
   · cases h
 
 theorem callee_rc (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) {fl : Bool}
     (hd : calleeDirect fn = true) :
     RC (checkCallee loc fn fty args fl) (C.exprRefs fn) := by
-  obtain ⟨f, x, t, c, l, cf, fe, t', c', l', rfl⟩ := calleeDirect_inv hd
+  obtain ⟨f, x, t, c, l, cf, fe, rp, t', c', l', rfl⟩ := calleeDirect_inv hd
   cases x with
-  | none => unfold checkCallee; exact RC.skipR (RC.skipR (RC.refer _))
+  | none => unfold checkCallee; exact RC.skipR (RC.skipR (RC.skipR (RC.refer _)))
   | some n => unfold checkCallee; exact RC.reject _
 
 theorem ptr_rc (loc : SrcPos) : ∀ (e : Expr) {fl : Bool}, RC (checkMemcpyPtr loc e fl) (C.exprRefs e)
@@ -354,8 +359,9 @@ theorem stmt_rc {fl : Bool} : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc 
   | _, .goto _ => RC.nil _
   | _, .break => RC.nil _
   | _, .continue => RC.nil _
-  | _, .vlaExit .. => by unfold checkStmt; exact RC.skip (RC.reject _)
-  | _, .vlaBound .. | _, .vlaAlloc .. | _, .vlaFree _ | _, .vmDecl _ | _, .vmStatic ..
+  | _, .vlaExit .. => by unfold checkStmt; exact RC.skipR (RC.skip (RC.reject _))
+  | _, .vlaBound .. | _, .vlaAlloc .. => by unfold checkStmt; exact RC.rejectApp _
+  | _, .vlaFree _ | _, .vmDecl _ | _, .vmStatic ..
   | _, .asm .. | _, .pragma _ | _, .computedGoto _ => by unfold checkStmt; exact RC.reject _
 
 theorem stmtList_rc {fl : Bool} : ∀ (loc : SrcPos) (ss : List Stmt), RC (checkStmtList loc ss fl) (C.stmtListRefs ss)
@@ -388,9 +394,11 @@ def addrRefs : DataItem → List String
   | .addr s _ => [s]
   | _ => []
 
+/-- The symbols the initialiser of an object definition refers to: the
+addresses of its flattened form and the names of its typed form. -/
 def initRefs (g : GlobalVar) : List String :=
   if g.status = .declaration then [] else match g.init with
-    | some i => i.flat.toList.flatMap addrRefs
+    | some i => i.flat.toList.flatMap addrRefs ++ C.staticInitRefs i.typed
     | none => []
 
 theorem filterMap_addr : ∀ l : List DataItem, (l.filterMap fun
@@ -409,7 +417,7 @@ theorem usedSyms_eq (p : Program) :
   · simp only [h, if_false]
     cases g.init with
     | none => rfl
-    | some i => exact filterMap_addr _
+    | some i => exact congrArg (· ++ C.staticInitRefs i.typed) (filterMap_addr _)
 
 theorem function_rc (f : FunctionDecl) {fl : Bool} : RC (checkFunction f fl) (bodyRefs f) := by
   unfold checkFunction bodyRefs
@@ -420,6 +428,25 @@ theorem function_rc (f : FunctionDecl) {fl : Bool} : RC (checkFunction f fl) (bo
 theorem dataItem_rc (d : DataItem) : RC (DataItem.refs d) (addrRefs d) := by
   cases d <;> first | exact RC.refer _ | exact RC.nil _
 
+mutual
+/-- The slice's check of a typed static initialiser refers to its names. -/
+theorem staticInit_rc (loc : SrcPos) {fl : Bool} : ∀ i : StaticInit, RC (checkStaticInit loc i fl) (C.staticInitRefs i)
+  | .scalar e => by unfold checkStaticInit C.staticInitRefs; exact RC.skipR (expr_rc e)
+  | .array ⟨is⟩ => by
+    unfold checkStaticInit C.staticInitRefs C.staticArrRefs; exact staticInits_rc loc is
+  | .struct ⟨is⟩ => by
+    unfold checkStaticInit C.staticInitRefs C.staticArrRefs; exact staticInits_rc loc is
+  | .union _ i => by unfold checkStaticInit C.staticInitRefs; exact staticInit_rc loc i
+  | .zero => by unfold checkStaticInit C.staticInitRefs; exact RC.nil _
+  | .string _ => by unfold checkStaticInit C.staticInitRefs; exact RC.nil _
+
+theorem staticInits_rc (loc : SrcPos) {fl : Bool} :
+    ∀ is : List StaticInit, RC (checkStaticInits loc is fl) (C.staticListRefs is)
+  | [] => by unfold checkStaticInits C.staticListRefs; exact RC.nil _
+  | i :: is => by
+    unfold checkStaticInits C.staticListRefs; exact RC.app (staticInit_rc loc i) (staticInits_rc loc is)
+end
+
 theorem global_rc (g : GlobalVar) {fl : Bool} (hd : (g.status == .declaration) = false) :
     RC (checkGlobal g fl) (initRefs g) := by
   have hd' : g.status ≠ .declaration := by intro h; rw [h] at hd; cases hd
@@ -428,22 +455,28 @@ theorem global_rc (g : GlobalVar) {fl : Bool} (hd : (g.status == .declaration) =
   cases g.init with
   | none => exact RC.nil _
   | some i =>
-    refine RC.skip (RC.skip ?_)
+    refine RC.skip ?_
+    dsimp only
     rw [← Array.foldl_toList]
-    have := RC.foldl DataItem.refs addrRefs dataItem_rc i.flat.toList ok [] (RC.nil _)
-    simpa using this
+    have hf := RC.foldl DataItem.refs addrRefs dataItem_rc i.flat.toList ok [] (RC.nil _)
+    simp only [List.nil_append] at hf
+    refine RC.sub (RC.app (RC.skipR (RC.skipR (RC.skipR (staticInit_rc g.loc i.typed)))) hf) ?_
+    intro s hs
+    rcases List.mem_append.1 hs with hs | hs
+    · exact List.mem_append_right _ hs
+    · exact List.mem_append_left _ hs
 
 /-- The definitions' own checks in `Slice.checkAt fl`, before the static
 declarations'. -/
 def defs₀Of (fl : Bool) (p : Program) : Result :=
-  p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g fl) ok ++
-  p.functions.foldl (fun acc f =>
+  p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g fl) ok ++
+  p.functions.toList.foldl (fun acc f =>
       if f.body.isSome || f.definition != .none then acc ++ checkFunction f fl ++ checkCovered p f else acc) ok
 
 /-- The definitions' part of `Slice.checkAt fl`. -/
 def defsOf (fl : Bool) (p : Program) : Result :=
   defs₀Of fl p ++
-  p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p ++ (defs₀Of fl p).refs.toList) f) ok
+  p.functions.toList.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p ++ (defs₀Of fl p).refs.toList) f) ok
 
 theorem result_append_assoc (a b c : Result) : a ++ b ++ c = a ++ (b ++ c) := by
   cases a; cases b; cases c
@@ -454,17 +487,17 @@ theorem covered_rc (p : Program) (f : FunctionDecl) : RC (checkCovered p f) [] :
 
 /-- The declarations' part of `Slice.checkAt fl`. -/
 def declsOf (fl : Bool) (p : Program) : Result :=
-  p.globals.foldl (fun acc g =>
-    if g.status == .declaration && (defsOf fl p).refs.contains g.symbol then acc ++ checkGlobal g fl else acc) ok ++
-  p.functions.foldl (fun acc f =>
-    if f.body.isNone && f.definition == .none && (defsOf fl p).refs.contains f.symbol then acc ++ checkFunction f fl
+  p.globals.toList.foldl (fun acc g =>
+    if g.status == .declaration && (defsOf fl p).refs.toList.contains g.symbol then acc ++ checkGlobal g fl else acc) ok ++
+  p.functions.toList.foldl (fun acc f =>
+    if f.body.isNone && f.definition == .none && (defsOf fl p).refs.toList.contains f.symbol then acc ++ checkFunction f fl
     else acc) ok
 
 theorem check_parts {fl : Bool} {p : Program} (h : InSliceAt fl p) :
     (defsOf fl p).rejections.isEmpty = true ∧ (declsOf fl p).rejections.isEmpty = true := by
   unfold InSliceAt checkAt at h
   simp only [isEmpty_append] at h
-  exact ⟨h.1.1.1.2, h.1.1.2⟩
+  exact ⟨h.1.1.1.1.2, h.1.1.1.2⟩
 
 /-- **The slice's references cover the used symbols.** -/
 theorem used_refs {fl : Bool} {p : Program} (h : InSliceAt fl p) : ∀ s ∈ C.usedSyms p, s ∈ (defsOf fl p).refs := by
@@ -474,18 +507,17 @@ theorem used_refs {fl : Bool} {p : Program} (h : InSliceAt fl p) : ∀ s ∈ C.u
   have hf := RC.foldlIf (fun f : FunctionDecl => f.body.isSome || f.definition != .none)
     (fun f => checkFunction f fl ++ checkCovered p f) bodyRefs
     (fun f _ => RC.skipR (function_rc f)) p.functions.toList ok [] (RC.nil _)
-  have hg' : RC (p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g fl) ok)
+  have hg' : RC (p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g fl) ok)
       ((p.globals.toList.filter fun g : GlobalVar => !(g.status == .declaration)).flatMap initRefs) := by
-    rw [← Array.foldl_toList]
     have e : (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g fl) =
         (fun acc (g : GlobalVar) => if !(g.status == .declaration) then acc ++ checkGlobal g fl else acc) := by
       funext acc g; cases g.status == .declaration <;> rfl
     rw [e]; simpa using hg
-  have hf' : RC (p.functions.foldl (fun acc f => if f.body.isSome || f.definition != .none then
+  have hf' : RC (p.functions.toList.foldl (fun acc f => if f.body.isSome || f.definition != .none then
         acc ++ checkFunction f fl ++ checkCovered p f else acc) ok)
       ((p.functions.toList.filter fun f : FunctionDecl => f.body.isSome || f.definition != .none).flatMap bodyRefs) := by
-    rw [← Array.foldl_toList]; simpa [result_append_assoc] using hf
-  have hall := RC.skipR (b := p.functions.foldl (fun acc f =>
+    simpa [result_append_assoc] using hf
+  have hall := RC.skipR (b := p.functions.toList.foldl (fun acc f =>
     acc ++ checkStaticDecl (C.usedSyms p ++ (defs₀Of fl p).refs.toList) f) ok) (RC.app hg' hf') hd
   intro s hs
   rw [usedSyms_eq] at hs
@@ -517,7 +549,6 @@ theorem used_decl_checked {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : Fu
   · unfold defsOf defs₀Of at hd
     rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hd
     have hfs := hd.1.2
-    rw [← Array.foldl_toList] at hfs
     have := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then
       (checkFunction f fl ++ checkCovered p f).rejections else #[]) (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
     simp only [hc, if_true, rej_append, isEmpty_append] at this
@@ -526,33 +557,30 @@ theorem used_decl_checked {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : Fu
     unfold declsOf at hdc
     rw [rej_append, isEmpty_append] at hdc
     have hfs := hdc.2
-    rw [← Array.foldl_toList] at hfs
-    have := (foldl_empty _ (fun f => if f.body.isNone && f.definition == .none && (defsOf fl p).refs.contains f.symbol
+    have := (foldl_empty _ (fun f => if f.body.isNone && f.definition == .none && (defsOf fl p).refs.toList.contains f.symbol
       then (checkFunction f fl).rejections else #[]) (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
-    have hc' : (f.body.isNone && f.definition == .none && (defsOf fl p).refs.contains f.symbol) = true := by
+    have hc' : (f.body.isNone && f.definition == .none && (defsOf fl p).refs.toList.contains f.symbol) = true := by
       simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hc
       obtain ⟨h1, h2⟩ := hc
-      simp only [Bool.and_eq_true, Array.contains_iff_mem]
+      simp only [Bool.and_eq_true, List.contains_iff_mem, Array.mem_toList_iff]
       refine ⟨⟨by simpa using h1, by revert h2; cases f.definition <;> decide⟩, hr⟩
     rw [if_pos hc'] at this; exact this
 
-/-- A checked function's type is prototyped. -/
-theorem checkFunction_prototyped {fl : Bool} {f : FunctionDecl} (h : (checkFunction f fl).rejections.isEmpty = true) :
-    f.type.prototyped = true := by
+theorem checkFunction_prototyped {f : FunctionDecl} {fl : Bool} (h : (checkFunction f fl).rejections.isEmpty = true) :
+    f.type.prototyped = true ∨ (f.linkage = .internal ∧ f.body.isSome = true) := by
   unfold checkFunction at h
   simp only [rej_append, isEmpty_append] at h
-  have := h.1.1.1.1.1.1
-  unfold checkFunType at this
-  simp only [rej_append, isEmpty_append] at this
-  have := this.1.1
+  have := h.1.1.1.1.2
   split at this
-  · assumption
+  · next hc =>
+    simp only [Bool.or_eq_true, Bool.and_eq_true] at hc
+    exact hc.imp id fun h' => ⟨by have h1 := h'.1; clear h' h; revert h1; cases f.linkage <;> decide, h'.2⟩
   · exact nomatch this
 
 /-- **A function the unit uses and does not define has a prototype.** -/
 theorem used_decl_prototyped {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
-    (hu : f.symbol ∈ C.usedSyms p) : f.type.prototyped = true :=
-  checkFunction_prototyped (used_decl_checked h hf hu)
+    (hu : f.symbol ∈ C.usedSyms p) (hb : f.body = none) : f.type.prototyped = true :=
+  (checkFunction_prototyped (used_decl_checked h hf hu)).resolve_right fun h => by simp [hb] at h
 
 /-- **A used function without external linkage is defined** (`checkStaticDecl`). -/
 theorem linkage_defined {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
@@ -561,7 +589,6 @@ theorem linkage_defined {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : Func
   unfold defsOf defs₀Of at hd
   rw [rej_append, isEmpty_append] at hd
   have hfs := hd.2
-  rw [← Array.foldl_toList] at hfs
   have := (foldl_empty _ (fun f => (checkStaticDecl (C.usedSyms p ++ (defs₀Of fl p).refs.toList) f).rejections)
     (fun acc f => rfl) _ _ hfs).2 f hf
   unfold checkStaticDecl at this
@@ -574,5 +601,28 @@ theorem linkage_defined {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : Func
       exfalso; apply hc
       simp only [hb, Option.isNone_none, Bool.and_true, List.contains_iff_mem.2 (List.mem_append_left _ hu)]
       revert hl; cases f.linkage <;> decide
+
+open VerifiedCC.Proof.Lower.SliceCheck (foldl_empty) in
+/-- **The slice has no common symbol**: an object a unit in the slice
+defines is not common (`Slice.checkGlobal` refuses one, `slice.global`). -/
+theorem slice_noCommon {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
+    (hd : g.status ≠ .declaration) : g.common = false := by
+  have hdf := (check_parts h).1
+  unfold defsOf at hdf
+  rw [rej_append, isEmpty_append] at hdf
+  have hdf := hdf.1
+  unfold defs₀Of at hdf
+  rw [rej_append, isEmpty_append] at hdf
+  have hgs := hdf.1
+  have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal g fl).rejections)
+    (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+  have hd' : (g.status == .declaration) = false := by
+    revert hd; cases g.status <;> decide
+  simp only [hd', Bool.false_eq_true, ite_false] at this
+  unfold checkGlobal at this
+  simp only [rej_append, isEmpty_append] at this
+  cases hc : g.common
+  · rfl
+  · simp [hc, reject] at this
 
 end VerifiedCC.Proof.Lower.SliceRefs

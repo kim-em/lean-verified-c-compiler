@@ -359,9 +359,9 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
     exact hc.elim
   | vlaBoundUB | vlaAllocUB | allocaUB => trivial
-  | alloca _ _ _ hp =>
+  | alloca _ hb _ hp =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hsi
-    exact (Progress.not_GR_embedder (Progress.plugRet_GR hp he).1).elim
+    exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hp he).1).elim
   | @initS x steps _ a _ _ _ lv _ hlv =>
     obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
     refine ⟨⟨P, hP, rfl, ?_, h⟩, hf⟩
@@ -607,8 +607,8 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
   | retInternal _ hp =>
     exact ⟨ExprT.plugRet (hs (.internal _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
-  | retIndetUB | retOutUB | retOutShareUB => trivial
-  | retOut => exact typedF_recordEv hs _
+  | retIndetUB | retOutUB | retOutShareUB | retOutMemShareUB | retOutMemMissingShareUB | retOutMemGone => trivial
+  | retOut | retOutMem | retOutMemMissing => exact typedF_recordEv hs _
   | extRet _ _ _ hp =>
     exact ⟨ExprT.plugRet (hs (.pending _ _ _ _ _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩

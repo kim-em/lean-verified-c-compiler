@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Cfg.Live
 import VerifiedCC.Compile.Linearise
+import VerifiedCC.Compile.Prune
 
 /-!
 # SSA construction
@@ -125,6 +126,10 @@ def renI (u d : ATemp → Nat) : Instr → Instr
   | .vstore p v al => .vstore (renE u p) (renE u v) al
   | .ptrAddDyn x p k sub st => .ptrAddDyn (renT d x) (renE u p) (renE u k) sub (renE u st)
   | .ptrDiffDyn x p q st => .ptrDiffDyn (renT d x) (renE u p) (renE u q) (renE u st)
+  | .aload x p al o fn => .aload (renT d x) (renE u p) al o fn
+  | .astore p v al o => .astore (renE u p) (renE u v) al o
+  | .armw op x p v al o fn => .armw op (renT d x) (renE u p) (renE u v) al o fn
+  | .afence o => .afence o
 
 /-! ### Versions and environments -/
 
@@ -540,18 +545,36 @@ end Ssa
 /-- **SSA construction of a unit** (docs/design/SSA.md, 3.1). -/
 def ssa (g : IR.Cfg.Unit) : IR.Cfg.Unit := { g with funcs := g.funcs.map Ssa.func }
 
-/-- A function through the middle end: linearised, then in SSA form. -/
-def middleFunc (f : IR.Lc.Func) : IR.Cfg.Func := Ssa.func (lineariseFunc f)
+/-- A function through the middle end: linearised, pruned
+(`Cfg.pruneFunc`), then in SSA form. -/
+def middleFunc (f : IR.Lc.Func) : IR.Cfg.Func := Ssa.func (IR.Cfg.pruneFunc (lineariseFunc f))
 
-/-- **The middle end**: linearisation, then SSA construction. -/
-def middle (lc : IR.Lc.Unit) : IR.Cfg.Unit := ssa (linearise lc)
+/-- **The middle end**: linearisation, the prune (docs/design/VLA.md
+section 4.3), then SSA construction. -/
+def middle (lc : IR.Lc.Unit) : IR.Cfg.Unit := ssa (IR.Cfg.prune (linearise lc))
+
+/-- The prune of a unit is the unit with each function pruned, and the
+prune's import witnesses. -/
+theorem prune_unit (g : IR.Cfg.Unit) :
+    IR.Cfg.prune g = { g with funcs := g.funcs.map IR.Cfg.pruneFunc, imports := (IR.Cfg.prune g).imports } := by
+  by_cases h : g.funcs.any IR.Cfg.Func.hasDyn = true
+  · simp only [IR.Cfg.prune, h, ↓reduceIte]
+  · have hs : g.funcs.map IR.Cfg.pruneFunc = g.funcs := by
+      conv => rhs; rw [← List.map_id g.funcs]
+      refine List.map_congr_left fun f hf => ?_
+      have : f.hasDyn = false := by
+        simpa using fun h' => h (List.any_eq_true.2 ⟨f, hf, h'⟩)
+      simp [IR.Cfg.pruneFunc, this]
+    simp only [IR.Cfg.prune, h, Bool.false_eq_true, ↓reduceIte, hs]
 
 theorem middle_eq (lc : IR.Lc.Unit) :
     middle lc =
       ({ target := lc.target, syms := lc.syms, strs := lc.strs, globals := lc.globals, decls := lc.decls, funcs := lc.funcs.map middleFunc,
-          visAttrs := lc.visAttrs } :
+          visAttrs := lc.visAttrs, imports := (IR.Cfg.prune (linearise lc)).imports } :
         IR.Cfg.Unit) := by
-  simp [middle, ssa, linearise, middleFunc, List.map_map, Function.comp_def]
+  unfold middle
+  rw [prune_unit]
+  simp [ssa, linearise, middleFunc, List.map_map, Function.comp_def]
 
 theorem mem_middle_funcs {lc : IR.Lc.Unit} {F : IR.Cfg.Func} :
     F ∈ (middle lc).funcs ↔ ∃ fn ∈ lc.funcs, middleFunc fn = F := by
@@ -560,12 +583,23 @@ theorem mem_middle_funcs {lc : IR.Lc.Unit} {F : IR.Cfg.Func} :
 theorem mem_middle_of {lc : IR.Lc.Unit} {fn : IR.Lc.Func} (h : fn ∈ lc.funcs) : middleFunc fn ∈ (middle lc).funcs :=
   mem_middle_funcs.2 ⟨fn, h, rfl⟩
 
-theorem syms_middle (lcs : List IR.Lc.Unit) : IR.Cfg.syms (lcs.map middle) = IR.Cfg.syms (lcs.map linearise) := by
-  simp only [IR.Cfg.syms, List.zipIdx_map, List.flatMap_map]; rfl
+@[simp] theorem middle_syms (lc : IR.Lc.Unit) : (middle lc).syms = (linearise lc).syms := by
+  rw [middle_eq]; rfl
+@[simp] theorem middle_strs (lc : IR.Lc.Unit) : (middle lc).strs = (linearise lc).strs := by
+  rw [middle_eq]; rfl
 
-@[simp] theorem middleFunc_name (f : IR.Lc.Func) : (middleFunc f).name = f.name := rfl
-@[simp] theorem middleFunc_sig (f : IR.Lc.Func) : (middleFunc f).sig = f.sig := rfl
-@[simp] theorem middleFunc_params (f : IR.Lc.Func) : (middleFunc f).params = f.params := rfl
-@[simp] theorem middleFunc_slots (f : IR.Lc.Func) : (middleFunc f).slots = f.slots := rfl
+theorem syms_middle (lcs : List IR.Lc.Unit) : IR.Cfg.syms (lcs.map middle) = IR.Cfg.syms (lcs.map linearise) := by
+  simp only [IR.Cfg.syms, List.zipIdx_map, List.flatMap_map, Prod.map, id, middle_syms, middle_strs]
+
+@[simp] theorem middleFunc_name (f : IR.Lc.Func) : (middleFunc f).name = f.name := by
+  unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
+@[simp] theorem middleFunc_sig (f : IR.Lc.Func) : (middleFunc f).sig = f.sig := by
+  unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
+@[simp] theorem middleFunc_params (f : IR.Lc.Func) : (middleFunc f).params = f.params := by
+  unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
+@[simp] theorem middleFunc_slots (f : IR.Lc.Func) : (middleFunc f).slots = f.slots := by
+  unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
+@[simp] theorem middleFunc_tables (f : IR.Lc.Func) : (middleFunc f).tables = f.tables := by
+  unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
 
 end VerifiedCC.Compile

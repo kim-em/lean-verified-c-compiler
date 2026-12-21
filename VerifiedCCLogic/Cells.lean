@@ -255,12 +255,22 @@ theorem cellVal_reveal {m m' : Mem} {b a : Nat} (h : m.Reveal b m' a) (b' : Bloc
     · subst hbb; simp [cellVal, Mem.update, hb, CellOK, Mem.getBytes]
     · simp [cellVal, Mem.update, hbb]
 
+theorem cellVal_revealDead {m m' : Mem} {p : Ptr} (h : m.RevealDead p m') (b' : BlockId) (n : Nat) (s : Bool)
+    (al : Nat) : cellVal m' b' n s al = cellVal m b' n s al := by
+  cases h with
+  | @fresh b _ _ _ hb _ _ _ =>
+    by_cases hbb : b' = b
+    · subst hbb; simp [cellVal, Mem.update, hb, CellOK, Mem.getBytes]
+    · simp [cellVal, Mem.update, hbb]
+  | _ => rfl
+
 /-- **Revealing addresses changes no cell.** -/
 theorem cellVal_revealMore {m m' : Mem} (h : Mem.RevealMore m m') (b : BlockId) (n : Nat) (s : Bool) (al : Nat) :
     cellVal m' b n s al = cellVal m b n s al := by
   induction h with
   | refl => rfl
   | step hr _ ih => rw [ih, cellVal_reveal hr]
+  | dead hr _ ih => rw [ih, cellVal_revealDead hr]
 
 theorem intsOf_mem {bs : List AByte} {ints : List (BitVec 8)} (h : intsOf bs = some ints) :
     ∀ a ∈ bs, ∃ x, a = .int x := by
@@ -525,11 +535,23 @@ theorem shapeOf_reveal {m m' : Mem} {b a : Nat} (h : m.Reveal b m' a) (b' : Bloc
     · subst hbb; simp [shapeOf, Mem.update, hb, blockShape]
     · simp [shapeOf, Mem.update, hbb]
 
-/-- **Revealing addresses changes nothing a read sees.** -/
+theorem shapeOf_revealDead {m m' : Mem} {p : Ptr} (h : m.RevealDead p m') (b' : BlockId) :
+    shapeOf m' b' = shapeOf m b' := by
+  cases h with
+  | @fresh b _ _ _ hb _ _ _ =>
+    by_cases hbb : b' = b
+    · subst hbb; simp [shapeOf, Mem.update, hb, blockShape]
+    · simp [shapeOf, Mem.update, hbb]
+  | _ => rfl
+
+/-- **Revealing addresses keeps every block's shape** (`shapeOf`, which
+holds the raw contents: a reveal changes how a fragment decodes, through
+`Mem.intByte`, not the stored byte). -/
 theorem shapeOf_revealMore {m m' : Mem} (h : Mem.RevealMore m m') (b : BlockId) : shapeOf m' b = shapeOf m b := by
   induction h with
   | refl => rfl
   | step hr _ ih => rw [ih, shapeOf_reveal hr]
+  | dead hr _ ih => rw [ih, shapeOf_revealDead hr]
 
 theorem shapeOf_of_blocks {m₁ m : Mem} {b : BlockId} (h : m₁.blocks b = m.blocks b) : shapeOf m₁ b = shapeOf m b := by
   simp [shapeOf, h]
@@ -629,11 +651,23 @@ theorem cellAt_reveal {m m' : Mem} {b₀ a : Nat} (h : m.Reveal b₀ m' a) {b : 
       exact ⟨{ blk with addr := some a }, by simp [Mem.update], by simpa [CellOK] using hok⟩
     · exact ⟨blk, by simp [Mem.update, hbb, hb], hok⟩
 
+theorem cellAt_revealDead {m m' : Mem} {p : Ptr} (h : m.RevealDead p m') {b : BlockId} {n al : Nat}
+    (hc : CellAt m b n al) : CellAt m' b n al := by
+  obtain ⟨blk, hb, hok⟩ := hc
+  cases h with
+  | @fresh b₀ _ _ a hb' _ _ _ =>
+    by_cases hbb : b = b₀
+    · subst hbb; rw [hb] at hb'; cases hb'
+      exact ⟨{ blk with addr := some a }, by simp [Mem.update], by simpa [CellOK] using hok⟩
+    · exact ⟨blk, by simp [Mem.update, hbb, hb], hok⟩
+  | _ => exact ⟨blk, hb, hok⟩
+
 theorem cellAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} {n al : Nat} (hc : CellAt m b n al) :
     CellAt m' b n al := by
   induction h with
   | refl => exact hc
   | step hr _ ih => exact ih (cellAt_reveal hr hc)
+  | dead hr _ ih => exact ih (cellAt_revealDead hr hc)
 
 /-- **A cell's bytes put back**: storing the old bytes again restores
 the memory. -/
@@ -681,27 +715,27 @@ theorem initialise_cell_inv {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : N
 
 /-! ### Allocation -/
 
-theorem cellAt_alloc {m : Mem} {size align : Nat} {owner : Owner} {rl : Bool} {n al : Nat} (hn : 0 < n)
+theorem cellAt_alloc {m : Mem} {size align : Nat} {ty : DeclTy} {owner : Owner} {rl : Bool} {n al : Nat} (hn : 0 < n)
     (hsz : n ≤ size) (hal : al ∣ align) (hal0 : 0 < al) :
-    CellAt (m.alloc size align [] (.object true) owner rl).1 m.next n al :=
+    CellAt (m.alloc size align ty [] (.object true) owner rl).1 m.next n al :=
   ⟨{ size, align, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := m.clock,
-      died := none, kind := .object true, owner, volatile := [], regLike := rl },
+      died := none, kind := .object true, owner, volatile := [], regLike := rl, ty },
     by simp [Mem.alloc, Mem.update], hn, rfl, rfl, hsz, hal, hal0, rfl⟩
 
-theorem alloc_blocks_ne {m : Mem} {size align : Nat} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
-    {rl : Bool} {b : BlockId} (hb : b ≠ m.next) : (m.alloc size align vol kind owner rl).1.blocks b = m.blocks b := by
+theorem alloc_blocks_ne {m : Mem} {size align : Nat} {ty : DeclTy} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
+    {rl : Bool} {b : BlockId} (hb : b ≠ m.next) : (m.alloc size align ty vol kind owner rl).1.blocks b = m.blocks b := by
   simp [Mem.alloc, Mem.update, hb]
 
-theorem cellVal_alloc_ne {m : Mem} {size align : Nat} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
+theorem cellVal_alloc_ne {m : Mem} {size align : Nat} {ty : DeclTy} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
     {rl : Bool} {b : BlockId} (hb : b ≠ m.next) (n : Nat) (s : Bool) (al : Nat) :
-    cellVal (m.alloc size align vol kind owner rl).1 b n s al = cellVal m b n s al := by
+    cellVal (m.alloc size align ty vol kind owner rl).1 b n s al = cellVal m b n s al := by
   simp only [cellVal, alloc_blocks_ne hb]
 
-theorem alloc_next {m : Mem} {size align : Nat} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
-    {rl : Bool} : (m.alloc size align vol kind owner rl).1.next = m.next + 1 := rfl
+theorem alloc_next {m : Mem} {size align : Nat} {ty : DeclTy} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
+    {rl : Bool} : (m.alloc size align ty vol kind owner rl).1.next = m.next + 1 := rfl
 
-theorem alloc_id {m : Mem} {size align : Nat} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
-    {rl : Bool} : (m.alloc size align vol kind owner rl).2 = m.next := rfl
+theorem alloc_id {m : Mem} {size align : Nat} {ty : DeclTy} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
+    {rl : Bool} : (m.alloc size align ty vol kind owner rl).2 = m.next := rfl
 
 theorem storeMem_next {m : Mem} {b : BlockId} {n : Nat} {v : Int} : (storeMem m b n v).next = m.next := by
   unfold storeMem; split <;> rfl

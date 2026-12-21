@@ -6,6 +6,7 @@ import VerifiedCC.Compile.Opt.Pass
 import VerifiedCC.Compile.Opt.Refs
 import VerifiedCC.Proof.Opt.Pass
 import VerifiedCC.Proof.Opt.ExprMap
+import VerifiedCC.Proof.Opt.MapSsa
 
 namespace VerifiedCC.Proof.Opt
 
@@ -214,6 +215,90 @@ theorem exprRefs_foldRw (f : Func) (fn : SymRef) (t : Sty) (e : Expr t) : exprRe
   · exact exprRefs_foldE fn e
   · rfl
 
+/-- Folding reads no temporary its input did not. -/
+theorem exprVars_foldE : ∀ {t : Sty} (e : Expr t) {y : ATemp}, y ∈ exprVars (foldE t e) → y ∈ exprVars e := by
+  intro t e
+  induction e with
+  | bin op a b iha ihb =>
+    intro y h
+    have hd : y ∈ exprVars (Expr.bin op (foldE _ a) (foldE _ b)) → y ∈ exprVars (Expr.bin op a b) := by
+      simp only [exprVars, List.mem_append]; exact Or.imp iha ihb
+    simp only [foldE] at h
+    split at h
+    · split at h
+      · rcases mkConst_cases .. with h' | h' <;> rw [h'] at h
+        · simp [exprVars] at h
+        · exact hd h
+      · exact hd h
+    · exact hd h
+  | shift op a b iha ihb =>
+    intro y h
+    have hd : y ∈ exprVars (Expr.shift op (foldE _ a) (foldE _ b)) → y ∈ exprVars (Expr.shift op a b) := by
+      simp only [exprVars, List.mem_append]; exact Or.imp iha ihb
+    simp only [foldE] at h
+    split at h
+    · split at h
+      · rcases mkConst_cases .. with h' | h' <;> rw [h'] at h
+        · simp [exprVars] at h
+        · exact hd h
+      · exact hd h
+    · exact hd h
+  | un op a iha =>
+    intro y h
+    have hd : y ∈ exprVars (Expr.un op (foldE _ a)) → y ∈ exprVars (Expr.un op a) := by
+      simp only [exprVars]; exact iha
+    simp only [foldE] at h
+    split at h
+    · split at h
+      · rcases mkConst_cases .. with h' | h' <;> rw [h'] at h
+        · simp [exprVars] at h
+        · exact hd h
+      · exact hd h
+    · exact hd h
+  | cmp op a b iha ihb =>
+    intro y h
+    have hd : y ∈ exprVars (Expr.cmp op (foldE _ a) (foldE _ b)) → y ∈ exprVars (Expr.cmp op a b) := by
+      simp only [exprVars, List.mem_append]; exact Or.imp iha ihb
+    simp only [foldE] at h
+    split at h
+    · rcases mkConst_cases .. with h' | h' <;> rw [h'] at h
+      · simp [exprVars] at h
+      · exact hd h
+    · exact hd h
+  | lnot a iha =>
+    intro y h
+    have hd : y ∈ exprVars (Expr.lnot (foldE _ a)) → y ∈ exprVars (Expr.lnot a) := by
+      simp only [exprVars]; exact iha
+    simp only [foldE] at h
+    split at h
+    · rcases mkConst_cases .. with h' | h' <;> rw [h'] at h
+      · simp [exprVars] at h
+      · exact hd h
+    · exact hd h
+  | conv a iha =>
+    intro y h
+    have hd : y ∈ exprVars (foldE _ a) → y ∈ exprVars a := iha
+    simp only [foldE] at h
+    split at h
+    · rcases mkConst_cases .. with h' | h' <;> rw [h'] at h
+      · simp [exprVars] at h
+      · exact hd h
+    · exact hd h
+  | fneg a iha => intro y h; exact iha h
+  | fcmp op a b iha ihb =>
+    intro y h
+    simp only [foldE, exprVars, List.mem_append] at h ⊢; exact Or.imp iha ihb h
+  | ftruth a iha => intro y h; exact iha h
+  | itof a iha => intro y h; exact iha h
+  | ftoi a iha => intro y h; exact iha h
+  | _ => intro y h; exact h
+
+theorem varsSub_foldRw (f : Func) : VarsSub (foldRw f) := by
+  intro t e y h
+  unfold foldRw at h; split at h
+  · exact exprVars_foldE e h
+  · exact h
+
 theorem funcRefs_fold (f : Func) : funcRefs (mapFunc (foldRw f) f) = funcRefs f :=
   funcRefs_map (exprRefs_foldRw f) f
 
@@ -267,7 +352,7 @@ theorem fold_defines (g : Cfg.Unit) (r : SymRef) : Defines (fold.unit g) r ↔ D
     · exact .inr hy
 
 theorem fold_foreign (g : Cfg.Unit) (k : SymRef × ForeignKind) : Foreign (fold.unit g) k ↔ Foreign g k := by
-  obtain ⟨r, _ | _⟩ := k <;> simp only [Foreign, fold_refs, fold_defines]
+  obtain ⟨r, _ | _⟩ := k <;> simp only [Foreign, fold_refs, fold_defines, Pass.unit_imports]
 
 /-- **Which units of a link a pass transformed** (`Pass.Some`): unit `u`
 is `P.unit` of the input's if `ap u`, and the input's otherwise. -/
@@ -281,7 +366,7 @@ theorem some_spec {P : Pass} {gs gs' : List Cfg.Unit} (h : P.Some gs gs') :
     cases u with
     | zero => simp
     | succ u => simpa using hap u
-  | apply _ ih =>
+  | apply _ _ ih =>
     obtain ⟨ap, hap⟩ := ih
     refine ⟨fun u => match u with | 0 => true | u + 1 => ap u, fun u => ?_⟩
     cases u with
@@ -339,7 +424,11 @@ theorem fold_correct : fold.Correct where
   pre := fold_pre
   refs g k := (fold_refs g k).mp
   imports g k := (fold_foreign g k).mpr
-  noSsa := rfl
+  keepsSsa g _ h := by
+    rw [fold_unit]
+    intro f' hf'
+    obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf'
+    exact ssaIntF_map (varsSub_foldRw f) (h f hf)
   correct gs gs' E m₀ _ _ hs := by
     obtain ⟨K, hK⟩ := fold_rwOk hs
     exact hK.refines E (ModelOnly gs) (.wait [] m₀, [])

@@ -35,10 +35,10 @@ theorem liftOpt_ok {α : Type} {msg : String} {o : Option α} {a : α} (h : lift
 /-- **Functions**: what `func` produced. -/
 theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
     (h : func T P f body fl = .ok fn) :
-    fn.name = refOf f.symbol f.linkage ∧ sigOf? T f.type fl = some fn.sig ∧
+    fn.name = refOf f.symbol f.linkage ∧ sigOf? T (Frontend.Slice.defType f body) fl = some fn.sig ∧
       (funcVars body).zipIdx.mapM (fun (v, i) => do
         let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
-        pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type, regLike := C.regLikeIn body v } : SlotDecl)) = .ok fn.slots ∧
+        pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type, regLike := C.regLikeIn body v, type := v.type } : SlotDecl)) = .ok fn.slots ∧
       body.params.toList.zipIdx.mapM (fun (p, i) => do
         let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty fl)
         pure (i, t)) = .ok fn.params ∧
@@ -58,5 +58,27 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
     have hr' := hr
     rw [funcCtx] at hr; simp only [funcVars] at hr; rw [hr] at hb; cases hb
     exact ⟨_, lowS_setPaths _ (stmt_inv _ _ _ _ _ hr').1⟩
+
+/-- A lowered function has no dynamic slot (milestone 9: the lowering
+makes no dynamic form yet). -/
+theorem func_dyns {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
+    (h : func T P f body fl = .ok fn) : fn.dyns = [] := by
+  unfold func at h
+  obtain ⟨slots, -, h⟩ := bind_ok h
+  obtain ⟨params, -, h⟩ := bind_ok h
+  obtain ⟨sig, -, h⟩ := bind_ok h
+  obtain ⟨b, -, h⟩ := bind_ok h
+  cases h; rfl
+
+/-- A lowered function's object tables are its unit's. -/
+theorem func_tables {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
+    (h : func T P f body fl = .ok fn) : fn.tables = { target := T, comps := P.composites, enums := P.enums } := by
+  unfold func at h
+  obtain ⟨slots, hs, h⟩ := bind_ok h
+  obtain ⟨params, hp, h⟩ := bind_ok h
+  obtain ⟨sig, hsig, h⟩ := bind_ok h
+  obtain ⟨b, hb, h⟩ := bind_ok h
+  cases h
+  rfl
 
 end VerifiedCC.Proof.Lower

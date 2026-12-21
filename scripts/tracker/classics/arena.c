@@ -8,8 +8,8 @@
  *
  * It was the void-ptr demo (its only construct outside lean-cc's intake
  * was the conversions between pointers and uintptr_t, C17 6.3.2.3p5 and
- * p6, 7.20.1.4) until #440 PR 3b admitted them; revcast.c is the demo
- * now. It prints with putchar, and reports offsets into the arena, not
+ * p6, 7.20.1.4) until #440 PR 3b admitted them; revcast.c took over,
+ * until #808 retired void-ptr. It prints with putchar, and reports offsets into the arena, not
  * addresses.
  */
 #include <stdint.h>

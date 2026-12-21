@@ -96,17 +96,15 @@ theorem envResp_nil (stk : List FFrame) (sp : Nat) (m : FMem) (h : Heap) : EnvRe
 
 theorem frameMem_refl (lo hi : Nat) (m : FMem) : FrameMem lo hi m m := fun _ => ⟨fun _ => rfl, fun _ => rfl⟩
 
-/-- A running flat state has a step, unless it is at a dynamic
-allocation of milestone 9 (a `dynAlloc` or `alloca`) or a return with a
-nonempty `first`, which are stuck (interim). A dynamic pointer operation
-has a step, to `.wrong` (`FStep.instrWrong`). -/
+/-- A running flat state of a function with no dynamic slot has a step,
+unless it is at a dynamic allocation of milestone 9 (a `dynAlloc` or
+`alloca`; interim, until milestone 9's PR 4b). -/
 theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFrame) (f : FMem)
-    (hret : ∀ v first, body = [] → term = .ret v first → first = [])
-    (hins : ∀ i rest, body = i :: rest → i.isDyn = false) :
+    (hd : a.fn.dyns = []) (hins : ∀ i rest, body = i :: rest → i.isDyn = false) :
     ∃ l t', FStep gs FL (.run a body term stk f) l t' := by
   match body with
   | .alloc _ :: _ => exact ⟨_, _, .alloc⟩
-  | .free _ :: _ => exact ⟨_, _, .free⟩
+  | .free _ :: _ => exact ⟨_, _, .free (by simp [FAct.dynOf, FAct.isDynSlot, hd])⟩
   | .dynAlloc .. :: _ => exact absurd (hins _ _ rfl) (by simp [Inst.isDyn])
   | .alloca .. :: _ => exact absurd (hins _ _ rfl) (by simp [Inst.isDyn])
   | .op (.call dst g sig args) :: rest =>
@@ -126,7 +124,7 @@ theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFr
         | none => exact ⟨_, _, .volWrong hv h⟩
         | some r => obtain ⟨ev, temps, f'⟩ := r; exact ⟨_, _, .vol hv h⟩
       | false =>
-        cases h : a.instr FL (accReserved FL a stk) (fun x => !writableB gs FL a.heap x) f i with
+        cases h : a.instr FL (ordReserved FL a stk) (fun x => !writableB gs FL a.heap x) f i with
         | none => exact ⟨_, _, .instrWrong hc' hv h⟩
         | some r => obtain ⟨temps, f'⟩ := r; exact ⟨_, _, .instr h⟩
   | [] =>
@@ -143,7 +141,6 @@ theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFr
         | none => exact ⟨_, _, .branchWrong (.inr ⟨v, hc, h⟩)⟩
         | some r => obtain ⟨a', blk⟩ := r; exact ⟨_, _, .branch hc h⟩
     | .ret v first =>
-      obtain rfl : first = [] := hret v first rfl rfl
       by_cases hr : ∃ r, (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r ∧
           (r.map (·.1)) = a.fn.sig.ret ∧ ∀ c dst rest term stk', stk = .internal c dst rest term :: stk' →
             (setDst c.temps dst r).isSome
@@ -209,12 +206,10 @@ def sim (hns : NoStuckCode gs) (hstep : StepSim gs E FL m₀) : BSim (flatLTS gs
         have hr := hI.rel
         have hc := hI.code
         cases c <;> try exact hr.elim
-        obtain ⟨rfl, rfl, -⟩ := hr
+        obtain ⟨rfl, rfl, -, -, ha, -⟩ := hr
         obtain ⟨hins, hterm⟩ := hns _ _ _ _ hc.1
-        refine .inr (.inr (.inr (.inr (run_progress a body term stk f (fun v first _ ht => ?_)
-          (fun i rest hb => ?_)))))
-        · subst ht; exact hterm
-        · subst hb; exact hins i List.mem_cons_self
+        refine .inr (.inr (.inr (.inr (run_progress a body term stk f (ha.fn ▸ hterm) (fun i rest hb => ?_)))))
+        subst hb; exact hins i List.mem_cons_self
       | wait stk f sp h => exact .inr (.inr (.inr (.inr ⟨_, _, .exit (s := 0) (envResp_nil stk sp f h)⟩)))
       | trapped => exact .inr (.inr (.inr (.inl trivial)))
       | halted => exact absurd trivial hnf

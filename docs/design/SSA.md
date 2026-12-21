@@ -246,7 +246,11 @@ asks that the input's floating temporaries already be in SSA form
 (3.4). A pass whose input is not known to satisfy that runs `Ssa.check`
 and, if the check fails, takes its explicit "no change" decision
 (PLAN.md, *Verified optimisation*). That is a decision of the pass, not
-a malformed certificate.
+a malformed certificate. Since M2 a pass that needs only the
+non-floating temporaries in SSA form sets `needsSsa` and assumes
+`Cfg.SsaInt` (docs/design/OPT.md, section 2.3), which the pipeline
+proves, with no check; the full check is for a pass that needs
+`Cfg.Ssa`.
 
 ## 3. Construction
 
@@ -332,7 +336,7 @@ measures.
    the extra ones are only wasteful. Pruning unreachable blocks
    first is a later, separate cleanup, not part of this pass.
 5. **Output**: the renamed blocks, with the new parameters, and the
-   unchanged function header (`name`, `sig`, `slots`, `params`).
+   unchanged function header (`name`, `sig`, `slots`, `tables`, `params`).
 
 Why this rather than Cytron et al.'s own algorithm, whose placement
 criterion it reproduces: its correctness proof (section 3.3) is local and
@@ -433,7 +437,7 @@ conditions, decidable and local (`Ssa.Consistent f f' cert live`):
   startup-memory block at its position in that list, so reordering it
   would make unchanged code read another global), globals,
   declarations and functions in the same order, and each output
-  function the input's `name`, `sig`, `slots`, `params` and `entry`:
+  function the input's `name`, `sig`, `slots`, `params`, `tables` and `entry`:
   renaming touches temporaries and block parameters only, so which
   function a call or the environment finds is unchanged.
 
@@ -630,10 +634,11 @@ what the code does.
 * **The statements.** `Proof.Ssa.correct gs E hok hnd m₀ : Refines
   (Cfg.lts (gs.map ssa) E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait []
   m₀, [])`, for units with `Cfg.Ok` (`hok`) and distinct block
-  parameters (`hnd`); the composition applies it to `lcs.map
-  linearise`, whose blocks have no parameters (`Linearise.every_blocks`), so distinct
+  parameters (`hnd`); the composition applies it to the prunes of
+  `lcs.map linearise`, whose blocks have no parameters (`Linearise.every_blocks`), so distinct
 ones (`Compile.Linearise.noParams`, the `Nodup` SSA construction takes).
-  The middle end is `Compile.middle lc = ssa (linearise lc)`, and
+  The middle end is `Compile.middle lc = ssa (prune (linearise lc))`
+  (the prune since milestone 9's PR 1d), and
   `Main/Compose.lean`, `Main/Start*.lean`, `Main/DataImage.lean`,
   `Proof/Iface/*` and `Proof/Emit/Total*.lean` were stated for it; since
   milestone 8's PR 1b-ii-a the first three, and the refinement chain's
@@ -712,6 +717,13 @@ f)` for one `Cfg.FuncOk` function with distinct block parameters, and
 `construct_ssa` maps it over the unit. `FuncOk` of the output is
 `func_ok` (`Proof/Ssa/Preserve.lean`), and distinct block parameters
 are `rwBlock_params_nodup`.
+
+Without `FloatSsa`, the same proof gives SSA of the non-floating
+temporaries (`Cfg.SsaInt`, M2): `func_ssaInt` and `construct_ssaInt`,
+whose dominance clause is `dom_nf` (the non-floating case `dom_func`
+also uses). The schedule's proof takes it of every input unit, and a
+pass that sets `needsSsa` may assume it of each unit it transforms
+(`Pass.Some.apply`; docs/design/OPT.md, section 2.3).
 
 * **The certificate's new conditions.** `CertOk` (the invariant of the
   construction, `Proof/Ssa/Construct.lean`) gains three fields, with
@@ -1735,7 +1747,8 @@ settled details:
   than a temporary, the first in list order on a tie (`Select.munch`,
   `Select.larger`), and with none `baselineFor` of
   the node's signature; it is well-founded on the expression's size
-  (`Pat.matchTop_size`). A temporary is a leaf: no rule is tried at it,
+  (`Pat.matchTop_size`). A temporary is a leaf: no optional rule is tried at it (`Select.pick`
+  gives it its baseline rule),
   so its operand is always its own register with no code (a branch's
   edge arguments, temporaries, have no code whatever `opt` is).
   `selectWith opt` is selection with the rules `opt`, and `select` was
@@ -2039,9 +2052,10 @@ def compileWithPasses (ps : List Opt.Pass) (B : Backend) (o : Opts) (p : Ast.Pro
     Except CompileError B.Obj := do
   let lc ← lower p
   checkLowered p lc
-  let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (linearise lc))  -- the level's passes
-  checkLinearised B r.1          -- B.ready, then progExtra (milestone 13's R1), after the passes
-  let obj ← B.emit o (B.select o r.1)  -- x64.emit = emit o (destruct (alloc m)) place; select o = selectFor o
+  let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (IR.Cfg.prune (linearise lc)))  -- the level's passes
+  let g := IR.Cfg.prune r.1      -- milestone 9's prunes (VLA.md 4.3): identity on static units
+  checkLinearised B g            -- B.ready, then progExtra (milestone 13's R1), then Cfg.DynOk, after the passes
+  let obj ← B.emit o (B.select o g)  -- x64.emit = emit o (destruct (alloc m)) place; select o = selectFor o
   pure (B.report obj r.2)
 -- compileWith B o p := compileWithPasses Opt.schedule B o p
 ```

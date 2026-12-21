@@ -88,7 +88,7 @@ mutual
 /-- **`Typed.stmt` of a well-typed statement of the slice.** -/
 theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos}, Setting Γ X → Γ.ret = ret →
     StmtWT Γ s → (Slice.checkStmt loc s true).rejections.isEmpty = true →
-    (Slice.compStmt X.P.composites X.vars loc' s true).rejections.isEmpty = true →
+    (Slice.compStmt X.P.composites X.P.functions X.vars loc' s true).rejections.isEmpty = true →
     (∀ x ∈ C.stmtRefs s, x ∈ C.usedSyms X.P) → Typed.stmt X ret s true = true
   | .expr e, _, _, _, hS, _, hw, hc, hm, hr => by
     simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
@@ -105,8 +105,8 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
       simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
       replace hc := hc.1.1
       rw [← Array.foldl_toList] at hm hc
-      have hms := (foldl_empty (fun acc st => acc ++ Slice.compInitStep X.P.composites v.loc v.type st true)
-        (fun st => (Slice.compInitStep X.P.composites v.loc v.type st true).rejections)
+      have hms := (foldl_empty (fun acc st => acc ++ Slice.compInitStep X.P.composites X.P.functions v.loc v.type st true)
+        (fun st => (Slice.compInitStep X.P.composites X.P.functions v.loc v.type st true).rejections)
         (fun _ _ => rej_append _ _) _ _ hm).2
       have hcs := (foldl_empty (fun acc st => acc ++ Slice.checkInitStep loc st true)
         (fun st => (Slice.checkInitStep loc st true).rejections)
@@ -269,15 +269,14 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
   | .vlaFree _, _, _, _, _, _, _, hc, _, _
   | .vmDecl _, _, _, _, _, _, _, hc, _, _ | .vmStatic .., _, _, _, _, _, _, hc, _, _
   | .asm .., _, _, _, _, _, _, hc, _, _ | .pragma _, _, _, _, _, _, _, hc, _, _ | .computedGoto _, _, _, _, _, _, _, hc, _, _ => by
-    simp [Slice.checkStmt, reject_ne] at hc
+    simp [Slice.checkStmt, reject_ne, VerifiedCC.Proof.Lower.SliceCheck.reject_append_ne] at hc
   | .vlaExit .., _, _, _, _, _, _, hc, _, _ => by
-    simp only [Slice.checkStmt] at hc
-    rw [VerifiedCC.Proof.Lower.SliceCheck.append_reject_ne] at hc
+    rw [VerifiedCC.Proof.Lower.SliceCheck.vlaExit_ne] at hc
     cases hc
 
 theorem stmtList_of (hO : Objs X ret) : ∀ (ss : List Stmt) {Γ : Env} {loc loc' : SrcPos}, Setting Γ X →
     Γ.ret = ret → StmtsWT Γ ss → (Slice.checkStmtList loc ss true).rejections.isEmpty = true →
-    (Slice.compStmtList X.P.composites X.vars loc' ss true).rejections.isEmpty = true →
+    (Slice.compStmtList X.P.composites X.P.functions X.vars loc' ss true).rejections.isEmpty = true →
     (∀ x ∈ C.stmtListRefs ss, x ∈ C.usedSyms X.P) → Typed.stmtList X ret ss true = true
   | [], _, _, _, _, _, _, _, _, _ => rfl
   | s :: ss, Γ, _, _, hS, hR, hw, hc, hm, hr => by
@@ -289,7 +288,7 @@ theorem stmtList_of (hO : Objs X ret) : ∀ (ss : List Stmt) {Γ : Env} {loc loc
       simp only [Typed.stmtList, Bool.and_eq_true]
       exact ⟨(stmt_of hO s hS hR h1 hc.1 hm.1 fun x h => hr x (.inl h) :),
         (stmtList_of hO ss (Γ := Γ.after s) (hS.mod rfl rfl rfl) hR h2 hc.2 hm.2 fun x h => hr x (.inr h) :)⟩
-    all_goals simp [Slice.checkStmt, reject_ne] at hc
+    all_goals simp [Slice.checkStmt, reject_ne, VerifiedCC.Proof.Lower.SliceCheck.reject_append_ne', rej_append, Slice.reject] at hc
 end
 
 end VerifiedCC.Proof.WellTyped

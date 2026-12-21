@@ -417,7 +417,7 @@ theorem fcompound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : FCompTy T k 
     (ha : a.eval G ρ = some (.ptr p)) (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp tl) a al (readKind T l.ty)) m ρ' m₁) :
     ∃ b off x, ρ' = fcT₁ ρ n₂ tl x ∧ C.accessOf T l.ty = some (Cfg.chunkOf tl, al) ∧
       m.LoadV (Cfg.chunkOf tl) al p b off m₁ x ∧
-      (C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂ ∨
+      (C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂ ∨
         C.RedWrong ⟨L, A⟩ (fcompRedex o k l r ct tc fc fe ty p f₁ yv f₂) m) := by
   cases h with
   | @load _ _ _ _ _ _ _ b off _ _ ha' hl =>
@@ -425,7 +425,7 @@ theorem fcompound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : FCompTy T k 
     have hacc := accessOf_styT hty.sl hty.nbl hp hal
     replace hl := loadAt_readKind hacc hl
     refine ⟨_, _, _, rfl, hacc, hl, ?_⟩
-    by_cases hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂
+    by_cases hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂
     · exact .inl hnc
     · refine .inr (.inl ⟨⟨fun k hk => ?_, ?_⟩, ?_⟩)
       · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
@@ -480,9 +480,9 @@ theorem fcompStage_step {ρ' ρ'' : Cfg.Temps} {cs cs' : List St} {i : Instr} {m
 /-- What C's step from the load of `x` asks, in the lowered values. -/
 theorem fcompTail_inv (hty : FCompTy L.target k o l ct tc fc tl f fo)
     (hcy : FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) cy) (hcz : FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) cz)
-    {c : C.Chunk} (ht : FCompoundTail ⟨L, A⟩ o k l ct tc fc p yv f₁ f₂ c al b off m₁ x) :
+    {c : C.Chunk} (ht : FCompoundTail ⟨L, A⟩ o k l ct tc fc p yv f₁ f₂ c al b off m m₁ x) :
     ∃ av zv zv' m₄, LCv tl (.flt f) x av ∧ C.FltArith f o av yv zv ∧ LCv (.flt f) tl zv zv' ∧
-      m₁.Store c al p zv' b off m₄ ∧ ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, C.lvRepr l, C.touchKind c l⟩ := by
+      m₁.Store c al p zv' b off m₄ ∧ ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKind c l⟩ := by
   obtain ⟨m₂, av, f', zv, m₃, zv', m₄, hc₁, hk, hfa, hc₂, hst, hwc⟩ := ht
   rw [hty.htc] at hc₁
   rw [hty.back] at hc₂
@@ -498,16 +498,16 @@ execution of the C redex**, the one with the values the stages chose: no convers
 theorem fcompStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
     (hty : FCompTy L.target k o l ct tc fc tl f fo) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf tl, al))
-    (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂)
+    (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂)
     (hl : m.LoadV (Cfg.chunkOf tl) al p b off m₁ x)
     (hcy : FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) cy) (hcz : FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) cz)
     (hrd : ReadsBelow n₂ er) (hy : er.eval G ρ = some yv) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₂ a)
     (h : FCompStage ρ n₂ a al tl fo er cy cz yv x cs ρ') (hc : cs = .instr i :: cs')
-    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m₁ ρ'' m'') :
+    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m₁ ρ'' m'') (hnv : NoVolMem m₁) :
     C.RedWrong ⟨L, A⟩ (fcompRedex o k l r ct tc fc fe ty p f₁ yv f₂) m := by
   have hag := fcompStage_agree h
   have hfo := fbinOf_op hty.op
-  have hnt : ¬ FCompoundTail ⟨L, A⟩ o k l ct tc fc p yv f₁ f₂ (Cfg.chunkOf tl) al b off m₁ x →
+  have hnt : ¬ FCompoundTail ⟨L, A⟩ o k l ct tc fc p yv f₁ f₂ (Cfg.chunkOf tl) al b off m m₁ x →
       C.RedWrong ⟨L, A⟩ (fcompRedex o k l r ct tc fc fe ty p f₁ yv f₂) m :=
     (combinedLoadUB ⟨L, A⟩).fcompound hw hpos hv hacc hty.slice hnc hl
   cases h with
@@ -546,7 +546,7 @@ theorem fcompStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
     obtain ⟨bs, he⟩ := encode_lcv hzv
     obtain ⟨m₄', hst'⟩ := store_val hst he
     exact hn ⟨_, _, .store (by rw [← eval_agree hag _ hra]; exact ha)
-      (by simp only [Expr.eval, Cfg.Temps.set, ite_true]) hst'⟩
+      (by simp only [Expr.eval, Cfg.Temps.set, ite_true]) hst' (hnv.hit _ _ _)⟩
 
 /-- **The lowered store of a floating compound assignment is the C
 step**: in the memory before the combined step, the redex steps to the
@@ -555,7 +555,7 @@ undefined. -/
 theorem fcompStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ : C.Mem}
     (hty : FCompTy L.target k o l ct tc fc tl f fo) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf tl, al))
-    (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂)
+    (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂)
     (hl : m.LoadV (Cfg.chunkOf tl) al p b off m₁ x)
     (hcy : FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) cy) (hcz : FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) cz)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₂ a)
@@ -563,8 +563,8 @@ theorem fcompStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄
     (hs : InstrStep G ρ' i m₁ ρ'' m₄) :
     (ρ'' = ρ' ∧ ∃ v, ValR G ρ' v (some ⟨tl, .temp ⟨n₂ + 3⟩⟩) ∧
       C.Red ⟨L, A⟩ (fcompRedex o k l r ct tc fc fe ty p f₁ yv f₂) m
-        (.val v (f₁ ++ f₂ ++ [⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf tl) l⟩,
-          ⟨true, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf tl) l⟩])) m₄) ∨
+        (.val v (f₁ ++ f₂ ++ [⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf tl) l⟩,
+          ⟨true, b, off, (Cfg.chunkOf tl).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf tl) l⟩])) m₄) ∨
       C.RedWrong ⟨L, A⟩ (fcompRedex o k l r ct tc fc fe ty p f₁ yv f₂) m := by
   have hag := fcompStage_agree h
   cases h with
@@ -578,7 +578,7 @@ theorem fcompStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄
       simp only [Expr.eval, Cfg.Temps.set, ite_true, Option.some.injEq] at he
       subst he
       by_cases ht : ∃ m₄', m₁.Store (Cfg.chunkOf tl) al p zv' b off m₄' ∧
-          ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf tl) l⟩
+          ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf tl).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf tl) l⟩
       · obtain ⟨m₄', hs', hwc⟩ := ht
         obtain ⟨rfl, rfl⟩ := store_resolve hs' hst
         refine .inl ⟨rfl, zv', ⟨by simp [Expr.eval, Cfg.Temps.set], lcv_tyOK hzv⟩, ?_⟩
@@ -647,9 +647,9 @@ theorem fincStage_step {ρ' ρ'' : Cfg.Temps} {cs cs' : List St} {i : Instr} {m'
 
 /-- What C's step from the load of `x` asks. -/
 theorem fincTail_inv (hk : C.arithFltOf L.target k = some f) {c : C.Chunk}
-    (ht : FIncDecTail ⟨L, A⟩ inc l k p fp c al b off m₁ x) :
+    (ht : FIncDecTail ⟨L, A⟩ inc l k p fp c al b off m m₁ x) :
     ∃ r m₂, C.FltArith f (if inc then .add else .sub) x (C.fltOne f) r ∧ m₁.Store c al p r b off m₂ ∧
-      ¬ C.WriteClash fp ⟨true, b, off, c.size, false, false, C.lvRepr l, C.touchKind c l⟩ := by
+      ¬ C.WriteClash fp ⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKind c l⟩ := by
   obtain ⟨f', r, m₂, hk', hfa, hst, hwc⟩ := ht
   rw [hk] at hk'; cases hk'
   exact ⟨r, m₂, hfa, hst, hwc⟩
@@ -663,7 +663,7 @@ theorem fincStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
     (hs : C.FltIncDecInSlice L.target k l.ty.ty ct.ty) (hl : m.Load (.flt f) al p b off m₁ x)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₁ a)
     (h : FIncStage ρ n₁ a al f inc x cs ρ') (hc : cs = .instr i :: cs')
-    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m₁ ρ'' m'') :
+    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m₁ ρ'' m'') (hnv : NoVolMem m₁) :
     C.RedWrong ⟨L, A⟩ (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m := by
   have hag := fincStage_agree h
   refine (combinedLoadUB ⟨L, A⟩).fincDec hw hpos hv hacc hs hl fun ht => ?_
@@ -680,7 +680,7 @@ theorem fincStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
     obtain ⟨bs, he⟩ := encode_fltArith hfa'
     obtain ⟨m₂', hst'⟩ := store_val hst he
     exact hn ⟨_, _, .store (by rw [← eval_agree hag _ hra]; exact ha)
-      (by simp only [Expr.eval, Cfg.Temps.set, ite_true]) hst'⟩
+      (by simp only [Expr.eval, Cfg.Temps.set, ite_true]) hst' (hnv.hit _ _ _)⟩
 
 /-- **The lowered store of a floating `++`/`--` is the C step**, or the
 redex is undefined. The value is the new one for a prefix operator, the
@@ -693,8 +693,8 @@ theorem fincStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₂ 
     (h : FIncStage ρ n₁ a al f inc x cs ρ') (hc : cs = [.instr i]) (hst : InstrStep G ρ' i m₁ ρ'' m₂) :
     (ρ'' = ρ' ∧ ∃ v, ValR G ρ' v (some (if pre then ⟨.flt f, .temp ⟨n₁ + 1⟩⟩ else ⟨.flt f, .temp ⟨n₁⟩⟩)) ∧
       C.Red ⟨L, A⟩ (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
-        (.val v (fp ++ [⟨false, b, off, (C.Chunk.flt f).size, false, false, C.lvRepr l, C.touchKind (C.Chunk.flt f) l⟩,
-          ⟨true, b, off, (C.Chunk.flt f).size, false, false, C.lvRepr l, C.touchKind (C.Chunk.flt f) l⟩])) m₂) ∨
+        (.val v (fp ++ [⟨false, b, off, (C.Chunk.flt f).size, false, false, C.MemberRepr m b off l, C.touchKind (C.Chunk.flt f) l⟩,
+          ⟨true, b, off, (C.Chunk.flt f).size, false, false, C.MemberRepr m b off l, C.touchKind (C.Chunk.flt f) l⟩])) m₂) ∨
       C.RedWrong ⟨L, A⟩ (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m := by
   have hag := fincStage_agree h
   cases h with
@@ -708,7 +708,7 @@ theorem fincStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₂ 
       simp only [Expr.eval, Cfg.Temps.set, ite_true, Option.some.injEq] at he
       subst he
       by_cases ht : ∃ m₂', m₁.Store (.flt f) al p r b off m₂' ∧
-          ¬ C.WriteClash fp ⟨true, b, off, (C.Chunk.flt f).size, false, false, C.lvRepr l, C.touchKind (C.Chunk.flt f) l⟩
+          ¬ C.WriteClash fp ⟨true, b, off, (C.Chunk.flt f).size, false, false, C.MemberRepr m b off l, C.touchKind (C.Chunk.flt f) l⟩
       · obtain ⟨m₂', hs', hwc⟩ := ht
         obtain ⟨rfl, rfl⟩ := store_resolve hs' hst
         refine .inl ⟨rfl, if pre then r else x, ?_, C.Red.fincDec hv hacc hk hl hfa hst hwc⟩

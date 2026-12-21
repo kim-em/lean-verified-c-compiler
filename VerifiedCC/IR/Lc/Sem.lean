@@ -22,7 +22,10 @@ frontend's, so that the lowering's simulation relates equal memories:
 * instructions are the shared rules (`IR.InstrStep`, and
   `IR.VolInstrStep` for a volatile access, with its event) over the
   activation's slots and temporaries; one with no step is undefined
-  (`instrUB`, `volUB`), as a redex of the C semantics with no rule is;
+  (`instrUB`, `volUB`), as a redex of the C semantics in its coverage
+  with no rule is (`RedInSlice`, `Step.exprUB`; for a volatile access,
+  `VolRedex` and `RevealPick`, `Step.volUB`: a volatile `_Complex` read
+  is outside it);
 * calls are the C semantics' `CallStep`: a call through a pointer to a
   function block that one of the units defines runs that function, with
   no event (so calls between linked units are internal); one to a
@@ -192,7 +195,7 @@ inductive Enter : Act → Mem → List PathFrame → Cont → Act → Mem → Co
   | seq {a m b fs k a' m' k'} : Enter a m fs (.seq b k) a' m' k' → Enter a m (.seq b :: fs) k a' m' k'
   | block {a m fs k a' m' k'} : Enter a m fs (.block k) a' m' k' → Enter a m (.block :: fs) k a' m' k'
   | loop {a m b fs k a' m' k'} : Enter a m fs (.loop b k) a' m' k' → Enter a m (.loop b :: fs) k a' m' k'
-  | scope {a m ss fs k σ₁ m₁ bs a' m' k'} : AllocSlots a.fn.slots a.slots m ss σ₁ m₁ bs →
+  | scope {a m ss fs k σ₁ m₁ bs a' m' k'} : AllocSlots a.fn.slots (a.fn.tables.declTy a.unit) a.slots m ss σ₁ m₁ bs →
       Enter { a with slots := σ₁ } m₁ fs (.scope bs k) a' m' k' → Enter a m (.scope ss :: fs) k a' m' k'
 
 /-- The slots of the scopes on the path `fs` are declared: a jump that
@@ -263,7 +266,7 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
       Cfg.calleeVal instrSem (a.ctx us) a.temps f = some v →
       Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
       CalleeBlock m v b (.function (some u) sym) → funcIn us u sym = some fn → fn.sig = sig →
-      (∀ x ∈ vs, ¬ x.Indet) → BindParams fn.slots (fun _ => none) m fn.params vs σ' m' bs →
+      (∀ x ∈ vs, ¬ x.Indet) → BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params vs σ' m' bs →
       CallStep log a k stk m (.call dst f sig args) none
         (.stmt fn.body (.scope bs .stop) { Act.start u fn with slots := σ' } (.internal dst k a :: stk) m')
   /-- A call of a function of the environment: the arguments become ABI
@@ -372,7 +375,8 @@ inductive Step : State → Option Event → State → Prop
   frame carries for the correspondence with `C.Step.vol`. -/
   | vol {i k a stk m ev ρ' m'} : VolInstrStep (a.ctx us) a.temps i m ev ρ' m' →
       Step (.stmt (.instr i) k a stk m) (some ev) (.stmt .skip k { a with temps := ρ' } (recordEv stk ev) m')
-  /-- A volatile access with no step is undefined (`C.Step.volUB`). -/
+  /-- A volatile access with no step is undefined (as `C.Step.volUB` is
+  for a redex its volatile rules cover, `VolRedex`, `RevealPick`). -/
   | volUB {i k a stk m} : Cfg.isVol i = true → (¬ ∃ ev ρ' m', VolInstrStep (a.ctx us) a.temps i m ev ρ' m') →
       Step (.stmt (.instr i) k a stk m) none .wrong
   | call {i k a stk m l s} : CallStep us log a k stk m i l s → Step (.stmt (.instr i) k a stk m) l s
@@ -396,12 +400,12 @@ inductive Step : State → Option Event → State → Prop
   | exit {n k a stk m bs k'} : k.exitOut n = some (bs, k') →
       Step (.stmt (.exit n) k a stk m) none (.stmt .skip k' a stk (m.freeAll bs))
   /-- Entering a scope allocates new instances of its slots (C11 6.2.4p6). -/
-  | scope {ss body k a stk m σ' m' bs} : AllocSlots a.fn.slots a.slots m ss σ' m' bs →
+  | scope {ss body k a stk m σ' m' bs} : AllocSlots a.fn.slots (a.fn.tables.declTy a.unit) a.slots m ss σ' m' bs →
       Step (.stmt (.scope ss body) k a stk m) none (.stmt body (.scope bs k) { a with slots := σ' } stk m')
   /-- A scope whose slots cannot be placed (explicit restriction, as
   `C.Step.blockUB`). -/
   | scopeUB {ss body k a stk m} : (∀ s ∈ ss, (slotDecl a.fn.slots s).isSome) →
-      (¬ ∃ σ' m' bs, AllocSlots a.fn.slots a.slots m ss σ' m' bs) →
+      (¬ ∃ σ' m' bs, AllocSlots a.fn.slots (a.fn.tables.declTy a.unit) a.slots m ss σ' m' bs) →
       Step (.stmt (.scope ss body) k a stk m) none .wrong
   /-- `return;` returns no value (`.void`, as `Cfg`'s `retVal` and the C
   semantics' `retNone`). -/
@@ -510,12 +514,12 @@ inductive Step : State → Option Event → State → Prop
       Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.extRet r ops)) (.stmt .skip k (a.setDst dst v) stk m₂)
   | callIn {stk m f args ops lo w u fn m₁ m₂ vs σ' m₃ bs} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
       CallInTarget us m₁ f u fn → m.EnvOps (E.area log) ops m₁ → Cfg.OfAbiList m₁ fn.abiParams args m₂ vs →
-      BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs → ¬ m₁.EnvMeets lo w →
+      BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params vs σ' m₃ bs → ¬ m₁.EnvMeets lo w →
       Step (.wait stk m) (some (.callIn f args ops lo w))
         (.stmt fn.body (.scope bs .stop) { Act.start u fn with slots := σ' } (recordEv stk (.callIn f args ops lo w)) m₃)
   | callInUB {stk m f args ops lo w u fn m₁ m₂ vs} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
       CallInTarget us m₁ f u fn → m.EnvOps (E.area log) ops m₁ → Cfg.OfAbiList m₁ fn.abiParams args m₂ vs →
-      (¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) → ¬ m₁.EnvMeets lo w →
+      (¬ ∃ σ' m₃ bs, BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params vs σ' m₃ bs) → ¬ m₁.EnvMeets lo w →
       Step (.wait stk m) (some (.callIn f args ops lo w)) .wrong
   | exit_ {stk m s ops m₁} : ContractOK E log m stk (.exit s ops) → m.EnvOps (E.area log) ops m₁ →
       Step (.wait stk m) (some (.exit s ops)) .halted

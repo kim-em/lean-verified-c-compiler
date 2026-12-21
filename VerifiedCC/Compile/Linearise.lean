@@ -180,8 +180,7 @@ def dynExitTail (ss : List SlotId) : Tail → Tail
 `k` that follows it, from the blocks built so far. The dynamic
 statements (milestone 9) are compiled as docs/design/VLA.md section 4.2
 says: `dynAlloc` and `alloca` to their instructions, `dynFree` to a
-`free`, `dynExit` by `dynExitTail`; `Linearise.correct` does not cover
-them yet (`Lc.Ok` excludes them until milestone 9's PR 1d). -/
+`free`, `dynExit` by `dynExitTail`. -/
 def go : Lc.Stmt → List Ctl → Tail → St → Tail × St
   | .skip, _, k, s => (k, s)
   | .instr i, _, k, s => ((.op i :: k.1, k.2), s)
@@ -530,7 +529,7 @@ open Linearise in
 /-- Linearise one function. -/
 def lineariseFunc (f : Lc.Func) : Cfg.Func :=
   let r := body f.body
-  { name := f.name, sig := f.sig, slots := f.slots, dyns := f.dyns, params := f.params, entry := r.1, blocks := r.2.blocks,
+  { name := f.name, sig := f.sig, slots := f.slots, tables := f.tables, dyns := f.dyns, params := f.params, entry := r.1, blocks := r.2.blocks,
     pos := bodyPos f.body f.pos, declPos := f.declPos }
 
 /-- Linearise one unit. -/

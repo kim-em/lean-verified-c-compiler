@@ -227,7 +227,7 @@ What this means:
   placement. Allocations are not observations: for when an allocation's
   placement premise now holds, see `Proof.CStep.alloc_consistent` and its
   premises; the step then depends on its other premises (for a variadic
-  call's floating argument, see `VaCallOut`). For the two other
+  call's argument with no layout, see `VaCallOut`). For the two other
   allocations, see `KeepsBound`.
 * **The rest is new, not lost.** A memory with no bounded placement is
   reached only by an allocating step of the units' own objects that the
@@ -307,8 +307,12 @@ Each reveal site was checked for an undefined fallback:
   6.5.2.5p15 for implicit zeros; 6.2.4p6 and 7.24.2.1 for a copied
   pointer fragment). The label of `Step.envPlaceUB` is the whole
   response, with the operations after the failing read too (#313 must
-  do better, section 5). An `asm` block's reads need no such fallback:
-  they come after `AllPlaced`.
+  do better, section 5). An `asm` block's reads of a fragment whose
+  referent existed at the block's start need no such fallback: they come
+  after `Mem.AllPlaced` (since C2a of #267's indeterminate-read fix),
+  whose own fallbacks are `Step.asmPlaceUB` and `Step.asmS0PlaceUB`. A
+  referent allocated and freed unplaced during the block (in a
+  callback) is the response-time resource edge of #974 (`Mem.DeadAddr`).
 
 **The theorems for A and B**, in the open semantics, for the accepted
 call of `main`:

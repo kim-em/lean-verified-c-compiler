@@ -82,7 +82,7 @@ def bodyOf (p : Ast.Program) : List Stmt :=
 to another pointer type. -/
 def decayedLit : StaticInit → Bool
   | StaticInit.scalar (Expr.mk (ExprNode.conv ConvKind.pointerToPointer
-      (Expr.mk (ExprNode.conv ConvKind.arrayDecay (Expr.mk (ExprNode.stringLit s) _ _ _) _ _) _ _ _) _ _) _ _ _) =>
+      (Expr.mk (ExprNode.conv ConvKind.arrayDecay (Expr.mk (ExprNode.stringLit s) _ _ _) _ _ _) _ _ _) _ _ _) _ _ _) =>
     s == ".str.0"
   | _ => false
 
@@ -182,8 +182,8 @@ def litE : Ast.Expr := .mk (.stringLit ".str.0") (arrTy 3) .lvalue default
 /-- The typed initialiser the frontend gives `p`: the literal, decayed,
 converted to `const char *`. -/
 def pTyped : StaticInit :=
-  .scalar (.mk (.conv .pointerToPointer (.mk (.conv .arrayDecay litE false false) (.mk (.pointer cTy) {} none)
-    .rvalue default) false false) cpTy .rvalue default)
+  .scalar (.mk (.conv .pointerToPointer (.mk (.conv .arrayDecay litE false false []) (.mk (.pointer cTy) {} none)
+    .rvalue default) false false []) cpTy .rvalue default)
 
 /-- `const char *p = "hi";`, with linkage `l`. -/
 def gP (l : Linkage) : GlobalVar :=
@@ -228,7 +228,7 @@ theorem str_links : LX.WF := by
     intro u P hP g _ _ _ _ _ g' hg' _
     rcases u with _ | u <;> simp [LX] at hP
     subst hP; simp [unitS] at hg'; subst hg'; rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP; simp only [LX, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -240,19 +240,19 @@ theorem str_links : LX.WF := by
      obtain ⟨rfl, rfl⟩ := hm
      have h1 : LX.resolve 0 ".str.0" = some 1 := by decide
      rw [h1] at hr; cases hr; rw [hs] at hb; cases hb) |
-    exact fun _ => .inl rfl | (intro n n' h h'; rw [h] at h'; exact Option.some.inj h') |
+    exact fun _ => rfl | (intro n n' h h'; rw [h] at h'; exact Option.some.inj h') |
     (intro h; exact absurd h (by decide)) |
     (intro n hn; obtain rfl : n = 8 := Option.some.inj (hn.symm.trans rfl); exact ⟨fragsOf 1, by decide, rfl⟩)
 
 /-- `p`'s block: a writable pointer object holding the literal's address. -/
 def bP : Block :=
   { size := 8, align := 8, contents := fun i => (fragsOf 1).getD i .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object true, owner := .unit }
+    exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object true, owner := .unit, ty := LS.declTy 0 (gP .internal).type }
 
 /-- The literal's block, read-only. -/
 def bS : Block :=
   { size := 3, align := 1, contents := fun i => (unitBytes 1 [104, 105, 0]).getD i .undef, alive := true,
-    addr := none, exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit }
+    addr := none, exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit, ty := LS.declTy 0 (strTy sHi) }
 
 def mS : Mem := { blocks := fun b => if b = 0 then some bP else if b = 1 then some bS else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -288,18 +288,21 @@ theorem str_startup_witness : InitMem LS mS := by
     fun _ => rfl, rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mS]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mS]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    fun b blk hb => by
+    revert hb; simp only [mS]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>
       cases h
-      exact ⟨bP, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl, rfl, rfl, rfl⟩
+      exact ⟨bP, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hst] at h
     match i, h with
     | 0, h =>
       cases h
-      exact ⟨bS, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
+      exact ⟨bS, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hs, hst] at h₁
     have : mS.next = 2 := rfl
@@ -404,18 +407,21 @@ theorem str_exported_witness : InitMem LX mX := by
     fun _ => rfl, rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mX]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mX]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    fun b blk hb => by
+    revert hb; simp only [mX]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>
       cases h
-      exact ⟨bPX, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl, rfl, rfl, rfl⟩
+      exact ⟨bPX, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hst] at h
     match i, h with
     | 0, h =>
       cases h
-      exact ⟨bSX, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
+      exact ⟨bSX, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hs, hst] at h₁
     have : mX.next = 2 := rfl
@@ -469,10 +475,25 @@ def unitD : Program :=
 
 def LD : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitD] }
 
-/-- The literal `"x"`, unrevealed. -/
+/-- The literal `"x"`, unrevealed: a `char[2]`, its terminating null an
+element (C17 6.4.5p6). -/
 def bX : Block :=
   { size := 2, align := 1, contents := fun i => (unitBytes 1 [120, 0]).getD i .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit }
+    exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit,
+    ty := LD.declTy 0 (arrTy 2) }
+
+/-- **The type of an ordinary literal**: `"x"` is a `char[2]`, its
+terminating null included, of unqualified `char` (C17 6.4.5p6), though
+its array is read-only (`StrBlock.kind`, 6.4.5p7). -/
+theorem strTy_plain : strTy sX0 = .mk (.array (.mk (.int .char) {} none) (.fixed 2)) {} none := rfl
+
+/-- `__func__` of a function `f` (C17 6.4.2.2p1). -/
+def sFuncF : StringData := { symbol := "__func__.0", elem := .char, units := #[102, 0], func := true }
+
+/-- **The type of `__func__`**: `static const char __func__[] = "f";` is a
+`const char[2]`, its terminating null included (C17 6.4.2.2p1), where the
+ordinary literal of the same characters is a `char[2]` (`strTy_plain`). -/
+theorem strTy_func : strTy sFuncF = .mk (.array (.mk (.int .char) { const := true } none) (.fixed 2)) {} none := rfl
 
 def mD : Mem := { blocks := fun b => if b < 2 then some bX else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -504,7 +525,7 @@ theorem distinct_blocks : LD.strBlock 0 ".str.0" = some 0 ∧ LD.strBlock 0 ".st
 /-! ### Address constants of a literal at startup -/
 
 /-- The literal decayed, as a `char *` rvalue. -/
-def decayHi : Ast.Expr := .mk (.conv .arrayDecay litE false false) (.mk (.pointer cTy) {} none) .rvalue default
+def decayHi : Ast.Expr := .mk (.conv .arrayDecay litE false false []) (.mk (.pointer cTy) {} none) .rvalue default
 
 /-- `static const char *p = ("hi" + 4) - 4;`: the frontend folds the
 relocation to `.str.0 + 0`, within the literal, but `"hi" + 4` is beyond
@@ -582,7 +603,7 @@ theorem str_lit_designates (m : Mem) : Red (staticCtx LS 0) (.src litE) m (.loc 
   .stringLit (by decide)
 
 /-- `"hi"[1]`: the read of `char` at offset 1 of the literal is `i`. -/
-theorem str_read : ∃ m', Red (staticCtx LS 0) (.op (.conv .lvalue (.mk (.var (.local "e")) cTy .lvalue default) false false)
+theorem str_read : ∃ m', Red (staticCtx LS 0) (.op (.conv .lvalue (.mk (.var (.local "e")) cTy .lvalue default) false false [])
     cTy [.loc (.blk 1 1) []]) mS (.val (.int 105) [⟨false, 1, 1, 1, false, false, false, .plain⟩]) m' :=
   ⟨_, .load (c := .int 1 true) (al := 1) rfl rfl
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
@@ -591,9 +612,9 @@ theorem str_read : ∃ m', Red (staticCtx LS 0) (.op (.conv .lvalue (.mk (.var (
 /-- `"hi"[1]` as the frontend gives it: `*("hi" + 1)`, the literal decayed,
 read through an lvalue of type `char`. -/
 def hiE : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay litE false false) (.mk (.pointer cTy) {} none)
+  .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay litE false false []) (.mk (.pointer cTy) {} none)
     .rvalue default) (.mk (.intConst 1) (.mk (.int .long) {} none) .rvalue default) 1 false) (.mk (.pointer cTy) {} none)
-    .rvalue default) false) cTy .lvalue default) false false) cTy .rvalue default
+    .rvalue default) false) cTy .lvalue default) false false []) cTy .rvalue default
 
 /-- **`"hi"[1]` is `'i'`**, from the source expression: the literal
 designates its block (`Red.stringLit`), decays to a pointer to its first
@@ -655,20 +676,24 @@ theorem str_modify_ub (m : Mem) (hm : InitMem LS m) : RedWrong (staticCtx LS 0) 
 
 /-! ### Automatic arrays initialised from a literal (`Step.initString`) -/
 
-/-- An automatic object of 8 bytes at block 0, indeterminate. -/
-def blkL : Block :=
-  { size := 8, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, volatile := [] }
+/-- The automatic object of type `ty` at block 0, indeterminate: its
+size, alignment and declared type are its declaration's. -/
+def blkL (ty : QualType) : Block :=
+  { size := (objSize T (LS.comps 0) ty.ty).getD 0, align := (objAlign T (LS.comps 0) ty.ty).getD 1,
+    contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
+    died := none, volatile := [], kind := .object true, owner := .unit, ty := LS.declTy 0 ty }
 
-def mL : Mem := { blocks := fun b => if b = 0 then some blkL else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mL (ty : QualType) : Mem :=
+  { blocks := fun b => if b = 0 then some (blkL ty) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
+    ambRep := id, vaLive := fun _ _ => false }
 
 /-- The state before the string step `st` of the object of type `ty`. -/
 def initSt (ty : QualType) (st : InitStep) (k : Cont) (a : Act) : State :=
-  .stmt .null (.initRest 0 ty [st] k) a [] mL
+  .stmt .null (.initRest 0 ty [st] k) a [] (mL ty)
 
 /-- The state after, with `bs` written at offset 0. -/
 def afterSt (ty : QualType) (bs : List AByte) (k : Cont) (a : Act) : State :=
-  .stmt .null (.initRest 0 ty [] k) a [] (mL.update 0 (Mem.setBytes blkL 0 bs))
+  .stmt .null (.initRest 0 ty [] k) a [] ((mL ty).update 0 (Mem.setBytes (blkL ty) 0 bs))
 
 /-- `char s[4] = "abc"` (or `char s[] = "abc"`): all four units, the
 terminating null included (C11 6.7.9p14). -/
@@ -752,7 +777,8 @@ def LC : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 /-- An automatic `struct S` at block 0, its first four bytes `1, 0, 0, 0`. -/
 def blkC : Block :=
   { size := 8, align := 4, contents := fun i => if i = 0 then .int 1 else if i < 4 then .int 0 else .undef,
-    alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [] }
+    alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    ty := LC.declTy 0 (sTy {}) }
 
 def mC : Mem := { blocks := fun b => if b = 0 then some blkC else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 

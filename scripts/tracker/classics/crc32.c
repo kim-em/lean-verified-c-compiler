@@ -2,12 +2,14 @@
  * Copyright (c) 2026 Lean FRO, LLC.
  *
  * scripts/tracker/classics/crc32.c: the CRC-32 of IEEE 802.3 (reflected
- * polynomial 0xedb88320), table-driven, built with -g for a debugger as
- * development builds are (software tracker, docs/TRACKER.md).
+ * polynomial 0xedb88320), table-driven (software tracker,
+ * docs/TRACKER.md). Two rows build it: crc32, as it is, and crc32-g3,
+ * with -g3, which asks GCC for macro information for a debugger.
  *
- * The hardening-debug demo: its only obstacle is the -g option (debug
- * information, milestone 11), so it needs no other unblocker. It prints
- * with putchar.
+ * The hardening-debug demo: built as crc32-g3, its only obstacle is the
+ * -g3 option (level 3 debug information: -g itself is accepted since
+ * milestone 11's D1b3a), so it needs no other unblocker. It prints with
+ * putchar.
  */
 #include <stdio.h>
 

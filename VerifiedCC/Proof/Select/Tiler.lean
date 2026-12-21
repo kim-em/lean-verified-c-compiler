@@ -329,7 +329,7 @@ theorem tileHole_ok (T : ETiler) (b : Bound) (hT : TilerOK P FL R T b.size) {fa 
     | slot sl =>
       refine ⟨a.regs, rfl, .refl _ _ _, Nat.le_refl _, fun _ _ _ _ v' hv' => addrOf_plain _ _ _ ?_⟩
       rw [hv] at hv'; cases hv'
-      simp only [Cfg.FAct.eval, Expr.feval, Cfg.FAct.slotAddr, Cfg.slotAddrAt] at hv
+      simp only [Cfg.FAct.eval, Expr.feval, h.slots, Cfg.slotAddrAt] at hv
       simp only [baseVal, h.base, h.frame]
       rw [← hv]; simp [Option.map_map, Function.comp_def]
   | temp => exact ⟨a.regs, rfl, .refl _ _ _, Nat.le_refl _, fun _ _ _ _ => trivial⟩
@@ -446,6 +446,8 @@ theorem instr_temps {fa : Cfg.FAct} {W : Nat → Bool} {mem : FMem} {i : IR.Inst
     | skip
   all_goals (try (obtain ⟨_, -, _, -, hi⟩ := hi; split at hi; · cases hi
                   obtain ⟨rfl, -⟩ := Prod.mk.inj (Option.some.inj hi)))
+  all_goals (try (obtain ⟨_, -, _, -, _, -, hi⟩ := hi; split at hi; · cases hi
+                  obtain ⟨rfl, -⟩ := Prod.mk.inj (Option.some.inj hi)))
   all_goals (try simp only [instrDst])
   all_goals (try simp [FTemps.get, FTemps.set])
   all_goals cases hi
@@ -509,7 +511,8 @@ theorem tileInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h
       (fun t y hne => writesOK_dest he hss.writes _ (fun j _ _ => tempReg_ne_tmpReg y j) hne) hd⟩
   · rename_i f hsig
     cases i <;> simp only [sigOf, reduceCtorEq] at hsig
-    all_goals simp [Cfg.FAct.instr] at hi
+    -- The dynamic pointer operations are not `Legal` (until PR 5).
+    all_goals first | (simp [Legal, ScaleLegal] at hs; done) | simp [Cfg.FAct.instr] at hi
 
 /-- Every instruction that `FAct.instr` runs (not a call, not a volatile
 access): the flat result is the tile's. -/
@@ -522,10 +525,12 @@ theorem selInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h 
   | _ => rw [selInstr_tile opt (fun _ _ _ _ h => by cases h) rfl]; exact tileInstr_flat opt h _ hs hi k
 
 /-- A straight-line instruction's tile is never empty (but for milestone
-9's dynamic pointer arithmetic, refused by `ShapeExtra` until its PR 5:
-its rule emits no code). -/
+9's dynamic pointer arithmetic, refused by `ShapeExtra` until its PR 5,
+and the atomic operations, refused until docs/design/ATOMICS.md's PR
+A4: their rule emits no code). -/
 theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig args, i ≠ .call dst f sig args)
-    (hv : Cfg.isVol i = false) (hd : i.isDyn = false) (k : Nat) : (tileInstr opt i k).1 ≠ [] := by
+    (hv : Cfg.isVol i = false) (hd : i.isDyn = false) (ha : i.isAtomic = false) (k : Nat) :
+    (tileInstr opt i k).1 ≠ [] := by
   unfold tileInstr
   split
   · rename_i s hsig
@@ -536,11 +541,16 @@ theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig ar
       (List.map_eq_nil_iff.1 (List.append_eq_nil_iff.1 he).2)
   · rename_i f hsig
     cases i <;> simp only [sigOf, reduceCtorEq] at hsig
-    all_goals first | exact absurd rfl (hi _ _ _ _) | (simp [IR.Instr.isDyn] at hd; done) | cases hv
+    all_goals first
+      | exact absurd rfl (hi _ _ _ _)
+      | (simp [IR.Instr.isDyn] at hd; done)
+      | (simp [IR.Instr.isAtomic] at ha; done)
+      | cases hv
 
 /-- The code of an instruction is never empty (but for milestone 9's
-dynamic pointer arithmetic, as `tileInstr_ne_nil`). -/
-theorem selInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hd : i.isDyn = false) (k : Nat) :
+dynamic pointer arithmetic and the atomic operations, as
+`tileInstr_ne_nil`). -/
+theorem selInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hd : i.isDyn = false) (ha : i.isAtomic = false) (k : Nat) :
     (selInstr opt i k).1 ≠ [] := by
   cases i with
   | call dst f sig args =>
@@ -550,7 +560,8 @@ theorem selInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hd : i.isDyn = false) 
   | vload => rw [selInstr_vload]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | vstore => rw [selInstr_vstore]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | ptrAddDyn | ptrDiffDyn => simp [IR.Instr.isDyn] at hd
+  | aload | astore | armw | afence => simp [IR.Instr.isAtomic] at ha
   | _ => rw [selInstr_tile opt (fun _ _ _ _ h => by cases h) rfl]
-         exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) rfl hd k
+         exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) rfl hd ha k
 
 end VerifiedCC.Backend.X64.Select

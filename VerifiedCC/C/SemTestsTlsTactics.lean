@@ -26,13 +26,17 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 set_option hygiene false in
 /-- Every condition of `Linked.WF` but `tlsNoRef` (the hypothesis `h`),
-for a one-symbol program `b` with `hs`, `ho`, `hod`, `hf`, `hfd`. -/
+for a program of the symbols `t` (a thread-local declaration, a symbol
+since the typed initialiser refers to it) and `b`, with `hs`, `ho`,
+`hod`, `hf`, `hfd` of `b` and `hot`, `hodt`, `hft`, `hfdt` of `t`. -/
 macro "agg_wf_tac" : tactic => `(tactic| (
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP; simp only [LAgg, LArr, LStr, LUni, List.mem_singleton] at hP; subst hP; rfl
-  all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
-  all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
-    implies_true, List.length_nil, List.length_singleton]
+  all_goals intro s hs'; rw [hs] at hs'
+  all_goals simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
+  all_goals rcases hs' with rfl | rfl
+  all_goals simp only [ho, hod, hf, hfd, hot, hodt, hft, hfdt, List.mem_singleton, List.not_mem_nil, forall_eq,
+    false_implies, implies_true, List.length_nil, List.length_singleton]
   all_goals first
     | decide | trivial | rfl
     | exact Linked.compatTy_none (by decide)
@@ -41,7 +45,7 @@ macro "agg_wf_tac" : tactic => `(tactic| (
     | (intro h; exact absurd h (by decide))
     | (intro i hi sym off hm; simp only [bAgg, gv, Option.some.injEq] at hi; subst hi; simp at hm)
     | exact ⟨trivial, Linked.compatTy_none (by decide)⟩
-    | exact fun _ => .inl rfl
+    | exact fun _ => rfl
     | exact ⟨trivial, ⟨fun a b => a == 0 && b == 0, fun a b h => by
         simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h
         exact ⟨_, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩,

@@ -19,7 +19,7 @@ the passes produce:
 
 * **`Lc` statements** (`Lc.Stmt.Every PI PC PR s`): every instruction of
   `s` satisfies `PI`, every condition of an `ite` `PC`, every returned
-  value `PR`. `Every.of_check`: an `Lc.Ok` function's body has calls
+  value `PR`. `Every.of_check`: a static `Lc.Ok` function's body has calls
   agreeing with their signatures and returns of its result type.
 * **Linearisation** (`Linearise.every_blocks`): if a function body is
   `Every PI PC PR` (and `PR none`), every block of its linearisation is
@@ -48,20 +48,23 @@ section
 variable (PI : Instr → Prop) (PC : ∀ {w : Bits} {s : Bool}, Expr (.int w s) → Prop) (PR : Option AExpr → Prop)
 
 /-- Every instruction of the statement satisfies `PI`, every condition of
-an `ite` `PC`, and every returned value `PR`. -/
-def Stmt.Every : Stmt → Prop
+an `ite` `PC`, and every returned value `PR`; a dynamic statement
+(milestone 9) is allowed when `PD` holds (by default it does not: the
+lowering makes none). -/
+def Stmt.Every (s : Stmt) (PD : Prop := False) : Prop :=
+  match s with
   | .skip | .exit _ | .trap => True
   | .instr i => PI i
-  | .seq a b => a.Every ∧ b.Every
-  | .ite c a b => PC c ∧ a.Every ∧ b.Every
-  | .block b | .loop b | .scope _ b => b.Every
+  | .seq a b => a.Every PD ∧ b.Every PD
+  | .ite c a b => PC c ∧ a.Every PD ∧ b.Every PD
+  | .block b | .loop b | .scope _ b => b.Every PD
   | .ret v => PR v
-  | .label _ b | .case _ _ _ b | .dflt _ b => b.Every
+  | .label _ b | .case _ _ _ b | .dflt _ b => b.Every PD
   | .goto _ _ => True
   -- The compare chain's tests (`Linearise.caseTest`) branch on `e`.
-  | .switch e b => (PC (.cmp .eq e e) ∧ ∀ lo hi, PC (Compile.Linearise.caseTest e lo hi)) ∧ b.Every
-  -- Milestone 9's dynamic statements: `Lc.Ok` has none (`Stmt.check`).
-  | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => False
+  | .switch e b => (PC (.cmp .eq e e) ∧ ∀ lo hi, PC (Compile.Linearise.caseTest e lo hi)) ∧ b.Every PD
+  | .dynAlloc .. | .dynFree _ | .alloca .. => PD
+  | .dynExit _ j => PD ∧ j.Every PD
 end
 
 section
@@ -80,7 +83,8 @@ theorem Stmt.Every.and (s : Stmt) (h : s.Every PI PC PR) (h' : s.Every PI' PC' P
   | label _ b ih | case _ _ _ b ih | dflt _ b ih => exact ih h h'
   | goto => trivial
   | switch e b ih => exact ⟨⟨⟨h.1.1, h'.1.1⟩, fun lo hi => ⟨h.1.2 lo hi, h'.1.2 lo hi⟩⟩, ih h.2 h'.2⟩
-  | dynAlloc | dynFree | dynExit | alloca => exact h.elim
+  | dynAlloc | dynFree | alloca => exact h.elim
+  | dynExit => exact h.1.elim
 
 theorem Stmt.Every.mono (hI : ∀ i, PI i → PI' i) (hC : ∀ {w s} (c : Expr (.int w s)), PC c → PC' c)
     (hR : ∀ v, PR v → PR' v) (s : Stmt) (h : s.Every PI PC PR) : s.Every PI' PC' PR' := by
@@ -94,28 +98,76 @@ theorem Stmt.Every.mono (hI : ∀ i, PI i → PI' i) (hC : ∀ {w s} (c : Expr (
   | label _ b ih | case _ _ _ b ih | dflt _ b ih => exact ih h
   | goto => trivial
   | switch e b ih => exact ⟨⟨hC _ h.1.1, fun lo hi => hC _ (h.1.2 lo hi)⟩, ih h.2⟩
-  | dynAlloc | dynFree | dynExit | alloca => exact h.elim
+  | dynAlloc | dynFree | alloca => exact h.elim
+  | dynExit => exact h.1.elim
 
-/-- An `Lc.Ok` body (`Stmt.check`): calls agree with their signatures,
-returned values have the result type. -/
+/-- A statement with every item as given is static: `Every` refuses the
+dynamic statements. -/
+theorem Stmt.Every.isStatic {s : Stmt} (h : s.Every PI PC PR) : s.isStatic = true := by
+  induction s with
+  | skip | exit _ | trap | instr _ | ret _ | goto => rfl
+  | seq a b iha ihb => simp only [Stmt.isStatic, Bool.and_eq_true]; exact ⟨iha h.1, ihb h.2⟩
+  | ite c a b iha ihb => simp only [Stmt.isStatic, Bool.and_eq_true]; exact ⟨iha h.2.1, ihb h.2.2⟩
+  | block b ih | loop b ih | scope _ b ih | label _ b ih | case _ _ _ b ih | dflt _ b ih =>
+    simp only [Stmt.isStatic]; exact ih h
+  | switch e b ih => simp only [Stmt.isStatic]; exact ih h.2
+  | dynAlloc | dynFree | alloca => exact h.elim
+  | dynExit => exact h.1.elim
+
+/-- A static `Lc.Ok` body (`Stmt.check`): calls agree with their
+signatures, returned values have the result type. -/
 theorem Stmt.Every.of_check {ret : Option Sty} (s : Stmt) : ∀ {depth : Nat}, s.check ret depth = true →
+    s.isStatic = true →
     s.Every (fun i => i.sigOk = true) (fun _ => True) (fun v => ∀ e, v = some e → some e.1 = ret) := by
   induction s with
   | skip | exit _ | trap => intros; trivial
-  | instr _ => intro _ h; exact h
+  | instr _ => intro _ h _; exact h
   | seq a b iha ihb =>
-    intro _ h; simp only [Stmt.check, Bool.and_eq_true] at h; exact ⟨iha h.1, ihb h.2⟩
+    intro _ h hs; simp only [Stmt.check, Stmt.isStatic, Bool.and_eq_true] at h hs
+    exact ⟨iha h.1 hs.1, ihb h.2 hs.2⟩
   | ite c a b iha ihb =>
-    intro _ h; simp only [Stmt.check, Bool.and_eq_true] at h; exact ⟨trivial, iha h.1, ihb h.2⟩
-  | block b ih | loop b ih | scope _ b ih => intro _ h; simp only [Stmt.check] at h; exact ih h
-  | label _ b ih | case _ _ _ b ih | dflt _ b ih => intro _ h; simp only [Stmt.check] at h; exact ih h
+    intro _ h hs; simp only [Stmt.check, Stmt.isStatic, Bool.and_eq_true] at h hs
+    exact ⟨trivial, iha h.1 hs.1, ihb h.2 hs.2⟩
+  | block b ih | loop b ih | scope _ b ih =>
+    intro _ h hs; simp only [Stmt.check, Stmt.isStatic] at h hs; exact ih h hs
+  | label _ b ih | case _ _ _ b ih | dflt _ b ih =>
+    intro _ h hs; simp only [Stmt.check, Stmt.isStatic] at h hs; exact ih h hs
   | goto => intros; trivial
   | switch e b ih =>
-    intro _ h; simp only [Stmt.check, Bool.and_eq_true] at h; exact ⟨⟨trivial, fun _ _ => trivial⟩, ih h.1⟩
+    intro _ h hs; simp only [Stmt.check, Stmt.isStatic, Bool.and_eq_true] at h hs
+    exact ⟨⟨trivial, fun _ _ => trivial⟩, ih h.1 hs⟩
+  | ret v =>
+    intro _ h _ e he; subst he
+    simp only [Stmt.check, beq_iff_eq, Option.map_some] at h; exact h
+  | dynAlloc | dynFree | dynExit | alloca => intro _ _ hs; simp [Stmt.isStatic] at hs
+
+/-- An `Lc.Ok` body (`Stmt.check`), its dynamic statements allowed: calls
+agree with their signatures, returned values have the result type. -/
+theorem Stmt.Every.of_check_dyn {ret : Option Sty} (s : Stmt) : ∀ {depth : Nat}, s.check ret depth = true →
+    s.Every (fun i => i.sigOk = true) (fun _ => True) (fun v => ∀ e, v = some e → some e.1 = ret) True := by
+  induction s with
+  | skip | exit _ | trap | dynAlloc | dynFree | alloca => intros; trivial
+  | instr _ => intro _ h; exact h
+  | seq a b iha ihb =>
+    intro _ h; simp only [Stmt.check, Bool.and_eq_true] at h
+    exact ⟨iha h.1, ihb h.2⟩
+  | ite c a b iha ihb =>
+    intro _ h; simp only [Stmt.check, Bool.and_eq_true] at h
+    exact ⟨trivial, iha h.1, ihb h.2⟩
+  | block b ih | loop b ih | scope _ b ih =>
+    intro _ h; simp only [Stmt.check] at h; exact ih h
+  | label _ b ih | case _ _ _ b ih | dflt _ b ih =>
+    intro _ h; simp only [Stmt.check] at h; exact ih h
+  | goto => intros; trivial
+  | switch e b ih =>
+    intro _ h; simp only [Stmt.check, Bool.and_eq_true] at h
+    exact ⟨⟨trivial, fun _ _ => trivial⟩, ih h.1⟩
   | ret v =>
     intro _ h e he; subst he
     simp only [Stmt.check, beq_iff_eq, Option.map_some] at h; exact h
-  | dynAlloc | dynFree | dynExit | alloca => intro _ h; simp [Stmt.check] at h
+  | dynExit _ j ih =>
+    intro _ h; simp only [Stmt.check, Bool.and_eq_true] at h
+    exact ⟨trivial, ih h.2⟩
 
 theorem every_seqList : ∀ {l : List Stmt}, (∀ s ∈ l, s.Every PI PC PR) → (Compile.Lower.seqList l).Every PI PC PR
   | [], _ => trivial
@@ -135,64 +187,68 @@ open VerifiedCC.IR
 section
 variable (PI : IR.Instr → Prop) (PC : ∀ {w : Bits} {s : Bool}, Expr (.int w s) → Prop) (PR : Option AExpr → Prop)
 
-/-- A `Cfg` instruction whose operation satisfies `PI`. -/
-def InstEvery : Cfg.Inst → Prop
+/-- A `Cfg` instruction whose operation satisfies `PI`; a dynamic
+allocation (milestone 9) when `PD` holds (by default it does not:
+linearisation of a lowered unit makes none). -/
+def InstEvery (i : Cfg.Inst) (PD : Prop := False) : Prop :=
+  match i with
   | .op i => PI i
   | .alloc _ | .free _ => True
-  -- Milestone 9's dynamic allocations: linearisation of an `Lc.Ok` unit
-  -- makes none.
-  | .dynAlloc .. | .alloca .. => False
+  | .dynAlloc .. | .alloca .. => PD
 
 /-- A terminator: a jump without arguments, a branch on a `PC` condition
-with argument-free edges, or a `PR` return with an empty `first`. -/
-def TermEvery : Cfg.Term → Prop
+with argument-free edges, or a `PR` return with an empty `first` (any
+`first` when `PD` holds). -/
+def TermEvery (t : Cfg.Term) (PD : Prop := False) : Prop :=
+  match t with
   | .jump e => e.args = []
   | .branch c t f => PC c ∧ t.args = [] ∧ f.args = []
-  | .ret v first => PR v ∧ first = []
+  | .ret v first => PR v ∧ (first = [] ∨ PD)
   | .trap => True
 
-def TailEvery (t : Tail) : Prop := (∀ i ∈ t.1, InstEvery PI i) ∧ TermEvery PC PR t.2
+def TailEvery (t : Tail) (PD : Prop := False) : Prop := (∀ i ∈ t.1, InstEvery PI i PD) ∧ TermEvery PC PR t.2 PD
 
 /-- A block linearisation builds: no parameters, its instructions and
 terminator as above. -/
-def BlockEvery (b : Cfg.Block) : Prop :=
-  b.params = [] ∧ (∀ i ∈ b.body, InstEvery PI i) ∧ TermEvery PC PR b.term
+def BlockEvery (b : Cfg.Block) (PD : Prop := False) : Prop :=
+  b.params = [] ∧ (∀ i ∈ b.body, InstEvery PI i PD) ∧ TermEvery PC PR b.term PD
 
-def StEvery (st : St) : Prop := ∀ lb ∈ st.blocks, BlockEvery PI PC PR lb.2
+def StEvery (st : St) (PD : Prop := False) : Prop := ∀ lb ∈ st.blocks, BlockEvery PI PC PR lb.2 PD
 end
 
 section
 variable {PI : IR.Instr → Prop} {PC : ∀ {w : Bits} {s : Bool}, Expr (.int w s) → Prop} {PR : Option AExpr → Prop}
+  {PD : Prop}
 
-theorem stEvery_emit {l : IR.Label} {t : Tail} {st : St} (hs : StEvery PI PC PR st) (ht : TailEvery PI PC PR t) :
-    StEvery PI PC PR (emit l t st) := by
+theorem stEvery_emit {l : IR.Label} {t : Tail} {st : St} (hs : StEvery PI PC PR st PD) (ht : TailEvery PI PC PR t PD) :
+    StEvery PI PC PR (emit l t st) PD := by
   intro lb hlb
   simp only [emit, List.mem_append, List.mem_singleton] at hlb
   rcases hlb with h | rfl
   · exact hs lb h
   · exact ⟨rfl, ht.1, ht.2⟩
 
-theorem stEvery_fresh {st : St} (hs : StEvery PI PC PR st) : StEvery PI PC PR (fresh st).2 := hs
+theorem stEvery_fresh {st : St} (hs : StEvery PI PC PR st PD) : StEvery PI PC PR (fresh st).2 PD := hs
 
-theorem stEvery_mat {t : Tail} {st : St} (hs : StEvery PI PC PR st) (ht : TailEvery PI PC PR t) :
-    StEvery PI PC PR (mat t st).2 := by
+theorem stEvery_mat {t : Tail} {st : St} (hs : StEvery PI PC PR st PD) (ht : TailEvery PI PC PR t PD) :
+    StEvery PI PC PR (mat t st).2 PD := by
   unfold mat
   split
   · exact hs
   · exact stEvery_emit (stEvery_fresh hs) ht
 
 theorem tailEvery_branch {w : Bits} {s : Bool} {c : Expr (.int w s)} {l₁ l₂ : IR.Label} (h : PC c) :
-    TailEvery PI PC PR ([], .branch c ⟨l₁, []⟩ ⟨l₂, []⟩) := by
+    TailEvery PI PC PR ([], .branch c ⟨l₁, []⟩ ⟨l₂, []⟩) PD := by
   exact And.intro (fun _ hx => nomatch hx) (And.intro h (And.intro rfl rfl))
 
-theorem tailEvery_ret {v : Option AExpr} (h : PR v) : TailEvery PI PC PR ([], .ret v []) := by
-  exact And.intro (fun _ hx => nomatch hx) ⟨h, rfl⟩
+theorem tailEvery_ret {v : Option AExpr} (h : PR v) : TailEvery PI PC PR ([], .ret v []) PD := by
+  exact And.intro (fun _ hx => nomatch hx) ⟨h, .inl rfl⟩
 
-theorem tailEvery_goto (l : IR.Label) : TailEvery PI PC PR ([], goto l) := ⟨by simp, rfl⟩
+theorem tailEvery_goto (l : IR.Label) : TailEvery PI PC PR ([], goto l) PD := ⟨by simp, rfl⟩
 
 theorem tailEvery_exit (hn : PR none) : ∀ (env : List Ctl) (n : Nat) (acc : List SlotId),
-    TailEvery PI PC PR (exitTail env n acc)
-  | [], _, _ => ⟨by simp [exitTail], hn, rfl⟩
+    TailEvery PI PC PR (exitTail env n acc) PD
+  | [], _, _ => ⟨by simp [exitTail], hn, .inl rfl⟩
   | .scope _ :: env, n, _ => by simp only [exitTail]; exact tailEvery_exit hn env n _
   | .target _ :: _, 0, acc => by
     refine ⟨fun i hi => ?_, rfl⟩
@@ -201,11 +257,11 @@ theorem tailEvery_exit (hn : PR none) : ∀ (env : List Ctl) (n : Nat) (acc : Li
     | cons a acc => simp only [exitTail, freeOf, List.mem_singleton] at hi; subst hi; trivial
   | .target _ :: env, n + 1, _ => by simp only [exitTail]; exact tailEvery_exit hn env n _
 
-theorem tailEvery_enter (sss : List (List SlotId)) (l : IR.Label) : TailEvery PI PC PR (enterTail sss l) :=
+theorem tailEvery_enter (sss : List (List SlotId)) (l : IR.Label) : TailEvery PI PC PR (enterTail sss l) PD :=
   ⟨by simp [enterTail, allocs, InstEvery], rfl⟩
 
 theorem tailEvery_gotoCode (fr : List SlotId) (sss : List (List SlotId)) (l : IR.Label) :
-    TailEvery PI PC PR (freeOf fr ++ allocs sss, goto l) := by
+    TailEvery PI PC PR (freeOf fr ++ allocs sss, goto l) PD := by
   refine ⟨fun i hi => ?_, rfl⟩
   rcases List.mem_append.1 hi with hi | hi
   · unfold freeOf at hi; split at hi
@@ -214,8 +270,8 @@ theorem tailEvery_gotoCode (fr : List SlotId) (sss : List (List SlotId)) (l : IR
   · simp only [allocs, List.mem_map] at hi; obtain ⟨_, -, rfl⟩ := hi; trivial
 
 theorem chain_every : ∀ (cs : List (Expr .cint × Tail)) (fb : Tail) (st : St),
-    (∀ c ∈ cs, PC c.1 ∧ TailEvery PI PC PR c.2) → TailEvery PI PC PR fb → StEvery PI PC PR st →
-      TailEvery PI PC PR (chain cs fb st).1 ∧ StEvery PI PC PR (chain cs fb st).2
+    (∀ c ∈ cs, PC c.1 ∧ TailEvery PI PC PR c.2 PD) → TailEvery PI PC PR fb PD → StEvery PI PC PR st PD →
+      TailEvery PI PC PR (chain cs fb st).1 PD ∧ StEvery PI PC PR (chain cs fb st).2 PD
   | [], _, _, _, hf, hs => ⟨hf, hs⟩
   | (c, tt) :: cs, fb, st, h, hf, hs => by
     obtain ⟨hk, hs'⟩ := chain_every cs fb st (fun c hc => h c (List.mem_cons_of_mem _ hc)) hf hs
@@ -223,24 +279,44 @@ theorem chain_every : ∀ (cs : List (Expr .cint × Tail)) (fb : Tail) (st : St)
     exact ⟨tailEvery_branch h0.1, stEvery_mat (stEvery_mat hs' hk) h0.2⟩
 
 theorem switch_every {w : Bits} {s : Bool} {e : Expr (.int w s)} {body : Lc.Stmt} {fb : Tail}
-    (h : PC (.cmp .eq e e) ∧ ∀ lo hi, PC (caseTest e lo hi)) (hf : TailEvery PI PC PR fb) :
-    ∀ c ∈ switchTests e body fb, PC c.1 ∧ TailEvery PI PC PR c.2 := by
+    (h : PC (.cmp .eq e e) ∧ ∀ lo hi, PC (caseTest e lo hi)) (hf : TailEvery PI PC PR fb PD) :
+    ∀ c ∈ switchTests e body fb, PC c.1 ∧ TailEvery PI PC PR c.2 PD := by
   intro c hc
   unfold switchTests at hc
   split at hc
   · simp only [List.mem_singleton] at hc; subst hc; exact ⟨h.1, hf⟩
   · simp only [List.mem_map] at hc; obtain ⟨_, -, rfl⟩ := hc; exact ⟨h.2 _ _, tailEvery_enter _ _⟩
 
-theorem fallback_every (body : Lc.Stmt) (l : IR.Label) : TailEvery PI PC PR (switchFallback body l) := by
+theorem fallback_every (body : Lc.Stmt) (l : IR.Label) : TailEvery PI PC PR (switchFallback body l) PD := by
   unfold switchFallback; split
   · exact tailEvery_enter _ _
   · exact tailEvery_goto _
 
+/-- A `dynExit`'s frees, in front of its jump's code, when the dynamic
+forms are allowed. -/
+theorem tailEvery_dynExitTail (hd : PD) (ss : List SlotId) :
+    ∀ {t : Tail}, TailEvery PI PC PR t PD → TailEvery PI PC PR (dynExitTail ss t) PD
+  | ([], .ret _ _), h => by
+    simp only [dynExitTail, TailEvery, TermEvery] at h ⊢; exact ⟨fun _ hx => (nomatch hx), h.2.1, Or.inr hd⟩
+  | (.free xs :: rest, t), h => by
+    simp only [dynExitTail]
+    refine ⟨fun i hi => ?_, h.2⟩
+    rcases List.mem_cons.1 hi with rfl | hi
+    · trivial
+    · exact h.1 i (List.mem_cons_of_mem _ hi)
+  | ([], .jump _), h | ([], .branch ..), h | ([], .trap), h
+  | (.op _ :: _, _), h | (.alloc _ :: _, _), h | (.dynAlloc .. :: _, _), h | (.alloca .. :: _, _), h => by
+    simp only [dynExitTail]
+    refine ⟨fun i hi => ?_, h.2⟩
+    rcases List.mem_cons.1 hi with rfl | hi
+    · trivial
+    · exact h.1 i hi
+
 /-- **Linearising an `Every` statement** in front of an `Every` tail,
 from `Every` blocks: the tail and the blocks it returns are `Every`. -/
 theorem go_every (hn : PR none) : ∀ (s : Lc.Stmt) (env : List Ctl) (k : Tail) (st : St),
-    s.Every PI PC PR → TailEvery PI PC PR k → StEvery PI PC PR st →
-      TailEvery PI PC PR (go s env k st).1 ∧ StEvery PI PC PR (go s env k st).2
+    s.Every PI PC PR PD → TailEvery PI PC PR k PD → StEvery PI PC PR st PD →
+      TailEvery PI PC PR (go s env k st).1 PD ∧ StEvery PI PC PR (go s env k st).2 PD
   | .skip, _, _, _, _, hk, hs => ⟨hk, hs⟩
   | .instr i, _, k, _, h, hk, hs => by
     refine ⟨⟨fun x hx => ?_, hk.2⟩, hs⟩
@@ -275,8 +351,19 @@ theorem go_every (hn : PR none) : ∀ (s : Lc.Stmt) (env : List Ctl) (k : Tail) 
     · exact kb.1 i hi
   | .ret v, _, _, _, h, _, hs => ⟨tailEvery_ret h, hs⟩
   | .trap, _, _, _, _, _, hs => ⟨And.intro (fun _ hx => nomatch hx) trivial, hs⟩
-  | .dynAlloc .., _, _, _, h, _, _ | .dynFree _, _, _, _, h, _, _ | .dynExit .., _, _, _, h, _, _
-  | .alloca .., _, _, _, h, _, _ => h.elim
+  | .dynAlloc .., _, k, _, h, hk, hs | .alloca .., _, k, _, h, hk, hs => by
+    refine ⟨⟨fun i hi => ?_, hk.2⟩, hs⟩
+    rcases List.mem_cons.1 hi with rfl | hi
+    · exact h
+    · exact hk.1 i hi
+  | .dynFree _, _, k, _, _, hk, hs => by
+    refine ⟨⟨fun i hi => ?_, hk.2⟩, hs⟩
+    rcases List.mem_cons.1 hi with rfl | hi
+    · trivial
+    · exact hk.1 i hi
+  | .dynExit ss j, env, k, st, h, hk, hs => by
+    obtain ⟨kj, sj⟩ := go_every hn j env k st h.2 hk hs
+    exact ⟨tailEvery_dynExitTail h.1 ss kj, sj⟩
   | .label l b, env, k, st, h, hk, hs | .case l _ _ b, env, k, st, h, hk, hs | .dflt l b, env, k, st, h, hk, hs => by
     obtain ⟨kb, sb⟩ := go_every hn b env k st h hk hs
     exact ⟨tailEvery_goto _, stEvery_emit sb kb⟩
@@ -288,9 +375,10 @@ theorem go_every (hn : PR none) : ∀ (s : Lc.Stmt) (env : List Ctl) (k : Tail) 
 
 /-- **Every block of a linearised function** is `BlockEvery`, if its
 body is `Every`. -/
-theorem every_blocks (hn : PR none) {f : Lc.Func} (h : f.body.Every PI PC PR) :
-    ∀ lb ∈ (lineariseFunc f).blocks, BlockEvery PI PC PR lb.2 := by
-  have := go_every hn f.body [] ([], .ret none []) ⟨firstLabel f.body, []⟩ h ⟨by simp, hn, rfl⟩ (fun _ h => nomatch h)
+theorem every_blocks (hn : PR none) {f : Lc.Func} (h : f.body.Every PI PC PR PD) :
+    ∀ lb ∈ (lineariseFunc f).blocks, BlockEvery PI PC PR lb.2 PD := by
+  have := go_every hn f.body [] ([], .ret none []) ⟨firstLabel f.body, []⟩ h ⟨by simp, hn, .inl rfl⟩
+    (fun _ h => nomatch h)
   exact stEvery_emit (stEvery_fresh this.2) this.1
 
 end
@@ -547,9 +635,9 @@ theorem node_cmp {fl fe : Bool} {Y : Typed.Ctx} {op k a b ty} (h : Typed.node' Y
   cases k <;> simp_all [Typed.node']
   all_goals (rename_i n; split at h <;> simp_all)
 
-theorem node_conv {fl cf fe : Bool} {Y : Typed.Ctx} {k e ty}
+theorem node_conv {fl cf fe : Bool} {rp} {Y : Typed.Ctx} {k e ty}
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast)
-    (h : Typed.node' Y ty (.conv k e cf fe) fl = true) : Typed.expr Y e fl = true := by
+    (h : Typed.node' Y ty (.conv k e cf fe rp) fl = true) : Typed.expr Y e fl = true := by
   rcases hk with rfl | rfl | rfl | rfl | rfl <;> simp_all [Typed.node']
 
 /-- The operands' typing facts, from either rule of the node
@@ -1035,7 +1123,7 @@ theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body =
     hl (fun x s hs => slotOf_lt hs) htf.1.1.1.2
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
-  exact (h1.and _ (Lc.Stmt.Every.of_check _ h2)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)
+  exact (h1.and _ (Lc.Stmt.Every.of_check _ h2 h1.isStatic)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)
 
 /-- A slot number below the number of objects is declared. -/
 theorem slot_declared (hfn : func Target.x86_64_linux p f b true = .ok fn) {s : SlotId} (hs : s < (funcVars b).length) :
@@ -1064,6 +1152,7 @@ theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
   | fn => simp [Ty.size]
   | arr => simp [Ty.size]
   | flt k => cases k <;> decide
+  | vla => simp [Ty.size]
 
 /-- The objects of a definition of an `InSlice` unit are of positive size
 and of an alignment dividing 16. -/
@@ -1089,6 +1178,7 @@ theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice.QualType.slice? q = some
   | fn => exact (slice_ne_fn hτ).elim
   | arr => exact (slice_ne_arr hτ).elim
   | flt => exact (slice_ne_flt hτ).elim
+  | vla => exact (slice_ne_vla hτ).elim
 
 /-- The parameters of a lowered `Typed` function have declared slots as
 large as their types. -/
@@ -1180,6 +1270,29 @@ theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.O
     exact Proof.Iface.global_noVol hgy
   rw [hu] at hq'; cases hq'; exact hok
 
+/-- The lowering makes no dynamic statement (milestone 9's interim:
+PR 3's lowering makes them, docs/design/VLA.md section 10). -/
+theorem lower_static {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) :
+    ∀ fn ∈ q.funcs, fn.body.isStatic = true := by
+  intro fn hfn
+  obtain ⟨f, hf, b, hb, hlow⟩ := lowered_func hq hfn
+  have hck : fn.check = true := by
+    have hok := lower_lcOk hq
+    simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 fn hfn
+  exact (body_every (lower_ok hq).2.1 hf hb hlow hck).isStatic
+
+/-- **A lowered unit is dynamically scoped** (`Lc.Unit.DynScoped`,
+`Linearise.correct`'s premise). Milestone 9's interim: it holds because
+the lowering makes no dynamic statement (`lower_static`); PR 3's
+lowering is to prove it of the dynamic statements it makes. -/
+theorem lower_dynScoped {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : q.DynScoped := by
+  intro f hf
+  have hck : f.check = true := by
+    have hok := lower_lcOk hq
+    simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 f hf
+  simp only [Lc.Func.check, Bool.and_eq_true] at hck
+  exact Lc.Func.dynScoped_static hck.1.1.1.1.2 (lower_static hq f hf)
+
 /-- **The checks after linearisation pass on a lowered unit**
 (`Main.total_of_passes`'s `lin_checks`): lane D's `ShapeExtra` and the
 bridge's `progExtra` of its linearisation. -/
@@ -1206,8 +1319,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
     obtain ⟨N, -, hb⟩ := lin_blocks hq hok hfn
     obtain ⟨f, hf, b, hfb, hlow⟩ := lowered_func hq hfn
     refine ⟨fun lb hlb i hi => ?_, fun lb hlb => ?_, fun q hq' => param_ok ht hf hfb hlow hq',
-      Lc.Func.dyns_of_check (by
-        simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 fn hfn)⟩
+      func_dyns hlow⟩
     · have := (hb lb hlb).2.1 i hi
       cases i with
       | op i => simp only [instExtra, Bool.and_eq_true]; exact ⟨this.1.1, this.2⟩
@@ -1219,7 +1331,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
         rw [hterm] at this; simp only [TermEvery] at this
         simp [termExtra, this.2.1, this.2.2]
       | ret _ _ =>
-        rw [hterm] at this; simp only [TermEvery] at this
+        rw [hterm] at this; simp only [TermEvery, or_false] at this
         simp [termExtra, this.2]
       | jump _ | trap => rfl
   · simp only [progExtra, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq]

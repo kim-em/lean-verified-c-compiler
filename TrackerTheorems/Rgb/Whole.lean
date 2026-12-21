@@ -230,7 +230,7 @@ theorem linked_wf : (linked o).WF where
   objTypes := by
     intro s hs d hd _
     obtain ⟨rfl, rfl⟩ := objDecls_cases o hs hd
-    exact .inl (by rw [objSize_hex o]; rfl)
+    exact (by unfold VerifiedCC.C.DeclTypeOK; rw [objSize_hex o]; rfl)
   defTypes := by
     intro s hs d hd
     obtain ⟨rfl, rfl⟩ := objDefs_cases o hs hd
@@ -296,6 +296,11 @@ theorem linked_wf : (linked o).WF where
     obtain ⟨rfl, rfl⟩ := objDefs_cases o hs hd
     rw [objSize_hex o] at hn; cases hn
     exact ⟨_, initBytes_hex o, rfl⟩
+  commons := by
+    intro s hs d hd hc
+    obtain ⟨rfl, rfl⟩ := objDecls_cases o hs hd
+    cases hc
+  noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
 
 theorem blocks_eq : (linked o).syms.length + (linked o).strs.length = 5 := by rw [linked_syms, linked_strs]; rfl
 

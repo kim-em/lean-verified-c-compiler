@@ -17,6 +17,9 @@ case $fx in */*) ;; *) fx=$(command -v "$fx") || { echo "frozen-kernel.sh: no co
 case $fx in /*) ;; *) fx=$(cd "$(dirname "$fx")" && pwd)/$(basename "$fx") ;; esac
 rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0
+# The completion trailer tests/run.sh checks (#773): the last line printed
+# is "frozen-kernel: N results", N the number of result lines (none comes
+# from a subshell).
 pass() { passes=$((passes+1)); echo "PASS $1"; }
 fail() { fails=$((fails+1)); echo "FAIL $1"; }
 dir=$root/tests/lean/frozen-kernel
@@ -113,6 +116,26 @@ else
   fail "frozen-kernel: the expected record is not a new elaboration's ($(tail -2 "$out/fixture.log" | tr '\n' ' '))"
 fi
 
+# vcc-frozen-fixture --system-files (scripts/intake-lean-h.py's): the
+# system files of the record under its manifest, one per line, and a
+# refusal, printing nothing, under another manifest (here with another
+# dialect).
+if "$fx" --system-files "$dir/m.json" "$dir/m.records/k.c.json" > "$out/sysfiles.txt" 2> "$out/sysfiles.err" \
+   && printf 'sys/inner.h\nsys/sh.h\n' | cmp -s - "$out/sysfiles.txt"; then
+  pass "frozen-kernel: --system-files prints the record's system files"
+else
+  fail "frozen-kernel: --system-files does not print sys/inner.h and sys/sh.h: $(head -3 "$out/sysfiles.txt" "$out/sysfiles.err" | tr '\n' ' ')"
+fi
+sed 's/"dialect":"c17"/"dialect":"c99"/' "$dir/m.json" > "$out/other-m.json"
+# The refusal is exit 1 (not a crash or an abort after its message).
+src=0; "$fx" --system-files "$out/other-m.json" "$dir/m.records/k.c.json" > "$out/sysfiles2.txt" 2> "$out/sysfiles2.err" || src=$?
+if ! cmp -s "$dir/m.json" "$out/other-m.json" && [ "$src" = 1 ] \
+   && [ ! -s "$out/sysfiles2.txt" ] && grep -q ': the pinned record names the manifest ' "$out/sysfiles2.err"; then
+  pass "frozen-kernel: --system-files refuses a record under another manifest (exit 1)"
+else
+  fail "frozen-kernel: --system-files does not refuse a record under another manifest with exit 1 (exit $src): $(head -2 "$out/sysfiles2.err" | tr '\n' ' ')"
+fi
+
 control=no
 if cp -R "$dir" "$out/changed" && inventory "$out/changed" "$out/changed0.txt" 2>> "$out/inventory.err" \
    && cmp -s "$out/changed0.txt" "$out/actual.txt" && printf ' ' >> "$out/changed/sys/inner.h" \
@@ -141,4 +164,5 @@ fi
   || fail "frozen-kernel: control: an added regular file still matches the list, or the copy failed"
 
 echo "frozen-kernel: $passes passed, $fails failed"
+echo "frozen-kernel: $((passes + fails)) results"
 [ "$fails" -eq 0 ]
