@@ -724,7 +724,11 @@ and `Mem.PtrAdd` call. `BFAt`'s resolution of the whole composite,
 `RedUB.bitFieldAt`'s refusal and `Red.bfMember`'s check and `Red.complexPartLoc`'s probe of the complex
 object are *fit probes*: they read no byte and form no pointer past the
 object. From S2b each asks that the composite `[off, off + size)` lie
-within the designator's bound, and keeps today's block checks (alive,
+within the designator's bound (for `Red.bfMember`, as `RedUB.bitFieldAt`
+and `BFRedex` do today, only for a non-volatile field, with
+`RedUB.bitFieldAt` as its failure rule; a volatile field's designator
+reduces unchecked and its base is judged at the access by `BFAt`, as
+today, pinned separately from the non-volatile timing fixture), and keeps today's block checks (alive,
 an object, within the block, alignment as today). S2a pins the failure
 timing of the bit-field designator, which becomes a redex of its own:
 for `p->f = g()` with a null or short base and a `g` that emits an event
@@ -776,8 +780,8 @@ separately. Both routes are in S2b's obligations and corpus list.
   captured pointer to `int[3]` reaching `int (*p)[n]` with `n = 4` does
   not resolve, and falls to case (b) or (c), which ask the run-time size
   as today. The IR's decay carries the same evaluated length operand;
-- (b) otherwise, if `s.bound = some r`: the pointer must not be at or
-  past the end of `r` (`off < r.hi`), and the array must fit
+- (b) otherwise, if `s.bound = some r`: the pointer must lie in `r`
+  (`r.lo ≤ off < r.hi`), and the array must fit
   (`off + ext ≤ r.hi`, where `ext` is the array's own extent: `n * size
   T` for a fixed `T[n]`, the run-time size from the evaluated dimension
   vector for a variably modified one; for an incomplete `T[]`, whose row
@@ -1217,12 +1221,21 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   volatile and VLA (`Red.ptrCompound`, `VolRMW`), before the arithmetic,
   so `(p += 0)->y` agrees with `p = p + 0` (6.5.16.2p3); an aggregate
   rvalue's member decode (`memberVal`); an atomic value read
-  (`AtomicStep`); and an asm operand read (`AsmArgs`). `Red.vaArgReg`
-  and `Red.vaArgOvf` keep their own rule above, and the qualifier checks
-  are unchanged. In the IR, `load` and `vload` of a pointer, and the
-  atomic and asm reads, carry the C pointee type and its dimension
+  (`AtomicStep`), whose reloaded value feeds the comparison of a
+  compare-exchange, the arithmetic of `AtomicRMWNew` and the returned
+  value and label, while the raw write-backs (`casOkWB`, `casFail`'s
+  `CasWriteBack`) copy the original fragments unchanged; and an asm
+  operand read (`AsmArgs`). `Red.vaArgReg` and `Red.vaArgOvf` keep their
+  own rule above, and the qualifier checks are unchanged. S2a pins a
+  pointer atomic RMW and both write-back routes. In the IR, `load` and
+  `vload` of a pointer carry the C pointee type and its dimension
   operands in an S2a payload (the IR's pointer type has no pointee), and
-  apply the same function.
+  apply the same function; so do the constructed atomic load and RMW
+  instructions. Compare-exchange, `memberVal` and asm have no IR
+  lowering today (the lowering refuses `.asm`, and `Instr` has no asm
+  instruction), so their fixtures are C-only and their IR obligations,
+  this one and section 7's eventful asm parity, pass to the PR that
+  lowers each route, as for `va_arg`.
 
   So `p->y` after `__builtin_memcpy(&p, &h, sizeof p)` for `struct H *h
   = &s.h` is bounded by `s` and defined, as is `struct S out = *p`.
@@ -1414,7 +1427,13 @@ S2b adds end-to-end fixtures, each also checking the converted pointers'
     rebuilds the unit at its own level rather than from `std` alone;
   - a frozen package's manifest: an optional field, absent meaning 0,
     GCC's default when no flag is given, which frozen compilation reads
-    beside the edition.
+    beside the edition. The manifest is the pinned frontend's
+    `Pinned.Manifest`, whose parser rejects unknown members, so the
+    schema, parser, validation and canonical encoding are a frontend
+    change that S2a consumes through the pin. Until it lands, frozen
+    packages compile at level 0 and frozen replay refuses a nonzero
+    level; S2a tests old manifests and manifests at levels 0 and 3
+    through the actual parser and replay.
 
   A record of the older format, or with the field missing or out of
   range, is refused, never defaulted (the manifest's documented default
@@ -1466,7 +1485,7 @@ Q-K)*; their precision is #1094's.
 | # | Case | Example (isolating) | C17 | Anchors updated (part) | PR |
 |---|---|---|---|---|---|
 | N1 | forming a pointer past a member array, a row, or a non-array object, beyond one past | `s.a + 3` for `struct { int a[2]; int b; } s`, so that `a` is not trailing; `a[0] + 4` for `int a[2][3]`; `&s.a + 2` for `struct { int a, b, c; } s`; the lower edge, `&s.x - 1` for `struct { int w, x; } s`, with the defined control `(s.a + 2) - 1` for the first example's `s`; each evaluated and discarded (a static initialiser's address constant, 6.6p9, keeps `PtrSub.whole` and is not in this row: R5, #1041) | 6.5.6p7, p8, J.2; for a GNU zero-length `int a[0]` that the profile does not treat as flexible (outside C17 by 6.7.6.2p1), `a + 1` is refused by the model's empty range for that extension, read with 6.5.6p8 | c17-14 (formation), c17-17 (row index), c17-98, c17-104 (rows) | S2b |
-| N2 | an access at one past, or beyond, a member array, a row or a non-array member, the pointer's formation being defined | `*(s.a + 2)` for `int a[2]` followed by `int b`; `*(a[0] + 3)`; `(&s.x)[1]` for `struct { int x; int y; } s` with `y` initialised, where the block-only rule reads `y` and `&s.x + 1` stays formable | 6.5.6p8 (no `*` of one past), J.2 | c17-14, c17-17, c17-98, c17-104 | S2b |
+| N2 | an access at one past, or beyond, a member array, a row or a non-array member, the pointer's formation being defined | `*(s.a + 2)` for `int a[2]` followed by `int b`; `*(a[0] + 3)` with `a[1][0]` initialised (main reads it; the fixture asserts the old value and that the new failure is the bound's, as for every N1-N5 load example, N5's `s.b[4]` included); `(&s.x)[1]` for `struct { int x; int y; } s` with `y` initialised, where the block-only rule reads `y` and `&s.x + 1` stays formable | 6.5.6p8 (no `*` of one past), J.2 | c17-14, c17-17, c17-98, c17-104 | S2b |
 | N3 | member selection, including a bit-field designator (`BFAt`'s composite resolution), through a pointer one past its array, or with the structure overrunning its bound; and, separately, a complex part formed through a one-past pointer to a complex element (`Red.complexPartLoc`'s probe) | `(&arr[3])->m` and `(&arr[3])->f` for `struct S arr[3]` as a member followed by a member at least `sizeof(struct S)` long, so that main's composite probe succeeds for both the ordinary and the bit-field designator (asserted); `&__real__ *(z + 2)` for a member `double _Complex z[2]` followed by a full `double _Complex` | 6.5.2.3p3, p4, 6.5.6p8 for member and bit-field selection one past; for the overrun arm, 6.3.2.1p1 (an lvalue that does not designate an object) with 6.5.3.2p4 and 6.5.2.3p3, p4 for `->`; for the complex part, GNU's `__real__`/`__imag__` extension read with 6.5.6p8 | no anchor today: S2b first adds the case to c17-14's body and summary row (member selection past a member array's bound), then retires it | S2b |
 | N4 | decay of an array designator one past its bounded array, or overrunning its bound | `*(&s.a2[2])`, that is `s.a2[2]` decayed, for a member `int a2[2][3]` followed by enough members that the block has the bytes | 6.5.6p8, 6.5.3.2p4, 6.3.2.1p3 | c17-104 (decay), c17-160 for bounded pointers in N4 (if #885 has landed) | S2b |
 | N5 | a conversion back along the designation is bounded again | `((int *)(void *)&s.a[1])[5]` for `struct { int a[2]; int b[8]; } s`; `(struct S *)(int *)&t.a[1] - 2` for `struct S { int i, j; }` and `struct { long pad[4]; struct S a[2]; } t`, whose `pad` keeps the old `- 2` within the block (both stay inside the block, so today's rule accepts them) | 6.3.2.3p1, p7; 6.5.6p8 | c17-14 (for that pointer) | S2b |
@@ -1625,9 +1644,11 @@ shared by ordinary accesses and the asm items' accesses:
    section 3): `decl path₀` if `Des.Decl blk d path₀` holds of `R`'s path,
    otherwise `named`.
 2. `T` is a character type, `s.des = some d`, case 1 does not apply, and
-   `B`, the object `d` designates at `off` (section 2.2; in elements mode
-   only at an element's start), contains the byte: `repr owner`, with
-   `owner` `B`'s declared path (or `none` if `d` is not declared). This
+   `Des.holder d off`, the character-containment query, gives an object
+   (in object mode, the object at `path` when `off` lies anywhere in it;
+   in elements mode, only the element starting at `off`; `Des.resolve`
+   keeps its start-address query): `repr owner`, with
+   `owner` that object's declared path (or `none` if `d` is not declared). This
    is a byte of the representation of a larger or differently typed
    object (`*(unsigned char *)&u.i`; `*(unsigned char *)&u` for `union {
    unsigned i; unsigned char c; } u`, whose owner is `u`; a character
@@ -1898,9 +1919,12 @@ and every byte of the access is judged against it:
   `&__imag__ u.z` for a `volatile double _Complex z` that overlaps
   unqualified storage is anchored at `z`, which is volatile (N8; 6.2.5p13
   for the representation, 6.7.3p6 for the qualifier);
-- a character access: `B`, the object `d` designates at the byte's
-  offset after any rebase (section 3.5), if it contains the byte; in
-  elements mode only at an element's start. Otherwise the access has no
+- a character access: `Des.holder d off` after any rebase (section 3.5;
+  section 5.1 defines it: any byte of the object-mode object, only an
+  element start in elements mode). So `p[1]` for `unsigned char *p =
+  (unsigned char *)(void *)&u.v` in `union { volatile unsigned v;
+  unsigned plain; } u` is anchored at `u.v` (N8), and S4 pins it beside
+  the element fallback below. Otherwise the access has no
   anchor and every byte is judged by case 2 *(ruling Q-L; #1095)*. So
   `p[1]` for `unsigned char *p = (unsigned char *)&u.a[0]` in `union U {
   volatile unsigned a[2]; unsigned b[2]; } u` keeps 3d's result, and S4
@@ -2004,9 +2028,11 @@ control. S4 also pins, for each builtin consumer, that its decision is
 `union { volatile unsigned v; unsigned plain; } u`, and the same with a
 destination cast dropping `volatile`, `__builtin_add_overflow(1, 2, q)`
 and a compare-exchange with `expected` a saved `int *q = (int *)&u.v`
-(its success and its failure write-back separately), `va_arg` on a saved
-pointer to a `volatile va_list` alternative, and an asm `"+r"` operand
-through a saved pointer are each judged as 3d judges them.
+(its success, its successful write-back form `casOkWB` and its failure
+write-back separately), `va_start`, `va_arg`, `va_copy` and `va_end`
+each on a saved pointer to a `volatile va_list` alternative, and an asm
+`"+r"` operand and a write-only `"=r"` return store through a saved
+pointer are each judged as 3d judges them, one control per check site.
 
 External library calls keep today's checks *(ruling R2.2)*. The syntactic recovery (`namedObj`,
 `ptrObj`, `parentObj`, `firstMemberObj`, `subscriptObj`, `addrObj` and
@@ -2019,7 +2045,11 @@ round 9's four counterexamples. S4 pins the conjunction with those four
 programs, each refused as 3d refuses it, and with the leading zero-width
 bit-field: for `union { struct { unsigned : 0; volatile int v; } s; int
 plain; } u`, `*(int *)&u.s` resolves downward to `v` and is refused by
-case 1 (6.7.2.1p12, p15; 6.7.3p6), and also through a stored pointer,
+case 1 (6.7.2.1p12, p15; 6.7.3p6). For this, `Des.resolve`'s initial
+member of a structure skips leading unnamed zero-width bit-field entries,
+which have no storage (6.7.2.1p12); any other leading bit-field is the
+initial member and, having no `Sub` witness, ends the chain. The same
+holds through a stored pointer,
 where 3d's recovery no longer sees `u.s`. So `PtrSub` adds refusals
 wherever the designation is declared: named objects and everything
 reached from them by member selection, subscripts, decays, conversions
@@ -2103,7 +2133,14 @@ What the IR needs (section 7 gives the proofs):
    functions:
    - `ptrAdd`'s `whole : Option Nat` becomes `nar : Narrow` (member,
      bit-field designator, decay or complex part, with the static data
-     `PtrSub.member` and `PtrSub.decay` take);
+     `PtrSub.member` and `PtrSub.decay` take). The decay variant has its
+     own transition, not `ptrAdd`'s `Mem.PtrAdd` premise: the address is
+     unconditionally the operand's, the metadata is the total
+     construction of section 3.2, and an ambiguous operand gets
+     `ZeroPick`'s choice update, computed from the candidates as C
+     computes it (S2c). When C's location probe fails, the IR proceeds,
+     the listed decay asymmetry of section 7. S2a pins a null array
+     pointer, and S2c a constructed one-valid-candidate operand;
    - a pointer-conversion instruction `ptrConv x p (cv : ConvSub)`
      replaces the plain copy a conversion lowers to today;
    - roots: `.sym` and `.slot` stay pure `Expr.eval` cases with no
@@ -2138,7 +2175,10 @@ What the IR needs (section 7 gives the proofs):
      refused in the IR as C refuses it. C's decisions do not change, and
      the intake's VLA refusal keeps the route out of admitted programs.
      The PR that adds `dims` pins `int a[n][m]` with dimensions `(2, 3)`
-     and `(3, 2)`, of equal byte size and different shapes, through C and
+     and `(3, 2)`, of equal byte size and different shapes, and extends
+     the zero-byte IR fixture to `int a[n][0]` (canonical size 0, a
+     one-byte block under `vlaBytes`), checking the typed snapshot, the
+     reservation and C/IR memory equality, through C and
      the IR (6.7.6.2p5, p6).
 
      The other is `ptrConv`'s alignment check. Today the lowering erases a
@@ -2615,10 +2655,16 @@ integer-byte round trip giving `PtrSub.whole`.
        and value, or for an inductive each constructor's type) or when
        any constant it references is changed, closed over reverse
        dependencies. A constructor is marked by its own type's change or
-       by a changed constant among its premises; the relation at the head
-       of its conclusion, and the other relations of its mutual block,
-       do not count as references, so an unchanged constructor of a
-       relation with one changed constructor stays unmarked. So a change inside `Mem.PtrAdd`, `Mem.Resolve`,
+       by a changed constant among its premises. Premises and the
+       conclusion are resolved separately: the relation at the head of
+       the conclusion does not count as a reference, so an unchanged
+       constructor of a relation with one changed constructor stays
+       unmarked, but a premise that runs a relation with a changed
+       constructor (`Red.defer` and `Red.compoundHeld` run `Red`) marks
+       its constructor, whose sites are its own source sites. A
+       constructor deleted at the head is mapped from the merge-base
+       environment, where its redex head still exists. The script's
+       tests add a changed recursive premise and a deleted constructor. So a change inside `Mem.PtrAdd`, `Mem.Resolve`,
        `Touch.Same` or a conflict predicate marks every constructor that
        applies it, though the constructor's own type is unchanged. The
        script then lists the changed constructors of every inductive
