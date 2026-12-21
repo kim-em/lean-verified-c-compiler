@@ -14988,7 +14988,7 @@ MUTATIONS += [
     dict(id="mr-addr-ptradd",
          what="addrPath: an index on a member array's decay is no step, so the expat shape ((const struct ne *)enc)->type[i] is a representation access",
          file=C_EXPR,
-         hunks=[("  | .mk (.ptrAdd (.mk (.conv .arrayDecay a _ _) ..) _ _ _) .. =>\n    (memberPath a).map fun (r, s) => (r, s ++ [none])\n", "")],
+         hunks=[("  | .mk (.ptrAdd (.mk (.conv .arrayDecay a _ _ _) ..) _ _ _) .. =>\n    (memberPath a).map fun (r, s) => (r, s ++ [none])\n", "")],
          test=(C_TESTS_MR, "expat_member_repr")),
     dict(id="mr-root-any",
          what="MemberRepr: the declared type need not be the path's composite, so ((union q *)&g2.i)->d in a declared union w is a member access",
