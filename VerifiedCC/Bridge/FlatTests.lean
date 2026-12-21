@@ -1462,6 +1462,14 @@ theorem ptrAddDyn_signed_index : addDyn (w := .b32) true 0x1000 0xFFFFFFFF false
 theorem ptrAddDyn_unsigned_index :
     addDyn (w := .b32) false 0x1000 0xFFFFFFFF false 4 = some 0x400000FFC := by decide
 
+/-- The narrow widths too: the 8 bits `0xFF` are `-1` signed and `255`
+unsigned, the 16 bits `0xFFFF` are `-1` signed and `65535` unsigned. -/
+theorem ptrAddDyn_narrow_index :
+    addDyn (w := .b8) true 0x1000 0xFF false 4 = some 0xFFC ∧
+      addDyn (w := .b8) false 0x1000 0xFF false 4 = some 0x13FC ∧
+      addDyn (w := .b16) true 0x1000 0xFFFF false 4 = some 0xFFC ∧
+      addDyn (w := .b16) false 0x1000 0xFFFF false 4 = some 0x40FFC := by decide
+
 /-- Both directions: `p - 1` and `p - (-1)` (`sub`), signed and
 unsigned. -/
 theorem ptrAddDyn_sub :
@@ -1487,6 +1495,19 @@ theorem ptrAddDyn_high_stride :
 `(0x1008 - 0x1000) / 4 = 2`, and reversed `-2`. -/
 theorem ptrDiffDyn_exact :
     diffDyn 0x1008 0x1000 4 = some 2 ∧ diffDyn 0x1000 0x1008 4 = some (-2) := by decide
+
+/-- Equal pointers at a nonzero stride are defined: the difference is 0,
+overwriting a nonzero destination (`t3` starts as `0x55`). -/
+theorem ptrDiffDyn_equal :
+    (({ dynAct 0x1000 0x1000 with temps := (dynAct 0x1000 0x1000).temps.set (⟨3⟩ : Temp .offset) 0x55 } : FAct).instr
+        FL1 (fun _ => false) (fun _ => false) m1 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.const 4))).map
+      (fun r => r.1.get (⟨3⟩ : Temp .offset)) = some 0 := by decide
+
+/-- The flat quotient is the bit-vector result, with no `ptrdiff_t`
+range guard: at stride 1, `UINT64_MAX - 0` gives the all-ones word, and
+`0 - UINT64_MAX` gives 1. -/
+theorem ptrDiffDyn_wrap :
+    diffDyn 0xFFFFFFFFFFFFFFFF 0 1 = some 0xFFFFFFFFFFFFFFFF ∧ diffDyn 0 0xFFFFFFFFFFFFFFFF 1 = some 1 := by decide
 
 /-- An inexact distance rounds toward negative infinity, as the flat
 `ptrDiff` does (and as selection's code computes, `ptrDiff_math`):
@@ -1517,6 +1538,23 @@ theorem dyn_ptr_zero_stride (gs : List Cfg.Unit) (b : List Inst) (t : Term) :
       (.run { dynAct 0x1000 0 with temps := (dynAct 0x1000 0).temps.set (⟨3⟩ : Temp .ptr) 0x1000 } b t [] m1) :=
   ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instr rfl⟩
 
+/-- At the state level, nonzero-stride steps leave memory as it was
+(`m1` before and after): the addition `0x1000 + 1 * 4`, the exact
+difference `(0x1008 - 0x1000) / 4 = 2`, and the inexact negative one
+`(0x1000 - 0x1001) / 4 = -1`. -/
+theorem dyn_ptr_keeps_mem (gs : List Cfg.Unit) (b : List Inst) (t : Term) :
+    FStep gs FL1 (.run (dynAct 0x1000 0) (.op (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 1) false
+        (.const 4)) :: b) t [] m1) none
+      (.run { dynAct 0x1000 0 with temps := (dynAct 0x1000 0).temps.set (⟨3⟩ : Temp .ptr) 0x1004 } b t [] m1) ∧
+    FStep gs FL1 (.run (dynAct 0x1008 0x1000) (.op (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.const 4)) :: b) t [] m1)
+      none
+      (.run { dynAct 0x1008 0x1000 with temps := (dynAct 0x1008 0x1000).temps.set (⟨3⟩ : Temp .offset) 2 } b t [] m1) ∧
+    FStep gs FL1 (.run (dynAct 0x1000 0x1001) (.op (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.const 4)) :: b) t [] m1)
+      none
+      (.run { dynAct 0x1000 0x1001 with temps := (dynAct 0x1000 0x1001).temps.set (⟨3⟩ : Temp .offset) (-1) } b t []
+        m1) :=
+  ⟨.instr rfl, .instr rfl, .instr rfl⟩
+
 /-- `dynAct p q` with the stride temporary `t4 = st`. -/
 def dynActS (p q st : BitVec 64) : FAct :=
   { dynAct p q with temps := (dynAct p q).temps.set (⟨4⟩ : Temp .size) st }
@@ -1537,18 +1575,30 @@ theorem dyn_stride_temp :
   decide
 
 /-- A computed stride that wraps to zero (`2^63 * 2` at `size_t`): the
-addition keeps `p`, the difference is undefined. -/
+addition keeps `p`, the difference is undefined. The stride temporary
+`t4` holds 7, which neither instruction reads. -/
 theorem dyn_stride_wrapped :
-    runDyn (t := .ptr) 0x1000 0 0 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 3) false
+    runDyn (t := .ptr) 0x1000 0 7 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 3) false
         (.bin .mul (.const 0x8000000000000000) (.const 2))) = some 0x1000 ∧
-      runDyn (t := .offset) 0x1008 0x1000 0 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩)
+      runDyn (t := .offset) 0x1008 0x1000 7 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩)
         (.bin .mul (.const 0x8000000000000000) (.const 2))) = none := by
+  decide
+
+/-- A computed stride that wraps to a nonzero value (`(2^63 + 3) * 2` is
+6 at `size_t`), with `t4 = 7` unread: `0x1000 + 1 * 6` and
+`(0x100C - 0x1000) / 6 = 2`. -/
+theorem dyn_stride_computed :
+    runDyn (t := .ptr) 0x1000 0 7 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 1) false
+        (.bin .mul (.const 0x8000000000000003) (.const 2))) = some 0x1006 ∧
+      runDyn (t := .offset) 0x100C 0x1000 7 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩)
+        (.bin .mul (.const 0x8000000000000003) (.const 2))) = some 2 := by
   decide
 
 /-- An operand that fails to evaluate makes the instruction undefined,
 whatever the stride: a zero-stride addition with the index `1 / 0` or
 with a slot the frame does not have, a difference with either pointer
-operand such a slot, and a difference whose stride is `1 / 0`. The null
+operand such a slot, and an addition (at index 0, so that any evaluated
+stride would give `p`) or a difference whose stride is `1 / 0`. The null
 pointer is the evaluable control. -/
 theorem dyn_operand_fails :
     runDyn (t := .ptr) 0x1000 0 0 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩)
@@ -1560,6 +1610,8 @@ theorem dyn_operand_fails :
       runDyn (t := .offset) 0x1000 0 0 (.ptrDiffDyn ⟨3⟩ (.slot 9) (.temp ⟨2⟩) (.const 4)) = none ∧
       runDyn (t := .offset) 0x1000 0 0 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.slot 9) (.const 4)) = none ∧
       runDyn (t := .offset) 0x1000 0 0 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) .null (.const 4)) = some 0x400 ∧
+      runDyn (t := .ptr) 0x1000 0 0 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 0) false
+        (.bin .div (.const 1) (.const 0))) = none ∧
       runDyn (t := .offset) 0x1008 0x1000 0 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩)
         (.bin .div (.const 1) (.const 0))) = none := by
   decide
