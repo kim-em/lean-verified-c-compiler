@@ -1002,6 +1002,8 @@ restores the old premise, and the anchor updates, body and summary row
 ### 4.3 What stays as it is
 
 - **More-defined entries kept**, with their scope stated:
+  - New entries this design adds take the anchors `c17-1037-2` onward,
+    in the order their PRs add them; #1061's entry is `c17-1037-1`.
   - c17-5: a character pointer derived from an element or a member
     ranges over the whole block, including after a round trip through a
     character pointer *(ruling R1)*;

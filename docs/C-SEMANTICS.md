@@ -5850,7 +5850,7 @@ operand or the intake to refuse it (lean-c-frontend
   object with no elements, handed to the compiled unit as `struct E *e =
   p->a` (or as a `void *`). Here `&e->y` and `&e->x + 1` are undefined,
   though C17 forbids only accessing the element and forming a pointer one
-  past it. *Less defined than C17 (6.7.2.1p18): blocking*
+  past it. <a id="c17-1037-1"></a>*Less defined than C17 (6.7.2.1p18): blocking*
   [#1061](https://github.com/kim-em/lean-verified-c-compiler/issues/1061).
   The semantic fix needs addresses inside a hypothetical element that may
   lie past the block's end without being accessed, and so a wider
