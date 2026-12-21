@@ -4914,7 +4914,52 @@ intake, #221, admits the round trips through `void *`, which access what
 their start designates (the first two; conservative: it may refuse other
 round trips, #361); it refuses the character view written inline
 (`slice.pun`, docs/design/SLICES.md, *`void *`*), as it refuses every
-byte access the classification flags only because of such a conversion. This syntactic classification is a
+byte access the classification flags only because of such a conversion.
+Since #599's C1, the scalar access rules (`Red`, `VolStep`, `VolRMW`;
+inline assembly keeps `lvRepr`) record `C.MemberRepr` in place of
+`lvRepr` (decision 52's class C, ledger 182 (a), #599). It clears the flag
+of a member path flagged only because of such a conversion (`C.memberPath`:
+the composite the first member access selects from, then each member and
+each element of a member array, an index counting only once and only on
+a member array's decay; a path starts from a pointer read from an object
+or the address or decay of an lvalue `lvRepr` does not flag whose base
+is a variable, a compound literal or such a root again (`C.lvBase`),
+the decay only of an array of a fixed, nonzero length,
+through pointer conversions only (`C.ptrRoot`), and a path the classification rejects
+is not started anew by a later member access) in two cases. Where the block's declared type
+(`Block.ty`) is that composite and the block has its size, the member
+access (`Red.member`, which fits the composite in the block) is of the
+whole declared object; where, from there, the path, member by member (no
+bit-field) and each element within its member's bytes, ends at the
+accessed offset at a scalar of the access's type (`C.pathAt`), with at
+most one element step, the access
+is taken to designate that declared scalar (6.5.2.3p4, 6.7.2.1p15, p16): `((const struct normal_encoding *)enc)->type[i]` for a
+declared `struct normal_encoding`, `((union u *)&g.i)->c` for a declared
+`union u g`. A path the declared layout does not hold keeps the flag: no
+such aggregate there (`((struct fake *)&g.i)->c`, or another union of
+the same layout), an element past its member array (`((union v
+*)&h.i)->s.a[1]` at `h.s.b`'s byte), an index after an index
+(`*(p->s.a + 2 - 2)`, also when a later member access would start a path
+anew), a root formed by arithmetic (`((union u *)(&g.c + 2 - 2))->c`) or
+the address of a flagged member designation (`((union w *)&((struct fake
+*)&g.i)->first)->c`), or the address or decay of a member over a base
+formed without a load by arithmetic or a call (`((union U *)&(&g.s + 2 -
+2)->b)->c`, `((union U *)&f()->b)->c`). So do a path with two element steps, since the
+element offset alone does not tell `a[0][2]` from `a[1][0]` (`((union m2
+*)&g.i)->a[0][2]`, also within its row), and a path whose composite is only a member or element of the
+declared object, since the offset does not tell its instances apart
+(`((union w *)&p.y.i)->a[-4]` at `p.x.a[0]`'s byte, `((union w *)&p.x.i
++ 1)->c` at `p.y.c`'s, in a declared `struct pair { union w x, y; } p`).
+Both, the in-bounds two-index path and the path whose composite is a
+member or element, are an interim completeness limit, as before C1,
+which subobject provenance lifts. In storage with no declared type
+(`malloc`ed, `Block.ty = .untyped`) or none available (`.unknown`) the
+flag of a member path is cleared too, without consulting C17's
+effective-type rules (6.5p6). A raw dereference
+(`*(unsigned char *)&g.i`) keeps `lvRepr`'s flag. `MemberRepr` is never
+`true` where `lvRepr` is `false` (`Frontend.MemberReprFacts`), so this only
+removes conflicts (tests: `C/SemTestsMemberRepr.lean`). <a id="c17-171"></a>*More defined than C17 (6.5.2.3p4, 6.5.6p8, 6.5p2, 6.5p6): forbids* treating as undefined an unsequenced pair of a byte-sized (`Touch.Same`'s one-byte clause) access through a member path reached through a converted pointer and an overlapping access to a wider object, one of the two a write, in four cases. (a) Where the path's block has no declared type or none available (C17's effective type, 6.5p6, may make the bytes another object's, a member array may be indexed past its bound, as `c17-98` already allows for a declared object, or the aggregate may not be there, as `c17-35` does). (b) For a declared object, where the composite is matched by its index in the block's unit's table (`ObjType.comps`), a composite of another unit with that index whose path the layout holds (an aggregate designation `c17-35` covers). (c) For a declared object, where the path starts from a pointer read from an object, or at the address or the decay of a member reached through such a pointer, however that pointer's value was formed: by arithmetic that left a member array within the object (the formation `c17-98` already defines), or through a member designation of an aggregate that is not there (6.5.2.3p4; the designation `c17-35` covers). With `union u { int i; unsigned char c; } g`, `struct F { unsigned char b; }` and `struct A { unsigned char b[1]; }`: `((union u *)&p->b)->c` for `struct F *p = (struct F *)&g.i`, `((union u *)p->b)->c` for `struct A *p = (struct A *)&g.i`, and `((union u *)p)->c` for `unsigned char *p = &((struct F *)&g.i)->b`, each unsequenced with `g.i = 1` (`SemTestsMemberRepr.loaded_addr_root_repr`, `loaded_decay_root_repr`, `stored_fake_root_repr`). A pointer read from an object carries no record of how its value was formed, so only subobject provenance can tell these apart; the same designation written inline, `((union u *)&((struct F *)&g.i)->b)->c`, keeps the flag (`fake_root_repr`). (d) For a declared object declared `register`, which the semantics does not tell apart from another (it records no storage class), where the path starts from the decay of a member array, which C17 leaves undefined (6.3.2.1p3, 6.7.1p6 and its footnote) and `c17-19` defines: `((union U *)g.a)->c` and `((union U *)&g.a->b)->c` for `register union U { int i; unsigned char c; struct S a[1]; } g`, each unsequenced with `g.i = 1` (the intake refuses these spellings, as GCC does).
+This syntactic classification is a
 model rule, to be replaced by subobject provenance (ledger decision 52,
 after the C17-profile redesign). It is also conservative for a
 conditional: an access through `k ? a : b` is flagged if either arm's
@@ -13168,6 +13213,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Deferred stores and early reads](#c17-33) | 6.5.16p3, 6.5p2 | treating as undefined an execution whose conflict arises only in the order that uses a store's value through an unresolved ambiguous pointer before the store (`u.bytes[(*p = 1) - 1]` with `p` possibly designating `u.i` cannot read the old byte), and returning the old byte in that order: with `u.i` zero and `p` committing to `u.i`, the read sees the new low byte, 1, never the old 0 (`Red.defer` cannot let the dependent read run before the store) |
 | [Unsequenced accesses (6.5p2)](#c17-34) | 6.5p2 | treating the character read as undefined, and, in this dependent form, deferring the field's postfix store past the read: `Red.bfIncDec` commits the store before the old value selects the byte, so the read sees the updated byte |
 | [Unsequenced accesses (6.5p2)](#c17-35) | 6.5.2.3p4 | treating a member designation through a pointer to an aggregate type that is not there as unreachable (`((union U *)&x)->c` for `int x`) |
+| [Unsequenced accesses (6.5p2)](#c17-171) | 6.5.2.3p4, 6.5.6p8, 6.5p2, 6.5p6 | treating as undefined an unsequenced byte-sized access through a member path reached through a converted pointer and an overlapping access to a wider object, one of them a write: (a) in storage with no declared type (or none available), (b) for a same-index composite of another unit, or (c) from a pointer read from an object, or the address or decay of a member reached through one, whatever formed its value (arithmetic past a member array, `c17-98`; a designation of an absent aggregate, `c17-35`), or (d) from the decay of a member array of a `register` object (`c17-19`) (`C.MemberRepr`) |
 | [Unsequenced accesses (6.5p2)](#c17-36) | 6.5p2, 6.5.2.3p3 | treating an unsequenced store to one union member and a read of another of a different size or offset as undefined on the reading of footnote 97 under which the read accesses the stored member's value (C17 does not establish that reading: 6.5.2.3p3 designates the named member, and the footnote explains why the shared bytes affect the result), or assuming that the two do not overlap; either order of the two stays allowed |
 | [Unsequenced accesses (6.5p2)](#c17-37) | 6.5.16.1p3 | assuming that the source and destination of a scalar assignment do not overlap inexactly, or overlap exactly only with compatible types (or treating such an assignment as undefined: `u.i = u.n` for an `int i` and an initialised `unsigned int n` of one union has a step), and, for a structure or union assignment, assuming that an exactly overlapping source has a compatible type (`AggSrcOverlap` excludes equal offsets and compares no types, so an exact overlap of incompatible aggregates reached through a cast has a step) |
 | [Statements](#c17-38) | 6.7.9p19 | evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed) |
@@ -15586,11 +15632,12 @@ refusal.
   (`*(k ? &g.c : q)`, 6.5.15p4), an offset that is a constant expression
   equal to 0 but not the literal (`*(&g.c + (1 - 1))`), and any other
   form not listed in *Byte accesses through a member*, and a member
-  reached through a converted pointer even when the conversion is back
-  to the enclosing union (`((union u *)&g.i)->c`, which 6.7.2.1p16 makes
-  designate `g.c`; the intake refuses the byte member access, `slice.pun`,
-  until subobject provenance, ledger decision 52; the conversion alone
-  is in since #361's P2, which removed `Slice.checkBackCast`): any pointer
+  reached through a converted pointer whose path the block's declared
+  layout does not hold (since #599's C1,
+  `C.MemberRepr` no longer flags `((union u *)&g.i)->c`, which
+  6.7.2.1p16 makes designate `g.c`; the intake still refuses that byte
+  member access, `slice.pun`, until C2, ledger 182 (a); the conversion
+  alone is in since #361's P2, which removed `Slice.checkBackCast`): any pointer
   spelling other than the listed ones (conditional arms, pointer
   arithmetic, and the rest) is classified conservatively, pending
   pointer provenance. With an unsequenced access to a wider member these
