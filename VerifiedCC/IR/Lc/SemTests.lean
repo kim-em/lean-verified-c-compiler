@@ -1332,7 +1332,9 @@ from offset 0 that reaches into it or one from offset 2 that covers it
 with ordinary first and last bytes; the 4-byte loads of the first and
 third words step. With only byte 5 volatile, the store and the
 initialisation at offset 4, whose first and last bytes are ordinary,
-still have none. So a widened or speculated access that reaches a
+still have none. A copy from the volatile word to an ordinary one, or
+from an ordinary one to it, has none either, each stopped by its own
+operand's `NoVolHit`. So a widened or speculated access that reaches a
 volatile byte goes wrong. -/
 
 /-- `struct { char c0; …; char c15; }`, entry 0 of its table, member
@@ -1478,6 +1480,38 @@ theorem lc_init_volatile_stuck :
     | mk hr _ _ =>
       cases hr
       exact hnv arrV (by simp [memV]) ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
+
+/-- Temporaries 1 and 3 hold `&a[0]` and `&a[1]`: the first word,
+ordinary, and the second, volatile. -/
+abbrev ρcp : Cfg.Temps := (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))).set ⟨.ptr, ⟨3⟩⟩ (.ptr (.blk 0 4))
+
+/-- **A copy from the volatile word to the ordinary one has no step**,
+stopped by its source's `NoVolHit`: the destination's holds. -/
+theorem lc_copy_from_volatile_stuck :
+    (¬ ∃ ρ' m', InstrStep ctxArr ρcp (.copy (.temp ⟨1⟩) (.temp ⟨3⟩) 4) memV ρ' m') ∧ NoVolHit memV 0 0 4 := by
+  refine ⟨?_, fun blk h => ?_⟩
+  · rintro ⟨_, _, h⟩
+    cases h with
+    | copy _ hd hs _ hrs _ _ _ _ _ hnvs =>
+      have hq : (Expr.temp (t := .ptr) ⟨3⟩).eval ctxArr ρcp = some (.ptr (.blk 0 4)) := by decide
+      rw [hq] at hs; cases hs
+      cases hrs
+      exact hnvs arrV (by simp [memV]) ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
+  · simp only [memV, ↓reduceIte, Option.some.injEq] at h; subst h
+    exact bytes_noVolBits _ rfl rfl (by decide) (by decide)
+
+/-- **And one from the ordinary word to the volatile one**, stopped by
+its destination's `NoVolHit`: the source's holds. -/
+theorem lc_copy_to_volatile_stuck :
+    (¬ ∃ ρ' m', InstrStep ctxArr ρcp (.copy (.temp ⟨3⟩) (.temp ⟨1⟩) 4) memV ρ' m') ∧ NoVolHit memV 0 0 4 := by
+  refine ⟨?_, lc_copy_from_volatile_stuck.2⟩
+  rintro ⟨_, _, h⟩
+  cases h with
+  | copy _ hd hs hrd _ _ _ _ _ hnvd _ =>
+    have hq : (Expr.temp (t := .ptr) ⟨3⟩).eval ctxArr ρcp = some (.ptr (.blk 0 4)) := by decide
+    rw [hq] at hd; cases hd
+    cases hrd
+    exact hnvd arrV (by simp [memV]) ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
 
 /-- The store and the initialisation would otherwise step: the second
 word is writable, in bounds and aligned, so only `NoVolHit` stops them. -/

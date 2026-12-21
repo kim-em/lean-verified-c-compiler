@@ -69,7 +69,8 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   touches nothing, even when the two share a byte (`BFTouch`: the field
   is judged, not the byte); `bf_union_alt_read_ub`: `(*p).f` through a
   `struct s2 *` to `u.a` of a `volatile union { volatile struct s2 a;
-  struct s2 b; } u` is undefined, by the bits;
+  struct s2 b; } u` is undefined, by the bits, and
+  `bf_union_alt_read_not_ub`: in a plain such union it is not;
 * the designation tests (`subscript_member_not_touch` and the rest in
   `SemTestsVolatile`, `char_trip_designation` and the rest here) judge
   their accesses on a block each of whose bits is volatile
@@ -1188,6 +1189,68 @@ def memBU (t : QualType) : Mem :=
 theorem bf_union_alt_read_ub : RedUB XBU (bfRead starP) (memBU (.mk (.composite 1) { volatile := true } none)) :=
   .volBitField rfl rfl ⟨_, 4, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))⟩ rfl
     (Block.volBits_of_volAtB 0 0 (by decide) (by decide) (by decide) (by decide +kernel)) (.load rfl rfl)
+
+/-- `s2`'s member `f`. -/
+def s2F : Member := { name := some "f", type := uintTy, offset := 0, bitField := some bfF0, align := 4 }
+
+/-- `ua`'s member `b`. -/
+def uaB : Member := { name := some "b", type := .mk (.composite 0) {} none, offset := 0, align := 4 }
+
+/-- `memBU`'s one block has its address, so revealing more changes
+nothing. -/
+theorem memBU_revealMore {t : QualType} {m₁ : Mem} (h : Mem.RevealMore (memBU t) m₁) : m₁ = memBU t := by
+  suffices ∀ m, Mem.RevealMore m m₁ → m = memBU t → m₁ = m from this _ h rfl
+  clear h
+  intro m h
+  induction h with
+  | refl => exact fun _ => rfl
+  | step hr _ ih =>
+    intro hm
+    subst hm
+    cases hr with
+    | known => exact ih rfl
+    | fresh hb _ hna =>
+      simp only [memBU] at hb
+      split at hb
+      · cases hb; simp [blk] at hna
+      · cases hb
+
+/-- `u.b.f`'s bits are not volatile in a plain `union ua`: `(*p).f`
+through `struct s2 *p` touches none (`BFTouch`, by the bits). -/
+theorem bf_union_alt_not_touch : ¬ BFTouch XBU starP 0 0 { blk 4 with ty := XBU.L.declTy 0 (.mk (.composite 1) {} none) } bfF0 0 := by
+  show ¬ VolFacts.Bits _ (0 + bfCoverOff bfF0) (bfCoverLen bfF0) (bfMask bfF0 0)
+  rintro ⟨j, k, h1, h2, hm, hv⟩
+  have hj : j = 0 := by simp [bfCoverOff, bfCoverLen, bfF0] at h1 h2; omega
+  subst hj
+  have hk : k < 3 := by
+    have hd : ∀ k, k < 8 → (bfMask bfF0 0 0).getLsbD k = true → k < 3 := by decide
+    exact hd k (BitVec.lt_of_getLsbD hm) hm
+  obtain ⟨-, hv⟩ := hv
+  exact VolFacts.not_volatileAt_of_leaf
+    (Leaf.bitField (i := 0) (mb := s2F) (Sub.member (i := 1) (mb := uaB) Sub.self rfl rfl rfl) rfl rfl rfl (by omega) (Nat.le_refl _) ⟨rfl, by simp [bfF0], by simp [bfF0]; omega⟩) rfl hv
+
+/-- **In a plain `union ua` the same read is not undefined**: it has a
+step (`Red.bfLoad`), and `RedUB.volBitField` finds no volatile bit
+(`bf_union_alt_not_touch`), the counterpart of `bf_union_alt_read_ub`. -/
+theorem bf_union_alt_read_not_ub : ¬ RedUB XBU (bfRead starP) (memBU (.mk (.composite 1) {} none)) := by
+  have hstep : ∃ r' m', Red XBU (bfRead starP) (memBU (.mk (.composite 1) {} none)) r' m' :=
+    ⟨_, _, .bfLoad rfl ⟨_, 4, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))⟩
+      (by simp [BFClash, WriteClash]) (.mk rfl (.other (fun _ _ h => nomatch h) .nil))⟩
+  intro h
+  cases h with
+  | placed hm _ hn => rw [memBU_revealMore hm] at hn; exact hn hstep
+  | bitField hm _ hn => rw [memBU_revealMore hm] at hn; exact hn hstep
+  | volBitField ha _ hat hb ht =>
+    cases ha
+    obtain ⟨mb, _, _, hm, hbf, _, _, hr⟩ := hat
+    cases hr
+    have e : memberOf (XBU.L.comps XBU.act.unit) 0 0 = some s2F := rfl
+    rw [e] at hm; cases hm; cases hbf
+    simp only [memBU, ↓reduceIte, Option.some.injEq] at hb
+    subst hb
+    exact bf_union_alt_not_touch ht
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
+  | _ => simp_all [NullptrRedex, accessed, vaAccessed, bfRead]
 
 def ldQT : QualType := .mk (.float .longDouble) {} none
 

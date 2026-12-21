@@ -22659,6 +22659,17 @@ MUTATIONS += [
          hunks=[('m₂.blocks b = some blk → VolTouch ⟨L, a⟩ none blk off c.size (fun _ => 255) →\n',
                  'm₂.blocks b = some blk → True →\n')],
          test=(VOLBITS_ASM, "asm_ret_union_defined")),
+    dict(id="vb-volcopy-zero",
+         what="RedUB.volCopy: a copy of 0 bytes naming a volatile object is undefined too",
+         file=C_EXPR,
+         hunks=[("  | volCopy {args nm fe ty d s n fd fs fn m q a b off blk} : 0 < n.toNat →\n",
+                 "  | volCopy {args nm fe ty d s n fd fs fn m q a b off blk} : True →\n")],
+         test=(C_TESTS_MC, "memcpy_zero_named_volatile_not_volCopy")),
+    dict(id="vb-volbitfield-touch",
+         what="RedUB.volBitField: every bit-field access through a non-volatile lvalue is undefined, whatever it touches",
+         file=C_EXPR,
+         hunks=[("      BFTouch X x c i blk bf o →\n", "      True →\n")],
+         test=(VOL_CASES, "bf_union_alt_read_not_ub")),
 ]
 
 if __name__ == "__main__":

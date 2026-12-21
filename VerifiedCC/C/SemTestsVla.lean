@@ -536,15 +536,17 @@ theorem vla_alloc_const_readonly (E : EnvSpec) (fp : Footprint) (k : Cont) (stk 
 
 /-- `volatile int v[n]` is allocated with its bits volatile (by the
 declared type the allocation gives it, of the computed length, as for
-any automatic object), the first and the last included, so an access
-through a non-volatile lvalue of it is undefined (`RedUB.volObj`). -/
+any automatic object), every bit of its three elements' 12 bytes, so an
+access through a non-volatile lvalue of it is undefined
+(`RedUB.volObj`). -/
 theorem vla_alloc_volatile_bits (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (.val (.int 12) fp) (.vlaAlloc "v" 4) k actV stk m0) none
       (.stmt .null k (actV.bind "v" 1) stk (m0.alloc 12 16 (vTy LV actV m0 lvV) (.object true) .unit false).1) ∧
       ∃ blk, (m0.alloc 12 16 (vTy LV actV m0 lvV) (.object true) .unit false).1.blocks 1 = some blk ∧
-        blk.VolatileAt 0 0 ∧ blk.VolatileAt 11 7 :=
-  ⟨.vlaAllocV (lv := lvV) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 12 16 _ rfl spread_m0 (by decide) (by decide) (by decide)), _, rfl,
-    Block.volatileAt_of_volAtB (by decide +kernel), Block.volatileAt_of_volAtB (by decide +kernel)⟩
+        ∀ j k, j < 12 → k < 8 → blk.VolatileAt j k :=
+  ⟨.vlaAllocV (lv := lvV) rfl (sizeOk_of rfl rfl rfl (by decide))
+    (placeable m0 12 16 _ rfl spread_m0 (by decide) (by decide) (by decide)), _, rfl,
+    Block.volatileAt_all (by decide +kernel)⟩
 
 /-- `const int c2[2][n]`: the frontend puts `const` on the innermost
 element type, two dimensions down (C17 6.7.3p9). -/
@@ -600,12 +602,15 @@ theorem vla_alloc_empty_ok (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List
 
 /-- **The extra byte of a volatile array of no bytes is not volatile**
 (`vlaBytes`, `volRanges` of the exact size): `volatile int y[n][n][0]`
-gets a block of one byte with no volatile range, though its rows have no
-static size (whose ranges would otherwise cover the whole block). -/
+gets a block of one byte none of whose bits is volatile (`Leaf.tail`
+keeps only `const`), though its rows have no static size. -/
 theorem vla_alloc_empty_volatile_none (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (.val (.int 0) fp) (.vlaAlloc "y" 4) k actV stk m0) none
-      (.stmt .null k (actV.bind "y" 1) stk (m0.alloc 1 16 (vTy LV actV m0 lvY) (.object true) .unit false).1) :=
-  .vlaAllocV (lv := lvY) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 1 16 _ rfl spread_m0 (by decide) (by decide) (by decide))
+      (.stmt .null k (actV.bind "y" 1) stk (m0.alloc 1 16 (vTy LV actV m0 lvY) (.object true) .unit false).1) ∧
+      ∃ blk, (m0.alloc 1 16 (vTy LV actV m0 lvY) (.object true) .unit false).1.blocks 1 = some blk ∧
+        ∀ k, ¬ blk.VolatileAt 0 k :=
+  ⟨.vlaAllocV (lv := lvY) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 1 16 _ rfl spread_m0 (by decide) (by decide) (by decide)),
+    _, rfl, Block.not_volatileAt_byte (by decide +kernel)⟩
 
 /-! ### Lengths behind a pointer: `int (*p[m])[n]`
 

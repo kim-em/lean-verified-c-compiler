@@ -62,7 +62,9 @@ they reuse), of `__builtin_memcpy(d, s, n)` (`Red.memcpy`; C17 7.24.2.1);
   `memcpy_volatile_dst_ub`, `memcpy_volatile_src_ub` (an object defined
   `volatile`, passed through a cast to `void *`: a copy of its bytes is
   undefined, C17 6.7.3p6, `RedUB.volCopy`), `memcpy_volatile_zero_ok`
-  (an empty copy to a volatile object is not `RedUB.volCopy`) and
+  (an empty copy to a volatile object is not `RedUB.volCopy`),
+  `memcpy_zero_named_volatile_not_volCopy` (nor one naming a volatile
+  object as either operand, which `VolTouch` finds touched) and
   `memcpy_volatile_zero_amb` (an empty copy picks a volatile candidate
   with no volatile access).
 -/
@@ -1098,6 +1100,45 @@ theorem memcpy_volatile_zero_ok (h : RedUB ctxA (mcR (.blk 1 0) (.blk 0 0) 0) (m
   | volAgg ha _ _ hc => cases ha <;> cases hc
   | volObj ha => simp [accessed, mcR] at ha
   | volCopy hn => simp at hn
+
+/-- `ctxA` with a local `volatile int v`, so that `&v` designates an
+object declared `volatile` (`namedObj`). -/
+def ctxV : Ctx :=
+  ⟨L2, { actA with body := { addBody with locals := #[{ name := "v", type := vintTy, align := 4, loc := default }] } }⟩
+
+/-- `(void *)&v`. -/
+def addrV : Ast.Expr :=
+  .mk (.conv .pointerToPointer (.mk (.addrOf (.mk (.var (.local "v")) vintTy .lvalue default)) vintPtrTy .rvalue default)
+    true false) voidPtrTy .rvalue default
+
+/-- `__builtin_memcpy((void *)&v, s, 0)` and `__builtin_memcpy(d, (void *)&v, 0)`. -/
+def mcZVDst : ExprNode :=
+  .builtin .memcpy ⟨[addrV, ptrArg "s" cvoidPtrTy, ex (.intConst 0)]⟩ "__builtin_memcpy" false
+def mcZVSrc : ExprNode :=
+  .builtin .memcpy ⟨[ptrArg "d" voidPtrTy, addrV, ex (.intConst 0)]⟩ "__builtin_memcpy" false
+
+/-- **A copy of 0 bytes with a volatile object named as either operand
+is not `RedUB.volCopy`** (`0 < n`): `(void *)&v` designates `v`, declared
+`volatile`, which `VolTouch` finds touched by any access in its bytes,
+an empty one too; the copy accesses no byte, so it is undefined only
+with no step (C17 7.24.1p2 still asks valid pointers). -/
+theorem memcpy_zero_named_volatile_not_volCopy :
+    (∀ (h : RedUB ctxV (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcZVDst) (mcVolMem false)),
+      ∃ m₁, Mem.RevealMore (mcVolMem false) m₁ ∧ ¬ ∃ r' m', Red ctxV (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcZVDst) m₁ r' m') ∧
+    (∀ (h : RedUB ctxV (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcZVSrc) (mcVolMem true)),
+      ∃ m₁, Mem.RevealMore (mcVolMem true) m₁ ∧ ¬ ∃ r' m', Red ctxV (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcZVSrc) m₁ r' m') ∧
+    VolTouch ctxV (addrObj addrV) (obj16 (fun _ => .int 0) true (buf16 true true)) 0 0 (fun _ => 255) := by
+  refine ⟨fun h => ?_, fun h => ?_, .inl rfl⟩ <;>
+  · cases h with
+    | placed hm _ hn => exact ⟨_, hm, hn⟩
+    | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
+    | nullptrAccess _ hm hn => exact ⟨_, hm, hn⟩
+    | bitField hm _ hn => exact ⟨_, hm, hn⟩
+    | volBitField ha => cases ha
+    | volVa ha => cases ha
+    | volAgg ha _ _ hc => cases ha <;> cases hc
+    | volObj ha => simp [accessed, mcR] at ha
+    | volCopy hn => simp at hn
 
 /-- **The copy of 0 bytes to a volatile object has its step**
 (`Red.memcpyZero`): the destination, memory unchanged. -/
