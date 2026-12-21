@@ -193,7 +193,9 @@ def cs : Array Composite :=
     comp #[mem 0, { name := some "u", type := compTy 11, offset := 4, align := 4 }] 8 4,
     comp #[{ name := some "s", type := compTy 0, offset := 0, align := 4 }, mem 8] 12 4,
     comp #[{ name := some "s", type := compTy 9, offset := 0, align := 4 }] 4 4,
-    comp #[{ name := some "c", type := charTy, offset := 0, align := 1 }] 1 1 (packed := true)]
+    comp #[{ name := some "c", type := charTy, offset := 0, align := 1 }] 1 1 (packed := true),
+    { comp #[mem 0, { name := some "f", type := .mk (.float .float) {} none, offset := 0, align := 4 }] 4 4 with
+      isUnion := true }]
 
 /-- Only complete, non-empty structures without packing (3, and 15 with
 no member misaligned), a flexible
@@ -360,15 +362,20 @@ def sRegLv : LocalVar := { sLv with source := "s" }
 def sAlignLv : LocalVar := { sRegLv with explicitAlign := some 4 }
 def s13Lv : LocalVar := { name := "s", type := compTy 13, align := 4, loc := pos0 }
 def u11Lv : LocalVar := { name := "u", type := compTy 11, align := 4, loc := pos0 }
+def uFullLv : LocalVar := { name := "w", type := compTy 16, align := 4, loc := pos0 }
+def uFullRegLv : LocalVar := { uFullLv with source := "w" }
 def u12ArrLv : LocalVar := { name := "a", type := .mk (.array (compTy 12) (.fixed 2)) {} none, align := 4, loc := pos0 }
 
-/-- `Slice.unionFull`: a union of `unsigned` and `float` (each of its 4
-bytes) covers all of it; one with an `int` beside a `long`, a member at
-an offset, a `_Bool` member, an unnamed member, a bit-field, a volatile
-member, an array member, a `nullptr_t` member or no member does not. -/
 def uMem (n : String) (t : CType) (q : Quals := {}) : Member :=
   { name := some n, type := .mk t q none, offset := 0, align := 4 }
 def uComp (ms : Array Member) (size : Nat) : Composite := { comp ms size 4 with isUnion := true }
+/-- `Slice.unionFull`: a union of `unsigned` and `float` (each of its 4
+bytes) covers all of it, and so does one of a pointer and a `long`; one
+with an `int` beside a `long`, a member at an offset, a `_Bool` member,
+an unnamed member, a bit-field, a volatile member, an array member, a
+`nullptr_t`, `__int128` or bit-field-width member, no member, or whose
+members are narrower than the union (a GNU `aligned(8)` union of
+`unsigned` and `float`), does not; nor does an incomplete union. -/
 theorem union_full :
     Slice.unionFull (uComp #[uMem "i" (.int .uint), uMem "f" (.float .float)] 4) = true ∧
       Slice.unionFull (uComp #[uMem "p" (.pointer intTy), uMem "l" (.int .long)] 8) = true ∧
@@ -380,6 +387,9 @@ theorem union_full :
       Slice.unionFull (uComp #[uMem "i" (.int .uint) { volatile := true }] 4) = false ∧
       Slice.unionFull (uComp #[uMem "a" (.array intTy (.fixed 1))] 4) = false ∧
       Slice.unionFull (uComp #[uMem "n" .nullptr] 8) = false ∧
+      Slice.unionFull (uComp #[uMem "w" (.int .int128)] 16) = false ∧
+      Slice.unionFull (uComp #[uMem "b" (.int (.bits false 3))] 1) = false ∧
+      Slice.unionFull (uComp #[uMem "i" (.int .uint), uMem "f" (.float .float)] 8) = false ∧
       Slice.unionFull ({ uComp #[uMem "i" (.int .uint)] 4 with complete := false }) = false ∧
       Slice.unionFull (uComp #[] 4) = false := by
   decide +kernel
@@ -403,7 +413,9 @@ theorem comp_init :
       (Slice.checkCompInit cs fb0 ["s"] "f" sRegLv).rejections.isEmpty = true ∧
       (Slice.checkCompInit cs fb0 [] "f" sAlignLv).rejections.isEmpty = true ∧
       (Slice.checkCompInit #[] fb0 [] "f" sLv).rejections.isEmpty = false ∧
-      (Slice.checkCompInit cs fb0 [] "f" iLv).rejections.isEmpty = true := by
+      (Slice.checkCompInit cs fb0 [] "f" iLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs fb0 [] "f" uFullLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs fb0 [] "f" uFullRegLv).rejections.isEmpty = false := by
   decide +kernel
 
 -- From source: a structure without an initialiser whose address is
@@ -429,6 +441,12 @@ theorem comp_init :
 #guard ids? "union u { unsigned i; unsigned char b[4]; }; void g(union u *); unsigned f(void) { union u v; g(&v); return v.i; }" == some ["slice.init"]
 #guard ids? "union u { unsigned i : 32; unsigned j; }; void g(union u *); unsigned f(void) { union u v; g(&v); return v.j; }" == some ["slice.init"]
 #guard ids? "union u { double d; struct { long l; } s; }; void g(union u *); double f(void) { union u v; g(&v); return v.d; }" == some ["slice.init"]
+#guard ids? "union d { double x; long l; }; struct o { union d a[2]; int k; }; void g(struct o *); int f(void) { struct o v; g(&v); return v.k; }" == some []
+#guard ids? "union h { void (*a)(int); void (*b)(int, void *, void *); }; void g(union h *); int f(void) { union h v; g(&v); return 0; }" == some []
+#guard ids? "union u { _Bool b; unsigned char c; }; void g(union u *); int f(void) { union u v; g(&v); return v.c; }" == some ["slice.type", "slice.init", "slice.member"]
+#guard ids? "union u { unsigned i; float f; }; int f(int c) { if (c) goto l; union u v; l: v.i = 1u; return (int)v.i; }" == some []
+#guard ids? "union u { unsigned i; float f; }; int f(int c) { if (c) goto l; union u v = { 2u }; l: v.i = 1u; return (int)v.i; }" == some ["slice.jump-init"]
+#guard ids? "union u { unsigned i; float f; }; int f(int c) { switch (c) { union u v; case 1: v.i = 1u; return (int)v.i; } return 0; }" == some []
 -- A union held through a member array is held by value.
 #guard ids? "union u { int i; char c; }; struct o { union u a[2]; int k; }; void g(struct o *); int f(void) { struct o v; g(&v); return v.k; }" == some ["slice.init"]
 -- Intake only: a character view of the padding (in the semantics, on the
