@@ -11132,7 +11132,13 @@ too (`ArgsOK`).
 of one unit into one definition (6.9.2p2). Two units that each have a
 definition of the same symbol do not link (6.9p5: undefined in ISO C;
 GCC's default `-fno-common` rejects it too), so they have no semantics
-(`Linked.WF.oneDef`; common definitions: *Common symbols*).
+(`Linked.WF.oneDef`; common definitions: *Common symbols*). This is the
+raw `Linked.WF` of the units as elaborated (`srcOf`). The totality
+statement reads them under the common rule instead (`srcJ`,
+VerifiedCCSpec/Correctness.lean; docs/design/COMMONS.md, section 3): a
+common definition of a name another unit defines strongly becomes a
+retained declaration (`C.Linked.dropShadowedCommons`), so `int x;`
+(common) in one unit beside `int x = 7;` in another is one object there.
 The attributes with which GCC and the frontend may disagree on whether
 an object is common are refused by the driver
 (`Driver.PlacementAttr`; *Refusals kept for agreement with GCC*); a
@@ -12242,7 +12248,15 @@ A weak symbol has external linkage (`ResolveOK.weakExt`,
 records `weak` on a block-scope `static` (`frontend_weak_static`).
 
 **Refusals.** Units that fail `Linked.ResolveOK` have no resolution,
-and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean` (those of common symbols in `SemTestsCommon.lean`):
+and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean` (those of common symbols in `SemTestsCommon.lean`).
+The table describes the attribute semantics' entry point (`Linked.Resolves`,
+`ResolveOK`). The correctness statements do not go through it for
+commons: they read `srcAt` (VerifiedCCSpec/Correctness.lean;
+docs/design/COMMONS.md, section 3), a direct rewrite in which a common
+of the units that a foreign regular definition provides becomes a
+retained declaration of the environment's object
+(`C.Linked.overrideCommons`), so the `envStrong` row's common case,
+`LinkEnv.overrides`, is a refusal of the attribute semantics only:
 
 | Refused | Field | Test |
 |---|---|---|

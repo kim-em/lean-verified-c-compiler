@@ -184,9 +184,17 @@ top-level return; top-level environment steps (FOLLOWUP-7) are #36's
 full lift, of which `toImage` needs only the snapshot part.
 
 **Premises.** The link premises `SafeStatement` takes:
-- `LinkedFrom`, which the image check establishes (section 6);
+- `LinkedFrom`, which the image check establishes (section 6). Since
+  #1076 it names the link with commons, `Link.linkWith commons`, with
+  the common bases `commons` and the foreign components `foreign`, and
+  the statements read the source those components resolve, `srcAt T
+  units foreign` (VerifiedCCSpec/Correctness.lean; docs/design/COMMONS.md,
+  section 3; with no common of ours it is `srcOf`). How a checker
+  verdict with commons gives `LinkedFrom` is PR 2's (#1068) and PR 3's
+  replay (COMMONS.md, section 8);
 - footprint coverage, exactly as `SafeStatement` states it:
-  `∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x` (see
+  `∀ x, Open.footprint L st F x → E.imageArea x`, with `F` the
+  interface `Open.ifaceOf (srcAt T units foreign) tags` (see
   `Open.footprint`, which includes the 16 bytes below `stackLo`). A file check
   cannot establish it for an arbitrary `E`, so it stays an explicit
   premise of the `E` the input proofs are about. Either the proofs are
@@ -195,7 +203,7 @@ full lift, of which `toImage` needs only the snapshot part.
   lemma that transports them to such an `E`. So reusing one proof across
   builds with different layouts or PIE biases needs one of these for
   each build;
-- the source link's well-formedness (`C.Linked.WF`). It is checked at
+- the source link's well-formedness (`(srcAt T units foreign).WF`). It is checked at
   link time by a decision procedure proved sound
   (`Driver.CLinkCheck.wfCheck`, `wfCheck_sound`; `docs/TRUST.md`). The
   AST-only check runs it on the replayed list, so the handoff supplies
@@ -220,9 +228,9 @@ GCC emits at `-O2`, and a `longjmp` past a compiled activation.
 Its safety premise is the one `compile_safe` needs: every source
 execution from every matching start is free of undefined behaviour. It
 has two parts:
-- **startup**: `C.StartupOK (srcOf T units) (pin T units L m)` for
-  every `m` with `C.InitMem (srcOf T units) m` and
-  `ImageMem T units L s₀ m` (the pinned memory: each block whose label
+- **startup**: `C.StartupOK S (pin units S L m)`, with `S` the source
+  `srcAt T units foreign`, for every `m` with `C.InitMem S m` and
+  `ImageMem units S L s₀ m` (the pinned memory: each block whose label
   has an address in the link sits at that address), before a startup
   state is chosen (see `ImageStart`, whose other branch is
   `.wrong`), proved on its own (for example by evaluation on the units'

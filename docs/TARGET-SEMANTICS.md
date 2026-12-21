@@ -951,10 +951,12 @@ no unit defines, in a unit that uses them (`C.usedSyms`), whatever their
 type. They carry no signature, so the interface asks nothing of an
 unused header declaration, and nothing of a used one's arity: how a call
 appears on the machine is `AbiMatch`'s. `objs`: the objects our units
-declare, no unit defines and some unit uses (as `C.InitBlock.objEnv`),
-with the size of each complete declaration and its alignment;
-`objAligns`: the alignments and element sizes of their declarations of
-no size; `vols`: the objects with a volatile part (*Volatile accesses*
+declare, no unit defines and some unit uses or retains (as
+`C.InitBlock.objEnv`; a retained declaration, `C.Linked.retained`, is a
+common the statements' `srcAt` makes a declaration of an object foreign
+code provides), with the size of each complete declaration and its
+alignment; `objAligns`: (label, alignment) pairs, the alignments of
+their declarations of no size; `vols`: the objects with a volatile part (*Volatile accesses*
 below). The open process `image L st F` records our code (`ourText`:
 our `.text` pieces), the foreign code (the foreign `.text` pieces), every
 piece's range, the foreign function symbols' addresses (`foreignFuns`),
@@ -1320,6 +1322,24 @@ at a misaligned address (OpenTests `decls_incomplete_aligned`,
 operands, branch targets, data words) has an address. The pieces are
 those the link placed: a link resolves every reference of a section it
 keeps, and none of a section `--gc-sections` discarded.
+(f) when the link has a split common tail (`Link.Linked.commonTails`:
+the foreign suffix `[b + o, b + s)` of a common allocation whose first
+`o` bytes are our units' object, `Link.commonTailFor`; the
+environment's storage outside the interface, which it may change
+unlisted), no interface extent meets a tail: neither the source extent
+`[a, a + n)` of an entry of `F.objs`, nor the recorded range of an
+object symbol the interface declares (`objRanges`, the symbol table's
+address and size, the ranges of `Image.visible` besides our pieces), so
+a symbol whose recorded size reaches into a tail is refused even when
+its source extent ends before it; and the label of an `F.objAligns`
+entry with no `F.objs` entry has an address at or past the end of every
+tail, since the C semantics gives its block a positive size
+(`C.InitBlock.objEnv`) with no checked extent, and a block starting
+there cannot reach back into a tail. A link with no common allocation
+has no tail, and (f) holds at once (OpenTests `tail_source_range`,
+`tail_recorded_range`, `tail_boundary_ok`, `tail_objAligns_only`,
+`tail_objAligns_at_end`, `tail_objAligns_at_start`,
+`tail_objAligns_two_tails`, `tail_objAligns_sized_label`).
 Every foreign function our units refer to is an
 external: `link` fails with `LinkError.noArity` on a foreign function
 our units refer to that has no arity, and `externs` holds every winning
@@ -1487,10 +1507,15 @@ volatile part (`C.hasVolatile`: a
 volatile-qualified type or an array of volatile elements; members of a
 structure or union are not looked at, unlike the C semantics' byte
 masks, `C.volRanges`, and the slice has no volatile member) that a unit defines, or declares and uses,
+or declares and retains (`C.Linked.retained`: a common `srcAt` makes a
+declaration of an object foreign code provides keeps its range, as it
+keeps its symbol),
 at their labels (the symbol for external linkage, `localLabel` of the
 unit's tag otherwise), with their sizes (`C.objSize`: a definition and
 a used declaration have one, `C.Linked.WF`; the semantics has no object
-of incomplete array type, #1107). The selection
+of incomplete array type, #1107; a retained declaration keeps the type
+of the common it was rewritten from, which the intake sizes, and in a
+raw `C.Linked` a selected declaration of no size has no entry). The selection
 does not look at storage duration; these are objects of static storage
 duration because the slice refuses `_Thread_local`. The boundary
 relation's volatile ranges (`Ctx.volRanges`, `volRangesOf` of the
