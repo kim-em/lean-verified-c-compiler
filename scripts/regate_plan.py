@@ -5,12 +5,13 @@
 
 Usage: python3 -I scripts/regate_plan.py changed CHECK BASE HEAD [--repo DIR] [--manifest FILE]
        python3 -I scripts/regate_plan.py plan BASE HEAD MAIN [--merge MERGE] [--repo DIR] [--manifest FILE]
+       python3 -I scripts/regate_plan.py refresh-lines FILE... [--repo DIR]
        python3 -I scripts/regate_plan.py --selftest
 (Python 3.8 or later; Git 2.43 or later, for `git merge-tree --write-tree`
 and `--attr-source`; plan checks the version.)
 DIR is the repository, a checkout or a bare one; by default the one
 holding the current directory. Files are read at the revisions named,
-never from a working tree. `plan` has git merge HEAD and MAIN itself,
+never from a working tree (but by refresh-lines, below). `plan` has git merge HEAD and MAIN itself,
 with HEAD's .gitattributes and the repository's configuration (rename
 settings), writing objects into its store. When a merge driver is
 configured (merge.*.driver, whose command may read whatever checkout git
@@ -123,7 +124,9 @@ holding a trigger word (lake, LAKE, lean, lakefile, a .lean, .olean or
 .ilean name, import, LEAN_PATH, a script name built by an expansion or a
 glob, or the basename of a tracked file that holds one, to a fixed point)
 must appear verbatim in tests/area-lines.json, at the same revision, with
-its edges; it then adds them (none, all, default, target:T, module:M,
+its edges, and the file's SHA-256 must be the digest listed for it there
+(any edit to a reviewed file, a line without a trigger word included,
+widens until the digest is refreshed); it then adds them (none, all, default, target:T, module:M,
 lean:P, script:P, the last followed in turn). Any other such unit, an
 `all` edge, or an edge naming what the revision lacks makes the area's
 closure every module, and so does a missing tests/area-lines.json. The
@@ -131,8 +134,16 @@ roots also take every executable's root and the imports of the .lean
 files under tests/ and scripts/. A listed line's edges are stated for
 the values its file gives its variables and the directory it runs in; a
 listed line whose edges are wrong or incomplete is a defect of the list.
+
+`refresh-lines FILE...` is the one command that writes: after a reviewer
+has checked a file's listed lines against its new text, it sets the
+file's digest in the working tree's tests/area-lines.json and prints the
+file's trigger lines that are not listed and its listed lines that are
+gone (exit 1 if any). The change it makes is part of the pull request's
+diff. No gate runs it.
 """
 
+import hashlib
 import json
 import os
 import posixpath
@@ -717,9 +728,10 @@ class Graph:
 # module. The edges of a listed line are stated as reviewed: for the
 # values its own file gives the variables it uses and the directory that
 # file runs it in (a loop over a literal list, `cc=...` bound above). A
-# line whose meaning a caller's environment can change says `all`. A
-# change to a line without a trigger word that rebinds such a variable is
-# not detected here; it is the reviewer's to catch with the line's edges.
+# line whose meaning a caller's environment can change says `all`. So that
+# a change to a line without a trigger word (rebinding such a variable)
+# cannot keep a stale edge, each reviewed file's digest is listed too: a
+# file that differs from it widens every area that reaches it.
 
 LINES = "tests/area-lines.json"
 # lake, lean, LAKE and lakefile as words (an underscore joins: lake_run,
@@ -734,8 +746,10 @@ AREA_IF = re.compile(r"^[ \t]*if (area [a-z-]+(?: \|\| area [a-z-]+)*); then[ \t
 
 
 def load_lines(s, label):
-    """tests/area-lines.json: {script: {edges: [line, ...]}}, as {script:
-    {line: [edge, ...]}}. EDGES is a space-separated list: none, all,
+    """tests/area-lines.json: {script: {"digest": SHA, edges: [line, ...]}},
+    as ({script: {line: [edge, ...]}}, {script: SHA}). SHA is the SHA-256
+    of the script's bytes as reviewed (refresh-lines writes it). EDGES is a
+    space-separated list: none, all,
     default (a bare `lake build`), target:T (a Lake target's roots),
     module:M, lean:P (a tracked .lean file: it counts, and its imports),
     script:P (a tracked file it runs, sources or reads as code: followed).
@@ -745,13 +759,19 @@ def load_lines(s, label):
         d = json.loads(s)
     except ValueError as e:
         raise PlanError(f"{label}: {e}")
-    out = {}
+    out, digests = {}, {}
     if not isinstance(d, dict):
         raise PlanError(f"{label}: not an object")
     for p, groups in d.items():
         if not isinstance(groups, dict):
             raise PlanError(f"{label}: {p}: not an object")
+        out.setdefault(p, {})
         for edges, lines in groups.items():
+            if edges == "digest":
+                if not (isinstance(lines, str) and re.fullmatch(r"[0-9a-f]{64}", lines)):
+                    raise PlanError(f"{label}: {p}: bad digest {lines!r}")
+                digests[p] = lines
+                continue
             es = edges.split()
             if not es or not all(EDGE.match(e) for e in es) or not isinstance(lines, list) \
                     or not all(isinstance(x, str) for x in lines):
@@ -760,7 +780,12 @@ def load_lines(s, label):
                 if x in out.setdefault(p, {}):
                     raise PlanError(f"{label}: {p}: listed twice: {x!r}")
                 out[p][x] = es
-    return out
+    return out, digests
+
+
+def digest(t):
+    """The SHA-256 of a file's text T (read with surrogateescape: its bytes)."""
+    return hashlib.sha256(t.encode("utf-8", "surrogateescape")).hexdigest()
 
 
 def is_python(p, t):
@@ -917,7 +942,7 @@ def auto_roots(repo, graph, area, trace=None):
         if graph.reviewed[r] is None:
             roots |= mods
             continue
-        listed, names, bodies = graph.reviewed[r]
+        (listed, digests), names, bodies = graph.reviewed[r]
         queue, seen = [RUNSH], {RUNSH}
         while queue:
             p = queue.pop()
@@ -925,6 +950,9 @@ def auto_roots(repo, graph, area, trace=None):
                 roots |= mods
                 continue
             t = repo.show(r, p) or ""
+            if digests.get(p) != digest(t):
+                unlisted.append((r, p, 0, "(the file is not the one reviewed: its digest differs)"))
+                roots |= mods
             if p == RUNSH:
                 t = runsh_for(t, area, bodies)
             mine = listed.get(p, {})
@@ -1189,6 +1217,59 @@ def cmd_plan(repo, man_path, base, head, main, merge=None, out=sys.stdout):
     return 0
 
 
+def cmd_refresh(repo, files, out=sys.stdout):
+    """refresh-lines FILE...: set each FILE's digest in the working tree's
+    tests/area-lines.json to the working-tree file's, after the reviewer has
+    checked its listed lines. Prints, per file, its trigger lines that are
+    not listed and its listed lines it no longer has (names from HEAD's
+    inventory); exits 1 if there are any, 0 if none. Never run by a gate."""
+    top = repo.path
+    lp = os.path.join(top, LINES)
+    if os.path.islink(lp):
+        raise PlanError(f"{LINES} is a symbolic link")
+    with open(lp, encoding="utf-8") as f:
+        raw = f.read()
+    listed, _ = load_lines(raw, LINES)
+    d = json.loads(raw)
+    try:
+        names = inventory(repo, repo.rev("HEAD"))
+    except PlanError:
+        names = None
+    bad = 0
+    for f_ in files:
+        rel = posixpath.normpath(os.path.relpath(os.path.abspath(f_), top).replace(os.sep, "/"))
+        fp = os.path.join(top, rel)
+        if rel.startswith("../") or os.path.islink(fp) or not os.path.isfile(fp):
+            raise PlanError(f"{f_}: not a regular file of the working tree")
+        with open(fp, "rb") as fh:
+            t = text(fh.read())
+        tt = t
+        if rel == RUNSH:  # only the setup and the blocks of closure_auto areas are read
+            with open(os.path.join(top, MANIFEST), encoding="utf-8") as fh:
+                auto = {a for a, e in load_manifest(fh.read(), MANIFEST)["area"].items() if e.get("closure_auto")}
+            lines = t.split("\n")
+            for nm, a, b in area_bodies(t):
+                if not nm & auto:
+                    lines[a - 1:b] = [""] * (b - a + 1)
+            tt = "\n".join(lines)
+        have = {k for _, k in units(rel, tt) if TRIGGER.search(k) or (names is not None and names.search(k))}
+        mine = listed.get(rel, {})
+        new = [k for k in sorted(have) if k not in mine]
+        gone = [k for k in mine if k not in have]
+        bad += len(new) + len(gone)
+        grp = {k: v for k, v in d.get(rel, {}).items() if k != "digest"}
+        d[rel] = dict({"digest": digest(t)}, **grp)
+        print(f"{rel}: digest {d[rel]['digest']}; {len(new)} trigger lines not listed, {len(gone)} listed lines gone",
+              file=out)
+        for k in new:
+            print(f"  not listed: {k!r}", file=out)
+        for k in gone:
+            print(f"  gone: {k!r}", file=out)
+    with open(lp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(d, indent=1) + "\n")
+    return 1 if bad else 0
+
+
 def short(fs, k=3):
     return ", ".join(fs[:k]) + (f" and {len(fs) - k} more" if len(fs) > k else "")
 
@@ -1205,15 +1286,18 @@ def raises(f):
 
 
 def reviewed_problems(repo, r):
-    """(stale, unnamed) for tests/area-lines.json at R: the listed lines
-    that are not a trigger unit of their file there, and the Python
+    """(stale, unnamed) for tests/area-lines.json at R: the files whose
+    digest is not their text's, the listed lines that are not a trigger
+    unit of their file there, and the Python
     imports listed with no edge that name a module beside their file."""
     tree = repo.tree(r)
-    listed = load_lines(repo.show(r, LINES) or "{}", LINES)
+    listed, digests = load_lines(repo.show(r, LINES) or "{}", LINES)
     names = inventory(repo, r)
     stale, unnamed = [], []
     for p, ls in sorted(listed.items()):
         t = repo.show(r, p) if p in tree else None
+        if t is None or digests.get(p) != digest(t):
+            stale.append(f"{p}: its digest (run refresh-lines {p} after reviewing its lines)")
         have = set() if t is None else {k for _, k in units(p, t)
                                          if TRIGGER.search(k) or (names is not None and names.search(k))}
         for x, es in ls.items():
@@ -1473,11 +1557,17 @@ fi # lint
 RUN_LINE = 'bash "$root/tests/tool.sh"'
 
 
-def reviewed(entries, run=True):
-    """The planted tests/area-lines.json: ENTRIES, and run.sh's RUN_LINE unless not RUN."""
+def reviewed(entries, run=True, files=None):
+    """The planted tests/area-lines.json: ENTRIES, and run.sh's RUN_LINE
+    unless not RUN, each file with the digest of its text in FILES (or in
+    the planted base)."""
     d = {RUNSH: {"script:tests/tool.sh": [RUN_LINE]}} if run else {}
     for p, grp in entries.items():
         d.setdefault(p, {}).update(grp)
+    have = dict({RUNSH: PLANT_RUNSH, "tests/tool.sh": "echo\n"}, **(files or {}))
+    for p in d:
+        if isinstance(have.get(p), str):
+            d[p] = dict({"digest": digest(have[p])}, **d[p])
     return json.dumps(d, indent=1, ensure_ascii=False) + "\n"
 
 PLANT_LAKE = ('name = "p"\ndefaultTargets = ["drv", "Alias"]\n\n[[require]]\nname = "Dep"\nrev = "aaa" # pin\n\n[[lean_exe]]\nname = "drv"\nroot = "Drv.Main"\n\n'
@@ -1650,13 +1740,15 @@ def selftest_repo(scratch, check):
     def auto(name, files, entries, run=True):
         """A branch with FILES and tests/area-lines.json listing ENTRIES
         ({path: {edges: [line]}}), with run.sh's RUN_LINE unless not RUN."""
-        return branch(name, dict(files, **{LINES: reviewed(entries, run)}))
+        return branch(name, dict(files, **{LINES: reviewed(entries, run, files)}))
 
     def at(rv, area="driver"):
-        """(every module?, roots, files, the unlisted lines) of AREA's closure_auto at RV alone."""
+        """(every module?, roots, files, the unlisted lines, the files whose digest differs) of AREA's
+        closure_auto at RV alone."""
         gr, tr = Graph(repo, [rv]), {}
         roots, files = auto_roots(repo, gr, area, tr)
-        return roots >= set(gr.files), roots, files, [u[3] for u in tr.get("unlisted", [])]
+        un = tr.get("unlisted", [])
+        return roots >= set(gr.files), roots, files, [u[3] for u in un if u[2]], [u[1] for u in un if not u[2]]
 
     def tool(body, edges=None, path="tests/tool.sh"):
         """tests/tool.sh (or PATH) holding BODY, its one line listed with EDGES (None: unlisted)."""
@@ -1719,9 +1811,31 @@ def selftest_repo(scratch, check):
     m_st = auto("m-st", *tool("lake build Xtra\n", "target:Xtra"))
     g("checkout", "-q", "-B", "m-st2", m_st)
     m_st2 = commit({LINES: reviewed(dict(tool("lake build Xtra\n", "target:Xtra")[1],
-                                         **{"tests/gone.sh": {"none": ["lake --version"]}}))}, "stale")
+                                         **{"tests/tool.sh": {"target:Xtra": ["lake build Xtra"], "none": ["lake --version"]}}),
+                                    files={"tests/tool.sh": "lake build Xtra\n"})}, "stale")
     check("reviewed lines: a listed line its file no longer has is reported (a stale entry)",
-          reviewed_problems(repo, m_st) == ([], []) and reviewed_problems(repo, m_st2)[0] == ["tests/gone.sh: 'lake --version'"])
+          reviewed_problems(repo, m_st) == ([], []) and reviewed_problems(repo, m_st2)[0] == ["tests/tool.sh: 'lake --version'"])
+    # Digests: an edit to a line with no trigger word widens until refresh-lines (ruling (i)).
+    wk = 'work=$(mktemp -d)\nlean --run "$work/Xtra.lean"\n'
+    m_dg = auto("m-dg", *tool(wk, "none")[:1], {"tests/tool.sh": {"none": ['lean --run "$work/Xtra.lean"']}})
+    g("checkout", "-q", "-B", "m-dg2", m_dg)
+    m_dg2 = commit({"tests/tool.sh": wk.replace("work=$(mktemp -d)", "work=$(mktemp -d); work=$root/Tool")}, "rebind")
+    rrc, rout = cli("refresh-lines", os.path.join(repo_dir, "tests/tool.sh"))
+    lj = json.loads(open(os.path.join(repo_dir, LINES), encoding="utf-8").read())
+    m_dg3 = commit({}, "refreshed")
+    pcheck("plan: closure_auto: a reviewed file as reviewed keeps its closure", not at(m_dg)[0])
+    check("plan: closure_auto: an edit to a line without a trigger word (`work=$root/Tool`) widens; the stale digest is "
+          "reported", at(m_dg2)[0] and at(m_dg2)[3] == [] and at(m_dg2)[4] == ["tests/tool.sh"]
+          and reviewed_problems(repo, m_dg2)[0] == ["tests/tool.sh: its digest (run refresh-lines tests/tool.sh after reviewing its lines)"])
+    pcheck("refresh-lines: sets the file's digest in the working tree (exit 0, nothing unlisted); then the area is precise again",
+           rrc == 0 and lj["tests/tool.sh"]["digest"] == digest(wk.replace("work=$(mktemp -d)", "work=$(mktemp -d); work=$root/Tool"))
+           and not at(m_dg3)[0] and reviewed_problems(repo, m_dg3) == ([], []))
+    g("checkout", "-q", "-B", "m-dg4", m_dg3)
+    write({"tests/tool.sh": "lake build Xtra\n"})
+    rrc4, rout4 = cli("refresh-lines", os.path.join(repo_dir, "tests/tool.sh"))
+    g("checkout", "-q", "--", ".")
+    check("refresh-lines: a trigger line not listed and a listed line gone are printed, exit 1",
+          rrc4 == 1 and "listed:" in " ".join(rout4) and "gone:" in " ".join(rout4))
     for k, (label, ed) in enumerate((("all", "all"), ("a target the revision lacks", "target:Nope"),
                                      ("a module the revision lacks", "module:No.Such"),
                                      ("a .lean file the revision lacks", "lean:No/Such.lean"),
@@ -1765,7 +1879,7 @@ def selftest_repo(scratch, check):
     for k, (label, (body, line)) in enumerate(forms.items()):
         py = "Python" in label
         files, ent = tool(body, path="tests/tool.py" if py else "tests/tool.sh")
-        w, _, _, un = at(auto(f"m-form{k}", files, ent))
+        w, _, _, un, _ = at(auto(f"m-form{k}", files, ent))
         if not w or (line or body.rstrip("\n")) not in un:
             missed.append(label)
     m_pre = auto("m-pre", {"tests/tool.sh": 'bash "$root/bench/prepare"\n', "bench/prepare": "#!/bin/sh\nlake build Xtra\n"}, {})
@@ -1794,7 +1908,9 @@ def selftest_repo(scratch, check):
     check(f"{LINES}: a bad edge, a line listed twice, or a group that is not a list is an error",
           raises(lambda: load_lines('{"a": {"bogus": ["x"]}}', "t")) and raises(lambda: load_lines('{"a": {"none": ["x"], "all": ["x"]}}', "t"))
           and raises(lambda: load_lines('{"a": {"none": "x"}}', "t")) and raises(lambda: load_lines("[]", "t"))
-          and load_lines('{"a": {"target:T module:M": ["x"]}}', "t") == {"a": {"x": ["target:T", "module:M"]}})
+          and raises(lambda: load_lines('{"a": {"digest": "x"}}', "t"))
+          and load_lines('{"a": {"digest": "' + "0" * 64 + '", "target:T module:M": ["x"]}}', "t")
+          == ({"a": {"x": ["target:T", "module:M"]}}, {"a": "0" * 64}))
     m_thm = branch("m-thm", {"thms.txt": "Spec.Stmt Spec.Stmt.s\nAlias\n", "golden/s.txt": "t\n"})
     m_gold = branch("m-gold", {"golden/s.txt": "t\n"})
     check("plan: a closure list's word naming a target counts that target's roots (deps)",
@@ -1994,6 +2110,8 @@ def main(argv):
     try:
         if rest == ["--selftest"] and not opts:
             return selftest()
+        if len(rest) >= 2 and rest[0] == "refresh-lines" and set(opts) <= {"--repo"}:
+            return cmd_refresh(Repo(opts.get("--repo", os.getcwd())), rest[1:])
         if len(rest) == 4 and (rest[0] == "plan" or (rest[0] == "changed" and "--merge" not in opts)):
             repo = Repo(opts.get("--repo", os.getcwd()))
             if rest[0] == "changed":

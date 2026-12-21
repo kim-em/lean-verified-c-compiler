@@ -3,7 +3,7 @@
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 """doc_anchors.py: check the HTML anchors of the Markdown documents.
 
-Usage: python3 -I scripts/doc_anchors.py [--root DIR]     (Python 3.7 or later)
+Usage: python3 -I scripts/doc_anchors.py [--root DIR]     (Python 3.8 or later)
        python3 -I scripts/doc_anchors.py --selftest
 
 docs/C-SEMANTICS.md tags its entries with HTML anchors

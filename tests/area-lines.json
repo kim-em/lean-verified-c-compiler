@@ -1,5 +1,6 @@
 {
  "bench/compare.py": {
+  "digest": "69058dc529abfac2eda566e949ac6cbc695181bc2c130d5052e7b0234a050883",
   "none": [
    "# bench/compare.py: compare two bench/run.sh results files.",
    "#   python3 -I bench/compare.py BASE.json NEW.json [--targets] [--json OUT]",
@@ -27,6 +28,7 @@
   ]
  },
  "bench/fetch.sh": {
+  "digest": "17c7a29d3f15f203678def1c7b3827b05f78eeb4be45cbb882ae1344fdf06fce",
   "none": [
    "# bench/fetch.sh: fetch the third-party benchmark inputs recorded in",
    "# tests/MANIFEST into the ignored cache directory, at their pinned",
@@ -49,6 +51,7 @@
   ]
  },
  "bench/micro/measure.py": {
+  "digest": "ce345c067109dff8974e6bf08b48bd542a65b547d8550d26b5a52f194138c2db",
   "none": [
    "\"\"\"The micro suite's measurement (docs/design/OPT.md, sections 4.1 and 7).\n\nbench/micro/measure.sh [--cc LEAN-CC] [--base-cc LEAN-CC] [--levels L,...]\n[--reps N] [--timeout SECS] [--build-timeout SECS]\n[--out FILE] [PROGRAM...]\n\nBuilds each program of bench/micro (default: all six; a program named\ntwice is refused) with `lean-cc` at each level of `--levels` (default\n`O0,O1`; any of O0, O1, O2, O3, Os, Og), labelled `lean-cc-<L>`, with\n`gcc -O0` and `gcc -O1`, and, with `--base-cc`, with a second lean-cc at\nthe same levels, labelled `base-<L>`. Each compile has a deadline of\n`--build-timeout` seconds (default 600). A row's level is the one\nrequested (`-<L>` is passed): `--cc` and `--base-cc` must compile at the\nlevel they are given (a wrapper must not add or override an `-O`\noption), which the script does not check, so a verdict for `L` is a\ncomparison at `L` only for such compilers.\n\nThe reference output of a program is what its `gcc -O0` build prints. If\nthat build cannot be built or run (exit 0 within `--timeout`, at most\n1 MiB of output), each of the program's rows is `reference-failed` and\nthe others are measured.\n\nEvery execution of every build (the output check, the profiled run, the\nwarm-up and each timed repetition) must exit with status 0 within\n`--timeout` seconds (default 300) and print exactly the reference\noutput; output longer than the reference is cut off there, as a\nmismatch, so a runaway workload cannot exhaust memory. Each execution\nruns in its own process group, which is killed on a timeout or an\ninterruption (SIGINT or SIGTERM; one arriving while a child is being\nstarted is held until its cleanup is in place; the first signal the\nscript records (its handler runs first) decides the exit status and\nlater ones are ignored, and\nof SIGINT and SIGTERM pending together SIGINT is handled first, as\nPython handles pending signals in signal-number order), and its direct\nchild reaped (its descendants, such as `waitstatus` and the workload\nunder `perf`, are killed with the group). An interruption before the\npublication point (every run done, every comparison prepared) stops the\nscript with no report and no comparison (exit 128 + the signal); from\nthat point SIGINT and SIGTERM are blocked, and the report, every\ncomparison and the exit status are published whole. The\nprofiled run is under `waitstatus` (bench/micro/waitstatus.c, built\nwith gcc, without the C library: it adds about 130 instructions), which\nrecords the workload's own wait status, since `perf stat` exits 0 for a\nworkload killed by a signal. A row's status is the first failure:\n* `build-failed` (the compile fails, cannot be launched or prints more\nthan 16 MiB on its standard output; of its standard error only the\nlast 4 KiB are kept, for the diagnostic), `build-timeout`;\n* `launch-failed` (the executable cannot be started), `timeout`,\n`mismatch` (another exit status or output);\n* `no-counters` (`perf` gives no positive whole-run count of both\nevents, `instructions:uD,cycles:uD`: perf refuses the events, cannot\nbe started, or reports a count not of the whole run; the events are\npinned, so a count is of the whole run or not given, never\nmultiplexed, perf is asked for raw counts (`--no-scale`), and the\n100 % running figure is read back as a safeguard; the suite does not\nmeasure on a hybrid host: there perf names the events by their PMU,\n`cpu_core/instructions:uD/` say, and an event a core type cannot\nschedule leaves a gap that a rounded 100.00 % does not show, so any\nPMU-qualified row is `no-counters`, with a diagnostic saying so; the\nsuite assumes no other pinned perf-event users on the host: their\nsystem-wide pinned events could take the counters the workload's\ninherited events need, which would then count nothing unseen, so a\ncount below an instruction floor, 10^6, which every workload's\nrun exceeds, is\n`no-counters` too);\n* `no-size` (`size` cannot be run, fails, does not finish within\n`--timeout`, or gives no report with a `.text` row).\nA profiled run cut off by the deadline or the output bound is\n`timeout` or `mismatch` at once. Of one that finishes, the counters\nare judged first (so that a failure of `perf` itself is reported with\nits diagnostic, not as the workload's), then the workload's wait status\n(a signal is `mismatch`; an executable the wrapper could not start, or\na workload process it could not create, is `launch-failed`; no status\nrecorded is `mismatch`), then perf's exit and the output, and last the\ninstruction floor. A deadline runs from\nbefore the launch and covers the output and the exit together: output\nor an exit observed after it, or bytes read after it, are a timeout.\nAn empty `--cc`, `--base-cc` or `--out` operand is refused, and so is an\n`--out` naming the file standard error writes to (itself or a hard link:\nthe comparisons would overwrite the report). If the report cannot be\nwritten, no comparison is printed (exit 1).\n`gcc`, `perf` and `size` must be on PATH, gcc must build\nwaitstatus.c, and Python and the kernel must provide pidfds\n(`os.pidfd_open`: Python 3.9 or later on Linux 5.3 or later; the\nscript waits for a child's exit without reaping it): otherwise the\nscript stops before measuring (exit 1, no report).\nA row that is not `ok` has no measurements, enters no comparison, and\nmakes the script exit 1, so a partial report is never a successful one.\n\nPer build that passes, the row reports user-space instructions and\ncycles (`perf stat`, one run), the median wall time of N runs (default\n5, at most 100) after a warm-up run, and the `.text` size (`size -A`).\n\nThe comparisons, on standard error:\n* per build other than `gcc-O1` (each lean-cc build, `gcc-O0`, and\neach `--base-cc` build), the geometric mean over the programs of its\ninstructions against `gcc -O1`;\n* with `--base-cc`, per level, the geometric mean over the programs of\nthe candidate's instructions against the base's at the same level:\nthe deciding comparison of an enablement whose declared metric is the\ninstruction count (section 7; one declared on code size, say, is\ndecided on that metric, not by this verdict), measured at the\nlevel the optimisation is enabled at (pass it in `--levels`). The\nverdict is `fewer` when that mean is below 0.999, `more` above\n1.001, and `tie` otherwise (decided exactly, on the integer counts:\nthe product of the candidate's counts against the product of the\nbase's, times the cutoff to the number of programs); a tie is not a\npositive result. A comparison lacking any selected program, or in a\nreport that is incomplete, is `inconclusive`. A verdict is given only\nover all six programs (named or, by default, not), in a complete\nreport; over a subset, in a complete report, the line gives the mean\nwith `no verdict` (an incomplete subset is `inconclusive`, and one with\nno program measured by both has no mean). The\nline names its scope (docs/OPTIMISATIONS.md: an enablement is decided\non the whole suite, in a complete report). The geometric mean over the programs of the\nper-program median wall-time ratios is printed beside it, labelled\nindicative: wall time never decides, since on the shared development\nhost it moves with the host's load.\n\nInstruction counts are the primary local metric: they barely depend on\nthe host's load. The suite is not part of the benchmark protocol\n(docs/BENCHMARKS.md).\n\nThe cost of a measurement (docs/design/OPT.md, section 3.3: the\nmeasurement script's runtime checks). Each (program, build) runs one\nbuild, one output check, one profiled run, one warm-up and `--reps`\ntimed runs (N + 3 executions of the program), then `size`; each\nprogram's gcc -O0 reference runs once. Every run's validation is linear\nin the bytes it drains: its standard output is read in chunks of at\nmost 64 KiB and kept up to the reference's length (a build's up to\n16 MiB), of its standard error a rolling 4 KiB tail, so a run's\naccumulator holds at most its cap plus one chunk and the tail, and on\nreturn its output is copied once more (`bytes`), briefly doubling that.\nA timed run's interval (`time.monotonic_ns`, from before its launch\nuntil `run_checked` returns) includes the process's creation, the\ndraining of its output, its exit and reaping, the descriptors' cleanup,\nand the copy and comparison of its output with the reference, as well\nas the workload; doubling `--reps`\ndoubles the timed runs. The median of an even number of timed runs is\nthe mean of the middle two, rounded down to a whole nanosecond.\n\nOutput: TSV with a header, one row per (program, build): program, build,\nstatus, instructions, cycles, wall_ns_median_indicative, text_bytes.\n\"\"\"",
    "import argparse",
@@ -83,6 +86,7 @@
   ]
  },
  "bench/micro/measure.sh": {
+  "digest": "f4a5ddfeef8510948c05c676a868ea6044b3edaba5f2ad06f3a1e5a8ca57aa9f",
   "none": [
    "# bench/micro/measure.sh [--cc LEAN-CC] [--base-cc LEAN-CC] [--levels L,...]",
    "# The micro suite (docs/design/OPT.md, section 4.1): see measure.py.",
@@ -93,6 +97,7 @@
   ]
  },
  "bench/run.py": {
+  "digest": "2e5f861b495f8aef221e5b3ead76d6c5fe8517244946619eb20a1aa504d0c112",
   "none": [
    "# bench/run.py: build and run the benchmark suite with one compiler and one",
    "# file. Run it through bench/run.sh (which runs Python with -I). The",
@@ -154,6 +159,7 @@
   ]
  },
  "bench/run.sh": {
+  "digest": "05d9ac9407b1d59abb9f5db61b003f0cf59c22fe747456bed71e6ca18e3b0bd1",
   "none": [
    "# bench/run.sh --cc <compiler> [compiler flags...] [options]",
    "#   set of flags, and write a JSON results file. See docs/BENCHMARKS.md and",
@@ -170,6 +176,7 @@
   ]
  },
  "scripts/codegen-baseline.sh": {
+  "digest": "f935583ef1ba85d04a349508c99c5f9538e14ffe7c715eb9f482a664e98f4869",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "# codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH] [--corpus DIR] [--level L] [--out FILE]:",
@@ -201,8 +208,9 @@
   ]
  },
  "scripts/dep_pins.py": {
+  "digest": "cf28f4da4af5997177851cdca17457f1c4dbc15310dd91a5e3c41c70fc0c8962",
   "none": [
-   "\"\"\"dep_pins.py: check that the dependency checkouts are the pinned ones.\n\nThreat model: accidental staleness only, meaning a checkout left at an old\nrevision, an uncommitted edit, or a wrong remote. Nobody is crafting a\nhostile .lake/packages or git config.\n\nUsage: python3 -I scripts/dep_pins.py [--root DIR]      (Python 3.7 or later)\npython3 -I scripts/dep_pins.py --selftest\n\nRun it after `lake build`: Lake moves each checkout of the dependency\ngraph to its pin when it loads the workspace (a manifest entry no package\nrequires any more is not checked out: run lake update). For each package\nof DIR/lake-manifest.json (DIR defaults to .), in the manifest's\npackagesDir (which Lake writes there; this check needs it):\n1. the package directory exists;\n2. `git rev-parse --verify HEAD` there is the manifest's rev;\n3. origin's configured URL (before any insteadOf rewrite) is the\nmanifest's url;\n4. `git status --porcelain` is empty, ignoring the package's .lake/build;\n5. each requirement of the package's own configuration (the manifest's\nconfigFile) is a package of the manifest. Skipped, with a note, when\nthat configuration is Lean or Python is older than 3.11 (tomllib).\n\nIts inputs are this repository's lake-manifest.json as Lake writes it\nhere, and it runs with a plain git environment: a manifest shape this\nrepository does not use (a subDir, or a configFile that is not a .toml or\n.lean file name) is refused as unreadable rather than modelled.\n\nIt reports one line per problem. It does not decide whether a build used\nstale outputs: only a clean build settles that (README).\n\nExit status: 0 when every check that applies passes (skips are noted), 1\nwhen one fails, 2 for a usage error or a lake-manifest.json that cannot\nbe read.\n\"\"\"",
+   "\"\"\"dep_pins.py: check that the dependency checkouts are the pinned ones.\n\nThreat model: accidental staleness only, meaning a checkout left at an old\nrevision, an uncommitted edit, or a wrong remote. Nobody is crafting a\nhostile .lake/packages or git config.\n\nUsage: python3 -I scripts/dep_pins.py [--root DIR]      (Python 3.8 or later)\npython3 -I scripts/dep_pins.py --selftest\n\nRun it after `lake build`: Lake moves each checkout of the dependency\ngraph to its pin when it loads the workspace (a manifest entry no package\nrequires any more is not checked out: run lake update). For each package\nof DIR/lake-manifest.json (DIR defaults to .), in the manifest's\npackagesDir (which Lake writes there; this check needs it):\n1. the package directory exists;\n2. `git rev-parse --verify HEAD` there is the manifest's rev;\n3. origin's configured URL (before any insteadOf rewrite) is the\nmanifest's url;\n4. `git status --porcelain` is empty, ignoring the package's .lake/build;\n5. each requirement of the package's own configuration (the manifest's\nconfigFile) is a package of the manifest. Skipped, with a note, when\nthat configuration is Lean or Python is older than 3.11 (tomllib).\n\nIts inputs are this repository's lake-manifest.json as Lake writes it\nhere, and it runs with a plain git environment: a manifest shape this\nrepository does not use (a subDir, or a configFile that is not a .toml or\n.lean file name) is refused as unreadable rather than modelled.\n\nIt reports one line per problem. It does not decide whether a build used\nstale outputs: only a clean build settles that (README).\n\nExit status: 0 when every check that applies passes (skips are noted), 1\nwhen one fails, 2 for a usage error or a lake-manifest.json that cannot\nbe read.\n\"\"\"",
    "import contextlib",
    "import io",
    "import json",
@@ -232,7 +240,7 @@
    "new = commit({\"A.lean\": \"def a := 2\\n\"}, \"two\")",
    "def write(rev=new, u=url, extra=(), pkgs_dir=\".lake/packages\", **fields):",
    "with open(os.path.join(root, \"lake-manifest.json\"), \"w\") as f:",
-   "json.dump({\"version\": \"1.3.0\", \"packagesDir\": pkgs_dir,\n\"packages\": [{\"name\": \"«Dep»\", \"rev\": rev, \"url\": u, \"type\": \"git\", \"inherited\": False,\n\"configFile\": \"lakefile.toml\", **fields}, *extra]}, f)",
+   "json.dump({\"version\": \"1.3.0\", \"packagesDir\": pkgs_dir,\n\"packages\": [{\"name\": \"\u00abDep\u00bb\", \"rev\": rev, \"url\": u, \"type\": \"git\", \"inherited\": False,\n\"configFile\": \"lakefile.toml\", **fields}, *extra]}, f)",
    "gone = {\"name\": \"Gone\", \"rev\": new, \"url\": url, \"configFile\": \"lakefile.toml\"}",
    "expect(\"a manifest package with no directory fails\", root, \"Gone: .lake/packages/Gone does not exist\")",
    "plain_dir = os.path.join(root, \".lake\", \"packages\", \"Gone\")",
@@ -270,6 +278,7 @@
   ]
  },
  "scripts/pipefail-lint.sh": {
+  "digest": "f66b0d783e7763d7ea8348e4ef43ecccc61956e580183f7f2194d36821a12c62",
   "none": [
    "# pipefail-lint.sh FILE...: report every pipe into a quiet grep (#58, #68, #84).",
    "# Usage: scripts/pipefail-lint.sh FILE...",
@@ -280,6 +289,7 @@
   ]
  },
  "tests/abi/abi.py": {
+  "digest": "79c54f9614487adfe958799b4f0c7b8af43d6fd1a479ee051aa14c9cad1b79df",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"ABI interoperability tests (PLAN.md, *Testing* item 2; docs/TESTING.md,\n*ABI interop*), on signatures from gen_abi.py.\n\nFor each seed: generate caller.c, callee.c and probe.c; check caller.c and\ncallee.c are in the first slice (lean-cc -fsyntax-only when available,\nelse the lexical check); compile them with the compiler under test and\nwith gcc; link all four combinations (caller by X, callee by Y) with\nprobe.c (gcc -O2), abi_rt.c and abi_asm.S (gcc); also let the compiler\nunder test compile both units and link the program itself (the delivery\npath, which carries lean-cc's linked-image check); run each. A combination\npasses iff it exits 0 and reports no failed check. The gcc side is\ncompiled with -O0 for even seeds and -O2 for odd ones, so that gcc keeps\nvalues in callee-saved registers across calls into the compiler under\ntest.\n\nUsage: python3 -I abi.py run --seeds A:B [--cc CC] [-j N] [--out DIR]\npython3 -I abi.py slice --seeds A:B   (the real slice check only)\npython3 -I abi.py one --seed N --caller CC --callee CC [--skip-probes]\none combination, built by the given compilers (the self-tests\nuse it with a fault in one unit only); prints the failed sites\npython3 -I abi.py narrow [--cc CC] [--values]\nthe narrow-integer test (tests/abi/narrow/); exit 0 pass,\n1 an observed mismatch, 2 a build failure or no completed run\npython3 -I abi.py varargs [--cc CC] [--link-cc CMD]\nthe varargs calls test (tests/abi/varargs/); exit statuses as\nnarrow's\nThe compiler under test is --cc, else $CC_UNDER_TEST, else lean-cc.\n\"\"\"",
@@ -328,6 +338,7 @@
   ]
  },
  "tests/abi/gen_abi.py": {
+  "digest": "46ae9e90a12cd6200540dc39c1baecc84a0d20402d40a0f7bed267132fc7dd47",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"Seed-reproducible generator of ABI interoperability tests for the\nfirst slice (PLAN.md, *Testing* item 2; docs/TESTING.md, *ABI interop*).\n\nFor a seed it writes three C files:\ncaller.c  first-slice C: abi_run() calls every function of callee.c\nwith known arguments and checks the results, the writes\nthrough pointer arguments, and that its own live values\n(obtained at run time from abi_val, so no compiler can fold\nthem) survive each call; it also defines the callbacks;\ncallee.c  first-slice C: each function checks every argument at the\nboundary (values, pointer identities, values behind\npointers), writes through its value pointers, calls its\ncallbacks (named functions of caller.c: calls back into the\nother unit, without function pointers, which the first slice\nexcludes) with known arguments and checks their results;\nprobe.c   gcc-only C: calls abi_run, and every callee and callback\nagain, through abi_probe_call (tests/abi/abi_asm.S), which\nputs sentinels in every callee-saved register, garbage in the\nupper halves of int arguments, and checks the registers and\n%rsp afterwards.\ncaller.c and callee.c are each compiled by the compiler under test or by\ngcc, in all four combinations (tests/abi/abi.py).\n\nSignatures: up to 14 parameters (so some are always on the stack), each\n`int`, `int *` (to a value the callee checks and overwrites) or `int *`\n(to a global whose address the callee checks); results `int`, `void` or\n`int *`. Callbacks take up to 9 `int` parameters. Every check has a\nnumbered site, described in the returned metadata.\n\nUsage: python3 -I gen_abi.py --seed N --out DIR\n\"\"\"",
@@ -346,6 +357,7 @@
   ]
  },
  "tests/abi/quick.sh": {
+  "digest": "6d34f28909e4468c215736e48e861f19ceee56908ab706bda564d26bbae89cd4",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "# tests/abi/quick.sh: the quick mode of the ABI interop harness and its",
@@ -399,6 +411,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
+  "digest": "e4d80e45c05dfa45dcc11a30422efde37f85443a77c7fa24af7daf4e0bb94cd1",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
@@ -728,6 +741,7 @@
   ]
  },
  "tests/build-systems/lean-cc-wrap.sh": {
+  "digest": "b771e006afcd5f96a14fd8ff47c0e39b05be4e57cd69150a2a125daf3a07df75",
   "none": [
    "# (tests/build-systems/run.sh copies it into a directory first in PATH,",
    "# systems/lib.sh's objects_by_lean applies the same rule.",
@@ -737,6 +751,7 @@
   ]
  },
  "tests/build-systems/lib.sh": {
+  "digest": "563234127d130893dc75fa6b7f9e060ce036b5ed8201f85f61e58e331aac475f",
   "none": [
    "# Helpers of tests/build-systems/run.sh, sourced by it and by",
    "# tests/build-systems/selftest.sh (which tests them). The caller sets",
@@ -769,6 +784,7 @@
   ]
  },
  "tests/build-systems/run.sh": {
+  "digest": "d9aea9fcea59e4849d23c21bbbd4e57f590ca26a9084628922499823fb549127",
   "none": [
    "# Real builds with CC=lean-cc (PLAN.md, milestone 5; docs/TESTING.md,",
    "#        lean-cc's objects (docs/DRIVER.md, *Checking separate links*),",
@@ -871,6 +887,7 @@
   ]
  },
  "tests/build-systems/selftest.sh": {
+  "digest": "c9e2b147f0376c53179a2650ae5c22ac2a67d3b63344492ee87970bcabf46a28",
   "none": [
    "# Self-tests of the build-system harness (tests/build-systems/run.sh and",
    "# lib.sh, and lean-cc-wrap.sh), run by tests/run.sh: the regression",
@@ -952,6 +969,7 @@
   ]
  },
  "tests/debug/run.sh": {
+  "digest": "07730f99906d18f35fefcba8ffe68646b355084234c2284bcacfb227f2c9c559",
   "none": [
    "# Debug information in the driver (M11 D1b3a; docs/design/HARDENING.md,",
    "# *D: debug information*; docs/DRIVER.md, *Line tables*): lean-cc -g.",
@@ -1004,6 +1022,7 @@
   ]
  },
  "tests/difftest/check_slice.py": {
+  "digest": "dad46ece5900693463429e837762d4f8ed37b5ebe69136d8db238a0df747fbdb",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "r\"\"\"A lexical check that a C file stays inside the first slice\n(docs/TESTING.md, *Slice restriction*): the only keywords are int, void,\nif, else, while, do, for, break, continue, switch, case, default, goto, return,\nstatic and extern; there are no string,\ncharacter or floating literals, no integer suffixes, no preprocessing\ndirectives, no casts, no `...`, no `.` or `->`, and (unless allowed) no\nfunction-pointer declarators `( * name ) (`.\n\nThis is only an approximation: the authority on slice membership is the\nfirst-slice check itself, `lean-cc -fsyntax-only` (docs/TESTING.md, *The\nslice check*), which the harnesses use whenever it is available. What a\nlexical check cannot see (pointer subtraction, operand types, calls\nthrough function-typed values) is excluded by construction in the\ngenerators.\n\nUsage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,voidptr,strinit] FILE...\nints allows the integer types, casts to them (not casts to pointer\ntypes or void), sizeof and integer suffixes (the integer-types slice,\ngen_ints.py). bits allows GCC's byte-swap and bit-count builtins\n(BIT_BUILTINS, in the first slice since milestone 4), memcpy\n__builtin_memcpy (in the first slice since milestone 4), const the\nqualifiers const and restrict, and casts to a pointer to const int\n(`(const int *)`, a qualification conversion; the qualifiers slice of\nmilestone 4), voidptr the casts (int *) and\n(void *) (the void-pointer step). strinit allows the forms gen_slice.py's `strinit`\nfeature writes, matched trivially, token by token (`strinit_ok`): a\ndeclaration `[static] char NAME[] = LIT;` or `[static] char NAME[N] =\nLIT;` (`unsigned char` too in both) after `;`, `{` or `}` or at the file's start,\nN a positive decimal constant of at most four digits, no leading zero,\nat least the literal's number of decoded code units (explicit zero\nunits included, the appended null not), `static` only at file scope,\na file-scope `NAME[]` only as `declarators` allows;\nand `sizeof LIT` opening a call's arguments in a function body (whose outermost brace follows a header,\none the generator writes, see `fn_header`): the token prefix\n`NAME ( sizeof LIT ,` (`dt_add(sizeof LIT, ...)`). Only a unit within\nthe allowlist gets the strinit allowance (see `PLAIN_BYTES`,\n`headers_ok`, `nested_def`, `block_fn_decl` and `ALT_SPELLING`). The check does not parse: a\nsequence of these tokens gcc rejects may pass it; agreement needs\ndifftest's reference gcc compile to succeed, so such a program is\nclassified invalid or cut-compile-fail in a generated run (see\n`difftest.classify`; for reduction see\n`difftest.Config.lexical_unreducible`); it never counts as agreement. LIT is\na run of adjacent literals, each of letters, digits, spaces and\nthree-digit octal escapes up to `\\377`, and an optional final\ntwo-digit hex escape. Any other\nstring literal, and `char`, `unsigned` or `sizeof` anywhere else\n(without ints), is refused: the check over-refuses rather than parse\nC (docs/TESTING.md, *Slice restriction*).\nExit status 0 iff every file passes; each violation is printed.\n\"\"\"",
@@ -1014,6 +1033,7 @@
   ]
  },
  "tests/difftest/difftest.py": {
+  "digest": "224f89b0a59b00aa87949d2f6fa93426c80630ea3693c43b83ea777667062578",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"Differential testing of the compiler under test against gcc -O0\n(PLAN.md, *Testing* item 1), on programs from gen_slice.py and on\ncorpora (the frontend corpus, c-testsuite), filtered by the first-slice\ncheck.\n\nFor each program: check it is in the first slice (lean-cc -fsyntax-only\nwhen available, else the lexical check_slice.py); build it with the\nreference (gcc -O0) and, when available, with sanitizers (the program is\ninvalid unless every sanitizer build runs without a sanitizer report and\nwith a permitted observation); build it with the compiler under test, both\nas `-c` linked by gcc and through the compiler's own link (the delivery\npath, which carries lean-cc's linked-image check); run them; compare\nstandard output and exit status. When an interpreter is given (--interp,\nthe hook for the frontend's reference interpreter), its validated verdict\ndecides which observations are permitted: see docs/TESTING.md,\n*Interpreter hook*.\n\nSubcommands:\nrun     --seeds A:B [options]   test a seed range of generated programs\ncorpus  [--dir D] [--frontend] [--c-testsuite] [options]\ntest the in-slice programs of corpora,\neach with its own runtime (none)\nslice   --seeds A:B             check every generated program with the\nreal slice check (exit 2 if unavailable)\ncheck   --meta CASE/meta.json FILE\nexit 0 iff FILE is still \"interesting\"\n(shows the same failure as the case, and\nstays a valid in-slice program); the\ninterestingness test for reducers\nreduce  CASE_DIR                minimise CASE_DIR/prog.c into reduced.c\nprobe                           exit 0 if the compiler under test\ncompiles C, 3 if it is lean-cc before the\nfrontend, 4 if it is lean-cc with the\nfrontend and slice check but no code\ngeneration, 1 otherwise\nsanitizers                      print the sanitizer builds that work here\n\nThe compiler under test is --cc, else $CC_UNDER_TEST, else lean-cc\n(.lake/build/bin/lean-cc). It is invoked as `CC -c prog.c -o prog.o` and,\nfor the delivery path, as `CC prog.c RUNTIME.o -o prog`.\n\"\"\"",
@@ -1082,6 +1102,7 @@
   ]
  },
  "tests/difftest/fake_interp.py": {
+  "digest": "9ccb431e51b3a3ea3b38dfdb22903f76a1ee06147fc0eb02205bf4016e8d2517",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"A stand-in for the frontend's reference interpreter, for the\nself-tests of the interpreter hook (docs/TESTING.md, *Interpreter hook*).\nIt is not an interpreter: it compiles the program with gcc -O0 (and, for\nthe `set` modes, with tests/difftest/fault_cc.py), runs it, and replies as\nthe mode says.\n\nUsage: python3 -I fake_interp.py --mode=MODE prog.c [rt.c]\nModes:\nunique          {\"status\": \"unique\"} with gcc's observation\nset-fault=F     {\"status\": \"set\"} with gcc's observation and that of the\nprogram built by fault_cc.py --fault=F (so a compiler\nwith fault F produces a permitted, different member)\nwrong-unique    a unique verdict that no compiler produces\nbad-exit        the `unique` reply, then exit status 1\nmalformed       {\"status\": \"set\"} without outcomes\nunsupported     {\"status\": \"unsupported\"}\n\"\"\"",
@@ -1097,6 +1118,7 @@
   ]
  },
  "tests/difftest/fault_cc.py": {
+  "digest": "319e897d7712cdaa399eec76ca7aff309873e9f965f1677fa70a9f7fe8657b37",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"A deliberately wrong compiler, for the harnesses' self-tests\n(docs/TESTING.md, *Self-tests*): a gcc wrapper that miscompiles in one\nchosen way, so that the self-tests can check each harness notices.\n\nUsage: python3 -I fault_cc.py --fault=MODE -c FILE.c -o FILE.o [gcc flags]\npython3 -I fault_cc.py --fault=MODE FILE.c... [OBJ...] -o EXE\nThe second form is the driver's link mode, as the delivery path uses it\n(docs/TESTING.md): every .c input is compiled as in the first form, then\ngcc links the objects with the other inputs.\n\nIt runs `gcc -O0 -S`, rewrites the assembly, then assembles it. Modes:\nnone            no change (the wrapper itself must not be the fault)\nsub-as-add      register/memory `subl` becomes `addl` (not `subl $imm`)\nxor-as-or       `xorl` between distinct operands becomes `orl`\nsar-as-shr      arithmetic right shifts become logical ones\nlt-as-le        `setl` becomes `setle`, `jge` becomes `jg`\nstack-arg-shift a function reads its first stack argument from the\nsecond one's slot (16(%rbp) becomes 24(%rbp))\nclobber-rbx     every function overwrites the callee-saved %rbx on entry\nmisalign-stack  every function with a frame moves %rsp down 8 bytes, so\nthe calls it makes see a misaligned stack\nstub-abi_run    abi_run (the ABI tests' caller) returns 0 at once, so it\nmakes none of its calls and none of its checks\nskip-abi_clobber  the call of abi_clobber (the ABI tests' hand-written\nhelper) becomes a copy of its argument into %eax, so the\nresult is right but the helper never runs\nmisalign-abi_clobber  the call of abi_clobber is made with %rsp 8 bytes\noff (restored afterwards), so only the helper's own\nalignment check can see it\nrefuse          compilation fails (exit 1)\n--fault-in=compile|link|both (default both) applies the fault only to\n`-c`, only to the link mode, or to both: `--fault-in=link` is a compiler\nwhose separately compiled objects are right but whose own delivery path is\nwrong, which only the delivery-path checks can catch.\nThe number of rewritten lines is printed on stderr.\n\"\"\"",
@@ -1108,6 +1130,7 @@
   ]
  },
  "tests/difftest/gen_ints.py": {
+  "digest": "c8ac89d8a6bfc4a9ff30cb87636b52c5a45c67af46f2eee7472ced65e8948b21",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"Integer-types part of the difftest generator (gen_slice.py, feature\n`ints`): functions over every integer type of the intake (_Bool, char,\nsigned char, unsigned char, short, unsigned short, int, unsigned, long,\nunsigned long, long long, unsigned long long), with the integer\npromotions, the usual arithmetic conversions, conversions on assignment,\nargument passing and return, casts, suffixed constants, sizeof, shifts,\ndivision, compound assignment, ++/--, and pointer arithmetic with\nindices of every integer type over arrays of every integer type.\nA `_Bool` is never the target of a compound assignment or ++/--, nor a\nhelper's parameter type (both outside the intake, docs/C-SEMANTICS.md\n\"Known restrictions\"); it is everywhere else (locals, results, casts,\narrays, loop-body assignments).\n\nThe generator models C17's integer semantics on LP64 (6.3.1.1, 6.3.1.3,\n6.3.1.8, 6.4.4.1, 6.5.5, 6.5.7; GCC's modulo reduction for an\nout-of-range conversion to a signed type, docs/PROFILE.md) and\nevaluates every expression as it generates it, so that it never emits\nan operation with undefined behaviour: an operation that would overflow\na signed type, divide by zero or overflow a quotient, shift out of\nrange or shift a negative value left is replaced by `^` (which never\nhas undefined behaviour) or by its operands cast to an unsigned type.\nLoops are simulated in full and dropped if some iteration would have\nundefined behaviour. Helper functions are generated per call site with\nthe argument values known, so every call is checked too.\n\nEvery generated value reaches the output through `dt_out` (rt.c),\n64-bit ones as two halves.\n\"\"\"",
@@ -1118,6 +1141,7 @@
   ]
  },
  "tests/difftest/gen_slice.py": {
+  "digest": "0ade2de9e3cecc8d341161bb21c8e49425b1a9f020210d95ea87df4dcf8dbeb9",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"Seed-reproducible random generator of first-slice C programs.\n\nPLAN.md, *Testing* item 1, for milestone 3. With the default features\nthe programs use only the first slice (PLAN.md, *Milestones*, 3, as\nVerifiedCCSpec/Frontend/Slice.lean decides it): `int`, pointers to `int`,\none-dimensional `int` arrays, functions, `if`/`else`, `while`, globals,\ncompound assignment, `++`/`--`, pointer arithmetic and comparison, and\ndirect calls of named functions, including calls into the environment\nand calls back from it into named functions of the unit. They never use\n`for`, `do`, `break`, `continue`, `switch`, `goto`, any type other than\n`int`, `int *`, `int [N]` and `void` (as a return type), function\npointers, casts, pointer subtraction, string, character or floating\nliterals, or varargs. (The opt-in feature `fnptr` adds function pointers,\nwhich are outside the slice, for later slices; `loops` adds `do`,\n`for`, `break` and `continue`, `switch` adds `switch` statements,\n`goto` adds labels and `goto`, `bits` GCC's byte swaps and bit\ncounts, `memcpy` `__builtin_memcpy` of a literal size, `const` `const`\nand `restrict` qualifiers, `voidptr` conversions through `void *` and\ncasts to `int *`, and `strinit` `char` and `unsigned char` arrays\ninitialised from string literals and `sizeof` of a literal, all in the first slice since\nmilestone 4.)\n\nEvery program is free of undefined behaviour and has a unique\nobservation (its standard output and exit status), by construction:\n- signed arithmetic that can overflow goes through guarded helpers\n(`dt_add`, `dt_mul`, ...) defined in the program itself, or is applied\nto operands masked to a range where it cannot overflow;\n- division and shifts have guarded or constant operands;\n- every variable is initialised at its declaration;\n- pointers only ever point to live `int` objects: a pointer variable\nnever holds the address of an object whose lifetime is shorter than\nits own scope, global pointers only hold addresses of globals, and\nfunctions return only addresses of globals;\n- array indices go through `dt_idx`, which is always in bounds;\n- every call other than the pure helpers is a whole statement, so no\nexpression has two side effects whose order is unspecified;\n- every loop (`while`, and with loops `do` and `for`, and with goto a\nbackward `goto`) counts down a dedicated counter that nothing else\ncan write, decremented before any `continue` can run, and every generated function decrements a global budget\non entry and returns at once when it is exhausted, so recursion\n(direct, mutual, or through callbacks from the runtime) terminates;\nmain gives every top-level call a fresh budget, so each called\nfunction runs its body, not only its exhaustion return.\n\nThe external functions (`dt_out`, `dt_mix`, ...) are defined by\ntests/difftest/rt.c, which is always compiled by gcc.\n\nThe output is a function of (GENERATOR_VERSION, seed, features, size)\nonly. Bump GENERATOR_VERSION whenever a change alters the output for\nsome seed, so that recorded seed ranges stay meaningful.\n\nUsage: python3 -I gen_slice.py --seed N [--features LIST] [--size S]\nLIST is a comma-separated list of +name / -name changes to the\ndefault feature set (see FEATURES); S is small, medium or large.\n\"\"\"",
@@ -1138,6 +1162,7 @@
   ]
  },
  "tests/difftest/harness.py": {
+  "digest": "1d658172e6b3a7ec2dab6f10b280a6726f1ba53f951b63199717ae6350415def",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"Shared helpers of the differential (tests/difftest) and ABI (tests/abi)\nharnesses: finding the compiler under test and the slice checker, running\ncommands with a timeout, seed ranges, and detecting the sanitizer builds\nused to validate generated programs. See docs/TESTING.md.\"\"\"",
@@ -1171,6 +1196,7 @@
   ]
  },
  "tests/difftest/harness_test.py": {
+  "digest": "f90f3af99fbd0b10e347d6ae9c9ba0ba5739de84eed8f9a886ac67a0b5eb498f",
   "lean:Driver/CUnit.lean": [
    "cunit_src = open(os.path.join(drv, \"CUnit.lean\")).read()"
   ],
@@ -1241,6 +1267,7 @@
   ]
  },
  "tests/difftest/quick.sh": {
+  "digest": "19ed8f06b88c69accaa74facd5aa27f11a58f8f156b7af53aa02ec7244f679eb",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "# tests/difftest/quick.sh: the quick mode of the differential harness and",
@@ -1346,6 +1373,7 @@
   ]
  },
  "tests/difftest/reduce.py": {
+  "digest": "42b0571f2577e62883039f16d85d9b7adc7a34d5ba6d838d05720e61230626bc",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"Test-case reduction for the differential harness (docs/TESTING.md,\n*Reproducers*).\n\nreduce_case(CASE_DIR) minimises CASE_DIR/prog.c while\n`difftest.py check --meta CASE_DIR/meta.json` still accepts it (the same\nfailure class, and the program still a valid, in-slice, sanitizer-clean,\nterminating program), and writes CASE_DIR/reduced.c and CASE_DIR/reduce.log.\n\nThe reducer is C-Reduce's successor cvise or C-Reduce itself when one is\non PATH (--reducer auto), else the built-in line-based reducer below:\n1. delete whole brace-balanced blocks (functions, if/else, while);\n2. unwrap an if/while/block, keeping its body; drop else branches;\n3. delete runs of lines, halving the run length down to single lines\n(delta debugging);\nrepeated until nothing changes. Lines that keep the generated program\nterminating and well defined (loop-counter decrements, the budget checks,\nthe guards inside the dt_* helpers) are only ever deleted together with\ntheir whole enclosing block, so most candidates that would loop or reach\nundefined behaviour are never built.\n\"\"\"",
@@ -1364,6 +1392,7 @@
   ]
  },
  "tests/driver/ast-record.sh": {
+  "digest": "02b57f13efc3e2dad4315711e469f819e0c520032cdc84fabe51ac5fb4b72e63",
   "none": [
    "# lean-cc -c with -fvcc-ast-record= and --check-ast-record= (docs/LVCC-COMPILE.md,",
    "# Usage: tests/driver/ast-record.sh LEAN-CC OUTDIR",
@@ -1405,6 +1434,7 @@
   ]
  },
  "tests/driver/flags.sh": {
+  "digest": "03e15c874f67c4e0023e3cceb450f575710d3079739efcca14d38d0081f40345",
   "none": [
    "# (docs/DRIVER.md). This checks argument parsing and pass-through, and,",
    "# (docs/PROFILE.md, CPU features), whatever the host gcc's default -march.",
@@ -1453,6 +1483,7 @@
   ]
  },
  "tests/driver/frozen-ast.sh": {
+  "digest": "4e98f468d9b1d66e20674d7f18d3975c39bccf864a9ad3f9f21bf2252fa87de8",
   "none": [
    "# lean-cc --compile-frozen (docs/DRIVER.md, *Frozen units*;",
    "# docs/LVCC-COMPILE.md, *Frozen units*; issue #242): a program elaborated",
@@ -1500,6 +1531,7 @@
   ]
  },
  "tests/driver/frozen-kernel.sh": {
+  "digest": "143dfb184ee0a70e581324e503003c83a70d6506da4640ad213453915652b3bf",
   "lean:tests/lean/FrozenKernelTests.lean": [
    "mod=$root/tests/lean/FrozenKernelTests.lean"
   ],
@@ -1517,6 +1549,7 @@
   ]
  },
  "tests/driver/image-ast.sh": {
+  "digest": "f79998869a9c66fffb92da3036334eeb001e49ca2d9c80aa394a33a4a04afa81",
   "none": [
    "# The AST-only image check (docs/design/IMAGE-CHECK.md section 6;",
    "# docs/LVCC-COMPILE.md, *Checking an image of frozen units*): lean-cc",
@@ -1580,6 +1613,7 @@
   ]
  },
  "tests/driver/probes.sh": {
+  "digest": "cb5945ae42c21553e565bb6ce2abf472b2109e9ff68ae4268f9e51b85e9e56d0",
   "none": [
    "# Usage: tests/driver/probes.sh LEAN-CC OUTDIR",
    "printf 'int main(void) { return 0; }\\n' > \"$out/hello.c\"",
@@ -1593,6 +1627,7 @@
   ]
  },
  "tests/driver/tooltables.sh": {
+  "digest": "51d9abb58c5c4389b89d5c2297747a782076a70b8fbbf222311f71ad64dcaedf",
   "lean:tests/driver/ToolTables.lean": [
    "tables=$(cd \"$root\" && lake env lean --run tests/driver/ToolTables.lean) \\\n|| { fail \"cannot print the tables (tests/driver/ToolTables.lean)\"; echo \"---\"; echo \"$passes passed, $fails failed\"; exit 1; }"
   ],
@@ -1610,6 +1645,7 @@
   ]
  },
  "tests/emit/smoke.sh": {
+  "digest": "8dc32d5e3c0cd23d0ab5da905659e55622847f580d7df508ee3244bb66b78d8e",
   "module:VerifiedCC.Proof.Emit.Smoke": [
    "LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.Proof.Emit.Smoke >/dev/null",
    "printf 'import VerifiedCC.Proof.Emit.Smoke\\ndef main (a : List String) : IO Unit := VerifiedCC.Proof.Emit.Smoke.run a\\n' > \"$work/Main.lean\"",
@@ -1628,6 +1664,7 @@
   ]
  },
  "tests/lines/compare.py": {
+  "digest": "16b4d929c217aac68f3a46d79f21cff9e4d0362e0cced33d3e5ebd4a8493d268",
   "none": [
    "\"\"\"The decoded line tables of tests/lines/run.sh (M11 D1b2).\n\ncompare.py rows OBJ: print the decoded rows of OBJ, one per line, as\n\"file line address\" (readelf --debug-dump=decodedline; the end of a\nsequence has line \"-\").\n\ncompare.py calls OBJ: print the row of each call of OBJ, in address\norder, as \"callee file line\".\n\ncompare.py gcc FIXTURE LEVEL LEAN.o GCC.o: compare lean-cc's rows (from\nvcc-line-rows) with GCC's for a multi-line fixture (FIXTURES below).\nA row is its file and line:\n\n* each function's first row is its definition's (the declarator's line:\nGCC gives the prologue the opening brace's line instead);\n* lean-cc's calls are FIXTURES' (each callee, its calls' count and their\nrows), GCC calls the same callees but those FIXTURES says it inlines\nat -O1, and each has GCC's rows;\n* at -O0, every line lean-cc has a row for is one GCC has a row for, or\na definition's line; every line GCC has a row for that lean-cc has none\nfor is a line FIXTURES lists (an opening or closing brace, or a\nstatement with no expression, which has its enclosing statement's\nline until D1b4).\n\nExit status 0 when every check holds, 1 otherwise (with the reasons).\n\"\"\"",
    "import re",
@@ -1640,6 +1677,7 @@
   ]
  },
  "tests/lines/run.sh": {
+  "digest": "dc47e7111358d76eace2eb0ebce65b14eda0a6e9826de5c9bc738197eea67b2b",
   "none": [
    "# The line rows (M11 D1b2; docs/design/HARDENING.md, *D: debug",
    "# information*): the test tool vcc-line-rows (tests/lean/LineRows.lean)",
@@ -1669,6 +1707,7 @@
   ]
  },
  "tests/link-image.sh": {
+  "digest": "f3fb2aaaf6af29d4fbeb83066023a29242cd43b50cf3dced8a4b7e4a1e69a834",
   "none": [
    "# The linked-image check end to end (PLAN.md, *Testing*, item 6):",
    "# registered units (VerifiedCC/Target/ImageUnits.lean) printed by",
@@ -1787,6 +1826,7 @@
   ]
  },
  "tests/link-image/corrupt.py": {
+  "digest": "bfff0efaa2b794ccbaadd20da1154a9e7cf0171a6748015674e830ca9c16f946",
   "none": [
    "\"\"\"Corrupt one thing in a linked ELF64 executable (tests of the linked-image check).\n\nusage: corrupt.py IN OUT KIND ARG...\ncode SYM OFF      flip the bits of the byte at SYM + OFF\nsymval SYM DELTA  add DELTA to the value of the symbol SYM\nsegw SECTION      make the loadable segment holding SECTION writable (PF_W)\nsecw SECTION      set SHF_WRITE on SECTION\noverlap A B       move the segment holding section B onto the last page of\nthe segment holding section A\ntruncate N        keep the first N bytes\nentry SYM         set the entry point e_entry to the value of SYM\nsymtype SYM T     set the ELF type of the symbol SYM to T\nsymshndx SYM N    set the section index of the symbol SYM to N\nsegflags SECTION F  set the flags of the loadable segment holding SECTION to F\nsegvaddr SECTION D  add D to p_vaddr of the loadable segment holding SECTION\nsegalign SECTION A  set p_align of the loadable segment holding SECTION to A\nrelinfo RELA SECTION  make the relocation section RELA apply to SECTION (sh_info)\nsegmemsz SECTION D  add D to p_memsz of the loadable segment holding SECTION\nsecname A B       give section A the name of section B (sh_name)\nsymsec SYM SECTION  set the section index of the symbol SYM to SECTION's\nphnum N           move the program-header table to the end of the file,\npadded with PT_NULL entries to N entries\nstackload VADDR MEMSZ FLAGS  turn PT_GNU_STACK into a PT_LOAD with no file\ncontents at VADDR, MEMSZ bytes, with FLAGS, placed among\nthe PT_LOAD headers in p_vaddr order\nsegoffset SECTION OFF  set p_offset of the loadable segment holding SECTION\nreltype RELA I T  set the type of relocation I of the relocation section RELA\nallocdup A B      make section A allocated, with B's address, offset and size\nxnum              set e_phnum to PN_XNUM (0xffff), the real count in section 0's sh_info\nreldup A B        give the relocation section A the file range (sh_offset, sh_size) of B\nsecbyte SECTION OFF  flip the bits of the byte at offset OFF of SECTION's contents\nslotbyte RELA I   flip the bits of the low byte of the field of relocation I of RELA\n(a GOT slot, for a dynamic relocation)\nreloff RELA I D   add D to r_offset of relocation I of RELA\nrelat RELA I SYM  set r_offset of relocation I of RELA to the value of the symbol SYM\ndyntag TAG V      set the value of every dynamic-section entry with tag TAG to V\nretag TAG NEW     set the tag of every dynamic-section entry with tag TAG to NEW\n(both: the entries before the first DT_NULL)\nrelro D           add D to p_memsz of PT_GNU_RELRO\nphdrvaddr D       add D to p_vaddr of PT_PHDR\nsecunalloc SECTION  clear SHF_ALLOC on SECTION (its address is kept)\ndynadd TAG V      turn the first DT_NULL entry of the dynamic section into (TAG, V),\nkeeping a DT_NULL after it\ndynpad TAG V      turn the second-to-last entry of the dynamic section, a DT_NULL\nafter the first and before another, into (TAG, V): past the terminator\ndynpadis TAG V    fail unless the second-to-last entry of the dynamic section is (TAG, V),\nafter a DT_NULL and before a last DT_NULL (DST is an unchanged copy)\ndynend TAG SECTION  set the value of every dynamic-section entry with tag TAG to the\nend address of SECTION (sh_addr + sh_size), before the first DT_NULL\ninterpvaddr D     add D to p_vaddr of PT_INTERP\nhashloop          in .hash, make the chain of the first nonempty bucket's symbol y\npoint back to y (a cycle reachable from a bucket)\nrelroentry        set PT_GNU_RELRO to the page holding e_entry (p_vaddr, p_memsz 0x1000)\nrelrodup          turn PT_GNU_STACK into a copy of PT_GNU_RELRO (a second header)\nreladdat RELA SYM D  add D to r_addend of the relocation of RELA whose r_offset is SYM's value\nrelmove RELA SYM SYM2  set r_offset of the relocation of RELA at SYM's value to SYM2's value\nrelaaddend RELA SECTION SYM  set r_addend of the relocation of RELA whose r_offset is\nSECTION's address to the value of SYM (.symtab)\nphdrnull          set the type of PT_PHDR to PT_NULL\nphdrswap          swap the first two program headers (PT_PHDR, then the next one)\nsymword SYM V     set the 8 bytes in the file at SYM's value (in its section) to V\nsymwordis SYM V   fail unless those 8 bytes are V (DST is an unchanged copy)\ngnuhashmiss SYM   in .gnu.hash, flip bit 1 of the chain hash of the dynamic symbol\nSYM (its chain-end bit kept), so that a lookup of SYM misses\ntls FIELD D       add D to FIELD (offset, vaddr, filesz, memsz or align) of PT_TLS\ntlsat SECTION     set PT_TLS's p_offset, p_vaddr (and p_paddr) and p_filesz to SECTION's, and\np_memsz to its p_filesz plus the old tail\ntlsdup            turn PT_GNU_STACK into a copy of PT_TLS (a second PT_TLS)\ndynbind SYM B     set the binding of the dynamic symbol SYM (.dynsym) to B\ndynother SYM V    set st_other (the visibility) of the dynamic symbol SYM to V\n\"\"\"",
    "import struct",
@@ -1794,22 +1834,26 @@
   ]
  },
  "tests/link-image/fake-objdump.sh": {
+  "digest": "b11bc1315bc584a5c5db321433ac3c77d13641275970dd206d79b3e41337feb3",
   "none": [
    "# A wrong independent disassembler for tests/link-image.sh: objdump's"
   ]
  },
  "tests/link-image/record-line.py": {
+  "digest": "1b664c25a2db063b1fff87323f8b3c60cd120579108104f3e0e4e72bb04465b3",
   "none": [
    "# unit's): python3 -I record-line.py FILE IMAGE SRC. The record is the",
    "import os, struct, sys"
   ]
  },
  "tests/link-image/swap-gcc.sh": {
+  "digest": "8bc9e3436e2bac71d10cfa73e216c91c5b53a3619d101d1c00e4bdee5bba264a",
   "none": [
    "# A gcc for tests/link-image.sh (issue #244; original work, Apache-2.0):"
   ]
  },
  "tests/regalloc-corpus.sh": {
+  "digest": "55c3981177135d9427f580c11263a7e7dd5fb842b1e647e8f2cab11ea04ef18d",
   "module:Driver.Frontend": [
    "import Driver.Frontend"
   ],
@@ -1833,7 +1877,7 @@
    "# `lake env lean` reads them (LAKE_RESTORE_ARTIFACTS; the cache stays",
    "cat > \"$work/Main.lean\" <<'EOF'",
    "-- The spill-slot savings (SSA.md section 5.6), summed over the",
-   "match (← load \"tests/regalloc/call.c\").bind VerifiedCC.Backend.X64.RegallocTests.allocAsm with",
+   "match (\u2190 load \"tests/regalloc/call.c\").bind VerifiedCC.Backend.X64.RegallocTests.allocAsm with",
    "| .error e => throw (IO.userError s!\"tests/regalloc/call.c: {e}\")",
    "for (name, mode, path) in [(\"pp-gnu\", load, \"tests/regalloc/pp-gnu.c\"), (\"pp-gnu-c17\", c17, \"tests/regalloc/pp-gnu.c\"),",
    "(\"pp-iso\", load, \"tests/regalloc/iso/pp-iso.c\"), (\"pp-iso-c17\", c17, \"tests/regalloc/iso/pp-iso.c\"),",
@@ -1877,6 +1921,7 @@
   ]
  },
  "tests/run.sh": {
+  "digest": "63e601013a2a8eced31594c3b25a055da26f449f52957e21f0e91c27b83dd22d",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2296,8 +2341,8 @@
    "let cc : FilePath := $(lean_str \"$launcher\")",
    "buildO (pkg.buildDir / \"c\" / \"fx.o\") srcJob weakArgs $(lean_arr \"$@\") cc (computeTrace cc)",
    "{ cat > \"$lk/pkg/Fx.lean\" <<'EOF'",
-   "@[extern \"vcc_lake_add\"] opaque lakeAdd : UInt32 → UInt32 → UInt32",
-   "@[extern \"vcc_lake_dot\"] opaque lakeDot : UInt32 → UInt32",
+   "@[extern \"vcc_lake_add\"] opaque lakeAdd : UInt32 \u2192 UInt32 \u2192 UInt32",
+   "@[extern \"vcc_lake_dot\"] opaque lakeDot : UInt32 \u2192 UInt32",
    "} && { cat > \"$lk/pkg/Main.lean\" <<'EOF'",
    "import Fx",
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
@@ -2429,6 +2474,7 @@
   ]
  },
  "tests/visibility/run.sh": {
+  "digest": "b989f845e2c26ef6528f2e7b57546f56f5eb7f33d995c496858fcff77d4e5643",
   "none": [
    "# Symbol visibility end to end (issue #245; docs/design/LINKING.md,",
    "# reference no unit defines). Run by tests/run.sh --only visibility.",
@@ -2447,6 +2493,7 @@
   ]
  },
  "tests/workflow_check.py": {
+  "digest": "45c4205560a5ed05acabe2ed2a1cc2d9b152111ff75369a0b4b7fe277e8fec96",
   "none": [
    "\"\"\"Check GitHub workflow files for expressions in contexts GitHub rejects.\n\nGitHub refuses a workflow, starting none of its jobs, if workflow-level or\njob-level `env:` uses a context that is not available there (for example\n`runner`, which exists only once a job is on a runner). This is a\ndependency-free check of that rule, with each scope's own allowlist;\n`actionlint` ($ACTIONLINT, else on PATH) is run as well, with\n.github/actionlint.yaml. With --require-actionlint (or\nREQUIRE_ACTIONLINT=1, which CI sets, with the release pinned in\ntests/MANIFEST [actionlint]) a missing actionlint is an error.\n\nactionlint checks each `run:` script with shellcheck when it can find one,\nso its verdict used to depend on whether the host had shellcheck: the\nhosted runner has it, a dev host may not, and the same workflow passed\nlocally and failed in CI. Shellcheck is therefore passed explicitly\n($SHELLCHECK, else on PATH): when it is found it is used, when it is not,\nthe integration is turned off and that is said on stderr, and in the\nrequired mode a missing shellcheck is an error like a missing actionlint.\nactionlint's pyflakes integration (for `shell: python` steps, which no\nworkflow here has) is always off, so nothing else depends on the host.\n\nUsage: workflow_check.py [--no-actionlint | --require-actionlint] FILE.yml...\"\"\"",
    "import os, re, shutil, subprocess, sys",

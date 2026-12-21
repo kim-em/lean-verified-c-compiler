@@ -5,7 +5,7 @@ Threat model: accidental staleness only, meaning a checkout left at an old
 revision, an uncommitted edit, or a wrong remote. Nobody is crafting a
 hostile .lake/packages or git config.
 
-Usage: python3 -I scripts/dep_pins.py [--root DIR]      (Python 3.7 or later)
+Usage: python3 -I scripts/dep_pins.py [--root DIR]      (Python 3.8 or later)
        python3 -I scripts/dep_pins.py --selftest
 
 Run it after `lake build`: Lake moves each checkout of the dependency

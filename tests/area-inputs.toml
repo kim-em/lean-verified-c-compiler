@@ -49,7 +49,11 @@
 #             trigger line (lake, LAKE, lean, lakefile, a .lean name,
 #             import, LEAN_PATH, a script name) in tests/run.sh's blocks
 #             for the area and the scripts they reach. A trigger line not
-#             listed there verbatim makes the closure every module;
+#             listed there verbatim, or a reached file whose SHA-256 is
+#             not the digest listed for it, makes the closure every
+#             module. After reviewing an edited file's lines, refresh its
+#             digest with `python3 -I scripts/regate_plan.py refresh-lines
+#             FILE`, by hand and in the pull request (never in a gate);
 #   lean_paths
 #             globs of .lean files that are inputs even outside the closure;
 # Three rules hold whatever an entry says: any change to tests/run.sh
