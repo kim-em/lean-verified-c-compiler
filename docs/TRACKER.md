@@ -1048,7 +1048,10 @@ other unit fails; a module or source that changed during the check, from
 the bytes it validated, fails instead of either verdict; with `--gate`,
 which the area passes under the merge gate, `VCC_GATE_ENV=1`, or with
 `TRACKER_THEOREM_GATE=1`, a host whose system headers differ is a FAIL
-reported as a missing prerequisite). Each row's program is one unit of
+reported as a missing prerequisite; a compile that writes no object, a
+unit whose preprocessing read a fetched record's file (`source.reads`
+under `.cache/bench` or `$BENCH_CACHE`), and a program with a generation
+step are that row's FAIL). Each row's program is one unit of
 this repository, its module committed; rows of several units or of a
 fetched record's sources, whose modules are generated, come in a later
 PR (docs/design/TRACKER-THEOREMS.md section 3.6). The area
