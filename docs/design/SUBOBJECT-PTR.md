@@ -790,7 +790,18 @@ separately. Both routes are in S2b's obligations and corpus list.
   unspecified `[*]` or `[]` length matches any. For example, a
   captured pointer to `int[3]` reaching `int (*p)[n]` with `n = 4` does
   not resolve, and falls to case (b) or (c), which ask the run-time size
-  as today. The IR's decay carries the same evaluated length operand;
+  as today. The IR's decay carries the same evaluated length operand.
+  When no array of `T[n]` resolves but `d` designates an existing array
+  `R` at `off` whose element type is compatible with `T`'s (its other
+  dimensions equal as above) and only the outermost length differs, or
+  is unspecified on either side, case (a) applies with `R`: the bound is
+  `R`'s own extent, whatever length the view spells (6.7.6.2p6, 6.3p2:
+  compatible array pointer conversions leave the pointer to the same
+  array). So `(*(int (*)[3])p)[0]` for `int a[2] = {7, 8}; int (*p)[] =
+  &a;` returns 7, also through `int (*q)[3]; (*(q = p))[0]`, while
+  `[2]` through it is undefined (N2); S2b pins the cast and the
+  assignment paths beside that negative control. Case (b) is for a
+  designation with no such array;
 - (b) otherwise, if `s.bound = some r`: the pointer must lie in `r`
   (`r.lo ≤ off < r.hi`), and the array must fit
   (`off + ext ≤ r.hi`, where `ext` is the array's own extent: `n * size
@@ -1065,7 +1076,8 @@ through an incompatible type stays undefined by its own rule). The
 GNU/POSIX conversion between object and function pointers is case 4
 below, by its existing conversion route, and can keep a designation (S2a
 pins `&s.x` stored at a function-pointer type, reloaded through
-`fnWhole` and converted back, keeping `s.x`'s designation and bound,
+`fnWhole` and converted back, asserting the intermediate function
+pointer's widened metadata and the restored `s.x` designation and bound,
 beside a named function pointer as the whole control):
 
 1. **To a character type** (any qualifiers; 6.3.2.3p7): `⟨none, s.des
@@ -1081,11 +1093,16 @@ beside a named function pointer as the whole control):
    `u.v`. For a variably modified pointee, the case is chosen by the
    evaluated dimension vectors (section 3), not by `tyCompat`, which
    matches a variable length with any fixed length: case 2 applies only
-   when every evaluated dimension of the destination equals the source's
-   designated shape (an unevaluated one matching any), and otherwise
-   case 4. So `(int (*)[n])a` for `int a[2][3]` keeps the bound when `n
-   == 3` and widens when `n == 2`; S2a pins both, asserting the metadata
-   right after the cast.
+   when the source's and the destination's evaluated pointee shapes are
+   equal, dimension by dimension (an unevaluated one matching any), and
+   otherwise case 4, which resolves the designation as usual. So
+   `(int (*)[n])a` for `int a[2][3]` keeps the bound when `n == 3` and
+   widens when `n == 2`, and a later `(int (*)[m])p` with `m == 3` from
+   that `int (*p)[n]` compares length 2 with 3, takes case 4 and is
+   bounded by `a` again. The source's saved dimension operands are an
+   input of `PtrSub.conv`, in C and in `ConvSub`, beside the
+   destination's. S2a pins both single casts and the two-cast sequence,
+   asserting the metadata after each.
 3. **To `void`** (6.3.2.3p1): `⟨none, s.des with part := false⟩`, with
    `chr` unchanged.
    This is why `memcpy(d, a, sizeof a)` works (section 3.7).
@@ -1556,7 +1573,8 @@ and c17-100 stays named unchanged.
 The fixtures also isolate each premise's edge with constructed
 inputs whose block checks pass: for N3, a composite starting inside the
 bound and overrunning its end (`lo ≤ off < hi < off + size`), through
-member selection and the bit-field fit separately; for N2, an access
+member selection, the bit-field fit and the complex-part probe
+separately; for N2, an access
 starting inside the bound and crossing its end. The volatile failures
 assert their event prefixes too: `p += 1` on an `int *volatile p` one
 past a bounded member array emits the read and no write (N1, by
@@ -1866,10 +1884,13 @@ through `Touch.Same`, so the principle applies to each of them alike.
 touches and records where each can supply a declared path. A
 designation can be formed in one unit and used in another, so each
 producer, and its failure rule, needs `Linked` (the unit tables and
-`stepMap`) and the acting unit to compute `Des.Decl`. S3 threads them
-explicitly: `VolRMW` and `VolStep` gain the linked program and the
-acting activation's unit beside their `Program` and `Target`, and
-`AsmArgs` receives the linked correspondence beside the local tables.
+`stepMap`) and the acting unit to compute `Des.Decl`. S2a already
+threads them, since `PtrSub.reload` at these decodes needs the same
+context (section 3.6): `VolRMW` and `VolStep` gain the linked program
+and the acting activation's unit beside their `Program` and `Target`,
+and `AsmArgs` receives the linked correspondence beside the local
+tables, with their callers. S2a pins a cross-unit typed reload through a
+volatile load, and S3 reuses the context for its classification.
 The clash premise and the emitted footprint use the same classification.
 S3 pins a volatile read-modify-write and an asm `"+r"` pre-read, each in
 unit B through a designation formed in unit A. Where a
@@ -2208,7 +2229,14 @@ What the IR needs (section 7 gives the proofs):
      `ZeroPick`'s choice update, computed from the candidates as C
      computes it (S2c). When C's location probe fails, the IR proceeds,
      the listed decay asymmetry of section 7. S2a pins a null array
-     pointer, and S2c a constructed one-valid-candidate operand;
+     pointer, and S2c a constructed one-valid-candidate operand. The
+     bit-field designator variant has its own transition too: it returns
+     the original operand unchanged (location and `PtrSub`, a raw `.amb`
+     included), checks the composite fit only for a non-volatile field,
+     normalises only to validate, and leaves the ambiguity choice
+     unchanged, as `Red.bfMember` does. S2a pins a null base with a
+     volatile field and a recorded-upper `.amb` base with a non-volatile
+     one, on constructed IR;
    - a pointer-conversion instruction `ptrConv x p (cv : ConvSub)`
      replaces the plain copy a conversion lowers to today;
    - roots: `.sym` and `.slot` stay pure `Expr.eval` cases with no
@@ -2824,7 +2852,8 @@ integer-byte round trip giving `PtrSub.whole`.
     by the source forms above) and
     `-fsanitize=object-size` at `-O2` (some N3-N5 shapes), on the rows
     that run. A trap reports only a signal, so each trapping run is
-    rerun with the sanitizer's reporting runtime (no `-fsanitize-trap`,
+    rerun with the sanitizer's reporting runtime (without the recorded
+    GCC 11.5 wrappers' `-fsanitize-undefined-trap-on-error`, with
     `-fno-sanitize-recover`), or its trap address symbolized, to get the
     source location, which is mapped to its elaborated site and so to its
     rows. A trap that cannot be attributed has the disposition
