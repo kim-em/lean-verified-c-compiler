@@ -700,8 +700,48 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
         rw [hfi'] at hfi₀; cases hfi₀
         cases hpl : fn.va with
         | some vo =>
-          -- TODO(va-entry): the variadic entry.
-          sorry
+          -- A variadic callee (`enter_va_sim`).
+          obtain ⟨gp, fp, o⟩ := vo
+          obtain ⟨fvs, hfev, -, -⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
+          have hfev' : fa.evalList FL args = some fvs := hfev
+          obtain ⟨fl, hfr, -⟩ := hwf.frame u fn (findDef_mem hfd)
+          have hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m) none
+              (.run eb.body eb.term { Act.start u fn σ bva with va } (.internal dst body term ca :: stk) m'') :=
+            Step.call (CallStep.internal hc hev hn hb hal hk hfi' hsig hind hbp hva hent)
+          have hent' : fn.blocks.lookup fn.entry = some eb := hent
+          cases hst with
+          | call hcall =>
+            cases hcall with
+            | internal h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
+              rw [hres] at h1; cases h1
+              rw [hfd] at h2; cases h2
+              rw [hfr] at h5; cases h5
+              rw [hfev'] at h4; cases h4
+              rw [hent'] at h10; cases h10
+              obtain ⟨f', hbind, -, hsim⟩ := enter_va_sim hwf hok hI hev hpl hsig hbp hva hent hstep hfd hfr h6 hfev'
+              rw [hbind] at h8; cases h8
+              obtain ⟨ta', hinv⟩ := hsim _ h9 h7
+              exact .inr ⟨_, .inr (.inr ⟨ta', hinv⟩), plus1 hstep⟩
+            | fault h1 h2 h3 h4 h5 h6 =>
+              exact .inr ⟨_, .inr (.inl rfl), plus1 hstep⟩
+            | external h1 h2 h3 h4 =>
+              rw [hres] at h1; cases h1
+              rw [hfd] at h2; cases h2
+          | callWrong hno =>
+            exfalso
+            by_cases hfit : FL.stackLo + fl.size ≤ frameBase fa.sp
+            · obtain ⟨f', hbind, hex, -⟩ := enter_va_sim hwf hok hI hev hpl hsig hbp hva hent hstep hfd hfr hfit hfev'
+              by_cases hw : fvaSize fn.va (fvs.drop fn.params.length) ≤ argWindow
+              · obtain ⟨f'', hfe⟩ := hex hw
+                exact hno ⟨_, _, .internal hres hfd hsig hfev' hfr hfit hw hbind hfe hent'⟩
+              · exact hno ⟨_, _, .fault hres hfd hsig hfev' hfr (.inr (by omega))⟩
+            · exact hno ⟨_, _, .fault hres hfd hsig hfev' hfr (.inl (by omega))⟩
+          | instr h => simp [FAct.instr] at h
+          | instrWrong h _ => exact absurd rfl (h _ _ _ _)
+          | vol hv _ => cases hv
+          | volWrong hv _ => cases hv
+          | dynFault h => simp [FAct.dynSize] at h
+          | dynWrong h => rcases h with h | ⟨_, h, _⟩ <;> simp [FAct.dynSize] at h
         | none =>
         -- A plain callee: the entry is the plain one.
         rw [hpl, sigFits_none] at hsig
