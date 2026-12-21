@@ -72,7 +72,8 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
       cases he with
       | node hk' => rw [kidsOf_of_vmKids hk] at hk'; cases hk'
       | _ => simp [vmKids] at hk
-  | allocaUnfold =>
+  | allocaUnfold hb =>
+    cases hb
     cases hr with
     | src he => cases he with | node hk' => simp [kidsOf, builtinKids, bitWidthOk] at hk'
   | @vmStride n _ sz _ _ _ _ _ hk =>
@@ -447,9 +448,10 @@ theorem GR.not_atomicRedex {r : RExpr} (h : GR L a r) (hv : AtomicRedex L.target
 
 /-! ### `Plug` -/
 
-/-- No embedder builtin has a rule of the slice (`__builtin_alloca` is
-outside it, `Step.alloca`). -/
-theorem not_GR_embedder {args nm fe ty kids} : ¬ GR L a (.op (.builtin .embedder args nm fe) ty kids) := by
+/-- `__builtin_alloca` (`IsAlloca`, `Step.alloca`) is not a node of the
+semantics' slice (`NodeInSlice`). -/
+theorem not_GR_alloca {b args nm fe ty kids} (hb : IsAlloca b) : ¬ GR L a (.op (.builtin b args nm fe) ty kids) := by
+  cases hb
   intro h
   cases h with
   | op hn => rcases hn with hn | ⟨_, _, _, hn⟩ | ⟨_, _, hn⟩ | hn <;> simp [NodeInSlice, bitWidthOk, AggOK] at hn
@@ -700,7 +702,7 @@ theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
         · exact ⟨r₁, hlift, .inl hs⟩
         · exact ⟨r₁, hlift, .inr (.inl hin)⟩
         · obtain ⟨k', hk'⟩ := hr₁ (.hole [])
-          exact ⟨_, hN, .inl ⟨_, _, .compoundDrop hl ⟨fn, args, fty, g, ty₁, kids₁, _, _, hk', hall⟩⟩⟩
+          exact ⟨_, hN, .inl ⟨_, _, .compoundDrop hl (.inl ⟨fn, args, fty, g, ty₁, kids₁, _, _, hk', hall⟩)⟩⟩
         · exact ⟨r₁, hlift, .inr (.inr ht)⟩
       | some v =>
         refine ⟨_, hN, .inr (.inl ⟨?_, ?_⟩)⟩
@@ -729,7 +731,7 @@ theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
         · exact ⟨r₁, hlift, .inl hs⟩
         · exact ⟨r₁, hlift, .inr (.inl hin)⟩
         · obtain ⟨k', hk'⟩ := hr₁ (.hole [])
-          exact ⟨_, hN, .inl ⟨_, _, .vmCompoundDrop ⟨fn, args, fty, g, ty₁, kids₁, _, _, hk', hall⟩⟩⟩
+          exact ⟨_, hN, .inl ⟨_, _, .vmCompoundDrop (.inl ⟨fn, args, fty, g, ty₁, kids₁, _, _, hk', hall⟩)⟩⟩
         · exact ⟨r₁, hlift, .inr (.inr ht)⟩
       | some v =>
         refine ⟨_, hN, .inr (.inl ⟨?_, ?_⟩)⟩

@@ -47,8 +47,8 @@ source and check that it gives them:
   lean-c-frontend#365), with its operand converted to `unsigned long` and
   a `void *` result, as are its `_with_align` and `_with_align_and_max`
   forms; the profile class `alloca` rejects them, and the intake refuses
-  them (`slice.builtin`); with `allocaDecl` declared, `__builtin_alloca`
-  is still that embedder builtin (`frontend_alloca`);
+  them (`slice.builtin`; `frontend_alloca`); the plain form is the node
+  the semantics allocates by (`IsAlloca`, `frontend_alloca_return8`);
 * a variably modified parameter is `[*]` in the function's type and has a
   variable bound in its body, whose first statement sets the bound; the
   two types are compatible (`qtCompat`, C17 6.7.6.2p6), and indexing it is
@@ -501,10 +501,9 @@ def allocaInit (opts : LeanCFrontend.Options) (src : String) : Except String Ast
 align max`, of type `void *`, with the one size operand converted to
 `unsigned long`; each rejected under the profile class `alloca`, which
 the driver selects (`profile.alloca`), and refused by the intake
-(`slice.builtin`). With `allocaDecl` declared, `__builtin_alloca` is still
-the embedder builtin of that name, with its operand converted to
-`unsigned long` (the declaration's parameter type), which the semantics
-gives alloca's meaning (`IsAlloca`). -/
+(`slice.builtin`). The plain form is the node the semantics gives
+alloca's meaning (`IsAlloca`, `isAllocaCall_iff`); the aligned forms are
+not. -/
 theorem frontend_alloca : True := by
   run_tac do
     let forms : List (String × Option Nat × Option Nat) :=
@@ -515,8 +514,9 @@ theorem frontend_alloca : True := by
       expectRejected { profile := .ofList [.alloca] } src "profile.alloca"
       expectOk do
         let e ← allocaInit {} src
-        let .builtin (.alloca al' mx') args _ _ := e.node | .error s!"{call}: not the alloca builtin"
+        let .builtin b@(.alloca al' mx') args _ _ := e.node | .error s!"{call}: not the alloca builtin"
         check (al' == al && mx' == mx) s!"{call}: align {al'}, max {mx'}"
+        check (isAllocaCall b == (al.isNone && mx.isNone)) s!"{call}: isAllocaCall"
         check (e.ty == .mk (.pointer (.mk .void {} none)) {} none) s!"{call}: result type"
         check (args.map (·.ty) == #[ulongQ]) s!"{call}: operand type"
       expectOk do
@@ -529,19 +529,29 @@ theorem frontend_alloca : True := by
     expectRejected { profile := .ofList [.alloca] } bare "profile.alloca"
     expectOk do
       let e ← allocaInit {} bare
-      let .builtin (.alloca none none) _ _ _ := e.node | .error "(alloca)(n): not the alloca builtin"
-    -- The embedder's declaration of `__builtin_alloca` (`allocaDecl`).
-    let src := "int f(int n) { void *p = __builtin_alloca(n); return p != 0; }"
-    expectOk do
-      let e ← allocaInit { builtins := #[allocaDecl] } src
-      let .builtin .embedder args nm _ := e.node | .error "with allocaDecl: not an embedder builtin"
-      check (nm == allocaName) s!"name {nm}"
-      check (e.ty == .mk (.pointer (.mk .void {} none)) {} none) "with allocaDecl: result type"
-      check (args.map (·.ty) == #[ulongQ]) "with allocaDecl: operand type"
-    expectOk do
-      let .ok p := parseWith { builtins := #[allocaDecl] } src | .error "with allocaDecl: rejected"
-      let ids := (VerifiedCC.Frontend.Slice.check p).map (·.id)
-      check (ids.contains "slice.builtin") s!"with allocaDecl: intake: {ids}"
+      let .builtin b _ _ _ := e.node | .error "(alloca)(n): not the alloca builtin"
+      check (isAllocaCall b) "(alloca)(n): not the plain alloca node"
+  trivial
+
+/-- `int f(void) { return __builtin_alloca(8) != 0; }`: the frontend's
+operand of `!=` is the plain node (`IsAlloca`) with the `int` constant 8
+converted to `unsigned long` as its one operand and type `void *`, the
+expression `SemTestsVla.alloca_return8_steps` unfolds and allocates by
+(`Red.allocaUnfold`, `Step.alloca`). -/
+theorem frontend_alloca_return8 : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f" "int f(void) { return __builtin_alloca(8) != 0; }"
+    let ss : Array Stmt ← blockOf b.body
+    let some (Stmt.ret (some r)) := ss[0]? | .error "not a return"
+    let .cmp _ _ a _ _ := r.node | .error s!"not a comparison: {repr r.node}"
+    let .builtin bl args nm fe := a.node | .error s!"not a builtin: {repr a.node}"
+    check (isAllocaCall bl && nm == "__builtin_alloca" && !fe) s!"not the plain alloca node: {repr a.node}"
+    check (a.ty == .mk (.pointer (.mk .void {} none)) {} none && a.cat == .rvalue) "result type"
+    let #[n] := args | .error "not one operand"
+    -- `8`, an `int` constant, converted to `size_t` as by assignment.
+    let .conv .assign i false false := n.node | .error s!"operand: {repr n}"
+    check (n.ty == ulongQ && n.cat == .rvalue && i.node == .intConst 8 && i.ty == .mk (.int .int) {} none &&
+      i.cat == .rvalue) s!"operand: {repr n}"
   trivial
 
 /-- A caller and a callee with `int a[n][n]` as a parameter. -/

@@ -24,7 +24,8 @@ open LeanCFrontend LeanCFrontend.Ast
 
 mutual
 /-- The expression evaluates no builtin, statement expression or atomic
-operation, and no call unless `calls`: a node outside a small set of
+operation, and no call (nor `__builtin_alloca`, which is sequenced as
+one, `IsAlloca`) unless `calls`: a node outside a small set of
 operators (and calls and compound literals, whose initialisers are
 checked) is taken as one (conservatively). A compound assignment's early read
 (`Red.compoundRead`) needs its right operand to have none left: the
@@ -59,6 +60,10 @@ def nodeEarlyOk (calls : Bool) : ExprNode → Bool
       exprEarlyOk calls a && exprEarlyOk calls b && exprEarlyOk calls sz
   | .vmPtrIncDec _ _ a sz | .vlaBoundExpr _ a sz => exprEarlyOk calls a && exprEarlyOk calls sz
   | .call f ⟨args⟩ _ _ => calls && exprEarlyOk calls f && exprListEarlyOk calls args
+  -- `__builtin_alloca` (`IsAlloca`, `Step.alloca`) is sequenced as a
+  -- call (C17 6.5.2.2p10): allowed only with `calls`, so an untaken arm
+  -- holding one does not forbid a defined early read.
+  | .builtin (.alloca none none) ⟨args⟩ _ _ => calls && exprListEarlyOk calls args
   | .compoundLit _ ⟨steps⟩ => initEarlyOk calls steps
   | _ => false
 

@@ -1112,9 +1112,10 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   -- *Builtins*): storage the frontend's model keeps until the function
   -- returns (GCC documents the aligned forms' storage as possibly
   -- released at the end of the enclosing block). The semantics'
-  -- alloca rules are for the embedder builtin of that name (`IsAlloca`),
-  -- not for this node, which is stuck (`bitWidthOk`) until milestone 9
-  -- admits it. The driver's profile refuses them first (`frontendProfile`).
+  -- alloca rules are for the plain node (`IsAlloca`, `Step.alloca`); the
+  -- aligned forms have none (stuck). Refused until milestone 9's 7c
+  -- admits the plain node (`Typed` has no case for it either); the
+  -- driver's profile refuses them first (`frontendProfile`).
   | .builtin (.alloca ..) .. =>
     some ("slice.builtin", "__builtin_alloca and its variants are outside the slice")
   | .vaArg _ => some ("slice.expr", "va_arg is outside the slice")

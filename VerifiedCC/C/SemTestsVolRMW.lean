@@ -582,8 +582,12 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     · exact absurd ⟨_, _, _, hv⟩ vol_add_overflow_no_step
     · cases hv
     · cases hv
-  | alloca _ _ _ hp _ => rcases plugRet_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
-  | allocaUB _ _ hp _ _ => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | alloca _ _ _ hp _ =>
+    -- `first`: `Plug` instead of `PlugRet` is the `vla-alloca-plugret` mutant.
+    have hp' := by first | exact plugRet_plug hp | exact plug_ex hp
+    obtain ⟨_, hp⟩ := hp'
+    rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | allocaUB _ hp _ _ _ => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | atomic _ hp _ ha => rcases plugRet_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases ha
   | atomicVol _ hp hv => rcases plugRet_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hv
   | atomicUB hp har | atomicVolUB hp har =>
@@ -1706,7 +1710,7 @@ def heldP4 : List AByte := (List.range 8).map fun i => .frag (.blk 1 12) i
 theorem vm_rmw_early_read (a : Act) :
     Red ⟨L, a⟩ (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy)]) memR
       (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy), .val (.agg (Mem.getBytes blkPR 0 8)) []]) memR :=
-  .compoundRead (blk := blkPR) rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, _, hp, _⟩ => by cases hp) (.ofLoad memR_load (by simp)) rfl rfl
+  .compoundRead (blk := blkPR) rfl rfl rfl rfl rfl (by rintro (⟨_, _, _, _, _, _, _, _, hp, _⟩ | ⟨_, _, _, _, _, _, _, _, _, hp, _⟩) <;> cases hp) (.ofLoad memR_load (by simp)) rfl rfl
     (by decide)
 
 /-- The element size starts after the held read. -/
@@ -1739,7 +1743,7 @@ def readyC : RExpr := .op (.call (rv intTy) #[] (.mk intTy [] false true) false)
 theorem vm_rmw_held_drop (X : Ctx) (m : Mem) :
     Red X (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg heldP4) [], readyC]) m
       (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], readyC]) m :=
-  .vmCompoundDrop ⟨_, _, _, _, _, _, .hole [], .hole [], .here, by simp⟩
+  .vmCompoundDrop (.inl ⟨_, _, _, _, _, _, .hole [], .hole [], .here, by simp⟩)
 
 /-- The held read is a read-modify-write in progress, with its element
 size started too (`heldRead`): no call starts then. -/

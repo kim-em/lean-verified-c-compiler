@@ -74,6 +74,7 @@ def scN (B : List String) : ExprNode → Bool
   | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _ => scE B a && scE B b
   | .cond c a b => scE B c && scE B a && scE B b
   | .call f args _ _ => scE B f && scArgs B args
+  -- Every builtin, `__builtin_alloca` (`IsAlloca`) included: its operands.
   | .builtin _ args _ _ => scArgs B args
   | _ => true
 
