@@ -4093,3 +4093,20 @@ private def scopedBody (body : Stmt) : Bool :=
 #guard !scopedBody (.block #["b"] #[.vlaFree #["a"], .vlaAlloc "a" (rd "b" ulQ) 4])
 #guard scopedBody (.block #["b"] #[.vlaBound "b" i0, .vlaAlloc "a" (rd "b" ulQ) 4, .vlaFree #["a"]])
 #guard !scopedBody (.block #[] #[.vlaBound "b" i0])
+
+-- The holdback changes only the identifier of a type's refusal: a type
+-- the VLA recognisers admit is `slice.vla` (`typeReject`), in `checkTy`
+-- and `checkObjTy`, where it was `slice.type`; any other type outside the
+-- slice is still `slice.type`.
+#guard ((checkTy (at_ "t.c") "x" (ptrTo vlaN)).rejections.toList.map (·.id)) == ["slice.vla"]
+#guard ((checkTy (at_ "t.c") "x" ldQ).rejections.toList.map (·.id)) == ["slice.type"]
+#guard ((checkObjTy (at_ "t.c") "x" vlaN).rejections.toList.map (·.id)) == ["slice.vla"]
+#guard ((checkObjTy (at_ "t.c") "x" ldQ).rejections.toList.map (·.id)) == ["slice.type"]
+
+-- Units with no VLA keep their verdicts, of `Slice.check` and of
+-- `Typed.check` (which stays at `vla := false`): an accepted unit, and
+-- one refused for a `long double` call.
+#guard ids? "int g(int x) { return x + 1; } int f(int n) { int a[3]; a[0] = g(n); return a[0]; }" == some []
+#guard (elab? "int g(int x) { return x + 1; } int f(int n) { int a[3]; a[0] = g(n); return a[0]; }").any
+  VerifiedCC.Frontend.Typed.check
+#guard ids? "long double g(void); int f(void) { return (int)g(); }" == some ["slice.conv", "slice.type"]

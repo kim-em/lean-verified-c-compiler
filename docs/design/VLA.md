@@ -246,7 +246,17 @@ removing the refusals (pre-7b, section 10):
   refusing them, and a VM-aware `slice?` would change the types the
   existing proofs read (an lvalue of a VLA type would decay to a slice
   pointer). 7b turns the flag on in `Typed.check` together with the
-  proofs that cover the VLA statements. A
+  proofs that cover the VLA statements.
+  Left to 7b by pre-7b-4b, each an obligation of the lifting PR
+  (docs/C-SEMANTICS.md, *Lifting `slice.vla`*, items 6 to 10): a call of
+  a declared, undefined function with a VM parameter fails `Typed` with
+  `vla` (`usedDeclsOk` and `sliceSig` use `slice?`); a VM pointer in a
+  condition, `&&`, `||`, `?:`, a comma or `&` meets `Typed`'s non-VLA
+  arms; a VLA of structures or unions has no slice type (`vlaArr?`'s
+  elements are `elem?`'s); `checkGlobal` refuses the lifted global of a
+  `vmStatic` marker as `slice.type` (it does not use `liftedObject?`);
+  and `Typed.jumps` does not check a `vlaExit`'s jump against its
+  `break` and `continue` context. A
   bound expression has any promoted integer type (`int n` in `int
   a[n]`), not `size_t`: `Typed` states that, and the positivity and
   range check is on the promoted value before its conversion to the
