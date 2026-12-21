@@ -26,6 +26,7 @@ import TrackerTheorems.Logic.CallCond
 import TrackerTheorems.Logic.CallDiff
 import TrackerTheorems.Logic.CallEff
 import TrackerTheorems.Logic.CallN
+import TrackerTheorems.Logic.CallOp
 import TrackerTheorems.Logic.CallVal
 import TrackerTheorems.Logic.CallValR
 import TrackerTheorems.Logic.CallStop
@@ -34,7 +35,6 @@ import TrackerTheorems.Logic.CastCall
 import TrackerTheorems.Logic.Compat
 import TrackerTheorems.Logic.CompoundCall
 import TrackerTheorems.Logic.CompoundCallN
-import TrackerTheorems.Logic.CallOp
 import TrackerTheorems.Logic.Cond
 import TrackerTheorems.Logic.FnDecay
 import TrackerTheorems.Logic.InitStatic

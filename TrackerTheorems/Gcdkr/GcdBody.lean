@@ -76,6 +76,7 @@ theorem lDecl_body : lDecl.body = some lBody := by rfl
 theorem lDecl_type : lDecl.type = gFty := by rfl
 theorem lDecl_variadic : lDecl.type.variadic = false := by rfl
 theorem lBody_hasVolParam : hasVolParam lBody = false := by rfl
+theorem lBody_knr : lBody.knr = true := by rfl
 theorem lDecl_noreturn (L : Linked) : ¬ L.NoreturnFn lDecl := by
   intro h
   rcases h with h | ⟨h, -⟩ <;>
