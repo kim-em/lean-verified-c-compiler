@@ -3550,8 +3550,9 @@ theorem unproto_param_passed :
 A qualifier-only conversion out of the slice is refused by the type
 checks alone, not also as a type-changing pointer conversion
 (`Slice.sameButQuals`, `startsTC`), and it is still refused: the set of
-refused units is unchanged. A conversion that changes the type is still
-`slice.pun`, and an admitted qualifier-only one (`const`) stays in. -/
+refused units is unchanged. A byte member access through a conversion
+that changes the structure type is still `slice.pun`, and an admitted
+qualifier-only one (`const`) stays in. -/
 
 private def msgs? (src : String) : Option (List String) :=
   (elab? src).map fun p => (check p).toList.map (·.message)
@@ -3589,3 +3590,35 @@ private def puns : String := "struct S { char c; int i; }; struct S s; "
 #guard ids? "int f(void) { int x = 1; return *(volatile int *)&x; }" == some ["slice.type", "slice.type"]
 #guard ids? "int f(void) { int x = 1; int *p = &x; return **(int *volatile *)&p; }" == some ["slice.type", "slice.type"]
 #guard ids? "int f(void) { int x = 1; int *p = &x; return **(int *const *)&p + **(const int *const *)&p; }" == some []
+
+-- An aligned typedef's qualifier-only conversion, either way, is refused
+-- by the type checks (and the conversion check), not as `slice.pun`.
+private def alignedS : String :=
+  "typedef struct S { char c; int i; } S; typedef S SA __attribute__((aligned(16))); "
+#guard (ids? (alignedS ++ "S s; int f(void) { return ((SA *)&s)->c; }")).map
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
+#guard (ids? (alignedS ++ "SA t; int f(void) { return ((S *)&t)->c; }")).map
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (fun i => i == "slice.type" || i == "slice.conv"))) ==
+  some (false, true, true)
+
+-- `sameButQuals` compares array elements as well as bounds.
+private def dQ (q : Quals := {}) : QualType := .mk (.float .double) q none
+#guard sameButQuals (.array (.mk (.pointer (dQ)) {} none) (.fixed 2))
+  (.array (.mk (.pointer (dQ { volatile := true })) { const := true } none) (.fixed 2))
+#guard !sameButQuals (.array (dQ) (.fixed 2)) (.array (.mk (.float .float) {} none) (.fixed 2))
+#guard !sameButQuals (.array (.mk (.pointer (dQ)) {} none) (.fixed 2)) (.array (.mk (.pointer intQ) {} none) (.fixed 2))
+
+-- `startsTC` itself: a qualifier-only conversion from an in-slice
+-- `int *` to `const int *` is not type-changing (`identityConv`), nor
+-- one to `const volatile double *` from `double *` (outside the slice,
+-- `sameButQuals`); one from `int *` to `double *` is.
+private def dpQ (q : Quals := {}) : QualType := .mk (.pointer (dQ q)) {} none
+#guard !startsTC cipQ (ex (.var (.local "p")) ipQ)
+#guard !startsTC (dpQ { const := true, volatile := true }) (ex (.var (.local "p")) (dpQ))
+#guard startsTC (dpQ) (ex (.var (.local "p")) ipQ)
+
+-- A complex compound assignment names its complex computation type,
+-- though the frontend converts the left operand to `double`.
+#guard (msgs? "int f(void) { double _Complex z = 1.0; int x = 1; return x += z; }").map
+    (·.contains "a compound assignment computed in type 'double _Complex', outside integer arithmetic and floating + - * /") ==
+  some true

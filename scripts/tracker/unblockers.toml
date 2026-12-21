@@ -549,18 +549,20 @@ code = "slice.type"
 type = "\\b(long double|__int128)\\b"
 unblocker = "unsupported"
 
-# An array of float or double the slice refuses for its shape (an
-# incomplete array, `extern const double a[]`, or one of length 0, a GNU
-# extension, at any depth: a fixed, positive length of float or double,
-# const or not, is in since #869 and #870; volatile ones are volatile's,
-# above): arrays as objects, aggregates, not floats (#1034).
+# An array of float or double, or of pointers (to pointers, to arrays) to
+# them, the slice refuses for its shape (an incomplete array, `extern
+# const double a[]` used by `const double *f(void) { return a; }`, or one
+# of length 0, a GNU extension, at any depth: one of a fixed, positive
+# length is in since #869 and #870; volatile ones are volatile's, above):
+# arrays as objects, aggregates, not floats (#1034).
 [[rule]]
 code = "slice.type"
-type = "\\barray of ((const|restrict) )*(float|double)\\b"
+type = "\\barray of ((const|restrict) )*((pointer to|array of) ((const|restrict) )*)*(float|double)\\b"
 unblocker = "aggregates"
 
-# A floating type the slice still refuses by name: the trailing variadic
-# argument of a type outside the ABI's floating classes (#868).
+# A floating type the slice refuses by name: without the floats flag, a
+# trailing variadic argument of type double (#868; the floats slice
+# passes it, within the SSE argument limit, slice.call).
 [[rule]]
 code = "slice.type"
 type = "\\b(float|double)\\b"
@@ -659,7 +661,7 @@ unblocker = "gnu-ext"
 # for its pointee (sqlite3-shell's 'pointer to volatile unsigned int' to
 # 'pointer to void', and its 'pointer to pointer to a function type' to
 # 'pointer to void'; a 'pointer to const volatile double' converted to
-# _Bool or cast to its own type, #1034): the restricted type's unblocker, as the first
+# _Bool or to an integer, #1034): the restricted type's unblocker, as the first
 # match, so the catch-all below does not make it unclassified (each `also`
 # rule above that fits only appends its unblocker after the first match's).
 [[rule]]
@@ -671,6 +673,11 @@ unblocker = "volatile"
 code = "slice.conv"
 type = "\\ba function type\\b"
 unblocker = "fn-ptr"
+
+[[rule]]
+code = "slice.conv"
+type = "\\b_Atomic\\b"
+unblocker = "atomics"
 
 # A conversion from or to a float or double the check refuses (the
 # pointer conversions with a float or double pointee, Lua's, glibc-libm's
@@ -846,6 +853,14 @@ unblocker = "volatile"
 code = "slice.init"
 type = "\\b_Atomic\\b"
 unblocker = "atomics"
+
+# A subobject of an array (or a pointer to an array) of float or double,
+# or of pointers to them, refused for its shape, as slice.type's
+# (`struct S { double (*p)[]; } s = {0};`, #1034): aggregates.
+[[rule]]
+code = "slice.init"
+type = "\\barray of ((const|restrict) )*((pointer to|array of) ((const|restrict) )*)*(float|double)\\b"
+unblocker = "aggregates"
 
 [[rule]]
 code = "slice.init"

@@ -6148,12 +6148,12 @@ check("classify: a pointer conversion no typed rule claims is unclassified",
                    "is outside the slice", rules) == "unclassified")
 # A conversion between pointer types with a float or double pointee
 # counts under floats, not also the pointer fallback's unclassified (the
-# messages lean-cc gives for Lua, glibc-libm and sqlite3-shell; the check
-# takes pointer conversions of slice types, 'void *' included), and an
+# messages lean-cc gave for Lua, glibc-libm and sqlite3-shell before #869
+# and #870 admitted those pointers: historical inputs), and an
 # initialiser of a subobject of a type refused for its own reason under
 # that type's unblocker, not also the catch-all's aggregates (linux-lib's
 # lib/sort.c:296). Each single-feature type gets its own unblocker alone;
-# a type naming two features keeps both (volatile double); a pointer
+# a volatile double pointee is volatile's alone (#1034); a pointer
 # conversion with no typed cause is still the pointer fallback's,
 # unclassified since void-ptr was retired (linux-lib's identity cast,
 # before #808), and a structure subobject still aggregates.
@@ -6183,30 +6183,51 @@ check("classify_all: a float or double pointee conversion is floats only; a type
       and ca_("slice.init", SUBINIT_.format("a structure or union type")) == ["aggregates"])
 # #1034 (Codex #1016 round 4): floats is credited for a refused floating
 # type, not for a float or double beside a volatile pointee, an array
-# shape, or the words listing what the slice takes. The messages are
-# lean-cc's at this revision (checked by hand): a volatile pointee
-# converted to _Bool or cast to its own type, and a volatile pointee
-# subobject initialiser, are volatile's alone; an incomplete or
-# zero-length array of float or double is aggregates' (one of fixed
-# length is in the slice); a refused operation names the type it is
-# computed in, so one in long double is unsupported's and one in double
-# floats'; the named variadic double stays floats'; and the static fold
-# whose result is not unique (#1036) is floats'.
+# shape, or the words listing what the slice takes. Some messages are
+# lean-cc's at this revision, from source (marked "source"); the others
+# are classifier inputs in the intake's templates, synthetic or from the
+# floats-off path (the variadic double). A volatile or atomic pointee
+# converted to _Bool, an integer or another pointer, and a volatile
+# pointee subobject initialiser, are volatile's (atomics') alone; an
+# incomplete or zero-length array of float or double, or of pointers to
+# them, is aggregates' (one of fixed length is in the slice); a refused
+# operation names the type it is computed in, so one in long double is
+# unsupported's, one in a complex type complex's and one in double
+# floats'; the variadic double stays floats'; and the static fold whose
+# result is not unique (#1036) is floats'.
 CONV_ = "a {} from '{}' to '{}' is outside the slice (only conversions between integer and floating types, not to _Bool)"
 TOBOOL_ = ("a conversion to _Bool from '{}' to '_Bool' is outside the slice (only from an integer, floating or pointer "
            "type of the slice to _Bool)")
 OP_ = "{} computed in type '{}', outside integer arithmetic and floating + - * /"
 check("classify_all: #1034, floats only for a refused floating type",
+      # source: _Bool g(const volatile double *p) { return p; }
       ca_("slice.conv", TOBOOL_.format("pointer to const volatile double")) == ["volatile"]
       and ca_("slice.conv", CONV_.format("cast", "pointer to const volatile double",
                                          "pointer to const volatile double")) == ["volatile"]
-      and ca_("slice.conv", CONV_.format("cast", "pointer to const volatile double", "unsigned long")) == ["volatile"]
+      # source: unsigned long f(const volatile double *p) { return (unsigned long)p; }
+      and ca_("slice.conv", "a pointer-to-integer conversion from 'pointer to const volatile double' to 'unsigned long' "
+              "is outside the slice (only from a pointer to an object type of the slice to an integer type of the slice "
+              "other than _Bool)") == ["volatile"]
       and ca_("slice.conv", CONV_.format("cast", "a structure or union type", "int")) == ["aggregates"]
       and ca_("slice.conv", CONV_.format("conversion as if by assignment", "long double", "double")) == ["unsupported"]
       and ca_("slice.init", SUBINIT_.format("pointer to const volatile double")) == ["volatile"]
       and ca_("slice.init", SUBINIT_.format("_Atomic double")) == ["atomics"]
-      and ca_("slice.init", "the initialiser of 'x' folds a floating-point operation whose result is not unique, "
-              "outside the slice") == ["floats"]
+      # source: static const double x = 0.0 / 0.0;
+      and ca_("slice.init", "the initialiser of the global 'x' folds a floating-point operation whose result is "
+              "not unique, outside the slice") == ["floats"]
+      # source: extern double *a[]; double **f(void) { return a; }
+      and ca_("slice.type", ty_.format("array of pointer to double")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("array of const pointer to float")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("pointer to array of pointer to pointer to double")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("array of pointer to volatile double")) == ["volatile"]
+      and ca_("slice.type", ty_.format("array of pointer to a function type")) == ["fn-ptr"]
+      # source: struct S { double (*p)[]; } s = {0};
+      and ca_("slice.init", SUBINIT_.format("pointer to array of double")) == ["aggregates"]
+      and ca_("slice.init", SUBINIT_.format("pointer to array of pointer to float")) == ["aggregates"]
+      and ca_("slice.conv", TOBOOL_.format("pointer to _Atomic double")) == ["atomics"]
+      and ca_("slice.conv", PCONV_.format("pointer to _Atomic double", "pointer to double")) == ["atomics"]
+      # source: int f(void) { double _Complex z = 1.0; int x = 1; return x += z; }
+      and ca_("slice.expr", OP_.format("a compound assignment", "double _Complex")) == ["complex"]
       and ca_("slice.type", ty_.format("array of const double")) == ["aggregates"]
       and ca_("slice.type", ty_.format("array of float")) == ["aggregates"]
       and ca_("slice.type", ty_.format("array of array of const double")) == ["aggregates"]

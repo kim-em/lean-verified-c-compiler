@@ -736,6 +736,21 @@ def fltKind : ArithKind → Bool
   | .float | .double => true
   | _ => false
 
+/-- The type an operation of kind `k` is computed in, spelt for a
+diagnostic: the floating and complex kinds by their own names (the
+frontend's `ct` of a compound assignment is what the left operand is
+converted to, `double` for `x += z` with a `double _Complex z`, while the
+operation is complex, C17 6.3.1.8p1); an integer kind by `ty`, the type
+it is computed in (#1034). -/
+def ArithKind.showIn (k : ArithKind) (ty : QualType) : String :=
+  match k with
+  | .float => "float"
+  | .double => "double"
+  | .longDouble => "long double"
+  | .complexFloat => "float _Complex"
+  | .complexDouble => "double _Complex"
+  | _ => QualType.show ty
+
 /-- A floating comparison in `float` or `double` (`C.cmpFltOf`). -/
 def fltCmpKind : CmpKind → Bool
   | .float | .double => true
@@ -1387,15 +1402,16 @@ def wideChunk (ty : QualType) : Bool :=
   | some c => c.size != 1
   | none => false
 
-/-- Whether two types are the same but for qualifiers, at every depth of
-pointers and arrays (`double *` and `const volatile double *`; C17
-6.3.2.3p2 converts the one to the other): unlike `identityConv`, also
-of types outside the slice, so that a conversion that only adds
-qualifiers is not taken as changing the type (#1034). -/
+/-- Whether two types are the same but for their qualifiers (`Quals`:
+const, volatile, restrict and the GNU alignment), added or removed, at
+every depth of pointers and arrays, and for typedef names (`CType.same`
+below them): `double *` and `const volatile double *`, for one (C17
+6.3.2.3p2 converts the one to the other). Unlike `identityConv`, also of
+types outside the slice; `startsTC` uses it only there (#1034). -/
 def sameButQuals : CType → CType → Bool
   | .pointer (.mk a _ _), .pointer (.mk b _ _) => sameButQuals a b
   | .array (.mk a _ _) n, .array (.mk b _ _) m => sameButQuals a b && decide (n = m)
-  | a, b => a == b
+  | a, b => CType.same a b
 
 /-- Whether a start of the chain of pointer conversions `q` to `dst` (as
 `C.ptrConvQualOnly` follows it: pointer conversions, identity casts, the
@@ -1640,7 +1656,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .unary op k e, true =>
     (if intKind k || (op == .neg && fltKind k) then ok else
       reject "slice.expr" loc
-        s!"a unary operator computed in type '{QualType.show ty}', outside integer arithmetic and floating negation") ++
+        s!"a unary operator computed in type '{ArithKind.showIn k ty}', outside integer arithmetic and floating negation") ++
       checkExpr e (floats := true)
   | .logNot e, fl => checkExpr e (floats := fl)
   | .arith _ k a b _, false =>
@@ -1650,7 +1666,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .arith op k a b _, true =>
     (if intKind k || (fltKind k && fltOp op) then ok else
       reject "slice.expr" loc
-        s!"an arithmetic operator computed in type '{QualType.show ty}', outside integer arithmetic and floating + - * /") ++
+        s!"an arithmetic operator computed in type '{ArithKind.showIn k ty}', outside integer arithmetic and floating + - * /") ++
       checkExpr a (floats := true) ++ checkExpr b (floats := true)
   | .cmp _ k a b _, false =>
     -- The operands' type is named. After `checkExpr`'s early checks (a
@@ -1719,7 +1735,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     (if intKind k && isIntTy ct && compoundConvOk c₁ c₂ ||
         fltKind k && (QualType.flt? ct).isSome && fltOp op && c₁ == .usualArith && c₂ == .assign then ok else
       reject "slice.expr" loc
-        s!"a compound assignment computed in type '{QualType.show ct}', outside integer arithmetic and floating + - * /") ++
+        s!"a compound assignment computed in type '{ArithKind.showIn k ct}', outside integer arithmetic and floating + - * /") ++
     (if notBoolTy a.ty then ok else
       reject "slice.expr" loc "a compound assignment to a _Bool is outside the slice") ++
       checkExpr a (floats := true) ++ checkExpr b (floats := true)
@@ -1733,7 +1749,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .incDec _ _ a k ct _, true =>
     (if intKind k && isIntTy ct || fltKind k && (QualType.flt? ct).isSome then ok else
       reject "slice.expr" loc
-        s!"'++' or '--' computed in type '{QualType.show ct}', outside integer and floating arithmetic") ++
+        s!"'++' or '--' computed in type '{ArithKind.showIn k ct}', outside integer and floating arithmetic") ++
     (if notBoolTy a.ty then ok else
       reject "slice.expr" loc "'++' or '--' of a _Bool is outside the slice") ++ checkExpr a (floats := true)
   | .ptrIncDec _ _ a _, fl => checkNoVoidArith loc a ++ checkExpr a (floats := fl)
