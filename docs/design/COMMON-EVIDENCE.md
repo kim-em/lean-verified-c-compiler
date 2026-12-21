@@ -1102,7 +1102,7 @@ The interface's two premises are TRUST.md's, stated with this PR:
   `--wrap=x` link, for example, redirects a foreign reference to `x`
   while ours may still match.
 
-## 7. Obligation (b): one resolution pass in `linkWith`
+## 7. Obligation (b): the checker's resolution is one pass
 
 PR 1's `linkWith` recomputes `linkContributions cs` inside `keepsLabel`,
 `winningDef` and `commonResolved`, per label and per name.
@@ -1110,9 +1110,14 @@ PR 1's `linkWith` recomputes `linkContributions cs` inside `keepsLabel`,
 `seen.count`. The whole is cubic in a component's definitions, and the
 opaque component of a hosted link has thousands.
 
-PR 2 restructures `linkWith` so the resolution is computed once. This
-is a trusted change, for the coordinator's approval. One `LinkIndex`,
-built once per call, holds:
+**The checker's resolution is one pass, through `linkWithFast` with
+`linkWithFast_eq`** (settled item 17). The trusted `Link.linkWith` is
+unchanged, and the statements keep reading it. A new untrusted module,
+`VerifiedCC/Target/LinkWithFast.lean`, defines `linkWithFast` and
+proves `linkWithFast_eq : linkWithFast = Link.linkWith`, an
+unconditional function equality on complete results, errors and their
+order included. The checker calls `linkWithFast`, and its theorems
+rewrite by `linkWithFast_eq`. One index, built once per call, holds:
 
 * `names`: the distinct defined names, in order of first definition
   (one pass with a `Std.HashSet`, the order `eraseDups` gives today);
@@ -1130,9 +1135,9 @@ built once per call, holds:
   `c.labels.contains` per common today), and per component the names it
   defines by a regular row (read by erasure's per-label test).
 
-The indexed versions of `keepsLabel`, `eraseWith`, `winningDef`,
-`commonResolved`, `commonAllocs` and `commonBaseErrors` are new
-definitions (`…Idx`), beside PR 1's, and the `multiplyDefined`,
+Indexed versions of `keepsLabel`, `eraseWith`, `winningDef`,
+`commonResolved`, `commonAllocs` and `commonBaseErrors` are defined in
+that module, and its `multiplyDefined`,
 `undefinedRef` and `noArity` passes and the symbols read the index.
 Every list they build follows the order today's code gives, never
 hash-table iteration order:
@@ -1146,17 +1151,20 @@ hash-table iteration order:
   8), ("a", 16), ("z", 8)]` it emits `commonBase "z"` then `commonBase
   "a"`, and an exact-list `LinkTests` case pins that list.
 
-So the pieces, symbols and errors come out in today's order.
+So the pieces, symbols and errors come out in the order `linkWith`
+gives.
 
-The PR 1 definition is kept as `LinkWithFacts.linkWithRef` (untrusted),
-**with its helpers**: the reference path calls PR 1's `keepsLabel`,
-`eraseWith`, `winningDef`, `commonResolved`, `commonAllocs` and
-`commonBaseErrors`, kept unchanged under their names, never the
-indexed ones. So a regression in an indexed helper is on one side of
-the equality only. A theorem, `linkWith_eq_ref : linkWith = linkWithRef`,
-states equality on complete results, errors included. The existing
-`LinkWithFacts` and `PieTransfer.Commons` proofs are moved onto it by
-rewriting, and the PR 1 tests stay unchanged.
+The reference is the trusted `linkWith` itself, with its own helpers,
+so a regression in an indexed helper is on one side of the equality
+only (round 4's P2-4, settled by construction). The existing
+`LinkWithFacts` and `PieTransfer.Commons` proofs and the PR 1 tests are
+unchanged.
+
+**Runtime callers.** Every runtime call of `Link.link` or
+`Link.linkWith` either moves to `linkWithFast` or does not run on
+corpus-sized input; the PR lists them (`ImageCheck.modelWith`'s opaque
+`link`, today's code, unchanged; the common path's `linkWithFast`; the
+test fixtures, all small).
 
 `Linked.resolution` and `Linked.providerDef` keep their definitions, so
 the statements are unaffected. They scan `Linked.inputs` per query. The
@@ -1171,18 +1179,18 @@ cs).filter (·.2.name = n)` and `effectiveContributions w` restricted
 to `n`), and the index's provider lookup equal to `L.providerDef n`,
 so the provider comparison is about the full row, size included.
 
-**Measurement.** The PR reports wall time for the complete `linkWith`
-call beside `Link.link`'s, on the same components:
+**Measurement.** The PR reports wall time for the complete
+`linkWithFast` call beside `Link.link`'s, on the same components:
 
 * the largest program of the tracker corpus, linked hosted with its
   libc inputs, through the opaque path (its opaque component's
   definition count is reported);
-* synthetic links that reach resolution, timed on the indexed
-  `linkWith` at full size, and, against `linkWithRef` (the only
-  common-aware reference, with PR 1's cubic helpers), at a calibrated
-  smaller size (2,000 regular definitions and 200 common names; the
-  reference's per-name `linkInputs` makes the full size impractical),
-  with `linkWith_eq_ref` covering the results at scale:
+* synthetic links that reach resolution, timed on `linkWithFast` at
+  full size, and, against `Link.linkWith` (the only common-aware
+  reference, cubic), at a calibrated smaller size (2,000 regular
+  definitions and 200 common names; the reference's per-name
+  `linkInputs` makes the full size impractical), with `linkWithFast_eq`
+  covering the results at scale:
   * a common-heavy link: 20,000 distinct regular definitions in one
     component, and 2,000 names each with a common request in a second
     component and a weak labelled row in a third (a component may not
@@ -1202,7 +1210,7 @@ call beside `Link.link`'s, on the same components:
   `checkFileCommons` stage after `linkWith` (phase 4's index and
   comparisons) on its 2,000 names, reported beside the link.
 
-The bound to meet is `linkWith` no slower than twice `Link.link` on the
+The bound to meet is `linkWithFast` no slower than twice `Link.link` on the
 corpus link (an all-regular input, where both run). The parts of `Link.link` that `linkWith` shares (`sortBy`,
 `wfErrors`, the duplicate-label scan) keep their current cost; the
 measurement covers them, and obligation (b) is met by the measurement
@@ -1524,7 +1532,7 @@ on its file type (`commonShared`):
 * The legacy gate: a labelled common with a conflicting `get:1` contract
   through `checkFile` reports both `arity` and `commonEntry`.
 * `hasCheckedBytes` of a common-only unit.
-* `linkWith_eq_ref`, the PR 1 tests unchanged, and the measurement of
+* `linkWithFast_eq`, the PR 1 tests unchanged, and the measurement of
   section 7.
 
 ## 10. Probes (GNU ld 2.41, GNU as 2.41, GCC 11.5)
