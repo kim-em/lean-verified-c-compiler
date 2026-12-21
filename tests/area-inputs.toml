@@ -11,19 +11,22 @@
 # head's, which the gate at B checked; if the PR's changes miss them, they
 # are main's, and main is green. So each list here must over-approximate:
 # a file a check or area reads, or whose change can alter its result, must
-# be in it. When in doubt, list more; an entry without a careful list
-# takes every file ("**").
+# be in it. That covers the parts a rule here ignores, too (lines outside
+# an area's block, modules outside a closure): they must not affect C in
+# the merge either, which is why those rules also read the merge. When in
+# doubt, list more; an entry without a careful list takes every file
+# ("**").
 #
 # regate_plan.py reads this file at each revision it is given and joins
 # the versions. Entries ([[check]] and [[area]] tables; the subset of TOML
 # that scripts/tracker/tomlsubset.py reads, so Python 3.7 to 3.10 work too):
 #   name      the check's name, or the area's name in run.sh's area_list
-#             (at each revision that has this file, every area there has
-#             exactly one entry here and there is no other, and no area is
-#             listed twice: regate_plan.py checks the names it can read and
-#             refuses an item it cannot; a --manifest override is not
-#             checked, and `plan` runs every area of the merge's run.sh
-#             that no entry names);
+#             (at each revision named that has this file, every area there
+#             has exactly one entry here and there is no other, and no area
+#             is listed twice: regate_plan.py checks the names it can read
+#             and refuses an item it cannot; the merge `plan` reads is not
+#             checked so, nor is a --manifest override, and `plan` runs
+#             every area of the merge's run.sh that no entry names);
 #   paths     globs (`**` any number of directories, `*` within one) of the
 #             files that are inputs;
 #   exclude   globs taken out of `paths`;
@@ -34,7 +37,7 @@
 #             matches `lean_paths`;
 #   closure_lists
 #             files whose lines' first words are more roots (the theorem
-#             lists);
+#             lists; a word naming a Lake target adds that target's roots);
 #   closure_files
 #             globs of Lean files whose imports are more roots; the files
 #             themselves are in the closure (inputs if the globs admit them);
@@ -46,12 +49,6 @@
 #             .lean paths a script names);
 #   lean_paths
 #             globs of .lean files that are inputs even outside the closure;
-#   comment_lean
-#             true: a change to a .lean file that only changes the text of
-#             line comments, or of ordinary block comments that end their
-#             line, with no line added or removed, does not count (for
-#             checks that only elaborate the Lean; regate_plan.py's
-#             docstring has the exact rule). Without it every change counts;
 #   runsh_whole
 #             true (areas): every change to tests/run.sh counts. Without
 #             it, a change counts only if it touches the area's block or a
@@ -71,7 +68,6 @@
 name = "build"
 paths = ["**"]
 exclude = ["**/*.md", "tests/statement-deps/**", ".github/**"]
-comment_lean = true
 
 # scripts/check-axioms.sh: the theorems' axioms, after the build, so the
 # build's inputs and the script's lists.
@@ -79,7 +75,6 @@ comment_lean = true
 name = "ax"
 paths = ["**"]
 exclude = ["**/*.md", "tests/statement-deps/**", ".github/**"]
-comment_lean = true
 
 # scripts/statement-deps.sh: the constants the statements depend on, in the
 # import closure of the theorem lists' modules and of the tool's own
@@ -92,19 +87,22 @@ paths = ["**"]
 exclude = ["**/*.md", ".github/**"]
 closure_lists = ["scripts/main-theorems.txt", "scripts/main-statements.txt"]
 closure_files = ["scripts/StatementDeps.lean"]
-comment_lean = true
 
 # tests/mutation_check_test.py: it reads every .lean file of the
 # repository as raw text (golden directory included), every mutation's
 # file and named test (after building the test modules, so the build's
-# inputs), the pins and the mutation scripts: everything but the
-# documents and the golden files. Comments count: the raw scan sees them.
-# docs/design/MUTATIONS.md is a conservative inclusion.
+# inputs), the pins and the mutation scripts. So every file but the
+# Markdown documents and the golden files (tests/statement-deps/), except
+# that every .lean file counts, there too, and so does
+# docs/design/MUTATIONS.md. Comments count: the raw scan sees them.
+# docs/design/MUTATIONS.md is a conservative inclusion; it follows a
+# tracked .lean link to any file (symlinks).
 [[check]]
 name = "mct"
 paths = ["**"]
 exclude = ["**/*.md", "tests/statement-deps/**"]
 include = ["docs/design/MUTATIONS.md", "**/*.lean"]
+symlinks = true
 
 # The documents' anchors (scripts/doc_anchors.py): it scans every Markdown
 # file under docs/ and at the top, and reads the anchors of every Markdown
@@ -165,13 +163,14 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 # The pipefail lint reads every tracked shell script of the repository
 # (and more: everything but the documents and the goldens), run.sh
 # whole. Like every area, it runs after run.sh's preflight check that
-# lean-cc is built, so lean-cc's closure counts too.
+# lean-cc is built, so what the test scripts build counts too
+# (closure_auto: lean-cc's root at each revision, among others).
 [[area]]
 name = "pipefail"
 paths = ["**"]
 exclude = ["**/*.md", "tests/statement-deps/**"]
 include = ["**/*.sh"]
-closure = ["Driver.Main"]
+closure_auto = true
 runsh_whole = true
 
 # The scripts area runs the mutation harness's unit tests (which read
@@ -259,13 +258,13 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 # tests/workflow_check.py reads .github/workflows (the pinned container
 # blocks of ci.yml and nightly.yml, and more) and run.sh whole: everything
-# but the documents and the goldens, with lean-cc's closure for the
+# but the documents and the goldens, with closure_auto for the
 # preflight check.
 [[area]]
 name = "workflows"
 paths = ["**"]
 exclude = ["**/*.md", "tests/statement-deps/**"]
-closure = ["Driver.Main"]
+closure_auto = true
 runsh_whole = true
 
 [[area]]

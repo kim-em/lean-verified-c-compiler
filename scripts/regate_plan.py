@@ -6,13 +6,15 @@
 Usage: python3 -I scripts/regate_plan.py changed CHECK BASE HEAD [--repo DIR] [--manifest FILE]
        python3 -I scripts/regate_plan.py plan BASE HEAD MAIN [--merge MERGE] [--repo DIR] [--manifest FILE]
        python3 -I scripts/regate_plan.py --selftest
-(Python 3.7 or later; Git 2.40 or later, for `git merge-tree --write-tree`
-and `--attr-source`.
+(Python 3.7 or later; Git 2.43 or later, for `git merge-tree --write-tree`
+and `--attr-source`; plan checks the version.)
 DIR is the repository, a checkout or a bare one; by default the one
 holding the current directory. Files are read at the revisions named,
 never from a working tree. `plan` has git merge HEAD and MAIN itself,
-with HEAD's .gitattributes and the repository's configuration (merge
-drivers, rename settings), writing objects into its store.)
+with HEAD's .gitattributes and the repository's configuration (rename
+settings), writing objects into its store; when a merge driver is
+configured (merge.*.driver, whose command may read whatever checkout git
+runs in), it needs --merge instead.)
 
 The inputs of each check and of each tests/run.sh area are listed in
 tests/area-inputs.toml; its header gives the format. Without --manifest,
@@ -33,7 +35,7 @@ ancestor of both. dH and dM are the files each side changed since BASE.
 The merge is MERGE, which must be a commit whose parents are HEAD and
 MAIN in that order. Without --merge it is git's own merge of the two
 (`git merge-tree --write-tree`), and a merge git cannot make by itself is
-an error. The command prints one line per step:
+an error. The command prints one line per step, then its evidence:
 
   full=need|skip (...)    R0: a pin differs from BASE at HEAD, MAIN or the
                           merge: lake-manifest.json's or lean-toolchain's
@@ -50,14 +52,16 @@ an error. The command prints one line per step:
   docs=need|skip (...)    R5: scripts/doc_anchors.py.
   areas=A,B,...|none      R4: the areas of the merge's tests/run.sh to run
                           (`tests/run.sh --only A,B,...`). An area with no
-                          manifest entry is always named.
+                          manifest entry is always named; no area may be
+                          called none.
 
 Each check line says need when both dH and dM changed one of its inputs.
 R1: every path git reports as conflicted when it merges HEAD and MAIN
 itself, and every path in which MERGE differs from that merge, counts as
 changed on both sides. When git's merge has a conflict (some conflicts
 name no file), every path either side or the merge changed counts on
-both instead. A path in which the merge
+both instead (a line "conflicted merge: ..." says so). A path in which
+the merge
 differs from MAIN and that dH lacks (a file git moved into a directory
 HEAD renamed, say) counts as changed on HEAD's side, and the same the
 other way round. The standalone content checks other than these (the
@@ -72,41 +76,42 @@ merge equal HEAD's, which the gate at BASE checked. If HEAD's side
 changes none of them, they equal MAIN's, and main is green. So only a
 check whose inputs both sides changed can change its verdict. This holds
 as far as tests/area-inputs.toml over-approximates what each check
-reads, which is the point to trust and to review. A gate that skips a
+reads, the parts its rules ignore included: lines outside an area's
+block and modules outside a closure must not affect the check in the
+merge either (so those rules read the merge as well as the tips). That
+is the point to trust and to review. A gate that skips a
 step should keep this script's output as its evidence.
 
 What counts as a changed input of an entry:
   - tests/run.sh, for an area: if the entry says `runsh_whole`, any
     change; otherwise a change whose deleted or inserted lines lie in the
-    area's block (`if area NAME; then` to `fi # NAME`, or the guarded loop
-    `for h in A B; do` / `area "$h" || continue` to `done`), or outside
-    every block (the shared setup), which counts for every area. So does
-    a mode change, a change git shows no lines for, a change counted by
-    R1, and any change when the blocks at either end are not well formed.
-    This rule comes before the globs;
+    area's block (`if area NAME; then` to `fi # NAME`; a compound guard
+    `if area A || area B; then` to its `fi`, whose lines are each of its
+    areas'; or the guarded loop `for h in A B; do` / `area "$h" ||
+    continue` to `done`), or outside every block (the shared setup),
+    which counts for every area. Openers and closers count only as shell
+    code at the top level, not in quotes, comments or here-documents. So
+    does a mode change, a change git shows no lines for, a change counted
+    by R1, and any change when the blocks at either end are not well
+    formed. A side's lines are read both from BASE to its tip and from the
+    other tip to the merge (the other side can move a block to another
+    area). This rule comes before the globs;
   - otherwise a path that matches `include`, or matches `paths` and no
     `exclude`;
   - for an entry with a closure (`closure`, `closure_lists`,
     `closure_files`, `closure_auto`), a .lean file counts only if its
     module is in the import closure of the roots, or the file matches
-    `lean_paths`, or (`closure_auto`) the test scripts name it. The import
+    `lean_paths`, or (`closure_auto`) the test scripts name it. A
+    closure list's word that names a Lake target adds that target's roots
+    (every module, for globs or an unreadable lakefile.toml). The import
     lines are read at every revision named, joined. An import of another
     package's module is not followed. A header this script cannot read,
     or a link where Lake looks for sources, makes the closure every
     module;
-  - with `comment_lean`, a .lean file whose change is only in comments
-    does not count. That is decided conservatively: the two versions
-    must be equal once the text of each line comment, and the inside of
-    each ordinary block comment that ends its line, are taken out, with
-    the line breaks kept. So no token changes line or column. Doc
-    comments (`/--`, `/-!`), the comment delimiters, string, character
-    and raw-string literals and «names» all count as code. A file with
-    an interpolated string (`!"`), or one the scan cannot read, counts as
-    changed. So does a file some Lean file names (`X.lean`) or that may
-    itself read source (`readFile`, `getFileMap`, ...), and every file
-    when some Lean code (outside comments) may see comments: source maps
-    or syntax trivia (`getTrailing`, `SourceInfo`, ...), at any revision
-    named. This is for checks that only elaborate the Lean;
+  - a .lean file's change counts even if it only touches comments: Lean
+    can observe comments (custom tokens containing `--`, source
+    positions, `Syntax.reprint`, reading the file), so that cannot be
+    decided soundly here;
   - with `symlinks`: when the tree has a symbolic link at any revision,
     every path (a link can lead anywhere).
 """
@@ -248,7 +253,7 @@ def toml_loads(s, label):
 
 
 KEYS = {"name": str, "paths": list, "exclude": list, "include": list, "closure": list, "closure_lists": list,
-        "closure_files": list, "closure_auto": bool, "lean_paths": list, "comment_lean": bool, "runsh_whole": bool,
+        "closure_files": list, "closure_auto": bool, "lean_paths": list, "runsh_whole": bool,
         "symlinks": bool}
 GLOB_KEYS = ("paths", "exclude", "include", "lean_paths", "closure_files")
 CLOSURE_KEYS = ("closure", "closure_lists", "closure_files", "closure_auto")
@@ -316,8 +321,12 @@ def area_list(s):
     m = re.search(r"^area_list=\(\n(.*?)^\)", s or "", re.M | re.S)
     if not m:
         raise PlanError("tests/run.sh: no area_list")
-    if len(re.findall(r"\barea_list(?:\+?=|\[[^\]]*\]\+?=)", s)) != 1 or re.search(r"\b(?:unset|declare|readarray|mapfile)\b[^\n]*\barea_list\b", s):
-        raise PlanError("tests/run.sh: area_list is assigned or changed outside its declaration")
+    _, kept, _, ok = shell_scan(s)
+    if not ok:
+        raise PlanError("tests/run.sh: a quote or here-document is left open")
+    rest = kept[:m.start()] + kept[m.end():]
+    if re.sub(r"\$\{area_list\[@\]\}", "", rest).count("area_list"):
+        raise PlanError('tests/run.sh: area_list is used other than as "${area_list[@]}" outside its declaration')
     out = []
     for l in m.group(1).splitlines():
         if not l.strip() or l.strip().startswith("#"):
@@ -325,6 +334,8 @@ def area_list(s):
         mm = re.fullmatch(r'\s*"([a-z-]+): [^"$`\\]*"\s*', l)
         if not mm:
             raise PlanError(f"tests/run.sh: an area_list item this script cannot read: {l.strip()[:60]!r}")
+        if mm.group(1) == "none":
+            raise PlanError("tests/run.sh: an area named none (plan's word for no area)")
         out.append(mm.group(1))
     return out
 
@@ -412,38 +423,21 @@ def skip_trivia(s, i):
 CHAR_LIT = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'\n])'")
 
 
-def scan_lean(s, compare=True):
-    """S with comments masked. COMPARE: for comment_only, where only text
-    that cannot move or change a token is masked: the text of a line
-    comment, and the inside of an ordinary block comment that ends its
-    line (its line breaks kept, so no token changes line or column).
-    Doc comments (`/--`, `/-!`) and everything else are kept as they are.
-    Otherwise (to find commands): every comment and literal becomes a
-    space. Raises ScanError where the scan is not exact (an interpolated
-    string, when COMPARE; anything unterminated)."""
+def scan_lean(s):
+    """S with every comment and literal blanked (line breaks kept), to find
+    commands. Raises ScanError on anything unterminated."""
     out, i, n = [], 0, len(s)
     while i < n:
         c = s[i]
         if s.startswith("--", i):
             j = s.find("\n", i)
-            j = n if j < 0 else j
-            out.append("--" if compare else " ")
-            i = j
+            i = n if j < 0 else j
+            out.append(" ")
         elif s.startswith("/-", i):
             j = block_end(s, i)
-            body = s[i:j]
-            k = s.find("\n", j)
-            rest = s[j:n if k < 0 else k].strip()
-            if not compare:
-                out.append(" " + "\n" * body.count("\n"))
-            elif body.startswith(("/--", "/-!")) or not (rest == "" or rest.startswith("--")):
-                out.append(body)
-            else:
-                out.append("/-" + "\n" * body.count("\n") + "-/")
+            out.append(" " + "\n" * s.count("\n", i, j))
             i = j
         elif c == '"' or (c == "r" and re.match(r'r#*"', s[i:i + 256]) and (i == 0 or not ID_CHAR.match(s[i - 1]))):
-            if compare and i > 0 and s[i - 1] == "!":
-                raise ScanError("an interpolated string")
             if c == "r":
                 hashes = re.match(r'r(#*)"', s[i:i + 256]).group(1)
                 j = s.find('"' + hashes, i + 2 + len(hashes))
@@ -462,32 +456,21 @@ def scan_lean(s, compare=True):
                         break
                     else:
                         j += 1
-            out.append(s[i:j] if compare else " " + "\n" * s.count("\n", i, j))
+            out.append(" " + "\n" * s.count("\n", i, j))
             i = j
         elif c == "'" and (i == 0 or not ID_CHAR.match(s[i - 1])) and CHAR_LIT.match(s, i):
-            j = CHAR_LIT.match(s, i).end()
-            out.append(s[i:j] if compare else " ")
-            i = j
+            i = CHAR_LIT.match(s, i).end()
+            out.append(" ")
         elif c == "«":
             j = s.find("»", i)
             if j < 0:
                 raise ScanError("unterminated «name»")
-            out.append(s[i:j + 1] if compare else " " + "\n" * s.count("\n", i, j))
+            out.append(" " + "\n" * s.count("\n", i, j))
             i = j + 1
         else:
             out.append(c)
             i += 1
     return "".join(out)
-
-
-def comment_only(old, new):
-    """Whether OLD and NEW (one .lean file's texts; None: absent) differ only in masked comment text."""
-    if old is None or new is None or has_bad_utf8(old) or has_bad_utf8(new):
-        return False
-    try:
-        return scan_lean(old) == scan_lean(new)
-    except ScanError:
-        return False
 
 
 NAME_PART = r"(?:«[^»]*»|[^\W\d][^\s.«»()\[\]{},:;\"`@#$%^&*+=<>|\\/~-]*)"
@@ -501,7 +484,9 @@ def name_parts(name):
 
 def header(s, i=0):
     """(imports, end) of the Lean header at I of S; imports is None when a
-    name does not end at a blank or a comment."""
+    name does not end at a blank, a comma or a comment. (A comma is no
+    part of a Lean name, and the header ends there: Lean imports the
+    names before it, as for the Python `import re, sys` of a here-document.)"""
     out = []
     while True:
         i = skip_trivia(s, i)
@@ -517,20 +502,22 @@ def header(s, i=0):
         if m:
             i = skip_trivia(s, m.end())
         m = NAME.match(s, i)
-        if not m or not re.compile(r"\s|/-|--|\Z").match(s, m.end()):
+        if not m or not re.compile(r"\s|/-|--|,|\Z").match(s, m.end()):
             return None, i
         out.append(name_parts(m.group(0)))
         i = m.end()
+        if s.startswith(",", i):
+            return out, i
 
 
 def imports_of(s):
     """The modules S's header imports, or None if the header cannot be
-    read: a name that does not end at a blank or a comment, or an `import`
+    read: a name that does not end at a blank, a comma or a comment, or an `import`
     command (outside comments and literals) after where the reading
     stopped."""
     try:
         out, i = header(s)
-        if out is None or ANY_IMPORT.search(scan_lean(s[i:], compare=False)):
+        if out is None or ANY_IMPORT.search(scan_lean(s[i:])):
             return None
     except ScanError:
         return None
@@ -594,14 +581,6 @@ def target_roots(lf):
 
 
 PREREQ_KEYS = ("needs", "extraDepTargets")
-# Lean that can read source text, its own or another file's.
-SOURCE_READ = re.compile(r"\b(?:getFileMap|getInputContext|getFileName|include_str|readFile|readBinFile|IO\.FS\.lines|"
-                         r"IO\.FS\.Handle|FileMap)\b")
-
-
-# Lean that can see comments from anywhere: source maps, syntax trivia.
-TRIVIA_API = re.compile(r"\b(?:getTrailing|getLeading|SourceInfo|getHeadInfo|getTailInfo|getFileMap|getInputContext|"
-                        r"getFileName|FileMap|include_str)\b")
 
 
 class Graph:
@@ -612,9 +591,6 @@ class Graph:
         self.unknown = set()  # modules whose header could not be read
         self.closures = {}  # Side.closure's, shared by the sides
         self.imports = {}  # blob to imports_of
-        self.mentions = set()  # the .lean file names Lean text names
-        self.readers = set()  # the .lean files that may read Lean source
-        self.trivia = False  # some Lean code may see comments (source maps, syntax trivia)
         self.lake = []
         self.wide = False  # a link Lean or Lake may follow: every module counts
         for r in revs:
@@ -636,16 +612,6 @@ class Graph:
             for (p, o), t in zip(ent, texts):
                 if o not in self.imports:
                     self.imports[o] = imports_of(t)
-                    self.mentions.update(posixpath.basename(x) for x in LEAN_PATH.findall(t))
-                    if SOURCE_READ.search(t):
-                        self.readers.add(p)
-                    if TRIVIA_API.search(t):
-                        try:
-                            code = scan_lean(t, compare=False)
-                        except ScanError:
-                            code = t
-                        if TRIVIA_API.search(code):
-                            self.trivia = True
                 imps = self.imports[o]
                 for m in modules_of(p, dirs):
                     self.files.setdefault(m, set()).add(p)
@@ -677,7 +643,6 @@ LAKE_BUILD = re.compile(r"(?<![\w.-])lake\b(?!/)([^\n;&|]{0,80}?)(?<=[\s\"',])bu
 EMBEDDED_IMPORT = re.compile(r"^[ \t]*(?:module|(?:(?:public|meta|private)[ \t]+)*import)\b", re.M)
 MODULE_WORD = re.compile(r"(?<![\w.])[A-Z][\w']*(?:\.[\w']+)+")
 LEAN_PATH = re.compile(r"[\w./-]+\.lean\b")
-MESSAGE = re.compile(r"\b(?:echo|printf|fail|pass|skip)\s+([\"'])")
 # The unit tests of the tools (tests/*_test.py, tests/workflow_check.py)
 # are run by the scripts, tracker and workflows areas, which have no
 # automatic closure: scripts and tracker take every Lean file, and
@@ -687,16 +652,11 @@ SCRIPT_FILE = re.compile(r"tests/(?!(?:[^/]*_test|workflow_check)\.py\Z).*\.(?:s
 
 def not_a_build(before):
     """Whether `lake ... build` after BEFORE (the text before it on its
-    line) is no build of this package: in a shell comment, inside a
-    message's quoted text, or run.sh's lake_run (the lake area's scratch
+    line, from shell_scan's CODE for a shell script) is no build of this
+    package: in a comment, or run.sh's lake_run (the lake area's scratch
     package) in the same command."""
     if before.lstrip().startswith("#"):
         return True
-    m = None
-    for m in MESSAGE.finditer(before):
-        pass
-    if m and before.count(m.group(1), m.end()) % 2 == 0 and "$(" not in before[m.end():] and "`" not in before[m.end():]:
-        return True  # the message's string is still open, and no command substitution
     return bool(re.search(r"\blake_run\s+(?:\S+\s+)*$", re.split(r";|&&|\|\|", before)[-1]))
 
 
@@ -710,9 +670,10 @@ def auto_roots(repo, graph):
     target's roots (every module, for a library with `globs`), a module
     (`+M`, whatever target has its name), the `defaultTargets` for a bare
     one, and every module for an argument it cannot classify (a variable,
-    an unknown word) or defaults it cannot resolve. Not counted: one in a
-    shell comment, in a message's quoted text (outside a command
-    substitution), or in the lake area's scratch package (lake_run). The
+    an unknown word, quoted text) or defaults it cannot resolve. Not
+    counted: one in a comment, inside a shell script's quoted text
+    (outside a command substitution), or in the lake area's scratch
+    package (lake_run). The
     files are the .lean files a script names by path. A test script is a
     .sh or .py file under tests/, run.sh included, but not the tools' unit
     tests (the end-to-end areas run neither them nor a script under
@@ -742,10 +703,15 @@ def auto_roots(repo, graph):
             imps = imports_of(t)
             roots |= mods if imps is None else set(imps)
         scripts = [(p, o) for p, (mode, o) in tree.items() if SCRIPT_FILE.match(p)]
-        for t in repo.blobs([o for _, o in scripts]):
-            t = t.replace("\\\n", " ")
-            for m in LAKE_BUILD.finditer(t):
-                if not_a_build(t[t.rfind("\n", 0, m.start()) + 1:m.start()]):
+        for (p, _), t in zip(scripts, repo.blobs([o for _, o in scripts])):
+            t = t.replace("\\\n", "  ")
+            look = t
+            if p.endswith(".sh"):
+                look, _, _, ok = shell_scan(t)  # quoted text (messages) and comments do not build
+                if not ok:
+                    look = t
+            for m in LAKE_BUILD.finditer(look):
+                if not_a_build(look[look.rfind("\n", 0, m.start()) + 1:m.start()]):
                     continue
                 words = []
                 for w in re.split(r"[\s\"',\[(]+", re.split(r"\s\d*$", m.group(2).rstrip())[0] if re.search(r"\s\d+$", m.group(2).rstrip()) else m.group(2)):
@@ -797,161 +763,187 @@ def auto_roots(repo, graph):
 SH_KEYWORDS = {"if", "then", "else", "elif", "fi", "case", "esac", "for", "while", "until", "do", "done"}
 
 
-def shell_keywords(lines):
-    """For each line, the reserved words at a command's start, in order
-    (outside quotes, command substitutions, comments and here-documents);
-    None at the end if one of those is left open."""
-    out, stack, pending, doc = [], [], [], None
-    for l in lines:
-        kws = []
-        if doc is not None:
-            if (l.lstrip("\t") if doc[1] else l) == doc[0]:
-                doc = None
-            out.append(kws)
-            continue
-        i, n, start, word = 0, len(l), True, ""
-
-        def end_word():
-            nonlocal start, word
-            if word:
-                if start and word in SH_KEYWORDS:
-                    kws.append(word)
-                    start = word in ("then", "else", "elif", "do", "if", "while", "until")
-                else:
-                    start = False
-            word = ""
-        while i < n:
-            c = l[i]
-            top = stack[-1] if stack else None
-            if top == "'":
-                if c == "'":
-                    stack.pop()
-                i += 1
-            elif top == "`":
-                if c == "\\":
-                    i += 2
-                    continue
-                if c == "`":
-                    stack.pop()
-                i += 1
-            elif top == '"':
-                if c == "\\":
-                    i += 2
-                elif c == '"':
-                    stack.pop()
-                    i += 1
-                elif l.startswith("$(", i):
-                    stack.append(["(", 0])
-                    i += 2
-                elif c == "`":
-                    stack.append("`")
-                    i += 1
-                else:
-                    i += 1
-            else:  # code: the top level, or inside $( )
-                sub = isinstance(top, list)
-                if c in "'\"`":
-                    stack.append(c)
-                    word += "q"
-                    i += 1
-                elif c == "\\":
-                    word += "q"
-                    i += 2
-                elif c == "#" and not word and (i == 0 or l[i - 1] in " \t;&|()"):
-                    break
-                elif l.startswith("$(", i):
-                    stack.append(["(", 0])
-                    word += "v"
-                    i += 2
-                elif c == "$" and l.startswith("${", i):
-                    j = l.find("}", i)
-                    word += "v"
-                    i = n if j < 0 else j + 1
-                elif sub and c == "(":
-                    top[1] += 1
-                    i += 1
-                elif sub and c == ")":
-                    if top[1]:
-                        top[1] -= 1
-                    else:
-                        stack.pop()
-                    i += 1
-                elif sub:
-                    i += 1
-                elif l.startswith("<<<", i):
-                    end_word()
-                    i += 3
-                elif l.startswith("<<", i):
-                    m = re.match(r"<<(-?)\s*(['\"]?)([\w.-]+)\2", l[i:])
-                    if m:
-                        pending.append((m.group(3), bool(m.group(1))))
-                        i += m.end()
-                    else:
-                        i += 2
-                    end_word()
-                elif c in ";&|(){}":
-                    end_word()
-                    start = True
-                    i += 1
-                elif c.isspace():
-                    end_word()
-                    i += 1
-                else:
-                    word += c
-                    i += 1
-        if not stack:
-            end_word()
-            if pending:
+def shell_scan(text):
+    """(code, kept, starts, ok) for the shell script TEXT, each the same
+    length as TEXT with its line breaks: CODE keeps what the shell runs as
+    code (at the top or inside a command substitution), quoted text as `q`,
+    comments and here-document bodies as blanks; KEPT is TEXT with only its
+    comments and here-document bodies blanked. STARTS[k] says line k (from
+    0) starts outside any quote, substitution or here-document. OK is false
+    if one of those is left open, or a line opens two here-documents."""
+    code, kept, starts = list(text), list(text), []
+    stack, pending, doc, i, n, ok = [], [], None, 0, len(text), True
+    ls = [0] + [m.end() for m in re.finditer("\n", text)]
+    p, line_start = 0, False
+    while i < n:
+        while p < len(ls) and ls[p] <= i:
+            line_start = ls[p] == i
+            starts.append(line_start and not stack and doc is None)
+            p += 1
+        if line_start:
+            line_start = False
+            if doc is not None:
+                j = text.find("\n", i)
+                j = n if j < 0 else j
+                l = text[i:j]
+                for k in range(i, j):
+                    code[k] = kept[k] = " "
+                if (l.lstrip("\t") if doc[1] else l) == doc[0]:
+                    doc = None
+                i = j
+                continue
+        c = text[i]
+        if c == "\n":
+            if not stack and pending:
                 doc = pending.pop(0)
                 if pending:
-                    return out + [kws, None]  # two here-documents on a line: not followed
-        out.append(kws)
-    return out + ([None] if stack or doc else [])
+                    ok = False
+            i += 1
+            continue
+        top = stack[-1] if stack else None
+        if top == "'":
+            code[i] = "q"
+            if c == "'":
+                stack.pop()
+            i += 1
+        elif top == "`":
+            if c == "\\":
+                i += 2
+                continue
+            if c == "`":
+                stack.pop()
+            i += 1
+        elif top == '"':
+            if c == "\\":
+                code[i] = "q"
+                if i + 1 < n and text[i + 1] != "\n":
+                    code[i + 1] = "q"
+                i += 2
+            elif c == '"':
+                code[i] = "q"
+                stack.pop()
+                i += 1
+            elif text.startswith("$(", i):
+                stack.append(["(", 0])
+                i += 2
+            elif c == "`":
+                stack.append("`")
+                i += 1
+            else:
+                code[i] = "q"
+                i += 1
+        else:
+            sub = isinstance(top, list)
+            if c in "'\"":
+                code[i] = "q"
+                stack.append(c)
+                i += 1
+            elif c == "`":
+                stack.append("`")
+                i += 1
+            elif c == "\\":
+                i += 2
+            elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|()"):
+                j = text.find("\n", i)
+                j = n if j < 0 else j
+                for k in range(i, j):
+                    code[k] = kept[k] = " "
+                i = j
+            elif text.startswith("$(", i):
+                stack.append(["(", 0])
+                i += 2
+            elif text.startswith("${", i):
+                j = text.find("}", i)
+                i = n if j < 0 else j + 1
+            elif sub and c == "(":
+                top[1] += 1
+                i += 1
+            elif sub and c == ")":
+                if top[1]:
+                    top[1] -= 1
+                else:
+                    stack.pop()
+                i += 1
+            elif text.startswith("<<<", i):
+                i += 3
+            elif not sub and text.startswith("<<", i):
+                m = re.match(r"<<(-?)[ \t]*(['\"]?)([\w.-]+)\2", text[i:])
+                if m:
+                    pending.append((m.group(3), bool(m.group(1))))
+                    i += m.end()
+                else:
+                    i += 2
+            else:
+                i += 1
+    if stack or doc is not None or pending:
+        ok = False
+    return "".join(code), "".join(kept), starts, ok
+
+
+def line_keywords(line):
+    """The reserved words at a command's start in LINE (of shell_scan's CODE)."""
+    kws, start = [], True
+    for w in re.findall(r"[;&|(){}]|[^\s;&|(){}]+", line):
+        if w in ";&|(){}":
+            start = True
+        elif start and w in SH_KEYWORDS:
+            kws.append(w)
+            start = w in ("then", "else", "elif", "do", "if", "while", "until", "!")
+        else:
+            start = False
+    return kws
 
 
 def runsh_owners(s):
     """Line number (1-based) to the set of areas whose block holds it
     (empty: no block), or None if this script cannot establish the blocks.
     A block is `if area NAME; then` to its `fi # NAME`, `if area A || area
-    B ...; then` to its `fi` (both at the start of a line, the `fi` ending
-    the `if` by the shell's nesting), or the guarded loop `for h in A B; do`
-    / `area "$h" || continue` to `done`. Not well formed: an `else` or
-    `elif` of a block's own `if`, a block opened inside another, a closing
-    marker that does not close the block open (or none), a block or a
-    quote left open."""
-    lines = (s or "").split("\n")
-    kw = shell_keywords(lines)
-    if kw and kw[-1] is None:
+    B ...; then` to its `fi`, or the guarded loop `for h in A B; do` /
+    `area "$h" || continue` to `done`: each opener and closer a whole line
+    of shell code at the top level (not inside a quote, substitution,
+    here-document or other block; the `fi` ending the `if` by the shell's
+    nesting). Not well formed: an `else` or `elif` of a block's own `if`,
+    an opener anywhere else, a closing marker that does not close the
+    block open, or a block, quote or here-document left open."""
+    code, kept, starts, ok = shell_scan(s or "")
+    if not ok:
         return None
-    owner, cur, depth, loop, marker = {}, None, 0, None, None
+    lines, clines = (s or "").split("\n"), code.split("\n")
+    owner, cur, depth, loop, marker, top = {}, None, 0, None, None, 0
     for n, l in enumerate(lines, 1):
-        k = kw[n - 1] if n - 1 < len(kw) else []
+        c = clines[n - 1] if n - 1 < len(clines) else ""
+        st = starts[n - 1] if n - 1 < len(starts) else True
+        k = line_keywords(c)
         if cur is None and loop is None:
-            m = re.match(r"if area ([a-z-]+); then$", l)
-            mm = re.match(r"if area [a-z-]+(?: \|\| area [a-z-]+)+; then$", l)
-            if m or mm:
+            m = re.fullmatch(r"if area ([a-z-]+); then", l)
+            mm = re.fullmatch(r"if area [a-z-]+(?: \|\| area [a-z-]+)+; then", l)
+            if (m or mm) and st and top == 0 and c == l:
                 cur = {m.group(1)} if m else set(re.findall(r"area ([a-z-]+)", l))
                 marker = f"fi # {m.group(1)}" if m else None
                 depth = 1
                 owner[n] = cur
                 continue
-            m = re.match(r"for h in ([a-z -]+); do$", l)
-            if m and n < len(lines) and re.match(r'\s+area "\$h" \|\| continue$', lines[n]):
+            m = re.fullmatch(r"for h in ([a-z -]+); do", l)
+            if m and st and top == 0 and c == l and n < len(lines) and re.fullmatch(r'\s+area "\$h" \|\| continue', lines[n]):
                 loop = set(m.group(1).split())
                 owner[n] = loop
                 continue
-            if re.match(r"\s*(?:if|elif|while|until)\s+area\b|fi #", l):
+            if re.search(r"\barea\s+[a-z\"$-]", c) and re.search(r"\b(?:if|elif|while|until)\b", c) or re.match(r"fi #", c):
+                return None
+            for w in k:
+                top += {"if": 1, "fi": -1}.get(w, 0)
+            if top < 0:
                 return None
             owner[n] = set()
             continue
         owner[n] = cur or loop
         if loop is not None:
-            if re.match(r"\s*(?:if|elif)\s+area\b|for h in", l):
+            if re.search(r"\b(?:if|elif|while|until)\s+area\b|\bfor h in\b", c):
                 return None
-            if l == "done":
+            if l == "done" and st:
                 loop = None
             continue
-        if re.match(r"\s*(?:if|elif|while|until)\s+area\b", l):
+        if re.search(r"\b(?:if|elif|while|until)\s+area\b", c):
             return None
         for i, w in enumerate(k):
             if w == "if":
@@ -964,7 +956,7 @@ def runsh_owners(s):
                     if i != len(k) - 1 or not (l == marker if marker else re.match(r"fi\b", l)):
                         return None
                     cur = None
-    return None if cur or loop else owner
+    return None if cur or loop or top else owner
 
 
 def runsh_areas(repo, a, b, areas):
@@ -1003,22 +995,18 @@ class Side:
         self.repo, self.base, self.tip, self.graph, self.areas = repo, base, tip, graph, list(areas)
         self.extra = set(extra)
         self.files = sorted(set(repo.changed(base, tip)) | self.extra)
-        self._comment, self._runsh, self._links = {}, None, None
-
-    def comment_only(self, f):
-        """A comment-only change, under the scan, of a file no Lean reads as
-        text: not one some Lean file names (`X.lean`), and not one that
-        itself may read source, at any revision named; and none at all if
-        some Lean code there may see comments (source maps, syntax trivia)."""
-        if f in self.extra or self.graph.trivia or posixpath.basename(f) in self.graph.mentions or f in self.graph.readers:
-            return False
-        if f not in self._comment:
-            self._comment[f] = comment_only(self.repo.show(self.base, f), self.repo.show(self.tip, f))
-        return self._comment[f]
+        self._runsh, self._links, self.runsh_pairs = None, None, []
 
     def runsh(self):
+        """The areas this side's tests/run.sh change touches: BASE..TIP, and
+        each pair of RUNSH_PAIRS (the other tip to the merge)."""
         if self._runsh is None:
-            self._runsh = set(self.areas) if RUNSH in self.extra else runsh_areas(self.repo, self.base, self.tip, self.areas)
+            if RUNSH in self.extra:
+                self._runsh = set(self.areas)
+            else:
+                self._runsh = runsh_areas(self.repo, self.base, self.tip, self.areas)
+                for a, b in self.runsh_pairs:
+                    self._runsh |= runsh_areas(self.repo, a, b, self.areas)
         return self._runsh
 
     def inputs(self, mans, kind, name):
@@ -1040,8 +1028,6 @@ class Side:
             if any(e.get(k) for k in CLOSURE_KEYS) and not any(r.match(f) for r in rx["lean_paths"]) \
                     and f not in self.closure(e):
                 return False
-            if e.get("comment_lean") and self.comment_only(f):
-                return False
         return True
 
     def symlinked(self, f):
@@ -1055,12 +1041,16 @@ class Side:
         key = json.dumps([e.get(k) for k in CLOSURE_KEYS])
         if key not in self.graph.closures:
             roots, files = set(e.get("closure", [])), set()
-            for r in self.graph.revs:
+            for r, lf in zip(self.graph.revs, self.graph.lake):
+                targets = target_roots(lf)
+                globbed = {t.get("name") for t in targets_of(lf, "lean_lib") if "globs" in t}
                 for lst in e.get("closure_lists", []):
                     for l in (self.repo.show(r, lst) or "").splitlines():
                         l = l.strip()
                         if l and not l.startswith("#"):
-                            roots.add(l.split()[0])
+                            w = l.split()[0]
+                            roots.add(w)  # a module, and what `lake build W` builds if W names a target
+                            roots |= set(self.graph.files) if w in globbed or lf is None else set(targets.get(w, []))
                 for p, (mode, o) in self.repo.tree(r).items():
                     if any(rx.match(p) for rx in e["rx"]["closure_files"]):
                         imps = imports_of(self.repo.blobs([o])[0])
@@ -1144,13 +1134,28 @@ def merge_of(repo, head, main, merge):
     if merge is None:
         if r.returncode:
             raise PlanError("HEAD and MAIN do not merge cleanly: give the resolved merge with --merge")
+        drivers = text(git(repo.path, "config", "--get-regexp", r"^merge\..*\.driver$", ok=(0, 1)).stdout).strip()
+        if drivers:
+            raise PlanError("a custom merge driver is configured (merge.*.driver), so git's merge here may not be "
+                            "the one that lands: give the merge with --merge")
         return auto, set()
     if r.returncode:
         return merge, None  # a conflict, not every one of which git names a path for
     return merge, set(repo.changed(auto, merge))
 
 
+GIT_MIN = (2, 43)
+
+
+def git_version(repo):
+    v = re.search(r"(\d+)\.(\d+)", text(git(repo.path, "version").stdout))
+    return (int(v.group(1)), int(v.group(2))) if v else (0, 0)
+
+
 def cmd_plan(repo, man_path, base, head, main, merge=None, out=sys.stdout):
+    if git_version(repo) < GIT_MIN:
+        raise PlanError(f"git {'.'.join(map(str, GIT_MIN))} or later is needed (for merge-tree --write-tree "
+                        "and --attr-source)")
     b, h, m = repo.rev(base), repo.rev(head), repo.rev(main)
     for tip in (h, m):
         if git(repo.path, "merge-base", "--is-ancestor", b, tip, ok=(0, 1)).returncode:
@@ -1170,6 +1175,7 @@ def cmd_plan(repo, man_path, base, head, main, merge=None, out=sys.stdout):
     runner = area_list(repo.show(e, RUNSH))
     known = set(a for man in mans for a in man["area"])
     sh.areas = sm.areas = list(dict.fromkeys(runner + sorted(known)))
+    sh.runsh_pairs, sm.runsh_pairs = [(m, e)], [(h, e)]  # what the merge holds that the other tip lacks
     pin = pins(repo, b, revs[1:])
     full = bool(pin)
     lines = [f"full={'need' if full else 'skip'} ({'pins changed: ' + ', '.join(pin) if full else 'no pin changed'})"]
@@ -1189,7 +1195,11 @@ def cmd_plan(repo, man_path, base, head, main, merge=None, out=sys.stdout):
     lines.append(f"areas={','.join(need) if need else 'none'}")
     if unlisted:
         lines.append(f"areas without a manifest entry (run): {short(unlisted)}")
-    made = sorted(both | (set(repo.changed(m, e)) - dh) | (set(repo.changed(h, e)) - dm))
+    if conflicted is None:
+        lines.append("conflicted merge: git's own merge of HEAD and MAIN conflicts, so every path either side "
+                     "or the merge changed counts on both sides")
+    made = sorted((set() if conflicted is None else conflicted) | (set(repo.changed(m, e)) - dh)
+                  | (set(repo.changed(h, e)) - dm))
     if made:
         lines.append(f"made by the merge (counted on both sides or on the other): {short(made)}")
     print("\n".join(lines), file=out)
@@ -1248,37 +1258,11 @@ def selftest():
     except (PlanError, OSError, ValueError, ImportError) as e:
         check(f"{MANIFEST} loads: {e}", False)
 
-    co = comment_only
-    check("scan: a line comment's text is comment-only", co("def f := 1 -- a\n", "def f := 1 -- bb\n"))
-    check("scan: removing a line comment is code (its line changes)", not co("def f := 1 -- a\n", "def f := 1\n"))
-    check("scan: the text of a block comment that ends its line is comment-only",
-          co("/- a /- b -/\n c -/\ndef f := 1 /- x -/\n", "/- x\n y -/\ndef f := 1 /- yy -/\n"))
-    check("scan: a block comment gaining a line is code (positions move)", not co("/- a -/\ndef f := 1\n", "/- a\n -/\ndef f := 1\n"))
-    check("scan: an inline block comment before code is code (columns move)",
-          not co("def o := f /- e -/ a\n", "def o := f /- longer -/ a\n"))
-    check("scan: a block comment becoming a module doc is code", not co("/- x -/\nimport A\n", "/-! x -/\nimport A\n"))
-    check("scan: a module doc's text is code", not co("/-! x -/\ndef f := 1\n", "/-! y -/\ndef f := 1\n"))
-    check("scan: a declaration's docstring text is code", not co("/-- a. -/\ndef f := 1\n", "/-- b. -/\ndef f := 1\n"))
-    check("scan: a docstring #guard_msgs reads is code",
-          not co('/-- info: 1 -/\n#guard_msgs in #eval 1\n', '/-- info: 2 -/\n#guard_msgs in #eval 1\n'))
-    check("scan: a comment line inserted before a position-sensitive guard is code",
-          not co("#guard_msgs (positions:=true) in\n#check Nat\n", "-- c\n#guard_msgs (positions:=true) in\n#check Nat\n"))
-    check("scan: a changed definition is code", not co("def f := 1\n", "def f := 2\n"))
-    check("scan: removing an inline block comment that separates tokens is code", not co("def o := f/- e -/a\n", "def o := fa\n"))
-    check("scan: an interpolated string is code", not co('def s := s!"{ "v -- a" }"\n', 'def s := s!"{ "v -- b" }"\n'))
-    check("scan: `--` inside a string is not a comment", not co('def s := "a -- b"\n', 'def s := "a -- c"\n'))
-    check("scan: a trailing blank after code is code", not co("def f := 1 \n", "def f := 1\n"))
-    check("scan: a character literal '\"' does not open a string",
-          co("def c := '\"' -- x\ndef d := 1\n", "def c := '\"' -- y\ndef d := 1\n"))
-    check("scan: a primed name is not a character literal", not co("def f' := 1\ndef g' := 2\n", "def f' := 1\ndef g' := 3\n"))
-    check("scan: a raw string's `--` is kept", not co('def s := r#"a -- b"#\n', 'def s := r#"a -- c"#\n'))
-    check("scan: a «name» is kept exactly, its trailing blank too", not co("def «a \nb» := 1\n", "def «a\nb» := 1\n"))
-    check("scan: an unterminated comment counts as changed", not co("/- x\ndef f := 1\n", "/- y\ndef f := 1\n"))
-    check("scan: an added file counts as changed", not co(None, "def f := 1\n"))
     check("imports: the header's imports, not a commented one, not one after the header",
           imports_of("/-! doc\nimport X -/\nmodule\nimport A.B\n-- import C\n/- import D -/\nimport E -- c\n"
                      "public import G\nimport all H\nimport\n  I.J\nimport «K».L\nimport M /- x\ny -/\nimport N\n\ndef f := 1\n"
                      "/-- a docstring's\nimport Z -/\ndef g := 2\n") == ["A.B", "E", "G", "H", "I.J", "K.L", "M", "N"])
+    check("imports: a comma ends the header, after the name before it", header("import re, sys\nt = 1\n") == (["re"], 9))
     check("imports: an import after where the header could be read: unknown (everything)",
           imports_of("import A\ndef f := 1\nimport B\n") is None)
     check("imports: a name is read to its end", imports_of("import Lib.Num℘\n") == ["Lib.Num℘"]
@@ -1302,13 +1286,34 @@ def selftest():
           runsh_owners("if area a; then\nx\nelse\ny\nfi # a\n") is None
           and runsh_owners('if area a; then\nif [ 1 ]; then x\nelse y; fi\necho "fi # a"\ncat <<EOF\nfi # a\nEOF\nfi # a\n')
           == {1: {"a"}, 2: {"a"}, 3: {"a"}, 4: {"a"}, 5: {"a"}, 6: {"a"}, 7: {"a"}, 8: {"a"}, 9: set()})
+    check("run.sh owners: an opener inside a here-document or a quoted string opens nothing",
+          runsh_owners("cat <<EOF\nif area a; then\nEOF\necho 'x\nif area b; then\n'\ny\n") == {k: set() for k in range(1, 9)})
+    check("run.sh area_list: printf -v naming an element, or an unset, elsewhere is an error",
+          raises(lambda: area_list('area_list=(\n  "a: x"\n)\nprintf -v \'area_list[1]\' "%s" "b: y"\n'))
+          and raises(lambda: area_list('area_list=(\n  "a: x"\n)\nunset area_list\n')))
+    check("run.sh area_list: a comment naming area_list+= is no change, and \"${area_list[@]}\" is a read",
+          area_list('# never area_list+=(x)\narea_list=(\n  "a: x"\n)\nfor a in "${area_list[@]}"; do :; done\n') == ["a"])
+    check("run.sh area_list: an area named none (plan's word for no area) is an error",
+          raises(lambda: area_list('area_list=(\n  "none: x"\n)\n')))
     check("run.sh owners: a compound guard's lines belong to each of its areas",
           runsh_owners("if area a || area b; then\nx\nfi\ny\n") == {1: {"a", "b"}, 2: {"a", "b"}, 3: {"a", "b"}, 4: set(), 5: set()})
     try:
         with open(os.path.join(ROOT, RUNSH), encoding="utf-8") as f:
             real = runsh_owners(f.read())
+        with open(os.path.join(ROOT, RUNSH), encoding="utf-8") as f:
+            rl = f.read().split("\n")
+
+        def at(pat, k=0):  # the 1-based number of the K-th line matching PAT
+            return [i + 1 for i, l in enumerate(rl) if re.fullmatch(pat, l)][k]
+        o = lambda pat, k=0, d=0: real.get(at(pat, k) + d)  # noqa: E731
         check("run.sh owners: this repository's tests/run.sh has well-formed blocks, each area's lines its own",
-              real is not None and {a for v in real.values() for a in v} >= set(area_list(open(os.path.join(ROOT, RUNSH), encoding="utf-8").read())))
+              real is not None and {a for v in real.values() for a in v} >= set(area_list("\n".join(rl))))
+        check("run.sh owners: this repository's tests/run.sh: area_list is shared, a compound guard's line is its "
+              "areas', a single block's line its area's, the difftest/abi loop's line both",
+              real is not None and o(r"area_list=\(") == set()
+              and o(r"if area fixtures \|\| area driver \|\| area separate-link; then", d=1) == {"fixtures", "driver", "separate-link"}
+              and o(r"if area scripts; then", d=1) == {"scripts"} and o(r"fi # scripts", d=1) == set()
+              and o(r"for h in difftest abi; do", d=1) == {"difftest", "abi"})
     except (OSError, PlanError) as e:
         check(f"run.sh owners: this repository's tests/run.sh: {e}", False)
 
@@ -1334,16 +1339,13 @@ PLANT_MANIFEST = '''
 name = "build"
 paths = ["**"]
 exclude = ["**/*.md", "golden/**"]
-comment_lean = true
 [[check]]
 name = "ax"
 paths = ["**/*.lean"]
-comment_lean = true
 [[check]]
 name = "deps"
 paths = ["**/*.lean", "golden/**"]
 closure_lists = ["thms.txt"]
-comment_lean = true
 [[check]]
 name = "mct"
 paths = ["**/*.lean", "mc.py"]
@@ -1426,7 +1428,7 @@ def selftest_repo(scratch, check):
 
     def wide(precise, without_tomllib):
         # Without a TOML reader lakefile.toml's targets are unknown, and
-        # closure_auto takes every module.
+        # closure_auto and a closure list take every module.
         return precise if have_toml else without_tomllib
 
     def g(*a, ok=(0,)):
@@ -1533,17 +1535,15 @@ def selftest_repo(scratch, check):
     # comment-only Lean: raw for mct, not for build
     h_cm = branch("h-cm", {"Spec/Def.lean": "def d := 1\n\n\n\n-- other\n"})
     m_code = branch("m-code", {"Spec/Def.lean": "def d := 2\n\n\n\n-- c\n", "Drv/Core.lean": "def core := 2\n"})
-    check("plan: a comment-only change and a code change to one file, merged cleanly: build, ax and deps skip",
-          steps(plan(h_cm, m_code))[1:4] == ("skip",) * 3)
     h_cm2 = branch("h-cm2", {"Proof/P.lean": "import Spec.Stmt\ntheorem p : True := trivial -- why\n\n\n\n-- end\n"})
-    check("plan: a comment-only change on one side, code on the other: build, ax and deps skip; mct reads raw text",
-          steps(plan(h_cm2, m_code)) == ("skip", "skip", "skip", "skip", "need", "skip", wide("none", "driver")))
+    check("plan: a Lean change only to a comment counts as code (build, ax, mct)",
+          steps(plan(h_cm2, m_code)) == ("skip", "need", "need", wide("skip", "need"), "need", "skip", wide("none", "driver")))
     h_code = branch("h-code", {"Spec/Stmt.lean": "import Spec.Def\ndef s := Spec.Def.d + 0\n"})
     check("plan: the statements' closure changed on both sides: build, ax, deps, mct, no area",
           steps(plan(h_code, m_code)) == ("skip", "need", "need", "need", "need", "skip", wide("none", "driver")))
     h_proof = branch("h-proof", {"Proof/P.lean": "import Spec.Stmt\ntheorem p : True := by trivial -- x\n\n\n\n-- end\n"})
     check("plan: a proof outside the statements' closure: build, ax, mct; no deps, no area",
-          steps(plan(h_proof, m_code)) == ("skip", "need", "need", "skip", "need", "skip", wide("none", "driver")))
+          steps(plan(h_proof, m_code)) == ("skip", "need", "need", wide("skip", "need"), "need", "skip", wide("none", "driver")))
     h_drv = branch("h-drv", {"Drv/Main.lean": "import Drv.Core\ndef m := 1\n"})
     check("plan: both sides change the driver's closure: its areas", plan(h_drv, m_code)["areas"] == "intake,driver")
     h_t = branch("h-t", {"tests/lean/T1.lean": "def t1 := 2\n"})
@@ -1561,9 +1561,18 @@ def selftest_repo(scratch, check):
           plan(h_w, m_echo)["areas"] == "driver")
     m_py = branch("m-py", {"tests/tool.py": 'subprocess.run(["lake", "build", "Alias"])\n'})
     check("plan: closure_auto reads a Python argument vector", plan(h_w, m_py)["areas"] == "driver")
+    m_ap = branch("m-ap", {"tests/tool.sh": "printf '%s\\n' \"we're building\"; lake build Alias\n"})
+    check("plan: closure_auto reads a build after a message holding an apostrophe", plan(h_w, m_ap)["areas"] == "driver")
+    m_thm = branch("m-thm", {"thms.txt": "Spec.Stmt Spec.Stmt.s\nAlias\n", "golden/s.txt": "t\n"})
+    m_gold = branch("m-gold", {"golden/s.txt": "t\n"})
+    check("plan: a closure list's word naming a target counts that target's roots (deps)",
+          step(plan(h_w, m_thm), "deps") == "need" and step(plan(h_w, m_gold), "deps") == wide("skip", "need"))
     h_solo = branch("h-solo", {"Solo.lean": "def solo := 2\n"})
     m_emb = branch("m-emb", {"tests/tool.sh": "cat <<EOF\nimport Solo\nEOF\n"})
     check("plan: closure_auto follows Lean text embedded in a script", plan(h_solo, m_emb)["areas"] == "driver")
+    m_pyh = branch("m-pyh", {"tests/tool.sh": "python3 - <<'EOF'\nimport re, sys\nprint(1)\nEOF\n"})
+    check("plan: a Python here-document's `import re, sys` is read as its names, not as every module",
+          plan(h_solo, m_pyh)["areas"] == wide("none", "driver"))
     h_u = branch("h-u", {"Tool/U.lean": "def u := 2\n"})
     m_path = branch("m-path", {"tests/tool.sh": "lake env lean --run Tool/U.lean\n"})
     check("plan: closure_auto counts a .lean file a script names by path", plan(h_u, m_path)["areas"] == "driver")
@@ -1586,16 +1595,6 @@ def selftest_repo(scratch, check):
     m_msg = branch("m-msg", {"tests/tool.sh": 'echo "run lake build $x"\nlake_run lake build $y\n  # lake build $z\n'})
     check("plan: closure_auto skips `lake build` in a message, a comment and the lake area's scratch package",
           plan(h_solo, m_msg)["areas"] == wide("none", "driver"))
-    # comment-only, and Lean that reads source
-    h_qc = branch("h-qc", {"Proof/P.lean": "import Spec.Stmt\ntheorem p : True := trivial -- why\n\n\n\n-- end\n"})
-    m_rdr = branch("m-rdr", {"Proof/Q.lean": "def q := 1\n#eval IO.FS.readFile \"Proof/P.lean\"\n"})
-    check("plan: a comment-only change to a file some Lean names counts", step(plan(h_qc, m_rdr), "build") == "need")
-    m_fm = branch("m-fm", {"Proof/P.lean": "import Spec.Stmt\ntheorem p : True := trivial -- x\n\n\n\n-- end\n#eval do let m ← Lean.Elab.Command.getFileMap\n"})
-    check("plan: a comment-only change to a file that may read its own source counts", step(plan(h_qc, m_fm), "build") == "need")
-    m_tr = branch("m-tr", {"Tool/U.lean": "open Lean in\ndef u (s : Syntax) := s.getTrailing?\n-- getFileMap\n"})
-    m_trc = branch("m-trc", {"Tool/U.lean": "def u := 1 -- getTrailing, in a comment\n"})
-    check("plan: Lean code that may see syntax trivia anywhere makes every comment count; a mention in a comment does not",
-          step(plan(h_qc, m_tr), "build") == "need" and step(plan(h_qc, m_trc), "build") == "skip")
     # docs, includes, symlinks
     m_doc = branch("m-doc", {"CHANGES.md": "c\n"})
     check("plan: documents on both sides: docs only", steps(plan(h_doc, m_doc)) == ("skip",) * 5 + ("need", "none"))
@@ -1647,8 +1646,14 @@ def selftest_repo(scratch, check):
     h_rdel = branch("h-rdel", {"tests/run.sh": "\n".join(l for l in rs if l != "echo driver 1")})
     check("plan: a line deleted from a block counts for its area only", plan(h_rdel, m_ri)["areas"] == "lint"
           and plan(h_rdel, m_rd)["areas"] == "driver,lint")
+    i = rs.index("if area intake; then")
+    h_mid = branch("h-mid", {"tests/run.sh": "\n".join(rs[:i + 3] + ["echo intake mid"] + rs[i + 4:])})
+    m_mv = branch("m-mv", {"tests/run.sh": runsh("if area intake; then", "if area driver; then").replace("fi # intake", "fi # driver")})
+    check("plan: a line one side changes in a block the other side gives to another area counts for that area too",
+          plan(h_mid, m_mv)["areas"] == "intake,driver,lint")
     h_rfi = branch("h-rfi", {"tests/run.sh": runsh("fi # intake", "fi # end intake")})
-    check("plan: blocks that are not well formed count for every area", plan(h_rfi, m_rd)["areas"] == "driver,lint")
+    check("plan: blocks that are not well formed (at a tip, so in the merge) count for every area",
+          plan(h_rfi, m_rd)["areas"] == "intake,driver,lint")
     branch("h-rx", {})
     os.chmod(os.path.join(repo_dir, "tests/run.sh"), 0o755)
     h_rx = commit({}, "mode")
@@ -1685,6 +1690,24 @@ def selftest_repo(scratch, check):
     check("plan: a modify/delete conflict resolved to git's own tree counts on both sides", rc != 0
           and text(g("rev-parse", mg + "^{tree}").stdout).strip() == auto and step(p, "build") == "need")
     check("plan: no --merge when HEAD and MAIN conflict is an error", raises(lambda: plan(h_del, m_qc)))
+    buf = Buf()
+    cmd_plan(repo, man, base, h_del, m_qc, merge=mg, out=buf)
+    clean = Buf()
+    cmd_plan(repo, man, base, h_mc, h_doc, out=clean)
+    check("plan: a conflicted merge says so on a line of its own, a clean one does not",
+          "\nconflicted merge: " in buf.text and "conflicted merge" not in clean.text)
+    g("config", "merge.custom.driver", "true")
+    try:
+        check("plan: no --merge when a custom merge driver is configured is an error",
+              raises(lambda: plan(h_mc, h_doc)) and step(plan(h_mc, h_doc, merge=merged(h_mc, h_doc, {})[1]), "mct") == "skip")
+    finally:
+        g("config", "--unset", "merge.custom.driver")
+    saved_min = GIT_MIN
+    globals()["GIT_MIN"] = (99, 0)
+    try:
+        check("plan: a git older than GIT_MIN is an error", raises(lambda: plan(h_mc, h_doc)))
+    finally:
+        globals()["GIT_MIN"] = saved_min
     rc, mg = merged(h_mc, m_alias, {})
     check("plan: a clean merge git made itself adds nothing", rc == 0 and plan(h_mc, m_alias, merge=mg) == plan(h_mc, m_alias))
     check("plan: --merge of a commit that is not the merge of HEAD and MAIN is an error", raises(lambda: plan(h_doc, h_d2, merge=h_mc)))

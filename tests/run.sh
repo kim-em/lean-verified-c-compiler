@@ -6144,7 +6144,8 @@ elif cn=$(grep -c -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"); [ "$(tail -1
 # The merge gate's re-run planner (scripts/regate_plan.py): its rules on
 # planted repositories, and tests/area-inputs.toml naming exactly the
 # areas of this script's area_list declaration (the one form the planner
-# reads; it refuses any other assignment to the list).
+# reads; it refuses any other mention of the list in code but a
+# "${area_list[@]}" read).
 python3 -I "$root/scripts/regate_plan.py" --selftest > "$out/regate-plan-test.log" 2>&1; rprc=$?
 sub_harness "regate-plan self-test" regate-plan "$out/regate-plan-test.log" "$rprc"
 fi # scripts
