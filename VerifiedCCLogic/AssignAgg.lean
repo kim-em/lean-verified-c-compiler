@@ -778,4 +778,93 @@ theorem exec_assignAggStmt {k : Cont} {stk : List Frame} (ha : AsgAgg ⟨L, a⟩
 
 end
 
+/-! ### Structures of integer members
+
+The layout premises of `AsgAgg` for a structure or union whose members
+are non-volatile integers other than bit-fields (`struct rec { unsigned
+key; unsigned serial; }`), checked by evaluation: no volatile part
+(`noVolIn_ints`), a known padding layout (`laidOut_ints`), and no
+padding byte when every byte is some member's (`noPad_ints`). -/
+
+/-- A member that is a non-volatile integer, not a bit-field. -/
+def intMember (mb : Member) : Bool :=
+  mb.bitField.isNone && !mb.type.quals.volatile && match mb.type.ty with
+    | .int _ => true
+    | _ => false
+
+theorem intMember_ty {mb : Member} (h : intMember mb = true) :
+    mb.bitField = none ∧ mb.type.quals.volatile = false ∧ ∃ k, mb.type.ty = .int k := by
+  simp only [intMember, Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.not_eq_true'] at h
+  obtain ⟨⟨h1, h2⟩, h3⟩ := h
+  refine ⟨h1, h2, ?_⟩
+  split at h3
+  · exact ⟨_, ‹_›⟩
+  · cases h3
+
+theorem noVolIn_int {cs : Array Composite} {q : QualType} {k : IntKind} (hv : q.quals.volatile = false)
+    (ht : q.ty = .int k) : ¬ VolIn cs q := by
+  intro h
+  cases h with
+  | here h => simp_all
+  | elem h => rw [ht] at h; cases h
+  | member h => rw [ht] at h; cases h
+
+/-- **A structure of integer members has no volatile part.** -/
+theorem noVolIn_ints {cs : Array Composite} {c : CompositeId} {d : Composite} (hd : cs[c]? = some d)
+    (hm : d.members.all intMember = true) {q : QualType} (hq : q.quals.volatile = false)
+    (ht : q.ty = .composite c) : ¬ VolIn cs q := by
+  intro h
+  cases h with
+  | here h => simp_all
+  | elem h => rw [ht] at h; cases h
+  | member h hmo hv _ =>
+    rw [ht] at h; cases h
+    simp only [memberOf, hd] at hmo
+    have hmem := Array.mem_of_getElem? hmo
+    obtain ⟨-, h2, k, h3⟩ := intMember_ty (Array.all_eq_true_iff_forall_mem.mp hm _ hmem)
+    exact noVolIn_int h2 h3 hv
+
+/-- **A structure of integer members is laid out.** -/
+theorem laidOut_ints {T : Target} {cs : Array Composite} {c : CompositeId} {d : Composite} (hd : cs[c]? = some d)
+    (hm : d.members.all intMember = true) : LaidOut T cs (.composite c) := by
+  have hm' : ∀ mb ∈ d.members, ∃ k, mb.type.ty = .int k := fun mb hmb =>
+    (intMember_ty (Array.all_eq_true_iff_forall_mem.mp hm _ hmb)).2.2
+  refine .comp hd (fun mb hmb _ _ => ?_) fun mb hmb _ => ?_
+  · obtain ⟨k, hk⟩ := hm' mb hmb; simp [hk, layoutSize, scalarSize]
+  · obtain ⟨k, hk⟩ := hm' mb hmb; exact .leaf (by simp [hk]) (by simp [hk])
+
+theorem not_padAt_int {T : Target} {cs : Array Composite} {k : IntKind} {o : Nat} : ¬ PadAt T cs (.int k) o := by
+  intro h; cases h
+
+/-- Byte `o` of the structure `d` is a byte of an integer member. -/
+def intCovered (T : Target) (cs : Array Composite) (d : Composite) (o : Nat) : Bool :=
+  d.members.any fun mb => intMember mb && match layoutSize T cs mb.type.ty with
+    | some s => decide (mb.offset ≤ o) && decide (o < mb.offset + s)
+    | none => false
+
+/-- **A structure every byte of which is an integer member's has no
+padding byte** (C17 6.2.6.1p6: padding is a byte no member covers). -/
+theorem noPad_ints {T : Target} {cs : Array Composite} {c : CompositeId} {d : Composite} (hd : cs[c]? = some d)
+    (hc : (List.range d.size).all (intCovered T cs d) = true) (o : Nat) : ¬ PadAt T cs (.composite c) o := by
+  intro h
+  cases h with
+  | comp hd' hlt _ hp =>
+    rw [hd] at hd'; cases hd'
+    have hco := List.all_eq_true.mp hc o (List.mem_range.mpr hlt)
+    simp only [intCovered, Array.any_eq_true] at hco
+    obtain ⟨i, hi, hco⟩ := hco
+    simp only [Bool.and_eq_true] at hco
+    obtain ⟨him, hcov⟩ := hco
+    obtain ⟨hbf, -, k, hk⟩ := intMember_ty him
+    split at hcov
+    · rename_i s hs
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hcov
+      have hcv : memberCovers T cs d.members[i] o := by
+        simp only [memberCovers, hbf]
+        exact ⟨hcov.1, fun s' hs' => by rw [hs] at hs'; cases hs'; exact hcov.2⟩
+      have := hp _ (Array.getElem_mem hi) hcv
+      rw [hk] at this
+      exact not_padAt_int this
+    · cases hcov
+
 end VerifiedCC.Logic
