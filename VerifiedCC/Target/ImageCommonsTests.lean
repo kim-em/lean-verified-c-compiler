@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.ImageCommons
 import VerifiedCC.Target.ImageTests
+import VerifiedCC.Target.ElfTests
 
 /-!
 # Tests of the check of a link with commons (docs/design/COMMON-EVIDENCE.md, section 9)
@@ -89,11 +90,11 @@ the parse (`preStage` on the witness in canonical order, then
 `checkParsed` on `focusOf` it). -/
 def run (w : InputWitness := cWit) (units : List CompiledUnit := [aUnit]) (objs : List UnitObj := [aRep])
     (f : Elf.File := cFile) (R : RawImage := cRaw) (contracts : List ForeignFn := [])
-    (iface : Option Open.Iface := none) : List Problem :=
+    (iface : Option Open.Iface := none) (protos : List ForeignFn := []) : List Problem :=
   if !occDistinct w then [.commonInputUnknown "two selected inputs have one occurrence identity"] else
   match preStage f units (canonWitness w) objs with
   | .error ps => ps
-  | .ok () => checkParsed f R "" units contracts envRetL none iface [] (focusOf units objs (canonWitness w)) objs
+  | .ok () => checkParsed f R "" units contracts envRetL none iface protos (focusOf units objs (canonWitness w)) objs
 
 /-- The model of the fixture, when the stages pass. -/
 def modelOf : Option Linked :=
@@ -179,13 +180,22 @@ def both : List MapRow :=
 def sRef : InputSym := { index := 2, name := "x", bind := 1, type := 1, vis := 0, place := .undef, size := 0 }
 def stripped : Elf.File := { cF with symbols := cF.symbols.filter (·.name != "x") }
 
+/-- The fixture's rows and a second covering statement, `*(.rodata
+.rodata.*)`, listing `first` then `second`. -/
+def rodRows (first second : String) : List MapRow :=
+  cRows ++ [{ name := ".rodata", owner := first, out := some ".text", addr := 0x401020, size := 0, stmt := some (15, " *(.rodata .rodata.*)") },
+    { name := ".rodata", owner := second, out := some ".text", addr := 0x401020, size := 0, stmt := some (15, " *(.rodata .rodata.*)") }]
+
 /-- The input order: a sorted statement; two adjacent selectors that
 together, but neither alone, list every relevant input; one selector
-listing them is read. -/
+listing them is read. Two statements that each list every relevant
+input are read together: agreeing, accepted; disagreeing, refused. -/
 theorem order_refusals : True := by
   run_tac (expectEq (tags (run { cWit with rows := sorted })) ["commonOrderUnknown"])
   run_tac (expectEq (tags (run { cWit with rows := split })) ["commonOrderUnknown"])
   run_tac (expectEq (tags (run { cWit with rows := both })) [])
+  run_tac (expectEq (tags (run { cWit with rows := rodRows "a.o" "b.o" })) [])
+  run_tac (expectEq (tags (run { cWit with rows := rodRows "b.o" "a.o" })) ["commonOrderUnknown"])
   trivial
 
 /-! ### Two foreign contributors ordered by one statement (P1-1) -/
@@ -418,6 +428,71 @@ theorem untyped_winner : True := by
       ["commonRow"])
   trivial
 
+/-- **An untyped winner with a function contract** (`kindProblems`): the
+accepted untyped winner above, with a `--foreign` contract `x:0`, or a
+prototype of ours `x:0`, is a function winning our object common
+(`commonProviderKind`). -/
+theorem untyped_function_winner : True := by
+  run_tac (expectEq (tags (run (strongWit 4 Elf.STT_NOTYPE) (f := strongFile 4 Elf.STT_OBJECT) (R := strongRaw)
+      (contracts := [{ name := "x", arity := 0 }]))) ["commonProviderKind"])
+  run_tac (expectEq (tags (run (strongWit 4 Elf.STT_NOTYPE) (f := strongFile 4 Elf.STT_OBJECT) (R := strongRaw)
+      (protos := [{ name := "x", arity := 0 }]))) ["commonProviderKind"])
+  trivial
+
+/-! ## The provider's row identity (case 2's hand-built pin) -/
+
+/-- `b.o` with two rows of `x` at one section and offset, a weak of 4
+bytes and a strong of 8, the strong first when `strongFirst` (raw
+indices 1 and 2 in that order). -/
+def pairObj (strongFirst : Bool) : InputObj :=
+  let w : InputSym := { bX with size := 4 }
+  let s : InputSym := { bX with bind := 1, size := 8 }
+  { occ := 1, name := "b.o", notes := [], secs := [nullSec, iText, iData 8],
+    syms := if strongFirst then [{ s with index := 1 }, { w with index := 2 }] else [{ w with index := 1 }, { s with index := 2 }] }
+
+/-- `d.o`: a weak `x` of 4 bytes in its `.data`. -/
+def pdObj : InputObj := { occ := 3, name := "d.o", notes := [], secs := [nullSec, iText, iData 4], syms := [bX] }
+
+/-- The covering statement lists `b.o` before `d.o` (components 1 and
+2), but `d.o`'s `.data` (at `dAddr`) is placed below `b.o`'s, at
+`0x403008`: component order is not address order. -/
+def pairRows (dAddr : Nat := 0x403000) : List MapRow :=
+  cRows.take 3 ++ [{ name := ".text", owner := "d.o", out := some ".text", addr := 0x401020, size := 0, stmt := textStmt },
+   { name := ".data", owner := "b.o", out := some ".data", addr := 0x403008, size := 8, stmt := dataStmt },
+   { name := ".data", owner := "d.o", out := some ".data", addr := dAddr, size := 4, stmt := dataStmt }]
+
+def pairWit (strongFirst : Bool) (dAddr : Nat := 0x403000) : InputWitness :=
+  { cWit with inputs := [aObj, pairObj strongFirst, sObj, pdObj], rows := pairRows dAddr, allocs := [], symRows := [] }
+def pairFile : Elf.File := cFile { xSym with value := 0x403008, shndx := 2, size := 8 }
+def pairRaw : RawImage := cRaw { name := "x", value := 0x403008, size := 8, func := false, obj := true }
+
+/-- The model's winner of `x`: its `InputDefId`'s component and `nth`,
+the raw index of the witness row it selects (`rowOfId`), its size; and
+`Linked.owners` of the pieces at `0x403000` (`d.o`'s) and `0x403008`
+(the winner's). -/
+def pairView (strongFirst : Bool) : Option (Nat × Nat × Option Nat × Nat × Option (Option Nat) × Option (Option Nat)) :=
+  match commonStage pairFile pairRaw [aUnit] [] envRetL [] (focusOf [aUnit] [aRep] (canonWitness (pairWit strongFirst))) [aRep] with
+  | .ok (g, M) => (winningRow M.L.inputs "x").map fun (x, d) =>
+    let ownerAt (a : Nat) := ((M.L.pieces.zip M.L.owners).find? (·.1.base == a)).map (·.2)
+    (x.comp, x.nth, (rowOfId g.assoc g.rows x).map (·.sym.index), d.size, ownerAt 0x403000, ownerAt 0x403008)
+  | .error _ => none
+
+/-- **The winner is selected by its `InputDefId`, not its name**: in
+both orders of `b.o`'s weak and strong rows the image is accepted, and
+the selected row is the strong one, its `nth` and raw index following
+it, of 8 bytes, in component 1; the piece at `0x403008` is component
+1's and the lower piece at `0x403000` component 2's. With `d.o`'s
+section moved to overlap the winner's, the evidence extents overlap and
+the refusal names both sections. -/
+theorem provider_identity : True := by
+  run_tac (expectEq (tags (run (pairWit false) (f := pairFile) (R := pairRaw))) [])
+  run_tac (expectEq (tags (run (pairWit true) (f := pairFile) (R := pairRaw))) [])
+  run_tac (expectEq (pairView false) (some (1, 1, some 2, 8, some (some 2), some (some 1))))
+  run_tac (expectEq (pairView true) (some (1, 0, some 1, 8, some (some 2), some (some 1))))
+  run_tac (expectEq (run (pairWit false 0x40300c) (f := pairFile) (R := pairRaw))
+      [.commonInputSection "d.o" "x" "its section .data at 0x40300c overlaps b.o's section .data (of x) at 0x403008"])
+  trivial
+
 /-! ## Our own regular winner -/
 
 /-- Our second unit `c`: a strong `int x = 0` in its `.data`, the label
@@ -567,19 +642,21 @@ components linked by `linkWith []` (`modelWith … (lk := linkWith [])`):
 both model stages empty, and `linkWith []`'s link with the same pieces
 (`pieceShape`),
 symbols and RELRO as `link`'s, and no common pieces. -/
-def opaqueBoth (f : Elf.File) (R : RawImage) (units : List CompiledUnit) : Option (Bool × Bool × Bool × Bool × Bool) :=
+def opaqueBoth (f : Elf.File) (R : RawImage) (units : List CompiledUnit) :
+    Option (Bool × Bool × Bool × (Bool × Bool) × Bool) :=
   match model f R units [] envRetL, modelWith foreignPieces f R units [] envRetL (fun cs e => linkWith [] cs e) with
   | .ok (ps, L), .ok (ps', L') => some (ps.isEmpty && ps'.isEmpty, decide (pieceShape L' = pieceShape L),
-      decide (L'.symbols = L.symbols), decide (L'.relro = L.relro) && !L.relro.isEmpty, L'.commonPieces.isEmpty)
+      decide (L'.symbols = L.symbols), (decide (L'.relro = L.relro), L.relro.isEmpty), L'.commonPieces.isEmpty)
   | _, _ => none
 
 /-- **On an accepted opaque model, `linkWith []` is `link`**
-(`ImageOpaque.checkFile_nil_linkWith`, evaluated): with no `PT_GNU_RELRO`,
-and with a retained one (the page `0x405000`, apart from our pieces). -/
+(`ImageOpaque.checkFile_nil_linkWith`, evaluated): with no `PT_GNU_RELRO`
+(the two RELRO lists equal and both empty), and with a retained one (the
+page `0x405000`, apart from our pieces; equal and nonempty). -/
 theorem opaque_linkWith : True := by
   run_tac (expectEq (opaqueBoth (relroFile 0x405000 (hdr := false)) alignRaw [auxAligned])
-      (some (true, true, true, false, true)))
-  run_tac (expectEq (opaqueBoth (relroFile 0x405000) alignRaw [auxAligned]) (some (true, true, true, true, true)))
+      (some (true, true, true, (true, true), true)))
+  run_tac (expectEq (opaqueBoth (relroFile 0x405000) alignRaw [auxAligned]) (some (true, true, true, (true, false), true)))
   trivial
 
 /-! ## Unassociated inputs (settled item 16) -/
@@ -653,14 +730,31 @@ theorem checkFile_commonEntry {b : ByteArray} {listing : String} {units : List C
   simp only [checkFile, hf, hR, bind, Except.bind, Except.map, hm, List.mem_append]
   simp [hp]
 
+/-- A unit with `x` labelled at the start of `ElfTests.elf`'s `.data`,
+a regular definition, or the same turned into `.common 4`. -/
+def gateUnit (common : Bool) : CompiledUnit :=
+  { name := "u", pieces := [{ kind := .data, dirs := [⟨.label "x", 0⟩, ⟨.byteArray ⟨#[1, 2, 3, 4]⟩, 4⟩] }],
+    defs := [{ name := "x", func := false, size := 4, form := if common then .common 4 else .regular }] }
+
+/-- `checkFile` on `ElfTests.elf`'s bytes, with the contract `main:k`
+against our prototype `main:0`: its `arity` and `commonEntry` problems
+(the others are the fixture's, the same in every run). -/
+def gate (common : Bool) (k : Nat) : List String :=
+  (checkFile (ElfTests.elf {}) "" [gateUnit common] [{ name := "main", arity := k }] "main" none none
+    [{ name := "main", arity := 0 }]).filterMap fun p =>
+    match p with | .arity .. => some "arity" | .commonEntry .. => some "commonEntry" | _ => none
+
 /-- A labelled regular `x` of a passing unit turned into `.common 4`
-gets `commonEntry`; with a conflicting `get:1` contract against `int
-get(void)`, `checkFile` reports both `arity` and `commonEntry`
-(`checkFile_arity`, `checkFile_commonEntry`). -/
+gets `commonEntry`; with a conflicting `main:1` contract against our
+prototype `main:0`, one `checkFile` call reports both `arity` and
+`commonEntry` (`checkFile_arity`, `checkFile_commonEntry`). -/
 theorem legacy_gate : True := by
   run_tac (expectEq (commonEntryProblems [aUnit]) [.commonEntry "a" "x"])
   run_tac (expectEq (commonEntryProblems [ImageUnits.aux]) [])
-  run_tac (expectEq (arityProblems getProtos [{ name := "get", arity := 1 }]).length 1)
+  run_tac (expectEq (gate false 0) [])
+  run_tac (expectEq (gate false 1) ["arity"])
+  run_tac (expectEq (gate true 0) ["commonEntry"])
+  run_tac (expectEq (gate true 1) ["arity", "commonEntry"])
   trivial
 
 end VerifiedCC.Target.ImageCommonsTests
