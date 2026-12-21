@@ -414,7 +414,7 @@ theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe 
       | some n =>
         emitI (.copy a b n)
         pure none
-      | none => fail "a structure assignment of unknown size") := by
+      | none => fail "a structure or union assignment of unknown size") := by
   rw [rvalueNode]; split
   · rename_i hk'; rw [h] at hk'; cases hk'; simp only [hlv, hev, Bool.or_false, Bool.false_eq_true, hok, if_true, if_false]; rfl
   · rename_i hc; exact absurd h (hc k)

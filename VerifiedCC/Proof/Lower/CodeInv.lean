@@ -1184,6 +1184,8 @@ theorem inv_overflow {nm : String} {fe : Bool} {o a b p ty c l} (iha : AInvAt X 
   split at h
   · exact (run_fail h).elim
   · rename_i k pq hov
+    split at h
+    · exact (run_fail h).elim
     obtain ⟨vs, s₁, h₁, k₁⟩ := run_bind h
     rw [rvalueArgs_eq] at h₁
     obtain ⟨ca, hema, hla⟩ := iha _ _ _ h₁

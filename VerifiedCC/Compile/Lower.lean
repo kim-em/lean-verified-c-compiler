@@ -712,9 +712,9 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
           | some n =>
             emitI (.copy a b n)
             pure none
-          | none => fail "a structure assignment of unknown size"
-        else fail "a structure assignment of a structure the slice does not copy"
-      | _ => fail "a structure assignment from a value that is not an lvalue"
+          | none => fail "a structure or union assignment of unknown size"
+        else fail "a structure or union assignment of a type the slice does not copy"
+      | _ => fail "a structure or union assignment from a value that is not an lvalue"
     | _ => do
       let a ← lvalue X l fl
       let t ← styOf X.T l.ty fl
@@ -872,6 +872,9 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     match C.ovfTarget args.toList with
     | none => fail "an overflow builtin of an unexpected form"
     | some (_, pq) =>
+      -- Not through a volatile lvalue: `Red.overflow` stores through a
+      -- non-volatile one only (the store below is a plain `store`).
+      if pq.quals.volatile then fail "an overflow builtin storing through a volatile lvalue" else
       let vs ← rvalueArgs X args fl
       let t ← styOf X.T pq fl
       let al ← alignOfQ X.T pq

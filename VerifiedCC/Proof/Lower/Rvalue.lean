@@ -306,6 +306,7 @@ theorem node_overflow {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType
   rw [rvalueNode]
   case x_2 => intro e he; simp at he
   simp only [hov]
+  rw [if_neg (by rw [slice_nonvol hok]; simp)]
   refine Succ.bind (Q := fun vs => ∃ ea eb ep, vs = [⟨sty (.int ka), ea⟩, ⟨sty (.int kb), eb⟩, ⟨.ptr, ep⟩])
     ?_ fun vs hvs => ?_
   · show Succ (rvalueList X [a, b, p] fl) _
