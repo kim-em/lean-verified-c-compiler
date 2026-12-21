@@ -954,8 +954,8 @@ hand-made expressions over the table `cs` (entry 11 the union
 -- copied into a structure whose member is a `float` or a `double`, the
 -- member read once the pointee is dead; since #869 also into an array
 -- of `double` and through `&g` of a floating `g`. The semantics' load
--- gives `mixed` (`SemTestsLostFrag.float_dead`, `double_dead`, which flip
--- with C2 of #267's indeterminate-read fix).
+-- gives the bit pattern of the bytes (`SemTestsLostFrag.float_dead`,
+-- `double_dead`, C2 of #267's indeterminate-read fix).
 #guard accepted "struct F { float g; }; int f(void) { struct F s = { 0.0f }; { int local; int *p = &local; __builtin_memcpy(&s, &p, 1); } return s.g == s.g; }"
 #guard accepted "struct D { double g; }; int f(void) { struct D s = { 0.0 }; { int local; int *p = &local; __builtin_memcpy(&s, &p, 1); } return s.g == s.g; }"
 #guard accepted "int f(void) { double a[2] = { 0.0, 0.0 }; { int local; int *p = &local; __builtin_memcpy(&a[0], &p, 8); } return a[0] == a[0]; }"
@@ -1580,9 +1580,11 @@ theorem agg_assign_placed : True := by
 (docs/C-SEMANTICS.md; `VerifiedCC/C/SemTestsLostFragAgg.lean` pins their
 semantics): a copy out of a union's structure member over a pointer
 member, made before and after the pointee's lifetime ends, is admitted
-until #267's C2 lands, with a `double` or `float` member too (copied
-before and after the death; the intake alone: the semantics of the
-floating load is `SemTestsLostFrag`'s `float_dead` and `double_dead`). -/
+(its reads are defined by #267's C2, apart from `c17-143`'s and
+`c17-144`'s remaining cases), with a `double` or `float` member too
+(copied before and after the death; the intake alone: the semantics of
+the floating load is `SemTestsLostFrag`'s `float_dead` and
+`double_dead`). -/
 theorem agg_frag_intake : True := by
   run_tac expectEq (accepted "struct B { unsigned char c; }; union U { int *p; struct B b; } u; struct B out; int main(void) { unsigned char before; { int local = 0; u.p = &local; before = u.b.c; out = u.b; } return out.c == before; }") true
   run_tac expectEq (accepted "struct D { unsigned n; }; union U { int *p; struct D d; } u; struct D out; int main(void) { { int local = 0; u.p = &local; } out = u.d; return out.n + 1u == 0u; }") true

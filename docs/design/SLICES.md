@@ -330,8 +330,8 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   the zeroing (a byte copy from an uninitialised object, later or from
   one of the initialiser's own expressions, or a scalar store of an
   indeterminate value, can bring `.undef` bytes into it,
-  docs/C-SEMANTICS.md `c17-149`, and a character load of a copied
-  pointer fragment gives `undef` once its pointee dies, `c17-143`); one without an initialiser,
+  docs/C-SEMANTICS.md `c17-149`; a copied pointer fragment reads as
+  the byte of its pointer's address, `c17-143`); one without an initialiser,
   meeting the conditions above and the slice's other type and layout
   checks (`memberOk`: no const, volatile, enumerated, `_Bool`, atomic or complex member), is admitted unless it holds a union by
   value at any depth or is `register`-like

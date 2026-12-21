@@ -2490,7 +2490,7 @@ inductive Step : State → Option Event → State → Prop
         (E.asm info).pre (Event.eraseLog (m₂.histView log)) vals m₂.envView) →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
   /-- A block without operands whose precondition fails, after the
-  addresses of every live block are fixed (`Mem.RevealMore`,
+  address of every block, live or dead, is fixed (`Mem.RevealMore`,
   `Mem.AllPlaced`, as for `asmUB`). -/
   | asmS0UB {info outs ins k a stk m m₀} : outs.size + ins.size = 0 → Mem.RevealMore m m₀ →
       m₀.AllPlaced → (¬ ∃ m₂, AsmShare (asmMemory info) [] m₀ m₂ ∧ (E.asm info).pre (Event.eraseLog (m₂.histView log)) [] m₂.envView) →

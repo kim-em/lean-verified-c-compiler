@@ -20599,10 +20599,10 @@ MUTATIONS += [
                  "  | int {n s bs m' ints} : RevealFrags m bs m' → intBytes m' bs = some ints →")],
          test=(C_TESTS_PB, "char_read_exposes")),
     dict(id="c440-expose-skip",
-         what="ExposeFrags.fragDead: a live pointer's fragment may be skipped, so a character read of it need not expose its object",
+         what="ExposeFrags.fragDead: a live pointer's fragment may be skipped (no reveal of a dead block either), so a character read of it need not expose its object",
          file=C_MEM,
-         hunks=[("  | fragDead {m m' p i bs} : ¬ LivePtr m (m.norm p) → ExposeFrags m bs m' → ExposeFrags m (.frag p i :: bs) m'",
-                 "  | fragDead {m m' p i bs} : True → ExposeFrags m bs m' → ExposeFrags m (.frag p i :: bs) m'")],
+         hunks=[("  | fragDead {m m₁ m₂ p i bs} : ¬ LivePtr m (m.norm p) → RevealDead m (m.norm p) m₁ → ExposeFrags m₁ bs m₂ →",
+                 "  | fragDead {m m₁ m₂ p i bs} : True → m₁ = m → ExposeFrags m₁ bs m₂ →")],
          test=(C_TESTS_PB, "expose_known")),
     dict(id="c440-cand-unexposed",
          what="Cand: an unexposed object is a candidate, so v[7] = 0 with no read, of an object not yet exposed, keeps *p",
@@ -20704,7 +20704,7 @@ MUTATIONS += [
                  "      blk.regLike = blk.regLike → blk.contents off = .undef →\n      LoadChar m s al p b off (m'.update")],
          test=(C_TESTS_IX, "regLike_read_only")),
     dict(id="ix-pick-written",
-         what="LoadChar.pick: any byte read as indeterminate is picked, a dead pointer's fragment included",
+         what="LoadChar.pick: any byte of a block whose regLike is false read as indeterminate may also be picked, a fragment of a pointer into a missing block included",
          file=C_MEM,
          hunks=[("      blk.regLike = false → blk.contents off = .undef →\n      LoadChar m s al p b off (m'.update",
                  "      blk.regLike = false → blk.contents off = blk.contents off →\n      LoadChar m s al p b off (m'.update")],
@@ -22941,6 +22941,41 @@ MUTATIONS += [
          test=(LOWER_TESTS, "typed_callArity_per_class")),
 ]
 
+
+# --- C2a of #267's indeterminate-read fix: a dead pointer's fragment reads as its address byte ---
+C_TESTS_LF = "VerifiedCC/C/SemTestsLostFrag.lean"
+MUTATIONS += [
+    dict(id="c2a-fragaddr-live",
+         what="Mem.fragAddr: a dead block's fragment has no address, so a copied pointer byte is lost when its pointee dies",
+         file=C_MEM,
+         hunks=[("    | some blk => blk.addr.map (· + off)",
+                 "    | some blk => if blk.alive then blk.addr.map (· + off) else none")],
+         test=(C_TESTS_LF, "decode_dead_mk")),
+    dict(id="c2a-deadaddr-any",
+         what="Mem.DeadAddr: any positive, aligned, bounded address, also one over an object alive with the dead block",
+         file=C_MEM,
+         hunks=[("  a % blk.align = 0 ∧ 0 < a ∧ a + blk.size ≤ addrBound ∧ ∃ pl, Placement m pl ∧ pl b = a",
+                 "  a % blk.align = 0 ∧ 0 < a ∧ a + blk.size ≤ addrBound ∧ True")],
+         test=(C_TESTS_LF, "deadAddr_avoids_live")),
+    dict(id="c2a-revealdead-unrecorded",
+         what="Mem.RevealDead.fresh: the revealed address is not recorded, so intByte stays none (a character read gives undef)",
+         file=C_MEM,
+         hunks=[("      DeadAddr m b blk a → RevealDead m (.blk b off) (m.update b { blk with addr := some a })",
+                 "      DeadAddr m b blk a → RevealDead m (.blk b off) m")],
+         test=(C_TESTS_LF, "own_unplaced_reads")),
+    dict(id="c2a-expose-noreveal",
+         what="ExposeFrags.fragDead: a dead block with no address is not revealed, so intByte stays none (a character read gives undef)",
+         file=C_MEM,
+         hunks=[("  | fragDead {m m₁ m₂ p i bs} : ¬ LivePtr m (m.norm p) → RevealDead m (m.norm p) m₁ → ExposeFrags m₁ bs m₂ →",
+                 "  | fragDead {m m₁ m₂ p i bs} : ¬ LivePtr m (m.norm p) → m₁ = m → ExposeFrags m₁ bs m₂ →")],
+         test=(C_TESTS_LF, "ownU_expose")),
+    dict(id="c2a-allplaced-live",
+         what="Mem.AllPlaced: only the live blocks need an address, so an asm entry can leave a dead block unplaced",
+         file="VerifiedCCSpec/C/Asm.lean",
+         hunks=[("  ∀ b blk, m.blocks b = some blk → blk.addr.isSome = true",
+                 "  ∀ b blk, m.blocks b = some blk → blk.alive = true → blk.addr.isSome = true")],
+         test=(ASM_TESTS, "asm_entry_places_dead")),
+]
 
 # A structure result returned in memory (Quake Q5 PR C1a-i): which
 # results are (`retInMem`, C/AbiDomain.lean), the address read first

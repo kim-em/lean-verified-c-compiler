@@ -57,7 +57,7 @@ elab "rm_sat" : tactic => withMainContext do
   let names : Array Name := #[
     `VerifiedCC.Proof.CStep.rm_reveal, `VerifiedCC.Proof.CStep.rm_expose, `VerifiedCC.Proof.CStep.rm_share,
     `VerifiedCC.Proof.CStep.rm_ptrToInt, `VerifiedCC.Proof.CStep.rm_sameObj, `VerifiedCC.Proof.CStep.rm_zeroPick,
-    `VerifiedCC.Proof.CStep.rm_exposeFrags, `VerifiedCC.Proof.CStep.rm_revealPtr,
+    `VerifiedCC.Proof.CStep.rm_revealDead, `VerifiedCC.Proof.CStep.rm_exposeFrags, `VerifiedCC.Proof.CStep.rm_revealPtr,
     `VerifiedCC.Proof.CStep.rm_revealFrags, `VerifiedCC.Proof.CStep.rm_decode, `VerifiedCC.Proof.CStep.rm_load,
     `VerifiedCC.Proof.CStep.rm_loadChar, `VerifiedCC.Proof.CStep.rm_pickAt, `VerifiedCC.Proof.CStep.rm_loadV,
     `VerifiedCC.Proof.CStep.rm_store, `VerifiedCC.Proof.CStep.rm_initialise, `VerifiedCC.Proof.CStep.rm_loadAgg,
@@ -137,6 +137,8 @@ macro "rm_close" : tactic => `(tactic| first | rfl | (simp_all; done) | omega)
 /-! ### The memory relations keep the masks -/
 
 theorem rm_reveal {m m' : Mem} {b a} (h : Reveal m b m' a) : m'.retMasks = m.retMasks := by
+  cases h <;> rfl
+theorem rm_revealDead {m m' : Mem} {p} (h : RevealDead m p m') : m'.retMasks = m.retMasks := by
   cases h <;> rfl
 theorem rm_revealMore {m m' : Mem} (h : RevealMore m m') : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close

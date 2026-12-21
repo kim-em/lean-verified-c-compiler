@@ -1622,8 +1622,8 @@ def bsU : List AByte := [.int 7, .undef] ++ List.replicate 14 (.int 7)
 
 def bsF : List AByte := [.int 7, .frag (.blk 0 0) 0] ++ List.replicate 14 (.int 7)
 
-/-- Nor is a pointer fragment in padding (it would be indeterminate once
-its object dies). -/
+/-- Nor is a pointer fragment in padding: a kept padding byte must be an
+integer byte (`PadStore`), and a fragment is not one. -/
 theorem pad_store_no_frag : ¬ PadStore T cs2 (.composite 0) bsF bsF := by
   rintro ⟨_, _, h⟩
   rcases h 1 _ _ rfl rfl with ⟨-, h⟩ | ⟨-, v, h⟩

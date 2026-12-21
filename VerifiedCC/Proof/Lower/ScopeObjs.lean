@@ -140,18 +140,23 @@ theorem funBack_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') : FunBac
   | addr => exact .refl _
   | amb hr => exact funBack_reveal hr
 
+theorem funBack_revealDead {m m' : Mem} {p} (h : RevealDead m p m') : FunBack m m' := by
+  cases h with
+  | fresh hb => exact funBack_update_of hb (by rfl)
+  | _ => exact .refl _
+
 theorem funBack_exposeFrags {m m' : Mem} {bs} (h : ExposeFrags m bs m') : FunBack m m' := by
   induction h with
   | nil => exact .refl _
   | fragLive _ h _ ih => exact (funBack_ptrToInt h).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ h _ ih => exact (funBack_revealDead h).trans ih
   | other _ _ ih => exact ih
 
 theorem funBack_revealFrags {m m' : Mem} {bs} (h : RevealFrags m bs m') : FunBack m m' := by
   induction h with
   | nil => exact .refl _
   | fragLive _ h _ ih => exact (funBack_revealPtr h).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ h _ ih => exact (funBack_revealDead h).trans ih
   | other _ _ ih => exact ih
 
 theorem funBack_exposeClosure {roots} {m m' : Mem} (h : ExposeClosure roots m m') : FunBack m m' := by
@@ -465,6 +470,7 @@ theorem funBack_revealMore {m m' : Mem} (h : RevealMore m m') : FunBack m m' := 
   induction h with
   | refl => exact .refl _
   | step hr _ ih => exact (funBack_reveal hr).trans ih
+  | dead hr _ ih => exact (funBack_revealDead hr).trans ih
 
 theorem funBack_asmKill (rs : List AsmRegion) (m : Mem) : FunBack m (asmKill rs m) := by
   intro b blk' hb hf
