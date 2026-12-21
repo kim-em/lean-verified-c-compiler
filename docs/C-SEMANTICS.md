@@ -4914,7 +4914,23 @@ intake, #221, admits the round trips through `void *`, which access what
 their start designates (the first two; conservative: it may refuse other
 round trips, #361); it refuses the character view written inline
 (`slice.pun`, docs/design/SLICES.md, *`void *`*), as it refuses every
-byte access the classification flags only because of such a conversion. This syntactic classification is a
+byte access the classification flags only because of such a conversion.
+Since #599's C1, a member designation flagged only because of such a
+conversion is not a representation access where the block shows the
+member is there (decision 52's class C, ledger 182 (a), #599; `C.MemberRepr`, which every access rule
+records in place of `lvRepr`): where the block's declared type
+(`Block.ty`) has, at the accessed offset, a scalar subobject of the
+access's type that is no bit-field (`C.scalarAt`), the access designates
+that declared object (6.5.2.3p4, 6.7.2.1p15, p16:
+`((const struct normal_encoding *)enc)->type[i]` for a declared `struct
+normal_encoding`, `((union u *)&g.i)->c` for a declared `union u g`),
+and in storage with no declared type (`malloc`ed, `Block.ty = .untyped`)
+or none available (`.unknown`) it is the member of the object there
+(6.5.2.3p4, 6.5p6); neither is flagged. A raw dereference
+(`*(unsigned char *)&g.i`) keeps `lvRepr`'s flag. `MemberRepr` is never
+`true` where `lvRepr` is `false` (`Frontend.MemberReprFacts`), so this only
+removes conflicts. <a id="c17-171"></a>*More defined than C17 (6.5.2.3p4, 6.5p2, 6.5p6): forbids* treating as undefined an unsequenced pair of a character-typed member access through a converted pointer and an access to an overlapping wider object, where the member's block has no declared type or none available (C17's effective type, set by the last store, may make the bytes another object's representation, and the semantics records no effective type), or where the declared type nests deeper than `C.scalarAtFuel` levels (the search then gives up in the defined direction).
+This syntactic classification is a
 model rule, to be replaced by subobject provenance (ledger decision 52,
 after the C17-profile redesign). It is also conservative for a
 conditional: an access through `k ? a : b` is flagged if either arm's
@@ -12825,6 +12841,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Deferred stores and early reads](#c17-33) | 6.5.16p3, 6.5p2 | treating as undefined an execution whose conflict arises only in the order that uses a store's value through an unresolved ambiguous pointer before the store (`u.bytes[(*p = 1) - 1]` with `p` possibly designating `u.i` cannot read the old byte), and returning the old byte in that order: with `u.i` zero and `p` committing to `u.i`, the read sees the new low byte, 1, never the old 0 (`Red.defer` cannot let the dependent read run before the store) |
 | [Unsequenced accesses (6.5p2)](#c17-34) | 6.5p2 | treating the character read as undefined, and, in this dependent form, deferring the field's postfix store past the read: `Red.bfIncDec` commits the store before the old value selects the byte, so the read sees the updated byte |
 | [Unsequenced accesses (6.5p2)](#c17-35) | 6.5.2.3p4 | treating a member designation through a pointer to an aggregate type that is not there as unreachable (`((union U *)&x)->c` for `int x`) |
+| [Unsequenced accesses (6.5p2)](#c17-171) | 6.5.2.3p4, 6.5p2, 6.5p6 | treating as undefined an unsequenced character-typed member access through a converted pointer and an overlapping wider access, in storage with no declared type (or none available) or past `C.scalarAtFuel` levels of nesting (`C.MemberRepr`) |
 | [Unsequenced accesses (6.5p2)](#c17-36) | 6.5p2, 6.5.2.3p3 | treating an unsequenced store to one union member and a read of another of a different size or offset as undefined on the reading of footnote 97 under which the read accesses the stored member's value (C17 does not establish that reading: 6.5.2.3p3 designates the named member, and the footnote explains why the shared bytes affect the result), or assuming that the two do not overlap; either order of the two stays allowed |
 | [Unsequenced accesses (6.5p2)](#c17-37) | 6.5.16.1p3 | assuming that the source and destination of a scalar assignment do not overlap inexactly, or overlap exactly only with compatible types (or treating such an assignment as undefined: `u.i = u.n` for an `int i` and an initialised `unsigned int n` of one union has a step), and, for a structure or union assignment, assuming that an exactly overlapping source has a compatible type (`AggSrcOverlap` excludes equal offsets and compares no types, so an exact overlap of incompatible aggregates reached through a cast has a step) |
 | [Statements](#c17-38) | 6.7.9p19 | evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed) |
@@ -15078,11 +15095,12 @@ refusal.
   (`*(k ? &g.c : q)`, 6.5.15p4), an offset that is a constant expression
   equal to 0 but not the literal (`*(&g.c + (1 - 1))`), and any other
   form not listed in *Byte accesses through a member*, and a member
-  reached through a converted pointer even when the conversion is back
-  to the enclosing union (`((union u *)&g.i)->c`, which 6.7.2.1p16 makes
-  designate `g.c`; the intake refuses the byte member access, `slice.pun`,
-  until subobject provenance, ledger decision 52; the conversion alone
-  is in since #361's P2, which removed `Slice.checkBackCast`): any pointer
+  reached through a converted pointer where the block's declared type
+  has no scalar of the access's type at that offset (since #599's C1,
+  `C.MemberRepr` no longer flags `((union u *)&g.i)->c`, which
+  6.7.2.1p16 makes designate `g.c`; the intake still refuses that byte
+  member access, `slice.pun`, until C2, ledger 182 (a); the conversion
+  alone is in since #361's P2, which removed `Slice.checkBackCast`): any pointer
   spelling other than the listed ones (conditional arms, pointer
   arithmetic, and the rest) is classified conservatively, pending
   pointer provenance. With an unsequenced access to a wider member these

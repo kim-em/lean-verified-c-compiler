@@ -370,22 +370,22 @@ fail. -/
 
 /-- A block of 12 bytes holds no `struct s` (16 bytes). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
-    (hs : blk.size = 12) : Logic.memberPtr ⟨L, a⟩ m 1 1 (.blk b 0) = none := by
-  simp [Logic.memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
+    (hs : blk.size = 12) : memberPtr ⟨L, a⟩ m 1 1 (.blk b 0) = none := by
+  simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
 
 /-- The first member `int a` (offset 0, 4 bytes) fits a 12-byte block,
 but the whole `struct s` (16 bytes) does not: still refused. -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
-    (hs : blk.size = 12) : Logic.memberPtr ⟨L, a⟩ m 1 0 (.blk b 0) = none := by
-  simp [Logic.memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
+    (hs : blk.size = 12) : memberPtr ⟨L, a⟩ m 1 0 (.blk b 0) = none := by
+  simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
 
 /-- A `struct s` from offset 16 of a 24-byte block: its first member
 `int a` (bytes 16 to 19) fits, but the whole structure (16 bytes, to 32)
 does not: refused, the check made from the pointer's offset (C17
 6.5.2.3p3-4). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
-    (hs : blk.size = 24) : Logic.memberPtr ⟨L, a⟩ m 1 0 (.blk b 16) = none := by
-  simp [Logic.memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
+    (hs : blk.size = 24) : memberPtr ⟨L, a⟩ m 1 0 (.blk b 16) = none := by
+  simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
 
 /-- Offset 0 of a live block whose recorded alignment is 1: `castPtr`
 gives no conversion of `unsigned char *` to `unsigned *` (its check that
@@ -442,16 +442,16 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
 /-- A dead block of 16 bytes holds no `struct s`, though it is big
 enough: refused (the liveness check). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
-    (hs : blk.size = 16) (hd : blk.alive = false) : Logic.memberPtr ⟨L, a⟩ m 1 1 (.blk b 0) = none := by
-  simp [Logic.memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs, hd]
+    (hs : blk.size = 16) (hd : blk.alive = false) : memberPtr ⟨L, a⟩ m 1 1 (.blk b 0) = none := by
+  simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs, hd]
 
 /-- A live block of 16 bytes that is not an object holds no `struct s`:
 refused (the object check). The block is synthetic: a function's block
 has size 1 in the model (`Mem`), and the 16 bytes let the extent check
 pass so that only `isObject` refuses it. -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
-    (hs : blk.size = 16) (ho : blk.isObject = false) : Logic.memberPtr ⟨L, a⟩ m 1 1 (.blk b 0) = none := by
-  simp [Logic.memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs, ho]
+    (hs : blk.size = 16) (ho : blk.isObject = false) : memberPtr ⟨L, a⟩ m 1 1 (.blk b 0) = none := by
+  simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs, ho]
 
 /-- Offset 0 of a dead block whose recorded alignment is 4: no
 conversion of `unsigned char *` to `unsigned *` (the liveness check). -/

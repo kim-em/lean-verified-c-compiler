@@ -262,14 +262,14 @@ access: `p->c`, `((struct S *)q)->c`, `((struct S *)q)->b[i]`,
 `*(unsigned char *)q`. Syntactic; `MemberRepr` reads it. -/
 def memberDesig : Ast.Expr → Bool
   | .mk (.member ..) .. => true
-  | .mk (.deref q _) .. => memberPtr q
+  | .mk (.deref q _) .. => memberAddr q
   | _ => false
 /-- `memberDesig` of `*q`: `q` is the address of such an lvalue, the decay
 of an array one designates, or either plus an offset. -/
-def memberPtr : Ast.Expr → Bool
+def memberAddr : Ast.Expr → Bool
   | .mk (.addrOf a) .. => memberDesig a
   | .mk (.conv .arrayDecay a _ _) .. => memberDesig a
-  | .mk (.ptrAdd q _ _ _) .. => memberPtr q
+  | .mk (.ptrAdd q _ _ _) .. => memberAddr q
   | _ => false
 end
 
