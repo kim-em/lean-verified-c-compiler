@@ -461,7 +461,7 @@ theorem funBlocks_step
       exact funBlocks_vaInstall (funBlocks_alloc (funBlocks_alloc (funBlocks_bindParams hb (hp _ rfl))
         (notFn_object _)) (notFn_object _)) _ _ _
     | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
-      cases hm'; exact funBlocks_bindExt (funBlocks_exposeClosure hx (funBlocks_toAbiList ht (hp _ rfl))) _ _ _ _
+      cases hm'; exact funBlocks_pushView (funBlocks_bindExt (funBlocks_exposeClosure hx (funBlocks_toAbiList ht (hp _ rfl))) _ _ _ _)
   | initV _ _ hi => cases hm'; exact funBlocks_initialise hi (hp _ rfl)
   | initNullptr _ _ _ hi => cases hm'; exact funBlocks_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
@@ -473,7 +473,7 @@ theorem funBlocks_step
   | retInternal => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
   | retOutMem _ h | retOutMemMissing _ h => exact nomatch hinv.1.2.2.2.symm.trans h
   | retOut _ _ hr hx => cases hm'; exact funBlocks_recordRet (funBlocks_exposeClosure hx (funBlocks_freeAll _ (funBlocks_toAbiRet hr (hp _ rfl))))
-  | extRet _ hops hv _ => cases hm'; exact funBlocks_ofAbiRet hv (funBlocks_envOps hops (hp _ rfl))
+  | extRet _ hops hv _ => cases hm'; exact funBlocks_popView (funBlocks_ofAbiRet hv (funBlocks_envOps hops (hp _ rfl)))
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     cases hm'; exact funBlocks_bindParams hb (funBlocks_inArgs hv (funBlocks_envOps hops (hp _ rfl)))
@@ -579,8 +579,9 @@ theorem callInShape_c (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
     exact .inr ⟨u, d, body, ht', hok.covered_src hP (callInTarget_variadic ht'), by rw [C.inShapes_of_notComp hok.retNotComp]; exact hok.shapes hfit⟩
 
 
-/-- `Lc.ContractOK` sees the memory only through the shared view and the
-projected history, which `extDefs` does not change. -/
+/-- `Lc.ContractOK` sees the memory only through the shared views (at
+the last handoff and now) and the projected history, which `extDefs`
+does not change. -/
 theorem MemEq.lcContractOK {mC mL : C.Mem} (h : MemEq mC mL) {E : C.EnvSpec} {log : List C.Event} {stk : List Lc.Frame}
     {ev : C.Event} : Lc.ContractOK E log mC stk ev ↔ Lc.ContractOK E log mL stk ev := by
   rw [← h]; exact Iff.rfl
@@ -734,7 +735,7 @@ theorem extRet_step (hU : Progress.UnitsAt fl (srcL ps)) (hres : ResumesExt EM)
     (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt' dst K a' :: stk') m') (.wait stk m))
     (hinv : InvAt fl ps (.wait stk m))
     (hops : m'.EnvOps (E.area log) ops m₁) (hv : Cfg.OfAbiRet m₁ rt' r m₂ v) (hbr : ¬ C.RetBreach log m₁) :
-    MatchedAt EM ps us fl E log (.wait stk m) (some (.extRet r ops)) (.stmt .skip K (a'.setDst dst v) stk' m₂) := by
+    MatchedAt EM ps us fl E log (.wait stk m) (some (.extRet r ops)) (.stmt .skip K (a'.setDst dst v) stk' m₂.popView) := by
   cases hms with
   | wait hs hdc hm =>
     obtain ⟨rt, e, c, k, a, stk₀, rfl, ⟨P, X, hA, hX, hV, hsusp⟩, rt₀, rfl, hr, hs₀⟩ := hs.pending
@@ -755,11 +756,11 @@ theorem extRet_step (hU : Progress.UnitsAt fl (srcL ps)) (hres : ResumesExt EM)
       (fun h => hbr ((retBreach_withExt _ _ _).1 h))
     refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v) hX hV
       (hres X e c k a dst _ _ a' rt₀ fp e' v _ _ hsusp hpl (map_abiOf_ty rt₀ rt.ty ▸ retVal_ofAbiRet hv)
-        (map_abiOf_ty rt₀ rt.ty ▸ (hdc none).1) (memEq_withExt _ _))
+        (map_abiOf_ty rt₀ rt.ty ▸ (hdc none).1) (by exact memEq_withExt m₂.popView m.extDefs))
       (Nat.le_refl _) hs₀ ((hdc none).2.setDst dst v), ?_⟩)⟩
     exact InvAt.step hU hst hinv (fun m₃ h₃ => by
-        cases h₃; exact objPos_ofAbiRet hv' (objPos_envOps hops' (wait_objPos hinv))) fun m₃ h₃ => by
-        cases h₃; exact noVolMem_ofAbiRet hv' (noVolMem_envOps hops' (hinv.novol _ rfl))
+        cases h₃; have h₄ := objPos_ofAbiRet hv' (objPos_envOps hops' (wait_objPos hinv)); exact h₄) fun m₃ h₃ => by
+        cases h₃; have h₄ := noVolMem_ofAbiRet hv' (noVolMem_envOps hops' (hinv.novol _ rfl)); exact h₄
 
 /-- The arguments of a call read from the ABI need no conversion at
 entry. -/

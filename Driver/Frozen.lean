@@ -264,6 +264,10 @@ def compile (i : Input) (s : Settings) : Except String Output := do
   -- The profile of the manifest's edition (as `CUnit.compileCSrc` takes
   -- the edition of `-std=`).
   let prof := VerifiedCC.C.Profile.ofStd (← editionOf m)
+  -- The driver's refusal of a declared function's address in a non-PIE
+  -- compile (`FnAddr.noPieRefusal`), as `-c` makes it; a frozen unit is
+  -- never PIC.
+  if let some e := FnAddr.addrRefusal false (CUnit.codeModelOf s.pie 0 == .nonPic) unit then throw e
   -- The dynamic-allocation gate under `-fstack-clash-protection`.
   CUnit.dynAllocGate what s.stackClashProtection unit
   -- The driver's one emission function (`CUnit.emitText`, pinned by
@@ -271,6 +275,8 @@ def compile (i : Input) (s : Settings) : Except String Output := do
   -- No line rows: a frozen compile has no debug setting (`--compile-frozen`
   -- refuses `-g`).
   let (obj, asm) ← CUnit.emitText what tag prof (CUnit.codeModelOf s.pie 0) false s.optLevel false [] unit
+  -- A definition of a name GNU ld assigns or makes (issue #984).
+  CUnit.ldAssignedGate what obj
   return { input := i, settings := s, unit, astDocument, unitDocument,
            astSha256 := Sha256.hashString astDocument, obj, asm,
            opts := { unitTag := tag, profile := prof, codeModel := CUnit.codeModelOf s.pie 0, optLevel := s.optLevel,

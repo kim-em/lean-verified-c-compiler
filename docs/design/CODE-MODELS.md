@@ -118,23 +118,60 @@ reference to a shared library's function cannot be linked into a PIE.
 Measured: `ld` refuses `lea labs(%rip)` with "relocation R_X86_64_PC32
 against symbol `labs' can not be used when making a PIE object". The
 GOT slot then holds the function's address inside the shared library,
-outside the image, where the boundary does not intercept (today a call
-through a pointer to a foreign function is stuck,
-docs/TARGET-SEMANTICS.md, *Known gaps*). Function pointer types are
-outside the intake today (`slice.type`), so no unit we compile takes
-such an address, and the PIE slice adds **no GOT access to our code**.
-When function pointers enter the intake, three cases arise:
+outside the image, where the boundary does not intercept (a call
+through a pointer to such a shared-library body address, with no
+modelled entry, is stuck, docs/TARGET-SEMANTICS.md, *Known gaps*; one
+that lands at a modelled foreign entry, as of a regular object linked
+into the image, takes `Step.callOut`, `Open.lean`). The PIE slice adds **no GOT
+access to our code**. Since fn-ptr F3a the intake has function pointer
+values, so units take such addresses, and four cases arise:
 
 * the address of a function defined in the executable needs no GOT:
   `lea f(%rip)` links as a PIE;
-* a unit that takes the address of a shared library's function is
-  refused at link time by `ld`, under `-pie`. The driver says so, and
-  `-no-pie` still links it, through a canonical PLT entry as today;
-* modelling it as GCC does, through a GOT slot holding an address
-  outside the image, belongs with the GOT slice that follows the first
-  PIC slice (section 10). There, every preemptible symbol needs the GOT: `LinkModel.got`, a resolver for
-  `@GOTPCREL`, `ld`'s `GOTPCRELX`-to-`lea` relaxation, and calls
-  intercepted at addresses outside the image.
+* a unit that takes the address of a shared library's function in a
+  function body (`int (*p)(int) = putchar;`), so that the output carries a
+  PC-relative relocation against it, is refused at link time by `ld`,
+  under `-pie`, with the error above (a discarded `(void)putchar;`
+  emits none, so `ld` accepts it; the image check refuses it unless the
+  unit also calls `putchar`, `Open.declsFit`, as for any used declaration
+  the image does not define), which the driver passes on as
+  the link's failure: the compile cannot tell a shared library's
+  function from one another unit of the executable defines;
+* a non-PIE build is refused by the driver (`Driver.FnAddr`,
+  `[driver.fn-addr-nopie]`). A `-no-pie` link resolves our PC-relative
+  reference to a PLT stub of the executable's, and a PLT stub is not the
+  function's canonical address unless `ld` made it so (a nonzero
+  `st_value` for the function in the executable's `.dynsym`). Measured
+  (fn-ptr F3a's sixth review): with GCC 11.5 and GNU ld 2.41, a GCC
+  library's `grab()` storing the address of its own `inc` gave the
+  library's body address, through its GOT, while our `-fno-pie` unit's
+  `lea inc(%rip)` gave the stub, with `st_value` 0, so the two compared
+  unequal (C17 6.5.9p6), and the check, which compares only our bytes,
+  accepted the image. So a `-fno-pie` compile refuses the address of a
+  function with external linkage the unit only declares, in a body or an
+  address word alike, and a dynamically linked `ET_EXEC` is refused by
+  the delivery link's check (of a checked link: one outside the check's
+  scope, `-static` or `-z lazy`, runs no check and so no guard; it gets
+  the unchecked note, and `-fvcc-require-image-check` refuses it) and
+  by `--check-image` when one of its C
+  units takes the address of a function no kept lean-cc C unit of the
+  link defines with external linkage (a `-fPIE` unit linked `-no-pie`; a
+  definition in another compiler's object does not count). The address
+  of a function a kept lean-cc unit of the link defines is unaffected:
+  the executable's definition is canonical;
+* modelling it as GCC's PIE and PIC code does (`-fPIE`: `movq
+  f@GOTPCREL(%rip)`), through a GOT slot holding the function's
+  own address, lifts the refusal of the address taken in a body (#859),
+  not that of an address word: `static F p = putchar;` forms no address
+  in an instruction, and its word, with its dynamic relocation, stays
+  whatever the body references become, so lifting it needs the loader's
+  write to it modelled and checked (the address word below); GCC's `-fno-pie` code instead writes
+  the absolute `movl $f` and relies on the link's canonical PLT entry
+  (fa-grab's gcc control), and belongs with the GOT slice that
+  follows the first PIC slice (section 10). There, every preemptible
+  symbol needs the GOT: `LinkModel.got`, a resolver for `@GOTPCREL`,
+  `ld`'s `GOTPCRELX`-to-`lea` relaxation, and calls intercepted at
+  addresses outside the image.
 
 An address word in our data naming a shared library's function
 (`long (*f)(long) = labs;`, with `<stdlib.h>`) is different from a
@@ -143,7 +180,21 @@ PC-relative reference:
 the function. The check refuses it, as it refuses every symbolic
 relocation of our pieces, because the address it resolves to lies
 outside the image. That refusal is the checker's, not the linker's,
-and it waits for the PIC slice with the GOT.
+and it waits for the PIC slice with the GOT. Measured since fn-ptr F3a,
+in a PIE, it is what the link makes of the function that decides. When
+the link gives it no address in the image, the model's link has no
+definition of it usable by the model, and fails
+(`LinkError.undefinedRef`; `fa-dso-data.c`, the word alone). When the
+loader writes the word, a dynamic relocation (as when a direct call
+gave the function a PLT entry, `fa-dso-mixed.c`), the check refuses
+that relocation. A non-PIE build of either, and of a word with a body
+also taking the address (`fa-dso-canon.c`), is refused by the driver,
+as above: a `-no-pie` link can resolve the word to a PLT stub at link
+time, with no dynamic relocation, and the check would accept it, but
+the stub is not canonical unless `ld` made it so (tests/run.sh, the
+`fa-dso` and `fa-grab` tests, handed to #859). GOT loads lift the body
+references among these; the word itself needs the loader's write to it
+modelled and checked as well.
 
 An address word naming a shared library's **object**
 (`extern int optind; int *p = &optind;`, valid under C17 6.6p7 and p9)
@@ -1622,34 +1673,51 @@ PLT-specific exception.
   A `-fPIC -c` compile cannot know what a later `-shared` link exports.
   So in a PIC compile (`-fpic` or `-fPIC`), and at the `-shared` link,
   the compiler is to refuse forming the address of any function with
-  external linkage, in its own unit or another (fn-ptr F3a, #752; until
-  it lands, the slice refuses the function-pointer values and types a
-  checked definition or a referenced declaration needs, whatever the
-  code model, below). That covers explicit
-  `&f` and the implicit conversion of a function designator to a
-  pointer (C17 6.3.2.1p4: `return f;`, an initialiser `= f`), but not
-  a direct call `f()`. Once function pointers enter the intake, tests
-  cover each implicit form separately from an allowed direct call. The address of a `static`
+  external linkage, in its own unit or another (fn-ptr F3a, #752,
+  `Driver.FnAddr`). That covers the implicit conversion of a function
+  designator to a pointer (C17 6.3.2.1p4: an initialiser `= f`, an
+  assignment `g = f`; `return f;` from a function returning a function
+  pointer, and explicit `&f`, the slice refuses until F3b), but not a
+  direct call `f()`. The refusal is a conservative scan of the elaborated
+  bodies and the flattened static initialisers, not of the output: it
+  refuses `(void)ext;`, whose address lowering drops (Autoconf's
+  undeclared-builtins probe, docs/design/REAL-CODE.md), and does not see
+  a static initialiser's condition the frontend folds (`static F p = ext
+  ? impl : 0;` and `(&ext != 0) ? impl : 0` are admitted under `-fPIC`,
+  and their output names no `ext`, #862).
+  Tests cover the initialiser, in a body and in static
+  data, separately from an allowed direct call. The address of a `static`
   function, which no link exports, is unaffected. A test compiles the
   cross-unit case separately and sees the refusal. The refusal depends
   on the code model, and Theorem 1's totality (`TotalStatement`) gives
   `Accepted` only the program, for every `Opts`. So it is not a
   rejection of the `Compiler` that Theorem 1 covers: lean-cc's driver
   makes it, from its code-model options, before that compiler runs, and
-  docs/COMPLETENESS.md lists it as a driver refusal. The theorem-covered
-  compiler accepts `&f` under every code model. The refusal does
-  not apply to `-fpie`, `-fPIE` or the default PIE build (#187).
-  Those builds use no `-Bsymbolic-functions`, and taking `&f` of an
-  external function there (a callback, `qsort`'s comparison) stays
-  accepted. A test checks that a default-PIE compile of `&f` is
-  accepted (the coordinator, on round 9). That test needs function
-  pointers in the intake, which today refuses a function-pointer type
-  whatever the code model (#187 changed only the code-model selection).
-  It lands with that intake change. It passes a real callback, `&f` to
-  an `int apply(int (*g)(int), int x)` of the same program, on the
-  host's PIE-default path. Not `qsort`, whose `void *` and `const void
-  *` parameters the slice refuses (`Slice.checkFunType`) independently
-  of function pointers. The `-shared` link also
+  docs/COMPLETENESS.md lists it as a driver refusal. What the
+  theorem-covered compiler accepts does not depend on the code model.
+  The refusal does not apply to `-fpie`, `-fPIE` or the default PIE
+  build (#187). Those builds use no `-Bsymbolic-functions`, and taking
+  the address of an external function there (`= f`; `&f` and a callback
+  argument once fn-ptr F3b admits them) stays accepted at the compile:
+  of a function a unit of the executable defines, the link is checked;
+  of a shared library's function, the PIE link or its image check
+  refuses it (section 2), until the GOT model (#859). The refusal's
+  remedy says so, and in a non-PIE build the address of a function the
+  unit only declares meets the non-PIE refusal (section 2). The refusal and
+  its tests landed with function pointers in the intake (fn-ptr F3a;
+  `Driver.FnAddr`, `[driver.fn-addr-pic]`; tests/run.sh, *shared*): `=
+  f` in an initialiser, an assignment, a static initialiser naming `f`
+  and a function only declared in the unit are each refused under
+  `-fPIC -c`, and the initialiser also at a `-fpic -shared` link, while
+  a direct call and a `static` function's address are accepted, and an
+  explicit `-fPIE -pie` build and a default build (the PIE default the
+  harness's fake GCC gives) of `int (*f)(int) = inc;` are linked and
+  run. `&f` and `return f;` (from a function returning a function
+  pointer) the slice refuses whatever the code model
+  until fn-ptr F3b, which adds function-pointer parameters and results;
+  the default-PIE test of a real callback, `&f` passed to an `int
+  apply(int (*g)(int), int x)` of the same program (the coordinator, on
+  round 9), is F3b's. The `-shared` link also
   requires every included recorded unit to be a PIC one, by its record's
   code-model kind. A non-PIC or PIE unit could carry a RIP-relative
   address of an export into the library, which `-Bsymbolic-functions`
@@ -1864,10 +1932,16 @@ PLT-specific exception.
   address, so it does not recover our `f` from that pointer. Calling it
   enters the PLT stub, environment code, which jumps to `f` keeping our
   return address: the tail-jump case, outside the guarantee by its
-  premise. The first slice has no function-pointer parameters, so the
-  case does not arise. The slice that admits them, or the GOT slice,
-  must account for incoming canonical addresses, not only addresses
-  formed in the library.
+  premise. The slice has no function-pointer parameters until fn-ptr F3b, so
+  the case does not arise through one (through a function pointer the
+  consumer stores in an object the library shares, it can: that call has
+  no block at the supplied address and is `c17-151` in docs/C-SEMANTICS.md,
+  not yet kept out, even when the library refers to `f` and so has a
+  block for it, at another address). Resolving such an incoming
+  canonical PLT address, owned by the executable, to the block of the
+  library's own `f`, at the library's body address, is the GOT model's
+  (#859), not callback registration's: #236 is for functions the units
+  neither refer to nor were given, and this `f` is the library's own.
 
 ### The PR series
 

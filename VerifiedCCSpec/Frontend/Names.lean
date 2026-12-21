@@ -10,13 +10,13 @@ import VerifiedCCSpec.C.Program
 
 The symbol names the assembler and the link model take (docs/TRUST.md,
 *Totality's domain*). Every symbol of the unit is an ASCII C identifier
-that is not reserved, or a block-scope static object's `name.N`
+that is not reserved, or a block-scope static object's `name.owner.N`
 (`blockStatic`), and the unit's global symbols are distinct:
 
 * **identifiers.** Every symbol the unit defines or uses (an object it
   defines, or declares and uses; a function it defines, or declares and
   uses), and every symbol an initialiser of an object it defines takes the
-  address of other than the unit's string literals' (`.str.N`, which
+  address of other than the unit's string literals' (`.str.owner.N`, which
   `Slice.stringsOk` checks; `isLit`), is an ASCII identifier: a letter or `_`, then letters,
   digits and `_`. A symbol is its C identifier (C17 6.4.2.1) unless an
   `__asm__` label renames it, a GNU extension outside C17. So the rule
@@ -26,11 +26,13 @@ that is not reserved, or a block-scope static object's `name.N`
   of the compiler's unit-qualified labels (`tag.name`, LINKING.md). The
   one exception is a **block-scope static object** (C17 6.2.4p3, no
   linkage, 6.2.2p6), which the frontend lifts to a global named
-  `name.N`, its C identifier, `.` and a decimal number unique in the
-  unit (`blockStatic`): its label is `tag.name.N`, apart from every other
-  label (`docs/TRUST.md`, *Totality's domain*). Its identifier is not
-  `str`, whose label `tag.str.N`, of a unit whose tag ends in `.`, would
-  be a string literal's (`tag..str.N`) of the unit whose tag lacks it;
+  `name.owner.N`, its C identifier, `.`, its owner (the function
+  definition it is in), `.` and a decimal number, unique in the unit
+  (lean-c-frontend#405; `blockStatic`, `Slice.ownedTail`): its label is
+  `tag.name.owner.N`, apart from every other label (`docs/TRUST.md`,
+  *Totality's domain*). Its identifier is not `str`, whose label
+  `tag.str.owner.N`, of a unit whose tag ends in `.`, would be a string
+  literal's (`tag..str.owner.N`) of the unit whose tag lacks it;
 * **not reserved.** No such symbol is `_GLOBAL_OFFSET_TABLE_` (the
   assembler's name of the GOT) or starts with `__vcc_` (the compiler's
   own labels). Both are identifiers C17 7.1.3 reserves: they begin with
@@ -80,13 +82,14 @@ def reservedPrefix : String := "__vcc_"
 def nameOk (s : String) : Bool :=
   isIdent s && !reservedNames.contains s && !s.startsWith reservedPrefix
 
-/-- Whether `sym` is `name`, `.` and a nonempty decimal number. -/
+/-- Whether `sym` is `name`, `.`, an owner that is an ASCII identifier,
+`.` and a nonempty decimal number (`Slice.ownedTail`). -/
 def numbered (name sym : String) : Bool :=
   let n := name.toList
   let s := sym.toList
   s.take n.length == n &&
     match s.drop n.length with
-    | '.' :: ds => !ds.isEmpty && ds.all Char.isDigit
+    | '.' :: rest => Slice.ownedTail rest
     | _ => false
 
 /-- The identifier no block-scope static may have: its label would be a
@@ -95,8 +98,8 @@ def literalBase : String := "str"
 
 /-- A **block-scope static object** as the frontend lifts it: no linkage,
 a definition, one declaration, at block scope with `static`; its symbol is its C
-identifier (a symbol name of the slice, not `str`), `.` and a decimal
-number. -/
+identifier (a symbol name of the slice, not `str`), `.`, its owner (an
+identifier) `.` and a decimal number (`numbered`). -/
 def blockStatic (g : GlobalVar) : Bool :=
   g.linkage == .none && g.status == .definition &&
     (match g.declLocs.toList with
@@ -132,7 +135,7 @@ def initSyms (g : GlobalVar) : List String :=
     | none => []
 
 /-- Whether `s` is the symbol of one of the unit's string literals, whose
-names (`.str.N`) the strings slice checks instead (`Slice.stringsOk`). -/
+names (`.str.owner.N`) the strings slice checks instead (`Slice.stringsOk`). -/
 def isLit (p : Program) (s : String) : Bool :=
   p.strings.any (·.symbol == s)
 
@@ -153,7 +156,7 @@ of the unit's objects and functions share a symbol. -/
 def check (p : Program) : Array Rejection :=
   ((names p).filter (fun x => !symOk p x.1)).toArray.map (fun (s, loc) =>
     { id := "names.symbol", loc := some loc,
-      message := s!"the symbol '{s}' is not an identifier the slice takes (ASCII letters, digits and '_', not starting with a digit; not '_GLOBAL_OFFSET_TABLE_' or '__vcc_…', reserved, C17 7.1.3; or a block-scope static's 'name.N', not named 'str')" }) ++
+      message := s!"the symbol '{s}' is not an identifier the slice takes (ASCII letters, digits and '_', not starting with a digit; not '_GLOBAL_OFFSET_TABLE_' or '__vcc_…', reserved, C17 7.1.3; or a block-scope static's 'name.owner.N', not named 'str')" }) ++
   (if (allSyms p).Nodup then #[] else
     #[{ id := "names.distinct", loc := none,
         message := "two objects or functions of the unit have the same symbol" }])
@@ -166,7 +169,7 @@ namespace VerifiedCC.Frontend
 every symbol of the unit (its objects and functions, and the symbols its
 initialisers take the address of other than its string literals',
 `Names.isLit`) is an ASCII identifier that is not reserved, or a
-block-scope static object's `name.N` (`Names.blockStatic`), and the
+block-scope static object's `name.owner.N` (`Names.blockStatic`), and the
 unit's objects and functions have distinct symbols. -/
 def Names (p : LeanCFrontend.Ast.Program) : Prop := (Names.check p).isEmpty = true
 

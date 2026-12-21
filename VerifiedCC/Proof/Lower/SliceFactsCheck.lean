@@ -110,7 +110,9 @@ theorem check_local {fn : String} {v : LocalVar} (h : (checkLocal fn v).rejectio
     refine ⟨rfl, ?_⟩
     rw [ho] at h1
     cases hc : QualType.compObject? v.type with
-    | none => rw [hc] at h1; simp [reject_ne] at h1
+    | none =>
+      rw [hc] at h1
+      cases hf : CType.fnPtrHeld v.type.ty <;> simp [hf, reject_ne] at h1
     | some cn => exact ⟨cn.1, cn.2, rfl⟩
   | some tn =>
     left
@@ -140,9 +142,10 @@ lists no members. -/
 theorem check_incompleteAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) :
     ∀ e ∈ p.composites.toList, e.complete = false → e.members = #[] := by
   simp only [checkAt, rej_append, isEmpty_append] at h
-  have hi := h.2
+  have hi := h.1.2
   intro e he hc
-  simp only [checkIncomplete] at hi
+  simp only [checkIncomplete, rej_append, isEmpty_append] at hi
+  have hi := hi.1
   split at hi
   · simp at hi
   · rename_i hn
@@ -150,12 +153,30 @@ theorem check_incompleteAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty
     simp only [hc, Bool.not_false, Bool.true_and, Bool.not_eq_true'] at this
     simpa using this
 
+/-- **No linked forward entry** in a unit the intake accepts
+(`Slice.checkIncomplete`, lean-c-frontend#495): no entry of its table
+lists completions of other units (`Composite.linkedForward`), so no two
+of its composite types are compatible by `Compatible.linkedTag`. -/
+theorem check_linkedForwardAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) :
+    ∀ e ∈ p.composites.toList, e.linkedForward = #[] := by
+  simp only [checkAt, rej_append, isEmpty_append] at h
+  have hi := h.1.2
+  intro e he
+  simp only [checkIncomplete, rej_append, isEmpty_append] at hi
+  have hi := hi.2
+  split at hi
+  · simp at hi
+  · rename_i hn
+    have := List.find?_eq_none.1 hn e he
+    simp only [Bool.not_eq_true', Array.isEmpty_iff] at this
+    simpa using this
+
 /-- `check_function'` at the flag `fl` of the floats slice. -/
 theorem check_functionAt' {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
     (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :
     (checkFunction f fl).rejections.isEmpty = true ∧ (checkCovered p f).rejections.isEmpty = true := by
   simp only [checkAt, rej_append, isEmpty_append] at h
-  obtain ⟨⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
   have h₁ := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then
     (checkFunction f fl ++ checkCovered p f).rejections else #[]) (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
   simpa only [hb, Bool.true_or, ite_true, rej_append, isEmpty_append] using h₁
@@ -354,6 +375,7 @@ theorem ty_size_pos (t : Ty) : 0 < t.size := by
   | ptr => simp [Ty.size]
   | comp => simp [Ty.size]
   | void => simp [Ty.size]
+  | fn => simp [Ty.size]
   | arr => simp [Ty.size]
   | flt k => cases k <;> decide
   | vla => simp [Ty.size]

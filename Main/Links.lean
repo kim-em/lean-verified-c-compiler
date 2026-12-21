@@ -650,29 +650,28 @@ theorem symLabel_toList' (o : Opts) (g : SymRef) (hi : g.internal = true) :
   rw [symLabel_toList]; simp [hi]
 
 /-- An internal symbol's label is a prefix, `.`, and a tail without `.`:
-the tag and a plain name (`tag ++ "." ++ name`); `tag ++ "..str"` and a
-literal's number (`tag..str.N`, `LitName`); or `tag ++ "." ++ n`, `n`
-without `.` and not `str`, and a block-scope static's number
-(`tag.n.N`, `StaticName`). -/
+the tag and a plain name (`tag ++ "." ++ name`); or a prefix `U`, `.`,
+an owner `w` without `.` (`OwnedTail`) and a number, where `U` is
+`tag ++ "..str"` (`tag..str.w.N`, a literal's, `LitName`) or
+`tag ++ "." ++ n`, `n` without `.` and not `str` (`tag.n.w.N`, a
+block-scope static's, `StaticName`). -/
 theorem int_split (o : Opts) {g : SymRef} (hi : g.internal = true) (hg : RefOk g) :
     ∃ T tl, (symLabel o g).toList = T ++ '.' :: tl ∧ '.' ∉ tl ∧
       ((T = o.unitTag.toList ∧ NameOk g.name ∧ tl = g.name.toList) ∨
-        (T = o.unitTag.toList ++ ['.', '.', 's', 't', 'r'] ∧ ∃ c cs, tl = c :: cs ∧ c.isDigit = true) ∨
-        (∃ n, T = o.unitTag.toList ++ '.' :: n ∧ '.' ∉ n ∧ n ≠ ['s', 't', 'r'] ∧
-          ∃ c cs, tl = c :: cs ∧ c.isDigit = true)) := by
-  rcases hg with hg | ⟨-, c, cs, hs, hd⟩ | ⟨-, n, ds, hs, hdot, hstr, -, hne, hd⟩
+        (∃ U w, T = U ++ '.' :: w ∧ '.' ∉ w ∧ (∃ c cs, tl = c :: cs ∧ c.isDigit = true) ∧
+          (U = o.unitTag.toList ++ ['.', '.', 's', 't', 'r'] ∨
+            ∃ n, U = o.unitTag.toList ++ '.' :: n ∧ '.' ∉ n ∧ n ≠ ['s', 't', 'r']))) := by
+  rcases hg with hg | ⟨-, r, hs, w, c, cs, hr, -, hw, -, hd⟩ |
+      ⟨-, n, r, hs, hdot, hstr, -, w, c, cs, hr, -, hw, -, hd⟩
   · exact ⟨_, _, symLabel_toList' o g hi, hg.2.2.2.2, .inl ⟨rfl, hg, rfl⟩⟩
-  · refine ⟨o.unitTag.toList ++ ['.', '.', 's', 't', 'r'], c :: cs, ?_, fun hm => ?_,
-      .inr (.inl ⟨rfl, c, cs, rfl, hd c List.mem_cons_self⟩)⟩
-    · rw [symLabel_toList' o g hi, hs]; simp
+  · refine ⟨(o.unitTag.toList ++ ['.', '.', 's', 't', 'r']) ++ '.' :: w, c :: cs, ?_, fun hm => ?_,
+      .inr ⟨_, w, rfl, hw, ⟨c, cs, rfl, hd c List.mem_cons_self⟩, .inl rfl⟩⟩
+    · rw [symLabel_toList' o g hi, hs, hr]; simp
     · have := hd _ hm; revert this; decide
-  · cases ds with
-    | nil => exact absurd rfl hne
-    | cons c cs =>
-      refine ⟨o.unitTag.toList ++ '.' :: n, c :: cs, ?_, fun hm => ?_,
-        .inr (.inr ⟨n, rfl, hdot, hstr, c, cs, rfl, hd c List.mem_cons_self⟩)⟩
-      · rw [symLabel_toList' o g hi, hs]; simp
-      · have := hd _ hm; revert this; decide
+  · refine ⟨(o.unitTag.toList ++ '.' :: n) ++ '.' :: w, c :: cs, ?_, fun hm => ?_,
+      .inr ⟨_, w, rfl, hw, ⟨c, cs, rfl, hd c List.mem_cons_self⟩, .inr ⟨n, rfl, hdot, hstr⟩⟩⟩
+    · rw [symLabel_toList' o g hi, hs, hr]; simp
+    · have := hd _ hm; revert this; decide
 
 theorem sym_cross {o o' : Opts} (hne : o.unitTag ≠ o'.unitTag) {g g' : SymRef} (hg : RefOk g)
     (hg' : RefOk g') (h : symLabel o g = symLabel o' g') : g.internal = false ∧ g'.internal = false := by
@@ -708,17 +707,19 @@ theorem sym_cross {o o' : Opts} (hne : o.unitTag ≠ o'.unitTag) {g g' : SymRef}
       intro t t' n hdn hsn e
       have e' : (t ++ ['.']) ++ '.' :: ['s', 't', 'r'] = t' ++ '.' :: n := by simpa using e
       exact hsn (split_ch_rev '.' (by decide) hdn e').2.symm
-    rcases hc with ⟨rfl, hn, rfl⟩ | ⟨rfl, c, cs, rfl, hcd⟩ | ⟨n, rfl, hdn, hsn, c, cs, rfl, hcd⟩ <;>
-      rcases hc' with ⟨rfl, hn', rfl⟩ | ⟨rfl, c', cs', rfl, hcd'⟩ | ⟨n', rfl, hdn', hsn', c', cs', rfl, hcd'⟩
+    rcases hc with ⟨rfl, hn, rfl⟩ | ⟨U, w, rfl, hw, ⟨c, cs, rfl, hcd⟩, hU⟩ <;>
+      rcases hc' with ⟨rfl, hn', rfl⟩ | ⟨U', w', rfl, hw', ⟨c', cs', rfl, hcd'⟩, hU'⟩
     · exact hne (String.toList_inj.mp hT)
     · exact nstart hn htl hcd'
-    · exact nstart hn htl hcd'
     · exact nstart hn' htl.symm hcd
-    · exact hne (String.toList_inj.mp (List.append_cancel_right hT))
-    · exact litStatic hdn' hsn' hT
-    · exact nstart hn' htl.symm hcd
-    · exact litStatic hdn hsn hT.symm
-    · exact hne (String.toList_inj.mp (split_ch_rev '.' hdn hdn' hT).1)
+    · -- Past the owner, the prefixes agree: `tag..str` or `tag.n`.
+      obtain ⟨E, -⟩ := split_ch_rev '.' hw hw' hT
+      rcases hU with hU | ⟨n, hU, hdn, hsn⟩ <;> rcases hU' with hU' | ⟨n', hU', hdn', hsn'⟩ <;>
+        rw [hU, hU'] at E
+      · exact hne (String.toList_inj.mp (List.append_cancel_right E))
+      · exact litStatic hdn' hsn' E
+      · exact litStatic hdn hsn E.symm
+      · exact hne (String.toList_inj.mp (split_ch_rev '.' hdn hdn' E).1)
 
 end tags
 

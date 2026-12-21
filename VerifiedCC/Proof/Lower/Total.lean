@@ -155,17 +155,6 @@ theorem findIdx?_lt {vars : List LocalVar} {y : String} {i : Nat} (h : vars.find
     i < vars.length :=
   (List.findIdx?_eq_some_iff_getElem.mp h).1
 
-/-- A slice type is no pointer to a function. -/
-theorem isFnPtr_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
-    isFnPtr q.ty = false := by
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  unfold isFnPtr
-  split
-  · rename_i heq
-    simp only [QualType.ty] at heq; subst heq
-    simp [Slice.CType.slice?, Slice.QualType.elem?] at ht
-  · rfl
-
 /-- A function type's signature does not depend on its `...`
 (`sigOf?` reads its parameters and result only). -/
 theorem sigOf?_namedType {T : Target} {fl : Bool} (f : FunType) :

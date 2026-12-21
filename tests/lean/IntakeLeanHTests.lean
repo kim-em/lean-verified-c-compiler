@@ -93,11 +93,13 @@ def checkAtArr (floats : Bool) (p : Program) : Array Rejection :=
   let tgtMsg := s!"the program was elaborated for '{p.target}', not '{targetName}'"
   let tgt : Result := if p.target == targetName then fenvPragmasArr floats p else
     { rejections := #[{ id := "slice.target", message := tgtMsg }] }
-  let defs : Result :=
+  let defs₀ : Result :=
     p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g floats) ok ++
     p.functions.foldl (fun acc f =>
-      if f.body.isSome || f.definition != .none then acc ++ checkFunction f floats ++ checkCovered p f else acc) ok ++
-    p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok
+      if f.body.isSome || f.definition != .none then acc ++ checkFunction f floats ++ checkCovered p f else acc) ok
+  let usedAll : List String := C.usedSyms p ++ defs₀.refs.toList
+  let defs : Result := defs₀ ++
+    p.functions.foldl (fun acc f => acc ++ checkStaticDecl usedAll f) ok
   let used (s : String) : Bool := defs.refs.contains s
   let decls : Result :=
     p.globals.foldl (fun acc g =>
@@ -110,7 +112,7 @@ def checkAtArr (floats : Bool) (p : Program) : Array Rejection :=
   let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
     (checkCompsArr p used floats).rejections ++ (strs ++ (checkD72Arr p used).rejections) ++
-    (checkIncomplete p).rejections
+    (checkIncomplete p).rejections ++ (checkMayAlias p).rejections
 
 /-- `Slice.prune` over the arrays. -/
 def pruneArr (sys : String → Bool) (p : Program) : Program :=
@@ -157,7 +159,8 @@ theorem checkComps_eq (p : Program) (used : String → Bool) (floats : Bool) :
 theorem checkAt_eq (floats : Bool) (p : Program) : checkAtArr floats p = checkAt floats p := by
   simp only [checkAt, checkAtArr, checkComps_eq, checkD72_eq, fenvPragmas_eq,
     Array.foldl_toList, Array.contains_toList]
-  rw [← Array.toList_append, Array.foldl_toList]
+  rw [show p.functions.toList ++ p.sharedFunctions.toList = (p.functions ++ p.sharedFunctions).toList from
+    (Array.toList_append ..).symm, Array.foldl_toList]
 
 /-- **The intake is the one over the arrays.** -/
 theorem intake_eq (sys : String → Bool) (p : Program) :

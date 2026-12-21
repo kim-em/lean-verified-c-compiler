@@ -36,7 +36,7 @@ theorem seedOf_lt {r : Int} {s x : Nat} (hs : s < 2 ^ 64) (hx : x < 2 ^ 64) : se
 /-- **What the proof of `rand_seeded` assumes of the link**: unit `u`
 is `program` and defines `rand_seeded`, whose block is `br`, with its
 type and parameter types compatible with themselves (what a call of it
-checks), and `next.0` resolves to `bn`. -/
+checks), and `next.rand_seeded.0` resolves to `bn`. -/
 structure RandLink (L : Linked) (u br bn : Nat) : Prop where
   target : L.target = Target.x86_64_linux
   defn : L.funDefIn u "rand_seeded" = some (rDecl, rBody)
@@ -44,7 +44,7 @@ structure RandLink (L : Linked) (u br bn : Nat) : Prop where
   argCompat₁ : L.CompatTy u u (.int .int) (.int .int)
   argCompat₂ : L.CompatTy u u (.int .uint) (.int .uint)
   resolve : L.resolve u "rand_seeded" = some br
-  resolveNext : L.resolve u "next.0" = some bn
+  resolveNext : L.resolve u "next.rand_seeded.0" = some bn
   unit : L.units[u]? = some program
 
 /-- `rand_seeded`'s block, live, in `m`. -/
