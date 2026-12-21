@@ -303,7 +303,8 @@ theorem ssaInt_passInputs {units : List (Opts × Ast.Program)} {lcs : List Lc.Un
     (hp : Pipeline units lcs objs) : ∀ p ∈ passInputs (units.map (·.1)) lcs, Cfg.SsaInt p.2 := by
   intro p hp'
   obtain ⟨u, U, hU, rfl⟩ := mem_passInputs hp'
-  exact Proof.Opt.ssaInt_middle (hp.2.2.2.2.1 U (List.mem_of_getElem? hU)).1 (hp.2.2.2.2.1 U (List.mem_of_getElem? hU)).2
+  exact Proof.Opt.ssaInt_middle (hp.2.2.2.2.1 U (List.mem_of_getElem? hU)).1
+    (hp.2.2.2.2.1 U (List.mem_of_getElem? hU)).2
 
 /-- `Pre` of the units after the passes (`Proof.Opt.pre_middleAt`). -/
 theorem pre_middles {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
