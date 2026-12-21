@@ -126,7 +126,7 @@ order = 22
 plan = "language-scope"
 milestone = "4 (language slices)"
 prs = []
-issues = []
+issues = [1153]
 
 [[unblocker]]
 id = "jumps"

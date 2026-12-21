@@ -12894,9 +12894,8 @@ numbers here are C17's (unchanged from C11).
   nothing in the statements changes. The intake applies its ordinary
   function checks to a `main` with parameters and adds no check of its
   own for the hosted forms, as before: a form `ArgvParams` boots can
-  still be refused for other reasons (a K&R definition, refused by
-  `Slice.checkFunction`; a `volatile` parameter, outside the slice's
-  types). The freestanding link, whose
+  still be refused for other reasons (a `volatile` parameter, outside
+  the slice's types). The freestanding link, whose
   startup code calls `main` with no arguments, still refuses it
   (`Driver/CLinkCheck.lean`, `mainProblem`).
 * **The target side** (not modelled yet). On x86-64 Linux the process

@@ -94,7 +94,7 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   whose C name is its symbol, neither being `main`, and whose symbol no
   other C name of the unit shares (`checkNoreturn`). A definition is external or
   internal (not an inline definition only, which emits no symbol), not in
-  the K&R style unless it is static and declared without a prototype,
+  the K&R style unless it is declared without a prototype (of any linkage),
   without GNU `aligned(N)` on any of its declarations (the
   slice does not place code at a requested alignment), and its parameters
   and locals have slice types and their natural alignment, and none is an
@@ -5284,9 +5284,7 @@ The rest of the slice already rejects most of these by itself
 both refusals); this rejects the rest, such as a `va_list` parameter
 (`C.isVaListParam`). The slice also refuses some of what `DefCovered`
 covers (complete enumerated results, as their compatible integer type,
-C17 6.7.2.2p4; atomics). An external K&R definition is refused by
-`checkFunction`, an intake restriction independent of this check,
-whatever `DefCovered` says of it. -/
+C17 6.7.2.2p4; atomics). -/
 def checkCovered (p : Program) (f : FunctionDecl) : Result :=
   match f.body with
   | some b => if C.DefCovered Target.x86_64_linux p.composites p.enums f.type b then ok else

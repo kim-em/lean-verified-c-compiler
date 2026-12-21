@@ -18,7 +18,7 @@ static void print_ulong(unsigned long v) {
 }
 
 int main(void) {
-  int k = 7;
+  int k = 8;
   /* 6 is converted to unsigned long by the prototype; diff's
      parameters swapped would negate its result. */
   print_ulong(scale(6, &k));

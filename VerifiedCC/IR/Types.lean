@@ -184,14 +184,16 @@ and `fnRet` exactly for such a result. Compatible prototyped C types
 get equal marks (`Proof.Common.map_isFnPtr_compatIn`), so the calls it
 emits through them match. The strictness therefore never makes an
 admitted program less defined: the intake takes prototyped function
-types, and a type without a prototype only for a static definition of
-the unit called directly, at the definition's entry type
+types, and a type without a prototype only for a definition of the
+unit (of any linkage) called directly, at the definition's entry type
 (`Slice.checkFunction`, `Slice.unprotoCallOk`, `Slice.defType`), and for an admitted call the IR's check is
 proved from C's (`Proof.Common.extSigOK_of_extCallOK` for an external
 call; the simulation for an internal one, from C's compatibility check
-for a prototyped definition and, for a direct call of a static K&R
-definition, whose entry signature C's check of the two source types does
-not fix, from `Slice.CallDefOK` and `call_sig_def`), so a call C17 accepts as
+for a prototyped definition and, for a call of a definition without a
+prototype, whose entry signature C's check of the two source types does
+not fix, from `Slice.CallDefOK` and `call_sig_def` for a direct call
+without a prototype, and from C's argument check `ArgsOK` and
+`call_sig_old` for a prototyped call from another unit), so a call C17 accepts as
 compatible passes it: the signature check is never why such a call
 steps to `wrong`. A C17-compatible pair
 the IR would tell apart, such as an unprototyped `int pick();` against

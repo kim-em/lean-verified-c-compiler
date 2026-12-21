@@ -8040,7 +8040,10 @@ weekly on the hosted runner, never on the merge path).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `knr-extern-accepted` | Frontend/Slice | checkFunction: a function without a prototype need not be a static definition | tests/lean/IntakeTests `unproto_function_checked` | not measured |
+| `unproto-decl-accepted` | Frontend/Slice | checkFunction: a function without a prototype need not be a definition of the unit | tests/lean/IntakeTests `unproto_function_checked` | not measured |
+| `unproto-extern-refused` | Frontend/Slice | checkFunction: a definition without a prototype must be static again | tests/lean/IntakeTests `unproto_function_checked` | not measured |
+| `unproto-indirect-msg` | Frontend/Slice | checkUnprotoCall: a call without a prototype through a pointer gets the general message | tests/lean/IntakeTests `unproto_call_message` | not measured |
+| `unproto-asm-msg` | Frontend/Slice | checkUnprotoCall: a direct call through an `__asm__`-labelled name gets the indirect message | tests/lean/IntakeTests `unproto_call_message` | not measured |
 | `knr-proto-accepted` | Frontend/Slice | checkFunction: a K&R definition of a function with a prototype is accepted | tests/lean/IntakeTests `unproto_function_checked` | not measured |
 | `knr-call-compat` | Frontend/Slice | unprotoCallOk: a call without a prototype need not match the definition's parameters | tests/lean/IntakeTests `unproto_call_checked` | not measured |
 | `knr-param-erase` | Frontend/Slice | checkFunction: without the floats flag, a K&R `float` parameter passed as a `double` loses its "passed with another type" refusal (`slice.function`; the declared `float` keeps its `slice.type`) | tests/lean/IntakeTests `unproto_param_passed` | not measured |

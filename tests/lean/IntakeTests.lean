@@ -3630,6 +3630,21 @@ theorem unproto_function_checked :
     ([], [], ["slice.function"], ["slice.function"], ["slice.function"]) := by
   decide +kernel
 
+/-- **The refusal a call without a prototype gets** (`Slice.checkUnprotoCall`):
+a direct call of a function the unit only declares, and one through
+another C name of an `__asm__`-labelled symbol, get the general message;
+a call through a pointer (no named callee) gets the indirect one, which
+the software tracker credits to calls through function pointers. -/
+theorem unproto_call_message :
+    ((checkUnprotoCall #[] (at_ "t.c") vaFn unprotoTy #[i0]).rejections.toList.map (·.message),
+      (checkUnprotoCall #[] (at_ "t.c")
+        (.mk (.conv .functionDecay (.mk (.var (.global "g" (some "h"))) intQ .lvalue (at_ "t.c")) false false [])
+          intQ .rvalue (at_ "t.c")) unprotoTy #[i0]).rejections.toList.map (·.message),
+      (checkUnprotoCall #[] (at_ "t.c") (.mk (.var (.global "p" none)) intQ .rvalue (at_ "t.c")) unprotoTy
+        #[i0]).rejections.toList.map (·.message)) =
+    ([unprotoMsg], [unprotoMsg], [unprotoIndirectMsg]) := by
+  decide +kernel
+
 /-- `static int g(a) float a; { return 0; }`, `a` passed as a `double`. -/
 private def knrFltFn : FunctionDecl :=
   let pa : Param := { knrParam "a" fltQ with incoming := dblQ }

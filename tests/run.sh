@@ -3569,6 +3569,16 @@ for pr in "fa fb" "ga gb"; do
     pass "knr-proto link: $1.c with $2.c (a prototype that disagrees with an old-style definition) does not link as C"
   else fail "knr-proto link: $1.c with $2.c: $(head -3 "$o/$1$2.err")"; fi
 done
+# A gcc unit calling lean-cc's external K&R definition without a
+# prototype (`unsigned long s();`): the arguments arrive promoted, at the
+# definition's incoming types (C.InArgs), as lean-cc's entry expects.
+printf 'unsigned long s();\nint main(void) { int k = 3; return s(5UL, &k) == 15 ? 0 : 1; }\n' > "$o/sa.c"
+printf 'unsigned long s(v, k) unsigned long v; int *k; { return v * (unsigned long)*k; }\n' > "$o/sb.c"
+if gcc -std=c17 -O0 -c "$o/sa.c" -o "$o/sa.o" && "$cc" -c "$o/sb.c" -o "$o/sb.o" 2>"$o/sb.err" \
+   && gcc "$o/sa.o" "$o/sb.o" -o "$o/sasb"; then
+  if "$o/sasb"; then pass "knr-proto link: a gcc call without a prototype of lean-cc's K&R definition"
+  else fail "knr-proto link: gcc's call without a prototype of lean-cc's K&R definition returned $?"; fi
+else fail "knr-proto link: gcc unit against lean-cc's K&R object: $(head -3 "$o/sb.err")"; fi
 fi # intake
 
 if area driver; then

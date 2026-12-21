@@ -1388,7 +1388,7 @@ eight SSE arguments (`unclassified` on the tracker since `bounds` was
 retired, #755), `long double` and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).
 
-## Functions without a prototype (the `functions` unblocker, PR B)
+## Functions without a prototype (the `functions` unblocker, PR B and its successor)
 
 The intake admits a function without a prototype (C17 6.7.6.3p14: a K&R
 definition with an identifier list, or a definition `T f() { ... }`,
@@ -1493,12 +1493,14 @@ every function block that exists, that it is the link's definition of
 its symbol or the environment's (`FunBlocks`, an invariant of `InvAt`,
 `InvAt.funs`, for every function symbol so that other callers can use
 it; that the blocks exist at startup is `InitMem`'s), and
-`Proof/Lower/CallTarget.lean` shows that for a static definition the
-definition the call reaches is the unit's own (`callTarget`), at the
-type the intake checked. Tests: `tests/intake/accept/knr-static.c` (K&R
+`Proof/Lower/CallTarget.lean` shows that for a definition of the
+caller's unit, of any linkage, the definition the call reaches is the
+unit's own (`callTarget`), at the type the intake checked. Tests:
+`tests/intake/accept/knr-static.c` (K&R
 and `()` definitions, an `int` passed a promoted `signed char`, an
 order-sensitive `long` pair beyond 32 bits, a pointer and no parameter,
-a typed null pointer, run against gcc), the reject fixtures above
+a typed null pointer, run against gcc), `tests/intake/accept/knr-ext.c`
+(external K&R and `()` definitions), the reject fixtures above
 (`knr-long-arg.c` with the call in an initialiser, `knr-int-zero.c` an
 integer zero for a pointer parameter, `knr-proto-after.c` the prototype
 after the definition), `tests/run.sh`'s parameter bounds of a K&R
@@ -1507,7 +1509,7 @@ seventh and 22nd observed, 23 refused at both), its K&R parameter
 refusals (a `volatile int` for its type alone, a `float` as passed
 with another type) and its admitted `double` parameter (compiled and
 run, a `2.5` argument observed), the merged-prototype
-diagnostic of `knr-later-proto.c`, `IntakeTests.unproto_call_checked` and `unproto_function_checked`,
+diagnostic of `knr-later-proto.c`, `IntakeTests.unproto_call_checked`, `unproto_call_message` and `unproto_function_checked`,
 and `VerifiedCC/Proof/Lower/SInvAtTests.lean`'s K&R `float` and `double`
 cases (a direct call passing a `float` as a `double` lowers at the
 flag, at `double` signatures; eight `double` parameters admitted, nine
