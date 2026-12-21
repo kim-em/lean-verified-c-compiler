@@ -160,15 +160,19 @@ theorem push_label (al : Mx.Func → Assignment) (pl : Placement) {L : Kraken.La
           (.next s') accs ∨
       OutA ((dE al pl).I.base.perms t.data.dmem)
         (@Directive.interp L SR (callReg R) t.data p (fun d => .done ⟨d, q⟩) (fun pc d => .done ⟨d, pc⟩))
-          (.next s') accs) :
+          (.next s') accs)
+    (hd : ∀ d ∈ (dE al pl).I.base.exe.directivesAtAddress t.pc, d.directive = callRel l ∨ d.directive = callReg R) :
     Open.memLabel (dE al pl).I t (some s'.data.dmem) accs =
-        some (.mem (Open.xchgAt (dE al pl).I.base t.pc)
+        some (.mem false
           [.write 0x11000 8 ((List.range 8).mapM fun i => X64.byte s'.data.dmem (0x11000 + i))]) ∧
       LblBy (dE al pl).EM (Open.memLabel (dE al pl).I t (some s'.data.dmem) accs) [] := by
   rw [push_accs hsp h s' rfl]
+  have hx : Open.xchgAt (dE al pl).I.base t.pc = false := by
+    unfold Open.xchgAt; rw [List.any_eq_false]
+    intro d hdm; rcases hd d hdm with e | e <;> simp [e, callRel, callReg, relTo, i64]
   refine ⟨?_, ECtx.quiet (E := dE al pl) (memLabel_quietIn _ t _ fun x hx => ?_)⟩
   · simp only [Open.memLabel, Abi.liftAccesses, Abi.liftFrom, Abi.liftAccess, wr, DataAccess.span,
-      accSpan_lower, accSpan_upper]
+      accSpan_lower, accSpan_upper, hx]
     congr 3
   · rw [List.mem_singleton] at hx; subst hx
     exact (pushAv _ (by decide) (by decide)).2.2
@@ -200,7 +204,9 @@ that one read, of `t`'s byte at `stackLo`, matching the empty block. -/
 theorem probe_first {L : Kraken.Labels} {SR : SymbolResolver} {E : ECtx} (hP : Placed E) {t : MachineState}
     {p : Std.Rco Int64} {q : Int64} {bs : List (BitVec 8)}
     (hsp : (t.data.regs.get64 .rsp).toNat = E.I.base.stackLo) (htop : E.I.base.stackLo + 1 ≤ E.I.base.top)
-    (hp : E.I.base.canExec p) (hr : readBytes (byte t.data.dmem) E.I.base.stackLo 1 = some bs) :
+    (hp : E.I.base.canExec p) (hr : readBytes (byte t.data.dmem) E.I.base.stackLo 1 = some bs)
+    (hd : ∀ d ∈ E.I.base.exe.directivesAtAddress t.pc,
+      d.directive = i64 (w := .W8) (.cmp (.mem (Ad .rsp 0)) (.imm (.int64 0)))) :
     WpA E.I.base t.data.dmem (SpanAvoid E.X.volRanges) (fun _ => False) (fun _ => True)
         (@Directive.interp L SR (i64 (w := .W8) (.cmp (.mem (Ad .rsp 0)) (.imm (.int64 0)))) t.data p
           (fun d => .done ⟨d, q⟩) (fun pc d => .done ⟨d, pc⟩)) ∧
@@ -209,7 +215,7 @@ theorem probe_first {L : Kraken.Labels} {SR : SymbolResolver} {E : ECtx} (hP : P
             (fun d => .done ⟨d, q⟩) (fun pc d => .done ⟨d, pc⟩)) (.next s') accs →
         accs = [.read (accSpan (BitVec.ofNat 64 E.I.base.stackLo) 1)] ∧
           Open.memLabel E.I t (some s'.data.dmem) accs =
-            some (.mem (Open.xchgAt E.I.base t.pc)
+            some (.mem false
               [.read E.I.base.stackLo 1 ((List.range 1).mapM fun i => X64.byte t.data.dmem (E.I.base.stackLo + i))]) ∧
           LblBy E.EM (Open.memLabel E.I t (some s'.data.dmem) accs) [] := by
   have hav : NatAv (SpanAvoid E.X.volRanges) (t.data.regs.get64 .rsp).toNat 1 := by
@@ -221,9 +227,12 @@ theorem probe_first {L : Kraken.Labels} {SR : SymbolResolver} {E : ECtx} (hP : P
   rw [outA_probe hlt h s' rfl, hb]
   refine ⟨rfl, ?_, ECtx.quiet (memLabel_quietIn _ t _ ?_)⟩
   · have hm : min (E.I.base.stackLo + 1) (2 ^ 64) = E.I.base.stackLo + 1 := Nat.min_eq_left (hsp ▸ hlt)
+    have hx : Open.xchgAt E.I.base t.pc = false := by
+      unfold Open.xchgAt; rw [List.any_eq_false]
+      intro d hdm; simp [hd d hdm, i64]
     simp only [Open.memLabel, Abi.liftAccesses, Abi.liftFrom, Abi.liftAccess, DataAccess.span,
       accSpan_lower, accSpan_upper, hsp, hm, Nat.add_sub_cancel_left, Abi.accByte, Abi.writesAt,
-      List.filter_nil, List.length_nil, Bool.not_false, Bool.true_and, decide_true, ite_true]
+      List.filter_nil, List.length_nil, Bool.not_false, Bool.true_and, decide_true, ite_true, hx]
   · intro x hx; rw [List.mem_singleton] at hx; subst hx
     exact hav.read rfl hlt
 

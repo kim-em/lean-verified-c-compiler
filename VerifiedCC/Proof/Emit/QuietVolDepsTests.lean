@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Emit.Gaps
 import VerifiedCC.Proof.Emit.QuietInTests
 import VerifiedCC.Proof.Iface.Mx
+import VerifiedCC.Proof.Lower.LinChecks
 
 /-!
 # The emission proof needs no empty volatile ranges (issue #998)
@@ -36,7 +37,10 @@ another module is recorded but not followed.
   against `refusal` and against `volsOnly` (`refusal` without
   `global_noVol`); a theorem that uses `global_noVol` but not `vols_of`
   is refused against `refusal` and passes against `volsOnly`, so each
-  name of `refusal` is checked on its own; a theorem that does not use
+  name of `refusal` is checked on its own; `Proof.Lower.lower_lcOk`,
+  a lowering theorem outside the emission and interface modules that
+  uses `global_noVol`, is refused, so the walk follows the project's
+  other modules too; a theorem that does not use
   `Placed.spanAvoid_stack` fails the `need` check.
 -/
 
@@ -127,6 +131,8 @@ run_cmd do
   rejects ``usesNoVol refusal []
     "VerifiedCC.Proof.Emit.QuietVolDepsTests.usesNoVol depends on VerifiedCC.Proof.Iface.global_noVol"
   checkDeps ``usesNoVol volsOnly
+  rejects ``Proof.Lower.lower_lcOk refusal []
+    "VerifiedCC.Proof.Lower.lower_lcOk depends on VerifiedCC.Proof.Iface.global_noVol"
   rejects ``usesNothing [] [``Placed.spanAvoid_stack]
     "VerifiedCC.Proof.Emit.QuietVolDepsTests.usesNothing does not use VerifiedCC.Proof.Emit.Placed.spanAvoid_stack"
 

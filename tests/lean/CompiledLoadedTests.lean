@@ -647,6 +647,16 @@ theorem st_call {s : MachineState} (hs : Is R3z ccMem (TI.base.exe.addrOf 11) s)
       · rw [Kraken.Labels.label!_of_label? ((ti_addr "g").trans cc_addrs.2.1), ← hsz]; rfl)
   exact hst
 
+/-- At the placed `call g` (directive 11) and the placed probe (directive 3)
+no directive is a memory exchange, so their memory labels carry
+`xchg = false` (`Open.xchgAt`). -/
+theorem cc_noXchg : Open.xchgAt TI.base (TI.base.exe.addrOf 11) = false ∧
+    Open.xchgAt TI.base (TI.base.exe.addrOf 3) = false := by
+  have he : TI.base.exe = ccL'.exe := rfl
+  unfold Open.xchgAt
+  rw [he, dirsAt_eq, dirsAt_eq]
+  decide +kernel
+
 def R4 : Reg64s := { rsp := 0x11008, r11 := 0x40101f }
 def R5 : Reg64s := { rsp := 0x11098, r11 := 0x40101f }
 def R6 : Reg64s := { rsp := 0x110a0, r11 := 0x40101f }
