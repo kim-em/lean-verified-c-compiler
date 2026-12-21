@@ -81,7 +81,8 @@ consequences:
    (C17-PROFILE section 4.3; c17-6, c17-15).
 3. **Blocked optimisations.** Field-sensitive alias analysis, SROA of
    aggregates whose address escapes only into member pointers, and a
-   subobject-precise `__builtin_object_size` (PLAN.md, *Hardening*).
+   subobject-precise `__builtin_object_size` (PLAN.md, *Hardening*;
+   not part of this design, #1066).
 
 There is also about 750 lines of trusted syntactic designation recovery:
 `lvRepr`, `memberBaseCast`, `ptrCast`, `elemRepr`, `arrRepr` and their
@@ -101,7 +102,7 @@ Three modules, so that no import cycle arises:
   `Bound`, `Des`, `PtrSub`, `Ptr`, `Ptr.loc`, `AByte`, `PlaceCon`. It
   imports only the frontend's `QualType` and `SubobjectStep`. `C/Mem.lean`
   imports it and drops `export VerifiedCC.Spike (BlockId Ptr AByte
-  PlaceCon)`. The memory relations read only `Bound` (section 3.3, 3.4).
+  PlaceCon)`. The memory relations read only `Bound` and `hyp` (sections 3.3, 3.4).
 - `VerifiedCCSpec/C/PtrSub.lean` (trusted): the constructors shared by C
   and the IR (`PtrSub.root`, `PtrSub.member`, `PtrSub.decay`,
   `PtrSub.conv`, `Des.resolve`, `Des.boundOf`). They import `Layout.lean`
@@ -251,12 +252,16 @@ element, and whether 6.7.2.1p18's "one past it" covers it is not
 settled, so S2b names it as a more-defined case (section 4.3).
 
 What can actually be formed is limited by the block checks, which stay
-as they are today. `Red.member` asks that the structure fit within the
-block, and `Mem.PtrAdd` asks that the result stay within it. A
-hypothetical element extends past `lim` by definition, and `lim` is at
-most the block's end. So member selection into the element, and
-arithmetic past the block's end, stay undefined as today. Take
-`struct S { int n; struct E { int x, y; } a[]; } s`:
+as they are today, against the actual block end. `Red.member` asks that
+the structure fit within the block, and `Mem.PtrAdd` asks that the
+result stay within it. A hypothetical element extends past `lim` by
+definition. In a declared object `lim` is the block's end, so the
+element crosses the block end, and member selection into it, and
+arithmetic past the block's end, stay undefined as today. Where `lim`
+lies before the block's end (a fresh root narrower than its block), the
+part of the element inside the block is formed as the block checks
+allow. Take `struct S { int n; struct E { int x, y; } a[]; } s`, of size
+4 with `a` at offset 4, in its own 4-byte block:
 - `&s.a[0].y` and `&s.a[0].x + 1` are `wrong`, as today, although C17
   permits forming them.
 - That pre-existing less-defined case is named in docs/C-SEMANTICS.md
@@ -282,7 +287,7 @@ element's path, and one past the end designates no object.
 - A `Des` is a `Sub` witness of its own root view: `Sub O' n path o t q`,
   with `O'` the root's `ObjType` (the block's `Target`, `unit`'s tables,
   `ty`) and `n = lim - at`. C17-PROFILE's `Sub`, `Leaf`, `famElem` and
-  `famElemIn` apply to the view, and S2b adds one rule for the elements
+  `famElemIn` apply to the view, and S2a adds one rule for the elements
   of a flexible-like trailing array beyond its declared length (section
   3.8). The bound, the layout witness and the qualifier checks use one
   extent for a flexible-like array (`Des.boundOf`, section 3).
@@ -290,9 +295,13 @@ element's path, and one past the end designates no object.
   Take a structure with a flexible member that is a member of a union
   with a larger alternative. Today `famElemIn` asks that the element
   fit within the size of the member structure holding it. For
-  designated queries, the flexible member ranges to the root's `lim`
-  instead, since 6.7.2.1p18 leaves "the object being accessed" open
-  there *(ruling R2.4)*. S2b names this as a more-defined case.
+  designated queries, the flexible member ranges to the end of the
+  innermost union containing its structure, clipped to the root's
+  `lim`. 6.7.2.1p18 leaves "the object being accessed" open there
+  *(ruling R2.4)*. For `union Outer { union Inner { struct F { int n;
+  int a[]; } f; int cap[2]; } in; int cap[8]; } u`, `u.in.f.a` ranges to
+  the end of `u.in`, not of `u`. S2b names this as a more-defined case,
+  and pins the nested union.
 
   `famElemIn` itself is not changed. The extra elements come from the
   policy-gated rule of section 3.8 (`Sub.trailElem`, whose `FlexPolicy`
@@ -375,8 +384,8 @@ past, or outside the root view). Two restrictions:
   `(int *)(void *)(&s.a + 1)` for `struct { int a, b, c; } s` is bounded
   by `s.a` (N5). `(int (*)[2])(void *)(&s.a + 1)` for a member `int a[2]`
   followed by another member is bounded by `s.a` as an array of one.
-  S2b pins this case: after the round trip, `- 1` returns to `&s.a` and
-  a further `+ 1` is undefined;
+  S2b pins this case: from the converted one-past pointer, `- 1`
+  returns to `&s.a`, and `+ 1` (two past `s.a`) is undefined;
 - for the qualifier checks only (section 5.2), never for bounds or
   `Touch`, a candidate also matches when its type is the signed or
   unsigned type corresponding to a type compatible with `T` (6.5p7): so
@@ -421,7 +430,7 @@ A designation of a VLA keeps its snapshot type, with every dimension a
 constant (section 3.1). Resolution compares a variably modified `T`
 with it dimension by dimension. The fresh roots made by decay and member
 selection take their type from the context in the same way. The IR's
-`ConvSub` and `Narrow` payloads carry the same unit index, target type
+`ConvSub` and `Narrow` payloads, and for `ConvSub` also the conversion class and the source pointee type (section 7), carry the same unit index, target type
 and dimension operands (section 6).
 
 ### 3.1 Roots
@@ -453,18 +462,21 @@ entries in a table never make it ambiguous). `Des.Decl` uses the same
 function in the other direction, from `d.unit` to the block's declared
 unit, with the composites read off the two paths. The member is
 the one of the same name (6.2.7p1 requires the same member names), or
-for an unnamed member the one `MembersCorrespond` pairs it with. An
+for an unnamed member the next unnamed member of the same kind in
+declaration order, which is one of the pairings `MembersCorrespond`
+accepts, so the choice is deterministic in both directions. An
 `.element` step translates to itself; array types are compatible by
 element type and length (6.7.6.2p6). A forward declaration is translated
 at its completion's entry. S2a defines `stepMap` with the lemmas that it
 gives a correspondence `CompatBy` and `MembersCorrespond` accept, that
-the two directions are inverse, and that it is the identity within one
-unit, and pins a union whose members are reordered across units. Where no translation exists,
+the two directions are inverse for designatable steps (named members,
+unnamed structure and union members, elements; an unnamed bit-field is
+never designated), and that it is the identity within one unit, and pins a union whose members are reordered across units. Where no translation exists,
 the rule makes a fresh root in the accessing unit, as below. The IR
 receives `stepMap`'s table with the unit tables (section 6).
 
-**Member selection** (`Red.member`, the bit-field designator, and their
-IR forms). For `e.m` or `p->m`, the designator is `.loc (.blk b off s)`
+**Member selection** (`Red.member` and its IR form; the bit-field
+designator is below). For `e.m` or `p->m`, the designator is `.loc (.blk b off s)`
 of type `struct c` (or union), member `i` at offset `mo`, in the
 accessing unit `u`'s tables. The structure must fit within the pointer's
 bound: `[off, off + size c) ⊆ bound s`, where `bound s` is `s.bound`'s
@@ -507,8 +519,6 @@ the upper interpretation `.blk b₂ 0 sub`. So:
   and from an alias reassemble by location (section 3.6), and its later
   uses see the commit through `Mem.norm`.
 
-The bit-field designator does the same at offset 0: its `.amb` result
-records the field's path in `sub'`.
 
 If the offset is nonzero, `ambUp` gives `.blk b₂ mo`. The result is the
 member's `PtrSub` for the upper interpretation, as above.
@@ -516,13 +526,20 @@ member's `PtrSub` for the upper interpretation, as above.
 A base that normalisation resolved is a block pointer with the `PtrSub`
 `Mem.norm` gave it, and is treated as one. S2a pins three cases:
 - the offset-0 member;
-- the offset-0 bit-field designator;
+- the bit-field designator on an ambiguous base, with the field in the
+  first and in a later storage unit;
 - a stored alias of each.
 
 The bit-field designator becomes a reduction of its own, `Red.bfMember`.
-In S2a it builds the designator: the structure's `PtrSub`, with the
-field's member path recorded (a bit-field is no subobject,
-`Leaf.bitField`), for `Touch` and for the field's qualifier witness. Its
+It does not advance the pointer. Its designator keeps the composite
+base: the structure's address `off`, and the structure's `PtrSub`,
+bound and designation (on an ambiguous base, the raw `.amb` with the
+structure's `PtrSub` for its upper interpretation). The field's identity,
+its member path, travels in the designator beside the base, as `bf` does
+today, not in the `PtrSub`: a bit-field is no subobject
+(`Leaf.bitField`). `BFAt` and `bfTouch` apply `bf.unitOffset` to the
+composite base as today. `Touch` and the field's qualifier witness read
+the field's path from there. Its
 failure is exactly today's: `RedUB.bitFieldAt`, which already refuses a
 null, dead or short base when the base has been evaluated, before the
 right operand of `p->f = g()` runs, applies at the new redex with the
@@ -637,11 +654,28 @@ A commit by `ZeroPick.lo` or `ZeroPick.hi` happens only when the other
 candidate is invalid. That candidate is dead, which lasts, or is no
 object, which also lasts. A later use could therefore never have taken
 it, and S2c proves that the commit makes no execution `wrong`: the
-commit adds no row to section 4.1.
+commit adds no row to section 4.1. Under the current invariants these
+two branches are not even reachable from a decay. `IntToPtr.two`
+starts with two object candidates, `Mem.norm` leaves an ambiguity
+unresolved only while both are live, and `ZeroArg` then tests the same
+conditions at their common, equally aligned address. S2c states this
+reachability fact, tests the general relation on constructed memory,
+and uses the end-to-end fixtures for `ZeroPick.both` and for the
+already-normalised case.
 
-The decay's result is the original value `p`, as today, with its `sub`
-replaced by the decay's `PtrSub` for the upper interpretation (*An
-ambiguous base*, above). It is not the normalised form, so:
+**The decay's result** is specified apart from the pointer used for
+validation. Validation uses the normalised pointer. The result is
+always the original value `p`, as `Red.arrayDecay` returns it today:
+- when `p` is a block pointer, the result is `.blk b off s'`, with `s'`
+  the decay's `PtrSub`;
+- when `p` is ambiguous, the result is the raw `.amb` with the same
+  identifier, whether its ambiguity is unresolved, recorded as upper, or
+  resolved to the lower block. Its `sub` is the decay's `PtrSub`
+  computed for the upper interpretation (*An ambiguous base*, above).
+  When the ambiguity resolves to the lower block, `Mem.norm` gives
+  `PtrSub.whole` there, as for any lower resolution.
+
+The result is not the normalised form, so:
 - every copy of that value, fragments included, keeps the same choice
   identifier;
 - reassembling a pointer from fragments of the decay's result and of an
@@ -656,6 +690,9 @@ choice, and the rule records none for it.
 S2c's fixtures cover both spellings of the foreign empty row, `int (*)[2]`
 and `int (*)[n]` with `n == 2`. In each, the decay records no choice, the
 upper block is freed, and `p != 0` and an ABI read of `p` stay defined.
+They also cover a recorded-upper and a resolved-lower ambiguity. For
+each, the decay's result is mixed with a saved `.amb` alias by fragments,
+and the reassembled pointer's ambiguity identifier is checked.
 A misaligned `void *` converted to a row pointer fails at the decay,
 both as a block pointer and as a reachable ambiguous address, and
 records no choice.
@@ -910,7 +947,7 @@ S2b adds end-to-end fixtures, each also checking the converted pointers'
   a fresh root ending at the block's end, so there a trailing array of
   `a[0]` reaches the following elements, as today (a kept more-defined
   case, under c17-98). A flexible-like trailing array's bound runs to the root's `lim`
-  like a flexible member's; its declared length is not a bound. S2b adds
+  like a flexible member's; its declared length is not a bound. S2a adds
   the layout rule for its elements beyond the declared length
   (`Sub.trailElem`, of the element type, inheriting the array's
   qualifiers, like `famElem`), so that the qualifier witnesses and the
@@ -921,15 +958,18 @@ S2b adds end-to-end fixtures, each also checking the converted pointers'
 
   `trailElem` also covers the union extent of section 2.2: for a path in
   `fx` that is a flexible member of a structure that is a union member,
-  it gives the elements past the member structure's size up to the
-  root's `lim`. `famElemIn` keeps its own fit condition, unchanged.
+  it gives the elements past the member structure's size up to the end
+  of the innermost union containing the structure, as `Des.boundOf` does
+  for that member, so the bound and the witnesses agree. `famElemIn`
+  keeps its own fit condition, unchanged. This form of the union extent
+  was accepted after round 4.
 
   `Des.boundOf` and the designated qualifier check (S4) pass the policy
   computed for the designation: the root unit's level, together with the
   defining declaration's flexible members through `stepMap` (section 3).
   Every other consumer, the 3c and 3d fallbacks included, passes the
   empty policy. Since `famElem` and `famElemIn` are not changed, every
-  fallback witness set is exactly today's. S2b proves the lemma that,
+  fallback witness set is exactly today's. S2a proves the lemma that,
   under the empty policy, the new `Sub` and `Leaf` coincide with the old
   ones.
 
@@ -997,7 +1037,7 @@ restores the old premise, and the anchor updates, body and summary row
 | D2 | the syntactic forms `lvRepr` flags conservatively: `*(k ? &g.c : q)` when both arms designate `g.c`, `*(&g.c + (1 - 1))`, and the conversion back to an enclosing union `((union u *)&g.i)->c` | 6.5.15p4, 6.5.6p8, 6.7.2.1p16 | *The classification is syntactic and conservative*, `Slice.checkBackCast` | S3 |
 | D3 | distinct members of a union with the same size and offset, both with declared designations | 6.2.5p20, 6.5p2 | *Union members of the same size at the same offset*, `slice.union-unseq` | S3 |
 | D5 | a representation byte of one union member, unsequenced with an access of another member, both declared and their paths diverging at the union's member step: `(u.a = 1) + *(unsigned char *)&u.b` for `union { unsigned a, b; } u` | 6.2.5p20, 6.5p2, 6.3.2.3p7, under D3's reading that distinct members are distinct objects. Whether a representation byte of `u.b` is the same scalar object as `u.a` is open, so S3 names the case as a more-defined entry in any case, which is safe under either reading *(ruling R3.2)* | `lvRepr` makes the byte a representation access, which conflicts | S3 |
-| D4 | the decay of an empty flexible array member through a pointer: by case (a) when designated, by case (c) when the pointer came from the environment (`SemTestsMultidim.flex_row_decay_stuck`, at the end of an `unknown` block), also through `void *` | 6.7.2.1p18 | c17-153 (#783), #300 | S2b |
+| D4 | the decay of an empty flexible array member through a pointer: by case (a) when designated, by case (c) when the pointer came from the environment (`SemTestsMultidim.flex_row_decay_stuck`, at the end of an `unknown` block), also through `void *`, for a fixed row type. A variably modified row type through a block pointer (a foreign `s.rows` read as `int (*p)[n]`, delivered as `.blk` at the end, or an ambiguity already normalised to the lower block) still asks the run-time row size by case (c), so that part of c17-153 stays open and named, and S2b pins both block-pointer routes | 6.7.2.1p18 | c17-153 (#783), narrowed; #300 | S2b |
 
 ### 4.3 What stays as it is
 
@@ -1021,8 +1061,8 @@ restores the old premise, and the anchor updates, body and summary row
     In that case S2b defines more than D4: any whole or widened
     fixed-array pointer then decays even where the block has fewer bytes
     left than the array, with no flexible-array reading. For example,
-    `*(int (*)[4])(void *)(buf + 6)` for `char buf[8]` decays, and its
-    accesses are judged as usual;
+    `*(int (*)[4])(void *)(buf + 4)` for `_Alignas(int) char buf[8]`
+    decays, and its accesses are judged as usual;
   - an unresolved ambiguous base's decay asks 0 bytes for a variably
     modified array too, where today it asks the run-time size *(ruling
     R4.A)*. It is named under c17-160 and c17-104 in S2c, and c17-108
@@ -1122,102 +1162,116 @@ exception below applies to it:
 - `(u.b = 1.0) + *p` conflicts: the same complex object, its whole and
   its part (N12).
 
-This replaces `isPartLv`'s syntax for `Touch`, also through stored
-pointers (`double *p = &__imag__ u.z; *p`) and for array elements
-(`&__imag__ a[0]`). S3 pins the same-owner and the different-owner
-cases through stored pointers, for both halves.
+This extends `isPartLv`'s syntax to stored pointers (`double *p =
+&__imag__ u.z; *p`) and to array elements (`&__imag__ a[0]`). Where no
+complex object is on `d`'s path, `isPartLv`'s direct-part recognition
+stays as the fallback, tagged as today. This happens, for instance,
+with `(*p = 1.0) + __real__ *p` for a `double _Complex *p` from the
+environment. S3 pins three cases:
+- the same-owner and the different-owner cases through stored pointers,
+  for both halves;
+- a direct real part on a whole pointer;
+- a direct imaginary part on a whole pointer.
 
-`Touch.Same` keeps today's clauses, with `x.repr` read as "`x.obj` is
-`repr`, `agg` or `unknown`": an access of unknown designation is treated
-as `lvRepr` treats a dereference of an unknown pointer today, and the
-entries of a typed aggregate access stay representation bytes and bits,
-in the same list and order. So `aggSrc` and `AggSrcOverlap` see the
-encoding they see today: the inexact-overlap check of 6.5.16.1p3 for
-`u.a = u.w.b` compares byte and bit positions only and ignores `TObj`,
-unchanged. `memberFp`, which appends a fresh `aggTouches` suffix for the
-projected member (`(0, u.a).s`), tags that suffix `agg (p ++ m)`, with
-`p` the source aggregate's declared path and `m` the member's path. So
-the owner is preserved. In `sink(u.b.x = 1, (0, u.a).s)`, with `a` and
-`b` different alternatives, the projection adds no conflict with
-`u.b.x`, while `AggSrcOverlap` still compares the old footprint's
-positions. S3 tests both properties.
+**The principle** *(coordinator ruling at the round-6 pause)*. Every
+touch is matched physically as today. `Touch.Same` keeps today's
+clauses unchanged: position, width, kind (whole, part, bit-field bits),
+read or write, and the representation flag. `x.repr` is now read as
+"`x.obj` is `repr`, `agg` or `unknown`". By the classification above, that
+is `lvRepr`'s answer, or `false` in the cases D1 to D3 list, or `true` in
+N6's case. An access of unknown designation is treated as `lvRepr`
+treats a dereference of an unknown pointer today.
 
-`Touch.Same` gains one exception, which needs a declared path on both sides. The
-declared path of a touch is: `p` for `decl p` and `agg p`; the owner `o`
-for `repr (some o)`; and for a bit-field touch, its field's path (a
-bit-field touch is `decl f`, with `f` the path to the field, below). Two
-touches whose declared paths diverge at a union's member step are
-different objects (6.2.5p20), whatever their kinds:
-- two `decl` touches: D3;
-- an `agg` entry or bit and a `decl` touch or bit-field touch: a typed
-  read of `u.a` does not conflict with a write to `u.b.x` or to a
-  bit-field `u.b.f` of another alternative, and still conflicts with
-  `u.a.x`;
-- a `repr (some o)` byte and a `decl` touch: `(u.a = 1) + *(unsigned
-  char *)&u.b` for `union { unsigned a, b; } u` is defined (D5), while a
-  byte whose owner is the union itself or the same member still
-  conflicts.
+On top of the physical match, `TObj` adds exactly two things:
+- the union-divergence exception;
+- the owner tests.
 
-Paths diverging elsewhere designate disjoint bytes, which the existing
-clauses already separate.
+Both apply only when **both** touches carry a declared path, that is, a
+path that `Des.Decl` gives in the block's declared type, in block-unit
+indices.
 
-The representation-versus-bit-field conflict (N10) is new, and is
-stated by owner: a `repr (some o)` byte conflicts with a bit-field touch
-of field path `f`, one of them a write, when the byte holds one of the
-field's bits and `o` is a prefix of `f` (the byte belongs to the field's
-containing structure or an enclosing object). If `o` and `f` diverge at a
-union's member step, they are distinct members and do not conflict:
-`(u.s.f = 1) + (*(unsigned char *)&u.j = 0)` for `union U { unsigned j;
-struct { unsigned f:1; } s; } u` stays defined. `repr none` and `unknown`
-never meet N10: an environment pointer to `u.c` read unsequenced with a
-store to `u.f` stays defined. S3 pins a byte of the enclosing union, of
-the field's containing structure, and of a separate alternative.
+The declared path of a touch:
+- `p`, for `decl p` and `agg p`;
+- `o`, for `repr (some o)`;
+- for a bit-field touch, the field's path `f`, only when the designator's
+  base designation is declared.
 
-**Bit-field producers.** Every touch of a bit-field carries the field's
-path, from its own producer:
-- loads and stores through the designator (`Red.bfMember`), including
-  the early, held and deferred stores of the increment and compound forms
-  (`Red.bfIncDec` and its relatives);
-- the initialisation of a compound literal's fields, explicit and
-  implicit (`bfInitFoot`), with paths from the literal's root;
-- the synthetic bits of a typed aggregate read or write (`aggBits`,
-  `aggBitWrites`), each bit tagged `agg path` of the aggregate, at the
-  same bit coordinates (`bfTouchBase`) as today, so a field's touch and an
-  aggregate's bits still meet by position, and are separated by the
-  union exception only when their paths diverge there.
+A touch with no declared path keeps today's matching, whatever its
+producer:
+- a `named` or `unknown` touch;
+- a `repr none` byte;
+- a bit-field reached through untyped storage or an unresolved foreign
+  cast, which has only a fresh, unit-local view.
 
-The other initialisation producers carry paths the same way, with paths
-from the literal's root (a compound literal's block is declared):
-- a compound literal's ordinary member stores (`litStore`) are `decl`
-  touches of the stored scalar, as an ordinary store is;
-- the byte-wise producers keep their bytes and today's
-  representation-byte matching, and gain an owner:
-  - `zeroWrites` and `litZero`, the implicit zero of a scalar, are
-    `repr (some c)`, `c` the zeroed scalar's path;
-  - `litZeroAgg`, the implicit zero of a nested aggregate, is
-    `repr (some a)`, `a` the aggregate's path;
-  - `litString`, a string literal initialising an array member (narrow
-    and wide alike, both written byte-wise), is `repr (some a)`, `a` the
-    array's path.
+1. **The union-divergence exception.** Two touches whose declared paths
+   diverge at a union's member step are different objects (6.2.5p20),
+   whatever their kinds, and `Touch.Same` does not match them:
+   - two `decl` touches: D3;
+   - an `agg` entry or bit, and a `decl` or bit-field touch. A typed read
+     of `u.a` does not conflict with a write to `u.b.x`, or to a
+     bit-field `u.b.f` of another alternative. It still conflicts with
+     `u.a.x`;
+   - a `repr (some o)` byte and a `decl` touch. `(u.a = 1) + *(unsigned
+     char *)&u.b` for `union { unsigned a, b; } u` is defined (D5). A byte
+     whose owner is the union itself, or the same member, still
+     conflicts.
 
-  Re-evaluate `(struct S){.x = 1}` with `struct S { int x, y; }`, and
-  read its `y` through a saved pointer in the other operand of `+`. The
-  implicit zero bytes of `y` still match the full-width read of `y`
-  (6.7.9p19, p21; 6.5p2), as they do today. A zero write of one union
-  alternative and an access of another are separated by the union
-  exception through the owner;
-- `litZeroAgg`'s missing bit coordinates are pre-existing, #1062.
+   Paths diverging elsewhere designate disjoint bytes, which the physical
+   clauses already separate.
+2. **The owner tests.**
+   - A `repr (some o)` byte conflicts with a bit-field touch of field
+     path `f`, one of them a write, when the byte holds one of the
+     field's bits and `o` is a prefix of `f` (N10, new). This covers a
+     byte of the field's containing structure or of an enclosing object.
+   - If `o` and `f` diverge at a union's member step, the exception above
+     separates them. So `(u.s.f = 1) + (*(unsigned char *)&u.j = 0)` for
+     `union U { unsigned j; struct { unsigned f:1; } s; } u` stays
+     defined.
+   - A byte or field without a declared path never meets N10. An
+     environment pointer to `u.c`, read unsequenced with a store to
+     `u.f`, stays defined.
+
+   S3 pins three bytes: one of the enclosing union, one of the field's
+   containing structure, and one of a separate alternative.
+
+`aggSrc` and `AggSrcOverlap`, the inexact-overlap check of 6.5.16.1p3,
+compare the existing footprint with only `TObj` projected out. Their
+read, settling, call and kind checks are unchanged. So `u.a = u.w.b` is
+judged as today, and so is `u.a = pass(u.w.b)`: the argument's read is
+settled by the call, the value comes from the call's result, and it is
+not taken for the source.
+
+`Conflict`, `WriteClash`, `BFClash` and their `RedUB` rules all go
+through `Touch.Same`, so the principle applies to each of them alike.
+
+**The producers, as S3's checklist.** S3 goes through every producer of
+touches and records where each can supply a declared path. Where a
+producer cannot supply one, its touches are tagged as today. Each
+producer has a positive and a negative fixture.
+
+| Producer | Declared path it can supply |
+|---|---|
+| ordinary loads and stores; the asm items' accesses | by the classification above |
+| `Red.bfMember` loads and stores, including the early, held and deferred stores of `Red.bfIncDec` and the compound forms | the field's path, when the base designation is declared |
+| `bfInitFoot`, a compound literal's fields, explicit and implicit | the field's path from the literal's root (a literal's block is declared) |
+| `aggTouches`, `aggBits`, `aggBitWrites`, a typed aggregate access | `agg p` for a declared aggregate at `p`, at today's byte and bit coordinates (`bfTouchBase`) |
+| `memberFp`, the projected member of an aggregate rvalue (`(0, u.a).s`) | `agg (p ++ m)`, with `p` the source's declared path and `m` the member's path. In `sink(u.b.x = 1, (0, u.a).s)` the projection adds no conflict with `u.b.x`, and `AggSrcOverlap` is unchanged (above) |
+| `litStore`, a literal's member stores | `decl` of the stored scalar |
+| `zeroWrites`, `litZero` | today's touches, whole-complex ones included, each with its element's path from the literal's root, as `decl` or `repr (some c)` as today's flag gives. Re-evaluating `(struct S){.x = 1}` while `y` is read through a saved pointer still conflicts (6.7.9p19, p21) |
+| `litZeroAgg` | `repr (some a)`, `a` the aggregate's path. Its missing bit coordinates are pre-existing, #1062 |
+| `litString`, narrow and wide, written byte-wise | `repr (some a)`, `a` the array's path |
+| complex parts | the complex object's path (below) |
 
 The early, held and deferred forms of each producer keep its tag.
 
-`Conflict`, `WriteClash`, `BFClash` and their `RedUB` rules all go
-through `Touch.Same`, so the identity applies to each alike. Each
-producer has a positive and a negative fixture in S3. For compound
-literals this includes `lit_bf_full_byte_char_defined`, which tests
-`Conflict` on constructed footprints, and a reachable program: an
-initialised literal whose saved pointer is used when the literal is
-evaluated again, checking the conflict with a byte of the enclosing
-object and the absence of one with a separate union alternative.
+For compound literals, S3 inverts the polarity of
+`lit_bf_full_byte_char_defined`. Today that fixture asserts that a
+representation-shaped byte of the field's enclosing object has no
+conflict. After S3 the byte conflicts when its declared owner encloses
+the field (N10). S3 keeps the negative controls for an owner that is
+unknown and for an owner that is a separate alternative. S3 also adds a
+reachable program: an initialised literal whose saved pointer is used
+when the literal is evaluated again.
 
 `lvRepr`, `memberBaseCast`, `ptrCast`, `ptrCastBase`, `elemRepr`,
 `elemReprBase`, `arrRepr` and `arrReprBase` are deleted. So are ledger
@@ -1264,7 +1318,16 @@ and every byte of the access is judged against it:
 - a character access: the innermost object on `d`'s current path (after
   any rebase, section 3.5) containing its byte;
 - a builtin copy or fill: `B`, the object `d` currently designates at the
-  pointer's offset, without climbing. So `__builtin_memcpy((union U
+  pointer's offset, without climbing. If `d` designates no object
+  starting at that offset, because a character pointer has moved inside
+  an object, the anchor is the innermost object on `d`'s current path
+  containing the pointer's byte, as for a character access. This keeps
+  #162's displaced-byte refusal: for `union { volatile unsigned int v;
+  unsigned char b[sizeof(unsigned int)]; } u`, both
+  `__builtin_memcpy(&c, (const void *)((const unsigned char *)&u.v + 1),
+  1)` and the same pointer as a destination are anchored at `v`, which
+  is volatile, as `addrObjP` judges them today. S4 tests both
+  directions. So `__builtin_memcpy((union U
   *)&u.c, &v, sizeof u)` is anchored at `u`, `__builtin_memcpy((void
   *)&u.c, …)` at `c`, and for `__builtin_memcpy(dst, (const void
   *)&u.s.x, sizeof u.s)` the anchor is `x`: the bytes of `s.y` lie
@@ -1393,131 +1456,14 @@ What the semantics licenses, once S2b's bounds hold in C and in the IR:
   `&other + 1 == &s.b` is false while `s.b` is interior to `s`, but could
   be true once `s.b` is a slot of its own placed after `other` (6.5.9p6).
   It either excludes such comparisons or proves their results unchanged.
-- **`__builtin_object_size(p, type)` and
-  `__builtin_dynamic_object_size`.** `Red.objectSize` today gives only
-  GCC's unknown answer (`(size_t)-1` for types 0 and 1, 0 for types 2 and
-  3). S5 changes only type 0, under these rulings:
-  - *(ruling R6)* the operand is not evaluated. Facts come only from an
-    evaluation-free address chain rooted at a named object or a compound
-    literal: `&x`, `x` decayed, `&x.m`, `&x.a[k]` and `x.a + k` with `k`
-    an integer constant expression, and conversions of these. The chain is
-    eligible only if its layout is known statically: the root's type is
-    complete and not variably modified (a VLA, `int a[n]`, gets the
-    unknown answer from both forms), and the chain's offset `off`, computed
-    with signed arithmetic, lies in `[0, size]` of the root (`&a[0] - 1`
-    gets the unknown answer; the one-past offset `size` gives 0). An
-    operand naming an incomplete object (`&s` for `extern struct S s`
-    with `struct S` incomplete) stays refused by the intake as today, so
-    S5 adds no linking work. The answer is computed from the layout, not
-    from a run-time value. Every other operand, for both forms, gets the
-    unknown answer;
-  - *(rulings R4, R4.B)* a precise answer is given only where an abort
-    on it implies C17 undefined behaviour. That is decided by the
-    builtin's syntactic context, since a checking function receives the
-    size as an ordinary integer after the ABI boundary and cannot tell
-    where it came from:
-    - **Eligible context.** The `__builtin_object_size(d', 0)` (or
-      `__builtin_dynamic_object_size(d', 0)`) is the size argument of a
-      call to one of the destination-relative checking builtins below.
-      `d'` is the same evaluation-free chain, token for token, as the
-      call's destination `d`. This is the form glibc's wrappers expand
-      to, `__builtin___memcpy_chk(d, s, n, __glibc_objsize0(d))`, with
-      the macro argument `d` written twice. There the answer is exactly
-      `R`, the bytes from `off` to the end of the root object, as GCC's
-      *Object Size Checking* gives it when the chain identifies one
-      object. The unknown answer stays allowed too, and no other value
-      is (ruling R3.3).
-    - **Every other context** gets the unknown answer. This covers the
-      formatted family (`__sprintf_chk`, `__snprintf_chk`,
-      `__vsprintf_chk`, `__vsnprintf_chk`), a size argument whose chain
-      differs from the destination's, and any use as a value (printed,
-      compared, branched on). So no program can observe `R` except
-      through the abort it implies, and the direct and the wrapper
-      spellings of a formatted call, which `Contract.chk` cannot tell
-      apart, never receive a precise size.
-
-    Types 1 to 3 keep the unknown answer in every context. Types 1 and
-    3 bound the closest subobject (1 the maximum, 3 the minimum
-    estimate), and a character view reaches the whole object (c17-5), so
-    an abort on them does not imply undefined behaviour. Type 2 can make
-    an argument check abort on a defined call (its unknown answer 0 is
-    #1049). glibc's wrappers at `_FORTIFY_SOURCE=2` use type 0
-    (`__glibc_objsize0`) for `memcpy`, `memmove`, `memset` and their
-    relatives, and type 1 (`__glibc_objsize`) for the `strcpy` family.
-    At `_FORTIFY_SOURCE=3`, `<sys/cdefs.h>` spells the same modes with
-    `__builtin_dynamic_object_size`. The guarantee covers both
-    spellings: the dynamic form in an eligible context gives the same
-    answer as the static one, and only for type 0.
-  - **The destination-relative checking builtins and their contracts.**
-    Each contract in `Builtins.lean` (`ChkSpec`) is tightened to glibc
-    2.34's exact abort condition, the glibc of TRUST.md's environment.
-    Each condition below is read from the cited function in glibc's
-    `debug/` directory, with `v` the size argument. S5 also checks the
-    x86-64 multiarch entry points against the same condition. Each
-    condition implies that the write the C17 function performs leaves
-    `[d, d + v)`. When `v = R`, that write leaves the object, which
-    7.1.4p1 and 7.24.1p1 make undefined.
-
-    | Builtin | glibc 2.34 function | Aborts exactly when | The C17 write |
-    |---|---|---|---|
-    | `__builtin___memcpy_chk` | `__memcpy_chk`, debug/memcpy_chk.c | `v < n` | `n` bytes from `d` (7.24.2.1p2) |
-    | `__builtin___memmove_chk` | `__memmove_chk`, debug/memmove_chk.c | `v < n` | `n` bytes (7.24.2.2p2) |
-    | `__builtin___mempcpy_chk` | `__mempcpy_chk`, debug/mempcpy_chk.c | `v < n` | `n` bytes (GNU, as `memcpy`) |
-    | `__builtin___memset_chk` | `__memset_chk`, debug/memset_chk.c | `v < n` | `n` bytes (7.24.6.1p2) |
-    | `__builtin___strcpy_chk` | `__strcpy_chk`, debug/strcpy_chk.c | `strlen(s) >= v` | `strlen(s) + 1` bytes (7.24.2.3p2) |
-    | `__builtin___stpcpy_chk` | `__stpcpy_chk`, debug/stpcpy_chk.c | `strlen(s) >= v` | `strlen(s) + 1` bytes (POSIX) |
-    | `__builtin___strncpy_chk` | `__strncpy_chk`, debug/strncpy_chk.c | `v < n` | `n` bytes, padded (7.24.2.4p2, p3) |
-    | `__builtin___stpncpy_chk` | `__stpncpy_chk`, debug/stpncpy_chk.c | `v < n` | `n` bytes, padded (POSIX) |
-    | `__builtin___strcat_chk` | `__strcat_chk`, debug/strcat_chk.c | `strlen(d) + strlen(s) + 1 > v` | from `d`'s terminator, `strlen(s) + 1` bytes (7.24.3.1p2) |
-    | `__builtin___strncat_chk` | `__strncat_chk`, debug/strncat_chk.c | `strlen(d) + min(n, strlen(s)) + 1 > v` | from `d`'s terminator, `min(n, strlen(s))` bytes and a terminator (7.24.3.2p2) |
-
-    Today's `ChkSpec.MayFire` lets a content check abort without an
-    overflow (`__strcpy_chk(d, "a", 8)`). The tightened contract replaces
-    it: the call aborts if and only if the condition holds, and
-    otherwise behaves as the base contract. So the success case and the
-    abort case are complementary, and no separate write-range witness
-    is needed.
-
-    `__strcat_chk` and `__strncat_chk` check while they copy. On abort
-    they have already written the bytes up to `d + v`, and the contract
-    allows exactly that prefix before the abort. The condition already
-    makes the C17 call undefined, so the prefix adds no new behaviour.
-    For `strcat(d, "x")` with `char d[8] = "abcdefg"`, the condition
-    is `7 + 1 + 1 > 8`: the call writes bytes 7 and 8, which leaves the
-    object, though it writes only two.
-
-    S5 adds one boundary test per builtin, comparing our contract with
-    the real glibc abort:
-    - the largest defined call does not abort (for example
-      `__memcpy_chk(d, s, 8, 8)`, or `__strcat_chk` with
-      `strlen(d) + strlen(s) + 1 == v`);
-    - the same call one byte longer aborts.
-
-    Each test is a C program run against TRUST.md's glibc, paired with
-    the same call evaluated by the contract, and S5 reports both
-    results. This tightens TRUST's environment assumption for these
-    functions, and S5's TRUST.md diff says so.
-
-    A direct call with a size of the program's own choosing
-    (`__strcpy_chk(large, "abcd", 2)`) is a call to a GNU function, not
-    to the C17 one, and gets the abort the table gives *(ruling R3.3)*.
-    The contracts of the formatted family are not changed by S5: they
-    never receive a precise size. Their fortify-only aborts (`maxlen >
-    v`, the extra checks of flag > 0) remain the later Profile decision
-    of section 11.
-  - **Delivery.** S5 includes the intake (`slice.builtin` admits both
-    forms on every operand it does not refuse for another reason: an
-    eligible chain in an eligible context gets the type-0 fact, every other
-    operand the unknown answer, unevaluated) and the lowering: the answer is a constant of the
-    lowering, computed by the same function from the same chain, so the
-    IR and the flat code emit one of the permitted answers. S5 pins both
-    forms in four cases:
-    - an eligible chain in an eligible context;
-    - the same chain used as a value, which gets the unknown answer;
-    - the same chain as the size of `__snprintf_chk`, which also gets
-      the unknown answer;
-    - an operand that must stay unevaluated, which gets the unknown
-      answer.
+- **`__builtin_object_size` and `__builtin_dynamic_object_size`**
+  are not part of this design. `Red.objectSize` keeps today's unknown
+  answers, and the checking contracts (`ChkSpec`) are unchanged. A
+  subobject-precise type-0 answer, and the exact `_chk` contracts it
+  needs, are #1066's design. Its inputs are rulings R2.3, R3.3, R4, R4.B
+  and R6 and the round-5 findings. It must first solve the route through
+  glibc's inline wrappers, whose destination is the inline function's
+  parameter.
 
 What the IR needs (section 7 gives the proofs):
 1. The pointer-producing instructions compute `PtrSub` with the shared
@@ -1589,25 +1535,48 @@ related by `MemEq` with equal operand values,
 - a fixture continues after a commit with an alias of the committed
   pointer, and checks that C and the IR agree on its later uses.
 
-The pointer obligations are not enough once S3 and S4 judge accesses by
-designation. Equal pointers and `MemEq` do not make the IR's range-based
-decisions (`NoVolHit`, the copy rule's checks) equal C's. So S4 adds
-per-access obligations for the bounds and attribute checks, for each
-affected load, store, copy, and eventful (volatile, asm) path: the IR
-access rule computes the anchor of section 5.2 with the same functions
-from the same pointer, and takes the same decision as C's rule,
-accepting or refusing. The unsequenced-access checks (`Conflict`,
-`WriteClash`, `BFClash`) need footprints, which the IR does not have, so
-they are not reproduced: as today, the simulation covers only source
-runs that do not go `wrong` by them, and a source run that does is
-matched by the `SilentBad` branch. S3 changes which source runs those
-are and adds no IR obligation.
-Where the pointer alone does not determine the decision, the instruction
-carries what C's rule reads: the access class (an intrinsic byte copy or
-a typed aggregate assignment, which the IR's one `copy` instruction
-serves today), the access type, and the bit-field mask. A stale IR
-refusal would be an IR `Undef` branch C cannot match where C accepts the
-designated access, so the IR rule must not refuse more than C's.
+**The principle for every decision** *(coordinator ruling at the
+round-6 pause)*. For every rule that reads a `PtrSub`, whether a
+pointer constructor, a bounds check, an anchor or a qualifier check, the
+lowered IR instruction's decision equals C's: the same result, or the
+same acceptance or refusal, from states related by `MemEq` with equal
+operands. The only alternative is a known asymmetry listed below, where
+C refuses and the IR accepts. On such a path the simulation keeps the
+`SilentBad` branch: a source run that goes `wrong` there is matched
+whatever the IR does.
+
+The IR must never refuse where C accepts. That would be an IR `Undef`
+branch C cannot match.
+
+Where the pointer alone does not determine C's decision, the
+instruction carries what C's rule reads:
+- for an access, the access class (an intrinsic byte copy or a typed
+  aggregate assignment, which the IR's one `copy` instruction serves
+  today), the access type and the bit-field mask;
+- for a conversion (`ConvSub`), the conversion class (from `void *`,
+  from a character type, qualifier-only, other) and the source pointee
+  type. `Conv.ptrToPtr`'s alignment check and its `fromVoidPtr`
+  exemption, and the qualifier exemptions, are then decided as in C: a
+  misaligned `void *` and a `char *` with the same location and
+  metadata convert differently to `int *`.
+
+S2b proves the principle for the bounds and S4 for the attribute
+checks, for each affected load, store, copy, and eventful (volatile,
+asm) path. In each case the IR rule computes the anchor of section 5.2
+with the same functions from the same pointer.
+
+**Known asymmetries**, each kept with its `SilentBad` branch:
+- the unsequenced-access checks (`Conflict`, `WriteClash`, `BFClash`).
+  They need footprints, which the IR does not have. S3 changes which
+  source runs go `wrong` by them and adds no IR obligation;
+- the intrinsic copy's exact-overlap rule. C refuses
+  `__builtin_memcpy(&x, &x, sizeof x)` under 7.24.2.1p2, while the IR's
+  `copy` instruction, which also implements `s = s`, allows it. S4 tests
+  the intrinsic and the aggregate case together and keeps this
+  asymmetry as stated.
+
+S2a's constructor equalities need no later strengthening (section 8.1:
+S2a lands the policy machinery the constructors read).
 
 **The bridge (`Cfg` blocks → flat).** `sub` is erased in the target:
 - `PtrTgt ta m (.blk b off s) t` does not mention `s`, and `ByteRel
@@ -1629,8 +1598,8 @@ designated access, so the IR rule must not refuse more than C's.
   block side (the IR's `Undef` cases), never stuck;
 - the event and ABI representation still projects locations: pointer
   equality, `ptrToInt`, `ToAbi` and the environment's view read only
-  `Ptr.loc` (section 3.6), and `__builtin_object_size` is a constant of
-  the lowering (section 6). Behaviour itself changes in both directions:
+  `Ptr.loc` (section 3.6), and `__builtin_object_size` keeps today's
+  unknown answers (section 6). Behaviour itself changes in both directions:
   a source run newly goes `wrong` (section 4.1) or an ambiguity commits
   earlier (N11), and a run that goes `wrong` today becomes defined
   (D1-D5, section 4.2). S2b's case (c) and the more-defined entries of
@@ -1706,45 +1675,21 @@ Each PR that adds new undefined behaviour runs the corpus gate of section
 |---|---|---|---|---|
 | S0 | `C/Ptr.lean`: `Ptr`, `AByte`, `BlockId`, `PlaceCon` copied from the spike and used by C; spike untouched; TRUST.md | ~180 added, ~20 changed | ~50 qualification edits | S |
 | S1 | `Loc`; `PlaceCon` over `Loc`; `PtrSub` as a subsingleton; `Ptr.blk b off sub`; every site, mechanically | ~150 | ~3,300 mechanical | M (mechanical) |
-| S2a | `Bound`, `Des`, `hyp`, the `.amb` `PtrSub`, `C/PtrSub.lean`'s constructors with `PCtx`, `Des.resolve` and `Linked.stepMap`; roots (the IR's `root`), narrowing, conversions, `wholePtr` by location, `envView` and `Val.erase` at every contract and asm boundary; `Red.bfMember`, which keeps the existing checks and adds no commit; no check reads `PtrSub` yet, so definedness does not change; IR annotations and the lowering's per-instruction lemmas; the same-location fixture | ~400 | ~2,000 (lowering, IR, bridge patterns) | L |
-| S2b | the bounds: `PtrAdd`, `Resolve`, member, decay cases (a)-(c), with their `RedUB` rules (N1-N5, N13, D4); `flexArrays` and `Sub.trailElem`; the static-initialiser, union-extent and hypothetical-element entries; IR proofs; per-row tables, retirements, fixtures and mutants | ~150 | ~800 (C progress, IR, fixtures) | M |
+| S2a | `Bound`, `Des`, `hyp`, the `.amb` `PtrSub`, `C/PtrSub.lean`'s constructors with `PCtx`; `Profile.flexArrays`, `FlexPolicy`, `Sub`'s and `Leaf`'s policy argument and `Sub.trailElem`, read by no check yet, so the constructors compute their final metadata and S2b need not strengthen S2a's C/IR equality lemmas; `Des.resolve` and `Linked.stepMap`; roots (the IR's `root`), narrowing, conversions, `wholePtr` by location, `envView` and `Val.erase` at every contract and asm boundary; `Red.bfMember`, which keeps the existing checks and adds no commit; no check reads `PtrSub` yet, so definedness does not change; IR annotations and the lowering's per-instruction lemmas; the same-location fixture | ~400 | ~2,000 (lowering, IR, bridge patterns) | L |
+| S2b | the bounds: `PtrAdd`, `Resolve`, member, decay cases (a)-(c), with their `RedUB` rules (N1-N5, N13, D4), now reading the policy S2a computes; the static-initialiser, union-extent and hypothetical-element entries; IR proofs; per-row tables, retirements, fixtures and mutants | ~150 | ~800 (C progress, IR, fixtures) | M |
 | S2c | the commits: `Red.arrayDecay`'s `ZeroPick` commit (no row: it makes no execution `wrong`) and `Red.bfMember` (N11), with N11's table and the ambiguous-decay entry under c17-160 | ~30 | ~200 | S |
 | S3 | `TObj`, `Touch.Same` by designation, the path-carrying producers, the bit-field conflict (N6, N10, N12, D1-D3, D5); `lvRepr` and its family deleted, 182:a's C1 trigger subsumed; no IR obligation (section 7) | ~120 added, ~200 deleted | ~500 | M |
 | S4 | the qualifier checks by designation (N7, N8); the `namedObj` family deleted, with its table of preserved refusals; the IR's per-access obligations for the qualifier checks | ~100 added, ~600 deleted | ~800 | M-L |
-| S5 | `__builtin_object_size` and `__builtin_dynamic_object_size` type-0 answers (R4, R6); the checking contracts tightened; intake and lowering | ~120 | ~400 | M |
-| S6 | intake: lift `slice.union-addr`, `slice.union-unseq`, `checkBackCast` and C2's member-chain `slice.pun`, and admit flexible-array structures (`Slice.compShallowOk`), each only for the forms below | Slice only | tests | M, several PRs |
 
-**S6's scope.** The intake is static. An access of unknown designation
-still executes in the semantics, but `Touch.Same` treats it
-conservatively, as `lvRepr` does today (section 5.1), so a program the
-intake admitted could still meet a conflict the old guard was there to
-keep out. So each lift applies only to accesses whose pointer the
-semantics is sure to designate declared:
-pointers formed in the same function from a named object or a compound
-literal by `&`, `*`, member selection, subscripts, decay, qualifier-only
-conversions and the conversions of section 3.5 that resolve to an
-ancestor, without passing through memory, a call, an integer, the
-environment or a static initialiser (R5). A pointer loaded from memory
-keeps its designation in the semantics, but the intake cannot see where
-it came from, so those forms stay refused. Two `named` touches (for
-instance `(p->a = 1) + p->b` for a union in `malloc`ed storage) stay
-refused by `slice.union-unseq`. S6 states the accepted forms' invariant
-as a lemma: an access the intake admits has a declared designation in
-every execution, and it is the path the syntax names, also after
-arithmetic within an array (`((union U *)&a[0].x + 1)->y` designates
-`a[1].y`, section 3.5). Each lift has an intake test that is accepted
-and one that stays refused.
-
-Admitting flexible-array structures takes more than removing
-`compShallowOk`'s guard. `s.data[0]`, with `data` declared `int[]`,
-still meets `Slice.checkConv .arrayDecay`, whose array branch requires
-a fixed length. S6 adds the admission of an incomplete member array's
-decay there. It lowers to case (a), which asks 0 bytes, with its lowering
-lemma and the intake proof updated. It comes with an accepted `s.data`
-decay test that passes the full intake, and an accepted `p->data[i]`
-for `p` from `malloc`. Compound literals of a type with a flexible
-member stay refused, by their independent `slice.expr` and
-`Red.litStartAgg` guards. They are not part of S6.
+**The intake lifts** are not part of this design *(coordinator ruling at
+the round-6 pause)*. `PtrSub` leaves the intake unchanged: every
+refusal of section 1 stays in place, so no program the intake admits
+today reaches a designation-dependent decision that the refusals were
+there to keep out. Lifting them, with the invariant lemma that an
+admitted access has a declared designation in every execution and one
+refusal per formation where the lemma fails (#1061's formations; an
+extern union whose foreign definition leaves its block `unknown`), is
+#1067.
 
 S2a is split from S2b and S2c so that the representation, with all of
 its proof repair, lands with no change in definedness. The new undefined
@@ -1760,12 +1705,12 @@ grouping.
 | subobject-ptr-bounds (#192) | S2b | N1, N2: bounds by the array (sections 3.3, 3.4); c17-14, c17-17 and c17-98 partly retired |
 | fam-ptr-decay (#157, #300) | S2b | the decay resolves the member by designation (case (a)), and a whole pointer asks no bytes (case (c)); D4 |
 | fam-decay (#173, #300) | S2b | the member's decay asks nothing beyond the designation; `decayExtent`'s `.member` case goes (or #885's rule, if it has landed, is kept for case (c)) |
-| char-member-followups (#192) | S3, S6 | the enclosing-union back-cast (section 3.5, D2); members through loaded pointers (N6, c17-100); the repr tests for VolRMW's pointer variants, rewritten against `TObj`; the compound and postfix whole-expression traces, as S3's fixtures |
+| char-member-followups (#192) | S3, #1067 | the enclosing-union back-cast (section 3.5, D2); members through loaded pointers (N6, c17-100); the repr tests for VolRMW's pointer variants, rewritten against `TObj`; the compound and postfix whole-expression traces, as S3's fixtures |
 | designator-commit (#154) | S2a, S2c | `Red.bfMember` is added in S2a; S2c makes it commit an ambiguous base as `Red.member` does (`Mem.commitAdd` by the structure's size; N11, c17-112), with both operand orders pinned |
 | arraydecay-commit (#181) | S2c | `Red.arrayDecay` asks 0 bytes of an unresolved ambiguous base and commits it by `ZeroPick` only when exactly one candidate is valid; with two valid candidates nothing is committed, and c17-108 stays named *(ruling R4.A)* |
 | #217's bit-field/character interim rule | S3 | N10 |
 | #220's flexible-array layout requirement | not changed | the same-layout requirement of `CompMatch` is about cross-unit compatibility, not provenance; `Des.Decl`'s translation needs only the member correspondence |
-| ledger 182:a's C1 and C2 | S3, S6 | C1's syntactic trigger goes; its declared-type test remains only for non-declared designations (section 5.1); C2's `slice.pun` lifting is widened to the forms of S6's scope |
+| ledger 182:a's C1 and C2 | S3, #1067 | C1's syntactic trigger goes; its declared-type test remains only for non-declared designations (section 5.1); C2's `slice.pun` lifting is widened in #1067 |
 
 ## 10. Dependencies and risks
 
@@ -1795,7 +1740,10 @@ other prerequisites hold *(ruling Q8)*.
   it, and #885 then has nothing left for non-run-time arrays.
 - **Ledger 182:a's C1 and C2** (the void-ptr agent) land first. S3
   replaces C1's trigger and keeps its test (section 5.1).
-- **#455** is subsumed by S3 and S6.
+- **#455** is subsumed by S3 and #1067.
+- **#1066**: the subobject-precise object size and the exact checking
+  contracts, split out at the round-6 pause.
+- **#1067**: the intake lifts, split out at the round-6 pause.
 - **#1040**: the designation-aware `ZeroDst` (c17-7 stays named until
   then; ruling R3).
 - **#1041**: designating static and thread-local initialisers (ruling
@@ -1877,7 +1825,11 @@ other prerequisites hold *(ruling Q8)*.
     member); every decay and bit-field designator of a pointer that is not
     provably a block pointer, including one from `OfAbi` (N11); every
     complex part whose address is taken (N12); every access through a
-    pointer derived from an empty flexible member (N13). Each site is reviewed by
+    pointer derived from an empty flexible member (N13), and, since such
+    a pointer can be stored in one unit and loaded in another or copied
+    through `void *`, every access through a pointer of unknown origin
+    that could carry `hyp`, copies included, unless the scanner rules
+    that origin out. Each site is reviewed by
     hand. A site-level list covers every schedule and every operand
     order, which a run would not;
   - *dynamic, where a proxy exists*: gcc's trapping `-fsanitize=bounds`
@@ -1891,6 +1843,10 @@ other prerequisites hold *(ruling Q8)*.
 - **A wrong resolution** (section 3) would be a P1: it could make a
   defined access undefined through the wrong declared member. The rule
   is restricted to C17's same-address chains, never reaches siblings,
+  (structure and union members, 6.7.2.1p15, p16; an array and its
+  element 0, by decay, 6.3.2.1p3, and for an explicit conversion between
+  an array pointer and an element pointer the model's resolution, which
+  6.3.2.3p7 leaves to the round trip),
   gives nothing when the match is not unique, has a fixture per chain
   kind (upward to a structure, to a union, to an array; downward; one
   past; non-unique), and has mutants that drop each direction.
@@ -1908,14 +1864,8 @@ Deferred:
 - The instrumented intake pass of the corpus gate (section 10.3).
 
 Open, each a later decision, not part of this design's PRs:
-- Today's unknown answer for types 2 and 3 is 0, and a checking contract
-  fed with it aborts a defined call. glibc's wrappers use only types 0
-  and 1, and S5 does not change types 2 and 3. This is pre-existing:
-  #1049.
-- **Fortify-only aborts** *(ruling R4)*: whether a Profile switch lets
-  the checking contracts abort where glibc's fortification does but C17
-  defines the program (type 1 answers for `strcpy` into a member, and
-  `__snprintf_chk`'s argument check).
+- Object size and the checking contracts: #1066, with #1049 and the
+  fortify-only aborts of ruling R4.
 - C17-PROFILE section 8's remaining whole-object qualifier cases (a
   union's last-stored member; a structure copy over a `const` flexible
   element).
@@ -1964,13 +1914,13 @@ Ruled after review round 1:
   N11 alone (N9 dropped, R4.A).
 - R3. c17-7 stays named and is not in N7; the designation-aware
   `ZeroDst` is #1040.
-- R4. S5 gives a precise answer only where the contract's abort implies
+- R4 (now #1066's input). A design for the object size gives a precise answer only where the contract's abort implies
   C17 undefined behaviour, the unknown answer elsewhere; fortify-only
-  aborts are a later Profile decision (section 11).
+  aborts are a later Profile decision.
 - R5. Static and thread-local initialisers keep `PtrSub.whole`,
-  documented as more defined; designating them is #1041; S6 does not
-  rely on them.
-- R6. Object-size facts come only from evaluation-free address chains
+  documented as more defined; designating them is #1041; the intake
+  lifts (#1067) must not rely on them.
+- R6 (now #1066's input). Object-size facts come only from evaluation-free address chains
   rooted at a named object or a compound literal; everything else, for
   both forms, gets the unknown answer.
 - The other round-1 changes were accepted, including dropping the
@@ -1989,7 +1939,7 @@ Ruled after review round 2:
 - R2.2. The designated qualifier checks cover ordinary accesses and the
   builtins the semantics executes. External library calls keep today's
   check, and c17-6 stays named for that route (section 5.2).
-- R2.3. S5 covers object-size type 0 only and tightens the checking
+- R2.3 (now #1066's input). Object size covers type 0 only and tightens the checking
   contracts first; types 1 to 3 keep the unknown answer. #1049 is
   pre-existing.
 - R2.4. A flexible member of a structure that is a union member ranges
@@ -2004,7 +1954,8 @@ Ruled after review round 3:
   undefined behaviour, in S3's group.
 - R3.2. D5 is defined, and is named as a more-defined entry in S3
   unconditionally.
-- R3.3. S5's guarantee is for glibc's wrapper form. A direct call to a
+- R3.3 (now #1066's input). The object-size guarantee is for glibc's
+  wrapper form. A direct call to a
   checking function with a size of the program's choosing gets that
   function's abort. Type 0 answers exactly `R` or unknown, and the
   eligibility rule is settled. R4.B narrows where `R` is given.
@@ -2019,11 +1970,12 @@ Ruled after review round 4:
 - R4.A. N9 is dropped. An unresolved ambiguous base's decay always asks
   0 bytes and follows `ZeroPick`, named under c17-160 and c17-104;
   c17-108 stays named (section 3.2).
-- R4.B. `Red.objectSize` gives `R` only as the size argument of a
+- R4.B (now #1066's input). `Red.objectSize` gives `R` only as the size argument of a
   destination-relative checking builtin whose destination is the same
   chain. Every other context gets the unknown answer. Each tightened
   contract states glibc's exact abort condition, with a boundary test
-  per builtin (section 6).
+  per builtin. The coordinator then moved object size out of this
+  design, at the round-6 pause.
 - R4.C. A hypothetical element of an empty flexible member keeps today's
   block checks, so member selection into it, and arithmetic past the
   block, stay undefined. This is named as less defined than C17,
@@ -2031,3 +1983,14 @@ Ruled after review round 4:
 - R4.D. `Ptr.amb` carries a `PtrSub` for its upper interpretation.
   Reassembly compares by location and falls back to whole (sections
   2.2, 3.2, 3.6).
+
+Ruled at the round-6 pause (narrowing):
+
+- Object size and the checking contracts (former S5) move to #1066; this
+  design claims no object-size precision.
+- The intake lifts (former S6) move to #1067; this design leaves the
+  intake unchanged.
+- `Touch` follows one principle (section 5.1), with the producers as a
+  checklist.
+- The IR obligation is one principle with a list of known asymmetries
+  (section 7).

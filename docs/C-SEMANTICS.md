@@ -5855,8 +5855,11 @@ operand or the intake to refuse it (lean-c-frontend
   The semantic fix needs addresses inside a hypothetical element that may
   lie past the block's end without being accessed, and so a wider
   `PtrTgt` invariant in the bridge (`off ≤ blk.size` today). Until it
-  lands the case stays admitted, since it needs foreign code to hand over
-  the pointer, as c17-153 does.
+  lands the case stays admitted. Under the intake as of 2026-12-21,
+  which refuses every structure with a flexible array member, the case
+  needs foreign code to hand over the pointer, as c17-153 does. The
+  intake lifts of [#1067](https://github.com/kim-em/lean-verified-c-compiler/issues/1067)
+  keep these formations refused until #1061 lands.
 
 `alloca(n)` through glibc's `<alloca.h>`, a function-like macro for
 `__builtin_alloca`, expands to the embedder builtin once the embedder
