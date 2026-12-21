@@ -13,12 +13,12 @@ The `jmp` field of `EmitSim` (`Correct.lean`), from the edge's sequence
 (`placed_from`, `Placement.lean`) and run in the open process
 (`OpenRun.lean`).
 
-* **Runs ending in a jump** (`oreach_of_seqJump`, `oreach_of_seqJumpA`,
-  `ev_of_seqJumpA`): the open-process versions of `reach_of_seqJump`, the
-  `A` forms with every access granted avoiding the volatile ranges
-  (`SeqWpA`, `JumpWpA`; issue #998). A run whose first
+* **Runs ending in a jump** (`oreach_of_seqJumpA`, `ev_of_seqJumpA`):
+  the open-process versions of `reach_of_seqJump`, with every access
+  granted avoiding the volatile ranges (`SeqWpA`, `JumpWpA`; issue
+  #998). A run whose first
   directive is an instruction completes the source step whatever state
-  the jump lands in (`OSteps`: the first step taken explicitly, so the
+  the jump lands in (`OStepsIn`: the first step taken explicitly, so the
   landing state may even equal the start, as for a block jumping to
   itself).
 * **What the edge leaves** matches the source's next state
@@ -63,12 +63,6 @@ def OStepsIn (I : Open.Image) (R : List (Nat × Nat)) (ctl : List Open.Ctl) (h :
   (∀ l s', Open.Step I (.run s ctl h) l (.run s' ctl h) → P s') ∧
   (∃ l t', Open.Step I (.run s ctl h) l t')
 
-/-- The open process takes a quiet step from the running state `s`
-(`OStepsIn` in no range). -/
-abbrev OSteps (I : Open.Image) (ctl : List Open.Ctl) (h : Open.Heap) (P : MachineState → Prop)
-    (s : MachineState) : Prop :=
-  OStepsIn I [] ctl h P s
-
 /-- One instruction of the open process, as `OReachIn.instrA`, with its
 step explicit. -/
 theorem OStepsIn.instrA {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {s : MachineState} {F : Fault → Prop}
@@ -110,18 +104,6 @@ theorem OStepsIn.instrA {P : MachineState → Prop} {k : Nat} {i : _root_.Instr}
       exact ⟨_, _, .guard hours hnr hsz ho (hF f (h'.2.1 f rfl)).1 ((hst (hF f (h'.2.1 f rfl)).2).fault _ _)⟩
     | .unimplemented m, h' => exact absurd rfl (h'.2.2 m)
 
-/-- One instruction of the open process, as `OReach.instr`, with its step
-explicit. -/
-theorem OSteps.instr {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {s : MachineState} {F : Fault → Prop}
-    (hG : ExeGood I.base) (hk : OInstrAt I ctl k i) (hpc : s.pc = I.base.exe.addrOf k)
-    (hF : ∀ f, F f → GuardFault I.base s.data.dmem f ∧ StackInstr i)
-    (hw : letI := I.base.exe.labels; letI := I.base.exe.resolver
-      WpF I.base s.data.dmem F P
-        (Directive.interp (.instr i) s.data ⟨s.pc, I.base.exe.addrOf (k + 1)⟩
-          (fun d => .done ⟨d, I.base.exe.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
-    OSteps I ctl h P s :=
-  OStepsIn.instrA hG hk hpc hF (WpA.of_wpF spanAvoid_nil hw)
-
 section Ev
 
 variable {σ : Type} {EM : Abi.X64Event → List C.Event → Prop} {S : LTS σ C.Event} {M : Open.OState → σ → Prop}
@@ -149,10 +131,6 @@ theorem OStepsIn.oreach {Q : MachineState → Prop} {n : Nat} {s : MachineState}
     (hs : OStepsIn I R ctl h (OReachIn I R ctl h Q n) s) : OReachIn I R ctl h Q (n + 1) s :=
   .step hs.1 hs.2.1 hs.2.2
 
-theorem OSteps.oreach {Q : MachineState → Prop} {n : Nat} {s : MachineState}
-    (hs : OSteps I ctl h (OReach I ctl h Q n) s) : OReach I ctl h Q (n + 1) s :=
-  OStepsIn.oreach hs
-
 /-- The jump `c` at index `k`, an instruction, of runnable placed code. -/
 theorem jump_at (hG : ExeGood I.base) {j : Nat} {pre : List (Kraken.Sized Directive)} {c : Kraken.Sized Directive}
     {i : _root_.Instr} (hi : c.directive = .instr i) (hP : PlacedAt I.base j (pre ++ [c]))
@@ -166,22 +144,6 @@ theorem jump_at (hG : ExeGood I.base) {j : Nat} {pre : List (Kraken.Sized Direct
   rcases (ORunnable.cons hR2).1 with ⟨i', hi', hk⟩ | hz
   · rw [hi] at hi'; cases hi'; exact hk
   · have := hG.instrSized c (List.mem_of_getElem? hc) i hi; omega
-
-/-- **Straight-line code, then a jump, in the open process** (fault-free). -/
-theorem oreach_of_seqJump {J : MachineState → Prop} (hG : ExeGood I.base)
-    (pre : List (Kraken.Sized Directive)) (c : Kraken.Sized Directive) {i : _root_.Instr} (hi : c.directive = .instr i)
-    (j : Nat) (s : MachineState) (hP : PlacedAt I.base j (pre ++ [c])) (hR : ORunnable I ctl j (pre ++ [c]))
-    (hpc : s.pc = I.base.exe.addrOf j)
-    (hw : SeqWp I.base (fun _ => False) (JumpWp I.base (fun _ => False) (I.base.exe.addrOf (j + pre.length)) c J)
-      (I.base.exe.addrOf j) pre s.data) :
-    OReach I ctl h J (pre.length + 1) s := by
-  obtain ⟨hk, hc⟩ := jump_at hG hi hP hR
-  refine (oreach_of_seqWp (ctl := ctl) (h := h) hG pre j s hP.append.1 hR.append.1 hpc hw).trans
-    fun t ⟨htpc, hJ⟩ => ?_
-  refine OSteps.oreach (OSteps.instr (h := h) (P := OReach I ctl h J 0) (F := fun _ => False) hG hk htpc
-    (fun f hf => hf.elim) ?_)
-  rw [← hi, htpc, ← addrOf_succ_eq hc]
-  exact WpF.mono (fun _ h => .done h) hJ
 
 /-- **Straight-line code, then a jump, in the open process**, every
 access granted avoiding the ranges `R` (`SeqWpA`, `JumpWpA`). -/

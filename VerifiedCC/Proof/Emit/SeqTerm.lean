@@ -18,7 +18,7 @@ The sequences of `SCtx.term` (Backend/X64/Seq.lean).
   effect tree. `reach_of_seqJump`: placed straight-line code followed by
   a jump runs to the jump's end states. `jumpTo l` (`lea r11, [rip+l];
   jmp r11`) lands on `l`'s address with only `r11` changed
-  (`seq_jumpTo`, `reach_jumpTo`).
+  (`seq_jumpToA`).
 * **Edges.** `edgeMoves`, in two phases through the frame's edge buffer:
   `seq_edgeMoves` — afterwards each target parameter's home holds the
   value its argument's home held before (all reads before any write),
@@ -117,42 +117,6 @@ theorem reach_of_seqJump {ctl : List Ctl} {stk : Prop} {J : MachineState → Pro
   refine Reach.instr (n := 0) hG hk htpc hF' ?_
   rw [← hi, htpc, ← addrOf_succ_eq hc]
   exact WpF.mono (fun _ h => .done h) hJ
-
-/-- `jumpTo l` as straight-line code then a jump: `r11` becomes `l`'s
-address, then control goes there. -/
-theorem seq_jumpTo {J : MachineState → Prop} {pc : Int64} {s : MachineData} {l : Kraken.Label}
-    (hS : Spans I pc (sized (jumpTo l)))
-    (hJ : J ⟨{ s with regs := s.regs.set64 .r11 (@Kraken.label! I.exe.labels l).toBitVec },
-      @Kraken.label! I.exe.labels l⟩) :
-    SeqWp I F (JumpWp I F (pc + .ofNat (dirSize (leaLabel .r11 l))) ⟨jmpR .r11, dirSize (jmpR .r11)⟩ J) pc
-      (sized [leaLabel .r11 l]) s := by
-  rw [jumpTo_eq] at hS
-  refine seq_leaLabel hS.head ?_
-  refine jumpWp_jmpR hS.tail.head ?_
-  simpa [get64_set64_same] using hJ
-
-/-- **`jumpTo l` runs to `l`.** Placed at `j`, with `l` resolving to
-`A`: two steps reach `A`, `r11 = A` and nothing else changed. -/
-theorem reach_jumpTo {ctl : List Ctl} {stk : Prop} {J : MachineState → Prop} (hG : ExeGood I)
-    (hF : stk ∨ ∀ f, ¬ F f) {l : Kraken.Label} {A : Int64} {j : Nat} {s : MachineState}
-    (hP : PlacedAt I j (sized (jumpTo l))) (hR : Runnable I j (sized (jumpTo l)))
-    (hS : Spans I (I.exe.addrOf j) (sized (jumpTo l)))
-    (hpc : s.pc = I.exe.addrOf j) (hl : I.exe.labels.label? l = some A)
-    (hJ : J ⟨{ s.data with regs := s.data.regs.set64 .r11 A.toBitVec }, A⟩) :
-    Reach I ctl stk J 2 s := by
-  have hlA : @Kraken.label! I.exe.labels l = A := Kraken.Labels.label!_of_label? hl
-  have hsz : sized (jumpTo l) = sized [leaLabel .r11 l] ++ [⟨jmpR .r11, dirSize (jmpR .r11)⟩] := rfl
-  rw [hsz] at hP hR
-  have hP1 := (hP.append).1
-  refine (reach_of_seqJump (ctl := ctl) (F := F) (J := J) hG hF (sized [leaLabel .r11 l]) _ rfl j s hP hR hpc ?_).mono
-    (fun _ h => h) (by simp [sized])
-  have hadd : I.exe.addrOf (j + (sized [leaLabel .r11 l]).length) =
-      I.exe.addrOf j + .ofNat (dirSize (leaLabel .r11 l)) := by
-    have hc : I.exe.program[j]? = some ⟨leaLabel .r11 l, dirSize (leaLabel .r11 l)⟩ := by
-      have := hP1 0 (by simp [sized]); simpa [sized] using this
-    rw [show (sized [leaLabel .r11 l]).length = 1 from rfl, ← addrOf_succ_eq hc]
-  rw [hadd]
-  exact seq_jumpTo hS (by rw [hlA]; exact hJ)
 
 /-! ### Conditional branches -/
 

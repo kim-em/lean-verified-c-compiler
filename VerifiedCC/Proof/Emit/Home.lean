@@ -12,12 +12,12 @@ A virtual register's *home* (`Backend/X64/Frame.lean`, `FCtx.ldV`,
 `rsp + spillOff k`. `HomeVal c d v x`: in machine data `d`, `v`'s home
 holds the 64-bit value `x` (`load64` of the spill slot's bytes).
 
-* `seq_ldRsp`, `seq_stRsp`, `seq_leaRsp`: the frame accesses through
+* `seq_ldRsp`, `seq_stRspA`, `seq_leaRsp`: the frame accesses through
   `rsp`, for offsets that fit a 32-bit displacement and for the
   large-offset forms (through the destination itself, or `r11`).
-* `seq_ldV`: `c.ldV R v` sets `R` to the home's value and changes nothing
+* `seq_ldVA`: `c.ldV R v` sets `R` to the home's value and changes nothing
   else.
-* `seq_stV`: `c.stV v R` stores `R` into the home (`StoredHome`: exactly
+* `seq_stVA`: `c.stV v R` stores `R` into the home (`StoredHome`: exactly
   the home changes, plus `r11` for a large spill offset); then
   `HomeVal` holds of the stored value (`StoredHome.homeVal`), every byte
   outside the slot is unchanged (`StoredHome.byte_out`), and so is every
@@ -244,16 +244,6 @@ theorem seq_stRspA {Av : DataAccess → Prop} {Q : MachineData → Prop} {pc : I
     · refine SeqWpA.nil ?_
       simp only [hrsp, h11, hAe, hRv]; simpa using hQ _ (Or.inr rfl)
 
-theorem seq_stRsp {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R : Reg64} {n : Nat}
-    {old : List (BitVec 8)} (hS : Spans I pc (sized (stRsp n R))) (hR : R ≠ .r11)
-    (hr : readBytes (byte s.dmem) ((s.regs.get64 .rsp).toNat + n) 8 = some old)
-    (hW : ∀ x, (s.regs.get64 .rsp).toNat + n ≤ x → x < (s.regs.get64 .rsp).toNat + n + 8 → ¬ I.ReadOnlyAt x)
-    (hQ : ∀ r, (r = s.regs ∨ r = s.regs.set64 .r11 (BitVec.ofNat 64 n)) →
-      Q { s with regs := r,
-                 dmem := Mem.storeInt s.dmem (BitVec.ofNat 64 ((s.regs.get64 .rsp).toNat + n)) 8 (s.regs.get64 R).toInt }) :
-    SeqWp I F Q pc (sized (stRsp n R)) s :=
-  (seq_stRspA hS hR hr hW (NatAv.true _ _) hQ).toSeqWp
-
 /-- `R := rsp + n`. -/
 theorem seq_leaRsp {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R : Reg64} {n : Nat}
     (hS : Spans I pc (sized (leaRsp R n))) (hR : R ≠ .rsp)
@@ -323,12 +313,6 @@ theorem seq_ldVA {Av : DataAccess → Prop} {Q : MachineData → Prop} {pc : Int
       subst hx
       exact seq_ldRsp hS hR hb (hav k hk) hQ
 
-theorem seq_ldV {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : FCtx} {R : Reg64}
-    {v : Mx.VReg} {x : BitVec 64} (hS : Spans I pc (sized (c.ldV R v))) (hR : R ≠ .rsp)
-    (hv : HomeVal c s v x) (hQ : Q { s with regs := s.regs.set64 R x }) :
-    SeqWp I F Q pc (sized (c.ldV R v)) s :=
-  (seq_ldVA hS hR hv (HomeAv.true _ _ _) hQ).toSeqWp
-
 /-- What `c.stV v R` leaves: `v`'s home holds `x`, nothing else changed
 (but `r11` for a large spill offset), the direction flag kept. -/
 def StoredHome (c : FCtx) (s d : MachineData) (v : Mx.VReg) (x : BitVec 64) : Prop :=
@@ -378,26 +362,6 @@ theorem seq_stVA {Av : DataAccess → Prop} {Q : MachineData → Prop} {pc : Int
     (hQ : ∀ d, StoredHome c s d v (s.regs.get64 R) → Q d) :
     SeqWpA I F Av Q pc (sized (c.stV v R)) s :=
   seq_stVZA hS hR hmap hav fun d h _ => hQ d h
-
-theorem seq_stVZ {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : FCtx} {R : Reg64}
-    {v : Mx.VReg} (hS : Spans I pc (sized (c.stV v R))) (hR : R ≠ .r11)
-    (hmap : ∀ k, c.a.loc v = .spill k →
-      (readBytes (byte s.dmem) ((s.regs.get64 .rsp).toNat + c.fr.spillOff k) 8).isSome ∧
-      ∀ x, (s.regs.get64 .rsp).toNat + c.fr.spillOff k ≤ x →
-        x < (s.regs.get64 .rsp).toNat + c.fr.spillOff k + 8 → ¬ I.ReadOnlyAt x)
-    (hQ : ∀ d, StoredHome c s d v (s.regs.get64 R) → d.zmms = s.zmms → Q d) :
-    SeqWp I F Q pc (sized (c.stV v R)) s :=
-  (seq_stVZA hS hR hmap (HomeAv.true _ _ _) hQ).toSeqWp
-
-theorem seq_stV {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : FCtx} {R : Reg64}
-    {v : Mx.VReg} (hS : Spans I pc (sized (c.stV v R))) (hR : R ≠ .r11)
-    (hmap : ∀ k, c.a.loc v = .spill k →
-      (readBytes (byte s.dmem) ((s.regs.get64 .rsp).toNat + c.fr.spillOff k) 8).isSome ∧
-      ∀ x, (s.regs.get64 .rsp).toNat + c.fr.spillOff k ≤ x →
-        x < (s.regs.get64 .rsp).toNat + c.fr.spillOff k + 8 → ¬ I.ReadOnlyAt x)
-    (hQ : ∀ d, StoredHome c s d v (s.regs.get64 R) → Q d) :
-    SeqWp I F Q pc (sized (c.stV v R)) s :=
-  (seq_stVA hS hR hmap (HomeAv.true _ _ _) hQ).toSeqWp
 
 /-- After the store, the home holds the stored value. -/
 theorem StoredHome.homeVal {c : FCtx} {s d : MachineData} {v : Mx.VReg} {x : BitVec 64}

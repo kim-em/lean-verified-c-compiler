@@ -2,33 +2,31 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Emit.SimRet
-import VerifiedCC.Proof.Emit.SimVol
+import VerifiedCC.Proof.Emit.Gaps
 import VerifiedCC.Proof.Emit.QuietInTests
+import VerifiedCC.Proof.Iface.Mx
 
 /-!
-# The converted simulation endpoints need no empty volatile ranges (issue #998)
+# The emission proof needs no empty volatile ranges (issue #998)
 
-The straight-line, jump, trap, conditional-branch, return and
-volatile-prefix simulations match their labels with `ECtx.quiet`, so
-their proofs must not reach `Placed.quietVol` (the hypothesis that the
-context has no volatile range) or `ECtx.quietNil`, the bridge that reads
-it. Every one of them takes `Placed E`, so a proof that went back to the
-bridge would still build; this file checks the constants each proof
-reaches instead.
+`EmitCorrectStatement` lets the link have volatile ranges: every access
+an ordinary instruction makes is shown to avoid them (`WpA`,
+`OReachIn`, `ECtx.quiet`), and the stack's accesses avoid them because
+no volatile byte lies in the stack (`Placed.volsOff`,
+`Placed.spanAvoid_stack`). Its proof must therefore not reach the
+lowering's refusal of every volatile object of static storage duration
+(`Proof.Iface.global_noVol`), which makes the ranges empty
+(`Proof.Iface.vols_of`). Both are theorems the proof could still use
+without changing its statement, so this file checks the constants it
+reaches.
 
 `checkDeps n avoid need` follows the constants `n`'s value and type use,
-through every declaration of the emission proof's modules
-(`VerifiedCC.Proof.Emit.*`, where both constants live and where every
-declaration that could use them is), and fails if it reaches one of
-`avoid` or misses one of `need`.
+through every declaration of the project's modules (`VerifiedCC.*`),
+and fails if it reaches one of `avoid` or misses one of `need`.
 
-* `simAt_body_run` (straight-line code), `simAt_jmp_body`,
-  `simAt_trap_body`, `simAt_br_body`, `simAt_ret_body` (an internal
-  return and a return to the environment) and `simAt_body_last` (the
-  code before a volatile access): neither constant.
-* `QuietInTests.stack_ends`: neither constant, and it uses
+* `emitCorrect`: neither refusal lemma, and it uses
   `Placed.spanAvoid_stack`.
+* `QuietInTests.stack_ends`: it uses `Placed.spanAvoid_stack`.
 -/
 
 namespace VerifiedCC.Proof.Emit.QuietVolDepsTests
@@ -36,8 +34,8 @@ namespace VerifiedCC.Proof.Emit.QuietVolDepsTests
 open Lean Elab Command
 
 /-- The constants reachable from `todo`, through the declarations of the
-emission proof's modules (constants of other modules are recorded but
-not followed). -/
+project's modules (constants of other modules are recorded but not
+followed). -/
 partial def reach (todo : List Name) (seen : NameSet) : CoreM NameSet := do
   match todo with
   | [] => return seen
@@ -46,7 +44,7 @@ partial def reach (todo : List Name) (seen : NameSet) : CoreM NameSet := do
     let seen := seen.insert n
     let env ← getEnv
     let inEmit := match env.getModuleIdxFor? n with
-      | some i => (`VerifiedCC.Proof.Emit).isPrefixOf env.header.moduleNames[i.toNat]!
+      | some i => (`VerifiedCC).isPrefixOf env.header.moduleNames[i.toNat]!
       | none => true
     unless inEmit do return ← reach rest seen
     let more := match env.find? n with
@@ -65,15 +63,11 @@ def checkDeps (n : Name) (avoid : List Name) (need : List Name := []) : CommandE
   for g in need do
     unless s.contains g do throwError "{n} does not use {g}"
 
-/-- The constants of the empty-range bridge. -/
-def emptyRange : List Name := [``Placed.quietVol, ``ECtx.quietNil]
+/-- The lowering's refusal of volatile objects of static storage
+duration, and the emptiness of the ranges it gives. -/
+def refusal : List Name := [``Proof.Iface.global_noVol, ``Proof.Iface.vols_of]
 
-run_cmd checkDeps ``simAt_body_run emptyRange
-run_cmd checkDeps ``simAt_jmp_body emptyRange
-run_cmd checkDeps ``simAt_trap_body emptyRange
-run_cmd checkDeps ``simAt_br_body emptyRange
-run_cmd checkDeps ``simAt_ret_body emptyRange
-run_cmd checkDeps ``simAt_body_last emptyRange
-run_cmd checkDeps ``QuietInTests.stack_ends emptyRange [``Placed.spanAvoid_stack]
+run_cmd checkDeps ``emitCorrect refusal [``Placed.spanAvoid_stack]
+run_cmd checkDeps ``QuietInTests.stack_ends [] [``Placed.spanAvoid_stack]
 
 end VerifiedCC.Proof.Emit.QuietVolDepsTests
