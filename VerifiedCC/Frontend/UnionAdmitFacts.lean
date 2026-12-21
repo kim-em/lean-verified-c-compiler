@@ -144,7 +144,7 @@ theorem Sep.shift {d₁ d₂ : Desig} {k₁ k₂ : Int} (a : Int) (h : Sep d₁ 
 
 /-- Resolving a subscript step: the index is in range, and the rest
 resolves. -/
-theorem resolve_elem {v : DVal} {s : Nat} {n : Option Nat} {j : Nat} {r : List DStep}
+theorem resolve_elem {v : DVal} {s : Nat} {n : Option Nat} {j : List Nat × Nat} {r : List DStep}
     {rs : List RStep} (h : resolve v (.elem s n j :: r) = some rs) :
     ∃ rs', resolve v r = some rs' ∧ rs = RStep.elem (v.idx j) :: rs' := by
   cases hr : resolve v r with
@@ -338,7 +338,7 @@ theorem classify_sound' {cs : Array Composite} {d₁ d₂ : Desig} {v : DVal} (h
       unfold Sep at hsep
       rcases hsep with ⟨hne', hr1, hr2⟩ | h | h
       · exact Touch.not_same_sizes tk₁ (by rw [hs₁, hs₂]; exact hne')
-          (by rw [hs₁, hp₁]; exact hr1) (by rw [hs₂, hp₂]; exact hr2) hs
+          (fun ⟨a, b⟩ => hr1 ⟨hs₁ ▸ a, hp₁ b⟩) (fun ⟨a, b⟩ => hr2 ⟨hs₂ ▸ a, hp₂ b⟩) hs
       · omega
       · omega
     have hex : cmpPaths cs d₁ d₂ d₁.path d₂.path = .exact →

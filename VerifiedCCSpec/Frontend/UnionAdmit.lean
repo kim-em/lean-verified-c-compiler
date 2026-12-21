@@ -55,24 +55,25 @@ open LeanCFrontend LeanCFrontend.Ast
 * `ptr x`: `*x`, `x->m` or `x[k]`, where `x` is an automatic pointer
   object that no pointer reaches and the full expression does not write.
   Every read of `x` in the full expression then gives one value.
-* `opaque n`: any other start (a pointer loaded from memory, returned by
-  a call, converted, or computed). The occurrence number `n` keeps two
-  opaque roots apart. -/
+* `opaque pos`: any other start (a pointer loaded from memory, returned
+  by a call, converted, or computed). The position `pos` of the access in
+  the full expression keeps two opaque roots apart. -/
 inductive DRoot where
   | named (unreached : Bool) (loc : Bool) (x : String)
   | ptr (x : String)
-  | opaque (n : Nat)
+  | opaque (pos : List Nat)
   deriving DecidableEq, Repr
 
 /-- One step of a designation's path.
 * `mem c i`: member `i` of composite `c` (`.`, `->`, 6.5.2.3).
 * `elem stride len slot`: an element of an array whose elements are
   `stride` bytes apart (6.5.2.1). `len` is the array's length when it is
-  declared (`some n`), and `none` through a pointer. `slot` numbers the
-  subscript's occurrence; the valuation gives its value. -/
+  declared (`some n`), and `none` through a pointer. `slot` names the
+  subscript's occurrence: the access's position in the full expression,
+  and the subscript's place on its path. The valuation gives its value. -/
 inductive DStep where
   | mem (c : CompositeId) (i : Nat)
-  | elem (stride : Nat) (len : Option Nat) (slot : Nat)
+  | elem (stride : Nat) (len : Option Nat) (slot : List Nat × Nat)
   deriving DecidableEq, Repr
 
 /-- An access's designation, together with the size, `repr` flag and
@@ -89,7 +90,7 @@ structure Desig where
 root, and the value of each subscript slot. -/
 structure DVal where
   base : DRoot → Option (C.BlockId × Nat)
-  idx : Nat → Int
+  idx : List Nat × Nat → Int
 
 /-- The premises that tie a valuation to the semantics' memory.
 * Two distinct variables have distinct blocks.
@@ -140,11 +141,13 @@ def Desig.ref (v : DVal) (d : Desig) : Option (DRoot × List RStep) :=
 
 /-- `t` is the touch the semantics makes for the access `d` under `v`:
 the root's block, the root's offset plus the path's, and the size,
-`repr` flag and kind of `d`. Whether `t` is a write, and its sequencing
-flags, are not constrained; `Touch.Same` does not read them. -/
+kind of `d`, and a `repr` flag set only where `d`'s is (`d.repr` is
+`C.lvRepr` of the lvalue, which `C.MemberRepr` only clears). Whether `t`
+is a write, and its sequencing flags, are not constrained; `Touch.Same`
+does not read them. -/
 def Desig.At (cs : Array Composite) (v : DVal) (d : Desig) (t : C.Touch) : Prop :=
   ∃ o k, v.base d.root = some (t.blk, o) ∧ pathOff cs v d.path = some k ∧
-    (t.off : Int) = o + k ∧ t.size = d.size ∧ t.repr = d.repr ∧ t.kind = d.kind
+    (t.off : Int) = o + k ∧ t.size = d.size ∧ (t.repr = true → d.repr = true) ∧ t.kind = d.kind
 
 /-- The most bytes, counted from its start, that a path ending in an
 access of `size` bytes can reach, when all its subscripts are of declared
@@ -216,5 +219,216 @@ def classify (cs : Array Composite) (d₁ d₂ : Desig) : PairClass :=
     | .named .., .named .. => .disjoint
     | .named true .., _ | _, .named true .. => .disjoint
     | _, _ => .unresolved
+
+/-! ## Designations of a full expression's lvalues -/
+
+/-- The automatic object `x` read as an rvalue (`x` in `x->m`). -/
+def Expr.loadOf? : Expr → Option String
+  | .mk (.conv .lvalue (.mk (.var (.local x)) _ _ _) _ _ _) _ _ _ => some x
+  | _ => none
+
+/-- The declared length of an array type. -/
+def arrLen : QualType → Option Nat
+  | .mk (.array _ (.fixed n)) _ _ => some n
+  | _ => none
+
+/-- Whether `x` may serve as a `ptr` root: an automatic object whose
+address the function never takes (not in `addr`) and that the full
+expression does not write (not in `ws`). -/
+def ptrRootOk (addr ws : List String) (x : String) : Bool :=
+  !addr.contains x && !ws.contains x
+
+mutual
+/-- The root and path of the lvalue `e`, the access at position `pos`:
+a variable, a member of an lvalue that has one, or `*q`
+(`Expr.ptrDesig`). Any other lvalue (a bit-field, a part of a complex
+object) has none. -/
+def Expr.desigPath (addr ws : List String) (pos : List Nat) : Expr → Option (DRoot × List DStep)
+  | .mk (.var (.local x)) _ _ _ => some (.named (!addr.contains x) true x, [])
+  | .mk (.var (.global x _)) _ _ _ => some (.named false false x, [])
+  | .mk (.member e c i) _ _ _ =>
+    (Expr.desigPath addr ws pos e).map fun rp => (rp.1, rp.2 ++ [.mem c i])
+  | .mk (.deref q _) _ _ _ => some (Expr.ptrDesig addr ws pos q)
+  | _ => none
+  termination_by structural x => x
+
+/-- The root and path of `*q`:
+* an element of an array lvalue that has a designation (`a[k]`);
+* an element through a `ptr` root (`x[k]`);
+* the object a `ptr` root points to (`*x`);
+* and otherwise the object `q` points to, from an `opaque` root. -/
+def Expr.ptrDesig (addr ws : List String) (pos : List Nat) : Expr → DRoot × List DStep
+  | .mk (.ptrAdd (.mk (.conv .arrayDecay a _ _ _) _ _ _) _ sz false) _ _ _ =>
+    match Expr.desigPath addr ws pos a with
+    | some (r, p) => (r, p ++ [.elem sz (arrLen a.ty) (pos, p.length)])
+    | none => (.opaque pos, [])
+  | .mk (.ptrAdd b _ sz false) _ _ _ =>
+    match Expr.loadOf? b with
+    | some x => if ptrRootOk addr ws x then (.ptr x, [.elem sz none (pos, 0)]) else (.opaque pos, [])
+    | none => (.opaque pos, [])
+  | q => match Expr.loadOf? q with
+    | some x => if ptrRootOk addr ws x then (.ptr x, []) else (.opaque pos, [])
+    | none => (.opaque pos, [])
+  termination_by structural x => x
+end
+
+/-- The designation of the access lvalue `e` at position `pos`, with the
+access size `size` gives its type (`Slice.accessSize`). A `volatile`
+access has none. -/
+def Expr.desig? (size : QualType → Option Nat) (addr ws : List String) (pos : List Nat) (e : Expr) :
+    Option Desig :=
+  if e.ty.quals.volatile then none else
+  match size e.ty, Expr.desigPath addr ws pos e with
+  | some sz, some (r, p) =>
+    some { root := r, path := p, size := sz, repr := C.lvRepr e,
+           kind := if C.isPartLv e then .part else .plain }
+  | _, _ => none
+
+/-! ## The pairs of accesses a full expression compares
+
+The semantics compares the accesses of a full expression at three kinds
+of points (`C.NoConflict`, `C.WriteClash`, `C.CompoundNoConflict`). Every
+access is made by the rule of one node (`ownTouch`), and lands in the
+footprints of the nodes above it. The enumeration names an access by the
+position of that node (`List Nat`: the indices, in `kids`, of the
+operands from the root down). -/
+
+/-- The operands of a node, in the order the semantics evaluates them:
+those `C.kidsOf` gives, then the remaining operands of a sequenced
+operator (`&&`, `||`, `?:`, `,`). -/
+def kids (n : ExprNode) : List Expr :=
+  (C.kidsOf n).getD [] ++ match n with
+    | .logAnd _ b | .logOr _ b | .comma _ b => [b]
+    | .cond _ t e => [t, e]
+    | _ => []
+
+/-- Whether the rule of a node may make an access of its own (other than
+a size-zero mark, `C.tmpMark`): `some false` when only reads, `some true`
+when it may write. A load (`conv .lvalue`), the assignments, increments
+and decrements, and the atomic operations do. -/
+def ownTouch : ExprNode → Option Bool
+  | .conv .lvalue .. => some false
+  | .assign .. | .compoundAssign .. | .ptrCompoundAssign .. | .intPtrAddAssign .. | .incDec ..
+  | .ptrIncDec .. | .vmPtrCompoundAssign .. | .vmPtrIncDec .. | .atomicLoad .. | .atomicStore ..
+  | .atomicExchange .. | .atomicRMW .. | .atomicCompareExchange .. | .compoundLit .. | .stmtExpr .. =>
+    some true
+  | _ => none
+
+/-- The lvalue a node accesses, for its designation (`Expr.desig?`). -/
+def accessLv? : ExprNode → Option Expr
+  | .conv .lvalue e _ _ _ => some e
+  | .assign l _ | .compoundAssign _ _ l _ _ _ _ _ | .ptrCompoundAssign l _ _ _
+  | .intPtrAddAssign l _ _ _ | .incDec _ _ l _ _ _ | .ptrIncDec _ _ l _ => some l
+  | _ => none
+
+/-- Whether the accesses of operand `i` of `n` are settled before `n`'s
+value is used: a call's designator and arguments (C17 6.5.2.2p10,
+`Footprint.settleCall`), and the first operand of a sequenced operator
+(`Footprint.settle`). -/
+def settles : ExprNode → Nat → Bool
+  | .call .., _ => true
+  | .logAnd .., 0 | .logOr .., 0 | .comma .., 0 | .cond .., 0 => true
+  | _, _ => false
+
+/-- Whether they are settled by a call (`Touch.byCall`): a call's
+designator and arguments. -/
+def settlesByCall : ExprNode → Nat → Bool
+  | .call .., _ => true
+  | _, _ => false
+
+/-- An access of a full expression: the position of the node that makes
+it, whether it may be a write, and whether it is settled (and by a call)
+before the value of the expression it is counted in is used. -/
+structure Occ where
+  pos : List Nat
+  write : Bool
+  settled : Bool
+  byCall : Bool
+  deriving DecidableEq, Repr
+
+theorem sizeOf_builtinKids_lt {b : Builtin} {args : Array Expr} {es : List Expr} {k : Expr}
+    (h : C.builtinKids b args = some es) (hk : k ∈ es) : sizeOf k < sizeOf args := by
+  have hm : ∀ {k}, k ∈ args.toList → sizeOf k < sizeOf args := fun h =>
+    Array.sizeOf_lt_of_mem (Array.mem_toList_iff.mp h)
+  unfold C.builtinKids at h
+  split at h
+  all_goals first
+    | (simp only [Option.some.injEq] at h; subst h; exact hm hk)
+    | skip
+  · rename_i args'
+    split at h
+    · rename_i a b c hl
+      split at h
+      · simp only [Option.some.injEq] at h
+        subst h
+        have : k ∈ args.toList := by
+          rw [hl]; simp only [List.mem_cons] at hk ⊢; rcases hk with h | h | h <;> simp_all
+        exact hm this
+      · cases h
+    · cases h
+  · split at h
+    · simp only [Option.some.injEq] at h; subst h; exact hm hk
+    · cases h
+
+theorem sizeOf_kids_lt {n : ExprNode} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {k : Expr}
+    (h : k ∈ kids n) : sizeOf k < sizeOf (Expr.mk n ty cat loc) := by
+  simp only [Expr.mk.sizeOf_spec]
+  unfold kids at h
+  simp only [List.mem_append] at h
+  rcases h with h | h
+  · cases hn : C.kidsOf n with
+    | none => simp [hn] at h
+    | some es =>
+      rw [hn, Option.getD_some] at h
+      cases n
+      case builtin b args _ _ =>
+        have := sizeOf_builtinKids_lt (by simpa [C.kidsOf] using hn) h
+        simp only [ExprNode.builtin.sizeOf_spec]; omega
+      all_goals (try (cases ‹Bool›))
+      all_goals (try (cases ‹Bool›))
+      all_goals (try (cases ‹Bool›))
+      all_goals
+        simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hn <;> subst hn <;>
+        simp only [List.mem_cons, List.not_mem_nil, or_false,
+          Array.mem_toList_iff] at h <;>
+        simp only [ExprNode.conv.sizeOf_spec, ExprNode.unary.sizeOf_spec, ExprNode.logNot.sizeOf_spec,
+          ExprNode.deref.sizeOf_spec, ExprNode.addrOf.sizeOf_spec, ExprNode.member.sizeOf_spec,
+          ExprNode.incDec.sizeOf_spec, ExprNode.ptrIncDec.sizeOf_spec, ExprNode.arith.sizeOf_spec,
+          ExprNode.cmp.sizeOf_spec, ExprNode.ptrAdd.sizeOf_spec, ExprNode.ptrDiff.sizeOf_spec,
+          ExprNode.assign.sizeOf_spec, ExprNode.compoundAssign.sizeOf_spec,
+          ExprNode.ptrCompoundAssign.sizeOf_spec, ExprNode.intPtrAddAssign.sizeOf_spec,
+          ExprNode.logAnd.sizeOf_spec, ExprNode.logOr.sizeOf_spec, ExprNode.cond.sizeOf_spec,
+          ExprNode.comma.sizeOf_spec, ExprNode.vlaBoundExpr.sizeOf_spec, ExprNode.complexPart.sizeOf_spec,
+          ExprNode.vaArg.sizeOf_spec, ExprNode.bitField.sizeOf_spec, ExprNode.atomicLoad.sizeOf_spec,
+          ExprNode.atomicStore.sizeOf_spec, ExprNode.atomicExchange.sizeOf_spec,
+          ExprNode.atomicRMW.sizeOf_spec, ExprNode.atomicCompareExchange.sizeOf_spec,
+          ExprNode.call.sizeOf_spec]
+      all_goals first
+        | (rcases h with h | h | h <;> subst h <;> omega)
+        | (rcases h with h | h <;> subst h <;> omega)
+        | (subst h; omega)
+        | (rcases h with h | h
+           · subst h; omega
+           · have := Array.sizeOf_lt_of_mem h; omega)
+  · cases n <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at h <;>
+      simp only [ExprNode.logAnd.sizeOf_spec, ExprNode.logOr.sizeOf_spec, ExprNode.cond.sizeOf_spec,
+        ExprNode.comma.sizeOf_spec]
+    all_goals first
+      | (rcases h with h | h <;> subst h <;> omega)
+      | (subst h; omega)
+
+/-- The accesses of `e`, from its root. -/
+def occs : Expr → List Occ
+  | .mk n ty cat loc =>
+    (match ownTouch n with
+      | some w => [⟨[], w, false, false⟩]
+      | none => []) ++
+    ((kids n).attach.zipIdx.flatMap fun ⟨⟨k, hk⟩, i⟩ =>
+      have := sizeOf_kids_lt (ty := ty) (cat := cat) (loc := loc) hk
+      (occs k).map fun o =>
+        { o with pos := i :: o.pos, settled := o.settled || settles n i,
+                 byCall := o.byCall || settlesByCall n i })
+  termination_by e => sizeOf e
+  decreasing_by exact this
 
 end VerifiedCC.Frontend.Slice
