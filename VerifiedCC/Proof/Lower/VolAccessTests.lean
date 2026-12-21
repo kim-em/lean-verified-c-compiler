@@ -10,6 +10,8 @@ import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsVolCases
 import VerifiedCC.C.SemTestsLostFrag
 import VerifiedCC.C.SemTestsVolBits
+import VerifiedCC.Proof.Lower.ExprOverflow
+import VerifiedCC.IR.Lc.LowerTests
 
 /-!
 # Tests of the access-level volatility facts on memories with volatile bytes
@@ -681,5 +683,106 @@ example : IR.NoVolHit (mB.update 0 (Mem.setBytes (vb 4 (compT 1)) 0 [.int 5])) 0
   mB_plain1.keep (VolKeep.update rfl rfl)
 
 end
+
+/-! ### `ovf_tail`'s store, hitting a volatile byte (coordinator ruling D3)
+
+The concrete instance of the overflow builtin's store at `ovf_tail`:
+`__builtin_add_overflow(1, 2, p)` with `int *p` (a typed node of a
+function whose object is `p`, `Typed.node'`; of the slice,
+`NodeInSlice`; lowered in the context `LowerTests.ctxP`), `p` pointing at
+`v[1]` of `volatile int v[2]` (block 0 of `mem 8 seven vI2`). The lowered
+code is `Overflow.sets`'s `set`s, here all run (`OvfDone` of every
+temporary from 1, the value of `p` in temporary 0), then the store of the
+result through `p`: an ordinary store, stuck on the hit (`NoVolHit`).
+C's store is the ordinary access `OrdAccess.scalar` of `v[1]`'s bytes,
+whose `NoVolHit` the stuck branch of `ovf_tail` takes from
+`NodeEnv.volAcc` (ExprOverflow.lean, `VolAccAt.here`): here it hits, and
+the redex is undefined (`RedUB.volObj`), so `VolAccAt`'s premise
+`¬ RedUB` fails and the fact holds of this access. Every premise of
+`ovf_tail` but `NodeEnv` is instantiated (`ovf_witness`); `NodeEnv`, of
+the invariant, is a hypothesis (the witness is not built under `InvAt`). -/
+
+namespace Ovf
+
+open VerifiedCC.IR.Lc.LowerTests (readP ctxPv ctxP intPtrTy pos0)
+
+def i1 : Ast.Expr := .mk (.intConst 1) intTy .rvalue pos0
+def i2 : Ast.Expr := .mk (.intConst 2) intTy .rvalue pos0
+def boolTy : QualType := .mk (.int .bool) {} none
+def args : Array Ast.Expr := ⟨[i1, i2, readP]⟩
+def node : ExprNode := .builtin (.overflow .add) args "__builtin_add_overflow" false
+
+/-- The builtin with its operands evaluated: 1, 2 and `p = &v[1]`. -/
+def red : RExpr := .op node boolTy [.val (.int 1) [], .val (.int 2) [], .val (.ptr (.blk 0 4)) []]
+
+/-- The lowered operands: the constants, and `p`'s value in temporary 0. -/
+def ea : Expr (.int .b32 true) := constOf .b32 true 1
+def eb : Expr (.int .b32 true) := constOf .b32 true 2
+def ep : Expr .ptr := .temp ⟨0⟩
+
+/-- The temporaries: `p` in 0, the `set`s' values from 1. -/
+def ρw : Cfg.Temps := fun x => if x.2.idx = 0 then .ptr (.blk 0 4) else .int (ovfVal .add 1 2 .b32 true (x.2.idx - 1))
+
+theorem typed : Frontend.Typed.node' ctxPv boolTy node false = true := by decide
+
+theorem inSlice : C.NodeInSlice L.target node boolTy := ⟨_, _, rfl, rfl, rfl⟩
+
+theorem target : C.ovfTarget args.toList = some (.int, intTy) := rfl
+
+theorem sty : styOf? ctxP.T intTy.ty false = some (.int .b32 true) := rfl
+
+theorem align : C.alignOf ctxP.T intTy.ty = some 4 := rfl
+
+/-- `Overflow.sets`'s output, every `set` run. -/
+theorem tail : ∃ es, Overflow.sets .add ea eb .b32 true 1 = some es ∧
+    OvfTail G ρw .add 1 2 (.blk 0 4) 0 1 ea eb ep .b32 true es (ovfLen .add) ∧
+    [Lc.Stmt.instr (.store ep (.temp (⟨1 + Overflow.rkOff .add⟩ : Temp (.int .b32 true))) 4)] =
+      Overflow.setsFrom (1 + ovfLen .add) (es.drop (ovfLen .add)) ++
+        [.instr (.store ep (.temp (⟨1 + Overflow.rkOff .add⟩ : Temp (.int .b32 true))) 4)] := by
+  refine ⟨_, rfl, ⟨rfl, by omega, Nat.le_refl _, ?_, ?_, ?_, rfl, rfl, rfl, by unfold In64 M64; omega, by unfold In64 M64; omega, ?_⟩, rfl⟩
+  · exact ReadsBelow.const
+  · exact ReadsBelow.const
+  · intro q hq; simp only [ep, Expr.temps, List.mem_singleton] at hq; subst hq; decide
+  · intro j hj
+    simp [ρw]
+
+/-- The lowered store through `p` is stuck: `v[1]`'s bytes are volatile. -/
+theorem store_stuck : CodeStuck G ρw (mem 8 seven vI2)
+    (.instr (.store ep (.temp (⟨1 + Overflow.rkOff .add⟩ : Temp (.int .b32 true))) 4)) := by
+  refine ⟨rfl, ?_⟩
+  rintro ⟨_, _, h⟩
+  cases h with
+  | store he _ hs hnv =>
+    have hq : ep.eval G ρw = some (.ptr (.blk 0 4)) := rfl
+    rw [hq] at he; cases he
+    cases hs with
+    | mk hr _ _ _ => cases hr; exact nload_hits hnv
+
+/-- C's store is the ordinary access of `v[1]`'s bytes ... -/
+theorem ord (a : Act) : OrdAccess ⟨L, a⟩ red (mem 8 seven vI2) 0 4 4 :=
+  .scalar (c := .int 4 true) (al := 4) rfl rfl rfl (resolve4 (Nat.le_refl _)) (by vslice)
+
+/-- ... which hits a volatile byte, and the redex is undefined. -/
+theorem ub (a : Act) : RedUB ⟨L, a⟩ red (mem 8 seven vI2) :=
+  .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl
+    (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel)) (by vslice)
+
+/-- **`VolAccAt`'s fact holds of the store** (its premise `¬ RedUB`
+fails), though the store hits. -/
+theorem volAcc_here (a : Act) :
+    (∀ b off n, OrdAccess ⟨L, a⟩ red (mem 8 seven vI2) b off n → ¬ RedUB ⟨L, a⟩ red (mem 8 seven vI2) →
+      IR.NoVolHit (mem 8 seven vI2) b off n) ∧
+    OrdAccess ⟨L, a⟩ red (mem 8 seven vI2) 0 4 4 ∧ ¬ IR.NoVolHit (mem 8 seven vI2) 0 4 4 :=
+  ⟨fun _ _ _ _ hu => (hu (ub a)).elim, ord a, nload_hits⟩
+
+/-- **The instance of `ovf_tail`**: every premise but the invariant's
+`NodeEnv` is this example's, and its stuck branch makes the redex go
+wrong. -/
+theorem ovf_witness {a : Act} (henv : NodeEnv ctxP G L a red (mem 8 seven vI2)) :
+    Wrongs L a red (mem 8 seven vI2) := by
+  obtain ⟨es, -, hot, hc⟩ := tail
+  exact (ovf_tail (Y := ctxPv) henv inSlice typed target sty align hot hc).2 store_stuck
+
+end Ovf
 
 end VerifiedCC.Proof.Lower.VolAccessTests
