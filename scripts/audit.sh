@@ -14,8 +14,12 @@
 # revisions (scripts/check-pins.sh).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
-mapfile -t files < <(git ls-files '*.lean') || { echo "audit: cannot list files" >&2; exit 2; }
-[ "${#files[@]}" -gt 0 ] || { echo "audit: no Lean files found" >&2; exit 2; }
+# Each list is read from its producer's whole output once the producer has
+# exited 0 (mapfile over a process substitution would not see a producer
+# that failed part way).
+list=$(git ls-files '*.lean') || { echo "audit: cannot list files" >&2; exit 2; }
+[ -n "$list" ] || { echo "audit: no Lean files found" >&2; exit 2; }
+mapfile -t files <<< "$list"
 status=0
 python3 -I scripts/audit_source.py "${files[@]}" || status=1
 # Module names of every tracked library module (not the audit scripts,
@@ -25,8 +29,10 @@ python3 -I scripts/audit_source.py "${files[@]}" || status=1
 # besides lean-cc's Driver.Main) each define their own top-level `main`,
 # which one environment cannot hold twice, so each is audited in an
 # environment of its own.
-mapfile -t exes < <(awk '/^\[\[/ { e = ($0 == "[[lean_exe]]") } e && $1 == "root" { gsub(/"/, "", $3); print $3 }' lakefile.toml) \
+list=$(awk '/^\[\[/ { e = ($0 == "[[lean_exe]]") } e && $1 == "root" { gsub(/"/, "", $3); print $3 }' lakefile.toml) \
   || { echo "audit: cannot read the executables of lakefile.toml" >&2; exit 2; }
+exes=()
+[ -z "$list" ] || mapfile -t exes <<< "$list"
 mods=(); solo=()
 for f in "${files[@]}"; do
   case "$f" in
