@@ -83,9 +83,12 @@ makes no file user), and the record names the
   its definitions that file's: docs/LVCC-COMPILE.md, *Frozen units*,
   states the limitation);
 * the system set is a set of recorded lookup spellings, each as
-  locations name it (`presumedName`: the frontend's own headers, looked
-  up under `frontend/`, are named in `<cfrontend-include>/`, #290; a
-  location spelled `frontend/h.h` is then user), and a location
+  locations name it on entry (`presumedName`: the frontend's own headers,
+  looked up under `frontend/`, are named in `<cfrontend-include>/`, #290;
+  a location spelled `frontend/h.h` is then user), less any name that
+  an included path the rules make user also has (a root named
+  `<cfrontend-include>` names its files as the frontend's headers are
+  named, so such a collision makes the name user), and a location
   is system only if its file name is one of them, spelled the same (a
   location spelled `sys/h.h` is user when only `<./h.h>` was found, even
   if the record maps `sys/./h.h` to that file's identity); the
@@ -214,7 +217,7 @@ def iterate {α : Type} (f : α → Option α) : Nat → α → α
     | none => x
 
 /-- The name the locations of a pinned unit give its file at the lookup
-path `p` (#290): the frontend's own headers, found under the root
+path `p` on entry, before any `#line` or linemarker renames it (#290): the frontend's own headers, found under the root
 `Pinned.frontendRoot` (`frontend/math.h`), are presumed to be in
 `Headers.presumedDir` (`<cfrontend-include>/math.h`), as the built-in
 preprocessor names them in positions and the AST's files table
@@ -305,7 +308,14 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : List String :=
       let allowed' := allowed.filter (!vetoed.contains ·)
       some (allowed', systemOf allowed')
   let sys := (iterate vetoes n (paths, systemOf paths)).2
-  (paths.filter sys.contains).map presumedName
+  -- The names, as locations give them (`presumedName`). A name is system
+  -- only if every included path that locations name so is: a root of the
+  -- manifest named as the frontend's presumed directory (a valid root
+  -- name) gives its files the names of the frontend's headers, so a user
+  -- file there, or a primary file, would otherwise share a system name.
+  let named := paths.map fun p => (p, presumedName p)
+  dedup ((named.filter fun (p, s) => sys.contains p &&
+    named.all fun (q, t) => t != s || sys.contains q).map (·.2))
 
 /-- Whether a location's file name `f` is a system file of the frozen
 unit with the manifest `m` and the record `r` (`systemFiles`), the

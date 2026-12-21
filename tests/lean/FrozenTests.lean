@@ -472,9 +472,10 @@ def bitsEnum (w : Nat) : Option Ast.Program :=
 -- elaboration never gives, and which the pruning would remove) is
 -- refused by its diagnostic.
 def sysEvents : Array Pinned.Event := #[.query (.find "#include" "h.h" false none 0 (some "frontend/h.h"))]
--- A pinned run names the frontend's header found at `frontend/h.h` as
--- `<cfrontend-include>/h.h` (`SystemFiles.presumedName`, #290), so the
--- source's markers do too.
+-- A pinned run names a frontend header found at `frontend/N` as
+-- `<cfrontend-include>/N` (`SystemFiles.presumedName`, #290), so this
+-- synthetic lookup and location pair (the frontend bundles no `h.h`) is
+-- named so too.
 def sysSrc : String := "#line 1 \"<cfrontend-include>/h.h\"\nstatic int g(int x) { return x; }\n#line 3 \"src/m.c\"\nint f(int x) { return x; }\n"
 def compileProgram' (p : Ast.Program) : Except String Frozen.Output :=
   Frozen.compile { program := p, manifest := plainManifest, package := "p",
@@ -487,11 +488,12 @@ def compileProgram' (p : Ast.Program) : Except String Frozen.Output :=
     (events := sysEvents)).toOption.map (·.unit.functions.map (·.name))) == some #["g", "f"]
 -- The frontend's own `<math.h>`, elaborated in a pinned environment
 -- (`Pinned.Manifest.env`, the frontend's headers under `frontend/`) over
--- a system `<math.h>` that defines only the classification macros, for
+-- a system `<math.h>` that defines only the number classification macros
+-- (`FP_NAN`, `FP_INFINITE`, `FP_ZERO`, `FP_SUBNORMAL`, `FP_NORMAL`, C17 7.12p6), for
 -- its `#include_next`: its locations are
 -- `<cfrontend-include>/math.h` (#290), and its unused static inline
--- helpers (`__lean_cfront_isnan` and the rest, whose bodies the slice
--- refuses: `#pragma STDC FENV_ACCESS ON`) are pruned as system ones, as
+-- helpers (`__lean_cfront_isnan` and the rest, several of whose bodies
+-- the slice refuses for their pragmas) are pruned as system ones, as
 -- the record's lookup of `frontend/math.h` through the frontend's system
 -- root makes them (`SystemFiles.presumedName`). The pinned run's record
 -- of the two lookups is written by hand.
@@ -509,9 +511,13 @@ def mathProgram : Option Ast.Program :=
   let env := { mathManifest.env with
     files := ({} : Std.HashMap String FileEntry).insert "sys/math.h" { contents := sysMath.toUTF8 } }
   (LeanCFrontend.elaborate env "#include <math.h>\nint f(int x) { return x; }\n" "src/m.c").toOption.map (·.program)
--- The control: the frozen program has the helpers, at the presumed name.
+-- The control: the frozen program has the helpers, with their bodies, at
+-- the presumed name, and the slice refuses the unpruned program for them
+-- (several carry the block-scope pragmas of C17 7.6.1p2).
 #guard (mathProgram.map fun p => p.functions.any fun g =>
-  g.name == "__lean_cfront_isnan" && g.loc.file == "<cfrontend-include>/math.h") == some true
+  g.name == "__lean_cfront_isnan" && g.body.isSome && g.loc.file == "<cfrontend-include>/math.h") == some true
+#guard (mathProgram.map fun p => (VerifiedCC.Frontend.Slice.check p).any fun r =>
+  r.id == "slice.pragma" && r.loc.map (·.file) == some "<cfrontend-include>/math.h") == some true
 #guard VerifiedCC.Frontend.SystemFiles.systemFiles mathManifest mathRecord == ["<cfrontend-include>/math.h", "sys/math.h"]
 -- The intake prunes every helper with a body (the header's `extern`
 -- declarations of its long double comparisons stay, as declarations) and
@@ -523,6 +529,20 @@ def mathProgram : Option Ast.Program :=
 #guard (mathProgram.bind fun p =>
   (Frozen.compile { program := p, manifest := mathManifest, package := "p", record := mathRecord } { pie := 2 }).toOption.map
     fun o => (o.unit.functions.filter (·.body.isSome)).map (·.name)) == some #["f"]
+-- The header's declarations stay.
+#guard (mathProgram.map fun p =>
+  ((VerifiedCC.Frontend.SystemFiles.intake mathManifest mathRecord p).1.functions.any fun g =>
+    g.name == "__lean_cfront_isgreaterl" && g.body.isNone)) == some true
+-- The frozen compile's record replays (`AstRecord.replayFrozen`, which
+-- computes the classification again from the manifest and the record).
+#guard (mathProgram.bind fun p =>
+  match Frozen.compile { program := p, manifest := mathManifest, package := "p", record := mathRecord } { pie := 2 } with
+  | .ok o =>
+    let src : AstRecord.FrozenSource := { version := "v", executableSha256 := String.ofList (List.replicate 64 (Char.ofNat 48)), object := .empty, out := o }
+    match AstRecord.producerOf ((AstRecord.frozenToJson src).render ++ "\n") with
+    | .ok (j, input) => some (AstRecord.replayFrozen j input "v").2.toOption.isSome
+    | .error _ => some false
+  | .error _ => some false) == some true
 #guard match LeanCFrontend.elaborate {} sysSrc "src/m.c" with
   | .ok e => match compileProgram' { e.program with functions := e.program.functions.filter (·.name == "g") ++ e.program.functions } with
     | .error m => (m.splitOn "the frontend's checker rejects the program").length == 2

@@ -22888,10 +22888,15 @@ MUTATIONS += [
                  "  String.ofList ((path.toList.reverse.dropWhile (· != '/')).drop 1).reverse")],
          test=(SYSFILES_TESTS, "dirOf_cases")),
     dict(id="sf-presumed-none",
-         what="SystemFiles.systemFiles: the system lookup paths are given as recorded, so a frontend header's locations (<cfrontend-include>/h.h) are not system",
+         what="SystemFiles.systemFiles: each system lookup path is listed as recorded, so the entry a frontend header's lookup gives under its presumed name (<cfrontend-include>/h.h) is omitted",
          file=SYSFILES,
-         hunks=[("  (paths.filter sys.contains).map presumedName", "  paths.filter sys.contains")],
+         hunks=[("  let named := paths.map fun p => (p, presumedName p)", "  let named := paths.map fun p => (p, p)")],
          test=(SYSFILES_TESTS, "frontend_presumed_name")),
+    dict(id="sf-presumed-collide",
+         what="SystemFiles.systemFiles: a system name is kept though a user included path has it too (a root named <cfrontend-include> beside the frontend's headers)",
+         file=SYSFILES,
+         hunks=[("    named.all fun (q, t) => t != s || sys.contains q).map (·.2))", "    true).map (·.2))")],
+         test=(SYSFILES_TESTS, "presumed_collision_user")),
 ]
 
 # Arrays of arrays and pointers to arrays in the intake (aggregates PR C,
