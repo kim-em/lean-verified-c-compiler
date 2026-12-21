@@ -43,7 +43,10 @@ The result is one line per statement: PASS, FAIL (the reason is
 printed), or SKIP, for a row whose proofs are not named yet (a draft:
 every check above but the proofs' own). What needs no Lean (that a row
 with proofs names its math and fact, its programs.toml row and its libc)
-is checked first, then the math closure and the Lean checks.
+is checked first, then the math closure and the Lean checks. A row
+condition both statements share (the row's own fields, the math closure,
+the world's start, libc and stdin, the C statement's form) fails both
+verdicts.
 
   theorem-proofs.py [--toml PATH]
 
@@ -174,9 +177,10 @@ def probe_text(row, k, ast_modules, imports, first, world_module, libc, fact, ch
     """A Lean file that checks the row's statement `k` (0: the C
     statement, 1: the machine-code one), and its proof if the row names
     one, printing PROBE-OK, or PROBE-FAIL and the reason. `first`, for the
-    machine-code statement, is the row's C statement, whose units, world
-    and fact it must state too. `check_world`: whether to check the world
-    (its start and libc), once per row."""
+    machine-code statement, is the row's C statement, which must be the C
+    template applied to the same units, world and fact. `check_world`:
+    whether to check the world (its start, libc and stdin); the caller
+    checks it in both statements' probes, a condition both share."""
     ns = row["namespace"]
     stmt, template = row["statements"][k], TEMPLATES[k]
     proof = row["proofs"][k] if row["proofs"] else None
@@ -215,6 +219,8 @@ def probe_text(row, k, ast_modules, imports, first, world_module, libc, fact, ch
     if first:
         first_part = f"""  let some (.defnInfo dc) := env.find? `{ns}.{first} | throwError "PROBE-FAIL there is no {ns}.{first}"
   let vc := dc.value.consumeMData
+  unless vc.getAppFn.isConstOf `{TEMPLATES[0]} do
+    throwError "PROBE-FAIL {ns}.{first} is not {TEMPLATES[0]} UNITS W FACT"
   unless vc.getAppNumArgs == 3 && vc.getAppArgs.map (·.consumeMData) == v.getAppArgs.map (·.consumeMData) do
     throwError "PROBE-FAIL the statement's units, world or fact are not {ns}.{first}'s"
 """
@@ -325,7 +331,9 @@ def runnable(q):
 
 def row_verdicts(r, q):
     """[(kind, statement, proof, reason)] for the row `r` (its programs.toml
-    row `q`): kind PASS, FAIL or SKIP."""
+    row `q`): kind PASS, FAIL or SKIP. A condition both statements share
+    fails both: the row's own fields and the math closure here, and the
+    world and the C statement's form in each statement's probe."""
     ns, stmts, proofs = r["namespace"], r["statements"], r["proofs"]
     n = len(stmts)
 
@@ -349,7 +357,7 @@ def row_verdicts(r, q):
     out = []
     for k in range(n):
         text = probe_text(r, k, [module_of(r["ast"])], ["TrackerTheorems"], stmts[0] if k else None,
-                          world_module, r["libc"], r.get("fact"), k == 0)
+                          world_module, r["libc"], r.get("fact"), True)
         stdout, why = run_probe(text)
         proof = proofs[k] if proofs else None
         if why is None and proof:
