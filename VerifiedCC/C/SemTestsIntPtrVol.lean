@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsVolCases
+import VerifiedCC.C.SemTestsVolRMW
 
 /-!
 # An access through an integer is judged by the bytes it touches
@@ -20,6 +21,11 @@ settled items 17, 19).
 integer is one past `w` and `x`'s address, ambiguous too, and the access
 resolves to `x`, whose bits are not volatile, so it touches nothing:
 both sides of `IntToPtr.two` are pinned.
+
+`(_Bool)&v` for a volatile `v` reads no byte: it is no access
+(`accessed`, `readTarget`), it steps to `1` with the memory unchanged,
+and it is not undefined. `rootP` stops at a `toBool` conversion, whose
+value is an integer whatever its node's type (c-2a-ii settled item 20).
 -/
 
 namespace VerifiedCC.C.SemTestsIntPtrVol
@@ -114,5 +120,31 @@ theorem at_x_defined (a : Act) :
   cases hb
   simp only [VolTouch, Option.bind_some, (not_named ⟨L, a⟩).2]
   exact Block.not_volBits_of_noVolBitsB (by decide +kernel)
+
+/-! ### `(_Bool)&v` reads no byte (c-2a-ii settled item 20) -/
+
+def boolTy : QualType := .mk (.int .bool) {} none
+def addrV : Ast.Expr := .mk (.addrOf (SemTestsVolatile.lv vintTy)) ptrTy .rvalue default
+
+/-- `(_Bool)&v`, its operand evaluated to `v`'s address (block 0). -/
+def boolOfAddr : RExpr := .op (.conv .toBool addrV false false []) boolTy [.val (.ptr (.blk 0 0)) []]
+
+/-- `v`: a `volatile int` at block 0. -/
+def mv : Mem := SemTestsVolatile.mem 4 zeros (SemTests.fixTy vintTy)
+
+theorem bool_addr_no_access : accessed boolOfAddr = none ∧ readTarget boolOfAddr = none := ⟨rfl, rfl⟩
+
+theorem bool_addr_steps (a : Act) : Red ⟨L, a⟩ boolOfAddr mv (.val (.int 1) []) mv :=
+  .conv (.toBool (t := true) (by decide +kernel))
+
+theorem bool_addr_not_ub (a : Act) : ¬ RedUB ⟨L, a⟩ boolOfAddr mv := by
+  have hf : ∀ {m₁}, Mem.RevealMore mv m₁ → m₁ = mv :=
+    SemTestsVolRMW.revealMore_fixed (fun b blk hb => by
+      simp only [mv, SemTestsVolatile.mem] at hb; split at hb <;> cases hb; rfl)
+  intro h
+  cases h with
+  | placed hm _ hn => cases hf hm; exact hn ⟨_, _, bool_addr_steps a⟩
+  | picked _ hc => obtain ⟨_, _, _, _, ht, -⟩ := hc; cases ht
+  | _ => (try cases ‹BFRedex _ _›) <;> simp_all [NullptrRedex, vaAccessed, accessed, boolOfAddr]
 
 end VerifiedCC.C.SemTestsIntPtrVol
