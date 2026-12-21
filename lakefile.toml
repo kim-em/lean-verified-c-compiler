@@ -253,8 +253,16 @@ name = "frozen-kernel-m-json"
 path = "tests/lean/frozen-kernel/m.json"
 
 [[input_file]]
+name = "frozen-kernel-m-records-fm-c-json"
+path = "tests/lean/frozen-kernel/m.records/fm.c.json"
+
+[[input_file]]
 name = "frozen-kernel-m-records-k-c-json"
 path = "tests/lean/frozen-kernel/m.records/k.c.json"
+
+[[input_file]]
+name = "frozen-kernel-src-fm-c"
+path = "tests/lean/frozen-kernel/src/fm.c"
 
 [[input_file]]
 name = "frozen-kernel-src-k-c"
@@ -267,6 +275,10 @@ path = "tests/lean/frozen-kernel/src/local.h"
 [[input_file]]
 name = "frozen-kernel-sys-inner-h"
 path = "tests/lean/frozen-kernel/sys/inner.h"
+
+[[input_file]]
+name = "frozen-kernel-sys-math-h"
+path = "tests/lean/frozen-kernel/sys/math.h"
 
 [[input_file]]
 name = "frozen-kernel-sys-sh-h"
@@ -301,12 +313,12 @@ srcDir = "tests/lean"
 roots = ["DriverTests"]
 needs = ["link-image-rw-main", "link-image-unused-decl", "link-unit-ai8-g-decl", "link-unit-align-arr-decl-4", "link-unit-align-decl-4", "link-unit-align-decl-8", "link-unit-align-redecl-def", "link-unit-align-used-8", "link-unit-align-used-arr", "link-unit-enum-in-decl", "link-unit-enum-obj-decl", "link-unit-gnu-aligned-32", "link-unit-gnu-aligned-4", "link-unit-inc-arr", "link-unit-inc-decl", "link-unit-inc-used", "link-unit-int-g-decl", "link-unit-md-decl", "link-unit-md-decl-swapped", "link-unit-md-inc-rows"]
 
-# `include_c "k.c" using "frozen-kernel/m.json"`: every file of
-# tests/lean/frozen-kernel, and by name the manifest, the record and the
-# unit's files. A default
+# `include_c "k.c"` and `include_c "fm.c"`, using "frozen-kernel/m.json":
+# every file of tests/lean/frozen-kernel, and by name the manifest, the
+# records and the units' files. A default
 # target, as `Tests` is.
 [[lean_lib]]
 name = "FrozenKernelFixtureTests"
 srcDir = "tests/lean"
 roots = ["FrozenKernelTests"]
-needs = ["frozen-kernel", "frozen-kernel-binding", "frozen-kernel-m-json", "frozen-kernel-m-records-k-c-json", "frozen-kernel-src-k-c", "frozen-kernel-src-local-h", "frozen-kernel-sys-inner-h", "frozen-kernel-sys-sh-h"]
+needs = ["frozen-kernel", "frozen-kernel-binding", "frozen-kernel-m-json", "frozen-kernel-m-records-fm-c-json", "frozen-kernel-m-records-k-c-json", "frozen-kernel-src-fm-c", "frozen-kernel-src-k-c", "frozen-kernel-src-local-h", "frozen-kernel-sys-inner-h", "frozen-kernel-sys-math-h", "frozen-kernel-sys-sh-h"]

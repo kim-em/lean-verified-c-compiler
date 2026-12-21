@@ -17,22 +17,27 @@ through the fixed point. It also includes the user header `"local.h"`.
 Each header has static helpers. The system headers' unused ones are
 pruned and the user header's are kept.
 
-The expected record (`frozen-kernel/m.records/k.c.json`) is written from
-the repository root by
-`lake exe vcc-frozen-fixture tests/lean/frozen-kernel/m.json k.c OUT`,
+The second unit, `frozen-kernel/src/fm.c` (#1112), includes the frontend's
+own `<math.h>`, whose `#include_next` finds the stub `sys/math.h`: the
+frontend header's unused static inline helpers are pruned as system ones,
+on the record a pinned run writes, not one written by hand.
+
+Each expected record (`frozen-kernel/m.records/U.json`, for the unit `U`,
+`k.c` or `fm.c`) is written from the repository root by
+`lake exe vcc-frozen-fixture tests/lean/frozen-kernel/m.json U OUT`,
 which elaborates as `include_c` does, then copying `OUT.record.json` to
-`tests/lean/frozen-kernel/m.records/k.c.json`.
+`tests/lean/frozen-kernel/m.records/U.json`.
 
 The fixture is an input of this module's library (lakefile.toml,
-`FrozenKernelFixtureTests`; issue #1109): the six files `include_c`
+`FrozenKernelFixtureTests`; issue #1109): the nine files `include_c`
 reads, at their paths; the optional binding `frozen-kernel/m.local.json`,
 if a file is at that path (a suffix match, see lakefile.toml); and the
 bytes of every file of the directory. A change to their bytes, a file
 added, or one moved to the binding's path from elsewhere in the
 directory (but from a path with the same suffix) gives the module
 another trace. Separately, `fixtureDigests` lists
-the six committed files' SHA-256 digests, and tests/driver/frozen-kernel.sh
-checks the directory's files against that list and the record against a
+the nine committed files' SHA-256 digests, and tests/driver/frozen-kernel.sh
+checks the directory's files against that list and each record against a
 new elaboration: a changed fixture file fails that check until this
 module changes too. -/
 
@@ -45,14 +50,22 @@ tests/driver/frozen-kernel.sh checks the fixture against, so that a
 change to any of them is a change to this module too. -/
 def fixtureDigests : List (String × String) :=
   [("m.json", "397056fd3de6366af985da8feeec637612fec09378efd1c549b521e07c099c3d"),
+   ("m.records/fm.c.json", "866a613b5fd1ec9dfd443797526f58c7b07c951803eee90cc35b2014f78d510b"),
    ("m.records/k.c.json", "d75be3c2bdc58f9e5f9613e4e3d6ca5a82d07c3047dd3c3d356607442c5b02f1"),
+   ("src/fm.c", "6122351590a4e92766a445d8b9dd722b49354a23ef5e43901dd7e5044d2a862a"),
    ("src/k.c", "64ccf70cea4de32e304448ab0f4977c3dac83ba7e6d0eca07ef8b43c6e7fb195"),
    ("src/local.h", "c7800e319d923b4e6e9bc1f1233990d4f8b548b377e7ca6dbe05847c328aeae4"),
    ("sys/inner.h", "690193d4025ed353e8629f0a345be92633c7757904009b2e96cf1907b25bdb67"),
+   ("sys/math.h", "4fd4a1792971ca30ad175fec050260b6ccbf65a2533156b3ff28d71fc33fc9b4"),
    ("sys/sh.h", "4bae561dc30c887319b275cf8202305a26bc92a5d9195ff6bdc5c40281ab4ace")]
 
 /-- The unit, frozen. -/
 def k : Embed.Included := include_c "k.c" using "frozen-kernel/m.json"
+
+/-- The second unit, frozen: `frozen-kernel/src/fm.c`, which includes the
+frontend's own `<math.h>`. -/
+def fm : Embed.Included := include_c "fm.c" using "frozen-kernel/m.json"
+
 
 /-- `frozen-kernel/m.json`, as a value: `#guard` below checks that its
 digest is the one the record names. -/
@@ -118,6 +131,45 @@ example : (VerifiedCC.Frontend.Slice.check k.elaborated.program).map (fun r => (
 theorem kernel_intake_checks_pruned :
     (SystemFiles.intake manifest k.record k.elaborated.program).2.map (fun r => r.loc.map (·.file)) =
       #[some "src/local.h", some "src/local.h", some "src/local.h"] := by decide +kernel
+
+-- The second unit's record is a real pinned run's (#1112): `#include
+-- <math.h>` found at the frontend root's `frontend/math.h`, and the
+-- frontend header's `#include_next` at `sys/math.h`, a stub defining only
+-- the number classification macros (C17 7.12p6). The frontend header is
+-- system through its root, and the classification names it as its
+-- locations do, `<cfrontend-include>/math.h` (`SystemFiles.presumedName`,
+-- #1111), by the kernel.
+theorem kernel_frontend_system_files :
+    SystemFiles.systemFiles manifest fm.record = ["<cfrontend-include>/math.h", "sys/math.h"] := by
+  decide +kernel
+-- The lookup path is not a location's name, and the primary file is user.
+example : SystemFiles.isSystem manifest fm.record "frontend/math.h" = false := by decide +kernel
+example : SystemFiles.isSystem manifest fm.record "<cfrontend-include>/math.h" = true := by decide +kernel
+example : SystemFiles.isSystem manifest fm.record "src/fm.c" = false := by decide +kernel
+-- The intake prunes every unused static inline helper of the frontend's
+-- `<math.h>`: `f` is the only definition left. The header's six
+-- declarations without a body (its `long double` comparisons, of external
+-- linkage, which no pruning removes) stay, and the slice refuses none of
+-- what is left.
+theorem kernel_frontend_pruned :
+    (SystemFiles.intake manifest fm.record fm.elaborated.program).1.functions.map (·.name) =
+      #["__lean_cfront_isgreaterl", "__lean_cfront_isgreaterequall", "__lean_cfront_islessl",
+        "__lean_cfront_islessequall", "__lean_cfront_islessgreaterl", "__lean_cfront_isunorderedl", "f"] := by
+  decide +kernel
+theorem kernel_frontend_pruned_bodies :
+    ((SystemFiles.intake manifest fm.record fm.elaborated.program).1.functions.filter (·.body.isSome)).map
+      (·.name) = #["f"] := by
+  decide +kernel
+theorem kernel_frontend_no_rejections :
+    (SystemFiles.intake manifest fm.record fm.elaborated.program).2.size = 0 := by decide +kernel
+-- The controls: the frozen program has the helpers, with bodies, at the
+-- presumed name, and the slice refuses the unpruned program for some of
+-- them, so a classification that missed the frontend header would fail
+-- the two theorems above.
+example : (fm.elaborated.program.functions.filter fun g =>
+    g.loc.file == "<cfrontend-include>/math.h" && g.body.isSome).size > 10 := by decide +kernel
+example : (VerifiedCC.Frontend.Slice.check fm.elaborated.program).any
+    (fun r => r.loc.map (·.file) == some "<cfrontend-include>/math.h") = true := by decide +kernel
 
 /-- Whether the definition `n`'s value uses a constant of `WellFounded`
 (`WellFounded.fix`, `WellFounded.Nat.fix`), itself or through its own

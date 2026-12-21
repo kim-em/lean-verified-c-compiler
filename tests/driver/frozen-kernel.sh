@@ -115,6 +115,13 @@ if "$fx" "$dir/m.json" k.c "$out/k" > "$out/fixture.log" 2>&1 && cmp -s "$out/k.
 else
   fail "frozen-kernel: the expected record is not a new elaboration's ($(tail -2 "$out/fixture.log" | tr '\n' ' '))"
 fi
+# The second unit's (#1112): the frontend's own <math.h>, whose
+# #include_next finds the stub sys/math.h.
+if "$fx" "$dir/m.json" fm.c "$out/fm" > "$out/fixture-fm.log" 2>&1 && cmp -s "$out/fm.record.json" "$dir/m.records/fm.c.json"; then
+  pass "frozen-kernel: the expected record of fm.c is a new elaboration's"
+else
+  fail "frozen-kernel: the expected record of fm.c is not a new elaboration's ($(tail -2 "$out/fixture-fm.log" | tr '\n' ' '))"
+fi
 
 # vcc-frozen-fixture --system-files (scripts/intake-lean-h.py's): the
 # system files of the record under its manifest, one per line, and a
@@ -125,6 +132,13 @@ if "$fx" --system-files "$dir/m.json" "$dir/m.records/k.c.json" > "$out/sysfiles
   pass "frozen-kernel: --system-files prints the record's system files"
 else
   fail "frozen-kernel: --system-files does not print sys/inner.h and sys/sh.h: $(head -3 "$out/sysfiles.txt" "$out/sysfiles.err" | tr '\n' ' ')"
+fi
+# The frontend's header by its presumed name (#1111), not its lookup path.
+if "$fx" --system-files "$dir/m.json" "$dir/m.records/fm.c.json" > "$out/sysfiles-fm.txt" 2> "$out/sysfiles-fm.err" \
+   && printf '<cfrontend-include>/math.h\nsys/math.h\n' | cmp -s - "$out/sysfiles-fm.txt"; then
+  pass "frozen-kernel: --system-files names the frontend's header of fm.c's record by its presumed name"
+else
+  fail "frozen-kernel: --system-files does not print <cfrontend-include>/math.h and sys/math.h for fm.c: $(head -3 "$out/sysfiles-fm.txt" "$out/sysfiles-fm.err" | tr '\n' ' ')"
 fi
 sed 's/"dialect":"c17"/"dialect":"c99"/' "$dir/m.json" > "$out/other-m.json"
 # The refusal is exit 1 (not a crash or an abort after its message).
