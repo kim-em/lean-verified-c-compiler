@@ -85,16 +85,22 @@ done
 #     after it, beside ours; and a weak x before and after the winner.
 asm s8 $'\t.data\n\t.globl x\n\t.type x, @object\n\t.size x, 8\nx:\n\t.quad 5'
 asm wk $'\t.data\n\t.weak x\n\t.type x, @object\n\t.size x, 4\nx:\n\t.long 9'
-for ord in "c32.o s8.o" "s8.o c32.o" "wk.o s8.o" "s8.o wk.o"; do
+# The weak loser beside the larger request too (c32.o), before and after
+# the winner; the final row is the winner's, of its input size 8.
+for ord in "c32.o s8.o" "s8.o c32.o" "wk.o s8.o c32.o" "c32.o s8.o wk.o"; do
   lnk r2 start.o mainx.o a.o $ord
   ck "2. a sized regular winner ($ord): accepted, regular" 0 "Resolution.regular" $(ev r2 --unit=$A --print-resolution=x)
+  row=$(readelf -sW r2 | awk '$8 == "x" { print $3, $4, $5 }')
+  [ "$row" = "8 OBJECT GLOBAL" ] && pass "2. ($ord): the final row is the winner's (8 OBJECT GLOBAL)" || fail "2. ($ord): the final row is '$row'"
 done
 # Its final row's binding made weak, or its size changed: commonRow.
 lnk r2 start.o mainx.o a.o s8.o
-python3 -I "$src/commons-patch.py" r2 r2w x bind 2 && cp r2.map r2w.map \
-  && ck "2. the winner's final row made STB_WEAK: refused" 1 "the image's symbol row" $(ev r2w --unit=$A)
-python3 -I "$src/commons-patch.py" r2 r2s x size 4 && cp r2.map r2s.map \
-  && ck "2. the winner's final row's st_size changed: refused" 1 "common x" $(ev r2s --unit=$A)
+if python3 -I "$src/commons-patch.py" r2 r2w x bind 2 && cp r2.map r2w.map; then
+  ck "2. the winner's final row made STB_WEAK: refused" 1 "the image's symbol row" $(ev r2w --unit=$A)
+else fail "2. patching the winner's binding"; fi
+if python3 -I "$src/commons-patch.py" r2 r2s x size 4 && cp r2.map r2s.map; then
+  ck "2. the winner's final row's st_size changed: refused" 1 "common x" $(ev r2s --unit=$A)
+else fail "2. patching the winner's st_size"; fi
 
 # --- 3. All-common, with a GCC -fcommon int x[8]: both orders.
 cc fc8 'int x[8];' -fcommon
@@ -112,8 +118,9 @@ for ord in "a.o su.o c32.o" "c32.o su.o a.o"; do
   sizes="$sizes $(readelf -sW r4 | awk '$8 == "x" { print $3 }')"
   ck "4. an unsized winner ($ord): refused" 1 "has st_size 0 in its input" $(ev r4 --unit=$A)
 done
-set -- $sizes
-[ "${1:-}" != "${2:-}" ] && pass "4. the two orders give different final sizes ($sizes)" || fail "4. final sizes:$sizes"
+# GNU ld 2.41 writes 4 (the first request's) and 32 (c32.o's): two
+# distinct permutations.
+[ "$sizes" = " 4 32" ] && pass "4. the two orders' final sizes are 4 and 32" || fail "4. final sizes:$sizes (want 4 32)"
 [ "$(readelf -sW su.o | awk '$8 == "x" { print $3 }')" = 0 ] && pass "4. the winner's input st_size is 0" || fail "4. su.o's x is sized"
 
 # --- 5. --gc-sections.
@@ -174,10 +181,14 @@ asm lc $'\t.largecomm x,4,4'
 lnk r8 start.o mainx.o a16.o lc.o
 ck "8. a foreign .largecomm beside ours: accepted" 0 "accepted" $(ev r8 --unit=a16+common=x/16/16@a16.s)
 ck "8. the witness has the large request" 0 "common 4 4 large" $(ev r8 --unit=a16+common=x/16/16@a16.s --print-witness)
+ck "8. the large request removed from the witness side only, after the model: refused (commonContribution)" 1 \
+  "the model's contributions are not the link's" $(ev r8 --unit=a16+common=x/16/16@a16.s --drop-large)
 cc gl 'int x;' -fcommon -mcmodel=medium -mlarge-data-threshold=1
 lnk r8g start.o mainx.o a16.o gl.o
 ck "8. gcc -mcmodel=medium -mlarge-data-threshold=1 -fcommon: accepted, a large request" 0 "large" \
   $(ev r8g --unit=a16+common=x/16/16@a16.s --print-witness)
+ck "8. gcc's large request removed from the witness side only: refused (commonContribution)" 1 \
+  "the model's contributions are not the link's" $(ev r8g --unit=a16+common=x/16/16@a16.s --drop-large)
 
 # --- 9. Archives.
 rm -f l9a.a l9b.a l9t.a la.a
@@ -250,10 +261,16 @@ lnk r12b start.o mainx.o a.o as2.ld
 grep -q '\[!provide\]' r12b.map && pass "12. the PROVIDE is printed [!provide]" || fail "12. no [!provide] row"
 ck "12. an inactive [!provide] of x: accepted" 0 "accepted" $(ev r12b --unit=$A)
 
-# --- 13. --sort-common, our x before another allocation.
-asm y16 $'\t.comm y,16,16'
-lnk r13 --sort-common start.o mainx.o a.o y16.o
-ck "13. --sort-common: accepted" 0 "accepted" $(ev r13 --unit=$A)
+# --- 13. --sort-common, our x before another allocation in its own
+#     COMMON row: axy.o's requests x (16, aligned 16) and y (4), in one
+#     map row of 0x14 bytes, y right after x.
+unit axy $'\t.comm x,16,16\n\t.comm y,4,4'
+lnk r13 --sort-common start.o mainx.o axy.o
+ck "13. --sort-common: accepted" 0 "accepted" $(ev r13 --unit=axy+common=x/16/16+common=y/4/4@axy.s)
+xy=$(readelf -sW r13 | awk '$8 == "x" || $8 == "y" { print $8, $2, $3 }' | sort | tr '\n' ' ')
+if grep -q '^ COMMON  *0x[0-9a-f]*  *0x14 axy.o$' r13.map && [ "$(echo $xy | awk '{ print strtonum("0x" $5) - strtonum("0x" $2), $3, $6 }')" = "16 16 4" ]; then
+  pass "13. x and y in axy.o's one COMMON row, y at x + 16"
+else fail "13. the layout: $xy $(grep -F ' COMMON ' r13.map | head -2)"; fi
 
 # --- 14. The PIE bias: foreign requests (8192 bytes, alignment 4) and
 #     (4 bytes, alignment 8192) beside ours, a hosted PIE. GNU ld raises
@@ -305,8 +322,9 @@ if lnk r18c start.o mainx.o a.o mrg.o; then
   ck "18. a regular x in an SHF_MERGE section: refused (commonInputForm)" 1 "does not admit" $(ev r18c --unit=$A)
 else fail "18. the SHF_MERGE link: $(head -2 r18c.ld.log)"; fi
 lnk r18d start.o mainx.o a.o
-python3 -I "$src/commons-patch.py" r18d r18e x type 5 && cp r18d.map r18e.map \
-  && ck "18. a final STT_COMMON row of x: an object's (#1102), accepted" 0 "accepted" $(ev r18e --unit=$A)
+if python3 -I "$src/commons-patch.py" r18d r18e x type 5 && cp r18d.map r18e.map; then
+  ck "18. a final STT_COMMON row of x: an object's (#1102), accepted" 0 "accepted" $(ev r18e --unit=$A)
+else fail "18. patching x's type"; fi
 asm tls $'\t.text\n\t.globl tt\n\t.type tt, @function\n\t.type x, @tls_object\ntt:\n\tmovl %fs:x@tpoff, %eax\n\tret\n\t.size tt, .-tt'
 if lnk r18f start.o mainx.o a.o tls.o; then
   ck "18. an undefined STT_TLS reference: refused (commonInputForm)" 1 "does not admit" $(ev r18f --unit=$A)
@@ -329,8 +347,9 @@ ck "20. a contract with nine SSE arguments: refused" 1 "more than the" $(ev r20 
 gcc -no-pie -Wl,--export-dynamic -Wl,-z,now -Wl,--emit-relocs -Wl,-Map=r21.map hmain.o ah.o -o r21 2> r21.log
 readelf -sW r21 | awk '$8 == "x"' | has LOCAL && pass "21. the output localises the hidden x" || fail "21. x is not local in the output"
 ck "21. unpatched: accepted" 0 "accepted" $(ev r21 --unit=ah+common=x/4/4+hidden=x@ah.s)
-python3 -I "$src/commons-patch.py" r21 r21p x type 5 && cp r21.map r21p.map \
-  && ck "21. its final row patched to STT_COMMON: an object's (#1102), accepted" 0 "accepted" $(ev r21p --unit=ah+common=x/4/4+hidden=x@ah.s)
+if python3 -I "$src/commons-patch.py" r21 r21p x type 5 && cp r21.map r21p.map; then
+  ck "21. its final row patched to STT_COMMON: an object's (#1102), accepted" 0 "accepted" $(ev r21p --unit=ah+common=x/4/4+hidden=x@ah.s)
+else fail "21. patching x's type"; fi
 
 # --- 24. Unassociated inputs: a group rescan extracts a member for an
 #     unrelated helper, under another selector (.text.unlikely).
@@ -388,7 +407,14 @@ ck "the tool's no-map entry: commonNoMap" 1 "has no link map (--link-map)" --ima
 # --- The freestanding start-call plumbing (section 5.7): the driver's
 #     startup, our main reading our common; the accepted pair's check.
 lnk rs vstart.o am.o
-ck "the start-call check on the accepted image and model" 0 "start-call ok" $(ev rs --unit=$AM --start-call)
+ck "the start-call check on postLink's accepted image and model" 0 "start-call ok" $(ev rs --unit=$AM --start-call)
+# The startup's call redirected (--wrap=main, a foreign __wrap_main):
+# the image is accepted, the start-call check refuses, exit 1.
+asm wm $'\t.text\n\t.globl __wrap_main\n\t.type __wrap_main, @function\n__wrap_main:\n\tjmp __real_main\n\t.size __wrap_main, .-__wrap_main'
+if lnk rsw --wrap=main vstart.o am.o wm.o; then
+  ck "the start-call check, the startup's call redirected by --wrap=main: refused" 1 "start-call refused: the startup code calls" \
+    $(ev rsw --unit=$AM --start-call)
+else fail "the --wrap=main link: $(head -2 rsw.ld.log)"; fi
 
 # --- Links outside the check's scope (settled items 22 and 23): lean-cc's
 #     own links with lazy binding and with -static (against a stub C

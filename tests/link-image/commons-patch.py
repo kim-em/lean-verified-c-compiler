@@ -4,7 +4,8 @@ Usage: commons-patch.py IN OUT NAME FIELD VALUE
   FIELD bind|type: the row's st_info binding or type nibble;
   FIELD size: its st_size;
   FIELD palign: VALUE is ADDR=ALIGN, the p_align of the PT_LOAD containing ADDR (NAME unused).
-Writes the patched copy to OUT; exits 1 when NAME has no row (or ADDR no PT_LOAD).
+Writes the patched copy to OUT; exits 1 unless NAME has exactly one row
+(or ADDR is in no PT_LOAD), so that the patch is of the one row meant.
 """
 import struct
 import sys
@@ -30,7 +31,7 @@ def main():
     shoff, = struct.unpack_from("<Q", b, 0x28)
     shentsize, shnum, _ = struct.unpack_from("<HHH", b, 0x3A)
     secs = [struct.unpack_from("<IIQQQQIIQQ", b, shoff + i * shentsize) for i in range(shnum)]
-    done = False
+    rows = 0
     for s in secs:
         if s[1] != 2:  # SHT_SYMTAB
             continue
@@ -41,6 +42,7 @@ def main():
             end = b.index(0, strtab[4] + nm)
             if b[strtab[4] + nm:end].decode() != name:
                 continue
+            rows += 1
             v = int(value, 0)
             if field == "bind":
                 b[o + 4] = (v << 4) | (info & 0xF)
@@ -50,8 +52,8 @@ def main():
                 struct.pack_into("<Q", b, o + 16, v)
             else:
                 return 2
-            done = True
-    if not done:
+    if rows != 1:
+        print(f"commons-patch.py: {src}: {rows} .symtab rows named {name}, not one", file=sys.stderr)
         return 1
     open(dst, "wb").write(b)
     return 0
