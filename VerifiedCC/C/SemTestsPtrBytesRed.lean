@@ -342,7 +342,7 @@ reduction tests. -/
 def tmL (ch : Nat → Option Bool) : Mem :=
   { blocks := fun b => if b = 0 then some (xBlk true) else if b = 2 then some yBlk
       else if b = 3 then some zBlk else none,
-    next := 4, clock := 4, retMasks := [], ambNext := 4, ambChoice := ch, vaSlots := fun _ _ => none,
+    next := 4, clock := 4, retMasks := [], handoffViews := [], ambNext := 4, ambChoice := ch, vaSlots := fun _ _ => none,
     ambRep := fun k => if k = 2 then 0 else if k = 3 then 1 else k, vaLive := fun _ _ => false }
 
 /-- **Every** relation of the start of `x` (`.amb 2 0 2`) and one past it

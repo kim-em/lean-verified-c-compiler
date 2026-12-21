@@ -131,7 +131,7 @@ theorem zgood_strSt {F : Nat} {s : SlotId} {b : C.BlockId} (hs : G.slot s = some
     ∀ {off bs n cs n'}, StrSt s off bs n cs n' →
     ∀ {L : List St} {B : Lc.Cont} {mC₀ : C.Mem} {blk : C.Block},
       mC₀.blocks b = some blk → blk.alive = true → blk.isObject = true → blk.size ≤ C.Mem.addrBound →
-      off + bs.length ≤ blk.size → blk.volatile = [] →
+      off + bs.length ≤ blk.size → (∀ j k, ¬ blk.VolatileAt j k) →
       (∀ ρ' mL', MemEq (mC₀.update b (C.Mem.setBytes blk off (bs.map .int))) mL' → ZGood G tgt mC F (L, B) ρ' mL') →
       ∀ ρ mL, MemEq mC₀ mL → ZGood G tgt mC F (cs ++ L, B) ρ mL := by
   intro off bs n cs n' h

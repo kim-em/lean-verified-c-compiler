@@ -6,6 +6,7 @@ import LeanCFrontend.Syntax.Parser
 import LeanCFrontend.Elab.Decl
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Typed
+import VerifiedCC.Compile.PadMask
 import Driver.CLinkCheck
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsCommon
@@ -179,7 +180,8 @@ a flexible array member; 5 with a member at offset `2 ^ 62`; 6 aligned to
 attribute, the structure unpacked); 9 with a `const` member; 10 holding
 the packed 3; 11 a union; 12 holding the union 11; 13 holding the plain
 structure 0; 14 holding the structure 9 with a `const` member; 15 packed,
-its one `char` member aligned all the same. -/
+its one `char` member aligned all the same; 16 a union of `unsigned` and
+`float`, each member covering all of it. -/
 def cs : Array Composite :=
   #[comp #[mem 0, mem 4] 8 4, comp #[] 0 1 (complete := false), comp #[] 0 1, comp #[mem 0, mem 1] 5 1 (packed := true),
     comp #[mem 0] 4 4 (fam := true), comp #[mem 0, mem (2 ^ 62)] (2 ^ 62 + 4) 4, comp #[mem 0] 32 32,
@@ -193,7 +195,9 @@ def cs : Array Composite :=
     comp #[mem 0, { name := some "u", type := compTy 11, offset := 4, align := 4 }] 8 4,
     comp #[{ name := some "s", type := compTy 0, offset := 0, align := 4 }, mem 8] 12 4,
     comp #[{ name := some "s", type := compTy 9, offset := 0, align := 4 }] 4 4,
-    comp #[{ name := some "c", type := charTy, offset := 0, align := 1 }] 1 1 (packed := true)]
+    comp #[{ name := some "c", type := charTy, offset := 0, align := 1 }] 1 1 (packed := true),
+    { comp #[mem 0, { name := some "f", type := .mk (.float .float) {} none, offset := 0, align := 4 }] 4 4 with
+      isUnion := true }]
 
 /-- Only complete, non-empty structures without packing (3, and 15 with
 no member misaligned), a flexible
@@ -360,13 +364,48 @@ def sRegLv : LocalVar := { sLv with source := "s" }
 def sAlignLv : LocalVar := { sRegLv with explicitAlign := some 4 }
 def s13Lv : LocalVar := { name := "s", type := compTy 13, align := 4, loc := pos0 }
 def u11Lv : LocalVar := { name := "u", type := compTy 11, align := 4, loc := pos0 }
+def uFullLv : LocalVar := { name := "w", type := compTy 16, align := 4, loc := pos0 }
+def uFullRegLv : LocalVar := { uFullLv with source := "w" }
 def u12ArrLv : LocalVar := { name := "a", type := .mk (.array (compTy 12) (.fixed 2)) {} none, align := 4, loc := pos0 }
 
+def uMem (n : String) (t : CType) (q : Quals := {}) : Member :=
+  { name := some n, type := .mk t q none, offset := 0, align := 4 }
+def uComp (ms : Array Member) (size : Nat) : Composite := { comp ms size 4 with isUnion := true }
+/-- `Slice.unionFull`: a union of `unsigned` and `float` (each of its 4
+bytes) covers all of it, and so do one of a pointer and a `long`, one of
+the three character types and one of `short` and `unsigned short`; one
+with an `int` beside a `long`, a member at an offset, a `_Bool` member,
+an unnamed member, a bit-field, a volatile member, an array member, a
+`nullptr_t`, `__int128` or bit-field-width member, no member, or whose
+members are narrower than the union (a GNU `aligned(8)` union of
+`unsigned` and `float`), does not; nor does an incomplete union. -/
+theorem union_full :
+    Slice.unionFull (uComp #[uMem "i" (.int .uint), uMem "f" (.float .float)] 4) = true ∧
+      Slice.unionFull (uComp #[uMem "p" (.pointer intTy), uMem "l" (.int .long)] 8) = true ∧
+      Slice.unionFull (uComp #[uMem "c" (.int .char), uMem "s" (.int .schar), uMem "u" (.int .uchar)] 1) = true ∧
+      Slice.unionFull (uComp #[uMem "s" (.int .short), uMem "t" (.int .ushort)] 2) = true ∧
+      Slice.unionFull (uComp #[uMem "i" (.int .int), uMem "l" (.int .long)] 8) = false ∧
+      Slice.unionFull (uComp #[uMem "i" (.int .uint), { uMem "j" (.int .uint) with offset := 4 }] 4) = false ∧
+      Slice.unionFull (uComp #[uMem "b" (.int .bool)] 1) = false ∧
+      Slice.unionFull (uComp #[{ uMem "i" (.int .uint) with name := none }] 4) = false ∧
+      Slice.unionFull (uComp #[{ uMem "i" (.int .uint) with bitField := some default }] 4) = false ∧
+      Slice.unionFull (uComp #[uMem "i" (.int .uint) { volatile := true }] 4) = false ∧
+      Slice.unionFull (uComp #[uMem "a" (.array intTy (.fixed 1))] 4) = false ∧
+      Slice.unionFull (uComp #[uMem "n" .nullptr] 8) = false ∧
+      Slice.unionFull (uComp #[uMem "w" (.int .int128)] 16) = false ∧
+      Slice.unionFull (uComp #[uMem "b" (.int (.bits false 3))] 1) = false ∧
+      Slice.unionFull (uComp #[uMem "i" (.int .uint), uMem "f" (.float .float)] 8) = false ∧
+      Slice.unionFull ({ uComp #[uMem "i" (.int .uint)] 4 with complete := false }) = false ∧
+      Slice.unionFull (uComp #[] 4) = false := by
+  decide +kernel
+
 /-- An automatic structure, or an array of them, needs no initialiser
-(`Slice.checkCompInit`), unless it holds a union by value at any depth
+(`Slice.checkCompInit`), unless it holds by value at any depth a union
+whose members do not all cover it (`Slice.unionFull`)
 (11; 12, which holds 11; an array of 12) or is `register`-like (C17
-6.3.2.1p2, `c17-146`); with an initialiser each is admitted, and a
-scalar needs none. -/
+6.3.2.1p2, `c17-146`); a directly declared union all of whose members
+cover it (16) is admitted, its `register`-like counterpart is not; with
+an initialiser each is admitted, and a scalar needs none. -/
 theorem comp_init :
     (Slice.checkCompInit cs fb0 ["u"] "f" uLv).rejections.isEmpty = true ∧
       (Slice.checkCompInit cs fb0 [] "f" uLv).rejections.isEmpty = false ∧
@@ -380,14 +419,17 @@ theorem comp_init :
       (Slice.checkCompInit cs fb0 ["s"] "f" sRegLv).rejections.isEmpty = true ∧
       (Slice.checkCompInit cs fb0 [] "f" sAlignLv).rejections.isEmpty = true ∧
       (Slice.checkCompInit #[] fb0 [] "f" sLv).rejections.isEmpty = false ∧
-      (Slice.checkCompInit cs fb0 [] "f" iLv).rejections.isEmpty = true := by
+      (Slice.checkCompInit cs fb0 [] "f" iLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs fb0 [] "f" uFullLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs fb0 [] "f" uFullRegLv).rejections.isEmpty = false := by
   decide +kernel
 
 -- From source: a structure without an initialiser whose address is
 -- taken, or whose members are assigned, or an array of them, is
 -- admitted, and so is one holding a union only through a pointer; one
--- holding a union by value, a union, and a `register`-like structure
--- (never assigned, its address never taken) are refused.
+-- holding by value a union with a member narrower than it, such a union,
+-- and a `register`-like structure (never assigned, its address never
+-- taken) are refused.
 #guard ids? "struct s { char c; int i; }; void g(struct s *); int f(void) { struct s v; g(&v); return v.i; }" == some []
 #guard ids? "struct s { int a; int b; }; int f(void) { struct s v; v.a = 1; v.b = 2; return v.a + v.b; }" == some []
 #guard ids? "struct s { int a; }; int f(void) { struct s v[2]; v[0].a = 1; v[1].a = 2; return v[0].a + v[1].a; }" == some []
@@ -395,6 +437,29 @@ theorem comp_init :
 #guard ids? "struct t { int k; union { int i; char c; } u; }; void g(struct t *); int f(void) { struct t v; g(&v); return v.k; }" == some ["slice.init"]
 #guard ids? "union u { int i; char c; }; int f(void) { union u v; v.c = 1; return v.c; }" == some ["slice.init"]
 #guard ids? "struct s { unsigned char c; }; int f(void) { struct s v; return v.c + 1; }" == some ["slice.init"]
+-- A union every member of which covers all of it (`Slice.unionFull`) is
+-- admitted without an initialiser, alone, inside a structure (glibc's
+-- `struct sigaction` handlers) and in an array; one with a narrower
+-- member, an array member, a `_Bool` member or a bit-field is not.
+#guard ids? "union u { unsigned i; float f; }; int f(void) { union u v; v.f = 1.0f; return (int)(v.i >> 23); }" == some []
+#guard ids? "union h { int *a; long *b; }; struct act { union h h; unsigned long m[2]; int fl; }; void g(struct act *); int f(void) { struct act v; g(&v); return v.fl; }" == some []
+#guard ids? "union w { long l; char *p; }; void g(union w *); long f(void) { union w v[2]; g(v); return v[1].l; }" == some []
+#guard ids? "union u { long l; int i; }; void g(union u *); long f(void) { union u v; g(&v); return v.l; }" == some ["slice.init"]
+#guard ids? "union u { unsigned i; unsigned char b[4]; }; void g(union u *); unsigned f(void) { union u v; g(&v); return v.i; }" == some ["slice.init"]
+#guard ids? "union u { unsigned i : 32; unsigned j; }; void g(union u *); unsigned f(void) { union u v; g(&v); return v.j; }" == some ["slice.init"]
+#guard ids? "union u { double d; struct { long l; } s; }; void g(union u *); double f(void) { union u v; g(&v); return v.d; }" == some ["slice.init"]
+#guard ids? "union d { double x; long l; }; struct o { union d a[2]; int k; }; void g(struct o *); int f(void) { struct o v; g(&v); return v.k; }" == some []
+#guard ids? "union h { void (*a)(int); void (*b)(int, void *, void *); }; void g(union h *); int f(void) { union h v; g(&v); return 0; }" == some []
+#guard ids? "union u { _Bool b; unsigned char c; }; void g(union u *); int f(void) { union u v; g(&v); return v.c; }" == some ["slice.type", "slice.init", "slice.member"]
+#guard ids? "union u { unsigned char c; signed char s; char p; }; void g(union u *); int f(void) { union u v; g(&v); return v.c; }" == some []
+#guard ids? "union u { unsigned char c; signed char s; char p; }; int f(void) { union u v; return v.c; }" == some ["slice.init"]
+#guard ids? "union u { short s; unsigned short t; }; void g(union u *); int f(void) { union u v; g(&v); return v.t; }" == some []
+-- A GNU `aligned(8)` union of `unsigned` and `float` is 8 bytes, wider
+-- than its members.
+#guard ids? "union u { unsigned i; float f; } __attribute__((aligned(8))); void g(union u *); unsigned f(void) { union u v; g(&v); return v.i; }" == some ["slice.init"]
+#guard ids? "union u { unsigned i; float f; }; int f(int c) { if (c) goto l; union u v; l: v.i = 1u; return (int)v.i; }" == some []
+#guard ids? "union u { unsigned i; float f; }; int f(int c) { if (c) goto l; union u v = { 2u }; l: v.i = 1u; return (int)v.i; }" == some ["slice.jump-init"]
+#guard ids? "union u { unsigned i; float f; }; int f(int c) { switch (c) { union u v; case 1: v.i = 1u; return (int)v.i; } return 0; }" == some []
 -- A union held through a member array is held by value.
 #guard ids? "union u { int i; char c; }; struct o { union u a[2]; int k; }; void g(struct o *); int f(void) { struct o v; g(&v); return v.k; }" == some ["slice.init"]
 -- Intake only: a character view of the padding (in the semantics, on the
@@ -1578,10 +1643,11 @@ def idsNF? (src : String) : Option (List String) :=
   (elab? src).map fun p => (Slice.checkAt false p).toList.map (·.id)
 
 /-- From source: a structure assignment is admitted where its value is
-discarded, of a structure of no padding byte whose members are integers,
-pointers, `float`, `double`, arrays and such structures (here nested two deep); it is
-refused for a padding byte (inside, at the end, or in a member structure
-or a member array's elements), a union, a bit-field, a volatile
+discarded, of a structure whose members are integers, pointers,
+`float`, `double`, arrays and such structures (here nested two deep),
+with padding bytes too (inside, at the end, in a member structure or a
+member array's elements, beside a `double`); it is refused for a union
+(also as a member), a bit-field, a volatile
 designator, a packed structure (`compOk`), more than 4096 bytes, a used
 value (also in the floats slice), a `long double` member, and a right operand that is no
 designator. -/
@@ -1591,10 +1657,13 @@ theorem agg_assign_source : True := by
   run_tac expectEq (accepted "struct i { int a; }; struct o { struct i in; long b; } x; void f(void) { x.in = x.in; }") true
   run_tac expectEq (accepted "struct i { int a; }; struct m { struct i in[2]; }; struct o { struct m m; int b; } x, y; void f(void) { x = y; }") true
   run_tac expectEq (accepted "struct s { char c[3]; } a[2]; void f(void) { int i; for (i = 0; i < 1; a[i] = a[i + 1], i++) ; }") true
-  run_tac expectEq (ids? "struct s { char c; int a; } x, y; void f(void) { x = y; }") (some ["slice.type"])
-  run_tac expectEq (ids? "struct s { int a; char c; } x, y; void f(void) { x = y; }") (some ["slice.type"])
-  run_tac expectEq (ids? "struct i { char c; int a; }; struct o { struct i in; } x, y; void f(void) { x = y; }") (some ["slice.type"])
-  run_tac expectEq (ids? "struct i { char c; int a; }; struct o { struct i in[2]; } x, y; void f(void) { x = y; }") (some ["slice.type"])
+  run_tac expectEq (ids? "struct s { char c; int a; } x, y; void f(void) { x = y; }") (some [])
+  run_tac expectEq (ids? "struct s { int a; char c; } x, y; void f(void) { x = y; }") (some [])
+  run_tac expectEq (ids? "struct i { char c; int a; }; struct o { struct i in; } x, y; void f(void) { x = y; }") (some [])
+  run_tac expectEq (ids? "struct i { char c; int a; }; struct o { struct i in[2]; } x, y; void f(void) { x = y; }") (some [])
+  run_tac expectEq (ids? "struct s { char k; double d; float x; } x; void f(struct s *p) { *p = x; x = x; }") (some [])
+  run_tac expectEq (ids? "union u { int a; char c; }; struct s { char k; union u v; } x, y; void f(void) { x = y; }") (some ["slice.type"])
+  run_tac expectEq (ids? "union u { int a; char c; }; struct s { union u v[2]; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (ids? "union u { int a; char c; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (ids? "struct s { int a : 3; int b; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq ((ids? "struct s { volatile int a; } x, y; void f(void) { x = y; }").map (·.contains "slice.type")) (some true)
@@ -1618,7 +1687,7 @@ theorem agg_assign_source : True := by
   -- the same without the floats slice's flag (`checkAt false`, both checks)
   run_tac expectEq ((elab? "struct S { float f[2][2]; double d; } x, y; void g(void) { x = y; }").map (fun p =>
     (Slice.checkAt false p).isEmpty && Typed.checkAt false p)) (some true)
-  run_tac expectEq (ids? "struct s { float f; double d; } x, y; void f(void) { x = y; }") (some ["slice.type"])
+  run_tac expectEq (ids? "struct s { float f; double d; } x, y; void f(void) { x = y; }") (some [])
   run_tac expectEq (ids? "struct s { long double l; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (idsNF? "struct s { int a; } x, y; int f(void) { return (x = y).a; }") (some ["slice.expr", "slice.expr"])
   run_tac expectEq (idsF? "struct s { int a; } x, y; int f(void) { return (x = y).a; }") (some ["slice.expr", "slice.expr"])
@@ -1720,11 +1789,10 @@ def sOf (t : QualType) (size : Nat) : Composite := comp #[{ name := some "m", ty
 
 /-- `Slice.copyTyOk`: a structure of integers, pointers, arrays of them
 and such structures, with `float` and `double` members and elements,
-every byte a member's, is admitted; a union, an
+padding bytes or none (inside, at the end, in a member structure or in
+a member array's elements), is admitted; a union, an
 incomplete structure, one with a flexible array member, a volatile
-member or element, a bit-field, a `long double` member, a padding byte
-(inside, at the end, in a member structure or in a member array's
-elements), an array of no element, or more than 4096 bytes is refused. Its fuel bounds structures within structures: one
+member or element, a bit-field, a `long double` member, an array of no element, or more than 4096 bytes is refused. Its fuel bounds structures within structures: one
 met with no fuel left is refused, so running out admits nothing; a
 structure that holds itself (a cyclic table, which the frontend never
 builds) exhausts `copyOk`'s bound, `cs.size + 1`. -/
@@ -1742,10 +1810,10 @@ theorem agg_copy_ty : True := by
   run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.array (.mk (.float .float) {} none) (.fixed 3)) {} none) 12] 2 (.composite 0)) true
   run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .longDouble) {} none) 16] 2 (.composite 0)) false
   run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .float) { volatile := true } none) 4] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[sPad] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[sTail] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[sPad, sOf (compTy 0) 8] 3 (.composite 1)) false
-  run_tac expectEq (Slice.copyTyOk #[sPad, sOf (.mk (.array (compTy 0) (.fixed 2)) {} none) 16] 3 (.composite 1)) false
+  run_tac expectEq (Slice.copyTyOk #[sPad] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sTail] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sPad, sOf (compTy 0) 8] 3 (.composite 1)) true
+  run_tac expectEq (Slice.copyTyOk #[sPad, sOf (.mk (.array (compTy 0) (.fixed 2)) {} none) 16] 3 (.composite 1)) true
   run_tac expectEq (Slice.copyTyOk #[sSelf] (#[sSelf].size + 1) (.composite 0)) false
   run_tac expectEq (Slice.copyTyOk #[comp #[{ name := some "z", type := .mk (.array intTy (.fixed 0)) {} none, offset := 0, align := 4 }, memN "b" 0] 4 4] 2 (.composite 0)) false
   run_tac expectEq (Slice.copyTyOk #[comp #[{ name := some "m", type := .mk (.array chTy (.fixed 5000)) {} none, offset := 0, align := 1 }] 5000 1] 2 (.composite 0)) false
@@ -1753,6 +1821,34 @@ theorem agg_copy_ty : True := by
   run_tac expectEq (Slice.copyTyOk #[sAB] 1 (.composite 0)) true
   run_tac expectEq (Slice.copyTyOk #[sAB, sOut] 1 (.composite 1)) false
   run_tac expectEq (Slice.copyTyOk #[sAB, sOut] (#[sAB, sOut].size + 1) (.composite 1)) true
+  trivial
+
+/-- `Compile.aggPad`, the offsets a structure assignment's lowered copy
+zeroes (its padding bytes, `C.PadAt`; `Frontend.padB_iff` proves it for
+every type of `copyTyOk`): 1 to 3 of `sPad`, 5 to 7 of `sTail`, none of
+`sAB`; a member structure's, and each element's of a member array;
+from source, those beside a `double` and at the end, those of a member
+structure at offset 4, and those of a 4096-byte structure. -/
+theorem agg_pad : True := by
+  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sPad] 0 8) [1, 2, 3]
+  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sTail] 0 8) [5, 6, 7]
+  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sAB] 0 8) []
+  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sPad, sOf (compTy 0) 8] 1 8) [1, 2, 3]
+  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sPad, sOf (.mk (.array (compTy 0) (.fixed 2)) {} none) 16] 1 16) [1, 2, 3, 9, 10, 11]
+  run_tac expectEq ((elab? "struct s { char k; double d; float x; } x;").map (fun p =>
+    match (p.globals.find? (·.name == "x")).map (·.type.ty) with
+    | some (CType.composite c) => Compile.aggPad Target.x86_64_linux p.composites c 24
+    | _ => [])) (some [1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23])
+  -- a member structure at offset 4: its padding at 5 to 7
+  run_tac expectEq ((elab? "struct s { char c; int a; }; struct t { short h; struct s in; long l; char z; } x;").map (fun p =>
+    match (p.globals.find? (·.name == "x")).map (·.type.ty) with
+    | some (CType.composite c) => Compile.aggPad Target.x86_64_linux p.composites c 32
+    | _ => [])) (some [2, 3, 5, 6, 7, 12, 13, 14, 15, 25, 26, 27, 28, 29, 30, 31])
+  -- 4096 bytes, the bound, its padding at 4089 to 4095
+  run_tac expectEq ((elab? "struct s { double d; unsigned char a[4081]; } x;").map (fun p =>
+    match (p.globals.find? (·.name == "x")).map (·.type.ty) with
+    | some (CType.composite c) => Compile.aggPad Target.x86_64_linux p.composites c 4096
+    | _ => [])) (some [4089, 4090, 4091, 4092, 4093, 4094, 4095])
   trivial
 
 /-- `Slice.copyOk` and `Slice.checkAggAssign`: a structure of the slice
@@ -1764,13 +1860,14 @@ theorem agg_copy_ok : True := by
   run_tac expectEq (Slice.copyOk #[sAB, sOut] 1) true
   run_tac expectEq (Slice.copyOk cs 3) false
   run_tac expectEq (Slice.copyOk cs 2) false
-  run_tac expectEq (Slice.copyOk #[sPad] 0) false
+  run_tac expectEq (Slice.copyOk #[sPad] 0) true
+  run_tac expectEq (Slice.copyOk #[{ sAB with isUnion := true }] 0) false
   run_tac expectEq (Slice.copyOk #[comp #[{ name := some "m", type := .mk (.array chTy (.fixed 4096)) {} none, offset := 0, align := 1 }] 4096 1] 0) true
   run_tac expectEq (Slice.copyOk #[comp #[{ name := some "m", type := .mk (.array chTy (.fixed 4100)) {} none, offset := 0, align := 1 }] 4100 1] 0) false
   run_tac expectEq (rejIds (Slice.checkAggAssign #[sAB] pos0 (cLv "x" 0))) ([])
-  run_tac expectEq (rejIds (Slice.checkAggAssign #[sPad] pos0 (cLv "x" 0))) (["slice.type"])
-  run_tac expectEq (rejIds (Slice.checkAggAssign #[sPad] pos0 iL)) ([])
-  run_tac expectEq (rejIds (Slice.compExpr #[sPad] #[] (cAsg 0 (cLv "x" 0) (cRv (cLv "y" 0))))) (["slice.type"])
+  run_tac expectEq (rejIds (Slice.checkAggAssign #[{ sAB with isUnion := true }] pos0 (cLv "x" 0))) (["slice.type"])
+  run_tac expectEq (rejIds (Slice.checkAggAssign #[{ sAB with isUnion := true }] pos0 iL)) ([])
+  run_tac expectEq (rejIds (Slice.compExpr #[{ sAB with isUnion := true }] #[] (cAsg 0 (cLv "x" 0) (cRv (cLv "y" 0))))) (["slice.type"])
   trivial
 
 /-- `Slice.aggAssignShape`: the assignment, both designators and the
@@ -1806,7 +1903,8 @@ theorem typed_agg_assign : True := by
   run_tac expectEq (Typed.aggAssignOk (aggX #[sAB, sAB]) (cLv "x" 0) (.mk (.conv .cast (cLv "y" 0) false false []) (compTy 0) .rvalue pos0) (compTy 0) false) false
   run_tac expectEq (Typed.aggAssignOk (aggX #[sAB, sAB]) (cLv "x" 0) (cRv (cLv "w" 0)) (compTy 0) false) false
   run_tac expectEq (Typed.aggAssignOk (aggX #[sAB, sAB]) (cLv "x" 0) (cRv (cLv "z" 1)) (compTy 0) false) false
-  run_tac expectEq (Typed.aggAssignOk (aggX #[sPad, sAB]) (cLv "x" 0) (cRv (cLv "y" 0)) (compTy 0) false) false
+  run_tac expectEq (Typed.aggAssignOk (aggX #[sPad, sAB]) (cLv "x" 0) (cRv (cLv "y" 0)) (compTy 0) false) true
+  run_tac expectEq (Typed.aggAssignOk (aggX #[{ sAB with isUnion := true }, sAB]) (cLv "x" 0) (cRv (cLv "y" 0)) (compTy 0) false) false
   trivial
 
 /-! ### An incomplete table entry with members (a malformed table) -/
@@ -1856,6 +1954,19 @@ def gPremise (p : Ast.Program) : Bool :=
 
 /-- A rejection's id, message and position. -/
 def rejOf (r : Slice.Rejection) : String × String × Option SrcPos := (r.id, r.message, r.loc)
+
+/-- The fixture's incomplete entry `s` marked as linked forward to entry
+0 (`Composite.linkedForward`, which only the frontend's linking sets,
+lean-c-frontend#495). -/
+def withLinked (p : Ast.Program) : Ast.Program :=
+  { p with composites := p.composites.map fun d => if d.complete then d else { d with linkedForward := #[0] } }
+
+/-- **No linked forward entry** (`Slice.checkIncomplete`): an entry that
+lists completions of other units is refused, every entry of the table
+whether or not the unit uses it, as no single translation unit has one. -/
+theorem linked_forward_refused : True := by
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withLinked p)).toList.map rejOf) (some [("slice.type", "the structure or union table has an entry 's' that a link made compatible with completions of its tag in other units (linkedForward), which no translation unit has", none)])
+  trivial
 
 theorem incomplete_with_members : True := by
   run_tac expectEq (incompleteProg.map gPremise) (some true)

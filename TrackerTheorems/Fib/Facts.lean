@@ -62,7 +62,6 @@ theorem signed_int : L.target.isSigned .int = true := by rw [hT]; rfl
 theorem signed_long : L.target.isSigned .long = true := by rw [hT]; rfl
 theorem width_int : L.target.intWidth .int = 32 := by rw [hT]; rfl
 theorem width_long : L.target.intWidth .long = 64 := by rw [hT]; rfl
-theorem volRanges_int (cs : Array Composite) : volRanges L.target cs 4 tInt = [] := by rw [hT]; rfl
 
 theorem convInt_int {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31) : convInt L.target .int x = x :=
   convInt_signed (by decide) (signed_int hT) (by rw [width_int hT]; decide) (by rw [width_int hT]; simpa using h0)

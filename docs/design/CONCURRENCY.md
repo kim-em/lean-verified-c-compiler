@@ -459,7 +459,7 @@ anyway; section 5.3 and 7.2 give the argument.
     machine takes that reading: unordered accesses through overlapping
     union members, at least one a write and one not atomic, are a data
     race. No implementation gives the literal reading. The C-SEMANTICS
-    entry that the implementing PR writes for this verdict is tagged **"UB by interpretation"**; so is the whole-span journal of a typed aggregate load, store or initialisation (`Mem.LoadAgg`, `StoreAgg`, `InitAgg`), padding included, which 6.2.6.1p6 and footnote 51 let omit padding: unreachable while intake refuses structure values (`tests/intake/reject/struct-copyinit.c`, `struct-param.c`, `struct-return.c`) but the structure assignment of the aggregates unblocker's PR B, which only admits a structure with no padding byte (`Slice.copyOk`, `tests/intake/reject/struct-assign.c`), the profile's dependency, and an explicit `memcpy` accesses it (7.24.2.1p2). The two notions answer
+    entry that the implementing PR writes for this verdict is tagged **"UB by interpretation"**; so is the whole-span journal of a typed aggregate load, store or initialisation (`Mem.LoadAgg`, `StoreAgg`, `InitAgg`), padding included, which 6.2.6.1p6 and footnote 51 let omit padding: unreachable while intake refuses structure values (`tests/intake/reject/struct-copyinit.c`, `struct-param.c`, `struct-return.c`) but the structure assignment of the aggregates unblocker's PR B (`Slice.copyOk`; since the nauty padding lift of a structure with padding bytes too, which its whole span then includes, `tests/intake/accept/struct-assign-pad.c`), the profile's dependency, and an explicit `memcpy` accesses it (7.24.2.1p2). The two notions answer
     different questions (5.1.2.4p4 and 6.5p2) and are kept separate; the
     race check does not use `Touch.Same`. The alternative, per-object
     locations from effective types, is decision D12.
@@ -3556,6 +3556,9 @@ allocate). `AsmContract.pre` needs no such premise: no thread but the
 `asm` frame's own is live during the frame's lifetime (1.4, N7). The three Part B statements
 bind `PreLocal` with `LibatomicOK`. **The journal is hidden from contracts.** `Contract.pre` and
 `Contract.allowed` see memory as the shared view (`Mem.sharedView`;
+`allowed` also sees the shared view captured at the last handoff,
+`Mem.lastView`, #699, so an erasure argument must cover that view
+from its capture to its use;
 `pre` takes the arguments as `Mem.argView` presents them, `allowed` the
 pending call's ABI arguments and the response event), which has no block identifiers, `extDefs`, `next`,
 `clock` or placement constraints (`docs/C-SEMANTICS.md`, *The shared
@@ -3573,7 +3576,7 @@ converts that static's address to an integer, 6.3.2.3p6), as does a
 peer's commitment of a pointer ambiguity (an unresolved pointer
 argument with two candidates projects to one block once a peer's use
 commits the choice, `Mem.norm` reading `ambChoice` and `ambRep`).
-`AsmContract.pre` sees `Mem.envView`, which erases `extDefs` and each
+`AsmContract.pre` sees `Mem.envView`, which erases the ghost fields `extDefs`, `handoffViews` and `retMasks`, and each
 block's `ty` and `eff`.
 PR C3 keeps `journal` out of both, with lemmas that each ignores it
 (`env_view_ignores_journal` for `envView`). Otherwise a contract could distinguish two

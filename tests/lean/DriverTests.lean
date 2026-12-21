@@ -1072,6 +1072,71 @@ theorem profile_macros : True := by
   run_tac expectEq (macroRefused ["-D__GCC_IEC_5590", "x.c"]) (some false)
   trivial
 
+/-- A `-D` of `_FORTIFY_SOURCE` beside a `-D` of `__OPTIMIZE__`, joined or
+separate, in either order and whatever the values, a later `-U`
+included, is refused (`fortifyArg?`), conservatively: with both positive,
+glibc's `<features.h>` fortifies the library calls, whose checks abort
+some calls C17 defines (docs/C-SEMANTICS.md, `c17-1137-1`). Either
+alone is not. -/
+theorem fortify_refused : True := by
+  run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "x.c"]) (some true)
+  run_tac expectEq (macroRefused ["-D", "_FORTIFY_SOURCE", "-D", "__OPTIMIZE__", "x.c"]) (some true)
+  run_tac expectEq (macroRefused ["-D_FORTIFY_SOURCE=0", "-D__OPTIMIZE__", "x.c"]) (some true)
+  run_tac expectEq (macroRefused ["-D_FORTIFY_SOURCE=2", "x.c"]) (some false)
+  run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "x.c"]) (some false)
+  run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "-U_FORTIFY_SOURCE", "x.c"]) (some false)
+  run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "-U__OPTIMIZE__", "x.c"]) (some true)
+  run_tac expectEq (fortifyArg? ["-D__OPTIMIZE__", "-D", "_FORTIFY_SOURCE=2"]) (some "-D_FORTIFY_SOURCE=2")
+  -- The names match exactly: an adjacent name of either is not the pair.
+  run_tac expectEq (macroRefused ["-D_FORTIFY_SOURCE_EXTRA=2", "-D__OPTIMIZE__=1", "x.c"]) (some false)
+  run_tac expectEq (macroRefused ["-D_FORTIFY_SOURCE=2", "-D__OPTIMIZE_SIZE__=1", "x.c"]) (some false)
+  run_tac expectEq (macroRefused ["-D_FORTIFY_SOURC=2", "-D__OPTIMIZE__=1", "x.c"]) (some false)
+  -- A malformed `-U` keeps its own diagnostic with the pair present.
+  run_tac expectEq ((ok ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "-UFOO/*", "x.c"]).map fun o =>
+    match frontendOptions o with
+    | .error e => (e.splitOn "unterminated comment").length == 2
+    | .ok _ => false) (some true)
+  -- So does a `-U` with an invalid universal character name (`badUcn`).
+  run_tac expectEq ((ok ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "-UFOO \\u0041", "x.c"]).map fun o =>
+    match frontendOptions o with
+    | .error e => (e.splitOn "a universal character name no identifier may hold").length == 2
+    | .ok _ => false) (some true)
+  trivial
+
+/-- The replay of a unit record (`CUnit.compileRecorded`) skips the
+intake's #984 check (`frontendSliceFull`'s `fresh`), soundly: a record
+the replay finds current (its hash, of the printed assembly, matching)
+recompiles to the assembly its object was emitted with, and when the
+source defines `_edata` that assembly is one the compile's object gate
+(`CUnit.ldAssignedSymbol`, #984) refuses, so lean-cc has emitted no
+object carrying such a record since that gate (an object from an
+earlier lean-cc can; a checked link of it is the linked-image check's);
+one whose hash does not match is refused as stale (`staleMessage`). A
+fresh compile of the source is refused by the intake. -/
+def replayLdAssigned : IO (List Bool) := do
+  let d ← scratchDir "replay-ld"
+  try
+    let path := d ++ "/e.c"
+    IO.FS.writeFile path "int _edata = 5;\nint main(void) { return _edata != 5; }\n"
+    let some o := ok [path] | return [false]
+    let fresh := match ← frontendSlice (frontendOptions o).toOption.get! path (IO.getEnv ·) with
+      | .error e => (e.splitOn "a name lean-cc reserves because GNU ld may assign it").length == 2
+      | .ok _ => false
+    let r ← CUnit.recordOf path o .O0 "e" ""
+    let .ok (_, ob, stale) ← CUnit.compileRecorded mkTempDir r | return [fresh, false]
+    let r' := { r with hash := UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) }
+    let .ok (_, ob', same) ← CUnit.compileRecorded mkTempDir r' | return [fresh, false]
+    let gated := match CUnit.ldAssignedGate path ob' with
+      | .error e => (e.splitOn "a name lean-cc reserves because GNU ld may assign it").length == 2
+      | .ok _ => false
+    return [fresh, !stale, same, CUnit.ldAssignedSymbol ob' == some "_edata", gated]
+  finally
+    IO.FS.removeDirAll d
+
+theorem replay_ld_assigned : True := by
+  run_tac do expectEq (← replayLdAssigned) [true, true, true, true, true]
+  trivial
+
 /-- The code model's macros (`pieMacros`), as GCC's: `__pic__`, `__PIC__`,
 `__pie__` and `__PIE__` are 2 under `-fPIE`, 1 under `-fpie`; under
 `-fPIC` or `-fpic` `__pic__` and `__PIC__` alone are 2 or 1; all four
@@ -3970,6 +4035,16 @@ theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? [compatAnonEnumBf "A0" "B0" "; int main(void) { return get() != 0; }",
     compatAnonEnumBf "B0" "B1" " { return 0; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "int", "int f(x) short x; { return x; }"]) (some (true, true))
+  -- Another unit's prototype against an external old-style definition
+  -- (C17 6.7.6.3p15): compatible only with the promoted parameter types
+  -- (`Linked.WF.knrProto`). `char` comes in as `int`, `float` as
+  -- `double`, `char *` as itself.
+  run_tac expectEq (wfLinks? [knrAtomic1 "char", "int f(c) char c; { return c; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [knrAtomic1 "int", "int f(c) char c; { return c; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [knrAtomic1 "float", "int f(x) float x; { return x > 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [knrAtomic1 "double", "int f(x) float x; { return x > 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["int f(char *); int main(void) { return f(0); }",
+    "int f(p) char *p; { return p != 0; }"]) (some (true, true))
   -- GCC's `packed` on a union of one layout either way: compatible.
   run_tac expectEq (wfLinks? ["union __attribute__((packed)) U { char c; }; union U *get(void); int main(void) { return get() != 0; }",
     "union U { char c; }; union U *get(void) { return 0; }"]) (some (true, true))
@@ -5055,7 +5130,7 @@ def timingOutcomes : IO Bool := do
           simp at this }
   let badAlign : VerifiedCC.Compile.Opt.Pass :=
     { name := "badAlign", prep := fun g => { unit := g }, needsSsa := false, levels := [.O1]
-      run := fun _ f => .changed { f with slots := f.slots ++ [{ id := 998, size := 4, align := 3, volatile := [], type := slotTy 4 }] }
+      run := fun _ f => .changed { f with slots := f.slots ++ [{ id := 998, size := 4, align := 3, type := slotTy 4 }] }
         fun e => by
           have := congrArg (fun f : VerifiedCC.IR.Cfg.Func => f.slots.length) e
           simp at this }

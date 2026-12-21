@@ -6,12 +6,12 @@
  * looked up in a byte table that an encoding structure extends, as
  * expat's SB_BYTE_TYPE does (software tracker, docs/TRACKER.md).
  *
- * The provenance demo: its only construct outside lean-cc's intake is a
- * byte member read through a type-changing pointer conversion written
- * inline, ((const struct normal_encoding *)enc)->type[...] (C17
- * 6.3.2.3p7, 6.5p7; slice.pun, until subobject provenance, decision 52),
- * so it needs no other unblocker. It took over from bytes.c once #361 P1
- * admitted byte views of integer variables. It prints with putchar.
+ * The provenance demo until #599 C2: it reads a byte member through a
+ * type-changing pointer conversion written inline,
+ * ((const struct normal_encoding *)enc)->type[...] (C17 6.3.2.3p7,
+ * 6.5p7), which the intake now takes; membyte.c took over as the demo.
+ * It took over from bytes.c once #361 P1 admitted byte views of integer
+ * variables. It prints with putchar.
  */
 #include <stdio.h>
 

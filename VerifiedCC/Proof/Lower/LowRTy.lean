@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.Code
 import VerifiedCC.Proof.Lower.BitOps
+import VerifiedCC.Proof.Lower.VolTyped
 
 /-!
 # The result type of a lowered expression
@@ -87,9 +88,12 @@ lowered type of its slice type. -/
 theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
     ∀ (e : Ast.Expr) {n code r n'}, LowR X e n code r n' → Typed.expr Y e = true → ValOk e.ty r
   | .mk node ty c l, n, code, r, n', h, ht => by
+    have ht0 := ht
     simp only [Typed.expr] at ht
     change ValOk ty r
     cases h with
+    | vload _ _ _ hv _ | vassign _ _ _ _ hv _ | vcompound _ _ _ _ _ _ _ hv | vptrCompound _ _ _ _ hv _
+    | vincDec _ _ _ _ _ hv | vptrIncDec _ _ hv _ => exact (typed_not_volNode ht0 hv).elim
     | intConst hs => exact valOk_styOf (hT ▸ hs) _
     | sizeofType hs => exact valOk_styOf (hT ▸ hs) _
     | alignofType hs => exact valOk_styOf (hT ▸ hs) _
@@ -405,9 +409,12 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
     ∀ (e : Ast.Expr) {n code r n'}, LowRAt X true e n code r n' → Typed.expr Y e true = true →
       ValOk e.ty r ∧ FltOk e.ty r
   | .mk node ty c l, n, code, r, n', h, ht => by
+    have ht0 := ht
     simp only [Typed.expr] at ht
     change ValOk ty r ∧ FltOk ty r
     cases h with
+    | vload _ _ _ hv _ | vassign _ _ _ _ hv _ | vcompound _ _ _ _ _ _ _ hv | vptrCompound _ _ _ _ hv _
+    | vincDec _ _ _ _ _ hv | vptrIncDec _ _ hv _ => exact (typed_not_volNode ht0 hv).elim
     | intConst hs => exact valOkT_styOf (hT ▸ hs) _
     | sizeofType hs => exact valOkT_styOf (hT ▸ hs) _
     | alignofType hs => exact valOkT_styOf (hT ▸ hs) _
