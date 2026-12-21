@@ -385,8 +385,8 @@ theorem comp_defs (h : emit o m al = .ok obj) : (obj.toObject.component b).defs 
     ((m.funcs.zipIdx.map fun q => (q.1, emitFunc o (funcNames m) q.2 q.1 (al q.1))).filter (!·.1.name.internal)).map
       (fun x => ({ name := x.1.name.name, func := true, size := (x.2.map dirSize).sum } : Link.SymDef)) ++
     ((uDefined m).filter (!·.1.name.internal)).map
-      (fun x => ({ name := x.1.name.name, weak := x.1.common, func := false, size := x.1.size,
-        common := x.1.common } : Link.SymDef)) := by
+      (fun x => ({ name := x.1.name.name, weak := x.1.common, func := false, size := x.1.size, common := x.1.common } :
+        Link.SymDef)) := by
   show obj.defs = _
   rw [(emit_fields h).2.1]; rfl
 
@@ -1061,17 +1061,17 @@ theorem Setting.shared_common (hS : Setting units lcs objs bases) {i j o o' P P'
     rcases hd' with ⟨x', hx', rfl⟩ | ⟨g', hg', hst'⟩
     · have := two_le_length hx hx' (fun e => hij (congrArg (·.1) e)); omega
     · have := List.length_pos_of_mem hx
-      have := List.length_pos_iff_ne_nil.mpr (objDefs_ne hg' hst'); omega
+      have := List.length_pos_iff.mpr (objDefs_ne hg' hst'); omega
   · obtain ⟨-, g, hg, hst, hcg⟩ := hS.obj_src hA hy hi
     rw [← heq] at hg
     rw [hcg]
     refine Classical.byContradiction fun hc => ?_
     have hc' : g.common = false := by simpa using hc
-    have hdg := objDefs_of hg hst hc'
+    have hdg : _ ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs ⟨none, l⟩ := objDefs_of hg hst hc'
     rcases hd' with ⟨x', hx', rfl⟩ | ⟨g', hg', hst'⟩
     · have := List.length_pos_of_mem hdg; have := List.length_pos_of_mem hx'; omega
     · cases hc2 : g'.common
-      · have hdg' := objDefs_of hg' hst' hc2
+      · have hdg' : _ ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs ⟨none, l⟩ := objDefs_of hg' hst' hc2
         have := two_le_length hdg hdg' (fun e => hij (congrArg (·.1) e)); omega
       · have := C.Linked.common_of_common hwf hs hg' hst' hc2 hg hst
         rw [hc'] at this; cases this
@@ -1478,7 +1478,7 @@ theorem Setting.writable_ok (hS : Setting units lcs objs bases) {c : Link.Compon
       rcases comp_def_inv' hA'.emit hd with ⟨f, -, -, -, hfc⟩ | ⟨y', hy', hi', hn', hyc'⟩
       · rw [hfc] at hdc; cases hdc
       · have he : symLabel o g.name = symLabel o' y'.1.name := by
-          rw [← hdn, hn']; simp [symLabel, hi']
+          rw [← (show d.name = symLabel o g.name from hdn), hn']; simp [symLabel, hi']
         obtain ⟨hgint, -⟩ := sym_cross (hS.tags_ne (Ne.symm hki) hA.unit hA'.unit)
           (hA.names.toNamesOk.plain _ (glob_ref hg)) (hA'.names.toNamesOk.plain _ (glob_ref (uDefined_mem hy').1)) he
         have hname : g.name.name = y'.1.name.name := by
@@ -1741,7 +1741,7 @@ with its kind. -/
 theorem defs_of_compile {units : List (Opts × Ast.Program)} {objs : List Object}
     (hc : units.mapM (fun u => compileObj u.1 u.2) = .ok objs) (htag : ∀ u ∈ units, u.1.TagOk)
     (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF) :
-    ∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ d.weak = false ∧
+    ∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ (d.weak = false ∨ d.common = true) ∧
       (d.func = true ↔ n ∈ definedFuns units) := by
   obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileBare u.1 u.2)
     (g := Obj.toObject) (mapM_compileObj units ▸ hc)
@@ -1761,7 +1761,8 @@ theorem defs_of_compile {units : List (Opts × Ast.Program)} {objs : List Object
       exact ⟨c, hc, d, hd, hdn, ⟨fun _ => hf, fun _ => hfn⟩⟩
     · obtain ⟨c, hc, d, hd, hdn⟩ := hO.definedHas n hn
       refine ⟨c, hc, d, hd, hdn, ⟨fun h => (hO.funcs n).mp ⟨c, hc, d, hd, h, hdn⟩, fun h => absurd h hf⟩⟩
-  have hw := hO.strong c hc d hd
+  have hw : d.weak = false ∨ d.common = true := by
+    rw [hO.weakCommon c hc d hd]; cases d.common <;> simp
   unfold placedComps at hc
   obtain ⟨⟨o, b⟩, hm, rfl⟩ := List.mem_map.mp hc
   exact ⟨o, (List.of_mem_zip hm).1, d, hd, hdn, hw, hfn⟩
