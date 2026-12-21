@@ -9524,7 +9524,10 @@ this projection. `AsmContract.pre` keeps
   block that is shared and has a revealed address (`Mem.shBlock?`). The
   kind is an object, writable or not, owned by the units, by the
   environment's static storage, or by an environment allocation
-  (`Owner`), or a function designator;
+  (`Owner`), or the designator of a function, with the unit that defines
+  it (or the environment) and its name, as its block's kind has them, so
+  that a contract, the top-level caller's among them, can tell which
+  function is at an address (#1072);
 * has the bytes of those blocks' objects (`SharedView.byte a v`), by
   address, masked where the source byte has no integer value
   (`intByte`). That covers an indeterminate byte and a fragment of a
