@@ -284,16 +284,17 @@ def FSlotOK (ta : TA) (m : Mem) (rb ob : List (BitVec 8)) (n : Nat) (s : VaSlot)
 /-- **The variadic entry's memory**: the register save area allocated at
 `xr` and the overflow area at `B`, both clear, and the flat bytes
 written there, keep the memory invariant once the layout is installed. -/
-theorem va_mem {ta : TA} {m : Mem} {f f₁ f₂ : FMem} {xr B osz : Nat} {rb ob : List (BitVec 8)}
+theorem va_mem {ta : TA} {m : Mem} {f : FMem} {xr B osz : Nat} {rb ob : List (BitVec 8)}
     {lay : List VaSlot} (hI : MemInv ta m f) (hxr : xr % 16 = 0) (hxr0 : 0 < xr) (hB : B % 16 = 0)
     (hRO : xr + vaRegSaveSize ≤ B) (hBb : B + max osz 1 ≤ Mem.addrBound)
     (hcR : Clear ta m xr (xr + vaRegSaveSize)) (hcO : Clear ta m B (B + max osz 1))
     (hmR : ∀ i, i < vaRegSaveSize → (f (xr + i)).isSome) (hmO : ∀ i, i < max osz 1 → (f (B + i)).isSome)
     (hrl : rb.length = vaRegSaveSize) (hol : ob.length = max osz 1)
-    (hw₁ : writeBytes f xr rb = some f₁) (hw₂ : writeBytes f₁ B ob = some f₂)
+    (hfR : ∀ j, xr ≤ j → j < xr + vaRegSaveSize → f j = rb[j - xr]?)
+    (hfO : ∀ j, B ≤ j → j < B + ob.length → f j = ob[j - B]?)
     (hS : ∀ s ∈ lay, FSlotOK ta m rb ob osz s) :
     MemInv (extTa (extTa ta m.next xr) (m.next + 1) B)
-        ((vaAlloc m osz).1.vaInstall (vaAlloc m osz).2.1 (vaAlloc m osz).2.2 lay) f₂ ∧
+        ((vaAlloc m osz).1.vaInstall (vaAlloc m osz).2.1 (vaAlloc m osz).2.2 lay) f ∧
       MemExt ta (extTa (extTa ta m.next xr) (m.next + 1) B) m
         ((vaAlloc m osz).1.vaInstall (vaAlloc m osz).2.1 (vaAlloc m osz).2.2 lay) ∧
       SameShape (vaAlloc m osz).1 ((vaAlloc m osz).1.vaInstall (vaAlloc m osz).2.1 (vaAlloc m osz).2.2 lay) := by
@@ -306,45 +307,7 @@ theorem va_mem {ta : TA} {m : Mem} {f f₁ f₂ : FMem} {xr B osz : Nat} {rb ob 
   have he₂ := hI₁.memExt_alloc B (max osz 1) 16 .untyped (.object true) .unit (rl := false)
   simp only [alloc_next] at hI₂ he₂
   have he := he₁.trans he₂
-  -- The flat bytes.
-  have hf₂ : ∀ j, f₂ j = if B ≤ j ∧ j < B + ob.length then ob[j - B]? else
-      if xr ≤ j ∧ j < xr + rb.length then rb[j - xr]? else f j := by
-    intro j; rw [writeBytes_eq hw₂, writeBytes_eq hw₁]
-  have hfO : ∀ j, B ≤ j → j < B + ob.length → f₂ j = ob[j - B]? := by
-    intro j h1 h2; rw [hf₂]; split
-    · rfl
-    · omega
-  have hfR : ∀ j, xr ≤ j → j < xr + vaRegSaveSize → f₂ j = rb[j - xr]? := by
-    intro j h1 h2; rw [hf₂]; split
-    · omega
-    · split
-      · rfl
-      · omega
-  have hI₃ : MemInv (extTa (extTa ta m.next xr) (m.next + 1) B) (vaAlloc m osz).1 f₂ := by
-    refine MemInv.reflash hI₂ fun b blk a i hb hal ho hta hi => ?_
-    simp only [vaAlloc, alloc_blocks, alloc_next] at hb
-    by_cases e₂ : b = m.next + 1
-    · subst e₂; simp at hb; subst hb
-      simp only [extTa, ↓reduceIte, Option.some.injEq] at hta; subst hta
-      refine .inr ⟨rfl, ?_⟩
-      simp only [newBlock] at hi
-      rw [hfO _ (by omega) (by omega)]; simp [hol]; omega
-    · simp only [e₂, ↓reduceIte] at hb
-      by_cases e₁ : b = m.next
-      · subst e₁; simp at hb; subst hb
-        simp only [extTa, e₂, ↓reduceIte, Option.some.injEq] at hta; subst hta
-        refine .inr ⟨rfl, ?_⟩
-        simp only [newBlock] at hi
-        rw [hfR _ (by omega) (by omega)]; simp [hrl]; omega
-      · simp only [e₁, ↓reduceIte] at hb
-        simp only [extTa, e₁, e₂, ↓reduceIte] at hta
-        refine .inl ?_
-        rcases hcR b blk a hb hal hta with h1 | h1 <;> rcases hcO b blk a hb hal hta with h2 | h2 <;>
-          · rw [hf₂]; split
-            · omega
-            · split
-              · omega
-              · rfl
+  have hI₃ : MemInv (extTa (extTa ta m.next xr) (m.next + 1) B) (vaAlloc m osz).1 f := hI₂
   have hold : ∀ b blk, m.blocks b = some blk → (vaAlloc m osz).1.blocks b = some blk := by
     intro b blk h
     have := hI.ne_next h
@@ -380,6 +343,21 @@ theorem va_mem {ta : TA} {m : Mem} {f f₁ f₂ : FMem} {xr B osz : Nat} {rb ob 
           exact this)
     _ hI₃ (MemExt.refl _ _) (SameShape.refl _)
   exact ⟨hI₄, he.trans he₄, hs₄⟩
+
+/-- The flat entry's writes, at addresses no live block covers, keep the
+memory invariant. -/
+theorem va_reflash {ta : TA} {m : Mem} {f f₁ f₂ : FMem} {xr B n : Nat} {rb ob : List (BitVec 8)}
+    (hI : MemInv ta m f) (hrl : rb.length = vaRegSaveSize) (hol : ob.length = n)
+    (hcR : Clear ta m xr (xr + vaRegSaveSize)) (hcO : Clear ta m B (B + n))
+    (hw₁ : writeBytes f xr rb = some f₁) (hw₂ : writeBytes f₁ B ob = some f₂) : MemInv ta m f₂ := by
+  refine MemInv.reflash hI fun b blk a i hb hal ho hta hi => .inl ?_
+  rw [writeBytes_eq hw₂, writeBytes_eq hw₁]
+  rcases hcR b blk a hb hal hta with h1 | h1 <;> rcases hcO b blk a hb hal hta with h2 | h2 <;>
+    · split
+      · omega
+      · split
+        · omega
+        · rfl
 
 /-! ### The flat entry exists -/
 

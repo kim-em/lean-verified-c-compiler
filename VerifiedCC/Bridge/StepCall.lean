@@ -138,7 +138,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
       with hout | hge
     · unfold OutStack at hout; omega
     · omega
-  obtain ⟨f', ta', hbind, hI', hext, hold, haddr', hmapeq, -, hnd, hL, hN, hσo⟩ :=
+  obtain ⟨f', ta', hbind, hI', hext, hold, haddr', hmapeq, -, hnd, hL, hN, hσo, hdiff⟩ :=
     bind_sim hflwf (frameBase_mod _) (by omega) (by omega) (hok.slotPos u fn hmem) hbp hM hocc (by simp)
       hfok.paramsNodup hlr (fun _ _ h => by cases h) (fun x h1 h2 => hmapped x (by omega) (by omega))
   refine ⟨f', hbind, ta', ?_⟩
@@ -343,14 +343,15 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
       (.run eb.body eb.term { Act.start u fn σ bva with va := bvf } (.internal dst body term ca :: stk) m''))
     (hfd : findDef gs sym = some (u, fn)) (hfr : FL.frame (symOfRef u fn.name) = some fl)
     (hfit : FL.stackLo + fl.size ≤ frameBase fa.sp) (hfev : fa.evalList FL args = some fvs) :
-    ∃ f', bindParams (slotAddrAt fl (frameBase fa.sp)) f fn.params (namedArgs fn.va fn.params.length fvs) = some f' ∧
-      (fvaSize fn.va (fvs.drop fn.params.length) ≤ argWindow →
-        ∃ f'', FVaEntry fl (frameBase fa.sp) fn.va (fvs.drop fn.params.length) f' f'') ∧
-      ∀ f'', FVaEntry fl (frameBase fa.sp) fn.va (fvs.drop fn.params.length) f' f'' →
+    (fvaSize fn.va (fvs.drop fn.params.length) ≤ argWindow →
+        ∃ f₁ f₂, FVaEntry fl (frameBase fa.sp) fn.va (fvs.drop fn.params.length) f f₁ ∧
+          bindParams (slotAddrAt fl (frameBase fa.sp)) f₁ fn.params (namedArgs fn.va fn.params.length fvs) = some f₂) ∧
+      ∀ f₁ f₂, FVaEntry fl (frameBase fa.sp) fn.va (fvs.drop fn.params.length) f f₁ →
+        bindParams (slotAddrAt fl (frameBase fa.sp)) f₁ fn.params (namedArgs fn.va fn.params.length fvs) = some f₂ →
         fvaSize fn.va (fvs.drop fn.params.length) ≤ argWindow →
       ∃ ta', Inv gs E FL m₀ ta' (.run ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap,
           frameBase fa.sp - fl.size, [], 0⟩ eb.body eb.term
-          (.internal { fa with vaOut := fvaSize fn.va (fvs.drop fn.params.length) } dst body term :: fstk) f'')
+          (.internal { fa with vaOut := fvaSize fn.va (fvs.drop fn.params.length) } dst body term :: fstk) f₂)
         (.run eb.body eb.term { Act.start u fn σ bva with va := bvf } (.internal dst body term ca :: stk) m'')
         (log ++ []) := by
   obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped, hheap, hcalls, hroom, hvaI⟩ := hI
@@ -401,9 +402,6 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
       with hout' | hge
     · unfold OutStack at hout'; omega
     · omega
-  obtain ⟨f', ta', hbind, hI', hext, hold, haddr', hmapeq, -, hnd, hL, hN, hσo⟩ :=
-    bind_sim hflwf (frameBase_mod _) (by omega) (by omega) (hok.slotPos u fn hmem) hbp hM hocc (by simp)
-      hfok.paramsNodup hlr₁ (fun _ _ h => by cases h) (fun x h1 h2 => hmapped x (by omega) (by omega))
   -- The register save area's offset, and the vector cursor past the INTEGER registers.
   obtain ⟨r, hr, hr16, hrh, hro, hrd⟩ := hflwf.va (by rw [hvo]; rfl)
   have hfpG : vaGpEnd ≤ fp := by
@@ -411,15 +409,63 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
     have h2 := fvaFixed_fp fn.params
     rw [← h1] at h2; exact h2
   have hBm : (frameBase fa.sp) % 16 = 0 := frameBase_mod _
-  refine ⟨f', hbind, fun hw => ?_, fun f'' hfe hw => ?_⟩
+  -- The two areas are clear of the caller's blocks.
+  have hcR₀ : Clear ta m (frameBase fa.sp - r) (frameBase fa.sp - r + vaRegSaveSize) := by
+    intro b blk x hb hal hx
+    rcases hocc b blk x hb hal hx with h | h | ⟨_, h, _⟩
+    · left; omega
+    · right; omega
+    · cases h
+  have hcO₀ : ∀ n, n ≤ argWindow → Clear ta m (frameBase fa.sp) (frameBase fa.sp + n) := by
+    intro n hn b blk x hb hal hx
+    rcases run_above_out hown ha hs hfits hnest hvaI.2 (fun _ h1 h2 => run_below_held hfits hnest h1 h2)
+        (by omega) b blk x hb hal hx with h | h
+    · unfold OutStack at h; omega
+    · right; omega
+  -- The flat entry's writes keep the invariant, and the parameters are then bound.
+  have hpre₁ : ∀ f₁, FVaEntry fl (frameBase fa.sp) (some (gp, fp, o)) (fvs.drop fn.params.length) f f₁ →
+      fvaSize (some (gp, fp, o)) (fvs.drop fn.params.length) ≤ argWindow →
+      MemInv ta m f₁ ∧ ∀ x, (f₁ x).isSome = (f x).isSome := by
+    intro f₁ hfe hw
+    cases hfe with
+    | @va _ _ _ _ _ r' rb ob f₀ _ hr' hrl hol hsl hw₁ hw₂ =>
+    rw [hr] at hr'; cases hr'
+    exact ⟨va_reflash hM hrl hol hcR₀ (hcO₀ _ hw) hw₁ hw₂,
+      fun x => by rw [writeBytes_isSome hw₂, writeBytes_isSome hw₁]⟩
+  have hbind₁ : ∀ f₁, MemInv ta m f₁ → (∀ x, (f₁ x).isSome = (f x).isSome) →
+      ∃ f₂ ta', bindParams (slotAddrAt fl (frameBase fa.sp)) f₁ fn.params (fvs.take fn.params.length) = some f₂ ∧
+        MemInv ta' m' f₂ ∧ MemExt ta ta' m m' ∧ (∀ b blk, m.blocks b = some blk → m'.blocks b = some blk) ∧
+        AddrRel ta' m' σ (slotAddrAt fl (frameBase fa.sp)) ∧ (∀ x, (f₂ x).isSome = (f₁ x).isSome) ∧
+        bs.Nodup ∧
+        (∀ b ∈ bs, m.blocks b = none ∧ ∃ s d blk, σ s = some b ∧ fn.slotDecl s = some d ∧
+          m'.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ blk.size = d.size) ∧
+        (∀ b blk, m'.blocks b = some blk → m.blocks b = none → b ∈ bs ∧ (∃ w, blk.kind = .object w) ∧
+          blk.owner = .unit ∧ blk.addr = none ∧ blk.alive = true ∧
+          ∃ x, ta' b = some x ∧ frameBase fa.sp - fl.size ≤ x ∧ x + blk.size ≤ frameBase fa.sp) ∧
+        (∀ s b, σ s = some b → (fun _ => none) s = some b ∨ b ∈ bs) ∧
+        (∀ x, f₂ x ≠ f₁ x → ∃ s ∈ fn.params.map (·.1), ∃ d o, fn.slotDecl s = some d ∧ fl.slotOff s = some o ∧
+          frameBase fa.sp - o ≤ x ∧ x < frameBase fa.sp - o + d.size) := by
+    intro f₁ hM₁ hm₁
+    obtain ⟨f₂, ta', hbind, hI', hext, hold, haddr', hmapeq, -, hnd, hL, hN, hσo, hdiff⟩ :=
+      bind_sim hflwf (frameBase_mod _) (by omega) (by omega) (hok.slotPos u fn hmem) hbp hM₁ hocc (by simp)
+        hfok.paramsNodup hlr₁ (fun _ _ h => by cases h)
+        (fun x h1 h2 => by rw [hm₁]; exact hmapped x (by omega) (by omega))
+    exact ⟨f₂, ta', hbind, hI', hext, hold, haddr', hmapeq, hnd, hL, hN, hσo, hdiff⟩
+  refine ⟨fun hw => ?_, fun f₁ f₂' hfe hbindf hw => ?_⟩
   · rw [hvo] at hw ⊢
-    refine fvaEntry_exists hr hfpG (fun i hi => ?_) (fun i hi => ?_) (by omega)
-    · rw [hmapeq]; exact hmapped _ (by omega) (by omega)
-    · rw [hmapeq]; exact hmapped _ (by omega) (by omega)
+    obtain ⟨f₁, hfe⟩ := fvaEntry_exists (B := frameBase fa.sp) (vs := fvs.drop fn.params.length) (gp := gp) (o := o)
+      hr hfpG (m := f) (fun i hi => hmapped _ (by omega) (by omega))
+      (fun i hi => hmapped _ (by omega) (by omega)) (by omega)
+    obtain ⟨hM₁, hm₁⟩ := hpre₁ f₁ hfe hw
+    obtain ⟨f₂, -, hb, -⟩ := hbind₁ f₁ hM₁ hm₁
+    exact ⟨f₁, f₂, hfe, hb⟩
   rw [hvo] at hva hfe hw
   rw [hvo]
+  obtain ⟨hM₁, hm₁⟩ := hpre₁ f₁ hfe hw
+  obtain ⟨f', ta', hbind, hI', hext, hold, haddr', hmapeq, hnd, hL, hN, hσo, hdiff⟩ := hbind₁ f₁ hM₁ hm₁
+  obtain rfl : f' = f₂' := Option.some.inj (hbind.symm.trans hbindf)
   cases hfe with
-  | @va _ _ _ _ _ r' rb ob f₁ _ hr' hrl hol hsl hw₁ hw₂ =>
+  | @va _ _ _ _ _ r' rb ob f₀ _ hr' hrl hol hsl hw₁ hw₂ =>
   rw [hr] at hr'; cases hr'
   cases hva with
   | @va _ _ _ _ _ _ _ lay osz hlay hpl =>
@@ -438,50 +484,73 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
     obtain ⟨hl8, hpf⟩ := fvaLayout_slot _ _ _ _ y hy
     rw [hosz] at hpf
     exact ⟨y.2, by rw [hpl']; exact hsl y hy, hl', hr'', hl8, by rw [hpl']; exact hpf⟩
-  -- The two areas are clear.
+  -- The two areas are clear, the parameters' blocks too.
   have hnx : ∀ b blk, m'.blocks b = some blk → b < m'.next := fun b blk h => (hI'.alloc b).1 (by simp [h])
+  have hslot : ∀ s d o', fn.slotDecl s = some d → fl.slotOff s = some o' →
+      (frameBase fa.sp - o' + d.size ≤ frameBase fa.sp - r ∨ frameBase fa.sp - r + vaRegSaveSize ≤ frameBase fa.sp - o') ∧
+        d.size ≤ o' ∧ o' ≤ fl.size := by
+    intro s d o' hd ho'
+    obtain ⟨hdm, hdi⟩ := slotDecl_mem hd
+    obtain ⟨o'', ho'', hdo, hos, -⟩ := hflwf.slot d hdm
+    rw [hdi, ho'] at ho''; cases ho''
+    have hmt := hrd d hdm o' (by rw [hdi]; exact ho')
+    simp only [Meets] at hmt
+    refine ⟨by omega, by omega, hos⟩
   have hcR : Clear ta' m' (frameBase fa.sp - r) (frameBase fa.sp - r + vaRegSaveSize) := by
     intro b blk x hb hal hx
     cases hm : m.blocks b with
     | some blk₀ =>
       have := hold b blk₀ hm; rw [hb] at this; cases this
       rw [hext.ta_eq b (by simp [hm])] at hx
-      rcases hocc b blk x hm hal hx with h | h | ⟨_, h, _⟩
-      · left; omega
-      · right; omega
-      · cases h
+      exact hcR₀ b blk x hm hal hx
     | none =>
       obtain ⟨hbs, -, -, -, -, -⟩ := hN b blk hb hm
       obtain ⟨-, s, d, blk', hσ, hd, hb', -, -, hsz⟩ := hL b hbs
       rw [hb] at hb'; cases hb'
       obtain ⟨blk₂, a, hb₂, hta, hsa⟩ := haddr' s b hσ
       rw [hx] at hta; cases hta
-      obtain ⟨hdm, hdi⟩ := slotDecl_mem hd
       simp only [slotAddrAt, Option.map_eq_some_iff] at hsa
       obtain ⟨o', ho', rfl⟩ := hsa
-      obtain ⟨o'', ho'', hdo, hos, -⟩ := hflwf.slot d hdm
-      rw [hdi, ho'] at ho''; cases ho''
-      have hmt := hrd d hdm o' (by rw [hdi]; exact ho')
-      simp only [Meets] at hmt
       rw [hsz]
-      omega
+      exact (hslot s d o' hd ho').1
   have hcO : Clear ta' m' (frameBase fa.sp) (frameBase fa.sp + max osz 1) := by
     intro b blk x hb hal hx
     cases hm : m.blocks b with
     | some blk₀ =>
       have := hold b blk₀ hm; rw [hb] at this; cases this
       rw [hext.ta_eq b (by simp [hm])] at hx
-      rcases run_above_out hown ha hs hfits hnest hvaI.2 (fun _ h1 h2 => run_below_held hfits hnest h1 h2)
-          (by omega) b blk x hm hal hx with h | h
-      · unfold OutStack at h; omega
-      · right; omega
+      exact hcO₀ _ hw b blk x hm hal hx
     | none =>
       obtain ⟨-, -, -, -, -, x', hx', h1, h2⟩ := hN b blk hb hm
       rw [hx] at hx'; cases hx'
       left; omega
+  -- The flat bytes of the two areas: the entry's, which the parameters' stores keep.
+  have hkeep : ∀ j, (frameBase fa.sp - r ≤ j ∧ j < frameBase fa.sp - r + vaRegSaveSize) ∨ frameBase fa.sp ≤ j →
+      f' j = f₁ j := by
+    intro j hj
+    refine Classical.byContradiction fun hne => ?_
+    obtain ⟨s, -, d, o', hd, ho', h1, h2⟩ := hdiff j hne
+    have := hslot s d o' hd ho'
+    omega
+  have hfR : ∀ j, frameBase fa.sp - r ≤ j → j < frameBase fa.sp - r + vaRegSaveSize → f' j = rb[j - (frameBase fa.sp - r)]? := by
+    intro j h1 h2
+    rw [hkeep j (.inl ⟨h1, h2⟩), writeBytes_eq hw₂, writeBytes_eq hw₁]
+    split
+    · omega
+    · split
+      · rfl
+      · omega
+  have hfO : ∀ j, frameBase fa.sp ≤ j → j < frameBase fa.sp + ob.length → f' j = ob[j - frameBase fa.sp]? := by
+    intro j h1 h2
+    rw [hkeep j (.inr h1), writeBytes_eq hw₂]
+    split
+    · rfl
+    · omega
+  have hmap₂ : ∀ x, FL.stackLo ≤ x → x < FL.top → (f' x).isSome := by
+    intro x h1 h2; rw [hmapeq, hm₁]; exact hmapped x h1 h2
   obtain ⟨hI'', he₂, hsh⟩ := va_mem (xr := frameBase fa.sp - r) (B := frameBase fa.sp) hI' (by omega) (by omega)
-    hBm (by omega) (by omega) hcR hcO (fun i hi => by rw [hmapeq]; exact hmapped _ (by omega) (by omega))
-    (fun i hi => by rw [hmapeq]; exact hmapped _ (by omega) (by omega)) hrl hol hw₁ hw₂ hS
+    hBm (by omega) (by omega) hcR hcO (fun i hi => hmap₂ _ (by omega) (by omega))
+    (fun i hi => hmap₂ _ (by omega) (by omega)) hrl hol hfR hfO hS
   refine ⟨extTa (extTa ta' m'.next (frameBase fa.sp - r)) (m'.next + 1) (frameBase fa.sp), ?_⟩
   -- The old blocks are kept; the areas are new.
   have hold₂ : Adds m' ((vaAlloc m' osz).1.vaInstall (vaAlloc m' osz).2.1 (vaAlloc m' osz).2.2 lay) := by
@@ -657,10 +726,7 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
       have := hadds b blk₀ hm
       rw [hb] at this; cases this
       exact .inl ⟨blk, hm, hal, rfl, rfl, rfl, rfl, hmext.ta_eq b (by simp [hm]), id⟩
-  have hmap'' : StackMapped FL f'' := by
-    intro x h1 h2
-    rw [writeBytes_isSome hw₂, writeBytes_isSome hw₁, hmapeq]
-    exact hmapped x h1 h2
+  have hmap'' : StackMapped FL f' := hmap₂
   exact
     { reach := reach_step ⟨tr, hreach⟩ hstep
       rel := ⟨rfl, rfl, hI'', hsr.ext hmext, hact, hstk,
@@ -718,9 +784,8 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
               rw [hfr] at h5; cases h5
               rw [hfev'] at h4; cases h4
               rw [hent'] at h10; cases h10
-              obtain ⟨f', hbind, -, hsim⟩ := enter_va_sim hwf hok hI hev hpl hsig hbp hva hent hstep hfd hfr h6 hfev'
-              rw [hbind] at h8; cases h8
-              obtain ⟨ta', hinv⟩ := hsim _ h9 h7
+              obtain ⟨-, hsim⟩ := enter_va_sim hwf hok hI hev hpl hsig hbp hva hent hstep hfd hfr h6 hfev'
+              obtain ⟨ta', hinv⟩ := hsim _ _ h8 h9 h7
               exact .inr ⟨_, .inr (.inr ⟨ta', hinv⟩), plus1 hstep⟩
             | fault h1 h2 h3 h4 h5 h6 =>
               exact .inr ⟨_, .inr (.inl rfl), plus1 hstep⟩
@@ -730,10 +795,10 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
           | callWrong hno =>
             exfalso
             by_cases hfit : FL.stackLo + fl.size ≤ frameBase fa.sp
-            · obtain ⟨f', hbind, hex, -⟩ := enter_va_sim hwf hok hI hev hpl hsig hbp hva hent hstep hfd hfr hfit hfev'
+            · obtain ⟨hex, -⟩ := enter_va_sim hwf hok hI hev hpl hsig hbp hva hent hstep hfd hfr hfit hfev'
               by_cases hw : fvaSize fn.va (fvs.drop fn.params.length) ≤ argWindow
-              · obtain ⟨f'', hfe⟩ := hex hw
-                exact hno ⟨_, _, .internal hres hfd hsig hfev' hfr hfit hw hbind hfe hent'⟩
+              · obtain ⟨f₁, f₂, hfe, hbind⟩ := hex hw
+                exact hno ⟨_, _, .internal hres hfd hsig hfev' hfr hfit hw hfe hbind hent'⟩
               · exact hno ⟨_, _, .fault hres hfd hsig hfev' hfr (.inr (by omega))⟩
             · exact hno ⟨_, _, .fault hres hfd hsig hfev' hfr (.inl (by omega))⟩
           | instr h => simp [FAct.instr] at h
@@ -765,10 +830,10 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
             rw [hfr] at h5; cases h5
             rw [hfev'] at h4; cases h4
             rw [hent'] at h10; cases h10
-            rw [hpl, namedArgs_none] at h8
-            rw [hpl] at h9; cases h9
+            rw [hpl] at h8; cases h8
+            rw [hpl, namedArgs_none] at h9
             obtain ⟨f', hbind, ta', hinv⟩ := enter_sim hwf hok hI hev hsig hbp hent hstep hfd hfr h6 hfev'
-            rw [hbind] at h8; cases h8
+            rw [hbind] at h9; cases h9
             rw [show fvaSize fn.va (fvs.drop fn.params.length) = 0 by rw [hpl]; rfl]
             exact .inr ⟨_, .inr (.inr ⟨ta', hinv⟩), plus1 hstep⟩
           | fault h1 h2 h3 h4 h5 h6 =>
@@ -781,7 +846,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
           by_cases hfit : FL.stackLo + fl.size ≤ frameBase fa.sp
           · obtain ⟨f', hbind, -⟩ := enter_sim hwf hok hI hev hsig hbp hent hstep hfd hfr hfit hfev'
             exact hno ⟨_, _, .internal hres hfd (by rw [hpl, sigFits_none]; exact hsig) hfev' hfr hfit
-              (by rw [hpl]; exact Nat.zero_le _) (by rw [hpl, namedArgs_none]; exact hbind) (by rw [hpl]; exact .plain)
+              (by rw [hpl]; exact Nat.zero_le _) (by rw [hpl]; exact .plain) (by rw [hpl, namedArgs_none]; exact hbind)
               hent'⟩
           · exact hno ⟨_, _, .fault hres hfd (by rw [hpl, sigFits_none]; exact hsig) hfev' hfr (.inl (by omega))⟩
         | instr h => simp [FAct.instr] at h

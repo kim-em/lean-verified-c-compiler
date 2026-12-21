@@ -697,17 +697,19 @@ inductive FCallStep : FAct → Option ATemp → Callee → Sig → List AExpr �
     Option C.Event → FState → Prop
   /-- Into a function of the units whose signature fits the call's
   (`IR.SigFits`: equal, or for a variadic function, the call's starts
-  with its parameters and fits the trailing types): the named parameters
-  bound in the callee's frame (`IR.namedArgs`), and for a variadic
+  with its parameters and fits the trailing types): for a variadic
   callee the variadic entry (`FVaEntry`), whose overflow area must fit
-  in the caller's argument window; the caller records the area's size
+  in the caller's argument window, then the named parameters bound in
+  the callee's frame (`IR.namedArgs`), in the machine's order (the
+  caller's arguments and the callee's register spills, then its
+  parameter stores); the caller records the area's size
   (`FAct.vaOut`). -/
   | internal {a dst f sig args rest term stk m s u fn fl vs m' m'' blk} :
       resolveCallee gs FL a f = some s → findDef gs s = some (u, fn) → SigFits fn.va fn.sig sig →
       a.evalList FL args = some vs → FL.frame (symOfRef u fn.name) = some fl →
       FL.stackLo + fl.size ≤ frameBase a.sp → fvaSize fn.va (vs.drop fn.params.length) ≤ argWindow →
-      bindParams (slotAddrAt fl (frameBase a.sp)) m fn.params (namedArgs fn.va fn.params.length vs) = some m' →
-      FVaEntry fl (frameBase a.sp) fn.va (vs.drop fn.params.length) m' m'' →
+      FVaEntry fl (frameBase a.sp) fn.va (vs.drop fn.params.length) m m' →
+      bindParams (slotAddrAt fl (frameBase a.sp)) m' fn.params (namedArgs fn.va fn.params.length vs) = some m'' →
       fn.blocks.lookup fn.entry = some blk →
       FCallStep a dst f sig args rest term stk m none
         (.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.zero, a.heap, frameBase a.sp - fl.size, [], 0⟩ blk.body blk.term

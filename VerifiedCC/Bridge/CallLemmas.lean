@@ -634,13 +634,15 @@ theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF
       (∀ b blk, m'.blocks b = some blk → m.blocks b = none → b ∈ bs ∧ (∃ w, blk.kind = .object w) ∧
         blk.owner = .unit ∧ blk.addr = none ∧ blk.alive = true ∧
         ∃ x, ta' b = some x ∧ B - fl.size ≤ x ∧ x + blk.size ≤ B) ∧
-      (∀ s b, σ' s = some b → σ s = some b ∨ b ∈ bs) := by
+      (∀ s b, σ' s = some b → σ s = some b ∨ b ∈ bs) ∧
+      (∀ x, f' x ≠ f x → ∃ s ∈ ps.map (·.1), ∃ d o, fn.slotDecl s = some d ∧ fl.slotOff s = some o ∧
+        B - o ≤ x ∧ x < B - o + d.size) := by
   induction hbp with
   | nil =>
     intro ta f fvs done hI _ _ _ hl haddr _
     cases hl
     refine ⟨f, ta, rfl, hI, MemExt.refl ta _, fun _ _ h => h, haddr, fun _ => rfl, fun _ _ => rfl, .nil,
-      by simp, fun b blk h h' => (by rw [h'] at h; cases h), fun _ _ h => .inl h⟩
+      by simp, fun b blk h h' => (by rw [h'] at h; cases h), fun _ _ h => .inl h, fun _ h => absurd rfl h⟩
   | @cons σ m s t ps v vs d m₂ σ' m' bs hd _ hst _ ih =>
     intro ta f fvs done hI hocc hfresh hnd hl haddr hmap
     simp only [List.map_cons, List.zip_cons_cons] at hl
@@ -673,7 +675,14 @@ theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF
       intro b blk hb; rw [hm₂']; simp only [hI.ne_next hb, ↓reduceIte]; exact hb
     have hext := hea.trans he₁
     have hta_ne : ∀ b, b ≠ m.next → extTa ta m.next (B - o) b = ta b := fun b h => by simp [extTa, h]
-    obtain ⟨f', ta', hbind, hI', he', hold', haddr', hmapeq', hσ', hnd', hL, hN, hσo⟩ :=
+    have hcs : (chunkOf t).size ≤ d.size := by
+      cases hst' with
+      | mk hR _ _ =>
+        cases hR with
+        | blk hb' _ _ hle _ =>
+          rw [hnb] at hb'; cases hb'
+          simpa [newBlock] using hle
+    obtain ⟨f', ta', hbind, hI', he', hold', haddr', hmapeq', hσ', hnd', hL, hN, hσo, hdiff⟩ :=
       ih (ta := extTa ta m.next (B - o)) (f := f₁) (fvs := fvs') (done := done ++ [s]) hI₁
         (by
           intro b blk y hb hal hy
@@ -710,7 +719,7 @@ theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF
     have hsσ : σ' s = some m.next := by
       rw [hσ' s hnd.1]; simp [setSlot]
     refine ⟨f', ta', ?_, hI', hext.trans he', fun b blk hb => hold' b blk (hold₂ b blk hb), haddr',
-      fun x => by rw [hmapeq' x, writeBytes_isSome hw₁ x], ?_, ?_, ?_, ?_, ?_⟩
+      fun x => by rw [hmapeq' x, writeBytes_isSome hw₁ x], ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [chunk_size] at hw₁
       simp only [bindParams, ↓reduceIte, slotAddrAt, ho, Option.map_some, Option.bind_eq_bind,
         Option.bind_some, hw₁, hbind]
@@ -754,6 +763,16 @@ theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF
           exact .inr List.mem_cons_self
         · simp only [hgs, ↓reduceIte] at h; exact .inl h
       · exact .inr (List.mem_cons_of_mem _ h)
+    · intro x hx
+      by_cases e : f' x = f₁ x
+      · rw [e, writeBytes_eq hw₁ x] at hx
+        split at hx
+        · rename_i hin
+          simp only [length_bytesOf] at hin
+          exact ⟨s, List.mem_cons_self, d, o, hd, ho, hin.1, by omega⟩
+        · exact absurd rfl hx
+      · obtain ⟨s', hs', d', o', h1, h2, h3, h4⟩ := hdiff x e
+        exact ⟨s', List.mem_cons_of_mem _ hs', d', o', h1, h2, h3, h4⟩
 
 /-! ### Memories with more blocks -/
 

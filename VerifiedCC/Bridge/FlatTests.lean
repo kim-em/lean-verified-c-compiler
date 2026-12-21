@@ -703,7 +703,7 @@ theorem internal_call_base : ∃ m', (flatLTS [unit1] FL1).step (.run hAct hBody
     none (.run ⟨0, fFun, frame32, 0x20000 - 16, 0x20000 - 16, FTemps.zero, [], 0x20000 - 16 - 32, [], 0⟩ fBody fTerm
       [.internal hAct (some ⟨.cint, ti 0⟩) [hCallE] hTerm] m') :=
   ⟨_, .call (.internal (gs := [unit1]) (FL := FL1) (a := hAct) (s := fSym) (fl := frame32) rfl rfl rfl rfl rfl
-    (by decide) (Nat.zero_le _) rfl .plain rfl)⟩
+    (by decide) (Nat.zero_le _) .plain rfl rfl)⟩
 
 /-- `f` returns into `h`, which resumes with its own stack pointer
 `0x1FFF0`, not `f`'s. -/
@@ -712,7 +712,7 @@ theorem internal_return_sp : ∃ a m, Star (flatLTS [unit1] FL1) (.run hAct hBod
   apply Exists.intro; apply Exists.intro
   refine ⟨?_, ?_, ?_⟩
   · refine Star.silent (.call (.internal (gs := [unit1]) (FL := FL1) (a := hAct) (s := fSym) (fl := frame32) rfl rfl
-      rfl rfl rfl (by decide) (Nat.zero_le _) rfl .plain rfl)) ?_
+      rfl rfl rfl (by decide) (Nat.zero_le _) .plain rfl rfl)) ?_
     refine Star.silent .alloc ?_
     refine Star.silent (.instr rfl) ?_
     refine Star.silent (.instr rfl) ?_
@@ -2342,7 +2342,7 @@ theorem internal_call_unaligned : ∃ m', (flatLTS [unit1] FL1).step (.run { hAc
     none (.run ⟨0, fFun, frame32, 0x10020, 0x10028, FTemps.zero, [], 0x10000, [], 0⟩ fBody fTerm
       [.internal { hAct with sp := 0x10028 } (some ⟨.cint, ti 0⟩) [hCallE] hTerm] m') :=
   ⟨_, .call (.internal (gs := [unit1]) (FL := FL1) (a := { hAct with sp := 0x10028 }) (s := fSym) (fl := frame32)
-    rfl rfl rfl rfl rfl (by decide) (Nat.zero_le _) rfl .plain rfl)⟩
+    rfl rfl rfl rfl rfl (by decide) (Nat.zero_le _) .plain rfl rfl)⟩
 
 /-- ... and at `0x1001F`, whose aligned base `0x10010` cannot hold it, the
 call faults. -/
