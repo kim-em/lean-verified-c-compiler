@@ -384,16 +384,20 @@ theorem Exec.both {R : State → Prop} {s : State} (h₁ : Exec L E log Q s) (h�
     | step _ _ hn₂ => exact .step hp hl fun s' hs => ih s' hs (hn₂ s' hs)
 
 /-- A return to the environment ends what `Exec` can say: its only
-silent steps are undefined. -/
-theorem exec_ret_top {v : Val} {k a m} (h : Exec L E log Q (.ret v k a [] m)) (hw : ¬ Q .wrong) :
-    Q (.ret v k a [] m) := by
+silent steps are undefined, or (a result object that is gone,
+`Step.retOutMemGone`) the environment's violation. -/
+theorem exec_ret_top {v : Val} {k a m} (h : Exec L E log Q (.ret v k a [] m)) (hw : ¬ Q .wrong)
+    (hwe : ¬ Q .envWrong) : Q (.ret v k a [] m) := by
   cases h with
   | done hq => exact hq
   | step hp _ hn =>
     obtain ⟨s', hs⟩ := hp
-    have : s' = .wrong := by cases hs <;> first | rfl | simp_all
-    subst this
-    exact absurd rfl ((hn _ hs).not_wrong hw)
+    have : s' = .wrong ∨ s' = .envWrong := by cases hs <;> first | exact .inl rfl | exact .inr rfl | simp_all
+    rcases this with rfl | rfl
+    · exact absurd rfl ((hn _ hs).not_wrong hw)
+    · cases hn _ hs with
+      | done hq => exact absurd hq hwe
+      | step hp' _ _ => obtain ⟨_, h⟩ := hp'; cases h
 
 /-- **Two postconditions of returns to the environment agree**: if every
 execution from `s` returns with `Q` and every one returns with `R`,
@@ -405,10 +409,10 @@ theorem exec_ret_agree {R : State → Prop} {s : State} (h₁ : Exec L E log Q s
   rcases hc with ⟨hq, hr⟩ | ⟨hr, hq⟩
   · obtain ⟨v, k, a, m, he⟩ := hQ _ hq
     rw [he] at hq hr
-    exact ⟨_, hq, exec_ret_top hr hwR⟩
+    exact ⟨_, hq, exec_ret_top hr hwR fun h => by obtain ⟨_, _, _, _, he⟩ := hR _ h; cases he⟩
   · obtain ⟨v, k, a, m, he⟩ := hR _ hr
     rw [he] at hq hr
-    exact ⟨_, exec_ret_top hq hwQ, hr⟩
+    exact ⟨_, exec_ret_top hq hwQ (fun h => by obtain ⟨_, _, _, _, he⟩ := hQ _ h; cases he), hr⟩
 
 /-! ### The rules with computed values
 

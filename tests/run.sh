@@ -3774,7 +3774,8 @@ assert c(a[ua]) == [("fold", 1, 0, 0)] and c(b[ub]) == [("fold", 1, 1, 0)], (a, 
   python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert r["compilations"] == 2, r' "$out/time.jsonl" \
   && pass "time report: a stale replay recorded before its refusal" || fail "time report: stale replay: $(tail -1 "$out/tls.err")"
 rm -f "$out/time.jsonl"
-# The stage-by-stage timer runs the compiler's stages: its assembly is
+# The stage-by-stage timer runs the compiler's stages, the two prunes
+# at their places included: its assembly is
 # `compileUnit`'s, at each level, with the schedule's counts (at -O1,
 # constant folding's, timed as its own stage, with a.c's counts in its
 # own lean-cc report; none at -O0).
@@ -3788,7 +3789,7 @@ if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -
 rs = [json.loads(l) for l in open(sys.argv[1])]
 own = [{k: o[k] for k in ("pass", "changed", "noChange", "fallback")} for o in json.loads(open(sys.argv[3]).readline())["outcomes"]]
 mid = ["pass:fold"] if sys.argv[2] != "O0" else []
-want = ["lower","checkLowered","linearise","ssa"] + mid + ["checkLinearised","select","prepare","place","emit"]
+want = ["lower","checkLowered","linearise","prune:linearised","ssa"] + mid + ["prune:middle","checkLinearised","select","prepare","place","emit"]
 assert own == ([{"pass": "fold", "changed": 1, "noChange": 1, "fallback": 0}] if mid else []), own
 assert len(rs)==2 and all(r["agrees"] is True and r["outcomes"]==own and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==want and all(type(t["ns"]) is int and t["ns"] >= 0 for t in r["stages"]) for r in rs), rs' \
       "$out/opt-timer.jsonl" "${lvl#-}" "$out/ta.jsonl" && pass "opt-timer $lvl: the compiler's stages, timed, with lean-cc's counts" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
@@ -4301,36 +4302,71 @@ elif has -E -- "knr-merged-cp\.c:2:[0-9]+: error: a call without a prototype of 
   pass "intake: the merged-prototype advice for a call by 6.5.2.2p6's exception names the cast"
 else fail "intake: knr-merged-cp.c: $(head -3 "$out/s1.err")"; fi
 # The advised rewrites: with the prototype first and the definition in
-# prototype form, the character-pointer call needs its cast (without it
-# the frontend refuses the conversion) and the signed-for-unsigned call
-# does not; both rewrites, with the cast where needed, compile and run.
+# prototype form, the character-pointer call needs its cast in C17 (the
+# conversion without it violates 6.5.16.1p1) and the signed-for-unsigned
+# call does not; both rewrites, with the cast where needed, compile and
+# run. Note (2026-12-21 AEDT, PR #978): since the frontend pin a467f1b8
+# (lean-c-frontend#418, the character-pointer rule of ledger 176 (a)) the
+# call without the cast is accepted with the warning
+# conv.char-pointer-sign, as GCC accepts it, and elaborated as the explicit
+# cast, so it compiles and runs like the cast rewrite.
 printf 'static int f(unsigned char *p);\nint main(void) { char c = 0; return f((unsigned char *)&c); }\nstatic int f(unsigned char *p) { return *p; }\n' > "$out/knr-rw-cast.c"
 printf 'static int f(unsigned char *p);\nint main(void) { char c = 0; return f(&c); }\nstatic int f(unsigned char *p) { return *p; }\n' > "$out/knr-rw-nocast.c"
 printf 'static unsigned f(unsigned x);\nint main(void) { return f(1) != 1u; }\nstatic unsigned f(unsigned x) { return x; }\n' > "$out/knr-rw-uns.c"
 rm -f "$out/knr-rw"
 if "$cc" "$out/knr-rw-cast.c" -o "$out/knr-rw" 2>"$out/s1.err" && "$out/knr-rw" \
    && rm -f "$out/knr-rw" && "$cc" "$out/knr-rw-uns.c" -o "$out/knr-rw" 2>>"$out/s1.err" && "$out/knr-rw" \
-   && { "$cc" -fsyntax-only "$out/knr-rw-nocast.c" 2>"$out/s2.err"; [ $? -eq 1 ]; } \
-   && has -E -- "knr-rw-nocast\.c:2:[0-9]+: error: .*\[conv\.incompatible-pointer\]" < "$out/s2.err"; then
-  pass "intake: the advised prototype rewrites compile, the character-pointer one only with its cast (without it, conv.incompatible-pointer at the call)"
+   && rm -f "$out/knr-rw" && "$cc" "$out/knr-rw-nocast.c" -o "$out/knr-rw" 2>"$out/s2.err" && "$out/knr-rw" \
+   && has -E -- "knr-rw-nocast\.c:2:[0-9]+: warning: .*\[conv\.char-pointer-sign\]" < "$out/s2.err"; then
+  pass "intake: the advised prototype rewrites compile and run; the character-pointer call without its cast too, with the warning conv.char-pointer-sign, as GCC"
 else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # Every file in driver-reject/ is refused by the driver's own check after
-# elaboration (Driver/Refusal.lean), for the code its `expect:` line names.
+# elaboration (Driver/Refusal.lean), for the code its `expect:` line
+# names. Issue #980's (driver.alignof-function, driver.alignof-assign,
+# driver.stmt-expr-decl) and issue #997's (driver.stmt-expr-attr) are
+# refused at their one line marked
+# `/* trigger */` and by nothing else (exit 1, one refusal line, then the
+# summary); as gcc's program it exits 0, its trigger asserting GCC's value
+# (a known wrong value of the pinned frontend), and its NEIGHBOUR branch,
+# the closest program the frontend gets right, is accept/NAME-neighbour.c,
+# which includes it and is compared with gcc's program by the accept loop
+# above. Another names its control in its comment.
 for f in "$root"/tests/intake/driver-reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
-  if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
-  elif grep -F -- "[$id]" "$out/dr.err" | grep -F -- "$f" | has -F -- "outside the verified subset"; then
-    pass "intake: the driver refuses $n ($id)"
-  else fail "intake: the driver refuses $n: expected [$id], got: $(head -3 "$out/dr.err")"; fi
+  case $id in driver.alignof-function|driver.alignof-assign|driver.stmt-expr-decl|driver.stmt-expr-attr) strict=1 ;; *) strict=0 ;; esac
+  if [ "$strict" = 0 ]; then
+    if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
+    elif grep -F -- "[$id]" "$out/dr.err" | grep -F -- "$f" | has -F -- "outside the verified subset"; then
+      pass "intake: the driver refuses $n ($id)"
+    else fail "intake: the driver refuses $n: expected [$id], got: $(head -3 "$out/dr.err")"; fi
+    continue
+  fi
+  ln=$(grep -n '/\* trigger \*/' "$f" | cut -d: -f1)
+  case $ln in ''|*[!0-9]*) fail "intake: $n has no single /* trigger */ line"; continue ;; esac
+  rc=0; "$cc" -fsyntax-only "$f" 2>"$out/dr.err" || rc=$?
+  if [ "$rc" = 0 ]; then fail "intake: the driver refuses $n (it was accepted)"
+  elif [ "$rc" = 1 ] && [ "$(wc -l < "$out/dr.err")" = 2 ] && sed -n 2p "$out/dr.err" | has -xF "lean-cc: 1 of 1 C inputs rejected" \
+       && head -1 "$out/dr.err" | grep -F -- "lean-cc: $f:$ln:" | grep -F -- "[$id]" | has -F -- "outside the verified subset"; then
+    pass "intake: the driver refuses $n ($id) at its trigger, line $ln, and nothing else"
+  else fail "intake: the driver refuses $n: expected exit 1 and only [$id] at line $ln, got rc=$rc: $(head -3 "$out/dr.err")"; fi
+  if gcc -w "$f" -o "$out/dr-gcc" 2>"$out/dr-gcc.err" && "$out/dr-gcc"; then
+    pass "intake: $n as gcc's program exits 0 (its trigger has GCC's value)"
+  else fail "intake: $n as gcc's program does not exit 0: $(head -3 "$out/dr-gcc.err")"; fi
+  b=${f##*/}; nb="$root/tests/intake/accept/${b%.c}-neighbour.c"
+  if [ -f "$nb" ] && has -xF "#include \"../driver-reject/$b\"" < "$nb" && has -x '#define NEIGHBOUR 1' < "$nb" \
+     && gcc -w "$nb" -o "$out/dr-nb-gcc" && "$out/dr-nb-gcc"; then
+    pass "intake: $n has its neighbour, accept/${b%.c}-neighbour.c, which as gcc's program exits 0"
+  else fail "intake: $n has no accept/${b%.c}-neighbour.c including it with NEIGHBOUR defined"; fi
 done
 # Every file in driver-accept/ compiles and its program exits with the
-# status its `expect-exit:` line names: GCC 14's, where the host's gcc
-# (11) refuses the program, so the value is written down rather than
-# compared. Units that have several C names of one symbol and do not use
-# __builtin_constant_p are outside the driver's guard for
-# lean-c-frontend#382 (driver.asm-shared-fold), as is glibc's <signal.h>
-# under -std=c17, whose redirections give a symbol two C names.
+# status its `expect-exit:` line names, recorded rather than computed:
+# GCC 14's where the host's gcc (11) refuses the program, and GCC's
+# otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that
+# have several C names of one symbol, as glibc's <signal.h> under
+# -std=c17 does by its redirections, and use __builtin_constant_p are no
+# longer refused for it (lean-c-frontend#382, fixed in the pin); a
+# reference through the other name is still slice.asm-shared.
 for f in "$root"/tests/intake/driver-accept/*.c; do
   n=${f#"$root"/tests/}; want=$(sed -n 's/.*expect-exit: \([0-9]*\).*/\1/p' "$f")
   [ -n "$want" ] || { fail "intake: $n has no expect-exit: line"; continue; }
@@ -4340,15 +4376,9 @@ for f in "$root"/tests/intake/driver-accept/*.c; do
     else fail "intake: $n exits $st, expected $want"; fi
   else fail "intake: $n: $(head -3 "$out/da.err")"; fi
 done
-printf '#include <signal.h>\nint main(void) { return 0; }\n' > "$out/sig.c"
-if "$cc" -std=c17 -fsyntax-only "$out/sig.c" 2>"$out/sig.err"; then
-  pass "intake: <signal.h> under -std=c17 is outside the driver's guard for lean-c-frontend#382"
-else fail "intake: <signal.h> under -std=c17: $(head -3 "$out/sig.err")"; fi
 printf '#include <signal.h>\nint main(void) { return __builtin_constant_p(1); }\n' > "$out/sigcp.c"
 if "$cc" -std=c17 -fsyntax-only "$out/sigcp.c" 2>"$out/sig.err"; then
-  fail "intake: <signal.h> under -std=c17 with __builtin_constant_p must be refused (driver.asm-shared-fold)"
-elif grep -F -- "[driver.asm-shared-fold]" "$out/sig.err" | has -F -- "$out/sigcp.c"; then
-  pass "intake: <signal.h> under -std=c17 with __builtin_constant_p is refused (driver.asm-shared-fold)"
+  pass "intake: <signal.h> under -std=c17 with __builtin_constant_p is admitted (lean-c-frontend#382 fixed)"
 else fail "intake: <signal.h> under -std=c17 with __builtin_constant_p: $(head -3 "$out/sig.err")"; fi
 # A label's address in a static initialiser (lean-c-frontend#283) is
 # refused twice at the object, line 10: for the function it records
@@ -4364,7 +4394,8 @@ else fail "intake: label-address-static.c: expected the owner and item refusals 
 # call's own (Slice.checkVaArgs), at the call, beside whatever else the
 # unit gives, and a definition's message is not a call's. From the loop's
 # run.
-for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 'double', outside the slice" \
+for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has type 'long double', outside the slice" \
+         "variadic-sse-nine:7:slice.call:a call of the variadic function 'printf' passes 9 arguments of class SSE; the slice passes at most 8, all in registers" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
          "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes at most 22" \
          "variadic:6:slice.function:the function 'first' has a variadic definition; variadic definitions are a later slice"; do
@@ -4401,6 +4432,31 @@ nr_refused() {  # NAME SOURCE (with backslash escapes, printf %b)
   elif has -F -- "[slice.noreturn-attribute]" < "$out/s1.err"; then pass "intake: $1 is refused (slice.noreturn-attribute)"
   else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
 }
+# Since lean-c-frontend d2e1ee7 (#379, in the pin since a467f1b8, PR
+# #978) the frontend records only the noreturn GCC 14 applies: where GCC
+# ignores the promise, so does the frontend, with GCC's warning, and the
+# unit has no promise to refuse. Such a unit is admitted; GCC (the host's)
+# warns the same, and a program with a main exits as GCC's does.
+nr_ignored() {  # NAME SOURCE (with backslash escapes, printf %b)
+  printf '%b' "$2" > "$out/nr-ign.c"
+  if ! "$cc" -fsyntax-only "$out/nr-ign.c" 2>"$out/s1.err"; then
+    fail "intake: $1 must be admitted (the frontend ignores the promise, as GCC does): $(head -3 "$out/s1.err")"; return
+  fi
+  if ! has "ignoring attribute 'noreturn'" < "$out/s1.err"; then
+    fail "intake: $1: the frontend does not say it ignores the promise: $(head -3 "$out/s1.err")"; return
+  fi
+  if ! gcc -fsyntax-only "$out/nr-ign.c" 2>&1 | has -E "ignoring attribute .{1,3}noreturn"; then
+    fail "intake: $1: GCC does not ignore the promise here"; return
+  fi
+  if grep -q 'int main' "$out/nr-ign.c"; then
+    rm -f "$out/nr-ign-l" "$out/nr-ign-g"
+    if "$cc" "$out/nr-ign.c" -o "$out/nr-ign-l" 2>"$out/s1.err" && gcc -w "$out/nr-ign.c" -o "$out/nr-ign-g"; then
+      local l=0 g=0; "$out/nr-ign-l" || l=$?; "$out/nr-ign-g" || g=$?
+      [ "$l" = "$g" ] && pass "intake: $1 is admitted, the promise ignored as GCC does (exit $l, as GCC's)" \
+        || fail "intake: $1: exits $l, GCC's program $g"
+    else fail "intake: $1: does not build: $(head -3 "$out/s1.err")"; fi
+  else pass "intake: $1 is admitted, the promise ignored as GCC does"; fi
+}
 nr_admitted() {  # NAME SOURCE (with backslash escapes, printf %b)
   printf '%b' "$2" > "$out/nr-attr.c"
   if "$cc" -fsyntax-only "$out/nr-attr.c" 2>"$out/s1.err"; then pass "intake: $1 is admitted"
@@ -4410,18 +4466,18 @@ for a in pure const returns_twice malloc warn_unused_result 'alloc_size(1)' 'all
   nr_refused "noreturn after $a" "int *g(int n) __attribute__(($a, noreturn));\n"
   nr_refused "noreturn before $a" "int *g(int n) __attribute__((__noreturn__, $a));\n"
 done
-nr_refused "a redeclaration with pure of a noreturn function" "int g(void) __attribute__((__pure__));\nint g(void) __attribute__((noreturn));\n"
+nr_ignored "a redeclaration with pure of a noreturn function" "int g(void) __attribute__((__pure__));\nint g(void) __attribute__((noreturn));\n"
 nr_refused "a redeclaration with const of a _Noreturn function" "_Noreturn int g(void);\nint g(void) __attribute__((const));\n"
 nr_refused "noreturn in a type position" "int (__attribute__((noreturn)) *f(void));\n"
-nr_refused "pure before a structure body in the declaration" "__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\n"
-nr_refused "noreturn on the built-in abs (const)" "__attribute__((noreturn)) int abs(int);\nint main(void) { return abs(-1) != 1; }\n"
+nr_ignored "pure before a structure body in the declaration" "__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\n"
+nr_ignored "noreturn on the built-in abs (const)" "__attribute__((noreturn)) int abs(int);\nint main(void) { return abs(-1) != 1; }\n"
 nr_refused "_Noreturn on the built-in strlen (pure)" "_Noreturn unsigned long strlen(const char *);\n"
-nr_refused "noreturn on the explicit built-in __builtin_abs (const)" "int __builtin_abs(int) __attribute__((noreturn));\nint __builtin_abs(int x) { return x < 0 ? -x : x; }\nint main(int argc, char **argv) { return __builtin_abs(-argc) != argc; }\n"
-nr_refused "pure beside a compound literal under sizeof in an array bound" "int g(void) {\n  int f(int a[sizeof ((int){0})]) __attribute__((pure));\n  return f(0);\n}\nint f(int *a) __attribute__((noreturn));\nint f(int *a) { return 4; }\nint main(void) { return g() != 4; }\n"
-nr_refused "pure beside a statement expression under __typeof__" "int g(void) {\n  int f(__typeof__(({ 0; })) a) __attribute__((pure));\n  return f(0);\n}\nint f(int a) __attribute__((noreturn));\nint f(int a) { return 4; }\nint main(void) { return g() != 4; }\n"
-nr_refused "pure before a compound literal in an array bound, inside brackets only" "int g(void) {\n  __attribute__((pure)) int a[sizeof (int){0}], f(void);\n  return f() + (int)sizeof a;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 20; }\n"
-nr_refused "pure before a union body in the declaration" "__attribute__((pure)) union U { int x; } *f(void);\nunion U *f(void) __attribute__((noreturn));\n"
-nr_refused "pure before a compound literal in an initialiser" "int g(void) {\n  __attribute__((pure)) int n = (int){0}, f(void);\n  return f() + n;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 4; }\n"
+nr_ignored "noreturn on the explicit built-in __builtin_abs (const)" "int __builtin_abs(int) __attribute__((noreturn));\nint __builtin_abs(int x) { return x < 0 ? -x : x; }\nint main(int argc, char **argv) { return __builtin_abs(-argc) != argc; }\n"
+nr_ignored "pure beside a compound literal under sizeof in an array bound" "int g(void) {\n  int f(int a[sizeof ((int){0})]) __attribute__((pure));\n  return f(0);\n}\nint f(int *a) __attribute__((noreturn));\nint f(int *a) { return 4; }\nint main(void) { return g() != 4; }\n"
+nr_ignored "pure beside a statement expression under __typeof__" "int g(void) {\n  int f(__typeof__(({ 0; })) a) __attribute__((pure));\n  return f(0);\n}\nint f(int a) __attribute__((noreturn));\nint f(int a) { return 4; }\nint main(void) { return g() != 4; }\n"
+nr_ignored "pure before a compound literal in an array bound, inside brackets only" "int g(void) {\n  __attribute__((pure)) int a[sizeof (int){0}], f(void);\n  return f() + (int)sizeof a;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 20; }\n"
+nr_ignored "pure before a union body in the declaration" "__attribute__((pure)) union U { int x; } *f(void);\nunion U *f(void) __attribute__((noreturn));\n"
+nr_ignored "pure before a compound literal in an initialiser" "int g(void) {\n  __attribute__((pure)) int n = (int){0}, f(void);\n  return f() + n;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 4; }\n"
 nr_refused "noreturn on the built-in realloc (alloc_size, warn_unused_result)" "__attribute__((noreturn)) void *realloc(void *, unsigned long);\n"
 nr_refused "_Noreturn on the explicit built-in __builtin_realloc" "_Noreturn void *__builtin_realloc(void *, unsigned long);\n"
 nr_refused "noreturn through a typedef name with warn_unused_result" "typedef int Fn(void) __attribute__((warn_unused_result));\nFn f __attribute__((noreturn));\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
@@ -4430,8 +4486,8 @@ nr_refused "noreturn through __typeof__ of a pure function" "int orig(void) __at
 nr_refused "noreturn through __typeof__ of realloc" "void *realloc(void *, unsigned long);\n__typeof__(realloc) f __attribute__((noreturn));\n"
 # Feature queries on noreturn or a conflicting attribute: the frontend's
 # answer can differ from GCC's, hiding a conflict or adding a promise.
-nr_refused "a conflict selected by __has_attribute(pure)" "#if __has_attribute(pure)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
-nr_refused "a conflict selected by __has_attribute(__pure__)" "#if __has_attribute(__pure__)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\n"
+nr_ignored "a conflict selected by __has_attribute(pure)" "#if __has_attribute(pure)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
+nr_ignored "a conflict selected by __has_attribute(__pure__)" "#if __has_attribute(__pure__)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\n"
 nr_refused "a conflict selected by __has_c_attribute(gnu::pure)" "#if __has_c_attribute(gnu::pure)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\n"
 nr_refused "a promise selected by __has_c_attribute(noreturn)" "#if __has_c_attribute(noreturn)\n__attribute__((noreturn)) int f(void);\n#endif\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
 nr_refused "a promise selected by __has_attribute(noreturn) == 1" "#if __has_attribute(noreturn) == 1\n__attribute__((noreturn)) int f(void);\n#endif\nint f(void) { return 7; }\n"

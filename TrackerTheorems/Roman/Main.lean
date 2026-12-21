@@ -44,7 +44,7 @@ theorem main_spec (hLp : PLink L E u bp bc) (hL : RmLink L u bl) (hrr : L.resolv
     (hW : ∀ c, PutW c → W c) (log₀ : List Event) (m₀ : Mem) (hok₀ : MemOK m₀) (hext₀ : ExtInv L E u pcFty m₀)
     (hpb₀ : PBlocks u bp bc m₀) (hrm₀ : RmBlock u rb m₀) (hlb₀ : LetBlock bl m₀)
     (hP : ∀ p, WritesPre output p → P (log₀ ++ p))
-    (hk : ∀ evs m k (a : Act), Writes output evs → a.fn = mainDecl → MemOK (m.freeAll k.scopes) →
+    (hk : ∀ evs m k (a : Act), Writes output evs → a.fn = mainDecl → a.resDest = none → MemOK (m.freeAll k.scopes) →
       Reach (openLTS L E) (fun c => P c.2) W Q (.ret (.int 0) k a [] m, log₀ ++ evs)) :
     Reach (openLTS L E) (fun c => P c.2) W Q
       (.stmt mainBody.body (.endBlock [] .stop) (Act.start u mainDecl mainBody) [] m₀, log₀) := by
@@ -176,7 +176,7 @@ theorem main_spec (hLp : PLink L E u bp bc) (hL : RmLink L u bl) (hrr : L.resolv
     · obtain ⟨blk, hb', hok'⟩ := hi₁₀.ci; exact ⟨blk, hb', hok'.2.1⟩
     · obtain ⟨blk, hb', hok'⟩ := hi₁₀.cl; exact ⟨blk, hb', hok'.2.1⟩
     · obtain ⟨blk, hb', hok'⟩ := hi₁₀.csh; exact ⟨blk, hb', hok'.2.1⟩
-  have hfin := hk _ _ (.seq [.ret (some (cK 0 r₂))] (.endBlock (List.range' b 6) (.endBlock [] .stop))) (mA u b) hw rfl
+  have hfin := hk _ _ (.seq [.ret (some (cK 0 r₂))] (.endBlock (List.range' b 6) (.endBlock [] .stop))) (mA u b) hw rfl rfl
     (by simpa [Cont.scopes] using hi₁₀.ok.freeAll_alive (List.nodup_range' ..) hal₁₀)
   simp only [List.append_assoc] at hPc hfin ⊢
   exact reach_of_rule (fun h => exec_nullSeq (exec_ret rfl h)) hPc hfin

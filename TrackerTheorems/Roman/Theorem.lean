@@ -49,7 +49,7 @@ def facts : Top.Facts program outputS where
   start _ _ _ _ _ _ hm hok hops hr := mainPre_start hm hok hops hr
   main o A _ log₀ _ _ _ hpre hok hW hP hk :=
     main_spec (link_pu o A) (link_rm o) (resolve_rm o) hW log₀ _ hok hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2
-      (fun p hp => hP p (outputS_toList ▸ hp)) fun evs m k a hw ha hok₂ => hk evs m k a (outputS_toList ▸ hw) ha hok₂
+      (fun p hp => hP p (outputS_toList ▸ hp)) fun evs m k a hw ha hd hok₂ => hk evs m k a (outputS_toList ▸ hw) ha hd hok₂
 
 /-! ### The theorem -/
 
