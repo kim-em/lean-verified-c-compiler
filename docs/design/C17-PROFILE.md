@@ -258,14 +258,26 @@ of `Value.lean`, `Float.lean`, `Complex.lean` and `Mem.lean` (`objSize`,
 3*) into a new module `VerifiedCCSpec/C/Layout.lean` (imports
 `LeanCFrontend.Ast.Program` only), unrenamed and with their behaviour
 unchanged; `Mem.lean` imports it. PR 3b adds to it `ObjType`,
-`DeclTy`, the enum-aware layout, `Sub`, `Leaf` and the type-level
+`DeclTy`, the enum-aware layout (`typedSize`), `Sub`, `Leaf` and the type-level
 attributes below; the block-level forms (`Block.ConstAt` and the
 others) depend on `Block` and go with it in `Mem.lean`. The typed attributes size
 an enumerated member through a new enum-aware layout that reads
 `ObjType.enums` (the compatible integer type, 6.7.2.2p4); `layoutSize`
-keeps giving no size for `.enum`. `Subobject.lean` keeps its computable `subobject` and
+keeps giving no size for `.enum`. `typedSize` sizes a complex type by
+the target's complex layout, as `objSize` and `sizeof` do (`layoutSize`'s
+twice the real type's size is the padding rules' view; the two agree on
+x86-64 but not on every `Target`), so that every size `objSize` gives,
+`typedSize` gives too. An atomic type has its recorded size only once
+its base has a size: an atomic type whose base is never completed
+records size 0 (lean-c-frontend `docs/AST.md`, *Atomic types*, which
+also gives it its base's size once the base is completed) and is
+incomplete, as its base is (6.2.5p1, p22; 6.7.2.4), so it is no
+complete declaration for an environment object. `Subobject.lean` keeps its computable `subobject` and
 `bfSubobject` for the initialisation steps; an untrusted lemma ties them
-to the relation `Sub` below.
+to the relation `Sub` below (`sub_of_subobject_root`,
+`sub_of_bfSubobject_root`, `VerifiedCC/Proof/CStep/Sub.lean`): the
+subobject `subobject` finds is the `Sub` subobject at the same path,
+offset and type.
 
 
 ### 4.2 The declared type
@@ -326,9 +338,11 @@ structure Block where
   occurrence, chunks of one subobject copied separately reunite, and an
   object assembled from halves of two copies has two, taking the
   run-by-run check. Representation only: every allocation sets `fun _ =>
-  none`, and no rule reads or sets it until the PR that enforces 6.5p7
-  (coordinator ruling on Q3). -/
-  eff : Nat → Option (ObjType × Nat × Nat)
+  none` (the field's default; `InitMem.noEff` states that the initial
+  memory holds no stored tag: a declared object's effective type is its
+  declared type, 6.5p6, which `ty` records), and no rule reads or sets
+  it until the PR that enforces 6.5p7 (coordinator ruling on Q3). -/
+  eff : Nat → Option (ObjType × Nat × Nat) := fun _ => none
 ```
 
 `Mem.alloc` takes all of them, with no defaults: its signature after
@@ -366,11 +380,18 @@ One relation describes where the subobjects of an object of type `O.type`
 and `n` bytes are, with the qualifiers each inherits (6.5.2.3p3: a member
 of a qualified structure or union has the qualified type; 6.7.3p9:
 qualifying an array type qualifies its elements), and `Leaf` gives
-the leaves: the scalar and bit-field subobjects of `Sub`, plus explicit
+the leaves: the scalar subobjects of `Sub` and the named bit-fields of
+its structure and union subobjects (`Leaf.bitField`; a bit-field is no
+`Sub` subobject, its containing aggregate is), plus explicit
 representation witnesses for padding and for the bits of a union that a
-shorter alternative leaves uncovered, so every in-bounds bit has at
-least one leaf (6.2.6.1p4, p6, p7) and no universal qualifier check
-holds vacuously inside the object:
+shorter alternative leaves uncovered, so every bit of the type's own
+bytes, and of each whole flexible array element past them, has at least
+one leaf (6.2.6.1p4, p6, p7; the bytes past both the type's own and the
+last whole element have none, except the reserved byte of a type of no
+bytes, `Leaf.tail`) and no universal qualifier check holds vacuously
+inside the object. The domain is the types C17 defines: a structure or
+union with no named member (GNU's `union { unsigned :31; }`, undefined
+by 6.7.2.1p8) has bytes with no leaf.
 
 ```lean
 /-- `Sub O n path o t q`: the object of type `O.type` and size `n` has,
@@ -427,8 +448,43 @@ type has a size it is `[o, o + size)` from the `Sub` witness's offset
 `o`; for a flexible array member (an incomplete array type, which
 `objSize` does not size, 6.7.2.1p18) it runs from `o` to the end of the
 containing allocation, `n`, rounded down to whole elements, as `famElem`
-admits them. That extent is the object's storage; the bound of pointer
+admits them (for one deeper in a union, to the end of its structure,
+`famElemIn`). The rounding assumes a positive element size: GNU's
+`struct { int n; int a[][0]; }` (a zero-size element, which 6.7.6.2p1
+excludes) has an element at every index, all of no bytes, so they give
+no leaf and the extent is empty. That extent is the object's storage; the bound of pointer
 arithmetic is a separate datum (section 8).
+
+`famElem` admits the elements that fit in the block, and for an
+incomplete array deeper than a member of the object (a flexible array
+member of a structure that is a union's member) `famElemIn` admits
+those that also fit in that structure's own size. For a flexible
+array member this is more defined than 6.7.2.1p18: there the
+replacement array may not make the structure larger than the object, so
+`struct { long n; char a[]; }` in 9 bytes has an `a[0]` whose address
+may be formed but which may not be accessed, while here it is a stored,
+accessible element (GCC's layout of the member). A structure with a
+flexible array member that is a union's member (6.7.2.1p3 allows it) has
+no elements past its own size (those within it are elements: the
+replacement array fits there): a model choice, since a union's
+representation leaf for a bit past an alternative would otherwise
+compete with the elements' qualifiers at every depth of unions; such a
+union is written through as through its other members. An unnamed
+bit-field is no alternative of a union for its representation leaves:
+the model treats its bits as padding, as 6.7.2.1p12's footnote
+describes it, and 6.7.9p9 leaves unnamed members out of
+initialisation, so `union { const unsigned c; unsigned :0; }` is
+`const` at every bit of `c` (memory locations treat it separately,
+3.14). The leaf of a
+byte past the type's size (`Leaf.tail`) is only for a type of no bytes,
+the reserved byte of section 4.5's zero-size VLA. So every bit of the
+type's own bytes has a leaf, and so does every bit of each whole
+flexible element past them; a byte past both the type's own bytes and
+the last whole element (a partial trailing element's, outside the
+structure's own padding) has none, and no attribute holds there. The block-level forms (`Block.ConstAt` and the
+others) hold only for bytes of the block, so a declared type larger than
+its block (an environment object's, sized by a declaration the
+size-premises cannot size) says nothing past it.
 
 The attributes are what holds **of every leaf covering a bit** (the
 same reading as `PadAt`: in a union, a byte of a `const` member is also
@@ -440,9 +496,13 @@ and is undefined, 6.7.3p6), and volatility of an access on the bits it
 reads or writes:
 
 ```lean
-def ConstAt (O : ObjType) (n j k : Nat) : Prop := ∀ p o t q, Leaf O n j k p o t q → q.const
-def VolatileAt (O : ObjType) (n j k : Nat) : Prop := ∀ p o t q, Leaf O n j k p o t q → q.volatile
-def AtomicAt (O : ObjType) (n j : Nat) : Prop := ∀ k p o t q, Leaf O n j k p o t q → ∃ b s a, t.ty = .atomic b s a
+def HasLeaf (O : ObjType) (n j k : Nat) : Prop := ∃ p o t q, Leaf O n j k p o t q
+def ConstAt (O : ObjType) (n j k : Nat) : Prop :=
+  HasLeaf O n j k ∧ ∀ p o t q, Leaf O n j k p o t q → q.const = true
+def VolatileAt (O : ObjType) (n j k : Nat) : Prop :=
+  HasLeaf O n j k ∧ ∀ p o t q, Leaf O n j k p o t q → q.volatile = true
+def AtomicAt (O : ObjType) (n j : Nat) : Prop :=
+  (∃ k, HasLeaf O n j k) ∧ ∀ k p o t q, Leaf O n j k p o t q → ∃ b s a, t.ty = .atomic b s a
 /-- A memory location (3.14) of the object, as its designation (the
 path of members and indices) and the bits it covers in each byte: a
 scalar leaf, an atomic object as a whole (aggregates included, a model
@@ -452,19 +512,24 @@ nonzero-width bit-field member on its own. Two union bit-fields over
 the same bytes are two locations; how accesses to overlapping
 alternatives conflict (5.1.2.4p4) is the concurrency milestone's
 (#149). -/
-inductive MemLoc (O : ObjType) (n : Nat) : List Nat → Nat → Nat → (Nat → BitVec 8) → Prop
+inductive MemLoc (O : ObjType) (n : Nat) : List SubobjectStep → Nat → Nat → Prop
 ```
+
+(`MemLoc O n path j k`: bit `k` of byte `j` lies in the location
+designated by `path`.) Each attribute also asks for a leaf: a bit with
+none (a type with no layout) would otherwise be `const`, volatile and
+atomic vacuously.
 
 and the block-level forms, with the untyped case:
 
 ```lean
 def Block.ConstAt (blk : Block) (j k : Nat) : Prop :=
-  match blk.ty with | .declared O => C.ConstAt O blk.size j k | .untyped | .unknown => False
+  match blk.ty with | .declared O => j < blk.size ∧ C.ConstAt O blk.size j k | .untyped | .unknown => False
 /-- The bits `mask j` of each byte `j` in `[off, off + n)` may be written
 (`mask j = 255` for a byte store, the field's bits for a bit-field). -/
 def Block.WritableAt (blk : Block) (off n : Nat) (mask : Nat → BitVec 8) : Prop :=
   blk.kind = .object true ∧ ∀ j k, off ≤ j → j < off + n → (mask j).getLsbD k → ¬ blk.ConstAt j k
--- likewise Block.VolatileAt, Block.AtomicAt, Block.MemLoc
+-- likewise Block.VolatileAt, Block.AtomicAt, Block.MemLoc, each for a byte j < blk.size
 ```
 
 These are `Prop`s defined by inductive relations, so no fuel is needed,
@@ -669,12 +734,12 @@ other than the one last stored) waits for a further rule (section 8):
 | string literal (`StrBlock`) | `T[N]`, `T` the literal's element type (6.4.5p6) | `mergeable` once strings PR-A has introduced it; until then `object false`, as today |
 | `__func__` | `const char[N]` (6.4.2.2p1) | `object true`, read-only through `ConstAt`; never `mergeable` |
 | automatic object, parameter (`AllocLocals`, `BindParams`) | its type | `object true` |
-| compound literal at block scope (`Red.litStart*`) | its type | `object true` (a `const` one read-only by `ConstAt`) |
+| compound literal at block scope (`AllocLocals`, the frontend's synthetic local; `Red.litStart*` evaluates it) | its type | `object true` (a `const` one read-only by `ConstAt`) |
 | compound literal at file scope (a synthetic static object of the frontend) | its type | `mergeable` if its type is `const` or an array of `const` elements (6.5.2.5p7), once the frontend marks such objects and strings PR-A has introduced `mergeable`; else `object true` |
 | VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5); the block's extent stays `vlaBytes`, at least one byte: GNU's zero-size `int a[n][0]` keeps its reserved byte, with a leaf of its own carrying the element type's `const` (as `vlaKind` reads it) and never `volatile`, as on main | `object true` |
 | `alloca`, argument strings and the `argv` array (`Mem.allocArg`) | `untyped` | `object true` |
 | an environment announcement (`EnvOps.alloc`), which can denote a fresh allocation or an existing foreign static | `unknown`, like the environment's static storage (`EnvOps` sees no contract classification; that mechanism is the 6.5p7 PR's) | `object true` |
-| a variadic call's register save and overflow areas (`CallStep.internalVa`, kept by Quake's variadic definitions, section 9) | `untyped` | `object true` |
+| a variadic call's register save and overflow areas (`CallStep.internalVa`, kept by Quake's variadic definitions, section 9, and docs/design/ABI-MATCH.md §8's note of 2026-12-20) | `untyped` | `object true` |
 | environment's private static storage (`EnvStatic`) | `unknown` | as today: `object true`, or `object false` for read-only storage |
 | TLS instances (#156) | their template's type | `object true` |
 | IR slots (`AllocSlots`) and IR parameters (both IRs' `BindParams`) | the source object's type, copied by lowering (replaces `SlotDecl.writable`), with `ObjType.unit` the unit of the function owning the storage: for a parameter, the resolved callee's, passed into parameter binding, since a call binds parameters before it builds the activation; so the C/IR memory equality holds at any link index | `object true` |
@@ -754,18 +819,22 @@ bits of several, and no correlation is lost. `Mem` gets one counter,
    holds as determinate); untouched `.fill` bits keep their identity. A
    partial write into a pointer fragment keeps the fragment's bits under
    its block's placement for a live block (and exposes it, as
-   `Mem.BFWrite` does today), and gives a dead block's fragment fresh
-   `.fill` identities (6.2.4p2).
+   `Mem.BFWrite` does today), and for a dead block's fragment as
+   `Mem.BFWrite` does since C2a of the indeterminate-read fix
+   (`Mem.ExposeFrags.fragDead`): the address is resolved before deciding
+   which untouched bits need a fill.
 3. *Loads keep determinacy.* `Decode.indet` and `intAByte` return the
    bytes as they are, except a pointer fragment in a scalar read that is
    not a whole pointer: a live block's becomes its concrete address
    byte, with today's exposure (an integer read exposes; a pointer-typed
-   read of a partly indeterminate pointer only reveals), and a dead
-   block's becomes indeterminate bits, as this branch's main's
-   `intAByte` makes it `.undef` (fresh identities, from
-   `Mem.undefNext`), unless #267's representation read rule applies
-   first. A value read from a partly determinate byte is a
-   `Val.mixed` of those bytes.
+   read of a partly indeterminate pointer only reveals), and so does a
+   dead block's, under the block's recorded or first revealed address
+   (`Mem.RevealDead`, since C2a of #267's indeterminate-read fix), so a
+   wide load mixing such a fragment and an unresolved byte keeps the
+   fragment's integer byte in its `Val.mixed`; fresh identities (from
+   `Mem.undefNext`) are only for bytes that stay unresolved, such as a
+   fragment of a pointer into a missing block. A value read from a
+   partly determinate byte is a `Val.mixed` of those bytes.
 4. *Value stores and copies.* Storing a value (`encode`) keeps the known
    bits and the mask of the bytes it copies (padding follows
    `PadStore`, as on main, 6.2.6.1p6) and gives its `.indet` bits fresh
@@ -800,9 +869,9 @@ it.
   as 0 in one place and 1 in another. A fragment `frag p i` has the bits
   of byte `i` of `p`'s address (a live block not yet placed is placed
   by the comparison, revealed without exposure; a dead block uses its
-  kept `blk.addr`, or, if it was never placed, one base address for
-  the block chosen with the valuation, a second component `α : BlockId
-  → Nat` beside `ν`, each fragment's pointer offset applied), so fragments and
+  kept `blk.addr`, or, if it was never placed, the address
+  `Mem.RevealDead` records at the comparison; each fragment's pointer
+  offset applied, `Mem.fragAddr`), so fragments and
   integer bytes compare by bits; the comparison makes no scalar use of a
   dangling pointer valid. A strong compare-exchange over never-written
   padding may then fail once, a representation mismatch (not a weak
@@ -1119,7 +1188,7 @@ final head. PR 1 (#228) and PR 2 (#232) have landed.
 | PR | Content | Waits for | Proof impact |
 |---|---|---|---|
 | 3a | `Layout.lean`: the layout definitions moved unchanged (section 4.1) | approval | none: no definition changes, only its module; the mutants and docs that name the old files are repointed |
-| 3b | `ObjType`, `DeclTy`, `Block.ty`, `Block.eff` (the field only); `Sub`, `Leaf`, the attributes (`ConstAt`, `VolatileAt`, `AtomicAt`, `MemLoc`) and their `Block` forms; the enum-aware layout; `Mem.alloc` with the PR 3b signature of section 4.2 (`ty`, `kind`, `owner` and `regLike` with no defaults), every allocation site setting `ty` as section 4.5 says, with the kinds as on main; IR slots and parameters carry `ty`; the untrusted lemma tying `subobject` and `bfSubobject` to `Sub`. No rule reads `ty` yet | PR 3a | medium, mechanical: every `Mem.alloc` call and `Block` literal; the C/IR memory equality needs equal `ty` at matching allocations, hence the IR's `ty` here |
+| 3b | `ObjType`, `DeclTy`, `Block.ty`, `Block.eff` (the field only); `Sub`, `Leaf`, the attributes (`ConstAt`, `VolatileAt`, `AtomicAt`, `MemLoc`) and their `Block` forms; the enum-aware layout; `Mem.alloc` with the PR 3b signature of section 4.2 (`ty`, `kind`, `owner` and `regLike` with no defaults), every allocation site setting `ty` as section 4.5 says, with the kinds as on main; IR slots carry their declared type (`SlotDecl.type`) and each function its unit's tables (`Func.tables : ObjTables`), so `AllocSlots` and `BindParams` allocate with the `ty` the C rules give (the lowering's `SlotsOK` and `ParamOK` gain the type's equality); the untrusted lemma tying `subobject` and `bfSubobject` to `Sub`. No rule reads `ty` yet | PR 3a | medium, mechanical: every `Mem.alloc` call and `Block` literal; the C/IR memory equality needs equal `ty` at matching allocations, hence the IR's `ty` here |
 | 3c | writability per bit (section 4.4): `Block.WritableAt` replaces `isWritable` in every rule that modifies bytes through an lvalue or a library call and in the permission checks, initialisation excepted (section 4.4, 6.7.9p11: `const int x = 1;` is written by its initialiser); the `va_start`, `va_end`, `va_copy` and `va_arg` rules check only the bytes each writes (`va_arg` writes the four bytes of `gp_offset` or `fp_offset`, or the pointer `overflow_arg_area`, and fails on those bytes alone); `objKind`, `localKind` and `vlaKind` go; `SlotDecl.writable` goes (the slot's `ty` says it); `StartBlock.writable` restated per byte; the zero-length copy's constness rule; the contract view of a block (`Block.shKind`, `SharedView.blocks`) projected so that a block `const` by its declared type is still read-only to a contract once its kind is `object true` | PR 3b | medium: the users of `isWritable` in the bridge and the lowering proofs; the store simulation matches `WritableAt` of equal blocks |
 | 3d | volatility per bit: `Block.VolatileAt` replaces #162's `Block.volatile` ranges in `VolTouch`, `BFTouch`, the asm write-back, the `va_list` accesses and the allocation premises; separately, the aggregate rule replacing `RedUB.volAgg`, judged by the designated object's qualifiers and, with the designation lost, over the typed `Sub` candidates (section 4.4), not by `VolatileAt`; the field goes, and with it the IR's `SlotDecl.volatile` (the slot's type says it) and `TlsInstance.image`'s equality of ranges, replaced by the instance's `ty` equal to its template's (which 3b adds); the latent over-strict cases listed by rule and fixture | PR 3b | medium: the range users and the allocation premises (`InitBlock`, `StrBlock`, `EnvStatic`) |
 | 3e | inherited qualifiers in initialisation (section 4.4: `pathQuals`, the volatile prefill mask and the fresh flag, re-entry, `initZeroSplit` over structures and unions, `Step.initAggV`), the intake's masked-initialiser refusal | PR 3d | medium: `C.initPre`, `Lower.initPreL` and `SimStmtMain` |
@@ -1230,40 +1299,42 @@ each:
   (oracle-readable `.indet` bits), the lift's committed valuation and a
   contract `pre` committing `.fill` bits;
 - scalar CAS operands read through #267's indeterminate-read fix first;
-- the identities of a lost dead fragment's bits and their order with
-  #267's representation read;
+- the identities of the bits of a fragment that stays unresolved
+  (`Mem.intByte` gives `none`; rule 3 of section 5.1);
 - `c17-143` (#514): a byte `Red.memcpy` copied from a live pointer's
   fragment (or a later copy of such a byte) into storage outside any pointer object or pointer subobject
   (character data, or an `unsigned`, a `_Bool` or a `float` copied into
   directly) keeps the
   value C17 gives it (6.2.6.1p4, 7.24.1p3) after the pointee's lifetime
-  ends (today it is lost while the byte still holds the fragment, once
-  the fragment's pointer, normalised, is into a dead block). C2 of #267's indeterminate-read fix gives it that value
-  (docs/design/CHOICE-ORACLE.md, section 9) before PR 4, on the
-  character, `_Bool`, wider integer and floating loads (every decode
-  through `Mem.intBytes`; floating objects and loads are in the
-  compiler's default intake since #692 S3b, reached through a structure's floating
-  member, so C2 must cover them too (`SemTestsLostFrag.float_dead`,
-  `double_dead`); a resolved `_Bool` byte
-  of 0 or 1 decodes, any other still fails `Decode.bool`'s check) and on
-  the boundary reads (`Mem.ReadOK`,
+  ends. C2 of #267's indeterminate-read fix gives it that value
+  (docs/design/CHOICE-ORACLE.md, section 9, lists the paths) before
+  PR 4: C2a on the loads that decode through `Mem.intBytes` and on the
+  boundary reads that run `ExposeFrags` (`Mem.ReadOK`,
   `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`,
-  `Mem.SnapOK`). PR 4 carries C2's fixed byte forward on all of them:
-  rule 3 of section 5.1 keeps it for the load ("unless #267's
-  representation read rule applies first"), and the *Boundaries*
+  `ToAbi.agg`, for the bytes that survive its `PadStore`; the scalar
+  loads pinned by `SemTestsLostFrag.lost_frag_dead`, `wide_dead`,
+  `float_dead`, `double_dead`, `bool_dead_invalid`, and `ReadOK` by
+  `bnd_read_only`),
+  C2b on `Mem.SnapOK`, `SharedView.byte` and `byteView`
+  (`snap_unplaced_any` pins the snapshot gap until then; for
+  `byteView`, only the bytes the argument must preserve, not padding
+  `PadStore` may replace, C17 6.2.6.1p6, with the dead block kept out of
+  its pointer provenance). PR 4 carries C2's fixed byte forward on all of them:
+  rule 3 of section 5.1 keeps it for the load (its dead fragment
+  "under the block's recorded or first revealed address"), and the *Boundaries*
   provision of section 5.2 keeps it at the boundary, provided PR 4
   resolves the C2 byte under the run's placement before applying that
   provision's "any byte agreeing with the determinate bits", so that
-  all eight bits are constrained on each listed path, `Mem.SnapOK` included; PR 4's regressions check both.
-  `SemTestsLostFrag.lost_frag_dead` and `bnd_read_any` pin main's loss
-  until C2;
+  all eight bits are constrained on each listed path, `Mem.SnapOK` included (for `ToAbi.agg`, on the bytes that survive `PadStore`; a padding byte keeps the freedom 6.2.6.1p6 gives it); PR 4's regressions check both;
 - the regressions found in review (the dead-fragment orders, a byte
   that is `.int` today against `.indet`, scalar CAS with `.fill` and
   with `.indet` bits, oracle-readable against genuinely indeterminate
   bytes, `ReprSame` and the write-back's copy relation
   tested directly);
-- when a dead, never-placed block's address used by `ReprSame` becomes
-  fixed, consistent with `Mem.Consistent`;
+- carrying `ReprSame`'s reveal of a dead, never-placed block's address
+  (section 5.2: recorded at the comparison, `Mem.RevealDead`) through
+  both the success and the failure outcome, so that a retry after a
+  failed strong compare-exchange reuses it;
 - mask-preserving `Decode` and `encode`, and fresh identities at every
   direct reset;
 - drawing the valuations through #267's `Choice`, read antitonically;
@@ -1357,16 +1428,16 @@ or may not meet), blocked on the choice-oracle work and #925;
 `c17-143` (a byte `__builtin_memcpy` copied, while the pointee lives,
 from a pointer's fragment, or a later copy of it, into storage outside any pointer object or
 pointer subobject (character data, or an `unsigned`, a `_Bool` or a
-`float` copied into directly), which loses its value while it still holds the fragment, once
-the fragment's pointer, normalised, is into a dead block), blocked
-on C2 of #267's indeterminate-read fix, whose result PR 4 keeps, and
-tracked by #514 (*Deferred to PR 4*); and its sibling `c17-144` (a
-character read of a pointer object's own byte, while it still holds the
-pointer's fragment, after its pointee's lifetime ends, or of a copy of
-it `__builtin_memcpy` made then, while the copy still holds the
-fragment, once the fragment's pointer, normalised, is into a dead
-block, and a wider scalar read of such a copy that decodes through
-`Decode.indet`), on the same fix. The driver test
+`float` copied into directly), whose value a return's snapshot and the
+shared view still lose when the dead pointee has no recorded address,
+and an aggregate argument's view loses in a byte the argument must
+preserve, `byteView`), blocked on C2b of #267's indeterminate-read fix, whose result
+PR 4 keeps; within the same entry, the reload of a pointer object whose
+bytes are not one pointer's fragments in order but in C17 still
+represent a determinate pointer can lose or change that pointer's provenance,
+blocked on #514 (docs/C-SEMANTICS.md, *Subtraction in the intake*); and its sibling `c17-144` (the
+same snapshot and view cases for a pointer object's own byte, or a copy
+of it made after the pointee's lifetime ends), on C2b. The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by
 `profile.atomics`: the diagnostic is recorded during elaboration,
@@ -1399,13 +1470,14 @@ admitted where the other intake checks pass (docs/C-SEMANTICS.md,
 #440 PR 3b lifts the `slice.conv` refusals of conversions between
 object pointers and integer types, both ways, `(int *)n` included,
 except a pointer-to-integer conversion the frontend retains in a
-static initializer (`slice.init`; through lean-cc, the driver's
+static initializer (`slice.init`, when `checkExpr` finds no reason in
+the whole scalar, else every reason it finds, such as `slice.conv`; through lean-cc, the driver's
 `Driver.BoolInit` refuses first a scalar or integer-array one naming an
 object or forming a pointer outside the operand of `sizeof` or an
 alignof, `unsigned long t = (unsigned long)&x;`, `long t = (long)(int
-*)0;` and `long t = (long)(int *)sizeof x;`, while a structure or union
-member reaches `slice.init` if the aggregate's token check passes and
-the conversion is retained, as `(unsigned long)&x` does, issue #807), and with neither conversion pure for the retained
+*)0;` and `long t = (long)(int *)sizeof x;`, and a structure or
+union's member initialisers by the rule of `Driver.BoolInit.compInitBad`'s
+docstring, RC-1b, issue #807), and with neither conversion pure for the retained
 values of an automatic object's initialiser-order and range checks (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*; `slice.pun`,
 which now also refuses a member access through an inline conversion from
 an integer, and the other `slice.conv` refusals stay).

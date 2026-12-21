@@ -56,7 +56,7 @@ theorem instrUses_renI (u d : ATemp → Nat) (i : IR.Instr) : instrUses (renI u 
   | call dst fc sig args =>
       cases fc <;> simp only [renI, renCallee, instrUses, calleeVars, exprVars_renE, flatMap_renA,
         List.map_append, List.nil_append]
-  | _ => simp only [renI, instrUses, exprVars_renE, List.map_append]
+  | _ => simp only [renI, instrUses, exprVars_renE, List.map_append, List.map_nil]
 
 theorem instrDef_renI (u d : ATemp → Nat) (i : IR.Instr) : instrDef (renI u d i) = (instrDef i).map (rmap d) := by
   cases i with
@@ -613,20 +613,15 @@ theorem envSite : ∀ {ls : List IR.Label} {l : IR.Label}, Path (pre f) (pre f).
         obtain ⟨rfl, -⟩ := oneDef_nf h hd hd' hyf
         exact .inr (path_mem hp)
 
-/-- **A definition dominates every reachable use.** -/
-theorem dom_func (hfl : FloatSsaF (pre f)) {x : ATemp} {l : IR.Label} {i : Nat} {l' : IR.Label}
-    {pos : Option Nat} (hr : Reachable (func f) l) (hu : UseAt (func f) x l i) (hd : DefAt (func f) x l' pos) :
+/-- **A definition of a non-floating temporary dominates every reachable
+use**, whatever the input's floating temporaries do. -/
+theorem dom_nf {x : ATemp} {l : IR.Label} {i : Nat} {l' : IR.Label}
+    {pos : Option Nat} (hx : x.1.isFlt = false) (hr : Reachable (func f) l) (hu : UseAt (func f) x l i)
+    (hd : DefAt (func f) x l' pos) :
     (l' = l ∧ Before pos i) ∨ (l' ≠ l ∧ Dominates (func f) l' l) := by
   rw [reachable_func h] at hr
   rw [dominates_func h]
-  cases hx : x.1.isFlt with
-  | true =>
-    obtain ⟨y, rfl, hyN, hu'⟩ := useAt_flt h hu hx
-    obtain ⟨y', he, hyN', hy1, hd'⟩ := defAt_flt h hd hx
-    obtain ⟨rfl, -⟩ := verT_inj hyN hyN' he
-    exact hfl.dom y l i l' pos (by rw [hy1]; exact hx) hr hu' hd'
-  | false =>
-    obtain ⟨b, hb, y, rfl, hs⟩ := useAt_func h hu
+  · obtain ⟨b, hb, y, rfl, hs⟩ := useAt_func h hu
     have hyf : y.1.isFlt = false := hx
     rcases envAfter_cases hyf ((cf f).env l) ((cf f).baseOf l) (b.body.take i) with ⟨hk, hnd⟩ | ⟨j, ins, hj, hyd, hk⟩
     · rw [envAt, hk] at hd
@@ -655,6 +650,21 @@ theorem dom_func (hfl : FloatSsaF (pre f)) {x : ATemp} {l : IR.Label} {i : Nat} 
         obtain ⟨rfl, rfl⟩ := oneDef_nf h hd hd' hyf
         exact .inl ⟨rfl, hji⟩
       · cases hj
+
+
+/-- **A definition dominates every reachable use.** -/
+theorem dom_func (hfl : FloatSsaF (pre f)) {x : ATemp} {l : IR.Label} {i : Nat} {l' : IR.Label}
+    {pos : Option Nat} (hr : Reachable (func f) l) (hu : UseAt (func f) x l i) (hd : DefAt (func f) x l' pos) :
+    (l' = l ∧ Before pos i) ∨ (l' ≠ l ∧ Dominates (func f) l' l) := by
+  cases hx : x.1.isFlt with
+  | false => exact dom_nf h hx hr hu hd
+  | true =>
+    rw [reachable_func h] at hr
+    rw [dominates_func h]
+    obtain ⟨y, rfl, hyN, hu'⟩ := useAt_flt h hu hx
+    obtain ⟨y', he, hyN', hy1, hd'⟩ := defAt_flt h hd hx
+    obtain ⟨rfl, -⟩ := verT_inj hyN hyN' he
+    exact hfl.dom y l i l' pos (by rw [hy1]; exact hx) hr hu' hd'
 
 end Dom
 
@@ -765,6 +775,29 @@ theorem func_ssa {f : Func} (hf : FuncOk f) (hnd : ∀ lb ∈ f.blocks, lb.2.par
   rw [func_block h, Option.map_eq_some_iff] at hb
   obtain ⟨b0, hb0, rfl⟩ := hb
   exact rwBlock_params_nodup h (Func.block_mem hb0)
+
+/-- **A constructed function is in SSA form of its non-floating
+temporaries**, with no premise on its floating ones. -/
+theorem func_ssaInt {f : Func} (hf : FuncOk f) (hnd : ∀ lb ∈ f.blocks, lb.2.params.Nodup) :
+    Cfg.SsaIntF (func f) := by
+  have h := ok_of hf hnd
+  refine ⟨func_ok hf, ?_, fun _ _ _ _ _ hx hd hd' => oneDef_nf h hd hd' hx,
+    fun _ _ _ _ _ hx hr hu hd => dom_nf h hx hr hu hd⟩
+  intro l b hb
+  rw [func_block h, Option.map_eq_some_iff] at hb
+  obtain ⟨b0, hb0, rfl⟩ := hb
+  exact rwBlock_params_nodup h (Func.block_mem hb0)
+
+/-- **SSA construction's output is in SSA form of its non-floating
+temporaries** (docs/design/OPT.md, section 2.3; M2): for a well-formed
+unit with distinct block parameters, with no premise on the floating
+temporaries (`construct_ssa` asks `FloatSsa` for full SSA form). -/
+theorem construct_ssaInt {g : Cfg.Unit} (hok : Cfg.Ok g)
+    (hnd : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup) : Cfg.SsaInt (ssa g) := by
+  intro F hF
+  simp only [ssa, List.mem_map] at hF
+  obtain ⟨f, hf, rfl⟩ := hF
+  exact func_ssaInt (hok f hf) (hnd f hf)
 
 /-- **SSA construction's output is in SSA form** (docs/design/SSA.md,
 3.3): for a well-formed unit with distinct block parameters whose

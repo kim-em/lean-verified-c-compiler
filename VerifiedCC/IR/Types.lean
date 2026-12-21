@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Mem
+import LeanCFrontend.Check.WellTyped
 
 /-!
 # Types shared by the intermediate languages
@@ -105,7 +106,27 @@ structure SlotDecl where
   (`C.Block.regLike`): a character read of its indeterminate byte
   gives an indeterminate value, not a picked one (`C.Mem.LoadChar`). -/
   regLike : Bool := false
+  /-- The object's declared type, which its block records (`C.Block.ty`)
+  with the function's tables (`ObjTables.declTy`). -/
+  type : LeanCFrontend.Ast.QualType := .mk .void {} none
   deriving DecidableEq, Repr
+
+/-- The tables that interpret a function's slot types: the target and
+its unit's composite and enum tables (`C.ObjType`, without the type and
+the unit). -/
+structure ObjTables where
+  target : LeanCFrontend.Target := LeanCFrontend.Target.x86_64_linux
+  comps : Array LeanCFrontend.Ast.Composite := #[]
+  enums : Array LeanCFrontend.Ast.EnumInfo := #[]
+
+instance : Repr ObjTables where
+  reprPrec _ _ := "⟨tables⟩"
+
+/-- The declared type `t` of a block allocated by an activation of unit
+`u` (the C semantics' `C.Linked.declTy u t` when the tables are unit
+`u`'s: for a parameter, the callee's unit, as in the C semantics). -/
+def ObjTables.declTy (tb : ObjTables) (u : Nat) (t : LeanCFrontend.Ast.QualType) : C.DeclTy :=
+  .declared { target := tb.target, unit := u, comps := tb.comps, enums := tb.enums, type := t }
 
 /-- The declaration of a dynamic slot (milestone 9, docs/design/VLA.md
 section 4.1): a variable length array, whose instances `Lc.Stmt.dynAlloc`
@@ -164,10 +185,15 @@ mark for every parameter, `true` exactly at the pointers to functions,
 and `fnRet` exactly for such a result. Compatible prototyped C types
 get equal marks (`Proof.Common.map_isFnPtr_compatIn`), so the calls it
 emits through them match. The strictness therefore never makes an
-admitted program less defined: the intake takes only prototyped function
-types (`Slice.checkFunType`), and for an admitted call the IR's check is
+admitted program less defined: the intake takes prototyped function
+types, and a type without a prototype only for a static definition of
+the unit called directly, at the definition's entry type
+(`Slice.checkFunction`, `Slice.unprotoCallOk`, `Slice.defType`), and for an admitted call the IR's check is
 proved from C's (`Proof.Common.extSigOK_of_extCallOK` for an external
-call, the simulation for an internal one), so a call C17 accepts as
+call; the simulation for an internal one, from C's compatibility check
+for a prototyped definition and, for a direct call of a static K&R
+definition, whose entry signature C's check of the two source types does
+not fix, from `Slice.CallDefOK` and `call_sig_def`), so a call C17 accepts as
 compatible passes it: the signature check is never why such a call
 steps to `wrong`. A C17-compatible pair
 the IR would tell apart, such as an unprototyped `int pick();` against

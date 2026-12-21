@@ -106,17 +106,17 @@ theorem constraints {m m₂ : Mem} (h : Keeps m m₂) : m₂.constraints = m.con
 /-- **A whole call**: the callee's parameter block, allocated and
 initialised in `m`, whatever the body does in between that keeps it
 (`Keeps m₁ m₂`), dies at the return. -/
-theorem call {m m₂ : Mem} {size align : Nat} {vr : List (Nat × Nat)} {kd : BlockKind} {n : Nat} {x : Int}
+theorem call {m m₂ : Mem} {size align : Nat} {ty : DeclTy} {vr : List (Nat × Nat)} {kd : BlockKind} {n : Nat} {x : Int}
     (hf : Mem.Fresh m)
-    (h : Keeps (storeMem (m.alloc size align vr kd).1 m.next n x) m₂) :
+    (h : Keeps (storeMem (m.alloc size align ty vr kd .unit false).1 m.next n x) m₂) :
     Keeps m (m₂.freeAll [m.next]) := by
-  have hb₁ : ∀ b, b ≠ m.next → (storeMem (m.alloc size align vr kd).1 m.next n x).blocks b = m.blocks b := by
+  have hb₁ : ∀ b, b ≠ m.next → (storeMem (m.alloc size align ty vr kd .unit false).1 m.next n x).blocks b = m.blocks b := by
     intro b hb; simp [storeMem, Mem.alloc, Mem.update, hb]
-  have hb₀ : ((storeMem (m.alloc size align vr kd).1 m.next n x).blocks m.next).isSome := by
+  have hb₀ : ((storeMem (m.alloc size align ty vr kd .unit false).1 m.next n x).blocks m.next).isSome := by
     simp [storeMem, Mem.alloc, Mem.update]
-  have hn₁ : (storeMem (m.alloc size align vr kd).1 m.next n x).next = m.next + 1 := by
+  have hn₁ : (storeMem (m.alloc size align ty vr kd .unit false).1 m.next n x).next = m.next + 1 := by
     simp [storeMem, Mem.alloc, Mem.update]
-  have hc₁ : (storeMem (m.alloc size align vr kd).1 m.next n x).clock = m.clock + 1 := by
+  have hc₁ : (storeMem (m.alloc size align ty vr kd .unit false).1 m.next n x).clock = m.clock + 1 := by
     simp [storeMem, Mem.alloc, Mem.update]
   have hnl := h.next_le; rw [hn₁] at hnl
   have hcl := h.clock_le; rw [hc₁] at hcl
@@ -216,10 +216,10 @@ theorem blocks_of {m m₂ : Mem} (hk : KeepsE m m₂) (hf : Mem.Fresh m) {b : Bl
   unfold KeepsE at hk; exact hk.blocks_of hf hb
 
 /-- **A whole call** (`Keeps.call`). -/
-theorem call {m m₂ : Mem} {size align : Nat} {vr : List (Nat × Nat)} {kd : BlockKind} {n : Nat} {x : Int}
-    (hf : Mem.Fresh m) (h : KeepsE (storeMem (m.alloc size align vr kd).1 m.next n x) m₂) :
+theorem call {m m₂ : Mem} {size align : Nat} {ty : DeclTy} {vr : List (Nat × Nat)} {kd : BlockKind} {n : Nat} {x : Int}
+    (hf : Mem.Fresh m) (h : KeepsE (storeMem (m.alloc size align ty vr kd .unit false).1 m.next n x) m₂) :
     KeepsE m (m₂.freeAll [m.next]) := by
-  have e : (storeMem (m.alloc size align vr kd).1 m.next n x).extDefs = m.extDefs := by
+  have e : (storeMem (m.alloc size align ty vr kd .unit false).1 m.next n x).extDefs = m.extDefs := by
     unfold storeMem; split <;> rfl
   unfold KeepsE at h ⊢
   rw [e] at h

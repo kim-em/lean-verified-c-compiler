@@ -787,13 +787,13 @@ theorem textItems_loc {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment} 
         (funcItems_noLoc _ _ _ _ _) f l c hm
       · cases fn.declPos with
         | none => simp [RowOk, placeholderLine]
-        | some q => exact rowOf_ok _ _ q
+        | some q => exact rowOf_ok _ _ _
       · intro r hr
         simp only [List.mem_map] at hr
         obtain ⟨q, -, hq⟩ := hr
         cases q with
         | none => cases hq
-        | some q => simp only [Option.map_some, Option.some.injEq] at hq; subst hq; exact rowOf_ok _ _ q
+        | some q => simp only [Option.map_some, Option.some.injEq] at hq; subst hq; exact rowOf_ok _ _ _
     · exact absurd (funcItems_noLoc _ _ _ _ _ _ hm) (by simp [isLoc])
   obtain ⟨⟨⟨h0, hle, hl0, hl⟩, rfl⟩, hlin⟩ := hrow
   refine ⟨h0, ?_, hl0, hl, rfl⟩

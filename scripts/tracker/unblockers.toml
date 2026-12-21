@@ -64,15 +64,6 @@
 # --- Intake PRs in flight ---------------------------------------------------
 
 [[unblocker]]
-id = "void-ptr"
-title = "Conversions to and from void * (and other pointer conversions)"
-order = 12
-plan = "milestones"
-milestone = "4 (language slices)"
-prs = []
-issues = []
-
-[[unblocker]]
 id = "provenance"
 title = "Subobject provenance (type-punned accesses written inline, back-casts to an enclosing object)"
 order = 32
@@ -83,12 +74,12 @@ issues = [361]
 
 [[unblocker]]
 id = "floats"
-title = "Floating types beyond scalars: qualified ones, floating variadic arguments"
+title = "Floating types beyond the slice: static initialisers folding a floating result that is not unique"
 order = 14
 plan = "milestones"
 milestone = "4 (floats)"
 prs = []
-issues = [692, 868, 870]
+issues = [692, 1036]
 
 # --- The rest of milestone 4 ------------------------------------------------
 
@@ -153,7 +144,7 @@ order = 24
 plan = "milestones"
 milestone = "4 (volatile)"
 prs = []
-issues = []
+issues = [1004]
 
 [[unblocker]]
 id = "builtins"
@@ -236,8 +227,8 @@ order = 35
 plan = "the-source-semantics"
 milestone = ""
 prs = []
-issues = [319]
-note = "what the guards refuse: docs/C-SEMANTICS.md, slice.call-order and slice.builtin-rmw; #319 is the slice.builtin-rmw case; slice.call-order has no issue yet"
+issues = [319, 786]
+note = "what the guards refuse: docs/C-SEMANTICS.md, slice.call-order and slice.builtin-rmw; #319 is the slice.builtin-rmw case, #786 the slice.call-order refusals in real code"
 
 # --- Code models and later language slices ----------------------------------
 
@@ -292,7 +283,7 @@ title = "Atomics (_Atomic and the __atomic builtins)"
 order = 52
 plan = "milestones"
 milestone = "9 (atomics); 10 (concurrency)"
-prs = []
+prs = [1010]
 issues = []
 
 [[unblocker]]
@@ -399,7 +390,7 @@ plan = ""
 milestone = ""
 prs = []
 issues = []
-no_demo = "a refusal no rule maps, or one without a code: a gap in this table or in lean-cc's diagnostics, not a construct; or an intake limit (bounds.*, slice.call, the pointer-subtraction bound) mapped here once no collected program reached it"
+no_demo = "a refusal no rule maps, or one without a code: a gap in this table or in lean-cc's diagnostics, not a construct; or an intake limit (bounds.*, slice.call, the pointer-subtraction bound) mapped here once no collected program reached it; or, since void-ptr was retired (#808 admitted the identity pointer casts, its last refusals), a 'void' type or a pointer conversion that no other rule claims"
 
 # --- Rules ------------------------------------------------------------------
 
@@ -424,12 +415,11 @@ type = "(?<!long )\\b(float|double) _Complex\\b"
 unblocker = "complex"
 also = true
 
-[[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
-type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
-unblocker = "floats"
-also = true
-
+# No `also` rule adds 'floats': since #869 and #870 float and double,
+# const or not, are in the slice as scalars, elements and pointees, so a
+# floating type beside another feature is not what a refusal waits on
+# (Codex #1016 rounds 3 and 4). The trailing floating variadic argument
+# (#868) is a first match, below.
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
 type = "\\bvolatile\\b"
@@ -480,6 +470,16 @@ also = true
 code = "slice.function"
 match = "\\bhas a variadic definition\\b"
 unblocker = "varargs-defs"
+
+# A call without a prototype that is not a direct call of a static
+# definition of the unit, whose merged type has no prototype, with
+# matching parameters (Slice.unprotoCallOk; "a call without a prototype
+# of 'f', whose merged type has one" for the merged-prototype
+# restriction): the functions unblocker's remaining forms.
+[[rule]]
+code = "slice.call"
+match = "\\ba call without a prototype\\b"
+unblocker = "functions"
 
 # A call of a variadic function passing more than 22 arguments counted as
 # INTEGER (Slice.maxCallArgs; Slice.intCount counts every argument but a
@@ -554,10 +554,12 @@ code = "slice.type"
 type = "\\b(float|double)\\b"
 unblocker = "floats"
 
+# A 'void' type no other rule claims: void-ptr's until it was retired
+# (#808), and no collected program has one.
 [[rule]]
 code = "slice.type"
 type = "\\bvoid\\b"
-unblocker = "void-ptr"
+unblocker = "unclassified"
 
 # The intake names an enumerated type 'an enumerated type'.
 [[rule]]
@@ -588,15 +590,6 @@ unblocker = "d72-sequencing"
 [[rule]]
 code = "slice.pun"
 unblocker = "provenance"
-
-# A conversion the intake refuses for a reason it names (provenance),
-# whatever its operand types: this
-# comes first, as a separate diagnostic from the conversion's own.
-[[rule]]
-code = "slice.conv"
-match = "until subobject provenance"
-unblocker = "provenance"
-alone = true
 
 [[rule]]
 code = "slice.conv"
@@ -660,10 +653,29 @@ code = "slice.conv"
 type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
 unblocker = "floats"
 
+# A conversion between pointer types one of which is outside the slice
+# for its pointee (sqlite3-shell's 'pointer to volatile unsigned int' to
+# 'pointer to void', and its 'pointer to pointer to a function type' to
+# 'pointer to void'): the restricted type's unblocker, as the first
+# match, so the catch-all below does not make it unclassified (each `also`
+# rule above that fits only appends its unblocker after the first match's).
+[[rule]]
+code = "slice.conv"
+type = "\\bvolatile\\b"
+unblocker = "volatile"
+
+[[rule]]
+code = "slice.conv"
+type = "\\ba function type\\b"
+unblocker = "fn-ptr"
+
+# A pointer conversion no typed rule above claims: void-ptr's until it
+# was retired (#808 admitted the identity pointer casts, its last
+# refusals); no collected program has one.
 [[rule]]
 code = "slice.conv"
 match = "pointer"
-unblocker = "void-ptr"
+unblocker = "unclassified"
 
 [[rule]]
 code = "slice.conv"
@@ -955,16 +967,6 @@ unblocker = "atomics"
 code = "slice.asm-shared"
 unblocker = "asm"
 
-# The driver's temporary refusal of every unit that uses
-# __builtin_constant_p and in which __asm__ labels give one symbol several
-# C names (driver.asm-shared-fold): the pinned
-# frontend can fold __builtin_constant_p of an expression comparing their
-# addresses to 1 (lean-c-frontend#382). A guard broader than the defect, lifted with
-# the frontend's fix.
-[[rule]]
-code = "driver.asm-shared-fold"
-unblocker = "asm"
-
 [[rule]]
 code = "slice.complex"
 unblocker = "complex"
@@ -995,9 +997,12 @@ unblocker = "driver"
 # '%=' the program does not evaluate (folded, or in a discarded operand
 # of sizeof); a static initialiser that could form a pointer, convert one
 # to _Bool or name an identifier Driver.BoolInit does not admit: the
-# driver's own checks, issue #54.
+# driver's own checks, issue #54; and a GNU __alignof__ whose operand has a
+# comma (driver.alignof-comma), a temporary guard for the pinned
+# frontend's fold of a comma's alignment from its right operand only
+# (PR #978), lifted with the frontend's fix.
 [[rule]]
-code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init"]
+code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init", "driver.alignof-comma"]
 unblocker = "driver"
 
 # A visibility the driver refuses (#245): driver.visibility for what
@@ -1017,6 +1022,26 @@ unblocker = "driver"
 [[rule]]
 code = ["driver.visibility", "driver.hidden-library", "driver.hidden-sysdef"]
 unblocker = "pic"
+
+# GNU constants the pinned frontend folds to values other than GCC's,
+# which the driver refuses (Driver/GnuFold.lean, issue #980): __alignof__
+# of a function declared aligned, __alignof__ of an indirection through a
+# cast of an assignment's result, and a statement expression ending in a
+# declaration GCC skips, in sizeof, an alignof, typeof or _Generic; and
+# (issue #997) one ending in an attribute statement there. Each is lifted
+# with the frontend's fix.
+[[rule]]
+code = ["driver.alignof-function", "driver.alignof-assign", "driver.stmt-expr-decl", "driver.stmt-expr-attr"]
+unblocker = "gnu-ext"
+
+# The driver's temporary refusal of the pattern the pinned
+# lean-c-frontend miscompiles (Driver/FrontendDefect.lean, ledger 173 F;
+# docs/TRUST.md, Known frontend defects): GNU __alignof__ of an
+# expression that may convert a pointer (driver.alignof-expr, #899,
+# lean-c-frontend#462). Lifted by the frontend pin that fixes it.
+[[rule]]
+code = "driver.alignof-expr"
+unblocker = "frontend"
 
 # The driver's refusal of an option it rejects by design (Driver/Flags.lean).
 [[rule]]

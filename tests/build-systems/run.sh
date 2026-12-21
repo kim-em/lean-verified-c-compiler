@@ -92,12 +92,12 @@ case $cc in /*) ;; *) cc="$PWD/$cc" ;; esac
 case $out in /*) ;; *) out="$PWD/$out" ;; esac
 [ -x "$cc" ] && [ -f "$cc" ] || { echo "build-systems: $cc is not an executable lean-cc" >&2; exit 2; }
 passes=0; fails=0
-pass() { passes=$((passes+1)); echo "PASS $1"; }
+pass() { bs_tally; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
 # A failure's text on one line: tests/run.sh keeps only the result lines
 # of this script's output, so a later line of a quoted diagnostic would
 # be lost.
 # (as_text: lib.sh.)
-fail() { fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }" | as_text; }
+fail() { bs_tally; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }" | as_text; }
 note() { echo "# $1"; }
 # shellcheck source=tests/build-systems/lib.sh
 . "$here/lib.sh"
@@ -109,6 +109,11 @@ outdir=$OUTDIR_RESOLVED
 # (publish_results; PR 50's fifth review). The workspace is then removed.
 case ${BENCH_CACHE:-} in ''|/*) ;; *) BENCH_CACHE="$PWD/$BENCH_CACHE" ;; esac
 make_workspace || exit 2
+trap 'finish_run "$outdir" || exit 1' EXIT
+# The completion trailer tests/run.sh checks (#773): each result line adds
+# a byte to $BS_RESULTS, in the private workspace (from a subshell too; lib.sh's skip too), and the
+# last line printed is "build-systems-run: N results", N the number of result lines.
+BS_RESULTS="$WORK/.results.count"; : > "$BS_RESULTS" || exit 2
 out=$WORK
 cd -- "$WORK" || exit 2
 export LEANCC_REAL=$cc
@@ -117,7 +122,6 @@ export LEANCC_REAL=$cc
 # get its cc as CC: one word, whatever the checkout's path (PR 50's fourth
 # review). The gcc controls run with the original PATH.
 origpath=$PATH
-trap 'finish_run "$outdir"' EXIT
 make_shim "$WORK" || exit 2
 lcc="$SHIM/cc"
 export PATH="$SHIM:$PATH"
@@ -397,7 +401,7 @@ for root, _, fs in os.walk(sys.argv[2]):
 assert len(objs) >= 4 and n >= 4, (n, objs)
 for o in objs:
     b = open(o, "rb").read()
-    i = b.index(b"vcc-unit-7\0")
+    i = b.index(b"vcc-unit-8\0")
     fs = b[i:].split(b"\0")
     assert fs[12] == b"g2:5", (o, fs[12])
 print(n)
@@ -438,7 +442,7 @@ PY
     w=$([ -n "$o" ] && python3 -I - "$o" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-print(b[b.index(b"vcc-unit-7\x00"):].split(b"\x00")[8].decode())
+print(b[b.index(b"vcc-unit-8\x00"):].split(b"\x00")[8].decode())
 PY
 )
     if [ "$w" = pic2 ]; then pic_c=$((pic_c + 1)); else pic_bad="$pic_bad $u.c.o:${w:-unread}"; fi
@@ -588,5 +592,4 @@ if real inih inih-r58 meson ninja; then
   else fail "inih: lean-cc setup fails: $(tail -3 "$d/lean-setup.log")"; fi
 fi
 
-echo "---"; echo "$passes passed, $fails failed"
-[ "$fails" -eq 0 ]
+finish_results build-systems-run "$outdir"

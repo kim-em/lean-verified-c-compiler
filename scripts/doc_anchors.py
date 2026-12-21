@@ -7,12 +7,16 @@ Usage: python3 -I scripts/doc_anchors.py [--root DIR]     (Python 3.8 or later)
        python3 -I scripts/doc_anchors.py --selftest
 
 docs/C-SEMANTICS.md tags its entries with HTML anchors
-(`<a id="c17-N"></a>`), and other text links to them (`[...](#c17-N)`).
-Two pull requests can take the same next free number in parallel (issue
-#721: #671 and #691 both added `c17-148`). For every Markdown file under
+(`<a id="c17-N"></a>`, or `c17-N-K` for the pull-request-scoped form: N
+the pull request's number, K the entry's number within it), and other
+text links to them (`[...](#c17-N)`, `[...](#c17-N-K)`). Two pull
+requests could take the same next free number in parallel (issue #721:
+#671 and #691 both added `c17-148`); the scoped form cannot collide, but
+both forms are checked. For every Markdown file under
 DIR/docs and at the top of DIR (DIR defaults to .), this reports:
 1. an `id="..."` value that appears more than once in the file;
-2. a link `(#c17-N)`, or `(FILE.md#c17-N)` to another Markdown file of
+2. a link `(#c17-N)` or `(#c17-N-K)`, or `(FILE.md#c17-N)` or
+   `(FILE.md#c17-N-K)` to another Markdown file of
    the tree (relative to the linking file, or to DIR when it starts with
    `/`), whose target file has no such anchor (or does not exist). A
    link with a URL scheme (`https://...`) or to a file that is not
@@ -46,7 +50,11 @@ import tempfile
 
 ID_RE = re.compile(r'(?<![\w-])id="([^"]+)"')
 # A bare destination, or one in angle brackets (`](<Pointer Notes.md#c17-N>)`).
-LINK_RE = re.compile(r'\]\(\s*(?:<([^<>\n#]*)#(c17-[0-9]+)>|([^()\s#<]*)#(c17-[0-9]+))\s*\)')
+# The anchor names: `c17-N`, the numbered ones, and `c17-N-K`, the
+# pull-request-scoped ones (N the pull request's number, K the entry's
+# number within it; docs/C-SEMANTICS.md, *Conventions*).
+C17_NAME = r'c17-[0-9]+(?:-[0-9]+)?'
+LINK_RE = re.compile(r'\]\(\s*(?:<([^<>\n#]*)#(' + C17_NAME + r')>|([^()\s#<]*)#(' + C17_NAME + r'))\s*\)')
 SCHEME_RE = re.compile(r'^[A-Za-z][A-Za-z0-9+.-]*:')
 
 
@@ -321,6 +329,25 @@ def selftest_cases(repo, tmp):
         ("a percent-escaped NUL is reported at the link, and the scan goes on",
          tree("nul", good, "[a](Pointer%00Notes.md#c17-9)\n[b](#c17-98)\n"), 1,
          ["OTHER.md:1: link to Pointer%00Notes.md#c17-9: invalid destination", 'OTHER.md:2: link to #c17-98: docs/design/OTHER.md has no anchor id="c17-98"']),
+    ]
+    # The pull-request-scoped form, c17-N-K (docs/C-SEMANTICS.md,
+    # *Conventions*): checked as the numbered one is, and never read as its
+    # prefix c17-N.
+    scoped = good + '<a id="c17-991-1"></a>z [s](#c17-991-1)\n'
+    cases += [
+        ("a defined scoped link passes, same-file, cross-file and in angle brackets",
+         tree("scoped", scoped, "[a](../C-SEMANTICS.md#c17-991-1) [b](</docs/C-SEMANTICS.md#c17-991-1>)\n"), 0, ""),
+        ("a dangling scoped same-file link fails", tree("scdangle", scoped + "[g](#c17-991-2)\n"), 1, 'no anchor id="c17-991-2"'),
+        ("a scoped link whose numbered prefix exists still fails",
+         tree("scprefix", good + "[g](#c17-1-1)\n"), 1, 'no anchor id="c17-1-1"'),
+        ("a dangling scoped cross-file link fails",
+         tree("scxdangle", scoped, "[a](../C-SEMANTICS.md#c17-992-1)\n"), 1, 'docs/C-SEMANTICS.md has no anchor id="c17-992-1"'),
+        ("a dangling scoped angle-bracket link fails",
+         tree("scangle", scoped, "[a](<../C-SEMANTICS.md#c17-992-3>)\n"), 1, 'docs/C-SEMANTICS.md has no anchor id="c17-992-3"'),
+        ("a scoped link wrapped across lines is checked", tree("scwrap", scoped + "[w](\n#c17-991-9)\n"), 1, ':4: link to #c17-991-9'),
+        ("a multi-digit entry number is read whole",
+         tree("scmulti", good + '<a id="c17-1001-10"></a>t\n[m](#c17-1001-11)\n'), 1, 'no anchor id="c17-1001-11"'),
+        ("a duplicated scoped anchor fails", tree("scdup", scoped + '<a id="c17-991-1"></a>w\n'), 1, 'id="c17-991-1" appears 2 times'),
     ]
     # A copy of the real documents (docs/, the top-level Markdown files,
     # and every other file the real tree's links resolve to, at the same

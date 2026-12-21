@@ -254,6 +254,26 @@ example : Typed.funTypeOk dblFn true = true ∧ Typed.funTypeOk dblFn false = fa
     sigOf? Target.x86_64_linux dblFn true = some { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] } ∧
     sigOf? Target.x86_64_linux dblFn false = none := by decide
 
+/-- `const double (const float)`: a prototype whose AST keeps the
+qualifiers of its result and parameter. The pinned frontend strips a
+top-level result qualifier (C17 6.7.6.3p15 compares the unqualified
+types), so no C source reaches this case; the lowering takes it as
+written. -/
+def cdFn : FunType := .mk (.mk (.float .double) { const := true } none) [.mk (.float .float) { const := true } none] false true
+
+/-- **A qualified floating result and parameter are admitted and lowered
+as the unqualified ones** (#870; Codex #1016 round 5): `Typed.funTypeOk`
+at `true` only, the call's unqualified `double` result matches
+(`retMatches`), and `sigOf?` gives the SSE signature of `double (float)`,
+whose result is related at `true` (`retTyR_of_sig`). -/
+example : Typed.funTypeOk cdFn true = true ∧ Typed.funTypeOk cdFn false = false ∧
+    Typed.retMatches cdFn dblQ true = true ∧
+    sigOf? Target.x86_64_linux cdFn true = some { params := [.flt .f32], ret := some (.flt .f64), fnParams := [false] } ∧
+    sigOf? Target.x86_64_linux cdFn false = none := by decide
+
+example : RetTyRAt true Target.x86_64_linux cdFn.ret (some (.flt .f64)) :=
+  retTyR_of_sig (sig := { params := [.flt .f32], ret := some (.flt .f64), fnParams := [false] }) (by decide) (by decide)
+
 /-- **Its result is related at `true`** (`retTyR_of_sig`): a call's
 `double` result to the signature's binary64. -/
 example : RetTyRAt true Target.x86_64_linux dblFn.ret (some (.flt .f64)) :=
@@ -419,7 +439,7 @@ example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {f : String} {a
     {fa u : Nat} {fn : Lc.Func} {ops} {σ' bs}
     (ht : Lc.CallInTarget us m₁ fa u fn) (hops : m.EnvOps (E.area log) ops m₁)
     (hp : fn.abiParams = mixAbiTy)
-    (hb : BindParams fn.slots (fun _ => none) m₁ fn.params (mixLc.map (·.2)) σ' m₃ bs) :
+    (hb : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₁ fn.params (mixLc.map (·.2)) σ' m₃ bs) :
     Lc.Step us E log (.wait (.pending f args [ev] rt dst k a :: stk) m) (some (.callIn fa mixAbi ops 0 0))
       (.stmt fn.body (.scope bs .stop) { Lc.Act.start u fn with slots := σ' }
         (.pending f args [ev, .callIn fa mixAbi ops 0 0] rt dst k a :: stk) m₃) := by

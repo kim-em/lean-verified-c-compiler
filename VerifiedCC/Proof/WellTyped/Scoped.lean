@@ -74,7 +74,7 @@ theorem convOk_of {loc : SrcPos} {k : ConvKind} {e : Expr} {ty : QualType}
     (h : (Slice.checkConv loc k e.ty ty true).rejections.isEmpty = true) : convOk k e = true := by
   have key : (k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) →
       convOk k e = true := fun hk => by
-    rcases intConv_ok hk h with h' | h'
+    rcases intConv_ok hk h with h' | h' | h'
     · obtain ⟨⟨k', hk'⟩, -⟩ := intToInt_parts h'
       simp [convOk, Typed.isPtr, Typed.tyOf, hk']
     · -- A floating conversion's source is an integer or floating, not a pointer.
@@ -87,6 +87,10 @@ theorem convOk_of {loc : SrcPos} {k : ConvKind} {e : Expr} {ty : QualType}
           exfalso
           simp [Slice.fltConvOk, hs, hfn] at h'
         all_goals simp [convOk, Typed.isPtr, Typed.tyOf, hs]
+    · -- An identity pointer cast is a `cast`.
+      obtain ⟨rfl, -⟩ := identityPtrCast_spec h'
+      unfold convOk
+      cases Typed.isPtr e <;> cases Typed.intConv ConvKind.cast <;> decide
   cases k
   all_goals first
     | rfl
@@ -162,7 +166,7 @@ theorem scN_builtin {B : List String} {loc : SrcPos} {ty : QualType} {b : Builti
       rcases hx with rfl | rfl | rfl
       · exact ptr _ (by simp) ha
       · exact ptr _ (by simp) hs
-      · exact scE_memcpyLen (ite_ok hn)
+      · exact scE_memcpyLen (ite_ok_ite hn)
     | [], hc, _ | [_], hc, _ | [_, _], hc, _ | _ :: _ :: _ :: _ :: _, hc, _ =>
       simp [checkNode, reject_ne] at hc
   all_goals
@@ -191,7 +195,7 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
       exact ⟨rfl, scE_of e hl hc.2⟩
     all_goals
       simp only [checkNode, rej_append, isEmpty_append] at hc
-      exact ⟨convOk_of hc.1.2, scE_of e hl hc.2⟩
+      exact ⟨convOk_of hc.1, scE_of e hl hc.2⟩
   | .unary _ _ e, _, _, _, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals] at hl

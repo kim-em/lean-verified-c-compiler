@@ -39,14 +39,37 @@ inductive RefusalCode where
   a name this unit declares hidden and does not define, or that GCC at -O0 may
   emit with assembly or a reference to a name with external linkage. -/
   | hiddenSysdef
-  /-- A unit that has a `__builtin_constant_p` token and in which `__asm__`
-  labels give one symbol several C names (`Program.sharedGlobals`,
-  `Program.sharedFunctions`): the pinned frontend
-  can fold `__builtin_constant_p` of an expression comparing their
-  addresses to 1
-  (lean-c-frontend#382). A temporary guard, broader than the defect, until
-  the frontend fix lands. -/
-  | asmSharedFold
+  /-- GNU `__alignof__` of an expression that may designate a function
+  declared `aligned` above 1, which the pinned frontend folds to 1 when it
+  does (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
+  | alignofFunction
+  /-- GNU `__alignof__` of an indirection through a cast of an assignment's
+  result, which the pinned frontend may fold to a value other than GCC's
+  (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
+  | alignofAssign
+  /-- A statement expression whose last block item may be a declaration
+  GCC skips, in an operand whose type is observed (`sizeof`, an alignof,
+  `typeof`, `_Generic`), which the pinned frontend types `void`
+  (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
+  | stmtExprDecl
+  /-- A statement expression that ends in an attribute statement after an
+  expression statement, in an operand whose type is observed, which the
+  pinned frontend types as the expression, where GCC gives `void`
+  (`Driver.GnuFold`, issue #997). Lifted with the frontend's fix. -/
+  | stmtExprAttr
+  /-- GNU `__alignof__` of an expression that may convert a pointer (a cast,
+  a parenthesised type name, a `?`, an assignment or a call), which the
+  pinned frontend can fold to another alignment than GCC's through a cast
+  of a cast pointer offset (`Driver.FrontendDefect`, issue #899,
+  lean-c-frontend#462): a temporary refusal until the frontend pin that
+  fixes it. -/
+  | alignofExpr
+  /-- A GNU `__alignof__` or `__alignof` whose operand has a comma
+  (`Driver.AlignofComma`): the pinned frontend folds the alignment of a
+  comma expression from its right operand only, where GCC gives another
+  value. A temporary guard, broader than the defect, until the frontend
+  fix lands. -/
+  | alignofComma
   deriving DecidableEq, Repr
 
 /-- The code's name, printed after `driver.` (`[driver.NAME]`). -/
@@ -58,7 +81,12 @@ def RefusalCode.name : RefusalCode → String
   | .visibility => "visibility"
   | .hiddenLibrary => "hidden-library"
   | .hiddenSysdef => "hidden-sysdef"
-  | .asmSharedFold => "asm-shared-fold"
+  | .alignofFunction => "alignof-function"
+  | .alignofAssign => "alignof-assign"
+  | .stmtExprDecl => "stmt-expr-decl"
+  | .stmtExprAttr => "stmt-expr-attr"
+  | .alignofExpr => "alignof-expr"
+  | .alignofComma => "alignof-comma"
 
 /-- The refusal `lean-cc: LOC: BEFOREoutside the verified subsetAFTER
 [driver.CODE]`, for the file or position `loc`. -/

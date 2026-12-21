@@ -10,8 +10,8 @@ import VerifiedCC.C.SemTestsVarargsTactics
 
 One or more tests per rule of docs/C-SEMANTICS.md, *Variadic functions*
 (`vaNext`, `vaFixed`, `vaLayout`, `Mem.vaInstall`, `vaListBytes`,
-`VaListGet`, `VaArgOK`, `Red.vaStart`, `Red.vaEnd`, `Red.vaCopy`,
-`Red.vaArgReg`, `Red.vaArgOvf`, `CallStep.internalVa` and the
+`VaListGet`, `VaListGetFp`, `VaArgOK`, `Red.vaStart`, `Red.vaEnd`, `Red.vaCopy`,
+`Red.vaArgReg`, `Red.vaArgOvf`, `Red.vaArgSse`, `Red.vaArgSseOvf`, `CallStep.internalVa` and the
 `variadic = false` premise of `CallStep.internal`). Like `SemTests.lean`,
 they import only the definitions; `SemTestsVarargsFrontend.lean` checks
 the frontend's side (the `va_list` structure, the builtins' nodes, the
@@ -50,16 +50,20 @@ def ccharPtrTy : QualType := .mk (.pointer (.mk (.int .char) { const := true } n
 so `gp_offset` stays at 48 and `overflow_arg_area` starts past them (8
 bytes for a seventh `int`; 16 for a `__int128` that does not fit in the
 last register, which the next `int` still takes). A `__int128` takes two
-registers. A `double` has no layout yet (the SSE class). -/
+registers. A `double` or `float` takes a vector register, 16 bytes of
+the area from 48, apart from the general-purpose ones; past eight, the
+rest are on the stack, 8 bytes each. A `long double` has no layout. -/
 theorem fixed_gp :
-    vaFixed T 0 0 [intTy.ty] = some (8, 0) ∧ vaFixed T 0 0 [intTy.ty, charPtrTy.ty, longTy.ty] = some (24, 0) ∧
-      vaFixed T 0 0 (List.replicate 7 intTy.ty) = some (48, 8) ∧ vaFixed T 0 0 [i128Ty.ty, intTy.ty] = some (24, 0) ∧
-      vaFixed T 0 0 (List.replicate 5 longTy.ty ++ [i128Ty.ty, intTy.ty]) = some (48, 16) ∧
-      vaFixed T 0 0 [.float .double] = none := by decide
+    vaFixed T 0 48 0 [intTy.ty] = some (8, 48, 0) ∧ vaFixed T 0 48 0 [intTy.ty, charPtrTy.ty, longTy.ty] = some (24, 48, 0) ∧
+      vaFixed T 0 48 0 (List.replicate 7 intTy.ty) = some (48, 48, 8) ∧ vaFixed T 0 48 0 [i128Ty.ty, intTy.ty] = some (24, 48, 0) ∧
+      vaFixed T 0 48 0 (List.replicate 5 longTy.ty ++ [i128Ty.ty, intTy.ty]) = some (48, 48, 16) ∧
+      vaFixed T 0 48 0 [.float .double, intTy.ty, .float .float] = some (8, 80, 0) ∧
+      vaFixed T 0 48 0 (List.replicate 9 (.float .double)) = some (0, 176, 8) ∧
+      vaFixed T 0 48 0 [.float .longDouble] = none := by decide
 
 /-- The places of a layout. -/
 def places (gp : Nat) (xs : List VaArg) : Option (List VaPlace × Nat) :=
-  (vaLayout T gp 0 xs).map fun (l, n) => (l.map (·.place), n)
+  (vaLayout T gp 48 0 xs).map fun (l, n) => (l.map (·.place), n)
 
 def arg (t : QualType) (x : Int) : VaArg := ⟨0, t.ty, .int x⟩
 
@@ -84,24 +88,59 @@ theorem layout_int128_rounded : places 48 [arg intTy 1, arg i128Ty 2] = some ([.
 /-- A `__int128` in registers takes two. -/
 theorem layout_int128_regs : places 8 [arg i128Ty 1, arg intTy 2] = some ([.reg 8, .reg 24], 0) := by decide
 
-/-- An argument of another class has no layout: `double` (SSE). -/
-theorem layout_double_none : places 8 [⟨0, .float .double, .int 0⟩] = none := by decide
+/-- A `double` takes the next vector register, apart from the
+general-purpose ones; a `long double` has no layout. -/
+theorem layout_double_reg : places 8 [⟨0, .float .double, .f64 0⟩, arg intTy 1] = some ([.reg 48, .reg 8], 0) := by decide
+
+theorem layout_long_double_none : places 8 [⟨0, .float .longDouble, .f64 0⟩] = none := by decide
+
+/-- Nor on the profile where `long double` is binary64 (its format is a
+`double`'s there, but it has no ABI format, `abiFmt`). -/
+theorem layout_long_double_none_ldbl64 :
+    vaClass .x86_64_linux_ldbl64 (.float .longDouble) = none ∧
+      vaLayout .x86_64_linux_ldbl64 8 48 0 [⟨0, .float .longDouble, .f64 0⟩] = none ∧
+      vaFixed .x86_64_linux_ldbl64 0 48 0 [.float .longDouble] = none := by decide
+
+/-- Past the eight vector registers a `double` is in the overflow area,
+in an eightbyte, in order with the INTEGER arguments there. -/
+theorem layout_double_stack :
+    (vaLayout T 48 160 0 [⟨0, .float .double, .f64 0⟩, ⟨0, .float .double, .f64 0⟩, arg intTy 1]).map
+      (fun (l, n) => (l.map (·.place), n)) = some ([.reg 160, .ovf 0, .ovf 8], 16) := by decide
 
 /-! ### The fixture -/
 
 def undefs : Nat → AByte := fun _ => .undef
 
-def blkOf (size align a : Nat) : Block :=
+/-- `struct __va_list_tag`, the element of the target's `va_list`
+(`__builtin_va_list`, System V AMD64 ABI §3.5.7), entry 0 of its table. -/
+def vaTagComp : Composite :=
+  { tag := some "__va_list_tag", isUnion := false,
+    members := #[{ name := some "gp_offset", type := .mk (.int .uint) {} none, offset := 0, align := 4 },
+      { name := some "fp_offset", type := .mk (.int .uint) {} none, offset := 4, align := 4 },
+      { name := some "overflow_arg_area", type := .mk (.pointer (.mk .void {} none)) {} none, offset := 8, align := 8 },
+      { name := some "reg_save_area", type := .mk (.pointer (.mk .void {} none)) {} none, offset := 16, align := 8 }],
+    size := 24, align := 8, complete := true, hasFlexibleArray := false, packed := false }
+
+/-- The declared type of a `va_list` object: `struct __va_list_tag[1]`. -/
+def vaListTy : DeclTy :=
+  .declared
+    { target := T, unit := 0, comps := #[vaTagComp], enums := #[],
+      type := .mk (.array (.mk (.composite 0) {} none) (.fixed 1)) {} none }
+
+/-- A placed block of declared type `ty` (`vaListTy` for a `va_list`,
+`untyped` for the register save and overflow areas, as `Mem.vaInstall`'s
+callers allocate them), indeterminate. -/
+def blkOf (ty : DeclTy) (size align a : Nat) : Block :=
   { size, align, contents := undefs, alive := true, addr := some a, exposed := false, born := 0,
-    died := none, volatile := [], shared := false, kind := .object true, owner := .unit }
+    died := none, volatile := [], shared := false, kind := .object true, owner := .unit, ty }
 
 /-- `ap` (0) at 16, the second `va_list` (3) at 48, the register save
 area (1) at 128, the overflow area (2) at 512: placed, all indeterminate,
 no slot. -/
 def base : Mem :=
   { blocks := fun b =>
-      if b = 0 then some (blkOf 24 8 16) else if b = 1 then some (blkOf 176 16 128) else
-      if b = 2 then some (blkOf 32 16 512) else if b = 3 then some (blkOf 24 8 48) else none,
+      if b = 0 then some (blkOf vaListTy 24 8 16) else if b = 1 then some (blkOf .untyped 176 16 128) else
+      if b = 2 then some (blkOf .untyped 32 16 512) else if b = 3 then some (blkOf vaListTy 24 8 48) else none,
     next := 4, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def sPtr : Ptr := .blk 3 0
@@ -115,7 +154,7 @@ theorem args_layout :
     places 8 args = some ([.reg 8, .reg 16, .reg 24, .reg 32, .reg 40, .ovf 0, .ovf 16], 32) := by decide
 
 def lay : List VaSlot :=
-  match vaLayout T 8 0 args with
+  match vaLayout T 8 48 0 args with
   | some (l, _) => l
   | none => []
 
@@ -127,8 +166,8 @@ at which it is the next argument**, and only the slots do
 (`Mem.vaInstall`): the `__int128` is next once `gp_offset` is 48 and
 `overflow_arg_area` past the `int` 11, at 8. -/
 theorem install_slots :
-    mVa.vaSlots 1 8 = some (0, intTy.ty, 8, 2, 0) ∧ mVa.vaSlots 1 16 = some (0, longTy.ty, 16, 2, 0) ∧
-      mVa.vaSlots 1 32 = some (0, charPtrTy.ty, 32, 2, 0) ∧ mVa.vaSlots 2 16 = some (0, i128Ty.ty, 48, 2, 8) ∧
+    mVa.vaSlots 1 8 = some (0, intTy.ty, 8, 48, 2, 0) ∧ mVa.vaSlots 1 16 = some (0, longTy.ty, 16, 48, 2, 0) ∧
+      mVa.vaSlots 1 32 = some (0, charPtrTy.ty, 32, 48, 2, 0) ∧ mVa.vaSlots 2 16 = some (0, i128Ty.ty, 48, 48, 2, 8) ∧
       mVa.vaSlots 1 0 = none ∧ mVa.vaSlots 1 12 = none ∧ mVa.vaSlots 1 48 = none ∧ mVa.vaSlots 2 8 = none :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
@@ -238,11 +277,14 @@ theorem ptrToInt_slots {m m' : Mem} {p : Ptr} {v : BitVec 64} (h : m.PtrToInt p 
   | addr => rfl
   | amb he => exact expose_slots he
 
+theorem revealDead_slots {m m' : Mem} {q : Ptr} (h : m.RevealDead q m') : m'.vaSlots = m.vaSlots := by
+  cases h <;> rfl
+
 theorem exposeFrags_slots {m m' : Mem} {bs : List AByte} (h : Mem.ExposeFrags m bs m') : m'.vaSlots = m.vaSlots := by
   induction h with
   | nil => rfl
   | fragLive _ hp _ ih => rw [ih, ptrToInt_slots hp]
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih => rw [ih, revealDead_slots hd]
   | other _ _ ih => exact ih
 
 theorem revealPtr_slots {m m' : Mem} {q : Ptr} (h : m.RevealPtr q m') : m'.vaSlots = m.vaSlots := by
@@ -255,7 +297,7 @@ theorem revealFrags_slots {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags m 
   induction h with
   | nil => rfl
   | fragLive _ hp _ ih => rw [ih, revealPtr_slots hp]
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih => rw [ih, revealDead_slots hd]
   | other _ _ ih => exact ih
 
 theorem decode_slots {m m' : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : Mem.Decode m c bs m' v) :
@@ -314,6 +356,24 @@ theorem get_inv {M : Mem} {l : List (BitVec 8)} {g : Nat} {po pr : Ptr} (hl : by
     cases v₁; subst e₃; subst e₂; subst e₁
     exact ⟨rfl, rfl, rfl, hg, rfl, rfl⟩
 
+/-- What an SSE `va_arg` reads of a `va_list` at block 0. -/
+theorem getFp_inv {M : Mem} {l : List (BitVec 8)} {f : Nat} {po pr : Ptr} (hl : bytesAt M 0 4 4 = l.map .int)
+    (hf : (intOfBytes false l).toNat = f) (ho : bytesAt M 0 8 8 = ptrFrags po)
+    (hr : bytesAt M 0 16 8 = ptrFrags pr) {b off m₁ fo ovf reg}
+    (h : VaListGetFp M (.blk 0 0) b off m₁ fo ovf reg) :
+    b = 0 ∧ off = 0 ∧ m₁ = M ∧ fo = f ∧ ovf = po ∧ reg = pr := by
+  cases h with
+  | mk hR hb hd₁ hd₂ hd₃ =>
+    cases hR
+    rw [getBytes_at hb, Nat.zero_add, hl] at hd₁
+    rw [getBytes_at hb, Nat.zero_add, ho] at hd₂
+    rw [getBytes_at hb, Nat.zero_add, hr] at hd₃
+    obtain ⟨e₁, v₁⟩ := decode_ints hd₁
+    obtain ⟨e₂, rfl⟩ := field_frags_eq hd₂
+    obtain ⟨e₃, rfl⟩ := field_frags_eq hd₃
+    cases v₁; subst e₃; subst e₂; subst e₁
+    exact ⟨rfl, rfl, rfl, hf, rfl, rfl⟩
+
 /-- A `va_list` whose `gp_offset` is indeterminate holds nothing. -/
 theorem get_undef {M : Mem} (hl : bytesAt M 0 0 4 = List.replicate 4 .undef) {b off m₁ gp ovf reg} :
     ¬ VaListGet M (.blk 0 0) b off m₁ gp ovf reg := by
@@ -322,6 +382,16 @@ theorem get_undef {M : Mem} (hl : bytesAt M 0 0 4 = List.replicate 4 .undef) {b 
   | mk hR hb hd₁ =>
     cases hR
     rw [getBytes_at hb, hl] at hd₁
+    exact decode_undef hd₁ _ rfl
+
+/-- Nor, for an SSE read, one whose `fp_offset` is. -/
+theorem getFp_undef {M : Mem} (hl : bytesAt M 0 4 4 = List.replicate 4 .undef) {b off m₁ fo ovf reg} :
+    ¬ VaListGetFp M (.blk 0 0) b off m₁ fo ovf reg := by
+  intro h
+  cases h with
+  | mk hR hb hd₁ =>
+    cases hR
+    rw [getBytes_at hb, Nat.zero_add, hl] at hd₁
     exact decode_undef hd₁ _ rfl
 
 theorem setAt_slots (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : (m.setAt b off bs).vaSlots = m.vaSlots := by
@@ -745,7 +815,7 @@ theorem ok_atomic_complex_ptr (v : Val) :
       (.pointer (.mk (.atomic (.complex .double) 16 16) {} none)) v :=
   .inl (Linked.compatTy_none (by decide))
 
-/-! ### The macros (`Red.vaStart` ... `Red.vaArgOvf`)
+/-! ### The macros (`Red.vaStart` ... `Red.vaArgSseOvf`)
 
 The activation has the frame of the call: the areas 1 and 2, and
 `gp_offset` 8 past the named `int n`. `ap` is block 0, and `apAt gp o`
@@ -780,6 +850,12 @@ whose named parameters took all six registers and 8 bytes of the stack,
 theorem vaListBytes_frame : vaListBytes frame = apBytes 8 0 ∧ vaListBytes ⟨1, 2, 48, vaGpEnd, 8⟩ = apBytes 48 8 :=
   ⟨rfl, rfl⟩
 
+/-- For a frame past a named `int` and a named `double`, `va_start`
+writes `fp_offset` 64 at offset 4. -/
+theorem vaListBytes_fp : vaListBytes ⟨1, 2, 8, 64, 0⟩ =
+    (bytesOfInt 4 8).map .int ++ (bytesOfInt 4 64).map .int ++ ptrFrags (.blk 2 0) ++ ptrFrags (.blk 1 0) :=
+  rfl
+
 theorem resolve_of {M : Mem} {b : BlockId} {blk : Block} {off n al : Nat} (hb : M.blocks b = some blk)
     (hk : blk.alive = true ∧ blk.isObject = true) (hs : off + n ≤ blk.size) (hal : al ∣ blk.align) (ho : al ∣ off) :
     M.Resolve (.blk b off) n al b off :=
@@ -799,6 +875,38 @@ theorem field_undef_none {m m' : Mem} {q : Ptr} (h : Mem.Decode m .ptr (List.rep
 theorem field_undef {m : Mem} : VaPtrField m (List.replicate 8 .undef) m (.addr 0) :=
   .none fun _ _ h => field_undef_none h
 
+/-- **No pointer member of a `va_list` blocks a read**: whatever its
+bytes, `VaPtrField` holds, a decoded pointer or, when none decodes, the
+null address. -/
+theorem vaPtrField_total (m : Mem) (bs : List AByte) : ∃ m' q, VaPtrField m bs m' q := by
+  by_cases h : ∃ m' q, Mem.Decode m .ptr bs m' (.ptr q)
+  · obtain ⟨m', q, h⟩ := h
+    exact ⟨m', q, .dec h⟩
+  · exact ⟨m, .addr 0, .none fun m' q h' => h ⟨m', q, h'⟩⟩
+
+/-- **So each reading asks only for its own offset**: `VaListGet` holds
+once the structure resolves and `gp_offset` decodes (it never reads
+`fp_offset`), and `VaListGetFp` once `fp_offset` decodes (it never reads
+`gp_offset`); neither pointer member can stop it. The INTEGER overflow
+rule thus asks nothing of `fp_offset` or `reg_save_area`'s bytes, and
+the SSE one nothing of `gp_offset` or `reg_save_area`'s, as GCC's
+expansions load neither. -/
+theorem vaListGet_of_gp {m : Mem} {p : Ptr} {b : BlockId} {off : Nat} {blk : Block} {m₁ : Mem} {g : Int}
+    (hR : m.Resolve (m.norm p) vaListSize 8 b off) (hb : m.blocks b = some blk)
+    (hd : Mem.Decode (m.commit p true) (.int 4 false) (Mem.getBytes blk off 4) m₁ (.int g)) :
+    ∃ m₃ ovf reg, VaListGet m p b off m₃ g.toNat ovf reg := by
+  obtain ⟨m₂, ovf, h₂⟩ := vaPtrField_total m₁ (Mem.getBytes blk (off + 8) 8)
+  obtain ⟨m₃, reg, h₃⟩ := vaPtrField_total m₂ (Mem.getBytes blk (off + 16) 8)
+  exact ⟨m₃, ovf, reg, .mk hR hb hd h₂ h₃⟩
+
+theorem vaListGetFp_of_fp {m : Mem} {p : Ptr} {b : BlockId} {off : Nat} {blk : Block} {m₁ : Mem} {f : Int}
+    (hR : m.Resolve (m.norm p) vaListSize 8 b off) (hb : m.blocks b = some blk)
+    (hd : Mem.Decode (m.commit p true) (.int 4 false) (Mem.getBytes blk (off + 4) 4) m₁ (.int f)) :
+    ∃ m₃ ovf reg, VaListGetFp m p b off m₃ f.toNat ovf reg := by
+  obtain ⟨m₂, ovf, h₂⟩ := vaPtrField_total m₁ (Mem.getBytes blk (off + 8) 8)
+  obtain ⟨m₃, reg, h₃⟩ := vaPtrField_total m₂ (Mem.getBytes blk (off + 16) 8)
+  exact ⟨m₃, ovf, reg, .mk hR hb hd h₂ h₃⟩
+
 /-- Reading a `va_list` at block 0 that holds `l`, and pointer members
 that read as `po` and `pr`. -/
 theorem get_fields {M : Mem} {blk : Block} (l : List (BitVec 8)) (g : Nat) (po pr : Ptr) (hb : M.blocks 0 = some blk)
@@ -809,6 +917,21 @@ theorem get_fields {M : Mem} {blk : Block} (l : List (BitVec 8)) (g : Nat) (po p
   subst hg
   refine .mk (m₁ := M) (m₂ := M) (resolve_of hb hk hs hal (Nat.dvd_zero 8)) hb ?_ ?_ ?_
   · rw [getBytes_at hb, hl]
+    exact .int (noFrags _ _ (by simp [isFrag])) (intBytes_ints _ _)
+  · rw [getBytes_at hb]; exact ho
+  · rw [getBytes_at hb]; exact hr
+
+/-- Reading a `va_list` at block 0 for an SSE `va_arg` (`VaListGetFp`):
+`fp_offset` holding `l`, and pointer members that read as `po` and
+`pr`. -/
+theorem getFp_fields {M : Mem} {blk : Block} (l : List (BitVec 8)) (f : Nat) (po pr : Ptr) (hb : M.blocks 0 = some blk)
+    (hk : blk.alive = true ∧ blk.isObject = true) (hs : 24 ≤ blk.size) (hal : 8 ∣ blk.align)
+    (hl : bytesAt M 0 4 4 = l.map .int) (hf : (intOfBytes false l).toNat = f)
+    (ho : VaPtrField M (bytesAt M 0 8 8) M po) (hr : VaPtrField M (bytesAt M 0 16 8) M pr) :
+    VaListGetFp M ap 0 0 M f po pr := by
+  subst hf
+  refine .mk (m₁ := M) (m₂ := M) (resolve_of hb hk hs hal (Nat.dvd_zero 8)) hb ?_ ?_ ?_
+  · rw [getBytes_at hb, Nat.zero_add, hl]
     exact .int (noFrags _ _ (by simp [isFrag])) (intBytes_ints _ _)
   · rw [getBytes_at hb]; exact ho
   · rw [getBytes_at hb]; exact hr
@@ -861,6 +984,15 @@ theorem loadPtr_of {M : Mem} {b : BlockId} {blk : Block} {off : Nat} (q : Ptr)
   rw [hl]
   exact .ptrWhole (wholePtr_frags _)
 
+/-- Reading a `va_list` at block 0 for an SSE `va_arg`, with whole
+pointer members. -/
+theorem getFp_of {M : Mem} {blk : Block} (l : List (BitVec 8)) (f : Nat) (po pr : Ptr) (hb : M.blocks 0 = some blk)
+    (hk : blk.alive = true ∧ blk.isObject = true) (hs : 24 ≤ blk.size) (hal : 8 ∣ blk.align)
+    (hl : bytesAt M 0 4 4 = l.map .int) (hf : (intOfBytes false l).toNat = f)
+    (ho : bytesAt M 0 8 8 = ptrFrags po) (hr : bytesAt M 0 16 8 = ptrFrags pr) :
+    VaListGetFp M ap 0 0 M f po pr :=
+  getFp_fields l f po pr hb hk hs hal hl hf (field_of ho) (field_of hr)
+
 theorem ptrAdd_of {M : Mem} {b : BlockId} {blk : Block} (k : Nat) (hb : M.blocks b = some blk)
     (hk : blk.alive = true ∧ blk.isObject = true) (hs : k ≤ blk.size) : M.PtrAdd (.blk b 0) k (.blk b k) := by
   have h := Mem.PtrAdd.blk (off := 0) (k := k) hb hk.1 hk.2 (Nat.zero_le _) (by omega) (by omega)
@@ -901,7 +1033,7 @@ theorem get_ap {M : Mem} (gp o : Nat) {blk : Block} (hb : M.blocks 0 = some blk)
 def afterReg (M : Mem) (gp : Nat) : Mem := M.setAt 0 0 ((bytesOfInt 4 gp).map .int)
 
 /-- `va_arg` steps only on the System V target (`Red.vaArgReg`,
-`Red.vaArgOvf`); stated before the tests that build its steps, so that a
+`Red.vaArgOvf`, `Red.vaArgSse`, `Red.vaArgSseOvf`); stated before the tests that build its steps, so that a
 change of the rules' premises fails here first. -/
 theorem va_arg_sysv {X : Ctx} {t : QualType} {p : Ptr} {m r' m'} (h : Red X (argR t p) m r' m') :
     X.L.target.vaList = .sysvX86_64 := by
@@ -939,7 +1071,7 @@ theorem va_arg_int_as_uint : Red X (argR uintTy ap) (apAt 8 0) (.val (.int 5) []
 `enum E` is entry 0 of the table; the reading function is unit 1's,
 where it is entry 1 (`LE`). -/
 def mVaEnum : Mem :=
-  base.vaInstall 1 2 (match vaLayout T 8 0 [⟨0, ptrTo (.enum 0), .ptr sPtr⟩] with | some (l, _) => l | none => [])
+  base.vaInstall 1 2 (match vaLayout T 8 48 0 [⟨0, ptrTo (.enum 0), .ptr sPtr⟩] with | some (l, _) => l | none => [])
 
 def XEnum : Ctx := ⟨LE, { actVa with unit := 1 }⟩
 
@@ -980,10 +1112,10 @@ theorem va_arg_overflow_int128 :
 
 /-- The call `h(1, 2, 3, 4, 5, 6, 7, 8L, 9L)` of
 `SemTestsVarargsFrontend.frontend_va_seven_named`: seven named `long`s
-take the six registers and 8 bytes of the stack (`vaFixed` = (48, 8)),
+take the six registers and 8 bytes of the stack (`vaFixed` = (48, 48, 8)),
 so the variadic `long`s 8 and 9 are in the overflow area at 8 and 16. -/
 def mVa7 : Mem :=
-  base.vaInstall 1 2 (match vaLayout T 48 8 [arg longTy 8, arg longTy 9] with | some (l, _) => l | none => [])
+  base.vaInstall 1 2 (match vaLayout T 48 48 8 [arg longTy 8, arg longTy 9] with | some (l, _) => l | none => [])
 
 /-- **`va_arg(ap, long)` reads 8 and then 9** from `va_start`'s cursor
 past the named stack bytes (`vaListBytes_frame`: `overflow_arg_area` at
@@ -1045,12 +1177,12 @@ environment's, holding the `int` 5 at 8 and no slot record: a `va_list`
 that an external variadic function started and passed to a function of
 the units (C11 7.16p3). -/
 def mEnvArea : Mem :=
-  ((apAt 8 0 base).update 1 { blkOf 176 16 128 with owner := .envHeap }).setAt 1 8 ((bytesOfInt 4 5).map .int)
+  ((apAt 8 0 base).update 1 { blkOf .unknown 176 16 128 with owner := .envHeap }).setAt 1 8 ((bytesOfInt 4 5).map .int)
 
 /-- **`va_arg` reads an area of the environment's** without the record's
 checks (`VaEnvArea`, a refinement): the `int` 5. -/
 theorem va_arg_env_area : Red X (argR intTy ap) mEnvArea (.val (.int 5) []) (afterReg mEnvArea 16) :=
-  .vaArgReg (w := 1) (u := 0) (t := intTy.ty) (bo := 0) (oo := 0) rfl rfl
+  .vaArgReg (w := 1) (u := 0) (t := intTy.ty) (sf := 0) (bo := 0) (oo := 0) rfl rfl
     (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide)
     (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of [5, 0, 0, 0] 5 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
@@ -1063,7 +1195,7 @@ def mEnvNoOvf : Mem := mEnvArea.setAt 0 8 (List.replicate 8 .undef)
 /-- **A register read from an area of the environment's does not look at
 `overflow_arg_area`** (`VaCursor` is the slot check's): the `int` 5. -/
 theorem va_arg_env_no_cursor : Red X (argR intTy ap) mEnvNoOvf (.val (.int 5) []) (afterReg mEnvNoOvf 16) :=
-  .vaArgReg (w := 1) (u := 0) (t := intTy.ty) (bo := 0) (oo := 0) rfl rfl
+  .vaArgReg (w := 1) (u := 0) (t := intTy.ty) (sf := 0) (bo := 0) (oo := 0) rfl rfl
     (get_fields (bytesOfInt 4 8) 8 (.addr 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
       (by decide) (by rw [show bytesAt mEnvNoOvf 0 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
       (field_of (by decide))) (by decide)
@@ -1076,13 +1208,13 @@ environment's holding the `int` 11 at its start, with `reg_save_area`
 never written: the psABI lets an external variadic function whose named
 parameters take all the registers omit the register save area. -/
 def mEnvStk : Mem :=
-  ((base.update 2 { blkOf 32 16 512 with owner := .envHeap }).setAt 2 0 ((bytesOfInt 4 11).map .int)).setAt 0 0
+  ((base.update 2 { blkOf .unknown 32 16 512 with owner := .envHeap }).setAt 2 0 ((bytesOfInt 4 11).map .int)).setAt 0 0
     ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int ++ ptrFrags (.blk 2 0))
 
 /-- **A read from the overflow area of an environment's list does not
 need a `reg_save_area`**: the `int` 11. -/
 theorem va_arg_env_no_reg : Red X (argR intTy ap) mEnvStk (.val (.int 11) []) (afterOvf mEnvStk 8) :=
-  .vaArgOvf (w := 1) (o' := 0) (u := 0) (t := intTy.ty) rfl rfl
+  .vaArgOvf (w := 1) (o' := 0) (u := 0) (t := intTy.ty) (sf := 0) rfl rfl
     (get_fields (bytesOfInt 4 48) 48 (.blk 2 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
       (by decide) (field_of (by decide))
       (by
@@ -1100,14 +1232,14 @@ theorem va_arg_env_no_reg : Red X (argR intTy ap) mEnvStk (.val (.int 11) []) (a
 environment allocated (`EnvOp.alloc`: alignment 1) at address 1032,
 holding the `__int128` 2^70 at offset 8, address 1040. -/
 def mEnvOvf : Mem :=
-  apAt 48 0 ((base.update 2 { blkOf 32 1 1032 with owner := .envHeap }).setAt 2 8 ((bytesOfInt 16 (2 ^ 70)).map .int))
+  apAt 48 0 ((base.update 2 { blkOf .unknown 32 1 1032 with owner := .envHeap }).setAt 2 8 ((bytesOfInt 16 (2 ^ 70)).map .int))
 
 /-- **A 16-byte `va_arg` from an overflow area the environment allocated
 rounds the address** (`vaOvfOff`, psABI §3.5.7): 1032 to 1040, offset 8,
 though the block's alignment is 1; `overflow_arg_area` goes to offset 24. -/
 theorem va_arg_env_ovf_rounds :
     Red X (argR i128Ty ap) mEnvOvf (.val (.int (2 ^ 70)) []) (afterOvf mEnvOvf 24) :=
-  .vaArgOvf (w := 2) (o' := 8) (u := 0) (t := i128Ty.ty) rfl rfl
+  .vaArgOvf (w := 2) (o' := 8) (u := 0) (t := i128Ty.ty) (sf := 0) rfl rfl
     (get_ap 48 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide)
     (.blk rfl) rfl (fun _ => .inr rfl) rfl
     (loadA_of (b := 2) (off := 8) (bytesOfInt 16 (2 ^ 70)) _ rfl ⟨rfl, rfl⟩ (by decide)
@@ -1146,11 +1278,14 @@ theorem vaOvfOff_al {blo : Block} {w o : Nat} (h : ∀ a, blo.addr = some a → 
       simp only [roundUp16]; omega
   · rfl
 
-/-- **Every `va_arg` step reads an argument of an agreeing type**: from
+/-- **Every INTEGER `va_arg` step from areas the units own, on the
+fixtures' shape, reads an argument of an agreeing type** (an SSE one is
+excluded by `hns`; `va_arg_sse_reads_slot` is its counterpart): from
 the register save area at `gp_offset` while the registers last, or from
 the overflow area at `overflow_arg_area` (rounded up to 16 for a 16-byte
-type), a slot that holds the next argument in the call's order (its
-cursor is the `va_list`'s, `Mem.vaSlots`) whose type `VaArgOK` allows
+type), a slot whose recorded INTEGER offset and overflow cursor are the
+`va_list`'s (`Mem.vaSlots`; its recorded `fp_offset` is left free, as
+c17-165 reads the banks in their own orders) whose type `VaArgOK` allows
 (C11 7.16.1.1p2). The tests below use it to show the undefined
 cases have no step. -/
 theorem va_arg_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp o : Nat)
@@ -1158,11 +1293,11 @@ theorem va_arg_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp o
       b = 0 ∧ off = 0 ∧ m₁ = M ∧ g = gp ∧ ovf = .blk 2 o ∧ reg = .blk 1 0)
     (hown : ¬ VaEnvArea M 1 ∧ ¬ VaEnvArea M 2)
     (hO : ∀ blo, M.blocks 2 = some blo → ∀ a, blo.addr = some a → 16 ∣ a)
-    (h : Red X (argR t ap) M r' m') :
-    ∃ w c bq oq m₂ v u t', vaWords T t.ty = some w ∧ chunkOf T t.ty = some c ∧
+    (h : Red X (argR t ap) M r' m') (hns : vaClass T t.ty ≠ some .sse := by decide) :
+    ∃ w c bq oq m₂ v u t' sf, vaWords T t.ty = some w ∧ chunkOf T t.ty = some c ∧
       ((gp + 8 * w ≤ vaGpEnd ∧ M.Load c 8 (.blk 1 gp) bq oq m₂ v) ∨
         (vaGpEnd < gp + 8 * w ∧ M.Load c 8 (.blk 2 (if w = 2 then roundUp16 o else o)) bq oq m₂ v)) ∧
-      m₂.vaSlots bq oq = some (u, t', gp, 2, o) ∧ VaArgOK L u t' 0 t.ty v := by
+      m₂.vaSlots bq oq = some (u, t', gp, sf, 2, o) ∧ VaArgOK L u t' 0 t.ty v := by
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vaArgReg hw hc hg hle hpa hl hs =>
@@ -1171,7 +1306,7 @@ theorem va_arg_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp o
     rw [commitAdd_blk] at hl
     rcases hs with ⟨hn, hs, hok⟩ | he
     · obtain ⟨rfl, rfl⟩ := cursor_blk hn
-      exact ⟨_, _, _, _, _, _, _, _, hw, hc, .inl ⟨hle, by simpa using hl⟩, hs, hok⟩
+      exact ⟨_, _, _, _, _, _, _, _, _, hw, hc, .inl ⟨hle, by simpa using hl⟩, hs, hok⟩
     · simp at hl
       obtain ⟨rfl, -⟩ := load_at rfl hl
       exact absurd he hown.1
@@ -1181,9 +1316,11 @@ theorem va_arg_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp o
     subst ho
     rw [vaOvfOff_al (hO _ hbo)] at hl
     rcases hs with ⟨hs, hok⟩ | he
-    · exact ⟨_, _, _, _, _, _, _, _, hw, hc, .inr ⟨hlt, hl⟩, hs, hok⟩
+    · exact ⟨_, _, _, _, _, _, _, _, _, hw, hc, .inr ⟨hlt, hl⟩, hs, hok⟩
     · obtain ⟨rfl, -⟩ := load_at rfl hl
       exact absurd he hown.2
+  | vaArgSse hk => exact absurd hk hns
+  | vaArgSseOvf hk => exact absurd hk hns
 
 /-- `va_arg_reads_slot` in any activation of unit 0, with the slot's
 `VaShape` too. -/
@@ -1193,11 +1330,11 @@ theorem va_arg_reads_slot_shape {A : Act} {M : Mem} {t : QualType} {r' : RExpr} 
       b = 0 ∧ off = 0 ∧ m₁ = M ∧ g = gp ∧ ovf = .blk 2 o ∧ reg = .blk 1 0)
     (hown : ¬ VaEnvArea M 1 ∧ ¬ VaEnvArea M 2)
     (hO : ∀ blo, M.blocks 2 = some blo → ∀ a, blo.addr = some a → 16 ∣ a)
-    (h : Red ⟨L, A⟩ (argR t ap) M r' m') :
-    ∃ w c bq oq m₂ v u t', vaWords T t.ty = some w ∧ chunkOf T t.ty = some c ∧
+    (h : Red ⟨L, A⟩ (argR t ap) M r' m') (hns : vaClass T t.ty ≠ some .sse := by decide) :
+    ∃ w c bq oq m₂ v u t' sf, vaWords T t.ty = some w ∧ chunkOf T t.ty = some c ∧
       ((gp + 8 * w ≤ vaGpEnd ∧ M.Load c 8 (.blk 1 gp) bq oq m₂ v) ∨
         (vaGpEnd < gp + 8 * w ∧ M.Load c 8 (.blk 2 (if w = 2 then roundUp16 o else o)) bq oq m₂ v)) ∧
-      m₂.vaSlots bq oq = some (u, t', gp, 2, o) ∧
+      m₂.vaSlots bq oq = some (u, t', gp, sf, 2, o) ∧
         VaShape A M t.ty t' := by
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -1207,7 +1344,7 @@ theorem va_arg_reads_slot_shape {A : Act} {M : Mem} {t : QualType} {r' : RExpr} 
     rw [commitAdd_blk] at hl
     rcases hs with ⟨hn, hs, -⟩ | he
     · obtain ⟨rfl, rfl⟩ := cursor_blk hn
-      exact ⟨_, _, _, _, _, _, _, _, hw, hc, .inl ⟨hle, by simpa using hl⟩, hs, hsh _ _ _ _ _ hs⟩
+      exact ⟨_, _, _, _, _, _, _, _, _, hw, hc, .inl ⟨hle, by simpa using hl⟩, hs, hsh _ _ _ _ _ _ hs⟩
     · simp at hl
       obtain ⟨rfl, -⟩ := load_at rfl hl
       exact absurd he hown.1
@@ -1217,9 +1354,11 @@ theorem va_arg_reads_slot_shape {A : Act} {M : Mem} {t : QualType} {r' : RExpr} 
     subst ho
     rw [vaOvfOff_al (hO _ hbo)] at hl
     rcases hs with ⟨hs, -⟩ | he
-    · exact ⟨_, _, _, _, _, _, _, _, hw, hc, .inr ⟨hlt, hl⟩, hs, hsh _ _ _ _ _ hs⟩
+    · exact ⟨_, _, _, _, _, _, _, _, _, hw, hc, .inr ⟨hlt, hl⟩, hs, hsh _ _ _ _ _ _ hs⟩
     · obtain ⟨rfl, -⟩ := load_at rfl hl
       exact absurd he hown.2
+  | vaArgSse hk => exact absurd hk hns
+  | vaArgSseOvf hk => exact absurd hk hns
 
 /-- `ap` in `apAt gp o m` reads `gp` and `o`. -/
 theorem apAt_inv {gp o : Nat} {m : Mem} (hl : bytesAt (apAt gp o m) 0 0 4 = (bytesOfInt 4 gp).map .int)
@@ -1235,7 +1374,7 @@ type and its corresponding unsigned type with a value both represent,
 and `void *` with a character pointer, do not apply): `va_arg(ap, long)` of the `int` 5 has no step. -/
 theorem va_arg_int_as_long_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR longTy ap) (apAt 8 0) r' m' := by
   intro h
-  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 8 0 (ap_inv) not_env ovf_al h
+  obtain ⟨w, c, bq, oq, m₂, v, u, t', sf, hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 8 0 (ap_inv) not_env ovf_al h
   · cases hw
     obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
     rw [hsl] at hs
@@ -1248,7 +1387,7 @@ represent:** `va_arg(ap, unsigned)` of the `int` -1 reads 4294967295, and
 has no step. -/
 theorem va_arg_neg_as_uint_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR uintTy ap) (apAt 24 0) r' m' := by
   intro h
-  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 24 0 (ap_inv) not_env ovf_al h
+  obtain ⟨w, c, bq, oq, m₂, v, u, t', sf, hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 24 0 (ap_inv) not_env ovf_al h
   · cases hw; cases hc
     obtain ⟨rfl, rfl, hsl, hv⟩ := load_at rfl hl.2
     rw [hsl] at hs
@@ -1261,7 +1400,7 @@ theorem va_arg_neg_as_uint_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR uint
 types, and no exception), so this `va_arg` has no step. -/
 theorem va_arg_char_as_uchar_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR ucharPtrTy ap) (apAt 32 0) r' m' := by
   intro h
-  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 32 0 (ap_inv) not_env ovf_al h
+  obtain ⟨w, c, bq, oq, m₂, v, u, t', sf, hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 32 0 (ap_inv) not_env ovf_al h
   · cases hw
     obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
     rw [hsl] at hs
@@ -1271,7 +1410,7 @@ theorem va_arg_char_as_uchar_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR uc
 
 /-- One variadic argument, the `int` 5: the register save area has one
 slot, at 8. -/
-def mVa1 : Mem := base.vaInstall 1 2 (match vaLayout T 8 0 [arg intTy 5] with | some (l, _) => l | none => [])
+def mVa1 : Mem := base.vaInstall 1 2 (match vaLayout T 8 48 0 [arg intTy 5] with | some (l, _) => l | none => [])
 
 /-- **Reading past the last argument is undefined** (C11 7.16.1.1p2:
 "if there is no actual next argument"): after the one argument,
@@ -1279,7 +1418,7 @@ def mVa1 : Mem := base.vaInstall 1 2 (match vaLayout T 8 0 [arg intTy 5] with | 
 step. -/
 theorem va_arg_past_last_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR intTy ap) (apAt 16 0 mVa1) r' m' := by
   intro h
-  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 16 0 (ap_inv) not_env ovf_al h
+  obtain ⟨w, c, bq, oq, m₂, v, u, t', sf, hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 16 0 (ap_inv) not_env ovf_al h
   · cases hw
     obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
     rw [hsl] at hs
@@ -1290,7 +1429,7 @@ theorem va_arg_past_last_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR intTy 
 `__int128` does not fit in the last register and goes to the overflow
 area, and the `long` 2 takes the last register (`layout_int128_then_long`). -/
 def mVa2 : Mem :=
-  base.vaInstall 1 2 (match vaLayout T 40 0 [arg i128Ty 1, arg longTy 2] with | some (l, _) => l | none => [])
+  base.vaInstall 1 2 (match vaLayout T 40 48 0 [arg i128Ty 1, arg longTy 2] with | some (l, _) => l | none => [])
 
 /-- **`va_arg` reads the arguments in the call's order** (C11 7.16.1.1p2:
 "the next argument"): the first `va_arg(ap, long)` would read the
@@ -1298,7 +1437,7 @@ register that holds the second argument, so it has no step, though GCC
 would return 2: the next argument is the `__int128`. -/
 theorem va_arg_out_of_order_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR longTy ap) (apAt 40 0 mVa2) r' m' := by
   intro h
-  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 40 0 (ap_inv) not_env ovf_al h
+  obtain ⟨w, c, bq, oq, m₂, v, u, t', sf, hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 40 0 (ap_inv) not_env ovf_al h
   · cases hw
     obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
     rw [hsl] at hs
@@ -1322,8 +1461,8 @@ theorem va_arg_in_order :
 /-- `mVa2` with an overflow area (2) of 16 bytes, which the `__int128`
 fills, and `ap` holding `gp_offset` 40 and the overflow pointer `po`. -/
 def mVa3 : Mem :=
-  ({ base with blocks := fun b => if b = 2 then some (blkOf 16 16 512) else base.blocks b }).vaInstall 1 2
-    (match vaLayout T 40 0 [arg i128Ty 1, arg longTy 2] with | some (l, _) => l | none => [])
+  ({ base with blocks := fun b => if b = 2 then some (blkOf .untyped 16 16 512) else base.blocks b }).vaInstall 1 2
+    (match vaLayout T 40 48 0 [arg i128Ty 1, arg longTy 2] with | some (l, _) => l | none => [])
 
 def apAmb (po : Ptr) : Mem :=
   mVa3.setAt 0 0 ((bytesOfInt 4 40).map .int ++ (bytesOfInt 4 vaGpEnd).map .int ++ ptrFrags po ++ ptrFrags (.blk 1 0))
@@ -1354,8 +1493,8 @@ theorem va_arg_ovf_past_last_no_step (r' : RExpr) (m' : Mem) :
   all_goals
     intro h
     first
-    | obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 48 0 (ap_inv) not_env ovf_al h
-    | obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 48 8 (ap_inv) not_env ovf_al h
+    | obtain ⟨w, c, bq, oq, m₂, v, u, t', sf, hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 48 0 (ap_inv) not_env ovf_al h
+    | obtain ⟨w, c, bq, oq, m₂, v, u, t', sf, hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 48 8 (ap_inv) not_env ovf_al h
     · cases hw; exact absurd hl.1 (by decide)
     · cases hw
       obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
@@ -1370,6 +1509,8 @@ theorem va_arg_without_start_no_step (t : QualType) (r' : RExpr) (m' : Mem) : ¬
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vaArgReg _ _ hg => exact get_undef (by decide) hg
   | vaArgOvf _ _ hg => exact get_undef (by decide) hg
+  | vaArgSse _ _ hg => exact getFp_undef (by decide) hg
+  | vaArgSseOvf _ _ hg => exact getFp_undef (by decide) hg
 
 /-! #### `va_end` and `va_copy` -/
 
@@ -1385,6 +1526,14 @@ theorem va_end_null_no_step (t : QualType) (r' : RExpr) (m' : Mem) :
     ¬ Red X (endR ap) apNull r' m' ∧ ¬ Red X (argR t ap) apNull r' m' := by
   have hn : ∀ {b off m₁ gp ovf reg}, VaListGet apNull (.blk 0 0) b off m₁ gp ovf reg → ovf = .addr 0 ∧ reg = .addr 0 := by
     intro b off m₁ gp ovf reg h
+    cases h with
+    | mk hR hb _ hf₂ hf₃ =>
+      cases hR
+      rw [getBytes_at hb, show bytesAt apNull 0 8 8 = ptrFrags (.addr 0) by decide] at hf₂
+      rw [getBytes_at hb, show bytesAt apNull 0 16 8 = ptrFrags (.addr 0) by decide] at hf₃
+      exact ⟨field_frags hf₂, field_frags hf₃⟩
+  have hnF : ∀ {b off m₁ fo ovf reg}, VaListGetFp apNull (.blk 0 0) b off m₁ fo ovf reg → ovf = .addr 0 ∧ reg = .addr 0 := by
+    intro b off m₁ fo ovf reg h
     cases h with
     | mk hR hb _ hf₂ hf₃ =>
       cases hR
@@ -1409,13 +1558,20 @@ theorem va_end_null_no_step (t : QualType) (r' : RExpr) (m' : Mem) :
       | blk h => cases h
       | ambLo h => cases h
       | ambHi h => cases h
+    | vaArgSse _ _ hg _ hpa => rw [(hnF hg).2] at hpa; cases hpa
+    | vaArgSseOvf _ _ hg _ hc =>
+      obtain ⟨rfl, -⟩ := hnF hg
+      cases hc with
+      | blk h => cases h
+      | ambLo h => cases h
+      | ambHi h => cases h
 
 /-- `ap` (0) in an object of the environment's, holding `gp_offset` 48 and
 `fp_offset` 176 and neither pointer: the `va_list` an external variadic
 function with no variadic argument started, which the psABI lets leave
 both areas out. -/
 def mEnvEmpty : Mem :=
-  (mVa.update 0 { blkOf 24 8 16 with owner := .envHeap }).setAt 0 0
+  (mVa.update 0 { blkOf .unknown 24 8 16 with owner := .envHeap }).setAt 0 0
     ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int)
 
 /-- **`va_copy` of an environment's empty `va_list` steps**, though
@@ -1433,7 +1589,7 @@ into the units' second `va_list` (3). -/
 def mEC : Mem :=
   ((mEnvEmpty.commit (.blk 3 0) true).setAt 3 0 (bytesAt mEnvEmpty 0 0 vaListSize)).setLive 3 0 true
 
-theorem mEC_b3 : mEC.blocks 3 = some (Mem.setBytes (blkOf 24 8 48) 0 (bytesAt mEnvEmpty 0 0 vaListSize)) := rfl
+theorem mEC_b3 : mEC.blocks 3 = some (Mem.setBytes (blkOf vaListTy 24 8 48) 0 (bytesAt mEnvEmpty 0 0 vaListSize)) := rfl
 
 /-- **And the copy can be copied again** (C11 7.16.1.2p2: the copy is
 initialised), in the units' storage, with neither pointer written. -/
@@ -1468,7 +1624,7 @@ theorem va_copy_null_copies : ∃ m', Red X (copyR (.blk 3 0) ap) apNull (.val .
 /-- A `va_list` of the environment's (block 0) with both pointers null:
 one never started, or one it started and then zeroed. -/
 def mEnvZero : Mem :=
-  (mVa.update 0 { blkOf 24 8 16 with owner := .envHeap }).setAt 0 0
+  (mVa.update 0 { blkOf .unknown 24 8 16 with owner := .envHeap }).setAt 0 0
     ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int ++ ptrFrags (.addr 0) ++ ptrFrags (.addr 0))
 
 /-- `mEnvZero` once `va_copy(ap2, ap)` copied it into the units' second
@@ -1476,7 +1632,7 @@ def mEnvZero : Mem :=
 def mEZ : Mem :=
   ((mEnvZero.commit (.blk 3 0) true).setAt 3 0 (bytesAt mEnvZero 0 0 vaListSize)).setLive 3 0 true
 
-theorem mEZ_b3 : mEZ.blocks 3 = some (Mem.setBytes (blkOf 24 8 48) 0 (bytesAt mEnvZero 0 0 vaListSize)) := rfl
+theorem mEZ_b3 : mEZ.blocks 3 = some (Mem.setBytes (blkOf vaListTy 24 8 48) 0 (bytesAt mEnvZero 0 0 vaListSize)) := rfl
 
 /-- **`va_copy` accepts a list of the environment's whose pointers are
 both null** (no `VaStarted`), **and then its copy**, in the units'
@@ -1502,7 +1658,7 @@ object): an external variadic function with no variadic argument
 started it there, in the storage `&ap` of a caller of the units passed
 it (C11 7.16p3), leaving both pointers unwritten. -/
 def mUnitEmpty : Mem :=
-  (mVa.update 0 (blkOf 24 8 16)).setAt 0 0 ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int)
+  (mVa.update 0 (blkOf vaListTy 24 8 16)).setAt 0 0 ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int)
 
 /-- **`va_copy` of that list steps too** (C11 7.16.1.2 does not ask who
 owns `src`). -/
@@ -1534,6 +1690,8 @@ theorem va_arg_after_end_no_step {m₁ : Mem} (h : Red X (endR ap) ((apAt 8 0).s
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | vaArgReg _ _ hg => exact get_undef (by decide) hg
       | vaArgOvf _ _ hg => exact get_undef (by decide) hg
+      | vaArgSse _ _ hg => exact getFp_undef (by decide) hg
+      | vaArgSseOvf _ _ hg => exact getFp_undef (by decide) hg
     · cases h with
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | vaEnd hR _ _ hl =>
@@ -1623,15 +1781,14 @@ theorem bindParams_act {L' : Linked} {a m ps vs a' m' bs} (h : BindParams L' a m
 every call step into a function body gives the activation a frame
 (`Act.va`) exactly when the definition is variadic (`CallStep.internal`
 and `internalVol` ask a non-variadic one), with `gp_offset` past the
-named parameters' registers (`vaFixed`, of their unqualified types), `fp_offset` at the end of the
-general-purpose registers (no SSE argument yet), and both areas among
+named parameters' general-purpose registers and `fp_offset` past their
+vector registers (`vaFixed`, of their unqualified types), and both areas among
 the blocks that end when the function returns. -/
 theorem call_va_frame {L' : Linked} {E : EnvSpec} {log e c k a stk m s bs k' a' stk' m'}
     (h : CallStep L' E log e c k a stk m none (.stmt s (.endBlock bs k') a' stk' m')) :
     (a'.fn.type.variadic = false ∧ a'.va = none) ∨
       (a'.fn.type.variadic = true ∧ ∃ vf, a'.va = some vf ∧
-        vaFixed L'.target 0 0 (a'.body.params.toList.map (·.incoming.ty.nonAtomic)) = some (vf.gp, vf.ovfOff) ∧
-        vf.fp = vaGpEnd ∧
+        vaFixed L'.target 0 vaGpEnd 0 (a'.body.params.toList.map (·.incoming.ty.nonAtomic)) = some (vf.gp, vf.fp, vf.ovfOff) ∧
         vf.reg ∈ bs ∧ vf.ovf ∈ bs) := by
   cases h
   case internal =>
@@ -1642,10 +1799,10 @@ theorem call_va_frame {L' : Linked} {E : EnvSpec} {log e c k a stk m s bs k' a' 
     exact .inl ⟨by rw [hb.1]; simp only [Act.start]; assumption, by rw [hb.2.2]; rfl⟩
   case internalVa =>
     have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
-    refine .inr ⟨by dsimp only; rw [hb.1]; simp only [Act.start]; assumption, _, rfl, ?_, rfl, by simp, by simp⟩
+    refine .inr ⟨by dsimp only; rw [hb.1]; simp only [Act.start]; assumption, _, rfl, ?_, by simp, by simp⟩
     dsimp only
     rw [hb.2.1]
-    exact ‹vaFixed _ _ _ _ = _›
+    exact ‹vaFixed _ _ _ _ _ = _›
 
 /-- **A variadic definition returning a structure or union is not
 entered** (`CallStep.internalVa` asks another result type; the call is
@@ -1679,16 +1836,20 @@ theorem call_variadic_mismatch :
 
 /-! ### What the slice covers -/
 
-/-- **`va_arg` at a type of the INTEGER class is of the slice**, so one
-with no step is undefined (`RedInSlice`); at `double` it is not (a
-refusal until the SSE class has a layout), so it is stuck. The macros
-are of the slice. -/
+/-- **`va_arg` at a type of the INTEGER or SSE class is of the slice**,
+so one with no step is undefined (`RedInSlice`); at `long double` it is
+not (no layout, `vaClass`), so it is stuck. The macros are of the
+slice. -/
 theorem va_inSlice :
     NodeInSlice T (.vaArg apE) intTy ∧ NodeInSlice T (.vaArg apE) i128Ty ∧
-      NodeInSlice T (.vaArg apE) charPtrTy ∧ ¬ NodeInSlice T (.vaArg apE) (.mk (.float .double) {} none) ∧
+      NodeInSlice T (.vaArg apE) charPtrTy ∧ NodeInSlice T (.vaArg apE) (.mk (.float .double) {} none) ∧
+      NodeInSlice T (.vaArg apE) (.mk (.float .float) {} none) ∧
+      ¬ NodeInSlice T (.vaArg apE) (.mk (.float .longDouble) {} none) ∧
       NodeInSlice T (.builtin .vaStart #[apE] "__builtin_va_start" false) voidTy :=
   by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · exact ⟨rfl, rfl, rfl⟩
+  · exact ⟨rfl, rfl, rfl⟩
   · exact ⟨rfl, rfl, rfl⟩
   · exact ⟨rfl, rfl, rfl⟩
   · exact ⟨rfl, rfl, rfl⟩
@@ -1723,7 +1884,7 @@ def callF (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.
 /-- `f`'s function block, 0, unplaced. -/
 def fBlk : Block :=
   { size := 1, align := 1, contents := undefs, alive := true, addr := none, exposed := false, born := 0,
-    died := none, volatile := [], kind := .function (some 0) "f" }
+    died := none, volatile := [], kind := .function (some 0) "f", owner := .unit, ty := .untyped }
 
 def mF : Mem := { blocks := fun b => if b = 0 then some fBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -1763,23 +1924,23 @@ theorem consistent_fin (m : Mem) (N : Nat) (hN : N ≤ 1024) (hc : m.constraints
 /-- `n` bound. -/
 def nBlk : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 1,
-    died := none, volatile := [], kind := localKind intTy }
+    died := none, volatile := [], kind := localKind intTy, owner := .unit, ty := LV.declTy 0 intTy }
 
 def mN : Mem :=
-  ((mF.alloc 4 4 [] (localKind intTy)).1.commit (.blk 1 0) true).update 1
+  ((mF.alloc 4 4 (LV.declTy 0 intTy) [] (localKind intTy) .unit false).1.commit (.blk 1 0) true).update 1
     (Mem.setBytes nBlk 0 ((bytesOfInt 4 (convInt T .int 1)).map .int))
 
 def layF : List VaSlot :=
-  match vaLayout T 8 0 (vaArgsOf 0 [intTy.ty] [.int 5]) with
+  match vaLayout T 8 48 0 (vaArgsOf 0 [intTy.ty] [.int 5]) with
   | some (l, _) => l
   | none => []
 
 /-- The memory once `f` is entered. -/
-def mE : Mem := ((mN.alloc vaRegSaveSize 16 []).1.alloc 1 16 []).1.vaInstall 2 3 layF
+def mE : Mem := ((mN.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc 1 16 .untyped [] (.object true) .unit false).1.vaInstall 2 3 layF
 
 /-- `f`'s named `int n` bound to 1, in `mN`. -/
 theorem bind_n : ∃ a' bs, BindParams LV (Act.start 0 fdV bodyV) mF bodyV.params.toList [.int 1] a' mN bs := by
-  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 [] (localKind intTy)).1.blocks b = none := by
+  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 (LV.declTy 0 intTy) [] (localKind intTy) .unit false).1.blocks b = none := by
     intro b hb
     have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
     have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
@@ -1795,9 +1956,9 @@ theorem call_va_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont
     ∃ s k' a' stk', CallStep LV E log (.op (callF (exI (.intConst 5))) intTy
         [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) []]) c k actNo stk mF none
         (.stmt s k' a' stk' mE) ∧
-      a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ ∧ mE.vaSlots 2 8 = some (0, intTy.ty, 8, 3, 0) ∧
+      a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ ∧ mE.vaSlots 2 8 = some (0, intTy.ty, 8, 48, 3, 0) ∧
       bytesAt mE 2 8 4 = ([5, 0, 0, 0] : List (BitVec 8)).map .int := by
-  have hout : ∀ (m : Mem), m = (mF.alloc 4 4 [] (localKind intTy)).1 ∨ m = ((mN.alloc vaRegSaveSize 16 []).1.alloc 1 16 []).1 →
+  have hout : ∀ (m : Mem), m = (mF.alloc 4 4 (LV.declTy 0 intTy) [] (localKind intTy) .unit false).1 ∨ m = ((mN.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc 1 16 .untyped [] (.object true) .unit false).1 →
       ∀ b, 4 ≤ b → m.blocks b = none := by
     rintro m (rfl | rfl) b hb <;>
     · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
@@ -1806,15 +1967,17 @@ theorem call_va_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont
       have h₃ : b ≠ 3 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 3 by omega) b hb
       simp [Mem.alloc, Mem.update, mN, mF, Mem.commit, h₀, h₁, h₂, h₃]
   refine ⟨_, _, _, _, .internalVa (p := .blk 0 0) (b := 0) (u := 0) (sym := "f") (d := fdV) (body := bodyV)
-    (gp := 8) (o := 0) (lay := layF) (osz := 0) (m' := mN)
+    (gp := 8) (fo := 48) (o := 0) (lay := layF) (osz := 0) (m' := mN)
     .here rfl (noConflict_nil3) rfl rfl rfl rfl rfl rfl (fun _ h => nomatch h) (Linked.compatTy_none (by decide))
     (.cons (.inl (Linked.compatTy_none rfl)) (.extra rfl)) (by simp [Passable, Val.Indet])
     (.cons (v := .int 1) rfl rfl ⟨_, consistent_fin _ 4 (by decide) rfl (hout _ (.inl rfl)) (by decide)⟩
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of rfl (by decide) (by decide))) rfl rfl) .nil)
     rfl rfl ⟨_, consistent_fin _ 4 (by decide) rfl (hout _ (.inr rfl)) (by decide)⟩ rfl, rfl, rfl, by decide⟩
 
-/-- **`Step.callUB` makes a call undefined only when it is not outside the
-domain** (`VaCallOut`, as `FltCallOut`). -/
+/-- **`Step.callUB` can make a call undefined when it is not outside the
+domain** (`VaCallOut`, as `FltCallOut`). `vaCallOut_no_ub` is the
+negative: under its hypotheses (every redex a `VaCallOut` call, no other
+undefined behaviour), there is no step to `.wrong`. -/
 theorem callUB_notVa (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty gen ty kids r' e' c k a stk m}
     (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
     (hv : ¬ VaCallOut L a.unit m args fty kids) (hg : CallUBGuard L E log a.unit m args fty kids)
@@ -1826,16 +1989,158 @@ theorem callUB_notVa (L : Linked) (E : EnvSpec) (log : List Event) {e fn args ft
 /-- `f(1, 2.0)`: a `double` argument. -/
 def dblTy : QualType := .mk (.float .double) {} none
 
-/-- **A variadic call with a floating argument is outside the domain, not
-undefined** (`VaCallOut`, so `Step.callUB` does not apply): `f(1, 2.0)`
-would enter `f` (which may well not read the argument) but for the
-`double`, which has no layout yet. -/
-theorem call_va_double_out :
-    VaCallOut LV 0 mF #[exI (.intConst 1), .mk (.intConst 0) dblTy .rvalue default] fV
+/-- `f(1, 2.0L)`: a `long double` argument. -/
+def ldblTy : QualType := .mk (.float .longDouble) {} none
+
+/-- **A variadic call with a `long double` argument is outside the
+domain, not undefined** (`VaCallOut`, so `Step.callUB` does not apply):
+`f(1, 2.0L)` would enter `f` (which may well not read the argument) but
+for the `long double`, which has no layout (`vaClass`; the slice's
+policy, `noAbiTy`). A `double` one has one (`layout_double_reg`). -/
+theorem call_va_long_double_out :
+    VaCallOut LV 0 mF #[exI (.intConst 1), .mk (.intConst 0) ldblTy .rvalue default] fV
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []] :=
   ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
-    let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inl ⟨.mk (.intConst 0) dblTy .rvalue default, by simp, rfl⟩⟩
+    let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inl fun _ _ _ _ => rfl)⟩
+
+/-- **No undefined behaviour at a variadic call outside the domain**
+(the negative of `callUB_notVa`): an expression whose redexes are all
+calls outside the domain (`VaCallOut`), with no other undefined
+behaviour in it, no call of `__builtin_alloca`, no statement expression
+and no node on structure values, has no step to `.wrong`.
+Not as an operand of an `asm` block. As `fltCallOut_no_ub`
+(SemTestsFloat) for `FltCallOut`; `call_va_long_double_no_ub` is an
+instance. -/
+theorem vaCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m}
+    (hv : ∀ v fp, e ≠ .val v fp) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i)
+    (hr : ∀ r r' e', Plug e r r' e' → ¬ RedInSlice L.target r ∧ ¬ RedUB ⟨L, a⟩ r m ∧ ¬ VolRedex L.target r)
+    (hc : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ KidsConflict kids)
+    (hagg : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ AggNodeIn L.target (L.comps a.unit) n ty kids)
+    (hout : ∀ fn args fty gen ty kids r' e', Plug e (.op (.call fn args fty gen) ty kids) r' e' →
+      VaCallOut L a.unit m args fty kids)
+    (hal : ∀ args nm fe ty kids r' e', Plug e (.op (.builtin .embedder args nm fe) ty kids) r' e' →
+      ∀ P, L.units[a.unit]? = some P → ¬ IsAlloca P nm)
+    (hse : ∀ xs body v ty cat loc r' e', ¬ Plug e (.src (.mk (.stmtExpr xs body v) ty cat loc)) r' e')
+    (hat : ∀ r r' e', Plug e r r' e' → ¬ AtomicRedex L.target r ∧ ¬ AtomicUBSome ⟨L, a⟩ r m) :
+    ¬ Step L E log (.expr e c k a stk m) none .wrong := by
+  intro h
+  generalize hs : State.expr e c k a stk m = s at h
+  generalize hw : State.wrong = w at h
+  cases h with
+  | exprUB hp hin _ => cases hs; exact (hr _ _ _ hp).1 hin
+  | exprUBSome hp hu => cases hs; exact (hr _ _ _ hp).2.1 hu
+  | exprConflictUB hx => cases hs; obtain ⟨_, _, _, _, _, hp, hk⟩ := hx; exact hc _ _ _ _ _ hp hk.of_unseq
+  | volUB hp hvr _ _ => cases hs; exact (hr _ _ _ hp).2.2 hvr
+  | callUB hp _ hnv _ => cases hs; exact hnv (hout _ _ _ _ _ _ _ _ hp)
+  | callPreUB hp hk _ hn hb _ hkd =>
+    cases hs
+    obtain ⟨_, _, _, _, _, _, _, _, _, hk', -, hn', hb', -, -, hkd', -⟩ := hout _ _ _ _ _ _ _ _ hp
+    rw [hk] at hk'; cases hk'
+    rw [hn] at hn'; cases hn'
+    rw [hb] at hb'; cases hb'
+    rw [hkd] at hkd'; cases hkd'
+  | stmtExprUB _ hp => cases hs; exact hse _ _ _ _ _ _ _ _ hp
+  | atomicUB hp har | atomicVolUB hp har => cases hs; exact (hat _ _ _ hp).1 har
+  | atomicUBSome hp hu => cases hs; exact (hat _ _ _ hp).2 hu
+  | call _ hcs => subst hw; cases hcs
+  | asmConflictUB | asmUB | asmVolUB | asmPlaceUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
+  | allocaUB hu hi hp _ _ => cases hs; exact hal _ _ _ _ _ _ _ hp _ hu hi
+  | exprAggUB hp _ hn _ _ => cases hs; exact hagg _ _ _ _ _ hp hn
+  | _ => first | (cases hs; done) | (cases hw; done) | (cases hs; exact hv _ _ rfl)
+
+/-- The redexes of a node whose operands are all values: the node or
+one of them. -/
+theorem plug_vals {n ty kids r r' e'} (hk : ∀ k ∈ kids, ∃ v fp, k = .val v fp) (h : Plug (.op n ty kids) r r' e') :
+    r = .op n ty kids ∨ ∃ v fp, r = .val v fp := by
+  cases h with
+  | here => exact .inl rfl
+  | kid hi hp =>
+    obtain ⟨v, fp, rfl⟩ := hk _ (List.mem_of_getElem? hi)
+    cases hp; exact .inr ⟨_, _, rfl⟩
+
+/-- **`f(1, 2.0L)` has no step to `.wrong`** (`vaCallOut_no_ub` on
+`call_va_long_double_out`): the call is outside the domain, so
+`Step.callUB` does not make it undefined. -/
+theorem call_va_long_double_no_ub (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame) :
+    ¬ Step LV E log (.expr (.op (callF (.mk (.intConst 0) ldblTy .rvalue default)) intTy
+        [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []]) .discard k actNo stk mF)
+      none .wrong := by
+  have hk : ∀ k ∈ [RExpr.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []],
+      ∃ v fp, k = .val v fp := by simp
+  refine vaCallOut_no_ub _ _ _ (fun _ _ => nofun) (fun _ _ _ _ _ => nofun) ?_ ?_ ?_ ?_ ?_ ?_ ?_
+  · intro r r' e' hp
+    rcases plug_vals hk hp with rfl | ⟨v, fp, rfl⟩
+    · refine ⟨fun h => h.2, fun h => ?_, fun h => h⟩
+      cases h <;> first | (simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, callF]; done) | (rename_i hb _ _; cases hb)
+    · refine ⟨fun h => h, fun h => ?_, fun h => h⟩
+      cases h <;> first | (simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed]; done) | (rename_i hb _ _; cases hb)
+  · intro n ty kids r' e' hp
+    rcases plug_vals hk hp with h | ⟨_, _, h⟩ <;> cases h
+    rintro ⟨i, j, ki, kj, -, hi, -, x, hx, -⟩
+    have : ki.touched = [] := by
+      rcases i with _ | _ | _ | i <;> simp at hi <;> subst hi <;> rfl
+    rw [this] at hx; cases hx
+  · intro n ty kids r' e' hp
+    rcases plug_vals hk hp with h | ⟨_, _, h⟩ <;> cases h
+    exact id
+  · intro fn args fty gen ty kids r' e' hp
+    rcases plug_vals hk hp with h | ⟨_, _, h⟩ <;> cases h
+    exact call_va_long_double_out
+  · intro args nm fe ty kids r' e' hp
+    rcases plug_vals hk hp with h | ⟨_, _, h⟩ <;> cases h
+  · intro xs body v ty cat loc r' e' hp
+    rcases plug_vals hk hp with h | ⟨_, _, h⟩ <;> cases h
+  · intro r r' e' hp
+    rcases plug_vals hk hp with rfl | ⟨v, fp, rfl⟩
+    · exact ⟨fun h => h.2, fun h => by cases h⟩
+    · exact ⟨id, fun h => by cases h⟩
+
+theorem noConflict_nil4 : NoConflict [[], [], [], []] := by
+  rintro i j f g - hf - ⟨x, hx, -⟩
+  have : f = [] := by
+    match i, hf with
+    | 0, hf | 1, hf | 2, hf | 3, hf => cases hf; rfl
+  subst this; cases hx
+
+/-- `f(1, 5, 2.5)`: a call passing a `double` too. -/
+def callFD : ExprNode :=
+  .call (exI (.var (.global "f"))) #[exI (.intConst 1), exI (.intConst 5), .mk (.intConst 0) dblTy .rvalue default] fV false
+
+def layFD : List VaSlot :=
+  match vaLayout T 8 48 0 (vaArgsOf 0 [intTy.ty, dblTy.ty] [.int 5, .f64 0x4004000000000000]) with
+  | some (l, _) => l
+  | none => []
+
+/-- The memory once `f` is entered from `f(1, 5, 2.5)`. -/
+def mED : Mem := ((mN.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc 1 16 .untyped [] (.object true) .unit false).1.vaInstall 2 3 layFD
+
+/-- **A trailing `double` enters with the call** (`CallStep.internalVa`):
+`f(1, 5, 2.5)` steps into `f`, the `double` in the first vector register
+(offset 48 of the register save area) after the `int` at offset 8: the
+`int`'s slot is recorded at `gp_offset` 8, the `double`'s at
+`gp_offset` 16 (past the `int`) and `fp_offset` 48. -/
+theorem call_va_enters_double (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    ∃ s k' a' stk', CallStep LV E log (.op callFD intTy
+        [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) [], .val (.f64 0x4004000000000000) []]) c k actNo stk mF none
+        (.stmt s k' a' stk' mED) ∧
+      a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ ∧ mED.vaSlots 2 48 = some (0, dblTy.ty, 16, 48, 3, 0) ∧
+      mED.vaSlots 2 8 = some (0, intTy.ty, 8, 48, 3, 0) := by
+  have hout : ∀ (m : Mem), m = (mF.alloc 4 4 (LV.declTy 0 intTy) [] (localKind intTy) .unit false).1 ∨ m = ((mN.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc 1 16 .untyped [] (.object true) .unit false).1 →
+      ∀ b, 4 ≤ b → m.blocks b = none := by
+    rintro m (rfl | rfl) b hb <;>
+    · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
+      have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
+      have h₂ : b ≠ 2 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 2 by omega) b hb
+      have h₃ : b ≠ 3 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 3 by omega) b hb
+      simp [Mem.alloc, Mem.update, mN, mF, Mem.commit, h₀, h₁, h₂, h₃]
+  refine ⟨_, _, _, _, .internalVa (p := .blk 0 0) (b := 0) (u := 0) (sym := "f") (d := fdV) (body := bodyV)
+    (gp := 8) (fo := 48) (o := 0) (lay := layFD) (osz := 0) (m' := mN)
+    .here rfl (noConflict_nil4) rfl rfl rfl rfl rfl rfl (fun _ h => nomatch h) (Linked.compatTy_none (by decide))
+    (.cons (.inl (Linked.compatTy_none rfl)) (.extra rfl)) (by simp [Passable, Val.Indet])
+    (.cons (v := .int 1) rfl rfl ⟨_, consistent_fin _ 4 (by decide) rfl (hout _ (.inl rfl)) (by decide)⟩
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of rfl (by decide) (by decide))) rfl rfl) .nil)
+    rfl rfl ⟨_, consistent_fin _ 4 (by decide) rfl (hout _ (.inr rfl)) (by decide)⟩ rfl, rfl, rfl, rfl⟩
 
 /-- `struct S f(int n, ...)`, in a unit whose table has `struct S`. -/
 def fS : FunType := .mk (.mk (.composite 0) {} none) [intTy] true true
@@ -1851,7 +2156,7 @@ theorem compat_fS : LVS.CompatTy 0 0 (.function fS) (.function fS) :=
     fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩
 
 theorem bind_nS : ∃ a' m' bs, BindParams LVS (Act.start 0 fdS bodyV) mF bodyV.params.toList [.int 1] a' m' bs := by
-  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 [] (localKind intTy)).1.blocks b = none := by
+  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 (LVS.declTy 0 intTy) [] (localKind intTy) .unit false).1.blocks b = none := by
     intro b hb
     have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
     have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
@@ -1869,7 +2174,7 @@ theorem call_va_struct_ret_out :
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) []] :=
   ⟨_, _, _, _, _, 0, "f", fdS, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, compat_fS, .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
-    bind_nS, .inr (.inr (.inl ⟨0, rfl⟩))⟩
+    bind_nS, .inl ⟨0, rfl⟩⟩
 
 /-- **A call is outside the domain only if its named parameters can be
 bound** (`VaCallOut`): one whose named parameters cannot be placed stays
@@ -1896,7 +2201,8 @@ theorem call_va_missing_not_out :
 /-! ### The target
 
 The rules lay out System V's `va_list`, so they apply only on a target
-that uses it (`Target.vaList = .sysvX86_64`); on AAPCS64 the macros are
+that uses it (`Target.vaList = .sysvX86_64`; all of `Red.vaStart` ...
+`Red.vaArgSseOvf`); on AAPCS64 the macros are
 outside the slice and calls to variadic definitions outside the domain. -/
 
 /-- **Entering a variadic definition needs System V's `va_list`**
@@ -1941,7 +2247,7 @@ theorem va_out_of_slice_aapcs64 (t : QualType) :
 def LVA : Linked := { target := Target.aarch64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitV] }
 
 theorem bind_nA : ∃ a' m' bs, BindParams LVA (Act.start 0 fdV bodyV) mF bodyV.params.toList [.int 1] a' m' bs := by
-  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 [] (localKind intTy)).1.blocks b = none := by
+  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 (LVA.declTy 0 intTy) [] (localKind intTy) .unit false).1.blocks b = none := by
     intro b hb
     have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
     have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
@@ -1956,7 +2262,7 @@ theorem call_va_aapcs64_out :
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) []] :=
   ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
-    bind_nA, .inr (.inr (.inr (.inr (by decide))))⟩
+    bind_nA, .inr (.inr (by decide))⟩
 
 /-- **A variadic argument with no layout puts the call outside the
 domain** (`VaCallOut`), not undefined: `f(1, nullptr)` (C23 `nullptr_t`,
@@ -1966,7 +2272,7 @@ theorem call_va_nullptr_out :
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 0) []] :=
   ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
-    let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inr (.inr (.inl fun _ _ _ => rfl)))⟩
+    let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inl fun _ _ _ _ => rfl)⟩
 
 
 /-! ### `va_arg` of a pointer to a variable length array
@@ -1984,7 +2290,7 @@ def XN : Ctx := ⟨L, actN⟩
 /-- The call's one variadic argument, `sPtr` as `int (*)[k]`, at
 `gp_offset` `g`; block 3 holds the bound 2. -/
 def mRow (k : ArrayLen) (g : Nat) : Mem :=
-  (base.vaInstall 1 2 (match vaLayout T g 0 [⟨0, (rowPtr k).ty, .ptr sPtr⟩] with
+  (base.vaInstall 1 2 (match vaLayout T g 48 0 [⟨0, (rowPtr k).ty, .ptr sPtr⟩] with
     | some (l, _) => l | none => [])).setAt 3 0 ((bytesOfInt 8 2).map .int)
 
 theorem va_arg_vla_reg_ok :
@@ -1993,8 +2299,8 @@ theorem va_arg_vla_reg_ok :
   .vaArgReg (w := 1) rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
     (loadPtr_of sPtr rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
     (.inl ⟨.blk rfl, rfl, .inl (Linked.compatTy_none rfl)⟩) rfl rfl rfl
-    (fun u t g bo oo h => by
-      have h' : some (0, (rowPtr (.fixed 2)).ty, 8, 2, 0) = some (u, t, g, bo, oo) := by rw [← h]; rfl
+    (fun u t g f bo oo h => by
+      have h' : some (0, (rowPtr (.fixed 2)).ty, 8, 48, 2, 0) = some (u, t, g, f, bo, oo) := by rw [← h]; rfl
       cases h'
       exact ⟨fun x y hx hy => by
         rw [(actN_bound : lenVal XN.act _ (.variable "n") = some 2)] at hx; cases hx; cases hy; rfl, trivial⟩)
@@ -2002,12 +2308,12 @@ theorem va_arg_vla_reg_ok :
 theorem va_arg_vla_reg_mismatch_no_step (r' : RExpr) (m' : Mem) :
     ¬ Red XN (argR (rowPtr (.variable "n")) ap) (apAt 8 0 (mRow (.fixed 3) 8)) r' m' := by
   intro h
-  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hsh⟩ :=
+  obtain ⟨w, c, bq, oq, m₂, v, u, t', sf, hw, hc, hl | hl, hs, hsh⟩ :=
     va_arg_reads_slot_shape (A := actN) 8 0 (ap_inv) not_env ovf_al h
   · cases hw
     obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
     rw [hsl] at hs
-    have h' : some (0, (rowPtr (.fixed 3)).ty, 8, 2, 0) = some (u, t', 8, 2, 0) := by rw [← hs]; rfl
+    have h' : some (0, (rowPtr (.fixed 3)).ty, 8, 48, 2, 0) = some (u, t', 8, sf, 2, 0) := by rw [← hs]; rfl
     cases h'
     exact absurd (hsh.1 2 3 actN_bound rfl) (by decide)
   · cases hw; exact absurd hl.1 (by decide)
@@ -2018,8 +2324,8 @@ theorem va_arg_vla_ovf_ok :
   .vaArgOvf (w := 1) (o' := 0) rfl rfl (get_ap 48 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (.blk rfl) rfl (fun h => by cases h) rfl
     (loadPtr_of sPtr rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
     (.inl ⟨rfl, .inl (Linked.compatTy_none rfl)⟩) rfl rfl rfl
-    (fun u t g bo oo h => by
-      have h' : some (0, (rowPtr (.fixed 2)).ty, 48, 2, 0) = some (u, t, g, bo, oo) := by rw [← h]; rfl
+    (fun u t g f bo oo h => by
+      have h' : some (0, (rowPtr (.fixed 2)).ty, 48, 48, 2, 0) = some (u, t, g, f, bo, oo) := by rw [← h]; rfl
       cases h'
       exact ⟨fun x y hx hy => by
         rw [(actN_bound : lenVal XN.act _ (.variable "n") = some 2)] at hx; cases hx; cases hy; rfl, trivial⟩)
@@ -2027,14 +2333,472 @@ theorem va_arg_vla_ovf_ok :
 theorem va_arg_vla_ovf_mismatch_no_step (r' : RExpr) (m' : Mem) :
     ¬ Red XN (argR (rowPtr (.variable "n")) ap) (apAt 48 0 (mRow (.fixed 3) 48)) r' m' := by
   intro h
-  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hsh⟩ :=
+  obtain ⟨w, c, bq, oq, m₂, v, u, t', sf, hw, hc, hl | hl, hs, hsh⟩ :=
     va_arg_reads_slot_shape (A := actN) 48 0 (ap_inv) not_env ovf_al h
   · cases hw; exact absurd hl.1 (by decide)
   · cases hw
     obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
     rw [hsl] at hs
-    have h' : some (0, (rowPtr (.fixed 3)).ty, 48, 2, 0) = some (u, t', 48, 2, 0) := by rw [← hs]; rfl
+    have h' : some (0, (rowPtr (.fixed 3)).ty, 48, 48, 2, 0) = some (u, t', 48, sf, 2, 0) := by rw [← hs]; rfl
     cases h'
     exact absurd (hsh.1 2 3 actN_bound rfl) (by decide)
+
+/-! ### `va_arg` of a `double` (the SSE class)
+
+`f(1, 5, 2.5)` for `int f(int n, ...)`: the `int` 5 in the second
+general-purpose register (offset 8 of the register save area), the
+`double` 2.5 in the first vector register (offset 48). -/
+
+/-- `double`. -/
+def dTy : QualType := .mk (.float .double) {} none
+
+/-- The bits of 2.5 (binary64), and its bytes. -/
+def b25 : BitVec 64 := 0x4004000000000000
+def l25 : List (BitVec 8) := [0, 0, 0, 0, 0, 0, 4, 64]
+
+theorem l25_val : fltOfBytes .f64 l25 = .f64 b25 := by decide
+
+def argsD : List VaArg := [arg intTy 5, ⟨0, dTy.ty, .f64 b25⟩]
+
+/-- The `double` takes the first vector register, apart from the `int`'s
+general-purpose one. -/
+theorem argsD_layout : places 8 argsD = some ([.reg 8, .reg 48], 0) := by decide
+
+/-- The memory once the call has installed `argsD`. -/
+def mD : Mem := base.vaInstall 1 2 (match vaLayout T 8 48 0 argsD with | some (l, _) => l | none => [])
+
+/-- **The `double`'s slot records the cursor at which it is next**:
+`gp_offset` 16 (past the `int`), `fp_offset` 48; its bytes are the
+value's, the vector register's upper half indeterminate. -/
+theorem mD_slots : mD.vaSlots 1 48 = some (0, dTy.ty, 16, 48, 2, 0) ∧ mD.vaSlots 1 8 = some (0, intTy.ty, 8, 48, 2, 0) ∧
+    bytesAt mD 1 48 16 = l25.map .int ++ List.replicate 8 .undef :=
+  ⟨rfl, rfl, by decide⟩
+
+/-- `ap` at block 0 holding `gp_offset` `gp`, `fp_offset` `fp`, and the
+areas' pointers. -/
+def apF (gp fp o : Nat) (m : Mem) : Mem :=
+  m.setAt 0 0 ((bytesOfInt 4 gp).map .int ++ (bytesOfInt 4 fp).map .int ++ ptrFrags (.blk 2 o) ++ ptrFrags (.blk 1 0))
+
+/-- A `double` load. -/
+theorem loadF_of {M : Mem} {b : BlockId} {blk : Block} {off : Nat} (l : List (BitVec 8))
+    (hb : M.blocks b = some blk) (hk : blk.alive = true ∧ blk.isObject = true) (hs : off + 8 ≤ blk.size)
+    (hal : 8 ∣ blk.align) (ho : 8 ∣ off) (hl : bytesAt M b off 8 = l.map .int) :
+    M.Load (.flt .f64) 8 (.blk b off) b off M (fltOfBytes .f64 l) := by
+  refine .mk (resolve_of hb hk hs hal ho) hb ?_
+  rw [getBytes_at hb]
+  change Mem.Decode _ _ (bytesAt M b off 8) _ _
+  rw [hl]
+  exact .flt (noFrags _ _ (by simp [isFrag])) (intBytes_ints _ _)
+
+/-- **`va_arg(ap, double)` reads the `double` from the vector registers'
+part of the register save area, at `fp_offset`, and advances
+`fp_offset` by 16** (`Red.vaArgSse`), here after the `int` was read. -/
+theorem va_arg_double_reg :
+    Red X (argR dTy ap) (apF 16 48 0 mD) (.val (fltOfBytes .f64 l25) [])
+      ((apF 16 48 0 mD).setAt 0 4 ((bytesOfInt 4 64).map .int)) :=
+  .vaArgSse (fo := 48) rfl rfl
+    (getFp_of (bytesOfInt 4 48) 48 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide))
+    (by decide) (ptrAdd_of 48 rfl ⟨rfl, rfl⟩ (by decide))
+    (loadF_of l25 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inl ⟨.blk rfl, rfl, .inl (Linked.compatTy_none rfl)⟩) rfl rfl rfl
+
+/-- **The banks are read in their own orders** (a refinement,
+docs/C-SEMANTICS.md, *Variadic functions*): `va_arg(ap, double)` before
+the `int` is read reads the `double` too, its slot matched on
+`fp_offset` and `overflow_arg_area` only. -/
+theorem va_arg_double_skips_int :
+    Red X (argR dTy ap) (apF 8 48 0 mD) (.val (fltOfBytes .f64 l25) [])
+      ((apF 8 48 0 mD).setAt 0 4 ((bytesOfInt 4 64).map .int)) :=
+  .vaArgSse (fo := 48) rfl rfl
+    (getFp_of (bytesOfInt 4 48) 48 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide))
+    (by decide) (ptrAdd_of 48 rfl ⟨rfl, rfl⟩ (by decide))
+    (loadF_of l25 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inl ⟨.blk rfl, rfl, .inl (Linked.compatTy_none rfl)⟩) rfl rfl rfl
+
+/-- A `double` past the eight vector registers: the named parameters
+took them all, so it is at the start of the overflow area. -/
+def mDO : Mem := base.vaInstall 1 2 (match vaLayout T 8 176 0 [⟨0, dTy.ty, .f64 b25⟩] with | some (l, _) => l | none => [])
+
+theorem mDO_slot : mDO.vaSlots 2 0 = some (0, dTy.ty, 8, 176, 2, 0) := rfl
+
+/-- **With `fp_offset` 176, `va_arg(ap, double)` reads the overflow
+area** and moves `overflow_arg_area` past 8 bytes (`Red.vaArgSseOvf`). -/
+theorem va_arg_double_ovf :
+    Red X (argR dTy ap) (apF 8 176 0 mDO) (.val (fltOfBytes .f64 l25) []) (afterOvf (apF 8 176 0 mDO) 8) :=
+  .vaArgSseOvf (fo := 176) rfl rfl
+    (getFp_of (bytesOfInt 4 176) 176 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide))
+    (by decide) (.blk rfl)
+    (loadF_of l25 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inl ⟨rfl, .inl (Linked.compatTy_none rfl)⟩) rfl rfl rfl
+
+/-- The bits of 1.5 (binary64), and its bytes. -/
+def b15 : BitVec 64 := 0x3FF8000000000000
+def l15 : List (BitVec 8) := [0, 0, 0, 0, 0, 0, 248, 63]
+
+theorem l15_val : fltOfBytes .f64 l15 = .f64 b15 := by decide
+
+/-- `f(1, 1.0, ..., 7.0, 2.5, 1.5)` for `int f(int n, double, ..., double,
+...)` with seven named `double`s: `gp_offset` 8 past `n`, the first
+variadic `double` in the last vector register (offset 160), the second
+at the start of the overflow area. -/
+def mD7 : Mem :=
+  base.vaInstall 1 2 (match vaLayout T 8 160 0 [⟨0, dTy.ty, .f64 b25⟩, ⟨0, dTy.ty, .f64 b15⟩] with
+    | some (l, _) => l | none => [])
+
+theorem mD7_slots : mD7.vaSlots 1 160 = some (0, dTy.ty, 8, 160, 2, 0) ∧
+    mD7.vaSlots 2 0 = some (0, dTy.ty, 8, 176, 2, 0) := ⟨rfl, rfl⟩
+
+/-- The list once the last vector register was read. -/
+def mD7a : Mem := (apF 8 160 0 mD7).setAt 0 4 ((bytesOfInt 4 176).map .int)
+
+/-- **The last vector register is read from the register save area**
+(`fp_offset` 160, `160 + 16 ≤ 176`): 2.5, and `fp_offset` becomes 176;
+**from there the next `double` is read from the overflow area**
+(`Red.vaArgSseOvf`): 1.5. -/
+theorem va_arg_double_last_reg :
+    Red X (argR dTy ap) (apF 8 160 0 mD7) (.val (fltOfBytes .f64 l25) []) mD7a ∧
+    Red X (argR dTy ap) mD7a (.val (fltOfBytes .f64 l15) []) (afterOvf mD7a 8) :=
+  ⟨.vaArgSse (fo := 160) rfl rfl
+    (getFp_of (bytesOfInt 4 160) 160 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide))
+    (by decide) (ptrAdd_of 160 rfl ⟨rfl, rfl⟩ (by decide))
+    (loadF_of l25 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inl ⟨.blk rfl, rfl, .inl (Linked.compatTy_none rfl)⟩) rfl rfl rfl,
+   .vaArgSseOvf (fo := 176) rfl rfl
+    (getFp_of (bytesOfInt 4 176) 176 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide))
+    (by decide) (.blk rfl)
+    (loadF_of l15 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inl ⟨rfl, .inl (Linked.compatTy_none rfl)⟩) rfl rfl rfl⟩
+
+/-- **An INTEGER read ignores `fp_offset`** (row c17-165): after the
+`double` of `mD` was read (`fp_offset` 64), `va_arg(ap, int)` still
+reads the `int` 5, whose slot recorded `fp_offset` 48. -/
+theorem va_arg_int_after_double :
+    Red X (argR intTy ap) (apF 8 64 0 mD) (.val (.int 5) []) (afterReg (apF 8 64 0 mD) 16) :=
+  .vaArgReg (w := 1) rfl rfl
+    (get_of (bytesOfInt 4 8) 8 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide)) (by decide)
+    (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
+    (load_of [5, 0, 0, 0] 5 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
+    (.inl ⟨.blk rfl, rfl, .inl (Linked.compatTy_none rfl)⟩) rfl rfl rfl (by va_shape)
+
+/-- `ap` in `apF gp fp o m` reads `fp`, `o` and the register save area. -/
+theorem apF_inv {gp fp o : Nat} {m : Mem} (hl : bytesAt (apF gp fp o m) 0 4 4 = (bytesOfInt 4 fp).map .int)
+    (hf : (intOfBytes false (bytesOfInt 4 fp)).toNat = fp) (ho : bytesAt (apF gp fp o m) 0 8 8 = ptrFrags (.blk 2 o))
+    (hr : bytesAt (apF gp fp o m) 0 16 8 = ptrFrags (.blk 1 0)) {b off m₁ f ovf reg}
+    (h : VaListGetFp (apF gp fp o m) ap b off m₁ f ovf reg) :
+    b = 0 ∧ off = 0 ∧ m₁ = apF gp fp o m ∧ f = fp ∧ ovf = .blk 2 o ∧ reg = .blk 1 0 :=
+  getFp_inv hl hf ho hr h
+
+/-- **What an SSE `va_arg` reads**, from a list at block 0 holding
+`fp_offset` `fp` over areas of the units (1, 2): the slot at `fp` of the
+register save area, or the overflow area's at `o`, whose record must
+have `fp_offset` `fp` and `overflow_arg_area` at `o`, and the type check. -/
+theorem va_arg_sse_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (fp o : Nat)
+    (hget : ∀ {b off m₁ f ovf reg}, VaListGetFp M ap b off m₁ f ovf reg →
+      b = 0 ∧ off = 0 ∧ m₁ = M ∧ f = fp ∧ ovf = .blk 2 o ∧ reg = .blk 1 0)
+    (hown : ¬ VaEnvArea M 1 ∧ ¬ VaEnvArea M 2)
+    (h : Red X (argR t ap) M r' m') (hnw : vaWords T t.ty = none := by decide) :
+    ∃ c bq oq m₂ v u t' sg, chunkOf T t.ty = some c ∧
+      ((fp + 16 ≤ vaFpEnd ∧ M.Load c 8 (.blk 1 fp) bq oq m₂ v) ∨
+        (vaFpEnd < fp + 16 ∧ M.Load c 8 (.blk 2 o) bq oq m₂ v)) ∧
+      m₂.vaSlots bq oq = some (u, t', sg, fp, 2, o) ∧ VaArgOK L u t' 0 t.ty v := by
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | vaArgReg hw => exact absurd (hnw.symm.trans hw) (by simp)
+  | vaArgOvf hw => exact absurd (hnw.symm.trans hw) (by simp)
+  | vaArgSse hk hc hg hle hpa hl hs =>
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hget hg
+    cases hpa
+    rw [commitAdd_blk] at hl
+    rcases hs with ⟨hn, hs, hok⟩ | he
+    · obtain ⟨rfl, rfl⟩ := cursor_blk hn
+      exact ⟨_, _, _, _, _, _, _, _, hc, .inl ⟨hle, by simpa using hl⟩, hs, hok⟩
+    · simp at hl
+      obtain ⟨rfl, -⟩ := load_at rfl hl
+      exact absurd he hown.1
+  | vaArgSseOvf hk hc hg hlt hn hl hs =>
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hget hg
+    obtain ⟨rfl, rfl⟩ := cursor_blk hn
+    rcases hs with ⟨hs, hok⟩ | he
+    · exact ⟨_, _, _, _, _, _, _, _, hc, .inr ⟨hlt, hl⟩, hs, hok⟩
+    · obtain ⟨rfl, -⟩ := load_at rfl hl
+      exact absurd he hown.2
+
+/-- **The register slots' check still asks the shared overflow cursor**
+(docs/C-SEMANTICS.md, row c17-165): with `overflow_arg_area` moved to 8,
+as an INTEGER read from the overflow area would move it, the `double`
+in the first vector register, recorded at overflow offset 0, has no
+step. -/
+theorem va_arg_double_ovf_moved_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR dTy ap) (apF 16 48 8 mD) r' m' := by
+  intro h
+  obtain ⟨c, bq, oq, m₂, v, u, t', sg, hc, hl | hl, hs, hok⟩ :=
+    va_arg_sse_reads_slot 48 8 (apF_get) not_env h
+  · obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
+    rw [hsl] at hs
+    cases hs
+  · exact absurd hl.1 (by decide)
+
+/-- `f(1, ..., 6, 2.5, 7, 1.5)` with six named `long`s: 2.5 in the first
+vector register, the `int` 7 at the start of the overflow area, 1.5 in
+the second vector register (docs/C-SEMANTICS.md, row c17-165). -/
+def mI : Mem :=
+  base.vaInstall 1 2 (match vaLayout T 48 48 0 [⟨0, dTy.ty, .f64 b25⟩, arg intTy 7, ⟨0, dTy.ty, .f64 b15⟩] with
+    | some (l, _) => l | none => [])
+
+theorem mI_slots : mI.vaSlots 1 48 = some (0, dTy.ty, 48, 48, 2, 0) ∧
+    mI.vaSlots 2 0 = some (0, intTy.ty, 48, 64, 2, 0) ∧ mI.vaSlots 1 64 = some (0, dTy.ty, 48, 64, 2, 8) :=
+  ⟨rfl, rfl, rfl⟩
+
+/-- **Reading the stack `int` first moves the shared cursor past it, and
+the first `double` then has no step**: `va_arg(ap, int)` reads 7 from
+the overflow area; from the list it leaves, `va_arg(ap, double)` selects
+the first vector register, whose record has `overflow_arg_area` at 0,
+not 8. (GCC's expansion reads both.) -/
+theorem va_arg_int_then_double_no_step (r' : RExpr) (m' : Mem) :
+    Red X (argR intTy ap) (apF 48 48 0 mI) (.val (.int 7) []) (afterOvf (apF 48 48 0 mI) 8) ∧
+    ¬ Red X (argR dTy ap) (afterOvf (apF 48 48 0 mI) 8) r' m' := by
+  refine ⟨.vaArgOvf (w := 1) rfl rfl
+    (get_of (bytesOfInt 4 48) 48 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide)) (by decide) (.blk rfl) rfl (fun h => by cases h) rfl
+    (load_of [7, 0, 0, 0] 7 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
+    (.inl ⟨rfl, .inl (Linked.compatTy_none rfl)⟩) rfl rfl rfl (by va_shape), fun h => ?_⟩
+  obtain ⟨c, bq, oq, m₂, v, u, t', sg, hc, hl | hl, hs, hok⟩ :=
+    va_arg_sse_reads_slot 48 8 (fun h => getFp_inv (l := bytesOfInt 4 48) (by decide) (by decide) (by decide) (by decide) h) not_env h
+  · obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
+    rw [hsl] at hs
+    cases hs
+  · exact absurd hl.1 (by decide)
+
+/-- `mD` with the bytes of 2.5 in the second vector register too, which
+no argument took: a slot with loadable bytes and no record. -/
+def mDX : Mem := mD.setAt 1 64 (l25.map .int)
+
+/-- **A vector register no argument took has no step**, though its bytes
+load: `va_arg(ap, double)` past the last `double` (C11 7.16.1.1p2). -/
+theorem va_arg_double_past_last_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR dTy ap) (apF 16 64 0 mDX) r' m' := by
+  intro h
+  obtain ⟨c, bq, oq, m₂, v, u, t', sg, hc, hl | hl, hs, hok⟩ :=
+    va_arg_sse_reads_slot 64 0 (apF_get) not_env h
+  · obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
+    rw [hsl] at hs
+    cases hs
+  · exact absurd hl.1 (by decide)
+
+/-- `float`. -/
+def fTy : QualType := .mk (.float .float) {} none
+
+theorem not_ok_double_float (v : Val) : ¬ VaArgOK L 0 dTy.ty 0 fTy.ty v := by
+  rintro (hc | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩)
+  · exact not_compat (fun _ => rfl) hc
+  · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
+  · cases h₁
+  · cases h₁
+
+/-- **`va_arg(ap, float)` of a `double` argument is undefined** (the
+`float` arrived promoted, C11 6.5.2.2p7, 7.16.1.1p2), from the vector
+registers and from the overflow area, though the 4 bytes load: the type
+check fails. -/
+theorem va_arg_float_of_double_no_step (r' : RExpr) (m' : Mem) :
+    ¬ Red X (argR fTy ap) (apF 16 48 0 mD) r' m' ∧ ¬ Red X (argR fTy ap) (apF 8 176 0 mDO) r' m' := by
+  refine ⟨fun h => ?_, fun h => ?_⟩
+  · obtain ⟨c, bq, oq, m₂, v, u, t', sg, hc, hl | hl, hs, hok⟩ :=
+      va_arg_sse_reads_slot 48 0 (apF_get) not_env h
+    · obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
+      rw [hsl] at hs
+      cases hs
+      exact not_ok_double_float v hok
+    · exact absurd hl.1 (by decide)
+  · obtain ⟨c, bq, oq, m₂, v, u, t', sg, hc, hl | hl, hs, hok⟩ :=
+      va_arg_sse_reads_slot 176 0 (apF_get) not_env h
+    · exact absurd hl.1 (by decide)
+    · obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
+      rw [hsl] at hs
+      cases hs
+      exact not_ok_double_float v hok
+
+/-- `ap` at `fp_offset` 48 over a register save area (1) of the
+environment's holding 2.5 at 48 and no slot record. -/
+def mEnvD : Mem :=
+  ((apF 8 48 0 base).update 1 { blkOf .unknown 176 16 128 with owner := .envHeap }).setAt 1 48 (l25.map .int)
+
+/-- **An SSE read of an area of the environment's** takes the
+`VaEnvArea` arm (c17-55): 2.5. -/
+theorem va_arg_double_env_area :
+    Red X (argR dTy ap) mEnvD (.val (fltOfBytes .f64 l25) []) (mEnvD.setAt 0 4 ((bytesOfInt 4 64).map .int)) :=
+  .vaArgSse (fo := 48) (u := 0) (t := dTy.ty) (sg := 0) (bo := 0) (oo := 0) rfl rfl
+    (getFp_of (bytesOfInt 4 48) 48 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide))
+    (by decide) (ptrAdd_of 48 rfl ⟨rfl, rfl⟩ (by decide))
+    (loadF_of l25 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inr ⟨_, rfl, by decide⟩) rfl rfl rfl
+
+/-- `ap` at `fp_offset` 176 over an overflow area (2) of the
+environment's holding 2.5 at its start, with `reg_save_area` never
+written. -/
+def mEnvStkD : Mem :=
+  ((base.update 2 { blkOf .unknown 32 16 512 with owner := .envHeap }).setAt 2 0 (l25.map .int)).setAt 0 0
+    ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 176).map .int ++ ptrFrags (.blk 2 0))
+
+/-- **An SSE read from an environment's overflow area needs no
+`reg_save_area`**: 2.5. -/
+theorem va_arg_double_env_no_reg :
+    Red X (argR dTy ap) mEnvStkD (.val (fltOfBytes .f64 l25) []) (afterOvf mEnvStkD 8) :=
+  .vaArgSseOvf (fo := 176) (u := 0) (t := dTy.ty) (sg := 0) rfl rfl
+    (getFp_fields (bytesOfInt 4 176) 176 (.blk 2 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+      (by decide) (field_of (by decide))
+      (by
+        rw [show bytesAt mEnvStkD 0 16 8 = List.replicate 8 .undef by decide]
+        exact field_undef))
+    (by decide) (.blk rfl)
+    (loadF_of l25 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inr ⟨_, rfl, by decide⟩) rfl rfl rfl
+
+/-- `mEnvD` with `overflow_arg_area` never written. -/
+def mEnvDNoOvf : Mem := mEnvD.setAt 0 8 (List.replicate 8 .undef)
+
+/-- **An SSE register read from an area of the environment's does not
+need `overflow_arg_area` to name an area or match a slot's cursor**
+(the field is still decoded, `VaListGetFp`, and reads as the null
+address): 2.5. -/
+theorem va_arg_double_env_no_cursor :
+    Red X (argR dTy ap) mEnvDNoOvf (.val (fltOfBytes .f64 l25) []) (mEnvDNoOvf.setAt 0 4 ((bytesOfInt 4 64).map .int)) :=
+  .vaArgSse (fo := 48) (u := 0) (t := dTy.ty) (sg := 0) (bo := 0) (oo := 0) rfl rfl
+    (getFp_fields (bytesOfInt 4 48) 48 (.addr 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+      (by decide) (by rw [show bytesAt mEnvDNoOvf 0 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
+      (field_of (by decide)))
+    (by decide) (ptrAdd_of 48 rfl ⟨rfl, rfl⟩ (by decide))
+    (loadF_of l25 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inr ⟨_, rfl, by decide⟩) rfl rfl rfl
+
+/-- A `float` load. -/
+theorem loadF32_of {M : Mem} {b : BlockId} {blk : Block} {off : Nat} (l : List (BitVec 8))
+    (hb : M.blocks b = some blk) (hk : blk.alive = true ∧ blk.isObject = true) (hs : off + 4 ≤ blk.size)
+    (hal : 8 ∣ blk.align) (ho : 8 ∣ off) (hl : bytesAt M b off 4 = l.map .int) :
+    M.Load (.flt .f32) 8 (.blk b off) b off M (fltOfBytes .f32 l) := by
+  refine .mk (resolve_of hb hk hs hal ho) hb ?_
+  rw [getBytes_at hb]
+  change Mem.Decode _ _ (bytesAt M b off 4) _ _
+  rw [hl]
+  exact .flt (noFrags _ _ (by simp [isFrag])) (intBytes_ints _ _)
+
+/-- The bytes of `2.5f` (binary32 `0x40200000`). -/
+def l25f : List (BitVec 8) := [0, 0, 32, 64]
+
+/-- `ap` at `fp_offset` 48 over a register save area of the
+environment's holding only the 4 bytes of `2.5f` at 48. -/
+def mEnvF : Mem :=
+  ((apF 8 48 0 base).update 1 { blkOf .unknown 176 16 128 with owner := .envHeap }).setAt 1 48 (l25f.map .int)
+
+/-- **`va_arg(ap, float)` of an area of the environment's is a 4-byte
+read** (c17-55; GCC's expansion traps instead): `2.5f`, and `fp_offset`
+goes up by 16. -/
+theorem va_arg_float_env_area :
+    Red X (argR fTy ap) mEnvF (.val (fltOfBytes .f32 l25f) []) (mEnvF.setAt 0 4 ((bytesOfInt 4 64).map .int)) :=
+  .vaArgSse (fo := 48) (u := 0) (t := dTy.ty) (sg := 0) (bo := 0) (oo := 0) rfl rfl
+    (getFp_of (bytesOfInt 4 48) 48 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide))
+    (by decide) (ptrAdd_of 48 rfl ⟨rfl, rfl⟩ (by decide))
+    (loadF32_of l25f rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inr ⟨_, rfl, by decide⟩) rfl rfl rfl
+
+/-- `mEnvD` and `mEnvStkD` with `gp_offset` never written, as an
+environment's list that only `double` arguments follow may leave it. -/
+def mEnvDNoGp : Mem := mEnvD.setAt 0 0 (List.replicate 4 .undef)
+def mEnvStkDNoGp : Mem := mEnvStkD.setAt 0 0 (List.replicate 4 .undef)
+
+/-- **An SSE read does not need `gp_offset`** (`VaListGetFp`): from the
+register save area and from the overflow area of an environment's list
+whose `gp_offset` is indeterminate, `va_arg(ap, double)` reads 2.5. -/
+theorem va_arg_double_no_gp :
+    Red X (argR dTy ap) mEnvDNoGp (.val (fltOfBytes .f64 l25) []) (mEnvDNoGp.setAt 0 4 ((bytesOfInt 4 64).map .int)) ∧
+    Red X (argR dTy ap) mEnvStkDNoGp (.val (fltOfBytes .f64 l25) []) (afterOvf mEnvStkDNoGp 8) :=
+  ⟨.vaArgSse (fo := 48) (u := 0) (t := dTy.ty) (sg := 0) (bo := 0) (oo := 0) rfl rfl
+    (getFp_of (bytesOfInt 4 48) 48 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide))
+    (by decide) (ptrAdd_of 48 rfl ⟨rfl, rfl⟩ (by decide))
+    (loadF_of l25 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inr ⟨_, rfl, by decide⟩) rfl rfl rfl,
+   .vaArgSseOvf (fo := 176) (u := 0) (t := dTy.ty) (sg := 0) rfl rfl
+    (getFp_fields (bytesOfInt 4 176) 176 (.blk 2 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+      (by decide) (field_of (by decide))
+      (by
+        rw [show bytesAt mEnvStkDNoGp 0 16 8 = List.replicate 8 .undef by decide]
+        exact field_undef))
+    (by decide) (.blk rfl)
+    (loadF_of l25 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inr ⟨_, rfl, by decide⟩) rfl rfl rfl⟩
+
+/-- `f(1.0, ..., 8.0, 7, 2.5)` with eight named `double`s: the `int` 7 in
+the first general-purpose register, 2.5 at the start of the overflow
+area, its slot recorded at `gp_offset` 8. -/
+def mOG : Mem :=
+  base.vaInstall 1 2 (match vaLayout T 0 176 0 [arg intTy 7, ⟨0, dTy.ty, .f64 b25⟩] with
+    | some (l, _) => l | none => [])
+
+theorem mOG_slot : mOG.vaSlots 2 0 = some (0, dTy.ty, 8, 176, 2, 0) := rfl
+
+/-- **An SSE read from the overflow area ignores `gp_offset`** (row
+c17-165): with the `int` unread (`gp_offset` 0), `va_arg(ap, double)`
+reads 2.5, whose record has `gp_offset` 8. -/
+theorem va_arg_double_ovf_skips_int :
+    Red X (argR dTy ap) (apF 0 176 0 mOG) (.val (fltOfBytes .f64 l25) []) (afterOvf (apF 0 176 0 mOG) 8) :=
+  .vaArgSseOvf (fo := 176) rfl rfl
+    (getFp_of (bytesOfInt 4 176) 176 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+      (by decide) (by decide) (by decide))
+    (by decide) (.blk rfl)
+    (loadF_of l25 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inl ⟨rfl, .inl (Linked.compatTy_none rfl)⟩) rfl rfl rfl
+
+/-- A list at `fp_offset` 168, written by hand, over a register save area
+(1) holding 2.5 at 168 and an overflow area (2) holding 1.5, both the
+environment's. -/
+def mCut : Mem :=
+  ((((apF 8 168 0 base).update 1 { blkOf .unknown 176 16 128 with owner := .envHeap }).update 2
+    { blkOf .unknown 32 16 512 with owner := .envHeap }).setAt 1 168 (l25.map .int)).setAt 2 0 (l15.map .int)
+
+/-- **At `fp_offset` 168 the read is from the overflow area**, the
+psABI's cutoff (`168 + 16 > 176`; GCC's `fp_offset > 175` would read the
+register save area): 1.5. -/
+theorem va_arg_double_cutoff :
+    Red X (argR dTy ap) mCut (.val (fltOfBytes .f64 l15) []) (afterOvf mCut 8) :=
+  .vaArgSseOvf (fo := 168) (u := 0) (t := dTy.ty) (sg := 0) rfl rfl
+    (getFp_of (bytesOfInt 4 168) 168 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+      (by decide) (by decide) (by decide))
+    (by decide) (.blk rfl)
+    (loadF_of l15 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inr ⟨_, rfl, by decide⟩) rfl rfl rfl
+
+/-- Both banks used up, and the `long` 7 at the start of the overflow
+area. -/
+def mOL : Mem :=
+  base.vaInstall 1 2 (match vaLayout T 48 176 0 [arg longTy 7] with | some (l, _) => l | none => [])
+
+theorem mOL_slot : mOL.vaSlots 2 0 = some (0, longTy.ty, 48, 176, 2, 0) := rfl
+
+theorem not_ok_long_double (v : Val) : ¬ VaArgOK L 0 longTy.ty 0 dTy.ty v := by
+  rintro (hc | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩)
+  · exact not_compat (fun _ => rfl) hc
+  · rcases hk with ⟨-, h₂⟩ | ⟨-, h₂⟩ <;> cases h₂
+  · cases h₁
+  · cases h₁
+
+/-- **`va_arg(ap, double)` of an INTEGER argument in the overflow area is
+undefined** (C11 7.16.1.1p2): the slot's 8 bytes load as a `double`, but
+the type check against the recorded `long` fails. -/
+theorem va_arg_double_of_long_ovf_no_step (r' : RExpr) (m' : Mem) :
+    ¬ Red X (argR dTy ap) (apF 48 176 0 mOL) r' m' := by
+  intro h
+  obtain ⟨c, bq, oq, m₂, v, u, t', sg, hc, hl | hl, hs, hok⟩ :=
+    va_arg_sse_reads_slot 176 0 (apF_get) not_env h
+  · exact absurd hl.1 (by decide)
+  · obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
+    rw [hsl] at hs
+    cases hs
+    exact not_ok_long_double v hok
 
 end VerifiedCC.C.SemTestsVarargs

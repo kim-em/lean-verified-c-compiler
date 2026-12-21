@@ -88,7 +88,8 @@ Statement expressions:
   `stmt_expr_local` (an object gets a new block, bound for the body and
   ended with the value),
   `stmt_expr_value` (the value fills it after the objects end, without
-  its footprint), `stmt_expr_no_leak` (`i++ + ({ +i; })` is defined),
+  its footprint), `stmt_expr_no_leak` (`i++ + ({ +i; })`, hand-built, is defined; the
+  frontend folds `({ +i; })` to `i`),
   `stmt_expr_lvalue`, `stmt_expr_lvalue_resolved` (the object as
   `Mem.norm` resolves it), `stmt_expr_own_lvalue_stuck` (an lvalue of its own
   object: refused), `stmt_expr_volatile_lvalue_stuck` (a volatile
@@ -111,7 +112,7 @@ namespace VerifiedCC.C.SemTestsCompLit
 
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy ex plusNode)
-open VerifiedCC.C.SemTestsMemcpy (obj16 voidTy)
+open VerifiedCC.C.SemTestsMemcpy (voidTy)
 open VerifiedCC.C.SemTestsR1 (aligned_of ptrTy)
 open VerifiedCC.C.SemTestsJump (actF kOuter sx cn fBody inner)
 
@@ -133,12 +134,30 @@ def LS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 
 def XL (ty : QualType) : Ctx := { L := LS, act := actOf ty }
 
-/-- Block 0, the literal's (writable or not), of 16 indeterminate bytes;
-block 1, `i`. -/
-def litMem (w : Bool := true) : Mem :=
-  { blocks := fun b => if b = 0 then some (obj16 (fun _ => .undef) w)
-      else if b = 1 then some (obj16 (fun _ => .int 0)) else none,
+/-- The literal's block, holding `bytes`: of the declared type `ty` in
+unit 0 of `L`, as `AllocLocals` gives it, of `ty`'s `size`, aligned to
+`al` (by default 8, `lvOf`'s), read-only unless `w` (a `const` literal),
+with the volatile bytes `vol`. -/
+def litBlk (ty : QualType) (size : Nat) (bytes : Nat → AByte) (w : Bool := true) (L : Linked := LS)
+    (al : Nat := 8) (vol : List (Nat × Nat) := []) : Block :=
+  { size, align := al, contents := bytes, alive := true, addr := none, exposed := false, born := 0,
+    died := none, kind := .object w, volatile := vol, owner := .unit, ty := L.declTy 0 ty }
+
+/-- `i`, block 1: an `int` of unit 0 of `L`, holding 0. -/
+def iBlk (L : Linked := LS) : Block :=
+  { size := 4, align := 4, contents := fun _ => .int 0, alive := true, addr := none, exposed := false, born := 0,
+    died := none, kind := .object true, volatile := [], owner := .unit, ty := L.declTy 0 intTy }
+
+/-- Block 0, the literal's `b0`; block 1, `i`. -/
+def memOf (b0 : Block) (L : Linked := LS) : Mem :=
+  { blocks := fun b => if b = 0 then some b0 else if b = 1 then some (iBlk L) else none,
     next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- The fresh literal of type `ty` (`size` bytes, indeterminate, see
+`litBlk`) in block 0, and `i` in block 1. -/
+def litMem (ty : QualType) (size : Nat) (w : Bool := true) (L : Linked := LS) (al : Nat := 8)
+    (vol : List (Nat × Nat) := []) : Mem :=
+  memOf (litBlk ty size (fun _ => .undef) w L al vol) L
 
 def litN (steps : Array InitStep) : ExprNode := .compoundLit litName steps
 def litSrc (ty : QualType) (steps : Array InitStep) : RExpr := .src (.mk (litN steps) ty .lvalue default)
@@ -149,7 +168,8 @@ def constIntTy : QualType := .mk (.int .int) { const := true } none
 def volIntTy : QualType := .mk (.int .int) { volatile := true } none
 def ptrPtrTy : QualType := .mk (.pointer ptrTy) {} none
 
-theorem al4 (w : Bool) : Mem.Aligned (litMem w) (.blk 0 0) 4 := aligned_of _ 0 _ 0 4 rfl (by cases w <;> decide) (by decide)
+theorem al4 (ty : QualType) (n : Nat) (w : Bool) : Mem.Aligned (litMem ty n w) (.blk 0 0) 4 :=
+  aligned_of _ 0 _ 0 4 rfl ⟨2, rfl⟩ (by decide)
 
 /-- Steps that store no assignment assign no range temporary
 (`RangeTemp`). -/
@@ -215,12 +235,12 @@ theorem noVol_int2 (cs : Array Composite) : ¬ VolPart cs int2Ty := by
 
 /-- The literal's `int` subobject at offset `off` of block 0 is aligned
 for its access (`Red.litPick`). -/
-theorem pickAligned (ty : QualType) (off : Nat) (h : 4 ∣ off) :
+theorem pickAligned (ty : QualType) (n off : Nat) (h : 4 ∣ off) :
     ∀ b, (XL ty).act.locals litName = some b →
-      ∃ c al, accessOf (XL ty).L.target intTy = some (c, al) ∧ Mem.Aligned (litMem) (.blk b off) al := by
+      ∃ c al, accessOf (XL ty).L.target intTy = some (c, al) ∧ Mem.Aligned (litMem ty n) (.blk b off) al := by
   intro b hb
   simp [XL, actOf] at hb; subst hb
-  exact ⟨_, _, rfl, aligned_of _ 0 _ off 4 rfl (by decide) h⟩
+  exact ⟨_, _, rfl, aligned_of _ 0 _ off 4 rfl ⟨2, rfl⟩ h⟩
 
 /-- The store of `(int){7}`. -/
 def st7 : InitStep := .store #[] seven
@@ -231,28 +251,30 @@ it into the literal's object (an initialisation, with the write in the
 footprint), and then designates the object, with that footprint
 (6.5.2.5p4). -/
 theorem lit_int_runs :
-    Red (XL intTy) (litSrc intTy #[st7]) litMem (.op (litN #[st7]) intTy [.val .void [], op1 intTy]) litMem ∧
-      Red (XL intTy) (.op (litN #[st7]) intTy [.val .void [], op1 intTy]) litMem
-        (.op (litN #[st7]) intTy [.seqd (litN ⟨[st7]⟩) intTy [] (.src seven), op1 intTy]) litMem ∧
-      Red (XL intTy) (.seqd (litN ⟨[st7]⟩) intTy [] (.val (.int 7) [])) litMem
-        (.op (litN ⟨[st7]⟩) intTy [.val (.int 7) []]) litMem ∧
-      Red (XL intTy) (.op (litN #[st7]) intTy [.op (litN ⟨[st7]⟩) intTy [.val (.int 7) []], op1 intTy]) litMem
-        (.op (litN #[st7]) intTy [.val .void [], .val (.int 7) []]) litMem ∧
-      (∃ m', Red (XL intTy) (.op (litN #[st7]) intTy [.val .void [], .val (.int 7) []]) litMem
+    Red (XL intTy) (litSrc intTy #[st7]) (litMem intTy 4) (.op (litN #[st7]) intTy [.val .void [], op1 intTy])
+        (litMem intTy 4) ∧
+      Red (XL intTy) (.op (litN #[st7]) intTy [.val .void [], op1 intTy]) (litMem intTy 4)
+        (.op (litN #[st7]) intTy [.seqd (litN ⟨[st7]⟩) intTy [] (.src seven), op1 intTy]) (litMem intTy 4) ∧
+      Red (XL intTy) (.seqd (litN ⟨[st7]⟩) intTy [] (.val (.int 7) [])) (litMem intTy 4)
+        (.op (litN ⟨[st7]⟩) intTy [.val (.int 7) []]) (litMem intTy 4) ∧
+      Red (XL intTy) (.op (litN #[st7]) intTy [.op (litN ⟨[st7]⟩) intTy [.val (.int 7) []], op1 intTy]) (litMem intTy 4)
+        (.op (litN #[st7]) intTy [.val .void [], .val (.int 7) []]) (litMem intTy 4) ∧
+      (∃ m', Red (XL intTy) (.op (litN #[st7]) intTy [.val .void [], .val (.int 7) []]) (litMem intTy 4)
         (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) m') ∧
       ∀ m, Red (XL intTy) (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) m
         (.loc (.blk 0 0) [⟨true, 0, 0, 4, true, false, false, .plain⟩]) m :=
   ⟨.litStart rfl rfl rfl (noVol_int _) (noRange1 _ fun _ _ h => by cases h; exact noAssign_seven),
-    .litPick (i := 0) rfl rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl (slots_open slots_nil) (fun _ => rfl),
+    .litPick (i := 0) rfl rfl rfl (pickAligned _ _ 0 (Nat.dvd_zero 4)) rfl rfl (slots_open slots_nil) (fun _ => rfl),
     .litEval,
     hold1,
     ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl
-      (.mk (.blk rfl rfl rfl (by decide) (al4 true)) rfl rfl) slots_nil⟩,
+      (.mk (.blk rfl rfl rfl (by decide) (al4 _ _ true)) rfl rfl) slots_nil⟩,
     fun _ => .litDone rfl⟩
 
 /-- The memory after `(int){1}` is initialised. -/
 def init1 : Mem :=
-  ((litMem).commit (.blk 0 0) true).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int))
+  ((litMem intTy 4).commit (.blk 0 0) true).update 0
+    (Mem.setBytes (litBlk intTy 4 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int))
 
 def litLv : Ast.Expr := .mk (litN #[.store #[] (ex (.intConst 1))]) intTy .lvalue default
 def incLit : ExprNode := .incDec true true litLv (.signed 32) intTy false
@@ -262,18 +284,18 @@ sequenced before its value computation, so its write is settled in the
 footprint the literal designates its object with (`Red.litStore`), and
 the increment's store does not clash with it (`WriteClash`). -/
 theorem lit_incr_defined :
-    Red (XL intTy) (.op (litN #[.store #[] (ex (.intConst 1))]) intTy [.val .void [], .val (.int 1) []]) (litMem)
+    Red (XL intTy) (.op (litN #[.store #[] (ex (.intConst 1))]) intTy [.val .void [], .val (.int 1) []]) (litMem intTy 4)
         (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) init1 ∧
     ∃ m', Red (XL intTy) (.op incLit intTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) init1
       (.val (.int 2) [⟨true, 0, 0, 4, true, false, false, .plain⟩, ⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]) m' := by
   refine ⟨.litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (al4 true)) rfl rfl) slots_nil, ?_⟩
-  have hb : init1.blocks 0 = some (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int)) := by
+    (.mk (.blk rfl rfl rfl (by decide) (al4 _ _ true)) rfl rfl) slots_nil, ?_⟩
+  have hb : init1.blocks 0 = some (Mem.setBytes (litBlk intTy 4 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int)) := by
     simp [init1, Mem.update, Mem.commit]
   have hal : Mem.Aligned init1 (.blk 0 0) 4 := aligned_of _ 0 _ 0 4 hb (by decide) (by decide)
   refine ⟨_, .incDec (c := .int 4 true) (al := 4) (p := .blk 0 0) (b := 0) (off := 0) (m₁ := init1) (x := 1) (r := 2) (kl := .int) (kc := .int) rfl rfl rfl rfl rfl
     (.ofLoad (.mk (.blk hb rfl rfl (by decide) hal) hb ?_) (by simp)) rfl (.mk (.blk hb rfl rfl (by decide) hal) hb rfl rfl) ?_⟩
-  · have e : Mem.getBytes (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int)) 0
+  · have e : Mem.getBytes (Mem.setBytes (litBlk intTy 4 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int)) 0
         (Chunk.int 4 true).size = [.int 1, .int 0, .int 0, .int 0] := by decide
     have hv : (Val.int 1) = .int (intOfBytes true [1, 0, 0, 0]) := by decide
     rw [e, hv]
@@ -286,11 +308,11 @@ pointer to a pointer to a VLA): the pointer value is stored, an 8-byte
 write. -/
 theorem lit_ptr_runs :
     ∃ m', Red (XL ptrPtrTy) (.op (litN #[st7]) ptrPtrTy [.val .void [⟨false, 1, 0, 8, false, false, false, .plain⟩],
-        .val (.ptr (.blk 1 0)) []]) (litMem)
+        .val (.ptr (.blk 1 0)) []]) (litMem ptrPtrTy 8)
       (.op (litN ⟨[]⟩) ptrPtrTy [.val .void [⟨false, 1, 0, 8, false, false, false, .plain⟩, ⟨true, 0, 0, 8, true, false, false, .plain⟩]]) m' :=
   ⟨_, .litStore (c := .ptr) (al := 8) rfl rfl rfl rfl rfl rfl
-    (.mk (.blk (blk := obj16 (fun _ => .undef)) rfl rfl rfl (by decide)
-      (aligned_of _ 0 (obj16 (fun _ => .undef)) 0 8 rfl (by decide) (by decide))) rfl rfl) slots_nil⟩
+    (.mk (.blk (blk := litBlk ptrPtrTy 8 (fun _ => .undef)) rfl rfl rfl (by decide)
+      (aligned_of _ 0 (litBlk ptrPtrTy 8 (fun _ => .undef)) 0 8 rfl (by decide) (by decide))) rfl rfl) slots_nil⟩
 
 /-- A path the literal's type has no bit-field at (`bfSubobject`), so
 neither `Red.litPickBF` nor `Red.litZeroBF` takes its step. -/
@@ -309,12 +331,12 @@ before each settled: in `(int[2]){a, b}`, with no value held, the first
 step evaluates `a` or `b`, the other store's slot still open. So `int i
 = 0; ((int[2]){i++, i++})[0]` is 0 or 1. -/
 theorem lit_any_order (a b : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
-    (h : Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void fp, op1 int2Ty, op1 int2Ty]) litMem r' m') :
+    (h : Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void fp, op1 int2Ty, op1 int2Ty]) (litMem int2Ty 8) r' m') :
     (r' = .op (litN #[stA a, stB b]) int2Ty
         [.seqd (litN ⟨[stA a]⟩) int2Ty fp.settle (.src a), op1 int2Ty, op1 int2Ty] ∨
       r' = .op (litN #[stA a, stB b]) int2Ty
         [.seqd (litN ⟨[stB b]⟩) int2Ty fp.settle (.src b), op1 int2Ty, op1 int2Ty]) ∧
-      m' = litMem := by
+      m' = (litMem int2Ty 8) := by
   cases h with
   | pendLift hl => simp [liftThrough, litN] at hl
   | @litPick x steps hs ty fp m lv path e off sty i _ hst =>
@@ -334,12 +356,12 @@ theorem lit_any_order (a b : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
 when `b` has no implicit conversion (`convAtWrite b = false`; else only
 the first, `lit_conv_waits`). -/
 theorem lit_both_picks (a b : Ast.Expr) (hb : convAtWrite b = false) :
-    Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void [], op1 int2Ty, op1 int2Ty]) litMem
-      (.op (litN #[stA a, stB b]) int2Ty [.seqd (litN ⟨[stA a]⟩) int2Ty [] (.src a), op1 int2Ty, op1 int2Ty]) litMem ∧
-    Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void [], op1 int2Ty, op1 int2Ty]) litMem
-      (.op (litN #[stA a, stB b]) int2Ty [.seqd (litN ⟨[stB b]⟩) int2Ty [] (.src b), op1 int2Ty, op1 int2Ty]) litMem :=
-  ⟨.litPick (i := 0) rfl rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl (slots_open (slots_open slots_nil)) (fun _ => rfl),
-    .litPick (i := 1) rfl rfl rfl (pickAligned _ 4 (Nat.dvd_refl 4)) rfl rfl (slots_open (slots_open slots_nil))
+    Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void [], op1 int2Ty, op1 int2Ty]) (litMem int2Ty 8)
+      (.op (litN #[stA a, stB b]) int2Ty [.seqd (litN ⟨[stA a]⟩) int2Ty [] (.src a), op1 int2Ty, op1 int2Ty]) (litMem int2Ty 8) ∧
+    Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void [], op1 int2Ty, op1 int2Ty]) (litMem int2Ty 8)
+      (.op (litN #[stA a, stB b]) int2Ty [.seqd (litN ⟨[stB b]⟩) int2Ty [] (.src b), op1 int2Ty, op1 int2Ty]) (litMem int2Ty 8) :=
+  ⟨.litPick (i := 0) rfl rfl rfl (pickAligned _ _ 0 (Nat.dvd_zero 4)) rfl rfl (slots_open (slots_open slots_nil)) (fun _ => rfl),
+    .litPick (i := 1) rfl rfl rfl (pickAligned _ _ 4 (Nat.dvd_refl 4)) rfl rfl (slots_open (slots_open slots_nil))
     (fun h => absurd h (by rw [hb]; decide))⟩
 
 /-- A value with the frontend's implicit conversion as if by assignment
@@ -351,10 +373,10 @@ def cvI (x : Ast.Expr) : Ast.Expr := .mk (.conv .assign x false false) intTy .rv
 (6.7.9p11) belongs to element 1's write, after `a`'s write, so with no
 value held the first step evaluates `a`, never the second value. -/
 theorem lit_conv_waits (a x : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
-    (h : Red (XL int2Ty) (.op (litN #[stA a, stB (cvI x)]) int2Ty [.val .void fp, op1 int2Ty, op1 int2Ty]) litMem
+    (h : Red (XL int2Ty) (.op (litN #[stA a, stB (cvI x)]) int2Ty [.val .void fp, op1 int2Ty, op1 int2Ty]) (litMem int2Ty 8)
       r' m') :
     r' = .op (litN #[stA a, stB (cvI x)]) int2Ty
-        [.seqd (litN ⟨[stA a]⟩) int2Ty fp.settle (.src a), op1 int2Ty, op1 int2Ty] ∧ m' = litMem := by
+        [.seqd (litN ⟨[stA a]⟩) int2Ty fp.settle (.src a), op1 int2Ty, op1 int2Ty] ∧ m' = (litMem int2Ty 8) := by
   cases h with
   | pendLift hl => simp [liftThrough, litN] at hl
   | @litPick x' steps hs ty fp m lv path e off sty i _ hst =>
@@ -380,9 +402,9 @@ theorem lit_conv_waits (a x : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
 `b` held and that of `a` not, nothing is written; the only step
 evaluates `a`. -/
 theorem lit_write_waits (a b : Ast.Expr) (v : Val) (fp : Footprint) (r' : RExpr) (m' : Mem)
-    (h : Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void fp, op1 int2Ty, .val v []]) litMem r' m') :
+    (h : Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void fp, op1 int2Ty, .val v []]) (litMem int2Ty 8) r' m') :
     r' = .op (litN #[stA a, stB b]) int2Ty [.seqd (litN ⟨[stA a]⟩) int2Ty fp.settle (.src a), op1 int2Ty, .val v []] ∧
-      m' = litMem := by
+      m' = (litMem int2Ty 8) := by
   cases h with
   | pendLift hl => simp [liftThrough, litN] at hl
   | compoundDrop hl => simp [compoundLhs, litN] at hl
@@ -403,7 +425,7 @@ theorem lit_write_waits (a b : Ast.Expr) (v : Val) (fp : Footprint) (r' : RExpr)
 held value of the first slot, and the second slot's value is kept for
 the next write. -/
 theorem lit_write_first (a b : Ast.Expr) (u v : Val) (fp : Footprint) (r' : RExpr) (m' : Mem)
-    (h : Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void fp, .val u [], .val v []]) litMem r' m') :
+    (h : Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void fp, .val u [], .val v []]) (litMem int2Ty 8) r' m') :
     r' = .op (litN ⟨[stB b]⟩) int2Ty [.val .void (fp ++ [⟨true, 0, 0, 4, true, false, false, .plain⟩]), .val v []] := by
   cases h with
   | pendLift hl => simp [liftThrough, litN] at hl
@@ -454,10 +476,10 @@ evaluated for element 0 for every pending store of the same term
 checked, not the later stores. -/
 theorem lit_range_once (v : Val) (fp : Footprint) :
     Red (XL int3Ty) (.op (litN rngSteps) int3Ty
-        [.op (litN ⟨[.store #[.element 0] iR]⟩) int3Ty [.val v fp], op1 int3Ty, op1 int3Ty, op1 int3Ty]) litMem
-      (.op (litN rngSteps) int3Ty [.val .void fp, .val v [], .val v [], op1 int3Ty]) litMem := by
+        [.op (litN ⟨[.store #[.element 0] iR]⟩) int3Ty [.val v fp], op1 int3Ty, op1 int3Ty, op1 int3Ty]) (litMem int3Ty 12)
+      (.op (litN rngSteps) int3Ty [.val .void fp, .val v [], .val v [], op1 int3Ty]) (litMem int3Ty 12) := by
   have h := Red.litHold (X := XL int3Ty) (x := litName) (ty := int3Ty) (steps := rngSteps) (path := #[.element 0])
-    (e := iR) (v := v) (fp := fp) (m := litMem) (hs := [op1 int3Ty, op1 int3Ty, op1 int3Ty])
+    (e := iR) (v := v) (fp := fp) (m := (litMem int3Ty 12)) (hs := [op1 int3Ty, op1 int3Ty, op1 int3Ty])
     (slots_open (slots_open (slots_open slots_nil)))
   have hne : incI ≠ iR := by simp [incI, iR, ex]
   have e : litHold v iR rngSteps.toList [op1 int3Ty, op1 int3Ty, op1 int3Ty] =
@@ -478,10 +500,10 @@ held for element 1 (`litHold` compares positions too), whose slot stays
 open for its own evaluation (6.7.9p23). -/
 theorem lit_separate_not_shared (v : Val) (fp : Footprint) :
     Red (XL int2Ty) (.op (litN sepSteps) int2Ty
-        [.op (litN ⟨[.store #[.element 0] (incAt 20)]⟩) int2Ty [.val v fp], op1 int2Ty, op1 int2Ty]) litMem
-      (.op (litN sepSteps) int2Ty [.val .void fp, .val v [], op1 int2Ty]) litMem := by
+        [.op (litN ⟨[.store #[.element 0] (incAt 20)]⟩) int2Ty [.val v fp], op1 int2Ty, op1 int2Ty]) (litMem int2Ty 8)
+      (.op (litN sepSteps) int2Ty [.val .void fp, .val v [], op1 int2Ty]) (litMem int2Ty 8) := by
   have h := Red.litHold (X := XL int2Ty) (x := litName) (ty := int2Ty) (steps := sepSteps) (path := #[.element 0])
-    (e := incAt 20) (v := v) (fp := fp) (m := litMem) (hs := [op1 int2Ty, op1 int2Ty])
+    (e := incAt 20) (v := v) (fp := fp) (m := (litMem int2Ty 8)) (hs := [op1 int2Ty, op1 int2Ty])
     (slots_open (slots_open slots_nil))
   have hne : incAt 25 ≠ incAt 20 := by simp [incAt]
   have e : litHold v (incAt 20) sepSteps.toList [op1 int2Ty, op1 int2Ty] = [.val v [], op1 int2Ty] := by
@@ -495,10 +517,10 @@ i++}` with the second `i++`'s value `w` held first, the first's value
 second may be evaluated first). -/
 theorem lit_hold_keeps_held (v w : Val) (fp : Footprint) :
     Red (XL int2Ty) (.op (litN sepSteps) int2Ty
-        [.op (litN ⟨[.store #[.element 0] (incAt 20)]⟩) int2Ty [.val v fp], op1 int2Ty, .val w []]) litMem
-      (.op (litN sepSteps) int2Ty [.val .void fp, .val v [], .val w []]) litMem := by
+        [.op (litN ⟨[.store #[.element 0] (incAt 20)]⟩) int2Ty [.val v fp], op1 int2Ty, .val w []]) (litMem int2Ty 8)
+      (.op (litN sepSteps) int2Ty [.val .void fp, .val v [], .val w []]) (litMem int2Ty 8) := by
   have h := Red.litHold (X := XL int2Ty) (x := litName) (ty := int2Ty) (steps := sepSteps) (path := #[.element 0])
-    (e := incAt 20) (v := v) (fp := fp) (m := litMem) (hs := [op1 int2Ty, .val w []])
+    (e := incAt 20) (v := v) (fp := fp) (m := (litMem int2Ty 8)) (hs := [op1 int2Ty, .val w []])
     (slots_open (slots_val slots_nil))
   have hne : incAt 25 ≠ incAt 20 := by simp [incAt]
   have e : litHold v (incAt 20) sepSteps.toList [op1 int2Ty, .val w []] = [.val v [], .val w []] := by
@@ -511,7 +533,7 @@ def ptTy : QualType := SemTestsStructs.ptTy
 after the start of a literal whose steps are `steps`, from contents
 `old`. -/
 def aggStart (steps : Array InitStep) (old : Nat → AByte) : Block :=
-  Mem.setBytes (obj16 old) 0 ((List.range 16).map fun j =>
+  Mem.setBytes (litBlk ptTy 16 old) 0 ((List.range 16).map fun j =>
     if stepsCover T SemTestsStructs.cs ptTy steps.toList j || old j != .undef then old j else .int 0)
 
 /-- A `struct pt` literal (16 bytes) first sets the bytes no step
@@ -519,9 +541,9 @@ initialises to zero (its padding: as `Step.initAgg` for a declared
 object, 6.2.6.1p6, zero is the model's choice), with no write in the
 footprint: its only start. -/
 theorem lit_agg_zeroes (steps : Array InitStep) (r' : RExpr) (m' : Mem)
-    (h : Red (XL ptTy) (litSrc ptTy steps) (litMem) r' m') :
+    (h : Red (XL ptTy) (litSrc ptTy steps) (litMem ptTy 16) r' m') :
     r' = .op (litN steps) ptTy (.val .void [] :: litSlots litName ptTy steps.toList) ∧
-      m' = (litMem).update 0 (aggStart steps (fun _ => .undef)) := by
+      m' = (litMem ptTy 16).update 0 (aggStart steps (fun _ => .undef)) := by
   cases h with
   | unfold hk => cases hk
   | vmUnfold hk => cases hk
@@ -534,7 +556,7 @@ theorem lit_agg_zeroes (steps : Array InitStep) (r' : RExpr) (m' : Mem)
     rw [e] at hl; cases hl
     have e' : objSize (XL ptTy).L.target ((XL ptTy).L.comps (XL ptTy).act.unit) (lvOf ptTy).type.ty = some 16 := rfl
     rw [e'] at hn; cases hn
-    simp only [litMem, ↓reduceIte, Option.some.injEq] at hblk; subst hblk
+    simp only [litMem, memOf, ↓reduceIte, Option.some.injEq] at hblk; subst hblk
     exact ⟨rfl, rfl⟩
 
 /-- `(struct pt){.c = a, .x = b, .y = d}` (three stores): the bytes its
@@ -553,10 +575,11 @@ theorem lit_agg_keeps_members (a b d : Ast.Expr) :
 6.7.9p21) zeroes that subobject, element 1 of an `int[2]` (bytes 4 to
 7), with the writes in the footprint, byte by byte. -/
 theorem lit_zero_step :
-    Red (XL int2Ty) (.op (litN #[.zero #[.element 1]]) int2Ty [.val .void [], op1 int2Ty]) (litMem)
+    Red (XL int2Ty) (.op (litN #[.zero #[.element 1]]) int2Ty [.val .void [], op1 int2Ty]) (litMem int2Ty 8)
       (.op (litN ⟨[]⟩) int2Ty [.val .void (byteWrites 0 4 4)])
-      ((litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 4 (List.replicate 4 (.int 0)))) :=
-  .litZero (n := 4) (off := 4) (sty := intTy) (fp := []) (b := 0) (blk := obj16 (fun _ => .undef)) rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl
+      ((litMem int2Ty 8).update 0 (Mem.setBytes (litBlk int2Ty 8 (fun _ => .undef)) 4 (List.replicate 4 (.int 0)))) :=
+  .litZero (n := 4) (off := 4) (sty := intTy) (fp := []) (b := 0) (blk := litBlk int2Ty 8 (fun _ => .undef))
+    rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl
     ⟨4, rfl, aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩ slots_nil
 
 /-- A footprint test (the source shape `((struct pt){.y = 1}).y +
@@ -587,10 +610,10 @@ theorem lit_zero_conflicts_alias (E : EnvSpec) (log : List Event) (c : ExprCont)
 the footprint byte by byte, so that they meet an access to `x` (bytes 4
 to 7) unsequenced with the literal (6.5p2). -/
 theorem lit_zero_split :
-    Red (XL ptTy) (.op (litN #[.zero #[]]) ptTy [.val .void [], op1 ptTy]) (litMem)
+    Red (XL ptTy) (.op (litN #[.zero #[]]) ptTy [.val .void [], op1 ptTy]) (litMem ptTy 16)
         (.op (litN ⟨[]⟩) ptTy [.val .void (byteWrites 0 0 16)])
-        ((litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 0 (List.replicate 16 (.int 0)))) :=
-  .litZeroAgg (n := 16) (off := 0) (sty := ptTy) (b := 0) (blk := obj16 (fun _ => .undef)) (rest := [])
+        ((litMem ptTy 16).update 0 (Mem.setBytes (litBlk ptTy 16 (fun _ => .undef)) 0 (List.replicate 16 (.int 0)))) :=
+  .litZeroAgg (n := 16) (off := 0) (sty := ptTy) (b := 0) (blk := litBlk ptTy 16 (fun _ => .undef)) (rest := [])
     rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl slots_nil
 
 /-- **A zero step keeps a later held value**: with the value of a later
@@ -600,16 +623,16 @@ own slot and leaves the held one, so the store then writes 7 without
 evaluating its initialiser again (`Red.litStore` takes it next). -/
 theorem lit_zero_keeps_held :
     Red (XL ptTy) (.op (litN #[.zero #[], .store #[.member 0 1] seven]) ptTy
-        [.val .void [], op1 ptTy, .val (.int 7) []]) (litMem)
+        [.val .void [], op1 ptTy, .val (.int 7) []]) (litMem ptTy 16)
       (.op (litN ⟨[.store #[.member 0 1] seven]⟩) ptTy [.val .void (byteWrites 0 0 16), .val (.int 7) []])
-      ((litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 0 (List.replicate 16 (.int 0)))) :=
-  .litZeroAgg (n := 16) (off := 0) (sty := ptTy) (b := 0) (blk := obj16 (fun _ => .undef))
+      ((litMem ptTy 16).update 0 (Mem.setBytes (litBlk ptTy 16 (fun _ => .undef)) 0 (List.replicate 16 (.int 0)))) :=
+  .litZeroAgg (n := 16) (off := 0) (sty := ptTy) (b := 0) (blk := litBlk ptTy 16 (fun _ => .undef))
     (rest := [.store #[.member 0 1] seven])
     rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl (slots_val slots_nil)
 
-/-- `litMem` with the literal's block holding 5 in every byte: an
+/-- `litMem ptTy 16` with the literal's block holding 5 in every byte: an
 earlier instance's. -/
-def litMem5 : Mem := { litMem with blocks := fun b => if b = 0 then some (obj16 (fun _ => .int 5)) else litMem.blocks b }
+def litMem5 : Mem := memOf (litBlk ptTy 16 (fun _ => .int 5))
 
 /-- **The zero step of a structure is one step** (on a re-evaluation of
 `(struct pt){}`, over an earlier instance's bytes): its members and its
@@ -619,8 +642,8 @@ part, and the padding is zeroed (6.7.9p10, p21). -/
 theorem lit_zero_split_keeps :
     Red (XL ptTy) (.op (litN #[.zero #[]]) ptTy [.val .void [], op1 ptTy]) litMem5
         (.op (litN ⟨[]⟩) ptTy [.val .void (byteWrites 0 0 16)])
-        (litMem5.update 0 (Mem.setBytes (obj16 (fun _ => .int 5)) 0 (List.replicate 16 (.int 0)))) :=
-  .litZeroAgg (n := 16) (off := 0) (sty := ptTy) (b := 0) (blk := obj16 (fun _ => .int 5)) (rest := [])
+        (litMem5.update 0 (Mem.setBytes (litBlk ptTy 16 (fun _ => .int 5)) 0 (List.replicate 16 (.int 0)))) :=
+  .litZeroAgg (n := 16) (off := 0) (sty := ptTy) (b := 0) (blk := litBlk ptTy 16 (fun _ => .int 5)) (rest := [])
     rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl slots_nil
 
 /-- A structure with a flexible array member, `struct { int n; int
@@ -650,10 +673,10 @@ initialises the whole array in one step, as `Step.initString` does,
 `'a'`, `'b'`, the terminating null and a zero, with its 4 byte writes in
 the footprint; element 1 is then `'b'`. -/
 theorem lit_string_runs :
-    ∃ m', Red (XL char4Ty) (.op (litN #[.string #[] #[97, 98, 0] 3]) char4Ty [.val .void [], op1 char4Ty]) (litMem)
+    ∃ m', Red (XL char4Ty) (.op (litN #[.string #[] #[97, 98, 0] 3]) char4Ty [.val .void [], op1 char4Ty]) (litMem char4Ty 4)
         (.op (litN ⟨[]⟩) char4Ty [.val .void (byteWrites 0 0 4)]) m' ∧
       (m'.blocks 0).map (fun blk => Mem.getBytes blk 1 1) = some [.int 98] :=
-  ⟨_, .litString (n := 4) (ek := .char) (off := 0) (sty := char4Ty) (b := 0) (blk := obj16 (fun _ => .undef))
+  ⟨_, .litString (n := 4) (ek := .char) (off := 0) (sty := char4Ty) (b := 0) (blk := litBlk char4Ty 4 (fun _ => .undef))
       (fp := []) rfl rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
       ⟨1, rfl, aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩ slots_nil, by decide⟩
 
@@ -668,7 +691,7 @@ def twComp : Composite :=
 def LT : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ SemTestsStructs.P with composites := #[twComp] }] }
 def twTy : QualType := .mk (.composite 0) {} none
 def XT : Ctx := { L := LT, act := actOf twTy }
-def twBlk : Block := obj16 (fun j => if j = 0 then .int 120 else .undef)
+def twBlk : Block := litBlk twTy 12 (fun j => if j = 0 then .int 120 else .undef) true LT
 def twMem : Mem :=
   { blocks := fun b => if b = 0 then some twBlk else none, next := 1, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -720,7 +743,7 @@ theorem lit_const_member_stuck (steps : Array InitStep) (m : Mem) :
 (no access, `accessOf`; also an `_Atomic` member's), is never picked:
 the literal is stuck, not undefined. -/
 theorem lit_no_access_stuck (e : Ast.Expr) :
-    ¬ ∃ r' m', Red (XL ptTy) (.op (litN #[.store #[] e]) ptTy [.val .void [], op1 ptTy]) (litMem) r' m' := by
+    ¬ ∃ r' m', Red (XL ptTy) (.op (litN #[.store #[] e]) ptTy [.val .void [], op1 ptTy]) (litMem ptTy 16) r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
   | pendLift hl => simp [liftThrough, litN] at hl
@@ -861,8 +884,12 @@ theorem lit_flex_stuck (m : Mem) :
     rw [e] at hl; cases hl
     exact hf (.here rfl rfl)
 
-/-- The packed literal's block, one byte aligned. -/
-def pkMem : Mem := SemTests.mem1 (SemTests.blk0 8 1 (.object true) .unit none false)
+/-- A packed literal's block, of type `t` and `size` bytes, one byte
+aligned: `struct pk` (5 bytes) and `struct pkw` (9). -/
+def pkMemOf (t : QualType) (size : Nat) : Mem :=
+  SemTests.mem1 (SemTests.blk0 (LV.declTy 0 t) size 1 (.object true) .unit none false)
+def pkMem : Mem := pkMemOf pkTy 5
+def pkwMem : Mem := pkMemOf pkwTy 9
 
 /-- The store to `x`, at offset 1 of a packed literal, is never picked:
 the `int` access there is misaligned in a placement of the block (at 8),
@@ -952,7 +979,7 @@ undefined at a later access to `y`. -/
 theorem lit_packed_wstring_stuck :
     ¬ RedInSlice T (.op (litN #[.string #[.member 2 1] #[97, 0] 2]) pkwTy [.val .void [], litOpen litName pkwTy]) ∧
       ¬ ∃ r' m', Red (XV pkwTy) (.op (litN #[.string #[.member 2 1] #[97, 0] 2]) pkwTy
-        [.val .void [], litOpen litName pkwTy]) pkMem r' m' := by
+        [.val .void [], litOpen litName pkwTy]) pkwMem r' m' := by
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
   rintro ⟨r', m', h⟩
   have es : subobject (XV pkwTy).L.target ((XV pkwTy).L.comps (XV pkwTy).act.unit) pkwTy [.member 2 1] =
@@ -978,6 +1005,17 @@ theorem lit_packed_wstring_stuck :
   | @litPickBF x steps hs ty fp m lv path e' off bf i _ hst => rcases i with _ | i <;> simp at hst
   | litZeroBF _ _ hs => simp at hs
 
+/-- `x` of `actF`, block 0, holding `bytes`: an `int` of `SemTestsR1.LU`
+(`SemTestsJump.lvx`, 4-aligned). -/
+def xBlk (bytes : Nat → AByte) : Block := litBlk intTy 4 bytes true SemTestsR1.LU 4
+
+/-- `x` fresh in block 0, and block 1 an `int`. -/
+def xMem : Mem := memOf (xBlk fun _ => .undef) SemTestsR1.LU
+
+/-- The memory after `x` is initialised with `v`. -/
+def xInit (v : Int) : Mem :=
+  (xMem.commit (.blk 0 0) true).update 0 (Mem.setBytes (xBlk fun _ => .undef) 0 ((bytesOfInt 4 v).map .int))
+
 /-- C17 6.5.2.5p15 (EXAMPLE 8: `again: q = p, p = &((struct s){ j++ });
 if (j < 2) goto again; return p == q && q->i == 1;`), with an `int`
 literal `x` in block 0 of the activation `actF`: the backward `goto`
@@ -989,11 +1027,11 @@ theorem lit_goto_same_object (E : EnvSpec) (log : List Event) (stk : List Frame)
     Step SemTestsR1.LU E log (.stmt (.goto "B") kOuter actF stk m) none
       (.stmt (.label "B" sx) (.seq [inner, .goto "L"] (.endBlock [0] (.endBlock [] .stop))) actF stk m) ∧
     (∃ m', Red ⟨SemTestsR1.LU, actF⟩ (.op (.compoundLit "x" #[.store #[] e]) intTy [.val .void [], .val (.int 2) []])
-        init1 (.op (.compoundLit "x" ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) m' ∧
+        (xInit 1) (.op (.compoundLit "x" ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) m' ∧
       (m'.blocks 0).map (fun blk => Mem.getBytes blk 0 4) = some ((bytesOfInt 4 2).map .int)) ∧
     ∀ fp m, Red ⟨SemTestsR1.LU, actF⟩ (.op (.compoundLit "x" ⟨[]⟩) intTy [.val .void fp]) m (.loc (.blk 0 0) fp) m := by
-  have hb : init1.blocks 0 = some (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int)) := by
-    simp [init1, Mem.update, Mem.commit]
+  have hb : (xInit 1).blocks 0 = some (Mem.setBytes (xBlk fun _ => .undef) 0 ((bytesOfInt 4 1).map .int)) := by
+    simp [xInit, Mem.update, Mem.commit]
   refine ⟨SemTestsJump.goto_back_keeps log E stk m,
     ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl
       (.mk (.blk hb rfl rfl (by decide) (aligned_of _ 0 _ 0 4 hb (by decide) (by decide))) hb rfl) slots_nil, ?_⟩,
@@ -1002,8 +1040,7 @@ theorem lit_goto_same_object (E : EnvSpec) (log : List Event) (stk : List Frame)
   decide
 
 /-- The memory after the first evaluation of `p15Lit` stores 0. -/
-def init0 : Mem :=
-  ((litMem).commit (.blk 0 0) true).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 0).map .int))
+def init0 : Mem := xInit 0
 
 /-- The literal of C17 6.5.2.5p15 (EXAMPLE 8), `(struct s){ j++ }`, here
 of `int`, the object `x` of `actF` (block 0): one store of `e`. -/
@@ -1023,14 +1060,14 @@ theorem lit_p15_twice (E : EnvSpec) (log : List Event) (stk : List Frame) (e : A
     let w : Touch := ⟨true, 0, 0, 4, true, false, false, .plain⟩
     let o : RExpr := litOpen "x" intTy
     -- the first evaluation
-    Red X (.src (.mk (p15Lit e) intTy .lvalue default)) litMem (.op (p15Lit e) intTy [.val .void [], o]) litMem ∧
-    Red X (.op (p15Lit e) intTy [.val .void [], o]) litMem
-      (.op (p15Lit e) intTy [.seqd (.compoundLit "x" ⟨[.store #[] e]⟩) intTy [] (.src e), o]) litMem ∧
-    Red X (.seqd (.compoundLit "x" ⟨[.store #[] e]⟩) intTy [] (.val (.int 0) [])) litMem
-      (.op (.compoundLit "x" ⟨[.store #[] e]⟩) intTy [.val (.int 0) []]) litMem ∧
-    Red X (.op (p15Lit e) intTy [.op (.compoundLit "x" ⟨[.store #[] e]⟩) intTy [.val (.int 0) []], o]) litMem
-      (.op (p15Lit e) intTy [.val .void [], .val (.int 0) []]) litMem ∧
-    Red X (.op (p15Lit e) intTy [.val .void [], .val (.int 0) []]) litMem
+    Red X (.src (.mk (p15Lit e) intTy .lvalue default)) xMem (.op (p15Lit e) intTy [.val .void [], o]) xMem ∧
+    Red X (.op (p15Lit e) intTy [.val .void [], o]) xMem
+      (.op (p15Lit e) intTy [.seqd (.compoundLit "x" ⟨[.store #[] e]⟩) intTy [] (.src e), o]) xMem ∧
+    Red X (.seqd (.compoundLit "x" ⟨[.store #[] e]⟩) intTy [] (.val (.int 0) [])) xMem
+      (.op (.compoundLit "x" ⟨[.store #[] e]⟩) intTy [.val (.int 0) []]) xMem ∧
+    Red X (.op (p15Lit e) intTy [.op (.compoundLit "x" ⟨[.store #[] e]⟩) intTy [.val (.int 0) []], o]) xMem
+      (.op (p15Lit e) intTy [.val .void [], .val (.int 0) []]) xMem ∧
+    Red X (.op (p15Lit e) intTy [.val .void [], .val (.int 0) []]) xMem
       (.op (.compoundLit "x" ⟨[]⟩) intTy [.val .void [w]]) init0 ∧
     Red X (.op (.compoundLit "x" ⟨[]⟩) intTy [.val .void [w]]) init0 (.loc (.blk 0 0) [w]) init0 ∧
     -- the jump back
@@ -1045,9 +1082,9 @@ theorem lit_p15_twice (E : EnvSpec) (log : List Event) (stk : List Frame) (e : A
       (m₂.blocks 0).map (fun blk => Mem.getBytes blk 0 4) = some ((bytesOfInt 4 1).map .int) ∧
       Red X (.op (.compoundLit "x" ⟨[]⟩) intTy [.val .void [w]]) m₂ (.loc (.blk 0 0) [w]) m₂ := by
   intro X w o
-  have hb : init0.blocks 0 = some (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 0).map .int)) := by
-    simp [init0, Mem.update, Mem.commit]
-  have hal0 : Mem.Aligned (litMem) (.blk 0 0) 4 := al4 true
+  have hb : init0.blocks 0 = some (Mem.setBytes (xBlk fun _ => .undef) 0 ((bytesOfInt 4 0).map .int)) := by
+    simp [init0, xInit, Mem.update, Mem.commit]
+  have hal0 : Mem.Aligned xMem (.blk 0 0) 4 := aligned_of _ 0 _ 0 4 rfl (by decide) (by decide)
   have pa : ∀ m, Mem.Aligned m (.blk 0 0) 4 → ∀ b, X.act.locals "x" = some b →
       ∃ c al, accessOf X.L.target intTy = some (c, al) ∧ Mem.Aligned m (.blk b 0) al := by
     intro m h b hb'
@@ -1070,10 +1107,8 @@ theorem lit_p15_twice (E : EnvSpec) (log : List Event) (stk : List Frame) (e : A
 
 /-- The literal's block after an earlier evaluation: no byte of block 0
 is indeterminate any more. -/
-def oldMem : Mem :=
-  { blocks := fun b => if b = 0 then some (obj16 (fun _ => .int 1))
-      else if b = 1 then some (obj16 (fun _ => .int 0)) else none,
-    next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def oldMem (ty : QualType) (size : Nat) (L : Linked := LS) (al : Nat := 8) : Mem :=
+  memOf (litBlk ty size (fun _ => .int 1) true L al) L
 
 /-- **A literal evaluated again** in its object's lifetime with more
 than one step, as `(int[2]){a, b}` in a loop's controlling expression
@@ -1086,8 +1121,8 @@ through a pointer sees its values until each write, as C17 6.7.9p19
 and p23 allow. -/
 theorem lit_reeval_multi_starts (a b : Ast.Expr) (ha : ∀ l r ty cat loc, a ≠ .mk (.assign l r) ty cat loc)
     (hb : ∀ l r ty cat loc, b ≠ .mk (.assign l r) ty cat loc) :
-    Red (XL int2Ty) (litSrc int2Ty #[stA a, stB b]) oldMem
-      (.op (litN #[stA a, stB b]) int2Ty [.val .void [], op1 int2Ty, op1 int2Ty]) oldMem :=
+    Red (XL int2Ty) (litSrc int2Ty #[stA a, stB b]) (oldMem int2Ty 8)
+      (.op (litN #[stA a, stB b]) int2Ty [.val .void [], op1 int2Ty, op1 int2Ty]) (oldMem int2Ty 8) :=
   .litStart rfl rfl rfl (noVol_int2 _) (noRange _ fun st hm p e hst => by
     simp at hm
     rcases hm with rfl | rfl <;> cases hst <;> assumption)
@@ -1095,13 +1130,13 @@ theorem lit_reeval_multi_starts (a b : Ast.Expr) (ha : ∀ l r ty cat loc, a ≠
 /-- The first write of that literal, of `a`'s held value into element 0,
 leaves element 1 with the earlier instance's bytes until its own write. -/
 theorem lit_reeval_keeps_later (a b : Ast.Expr) :
-    ∃ m', Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void [], .val (.int 5) [], op1 int2Ty]) oldMem
+    ∃ m', Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void [], .val (.int 5) [], op1 int2Ty]) (oldMem int2Ty 8)
         (.op (litN ⟨[stB b]⟩) int2Ty [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩], op1 int2Ty]) m' ∧
       (m'.blocks 0).map (fun blk => Mem.getBytes blk 4 4) = some (List.replicate 4 (.int 1)) :=
   ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl
-      (.mk (.blk (blk := obj16 (fun _ => .int 1)) rfl rfl rfl (by decide)
-        (aligned_of _ 0 (obj16 (fun _ => .int 1)) 0 4 rfl (by decide) (by decide))) rfl rfl)
-      (slots_open slots_nil), by simp [Mem.update, Mem.commit, oldMem]; decide⟩
+      (.mk (.blk (blk := litBlk int2Ty 8 (fun _ => .int 1)) rfl rfl rfl (by decide)
+        (aligned_of _ 0 (litBlk int2Ty 8 (fun _ => .int 1)) 0 4 rfl (by decide) (by decide))) rfl rfl)
+      (slots_open slots_nil), by simp [Mem.update, Mem.commit, oldMem, memOf]; decide⟩
 
 def char2Ty : QualType := .mk (.array SemTestsStructs.charTy (.fixed 2)) {} none
 
@@ -1110,14 +1145,14 @@ literal in the loop's condition is evaluated again in its object's
 lifetime, over its earlier bytes (`oldMem`): it starts again, and its
 string step initialises it again. -/
 theorem lit_reeval_string_runs :
-    Red (XL char2Ty) (litSrc char2Ty #[.string #[] #[97, 0] 2]) oldMem
-        (.op (litN #[.string #[] #[97, 0] 2]) char2Ty [.val .void [], op1 char2Ty]) oldMem ∧
-      ∃ m', Red (XL char2Ty) (.op (litN #[.string #[] #[97, 0] 2]) char2Ty [.val .void [], op1 char2Ty]) oldMem
+    Red (XL char2Ty) (litSrc char2Ty #[.string #[] #[97, 0] 2]) (oldMem char2Ty 2)
+        (.op (litN #[.string #[] #[97, 0] 2]) char2Ty [.val .void [], op1 char2Ty]) (oldMem char2Ty 2) ∧
+      ∃ m', Red (XL char2Ty) (.op (litN #[.string #[] #[97, 0] 2]) char2Ty [.val .void [], op1 char2Ty]) (oldMem char2Ty 2)
         (.op (litN ⟨[]⟩) char2Ty [.val .void (byteWrites 0 0 2)]) m' :=
   ⟨.litStart rfl rfl rfl
       (fun h => by cases h with | qual h => cases h | elem h => cases h with | qual h => cases h)
       (noRange1 _ fun _ _ h => by cases h),
-    _, .litString (n := 2) (ek := .char) (off := 0) (sty := char2Ty) (b := 0) (blk := obj16 (fun _ => .int 1))
+    _, .litString (n := 2) (ek := .char) (off := 0) (sty := char2Ty) (b := 0) (blk := litBlk char2Ty 2 (fun _ => .int 1))
       (fp := []) rfl rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
       ⟨1, rfl, aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩ slots_nil⟩
 
@@ -1206,28 +1241,28 @@ instance's bytes: the bytes of `l` beyond `i`, determinate, keep their
 values (unspecified values, 6.2.6.1p7), and only indeterminate bytes no
 step initialises are set to zero. -/
 theorem lit_reeval_partial_starts :
-    ∃ m', Red XU (litSrc ulTy #[.store #[.member 1 0] seven]) oldMem
+    ∃ m', Red XU (litSrc ulTy #[.store #[.member 1 0] seven]) (oldMem ulTy 8 LSs)
         (.op (litN #[.store #[.member 1 0] seven]) ulTy [.val .void [], litOpen litName ulTy]) m' ∧
       (m'.blocks 0).map (fun blk => Mem.getBytes blk 4 4) = some (List.replicate 4 (.int 1)) :=
-  ⟨_, .litStartAgg (n := 8) (blk := obj16 (fun _ => .int 1)) rfl rfl rfl noVol_u (.inr noConst_u) rfl rfl rfl
+  ⟨_, .litStartAgg (n := 8) (blk := litBlk ulTy 8 (fun _ => .int 1) true LSs) rfl rfl rfl noVol_u (.inr noConst_u) rfl rfl rfl
       (by decide) noMis_u (noRange1 _ fun _ _ h => by cases h; exact noAssign_seven) noFlex_u,
-    by simp [Mem.update, oldMem]; decide⟩
+    by simp [Mem.update, oldMem, memOf]; decide⟩
 
 /-- `(int[2]){}` is one zero step over the whole array (`.zero #[]`); it
 starts again on a re-evaluation, here over the earlier
-instance's bytes (`oldMem`), and the zero step writes all 8 bytes in the
+instance's bytes (`oldMem int2Ty 8`), and the zero step writes all 8 bytes in the
 footprint, byte by byte: the footprint `lit_zero_array_alias` finds in
 conflict with an unsequenced read of `p[1]` through a pointer to that
 instance (`p = (int[2]){} + (p ? p[1] : 0)` reached again by a backward
 `goto`). -/
 theorem lit_reeval_zero_runs :
-    Red (XL int2Ty) (litSrc int2Ty #[.zero #[]]) oldMem (.op (litN #[.zero #[]]) int2Ty [.val .void [], op1 int2Ty])
-        oldMem ∧
-      Red (XL int2Ty) (.op (litN #[.zero #[]]) int2Ty [.val .void [], op1 int2Ty]) oldMem
+    Red (XL int2Ty) (litSrc int2Ty #[.zero #[]]) (oldMem int2Ty 8) (.op (litN #[.zero #[]]) int2Ty [.val .void [], op1 int2Ty])
+        (oldMem int2Ty 8) ∧
+      Red (XL int2Ty) (.op (litN #[.zero #[]]) int2Ty [.val .void [], op1 int2Ty]) (oldMem int2Ty 8)
         (.op (litN ⟨[]⟩) int2Ty [.val .void (byteWrites 0 0 8)])
-        (oldMem.update 0 (Mem.setBytes (obj16 (fun _ => .int 1)) 0 (List.replicate 8 (.int 0)))) :=
+        ((oldMem int2Ty 8).update 0 (Mem.setBytes (litBlk int2Ty 8 (fun _ => .int 1)) 0 (List.replicate 8 (.int 0)))) :=
   ⟨.litStart rfl rfl rfl (noVol_int2 _) (noRange1 _ fun _ _ h => by cases h),
-    .litZero (n := 8) (off := 0) (sty := int2Ty) (fp := []) (b := 0) (blk := obj16 (fun _ => .int 1))
+    .litZero (n := 8) (off := 0) (sty := int2Ty) (fp := []) (b := 0) (blk := litBlk int2Ty 8 (fun _ => .int 1))
       rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl ⟨4, rfl, aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩
       slots_nil⟩
 
@@ -1284,9 +1319,9 @@ the backward `goto` (its object no longer fresh, `oldMem`), starts. With `lit_go
 block, the new value stored) the example runs. -/
 theorem lit_reeval_one_store (e : Ast.Expr)
     (he : ∀ l r ty cat loc, e ≠ .mk (.assign l r) ty cat loc) :
-    ∃ m', Red XS (litSrc sTy #[.store #[.member 0 0] e]) oldMem
+    ∃ m', Red XS (litSrc sTy #[.store #[.member 0 0] e]) (oldMem sTy 4 LSs)
       (.op (litN #[.store #[.member 0 0] e]) sTy [.val .void [], litOpen litName sTy]) m' :=
-  ⟨_, .litStartAgg (n := 4) (blk := obj16 (fun _ => .int 1)) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl
+  ⟨_, .litStartAgg (n := 4) (blk := litBlk sTy 4 (fun _ => .int 1) true LSs) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl
     (by decide) noMis_s (noRange1 _ fun _ _ h => by cases h; exact he) noFlex_s⟩
 
 /-- C17 6.5.2.5p15 with its `struct s { int i; }` literal,
@@ -1298,7 +1333,7 @@ again (one covering store), stores `1` into the same block and
 designates it (`p`): `p == q` and `q->i == 1`. -/
 theorem lit_p15_struct (e : Ast.Expr)
     (he : ∀ l r ty cat loc, e ≠ .mk (.assign l r) ty cat loc) :
-    ∃ m₁, Red XS (litSrc sTy #[.store #[.member 0 0] e]) (litMem)
+    ∃ m₁, Red XS (litSrc sTy #[.store #[.member 0 0] e]) (litMem sTy 4 true LSs)
         (.op (litN #[.store #[.member 0 0] e]) sTy [.val .void [], litOpen litName sTy]) m₁ ∧
     ∃ m₂, Red XS (.op (litN #[.store #[.member 0 0] e]) sTy [.val .void [], .val (.int 0) []]) m₁
         (.op (litN ⟨[]⟩) sTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) m₂ ∧
@@ -1309,15 +1344,15 @@ theorem lit_p15_struct (e : Ast.Expr)
         (.op (litN ⟨[]⟩) sTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) m₄ ∧
       Red XS (.op (litN ⟨[]⟩) sTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) m₄ (.loc (.blk 0 0) [⟨true, 0, 0, 4, true, false, false, .plain⟩]) m₄ ∧
       (m₄.blocks 0).map (fun blk => Mem.getBytes blk 0 4) = some ((bytesOfInt 4 1).map .int) := by
-  refine ⟨_, .litStartAgg (n := 4) (blk := obj16 (fun _ => .undef)) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl
-      (by simp [Mem.setBytes, obj16] <;> decide) noMis_s (noRange1 _ fun _ _ h => by cases h; exact he) noFlex_s, _,
+  refine ⟨_, .litStartAgg (n := 4) (blk := litBlk sTy 4 (fun _ => .undef) true LSs) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl
+      (by simp [Mem.setBytes, litBlk] <;> decide) noMis_s (noRange1 _ fun _ _ h => by cases h; exact he) noFlex_s, _,
     .litStore (c := .int 4 true) (al := 4) (off := 0) rfl rfl rfl rfl rfl rfl
-      (.mk (.blk rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (aligned_of _ 0 _ 0 4 rfl (by simp [Mem.setBytes, obj16] <;> decide) (by simp [Mem.setBytes, obj16] <;> decide))) rfl rfl)
+      (.mk (.blk rfl rfl rfl (by simp [Mem.setBytes, litBlk] <;> decide) (aligned_of _ 0 _ 0 4 rfl (by simp [Mem.setBytes, litBlk] <;> decide) (by simp [Mem.setBytes, litBlk] <;> decide))) rfl rfl)
       slots_nil,
     .litDone rfl, _,
-    .litStartAgg (n := 4) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) noMis_s (noRange1 _ fun _ _ h => by cases h; exact he) noFlex_s, _,
+    .litStartAgg (n := 4) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl (by simp [Mem.setBytes, litBlk] <;> decide) noMis_s (noRange1 _ fun _ _ h => by cases h; exact he) noFlex_s, _,
     .litStore (c := .int 4 true) (al := 4) (off := 0) rfl rfl rfl rfl rfl rfl
-      (.mk (.blk rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (aligned_of _ 0 _ 0 4 rfl (by simp [Mem.setBytes, obj16] <;> decide) (by simp [Mem.setBytes, obj16] <;> decide))) rfl rfl)
+      (.mk (.blk rfl rfl rfl (by simp [Mem.setBytes, litBlk] <;> decide) (aligned_of _ 0 _ 0 4 rfl (by simp [Mem.setBytes, litBlk] <;> decide) (by simp [Mem.setBytes, litBlk] <;> decide))) rfl rfl)
       slots_nil,
     .litDone rfl, ?_⟩
   have hc : ∀ j, stepsCover XS.L.target (XS.L.comps XS.act.unit) (lvOf sTy).type [.store #[.member 0 0] e] j =
@@ -1328,27 +1363,29 @@ theorem lit_p15_struct (e : Ast.Expr)
 
 /-- C17 6.5.2.5p16 (EXAMPLE 9: a literal in a loop body is a new object
 each iteration): the literal is a local of the body's block
-(`frontend_lit_in_loop_block`), here block 0 of `litMem`. The end of an
+(`frontend_lit_in_loop_block`), here block 0 of `litMem intTy 4`. The end of an
 iteration's body ends its lifetime (`Step.nullEnd`: block 0 is no longer
 alive, so a pointer kept from that iteration is dangling), and the next
 iteration's entry into the body allocates a new block for it (block 2,
 `AllocLocals`), not block 0 again. -/
 theorem lit_loop_new_object (E : EnvSpec) (log : List Event) (cc : Ast.Expr) (body : Stmt) (k : Cont)
     (stk : List Frame) :
-    Step LS E log (.stmt .null (.endBlock [0] (.loopWhile cc body k)) (actOf intTy) stk (litMem)) none
-        (.stmt .null (.loopWhile cc body k) (actOf intTy) stk ((litMem).freeAll [0])) ∧
-      (((litMem).freeAll [0]).blocks 0).map Block.alive = some false ∧
-      ∀ a' m' bs, AllocLocals LS (actOf intTy) ((litMem).freeAll [0]) [litName] a' m' bs → bs = [2] := by
-  refine ⟨.nullEnd, by simp [litMem, Mem.freeAll, Mem.free, Mem.update], ?_⟩
+    Step LS E log (.stmt .null (.endBlock [0] (.loopWhile cc body k)) (actOf intTy) stk (litMem intTy 4)) none
+        (.stmt .null (.loopWhile cc body k) (actOf intTy) stk ((litMem intTy 4).freeAll [0])) ∧
+      (((litMem intTy 4).freeAll [0]).blocks 0).map Block.alive = some false ∧
+      ∀ a' m' bs, AllocLocals LS (actOf intTy) ((litMem intTy 4).freeAll [0]) [litName] a' m' bs → bs = [2] := by
+  refine ⟨.nullEnd, by simp [litMem, memOf, Mem.freeAll, Mem.free, Mem.update], ?_⟩
   intro a' m' bs h
   cases h with
   | cons _ _ _ h' =>
     cases h'
-    simp [litMem, Mem.freeAll, Mem.free, Mem.update, Mem.alloc]
+    simp [litMem, memOf, Mem.freeAll, Mem.free, Mem.update, Mem.alloc]
 
 /-- The memory of the next iteration of `lit_loop_new_object`, after its
 entry into the body places the literal's new object. -/
-def nextMem : Mem := (((litMem).freeAll [0]).alloc 4 8 [] (localKind intTy)).1
+def nextMem : Mem :=
+  (((litMem intTy 4).freeAll [0]).alloc 4 8 (LS.declTy (actOf intTy).unit (lvOf intTy).type) [] (localKind intTy)
+    .unit false).1
 
 /-- C17 6.5.2.5p16 (EXAMPLE 9) across the iteration boundary: where the
 next iteration's entry into the body can place the literal's object, it
@@ -1356,35 +1393,35 @@ allocates block 2 for it and binds the literal to block 2, and the
 literal starts there over the new, indeterminate object, not over
 block 0 of the iteration before. -/
 theorem lit_loop_next_object (hc : ∃ pl, nextMem.Consistent pl) :
-    ∃ a' bs, AllocLocals LS (actOf intTy) ((litMem).freeAll [0]) [litName] a' nextMem bs ∧ bs = [2] ∧
+    ∃ a' bs, AllocLocals LS (actOf intTy) ((litMem intTy 4).freeAll [0]) [litName] a' nextMem bs ∧ bs = [2] ∧
       a'.locals litName = some 2 ∧
       Red ⟨LS, a'⟩ (litSrc intTy #[.store #[] seven]) nextMem
         (.op (litN #[.store #[] seven]) intTy [.val .void [], op1 intTy]) nextMem :=
-  ⟨_, _, .cons rfl rfl hc .nil, rfl, by simp [Act.bind, litMem, Mem.freeAll, Mem.free, Mem.update, Mem.alloc],
+  ⟨_, _, .cons rfl rfl hc .nil, rfl, by simp [Act.bind, litMem, memOf, Mem.freeAll, Mem.free, Mem.update, Mem.alloc],
     .litStart rfl rfl rfl (noVol_int _) (noRange1 _ fun _ _ h => by cases h; exact noAssign_seven)⟩
 
 /-- The memory after initialising the `const int` literal with `7`. -/
 def constInit : Mem :=
-  ((litMem false).commit (.blk 0 0) true).update 0
-    (Mem.setBytes (obj16 (fun _ => .undef) false) 0 ((bytesOfInt 4 7).map .int))
+  ((litMem constIntTy 4 false).commit (.blk 0 0) true).update 0
+    (Mem.setBytes (litBlk constIntTy 4 (fun _ => .undef) false) 0 ((bytesOfInt 4 7).map .int))
 
 /-- A `const` literal (its block read-only, as `AllocLocals` makes it) is
 initialised (an initialisation is no modification, 6.7.3p6), and a later
 store into it has no step (`Mem.Store` needs a writable block), so is
 undefined. -/
 theorem lit_const_init :
-    Red (XL constIntTy) (.op (litN #[st7]) constIntTy [.val .void [], .val (.int 7) []]) (litMem false)
+    Red (XL constIntTy) (.op (litN #[st7]) constIntTy [.val .void [], .val (.int 7) []]) (litMem constIntTy 4 false)
         (.op (litN ⟨[]⟩) constIntTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) constInit ∧
       ∀ v b off m'', ¬ Mem.Store constInit (.int 4 true) 4 (.blk 0 0) v b off m'' := by
   refine ⟨.litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (al4 false)) rfl rfl) slots_nil, ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (al4 _ _ false)) rfl rfl) slots_nil, ?_⟩
   rintro v b off m'' ⟨hr, hb, hw, -⟩
   cases hr with
   | blk hb' _ _ _ _ =>
     rw [hb'] at hb; cases hb
-    simp [constInit, Mem.update, Mem.commit, litMem] at hb'
+    simp [constInit, Mem.update, Mem.commit, litMem, memOf] at hb'
     subst hb'
-    simp [Block.isWritable, Mem.setBytes, obj16] at hw
+    simp [Block.isWritable, Mem.setBytes, litBlk] at hw
 
 /-- `(int){i++} + i`: the initialiser's write of `i` (block 1) is in the
 literal's footprint, unsequenced with the read of `i` in the other
@@ -1406,10 +1443,10 @@ theorem lit_inits_no_conflict (e : Ast.Expr) :
         (.val (.int 1) [⟨true, 1, 0, 4, false, false, false, .plain⟩]), op1 int2Ty]) ∧
       Red (XL int2Ty) (.seqd (litN ⟨[stB e]⟩) int2Ty
           [⟨true, 1, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, true, false, false, .plain⟩]
-          (.val (.int 1) [⟨true, 1, 0, 4, false, false, false, .plain⟩])) litMem
+          (.val (.int 1) [⟨true, 1, 0, 4, false, false, false, .plain⟩])) (litMem int2Ty 8)
         (.op (litN ⟨[stB e]⟩) int2Ty [.val (.int 1)
           [⟨true, 1, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, true, false, false, .plain⟩, ⟨true, 1, 0, 4, false, false, false, .plain⟩]])
-        litMem := by
+        (litMem int2Ty 8) := by
   refine ⟨?_, .litEval⟩
   rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, hne, hi, hj, hc⟩
   replace hi := unseqKids_getElem? hi; replace hj := unseqKids_getElem? hj
@@ -1432,8 +1469,8 @@ theorem lit_inits_no_conflict (e : Ast.Expr) :
 function that reached its `}`) has no write: undefined
 (`RedUB.litStoreUB`), as for a declared object. -/
 theorem lit_void_store_ub :
-    RedUB (XL intTy) (.op (litN #[st7]) intTy [.val .void [], .val .void []]) litMem ∧
-      ¬ ∃ r' m', Red (XL intTy) (.op (litN #[st7]) intTy [.val .void [], .val .void []]) (litMem) r' m' := by
+    RedUB (XL intTy) (.op (litN #[st7]) intTy [.val .void [], .val .void []]) (litMem intTy 4) ∧
+      ¬ ∃ r' m', Red (XL intTy) (.op (litN #[st7]) intTy [.val .void [], .val .void []]) (litMem intTy 4) r' m' := by
   have e : (XL intTy).act.localVar litName = some (lvOf intTy) := rfl
   refine ⟨.litStoreUB (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl
     (fun ⟨_, hi⟩ => by cases hi with | mk _ _ he => cases he) slots_nil, ?_⟩
@@ -1462,7 +1499,8 @@ never picked (no step), and the node is not in the slice, so it is stuck,
 not undefined. -/
 theorem lit_volatile_stuck :
     ¬ RedInSlice T (.op (litN #[st7]) volIntTy [.val .void [], op1 volIntTy]) ∧
-      ¬ ∃ r' m', Red (XL volIntTy) (.op (litN #[st7]) volIntTy [.val .void [], op1 volIntTy]) (litMem) r' m' := by
+      ¬ ∃ r' m', Red (XL volIntTy) (.op (litN #[st7]) volIntTy [.val .void [], op1 volIntTy])
+        (litMem volIntTy 4 (vol := [(0, 4)])) r' m' := by
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
@@ -1534,7 +1572,7 @@ theorem stmt_expr_rmw_blocked (E : EnvSpec) (log : List Event) (c : ExprCont) (k
   | stmtExprS _ _ _ hr | call _ _ hr => simp [RExpr.rmwOpen, rmwOpenList, heldRead, hst] at hr
 
 /-- The memory after the statement expression's `int` object is placed. -/
-def mI (m : Mem) : Mem := (m.alloc 4 4 [] (localKind intTy)).1
+def mI (m : Mem) : Mem := (m.alloc 4 4 (LS.declTy (actOf intTy).unit iLv.type) [] (localKind intTy) .unit false).1
 
 /-- **Entry with an object**: `({ int i = ...; ...; }) + 1`, here with
 the object `i`. Entering allocates a new block for `i` (`AllocLocals`,
@@ -1710,10 +1748,10 @@ which still gives the value `3`. -/
 def yBody : List Stmt := [.block #["y"] #[.label "L" sx], .goto "L"]
 
 theorem stmt_expr_goto_into_block (E : EnvSpec) (log : List Event) (e : RExpr) (c : ExprCont) (stk : List Frame)
-    (m : Mem) (hc : ∃ pl, (SemTestsJump.mY m).Consistent pl) :
+    (m : Mem) (hc : ∃ pl, (SemTestsJump.mY m LS).Consistent pl) :
     Step LS E log (.stmt (.goto "L") (.seq [] (.stmtExpr [] (some three) yBody e c kOuter)) actF stk m) none
       (.stmt (.label "L" sx) (.seq [] (.endBlock [m.next] (.seq [.goto "L"]
-        (.stmtExpr [] (some three) yBody e c kOuter)))) (actF.bind "y" m.next) stk (SemTestsJump.mY m)) :=
+        (.stmtExpr [] (some three) yBody e c kOuter)))) (actF.bind "y" m.next) stk (SemTestsJump.mY m LS)) :=
   .gotoInS rfl rfl (fun b hb => by simpa [Cont.scopes] using hb)
     (.block (.cons (lv := SemTestsJump.lvy) rfl rfl hc .nil) (.seq .nil))
 
@@ -1760,8 +1798,8 @@ def actBig : Act :=
 /-- An object of `2 ^ 47` bytes cannot be placed (the allocation cause
 of `block_alloc_ub`, `stmt_expr_alloc_ub` and
 `stmt_expr_goto_inside_ub`; see `Block.Fits`). -/
-theorem big_unplaceable (m : Mem) (al : Nat) (vr : List (Nat × Nat)) (k : BlockKind) :
-    ¬ ∃ pl, Mem.Consistent (m.alloc (2 ^ 47) al vr k).1 pl := by
+theorem big_unplaceable (m : Mem) (al : Nat) {ty : DeclTy} (vr : List (Nat × Nat)) (k : BlockKind) :
+    ¬ ∃ pl, Mem.Consistent (m.alloc (2 ^ 47) al ty vr k .unit false).1 pl := by
   rintro ⟨pl, hc⟩
   obtain ⟨-, -, ⟨hal, hle, -⟩, -⟩ := hc.1 m.next _ (by simp [Mem.alloc, Mem.update] <;> rfl)
   simp only [Mem.addrBound] at hal hle

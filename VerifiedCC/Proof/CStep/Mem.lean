@@ -44,18 +44,18 @@ theorem update_ne (m : Mem) {b b' : BlockId} (blk : Block) (h : b' ≠ b) : (m.u
   simp [h]
 
 /-- The block `alloc` creates. -/
-def newBlock (m : Mem) (size align : Nat) (volatile : List (Nat × Nat)) (kind : BlockKind) (owner : Owner)
+def newBlock (m : Mem) (size align : Nat) (ty : DeclTy) (volatile : List (Nat × Nat)) (kind : BlockKind) (owner : Owner)
     (regLike : Bool := false) : Block :=
   { size, align, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := m.clock,
-    died := none, kind, owner, volatile, regLike }
+    died := none, kind, owner, ty, eff := fun _ => none, volatile, regLike }
 
-theorem alloc_blocks (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} (b : BlockId) :
-    (m.alloc n al v k o rl).1.blocks b = if b = m.next then some (newBlock m n al v k o rl) else m.blocks b := rfl
+theorem alloc_blocks (m : Mem) (n al : Nat) {ty : DeclTy} {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} (b : BlockId) :
+    (m.alloc n al ty v k o rl).1.blocks b = if b = m.next then some (newBlock m n al ty v k o rl) else m.blocks b := rfl
 
-@[simp] theorem alloc_snd (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} : (m.alloc n al v k o rl).2 = m.next := rfl
+@[simp] theorem alloc_snd (m : Mem) (n al : Nat) {ty : DeclTy} {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} : (m.alloc n al ty v k o rl).2 = m.next := rfl
 
-@[simp] theorem alloc_next (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} :
-    (m.alloc n al v k o rl).1.next = m.next + 1 := rfl
+@[simp] theorem alloc_next (m : Mem) (n al : Nat) {ty : DeclTy} {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} :
+    (m.alloc n al ty v k o rl).1.next = m.next + 1 := rfl
 
 theorem free_blocks (m : Mem) (b : BlockId) (blk : Block) (b' : BlockId) :
     (m.free b blk).blocks b' = if b' = b then some { blk with alive := false, died := some m.clock } else m.blocks b' :=
@@ -175,11 +175,11 @@ recorded comparison's operand locations must not depend on the new
 block's position `pl m.next`. That holds when the comparisons refer only
 to allocated blocks. -/
 theorem alloc_consistent {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
-    (hb : ∀ b, m.next ≤ b → m.blocks b = none) {size align : Nat} {vr : List (Nat × Nat)} {k : BlockKind}
+    (hb : ∀ b, m.next ≤ b → m.blocks b = none) {size align : Nat} {ty : DeclTy} {vr : List (Nat × Nat)} {k : BlockKind}
     {o : Owner} {rl : Bool} (hal : 0 < align) (hfit : align + size ≤ addrBound)
     (hcon : ∀ c ∈ m.constraints, ∀ x, locOf (fun b => if b = m.next then x else pl b) c.p = locOf pl c.p ∧
       locOf (fun b => if b = m.next then x else pl b) c.q = locOf pl c.q) :
-    ∃ pl', Consistent (m.alloc size align vr k o rl).1 pl' ∧ pl' m.next = align * (placedEnd m pl m.next + 1) ∧
+    ∃ pl', Consistent (m.alloc size align ty vr k o rl).1 pl' ∧ pl' m.next = align * (placedEnd m pl m.next + 1) ∧
       ∀ b, b ≠ m.next → pl' b = pl b := by
   let X := align * (placedEnd m pl m.next + 1)
   have hX : placedEnd m pl m.next < X :=
@@ -414,11 +414,35 @@ theorem ptrToInt_pres {m m' : Mem} {p : Ptr} {v : BitVec 64} (h : PtrToInt m p m
   | addr => exact Pres.refl m
   | amb he => exact expose_pres he
 
+/-- Revealing a dead block's address keeps the invariant, as a live
+block's reveal does (`reveal_pres`). -/
+theorem revealDead_pres {m m' : Mem} {p : Ptr} (h : RevealDead m p m') : Pres m m' := by
+  cases h with
+  | known => exact Pres.refl m
+  | none => exact Pres.refl m
+  | other => exact Pres.refl m
+  | @fresh b _ blk a hb hal hna hv =>
+    intro hw
+    obtain ⟨-, -, hlt, pl, ⟨hc, -⟩, hpl⟩ := hv
+    have hS : Shape m (m.update b { blk with addr := some a }) :=
+      Shape.update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+    refine ⟨hS.minv hw ⟨pl, consistent_of hc (fun b' x hx => ?_) (fun b' x hx a' ha' => ?_)
+      (fun b' x hx a' ha' => ?_) hc.2.2⟩, hS.keep⟩
+    · by_cases hbb : b' = b
+      · subst hbb; rw [update_self] at hx; cases hx; exact ⟨blk, hb, rfl, rfl, rfl, .inl rfl⟩
+      · rw [update_ne _ _ hbb] at hx; exact ⟨x, hx, rfl, rfl, rfl, .inl rfl⟩
+    · by_cases hbb : b' = b
+      · subst hbb; rw [update_self] at hx; cases hx; cases ha'; exact hpl
+      · rw [update_ne _ _ hbb] at hx; exact (hc.1 b' x hx).2.2.2 a' ha'
+    · by_cases hbb : b' = b
+      · subst hbb; rw [update_self] at hx; cases hx; cases ha'; exact hlt
+      · rw [update_ne _ _ hbb] at hx; exact fit_of_consistent hc hx ha'
+
 theorem exposeFrags_pres {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m') : Pres m m' := by
   induction h with
   | nil => exact Pres.refl _
   | fragLive _ hp _ ih => exact (ptrToInt_pres hp).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih => exact (revealDead_pres hd).trans ih
   | other _ _ ih => exact ih
 
 theorem revealPtr_pres {m m' : Mem} {p : Ptr} (h : RevealPtr m p m') : Pres m m' := by
@@ -431,7 +455,7 @@ theorem revealFrags_pres {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m'
   induction h with
   | nil => exact Pres.refl _
   | fragLive _ hp _ ih => exact (revealPtr_pres hp).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih => exact (revealDead_pres hd).trans ih
   | other _ _ ih => exact ih
 
 theorem exposeClosure_pres {roots : List Val} {m m' : Mem} (h : ExposeClosure roots m m') : Pres m m' := by
@@ -491,6 +515,12 @@ theorem vaPtrField_pres {m m' : Mem} {bs : List AByte} {q : Ptr} (h : VaPtrField
 
 theorem vaListGet_pres {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {ovf reg : Ptr}
     (h : VaListGet m p b off m' gp ovf reg) : Pres m m' := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ =>
+    exact (commit_pres m p true).trans ((decode_pres h₁).trans ((vaPtrField_pres h₂).trans (vaPtrField_pres h₃)))
+
+theorem vaListGetFp_pres {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat} {ovf reg : Ptr}
+    (h : VaListGetFp m p b off m' fo ovf reg) : Pres m m' := by
   cases h with
   | mk _ _ h₁ h₂ h₃ =>
     exact (commit_pres m p true).trans ((decode_pres h₁).trans ((vaPtrField_pres h₂).trans (vaPtrField_pres h₃)))
@@ -593,8 +623,8 @@ theorem sameObj_pres {m m' : Mem} {p q : Ptr} {b : BlockId} {o₁ o₂ : Nat} (h
 
 /-- Allocating a block keeps the invariant if the result has a consistent
 placement. -/
-theorem alloc_pres {m : Mem} {n al : Nat} {v : List (Nat × Nat)} {k : BlockKind} {o : Owner} {rl : Bool}
-    (hc : ∃ pl, Consistent (m.alloc n al v k o rl).1 pl) : Pres m (m.alloc n al v k o rl).1 := by
+theorem alloc_pres {m : Mem} {n al : Nat} {ty : DeclTy} {v : List (Nat × Nat)} {k : BlockKind} {o : Owner} {rl : Bool}
+    (hc : ∃ pl, Consistent (m.alloc n al ty v k o rl).1 pl) : Pres m (m.alloc n al ty v k o rl).1 := by
   intro hw
   refine ⟨⟨fun b hb => ?_, fun b blk hb hal => ?_, hc⟩, fun b blk hb => ⟨blk, ?_, rfl, rfl, fun h _ => h⟩⟩
   · have hb' : m.next + 1 ≤ b := hb
@@ -606,8 +636,8 @@ theorem alloc_pres {m : Mem} {n al : Nat} {v : List (Nat × Nat)} {k : BlockKind
     · exact hw.died b blk hb hal
   · rw [alloc_blocks]; simp only [(Nat.ne_of_lt (hw.lt_next hb)), ↓reduceIte]; exact hb
 
-theorem alloc_new (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} :
-    (m.alloc n al v k o rl).1.blocks m.next = some (newBlock m n al v k o rl) := by
+theorem alloc_new (m : Mem) (n al : Nat) {ty : DeclTy} {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} :
+    (m.alloc n al ty v k o rl).1.blocks m.next = some (newBlock m n al ty v k o rl) := by
   simp only [alloc_blocks, ↓reduceIte]
 
 /-- Freeing a live block keeps the invariant, and every other block. -/
@@ -715,8 +745,8 @@ theorem envOps_pres {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : EnvO
     intro hw
     obtain ⟨-, -, hlt, -, pl, ⟨hc, -⟩, hpl⟩ := hv
     have hw₁ := (alloc_pres ⟨pl, hc⟩ hw)
-    have hS : Shape (m.alloc n 1 [] (.object true) .envHeap).1
-        ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next { blk with addr := some a, exposed := true, shared := true }) :=
+    have hS : Shape (m.alloc n 1 .unknown [] (.object true) .envHeap false).1
+        ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next { blk with addr := some a, exposed := true, shared := true }) :=
       Shape.update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
     refine ⟨hS.minv hw₁.1 ⟨pl, consistent_of hc (fun b' x hx => ?_) (fun b' x hx a' ha' => ?_)
       (fun b' x hx a' ha' => ?_) hc.2.2⟩, hw₁.2.trans hS.keep⟩

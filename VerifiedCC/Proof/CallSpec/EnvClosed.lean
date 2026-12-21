@@ -191,19 +191,19 @@ theorem reach_transfer {m m' : Mem} {x b₀ : BlockId} (hc : m'.choiceOf = m.cho
     · rw [← hB b' e]; exact hb'
 
 theorem envClosed_alloc {m : Mem} {n a : Nat} {blk : Block}
-    (hblk : (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk) (h : m.EnvClosed) :
-    ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+    (hblk : (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk) (h : m.EnvClosed) :
+    ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
       { blk with addr := some a, exposed := true, shared := true }).EnvClosed := by
   have hcont : blk.contents = fun _ => .undef := by
     simp [Mem.alloc, Mem.update] at hblk; rw [← hblk]
   intro b₀ blk₀ hr hb₀
   by_cases e : b₀ = m.next
   · subst e; simp [Mem.update] at hb₀; subst hb₀; rfl
-  · have hB : ∀ b, b ≠ m.next → ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+  · have hB : ∀ b, b ≠ m.next → ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }).blocks b = m.blocks b :=
       fun b e => by simp [Mem.alloc, Mem.update, e]
     rw [hB b₀ e] at hb₀
-    refine h b₀ blk₀ (reach_transfer (m' := (m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+    refine h b₀ blk₀ (reach_transfer (m' := (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) rfl hB (fun blk' i hb _ => ?_) e hr) hb₀
     simp [Mem.update] at hb; subst hb
     simp only [Mem.getBytes, hcont]
@@ -333,6 +333,8 @@ theorem good_step {log : List Event} {s s' : State} {l : Option Event} (h : Step
   cases h <;> simp only [Good, NoWait] at hg ⊢
   case call => exact good_callStep (by assumption)
   case retOut => exact fun _ => (envClosed_of_exposeClosure (by assumption)).recordRet
+  case retOutMem => exact fun _ => (envClosed_of_exposeClosure (by assumption)).recordRet
+  case retOutMemMissing => exact fun _ => (envClosed_of_exposeClosure (by assumption)).recordRet
   case envIdle => exact hg
   case envStep => exact fun _ => envClosed_envOps (by assumption) (hg trivial)
   case asmEnter => exact fun hm => envClosed_asmShare hm (by assumption)
@@ -381,6 +383,8 @@ theorem retOut_envClosed {log : List Event} {s : State} {r : Option AbiVal} {sn 
   cases h
   case call h' => cases h'
   case retOut => exact (envClosed_of_exposeClosure (by assumption)).recordRet
+  case retOutMem => exact (envClosed_of_exposeClosure (by assumption)).recordRet
+  case retOutMemMissing => exact (envClosed_of_exposeClosure (by assumption)).recordRet
 
 /-! ### Executions -/
 

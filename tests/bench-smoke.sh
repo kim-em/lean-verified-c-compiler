@@ -1249,8 +1249,8 @@ assert not bad and want == names, (bad, sorted(want ^ names))' "$root" \
 cb="$t/codegen"; mkdir -p "$cb"
 # A small corpus with each kind of excluded path, run with one seed.
 fx="$cb/corpus"
-mkdir -p "$fx/tests/sub" "$fx/tests/out" "$fx/tests/intake/reject" "$fx/tests/build-systems/common"
-for p in tests/a.c tests/sub/b.c tests/out/x.c tests/intake/reject/y.c tests/build-systems/common/z.c; do
+mkdir -p "$fx/tests/sub" "$fx/tests/out" "$fx/tests/intake/reject" "$fx/tests/intake/driver-reject" "$fx/tests/build-systems/common"
+for p in tests/a.c tests/sub/b.c tests/out/x.c tests/intake/reject/y.c tests/intake/driver-reject/w.c tests/build-systems/common/z.c; do
   echo 'int main(void) { return 0; }' > "$fx/$p"
 done
 # The fixture's own generator, which marks its programs: the script must
@@ -1283,11 +1283,16 @@ stub noinclude 'echo "x.c:3:10: error: config.h: No such file or directory [cpp.
 stub refusal 'echo "lean-cc: x.c:1:16: a '"'"'%'"'"' (or '"'"'%='"'"') that the program does not evaluate at run time is outside the verified subset: lean-cc conservatively refuses every one the frontend folds in a constant expression, rather than depend on how completely its fold checks for undefined behaviour (C17 6.5.5p6), and one in an operand that is never evaluated (as of sizeof), which is discarded [driver.folded-rem]" >&2; exit 1'
 stub overflow 'echo "lean-cc: x.c: a constant expression overflows (C11 6.6p4); the frontend folded it, so it is outside the verified subset [driver.overflow]" >&2; exit 1'
 stub ovfcheck 'echo "lean-cc: x.c: the check for overflowing constant expressions (C11 6.6p4) could not be completed: elaborated without it, it is rejected (x.h:3:4: error: bad [sema.x]); outside the verified subset [driver.overflow-check]" >&2; exit 1'
-stub boolinit 'echo "lean-cc: x.c:1:16: this token of the initialiser is outside the verified subset (no typedef name of _Bool) [driver.bool-init]" >&2; exit 1'
+stub boolinit 'echo "lean-cc: x.c:1:16: this token of the initialiser is outside the verified subset (each integer member'"'"'s as another integer object'"'"'s) [driver.bool-init]" >&2; exit 1'
 stub vis 'echo "lean-cc: x.c:1:16: this visibility attribute is outside the verified subset: lean-cc admits, in one unit, one explicit visibility, default or hidden [driver.visibility]" >&2; exit 1'
 stub hidlib 'echo "lean-cc: x.c: the visibility(\"hidden\") of memcpy is outside the verified subset [driver.hidden-library]" >&2; exit 1'
 stub hidsys 'echo "lean-cc: x.c: an unused definition of a system header refers to h, which is outside the verified subset, conservatively [driver.hidden-sysdef]" >&2; exit 1'
-stub asmfold 'echo "lean-cc: x.c: a unit that uses __builtin_constant_p and in which __asm__ labels give one symbol several C names ('"'"'b'"'"' is one) is outside the verified subset: this temporary guard is lifted with the frontend'"'"'s fix [driver.asm-shared-fold]" >&2; exit 1'
+stub alfn 'echo "lean-cc: x.c:3:25: this __alignof__ of an expression that may designate a function declared with an aligned attribute is outside the verified subset: the pinned frontend folds it to 1 (issue #980) [driver.alignof-function]" >&2; exit 1'
+stub alas 'echo "lean-cc: x.c:3:25: this __alignof__ of an indirection through a cast of an assignment'"'"'s result is outside the verified subset: issue #980 [driver.alignof-assign]" >&2; exit 1'
+stub sxattr 'echo "lean-cc: x.c:2:34: this statement expression, whose last block item is an attribute statement after an expression statement, is outside the verified subset: issue #997 [driver.stmt-expr-attr]" >&2; exit 1'
+stub sxdecl 'echo "lean-cc: x.c:2:34: this statement expression, whose last block item is a declaration that GCC skips, is outside the verified subset: issue #980 [driver.stmt-expr-decl]" >&2; exit 1'
+stub alignexpr 'echo "lean-cc: x.c:2:5: this GNU __alignof__ is outside the verified subset [driver.alignof-expr]" >&2; exit 1'
+stub alcomma 'echo "lean-cc: x.c:1:9: a GNU __alignof__ whose operand has a comma is outside the verified subset: this temporary guard is lifted with the frontend'"'"'s fix [driver.alignof-comma]" >&2; exit 1'
 stub forcon 'echo "x.c:2:8: error: a declaration in a for clause declares a function [constraint.for-decl]" >&2; echo "lean-cc: x.c: violates a constraint (C17 6.8.5p3) that the elaborated program no longer shows" >&2; exit 1'
 stub warnincl 'echo "x.c:1:9: warning: [cpp.include-not-found] [cpp.pragma-warning]" >&2; echo "x.c:2:1: error: the type double is outside the slice [slice.type]" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
 stub icelc 'echo "lean-cc: x.c: internal compiler error in lower: oops (a bug in lean-cc: this error branch is unreachable for units in the slice, docs/COMPLETENESS.md)" >&2; exit 1'
@@ -1716,7 +1721,7 @@ else
   fstubs=
   skip "codegen-baseline accepting stubs (no assembler)"
 fi
-for k in reject refusal overflow ovfcheck boolinit vis hidlib hidsys asmfold forcon warnincl; do
+for k in reject refusal overflow ovfcheck boolinit vis hidlib hidsys alfn alas sxdecl sxattr alignexpr alcomma forcon warnincl; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/rej-$k.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && tail -n 1 "$cb/rej-$k.tsv" | has '^TOTAL(0 ok)' && [ "$(cut -f2 "$cb/rej-$k.tsv" | sed '1d;$d' | sort -u)" = rejected ] \
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \

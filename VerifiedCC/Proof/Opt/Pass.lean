@@ -9,6 +9,7 @@ import VerifiedCC.Proof.Opt.Refines
 import VerifiedCC.Proof.Opt.ModelOnly
 import VerifiedCC.IR.Cfg.Lts
 import VerifiedCC.IR.Cfg.Check
+import VerifiedCC.IR.Cfg.Ssa
 import VerifiedCC.Bridge.Inv
 
 /-!
@@ -25,11 +26,15 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
   target-independent part of `Bridge.ProgOk`, and the slot discipline
   (`SlotDisc`, section 2.2, `Compile/Opt/Slots.lean`), which gives
   `Bridge.FreshAllocs'` (`Proof/Opt/Slots.lean`).
-* `Header`: a function's name, signature, slots and parameters (F7),
+* `Header`: a function's name, signature, slots, object tables and parameters (F7),
   which a pass keeps.
 * `Refs` and `Foreign`: the references a unit's blocks make, which a pass
   may not add to (emission's totality reads them), and the foreign
-  symbols among them, which a pass keeps (the link's imports).
+  symbols among them with the unit's import witnesses
+  (`Cfg.Unit.imports`), which a pass keeps (the link's imports): the
+  references' pairs by the witness plan (`Opt.ForeignRef`,
+  `Proof/Opt/Plan.lean`), the import witnesses by carrying the unit's
+  field (`Pass.unit_imports`).
 * `Start`: the startup memory's facts a pass may use.
 * `ModelOnly gs`: the states from which a step into undefined behaviour
   is one `Opt.Refines`' escapes may not use (`Proof/Opt/Refines.lean`):
@@ -43,7 +48,10 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
   left out). An exact match, a target `ub tr`
   matched by the source's own `ub tr`, is no escape and is always
   allowed.
-* `Some`: a pass applied to some of the units of a link (mixed levels).
+* `Some`: a pass applied to some of the units of a link (mixed levels);
+  `Some.apply` asks that the input unit it transforms be in SSA of its
+  non-floating temporaries (`Cfg.SsaInt`) if the pass needs it
+  (`needsSsa`).
 * `Pass.Correct`: the contract. `runOn_refines`: passes that meet it,
   each unit at its own level, refine their input: `Sem.Refines`
   unconditionally, and `Opt.Refines (ModelOnly gs)` under `NoModelOnly`
@@ -59,10 +67,10 @@ open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Compile VerifiedCC.Compile.Opt
 
 /-! ## The headers (F7) -/
 
-/-- A function's header: its name, signature, slots, dynamic slots and
-parameters. -/
-def Header (f : Func) : SymRef × Sig × List SlotDecl × List DynDecl × List (SlotId × Sty) :=
-  (f.name, f.sig, f.slots, f.dyns, f.params)
+/-- A function's header: its name, signature, slots, object tables (`Func.tables`, the
+slots' declared types' tables), dynamic slots and parameters. -/
+def Header (f : Func) : SymRef × Sig × List SlotDecl × ObjTables × List DynDecl × List (SlotId × Sty) :=
+  (f.name, f.sig, f.slots, f.tables, f.dyns, f.params)
 
 /-! ## What every pass may assume and must keep -/
 
@@ -94,18 +102,6 @@ The references of code (`RefKey`, `exprRefs`, `instRefs`, `termRefs`,
 /-- **The references a unit's blocks make.** -/
 def Refs (g : Cfg.Unit) (k : RefKey) : Prop := ∃ f ∈ g.funcs, k ∈ funcRefs f
 
-/-- How a foreign symbol is referred to: called directly (`call`, from a
-`call` key), or its address named in an expression (`addr`, from a `sym`
-key). They are kept apart because, on the supported PLT path, a direct
-call's relocation is what makes the linker give a shared-library
-function its PLT entry, and an address use need not (a direct call
-beside a foreign GOT use, which gives `.plt.got`, is a documented linker
-restriction: docs/design/LINKING.md). -/
-inductive ForeignKind where
-  | call
-  | addr
-  deriving DecidableEq, Repr
-
 /-- Unit `g` defines the symbol `r`: a function or an object definition
 (an object declaration, `init = none`, is not one). The symbol is the
 whole reference, linkage included: an internal-linkage definition of
@@ -114,10 +110,13 @@ def Defines (g : Cfg.Unit) (r : SymRef) : Prop :=
   (∃ f ∈ g.funcs, f.name = r) ∨ ∃ y ∈ g.globals, y.name = r ∧ y.init.isSome
 
 /-- **The foreign references of a unit**: each symbol its blocks refer
-to that it does not define, with the kind of reference. -/
+to that it does not define, with the kind of reference, and each pair of
+its import witnesses (`Cfg.Unit.imports`, a reference only blocks a
+prune removed made, docs/design/VLA.md section 4.3) to a symbol it does
+not define. A pass keeps them all (`Pass.Correct.imports`). -/
 def Foreign (g : Cfg.Unit) : SymRef × ForeignKind → Prop
-  | (r, .call) => (∃ sig, Refs g (.call (some r) sig)) ∧ ¬ Defines g r
-  | (r, .addr) => Refs g (.sym r) ∧ ¬ Defines g r
+  | (r, .call) => ((∃ sig, Refs g (.call (some r) sig)) ∨ (r, .call) ∈ g.imports) ∧ ¬ Defines g r
+  | (r, .addr) => (Refs g (.sym r) ∨ (r, .addr) ∈ g.imports) ∧ ¬ Defines g r
 
 instance (g : Cfg.Unit) (r : SymRef) : Decidable (Defines g r) := by unfold Defines; infer_instance
 instance (g : Cfg.Unit) (k : RefKey) : Decidable (Refs g k) := by unfold Refs; infer_instance
@@ -125,32 +124,38 @@ instance (g : Cfg.Unit) (r : SymRef) : Decidable (Foreign g (r, .addr)) := by un
 
 /-- `Foreign g (r, .call)`, decided. -/
 def foreignCallB (g : Cfg.Unit) (r : SymRef) : Bool :=
-  g.funcs.any (fun f => (funcRefs f).any fun | .call (some r') _ => r' == r | _ => false) && !decide (Defines g r)
+  (g.funcs.any (fun f => (funcRefs f).any fun | .call (some r') _ => r' == r | _ => false) ||
+    g.imports.contains (r, .call)) && !decide (Defines g r)
 
 theorem foreignCallB_iff (g : Cfg.Unit) (r : SymRef) :
     foreignCallB g r = true ↔ Foreign g (r, .call) := by
-  simp only [foreignCallB, Foreign, Refs, Bool.and_eq_true, List.any_eq_true, Bool.not_eq_true',
-    decide_eq_false_iff_not]
+  simp only [foreignCallB, Foreign, Refs, Bool.and_eq_true, Bool.or_eq_true, List.any_eq_true, Bool.not_eq_true',
+    decide_eq_false_iff_not, List.contains_iff_mem]
   constructor
-  · rintro ⟨⟨f, hf, k, hk, hm⟩, hd⟩
-    refine ⟨?_, hd⟩
-    match k, hm with
-    | .call (some r') sig, hm =>
-      simp only [beq_iff_eq] at hm
-      subst hm
-      exact ⟨sig, f, hf, hk⟩
-  · rintro ⟨⟨sig, f, hf, hk⟩, hd⟩
-    exact ⟨⟨f, hf, .call (some r) sig, hk, by simp⟩, hd⟩
+  · rintro ⟨⟨f, hf, k, hk, hm⟩ | hi, hd⟩
+    · refine ⟨.inl ?_, hd⟩
+      match k, hm with
+      | .call (some r') sig, hm =>
+        simp only [beq_iff_eq] at hm
+        subst hm
+        exact ⟨sig, f, hf, hk⟩
+    · exact ⟨.inr hi, hd⟩
+  · rintro ⟨⟨sig, f, hf, hk⟩ | hi, hd⟩
+    · exact ⟨.inl ⟨f, hf, .call (some r) sig, hk, by simp⟩, hd⟩
+    · exact ⟨.inr hi, hd⟩
 
 /-! ## The startup memory -/
 
-/-- A function with its blocks dropped: its header (`Header`) and an
-entry label of 0, without its source positions (`pos`, `declPos`:
-annotations `Header` leaves out). -/
-def funcHead (f : Func) : Func := { f with entry := 0, blocks := [], pos := [], declPos := none }
+/-- A function with its blocks dropped: its header (`Header`) without
+its dynamic slots, which a prune (`Cfg.prune`) may drop with the blocks
+that named them, and an entry label of 0, without its source positions
+(`pos`, `declPos`: annotations `Header` leaves out). What the startup
+facts read (`Start`): symbols and function blocks. -/
+def funcHead (f : Func) : Func := { f with dyns := [], entry := 0, blocks := [], pos := [], declPos := none }
 
-/-- A unit with its functions' blocks dropped. -/
-def unitHead (g : Cfg.Unit) : Cfg.Unit := { g with funcs := g.funcs.map funcHead }
+/-- A unit with its functions' blocks dropped, and its import witnesses,
+which a prune adds. -/
+def unitHead (g : Cfg.Unit) : Cfg.Unit := { g with funcs := g.funcs.map funcHead, imports := [] }
 
 /-- The units' symbols are their headers'. -/
 theorem syms_heads (gs : List Cfg.Unit) : Cfg.syms (gs.map unitHead) = Cfg.syms gs := by
@@ -159,7 +164,7 @@ theorem syms_heads (gs : List Cfg.Unit) : Cfg.syms (gs.map unitHead) = Cfg.syms 
 theorem funcHead_eq {f f' : Func} (h : Header f = Header f') : funcHead f = funcHead f' := by
   cases f; cases f'
   simp only [Header, Prod.mk.injEq] at h
-  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
   rfl
 
 /-- **The startup facts** a pass may use, which `Main/Compose.lean`
@@ -179,11 +184,13 @@ structure Start (gs : List Cfg.Unit) (m₀ : C.Mem) : Prop where
 /-! ## The contract -/
 
 /-- **A pass applied to some of the units of a link**: each unit is
-either left as it is or transformed (mixed levels). -/
+either left as it is or transformed (mixed levels), and a unit selected
+for transformation is in SSA of its non-floating temporaries
+(`Cfg.SsaInt`) if the pass needs it. -/
 inductive _root_.VerifiedCC.Compile.Opt.Pass.Some (P : Pass) : List Cfg.Unit → List Cfg.Unit → Prop
   | nil : P.Some [] []
   | keep {g gs gs'} : P.Some gs gs' → P.Some (g :: gs) (g :: gs')
-  | apply {g gs gs'} : P.Some gs gs' → P.Some (g :: gs) (P.unit g :: gs')
+  | apply {g gs gs'} : P.Some gs gs' → (P.needsSsa = true → Cfg.SsaInt g) → P.Some (g :: gs) (P.unit g :: gs')
 
 /-- **The pass contract** (docs/design/OPT.md, section 2.1). -/
 structure _root_.VerifiedCC.Compile.Opt.Pass.Correct (P : Pass) : Prop where
@@ -195,9 +202,9 @@ structure _root_.VerifiedCC.Compile.Opt.Pass.Correct (P : Pass) : Prop where
   refs : ∀ g k, Refs (P.unit g) k → Refs g k
   /-- The foreign references present in the input are kept. -/
   imports : ∀ g k, Foreign g k → Foreign (P.unit g) k
-  /-- No pass assumes SSA of the non-floating temporaries until M2
-  defines it (`Cfg.SsaInt`) and the contract takes it. -/
-  noSsa : P.needsSsa = false
+  /-- SSA of the non-floating temporaries (`Cfg.SsaInt`) of an input with
+  `Pre` is kept, by every pass, including those that do not need it. -/
+  keepsSsa : ∀ g, Pre g → Cfg.SsaInt g → Cfg.SsaInt (P.unit g)
   /-- **The new link of the chain**, for every mixture of levels. -/
   correct : ∀ gs gs' E m₀, (∀ g ∈ gs, Pre g) → Start gs m₀ → P.Some gs gs' →
     Opt.Refines (ModelOnly gs) (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
@@ -217,7 +224,7 @@ theorem _root_.VerifiedCC.Compile.Opt.Pass.headers_some {P : Pass} (hP : P.Corre
   induction h with
   | nil => rfl
   | keep _ ih => simp [ih]
-  | apply _ ih => simp [ih, Pass.unitHead_unit hP]
+  | apply _ _ ih => simp [ih, Pass.unitHead_unit hP]
 
 /-- The startup facts hold of every pass's input. -/
 theorem Start.of_some {P : Pass} (hP : P.Correct) {gs gs' : List Cfg.Unit} {m₀ : C.Mem}
@@ -241,26 +248,43 @@ theorem runOn_append (qs : List Pass) (P : Pass) (o : Opts) (g : Cfg.Unit) :
   rw [List.filter_append, List.foldl_append]
   by_cases h : P.levels.contains o.optLevel <;> simp [h]
 
-/-- One more pass, on the units of its level: a pass applied to some of
-them. -/
+/-- One more pass, on the units of its level: a pass applied to some
+of them, given every unit after the earlier passes in SSA of its
+non-floating temporaries (whether its level runs the pass or not). -/
 theorem some_runOn (qs : List Pass) (P : Pass) :
-    ∀ us : List (Opts × Cfg.Unit),
+    ∀ us : List (Opts × Cfg.Unit), (∀ p ∈ us, Cfg.SsaInt (runOn qs p.1 p.2)) →
       P.Some (us.map fun p => runOn qs p.1 p.2) (us.map fun p => runOn (qs ++ [P]) p.1 p.2)
-  | [] => .nil
-  | (o, g) :: us => by
+  | [], _ => .nil
+  | (o, g) :: us, hs => by
     simp only [List.map_cons]
     rw [runOn_append qs P o g]
+    have hs' : ∀ p ∈ us, Cfg.SsaInt (runOn qs p.1 p.2) := fun p hp => hs p (List.mem_cons_of_mem _ hp)
     split
-    · exact .apply (some_runOn qs P us)
-    · exact .keep (some_runOn qs P us)
+    · exact .apply (some_runOn qs P us hs') fun _ => hs (o, g) List.mem_cons_self
+    · exact .keep (some_runOn qs P us hs')
+
+/-- Passes that meet the contract keep `Cfg.SsaInt` of an input with
+`Pre` (which each keeps, for the next). -/
+theorem foldl_ssaInt : ∀ (ps : List Pass), (∀ P ∈ ps, P.Correct) → ∀ g, Pre g → Cfg.SsaInt g →
+    Cfg.SsaInt (ps.foldl (fun g P => P.unit g) g)
+  | [], _, _, _, h => h
+  | P :: ps, hps, g, hp, h =>
+    foldl_ssaInt ps (fun Q hQ => hps Q (List.mem_cons_of_mem _ hQ)) _ ((hps P List.mem_cons_self).pre g hp)
+      ((hps P List.mem_cons_self).keepsSsa g hp h)
+
+theorem runOn_ssaInt (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (o : Opts) {g : Cfg.Unit} (hp : Pre g)
+    (h : Cfg.SsaInt g) : Cfg.SsaInt (runOn ps o g) :=
+  foldl_ssaInt _ (fun P hP => hps P (List.mem_filter.mp hP).1) g hp h
 
 /-- **The schedule's guarantee**, for passes `ps` that meet the contract
-and units `us`, each at its own level: the passes' output refines their
+and units `us`, each at its own level and in SSA of its non-floating
+temporaries (`Cfg.SsaInt`): the passes' output refines their
 input (`Sem.Refines`), and, when no model-only failure is reachable from
 the input, with genuine escapes (`Opt.Refines`). `Pre` holds of every
 output unit. -/
 theorem runOn_refines (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (us : List (Opts × Cfg.Unit))
-    (E : C.EnvSpec) (m₀ : C.Mem) (hpre : ∀ p ∈ us, Pre p.2) (hst : Start (us.map (·.2)) m₀) :
+    (E : C.EnvSpec) (m₀ : C.Mem) (hpre : ∀ p ∈ us, Pre p.2) (hssa : ∀ p ∈ us, Cfg.SsaInt p.2)
+    (hst : Start (us.map (·.2)) m₀) :
     (∀ p ∈ us, Pre (runOn ps p.1 p.2)) ∧
       Sem.Refines (Cfg.lts (us.map fun p => runOn ps p.1 p.2) E) (.wait [] m₀, [])
         (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, []) ∧
@@ -277,7 +301,8 @@ theorem runOn_refines (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (us : Lis
     generalize rs.reverse = qs at ih hps ⊢
     have hP : P.Correct := hps P (by simp)
     obtain ⟨hpre', hr, ho⟩ := ih fun Q hQ => hps Q (by simp [hQ])
-    have hsome := some_runOn qs P us
+    have hsome := some_runOn qs P us fun p hp =>
+      runOn_ssaInt qs (fun Q hQ => hps Q (by simp [hQ])) p.1 (hpre p hp) (hssa p hp)
     -- The pass's input: `Pre` of every unit, and the startup facts.
     have hpreIn : ∀ g ∈ us.map (fun p => runOn qs p.1 p.2), Pre g := by
       intro g hg
@@ -295,7 +320,8 @@ theorem runOn_refines (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (us : Lis
           rw [List.reverse_cons] at hrs ⊢
           generalize ts.reverse = rs at ihr hrs ⊢
           rw [← ihr fun R hR => hrs R (by simp [hR])]
-          exact Pass.headers_some (hrs Q (by simp)) (some_runOn rs Q us)
+          exact Pass.headers_some (hrs Q (by simp)) (some_runOn rs Q us fun p hp =>
+            runOn_ssaInt rs (fun R hR => hrs R (by simp [hR])) p.1 (hpre p hp) (hssa p hp))
       have := hh qs fun Q hQ => hps Q (by simp [hQ])
       exact ⟨by rw [this]; exact hst.sym, hst.noOther, by rw [this]; exact hst.funs⟩
     have hc := hP.correct _ _ E m₀ hpreIn hstIn hsome

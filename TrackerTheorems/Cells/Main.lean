@@ -31,14 +31,15 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 
 /-- The block of `main`'s local `i`, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (M : Mem) : Mem × BlockId :=
-  M.alloc 4 (localAlign L.target (L.comps u) mLV) (volRanges L.target (L.comps u) 4 mLV.type)
-    (localKind mLV.type) (regLike := regLikeIn mainBody mLV)
+  M.alloc 4 (localAlign L.target (L.comps u) mLV) (L.declTy u mLV.type) (volRanges L.target (L.comps u) 4 mLV.type)
+    (localKind mLV.type) .unit (regLikeIn mainBody mLV)
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem lAlloc_eq (M : Mem) : lAlloc L u M = M.alloc 4 4 [] (.object true) .unit (regLikeIn mainBody mLV) := by
+theorem lAlloc_eq (M : Mem) :
+    lAlloc L u M = M.alloc 4 4 (L.declTy u mLV.type) [] (.object true) .unit (regLikeIn mainBody mLV) := by
   simp only [lAlloc, mLV_type]
   rw [hT]; rfl
 
@@ -170,7 +171,7 @@ theorem main_spec : MainSpecOK := by
   have hw' : Writes output evs := output_eq_out2 ▸ hw
   have hPc : P (log₀ ++ evs) := hP _ (WritesPre.done hw')
   obtain ⟨blkI, hbI, haI, -⟩ := hi.iblk
-  have hfin := hk evs M (.seq [ret0 r₂] (.endBlock [b] (.endBlock [] .stop))) (mA u b) hw' rfl
+  have hfin := hk evs M (.seq [ret0 r₂] (.endBlock [b] (.endBlock [] .stop))) (mA u b) hw' rfl rfl
     (by simpa [Cont.scopes] using hi.ok.freeAll_one hbI haI)
   exact reach_of_rule (fun h => exec_nullSeqEnd (exec_nullEnd (exec_nullSeq (exec_ret rfl h)))) hPc hfin
 

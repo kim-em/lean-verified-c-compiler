@@ -23,9 +23,11 @@ default and level of `Codegen`, and the unit's tag (`CUnit.uniqueTag` of
 its canonical path). It elaborates `FILE.c` (`Driver.frontendSliceFull`)
 and runs the
 compiler's pipeline (`Compile.compileWith`) stage by stage, timing each:
-lowering, `checkLowered`, linearisation, SSA construction, each
-middle-end pass of the level's schedule (`Opt.passesAt Opt.schedule`, in
-order, with its outcome counts), `checkLinearised`, selection,
+lowering, `checkLowered`, linearisation, the prune after it
+(`Cfg.prune`, `prune:linearised`), SSA construction, each middle-end
+pass of the level's schedule (`Opt.passesAt Opt.schedule`, in order,
+with its outcome counts), the prune after the passes (`prune:middle`),
+`checkLinearised`, selection,
 allocation with destruction (`prepare`, function by function, as the
 back end runs them), placement and emission. `--asm=OUT` writes the
 assembly (as `lean-cc -S` writes it, before its unit note). Each run prints one
@@ -77,6 +79,7 @@ def run (o : Opts) (p : LeanCFrontend.Ast.Program) : IO (X64.Obj × String × St
   let lc ← stageE acc "lower" lower p
   stageE acc "checkLowered" (checkLowered p) lc
   let g ← stage acc "linearise" linearise lc
+  let g ← stage acc "prune:linearised" IR.Cfg.prune g
   let g ← stage acc "ssa" ssa g
   let mut g := g
   let mut counts : Array (String × Nat × Nat × Nat) := #[]
@@ -84,6 +87,7 @@ def run (o : Opts) (p : LeanCFrontend.Ast.Program) : IO (X64.Obj × String × St
     let (g', c) ← stage acc s!"pass:{P.name}" P.apply g
     g := g'
     counts := counts.push c
+  g ← stage acc "prune:middle" IR.Cfg.prune g
   stageE acc "checkLinearised" (checkLinearised Backend.x64) g
   let m ← stage acc "select" (X64.selectFor o) g
   -- Allocation and destruction function by function, as the back end
@@ -187,7 +191,7 @@ def main (args : List String) : IO UInt32 := do
                        profile := { o.codegen.profile with std := o.cProfile.std },
                        codeModel := Driver.CUnit.codeModelOf o.pieLevel o.picLevel,
                        hiddenDefault := o.codegen.hidden, optLevel := o.codegen.optLevel,
-                       debugLines := o.codegen.debugLines }
+                       debugLines := o.codegen.debugLines, debugPrefixMap := [] }
   for _ in [0:runs] do
     let (obj, asm, line) ← run opts ik.unit
     -- What `lean-cc` refuses after emission is refused here too.

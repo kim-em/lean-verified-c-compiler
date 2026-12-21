@@ -176,7 +176,7 @@
   ]
  },
  "scripts/codegen-baseline.sh": {
-  "digest": "f935583ef1ba85d04a349508c99c5f9538e14ffe7c715eb9f482a664e98f4869",
+  "digest": "0d1ef67861dadef6d1e7733be2bea192c438bb011432d9e9d4e89163bc2ab8e9",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "# codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH] [--corpus DIR] [--level L] [--out FILE]:",
@@ -289,7 +289,7 @@
   ]
  },
  "tests/abi/abi.py": {
-  "digest": "79c54f9614487adfe958799b4f0c7b8af43d6fd1a479ee051aa14c9cad1b79df",
+  "digest": "1f7fa711227cc48dd44f0ff2703a31ff5d4dc0232802f0930022e970d18a9bfa",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"ABI interoperability tests (PLAN.md, *Testing* item 2; docs/TESTING.md,\n*ABI interop*), on signatures from gen_abi.py.\n\nFor each seed: generate caller.c, callee.c and probe.c; check caller.c and\ncallee.c are in the first slice (lean-cc -fsyntax-only when available,\nelse the lexical check); compile them with the compiler under test and\nwith gcc; link all four combinations (caller by X, callee by Y) with\nprobe.c (gcc -O2), abi_rt.c and abi_asm.S (gcc); also let the compiler\nunder test compile both units and link the program itself (the delivery\npath, which carries lean-cc's linked-image check); run each. A combination\npasses iff it exits 0 and reports no failed check. The gcc side is\ncompiled with -O0 for even seeds and -O2 for odd ones, so that gcc keeps\nvalues in callee-saved registers across calls into the compiler under\ntest.\n\nUsage: python3 -I abi.py run --seeds A:B [--cc CC] [-j N] [--out DIR]\npython3 -I abi.py slice --seeds A:B   (the real slice check only)\npython3 -I abi.py one --seed N --caller CC --callee CC [--skip-probes]\none combination, built by the given compilers (the self-tests\nuse it with a fault in one unit only); prints the failed sites\npython3 -I abi.py narrow [--cc CC] [--values]\nthe narrow-integer test (tests/abi/narrow/); exit 0 pass,\n1 an observed mismatch, 2 a build failure or no completed run\npython3 -I abi.py varargs [--cc CC] [--link-cc CMD]\nthe varargs calls test (tests/abi/varargs/); exit statuses as\nnarrow's\nThe compiler under test is --cc, else $CC_UNDER_TEST, else lean-cc.\n\"\"\"",
@@ -312,20 +312,21 @@
    "st, _, err = harness.run([\"gcc\", \"-O2\"] + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD + [os.path.join(scratch, \"probe.c\"), ABI_RT, ABI_ASM]\n+ objs + [\"-o\", exe], timeout=300)",
    "\"\"\"The narrow-integer ABI test (tests/abi/narrow/): narrow.c compiled by\nthe compiler under test (--cc, split as a command line, with the\nharness's non-PIE code model), linked by gcc with probe.c (gcc -O2),\ndirty.S, ext.S and abi_asm.S (-no-pie), and run. Exit 0 if every check\npasses; 1 if the program ran and reported a mismatch (each failing\nsite printed); 2 if a part does not build or link, or the program\ndid not run to completion (a crash or a timeout), which is never taken\nfor a mismatch. With --values, the probes that index a table with an\nargument are skipped (probe.c), so that a callee relying on extended\narguments shows as a wrong value rather than a crash.\"\"\"",
    "parts = [([\"gcc\", \"-O2\"], os.path.join(NARROW, \"probe.c\")), ([\"gcc\"], ABI_ASM),\n([\"gcc\"], os.path.join(NARROW, \"dirty.S\")), ([\"gcc\"], os.path.join(NARROW, \"ext.S\")),\n(cc, os.path.join(NARROW, \"narrow.c\"))]",
-   "\"\"\"The varargs calls ABI test (tests/abi/varargs/): caller.c compiled by\nthe compiler under test (--cc, split as a command line, with the\nharness's non-PIE code model), linked by gcc with callee.c (gcc -O0, its\nvariadic vmix reading the trailing arguments with va_arg) and al.S\n(-no-pie), and run. Calls 10 to 12 and 14 pass more than six\narguments, the seventh on the stack, and vclob (call 12) overwrites\nits stack arguments after reading them; the caller then checks that\nit scribbled their 48 bytes and rereads the values it passed, whose\naddresses escaped, to another unit, before the call. Call 16 passes\nsix named parameters, so that every trailing one is on the stack.\nCalls 9, 12 and 16 are direct, so they have no shim or %al check (call 12 has checks 13\nand 15). Exit 0 if every check passes; 1 if the\nprogram ran and reported a mismatch (the caller's status names the\nfailing call n: n (1 to 12, 14, 16) a wrong value; for a call through a\nshim (1 to 8, 10, 11 and 14), 100 + n a %al above 8 and 200 + n a\ncall that missed its shim or entered the other; 13 a value the caller\npassed to vclob changed; 15 vclob scribbled other than 48 bytes); 2\nif a part does not\nbuild or link, or the program did not run to completion (a crash, a\ntimeout or another status), which is never taken for a mismatch. With\n--link-cc, the objects are linked by that command instead (split as a\ncommand line, with the harness's non-PIE link flag, as gcc is: lean-cc with -fvcc-require-image-check, so that its\nchecked link resolves the GCC objects' own definitions).\"\"\"",
    "for argv, src in [([\"gcc\", \"-O0\"], os.path.join(VARARGS, \"callee.c\")), ([\"gcc\"], os.path.join(VARARGS, \"al.S\")),\n(cc, os.path.join(VARARGS, \"caller.c\"))]:",
    "print(\"FAIL varargs: check 13 of caller.c: a value the caller passed to vclob changed after vclob \"\n\"overwrote its stack arguments\")",
    "print(\"FAIL varargs: check 15 of caller.c: vclob did not scribble the 48 bytes of its stack arguments\")",
-   "print(f\"FAIL varargs: call {st} of caller.c: {got} differs from its fold\")",
    "print(f\"FAIL varargs: call {st - 100} of caller.c: %al above 8 (psABI 3.5.7)\")",
-   "print(f\"FAIL varargs: call {st - 200} of caller.c: did not enter its own shim exactly once, \"\n\"or entered the other one\")",
    "\"\"\"The 22 INTEGER arguments and a double ABI test\n(tests/abi/s3-22int-double/): caller.c compiled by the compiler under\ntest (--cc, split as a command line, with the harness's non-PIE code\nmodel), linked by gcc with callee.c (gcc -O0), and run. caller.c calls\ng22 (22 INTEGER arguments, sixteen on the stack, and a double in\n%xmm0; check 1) and the variadic v through al.S's v_al (a named\ndouble and 22 INTEGER trailing arguments, read with va_arg; check 2),\ndefines h22, of g22's type, which callee.c's c22 calls (check 3),\ncalls its own static s22, of g22's type (check 4), calls g68 (six\nINTEGER and eight SSE arguments; check 5), and defines h68, of g68's\ntype, which callee.c's c68 calls (check 6), and calls its own static\ns30 (22 INTEGER and eight SSE arguments; check 8); check 7 is v's\ncall's %al (from 1 to 8, psABI 3.5.7). Exit 0 if every check passes;\n1 if the program ran and reported a mismatch (its status, 1 to 8,\nnames the check); 2 if a part does not build or link, or the program did not\nrun to completion.\"\"\"",
    "for argv, src in [([\"gcc\", \"-O0\"], os.path.join(S3, \"callee.c\")), ([\"gcc\"], os.path.join(S3, \"al.S\")),\n(cc, os.path.join(S3, \"caller.c\"))]:",
    "print(f\"FAIL s3: check {st} of caller.c: {what[st]} differs from its fold\")",
    "print(\"FAIL s3: check 7 of caller.c: v's call's %al is not from 1 to 8 (psABI 3.5.7)\")",
    "v.add_argument(\"--cc\", help=\"compiler of caller.c (default $CC_UNDER_TEST, else lean-cc)\")",
    "s3.add_argument(\"--cc\", help=\"compiler of caller.c (default $CC_UNDER_TEST, else lean-cc)\")",
-   "n.add_argument(\"--cc\", help=\"compiler of narrow.c (default $CC_UNDER_TEST, else lean-cc)\")"
+   "n.add_argument(\"--cc\", help=\"compiler of narrow.c (default $CC_UNDER_TEST, else lean-cc)\")",
+   "\"\"\"The varargs calls ABI test (tests/abi/varargs/): caller.c compiled by\nthe compiler under test (--cc, split as a command line, with the\nharness's non-PIE code model), linked by gcc with callee.c (gcc -O0, its\nvariadic vmix reading the trailing arguments with va_arg) and al.S\n(-no-pie), and run. Calls 10 to 12 and 14 pass more than six\narguments, the seventh on the stack, and vclob (call 12) overwrites\nits stack arguments after reading them; the caller then checks that\nit scribbled their 48 bytes and rereads the values it passed, whose\naddresses escaped, to another unit, before the call. Call 16 passes\nsix named parameters, so that every trailing one is on the stack.\nCalls 17 to 21 pass floating trailing arguments (#868), call 21 through\nvmixd_al after a named double.\nCalls 9, 12 and 16 are direct, so they have no shim or %al check (call 12 has checks 13\nand 15). Exit 0 if every check passes; 1 if the\nprogram ran and reported a mismatch (the caller's status names the\nfailing call n: n (1 to 12, 14, 16 to 21) a wrong value (for 17 to 21, the\nfold or a double's recorded bits or count); for a call through a\nshim (1 to 8, 10, 11, 14 and 17 to 21), 100 + n a %al above 8 and 200 + n a\ncall that missed its shim or entered another; for calls 17 to 21,\n150 + n a %al below their number of floating arguments; 13 a value the caller\npassed to vclob changed; 15 vclob scribbled other than 48 bytes); 2\nif a part does not\nbuild or link, or the program did not run to completion (a crash, a\ntimeout or another status), which is never taken for a mismatch. With\n--link-cc, the objects are linked by that command instead (split as a\ncommand line, with the harness's non-PIE link flag, as gcc is: lean-cc with -fvcc-require-image-check, so that its\nchecked link resolves the GCC objects' own definitions).\"\"\"",
+   "print(f\"FAIL varargs: call {st} of caller.c: {got} {what}\")",
+   "print(f\"FAIL varargs: call {st - 150} of caller.c: %al below its number of floating arguments \"\n\"(psABI 3.5.7)\")",
+   "print(f\"FAIL varargs: call {st - 200} of caller.c: did not enter its own shim exactly once, \"\n\"or entered another one\")"
   ],
   "script:tests/abi/gen_abi.py": [
    "import gen_abi  # noqa: E402"
@@ -357,7 +358,7 @@
   ]
  },
  "tests/abi/quick.sh": {
-  "digest": "6d34f28909e4468c215736e48e861f19ceee56908ab706bda564d26bbae89cd4",
+  "digest": "1a6a5331ac87f8f010e01e553861b4e645dd8a93646c03f50190f7a246676ba3",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "# tests/abi/quick.sh: the quick mode of the ABI interop harness and its",
@@ -411,7 +412,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "e4d80e45c05dfa45dcc11a30422efde37f85443a77c7fa24af7daf4e0bb94cd1",
+  "digest": "23c1dccc750389d0f212a7c8f3bf03a559b91d0125a0ee703ac3a040e4bf7448",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
@@ -470,7 +471,6 @@
    "# The committed results are one matched set (docs/BENCHMARKS.md, *Sample",
    "py -c 'import glob, json, os, re, sys",
    "g1host = json.load(open(os.path.join(sys.argv[1], \"bench/results/gcc-O1.json\")))[\"host\"]",
-   "for p in tests/a.c tests/sub/b.c tests/out/x.c tests/intake/reject/y.c tests/build-systems/common/z.c; do",
    "cat > \"$fx/tests/difftest/gen_slice.py\" <<'PY'",
    "import sys",
    "stub icelc 'echo \"lean-cc: x.c: internal compiler error in lower: oops (a bug in lean-cc: this error branch is unreachable for units in the slice, docs/COMPLETENESS.md)\" >&2; exit 1'",
@@ -512,7 +512,8 @@
    "# measure.py): the measure.py beside the script it names runs.",
    "# The median of the timed runs, under a controlled clock (measure.py's",
    "import sys, time",
-   "import math, sys"
+   "import math, sys",
+   "for p in tests/a.c tests/sub/b.c tests/out/x.c tests/intake/reject/y.c tests/intake/driver-reject/w.c tests/build-systems/common/z.c; do"
   ],
   "script:bench/compare.py": [
    "py bench/compare.py \"$t/full.json\" \"$t/full.json\" --json \"$t/cmp-full.json\" > /dev/null \\\n&& json_has \"$t/cmp-full.json\" '\"bg-nbody\" in d[\"excluded\"] and \"bg-nbody\" not in d[\"runtime\"]' \\\n&& pass \"compare.py excludes a workload with wrong output\" || fail \"compare.py: wrong-output workload not excluded\"",
@@ -753,7 +754,7 @@
   ]
  },
  "tests/build-systems/lib.sh": {
-  "digest": "563234127d130893dc75fa6b7f9e060ce036b5ed8201f85f61e58e331aac475f",
+  "digest": "9f1a2ebd335feb8275f29d667bd46db2b8af883cf56203d1bc87e9688610dc40",
   "none": [
    "# Helpers of tests/build-systems/run.sh, sourced by it and by",
    "# tests/build-systems/selftest.sh (which tests them). The caller sets",
@@ -769,14 +770,15 @@
    "# objects_by_lean NAME TREE MIN DIR...: provenance by construction (PR 50's",
    "objects_by_lean() {",
    "made=$(produced_by_lean \"$@\")",
-   "# finish_run OUTDIR: the EXIT trap of run.sh and selftest.sh: the logs",
    "# third review) verifies against the checked-in tests/MANIFEST, whatever",
    "python3 -I -c 'import json, os, sys",
    "# The driver options whose operand is the next word (Driver/Args.lean).",
    "if [ -n \"$old\" ]; then fail \"$1: not rebuilt after mini.h changed:$old\"",
    "else pass \"$1: touching mini.h rebuilds every object that includes it ($n)\"; fi",
    "# tests/MANIFEST selects for REL (a pinned input the build must not",
-   "want=$(awk -v p=\"$3\" '$1 == \"select:\" && $3 == p {print $2}' \"$root/tests/MANIFEST\" | head -1)"
+   "want=$(awk -v p=\"$3\" '$1 == \"select:\" && $3 == p {print $2}' \"$root/tests/MANIFEST\" | head -1)",
+   "# removed: run.sh and selftest.sh call it before their completion trailer",
+   "# finish_results NAME OUTDIR: the end of run.sh and selftest.sh: the logs"
   ],
   "script:bench/fetch.sh": [
    "BENCH_CACHE=\"$2\" BENCH_MANIFEST=\"$root/tests/MANIFEST\" \"$root/bench/fetch.sh\" --verify-only --kind=tool \"$1\""
@@ -786,7 +788,7 @@
   ]
  },
  "tests/build-systems/run.sh": {
-  "digest": "d9aea9fcea59e4849d23c21bbbd4e57f590ca26a9084628922499823fb549127",
+  "digest": "9ecd5392da31a68a8ef9439ce51a6e844a23e7d0d9322acd257f8861739257ac",
   "none": [
    "# Real builds with CC=lean-cc (PLAN.md, milestone 5; docs/TESTING.md,",
    "#        lean-cc's objects (docs/DRIVER.md, *Checking separate links*),",
@@ -882,14 +884,16 @@
    "objects_by_lean \"inih: setup\" \"$d/lean\" 0 \"$inv_cfg\"",
    "(cd \"$d\" && timeout 1800 ninja -C lean -k 0 > lean-build.log 2>&1); brc=$?",
    "objects_by_lean inih \"$d/lean\" $(( brc == 0 ? 1 : 0 )) \"$inv_cfg\" \"$LEANCC_INVOCATIONS\"",
-   "tool_logs_ok inih \"$d/lean\" \"$d/lean-setup.log\" \"$d/lean-build.log\""
+   "tool_logs_ok inih \"$d/lean\" \"$d/lean-setup.log\" \"$d/lean-build.log\"",
+   "# The completion trailer tests/run.sh checks (#773): each result line adds",
+   "# a byte to $BS_RESULTS, in the private workspace (from a subshell too; lib.sh's skip too), and the"
   ],
   "script:tests/build-systems/lib.sh": [
    ". \"$here/lib.sh\""
   ]
  },
  "tests/build-systems/selftest.sh": {
-  "digest": "c9e2b147f0376c53179a2650ae5c22ac2a67d3b63344492ee87970bcabf46a28",
+  "digest": "e1368d63a3b2ffe993a68786e39ab037ee836cbf3a3378950c1cc21f651104d0",
   "none": [
    "# Self-tests of the build-system harness (tests/build-systems/run.sh and",
    "# lib.sh, and lean-cc-wrap.sh), run by tests/run.sh: the regression",
@@ -949,7 +953,9 @@
    "else bad \"the overriding manifest's control: fetch.sh does not accept the fake tree\"; fi",
    "[ \"$rc\" -eq 0 ] && [ \"$(grep -c '^SKIP ' \"$out/r1.log\")\" -eq 6 ] && ok \"run.sh: parts not run are skips when nothing is required\" \\\n|| bad \"run.sh: nothing required: exit $rc, $(grep -c '^SKIP ' \"$out/r1.log\") skips\"",
    "[ \"$rc\" -ne 0 ] && [ \"$(grep -c '^FAIL .*required' \"$out/r2.log\")\" -eq 3 ] && [ \"$(grep -c '^SKIP ' \"$out/r2.log\")\" -eq 3 ] \\\n&& ok \"run.sh: BUILD_SYSTEMS_REQUIRE=toy fails the three toy projects when they do not run\" \\\n|| bad \"run.sh: REQUIRE=toy: exit $rc, $(grep -c '^FAIL' \"$out/r2.log\") failures\"",
-   "[ \"$rc\" -ne 0 ] && [ \"$(grep -c '^FAIL .*required' \"$out/r3.log\")\" -eq 3 ] \\\n&& ok \"run.sh: BUILD_SYSTEMS_REQUIRE=real fails the pinned projects when they are not fetched\" \\\n|| bad \"run.sh: REQUIRE=real: exit $rc: $(grep '^FAIL\\|^SKIP' \"$out/r3.log\" | head -3 | tr '\\n' ' ')\""
+   "[ \"$rc\" -ne 0 ] && [ \"$(grep -c '^FAIL .*required' \"$out/r3.log\")\" -eq 3 ] \\\n&& ok \"run.sh: BUILD_SYSTEMS_REQUIRE=real fails the pinned projects when they are not fetched\" \\\n|| bad \"run.sh: REQUIRE=real: exit $rc: $(grep '^FAIL\\|^SKIP' \"$out/r3.log\" | head -3 | tr '\\n' ' ')\"",
+   "# The completion trailer tests/run.sh checks (#773): each result line adds",
+   "# a byte to $BS_RESULTS, in the private workspace (from a subshell too; lib.sh's skip too), and the"
   ],
   "script:bench/fetch.sh": [
    "if BENCH_CACHE=\"$fcache\" BENCH_MANIFEST=\"$fk/MANIFEST\" \"$root/bench/fetch.sh\" --verify-only --kind=tool zlib > /dev/null 2>&1; then"
@@ -971,7 +977,7 @@
   ]
  },
  "tests/debug/run.sh": {
-  "digest": "07730f99906d18f35fefcba8ffe68646b355084234c2284bcacfb227f2c9c559",
+  "digest": "ec01154923806669fb45d2c2df468b84815af9632b6c2357e2bcd6671b567a4e",
   "none": [
    "# Debug information in the driver (M11 D1b3a; docs/design/HARDENING.md,",
    "# *D: debug information*; docs/DRIVER.md, *Line tables*): lean-cc -g.",
@@ -995,8 +1001,6 @@
    "if \"$cc\" -g \"$m\" -S calls.c -o neg.s 2> md.err && cmp -s neg.s plain.s && \"$cc\" -g \"$m\" -c calls.c -o neg.o 2>> md.err \\\n&& \"$cc\" -g0 \"$m\" -c calls.c -o neg0.o 2>> md.err && n0=$(dbgsecs neg0.o) && [ \"$n0\" = 0 ] \\\n&& w=$(lacks neg.s neg.o) && [ -z \"$w\" ] && ! ls ./*.dwo > /dev/null 2>&1 \\\n&& { case $m in -gno-strict-dwarf|-gno-statement-frontiers) cmp -s neg.o plain.o ;; *) true ;; esac; }; then",
    "if \"$cc\" -g -gcolumn-info -gno-column-info -c calls.c -o lw.o 2> lw.err && \"$cc\" -g -gz -gz=none -c calls.c -o lw.o 2>> lw.err; then",
    "if ! \"$cc\" -g -gno-column-info -gcolumn-info -c calls.c -o lw.o 2> lw.err && grep -qF \"'-gcolumn-info' is not supported\" lw.err; then",
-   "if ! \"$cc\" -g -fdebug-prefix-map=\"$out\"=/src -c calls.c -o pm.o 2> pm.err && [ ! -e pm.o ] \\\n&& ! \"$cc\" -g1 -fdebug-prefix-map=\"$out\"=/src -c calls.c -o pm.o 2> pm1.err && [ ! -e pm.o ] \\\n&& has \"'-fdebug-prefix-map=$out=/src' is not supported\" < pm.err && has \"'-fdebug-prefix-map=$out=/src' is not supported\" < pm1.err; then",
-   "if \"$cc\" -g0 -fdebug-prefix-map=\"$out\"=/src -c calls.c -o pm.o 2> pm.err; then pass \"-fdebug-prefix-map=: refused at -g and -g1, accepted at -g0\"",
    "if \"$cc\" --emit-c-unit=calls.c -o ec.s 2> ep.err && [ -s ec.s ]; then pass \"entry points: --emit-c-unit=calls.c -o ec.s (the control) is accepted\"",
    "for c in \"--emit-c-unit=calls.c -g -o ec.s|--emit-c-unit=FILE takes only\" \\\n\"--compile-frozen -g --ast=x.json|'-g' is not an option of a frozen compile\" \\\n\"--check-image=nosuch -g --c-unit=calls.c|'-g' is not an option of --check-image\"; do",
    "if \"$cc\" -fsyntax-only -g -fdebug-prefix-map=/a=/b calls.c 2> ep.err; then pass \"entry points: -fsyntax-only -g -fdebug-prefix-map= is accepted (nothing is emitted)\"",
@@ -1017,14 +1021,65 @@
    "want_frames=\"h calls.c:6,g calls.c:10,f calls.c:14,main main.c:4,\"",
    "if gcc -g -O0 calls.c main.c -o gdb-gcc 2> gd.err && frames gdb-gcc > gdb-gcc.fr \\\n&& [ \"$(tr '\\n' ',' < gdb-gcc.fr)\" = \"$want_frames\" ]; then",
    "if \"$cc\" $lvl -g -fvcc-require-image-check calls.c main.c -o \"gdb$lvl\" 2> gd.err && frames \"gdb$lvl\" > \"gdb$lvl.fr\"; then",
-   "pass \"gdb: $lvl: break calls.c:6 stops in h at calls.c:6, and bt names gcc -g -O0's frames and lines ($want_frames)\""
+   "pass \"gdb: $lvl: break calls.c:6 stops in h at calls.c:6, and bt names gcc -g -O0's frames and lines ($want_frames)\"",
+   "# The replay tool of the .file 0 case (tests/lean/LineRows.lean), not a",
+   "# default target: built here, as tests/lines/run.sh builds it.",
+   "python3 -I -c 'import hashlib, struct, sys",
+   "mkdir -p rootA/sub rootB/sub && cp calls.c rootA/sub/ && cp calls.c rootB/sub/",
+   "(cd \"$r\" && \"$cc\" -g -gdwarf-$dv -fdebug-prefix-map=\"$phys/$r\"=/vcc-mapped -c \"$phys/$r/sub/calls.c\" -o \"c$dv.o\") 2> mp.err || okr=0",
+   "if [ \"$okr\" = 1 ] && a=$(dbgsums rootA/c$dv.o \"$phys\") && b=$(dbgsums rootB/c$dv.o \"$phys\") && [ \"$a\" = \"$b\" ] \\\n&& [ \"$(civer rootA/c$dv.o)\" = \"$dv\" ] && [ \"$(lnver rootA/c$dv.o)\" = \"$dv\" ] \\\n&& n=$(dwname rootA/c$dv.o) && [ \"$(head -2 <<< \"$n\")\" = \"$(printf '/vcc-mapped/sub/calls.c\\n/vcc-mapped')\" ] \\\n&& { [ \"$dv\" = 4 ] || [ \"$(sed -n 3p <<< \"$n\")\" = /vcc-mapped ]; }; then",
+   "if (cd rootA && gcc -g -c -fdebug-prefix-map=\"$m1\" -fdebug-prefix-map=\"$m2\" \"$phys/rootA/sub/calls.c\" -o \"g$k.o\" \\\n&& \"$cc\" -g -fdebug-prefix-map=\"$m1\" -fdebug-prefix-map=\"$m2\" -c \"$phys/rootA/sub/calls.c\" -o \"l$k.o\") 2> mp.err \\\n&& gn=$(dwname \"rootA/g$k.o\") && ln=$(dwname \"rootA/l$k.o\") && [ -n \"$gn\" ] \\\n&& { [ \"$gn\" = \"$ln\" ] || { [ \"$k\" = c ] && [ \"$(head -2 <<< \"$gn\")\" = \"$(head -2 <<< \"$ln\")\" ]; }; } \\\n&& [ \"$(sed -n 2p <<< \"$ln\")\" = \"$(sed -n 3p <<< \"$ln\")\" ]; then",
+   "if (cd rootA && gcc -g -c -fdebug-prefix-map=\"$phys/rootA\"=/vcc-mapped/ sub/calls.c -o gt.o \\\n&& \"$cc\" -g -fdebug-prefix-map=\"$phys/rootA\"=/vcc-mapped/ -c sub/calls.c -o lt.o) 2> mp.err \\\n&& gn=$(dwname rootA/gt.o) && ln=$(dwname rootA/lt.o) && [ \"$gn\" = \"$ln\" ] \\\n&& [ \"$ln\" = \"$(printf 'sub/calls.c\\n/vcc-mapped/\\n/vcc-mapped')\" ]; then",
+   "if (cd \"$d\" && PWD=\"$pwd\" \"$cc\" -g -fdebug-prefix-map=\"$phys/rootA\"=/vcc-mapped -c sub/calls.c -o \"s$k.o\") 2> mp.err \\\n&& n=$(dwname \"rootA/s$k.o\") && [ \"$(sed -n 2,3p <<< \"$n\")\" = \"$(printf '/vcc-mapped\\n/vcc-mapped')\" ] \\\n&& dbgsums \"rootA/s$k.o\" \"$phys\" > /dev/null; then",
+   "mkdir -p \"e=q\" && cp calls.c \"e=q/\"",
+   "if (cd \"e=q\" && ! \"$cc\" -g -fdebug-prefix-map=\"$phys/e=q\"=/vcc-mapped -c calls.c -o r.o) 2> mp.err && [ ! -e \"e=q/r.o\" ] \\\n&& has \"contains '='\" < mp.err && (cd \"e=q\" && \"$cc\" -g -c calls.c -o r.o) 2>> mp.err && [ -s \"e=q/r.o\" ]; then",
+   "if (cd rootA && ! \"$cc\" -g -fdebug-prefix-map=\"$phys/rootA=$phys/rootA/logical\" -c sub/calls.c -o r.o) 2> mp.err && [ ! -e rootA/r.o ] \\\n&& has \"which still starts with it\" < mp.err; then",
+   "if (cd rootA && ! \"$cc\" -g -fdebug-prefix-map=\"$phys/rootA\"=/vcc-mapped -fdebug-prefix-map=\"$phys/rootA/sub/calls.c=$phys/rootA/x.c\" \\\n-c \"$phys/rootA/sub/calls.c\" -o r.o) 2> mp.err && [ ! -e rootA/r.o ] && has -F \"the line table names '$phys/rootA/x.c'\" < mp.err; then",
+   "if (cd rootA && \"$cc\" -g -fdebug-prefix-map=\"$phys/rootA=$phys/rootA\" -c sub/calls.c -o r.o) 2> mp.err \\\n&& n=$(dwname rootA/r.o) && [ \"$(sed -n 2p <<< \"$n\")\" = \"$phys/rootA\" ] \\\n&& (cd rootA && \"$cc\" -### -g -fdebug-prefix-map=\"$phys/rootA=$phys/rootA\" -c sub/calls.c -o r.o) 2> mp.plan \\\n&& has -- '--gdwarf-5' < mp.plan && ! has -- '--debug-prefix-map' < mp.plan \\\n&& (cd rootA && \"$cc\" -### -g -fdebug-prefix-map=\"$phys/rootA=/vcc-mapped\" -c sub/calls.c -o r.o) 2> mp.plan \\\n&& has -F -- \"-Xassembler\\\" \\\"--debug-prefix-map=$phys/rootA=/vcc-mapped\" < mp.plan && has -F \"PWD=\\\"$phys/rootA\\\"\" < mp.plan; then",
+   "if \"$cc\" -g0 -fdebug-prefix-map=\"$out\"=/vcc-mapped -c calls.c -o pm.o 2> mp.err && [ \"$(dbgsecs pm.o)\" = 0 ]; then",
+   "# -S, then the documented assembler invocation (docs/DRIVER.md, *Line",
+   "if (cd rootA && \"$cc\" -g -gdwarf-$dv -fdebug-prefix-map=\"$phys/rootA\"=/vcc-mapped -S sub/calls.c -o S$dv.s \\\n&& \"$cc\" -g -gdwarf-$dv -fdebug-prefix-map=\"$phys/rootA\"=/vcc-mapped -c sub/calls.c -o C$dv.o \\\n&& PWD=\"$phys/rootA\" gcc -c -Wa,--gdwarf-$dv -Xassembler --debug-prefix-map=\"$phys/rootA\"=/vcc-mapped -x assembler S$dv.s -o S$dv.o) 2> mp.err \\\n&& cmp -s rootA/S$dv.o rootA/C$dv.o; then",
+   "if [ -s rootA/S5.s ] && [ -s rootA/S4.s ] && [ \"$f0\" = $'\\t.file 0 \"/vcc-mapped\" \"sub/calls.c\"' ] \\\n&& [ \"$(grep -c $'^\\t\\.file 0 ' rootA/S5.s)\" = 1 ] && [ \"$(grep -c $'^\\t\\.file 0 ' rootA/S4.s)\" = 0 ] \\\n&& (cd rootA && \"$rows\" --replay-file0 S5.s > r5.out 2> \"$out/mp.err\") && [ \"$(cat rootA/r5.out; echo x)\" = \"$f0\"$'\\n'x ] \\\n&& (cd rootA && \"$rows\" --replay-file0 S4.s > r4.out 2>> \"$out/mp.err\") && [ -e rootA/r4.out ] && [ ! -s rootA/r4.out ]; then",
+   "# under #line \"inc/h.h\", compiled as sub/a.c, and a unit a.c whose code",
+   "printf '#line 1 \"inc/h.h\"\\nint f(void) { return 1; }\\n' > fz/sub/a.c",
+   "printf '#line 1 \"%s/fz/h.h\"\\nint f(void) { return 1; }\\n' \"$phys\" > fz/a.c",
+   "if (cd fz && \"$cc\" -g -c sub/a.c -o s.o && \"$cc\" -g -fdebug-prefix-map=\"$phys/fz=/vcc-mapped\" -c a.c -o r.o) 2> mp.err \\\n&& ls=$(LC_ALL=C readelf --debug-dump=line fz/s.o) && lr=$(LC_ALL=C readelf --debug-dump=line fz/r.o) \\\n&& python3 -I - \"$ls\" \"$lr\" \"$(dwname fz/r.o | head -1)\" <<'PY'",
+   "assert s[1] == (\"inc\", \"h.h\") and s[0][1] == \"a.c\" and s[0][0] in (\"sub\",), s",
+   "assert r[1] == (\"/vcc-mapped\", \"h.h\") and sys.argv[3] == \"a.c\", (r, sys.argv[3])",
+   "pass \"maps: with .file 0 the numbered entries keep their directories (inc/h.h), and a relative unit name stays a.c\"",
+   "if (cd rootA && \"$cc\" -g -fdebug-prefix-map=\"$phys/rootA\"=/vcc-mapped -c \"$phys/rootA/sub/calls.c\" -o mc.o \\\n&& \"$cc\" -g0 -c ../main.c -o mm.o && \"$cc\" -fvcc-require-image-check mc.o mm.o -o mapp && ./mapp \\\n&& \"$cc\" --check-image=mapp) 2> mp.err; then",
+   "if (cd rootA && \"$cc\" -g -fdebug-prefix-map=\"$phys/rootA\"=/vcc-mapped -fvcc-require-image-check \"$phys/rootA/sub/calls.c\" mm.o -o mapq \\\n&& ./mapq && \"$cc\" --check-image=mapq) 2> mp.err; then",
+   "if (cd rootA && \"$cc\" -g -fdebug-prefix-map=\"$phys/rootA\"=/vcc-mapped -S \"$phys/rootA/sub/calls.c\" -o A5.s) 2> mp.err \\\n&& python3 -I - rootA/A5.s rootA/nm.s <<'PY'",
+   "# The raw-assembler controls (docs/design/HARDENING.md, D1b3b), on",
+   "printf '\\t.file 1 \"a.c\"\\n\\t.text\\nf:\\n\\tret\\n' > rawb.s",
+   "if (cd rootA && env -u CPATH -u C_INCLUDE_PATH \"$cc\" -g -I\"$phys/rootA/sub\" -c \"$phys/rootA/sub/calls.c\" -o ab.o \\\n&& env -u CPATH -u C_INCLUDE_PATH \"$cc\" -g -I\"$phys/rootA/sub\" -S \"$phys/rootA/sub/calls.c\" -o ab.s) 2> mp.err \\\n&& n=$(dwname rootA/ab.o) && [ \"$(sed -n 2,3p <<< \"$n\")\" = \"$(printf '%s\\n%s' \"$phys/rootA\" \"$phys/rootA\")\" ] \\\n&& [ \"$(notefield rootA/ab.o 3)\" = / ] && [ \"$(notefield rootA/ab.o 13)\" = \"$phys/rootA\" ] \\\n&& (cd rootB && \"$rows\" --replay-file0 ../rootA/ab.s > ab.f0) 2>> mp.err && [ \"$(cat rootB/ab.f0)\" = \"$(head -n 1 rootA/ab.s)\" ] && [ -s rootB/ab.f0 ] \\\n&& (cd rootB && \"$cc\" -g0 -c ../main.c -o abm.o && \"$cc\" -fvcc-require-image-check \"$phys/rootA/ab.o\" abm.o -o abapp && ./abapp \\\n&& \"$cc\" --check-image=abapp) 2>> mp.err; then",
+   "mkdir -p \"c,d\" && cp calls.c \"c,d/\"",
+   "if (cd \"c,d\" && \"$cc\" -g -fdebug-prefix-map=\"$phys/c,d=/vcc-m,apped\" -c calls.c -o cm.o) 2> mp.err \\\n&& n=$(dwname \"c,d/cm.o\") && [ \"$(sed -n 2,3p <<< \"$n\")\" = \"$(printf '/vcc-m,apped\\n/vcc-m,apped')\" ]; then",
+   "if (cd rootA && \"$cc\" -g -fdebug-prefix-map=\"$phys/rootA\"= -c \"$phys/rootA/sub/calls.c\" -o emo.o \\\n&& \"$cc\" -fvcc-require-image-check emo.o mm.o -o emapp && ./emapp && \"$cc\" --check-image=emapp) 2> mp.err \\\n&& f13=$(notefield rootA/emo.o 13) && [ -z \"$f13\" ] && [ \"$(notefield rootA/emo.o 12)\" = g2:5 ] \\\n&& ei=$(LC_ALL=C readelf --debug-dump=info,line rootA/emo.o) \\\n&& has -E 'DW_AT_comp_dir +: \\(indirect (line )?string, offset: [0-9a-fx]+\\): $' <<< \"$ei\" \\\n&& has -E '^  0'$'\\t''\\(indirect line string, offset: [0-9a-fx]+\\): $' <<< \"$ei\"; then",
+   "# --- The debug-section read-back (D1b3b-ii; docs/design/HARDENING.md,",
+   "cp calls.c main.c \"$rb/\"",
+   "\"$cc\" -g -gdwarf-4 -S calls.c -o c4.s 2> rb.err && \"$cc\" -g -gdwarf-4 -c calls.c -o c4.o 2>> rb.err \\\n&& \"$cc\" -g -gdwarf-4 -c main.c -o m4.o 2>> rb.err && \"$cc\" -g0 -S calls.c -o c0.s 2>> rb.err \\\n&& \"$cc\" -g0 -c calls.c -o c0.o 2>> rb.err \\\n&& as --gdwarf-4 c4.s -o c4as.o 2>> rb.err && as --gdwarf-3 c4.s -o c4v3.o 2>> rb.err && as c4.s -o c4n.o 2>> rb.err \\\n&& as --gdwarf-5 c0.s -o c0v5.o 2>> rb.err && strip --strip-debug c4.o -o c4s.o 2>> rb.err \\\n&& objcopy --compress-debug-sections=zlib c4.o c4z.o 2>> rb.err \\\n&& objcopy --add-section .debug_line=/dev/null c0.o c0l.o 2>> rb.err \\\n&& ld -r c4.o m4.o -o r4.o 2>> rb.err && ld -r c4v3.o m4.o -o r3.o 2>> rb.err \\\n&& ld -r -S c4.o m4.o -o rS.o 2>> rb.err && ld -r --unique=.debug_info c4.o m4.o -o rU.o 2>> rb.err \\\n&& rm -f lg.a l3.a && ar rcs lg.a c4.o 2>> rb.err && ar rcs l3.a c4v3.o 2>> rb.err \\\n|| { echo \"SETUP $(head -2 rb.err)\"; exit 1; }",
+   "# docs/DRIVER.md documents (--gdwarf-4), an ld -r of them, an archive",
+   "ctl \"a map to a directory ending in '/'\" -g \"-fdebug-prefix-map=$(pwd -P)=/rbmap/\" calls.c main.c",
+   "cp calls.c ZLIB.c && ctl \"a unit named ZLIB.c (its .debug_str begins \\\"ZLIB\\\")\" -gdwarf-4 ZLIB.c main.c",
+   "rbref \"the -S output assembled with --gdwarf-3, at the checked link\" rb.err \"$v4msg c4v3.o has a compilation unit named \\\"calls.c\\\" in \\\"$(pwd -P)\\\" of version 3, with a line table of version 3\" \\\n\"$cc\" -fvcc-require-image-check c4v3.o m4.o -o rb-app",
+   "rbref \"the --gdwarf-3 object in an ld -r object\" rb.err \"$v4msg r3.o has a compilation unit named \\\"calls.c\\\" in \\\"$(pwd -P)\\\" of version 3, with a line table of version 3\" \\\n\"$cc\" -fvcc-require-image-check r3.o -o rb-app",
+   "rbref \"the --gdwarf-3 object as an archive member\" rb.err \"$v4msg l3.a(c4v3.o) has a compilation unit named \\\"calls.c\\\" in \\\"$(pwd -P)\\\" of version 3, with a line table of version 3\" \\\n\"$cc\" -fvcc-require-image-check m4.o l3.a -o rb-app",
+   "rbref \"the -g0 -S output assembled with --gdwarf-5 (debug sections the record has none of)\" rb.err \\\n\"has a .debug_info or .debug_line section, but its one unit calls.c records no debug information\" \"$cc\" -fvcc-require-image-check c0v5.o m4.o -o rb-app",
+   "rbref \"a -g0 object given a .debug_line section\" rb.err \"has a .debug_info or .debug_line section, but its one unit calls.c records no debug information\" \\\n\"$cc\" -fvcc-require-image-check c0l.o m4.o -o rb-app",
+   "# refused (docs/DRIVER.md, *The debug-section read-back*).",
+   "rbref \"--check-image of an image of the --gdwarf-3 object\" rb.err \"$v4msg rb-v3 has a compilation unit named \\\"calls.c\\\" in \\\"$(pwd -P)\\\" of version 3, with a line table of version 3\" \"$cc\" --check-image=rb-v3"
   ],
   "target:lean-cc": [
    "cc=\"$root/.lake/build/bin/lean-cc\""
+  ],
+  "target:vcc-line-rows": [
+   "rows=\"$root/.lake/build/bin/vcc-line-rows\"",
+   "if ! (cd \"$root\" && lake build vcc-line-rows > \"$out/rows-build.log\" 2>&1) || [ ! -x \"$rows\" ]; then"
   ]
  },
  "tests/difftest/check_slice.py": {
-  "digest": "dad46ece5900693463429e837762d4f8ed37b5ebe69136d8db238a0df747fbdb",
+  "digest": "bd8567fefac93eeadacea3a3a31c467efd06a5bc6516075fbb20bc9f7a90f61c",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "r\"\"\"A lexical check that a C file stays inside the first slice\n(docs/TESTING.md, *Slice restriction*): the only keywords are int, void,\nif, else, while, do, for, break, continue, switch, case, default, goto, return,\nstatic and extern; there are no string,\ncharacter or floating literals, no integer suffixes, no preprocessing\ndirectives, no casts, no `...`, no `.` or `->`, and (unless allowed) no\nfunction-pointer declarators `( * name ) (`.\n\nThis is only an approximation: the authority on slice membership is the\nfirst-slice check itself, `lean-cc -fsyntax-only` (docs/TESTING.md, *The\nslice check*), which the harnesses use whenever it is available. What a\nlexical check cannot see (pointer subtraction, operand types, calls\nthrough function-typed values) is excluded by construction in the\ngenerators.\n\nUsage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,voidptr,strinit] FILE...\nints allows the integer types, casts to them (not casts to pointer\ntypes or void), sizeof and integer suffixes (the integer-types slice,\ngen_ints.py). bits allows GCC's byte-swap and bit-count builtins\n(BIT_BUILTINS, in the first slice since milestone 4), memcpy\n__builtin_memcpy (in the first slice since milestone 4), const the\nqualifiers const and restrict, and casts to a pointer to const int\n(`(const int *)`, a qualification conversion; the qualifiers slice of\nmilestone 4), voidptr the casts (int *) and\n(void *) (the void-pointer step). strinit allows the forms gen_slice.py's `strinit`\nfeature writes, matched trivially, token by token (`strinit_ok`): a\ndeclaration `[static] char NAME[] = LIT;` or `[static] char NAME[N] =\nLIT;` (`unsigned char` too in both) after `;`, `{` or `}` or at the file's start,\nN a positive decimal constant of at most four digits, no leading zero,\nat least the literal's number of decoded code units (explicit zero\nunits included, the appended null not), `static` only at file scope,\na file-scope `NAME[]` only as `declarators` allows;\nand `sizeof LIT` opening a call's arguments in a function body (whose outermost brace follows a header,\none the generator writes, see `fn_header`): the token prefix\n`NAME ( sizeof LIT ,` (`dt_add(sizeof LIT, ...)`). Only a unit within\nthe allowlist gets the strinit allowance (see `PLAIN_BYTES`,\n`headers_ok`, `nested_def`, `block_fn_decl` and `ALT_SPELLING`). The check does not parse: a\nsequence of these tokens gcc rejects may pass it; agreement needs\ndifftest's reference gcc compile to succeed, so such a program is\nclassified invalid or cut-compile-fail in a generated run (see\n`difftest.classify`; for reduction see\n`difftest.Config.lexical_unreducible`); it never counts as agreement. LIT is\na run of adjacent literals, each of letters, digits, spaces and\nthree-digit octal escapes up to `\\377`, and an optional final\ntwo-digit hex escape. Any other\nstring literal, and `char`, `unsigned` or `sizeof` anywhere else\n(without ints), is refused: the check over-refuses rather than parse\nC (docs/TESTING.md, *Slice restriction*).\nExit status 0 iff every file passes; each violation is printed.\n\"\"\"",
@@ -1035,7 +1090,7 @@
   ]
  },
  "tests/difftest/difftest.py": {
-  "digest": "224f89b0a59b00aa87949d2f6fa93426c80630ea3693c43b83ea777667062578",
+  "digest": "471d4436949e5ec7baba39ef82bcc78c56d32c7c4da03b162d83d941d679c272",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"Differential testing of the compiler under test against gcc -O0\n(PLAN.md, *Testing* item 1), on programs from gen_slice.py and on\ncorpora (the frontend corpus, c-testsuite), filtered by the first-slice\ncheck.\n\nFor each program: check it is in the first slice (lean-cc -fsyntax-only\nwhen available, else the lexical check_slice.py); build it with the\nreference (gcc -O0) and, when available, with sanitizers (the program is\ninvalid unless every sanitizer build runs without a sanitizer report and\nwith a permitted observation); build it with the compiler under test, both\nas `-c` linked by gcc and through the compiler's own link (the delivery\npath, which carries lean-cc's linked-image check); run them; compare\nstandard output and exit status. When an interpreter is given (--interp,\nthe hook for the frontend's reference interpreter), its validated verdict\ndecides which observations are permitted: see docs/TESTING.md,\n*Interpreter hook*.\n\nSubcommands:\nrun     --seeds A:B [options]   test a seed range of generated programs\ncorpus  [--dir D] [--frontend] [--c-testsuite] [options]\ntest the in-slice programs of corpora,\neach with its own runtime (none)\nslice   --seeds A:B             check every generated program with the\nreal slice check (exit 2 if unavailable)\ncheck   --meta CASE/meta.json FILE\nexit 0 iff FILE is still \"interesting\"\n(shows the same failure as the case, and\nstays a valid in-slice program); the\ninterestingness test for reducers\nreduce  CASE_DIR                minimise CASE_DIR/prog.c into reduced.c\nprobe                           exit 0 if the compiler under test\ncompiles C, 3 if it is lean-cc before the\nfrontend, 4 if it is lean-cc with the\nfrontend and slice check but no code\ngeneration, 1 otherwise\nsanitizers                      print the sanitizer builds that work here\n\nThe compiler under test is --cc, else $CC_UNDER_TEST, else lean-cc\n(.lake/build/bin/lean-cc). It is invoked as `CC -c prog.c -o prog.o` and,\nfor the delivery path, as `CC prog.c RUNTIME.o -o prog`.\n\"\"\"",
@@ -1164,7 +1219,7 @@
   ]
  },
  "tests/difftest/harness.py": {
-  "digest": "1d658172e6b3a7ec2dab6f10b280a6726f1ba53f951b63199717ae6350415def",
+  "digest": "a1fa2ab6c8c164636847cb8d847c572a75cc7b2f4def01af2f3830af8b108c73",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "\"\"\"Shared helpers of the differential (tests/difftest) and ABI (tests/abi)\nharnesses: finding the compiler under test and the slice checker, running\ncommands with a timeout, seed ranges, and detecting the sanitizer builds\nused to validate generated programs. See docs/TESTING.md.\"\"\"",
@@ -1191,14 +1246,16 @@
    "# by their fixed start or end (Driver/Frontend.lean; harness_test.py",
    "FAILURE_ENDS = (\"; this is a bug in lean-c-frontend\", \"; this is a bug in lean-cc's intake\",\n\" (a bug in lean-cc: this error branch is unreachable for units in the slice, \"\n\"docs/COMPLETENESS.md)\")",
    "# The messages, verbatim (harness_test.py checks that Driver/Frontend.lean",
-   "# Driver/Frontend.lean, `threadsRefusal`): a subset refusal."
+   "# Driver/Frontend.lean, `threadsRefusal`): a subset refusal.",
+   "BOOL_INIT_MSG = (\n\"this token of the initialiser of an integer, structure or union object with static or \"\n\"thread storage duration could form a pointer, or could convert a pointer to _Bool, which \"\n\"the frontend folds without checking its arithmetic (C17 6.5.6p8), the overflow of its \"\n\"index or that the names it uses are defined (6.9p5), so it could hide undefined \"\n\"behaviour; outside the verified subset (a _Bool's static initialiser may have only \"\n\"integer and character constants and operators; another integer object's, outside the \"\n\"operand of sizeof or an alignof as far as a lexical skip finds it, no _Bool or typeof \"\n\"keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof), no \"\n\"identifier but an enumeration constant not spelled as a builtin (__builtin_...) or a \"\n\"file-scope typedef name of an integer type other than _Bool or an enumerated type, \"\n\"neither declared by the unit as an object, function, parameter or automatic object of a \"\n\"function definition or other typedef name nor named, from the typedef keyword on, in a \"\n\"block-scope typedef declaration or one that may name _Bool, no declarator name (a \"\n\"prototype's parameter), no ( after a type name, tag or declarator * (a function or \"\n\"parenthesised declarator), no __attribute__, a tag or an offsetof member with no index \"\n\"and no sizeof, alignof, _Generic or nested offsetof in its type name, and no abstract \"\n\"pointer declarator but as a generic association's type, string literal but a whole \"\n\"element or a comma operand, compound literal, statement expression, nullptr, -> or label \"\n\"address (&&); in a unit with a tag defined inside parentheses or brackets, a struct, \"\n\"union or enum keyword or a statement expression inside a _Generic or \"\n\"__builtin_constant_p, a tag defined after an attribute or _Alignas argument naming an \"\n\"identifier, or an enumeration whose constants have its type, no identifier and no \"\n\"offsetof at all, the operands of sizeof and alignof included, as the frontend can bind \"\n\"such a unit's names out of source order and give a defined expression another value; a \"\n\"structure or union's, in summary (the exact rule is in Driver/BoolInit.lean's \"\n\"docstrings): no _Bool or typeof keyword (any spelling above), no identifier spelled as \"\n\"one the typedef scan collects from a typedef declaration with one of them or with a name \"\n\"it collected (member designators and tags too), no compound literal as the whole \"\n\"initialiser or a whole list element, and each array designator's index in its own lists \"\n\"and each surviving initialiser of a member of an integer type other than _Bool as another \"\n\"integer object's) [driver.bool-init]\")",
+   "# (Driver/GnuFold.lean), located like the two above."
   ],
   "target:lean-cc": [
    "LEAN_CC = os.path.join(REPO, \".lake\", \"build\", \"bin\", \"lean-cc\")"
   ]
  },
  "tests/difftest/harness_test.py": {
-  "digest": "f90f3af99fbd0b10e347d6ae9c9ba0ba5739de84eed8f9a886ac67a0b5eb498f",
+  "digest": "bc96928fbe24376108a46ac226a5e35a6bccb0f057f4a2f7d99b58985ce95169",
   "lean:Driver/CUnit.lean": [
    "cunit_src = open(os.path.join(drv, \"CUnit.lean\")).read()"
   ],
@@ -1223,12 +1280,10 @@
    "import sys",
    "import tempfile",
    "import time",
-   "cases = [\n([f\"lean-cc: {P}:2:12: {BOOL}\", SUM], \"out\",\n\"lean-cc's own refusal (a reason line, then its summary) is a rejection\"),\n([f\"lean-cc: {P}:2: {REM}\", SUM], \"out\", \"a refusal at a position with no column is a rejection\"),\n([f\"lean-cc: {P}: {OVER}\", SUM], \"out\", \"an overflow refusal located by the input's path is a rejection\"),\n([f\"lean-cc: {P}: {OVER_SYS}\", SUM], \"out\", \"an overflow refusal with its position is a rejection\"),\n([f\"lean-cc: {P}: {INCOMPLETE}\", SUM], \"out\", \"an incomplete overflow check is a rejection\"),\n([f\"lean-cc: {P}: {THR}\", SUM], \"out\", \"the refusal of <threads.h> in a C99 unit is a rejection\"),\n([f\"{P}:1:2: warning: thr-warn [cpp.warning]\", f\"lean-cc: {P}: {THR}\", SUM], \"out\",\n\"the <threads.h> refusal after the frontend's warnings is a rejection\"),\n([f\"lean-cc: {P}: {THR}; more\", SUM], \"error\", \"the <threads.h> refusal with text appended is no rejection\"),\n([f\"{P}:1:1: {WARN}\", f\"lean-cc: {P}:2:12: {REM}\", SUM], \"out\",\n\"a subset refusal after the frontend's warnings is a rejection\"),\n([f\"{P}:1:9: warning: cannot run until input is ready [pragma.message]\", f\"lean-cc: {P}:2:12: {REM}\", SUM],\n\"out\", \"a failure-like phrase in a warning does not stop a subset refusal\"),\n([f\"lean-cc: internal compiler error.c:60:13: {REM}\", SUM], \"out\",\n\"a subset refusal at a #line name holding a driver failure's words is a rejection\"),\n([f\"lean-cc: cannot run.c:42:15: {REM}\", SUM], \"out\",\n\"a subset refusal located by a #line name holding a failure-like phrase is a rejection\"),\n([f\"lean-cc: {P}.inc:3:9: {REM}\", SUM], \"out\",\n\"a subset refusal in an included file whose name starts with the input's is a rejection\"),\n([f\":17:1: {WARN}\", f\"lean-cc: {P}:2:12: {REM}\", SUM], \"out\",\n\"a warning at an empty #line name does not stop a subset refusal\"),\n([f\"lean-cc: a\\vb.h:3:9: {REM}\", SUM], \"out\",\n\"a subset refusal at a #line name holding a vertical tab is a rejection\"),\n([SUM], \"error\", \"the driver's summary without a reason line is a checker error\"),\n([f\"lean-cc: {P}: the frontend's checker rejects the elaborated program (x); this is a bug in lean-c-frontend\", SUM],\n\"error\", \"a refusal that names a bug is a checker error\"),\n([f\"lean-cc: {P}: {PROBE}\", SUM], \"error\", \"a failed preprocessor probe is a checker error\"),\n([f\"lean-cc: {P}: internal compiler error in p: x (a bug in lean-cc: ...)\", SUM], \"error\",\n\"an internal compiler error is a checker error\"),\n([f\"lean-cc: {P}: rejected by lean-c-frontend\", SUM], \"error\", \"another driver error is a checker error\"),\n([f\"lean-cc: {P}: x.c:1:2: error: internal compiler error [pp.error]\", SUM], \"out\",\n\"a diagnostic at a #line name 'lean-cc: PATH: x.c' quoting a failure's words is a rejection\"),\n([f\"lean-cc: {P}: the frontend's checker rejects the unit without its unused header definitions (x); \"\n\"this is a bug in lean-cc's intake\", SUM], \"error\", \"an intake bug is a checker error\"),\n([f\"lean-cc: {P}: the frontend's preprocessor probe failed: x.c:1:2: error: y [e]\", SUM], \"error\",\n\"a failed probe quoting an error diagnostic is a checker error, not a rejection\"),\n([f\"lean-cc: {P}:1:1: {REM}\", f\"lean-cc: {P}: {PROBE}\", \"lean-cc: 2 of 2 C inputs rejected\"], \"error\",\n\"a subset refusal next to a tool failure is a checker error\"),\n([f\"lean-cc: {P}:1:1: {REM}\", \"lean-cc: 1 of 2 C inputs rejected\"], \"error\",\n\"a refusal with a summary of two C inputs (another input in the checker's command) is a checker error\"),\n([f\"lean-cc: {P}:1:1: {REM}\", f\"lean-cc: {P}:2:1: {REM}\", SUM], \"error\",\n\"two refusals of one unit (the driver stops at the first) are a checker error\"),\n([f\"lean-cc: /x/outside the verified subset/a.c: {PROBE}\", SUM], \"error\",\n\"a tool failure whose path holds the subset phrase is a checker error\"),\n([f\"lean-cc: {P}: the frontend's preprocessor probe failed: x: {OVER}\", SUM], \"error\",\n\"a tool failure whose text holds a refusal is a checker error\"),\n([f\"lean-cc: {P}.inc:3:9: warning: x\", SUM], \"error\", \"warnings alone with the driver's summary are a checker error\"),\n([f\"lean-cc: {P}: {REM}.h:1:2: the frontend's checker rejects the elaborated program (x); this is a bug in lean-c-frontend\", SUM],\n\"error\", \"a located checker failure whose #line name reads like a refusal is a checker error\"),\n([f\"lean-cc: odd:1:2: name.h:42:15: {REM}\", SUM], \"error\",\n\"a refusal at a #line name holding ': ' fails closed\"),\n([f\"lean-cc: {P}:12:24: generated.c:3:9: {REM}\", SUM], \"error\",\n\"a refusal at a #line name PATH:L:C: x fails closed\"),\n([f\"lean-cc: generated.h:1:9: {WARN}\", f\"lean-cc: {P}:2:12: {REM}\", SUM], \"error\",\n\"a warning at a #line name starting lean-cc: fails closed\"),\n# Codex round 10: a driver failure whose input path looks like a\n# warning's location, before a refusal.\n([f\"lean-cc: /x/a.c:1:2: warning: y/b.c: {PROBE}\", f\"lean-cc: {P}:1:1: {REM}\", SUM], \"error\",\n\"a preprocessor-probe failure whose path holds a warning's form is a checker error\"),\n([f\"{P}:1:9: warning: internal compiler error example [pragma.message]\", f\"lean-cc: {P}:2:12: {REM}\", SUM],\n\"out\", \"a frontend warning quoting a driver failure's words does not stop a subset refusal\"),\n([f\"{P}:1:9: warning: this is a bug in x [pragma.message]\", f\"lean-cc: {P}: rejected by lean-c-frontend\", SUM],\n\"error\", \"a warning quoting a failure's words before a driver error is still a checker error\"),\n# A raw newline in a #line name that a checker error quotes: the\n# rest of the message reads as a warning, after a refusal.\n([f\"lean-cc: {P}: {OVER}\", \"w.c:1:2: warning: v:3:4: z\", SUM], \"error\",\n\"a warning after the driver's refusal (a #line name split by a newline) is a checker error\"),\n([f\"lean-cc: {P}: cannot read q:1:2: {REM}\", SUM], \"error\",\n\"a driver error quoting a #line name that ends in a refusal is a checker error\"),\n# Codex round 10: a #line name \"PATH: <an overflow stem>\" before a\n# folded-'%' refusal.\n([f\"lean-cc: {P}: a constant expression overflows (C11 6.6p4):1:2: {REM}\", SUM], \"error\",\n\"a #line name starting with the input's path and an overflow stem fails closed\"),\n([f\"lean-cc: {P}:2:12: {REM}\", SUM], \"error\", None),  # exit 2, below\n]",
    "t(\"slice check: the incomplete-overflow refusal is matched by the refusal rule\",\nharness.subset_reason(\"lean-cc: a.c: the check for overflowing constant expressions (C11 6.6p4) could \"\n\"not be completed: the program depends on the leniency the frontend gives system \"\n\"headers, and elaborated without it, it is rejected (a.c:1:2: error: y [e]); outside \"\n\"the verified subset [driver.overflow-check]\", \"a.c\"))",
    "t(\"slice check: the driver's failure texts are Driver/Frontend.lean's\",\nall(m in fe for m in harness.FAILURE_STARTS + harness.FAILURE_ENDS))",
    "# The driver's refusals are Driver.subsetRefusal's (Driver/Refusal.lean):",
    "\"\"\"Whether a call of subsetRefusal in Frontend.lean prints MSG (or,\nfor a MSG that starts inside its BEFORE, ends so).\"\"\"",
-   "t(\"slice check: the refusal texts are Driver/Frontend.lean's\",\n'lean-cc: {loc}: {before}outside the verified subset{after} [driver.{code.name}]' in refusal_src\nand all(renders(m) for m in (harness.OVERFLOW_MSG, harness.FOLDED_REM_MSG, harness.BOOL_INIT_MSG,\n\"; the frontend folded it, so it is outside the verified subset (checked in system \"\n\"headers too) [driver.overflow]\",\n\"); outside the verified subset [driver.overflow-check]\"))\nand \"the check for overflowing constant expressions (C11 6.6p4) could not be completed: \"\n\"the program depends on the leniency the frontend gives system headers, and elaborated \"\n\"without it, it is rejected (\" in fe)",
    "src_of = {\"missing-header\": '#include \"no-such-header-766.h\"\\nint f(void) { return 1; }\\n',\n\"ice-in-error\": \"#error known diagnostic sample.c:12: internal compiler error: example\\n\",\n\"ice-in-excerpt\": 'const char *s = \"a.c:3: internal compiler error: x\" x;\\n',\n\"error-code\": \"#error recovered [cpp.failed]\\n\",\n\"panic-name\": '#line 1 \"PANIC: syntax.c\"\\nint x = ;\\n',\n\"shell-name\": '#line 1 \"script: line 4: Killed helpers.c\"\\nint x = ;\\n',\n\"numeric-name\": '#line 1 \"grammar.y:91: generated.c\"\\nint x = ;\\n',\n\"bar-name\": '#line 1 \"|generated.c\"\\nint x = ;\\n'}",
    "def lean_esc(x):",
    "t(\"corpus: the hidden-library refusals' texts are Driver/CUnit.lean's and Driver/Frontend.lean's\",\n'subsetRefusal .hiddenLibrary path s!\"{n}' + lean_esc(difftest.HIDDEN_LIB_BEFORE) + '\" \"'\n+ lean_esc(difftest.HIDDEN_LIB_AFTER) + '\"\\n' in cunit_src\nand 'subsetRefusal .hiddenLibrary path s!\"' + lean_esc(difftest.FE_HIDDEN_BEFORE) + '{n} is \" \"'\n+ lean_esc(difftest.FE_HIDDEN_AFTER) + '\")\\n' in fe_src\nand '  | .hiddenLibrary => \"hidden-library\"' in refusal_src)",
@@ -1241,7 +1296,10 @@
    "t(\"ABI generator: caller and callee have no function pointers\",\nnot any(re.search(r\"\\(\\*\\w+\\)\\(\", f[u]) for f in abi for u in (\"caller.c\", \"callee.c\")))",
    "t(\"ABI generator: probes form a + 6 only when there are stack arguments\",\nall(\"n > 6 ? a + 6 : a\" in f[\"probe.c\"] and not re.search(r\"[(,] a \\+ 6,\", f[\"probe.c\"]) for f in abi))",
    "t(\"ABI generator: caller values come from abi_val at run time\",\nall(re.search(r\"int keep_\\d+_\\d+ = abi_val\\(\\d+\\);\", f[\"caller.c\"]) for f in abi))",
-   "t(\"ABI generator: abi_run is called through the register probe\",\nall(\"probe((void *)abi_run\" in f[\"probe.c\"] for f in abi))"
+   "t(\"ABI generator: abi_run is called through the register probe\",\nall(\"probe((void *)abi_run\" in f[\"probe.c\"] for f in abi))",
+   "nresults = 0  # the result lines printed, for the completion trailer tests/difftest/quick.sh checks (#773)",
+   "cases = [\n([f\"lean-cc: {P}:2:12: {BOOL}\", SUM], \"out\",\n\"lean-cc's own refusal (a reason line, then its summary) is a rejection\"),\n([f\"lean-cc: {P}:2: {REM}\", SUM], \"out\", \"a refusal at a position with no column is a rejection\"),\n*[([f\"lean-cc: {P}:3:25: {m}\", SUM], \"out\", \"a refusal of a GNU fold (issue #980) is a rejection\")\nfor m in H.GNU_FOLD_MSGS],\n([f\"lean-cc: {P}: {OVER}\", SUM], \"out\", \"an overflow refusal located by the input's path is a rejection\"),\n([f\"lean-cc: {P}: {OVER_SYS}\", SUM], \"out\", \"an overflow refusal with its position is a rejection\"),\n([f\"lean-cc: {P}: {INCOMPLETE}\", SUM], \"out\", \"an incomplete overflow check is a rejection\"),\n([f\"lean-cc: {P}: {THR}\", SUM], \"out\", \"the refusal of <threads.h> in a C99 unit is a rejection\"),\n([f\"{P}:1:2: warning: thr-warn [cpp.warning]\", f\"lean-cc: {P}: {THR}\", SUM], \"out\",\n\"the <threads.h> refusal after the frontend's warnings is a rejection\"),\n([f\"lean-cc: {P}: {THR}; more\", SUM], \"error\", \"the <threads.h> refusal with text appended is no rejection\"),\n([f\"{P}:1:1: {WARN}\", f\"lean-cc: {P}:2:12: {REM}\", SUM], \"out\",\n\"a subset refusal after the frontend's warnings is a rejection\"),\n([f\"{P}:1:9: warning: cannot run until input is ready [pragma.message]\", f\"lean-cc: {P}:2:12: {REM}\", SUM],\n\"out\", \"a failure-like phrase in a warning does not stop a subset refusal\"),\n([f\"lean-cc: internal compiler error.c:60:13: {REM}\", SUM], \"out\",\n\"a subset refusal at a #line name holding a driver failure's words is a rejection\"),\n([f\"lean-cc: cannot run.c:42:15: {REM}\", SUM], \"out\",\n\"a subset refusal located by a #line name holding a failure-like phrase is a rejection\"),\n([f\"lean-cc: {P}.inc:3:9: {REM}\", SUM], \"out\",\n\"a subset refusal in an included file whose name starts with the input's is a rejection\"),\n([f\":17:1: {WARN}\", f\"lean-cc: {P}:2:12: {REM}\", SUM], \"out\",\n\"a warning at an empty #line name does not stop a subset refusal\"),\n([f\"lean-cc: a\\vb.h:3:9: {REM}\", SUM], \"out\",\n\"a subset refusal at a #line name holding a vertical tab is a rejection\"),\n([SUM], \"error\", \"the driver's summary without a reason line is a checker error\"),\n([f\"lean-cc: {P}: the frontend's checker rejects the elaborated program (x); this is a bug in lean-c-frontend\", SUM],\n\"error\", \"a refusal that names a bug is a checker error\"),\n([f\"lean-cc: {P}: {PROBE}\", SUM], \"error\", \"a failed preprocessor probe is a checker error\"),\n([f\"lean-cc: {P}: internal compiler error in p: x (a bug in lean-cc: ...)\", SUM], \"error\",\n\"an internal compiler error is a checker error\"),\n([f\"lean-cc: {P}: rejected by lean-c-frontend\", SUM], \"error\", \"another driver error is a checker error\"),\n([f\"lean-cc: {P}: x.c:1:2: error: internal compiler error [pp.error]\", SUM], \"out\",\n\"a diagnostic at a #line name 'lean-cc: PATH: x.c' quoting a failure's words is a rejection\"),\n([f\"lean-cc: {P}: the frontend's checker rejects the unit without its unused header definitions (x); \"\n\"this is a bug in lean-cc's intake\", SUM], \"error\", \"an intake bug is a checker error\"),\n([f\"lean-cc: {P}: the frontend's preprocessor probe failed: x.c:1:2: error: y [e]\", SUM], \"error\",\n\"a failed probe quoting an error diagnostic is a checker error, not a rejection\"),\n([f\"lean-cc: {P}:1:1: {REM}\", f\"lean-cc: {P}: {PROBE}\", \"lean-cc: 2 of 2 C inputs rejected\"], \"error\",\n\"a subset refusal next to a tool failure is a checker error\"),\n([f\"lean-cc: {P}:1:1: {REM}\", \"lean-cc: 1 of 2 C inputs rejected\"], \"error\",\n\"a refusal with a summary of two C inputs (another input in the checker's command) is a checker error\"),\n([f\"lean-cc: {P}:1:1: {REM}\", f\"lean-cc: {P}:2:1: {REM}\", SUM], \"error\",\n\"two refusals of one unit (the driver stops at the first) are a checker error\"),\n([f\"lean-cc: /x/outside the verified subset/a.c: {PROBE}\", SUM], \"error\",\n\"a tool failure whose path holds the subset phrase is a checker error\"),\n([f\"lean-cc: {P}: the frontend's preprocessor probe failed: x: {OVER}\", SUM], \"error\",\n\"a tool failure whose text holds a refusal is a checker error\"),\n([f\"lean-cc: {P}.inc:3:9: warning: x\", SUM], \"error\", \"warnings alone with the driver's summary are a checker error\"),\n([f\"lean-cc: {P}: {REM}.h:1:2: the frontend's checker rejects the elaborated program (x); this is a bug in lean-c-frontend\", SUM],\n\"error\", \"a located checker failure whose #line name reads like a refusal is a checker error\"),\n([f\"lean-cc: odd:1:2: name.h:42:15: {REM}\", SUM], \"error\",\n\"a refusal at a #line name holding ': ' fails closed\"),\n([f\"lean-cc: {P}:12:24: generated.c:3:9: {REM}\", SUM], \"error\",\n\"a refusal at a #line name PATH:L:C: x fails closed\"),\n([f\"lean-cc: generated.h:1:9: {WARN}\", f\"lean-cc: {P}:2:12: {REM}\", SUM], \"error\",\n\"a warning at a #line name starting lean-cc: fails closed\"),\n# Codex round 10: a driver failure whose input path looks like a\n# warning's location, before a refusal.\n([f\"lean-cc: /x/a.c:1:2: warning: y/b.c: {PROBE}\", f\"lean-cc: {P}:1:1: {REM}\", SUM], \"error\",\n\"a preprocessor-probe failure whose path holds a warning's form is a checker error\"),\n([f\"{P}:1:9: warning: internal compiler error example [pragma.message]\", f\"lean-cc: {P}:2:12: {REM}\", SUM],\n\"out\", \"a frontend warning quoting a driver failure's words does not stop a subset refusal\"),\n([f\"{P}:1:9: warning: this is a bug in x [pragma.message]\", f\"lean-cc: {P}: rejected by lean-c-frontend\", SUM],\n\"error\", \"a warning quoting a failure's words before a driver error is still a checker error\"),\n# A raw newline in a #line name that a checker error quotes: the\n# rest of the message reads as a warning, after a refusal.\n([f\"lean-cc: {P}: {OVER}\", \"w.c:1:2: warning: v:3:4: z\", SUM], \"error\",\n\"a warning after the driver's refusal (a #line name split by a newline) is a checker error\"),\n([f\"lean-cc: {P}: cannot read q:1:2: {REM}\", SUM], \"error\",\n\"a driver error quoting a #line name that ends in a refusal is a checker error\"),\n# Codex round 10: a #line name \"PATH: <an overflow stem>\" before a\n# folded-'%' refusal.\n([f\"lean-cc: {P}: a constant expression overflows (C11 6.6p4):1:2: {REM}\", SUM], \"error\",\n\"a #line name starting with the input's path and an overflow stem fails closed\"),\n([f\"lean-cc: {P}:2:12: {REM}\", SUM], \"error\", None),  # exit 2, below\n]",
+   "t(\"slice check: the refusal texts are Driver/Frontend.lean's\",\n'lean-cc: {loc}: {before}outside the verified subset{after} [driver.{code.name}]' in refusal_src\nand all(renders(m) for m in (harness.OVERFLOW_MSG, harness.FOLDED_REM_MSG, harness.BOOL_INIT_MSG,\n*harness.GNU_FOLD_MSGS,\n\"; the frontend folded it, so it is outside the verified subset (checked in system \"\n\"headers too) [driver.overflow]\",\n\"); outside the verified subset [driver.overflow-check]\"))\nand \"the check for overflowing constant expressions (C11 6.6p4) could not be completed: \"\n\"the program depends on the leniency the frontend gives system headers, and elaborated \"\n\"without it, it is rejected (\" in fe)"
   ],
   "script:tests/abi/gen_abi.py": [
    "import gen_abi  # noqa: E402"
@@ -1269,7 +1327,7 @@
   ]
  },
  "tests/difftest/quick.sh": {
-  "digest": "19ed8f06b88c69accaa74facd5aa27f11a58f8f156b7af53aa02ec7244f679eb",
+  "digest": "c8e3be6106b8c335e35fbe73b20fe0ff317c529de966fd3149ac57b7862cfd12",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "# tests/difftest/quick.sh: the quick mode of the differential harness and",
@@ -1309,7 +1367,8 @@
    "sed 's/^\\(file: \\)d40d691b/\\1e40d691b/' \"$root/tests/MANIFEST\" > \"$out/MANIFEST-fe-bad\"",
    "fail \"corpus --frontend accepts a file whose checksum differs from tests/MANIFEST\"",
    "elif grep -q \"tests/MANIFEST records\" \"$out/fe-bad.log\"; then pass \"corpus --frontend verifies the pin and the recorded checksums\"",
-   "if dtc run --seeds \"$SEEDS\" --features +strinit,+loops,+switch --cc \"$cut\" --out \"$d\" --reduce --reduce-max 1 $SL > \"$d.log\" 2>&1 \\\n&& agr=$(py -c 'import json, sys"
+   "if dtc run --seeds \"$SEEDS\" --features +strinit,+loops,+switch --cc \"$cut\" --out \"$d\" --reduce --reduce-max 1 $SL > \"$d.log\" 2>&1 \\\n&& agr=$(py -c 'import json, sys",
+   "# result lines, unit_count) did not finish, as tests/run.sh's sub_harness"
   ],
   "script:bench/fetch.sh": [
    "elif BENCH_CACHE=\"$1\" \"$root/bench/fetch.sh\" --verify-only c-testsuite > /dev/null 2>&1; then echo ok"
@@ -1394,7 +1453,7 @@
   ]
  },
  "tests/driver/ast-record.sh": {
-  "digest": "02b57f13efc3e2dad4315711e469f819e0c520032cdc84fabe51ac5fb4b72e63",
+  "digest": "c0afaf383033cd753dd1f7773cc49f12caedff665f2d57b8a5f2a21d3be28d84",
   "none": [
    "# lean-cc -c with -fvcc-ast-record= and --check-ast-record= (docs/LVCC-COMPILE.md,",
    "# Usage: tests/driver/ast-record.sh LEAN-CC OUTDIR",
@@ -1408,15 +1467,12 @@
    "py 'import json; open(\"fnv1a.ast.pretty.json\",\"w\").write(json.dumps(json.loads(json.load(open(\"fnv1a.rec\"))[\"ast\"][\"document\"]), indent=2, ensure_ascii=False))'",
    "import json",
    "if \"$cc\" -c fnv1a_std.c -o fnv1a_std.o -fvcc-ast-record=fnv1a_std.rec > c3.log 2>&1 \\\n&& \"$cc\" --check-ast-record=fnv1a_std.rec fnv1a_std.o > k3.log 2>&1 \\\n&& py 'import json; r = json.load(open(\"fnv1a_std.rec\")); assert any(f.endswith(\"stdint.h\") for f in r[\"intakeInputs\"][\"systemFiles\"])'; then",
-   "if \"$cc\" -fstack-clash-protection -c scs.c -o lvsc.o -fvcc-ast-record=lvsc.rec > r.log 2>&1 \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); assert r[\"config\"][\"codegen\"][\"stackClashProtection\"] is True' \\\n&& \"$cc\" --check-ast-record=lvsc.rec lvsc.o > k.log 2>&1 && has \"matches lvsc.o\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); r[\"config\"][\"codegen\"][\"stackClashProtection\"] = False; json.dump(r, open(\"lvscf.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvscf.rec lvsc.o > k.log 2>&1 && has \"stack-clash setting, debug setting or preprocessing than the record\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); del r[\"config\"][\"codegen\"][\"stackClashProtection\"]; json.dump(r, open(\"lvscd.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvscd.rec lvsc.o > k.log 2>&1 && has \"no member 'config.codegen.stackClashProtection'\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); r[\"config\"][\"codegen\"][\"stackClashProtection\"] = None; json.dump(r, open(\"lvscn.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvscn.rec lvsc.o > k.log 2>&1 && has \"stack-clash setting is not a boolean\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); r[\"config\"][\"codegen\"][\"stackClashProtection\"] = \"true\"; json.dump(r, open(\"lvscs.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvscs.rec lvsc.o > k.log 2>&1 && has \"stack-clash setting is not a boolean\" < k.log; then",
    "if \"$cc\" -c bswap.c -o bswap.o -fvcc-ast-record=bswap.rec > c6.log 2>&1 \\\n&& py 'import json, hashlib; r = json.load(open(\"bswap.rec\")); assert r[\"ast\"][\"sha256\"] != r[\"unit\"][\"sha256\"]; assert r[\"ast\"][\"sha256\"] == hashlib.sha256(r[\"ast\"][\"document\"].encode()).hexdigest(); assert r[\"unit\"][\"sha256\"] == hashlib.sha256(r[\"unit\"][\"document\"].encode()).hexdigest(); open(\"bswap.ast.json\",\"w\").write(r[\"ast\"][\"document\"]); open(\"bswap.unit.json\",\"w\").write(r[\"unit\"][\"document\"])' \\\n&& \"$cc\" --check-ast-record=bswap.rec bswap.o --ast=bswap.ast.json > k6.log 2>&1 && has \"and the AST given\" < k6.log \\\n&& has \"unit SHA-256 $(py 'import json; print(json.load(open(\"bswap.rec\"))[\"unit\"][\"sha256\"])')\" < k6.log; then",
    "expect_refused \"another unit's AST\" \"the AST given is not the one the record names\" \\\n--check-ast-record=fnv1a.rec fnv1a.o --ast=<(py 'import json; print(json.load(open(\"other.rec\"))[\"unit\"][\"document\"], end=\"\")')",
    "if \"$cc\" -O1 -c lvs.c -o lvs.o -fvcc-ast-record=lvs.rec > r.log 2>&1 && \"$cc\" -O1 -c lvf.c -o lvf.o -fvcc-ast-record=lvf.rec >> r.log 2>&1 \\\n&& py 'import json; assert json.load(open(\"lvs.rec\"))[\"config\"][\"codegen\"][\"optLevel\"] == \"O1\"' \\\n&& \"$cc\" --check-ast-record=lvs.rec lvs.o > k.log 2>&1 && has \"matches lvs.o\" < k.log \\\n&& \"$cc\" -O0 -c lvs.c -o lvs0.o -fvcc-ast-record=lvs0rec.rec > r.log 2>&1 \\\n&& py 'import json; a = json.load(open(\"lvs.rec\")); b = json.load(open(\"lvs0rec.rec\")); assert b[\"config\"][\"codegen\"][\"optLevel\"] == \"O0\"; assert a[\"object\"][\"asmSha256\"] != b[\"object\"][\"asmSha256\"]'; then",
    "py 'import json, sys; r = json.load(open(sys.argv[1])); c = r[\"config\"][\"codegen\"]; exec(sys.argv[3]); json.dump(r, open(sys.argv[2], \"w\"))' \"$@\"",
    "if \"$cc\" -g -gdwarf-4 -c lvs.c -o lvg.o -fvcc-ast-record=lvg.rec > r.log 2>&1 \\\n&& py 'import json; c = json.load(open(\"lvg.rec\"))[\"config\"][\"codegen\"]; assert (c[\"debugLevel\"], c[\"dwarfVersion\"]) == (2, 4), c' \\\n&& \"$cc\" --check-ast-record=lvg.rec lvg.o > k.log 2>&1 && has \"matches lvg.o\" < k.log \\\n&& py 's = open(\"lvg.rec\").read()",
    "if \"$cc\" -O1 -fvisibility=hidden -c lvs.c -o lvsh.o -fvcc-ast-record=lvsh.rec > r.log 2>&1 \\\n&& py 'import json; r = json.load(open(\"lvsh.rec\")); c = r[\"config\"][\"codegen\"]; assert (c[\"optLevel\"], c[\"visibility\"]) == (\"O1\", \"hidden\"), c' \\\n&& \"$cc\" --check-ast-record=lvsh.rec lvsh.o > k.log 2>&1 && has \"matches lvsh.o\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsh.rec\")); r[\"config\"][\"codegen\"][\"visibility\"] = \"default\"; json.dump(r, open(\"lvshv.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvshv.rec lvsh.o > k.log 2>&1 && has \"compiles to other assembly than the record names\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsh.rec\")); r[\"config\"][\"codegen\"][\"optLevel\"] = \"O0\"; json.dump(r, open(\"lvshl.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvshl.rec lvsh.o > k.log 2>&1 && has \"compiles to other assembly than the record names\" < k.log; then",
-   "if \"$cc\" -O1 -fpie -c lvs.c -o lvsp1.o -fvcc-ast-record=lvsp1.rec > r.log 2>&1 && \"$cc\" -O1 -fno-pie -c lvs.c -o lvsp0.o -fvcc-ast-record=lvsp0.rec >> r.log 2>&1 \\\n&& py 'import json; a = json.load(open(\"lvsp1.rec\"))[\"config\"][\"codegen\"]; b = json.load(open(\"lvsp0.rec\"))[\"config\"][\"codegen\"]; assert (a[\"optLevel\"], a[\"pie\"], b[\"optLevel\"], b[\"pie\"]) == (\"O1\", 1, \"O1\", 0)' \\\n&& \"$cc\" --check-ast-record=lvsp1.rec lvsp1.o > k.log 2>&1 && has \"matches lvsp1.o\" < k.log \\\n&& \"$cc\" --check-ast-record=lvsp0.rec lvsp0.o > k.log 2>&1 && has \"matches lvsp0.o\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsp1.rec\")); r[\"config\"][\"codegen\"][\"pie\"] = 0; json.dump(r, open(\"lvsp1x.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvsp1x.rec lvsp1.o > k.log 2>&1 && has \"PIE or PIC level, visibility, stack-clash setting, debug setting or preprocessing than the record\" < k.log; then",
-   "if \"$cc\" -O1 -fPIC -c lvc.c -o lvc.o -fvcc-ast-record=lvc.rec > r.log 2>&1 \\\n&& py 'import json; c = json.load(open(\"lvc.rec\"))[\"config\"][\"codegen\"]; s = json.load(open(\"lvc.rec\"))[\"source\"]; assert (c[\"optLevel\"], c[\"pie\"], c[\"pic\"], s[\"pie\"], s[\"pic\"]) == (\"O1\", 0, 2, 0, 2), (c, s)' \\\n&& \"$cc\" --check-ast-record=lvc.rec lvc.o > k.log 2>&1 && has \"matches lvc.o\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvc.rec\")); r[\"config\"][\"codegen\"][\"pic\"] = 0; json.dump(r, open(\"lvcp.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvcp.rec lvc.o > k.log 2>&1 && has \"compiles to other assembly than the record names\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvc.rec\")); r[\"source\"][\"pic\"] = 0; json.dump(r, open(\"lvcs.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvcs.rec lvc.o > k.log 2>&1 && has \"PIE or PIC level, visibility, stack-clash setting, debug setting or preprocessing than the record\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvc.rec\")); r[\"config\"][\"codegen\"][\"optLevel\"] = \"O0\"; json.dump(r, open(\"lvcl.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvcl.rec lvc.o > k.log 2>&1 && has \"compiles to other assembly than the record names\" < k.log; then",
    "if \"$cc\" $flags -c lvf.c -o lvsp.o -fvcc-ast-record=lvsp.rec > r.log 2>&1 \\\n&& py 'import json, sys; assert json.load(open(\"lvsp.rec\"))[\"config\"][\"codegen\"][\"optLevel\"] == sys.argv[1]' \"$want\" \\\n&& \"$cc\" --check-ast-record=lvsp.rec lvsp.o > k.log 2>&1; then :",
    "if \"$cc\" --check-ast-record=lvf.rec lvf.o > k.log 2>&1 && has \"matches lvf.o\" < k.log \\\n&& \"$cc\" -O0 -c lvf.c -o lvf0.o -fvcc-ast-record=lvf0rec.rec > r.log 2>&1 \\\n&& py 'import json; a = json.load(open(\"lvf.rec\")); b = json.load(open(\"lvf0rec.rec\")); assert a[\"object\"][\"asmSha256\"] == b[\"object\"][\"asmSha256\"]'; then",
    "import json, sys",
@@ -1432,11 +1488,16 @@
    "elif cmp -s fs.rec fs.keep && has \"the record cannot be written: sync: Disk quota exceeded\" < r.log && ! ls -d .lean-cc-* > /dev/null 2>&1; then",
    "elif cmp -s bs.rec bs.keep && [ -s bs.o ] && has \"it reads back otherwise\" < r.log && ! ls -d .lean-cc-* > /dev/null 2>&1; then",
    "elif cmp -s lim.rec fnv1a.rec && has -- \"lim.rec: the record cannot be written\" < r.log && ! ls -d .lean-cc-* > /dev/null 2>&1 \\\n&& \"$cc\" --check-ast-record=fnv1a.rec lim.o > /dev/null 2>&1; then",
-   "# no program its structural comparison refuses (tests/lean/FrozenTests.lean"
+   "# no program its structural comparison refuses (tests/lean/FrozenTests.lean",
+   "# The completion trailer tests/run.sh checks (#773): each result line adds",
+   "if \"$cc\" -fstack-clash-protection -c scs.c -o lvsc.o -fvcc-ast-record=lvsc.rec > r.log 2>&1 \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); assert r[\"config\"][\"codegen\"][\"stackClashProtection\"] is True' \\\n&& \"$cc\" --check-ast-record=lvsc.rec lvsc.o > k.log 2>&1 && has \"matches lvsc.o\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); r[\"config\"][\"codegen\"][\"stackClashProtection\"] = False; json.dump(r, open(\"lvscf.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvscf.rec lvsc.o > k.log 2>&1 && has \"stack-clash setting, debug setting, compilation directory or preprocessing than the record\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); del r[\"config\"][\"codegen\"][\"stackClashProtection\"]; json.dump(r, open(\"lvscd.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvscd.rec lvsc.o > k.log 2>&1 && has \"no member 'config.codegen.stackClashProtection'\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); r[\"config\"][\"codegen\"][\"stackClashProtection\"] = None; json.dump(r, open(\"lvscn.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvscn.rec lvsc.o > k.log 2>&1 && has \"stack-clash setting is not a boolean\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); r[\"config\"][\"codegen\"][\"stackClashProtection\"] = \"true\"; json.dump(r, open(\"lvscs.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvscs.rec lvsc.o > k.log 2>&1 && has \"stack-clash setting is not a boolean\" < k.log; then",
+   "if \"$cc\" -g -fdebug-prefix-map=\"$here=/m\" -c \"$here/lvs.c\" -o lvm.o -fvcc-ast-record=lvm.rec > r.log 2>&1 \\\n&& py 'import json, sys; r = json.load(open(\"lvm.rec\")); assert r[\"config\"][\"codegen\"][\"debugPrefixMap\"] == [[sys.argv[1], \"/m\"]], r[\"config\"][\"codegen\"]; assert r[\"source\"][\"compDir\"] == \"/m\", r[\"source\"]' \"$here\" \\\n&& py 'import json; r = json.load(open(\"lvs.rec\")); assert r[\"config\"][\"codegen\"][\"debugPrefixMap\"] == [] and r[\"source\"][\"compDir\"] == \"\", r' \\\n&& \"$cc\" --check-ast-record=lvm.rec lvm.o > k.log 2>&1 && has \"matches lvm.o\" < k.log \\\n&& dbgrec lvm.rec lvmx.rec 'c[\"debugPrefixMap\"] = []' \\\n&& ! \"$cc\" --check-ast-record=lvmx.rec lvm.o > k.log 2>&1 && has \"compiles to other assembly than the record names\" < k.log \\\n&& dbgrec lvm.rec lvmu.rec 'c[\"debugPrefixMap\"] = c[\"debugPrefixMap\"] + [[\"/vcc-no-such-prefix\", \"/x\"]]' \\\n&& ! \"$cc\" --check-ast-record=lvmu.rec lvm.o > k.log 2>&1 && has \"debug setting, compilation directory or preprocessing\" < k.log \\\n&& dbgrec lvm.rec lvmd.rec 'r[\"source\"][\"compDir\"] = \"/elsewhere\"' \\\n&& ! \"$cc\" --check-ast-record=lvmd.rec lvm.o > k.log 2>&1 && has \"debug setting, compilation directory or preprocessing\" < k.log \\\n&& dbgrec lvs.rec lvs0m.rec 'c[\"debugPrefixMap\"] = [[\"/a\", \"/b\"]]' \\\n&& ! \"$cc\" --check-ast-record=lvs0m.rec lvs.o > k.log 2>&1 && has \"debug prefix maps at debug level 0\" < k.log; then",
+   "if \"$cc\" -O1 -fpie -c lvs.c -o lvsp1.o -fvcc-ast-record=lvsp1.rec > r.log 2>&1 && \"$cc\" -O1 -fno-pie -c lvs.c -o lvsp0.o -fvcc-ast-record=lvsp0.rec >> r.log 2>&1 \\\n&& py 'import json; a = json.load(open(\"lvsp1.rec\"))[\"config\"][\"codegen\"]; b = json.load(open(\"lvsp0.rec\"))[\"config\"][\"codegen\"]; assert (a[\"optLevel\"], a[\"pie\"], b[\"optLevel\"], b[\"pie\"]) == (\"O1\", 1, \"O1\", 0)' \\\n&& \"$cc\" --check-ast-record=lvsp1.rec lvsp1.o > k.log 2>&1 && has \"matches lvsp1.o\" < k.log \\\n&& \"$cc\" --check-ast-record=lvsp0.rec lvsp0.o > k.log 2>&1 && has \"matches lvsp0.o\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsp1.rec\")); r[\"config\"][\"codegen\"][\"pie\"] = 0; json.dump(r, open(\"lvsp1x.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvsp1x.rec lvsp1.o > k.log 2>&1 && has \"PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory or preprocessing than the record\" < k.log; then",
+   "if \"$cc\" -O1 -fPIC -c lvc.c -o lvc.o -fvcc-ast-record=lvc.rec > r.log 2>&1 \\\n&& py 'import json; c = json.load(open(\"lvc.rec\"))[\"config\"][\"codegen\"]; s = json.load(open(\"lvc.rec\"))[\"source\"]; assert (c[\"optLevel\"], c[\"pie\"], c[\"pic\"], s[\"pie\"], s[\"pic\"]) == (\"O1\", 0, 2, 0, 2), (c, s)' \\\n&& \"$cc\" --check-ast-record=lvc.rec lvc.o > k.log 2>&1 && has \"matches lvc.o\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvc.rec\")); r[\"config\"][\"codegen\"][\"pic\"] = 0; json.dump(r, open(\"lvcp.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvcp.rec lvc.o > k.log 2>&1 && has \"compiles to other assembly than the record names\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvc.rec\")); r[\"source\"][\"pic\"] = 0; json.dump(r, open(\"lvcs.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvcs.rec lvc.o > k.log 2>&1 && has \"PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory or preprocessing than the record\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvc.rec\")); r[\"config\"][\"codegen\"][\"optLevel\"] = \"O0\"; json.dump(r, open(\"lvcl.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvcl.rec lvc.o > k.log 2>&1 && has \"compiles to other assembly than the record names\" < k.log; then"
   ]
  },
  "tests/driver/flags.sh": {
-  "digest": "03e15c874f67c4e0023e3cceb450f575710d3079739efcca14d38d0081f40345",
+  "digest": "8d7168cab4e25864ff8db1d8183eca29c88b8b3a4da3f71b9ebd533c9a2b2802",
   "none": [
    "# (docs/DRIVER.md). This checks argument parsing and pass-through, and,",
    "# (docs/PROFILE.md, CPU features), whatever the host gcc's default -march.",
@@ -1481,11 +1542,12 @@
    "[ \"$du_gcc\" != 0 ] && [ \"$du_lean\" != 0 ] && grep -q 'opening dependency file app\\.d' \"$out/du-gcc.err\" && grep -q 'file: app\\.d' \"$out/du.err\" && pass \"-MD solo.S du2.c -o app, app.d -> $tgt: fails, as in gcc\" \\\n|| fail \"-MD solo.S du2.c -o app, app.d -> $tgt: lean-cc exit $du_lean, gcc exit $du_gcc\"",
    "[ \"$du_lean\" = \"$du_gcc\" ] && pass \"-MD solo.S du2.c -o app, app.d -> app: app linked, app.d its link, as gcc leaves them\" \\\n|| fail \"-MD solo.S du2.c -o app, app.d -> app: lean-cc $du_lean; gcc $du_gcc\"",
    "case $du_lean in *\"app is the seed\"*) fail \"-MD solo.S du2.c -o app, app.d a hard link: app not replaced: $du_lean\" ;;",
-   "*) fail \"-MD solo.S du2.c -o app, app.d a hard link: lean-cc $du_lean; gcc $du_gcc\" ;; esac"
+   "*) fail \"-MD solo.S du2.c -o app, app.d a hard link: lean-cc $du_lean; gcc $du_gcc\" ;; esac",
+   "# The completion trailer tests/run.sh checks (#773): each result line adds"
   ]
  },
  "tests/driver/frozen-ast.sh": {
-  "digest": "4e98f468d9b1d66e20674d7f18d3975c39bccf864a9ad3f9f21bf2252fa87de8",
+  "digest": "08992d721a6ca083c4c6c1ff511dab4268d8a3ec4b4144991e57e6aa0b7fd4b1",
   "none": [
    "# lean-cc --compile-frozen (docs/DRIVER.md, *Frozen units*;",
    "# docs/LVCC-COMPILE.md, *Frozen units*; issue #242): a program elaborated",
@@ -1529,11 +1591,14 @@
    "\"$cc\" -pie main.c a.o -o linked -fvcc-frozen-record=a.o.vcc.json -fvcc-frozen-record=ol1.o.vcc.json --time-report=tr.jsonl > l1u.log 2>&1 \\\n&& ./linked && has -F '\"compilations\":3,' < tr.jsonl \\\n&& pass \"link: an unused valid frozen record is replayed and in the time report\" \\\n|| fail \"link: unused frozen record: $(head -c 300 tr.jsonl) $(tail -1 l1u.log)\"",
    "\"$cc\" -pie main.c a.o -o linked -fvcc-frozen-record=\"$2\" --time-report=tr.jsonl > \"$2.log\" 2>&1 \\\n&& fail \"link: $4 accepted\" \\\n|| { has \"$3\" < \"$2.log\" && has -F '\"compilations\":2,' < tr.jsonl \\\n&& pass \"link: $4: refused after its compilation, and in the time report\" \\\n|| fail \"link: $4: $(head -c 300 tr.jsonl) $(tail -1 \"$2.log\")\"; }; }",
    "if gcc -c main.c -o main.o 2>/dev/null && gcc main.o a.o -Wl,-z,lazy -o gcclinked 2>/dev/null; then",
-   "\"$cc\" -### -c -fno-pie main.c -o --compile-frozen > l0.log 2>&1 && has -F '\"-o\" \"--compile-frozen\"' < l0.log \\\n&& pass \"mode: --compile-frozen as an -o operand, not first, plans an ordinary compile with that output\" || fail \"mode: not first: $(tail -1 l0.log)\""
+   "\"$cc\" -### -c -fno-pie main.c -o --compile-frozen > l0.log 2>&1 && has -F '\"-o\" \"--compile-frozen\"' < l0.log \\\n&& pass \"mode: --compile-frozen as an -o operand, not first, plans an ordinary compile with that output\" || fail \"mode: not first: $(tail -1 l0.log)\"",
+   "# The completion trailer tests/run.sh checks (#773): each result line adds",
+   "py 'import json,sys; r=json.load(open(sys.argv[1])); r[\"config\"][\"codegen\"][\"debugPrefixMap\"]=[[\"/a\",\"/b\"]]; json.dump(r,open(sys.argv[2],\"w\"))' ol1.o.vcc.json ol1m.json",
+   "python3 -I -c 'import json, sys"
   ]
  },
  "tests/driver/frozen-kernel.sh": {
-  "digest": "143dfb184ee0a70e581324e503003c83a70d6506da4640ad213453915652b3bf",
+  "digest": "3b914d375dce0953714352bf75e944a5c132d11b6a54c07be427d0a7fd8268ed",
   "lean:tests/lean/FrozenKernelTests.lean": [
    "mod=$root/tests/lean/FrozenKernelTests.lean"
   ],
@@ -1547,11 +1612,12 @@
    "import re, sys",
    "[ \"$listed_ok\" = yes ] || fail \"frozen-kernel: cannot read fixtureDigests from FrozenKernelTests.lean\"",
    "pass \"frozen-kernel: the fixture's files are exactly those FrozenKernelTests.lean lists, with its digests\"",
-   "fail \"frozen-kernel: the fixture's files differ from FrozenKernelTests.lean's fixtureDigests: $(diff <(LC_ALL=C sort \"$out/listed.txt\") \"$out/actual.txt\" | head -5 | tr '\\n' ' ')\""
+   "fail \"frozen-kernel: the fixture's files differ from FrozenKernelTests.lean's fixtureDigests: $(diff <(LC_ALL=C sort \"$out/listed.txt\") \"$out/actual.txt\" | head -5 | tr '\\n' ' ')\"",
+   "# The completion trailer tests/run.sh checks (#773): the last line printed"
   ]
  },
  "tests/driver/image-ast.sh": {
-  "digest": "f79998869a9c66fffb92da3036334eeb001e49ca2d9c80aa394a33a4a04afa81",
+  "digest": "820f80f78727223c7ef75586d96a6ee9f9c5cf3c7694561412e37ec2100ce438",
   "none": [
    "# The AST-only image check (docs/design/IMAGE-CHECK.md section 6;",
    "# docs/LVCC-COMPILE.md, *Checking an image of frozen units*): lean-cc",
@@ -1611,11 +1677,12 @@
    "if unit p b.c pkg bo1.o -O1 && member bo1.o.vcc.json config.codegen.optLevel | has -x O1; then",
    "cat > lp/src/b.c <<'C'",
    "if unit lp a.c pkg la.o && unit lp b.c pkg lb1.o -O1 && member lb1.o.vcc.json config.codegen.optLevel | has -x O1 \\\n&& LC_ALL=C objdump -d lb1.o | has 'lea .*,8),'; then",
-   "py 'import sys; s=open(sys.argv[1]).read(); assert \"\\\"version\\\":5,\" in s; open(sys.argv[2],\"w\").write(s.replace(\"\\\"version\\\":5,\", \"\\\"version\\\":4,\", 1))' b.o.vcc.json bv4.json || fail \"setup: bv4.json\""
+   "# The completion trailer tests/run.sh checks (#773): each result line adds",
+   "py 'import sys; s=open(sys.argv[1]).read(); assert \"\\\"version\\\":6,\" in s; open(sys.argv[2],\"w\").write(s.replace(\"\\\"version\\\":6,\", \"\\\"version\\\":5,\", 1))' b.o.vcc.json bv5.json || fail \"setup: bv5.json\""
   ]
  },
  "tests/driver/probes.sh": {
-  "digest": "cb5945ae42c21553e565bb6ce2abf472b2109e9ff68ae4268f9e51b85e9e56d0",
+  "digest": "c6d64f8e0a64e68e18d27904bc8467937a6470d8e16150723d71ccae00a83b4a",
   "none": [
    "# Usage: tests/driver/probes.sh LEAN-CC OUTDIR",
    "printf 'int main(void) { return 0; }\\n' > \"$out/hello.c\"",
@@ -1625,11 +1692,12 @@
    "cat > \"$d/src/CMakeLists.txt\" <<'EOF'",
    "project(lean_cc_probe C)",
    "cat > \"$d/src/meson.build\" <<'EOF'",
-   "project('lean_cc_probe', 'c')"
+   "project('lean_cc_probe', 'c')",
+   "# The completion trailer tests/run.sh checks (#773): each result line adds"
   ]
  },
  "tests/driver/tooltables.sh": {
-  "digest": "51d9abb58c5c4389b89d5c2297747a782076a70b8fbbf222311f71ad64dcaedf",
+  "digest": "e3051f494dd3d51607a6a4f368566048e3a7946d42acf2beb0815c43be0c4fb1",
   "lean:tests/driver/ToolTables.lean": [
    "tables=$(cd \"$root\" && lake env lean --run tests/driver/ToolTables.lean) \\\n|| { fail \"cannot print the tables (tests/driver/ToolTables.lean)\"; echo \"---\"; echo \"$passes passed, $fails failed\"; exit 1; }"
   ],
@@ -1643,11 +1711,12 @@
    "# With Lake's artifact cache, the .olean files can be in the cache only;",
    "# LAKE_RESTORE_ARTIFACTS puts them in .lake/build, where `lake env lean`",
    "# loads them (as tests/regalloc-corpus.sh does).",
-   "if [ \"$arity\" != flag ] && [ -z \"$v\" ]; then fail \"$tool $name ($arity): no sample operand in tooltables.sh\"; continue; fi"
+   "if [ \"$arity\" != flag ] && [ -z \"$v\" ]; then fail \"$tool $name ($arity): no sample operand in tooltables.sh\"; continue; fi",
+   "# The completion trailer tests/run.sh checks (#773): each result line adds"
   ]
  },
  "tests/emit/smoke.sh": {
-  "digest": "8dc32d5e3c0cd23d0ab5da905659e55622847f580d7df508ee3244bb66b78d8e",
+  "digest": "dd7cfdf7b8fceadfe5940e82b6e8fa00b9a2fa2bed2df17830f1b44693e3ffa4",
   "module:VerifiedCC.Proof.Emit.Smoke": [
    "LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.Proof.Emit.Smoke >/dev/null",
    "printf 'import VerifiedCC.Proof.Emit.Smoke\\ndef main (a : List String) : IO Unit := VerifiedCC.Proof.Emit.Smoke.run a\\n' > \"$work/Main.lean\"",
@@ -1662,7 +1731,8 @@
    "gcc -no-pie -o \"$work/h-p\" tests/emit/harness.c \"$work/unit1p.o\"",
    "# regsSix, which uses every one (regs-shim.s puts sentinels there); and",
    "as --fatal-warnings tests/emit/regs-shim.s -o \"$work/regs-shim.o\"",
-   "gcc -no-pie -o \"$work/h-r\" tests/emit/regs-harness.c \"$work/regs.o\" \"$work/regs-shim.o\""
+   "gcc -no-pie -o \"$work/h-r\" tests/emit/regs-harness.c \"$work/regs.o\" \"$work/regs-shim.o\"",
+   "# One result line, then the completion trailer tests/run.sh checks (#773)."
   ]
  },
  "tests/lines/compare.py": {
@@ -1855,7 +1925,7 @@
   ]
  },
  "tests/regalloc-corpus.sh": {
-  "digest": "55c3981177135d9427f580c11263a7e7dd5fb842b1e647e8f2cab11ea04ef18d",
+  "digest": "17e432a7337a4b0049bb98ee32450afe0e85b310378ca731e3729f9ca52542fd",
   "module:Driver.Frontend": [
    "import Driver.Frontend"
   ],
@@ -1864,9 +1934,6 @@
   ],
   "module:VerifiedCC.Backend.X64.RegallocTests": [
    "import VerifiedCC.Backend.X64.RegallocTests"
-  ],
-  "module:VerifiedCC.Backend.X64.RegallocTests module:VerifiedCC.Backend.X64.DestructTests module:Driver.Frontend": [
-   "TMPDIR=\"$work\" lake env lean --run \"$work/Main.lean\" \"$work\""
   ],
   "module:VerifiedCC.Backend.X64.RegallocTests module:VerifiedCC.Backend.X64.DestructTests module:Driver.Frontend target:lean-cc": [
    "if ! build_log=$(LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.Backend.X64.RegallocTests VerifiedCC.Backend.X64.DestructTests Driver.Frontend lean-cc 2>&1); then"
@@ -1912,7 +1979,9 @@
    "# parameter, both outcomes (cond-conv.c), strict C17, through the lean-cc",
    "gcc -std=c17 -pedantic-errors -fsyntax-only tests/regalloc/cond-conv.c || { echo \"regalloc corpus: cond-conv.c is not strict C17\" >&2; exit 1; }",
    "gcc -no-pie -o \"$work/cond-conv\" tests/regalloc/host/condconv-main.c \"$work/cond-conv.o\"",
-   "echo \"regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c (42 20), zero-agg.c (0 10 11 6 6), cond-ptr.c (42 41 7 -1) and cond-conv.c (1 4294967299), both -std=c17, through lean-cc\""
+   "# notes, which tests/run.sh replays (#773).",
+   "# One result line, then the completion trailer tests/run.sh checks (#773).",
+   "echo \"PASS regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c (42 20), zero-agg.c (0 10 11 6 6), cond-ptr.c (42 41 7 -1) and cond-conv.c (1 4294967299), both -std=c17, through lean-cc\""
   ],
   "target:lean-cc": [
    ".lake/build/bin/lean-cc $opts -c tests/regalloc/tri2.c -o \"$work/$name.o\"",
@@ -1920,15 +1989,17 @@
    ".lake/build/bin/lean-cc -c tests/regalloc/zero-agg.c -o \"$work/zero-agg.o\"",
    ".lake/build/bin/lean-cc -std=c17 -c tests/regalloc/cond-ptr.c -o \"$work/cond-ptr.o\"",
    ".lake/build/bin/lean-cc -std=c17 -c tests/regalloc/cond-conv.c -o \"$work/cond-conv.o\""
+  ],
+  "module:VerifiedCC.Backend.X64.RegallocTests module:VerifiedCC.Backend.X64.DestructTests module:Driver.Frontend": [
+   "TMPDIR=\"$work\" lake env lean --run \"$work/Main.lean\" \"$work\" | sed 's/^regalloc corpus: /# regalloc corpus: /'"
   ]
  },
  "tests/run.sh": {
-  "digest": "d85b86d69934f468866b122af8fdc6ebfb864bfa746b3e4d84bb498f1053da86",
+  "digest": "633541ae5f0d5d6a7e4bf4593ebac8d88ab986c493737237c3083cb6dde24371",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
    "#        tests/run.sh --list",
-   "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py\"",
    "\"tracker: tests/tracker_test.py\"",
    "\"theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused\"",
    "\"visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)\"",
@@ -1965,14 +2036,11 @@
    "# --- The linked-image check end to end (tests/link-image.sh).",
    "# --- The benchmark scripts (offline; tests/bench-smoke.sh).",
    "# --- The emission smoke test (tests/emit/smoke.sh: the hand-built Mx",
-   "else fail \"emit smoke (tests/emit/smoke.sh): $(tail -3 \"$out/emit-smoke.log\")\"; fi",
    "# --- The line rows (tests/lines/run.sh, M11 D1b2): the rows of",
    "# --- lean-cc -g (tests/debug/run.sh, M11 D1b3a): the levels and DWARF",
    "#     C program compiled with it, run (tests/regalloc-corpus.sh).",
-   "else fail \"regalloc corpus (tests/regalloc-corpus.sh): $(tail -3 \"$out/regalloc-corpus.log\")\"; fi",
    "# --- Real builds with CC=lean-cc (milestone 5; tests/build-systems/run.sh):",
    "#     (PR 50's first review). Then its self-tests (selftest.sh).",
-   "fail \"tests/build-systems/$t.sh exited $trc: $(tail -3 \"$out/build-systems-$t.log\")\"; fi",
    "# The nightly long job runs in ci.yml's container, set up by the same step",
    "# (issue #573, docs/TOOLCHAIN.md). The lines from runs-on: through the",
    "import sys",
@@ -2029,7 +2097,6 @@
    "run_as_gcc() { # name exe: as gcc's program, or for trap.c killed by SIGILL",
    "\"$cc\" -c \"$f\" -o \"$o/lean.o\" && gcc \"$o/lean.o\" \"${env[@]}\" -o \"$o/lean-run\" \\\n&& run_as_gcc \"accept $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's\" \"$o/lean-run\" \\\n|| fail \"accept $n: lean-cc -c and gcc link\"",
    "# change, also at -O1, the level that selects them (others, memcpy.c",
-   "# fixture is PR 1b's), and float-arrays.c, whose floating element",
    "#include <string.h>",
    "\"$cc\" -c \"$f\" -o \"$o/lean.o\" && gcc \"$o/lean.o\" -o \"$o/lean-run\" \\\n&& check_run_err \"accept-libc $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's (stdout, stderr, exit)\" \"$o/lean-run\" \"$o\" \\\n|| fail \"accept-libc $n: lean-cc -c and gcc link\"",
    "elif objdump -r \"$o/lean.o\" > \"$o/relocs.txt\" 2>/dev/null; then",
@@ -2046,7 +2113,6 @@
    "# docs/design/SLICES.md, *Qualifiers*); hosted, so this one is checked,",
    "pass \"intake: calls of glibc's string.h, stdio.h and stdlib.h functions with const and restrict parameters are in the slice\"",
    "# code (the slice's ABI guidance, docs/design/SLICES.md) and return what",
-   "# elaboration (Driver/Refusal.lean), for the code its `expect:` line names.",
    "# A refused comparison names its operand type (Slice.lean, checkExpr), so",
    "PRE=\"$root/tests/intake/reject/string-init-volatile-designator.c:\" awk 'BEGIN { pre = ENVIRON[\"PRE\"] }",
    "else fail \"intake: string-init-volatile-designator.c: $(head -3 \"$e\" 2>/dev/null)\"; fi",
@@ -2151,7 +2217,6 @@
    "#     (tests/driver/frozen-kernel.sh, with the same tool).",
    "# Not a default target (lakefile.toml): built here once, for these tests only.",
    "fail \"tests/driver/$t.sh: lake build vcc-frozen-fixture failed: $(tail -3 \"$out/driver-frozen-fixture-build.log\")\"; continue; fi",
-   "fail \"tests/driver/$t.sh exited $trc: $(tail -3 \"$out/driver-$t.log\")\"; fi",
    "elif PATH=\"$out/badld:$PATH\" \"$cc\" -nostdlib \"$fx/a.c\" \"$fx/b.c\" \"$out/putchar.o\" -o \"$out/badimg\" 2>\"$out/badimg.err\"; then",
    "if TMPDIR=\"$out/mkt/tmp\" PATH=\"$out/mkt/bin:$PATH\" \"$cc\" -nostdlib -fvcc-require-image-check \"$fx/a.c\" \"$fx/b.c\" \"$out/putchar.o\" -o \"$out/mkt/free\" 2>\"$out/mkt/err\"; then",
    "if TMPDIR=\"$out/mkt/tmp\" \"$cc\" -nostdlib -fvcc-require-image-check \"$fx/a.c\" \"$fx/b.c\" \"$out/putchar.o\" -o \"$out/mkt/free\" 2>\"$out/mkt/err\" \\\n&& left=$(ls -A \"$out/mkt/tmp\") && [ -z \"$left\" ]; then",
@@ -2350,7 +2415,6 @@
    "if [ \"$r\" -ne 0 ]; then fail \"lake: the package's build (exit $r): $(grep -m1 -i error \"$lk/b1.log\")\"",
    "elif [ ! -s \"$fxo\" ]; then fail \"lake: the package built, but with no object $fxo\"",
    "elif ! LC_ALL=C readelf -SW \"$fxo\" 2>&1 | has -E '\\] \\.note\\.vcc\\.unit +NOTE '; then fail \"lake: the package's object has no .note.vcc.unit NOTE section (not lean-cc's)\"",
-   "elif ! python3 -I -c 'import sys; b = open(sys.argv[1], \"rb\").read(); fs = b[b.index(b\"vcc-unit-7\\x00\"):].split(b\"\\x00\"); sys.exit(0 if fs[8] == b\"pic2\" and fs[10] == b\"hidden\" else 1)' \"$fxo\" \\\n|| ! LC_ALL=C readelf -sW \"$fxo\" > \"$lk/fx.syms\" \\\n|| ! awk '$8 == \"vcc_lake_add\" || $8 == \"vcc_lake_dot\" { print $8, $5, $6 }' \"$lk/fx.syms\" | sort > \"$lk/fx.vis\" \\\n|| [ \"$(cat \"$lk/fx.vis\")\" != \"$(printf 'vcc_lake_add GLOBAL HIDDEN\\nvcc_lake_dot GLOBAL HIDDEN')\" ]; then",
    "fail \"lake: the object's note is not pic2 and hidden, or its definitions are not GLOBAL HIDDEN: $(tr '\\n' ' ' < \"$lk/fx.vis\" 2>/dev/null)\"",
    "lake_bg \"$lk/pkg/.lake/build/bin/lakefx\" > \"$lk/got.txt\"; run_rc=$?",
    "pass \"lake: the package builds with lean-cc for its extern_lib (given Lake's -c -o, the include pair and the exact leanc set), links under Lake, and its test passes\"",
@@ -2405,7 +2469,23 @@
    "--gate) [ \"$gate\" = 0 ] || { echo \"run.sh: --gate given twice; $usage\" >&2; exit 2; }; gate=1; shift ;;",
    "PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|VCC_GATE_ENV|PWD|OLDPWD|SHLVL|_|VCC_RUN_SH_SELFTEST) ;;",
    "echo \"run.sh --gate: not the gate's environment (VCC_GATE_ENV=${VCC_GATE_ENV:-unset}; other variables:${gate_extra:- none}): every area runs\" >&2",
-   "usage=\"usage: tests/run.sh [--gate] [--only AREA[,AREA...]] | tests/run.sh --list\""
+   "usage=\"usage: tests/run.sh [--gate] [--only AREA[,AREA...]] | tests/run.sh --list\"",
+   "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py\"",
+   "# fixture is PR 1b's), and float-arrays.c and float-quals.c, whose",
+   "sub_harness \"tests/driver/$t.sh\" \"$t\" \"$out/driver-$t.log\" \"$trc\" \"driver-$t\"",
+   "sub_harness \"tests/build-systems/$t.sh\" \"build-systems-$t\" \"$out/build-systems-$t.log\" \"$trc\" \"build-systems-$t\" notes",
+   "# elaboration (Driver/Refusal.lean), for the code its `expect:` line",
+   "# The va_copy of an environment's list (docs/C-SEMANTICS.md, c17-167) is",
+   "# The folded-remainder gate runs before BoolInit's (Driver/BoolInit.lean's",
+   "# The pattern the pinned frontend miscompiles (Driver/FrontendDefect.lean,",
+   "# ledger 173 F; docs/TRUST.md, Known frontend defects), refused at its",
+   "sub_harness \"emit smoke (tests/emit/smoke.sh)\" \"emit smoke\" \"$out/emit-smoke.log\" \"$erc\"",
+   "sub_harness \"regalloc corpus (tests/regalloc-corpus.sh)\" \"regalloc corpus\" \"$out/regalloc-corpus.log\" \"$rrc\" \"\" notes",
+   "elif ! python3 -I -c 'import sys; b = open(sys.argv[1], \"rb\").read(); fs = b[b.index(b\"vcc-unit-8\\x00\"):].split(b\"\\x00\"); sys.exit(0 if fs[8] == b\"pic2\" and fs[10] == b\"hidden\" else 1)' \"$fxo\" \\\n|| ! LC_ALL=C readelf -sW \"$fxo\" > \"$lk/fx.syms\" \\\n|| ! awk '$8 == \"vcc_lake_add\" || $8 == \"vcc_lake_dot\" { print $8, $5, $6 }' \"$lk/fx.syms\" | sort > \"$lk/fx.vis\" \\\n|| [ \"$(cat \"$lk/fx.vis\")\" != \"$(printf 'vcc_lake_add GLOBAL HIDDEN\\nvcc_lake_dot GLOBAL HIDDEN')\" ]; then",
+   "# otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that",
+   "else fail \"intake: va-copy-env.c: expected the va_copy refusal at line 11; got: $(grep -F -- '[slice.expr]' \"$e\" 2>/dev/null | head -3)\"; fi",
+   "f=\"$root/tests/intake/reject/va-copy-env.c\"; e=\"$out/reject-va-copy-env.c.err\"",
+   "pass \"intake: va-copy-env.c is refused at its va_copy, line 11 (slice.expr)\""
   ],
   "script:scripts/dep_pins.py": [
    "pins=$(cd \"$root\" && python3 -I scripts/dep_pins.py 2>&1); r=$?"
@@ -2440,17 +2520,11 @@
   "script:tests/driver/flags.sh script:tests/driver/tooltables.sh script:tests/driver/probes.sh script:tests/driver/ast-record.sh script:tests/driver/frozen-ast.sh script:tests/driver/image-ast.sh script:tests/driver/frozen-kernel.sh": [
    "for ts in \"$root/tests/driver/flags.sh\" \"$root/tests/driver/tooltables.sh\" \"$root/tests/driver/probes.sh\" \\\n\"$root/tests/driver/ast-record.sh\" \"$root/tests/driver/frozen-ast.sh\" \"$root/tests/driver/image-ast.sh\" \\\n\"$root/tests/driver/frozen-kernel.sh\"; do"
   ],
-  "script:tests/emit/smoke.sh": [
-   "if \"$root/tests/emit/smoke.sh\" > \"$out/emit-smoke.log\" 2>&1; then pass \"emit smoke: $(tail -1 \"$out/emit-smoke.log\")\""
-  ],
   "script:tests/lines/run.sh": [
    "\"$root/tests/lines/run.sh\" > \"$out/lines.log\" 2>&1; lrc=$?"
   ],
   "script:tests/link-image.sh": [
    "\"$root/tests/link-image.sh\" > \"$out/link-image.log\" 2>&1; lrc=$?"
-  ],
-  "script:tests/regalloc-corpus.sh": [
-   "if \"$root/tests/regalloc-corpus.sh\" > \"$out/regalloc-corpus.log\" 2>&1; then"
   ],
   "script:tests/visibility/run.sh": [
    "\"$root/tests/visibility/run.sh\" > \"$out/visibility.log\" 2>&1; vrc=$?"
@@ -2480,10 +2554,16 @@
   ],
   "script:tests/link-image/corrupt.py": [
    "printf '#!/usr/bin/env bash\\nset -e\\nreal=%s\\n\"$real\" \"$@\"\\nout=a.out; prev=\\nfor a in \"$@\"; do [ \"$prev\" = -o ] && out=$a; prev=$a; done\\n[ -e \"$out\" ] || exit 0\\npython3 -I %s \"$out\" \"$out.bad\" code main 6 && mv \"$out.bad\" \"$out\" && chmod +x \"$out\"\\n' \\\n\"$(command -v ld)\" \"$root/tests/link-image/corrupt.py\" > \"$out/badld/ld\"; chmod +x \"$out/badld/ld\""
+  ],
+  "script:tests/emit/smoke.sh": [
+   "\"$root/tests/emit/smoke.sh\" > \"$out/emit-smoke.log\" 2>&1; erc=$?"
+  ],
+  "script:tests/regalloc-corpus.sh": [
+   "\"$root/tests/regalloc-corpus.sh\" > \"$out/regalloc-corpus.log\" 2>&1; rrc=$?"
   ]
  },
  "tests/visibility/run.sh": {
-  "digest": "b989f845e2c26ef6528f2e7b57546f56f5eb7f33d995c496858fcff77d4e5643",
+  "digest": "69a5d978f2fe08976002a0443f83d533fda33f42b7b835174c9856c7a6746b10",
   "none": [
    "# Symbol visibility end to end (issue #245; docs/design/LINKING.md,",
    "# reference no unit defines). Run by tests/run.sh --only visibility.",
@@ -2495,7 +2575,8 @@
    "for name in lean_total thrd to_x total string thrd_go _lean_main; do",
    "# Lake's own, which tests/run.sh's lake area checks), PIE and eager;",
    "lp=$(cd \"$root\" && lean --print-prefix 2>/dev/null || true)",
-   "echo \"SKIP visibility: lld links: no Lean toolchain clang and ld.lld (lean --print-prefix)\""
+   "# The completion trailer tests/run.sh checks (#773): each result line adds",
+   "skip \"lld links: no Lean toolchain clang and ld.lld (lean --print-prefix)\""
   ],
   "target:lean-cc": [
    "cc=\"$root/.lake/build/bin/lean-cc\""

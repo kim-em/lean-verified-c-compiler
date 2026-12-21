@@ -142,8 +142,8 @@ theorem call_argsTy {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl fn
     (h : MRAt X G ρ m fl (.op (.call fn args fty gen) ty (kf :: ks)) n code r n') :
     ∃ pre dst callee sig vs, code = pre ++ [.instr (.call dst callee sig vs)] ∧ ArgsTy fl args.toList vs := by
   cases h with
-  | callVoid _ _ _ _ _ hty => exact ⟨_, _, _, _, _, rfl, hty⟩
-  | callVal _ _ _ _ _ hty => exact ⟨_, _, _, _, _, rfl, hty⟩
+  | callVoid _ _ _ _ _ hty _ => exact ⟨_, _, _, _, _, rfl, hty⟩
+  | callVal _ _ _ _ _ hty _ => exact ⟨_, _, _, _, _, rfl, hty⟩
 
 /-- With the flag, no call of a `double` argument matches code passing a
 binary32 value: both call constructors ask for `ArgsTy true`. -/

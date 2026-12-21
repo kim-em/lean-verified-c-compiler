@@ -425,8 +425,9 @@ the target of its simulation).
   `free` without effect on bytes, the environment's accesses checked
   against the reserved regions (the spike's `EnvBadAccess`,
   `envTop`, `StackReserved`). While it has control the environment may
-  change the free stack below its stack pointer and the bytes private to
-  it (`Flat.Scribble`, `FlatLayout.Private`: as `Target.Open.Private`,
+  change its share of the stack (`Flat.EnvFree`: the free stack below
+  its stack pointer and every pending call's argument window, outside
+  its live allocations) and the bytes private to it (`Flat.Scribble`, `FlatLayout.Private`: as `Target.Open.Private`,
   canonical bytes outside the stack and the 16 bytes below it, outside
   every symbol's extent and outside the environment's live allocations,
   which every state records, `FAct.heap` and the heap of a wait state,
@@ -640,7 +641,7 @@ the target of its simulation).
   memory source is an ordinary read before it) of exactly its width,
   and on success its step, `Step.vol`, is labelled with its `.vol` event,
   a failed one's, `Step.volWrong`, silent, to `.wrong`;
-  selection emits them by their fixed rules) and environment rules
+  selection emits them by their fixed rules) and environment steps
   (including the private bytes, the record of live allocations, the call
   in by address, `Mx.findByAddr`, and `envStep`), and the same writable
   bytes (`Mx.writable`, equal to `Cfg.writableB` for selected units).
@@ -826,9 +827,9 @@ placement of each of our sections is read from its start label
 (`ObjSection.start`, a local symbol kept in the symbol table); the
 foreign components are the image's other sections and symbols, opaque
 (`Link.opaquePiece`), with the arity of each foreign function our units
-call taken from our declarations (its count of INTEGER-class
-parameters, all of them in the current slice; for a variadic prototype,
-of its fixed parameters, not a call's arguments); `Link.link` gives `L`, and
+call taken from our declarations (`ImageCheck.protoOf`: its counts of
+INTEGER-class and SSE parameters and its result's class; for a variadic
+prototype, of its fixed parameters, not a call's arguments); `Link.link` gives `L`, and
 `LinkCheck.check L R` must pass, or `lean-cc` fails (PLAN.md, *Testing*,
 item 6). An independent disassembler (`objdump`) is compared with the
 asm library's decoder on our code. `check_initMem` and the code checks
@@ -927,9 +928,11 @@ Frontend.Typed ∧ Proof.Progress.Scoped`), under which lane A proves
 progress (`C.progress_units`); the safe-program corollary assumes `Safe`
 from every image-matching initial state (`ImageStart T units L s₀`). The pipeline checks between
 passes (`Compile.checkLowered`: `Typed`, `Scoped`, `Lc.Ok`;
-`Compile.checkLinearised`: lane D's `ShapeExtra` and the bridge's
-`progExtra`), internal errors that correctness assumes and totality owes
-(`total_of_passes`, docs/COMPLETENESS.md rows 6 to 9). The
+`Compile.checkLinearised`, after milestone 9's second prune,
+`Cfg.prune`: the back end's `ready`, for x86-64 lane D's `ShapeExtra`,
+then the bridge's `progExtra`, then the dynamic slots' discipline,
+`DynOk.checkUnit`), internal errors that correctness assumes and totality owes
+(`total_of_passes`, docs/COMPLETENESS.md rows 6 to 9a). The
 whole-program corollary is not stated yet: see *Open points*.
 
 In `VerifiedCCSpec/Correctness.lean` (lane G), stated over the trusted definitions
@@ -997,7 +1000,9 @@ final placement (relocation ranges, checked by `LinkCheck`), host
 limits.
 
 **Theorem 2 (refinement, separate compilation with foreign components:
-the primary form).**
+the primary form).** As first sketched; the statement is `RefinesAt`
+(`VerifiedCCSpec/Correctness.lean`), which differs as *As stated*, above,
+lists.
 
 ```lean
 theorem compile_refines (E : C.EnvSpec)
@@ -1354,15 +1359,16 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
 
 * ~~`Open.lts` and callbacks: the spike's lifting has one `envRet` label
   for every call in~~. Resolved (lane G, `Target/X64/Open.lean`): each
-  `callIn` pushes a return address of the environment's choice in foreign
-  code, recorded in its `env` frame, and `retOut` happens when control
-  reaches it. Calls in are by address, at the entries of `Open.ifaceOf`;
-  a static function's entry is at `Open.localLabel unitTag name`, which
-  lane E must use for its label.
+  call in (`Open.Step.callIn`) is to an address in our code (`OurCode`),
+  with a return address of the environment's choice (`ForeignRet`) in its
+  return slot, recorded in its `env` frame, and `retOut` happens when
+  control reaches it. Whether the address is a function the environment
+  may call is the source's (`C.CallInTarget`; elsewhere the call in is the
+  environment's violation, `C.EnvViolation`). A static function's label is
+  `Open.localLabel unitTag name`.
 * ~~The C semantics identifies callbacks by symbol name~~. Resolved (PR
   10's fourth review, lane G3): `C.Event.callIn` carries the callee's
-  address (`C.CallInTarget`), and so does `Open.Step.callIn` (the address
-  of the entry's label). Two units' escaped static functions of one name
+  address (`C.CallInTarget`), and so does `Open.Step.callIn`. Two units' escaped static functions of one name
   are two callees on both sides.
 * The environment's return address of a call in is not the address of
   an intercepted external (`I.ext`; `Open.ForeignRet`, lane G3, found by
@@ -1378,9 +1384,11 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   such a declaration, until decision 50's PR C2c, which left only the
   names (`Iface.extNames`). No width comes from the interface now: the
   ABI relation reads a call's arguments at the widths of the C event's
-  values (`Abi.AbiMatch`, `ArgsAt`). That a compiled call's
-  argument widths are its callee's declared parameter widths is the
-  lowering's and selection's (lanes A, D, E: the chain from the C call
+  values (`Abi.AbiMatch`, `ArgsAt`). That a compiled call passes each
+  argument at its C value's width (a fixed argument at its parameter's
+  declared type; a variadic call's trailing argument at its
+  default-promoted type, C17 6.5.2.2p7) is the lowering's and
+  selection's (lanes A, D, E: the chain from the C call
   through `Mx.callExt`'s `abiArgs`).
 * `Open.LinkLoaded` now asks a guard of at least a page
   (`Boundary.guard`, `Open.guardMin`; lane E's prologue probe) and
@@ -1391,10 +1399,10 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   `objsFit` is a Boolean of the linked program and the units, which the
   driver's link check runs (`ImageCheck.ifaceProblems`, given the C
   units' interface `CUnit.ifaceOfTagged` by `postLink`). Since
-  integration round 3 it also asks `Open.declsFit` (the declared
-  objects' foreign definitions aligned, inside one foreign data piece,
-  disjoint, and the externals inside foreign code; `Iface.objs` carries
-  the declarations' alignment), another such Boolean, for the layout's
+  integration round 3 it also asks `Open.declsFit` (its docstring lists
+  the checks; an object only sizeless declarations declare,
+  `Iface.objAligns`, has only its address's alignment checked), another
+  such Boolean, for the layout's
   symbol fields and `symsCovered` of the declared symbols.
 * The whole-program corollary (`Open.closedLTS` refines `C.closedLTS`)
   does not follow from Theorem 2 as sketched in section 4: the closed C
@@ -1551,11 +1559,10 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `emitCorrect_of_hyps` gives it from `EmitHyps`; `RetNotExt` became
     `Open.ForeignRet`'s second half (and is gone since PR C2c, above) and
     the guard size is `Open.Boundary.guard`. The `FlatLayout.WF` conjunct is a separate field
-    (`layout_wf`). Lane E's obligations need `RetW` at each call in: every
-    return of the function the environment calls has the width
-    `entriesOf` gives the entry (as first stated). Proved: see `RetW`
-    and `emitCorrect`;
-    as first planned, from the lowering's
+    (`layout_wf`). Lane E's obligations needed `RetW` at each call in
+    (every return of the function the environment calls at the width
+    `entriesOf` gave the entry), until decision 50's PR C2c (#558)
+    removed it; it was proved, as first planned, from the lowering's
     signature (`Lower.sigOf` of the C return type, whose width is
     `C.abiWidth`, as `Open.abiSig` takes it), `Lc.Ok`'s return check
     (`Stmt.check`), and linearisation and selection keeping the
@@ -1564,7 +1571,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Proof/Emit/Assemble.lean`, and `LinkGaps`, `Proof/Emit/PlacedLink.lean`,
     list them with their reasons). Derived: `TermInv.frame`,
     `CallPlaced` (`direct`, `indirect`, `noUndefInternal`, `guardRW`),
-    `ExtIntercepted.extInj`, `RetW`, and the
+    `ExtIntercepted.extInj`, and the
     link's `guard16`, `funcLabels`, `instrSized`, `zeroInert` (see
     `emitCorrect` for where each comes from; emission's checks,
     `unitChecks`, an internal error of `emit`, are a premise of
@@ -1572,12 +1579,12 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     stated (it now takes the interface premise `IfaceMx`, and
     `emitCorrect` derives these: see it):
     the interface `F` against the units (`ExtIntercepted.direct`,
-    `.indirect`, `EntryIface.entry`, and through `Open.objsFit` the
+    `.indirect`, and through `Open.objsFit` the
     declared objects of `symsCovered`) needs a premise relating `F` to
     `ms` in the chain's `emit_correct` (integration round 3: the premise
     `Proof.Emit.IfaceMx`, which `Main.iface_lower` proves from the
     lowering, lane A22, `Proof/Iface/Mx.lean`; `EntryIface.entry`, that a function the
-    layout finds at an address is placed there, is `findByAddr_entry_of`,
+    layout finds at an address is placed there, needs no such premise: it is `findByAddr_entry_of`,
     `Proof/Emit/LinkFacts.lean`, from the functions' labels); one base per section (`cover`)
     is now a premise of `LinkedFrom` and `EmitCorrectStatement`
     (lane E6, `BasesCover`); `StoreWritable` is
@@ -1648,7 +1655,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     theorem `Main.iface_lower`); `RetW` from
     `Lower.sigOf`, `Lc.Ok`'s return check and `ProgOk.rets` (on
     m3-integrate2, `EmitGaps.retW` is `Proof.Emit.retW_of_progOk`, from
-    `ProgOk.rets` and selection's returns, `Proof/Emit/RetW.lean`; the
+    `ProgOk.rets` and selection's returns, `Proof/Emit/RetW.lean`, until
+    PR C2c, #558; the
     entries' widths against `entriesOf`, `EmitGaps.entry`, were
     `entry_of_iface`; `EmitGaps` has no such field today, and a
     function's placement is `findByAddr_entry_of`).

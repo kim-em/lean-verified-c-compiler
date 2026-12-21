@@ -13,10 +13,12 @@ The `jmp` field of `EmitSim` (`Correct.lean`), from the edge's sequence
 (`placed_from`, `Placement.lean`) and run in the open process
 (`OpenRun.lean`).
 
-* **Runs ending in a jump** (`oreach_of_seqJump`, `ev_of_seqJump`): the
-  open-process versions of `reach_of_seqJump`. A run whose first
+* **Runs ending in a jump** (`oreach_of_seqJumpA`, `ev_of_seqJumpA`):
+  placed straight-line code followed by a jump runs in the open
+  process to the jump's end states, with every access granted avoiding the volatile ranges (`SeqWpA`, `JumpWpA`; issue
+  #998). A run whose first
   directive is an instruction completes the source step whatever state
-  the jump lands in (`OSteps`: the first step taken explicitly, so the
+  the jump lands in (`OStepsIn`: the first step taken explicitly, so the
   landing state may even equal the start, as for a block jumping to
   itself).
 * **What the edge leaves** matches the source's next state
@@ -50,27 +52,27 @@ open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 Verifi
 
 section Runs
 
-variable {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap}
+variable {I : Open.Image} {R : List (Nat × Nat)} {ctl : List Open.Ctl} {h : Open.Heap}
 
-/-- The open process takes a quiet step from the running state `s`, and
-every step is quiet and leads to the permitted fault or to a running
-state with the same boundary satisfying `P`. -/
-def OSteps (I : Open.Image) (ctl : List Open.Ctl) (h : Open.Heap) (P : MachineState → Prop)
-    (s : MachineState) : Prop :=
-  (∀ l t', Open.Step I (.run s ctl h) l t' → Quiet l ∧ (t' = .fault ∨ ∃ s', t' = .run s' ctl h)) ∧
+/-- The open process takes a step from the running state `s`, and every
+step is quiet in the ranges `R` and leads to the permitted fault or to a
+running state with the same boundary satisfying `P`. -/
+def OStepsIn (I : Open.Image) (R : List (Nat × Nat)) (ctl : List Open.Ctl) (h : Open.Heap)
+    (P : MachineState → Prop) (s : MachineState) : Prop :=
+  (∀ l t', Open.Step I (.run s ctl h) l t' → QuietIn R l ∧ (t' = .fault ∨ ∃ s', t' = .run s' ctl h)) ∧
   (∀ l s', Open.Step I (.run s ctl h) l (.run s' ctl h) → P s') ∧
   (∃ l t', Open.Step I (.run s ctl h) l t')
 
-/-- One instruction of the open process, as `OReach.instr`, with its step
-explicit. -/
-theorem OSteps.instr {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {s : MachineState} {F : Fault → Prop}
+/-- One instruction of the open process, as `OReachIn.instrA`, with its
+step explicit. -/
+theorem OStepsIn.instrA {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {s : MachineState} {F : Fault → Prop}
     (hG : ExeGood I.base) (hk : OInstrAt I ctl k i) (hpc : s.pc = I.base.exe.addrOf k)
     (hF : ∀ f, F f → GuardFault I.base s.data.dmem f ∧ StackInstr i)
     (hw : letI := I.base.exe.labels; letI := I.base.exe.resolver
-      WpF I.base s.data.dmem F P
+      WpA I.base s.data.dmem (SpanAvoid R) F P
         (Directive.interp (.instr i) s.data ⟨s.pc, I.base.exe.addrOf (k + 1)⟩
           (fun d => .done ⟨d, I.base.exe.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
-    OSteps I ctl h P s := by
+    OStepsIn I R ctl h P s := by
   obtain ⟨c, hc, hi, hz, -⟩ := hk.at_.at_
   have hstep : Executable.step I.base.exe s .done = (letI := I.base.exe.labels; letI := I.base.exe.resolver
       Directive.interp (.instr i) s.data ⟨s.pc, I.base.exe.addrOf (k + 1)⟩
@@ -81,13 +83,13 @@ theorem OSteps.instr {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {s
   have hnr : ¬ Open.InnerRet ctl s.pc := hpc ▸ hk.notRet
   have hst (hs : StackInstr i) : StackAccessAt I.base s.pc := hpc ▸ stackAccess_at hG hk.at_ hs
   refine ⟨fun l t' ht => ?_, fun l s' ht => ?_, ?_⟩
-  · obtain ⟨hl, h'⟩ := open_steps_all hours hnr hw l t' ht
+  · obtain ⟨hl, h'⟩ := open_steps_allA hours hnr hw l t' ht
     refine ⟨hl, ?_⟩
     rcases h' with h' | ⟨f, hf, hn, rfl⟩ | ⟨s', h1, _⟩
     · exact Or.inl h'
     · exact absurd ⟨(hF f hf).1, (hst (hF f hf).2).fault _ _⟩ hn
     · exact Or.inr ⟨s', h1⟩
-  · obtain ⟨-, h'⟩ := open_steps_all (h := h) hours hnr hw l _ ht
+  · obtain ⟨-, h'⟩ := open_steps_allA (h := h) hours hnr hw l _ ht
     rcases h' with h' | ⟨_, _, _, h'⟩ | ⟨s'', h1, h2⟩
     · cases h'
     · cases h'
@@ -95,7 +97,7 @@ theorem OSteps.instr {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {s
   · obtain ⟨o, ho⟩ := Out.exists (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done)
     obtain ⟨accs, ho⟩ := ho.outA
     have hsz : Fetch I.base s.pc := hpc ▸ fetch_at hG hk.at_
-    have := WpF.out hw ho.out
+    have := WpF.out hw.1 ho.out
     match o, this with
     | .next s', _ => exact ⟨_, _, .exec hours hnr hsz ho⟩
     | .fault f, h' =>
@@ -109,9 +111,10 @@ variable {σ : Type} {EM : Abi.X64Event → List C.Event → Prop} {S : LTS σ C
 
 /-- An explicit first step, then a run whose end states complete the
 source step: the `Ev` of the start state. -/
-theorem ev_of_osteps (hq : ∀ {l}, Quiet l → LblBy EM l []) {Q : MachineState → Prop} {n : Nat} {t : MachineState}
+theorem ev_of_osteps (hq : ∀ {l}, QuietIn R l → LblBy EM l []) {Q : MachineState → Prop} {n : Nat}
+    {t : MachineState}
     (hQ : ∀ t, Q t → ∃ s', Plus S s₀ [] s' ∧ M (.run t ctl h) s')
-    (hs : OSteps I ctl h (OReach I ctl h Q n) t) : Ev EM (Open.lts I) S M s₀ (n + 1) (.run t ctl h) := by
+    (hs : OStepsIn I R ctl h (OReachIn I R ctl h Q n) t) : Ev EM (Open.lts I) S M s₀ (n + 1) (.run t ctl h) := by
   refine ⟨fun hf => by simp [Open.lts] at hf, fun _ => .inl ?_, fun l t' hst => ?_⟩
   · obtain ⟨l, t', ht'⟩ := hs.2.2; exact ⟨l, t', ht'⟩
   · obtain ⟨hl, ht'⟩ := hs.1 l t' hst
@@ -124,8 +127,8 @@ theorem ev_of_osteps (hq : ∀ {l}, Quiet l → LblBy EM l []) {Q : MachineState
 
 end Ev
 
-theorem OSteps.oreach {Q : MachineState → Prop} {n : Nat} {s : MachineState}
-    (hs : OSteps I ctl h (OReach I ctl h Q n) s) : OReach I ctl h Q (n + 1) s :=
+theorem OStepsIn.oreach {Q : MachineState → Prop} {n : Nat} {s : MachineState}
+    (hs : OStepsIn I R ctl h (OReachIn I R ctl h Q n) s) : OReachIn I R ctl h Q (n + 1) s :=
   .step hs.1 hs.2.1 hs.2.2
 
 /-- The jump `c` at index `k`, an instruction, of runnable placed code. -/
@@ -142,33 +145,36 @@ theorem jump_at (hG : ExeGood I.base) {j : Nat} {pre : List (Kraken.Sized Direct
   · rw [hi] at hi'; cases hi'; exact hk
   · have := hG.instrSized c (List.mem_of_getElem? hc) i hi; omega
 
-/-- **Straight-line code, then a jump, in the open process** (fault-free). -/
-theorem oreach_of_seqJump {J : MachineState → Prop} (hG : ExeGood I.base)
+/-- **Straight-line code, then a jump, in the open process**, every
+access granted avoiding the ranges `R` (`SeqWpA`, `JumpWpA`). -/
+theorem oreach_of_seqJumpA {J : MachineState → Prop} (hG : ExeGood I.base)
     (pre : List (Kraken.Sized Directive)) (c : Kraken.Sized Directive) {i : _root_.Instr} (hi : c.directive = .instr i)
     (j : Nat) (s : MachineState) (hP : PlacedAt I.base j (pre ++ [c])) (hR : ORunnable I ctl j (pre ++ [c]))
     (hpc : s.pc = I.base.exe.addrOf j)
-    (hw : SeqWp I.base (fun _ => False) (JumpWp I.base (fun _ => False) (I.base.exe.addrOf (j + pre.length)) c J)
+    (hw : SeqWpA I.base (fun _ => False) (SpanAvoid R)
+      (JumpWpA I.base (fun _ => False) (SpanAvoid R) (I.base.exe.addrOf (j + pre.length)) c J)
       (I.base.exe.addrOf j) pre s.data) :
-    OReach I ctl h J (pre.length + 1) s := by
+    OReachIn I R ctl h J (pre.length + 1) s := by
   obtain ⟨hk, hc⟩ := jump_at hG hi hP hR
-  refine (oreach_of_seqWp (ctl := ctl) (h := h) hG pre j s hP.append.1 hR.append.1 hpc hw).trans
+  refine (oreach_of_seqWpA (ctl := ctl) (h := h) hG pre j s hP.append.1 hR.append.1 hpc hw).trans
     fun t ⟨htpc, hJ⟩ => ?_
-  refine OSteps.oreach (OSteps.instr (h := h) (P := OReach I ctl h J 0) (F := fun _ => False) hG hk htpc
+  refine OStepsIn.oreach (OStepsIn.instrA (h := h) (P := OReachIn I R ctl h J 0) (F := fun _ => False) hG hk htpc
     (fun f hf => hf.elim) ?_)
   rw [← hi, htpc, ← addrOf_succ_eq hc]
-  exact WpF.mono (fun _ h => .done h) hJ
+  exact WpA.mono (fun _ h => .done h) hJ
 
 /-- **Code starting with an instruction and ending in a jump completes a
-source step**, wherever the jump lands. -/
-theorem ev_of_seqJump {σ : Type} {EM : Abi.X64Event → List C.Event → Prop} {S : LTS σ C.Event}
-    {M : Open.OState → σ → Prop} {s₀ : σ} (hq : ∀ {l}, Quiet l → LblBy EM l [])
+source step**, wherever the jump lands, every access granted avoiding the
+ranges `R`. -/
+theorem ev_of_seqJumpA {σ : Type} {EM : Abi.X64Event → List C.Event → Prop} {S : LTS σ C.Event}
+    {M : Open.OState → σ → Prop} {s₀ : σ} (hq : ∀ {l}, QuietIn R l → LblBy EM l [])
     {J : MachineState → Prop} (hG : ExeGood I.base)
     (c0 : Kraken.Sized Directive) {i0 : _root_.Instr} (hi0 : c0.directive = .instr i0)
     (rest : List (Kraken.Sized Directive)) (c : Kraken.Sized Directive) {i : _root_.Instr} (hi : c.directive = .instr i)
     (j : Nat) (s : MachineState) (hP : PlacedAt I.base j (c0 :: rest ++ [c]))
     (hR : ORunnable I ctl j (c0 :: rest ++ [c])) (hpc : s.pc = I.base.exe.addrOf j)
-    (hw : SeqWp I.base (fun _ => False)
-      (JumpWp I.base (fun _ => False) (I.base.exe.addrOf (j + 1 + rest.length)) c J)
+    (hw : SeqWpA I.base (fun _ => False) (SpanAvoid R)
+      (JumpWpA I.base (fun _ => False) (SpanAvoid R) (I.base.exe.addrOf (j + 1 + rest.length)) c J)
       (I.base.exe.addrOf j) (c0 :: rest) s.data)
     (hQ : ∀ t, J t → ∃ s', Plus S s₀ [] s' ∧ M (.run t ctl h) s') :
     ∃ n, Ev EM (Open.lts I) S M s₀ n (.run s ctl h) := by
@@ -180,13 +186,13 @@ theorem ev_of_seqJump {σ : Type} {EM : Abi.X64Event → List C.Event → Prop} 
     · rw [hi0] at hi'; cases hi'; exact hk
     · have := hG.instrSized c0 (List.mem_of_getElem? hc0) i0 hi0; omega
   have hnext := addrOf_succ_eq hc0
-  simp only [SeqWp, Step1] at hw
+  simp only [SeqWpA, Step1A] at hw
   rw [hnext] at hw
   refine ⟨_, ev_of_osteps hq (n := rest.length + 1) hQ
-    (OSteps.instr (h := h) (P := OReach I ctl h J (rest.length + 1)) (F := fun _ => False) hG hk hpc
+    (OStepsIn.instrA (h := h) (P := OReachIn I R ctl h J (rest.length + 1)) (F := fun _ => False) hG hk hpc
       (fun f hf => hf.elim) ?_)⟩
   rw [← hi0, hpc]
-  exact WpF.mono (fun t ht => oreach_of_seqJump hG rest c hi (j + 1) t hP' hR' ht.1 ht.2) hw
+  exact WpA.mono (fun t ht => oreach_of_seqJumpA hG rest c hi (j + 1) t hP' hR' ht.1 ht.2) hw
 
 end Runs
 
@@ -350,6 +356,17 @@ structure TermInv (E : ECtx) : Prop where
 
 /-! ## `jmp` -/
 
+/-- With `rsp` at the activation's frame, every access between `rsp`
+and the frame's end is in the stack, so avoids the volatile ranges. -/
+theorem frameAv_at {E : ECtx} (hP : Placed E) {a : Mx.Act} (hok : FrameOK E a) {d : MachineData}
+    (hsp : (d.regs.get64 .rsp).toNat = a.sp) : FrameAv (SpanAvoid E.X.volRanges) d (fctx E a).fr := by
+  have hsz : a.frame.size = (fctx E a).fr.size := by rw [hok.2.1, frameOf_size]; rfl
+  have hin := hok.2.2.2
+  intro lo n h1 h2 acc e1 e2
+  rw [hsp] at h1 h2
+  exact hP.spanAvoid_stack (by have := hin.1; omega)
+    (by have := hin.2.1; have := hin.2.2.1; unfold Mx.Act.sp at h1 h2; omega)
+
 /-- **`jmp` at the terminator's body position**: the edge's moves and the
 jump run to the target block's first body position, matching the
 source's `jmp` step. -/
@@ -430,7 +447,7 @@ theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineS
   have hargv : ∀ v ∈ e.args, v ∈ a.fn.vregs := fun v hv =>
     vreg_of_term hbm (by rw [hterm]; exact hv)
   have hparv : ∀ v ∈ b'.params, v ∈ a.fn.vregs := fun v hv => vreg_of_param hbm' hv
-  have hw := seq_edge (I := E.I.base) (F := fun _ => False) (c := c) (e := e) (xs := xs)
+  have hw := seq_edge (I := E.I.base) (F := fun _ => False) (Av := SpanAvoid E.X.volRanges) (c := c) (e := e) (xs := xs)
     (P0 := E.I.base.exe.addrOf (j + 1 + rest.length))
     (J := fun t => ∃ d, EdgePost c.toFCtx s.data d ((c.params e.target).zip e.args) xs ∧
       t = ⟨{ d with regs := d.regs.set64 .r11 (@Kraken.label! E.I.base.exe.labels (blockLabel c.o c.fi e.target)).toBitVec },
@@ -451,11 +468,11 @@ theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineS
         (by rw [hcpar, List.map_fst_zip (by omega)]; exact hnd) (fun q hq => hparv _ (hmemz q hq).1)
       rw [hcfr]; exact this)
     (by rw [hcfr]; exact edge_fits (c := fctx E a) (f := a.fn) rfl hbm he (c.params e.target))
-    (by rw [hcfr]; exact hFr)
+    (by rw [hcfr]; exact hFr) (by rw [hcfr]; exact frameAv_at hP hrest.frameOK hsp)
     (fun d hd => ⟨d, hd, rfl⟩)
   rw [← hXdef] at hX
   rw [hX] at hw
-  refine Or.inr (ev_of_seqJump (fun h => ECtx.quiet h) hP.good c0 hi0 rest ⟨jmpR .r11, dirSize (jmpR .r11)⟩ rfl j s hplj hrunj
+  refine Or.inr (ev_of_seqJumpA (fun h => ECtx.quiet h) hP.good c0 hi0 rest ⟨jmpR .r11, dirSize (jmpR .r11)⟩ rfl j s hplj hrunj
     (by rw [hpc]; rfl) hw ?_)
   rintro t ⟨d, hd, rfl⟩
   refine ⟨_, hstep, ?_⟩
@@ -608,7 +625,10 @@ theorem simAt_trap_body {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
   cases hst with
   | exec _ _ _ ho => cases hout _ ho.out
   | guard _ _ _ ho hg => cases hout _ ho.out; simp [GuardFault] at hg
-  | trap => exact .inl ⟨[], _, ECtx.quiet (memLabel_quiet ..), hsrc, trivial⟩
+  | trap _ _ _ ho =>
+    have hA : AccA (E.I.base.perms s.data.dmem) (SpanAvoid E.X.volRanges) (Executable.step E.I.base.exe s .done) := by
+      rw [hstep]; simp only [AccA]; exact fun _ => trivial
+    exact .inl ⟨[], _, ECtx.quiet (memLabel_quietIn _ _ _ (AccA.out hA ho)), hsrc, trivial⟩
   | hwFault _ _ _ ho _ hne => cases hout _ ho.out; exact absurd rfl hne
   | unimpl _ _ _ ho => cases hout _ ho.out
   | callOut h1 => exact absurd hours h1
@@ -643,7 +663,7 @@ theorem emitSim_br {E : ECtx} (hP : Placed E)
   intro s ctl h a w c x y e₁ e₂ stk m hm
   cases hr : Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m w y with
   | ok v => exact hok s ctl h a w c x y e₁ e₂ stk m v hm hr
-  | wrong => exact simAt_br_wrong (by rw [hP.ord]; exact hr)
+  | wrong => exact simAt_br_wrong (readOp_ord_wrong hr)
   | stuck => exact absurd hr (hnst s ctl h a w c x y e₁ e₂ stk m hm)
 
 end VerifiedCC.Proof.Emit

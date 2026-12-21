@@ -187,7 +187,7 @@ theorem callStep_internal {L : Linked} {E : EnvSpec} {log : List Event} {r : REx
     rw [hk] at hk'; cases hk'
 /-- The block a parameter `p` gets, allocated in `m`. -/
 abbrev paramAlloc (L : Linked) (a : Act) (m : Mem) (p : Param) (n : Nat) : Mem × BlockId :=
-  m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)
+  m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false
 
 /-- **Binding one integer parameter**: a fresh block, holding the
 argument converted to the parameter's type. -/
@@ -233,7 +233,8 @@ theorem step_retInternal {L : Linked} {E : EnvSpec} {log : List Event} {v : Val}
   | retIndetUB h => exact absurd hpass h
   | retOut hne => exact absurd rfl (hne _ _ _ _ _)
   | retOutUB hne => exact absurd rfl (hne _ _ _ _ _)
-  | retOutShareUB hne => exact absurd rfl (hne _ _ _ _ _)
+  | retOutShareUB hne | retOutMem hne | retOutMemMissing hne | retOutMemShareUB hne | retOutMemMissingShareUB hne
+    | retOutMemGone hne => exact absurd rfl (hne _ _ _ _ _)
   | retNoreturnUB h => exact absurd h hnr
 
 theorem exec_retInternal {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {v : Val} {k : Cont}
