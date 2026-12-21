@@ -4276,6 +4276,15 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
+# alloca-redeclaration.c is refused by an error at the call (line 9), not
+# the declaration (line 8), and not by the profile class alloca: the
+# frontend's refusal of the use comes first (lean-c-frontend#482).
+e="$out/reject-alloca-redeclaration.c.err"
+if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
+   && has -E -- "alloca-redeclaration\.c:9:[0-9]+: error: .*\[unsupported\.builtin-redeclaration\]$" < "$e" \
+   && ! has -F -- "[profile.alloca]" < "$e"; then
+  pass "intake: alloca-redeclaration.c is refused by an error at the call, not by profile.alloca"
+else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
 # knr-later-proto.c's refusal names the merged-prototype restriction.
 e="$out/reject-knr-later-proto.c.err"
 if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
