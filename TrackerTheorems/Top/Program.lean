@@ -325,7 +325,7 @@ omit F in
 /-- The image's placement facts name only the startup blocks of the
 symbols. -/
 theorem pins_below {o : Compile.Opts} (L : VerifiedCC.Target.Link.Linked) :
-    ∀ c ∈ pins Target.x86_64_linux [(o, program)] L,
+    ∀ c ∈ pins [(o, program)] (linkedOf program o) L,
       PtrBelow ((linkedOf program o).syms.length + (linkedOf program o).strs.length) c.p ∧
         PtrBelow ((linkedOf program o).syms.length + (linkedOf program o).strs.length) c.q := by
   intro c hc
@@ -337,25 +337,26 @@ theorem pins_below {o : Compile.Opts} (L : VerifiedCC.Target.Link.Linked) :
   have hlt := (List.mem_zipIdx hsb).2.1
   rw [Linked.statics_length] at hlt
   refine ⟨?_, trivial⟩
-  show b < (srcOf Target.x86_64_linux [(o, program)]).syms.length + (srcOf Target.x86_64_linux [(o, program)]).strs.length
+  show b < (linkedOf program o).syms.length + (linkedOf program o).strs.length
   omega
 
 open VerifiedCC.Target in
 /-- **From every initial state matching the loaded image**, no undefined
 behaviour, and every behaviour has the outcome `Common.Outcome output`. -/
-theorem image_outcome {o : Compile.Opts} {bases : List (List Nat)} {foreign : List Link.Component}
+theorem image_outcome {o : Compile.Opts} {bases : List (List Nat)} {commons : List (Label × Nat)}
+    {foreign : List Link.Component}
     {envRet : Label} {L : Link.Linked} {st : Link.Linked.Stack} {s₀ : MachineState} {A : Nat → Prop}
     {c₀ : C.State × List C.Event} {prof : Link.Profile}
-    (hL : LinkedFrom Compile.compileObj [(o, program)] bases foreign envRet L prof)
+    (hL : LinkedFrom Compile.compileObj [(o, program)] bases commons foreign envRet L prof)
     (hld : Open.LinkLoaded L st (ifaceOf Target.x86_64_linux [(o, program)]) s₀ prof)
-    (hs : ImageStart Target.x86_64_linux [(o, program)] L s₀ c₀) :
+    (hs : ImageStart [(o, program)] (linkedOf program o) L s₀ c₀) :
     Safe (C.openLTS (linkedOf program o) (env A)) c₀ ∧
       ∀ b, Behaves (C.openLTS (linkedOf program o) (env A)) c₀ b → Outcome output b := by
   obtain ⟨hwf, hlog, m, hm, hi, hst⟩ := hs
   rcases hst with ⟨-, hs⟩ | ⟨hno, -⟩
   · rcases c₀ with ⟨s, lg⟩
     simp only at hs hlog; subst hs; subst hlog
-    have hcs : ∀ c ∈ pins Target.x86_64_linux [(o, program)] L ++ m.constraints,
+    have hcs : ∀ c ∈ pins [(o, program)] (linkedOf program o) L ++ m.constraints,
         PtrBelow F.blocks c.p ∧ PtrBelow F.blocks c.q := by
       intro c hc
       rw [hm.constraints, List.append_nil] at hc
@@ -367,9 +368,13 @@ theorem image_outcome {o : Compile.Opts} {bases : List (List Nat)} {foreign : Li
 /-- **The full description, for the machine code**: as `MachineSpecOf`,
 with the outcome `Common.Outcome output` for the fact. -/
 theorem machine_run : MachineSpecOf program (Outcome output) := by
-  intro o prof bases foreign envRet L st s₀ A _ hL hld hfp
-  obtain ⟨c₀, hst, hb⟩ := compile_safe prof (env A) [(o, program)] bases foreign envRet L st s₀ hL (F.wf o)
-    hld hfp fun _ hc => (image_outcome F hL hld hc).1
+  intro o prof bases commons foreign envRet L st s₀ A _ hL
+  have h := srcAt_of_linkedFrom hL Target.x86_64_linux
+  intro S F' hld hfp
+  simp only [S, F', h] at hld hfp ⊢
+  have hs := compile_safe prof (env A) [(o, program)] bases commons foreign envRet L st s₀ hL (h ▸ F.wf o)
+  simp only [h] at hs
+  obtain ⟨c₀, hst, hb⟩ := hs hld hfp fun _ hc => (image_outcome F hL hld hc).1
   refine ⟨c₀, hst, fun bt hbt => ?_⟩
   obtain ⟨bs, hbs, hrel⟩ := hb bt hbt
   exact ⟨bs, hbs, (image_outcome F hL hld hst).2 bs hbs, hrel⟩
