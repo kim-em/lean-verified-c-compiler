@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Revcast.MainFacts
-import TrackerTheorems.Revcast.Model
+import TrackerTheorems.Revcast.ScanSt
 import TrackerTheorems.Logic.Call1
 import TrackerTheorems.Logic.Internal
 import TrackerTheorems.Logic.Observed

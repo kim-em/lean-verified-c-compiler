@@ -251,8 +251,9 @@ import TrackerTheorems.Roman.Whole
 import TrackerTheorems.Roman.Theorem
 import TrackerTheorems.Roman.Machine
 import TrackerTheorems.Revcast.Program
+import TrackerTheorems.Revcast.Model
+import TrackerTheorems.Revcast.Math
 import TrackerTheorems.Revcast.Spec
-import TrackerTheorems.Revcast.Output
 import TrackerTheorems.Revcast.Start
 import TrackerTheorems.Revcast.Body
 import TrackerTheorems.Revcast.Link
@@ -260,7 +261,7 @@ import TrackerTheorems.Revcast.RvFacts
 import TrackerTheorems.Revcast.Rv
 import TrackerTheorems.Revcast.RvCall
 import TrackerTheorems.Revcast.MainFacts
-import TrackerTheorems.Revcast.Model
+import TrackerTheorems.Revcast.ScanSt
 import TrackerTheorems.Revcast.MainInv
 import TrackerTheorems.Revcast.Scan
 import TrackerTheorems.Revcast.Main

@@ -19,7 +19,7 @@ import TrackerTheorems.Revcast.MainInv
 
 By induction on the passes left (`scan_loop`): before pass `i ≤ 30`,
 with `MInv`, `text` holds the bytes `(scanSt i).2`, `i` holds `i` and
-`start` holds `(scanSt i).1` (`Model.lean`). The pass's first statement
+`start` holds `(scanSt i).1` (`ScanSt.lean`). The pass's first statement
 (`exec_sepIf`) reverses the word ending at a separator (`exec_rvCall`;
 it has at least 2 bytes, `scanSt_len`) and sets `start`, leaving the
 state `scanSt (i + 1)` but for `i`; its second breaks out of the loop
