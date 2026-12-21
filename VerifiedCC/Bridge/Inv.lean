@@ -296,13 +296,17 @@ not, and it places every slot instance, which `MemInv` asks to be of
 positive size. (The lowering produces such units; COMPILER-ARCH.md 3.3.)
 Until milestone 9's PR 4b, also no dynamic allocation form (`static`:
 no declared dynamic slot, no `dynAlloc` or `alloca`, no return with a
-nonempty `first`). PR 4b discharges it. -/
+nonempty `first`). PR 4b discharges it. Until varargs-defs 1a-ii, also
+no variadic function (`plain`: the flat machine has no arm for a
+variadic entry yet; `Main.progOk_of_pipeline` discharges it from the
+slice's refusal of variadic definitions, `Proof.Lower.vaOf_typed`). -/
 structure ProgOk (gs : List Cfg.Unit) : Prop where
   ok : ∀ g ∈ gs, Cfg.Ok g
   slotPos : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ d ∈ fn.slots, 0 < d.size
   calls : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → ∀ i ∈ blk.body, CallTyped i
   rets : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → RetTyped fn blk.term
   static : StaticProg gs
+  plain : ∀ u fn, (u, fn) ∈ funcsOf gs → fn.va = none
 
 /-- The code of a running activation has no dynamic allocation form
 (`ProgOk.static`). -/

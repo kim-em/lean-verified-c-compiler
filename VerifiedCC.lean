@@ -191,6 +191,7 @@ import VerifiedCC.Proof.Emit.Place
 import VerifiedCC.Proof.Emit.FrameFacts
 import VerifiedCC.IR.Expr.Sem
 import VerifiedCC.IR.Instr.Sem
+import VerifiedCC.IR.VaEntry
 import VerifiedCC.IR.Lc.Sem
 import VerifiedCC.IR.Lc.SemTests
 import VerifiedCC.IR.Lc.SemTestsEnvMem
@@ -403,6 +404,8 @@ import VerifiedCC.Proof.Lower.ProgressCodeOK
 import VerifiedCC.Proof.Lower.Progress
 import VerifiedCC.Proof.Lower.SimCallSig
 import VerifiedCC.Proof.Lower.SimCallFacts
+import VerifiedCC.Proof.Lower.SimCallVa
+import VerifiedCC.Proof.Lower.VaDepsTests
 import VerifiedCC.Proof.Lower.SimCall
 import VerifiedCC.Proof.Lower.ExprSteps
 import VerifiedCC.Proof.Lower.ExprPtr
@@ -465,6 +468,7 @@ import VerifiedCC.Proof.Progress.Static
 import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Proof.Progress.Stmt
 import VerifiedCC.Proof.CStep.Alloc
+import VerifiedCC.Proof.CStep.VaEntry
 import VerifiedCC.Proof.CStep.Size
 import VerifiedCC.Proof.CStep.Sub
 import VerifiedCC.Proof.CStep.ConstCover

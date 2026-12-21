@@ -290,6 +290,10 @@ structure Func where
   dyns : List DynDecl := []
   /-- The parameters' slots, in order, with their types. -/
   params : List (SlotId × Sty)
+  /-- For a variadic definition, the initial `gp_offset`, `fp_offset`
+  and overflow offset past its named parameters (`C.vaFixed`); `none`
+  for every other (`IR.VaEntry`). -/
+  va : Option (Nat × Nat × Nat) := none
   body : Stmt
   /-- The presumed source position of each node of `body`, in pre-order
   (`Stmt.size` of them; `IR/Pos.lean`). No semantics reads it. -/

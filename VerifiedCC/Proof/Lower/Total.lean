@@ -165,6 +165,17 @@ theorem isFnPtr_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? 
     simp [Slice.CType.slice?, Slice.QualType.elem?] at ht
   · rfl
 
+/-- **The one use of the slice's variadic refusal** (varargs-defs 1a-i):
+a definition `Typed.func` accepts is not variadic
+(`Typed.func_noVariadicAt`), so its lowering records no variadic entry
+(`Lower.vaOf`). The lowering's totality (`func_ok`) and the composition's
+premise that no function of the units is variadic
+(`Bridge.ProgOk.plain`, `Main.progOk_of_pipeline`) read it; varargs-defs
+1a-ii, which gives a variadic definition its back-end arms, removes it. -/
+theorem vaOf_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
+    (h : Typed.func T P f b fl = true) : Lower.vaOf f b = .ok none := by
+  simp [Lower.vaOf, Typed.func_noVariadicAt h]; rfl
+
 theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
     (h : Typed.func Target.x86_64_linux P f b fl = true) :
     ∃ fn, Lower.func Target.x86_64_linux P f b fl = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
@@ -224,7 +235,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
       exact ⟨_, by rw [ht]; rfl, by simp [ht]⟩
   rw [hparams]
   obtain ⟨sig, hsig⟩ := sigOf?_okAt hft
-  rw [hsig]
+  rw [hsig, vaOf_typed h]
   have hc : SCompat
       { E := { T := Target.x86_64_linux, P := P, slotOf := fun x => List.findIdx? (fun y => y.name == x) (List.map (fun x => x.var) b.params.toList ++ b.locals.toList), lab := fun x => (labs b.body).idxOf? (some x) }, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
       { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList } := by

@@ -115,7 +115,7 @@ theorem noVolTy_good {cs : Array Composite} {t : QualType} (h : Good cs t) : TyN
 
 open Frontend Frontend.Slice
 open SliceCheck (rej_append isEmpty_append reject_ne foldl_empty foldl_empty' check_functionAt
-  checkFunction_factsAt)
+  checkFunction_paramsAt)
 
 /-- An object type `checkObjTy` admits, at either flag, whose structures
 and unions `checkCompObj` admits, is `Good`. -/
@@ -382,7 +382,7 @@ theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : Funct
     (hd : d ∈ P.functions.toList) (hb : d.body = some b) :
     ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, Good P.composites v.type := by
   have hcf := check_functionAt hc hd (by simp [hb])
-  have hps := (checkFunction_factsAt hb hcf).2
+  have hps := checkFunction_paramsAt hb hcf
   have hls : ∀ v ∈ b.locals.toList, (checkLocal d.name v fl).rejections.isEmpty = true := by
     simp only [checkFunction, hb, rej_append, isEmpty_append] at hcf
     obtain ⟨-, ⟨⟨⟨⟨-, -⟩, hls⟩, -⟩, -⟩⟩ := hcf

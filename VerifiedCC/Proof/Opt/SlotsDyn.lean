@@ -207,12 +207,12 @@ theorem ActDyn.take {a : Act} {term : Term} {e : Edge} (h : ActDyn a [] term) (h
 theorem start_dyn {fn : Func} (hfo : FuncOk fn) (hd : Cfg.DynOk fn) {u₀ : Nat} {m : Mem} {vs : List Val}
     {σ : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
     (hbp : Cfg.BindParams fn u₀ (fun _ => none) m fn.params vs σ m' bs)
-    {eb : Block} (heb : fn.block fn.entry = some eb) (u : Nat) :
-    ActDyn (Act.start u fn σ bs) eb.body eb.term := by
+    {eb : Block} (heb : fn.block fn.entry = some eb) (u : Nat) (L : List BlockId) (vf : Option C.VaFrame) :
+    ActDyn { Act.start u fn σ L with va := vf } eb.body eb.term := by
   rcases hd with hd | ⟨-, σd, hσ⟩
   · exact .inl hd
   · obtain ⟨-, -, hsl⟩ := bindParams_fresh hbp
-    refine ActDyn.enter (a := Act.start u fn σ bs) hσ ⟨_, .refl⟩ heb fun s hs _ => ?_
+    refine ActDyn.enter (a := { Act.start u fn σ L with va := vf }) hσ ⟨_, .refl⟩ heb fun s hs _ => ?_
     have hnp : s ∉ fn.params.map (·.1) := fun hp => by
       obtain ⟨p, hp', hps⟩ := List.mem_map.1 hp
       exact hfo.disjoint _ hs (hps ▸ hfo.params p hp')
@@ -232,7 +232,7 @@ theorem funcIn_dynOk (hd : ∀ g ∈ gs, g.DynOk) {u : Nat} {sym : String} {fn :
 
 theorem callInTarget_dynOk (hd : ∀ g ∈ gs, g.DynOk) {m : Mem} {fa u : Nat} {fn : Func}
     (h : Cfg.CallInTarget gs m fa u fn) : Cfg.DynOk fn := by
-  obtain ⟨_, _, _, _, _, _, _, _, hf⟩ := h
+  obtain ⟨_, _, _, _, _, _, _, _, hf, -⟩ := h
   exact funcIn_dynOk hd hf
 
 /-- The invariant at the dynamic slots, after a step that keeps each
@@ -279,8 +279,8 @@ theorem dyn_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hd : ∀ g ∈ gs, g.DynOk) {s 
   | volUB => trivial
   | call hc =>
     cases hc with
-    | internal _ _ _ _ _ _ hf _ _ hbp heb =>
-      refine ⟨start_dyn (funcIn_ok hok hf) (funcIn_dynOk hd hf) hbp heb _, ?_⟩
+    | internal _ _ _ _ _ _ hf _ _ hbp _ heb =>
+      refine ⟨start_dyn (funcIn_ok hok hf) (funcIn_dynOk hd hf) hbp heb _ _ _, ?_⟩
       intro fr hf'
       rcases List.mem_cons.1 hf' with rfl | hf'
       · exact h.1.keep (nd _)
@@ -383,7 +383,7 @@ theorem dyn_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hd : ∀ g ∈ gs, g.DynOk) {s 
     have hfr := h _ (List.mem_cons_self ..)
     exact ⟨ActDyn.setDst hfr _ _, fun fr hf => h fr (List.mem_cons_of_mem _ hf)⟩
   | callIn _ hct hops hoa hbp heb =>
-    exact ⟨start_dyn (callInTarget_ok hok hct) (callInTarget_dynOk hd hct) hbp heb _, stkDyn_recordEv h _⟩
+    exact ⟨start_dyn (callInTarget_ok hok hct) (callInTarget_dynOk hd hct) hbp heb _ _ none, stkDyn_recordEv h _⟩
   | callInUB => trivial
   | exit => trivial
   | abort => trivial

@@ -101,6 +101,17 @@ theorem Typed.func_noVariadicAt {fl : Bool} {T : Target} {d : FunctionDecl} {bod
   · simp only [Typed.func, Typed.funTypeOk, Bool.and_eq_true, Bool.not_eq_true'] at h
     exact (Slice.defType_variadic d body).symm.trans h.1.1.1.1.1.2.1.1.1
 
+/-- **A variadic definition `Typed.func` accepts has a prototype** (C17
+6.7.6.3: an identifier list has no ellipsis). The simulation of a call
+into a variadic definition reads it (`Proof.Lower.lc_of_c`,
+`Proof.Lower.call_reach`), not `func_noVariadicAt`, so it survives the
+acceptance of variadic definitions (varargs-defs 1a-ii), which must
+check it. Today it holds as no definition `Typed.func` accepts is
+variadic. -/
+theorem Typed.func_variadicProto {fl : Bool} {T : Target} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func T p d body fl = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
+  rw [Typed.func_noVariadicAt h] at hv; cases hv
+
 /-- A floating type of the slice is not `volatile` (`QualType.flt?`
 asks the slice's qualifiers, `sliceQuals`). -/
 theorem flt_notVolatile {t : QualType} (h : (Slice.QualType.flt? t).isSome = true) : t.quals.volatile = false := by
