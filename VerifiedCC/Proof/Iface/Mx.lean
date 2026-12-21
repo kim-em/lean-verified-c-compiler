@@ -538,15 +538,14 @@ theorem vols_of (hl : ps.mapM lower = .ok lcs) (tags : List String) :
 (`Open.volsOf`) is a kept global `g` of a unit `u` with a volatile part,
 lowered to a global `y` of the unit's lowering, at its label (its symbol
 for external linkage, `localLabel` of the unit's tag otherwise), with
-extent `.size y.size`: `Lower.global` gives a lowered global its type's
-size (`global_ok`), so the interface's other extents (`completeSize`,
-`.elems`) are not reached. -/
-theorem volsOf_mem (hl : ps.mapM lower = .ok lcs) {tags : List String} {l : String} {x : VerifiedCC.Target.Open.VolExtent}
+size `y.size`: `Lower.global` gives a lowered global its type's size
+(`global_ok`), the size the interface lists. -/
+theorem volsOf_mem (hl : ps.mapM lower = .ok lcs) {tags : List String} {l : String} {x : Nat}
     (h : (l, x) ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) tags).vols) :
     ∃ (u : Nat) (P : Ast.Program) (tag : String) (U : Lc.Unit) (g : GlobalVar) (y : Lc.Global), ps[u]? = some P ∧ tags[u]? = some tag ∧ lcs[u]? = some U ∧ g ∈ P.globals.toList ∧
       C.hasVolatile g.type = true ∧ kept P g = true ∧
       Lower.global Target.x86_64_linux P.composites g = .ok y ∧ y ∈ U.globals ∧
-      l = (if g.linkage == .external then g.symbol else VerifiedCC.Target.Open.localLabel tag g.symbol) ∧ x = .size y.size := by
+      l = (if g.linkage == .external then g.symbol else VerifiedCC.Target.Open.localLabel tag g.symbol) ∧ x = y.size := by
   simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.volsOf, List.mem_flatMap,
     List.mem_filterMap] at h
   obtain ⟨⟨P, tag⟩, hz, g, hg, he⟩ := h
@@ -559,10 +558,10 @@ theorem volsOf_mem (hl : ps.mapM lower = .ok lcs) {tags : List String} {l : Stri
     rw [Bool.and_eq_true] at hc
     obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hc.2
     obtain ⟨-, hsz, -, -⟩ := global_ok hgy
-    cases he
-    refine ⟨u, P, tag, U, g, y, hP, ht, hU, hg, hc.1, hc.2, hgy, hy, rfl, ?_⟩
     have hs : C.objSize (srcL ps).target P.composites g.type.ty = some y.size := hsz
-    rw [hs]; rfl
+    rw [hs] at he
+    cases he
+    exact ⟨u, P, tag, U, g, y, hP, ht, hU, hg, hc.1, hc.2, hgy, hy, rfl, rfl⟩
   · cases he
 
 /-- **`IfaceMx` of the lowered units after the middle end and the passes, selected and allocated**, with the

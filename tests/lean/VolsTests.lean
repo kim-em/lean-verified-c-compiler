@@ -137,11 +137,14 @@ run_cmd do
 
 /-! ### A concrete link with a volatile range -/
 
+/-- The size the link's symbol table records for `f` (`0` if none). -/
+def fSize : Nat := ((ccL'.symbols.find? (·.name == "f")).map (·.size)).getD 0
+
 /-- The link's symbol table gives `f` 46 bytes. -/
-theorem symSize_f : Open.symSize ccL' "f" = 46 := by decide
+theorem symSize_f : fSize = 46 := by decide
 
 /-- `ccF`, with `f`'s label volatile, of the size the symbol table gives `f`. -/
-def volF : Open.Iface := { ccF with vols := [("f", .size (Open.symSize ccL' "f"))] }
+def volF : Open.Iface := { ccF with vols := [("f", fSize)] }
 
 /-- The layout of the link loaded with `volF` (no emitted objects are
 needed for a symbol of external linkage, `Emit.symName`). -/
@@ -163,7 +166,7 @@ theorem volFL_f : volFL.symAddr ⟨none, "f"⟩ = some 0x401000 := by
 byte is in `f`'s extent as the symbol table gives it, at the address the
 layout gives the symbol `f`. -/
 theorem volFL_in : ∀ x, volFL.volB x = true →
-    ∃ s n a, (s, n) ∈ [((⟨none, "f"⟩ : C.Sym), Open.symSize ccL' "f")] ∧ volFL.symAddr s = some a ∧ a ≤ x ∧ x < a + n := by
+    ∃ s n a, (s, n) ∈ [((⟨none, "f"⟩ : C.Sym), fSize)] ∧ volFL.symAddr s = some a ∧ a ≤ x ∧ x < a + n := by
   intro x h
   simp only [Bridge.FlatLayout.volB, volFL_vols, List.any_cons, List.any_nil, Bool.or_false,
     decide_eq_true_eq] at h
@@ -176,7 +179,7 @@ theorem volFL_bytes : volFL.volB 0x401000 = true ∧ volFL.volB (0x401000 + 45) 
   simp [Bridge.FlatLayout.volB, volFL_vols]
 
 /-- The loader assumption holds with `volF` (`f`'s extent is in our
-`.text` piece, `volsFit` asks nothing of a `.size` row), so the fixture is
+`.text` piece, and `volsFit` holds since the interface declares no objects), so the fixture is
 a loaded link with a volatile range. -/
 theorem volF_loaded : Open.LinkLoaded ccL' ccSt volF ccState where
   link := cc_link_loaded
@@ -204,7 +207,7 @@ def kOpts (tag : String) : Compile.Opts :=
   { debugLines := false, debugPrefixMap := [], unitTag := tag, profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
 /-- `b.k` is volatile, of 4 bytes. -/
-def kF : Open.Iface := { extNames := [], objs := [], objAligns := [], vols := [("b.k", .size 4)] }
+def kF : Open.Iface := { extNames := [], objs := [], objAligns := [], vols := [("b.k", 4)] }
 
 #guard match X64.emit (kOpts "a") kUnit X64.place, X64.emit (kOpts "b") kUnit X64.place with
   | .ok o0, .ok o1 =>

@@ -600,9 +600,8 @@ layout's well-formedness and the startup memory use two facts about
 them, `vols_in` (below) and `vols_correspond` (`Main/StartVols.lean`),
 which are proved for any volatile entries of the units'
 interface: since the units lower, each entry is a kept global with a
-volatile part that the lowering admitted, of its own type's size
-(`Proof.Iface.volsOf_mem`; so an `extern volatile int a[]` sized only
-by another declaration or by the link is not among them), and each
+volatile part that the lowering admitted, of its type's size, which
+is the lowered global's (`Proof.Iface.volsOf_mem`), and each
 range is its extent at its label's linked address, which is the
 address the layout gives the global's symbol (`volEntry_of`).
 `vols_correspond` needs the startup blocks' sizes (`startSize_of`),

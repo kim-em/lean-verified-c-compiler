@@ -65,7 +65,7 @@ theorem volHit_initBlock {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : s ∈ S.s
     have hv₀ := hasVolatile_of_compat hq hty hv
     rw [hvol, volRanges_whole hv₀ hsz]
     exact volHit_wholeRange (hsize ▸ hi)
-  | objEnv _ _ hsizes _ _ _ _ _ _ hvol _ =>
+  | objEnv _ _ hsizes _ _ _ _ _ hvol _ =>
     have hsize := hsizes (u, g) hd n hn
     rw [hvol]
     obtain ⟨-, r, hr, h1⟩ := volHit_wholeRange (n := n) (i := i) (hsize ▸ hi)
