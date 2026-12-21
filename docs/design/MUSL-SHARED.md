@@ -425,7 +425,7 @@ that is a call before the modelled start, which the premise forbids.
   the loader units' initial state, since stage 1 runs before its own
   image is relocated (so the image's pointer-valued data are not the
   values `C.InitMem` describes) and stage 3 ends in `CRTJMP`; so no
-  theorem is applied to them. Theorem 1 would not even hold of them
+  theorem is applied to them. Theorem 2 would not even hold of them
   unconditionally: `dynlink.c`'s rollback resumes after `setjmp`, which
   `lean-cc` does not model, and a non-`volatile` automatic object
   changed between the `setjmp` and the `longjmp` has the indeterminate
@@ -487,7 +487,7 @@ once a ruling on `setjmp` units allows it.
 
 Under (A) there are two statements and no composition. Under (B) they
 are the same two statements: that `lean-cc` compiled the loader adds
-nothing to either, since neither applies Theorem 1 to the loader's run.
+nothing to either, since neither applies Theorem 2 to the loader's run.
 
 * **The executable** (lane D's statement, with musl's loader facts,
   T-L1): its image refines its own units' open semantics from the
