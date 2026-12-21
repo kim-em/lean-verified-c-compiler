@@ -591,15 +591,6 @@ unblocker = "d72-sequencing"
 code = "slice.pun"
 unblocker = "provenance"
 
-# A conversion the intake refuses for a reason it names (provenance),
-# whatever its operand types: this
-# comes first, as a separate diagnostic from the conversion's own.
-[[rule]]
-code = "slice.conv"
-match = "until subobject provenance"
-unblocker = "provenance"
-alone = true
-
 [[rule]]
 code = "slice.conv"
 type = "\\baligned\\("

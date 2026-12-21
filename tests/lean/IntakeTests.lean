@@ -2147,7 +2147,7 @@ private def withGen : ExprNode → Bool → ExprNode
 -- identity cast too, `Slice.varView`.)
 #guard ids? "int f(void) { int x = 1; return *(char *)(char *)&x; }" == some []
 #guard ids? "int f(int k) { char c = 0; int x = 0; return *(char *)(char *)(k ? &c : (char *)&x); }" == some ["slice.expr"]
-#guard ids? "struct S { int a; }; struct S *g; void f(void) { int x = 0; g = (struct S *)(int *)&x; }" == some ["slice.conv"]
+#guard ids? "struct S { int a; }; struct S *g; void f(void) { int x = 0; g = (struct S *)(int *)&x; }" == some []
 #guard ids? "typedef unsigned char byte; int f(byte *p, int u) { return ((byte *)p)[u]; }" == some []
 #guard ids? "struct s { int a; }; int f(struct s *p) { return ((struct s *)p)->a; }" == some []
 #guard ids? "int f(int **p) { return **(int **)p; }" == some []
@@ -2242,8 +2242,8 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int f(void) { static int x = 7; unsigned long t = (unsigned long)&x; return t != 0; }" == some []
 #guard ids? "static int x = 7; int f(void) { unsigned long t = (unsigned long)&x; return t != 0; }" == some []
 -- A conversion to a structure pointer of a conversion from an integer
--- stays `checkBackCast`'s refusal (`directBase` is not widened).
-#guard ids? "struct S { int a; }; struct S *f(unsigned long n) { return (struct S *)(int *)n; }" == some ["slice.conv"]
+-- is in since P2 of #361 (`checkBackCast` removed): no access follows it.
+#guard ids? "struct S { int a; }; struct S *f(unsigned long n) { return (struct S *)(int *)n; }" == some []
 -- A conversion to `_Bool` stays `toBool`'s, and function pointers stay
 -- out, both ways.
 #guard ids? "_Bool f(int *p) { return (_Bool)p; }" == some []
@@ -2438,12 +2438,11 @@ theorem identity_cast_int :
 
 /-- An integer-to-pointer conversion is a type-changing conversion for
 `slice.pun` (`tcIn`) and a base of an element access it admits
-(`punBase`), but not one of `checkBackCast`'s recognised forms
-(`directBase`): `((struct s *)n)->a` and `(struct s *)(int *)n` are
-refused, `*(int *)n` is not (#440 PR 3b). -/
+(`punBase`): `*(int *)n` is in (#440 PR 3b), and a byte member through
+`(struct s *)n` stays refused (`slice.pun`, `.base` mode). -/
 theorem intToPtr_pun :
-    (tcIn (ex (.conv .intToPointer i0 false false) ipQ), punBase (ex (.conv .intToPointer i0 false false) ipQ),
-      directBase (ex (.conv .intToPointer i0 false false) ipQ)) = (true, true, false) := by
+    (tcIn (ex (.conv .intToPointer i0 false false) ipQ), punBase (ex (.conv .intToPointer i0 false false) ipQ)) =
+      (true, true) := by
   decide
 
 private def ucQ : QualType := .mk (.int .uchar) {} none

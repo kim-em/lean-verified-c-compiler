@@ -1266,8 +1266,10 @@ structure or union from a pointer to a less aligned object type, which
 pointee types' alignments (`unsigned char buf[8]; unsigned char *b =
 buf; (struct S *)b` for `struct S { int x; }`; `(struct S *)(char *)sp`,
 defined in C17 for a suitably aligned `sp`, issue #361), the other
-intake checks still applying: `checkBackCast`'s recognised forms (the
-bare decay `(struct S *)buf` stays `slice.conv` there), the type checks
+intake checks still applying (since #361's P2, which removed
+`Slice.checkBackCast`, the bare decay `(struct S *)buf` is in too, the
+same value as the variable spelling: an added spelling of this row, a
+settled note of that PR): the type checks
 (a pointer to an array of structures stays `slice.type`), `slice.pun`
 and `slice.union-addr`; under the same ruling (ledger 159 A:a). It
 loses this entry's case and no other: a value some permitted placement
@@ -2416,9 +2418,9 @@ type's completion in another unit (compatible by 6.2.7p1) may make
 stricter; the semantics judges the unit as it sees the type. The intake
 admits such conversions from a pointer read from an object (`char *p =
 (char *)&x + 1; return (struct opaque *)p;`: no intake check compares
-alignments since #755 PR 3, and `checkBackCast`
-admits a pointer read from an object; tests/intake/accept/struct-base-cast.c;
-the direct spelling above is refused by `checkBackCast`), and the
+alignments since #755 PR 3; tests/intake/accept/struct-base-cast.c; the
+direct spelling above is in too since #361's P2, which removed
+`Slice.checkBackCast`), and the
 compiled code keeps the pointer unchanged, as `Conv.ptrToPtr` does
 where it is defined. Where the pointer is then used as the completed
 type, a checked conversion uses the acting unit's table, a whole-aggregate
@@ -13207,7 +13209,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Environment objects of enumerated type](#c17-168) (an object no unit defines, declared only with an enumerated type: its block's size is unconstrained) | 6.2.7p2, 6.7.2.2p4 | `slice.type` (`CType.slice?` has no enumerated type); fix [#987](https://github.com/kim-em/lean-verified-c-compiler/issues/987) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
 | [Bytes and the uninitialised-read rule](#c17-146) (a character member read of an uninitialised `register`-like structure or union, on the path where its byte stays `.undef` (not `Step.initAgg`'s zero), loads `.undef`, with no pick, and a volatile member's read goes `wrong` for its event (`VolAbi`, 5.1.2.3p6); a use that needs its value is then undefined, where C17 gives an unspecified value, though copying or discarding it is not where no read or write in the operation needs a determinate value: a volatile member's read, or a copy into a volatile object, does, for its event, as under `c17-2`) | 6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1 | `slice.init` (`Slice.checkCompInit`, for a `register`-like object; tests/intake/reject/struct-uninit-reglike.c, `comp_init`'s `sRegLv` conjunct); `SemTestsIndet.regLike_member_read_only` pins today's `undef` |
-| [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet; since #755 PR 2 also the direct `(T *)q` between two pointer types of the slice, `q`'s pointee not `void` and `T` an integer or pointer type of a larger `Ty.size`, which `Slice.checkBackCast`'s scalar size check refused, since #869 `T` a floating type too (`(double *)buf`), and since #755 PR 3 the direct conversion to a structure or union pointer from a less aligned pointee, which `Slice.checkCompCast` refused, each with no step where some permitted placement misaligns the value) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism) and [#925](https://github.com/kim-em/lean-verified-c-compiler/issues/925) (choice-oracle alignment), the fix, the compiler's instance (`σ_gcc`) |
+| [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet; since #755 PR 2 also the direct `(T *)q` between two pointer types of the slice, `q`'s pointee not `void` and `T` an integer or pointer type of a larger `Ty.size`, which `Slice.checkBackCast`'s scalar size check refused, since #869 `T` a floating type too (`(double *)buf`), and since #755 PR 3 the direct conversion to a structure or union pointer from a less aligned pointee, which `Slice.checkCompCast` refused, and since #361's P2 one `Slice.checkBackCast` refused, such as the bare decay `(struct S *)buf` of an `unsigned char buf[8]`, each with no step where some permitted placement misaligns the value) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism) and [#925](https://github.com/kim-em/lean-verified-c-compiler/issues/925) (choice-oracle alignment), the fix, the compiler's instance (`σ_gcc`) |
 | [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` or a structure assignment (`Red.loadAgg`, `Red.assignAgg`) copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, still holding the fragment once the pointee is dead: a return's snapshot (`Mem.SnapOK`) and the shared view (`SharedView.byte`) lose its value while the dead pointee has no recorded address (`SemTestsLostFrag.snap_unplaced_any`), and an aggregate argument's view (`byteView`) loses it, recorded or not, in a byte the argument must preserve (not `PadStore`'s padding, 6.2.6.1p6); and the pointer load of a pointer object whose bytes are not one pointer's fragments in order (`Mem.wholePtr` fails) but in C17 still represent a determinate pointer rebuilds the pointer from the bytes' integer values (`Mem.Decode.ptrInts`, `Mem.Decode.fnInts`), with provenance only from the live exposed candidates at the address, which can lose or change the provenance of the pointer C17 keeps; every read that interprets such a byte as an integer byte (a scalar load at any width, `_Bool` or floating, a bit-field access, an environment read) gets the byte of the pointer's address for its decode, while a structure or union value load and its assignment (`Mem.LoadAgg`, `Red.assignAgg`) copy the representation, the fragment kept outside the destination's padding (`PadStore`, 6.2.6.1p6), as `__builtin_memcpy` does (6.2.6.1p4, 6.5.16.1p2), and a later integer read resolves it; whose type and access checks still apply (a `_Bool` byte other than 0 or 1 has no step, 6.2.6.1p5), `Mem.intByte`, `Mem.RevealDead`, `SemTestsLostFrag.lost_frag_dead`, `wide_dead`, `bool_dead`, `float_dead`, `double_dead`, `bnd_read_only`, `SemTestsLostFragAgg.agg_frag_copy`) | 6.2.6.1p4, 7.24.1p3 | blocking: C2's second PR (C2b) of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9) for the snapshot and the two views, the known gap between C2's two PRs; [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) for the reloaded pointer's provenance (*Subtraction in the intake*); for `__builtin_memcpy`, the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule for `__builtin_memcpy` is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards; a structure assignment (since the aggregates unblocker's PR B, 6.2.6.1p4, 6.5.16.1p2) is admitted by its own rules, `Slice.aggAssignShape`, `Slice.copyOk`, its value discarded (`Slice.checkExpr`) and `Slice.checkAggPlaced`, as `out = u.b` over a union's pointer member (tests/lean/StructsTests.lean `agg_frag_intake`); a structure result returned in memory to the environment (`Step.retOutMem`, since Quake Q5 PR C1a-i; its stored bytes reach the return's snapshot, `Mem.SnapOK`, where this row and `c17-144` apply to them as to any snapshot) is this row's snapshot path at the boundary, which C2b covers as any snapshot ([#555](https://github.com/kim-em/lean-verified-c-compiler/issues/555) stays open for structure parameters and results of 16 bytes or less passed by value, which stay refused), and is not reachable from source until PR C1b lifts the slice's refusal of structure results (tests/lean/StructsTests.lean `sretIntake`) |
 | [Pointers through bytes](#c17-144) (a byte of a pointer object, still the pointer's fragment, after its pointee's lifetime ends, or of a copy of it `__builtin_memcpy` or a structure assignment made then, while the copy still holds the fragment: the snapshot and the two views lose its value as in `c17-143`'s row (`Mem.SnapOK`, `SharedView.byte`, `byteView`); every read that interprets the byte as an integer byte, and a pointer decode of bytes that are not one pointer's fragments in order, gets the byte of the pointer's address for its decode (`Mem.intByte`), whose checks still apply, while a load of the pointer object whose bytes are still its eight fragments in order decodes as the dangling pointer itself (`Mem.Decode.ptrWhole`), resolving no byte, and its uses that need a live pointer fail (6.2.4p2), `Mem.RevealDead`, `SemTestsLostFrag.own_bytes_dead`, `own_unplaced_every`, `own_copy_dead`, `SemTestsLostFragAgg.agg_frag_copy_dead`) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2's second PR (C2b) of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 3 for `indet.charRead`, section 9 for the fix, section 10 for the C2a/C2b split), with `c17-143`, [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not, nor, since #440 PR 3 lifted `slice.ptr-bytes` (*Lifted by #440 PR 3*), a read through a union's character member over the pointer member, `u.bytes[0]` over `u.p`, or a wider one, `u.n` over `u.p`, or a direct copy, `__builtin_memcpy(&saved, &p, 1)`, nor a structure assignment out of a union's structure member over the pointer member, `out = u.d` (admitted by `Slice.aggAssignShape`, `Slice.copyOk`, its value discarded and `Slice.checkAggPlaced`; tests/lean/StructsTests.lean `agg_frag_intake`) |
 | [Foreign startup pointers](#c17-154) (a use that needs a live pointer, such as an equality comparison, a test against null or for truth, a conversion to an integer or passing or returning it, of a foreign startup pointer to or just past a foreign private object, once the block that a unit's load rebuilt it into, as normalised at the use, has died) | 6.2.4p2, 6.5.9p6, 6.2.6.1p4 | blocking: [#818](https://github.com/kim-em/lean-verified-c-compiler/issues/818) (`SemTestsRebuiltNull.rebuilt_null_after_death_stuck`); intake cannot see it (the pointer is in foreign bytes); outside the theorems by TRUST's premises for foreign startup pointers |
@@ -14023,9 +14025,10 @@ accesses and copies are admitted in their direct spellings too
 guards in tests/lean/StructsTests.lean). The other intake checks still
 apply to them: `slice.union-addr` (`__builtin_memcpy(&u.p, &n, sizeof
 n)` for a union holding a pointer is refused there), `slice.union-unseq`,
-`slice.pun`, the other `slice.conv` refusals (`Slice.checkBackCast`'s
-forms for a structure or union destination; `(int **)(unsigned char
-*)&p`, refused by its scalar size check until #755 PR 2, is in),
+`slice.pun`, the other `slice.conv` refusals (`(int **)(unsigned char
+*)&p`, refused by `Slice.checkBackCast`'s scalar size check until #755
+PR 2, is in, and since #361's P2 no structure or union destination is
+refused for its form),
 `__builtin_memcpy`'s operand and length checks (*Builtins*), and
 `slice.builtin-rmw` and `slice.call-order`. The integer-to-pointer
 refusal of `slice.conv` is lifted too, by #440 PR 3b (*Lifted by #440
@@ -14186,8 +14189,8 @@ and `*&*(unsigned char *)n`, and in any spelling for an access wider
 than a byte, `Slice.wideChunk`); a byte access through a conditional
 stays refused by `slice.pun`, `*(k ? p : (unsigned char *)n)` (6.5.15p4),
 as through a type-changing pointer conversion;
-`Slice.checkBackCast`'s forms are unchanged, so `(struct S *)(int *)n`
-stays refused. An admitted element access reaches, as one through a
+`(struct S *)(int *)n` is in since #361's P2 (`Slice.checkBackCast`
+removed), a member access through it judged as above. An admitted element access reaches, as one through a
 pointer variable does, the recorded gap of a member reached through
 a converted pointer (#455; *Known imprecisions*, *A byte member reached
 through a pointer* and *Union members of the same size at the same
@@ -15469,12 +15472,9 @@ refusal.
   form not listed in *Byte accesses through a member*, and a member
   reached through a converted pointer even when the conversion is back
   to the enclosing union (`((union u *)&g.i)->c`, which 6.7.2.1p16 makes
-  designate `g.c`; the intake accepts a conversion to a structure or
-  union pointer only in recognised forms, a round trip, a conversion of
-  a pointer read from an object or returned by a call, or a chain
-  starting at a null pointer constant, and refuses this
-  one, `Slice.checkBackCast`, decision 72, until subobject provenance,
-  ledger decision 52, widens the list): any pointer
+  designate `g.c`; the intake refuses the byte member access, `slice.pun`,
+  until subobject provenance, ledger decision 52; the conversion alone
+  is in since #361's P2, which removed `Slice.checkBackCast`): any pointer
   spelling other than the listed ones (conditional arms, pointer
   arithmetic, and the rest) is classified conservatively, pending
   pointer provenance. With an unsequenced access to a wider member these
@@ -15740,8 +15740,9 @@ refusal.
   array of them) from a pointer to an object type other than (possibly qualified) `void` whose pointee type it estimated less aligned
   (`Slice.checkCompCast`; `(struct S *)(char *)sp`,
   defined in C17 for a suitably aligned `sp`, was refused: issue #361);
-  a conversion to a structure or union pointer is admitted now,
-  `checkBackCast` applying independently, and judged by the semantics
+  a conversion to a structure or union pointer is admitted now
+  (`checkBackCast`, which refused some forms, is gone since #361's P2),
+  and judged by the semantics
   at the value (`c17-129`), while a pointer to an array of them stays
   `slice.type`, having lost only that extra diagnostic; the enumerated, atomic,
   complex and x87 pointees, and pointers to arrays of structures, stay
@@ -16203,8 +16204,9 @@ refusal.
   structure or union destination meets no alignment check of the intake
   (`Slice.checkCompCast`, which compared the pointee types' alignments,
   refused `(struct S *)(char *)sp` for a `struct S { int x; }` also for
-  a suitably aligned `sp`, issue #361); `checkBackCast`'s recognised
-  forms, the type checks and the access checks still apply (an inline
+  a suitably aligned `sp`, issue #361); the type checks and the access
+  checks still apply (`Slice.checkBackCast`'s recognised forms did too,
+  until #361's P2) (an inline
   access `((struct S *)p)->c` of a `char *p` to a byte member `c` stays
   `slice.pun`; to an `int x`, `((struct S *)p)->x`, it is in since #361
   P1, `Slice.wideChunk`). The

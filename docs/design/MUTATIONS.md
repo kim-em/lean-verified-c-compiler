@@ -6332,7 +6332,6 @@ test is the one it is listed with, to be confirmed by the weekly run).
 | `m440b-inttoptr-src` | Frontend/Slice | Slice.intToPtrConv: any operand type converts to a pointer | tests/lean/IntakeTests `conv_ptr_int_edges` | not measured |
 | `m440b-tcin-inttoptr` | Frontend/Slice | Slice.tcIn: a conversion from an integer is not type-changing, so a member access through it passes slice.pun | tests/lean/IntakeTests `intToPtr_pun` | not measured |
 | `m440b-punbase-inttoptr` | Frontend/Slice | Slice.punBase: a conversion from an integer is not a base, so an element access through it is refused | tests/lean/IntakeTests `intToPtr_pun` | not measured |
-| `m440b-directbase-wide` | Frontend/Slice | Slice.directBase: a conversion from an integer is a direct base, so checkBackCast admits (struct S *)(int *)n | tests/lean/IntakeTests `intToPtr_pun` | not measured |
 | `m440b-pure-conv` | Frontend/Slice | Expr.readsNothing: a conversion between a pointer and an integer is pure, so an out-of-order initialiser or a GNU range may reorder or replicate it | tests/lean/IntakeTests `ptr_int_conv_impure` | not measured |
 | `m440b-inttoptr-sibling` | Frontend/Slice | Slice.intToPtrSiblingAt?: an integer-to-pointer conversion with another impure value of the same initialiser is admitted | tests/lean/IntakeTests `intToPtr_sibling` | not measured |
 | `m440b-static-ptrtoint` | Frontend/Slice | Slice.checkStaticInit: a pointer-to-integer conversion in a static initializer is admitted | tests/lean/IntakeTests `static_ptrToInt_rejected` | not measured |
@@ -6368,15 +6367,9 @@ conversions between pointer types of the slice pass the type check
 | `vp-condarms-mixedaddrderef` | Frontend/Slice | mixedStarts: `&*q` taken for a start | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-convin` | Frontend/Slice | mixedConv: a conditional above every conversion is never judged (`*(k ? (char *)(void *)&g.c : q)` loses its `slice.expr`, keeping `slice.union-addr`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-convin-identity` | Frontend/Slice | convIn: a qualifier-only `pointerToPointer` node counts | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-backcast-off` | Frontend/Slice | checkBackCast: the composite-destination branch disabled (`slice.pun` may still refuse an access) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-backcast-direct` | Frontend/Slice | checkBackCast: a pointer read from an object or returned by a call not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-backcast-roundtrip` | Frontend/Slice | checkBackCast: a round trip not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-backcast-null` | Frontend/Slice | checkBackCast: a null pointer constant not recognised (`p == (void *)0` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-nullstart-chain` | Frontend/Slice | nullStart: a chain of pointer conversions not followed | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-align-restored` | Frontend/Slice | checkBackCast: the scalar size refusal restored (before #755 PR 2: `(int *)(unsigned char *)p` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-align-restored` | Frontend/Slice | checkNode (its `.conv` arm): the scalar size refusal restored (before #755 PR 2: `(int *)(unsigned char *)p` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-direct-lvalue` | Frontend/Slice | directBase: a pointer read from an object not a recognised base | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-direct-call` | Frontend/Slice | directBase: a call's result not a recognised base | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-direct-chain` | Frontend/Slice | directBase: a chain of conversions not followed (`(struct s *)(void *)p` refused) | tests/lean/VoidPtrTests `voidptr_conversions` | not measured |
 | `vp-starttc-identity` | Frontend/Slice | startsTC: every start changes the type | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-starttc-chain` | Frontend/Slice | startsTC: a chain not followed past a conversion | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-pun-off` | Frontend/Slice | checkCondArms: the `slice.pun` check removed (the mixed-arm rejection stays, so a mixed conditional cast is still refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
