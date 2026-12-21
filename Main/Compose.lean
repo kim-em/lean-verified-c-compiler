@@ -680,7 +680,7 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
     have hrel : InitRel (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (pin .x86_64_linux units L m₀)
         (Proof.Emit.flatOf s₀) := ⟨ta, hta⟩
     have hWF := layout_wf hp hb hbs hl hld
-      (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI)
+      (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hf hal hl hld hI)
       (vols_in hp hb hbs hf hl hwf hld))
     have hsel : ∀ g ∈ middles (units.map (·.1)) lcs, Cfg.Ok g ∧ X64.Select.ShapeExtra g := fun g hg =>
       ⟨(pre_middles hp g hg).ok, shapeExtra_of_pipeline hp g hg⟩

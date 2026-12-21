@@ -114,7 +114,7 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
-  have hga := Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI
+  have hga := Proof.Emit.globalAlign_of he hlen hb hbs hf hal hl hld hI
   have hWF := layout_wf hp hb hbs hl hld (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI hga (vols_in hp hb hbs hf hl hwf hld))
   have hlw : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P := by

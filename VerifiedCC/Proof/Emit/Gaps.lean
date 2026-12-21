@@ -55,7 +55,7 @@ theorem symsCovered_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok o
   have hwf := hld.link.wf
   obtain ⟨b', hb'', hc⟩ := symClass_of (st := st) he hl hb hbs hf hL hld hI h
   rw [hb'] at hb''; cases hb''
-  rcases hc with ⟨u, un, y, items, p, -, -, -, -, -, hrun, hpf, -, hsa⟩ |
+  rcases hc with ⟨u, un, y, items, p, -, -, -, -, -, -, hrun, hpf, -, hsa⟩ |
       ⟨u, un, fn, p, -, -, -, rfl, hrun, hpf, -, hsa⟩ | ⟨al, hsu, hm, hsa⟩ | ⟨hsu, rfl, hm, hsa⟩
   · obtain ⟨hp, h3, h4⟩ := run_bounds hwf hrun hsa
     exact .inr (.inl (visible_of_ours hp hpf (by omega) (by omega)))

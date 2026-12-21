@@ -38,9 +38,11 @@ theorem ourObj_aligned {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {b
       ∀ (k : Nat) (s : ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base → base % s.align = 0)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
-    {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) {a : Nat}
+    {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items)
+    (hwin : g.common = true → g.name.internal = false →
+      Link.preempted (compsOf objs bases foreign) u (symLabel (optsOf os u) g.name) = false) {a : Nat}
     (ha : symNat L (symLabel (optsOf os u) g.name) = some a) : 0 < g.align ∧ a % g.align = 0 := by
-  obtain ⟨o, b, j, base, A, G, C, ho, hbu, hbj, -, hmem, -, -, hA, hsa⟩ := global_run he hl hb hbs hL hu hg hi
+  obtain ⟨o, b, j, base, A, G, C, ho, hbu, hbj, -, hmem, -, -, hA, hsa⟩ := global_run he hl hb hbs hL hu hg hi hwin
   obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u un hu
   rw [ho] at ho'; cases ho'
   have hpow := unitChecks_globals (emit_unitChecks heo) g hg items hi
@@ -73,6 +75,7 @@ theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List R
     (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
     (hl : os.length = ((Select.selUnits O gs).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
+    (hf : ∀ c ∈ foreign, c.foreign = true)
     (hal : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
       ∀ (k : Nat) (s : ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base → base % s.align = 0)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
@@ -84,14 +87,27 @@ theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List R
   have hu : ((Select.selUnits O gs).map prepare)[u]? = some (prepare (selectWith (O u) g)) := by
     simp [Select.selUnits, hg]
   have hx' : x ∈ (prepare (selectWith (O u) g)).globals := by simpa [selectWith] using hx
-  -- A definition `y` (unit `u'`) of `x`'s symbol.
+  -- A kept definition `y` (unit `u'`) of `x`'s symbol.
+  have viaKept : ∀ u' un' (y : Lc.Global) items, ((Select.selUnits O gs).map prepare)[u']? = some un' → y ∈ un'.globals →
+      y.init = some items → (y.common = true → y.name.internal = false →
+        Link.preempted (compsOf objs bases foreign) u' (symLabel (optsOf os u') y.name) = false) →
+      Cfg.symOfRef u x.name = Cfg.symOfRef u' y.name → 0 < x.align ∧ a % x.align = 0 := by
+    intro u' un' y items hu' hy hi hw hsym
+    rw [hsym, ourObj_symAddr he hl hu' hy hi] at ha
+    have h1 := ourObj_aligned he hl hb hbs hal hL hwf hu' hy hi hw ha
+    have h2 := hI.alignDiv u u' _ un' x y hu hu' hx' hy hsym (by simp [hi])
+    exact ⟨h2.1, Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h2.2 (Nat.dvd_of_mod_eq_zero h1.2))⟩
+  -- A definition `y` of it: kept, or a common object that loses to a kept one (`common_winner`).
   have viaDef : ∀ u' un' (y : Lc.Global) items, ((Select.selUnits O gs).map prepare)[u']? = some un' → y ∈ un'.globals →
       y.init = some items → Cfg.symOfRef u x.name = Cfg.symOfRef u' y.name → 0 < x.align ∧ a % x.align = 0 := by
     intro u' un' y items hu' hy hi hsym
-    rw [hsym, ourObj_symAddr he hl hu' hy hi] at ha
-    have h1 := ourObj_aligned he hl hb hbs hal hL hwf hu' hy hi ha
-    have h2 := hI.alignDiv u u' _ un' x y hu hu' hx' hy hsym (by simp [hi])
-    exact ⟨h2.1, Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h2.2 (Nat.dvd_of_mod_eq_zero h1.2))⟩
+    by_cases hw : y.common = true → y.name.internal = false →
+        Link.preempted (compsOf objs bases foreign) u' (symLabel (optsOf os u') y.name) = false
+    · exact viaKept u' un' y items hu' hy hi hw hsym
+    · have hc : y.common = true := Classical.byContradiction fun h => hw fun h' => absurd h' h
+      have hint : y.name.internal = false := Classical.byContradiction fun h => hw fun _ h' => absurd h' h
+      obtain ⟨u'', un'', y', items', hu'', hy', hi', hn, -, hwin⟩ := common_winner he hl hb hf hL hI hu' hy hi hc hint
+      exact viaKept u'' un'' y' items' hu'' hy' hi' (fun _ _ => hwin) (hsym.trans (by simp [Cfg.symOfRef, hn, hint]))
   cases hi : x.init with
   | some items => exact viaDef u _ x items hu hx' hi rfl
   | none =>
