@@ -76,7 +76,7 @@ theorem prArgs_fit (hT : L.target = Target.x86_64_linux) (hx : x < 2 ^ 32) :
 theorem bindParams_pr (hT : L.target = Target.x86_64_linux) (hx : x < 2 ^ 32) {pl : BlockId → Nat} {X : Nat}
     (hs : CallSlot m pl X) :
     BindParams L (Act.start u prDecl prBody) m prBody.params.toList [Val.int (x : Int)] (prAct u m.next)
-      (prEntry m x) (List.range' m.next 1) := by
+      (prEntry L u m x) (List.range' m.next 1) := by
   have := bindParams_args (prArgs_fit hT hx) (a := Act.start u prDecl prBody) hs
   rwa [prBody_names] at this
 
@@ -97,7 +97,7 @@ theorem pr_callStep (hL : PrLink L E u bp bc bh) (hu : a.unit = u) (hok : MemOK 
     (he : e.ty.ty = .int .uint) (hx : x < 2 ^ 32) (hfa : Reads fpa) :
     CallStep L E log (prReady t lv pT lf e bp x fpa) c kk a stk m none
       (.stmt prBody.body (.endBlock (List.range' m.next 1) .stop) (prAct u m.next)
-        (.internal (.hole [[], fpa].flatten) c kk a :: stk) (prEntry m x)) := by
+        (.internal (.hole [[], fpa].flatten) c kk a :: stk) (prEntry L u m x)) := by
   obtain ⟨⟨blk, hblk, hal, hkd⟩, -⟩ := hb
   obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
   refine .internal .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defn
@@ -112,7 +112,7 @@ theorem pr_callStep (hL : PrLink L E u bp bc bh) (hu : a.unit = u) (hok : MemOK 
 theorem pr_callStep_inv (hL : PrLink L E u bp bc bh) (hb : PrBlocks u bp bc bh m) (hx : x < 2 ^ 32)
     {s : State} (hs : CallStep L E log (prReady t lv pT lf e bp x fpa) c kk a stk m none s) :
     s = .stmt prBody.body (.endBlock (List.range' m.next 1) .stop) (prAct u m.next)
-        (.internal (.hole [[], fpa].flatten) c kk a :: stk) (prEntry m x) := by
+        (.internal (.hole [[], fpa].flatten) c kk a :: stk) (prEntry L u m x) := by
   obtain ⟨-, fn, args, fty, gen, ty, kids, e', p, vs, fps, b', blk, u', sym, d, body, a', m'', bs, hplug, hv,
     hnorm, hb', hkd, hdef, hbind, rfl⟩ := callStep_internal (pr_callsInternal hL hb) hs
   obtain ⟨⟨blk₀, hb₀, -, hk₀⟩, -⟩ := hb

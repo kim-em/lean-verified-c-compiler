@@ -30,7 +30,7 @@ open VerifiedCC.C SemTests
 /-- A one-block memory whose `next` is 0 although block 0 exists: the
 next allocation would reuse block 0's identifier and overwrite the live
 block. -/
-def bndMem : Mem := { mem1 (blk0 1 1 (.function (some 0) "h") .unit (some 64) true) with next := 0 }
+def bndMem : Mem := { mem1 (blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 64) true) with next := 0 }
 
 /-- `bndMem`'s live block has not died. -/
 theorem bnd_died : ∀ b blk, bndMem.blocks b = some blk → blk.alive = true → blk.died = none := by
@@ -53,7 +53,7 @@ theorem bnd_not_minv : ¬ MInv bndMem := fun hw => by
 /-- A one-block memory whose `next` is 0 although block 0 exists, dead:
 the next allocation would reuse the dead block's identifier, and a
 pointer still carrying it would point to the new block. -/
-def dbndMem : Mem := { mem1 { blk0 1 1 (.object true) .unit (some 64) true with alive := false } with next := 0 }
+def dbndMem : Mem := { mem1 { blk0 fxChar 1 1 (.object true) .unit (some 64) true with alive := false } with next := 0 }
 
 /-- `dbndMem` has a consistent placement: block 0 at 64. -/
 theorem dbnd_consistent : ∃ pl, Mem.Consistent dbndMem pl :=
@@ -68,8 +68,8 @@ theorem dbnd_not_minv : ¬ MInv dbndMem := fun hw => by
 /-- A memory whose `next` is 0, slot 0 empty, and a live block at 1: the
 second allocation would reuse block 1's identifier. -/
 def gapMem : Mem :=
-  { mem1 (blk0 1 1 (.object true) .unit (some 64) true) with
-    blocks := fun b => if b = 1 then some (blk0 1 1 (.object true) .unit (some 64) true) else none, next := 0 }
+  { mem1 (blk0 fxChar 1 1 (.object true) .unit (some 64) true) with
+    blocks := fun b => if b = 1 then some (blk0 fxChar 1 1 (.object true) .unit (some 64) true) else none, next := 0 }
 
 /-- `gapMem`'s live block has not died. -/
 theorem gap_died : ∀ b blk, gapMem.blocks b = some blk → blk.alive = true → blk.died = none := by
@@ -99,8 +99,8 @@ theorem gap_not_minv : ¬ MInv gapMem := fun hw => by
 
 /-- Two live shared bytes recorded at 128: block 0, whose recorded death
 is at time 1 although it is live, and block 1, born at 1. -/
-def diedA : Block := { blk0 1 1 (.object true) .unit (some 128) true with died := some 1 }
-def diedB : Block := { blk0 1 1 (.object true) .unit (some 128) true with born := 1 }
+def diedA : Block := { blk0 fxChar 1 1 (.object true) .unit (some 128) true with died := some 1 }
+def diedB : Block := { blk0 fxChar 1 1 (.object true) .unit (some 128) true with born := 1 }
 
 def twoMem (a b : Block) : Mem :=
   { blocks := fun x => if x = 0 then some a else if x = 1 then some b else none, next := 2, clock := 2, retMasks := [],
@@ -140,7 +140,7 @@ theorem died_not_minv : ¬ MInv (twoMem diedA diedB) := fun hw => by
   simp [diedA] at h
 
 /-- Two live shared bytes recorded at 128, neither dead. -/
-def consA : Block := blk0 1 1 (.object true) .unit (some 128) true
+def consA : Block := blk0 fxChar 1 1 (.object true) .unit (some 128) true
 
 /-- `twoMem consA consA` has no recorded death. -/
 theorem cons_died : ∀ x blk, (twoMem consA consA).blocks x = some blk → blk.alive = true → blk.died = none := by
@@ -161,7 +161,7 @@ theorem cons_not_minv : ¬ MInv (twoMem consA consA) := fun hw => by
 /-- One live block recorded at 64, with a recorded comparison saying its
 start is the address 65. -/
 def conMem : Mem :=
-  { mem1 (blk0 1 1 (.object true) .unit (some 64) true) with
+  { mem1 (blk0 fxChar 1 1 (.object true) .unit (some 64) true) with
     constraints := [{ p := .blk 0 0, q := .addr 65, eq := true }] }
 
 /-- `conMem`'s block, placed alone at 64, fits and is disjoint from every
@@ -174,7 +174,7 @@ a placement and no overlap (`con_place`), is below `next` and has no
 recorded death, but no placement agrees with its comparison. -/
 theorem con_not_minv : ¬ MInv conMem := fun hw => by
   obtain ⟨pl, hpl, -, hc⟩ := hw.consistent
-  have h0 := (hpl 0 (blk0 1 1 (.object true) .unit (some 64) true) (by simp [conMem, mem1])).2.2.2 64 rfl
+  have h0 := (hpl 0 (blk0 fxChar 1 1 (.object true) .unit (some 64) true) (by simp [conMem, mem1])).2.2.2 64 rfl
   have := hc ⟨.blk 0 0, .addr 65, true⟩ (by simp [conMem])
   simp [Mem.locOf, h0] at this
 

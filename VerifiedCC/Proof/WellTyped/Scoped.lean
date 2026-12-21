@@ -74,7 +74,7 @@ theorem convOk_of {loc : SrcPos} {k : ConvKind} {e : Expr} {ty : QualType}
     (h : (Slice.checkConv loc k e.ty ty true).rejections.isEmpty = true) : convOk k e = true := by
   have key : (k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) →
       convOk k e = true := fun hk => by
-    rcases intConv_ok hk h with h' | h'
+    rcases intConv_ok hk h with h' | h' | h'
     · obtain ⟨⟨k', hk'⟩, -⟩ := intToInt_parts h'
       simp [convOk, Typed.isPtr, Typed.tyOf, hk']
     · -- A floating conversion's source is an integer or floating, not a pointer.
@@ -87,6 +87,10 @@ theorem convOk_of {loc : SrcPos} {k : ConvKind} {e : Expr} {ty : QualType}
           exfalso
           simp [Slice.fltConvOk, hs, hfn] at h'
         all_goals simp [convOk, Typed.isPtr, Typed.tyOf, hs]
+    · -- An identity pointer cast is a `cast`.
+      obtain ⟨rfl, -⟩ := identityPtrCast_spec h'
+      unfold convOk
+      cases Typed.isPtr e <;> cases Typed.intConv ConvKind.cast <;> decide
   cases k
   all_goals first
     | rfl

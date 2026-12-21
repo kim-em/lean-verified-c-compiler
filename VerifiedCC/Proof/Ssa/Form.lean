@@ -56,7 +56,7 @@ theorem instrUses_renI (u d : ATemp → Nat) (i : IR.Instr) : instrUses (renI u 
   | call dst fc sig args =>
       cases fc <;> simp only [renI, renCallee, instrUses, calleeVars, exprVars_renE, flatMap_renA,
         List.map_append, List.nil_append]
-  | _ => simp only [renI, instrUses, exprVars_renE, List.map_append]
+  | _ => simp only [renI, instrUses, exprVars_renE, List.map_append, List.map_nil]
 
 theorem instrDef_renI (u d : ATemp → Nat) (i : IR.Instr) : instrDef (renI u d i) = (instrDef i).map (rmap d) := by
   cases i with
