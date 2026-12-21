@@ -8,10 +8,11 @@ import VerifiedCC.Proof.Lower.VolFree
 # An object with a volatile part is volatile throughout
 
 The objects the interface lists as volatile (`Open.volsOf`) are those
-whose type has a volatile part in the sense of `C.hasVolatile`: a
-volatile-qualified type, or an array (of arrays) of volatile elements.
-Every byte of such an object of a complete type is a volatile byte
-(`C.volRanges`): `volRangesWith_whole`. The structures' members are not
+a unit defines, or declares and uses, whose type has a volatile part in
+the sense of `C.hasVolatile`: a volatile-qualified type, or an array (of
+arrays) of volatile elements. Every byte of such an object whose type
+`C.objSize` sizes is a volatile byte (`C.volRanges`):
+`volRangesWith_whole`. The structures' members are not
 involved: `hasVolatile` of a structure or union type is its own
 qualifier, and a volatile structure is volatile throughout.
 

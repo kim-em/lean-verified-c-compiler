@@ -13,11 +13,14 @@ with `volRanges` computed:
 * `volatile int`, `volatile int[3]` (the frontend keeps an array's
   qualifier on its elements) and `volatile int[2][3]`: `hasVolatile`
   and an object size hold (`decide`), so `volRanges_whole` gives all
-  their bytes, which the computed ranges are too, and the last byte is a
-  hit (`volHit_wholeRange`);
+  their bytes; for the two arrays the ranges computed by `decide` are
+  all the bytes too; for each of the three, the last byte is a hit
+  (`volHit_wholeRange`);
 * the control `int[3]`: no volatile part, and no volatile bytes;
-* `hasVolatile_of_compat`: an array of volatile elements is compatible
-  only with one whose elements are volatile too.
+* `hasVolatile_of_compat`: `volatile int[]` is compatible with
+  `volatile int[3]` (C17 6.7.6.2p6), and has a volatile part, which the
+  lemma gives from `volatile int[3]`'s; `int[3]` is not compatible with
+  `volatile int[3]` (6.7.3p10).
 -/
 
 namespace VerifiedCC.Proof.Lower.VolWholeTests
@@ -47,7 +50,11 @@ theorem vArr2_whole : volRanges T #[] 24 vArr2 = wholeRange 24 := volRanges_whol
 /-- The computed ranges are all the bytes. -/
 theorem vArr_computed : volRanges T #[] 12 vArr = [(0, 12)] ∧ volRanges T #[] 24 vArr2 = [(0, 24)] := by decide
 
-/-- The last byte of `volatile int[2][3]` is volatile. -/
+/-- The last byte of each is volatile. -/
+theorem vInt_last : VolHit (volRanges T #[] 4 vInt) 3 1 := by
+  rw [vInt_whole]; exact volHit_wholeRange (by decide)
+theorem vArr_last : VolHit (volRanges T #[] 12 vArr) 11 1 := by
+  rw [vArr_whole]; exact volHit_wholeRange (by decide)
 theorem vArr2_last : VolHit (volRanges T #[] 24 vArr2) 23 1 := by
   rw [vArr2_whole]; exact volHit_wholeRange (by decide)
 
@@ -58,6 +65,14 @@ theorem pArr_none : hasVolatile pArr = false ∧ volRanges T #[] 12 pArr = [] :=
 theorem compat_vArr (b : QualType) (hq : vArr.quals.volatile = b.quals.volatile)
     (ht : tyCompatIn (fun _ _ => true) anyE vArr.ty b.ty = true) : hasVolatile b = true :=
   hasVolatile_of_compat hq ht (by decide)
+
+/-- `volatile int[]`. -/
+def vInc : QualType := ⟨.array vInt .incomplete, {}, none⟩
+
+/-- `volatile int[]` is compatible with `volatile int[3]`, so it has a volatile part. -/
+theorem compat_vInc : tyCompatIn (fun _ _ => true) anyE vArr.ty vInc.ty = true ∧ hasVolatile vInc = true :=
+  have ht : tyCompatIn (fun _ _ => true) anyE vArr.ty vInc.ty = true := by decide
+  ⟨ht, compat_vArr vInc rfl ht⟩
 
 /-- `int[3]` is not compatible with `volatile int[3]`. -/
 theorem compat_pArr : tyCompatIn (fun _ _ => true) anyE vArr.ty pArr.ty = false := by decide

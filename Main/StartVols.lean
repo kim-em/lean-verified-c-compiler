@@ -12,15 +12,17 @@ A byte of the layout's volatile ranges (`Open.volRangesOf`) inside the
 startup block of a static object, at the address the layout gives the
 object's symbol, is a volatile byte of the block. The range is the
 extent of a kept global `g` with a volatile part (`volEntry_of`); the
-link places distinct symbols at disjoint extents
-(`Proof.Emit.disjoint_of`), and the block's symbol has the block's size
+link places distinct symbols of the units (`Bridge.symsOf`, at the sizes
+it gives them) at disjoint extents (`Proof.Emit.disjoint_of`), and the
+block's symbol has the block's size
 among the units' symbols (`startSize_of`; a string literal's,
 `lit_symsOf`), so the block is `g`'s object (a literal's symbol is no
 global's, `lit_ne_symOf`). Its startup block's volatile bytes are then
 all of it (`volHit_initBlock`): those of the definition's type, which
-has a volatile part as `g`'s does (`hasVolatile_of_compat`), or, for an
-object no unit defines, of every declaration's, `g`'s among them; each
-is whole (`VolWhole.volRanges_whole`).
+has a volatile part as `g`'s does (`hasVolatile_of_compat`), and is
+whole (`VolWhole.volRanges_whole`), or, for an object no unit defines,
+those of every declaration's type, among them `g`'s, which is whole
+(`g` has the block's size).
 -/
 
 -- The chain is generic in the schedule: no proof here may unfold it.
@@ -73,8 +75,8 @@ pipeline's emitted units, linked and loaded with the units' interface,
 a byte of a volatile range inside the block of a static object of a
 startup memory, at the address the layout gives the object's symbol, is
 a volatile byte of the block (`C.VolHit`). The premises are those of its
-call sites: the link's placement (distinct symbols at disjoint extents,
-`Proof.Emit.disjoint_of`) ties the range to the object whose label it is
+call sites: the link's placement (distinct symbols of the units at
+disjoint extents, `Proof.Emit.disjoint_of`) ties the range to the object whose label it is
 the extent of (`volEntry_of`), and the startup memory (`C.InitMem`)
 gives that object's volatile bytes (`volHit_initBlock`). -/
 theorem vols_correspond {prof : Link.Profile} {units : List (Opts × Ast.Program)} {lcs objs} {bases : List (List Nat)}

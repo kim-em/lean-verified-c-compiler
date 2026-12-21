@@ -1584,8 +1584,9 @@ compiled from C the boundary relation has no volatile range
 (`Proof.Iface.vols_of`: `Open.volRangesOf` is empty), and every
 ordinary access is `skip`ped. The chain does not use that emptiness:
 the layout's facts about the ranges (`Main.vols_in`,
-`Main.vols_correspond`) are proved for any volatile objects of the units
-(c-2b-i). Since c-1c-iii the emission proof runs
+`Main.vols_correspond`) are proved for any volatile entries of the
+units' interface, each a global the lowering admits, of its own type's
+size (`Proof.Iface.volsOf_mem`; c-2b-i). Since c-1c-iii the emission proof runs
 the source under the link's ranges (`Emit.layout`'s `vols` is
 `Open.volRangesOf`, and the boundary context is `ECtx.X`), and makes no
 assumption that they are empty: every access of an ordinary instruction

@@ -583,9 +583,12 @@ theorem iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipelin
 The emission proof is general in the link's volatile ranges
 (`Open.volRangesOf`, which `X64.Emit.layout` takes as its `vols`); the
 layout's well-formedness and the startup memory use the two facts
-below, which are proved for any volatile objects of the units: each
-range is the extent of a kept global with a volatile part
-(`Proof.Iface.volsOf_mem`) at its label's linked address, which is the
+below, which are proved for any volatile entries of the units'
+interface: since the units lower, each entry is a kept global with a
+volatile part that the lowering admitted, of its own type's size
+(`Proof.Iface.volsOf_mem`; so an `extern volatile int a[]` sized only
+by another declaration or by the link is not among them), and each
+range is its extent at its label's linked address, which is the
 address the layout gives the global's symbol (`volEntry_of`).
 `vols_in` is here; `vols_correspond`, which needs the startup blocks'
 sizes (`startSize_of`), is in `Main/StartVols.lean`. The lowering still
