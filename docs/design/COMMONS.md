@@ -107,7 +107,8 @@ end of each translation unit, after C17 6.9.2.
   `size > 0`.
 * **A `const` common.** GNU ld's default script allocates `*(COMMON)`
   in `.bss`; a script may name another writable `SHT_NOBITS` output
-  section, which the repository classifies as `.bss` by kind, not by
+  section, which the repository classifies as `.bss` by kind when its
+  load segment is writable and nonexecutable, not by
   name. So a `const` common is emitted as `.comm` all the same, as GCC
   does. Its read-only-ness is the source's, not the image's: assigning
   to `x` directly violates the modifiable-lvalue constraint (C17
@@ -175,9 +176,10 @@ def need (units : List (Opts × Ast.Program)) (n : Label) : Option Need
 name it defines, and which of that component's definitions of the name it
 is (`nth`, from 0, in `Component.defs` order). A foreign component may
 carry several rows for one name (two weak ones, or a weak then a strong),
-so the row is part of the identity. Those rows all name the
-component's one label of the name (a premise, section 6), so they share
-one location and differ only in form and size; a unit of ours defines
+so the row is part of the identity. Its regular rows of the name all
+name the component's one label of it (a premise, section 6), so they
+share one location and keep their own row metadata (binding, size,
+`func`, arity); common rows have no label; a unit of ours defines
 each name at most once, so its `nth` is 0 and the order of its object's definitions
 does not matter. How `linkWith` finds the row (the resolver): #1075. -/
 structure InputDefId where
@@ -456,8 +458,10 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
   `linkWith`: the foreign suffix of an allocation whose nonforeign
   prefix is nonempty (a foreign-only common's allocation is not a tail).
   (The motivating case and its tests: #1076.)
-* **A foreign-only common** (our units only declare the name) is an
-  environment object, and its whole allocation is a foreign piece. So
+* **A foreign-only common** (no unit of ours has a common definition of
+  the name): its whole allocation is a foreign piece, and when our units
+  declare and retain the name it is an environment object of the source
+  interface. So
   `declsFit` finds it in a foreign piece, as for any environment object.
 * **The attribute semantics** (`LinkAttrs`, `ResolveOK.envStrong`) is
   unchanged: it is not the refinement statements' source.
@@ -466,8 +470,8 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
   `units` beside the linked source they read (`srcAt …`): `imageLabel`
   names a unit's local and anonymous statics by that unit's tag (two
   units' `static int y` are `u1.y` and `u2.y`), and `C.Linked` carries
-  no tags. The rewrites keep each unit's index, so `units[u]` is the
-  tag of `srcAt`'s unit `u`.
+  no tags. The rewrites keep each unit's index, so `units[u].1.unitTag` is
+  the tag of `srcAt`'s unit `u`.
 * `ImageMem` and `ImageStart` read `imageLabel`'s address from `L.addr`,
   which a successful `linkWith` resolution and layout make the resolved
   one, for any `LinkedFrom` witness. (`SymbolValue` records the same fact
@@ -577,8 +581,8 @@ Tests (`ObjModelsTests`, the fixture repairs and the mutant): #1075.
   unsized strong regular winner over a common of ours is refused by the
   image check (section 6; `linkWith` itself does not refuse it); weak definitions are never assumed
   to behave like strong regular ones; GNU ld's actual rows are pinned by PR 2's
-  probes, which refuse any case resolved differently (settled items 14,
-  16; spec: #1068). The provider's input definition `L.providerDef n` is
+  probes, and the image check refuses a link whose row differs from the
+  model's (settled items 14, 16; spec: #1068). The provider's input definition `L.providerDef n` is
   kept separately from the output row. `providerFits` is one pre-link
   predicate, `ProviderFits need d p`, on the winning input definition and
   its placed piece, which the realiser applies to `L.providerDef n` and
@@ -596,9 +600,20 @@ means exactly what it means today, complete error lists included, on
 every input. In particular, a foreign component with a common-form
 definition and a matching label links as today's link of the
 corresponding regular-form input does, and the old totality theorem's
-domain is unchanged. PR 3 moves the statements to `linkWith`. The `linkWith []` transfer
-from `Link.link` (no common-form definition) and the compatibility
-tests: #1075.
+domain is unchanged. PR 3 moves the statements to `linkWith`.
+
+The `linkWith []` transfer from `Link.link` has two premises: no input
+has a common-form definition, and every foreign component has at most
+one label of each name (section 6; `Link.link` accepts two `x` labels in
+a losing component, which erasure removes, and `linkWith` refuses them).
+It preserves what the statements read, not the whole `Linked`: the
+resolution, the addresses (`L.addr`), the placed pieces and their
+owners, the exported names, `wfErrors`' verdict and the image layout.
+`linkWith` may keep a RELRO range that `Link.link` drops, by the settled
+RELRO filter (settled items 13, 14). Its consumers (PR 2's evidence
+handoff, PR 3's statements) carry the label premise, which `ForeignFor`
+states. The transfer's proof obligations and the compatibility tests:
+#1075.
 
 `LinkError.commonForeign` (#1054) and `ForeignFor.weakOfDefined` are
 removed (section 6).
@@ -632,6 +647,7 @@ refuses one that fails it. The resolution and
 | Two foreign providers whose need extents overlap | the totality premise; for refinement, `declsFit`'s disjointness | `ForeignFor.providersApart` (new) |
 | A foreign override that leaves a used hidden declaration of ours with no definition | the refinement premise `(srcAt …).WF`; the image check's `wfCheck` on `srcAt` (section 8) | `WF.visDef`, as today (a completeness limit) |
 | A foreign common whose name is in the compiler's label namespace (`u1.slot`) | the totality premise | `Reserved` (`Correctness.lean`), applied to every foreign definition's name, commons included |
+| A common of ours, surviving the applicable rewrite, named by a linker-assigned symbol (`_edata`) | the source layer: `WF.commons` (`C.ldAssigned`) and `commonsOKB`, as today | `WF.commons`, unchanged (distinct from `Reserved`, which protects the compiler's synthetic labels) |
 | A foreign strong definition of a name the units define strongly | the totality premise (over `srcJ`); for refinement (over `srcAt`), the image check's resolution | `ForeignFor.oneStrong`, widened to count the units' strong contributions |
 
 * **Form validity.** One predicate, `SymDef.commonValid c d` (strong
@@ -710,9 +726,11 @@ refuses one that fails it. The resolution and
 * **The C side.** `C.Linked.WF.oneDef` refuses a strong definition plus
   a common one of a name in our units today (#950; a completeness limit
   under decision 72, #1038). Under the row of section 10, the strong
-  definition is the object and the commons are its declarations. The
-  statements read `srcJ` (section 3), whose `dropShadowedCommons`
-  rewrites those commons to declarations in the linked source, so
+  definition is the object and the commons are its declarations. Totality
+  reads `srcJ` and refinement reads `srcAt` (section 3); both apply
+  `dropShadowedCommons`, which rewrites those commons to declarations in
+  the linked source (`srcAt` also turns commons a foreign strong
+  definition overrides into declarations of environment objects), so
   `WF.oneDef`, the shared `objDefs` and the attribute semantics stay as
   they are. Each unit has already contributed its `.comm` request
   (separate compilation), and the link preempts it. The emission PR
@@ -833,8 +851,9 @@ it: a `.comm`, a regular `.bss` or `.data` object, or a merge of several.
 The argument has three parts.
 1. **Every witness serves.** The refinement statements hold for every
    `LinkedFrom compile units bases commons foreign envRet L prof`
-   witness whose resolved source, loader and environment premises hold
-   (`(srcAt …).WF`, `Open.LinkLoaded`, the safety premise). They do not ask that `foreign` be the inputs the real link
+   witness whose premises hold: in common, `(srcAt …).WF`,
+   `Open.LinkLoaded` and `E.imageArea` covering the footprint;
+   `NoStuckStatement` adds the intake, and `SafeAt` the safety premise. They do not ask that `foreign` be the inputs the real link
    read, only that the model link of `foreign` be the image. A witness
    that is opaque for `n` (a reconstructed regular definition of `n` at
    the image's address and of the reader's modelled size, the final
@@ -991,8 +1010,8 @@ external definition (6.9p5, J.2). Exactly one external definition of
 the name satisfies 6.9p5's count and needs no row; its declarations
 must still be compatible (6.2.7p2) and meet 6.7.5p8.
 
-The storage the linker allocates, at the largest size and alignment
-requested (GNU ld's rule, not J.5.11's), may be larger than the C object.
+When common storage wins, the storage the linker allocates, at the
+largest size and alignment requested (GNU ld's rule, not J.5.11's), may be larger than the C object.
 Incompatible declarations among our units stay refused (6.2.7p2,
 `WF.sameObjType`), and so do the model restrictions of section 6. A
 foreign definition's C type is not checked: our `int x;` against a GCC
@@ -1066,10 +1085,12 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    * `linkWith`'s common bases, split pieces, `commonTails` and output
      symbols, and its error computation (absence versus conflict);
    * `linkWith`'s arity guards and surviving-label checks on the combined
-     winner, and its definition-label guard on every regular input
-     definition, losers included;
+     winner, its definition-label guard on every regular input
+     definition, losers included, and its pre-erasure guard of at most
+     one label of each name per foreign component (regressions: #1075);
    * the exact `Object.Models` correspondence;
-   * `Link.link` unchanged, and the `linkWith []` transfer from it;
+   * `Link.link` unchanged, and the `linkWith []` transfer from it, under
+     its two premises (section 4);
    * **`linkWith`'s RELRO filter** (settled items 13, 14): a candidate
      is dropped only when it meets another component's nonforeign piece
      or a nonforeign common piece; `Link.link`'s results unchanged;
