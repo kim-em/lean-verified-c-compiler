@@ -108,8 +108,8 @@ theorem ptrVal_bufD (hg : GCells bB bL bP M) (l₁ l₂ : SrcPos) :
     (n := 32) (sz := 1) (al := 1) (by rw [hL.target]; rfl) (by rw [hL.target]; rfl)
   simp only [QualType.ty, QualType.quals] at e ⊢
   rw [e]
-  obtain ⟨-, ha, hk, hs, -, -, -⟩ := hok
-  exact ⟨ha, by simp [Block.isObject, hk], by simpa using hs, Nat.one_dvd _⟩
+  obtain ⟨-, ha, hk, -, -, -, -⟩ := hok
+  exact ⟨ha, by simp [Block.isObject, hk], by simp, Nat.one_dvd _⟩
 
 /-- **`buf[len++]` and `buf[--len]` meet `IncAsg`'s premises** in a
 memory with the globals' cells, `len` holding `x`, the byte written or
@@ -123,7 +123,7 @@ theorem bufS_ok {pre inc : Bool} {l : List SrcPos} {loc : SrcPos} {x r : Int} {o
     32, rfl, rfl, by rw [convInt_int hL.target hx₀ hx₁]; exact hr⟩
   ptr := ptrVal_bufD hL hg _ _
   add := by
-    obtain ⟨blk, hb, ⟨-, ha, hk, hs, -, -, -⟩, -⟩ := hg.buf
+    obtain ⟨blk, hb, ⟨-, ha, hk, hs, -, -, -, -⟩, -⟩ := hg.buf
     simp only [IAS.vI, hoff]
     simp [addPtr, hb, ha, Block.isObject, hk]
     omega
@@ -132,9 +132,9 @@ theorem bufS_ok {pre inc : Bool} {l : List SrcPos} {loc : SrcPos} {x r : Int} {o
   acc := access_char hL.target
   slot := by
     show SlotAt M bB off 1 1
-    obtain ⟨blk, hb, ⟨-, ha, hk, hs, -, -, hv⟩, hw⟩ := hg.buf
+    obtain ⟨blk, hb, ⟨-, ha, hk, hs, -, -, hv, hc⟩, hw⟩ := hg.buf
     exact ⟨blk, hb, ⟨by decide, ha, by simp [Block.isObject, hk], by omega, Nat.one_dvd _, Nat.one_dvd _, by decide,
-      hv⟩, hw⟩
+      hv⟩, writableBytes_of_blockConstFree hw hc off 1⟩
   enc := encode_int _ _ _
   val := .inl ⟨1, true, d, rfl, rfl, rfl, rfl⟩
   agO := allSub_conv (va_decay rfl (rb_buf hL) (storeMem_blocks_ne hg.ne.1)) (allSub_var va_var)

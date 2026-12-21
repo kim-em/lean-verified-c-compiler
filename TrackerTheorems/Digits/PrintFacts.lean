@@ -84,13 +84,16 @@ section
 variable {L : Linked} {u : Nat} {m : Mem} (hT : L.target = Target.x86_64_linux)
 include hT
 
+omit hT in
 theorem pu_cellAt : CellAt (paramAlloc L (Act.start u puDecl puBody) m puParam 8).1 m.next 8 8 := by
-  simp only [paramAlloc, puParam_type, puParam_align, volRanges_ulong hT]
+  simp only [paramAlloc, puParam_type, puParam_align]
   exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+    (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
 
+omit hT in
 theorem pu_cell {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64) :
     cellVal (puEntry L u m v) m.next 8 false 8 = some v := by
-  rw [puEntry, cellVal_storeMem' (pu_cellAt hT)]
+  rw [puEntry, cellVal_storeMem' pu_cellAt]
   simp [wrapInt]
   omega
 
@@ -106,7 +109,7 @@ theorem bindParams_pu {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64)
       [m.next] := by
   rw [puBody_params]
   have := bindParams_one_exists (by rw [puParam_type]; exact size_ulong hT) (by rw [puParam_type]; exact access_ulong hT)
-    (pu_entryVal hT h0 h1) (pu_cellAt hT) hpl
+    (pu_entryVal hT h0 h1) pu_cellAt hpl
   rwa [puParam_name] at this
 
 theorem bindParams_pu_inv {v : Int} {a' : Act} {m'' : Mem} {bs : List BlockId} (h0 : 0 ≤ v)
@@ -114,7 +117,7 @@ theorem bindParams_pu_inv {v : Int} {a' : Act} {m'' : Mem} {bs : List BlockId} (
     bs = [m.next] ∧ a' = puAct u m.next ∧ m'' = puEntry L u m v := by
   rw [puBody_params] at h
   obtain ⟨rfl, rfl, rfl⟩ := bindParams_one h (by rw [puParam_type]; exact size_ulong hT)
-    (by rw [puParam_type]; exact access_ulong hT) (pu_entryVal hT h0 h1) (pu_cellAt hT)
+    (by rw [puParam_type]; exact access_ulong hT) (pu_entryVal hT h0 h1) pu_cellAt
   exact ⟨rfl, by rw [puParam_name], rfl⟩
 end
 
@@ -135,8 +138,8 @@ theorem pu_entry_block (v : Int) : ∃ blk, (puEntry L u m v).blocks m.next = so
 
 theorem memOK_puEntry (h : MemOK m) (v : Int) : MemOK (puEntry L u m v) := by
   have h₁ := h.alloc (size := 8) (align := puParam.var.align)
-    (ty := L.declTy (Act.start u puDecl puBody).unit puParam.var.type) (vr := volRanges L.target (L.comps (Act.start u puDecl puBody).unit) 8 puParam.var.type)
-    (kd := localKind puParam.var.type) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
+    (ty := L.declTy (Act.start u puDecl puBody).unit puParam.var.type)
+    (kd := .object true) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
     (by rw [puParam_align]; decide)
   refine h₁.storeMem (fun blk hb => ?_) 8 v
   simp [Mem.alloc, Mem.update] at hb; rw [← hb]
@@ -212,8 +215,8 @@ theorem pu_callStep (hL : DLink L E u bB bL bP bc bn bp) (hu : a.unit = u) (hok 
         (.internal (.hole [[], fpa].flatten) c kk a :: stk) (puEntry L u m x)) := by
   obtain ⟨⟨blk, hblk, hal, hkd⟩, -⟩ := hb
   have hok₁ := (hok.alloc (size := 8) (align := puParam.var.align)
-    (ty := L.declTy (Act.start u puDecl puBody).unit puParam.var.type) (vr := volRanges L.target (L.comps (Act.start u puDecl puBody).unit) 8 puParam.var.type)
-    (kd := localKind puParam.var.type) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
+    (ty := L.declTy (Act.start u puDecl puBody).unit puParam.var.type)
+    (kd := .object true) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
     (by rw [puParam_align]; decide))
   refine .internal .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defPu rfl
     (hu ▸ hL.compatPu) ?_ (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) rfl

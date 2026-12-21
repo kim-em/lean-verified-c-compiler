@@ -384,22 +384,23 @@ def LArr : Linked := LOf [unitOf #[gcArr] #[], unitOf #[gcArr] #[]]
 
 /-- **The startup block** of two common `_Alignas(16) long c[3];` is the
 kept definition's (`InitBlock.objUnit`): 24 bytes, aligned to 16, the
-units', zero-filled, with no volatile byte. -/
+units', zero-filled, of the kept definition's declared type (which has
+no volatile bit). -/
 theorem common_block {blk : Block} (h : InitBlock LArr ⟨none, "c"⟩ blk) :
-    blk.size = 24 ∧ blk.align = 16 ∧ blk.owner = .unit ∧ blk.volatile = [] ∧
+    blk.size = 24 ∧ blk.align = 16 ∧ blk.owner = .unit ∧ blk.ty = LArr.declTy 0 gcArr.type ∧
       ∀ i, blk.contents i = (List.replicate 24 (.int 0 : AByte)).getD i .undef := by
   have hd : LArr.objDefs ⟨none, "c"⟩ = [(0, gcArr)] := rfl
   cases h with
   | fnUnit hf => cases hf
   | fnEnv hf => exact absurd rfl hf
   | objEnv _ hn => rw [hd] at hn; cases hn
-  | objUnit hu hn hb hs ha _ ho hc hv =>
+  | objUnit hu hn hb hs ha _ ho hc hty =>
     rw [hd] at hu; cases hu
     have h24 : objSize LArr.target (LArr.comps 0) gcArr.type.ty = some 24 := by decide
     rw [h24] at hn; cases hn
     have hz : initBytes LArr 0 gcArr 24 = some (List.replicate 24 (.int 0 : AByte)) := by
       simp [initBytes, gcArr, gc, gv]
     rw [hz] at hb; cases hb
-    exact ⟨hs, ha, ho, by rw [hv]; decide, hc⟩
+    exact ⟨hs, ha, ho, hty, hc⟩
 
 end VerifiedCC.C.SemTestsCommon

@@ -41,7 +41,7 @@ def facts : Top.Facts program outputS where
   params := mainBody_params
   vol := mainBody_vol
   noreturn := mainDecl_noreturn
-  funDefIn_main o _ _ _ _ h hp _ := funDefIn_main o h hp
+  funDefIn_main o _ _ _ _ := funDefIn_main o
   startupOK := startupOK
   wf := linked_wf
   memOK_start _ _ _ hm hcs hpl := memOK_start hm hcs hpl

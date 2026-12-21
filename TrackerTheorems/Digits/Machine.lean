@@ -8,7 +8,7 @@ import TrackerTheorems.Digits.Theorem
 # digits: the machine-code corollary
 
 `machine_run`, the full description for the machine code, is
-`Top.machine_run` of the program's facts (`facts`); `machine_spec`
+`Top.machine_runM` of the program's facts (`facts`); `machine_spec`
 follows from it as `c_spec` does from `c_run`.
 -/
 
@@ -16,7 +16,7 @@ namespace TrackerTheorems.Digits
 
 /-- **The full description, for the machine code**: as `MachineSpec`,
 with the outcome `Common.Outcome outputS` for the fact. -/
-theorem machine_run : Common.MachineSpecOf program (Common.Outcome outputS) := Top.machine_run facts
+theorem machine_run : Common.MachineSpecOf program (Common.Outcome outputS) := Top.machine_runM facts
 
 /-- **The machine-code corollary** (`Spec.lean`, `MachineSpec`). -/
 theorem machine_spec : MachineSpec :=

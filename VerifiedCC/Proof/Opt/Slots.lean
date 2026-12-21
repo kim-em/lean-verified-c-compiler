@@ -375,8 +375,8 @@ theorem disc_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g)
   -- activation names; a `dynAlloc`'s slot is dynamic, outside the claim.
   | @dynAlloc s n body term a stk m sz d _ hdd _ =>
     obtain ⟨⟨A, hA, D, hD, hi⟩, h2, h3, h4, h5, h6⟩ := h.1
-    have hn : m.next ≤ (allocDyn m sz (.object d.writable)).1.next := Nat.le_succ _
-    have hb : (allocDyn m sz (.object d.writable)).2 = m.next := rfl
+    have hn : m.next ≤ (allocDyn m sz (.object true)).1.next := Nat.le_succ _
+    have hb : (allocDyn m sz (.object true)).2 = m.next := rfl
     have hsd := mem_dynIds_of_dynDecl hdd
     refine ⟨⟨⟨A, hA, D, by simpa [tailOk] using hD, fun x hx hxd => ?_⟩, fun x b hx => ?_, fun b hb' => ?_, ?_, h5,
       fun i hi s hs => h6 i (List.mem_cons_of_mem _ hi) s hs⟩, stk_mono h.2 hn⟩

@@ -94,27 +94,19 @@ theorem freeAll (h : GF bB bL bP m M) (hG : ∀ b ∈ [bB, bL, bP], b < m.next) 
     exact h.flags b hb blk hm
 end GF
 
-/-- **The globals' cells survive the frame.** -/
+/-- **The globals' cells survive the frame**: a frame changes only
+their bytes, which no cell's soundness reads. -/
 theorem GCells.gf {bB bL bP : BlockId} {m M : Mem} (h : GCells bB bL bP m) (hf : GF bB bL bP m M) :
     GCells bB bL bP M := by
-  have hT : ∀ b ∈ [bB, bL, bP], ∀ blk, m.blocks b = some blk → ∃ blk', M.blocks b = some blk' ∧
-      blk'.alive = blk.alive ∧ blk'.kind = blk.kind ∧ blk'.size = blk.size ∧ blk'.align = blk.align ∧
-      blk'.volatile = blk.volatile ∧ blk'.shared = blk.shared ∧ blk'.isWritable = blk.isWritable := by
-    intro b hb blk hm
-    obtain ⟨blk', hb', he⟩ := hf.flags b hb blk hm
-    rw [← he]
-    exact ⟨blk', hb', rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   obtain ⟨⟨bl, hbl, hl⟩, ⟨bp, hbp, hp⟩, ⟨bb, hbb, hb, hw⟩, hpr, hne⟩ := h
-  obtain ⟨bl', hbl', e1, e2, e3, e4, e5, -, -⟩ := hT bL (by simp) bl hbl
-  obtain ⟨bp', hbp', f1, f2, f3, f4, f5, -, -⟩ := hT bP (by simp) bp hbp
-  obtain ⟨bb', hbb', g1, g2, g3, g4, g5, -, g7⟩ := hT bB (by simp) bb hbb
-  refine ⟨⟨bl', hbl', ?_⟩, ⟨bp', hbp', ?_⟩, ⟨bb', hbb', ?_, by rw [g7]; exact hw⟩, ?_, hne⟩
-  · unfold CellOK at hl ⊢; rw [e1, e2, e3, e4, e5]; exact hl
-  · unfold CellOK at hp ⊢; rw [f1, f2, f3, f4, f5]; exact hp
-  · unfold CellOK at hb ⊢; rw [g1, g2, g3, g4, g5]; exact hb
-  · intro b hb'
-    obtain ⟨blk, h1, h2⟩ := hpr b hb'
-    obtain ⟨blk', h1', -, -, -, -, -, h6, -⟩ := hT b hb' blk h1
-    exact ⟨blk', h1', h6.trans h2⟩
+  obtain ⟨bl', hbl', el⟩ := hf.flags bL (by simp) bl hbl
+  obtain ⟨bp', hbp', ep⟩ := hf.flags bP (by simp) bp hbp
+  obtain ⟨bb', hbb', eb⟩ := hf.flags bB (by simp) bb hbb
+  rw [← el] at hl; rw [← ep] at hp; rw [← eb] at hb hw
+  refine ⟨⟨bl', hbl', hl⟩, ⟨bp', hbp', hp⟩, ⟨bb', hbb', hb, hw⟩, fun b hb' => ?_, hne⟩
+  obtain ⟨blk, h1, h2⟩ := hpr b hb'
+  obtain ⟨blk', h1', e⟩ := hf.flags b hb' blk h1
+  rw [← e] at h2
+  exact ⟨blk', h1', h2⟩
 
 end TrackerTheorems.Digits

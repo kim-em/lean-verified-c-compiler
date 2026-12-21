@@ -179,7 +179,7 @@ theorem exec_digit {Q : State → Prop} {t pT : QualType} {l : List SrcPos} {K :
   · rw [cellVal_setMem_ne hne.1.symm]; exact hlen₁ mb hP
   · rw [cellVal_setMem_ne hne.2.1.symm, cellVal_storeMem_ne hne.2.2.symm]; exact hpd'
   · have hrd : ReadAt (VerifiedCC.Logic.storeMem mb bL 4 ((j + 1 : Nat) : Int)) bB j 1 1 := by
-      obtain ⟨blk, hb, ⟨-, ha, hk', hs, -, -, hv⟩, -⟩ := (hP₁.gc he).buf
+      obtain ⟨blk, hb, ⟨-, ha, hk', hs, -, -, hv, -⟩, -⟩ := (hP₁.gc he).buf
       exact ⟨blk, hb, ⟨by decide, ha, by simp [Block.isObject, hk'], by omega, Nat.one_dvd _, Nat.one_dvd _,
         by decide, hv⟩⟩
     rw [cellValAt_setMem_self hrd]
@@ -346,7 +346,7 @@ theorem pu_spec (hL : DLink L E u bB bL bP bc bn bp) {P : List Event → Prop} {
   have hP₁ : PIn L E u bB bL bP (puEntry L u m v) (puEntry L u m v) :=
     ⟨GF.refl _, hok₁, hext.of_ext (pu_entry_extDefs _)⟩
   have hP₀ : P log := by simpa using hP [] ⟨[], decimal v, [], rfl, .nil, .inl rfl⟩
-  have hv₁ := pu_cell (L := L) (u := u) (m := m) hT (v := (v : Int)) (by omega) (by exact_mod_cast hv)
+  have hv₁ := pu_cell (L := L) (u := u) (m := m) (v := (v : Int)) (by omega) (by exact_mod_cast hv)
   -- `len = 0;` and `pending = v;`
   have hP₂ := hP₁.storeMem he (c := bL) (by simp) 4 0
   have hP₃ := hP₂.storeMem he (c := bP) (by simp) 8 (v : Int)

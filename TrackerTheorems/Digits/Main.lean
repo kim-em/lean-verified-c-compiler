@@ -43,7 +43,7 @@ def MainSpec (L : Linked) (E : EnvSpec) (u bB bL bP bc bn bp : Nat) : Prop :=
 /-- The block of `main`'s local `x`, of `n` bytes, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (n : Nat) (M : Mem) : Mem × BlockId :=
   M.alloc n (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type)
-    (volRanges L.target (L.comps u) n (mLV x).type) (localKind (mLV x).type) .unit (regLikeIn mainBody (mLV x))
+    (.object true) .unit (regLikeIn mainBody (mLV x))
 
 /-- The three allocations. -/
 abbrev lAll (L : Linked) (u : Nat) (M : Mem) : Mem :=
@@ -54,17 +54,17 @@ variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem lAlloc_v (M : Mem) :
-    lAlloc L u "v" 8 M = M.alloc 8 8 (L.declTy u (mLV "v").type) [] (.object true) .unit
+    lAlloc L u "v" 8 M = M.alloc 8 8 (L.declTy u (mLV "v").type) (.object true) .unit
       (regLikeIn mainBody (mLV "v")) := by
   simp only [lAlloc, mLV_v]; rw [hT]; rfl
 
 theorem lAlloc_sum (M : Mem) :
-    lAlloc L u "sum" 8 M = M.alloc 8 8 (L.declTy u (mLV "sum").type) [] (.object true) .unit
+    lAlloc L u "sum" 8 M = M.alloc 8 8 (L.declTy u (mLV "sum").type) (.object true) .unit
       (regLikeIn mainBody (mLV "sum")) := by
   simp only [lAlloc, mLV_sum]; rw [hT]; rfl
 
 theorem lAlloc_i (M : Mem) :
-    lAlloc L u "i" 4 M = M.alloc 4 4 (L.declTy u (mLV "i").type) [] (.object true) .unit
+    lAlloc L u "i" 4 M = M.alloc 4 4 (L.declTy u (mLV "i").type) (.object true) .unit
       (regLikeIn mainBody (mLV "i")) := by
   simp only [lAlloc, mLV_i]; rw [hT]; rfl
 
@@ -196,14 +196,17 @@ theorem main_spec (hL : DLink L E u bB bL bP bc bn bp) : MainSpec L E u bB bL bP
     · rw [lAll, lAlloc_i hT, lAlloc_sum hT]
       obtain ⟨blk, hblk, hrest⟩ : CellAt (lAlloc L u "v" 8 m₀).1 m₀.next 8 8 := by
         rw [lAlloc_v hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+          (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
       refine ⟨blk, ?_, hrest⟩
       rw [alloc_blocks_ne (by simp [Mem.alloc] <;> bomega), alloc_blocks_ne (by simp [Mem.alloc] <;> bomega), hblk]
     · rw [lAll, lAlloc_i hT]
       obtain ⟨blk, hblk, hrest⟩ : CellAt (lAlloc L u "sum" 8 (lAlloc L u "v" 8 m₀).1).1 (m₀.next + 1) 8 8 := by
         rw [lAlloc_sum hT, ← n₁]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+          (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
       refine ⟨blk, ?_, hrest⟩
       rw [alloc_blocks_ne (by rw [n₂]; bomega), hblk]
     · rw [lAll, lAlloc_i hT, ← n₂]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+          (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
   generalize lAll L u m₀ = M₃ at hlf ⊢
   generalize hb : m₀.next = b at hk hlf hfr ⊢
   refine reach_of_rule exec_nullSeq hP₀ ?_

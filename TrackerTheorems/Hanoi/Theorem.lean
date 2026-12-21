@@ -32,7 +32,7 @@ variable {o : Compile.Opts} {A : Nat → Prop}
 /-- A static's block at startup reads as 0. -/
 theorem StaticBlk.cellVal {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (h : StaticBlk blk) :
     cellVal m b 8 false 8 = some 0 := by
-  have hok : CellOK blk 8 8 := ⟨by decide, h.alive, h.kind, by simp [h.size], by simp [h.align], by decide, h.vol⟩
+  have hok : CellOK blk 8 8 := ⟨by decide, h.alive, h.kind, by simp [h.size], by simp [h.align], by decide, h.vol, h.cf⟩
   have hg : Mem.getBytes blk 0 8 = List.replicate 8 (.int 0) := by
     simp [Mem.getBytes, h.zero, List.range_succ]
   simp only [VerifiedCC.Logic.cellVal, hb, hok, ↓reduceIte, hg]
@@ -86,7 +86,7 @@ def facts : Top.Facts program output where
   params := mainBody_params
   vol := mainBody_vol
   noreturn := mainDecl_noreturn
-  funDefIn_main o _ _ _ _ h hp _ := funDefIn_main o h hp
+  funDefIn_main o _ _ _ _ := funDefIn_main o
   startupOK := startupOK
   wf := linked_wf
   memOK_start _ _ _ hm hcs hpl := memOK_start hm hcs hpl

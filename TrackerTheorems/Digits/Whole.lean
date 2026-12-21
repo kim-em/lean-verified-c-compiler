@@ -299,4 +299,16 @@ theorem mainPre_start {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List
       Top.defBlock_after hm hok hops hr (b := 4) (by rw [linked_syms]; rfl) (by rfl) (funDefs_nd o)⟩,
     gcells_after hm hok hops hr⟩
 
+/-- **The environment calls in only to `main`**: a definition it can
+call in to is that of a symbol with external linkage
+(`Top.callIn_ext_after`), and `main` is the only one with no parameters
+(`funDefIn_main`). -/
+theorem callIn_main {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {ops : List EnvOp}
+    {m₁ : Mem} (hm : InitMem (linked o) m) (hops : Mem.EnvOps A { m with constraints := cs } ops m₁)
+    (hr : Libc.NoReads ops) {fa u : Nat} {d : FunctionDecl} {body : FunctionBody}
+    (ht : CallInTarget (linked o) m₁ fa u d body) : u = 0 ∧ d = mainDecl ∧ body = mainBody := by
+  obtain ⟨⟨su, sn⟩, hs, hu, h⟩ := Top.callIn_ext_after hm (noInitAddrs_linked o) hops hr ht
+  simp only at hu; subst hu
+  exact funDefIn_main o h hs
+
 end TrackerTheorems.Digits

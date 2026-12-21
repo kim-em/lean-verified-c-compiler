@@ -54,7 +54,7 @@ def facts : Top.Facts program output where
   params := mainBody_params
   vol := mainBody_vol
   noreturn := mainDecl_noreturn
-  funDefIn_main o _ _ _ _ h hp _ := funDefIn_main o h hp
+  funDefIn_main o _ _ _ _ := funDefIn_main o
   startupOK := startupOK
   wf := linked_wf
   memOK_start _ _ _ hm hcs hpl := memOK_start hm hcs hpl
@@ -66,16 +66,13 @@ def facts : Top.Facts program output where
         obtain ⟨blk, hb, hal, -⟩ := hi.iblk
         rw [hsc]; exact hi.ok.freeAll_one hb hal)
 
-/-- The callee of a call in with no arguments is `main` (as `Top.callIn_main`). -/
+/-- The callee of a call in with no arguments is `main` (`Top.callIn_main`). -/
 theorem callIn_main {o : Compile.Opts} {m₁ : Mem} {f u : Nat} {d : FunctionDecl} {body : FunctionBody} {m₂ : Mem}
     {vs : List Val} (ht : CallInTarget (linked o) m₁ f u d body)
     (hof : OfAbiList (linked o).target ((linked o).comps u) ((linked o).enums u) m₁
       (body.params.toList.map (·.incoming.ty.nonAtomic)) [] m₂ vs) :
-    u = 0 ∧ d = mainDecl ∧ body = mainBody ∧ m₂ = m₁ ∧ vs = [] := by
-  obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
-  obtain ⟨hts, rfl, rfl⟩ := Top.ofAbiList_nil hof
-  obtain ⟨rfl, rfl, rfl⟩ := funDefIn_main o hdef (List.map_eq_nil_iff.1 hts)
-  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+    u = 0 ∧ d = mainDecl ∧ body = mainBody ∧ m₂ = m₁ ∧ vs = [] :=
+  Top.callIn_main facts ht hof
 
 /-! ### The theorem -/
 

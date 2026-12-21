@@ -101,6 +101,7 @@ import VerifiedCC.IR.Pos
 import VerifiedCC.IR.Lc
 import VerifiedCC.IR.Cfg
 import VerifiedCC.Bridge.Layout
+import VerifiedCC.Compile.ConstCover
 import VerifiedCC.Compile.Lower
 import VerifiedCC.Compile.LowerPos
 import VerifiedCC.Compile.Linearise
@@ -231,6 +232,7 @@ import VerifiedCC.Bridge.Ops
 import VerifiedCC.Bridge.Lemmas
 import VerifiedCC.Bridge.Ptr
 import VerifiedCC.Bridge.Access
+import VerifiedCC.Bridge.WSel
 import VerifiedCC.Bridge.Init
 import VerifiedCC.Bridge.Expr
 import VerifiedCC.Backend.X64.Mx.Sem
@@ -454,7 +456,9 @@ import VerifiedCC.Proof.Progress.Stmt
 import VerifiedCC.Proof.CStep.Alloc
 import VerifiedCC.Proof.CStep.Size
 import VerifiedCC.Proof.CStep.Sub
+import VerifiedCC.Proof.CStep.ConstCover
 import VerifiedCC.Proof.Progress.Frames
+import VerifiedCC.Proof.Progress.StmtExpr
 import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Progress.Step
 import VerifiedCC.Proof.Progress.Main
@@ -506,6 +510,12 @@ import VerifiedCC.C.SemTestsQualCmp
 import VerifiedCC.C.SemTestsPtrBytes
 import VerifiedCC.C.SemTestsPtrBytesRed
 import VerifiedCC.C.MemRep
+import VerifiedCC.C.VolFacts
+import VerifiedCC.C.VolChecks
+import VerifiedCC.C.SemTestsVolBits
+import VerifiedCC.C.SemTestsVolBitsAsm
+import VerifiedCC.C.WritableFacts
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsLostFrag
 import VerifiedCC.C.SemTestsLostFragAgg
 import VerifiedCC.C.SemTestsConvAlign
@@ -536,6 +546,7 @@ import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Emit.LayoutVolTests
 import VerifiedCC.Proof.Emit.QuietInTests
 import VerifiedCC.Proof.Emit.QuietVolDepsTests
+import VerifiedCC.Proof.Lower.VolWholeTests
 import VerifiedCC.Proof.Emit.CallVolTests
 import VerifiedCC.Proof.Alloc.Lookup
 import VerifiedCC.Proof.Alloc.Exec
@@ -559,4 +570,11 @@ import VerifiedCC.C.SemTestsCharMember
 import VerifiedCC.C.SemTestsMemberRepr
 import VerifiedCC.C.SemTestsEvalOrder
 import VerifiedCC.C.SemTestsEvalOrderSteps
+import VerifiedCC.C.SemTestsR1Base
+import VerifiedCC.C.SemTestsCompLitBase
+import VerifiedCC.C.SemTestsWritable
+import VerifiedCC.C.SemTestsWritableSteps
+import VerifiedCC.C.SemTestsWritableEdges
+import VerifiedCC.C.SemTestsWritableMore
+import VerifiedCC.C.SemTestsWritableCas
 import VerifiedCC.Frontend.CallTypeFacts

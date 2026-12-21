@@ -538,7 +538,7 @@ private def slotTy : Nat → LeanCFrontend.Ast.QualType
 
 def fltF : Cfg.Func :=
   { name := { name := "h" }, sig := { params := [.flt .f32, .cint], ret := some (.flt .f32) },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }, { id := 1, size := 4, align := 4, volatile := [], type := slotTy 4 }],
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }, { id := 1, size := 4, align := 4, type := slotTy 4 }],
     params := [(0, .flt .f32), (1, .cint)], entry := 0, blocks := [(0, fltB)] }
 
 -- The selected function passes `Mx.Func.check` (evaluated: its entry

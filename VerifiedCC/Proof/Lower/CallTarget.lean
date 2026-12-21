@@ -255,7 +255,11 @@ theorem call_callee {fl : Bool} {ps : List Ast.Program} [Profiles ps] {e₁ : C.
     (hinv : InvAt fl ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
     ∃ P, ps[a.unit]? = some P ∧ Typed.calleeCompat (actY P a) fty fn = true ∧
       Slice.unprotoCallOk P.functions fn fty cargs = true := by
-  obtain ⟨⟨P, hP, htr, -⟩, -⟩ := hinv.typed
+  obtain ⟨hx, -⟩ := hinv.typed
+  obtain ⟨P, hP, htr, -⟩ := hx.resolve_right fun hse => by
+    obtain ⟨-, _, -, -, ⟨_, _, hpre, -⟩ | hpost⟩ := hse
+    · cases sePre_pos hpre hp
+    · cases sePost_pos hpost hp
   obtain ⟨⟨c', l', hs⟩, -⟩ := tr_op (plug_TR hp htr).1
   refine ⟨P, hP, ?_⟩
   cases fl with
