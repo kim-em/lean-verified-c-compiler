@@ -74,12 +74,12 @@ issues = [361]
 
 [[unblocker]]
 id = "floats"
-title = "Floating types beyond scalars: qualified ones, floating variadic arguments"
+title = "Floating types beyond scalars: qualified ones"
 order = 14
 plan = "milestones"
 milestone = "4 (floats)"
 prs = []
-issues = [692, 868, 870]
+issues = [692, 870]
 
 # --- The rest of milestone 4 ------------------------------------------------
 
@@ -227,8 +227,8 @@ order = 35
 plan = "the-source-semantics"
 milestone = ""
 prs = []
-issues = [319]
-note = "what the guards refuse: docs/C-SEMANTICS.md, slice.call-order and slice.builtin-rmw; #319 is the slice.builtin-rmw case; slice.call-order has no issue yet"
+issues = [319, 786]
+note = "what the guards refuse: docs/C-SEMANTICS.md, slice.call-order and slice.builtin-rmw; #319 is the slice.builtin-rmw case, #786 the slice.call-order refusals in real code"
 
 # --- Code models and later language slices ----------------------------------
 
@@ -654,9 +654,25 @@ code = "slice.conv"
 type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
 unblocker = "floats"
 
+# A conversion between pointer types one of which is outside the slice
+# for its pointee (sqlite3-shell's 'pointer to volatile unsigned int' to
+# 'pointer to void', and its 'pointer to pointer to a function type' to
+# 'pointer to void'): the restricted type's unblocker, as the first
+# match, so the catch-all below does not make it unclassified (each `also`
+# rule above that fits only appends its unblocker after the first match's).
+[[rule]]
+code = "slice.conv"
+type = "\\bvolatile\\b"
+unblocker = "volatile"
+
+[[rule]]
+code = "slice.conv"
+type = "\\ba function type\\b"
+unblocker = "fn-ptr"
+
 # A pointer conversion no typed rule above claims: void-ptr's until it
 # was retired (#808 admitted the identity pointer casts, its last
-# refusals), and no collected program has one.
+# refusals); no collected program has one.
 [[rule]]
 code = "slice.conv"
 match = "pointer"
@@ -952,16 +968,6 @@ unblocker = "atomics"
 code = "slice.asm-shared"
 unblocker = "asm"
 
-# The driver's temporary refusal of every unit that uses
-# __builtin_constant_p and in which __asm__ labels give one symbol several
-# C names (driver.asm-shared-fold): the pinned
-# frontend can fold __builtin_constant_p of an expression comparing their
-# addresses to 1 (lean-c-frontend#382). A guard broader than the defect, lifted with
-# the frontend's fix.
-[[rule]]
-code = "driver.asm-shared-fold"
-unblocker = "asm"
-
 [[rule]]
 code = "slice.complex"
 unblocker = "complex"
@@ -992,9 +998,12 @@ unblocker = "driver"
 # '%=' the program does not evaluate (folded, or in a discarded operand
 # of sizeof); a static initialiser that could form a pointer, convert one
 # to _Bool or name an identifier Driver.BoolInit does not admit: the
-# driver's own checks, issue #54.
+# driver's own checks, issue #54; and a GNU __alignof__ whose operand has a
+# comma (driver.alignof-comma), a temporary guard for the pinned
+# frontend's fold of a comma's alignment from its right operand only
+# (PR #978), lifted with the frontend's fix.
 [[rule]]
-code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init"]
+code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init", "driver.alignof-comma"]
 unblocker = "driver"
 
 # A visibility the driver refuses (#245): driver.visibility for what
@@ -1014,6 +1023,17 @@ unblocker = "driver"
 [[rule]]
 code = ["driver.visibility", "driver.hidden-library", "driver.hidden-sysdef"]
 unblocker = "pic"
+
+# GNU constants the pinned frontend folds to values other than GCC's,
+# which the driver refuses (Driver/GnuFold.lean, issue #980): __alignof__
+# of a function declared aligned, __alignof__ of an indirection through a
+# cast of an assignment's result, and a statement expression ending in a
+# declaration GCC skips, in sizeof, an alignof, typeof or _Generic; and
+# (issue #997) one ending in an attribute statement there. Each is lifted
+# with the frontend's fix.
+[[rule]]
+code = ["driver.alignof-function", "driver.alignof-assign", "driver.stmt-expr-decl", "driver.stmt-expr-attr"]
+unblocker = "gnu-ext"
 
 # The driver's refusal of an option it rejects by design (Driver/Flags.lean).
 [[rule]]

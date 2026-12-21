@@ -704,14 +704,15 @@ Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
 ### `__builtin_memcpy` (B-4b)
 
 `__builtin_memcpy(d, s, n)` is in the slice when `n` is, as the frontend
-gives it, an integer literal (possibly converted or cast to `size_t`) or a
-`sizeof`, from 0 to 4096; `d` and `s` are pointers of slice types,
+gives it, an integer literal (possibly converted or cast to `size_t`) or an
+unmarked `sizeof` (not `erasedVM`), from 0 to 4096; `d` and `s` are pointers of slice types,
 converted to `void *` and `const void *`; and its value is discarded.
 Its semantics is `Red.memcpy` and, for 0 bytes,
 `Red.memcpyZero` (*Builtins* in `docs/C-SEMANTICS.md`).
 
-* The size (`Slice.memcpyLen?`, `memcpySize?`): an `intConst` or a
-  `sizeofType` of type `size_t` (`unsigned long`: `16UL`, `sizeof x`), or
+* The size (`Slice.memcpyLen?`, `memcpySize?`): an `intConst` or an
+  unmarked `sizeofType` (`erasedVM` false; a marked one is `slice.vla`)
+  of type `size_t` (`unsigned long`: `16UL`, `sizeof x`), or
   an `intConst` under an assignment conversion or a cast to `size_t`, as
   the frontend gives a literal `16` (an `int`) or `(size_t)16`. This is a
   pattern on the builtin's third operand as the frontend elaborates it,
@@ -1322,7 +1323,11 @@ number of SSE arguments (`Frame.alSet`, psABI 3.5.7): since #692's S3b
 the shipped C intake admits floating named parameters of a variadic
 call, so `v(2.5, 1)` against `int v(double, ...)` sets it to exactly 1
 (`Frame.alSet`), and with none it is 0; tests/abi/s3-22int-double
-checks the psABI's bound, from 1 to 8, at the callee.
+checks the psABI's bound, from 1 to 8, at the callee. Since #868 a
+`double` trailing argument is in too (`printf("%f", x)`; a `float` one
+reaches the call promoted to `double`), counted with the named ones
+against the eight SSE ones and passed, as they are, in the next vector
+register, `%al` counting it.
 
 * `Slice.checkVaArgs` refuses a variadic call passing more than 22
   INTEGER or more than eight SSE arguments (`Slice.intCount` counts every
@@ -1334,8 +1339,8 @@ checks the psABI's bound, from 1 to 8, at the callee.
   a floating named parameter takes a vector register and counts
   against the eight SSE ones, the shipped intake admitting them since
   #692's S3b), and a trailing argument whose type is not an integer or
-  pointer type of the slice (`slice.type`; a `double` trailing argument
-  is refused, #868, though it would go in a vector register). `Typed.callArity` states the count, which the
+  pointer type of the slice nor, since #868, `double` (`slice.type`,
+  `Slice.checkVaArgTy`: a `long double` or structure one, say). `Typed.callArity` states the count, which the
   emission proof needs (for a call through a variadic prototype,
   `Bounds` bounds only its fixed parameters; a call without a prototype
   it bounds at its arguments, `Slice.callType`, *Functions without a
@@ -1365,13 +1370,16 @@ its output and its library calls compared with gcc's), the Lean tests
 `variadic_call_checked`, `variadic_callType` and
 `variadic_definition_refused` (tests/lean/IntakeTests.lean) and
 `typed_callArity` (IR/Lc/LowerTests), with their mutations, `tests/intake/reject/variadic.c` (a
-definition), `variadic-many.c` (23 arguments), `variadic-double.c` and
-`variadic-struct.c`, and the ABI test's varargs calls
-(`tests/abi/varargs/`, TESTING.md, with stack arguments and a callee
-that overwrites them). Missing: calls passing more than 22 INTEGER or
+definition), `variadic-many.c` (23 arguments), `variadic-sse-nine.c`
+(nine SSE arguments), `variadic-long-double.c` and
+`variadic-struct.c`, `tests/intake/accept-libc/printf-double.c`
+(`double` and promoted `float` trailing arguments: one, two and eight,
+and two after integer stack arguments), and the ABI test's varargs calls
+(`tests/abi/varargs/`, TESTING.md, with stack arguments, a callee
+that overwrites them, and `double` trailing arguments read back by
+GCC's `va_arg` with `%al` checked, #868). Outside the compiler slice: calls passing more than 22 INTEGER or
 eight SSE arguments (`unclassified` on the tracker since `bounds` was
-retired, #755), floating
-and aggregate trailing arguments, and variadic definitions
+retired, #755), `long double` and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).
 
 ## Functions without a prototype (the `functions` unblocker, PR B)
