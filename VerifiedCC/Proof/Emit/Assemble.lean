@@ -397,7 +397,7 @@ theorem emitCorrect_of_gaps
       (have h := guardRW_of hld.link.loaded; h) (have h := stackRW_of_loaded hld.link.loaded; h) hFL (extAddr_ctxOf os ms al objs L st F pl)
       (abiAddr_ctxOf os ms objs L st F pl) (findByAddr_entry_of he hl hFL)
       (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
-      (regsFit_of he hl) (vaFixed_of he hl) (storeWritable_of he hl hb hL hld.link.loaded)
+      (regsFit_of he hl) (vaFixed_of_emit he hl) (storeWritable_of he hl hb hL hld.link.loaded)
       (shapeStep_of hld.link.loaded.order) (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit

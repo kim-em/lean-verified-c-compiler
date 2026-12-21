@@ -99,7 +99,7 @@ theorem regsFit_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
     ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), ms[u]? = some un → f ∈ un.funcs → regsFit f.pflt = true :=
   fun _ _ f hu hf => (unitChecks_funcs (unitChecks_of he hl hu) f hf).1
 
-theorem vaFixed_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
+theorem vaFixed_of_emit {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length) :
     ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), ms[u]? = some un → f ∈ un.funcs →
       ∀ v, f.va = some v → v = IR.fvaFix 0 C.vaGpEnd 0 f.sig.params :=
