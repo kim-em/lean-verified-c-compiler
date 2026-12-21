@@ -12,8 +12,9 @@ import VerifiedCCLogic.Cond
 # Facts of `main`'s body
 
 `main`'s locals `seed`, `serials`, `sum` (`unsigned long`), `i` and `n`
-(`int`), in the blocks `b`, ..., `b + 4` of the activation `mA u b`, the
-heap's context there (`mA_heapCtx`), and the values of `main`'s pure
+(`int`), in the blocks `b`, ..., `b + 4` of an activation of `main`'s body
+(`MA`, of which `mA u b` is the first), the heap's context there
+(`MA.heapCtx`), and the values of `main`'s pure
 expressions from their cells (`mpv_*`):
 
 * the reads of the locals, the loops' tests (`cmpI`);
@@ -44,6 +45,20 @@ abbrev mA (u : Nat) (b : BlockId) : Act := bindFrom (Act.start u mainDecl mainBo
 
 /-- Its context. -/
 abbrev mX (L : Linked) (u : Nat) (b : BlockId) : Ctx := ⟨L, mA u b⟩
+
+/-- **An activation of `main`'s body**: of unit `u`, `main`'s, its locals
+`seed`, ..., `n` in the blocks `b`, ..., `b + 4`. The body's inner
+blocks bind more locals (the sort loop's `t`), so the activation the
+loops run in is not always `mA u b`. -/
+structure MA (u : Nat) (b : BlockId) (A : Act) : Prop where
+  unit : A.unit = u
+  fn : A.fn = mainDecl
+  body : A.body = mainBody
+  seed : A.locals "seed" = some b
+  serials : A.locals "serials" = some (b + 1)
+  sum : A.locals "sum" = some (b + 2)
+  i : A.locals "i" = some (b + 3)
+  n : A.locals "n" = some (b + 4)
 
 /-- `x` is one of `main`'s `unsigned long` locals. -/
 abbrev IsUL (x : String) : Prop := x = "seed" ∨ x = "serials" ∨ x = "sum"
@@ -90,10 +105,38 @@ theorem mA_unit (u : Nat) (b : BlockId) : (mA u b).unit = u := rfl
 
 theorem mA_fn (u : Nat) (b : BlockId) : (mA u b).fn = mainDecl := rfl
 
-theorem refBlock_global_m {s : String} {b' : BlockId} (h : L.resolve u s = some b') :
-    refBlock (mX L u b) (.global s none) = some b' := h
+theorem mA_start : MA u b (mA u b) where
+  unit := rfl
+  fn := rfl
+  body := rfl
+  seed := mA_seed u b
+  serials := mA_serials u b
+  sum := mA_sum u b
+  i := mA_i u b
+  n := mA_n u b
 
-theorem declVol_m {x : String} (hx : x ∈ mNames) : declVol (mX L u b) (.local x) = false := by
+theorem MA.bindT {A : Act} (hA : MA u b A) (c : BlockId) : MA u b (A.bind "t" c) where
+  unit := hA.unit
+  fn := hA.fn
+  body := hA.body
+  seed := by simp [Act.bind, hA.seed]
+  serials := by simp [Act.bind, hA.serials]
+  sum := by simp [Act.bind, hA.sum]
+  i := by simp [Act.bind, hA.i]
+  n := by simp [Act.bind, hA.n]
+
+theorem refBlock_global_m {A : Act} {s : String} {b' : BlockId} (hA : MA u b A) (h : L.resolve u s = some b') :
+    refBlock ⟨L, A⟩ (.global s none) = some b' := by
+  show L.resolve A.unit s = some b'; rw [hA.unit]; exact h
+
+theorem MA.localVar {A : Act} (hA : MA u b A) {x : String} (hx : x ∈ mNames) : A.localVar x = some (mLV x) := by
+  simp only [Act.localVar, hA.body, mLV]
+  simp only [mNames, List.mem_cons, List.not_mem_nil, or_false] at hx
+  rcases hx with rfl | rfl | rfl | rfl | rfl <;> rfl
+
+theorem MA.declVol {A : Act} (hA : MA u b A) {x : String} (hx : x ∈ mNames) :
+    VerifiedCC.Logic.declVol ⟨L, A⟩ (.local x) = false := by
+  simp only [VerifiedCC.Logic.declVol, hA.localVar hx]
   simp only [mNames, List.mem_cons, List.not_mem_nil, or_false] at hx
   rcases hx with rfl | rfl | rfl | rfl | rfl <;> rfl
 
@@ -102,12 +145,12 @@ theorem isUL_mem {x : String} (hx : IsUL x) : x ∈ mNames := by
 theorem isI_mem {x : String} (hx : IsI x) : x ∈ mNames := by
   rcases hx with rfl | rfl <;> simp
 
-/-- **The heap's context in `main`'s activation.** -/
-theorem mA_heapCtx {bs bh : Nat} (hL : SiftLink L u bs bh) : HeapCtx (mX L u b) bh where
+/-- **The heap's context in an activation of `main`'s body.** -/
+theorem MA.heapCtx {A : Act} {bs bh : Nat} (hA : MA u b A) (hL : SiftLink L u bs bh) : HeapCtx ⟨L, A⟩ bh where
   target := hL.target
-  unit := hL.unit
-  comps := hL.comps
-  resolve := hL.resolveHeap
+  unit := by rw [hA.unit]; exact hL.unit
+  comps := by rw [hA.unit]; exact hL.comps
+  resolve := by rw [hA.unit]; exact hL.resolveHeap
 end
 
 /-! ### Values -/
@@ -140,48 +183,49 @@ theorem intArith_shr_u64 (x : Nat) {r : Nat} (hr : r < 64) :
   rw [Int.toNat_natCast]; push_cast; rfl
 
 section
-variable {L : Linked} {u : Nat} {b : BlockId} {M : Mem} (hT : L.target = Target.x86_64_linux)
-include hT
+variable {L : Linked} {u : Nat} {b : BlockId} {A : Act} {M : Mem} (hT : L.target = Target.x86_64_linux) (hA : MA u b A)
+include hT hA
 
-omit hT in
-theorem mpv_cI (k : Int) (l : SrcPos) : pureVal (mX L u b) M (cI k l) = some k := rfl
+omit hT hA in
+theorem mpv_cI (k : Int) (l : SrcPos) : pureVal (⟨L, A⟩) M (cI k l) = some k := rfl
 
-theorem mpv_cUL0 (l₁ l₂ : SrcPos) : pureVal (mX L u b) M (cUL0 l₁ l₂) = some 0 := by
+omit hA in
+theorem mpv_cUL0 (l₁ l₂ : SrcPos) : pureVal (⟨L, A⟩) M (cUL0 l₁ l₂) = some 0 := by
   simp [pureVal, intConvKind, intTy, Expr.ty, QualType.ty, convInt, hT, QualType.quals]
   rfl
 
 /-- The value of an `unsigned long` local, read from its cell. -/
-theorem mpv_rdUL {x : String} (hx : IsUL x) {bx : BlockId} (hb : (mA u b).locals x = some bx) {v : Int}
-    (hc : cellVal M bx 8 false 8 = some v) (l₁ l₂ : SrcPos) : pureVal (mX L u b) M (rdUL x l₁ l₂) = some v := by
+theorem mpv_rdUL {x : String} (hx : IsUL x) {bx : BlockId} (hb : A.locals x = some bx) {v : Int}
+    (hc : cellVal M bx 8 false 8 = some v) (l₁ l₂ : SrcPos) : pureVal (⟨L, A⟩) M (rdUL x l₁ l₂) = some v := by
   simp only [pureVal]
-  rw [readVal_eq rfl (declVol_m (isUL_mem hx)) (show refBlock (mX L u b) (.local x) = some bx from hb)
+  rw [readVal_eq rfl (hA.declVol (isUL_mem hx)) (show refBlock (⟨L, A⟩) (.local x) = some bx from hb)
     (access_ulong hT), hc]
 
 /-- The value of an `int` local, read from its cell. -/
-theorem mpv_rdI {x : String} (hx : IsI x) {bx : BlockId} (hb : (mA u b).locals x = some bx) {v : Int}
-    (hc : cellVal M bx 4 true 4 = some v) (l₁ l₂ : SrcPos) : pureVal (mX L u b) M (rdI x l₁ l₂) = some v := by
+theorem mpv_rdI {x : String} (hx : IsI x) {bx : BlockId} (hb : A.locals x = some bx) {v : Int}
+    (hc : cellVal M bx 4 true 4 = some v) (l₁ l₂ : SrcPos) : pureVal (⟨L, A⟩) M (rdI x l₁ l₂) = some v := by
   simp only [pureVal]
-  rw [readVal_eq rfl (declVol_m (isI_mem hx)) (show refBlock (mX L u b) (.local x) = some bx from hb)
+  rw [readVal_eq rfl (hA.declVol (isI_mem hx)) (show refBlock (⟨L, A⟩) (.local x) = some bx from hb)
     (access_int hT), hc]
 
 /-- **A loop's test** `x op k`. -/
-theorem mpv_cmpI (op : CmpOp) {x : String} (hx : IsI x) {bx : BlockId} (hb : (mA u b).locals x = some bx) {v : Int}
+theorem mpv_cmpI (op : CmpOp) {x : String} (hx : IsI x) {bx : BlockId} (hb : A.locals x = some bx) {v : Int}
     (hc : cellVal M bx 4 true 4 = some v) (k : Int) (l : List SrcPos) :
-    pureVal (mX L u b) M (cmpI op x k l) = some (if cmpNum op v k then 1 else 0) := by
-  rw [cmpI, pureVal, mpv_rdI hT hx hb hc]
+    pureVal (⟨L, A⟩) M (cmpI op x k l) = some (if cmpNum op v k then 1 else 0) := by
+  rw [cmpI, pureVal, mpv_rdI hT hA hx hb hc]
   simp [cmpIsInt, intTy_tInt, Ast.Expr.ty, pureVal]
 
 /-- **The generator's step**: `lcgNext seed`. -/
 theorem mpv_seedRhs {x : Nat} (hc : cellVal M b 8 false 8 = some (x : Int)) (l : List SrcPos) :
-    pureVal (mX L u b) M (seedRhs l) = some (lcgNext x : Int) := by
-  have hr := mpv_rdUL hT (.inl rfl) (mA_seed u b) hc l[1]! l[2]!
-  have hm : pureVal (mX L u b) M (.mk (.arith .mul (.unsigned 64) (rdUL "seed" l[1]! l[2]!) (cUL 1103515245 l[3]!)
+    pureVal (⟨L, A⟩) M (seedRhs l) = some (lcgNext x : Int) := by
+  have hr := mpv_rdUL hT hA (.inl rfl) hA.seed hc l[1]! l[2]!
+  have hm : pureVal (⟨L, A⟩) M (.mk (.arith .mul (.unsigned 64) (rdUL "seed" l[1]! l[2]!) (cUL 1103515245 l[3]!)
       false) tULong .rvalue l[4]!) = some ((x * 1103515245 % 2 ^ 64 : Nat) : Int) := by
     rw [pureVal, hr]
     simp (config := { decide := true }) only [pureVal, intTy, arithIntOf, Ast.Expr.ty, QualType.ty,
       QualType.quals, ↓reduceIte]
     exact intArith_mul_u64 x 1103515245
-  have ha : pureVal (mX L u b) M (.mk (.arith .add (.unsigned 64)
+  have ha : pureVal (⟨L, A⟩) M (.mk (.arith .add (.unsigned 64)
       (.mk (.arith .mul (.unsigned 64) (rdUL "seed" l[1]! l[2]!) (cUL 1103515245 l[3]!) false) tULong .rvalue l[4]!)
       (cUL 12345 l[5]!) false) tULong .rvalue l[6]!) =
       some (((x * 1103515245 % 2 ^ 64 + 12345) % 2 ^ 64 : Nat) : Int) := by
@@ -201,15 +245,15 @@ theorem mpv_seedRhs {x : Nat} (hc : cellVal M b 8 false 8 = some (x : Int)) (l :
 
 /-- **The key** `(unsigned)(seed >> 16) % 1000u`, for `seed < 2 ^ 31`. -/
 theorem mpv_keyRhs {x : Nat} (hx : x < 2 ^ 31) (hc : cellVal M b 8 false 8 = some (x : Int)) (l : List SrcPos) :
-    pureVal (mX L u b) M (keyRhs l) = some ((x / 65536 % 1000 : Nat) : Int) := by
-  have hr := mpv_rdUL hT (.inl rfl) (mA_seed u b) hc l[3]! l[4]!
-  have hs : pureVal (mX L u b) M (.mk (.arith .shr (.unsigned 64) (rdUL "seed" l[3]! l[4]!) (cI 16 l[5]!) false)
+    pureVal (⟨L, A⟩) M (keyRhs l) = some ((x / 65536 % 1000 : Nat) : Int) := by
+  have hr := mpv_rdUL hT hA (.inl rfl) hA.seed hc l[3]! l[4]!
+  have hs : pureVal (⟨L, A⟩) M (.mk (.arith .shr (.unsigned 64) (rdUL "seed" l[3]! l[4]!) (cI 16 l[5]!) false)
       tULong .rvalue l[6]!) = some ((x / 2 ^ 16 : Nat) : Int) := by
     rw [pureVal, hr]
     simp (config := { decide := true }) only [pureVal, intTy, arithIntOf, Ast.Expr.ty, QualType.ty,
       QualType.quals, ↓reduceIte]
     exact intArith_shr_u64 x (r := 16) (by decide)
-  have hcv : pureVal (mX L u b) M (.mk (.conv .cast (.mk (.arith .shr (.unsigned 64) (rdUL "seed" l[3]! l[4]!)
+  have hcv : pureVal (⟨L, A⟩) M (.mk (.conv .cast (.mk (.arith .shr (.unsigned 64) (rdUL "seed" l[3]! l[4]!)
       (cI 16 l[5]!) false) tULong .rvalue l[6]!) true false) tUInt .rvalue l[7]!) = some ((x / 2 ^ 16 : Nat) : Int) := by
     rw [pureVal]
     all_goals try (simp; done)
@@ -224,27 +268,27 @@ theorem mpv_keyRhs {x : Nat} (hx : x < 2 ^ 31) (hc : cellVal M b 8 false 8 = som
 
 /-- **The serial** `(unsigned)i`, for `0 ≤ i < 2 ^ 31`. -/
 theorem mpv_serRhs {j : Nat} (hj : j < 2 ^ 31) (hc : cellVal M (b + 3) 4 true 4 = some (j : Int)) (l : List SrcPos) :
-    pureVal (mX L u b) M (serRhs l) = some (j : Int) := by
+    pureVal (⟨L, A⟩) M (serRhs l) = some (j : Int) := by
   rw [serRhs, pureVal]
   all_goals try (simp; done)
-  rw [mpv_rdI hT (.inl rfl) (mA_i u b) hc]
+  rw [mpv_rdI hT hA (.inl rfl) hA.i hc]
   simp (config := { decide := true }) only [intConvKind, intTy, Ast.Expr.ty, QualType.ty, QualType.quals,
     ↓reduceIte, Option.map_some]
   rw [convInt_uint hT (by omega) (by omega)]
 end
 
 section
-variable {L : Linked} {u bs bh : Nat} {b : BlockId} {M : Mem} {a : Arr} (hL : SiftLink L u bs bh)
-  (hH : HeapHolds bh M a) (hF : Fits a)
-include hL hH hF
+variable {L : Linked} {u bs bh : Nat} {b : BlockId} {A : Act} {M : Mem} {a : Arr} (hL : SiftLink L u bs bh)
+  (hA : MA u b A) (hH : HeapHolds bh M a) (hF : Fits a)
+include hL hA hH hF
 
 omit hH hF in
 /-- `i - 1`, for `i` holding `0 < j < 2 ^ 31`. -/
 theorem mpv_iMinus1 {j : Nat} (hc : cellVal M (b + 3) 4 true 4 = some (j : Int)) (h0 : 0 < j) (h1 : j < 2 ^ 31)
     (l₁ l₂ l₃ l₄ : SrcPos) :
-    pureVal (mX L u b) M (.mk (.arith .sub (.signed 32) (rdI "i" l₁ l₂) (cI 1 l₃) false) tInt .rvalue l₄) =
+    pureVal (⟨L, A⟩) M (.mk (.arith .sub (.signed 32) (rdI "i" l₁ l₂) (cI 1 l₃) false) tInt .rvalue l₄) =
       some ((j - 1 : Nat) : Int) := by
-  rw [pureVal, mpv_rdI hL.target (.inl rfl) (mA_i u b) hc]
+  rw [pureVal, mpv_rdI hL.target hA (.inl rfl) hA.i hc]
   simp (config := { decide := true }) only [pureVal, intTy, arithIntOf, Ast.Expr.ty, QualType.ty,
     QualType.quals, ↓reduceIte]
   rw [intArith_sub_signed (w := 32) ⟨by omega, by omega⟩]
@@ -255,22 +299,22 @@ holding `j < 5000`: whether `j > 0` and the record before `j` has the
 larger key; the right operand is not read when `j = 0`. -/
 theorem mcv_chkE {j : Nat} (hc : cellVal M (b + 3) 4 true 4 = some (j : Int)) (hj : j < 5000)
     (l lh₁ lh₂ : List SrcPos) :
-    condVal (mX L u b) M (chkE l lh₁ lh₂) = some (if 0 < j ∧ (a j).1 < (a (j - 1)).1 then 1 else 0) := by
+    condVal (⟨L, A⟩) M (chkE l lh₁ lh₂) = some (if 0 < j ∧ (a j).1 < (a (j - 1)).1 then 1 else 0) := by
   have hT := hL.target
-  have hX : HeapCtx (mX L u b) bh := mA_heapCtx hL
-  have hgt0 : pureVal (mX L u b) M (cmpI .gt "i" 0 [l[0]!, l[1]!, l[2]!, l[3]!]) = some (if 0 < j then 1 else 0) := by
-    rw [mpv_cmpI hT .gt (.inl rfl) (mA_i u b) hc]
+  have hX : HeapCtx (⟨L, A⟩) bh := hA.heapCtx hL
+  have hgt0 : pureVal (⟨L, A⟩) M (cmpI .gt "i" 0 [l[0]!, l[1]!, l[2]!, l[3]!]) = some (if 0 < j then 1 else 0) := by
+    rw [mpv_cmpI hT hA .gt (.inl rfl) hA.i hc]
     by_cases h : 0 < j <;> simp [cmpNum, h] <;> omega
   simp only [condVal]
   rw [hgt0]
   by_cases h : 0 < j
   · simp only [h, ↓reduceIte, true_and]
-    have hgt : pureVal (mX L u b) M (.mk (.cmp .gt (.unsigned 32)
+    have hgt : pureVal (⟨L, A⟩) M (.mk (.cmp .gt (.unsigned 32)
         (keyE (.mk (.arith .sub (.signed 32) (rdI "i" l[4]! l[5]!) (cI 1 l[6]!) false) tInt .rvalue l[7]!) lh₁)
         (keyE (rdI "i" l[8]! l[9]!) lh₂) false) tInt .rvalue l[10]!) =
         some (if (a j).1 < (a (j - 1)).1 then 1 else 0) := by
-      rw [pureVal, pureVal_keyE hX hH (mpv_iMinus1 hL hc h (by omega) _ _ _ _) (by omega) (hF (j - 1) (by omega)).1,
-        pureVal_keyE hX hH (mpv_rdI hT (.inl rfl) (mA_i u b) hc _ _) hj (hF j hj).1]
+      rw [pureVal, pureVal_keyE hX hH (mpv_iMinus1 hL hA hc h (by omega) _ _ _ _) (by omega) (hF (j - 1) (by omega)).1,
+        pureVal_keyE hX hH (mpv_rdI hT hA (.inl rfl) hA.i hc _ _) hj (hF j hj).1]
       simp (config := { decide := true }) only [cmpNum, cmpIsInt, intTy, Ast.Expr.ty, QualType.ty, QualType.quals,
         ↓reduceIte]
       by_cases h' : (a j).1 < (a (j - 1)).1 <;> simp [h'] <;> omega
@@ -282,30 +326,30 @@ theorem mcv_chkE {j : Nat} (hc : cellVal M (b + 3) 4 true 4 = some (j : Int)) (h
 for `sum` holding `s` and `i` holding `j < 5000`. -/
 theorem mpv_sumRhs {s j : Nat} (hs : cellVal M (b + 2) 8 false 8 = some (s : Int))
     (hc : cellVal M (b + 3) 4 true 4 = some (j : Int)) (hj : j < 5000) (l lh : List SrcPos) :
-    pureVal (mX L u b) M (sumRhs l lh) = some (fpStep s (a j).1 : Int) := by
+    pureVal (⟨L, A⟩) M (sumRhs l lh) = some (fpStep s (a j).1 : Int) := by
   have hT := hL.target
-  have hX : HeapCtx (mX L u b) bh := mA_heapCtx hL
+  have hX : HeapCtx (⟨L, A⟩) bh := hA.heapCtx hL
   have hk := (hF j hj).1
-  have h31 : pureVal (mX L u b) M (toUL (cU 31 l[3]!) l[4]!) = some ((31 : Nat) : Int) := by
+  have h31 : pureVal (⟨L, A⟩) M (toUL (cU 31 l[3]!) l[4]!) = some ((31 : Nat) : Int) := by
     rw [pureVal]
     all_goals try (simp; done)
     simp (config := { decide := true }) only [pureVal, intConvKind, intTy, Ast.Expr.ty, QualType.ty, QualType.quals,
       ↓reduceIte, Option.map_some]
     rw [convInt_ulong hT (by omega) (by omega)]; rfl
-  have hkey : pureVal (mX L u b) M (toUL (keyE (rdI "i" l[6]! l[7]!) lh) l[8]!) = some ((a j).1 : Int) := by
+  have hkey : pureVal (⟨L, A⟩) M (toUL (keyE (rdI "i" l[6]! l[7]!) lh) l[8]!) = some ((a j).1 : Int) := by
     rw [pureVal]
     all_goals try (simp; done)
-    rw [pureVal_keyE hX hH (mpv_rdI hT (.inl rfl) (mA_i u b) hc _ _) hj hk]
+    rw [pureVal_keyE hX hH (mpv_rdI hT hA (.inl rfl) hA.i hc _ _) hj hk]
     simp (config := { decide := true }) only [intConvKind, intTy, Ast.Expr.ty, QualType.ty, QualType.quals,
       ↓reduceIte, Option.map_some]
     rw [convInt_ulong hT (by omega) (by omega)]
-  have hm : pureVal (mX L u b) M (.mk (.arith .mul (.unsigned 64) (rdUL "sum" l[1]! l[2]!) (toUL (cU 31 l[3]!) l[4]!)
+  have hm : pureVal (⟨L, A⟩) M (.mk (.arith .mul (.unsigned 64) (rdUL "sum" l[1]! l[2]!) (toUL (cU 31 l[3]!) l[4]!)
       false) tULong .rvalue l[5]!) = some ((s * 31 % 2 ^ 64 : Nat) : Int) := by
-    rw [pureVal, mpv_rdUL hT (.inr (.inr rfl)) (mA_sum u b) hs, h31]
+    rw [pureVal, mpv_rdUL hT hA (.inr (.inr rfl)) hA.sum hs, h31]
     simp (config := { decide := true }) only [intTy, arithIntOf, Ast.Expr.ty, QualType.ty, QualType.quals,
       ↓reduceIte]
     exact intArith_mul_u64 s 31
-  have ha : pureVal (mX L u b) M (.mk (.arith .add (.unsigned 64)
+  have ha : pureVal (⟨L, A⟩) M (.mk (.arith .add (.unsigned 64)
       (.mk (.arith .mul (.unsigned 64) (rdUL "sum" l[1]! l[2]!) (toUL (cU 31 l[3]!) l[4]!) false) tULong .rvalue l[5]!)
       (toUL (keyE (rdI "i" l[6]! l[7]!) lh) l[8]!) false) tULong .rvalue l[9]!) =
       some (((s * 31 % 2 ^ 64 + (a j).1) % 2 ^ 64 : Nat) : Int) := by
@@ -327,16 +371,16 @@ theorem mpv_sumRhs {s j : Nat} (hs : cellVal M (b + 2) 8 false 8 = some (s : Int
 `unsigned long`, for `i` holding `j < 10`: the key of record `500 j`. -/
 theorem mpv_printArg {j : Nat} (hc : cellVal M (b + 3) 4 true 4 = some (j : Int)) (hj : j < 10)
     (lx lh : List SrcPos) (lv : SrcPos) :
-    pureVal (mX L u b) M (.mk (.conv .assign (keyE (idxP lx) lh) false false) tULong .rvalue lv) =
+    pureVal (⟨L, A⟩) M (.mk (.conv .assign (keyE (idxP lx) lh) false false) tULong .rvalue lv) =
       some ((a (j * 500)).1 : Int) := by
   have hT := hL.target
-  have hX : HeapCtx (mX L u b) bh := mA_heapCtx hL
+  have hX : HeapCtx (⟨L, A⟩) bh := hA.heapCtx hL
   have hk := (hF (j * 500) (by omega)).1
-  have hd : pureVal (mX L u b) M (arC .div 5000 10 lx[2]! lx[3]! lx[4]!) = some 500 := by
+  have hd : pureVal (⟨L, A⟩) M (arC .div 5000 10 lx[2]! lx[3]! lx[4]!) = some 500 := by
     simp (config := { decide := true }) only [pureVal, intTy, arithIntOf, Ast.Expr.ty, QualType.ty,
       QualType.quals, ↓reduceIte, intArith]
-  have hi : pureVal (mX L u b) M (idxP lx) = some ((j * 500 : Nat) : Int) := by
-    rw [idxP, pureVal, mpv_rdI hT (.inl rfl) (mA_i u b) hc, hd]
+  have hi : pureVal (⟨L, A⟩) M (idxP lx) = some ((j * 500 : Nat) : Int) := by
+    rw [idxP, pureVal, mpv_rdI hT hA (.inl rfl) hA.i hc, hd]
     simp (config := { decide := true }) only [intTy, arithIntOf, Ast.Expr.ty, QualType.ty, QualType.quals,
       ↓reduceIte]
     rw [intArith_mul_signed (w := 32) ⟨by omega, by omega⟩, Int.natCast_mul]; rfl
