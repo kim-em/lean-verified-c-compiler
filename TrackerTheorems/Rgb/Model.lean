@@ -2,19 +2,21 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.Common
 
 /-!
-# rgb: the output the program is meant to write
+# rgb: the model
 
 The specification of `rgb.c` in Lean, with no reference to how the C
-code computes it: `blend` is the C function's arithmetic on `unsigned`
+code computes it and no C semantics (docs/design/TRACKER-THEOREMS.md,
+section 10.1): `blend` is the C function's arithmetic on `unsigned`
 (modulo `2 ^ 32` at every operation, C17 6.2.5p9), `hexOf` the six
 hexadecimal digits `print_rgb` prints after `#`, and `output` what
-`main` passes to `putchar`. The proofs' full description is of this
-output (the C half shows the program writes it); the statements state
-one fact about it, its first field, proved here by computation on the
-specification (`output_first`).
+`main` passes to `putchar`; `outputS` is the program's expected output,
+as a string, the form `Top.Facts` takes. The proofs' full description is
+of this output (the C half shows the program writes it); the statements
+state one fact about it, its first field, proved in
+`TrackerTheorems/Rgb/Math.lean` by computation on the specification
+(`output_first`).
 -/
 
 namespace TrackerTheorems.Rgb
@@ -62,22 +64,11 @@ def checksum : Nat := (List.range 256).foldl sumStep 0
 the low 24 bits of the checksum as a colour and a newline. -/
 def output : List Char := line0 ++ rgbText (checksum &&& 0xffffff) ++ ['\n']
 
-/-- The specification's output is the program's expected output
-(a copy of `scripts/tracker/classics/rgb.expected`, against which
-`tests/tracker_test.py` checks gcc's and clang's runs of the program), by
-computation on the copied literal. -/
-theorem output_eq : output = "#0040ff #334ccc #665999 #996666 #cc7333 #ff8000\n#81866f\n".toList := by
-  decide +kernel
-
-/-- **The first field of `output`**, up to its first space, is the blend
-at weight 0, `#0040ff`. -/
-theorem output_first : Common.Piece ' ' 0 "#0040ff" output := by
-  unfold Common.Piece
-  decide +kernel
-
-/-- `output`'s characters are bytes. -/
-theorem output_bytes : Common.Bytes output := by
-  unfold Common.Bytes
-  decide +kernel
+/-- The program's expected output, as a string, the form `Top.Facts`
+takes: a copy of `scripts/tracker/classics/rgb.expected`, against which
+`tests/tracker_test.py` checks gcc's and clang's runs of the program.
+Its characters are `output`'s (`outputS_toList`,
+`TrackerTheorems/Rgb/Math.lean`). -/
+def outputS : String := "#0040ff #334ccc #665999 #996666 #cc7333 #ff8000\n#81866f\n"
 
 end TrackerTheorems.Rgb
