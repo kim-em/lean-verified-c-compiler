@@ -377,7 +377,7 @@ theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨.int .b8 false, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
     refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
     rw [← eval_agree hag _ hr, hp] at hq; cases hq
-    by_cases hc : C.WriteClash fp ⟨false, b, off, C.Chunk.bool.size, false, false, C.lvRepr e, C.touchKind C.Chunk.bool e⟩
+    by_cases hc : C.WriteClash fp ⟨false, b, off, C.Chunk.bool.size, false, false, C.MemberRepr m b off e, C.touchKind C.Chunk.bool e⟩
     · exact CUm.loadClash hv hacc hl hc
     have hok := valR_set (G := G) (ρ := ρ) (x := n₁) (load_tyOK hl)
     have hin : C.RedInSlice L.target (.op (.conv .lvalue e cf fe) ty [.loc q fp]) :=

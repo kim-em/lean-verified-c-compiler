@@ -212,7 +212,7 @@ theorem write_after_call_ub (m m' : Mem) (r' : RExpr) :
     cases hl with
     | mk hr _ _ =>
       cases hr with
-      | blk => exact hnc.2 (by unfold Conflict Touch.Same; decide)
+      | blk => exact hnc.2 (by unfold Conflict Touch.Same; rw [show MemberRepr m 0 0 (ex (.var (.local "x"))) = false from rfl]; decide)
   | fcompound _ _ _ _ _ _ ha => cases ha
 
 /-- `x += (id(x = 1), x = 3, 4)`: the first write of `x` is settled by
@@ -233,7 +233,7 @@ theorem same_object_write_after_call_ub (m m' : Mem) (r' : RExpr) :
     cases hl with
     | mk hr _ _ =>
       cases hr with
-      | blk => exact hnc.2 (by unfold Conflict Touch.Same; decide)
+      | blk => exact hnc.2 (by unfold Conflict Touch.Same; rw [show MemberRepr m 0 0 (ex (.var (.local "x"))) = false from rfl]; decide)
   | fcompound _ _ _ _ _ _ ha => cases ha
 
 /-- The write of `x = 3`, settled by a sequence point (the first operand

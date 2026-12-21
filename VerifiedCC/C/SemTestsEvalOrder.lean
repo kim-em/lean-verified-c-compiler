@@ -470,7 +470,7 @@ theorem dN_no_step (m : Mem) : ∀ r' m', ¬ Red X (.op dN charTy [.loc (.blk 0 
     cases hl with
     | mk hr =>
       cases hr with
-      | blk => exact hnc.2 (by unfold Conflict Touch.Same wIs; decide)
+      | blk => exact hnc.2 (by unfold Conflict Touch.Same wIs; rw [show MemberRepr m 0 0 SemTestsCharMember.derefQ = true from rfl]; decide)
   | fcompound _ _ _ _ _ hk => simp [kInt, arithFltOf] at hk
 
 /-- **A held read whose compound would have no step is undefined**

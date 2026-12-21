@@ -233,7 +233,7 @@ theorem PInc.red_val (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Qual
     rw [commitAdd_blk] at hst
     obtain ⟨-, -, rfl⟩ := store_ptrCell_inv h.slot hst
     refine ⟨rfl, rfl, ?_, ?_⟩
-    · simp [ptrIncTouch]
+    · simp [ptrIncTouch, MemberRepr, memberDesig]
     · intro t ht; simp at ht; subst ht; rfl
   all_goals first
     | (cases hl; done)

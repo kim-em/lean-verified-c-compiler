@@ -58,4 +58,41 @@ theorem MemberRepr_declared {m : Mem} {b : BlockId} {off : Nat} {e : Ast.Expr} {
     (hd : memberDesig e = true) : MemberRepr m b off e = false := by
   simp [MemberRepr, hb, ht, hs, hd]
 
+/-- `MemberRepr` reads only the declared type of the block. -/
+theorem MemberRepr_congr {m m' : Mem} {b : BlockId} {off : Nat} {e : Ast.Expr}
+    (h : (m.blocks b).map Block.ty = (m'.blocks b).map Block.ty) :
+    MemberRepr m b off e = MemberRepr m' b off e := by
+  unfold MemberRepr
+  cases hb : m.blocks b <;> cases hb' : m'.blocks b <;> simp_all
+
+/-- Updating a block with one of the same declared type keeps every
+block's declared type. -/
+theorem update_ty {m : Mem} {b : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk)
+    (ht : blk'.ty = blk.ty) (b' : BlockId) :
+    ((m.update b blk').blocks b').map Block.ty = (m.blocks b').map Block.ty := by
+  simp only [Mem.update]
+  split
+  · subst b'; simp [hb, ht]
+  · rfl
+
+/-- Revealing an address keeps every block's declared type. -/
+theorem reveal_ty {m m' : Mem} {b : BlockId} {a : Nat} (h : m.Reveal b m' a) (b' : BlockId) :
+    (m.blocks b').map Block.ty = (m'.blocks b').map Block.ty := by
+  cases h with
+  | known => rfl
+  | fresh hb _ _ _ => refine (update_ty hb ?_ b').symm; rfl
+
+/-- Revealing more addresses keeps every block's declared type. -/
+theorem revealMore_ty {m m' : Mem} (h : m.RevealMore m') (b' : BlockId) :
+    (m.blocks b').map Block.ty = (m'.blocks b').map Block.ty := by
+  induction h with
+  | refl => rfl
+  | step hr _ ih => exact (reveal_ty hr b').trans ih
+
+/-- Picking an indeterminate byte keeps every block's declared type. -/
+theorem pickAt_ty {m m' : Mem} {b off : Nat} {x : BitVec 8} (h : Mem.PickAt m b off x m') (b' : BlockId) :
+    (m.blocks b').map Block.ty = (m'.blocks b').map Block.ty := by
+  cases h with
+  | mk hb _ _ _ => refine (update_ty hb ?_ b').symm; rfl
+
 end VerifiedCC.Frontend.MemberReprFacts
