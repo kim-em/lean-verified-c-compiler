@@ -41,6 +41,13 @@ These tests check the flag against particular block layouts:
   union of the same layout, `((union q *)&g2.i)->d` (`other_union_repr`);
   and where the block is larger than its declared type
   (`oversized_block_repr`);
+* kept for a path with two element steps (`a[0][2]` at `a[1][0]`'s byte,
+  `two_index_repr`; also the in-bounds `a[1][0]`, an interim limit), and
+  where the pointer a path starts from is not tied to an object by the
+  syntax (`ptrRoot`): `((union u *)(&g.c + 2 - 2))->c` (`arith_root_repr`),
+  `((union w *)&((struct fake *)&g2.i)->first)->c` (`fake_root_repr`);
+* cleared for the direct decay `*((union v *)&h.i)->s.a` and for
+  `*&((union u *)&g.i)->c` (`decay_member_repr`, `deref_addr_repr`);
 * a raw dereference keeps `lvRepr`'s flag (`raw_deref_repr`);
 * in `malloc`ed storage, with no declared type, and in storage whose
   declared type is not available, the flag is cleared
@@ -74,13 +81,19 @@ def neMem : Mem :=
   mem1 (blk0 (.declared { target := T, unit := 0, comps := #[neComp], enums := #[], type := neTy })
     260 4 (.object true) .unit none false)
 
-/-- `((const struct ne *)enc)->type[i]`, `enc` a `const void *`. -/
+/-- `((const struct ne *)enc)->type[i]`, `enc` a `const void *` read from
+its parameter (`conv .lvalue`), the aggregate and the byte `const`
+(C17 6.5.2.3p4, 6.7.3p9), as the frontend gives them. -/
+def cucharTy : QualType := .mk (.int .uchar) { const := true } none
+def cneTy : QualType := .mk (.composite 0) { const := true } none
+def cneArrTy : QualType := .mk (.array cucharTy (.fixed 256)) { const := true } none
 def expatE : Ast.Expr :=
-  let enc := rv (.var (.local "enc")) (pTy (.mk .void { const := true } none))
-  let cast := rv (.conv .pointerToPointer enc true false) (pTy (.mk (.composite 0) { const := true } none))
-  let mem := ex (.member (ex (.deref cast false) neTy) 0 1) neArrTy
-  let decay := rv (.conv .arrayDecay mem false false) (pTy ucharTy)
-  ex (.deref (rv (.ptrAdd decay (rv (.var (.local "i")) intTy) 1 false) (pTy ucharTy)) true) ucharTy
+  let cvoidP := pTy (.mk .void { const := true } none)
+  let enc := rv (.conv .lvalue (ex (.var (.local "enc")) cvoidP) false false) cvoidP
+  let cast := rv (.conv .pointerToPointer enc true false) (pTy cneTy)
+  let mem := ex (.member (ex (.deref cast false) cneTy) 0 1) cneArrTy
+  let decay := rv (.conv .arrayDecay mem false false) (pTy cucharTy)
+  ex (.deref (rv (.ptrAdd decay (rv (.var (.local "i")) intTy) 1 false) (pTy cucharTy)) true) cucharTy
 
 /-- The syntax flags it: the structure is reached through a conversion. -/
 theorem expat_lvRepr : lvRepr expatE = true := by decide +kernel
@@ -315,5 +328,78 @@ def otherUnion : Ast.Expr :=
 
 theorem other_union_lvRepr : lvRepr otherUnion = true := by decide +kernel
 theorem other_union_repr : MemberRepr w2Mem 0 0 otherUnion = true := by decide +kernel
+
+/-! ### Round 3: two indices, and roots the syntax does not tie to an object -/
+
+/-- `union m2 { int i; unsigned char a[2][2]; }`, declared as `g3`. -/
+def row2 : QualType := .mk (.array ucharTy (.fixed 2)) {} none
+def a22 : QualType := .mk (.array row2 (.fixed 2)) {} none
+def m2Comp : Composite :=
+  { tag := some "m2", isUnion := true,
+    members := #[{ name := some "i", type := intTy, offset := 0, align := 4 },
+      { name := some "a", type := a22, offset := 0, align := 1 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def m2Ty : QualType := .mk (.composite 0) {} none
+def m2Mem : Mem :=
+  mem1 (blk0 (.declared { target := T, unit := 0, comps := #[m2Comp], enums := #[], type := m2Ty })
+    4 4 (.object true) .unit none false)
+
+/-- `((union m2 *)&g3.i)->a[j][k]`. -/
+def a2E (j k : Int) : Ast.Expr :=
+  let gI := ex (.member (ex (.var (.global "g3")) m2Ty) 0 0) intTy
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false) (pTy m2Ty)
+  let arr := ex (.member (ex (.deref cast false) m2Ty) 0 1) a22
+  let rowP := rv (.ptrAdd (rv (.conv .arrayDecay arr false false) (pTy row2)) (rv (.intConst j) intTy) 2 false) (pTy row2)
+  let row := ex (.deref rowP true) row2
+  let elP := rv (.ptrAdd (rv (.conv .arrayDecay row false false) (pTy ucharTy)) (rv (.intConst k) intTy) 1 false) (pTy ucharTy)
+  ex (.deref elP true) ucharTy
+
+/-- `a[0][2]`, past row `a[0]` (C17 6.5.6p8), at `a[1][0]`'s byte: a path
+with two element steps keeps the flag. -/
+theorem two_index_repr : MemberRepr m2Mem 0 2 (a2E 0 2) = true := by decide +kernel
+/-- So does the in-bounds `a[1][0]`: an interim completeness limit. -/
+theorem two_index_in_bounds_repr : MemberRepr m2Mem 0 2 (a2E 1 0) = true := by decide +kernel
+
+/-- `((union u *)(&g.c + 2 - 2))->c`: `&g.c + 2` is past one past `g.c`
+(C17 6.5.6p8): pointer arithmetic is no `ptrRoot`. -/
+def arithRoot : Ast.Expr :=
+  let up := rv (.ptrAdd (rv (.addrOf SemTestsCharMember.gMemberC) (pTy charTy)) (rv (.intConst 2) intTy) 1 false) (pTy charTy)
+  let down := rv (.ptrAdd up (rv (.intConst 2) intTy) 1 true) (pTy charTy)
+  let cast := rv (.conv .pointerToPointer down true false) (pTy uTy)
+  ex (.member (ex (.deref cast false) uTy) 3 1) charTy
+
+theorem arith_root_lvRepr : lvRepr arithRoot = true := by decide +kernel
+theorem arith_root_repr : MemberRepr unionObj 0 0 arithRoot = true := by decide +kernel
+
+/-- `((union w *)&((struct fake *)&g2.i)->first)->c` in the declared
+`union w g2`, `struct fake { char first; }` (C17 6.5.2.3p4: no `struct
+fake` is there): the address of a flagged lvalue is no `ptrRoot`. -/
+def fakeComp : Composite :=
+  { tag := some "fake", isUnion := false,
+    members := #[{ name := some "first", type := charTy, offset := 0, align := 1 }],
+    size := 1, align := 1, complete := true, hasFlexibleArray := false, packed := false }
+def fakeTy : QualType := .mk (.composite 3) {} none
+def w3Mem : Mem :=
+  mem1 (blk0 (.declared { target := T, unit := 0, comps := #[wComp, pairComp, qComp, fakeComp], enums := #[], type := wTy })
+    4 4 (.object true) .unit none false)
+def fakeRoot : Ast.Expr :=
+  let gI2 := ex (.member (ex (.var (.global "g2")) wTy) 0 0) intTy
+  let toFake := rv (.conv .pointerToPointer (rv (.addrOf gI2) (pTy intTy)) true false) (pTy fakeTy)
+  let first := ex (.member (ex (.deref toFake false) fakeTy) 3 0) charTy
+  let toW := rv (.conv .pointerToPointer (rv (.addrOf first) (pTy charTy)) true false) (pTy wTy)
+  ex (.member (ex (.deref toW false) wTy) 0 1) charTy
+
+theorem fake_root_lvRepr : lvRepr fakeRoot = true := by decide +kernel
+theorem fake_root_repr : MemberRepr w3Mem 0 0 fakeRoot = true := by decide +kernel
+
+/-- The direct decay `*((union v *)&h.i)->s.a` (`a[0]`) and `*&((union u
+*)&g.i)->c` are cleared, as `h.s.a[0]` and `((union u *)&g.i)->c` are. -/
+def hSA0 : Ast.Expr :=
+  let mem := ex (.member hS 0 0) ucArr1
+  ex (.deref (rv (.conv .arrayDecay mem false false) (pTy ucharTy)) true) ucharTy
+theorem decay_member_repr : MemberRepr vMem 0 0 hSA0 = false := by decide +kernel
+def derefAddrC : Ast.Expr := ex (.deref (rv (.addrOf backcastC) (pTy charTy)) true) charTy
+theorem deref_addr_lvRepr : lvRepr derefAddrC = true := by decide +kernel
+theorem deref_addr_repr : MemberRepr unionObj 0 0 derefAddrC = false := by decide +kernel
 
 end VerifiedCC.C.SemTestsMemberRepr

@@ -4943,20 +4943,28 @@ inline assembly keeps `lvRepr`) record `C.MemberRepr` in place of
 of a member path flagged only because of such a conversion (`C.memberPath`:
 the composite the first member access selects from, then each member and
 each element of a member array, an index counting only once and only on
-a member array's decay) in two cases. Where the block's declared type
+a member array's decay; a path starts from a pointer read from an object
+or the address of an lvalue `lvRepr` does not flag, through pointer
+conversions only (`C.ptrRoot`), and a path the classification rejects
+is not started anew by a later member access) in two cases. Where the block's declared type
 (`Block.ty`) is that composite and the block has its size, the member
 access (`Red.member`, which fits the composite in the block) is of the
 whole declared object; where, from there, the path, member by member (no
 bit-field) and each element within its member's bytes, ends at the
-accessed offset at a scalar of the access's type (`C.pathAt`), the access
+accessed offset at a scalar of the access's type (`C.pathAt`), with at
+most one element step, the access
 is taken to designate that declared scalar (6.5.2.3p4, 6.7.2.1p15, p16): `((const struct normal_encoding *)enc)->type[i]` for a
 declared `struct normal_encoding`, `((union u *)&g.i)->c` for a declared
 `union u g`. A path the declared layout does not hold keeps the flag: no
 such aggregate there (`((struct fake *)&g.i)->c`, or another union of
 the same layout), an element past its member array (`((union v
 *)&h.i)->s.a[1]` at `h.s.b`'s byte), an index after an index
-(`*(p->s.a + 2 - 2)`, also when a later member access starts a path
-anew). So does a path whose composite is only a member or element of the
+(`*(p->s.a + 2 - 2)`, also when a later member access would start a path
+anew), a root formed by arithmetic (`((union u *)(&g.c + 2 - 2))->c`) or
+the address of a flagged member designation (`((union w *)&((struct fake
+*)&g.i)->first)->c`). So do a path with two element steps, since the
+element offset alone does not tell `a[0][2]` from `a[1][0]` (`((union m2
+*)&g.i)->a[0][2]`, also within its row), and a path whose composite is only a member or element of the
 declared object, since the offset does not tell its instances apart
 (`((union w *)&p.y.i)->a[-4]` at `p.x.a[0]`'s byte, `((union w *)&p.x.i
 + 1)->c` at `p.y.c`'s, in a declared `struct pair { union w x, y; } p`):
@@ -4967,7 +4975,7 @@ flag of a member path is cleared too, without consulting C17's
 effective-type rules (6.5p6). A raw dereference
 (`*(unsigned char *)&g.i`) keeps `lvRepr`'s flag. `MemberRepr` is never
 `true` where `lvRepr` is `false` (`Frontend.MemberReprFacts`), so this only
-removes conflicts (tests: `C/SemTestsMemberRepr.lean`). <a id="c17-171"></a>*More defined than C17 (6.5.2.3p4, 6.5.6p8, 6.5p2, 6.5p6): forbids* treating as undefined an unsequenced pair of a byte-sized (`Touch.Same`'s one-byte clause) access through a member path reached through a converted pointer and a store to an overlapping wider object, where the path's block has no declared type or none available (C17's effective type, 6.5p6, may make the bytes another object's, a member array may be indexed past its bound, as `c17-98` already allows for a declared object, or the aggregate may not be there, as `c17-35` does); for a declared object, where the pointer the path starts from, at the object's start, was formed by arithmetic that left a member array within the object (the formation `c17-98` already defines); and, for a declared object, where the composite is matched by its index in the block's unit's table (`ObjType.comps`), a composite of another unit with that index whose path the layout holds (an aggregate designation `c17-35` covers).
+removes conflicts (tests: `C/SemTestsMemberRepr.lean`). <a id="c17-171"></a>*More defined than C17 (6.5.2.3p4, 6.5.6p8, 6.5p2, 6.5p6): forbids* treating as undefined an unsequenced pair of a byte-sized (`Touch.Same`'s one-byte clause) access through a member path reached through a converted pointer and a store to an overlapping wider object, where the path's block has no declared type or none available (C17's effective type, 6.5p6, may make the bytes another object's, a member array may be indexed past its bound, as `c17-98` already allows for a declared object, or the aggregate may not be there, as `c17-35` does); for a declared object, where the pointer the path starts from, read from an object and at the object's start, was formed by arithmetic that left a member array within the object (the formation `c17-98` already defines); and, for a declared object, where the composite is matched by its index in the block's unit's table (`ObjType.comps`), a composite of another unit with that index whose path the layout holds (an aggregate designation `c17-35` covers).
 This syntactic classification is a
 model rule, to be replaced by subobject provenance (ledger decision 52,
 after the C17-profile redesign). It is also conservative for a

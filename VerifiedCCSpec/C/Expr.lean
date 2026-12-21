@@ -254,22 +254,48 @@ def arrReprBase : Ast.Expr → Bool
   | _ => true
 end
 
+/-- Whether the pointer `q` that a member path starts from (`memberPath`,
+`((S *)q)->c`) is one whose provenance the syntax ties to an object: a
+chain of pointer conversions down to a pointer read from an object
+(`((const struct normal_encoding *)enc)->type[i]`, `enc` a parameter),
+or the address or the decay of an lvalue `lvRepr` does not flag
+(`((union u *)&g.i)->c`). Pointer arithmetic (`(union u *)(&g.c + 2 -
+2)`, past `g.c`, C17 6.5.6p8), the address of a member reached through a
+converted pointer (`(union u *)&((struct fake *)&g.i)->first`, 6.5.2.3p4),
+an integer converted to a pointer, a call and any other form are not:
+their paths keep `lvRepr`'s flag. -/
+def ptrRoot : Ast.Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) .. => ptrRoot x
+  | .mk (.conv .cast x _ _) .. => ptrRoot x
+  | .mk (.conv .lvalue _ _ _) .. => true
+  | .mk (.addrOf a) .. => !lvRepr a
+  | .mk (.conv .arrayDecay a _ _) .. => !lvRepr a
+  | _ => false
+
 mutual
 /-- The member path an lvalue `e` names, if it is a member access or an
 element of an array a member access names, with no pointer conversion
 after the first member access: the composite the first access selects
 from, and each step after it, `some i` for member `i` and `none` for an
 element (`p->c`: `p`'s composite, `[some c]`; `((struct S *)q)->b[i]`:
-`S`, `[some b, none]`; `*&p->c` as `p->c`). An index is a step only on
-the decay of a member array, once: not on the address of a scalar
-member (`*(&g.s.a + 1)`, one past `a`, C17 6.5.6p8) nor after another
-index (`*(g.s.a + 2 - 2)`). Syntax only; `MemberRepr` checks the path
-against the block's declared layout (`pathAt`). -/
+`S`, `[some b, none]`; `*&p->c` as `p->c`). A path starts only at a
+member access of a variable, a compound literal or `*q` with `q` a
+`ptrRoot`; a member access of anything else with no path has none, so a
+rejected step is not dropped by a later member access
+(`(((union z *)&k.i)->arr + 2 - 2)->b`). An index is a step only on the
+decay of a member array: not on the address of a scalar member
+(`*(&g.s.a + 1)`, one past `a`, C17 6.5.6p8) nor after another index
+(`*(g.s.a + 2 - 2)`). Syntax only; `MemberRepr` checks the path against
+the block's declared layout (`pathAt`). -/
 def memberPath : Ast.Expr → Option (CompositeId × List (Option Nat))
   | .mk (.member a c i) .. =>
     match memberPath a with
     | some (r, s) => some (r, s ++ [some i])
-    | none => some (c, [some i])
+    | none =>
+      match a with
+      | .mk (.var _) .. | .mk (.compoundLit ..) .. => some (c, [some i])
+      | .mk (.deref q _) .. => if ptrRoot q then some (c, [some i]) else none
+      | _ => none
   | .mk (.deref q _) .. => addrPath q
   | _ => none
 /-- `memberPath` of `*q`: `q` is the address of a member lvalue, the
@@ -315,8 +341,11 @@ the lvalue `e` at offset `off` of block `b` in `m` (decision 52, ledger
 converted pointer (`memberBaseCast`). The flag is cleared where the
 block's declared type (`Block.ty`) is the path's first composite and
 the block has its size, so that the composite, which the member access
-fits in the block (`Red.member`), is the whole declared object, and the
-path, member by member, ends at `off` at a scalar of the access's type
+fits in the block (`Red.member`), is the whole declared object, the path
+has at most one element step, which its member's bytes then bound (an
+index of `a[0][2]` or `r[0].a[1]` could cross into the next row or
+element, C17 6.5.6p8), and the path, member by member, ends at `off` at a
+scalar of the access's type
 (`pathAt`: `((const struct normal_encoding *)enc)->type[i]` for a
 declared `struct normal_encoding`, `((union u *)&g.i)->c` for a declared
 `union u g`; not `((struct fake *)&g.i)->c`, with no `struct fake`
@@ -337,7 +366,7 @@ def MemberRepr (m : Mem) (b : BlockId) (off : Nat) (e : Ast.Expr) : Bool :=
         match blk.ty with
         | .declared O =>
           O.type.ty == .composite c && objSize O.target O.comps O.type.ty == some blk.size &&
-            pathAt O.target O.comps O.type.ty off s e.ty.ty
+            s.count none ≤ 1 && pathAt O.target O.comps O.type.ty off s e.ty.ty
         | .untyped | .unknown => true
       | none => true)
 

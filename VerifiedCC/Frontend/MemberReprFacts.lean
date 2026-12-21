@@ -60,9 +60,9 @@ theorem MemberRepr_declared {m : Mem} {b : BlockId} {off : Nat} {e : Ast.Expr} {
     {O : ObjType} {c : Nat} {s : List (Option Nat)}
     (hb : m.blocks b = some blk) (ht : blk.ty = .declared O) (hd : memberPath e = some (c, s))
     (hc : (O.type.ty == .composite c) = true) (hz : objSize O.target O.comps O.type.ty = some blk.size)
-    (hs : pathAt O.target O.comps O.type.ty off s e.ty.ty = true) :
+    (hn : s.count none ≤ 1) (hs : pathAt O.target O.comps O.type.ty off s e.ty.ty = true) :
     MemberRepr m b off e = false := by
-  simp [MemberRepr, hb, ht, hd, hs, hz, hc]
+  simp [MemberRepr, hb, ht, hd, hs, hz, hc, hn]
 
 /-- What `MemberRepr` reads of a block: its declared type and its size. -/
 def tyz (k : Block) : DeclTy × Nat := (k.ty, k.size)
