@@ -27,25 +27,51 @@ mt_list=scripts/main-statements.txt; . scripts/main-theorems.sh
 for m in "${th_mods[@]}"; do case " ${mt_mods[*]} " in *" $m "*) ;; *) mt_mods+=("$m") ;; esac; done
 mt_names=("${th_names[@]}" "${mt_names[@]}")
 mt_modules=$(IFS=,; echo "${mt_mods[*]}")
-# The probe module (#1186): its path must be free, and is claimed before
-# the cleanup that removes it is registered. A file already there is not
-# this run's (a run removes its probe when it exits), so it is neither
-# overwritten nor deleted: the run is refused. The claim is exclusive
-# (noclobber: O_EXCL for a path that does not exist), so a file created
-# after the test is not taken over either; the explicit test also refuses
-# what noclobber lets through (a symbolic link, dangling or to a device).
+# The probe module (#1186). A file already at its path is not this run's,
+# so it is neither overwritten nor deleted: the run is refused. Otherwise
+# the run claims the path by one exclusive create, open(2) with O_CREAT,
+# O_EXCL and O_NOFOLLOW, which fails on anything there, a symbolic link
+# (dangling or to a device) or a FIFO included, and so cannot take over a
+# file created after the test above it. The cleanup removes the probe only
+# when this run created it (`owned`), and is registered before the claim.
+# HUP, INT and TERM are deferred across the claim (`sig`), so a run stopped
+# there either has not created the probe or records that it owns it; the
+# claiming process blocks them too before it creates the file. A probe left
+# by SIGKILL makes later runs refuse until it is removed by hand.
 probe=VerifiedCC/StatementDepsProbe.lean
-if [ -e "$probe" ] || [ -L "$probe" ] || ! (set -C; : > "$probe") 2>/dev/null; then
-  echo "statement-deps: $probe already exists (or cannot be created); it is not this run's probe, so it is left as it is: move it away and run again" >&2
-  exit 2
-fi
-scratch=
+owned=0; scratch=; sig=
 cleanup() {
   if [ -n "$scratch" ]; then rm -rf "$scratch"; fi
-  rm -f "$probe"
-  rm -rf .lake/build/lib/lean/VerifiedCC/StatementDepsProbe.* .lake/build/ir/VerifiedCC/StatementDepsProbe.*
+  if [ "$owned" = 1 ]; then
+    rm -f "$probe"
+    rm -rf .lake/build/lib/lean/VerifiedCC/StatementDepsProbe.* .lake/build/ir/VerifiedCC/StatementDepsProbe.*
+  fi
 }
 trap cleanup EXIT
+occupied() {
+  echo "statement-deps: $probe already exists; it is not this run's probe, so it is left as it is: move it away and run again" >&2
+  exit 2
+}
+if [ -e "$probe" ] || [ -L "$probe" ]; then occupied; fi
+trap 'sig=129' HUP; trap 'sig=130' INT; trap 'sig=143' TERM
+err=$(python3 -I -c '
+import os, signal, sys
+signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP, signal.SIGINT, signal.SIGTERM})
+try:
+    os.close(os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644))
+except FileExistsError:
+    sys.exit(3)
+except OSError as e:
+    print(e.strerror or e, file=sys.stderr); sys.exit(4)
+' "$probe" 2>&1); r=$?
+if [ "$r" -eq 0 ]; then owned=1; fi
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+if [ -n "$sig" ]; then exit "$sig"; fi
+case "$r" in
+  0) ;;
+  3) occupied ;;
+  *) echo "statement-deps: cannot create the probe $probe: ${err:-exit $r}" >&2; exit 2 ;;
+esac
 scratch=$(mktemp -d) || { echo "statement-deps: mktemp -d failed" >&2; exit 2; }
 LAKE_RESTORE_ARTIFACTS=true lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "statement-deps: the main theorems' modules do not build" >&2; exit 2; }
 lake env lean --run scripts/StatementDeps.lean "$scratch/now" "$mt_modules" --elide="$elide" "${mt_names[@]}" \
