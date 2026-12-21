@@ -442,6 +442,23 @@ def hidden_lib_refusal(line, src):
             and re.fullmatch(ident, line[len(head) + len(FE_HIDDEN_BEFORE):-len(fe_tail)]) is not None)
 
 
+# lean-cc -v's preamble (Driver/Build.lean's verboseBanner: the version,
+# the target, the host toolchain's heading and its version line) and its
+# steps (showStep, a space and the command), which precede a refusal on
+# standard error.
+VERBOSE_BANNER = re.compile(r"^lean-cc version \S+ \(lean-verified-c-compiler\)$")
+VERBOSE_NEXT = ["Target: x86_64-pc-linux-gnu", "Host toolchain (preprocessing, assembly and linking):"]
+VERBOSE_STEP = re.compile(r"^ \S")
+
+
+def strip_verbose(lines):
+    """LINES without lean-cc -v's preamble and steps, if they start with
+    its preamble; otherwise LINES."""
+    if len(lines) >= 4 and VERBOSE_BANNER.match(lines[0]) and lines[1:3] == VERBOSE_NEXT:
+        return [l for l in lines[4:] if not VERBOSE_STEP.match(l)]
+    return lines
+
+
 def is_driver_refusal(st, err, path=None):
     """Exit 1; the frontend's warnings and notes, if any; then one line, a
     subset refusal of PATH (`subset_reason`; the driver stops at a unit's
@@ -457,7 +474,8 @@ def is_driver_refusal(st, err, path=None):
     text = err.decode(errors="replace") if isinstance(err, bytes) else err
     # Split on newlines only: a file name may hold \v, \f or U+2028,
     # which splitlines would treat as line breaks.
-    lines = [l for l in text.split("\n") if l.strip()]
+    # (After lean-cc -v's preamble and steps, if any.)
+    lines = strip_verbose([l for l in text.split("\n") if l.strip()])
     if st != 1 or len(lines) < 2 or not DRIVER_REFUSED.match(lines[-1]):
         return False
     body = lines[:-1]

@@ -358,6 +358,20 @@ theorem null_deref_decay {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {ty : QualType
     Red X (.op (.conv .functionDecay e cst fe) ty [.loc (.addr 0) fp]) m (.val (.ptr (.addr 0)) fp) m :=
   .funDecay
 
+/-- **The same for any bare address** (`(F)1UL`'s, where no function is):
+`*p` designates the address `p` holds, and its decay gives it back. -/
+theorem addr_deref {X : Ctx} {e : Ast.Expr} {sb : Bool} {ty : QualType} {fp : Footprint} {m : Mem} (n : Nat) :
+    Red X (.op (.deref e sb) ty [.val (.ptr (.addr n)) fp]) m (.loc (.addr n) fp) m := .deref
+
+theorem addr_deref_decay {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {fp : Footprint} {m : Mem}
+    (n : Nat) :
+    Red X (.op (.conv .functionDecay e cst fe) ty [.loc (.addr n) fp]) m (.val (.ptr (.addr n)) fp) m :=
+  .funDecay
+
+/-- A nonzero witness: the address 1. -/
+example {X : Ctx} {e : Ast.Expr} {sb : Bool} {ty : QualType} {fp : Footprint} {m : Mem} :
+    Red X (.op (.deref e sb) ty [.val (.ptr (.addr 1)) fp]) m (.loc (.addr 1) fp) m := addr_deref 1
+
 
 /-! ### c17-157: an exposed function lost through a whole copy of `.addr`
 

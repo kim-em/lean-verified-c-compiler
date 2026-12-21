@@ -261,6 +261,11 @@ DRIVER_REFUSAL_CODES = ("overflow", "overflow-check", "folded-rem", "bool-init",
                         "asm-shared-fold")
 DRIVER_CODED = r" \[(?P<dcode>driver\.(?:" + "|".join(DRIVER_REFUSAL_CODES) + r"))\]"
 DRIVER_CODED_LINE = re.compile(r"^lean-cc: .*" + DRIVER_CODED + r"$", re.S)
+# The non-PIE guard's refusal of the linked image (Driver/FnAddr.lean,
+# `linkNoPieRefusal`), located at the address, as `subsetRefusal` prints
+# it; a record join_refusals put back together too.
+LINK_NOPIE = re.compile(r"^lean-cc: .*: the address of '[A-Za-z_$][A-Za-z0-9_$]*', a function with external "
+                        r"linkage no lean-cc C unit of the link defines.*\[driver\.fn-addr-nopie\]$", re.S)
 REJECTED = re.compile(
     r"^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|"
     r": violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows|"
@@ -1192,10 +1197,14 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
             # refusal as its last line, with no failure: the non-PIE guard
             # on the linked image (Driver/FnAddr.lean, `linkNoPieRefusal`).
             # It is a refusal, as a unit's is, credited by its code.
+            # Only that record of the link's own: a replayed unit's
+            # failure the link wraps (`... cannot be recompiled for the
+            # linked-image check: lean-cc: ... [driver.overflow]`) quotes
+            # another code and stays a failed link.
             refusal = None
             if lean and rc == 1 and not failure_in(recs):
                 last = [x for x in recs if x.strip()][-1:]
-                if last and DRIVER_CODED_LINE.match(last[0]) and not SUMMARY.match(last[0]):
+                if last and LINK_NOPIE.match(last[0]):
                     refusal = last[0]
                     res["status"] = "refused"
             if keep_diags:

@@ -332,9 +332,13 @@ if [ "$real_slice" -eq 1 ]; then
   dt slice --seeds 3:4 --features +fnptr > "$out/real-slice-fnptr.log" 2>&1; rc=$?
   py "$here/gen_slice.py" --seed 3 --size medium --features +fnptr > "$out/fnptr3.c"
   # The diagnostic from the checker `dt slice` used (harness.slice_argv:
-  # $SLICE_CHECK, else lean-cc), so the verdict and the cause are one checker's.
+  # $SLICE_CHECK, else lean-cc), so the verdict and the cause are one
+  # checker's: the verdict, then the checker's whole standard error, run
+  # as slice_check runs it (slice_check's own text is cut for display).
   py -c 'import sys; sys.path.insert(0, sys.argv[1]); import harness
-v, msg = harness.slice_check(harness.slice_argv(), sys.argv[2]); print(v); print(msg)' "$here" "$out/fnptr3.c" > "$out/fnptr3.err" 2>&1
+a = harness.slice_argv(); v, _ = harness.slice_check(a, sys.argv[2]); print(v)
+st, _, err = harness.run(a + ["-fsyntax-only", sys.argv[2]] + harness.CODE_MODEL_CC, timeout=120)
+print(err.decode(errors="replace") if isinstance(err, bytes) else err)' "$here" "$out/fnptr3.c" > "$out/fnptr3.err" 2>&1
   if [ "$rc" -eq 1 ] && grep -q "1 outside the slice, 0 slice checker errors" "$out/real-slice-fnptr.log" \
      && [ "$(head -n 1 "$out/fnptr3.err")" = out ] \
      && dt_lines=$(grep -n 'dt_apply(' "$out/fnptr3.c" | cut -d: -f1) && [ -n "$dt_lines" ] \

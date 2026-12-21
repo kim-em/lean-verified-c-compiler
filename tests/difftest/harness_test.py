@@ -1204,6 +1204,21 @@ def run(d):
                  'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n')
     t("slice check: a diagnostic at a #line name 'lean-cc: internal compiler error.c' is a rejection",
       harness.slice_check([chk], good)[0] == "out")
+    # A driver refusal after lean-cc -v's preamble and steps (SLICE_CHECK
+    # with -v): the non-PIE guard's, a refusal, not a checker error (fn-ptr
+    # F3a's twenty-sixth review).
+    nopie_msg = (harness.FN_ADDR_BEFORE + "f" + harness.FN_ADDR_NOPIE_MID + "outside the verified subset"
+                 + harness.FN_ADDR_NOPIE_AFTER + " [driver.fn-addr-nopie]")
+    chk = script(d, "chk-verbose-nopie", "printf '%s\\n' 'lean-cc version 0.1 (lean-verified-c-compiler)' "
+                 "'Target: x86_64-pc-linux-gnu' 'Host toolchain (preprocessing, assembly and linking):' "
+                 "'gcc (GCC) 11.5.0' >&2; printf ' lean-cc -cc1 %s\\n' \"$2\" >&2; "
+                 'printf \'lean-cc: %s:1:9: %s\\n\' "$2" ' + shlex.quote(nopie_msg) + ' >&2; '
+                 "echo 'lean-cc: 1 of 1 C inputs rejected' >&2; exit 1\n")
+    t("slice check: a driver refusal after lean-cc -v's preamble and steps is a rejection",
+      harness.slice_check([chk], good)[0] == "out")
+    t("slice check: without the preamble's first line it is a checker error, not a rejection",
+      harness.is_driver_refusal(1, "Target: x86_64-pc-linux-gnu\n lean-cc -cc1 x\nlean-cc: " + good + ":1:9: "
+                                + nopie_msg + "\nlean-cc: 1 of 1 C inputs rejected\n", good) is False)
     chk = script(d, "chk-crash-after-diag", 'case "$2" in */slice-good.c) exit 0;; esac\n'
                  'echo "$2:1:1: error: outside the slice [slice.type]" >&2\nkill -SEGV $$\n')
     t("slice probe: a checker that crashes after a slice diagnostic is broken",

@@ -3267,6 +3267,13 @@ constant (`nullToPointer`, C17 6.3.2.3p3). -/
 named (`fnPtrTyMsg`). -/
 #guard (msgs? "int (*p)(int, ...); int main(void) { (void)(p + 1); p++; return 0; }").map
   (fun ms => (ms.filter (holds · "arithmetic on a pointer to a function (a GNU extension)")).length == 2) == some true
+-- And on a pointer of an admitted function-pointer type (`Ty.fn`), each
+-- form refused alone (C17 6.5.6p2-3, 6.5.16.2p1 ask an object pointer;
+-- fn-ptr F3a's twenty-sixth review): `+` either way round, `-` of an
+-- integer and of two pointers, `++`, `--`, `+=` and `-=`.
+#guard ["p = p + 1;", "p = 1 + p;", "p = p - 1;", "(void)(p - q);", "p++;", "--p;", "p += 1;", "p -= 1;"].all fun e =>
+  (msgs? s!"typedef int (*F)(int); int f(int x) \{ return x; } int g(void) \{ F p = f, q = f; {e} return p(0); }").map
+    (fun ms => !ms.isEmpty && ms.all (holds · "arithmetic on a pointer to a function (a GNU extension)")) == some true
 #guard (msgs? "typedef int (*F)(int); F p; int main(void) { __int128 c = (__int128)p; return 0; }").map
   (fun ms => ms.any (holds · "until fn-ptr F5")) == some true
 #guard (msgs? "int f(int x, ...); typedef int (*V)(int, ...); int main(void) { V e = &f; return 0; }").map

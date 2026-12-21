@@ -5115,6 +5115,25 @@ try:
     check("collect: a split link refusal whose second piece looks like a panic is still the refusal",
           p43["results"]["lean-cc"]["-O1"]["status"] == "refused" and len(d43) == 1
           and not any("worker.c" in x for x in p43.get("other_errors", [])))
+    # A replayed unit's failure the link wraps, quoting another code (an
+    # overflow refusal, or a nested hidden-library one): a failed link,
+    # not a refusal, and the failure kept among the other messages
+    # (fn-ptr F3a's twenty-sixth review).
+    for tag, quoted in (("overflow", "lean-cc: wc.c: an arithmetic overflow check is outside the verified subset "
+                                     "(...) [driver.overflow]"),
+                        ("hidden", "lean-cc: wc.c: memset would be hidden (...) [driver.hidden-library]"),
+                        ("nopie", "lean-cc: wc.c:5:3: the address of 'putchar', a function with external linkage this "
+                                  "unit only declares, taken in a non-PIE compile, is outside the verified subset "
+                                  "(...) [driver.fn-addr-nopie]")):
+        wrapped = f"lean-cc: wc: the unit wc.c (compiled in /x) cannot be recompiled for the linked-image check: {quoted}"
+        _, cw = run_collect('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+                            f'echo "{wrapped}" >&2; exit 1\n', f"cw-{tag}.json")
+        pw = cw["programs"][0]
+        rw = pw["results"]["lean-cc"]["-O1"]
+        check(f"collect: a link that wraps a replayed unit's quoted [{tag}] refusal has failed, not refused, the failure kept",
+              rw["link"] == "failed" and rw["status"] == "link-failed"
+              and not [x for x in pw.get("diagnostics", []) if x.get("unit") == "link"]
+              and any("cannot be recompiled" in x for x in pw.get("other_errors", [])))
     # An executable that removes itself: the checked run passes, the first timed run cannot start.
     gone = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
             'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'

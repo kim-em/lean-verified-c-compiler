@@ -426,18 +426,12 @@ def compile_refusal(st, text, src):
     lines = [l for l in text.split("\n") if l.strip()]
     if lines and harness.DRIVER_REFUSED.match(lines[-1]):
         lines = lines[:-1]
-    if len(lines) >= 4 and VERBOSE_BANNER.match(lines[0]) and lines[1:3] == VERBOSE_NEXT:
-        # (-v's banner, with the host's version line, and its steps.)
-        lines = [l for l in lines[4:] if not VERBOSE_STEP.match(l)]
+    # (-v's banner, with the host's version line, and its steps.)
+    lines = harness.strip_verbose(lines)
     return (st == 1 and bool(lines) and nonfatal_only(lines[:-1])
             and bool(harness.subset_reason(lines[-1], src)))
 
 
-# lean-cc -v's preamble (Driver/Build.lean's verboseBanner) and its
-# steps (showStep, a space and the command).
-VERBOSE_BANNER = re.compile(r"^lean-cc version \S+ \(lean-verified-c-compiler\)$")
-VERBOSE_NEXT = ["Target: x86_64-pc-linux-gnu", "Host toolchain (preprocessing, assembly and linking):"]
-VERBOSE_STEP = re.compile(r"^ \S")
 UNLOCATED_NONFATAL = re.compile(r"^lean-cfront: (warning|note): ")
 ID_END = re.compile(r" \[[a-z0-9.-]+\]$")
 
