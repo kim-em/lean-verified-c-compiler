@@ -116,10 +116,10 @@ termination_by toks.size - i
 pointer (`driver.alignof-expr`): a `(` before a `typeStart` token, a
 closing `)` followed before `e` by a `startsOperand` token, a `?`, an
 assignment operator, or a `(` after an identifier, `)` or `]` (a
-call). -/
+call). An index past the tokens counts as a conversion (fails closed). -/
 def convertsIn (toks : Array Token) (typeNames : Std.HashSet String) (s e : Nat) : Bool := Id.run do
   for j in [s:e] do
-    let some t := toks[j]? | return false
+    let some t := toks[j]? | return true
     let k := t.kind
     let next := toks[j + 1]?.map (·.kind)
     if k == .punct .lparen then
