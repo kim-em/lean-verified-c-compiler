@@ -1064,7 +1064,10 @@ tags, or that do not link as C units, are outside it.
 `Placed` is a premise about the compiled objects' own sections: their
 number per object (one base each) and their sizes (every piece ends at
 or below `2 ^ 47`). A compiler whose objects had sections too large to
-place below `2 ^ 47` would satisfy the conjunct vacuously. The units'
+place below `2 ^ 47` would satisfy the conclusions `Placed` guards
+vacuously; it would still have to compile every accepted unit and give
+objects whose contributions are their source units' (the conjunct's
+first two parts). The units'
 own limits (`Frontend.Bounds`: objects below `2 ^ 62` bytes) do not
 bound the sections below `2 ^ 47`, so the statement has no placement
 independent of the compiler to offer instead: a unit with an object
@@ -1087,9 +1090,13 @@ fourth reviews leaves it out of Theorem 1). For each interface name
 the conjunct now states what realises it (docs/design/COMMONS.md,
 section 3; `RealizesStorageOrCode`, `ProviderFits`), in one of three
 ways. Regular storage: the input definition the name resolves to, ours
-included, has at least the source's size inside the piece holding its
-label, at an address aligned to the source's alignment, in a `.data` or
-`.bss` piece (or `.rodata` when no unit may modify it). Common storage:
+included, is an object row whose recorded size (`SymDef.size`) is at
+least the source's size, and whose whole recorded extent, from its
+label's address, lies inside the piece holding the label, at an address
+aligned to the source's alignment, in a `.data` or `.bss` piece (or
+`.rodata` when no unit may modify it); a row of size eight with only
+four bytes of its piece past the label does not fit even a four-byte
+need. Common storage:
 the linker's generated `.bss` allocation at its aligned base, labelled
 by the name only, whose first piece meets the storage need (when our
 units contribute the common, that piece is our source extent and the
@@ -2398,7 +2405,8 @@ assumes of the other code in the process:
   may modify (`Linked.relroKept`): no kept range holds a byte of another
   component's piece or of a nonempty extent of an object our units may
   modify. The link with commons (`Link.linkWith`, docs/design/COMMONS.md;
-  the main correctness statements still use `Link.link`) filters the
+  the link the main correctness statements read, `LinkedFrom`, while
+  `Link.link` stays the opaque checker's model) filters the
   candidates first by the placed owner (`Linked.relroCandidatesWith`): a
   nonempty candidate is dropped when it meets a nonempty piece of
   another component that is not foreign, or a nonforeign common piece
@@ -3066,7 +3074,9 @@ objects `compileObj` gives, the components the check places are theirs
 (`place_component`; the check carries each object's table of volatile
 accesses into its component unchanged). The checker's model `L` is a
 `Link.link` result; the witness is `L'`, the `Link.linkWith []` link of
-the same components, equal to `L` in its pieces, boundary, symbols,
+the same components at the default `.exe` profile (as `L` is, for a
+checked shared object too, so it does not discharge a premise at the
+`.lib` profile; *Shared objects*), equal to `L` in its pieces, boundary, symbols,
 volatile table, RELRO ranges, profile and return label, with no common
 piece, and with `L`'s image facts (`ImageOpaque.checkFile_nil_linkWith`).
 `L'` is a `LinkedFrom compileObj` link at the placed bases, with no

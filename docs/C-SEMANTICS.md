@@ -11145,8 +11145,11 @@ too (`ArgsOK`).
 **Tentative definitions.** The frontend merges the tentative definitions
 of one unit into one definition (6.9.2p2). Two units that each have a
 non-common definition of the same symbol do not link (6.9p5: undefined
-in ISO C; GCC's default `-fno-common` rejects it too), so they have no
-semantics (`Linked.WF.oneDef`). Common definitions of a symbol count as
+in ISO C), so they have no semantics (`Linked.WF.oneDef`). Under
+`-fno-common`, GCC's default since GCC 10 and so of the pinned GCC 11
+(docs/TOOLCHAIN.md), GCC makes two units' tentative `int n;` ordinary
+definitions in their objects (6.9.2p2), and GNU ld refuses the
+duplicate definition when it links them. Common definitions of a symbol count as
 one definition there (`objDefs`): two units with compatible common
 `int n;` satisfy the raw `Linked.WF` and describe one object. This is
 the GNU common extension (C17 J.5.11), not ISO C, for which 6.9p5 and
@@ -11175,9 +11178,13 @@ its overview's common-symbol item). *Sketch; the definitions are
 normative:* the common definitions of a name are one object, the first
 in link order its definition; the refusals are **model restrictions**.
 The semantics without attributes takes the units' assembler text and the
-environment's storage for a common symbol as premises; the linked-image
-check is to refuse foreign storage before the intake admits commons
-(#960). GCC's own stronger alignment of a common symbol is not
+environment's storage for a common symbol as premises. Three parts keep
+the environment's storage for a common apart: the attribute semantics
+refuses it (`LinkEnv.overrides`, `envStrong`); the linked-image check
+of a link with our commons reads the link's evidence
+(docs/design/COMMON-EVIDENCE.md); and the refinement statements read
+the resolved source (`srcAt`), in which a common of ours the foreign
+code provides is a retained declaration (`C.Linked.overrideCommons`). GCC's own stronger alignment of a common symbol is not
 modelled; C17 guarantees only the type's (6.2.8). Tests:
 `VerifiedCC/C/SemTestsCommon.lean`, `SemTestsCommonAgree.lean`.
 The linked-image check of a link to which a unit of ours contributes a
