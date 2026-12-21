@@ -104,9 +104,10 @@ end of each translation unit, after C17 6.9.2.
   the frontend's layout gives them (`GlobalVar.align`). The alignment is
   a power of two (C17 6.2.8); the size is positive but need not be one
   (lean-cc will emit `.comm x,12,4` for `int x[3]`, its frontend layout;
-  GCC 11.5 emits `.comm x,12,8`, a stronger alignment it chooses). An array whose composite type at the end of the unit (6.2.7p3-4)
-  still has unknown bound is completed by 6.9.2p2 with one element (C17
-  6.9.2 Example 2). An object occupies one or more
+  GCC 11.5 emits `.comm x,12,8`, a stronger alignment it chooses). An array with a tentative definition in the unit whose
+  composite type at the end of the unit (6.2.7p3-4) still has unknown
+  bound is completed by 6.9.2p2 with one element (C17 6.9.2 Example 2);
+  a unit with only `extern int a[];` leaves it incomplete. An object occupies one or more
   bytes (6.2.6.1p2) and an array bound is positive (6.7.6.2p1), so
   `size > 0`.
 * **A `const` common.** GNU ld's default script allocates `*(COMMON)`
@@ -231,8 +232,9 @@ def inputContributions (units : List (Opts × Ast.Program)) (foreign : List Link
 
 /-- The interface names: every symbol of external linkage of the linked
 units (`C.Linked.syms` with no unit), data included: a name some unit
-defines, or declares and retains (uses). An unused declaration from a
-header is not one. -/
+defines, or declares and retains (uses). A name no unit defines or
+retains is not one; for a retained name, every unit's declarations of
+it count (`need`), an unused header declaration included. -/
 def interfaceNames (units : List (Opts × Ast.Program)) : List Label
 
 /-- `L` realises resolution `r` of `n`, meeting need `k`, at address `a`.
@@ -391,8 +393,10 @@ foreign regular provider. -/
 def overriddenCommons (units : List (Opts × Ast.Program)) (foreign : List Link.Component) : List Label
 
 /-- The linked units under the rule of section 10: `srcOf`, with each
-common definition of a name some unit also defines strongly rewritten to
-a declaration of it (`C.Linked.dropShadowedCommons`: `status :=
+common definition of a name some unit also defines strongly, by a
+strong external definition of the same linked symbol (a `static int x
+= 7;` elsewhere does not shadow it, C17 6.2.2p2-3), rewritten to a
+declaration of it (`C.Linked.dropShadowedCommons`: `status :=
 .declaration` and `common := false`, type and alignment kept, so
 `WF.commons` does not see it, and marked retained, as `overrideCommons`
 does, so `C.unitSyms` keeps it in its original position and block
@@ -439,10 +443,12 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
     foreign `int *p = &x;` dereferenced by our code then reads the
     environment's `x` (C17 6.6p9, 6.5.3.2p4).
 
-  Its initial bytes are the loaded ones: `ImageMem` imports them (a
-  foreign `int *p = &x;` as integers, whose provenance pointer decoding
-  reconstructs when the source reads `p`), within the representations
-  `C.EnvBytes` admits (details: #1076). The rewrite is a
+  Its initial bytes are the loaded ones: `ImageMem` imports `x`'s bytes,
+  within the representations `C.EnvBytes` admits. When a foreign `int
+  *p = &x;` is also an environment object of the interface, `ImageMem`
+  imports `p`'s bytes too, as integers, and the existing `C.Mem.Cand`
+  rule reconstructs the pointer when the source reads `p` (details:
+  #1076). The rewrite is a
   plain function of `C.Linked`, not `C.Linked.Resolves`: it does not
   bring the attribute semantics' checks (`ResolveOK.ldRefs` and the
   rest) to units that only have commons.
@@ -620,7 +626,8 @@ Tests (`ObjModelsTests`, the fixture repairs and the mutant): #1075.
   its placed piece, which the realiser applies to `L.providerDef n` and
   the owner piece. The other winners' entries are as today.
 * **`InitMem`.** Our common piece is nonforeign `.bss`, so
-  `InitMem.zero` makes its bytes zero with no change. The tail's bytes
+  `InitMem.zero` requires its loaded bytes to be zero, with no change.
+  The tail keeps `InitMem.mapped`'s mapping requirement; its contents
   are foreign and opaque.
 
 **Compatibility (PR 1).** The statements keep `Link.link` until PR 3.
@@ -667,11 +674,13 @@ refuses one that fails it. The resolution and
 `SymbolValue` relations carry through the biased link. The rebased
 witness also carries the generated common pieces and `L.commonTails`,
 moved by the bias with the component pieces and the RELRO ranges, and
-the transfer preserves the strengthened `declsFit` (section 3) at every
-admitted bias, as `AtBias.fits` does today: no interface extent or
+PR 1's transfer carries the layout, the tail coordinates and the
+disjointness facts to the bias. PR 3 uses them to establish the
+strengthened `declsFit` (section 3) at every admitted bias, as
+`AtBias.fits` does for today's predicate: no interface extent or
 recorded-size visible range meets a split tail in the rebased
-coordinates. (A nonzero-bias regression that tells the old tail
-coordinates from the rebased ones: #1075, #1076.)
+coordinates. (Proofs and a nonzero-bias regression that tells the old
+tail coordinates from the rebased ones: #1075, #1076.)
 
 ## 6. The refusals, each at its layer
 
@@ -775,7 +784,8 @@ coordinates from the rebased ones: #1075, #1076.)
   less defined than ISO C. Under the row of section 10, the strong
   definition is the object and the commons are its declarations. Totality
   reads `srcJ` and refinement reads `srcAt` (section 3); both apply
-  `dropShadowedCommons`, which rewrites those commons to declarations in
+  `dropShadowedCommons`, which rewrites those commons (shadowed by a
+  strong external definition of the same symbol) to declarations in
   the linked source (`srcAt` also turns commons a foreign strong
   definition overrides into declarations of environment objects), so
   `WF.oneDef`, the shared `objDefs` and the attribute semantics stay as
@@ -821,7 +831,8 @@ regular definition, subject to the admission checks above.
 ## 7. Archive extraction is an input
 
 GNU ld's archive search adds a member when it defines a symbol that is
-the subject of an unresolved nonweak reference at that point. The GNU ld
+pending as a nonweak undefined symbol at that point, one introduced by
+`-u x` or `--undefined` included. The GNU ld
 2.41 probes show, for pending commons and the archive options:
 
 * A pending common pulls a member giving a strong `STT_OBJECT` or
@@ -909,7 +920,21 @@ reaches into `x`'s tail), so the checker checks it, as it checks
 `declsFit` today. `Open.LinkLoaded` itself, which also speaks of the
 running state `s₀` (the unmapped guard, the mapped stack), then follows
 under the existing runtime loader premises, as in today's handoff
-(IMAGE-CHECK.md); the file verdict does not establish those. The evidence structure,
+(IMAGE-CHECK.md); the file verdict does not establish those.
+
+**The handoff names the resolved source.** Today's certificate
+identifies the ordered ASTs and profiles. With commons, the same frozen
+units read as different sources in different links: a unit with `int
+x;` and `main` returning `1 / (x + 1)` reads `x` as zero where common
+storage wins (C17 6.9.2p2, 6.7.9p10), and as a foreign `x = -1` where a
+sized foreign regular definition provides it, whose `srcAt` imports
+that value and divides by zero (6.5.5p5). Both images can pass the same
+AST and profile comparison. So the handoff checks that a source proof
+(safety, startup) is about the same `srcAt` as the file verdict (the
+same overridden names), or requires a proved transport to it; a proof
+indexed by the raw source alone does not discharge the premise for a
+link that overrides one of its commons (PR 3; the paired regression,
+identical frozen units under different resolutions: #1076). The evidence structure,
 the input witness and its model-to-input association, the replay
 checkability and partial-discard rules, and the tests are PR 2's spec
 (#1068); the source-relative part is PR 3's (#1076).
@@ -979,10 +1004,14 @@ is nonempty and the check cannot establish this evidence, it refuses
 the image. It never falls back to the single opaque foreign component
 for such a link. In particular, it refuses:
 
-* when it cannot identify the selected inputs and their order, or a
-  name's provider, uniquely;
+* when it cannot identify the selected inputs and their order uniquely,
+  or, for a name, a unique winning input row (a regular resolution) or
+  one witnessed allocation with its contributing requests (common
+  storage);
 * when an input carrying one of our unit notes cannot be shown to be
-  that unit's object (a partial link or LTO output in its place);
+  that unit's object (a partial link or LTO output in its place whose
+  replayed symbol table does not correspond; a partial link that
+  corresponds as a direct object does is admitted);
 * when `wfCheck` fails on `srcAt` under the evidenced resolution
   (section 3: a used hidden declaration of an overridden name);
 * when the binding of such a name could be dynamic (section 9).
@@ -1147,7 +1176,11 @@ is):
 * IMAGE-CHECK.md's handoff section, which says a successful check always
   compares compiled bytes: a common-only replay passes through
   contribution evidence with no compiled bytes, and the common bases
-  enter `LinkedFrom` (with PR 2 and PR 3);
+  enter `LinkedFrom` (with PR 2 and PR 3); and the other descriptions of
+  a unit with no compiled code or data as leaving nothing to check
+  (DRIVER.md, the explicit `--c-unit` path and `-fvcc-require-image-check`
+  included; LINKING.md; TRUST.md), which gain the kept common-only unit
+  as a third case (with PR 2);
 * TRACKER.md's `common` unblocker row and summary, which point to the
   `driver.option` refusal of `-fcommon`, and tests/MANIFEST's WinQuake
   entry, which names that refusal as the blocker (with PR 5);
@@ -1162,7 +1195,9 @@ is):
   `nocommon` matters, extended to default commons under `-fcommon`
   (with PR 5);
 * DRIVER.md's rejected-option table (which lists `-fcommon`) and its
-  accepted-option table (`-fno-common`), and C-SEMANTICS.md's *Common
+  accepted-option table (`-fno-common`), the option lists of the
+  `--check-image … --c-unit` and `--emit-c-unit` commands, and
+  C-SEMANTICS.md's *Common
   attribute* entry and placement-attribute explanation, which state the
   "only `-fno-common`" restriction (all with PR 5).
 
@@ -1205,9 +1240,8 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
      rule; `Link.link`'s results unchanged;
      tested by the two-GCC-object PIE regression and an unreferenced
      `const` common under a foreign range;
-   * the PIE transfer of common bases, common pieces and split tails,
-     with the strengthened `declsFit` preserved at every bias (section
-     5).
+   * the PIE transfer of common bases, common pieces and split tails
+     (section 5; PR 3 uses it for the strengthened `declsFit`).
 2. **Image check** (TRUSTED tooling; #1068). Its own design section,
    reviewed with full rounds against real GNU ld output; establishing the
    evidence of section 8 over the checker's placed units and `linkWith`,
@@ -1221,7 +1255,9 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    combined-resolution label premises, no `weakOfDefined`); `Placed`
    and `LinkedFrom` with `commons`; `srcJ`, `srcAt`, and the refinement
    statements over `srcAt` with the premise `(srcAt …).WF`; the
-   connection of PR 2's evidence to `LinkedFrom`, with the strengthened
+   connection of PR 2's evidence to `LinkedFrom`, naming the resolved
+   source `srcAt` that a consumer's proof must match (section 8), with
+   the strengthened
    `declsFit` on `srcAt` and the handoff parameterised by the per-unit
    contribution correspondence, with its instance for the
    common-refusing compiler (section 8); the source gates
