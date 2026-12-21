@@ -6280,4 +6280,33 @@ theorem unchecked_owners : True := by
     [[true, false, true, true, true, true, false], [true, false, true, true, true, true, false]])
   trivial
 
+/-- The verdict of `CheckImage.uncheckedVerdict` on the units `here` and
+one record `r` with owners `owners`, replayed by `replay`: whether it
+refuses, and whether its refusal contains `sub`. -/
+def verdictOf (here : List CompiledUnit) (owners : List (Option Bool)) (replay : String → IO CheckImage.UncheckedReplay)
+    (sub : String := "") : IO (Bool × Bool) := do
+  let v ← CheckImage.uncheckedVerdict "a.out" lazyWhy here [("r", owners, none)] replay
+  return (v.isSome, v.any fun m => (m.splitOn sub).length > 1)
+
+/-- **The out-of-scope verdict's dispatch** (settled items 22, 23 and 25;
+#1115's sixth review, P2-7 and P3-10), with injected replays: the units
+compiled in the invocation and those that replay are judged together (a
+common in either refuses); a replay that throws is a failed one, judged
+by the record's owners (a common row refuses, saying why; none, the
+note), as one that fails is. -/
+theorem unchecked_verdict : True := by
+  run_tac do
+    let ok (u : CompiledUnit) : String → IO CheckImage.UncheckedReplay := fun _ => pure (.unit u)
+    let throws : String → IO CheckImage.UncheckedReplay := fun _ => throw (IO.userError "no scratch directory")
+    let fails : String → IO CheckImage.UncheckedReplay := fun _ => pure (.failed "f.c" "it does not compile")
+    expectEq (← verdictOf [keeper, commonOnly] [some false] (ok plain)) (true, false)
+    expectEq (← verdictOf [keeper] [some false] (ok commonFn)) (true, false)
+    expectEq (← verdictOf [keeper] [some false] (ok plain)) (false, false)
+    expectEq (← verdictOf [keeper] [some true] throws "its replay failed: no scratch directory") (true, true)
+    expectEq (← verdictOf [keeper] [some false] throws) (false, false)
+    expectEq (← verdictOf [keeper] [] throws) (true, false)
+    expectEq (← verdictOf [keeper] [some true] fails "commonUnchecked") (true, true)
+    expectEq (← verdictOf [keeper] [some false] fails) (false, false)
+  trivial
+
 end CommonDriver

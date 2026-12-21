@@ -109,8 +109,14 @@ units. When `ourCommonNames units` is nonempty it also reads:
    compares the two symbol tables, and an assembler that produced a
    different table makes the check refuse (`commonUnitInput`). The
    check fails closed on a mismatch; it never reads the input's table
-   as the replay's. The assembled bytes are carried with the unit
-   to the collector. On the explicit path the image is read once, and
+   as the replay's. The data flow (`CheckImage.commonInputs`): the
+   collector (`CommonEvidence.collectWitness`) is given the image and
+   the map first, and reads the selected inputs from them, before any
+   replay is assembled; then each replay is assembled
+   (`CheckImage.assembleUnitObj`), and what is carried onward is its
+   `UnitObj`: the one note and the section and symbol tables read from
+   the assembled object (`CommonEvidence.readRelObj`), not its bytes,
+   which stay in the scratch directory. On the explicit path the image is read once, and
    that one byte snapshot is given to `place`, `objdump` and the verdict
    (`checkPath`'s snapshot argument, which the explicit path then always
    supplies).
@@ -1350,17 +1356,28 @@ as `link`'s are.
 
 **Links outside the check's scope** (`Driver.uncheckedReason`: an
 executable's `-z lazy` or `-static` link with the host C library; settled
-items 22 and 23). No `Problem` is reached, since the check is not run;
-the driver refuses instead, so that a unit with a common is never only
-noted. A unit compiled in the invocation, or a recorded one whose replay
-succeeds, with a common-form definition is refused by name
-(`CheckImage.uncheckedCommonRefusal`). A recorded unit whose replay fails
-(its record does not decode, a frozen record has no matching AST record,
-it does not compile, or it compiles to other assembly) is judged by the
-objects of the link's inputs that carry its record, read by the
-pre-scan (`UnitRecord.prescan`, through `CheckImage.commonRowsOf`, the
-reader of section 4) with no replay: a `SHN_COMMON` row in any of them,
-a symbol table that cannot be read, a record in assembly the link
+items 22, 23 and 25). No `Problem` is reached, since the check is not
+run; the driver refuses instead, so that a unit with a common is never
+only noted (`CheckImage.uncheckedVerdict`). The units judged are those
+compiled in the invocation and the records of the occurrences the link
+included (`UnitRecord.selectedOwners`), not the output's notes: every
+object on the command line and assembly the link assembles, and an
+archive's member the link's map names (the driver's private map, which
+such a link gets when its pre-scan found records in an archive's
+members, copied byte for byte to a user's `-Map`). With no map the
+driver can read (`-M` or `--print-map`, `-Map=-`, a `%` in the map's
+name, a map named by a directory, `--no-print-map-discarded`, or one
+that cannot be read), every member counts as possibly included (item 25
+(d), failing closed; the refusal says so). A unit, compiled here or a
+recorded one whose replay succeeds, with a common-form definition is
+refused by name (`CheckImage.uncheckedCommonRefusal`). A recorded unit
+whose replay fails (its record does not decode, a frozen record has no
+matching AST record, it does not compile, it compiles to other assembly,
+or the replay throws) is judged by the included objects that carry its
+record, read by the pre-scan (`UnitRecord.prescan`, through
+`CheckImage.commonRowsOf`, the reader of section 4) with no replay: a
+`SHN_COMMON` or `SHN_X86_64_LCOMMON` row in any of them, a symbol table
+that cannot be read or is absent, a record in assembly the link
 assembles (no object), or no such object at all, refuses
 (`commonUnchecked`, `CheckImage.uncheckedOwnersRefusal`); otherwise the
 link gets today's note, unchanged. A checked link never reads this.
@@ -1404,12 +1421,26 @@ No link without a common of ours is newly refused; the opaque path's
 
 The tests sit at the repository's existing levels:
 
-* `ElfTests` for the readers;
-* `ImageTests` for the checker on hand-built inputs;
-* `LinkTests` for `linkWith`;
-* `DriverTests` for the parsers and checkability;
+* `CommonEvidenceTests` (`tests/lean/CommonEvidenceTests.lean`) for the
+  readers and the map parser (`Driver.CommonEvidence`);
+* `ImageCommonsTests` (`VerifiedCC/Target/ImageCommonsTests.lean`) for
+  the checker on hand-built inputs;
+* `LinkWithFastTests` and `LinkTests` for `linkWith`;
+* `DriverTests` (`CommonDriver`) for checkability, the common-aware
+  discard classification, `commonInputs`' refusals and the out-of-scope
+  verdict;
 * a new real-link script, `tests/link-image/commons.sh`, run by
   `tests/link-image.sh` in the `link-image` area.
+
+**Controls not yet in the suites.** The hand-built cases this section
+names that `ImageCommonsTests` does not have yet, listed here until they
+land: case 2's same-address weak and strong pair of different sizes,
+reordered, with the selected raw index and `Linked.owners` asserted;
+case 4's direct case with the image row set to the model's; case 13's
+mutation moving the next symbol row inside `x`'s extent; two covering
+statements that each cover the occurrences and disagree in order; two
+overlapping evidence extents; a winning `STT_NOTYPE` row with a
+function prototype.
 
 **The script.** It assembles hand-written `.comm` units with GNU as,
 compiles foreign C with `gcc -fcommon` where a case says so, and links
@@ -1476,7 +1507,7 @@ on its file type (`commonShared`):
    it, and again after it, with ours: accepted, the row being its input
    size. The same with a weak `x` before the winner, and again after
    it: accepted. Row identity is pinned on a hand-built input table
-   (`ImageTests`), since GNU as gives one row per name per object: one
+   (`ImageCommonsTests`), since GNU as gives one row per name per object: one
    occurrence with two rows of `x` at one section and offset, of sizes 4
    and 8, a weak then a strong; reordered, the selected raw index and
    size follow the strong row; the fixture also puts a distinct foreign
@@ -1498,7 +1529,7 @@ on its file type (`commonShared`):
    orders: refused with `commonProviderUnsized` in both. The script
    asserts the winner's input `st_size = 0` and the two final `st_size`
    values GNU ld 2.41 writes, which differ between the orders (P3), so
-   the two runs are known to be distinct permutations. A direct `ImageTests`
+   the two runs are known to be distinct permutations. A direct `ImageCommonsTests`
    case sets the image row to the model's, so only the gate refuses.
 5. **`--gc-sections`.** A retained unit whose `COMMON` is discarded:
    refused (`commonDiscarded`). A unit discarded whole whose request
@@ -1518,9 +1549,12 @@ on its file type (`commonShared`):
    the allocation otherwise valid, so `commonAllocation` cannot preempt
    it. A default common that the image localises: `defaultLocalized`.
    A hidden common of ours: accepted.
-7. **The `STT_COMMON` encoding** (`--elf-stt-common=yes`), for a foreign
-   request and for ours: accepted, the input row read as a common
-   request.
+7. **The `STT_COMMON` encoding** (`--elf-stt-common=yes`): a foreign
+   request so encoded is accepted, the input row read as a common
+   request. Ours so encoded is refused (`commonUnitInput`): the
+   driver's assembler, which assembles the replay without the option,
+   gives `STT_OBJECT`, so the replay's table is not the input's, and the
+   check fails closed (section 2, `UnitIdentity`).
 8. **`SHN_X86_64_LCOMMON`.** A foreign `.largecomm x,4,4` beside our
    `.comm x,16,16`, where the final row is unchanged: accepted, with the
    witness's large request asserted on the witness itself. Removing it
@@ -1543,12 +1577,12 @@ on its file type (`commonShared`):
 11. **Dynamic binding.** A shared object defining `x`: a COPY reloc,
     refused in a PIE and not, and every applicable dynamic diagnostic is
     reported (section 6 lists all, not the first): the test asserts
-    `commonCopy` as well as `commonDynamic`. An `ImageTests` case runs
+    `commonCopy` as well as `commonDynamic`. An `ImageCommonsTests` case runs
     the named-COPY predicate alone on the parsed named-COPY fixture,
     where both predicates hold, and asserts `commonCopy`. A
     dynamic import of `x` without COPY (a `.quad x` word): refused
     (`commonDynamic`). A regular winner of ours exported in `.dynsym`:
-    refused. A `-shared` link: refused (`commonShared`). An `ImageTests`
+    refused. A `-shared` link: refused (`commonShared`). An `ImageCommonsTests`
     case with a COPY of another name into a split tail is refused; its
     control, a COPY of another name ending at the start of the whole
     allocation (so it meets neither our prefix nor the tail), is
@@ -1560,7 +1594,7 @@ on its file type (`commonShared`):
     winner's address: refused. An inactive `[!provide]` of `x`:
     accepted.
 13. **`--sort-common`**, with our `x` before another allocation in its
-    own `COMMON` row: accepted. An `ImageTests` mutation that moves the
+    own `COMMON` row: accepted. An `ImageCommonsTests` mutation that moves the
     next symbol row inside `x`'s extent is refused.
 14. **The PIE bias.** A hosted, reader-admissible PIE (`gcc -pie
     -fPIE -Wl,-z,now`, the system interpreter) with foreign requests
@@ -1613,14 +1647,14 @@ on its file type (`commonShared`):
     ordinary registered unit (no common) and a replayed unit with a
     common: refused (`commonRegistered`), so the trigger is read from
     every unit, not only the registry's.
-23. **Split pieces.** An `ImageTests` fixture with a declare-only foreign
+23. **Split pieces.** An `ImageCommonsTests` fixture with a declare-only foreign
     `table` spanning two input sections, the second holding a losing
     weak `x`: refused by `declsFit`, the admission limit of section 5.2.
 24. **Unassociated inputs.** A link in which a group rescan extracts an
     archive member for an unrelated helper, its code under another
     selector than the covering statement: accepted, with the same
     verdict and the same `L.resolution` as the link without the member
-    (the helper supplied by a direct object instead); an `ImageTests`
+    (the helper supplied by a direct object instead); an `ImageCommonsTests`
     case evaluates `checkFileCommons` on a witness and on the same
     witness with an unassociated occurrence moved, and asserts equal
     results.
@@ -1641,7 +1675,7 @@ on its file type (`commonShared`):
   keeps is `duplicateLabel` (`Linked.wfErrors`, on `link`), and one it
   loses under a weak tie is `weakTie`. A positive witness check: on an
   accepted opaque verdict, and on one whose `PT_GNU_RELRO` range is
-  retained, `ImageTests` evaluates `Link.linkWith []` on the model's
+  retained, `ImageCommonsTests` evaluates `Link.linkWith []` on the model's
   components and asserts it succeeds with the same pieces, symbols and
   `relro` as `link`, the instance `checkFile_nil_linkWith` proves.
 * Map statements: two adjacent selectors, `*(.text.a) *(.text.b)`,

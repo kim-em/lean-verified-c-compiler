@@ -17,7 +17,8 @@ assembled from a hand-written `.s` (not through
 ```
 vcc-common-evidence --image=FILE (--map=MAP | --no-map) [--link-dir=DIR]
     [--foreign=NAME:SIG]... [--proto=NAME:SIG]... [--start=SYMBOL] [--env-ret=LABEL]
-    [--print-witness] [--print-order] [--print-resolution=NAME]... --unit=SPEC@FILE.s...
+    [--print-witness] [--print-order] [--print-resolution=NAME]... [--start-call] [--drop-large]
+    --unit=SPEC@FILE.s...
 vcc-common-evidence --cli [--inject=SPEC@FILE.s]... -- LEAN-CC-ARGS...
 ```
 
@@ -56,6 +57,12 @@ A `SPEC` is the unit's name followed by its parts, each `+PART`:
 (`Driver.startupAsm`); `--start-call`, on acceptance, runs the driver's
 start-call check on the accepted image and model
 (`CheckImage.startCallProblemOf`, section 5.7) and prints its verdict.
+It exits 1 when that check refuses. The pair is the one
+`CheckImage.postLink`, the driver's post-link step, returns, so the
+driver's retention of it is what is checked. `--drop-large`, on
+acceptance, runs phase 4 again on the model built, with the witness's
+large requests (`SHN_X86_64_LCOMMON`) removed from the gathered rows
+alone, and reports that verdict (section 9, case 8).
 `--print-order`, on acceptance, prints the associated occurrences in the
 established order (`Gathered.assoc`, component by component: our units,
 then the evidence components in the input order), as `order NAME...`.
@@ -164,6 +171,7 @@ def main (args : List String) : IO UInt32 := do
   let mut printW := false
   let mut startCall := false
   let mut printO := false
+  let mut dropLarge := false
   let mut printR : Array String := #[]
   let mut units : Array (CompiledUnit × String) := #[]
   for a in args do
@@ -185,6 +193,7 @@ def main (args : List String) : IO UInt32 := do
     else if a == "--print-witness" then printW := true
     else if a == "--start-call" then startCall := true
     else if a == "--print-order" then printO := true
+    else if a == "--drop-large" then dropLarge := true
     else if let some x := v "--print-resolution=" then printR := printR.push x
     else if let some x := v "--unit=" then
       match ← unitArg x with
@@ -237,9 +246,33 @@ def main (args : List String) : IO UInt32 := do
           | .ok g => IO.println s!"order {" ".intercalate (g.assoc.filterMap fun (_, o) => (fw.inputs.find? (·.occ == o)).map (·.name))}"
           | .error _ => IO.println "order unavailable"
         | .error _ => IO.println "order unavailable"
+      if dropLarge then
+        -- Phase 4 again, on the model already built, with the large
+        -- requests gone from the gathered rows alone (section 9, case 8).
+        let fw := ImageCommons.focusOf us os (ImageCommons.canonWitness w)
+        let fnNames : Std.HashSet Label := Std.HashSet.ofList (foreign.toList.map (·.name) ++ protos.toList.map (·.name))
+        match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+        | .error e => return ← fail s!"the image: {e}"
+        | .ok (f, R) =>
+          match ImageCommons.gather f us fnNames fw os >>= fun g =>
+              (ImageCommons.modelCommons f R us foreign.toList er fw g).map (g, ·) with
+          | .error ps => return ← report ps
+          | .ok (g, _, M) =>
+            let g' := { g with rows := g.rows.filter fun r => !(r.sym.place matches .common _ _ true) }
+            if g'.rows.length == g.rows.length then return ← fail "--drop-large: the witness has no large request"
+            let ps4 := ImageCommons.phase4Problems f R us fw g' M.L (labelMap M.L) (ImageCommons.modelIndex M.L)
+            IO.println "the large requests dropped from the witness side, after the model"
+            return ← report ps4
       if startCall then
-        match Driver.CheckImage.startCallProblemOf f L er with
-        | some e => IO.println s!"start-call refused: {e}"
+        -- The driver's boundary: the pair `postLink` returns (the one the
+        -- driver's start check reads), then that check.
+        let acc ← Driver.CheckImage.postLink path us foreign.toList none protos.toList envRet
+          (start.getD (some Driver.CheckImage.defaultStart)) (commons := some (.ok (w, os)))
+        let some (f', L') := acc | IO.println "start-call refused: postLink returned no accepted pair"; return 1
+        unless f'.definedSymbols.length == f.definedSymbols.length && L'.pieces.length == L.pieces.length do
+          IO.println "start-call refused: postLink's pair is not the accepted one"; return 1
+        match Driver.CheckImage.startCallProblemOf f' L' (Driver.CheckImage.envRetOf (.ok f') none (some Driver.CheckImage.defaultStart)) with
+        | some e => IO.println s!"start-call refused: {e}"; return 1
         | none => IO.println "start-call ok"
   report ps
 
