@@ -173,6 +173,16 @@ else fail "check: unit with <stdint.h> ($(tail -2 c3.log k3.log))"; fi
 if py 'import json; r = json.load(open("fnv1a_std.rec")); rs = r["source"]["reads"]; assert any(f.endswith("stdint.h") for f in rs), rs; assert rs == sorted(set(rs)), rs; assert not any(f.endswith("fnv1a_std.c") for f in rs), rs'; then
   pass "record: the files the preprocessor read (source.reads)"
 else fail "record: source.reads of the unit with <stdint.h>"; fi
+# A quoted header holding macros only: the preprocessor read it, so it is
+# in source.reads, but no token of the unit comes from a system file of
+# it, so it is not in intakeInputs.systemFiles (the two lists differ:
+# reads are files opened, C17 6.10.2p3; systemFiles are tokens' files).
+printf '#define MQ_K 7u\n' > mq.h
+printf '#include "mq.h"\nunsigned mq(void) { return MQ_K; }\n' > mq.c
+if "$cc" -c mq.c -o mq.o -fvcc-ast-record=mq.rec > c5.log 2>&1 \
+   && py 'import json; r = json.load(open("mq.rec")); rs = r["source"]["reads"]; sf = r["intakeInputs"]["systemFiles"]; assert any(f.endswith("mq.h") for f in rs), rs; assert not any(f.endswith("mq.h") for f in sf), sf'; then
+  pass "record: a quoted header of macros only is in source.reads, not in intakeInputs.systemFiles"
+else fail "record: a quoted header of macros only ($(tail -2 c5.log))"; fi
 # A unit whose system header has unused definitions (glibc's static inline
 # byte swaps): the intake prunes them, so the elaborated AST is not the
 # unit, and the check replays the pruning.
