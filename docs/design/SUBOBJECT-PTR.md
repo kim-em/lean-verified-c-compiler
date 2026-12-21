@@ -471,10 +471,14 @@ instruction fill in alike:
 - the block's size;
 - for a declared designation, the block's declared view translated into
   `d.unit`'s indices: the declared type's flexible members, as paths of
-  the root view. The C side computes this view with `Des.Decl`'s
-  translation from the defining unit to `d.unit`, which lives beside
-  `Linked` (section 2.1), and the IR receives the same view from the
-  lowering's tables. So a definition in unit A, a designation rooted
+  the root view. Both sides compute this view from the current block's
+  `Block.ty`, with one shared function over the program's
+  correspondence tables. C does so beside `Linked` (section 2.1), and
+  the IR in the memory-aware instructions that already read the block.
+  So the view follows the startup choice of `InitBlock.objEnv`, which
+  can select either of two compatible declarations of a foreign object
+  (`char data[]` or `char data[1]`). A table fixed at lowering time could
+  not follow that choice. S2a tests both startup choices. So a definition in unit A, a designation rooted
   through a declaration in unit B, and an operation acting in unit C
   need only the C↔B map in the constructor. S2a pins this three-unit
   case in C and in the IR;
