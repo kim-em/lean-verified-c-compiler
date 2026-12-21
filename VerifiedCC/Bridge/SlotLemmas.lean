@@ -49,7 +49,7 @@ theorem ActRel.slotAt {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : 
   obtain ⟨blk', x, hb', hta, hx⟩ := h.slots s b hs
   rw [hblk] at hb'; cases hb'
   have hwf := h.frame.2
-  obtain ⟨o, ho', h1, h2, -⟩ := hwf.slot d hdm.1
+  obtain ⟨o, ho', h1, h2, -⟩ := hwf.slot8 d hdm.1
   rw [hdm.2] at ho'
   have : x = fa.base - o := by
     simp [FAct.slotAddr, slotAddrAt, ho'] at hx; omega

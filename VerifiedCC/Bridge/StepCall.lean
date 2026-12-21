@@ -75,7 +75,8 @@ theorem callsOut_of_ext {u : Nat} {fn : Func} {fa : FAct} {dst : Option ATemp} {
       cases h : g'.internal
       · rfl
       · simp [symOfRef, h] at hsu
-    simp only [hint, Bool.not_false, Bool.true_and, bne_iff_ne, ne_eq]
+    simp only [hint, Bool.not_false, Bool.true_and, Bool.or_eq_true, bne_iff_ne, ne_eq]
+    refine .inl ?_
     rintro rfl
     rw [hu] at hfd
     unfold findDef at hfd

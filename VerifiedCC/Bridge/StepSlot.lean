@@ -231,13 +231,13 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
           o % d.align = 0 := by
       intro sl d o hd ho
       obtain ⟨hdm, hid⟩ := slotDecl_mem hd
-      obtain ⟨o', ho', g1, g2, g3, g4, g5⟩ := hWF.slot d hdm
+      obtain ⟨o', ho', g1, g2, g3, g4, g5⟩ := hWF.slot8 d hdm
       rw [hid, ho] at ho'; cases ho'
       exact ⟨hdm, hid, g1, g2, g3, g4, g5⟩
     have hoff : ∀ sl d, a.fn.slotDecl sl = some d → ∃ o, fa.fl.slotOff sl = some o := by
       intro sl d hd
       obtain ⟨hdm, hid⟩ := slotDecl_mem hd
-      obtain ⟨o, ho, -⟩ := hWF.slot d hdm
+      obtain ⟨o, ho, -⟩ := hWF.slot8 d hdm
       exact ⟨o, hid ▸ ho⟩
     -- A live instance is not at another slot's place.
     have hpl : ∀ sl ∈ ss, ∃ d o, SlotPlace a.fn fa.fl fa.base f sl d o ∧

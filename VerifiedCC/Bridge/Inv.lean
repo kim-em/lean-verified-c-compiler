@@ -273,6 +273,16 @@ def StaticTerm : Term → Prop
 def StaticFn (fn : Func) : Prop :=
   fn.dyns = [] ∧ ∀ l blk, (l, blk) ∈ fn.blocks → (∀ i ∈ blk.body, StaticInst i) ∧ StaticTerm blk.term
 
+/-- A function with no dynamic allocation has the static frame header,
+the return word alone. -/
+theorem StaticFn.headerSize {fn : Func} (h : StaticFn fn) : fn.headerSize = 8 := by
+  unfold Func.headerSize
+  rw [if_neg]
+  simp only [List.any_eq_true, not_exists, not_and, Bool.not_eq_true]
+  intro lb hlb i hi
+  have := (h.2 lb.1 lb.2 hlb).1 i hi
+  cases i <;> first | rfl | exact this.elim
+
 /-- No function of the units has a dynamic allocation form
 (`ProgOk.static`). -/
 def StaticProg (gs : List Cfg.Unit) : Prop := ∀ u fn, (u, fn) ∈ funcsOf gs → StaticFn fn

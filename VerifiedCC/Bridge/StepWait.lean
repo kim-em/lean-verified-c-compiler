@@ -47,7 +47,7 @@ theorem slotAddr_in {fl : FrameLayout} {fn : Func} (hwf : fl.WF fn) {s : SlotId}
     (hd : fn.slotDecl s = some d) {base x : Nat} (hx : slotAddrAt fl base s = some x) :
     ∃ o, fl.slotOff s = some o ∧ x = base - o ∧ d.size + 8 ≤ o ∧ o ≤ fl.size := by
   obtain ⟨hm, rfl⟩ := slotDecl_mem hd
-  obtain ⟨o, ho, h1, h2, -⟩ := hwf.slot d hm
+  obtain ⟨o, ho, h1, h2, -⟩ := hwf.slot8 d hm
   unfold slotAddrAt at hx; rw [ho] at hx; cases hx
   exact ⟨o, ho, rfl, h1, h2⟩
 
@@ -795,7 +795,7 @@ theorem bindParams_sim {u : Nat} (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0
       simp only [hx, hw, Option.bind_eq_bind, Option.bind_some] at hf
       obtain ⟨hdm, rfl⟩ := slotDecl_mem hd
       obtain ⟨o, hso, rfl, ho1, ho2⟩ := slotAddr_in hfl hd hx
-      obtain ⟨o', ho', -, -, -, h16, hoal⟩ := hfl.slot d hdm
+      obtain ⟨o', ho', -, -, -, h16, hoal⟩ := hfl.slot8 d hdm
       rw [hso] at ho'; cases ho'
       have hpos := hposd d hdm
       simp only [List.map_cons, List.nodup_cons] at hnd
@@ -845,7 +845,7 @@ theorem bindParams_sim {u : Nat} (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0
           obtain ⟨hdm', hid'⟩ := slotDecl_mem hd'
           have hne : d.id ≠ d'.id := by
             rw [hid']; intro h; exact hnd.1 (h ▸ List.mem_map_of_mem hp)
-          obtain ⟨o'', ho'', -, ho''2, -⟩ := hfl.slot d' hdm'
+          obtain ⟨o'', ho'', -, ho''2, -⟩ := hfl.slot8 d' hdm'
           rw [hid', ho'] at ho''; cases ho''
           have := hfl.disjoint d hdm d' hdm' hne o o' hso (by rw [hid']; exact ho')
           unfold Meets at this
@@ -1574,7 +1574,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     intro p _ d o hd ho b blk a hb hal hta
     rw [hb₂] at hb
     obtain ⟨hdm, hid⟩ := slotDecl_mem hd
-    obtain ⟨o', ho', h1, h2, -⟩ := hflwf.slot d hdm
+    obtain ⟨o', ho', h1, h2, -⟩ := hflwf.slot8 d hdm
     rw [hid, ho] at ho'; cases ho'
     rcases hown₁ b blk a hb hal hta with h | h | ⟨how, hlo', hpos, -⟩
     · unfold OutStack at h; omega
@@ -1617,7 +1617,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
       d ∈ fn.slots ∧ d.id = s ∧ d.size + 8 ≤ o ∧ o ≤ fl.size := by
     intro s d o hd ho
     obtain ⟨hdm, hid⟩ := slotDecl_mem hd
-    obtain ⟨o', ho', h1, h2, -⟩ := hflwf.slot d hdm
+    obtain ⟨o', ho', h1, h2, -⟩ := hflwf.slot8 d hdm
     rw [hid, ho] at ho'; cases ho'
     exact ⟨hdm, hid, h1, h2⟩
   -- the new activation
