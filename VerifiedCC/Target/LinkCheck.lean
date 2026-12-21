@@ -79,13 +79,15 @@ structure RawSection where
 /-- A global or weak symbol of the produced image's symbol table, or a
 local definition of a shared object or a dynamically linked executable
 that the reader keeps, or a dynamic definition or PLT entry the reader
-adds (`Elf.File.rawSymbols`; a local one has `weak` false). `func` is an ELF type of a
-function (`STT_FUNC`, or a PLT entry), `obj` of an object (`STT_OBJECT`, or
-`STT_COMMON`: the ELF gABI's *Symbol Table* has an allocated common
-symbol keep the type `STT_COMMON`, and the reader classifies it as an
-object), and `notype` the ELF type of no type (`STT_NOTYPE`, an assembly
-label); a row of any other type the reader keeps (such as a
-processor-specific one) has none of the three. -/
+adds (`Elf.File.rawSymbols`; a local one has `weak` false). For a definition the
+reader converts from a symbol table, `func` is an ELF type of a function
+(`STT_FUNC`), `obj` of an object (`STT_OBJECT`, or `STT_COMMON`: the ELF
+gABI's *Symbol Table* has an allocated common symbol keep the type
+`STT_COMMON`, and the reader classifies it as an object), and `notype`
+the ELF type of no type (`STT_NOTYPE`, an assembly label); a definition
+of any other type the reader keeps (such as a processor-specific one)
+has none of the three. A PLT entry the reader makes (`pltSymbols`, for
+an `STT_FUNC` or `STT_NOTYPE` import) is a function: `func` alone. -/
 structure RawSym where
   name : String
   value : Nat

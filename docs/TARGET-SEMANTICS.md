@@ -1297,9 +1297,10 @@ contract is refused ("declared foreign function
 get is not a function defined outside our units": tests/link-image.sh
 `get-obj.s` for an `STT_OBJECT`, statically and in a shared object;
 ImageTests `contract_kind_by_type` and ElfTests `common_is_object` for a
-synthetic final-image `STT_COMMON` row and another type, since GNU ld
-writes an allocated common's output row as `STT_OBJECT`, whatever
-`as --elf-stt-common=yes` writes in the input). That object-kind rule
+synthetic final-image `STT_COMMON` row and another type, since in a
+probed x86-64 final link GNU ld 2.41 wrote an allocated common's output
+row as `STT_OBJECT`, also from an `STT_COMMON` input of
+`as --elf-stt-common=yes` placed in `.text` by a linker script). That object-kind rule
 is a refusal the driver did not make before C2c (C17 6.2.7p2). The ELF
 reader refuses `STT_GNU_IFUNC` symbols.
 (d) every entry of `F.objAligns` (a declaration of a linked object

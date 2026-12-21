@@ -2041,7 +2041,8 @@ assumes of the other code in the process:
   or a shared object's localised definition, `RawSym.obj`, is not, even
   in an executable section, nor is a symbol of any other type. An
   `STT_GNU_IFUNC` symbol never reaches this rule: the reader refuses a
-  global, weak or dynamic one and keeps no local one.)
+  file with a selected global or weak `.symtab` definition of one or any
+  `.dynsym` entry of one, and keeps no local one.)
   That makes its
   address a foreign function symbol's, which `ForeignRet` excludes as a
   return address: a call in's return address can equal the start of a
