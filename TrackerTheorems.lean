@@ -8,6 +8,7 @@ import TrackerTheorems.Embed
 import TrackerTheorems.Run
 import TrackerTheorems.Env
 import TrackerTheorems.Writes
+import TrackerTheorems.Math.Decimal
 import TrackerTheorems.Decimal
 import TrackerTheorems.Says
 import TrackerTheorems.Place
@@ -143,7 +144,7 @@ import TrackerTheorems.Ptrdiff.Main
 import TrackerTheorems.Ptrdiff.Whole
 import TrackerTheorems.Ptrdiff.Theorem
 import TrackerTheorems.Ptrdiff.Machine
-import TrackerTheorems.Hex
+import TrackerTheorems.Math.Hex
 import TrackerTheorems.Cells.Program
 import TrackerTheorems.Cells.Spec
 import TrackerTheorems.Cells.Output

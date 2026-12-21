@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.Hex
+import TrackerTheorems.Math.Hex
 
 /-!
 # words: the output the program is meant to write

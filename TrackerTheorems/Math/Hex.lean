@@ -2,7 +2,6 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.Common
 
 /-!
 # Hexadecimal text
@@ -26,6 +25,11 @@ passes to `putchar` (`i` signed: an `unsigned` counter would wrap after
 `0` and the next shift be undefined, C17 6.2.5p9, 6.5.7p3). `u32` and `rotl32` are the arithmetic of a 32-bit
 `unsigned` (modulo `2 ^ 32`, C17 6.2.5p9) of the rotation `s << k | s >> (32 - k)`
 used within a checksum's step (6.5.7, 6.5.12), for `0 < k < 32` (`k = 0` would shift by 32, undefined under 6.5.7p3).
+
+The definitions are about numbers and characters only, so a row's model
+and math modules use them without importing the C semantics
+(docs/design/TRACKER-THEOREMS.md, section 10.1); they keep the
+namespace `Common`, where the proofs name them.
 -/
 
 namespace TrackerTheorems.Common
