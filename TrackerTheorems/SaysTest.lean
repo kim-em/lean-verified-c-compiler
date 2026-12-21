@@ -12,8 +12,9 @@ section 5): a failed `putchar` that wrote its byte counts that byte, and
 nothing after it counts; a successful call's byte counts; an `envStep`
 of a pending output call counts; the events of a function outside the
 output functions do not; a response is paired with its own pending call
-across a call in; and `Says`' `envBad` arm leaves the breaching event's
-operations out.
+across a call in; `Says`' `envBad` arm leaves the breaching event's
+operations out; and its `diverge` arm keeps the bytes a pending call
+wrote.
 -/
 
 namespace TrackerTheorems.SaysTest
@@ -111,6 +112,12 @@ says "a prefix of `AB`". -/
 example : Says {} (· = ['A', 'B']) (.diverge [call 65, .envStep [.output 1 (BitVec.ofNat 8 65)]]) :=
   ⟨⟨[], "putchar", _, 0, [.envStep [.output 1 (BitVec.ofNat 8 65)]], rfl, ⟨.putchar, by simp, rfl⟩,
       by simp⟩, ['A', 'B'], rfl, by simp [Bytes], by decide⟩
+
+/-- **The same divergence keeps its written `A`**: it does not say "a
+prefix of `B`". -/
+example : ¬ Says {} (· = ['B']) (.diverge [call 65, .envStep [.output 1 (BitVec.ofNat 8 65)]]) := by
+  rintro ⟨-, T, rfl, -, hp⟩
+  revert hp; decide
 
 /-- An empty terminating trace is admitted, whatever the property. -/
 example : Says {} (fun _ => False) (.term []) := .inl rfl

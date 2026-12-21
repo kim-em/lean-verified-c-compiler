@@ -403,18 +403,19 @@ def notFrag : AByte → Bool
   | _ => true
 
 /-- **`StartupClass`, computed** (`startupClass_of_check`), for rows to
-decide. -/
+decide. The sizes are checked before the initialisers are expanded, so
+an object over `startStride` is refused without building its bytes. -/
 def startupCheck (S : Linked) : Bool :=
   S.syms.all (fun s => (S.objDecls s).isEmpty || !(S.objDefs s).isEmpty) &&
+  S.syms.all (fun s => (S.objDefs s).all fun d =>
+    match objSize S.target (S.comps d.1) d.2.type.ty with
+    | some n => decide (n ≤ startStride) && startStride % d.2.align == 0
+    | none => true) &&
   S.syms.all (fun s => s.unit.isSome || (S.objDefs s).all fun d =>
     match objSize S.target (S.comps d.1) d.2.type.ty with
     | some n => match initBytes S d.1 d.2 n with
       | some bs => bs.all notFrag
       | none => true
-    | none => true) &&
-  S.syms.all (fun s => (S.objDefs s).all fun d =>
-    match objSize S.target (S.comps d.1) d.2.type.ty with
-    | some n => decide (n ≤ startStride) && startStride % d.2.align == 0
     | none => true) &&
   S.strs.all (fun x => decide (x.2.units.size * unitSize S.target x.2.elem ≤ startStride) &&
     startStride % (S.target.intLayout x.2.elem).align == 0) &&
@@ -422,7 +423,7 @@ def startupCheck (S : Linked) : Bool :=
 
 theorem startupClass_of_check {S : Linked} (h : startupCheck S = true) : StartupClass S := by
   simp only [startupCheck, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  obtain ⟨⟨⟨⟨h1, h3⟩, h2⟩, h4⟩, h5⟩ := h
   refine ⟨fun s hs hne => ?_, fun s hs hu d hd n bs hn hbs x hx p i hxe => ?_, fun s hs d hd n hn => ?_,
     fun x hx => ?_, h5⟩
   · rcases h1 s hs with h | h
