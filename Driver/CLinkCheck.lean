@@ -725,11 +725,187 @@ theorem initOKB_sound {L : Linked} {d : Nat × GlobalVar} (h : initOKB L d = tru
       rw [hb] at e
       exact ⟨bs, by simpa using hb, by simpa using e.symm⟩
 
+/-- The composite at the end of an array chain of `t` (not through a
+pointer, and not an atomic one, whose members `C.VolPart` and
+`volRanges` do not look at). -/
+def volHeldComp : QualType → Option Nat
+  | .mk (.array e _) _ _ => volHeldComp e
+  | .mk (.composite c) _ _ => some c
+  | _ => none
+
+/-- The composites still to look at (`todo`) have a member with a
+volatile part (`C.hasVolatile` of its type, or a composite it holds,
+at any depth): a walk of the table `cs` with the composites seen
+(`seen`), each looked at once and skipped after (`dropWhile`), so its
+cost is the members of the composites it reaches. The fuel counts the
+composites looked at; out of it, the walk answers `true` (the caller
+then refuses). -/
+def volMembersB (cs : Array Composite) : Nat → List Nat → Std.HashSet Nat → Bool
+  | 0, _, _ => true
+  | fuel + 1, todo, seen =>
+    match todo.dropWhile seen.contains with
+    | [] => false
+    | c :: todo =>
+      match cs[c]? with
+      | none => volMembersB cs fuel todo (seen.insert c)
+      | some k =>
+        k.members.any (fun m => hasVolatile m.type) ||
+          volMembersB cs fuel (k.members.toList.filterMap (volHeldComp ·.type) ++ todo) (seen.insert c)
+
+/-- An object of type `t`, with the table `cs`, has a volatile part at
+any depth (`C.VolPart`), or the walk ran out of fuel: decided at the
+cost of the array layers of the types it inspects and the members of
+the composites it holds, with no volatile ranges computed (the
+object's element count does not drive it). The fuel covers
+every entry of the table once. -/
+def volPartB (cs : Array Composite) (t : QualType) : Bool :=
+  hasVolatile t ||
+    match volHeldComp t with
+    | none => false
+    | some c => volMembersB cs (cs.size + 1) [c] {}
+
+/-- The common definitions of `s`, each with its unit's composite
+table (looked up once). -/
+def commonDecls (L : Linked) (s : Sym) : List ((Nat × GlobalVar) × Array Composite) :=
+  ((L.objDecls s).filter (·.2.common)).map fun d => (d, L.comps d.1)
+
+/-- Four of `commonsOKB`'s checks, grouped for its diagnostic
+(`coreProblemWith`): every common definition is tentative, has no
+initialiser and has a size, and all have the first one's alignment (not
+the size comparison, the symbol names, the alternate names or the
+volatile bytes). -/
+def commonsBaseB (L : Linked) (s : Sym) : Bool :=
+  let cs := commonDecls L s
+  cs.all (fun (d, u) => decide (d.2.status = .tentative) && d.2.init.isNone &&
+      (objSize L.target u d.2.type.ty).isSome) &&
+    match cs with
+    | [] => true
+    | (d0, _) :: rest => rest.all fun (d, _) => decide (d.2.align = d0.2.align)
+
+/-- Two common definitions of `s` have different known sizes (for the
+diagnostic: `sameSize`, in `symOKPre`, refuses them first). -/
+def commonSizesDifferB (L : Linked) (s : Sym) : Bool :=
+  match (commonDecls L s).filterMap (fun (d, u) => objSize L.target u d.2.type.ty) with
+  | [] => false
+  | n :: rest => rest.any (· != n)
+
+/-- Some common definition of `s` has a volatile part (`volPartB`). -/
+def commonsVolB (L : Linked) (s : Sym) : Bool :=
+  (commonDecls L s).any fun (d, u) => volPartB u d.2.type
+
+/-- No weak alternate name of `d`'s symbol in its unit (`sharedGlobals`). -/
+def sharedWeakFreeB (L : Linked) (d : Nat × GlobalVar) : Bool :=
+  match L.units[d.1]? with
+  | some P => P.sharedGlobals.toList.all fun g => g.symbol != d.2.symbol || !g.attrs.weak
+  | none => true
+
+theorem sharedWeakFreeB_sound {L : Linked} {d : Nat × GlobalVar} (h : sharedWeakFreeB L d = true) :
+    ∀ P ∈ L.units[d.1]?, ∀ g ∈ P.sharedGlobals.toList, g.symbol = d.2.symbol → g.attrs.weak = false := by
+  intro P hP g hg hs
+  unfold sharedWeakFreeB at h
+  rw [Option.mem_def.1 hP] at h
+  have := List.all_eq_true.1 h g hg
+  simpa [hs] using this
+
+/-- `C.Linked.WF.commons` on the symbol `s`, checked soundly (a sufficient condition): each common
+definition is compared with the first (`commonDecls`), whose size and
+volatile ranges are computed once, which gives the pairs. A lone common
+definition computes no volatile ranges. Others are compared only when
+none has a volatile part (`volPartB`), their ranges then being empty;
+with one, the link is refused, a limit of this check
+(docs/COMPLETENESS.md, #979). -/
+def commonsOKB (L : Linked) (s : Sym) : Bool :=
+  let cs := commonDecls L s
+  cs.all (fun (d, _) => decide (d.2.status = .tentative) && d.2.init.isNone &&
+    !ldAssigned.contains d.2.symbol && sharedWeakFreeB L d) &&
+  match cs with
+  | [] => true
+  | (d0, u0) :: rest =>
+    match objSize L.target u0 d0.2.type.ty with
+    | none => false
+    | some n =>
+      rest.isEmpty || (!volPartB u0 d0.2.type &&
+        let r := volRanges L.target u0 n d0.2.type
+        rest.all fun (d, u) => decide (objSize L.target u d.2.type.ty = some n) &&
+          decide (d.2.align = d0.2.align) && !volPartB u d.2.type &&
+          decide (volRanges L.target u n d.2.type = r))
+
+theorem mem_commonDecls {L : Linked} {s : Sym} {d : Nat × GlobalVar} (hd : d ∈ L.objDecls s)
+    (hc : d.2.common = true) : (d, L.comps d.1) ∈ commonDecls L s :=
+  List.mem_map.2 ⟨d, List.mem_filter.2 ⟨hd, hc⟩, rfl⟩
+
+theorem comps_of_mem_commonDecls {L : Linked} {s : Sym} {p : (Nat × GlobalVar) × Array Composite}
+    (hp : p ∈ commonDecls L s) : p.2 = L.comps p.1.1 := by
+  obtain ⟨x, -, rfl⟩ := List.mem_map.1 hp
+  rfl
+
+theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
+    ∀ d ∈ L.objDecls s, d.2.common = true →
+      d.2.status = .tentative ∧ d.2.init = none ∧ ldAssigned.contains d.2.symbol = false ∧
+        (∀ P ∈ L.units[d.1]?, ∀ g ∈ P.sharedGlobals.toList, g.symbol = d.2.symbol → g.attrs.weak = false) ∧
+        ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
+        ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
+          volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type := by
+  intro d hd hc
+  unfold commonsOKB at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨h0, h1⟩ := h
+  have hm := mem_commonDecls hd hc
+  have hsd := h0 _ hm
+  simp only [Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none, Bool.not_eq_eq_eq_not,
+    Bool.not_true] at hsd
+  refine ⟨hsd.1.1.1, hsd.1.1.2, hsd.1.2, sharedWeakFreeB_sound hsd.2, ?_⟩
+  have hu : ∀ p ∈ commonDecls L s, p.2 = L.comps p.1.1 := fun p hp => comps_of_mem_commonDecls hp
+  have hall : ∀ d' ∈ L.objDecls s, d'.2.common = true → (d', L.comps d'.1) ∈ commonDecls L s :=
+    fun d' hd' hc' => mem_commonDecls hd' hc'
+  revert hm hu hall h1
+  generalize commonDecls L s = cs
+  intro h1 hm hu hall
+  cases cs with
+  | nil => cases hm
+  | cons p rest =>
+    obtain ⟨d0, u0⟩ := p
+    have hu0 : u0 = L.comps d0.1 := hu _ (List.mem_cons_self ..)
+    subst hu0
+    simp only at h1
+    split at h1
+    · cases h1
+    · rename_i n hn
+      refine ⟨n, ?_, ?_⟩
+      · rcases List.mem_cons.1 hm with he | he
+        · cases he; exact hn
+        · simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
+            List.all_eq_true, decide_eq_true_eq] at h1
+          rcases h1 with h1 | h1
+          · rw [List.isEmpty_iff] at h1; subst h1; cases he
+          · exact (h1.2 _ he).1.1.1
+      · intro d' hd' hc'
+        have hm' := hall d' hd' hc'
+        simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
+          List.all_eq_true, decide_eq_true_eq] at h1
+        rcases h1 with h1 | h1
+        · rw [List.isEmpty_iff] at h1; subst h1
+          rw [List.mem_singleton] at hm hm'
+          cases hm; cases hm'; exact ⟨rfl, rfl⟩
+        · have key : ∀ q ∈ (d0, L.comps d0.1) :: rest, q.1.2.align = d0.2.align ∧
+              volRanges L.target q.2 n q.1.2.type = volRanges L.target (L.comps d0.1) n d0.2.type := by
+            intro q hq
+            rcases List.mem_cons.1 hq with rfl | hq
+            · exact ⟨rfl, rfl⟩
+            · have := h1.2 q hq
+              exact ⟨this.1.1.2, this.2⟩
+          have k1 := key _ hm
+          have k2 := key _ hm'
+          exact ⟨k2.1.trans k1.1.symm, k2.2.trans k1.2.symm⟩
+
 /-- The conditions of `C.Linked.WF` on one symbol, checked (soundly),
 and the compiler slice's refusal of thread-local objects unless
 `allowTls` (`symOK` refuses them; `coreProblem` asks whether that
-refusal is the only reason a symbol fails). -/
-def symOKWith (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool :=
+refusal is the only reason a symbol fails), but for `Linked.WF.commons`
+(`commonsOKB`, checked last, and by `coreProblemWith` only when these
+pass). With `allowTls` it is a diagnostic predicate: it skips
+`Linked.WF.tlsAgree` too, which `symOK` (`allowTls` false) implies. -/
+def symOKPre (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool :=
   decide ((L.objDefs s).length + (L.funDefs s).length ≤ 1) &&
   ((L.objDecls s).isEmpty || (L.funDecls s).isEmpty) &&
   (L.objDecls s).all (fun d => (L.objDecls s).all fun d' =>
@@ -755,6 +931,14 @@ def symOKWith (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : B
   (L.funDecls s).all (fun d => decide (d.2.definition ≠ .inlineOnly)) &&
   (L.objDefs s).all (fun d => (L.objDecls s).all fun d' => decide (d'.2.align ∣ d.2.align)) &&
   (L.objDefs s).all (initOKB L)
+
+/-- The conditions of `C.Linked.WF` on one symbol, checked (soundly),
+and the compiler slice's refusal of thread-local objects unless
+`allowTls` (`symOK` refuses them; `coreProblem` asks whether that
+refusal is the only reason a symbol fails). With `allowTls` it is a
+diagnostic predicate that skips `Linked.WF.tlsAgree` (as `symOKPre`). -/
+def symOKWith (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool :=
+  symOKPre allowTls KC L s && commonsOKB L s
 
 /-- The conditions of `C.Linked.WF` on one symbol, and the slice's
 refusal of thread-local objects, checked (soundly). -/
@@ -848,7 +1032,7 @@ what the semantics alone admits. -/
 def wfCoreWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Bool :=
   let KC := keyCache L
   L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK KC L) &&
-    L.units.all noTlsRef && L.syms.all (visDefB L U)
+    L.units.all noTlsRef && L.syms.all (visDefB L U) && L.noreturnNamesOK
 
 /-- `wfCoreWith` with the units' reference sets (`useSets`); `problem`
 shares them with its diagnosis (`coreProblemWith`). -/
@@ -877,12 +1061,18 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
     (∀ d ∈ L.funDecls s, d.2.definition ≠ .inlineOnly) ∧
     (∀ d ∈ L.objDefs s, ∀ d' ∈ L.objDecls s, d'.2.align ∣ d.2.align) ∧
     (∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n →
-      ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n) := by
-  simp only [symOK, symOKWith, Bool.false_or, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, hz⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩ := h
+      ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n) ∧
+    (∀ d ∈ L.objDecls s, d.2.common = true →
+      d.2.status = .tentative ∧ d.2.init = none ∧ ldAssigned.contains d.2.symbol = false ∧
+        (∀ P ∈ L.units[d.1]?, ∀ g ∈ P.sharedGlobals.toList, g.symbol = d.2.symbol → g.attrs.weak = false) ∧
+        ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
+        ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
+          volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type) := by
+  simp only [symOK, symOKWith, symOKPre, Bool.false_or, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, hz⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩, h15⟩ := h
   refine ⟨h1, ?_, fun d hd d' hd' => ?_, fun d hd d' hd' => compatTyB_sound (h4 d hd d' hd'), ?_, ?_,
     fun d hd hu => declTypeOKB_sound (by simpa [declUsedB_complete hu] using h7 d hd), h8, ?_, fun d hd => by simpa using h9 d hd, h10, h11, h12, h13,
-    fun d hd => initOKB_sound (h14 d hd)⟩
+    fun d hd => initOKB_sound (h14 d hd), fun d hd hc => ?_⟩
   · simpa [Bool.or_eq_true, List.isEmpty_iff] using h2
   · exact ⟨(h3 d hd d' hd').1, compatTyB_sound (h3 d hd d' hd').2⟩
   · intro d hd hk d' hd' hp
@@ -901,11 +1091,12 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
     have := hz d hd d' hd'
     rw [hn, hn'] at this
     simpa using this
+  · exact commonsOKB_sound h15 d hd hc
 
 /-- **Soundness**: a set of units `wfCore` accepts links (`C.Linked.WF`). -/
 theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
   simp only [wfCore, wfCoreWith, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨ht, hs⟩, hn⟩, hv⟩ := h
+  obtain ⟨⟨⟨⟨ht, hs⟩, hn⟩, hv⟩, hnr⟩ := h
   have k := fun s m => symOK_sound (hs s m)
   exact ⟨ht, fun s m => (k s m).1, fun s m => (k s m).2.1, fun s m => (k s m).2.2.1,
     fun s m => (k s m).2.2.2.1, fun s m => (k s m).2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.1,
@@ -920,7 +1111,7 @@ theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.1,
     fun s m => visDefB_sound (hv s m),
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
+    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2, hnr⟩
 
 /-- No declaration of the symbol `s`, used or not, names a structure or
 union that has, or reaches through its members, a member of an
@@ -1054,10 +1245,24 @@ def tlsInitProblem (L : Linked) : Option String :=
   | none, some (g, t) => some s!"the initialiser of '{g}' takes the address of the thread-local object '{t}', which is no address constant (C11 6.6p9: C.Linked.WF.tlsNoAddr)"
   | none, none => none
 
+/-- The first external function declaration of `L` (an entry or another
+C name of its symbol, `functions` or `sharedFunctions`) declared
+`_Noreturn` whose symbol another such declaration has under another C
+name: the symbol and the two names (`Linked.noreturnNamesOK` fails
+exactly when there is one). -/
+def noreturnNamePair (L : Linked) : Option (String × String × String) :=
+  let ext := L.units.flatMap fun P =>
+    (P.functions.toList ++ P.sharedFunctions.toList).filter (·.linkage == .external)
+  ext.findSome? fun f =>
+    if f.noreturn then (ext.find? fun g => g.symbol == f.symbol && g.name != f.name).map
+      fun g => (f.symbol, f.name, g.name) else none
+
 /-- Why units fail `wfCore`: a target, the first symbol whose
 declarations do not agree (`symOK`), the first symbol declared hidden,
 by a declaration whose own unit refers to it, that no unit defines
-(`visDefB`), or the first static initialiser
+(`visDefB`), a symbol declared `_Noreturn` with two C names
+(`Linked.noreturnNamesOK`, naming the symbol and both names when
+`noreturnNamePair` finds them), or the first static initialiser
 naming a thread-local object (`noTlsRef`, `tlsRefOf`). A thread-local
 object that only the compiler's slice refuses is reported after any
 initialiser that names it, which no compiler support would admit
@@ -1078,11 +1283,41 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
           (tlsInitProblem L).getD
             s!"'{s.name}' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"
         else s!"the declarations of '{s.name}' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"
+      else if symOKPre true KC L s && !commonsOKB L s then
+        if !((L.objDecls s).all (·.2.threadLocal) || (L.objDecls s).all (!·.2.threadLocal)) then
+          s!"the declarations of '{s.name}' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"
+        else if (commonDecls L s).any (fun (d, _) => ldAssigned.contains d.2.symbol) then
+          s!"the common symbol '{s.name}' is a name the model reserves because GNU ld can assign it or make it itself (C.ldAssigned: _edata, _end, _DYNAMIC, __GNU_EH_FRAME_HDR, ...), when it would not be the units' object (a model restriction: C.Linked.WF.commons)"
+        else if (commonDecls L s).any (fun (d, _) => !sharedWeakFreeB L d) then
+          s!"the common symbol '{s.name}' has a weak alternate name in its unit, with which GCC may emit both .comm and .weak, which GNU as refuses (a model restriction: C.Linked.WF.commons)"
+        else if (commonDecls L s).any (fun (d, _) => decide (d.2.status ≠ .tentative)) then
+          s!"a common entry of '{s.name}' is not a tentative definition (C17 6.9.2p2; C.Linked.WF.commons)"
+        else if !commonsBaseB L s then
+          s!"the common definitions of '{s.name}' differ in alignment, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
+        else if commonsVolB L s then
+          s!"the common definitions of '{s.name}' have a volatile part, whose volatile bytes the link check does not compare (a limit of this check, #979: C.Linked.WF.commons)"
+        else
+          s!"the common definitions of '{s.name}' do not meet C.Linked.WF.commons (sizes or volatile bytes differ)"
+      -- A common entry that is not tentative may fail `oneDef` (in
+      -- `symOKPre`) beside another definition: name the status.
+      else if (commonDecls L s).any (fun (d, _) => decide (d.2.status ≠ .tentative)) then
+        s!"a common entry of '{s.name}' is not a tentative definition (C17 6.9.2p2; C.Linked.WF.commons)"
+      else if commonSizesDifferB L s then
+        s!"the common definitions of '{s.name}' differ in size (C.Linked.WF.sameSize, C.Linked.WF.commons)"
+      -- Different common alignments fail `alignDef` (in `symOKPre`) when
+      -- the smaller one is first: say so in either order.
+      else if !commonsBaseB L s then
+        s!"the common definitions of '{s.name}' differ in alignment, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
       else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
     | none =>
       match L.syms.find? (!visDefB L U ·) with
       | some s => some s!"'{s.name}' is declared with hidden visibility and referred to, but no C unit compiled here defines it: a hidden reference binds only to a definition in the static link, and a checked C unit must supply it, as the C semantics does not distinguish which object or library an external definition from the environment comes from (C.Linked.WF.visDef)"
-      | none => some <| (tlsInitProblem L).getD "C.Linked.WF fails"
+      | none =>
+        if !L.noreturnNamesOK then
+          some <| match noreturnNamePair L with
+          | some (sym, f, g) => s!"the symbol '{sym}' has two C names in the linked units, '{f}', declared _Noreturn (or noreturn), and '{g}' (at least one of them names the symbol by __asm__ or an alias), outside the semantics: the promise is the identifier's, C17 6.2.2p2 (C.Linked.WF.noreturnNames)"
+          | none => "a function declared _Noreturn (or noreturn) has two C names for its symbol in the linked units (__asm__), outside the semantics: the promise is the identifier's, C17 6.2.2p2 (C.Linked.WF.noreturnNames)"
+        else some <| (tlsInitProblem L).getD "C.Linked.WF fails"
 
 /-- `coreProblemWith` with fresh reference sets. -/
 def coreProblem (L : Linked) : Option String := coreProblemWith (useSets L) L
@@ -1091,7 +1326,9 @@ def coreProblem (L : Linked) : Option String := coreProblemWith (useSets L) L
 not pass the link check (`wfCheck`), if they do not: they do not link
 (`wfCore`), or link but a declaration reaches an enumerated, complex or
 atomic member, outside the slice (`enumOK`); the message names the
-first symbol at fault. It is `none`
+first symbol at fault where its check has one (a target mismatch and
+the generic fallback name none; a thread-local initialiser's names the
+initialised object and the thread-local one). It is `none`
 exactly when `wfCheck` holds (`problem_eq_none`). -/
 def problem (progs : List Program) : Option String :=
   let L : Linked := { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }
@@ -1112,7 +1349,7 @@ theorem coreProblemWith_ne_none (U : Array (Thunk (Std.HashSet String))) (L : Li
   · simp
   · intro h
     simp only at h
-    split at h <;> (try split at h) <;> simp at h
+    split at h <;> (try split at h) <;> (try split at h) <;> simp at h
 
 theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none :=
   coreProblemWith_ne_none _ L

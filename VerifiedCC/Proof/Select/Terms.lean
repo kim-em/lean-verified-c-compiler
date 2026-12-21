@@ -172,7 +172,7 @@ theorem item_branch (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Nat} {a
   rw [hsT] at he''
   rw [(execs_nil_inv he'').1] at hh
   obtain ⟨ρ', htk, hA', hfn, hcs, hl⟩ := edge_ok hA hed hvs hh
-  have hread : readOp FL (accReserved FL { a with regs := ρs } stk)
+  have hread : readOp FL (ordReserved FL { a with regs := ρs } stk)
       { a with regs := ρs } m w (.imm 0) = .ok 0 := rfl
   have htk' : takeEdge { a with regs := ρs }
       (if Cond.ne.eval (low w (({ a with regs := ρs } : Act).regs rc)) (low w 0) then sel t else sel f) =
@@ -255,10 +255,10 @@ theorem ret_regs {S : List (Nat × Sty)} {ρs ρc ρ : Regs} {mv : Option (Bits 
 
 theorem ret_code {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : FMem}
     {fa : Cfg.FAct} {v : Option AExpr} {fstk : List Cfg.FFrame}
-    (hB : Bnd gs opt FL k a code term stk m fa [] (.ret v) fstk) {r : Option FVal}
+    (hB : Bnd gs opt FL k a code term stk m fa [] (.ret v []) fstk) {r : Option FVal}
     (hr : (v.map fun e => (fa.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r) :
-    ∃ ρs mv, (selTerm opt (.ret v) k).2 = .ret mv ∧
-      execs (selUnits O gs) FL (rsv FL a stk) a m (selTerm opt (.ret v) k).1 = .ok (ρs, m) ∧
+    ∃ ρs mv, (selTerm opt (.ret v []) k).2 = .ret mv ∧
+      execs (selUnits O gs) FL (rsv FL a stk) a m (selTerm opt (.ret v []) k).1 = .ok (ρs, m) ∧
       RegsOn (funcTemps fa.fn) (ofFTemps fa.temps) ρs ∧ RetHold ρs mv r := by
   cases v with
   | none =>
@@ -313,8 +313,8 @@ theorem missing_abi (t : Sty) (y : BitVec (width t).n) :
 /-- A `ret none` of a non-`void` function. -/
 theorem item_ret_missing {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : FMem}
     {fa : Cfg.FAct} {fstk : List Cfg.FFrame} {t : Sty} (ht : fa.fn.sig.ret = some t)
-    (hB : Bnd gs opt FL k a code term stk m fa [] (.ret none) fstk) :
-    ItemOK gs O opt FL k a code term stk m fa [] (.ret none) fstk := by
+    (hB : Bnd gs opt FL k a code term stk m fa [] (.ret none []) fstk) :
+    ItemOK gs O opt FL k a code term stk m fa [] (.ret none []) fstk := by
   have hat : a.fn.sig.ret = some t := by rw [hB.act.fn]; exact ht
   by_cases hgood : ¬ ∃ t x, (none : Option AExpr) = none ∧ fa.fn.sig.ret = some t ∧
       ∀ c dst rest term stk', fstk = .internal c dst rest term :: stk' →
@@ -372,8 +372,8 @@ theorem item_ret_missing {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.T
 /-- A return. -/
 theorem item_ret {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : FMem}
     {fa : Cfg.FAct} {v : Option AExpr} {fstk : List Cfg.FFrame}
-    (hB : Bnd gs opt FL k a code term stk m fa [] (.ret v) fstk) :
-    ItemOK gs O opt FL k a code term stk m fa [] (.ret v) fstk := by
+    (hB : Bnd gs opt FL k a code term stk m fa [] (.ret v []) fstk) :
+    ItemOK gs O opt FL k a code term stk m fa [] (.ret v []) fstk := by
   by_cases hmiss : v = none ∧ ∃ t, fa.fn.sig.ret = some t
   · obtain ⟨rfl, t, ht⟩ := hmiss
     exact item_ret_missing ht hB

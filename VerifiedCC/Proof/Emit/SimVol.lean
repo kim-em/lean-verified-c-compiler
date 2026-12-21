@@ -29,8 +29,8 @@ open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 Verifi
 
 /-- **The code of an instruction at a body position whose last
 directive completes the source step** (or, with `post` after it,
-whose instruction `i'` does): `pre` runs quietly (`SeqWp`, no
-faults) to `Q1`, from where the instruction `i'` after it (which may
+whose instruction `i'` does): `pre` runs quietly (`SeqWpA`, no
+faults, every access avoiding the volatile ranges) to `Q1`, from where the instruction `i'` after it (which may
 execute; `post` may follow it) makes no fault and
 each of its successors, with its accesses, matches a source run. -/
 theorem simAt_body_last {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
@@ -39,9 +39,10 @@ theorem simAt_body_last {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
     (hu : E.P[a.unit]? = some un) (hf : un.funcs[fi]? = some a.fn) (hfi : fidx E a = fi)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is)
     (hpc : s.pc = E.addr (E.pl.body a.unit (fidx E a) l k)) (henv : EnvForeign E.I ctl)
-    {pre post : Code} {i' : _root_.Instr} (hcode : (ectxOf E a.unit fi a.fn).instr i = pre ++ .instr i' :: post)
+    {pre post : Code} {i' : _root_.Instr} (hcode : (ectxOf E a.unit fi a.fn).instrAt l k i = pre ++ .instr i' :: post)
     {Q1 : MachineData → Prop}
-    (hw : SeqWp E.I.base (fun _ => False) Q1 (E.addr (E.pl.body a.unit fi l k)) (sized pre) s.data)
+    (hw : SeqWpA E.I.base (fun _ => False) (SpanAvoid E.X.volRanges) Q1 (E.addr (E.pl.body a.unit fi l k))
+      (sized pre) s.data)
     (hlast : ∀ t : MachineState, t.pc = E.addr (E.pl.body a.unit fi l k + pre.length) →
       E.I.base.canExec ⟨t.pc, E.addr (E.pl.body a.unit fi l k + pre.length + 1)⟩ →
       t.pc + .ofNat (dirSize (.instr i')) = E.addr (E.pl.body a.unit fi l k + pre.length + 1) → Q1 t.data →
@@ -59,7 +60,7 @@ theorem simAt_body_last {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
     SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
   subst hfi
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
-  rw [hdrop, List.flatMap_cons, hcode] at hpl hrun
+  rw [hdrop, bodyFrom_cons, hcode] at hpl hrun
   simp only [List.append_assoc, List.cons_append, sized_append, sized_cons] at hpl hrun
   have hpl1 := hpl.append.1
   have hrun1 := hrun.append.1
@@ -75,7 +76,7 @@ theorem simAt_body_last {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
     · exact absurd hz (Nat.pos_iff_ne_zero.mp
         (hP.good.instrSized _ (List.mem_of_getElem? hc) i' rfl))
   refine Or.inr ⟨_, ev_of_oreach' (k := 1) (fun hl => ECtx.quiet hl) (fun t ht => ?_)
-    (oreach_of_seqWp (h := h) hP.good (sized pre) j s hpl1 hrun1 hpc hw)⟩
+    (oreach_of_seqWpA (h := h) hP.good (sized pre) j s hpl1 hrun1 hpc hw)⟩
   obtain ⟨htpc, hq⟩ := ht
   rw [sized_length] at htpc
   obtain ⟨Q, hwq, hS⟩ := hlast t htpc (by rw [htpc]; exact hk'.at_.exec) (by rw [htpc]; exact addrOf_succ_eq hc) hq

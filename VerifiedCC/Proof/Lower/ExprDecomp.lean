@@ -147,7 +147,7 @@ whose result goes to the temporary `n₂` after the operands'
 (`CallRes`); the arguments' lowered values are of their types. -/
   | call {fl fn args fty gen ty kf ks n callee n₁ vs n₂ sig dst r n'} : MCalleeAt X G ρ m fl kf n [] callee n₁ →
       MArgsAt X G ρ m fl ks n₁ [] vs n₂ → sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → CallRes sig dst n₂ r n' →
-      ArgsTy fl args.toList vs →
+      ArgsTy fl args.toList vs → CalleeOf X fn callee →
       OwnAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n [.instr (.call dst callee sig vs)] r n'
   -- The floats slice (`fl = true`; `MRAt`'s floating constructors, their
   -- operands' code all run).
@@ -1089,6 +1089,7 @@ mutual
 theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → code ≠ [] → GE L a e → SrcTAt Y fl e →
     DecompAt L a X G Y ρ m fl (.src e) n code (MRPAt X G fl n r n')
   | _, _, _, _, _, _, .intConst _, hc, _, _ => absurd rfl hc
+  | _, _, _, _, _, _, .sizeofType _, hc, _, _ | _, _, _, _, _, _, .alignofType _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .load hl hs hal, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_load (.src hl) hs hal (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .arrayDecay hl, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
@@ -1195,20 +1196,22 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
   | _, _, _, _, _, _, .fincDec hl h₁ h₂ hal hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_fincDec (.src hl) h₁ h₂ hal hk (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .callVoid (fn := fn) hcal hargs hsig hret, _, hg, ht =>
+    have hco := calleeOf_of hcal
     have hvo := lowArgs_argsTy hA.T hargs (call_args_typed ht)
     dec_unfold rfl hg ht fun gg tt =>
     dec_call (.src hcal) (LowArgs.toM hargs) (.inr (all_src _))
-      (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret hvo)
-      (fun h0 h1 => by subst h0 h1; exact .call (.src hcal) (LowArgs.toM hargs) hsig (.inl ⟨hret, rfl, rfl, rfl⟩) hvo)
+      (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret hvo hco)
+      (fun h0 h1 => by subst h0 h1; exact .call (.src hcal) (LowArgs.toM hargs) hsig (.inl ⟨hret, rfl, rfl, rfl⟩) hvo hco)
       (fun h1 h2 h3 => CalleeRAt.decomp hcal h1 (gr_src h2) (tr_src h3))
       (fun _ h1 hf => LowArgsAt.decomp hargs (pre := [.src fn]) h1
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
   | _, _, _, _, _, _, .callVal (fn := fn) hcal hargs hsig hret, _, hg, ht =>
+    have hco := calleeOf_of hcal
     have hvo := lowArgs_argsTy hA.T hargs (call_args_typed ht)
     dec_unfold rfl hg ht fun gg tt =>
     dec_call (.src hcal) (LowArgs.toM hargs) (.inr (all_src _))
-      (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVal h₁ h₂ h₃ hsig hret hvo)
-      (fun h0 h1 => by subst h0 h1; exact .call (.src hcal) (LowArgs.toM hargs) hsig (.inr ⟨_, hret, rfl, rfl, rfl⟩) hvo)
+      (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVal h₁ h₂ h₃ hsig hret hvo hco)
+      (fun h0 h1 => by subst h0 h1; exact .call (.src hcal) (LowArgs.toM hargs) hsig (.inr ⟨_, hret, rfl, rfl, rfl⟩) hvo hco)
       (fun h1 h2 h3 => CalleeRAt.decomp hcal h1 (gr_src h2) (tr_src h3))
       (fun _ h1 hf => LowArgsAt.decomp hargs (pre := [.src fn]) h1
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
@@ -1393,15 +1396,15 @@ theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' →
       (fun h1 h2 h3 => MRAt.decomp hr h1 h2 h3) hg ht
   | _, _, _, _, _, _, .fincDec hl h₁ h₂ hal hk, _, hg, ht =>
     dec_fincDec hl h₁ h₂ hal hk (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3) hg ht
-  | _, _, _, _, _, _, .callVoid (kf := kf) hcal hargs hq hsig hret hvo, _, hg, ht =>
-    dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret hvo)
-      (fun h0 h1 => by subst h0 h1; exact .call hcal hargs hsig (.inl ⟨hret, rfl, rfl, rfl⟩) hvo)
+  | _, _, _, _, _, _, .callVoid (kf := kf) hcal hargs hq hsig hret hvo hco, _, hg, ht =>
+    dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret hvo hco)
+      (fun h0 h1 => by subst h0 h1; exact .call hcal hargs hsig (.inl ⟨hret, rfl, rfl, rfl⟩) hvo hco)
       (fun h1 h2 h3 => MCalleeAt.decomp hcal h1 h2 h3)
       (fun _ h1 hf => MArgsAt.decomp hargs (pre := [kf]) h1
         (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht
-  | _, _, _, _, _, _, .callVal (kf := kf) hcal hargs hq hsig hret hvo, _, hg, ht =>
-    dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVal h₁ h₂ h₃ hsig hret hvo)
-      (fun h0 h1 => by subst h0 h1; exact .call hcal hargs hsig (.inr ⟨_, hret, rfl, rfl, rfl⟩) hvo)
+  | _, _, _, _, _, _, .callVal (kf := kf) hcal hargs hq hsig hret hvo hco, _, hg, ht =>
+    dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVal h₁ h₂ h₃ hsig hret hvo hco)
+      (fun h0 h1 => by subst h0 h1; exact .call hcal hargs hsig (.inr ⟨_, hret, rfl, rfl, rfl⟩) hvo hco)
       (fun h1 h2 h3 => MCalleeAt.decomp hcal h1 h2 h3)
       (fun _ h1 hf => MArgsAt.decomp hargs (pre := [kf]) h1
         (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht

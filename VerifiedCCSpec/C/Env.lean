@@ -160,8 +160,11 @@ inductive Event where
   5.1.2.3p6): one indivisible access to the object at address `addr`,
   which reads `old` and writes `new`, as ABI values (`VolAbi`). It is one
   event, not a read and a write, since no other access can come between
-  the two (GCC emits one locked `xchg`; `Step.atomicVol`,
-  `AtomicVolStep.exchange`). The target relation (`Target.Abi.AccsMatch`)
+  the two (`Step.atomicVol`, `AtomicVolStep.exchange`, for the
+  exchanges the C semantics supports in value form). For comparison,
+  GCC emits an inline exchange of a type such as `_Atomic int` as one
+  locked `xchg`, and calls `__atomic_exchange_16` for a 16-byte type and
+  the generic `__atomic_exchange` for a wider one. The target relation (`Target.Abi.AccsMatch`)
   has no case for it yet: the intake refuses every atomic operation. -/
   | volRMW (addr : Nat) (old new : AbiVal)
   -- GNU inline assembly (docs/C-SEMANTICS.md, *Inline assembly*): an
@@ -199,8 +202,9 @@ inductive Event where
   /-- **The environment calls, at address `fa`, a definition outside the
   ABI relation's domain** (decision 50, docs/design/ABI-MATCH.md,
   section 4), after `ops`: a definition the environment may call
-  (`CallInTarget`) that is not `DefCovered` (an aggregate parameter or
-  result, a `long double`, a `va_list` parameter, ...). It carries no
+  (`CallInTarget`) that is not `DefCovered` (an aggregate parameter, an
+  aggregate result other than one returned in memory, `retInMem`, a
+  `long double`, a `va_list` parameter, ...). It carries no
   arguments: the semantics does not read them, as the call is the
   environment's violation at once (`EnvViolation`), and the theorems give
   such a call no guarantee. A call in to a covered definition is a
@@ -284,11 +288,11 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | write {m m' a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
       EnvOps A (m.update b (setBytes blk (a - base) [.int v])) ops m' → EnvOps A m (.write a v :: ops) m'
   | alloc {m m' a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
-      (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
-      ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
-      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+      (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 .unknown [] (.object true) .envHeap false).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) →
-      EnvOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+      EnvOps A ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops m' →
       EnvOps A m (.alloc a n :: ops) m'
   | free {m m' a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
@@ -306,17 +310,17 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | write {m a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
       EnvBadOps A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvBadOps A m (.write a v :: ops)
   | allocBad {m a n ops} : (n = 0 ∨ (∃ i, i < n ∧ A (a + i)) ∨
-      ∀ blk, (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
-      ¬ (ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a ∧
-        KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+      ∀ blk, (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk →
+      ¬ (ValidAddr (m.alloc n 1 .unknown [] (.object true) .envHeap false).1 m.next blk a ∧
+        KeepsBound m ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
           { blk with addr := some a, exposed := true, shared := true }))) →
       EnvBadOps A m (.alloc a n :: ops)
   | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
-      (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
-      ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
-      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+      (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 .unknown [] (.object true) .envHeap false).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) →
-      EnvBadOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+      EnvBadOps A ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops →
       EnvBadOps A m (.alloc a n :: ops)
   | freeBad {m a ops} : (∀ b blk, m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr ≠ some a) →
@@ -349,11 +353,11 @@ inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
   | write {m a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
       EnvPlaceFail A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvPlaceFail A m (.write a v :: ops)
   | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
-      (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
-      ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
-      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+      (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 .unknown [] (.object true) .envHeap false).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) →
-      EnvPlaceFail A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+      EnvPlaceFail A ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops →
       EnvPlaceFail A m (.alloc a n :: ops)
   | free {m a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
@@ -369,8 +373,15 @@ of the environment reads them, and the compiled IRs do not keep them.
 So an `asm` block's contract is given this view (`AsmContract.pre`;
 an external contract gets the shared view, `Mem.sharedView`), and cannot tell two
 executions apart by the definitions they bound
-(docs/C-SEMANTICS.md, *External contracts*). -/
-def envView (m : Mem) : Mem := { m with extDefs := fun _ => none }
+(docs/C-SEMANTICS.md, *External contracts*). Each block's declared type
+and effective-type tags (`Block.ty`, `Block.eff`) are erased too: they
+are the semantics' record of the source's types, which an `asm` block
+does not see, and a startup memory may pick either of two compatible
+declarations' types for an environment object (`InitBlock.objEnv`), so
+a contract reading them could tell equal executions apart. -/
+def envView (m : Mem) : Mem :=
+  { m with extDefs := fun _ => none,
+           blocks := fun b => (m.blocks b).map fun blk => { blk with ty := .unknown, eff := fun _ => none } }
 
 /-- The environment's view does not depend on `extDefs`. -/
 @[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
@@ -385,7 +396,8 @@ top-level caller's contract (`EnvSpec.topLevel`) see memory through a
 projection onto the live blocks shared with the environment
 (`Mem.sharedView`; the milestone 14 plan, #236, *Memory-aware contracts*;
 docs/C-SEMANTICS.md, *External contracts*). It is unlike `Mem.envView`,
-which erases only `extDefs` and still shows every private block. The
+which erases `extDefs` and each block's `ty` and `eff` and still shows
+every private block. The
 projection:
 
 * shows no private block: a block the units have not shared, or a dead

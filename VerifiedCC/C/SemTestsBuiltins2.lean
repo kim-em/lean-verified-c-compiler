@@ -797,6 +797,32 @@ theorem nodes_without_rule_stuck (X : Ctx) (b : Builtin)
        | volVa ha => simp [vaAccessed] at ha
        | volAgg ha => simp [accessed] at ha)
 
+/-- The frontend's own `Builtin.alloca` node (`__builtin_alloca` without
+the embedder's declaration, and its aligned forms, lean-c-frontend#365)
+has no rule either: it is not in the slice, `kidsOf` does not unfold it,
+and it is neither a step nor undefined. The semantics' alloca rules are
+for the embedder builtin (`IsAlloca`, `Red.allocaUnfold`). -/
+theorem alloca_node_stuck (X : Ctx) (al mx : Option Nat)
+    (args : Array Ast.Expr) (nm : String) (fe : Bool) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :
+    ¬ NodeInSlice X.L.target (.builtin (.alloca al mx) args nm fe) ty ∧
+      (¬ ∃ r m', Red X (.src (.mk (.builtin (.alloca al mx) args nm fe) ty cat loc)) m r m') ∧
+      ¬ RedUB X (.src (.mk (.builtin (.alloca al mx) args nm fe) ty cat loc)) m := by
+  refine ⟨fun h => by simp [NodeInSlice, bitWidthOk] at h, ?_, ?_⟩
+  · rintro ⟨r, m', h⟩
+    cases h with
+    | unfold hk => cases hk
+    | vmUnfold hk => cases hk
+  · intro h
+    cases h with
+    | placed _ hs _ => exact hs
+    | nullptrAccess hn _ _ => exact hn
+    | bitField _ hb _ => cases hb
+    | picked _ _ _ hs _ => exact hs
+    | volObj ha => simp [accessed] at ha
+    | volBitField ha => simp [bfAccessed] at ha
+    | volVa ha => simp [vaAccessed] at ha
+    | volAgg ha => simp [accessed] at ha
+
 /-- The operand boundary at the level of `Step`. Under a `fabsf` whose
 operand has been unfolded, an undefined operand redex (in the slice, with
 no step; for `__builtin_fabsf(*(float *)0)`, the load through the null

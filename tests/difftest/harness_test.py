@@ -36,13 +36,22 @@ import harness  # noqa: E402
 import reduce as reducer  # noqa: E402
 
 fails = 0
+nresults = 0  # the result lines printed, for the completion trailer tests/difftest/quick.sh checks (#773)
 
 
 def t(name, cond):
-    global fails
-    print(("PASS" if cond else "FAIL") + " difftest unit: " + name)
+    global fails, nresults
+    nresults += 1
+    # One line: a message's later lines would be read as results.
+    print(("PASS" if cond else "FAIL") + " difftest unit: " + " ".join(name.split("\n")))
     if not cond:
         fails += 1
+
+
+def skip(name):
+    global nresults
+    nresults += 1
+    print("SKIP difftest unit: " + " ".join(name.split("\n")))
 
 
 def write(p, text):
@@ -86,6 +95,8 @@ def driver_cases():
         ([f"lean-cc: {P}:2:12: {BOOL}", SUM], "out",
          "lean-cc's own refusal (a reason line, then its summary) is a rejection"),
         ([f"lean-cc: {P}:2: {REM}", SUM], "out", "a refusal at a position with no column is a rejection"),
+        *[([f"lean-cc: {P}:3:25: {m}", SUM], "out", "a refusal of a GNU fold (issue #980) is a rejection")
+          for m in H.GNU_FOLD_MSGS],
         ([f"lean-cc: {P}: {OVER}", SUM], "out", "an overflow refusal located by the input's path is a rejection"),
         ([f"lean-cc: {P}: {OVER_SYS}", SUM], "out", "an overflow refusal with its position is a rejection"),
         ([f"lean-cc: {P}: {INCOMPLETE}", SUM], "out", "an incomplete overflow check is a rejection"),
@@ -184,6 +195,7 @@ def main():
     finally:
         import shutil
         shutil.rmtree(d, ignore_errors=True)
+    print(f"difftest unit: {nresults} results")  # the run finished (#773)
     return 1 if fails else 0
 
 
@@ -314,6 +326,7 @@ def run(d):
     t("slice check: the refusal texts are Driver/Frontend.lean's",
       'lean-cc: {loc}: {before}outside the verified subset{after} [driver.{code.name}]' in refusal_src
       and all(renders(m) for m in (harness.OVERFLOW_MSG, harness.FOLDED_REM_MSG, harness.BOOL_INIT_MSG,
+                                   *harness.GNU_FOLD_MSGS,
                                    "; the frontend folded it, so it is outside the verified subset (checked in system "
                                    "headers too) [driver.overflow]",
                                    "); outside the verified subset [driver.overflow-check]"))
@@ -845,6 +858,51 @@ def run(d):
         difftest.harness.run = real_run
     t("global_defs: a .symtab whose entry size is not 24 bytes is a failure, so reported",
       es_defs is None and "entry size is 16 bytes, not 24" in (es_why or ""))
+    # A bad section index in either release's words (binutils 2.41's
+    # `bad section index[1024]`, 2.42's `BAD[0x400]`), readelf's real
+    # listing respelled through a stand-in run: each is a failure, and the
+    # intact object's listing in either spelling still defines f and g.
+    def spelled(old):
+        def run_(argv, **kw):
+            st_, out_, err_ = real_run(argv, **kw)
+            if old:
+                out_ = re.sub(rb"BAD\[0x([0-9a-f]+)\]", lambda m: b"bad section index[%3d]" % int(m.group(1), 16), out_)
+            else:
+                out_ = re.sub(rb"bad section index\[\s*(\d+)\]", lambda m: b"BAD[0x%x]" % int(m.group(1)), out_)
+            seen.append(out_)
+            return st_, out_, err_
+        return run_
+    spell, seen = {}, []
+    try:
+        for old in (True, False):
+            difftest.harness.run = spelled(old)
+            del seen[:]
+            spell[old] = (difftest.global_defs(damaged("badndx")), difftest.global_defs(good_o),
+                          (b"bad section index[1024]" if old else b"BAD[0x400]") in seen[0])
+    finally:
+        difftest.harness.run = real_run
+    t("global_defs: a bad section index is a failure in binutils 2.41's words and in 2.42's",
+      all(bad_[0] is None and "in a bad section" in (bad_[1] or "") and good_ == (good_defs, None) and spelt
+          for bad_, good_, spelt in spell.values()))
+    # A symbol whose binding readelf prints in two words (`<OS specific>:
+    # 11`), in a bad section: the shifted columns are a failure, never an
+    # index read from the binding; the same for a type (`<processor specific>:
+    # 13`, a processor-specific type). (The last entry, g, so changed.)
+    def odd(byte):
+        elf = bytearray(open(damaged("badndx"), "rb").read())
+        for i in range(shnum):
+            o = shoff + i * shentsize
+            if int.from_bytes(elf[o + 4:o + 8], "little") == 2:
+                last = int.from_bytes(elf[o + 0x18:o + 0x20], "little") + int.from_bytes(elf[o + 0x20:o + 0x28], "little") - 24
+                elf[last + 4] = byte
+        path = os.path.join(d, f"odd-{byte}.o")
+        with open(path, "wb") as f:
+            f.write(elf)
+        return path
+    odd_defs = [difftest.global_defs(odd(b)) for b in (0xb1, 0x1d)]
+    t("global_defs: a binding or a type readelf prints in two words is a failure, not its columns shifted",
+      all(x[0] is None and "cannot read" in (x[1] or "") for x in odd_defs)
+      and all(difftest.object_problem(odd(b), {"f": good_defs["f"]}) is not None for b in (0xb1, 0x1d)))
     real_gd = difftest.global_defs
     try:
         difftest.global_defs = lambda obj: (None, "readelf failed (status timeout): ")
@@ -873,8 +931,47 @@ def run(d):
         harness.REFERENCE = real_ref
     t("corpus: a real reference object nm cannot read is invalid, or cut-compile-fail when the compiler under test "
       "crashed (status kept)",
-      r_ok["class"] == "invalid" and "nm failed (status 1)" in r_ok.get("why", "")
+      r_ok["class"] == "invalid" and ("nm failed (status 1)" in r_ok.get("why", "")
+                                      or "nm failed (status 0): bfd plugin: " in r_ok.get("why", ""))
       and r_crash["class"] == "cut-compile-fail" and "status 134" in r_crash.get("why", ""))
+    # nm with a linker plugin that claims the file it cannot parse, as
+    # LLVMgold 18 does in Ubuntu's bfd-plugins (the hosted CI's: there nm
+    # exits 0 for the truncated object above, its plugin's error on its
+    # standard output): a real plugin, built here, through the real nm
+    # (--plugin, by a stand-in run). nm's failure, not an object without
+    # main; the intact object (without the plugin) is the control.
+    plug_c, plug_so = os.path.join(d, "claim.c"), os.path.join(d, "claim.so")
+    with open(plug_c, "w") as f:
+        f.write("enum { LDPT_NULL = 0, LDPT_REGISTER_CLAIM_FILE_HOOK = 5, LDPT_MESSAGE = 11 };\n"
+                "struct tv { int tag; union { int val; void *ptr; } u; };\n"
+                "typedef int (*claim_t)(const void *, int *);\n"
+                "static int (*msg)(int, const char *, ...);\n"
+                "static int claim(const void *file, int *claimed) {\n"
+                "  (void) file; *claimed = 1;\n"
+                "  msg(3, \"LLVM gold plugin has failed to create LTO module: %s\", \"STAND-IN\");\n"
+                "  return 1;\n}\n"
+                "int onload(struct tv *tv) {\n"
+                "  int (*reg)(claim_t) = 0;\n"
+                "  for (; tv->tag != LDPT_NULL; tv++) {\n"
+                "    if (tv->tag == LDPT_MESSAGE) msg = (int (*)(int, const char *, ...)) tv->u.ptr;\n"
+                "    if (tv->tag == LDPT_REGISTER_CLAIM_FILE_HOOK) reg = (int (*)(claim_t)) tv->u.ptr;\n"
+                "  }\n"
+                "  if (reg) reg(claim);\n"
+                "  return 0;\n}\n")
+    plug_st = harness.run(["gcc", "-shared", "-fPIC", plug_c, "-o", plug_so], timeout=120)[0]
+
+    def with_plugin(argv, **kw):
+        return real_run(argv[:1] + ["--plugin", plug_so] + argv[1:] if argv[:1] == ["nm"] else argv, **kw)
+    try:
+        difftest.harness.run = with_plugin
+        plug_main = difftest.defines_main(junk)
+    finally:
+        difftest.harness.run = real_run
+    t("defines_main: a file a linker plugin claimed (nm exits 0, the plugin's error on its output) is nm's failure",
+      plug_st == 0 and plug_main[0] is None
+      and (plug_main[1] or "").startswith("nm failed (status 0): bfd plugin: LLVM gold plugin has failed")
+      and "STAND-IN" in plug_main[1]
+      and difftest.defines_main(good_o) == (False, None))
     t("object_problem: an output readelf cannot read is reported with readelf's status and diagnostic",
       jw is not None and jw.startswith("cannot read the output's symbols: readelf failed (status ")
       and "readelf:" in jw and "nm failed" not in jw)
@@ -1052,7 +1149,7 @@ def run(d):
         r = difftest.classify(pid, cfgp, os.path.join(d, "w-pid"))
         t("corpus: a program whose output varies run to run (getpid) is not uninit-dependent", r["class"] == "agree")
     else:
-        print("SKIP difftest unit: init guard (no compiler with -ftrivial-auto-var-init)")
+        skip("init guard (no compiler with -ftrivial-auto-var-init)")
 
     # --- The interpreter gets absolute corpus paths (it runs in a scratch directory).
     needs = script(d, "interp-needs-file", '[ -f "$1" ] || { echo "no such file: $1" >&2; exit 3; }\n'
@@ -1145,7 +1242,7 @@ def run(d):
         t("corpus: a clean program exiting 223 agrees under the sanitizer builds",
           difftest.classify(e223, cfgz, os.path.join(d, "w-223"))["class"] == "agree")
     else:
-        print("SKIP difftest unit: exit 223 under the sanitizer builds (no sanitizer here)")
+        skip("exit 223 under the sanitizer builds (no sanitizer here)")
 
     # --- Slice diagnostics: paths with spaces; the probe's rejection rule.
     sp = wfile("has space.c", "int f(int x) { return x; }\n")
@@ -1185,15 +1282,16 @@ def run(d):
     t("reducer: run --reduce skips slice-check-error", "slice-check-error" in difftest.NOT_REDUCIBLE)
 
     # --- A +voidptr case is reduced only under the real slice check: the
-    #     lexical check admits `*(int *)&x`, an identity cast the intake
-    #     refuses (#221).
+    #     lexical check admits `*(int *)(void *)(k ? &x : p)`, whose arms
+    #     the intake classifies differently and refuses (`slice.expr`).
     cfgv = difftest.Config(["gcc"], gen_slice.parse_features("+voidptr"), "small", 10, [], None, d)
     cdv = os.path.join(d, "case-voidptr")
     os.makedirs(cdv, exist_ok=True)
     with open(os.path.join(cdv, "meta.json"), "w") as f:
         json.dump({"config": cfgv.to_json(), "result": {"class": "cut-compile-fail"}}, f)
-    idc = wfile("idcast.c", "int x;\nint main(void) { return *(int *)&x; }\n")
-    t("lexical slice check: an identity pointer cast is admitted under +voidptr (why the next holds)",
+    idc = wfile("mixcast.c", "int x;\nint main(void) { int y = 0; int *p = &y; int k = x; "
+                "return *(int *)(void *)(k ? &x : p); }\n")
+    t("lexical slice check: a cast of a mixed-arm conditional is admitted under +voidptr (why the next holds)",
       difftest.membership(idc, cfgv)[0] == "in")
     t("reducer: a +voidptr case under the lexical check has no interestingness test",
       cfgv.lexical_unreducible() is not None
@@ -1230,11 +1328,11 @@ def run(d):
     t("reducer: a saved +voidptr case under the real slice check has an interestingness test",
       callable(difftest.make_checker(os.path.join(cdr, "meta.json"), d)))
     # Under a configured real check, membership asks that check, not the
-    # lexical one, also for +voidptr (a stub check refuses the identity
+    # lexical one, also for +voidptr (a stub check refuses the mixed-arm
     # cast the lexical check admits).
     saved_sc = harness.slice_check
     try:
-        harness.slice_check = lambda argv, src: ("out", "x") if "*(int *)&x" in open(src).read() else ("in", "")
+        harness.slice_check = lambda argv, src: ("out", "x") if "(k ? &x : p)" in open(src).read() else ("in", "")
         t("membership: a +voidptr candidate under the real check is judged by it",
           difftest.membership(idc, cfgvr)[0] == "out")
     finally:
@@ -1246,7 +1344,7 @@ def run(d):
     try:
         difftest.classify = lambda path, cfg, work, want=None: (
             seen.append(list(cfg.slice_argv or [])) or
-            {"class": "outside" if "*(int *)&x" in open(path).read() else want})
+            {"class": "outside" if "(k ? &x : p)" in open(path).read() else want})
         chk = difftest.make_checker(os.path.join(cdr, "meta.json"), d)
         rt = wfile("rt.c", "int x;\nint main(void) { return *(int *)(void *)&x; }\n")
         t("reducer: the saved +voidptr case's test passes the saved real check to classify",

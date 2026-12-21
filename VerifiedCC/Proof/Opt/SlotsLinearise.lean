@@ -52,6 +52,7 @@ def labSets : Lc.Stmt → List SlotId → List (Nat × List SlotId)
   | .block b, S | .loop b, S | .switch _ b, S => labSets b S
   | .scope ss b, S => labSets b (ss ++ S)
   | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ | .goto _ _, _ => []
+  | .dynAlloc .., _ | .dynFree _, _ | .dynExit .., _ | .alloca .., _ => []
 
 theorem labSets_labels : ∀ (s : Lc.Stmt) (S : List SlotId), (labSets s S).map (·.1) = s.labels
   | .label l b, S | .case l _ _ b, S | .dflt l b, S => by simp [labSets, Lc.Stmt.labels, labSets_labels b S]
@@ -59,6 +60,7 @@ theorem labSets_labels : ∀ (s : Lc.Stmt) (S : List SlotId), (labSets s S).map 
   | .block b, S | .loop b, S | .switch _ b, S => by simp [labSets, Lc.Stmt.labels, labSets_labels b S]
   | .scope ss b, S => by simp [labSets, Lc.Stmt.labels, labSets_labels b (ss ++ S)]
   | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ | .goto _ _, _ => rfl
+  | .dynAlloc .., _ | .dynFree _, _ | .dynExit .., _ | .alloca .., _ => rfl
 
 /-- A labelled statement found by `cands` has an entry of `labSets` with
 the slots of the scopes on its path. -/
@@ -501,7 +503,10 @@ theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params
     have hk' : TailOK S st.next (.free ss :: k.1, k.2) := ⟨hk.1, fun i hi' s hs' => by
       rcases List.mem_cons.1 hi' with rfl | hi'
       · exact hs.1 s hs'
-      · exact hk.2 i hi' s hs'⟩
+      · exact hk.2.1 i hi' s hs', fun i hi' => by
+      rcases List.mem_cons.1 hi' with rfl | hi'
+      · rfl
+      · exact hk.2.2.1 i hi', hk.2.2.2⟩
     have he' : EnvOK S st.next (.scope ss :: env) := ⟨fun l h => by
         rcases List.mem_cons.1 h with h | h
         · cases h
@@ -619,15 +624,15 @@ theorem lineariseFunc_disc {f : Lc.Func} (h : f.check = true) : FuncDisc (linear
     intro q hq x
     simp only [A₀, annOf, lookup_of_mem hkeys hq, Option.getD_some]
   have hi₀ := inv_start (f.slots.map (·.id)) f.body hp.labels hp.labelsLt hp.labelsAll
-  obtain ⟨A, -, hb, hd⟩ := go_disc (B := f.body) (F := lineariseFunc f) (N := N) (Q := []) (k := ([], .ret none))
+  obtain ⟨A, -, hb, hd⟩ := go_disc (B := f.body) (F := lineariseFunc f) (N := N) (Q := []) (k := ([], .ret none []))
     (A := A₀) (rfl : P = _) f.body (by simpa using hi₀)
     ⟨by simp [Cfg.Term.edges], by simp⟩ ⟨by simp, by simp⟩ hp.scopes hp.gotos (Nat.le_refl _) hso hB
     (fun q hq x => hB.lab q hq x) trivial (fun _ h => by cases h) (by simp [tailOk, Cfg.Term.edges])
-  obtain ⟨hi, hk, -⟩ := go_spec f.body (P := []) (env := []) (k := ([], .ret none))
+  obtain ⟨hi, hk, -⟩ := go_spec f.body (P := []) (env := []) (k := ([], .ret none []))
     (by simpa using hi₀) ⟨by simp [Cfg.Term.edges], by simp⟩ ⟨by simp, by simp⟩ hp.scopes hp.gotos
     (Nat.le_refl _)
   -- The entry block: the parameters.
-  let t := go f.body [] ([], .ret none) ⟨firstLabel f.body, []⟩
+  let t := go f.body [] ([], .ret none []) ⟨firstLabel f.body, []⟩
   let A' : Label → List SlotId := fun x => if x = t.2.next then P else A x
   have ha : Agree t.2.next A A' := fun x hx => by simp [A', Nat.ne_of_lt hx]
   refine ⟨A', ?_⟩

@@ -54,8 +54,10 @@ open VerifiedCC.IR VerifiedCC.Backend
 
 /-! ### The pipeline, stage by stage -/
 
-/-- The stages' functions of a unit: the lowered, linearised, SSA, after
-the middle-end passes at `o`, selected and prepared ones. -/
+/-- The stages' functions of a unit: the lowered, linearised (and
+pruned, `Cfg.prune`), SSA, after the middle-end passes at `o` (and the
+second prune), selected and prepared ones, as `compileWithPasses` has
+them. -/
 structure Stages where
   lc : Lc.Unit
   lin : Cfg.Unit
@@ -72,18 +74,19 @@ def stages (o : Opts) (p : LeanCFrontend.Ast.Program) : Except String Stages :=
   match lower p with
   | .error e => .error s!"not lowered: {reprStr e}"
   | .ok lc =>
-    let lin := linearise lc
+    let lin := IR.Cfg.prune (linearise lc)
     let s := ssa lin
     let r := Opt.run o s
-    let m := X64.selectFor o r.1
-    .ok { lc, lin, ssa := s, opt := r.1, counts := r.2, sel := m,
+    let g := IR.Cfg.prune r.1
+    let m := X64.selectFor o g
+    .ok { lc, lin, ssa := s, opt := g, counts := r.2, sel := m,
           ra := { m with funcs := m.funcs.map X64.Regalloc.func }, prep := X64.prepare m }
 
 def parse (src : String) : Except String LeanCFrontend.Ast.Program :=
   (Lc.LowerTests.parse src).map (Frontend.Slice.prune (fun _ => false))
 
 def optsAt (l : OptLevel) : Opts :=
-  { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic, optLevel := l }
+  { debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic, optLevel := l }
 
 def get {α : Type} (what : String) : Except String α → IO α
   | .ok a => pure a
@@ -444,19 +447,20 @@ def checkAligned : IO Unit := do
 
 /-! ### The corpus: alignment after every pass, and the same output -/
 
-/-- The pipeline of `compileWithPasses` (its checks included), with
-every position changed by `erL`, `erC` and `erM` after lowering,
-linearisation, SSA, the middle-end's result, selection and preparation
-(the last just before placement and emission). -/
+/-- The pipeline of `compileWithPasses` (its checks and its two prunes
+included), with every position changed by `erL`, `erC` and `erM` after
+lowering, linearisation and its prune, SSA, the middle-end's result
+after its prune, selection and preparation (the last just before
+placement and emission). -/
 def objWith (erL : Lc.Func → Lc.Func) (erC : Cfg.Func → Cfg.Func) (erM : X64.Mx.Func → X64.Mx.Func)
     (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj := do
   let lc ← lower p
   let lc := { lc with funcs := lc.funcs.map erL }
   checkLowered p lc
   let er : Cfg.Unit → Cfg.Unit := fun g => { g with funcs := g.funcs.map erC }
-  let g := er (ssa (er (linearise lc)))
+  let g := er (ssa (er (IR.Cfg.prune (linearise lc))))
   let r := Opt.run o g
-  let g := er r.1
+  let g := er (IR.Cfg.prune r.1)
   checkLinearised Backend.x64 g
   let m := X64.selectFor o g
   let m := { m with funcs := m.funcs.map erM }

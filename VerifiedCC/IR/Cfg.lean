@@ -49,9 +49,26 @@ inductive Inst where
   (indeterminate contents): the automatic objects of one scope, as `Lc`'s
   `scope` and the C semantics' block entry allocate them together. -/
   | alloc (slots : List SlotId)
-  /-- End the lifetimes of the current instances of `slots`, in order. -/
+  /-- End the lifetimes of the current live instances of `slots`, in
+  order: static or dynamic ones alike. -/
   | free (slots : List SlotId)
+  -- Milestone 9: variable length arrays and `alloca` (docs/design/VLA.md
+  -- section 4.2).
+  /-- A new instance of the dynamic slot `s` (`Func.dyns`) of
+  `vlaBytes n` bytes, as `Lc.Stmt.dynAlloc`: it becomes the slot's
+  current instance and goes at the front of the live list. -/
+  | dynAlloc (s : SlotId) (n : Expr .size)
+  /-- `x := __builtin_alloca(n)`, as `Lc.Stmt.alloca`: a new block of
+  `vlaBytes n` bytes, appended at the end of the live list, after the
+  parameters, so that successive `alloca` blocks die in allocation order
+  after everything else when the activation returns. -/
+  | alloca (x : Temp .ptr) (n : Expr .size)
   deriving Repr
+
+/-- A dynamic allocation (`dynAlloc`, `alloca`), of milestone 9. -/
+def Inst.isDyn : Inst → Bool
+  | .dynAlloc .. | .alloca .. => true
+  | _ => false
 
 /-- A jump to a block, with the arguments for its parameters. -/
 structure Edge where
@@ -69,8 +86,18 @@ inductive Term where
   every instance still allocated dies (its open scopes, innermost first,
   then its parameters), as a C return does: so a pointer to a local
   can be returned to the environment, exposing it, exactly as in C.
-  Linearisation therefore emits no `free` before a `ret`. -/
-  | ret (v : Option AExpr)
+  Linearisation therefore emits no `free` before a `ret`.
+
+  `first`: the dynamic slots whose instances die first, in order, before
+  the rest of the activation's instances (milestone 9, docs/design/VLA.md
+  section 4.2): the live instances of `first` die first, in order, then
+  the rest of the live instances in their order (`Step.retInternal`,
+  `Step.retOut`). Checked `Lc` input (`Lc.Ok` excludes the dynamic
+  forms) and the current source pipeline give `first = []`; a hand-built
+  dynamic `Lc` input can give a nonempty one, through `dynExitTail` on a
+  wrapped return. The flat semantics (`FStep`) steps only a `ret` with
+  `first = []`, and selection's `ShapeExtra` admits only such a `ret`. -/
+  | ret (v : Option AExpr) (first : List SlotId := [])
   /-- Trap (`Lc.Stmt.trap`): the program ends abnormally. -/
   | trap
   deriving Repr
@@ -85,6 +112,11 @@ structure Func where
   name : SymRef
   sig : Sig
   slots : List SlotDecl
+  /-- The tables interpreting the slots' types (`SlotDecl.type`): the
+  target and the function's unit's composite and enum tables. -/
+  tables : ObjTables := {}
+  /-- The dynamic slots (milestone 9), as `Lc.Func.dyns`. -/
+  dyns : List DynDecl := []
   /-- At entry the parameter slots are allocated and hold the arguments,
   as for `Lc`. -/
   params : List (SlotId × Sty)
@@ -118,6 +150,20 @@ def Func.abiParams (f : Func) : List AbiTy := abiTys (f.params.map (·.2)) f.sig
 
 @[simp] theorem Func.abiParams_ty (f : Func) : f.abiParams.map (·.ty) = f.params.map (·.2) := abiTys_ty _ _
 
+/-- How a foreign symbol is referred to: called directly (`call`, from a
+`call` reference), or its address named in an expression (`addr`, from a
+`sym` reference). They are kept apart because, on the supported PLT path,
+a direct call's relocation is what makes the linker give a shared-library
+function its PLT entry, and an address use need not (a direct call beside
+a foreign GOT use, which gives `.plt.got`, is a documented linker
+restriction: docs/design/LINKING.md). The middle end's `imports` rule
+(`Proof.Opt.Foreign`) is stated per kind, and so are the import
+witnesses a prune records (`Unit.imports`). -/
+inductive ForeignKind where
+  | call
+  | addr
+  deriving DecidableEq, Repr, Hashable
+
 structure Unit where
   target : String
   /-- Every symbol the unit declares or defines, in the C semantics'
@@ -139,6 +185,16 @@ structure Unit where
   (`Emit.undefVis`; one whose every use was discarded stays default).
   Nothing else reads it. -/
   visAttrs : List (String × Bool) := []
+  /-- **The import witnesses** (milestone 9, docs/design/VLA.md section
+  4.3; docs/design/OPT.md, *Imports are kept*): each (symbol, kind) pair
+  that only blocks a prune (`Cfg.prune`) removed referred to, and that the
+  unit does not define, so that the image keeps the relocation evidence
+  the source body gave it. The middle end's `imports` rule
+  (`Proof.Opt.Foreign`) counts them, so a later pass keeps them, and every
+  pass carries the field (`{ g with funcs := … }`). No semantics reads
+  it, and emission ignores it until milestone 9's PR 6a emits each as a
+  local stub with a reference of its kind. -/
+  imports : List (SymRef × ForeignKind) := []
   deriving Repr
 
 end VerifiedCC.IR.Cfg

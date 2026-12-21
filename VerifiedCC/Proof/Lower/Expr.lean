@@ -39,6 +39,9 @@ def sty : Ty → Sty
   | .void => .ptr
   -- Only a pointer's target, never a value's type (`Slice.Ty.arr`).
   | .arr _ _ => .ptr
+  -- Only a pointer's target or an array's element, never a value's type
+  -- (`Slice.Ty.flt`: a floating value's type is `Slice.QualType.flt?`'s).
+  | .flt _ => .ptr
 
 theorem slice_ty {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
     ∃ t qs w, q = .mk t qs w ∧ qs.volatile = false ∧ Slice.CType.slice? t = some τ := by
@@ -84,9 +87,15 @@ theorem slice_ne_arr {q : QualType} {t : Ty} {n : Nat} (h : Slice.QualType.slice
   obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
 
-/-- A pointer of the slice: to a structure or union, to `void`, or to a
-slice type or an array of a fixed, positive length of them
-(`Slice.QualType.elem?`). -/
+/-- A slice type is not a floating type (`Slice.Ty.flt`, only a pointee
+or an array's element, #869). -/
+theorem slice_ne_flt {q : QualType} {k : FloatKind} (h : Slice.QualType.slice? q = some (.flt k)) : False := by
+  obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
+  rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
+
+/-- A pointer of the slice: to a structure or union, to `void`, to a
+slice type, to an unqualified `float` or `double` (#869), or to an array
+of a fixed, positive length of them (`Slice.QualType.elem?`). -/
 theorem ptr_slice {q : QualType} {τ : Ty} (h : Slice.CType.slice? (.pointer q) = some τ) :
     (∃ c qs w, q = .mk (.composite c) qs w ∧ τ = .ptr (.comp c)) ∨
       (∃ qs w, q = .mk .void qs w ∧ τ = .ptr .void) ∨
@@ -258,6 +267,7 @@ theorem kindR_of_arithOk {k : ArithKind} {τ : Ty} (hk : Typed.arithOk k (some �
   | comp _ => simp [Typed.arithOk] at hk
   | void => simp [Typed.arithOk] at hk
   | arr _ _ => simp [Typed.arithOk] at hk
+  | flt _ => simp [Typed.arithOk] at hk
 
 /-- An operation is never performed in `_Bool` (`Typed.arithOk`). -/
 theorem arithOk_not_bool {k : ArithKind} {ik : IntKind} (hk : Typed.arithOk k (some (.int ik)) = true) :
@@ -410,10 +420,7 @@ theorem valOk_get {ty : QualType} {τ : Ty} {r : Option AExpr} (h : ValOk ty r)
 theorem sty_scalar (τ : Ty) : IsIntSty (sty τ) ∨ sty τ = .ptr := by
   cases τ
   · exact .inl ⟨_, _, rfl⟩
-  · exact .inr rfl
-  · exact .inr rfl
-  · exact .inr rfl
-  · exact .inr rfl
+  all_goals exact .inr rfl
 
 /-! ### The lowering's context agrees with the typing context -/
 
@@ -608,15 +615,17 @@ itself, `sizeof`, or the constant under an assignment conversion or a
 cast; each of type `size_t`, from 0 to 4096. -/
 theorem memcpyLen_shape {nd : ExprNode} {ty c l} {v : Int} (h : Slice.memcpyLen? (.mk nd ty c l) = some v) :
     (Slice.QualType.slice? ty = some (.int .ulong) ∧ 0 ≤ v ∧ v ≤ 4096) ∧
-    (nd = .intConst v ∨ (∃ t, ∃ n : Nat, nd = .sizeofType t n ∧ v = n) ∨
+    (nd = .intConst v ∨ (∃ t, ∃ n : Nat, ∃ e, nd = .sizeofType t n e ∧ v = n) ∨
       ∃ k ity ic il cf fe, nd = .conv k (.mk (.intConst v) ity ic il) cf fe ∧ (k = .assign ∨ k = .cast)) := by
   cases nd with
   | intConst w =>
     obtain ⟨rfl, hs⟩ := memcpySize_some (by simpa only [Slice.memcpyLen?] using h)
     exact ⟨hs, .inl rfl⟩
-  | sizeofType t n =>
-    obtain ⟨rfl, hs⟩ := memcpySize_some (by simpa only [Slice.memcpyLen?] using h)
-    exact ⟨hs, .inr (.inl ⟨t, n, rfl, rfl⟩)⟩
+  | sizeofType t n e =>
+    cases e
+    · obtain ⟨rfl, hs⟩ := memcpySize_some (by simpa only [Slice.memcpyLen?] using h)
+      exact ⟨hs, .inr (.inl ⟨t, n, false, rfl, rfl⟩)⟩
+    · simp [Slice.memcpyLen?] at h
   | conv k x cf fe =>
     obtain ⟨nd', ity, ic, il⟩ := x
     cases nd' with

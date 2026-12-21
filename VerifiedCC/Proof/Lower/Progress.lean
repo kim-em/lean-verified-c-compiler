@@ -80,7 +80,7 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
     obtain ⟨⟨bs, k'⟩, he⟩ := Option.isSome_iff_exists.1 h
     exact ⟨_, _, .exit he⟩
   | scope ss b =>
-    by_cases h : ∃ σ' m' bs, AllocSlots a.fn.slots a.slots m ss σ' m' bs
+    by_cases h : ∃ σ' m' bs, AllocSlots a.fn.slots (a.fn.tables.declTy a.unit) a.slots m ss σ' m' bs
     · obtain ⟨σ', m', bs, h⟩ := h; exact ⟨_, _, .scope h⟩
     · exact ⟨_, _, .scopeUB (hc (.scope ss b) (kflat K).1 rfl) h⟩
   | ret v =>
@@ -91,6 +91,19 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
       | none => exact ⟨_, _, .retSomeUB he⟩
       | some v => exact ⟨_, _, .retSome he⟩
   | trap => exact ⟨_, _, .trap⟩
+  | dynAlloc s n =>
+    obtain ⟨d, hd⟩ := Option.isSome_iff_exists.1 (show (dynDecl a.fn.dyns s).isSome from hc (.dynAlloc s n) (kflat K).1 rfl)
+    by_cases h : ∃ sz, n.eval (a.ctx us) a.temps = some (.int sz) ∧
+        ∃ pl, C.Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl
+    · obtain ⟨sz, h1, h2⟩ := h; exact ⟨_, _, .dynAlloc h1 hd h2⟩
+    · exact ⟨_, _, .dynAllocUB hd h⟩
+  | dynFree ss => exact (hc (.dynFree ss) (kflat K).1 rfl).elim
+  | dynExit ss j => exact (hc (.dynExit ss j) (kflat K).1 rfl).elim
+  | alloca x n =>
+    by_cases h : ∃ sz, n.eval (a.ctx us) a.temps = some (.int sz) ∧
+        ∃ pl, C.Mem.Consistent (allocDyn m sz (.object true)).1 pl
+    · obtain ⟨sz, h1, h2⟩ := h; exact ⟨_, _, .alloca h1 h2⟩
+    · exact ⟨_, _, .allocaUB h⟩
   | label => exact ⟨_, _, .labelS⟩
   | case => exact ⟨_, _, .caseS⟩
   | dflt => exact ⟨_, _, .dfltS⟩
@@ -121,7 +134,7 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
 /-- A returning activation: C goes wrong silently (`retNoreturnUB`,
 `retOutShareUB`), or C is stuck at the related state, or `Lc` steps. -/
 theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
-    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) :
+    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hd : a.resDest = none) :
     SilentBad (C.openLTS (srcL ps) E) (.ret v k a stk m, log) ∨
       (C.openLTS (srcL ps) E).Stuck (.ret v k a stk m, log) ∨ ∃ l t, Lc.Step us E log (.ret v K a' stk' m') l t := by
   -- Returning from a `_Noreturn` function is undefined (`Step.retNoreturnUB`).
@@ -136,7 +149,7 @@ theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
         v m₁ r) ∧ ¬ ∃ m₁ r m₃, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m
           a.fn.type.ret.ty.nonAtomic v m₁ r ∧ (m₁.freeAll k.scopes).ExposeClosure [v] m₃
   · obtain ⟨hne, hna, hto, hcl⟩ := hbad
-    exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨.retOutShareUB hne hna hto hcl, by simp⟩, .inl trivial⟩
+    exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨.retOutShareUB hne hd hna hto hcl, by simp⟩, .inl trivial⟩
   refine .inr ?_
   by_cases hin : ∃ dst k' a'' stk₀, stk' = .internal dst k' a'' :: stk₀
   · obtain ⟨dst, k', a'', stk₀, rfl⟩ := hin
@@ -160,7 +173,7 @@ theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
         cases hs' with
         | retInternal => exact hsk.notInternal hn _ _ _ _ _ rfl
         | retIndetUB => exact hsk.notInternal hn _ _ _ _ _ rfl
-        | retOut _ h₁ h₂ h₃ =>
+        | retOut _ _ h₁ h₂ h₃ =>
           rw [retTyR_nonAtomic hrt] at h₁
           have h₁' := (toAbiRetAt_c hrt h₁).ext m'.extDefs
           rw [hm] at h₁'
@@ -168,8 +181,10 @@ theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
           rw [freeAll_ext, hk] at h₂'
           exact hx ⟨_, _, _, _, h₁', h₂', h₃.ext m'.extDefs⟩
         | retNoreturnUB h => exact hnr h
-        | retOutShareUB hne' hna h₁ hcl => exact hbad ⟨hne', hna, h₁, hcl⟩
-        | retOutUB _ _ _ hno =>
+        | retOutShareUB hne' _ hna h₁ hcl => exact hbad ⟨hne', hna, h₁, hcl⟩
+        | retOutMem _ h | retOutMemMissing _ h | retOutMemShareUB _ h | retOutMemMissingShareUB _ h
+          | retOutMemGone _ h => exact nomatch hd.symm.trans h
+        | retOutUB _ _ _ _ hno =>
           obtain ⟨m₁, r, h⟩ := hr
           refine hno ⟨m₁.withExt m.extDefs, r, ?_⟩
           rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (h.ext _)
@@ -186,7 +201,7 @@ theorem wait_progress {stk' : List Lc.Frame} {m' : C.Mem} (hne : stk' ≠ []) :
 theorem ms_progress (hR : RetsOKAt fl ps)
     (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m mL code B a' → CodeOK a'.fn code B)
-    {i t s₁} (hms : MSAt EM ps us fl i t s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
+    {i t s₁} (hms : MSAt EM ps us fl i t s₁) (hinv : InvAt fl ps s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
     SilentBad (C.openLTS (srcL ps) E) (s₁, log) ∨ (C.openLTS (srcL ps) E).Stuck (s₁, log) ∨ t = .trapped ∨
       ∃ l t', Lc.Step us E log t l t' := by
   cases hms with
@@ -196,7 +211,7 @@ theorem ms_progress (hR : RetsOKAt fl ps)
     · exact .inr (.inr (.inr (h _ _ _ _ _ rfl rfl)))
   | expr hA hX _ hc => exact .inr (.inr (.inr (lc_stmt_step (hcode hA hX hc))))
   | ret hA hk hrv hs hdc hm =>
-    exact (ret_progress (i := i) hR (.ret hA hk hrv hs hdc hm)).imp_right (Or.imp_right .inr)
+    exact (ret_progress (i := i) hR (.ret hA hk hrv hs hdc hm) hinv.1.2.2.2).imp_right (Or.imp_right .inr)
   | @wait _ _ _ stk' => exact .inr (.inr (.inr (wait_progress fun h => hf (by subst h; trivial))))
   | halted => exact absurd trivial hf
   | trapped => exact .inr (.inr (.inl rfl))
@@ -207,10 +222,10 @@ theorem rel_progress (F : ExprFactsAt fl) {ps us} [Profiles ps] (hS : SettingAt 
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
       (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' := by
   obtain ⟨t, log⟩ := t
-  obtain ⟨hlog, hb | ⟨s₁, hs, hms, -⟩⟩ := h
+  obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv⟩⟩ := h
   · exact .inl hb
   · dsimp only at hlog; subst hlog
-    rcases ms_progress hS.rets (fun hA hX hc => F.codeOK hS hA hX hc) hms hf with hb | hst | rfl | ⟨l, t', ht⟩
+    rcases ms_progress hS.rets (fun hA hX hc => F.codeOK hS hA hX hc) hms hinv hf with hb | hst | rfl | ⟨l, t', ht⟩
     · obtain ⟨v, hv, hu⟩ := hb
       exact .inl ⟨v, hs.trans hv, hu⟩
     · exact .inr (.inl ⟨_, hs, hst⟩)

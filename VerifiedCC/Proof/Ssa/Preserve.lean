@@ -78,8 +78,18 @@ theorem mem_rwBody {N : Nat} {i' : Inst} : ∀ {σ : Env} {n : Nat} {is : List I
 theorem slots_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : (rwInst N σ n i).slots = i.slots := by
   cases i <;> rfl
 
+theorem allocSlots_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : (rwInst N σ n i).allocSlots = i.allocSlots := by
+  cases i <;> rfl
+
+theorem dynSlots_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : (rwInst N σ n i).dynSlots = i.dynSlots := by
+  cases i <;> rfl
+
+theorem first_rwTerm (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) (t : Term) :
+    (rwTerm N phi σ t).first = t.first := by
+  cases t <;> rfl
+
 theorem instSlots_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : instSlots (rwInst N σ n i) = instSlots i := by
-  cases i <;> simp [rwInst, instSlots, instrSlots_renI]
+  cases i <;> simp [rwInst, instSlots, instrSlots_renI, exprSlots_renE]
 
 theorem instExtra_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : instExtra (rwInst N σ n i) = instExtra i := by
   cases i <;> simp [rwInst, instExtra, scaleOkB_renI, sigOk_renI]
@@ -124,7 +134,7 @@ theorem termExtra_rwTerm (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) (t
 theorem retTypedB_rwTerm (fn : Func) (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) (t : Term) :
     retTypedB fn (rwTerm N phi σ t) = retTypedB fn t := by
   cases t with
-  | ret v => rcases v with _ | _ <;> rfl
+  | ret v _ => rcases v with _ | _ <;> rfl
   | _ => rfl
 
 /-! ### `Ssa.pre` -/
@@ -151,7 +161,10 @@ theorem pre_ok {f : Func} (hf : FuncOk f) : FuncOk (pre f) := by
     fun _ _ h => mem_pre_blocks h
   have hedge : ∀ e, EdgeOk f e → EdgeOk (pre f) e := by
     rintro e ⟨blk, hb, hp⟩; exact ⟨blk, pre_block hb, hp⟩
-  refine ⟨labels_pre hf.labels, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have hds : (pre f).dynIds = f.dynIds := by unfold pre; split <;> rfl
+  have hsl : (pre f).slotIds = f.slotIds := by unfold pre; split <;> rfl
+  refine ⟨labels_pre hf.labels, ?_, ?_, ?_, by rw [hds]; exact hf.dynIds, by rw [hds, hsl]; exact hf.disjoint,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rcases pre_entry heb with he | ⟨_, hb, _⟩
     · exact ⟨eb, he ▸ pre_block heb, hebp⟩
     · exact ⟨_, hb, rfl⟩
@@ -167,8 +180,23 @@ theorem pre_ok {f : Func} (hf : FuncOk f) : FuncOk (pre f) := by
     have : (pre f).slotIds = f.slotIds := by unfold pre; split <;> rfl
     rw [this]
     rcases hpre l b hb with hb | rfl
-    · exact hf.slots l b hb i hi s hs
+    · rw [hds]; exact hf.slots l b hb i hi s hs
     · simp [entryBlock] at hi
+  · intro l b hb i hi s hs
+    rw [hds]
+    rcases hpre l b hb with hb | rfl
+    · exact hf.allocs l b hb i hi s hs
+    · simp [entryBlock] at hi
+  · intro l b hb i hi s hs
+    rw [hds]
+    rcases hpre l b hb with hb | rfl
+    · exact hf.dynAllocs l b hb i hi s hs
+    · simp [entryBlock] at hi
+  · intro l b hb s hs
+    rw [hds]
+    rcases hpre l b hb with hb | rfl
+    · exact hf.firsts l b hb s hs
+    · simp [entryBlock] at hs
   · have : (pre f).params = f.params := by unfold pre; split <;> rfl
     have h2 : (pre f).slotIds = f.slotIds := by unfold pre; split <;> rfl
     rw [this, h2]; exact hf.params
@@ -209,7 +237,10 @@ theorem func_ok {f : Func} (hf : FuncOk f) : FuncOk (func f) := by
     have hc := cf_ok h
     have hsl : (func f).slotIds = f.slotIds := rfl
     have hpsl : (pre f).slotIds = f.slotIds := by unfold pre; split <;> rfl
-    refine ⟨?_, ?_, ?_, ?_, ?_, hf.params, hf.paramsNodup, hf.sig⟩
+    have hds : (func f).dynIds = (pre f).dynIds := by
+      rw [show (func f).dynIds = f.dynIds from rfl]; unfold pre; split <;> rfl
+    refine ⟨?_, ?_, ?_, ?_, by rw [hds]; exact hp.dynIds, by rw [hds, hsl, ← hpsl]; exact hp.disjoint, ?_, ?_, ?_, ?_,
+      hf.params, hf.paramsNodup, hf.sig⟩
     · rw [func_labels f h]; exact hp.labels
     · obtain ⟨eb, heb, hebp⟩ := hp.entry
       refine ⟨_, by rw [func_entry h, func_block h, heb]; rfl, ?_⟩
@@ -227,8 +258,25 @@ theorem func_ok {f : Func} (hf : FuncOk f) : FuncOk (func f) := by
       obtain ⟨b, hb', rfl⟩ := mem_func_blocks' h hb
       obtain ⟨i, hi', σ, n, rfl⟩ := mem_rwBody hi
       rw [slots_rwInst] at hs
-      rw [hsl, ← hpsl]
+      rw [hsl, ← hpsl, hds]
       exact hp.slots _ b hb' i hi' s hs
+    · intro l blk hb i hi s hs
+      obtain ⟨b, hb', rfl⟩ := mem_func_blocks' h hb
+      obtain ⟨i, hi', σ, n, rfl⟩ := mem_rwBody hi
+      rw [allocSlots_rwInst] at hs
+      rw [hds]
+      exact hp.allocs _ b hb' i hi' s hs
+    · intro l blk hb i hi s hs
+      obtain ⟨b, hb', rfl⟩ := mem_func_blocks' h hb
+      obtain ⟨i, hi', σ, n, rfl⟩ := mem_rwBody hi
+      rw [dynSlots_rwInst] at hs
+      rw [hds]
+      exact hp.dynAllocs _ b hb' i hi' s hs
+    · intro l blk hb s hs
+      obtain ⟨b, hb', rfl⟩ := mem_func_blocks' h hb
+      simp only [rwBlock, first_rwTerm] at hs
+      rw [hds]
+      exact hp.firsts _ b hb' s hs
 
 /-- **Construction keeps a unit well formed.** -/
 theorem ssa_ok {g : Cfg.Unit} (h : Cfg.Ok g) : Cfg.Ok (ssa g) := by
@@ -311,7 +359,7 @@ theorem ssa_shapeExtra {g : Cfg.Unit} (h : ShapeExtra g) : ShapeExtra (ssa g) :=
     | false => rw [func_not_ok hk]; exact h.funcs f hf
     | true =>
       have hfx := h.funcs f hf
-      refine ⟨?_, ?_, ?_⟩
+      refine ⟨?_, ?_, ?_, ?_⟩
       · intro lb hlb i hi
         obtain ⟨b, hb, e⟩ := mem_func_blocks hk hlb
         rw [e] at hi
@@ -328,6 +376,7 @@ theorem ssa_shapeExtra {g : Cfg.Unit} (h : ShapeExtra g) : ShapeExtra (ssa g) :=
         simp only [Bool.and_eq_true] at this
         exact this.2
       · exact hfx.params
+      · exact hfx.dyns
 
 /-- **Construction keeps `progExtra`.** -/
 theorem ssa_progExtra {g : Cfg.Unit} (h : progExtra g = true) : progExtra (ssa g) = true := by

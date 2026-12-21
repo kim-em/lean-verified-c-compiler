@@ -39,6 +39,30 @@ inductive RefusalCode where
   a name this unit declares hidden and does not define, or that GCC at -O0 may
   emit with assembly or a reference to a name with external linkage. -/
   | hiddenSysdef
+  /-- GNU `__alignof__` of an expression that may designate a function
+  declared `aligned` above 1, which the pinned frontend folds to 1 when it
+  does (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
+  | alignofFunction
+  /-- GNU `__alignof__` of an indirection through a cast of an assignment's
+  result, which the pinned frontend may fold to a value other than GCC's
+  (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
+  | alignofAssign
+  /-- A statement expression whose last block item may be a declaration
+  GCC skips, in an operand whose type is observed (`sizeof`, an alignof,
+  `typeof`, `_Generic`), which the pinned frontend types `void`
+  (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
+  | stmtExprDecl
+  /-- A statement expression that ends in an attribute statement after an
+  expression statement, in an operand whose type is observed, which the
+  pinned frontend types as the expression, where GCC gives `void`
+  (`Driver.GnuFold`, issue #997). Lifted with the frontend's fix. -/
+  | stmtExprAttr
+  /-- A GNU `__alignof__` or `__alignof` whose operand has a comma
+  (`Driver.AlignofComma`): the pinned frontend folds the alignment of a
+  comma expression from its right operand only, where GCC gives another
+  value. A temporary guard, broader than the defect, until the frontend
+  fix lands. -/
+  | alignofComma
   deriving DecidableEq, Repr
 
 /-- The code's name, printed after `driver.` (`[driver.NAME]`). -/
@@ -50,6 +74,11 @@ def RefusalCode.name : RefusalCode → String
   | .visibility => "visibility"
   | .hiddenLibrary => "hidden-library"
   | .hiddenSysdef => "hidden-sysdef"
+  | .alignofFunction => "alignof-function"
+  | .alignofAssign => "alignof-assign"
+  | .stmtExprDecl => "stmt-expr-decl"
+  | .stmtExprAttr => "stmt-expr-attr"
+  | .alignofComma => "alignof-comma"
 
 /-- The refusal `lean-cc: LOC: BEFOREoutside the verified subsetAFTER
 [driver.CODE]`, for the file or position `loc`. -/

@@ -35,7 +35,7 @@ sources*):
 |---|---|---|
 | System V AMD64 psABI | the pinned commit `e1ce0983` of `docs/SOURCES.md`, its program-property section | `GNU_PROPERTY_X86_FEATURE_1_AND` and its IBT and SHSTK bits (C1c, C2a, C2b) |
 | Intel SDM | Vol. 1, order number 253665-093US, and Vol. 2 (combined), 325383-093US (September 2026); Vol. 1's *Control-flow Enforcement Technology* chapter and Vol. 2's `ENDBR64`, `CALL`, `RET`, `JMP` | what IBT tracks and what a shadow stack checks (section 3, CET) |
-| DWARF 5 | as recorded | line programs, location lists, expressions, compilation units (D1b2, D1b3, D2) |
+| DWARF 5 | as recorded | line programs, location lists, expressions, compilation units (D1b2, D1b3a, D1b3b, D2) |
 | DWARF 4 | DWARF Debugging Information Format, Version 4 (June 10, 2010) | `.debug_loc` location lists, for `-gdwarf-4` (D2e1) |
 | GCC manual | 11.5, *Instrumentation Options*, *Debugging Options*, *x86 Options*, *Common Predefined Macros*, *Object Size Checking*; and 14.2 for `__FILE_NAME__` and `__builtin_dynamic_object_size` (both added in GCC 12) | the options' meaning and the macros they define, compared with the host gcc 11.5 (and the installed gcc 14.2.1, `gcc14-14.2.1-7.amzn2023.0.3`, for those two) as black boxes |
 | GNU binutils | 2.41 (`as` and `ld` manuals: `-mx86-used-note`, `-z ibt`, `-z shstk`, `-z cet-report`) | how the assembler writes the property note and how the linker merges it |
@@ -75,9 +75,9 @@ item 7 (zero validator rejections) applies to the location validator.
 The verified backend emits absolute-form CFI for every function within
 its limits (no CFI for a frame whose CFA offset reaches `2 ^ 31`, or for
 code that might reach `2 ^ 31` bytes; ledger 97), independently of the
-debug settings and of the unwind-table flags. (The driver compiles C
-today only at debug level zero: `-g1` and above stop before emission,
-below.) The object model passes over CFI
+debug settings and of the unwind-table flags. (Before D1b3a the driver
+compiled C only at debug level zero, `-g1` and above stopping before
+emission; since D1b3a levels 1 and 2 compile, with line rows.) The object model passes over CFI
 directives (`itemsModel`, trusted, #637), so every theorem is unchanged
 by them; `Emit.total` proves the directives well nested (`CfiOk`,
 `cfiNested`). The rows themselves are unverified metadata outside the
@@ -145,16 +145,22 @@ and for the companion's hardening checkers (below).
 `-fcf-protection=check` (and any other `-fcf-protection=` spelling but
 `=none`) reaches `classifyF`'s `cf-protection=` prefix case and gets the
 same milestone 11 diagnostic (`whyHardening`); code generation at an
-effective debug level above 0, as a setting the verified backend does
-not honour (`Build.verifiedUnhonoured`): the `-g` flags themselves are
+effective debug level above 0, as a setting the verified backend did
+not honour (`Build.verifiedUnhonoured`; since D1b3a, only level 3, and
+at a level above 0 the positive `-g` modifiers; D1b3a also refused
+`-fdebug-prefix-map=` there, which D1b3b honours): the `-g` flags themselves are
 parsed, `-fsyntax-only -g1` passes, and so does `-c -gdwarf-4 -g0`,
 whose effective level is 0; and, when the driver compiles or checks C
 (`-fsyntax-only`, `-c`, `-S`, linking), `-ffile-prefix-map=` and
 `-fmacro-prefix-map=` (issue #19: the frontend's preprocessor does not
 apply them), which `-E`, `-M` and `-MM` keep through the host
-preprocessor. It accepts `-fno-stack-protector`, `-fcf-protection=none`
-and `-fdebug-prefix-map=`, none of which changes verified C emission
-today (no protection is ever on, and no debug paths are emitted); for
+preprocessor. It accepts `-fno-stack-protector` and
+`-fcf-protection=none`, neither of which changes verified C emission
+(no protection is ever on), and `-fdebug-prefix-map=`, which before
+D1b3a changed nothing (no debug paths were emitted) and which D1b3a
+accepted for C code generation only at level 0; since D1b3b, at a debug
+level above 0, it maps the names C code generation writes (D1b3b,
+below). For
 user assembly (`.S`, `.s`) the driver forwards these flags and the debug
 modifiers to GCC, where they act (`-c -g -fdebug-prefix-map=OLD=NEW
 main.S` can change the emitted paths).
@@ -177,7 +183,10 @@ drops empty parts; GNU `as` 2.41 still writes empty `.text`, `.data` and
 `.bss` section headers, so a unit without code is told by content, not
 by the headers). The ELF object also carries metadata outside the
 model's sections: the unit note `.note.vcc.unit`, `.note.GNU-stack`, and
-an `.eh_frame` when some function gets CFI. The compiler writes no property note. On the build hosts
+an `.eh_frame` when some function gets CFI, and, for a unit with code at
+a debug level above 0 (since D1b3a), the DWARF sections GNU `as` writes from the line rows
+(`.debug_line`, `.debug_info`, `.debug_abbrev`, `.debug_aranges`, their
+string sections and relocations). The compiler writes no property note. On the build hosts
 (binutils 2.41), `as` adds a `.note.gnu.property` with only the "x86 ISA
 used" and "x86 feature used" properties (it omits the note under
 `-mx86-used-note=no`, and an assembler other than the host's, as for
@@ -403,23 +412,26 @@ metadata that assumption does not cover.
     (`[guardLo, stackLo)`) and the next instruction is ours and its
     step from the new state is a fault at an address in the guard; a
     step that faults is terminal and no `%rsp` is claimed for it. This
-    state-local form is for the static forms. A dynamic frame's restore
-    reloads `%rsp` from a saved mark, or, in the epilogue, from the
-    frame anchor `%rbp`, either of which a state with `%rsp` in the
-    stack and the guard unmapped can hold below the guard (a function
-    with only `alloca` allocations has no saved mark, and its epilogue
-    restores from `%rbp`), so for S2b's dynamic forms the single-step
-    statement adds an invariant as a premise (each restore's operand
-    holds the live mark or the current frame's anchor, whichever it
-    restores from, and that lies in the modelled stack; and a probe
-    loop's state is the allocation sequence's), established along
-    related reachable states; the
-    whole-execution form below carries it by reachability. (With
+    state-local form is for the static forms and for S2b's protected
+    dynamic sequences, whose dynamic reservations and releases are page
+    steps; their other `%rsp` writes are the static prologue's and
+    epilogue's forms (a partial step included), `push`/`pop %rbp`, calls
+    and `ret` (section 5, S2b). The anchor's `push %rbp` and `pop %rbp`
+    satisfy neither of today's `RspSafe` and `GrowStep` classes, so S2b
+    extends `StackProbed`'s classifier, its agreement proof and its
+    frontier proof to them. A default dynamic frame's restore reloads `%rsp` from a
+    saved mark, which a state with `%rsp` in the stack and the guard
+    unmapped can hold below the guard, so the state-local form does not
+    cover it, and a unit using it under `-fstack-clash-protection` is
+    refused (S2b). (With
     `%rsp ≤ top ≤ 2 ^ 47`, an `add` of a nonnegative 64-bit immediate
-    cannot wrap, at equality too.) The whole-execution form: on a covered
-    execution, whose related states keep `%rsp` in the modelled stack,
-    compiled code never moves `%rsp` below the guard without faulting in
-    it. S1b2 (#854) proves the state-local form (`StackFrontierStatement`,
+    cannot wrap, at equality too.) The whole-execution form: on every
+    execution from the valid entry and stack premises, for every step at an instruction of a covered section (a unit compiled with the flag or without a dynamic allocation) from a state whose `%rsp` is below `2 ^ 62`, compiled code never moves `%rsp` below the
+    guard without faulting in it, with no source premise, for a step whose incoming `%rsp` is
+    at least `stackLo` (the state-local form's premise: a covered step that starts in the guard,
+    reached from an uncovered section, can end below it while still satisfying S2b's clauses); an unprotected
+    dynamic unit's saved-mark restore is outside that scope (section 5,
+    S2b). S1b2 (#854) proves the state-local form (`StackFrontierStatement`,
     with CodeAt and the unmapped guard as premises). The whole-execution
     form, with those derived from LinkedFrom/LinkLoaded, is deferred to
     S2b's reachability work. Proved: `StackProbed` code satisfies `StackFrontier` (with a
@@ -734,7 +746,7 @@ metadata that assumption does not cover.
   it does over CFI (`itemsModel`; the file table `Program.files` is a
   field of the program, not an item, and is not in the model). The line
   rows are unverified metadata.
-- **Variable locations** (pending Q11). Trusted (D2a): the meaning of
+- **Variable locations** (Q11 ruled (a), section 9). Trusted (D2a): the meaning of
   the DWARF subset claimed, an interpreter over a machine state of the
   location forms the validator accepts (a register, `DW_OP_reg*`; an
   `%rsp`-relative slot, `DW_OP_breg7`; `DW_OP_piece` composites over
@@ -764,11 +776,11 @@ metadata that assumption does not cover.
 
 | Dependency | Needed by | State |
 |---|---|---|
-| milestone 9, VLAs and `alloca`: their C semantics and the IR and lowering of the allocation | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a; P4 (the protector for functions with dynamic allocations, after that slice) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice not started |
+| milestone 9, VLAs and `alloca`: their C semantics, the IR and the backend's allocation forms (`Mx`'s VLA and `alloca` allocations; S2a works on hand-built `Mx` and does not wait for the lowering, PRs 2, 3 and 7c-2) | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a and milestone 9's VLA admission (7b), whose driver refusal under `-fstack-clash-protection` (7a's gate) it lifts, adding the linked-execution guarantee of §5 S2b; 7b's intake refusals (`slice.vla-volatile` and the rest) stay, and the section-wide premises are relaxed from `¬ hasDynAlloc` to "protected, or no dynamic allocation"; P3, through 7a's AST predicate; P4 (the protector for functions with dynamic allocations, after P3 and milestone 9's VLA admission, 7b in docs/design/VLA.md, covering every dynamic form the back end has, the `alloca` ones included) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice designed in docs/design/VLA.md (its PR sequence, section 10): the IR and lowering not started; 7a (the setting, its replay and the gate, vacuous for every compiled body, #880's `sharedFunctions` case aside) landed (#879) |
 | milestone 4, by-value structure and union returns through the intake (the ABI slice; `Slice.checkFunType` refuses them today) | P3's end-to-end aggregate-return fixture | not started |
 | milestone 4, the builtins slice (object sizes through the intake) | F1 discharges its object-size part itself | semantics merged (builtins2); intake refuses `slice.builtin`; no owner |
 | glibc's fortify wrappers through the intake and lowering (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`, macro forms, redirected aliases, `__builtin_constant_p` paths; F2a's inventory) | F2 | the frontend elaborates them; the C semantics and the intake limit them |
-| milestone 14's line-table deliverable (no issue yet): owned by milestone 14, implemented here by D1b1–D1b4 on its behalf, its Meson `-g` exit attached to D1b3 | D2, which needs D1b3's lines and compilation unit | in progress: D1b1 (positions through the passes, #902) and D1b2 (the rows and the file table, which `lean-cc` does not ask for yet) implemented; D1b3 (`-g` in the driver, records and replay) and D1b4 (statement positions) not started |
+| milestone 14's line-table deliverable (no issue yet): owned by milestone 14, implemented here by D1b1–D1b4 on its behalf, its Meson `-g` exit attached to D1b3a | D2, which needs D1b3's lines and compilation unit | in progress: D1b1 (positions through the passes, #902) and D1b2 (the rows and the file table, #921) implemented; D1b3a (`-g` in the driver, records and replay) implemented; D1b3b-i (prefix maps, the compilation directory) implemented; D1b3b-ii (the read-back, `Driver.DebugRead`; compressed sections refused, #990) implemented; D1b4 (statement positions) not started |
 | milestone 8, optimisation passes and inlining | D2g, D2h | in progress |
 | lean-verified-asm: CET bits chosen independently (IBT only, SHSTK only, both), for units with and without code (section 8) | C1c | not requested |
 | lean-verified-asm: SHSTK acceptance of the backend's branch, conditional-branch and register-call shapes and of its references to non-entry code labels (section 8) | C2a (needed whichever branch shape it uses) | not requested |
@@ -846,9 +858,14 @@ design note before its first PR*.
   The PLAN.md note is Kim's: the coordinator removes it through a PLAN
   PR when S1b2 merges. The flag stays recorded and changes no code
   (every frame is probed).
-- **S2a. Dynamic allocations, the code.** Part of milestone 9's VLA and
+- **S2a. Dynamic allocations, the code.** (S1a's raw lemmas stay true:
+  6a keeps the static raw builders they state, or adds their
+  no-dynamic premise when a raw builder first emits a dynamic sequence;
+  VLA.md section 7.) Part of milestone 9's VLA and
   `alloca` compiler slice (its allocation sequence), after their C
-  semantics, IR and lowering; not TRUSTED. Its allocation sequence probes every page,
+  semantics, the IR and the backend's allocation forms (VLA.md PRs 1,
+  4a, 4b and 5; not the lowering, since S2a works on hand-built `Mx`);
+  not TRUSTED. Its allocation sequence probes every page,
   and the slice proves the dynamic outcome itself (size and alignment
   arithmetic, exact-page boundaries, a request the source semantics
   allocates (`Step.vlaAllocV` and the `alloca` rule, whose fresh block
@@ -865,36 +882,57 @@ design note before its first PR*.
   allocated after a VLA's declaration (docs/C-SEMANTICS.md's model
   choice), so restoring a VLA's saved stack mark must not release a
   live `alloca` allocation; `alloca_survives_break` and the mixed
-  VLA/`alloca` case are its witnesses), which the companion's fitting-reservation theorem does
-  not give. S2a keeps to emission and proofs, and keeps its dynamic
+  VLA/`alloca` case, `alloca_after_vla_exit`, are the source
+  semantics' witnesses), which the companion's fitting-reservation theorem does
+  not give. The intake refuses the mixed case (`slice.vla-alloca`,
+  docs/design/VLA.md section 3.2: no `alloca` the AST keeps runs while a
+  VLA of the same activation is live; one in `__builtin_expect`'s dropped
+  hint runs nowhere, #358's route). S2a's emission theorem covers hand-built
+  `Mx` too, so the rule that a VLA's release frees no `alloca` block
+  comes from `Mx`'s own semantics, in which a release crossing a live
+  `alloca` entry is undefined (VLA.md section 4.5); the compiler's
+  checker `Cfg.DynOk` (VLA.md section 4.3), which states the refusal on
+  the IR, is what lets selection prove the stronger fact that each
+  compiled release names exactly the intended VLA segment. For the compiler the mixed
+  case is a rejection fixture, and the positive witness is an `alloca`
+  allocated before a VLA that survives the VLA's release (VLA.md
+  section 7). S2a keeps to emission and proofs, and keeps its dynamic
   sequences behind an entry point `emit` does not call: S1a's landed
   `emit_stackProbed` quantifies over every successful `emit` on an
-  `Mx.Unit`, below the C intake, so a dynamic restore reachable from
-  `emit` would falsify it (and S1b2's `emit` corollary) before any C
-  source is admitted. The admission PR below is the one that makes them
-  reachable from `emit`, and it adds a no-dynamic-frame premise on the
-  `Mx.Unit` to `emit_stackProbed` and S1b2's `emit` corollary as well
-  (they have no C AST to state `hasDynAlloc` of), with the lowering fact
-  that a unit without a dynamic allocation lowers to one without a
-  dynamic frame. Admitting a dynamic
-  allocation (lifting the driver profile's VLA refusal and the intake's
-  `slice.vla`, or the frontend's `__builtin_alloca` refusal) changes
-  the trusted intake, so it is milestone 9's separately marked TRUSTED
-  PR (7b), after S2a and S1b2. The refusal of a unit with a dynamic
-  allocation under `-fstack-clash-protection`, which is what establishes
-  the static premise below for every unit the flag covers, landed early
-  in milestone 9's 7a (vacuous for every compiled body; an unchecked
-  inline definition in `sharedFunctions`, #880, which frozen compilation
-  and a supplied AST record of either producer can carry, is the one
-  case it refuses today), with the recording of the setting
-  (below); 7b now only wires it to the allocations it admits (it keeps
-  the gate, which the lifted refusals no longer anticipate) and adds the
-  no-dynamic-allocation premise. The refusal is a driver gate
-  (`CUnit.dynAllocGate`: trusted driver code, re-run on replay from the
-  recorded setting) of the AST predicate `VerifiedCC.C.hasDynAlloc`
-  (`VerifiedCCSpec/C/Vla.lean`: a `Stmt.vlaAlloc` or a recognised
-  `__builtin_alloca` call, `IsAlloca`, anywhere in the unit; 7c retargets
-  the `alloca` case to lean-c-frontend#365's node), not a refusal inside `compileObj`:
+  `Mx.Unit` under an assignment satisfying `RegsOk`, below the C intake, so a dynamic restore reachable from
+  `emit` would falsify it on hand-built
+  `Mx` before any C source is admitted. S1b2's `compileObj_stackFrontier` (built from
+  `compileObj_stackProbed`) becomes false only when the intake admits a
+  dynamic form, since until then no compiled output has one. The two
+  premises thus become necessary at different points, and 7b adds both
+  together. Milestone 9's TRUSTED VLA admission PR (7b,
+  docs/design/VLA.md sections 7 and 10), after S2a and S1b2, is the one
+  that makes them reachable from `emit`, for every dynamic `Mx` form,
+  the `alloca` ones included (`emit` takes any `Mx.Unit`), and it adds
+  the premises once: the no-dynamic-allocation premise (`¬ hasDynAlloc`)
+  to `compileObj_stackProbed` and S1b2's guarantee, and a no-dynamic-frame
+  premise on the `Mx.Unit` to S1a's `emit_stackProbed` (the only
+  landed theorem over every successful `emit`, which has no C AST to
+  state `hasDynAlloc` of; S1b2 shipped the state-local
+  `frontier_of_probed` and the C-level `compileObj_stackFrontier`, and
+  no `emit` corollary), with the
+  lowering fact that a unit without a dynamic allocation lowers to one
+  without a dynamic frame. Source admission
+  changes the trusted intake and is split: 7b admits VLAs (lifting the
+  driver profile's VLA refusal and the intake's `slice.vla`), and the
+  later TRUSTED 7c admits `alloca` (the frontend's `__builtin_alloca`
+  node), with no further change to the emitter or the premises. The refusal of a unit with a dynamic allocation
+  under `-fstack-clash-protection` landed before it in milestone 9's
+  TRUSTED 7a (#879), vacuous for every compiled body (what it refuses
+  today is an unchecked inline body in `sharedFunctions`, #880, which
+  frozen compilation and a supplied AST record of either producer can
+  carry, holding a VLA allocation or an embedder `__builtin_alloca`
+  call with `allocaDecl`); it is what establishes the static
+  premise below for every unit the flag covers. The refusal is a driver
+  gate (`CUnit.dynAllocGate`: trusted driver code, re-run on replay from
+  the recorded setting) of the AST predicate `VerifiedCC.C.hasDynAlloc`
+  (`VerifiedCCSpec/C/Vla.lean`; 7c-1 retargets its `alloca` case to
+  lean-c-frontend#365's node), not a refusal inside `compileObj`:
   both totality formulations use the AST-only `Accepted` predicate, and
   `TotalStatement` asks for compilation under every valid `Opts` once it
   holds, so an option-dependent refusal in the compiler would falsify
@@ -902,48 +940,139 @@ design note before its first PR*.
   leaves them and `Correctness.lean`'s text unchanged. The stack
   guarantee is connected to the gate through its no-dynamic-allocation
   premise, which the gate establishes for every unit it lets through
-  under the flag. 7a records the effective setting in both notes
-  (`UnitRecord.Record.stackClash`, format `vcc-unit-6`;
+  under the flag. 7a (landed, #879) records the effective setting in
+  both notes (`UnitRecord.Record.stackClash`, format `vcc-unit-6`, since
+  D1b3a `vcc-unit-7`, since D1b3b `vcc-unit-8`;
   `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and in the AST record
   (`config.codegen.stackClashProtection`), and reconstructs it on replay
   (`replayDriverOptions`; `AstRecord.stackClashOf` for the AST records
   and the frozen replays, `CheckImage.replaySidecar`), so that the
   compile path, record replay, the checked link and a standalone image
   check from the image's notes or AST records all re-check the refusal
-  from the recorded setting (a standalone check of explicit sources,
-  `--check-image --c-unit`, runs it under the flags given instead, which
-  its caller supplies as the image was compiled); a note of an earlier
-  format, which has no field for the setting, is refused by name on every
-  path that decodes the note for replay, and a current-format note
-  lacking the field is malformed and refused as such, so no unit is
-  replayed without the setting. (An unchecked hosted link, which only
-  inventories the notes, does not decode them and gives no
-  guarantee.) The static theorems quantify over every
+  from the recorded setting; a standalone check of explicit sources,
+  `--check-image --c-unit`, accepts the flag and runs the gate under
+  the flags given, which its caller supplies as the image was compiled
+  (one setting for every C unit, `cUnitOptions`, so an image whose
+  dynamic units differ in the setting is checked through its notes or
+  AST records, documented as such in S2b)
+  (a test, once 7b admits the source: a VLA unit checked there with the
+  flag, refused by the gate). `-fno-builtin-alloca` is not in that
+  path's allowlist (`CheckImage.frontendArg`), so 7c's setting runs
+  there with its default (the builtin), documented in DRIVER.md, with a
+  test that the flag gets the option-refusal diagnostic, distinct from
+  the gate's. A note of an earlier format is refused by name on every
+  path that decodes it for replay, and a current-format note lacking
+  the field is malformed and refused, so no unit is replayed without
+  the setting. The static theorems quantify over every
   `compileObj` code section, and a dynamic frame (which restores `%rsp`
-  from a saved mark) is outside `StackProbed`, so from that admission PR
-  until S2b, S1a's `compileObj_stackProbed` and S1b2's guarantee carry
+  from a saved mark) is outside `StackProbed`, so from 7b
+  on, S1a's `compileObj_stackProbed` and S1b2's section-wide guarantee carry
   the premise that the unit has no dynamic allocation (`¬ hasDynAlloc`),
-  and `emit_stackProbed` and S1b2's `emit` corollary, which quantify over
+  and S1a's `emit_stackProbed`, which quantifies over
   an `Mx.Unit`, the premise that it has no dynamic frame, connected to
-  the first by lowering: the admission PR
+  the first by lowering (S2b relaxes both to "protected, or no dynamic
+  allocation", its page-step sequences, with `StackProbed`'s classifier and
+  frontier proof extended to the anchor's `push %rbp` and `pop %rbp`,
+  making protected dynamic code `StackProbed`, and adds its own linked-execution statement; the premise changes
+  `StackFrontierStatement`'s dependencies, so 7b updates its golden
+  file under `tests/statement-deps/` and runs the statement-dependency
+  check, S2b's relaxation updates it again, and S2b adds its new statement to
+  `scripts/main-statements.txt` with its golden file and its
+  `main-proved.txt` row; more generally each trusted PR or repin of
+  milestone 9 updates, in itself, the golden files of every statement
+  whose tracked dependencies it changes and runs the check: pre-7b-5's
+  constructor changes reach `StackFrontierStatement` through
+  `Ast.Program` before 7b's premise; pre-7b-4 and the 7b and 7c intake
+  changes reach `TotalWTStatement` through `Slice.check`; 7c-1's
+  `Step.alloca` reaches `RefinesStatement`, `SafeStatement` and
+  `NoStuckStatement`, and its `Slice` sequencing change reaches
+  `TotalWTStatement`, `TotalIntakeStatement` and `NoStuckStatement`, in
+  either merge order (the check's inventory, not this list, is
+  authoritative); and
+  likewise whichever dispositions of #319 and #320 change tracked
+  definitions; VLA.md section 10): 7b
   adds it (it must, since the proof no longer holds without it), and,
   as it changes the text of S1b2's trusted statement, it is TRUSTED on
   that account too.
-- **S2b. TRUSTED: the guarantee for dynamic allocations.** Needs S2a,
-  S1b2 and milestone 9's admission PR (it lifts the refusal 7a's gate
-  makes, which the admission PR wires to the allocations it makes
-  reachable, and removes both premise levels, the C-level
-  `¬ hasDynAlloc` and the `Mx.Unit`'s no-dynamic-frame).
-  `StackProbed` gains the allocation form and the restoration form
-  (with the same exactness and their own negative witnesses; the
-  restoration form keeps S2a's two lifetime rules), and `StackFrontier`'s domain is
-  extended to dynamic frames, over related reachable states (section
-  3's restore-operand and probe-loop invariant as the single-step premise;
-  the static forms keep the state-local lemma), both premise levels are
-  removed, and 7a's gate refusal is lifted. Until S2b, the guarantee's
-  domain is static frames, and a unit with a dynamic allocation compiled
-  with `-fstack-clash-protection` is refused, from the first PR that
-  admits one.
+- **S2b. TRUSTED: the guarantee for dynamic allocations, a machine-only
+  property.** *Sketch: the exact protected sequences, their arithmetic,
+  the corrupted-mark analysis, the fixtures and the branch-encoding
+  prerequisite are designed in #941 and settled in the S2b PR.* (Kim,
+  ledger 173 E: a; coordinator rulings, 20 Dec.) Needs S2a, S1b2 and
+  milestone 9's VLA admission PR (7b in docs/design/VLA.md). It covers
+  every dynamic form, the `alloca` ones included, so it does not wait
+  for the `alloca` admission (7c).
+
+  **The property.** It is stated over linked executions from S1b2's
+  valid entry and stack premises, with no source qualifier, for every
+  step at an instruction of a covered section from a state whose
+  `%rsp` is below `2 ^ 62`. A covered section is a unit compiled with
+  `-fstack-clash-protection` or without a dynamic allocation. For each
+  such step:
+  1. every executed downward adjustment of `%rsp` is at most 4096
+     bytes;
+  2. each is followed by a touch of the new `%rsp` before any further
+     downward adjustment;
+  3. a restore of `%rsp` (a VLA's release, a dynamic epilogue) never
+     moves it downward: upward, or unchanged.
+
+  An upward overshoot from a corrupted mark is outside the claim. It is
+  undefined behaviour at the source, the stack premise does not protect
+  against it, and it cannot skip the guard. An upper bound is a P3
+  follow-up (#937). The statement is S2b's own, a new linked-execution
+  statement in `VerifiedCCSpec/Hardening.lean`, listed in
+  `scripts/main-statements.txt` with its golden file. In a link with
+  an unprotected dynamic unit, that unit's steps are outside the scope.
+
+  **What stays refused until S2b is proved.** Every dynamic sequence of
+  VLA.md section 5.3 restores `%rsp` from a saved mark or the `%rbp`
+  anchor. A wild store can corrupt either, or a return address, so no
+  restore of that form can be proved never downward. 7a's driver
+  refusal (`CUnit.dynAllocGate`) therefore stays for every unit with a
+  dynamic allocation (`hasDynAlloc`, VLA or `alloca`) compiled with the
+  flag, and lifts once S2b is proved. Units without a dynamic
+  allocation are covered by S1b2 as today. Without the flag nothing is
+  refused: a dynamic unit's every downward allocation step is still
+  probed (VLA.md section 5.3; its releases and epilogue restore `%rsp`
+  from a mark or the anchor without a probe), but no guarantee is
+  claimed for an unprotected dynamic unit; an
+  unflagged unit without a dynamic allocation stays covered.
+
+  **The protected sequences, in outline** (coordinator ruling, 20 Dec;
+  exact design in #941). Under the flag, a dynamic reservation is
+  rounded up to whole pages and made by `sub $4096, %rsp` steps, each
+  followed by a probe. A release, and the dynamic part of an epilogue,
+  is made by `add $4096, %rsp` steps. Every protected `%rsp` write of a
+  dynamic reservation or release is then a state-local `StackProbed`
+  form. The anchor's `push %rbp` and `pop %rbp` are not today's
+  `RspSafe` or `GrowStep` forms, so S2b extends `StackProbed`'s
+  classifier, its agreement proof and its frontier proof to them; the
+  protected dynamic section is `StackProbed` only over that extended
+  classifier.
+
+  **The reservation policy is part of the semantics.** Page rounding is
+  observable on successful traces: a VLA's address and the outgoing
+  window reach the environment. So the policy, exact 16-byte rounding
+  or whole pages under the flag, is a parameter of `FrameLayout`, and
+  one shared calculation of the reservation, the new `sp`, the window
+  and the object's base is used by the flat and `Mx` rules, selection
+  and emission. The bridge and emission proofs are stated for both
+  policies. The C semantics is unchanged. S2b also adds the flag to
+  `Compile.Opts` (TRUSTED, in `VerifiedCCSpec/Compile/Error.lean`;
+  the changed `Compile.Opts.mk` is in every `VerifiedCC.Main`
+  statement's tracked dependencies, so S2b updates all their golden
+  files, with no `Correctness.lean` text edit; the audited driver equations of
+  `scripts/main-compiler.txt` and their statement shapes are updated
+  with it, so the audit still checks that the recorded flag reaches the
+  compiled object) and carries it through emission, every
+  replay path and certificate reconstruction, so that a recorded flag
+  selects the protected sequences.
+
+  **The cost.** Under the flag, dynamic reservations become
+  page-granular: each VLA or `alloca` reservation takes at least one
+  4096-byte page. Without the flag they are unchanged. This is an
+  estimate until S2b measures it on the VLA corpus once 7b runs, and
+  records the result in docs/DRIVER.md.
 
 ### P: the stack protector
 
@@ -1022,8 +1151,8 @@ and mixed units (section 2).
   protected leaf; the area is reserved whatever the frame's size). Where the function has CFI rows
   (`cfiFits`, section 2), the body's rows apply in the block, and a
   debugger stopped in the helper recovers the protected function's
-  caller (checked in the `unwind` area, P2b2 adding `gdb` to CI, which
-  D1b3 then reuses); `ShstkOk`'s slot rule holds;
+  caller (checked in the `unwind` area, with the `gdb` D1b3a added to
+  the hosted workflow); `ShstkOk`'s slot rule holds;
   and the block makes no explicit frame adjustment (its `call` pushes
   the return address, moving `%rsp` down 8, an admitted `RspSafe` form
   whose push the proof obligation covers), so the block is `StackProbed`
@@ -1043,7 +1172,7 @@ and mixed units (section 2).
   contract violation is a prefix (`HasPrefixBy`'s relation, section 3;
   its UB class as Q2 rules). Tests in
   the model: the exact-fit boundary (the guard fault at the call).
-- **P3. TRUSTED: the driver setting and the tests.** Needs P2b3. Flag
+- **P3. TRUSTED: the driver setting and the tests.** Needs P2b3, and milestone 9's 7a (docs/design/VLA.md), whose AST predicate its protector gate uses. Flag
   parsing into the mode, the records and replay (section 6), the
   frozen-image certificate's reconstruction of `Compile.Opts` included
   (replacing P1's explicit `.off` with the recorded mode, with its
@@ -1057,7 +1186,20 @@ and mixed units (section 2).
   alloca`; a builtin call whose result is unused is eliminated at `-O2`
   and gets no canary, so the GCC fixtures pass the allocation to an
   opaque consumer; the pinned frontend treats it as a normal call, C17
-  6.5.2.2, and this rule selects at source level, by the name alone), or a call of a function returning a structure or union in
+  6.5.2.2, and this rule selects at source level, by the name alone;
+  after the #365 repin a GNU17 `extern void *alloca(unsigned long)`
+  call becomes the builtin node, refused by the profile until 7c and
+  under `-fno-builtin-alloca` after it, so P3's ordinary-call fixture
+  uses a signature the frontend leaves as a call, `extern void
+  *alloca(unsigned int)` with `-fno-builtin-alloca`, for which GCC 11.5
+  emits `call alloca` and the strong protector's check; the builtin
+  node's coverage is in the staged dynamic tests: the source `alloca`
+  acceptance and replay case under a protector option goes to the
+  later of P4 and 7c, and the diagnostic-specific interim refusal of
+  an `alloca` under the retargeted predicate, with its unprotected
+  control, goes to the later of P3 and 7c, provided P4 is still
+  pending then (before P3 the option parser refuses the option, so the
+  gate cannot run)), or a call of a function returning a structure or union in
   memory (the psABI's MEMORY class: GCC 11.5 protects
   `struct S { int a, b, c, d, e; }; struct S g(void); int f(void) {
   return g().a; }` at `-O0` and `-O2`, the aggregate return's lowering
@@ -1105,7 +1247,9 @@ and mixed units (section 2).
   acceptance evidence); the hosted CI image (glibc 2.39, binutils 2.42)
   runs them as drift coverage only.
 - **P4. TRUSTED: dynamic allocations under the protector.** Needs P3
-  and milestone 9's VLA and `alloca` slice. Functions with a VLA or
+  and milestone 9's VLA admission (7b in docs/design/VLA.md); it covers
+  every dynamic form the back end has, the `alloca` ones included, so
+  it does not wait for the `alloca` admission (7c). Functions with a VLA or
   `alloca` join the `-strong` set, with the slot, invariant and
   failure-edge proofs over dynamic frames (which can merge first as an
   untrusted PR); the admission change, lifting the refusal of a unit
@@ -1292,7 +1436,7 @@ sketched:
   producer change, while the file's valid rows keep their own entry
   (after `#line 2147483647 "a.c"`, the first row, line 2147483647, is
   valid and kept; the next, 2147483648, is out of range and takes the
-  placeholder). The rule applies to the final, mapped spelling (D1b3): a map
+  placeholder). The rule applies to the final, mapped spelling (D1b3b): a map
   can make a representable name empty or end it in `/`, and such a
   result takes the placeholder too. The fixture checks the decoded
   address ranges. `Emit.total`
@@ -1302,9 +1446,9 @@ sketched:
   sequence with no instructions.
   *Status:* implemented (`VerifiedCC/Backend/X64/Lines.lean`, with
   `codePos`, `lineFiles` and `funcLines` in `Backend/X64/Emit.lean`).
-  Emission writes the rows when the `Mx` unit asks for them
-  (`Mx.Unit.lines`), which nothing in `lean-cc` does until D1b3 accepts
-  `-g`, so compile output is unchanged; the test tool `vcc-line-rows`
+  Emission writes the rows when the unit's options ask for them
+  (`Compile.Opts.debugLines`, from D1b3a; D1b2 had a `Mx.Unit.lines`
+  flag, which D1b3a replaced), which `lean-cc` does from D1b3a's `-g`; the test tool `vcc-line-rows`
   (tests/lean/LineRows.lean) asks, for tests/lines/run.sh (the `lines`
   area). A row is written just before an instruction whose position
   differs from the current row, and a function's first instruction
@@ -1327,15 +1471,24 @@ sketched:
   of the table at a line the checker accepts, each followed at once by
   an instruction, and file names the checker accepts
   (`Proof/Emit/TotalOk.lean`). The mapped spelling (prefix maps) is
-  D1b3's.
+  D1b3b's.
 - **D1b3. TRUSTED: `-g` in the driver, records and replay.** Needs D1b2.
+  Split in two PRs (coordinator ruling, 20 Dec): D1b3a accepts `-g` and
+  carries the exit criterion; D1b3b adds the prefix maps, the
+  compilation directory and the debug-section read-back. Until D1b3b,
+  `-fdebug-prefix-map=` at a debug level above 0 was refused for C code
+  generation (a name the compiler could not yet map would have reached
+  the output unmapped; `-ffile-prefix-map=` is refused for C already,
+  R3); until D1b3b-ii the DWARF version was not read back.
+- **D1b3a. TRUSTED: levels, versions and modifiers, records and
+  replay.** Needs D1b2.
   PLAN.md gives line tables to milestone 14, which owns the deliverable;
-  D1b1–D1b4 implement it on its behalf, D1b3 (the slice that accepts
+  D1b1–D1b4 implement it on its behalf, D1b3a (the slice that accepts
   `-g`) carries its exit criterion, and the work below depends on them.
   That criterion is PLAN.md's: the Meson default-build test of the toy
-  project (`tests/build-systems/run.sh`), which today accepts a
-  successful build or a failure in which exactly `-g` is refused, is
-  changed in D1b3 to require a successful build with `-g` in the
+  project (`tests/build-systems/run.sh`), which before D1b3a accepted a
+  successful build or a failure in which exactly `-g` was refused, was
+  changed in D1b3a to require a successful build with `-g` in the
   recorded invocations. The `-g` build of pinned inih (configured with
   `-Ddebug=false` today) is not this exit; it is tracked separately,
   on its own prerequisites in PLAN.md's milestone 14 item. Levels and
@@ -1348,7 +1501,7 @@ sketched:
   and `-g1 -gdwarf-4` give level 2, GCC 11.5 emitting local-variable
   DIEs for each, which plain `-g1` omits; `-g0` turns debug information off; GCC's `-g1`
   is line tables, functions and external variables, without local
-  variables, while D1b3 itself provides line tables at each accepted
+  variables, while D1b3a itself provides line tables at each accepted
   positive level (`-g0` being off and `-g3` refused),
   D2e1 adding the DIEs; level fixtures include those combinations), the version from
   `-gdwarf-N` (which selects version N, and also turns debug
@@ -1364,30 +1517,61 @@ sketched:
   `-gno-record-gcc-switches`, `-gno-statement-frontiers`,
   `-gno-variable-location-views`, `-gno-inline-points`,
   `-gno-as-locview-support`, `-gno-pubnames`, `-gno-gnu-pubnames`,
-  `-gno-split-dwarf`; and `-gz=none`, the compression disabler, there
+  `-gno-split-dwarf` (`-gno-as-locview-support` only makes GCC number
+  views itself when views are requested, which D1b3a never does: it is
+  not another spelling of `-gno-variable-location-views`); and
+  `-gz=none`, the compression disabler, there
   being no `-gno-z`; other `-gz=` spellings are refused already) given
   a stated behaviour at a debug level above 0: a positive modifier is
   refused (carried out instead only by a later PR); a negative form
   that turns a feature off is accepted as carried out only where
-  D1b3's output has none of it (no column numbers, views, inline
+  D1b3a's output has none of it (no column numbers, views, inline
   points, pubnames, split units, recorded switches or compression),
   each tested with `readelf` showing the absence, and refused
   otherwise; `-gno-statement-frontiers` is accepted on a stated
   behaviour instead, since statement frontiers are GCC-internal markers
   that guide the ordinary `is_stmt` flags and leave no DWARF field of
   their own (GNU `as` 2.41 marks the rows of plain `.loc` directives
-  `is_stmt`): D1b3 has no such markers and writes the same rows with and
+  `is_stmt`): D1b3a has no such markers and writes the same rows with and
   without it, which is what is tested (identical output); and `-gno-strict-dwarf`, which
   permits extensions rather than removing a feature (so no absence
   test can show its effect), is accepted with the same output as
   without it, the acceptance and the documented equivalence tested; `-g3` refused
-  (GCC's macro information, not emitted). Prefix maps have one owner:
+  (GCC's macro information, not emitted). The switch is `Compile.Opts.debugLines` (no default, so every entry
+  point sets it: the compile, both replays, the frozen units and
+  `ImageCert.check`'s reconstruction, the last two `false`), from which
+  emission reads to write the rows (`Backend.X64.lineTbl`). The debug settings (the level and the version) are
+  recorded in the unit record and the AST records, and replay uses them
+  (the printed assembly, whose digest the record keeps, has the `.file`
+  and `.loc` directives). Tests (D1b3a): `gdb` sets a breakpoint by line and `bt` names file and
+  line through compiled frames, with and without `-O`; a `backtrace()`
+  fixture through compiled frames; the `unwind` area with `-g`; the level
+  and version combinations, each version's output checked with
+  `readelf`; the modifiers' verdicts; replay of a `-g` unit and of a
+  `-g0` one, each refused when its record's setting is switched between
+  level 0 and a level above it (the only change the replayed assembly
+  shows: levels 1 and 2, and the versions, print the same; the AST
+  record's check compares the exact pair with the note). The
+  `gdb` tests skip with a stated reason where `gdb` is absent and fail
+  under `CI`; the hosted workflow installs it (it also serves P2b2).
+  *Status:* implemented (`Driver/Flags.lean`, `classifyG`,
+  `positiveModifiers`; `Driver/Build.lean`, `verifiedUnhonoured`,
+  `debugAsmArgs`; the unit record's format `vcc-unit-7` and the AST
+  record's version 5, since D1b3b `vcc-unit-8` and version 6; tests/debug/run.sh, the `debug` area, and the
+  `unwind` area's `-g` case). `Compile.Opts.debugLines` is read by
+  emission directly (`Backend.X64.lineTbl`); D1b2's `Mx.Unit.lines` is
+  gone. The `gdb` tests and the Meson exit
+  (tests/build-systems/run.sh) are first exercised by the hosted
+  workflow after the merge (the host they were written on has neither
+  `gdb` nor Meson).
+- **D1b3b. TRUSTED: prefix maps, the compilation directory and the
+  debug-section read-back.** Needs D1b3a. Prefix maps have one owner:
   the compiler maps every name it writes and never passes the user's
   list to `as`. Neither assembler route alone gives the compilation
   directory without touching other names (with `as` 2.41, `.file 0` sets
   `.debug_line`'s directory 0 but not the CU's `DW_AT_comp_dir`, and a
   `--debug-prefix-map` rule for the directory also remaps a `.file` name
-  under it), so D1b3 passes `as` the single rule
+  under it), so D1b3b passes `as` the single rule
   `--debug-prefix-map=<working directory>=<its mapped spelling>`, a
   recorded spelling that need not exist on the host, and, under DWARF 5
   only, also sets `.file 0` (with `as` 2.41 a `.file 0` makes the line
@@ -1416,8 +1600,8 @@ sketched:
   assembly file, for an input with instructions and no `.file`
   directive (a bare `ret`); an input with a `.file` directive (`.file 0`,
   or `.file 1 "a.c"`) and no usable row gets no compilation unit, nor
-  does a declaration-only or data-only input. D1b3 writes the file
-  table for every unit with instructions, so the first case does not
+  does a declaration-only or data-only input. D1b2 writes the file
+  table for every unit with instructions (under D1b3a's `-g`), so the first case does not
   arise. Those observations are assembler controls, on raw assembler
   input. On the C path no row is dropped without replacement: a unit
   whose every original position is refused gets D1b2's placeholder
@@ -1425,9 +1609,11 @@ sketched:
   path. The rows do not determine the unit's name: GNU `as` 2.41 takes
   `DW_AT_name` from `.file 0` (with `.file 0 "/mapped" "original.c"` and
   rows only in a placeholder `.file 1`, the CU is named `original.c`),
-  so when the primary file's presumed name is itself refused (`#line 1
-  ""` before any code) D1b3 writes the placeholder as `.file 0`'s name
-  too. The checks assert `DW_AT_name` separately from the decoded rows
+  so D1b3b writes the unit's name as `.file 0`'s: as implemented, GCC
+  11.5's name for the unit, the source path as given (checked on the
+  host: GCC names the unit `a.c` after `#line 1 "other.c"` and after
+  `#line 1 ""`), under the maps, with the placeholder only when the
+  mapped path is refused (the status below). The checks assert `DW_AT_name` separately from the decoded rows
   (the debug sections of two independent invocations compared, and the
   `-S` round trip), with the raw-assembler controls kept as their own fixtures. Tested with a
   destination absent from the host, in the two-root and the `-S`
@@ -1435,14 +1621,11 @@ sketched:
   `-gdwarf-N`, and with the refused cases. Under `-S`, the `.s` carries the
   mapped names and directory it can carry; the DWARF version is an
   assembler option, and docs/DRIVER.md names the assembler invocation
-  that reproduces `-c`'s object from the `.s`. The debug settings are
-  recorded in the unit record and the AST records, and replay uses them
-  (the printed assembly, whose digest the record keeps, has the `.file`
-  and `.loc` directives). Replay compares recorded settings and the
+  that reproduces `-c`'s object from the `.s`. Replay compares recorded settings and the
   regenerated assembly only, and the DWARF version is an assembler
   option outside the assembly (`-S -gdwarf-4` output assembled with
   `--gdwarf-3` gets DWARF 3 line tables from GNU `as` 2.41, its note
-  still saying 4), so D1b3 also reads back each C unit's debug
+  still saying 4), so D1b3b also reads back each C unit's debug
   sections at the checked link and at `--check-image`: their presence
   against the effective level and whether the unit emits code (a
   `-S -gdwarf-5 -g0` unit's output reassembled with `as --gdwarf-5`
@@ -1454,35 +1637,89 @@ sketched:
   which the driver allows on checked links and under which GNU ld 2.41
   removes `.debug_line` and `.debug_info`) is still checked there and
   reported as delivering no debug information; standalone
-  `--check-image` on an image without those sections reports "no debug
-  information" and gives no version verdict, rather than refusing.
+  `--check-image` on an image without those sections, where a kept unit
+  expected them, reports "no debug information" and gives no version
+  verdict, rather than refusing (the verdicts, with the one-record and
+  pair-matching qualifications, are in docs/DRIVER.md, *The
+  debug-section read-back*).
   Compressed debug sections, which the checked link's
   `--compress-debug-sections` allows, are recognised in its two zlib
   encodings (the 2.41 manual also lists zstd, which the installed
   linker rejects, lacking zstd support): `zlib-gnu` renames `.debug_line` to
-  `.zdebug_line`, and `zlib-gabi` keeps the name and sets `SHF_COMPRESSED`; both are decompressed
-  before the version is read; any other compression gets its own
-  "unsupported compressed debug information" verdict, distinct from
-  stripped output. On this path the host `as` writes its own
-  assembler-language compilation unit; D2e1 replaces it. Tests: `gdb`
-  sets a breakpoint by line and `bt` names file and line through
-  compiled frames, with and without `-O`; a `backtrace()` fixture through
-  compiled frames; the `unwind` area with `-g`; the level and version
-  combinations; an absolute source compiled under `-g` from directory A
+  `.zdebug_line`, and `zlib-gabi` keeps the name and sets `SHF_COMPRESSED`, each
+  only for a section that compression makes smaller. Compressed
+  sections are refused for now (coordinator ruling Q8 (c), 20 Dec),
+  with their own "its debug sections are compressed" verdict, distinct from
+  stripped output, rather than decompressed: a trusted inflate would
+  enlarge the trusted base before anything needs it, and the refusal is
+  only a completeness limit (docs/COMPLETENESS.md; the inflate is
+  #990). On this path the host `as` writes its own
+  assembler-language compilation unit; D2e1 replaces it.
+  Tests (D1b3b): an absolute source compiled under `-g` from directory A
   with absolute include paths, then linked and checked (separate link
   and standalone `--check-image`) from directory B, where the
   preprocessing record's sentinel is `/` but the debug compilation
-  directory is A; the complete debug sections of one source compiled under
+  directory is A; the complete debug sections of one source (with no
+  internal-linkage function, and code that does not depend on the root)
+  compiled under
   a map from two roots, byte-identical and with no unmapped root, with
   overlapping and chained rules (`/old=/middle` and `/middle=/final`
   mapping `/old/a.c` once); `-S` then the documented assembly against
-  `-c`. These use the `gdb` CI installs (P2b2 adds it; D1b3 does if it
-  lands first).
-- **D1b4. Statement positions.** Needs D1b3 and the frontend's statement
+  `-c`.
+  Split in two PRs (coordinator ruling, 20 Dec): D1b3b-i, the prefix
+  maps and the compilation directory, and D1b3b-ii, the debug-section
+  read-back. The map rules are GCC 11.5's, checked on this host: each
+  `-fdebug-prefix-map=` argument is split at its last `=` (an argument
+  without `=` is refused, as GCC refuses it), an empty OLD matches every
+  name, the last given map that is a plain string prefix of a name
+  wins, and it is applied once; GCC maps the compilation directory
+  too. The maps are a field of the theorem options
+  (`Compile.Opts.debugPrefixMap`, `[]` at level 0) and so part of the
+  unit's identity, and the unit records (`vcc-unit-8`) and AST records
+  (version 6) carry them and the mapped compilation directory. Under
+  DWARF 5 the driver writes `.file 0 "<directory>" "<unit name>"` (Q2
+  (a)), before the printed program rather than after the note (with
+  `as` 2.41 a `.file 0` after the numbered `.file` directives rewrites
+  their directory entries, so `.file 1 "inc/h.h"` would become
+  `sub/h.h` under a late `.file 0 "/L" "sub/a.c"`): it lies outside the
+  printed program and so outside the assembly hash, and is a function of
+  the recorded settings (`CUnit.file0Asm`), which the replay gives again
+  (tested). One difference from GCC remains: for chained
+  maps (`/old=/middle`, `/middle=/final`) GCC's line-table directory 0 is
+  `/final`, because GCC also passes its maps to `as`, which maps the
+  directory GCC gave it again; lean-cc's is `/middle`, the compilation
+  directory, mapped once. For the same reason GCC's file entry 0 (the
+  `.file 0` name) can be mapped twice where its `DW_AT_name` and file 1
+  are mapped once (`/old/a.c` gives `.file 0 "/final" "/final/a.c"` and
+  `.file 1 "/middle/a.c"`), so a consumer that attributes rows to entry 0
+  sees another name than for lean-cc, whose entry 0 is `/middle/a.c`. The compilation unit's name (`.file 0`'s) is
+  GCC's: the source path as given, under the maps, or the placeholder
+  when the mapped name is refused (`CUnit.debugUnitName`), not a
+  presumed name, so `#line 1 ""` before any code leaves it the path (the
+  placeholder rule above applies to the rows); under DWARF 4 and older
+  there is no `.file 0`, and `as` names the unit after the file table's
+  first name (a header's, when the first function comes from one;
+  accepted as documented, coordinator ruling 20 Dec; the trusted file
+  table order change is #988). The
+  maps cover the debug sections' paths only: a `static` function's
+  symbol is named after the unit's tag, which is derived from the
+  physical source path, and `as` copies the symbol's name into the debug
+  information, so the sections of such a unit still differ by root until
+  R2b's logical tags.
+  *Status:* D1b3b-i implemented (`Target/PrefixMap.lean`, `mapName`; `Backend/X64/Lines.lean`, `mapPos`;
+  `Driver/Flags.lean`, `Codegen.debugPrefixMap`; `Driver/Build.lean`,
+  `debugAsmArgs`, `assembleEnv`, `compDirRefusal?`,
+  `compDirFileRefusal?`; `Driver/CUnit.lean`, `debugCompDir`, `debugUnitName`, `file0Asm`;
+  tests/debug/run.sh's maps cases, tests/driver/ast-record.sh). D1b3b-ii,
+  the read-back, is implemented: `Driver.DebugRead`, called by the
+  checked link on its C inputs and by `--check-image` on the image
+  (tests/debug/run.sh's readback cases, DriverTests' `DebugVerdict`);
+  compressed sections are refused (#990).
+- **D1b4. Statement positions.** Needs D1b3a and the frontend's statement
   positions (section 8). A bare `return`, `break` or `goto` gets its own
   line; a breakpoint on a standalone `break` stops there.
 - **D2a. TRUSTED: the meaning of a variable location.** No dependency
-  (pending Q11). The interpreter of section 3, for the active frame, and
+  (Q11 ruled (a), section 9). The interpreter of section 3, for the active frame, and
   what a variable holds at a reachable state, with section 3's
   availability rule (lifetime and a determinate source value). Exact text to the
   coordinator.
@@ -1498,7 +1735,7 @@ sketched:
   | D2b2 | variable identity through the back end, with a debug relation at every instruction boundary a location is proposed for | not trusted | D2b1 |
   | D2c | the validator, at every instruction boundary of a range, for every reachable state | not trusted | D2a, D2b2 |
   | D2d | its soundness proof at `-O0` (`validate_sound`) | not trusted | D2c |
-  | D2e1 | the DWARF producer | not trusted | D2d, D1b3, the companion's debug sections (section 8) |
+  | D2e1 | the DWARF producer | not trusted | D2d, D1b3b, the companion's debug sections (section 8) |
   | D2e2, D2e3 | read-backs of the object's DWARF 5 and DWARF 4 against the validated entries | TRUSTED | D2e1 (D2e3 also D2e2) |
   | D2e4 | read-back of the linked program's DWARF | TRUSTED | D2e2, D2e3 |
   | D2f | the observation-point oracle through `gdb`, active frame | not trusted | D2e2, D2e3, D2e4 |
@@ -1530,7 +1767,7 @@ sketched:
   | R2a | the replay and the AST record's check read records with logical paths and a logical tag, resolving each logical root through a driver option on both entry points | TRUSTED | R1 (Q6) |
   | R2b | the writers switch to logical paths and tags under one stated policy, and the readers stop accepting the old formats | TRUSTED | R2a, the frontend's declaration origins (section 8) |
   | R3 | `-ffile-prefix-map=` and `-fmacro-prefix-map=` for C input, with the mapped `__FILE__` documented in docs/C-SEMANTICS.md as a flag-conditioned departure from C17 6.10.8.1 | TRUSTED | R2b, the frontend's macro maps (section 8) |
-  | R4 | testing item 8: SQLite built in two directories and on two hosts, compared | not trusted | milestone 12's SQLite build, D1b3, R2b, R3 |
+  | R4 | testing item 8: SQLite built in two directories and on two hosts, compared | not trusted | milestone 12's SQLite build, D1b3b, R2b, R3 |
 
 ### Prerequisites
 
@@ -1539,13 +1776,13 @@ sketched:
 | S1a (landed, #792), P1, P2a, C1a, F0, F2a, D1a, D1b1, D2a, D2b1, R1 | nothing |
 | S1b1 (landed, #834) | S1a |
 | S1b2 | S1b1 |
-| S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED admission PR (7b) needs S2a and S1b2, and makes the sequences reachable from `emit` with the no-dynamic-allocation premise (`¬ hasDynAlloc`) on `compileObj_stackProbed` and S1b2's C-level statement, and a no-dynamic-frame premise on the `Mx.Unit` of `emit_stackProbed` and S1b2's `emit` corollary, connected through lowering; the recording of the flag in the notes and the refusal under `-fstack-clash-protection` as a driver gate (re-run on replay; not a `compileObj` refusal, so totality is unchanged) landed early in milestone 9's 7a (vacuous for every compiled body; #880's `sharedFunctions` case aside, frozen or in a supplied AST record) |
-| S2b | S2a, S1b2, milestone 9's admission PR (which needs the frontend's registration of `__builtin_alloca` and its repin, section 8) |
+| S2a | milestone 9's PRs 1, 4a, 4b and 5 (the IR, the flat semantics and the bridge, the `Mx` forms and selection), not the lowering (PRs 2, 3, 7c-2): S2a works on hand-built `Mx` (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED VLA admission PR (7b in docs/design/VLA.md) needs S2a and S1b2, and makes the sequences reachable from `emit` with the no-dynamic-allocation premise (`¬ hasDynAlloc`) on `compileObj_stackProbed` and S1b2's guarantee and a no-dynamic-frame premise on `emit_stackProbed`; its earlier TRUSTED 7a (landed, #879) records the flag in the notes and installs the refusal under `-fstack-clash-protection` as a driver gate (re-run on replay; not a `compileObj` refusal, so totality is unchanged), vacuous for every compiled body (#880's `sharedFunctions` case aside) |
+| S2b | S2a, S1b2, milestone 9's VLA admission PR (7b in docs/design/VLA.md), with its page-step sequences under the flag (coordinator ruling, 20 Dec); it covers every dynamic `Mx` form, the `alloca` ones included, so it does not wait for the `alloca` admission (7c, which needs the frontend's registration of `__builtin_alloca` and its repin, section 8) |
 | P2b1 | P1, P2a |
 | P2b2 | P2b1, S1a |
 | P2b3 | P2b2 |
-| P3 | P2b3 (its aggregate-return end-to-end fixture also milestone 4's by-value return slice); P3 installs the protector's refusal of dynamic allocations whichever of it and milestone 9's admission PR lands first |
-| P4 | P3, milestone 9's VLA and `alloca` slice (its admission PR after the frontend's `__builtin_alloca` registration and repin, section 8) |
+| P3 | P2b3 (its aggregate-return end-to-end fixture also milestone 4's by-value return slice); milestone 9's 7a (docs/design/VLA.md), whose AST predicate (`VerifiedCCSpec/C/Vla.lean`) the protector's gate uses. P3 installs and tests that refusal of dynamic allocations, on the ordinary and frozen paths, whichever of it and milestone 9's admission PR lands first: before 7b by isolated predicate and replay tests (the intake still refuses every VLA in a compiled body end to end, so an end-to-end refusal of one shows nothing), and by a frozen fixture with #880's `sharedFunctions` inline body, which reaches the predicate today and tells the protector gate from the intake by its diagnostic, with its unprotected control; the later of P3 and 7b adds the diagnostic-specific end-to-end interim refusal and its unprotected control, and P4 pins the protected acceptance and replay; for `alloca`, the later of P3 and 7c adds its interim refusal and control if P4 is pending then, and the later of P4 and 7c its protected acceptance and replay |
+| P4 | P3, milestone 9's VLA admission PR (7b in docs/design/VLA.md), covering every dynamic form as S2b does; the `alloca` admission (7c) follows the frontend's `__builtin_alloca` registration and repin (section 8), whose compatibility handling (7c-0) already precedes 7b through the #386 marker repin (section 8) |
 | C1b | C1a |
 | C1c | C1b, the companion's independent CET bits (filed and repinned first) |
 | C2a | C1c, the companion's SHSTK shapes (filed and repinned first) |
@@ -1556,12 +1793,13 @@ sketched:
 | F3 | F2c (levels 1 and 2; glibc's downgrade of a request above 2 refused, on the state where `<features.h>` is processed, until F4) |
 | F4 | F3, Q13 ruled |
 | D1b2 | D1a, D1b1 |
-| D1b3 | D1b2 |
-| D1b4 | D1b3, the frontend's statement positions (filed and repinned first) |
+| D1b3a | D1b2 |
+| D1b3b | D1b3a |
+| D1b4 | D1b3a, the frontend's statement positions (filed and repinned first) |
 | D2b2 | D2b1 |
 | D2c | D2a, D2b2 |
 | D2d | D2c |
-| D2e1 | D2d, D1b3, the companion's debug sections on the printed path (filed and repinned first) |
+| D2e1 | D2d, D1b3b, the companion's debug sections on the printed path (filed and repinned first) |
 | D2e2 | D2e1 |
 | D2e3 | D2e2 |
 | D2e4 | D2e2, D2e3 |
@@ -1571,7 +1809,7 @@ sketched:
 | R2a | R1 |
 | R2b | R2a, the frontend's per-declaration origin (filed and repinned first) |
 | R3 | R2b, the frontend's macro maps (filed and repinned first) |
-| R4 | milestone 12's SQLite build, D1b3, R2b, R3 |
+| R4 | milestone 12's SQLite build, D1b3b, R2b, R3 |
 
 S1a is the first PR (no dependency, and it leads to the end of a dated
 exception).
@@ -1580,7 +1818,7 @@ exception).
 
 | Flag | Today | Then |
 |---|---|---|
-| `-fstack-clash-protection` | accepted, the guarantee (S1b2); no code change; recorded in both unit notes and the AST record and reconstructed on replay, and a unit with a dynamic allocation refused under it by a driver gate every path re-runs (milestone 9's 7a; vacuous for every compiled body, as the profile, the intake and the frontend refuse every dynamic allocation in them; #880's `sharedFunctions` case aside, frozen or in a supplied AST record) | From milestone 9's TRUSTED admission of a dynamic allocation (7b, after S2a and S1b2; it wires 7a's gate to the allocations it admits, so totality is unchanged) to S2b: a dynamic allocation refused under it, `compileObj_stackProbed` and `Main.StackFrontierStatement` carry the no-dynamic-allocation premise (`¬ hasDynAlloc`), and `emit_stackProbed` and S1b2's `emit` corollary a no-dynamic-frame premise on the `Mx.Unit`, connected through lowering |
+| `-fstack-clash-protection` | accepted, the guarantee (S1b2); no code change; recorded in both unit notes and the AST record and reconstructed on replay, and a unit with a dynamic allocation refused under it by a driver gate every path re-runs (milestone 9's 7a; vacuous for every compiled body, as the profile, the intake and the frontend refuse every dynamic allocation in them; #880's `sharedFunctions` case aside, frozen or in a supplied AST record) | From milestone 9's TRUSTED VLA admission (7b, after S2a and S1b2) to S2b: a dynamic allocation refused under it, `compileObj_stackProbed` and `Main.StackFrontierStatement` carry the no-dynamic-allocation premise (`¬ hasDynAlloc`), and `emit_stackProbed` a no-dynamic-frame premise on the `Mx.Unit`, connected through lowering; S2b, with its page-step sequences, the reservation policy and `StackProbed`'s classifier and frontier proof extended to the anchor's `push %rbp` and `pop %rbp`, relaxes both premises to "protected, or no dynamic allocation" and lifts the refusal once S2b is proved (an upward overshoot from a corrupted mark is outside the claim); its scope is every step at an instruction of a covered section (a unit compiled with the flag or without a dynamic allocation) from a state whose `%rsp` is below `2 ^ 62`, so in a link with an unprotected dynamic unit that unit's steps are outside it; until then every unit with a dynamic allocation stays refused under the flag; dynamic reservations under the flag become page-granular (an estimate until measured on the VLA corpus) |
 | `-fstack-protector`, `-strong`, `-all` | refused | P3; a dynamic allocation refused under them until P4 (a driver gate P3 installs, re-run on replay) |
 | `-fno-stack-protector` | accepted, changes nothing | P3: turns protection off, last wins |
 | `-fstack-protector-explicit` | refused | refused (no `stack_protect` attribute in the frontend) |
@@ -1589,11 +1827,11 @@ exception).
 | `-fcf-protection=none` | accepted, changes nothing | C1c: turns IBT off, last wins; C2b: also SHSTK |
 | `-fcf-protection=check` | refused | refused (GCC's link-time consistency check under LTO, which has no meaning here) |
 | `-mshstk` | refused | refused (`__SHSTK__` and the builtins are not supported) |
-| `-g`, `-g1`, `-g2`, `-g3`, `-ggdb`, `-ggdb0` to `-ggdb3`, `-gdwarf`, `-g0` | parsed; C code generation refused when the effective level is above 0 (so `-g0` last, or `-fsyntax-only`, succeeds) | D1b3: levels and versions as independent settings, each `-ggdbN` as its `-gN` (`-g3` and `-ggdb3` refused) |
-| `-gdwarf-N` | `-gdwarf-2` to `-gdwarf-5` parsed, as above (it raises the level where GCC's does); other `N` refused | D1b3: the versions the host `as` writes on the printed path |
-| `-g3` | parsed, as above | C code generation refused (no macro information) |
-| the `classifyG` debug modifiers (`-gcolumn-info`, `-gstrict-dwarf`, `-grecord-gcc-switches`, `-gstatement-frontiers`, `-gvariable-location-views`, `-ginline-points`, `-gas-locview-support`, `-gz`, `-gz=zlib`; `-gno-column-info`, `-gno-strict-dwarf`, `-gno-record-gcc-switches`, `-gno-statement-frontiers`, `-gno-variable-location-views`, `-gno-inline-points`, `-gno-as-locview-support`, `-gno-pubnames`, `-gno-gnu-pubnames`, `-gno-split-dwarf`, `-gz=none`) | accepted, no effect in C emission (forwarded to GCC for user assembly; other `-gz=` spellings refused) | D1b3: at a debug level above 0, the positive ones refused; a negative form accepted only where the output provably lacks the feature (tested), refused otherwise; `-gno-strict-dwarf` and `-gno-statement-frontiers` accepted with identical output (tested; the latter does not suppress statement rows, plain `.loc` rows still carrying `is_stmt`) |
-| `-fdebug-prefix-map=` | accepted, maps nothing in C emission (forwarded to GCC for user assembly) | D1b3: the compiler maps every debug name, the compilation directory included (one owner, never passed to `as` as a list); R2b: also the records' paths |
+| `-g`, `-g1`, `-g2`, `-g3`, `-ggdb`, `-ggdb0` to `-ggdb3`, `-gdwarf`, `-g0` | since D1b3a: GCC 11.5's levels; C code generation at levels 1 and 2 writes line rows (before it, refused at every level above 0) | D1b3a: levels and versions as independent settings, each `-ggdbN` as its `-gN` (`-g3` and `-ggdb3` refused) |
+| `-gdwarf-N` | `-gdwarf-2` to `-gdwarf-5` accepted (since D1b3a, the unit assembled with `--gdwarf-N`; it raises the level where GCC's does); other `N` refused | D1b3a: the versions the host `as` writes on the printed path |
+| `-g3` | parsed; C code generation refused | C code generation refused (no macro information) |
+| the `classifyG` debug modifiers (`-gcolumn-info`, `-gstrict-dwarf`, `-grecord-gcc-switches`, `-gstatement-frontiers`, `-gvariable-location-views`, `-ginline-points`, `-gas-locview-support`, `-gz`, `-gz=zlib`; `-gno-column-info`, `-gno-strict-dwarf`, `-gno-record-gcc-switches`, `-gno-statement-frontiers`, `-gno-variable-location-views`, `-gno-inline-points`, `-gno-as-locview-support`, `-gno-pubnames`, `-gno-gnu-pubnames`, `-gno-split-dwarf`, `-gz=none`) | since D1b3a: at a debug level above 0 the positive ones refused for C code generation and the negative ones accepted; at level 0 all accepted, no effect (forwarded to GCC for user assembly; other `-gz=` spellings refused) | D1b3a: at a debug level above 0, the positive ones refused; a negative form accepted only where the output provably lacks the feature (tested), refused otherwise; `-gno-strict-dwarf` and `-gno-statement-frontiers` accepted with identical output (tested; the latter does not suppress statement rows, plain `.loc` rows still carrying `is_stmt`) |
+| `-fdebug-prefix-map=` | since D1b3b: at a debug level above 0, the compiler maps every debug name it writes, the compilation directory included, as GCC 11.5 does; at level 0 accepted, maps nothing (forwarded to GCC for user assembly) | D1b3a: refused for C code generation at a debug level above 0; D1b3b: the compiler maps every debug name, the compilation directory included (one owner, never passed to `as` as a list); R2b: also the records' paths |
 | `-ffile-prefix-map=`, `-fmacro-prefix-map=` | refused when compiling or checking C; kept for `-E`, `-M`, `-MM` | R3 |
 | `-D_FORTIFY_SOURCE=N` | a macro; glibc's gate stays off in the predefined environment (no `__OPTIMIZE__`); forced on (`-D__OPTIMIZE__`), a wrapper's object-size nodes are refused at intake, while macro forms such as `printf` and `fprintf` expand to calls of `__printf_chk` and `__fprintf_chk`, ordinary external calls (section 2) | F2c: a call of a `__*_chk` function without an installed exact contract refused, under any macro setting; F3: activation of levels 1 and 2; glibc's downgrade of a request above 2 refused (its `#warning` made an error), on the macro state where `<features.h>` is processed; F4: level 3 as Q13 rules |
 
@@ -1631,8 +1869,9 @@ how its formats encode it:
   show that identity. A setting with no preprocessing part (`-g`,
   `-fdebug-prefix-map=`) goes through the existing frozen-input
   validation only, and is recorded as emission identity as the note
-  records it (a pre-#279 record with no predefined-macro digest can
-  still be compiled with `-g`). The preprocessing identity originates in lean-c-frontend's
+  records it (a pre-#279 record with no predefined-macro digest could
+  then still be compiled with `-g`; today, after D1b3a, `--compile-frozen`
+  refuses `-g`: a frozen compile has no debug setting). The preprocessing identity originates in lean-c-frontend's
   pinned manifest and record (the manifest holds the ordered macro
   options; the record binds the manifest by digest and has an optional
   predefined-macro digest, absent in a pre-#279 record that still
@@ -1668,7 +1907,7 @@ path that admits the setting, each replayed (the record-free paths as
 above); a negative fixture on each path that
 refuses it; and a record whose settings differ from the object's,
 refused where the setting is visible to the check (the replayed
-assembly, or a read-back such as D1b3's DWARF version).
+assembly, or a read-back such as D1b3b's DWARF version).
 
 ## 7. Exit criteria
 
@@ -1701,12 +1940,12 @@ close while one fails or while a ruling it depends on is pending:
   exercised; zero fallbacks (Testing item 7): a wrapper outside the
   matrix, or a case Q12 does not admit, is an explicit refusal. The
   design note states the exact criteria.
-- **Debug information:** D1b3 and D1b4 (with milestone 14's `-g`
+- **Debug information:** D1b3a, D1b3b and D1b4 (with milestone 14's `-g`
   exit); D2f; D2g for every accepted `-O` level by its actual pass set
   (a deferral of any accepted level needs a scope ruling from Kim); D2h
   (or, if milestone 8 has no inliner by then, a scope ruling); Testing
   item 5 with zero wrong values, an availability target per corpus
-  (pending Q11) and zero validator rejections (Testing item 7); every
+  (Q11 ruled (a), section 9) and zero validator rejections (Testing item 7); every
   claimed format read back; PLAN.md's compile-time target measured on
   the whole compiler with `-g` and the location validator enabled (at
   most 3× `gcc -O1` on `sqlite3.c`, equivalent stages timed over
@@ -1724,7 +1963,7 @@ close while one fails or while a ruling it depends on is pending:
   (`Driver/`, outside the harness's allowlist, docs/design/MUTATIONS.md)
   covered by named regression tests instead.
 
-## 8. Cross-repository requests (not filed)
+## 8. Cross-repository requests (not yet filed unless marked filed or landed)
 
 PLAN.md requires producer changes first and a separate repin. The
 coordinator files and tracks each before the PR that needs it is
@@ -1797,7 +2036,57 @@ scheduled; the repin is that PR's predecessor (section 5,
 - **lean-c-frontend, `__builtin_alloca`:** the builtin's registration
   (glibc's `alloca` macro expands to it, and the pinned frontend
   refuses it in elaboration, section 2), and its repin. Milestone 9's
-  request; a predecessor of its admission PR, and so of S2b and P4.
+  request (lean-c-frontend#365, required for 7c; 7b's #219 prerequisite is
+  already in the pin through #749's bump, cd0ea7c50, and pre-7b-3 runs
+  its checks and trusted text on that pin without this repin), landed in the frontend as 0a61b58d
+  (PR #377: `Builtin.alloca (align max)`, and a `--reject=alloca`
+  profile class that the driver passes from the repin until 7c); the
+  remaining wait is the first consumer pin containing it. #365's registration is a
+  predecessor of the `alloca` source admission PR (7c in
+  docs/design/VLA.md); the pin and its compatibility handling are
+  predecessors of 7b, S2b and P4 as well, since 7b needs
+  the #386 marker, whose commit descends from 0a61b58d: the first pin
+  containing #365, at the latest pre-7b-5's, carries 7c-0's native-node
+  compatibility and interim refusals (in the bodies the intake checks;
+  #880's unchecked `sharedFunctions` bodies excepted) before 7b (and so before S2b and
+  P4), #219 (95117f83) being already in the pin since #749's bump,
+  whose checks pre-7b-3 runs without a repin (VLA admission and S2b can
+  still precede the `alloca` source admission).
+- **lean-c-frontend, an erased `sizeof` operand bound:** a marker that
+  survives elaboration and serialisation, recording that a variably
+  modified type name was erased from a `sizeof` operand whose own type
+  is not a variable length array type (a pointer result such as
+  `sizeof(int (*)[++n])` included; VLA.md section 3.4), and, by
+  lean-c-frontend #403 (a second capability, so that a #386-only
+  document is refused), from a folded array dimension, either by a
+  serialised marker the slice refuses or by the producer refusing the
+  construct before folding (#403's choice; the second capability is
+  required in both cases); both producer
+  changes are prerequisites of 7b, so the construct is kept out on the
+  source path (by the slice's marker refusal, or by the producer's own
+  diagnostic if #403 refuses before folding) and on the frozen path (by
+  the marker refusal, or by the capability check for a #386-only
+  document; frozen intake then refuses every input from an
+  older, pre-marker producer, since one can erase the only VLA-related
+  construct); the request includes a capability visible on every
+  document, marked or not: an AST format version bump with the marker,
+  or a mandatory document-level capability field (a further optional
+  field at format version 1 would not tell a new unmarked document from
+  an old one that erased the bound); with its consumer repin, a predecessor of
+  milestone 9's 7b (docs/design/VLA.md section 3.4). This is
+  lean-c-frontend #386 (merged; in lvcc's pin since `a467f1b8`, PR #978), which takes the second option: a
+  mandatory document-level `"capabilities": [...]` field containing
+  `"sizeof-erased-vm"`, with the AST format version unchanged, and the
+  per-node marker on the `sizeof` and `_Alignof` nodes whose variably
+  modified bound was erased (the frontend is also auditing `typeof`,
+  `_Generic`, `__builtin_types_compatible_p`, `offsetof` and compound
+  literals for the same erasure; it reports that GCC 11 and 14 never
+  evaluate the erased bound). For `sizeof`, C17 6.7.6.2p5 makes the
+  erased bound's evaluation optional, so the refusal is conservative;
+  for `_Alignof`, 6.5.3.4p3 leaves the operand unevaluated, and
+  `_Generic` (6.5.1.1p3) and the GNU operators have their own rules, so
+  for them the refusal is conservative on its own terms, not by
+  6.7.6.2p5.
 - **lean-c-frontend, optional:** `__builtin_FILE()`.
 
 ## 9. Open questions (for the coordinator, and Kim where marked)
@@ -1950,7 +2239,12 @@ scheduled; the repin is that PR's predecessor (section 5,
   CFA-relative forms, and an availability target per corpus program set
   when D2f has measured `-O0`; (b) also CFA-relative forms and caller
   frames, which would need the CFI rows verified first.
-  Recommendation: (a).
+  Recommendation: (a). *Ruled (a)* (coordinator ruling, 20 Dec): D2
+  claims registers, `%rsp`-relative slots and pieces for the active
+  frame only, validated at every instruction boundary of each range,
+  with no CFA-relative forms; the availability target per corpus program
+  is set once D2f has measured `-O0`. CFA-relative forms and caller
+  frames are a later extension, after the CFI rows are verified.
 - **Q12 (Kim): fortify checks that abort calls C17 defines.** glibc's
   checks abort some calls C17 defines (section 3's examples: `snprintf`
   or `vsnprintf` with a bound larger than the known size whose output

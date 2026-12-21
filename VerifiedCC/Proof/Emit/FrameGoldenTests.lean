@@ -27,7 +27,8 @@ open VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Proof.Em
   VerifiedCC.Proof.Emit.FrameGolden
 
 /-- The golden of the emission tests' `unit1` (`spillAll`): slots, a call of an internal function, calls out.
-`volx` (volatile accesses) and its datum `vcount` were added after the golden was taken: the other lines are unchanged. -/
+`volx` (volatile accesses) and its datum `vcount` were added after the golden was taken: the other lines are unchanged.
+Each of `volx`'s accesses has its label (`volLabel`) just before its access instruction. -/
 def golden_unit1 : String := r#"	.globl add3
 	.type add3, @function
 	.type u1.twice, @function
@@ -297,13 +298,16 @@ volx:
 .Lvu1_4_0:
 	movq 48(%rsp), %rcx
 	lea 2(%rcx), %rcx
+.Lvu1_4_v0v0:
 	movzwl (%rcx), %eax
 	movzx %ax, %eax
 	movq %rax, 40(%rsp)
 	movq 40(%rsp), %rax
 	movq 48(%rsp), %rcx
+.Lvu1_4_v0v1:
 	movb %al, (%rcx)
 	movq 48(%rsp), %rcx
+.Lvu1_4_v0v2:
 	movq (%rcx), %rax
 	movq %rax, 32(%rsp)
 	movq 48(%rsp), %rcx
@@ -311,8 +315,10 @@ volx:
 	movzwl (%rcx), %eax
 	movq 48(%rsp), %rcx
 	lea 5(%rcx), %rcx
+.Lvu1_4_v0v3:
 	movw %ax, (%rcx)
 	lea u1.vcount(%rip), %rcx
+.Lvu1_4_v0v4:
 	movl (%rcx), %eax
 	movl %eax, %eax
 	movq %rax, 24(%rsp)
@@ -366,6 +372,59 @@ zeros:
 "#
 
 #guard printed opts1 unit1 spillAll == golden_unit1
+
+/- `unit1`'s table of volatile accesses, as the emitted object has it
+(`Obj.vols`): `volx`'s five accesses, in code order, each at the label
+the golden shows just before its access instruction, with its kind and
+width. -/
+#guard (match emit opts1 unit1 spillAll with | .ok obj => obj.vols | .error _ => []) ==
+  [(".Lvu1_4_v0v0", ⟨false, 2⟩), (".Lvu1_4_v0v1", ⟨true, 1⟩), (".Lvu1_4_v0v2", ⟨false, 8⟩),
+    (".Lvu1_4_v0v3", ⟨true, 2⟩), (".Lvu1_4_v0v4", ⟨false, 4⟩)]
+
+/-- Volatile accesses between ordinary instructions and in later blocks
+(labelled 7, then 3, so code order is not label order): an entry's label
+numbers the access's position in its block, ordinary instructions
+included, under its block's label, and the table is in code order. -/
+def volMix : Mx.Func where
+  name := { name := "volmix" }
+  sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, Tests.v 0)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [.alu .add .b64 (Tests.v 1) (Tests.v 0) (.imm 1),
+            .vload .b32 (Tests.v 2) { base := .reg (Tests.v 0) },
+            .alu .add .b64 (Tests.v 3) (Tests.v 2) (.reg (Tests.v 1)),
+            .vstore .b16 { base := .reg (Tests.v 0), disp := 2 } (.reg (Tests.v 3))],
+          term := .jmp { target := 7, args := [] } }),
+    (7, { params := [], body := [.vload .b8 (Tests.v 4) { base := .reg (Tests.v 0) }],
+          term := .jmp { target := 3, args := [] } }),
+    (3, { params := [], body := [.vload .b16 (Tests.v 5) { base := .reg (Tests.v 0) }],
+          term := .ret (some (.b64, Tests.v 5)) })]
+
+/-- A second function with an eight-byte and a four-byte volatile store,
+so the table's order across functions is pinned too. -/
+def volMix2 : Mx.Func where
+  name := { name := "volmix2" }
+  sig := { params := [.int .b64 true], ret := none }
+  slots := []
+  params := [(.b64, Tests.v 0)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [.vstore .b64 { base := .reg (Tests.v 0) } (.reg (Tests.v 0)),
+            .vstore .b32 { base := .reg (Tests.v 0), disp := 8 } (.imm 7)],
+          term := .ret none })]
+
+def volMixUnit : Mx.Unit := { unit1 with globals := [], decls := [], funcs := [volMix, volMix2] }
+
+#guard (match emit opts1 volMixUnit spillAll with | .ok obj => obj.vols | .error _ => []) ==
+  [(".Lvu1_0_v0v1", ⟨false, 4⟩), (".Lvu1_0_v0v3", ⟨true, 2⟩), (".Lvu1_0_v7v0", ⟨false, 1⟩),
+    (".Lvu1_0_v3v0", ⟨false, 2⟩), (".Lvu1_1_v0v0", ⟨true, 8⟩), (".Lvu1_1_v0v1", ⟨true, 4⟩)]
+
+/- Each label is just before its access instruction in the printed code. -/
+#guard [".Lvu1_0_v0v1:\n\tmovl (%rcx), %eax", ".Lvu1_0_v0v3:\n\tmovw %ax, (%rcx)",
+    ".Lvu1_0_v7v0:\n\tmovzbl (%rcx), %eax", ".Lvu1_0_v3v0:\n\tmovzwl (%rcx), %eax"].all fun t =>
+  ((printed opts1 volMixUnit spillAll).splitOn t).length == 2
 
 /-- The golden of `regsUnit` under `regsAl`: callee-saved registers saved and restored. -/
 def golden_regs : String := r#"	.globl regsInner
@@ -1064,12 +1123,21 @@ def restBelowCanary (f : Mx.Func) (a : Assignment) (fr : Frame) : Bool :=
 #guard (Frame.ofFunc leafFn (spillAll leafFn) true).rspOff 16 = 0
 #guard (Frame.ofFunc leafFn (spillAll leafFn)).size = 16
 
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
 -- The canary's displacement from `rsp` at the signed 32-bit boundary
 -- (layout only; P2b1 addresses it): with a 16-aligned slot of
 -- `2 ^ 31 - 16` bytes it is `2 ^ 31 - 16`, which fits, and with one of
 -- `2 ^ 31` bytes it is `2 ^ 31`, which does not.
 def hugeFn (n : Nat) : Mx.Func :=
-  { leafFn with name := { name := "huge" }, slots := [{ id := 0, size := n, align := 16, volatile := [] }] }
+  { leafFn with name := { name := "huge" }, slots := [{ id := 0, size := n, align := 16, volatile := [], type := slotTy n }] }
 #guard (fun fr => fr.canary.map fr.rspOff) (Frame.ofFunc (hugeFn (2 ^ 31 - 16)) (spillAll (hugeFn (2 ^ 31 - 16))) true)
   = some (2 ^ 31 - 16)
 #guard (fun fr => fr.canary.map fr.rspOff) (Frame.ofFunc (hugeFn (2 ^ 31)) (spillAll (hugeFn (2 ^ 31))) true)

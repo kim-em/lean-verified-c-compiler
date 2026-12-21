@@ -104,8 +104,8 @@ theorem mapNode_triv {r : RefMap} (hr : r.Triv) (loc : SrcPos) : ∀ n : ExprNod
   | .floatConst v => by simp only [mapNode]
   | .complexConst a b => by simp only [mapNode]
   | .stringLit s => by simp only [mapNode]
-  | .sizeofType t v => by simp only [mapNode]
-  | .alignofType t v => by simp only [mapNode]
+  | .sizeofType t v e => by simp only [mapNode]
+  | .alignofType t v e => by simp only [mapNode]
   | .vlaSizeof t e => by simp only [mapNode, mapExpr_triv hr e]
   | .conv k e a b => by
       cases k <;> simp only [mapNode, mapExpr_triv hr e, nullArr_triv hr e, Bool.false_eq_true, ite_false]
@@ -258,8 +258,10 @@ def Linked.eraseAttrs (L : Linked) : Linked := { L with units := L.units.map era
 not constrained) is a visibility, default or hidden
 (`SymbolAttrs.visOnly`), with no inline-only definition, and every
 flattened initialiser has its zero runs merged (as the frontend makes
-them, `DataItem.zeros`). Not excluded: a tentative (`common`) object,
-which `ResolveOK.noCommon` refuses. -/
+them, `DataItem.zeros`). Not excluded: a common object
+(`GlobalVar.common`), which resolution leaves common (it may erase its
+visibility) and `ResolveOK.commonWeak` refuses weak (`Linked.objDefs`
+keeps one of the common definitions of a name). -/
 structure Linked.VisOnly (L : Linked) : Prop where
   objAttrs : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.attrs.visOnly = true
   funAttrs : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.attrs.visOnly = true
@@ -364,11 +366,14 @@ theorem resolveWith_visOnly (h : L.VisOnly) (hn : ∀ s, L.nullSym LE s = false)
         cases hd : (f.definition == .inlineOnly)
         · rfl
         · exact absurd (def_beq_inline hd) (h.noInline P hP f hf)
-      simp only [Linked.resolveFun, hr.ren, Linked.dropped, ha.1, ha.2, Option.isSome_none, hd,
-        Bool.and_false, Bool.false_and, Bool.or_false, Bool.false_eq_true, ite_false]
+      simp only [Linked.resolveFun, Linked.resolvedName, hr.ren, Linked.dropped, ha.1, ha.2, Option.isSome_none, hd,
+        bne_self_eq_false, Bool.false_and, Bool.and_false, Bool.false_and, Bool.or_false, Bool.false_eq_true, ite_false]
       cases hb : f.body with
       | none => simp
       | some b => simp [mapStmt_triv hr]
+    · have : Linked.resolveShared (L.refMap LE ch u P) = id := funext fun f => by
+        simp [Linked.resolveShared, hr.ren]
+      rw [this, List.map_id]
   rw [List.map_congr_left this]
   show List.map (eraseAttrsUnit ∘ Prod.fst) _ = _
   rw [← List.map_map, List.zipIdx_map_fst]

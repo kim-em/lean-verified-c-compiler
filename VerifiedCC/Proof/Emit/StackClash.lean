@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Emit.TotalText
 import VerifiedCC.Proof.Emit.SimInstr
 import VerifiedCC.Target.StackProbed
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Proof.Prune.Pipeline
 
 /-!
 # Every emitted code section is `StackProbed` (milestone 11, S1)
@@ -391,6 +392,26 @@ theorem instr_probed {c : SCtx} (hc : HomesOk c.toFCtx) (i : Mx.Instr) : StackPr
         first | exact st _ _ | exact QCode_nil)
 
 
+theorem instrAt_probed {c : SCtx} (hc : HomesOk c.toFCtx) (l : IR.Label) (j : Nat) (i : Mx.Instr) :
+    StackProbed (c.instrAt l j i) := by
+  by_cases hv : i.isVol = false
+  · rw [show c.instrAt l j i = c.instr i by cases i <;> first | rfl | cases hv]
+    exact instr_probed hc i
+  cases i <;> simp only [Mx.Instr.isVol, not_true_eq_false] at hv
+  case vload w d a =>
+    apply QCode.stackProbed
+    simp only [SCtx.instrAt, QCode_append, QCode_cons]
+    exact ⟨⟨⟨addr_q _, trivial, loadAt_q _ (by decide)⟩, zext_q _ (by decide)⟩, stV_q hc _ _⟩
+  case vstore w a s =>
+    apply QCode.stackProbed
+    simp only [SCtx.instrAt, QCode_append, QCode_cons]
+    exact ⟨⟨ldOp_q _ (by decide) _, addr_q _⟩, trivial, storeAt_q _⟩
+
+theorem bodyFrom_probed {c : SCtx} (hc : HomesOk c.toFCtx) (l : IR.Label) :
+    ∀ (j : Nat) (is : List Mx.Instr), StackProbed (c.bodyFrom l j is)
+  | _, [] => stackProbed_nil
+  | j, i :: is => stackProbed_append (instrAt_probed hc l j i) (bodyFrom_probed hc l (j + 1) is)
+
 theorem jumpTo_q (l : String) : QCode (jumpTo l) := by
   simp only [jumpTo, QCode_cons, QCode_nil, and_true]; exact ⟨by q_ok, by q_ok⟩
 
@@ -439,7 +460,7 @@ theorem blocksOf_probed {c : SCtx} (hc : HomesOk c.toFCtx) (hs : SavesOk c.toFCt
     simp only [blocksOf]
     refine ⟨stackProbed_append (stackProbed_append (stackProbed_append
       (QCode.stackProbed (QCode_cons.mpr ⟨trivial, QCode_nil⟩))
-      (stackProbed_flatMap fun i _ => instr_probed hc i)) ht.1) ih.1, stackProbed_append ht.2 ih.2⟩
+      (bodyFrom_probed hc l 0 b.body)) ht.1) ih.1, stackProbed_append ht.2 ih.2⟩
 
 end builders
 

@@ -101,7 +101,7 @@ inductive Rel (us : List Lc.Unit) : Nat → Cfg.State → Lc.State → Prop
   `K`'s) and still allocates `rs`, then jumps to the target's label. -/
   | enter {s k a stk stk' m fs K t l} {done rs : List (List SlotId)} {σ₁ : Slots} {m₁ : Mem} {L : List BlockId}
       {Ys : List SlotId} : a.fn.check = true → JumpStep us a s k fs K t →
-      t.labelId = some l → Lc.PathFrame.scopes fs = done ++ rs → Allocs a.fn.slots a.slots m done σ₁ m₁ L →
+      t.labelId = some l → Lc.PathFrame.scopes fs = done ++ rs → Allocs a.fn.slots (a.fn.tables.declTy a.unit) a.slots m done σ₁ m₁ L →
       (∀ a' m' k', Lc.Enter a m fs K a' m' k' →
         ∃ env', SI a.fn.body (lineariseFunc a.fn) a'.slots env' t k' ([], goto l)) →
       Suffix (lineariseFunc a.fn) (allocs rs, goto l) → StackR stk stk' → k.scopes = K.scopes →
@@ -351,7 +351,7 @@ theorem callStep_cfg (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {d
     have hlf := check_of_funcIn hok h7
     obtain ⟨hl, -, hentry, hbuilt⟩ := lineariseFunc_spec hlf
     rw [hentry] at h11; cases h11
-    have hr := Rel.run (us := us) (t := (go lf.body [] ([], .ret none) ⟨firstLabel lf.body, []⟩).1) (s := lf.body) (k := .scope bs .stop)
+    have hr := Rel.run (us := us) (t := (go lf.body [] ([], .ret none []) ⟨firstLabel lf.body, []⟩).1) (s := lf.body) (k := .scope bs .stop)
       (a := { Lc.Act.start u lf with slots := σ }) (stk := .internal dst body term (cact a k.scopes) :: stk)
       (stk' := .internal dst k a :: stk') (m := m') (env := []) hlf
       ⟨_, _, .top (bindParams_slots (bindParams_iff.1 h10) (params_nodup hlf)), stmtOK_body hlf, hbuilt, rfl⟩
@@ -408,7 +408,7 @@ theorem step_ret {X : Lc.State} {lg : List Event} {a : Lc.Act} {stk : List Cfg.F
     (hX : ∀ v, Cfg.retVal instrSem (us.map linearise) (cact a live) r = some v → RetOK us E X lg a stk' m live v)
     (hXn : Cfg.retVal instrSem (us.map linearise) (cact a live) r = none → SilentBad (Lc.lts us E) (X, lg))
     (hs : StackR stk stk') {l c}
-    (h : Cfg.Step instrSem (us.map linearise) E lg (.run [] (.ret r) (cact a live) stk m) l c) :
+    (h : Cfg.Step instrSem (us.map linearise) E lg (.run [] (.ret r []) (cact a live) stk m) l c) :
     Goal us E i X lg l c := by
   cases h with
   | retInternal hv hni =>
@@ -518,7 +518,7 @@ theorem goto_bare {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slot
   subst hll
   have hall := hiff.1 (freeOf_nil.1 hf)
   have hrs : Lc.PathFrame.scopes rest = [] := by rw [hrest]; simpa [allocs] using ha
-  have hA : Allocs a.fn.slots a.slots m (Lc.PathFrame.scopes rest) a.slots m [] := by rw [hrs]; exact .nil
+  have hA : Allocs a.fn.slots (a.fn.tables.declTy a.unit) a.slots m (Lc.PathFrame.scopes rest) a.slots m [] := by rw [hrs]; exact .nil
   obtain ⟨k', hE, hk'⟩ := allocs_enter (k := K) hA
   obtain ⟨env', hsi⟩ := hent _ m _ _ hE
   obtain ⟨b, env₂, h1, h2⟩ := label_step (us := us) (E := E) hl hsi hlab hblk
@@ -602,7 +602,7 @@ theorem mem_scopes_of {fs : List Lc.PathFrame} {ss : List SlotId} (h : Lc.PathFr
 target's statement, which its label's block implements. -/
 theorem enter_arrive {a : Lc.Act} (hck : a.fn.check = true) {s k fs K t l σ₁ m m₁ L stk stk' lg blk}
     (hj : JumpStep us a s k fs K t) (hl : t.labelId = some l)
-    (hA : Allocs a.fn.slots a.slots m (Lc.PathFrame.scopes fs) σ₁ m₁ L)
+    (hA : Allocs a.fn.slots (a.fn.tables.declTy a.unit) a.slots m (Lc.PathFrame.scopes fs) σ₁ m₁ L)
     (hent : ∀ a' m' k', Lc.Enter a m fs K a' m' k' →
       ∃ env', SI a.fn.body (lineariseFunc a.fn) a'.slots env' t k' ([], goto l))
     (hblk : (lineariseFunc a.fn).block l = some blk) (hstk : StackR stk stk') {i : Nat} :
@@ -627,7 +627,7 @@ scope it enters, or the jump to the target's label. -/
 theorem step_enter {s k a stk stk' m fs K t l} {done rs : List (List SlotId)} {σ₁ : Slots} {m₁ : Mem}
     {L : List BlockId} {Ys : List SlotId} (hck : a.fn.check = true)
     (hj : JumpStep us a s k fs K t) (hl : t.labelId = some l) (hfs : Lc.PathFrame.scopes fs = done ++ rs)
-    (hA : Allocs a.fn.slots a.slots m done σ₁ m₁ L)
+    (hA : Allocs a.fn.slots (a.fn.tables.declTy a.unit) a.slots m done σ₁ m₁ L)
     (hent : ∀ a' m' k', Lc.Enter a m fs K a' m' k' →
       ∃ env', SI a.fn.body (lineariseFunc a.fn) a'.slots env' t k' ([], goto l))
     (hsuf : Suffix (lineariseFunc a.fn) (allocs rs, goto l)) (hstk : StackR stk stk') (hkK : k.scopes = K.scopes)
@@ -683,7 +683,7 @@ theorem step_enter {s k a stk stk' m fs K t l} {done rs : List (List SlotId)} {�
           · exact hd x hx
           · obtain ⟨lb, blk, pre, hb, hbody, -⟩ := hsuf
             obtain ⟨-, hF, -, -⟩ := lineariseFunc_spec hck
-            have := hF.slots lb blk (lookup_mem hb) (.alloc ss) (by rw [hbody]; simp [allocs, hm]) x hx
+            have := hF.alloc_static (lookup_mem hb) (ss := ss) (by rw [hbody]; simp [allocs, hm]) hx
             exact slotDecl_of_mem this
       have hnoE : ¬ ∃ a' m' k', Lc.Enter a m fs K a' m' k' := by
         rintro ⟨a', m', k', hE⟩
@@ -720,7 +720,7 @@ theorem case_target_goal {a : Lc.Act} (hck : a.fn.check = true) {w sg} {e : Expr
     have hl : l = lb := by simpa [goto] using h2
     subst hl
     have hsc : Lc.PathFrame.scopes fs = [] := by simpa [allocs] using h1
-    have hA : Allocs a.fn.slots a.slots m (Lc.PathFrame.scopes fs) a.slots m [] := by rw [hsc]; exact .nil
+    have hA : Allocs a.fn.slots (a.fn.tables.declTy a.unit) a.slots m (Lc.PathFrame.scopes fs) a.slots m [] := by rw [hsc]; exact .nil
     exact enter_arrive (us := us) (E := E) hck hj hlab hA (fun a' m' k' hE => hent a' m m' k' hE) hblk hstk
   · rw [hb] at hblk; cases hblk
     have hr := Rel.enter (us := us) (done := []) (rs := Lc.PathFrame.scopes fs) (L := []) (σ₁ := a.slots) hck hj
@@ -1012,6 +1012,8 @@ theorem step_run (hok : ∀ U ∈ us, Lc.Ok U) : ∀ (n : Nat) {s : Lc.Stmt} {k 
       rw [ht] at hstep
       cases hstep
       exact Goal.step .trapped .trap
+    -- Milestone 9's dynamic statements: `Lc.Ok` has none (`Stmt.check`).
+    | dynAlloc | dynFree | dynExit | alloca => exact absurd hs.check (by simp [Lc.Stmt.check])
     | label l' b =>
       have ht : (go (.label l' b) env kt st).1 = ([], goto l') := rfl
       rw [ht] at hstep

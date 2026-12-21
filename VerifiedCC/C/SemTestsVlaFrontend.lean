@@ -43,10 +43,12 @@ source and check that it gives them:
   semantics' `gotoS` and `switchV` do not check the constraint and rely
   on this (a jump over a typedef that sets no bound is not rejected,
   lean-c-frontend#150);
-* `__builtin_alloca` is rejected unless the embedder declares it; with
-  `allocaDecl` declared it is an embedder builtin of that name, with its
-  operand converted to `unsigned long` and a `void *` result, and the
-  intake refuses it (`slice.builtin`, `frontend_alloca`);
+* `__builtin_alloca` is the frontend's `Builtin.alloca` node (since
+  lean-c-frontend#365), with its operand converted to `unsigned long` and
+  a `void *` result, as are its `_with_align` and `_with_align_and_max`
+  forms; the profile class `alloca` rejects them, and the intake refuses
+  them (`slice.builtin`); with `allocaDecl` declared, `__builtin_alloca`
+  is still that embedder builtin (`frontend_alloca`);
 * a variably modified parameter is `[*]` in the function's type and has a
   variable bound in its body, whose first statement sets the bound; the
   two types are compatible (`qtCompat`, C17 6.7.6.2p6), and indexing it is
@@ -295,7 +297,7 @@ theorem frontend_sizeof_vla_evaluates : True := by
       let some (Stmt.ret (some e)) := ss[0]? | .error "not a return"
       check (!(reprStr e).contains "ExprNode.incDec" && !(reprStr e).contains "vlaBoundExpr")
         s!"{src}: something is evaluated"
-      check (match e.node with | .sizeofType _ v' => v' == v | _ => false) s!"{src}: not the constant {v}"
+      check (match e.node with | .sizeofType _ v' _ => v' == v | _ => false) s!"{src}: not the constant {v}"
   trivial
 
 /-- A compound literal of a pointer-to-VLA type, `(int (*)[n]){ 0 }`, is
@@ -486,26 +488,60 @@ theorem frontend_aligned_row : True := by
     check (ptrAlign Target.x86_64_linux default row == 32) "ptrAlign"
   trivial
 
-/-- `__builtin_alloca`: rejected without its declaration; with it, an
-embedder builtin of its name, of type `void *`, with one operand of type
-`unsigned long`, which the compiler's intake refuses (`slice.builtin`). -/
+/-- The builtin node of `p`'s initialiser in the function `f` of `src`. -/
+def allocaInit (opts : LeanCFrontend.Options) (src : String) : Except String Ast.Expr := do
+  let (_, b) ← fnOf opts "f" src
+  let ss : Array Stmt ← blockOf b.body
+  let some (Stmt.init "p" steps) := ss[0]? | .error "not the init of p"
+  let some (InitStep.store _ e) := steps[0]? | .error "not a store"
+  pure e
+
+/-- `__builtin_alloca` (lean-c-frontend#365) and its `_with_align` and
+`_with_align_and_max` forms: the frontend's own node `Builtin.alloca
+align max`, of type `void *`, with the one size operand converted to
+`unsigned long`; each rejected under the profile class `alloca`, which
+the driver selects (`profile.alloca`), and refused by the intake
+(`slice.builtin`). With `allocaDecl` declared, `__builtin_alloca` is still
+the embedder builtin of that name, with its operand converted to
+`unsigned long` (the declaration's parameter type), which the semantics
+gives alloca's meaning (`IsAlloca`). -/
 theorem frontend_alloca : True := by
   run_tac do
+    let forms : List (String × Option Nat × Option Nat) :=
+      [("__builtin_alloca(n)", none, none), ("__builtin_alloca_with_align(n, 128)", some 128, none),
+       ("__builtin_alloca_with_align_and_max(n, 128, 64)", some 128, some 64)]
+    for (call, al, mx) in forms do
+      let src := s!"int f(int n) \{ void *p = {call}; return p != 0; }"
+      expectRejected { profile := .ofList [.alloca] } src "profile.alloca"
+      expectOk do
+        let e ← allocaInit {} src
+        let .builtin (.alloca al' mx') args _ _ := e.node | .error s!"{call}: not the alloca builtin"
+        check (al' == al && mx' == mx) s!"{call}: align {al'}, max {mx'}"
+        check (e.ty == .mk (.pointer (.mk .void {} none)) {} none) s!"{call}: result type"
+        check (args.map (·.ty) == #[ulongQ]) s!"{call}: operand type"
+      expectOk do
+        let .ok p := parseWith {} src | .error s!"{call}: rejected"
+        let ids := (VerifiedCC.Frontend.Slice.check p).map (·.id)
+        check (ids.contains "slice.builtin") s!"{call}: intake: {ids}"
+    -- GCC's `alloca` spelling, with no macro: a call of an external
+    -- `void *alloca(unsigned long)` in a GNU dialect is the builtin.
+    let bare := "void *alloca(unsigned long);\nint f(int n) { void *p = (alloca)(n); return p != 0; }"
+    expectRejected { profile := .ofList [.alloca] } bare "profile.alloca"
+    expectOk do
+      let e ← allocaInit {} bare
+      let .builtin (.alloca none none) _ _ _ := e.node | .error "(alloca)(n): not the alloca builtin"
+    -- The embedder's declaration of `__builtin_alloca` (`allocaDecl`).
     let src := "int f(int n) { void *p = __builtin_alloca(n); return p != 0; }"
-    expectRejected {} src "unsupported.builtin"
     expectOk do
-      let (_, b) ← fnOf { builtins := #[allocaDecl] } "f" src
-      let ss : Array Stmt ← blockOf b.body
-      let some (Stmt.init "p" steps) := ss[0]? | .error "not the init of p"
-      let some (InitStep.store _ e) := steps[0]? | .error "not a store"
-      let .builtin .embedder args nm _ := e.node | .error "not an embedder builtin"
+      let e ← allocaInit { builtins := #[allocaDecl] } src
+      let .builtin .embedder args nm _ := e.node | .error "with allocaDecl: not an embedder builtin"
       check (nm == allocaName) s!"name {nm}"
-      check (e.ty == .mk (.pointer (.mk .void {} none)) {} none) "result type"
-      check (args.map (·.ty) == #[ulongQ]) "operand type"
+      check (e.ty == .mk (.pointer (.mk .void {} none)) {} none) "with allocaDecl: result type"
+      check (args.map (·.ty) == #[ulongQ]) "with allocaDecl: operand type"
     expectOk do
-      let .ok p := parseWith { builtins := #[allocaDecl] } src | .error "rejected"
+      let .ok p := parseWith { builtins := #[allocaDecl] } src | .error "with allocaDecl: rejected"
       let ids := (VerifiedCC.Frontend.Slice.check p).map (·.id)
-      check (ids.contains "slice.builtin") s!"intake: {ids}"
+      check (ids.contains "slice.builtin") s!"with allocaDecl: intake: {ids}"
   trivial
 
 /-- A caller and a callee with `int a[n][n]` as a parameter. -/

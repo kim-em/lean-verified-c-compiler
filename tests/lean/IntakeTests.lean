@@ -824,7 +824,7 @@ theorem other_builtins_rejected :
 
 private def sizeQ : QualType := .mk (.int .ulong) {} none
 private def ulc (v : Int) : Expr := .mk (.intConst v) sizeQ .rvalue (at_ "t.c")
-private def sizeofQ (v : Nat) : Expr := .mk (.sizeofType intQ v) sizeQ .rvalue (at_ "t.c")
+private def sizeofQ (v : Nat) : Expr := .mk (.sizeofType intQ v false) sizeQ .rvalue (at_ "t.c")
 private def convUl (k : ConvKind) (v : Int) (cast : Bool := false) : Expr :=
   .mk (.conv k (.mk (.intConst v) intQ .rvalue (at_ "t.c")) cast false) sizeQ .rvalue (at_ "t.c")
 
@@ -864,6 +864,16 @@ theorem memcpy_value_discarded :
       idsOf (check (inBody #[.ite mc .null .null])),
       idsOf (check (inBody #[.expr (bi .memcpy #[vp0, cvp mc, ulc 0] vpQ)]))] =
       [[], ["slice.expr"], ["slice.expr"]] := by
+  decide +kernel
+
+/-- A `__builtin_memcpy` whose size is a `sizeof` or alignof marked
+`erasedVM` is refused (the size path does not reach `checkExpr`); the
+unmarked `sizeof` is admitted. -/
+theorem memcpy_size_erased_vm_rejected :
+    idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, .mk (.sizeofType intQ 4 true) sizeQ .rvalue (at_ "t.c")] vpQ)])) = ["slice.vla"] ∧
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, .mk (.alignofType intQ 4 true) sizeQ .rvalue (at_ "t.c")] vpQ)])) = ["slice.vla"] ∧
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, .mk (.alignofType intQ 4 false) sizeQ .rvalue (at_ "t.c")] vpQ)])) = ["slice.expr"] ∧
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, sizeofQ 4] vpQ)])) = [] := by
   decide +kernel
 
 private def convOf (q : QualType) : Expr :=
@@ -1164,16 +1174,16 @@ private def shortS : Composite :=
 `compInitStep` itself (`rowsOnPath`), though `strArrOk` admits the row;
 the same step into a one-dimensional array is accepted. -/
 theorem string_init_rows :
-    (idsOf (compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections,
-      idsOf (compInitStep #[] (at_ "t.c") (arrOf chQ 3) (.string #[] #[97, 0] 2)).rejections) =
+    (idsOf (compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections,
+      idsOf (compInitStep #[] #[] (at_ "t.c") (arrOf chQ 3) (.string #[] #[97, 0] 2)).rejections) =
       (["slice.init"], []) := by
   decide +kernel
 
 -- A path through the rows that names no subobject (row 2 of a
 -- `char[2][3]`) gets the missing-subobject reason, and a valid row the
 -- row reason.
-#guard ((compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 2] #[97, 0] 2)).rejections.toList.map
-    (·.message), (compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections.toList.map
+#guard ((compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 2] #[97, 0] 2)).rejections.toList.map
+    (·.message), (compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections.toList.map
     (·.message)) =
   (["an initialiser of this subobject is outside the slice"],
    ["a string initialiser into or through an array of arrays is outside the slice"])
@@ -1226,6 +1236,10 @@ initialisation in the same block, or into a loop body
 (`slice.jump-init`), and a jump back inside a block with an object that
 has no initialisation (`slice.goto-back`, C17 6.8p3). -/
 
+/-- `int x;`: a declaration without an initialiser, an `init` with no
+steps (lean-c-frontend `docs/AST.md`, `Stmt.init`). -/
+private def declX : Stmt := .init "x" #[]
+
 theorem goto_accepted :
     (idsOf (check (inBody #[.goto "L", .label "L" .null])),
       idsOf (check (inBody #[.label "L" .null, .ite i0 (.goto "L") .null])),
@@ -1234,6 +1248,46 @@ theorem goto_accepted :
       idsOf (check (inBody #[.block #["x"] #[initX, .label "L" .null, .goto "L"]])),
       idsOf (check (inBody #[.block #["x"] #[.goto "L", .label "L" .null]]))) =
       ([], [], [], [], [], []) := by
+  decide +kernel
+
+/-- A jump back that does not reach a declaration without an initialiser
+again is accepted: its label is past the declaration (COM_Parse's
+`skipwhite` in Quake, C17 6.8p3), or the jump leaves the declaration's
+block (a new instance next time, 6.2.4p6), also back into the same
+block from a nested one; a labelled declaration counts as one
+(`declNames`, `uninitNames`). -/
+theorem goto_back_past_decl_accepted :
+    (idsOf (check (inBody #[.block #["x"] #[declX, .label "L" .null, .goto "L"]])),
+      idsOf (check (inBody #[.block #["x"] #[declX, .label "L" (.ite i0 (.goto "L") .null)]])),
+      idsOf (check (inBody #[.block #[] #[.label "L" .null, .block #["x"] #[declX, .goto "L"]]])),
+      idsOf (check (inBody #[.block #["x"] #[declX, .label "L" .null, .block #[] #[.goto "L"]]])),
+      idsOf (check (inBody #[.block #["x"] #[.label "M" declX, .label "L" .null, .goto "L"]]))) =
+      ([], [], [], [], []) := by
+  decide +kernel
+
+/-- A jump back to before a declaration without an initialiser, in its
+block, is refused: the jump reaches the declaration again (C17 6.8p3),
+also from a nested block, and across a second declaration past the
+label (`goto_back_to_decl_nested_rejected`: from an `if` arm or a loop
+body, and across a labelled declaration); and so is
+one back inside a block with an object that has no declaration among
+its items (`.block #["x"] #[]`), whose place is not known. -/
+theorem goto_back_to_decl_rejected :
+    (idsOf (check (inBody #[.block #["x"] #[.label "L" .null, declX, .goto "L"]])),
+      idsOf (check (inBody #[.block #["x"] #[.label "L" .null, declX, .block #[] #[.goto "L"]]])),
+      idsOf (check (inBody #[.block #["x", "y"] #[declX, .label "L" .null, .init "y" #[], .goto "L"]])),
+      idsOf (check (inBody #[.block #["x", "y"] #[.init "y" #[], .label "L" .null, .goto "L"]]))) =
+      (["slice.goto-back"], ["slice.goto-back"], ["slice.goto-back"], ["slice.goto-back"]) := by
+  decide +kernel
+
+/-- As `goto_back_to_decl_rejected`, with the `goto` in an `if` arm or a
+loop body, and across a labelled declaration; refused by source order
+even where the `goto` is never executed (`i0`). -/
+theorem goto_back_to_decl_nested_rejected :
+    (idsOf (check (inBody #[.block #["x"] #[.label "L" .null, declX, .ite i0 (.goto "L") .null]])),
+      idsOf (check (inBody #[.block #["x"] #[.label "L" .null, .label "M" declX, .goto "L"]])),
+      idsOf (check (inBody #[.block #["x"] #[.label "L" .null, declX, .while i0 (.goto "L")]]))) =
+      (["slice.goto-back"], ["slice.goto-back"], ["slice.goto-back"]) := by
   decide +kernel
 
 theorem goto_rejected :
@@ -2071,8 +2125,29 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "#pragma STDC FENV_ACCESS ON\nint f(int x) { return x + 1; }" == some ["slice.fenv"]
 -- A builtin the frontend declares but does not fold.
 #guard ids? "int f(void) { return __builtin_object_size(0, 0); }" == some ["slice.builtin"]
--- A cast of a pointer to its own type (an identity `cast`).
-#guard ids? "int f(int *p) { return *(int *)p; }" == some ["slice.conv"]
+-- A cast of a pointer to its own type (an identity `cast`, #808), also
+-- through a typedef name, of a pointer to a structure, a union, `void`,
+-- a `const` pointee, a fixed-length row, a pointer, and at the floats
+-- flag `float` and `double`, and of a null and a one-past pointer; a cast
+-- to a different pointer type is a `pointerToPointer`.
+#guard ids? "int f(int *p) { return *(int *)p; }" == some []
+#guard ids? "union u { int a; char c; }; int f(union u *p) { return ((union u *)p)->a; }" == some []
+#guard ids? "void *f(void *p) { return (void *)p; }" == some []
+#guard ids? "int f(const int *p) { return *(const int *)p; }" == some []
+#guard ids? "int f(int (*p)[3]) { return (*(int (*)[3])p)[1]; }" == some []
+#guard idsAt? true "float f(float *p) { return *(float *)p; }" == some []
+#guard idsAt? true "double f(double *p) { return *(double *)p; }" == some []
+#guard ids? "int f(void) { int a[2]; int *p = 0; int *e = a + 2; return (int *)p == 0 && (int *)e != a; }" == some []
+-- An identity cast hides no refused conversion under it: mixed-arm
+-- representation access, a type-punned character access written inline,
+-- and a back-cast to a structure stay refused.
+#guard ids? "int f(int *p, int k) { int x = 0; return *(int *)(int *)(void *)(k ? &x : p); }" == some ["slice.expr"]
+#guard ids? "int f(void) { int x = 1; return *(char *)(char *)&x; }" == some ["slice.pun"]
+#guard ids? "int f(int k) { char c = 0; int x = 0; return *(char *)(char *)(k ? &c : (char *)&x); }" == some ["slice.expr"]
+#guard ids? "struct S { int a; }; struct S *g; void f(void) { int x = 0; g = (struct S *)(int *)&x; }" == some ["slice.conv"]
+#guard ids? "typedef unsigned char byte; int f(byte *p, int u) { return ((byte *)p)[u]; }" == some []
+#guard ids? "struct s { int a; }; int f(struct s *p) { return ((struct s *)p)->a; }" == some []
+#guard ids? "int f(int **p) { return **(int **)p; }" == some []
 -- Conversions between object pointers and integer types, both ways, are
 -- in the slice since #440 PR 3b (C17 6.3.2.3p5, p6): to and from every
 -- integer type of the slice, signed or not, and `void *`; in a static
@@ -2270,7 +2345,23 @@ private def withP (ss : Array Stmt) : Program :=
   unit #[mkFn "f" "t.c" .external [] #[pVar] (.block #["p"] (ss.push (.ret (some i0))))]
 
 theorem sizeof_alignof_accepted :
-    idsOf (check (inBody #[.expr (ex (.sizeofType intQ 4) ulQ), .expr (ex (.alignofType intQ 4) ulQ)])) = [] := by
+    idsOf (check (inBody #[.expr (ex (.sizeofType intQ 4 false) ulQ), .expr (ex (.alignofType intQ 4 false) ulQ)])) = [] := by
+  decide +kernel
+
+/-- A function declared with a qualified function type
+(`FunctionDecl.typeQuals`, lean-c-frontend#384: `const FT f;`) is refused;
+without the qualifiers the same function is accepted. -/
+theorem function_type_quals_rejected :
+    idsOf (check (unit #[{ mkFn "f" "t.c" .external [] #[] ret0 with typeQuals := { volatile := true } }])) = ["slice.function"] ∧
+      idsOf (check (unit #[{ mkFn "f" "t.c" .external [] #[] ret0 with typeQuals := { const := true } }])) = ["slice.function"] ∧
+      idsOf (check (unit #[mkFn "f" "t.c" .external [] #[] ret0])) = [] := by
+  decide +kernel
+
+/-- A `sizeof` or alignof whose operand had a size expression the
+frontend dropped (`erasedVM`, lean-c-frontend#386) is refused. -/
+theorem sizeof_alignof_erased_vm_rejected :
+    idsOf (check (inBody #[.expr (ex (.sizeofType intQ 4 true) ulQ)])) = ["slice.vla"] ∧
+      idsOf (check (inBody #[.expr (ex (.alignofType intQ 4 true) ulQ)])) = ["slice.vla"] := by
   decide +kernel
 
 /-- A node flagged `fenvAccess` (in the scope of `#pragma STDC FENV_ACCESS
@@ -2281,13 +2372,39 @@ theorem fenv_rejected :
       (["slice.fenv"], []) := by
   decide +kernel
 
-/-- A cast of a pointer to its own type (the frontend's identity `cast`) is
-refused; a `pointerToPointer` conversion between identical types is
-accepted. -/
-theorem identity_cast_rejected :
+/-- A cast of a pointer to its own type (the frontend's identity `cast`,
+#808) is accepted, as is a `pointerToPointer` conversion between
+identical types; another integer conversion kind between identical
+pointer types (which the frontend never emits, `Scoped`'s note), and a
+`cast` of a pointer to an integer type, are refused. -/
+theorem identity_cast_accepted :
     (idsOf (check (withP #[.expr (ex (.conv .cast pV false false) ipQ)])),
-      idsOf (check (withP #[.expr (ex (.conv .pointerToPointer pV false false) ipQ)]))) =
-      (["slice.conv"], []) := by
+      idsOf (check (withP #[.expr (ex (.conv .pointerToPointer pV false false) ipQ)])),
+      idsOf (check (withP #[.expr (ex (.conv .assign pV false false) ipQ)])),
+      idsOf (check (withP #[.expr (ex (.conv .cast pV false false) intQ)]))) =
+      ([], [], ["slice.conv"], ["slice.conv"]) := by
+  decide +kernel
+
+private def cipQ : QualType := .mk (.pointer (.mk (.int .int) { const := true } none)) {} none
+private def a2pQ : QualType := .mk (.pointer (.mk (.array intQ (.fixed 2)) {} none)) {} none
+private def aupQ : QualType := .mk (.pointer (.mk (.array intQ .incomplete) {} none)) {} none
+
+/-- `Slice.identityPtrCast` asks compatible types (`C.tyCompat`): `int *`
+and `const int *` have one slice type but are not compatible (C17
+6.7.3p10); and a result type in the slice: `int (*)[]` is compatible with
+`int (*)[2]` (6.7.6.2p6) but outside the slice. -/
+theorem identity_cast_compat :
+    (identityPtrCast .cast ipQ ipQ, identityPtrCast .cast ipQ cipQ,
+      identityPtrCast .cast a2pQ a2pQ, identityPtrCast .cast a2pQ aupQ) =
+      (true, false, true, false) := by
+  decide +kernel
+
+/-- A `cast` of `_Bool` to `_Bool` is no identity pointer cast
+(`Slice.identityPtrCast` asks a pointer): an integer conversion to
+`_Bool` is refused (its conversion is `toBool`). -/
+theorem identity_cast_int :
+    idsOf (check (inBody #[.expr (ex (.conv .cast (ex (.intConst 0) boolQ) false false) boolQ)])) =
+      ["slice.conv"] := by
   decide +kernel
 
 /-- An integer-to-pointer conversion is a type-changing conversion for
@@ -2582,10 +2699,10 @@ private def idsPerm? (src : String) : Option (List String) :=
 the floats slice (`checkAt true`, since #692's S3b); `checkAt false` is
 the integer slice. `checkAt true` admits floating scalars: `float` and `double` objects, parameters and results, their
 arithmetic, comparisons, conversions, truth values, compound assignments
-and increments. Arrays of them as objects, element accesses of them,
-pointers to them, qualified ones and the floating builtins stay outside
-it even with the flag; a structure's or a union's floating array member
-is admitted as storage. -/
+and increments, and since #869 arrays of them, their element accesses
+and pointers to them, a structure's or a union's floating array member
+included. Qualified ones and the floating builtins stay outside it even
+with the flag. -/
 
 /-- Refused by `checkAt false`, accepted by `checkAt true` (`check`). -/
 private def floatsOnly (src : String) : Bool :=
@@ -2602,13 +2719,10 @@ private def floatsOnly (src : String) : Bool :=
 #guard floatsOnly "int f(double x) { int i = 0; i += x; i++; return i; }"
 #guard floatsOnly "int f(double x) { return (int)x % 2; }"
 -- Floating constants read nothing (`Expr.readsNothing`): designators out
--- of layout order with them are no `slice.init-order` (arrays of `double`
--- are outside the floats slice, `slice.type`), nor a range of one a
--- `slice.range`.
-#guard (idsAt? true "double f(void) { double a[2] = {[1] = 1.0, [0] = 2.0}; return a[0]; }").map
-  (fun ids => !ids.contains "slice.init-order") == some true
-#guard (idsAt? true "double f(void) { double a[3] = {[0 ... 2] = 1.5}; return a[1]; }").map
-  (fun ids => !ids.contains "slice.range") == some true
+-- of layout order with them are no `slice.init-order`, nor a range of one
+-- a `slice.range`.
+#guard idsAt? true "double f(void) { double a[2] = {[1] = 1.0, [0] = 2.0}; return a[0]; }" == some []
+#guard idsAt? true "double f(void) { double a[3] = {[0 ... 2] = 1.5}; return a[1]; }" == some []
 /-- A replicated floating operation is refused (`Expr.floatValued`):
 each of its evaluations may give its own NaN. -/
 theorem range_float_op_rejected : True := by
@@ -2656,15 +2770,51 @@ theorem range_float_op_rejected : True := by
 -- whose NaN's sign and payload are unspecified) is not.
 #guard idsAt? true "double g = -0.0; int f(void) { return 0; }" == some []
 #guard (idsAt? true "double g = 0.0 / 0.0; int f(void) { return 0; }").map (·.contains "slice.init") == some true
--- Outside the floats slice too: an array of `double`, a pointer to one,
--- a qualified one, `__builtin_fabs`, compound assignment to a `_Bool`.
-#guard idsAt? true "double a[2]; int f(void) { return 0; }" == some ["slice.type"]
--- A structure's or a union's floating array member, as storage: defined
--- and initialised; its element access needs a pointer to `double`.
+-- Arrays of `float` and `double` and pointers to them (#869): in the
+-- floats slice, and in the integer slice too as storage and addresses,
+-- whose floating values stay outside it (`Typed.nodeF`).
+#guard idsAt? true "double a[2]; int f(void) { return 0; }" == some []
+#guard idsAt? false "double a[2]; int f(void) { return 0; }" == some []
+#guard idsAt? true "float m[2][3]; float *p = &m[1][2]; double *q[4]; int f(void) { return 0; }" == some []
+#guard idsAt? true "double f(double *p, int i) { double a[3] = {1.0, 2.0, 3.0}; p[i] = a[1]; return *p; }" == some []
+#guard idsAt? true "int f(double *p, double *q) { return (int)(q - p) + (p < q); }" == some []
+#guard idsAt? true "double f(void) { double m[2][2]; double (*r)[2] = m; r[1][0] = 1.0; return m[1][0]; }" == some []
+-- Not yet: a qualified floating pointee or element (#870), `long double`.
+#guard (idsAt? true "int f(const double *p) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "const double a[2] = {1.0, 2.0}; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "int f(long double *p) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "long double a[2]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+-- Each format on its own: a qualified `float` pointee or element, and a
+-- zero-length innermost dimension (GNU C), of either.
+#guard (idsAt? true "int f(const float *p) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "int f(volatile double *p) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "const float a[2] = {1.0f, 2.0f}; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "float a[2][0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "double a[2][0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "float a[0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+-- Off the floats slice, an element's value is refused, even discarded
+-- in a function with no other floating value; an address formed by
+-- arithmetic or decay is not, but a floating element's designator is
+-- refused even under `&` (`checkExpr` checks it with `checkObjTy`).
+#guard idsAt? false "int f(double *p) { (void)*p; return 0; }" == some ["slice.type"]
+#guard idsAt? true "int f(double *p) { (void)*p; return 0; }" == some []
+#guard idsAt? false "double *f(void) { static double a[2]; return a + 1; }" == some []
+#guard idsAt? false "double *f(void) { static double a[2]; return &a[1]; }" == some ["slice.type"]
+#guard idsAt? false "double *f(double *p) { return &*p; }" == some ["slice.type"]
+#guard idsAt? true "double *f(void) { static double a[2]; return &a[1]; }" == some []
+-- A conversion to a floating pointer from a character array (`c17-129`'s
+-- floating destination, Q3: no refusal), and the read of such a buffer
+-- as a `double` (`c17-3`, more defined than C17).
+#guard idsAt? false "int f(void) { unsigned char b[8]; double *p = (double *)b; return p != 0; }" == some []
+#guard idsAt? true "int f(void) { unsigned char b[8]; double *p = (double *)b; return p != 0; }" == some []
+#guard idsAt? true "int f(void) { unsigned char b[8]; float *p = (float *)b; return p != 0; }" == some []
+#guard idsAt? true "int f(void) { unsigned char buf[16] = {0}; double *p = (double *)buf; return *p == 0.0; }" == some []
+-- A structure's or a union's floating array member: defined, initialised,
+-- and since #869 its elements read and written through `double *`.
 #guard ids? "struct S { double a[2]; }; struct S s = {{1.0, 2.0}}; int f(void) { return sizeof s.a; }" == some []
 #guard ids? "union U { double a[2]; int i; }; union U u = {{1.0, 2.0}}; int f(void) { return sizeof u.a; }" == some []
-#guard (ids? "struct S { double a[2]; }; struct S s; double f(void) { return s.a[0]; }").map
-  (·.contains "slice.type") == some true
+#guard ids? "struct S { double a[2]; }; struct S s; double f(void) { return s.a[0]; }" == some []
+#guard ids? "union U { double a[2]; int i; }; union U u; double f(int i) { u.a[i] = 1.5; return u.a[1 - i]; }" == some []
 -- A file-scope `STDC FENV_ROUND` with the default or dynamic direction:
 -- admitted, the rounding left the default.
 #guard ids? "#pragma STDC FENV_ROUND FE_DYNAMIC\ndouble f(double x) { return x + 1.0; }" == some []
@@ -2679,7 +2829,7 @@ theorem range_float_op_rejected : True := by
   let (_, ds') := Elab.elaborate {} sys tu
   let bad (d : Diagnostic) := d.severity == .error && d.id == "unsupported.pragma"
   ds.any bad || ds'.any bad
-#guard idsAt? true "int f(double *p) { return 0; }" == some ["slice.type", "slice.type"]
+#guard idsAt? true "int f(double *p) { return 0; }" == some []
 #guard idsAt? true "const double c = 2.0; double f(void) { return c; }" == some ["slice.type", "slice.type"]
 #guard idsAt? true "double f(double x) { return __builtin_fabs(x); }" == some ["slice.expr"]
 -- `fabsf` and `fabsl` are the same node at `float` and `long double`
@@ -2843,11 +2993,10 @@ theorem label_values_rejected :
   (·.contains "slice.fenv") == some true
 #guard idsAt? false "#pragma STDC FENV_ACCESS OFF\nint f(int x) { return x + 1; }" == some []
 -- An array member of a structure may be of a floating type, and its
--- elements initialised (stores at their offsets); an expression on
--- them (`s.a[0]`, through a `float *`) is outside the floats slice.
+-- elements initialised (stores at their offsets); since #869 an
+-- expression on them (`s.a[0]`, through a `float *`) is in the slice.
 #guard idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return 0; }" == some []
-#guard (idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return s.a[0] > 0; }").map
-  (· != []) == some true
+#guard idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return s.a[0] > 0; }" == some []
 
 -- Conversions between an enumerated and a floating type stay outside the
 -- floats slice (docs/C-SEMANTICS.md, *Enumerated types and the floating
@@ -2868,6 +3017,43 @@ theorem float_unit_rejected :
       idsOf (check (unit #[mkFn "f" "t.c" .external []
         #[{ name := "d", type := dblQ, align := 8, loc := at_ "t.c" }] ret0]))) = (["slice.type"], []) := by
   decide +kernel
+
+/-- **Pointers to floating types** (#869): `double *`, `float **` and
+`double (*)[3]` are slice types (`QualType.elem?`'s floating case);
+`long double *` and `const double *` are not. -/
+theorem flt_ptr_slice :
+    (VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer dblQ) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice?
+        (.mk (.pointer (.mk (.pointer (.mk (.float .float) {} none)) {} none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.array dblQ (.fixed 3)) {} none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .longDouble) {} none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { const := true } none)) {} none)) =
+      (some (.ptr (.flt .double)), some (.ptr (.ptr (.flt .float))), some (.ptr (.arr (.flt .double) 3)), none, none) := by
+  decide
+
+/-- **Arrays of floating types** (#869): `double [2]` and `float [2][3]`
+are object types (`QualType.object?`'s floating cases), a scalar `double`
+and `long double [2]` are not. -/
+theorem flt_array_object :
+    (VerifiedCC.Frontend.Slice.QualType.object? (.mk (.array dblQ (.fixed 2)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.object?
+        (.mk (.array (.mk (.array (.mk (.float .float) {} none) (.fixed 3)) {} none) (.fixed 2)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.object? dblQ,
+      VerifiedCC.Frontend.Slice.QualType.object? (.mk (.array (.mk (.float .longDouble) {} none) (.fixed 2)) {} none)) =
+      (some (.flt .double, 2), some (.flt .float, 6), none, none) := by
+  decide
+
+/-- An array object of a floating type (a global or a standalone local,
+whose alignment `checkAlign` checks) has its element's alignment, or 16
+from 16 bytes (`checkAlign`, reading `Ty.size` of `Ty.flt`, #869); an
+array member's offset is its structure's layout's, not this. -/
+theorem flt_array_align :
+    ((checkAlign (at_ "t.c") "a" (.mk (.array dblQ (.fixed 1)) {} none) 8 true).rejections.isEmpty,
+      (checkAlign (at_ "t.c") "a" (.mk (.array dblQ (.fixed 2)) {} none) 16 true).rejections.isEmpty,
+      (checkAlign (at_ "t.c") "a" (.mk (.array (.mk (.float .float) {} none) (.fixed 1)) {} none) 4 true).rejections.isEmpty,
+      (checkAlign (at_ "t.c") "a" (.mk (.array dblQ (.fixed 1)) {} none) 4 true).rejections.isEmpty) =
+      (true, true, true, false) := by
+  decide
 
 /-- With floats, a file-scope `#pragma STDC FENV_ACCESS` (in any state)
 is refused (`fenvPragmas`); without them it is not. -/
@@ -2909,9 +3095,11 @@ theorem visibility_attrs : True := by
 
 /-! Calls of variadic functions (issue #687): a call is typed at its own
 signature, `callType` (the fixed parameters, then the promoted trailing
-arguments' types), with at most `maxCallArgs` arguments in all, each
-trailing one of the slice's integer or pointer types; a variadic
-definition is refused with its own message (#335). -/
+arguments' types), with at most `maxCallArgs` arguments of class INTEGER
+and `maxSseArgs` of class SSE, counted apart, each trailing one of the
+slice's integer or pointer types or, with the floats flag, `double`
+(#868, `checkVaArgTy`); a variadic definition is refused with its own
+message (#335). -/
 
 /-- `int g(int, ...)`, the callee of the tests below. -/
 private def vaTy : FunType := .mk intQ [intQ] true true
@@ -2932,8 +3120,10 @@ theorem variadic_stack_args :
 
 /-- Six arguments in all are accepted, 23 are `slice.call`
 (`variadic_stack_args`); a
-trailing `double` is `slice.type`, with floats on too, and so is a
-trailing structure (its type only is read); 23
+trailing `double` is `slice.type` with floats off and accepted with
+floats on (#868, `checkVaArgTy`; `variadic_float_trailing` for the
+other floating types); a
+trailing structure is `slice.type` (its type only is read); 23
 through a non-variadic type are not `checkVaArgs`' to refuse. -/
 theorem variadic_call_checked :
     (idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, l0, i0, i0, i0]).rejections,
@@ -2942,7 +3132,17 @@ theorem variadic_call_checked :
       idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, d0] true).rejections,
       idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, .mk (.intConst 0) (.mk (.composite 0) {} none) .rvalue (at_ "t.c")]).rejections,
       idsOf (checkVaArgs (at_ "t.c") "g" (.mk intQ [intQ] false true) (Array.replicate 23 i0)).rejections) =
-    ([], ["slice.call"], ["slice.type"], ["slice.type"], ["slice.type"], []) := by
+    ([], ["slice.call"], ["slice.type"], [], ["slice.type"], []) := by
+  decide +kernel
+
+/-- With floats on, a trailing `float` (which the promotions never leave,
+C17 6.5.2.2p7) and a trailing `long double` are `slice.type`
+(`checkVaArgTy`: only `double` among the floating types, #868). -/
+theorem variadic_float_trailing :
+    (idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, .mk (.intConst 0) (.mk (.float .float) {} none) .rvalue (at_ "t.c")]
+        true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, ld0] true).rejections) =
+    (["slice.type"], ["slice.type"]) := by
   decide +kernel
 
 /-- Six fixed parameters and six arguments (none trailing) are accepted,
@@ -2957,12 +3157,16 @@ theorem variadic_six_fixed :
   decide +kernel
 
 /-- With floats on, a floating *named* argument of a variadic call is not
-`checkVaArgs`' to refuse (its type is `checkFunType`'s, at the flag); a
-trailing one is. -/
+`checkVaArgs`' to refuse (its type is `checkFunType`'s, at the flag);
+since #868 a trailing `double` is not either, and the two count together
+against the eight SSE ones: a named `double` and eight trailing ones are
+`slice.call`. -/
 theorem variadic_named_double :
     (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, i0] true).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, d0] true).rejections) =
-    ([], ["slice.type"]) := by
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, d0] true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (Array.replicate 8 d0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (Array.replicate 9 d0) true).rejections) =
+    ([], [], [], ["slice.call"]) := by
   decide +kernel
 
 /-- A variadic call's arguments are counted per register class (F16,
@@ -2979,19 +3183,36 @@ theorem variadic_per_class :
     ([], [], ["slice.call"], ["slice.call"]) := by
   decide +kernel
 
-/-- 23 `int` arguments and a trailing `double` (floats on) get both
+-- A trailing `long double` counts as INTEGER (`Slice.sseTy` is `float` and
+-- `double` only): 21 trailing `int`s after the fixed one and a `long double`
+-- make 23, so the count's refusal and the type's both come.
+#guard ((checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 |>.push ld0) true).rejections.toList.map
+      fun r => (r.id, decide ((r.message.splitOn "passes 23 arguments of class INTEGER").length > 1))) ==
+      [("slice.call", true), ("slice.type", false)]
+
+/-- Both ceilings at once (#868): one fixed `int`, 21 trailing `int`s and
+eight trailing `double`s (22 INTEGER, eight SSE) are accepted; a 23rd
+INTEGER is `slice.call`, and so, apart, is a ninth SSE. -/
+theorem variadic_joint_ceilings :
+    (idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 ++ Array.replicate 8 d0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0 ++ Array.replicate 8 d0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 ++ Array.replicate 9 d0) true).rejections) =
+    ([], ["slice.call"], ["slice.call"]) := by
+  decide +kernel
+
+/-- 23 `int` arguments and a trailing `long double` (floats on) get both
 refusals, the INTEGER count's first, so neither hides the other. -/
 theorem variadic_call_both_refusals :
-    idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0 |>.push d0) true).rejections =
+    idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0 |>.push ld0) true).rejections =
       ["slice.call", "slice.type"] := by
   decide +kernel
 
--- Eight named `double`s, 23 INTEGER arguments and a trailing `double`
--- (floats on) get all three refusals: the INTEGER count's, then the SSE
--- count's (both `slice.call`, told apart by their messages' classes), then
--- the trailing type's.
+-- Eight named `double`s, 23 INTEGER arguments, a trailing `double` (the
+-- ninth SSE one) and a trailing `long double` (floats on) get all three
+-- refusals: the INTEGER count's, then the SSE count's (both `slice.call`,
+-- told apart by their messages' classes), then the trailing type's.
 #guard ((checkCallee (at_ "t.c") vaFn (.mk intQ (List.replicate 8 dblQ) true true)
-        (Array.replicate 8 d0 ++ Array.replicate 23 i0 |>.push d0) true).rejections.toList.map
+        (Array.replicate 8 d0 ++ Array.replicate 23 i0 |>.push d0 |>.push ld0) true).rejections.toList.map
       fun r => (r.id, decide ((r.message.splitOn "of class INTEGER").length > 1),
         decide ((r.message.splitOn "of class SSE").length > 1))) ==
       [("slice.call", true, false), ("slice.call", false, true), ("slice.type", false, false)]
@@ -3002,6 +3223,67 @@ variadic; a non-variadic type is its own (`Typed.callArity`'s tests are
 theorem variadic_callType :
     (callType vaTy #[i0, l0, i0] == .mk intQ [intQ, lQ, intQ] false true,
       callType (.mk intQ [intQ] false true) #[i0, l0] == .mk intQ [intQ] false true) = (true, true) := by
+  decide +kernel
+
+/-- `g`, the `_Noreturn` callee of `noreturn_checked`: a function designator of type `int (void)`, decayed to a pointer
+to it (C17 6.3.2.1p4). -/
+private def nrFn : Expr :=
+  let fq : QualType := .mk (.function (.mk intQ [] false true)) {} none
+  .mk (.conv .functionDecay (.mk (.var (.global "g" none)) fq .lvalue (at_ "t.c")) false false) (.mk (.pointer fq) {} none)
+    .rvalue (at_ "t.c")
+
+/-- `_Noreturn` functions (C17 6.7.4p8): a `_Noreturn` definition `f`,
+and a used `_Noreturn` declaration `g` that `f` calls, are not refused.
+`checkNoreturn` refuses `main` declared `_Noreturn` (6.7.4p4), by its C
+name (also with another symbol), with its message, and a `_Noreturn`
+function with the symbol `main` under another C name, with its own. -/
+theorem noreturn_checked :
+    (idsOf (check (unit #[{ mkFn "g" "t.c" .external [] #[] ret0 with
+          noreturn := true, body := none, definition := .none },
+        { mkFn "f" "t.c" .external [] #[] (.block #[] #[.expr (.mk (.call nrFn #[] (.mk intQ [] false true) false) intQ .rvalue (at_ "t.c")),
+          .ret (some (.mk (.intConst 0) intQ .rvalue (at_ "t.c")))]) with noreturn := true }])),
+      ((check (unit #[{ mkFn "main" "t.c" .external [] #[] ret0 with noreturn := true }])).toList.map
+        (·.message)),
+      ((check (unit #[{ mkFn "main" "t.c" .external [] #[] ret0 with noreturn := true, symbol := "start" }])).toList.map
+        (·.message)),
+      ((check (unit #[{ mkFn "entry" "t.c" .external [] #[] ret0 with noreturn := true, symbol := "main" }])).toList.map
+        (·.message))) =
+    ([], ["the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function specifier on main"],
+      ["the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function specifier on main"],
+      ["the function 'entry' is _Noreturn and has the symbol 'main', outside the slice"]) := by
+  decide +kernel
+
+/-- `noreturn_checked`, continued: an unused `_Noreturn` declaration of
+`main`; a `_Noreturn` function with another symbol (`slice.asm-shared`);
+one whose symbol another C name of the unit shares, from either side (the
+marked name an entry, or in `sharedFunctions`). -/
+theorem noreturn_checked_names :
+    (idsOf (check (unit #[{ mkFn "main" "t.c" .external [] #[] ret0 with
+          noreturn := true, body := none, definition := .none }, mkFn "h" "t.c" .external [] #[] ret0])),
+      ((check (unit #[{ mkFn "h" "t.c" .external [] #[] ret0 with noreturn := true, symbol := "h2" }])).toList.map
+        (·.message)),
+      idsOf (check { unit #[{ mkFn "h" "t.c" .external [] #[] ret0 with noreturn := true }] with
+        sharedFunctions := #[{ mkFn "k" "t.c" .external [] #[] ret0 with
+          symbol := "h", body := none, definition := .none }] }),
+      ((check { unit #[mkFn "foo" "t.c" .external [] #[] ret0] with
+        sharedFunctions := #[{ mkFn "main" "t.c" .external [] #[] ret0 with
+          symbol := "foo", noreturn := true, body := none, definition := .none }] }).toList.map (·.message))) =
+    (["slice.function"],
+      ["the function 'h' is _Noreturn and its symbol 'h2' is not its C name or is shared with another C name (__asm__), outside the slice"],
+      ["slice.asm-shared"],
+      ["the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function specifier on main"]) := by
+  decide +kernel
+
+/-- `noreturn_checked_names`, continued: a static `_Noreturn` helper with
+another symbol (`static _Noreturn void h(void) __asm__("h2")`), and a
+marked non-`main` declaration kept in `sharedFunctions` beside an
+unmarked entry of its symbol, are `slice.asm-shared`. -/
+theorem noreturn_checked_names_static_shared :
+    (idsOf (check (unit #[{ mkFn "h" "t.c" .internal [] #[] ret0 with noreturn := true, symbol := "h2" }])),
+      idsOf (check { unit #[mkFn "foo" "t.c" .external [] #[] ret0] with
+        sharedFunctions := #[{ mkFn "k" "t.c" .external [] #[] ret0 with
+          symbol := "foo", noreturn := true, body := none, definition := .none }] })) =
+    (["slice.asm-shared"], ["slice.asm-shared"]) := by
   decide +kernel
 
 /-- `int f(int n, ...) { return 0; }` is refused as a variadic
@@ -3016,4 +3298,75 @@ theorem variadic_definition_refused :
       ((check (unit #[{ mkFn "f" "t.c" .external [intQ] #[] ret0 with type := vaTy }])).toList.map (·.message)).contains
         "the function 'f' has a variadic definition; variadic definitions are a later slice") =
     (["slice.function", "slice.abi"], [], true) := by
+  decide +kernel
+
+/-! ### Functions without a prototype (the `functions` unblocker, PR B) -/
+
+private def uintQ : QualType := .mk (.int .uint) {} none
+private def chQ' : QualType := .mk (.int .char) {} none
+private def unprotoTy : FunType := .mk intQ [] false false
+
+/-- A parameter declared with type `q`, passed as `q`. -/
+private def knrParam (n : String) (q : QualType) : Param :=
+  { var := { name := n, type := q, align := 4, loc := at_ "t.c" }, incoming := q }
+
+/-- `static int g(a) T a; { return 0; }` for each `T` of `ps`, a K&R
+definition without a prototype (`knr`), or `T g() { ... }` (`ps` empty). -/
+private def knrFn (ps : List QualType) (knr : Bool := true) (linkage : Linkage := .internal) : FunctionDecl :=
+  { mkFn "g" "t.c" linkage [] #[] ret0 with
+    type := unprotoTy,
+    body := some { params := (ps.zipIdx.map fun (q, i) => knrParam s!"a{i}" q).toArray, locals := #[], knr, body := ret0 } }
+
+/-- **A direct call without a prototype** (`Slice.unprotoCallOk`): of a
+unit's definition `g`, with as many arguments as parameters of
+compatible types, is accepted (an `int`, a `long`, none); with another
+number of arguments, an `int` for an `unsigned int` (an exception of
+C17 6.5.2.2p6, refused), or of a function the unit only declares, it is
+not; nor is a call through a prototype `int (char)` of a `char`
+definition without one (`C.funCompat` of the declared types: `char`
+changes under the promotions), or through a type without a prototype
+that has a parameter list (the frontend gives it none), or through a
+type without a prototype of a definition whose type has one (`int f();`
+then `int f(int x) { ... }`, a slice restriction). -/
+theorem unproto_call_checked :
+    [unprotoCallOk #[knrFn [intQ]] vaFn unprotoTy #[i0],
+      unprotoCallOk #[knrFn [lQ]] vaFn unprotoTy #[l0],
+      unprotoCallOk #[knrFn [] false] vaFn unprotoTy #[],
+      unprotoCallOk #[knrFn [intQ, intQ]] vaFn unprotoTy #[i0],
+      unprotoCallOk #[knrFn [] false] vaFn unprotoTy #[i0],
+      unprotoCallOk #[knrFn [uintQ]] vaFn unprotoTy #[i0],
+      unprotoCallOk #[{ knrFn [intQ] with body := none }] vaFn unprotoTy #[i0],
+      unprotoCallOk #[] vaFn unprotoTy #[i0],
+      unprotoCallOk #[knrFn [chQ']] vaFn (.mk intQ [chQ'] false true) #[i0],
+      unprotoCallOk #[knrFn [intQ]] vaFn (.mk intQ [intQ] false false) #[i0],
+      unprotoCallOk #[{ knrFn [intQ] with type := .mk intQ [intQ] false true }] vaFn unprotoTy #[i0]] =
+    [true, true, true, false, false, false, false, false, false, false, false] := by
+  decide +kernel
+
+/-- **A function without a prototype is in the slice only as a static
+definition** (`Slice.checkFunction`): an external K&R definition and a
+static declaration are refused; and a K&R definition with a prototype
+is refused, without one admitted. -/
+theorem unproto_function_checked :
+    (idsOf (checkFunction (knrFn [intQ])).rejections,
+      idsOf (checkFunction (knrFn [intQ] (linkage := .external))).rejections,
+      idsOf (checkFunction { knrFn [intQ] with body := none, definition := .none }).rejections,
+      idsOf (checkFunction { knrFn [intQ] with type := .mk intQ [intQ] false true }).rejections) =
+    ([], ["slice.function"], ["slice.function"], ["slice.function"]) := by
+  decide +kernel
+
+/-- `static int g(a) float a; { return 0; }`, `a` passed as a `double`. -/
+private def knrFltFn : FunctionDecl :=
+  let pa : Param := { knrParam "a" fltQ with incoming := dblQ }
+  { knrFn [] with body := some { params := #[pa], locals := #[], knr := true, body := ret0 } }
+
+/-- A K&R `float` parameter passed as a `double`: without the floats
+flag both types are outside the slice, and the parameter is still
+refused as passed with another type (`slice.function`, besides the
+types' `slice.type`); a `double` one passed as itself is refused for its
+type alone. -/
+theorem unproto_param_passed :
+    ((idsOf (checkFunction knrFltFn).rejections).contains "slice.function",
+      (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.function",
+      (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.type") = (true, false, true) := by
   decide +kernel

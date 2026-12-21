@@ -69,12 +69,15 @@ PR named in section 8. Lean names are provisional until that PR.
 ```
  Lc.Unit
    │  linearise, then ssa                         (milestone 7: Compile.middle)
+   │  (Cfg.prune between them, milestone 9: identity on static units)
    ▼
  Cfg.Unit, block memory (SSA construction's output; section 2.3)
    │  ── Cfg passes (section 2), by level ──       new: Compile/Opt/*.lean, Proof/Opt/*
    │     each Cfg → Cfg, proved on Cfg.lts:
    │     constant folding, slot promotion, SCCP, DCE, GVN, LICM, inlining, …
-   │  checkLinearised (ShapeExtra, progExtra)       unchanged, after the last pass
+   │  Cfg.prune                                     milestone 9, after the last pass
+   │  checkLinearised (B.ready, for x86-64          after the second prune
+   │    ShapeExtra; then progExtra; then DynOk.checkUnit)
    │  (memory bridge: a proof step between the two semantics, no code)
    ▼
  Cfg.Unit, flat memory
@@ -139,11 +142,17 @@ violation, holds when no model-only failure is reachable.
   construction's lemmas are stated over it, and it is the schedule's
   input; since PR 1b-ii-a the bridge is stated over the units after the
   passes, `middles`, section 2.1).
-  `checkLinearised` stays where it is, after the last pass, so its two
-  rows in `docs/COMPLETENESS.md` (8 and 9) stay, and totality owes their
-  checks through every pass (section 2.4). PR 1 updates those rows'
-  stage (`Opt.run o (ssa (linearise lc))`) and proof references (the
-  passes' preservation lemmas).
+  `checkLinearised` stays where it is, after the last pass and
+  milestone 9's second prune (`Cfg.prune`, docs/design/VLA.md section
+  4.3; a first prune runs between linearisation and SSA), so its rows in
+  `docs/COMPLETENESS.md` stay and totality owes their checks through
+  every pass (section 2.4): `B.ready` (row 8; x86-64's `ShapeExtra`),
+  `progExtra` (row 9), and, since milestone 9's PR 1c, the dynamic
+  slots' discipline `DynOk.checkUnit` (row 9a), discharged on x86-64
+  from `ShapeExtra`, which admits no dynamic form
+  (`checkUnit_of_shapeExtra`). PR 1 updated rows 8 and 9's stage
+  (`Opt.run o (ssa (linearise lc))`) and proof references (the passes'
+  preservation lemmas).
 * **F2. The optimisation level is part of `Opts`.** PLAN.md asks that
   `-O0` run no optional optimisation, and that the driver accept `-O`,
   `-O1` and `-O2` (docs/DRIVER.md, *Code generation, recorded in `Codegen`*). Before PR 1a the
@@ -238,8 +247,9 @@ violation, holds when no model-only failure is reachable.
   function's byte extent, not its C-side size.) The
   headers are the target, the ordered symbol list, the string records
   (`strs`), the visibility attributes (`visAttrs`), the globals and the
-  declarations, and for each function its name, signature, slots and
-  parameters, in order. `FuncSymsUnique`, the symbols and their C-side
+  declarations, and for each function its name, signature, slots, object
+  tables (`Func.tables`, which give its slots' declared types, c17-profile
+  PR 3b), dynamic slots (`dyns`, milestone 9) and parameters, in order. `FuncSymsUnique`, the symbols and their C-side
   sizes (`Bridge.symsOf`) and the startup blocks' C side are stated through these headers
   (`postFunc_name`, `heads_middles`, `middleAt_unit`, …), so header
   equality carries them to the units after the passes. `Cfg.funcIn` is
@@ -375,22 +385,28 @@ separate: `Opt.Pass` (`Compile/Opt/Pass.lean`) is the pass's data
 exact forms:
 
 * `header : ∀ g f, Header (P.func g f) = Header f`, where `Header f` is
-  `(f.name, f.sig, f.slots, f.params)` (F7);
+  `(f.name, f.sig, f.slots, f.tables, f.dyns, f.params)` (F7; `f.dyns`, the
+  dynamic slots, since milestone 9's PR 1b);
 * `pre`, `refs` (`∀ g k, Refs (P.unit g) k → Refs g k`) and `imports`
   (`∀ g k, Foreign g k → Foreign (P.unit g) k`). `Refs g` is the set of
   `RefKey`s of its blocks: `call (some f) sig` and `call none sig` for
   direct and indirect calls, `sym r` for each symbol named, `slot fn s`
-  for each slot named (in an expression, an `alloc` or a `free`) with
-  the function naming it. `Foreign g` is the pairs `(r, call)` and
+  for each slot named (in an expression, an `alloc`, a `free`, a
+  `dynAlloc`'s slot, or a return's `first`, milestone 9) with the
+  function naming it. `Foreign g` is the pairs `(r, call)` and
   `(r, addr)` of symbols `r` that `g` does not define (no function and
   no object definition with that reference, linkage included; an object
   declaration is not a definition) with a direct call (`call` key) or a
-  named address (`sym` key) in `Refs g`: on the supported PLT path, a
+  named address (`sym` key) in `Refs g`, or with the pair among the
+  unit's import witnesses (`(r, call)` or `(r, addr)` in `g.imports`,
+  which `Cfg.prune` records for the references only removed blocks made,
+  milestone 9's PR 1c; docs/design/VLA.md section 4.3): on the supported PLT path, a
   direct call's relocation is what gives a shared-library function its
   PLT entry, which an address use need not (a direct call beside a
   foreign GOT use of the same function, which gives `.plt.got`, is the
   linker restriction of LINKING.md, not this path).
-  `foreignCallB` decides the `call` kind (`foreignCallB_iff`). A witness of the plan (`Opt.Witness`) names the
+  `foreignCallB` decides the `call` kind, both sources included
+  (`foreignCallB_iff`). A witness of the plan (`Opt.Witness`) names the
   key it witnesses and its site;
 * `noSsa : P.needsSsa = false`: `Cfg.SsaInt` is M2's, and until M2 adds
   it to `Some`, no pass may set `needsSsa`;
@@ -442,8 +458,10 @@ next instruction or terminator needs (`instrOps`; a jump's arguments, a
 returned value, and for a branch its condition, or the taken edge's
 arguments once the condition has a truth value), whatever else fails
 in the step (the step enters undefined behaviour either way,
-`genuine_step`),
-each stated by its reason (`BinUB`, `ExprUB`), so a change to the C
+`genuine_step`); the instructions counted are the `.op` ones, so a
+dynamic allocation whose size fails (`dynAlloc s (1 / 0)` of a declared
+`s`, `alloca (1 / 0)`) is left out for now and is model-only (milestone
+9, interim), each stated by its reason (`BinUB`, `ExprUB`), so a change to the C
 semantics' operators' undefined cases does not change the reasons (a
 change to operand evaluation or reachability can still change which
 states are genuine, a newly defined inner operand exposing an outer
@@ -499,7 +517,7 @@ from `middle lc` to `middleAt o lc`.
 bridge and SSA construction, and no proof of it reads the schedule. The
 headers the passes keep (F7) carry the rest: `middleAt o lc` is
 `middle lc` with each function replaced by `postFunc o lc f` of the same
-name, signature, slots and parameters (`middleAt_unit`,
+name, signature, slots, object tables and parameters (`middleAt_unit`,
 `postFunc_name`, …; `heads_middles`). From the headers follow the
 symbols and their C-side sizes (`Bridge.symsOf`) and the C side of the
 startup memory's blocks; `FuncSymsUnique` is proved before the passes,
@@ -631,7 +649,13 @@ function, and the unit-wide
 obligations on symbols and calls stay as stated.
 
 **Imports are kept.** The reverse inclusion matters too, for foreign
-symbols. The linked-image check requires each foreign function that
+symbols. The contract's guarantee (`Pass.Correct.imports`) is over the
+union `Opt.Foreign g`: each pair the input's blocks refer to or the
+unit's import witnesses record survives in one of the two (an output
+that keeps a recorded witness meets it for that pair even if it drops
+the pair's block references). Keeping a block reference is the witness
+plan's stronger check, below: it requires each designated reference
+whether or not the field also records the pair. The linked-image check requires each foreign function that
 `CUnit.foreignOf` selects, and GNU `ld` makes no PLT entry for a
 symbol no object of the link uses, so a pass that deleted the link's last
 call to a shared-library function (SCCP removing `if (0) putchar(65)`) could
@@ -641,11 +665,19 @@ keeps at least one reference to every foreign symbol its input refers to
 instructions and terminators reference that the unit does not define and
 the kind of that reference, such as a direct call, which a PLT link
 needs; decided per unit), one witness per pair. (A reference linearisation already discarded, after a
-`return`, is outside it.) It is checked on the whole candidate output, not removal by
+`return`, is outside it.) Since milestone 9's prune (docs/design/VLA.md
+section 4.3), `Opt.Foreign g` also counts the unit's import witnesses
+(`Cfg.Unit.imports`), which a prune records for the pairs only removed
+blocks referred to. The field keeps them: every pass carries it
+unchanged (`Pass.unit_imports`). The plan's domain is the blocks'
+references alone (`Opt.ForeignRef g`, a predicate that does not read the
+field): a recorded pair with no remaining reference has no site and is
+not in the plan, and a recorded pair that some block still refers to is
+in `ForeignRef g` and gets its first site in the plan as usual. It is checked on the whole candidate output, not removal by
 removal (two deletions that are each harmless can together erase the
 last use), and since `run` decides function by function, the decisions
 must compose: `prep g` computes once from the input unit `g` a witness
-plan, one designated reference for each pair of `Opt.Foreign g`, which
+plan, one designated reference for each pair of `Opt.ForeignRef g`, which
 every function's `run` receives, and a candidate for `f`
 is accepted only if it keeps every designated reference in `f`. The
 accepted functions then compose into a unit that keeps every foreign
@@ -654,14 +686,16 @@ whose emitted references were all removed, this obligation is relaxed
 with it. *As implemented (PR 1b-ii-b, 2026-12-19;
 `Compile/Opt/Plan.lean`, `Proof/Opt/Plan.lean`):* `Opt.planOf g` keeps the
 first site, in the order of the functions, blocks and positions, of each
-pair of `Opt.Foreign g`; a site is a block's label and a position in its
+pair of `Opt.ForeignRef g`; a site is a block's label and a position in its
 body (its length for the terminator), and a witness holds in a function
 when the function has a reference of the witness's key at its site
 (`Witness.holds`, membership in `funcWitnesses`). `UnitCtx.ofUnit g` is
 the context with the plan as a hash set, `keepsPlan plan f f'` the check
 (`keepsPlan_holds` its soundness), `plan_complete` the plan's
-completeness, and `imports_of_keeps` the `imports` field of a pass that
-keeps the headers and commits only bodies that keep the plan. Both are
+completeness (over `ForeignRef`), and `imports_of_keeps` the `imports`
+field of a pass that keeps the headers and commits only bodies that keep
+the plan: `importsRef_of_keeps` for the references' pairs, and
+`Pass.unit_imports` for the import witnesses. Both are
 linear in the unit's or the two functions' size, up to the hash sets'
 expected constant time: `planOf` enumerates the unit's sites once, and
 `keepsPlan` those of `f` once and, only when `f` holds a designated
@@ -699,7 +733,7 @@ The bridge's premises on `gs₁` come from the contract:
 
 | Premise | From |
 |---|---|
-| `ProgOk gs₁` | `Pre.ok` and the pipeline's `progExtra` check of `gs₁` (`Main.progOk_of_pipeline`) |
+| `ProgOk gs₁` | `Pre.ok`, the pipeline's `progExtra` check of `gs₁`, and `Bridge.StaticProg gs₁` (no dynamic form of milestone 9, interim), from its `ShapeExtra` check (`Main.staticProg_of_shapeExtra`; `Main.progOk_of_pipeline`) |
 | `FuncSymsUnique gs₁` | before the passes, from `C.Linked.WF` and the lowering (`Proof.Lower.funcSymsUnique`); the headers (F7) carry it to `gs₁` (`funcSymsUnique_middles`): `Main.funcSymsUnique_of_pipeline` |
 | `InitRel`, `ImageAreaOK`, the layout's well-formedness | derived, as today, for the objects actually emitted at each unit's level (their frames, placement and footprint); the headers carry the `Cfg` facts these derivations use |
 | `FreshAllocs' gs₁ E m₀` | `Pre.slots` of every unit of the link (section 2.2) |
@@ -842,7 +876,11 @@ to be:
   `alloc`s and `free`s, is included in each successor's set;
 * **respected by `alloc`**: `alloc ss` has `ss` without duplicates and
   disjoint from the set at that point, and adds `ss`; `free ss` removes
-  `ss`, which need not be in the set.
+  `ss`, which need not be in the set;
+* **free of dynamic allocations** (interim, milestone 9, PR 1b): a block
+  with a `dynAlloc` or an `alloca` fails the check for every annotation,
+  until milestone 9's PR 1d states the discipline of the new
+  instructions (docs/design/VLA.md section 6).
 
 `Opt.SlotDisc g` holds when every function of `g` has one.
 `Opt.SlotDisc.check` validates an inferred annotation, and a successful
@@ -856,7 +894,8 @@ and why PR 1 proves `Opt.SlotDisc (ssa (linearise lc))` for every
 lowered unit with `Lc.Ok`, and the passes' output by preservation:
 `Lc`'s scopes nest, so linearisation's output has a discipline, and SSA
 construction keeps every `alloc` and `free`. A pass that keeps the
-`alloc` and `free` instructions exactly (none moved or added), adds no path and keeps the entry
+`alloc` and `free` instructions exactly (none moved or added), adds no
+`dynAlloc` or `alloca` (interim, as above), adds no path and keeps the entry
 (seeded by the same parameter slots, which are not the entry block's
 SSA parameters) keeps it; edge consistency covers
 unreachable predecessors too. A pass whose
@@ -871,7 +910,9 @@ included in each successor's set (unreachable predecessors too). An
 `alloc ss` names `ss` without duplicates, none in the set at that point,
 and adds them; `free ss` removes `ss` from the set, with no requirement
 that they are in it (a `free` of a slot whose current binding is not live only
-shrinks the over-approximation). The checked annotation
+shrinks the over-approximation). A `dynAlloc` or an `alloca` fails
+`tailOk` whatever the annotation (interim, milestone 9, PR 1b, until PR
+1d). The checked annotation
 over-approximates the slots whose current binding is live, so inclusion suffices
 for freshness. `FuncDisc f` is the existence of such an annotation and
 `SlotDisc g` (`Opt.SlotDisc`) that every function of `g` has one.
@@ -982,8 +1023,10 @@ reachability audit checks that compiler code is reached only through it
 or an allowed check). Per-pass times come from a separate tool, not
 `lean-cc` (`lake exe opt-timer`), which runs the pipeline stage by stage
 on a unit, in its own runs, following the compiler's pass schedule for
-the selected options: lowering, `checkLowered`, linearisation, SSA
-construction, each middle-end pass, `checkLinearised`, selection, each `Mx` pass, allocation with destruction (`prepare`), placement
+the selected options: lowering, `checkLowered`, linearisation, the
+prune after it (`prune:linearised`), SSA construction, each middle-end
+pass, the prune after the passes (`prune:middle`), `checkLinearised`,
+selection, each `Mx` pass, allocation with destruction (`prepare`), placement
 and emission, each timed, each pass with its checks. Its results are
 reported apart from the protocol's `compile_time.<input>.per_pass`,
 which keeps `--time-report`'s aggregate stages (docs/BENCHMARKS.md).

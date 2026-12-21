@@ -514,6 +514,34 @@ theorem term_ok {c : SCtx} (n : Nat) {t : Mx.Term}
 
 end builders
 
+/-- The code of a block's instruction at a position: `SCtx.instr`'s,
+with a volatile access's label before its access instruction. -/
+theorem instrAt_ok {R : String → Prop} {c : SCtx} {l : IR.Label} {j : Nat} {i : Mx.Instr}
+    (hs : ∀ g ∈ instrSyms i, R (symLabel c.o g))
+    (ha : ∀ g, hasAlias c.o g = true → g ∈ c.fns → R (aliasLabel c.o (c.fns.idxOf g))) :
+    CodeOk R (c.instrAt l j i) := by
+  have hI := instr_ok (c := c) (i := i) hs ha
+  cases i
+  case vload w d a =>
+    simp only [SCtx.instrAt, CodeOk_append, CodeOk_cons]
+    exact ⟨⟨⟨(addr_ok (c := c) (a := a) (by simpa [instrSyms] using hs)).codeOk, trivial,
+      (loadAt_ok _ _).codeOk⟩, (zext_ok _ _).codeOk⟩, (stV_ok (c := c.toFCtx) _ _).codeOk⟩
+  case vstore w a o =>
+    simp only [instrSyms, List.mem_append] at hs
+    simp only [SCtx.instrAt, CodeOk_append, CodeOk_cons]
+    exact ⟨⟨(ldOp_ok (c := c) (o := o) _ _ (fun g hg => hs g (.inr hg))).codeOk,
+      (addr_ok (c := c) (a := a) (fun g hg => hs g (.inl hg))).codeOk⟩, trivial, (storeAt_ok _).codeOk⟩
+  all_goals exact hI.codeOk
+
+theorem bodyFrom_ok {R : String → Prop} {c : SCtx} {l : IR.Label}
+    (ha : ∀ g, hasAlias c.o g = true → g ∈ c.fns → R (aliasLabel c.o (c.fns.idxOf g))) :
+    ∀ (j : Nat) (is : List Mx.Instr), (∀ i ∈ is, ∀ g ∈ instrSyms i, R (symLabel c.o g)) →
+      CodeOk R (c.bodyFrom l j is)
+  | _, [], _ => CodeOk_nil
+  | j, i :: is, hs => by
+    simp only [SCtx.bodyFrom_cons, CodeOk_append]
+    exact ⟨instrAt_ok (hs i (.head _)) ha, bodyFrom_ok ha (j + 1) is fun i' hi' => hs i' (.tail _ hi')⟩
+
 /-! ## A function's code -/
 
 /-- The context `emitFunc` emits a function in. -/
@@ -525,12 +553,12 @@ the block at position `k` numbered from `n + 2 k`. -/
 def blocksOf (c : SCtx) : Nat → List (IR.Label × Mx.Block) → Code × Code
   | _, [] => ([], [])
   | n, (l, b) :: bs =>
-    ([.label (blockLabel c.o c.fi l)] ++ b.body.flatMap c.instr ++ (c.term n b.term).1 ++ (blocksOf c (n + 2) bs).1,
+    ([.label (blockLabel c.o c.fi l)] ++ c.bodyFrom l 0 b.body ++ (c.term n b.term).1 ++ (blocksOf c (n + 2) bs).1,
       (c.term n b.term).2 ++ (blocksOf c (n + 2) bs).2)
 
 theorem foldl_blocks (c : SCtx) (F : Code × Code × Nat → IR.Label × Mx.Block → Code × Code × Nat)
     (hF : ∀ x y n l b, F (x, y, n) (l, b) =
-      (x ++ [.label (blockLabel c.o c.fi l)] ++ b.body.flatMap c.instr ++ (c.term n b.term).1,
+      (x ++ [.label (blockLabel c.o c.fi l)] ++ c.bodyFrom l 0 b.body ++ (c.term n b.term).1,
         y ++ (c.term n b.term).2, n + 2)) :
     ∀ (bs : List (IR.Label × Mx.Block)) (x y : Code) (n : Nat),
     bs.foldl F (x, y, n) = (x ++ (blocksOf c n bs).1, y ++ (blocksOf c n bs).2, n + 2 * bs.length)
@@ -565,7 +593,7 @@ theorem blocksOf_ok {R : String → Prop} {c : SCtx} :
       (fun k hk => ht _ (by simp only [blocksOf, List.mem_append]; exact .inl hk))
     simp only [blocksOf, CodeOk_append, CodeOk_cons, CodeOk_nil, and_true]
     refine ⟨⟨⟨⟨trivial, ?_⟩, ht'.1.codeOk⟩, ih.1⟩, ht'.2, ih.2⟩
-    exact (ICode_flatMap fun i hi' => instr_ok (c := c) (hi _ (.head _) i hi') ha).codeOk
+    exact bodyFrom_ok ha 0 b.body (hi _ (.head _))
 
 /-- The names a function's code may refer to: labels it defines, the
 labels of the unit's symbols, and the aliases of the unit's functions. -/
@@ -679,6 +707,14 @@ theorem endLabel_toList (o : Opts) (fi : Nat) : (endLabel o fi).toList =
   simp [endLabel, String.toList_append, Nat.toString_eq_repr, Nat.toList_repr, toString_str, lv_toList, us_toList,
     uend_toList]
 
+theorem uv_toList : "_v".toList = ['_', 'v'] := by decide
+theorem v_toList : "v".toList = ['v'] := by decide
+
+theorem volLabel_toList (o : Opts) (fi l j : Nat) : (volLabel o fi l j).toList =
+    ['.', 'L', 'v'] ++ (encTag o.unitTag).toList ++ '_' :: D fi ++ '_' :: 'v' :: (D l ++ 'v' :: D j) := by
+  simp [volLabel, String.toList_append, Nat.toString_eq_repr, Nat.toList_repr, toString_str, lv_toList, us_toList,
+    uv_toList, v_toList]
+
 theorem startLabel_toList (o : Opts) (k : Target.Link.SecKind) : (startLabel o k).toList =
     ['_', '_', 'v', 'c', 'c', '_'] ++ (secTag k).toList ++ ['.', 'L', 'v'] ++ (encTag o.unitTag).toList := by
   simp [startLabel, String.toList_append, toString_str, vcc_toList, lv_toList]
@@ -693,27 +729,30 @@ inductive LocalLbl where
   | blk (fi l : Nat)
   | tramp (fi n : Nat)
   | fin (fi : Nat)
+  | vol (fi l j : Nat)
   deriving DecidableEq
 
 def LocalLbl.fi : LocalLbl → Nat
-  | .alias fi | .blk fi _ | .tramp fi _ | .fin fi => fi
+  | .alias fi | .blk fi _ | .tramp fi _ | .fin fi | .vol fi _ _ => fi
 
 def LocalLbl.tail : LocalLbl → List Char
   | .alias _ => ['a']
   | .blk _ l => D l
   | .tramp _ n => 't' :: D n
   | .fin _ => ['e', 'n', 'd']
+  | .vol _ l j => 'v' :: (D l ++ 'v' :: D j)
 
 def LocalLbl.str (o : Opts) : LocalLbl → String
   | .alias fi => aliasLabel o fi
   | .blk fi l => blockLabel o fi l
   | .tramp fi n => trampLabel o fi n
   | .fin fi => endLabel o fi
+  | .vol fi l j => volLabel o fi l j
 
 theorem LocalLbl.str_toList (o : Opts) (x : LocalLbl) :
     (x.str o).toList = ['.', 'L', 'v'] ++ (encTag o.unitTag).toList ++ '_' :: D x.fi ++ '_' :: x.tail := by
   cases x <;> simp only [LocalLbl.str, LocalLbl.fi, LocalLbl.tail, aliasLabel_toList, blockLabel_toList,
-    trampLabel_toList, endLabel_toList]
+    trampLabel_toList, endLabel_toList, volLabel_toList]
 
 theorem split_us : ∀ {a b x y : List Char}, '_' ∉ a → '_' ∉ b → a ++ '_' :: x = b ++ '_' :: y → a = b ∧ x = y
   | [], [], _, _, _, _, h => by simpa using h
@@ -745,6 +784,24 @@ theorem D_ne_letter (n : Nat) {c : Char} (hc : c.isDigit = false) (cs : List Cha
   obtain ⟨c', cs', h, hd⟩ := D_head n
   rw [h]; intro he; simp only [List.cons.injEq] at he; rw [he.1] at hd; rw [hd] at hc; cases hc
 
+theorem v_not_in_D {n : Nat} : 'v' ∉ D n := fun h => by
+  have := Nat.isDigit_of_mem_toDigits (by decide) (by decide) h
+  revert this; decide
+
+theorem split_v : ∀ {a b x y : List Char}, 'v' ∉ a → 'v' ∉ b → a ++ 'v' :: x = b ++ 'v' :: y → a = b ∧ x = y
+  | [], [], _, _, _, _, h => by simpa using h
+  | [], c :: b, _, _, _, hb, h => by
+    simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
+    exact absurd (h.1 ▸ List.mem_cons_self) hb
+  | c :: a, [], _, _, ha, _, h => by
+    simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
+    exact absurd (h.1 ▸ List.mem_cons_self) ha
+  | c :: a, d :: b, _, _, ha, hb, h => by
+    simp only [List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, h⟩ := h
+    have := split_v (fun hm => ha (.tail _ hm)) (fun hm => hb (.tail _ hm)) h
+    exact ⟨by rw [this.1], this.2⟩
+
 theorem LocalLbl.str_toList' (o : Opts) (x : LocalLbl) :
     (x.str o).toList = (['.', 'L', 'v'] ++ (encTag o.unitTag).toList ++ ['_']) ++ (D x.fi ++ '_' :: x.tail) := by
   rw [LocalLbl.str_toList]; simp
@@ -763,6 +820,9 @@ theorem LocalLbl.str_inj (o : Opts) {x y : LocalLbl} (h : x.str o = y.str o) : x
     | exact absurd ht (D_ne_letter _ (by decide) _)
     | exact absurd ht.symm (D_ne_letter _ (by decide) _)
     | (simp only [List.cons.injEq] at ht; exact absurd ht.1 (by decide))
+    | (simp only [List.cons.injEq, true_and] at ht
+       obtain ⟨h1, h2⟩ := split_v v_not_in_D v_not_in_D ht
+       have := D_inj h1; have := D_inj h2; subst_vars; rfl)
 
 /-! ## Plain names -/
 
@@ -888,8 +948,12 @@ theorem LocalLbl.plain (o : Opts) (x : LocalLbl) : isPlain (x.str o) = true := b
   simp only [List.forall_mem_cons, List.forall_mem_append]
   refine ⟨by decide, by decide, fun _ hc => plainTail_of (encTag_plain hc), by decide,
     fun _ hc => plainTail_of (D_plain hc), by decide, ?_⟩
-  cases x <;> simp only [LocalLbl.tail, List.forall_mem_cons] <;>
-    first | exact fun _ hc => plainTail_of (D_plain hc) | exact ⟨by decide, fun _ hc => plainTail_of (D_plain hc)⟩ | decide
+  cases x <;> simp only [LocalLbl.tail, List.forall_mem_cons, List.forall_mem_append] <;>
+    first
+    | exact fun _ hc => plainTail_of (D_plain hc)
+    | exact ⟨by decide, fun _ hc => plainTail_of (D_plain hc)⟩
+    | exact ⟨by decide, fun _ hc => plainTail_of (D_plain hc), by decide, fun _ hc => plainTail_of (D_plain hc)⟩
+    | decide
 
 end plain
 
@@ -1203,20 +1267,78 @@ theorem term_labs {c : SCtx} (n : Nat) (t : Mx.Term) :
     · exact ⟨[n + 1], (List.Sublist.refl _).cons _, rfl⟩
     · exact ⟨[], List.nil_sublist _, rfl⟩
 
+/-- The labels of the code of a block's instruction at position `j`:
+a volatile access's label (`volLabel`), and none for any other
+instruction. -/
+theorem instrAt_labs (c : SCtx) (l : IR.Label) (j : Nat) (i : Mx.Instr) :
+    labs (c.instrAt l j i) = if i.isVol then [volLabel c.o c.fi l j] else [] := by
+  have hT : ∀ {x : Code}, ICode (fun _ => True) x → labs x = [] := fun h => h.labs_nil
+  have hI := instr_ok (R := fun _ => True) (c := c) (i := i) (fun _ _ => trivial) (fun _ _ _ => trivial)
+  cases i
+  case vload w d a =>
+    simp [SCtx.instrAt, Mx.Instr.isVol, hT (addr_ok (c := c) (a := a) (fun _ _ => trivial)), hT (loadAt_ok _ _),
+      hT (zext_ok _ _), hT (stV_ok (c := c.toFCtx) _ _)]
+  case vstore w a o =>
+    simp [SCtx.instrAt, Mx.Instr.isVol, hT (addr_ok (c := c) (a := a) (fun _ _ => trivial)),
+      hT (ldOp_ok (c := c) (o := o) _ _ (fun _ _ => trivial)), hT (storeAt_ok _)]
+  all_goals exact hT hI
+
+/-- The labels of a block's code from position `j`: the volatile
+accesses' labels, at some of its positions. -/
+theorem bodyFrom_labs (c : SCtx) (l : IR.Label) : ∀ (j : Nat) (is : List Mx.Instr),
+    ∃ J, List.Sublist J (List.range' j is.length) ∧ labs (c.bodyFrom l j is) = J.map (volLabel c.o c.fi l)
+  | _, [] => ⟨[], List.nil_sublist _, rfl⟩
+  | j, i :: is => by
+    obtain ⟨J, hJ, h⟩ := bodyFrom_labs c l (j + 1) is
+    have hr : List.range' j (i :: is).length = j :: List.range' (j + 1) is.length := by
+      simp [List.range'_succ]
+    rw [hr]
+    simp only [SCtx.bodyFrom_cons, labs_append, instrAt_labs, h]
+    cases i.isVol
+    · exact ⟨J, hJ.cons _, by simp⟩
+    · exact ⟨j :: J, hJ.cons_cons _, by simp⟩
+
+/-- The labels local to block `lb` of function `fi`: its block label
+and one for each of its positions (those of its volatile accesses are
+defined). -/
+def blockLoc (fi : Nat) (lb : IR.Label × Mx.Block) : List LocalLbl :=
+  .blk fi lb.1 :: (List.range' 0 lb.2.body.length).map (.vol fi lb.1)
+
+theorem blockLoc_lbl {fi : Nat} {lb : IR.Label × Mx.Block} {x : LocalLbl} (h : x ∈ blockLoc fi lb) :
+    x = .blk fi lb.1 ∨ ∃ j, x = .vol fi lb.1 j := by
+  simp only [blockLoc, List.mem_cons, List.mem_map] at h
+  rcases h with rfl | ⟨j, -, rfl⟩
+  · exact .inl rfl
+  · exact .inr ⟨j, rfl⟩
+
+theorem blocksLoc_nodup (fi : Nat) {bs : List (IR.Label × Mx.Block)} (h : (bs.map (·.1)).Nodup) :
+    (bs.flatMap (blockLoc fi)).Nodup := by
+  refine List.pairwise_flatMap.mpr ⟨fun lb _ => ?_, ?_⟩
+  · refine List.nodup_cons.mpr ⟨?_, nodup_map_inj (fun a b h => by cases h; rfl) (List.nodup_range' ..)⟩
+    simp [List.mem_map]
+  · refine (List.pairwise_map.mp h).imp fun {a b} hab => ?_
+    intro x hxa y hyb hxy
+    subst hxy
+    rcases blockLoc_lbl hxa with rfl | ⟨j, rfl⟩ <;> rcases blockLoc_lbl hyb with h' | ⟨j', h'⟩ <;>
+      simp only [LocalLbl.blk.injEq, LocalLbl.vol.injEq, reduceCtorEq, true_and] at h' <;>
+      first | exact hab h' | exact hab h'.1
+
 theorem blocksOf_labs {c : SCtx} : ∀ (n : Nat) (bs : List (IR.Label × Mx.Block)),
-    labs (blocksOf c n bs).1 = bs.map (fun lb => blockLabel c.o c.fi lb.1) ∧
+    (∃ B : List LocalLbl, List.Sublist B (bs.flatMap (blockLoc c.fi)) ∧ labs (blocksOf c n bs).1 = B.map (·.str c.o)) ∧
     ∃ T : List Nat, List.Sublist T (List.range' n (2 * bs.length)) ∧ labs (blocksOf c n bs).2 = T.map (trampLabel c.o c.fi)
-  | n, [] => ⟨rfl, [], List.nil_sublist _, rfl⟩
+  | n, [] => ⟨⟨[], List.nil_sublist _, rfl⟩, [], List.nil_sublist _, rfl⟩
   | n, (l, b) :: bs => by
-    obtain ⟨ih1, T', hT', ih2⟩ := blocksOf_labs (c := c) (n + 2) bs
+    obtain ⟨⟨B, hB, ih1⟩, T', hT', ih2⟩ := blocksOf_labs (c := c) (n + 2) bs
     obtain ⟨T, hT, hl⟩ := term_labs (c := c) n b.term
-    have hb : labs (b.body.flatMap c.instr) = [] :=
-      (ICode_flatMap fun i _ => instr_ok (R := fun _ => True) (c := c) (i := i) (fun _ _ => trivial) (fun _ _ _ => trivial)).labs_nil
+    obtain ⟨J, hJ, hb⟩ := bodyFrom_labs c l 0 b.body
     have h1 : labs (c.term n b.term).1 = [] :=
       (term_ok (R := fun _ => True) (c := c) n (fun _ _ => trivial) (fun _ _ => trivial) (fun _ _ => trivial)).1.labs_nil
-    refine ⟨?_, T ++ T', ?_, ?_⟩
-    · simp only [blocksOf, labs_append, hb, h1, ih1, labs_label, List.map_cons, List.append_nil,
-        List.cons_append, List.nil_append]
+    refine ⟨⟨(.blk c.fi l :: J.map (.vol c.fi l)) ++ B, ?_, ?_⟩, T ++ T', ?_, ?_⟩
+    · rw [List.flatMap_cons]
+      exact ((hJ.map _).cons_cons _).append hB
+    · simp only [blocksOf, labs_append, hb, h1, ih1, labs_label, List.map_cons, List.map_append, List.map_map,
+        List.append_nil, List.cons_append, List.nil_append]
+      rfl
     · have : List.range' n (2 * (bs.length + 1)) = [n, n + 1] ++ List.range' (n + 2) (2 * bs.length) := by
         rw [show 2 * (bs.length + 1) = 2 + 2 * bs.length by omega, ← List.range'_append]
         simp [List.range'_succ]
@@ -1225,7 +1347,7 @@ theorem blocksOf_labs {c : SCtx} : ∀ (n : Nat) (bs : List (IR.Label × Mx.Bloc
 
 /-- Every label a function's code may define besides its symbol label. -/
 def fullLoc (fi : Nat) (f : Mx.Func) : List LocalLbl :=
-  [.alias fi] ++ (f.blocks.map (·.1)).map (.blk fi) ++ (List.range' 0 (2 * f.blocks.length)).map (.tramp fi) ++
+  [.alias fi] ++ f.blocks.flatMap (blockLoc fi) ++ (List.range' 0 (2 * f.blocks.length)).map (.tramp fi) ++
     [.fin fi]
 
 /-- A function's code after its symbol label. -/
@@ -1248,16 +1370,16 @@ theorem labs_emitFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a
 
 theorem emitFunc_labs (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
     ∃ L, List.Sublist L (fullLoc fi f) ∧ locLabs o fns fi f a = L.map (·.str o) := by
-  obtain ⟨hb1, T, hT, hb2⟩ := blocksOf_labs (c := emitCtx o fns fi f a) 0 f.blocks
+  obtain ⟨⟨B, hB, hb1⟩, T, hT, hb2⟩ := blocksOf_labs (c := emitCtx o fns fi f a) 0 f.blocks
   have hp := (prologue_ok (R := fun _ => True) (c := (emitCtx o fns fi f a).toFCtx) f.params f.pflt).labs_nil
   have hj := (jumpTo_ok (R := fun _ => True) (l := blockLabel o fi f.entry) trivial).labs_nil
   have hA : List.Sublist (if hasAlias o f.name then [LocalLbl.alias fi] else []) [.alias fi] := by
     split
     · exact .refl _
     · exact List.nil_sublist _
-  refine ⟨(if hasAlias o f.name then [LocalLbl.alias fi] else []) ++ (f.blocks.map (·.1)).map (.blk fi) ++
+  refine ⟨(if hasAlias o f.name then [LocalLbl.alias fi] else []) ++ B ++
       T.map (.tramp fi) ++ [.fin fi],
-    ((hA.append (.refl _)).append (hT.map _)).append (.refl _), ?_⟩
+    ((hA.append hB).append (hT.map _)).append (.refl _), ?_⟩
   unfold locLabs funcRest aliasCode
   split <;>
   simp only [labs_append, labs_label, labs_nil, hp, hj, hb1, hb2, List.map_append, List.map_map, List.map_cons,
@@ -1267,22 +1389,34 @@ theorem emitFunc_labs (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a
 theorem fullLoc_nodup (fi : Nat) {f : Mx.Func} (hok : f.Ok) : (fullLoc fi f).Nodup := by
   unfold fullLoc
   refine List.nodup_append.mpr ⟨List.nodup_append.mpr ⟨List.nodup_append.mpr ⟨by simp,
-    nodup_map_inj (fun a b h => by cases h; rfl) hok.labels, ?_⟩,
+    blocksLoc_nodup fi hok.labels, ?_⟩,
     nodup_map_inj (fun a b h => by cases h; rfl) (List.nodup_range' _), ?_⟩, by simp, ?_⟩
   · intro x hx y hy he; subst he
-    simp only [List.mem_singleton, List.mem_map] at hx hy
-    subst hx; obtain ⟨_, _, h⟩ := hy; cases h
+    simp only [List.mem_singleton] at hx
+    subst hx; obtain ⟨lb, -, hlb⟩ := List.mem_flatMap.mp hy
+    rcases blockLoc_lbl hlb with h | ⟨_, h⟩ <;> cases h
   · intro x hx y hy he; subst he
     simp only [List.mem_append, List.mem_singleton, List.mem_map] at hx hy
     obtain ⟨_, _, rfl⟩ := hy
-    rcases hx with h | ⟨_, _, h⟩ <;> cases h
+    rcases hx with h | hb
+    · cases h
+    · obtain ⟨lb, -, hlb⟩ := List.mem_flatMap.mp hb
+      rcases blockLoc_lbl hlb with h | ⟨_, h⟩ <;> cases h
   · intro x hx y hy he; subst he
     simp only [List.mem_singleton] at hy; subst hy
-    simp [List.mem_map] at hx
+    simp only [List.mem_append, List.mem_singleton, List.mem_map, List.mem_flatMap] at hx
+    rcases hx with (h | ⟨lb, -, hlb⟩) | ⟨_, _, h⟩
+    · cases h
+    · rcases blockLoc_lbl hlb with h | ⟨_, h⟩ <;> cases h
+    · cases h
 
 theorem fullLoc_fi {fi : Nat} {f : Mx.Func} {x : LocalLbl} (h : x ∈ fullLoc fi f) : x.fi = fi := by
-  simp only [fullLoc, List.mem_append, List.mem_map, List.mem_singleton] at h
-  rcases h with ((rfl | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩) | rfl <;> rfl
+  simp only [fullLoc, List.mem_append, List.mem_map, List.mem_singleton, List.mem_flatMap] at h
+  rcases h with ((rfl | ⟨lb, -, hlb⟩) | ⟨_, _, rfl⟩) | rfl
+  · rfl
+  · rcases blockLoc_lbl hlb with rfl | ⟨_, rfl⟩ <;> rfl
+  · rfl
+  · rfl
 
 
 /-! ## The emitted program -/
@@ -1339,7 +1473,7 @@ def uSection : Target.Link.SecKind × List EItem → Section x86_64 := fun (k, e
 theorem emitUnit_asm : (emitUnit o m a).asm =
     { sections := (uParts o m a).map (uSection o m a),
       symbols := uFunSyms o m ++ uObjSyms o m ++ uStartSyms o m a ++ uUndefSyms o m a,
-      files := if m.lines then filesOf (lineTbl m) (textItems o m a) else [] } := by
+      files := if o.debugLines then filesOf (lineTbl o m) (textItems o m a) else [] } := by
   simp only [emitUnit, List.map_map, Function.comp_def, EItem.lower_fst]
   rfl
 

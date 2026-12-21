@@ -7,7 +7,8 @@ import VerifiedCC.Compile.PosTests
 /-!
 # Tests of the line rows (M11 D1b2, `Backend/X64/Lines.lean`)
 
-The rows emission writes when a unit asks for them (`Mx.Unit.lines`),
+The rows emission writes when a unit is compiled with them
+(`Compile.Opts.debugLines`),
 read off the printed assembly:
 
 * `locate` itself: a row before the first instruction of each run of a
@@ -124,13 +125,14 @@ def coalesced (asm : String) : Bool := Id.run do
   return true
 
 /-- The stages of `compileWith x64` that produce the assembly (not its
-pass report), with the selected unit's rows asked for (`Mx.Unit.lines`). -/
+pass report), with line rows (`Compile.Opts.debugLines`). -/
 def compileLines (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj := do
   let lc ← lower p
   checkLowered p lc
-  let r := Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))
-  checkLinearised x64 r.1
-  X64.emit o (X64.prepare { X64.selectFor o r.1 with lines := true }) X64.place
+  let r := Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (IR.Cfg.prune (linearise lc)))
+  let g := IR.Cfg.prune r.1
+  checkLinearised x64 g
+  X64.emit { o with debugLines := true } (X64.prepare (X64.selectFor o g)) X64.place
 
 def getObj (what : String) : Except CompileError X64.Obj → IO X64.Obj
   | .ok o => pure o
@@ -238,9 +240,8 @@ def emitChanged (ft : PosTable → PosTable) (fd : Option LinePos → Option Lin
   let p ← get "fixture 3" (parse src1)
   let s ← get "fixture 3" (stages o p)
   let u := { s.prep with
-    lines := true,
     funcs := s.prep.funcs.map fun f => if f.name.name == "f" then { f with pos := ft f.pos, declPos := fd f.declPos } else f }
-  getObj "fixture 3" (X64.emit o u X64.place)
+  getObj "fixture 3" (X64.emit { o with debugLines := true } u X64.place)
 
 def checkFixture3 : IO Unit := do
   -- An entry for no block: the table is not used, the whole function has
@@ -323,6 +324,33 @@ def checkNames : IO Unit := do
   check (X64.rowOf idx 2 { file := "a.c", line := 0 } == (3, X64.placeholderLine)) "rowOf: line 0"
   check (X64.rowOf idx 2 { file := "a.c", line := 2 ^ 31 } == (3, X64.placeholderLine)) "rowOf: line 2 ^ 31"
   check (X64.rowOf idx 1 { file := "b.h", line := 4 } == (2, X64.placeholderLine)) "rowOf: past the table's length"
+  -- The debug prefix maps (D1b3b), as GCC 11.5 applies them (checked on
+  -- the build host): the last matching map wins, it is applied once (so
+  -- a chain does not chain), the match is a string prefix, not a path
+  -- component's, an empty old prefix matches every name, and a name no
+  -- map matches is kept.
+  check (Target.mapName [("/r", "/A"), ("/r/sub", "/B")] "/r/sub/a.c" == "/B/a.c") "mapName: the last match wins"
+  check (Target.mapName [("/r/sub", "/B"), ("/r", "/A")] "/r/sub/a.c" == "/A/sub/a.c") "mapName: the last match wins, reversed"
+  check (Target.mapName [("/old", "/middle"), ("/middle", "/final")] "/old/a.c" == "/middle/a.c") "mapName: applied once"
+  check (Target.mapName [("/ol", "/C")] "/old/a.c" == "/Cd/a.c") "mapName: a string prefix"
+  check (Target.mapName [("", "/E")] "a.c" == "/Ea.c") "mapName: an empty old prefix"
+  check (Target.mapName [("/x", "/y")] "/r/a.c" == "/r/a.c" && Target.mapName [] "/r/a.c" == "/r/a.c") "mapName: no match"
+
+/-! ### The debug prefix maps on emission -/
+
+/-- Each position's name is mapped before the file table is made: the
+table holds the mapped names, each once (two names mapped to one share
+an entry), and a mapped name the table cannot hold (ending in `/`) takes
+the placeholder row, as an unmappable presumed name does; without maps
+the names are as presumed. -/
+def checkMaps : IO Unit := do
+  let p ← get "maps" (parse "#line 1 \"/r/a.c\"\nint f(void) { return 1; }\n#line 1 \"/q/b.h\"\nint g(void) { return 2; }\n#line 1 \"/s/a.c\"\nint h(void) { return 3; }\n")
+  let plain ← getObj "maps" (compileLines (optsAt .O0) p)
+  check (plain.asm.files == ["/r/a.c", "/q/b.h", "/s/a.c"]) s!"maps: unmapped files {plain.asm.files}"
+  let obj ← getObj "maps" (compileLines { optsAt .O0 with debugPrefixMap := [("/r", "/m"), ("/s", "/m"), ("/q/b.h", "/z/")] } p)
+  check (obj.asm.files == ["/m/a.c", X64.placeholderFile]) s!"maps: mapped files {obj.asm.files}"
+  let rows := rowsOf obj.asm.print ["f", "g", "h"]
+  check ((rows.map (·.2.head?.map (·.1.1))) == [some 1, some 2, some 1]) s!"maps: the rows' files {rows}"
 
 /-! ### A hand-built function: an unlisted block, a trampoline -/
 
@@ -345,8 +373,8 @@ def trF : X64.Mx.Func where
 
 def checkHand : IO Unit := do
   check trF.posAligned "hand-built: the table is the shape of the blocks"
-  let o := optsAt .O0
-  let u : X64.Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [trF], lines := true }
+  let o := { optsAt .O0 with debugLines := true }
+  let u : X64.Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [trF] }
   let obj ← getObj "hand-built" (X64.emit o u X64.place)
   let asm := obj.asm.print
   let some fr := (rowsOf asm ["tr"]).lookup "tr" | throw (IO.userError s!"hand-built: no tr:\n{asm}")
@@ -361,6 +389,50 @@ def checkHand : IO Unit := do
   check ((X64.codePos o fns 0 trF (X64.place trF)).length == (X64.emitFunc o fns 0 trF (X64.place trF)).length)
     "hand-built: one position per directive"
 
+/-- A volatile store (line 20) and an ordinary instruction after it (line
+21), then a volatile load (line 23) and an ordinary instruction (line
+24): each access's label (`volLabel`, before its access instruction)
+takes no row, so each access's code, the load's result-home write
+included, keeps its line, and the next instruction its own. -/
+def volF : X64.Mx.Func where
+  name := { name := "vf" }
+  sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, ⟨0⟩)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [.vstore .b32 { base := .reg ⟨0⟩ } (.imm 7), .alu .add .b64 ⟨1⟩ ⟨0⟩ (.imm 1),
+            .vload .b32 ⟨2⟩ { base := .reg ⟨0⟩ }, .alu .add .b64 ⟨3⟩ ⟨2⟩ (.reg ⟨1⟩)],
+          term := .ret (some (.b64, ⟨3⟩)) })]
+  pos := [(0, { body := [some ⟨"t.c", 20⟩, some ⟨"t.c", 21⟩, some ⟨"t.c", 23⟩, some ⟨"t.c", 24⟩], term := some ⟨"t.c", 25⟩ })]
+  declPos := some ⟨"t.c", 19⟩
+
+def checkHandVol : IO Unit := do
+  check volF.posAligned "volatile: the table is the shape of the blocks"
+  let o := { optsAt .O0 with debugLines := true }
+  let u : X64.Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [volF] }
+  let obj ← getObj "volatile" (X64.emit o u X64.place)
+  let asm := obj.asm.print
+  let some fr := (rowsOf asm ["vf"]).lookup "vf" | throw (IO.userError s!"volatile: no vf:\n{asm}")
+  check ((fr.filter (·.2.startsWith "movl %eax, (%rcx)")).map (·.1.2) == [20]) s!"volatile: the store's row {fr}"
+  check ((fr.map (·.1.2)).eraseDups == [19, 20, 21, 23, 24, 25]) s!"volatile: the rows in order {fr}"
+  check ((fr.filter (·.2.startsWith "addq %rcx, %rax")).map (·.1.2) == [21, 24]) s!"volatile: the additions' rows {fr}"
+  check ((fr.filter (·.2.startsWith "movl (%rcx), %eax")).map (·.1.2) == [23]) s!"volatile: the load's row {fr}"
+  -- the load's continuation, just after its read: the zero extension,
+  -- then the result-home write, both on the load's row
+  let ir := fr.findIdx (·.2.startsWith "movl (%rcx), %eax")
+  check ((fr[ir + 1]?.map (·.1.2)) == some 23 && (fr[ir + 1]?.map (·.2.startsWith "movl %eax, %eax")) == some true)
+    s!"volatile: the load's zero extension's row {fr}"
+  check ((fr[ir + 2]?.map (·.1.2)) == some 23 && (fr[ir + 2]?.map (·.2.startsWith "movq %rax, ")) == some true)
+    s!"volatile: the load's home write's row {fr}"
+  -- the table: the four-byte store, then the four-byte load, at their positions
+  check (obj.vols.map (·.2) == [⟨true, 4⟩, ⟨false, 4⟩]) s!"volatile: the table {repr obj.vols}"
+  check ((obj.vols.map (·.1)).zip ["_0_v0v0", "_0_v0v2"] |>.all fun (l, t) => l.endsWith t)
+    s!"volatile: the table's labels {repr obj.vols}"
+  let fns := X64.funcNames u
+  check ((X64.codePos o fns 0 volF (X64.place volF)).length == (X64.emitFunc o fns 0 volF (X64.place volF)).length)
+    "volatile: one position per directive"
+
 def main : IO Unit := do
   checkLocate
   for l in [OptLevel.O0, .O1] do
@@ -369,7 +441,9 @@ def main : IO Unit := do
   checkFixture3
   checkFixture4
   checkNames
+  checkMaps
   checkHand
+  checkHandVol
 
 /-- Every check above, run when the file is elaborated. -/
 theorem line_rows : True := by

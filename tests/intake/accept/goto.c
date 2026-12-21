@@ -2,8 +2,9 @@
    jumps, out of blocks and loops, into blocks (entering the scope of an
    object without an initialiser, which is then indeterminate until it is
    assigned), into a loop body and into a switch body, a label on a
-   label, and a jump back that keeps the objects of the blocks around it
-   (original work, Apache-2.0). */
+   label, a jump back that keeps the objects of the blocks around it, and
+   one to a label past declarations without an initialiser, which it
+   does not reach again (original work, Apache-2.0). */
 
 /* A loop made of a backward goto: x keeps its value across the jump. */
 static int count(int n) {
@@ -12,6 +13,23 @@ again:
   x++;
   if (x < n) goto again;
   return x;
+}
+
+/* Back to a label past the declarations of c and len, which have no
+   initialiser: the jump does not reach them again (C17 6.8p3), so they
+   keep their values (a tokenizer's skip-whitespace loop). */
+static int skip(const char *s) {
+  int c;
+  int len;
+  len = 0;
+skipwhite:
+  c = *s;
+  if (c == ' ') {
+    s++;
+    len++;
+    goto skipwhite;
+  }
+  return len * 10 + (c == 'x');
 }
 
 /* Out of nested loops. */
@@ -94,5 +112,6 @@ int main(void) {
   if (into_loop(0) != 3303 || into_loop(1) != 506) return 4;
   if (into_switch(1) != 4021 || into_switch(7) != 4020 || into_switch(3) != 300) return 5;
   if (labels(1) != 3 || labels(2) != 3 || labels(0) != 52) return 6;
+  if (skip("   x") != 31 || skip("y") != 0) return 7;
   return 42;
 }
