@@ -295,22 +295,6 @@ load's access: after its `callPre`. -/
   (`retWidthOk`, from `unitChecks`): an SSE result is 32 or 64 bits. -/
   retsOk : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
     ∀ lb ∈ f.blocks, retWidthOk f lb.2.term = true
-  /-- **The one emptiness fact of the emission proof**: the boundary
-  relation's context has no volatile range (`ECtx.X`, whose ranges are
-  the layout's, `FlatLayout.vols`, which `Emit.layout` takes from the
-  link, `Target.Open.volRangesOf`). Only `ECtx.quietNil` reads it: it matches
-  an ordinary instruction's memory label to the empty block
-  (`Abi.AccsMatch.skip`) without knowing the label's spans. Every other
-  part of the proof is general in the ranges (`Mx`'s ordinary accesses
-  refuse the layout's volatile bytes, `exec_ord`, `readOp_ord`). Dropping
-  this premise is the label-avoidance threading volatile part (c), c-2,
-  owes (issue #998): every access an ordinary instruction makes
-  touches no volatile range, threaded through `WpA` and `OReachIn`
-  (`SpanAvoid`, `QuietIn`) at every machine-memory site (about 300 uses
-  across 25 files of Proof/Emit). Today the lowering refuses every volatile object of static storage
-  duration (`Proof.Iface.global_noVol`), so the ranges are empty
-  (`Proof.Iface.vols_of`, `Main.volRanges_lower`). -/
-  quietVol : E.X.volRanges = []
   /-- **No volatile byte lies in the stack** (`Bridge.FlatLayout.WF.volB_stack`:
   every volatile range is in a symbol's extent, outside the stack), so an
   access to the stack avoids the volatile ranges (`Placed.spanAvoid_stack`). -/

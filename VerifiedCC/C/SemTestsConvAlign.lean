@@ -405,6 +405,16 @@ theorem revealed_keep {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
       split
       · subst_vars; rw [hb] at hb'; cases hb'; simp [hn] at ha
       · exact hb
+  | dead hr _ ih =>
+    intro b blk hb ha
+    apply ih _ ha
+    cases hr with
+    | fresh hb' _ hn _ =>
+      simp only [Mem.update]
+      split
+      · subst_vars; rw [hb] at hb'; cases hb'; simp [hn] at ha
+      · exact hb
+    | _ => exact hb
 
 /-- At 4096 the aligned cast is not undefined either, in any memory in
 which block 0 is revealed there, whatever other blocks, revealed or not,
