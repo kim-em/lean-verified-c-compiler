@@ -108,7 +108,7 @@ theorem objPos_readOK {m m' : Mem} {a v} (h : ReadOK m a v m') (hp : ObjPos m) :
   obtain ⟨_, _, _, _, _, h2, _, h4⟩ := h
   exact objPos_exposeClosure h4 (objPos_exposeFrags h2 hp)
 
-theorem objPos_alloc {m : Mem} (hp : ObjPos m) {n al v k o} {rl : Bool} (hn : 0 < n) : ObjPos (m.alloc n al v k o rl).1 := by
+theorem objPos_alloc {m : Mem} (hp : ObjPos m) {n al ty v k o} {rl : Bool} (hn : 0 < n) : ObjPos (m.alloc n al ty v k o rl).1 := by
   intro b blk hb hal hob
   rw [alloc_blocks] at hb
   split at hb
@@ -783,7 +783,7 @@ theorem callIn_step (hU : Progress.UnitsAt fl (srcL ps)) (hl : ps.mapM (lowerAt 
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl ps (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
     (hops : m'.EnvOps (E.area log) ops m₁) (hv : Cfg.OfAbiList m₁ fn.abiParams args m₂ vs)
-    (hb : BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) (hbr : ¬ m₁.EnvMeets lo top) :
+    (hb : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params vs σ' m₃ bs) (hbr : ¬ m₁.EnvMeets lo top) :
     MatchedAt EM ps us fl E log (.wait stk m) (some (.callIn f args ops lo top))
       (.stmt fn.body (.scope bs .stop) { Lc.Act.start u fn with slots := σ' } (Lc.recordEv stk' (.callIn f args ops lo top)) m₃) := by
   cases hms with
@@ -828,7 +828,7 @@ theorem callInUB_step (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
     (hops : m'.EnvOps (E.area log) ops m₁) (hv : Cfg.OfAbiList m₁ fn.abiParams args m₂ vs)
-    (hno : ¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) (hbr : ¬ m₁.EnvMeets lo top) :
+    (hno : ¬ ∃ σ' m₃ bs, BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params vs σ' m₃ bs) (hbr : ¬ m₁.EnvMeets lo top) :
     MatchedAt EM ps us fl E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong := by
   cases hms with
   | wait hs hdc hm =>
@@ -853,7 +853,7 @@ theorem callInUB_step (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
     rintro ⟨a', m₃, bs, hb⟩
     rw [C.Act.startIn_none] at hb
     have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
-    obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb (by rw [hcs]; exact hok.entry.params)
+    obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb (fun t => declTy_of_func hP hf t) (by rw [hcs]; exact hok.entry.params)
       (entryIds hok.entry.params hv')
     exact hno ⟨σ', m₃.withExt m₂.extDefs, bs, by simpa using hb'.ext m₂.extDefs⟩
 

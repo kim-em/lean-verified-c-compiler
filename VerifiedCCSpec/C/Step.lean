@@ -600,10 +600,10 @@ condition, `Block.regLike`). -/
 inductive AllocLocals : Act → Mem → List String → Act → Mem → List BlockId → Prop
   | nil {a m} : AllocLocals a m [] a m []
   | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →
-      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).1 pl) →
-      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).2)
-        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).1 xs a' m' bs →
-      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) .unit (regLikeIn a.body lv)).1 pl) →
+      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) .unit (regLikeIn a.body lv)).2)
+        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) .unit (regLikeIn a.body lv)).1 xs a' m' bs →
+      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) .unit (regLikeIn a.body lv)).2 :: bs)
 
 /-- A jump enters the frames `fs` (outermost first) on top of `k`, the
 continuation of the construct it jumps into: every block on the way in
@@ -663,12 +663,12 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
   | nil {a m} : BindParams a m [] [] a m []
   | cons {a m p ps v vs n c al m₂ a' m' bs} : sizeOf L.target p.var.type.ty = some n →
       accessOf L.target p.var.type = some (c, al) →
-      (∃ pl, Mem.Consistent (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1 pl) →
-      (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1.Initialise c al
-        (.blk (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0)
-        (entryVal L.target p.incoming.ty p.var.type.ty v) (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0 m₂ →
-      BindParams (a.bind p.var.name (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2) m₂ ps vs a' m' bs →
-      BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).1 pl) →
+      (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).1.Initialise c al
+        (.blk (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2 0)
+        (entryVal L.target p.incoming.ty p.var.type.ty v) (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2 0 m₂ →
+      BindParams (a.bind p.var.name (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2) m₂ ps vs a' m' bs →
+      BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2 :: bs)
   /-- As `cons`, for a parameter whose declared floating type is not the
   floating type its argument is passed as: a K&R `float` parameter, whose
   argument is a `double` (promoted by a call without a prototype,
@@ -685,14 +685,14 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
   dialect has the default environment (docs/PROFILE.md). -/
   | consFlt {a m p ps v vs n c al m₂ a' m' bs fk₁ fk₂ f₁ f₂ v'} : sizeOf L.target p.var.type.ty = some n →
       accessOf L.target p.var.type = some (c, al) →
-      (∃ pl, Mem.Consistent (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1 pl) →
+      (∃ pl, Mem.Consistent (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).1 pl) →
       p.incoming.ty.nonAtomic = .float fk₁ → p.var.type.ty.nonAtomic = .float fk₂ → fk₁ ≠ fk₂ →
       fltFmt L.target fk₁ = some f₁ → fltFmt L.target fk₂ = some f₂ → FltConv f₁ f₂ v v' →
-      (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1.Initialise c al
-        (.blk (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0)
-        v' (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0 m₂ →
-      BindParams (a.bind p.var.name (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2) m₂ ps vs a' m' bs →
-      BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 :: bs)
+      (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).1.Initialise c al
+        (.blk (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2 0)
+        v' (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2 0 m₂ →
+      BindParams (a.bind p.var.name (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2) m₂ ps vs a' m' bs →
+      BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2 :: bs)
   /-- A structure or union parameter (milestone 4, the ABI step): its
   object holds the argument's bytes, its padding bytes taking unspecified
   values (`PadStore`, 6.2.6.1p6; `Mem.InitAgg`). The parameter is
@@ -704,12 +704,12 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
   | consAgg {a m p ps c bs ws vs n m₂ a' m' bs'} : p.var.type.ty = .composite c →
       ¬ VolIn (L.comps a.unit) p.var.type →
       objSize L.target (L.comps a.unit) p.var.type.ty = some n → 0 < n →
-      (∃ pl, Mem.Consistent (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1 pl) →
+      (∃ pl, Mem.Consistent (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).1 pl) →
       PadStore L.target (L.comps a.unit) p.var.type.ty bs ws →
-      (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1.InitAgg n p.var.align
-        (.blk (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0) ws (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0 m₂ →
-      BindParams (a.bind p.var.name (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2) m₂ ps vs a' m' bs' →
-      BindParams a m (p :: ps) (.agg bs :: vs) a' m' ((m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 :: bs')
+      (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).1.InitAgg n p.var.align
+        (.blk (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2 0) ws (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2 0 m₂ →
+      BindParams (a.bind p.var.name (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2) m₂ ps vs a' m' bs' →
+      BindParams a m (p :: ps) (.agg bs :: vs) a' m' ((m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2 :: bs')
 
 /-- Every structure or union type among `ts` has a known padding layout
 (`LaidOut`, with the unit's table `cs`). A value of a structure or union
@@ -1185,16 +1185,16 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
         (vaArgsOf a.unit ((args.toList.map (snapLens a m ·.ty.ty)).drop body.params.size)
           (vs.drop body.params.size)) =
         some (lay, osz) →
-      (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).1 pl) →
+      (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc (max osz 1) 16 .untyped [] (.object true) .unit false).1 pl) →
       L.target.vaList = .sysvX86_64 →
       CallStep log e c k a stk m none
         (.stmt (if hasVolParam body then volEntry body else body.body)
-          (.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16 []).2, ((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).2]) .stop)
-          { a' with va := some ⟨(m'.alloc vaRegSaveSize 16 []).2, ((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).2, gp,
+          (.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).2, ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc (max osz 1) 16 .untyped [] (.object true) .unit false).2]) .stop)
+          { a' with va := some ⟨(m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).2, ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc (max osz 1) 16 .untyped [] (.object true) .unit false).2, gp,
               vaGpEnd, o⟩ }
           (.internal e' c k a :: stk)
-          (((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).1.vaInstall (m'.alloc vaRegSaveSize 16 []).2
-            ((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).2 lay))
+          (((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc (max osz 1) 16 .untyped [] (.object true) .unit false).1.vaInstall (m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).2
+            ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc (max osz 1) 16 .untyped [] (.object true) .unit false).2 lay))
   /-- A call to a function of the environment: the call's function type
   must be compatible with the function's type, with which every
   declaration of it in the units is compatible (6.5.2.2p9, 6.2.7p2;
@@ -1883,7 +1883,8 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt (.vlaAlloc x e al) k a stk m) none (.expr (.src e) (.vlaAlloc x al) k a stk m)
   /-- The lifetime of a variable length array begins at its declaration
   (C11 6.2.4p7): a new block of the computed size, with indeterminate
-  contents (6.2.4p6, 6.7.9p10), read-only if its element type is `const`
+  contents (6.2.4p6, 6.7.9p10), of the declared type with its lengths
+  instantiated (`vlaTy`), read-only if its element type is `const`
   at any depth (`vlaKind`), aligned to at least 16 (`vlaAlign`, System V AMD64 ABI
   §3.1.2), with the bytes of its volatile-qualified elements volatile
   (`volRanges`, of the exact size, as for any automatic object: the
@@ -1891,17 +1892,17 @@ inductive Step : State → Option Event → State → Prop
   and is not volatile), which the activation now gives to `x`. -/
   | vlaAllocV {s fp x al k a stk m lv} : a.localVar x = some lv →
       VlaSizeOk L a m lv.type.ty s →
-      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).1 pl) →
+      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →
       Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none
-        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).2) stk
-          (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).1)
+        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).2) stk
+          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1)
   /-- An undefined allocation of a variable length array (see the
   premises, `VlaSizeOk` and `VlaSizeKnown`; explicit restriction:
   docs/C-SEMANTICS.md, *Restrictions*, 1 (a); PLAN.md, *Finite
   stack*). -/
   | vlaAllocUB {v fp x al k a stk m lv} : a.localVar x = some lv → VlaSizeKnown L a m lv.type.ty →
       (¬ ∃ s, v = .int s ∧ VlaSizeOk L a m lv.type.ty s ∧
-        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).1 pl) →
+        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →
       Step (.expr (.val v fp) (.vlaAlloc x al) k a stk m) none .wrong
   /-- The end of a block that allocated the variable length arrays `names`:
   execution leaves their scope, and their lifetimes end (C11 6.2.4p7). -/
@@ -1937,15 +1938,15 @@ inductive Step : State → Option Event → State → Prop
   | alloca {e args nm fe ty n fp e' c k a stk m P} : ¬ ExprConflict e → L.units[a.unit]? = some P →
       IsAlloca P nm →
       PlugRet e (.op (.builtin .embedder args nm fe) ty [.val (.int n) fp])
-        (.val (.ptr (.blk (m.alloc (vlaBytes n) allocaAlign []).2 0)) fp.settleCall) e' →
-      (∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign []).1 pl) →
-      Step (.expr e c k a stk m) none (.expr e' c (k.addBase (m.alloc (vlaBytes n) allocaAlign []).2) a stk
-        (m.alloc (vlaBytes n) allocaAlign []).1)
+        (.val (.ptr (.blk (m.alloc (vlaBytes n) allocaAlign .untyped [] (.object true) .unit false).2 0)) fp.settleCall) e' →
+      (∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign .untyped [] (.object true) .unit false).1 pl) →
+      Step (.expr e c k a stk m) none (.expr e' c (k.addBase (m.alloc (vlaBytes n) allocaAlign .untyped [] (.object true) .unit false).2) a stk
+        (m.alloc (vlaBytes n) allocaAlign .untyped [] (.object true) .unit false).1)
   /-- An undefined `alloca` (see the premises; explicit restriction, as
   `vlaAllocUB`). -/
   | allocaUB {e args nm fe ty kids r' e' c k a stk m P} : L.units[a.unit]? = some P → IsAlloca P nm →
       Plug e (.op (.builtin .embedder args nm fe) ty kids) r' e' → (∀ k ∈ kids, k.done.isSome) →
-      (¬ ∃ n fp, kids = [.val (.int n) fp] ∧ ∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign []).1 pl) →
+      (¬ ∃ n fp, kids = [.val (.int n) fp] ∧ ∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign .untyped [] (.object true) .unit false).1 pl) →
       Step (.expr e c k a stk m) none .wrong
   -- Expressions.
   /-- One redex step, at any evaluable position; a builtin's value fills

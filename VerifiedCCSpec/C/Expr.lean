@@ -1177,6 +1177,16 @@ def snapLens (a : Act) (m : Mem) : CType → CType
   | .function (.mk (.mk t q w) ps v pr) => .function (.mk (.mk (snapLens a m t) q w) ps v pr)
   | t => t
 
+/-- The type of a variable length array object at its declaration in
+the activation `a`: each variable length with a saved bound replaced by
+its value, also behind pointers, atomic types and function return types
+(`snapLens`: `int (*a[m])[n]` gets both), the constant lengths kept
+(C17 6.7.6.2p5: the size of each instance of a variable length array
+type does not change during its lifetime). The declared type of its
+block (`Block.ty`). -/
+def vlaTy (a : Act) (m : Mem) : QualType → QualType
+  | .mk t q w => .mk (snapLens a m t) q w
+
 /-- The type `T` of a `va_arg(ap, T)` in the activation `a` agrees, in its
 evaluated lengths, with the type `t` the caller passed, where both are
 known: a length of `T` from its saved bound in `a` (`lenVal`), against a

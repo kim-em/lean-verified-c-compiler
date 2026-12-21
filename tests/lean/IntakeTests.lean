@@ -2115,8 +2115,29 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "#pragma STDC FENV_ACCESS ON\nint f(int x) { return x + 1; }" == some ["slice.fenv"]
 -- A builtin the frontend declares but does not fold.
 #guard ids? "int f(void) { return __builtin_object_size(0, 0); }" == some ["slice.builtin"]
--- A cast of a pointer to its own type (an identity `cast`).
-#guard ids? "int f(int *p) { return *(int *)p; }" == some ["slice.conv"]
+-- A cast of a pointer to its own type (an identity `cast`, #808), also
+-- through a typedef name, of a pointer to a structure, a union, `void`,
+-- a `const` pointee, a fixed-length row, a pointer, and at the floats
+-- flag `float` and `double`, and of a null and a one-past pointer; a cast
+-- to a different pointer type is a `pointerToPointer`.
+#guard ids? "int f(int *p) { return *(int *)p; }" == some []
+#guard ids? "union u { int a; char c; }; int f(union u *p) { return ((union u *)p)->a; }" == some []
+#guard ids? "void *f(void *p) { return (void *)p; }" == some []
+#guard ids? "int f(const int *p) { return *(const int *)p; }" == some []
+#guard ids? "int f(int (*p)[3]) { return (*(int (*)[3])p)[1]; }" == some []
+#guard idsAt? true "float f(float *p) { return *(float *)p; }" == some []
+#guard idsAt? true "double f(double *p) { return *(double *)p; }" == some []
+#guard ids? "int f(void) { int a[2]; int *p = 0; int *e = a + 2; return (int *)p == 0 && (int *)e != a; }" == some []
+-- An identity cast hides no refused conversion under it: mixed-arm
+-- representation access, a type-punned character access written inline,
+-- and a back-cast to a structure stay refused.
+#guard ids? "int f(int *p, int k) { int x = 0; return *(int *)(int *)(void *)(k ? &x : p); }" == some ["slice.expr"]
+#guard ids? "int f(void) { int x = 1; return *(char *)(char *)&x; }" == some ["slice.pun"]
+#guard ids? "int f(int k) { char c = 0; int x = 0; return *(char *)(char *)(k ? &c : (char *)&x); }" == some ["slice.expr"]
+#guard ids? "struct S { int a; }; struct S *g; void f(void) { int x = 0; g = (struct S *)(int *)&x; }" == some ["slice.conv"]
+#guard ids? "typedef unsigned char byte; int f(byte *p, int u) { return ((byte *)p)[u]; }" == some []
+#guard ids? "struct s { int a; }; int f(struct s *p) { return ((struct s *)p)->a; }" == some []
+#guard ids? "int f(int **p) { return **(int **)p; }" == some []
 -- Conversions between object pointers and integer types, both ways, are
 -- in the slice since #440 PR 3b (C17 6.3.2.3p5, p6): to and from every
 -- integer type of the slice, signed or not, and `void *`; in a static
@@ -2325,13 +2346,39 @@ theorem fenv_rejected :
       (["slice.fenv"], []) := by
   decide +kernel
 
-/-- A cast of a pointer to its own type (the frontend's identity `cast`) is
-refused; a `pointerToPointer` conversion between identical types is
-accepted. -/
-theorem identity_cast_rejected :
+/-- A cast of a pointer to its own type (the frontend's identity `cast`,
+#808) is accepted, as is a `pointerToPointer` conversion between
+identical types; another integer conversion kind between identical
+pointer types (which the frontend never emits, `Scoped`'s note), and a
+`cast` of a pointer to an integer type, are refused. -/
+theorem identity_cast_accepted :
     (idsOf (check (withP #[.expr (ex (.conv .cast pV false false) ipQ)])),
-      idsOf (check (withP #[.expr (ex (.conv .pointerToPointer pV false false) ipQ)]))) =
-      (["slice.conv"], []) := by
+      idsOf (check (withP #[.expr (ex (.conv .pointerToPointer pV false false) ipQ)])),
+      idsOf (check (withP #[.expr (ex (.conv .assign pV false false) ipQ)])),
+      idsOf (check (withP #[.expr (ex (.conv .cast pV false false) intQ)]))) =
+      ([], [], ["slice.conv"], ["slice.conv"]) := by
+  decide +kernel
+
+private def cipQ : QualType := .mk (.pointer (.mk (.int .int) { const := true } none)) {} none
+private def a2pQ : QualType := .mk (.pointer (.mk (.array intQ (.fixed 2)) {} none)) {} none
+private def aupQ : QualType := .mk (.pointer (.mk (.array intQ .incomplete) {} none)) {} none
+
+/-- `Slice.identityPtrCast` asks compatible types (`C.tyCompat`): `int *`
+and `const int *` have one slice type but are not compatible (C17
+6.7.3p10); and a result type in the slice: `int (*)[]` is compatible with
+`int (*)[2]` (6.7.6.2p6) but outside the slice. -/
+theorem identity_cast_compat :
+    (identityPtrCast .cast ipQ ipQ, identityPtrCast .cast ipQ cipQ,
+      identityPtrCast .cast a2pQ a2pQ, identityPtrCast .cast a2pQ aupQ) =
+      (true, false, true, false) := by
+  decide +kernel
+
+/-- A `cast` of `_Bool` to `_Bool` is no identity pointer cast
+(`Slice.identityPtrCast` asks a pointer): an integer conversion to
+`_Bool` is refused (its conversion is `toBool`). -/
+theorem identity_cast_int :
+    idsOf (check (inBody #[.expr (ex (.conv .cast (ex (.intConst 0) boolQ) false false) boolQ)])) =
+      ["slice.conv"] := by
   decide +kernel
 
 /-- An integer-to-pointer conversion is a type-changing conversion for
