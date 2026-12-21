@@ -844,7 +844,10 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "union U { int i; unsigned u; } g; int f(void) { return g.i = (g.u++ != 0); }" ==
   some ["slice.union-unseq"]
 #guard ids? "union U { int i; unsigned u; } g; int h(int, unsigned);
-  int f(void) { return h(g.i = 1, g.u); }" == some ["slice.union-unseq", "slice.call-order"]
+  int f(void) { return h(g.i = 1, g.u); }" == some ["slice.union-unseq"]
+-- With a call that may run between them, both refusals.
+#guard ids? "union U { int i; unsigned u; } g; int h(int, unsigned); int f0(void);
+  int f(void) { return h(g.i = 1, (f0(), g.u)); }" == some ["slice.union-unseq", "slice.call-order"]
 -- A pointer the environment may compute from `&g` (Codex round 1 of
 -- PR #279): a union member access, a dereference and a write.
 #guard ids? "union u { unsigned i; unsigned char c; } g; unsigned char *member(union u *);
@@ -1460,6 +1463,93 @@ theorem d72_call_order_base :
       rejIds (Slice.fullChecks cs [] (addI (manyArr 63) (asg xG (callOf one)))) = [] ∧
       rejIds (Slice.fullChecks cs [] (addI (manyArr 64) (asg xG (callOf one)))) = ["slice.call-order"] := by
   decide +kernel
+
+/-- Which calls can separate a pair (`Slice.NestedWrite`): a call's body
+can run between a write and an access not sequenced with it only when
+it may run before one and after the other (6.5.2.2p10). Not when both
+are in its arguments, both after it across a sequence point, both
+after it as an operator's access and a write in its operands, or when
+it is in the other arm of a conditional from one of them; such a pair,
+if the two touch one scalar object, is undefined in C17 too (6.5p2).
+The check reads the lowered expression: a call the frontend lowers
+away (`__builtin_expect`, issue #358) is no call here, a documented gap
+(docs/C-SEMANTICS.md, *`__builtin_expect`'s erased call boundary and
+dropped hint*). -/
+theorem d72_call_order_sep : True := by
+  -- admitted: Lua's `luaL_addchar`, the call before a comma, both accesses after it
+  run_tac expectEq (ids? "struct B { char *b; unsigned long n, size; }; int grow(struct B *); void add(struct B *B, char c) { ((void)(B->n < B->size || grow(B)), (B->b[B->n++] = c)); }") (some [])
+  -- admitted: zlib's `strm->adler = state->check = adler32(...)`, the call before both stores
+  run_tac expectEq (ids? "struct S { unsigned long a; }; struct T { unsigned long c; }; unsigned long f(void); void g(struct S *s, struct T *t) { s->a = t->c = f(); }") (some [])
+  -- refused: the same with `s` global: its load may precede the call's body and the store to `t->c` follows it, a same-size pair the check pairs conservatively
+  run_tac expectEq (ids? "struct S { unsigned long a; } *s; struct T { unsigned long c; } *t; unsigned long f(void); void g(void) { s->a = t->c = f(); }") (some ["slice.call-order"])
+  -- admitted: Expat's `poolAppendChar`, the call in the condition, the accesses in an arm
+  run_tac expectEq (ids? "struct P { char *ptr, *end; } *pool; int grow(struct P *); int app(char c) { return (pool->ptr == pool->end && !grow(pool)) ? 0 : ((*(pool->ptr)++ = c), 1); }") (some [])
+  -- admitted: both in the arguments of the one call
+  run_tac expectEq (ids? "int x; int h(int, int); int g(void) { return h(x = 1, x); }") (some [])
+  -- admitted: the only call in the other arm from the read
+  run_tac expectEq (ids? "int x; int f(void); int g(int k) { return (x = 1) + (k ? x : f()); }") (some [])
+  -- admitted: a read through a pointer stored after the call, both following it
+  run_tac expectEq (ids? "char *p; char *q(void); int g(void) { return *(p = q()); }") (some [])
+  -- admitted: the root's store and a write after a comma after the call
+  run_tac expectEq (ids? "char *p; int f(void); void g(void) { *(f(), p++) = 1; }") (some [])
+  -- refused: a call beside both
+  run_tac expectEq (ids? "int x; int f(void); int g(void) { return ((x = 1) + x) + f(); }") (some ["slice.call-order"])
+  -- refused: the read after the call, the write not sequenced with it
+  run_tac expectEq (ids? "int x; int f(void); int g(void) { return (x = 1) + (f(), x); }") (some ["slice.call-order"])
+  -- refused: both in one call's arguments, another call beside it
+  run_tac expectEq (ids? "int x; int f(void); int h(int, int); int g(void) { return h(x = 1, x) + f(); }") (some ["slice.call-order"])
+  -- refused: a call in an arm of an operand beside both
+  run_tac expectEq (ids? "int x; int f(void); int g(int k) { return ((x = 1) + x) + (k ? f() : 0); }") (some ["slice.call-order"])
+  -- refused: a call beside a read through a pointer stored after another
+  run_tac expectEq (ids? "char *p; char *q(void); int f(void); int g(void) { return *(p = q()) + f(); }") (some ["slice.call-order"])
+  -- refused: the root's store and a write before the call, not sequenced with it
+  run_tac expectEq (ids? "char *p; char f(void); void g(void) { *p++ = f(); }") (some ["slice.call-order"])
+  -- refused: a write after a call, beside a read the call may follow
+  run_tac expectEq (ids? "int x; int f(void); int g(void) { return (x = f()) + x; }") (some ["slice.call-order"])
+  -- refused: a read in a call's arguments, beside a write
+  run_tac expectEq (ids? "int x; int h(int); int g(void) { return (x = 1) + h(x); }") (some ["slice.call-order"])
+  -- refused: a read through a pointer stored beside a call
+  run_tac expectEq (ids? "char *p, *q; int f(void); int g(void) { return *((p = q) + f()); }") (some ["slice.call-order"])
+  -- refused: a builtin's arguments, a call in one may run between a write in another and a read after it
+  run_tac expectEq (ids? "int x, out; int peek(void); void g(void) { __builtin_add_overflow(x = 1, peek() && x, &out); }") (some ["slice.call-order"])
+  -- admitted: a write whose only call is in the other arm
+  run_tac expectEq (ids? "int x; int f(void); int g(int k) { return (k ? (x = 1) : f()) + x; }") (some [])
+  -- refused: one read after a call, another in the other arm from it
+  run_tac expectEq (ids? "int x; int peek(void); int g(int k) { return (x = 1) + (k ? (peek() && x) : x); }") (some ["slice.call-order"])
+  -- admitted: the root compound read and a write every call precedes
+  run_tac expectEq (ids? "int x; int f(void); void g(void) { x += (f(), x = 1, 1); }") (some [])
+  -- refused: a nested assignment's store and a write in its operand beside a call
+  run_tac expectEq (ids? "int x; int f(void); int g(void) { return (x = (x = 1) + f()) + 1; }") (some ["slice.call-order"])
+  -- refused: a nested compound assignment's access and a write in its operand beside a call
+  run_tac expectEq (ids? "int x; int f(void); int g(void) { return (x += (x = 1) + f()) + 1; }") (some ["slice.call-order"])
+  -- refused: a nested increment's access and a write in its operand beside a call
+  run_tac expectEq (ids? "int a[2]; int f(void); int g(void) { return a[(a[0] = 1) + f()]++ + 1; }") (some ["slice.call-order"])
+  -- refused: a nested pointer compound assignment and a write in its operand before a call
+  run_tac expectEq (ids? "char *p, *q; int f(void); int g(void) { return (p += (p = q, f())) != 0; }") (some ["slice.call-order"])
+  -- admitted: a builtin's arguments, both before its body
+  run_tac expectEq (ids? "int x, out; void g(void) { __builtin_add_overflow(x = 1, x, &out); }") (some [])
+  -- refused: a retained builtin beside both
+  run_tac expectEq (ids? "int x; int g(unsigned k) { return ((x = 1) + x) + __builtin_popcount(k); }") (some ["slice.call-order"])
+  -- refused: a pair in an arm, a call beside the conditional
+  run_tac expectEq (ids? "int x; int f(void); int g(int k) { return (k ? ((x = 1) + x) : 0) + f(); }") (some ["slice.call-order"])
+  -- admitted: the root store and a write whose only call is in the other arm
+  run_tac expectEq (ids? "char *p, *q; char f(void); void g(int k) { *p = k ? (*q = 1) : f(); }") (some [])
+  -- admitted: a pair before a comma, the call after it (6.5.17p2)
+  run_tac expectEq (ids? "int x; int f(void); int g(void) { return ((x = 1) + x, f()); }") (some [])
+  -- refused: a call in a third argument may run between the other two
+  run_tac expectEq (ids? "int x; int f(void); int h(int, int, int); int g(void) { return h(f(), x = 1, x); }") (some ["slice.call-order"])
+  -- admitted: the two accesses in opposite arms, no pair (6.5.15p4)
+  run_tac expectEq (ids? "int x; int f(void); int g(int k) { return (k ? (x = 1) : x) + f(); }") (some [])
+  -- refused: a root increment and a write in its operand beside a call
+  run_tac expectEq (ids? "int a[2]; int f(void); void g(void) { a[(a[0] = 1) + f()]++; }") (some ["slice.call-order"])
+  -- admitted: a root increment and a write every call precedes
+  run_tac expectEq (ids? "int a[2]; int f(void); void g(void) { a[(f(), a[0] = 1)]++; }") (some [])
+  -- admitted on main, with no call: two stores through pointers that the
+  -- environment may make to same-size members of one union (settled
+  -- ruling 7 of #1042 rests on this; docs/C-SEMANTICS.md, *Pointers the
+  -- environment hands over*)
+  run_tac expectEq (ids? "int f(int *p, unsigned *q) { return (*p = 1) + (int)(*q = 2U); }") (some [])
+  trivial
 
 -- Packed members with variable length arrays (docs/C-SEMANTICS.md,
 -- *Variable length arrays and `alloca`*, packed members): the source

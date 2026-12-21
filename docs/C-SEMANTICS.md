@@ -13745,14 +13745,14 @@ over-approximation, and refuses more than the programs it is for:
   are value computations sequenced before its store (6.5.16p3), and a
   comma sequences it with its other operand (6.5.17p2). Test:
   tests/lean/StructsTests.lean `agg_assign_placed`.
-* `[slice.call-order]`: a full expression with a call or a builtin, and
-  a write other than at its root with another access unsequenced with it
-  that may be to the same object. A call's body is indeterminately
+* `[slice.call-order]`: a full expression with a write other than at
+  its root, another access unsequenced with it that may be to the same
+  object, and a call or a builtin whose body may run between the two. A
+  call's body is indeterminately
   sequenced with every evaluation of the full expression not otherwise
   sequenced with it (6.5.2.2p10: in `h(x = 1)` the argument precedes the
   body), so it can order two of them when one precedes the body and the
-  other follows it (two of its own arguments both precede it; the guard
-  still counts such a pair, conservatively), and what the program
+  other follows it, and what the program
   then does can depend on the order it took: with `x = y = flag = 0`,
   `*pick() += (x = 1, 1)` (`pick` returning `x ? &x : &y`), `(x = 1) +
   (peek() && x)`, `((x = 1) + mark()) + (flag && x)` (`mark` doing `flag
@@ -13764,7 +13764,7 @@ over-approximation, and refuses more than the programs it is for:
   can go wrong here on an execution C17 defines (`peek()` running after
   `x = 1` and returning it); a store and a compound assignment's read
   are checked only against what no sequence point, or no call, settled
-  (`WriteClash`, `CompoundNoConflict`). Sequenced pairs are not counted: a write's own operands' accesses (all of them, though the store follows only their value computations, 6.5.16p3, not their side effects: in `x = (x = 1)` the pair is still counted, from the inner write's own count), accesses
+  (`WriteClash`, `CompoundNoConflict`). Sequenced pairs are not counted: a write's own operands' accesses (all of them, though the store follows only their value computations, 6.5.16p3, not their side effects: in `x = (x = 1)` the pair is still counted, as the inner write's pair), accesses
   across a sequence point from it or in the other arm of a conditional, the root's store after a write before
   a sequence point or in a call's arguments, and a root compound
   assignment's read after a write the semantics settles by a call (in
@@ -13778,7 +13778,38 @@ over-approximation, and refuses more than the programs it is for:
   to settle it is still paired with the root's read, so `(*((x = 1),
   &x)) += h()` (`h` with no side effect) is refused, conservatively,
   where `*idp((x = 1, &x)) += 1`, the write in a call's argument, stays
-  in. Two
+  in. Nor are pairs no call can separate (`Slice.NestedWrite`): a
+  call's body cannot run between two accesses both in its designator and
+  arguments, both before a sequence point before it or both after one
+  after it, both after it as an operator's own access (an access follows
+  its operands' value computations, 6.5p1, 6.5.16p3, and so their calls)
+  and a write in its operands that also follows the call, or when one is
+  in the other arm of a conditional from it; the root's store and read
+  follow every call (the store its operands' value computations,
+  6.5.16p3, the read of a compound assignment, increment or decrement
+  being part of a single evaluation with it, 6.5.16.2p3, 6.5.2.4p2,
+  6.5.3.1p2), so a write every call precedes is not paired with them.
+  Such a pair is unsequenced in C17 as here, and if the two touch one
+  scalar object, undefined in both (6.5p2). The check is conservative:
+  it may pair a write with an access it is sequenced with (in `(x = (x =
+  1, f())) + 1` the outer store with the inner one). So `B->b[B->n++] =
+  c` after `(B->n < B->size || grow(B))` and a comma (Lua's
+  `luaL_addchar`), `s->a = t->c = f()` with `s` and `t`
+  parameters (zlib's `strm->adler = state->check = adler32(...)`), the
+  store and increment of Expat's `poolAppendChar` in the arm after a
+  call in the condition, and `h(x = 1, x)` stay in; `((x = 1) + x) +
+  f()`, `(x = 1) + (f(), x)`, `(x = f()) + x` and `(x = 1) + h(x)` do
+  not, nor does `s->a = t->c = f()` with `s` a global: the load of
+  `s` may precede `f`'s body and the store to `t->c` follows it, and the
+  check pairs the two, of the same size, conservatively. The check
+  reads the program as lowered, so a call the frontend lowers away is no
+  call to it. Two gaps it does not keep out, as they are not kept out
+  without a call: where the semantics takes distinct union members for
+  one object, through pointers the environment hands over, a pair is
+  undefined here only (*Pointers the environment hands over*, which
+  these spellings widen); and `__builtin_expect`'s erased boundary
+  (*`__builtin_expect`'s erased call boundary and dropped hint*, which
+  these spellings also widen). Two
   accesses may be to one object (`Slice.mayMeet`) unless they are parts
   of two different variables (`Slice.Expr.baseName?`: the variable, a
   member of such a part, or a dereference of the address of one, taken
@@ -14369,7 +14400,10 @@ profile refusal):
   `void f(unsigned *pi, unsigned char *pc) { *pi = (*pc = 1); }` is
   spuriously undefined when the environment passes `&u.i` and `&u.b[0]`
   of a union of its own, and `void f(int *p, unsigned *q) { (*p = 1) +
-  *q; }` with `&u.i` and `&u.u`. The units' code cannot see the union;
+  *q; }` with `&u.i` and `&u.u`; since d72-sequencing S2 also with a call
+  that cannot separate the two, `h(*p = 1, *q = 2U)`, `(f(), (*p = 1) +
+  (int)(*q = 2U))`, `*p = (int)(*q = f()) + 1` (`slice.call-order`,
+  *The decision-72 refusals*). The units' code cannot see the union;
   keeping these out means refusing every unsequenced pair of accesses
   through pointers with a write, such as `s->buf[s->len++] = c` with a
   `char *buf`. The same holds for a union of the units whose address
@@ -14511,6 +14545,20 @@ profile refusal):
   is admitted (the builtin's node, which it would refuse, is gone), and
   `a[__builtin_expect(i, (hint = 1, 0L))] = a[0]` loses the store to
   `hint` in the same way.
+  The pairwise `slice.call-order` check (issue #786) reaches this entry
+  too: it reads the lowered expression, so the erased boundary is no
+  call that may separate a pair, and a pair whose only other call
+  cannot separate it passes the pairwise check (the full expression may
+  still meet the cap or another refusal). With `long x = 1` and side
+  effect free `id` and `noop`, `id(x = __builtin_expect(x++, 1L))`, `x
+  = (noop(), __builtin_expect(x++, 1L))`, `id(x += (x = 1,
+  __builtin_expect(2L, 2L)))`, `x += (noop(), x = 1,
+  __builtin_expect(2L, 2L))` and, with `int a[2]`,
+  `id(a[__builtin_expect(a[0] = 1, 1L) - 1]++)` are admitted and
+  undefined here, as `x = __builtin_expect(x++, 1L)` is; and a call in
+  the dropped hint, as in `id((x = 1) + (__builtin_expect(k, (mark(),
+  1L)) && ready && x))`, is lost with it, so the pair it could separate
+  in GCC is not refused. The frontend fix covers these too.
   Milestone 9 adds three routes into this entry (coordinator ruling, 20
   Dec; docs/design/VLA.md section 3.4), each with a pinning test in the
   PR that admits it. The stages below are the ordinary source path's.
