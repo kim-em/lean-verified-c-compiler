@@ -5816,6 +5816,10 @@ killed in their named tests.
 | `s1-asm-shared-callee` | Frontend/Slice | Slice.checkCallee: a call through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |
 | `s1-vla-bound-expr` | Frontend/Slice | Slice.ExprNode.forbidden?: a variable length array bound in a type name is not forbidden | tests/lean/IntakeTests `vla_nodes_forbidden` | |
 | `s1-vla-ptr-rmw` | Frontend/Slice | Slice.ExprNode.forbidden?: a compound assignment, '++' or '--' on a pointer to a variable length array is not forbidden | tests/lean/IntakeTests `vla_nodes_forbidden` | |
+| `s1-sizeof-erased-vm` | Frontend/Slice | Slice.ExprNode.forbidden?: a sizeof or alignof marked erasedVM is not forbidden | tests/lean/IntakeTests `sizeof_alignof_erased_vm_rejected` | |
+| `s1-memcpy-erased-vm` | Frontend/Slice | Slice.memcpyLen?: a sizeof marked erasedVM is a __builtin_memcpy size | tests/lean/IntakeTests `memcpy_size_erased_vm_rejected` | |
+| `s1-memcpy-erased-vm-id` | Frontend/Slice | Slice.checkNode: a __builtin_memcpy size marked erasedVM is refused as slice.expr, not slice.vla | tests/lean/IntakeTests `memcpy_size_erased_vm_rejected` | |
+| `s1-fn-type-quals` | Frontend/Slice | Slice.checkFunction: a function declared with a qualified function type is accepted | tests/lean/IntakeTests `function_type_quals_rejected` | |
 | `vlab-ptrcast` | C/Expr | ptrCast: a pointer conversion under a VLA type name's bound (`vlaBoundExpr`) is not seen | C/SemTestsCharMember `vla_bound_transparent` | |
 | `vlab-elemrepr` | C/Expr | elemRepr: a member's address under the bound is taken for a representation access | C/SemTestsCharMember `vla_bound_transparent` | |
 | `vlab-arrrepr` | C/Expr | arrRepr: a pointer into a member array under the bound is taken for one into a representation | C/SemTestsCharMember `vla_bound_transparent` | |
