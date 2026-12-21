@@ -4412,7 +4412,8 @@ def confinedParam (p : Program) (s : String) (i : Nat) : Bool :=
 mutual
 /-- The decision-72 refusals of the parts of an expression:
 `[slice.union-addr]` (`unionAddr`) at `&` and at an array's decay,
-unless only dereferenced (`d72Ptr`). -/
+unless only dereferenced (`d72Ptr`) or passed directly to a confined
+parameter (`d72CallArgs`, `confinedParam`). -/
 def d72Expr (cs : Array Composite) (conf : String → Nat → Bool) : Expr → Result
   | .mk node _ _ loc => d72Node cs conf loc node
   termination_by structural x => x
