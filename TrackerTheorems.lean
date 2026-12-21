@@ -203,8 +203,9 @@ import TrackerTheorems.Records.Whole
 import TrackerTheorems.Records.Theorem
 import TrackerTheorems.Records.Machine
 import TrackerTheorems.Lcg.Program
+import TrackerTheorems.Lcg.Model
+import TrackerTheorems.Lcg.Math
 import TrackerTheorems.Lcg.Spec
-import TrackerTheorems.Lcg.Output
 import TrackerTheorems.Lcg.Start
 import TrackerTheorems.Lcg.PrintBody
 import TrackerTheorems.Lcg.PrintFacts
