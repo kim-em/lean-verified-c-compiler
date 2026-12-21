@@ -1005,9 +1005,13 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
       -- `Open.declsFit`; PR 21's second review). A registry unit has no
       -- source, so a mix is checked without it.
       else do
-        -- The C units link as C (`C.Linked.WF`, `CLinkCheck`).
-        let wf := if registryUnits then [] else
-          ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
+        -- The C units link as C (`C.Linked.WF`, `CLinkCheck`), with
+        -- registry units too (#1177). The check covers the `--c-unit`
+        -- sources alone: a symbol one of them declares and a registry
+        -- unit defines is an unresolved external to it, which
+        -- `C.Linked.WF` allows, so it refuses only a conflict among the
+        -- C units themselves.
+        let wf := ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
         pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
           envRet start objdump ifc (if registryUnits then [] else CUnit.protosOfTagged srcs.toList)
           (imageBytes.map (·, scratch))))

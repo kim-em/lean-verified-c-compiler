@@ -293,6 +293,22 @@ if ls -a "$out" | has "\.lean-cc-" || [ -n "$(ls -A "$out/stage-root")" ]; then
 else pass "no staged image is left behind (in the output's directory or the staging root)"; fi
 # PR 21's first review: each of our pieces is placed at a multiple of its
 # alignment (UnitPiece.align, the compiled section's ObjSection.align).
+# A mixed check (registry units with --c-unit sources) runs the C units'
+# link check too (#1177): clink-k2.c declares k as unsigned k(unsigned),
+# which does not link as C with clink-k1.c's int k(int), and is refused,
+# though the image is as compiled; clink-k2ok.c, declaring int k(int),
+# passes, with the same image check.
+for f in clink-k1 clink-k2 clink-k2ok; do
+  "$cc" --emit-c-unit="$src/$f.c" -o "$out/$f.s" && as "$out/$f.s" -o "$out/$f.o" || fail "setup: $f.c"
+done
+ld -static --emit-relocs "${base[@]}" "$out/clink-k1.o" "$out/clink-k2.o" -o "$out/clink-bad" || fail "ld (clink-bad)"
+ld -static --emit-relocs "${base[@]}" "$out/clink-k1.o" "$out/clink-k2ok.o" -o "$out/clink-ok" || fail "ld (clink-ok)"
+reject "a mixed check of C units that do not link as C (k(int) against k(unsigned))" "the C units do not link" \
+  check "$out/clink-bad" --c-unit="$src/clink-k1.c" --c-unit="$src/clink-k2.c"
+if check "$out/clink-ok" --c-unit="$src/clink-k1.c" --c-unit="$src/clink-k2ok.c" 2>"$out/err" >/dev/null; then
+  pass "a mixed check of C units that link as C passes"
+else fail "a mixed check of C units that link as C: $(head -3 "$out/err")"; fi
+
 # alignedData's .data piece needs 64 but is printed without an alignment,
 # so after odd.s's byte it is misaligned; the compiled aligned-data.c
 # asks its 4 (.p2align), so the linker aligns it there.
