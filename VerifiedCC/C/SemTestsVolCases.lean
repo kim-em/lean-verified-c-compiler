@@ -724,7 +724,7 @@ theorem asm_vol_out_entry_not_ub (log : List Event) (k : Cont) (a : Act) :
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
       simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
-  | allocaUB _ _ hp _ _ => cases hp
+  | allocaUB _ hp _ _ _ => cases hp
   | callUB hp => cases hp
   | callPreUB hp => cases hp
   | atomicUB hp har => cases hp; cases har
@@ -791,7 +791,7 @@ theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
       simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
-  | allocaUB _ _ hp _ _ => cases hp
+  | allocaUB _ hp _ _ _ => cases hp
   | callUB hp => cases hp
   | callPreUB hp => cases hp
   | atomicUB hp har => cases hp; cases har
@@ -875,7 +875,7 @@ theorem asm_place_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : 
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
       simp [RedInSlice, NullptrRedex, accessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
-  | allocaUB _ _ hp _ _ => cases hp
+  | allocaUB _ hp _ _ _ => cases hp
   | callUB hp => cases hp
   | callPreUB hp => cases hp
   | atomicUB hp har => cases hp; cases har
@@ -1002,7 +1002,7 @@ theorem asm_vol_overlap_placed_not_ub (log : List Event) (k : Cont) (a : Act) (s
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
       simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
-  | allocaUB _ _ hp _ _ => cases hp
+  | allocaUB _ hp _ _ _ => cases hp
   | callUB hp => cases hp
   | callPreUB hp => cases hp
   | atomicUB hp har => cases hp; cases har
@@ -1051,7 +1051,7 @@ theorem asm_vol_mixed_not_ub (log : List Event) (k : Cont) (a : Act) (stk : List
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
       simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
-  | allocaUB _ _ hp _ _ => cases hp
+  | allocaUB _ hp _ _ _ => cases hp
   | callUB hp => cases hp
   | callPreUB hp => cases hp
   | atomicUB hp har => cases hp; cases har

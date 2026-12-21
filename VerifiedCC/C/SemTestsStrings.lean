@@ -240,7 +240,7 @@ theorem str_links : LX.WF := by
      obtain ⟨rfl, rfl⟩ := hm
      have h1 : LX.resolve 0 ".str.0" = some 1 := by decide
      rw [h1] at hr; cases hr; rw [hs] at hb; cases hb) |
-    exact fun _ => .inl rfl | (intro n n' h h'; rw [h] at h'; exact Option.some.inj h') |
+    exact fun _ => rfl | (intro n n' h h'; rw [h] at h'; exact Option.some.inj h') |
     (intro h; exact absurd h (by decide)) |
     (intro n hn; obtain rfl : n = 8 := Option.some.inj (hn.symm.trans rfl); exact ⟨fragsOf 1, by decide, rfl⟩)
 
