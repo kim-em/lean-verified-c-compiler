@@ -369,7 +369,8 @@ theorem la_step {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cf
     | _ =>
       rename_i hta _ hec
       simp only [LA, liveOf, memOf, LiveOwner.stkLive_cons, frameAct] at h ⊢
-      exact LA.mono h ((KeepA.toAbiList hta).trans (KeepA.ofGrow (exposeClosure_grow hec)))
+      exact LA.mono h (((KeepA.toAbiList hta).trans (KeepA.ofGrow (exposeClosure_grow hec))).trans
+        (KeepA.ofEq rfl rfl))
   | callUB => exact hnil
   | alloc hal =>
     obtain ⟨hk, hf⟩ := allocSlots_fresh hal
@@ -421,7 +422,7 @@ theorem la_step {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cf
   | trap => exact hnil
   | extRet hops hor =>
     simp only [LA, liveOf, memOf, LiveOwner.setDst_live, LiveOwner.stkLive_cons, frameAct] at h ⊢
-    exact LA.mono h ((KeepA.envOps hops).trans (KeepA.ofAbiRet hor))
+    exact LA.mono h (((KeepA.envOps hops).trans (KeepA.ofAbiRet hor)).trans (KeepA.ofEq rfl rfl))
   | callIn _ _ hops hoa hbp _ =>
     have hk₁ := (KeepA.envOps hops).trans (KeepA.ofAbiList hoa)
     obtain ⟨hk, hf⟩ := bindParams_fresh hbp

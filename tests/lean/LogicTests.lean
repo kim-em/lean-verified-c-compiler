@@ -1910,7 +1910,7 @@ def cfBlk : Block :=
 
 def cfMem : Mem :=
   { blocks := fun b => if b = 0 then some cfBlk else none, next := 1, clock := 0, ambRep := id,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false, retMasks := [] }
+    vaSlots := fun _ _ => none, vaLive := fun _ _ => false, retMasks := [], handoffViews := [] }
 
 theorem cellVal_a_x : cellVal cfMem 0 4 true 4 = some 7 := by decide +kernel
 

@@ -63,6 +63,14 @@ theorem MemEq.trans {m₁ m₂ m₃ : Mem} (h₁ : MemEq m₁ m₂) (h₂ : MemE
 theorem MemEq.bindExt {mC mL : Mem} (h : MemEq mC mL) (sym u t knr) : MemEq (mC.bindExt sym u t knr) mL := by
   unfold MemEq at *; rw [← h]; rfl
 
+/-- Pushing or popping a view at a handoff (#699) on both sides keeps
+`MemEq`. -/
+theorem MemEq.pushView {mC mL : Mem} (h : MemEq mC mL) : MemEq mC.pushView mL.pushView := by
+  unfold MemEq at *; rw [← h]; rfl
+
+theorem MemEq.popView {mC mL : Mem} (h : MemEq mC mL) : MemEq mC.popView mL.popView := by
+  unfold MemEq at *; rw [← h]; rfl
+
 /-! ### The operations, with other external definitions -/
 
 variable (d : String → Option (Nat × Ast.FunType × Bool))

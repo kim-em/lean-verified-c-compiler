@@ -8,6 +8,7 @@ import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsHostedTopAt
 import VerifiedCC.C.SemTestsEnvMem
+import VerifiedCC.C.SemTestsHandoff
 import VerifiedCC.C.SemTestsStackOwn
 import VerifiedCC.C.SemTestsStackOwnCall
 import VerifiedCC.C.SemTestsCallSpec
@@ -187,6 +188,7 @@ import VerifiedCC.IR.Instr.Sem
 import VerifiedCC.IR.Lc.Sem
 import VerifiedCC.IR.Lc.SemTests
 import VerifiedCC.IR.Lc.SemTestsEnvMem
+import VerifiedCC.IR.Lc.SemTestsHandoff
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.IR.Lc.LowerTestsVolatile
 import VerifiedCC.Frontend.TypedFacts
@@ -201,6 +203,7 @@ import VerifiedCC.Proof.Lower.IntKinds
 import VerifiedCC.IR.Cfg.Sem
 import VerifiedCC.IR.Cfg.SemTests
 import VerifiedCC.IR.Cfg.SemTestsEnvMem
+import VerifiedCC.IR.Cfg.SemTestsHandoff
 import VerifiedCC.IR.Cfg.Check
 import VerifiedCC.Compile.LineariseTests
 import VerifiedCC.Compile.SsaTests
@@ -440,6 +443,8 @@ import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.AbiEvents
 import VerifiedCC.Proof.CStep.CallInMono
 import VerifiedCC.Proof.CStep.RetAligned
+import VerifiedCC.Proof.CStep.HandoffFrame
+import VerifiedCC.Proof.CStep.HandoffAligned
 import VerifiedCC.Proof.CStep.RetMem
 import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsCallInVis

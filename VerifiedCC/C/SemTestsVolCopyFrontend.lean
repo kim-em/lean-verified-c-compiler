@@ -352,7 +352,7 @@ def memP : Mem :=
       else if b = 2 then some (locBlk 4 4 intT)
       else if b = 3 ∨ b = 4 then some ptrBlk
       else none,
-    next := 5, clock := 5, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 5, clock := 5, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def pLv (x : String) : Ast.Expr := .mk (.var (.local x)) intPT .lvalue default
 

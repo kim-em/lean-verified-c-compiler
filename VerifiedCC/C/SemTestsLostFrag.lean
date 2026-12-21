@@ -112,7 +112,7 @@ def qBlk : Block := objN (fixTy (fxPtr (fxQ .uchar))) 8 8 fun j => if j < 8 then
 def lfMem0 : Mem :=
   { blocks := fun b => if b = 0 then some pBlk else if b = 1 then some savedBlk
       else if b = 2 then some localBlk0 else if b = 3 then some qBlk else none,
-    next := 4, clock := 4, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 4, clock := 4, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The memory after the `q[0]` read of `before = q[0]` (`local` exposed). -/
 def lfMem : Mem := lfMem0.update 2 localBlk
@@ -572,7 +572,7 @@ snapshot may give it any byte. -/
 def liveU : Mem :=
   { blocks := fun b => if b = 1 then some savedShared else if b = 2 then some (objN fxInt 4 4 fun _ => .int 0)
       else none,
-    next := 3, clock := 3, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 3, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `x` is live, unplaced, unshared and unexposed, `saved` is a live
 shared object at `0x1010`, and `x` is

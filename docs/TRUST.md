@@ -1397,7 +1397,9 @@ are written to be read.
     revealed address, their defined integer bytes and their `va_list`
     records, by address, with no private block,
     of the waiting memory before the entry's operations (`CallEntry.mem`)
-    and of the waiting memory the matching `retOut` reaches (`post`).
+    and of the waiting memory the matching `retOut` reaches (`post`),
+    and the view at the last handoff before the call (`CallEntry.last`,
+    `Mem.lastView` of the waiting memory).
     It is the view the response checks (`Contract.allowed`,
     `EnvSpec.topLevel`) receive; an external precondition
     (`Contract.pre`) also receives it, but taken after the call shares
@@ -1862,15 +1864,17 @@ assumes of the other code in the process:
   and project the same way; the backend has no masks. What a reader
   must check:
   - **The premise `C.InitMem.retMasks`** (`VerifiedCCSpec/C/Program.lean`):
-    `m.retMasks = []`, no return yet, so no mask. It holds of every
-    startup memory the driver builds, and it is what makes the masks
-    line up with the trace's returns from the start.
+    `m.retMasks = []`, no return yet, so no mask. The loaded-image
+    path's startup witness (`Main.startMem`) has none, and
+    `startMem_spec` proves the premise of it. The premise is what makes
+    the masks line up with the trace's returns from the start.
   - **`C.CStep.mainRet` and `mainRetUB`** (`VerifiedCCSpec/C/Closed.lean`)
     consult the `retOut` step of `main`'s final return, to
     `.wait [] m.recordRet`, and judge the `exit` precondition at `m`.
     `mainRet` replaces the return with the call of `exit` and continues
-    from `m`, the memory before the mask is recorded, so the mask is
-    dropped with the event and the closed trace keeps one mask per
+    from `m` with its `retMasks`, the memory before the mask is recorded
+    (its `handoffViews` updated as *The view at the last handoff* says),
+    so the mask is dropped with the event and the closed trace keeps one mask per
     `retOut`. `mainRetUB`, where the precondition fails, steps silently
     to `.wrong`.
   - **One mask per `retOut`** (`RetAligned`,
@@ -1901,6 +1905,58 @@ assumes of the other code in the process:
   - **`AsmContract.pre`** now receives the projected history as its
     `allowed` and `trap` do; with the raw log, a block's precondition
     could read past private bytes its own `allowed` cannot.
+- **The view at the last handoff (#699, the second view).**
+  `Contract.allowed` and `EnvSpec.topLevel` receive two shared views:
+  `V₀`, the view when control last passed to the environment in the
+  context they judge (`Mem.lastView`, the head of
+  the ghost field `Mem.handoffViews`), and `V`, the view now. `C.ContractOK`
+  passes `m.lastView m.sharedView`. `C.CallStep.external`,
+  `C.Step.asmEnter` and `C.Step.asmS0` push the memory's view
+  (`Mem.pushView`), and `Mem.envView`, which `AsmContract.pre` receives,
+  erases the views and the per-return masks as it erases `extDefs` (an
+  `asm` precondition sees past returns only through the projected
+  history); `C.Step.extRet` and `C.Step.asmRet` pop it
+  (`Mem.popView`); `C.Step.retOut` replaces the innermost one with the
+  memory's (`Mem.recordRet`). `Contract.pre` is unchanged. The `asm` contracts keep their
+  signatures, but the memory `AsmContract.pre` receives now has the
+  views and the masks erased, so erasure can change the verdict of a
+  precondition that read them: `m.retMasks ≠ []` after a return no
+  longer holds, and the block takes `asmUB` or `asmS0UB`. `C.CallEntry` gains the field `last`, the entry memory's
+  `lastView`, which `C.CallInTotal` and the other specification
+  judgments fill. `Lc` and `Cfg` push and pop as C does (their
+  `ContractOK` checks only `topLevel`); the backend has none. What a
+  reader must check:
+  - **The premise `C.InitMem.handoffViews`**
+    (`VerifiedCCSpec/C/Program.lean`): `m.handoffViews = [m.sharedView]`,
+    the one top-level context, whose last handoff is the start. The
+    loaded-image path's startup witness (`Main.startMem`) sets the field
+    from its own view, and `startMem_spec` proves the premise of it. The premise is what
+    lines the views up with the waiting contexts from the start.
+  - **`C.CStep.mainRet`** (`VerifiedCCSpec/C/Closed.lean`) continues from
+    `{ m with handoffViews := m.sharedView :: m.sharedView ::
+    m.handoffViews.tail }`: the views as after `main`'s return
+    (`Mem.recordRet`'s replacement of the top-level view) and the call
+    of `exit` (`Mem.pushView`), so `exit`'s pending call has its own
+    view. Continuing from `m` unchanged would leave one view for two
+    waiting contexts, and `exit`'s responses would be judged against the
+    top-level view before `main`'s return (the startup view, on a run
+    with no earlier return), not against the memory at the call.
+  - **One view per waiting context** (`HandoffAligned`,
+    `VerifiedCC/Proof/CStep/HandoffAligned.lean`): in every state
+    reachable from startup that has a memory, `handoffViews` has one
+    more entry than the stack has pending calls and `asm` blocks
+    (`handoffAligned_reachable` for the open semantics,
+    `cHandoffAligned_reachable` for the closed one). So `lastView` is
+    never the fallback `SharedView.empty` there (`handoffViews_ne_nil`,
+    `lastView_eq_head`). As with the masks, `C.CallInTotal` and
+    `C.CImplementsFrom` quantify over arbitrary waiting configurations,
+    including unreachable ones whose views and stack disagree.
+  - **What a contract can now state.** A response may be judged against
+    the memory at the call (a call that lowers a count by exactly one),
+    and a top-level call in against the memory at the units' last
+    return, or, before the first, the startup memory. A stronger contract is a stronger assumption on the
+    environment, so a reader must check each contract the theorem is
+    instantiated with, as before.
 - **Volatile accesses.** Every instruction of ours that makes data
   accesses is one `.mem xchg accs` event, holding its accesses in order
   with their addresses, widths and, when determined, bytes

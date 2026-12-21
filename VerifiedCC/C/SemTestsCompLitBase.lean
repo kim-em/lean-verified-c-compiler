@@ -57,7 +57,7 @@ def iBlk (L : Linked := LS) : Block :=
 /-- Block 0, the literal's `b0`; block 1, `i`. -/
 def memOf (b0 : Block) (L : Linked := LS) : Mem :=
   { blocks := fun b => if b = 0 then some b0 else if b = 1 then some (iBlk L) else none,
-    next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 2, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The fresh literal of type `ty` (`size` bytes, indeterminate, see
 `litBlk`) in block 0, and `i` in block 1. -/

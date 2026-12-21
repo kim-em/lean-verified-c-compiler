@@ -9734,10 +9734,13 @@ Each external function is specified by a `Contract`:
 * `knr : Bool`, with `type`: the definition is old-style, and `type` is
   the prototype of its promoted parameter types (the exceptions of
   6.5.2.2p6 apply to a call without a prototype, `ExtTypeOK`).
-* `allowed : Std → List Event → List AbiVal → List Event → SharedView → Event → Prop`,
+* `allowed : Std → List Event → List AbiVal → List Event → SharedView → SharedView → Event → Prop`,
   the environment's obligation, at the edition of the unit that made the
   pending call: which response (`extRet`, `callIn`, `exit`,
-  `abort`, `envStep`) it may give, given the shared view of memory
+  `abort`, `envStep`) it may give, given the shared view at the last
+  handoff in the call's context (`V₀`: at the call, or at the last
+  return of a callback during it; *The view at the last handoff*,
+  below) and the shared view of memory (`V`)
   just before the response (for a `callIn`, after the operations it
   carries: *The shared view*, below), the trace of the whole
   execution so far (`log`: the earlier calls and their responses, so
@@ -9836,8 +9839,11 @@ has `Contract.any`, which allows any response and divergence.
 review). While nothing is pending (no external call and no `asm`
 block), the environment's responses
 (its calls into the units, `exit`, `abort`) are checked against
-`EnvSpec.topLevel log V ev` (`ContractOK`'s case of the empty stack),
-where `V` is the shared view of memory, taken as for `allowed`: after
+`EnvSpec.topLevel log V₀ V ev` (`ContractOK`'s case of the empty stack),
+where `V₀` is the view at the units' last return to the top level, or,
+before the first, the startup memory's (*The view at the last handoff*,
+below), and `V` is the shared view of memory, taken as for
+`allowed`: after
 a `callIn`'s operations, so that the top-level caller's contract can
 require a valid object behind a pointer argument, and before an
 `exit`'s or `abort`'s (*The shared view*, below), as
@@ -9861,8 +9867,10 @@ included. `Lc` and `Cfg` check their top-level responses the same way
 milestone 14 plan, #236, *Memory-aware contracts*). The contracts of external calls
 (`pre`, `allowed`) and of the top-level caller (`topLevel`) see memory
 only through a projection onto the live blocks the units share with the
-environment. `Mem.envView`, which erases `extDefs` and each block's declared type
-and effective-type tags and still shows every private block, is not
+environment. `Mem.envView`, which erases the ghost fields
+(`extDefs`, `handoffViews`, `retMasks`) and each block's declared type
+and effective-type tags and still shows every private
+block, is not
 this projection. `AsmContract.pre` keeps
 `Mem.envView`, and `AsmContract.allowed` sees no memory, as before
 (*Inline assembly*). The view:
@@ -9978,14 +9986,15 @@ the IR takes the response without checking it, and that the contract's
 verdict on the IR state's own view is C's.
 
 The milestone 14 plan (#236) asks for more than this slice gives (follow-up
-#699): a second view, taken when control last passed to the
-environment and kept per pending call; allocator identity in each
+#699): allocator identity in each
 pointer's presentation (which needs an origin on `EnvOp.alloc`); the
 typed `va_list` cursor projection (AbiMatch PR F, since superseded by
 the layout semantics, docs/design/ABI-MATCH.md §8's dated note) in place
 of the raw slot records; and AbiMatch's proof that it preserves the view at the
-target. Function specifications (`CallSpec`, `CallEntry`) see the view
-too (#239, *Function specifications*).
+target. The second view it asks for, taken when control last passed
+to the environment, is *The view at the last
+handoff* below. Function specifications (`CallSpec`, `CallEntry`) see
+the views too (#239, *Function specifications*).
 
 **The projected history** (#699, per-return snapshot masks). Each
 return to the environment (`Event.retOut`) carries a snapshot of memory,
@@ -10023,7 +10032,8 @@ the backend has none. The startup memory has none (`InitMem.retMasks`),
 and the masks stay one per `retOut` of the trace in every reachable
 state (`RetAligned`, `retAligned_reachable`, `cRetAligned_reachable`):
 `CStep.mainRet`, which makes `main`'s final return a call of `exit`,
-continues from the memory before that return's mask is recorded, so the
+continues from the memory before that return's mask is recorded (with
+its handoff views updated as *The view at the last handoff* says), so the
 mask is dropped with the event the call replaces; `CStep.mainRetUB`,
 where the call's precondition fails, steps silently to `.wrong`. Tests:
 `SemTestsSnap` (`histView_restricts`, `private_past_byte_unseen`,
@@ -10032,6 +10042,49 @@ where the call's precondition fails, steps silently to `.wrong`. Tests:
 (with `Lc` and `Cfg` counterparts), and `SemTestsCallSpecCb`'s `pqSpec`
 and `invView_erased`, which see the callback's call in with the witness
 erased.
+
+**The view at the last handoff** (#699, the second view). A contract
+sees two views of memory: the one now (`Mem.sharedView`) and the one
+when control last passed to the environment in the context it judges (`Mem.lastView`). `Contract.allowed` receives both
+(its `V₀` and `V`), as does `EnvSpec.topLevel`; `ContractOK` passes
+`m.lastView` and `m.sharedView`. A contract can therefore relate the
+memory at a response to the memory when control last passed: a call
+that must lower a count by exactly one (as numbers: a count of 0 cannot
+be lowered), or a top-level caller that calls in only if the shared
+bytes are those the units' last return left: the same defined byte
+observations at the same addresses (before the first return, the
+startup memory's).
+The views are kept in the ghost field `Mem.handoffViews`, innermost
+first, one per waiting context: the top level and each pending external
+call or `asm` block. A call out (`CallStep.external`) and the start of
+an `asm` block (`Step.asmEnter`, `Step.asmS0`) push the memory's view
+(`Mem.pushView`); the response that ends it (`Step.extRet`,
+`Step.asmRet`) pops it (`Mem.popView`). A return to the environment
+(`Step.retOut`) replaces the innermost context's view with the memory's
+(`Mem.recordRet`). A call in pushes nothing, so after a callback returns
+during an external call, that call's next response is compared with the
+memory at the callback's return. The startup memory holds the one
+top-level view (`InitMem.handoffViews`: `m.handoffViews =
+[m.sharedView]`), and in every reachable state there is one view per
+waiting context (`HandoffAligned`, `handoffAligned_reachable`;
+`CHandoffAligned`, `cHandoffAligned_reachable` for the closed semantics).
+`CStep.mainRet` continues with the views as after `main`'s return and
+the call of `exit`: the top-level view replaced with the memory's, which
+the call of `exit` then pushes as its own. With no view (a memory not
+reachable from startup) `Mem.lastView` is `SharedView.empty`. The other
+contract clauses receive no second view: `Contract.pre` receives the
+current shared view (at a precondition the handoff is now),
+`AsmContract.pre` the environment's memory (`Mem.envView`, which erases
+the views at the handoffs and the per-return masks as it erases
+`extDefs`), and
+`AsmContract.allowed` and `trap` no memory. `asm` blocks still push and
+pop a view, so that a callback during a block keeps the views aligned.
+Function specifications see the view at the call in's last handoff as
+`CallEntry.last`. No operation of the units or of the environment reads
+`handoffViews`; `Lc` and `Cfg` push, pop and replace the views as C
+does, and the backend has none. Tests: `SemTestsHandoff` (each rule
+pushes, pops or replaces; a decrement-by-one contract; a top-level
+contract that sees the last return), with `Lc` and `Cfg` counterparts.
 
 **Foreign static storage exposed through a call** (PR 21's third
 review). A foreign function that hands the units the address of storage
@@ -12706,7 +12759,9 @@ are about the open semantics `openLTS` in an environment `E`.
   during the call, into the same function too, are inside it.
 * **A specification** (`CallSpec`) is a precondition on the entry
   (`CallEntry`: the trace before the call, the ABI arguments, the
-  `callIn`'s operations and the memory before them), and, each given
+  `callIn`'s operations, the memory before them, and the view at the
+  last handoff before the call, `CallEntry.last`: `Mem.lastView` of the
+  waiting memory, *The view at the last handoff*), and, each given
   the entry too, a postcondition on the result, the memory after the
   matching `retOut` and the invocation's trace, and what a process end
   (`ends`) and a trap (`trap`) during the call must satisfy, given the
@@ -12720,7 +12775,8 @@ are about the open semantics `openLTS` in an environment `E`.
   external precondition (`Contract.pre`) receives the arguments as unit
   values with their provenance (`Mem.argView`) and the view after the
   call shares their blocks, while a specification receives the ABI
-  arguments of the `callIn`. Neither memory view has a private block
+  arguments of the `callIn`. No memory view (`mem`, `last`, nor the view
+  after the return) has a private block
   (its descriptor or its bytes), but the views and the trace can still
   carry facts about private storage, which a specification may use: a
   shared pointer fragment to a private pointee with a revealed address
