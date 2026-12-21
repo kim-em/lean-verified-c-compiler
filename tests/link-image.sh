@@ -2350,5 +2350,22 @@ for c in "own|own-partial|only a whole unit may be discarded|gc-pmain gc-partial
   else fail "lean-cc's link, $img: $(head -3 "$out/err") $(head -3 "$gc/r.out")"; fi
 done
 
+# --- Links with a common symbol of ours (tests/link-image/commons.sh,
+#     docs/design/COMMON-EVIDENCE.md section 9): its result lines replayed
+#     here, and a failure for an exit with no FAIL line or no trailer.
+"$src/commons.sh" > "$out/commons.log" 2>&1; crc=$?
+while IFS= read -r l; do
+  case $l in
+    "PASS commons: "*) pass "${l#PASS }" ;;
+    "FAIL commons: "*) fail "${l#FAIL }" ;;
+    "SKIP commons: "*) skip "${l#SKIP }" ;;
+  esac
+done < "$out/commons.log"
+if ! tail -1 "$out/commons.log" | has -E '^commons: [1-9][0-9]* results$'; then
+  fail "commons.sh did not finish: $(tail -3 "$out/commons.log")"
+elif [ "$crc" != 0 ] && ! grep -q '^FAIL commons: ' "$out/commons.log"; then
+  fail "commons.sh exited $crc with no FAIL line"
+fi
+
 echo "link-image: $(wc -c < "$results" | tr -d ' ') results"
 [ "$nfail" -eq 0 ]
