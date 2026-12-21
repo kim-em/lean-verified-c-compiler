@@ -76,6 +76,14 @@ def scN (B : List String) : ExprNode → Bool
   | .call f args _ _ => scE B f && scArgs B args
   -- Every builtin, `__builtin_alloca` (`IsAlloca`) included: its operands.
   | .builtin _ args _ _ => scArgs B args
+  -- The VLA nodes (refused, `slice.vla`): a type name's bound object is
+  -- in scope, and so are the locals of their operands, the saved bounds
+  -- a canonical size or a stride reads among them (C17 6.2.1p4, p7,
+  -- 6.2.4p6).
+  | .vlaBoundExpr b s r => decide (b ∈ B) && scE B s && scE B r
+  | .vlaSizeof _ e => scE B e
+  | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .vmPtrCompoundAssign a b c _ => scE B a && scE B b && scE B c
+  | .vmPtrIncDec _ _ a s => scE B a && scE B s
   | _ => true
 
 def scArgs (B : List String) : Array Expr → Bool
@@ -110,6 +118,17 @@ def scS (B : List String) : Stmt → Bool
   | .ret (some e) => scE B e
   | .switch e b => scE B e && scS B b
   | .case _ _ s | .default s | .label _ s => scS B s
+  -- The VLA statements (refused, `slice.vla`): a declarator's bound
+  -- object, the arrays a cleanup frees and a variably modified object
+  -- marked are in scope, and so are the locals of a bound, of a canonical
+  -- size and of the jump a `vlaExit` wraps. An array is in no block's
+  -- list: its scope begins at its allocation (`scSL`, `Typed.vlaAllocs`;
+  -- C17 6.2.1p7, 6.2.4p7).
+  | .vlaBound b e => decide (b ∈ B) && scE B e
+  | .vlaAlloc _ e _ => scE B e
+  | .vlaFree xs => xs.toList.all (· ∈ B)
+  | .vlaExit xs j => xs.toList.all (· ∈ B) && scS B j
+  | .vmDecl x => decide (x ∈ B)
   | _ => true
 
 def scSs (B : List String) : Array Stmt → Bool
@@ -117,7 +136,7 @@ def scSs (B : List String) : Array Stmt → Bool
 
 def scSL (B : List String) : List Stmt → Bool
   | [] => true
-  | s :: ss => scS B s && scSL B ss
+  | s :: ss => scS B s && scSL (Typed.vlaAllocs s ++ B) ss
 end
 
 /-- The decidable check: every function the unit defines uses only

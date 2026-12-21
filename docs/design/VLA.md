@@ -230,7 +230,33 @@ removing the refusals (pre-7b, section 10):
   traversal or updated with it). Pinned: the frontend-produced `int
   f(int n) { int a[n]; a[0] = 1; return a[0]; }` through `Typed.check`
   and `Scoped.check` in pre-7b-4, and through `sourceCheck` in 7b (C17
-  6.2.4p6–p7, 6.7.6.2p5). A
+  6.2.4p6–p7, 6.7.6.2p5).
+  *As built (pre-7b-4b), a departure from the text above:* `Typed`'s
+  VLA facts are behind a flag, `vla`, of `Typed.checkAt` (and of
+  `Typed.func`, `stmt`, `expr` and the other walkers), off by default,
+  and the pinned example passes `Typed.checkAt true p (vla := true)`;
+  `Typed.check` stays `checkAt true p` at `vla := false`, which refuses
+  the VLA statements and nodes, until 7b. The VM parameter views are
+  likewise not a change to `QualType.slice?`, but a separate projection,
+  `Slice.QualType.vmSlice?`, equal to `slice?` on a type that is not
+  variably modified (`VerifiedCC.Proof.WellTyped.vmSlice_eq`), which
+  `Typed` uses only with `vla`. The reason: progress (`C.progress`, under
+  `UnitsAt`, which is `Typed` and `Scoped`) and the lowering simulation
+  (`SimStmtMain.not_typed_of`) discharge the VLA statements by `Typed`
+  refusing them, and a VM-aware `slice?` would change the types the
+  existing proofs read (an lvalue of a VLA type would decay to a slice
+  pointer). 7b turns the flag on in `Typed.check` together with the
+  proofs that cover the VLA statements.
+  Left to 7b by pre-7b-4b, each an obligation of the lifting PR
+  (docs/C-SEMANTICS.md, *Lifting `slice.vla`*, items 6 to 10): a call of
+  a declared, undefined function with a VM parameter fails `Typed` with
+  `vla` (`usedDeclsOk` and `sliceSig` use `slice?`); a VM pointer in a
+  condition, `&&`, `||`, `?:`, a comma or `&` meets `Typed`'s non-VLA
+  arms; a VLA of structures or unions has no slice type (`vlaArr?`'s
+  elements are `elem?`'s); `checkGlobal` refuses the lifted global of a
+  `vmStatic` marker as `slice.type` (it does not use `liftedObject?`);
+  and `Typed.jumps` does not check a `vlaExit`'s jump against its
+  `break` and `continue` context. A
   bound expression has any promoted integer type (`int n` in `int
   a[n]`), not `size_t`: `Typed` states that, and the positivity and
   range check is on the promoted value before its conversion to the
@@ -1339,7 +1365,10 @@ The steps:
   0 or 128 (so a multiple of 16), for leaves too, as a premise of the
   flat layout, the flat and emitted `O` proved equal at selection and in
   the composition. The handoffs: 4a defines the shared function and the
-  field; 4b uses it in the bridge; 5 proves the call facts' and `O`'s
+  field, with `FrameLayout.WF` asking only `O ∈ {0, 128}`, `O = 128`
+  for a function that calls out, and the containment above; 5
+  strengthens that clause to `O = outAreaFor f.callsOut` (the
+  `TODO(PR 5)` at `FrameLayout.WF.outSize`); 4b uses it in the bridge; 5 proves the call facts' and `O`'s
   equality across selection; P4 supplies the protected policy. The
   policy is the one emission applies: today `outAreaOf` reads only the
   `Mx` function, and the synthetic failure call is added at emission,

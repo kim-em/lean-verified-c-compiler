@@ -72,7 +72,18 @@ for them.
   (`vla_decay_exact_extent`, `vla_decay_short_no_step`), at least one
   byte (`vla_decay_zero_size_one_byte`); a conversion to a pointer to a VLA checks
   the innermost element's alignment (`vm_ptr_align`,
-  `vm_ptr_conv_misaligned_ub`);
+  `vm_ptr_conv_misaligned_ub`); a discarded `sizeof *p`, whose operand
+  the pinned frontend evaluates (lean-c-frontend #219), gives the size
+  when `p` is read successfully and its row lies whole and aligned in a
+  live block (`vla_sizeof_deref_live`; from the load of `p`, with the
+  read's footprint carried to the value, `vla_sizeof_deref_from_load`),
+  as for a `p` one past an inner array, a control
+  (`vla_sizeof_deref_inner_one_past`), and reaches
+  `.wrong` for a null, dangling or whole-allocation one-past `p` and for
+  a row over shorter live backing (`vla_sizeof_deref_null_ub`,
+  `vla_sizeof_deref_dangling_ub`, `vla_sizeof_deref_one_past_ub`,
+  `vla_sizeof_deref_short_ub`), while the erased null designator
+  `sizeof *(0 ? p : 0)` gives the size (`vla_sizeof_null_cond_elided`);
 * compatibility (6.7.6.2p6): a variable or unspecified length is
   compatible with any length, so a call of a function with a variably
   modified parameter is not undefined (`vla_len_compat`), and constant
@@ -1892,6 +1903,334 @@ theorem vm_ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
   | fltToFlt _ hsrc => cases hsrc
   | fltToWide _ hsrc => cases hsrc
   | fltToCplx _ hsrc | cplxToCplx _ hsrc | cplxToFlt _ hsrc | cplxToInt _ hsrc | cplxToWide _ hsrc => cases hsrc
+
+/-! ### A discarded `sizeof *p`: the evaluated operand (lean-c-frontend #219)
+
+Since lean-c-frontend #219's fix (in the effective pin since #749,
+cd0ea7c50), the frontend evaluates the operand of `sizeof *p` for a
+named pointer `p` to a variable length array (C17 6.5.3.4p2): the
+statement `sizeof *p;` is `(void)(*p decayed), vlaSizeof`
+(`SemTestsVlaFrontend.frontend_sizeof_deref_evaluates`). Its evaluation
+has two stages after the read of `p`: `Red.deref` turns `p`'s value into
+a runtime location (any pointer value, a null one included, gives one),
+and `Red.arrayDecay` then asks `Mem.Resolve` for the row's exact extent
+from the saved bound (`decayExtent`) at that location, which succeeds
+only where the location designates a live object with the whole row,
+aligned, inside it.
+
+`vla_sizeof_deref_from_load` runs the whole statement from the load of
+`p`, carrying the read's footprint through the comma to the value. The
+other fixtures start at `Red.deref`, with `p`'s value `q` and a
+footprint `fp` of at most one access (the read's), with the bound
+holding 3 (`m0`) and the size expression of the `int` row a constant
+(`sizeE`, 12; `vla_sizeof_saved_bound` reads the bound):
+
+* `p` read successfully, holding the address of a live 12-byte `int a[n]`
+  (`n = 3`), whose row lies whole and aligned in the block: the
+  statement gives the size and completes (`vla_sizeof_deref_live`);
+* a null `p`, a dangling `p`, or one past the whole allocation
+  (`vla_sizeof_deref_null_ub`, `vla_sizeof_deref_dangling_ub`,
+  `vla_sizeof_deref_one_past_ub`): the decay has no step at the
+  location, and since array decay is in `NodeInSlice`, `Step.exprUB`
+  takes the statement to `.wrong` (C17 6.5.3.2p4, 6.5.6p8; C17 requires
+  no result of those executions);
+* a pointer one past an inner array, `int a[2][2][n]; int (*p)[n] =
+  a[0] + 2;`, whose row lies whole and aligned inside the block: under
+  today's block-based rule the decay resolves and the statement
+  completes (`vla_sizeof_deref_inner_one_past`), a control, although C17
+  6.5.6p8 forbids the evaluated indirection (6.5.3.4p2);
+* a three-byte row over live two-byte backing, `char a[2]; char
+  (*p)[n] = (void *)&a;` with `n = 3` (docs/design/VLA.md section 3.4;
+  the size expression the saved bound times 1): the decay asks the whole
+  three bytes, so the statement reaches `.wrong`
+  (`vla_sizeof_deref_short_ub`), where, on the reading of
+  docs/C-SEMANTICS.md `c17-1084-2`, C17 computes the size from the type
+  (6.3.2.1p3, 6.5.3.4p2);
+* the null designator `sizeof *(0 ? p : 0)`, which the frontend still
+  erases to a bare `vlaSizeof`
+  (`SemTestsVlaFrontend.frontend_sizeof_null_cond_elided`), gives the
+  size (`vla_sizeof_null_cond_elided`, on the constant-size fixture):
+  more defined than C17, which evaluates the operand (6.5.3.4p2) and
+  makes the null dereference undefined (6.5.3.2p4). -/
+
+def voidQT : QualType := .mk .void {} none
+def ptrTo (t : QualType) : QualType := .mk (.pointer t) {} none
+
+/-- The object `p`, of type `rt *`. -/
+def pVar (rt : QualType) : Ast.Expr := .mk (.var (.local "p")) (ptrTo rt) .lvalue default
+/-- The read of `p`. -/
+def pRd (rt : QualType) : Ast.Expr := .mk (.conv .lvalue (pVar rt) false false []) (ptrTo rt) .rvalue default
+/-- `*p`, of the row type `rt`. -/
+def sdStar (rt : QualType) : Ast.Expr := .mk (.deref (pRd rt) false) rt .lvalue default
+/-- The decay of `*p`, to a pointer to its element `el`. -/
+def decN (rt : QualType) : ExprNode := .conv .arrayDecay (sdStar rt) false false []
+def decE (rt el : QualType) : Ast.Expr := .mk (decN rt) (ptrTo el) .rvalue default
+def voidN (rt el : QualType) : ExprNode := .conv .toVoid (decE rt el) false false []
+def voidE (rt el : QualType) : Ast.Expr := .mk (voidN rt el) voidQT .rvalue default
+def szOf (rt : QualType) (sz : Ast.Expr) : Ast.Expr := .mk (.vlaSizeof rt sz) ulongTy .rvalue default
+/-- `sizeof *p` as the pinned frontend lowers it. -/
+def commaN (rt el : QualType) (sz : Ast.Expr) : ExprNode := .comma (voidE rt el) (szOf rt sz)
+
+/-- The statement's expression at the load of `p`, at `p`'s location `l`. -/
+def atLoad (rt el : QualType) (sz : Ast.Expr) (l : Spike.Ptr) : RExpr :=
+  .op (commaN rt el sz) ulongTy [.op (voidN rt el) voidQT [.op (decN rt) (ptrTo el)
+    [.op (.deref (pRd rt) false) rt [.op (.conv .lvalue (pVar rt) false false []) (ptrTo rt) [.loc l []]]]]]
+/-- At `Red.deref`: `p`'s value `q`, with the read's footprint `fp`. -/
+def atDeref (rt el : QualType) (sz : Ast.Expr) (q : Spike.Ptr) (fp : Footprint) : RExpr :=
+  .op (commaN rt el sz) ulongTy [.op (voidN rt el) voidQT [.op (decN rt) (ptrTo el)
+    [.op (.deref (pRd rt) false) rt [.val (.ptr q) fp]]]]
+/-- At `Red.arrayDecay`: the runtime location `q` that `Red.deref` gave. -/
+def atDecay (rt el : QualType) (sz : Ast.Expr) (q : Spike.Ptr) (fp : Footprint) : RExpr :=
+  .op (commaN rt el sz) ulongTy [.op (voidN rt el) voidQT [.op (decN rt) (ptrTo el) [.loc q fp]]]
+/-- After a decay that resolved. -/
+def atDecayed (rt el : QualType) (sz : Ast.Expr) (q : Spike.Ptr) (fp : Footprint) : RExpr :=
+  .op (commaN rt el sz) ulongTy [.op (voidN rt el) voidQT [.val (.ptr q) fp]]
+
+/-- `Red.deref` turns any pointer value into a runtime location: the
+check is the decay's. -/
+theorem sizeof_deref_step (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) (rt el : QualType)
+    (sz : Ast.Expr) (q : Spike.Ptr) (fp : Footprint) (hfp : fp.length ≤ 1) :
+    Step LV E log (.expr (atDeref rt el sz q fp) .discard k actA stk m) none
+      (.expr (atDecay rt el sz q fp) .discard k actA stk m) :=
+  .exprStep (SemTestsVolatile.noConflict_le1 _ (by simpa [atDeref, RExpr.touched, touchedList] using hfp))
+    (.of_plug rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))) .deref
+
+/-- After a decay that resolves, the rest of the statement: the decayed
+pointer is discarded (`Conv.toVoid`), the comma's right operand gives the
+size (12), with the footprint of `p`'s read settled before it, and the
+statement completes (`Step.discardV`). -/
+def TailOk (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) (q : Spike.Ptr) (fp : Footprint) : Prop :=
+    Step LV E log (.expr (atDecayed vlaTy intTy sizeE q fp) .discard k actA stk m) none
+      (.expr (.op (commaN vlaTy intTy sizeE) ulongTy [.val .void fp]) .discard k actA stk m) ∧
+    Step LV E log (.expr (.op (commaN vlaTy intTy sizeE) ulongTy [.val .void fp]) .discard k actA stk m) none
+      (.expr (.seqd (commaN vlaTy intTy sizeE) ulongTy fp.settle (.src (szOf vlaTy sizeE))) .discard k actA stk m) ∧
+    Step LV E log (.expr (.seqd (commaN vlaTy intTy sizeE) ulongTy fp.settle (.src (szOf vlaTy sizeE))) .discard
+        k actA stk m) none (.expr (.seqd (commaN vlaTy intTy sizeE) ulongTy fp.settle
+        (.op (.vlaSizeof vlaTy sizeE) ulongTy [.src sizeE])) .discard k actA stk m) ∧
+    Step LV E log (.expr (.seqd (commaN vlaTy intTy sizeE) ulongTy fp.settle
+        (.op (.vlaSizeof vlaTy sizeE) ulongTy [.src sizeE])) .discard k actA stk m) none
+      (.expr (.seqd (commaN vlaTy intTy sizeE) ulongTy fp.settle
+        (.op (.vlaSizeof vlaTy sizeE) ulongTy [.val (.int 12) []])) .discard k actA stk m) ∧
+    Step LV E log (.expr (.seqd (commaN vlaTy intTy sizeE) ulongTy fp.settle
+        (.op (.vlaSizeof vlaTy sizeE) ulongTy [.val (.int 12) []])) .discard k actA stk m) none
+      (.expr (.seqd (commaN vlaTy intTy sizeE) ulongTy fp.settle (.val (.int 12) [])) .discard k actA stk m) ∧
+    Step LV E log (.expr (.seqd (commaN vlaTy intTy sizeE) ulongTy fp.settle (.val (.int 12) [])) .discard
+        k actA stk m) none (.expr (.val (.int 12) (fp.settle ++ [] ++ [])) .discard k actA stk m) ∧
+    Step LV E log (.expr (.val (.int 12) (fp.settle ++ [] ++ [])) .discard k actA stk m) none
+      (.stmt .null k actA stk m)
+
+theorem sizeof_deref_tail (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) (q : Spike.Ptr)
+    (fp : Footprint) (hfp : fp.length ≤ 1) : TailOk log E k stk m q fp :=
+  ⟨.exprStep (SemTestsVolatile.noConflict_le1 _ (by simpa [atDecayed, RExpr.touched, touchedList] using hfp))
+      (.of_plug rfl (.kid (i := 0) rfl .here)) (.conv .toVoid),
+    .exprStep (SemTestsVolatile.noConflict_le1 _ (by simpa [RExpr.touched, touchedList] using hfp))
+      (.of_plug rfl .here) (.commaL (fp := fp) rfl),
+    .exprStep (SemTestsVolatile.noConflict_le1 _ (by simpa [RExpr.touched, Footprint.settle] using hfp))
+      (.of_plug rfl (.seqd .here)) (.vmUnfold (es := [sizeE]) rfl),
+    .exprStep (SemTestsVolatile.noConflict_le1 _ (by simpa [RExpr.touched, touchedList, Footprint.settle] using hfp))
+      (.of_plug rfl (.seqd (.kid (i := 0) rfl .here))) .intConst,
+    .exprStep (SemTestsVolatile.noConflict_le1 _ (by simpa [RExpr.touched, touchedList, Footprint.settle] using hfp))
+      (.of_plug rfl (.seqd .here)) .vlaSizeof,
+    .exprStep (SemTestsVolatile.noConflict_le1 _ (by simpa [RExpr.touched, Footprint.settle] using hfp))
+      (.of_plug rfl .here) (.valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)),
+    .discardV⟩
+
+/-- **A live `p`**: `int a[n]; int (*p)[n] = &a; sizeof *p;` with `n =
+3` (`m1`, `a` in block 1, 12 bytes): `p` read successfully (`fp`), the
+location of `*p` is `a`'s, whose 12 bytes lie whole and aligned in the
+live block (`decayExtent`, `vlaExact`), so `*p` decays and the statement
+completes with the size 12 (`sizeof_deref_tail`). -/
+theorem vla_sizeof_deref_live (E : EnvSpec) (k : Cont) (stk : List Frame) (fp : Footprint) (hfp : fp.length ≤ 1) :
+    Step LV E log (.expr (atDeref vlaTy intTy sizeE (.blk 1 0) fp) .discard k actA stk m1) none
+      (.expr (atDecay vlaTy intTy sizeE (.blk 1 0) fp) .discard k actA stk m1) ∧
+    Step LV E log (.expr (atDecay vlaTy intTy sizeE (.blk 1 0) fp) .discard k actA stk m1) none
+      (.expr (atDecayed vlaTy intTy sizeE (.blk 1 0) fp) .discard k actA stk m1) ∧
+    TailOk log E k stk m1 (.blk 1 0) fp :=
+  ⟨(sizeof_deref_step (hfp := hfp) ..), .exprStep
+    (SemTestsVolatile.noConflict_le1 _ (by simpa [atDecay, RExpr.touched, touchedList] using hfp))
+    (.of_plug rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
+    (.arrayDecay (n := 12) (al := 4) rfl
+      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (Nat.dvd_zero _)))),
+    (sizeof_deref_tail (hfp := hfp) ..)⟩
+
+/-- `m1` with `p` (block 2, 8 bytes, of type `int (*)[n]`). -/
+def mPv : Mem := (m1.alloc 8 8 (LV.declTy 0 (ptrTo vlaTy)) [] (.object true) .unit false).1
+/-- The footprint of the read of `p`. -/
+def rdP : Footprint := [] ++ [⟨false, 2, 0, 8, false, false, lvRepr (pVar vlaTy), touchKind .ptr (pVar vlaTy)⟩]
+
+/-- **The statement from the load of `p`**: after `p = &a;` (the store
+into block 2, memory `m₁`), the read of `p` (`Decode.ptrWhole`) gives
+`a`'s address with the read's footprint `rdP`; `*p` designates the
+location there, it decays, and the read's footprint is carried through
+the decay and the `(void)` conversion to the comma, settled before the
+size, and into the statement's value (`TailOk` at `rdP`). -/
+theorem vla_sizeof_deref_from_load (E : EnvSpec) (k : Cont) (stk : List Frame) :
+    ∃ m₁ m₂, Red ctxV (.op (.assign (pVar vlaTy) (pRd vlaTy)) (ptrTo vlaTy)
+          [.loc (.blk 2 0) [], .val (.ptr (.blk 1 0)) []]) mPv
+        (.val (.ptr (.blk 1 0)) ([] ++ [] ++ [⟨true, 2, 0, 8, false, false, lvRepr (pVar vlaTy),
+          touchKind .ptr (pVar vlaTy)⟩])) m₁ ∧
+      Step LV E log (.expr (atLoad vlaTy intTy sizeE (.blk 2 0)) .discard k actA stk m₁) none
+        (.expr (atDeref vlaTy intTy sizeE (.blk 1 0) rdP) .discard k actA stk m₂) ∧
+      Step LV E log (.expr (atDeref vlaTy intTy sizeE (.blk 1 0) rdP) .discard k actA stk m₂) none
+        (.expr (atDecay vlaTy intTy sizeE (.blk 1 0) rdP) .discard k actA stk m₂) ∧
+      Step LV E log (.expr (atDecay vlaTy intTy sizeE (.blk 1 0) rdP) .discard k actA stk m₂) none
+        (.expr (atDecayed vlaTy intTy sizeE (.blk 1 0) rdP) .discard k actA stk m₂) ∧
+      TailOk log E k stk m₂ (.blk 1 0) rdP :=
+  ⟨_, _,
+   .assign (f₁ := []) (f₂ := []) (c := .ptr) (al := 8) rfl rfl (noConflict_empty _ (by simp))
+     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl rfl rfl)
+     (by simp [WriteClash]),
+   .exprStep (SemTestsVolatile.noConflict_le1 _ (by simp [atLoad, RExpr.touched, touchedList]))
+     (.of_plug rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))))
+     (loadE (c := .ptr) (al := 8) (b := 2) (off := 0) rfl rfl
+       (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
+         (.ptrWhole rfl)) (by simp))),
+   (sizeof_deref_step (hfp := by simp [rdP]) ..),
+   .exprStep (SemTestsVolatile.noConflict_le1 _ (by simp [atDecay, rdP, RExpr.touched, touchedList]))
+     (.of_plug rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
+     (.arrayDecay (n := 12) (al := 4) rfl
+       (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (Nat.dvd_zero _)))),
+   (sizeof_deref_tail (hfp := by simp [rdP]) ..)⟩
+
+/-- The decay of `*p` at the location `q` in `m` with no step reaches
+`.wrong`: `Step.exprUB`, the decay being a redex of the slice
+(`NodeInSlice`). -/
+theorem sizeof_decay_ub (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) (rt el : QualType) (sz : Ast.Expr)
+    (q : Spike.Ptr) (fp : Footprint) (h : ¬ ∃ r m', Red ctxV (.op (decN rt) (ptrTo el) [.loc q fp]) m r m') :
+    Step LV E log (.expr (atDecay rt el sz q fp) .discard k actA stk m) none .wrong :=
+  .exprUB (r' := .hole []) (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+    ⟨by simp [RExpr.done], trivial⟩ h
+
+/-- **A null `p`** (`int (*p)[n] = 0; sizeof *p;`): `Red.deref` gives
+the runtime location of the null pointer, which designates no object
+(`sizeof_deref_step`), and its decay has no step, since `Mem.Resolve`
+has no rule for a pointer of empty provenance: the statement reaches
+`.wrong` (C17 6.5.3.4p2, 6.5.3.2p4). Before #219's fix the frontend read
+no non-volatile `p` and this statement gave the size. -/
+theorem vla_sizeof_deref_null_ub (E : EnvSpec) (k : Cont) (stk : List Frame) (fp : Footprint)
+    (hfp : fp.length ≤ 1) :
+    Step LV E log (.expr (atDeref vlaTy intTy sizeE (.addr 0) fp) .discard k actA stk m1) none
+      (.expr (atDecay vlaTy intTy sizeE (.addr 0) fp) .discard k actA stk m1) ∧
+    Step LV E log (.expr (atDecay vlaTy intTy sizeE (.addr 0) fp) .discard k actA stk m1) none .wrong := by
+  refine ⟨(sizeof_deref_step (hfp := hfp) ..), sizeof_decay_ub log E k stk _ _ _ _ _ _ ?_⟩
+  rintro ⟨r, m', h⟩
+  cases h with
+  | defer hs => cases hs
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | arrayDecay _ hr => cases hr
+
+/-- `{ int a[n]; p = &a; } sizeof *p;`: `a`'s block 1 is dead. -/
+def m1Dead : Mem := m1.freeAll [1]
+
+/-- **A dangling `p`**, its pointer value read successfully: the decay
+has no step, `a`'s block being dead (C17 6.2.4p2, 6.5.3.2p4), and the
+statement reaches `.wrong`. -/
+theorem vla_sizeof_deref_dangling_ub (E : EnvSpec) (k : Cont) (stk : List Frame) (fp : Footprint)
+    (hfp : fp.length ≤ 1) :
+    Step LV E log (.expr (atDeref vlaTy intTy sizeE (.blk 1 0) fp) .discard k actA stk m1Dead) none
+      (.expr (atDecay vlaTy intTy sizeE (.blk 1 0) fp) .discard k actA stk m1Dead) ∧
+    Step LV E log (.expr (atDecay vlaTy intTy sizeE (.blk 1 0) fp) .discard k actA stk m1Dead) none .wrong := by
+  refine ⟨(sizeof_deref_step (hfp := hfp) ..), sizeof_decay_ub log E k stk _ _ _ _ _ _ ?_⟩
+  rintro ⟨r, m', h⟩
+  cases h with
+  | defer hs => cases hs
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | arrayDecay _ hr =>
+    cases hr with | blk hb ha _ _ _ => cases hb; exact absurd ha (by decide)
+
+/-- **`p` one past the whole allocation** (`int (*p)[n] = &a + 1;`, at
+offset 12 of the 12-byte `a`): the decay asks 12 bytes there and has no
+step (C17 6.5.6p8), so the statement reaches `.wrong`. -/
+theorem vla_sizeof_deref_one_past_ub (E : EnvSpec) (k : Cont) (stk : List Frame) (fp : Footprint)
+    (hfp : fp.length ≤ 1) :
+    Step LV E log (.expr (atDeref vlaTy intTy sizeE (.blk 1 12) fp) .discard k actA stk m1) none
+      (.expr (atDecay vlaTy intTy sizeE (.blk 1 12) fp) .discard k actA stk m1) ∧
+    Step LV E log (.expr (atDecay vlaTy intTy sizeE (.blk 1 12) fp) .discard k actA stk m1) none .wrong := by
+  refine ⟨(sizeof_deref_step (hfp := hfp) ..), sizeof_decay_ub log E k stk _ _ _ _ _ _ ?_⟩
+  rintro ⟨r, m', h⟩
+  cases h with
+  | defer hs => cases hs
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | arrayDecay he hr =>
+    have he' : ((12 : Nat), (4 : Nat)) = _ := he
+    cases he'
+    cases hr with | blk hb _ _ hle _ => cases hb; exact absurd hle (by decide)
+
+/-- `int a[2][2][n]` with `n = 3`: block 1, 48 bytes. -/
+def mInner : Mem :=
+  (m0.alloc 48 16 (LV.declTy 0 (.mk (.array (.mk (.array (.mk (.array intTy (.fixed 3)) {} none) (.fixed 2)) {} none)
+    (.fixed 2)) {} none)) [] (.object true) .unit false).1
+
+/-- **The control: `p` one past an inner array**, `int (*p)[n] = a[0] +
+2;`, at offset 24 of the 48-byte block: the row `*p` would designate,
+bytes 24 to 36, lies whole and aligned inside the block, so under
+today's block-based rule (`Mem.Resolve` checks the block, not the inner
+array `a[0]`) the decay resolves and the statement completes with the
+size (`sizeof_deref_tail`), although C17 6.5.6p8 forbids the evaluated
+indirection (6.5.3.4p2). -/
+theorem vla_sizeof_deref_inner_one_past (E : EnvSpec) (k : Cont) (stk : List Frame) (fp : Footprint)
+    (hfp : fp.length ≤ 1) :
+    Step LV E log (.expr (atDeref vlaTy intTy sizeE (.blk 1 24) fp) .discard k actA stk mInner) none
+      (.expr (atDecay vlaTy intTy sizeE (.blk 1 24) fp) .discard k actA stk mInner) ∧
+    Step LV E log (.expr (atDecay vlaTy intTy sizeE (.blk 1 24) fp) .discard k actA stk mInner) none
+      (.expr (atDecayed vlaTy intTy sizeE (.blk 1 24) fp) .discard k actA stk mInner) ∧
+    TailOk log E k stk mInner (.blk 1 24) fp :=
+  ⟨(sizeof_deref_step (hfp := hfp) ..), .exprStep
+    (SemTestsVolatile.noConflict_le1 _ (by simpa [atDecay, RExpr.touched, touchedList] using hfp))
+    (.of_plug rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
+    (.arrayDecay (n := 12) (al := 4) rfl
+      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide)))),
+    (sizeof_deref_tail (hfp := hfp) ..)⟩
+
+/-- `char a[2]`: block 1, 2 bytes. -/
+def mShort : Mem := (m0.alloc 2 1 (LV.declTy 0 (.mk (.array charQT (.fixed 2)) {} none)) [] (.object true) .unit false).1
+/-- The size of `char[n]` as the frontend gives it: the saved bound times 1. -/
+def szCharE : Ast.Expr :=
+  .mk (.arith .mul (.unsigned 64) cB (.mk (.intConst 1) ulongTy .rvalue default) false) ulongTy .rvalue default
+
+/-- **The live short-backing case** (docs/design/VLA.md section 3.4):
+`char a[2]; char (*p)[n] = (void *)&a; sizeof *p;` with `n = 3`. `a` is
+live, but the decay of `*p` asks the row's whole three bytes from the
+saved bound (`decayExtent`), which the two-byte block does not have, so
+the decay has no step and the statement reaches `.wrong`, before the
+size (`szCharE`) is evaluated. On the reading of docs/C-SEMANTICS.md
+`c17-1084-2`, C17 computes the size from the type here (6.3.2.1p3,
+6.5.3.4p2). -/
+theorem vla_sizeof_deref_short_ub (E : EnvSpec) (k : Cont) (stk : List Frame) (fp : Footprint)
+    (hfp : fp.length ≤ 1) :
+    Step LV E log (.expr (atDeref gTy charQT szCharE (.blk 1 0) fp) .discard k actA stk mShort) none
+      (.expr (atDecay gTy charQT szCharE (.blk 1 0) fp) .discard k actA stk mShort) ∧
+    Step LV E log (.expr (atDecay gTy charQT szCharE (.blk 1 0) fp) .discard k actA stk mShort) none .wrong := by
+  refine ⟨(sizeof_deref_step (hfp := hfp) ..), sizeof_decay_ub log E k stk _ _ _ _ _ _ ?_⟩
+  rintro ⟨r, m', h⟩
+  cases h with
+  | defer hs => cases hs
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | arrayDecay he hr =>
+    have he' : ((3 : Nat), (1 : Nat)) = _ := he
+    cases he'
+    cases hr with | blk hb _ _ hle _ => cases hb; exact absurd hle (by decide)
+
+/-- **The retained, more defined elision**: `sizeof *(0 ? p : 0);` is a
+bare `vlaSizeof` with no decay and no read of `p`
+(`SemTestsVlaFrontend.frontend_sizeof_null_cond_elided`), so it gives the
+size and the statement completes, where C17 6.5.3.4p2 evaluates the null
+designator and 6.5.3.2p4 makes it undefined. With the constant size
+fixture (`sizeE`) this holds in any memory; the pinned AST's size reads
+the saved bound, so with `p` a parameter whose bound is set on entry the
+statement gives that bound times 4. -/
+theorem vla_sizeof_null_cond_elided (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
+    Step LV E log (.expr (.src (szOf vlaTy sizeE)) .discard k actA stk m) none
+      (.expr (.op (.vlaSizeof vlaTy sizeE) ulongTy [.src sizeE]) .discard k actA stk m) ∧
+    Step LV E log (.expr (.op (.vlaSizeof vlaTy sizeE) ulongTy [.src sizeE]) .discard k actA stk m) none
+      (.expr (.op (.vlaSizeof vlaTy sizeE) ulongTy [.val (.int 12) []]) .discard k actA stk m) ∧
+    Step LV E log (.expr (.op (.vlaSizeof vlaTy sizeE) ulongTy [.val (.int 12) []]) .discard k actA stk m) none
+      (.expr (.val (.int 12) []) .discard k actA stk m) ∧
+    Step LV E log (.expr (.val (.int 12) []) .discard k actA stk m) none (.stmt .null k actA stk m) :=
+  ⟨.exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug rfl .here) (.vmUnfold (es := [sizeE]) rfl),
+    .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug rfl (.kid (i := 0) rfl .here)) .intConst,
+    .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug rfl .here) .vlaSizeof,
+    .discardV⟩
 
 /-! ### Compatibility -/
 
