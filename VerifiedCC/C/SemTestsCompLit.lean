@@ -1700,8 +1700,8 @@ def actBig : Act :=
 /-- An object of `2 ^ 47` bytes cannot be placed (the allocation cause
 of `block_alloc_ub`, `stmt_expr_alloc_ub` and
 `stmt_expr_goto_inside_ub`; see `Block.Fits`). -/
-theorem big_unplaceable (m : Mem) (al : Nat) {ty : DeclTy} (vr : List (Nat × Nat)) (k : BlockKind) :
-    ¬ ∃ pl, Mem.Consistent (m.alloc (2 ^ 47) al ty vr k .unit false).1 pl := by
+theorem big_unplaceable (m : Mem) (al : Nat) {ty : DeclTy} (k : BlockKind) :
+    ¬ ∃ pl, Mem.Consistent (m.alloc (2 ^ 47) al ty k .unit false).1 pl := by
   rintro ⟨pl, hc⟩
   obtain ⟨-, -, ⟨hal, hle, -⟩, -⟩ := hc.1 m.next _ (by simp [Mem.alloc, Mem.update] <;> rfl)
   simp only [Mem.addrBound] at hal hle
@@ -1716,7 +1716,7 @@ theorem big_no_alloc (m : Mem) : ¬ ∃ a' m' bs, AllocLocals LS actBig m ["big"
     rw [e] at hl; cases hl
     have e' : objSize LS.target (LS.comps actBig.unit) bigLv.type.ty = some (2 ^ 47) := rfl
     rw [e'] at hn; cases hn
-    exact big_unplaceable _ _ _ _ hp
+    exact big_unplaceable _ _ _ hp
 
 /-- See `Step.stmtExprUB`. -/
 theorem stmt_expr_alloc_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem) :
