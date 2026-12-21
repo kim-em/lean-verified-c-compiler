@@ -207,6 +207,16 @@ theorem revealMore_same {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
         obtain ⟨blk', h1, h2⟩ := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
         exact ⟨blk', h1, by simpa using congrArg (fun x : Block => { x with addr := blk.addr }) h2⟩
       · exact ih (by simp [Mem.update, hbb, hb])
+  | dead hr _ ih =>
+    intro b blk hb
+    cases hr with
+    | @fresh b' _ _ _ hb' =>
+      by_cases hbb : b = b'
+      · subst hbb; rw [hb] at hb'; cases hb'
+        obtain ⟨blk', h1, h2⟩ := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
+        exact ⟨blk', h1, by simpa using congrArg (fun x : Block => { x with addr := blk.addr }) h2⟩
+      · exact ih (by simp [Mem.update, hbb, hb])
+    | _ => exact ih hb
 
 /-- The copy steps in every memory with more addresses revealed. -/
 theorem copy_d_steps_revealed {m₁ : Mem} (hm : Mem.RevealMore SemTestsMemcpy.mcMem m₁) :
