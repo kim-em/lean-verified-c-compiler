@@ -916,7 +916,7 @@ is accepted: D1 (a), D2 (a), D3 as a design document of its own, and D4
 routed separately (member addresses to #435 first, then the access guard
 to #455). The plan was written on these, so nothing else in it changes.
 The musl design document (D3) and the frontend request (D2) are the
-follow-ons.
+follow-ons: D3 is `docs/design/MUSL.md`, and D2 is lean-c-frontend#473.
 
 * **D1. `-g` before milestone 11** (decided: a). (a) The builds turn `-g`
   off with each build system's control (4.1), recorded as an exclusion
