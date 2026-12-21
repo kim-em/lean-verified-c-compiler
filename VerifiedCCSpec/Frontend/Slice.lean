@@ -3253,33 +3253,44 @@ A unit declares a GNU builtin's reserved name (`__builtin_abs`, C17
 7.1.3p1) at its peril: GCC may bind such a declaration, or a symbol so
 named, to a library function (`abs`), which neither the frontend's folding
 of a static initialiser (`(__builtin_abs == abs) ? yes : no`, as of two
-distinct functions, C17 6.5.9p6) nor lean-cc's references follow (fn-ptr
-F3a's twenty-first to twenty-third reviews). So the slice refuses every
-such name the unit gives an identifier with file scope or linkage, or a
-symbol, by any path the AST has for one (`checkBuiltinNames`):
+distinct functions, C17 6.5.9p6) nor lean-cc's references follow, and the
+frontend calls a builtin by its spelling whatever the declaration in scope
+(fn-ptr F3a's twenty-first to twenty-fourth reviews).
+
+The source's declarations are checked by the driver, in the syntax tree
+before elaboration (`Driver.BuiltinNames`): every declarator name in any
+scope (an object, function, parameter, typedef name or member), every
+enumeration constant, `__asm__` label and attribute string argument, in
+system headers and unevaluated operands too, which the elaborated program
+can lose (`prune` removes unused system-header definitions, and the
+frontend moves an object declared in an unevaluated operand out of the
+program, `TypedSource.SourceOnly`).
+
+This check (`checkBuiltinNames`) is the intake's, of the elaborated
+program, for a unit given as an AST (a frozen compile): every such name
+the program shows with file scope or linkage, or as a symbol:
 
 * a function's C name, its symbol (an `__asm__` label) and an `alias`
   target, in `functions` (each symbol's first or defining declaration)
   and in `sharedFunctions` (its other C names, through `__asm__`
   labels), whether used or not, with each name's own attributes
-  (`ownAttrs`);
+  (`ownAttrs`, when they give another target);
 * the same for an object, in `globals` and `sharedGlobals` (a
   block-scope `extern` declaration is among them, and a lifted
-  block-scope `static`, which is refused too, though it has no linkage);
+  block-scope `static`);
 * a file-scope typedef name (`typedefs`) and a file-scope enumeration
   constant (`enums`, `fileScope`).
 
-The other paths for a name are not the unit's symbols: a file-scope
-`asm` statement is refused whole (`checkUnitDecls`); a parameter, an
-automatic object and an enumeration constant or typedef in a block have
-no linkage and only hide the builtin in their scope (C17 6.2.1p4), as in
-GCC; composite tags and members are in name spaces of their own (C17
-6.2.3p1); the embedder builtins the program is elaborated with
-(`Program.builtins`, `__builtin_alloca`, `C.allocaName`) are the
-driver's, not declarations of the unit; the frontend refuses `#pragma
-redefine_extname` and the `weakref`, `ifunc` and `symver` attributes.
-A call of a builtin, undeclared, is in the slice, and its address is
-refused at the use (`checkFnDesignator`). -/
+The elaborated program keeps no other declared names (a parameter's or an
+automatic object's is in the function's body, which the driver's check
+sees in the source); a file-scope `asm` statement is refused whole
+(`checkUnitDecls`); the embedder builtins the program is elaborated with
+(`Program.builtins`, `__builtin_alloca`, `C.allocaName`) are the driver's,
+not declarations of the unit; the frontend refuses `#pragma
+redefine_extname` and the `weakref`, `ifunc` and `symver` attributes. A
+call of a builtin, undeclared, is in the slice when the frontend and the
+slice support that builtin, and its address is refused at the use
+(`checkFnDesignator`). -/
 
 /-- Whether `s` is a GNU builtin's reserved name. -/
 def builtinName (s : String) : Bool := s.startsWith "__builtin_"
@@ -3308,7 +3319,8 @@ def checkBuiltinFn (f : FunctionDecl) : Result :=
      reject "slice.builtin" f.loc
        s!"{what} has the __asm__ label '{f.symbol}', a GNU builtin's reserved name (C17 7.1.3p1), outside the slice"
    else ok) ++
-  checkBuiltinAlias f.loc what (some f.attrs) ++ checkBuiltinAlias f.loc what f.ownAttrs
+  checkBuiltinAlias f.loc what (some f.attrs) ++
+  (if f.ownAttrs.bind (·.aliasOf) == f.attrs.aliasOf then ok else checkBuiltinAlias f.loc what f.ownAttrs)
 
 /-- An object's C name, symbol and `alias` targets (*GNU builtins'
 reserved names*). -/
@@ -3321,7 +3333,8 @@ def checkBuiltinGlobal (g : GlobalVar) : Result :=
      reject "slice.builtin" g.loc
        s!"{what} has the __asm__ label '{g.symbol}', a GNU builtin's reserved name (C17 7.1.3p1), outside the slice"
    else ok) ++
-  checkBuiltinAlias g.loc what (some g.attrs) ++ checkBuiltinAlias g.loc what g.ownAttrs
+  checkBuiltinAlias g.loc what (some g.attrs) ++
+  (if g.ownAttrs.bind (·.aliasOf) == g.attrs.aliasOf then ok else checkBuiltinAlias g.loc what g.ownAttrs)
 
 /-- A reserved builtin name the unit declares as a typedef name or an
 enumeration constant, at `loc` when the AST has one (an enumeration's

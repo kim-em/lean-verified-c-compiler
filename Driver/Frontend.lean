@@ -9,6 +9,7 @@ import Driver.BoolInit
 import Driver.VisAttr
 import Driver.VolInit
 import Driver.CaseRange
+import Driver.BuiltinNames
 import Driver.PlacementAttr
 import Driver.Overflow
 import LeanCFrontend.Frontend
@@ -1050,6 +1051,16 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   if !fds.isEmpty then
     for d in fds do IO.eprintln d.render
     return .error s!"lean-cc: {path}: violates a constraint (C17 6.8.5p3) that the elaborated program no longer shows"
+  -- A GNU builtin's reserved name declared anywhere in the syntax tree,
+  -- system headers and unevaluated operands included, before the
+  -- elaboration and the pruning can lose the declaration
+  -- (`Driver.BuiltinNames`; fn-ptr F3a's twenty-fourth review).
+  let bns : Array VerifiedCC.Frontend.Slice.Rejection := match r.tu with
+    | some tu => (BuiltinNames.declaredIn tu).map fun (pos, what, n) =>
+        { id := "slice.builtin", loc := some pos,
+          message := s!"{what} '{n}', a GNU builtin's reserved name (C17 7.1.3p1), is outside the slice (the frontend calls a builtin by its spelling whatever the declaration in scope, and GCC may bind the name to a library function; call a builtin the slice supports, undeclared, or the library function)" }
+    | none => #[]
+  if !bns.isEmpty then return .error (intakeMessage path (.rejected bns))
   -- The frontend's independent checker (its `WellTyped` judgement, which
   -- `lean-cfront` runs on every output): a failure is a bug in the
   -- elaborator, so the program is refused rather than trusted.

@@ -4918,3 +4918,38 @@ open Driver.DepFile in
     "-Xpreprocessor", "-MM", "x.c"]).map Driver.cppUser ==
   some #["-Xpreprocessor", "-MT", "-Xpreprocessor", "-MF", "-Xpreprocessor", "-M", "-Xpreprocessor", "-include",
     "-Xpreprocessor", "-MM", "-M"]
+
+/-! The reserved builtin names `Driver.BuiltinNames.declaredIn` finds in
+the syntax tree (fn-ptr F3a's twenty-fourth review): a declarator nested
+in each kind of container, an enumeration constant, an `__asm__` label
+and an attribute's string argument; and none for a builtin's uses. -/
+def builtinNamesIn (src : String) : List String :=
+  (Driver.BuiltinNames.declaredIn (LeanCFrontend.Syntax.parseText LeanCFrontend.Dialect.default "t.c" src).1).toList.map
+    (·.2.2)
+
+-- A statement expression, a `_Generic` association's expression and type
+-- name, the operands of `sizeof` (an expression and a type), `typeof` (an
+-- expression and a type), `_Alignof`, a cast and a compound literal, an
+-- attribute's arguments, a parameter list of a parameter, a member, a
+-- K&R parameter, a `for` clause, an array size, a typedef and a block.
+#guard builtinNamesIn "int main(void) { return ({ int __builtin_a = 0; __builtin_a; }); }" == ["__builtin_a"]
+#guard builtinNamesIn "int main(void) { return _Generic(0, double: ({ extern int __builtin_b; 1; }), default: 0); }" == ["__builtin_b"]
+#guard builtinNamesIn "int main(void) { return _Generic(0, int (*)(int __builtin_c): 1, default: 0); }" == ["__builtin_c"]
+#guard builtinNamesIn "int main(void) { return sizeof ({ int __builtin_d = 0; __builtin_d; }); }" == ["__builtin_d"]
+#guard builtinNamesIn "int main(void) { return sizeof (int (*)(int __builtin_e)); }" == ["__builtin_e"]
+#guard builtinNamesIn "int main(void) { typeof (({ int __builtin_f = 0; __builtin_f; })) x = 0; return x; }" == ["__builtin_f"]
+#guard builtinNamesIn "int main(void) { typeof (int (*)(int __builtin_g)) p = 0; return p != 0; }" == ["__builtin_g"]
+#guard builtinNamesIn "int main(void) { return _Alignof (int (*)(int __builtin_h)) > 0; }" == ["__builtin_h"]
+#guard builtinNamesIn "int main(void) { return (int)(long)(void (*)(int __builtin_i))0; }" == ["__builtin_i"]
+#guard builtinNamesIn "int main(void) { return ((int (*[1])(int __builtin_j)){0})[0] != 0; }" == ["__builtin_j"]
+#guard builtinNamesIn "int f(int) __attribute__((alias(\"__builtin_k\")));" == ["__builtin_k"]
+#guard builtinNamesIn "int f(int) __attribute__((aligned(sizeof ({ int __builtin_l = 1; __builtin_l; }))));" == ["__builtin_l"]
+#guard builtinNamesIn "void f(void (*g)(int (*h)(int __builtin_m)));" == ["__builtin_m"]
+#guard builtinNamesIn "struct s { int __builtin_n; };" == ["__builtin_n"]
+#guard builtinNamesIn "int f(__builtin_o) int __builtin_o; { return __builtin_o; }" == ["__builtin_o", "__builtin_o"]
+#guard builtinNamesIn "int main(void) { for (int __builtin_p = 0; __builtin_p < 1; __builtin_p++) ; return 0; }" == ["__builtin_p"]
+#guard builtinNamesIn "int main(void) { int a[sizeof ({ int __builtin_q = 1; __builtin_q; })]; return a[0]; }" == ["__builtin_q"]
+#guard builtinNamesIn "typedef int __builtin_r; int main(void) { { typedef int __builtin_s; } return 0; }" == ["__builtin_r", "__builtin_s"]
+#guard builtinNamesIn "enum { __builtin_t = 1 }; int x __asm__(\"__builtin_u\");" == ["__builtin_t", "__builtin_u"]
+-- Uses are not declarations.
+#guard builtinNamesIn "int main(void) { char a[1], b[1]; __builtin_memcpy(a, b, 1); __builtin_va_list *p = 0; return __builtin_expect(p != 0, 0); }" == []

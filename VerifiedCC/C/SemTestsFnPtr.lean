@@ -302,6 +302,19 @@ theorem indet_load : Mem.Decode wMem .fnPtr iBytes wMem (.mixed (iBytes.map wMem
   exact .other (by intro p i h; cases h) <| .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <|
     .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr .nil
 
+/-- **And only as `mixed`**: no decode of these bytes gives a pointer
+(the null pointer among them), since the indeterminate byte has no
+integer value and the bytes are no whole pointer (fn-ptr F3a's
+twenty-fourth review). -/
+theorem indet_load_only {m' : Mem} {v : Val} (h : Mem.Decode wMem .fnPtr iBytes m' v) :
+    ∃ bs, v = .mixed bs := by
+  have hw : Mem.wholePtr iBytes = none := by decide
+  cases h with
+  | fnWhole h => rw [hw] at h; cases h
+  | fnInts _ _ hi _ => simp [iBytes, Mem.intBytes, Mem.intByte] at hi
+  | fnIndet => exact ⟨_, rfl⟩
+  | indet _ h => exact absurd rfl h
+
 /-- **And `p == 0` on it has no step**, where C17 compares the null
 pointer the copy may have left. -/
 theorem indet_eq_no_step {X : Ctx} {a b : Ast.Expr} {fe : Bool} {ty : QualType} {f₁ f₂ : Footprint} {m : Mem} :

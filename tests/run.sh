@@ -1159,10 +1159,10 @@ printf 'static int (*g)(int);\nint inc(int x) { return x + 1; }\nint run(int x) 
 rm -f "$shd/fa-shl.o" "$shd/libfashl.so"
 if scc -fPIE -c "$shd/fa-shl.c" -o "$shd/fa-shl.o" 2>"$shd/err" \
    && gcc -shared -Wl,-z,now,--emit-relocs,-Bsymbolic-functions "$shd/fa-shl.o" -o "$shd/libfashl.so" \
-   && ! scc --check-image="$shd/libfashl.so" 2>"$shd/err" && has -F -- "$shd/fa-shl.c:3:" < "$shd/err" \
+   && rej1 scc --check-image="$shd/libfashl.so" 2>"$shd/err" && has -F -- "$shd/fa-shl.c:3:" < "$shd/err" \
    && has -F -- "taken by a unit of a shared object" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
    && has -F -- "link them into a PIE executable rather than a shared object" < "$shd/err" && ! has -F -- "compile as a PIE" < "$shd/err" \
-   && ! scc --check-image="$shd/libfashl.so" --c-unit="$shd/fa-shl.c" -fPIE 2>"$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
+   && rej1 scc --check-image="$shd/libfashl.so" --c-unit="$shd/fa-shl.c" -fPIE 2>"$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
   pass "shared: --check-image of a separately linked shared object refuses a -fPIE unit's address of an external function"
 else fail "shared: --check-image of libfashl.so: $(head -3 "$shd/err")"; fi
 # A static PIE (ET_DYN with DF_1_PIE and no program interpreter, which
@@ -1175,7 +1175,7 @@ printf 'typedef int (*F)(int);\nint inc(int x) { return x + 1; }\nF p = inc;\nin
 rm -f "$shd/fa-spie.o" "$shd/fa-spie"
 if scc -fPIE -c "$shd/fa-spie.c" -o "$shd/fa-spie.o" 2>"$shd/err" \
    && gcc -static-pie -nostdlib -nostartfiles "$shd/fa-spie.o" "$shd/spie-start.s" -o "$shd/fa-spie" 2>"$shd/err" \
-   && ! scc --check-image="$shd/fa-spie" 2>"$shd/err" && has -F -- "(a static PIE)" < "$shd/err" && ! has -F -- "[driver.fn-addr" < "$shd/err"; then
+   && rej1 scc --check-image="$shd/fa-spie" 2>"$shd/err" && has -F -- "(a static PIE)" < "$shd/err" && ! has -F -- "[driver.fn-addr" < "$shd/err"; then
   pass "shared: --check-image of a static PIE taking an external function's address gives the static-PIE diagnostic"
 else fail "shared: --check-image of fa-spie: $(head -3 "$shd/err")"; fi
 # D1's provenance: what a file with records places in the image's
@@ -1798,9 +1798,10 @@ else fail "code model: -pie -Ttext-segment: $(head -3 "$out/fakepie/err")"; fi
 # excludes DF_1_PIE; fn-ptr F3a's tenth review): a static initialiser
 # naming putchar.
 printf 'int putchar(int);\nstatic int (*g)(int) = putchar;\nint main(void) { return g(10) != 10; }\n' > "$out/fakepie/m2.c"
-if "$cc" -fPIE -pie -Wl,-Ttext-segment=0x400000 "$out/fakepie/m2.c" -o "$out/fakepie/tts2" 2>"$out/fakepie/err2"; then
+"$cc" -fPIE -pie -Wl,-Ttext-segment=0x400000 "$out/fakepie/m2.c" -o "$out/fakepie/tts2" 2>"$out/fakepie/err2"; st=$?
+if [ "$st" = 0 ]; then
   fail "code model: a -pie link at a fixed address with an imported function's address must be refused"
-elif grep -q "link it with -no-pie" "$out/fakepie/err2" && ! grep -q "fn-addr-nopie" "$out/fakepie/err2"; then
+elif [ "$st" = 1 ] && grep -q "link it with -no-pie" "$out/fakepie/err2" && ! grep -q "fn-addr-nopie" "$out/fakepie/err2"; then
   pass "code model: -pie at a fixed address taking an imported function's address gets the fixed-address diagnostic, not the non-PIE refusal"
 else fail "code model: -pie -Ttext-segment with putchar's address: $(head -3 "$out/fakepie/err2")"; fi
 # ... and so for --check-image of one gcc linked from a lean-cc -fPIE
@@ -1810,7 +1811,7 @@ rm -f "$out/fakepie/m2.o" "$out/fakepie/tts3"
 if "$cc" -fPIE -c "$out/fakepie/m2.c" -o "$out/fakepie/m2.o" 2>"$out/fakepie/err3" \
    && gcc -pie -Wl,-Ttext-segment=0x400000 "$out/fakepie/m2.o" -o "$out/fakepie/tts3" 2>>"$out/fakepie/err3" \
    && LC_ALL=C readelf -h "$out/fakepie/tts3" | has "Type: *EXEC" \
-   && ! "$cc" --check-image="$out/fakepie/tts3" 2>"$out/fakepie/err3" \
+   && rej1 "$cc" --check-image="$out/fakepie/tts3" 2>"$out/fakepie/err3" \
    && grep -q "DF_1_PIE in an ET_EXEC file" "$out/fakepie/err3" && ! grep -q "fn-addr" "$out/fakepie/err3"; then
   pass "code model: --check-image of a fixed-address PIE taking an imported function's address gives the fixed-address diagnostic, not the non-PIE refusal"
 else fail "code model: --check-image of a fixed-address PIE with putchar's address: $(head -3 "$out/fakepie/err3")"; fi
@@ -4623,8 +4624,8 @@ if [ -f "$e" ] && grep -F -- "$root/tests/intake/reject/fnptr-qual-call.c:9:" "$
      | grep -E -- ': error: the called pointer .*: it points to a qualified function type, .*\[slice\.type\]$' >/dev/null; then
   pass "intake: fnptr-qual-call.c's call through the pointer is refused at line 9, naming the qualified function type"
 else fail "intake: fnptr-qual-call.c: no slice.type for the called pointer at line 9: $(head -3 "$e" 2>/dev/null)"; fi
-# The same for the use's or the declaration's own diagnostic in eleven
-# more fixtures, each of which another diagnostic could otherwise satisfy
+# The same for the use's or the declaration's own diagnostic in more
+# fixtures, each of which another diagnostic could otherwise satisfy
 # (fn-ptr F3a's twenty-first, twenty-third and twenty-fourth reviews):
 # FILE:LINE, then the pattern.
 while IFS='|' read -r fx ln pat; do
@@ -4636,14 +4637,23 @@ done <<'PINS'
 fncast-blockstruct.c|13|: error: the called pointer has type .*its parameter 1 has type .*\[slice\.type\]$
 fnptr-variadic.c|8|: error: the called pointer has type .*it points to a variadic function type.*\[slice\.type\]$
 fnptr-memcpy.c|11|: error: a __builtin_memcpy operand converted from a pointer to a function .*pass its address \('&fp'\).*\[slice\.conv\]$
-fnptr-builtin-local.c|9|: error: the address of the GNU builtin '__builtin_memcpy' is outside the slice .*\[slice\.builtin\]$
-fnptr-builtin-static.c|6|: error: the address of the GNU builtin '__builtin_putchar' is outside the slice .*\[slice\.builtin\]$
-fnptr-builtin-table.c|7|: error: the address of the GNU builtin '__builtin_abs' is outside the slice .*\[slice\.builtin\]$
-fnptr-builtin-shared.c|9|: error: an explicit declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-shared-objptr.c|6|: error: an explicit declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-name-object.c|6|: error: a declaration of the object '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-name-object-label.c|5|: error: the object 'x' has the __asm__ label '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-name-shared-object.c|6|: error: a declaration of the object '__builtin_xyz', a GNU builtin's reserved name .*\[slice\.builtin\]$
+fnptr-builtin-local.c|6|: error: a declaration of '__builtin_memcpy', a GNU builtin's reserved name .*\[slice\.builtin\]$
+fnptr-builtin-static.c|4|: error: a declaration of '__builtin_putchar', a GNU builtin's reserved name .*\[slice\.builtin\]$
+fnptr-builtin-table.c|4|: error: a declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+fnptr-builtin-shared.c|9|: error: a declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-shared-objptr.c|6|: error: a declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-object.c|6|: error: a declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-object-label.c|5|: error: the __asm__ label '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-shared-object.c|6|: error: a declaration of '__builtin_xyz', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-enum.c|5|: error: a declaration of the enumeration constant '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-block.c|11|: error: a declaration of '__builtin_trap', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-param.c|6|: error: a declaration of '__builtin_x', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-param.c|7|: error: a declaration of '__builtin_constant_p', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-typedef.c|7|: error: a declaration of '__builtin_xyz', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-typedef.c|8|: error: a declaration of '__builtin_t', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-unevaluated.c|11|: error: a declaration of '__builtin_xyz', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-unevaluated-label.c|7|: error: the __asm__ label '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-attr.c|6|: error: the attribute argument '__builtin_x', a GNU builtin's reserved name .*\[slice\.builtin\]$
 PINS
 # The string fixtures' refusals end normally: status 1 and the driver's
 # summary last. The designated volatile one is refused by the driver

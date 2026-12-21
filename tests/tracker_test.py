@@ -539,6 +539,10 @@ fe_ = [("unsupported.computed-goto", "computed 'goto *' is not supported", "comp
         "7.1.3p1), is outside the slice", "gnu-ext"),
        ("slice.builtin", "a declaration of the typedef name '__builtin_copysign', a GNU builtin's reserved name "
         "(C17 7.1.3p1), is outside the slice", "gnu-ext"),
+       ("slice.builtin", "a declaration of '__builtin_floor', a GNU builtin's reserved name (C17 7.1.3p1), is "
+        "outside the slice (the frontend calls a builtin by its spelling whatever the declaration in scope, and "
+        "GCC may bind the name to a library function; call a builtin the slice supports, undeclared, or the "
+        "library function)", "gnu-ext"),
        # A control: the generic rule still takes the other slice.builtin refusals.
        ("slice.builtin", "__builtin_va_arg_pack and __builtin_va_arg_pack_len are outside the slice", "builtins"),
        ("slice.init", "the initialiser of the global 's' gives its flexible array member elements (a GNU extension), "

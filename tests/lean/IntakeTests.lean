@@ -3299,7 +3299,19 @@ private def aliasFn (t : String) (own : Bool) : FunctionDecl :=
   == ["slice.builtin"]
 #guard idsOf (checkBuiltinNames { unit #[fnSym "__builtin_abs"] with typedefs := #[("__builtin_t", intQ)] }).rejections
   == ["slice.builtin", "slice.builtin"]
--- A file-scope typedef name (no position in the AST, so not a reject
--- fixture, whose diagnostics are located) and, in a block, none.
+-- A file-scope typedef name (no position in the AST) and, in a block,
+-- none: the elaborated program keeps no block-scope typedef. The
+-- driver's check of the syntax tree refuses both, at the declarator
+-- (`Driver.BuiltinNames`; tests/intake/reject/builtin-name-typedef*.c).
 #guard ids? "typedef int __builtin_xyz; int main(void) { __builtin_xyz v = 0; return v; }" == some ["slice.builtin"]
 #guard ids? "int main(void) { typedef int __builtin_xyz; __builtin_xyz v = 0; return v; }" == some []
+-- One alias target in both attribute records: one refusal.
+#guard idsOf (checkBuiltinNames (unit #[{ aliasFn "__builtin_abs" false with
+    ownAttrs := some { aliasOf := some "__builtin_abs" } }])).rejections == ["slice.builtin"]
+-- The intake's own refusal of a declared builtin's address
+-- (`checkFnDesignator`), which the driver's check of the syntax tree
+-- preempts for a source (tests/intake/reject/fnptr-builtin-{local,static,table}.c).
+#guard (msgs? "void *__builtin_memcpy(void *, const void *, unsigned long); typedef void *(*M)(void *, const void *, unsigned long); int main(void) { M p = __builtin_memcpy; char a = 1, b = 0; p(&b, &a, 1); return b != 1; }").map
+  (·.any (·.startsWith "the address of the GNU builtin '__builtin_memcpy'")) == some true
+#guard (msgs? "int __builtin_abs(int); typedef int (*A)(int); static int neg(int x) { return -x; } static A t[2] = { neg, __builtin_abs }; int main(void) { return t[1](-3) != 3; }").map
+  (·.any (·.startsWith "the address of the GNU builtin '__builtin_abs'")) == some true
