@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Lower.Rvalue
+import VerifiedCC.Proof.Lower.Expr
 
 /-!
 # The slice types with `volatile` admitted (`sliceV?`)
@@ -183,6 +183,10 @@ theorem sliceAt_voidTy {vo : Bool} {q : QualType} (h : q.ty = .void) : Slice.Qua
   | none => rfl
   | some τ =>
     obtain ⟨t, qs, w, rfl, ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩⟩ := sliceAt_shape hs <;> cases h
+
+theorem sliceAt_voidTy_ne {vo : Bool} {q : QualType} {τ : Ty} (hv : q.ty = .void)
+    (h : Slice.QualType.sliceAt? vo q = some τ) : False := by
+  rw [sliceAt_voidTy hv] at h; cases h
 
 theorem sliceAt_void {vo : Bool} {q : QualType} (h : Slice.isVoidTy q = true) : Slice.QualType.sliceAt? vo q = none := by
   cases hs : Slice.QualType.sliceAt? vo q with
