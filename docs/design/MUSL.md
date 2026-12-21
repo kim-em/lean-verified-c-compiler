@@ -262,10 +262,16 @@ it and no unit of the link defines it. `WF.visDef` fails when a checked unit use
 checked unit defines it; a checked weak definition, even one a foreign
 strong definition overrides, satisfies it. The image check fails when a
 checked unit emits it (a reference counts, which a call makes) and no
-checked unit has a strong hidden definition. So with a checked weak
-definition and a selected foreign strong one, both `visDef`s pass and the
-image check refuses; MUSL-6's case for it asserts the three verdicts
-separately. A hidden declaration a unit only includes fails neither. The ones checked units call: `__clone`, `__set_thread_area`,
+checked unit has a strong hidden definition. The two `visDef`s count
+different definitions: `ResolveOK.visDef` (`anyDef`) counts an alias,
+while `WF.visDef` (`funDefs`) needs a body under the symbol, and runs
+on the link after resolution, which may have erased or rewritten the
+declaration (section 8.1). So with a checked weak definition that has
+a body and a selected foreign strong one, both `visDef`s pass and the
+image check refuses; with only a checked weak *alias*
+(`__syscall_cp_c`, of `sccp`), `ResolveOK.visDef` passes and
+`WF.visDef` fails. MUSL-6 has a case for each, asserting the resolver's,
+the resolved link's and the image check's verdicts separately. A hidden declaration a unit only includes fails neither. The ones checked units call: `__clone`, `__set_thread_area`,
 `__unmapself` (hidden by its declaration in `pthread_impl.h`; the `.s`
 file has no `.hidden`), `__syscall_cp_asm`, `__fesetround` and others.
 `__restore_rt` is not called but referred to: `sigaction.c` takes its
@@ -296,7 +302,9 @@ A third refusal comes before all of these. `Driver.VisAttr.asmLabels`
 counts an explicit register variable (`register long r10
 __asm__("r10")`, `syscall_arch.h`) as an assembler label. A unit that
 has one and also has hidden declarations gets `driver.visibility`
-before any hidden-library exemption applies, whatever milestone 9
+(when the visibility scan is reached: a pending placement, query or
+noreturn refusal comes first) before any hidden-library exemption
+applies, whatever milestone 9
 admits (K4).
 
 * (a) Keep the three checks for programs, and give the musl build a
@@ -412,8 +420,10 @@ Four things follow, and the implementing PRs must settle each.
    (`1 / x` with `x` zero, 6.5.5p5) is not, and the theorem says
    nothing about it.
 3. **Reserved names.** C17 7.1.3p1 reserves identifiers by context:
-   those beginning with `__` or `_` and a capital for every use, other
-   identifiers beginning with `_` at file scope, the library's external
+   those beginning with `__` or `_` and a capital for every use
+   (except spellings identical to keywords), other identifiers
+   beginning with `_` at file scope in the ordinary and tag name
+   spaces, the library's external
    names for external linkage, and a header's file-scope names and
    macros when that header is included. 7.1.4p2 lets a program declare
    and use a library function without its header, where the declaration
@@ -502,7 +512,10 @@ quietly select a generic file that is itself excluded.
 
 **`long double` beyond the math library.** `long double` is not only in
 `src/math`'s `l` functions and `src/complex`'s 22 `long double` units.
-Seven other units use it internally for ordinary entry points:
+Seven other units are affected, six of them using it internally for
+ordinary entry points (`strtod_l.c` uses it only in the excluded
+`strtold_l` and its alias; its `strtof_l` and `strtod_l` call their
+counterparts directly):
 `src/internal/floatscan.c` (`__floatscan`, behind `strtod`, `strtof`
 and `scanf`'s floating conversions), `src/stdlib/strtod.c`,
 `src/stdlib/wcstod.c`, `src/locale/strtod_l.c`, `src/stdio/vfprintf.c`
@@ -655,7 +668,10 @@ substitutes have cases of their own:
   implementation (the plain branch), a reviewed primitive or an
   explicit exclusion, testing each public entry point with an object
   that ends at its terminator or match (K24). MUSL-6 tests
-  aligned and unaligned copies, zero-length calls with distinct objects,
+  (with a source or AST assertion that the positive-length direction
+  test compares `uintptr_t` addresses, since the model orders pointers
+  within one storage block and the union fixtures alone would pass the
+  unpatched `d < s`) aligned and unaligned copies, zero-length calls with distinct objects,
   both directions of an overlapping `memmove`, within one array and
   across overlapping union members, and a one-past pointer
   copied between adjacent exposed objects and then subtracted within
@@ -747,16 +763,19 @@ Either way, the boundary has three things to settle:
 
 * **Arity.** `__syscall6` passes seven INTEGER arguments (the number
   and six operands), and `mmap` uses it. `__syscall_cp_asm`
-  (`syscall_cp.s`) takes eight. The link model refuses a checked call
-  to a foreign callee of more than six (`LinkError.arity`). So
+  (`syscall_cp.s`) takes eight. The link model refuses a winning foreign
+  definition whose fixed INTEGER-parameter arity exceeds six
+  (`LinkError.arity`, on the definition's metadata, whether or not a
+  checked call names it). So
   `__syscall_cp_asm` needs RC-8 (`docs/design/REAL-CODE.md`, section 6)
   under either option. `__syscall6` needs it only under (A3), where it
   is foreign: under (A2) it is defined in the checked unit. MUSL-4
   tests a cancellation-point call, and under (A3) a six-operand system
   call. The
   cancellation test selects `pthread_cancel.o`, so that it reaches the
-  eight-argument assembly and not the weak fallback. `__clone` is
-  declared variadic and called with seven arguments, the seventh on the
+  eight-argument assembly and not the weak fallback. `__clone` has four
+  fixed parameters, so the arity gate passes it, but it is variadic and
+  called with seven arguments, the seventh on the
   stack, and a callback that enters checked code. That is an outbound
   variadic call to foreign code, with a stack argument and a function
   pointer, and RC-8's fixed parameters do not cover it (K8). The public
@@ -836,8 +855,10 @@ changes musl's sources.
 * (a) A static archive, `libc.a`, with the test programs linked
   statically. The executable's link is the checked link (3.7). The build
   is configured with `--disable-shared`, with the compile pinned to
-  non-PIC code before configure runs: configure probes `__PIC__` with
-  the compiler's defaults, and on a host whose compiler defaults to
+  non-PIC code before configure runs: configure probes `__PIC__` by
+  compiling with `CFLAGS_C99FSE`, `CPPFLAGS` and `CFLAGS` (`trycppif`,
+  which reads any compile failure as true, so a compiler that fails the
+  probe reads as PIC by default), and on a host whose compiler defaults to
   PIE it sets `AOBJS = $(LOBJS)`, so every archive object is built with
   `-fPIC` and `stdio_impl.h` then declares `__overflow` and `__uflow`
   protected, which `driver.visibility` refuses before any hidden-name
@@ -1008,8 +1029,11 @@ result still carries the note. So every allocated contribution of a
 noted input must be accounted for by its replayed pieces or by
 approved foreign bytes. The checked shared-object path
 (`Driver/CheckImage.lean`) is the precedent for the section checks, but
-it admits `.eh_frame` and `.eh_frame_hdr` from its recorded inputs as
-opaque bytes without attributing them to pieces. The linker builds the
+it admits a `.eh_frame` or `.eh_frame_hdr` row as opaque bytes without
+attributing it to pieces, when the row lies in a retained output
+section of the same name that the loader maps neither writable nor
+executable (a read-only `.eh_frame` mapped with the code under
+`-z noseparate-code` does not qualify). The linker builds the
 image's call-frame sections from every input's CFI, so they are not
 any one object's bytes. MUSL-6 states the rule for them: each
 relocatable input's CFI records are accounted to that input, and the
@@ -1355,7 +1379,7 @@ foreign reference to a checked strong hidden definition, such as
 Recommended: (a1).
 
 **Q3. `long double` inside ordinary stdio, stdlib and the suite (3.5,
-3.7).** Seven musl units use `long double` internally: `floatscan.c`,
+3.7).** Seven musl units are affected (six use `long double` behind ordinary entry points; `strtod_l.c` only in the excluded `strtold_l`): `floatscan.c`,
 `strtod.c`, `wcstod.c`, `strtod_l.c`, `vfprintf.c`, `vfwprintf.c` and
 `vfscanf.c`. libc-test's `mtest.o` and API probes mix it in too.
 * (L1) Omit them as `long double` code. Tests lost: every test that
@@ -1371,9 +1395,10 @@ Recommended: (a1).
   the `double` one (without that, every unit that classifies a `double`
   is refused). It also changes the public `<tgmath.h>`: it removes the
   `long double` selection and result-type machinery and the
-  type-generic `nexttoward`; and it changes the wide bridges
-  (`vfwprintf.c`, `vfwscanf.c`) so that `double` conversions do not go
-  through `L`. Plus a recorded patch to libc-test that moves the `long
+  type-generic `nexttoward`; and it changes `vfwprintf.c`, which
+  generates an `L` format for an ordinary `double`, and removes
+  `vfwscanf.c`'s excluded capital-`L` path (its `double *` conversion
+  already forwards with `l`; its `va_arg` mismatches are O8's). Plus a recorded patch to libc-test that moves the `long
   double` helpers and probes into units of their own, including
   `api/tgmath.c`'s `nexttoward` probe, which has `double` operands but
   fails with `#error` without the macro. Tests lost: those of the
@@ -1433,7 +1458,17 @@ source.
 only of an external target, and musl's startup, exit and cancellation paths
 alias statics.
 * (a) A TRUSTED widening of `Linked.AliasOK`, with the intake and
-  checked linking, to internal-linkage targets. Tests lost: none.
+  checked linking, to internal-linkage targets. `aliasable` and the
+  shadowing conjunct are stated for external targets (section 8.1), so
+  the widened predicate identifies an internal target by its defining
+  unit and symbol (the alias's own unit): that unit defines it (a
+  body, or an object definition), not itself an alias and not dropped,
+  and the shadowing conjunct is not applied to that unit, since other
+  units' identifiers of the same spelling are distinct entities (C17
+  6.2.2p3); the alias's own conjuncts (external linkage, no section,
+  `strongCount`, not `main`, the declaration-based shadowing in the
+  other units) stay. O5 checks every alias against it. Tests lost:
+  none.
 * (b) A recorded patch to musl that gives each target (inventory O5)
   external linkage under a hidden reserved name. Tests lost: none, but
   it patches many files and adds symbols to Q2's set.
@@ -1514,15 +1549,15 @@ musl and the profile's configuration.
 | K8 | the outbound variadic call of the foreign `__clone`, with a stack argument and a callback | `src/thread/pthread_create.c`, `src/linux/clone.c`, `src/thread/x86_64/clone.s` | an outbound variadic stack-argument ABI slice and `fn-ptr`; `varargs-defs` for `clone.c` |
 | K9 | mapping changes beyond a fresh read-write `mmap` and a whole `munmap` | `src/mman/mmap.c`, `src/thread/pthread_create.c` (the `PROT_NONE` guard), `src/malloc/mallocng/malloc.c` (`mprotect`), `src/malloc/mallocng/realloc.c` (`mremap`), `VerifiedCCSpec/C/Env.lean` | MUSL-4 (O6) |
 | K10 | `main` called through an incompatible type | `src/env/__libc_start_main.c` | MUSL-6 |
-| K11 | the address semantics of the init, fini and `_DYNAMIC` boundary symbols | `src/env/__libc_start_main.c`, `src/exit/exit.c`, `src/env/__init_tls.c`, `VerifiedCCSpec/Target/X64/Open.lean` (`declsFit`), and the trusted source-link gates in `VerifiedCCSpec/C/LinkAttrs.lean`, which apply because the musl link is not plain (weak and alias attributes): `Linked.ResolveOK.ldRefs` (`ldRefOK` on every external declaration, used or not, which rejects `_DYNAMIC`, in `ldAssigned`, and init and fini bounds without a qualifying definition), `ResolveOK.ldEnv` (which forbids recording a retained, referenced `_DYNAMIC` as undefined) `C.Linked.WF.visDef` and `C.Linked.ResolveOK.visDef` (both for `__init_tls.c`'s live hidden declaration, which has no checked definition). The disposition covers all four, with the retained unresolved reference accepted at both source-link stages, or a recorded patch removes the declaration and its reference from the static build. The stock static link, where the weak `_DYNAMIC` is undefined, is a test that distinguishes a retained unresolved weak reference from a fixture that erased it | MUSL-6 (both the source rule and target placement) |
-| K12 | the `__cp_*` code labels declared as one-byte data objects: `__cp_begin` and `__cp_end` compared as integers, `__cp_cancel`'s address stored into the saved PC | `src/thread/pthread_cancel.c`, `src/thread/x86_64/syscall_cp.s` | MUSL-4 |
+| K11 | the address semantics of the init, fini and `_DYNAMIC` boundary symbols | `src/env/__libc_start_main.c`, `src/exit/exit.c`, `src/env/__init_tls.c`, `VerifiedCCSpec/Target/X64/Open.lean` (`declsFit`: the coincident start and end of an empty array cannot be two disjoint pointer-sized declared objects), and the trusted source-link gates in `VerifiedCCSpec/C/LinkAttrs.lean`, each with its own antecedent (section 8.1): `Linked.ResolveOK.ldRefs`, which applies because the musl link is not plain (`ldRefOK` on every external declaration, used or not, which rejects `_DYNAMIC`, in `ldAssigned`, and init and fini bounds without a qualifying definition), `ResolveOK.ldEnv` (unguarded, over body uses only: it forbids recording a used `_DYNAMIC` as undefined) `C.Linked.WF.visDef` and `C.Linked.ResolveOK.visDef` (both unguarded, both for `__init_tls.c`'s live hidden declaration, which has no checked definition). The disposition covers all four, with the retained unresolved reference accepted at both source-link stages, or a recorded patch removes the declaration and its reference from the static build. The stock static link, where the weak `_DYNAMIC` is undefined, is a test that distinguishes a retained unresolved weak reference from a fixture that erased it | MUSL-6 (both the source rule and target placement) |
+| K12 | the `__cp_*` code labels declared as one-byte data objects: `__cp_begin` and `__cp_end` compared as integers, `__cp_cancel`'s address stored into the saved PC | `src/thread/pthread_cancel.c`, `src/thread/x86_64/syscall_cp.s`, `VerifiedCCSpec/Target/X64/Open.lean` (`declsFit`: a declared object must lie in a foreign non-text piece, which a label in `.text` does not) | MUSL-4 |
 | K13 | the suite's baseline failures against a gcc-built musl | the reference run | MUSL-7, Kim for each failure |
 | K14 | `C.Linked.ResolveOK.asmPlain` requires `Linked.plain` for a unit with a nonempty assembly template | `VerifiedCCSpec/C/LinkAttrs.lean`, `src/thread/__syscall_cp.c` | milestone 9's slice (TRUSTED), under (A2) |
 | K15 | the handoff of the kernel's initial stack (arguments, environment, auxiliary vector) and of the storage reached through it (`AT_PHDR`'s program headers) to checked code | `crt/crt1.c`, `src/env/__libc_start_main.c`, `src/env/__init_tls.c`, `VerifiedCCSpec/C/Env.lean` (`EnvSpec.imageArea`), `VerifiedCC/Target/Elf.lean` | MUSL-6 |
 | K16 | gcc-built tests that set modes or flags and then reach checked library code in the default-mode profile | the floating-environment tests | MUSL-7, Kim for each failure |
 | K17 | musl's own thread and TLS runtime under the concurrent theorem | `src/thread/x86_64/__set_thread_area.s`, `src/thread/pthread_create.c`, `src/env/__init_tls.c` | a follow-on design after milestone 10 |
 | K18 | duplicate member names in the stock `libc.a` (`clone.o`, `free.o`, `realloc.o`) | `Makefile` (the archive rule), `Driver/UnitRecord.lean` (`memberRecords`) | MUSL-6 |
-| K19 | startup's writes before `main` (`__init_libc`, init-array callbacks) and the initial source state | `src/env/__libc_start_main.c`, `docs/TRUST.md` (the initial-memory premise) | MUSL-6 |
+| K19 | startup's writes before `main` (`__init_libc`, init-array callbacks) and the initial source state: `Bridge.InitRel` holds the globals at their declared initialisers and the startup contract lets foreign startup make no change the units see, so a constructor that sets a checked global cannot be met by changing its initial value; the routes are checked startup in the open trace or a new initialisation relation | `src/env/__libc_start_main.c`, `docs/TRUST.md` (*The initial memory*, the startup initialisers) | MUSL-6 |
 | K20 | `__get_tp`'s read of `%fs:0` (the descriptor's self-word, with no memory operand or `"memory"` clobber) in sequential code under (A2), which every `errno` reaches through `__errno_location` or the internal `___errno_location` | `arch/x86_64/pthread_arch.h`, `src/env/__init_tls.c` (the state startup leaves), `VerifiedCCSpec/C/Asm.lean` (`AsmAccess`) | milestone 9's slice under (A2): a read rule and the handoff from startup, or a patch that gives the access a memory operand, or runs that reach it classed outside the evidence; a post-startup `errno` access is the test |
 | K21 | `a_store`'s `lock; orl $0,(%rsp)`, an access to the machine stack word that no operand names | `arch/x86_64/atomic_arch.h`, `src/thread/pthread_spin_unlock.c`, `VerifiedCCSpec/C/Asm.lean` (`AsmAccess`) | milestone 9's slice under (A2); a single-threaded lock and unlock that asserts the `a_store` template (or its replacement) ran is the test |
 | K22 | indeterminate bytes (padding) through the generic `memcpy`'s shift-and-merge path for an unaligned destination, and through the in-bounds word scans of `memchr` and `memccpy`, and `calloc`'s word test of fresh memory for zero (`mal0_clear`, through a `__may_alias__` `uint64_t`) | `src/string/memcpy.c`, `src/string/memmove.c`, `src/string/memchr.c`, `src/string/memccpy.c`, `src/malloc/calloc.c`, `docs/C-SEMANTICS.md` | MUSL-6: a semantic or source fix, an intake refusal that keeps the case out (with its code and a test), or an explicit "blocking" follow-up under decision 72's procedure (`docs/C-SEMANTICS.md`); recording the limitation alone is not enough |
@@ -1535,9 +1570,9 @@ musl and the profile's configuration.
 | O2 | every selected musl unit with a retained `long double` type, conversion or constant (other unsupported operations, such as `csqrt.c`'s retained `double complex` arithmetic, are reconciled by comparing the census with the intake's retained refusals, each with a disposition) | a pre-admission AST census of each selected unit (a census mode MUSL-3 adds, with the profile's preprocessing and retention rules, since `-fvcc-ast-record=` writes only after a successful compile, so a unit refused for `long double` would leave none), walked for retained `long double` types, conversions and constants (so `1.0L` counts and a header declaration the unit never uses does not), before and after the patches | a unit missing from the census (elaboration failures are recorded separately, each with a disposition), a hit with no disposition (omitted or patched), or a patched unit with a hit |
 | O3 | every selected unit that reaches inline assembly | candidates from a lexical scan of the preprocessed units for `asm`, `__asm` and `__asm__`, then confirmed against the unit as the intake retains it, file-scope assembly included (the template `crt1.c` inherits from `crt_arch.h`), each hit classed as an assembler label, a register declaration or an assembly statement. musl's include roots are passed with `-I`, so the frontend treats them as user headers, and `Slice.prune` prunes unused definitions only from system headers: `syscall_ret.c` therefore counts, since it retains the inline `__syscallN` bodies it never calls, and a direct-call reachability filter would lose such hits. Any change to header classification or pruning is MUSL-1's to state | a confirmed hit before the patch with no disposition (foreign, patched, or awaiting milestone 9), or a hit after the patch not covered by the selected route, with a control that leaves one retained asm body in an otherwise patched unit |
 | O4 | every selected unit under `#pragma STDC FENV_ACCESS ON` | the same preprocessed units (the pragma survives preprocessing) | a unit with the pragma that has no disposition |
-| O5 | every alias whose target has internal linkage | the `alias` attributes in each selected unit's elaborated declarations, with the target's linkage in that unit, then checked against the reference build's ELF placement (same section and value) | an alias that fails any conjunct of `Linked.AliasOK` other than the target's linkage (external alias, no section, and for a kept alias: `t ≠ s`, an aliasable target that is not itself an alias, at most one strong definition, not `main`, no shadowing identifier; section 8.1), an alias of an internal target missing from the alias list in MUSL-3's checked-in manifest (which Q6's ruling applies to), or one whose ELF placement disagrees |
+| O5 | every alias whose target has internal linkage | the `alias` attributes in each selected unit's elaborated declarations, with the target's linkage in that unit, then checked against the reference build's ELF placement (same section and value) | an alias that fails Q6 (a)'s widened predicate (below) or, for an external target, `Linked.AliasOK` as it stands (section 8.1), an alias of an internal target missing from the alias list in MUSL-3's checked-in manifest (which Q6's ruling applies to), or one whose ELF placement disagrees |
 | O6 | the effects of every system call a selected unit or assembly source makes | each concrete caller's system-call number, followed through the selected forwarding path (`sccp` forwards `nr`; `__syscall_cp_asm` takes it in `%rsi`; the socket dispatcher forwards `sys`; socket wrappers form it by `SYS_##nm`), the assembly sources' `syscall` instructions with the number they load, and the runtime-number entry points (`syscall()`, outside the evidence, 3.5), against `arch/x86_64/bits/syscall.h.in` | a call whose recorded effects disagree with an independent, reviewed per-operation effects specification (reads, writes, I/O, machine state, thread or process creation, process replacement, no return, control transfer, each with the arguments it depends on, nested buffers such as `readv`'s `iovec` destinations and argument-dependent modes included; the syscall-number header gives numbers, not effects), with a regression that deletes one required effect from an otherwise populated entry, or a point where the number stays dynamic with no disposition (a checked dispatch or outside the evidence) |
-| O7 | every libc-test compile target and link input, and its disposition | first an unfiltered census of the pinned suite's targets and dependencies (`make -n` of every target from a fresh tree at the pin, before the profile's omissions, with run-time prerequisites such as `dlopen_dso.so` on a test's `.err` target, which no link map shows), then an explicit mapping from each upstream target to the retained and omitted profile targets (Q3's split of `mtest.o` and the API probes into separate units makes targets with no upstream counterpart), a second census of the patched suite, and the profile's plan reconciled with both and with explicit omissions, build and run statuses, compared with its build log, both ways, including common objects, compile-only probes and helper executables; then, for each executable, its final link map's resolved inputs and omissions (not the direct undefined names, which miss what a selected member pulls in and include weak references that select nothing), and O2's census walk of each test unit, refused and gcc-assigned ones included; the gcc and `lean-cc` results of the API probes kept apart | a target or input missing from the record, an omitted target whose record does not name the exclusion, omission or ruling that covers it, a result not taken from the child's status or report, an API probe record without both compilers' results kept apart, a record entry with no target in the patched census or no upstream target in the mapping (a control accepts a declared split and rejects an unexplained extra target), a resolved input or hit with no disposition, or an `options.h` whose generation failed, whose dependency trace resolves `<unistd.h>` to anything but the installed musl header or reaches a root outside the approved ones, or whose option macros differ from musl's under the API feature settings; the host-header control must fail this same predicate |
+| O7 | every libc-test compile target and link input, and its disposition | first an unfiltered census of the pinned suite's evaluated Make target graph (the database `make -p` prints from a fresh tree at the pin, with the suite's generated target families expanded, so each direct prerequisite edge is recorded, run-time prerequisites such as `dlopen_dso.so` on a test's `.err` target and the edge from a `*-static.err` to its dynamic `.err` included, which neither a link map nor a dry run's transitive recipe list shows), with dry runs (`make -n`) used only to verify each target's recipe and flags (a control changes a dependency edge with the recipes unchanged), then an explicit mapping from each upstream target to the retained and omitted profile targets (Q3's split of `mtest.o` and the API probes into separate units makes targets with no upstream counterpart), a second census of the patched suite, and the profile's plan reconciled with both and with explicit omissions, build and run statuses, compared with its build log, both ways, including common objects, compile-only probes and helper executables; then, for each executable, its final link map's resolved inputs and omissions (not the direct undefined names, which miss what a selected member pulls in and include weak references that select nothing), and O2's census walk of each test unit, refused and gcc-assigned ones included; the gcc and `lean-cc` results of the API probes kept apart | a target or input missing from the record, a patched-census target or a build-log action missing from the record (a control deletes one half of a declared split), an omitted target whose record does not name the exclusion, omission or ruling that covers it, a result not taken from the child's status or report, an API probe record without both compilers' results kept apart, a record entry with no target in the patched census or no upstream target in the mapping (a control accepts a declared split and rejects an unexplained extra target), a resolved input or hit with no disposition, or an `options.h` whose generation failed (the preprocessor's, the filter's and the publication's statuses for the same invocation, captured separately, since the stock recipe pipes `cpp` into `awk` and then renames, so a control that emits the expected header and trace and then exits nonzero must fail), whose dependency trace resolves `<unistd.h>` to anything but the installed musl header or reaches a root outside the approved ones, or whose option macros differ from musl's under the API feature settings; the host-header control must fail this same predicate |
 | O8 | every `va_arg` in a selected unit whose fetched type can differ from the type a supported call passes: musl 1.2.5 has `va_arg` in 21 units (`fcntl.c`, `open.c`, `openat.c`, `semctl.c`, `ulimit.c`, `clone.c`, `prctl.c`, `ptrace.c`, `strfmon.c`, `ioctl.c`, `syscall.c`, `mremap.c`, `mq_open.c`, `execl.c`, `execle.c`, `execlp.c`, `vfprintf.c`, `vfscanf.c`, `vfwprintf.c`, `vfwscanf.c`, `sem_open.c`), each in scope | first every supported form, enumerated independently of the code from the interface's specification, each with its disposition and expected fetch sequence; then each selected unit's `va_arg` sites, with the forms that reach each, from the source and that specification (C17 and POSIX for the formatted I/O, POSIX's numbered `%n$` conversions and `*m$` widths and precisions and any retained musl extension included, POSIX and Linux for the request-dependent wrappers), the wide bridges' internal calls included (`vfwprintf.c` passes a `uintmax_t` to its generated `%jd`, and `vfwscanf.c` an `off_t *` to `%lln`; wide `%p` becomes a narrow `%jp` with an integer) | an enumerated form with no disposition or no expected fetch sequence, a `va_arg` site that no enumerated form reaches and has no disposition of its own, a site with no disposition (a typed patch, a foreign ABI boundary, or outside the evidence), or, under a typed patch, a supported form whose fetches disagree with the required fetch sequence of its path (not the count of arguments supplied: C17 7.21.6.1p2, 7.21.6.2p2, 7.29.2.1p2 and 7.29.2.2p2 allow surplus arguments, which are evaluated and ignored, as the wide scanner's own bridge supplies; early matching failure and positional traversal included) in order or promoted type, judged by `VaArgOK` and C17 7.16.1.1p2's exceptions (corresponding signed and unsigned types with a representable value, `void *` and character pointers); the request forms of `fcntl`, `ioctl`, `prctl` and `ptrace` come from the POSIX and Linux interfaces, not C17, each followed through the selected path; a mixed-type positional control (`sscanf("3 word", "%2$d %1$ms", &s, &n)`, asserting two assignments, `n == 3` and `s` holding `"word"`; the first conversion targets slot two, and a traversal from the start must pass slot one by its actual `char **` type); a valid surplus-argument call (`sscanf("7", "%d", &n, &unused)`) accepted; controls both delete a required fetch (`F_SETFD` left with none) and add an extra one (a fetch in an argument-free branch) |
 | O9 | every selected unit whose word-at-a-time path can load beyond the object a valid call passes | the GNU branches the frontend's predefined macros select in the units with a `__may_alias__` word type (in musl 1.2.5: `mbsrtowcs.c`, `memccpy.c`, `memchr.c`, `memcpy.c`, `memmove.c`, `memset.c`, `stpcpy.c`, `stpncpy.c`, `strchrnul.c`, `strlcpy.c`, `strlen.c`, and `calloc.c`, whose access is in bounds and is K22's), each word load with the bound it assumes; a musl caller that passes its own object (`mbsnrtowcs` and `mbstowcs` into `mbsrtowcs`, `strdup` into `strlen`) is covered by the callee path's disposition | a path with no disposition (bytewise branch, reviewed primitive or exclusion), a disposition that a post-patch check does not confirm, or an affected path with no fixture of its own that reaches it (for `mbsrtowcs`, a short aligned UTF-8 source with `dst == NULL` and with a destination of at least five elements, asserting defined source behaviour, C17 7.29.6.4.2p2 and p3) |
 
@@ -1549,45 +1584,53 @@ the merge base `cd4865425` and may drift; the name is authoritative.
 
 ### 8.1 Trusted premises and checks the design relies on
 
-| Premise or check | Source | What it requires, as the source says | Where this design uses it |
+Each row gives the premise's antecedent (when it applies), the set it
+reads, and what it requires.
+
+| Premise or check | Source | Applies when, reads, requires | Where this design uses it |
 |---|---|---|---|
-| `C.Linked.ResolveOK` | `VerifiedCCSpec/C/LinkAttrs.lean:1269` | the resolver's structure; the fields below | 3.2, 3.4, 3.5, K1, K2, K11, K14 |
-| `ResolveOK.visDef` (`Linked.visOK`) | `LinkAttrs.lean:1365`, `:1239` | every external symbol a unit gives a non-default visibility (hidden or protected) and refers to through `liveUsedSyms` or `liveTypedRefs` (`:777`, `:839`) has a definition among the link's units (`anyDef`) | 3.2, Q2 (a2), K2, K11, O1 |
-| `WF.visDef` (`CLinkCheck.visDefB`) | `VerifiedCCSpec/C/Program.lean:596`; `Driver/CLinkCheck.lean:822` | an external symbol with a hidden declaration its unit uses (`Linked.unitUses`, `Program.lean:437`) has an object or function definition in some unit; existence, weak included, not selection | 3.2, Q2, K11, O1 |
-| `ResolveOK.objAlias`, `funAlias` (`Linked.AliasOK`) | `LinkAttrs.lean:1312`, `:1315`, `:1123` | an alias has external linkage and no section; if kept (not `dropped`): `t ≠ s`, the target has external linkage in the unit, is aliasable and not itself an alias, `strongCount s ≤ 1`, `s ≠ "main"`, and no referring unit has its own identifier `t` | 3.4, Q6, K1, O5 |
+| `C.Linked.ResolveOK` | `VerifiedCCSpec/C/LinkAttrs.lean:1269` | the resolver's structure, over the original units; the fields below | 3.2, 3.4, 3.5, K1, K2, K11, K14 |
+| `ResolveOK.visDef` (`Linked.visOK`) | `LinkAttrs.lean:1365`, `:1239`; `nonDefaultVis` `:1062`; `anyDef` `:352` | always (no `plain` guard). For each global and function of a unit that is not inert (`inertObj`, `inertFun`), has an explicit visibility other than default (hidden, protected or internal), external linkage, and is in the unit's `liveUsedSyms ++ liveTypedRefs` (`:777`, `:839`): `L.anyDef`, a definition in some unit, weak included and an alias counting as one (`defsExt`, `:1096`) | 3.2, Q2 (a2), K2, K11, O1 |
+| `WF.visDef` (`CLinkCheck.visDefB`) | `VerifiedCCSpec/C/Program.lean:596`; `Driver/CLinkCheck.lean:822`; `funDefs` `Program.lean:320` | for an external symbol with a hidden declaration its unit uses (`Linked.unitUses`, `Program.lean:437`): `objDefs` or `funDefs` nonempty, where `funDefs` needs a body under that symbol, so a weak alias without a body of its own does not count; it is a field of `Linked.WF` of the link the semantics runs, which after resolution (`resolveWith`) may have erased or rewritten a declaration | 3.2, Q2, K11, O1 |
+| `ResolveOK.objAlias`, `funAlias` (`Linked.AliasOK`) | `LinkAttrs.lean:1312`, `:1315`, `:1123`; `aliasable` `:1099` | for every alias: external linkage and no section. For a kept one (not `dropped`): `t ≠ s`; `t` has external linkage in the alias's unit; `aliasable` (that unit defines `t` with external linkage, a function with an external definition, not itself an alias, not dropped); `aliasOf? t = none`; `strongCount s ≤ 1`; `s ≠ "main"`; and every unit with an external *declaration* of `s` (used or not) declares `t` externally or not at all | 3.4, Q6, K1, O5 |
 | `ResolveOK.weakRefs` | `LinkAttrs.lean:1342` | a live reference to a symbol the environment leaves null is declared weak | 3.4 (weak references) |
-| `ResolveOK.noBounds` (`Linked.boundsFree`) | `LinkAttrs.lean:1347`, `:960` | no live reference to a section bound `__start_S`/`__stop_S` of the units; musl uses none | none needed |
+| `ResolveOK.noBounds` (`boundsFree`, `boundRef`) | `LinkAttrs.lean:1347`, `:960`, `:955` | always. No live use or typed-initialiser reference to an external name that is a section bound of some unit (`boundSyms`) unless a unit defines it (`anyDef`) or the environment strongly does (`LE.overrides`); musl uses none | none needed |
 | `ResolveOK.asmPlain` (`Linked.plain`) | `LinkAttrs.lean:1357`, `:861`; `asmTemplates` `:1032` | if any unit has a nonempty template, the link is plain: every global and function has no attributes (or is inert and not an alias), no common symbol, no inline-only definition | 3.5 (A2), K14 |
-| `ResolveOK.symSpell`, `ldAssign`, `ldRefs` | `LinkAttrs.lean:1529`, `:1537`, `:1551` | only when the link is not plain: symbols spelt as GNU as names them; no entity named in `ldAssigned` (`:1195`); `ldRefOK` (`:1221`) on every external declaration, used or not: never an `ldAssigned` name (`_DYNAMIC` among them), an `ldProvided` name (`__init_array_start` and the rest) only if a unit or the environment strongly defines it | K11 |
-| `ResolveOK.ldEnv` (`Linked.LdEnvOK`) | `LinkAttrs.lean:1544`, `:1210` | a used, undefined `ldAssigned` or `ldProvided` name is not left undefined by the environment | K11 |
-| `ImageCheck.visProblems` | `VerifiedCC/Target/ImageCheck.lean:1106`, called at `:1240` with `f.isShared`, `localised`, `f.isDynamic` | in order: hidden library name `hiddenCallTarget` (`:1128`); global winner: non-global bind `hiddenUndefined` (`:1131`), no strong checked hidden definition (`hiddenDefs`, `:1114`) `hiddenByReference` (`:1132`), visibility mismatch `visibility` (`:1133`); local only: shared `hiddenLocalized` (`:1139`), no strong checked definition `hiddenByReference` (`:1140`), a localised candidate with protected or internal visibility `visibility` (`:1148`), else `hiddenLocalUnwitnessed` (`:1149`); none `hiddenUndefined` (`:1150`) | 3.2, K5 |
-| `definedSymbols`, `rawSymbols` | `VerifiedCC/Target/Elf.lean:1039`, `:2286` (static executables' locals not read, `:2310`) | the check sees locals; only `rawSymbols` supplies localised candidates | 3.2 |
-| `CUnit.unitOfObj`, `CUnit.hiddenLibrarySymbol` | `Driver/CUnit.lean:712`, `:149` | the image check's units are the emitted objects' nonlocal symbols; the post-emission refusal of a hidden library name | 3.2, MUSL-5 |
-| `driver.hidden-library` | `Driver/Frontend.lean:1151`, `Driver/Refusal.lean:59` | an explicitly hidden external declaration of a library or reserved name is refused before the intake | 3.2 |
+| `ResolveOK.symSpell`, `ldAssign`, `ldRefs` | `LinkAttrs.lean:1529`, `:1537`, `:1551`; `ldRefOK` `:1221` | only when the link is not plain. `symSpell`: every symbol spelt as GNU as names it. `ldAssign`: no entity named in `ldAssigned` (`:1195`). `ldRefs`: for every external global and function, declarations included, used or not, `ldRefOK`: false for an `ldAssigned` name (`_DYNAMIC` among them); for an `ldProvided` name (`__init_array_start` and the rest), a unit's definition or a strong environment one; for `__start_`/`__stop_` names, that or a bound of a section of the units; otherwise true | K11 |
+| `ResolveOK.ldEnv` (`Linked.LdEnvOK`) | `LinkAttrs.lean:1544`, `:1210`; `usedExt` `:1041` | always (no `plain` guard). For an `ldAssigned` or `ldProvided` name that a unit's body uses (`usedExt`: `liveUsedSyms` only, not typed initialisers) and no unit defines: the environment does not leave it undefined | K11 |
+| `ImageCheck.visProblems` | `VerifiedCC/Target/ImageCheck.lean:1106`, called at `:1240` with `f.isShared`, `localised`, `f.isDynamic` | over our components' strong definitions and our units' hidden names, in order: a hidden library name `hiddenCallTarget` (`:1128`). A global winner: non-global bind `hiddenUndefined` (`:1131`); hidden with no strong checked hidden definition (`hiddenDefs`, `:1114`) `hiddenByReference` (`:1132`); otherwise passes if its visibility is the wanted one, else `visibility` (`:1133`). Only a local one: shared `hiddenLocalized` (`:1139`); no strong checked hidden definition `hiddenByReference` (`:1140`); a localised candidate passes with hidden or default visibility and gets `visibility` otherwise (`:1148`); a local that is not a candidate `hiddenLocalUnwitnessed` (`:1149`). None: `hiddenUndefined` (`:1150`); a default name not found passes, or is `defaultLocalized` if localised | 3.2, K5 |
+| `definedSymbols`, `rawSymbols` | `VerifiedCC/Target/Elf.lean:1039`, `:2286` (a static executable's locals not read, `:2310`) | the check finds locals through `definedSymbols`; only `rawSymbols` supplies localised candidates, none in a static executable | 3.2 |
+| `CUnit.unitOfObj`, `CUnit.hiddenLibrarySymbol` | `Driver/CUnit.lean:712`, `:149` | `unitOfObj` builds the image check's unit from an emitted object (pieces, definitions, and the nonlocal hidden symbols as its `hidden` field, among others); `hiddenLibrarySymbol` is the post-emission refusal of a hidden library name | 3.2, MUSL-5 |
+| `driver.hidden-library`, `driver.visibility` | `Driver/Frontend.lean:1151`, `:1129`; `Driver/Refusal.lean:59` | an explicitly hidden external declaration of a library or reserved name is refused before the intake; the visibility scan runs first, unless a placement, query or noreturn refusal is already pending | 3.2, K4 |
 | `VisAttr.asmLabels` | `Driver/VisAttr.lean:332` | counts an explicit register variable (`register long r10 __asm__("r10")`) as an assembler label | K4 |
-| `memberRecords` | `Driver/UnitRecord.lean:1436` | refuses an ambiguous member name in an archive with records | K18 |
+| `memberRecords` | `Driver/UnitRecord.lean:1436` | refuses an ambiguous member name in an archive that has records | K18 |
 | `hostCpp`, `uncheckedReason` | `Driver/Build.lean:242`, `:1834` | ordinary `-E` runs the host's `cpp`; the hosted `-static` exemption | 3.1, MUSL-2, 3.7 |
-| `Open.declsFit`, `Ops.alloc` | `VerifiedCCSpec/Target/X64/Open.lean:784`, `:448` | declarations placed in the image; an allocation is of present, writable bytes | K9, K11 |
+| `Open.declsFit` | `VerifiedCCSpec/Target/X64/Open.lean:784` | each declared object `(l, n, al)`: positive alignment, an address that is a multiple of it, its extent `[a, a+n)` inside a foreign non-text piece, a non-function symbol of that name; the declared objects' extents pairwise disjoint; each external function name at a label of a foreign text piece, with a function symbol; each recorded alignment met; every name our units mention has an address. So the coincident start and end of an empty init array cannot be two disjoint pointer-sized objects, and `__cp_begin` in `.text` cannot be a `char[1]` object | K11, K12 |
+| `Ops.alloc` | `Open.lean:448` | an allocation is of present bytes, none read-only in the image | K9 |
+| `LinkError.arity`, `SigCovered` | `VerifiedCCSpec/Target/X64/Link.lean:276`; `VerifiedCCSpec/C/AbiDomain.lean:153` | a winning foreign definition whose fixed INTEGER-parameter arity (`SymDef.arity`) exceeds six is refused, whether or not a checked call names it; `SigCovered .outbound` admits a variadic outbound call only within the ABI domain | 3.5 (arity), K8 |
 | `EnvSpec.imageArea` | `VerifiedCCSpec/C/Env.lean:850` | the executable's stack and unrevealed blocks are the image's area, not foreign allocations | K15 |
-| `AsmContract.allowed` | `VerifiedCCSpec/C/Env.lean:760` | the assembly contract's permitted events (#699 extends it) | section 4 (A2) |
-| `AsmAccess`, `asmKill`, `AsmOps.read` | `VerifiedCCSpec/C/Asm.lean:119`, `:93`, `:147` | an access is inside an operand's region, or with `"memory"` inside a live shared object; write-only memory outputs are made `.undef` unless a memory input or read-write output covers them; a read of an indeterminate byte admits any value | K20, K21, K23 |
+| `AsmContract.allowed` | `VerifiedCCSpec/C/Env.lean:807` | the assembly contract's permitted responses (#699 extends it) | section 4 (A2) |
+| `AsmAccess`, `asmKill`, `AsmOps.read` | `VerifiedCCSpec/C/Asm.lean:119`, `:93`, `:147` | an access is either inside an operand's region of a live, placed block (for a write, an output's, `writable`), or, with `"memory"`, inside a live object shared with the environment (for a write, `isWritable`); `asmKill` makes write-only memory outputs `.undef` unless a memory input or read-write output covers them; a read of an indeterminate byte admits any value | K20, K21, K23 |
 | `Mem.Resolve`, `Mem.Decode.indet` | `VerifiedCCSpec/C/Mem.lean:701`, `:857` | a load fits in its object; a mixed or indeterminate integer load decodes as indeterminate | K22, K24 |
 | `VaArgOK`, `ExtVarAggs`, `Slice.checkVaArgs` | `VerifiedCCSpec/C/Varargs.lean:332`; `VerifiedCCSpec/C/Step.lean:938`; `VerifiedCCSpec/Frontend/Slice.lean:1791` | the fetched type matches the passed one up to 7.16.1.1p2's exceptions; aggregate variadic arguments to foreign calls excluded; the caller's variadic arguments checked at intake | 3.5, O8, section 4 |
 | `Slice.prune` | `VerifiedCCSpec/Frontend/Slice.lean:4833` | prunes unused definitions of system headers only (`sys`) | O3 |
 | `Red.memcpy` | `VerifiedCCSpec/C/Expr.lean:1330` | the builtin copy keeps bytes, pointer fragments included | 3.3, K6 |
-| `MainDef`, the `boot` step | `VerifiedCCSpec/C/Closed.lean:79`, `:103` | the closed model's startup calls `int main(void)` found by name | K10 |
-| `CheckImage` CFI admission | `Driver/CheckImage.lean:409` | `.eh_frame` from recorded inputs admitted as opaque bytes | 3.7, MUSL-6 |
+| `MainDef`, `mainArgs`, the `boot` step | `VerifiedCCSpec/C/Closed.lean:79`, `:88`, `:103` | the closed model boots `main` with no parameters (an empty list, prototyped or not) or `ArgvParams`, passing `argc` and `argv` in the latter case; the freestanding driver's checked link requires `int main(void)` (`docs/TRUST.md`, *Startup*) and the closed target corollary has its own restriction, both narrower than `MainDef` | K10 |
+| `Bridge.InitRel` and the startup contract | `docs/TRUST.md` (*The initial memory*, `Bridge.lean:54–149`; the startup initialisers paragraph) | the initial source globals hold their declared initialisers, and foreign startup code (`DT_INIT`, `DT_INIT_ARRAY`) makes no change the units see before `main`; a constructor that changes a checked global from 0 to 1 cannot be accommodated by giving the global the initial value 1 | K19 |
+| `CheckImage` CFI admission | `Driver/CheckImage.lean:409` | a `.eh_frame` or `.eh_frame_hdr` row is admitted as opaque foreign bytes only if it lies in a retained output section of the same name that the loader maps file-backed, neither writable nor executable (with `-z noseparate-code` a read-only `.eh_frame` mapped with the code does not qualify) | 3.7, MUSL-6 |
 
 Each K entry's owner and gates, as checked against the rows above:
 K1 `AliasOK` (Q6, `attributes`); K2 the three visibility rules and
-`driver.hidden-library` (the owners in its row); K4 `asmLabels`; K5
-`visProblems`' `:1131` and `:1132`; K6 `Red.memcpy` and `Mem.Decode`;
-K9 `Ops.alloc`; K10 `MainDef`; K11 `declsFit`, `ldRefs`, `ldEnv`, both
-`visDef`s; K14 `asmPlain` and `plain`; K15 `imageArea`; K18
-`memberRecords`; K20, K21 and K23 `AsmAccess` and `asmKill`; K22
-`Mem.Decode.indet`; K24 `Mem.Resolve`. K3, K7, K8, K12, K13, K16, K17
-and K19 name no trusted premise of their own beyond those of the PRs
-and documents in their rows.
+`driver.hidden-library` (the owners in its row); K4 `asmLabels` and
+`driver.visibility`; K5 `visProblems`' `:1131` and `:1132`; K6
+`Red.memcpy` and `Mem.Decode`; K8 `LinkError.arity` and `SigCovered`;
+K9 `Ops.alloc`; K10 `MainDef`; K11 `declsFit`, `ldRefs` (non-plain
+only), `ldEnv` and both `visDef`s (unguarded); K12 `declsFit`; K14
+`asmPlain` and `plain`; K15 `imageArea`; K18 `memberRecords`; K19
+`Bridge.InitRel` and the startup contract; K20, K21 and K23 `AsmAccess`
+and `asmKill`; K22 `Mem.Decode.indet`; K24 `Mem.Resolve`. K3, K7, K13,
+K16 and K17 name no trusted premise of their own beyond those of the
+PRs and documents in their rows.
 
 ### 8.2 The acceptance conjuncts of O7, O8 and O9
 
@@ -1595,14 +1638,15 @@ Each inventory fails if any conjunct fails.
 
 | | Conjunct (fails on) | Evidence it is checked against |
 |---|---|---|
-| O7 | a census target or input missing from the record | the unfiltered `make -n` census of a fresh tree at the pin, run-time prerequisites included |
+| O7 | a census target or input missing from the record | the evaluated Make target graph (`make -p` database) of a fresh tree at the pin, generated families expanded and direct edges recorded, run-time prerequisites included; dry runs verify recipes and flags; an edge-change control with identical recipes |
+| O7 | a patched-census target or a build-log action missing from the record | the patched census and the build log; a control that deletes one half of a declared split |
 | O7 | a record entry with no target in the patched census, or no upstream target in the mapping | the patched census and the upstream-to-profile mapping; a declared-split control (accepted) and an extra-target control (refused) |
 | O7 | an omitted target whose record names no covering exclusion, omission or ruling | the manifest's dispositions and Kim's rulings |
 | O7 | a resolved link input with no disposition | each executable's final link map |
 | O7 | an O2 hit in a test unit with no disposition | O2's census of every test unit, refused and gcc-assigned ones included |
 | O7 | a result not taken from the child's status or report | the per-test reports; forced failed compile, link and run, and an empty report with no execution |
 | O7 | an API probe record without both compilers' results kept apart | the gcc and `lean-cc` probe logs |
-| O7 | an `options.h` whose generation failed, whose trace resolves `<unistd.h>` outside the installed musl header or reaches an unapproved root, or whose option macros differ from musl's | the generator's dependency trace and the generated header; the host-header control fails the same predicate |
+| O7 | an `options.h` whose generation failed (the preprocessor's, filter's and publication's statuses captured separately), whose trace resolves `<unistd.h>` outside the installed musl header or reaches an unapproved root, or whose option macros differ from musl's | the generator's statuses, dependency trace and generated header; a control that emits the expected header and trace and exits nonzero, and the host-header control, each fail it |
 | O8 | an enumerated form with no disposition or no expected fetch sequence | the forms enumerated from C17, POSIX and Linux, independently of the code |
 | O8 | a `va_arg` site no enumerated form reaches and with no disposition | the 21 units' `va_arg` sites |
 | O8 | a site with no disposition | the same sites |
