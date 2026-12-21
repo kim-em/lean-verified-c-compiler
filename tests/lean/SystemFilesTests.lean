@@ -48,6 +48,14 @@ def record (evs : Array Pinned.Event) : Pinned.Record :=
 theorem quoted_fallback_system :
     SystemFiles.systemFiles manifest (record #[find "h.h" true (some "src/") "sys/h.h"]) =
       ["sys/h.h"] := by decide +kernel
+-- A frontend header, found under the frontend's system root, is named as
+-- locations name it (`presumedName`, #290), and its lookup spelling is not
+-- system.
+theorem frontend_presumed_name :
+    SystemFiles.systemFiles manifest (record #[find "h.h" false none "frontend/h.h"]) =
+      ["<cfrontend-include>/h.h"] := by decide +kernel
+example : SystemFiles.isSystem manifest (record #[find "h.h" false none "frontend/h.h"]) "frontend/h.h" = false := by
+  decide +kernel
 
 -- A system file with the primary file's identity is kept (user).
 theorem main_identity_veto :

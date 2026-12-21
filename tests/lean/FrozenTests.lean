@@ -472,12 +472,57 @@ def bitsEnum (w : Nat) : Option Ast.Program :=
 -- elaboration never gives, and which the pruning would remove) is
 -- refused by its diagnostic.
 def sysEvents : Array Pinned.Event := #[.query (.find "#include" "h.h" false none 0 (some "frontend/h.h"))]
-def sysSrc : String := "#line 1 \"frontend/h.h\"\nstatic int g(int x) { return x; }\n#line 3 \"src/m.c\"\nint f(int x) { return x; }\n"
+-- A pinned run names the frontend's header found at `frontend/h.h` as
+-- `<cfrontend-include>/h.h` (`SystemFiles.presumedName`, #290), so the
+-- source's markers do too.
+def sysSrc : String := "#line 1 \"<cfrontend-include>/h.h\"\nstatic int g(int x) { return x; }\n#line 3 \"src/m.c\"\nint f(int x) { return x; }\n"
 def compileProgram' (p : Ast.Program) : Except String Frozen.Output :=
   Frozen.compile { program := p, manifest := plainManifest, package := "p",
                    record := { manifest := plainManifest.digest, main := "src/m.c", events := sysEvents } } { pie := 2 }
 -- (Without the duplicate, the pruning removes `g`.)
 #guard ((compileSrc "c17" sysSrc (events := sysEvents)).toOption.map (·.unit.functions.map (·.name))) == some #["f"]
+-- A location spelled as the lookup path, `frontend/h.h`, is not the
+-- frontend's header as a pinned run names it, so `g` there is user and kept.
+#guard ((compileSrc "c17" ("#line 1 \"frontend/h.h\"\nstatic int g(int x) { return x; }\n#line 3 \"src/m.c\"\nint f(int x) { return x; }\n")
+    (events := sysEvents)).toOption.map (·.unit.functions.map (·.name))) == some #["g", "f"]
+-- The frontend's own `<math.h>`, elaborated in a pinned environment
+-- (`Pinned.Manifest.env`, the frontend's headers under `frontend/`) over
+-- a system `<math.h>` that defines only the classification macros, for
+-- its `#include_next`: its locations are
+-- `<cfrontend-include>/math.h` (#290), and its unused static inline
+-- helpers (`__lean_cfront_isnan` and the rest, whose bodies the slice
+-- refuses: `#pragma STDC FENV_ACCESS ON`) are pruned as system ones, as
+-- the record's lookup of `frontend/math.h` through the frontend's system
+-- root makes them (`SystemFiles.presumedName`). The pinned run's record
+-- of the two lookups is written by hand.
+def mathManifest : Pinned.Manifest :=
+  { roots := #[{ name := "frontend", system := true, kind := .frontend },
+               { name := "sys", system := true, kind := .package "sys" },
+               { name := "src", kind := .package "src" }],
+    source := "src" }
+def mathRecord : Pinned.Record :=
+  { manifest := mathManifest.digest, main := "src/m.c",
+    events := #[.query (.find "#include" "math.h" false none 0 (some "frontend/math.h")),
+                .query (.find "#include_next" "math.h" false none 1 (some "sys/math.h"))] }
+def mathProgram : Option Ast.Program :=
+  let sysMath := "#define FP_NAN 0\n#define FP_INFINITE 1\n#define FP_ZERO 2\n#define FP_SUBNORMAL 3\n#define FP_NORMAL 4\n"
+  let env := { mathManifest.env with
+    files := ({} : Std.HashMap String FileEntry).insert "sys/math.h" { contents := sysMath.toUTF8 } }
+  (LeanCFrontend.elaborate env "#include <math.h>\nint f(int x) { return x; }\n" "src/m.c").toOption.map (·.program)
+-- The control: the frozen program has the helpers, at the presumed name.
+#guard (mathProgram.map fun p => p.functions.any fun g =>
+  g.name == "__lean_cfront_isnan" && g.loc.file == "<cfrontend-include>/math.h") == some true
+#guard VerifiedCC.Frontend.SystemFiles.systemFiles mathManifest mathRecord == ["<cfrontend-include>/math.h", "sys/math.h"]
+-- The intake prunes every helper with a body (the header's `extern`
+-- declarations of its long double comparisons stay, as declarations) and
+-- rejects nothing, by the specification's intake and by the driver's
+-- frozen compile.
+#guard (mathProgram.map fun p =>
+  let (q, rs) := VerifiedCC.Frontend.SystemFiles.intake mathManifest mathRecord p
+  ((q.functions.filter (·.body.isSome)).map (·.name), rs.size)) == some (#["f"], 0)
+#guard (mathProgram.bind fun p =>
+  (Frozen.compile { program := p, manifest := mathManifest, package := "p", record := mathRecord } { pie := 2 }).toOption.map
+    fun o => (o.unit.functions.filter (·.body.isSome)).map (·.name)) == some #["f"]
 #guard match LeanCFrontend.elaborate {} sysSrc "src/m.c" with
   | .ok e => match compileProgram' { e.program with functions := e.program.functions.filter (·.name == "g") ++ e.program.functions } with
     | .error m => (m.splitOn "the frontend's checker rejects the program").length == 2
@@ -488,7 +533,7 @@ def compileProgram' (p : Ast.Program) : Except String Frozen.Output :=
 -- refers to it in the typed initializer, which the flattened reference
 -- scan the pruning reads does not show, #503)
 -- is refused by the second diagnostic.
-#guard match compileSrc "c17" "#line 1 \"frontend/h.h\"\nstatic int hidden;\n#line 3 \"src/m.c\"\n_Bool b = &hidden;\n" (events := sysEvents) with
+#guard match compileSrc "c17" "#line 1 \"<cfrontend-include>/h.h\"\nstatic int hidden;\n#line 3 \"src/m.c\"\n_Bool b = &hidden;\n" (events := sysEvents) with
   | .error e => (e.splitOn "after pruning its system-header definitions the reference scan found unused").length == 2
   | .ok _ => false
 -- A manifest built in memory whose text does not read back as itself (the

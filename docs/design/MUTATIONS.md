@@ -7897,6 +7897,7 @@ registered mutation names.
 | `sf-beside-any` | Frontend/SystemFiles | roleOf: every search with a recorded includer directory is a beside hit, also a quoted search that fell back to the search list | tests/lean/SystemFilesTests `quoted_fallback_system` | not measured |
 | `sf-user-role` | Frontend/SystemFiles | systemFiles: an unplaced (user) role does not seed the user files | tests/lean/SystemFilesTests `conflicting_user_role` | not measured |
 | `sf-dirof-slash` | Frontend/SystemFiles | dirOf: no final `/`, which changes the directories that match a beside hit's | tests/lean/SystemFilesTests `dirOf_cases` | FrozenTests' `dirOf` comparison; not measured |
+| `sf-presumed-none` | Frontend/SystemFiles | systemFiles: the system lookup paths as recorded, not as locations name them (`presumedName`), so a frontend header's `<cfrontend-include>/` locations are user | tests/lean/SystemFilesTests `frontend_presumed_name` | FrozenTests' `#guard`s on the frontend's `<math.h>`; not measured |
 
 ## The stack frontier (milestone 11, S1b2)
 

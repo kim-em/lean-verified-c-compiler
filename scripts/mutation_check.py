@@ -22887,6 +22887,11 @@ MUTATIONS += [
          hunks=[("  String.ofList (path.toList.reverse.dropWhile (· != '/')).reverse",
                  "  String.ofList ((path.toList.reverse.dropWhile (· != '/')).drop 1).reverse")],
          test=(SYSFILES_TESTS, "dirOf_cases")),
+    dict(id="sf-presumed-none",
+         what="SystemFiles.systemFiles: the system lookup paths are given as recorded, so a frontend header's locations (<cfrontend-include>/h.h) are not system",
+         file=SYSFILES,
+         hunks=[("  (paths.filter sys.contains).map presumedName", "  paths.filter sys.contains")],
+         test=(SYSFILES_TESTS, "frontend_presumed_name")),
 ]
 
 # Arrays of arrays and pointers to arrays in the intake (aggregates PR C,

@@ -82,7 +82,10 @@ makes no file user), and the record names the
   `#line` or linemarker naming a recorded system lookup path makes
   its definitions that file's: docs/LVCC-COMPILE.md, *Frozen units*,
   states the limitation);
-* the system set is a set of recorded lookup spellings, and a location
+* the system set is a set of recorded lookup spellings, each as
+  locations name it (`presumedName`: the frontend's own headers, looked
+  up under `frontend/`, are named in `<cfrontend-include>/`, #290; a
+  location spelled `frontend/h.h` is then user), and a location
   is system only if its file name is one of them, spelled the same (a
   location spelled `sys/h.h` is user when only `<./h.h>` was found, even
   if the record maps `sys/./h.h` to that file's identity); the
@@ -210,9 +213,23 @@ def iterate {α : Type} (f : α → Option α) : Nat → α → α
     | some y => iterate f n y
     | none => x
 
-/-- **The interim classification**: the lookup paths whose definitions are
-system ones (the module docstring), in the order of `roles`. Every other
-name, of a file or not, is user. -/
+/-- The name the locations of a pinned unit give its file at the lookup
+path `p` (#290): the frontend's own headers, found under the root
+`Pinned.frontendRoot` (`frontend/math.h`), are presumed to be in
+`Headers.presumedDir` (`<cfrontend-include>/math.h`), as the built-in
+preprocessor names them in positions and the AST's files table
+(`InternalCpp.Config.frontendName`, which `Env.config` sets to it, and
+the frontend's include directory `frontendRoot` in a pinned run,
+`Pinned.Manifest.env`); every other path is its own name. -/
+def presumedName (p : String) : String :=
+  let pre := Pinned.frontendRoot ++ "/"
+  if p.startsWith pre then InternalCpp.joinPath Headers.presumedDir (String.ofList (p.toList.drop pre.length))
+  else p
+
+/-- **The interim classification**: the names, as locations give them
+(`presumedName`), of the lookup paths whose definitions are system ones
+(the module docstring), in the order of `roles`. Every other name, of a
+file or not, is user. -/
 def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : List String :=
   let rs := roles m r
   let paths := rs.map (·.1)
@@ -261,7 +278,7 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : List String :=
   -- The vetoes, through the identities (`idOf`: a path's recorded
   -- identity, or the path itself without one); they remove lookup
   -- spellings, and `Slice.prune` tests a location's file name against
-  -- the spellings left. A canonical identity is system
+  -- the spellings left, as locations name them (`presumedName`). A canonical identity is system
   -- only if every included lookup path of it is, and it is not the primary file's: its
   -- identity, or, when the record lacks either file's identity, its bytes
   -- (each path's first recorded digest, skipping reads without one, both
@@ -288,7 +305,7 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : List String :=
       let allowed' := allowed.filter (!vetoed.contains ·)
       some (allowed', systemOf allowed')
   let sys := (iterate vetoes n (paths, systemOf paths)).2
-  paths.filter sys.contains
+  (paths.filter sys.contains).map presumedName
 
 /-- Whether a location's file name `f` is a system file of the frozen
 unit with the manifest `m` and the record `r` (`systemFiles`), the
