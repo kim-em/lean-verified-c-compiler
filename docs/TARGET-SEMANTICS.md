@@ -1674,12 +1674,13 @@ part (b)*, with `m4vb-vol-entry`, is historical).
   such permission. `AbiMatch` covers stack arguments, but no aggregate
   arguments or results.
 - Linked programs: the model has no GOT, TLS or undefined weak
-  references, and `Link.link`, the link the theorems read, has no common
-  symbols (it reads every definition as regular). `Link.linkWith`, the
-  link with commons (docs/design/COMMONS.md), lifts that restriction:
+  references. `Link.link`, the opaque image checker's model, has no
+  common symbols (it reads every definition as regular). `Link.linkWith`,
+  the link with commons (docs/design/COMMONS.md) and the link the main
+  correctness statements read (`LinkedFrom`), lifts that restriction:
   it resolves common requests as GNU ld does and places their storage
-  at the allocation it is given (the main correctness statements still
-  use `Link.link`, and our compiler emits no common). The model has no PLT or RELRO as section
+  at the allocation it is given (our compiler still refuses common
+  definitions of its own). The model has no PLT or RELRO as section
   kinds (milestones 6 and 9; hooks in `Linked.model` and
   `Linked.exe`). The image check still accepts what the loader makes of
   them in an eagerly bound executable or shared object (a shared

@@ -1064,7 +1064,10 @@ tags, or that do not link as C units, are outside it.
 `Placed` is a premise about the compiled objects' own sections: their
 number per object (one base each) and their sizes (every piece ends at
 or below `2 ^ 47`). A compiler whose objects had sections too large to
-place below `2 ^ 47` would satisfy the conjunct vacuously. The units'
+place below `2 ^ 47` would satisfy the conclusions `Placed` guards
+vacuously; it would still have to compile every accepted unit and give
+objects whose contributions are their source units' (the conjunct's
+first two parts). The units'
 own limits (`Frontend.Bounds`: objects below `2 ^ 62` bytes) do not
 bound the sections below `2 ^ 47`, so the statement has no placement
 independent of the compiler to offer instead: a unit with an object
@@ -2402,7 +2405,8 @@ assumes of the other code in the process:
   may modify (`Linked.relroKept`): no kept range holds a byte of another
   component's piece or of a nonempty extent of an object our units may
   modify. The link with commons (`Link.linkWith`, docs/design/COMMONS.md;
-  the main correctness statements still use `Link.link`) filters the
+  the link the main correctness statements read, `LinkedFrom`, while
+  `Link.link` stays the opaque checker's model) filters the
   candidates first by the placed owner (`Linked.relroCandidatesWith`): a
   nonempty candidate is dropped when it meets a nonempty piece of
   another component that is not foreign, or a nonforeign common piece

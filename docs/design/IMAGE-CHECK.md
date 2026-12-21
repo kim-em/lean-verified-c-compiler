@@ -727,15 +727,18 @@ The pre-intake AST and intake inputs are provenance, checked by replay
 same post-intake unit are the same theorem input, and accepting either
 is sound.
 
-Only then does it run the image check on the replayed objects, and its
-placement result with the successful replays gives `LinkedFrom` for
-exactly that list. As today's record replay does (`CUnit.hasCheckedBytes`), it
+Only then does it run the image check on the replayed objects. On the
+opaque path (no common of ours) its placement result with the
+successful replays gives `LinkedFrom` for exactly that list
+(`Main.Handoff.linkedFrom_of_check`). As today's record replay does (`CUnit.hasCheckedBytes`), it
 refuses a list, empty or declaration-only, with no unit that has
 checked bytes. A unit whose only definitions are common symbols is a
 third case: it is not declaration-only, and it is checked through the
 link's evidence (docs/design/COMMON-EVIDENCE.md), so a success compares
 compiled bytes or, for such units, their common contributions with the
-link's.
+link's. That commons-aware verdict supplies the replay correspondence;
+the bridge from it to `LinkedFrom` with common bases is follow-up work
+(section 4, *Premises*; COMMONS.md, section 8).
 
 **Trust boundary.** The check is an executed program, not a kernel
 proof: its soundness lemmas (`ImageCheck.checkFile_nil`, and the

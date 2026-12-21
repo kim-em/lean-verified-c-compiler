@@ -11178,9 +11178,13 @@ its overview's common-symbol item). *Sketch; the definitions are
 normative:* the common definitions of a name are one object, the first
 in link order its definition; the refusals are **model restrictions**.
 The semantics without attributes takes the units' assembler text and the
-environment's storage for a common symbol as premises; the linked-image
-check is to refuse foreign storage before the intake admits commons
-(#960). GCC's own stronger alignment of a common symbol is not
+environment's storage for a common symbol as premises. Three parts keep
+the environment's storage for a common apart: the attribute semantics
+refuses it (`LinkEnv.overrides`, `envStrong`); the linked-image check
+of a link with our commons reads the link's evidence
+(docs/design/COMMON-EVIDENCE.md); and the refinement statements read
+the resolved source (`srcAt`), in which a common of ours the foreign
+code provides is a retained declaration (`C.Linked.overrideCommons`). GCC's own stronger alignment of a common symbol is not
 modelled; C17 guarantees only the type's (6.2.8). Tests:
 `VerifiedCC/C/SemTestsCommon.lean`, `SemTestsCommonAgree.lean`.
 The linked-image check of a link to which a unit of ours contributes a
