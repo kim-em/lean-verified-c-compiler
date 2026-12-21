@@ -114,6 +114,13 @@ theorem lowR_jf {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r 
     ((((lowL_jf hl).append (lowR_jf hr)).append (.instr _)).append (ptrAddR_jf hx)).append (.instr _)
   | .incDec hl _ _ _ _ => (lowL_jf hl).append rfl
   | .ptrIncDec hl _ => (lowL_jf hl).append rfl
+  | .vload h _ _ _ _ => (lowL_jf h).append (.instr _)
+  | .vassign hl _ hr _ _ _ => ((lowL_jf hl).append (lowR_jf hr)).append (.instr _)
+  | .vcompound hl hr _ _ _ _ _ _ => ((lowL_jf hl).append (lowR_jf hr)).append rfl
+  | .vptrCompound hl hr _ hx _ _ =>
+    ((((lowL_jf hl).append (lowR_jf hr)).append (.instr _)).append (ptrAddR_jf hx)).append (.instr _)
+  | .vincDec hl _ _ _ _ _ => (lowL_jf hl).append rfl
+  | .vptrIncDec hl _ _ _ => (lowL_jf hl).append rfl
   | .callVoid hc ha _ _ => ((calleeR_jf hc).append (lowArgs_jf ha)).append (.instr _)
   | .callVal hc ha _ _ => ((calleeR_jf hc).append (lowArgs_jf ha)).append (.instr _)
   | .fconst32 _ | .fconst64 _ => .nil
