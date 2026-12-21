@@ -1,0 +1,11 @@
+{"format":"cfrontend/record","version":1,"manifest":"cbf35a6bb83e2cc76f46fa16940e1add5e79e2766e8c773eacd2a8a35abbd92b","main":"src/fm.c","predefines":"38711149ece40356abfc18afd0d57d11051a725f3d24e5dc8129bf1be2a3f0fb","queries":"caf4eb08961d121c6ce6de37c43f35990ef3ae3df5cacf91288fa5c062e5211f","events":[
+{"read":"src/fm.c","sha256":"6122351590a4e92766a445d8b9dd722b49354a23ef5e43901dd7e5044d2a862a"},
+{"identity":"src/fm.c","canonical":"src/fm.c"},
+{"lookup":"frontend/math.h","found":true},
+{"query":"#include","name":"math.h","quoted":false,"start":0,"found":"frontend/math.h"},
+{"read":"frontend/math.h","sha256":"62d21809bc004e468779837ba89d4ec8b72331dcdc15c89bb0b6f676e7326d7e"},
+{"lookup":"sys/math.h","found":true},
+{"identity":"sys/math.h","canonical":"sys/math.h"},
+{"query":"#include_next","name":"math.h","quoted":false,"start":1,"found":"sys/math.h"},
+{"read":"sys/math.h","sha256":"4fd4a1792971ca30ad175fec050260b6ccbf65a2533156b3ff28d71fc33fc9b4"}
+]}
