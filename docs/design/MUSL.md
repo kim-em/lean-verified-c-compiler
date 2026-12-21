@@ -1208,8 +1208,9 @@ changes musl's sources.
 
 **Recommended: (a) first.** It needs no change to the shared-object
 path, and it checks every test program's link, which is what PLAN.md
-asks. (b) is a later step with its own design, once the shared-object
-slices allow the options, inputs and loader startup musl needs.
+asks. (b) is a later step with its own design
+(`docs/design/MUSL-SHARED.md`), once the shared-object slices allow the
+options, inputs and loader startup musl needs.
 
 ### 3.7 The test programs' compile and checked link
 
@@ -2231,6 +2232,9 @@ library form builds no dynamic linker.
 Recommended: (b), since the omission is by capability rather than by
 source.
 
+Kim chose (c) (ledger 190). The shared build's design is
+`docs/design/MUSL-SHARED.md`.
+
 **Q6. Aliases of static targets (3.4).** `Linked.AliasOK` admits a kept alias
 only of an external target, and musl's startup, exit and cancellation paths
 alias statics.
@@ -2326,8 +2330,8 @@ distinct objects (also reached by overlapping union members).
 
 Recommended: (a).
 
-Not decided here, and not for Kim yet: a shared `libc.so` (3.6 (b)),
-which is a later design.
+Not decided here: a shared `libc.so` (3.6 (b)), whose design is
+`docs/design/MUSL-SHARED.md`.
 
 ## 7. Known boundary problems and inventory obligations
 
