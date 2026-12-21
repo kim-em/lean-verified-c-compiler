@@ -44,6 +44,9 @@ def sty : Ty → Sty
   -- Only a pointer's target or an array's element, never a value's type
   -- (`Slice.Ty.flt`: a floating value's type is `Slice.QualType.flt?`'s).
   | .flt _ => .ptr
+  -- Only a pointer's target or an array's element, never a value's type
+  -- (`Slice.Ty.vla`, a run-time length, with `Typed`'s `vla` flag only).
+  | .vla _ => .ptr
 
 theorem slice_ty {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
     ∃ t qs w, q = .mk t qs w ∧ qs.volatile = false ∧ Slice.CType.slice? t = some τ := by
@@ -52,7 +55,19 @@ theorem slice_ty {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ
   split at h
   · rename_i hq
     simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hq
-    exact ⟨t, qs, w, rfl, hq.1, h⟩
+    exact ⟨t, qs, w, rfl, hq.1.1, h⟩
+  · cases h
+
+/-- A slice type is not volatile (`Slice.sliceQuals`). -/
+theorem slice_nonvol {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) : q.quals.volatile = false := by
+  obtain ⟨t, qs, w, rfl, hv, -⟩ := slice_ty h; exact hv
+
+/-- The operands of a structure assignment the slice admits are not
+volatile (`Slice.aggAssignShape`). -/
+theorem aggAssignShape_nonvol {ty rty : QualType} {l e : Ast.Expr} (h : Slice.aggAssignShape ty l e rty = true) :
+    l.ty.quals.volatile = false ∧ e.ty.quals.volatile = false := by
+  unfold Slice.aggAssignShape at h; split at h
+  · simp only [Bool.and_eq_true, Bool.not_eq_true'] at h; exact ⟨h.1.2, h.2⟩
   · cases h
 
 theorem ctype_slice {t : CType} {τ : Ty} (h : Slice.CType.slice? t = some τ) :
@@ -97,6 +112,11 @@ theorem slice_ne_arr {q : QualType} {t : Ty} {n : Nat} (h : Slice.QualType.slice
 /-- A slice type is not a floating type (`Slice.Ty.flt`, only a pointee
 or an array's element, #869). -/
 theorem slice_ne_flt {q : QualType} {k : FloatKind} (h : Slice.QualType.slice? q = some (.flt k)) : False := by
+  obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
+  rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
+
+/-- A run-time length (`Slice.Ty.vla`) is no slice type. -/
+theorem slice_ne_vla {q : QualType} {t : Ty} (h : Slice.QualType.slice? q = some (.vla t)) : False := by
   obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
 
@@ -367,6 +387,7 @@ theorem kindR_of_arithOk {k : ArithKind} {τ : Ty} (hk : Typed.arithOk k (some �
   | fn _ _ => simp [Typed.arithOk] at hk
   | arr _ _ => simp [Typed.arithOk] at hk
   | flt _ => simp [Typed.arithOk] at hk
+  | vla _ => simp [Typed.arithOk] at hk
 
 /-- An operation is never performed in `_Bool` (`Typed.arithOk`). -/
 theorem arithOk_not_bool {k : ArithKind} {ik : IntKind} (hk : Typed.arithOk k (some (.int ik)) = true) :
@@ -484,7 +505,7 @@ theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool
       let a ← lvalue X l fl
       let t ← styOf X.T l.ty fl
       let v ← asTy t (← needVal (← rvalue X r fl))
-      emitI (.store a v (← alignOfQ X.T l.ty))
+      storeI X.T a v (← alignOfQ X.T l.ty) l.ty
       pure (some ⟨t, v⟩)) := by
   rw [rvalueNode.eq_def]; dsimp only; split
   · rename_i hc; exact absurd hc (h _)
@@ -492,19 +513,20 @@ theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool
 
 /-- The lowering of a structure assignment `l = e` (`e` under its lvalue
 conversion): the two addresses, then the `copy` of the structure's size. -/
-theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe : Bool} {rty : QualType} {c : ValueCat}
+theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c : ValueCat}
     {lc : LeanCFrontend.SrcPos} {fl : Bool} {k : Nat} (h : l.ty.ty = .composite k)
-    (hok : Frontend.Slice.copyOk X.P.composites k = true) :
-    rvalueNode X ty (.assign l (.mk (.conv .lvalue e cf fe) rty c lc)) fl = (do
+    (hok : Frontend.Slice.copyOk X.P.composites k = true) (hlv : l.ty.quals.volatile = false)
+    (hev : e.ty.quals.volatile = false) :
+    rvalueNode X ty (.assign l (.mk (.conv .lvalue e cf fe rp) rty c lc)) fl = (do
       let a ← lvalue X l fl
       let b ← lvalue X e fl
       match C.objSize X.T X.P.composites l.ty.ty with
       | some n =>
-        emitI (.copy a b n)
+        emitI (.copy a b n (Compile.aggPad X.T X.P.composites k n))
         pure none
-      | none => fail "a structure assignment of unknown size") := by
+      | none => fail "a structure or union assignment of unknown size") := by
   rw [rvalueNode]; split
-  · rename_i hk'; rw [h] at hk'; cases hk'; simp only [hok, if_true]; rfl
+  · rename_i hk'; rw [h] at hk'; cases hk'; simp only [hlv, hev, Bool.or_false, Bool.false_eq_true, hok, if_true, if_false]; rfl
   · rename_i hc; exact absurd h (hc k)
 
 /-- The left operand of a structure assignment has no lowered scalar type. -/
@@ -642,6 +664,40 @@ theorem styOf?_mono {T : Target} {c : CType} {x : Sty} (h : styOf? T c = some x)
   | int k => cases k <;> simpa [styOf?] using h
   | _ => simp [styOf?] at h ⊢ <;> exact h
 
+/-- A function type's signature records no trailing argument type (a
+call's does, `Sig.vaTys`). -/
+theorem sigOf?_vaTys {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) : s.vaTys = [] := by
+  unfold sigOf? at h
+  cases hp : f.params.mapM fun q => styOf? T q.ty fl with
+  | none => simp [hp] at h
+  | some ps =>
+    simp only [hp, Option.bind_eq_bind, Option.bind_some] at h
+    split at h
+    · cases h; rfl
+    · cases hr : styOf? T f.ret.ty fl <;> simp [hr] at h
+      cases h; rfl
+
+/-- A call's signature with its trailing argument types dropped is the
+signature of the function type it passes its arguments at. -/
+theorem sigOf?_call {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s)
+    (tys : List CType) : sigOf? T f fl = some { ({ s with vaTys := tys } : Sig) with vaTys := [] } := by
+  have hv := sigOf?_vaTys h
+  rw [h]; cases s; simp only at hv; subst hv; rfl
+
+/-- A signature that records no trailing argument type is itself with
+none recorded. -/
+theorem sig_noVa {s : Sig} (h : s.vaTys = []) : ({ s with vaTys := [] } : Sig) = s := by
+  cases s; simp only at h; subst h; rfl
+
+/-- A call through a type that is not a variadic prototype records no
+trailing argument type. -/
+theorem vaTysOf_nil {fty : FunType} {args : Array Ast.Expr} (h : fty.prototyped = true → fty.variadic = false) :
+    vaTysOf fty args = [] := by
+  unfold vaTysOf
+  cases hp : fty.prototyped
+  · rfl
+  · rw [h hp]; rfl
+
 /-- A signature at either flag is the flag-on one. -/
 theorem sigOf?_atTrue {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) :
     sigOf? T f true = some s := by
@@ -716,15 +772,17 @@ itself, `sizeof`, or the constant under an assignment conversion or a
 cast; each of type `size_t`, from 0 to 4096. -/
 theorem memcpyLen_shape {nd : ExprNode} {ty c l} {v : Int} (h : Slice.memcpyLen? (.mk nd ty c l) = some v) :
     (Slice.QualType.slice? ty = some (.int .ulong) ∧ 0 ≤ v ∧ v ≤ 4096) ∧
-    (nd = .intConst v ∨ (∃ t, ∃ n : Nat, nd = .sizeofType t n ∧ v = n) ∨
-      ∃ k ity ic il cf fe, nd = .conv k (.mk (.intConst v) ity ic il) cf fe ∧ (k = .assign ∨ k = .cast)) := by
+    (nd = .intConst v ∨ (∃ t, ∃ n : Nat, ∃ e, nd = .sizeofType t n e ∧ v = n) ∨
+      ∃ k ity ic il cf fe rp, nd = .conv k (.mk (.intConst v) ity ic il) cf fe rp ∧ (k = .assign ∨ k = .cast)) := by
   cases nd with
   | intConst w =>
     obtain ⟨rfl, hs⟩ := memcpySize_some (by simpa only [Slice.memcpyLen?] using h)
     exact ⟨hs, .inl rfl⟩
-  | sizeofType t n =>
-    obtain ⟨rfl, hs⟩ := memcpySize_some (by simpa only [Slice.memcpyLen?] using h)
-    exact ⟨hs, .inr (.inl ⟨t, n, rfl, rfl⟩)⟩
+  | sizeofType t n e =>
+    cases e
+    · obtain ⟨rfl, hs⟩ := memcpySize_some (by simpa only [Slice.memcpyLen?] using h)
+      exact ⟨hs, .inr (.inl ⟨t, n, false, rfl, rfl⟩)⟩
+    · simp [Slice.memcpyLen?] at h
   | conv k x cf fe =>
     obtain ⟨nd', ity, ic, il⟩ := x
     cases nd' with
@@ -733,7 +791,7 @@ theorem memcpyLen_shape {nd : ExprNode} {ty c l} {v : Int} (h : Slice.memcpyLen?
       split at h
       · rename_i hk
         obtain ⟨rfl, hs⟩ := memcpySize_some h
-        refine ⟨hs, .inr (.inr ⟨k, ity, ic, il, cf, fe, rfl, ?_⟩)⟩
+        refine ⟨hs, .inr (.inr ⟨k, ity, ic, il, cf, fe, _, rfl, ?_⟩)⟩
         cases k <;> first | exact .inl rfl | exact .inr rfl | (exfalso; simp only [Bool.and_eq_true] at hk; exact absurd hk.1 (by decide))
       · cases h
     | _ => simp [Slice.memcpyLen?] at h

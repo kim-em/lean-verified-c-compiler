@@ -217,8 +217,9 @@ def callsOut (f : Mx.Func) : Bool :=
 
 /-- The function's outgoing argument area: `outArea` bytes if
 `callsOut` (a call that may leave the units, or any call passing more
-than six arguments), else none. -/
-def outAreaOf (f : Mx.Func) : Nat := if callsOut f then outArea else 0
+than six arguments), else none, by the calculation the flat layout
+shares (`Bridge.outAreaFor`). -/
+def outAreaOf (f : Mx.Func) : Nat := Bridge.outAreaFor (callsOut f)
 
 /-- Lay the slots out below `cur`: each slot's offset, and the new extent. -/
 def layoutSlots : Nat → List SlotDecl → List (SlotId × Nat) × Nat
@@ -267,7 +268,7 @@ def Frame.ofFunc (f : Mx.Func) (a : Assignment) (prot : Bool := false) : Frame :
 /-- The frame layout the flat semantics sees (`Bridge.FrameLayout`). -/
 def frameOf (f : Mx.Func) (a : Assignment) : Bridge.FrameLayout :=
   let fr := Frame.ofFunc f a
-  { size := fr.size, slotOff := fun s => fr.slots.lookup s }
+  { size := fr.size, slotOff := fun s => fr.slots.lookup s, outArea := outAreaOf f }
 
 /-- The `rsp`-relative offset of an object at offset `o` below the frame base. -/
 def Frame.rspOff (fr : Frame) (o : Nat) : Nat := fr.size - o

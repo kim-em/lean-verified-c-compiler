@@ -10,21 +10,21 @@ import VerifiedCC.Proof.Opt.Pass
 
 docs/design/OPT.md, section 2.1, *Imports are kept*. The plan
 (`Opt.planOf`, `Compile/Opt/Plan.lean`) is complete: it has a witness of
-each foreign pair of its unit, holding in one of the unit's functions
-(`plan_complete`). A witness that holds is a reference of its key
+each foreign pair of its unit's references (`ForeignRef`), holding in
+one of the unit's functions (`plan_complete`); the unit's import
+witnesses (`Cfg.Unit.imports`) have no site, and every pass carries them
+(`Pass.unit_imports`). A witness that holds is a reference of its key
 (`Witness.holds_refs`), and a candidate that passes the check holds
 every designated reference its input holds (`keepsPlan_holds`). So a pass that keeps every function's header and
 commits, for each function, only a body that keeps the plan
-(`keepsPlan`) keeps every foreign pair: `imports_of_keeps` discharges
-the contract's `imports` field.
+(`keepsPlan`) keeps every foreign pair of the references
+(`importsRef_of_keeps`), and with the import witnesses every pair of
+`Foreign`: `imports_of_keeps` discharges the contract's `imports` field.
 -/
 
 namespace VerifiedCC.Proof.Opt
 
 open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Compile VerifiedCC.Compile.Opt
-
-/-- The kind of reference a witness names. -/
-def kindOf (call : Bool) : ForeignKind := if call then .call else .addr
 
 /-! ## Sites -/
 
@@ -81,10 +81,23 @@ theorem funcWitnesses_of {f : Func} {k : RefKey} {p : SymRef × Bool} (hk : k �
   · obtain ⟨w, hw, e⟩ := siteWitnesses_of (fn := f.name) (l := lb.1) (i := lb.2.body.length) hk hp
     exact ⟨w, List.mem_flatMap.mpr ⟨lb, hlb, List.mem_append_right _ hw⟩, e⟩
 
+/-- **The foreign pairs of a unit's references**: `Foreign` without the
+import witnesses. The plan witnesses these (`plan_complete`); the import
+witnesses are kept by every pass with the unit (`Pass.unit_imports`). -/
+def ForeignRef (g : Cfg.Unit) : SymRef × ForeignKind → Prop
+  | (r, .call) => (∃ sig, Refs g (.call (some r) sig)) ∧ ¬ Defines g r
+  | (r, .addr) => Refs g (.sym r) ∧ ¬ Defines g r
+
+/-- A foreign pair is one of the references' or an import witness to a
+symbol the unit does not define. -/
+theorem foreign_iff {g : Cfg.Unit} {p : SymRef × ForeignKind} :
+    Foreign g p ↔ ForeignRef g p ∨ (p ∈ g.imports ∧ ¬ Defines g p.1) := by
+  obtain ⟨r, _ | _⟩ := p <;> simp only [Foreign, ForeignRef, or_and_right]
+
 /-- A reference of a key, to a symbol the unit does not define, is a
 foreign pair. -/
 theorem keyOf_foreign {g : Cfg.Unit} {k : RefKey} {r : SymRef} {call : Bool} (hk : keyOf k = some (r, call))
-    (hr : Refs g k) (hd : ¬ Defines g r) : Foreign g (r, kindOf call) := by
+    (hr : Refs g k) (hd : ¬ Defines g r) : ForeignRef g (r, kindOf call) := by
   unfold keyOf at hk
   split at hk <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at hk <;>
     obtain ⟨rfl, rfl⟩ := hk
@@ -168,9 +181,10 @@ theorem candidates_holds {g : Cfg.Unit} {w : Witness} (h : w ∈ candidates g) :
   obtain ⟨f, hf, hw, -⟩ := h
   exact ⟨f, hf, hw⟩
 
-/-- **The plan is complete**: each foreign pair of `g` has a witness in
+/-- **The plan is complete**: each foreign pair of `g`'s references
+(`ForeignRef g`; an import witness has no site) has a witness in
 `planOf g`, which holds in a function of `g`. -/
-theorem plan_complete {g : Cfg.Unit} {r : SymRef} {call : Bool} (h : Foreign g (r, kindOf call)) :
+theorem plan_complete {g : Cfg.Unit} {r : SymRef} {call : Bool} (h : ForeignRef g (r, kindOf call)) :
     ∃ w ∈ planOf g, w.sym = r ∧ w.call = call ∧ ∃ f ∈ g.funcs, w.holds f := by
   -- A reference of the pair, and its key.
   have hk : ∃ k, Refs g k ∧ keyOf k = some (r, call) ∧ ¬ Defines g r := by
@@ -215,13 +229,10 @@ theorem defines_unit {P : Pass} (hhead : ∀ g f, Header (P.func g f) = Header f
     exact .inl ⟨f, hf, this.symm⟩
   · exact .inr h
 
-/-- **The kept imports from the plan**: a pass that keeps every
-function's header, and commits for each function of `g` a body that
-keeps `g`'s plan, keeps every foreign pair of `g`: the contract's
-`imports` field. -/
-theorem imports_of_keeps {P : Pass} (hhead : ∀ g f, Header (P.func g f) = Header f)
+/-- The references' half of `imports_of_keeps`. -/
+theorem importsRef_of_keeps {P : Pass} (hhead : ∀ g f, Header (P.func g f) = Header f)
     (hkeep : ∀ g, ∀ f ∈ g.funcs, keepsPlan (UnitCtx.ofUnit g).plan f (P.func g f) = true) :
-    ∀ g k, Foreign g k → Foreign (P.unit g) k := by
+    ∀ g k, ForeignRef g k → ForeignRef (P.unit g) k := by
   rintro g ⟨r, kind⟩ h
   have hk : kind = kindOf (kind = .call) := by cases kind <;> rfl
   rw [hk] at h ⊢
@@ -234,6 +245,18 @@ theorem imports_of_keeps {P : Pass} (hhead : ∀ g f, Header (P.func g f) = Head
   obtain ⟨k, hmem, hkey⟩ := Witness.holds_refs (keepsPlan_holds (hkeep g f hf) hp hh)
   rw [← hc]
   exact keyOf_foreign hkey ⟨_, List.mem_map_of_mem hf, hmem⟩ fun hd' => hd (defines_unit hhead hd')
+
+/-- **The kept imports from the plan**: a pass that keeps every
+function's header, and commits for each function of `g` a body that
+keeps `g`'s plan, keeps every foreign pair of `g`: the contract's
+`imports` field. -/
+theorem imports_of_keeps {P : Pass} (hhead : ∀ g f, Header (P.func g f) = Header f)
+    (hkeep : ∀ g, ∀ f ∈ g.funcs, keepsPlan (UnitCtx.ofUnit g).plan f (P.func g f) = true) :
+    ∀ g k, Foreign g k → Foreign (P.unit g) k := by
+  rintro g ⟨r, kind⟩ h
+  rcases foreign_iff.mp h with h | ⟨hi, hd⟩
+  · exact foreign_iff.mpr (.inl (importsRef_of_keeps hhead hkeep g _ h))
+  · exact foreign_iff.mpr (.inr ⟨by rw [Pass.unit_imports]; exact hi, fun hd' => hd (defines_unit hhead hd')⟩)
 
 /-- A pass whose every function's body is its input's keeps the plan. -/
 theorem keepsPlan_self (plan : Std.HashSet Witness) (f : Func) : keepsPlan plan f f = true := by

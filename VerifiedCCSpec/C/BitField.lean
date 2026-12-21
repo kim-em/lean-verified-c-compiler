@@ -80,7 +80,7 @@ the field (6.3.1.4p1): the reduction modulo `2 ^ width` applies to
 integer sources only (`Red.bfAssign`, `Step.initBFV`). An explicit cast
 converts to its own type first, as written. -/
 def bfFromFloat : Ast.Expr → Bool
-  | .mk (.conv .assign e _ _) _ _ _ => match e.ty.ty with
+  | .mk (.conv .assign e _ _ _) _ _ _ => match e.ty.ty with
     | .float _ => true
     | .complex _ => true
     | _ => false
@@ -151,6 +151,20 @@ inductive BFWrite (m : Mem) (bf : BitFieldLayout) (b : BlockId) (o : Nat) (x : I
         ((bfMerge bf (fillIndet ((bfBytes blk₁ bf o).map m₁.intByte) fill) x).map .int)))
 
 end Mem
+
+/-- The bits the field `bf` of the structure or union at offset `o`
+occupies in each byte `j` of a block (`bfByteMask`, from the first byte
+that holds them, `bfCoverOff`); none in a byte before that one. -/
+def bfMask (bf : BitFieldLayout) (o : Nat) : Nat → BitVec 8 :=
+  fun j => if j < o + bfCoverOff bf then 0 else BitVec.ofNat 8 (bfByteMask bf (j - (o + bfCoverOff bf)))
+
+/-- The field `bf` of the structure or union at offset `o` of the block
+may be modified (C17 6.7.3p6): the bits it occupies, of the bytes that
+hold them, are writable (`Block.WritableAt`, with the field's mask of
+each byte, `bfMask`), so a `const` bit-field sharing a byte with it
+does not make the store undefined. -/
+def Block.BFWritable (blk : Block) (bf : BitFieldLayout) (o : Nat) : Prop :=
+  blk.WritableAt (o + bfCoverOff bf) (bfCoverLen bf) (bfMask bf o)
 
 /-- The storage unit of the bit-field `bf` of the structure or union at
 offset `off` of block `b` lies within a live object (the initialisation

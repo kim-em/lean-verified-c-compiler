@@ -92,7 +92,7 @@ theorem fd_neV {bt o : Nat} {x v : Int} (hp : ptrCellAt M b 0 8 = some (.blk bt 
     rw [rdStar, pureVal.eq_3]
     simp [volFree, namedObj, ptrObj, fd_rdP hT fdAct_p fd_declVol_p hp, access_tI hT, hx, hti]
   have hr := fd_rdV (u := u) hT hv l[4]! l[5]!
-  rw [neV, pureVal.eq_6]
+  rw [neV, pureVal.eq_7]
   simp only [Ast.Expr.ty, rdStar, hti, cmpIsInt, Bool.and_self, ↓reduceIte]
   rw [← rdStar, hs, hr]
   by_cases h : x = v <;> simp [h, cmpNum]
@@ -105,13 +105,16 @@ theorem fd_cond {bt o oe : Nat} {x v : Int} (hp : ptrCellAt M b 0 8 = some (.blk
     (l₁ l₂ : List SrcPos) (l : SrcPos) :
     condVal ⟨L, fdAct u b⟩ M (fdCond l₁ l₂ l) = some (if o = oe then 0 else if x = v then 0 else 1) := by
   have hn := fd_neEnd (u := u) hT hp he hal l₁
-  have e : condVal ⟨L, fdAct u b⟩ M (fdCond l₁ l₂ l) = (match condVal ⟨L, fdAct u b⟩ M (neEnd l₁) with
-      | some x => if x = 0 then some 0 else (condVal ⟨L, fdAct u b⟩ M (neV l₂)).map fun y => if y = 0 then 0 else 1
+  have e : condVal ⟨L, fdAct u b⟩ M (fdCond l₁ l₂ l) =
+      (match opTruth M (neEnd l₁).ty (condVal ⟨L, fdAct u b⟩ M (neEnd l₁)) (ptrVal ⟨L, fdAct u b⟩ M (neEnd l₁)) with
+      | some x => if x = 0 then some 0 else
+        (opTruth M (neV l₂).ty (condVal ⟨L, fdAct u b⟩ M (neV l₂)) (ptrVal ⟨L, fdAct u b⟩ M (neV l₂))).map
+          fun y => if y = 0 then 0 else 1
       | none => none) := by rfl
-  rw [e, hn]
+  rw [e, hn, opTruth_some]
   by_cases h : o = oe
   · simp [h]
-  · rw [condVal_of_pureVal (fd_neV (u := u) hT hp (hx h) hv l₂)]
+  · rw [condVal_of_pureVal (fd_neV (u := u) hT hp (hx h) hv l₂), opTruth_some]
     by_cases h' : x = v <;> simp [h, h']
 
 end
@@ -161,9 +164,9 @@ section
 variable {m : Mem} {bt : BlockId} {v : Int}
 
 /-- **The frame at the entry**, `p` at the table's start. -/
-theorem FdFrame.entry (hok : MemOK m) (hv : Fits true 4 v) :
-    FdFrame m bt v 0 (fdEntry m (.blk bt 0) (.blk bt 48) v) := by
-  have hF := findFrame_fdEntry hok (.blk bt 0) (.blk bt 48) hv
+theorem FdFrame.entry {L : Linked} {u : Nat} (hok : MemOK m) (hv : Fits true 4 v) :
+    FdFrame m bt v 0 (fdEntry L u m (.blk bt 0) (.blk bt 48) v) := by
+  have hF := findFrame_fdEntry (L := L) (u := u) hok (.blk bt 0) (.blk bt 48) hv
   have hargs := fdArgs_fit (p := .blk bt 0) (q := .blk bt 48) rfl hv
   refine ⟨pushArgs_pushed hargs m, memOK_fdEntry hok _ _ hv, ?_, by simpa using hF.pVal,
     slotAt_of_cellAt hF.pCell, hF.eVal, hF.vVal⟩

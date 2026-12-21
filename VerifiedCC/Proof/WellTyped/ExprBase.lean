@@ -28,7 +28,22 @@ namespace VerifiedCC.Proof.WellTyped
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy checkExpr checkNode compExpr compNode)
-open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne)
+open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne reject_append_ne')
+
+/-- No two composite types of the unit are compatible by
+`Compatible.linkedTag` (lean-c-frontend#495): its table lists no linked
+forward entry (`Slice.checkIncomplete`, `check_linkedForwardAt`), so two
+composite types are compatible only as the same entry. -/
+def NoLinked (P : Program) : Prop := ∀ i j, P.linkedTagCompat i j = false
+
+theorem noLinked_of {P : Program} (h : ∀ e ∈ P.composites.toList, e.linkedForward = #[]) : NoLinked P := by
+  intro i j
+  unfold Program.linkedTagCompat
+  split
+  · rename_i c d hc hd
+    rw [h c (Array.mem_toList_iff.2 (Array.mem_of_getElem? hc)), h d (Array.mem_toList_iff.2 (Array.mem_of_getElem? hd))]
+    simp
+  · rfl
 
 /-- The judgement's environment `Γ` is that of a function of the unit
 `X.P`, with the objects `X.vars`, for x86-64 Linux. -/
@@ -47,27 +62,29 @@ structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
   /-- The unit's string literals are as the compiler emits them
   (`Slice.checkStrings`). -/
   strs : Slice.stringsOk X.P = true
+  /-- No linked forward entry (`NoLinked`). -/
+  noLinked : NoLinked X.P
 
 /-- The slice's checks of an expression find nothing; `d` says that its
 value is discarded (`Slice.checkExpr`). -/
 structure SOk (X : Typed.Ctx) (e : Expr) (d : Bool := false) : Prop where
   check : (checkExpr e d true).rejections.isEmpty = true
-  comp : (compExpr X.P.composites e).rejections.isEmpty = true
+  comp : (compExpr X.P.composites X.P.functions e).rejections.isEmpty = true
   /-- The symbols it refers to are the unit's used ones: it is part of a
   definition of the unit (`C.usedSyms`). -/
   refs : ∀ s ∈ C.exprRefs e, s ∈ C.usedSyms X.P
 
 /-- The slice's checks of an operand of `e`, from `e`'s. -/
 theorem SOk.child {X : Typed.Ctx} {e x : Expr} {d d' : Bool} (hs : SOk X e d)
-    (hc : (checkExpr x d' true).rejections.isEmpty = true) (hm : (compExpr X.P.composites x).rejections.isEmpty = true)
+    (hc : (checkExpr x d' true).rejections.isEmpty = true) (hm : (compExpr X.P.composites X.P.functions x).rejections.isEmpty = true)
     (hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs e) : SOk X x d' :=
   ⟨hc, hm, fun s h => hs.refs s (hsub s h)⟩
 
 /-- The composite pass of an expression has no rejections only if that of
 its node has none (`Slice.compExpr`). -/
-theorem compNode_of {cs : Array Composite} {n : ExprNode} {ty : QualType} {c : ValueCat}
-    {loc : SrcPos} (h : (compExpr cs (.mk n ty c loc)).rejections.isEmpty = true) :
-    (compNode cs loc n).rejections.isEmpty = true := by
+theorem compNode_of {cs : Array Composite} {fs : Array FunctionDecl} {n : ExprNode} {ty : QualType} {c : ValueCat}
+    {loc : SrcPos} (h : (compExpr cs fs (.mk n ty c loc)).rejections.isEmpty = true) :
+    (compNode cs fs loc n).rejections.isEmpty = true := by
   simpa only [compExpr] using h
 
 /-- An object type of the slice: a scalar, structure or union, or an
@@ -122,7 +139,7 @@ theorem compObject_quals {q : QualType} (h : (Slice.QualType.compObject? q).isSo
   all_goals simp [Slice.QualType.compObject?] at h
 
 theorem ObjTy.quals {q : QualType} (h : ObjTy q) : Slice.sliceQuals q.quals = true :=
-  h.elim object_quals fun h => h.elim compObject_quals fun h => by rw [flt_quals h]; rfl
+  h.elim object_quals fun h => h.elim compObject_quals flt_quals
 
 theorem checkObjTy_ok {loc : SrcPos} {w : String} {q : QualType}
     (h : (Slice.checkObjTy loc w q true).rejections.isEmpty = true) : ObjTy q := by
@@ -204,6 +221,14 @@ theorem ite_ok {b : Bool} {id : String} {loc : SrcPos} {msg : String}
   · simp [reject_ne] at h
   · rfl
 
+/-- `ite_ok` with an else branch that rejects either way. -/
+theorem ite_ok_ite {b c : Bool} {id id' : String} {loc loc' : SrcPos} {msg msg' : String}
+    (h : (if b = true then Slice.ok else if c = true then Slice.reject id loc msg
+      else Slice.reject id' loc' msg').rejections.isEmpty = true) : b = true := by
+  cases b
+  · cases c <;> simp [reject_ne] at h
+  · rfl
+
 /-- A designator: the forms that `checkExpr` checks against the object
 types. -/
 def Desig : ExprNode → Prop
@@ -249,7 +274,7 @@ theorem SOk.not_memcpy {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : Value
       unfold checkExpr at h
       split at h
       · rename_i heq; cases heq
-      split at h <;> simp [reject_ne] at h
+      split at h <;> simp [reject_ne, reject_append_ne'] at h
     all_goals rfl
   all_goals rfl
 
@@ -264,7 +289,7 @@ theorem forbidden_none {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcP
   split at h
   · exact absurd rfl (hn _)
   cases hf : Slice.ExprNode.forbidden? n with
-  | some r => rw [hf] at h; simp [reject_ne] at h
+  | some r => rw [hf] at h; simp [reject_append_ne'] at h
   | none => rfl
 
 /-- **What `checkExpr` says of one node** other than a floating constant:

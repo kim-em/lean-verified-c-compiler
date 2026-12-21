@@ -61,7 +61,7 @@ pass ASCII), its low byte for another. -/
 inductive Writes : List Char → List Event → Prop
   | nil : Writes [] []
   | cons {ch s r ops evs sp} :
-      (∀ sv, Libc.putchar.allowed .c17 [] [.mk 32 (charArg ch)] [] sv (.extRet (some (.mk 32 r)) ops)) → Writes s evs →
+      (∀ sv₀ sv, Libc.putchar.allowed .c17 [] [.mk 32 (charArg ch)] [] sv₀ sv (.extRet (some (.mk 32 r)) ops)) → Writes s evs →
       Writes (ch :: s) (.extCall "putchar" [.mk 32 (charArg ch)] sp :: .extRet (some (.mk 32 r)) ops :: evs)
 
 /-- **The run of a program meant to write `out`**: the startup calls it
@@ -133,6 +133,14 @@ lines: an empty text has one empty piece, and a text that ends with
 is line `k` (the facts the programs state are of non-empty pieces). -/
 def Piece (sep : Char) (k : Nat) (s : String) (T : List Char) : Prop :=
   (T.splitOn sep)[k]? = some s.toList
+
+/-- **Word `w` of piece `l` of the characters `T` is `s`**: some `L` is
+piece `l` of `T`, cut at `lsep`, and piece `w` of `L`, cut at `wsep`, is
+`s`. Both cuts are `Piece`'s, so they count from 0 and treat an empty
+text, a trailing separator and an empty field as `Piece` does. For
+`lsep = '\n'` and `wsep = ' '`, it is word `w` of line `l`. -/
+def Word (lsep : Char) (l : Nat) (wsep : Char) (w : Nat) (s : String) (T : List Char) : Prop :=
+  ∃ L : String, Piece lsep l L T ∧ Piece wsep w s L.toList
 
 /-- Every character of `s` is a byte (below 256), as those `text`
 records are. -/

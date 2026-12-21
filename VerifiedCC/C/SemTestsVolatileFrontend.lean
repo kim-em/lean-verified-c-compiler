@@ -4,7 +4,9 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import LeanCFrontend.Frontend
+import VerifiedCC.Compile.Lower
 import Lean.Elab.Tactic
+import VerifiedCC.C.VolChecks
 
 /-!
 # Volatile accesses at the frontend boundary
@@ -61,7 +63,7 @@ def operands : ExprNode → List Ast.Expr
 /-- The number of lvalue conversions of volatile lvalues in `e`. -/
 partial def volReads (e : Ast.Expr) : Nat :=
   let here := match e.node with
-    | .conv .lvalue x false false => if x.ty.quals.volatile then 1 else 0
+    | .conv .lvalue x false false _ => if x.ty.quals.volatile then 1 else 0
     | _ => 0
   here + ((operands e.node).map volReads).sum
 
@@ -217,6 +219,65 @@ theorem frontend_mixed_designators : True := by
           throwError m!"type {repr ty}"
         unless stepPaths steps == want do
           throwError m!"steps {repr steps}"
+  trivial
+
+/-! ### A cyclic table reaches no slot as volatile
+
+No C program has a structure that contains itself (C17 6.7.2.1p3), but
+the intake judges the frontend's table, and `Slice.checkComps` accepts
+one whose member was made a by-value copy of its own structure. Its
+local's slot must still have no volatile byte: an ordinary `v.x = 1` is
+an access the C semantics defines (6.5.2.3p3: the member's own type), so
+an all-bytes mask (`volTable`'s old fuel-out base) would make the
+lowered `Lc` program's ordinary store (`IR.NoVolHit`) go wrong where the source does
+not (#962). -/
+
+/-- Make member 1 of composite 1 (`struct S`) a `struct S` at offset 0. -/
+def cyc (p : Ast.Program) : Ast.Program :=
+  { p with composites := p.composites.modify 1 fun d => { d with members := d.members.modify 1 fun m => { m with type := .mk (.composite 1) {} none, offset := 0 } } }
+
+/-- The tag of composite 1, whether its member 1 is now a `struct S` at
+offset 0 (the cycle was made), the intake's verdict, the lowered
+slots' declared types' top-level volatile qualifiers, and whether every
+bit of each slot's first 4 bytes (`x`'s) is checked not volatile in a
+block of the slot's declared type (`Block.noVolAtB`, as `AllocSlots`
+gives it), for `cyc` of the program. -/
+def cycSlots (src : String) :
+    Except String (Option (Option String) × Bool × Bool × List (List Bool) × List (List Bool)) :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p =>
+    let q := cyc p
+    let cyclic := match q.composites[1]?.bind (·.members[1]?) with
+      | some m => (match m.type.ty with | .composite 1 => true | _ => false) && m.offset == 0
+      | none => false
+    let ok := match VerifiedCC.Compile.sourceCheck q with | .ok _ => true | .error _ => false
+    match VerifiedCC.Compile.lower q with
+    | .ok u =>
+      let noVol (f : VerifiedCC.IR.Lc.Func) (sl : VerifiedCC.IR.SlotDecl) : Bool :=
+        let blk : VerifiedCC.C.Block :=
+          { size := sl.size
+            align := sl.align
+            contents := fun _ => .undef
+            alive := true
+            addr := none
+            exposed := false
+            born := 0
+            died := none
+            kind := .object true
+            owner := .unit
+            ty := f.tables.declTy 0 sl.type }
+        (List.range 4).all fun j => (List.range 8).all fun k => blk.noVolAtB j k
+      .ok (q.composites[1]?.map (·.tag), cyclic, ok, u.funcs.map (fun f => f.slots.map (·.type.quals.volatile)),
+        u.funcs.map fun f => f.slots.map (noVol f))
+    | .error _ => .error "the lowering refused it"
+
+/-- The table is cyclic, the intake accepts it, and the local `v` lowers
+to a slot whose declared type is not volatile-qualified, none of the
+bits of whose `x` is volatile, so `v.x = 1` is no volatile access. -/
+theorem cyclic_table_slot_not_volatile : True := by
+  run_tac do
+    expectOk (cycSlots "struct S { unsigned x; unsigned y; }; void f(void) { struct S v; v.x = 1; }") (some (some "S"), true, true, [[false]], [[true]])
   trivial
 
 end VerifiedCC.C.SemTestsVolatileFrontend

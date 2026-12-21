@@ -110,7 +110,8 @@ of its body. -/
 abbrev retK (b : BlockId) : Cont := .seq [] (.endBlock (List.range' (b + 7) 3) (.endBlock (List.range' b 7) .stop))
 
 /-- The memory at `blend`'s entry from `m`, its parameters pushed. -/
-abbrev bEntry (m : Mem) (xs : List Int) : Mem := pushArgs m blendBody.params.toList (xs.map .int)
+abbrev bEntry (L : Linked) (u : Nat) (m : Mem) (xs : List Int) : Mem :=
+  pushArgs (L.declTy u) m blendBody.params.toList (xs.map .int)
 
 /-- **What a call of `blend` from `m` ends in**: its return of `v`, in a
 memory whose blocks, once the frame's die, keep `m`, with a placement
@@ -135,7 +136,7 @@ theorem bindParams_blend (hT : L.target = Target.x86_64_linux)
     (hlt : ∀ x ∈ [r1, g1, b1, r2, g2, b2, alpha], x < 2 ^ 32) {m : Mem} {pl : BlockId → Nat} {X : Nat}
     (hs : CallSlot m pl X) :
     BindParams L (Act.start u blendDecl blendBody) m blendBody.params.toList
-      ((bArgs r1 g1 b1 r2 g2 b2 alpha).map Val.int) (bAct u m.next) (bEntry m (bArgs r1 g1 b1 r2 g2 b2 alpha))
+      ((bArgs r1 g1 b1 r2 g2 b2 alpha).map Val.int) (bAct u m.next) (bEntry L u m (bArgs r1 g1 b1 r2 g2 b2 alpha))
       (List.range' m.next 7) := by
   have := bindParams_args (args_fit hT hlt) (a := Act.start u blendDecl blendBody) hs
   rwa [blendBody_names] at this
@@ -144,7 +145,7 @@ theorem bindParams_blend_inv (hT : L.target = Target.x86_64_linux)
     (hlt : ∀ x ∈ [r1, g1, b1, r2, g2, b2, alpha], x < 2 ^ 32) {m : Mem} {a' : Act} {m' : Mem} {bs : List BlockId}
     (h : BindParams L (Act.start u blendDecl blendBody) m blendBody.params.toList
       ((bArgs r1 g1 b1 r2 g2 b2 alpha).map Val.int) a' m' bs) :
-    bs = List.range' m.next 7 ∧ a' = bAct u m.next ∧ m' = bEntry m (bArgs r1 g1 b1 r2 g2 b2 alpha) := by
+    bs = List.range' m.next 7 ∧ a' = bAct u m.next ∧ m' = bEntry L u m (bArgs r1 g1 b1 r2 g2 b2 alpha) := by
   have := bindParams_args_inv (args_fit hT hlt) h
   rwa [blendBody_names] at this
 end
@@ -163,12 +164,12 @@ theorem body_spec (hT : L.target = Target.x86_64_linux) (E : EnvSpec) (log : Lis
     {m : Mem} {pl : BlockId → Nat} {X : Nat} (stk : List Frame) (hs : CallSlot m pl X) :
     Exec L E log (Post u m pl (blend r1 g1 b1 r2 g2 b2 alpha) stk)
       (.stmt blendBody.body (.endBlock (List.range' m.next 7) .stop) (bAct u m.next) stk
-        (bEntry m (bArgs r1 g1 b1 r2 g2 b2 alpha))) := by
+        (bEntry L u m (bArgs r1 g1 b1 r2 g2 b2 alpha))) := by
   have hargs := args_fit hT hlt
-  have hp₀ := pushArgs_pushed hargs m
-  have hn₀ : (bEntry m (bArgs r1 g1 b1 r2 g2 b2 alpha)).next = m.next + 7 := pushArgs_next hargs m
-  obtain ⟨pl₀, hs₀, hag₀⟩ := hs.pushArgs hargs
-  have hpc : ∀ i (hi : i < 7), cellVal (bEntry m (bArgs r1 g1 b1 r2 g2 b2 alpha)) (m.next + i) 4 false 4 =
+  have hp₀ := pushArgs_pushed (dt := L.declTy u) hargs m
+  have hn₀ : (bEntry L u m (bArgs r1 g1 b1 r2 g2 b2 alpha)).next = m.next + 7 := pushArgs_next hargs m
+  obtain ⟨pl₀, hs₀, hag₀⟩ := hs.pushArgs (dt := L.declTy u) hargs
+  have hpc : ∀ i (hi : i < 7), cellVal (bEntry L u m (bArgs r1 g1 b1 r2 g2 b2 alpha)) (m.next + i) 4 false 4 =
       some (bArgs r1 g1 b1 r2 g2 b2 alpha)[i] :=
     fun i hi => pushArgs_cell hargs m i (by simpa using hi) (List.getElem_map ..) (bP_int hT _ (List.getElem_mem _))
   obtain ⟨l₁, l₂, l₃, l₄, hb⟩ := blendBody_body
@@ -188,7 +189,7 @@ theorem body_spec (hT : L.target = Target.x86_64_linux) (E : EnvSpec) (log : Lis
   have hpar : ∀ i (hi : i < 7), cellVal m₁ (m.next + i) 4 false 4 = some (bArgs r1 g1 b1 r2 g2 b2 alpha)[i] := by
     intro i hi
     rw [← hpc i hi]
-    simp only [cellVal, hp₁.old _ (show m.next + i < (bEntry m (bArgs r1 g1 b1 r2 g2 b2 alpha)).next by
+    simp only [cellVal, hp₁.old _ (show m.next + i < (bEntry L u m (bArgs r1 g1 b1 r2 g2 b2 alpha)).next by
       rw [hn₀]; bomega)]
   have hl : ∀ {i : Nat} (hi : i < 7), (bodyAct u m.next).locals bNames[i] = some (m.next + i) := by
     intro i hi

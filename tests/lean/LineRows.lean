@@ -12,9 +12,11 @@ import VerifiedCC.Compile.Pipeline
 # `vcc-line-rows`: one C unit's assembly with its line rows
 
 Milestone 11, D1b2 (docs/design/HARDENING.md, *D: debug information*).
-Until D1b3 accepts `-g`, nothing in `lean-cc` asks emission for line
-rows (`Mx.Unit.lines`); this test tool does, so that the rows can be
-assembled and their decoded line table compared with GCC's
+`lean-cc -S -g` prints the same assembly before the unit note, which
+the driver appends (D1b3a); this test tool
+compiles with line rows (`Compile.Opts.debugLines`) and also without, so
+that it can check that the rows change nothing else, and the rows can
+be assembled and their decoded line table compared with GCC's
 (tests/lines/run.sh, the `lines` area of tests/run.sh).
 
 `lake exe vcc-line-rows [OPTION...] FILE.c OUT.s` takes some of
@@ -22,7 +24,7 @@ assembled and their decoded line table compared with GCC's
 `-w`, and joined `-D`, `-U` and `-I`), resolves them as `lean-cc -S`
 does (the host's PIE default when no code-model flag is given), elaborates
 `FILE.c` (`Driver.frontendSliceFull`) and runs the compiler's pipeline
-(`Compile.compileWith`'s stages) with the selected unit's `lines` set,
+(`Compile.compileWith`'s stages) with line rows,
 then writes the printed assembly to `OUT.s` (which must not be
 `FILE.c`). It also checks, and fails otherwise:
 
@@ -39,6 +41,18 @@ then writes the printed assembly to `OUT.s` (which must not be
 tests/lines/run.sh runs it over the intake's accepted programs, as well
 as on its fixtures.
 
+`lake exe vcc-line-rows --replay-file0 FILE.s` (D1b3b) reads the unit
+record of `lean-cc -S`'s output `FILE.s` (`UnitRecord.notesOfAsm`),
+replays it as a checked link does (`CUnit.compileRecorded`: the source
+recompiled under the recorded settings) and prints the `.file 0` line
+the driver puts before the printed program (`CUnit.file0Asm`, of the record: its
+DWARF version, compilation directory, source path and maps, and of the
+replayed object's file table), with nothing after it but a newline, or nothing when it appends
+none. It fails if the record cannot be read or the replay does not give
+the record's assembly. tests/debug/run.sh compares its output with
+`FILE.s`'s own `.file 0` line: the line, outside the record's hash, is
+reproduced by the replay from the recorded settings.
+
 It is a test tool, not `lean-cc`: the driver reaches the compiler only
 through `compileProgram` (scripts/main-compiler.txt).
 -/
@@ -48,13 +62,14 @@ open VerifiedCC VerifiedCC.Compile VerifiedCC.Backend
 namespace LineRows
 
 /-- The prepared unit of `compileWith x64`'s stages that produce the
-assembly (not its pass report), with its line rows asked for. -/
+assembly (not its pass report). -/
 def prepLines (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Mx.Unit := do
   let lc ← lower p
   checkLowered p lc
-  let r := Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))
-  checkLinearised x64 r.1
-  return X64.prepare { X64.selectFor o r.1 with lines := true }
+  let r := Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (IR.Cfg.prune (linearise lc)))
+  let g := IR.Cfg.prune r.1
+  checkLinearised x64 g
+  return X64.prepare (X64.selectFor o g)
 
 /-- What the model of a section is made of: its kind, start label,
 alignment, and its directives' sizes (the directives themselves are the
@@ -131,14 +146,14 @@ def main (args : List String) : IO UInt32 := do
   let opts : Opts := { unitTag := Driver.CUnit.uniqueTag [] (← Driver.CUnit.canonical i.path),
                        profile := { o.codegen.profile with std := o.cProfile.std },
                        codeModel := Driver.CUnit.codeModelOf o.pieLevel o.picLevel,
-                       hiddenDefault := o.codegen.hidden, optLevel := o.codegen.optLevel }
+                       hiddenDefault := o.codegen.hidden, optLevel := o.codegen.optLevel, debugLines := true, debugPrefixMap := [] }
   let u ← match prepLines opts ik.unit with
     | .ok u => pure u
     | .error e => throw (IO.userError s!"vcc-line-rows: {reprStr e}")
   let obj ← match X64.emit opts u X64.place with
     | .ok obj => pure obj
     | .error e => throw (IO.userError s!"vcc-line-rows: {reprStr e}")
-  let plain ← match compileUnit opts ik.unit with
+  let plain ← match compileUnit { opts with debugLines := false } ik.unit with
     | .ok obj => pure obj
     | .error e => throw (IO.userError s!"vcc-line-rows: compileUnit: {reprStr e}")
   let asm := obj.asm.print
@@ -161,8 +176,30 @@ def main (args : List String) : IO UInt32 := do
 
 end LineRows
 
+/-- `--replay-file0 FILE.s`: the `.file 0` line the replay of `FILE.s`'s
+unit record gives (see the module documentation). -/
+def replayFile0 (s : String) : IO UInt32 := do
+  let notes := Driver.UnitRecord.notesOfAsm (← IO.FS.readFile s)
+  let [n] := notes | throw (IO.userError s!"vcc-line-rows: {s}: {notes.length} unit records, not one")
+  let r ← match Driver.UnitRecord.decode n with
+    | .ok r => pure r
+    | .error e => throw (IO.userError s!"vcc-line-rows: {s}: {e}")
+  -- The driver's allocator, which resolves the temporary root first: the
+  -- replay enters the recorded directory, so a relative one would be lost.
+  let scratch : IO String := Driver.mkTempDir
+  match ← Driver.CUnit.compileRecorded scratch r with
+  | .error e => throw (IO.userError s!"vcc-line-rows: {s}: the replay: {e}")
+  | .ok (_, ob, same) =>
+    unless same do throw (IO.userError s!"vcc-line-rows: {s}: the replay gives other assembly than the record's")
+    IO.print (Driver.CUnit.file0Asm r ob.asm.files)
+    return 0
+
 def main (args : List String) : IO UInt32 := do
-  try LineRows.main args
+  try
+    if let ["--replay-file0", s] := args then return ← replayFile0 s
+    if args.head? == some "--replay-file0" then
+      IO.eprintln "usage: vcc-line-rows --replay-file0 FILE.s (one operand)"; return 2
+    LineRows.main args
   catch e =>
     IO.eprintln (toString e)
     return 1

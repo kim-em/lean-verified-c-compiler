@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The line rows (M11 D1b2; docs/design/HARDENING.md, *D: debug
-# information*): until D1b3 accepts -g, the test tool vcc-line-rows
-# (tests/lean/LineRows.lean) prints a C unit's assembly with its rows,
+# information*): the test tool vcc-line-rows (tests/lean/LineRows.lean)
+# prints a C unit's assembly with its rows, without the driver (lean-cc
+# -g's are tests/debug/run.sh's),
 # which GNU as assembles into a .debug_line section, decoded here with
 # readelf (tests/lines/compare.py) and compared:
 #

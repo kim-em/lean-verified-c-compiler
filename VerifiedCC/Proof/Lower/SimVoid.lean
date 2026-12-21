@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.CatchUp
+import VerifiedCC.Frontend.IdentityCastFacts
 
 /-!
 # A `void` expression has no lowered result
@@ -103,6 +104,10 @@ lowered result.** -/
 theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
     ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.expr Y e fl = true → e.ty.ty = .void → r = none
   | _, _, _, _, _, _, .toVoid _, _, _ => rfl
+  | _, _, _, _, _, _, .vload _ _ _ hw _, ht, _ | _, _, _, _, _, _, .vassign _ _ _ _ hw _, ht, _
+  | _, _, _, _, _, _, .vcompound _ _ _ _ _ _ _ hw, ht, _ | _, _, _, _, _, _, .vptrCompound _ _ _ _ hw _, ht, _
+  | _, _, _, _, _, _, .vincDec _ _ _ _ _ hw, ht, _ | _, _, _, _, _, _, .vptrIncDec _ _ hw _, ht, _ =>
+    (typed_not_volNode ht hw).elim
   | _, _, _, _, _, _, .condVal hvt .., _, hv => absurd hv hvt
   | _, _, _, _, _, _, .fconst32 hs, _, hv | _, _, _, _, _, _, .fconst64 hs, _, hv => by
     simp only [Ast.Expr.ty] at hv; rw [hv] at hs; simp [styOf?] at hs
@@ -120,7 +125,7 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
     rcases ht.2 with h | h
     · obtain ⟨⟨⟨h₁, -⟩, -⟩, h₂⟩ := h
       rw [← h₂] at h₁; cases h₁
-    · obtain ⟨_, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec h
+    · obtain ⟨_, _, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec h
       rw [hv] at hty; cases hty
   | _, _, _, _, _, _, .builtin (b := b) .., ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
@@ -175,12 +180,12 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
     simp only [Ast.Expr.ty] at hv
     have hs := slice_none_of_void hv
     rcases hk with rfl | rfl | rfl | rfl | rfl <;>
-      (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.qIsFnPtr, Typed.isFnPtrE, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
+      (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.qIsFnPtr, Typed.isFnPtrE, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs, identityPtrCast_none hs]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
   | _, _, _, _, _, _, .cmpInt (k := k) hk .., ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
     have hs := slice_none_of_void hv
-    cases k <;> (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.qIsFnPtr, Typed.isFnPtrE, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
+    cases k <;> (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.qIsFnPtr, Typed.isFnPtrE, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs, identityPtrCast_none hs]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
   | _, _, _, _, _, _, .intConst .., ht, hv | _, _, _, _, _, _, .sizeofType .., ht, hv
   | _, _, _, _, _, _, .alignofType .., ht, hv | _, _, _, _, _, _, .load .., ht, hv
   | _, _, _, _, _, _, .arrayDecay .., ht, hv | _, _, _, _, _, _, .funDecay .., ht, hv
@@ -201,7 +206,7 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
     have hs := slice_none_of_void hv
-    (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsVoidPtr, hv, VerifiedCC.C.fromVoidPtr, Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.qIsFnPtr, Typed.isFnPtrE, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
+    (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsVoidPtr, hv, VerifiedCC.C.fromVoidPtr, Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.qIsFnPtr, Typed.isFnPtrE, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs, identityPtrCast_none hs]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
 
 /-- The operands of a typed `void` `?:` are typed `void` expressions. -/
 theorem condVoid_kids {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcTAt Y fl (.mk (.cond c a b) ty cc l))

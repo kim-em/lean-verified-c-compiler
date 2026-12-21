@@ -146,9 +146,9 @@ elab "agree_rel" : tactic => agreeRel
 
 set_option hygiene false in
 macro "agree_step" : tactic => `(tactic| (
-  all_goals (try simp only [← hT, ← hC, ← hE, ← hP, ← hU])
+  all_goals (try simp only [← hT, ← hC, ← hE, ← hP, ← hU, ← hD])
   all_goals apply_case_ctor Step
-  all_goals (try simp only [hT, hC, hE, hP, hU, pathSized_agree hA.at_, vlaSizeOk_agree hA.at_,
+  all_goals (try simp only [hT, hC, hE, hP, hU, hD, pathSized_agree hA.at_, vlaSizeOk_agree hA.at_,
     vlaSizeKnown_agree hA.at_, hnr, volTouch_agree hA.at_, volTouchAgg_agree hA.at_, bfTouch_agree hA.at_])
   all_goals agree_rel))
 
@@ -181,7 +181,8 @@ theorem step_agree {L L' : Linked} {E : EnvSpec} {log : List Event} {B : Nat} {s
     have hC := hA.at_.comps
     have hE := hA.at_.enums
     have hP := hA.at_.prog
-    have hU := hA.at_.units)
+    have hU := hA.at_.units
+    have hD := hA.at_.declTy)
   agree_step
 
 end VerifiedCC.Logic.Link

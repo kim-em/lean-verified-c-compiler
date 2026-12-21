@@ -302,6 +302,13 @@ construct must be refused on AArch64:
   `_Alignas(16) char a[15]`, alignment 16 on both targets, so a rule
   that recomputes natural alignment for short arrays is caught; C17
   6.2.8, 6.7.5p7). x86-64's value is unchanged.
+- **A structure result returned in memory** (Quake Q5 PR C1a-i). On
+  `x86_64_linux` its address is a call in's first argument
+  (`C.retInMem`, `C.InArgs.mem`, `C.Step.retOutMem`). `C.retInMem` is
+  false on `aarch64_linux`, so such a definition stays outside the
+  covered domain there. AAPCS64 passes an indirect result's address in
+  `x8`, which is no argument register, so its rule needs an input
+  outside `InArgs`' argument list: a later branch of its own.
 - **Variadic definitions on AArch64.** On `aarch64_linux`
   (`vaList = .aapcs64`), the semantics is explicitly outside its domain
   at a call to a variadic function of our units (`C.VaCallOut`,
@@ -372,8 +379,8 @@ construct must be refused on AArch64:
   NaN's bits (`C.FltConv` and the floating-point profile,
   docs/PROFILE.md; C17 6.5.4p5 for the cast, and 6.5.4p6 for the
   conversion of an operand with extra range and precision), with a bit-identity control.
-- **The linker-script rules** (`C/LinkAttrs.lean`: `ldAssigned`,
-  `ldProvided`, `sectionOK`) encode the x86-64 GNU linker's default
+- **The linker-script rules** (`C/Program.lean`: `ldAssigned`;
+  `C/LinkAttrs.lean`: `ldProvided`, `sectionOK`) encode the x86-64 GNU linker's default
   script. The pinned AArch64 default script also assigns
   `__bss_start__`, `__bss_end__`, `_bss_end__` and `__end__`
   unconditionally, none of them in the x86-64 `ldAssigned` list (S4
@@ -398,7 +405,7 @@ construct must be refused on AArch64:
 | Selection-premise preservation through SSA | `Proof/Ssa/Preserve.lean` (it opens `Backend.X64.Select`): `ssa_shapeExtra` and the lemmas it rests on, which name the x86-64 selector's predicates (`scaleOkB_renI`, `instExtra_rwInst`, and `termExtra_rwTerm`) | fixed: they preserve `X64.Select.ShapeExtra`'s parts only; an AArch64 `ready` needs its own preservation (B2) |
 | `Lc`, `Cfg`, linearisation, SSA, liveness | `IR/*`, `Compile/{Linearise,Ssa}.lean`, `Proof/{Linearise,Lc}/*`, and `Proof/Ssa/*` apart from `Preserve.lean` | neutral, except the flat evaluator's floating results (`farithBits`, `fconvBits`: x86-64's, section 2.1) and integer-to-float conversion (flat `itof` calls `IR.intToFltS`, which uses `X86Float.C` for both widths and signednesses; F1 checks agreement with AArch64 under the selected rounding premise), and within what the IR can express: `IR.Bits` stops at 64 and signatures carry scalar types, so `__int128` values and composite arguments are not representable yet, on either target |
 | The flat `Cfg` semantics and the memory bridge | `IR/Cfg/Flat.lean`, `Bridge/*` | fixed, by x86-64 facts besides the 64-bit values and a stack growing down from `Image.top`: `FlatLayout.Private` tests `a < 2 ^ 47`; `FlatLayout.WF` (`Bridge/Layout.lean`) bounds the top and the symbols by `C.Mem.addrBound`; `FrameLayout.WF` reserves 8 bytes below the frame base (x86-64's return slot); `Cfg.EnvSP` (`IR/Cfg/Flat.lean`) admits an environment stack pointer from `stackLo + 8`; and the 16 bytes below `stackLo` are owned by the layout, an ownership the proofs use in `Flat.Owned`, `Bridge/Inv.lean`, `Bridge/Init.lean` and `Bridge/StepWait.lean`. An AArch64 call pushes nothing, so the AArch64 layout has no return slot. R6 makes each of these a parameter. Its tests run the profiled flat semantics on an environment callback that enters with `sp = stackLo` and assert the call-in event followed by the frame-exhaustion outcome, with a neighbour that enters with room for the frame and returns |
-| The pipeline | `Compile/Pipeline.lean` | fixed: `compileWithPasses ps B` (with `compileWith B` running the schedule, #713) lowers, runs SSA and then the optimisation passes of the unit's level, checks the back end's premise `B.ready` (`checkLinearised`; R1, #760), selects and emits, and attaches the passes' outcomes with `B.report`; `compileUnit` and `compileObj` are x86-64's |
+| The pipeline | `Compile/Pipeline.lean` | fixed: `compileWithPasses ps B` (with `compileWith B` running the schedule, #713) lowers, linearises and prunes (`Cfg.prune`, milestone 9), runs SSA and then the optimisation passes of the unit's level, prunes again, checks the back end's premise `B.ready`, then `progExtra`, then the dynamic slots' discipline `DynOk.checkUnit` (`checkLinearised`; R1, #760), selects and emits, and attaches the passes' outcomes with `B.report`; `compileUnit` and `compileObj` are x86-64's |
 | The back-end record | `Backend/Target.lean` | neutral (`target`, `Mach`, `Obj`, `ready`, `select`, `emit`) |
 | `Mx`, its semantics and liveness, selection and its rules, the allocator, destruction, placement, frames, emission | `Backend/X64/*`, `Proof/{Select,Alloc,Destruct,Emit}/*` | x86-64. The allocator and destruction are generic algorithms, but run over x86-64's `Mx` and are proved against `Mx.lts` (Q2) |
 | The shared ABI classifier | defined in the asm pin (`X86Asm/Call/Classify.lean`, `X86Asm.Call.classify`), used directly by the trusted `Target/X64/Abi.lean`; `VerifiedCC/Target/AbiClassify.lean` holds the compiler's classifier lemmas, connecting it to the ABI relation for scalar calls | x86-64 |
@@ -472,7 +479,7 @@ floating row); the `CplxOpOk` cases are F2's tests.
 | Construct | Today on x86-64 | First AArch64 phase | Reason on AArch64 |
 |---|---|---|---|
 | floating objects, values, named-parameter signatures and operations, as the integer slice (`checkAt false`) refuses them (not `sizeof` of a floating type, not a floating member that only occupies storage, as in `struct S { double x; } g; int main(void) { return sizeof g; }`, which the x86-64 intake accepts and is a parity fixture, and, since #869, not arrays of `float` and `double` and pointers to them, which `checkAt false` admits as storage and addresses, though no floating value: their element reads and writes need the flag, and a floating element's designator is refused even under `&`, so `&a[1]` and `&*p` are refused there while `a + 1` and `p` are not) | accepted since #692's S3b (`Slice.check` is `checkAt true`), and since #869 arrays of floating types, their element accesses and pointers to them too (`long double` values and standalone objects and qualified floating types stay refused), so the AArch64 refusal is by target | F1 | Kraken has no FP model on AArch64 |
-| unnamed floating arguments of a variadic call (`sink(0, x)` with `float x`) | refused even with the floats flag (`checkVaArgs`) | F3 | AAPCS64 variadic passing of the promoted `double` in the FP bank; its fixture observes the `double` there |
+| unnamed `double` arguments of a variadic call, a promoted `float` included (`sink(0, x)` with `float x`) | accepted since #868 (`x` promoted to `double`, `checkVaArgs`, `checkVaArgTy`), so the AArch64 refusal is by target (a `long double` one stays refused on both, by the slice's policy) | F3 | AAPCS64 variadic passing of the promoted `double` in the FP bank; its fixture observes the `double` there |
 | complex objects and arithmetic | refused by the intake, by type and node | F2 | the intake's refusal; once F2 admits complex types, `CplxOpOk`'s guarded quotient is either given an AArch64 rule or kept refused (section 2.1) |
 | variadic definitions | refused (`checkFunction`) | F3 | AAPCS64 `va_list` rules (section 2.1) |
 | composite parameters and results | refused (not representable in the IR's signatures) | F2, fixed: phase B never admits them, even if x86-64 does first | AAPCS64 aggregate rules (section 4): the classifier's composite stages, the ABI relation's aggregate cases, their proofs and F2's tests; until then this row keeps AArch64 refusing them |
@@ -1960,8 +1967,9 @@ reviewed differences.
   (section 2.3), inserted under today's condition: a final `-nostdlib`
   link that contains C compiled in the invocation or discovered unit
   records, so that an assembly-only link with its own `_start` gets no
-  second one. B5b also owns the `-g` change: today `verifiedUnhonoured`
-  (Driver/Build.lean) refuses `-g` for a C input, so B5b makes the
+  second one. B5b also owns the `-g` change: `verifiedUnhonoured`
+  (Driver/Build.lean) accepts `-g` (levels 1 and 2) for x86-64 C input
+  since M11 D1b3a, with line rows from the x86-64 emitter; B5b makes the
   AArch64 target honour it with the debug information B4 supplies, and
   the unwinding gate compiles ordinary C input under `-g`.
 - **B6.** The AArch64 theorems proved (refinement, no unexpected stuck

@@ -178,7 +178,7 @@ theorem pv_atEq {x : Int} (hc : cellVal M c 8 true 8 = some x) (l : List SrcPos)
 theorem pv_negOne (l₅ l₆ l₇ : SrcPos) :
     pureVal (mX L (mAt u b c)) M
       (.mk (.conv .usualArith (.mk (.unary .neg (.signed 32) (.mk (.intConst 1) tI .rvalue l₅)) tI .rvalue l₆)
-        false false) tL .rvalue l₇) = some (-1) := by
+        false false []) tL .rvalue l₇) = some (-1) := by
   simp (config := { decide := true }) only [pureVal, intConvKind, intTy, Ast.Expr.ty, QualType.ty, QualType.quals,
     ↓reduceIte, arithIntOf, intUnary, checkS, Option.map_some]
   rw [convInt_long hT (by decide) (by decide)]

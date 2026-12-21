@@ -16,8 +16,9 @@ From a call `print_ulong(v)`, every execution of the body makes the
 calls of `putchar` for the decimal digits of `v` (each answered as the
 contract allows, `Common.Writes`), and returns, or the environment, in
 control during a call of `putchar`, idles there for ever or breaks its
-contract; on a return,
-the caller's memory kept (`pu_spec`). It is stated in the open
+contract; on a return, the caller's memory kept but for its
+external-definition map, which `KeepsE` sets aside whole (the first call
+of `putchar` may bind its definition; `pu_spec`). It is stated in the open
 semantics (`Reach`), since the body calls the environment: the
 environment, in control during each call of `putchar`, may also idle
 there, or break its contract.
@@ -76,7 +77,7 @@ theorem pureVal_digitV (hT : L.target = Target.x86_64_linux) (hc : cellVal m b 8
     rw [pureVal, pureVal_c10 hT, pureVal_lvV hT hc]
     simp [intTy_tULong, arithIntOf, Ast.Expr.ty, intArith_rem_unsigned]
   have hcast : pureVal (puCtx L u b) m (.mk (.conv .cast (.mk (.arith .rem (.unsigned 64) (lvV l[1]! l[2]!)
-      (c10 l[3]! l[4]!) false) tULong .rvalue l[5]!) true false) tInt .rvalue l[6]!) = some ((v % 10 : Nat) : Int) := by
+      (c10 l[3]! l[4]!) false) tULong .rvalue l[5]!) true false []) tInt .rvalue l[6]!) = some ((v % 10 : Nat) : Int) := by
     rw [pureVal]
     · rw [hrem]
       simp only [intConvKind, intTy_tULong, Ast.Expr.ty, Bool.and_self, ↓reduceIte, Option.map_some]
@@ -84,6 +85,7 @@ theorem pureVal_digitV (hT : L.target = Target.x86_64_linux) (hc : cellVal m b 8
       rw [convInt_int hT (by omega) (by omega)]
     · intro _ _ _ h; cases h
     · intro _ _ _ _ h; cases h
+    · intro _ _ _ _ _ h; cases h
   rw [pureVal, hcast]
   simp [intTy_tInt, arithIntOf, Ast.Expr.ty, pureVal]
   exact intArith_add_signed ⟨by omega, by omega⟩
@@ -143,8 +145,8 @@ theorem PBlocks.entry {bp bc : Nat} (h : PBlocks u bp bc m) (hf : VerifiedCC.Log
 
 theorem memOK_puEntry (h : MemOK m) (v : Int) : MemOK (puEntry L u m v) := by
   have h₁ := h.alloc (size := 8) (align := puParam.var.align)
-    (vr := volRanges L.target (L.comps (Act.start u puDecl puBody).unit) 8 puParam.var.type)
-    (kd := localKind puParam.var.type) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
+    (ty := L.declTy (Act.start u puDecl puBody).unit puParam.var.type)
+    (kd := .object true) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
     (by rw [puParam_align]; decide)
   refine h₁.storeMem (fun blk hb => ?_) 8 v
   simp [Mem.alloc, Mem.update] at hb; rw [← hb]
@@ -188,8 +190,8 @@ theorem pu_callStep (hL : PLink L E u bp bc) (hu : a.unit = u) (hok : MemOK m) (
         (.internal (.hole [[], fpa].flatten) c kk a :: stk) (puEntry L u m x)) := by
   obtain ⟨⟨blk, hblk, hal, hkd⟩, -⟩ := hb
   have hok₁ := (hok.alloc (size := 8) (align := puParam.var.align)
-    (vr := volRanges L.target (L.comps (Act.start u puDecl puBody).unit) 8 puParam.var.type)
-    (kd := localKind puParam.var.type) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
+    (ty := L.declTy (Act.start u puDecl puBody).unit puParam.var.type)
+    (kd := .object true) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
     (by rw [puParam_align]; decide))
   refine .internal .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defn rfl
     (hu ▸ hL.compat) ?_ (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) rfl
@@ -225,7 +227,9 @@ open Common in
 decimal** (module documentation): from its entry for a call in `m`, with
 the traces of those calls in progress allowed (`P`), and every state
 waiting in a call of `putchar` allowed (`W`), every execution reaches the
-return, the calls made (`Writes (digits v)`), `m` kept, or ends allowed. -/
+return, the calls made (`Writes (digits v)`), `m` kept but for its
+external-definition map, which `KeepsE` sets aside whole (no binding in
+it, `putchar`'s or another's, is promised kept), or ends allowed. -/
 theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State × List Event → Prop}
     (hW : ∀ c, PutW c → W c) (v : Nat) (hv : v < 2 ^ 64) :
     ∀ (m : Mem) (log : List Event) (stk : List Frame), MemOK m → ExtInv L E u pcFty m → PBlocks u bp bc m →
@@ -244,7 +248,7 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
   rw [hbody]
   have h0 : (0 : Int) ≤ v := by omega
   have h1 : (v : Int) < 2 ^ 64 := by exact_mod_cast hv
-  have hc₁ := pu_cell (u := u) (m := m) hT h0 h1
+  have hc₁ := pu_cell (L := L) (u := u) (m := m) h0 h1
   have hok₁ := memOK_puEntry (L := L) (u := u) hok v
   have hext₁ : ExtInv L E u pcFty (puEntry L u m v) := hext.of_ext (pu_entry_extDefs _)
   have hblk₁ := hblk.entry (L := L) hok.fresh v
@@ -263,8 +267,8 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
     obtain ⟨-, blkc, hbc, halc, hkc⟩ := hblk'
     refine Exec.reach (exec_call1 notAsm_discard (refBlock_global hL.resolvePc)
       (pureVal_digitV hT hc' l₃) _ .src) hPa ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
-    refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
+    rintro _ ⟨fpa, -, rfl⟩
+    refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
       (signed_int hT) rfl (by rw [hT]; rfl) (hext'.callOK hd₀ rfl _) hok'.envClosed hPa ?_ ?_
     · intro sp
       rw [List.append_assoc, ← charArg_digit hd10]
@@ -292,7 +296,7 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
     rintro _ ⟨fpa, hfa, rfl⟩
     have hv0 : (0 : Int) ≤ ((v / 10 : Nat) : Int) := by omega
     have hv1 : ((v / 10 : Nat) : Int) < 2 ^ 64 := by omega
-    refine reach_ready1_internal notAsm_discard hfa (pu_callsInternal hL hblk₁)
+    refine reach_ready1_internal notAsm_discard (pu_callsInternal hL hblk₁)
       ⟨_, pu_callStep hL rfl hok₁ hblk₁ rfl hv0 hv1 hfa⟩ hP₀ fun s hs => ?_
     rw [pu_callStep_inv hL hblk₁ hv0 hv1 hs]
     have hdg := digits_ge hge

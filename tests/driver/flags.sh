@@ -26,8 +26,22 @@ set -uo pipefail
 cc=$1; out=$2
 rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0
-pass() { passes=$((passes+1)); echo "PASS $1"; }
-fail() { fails=$((fails+1)); echo "FAIL $1"; }
+# The completion trailer tests/run.sh checks (#773): each result line adds
+# a byte to this file (from a subshell too), and the last line printed is
+# "flags: N results", N the number of result lines (each one line: a
+# message's newlines become spaces).
+# Absolute (the harness may cd), and resolved before the counter is opened
+# (an unresolved OUTDIR is the failure, not a counter at /.results.count).
+# A newline in it is refused (command substitution would drop a trailing one).
+case $out in *$'\n'*) echo "FAIL refusing an output directory with a newline"; exit 2 ;; esac
+rdir=$(CDPATH= cd -- "$out" && pwd) && [ -d "$rdir" ] || { echo "FAIL cannot create or resolve the output directory $out"; exit 2; }
+results="$rdir/.results.count"; : > "$results" || { echo "FAIL cannot create $results"; exit 2; }
+# tally: one byte for a result; a counter that cannot be written is a
+# failure, reported (the trailer then disagrees with the result lines).
+tally() { printf . >> "$results" || { fails=$((fails+1)); echo "FAIL the result counter $results cannot be written"; }; }
+pass() { tally; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
+fail() { tally; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
+skip() { tally; printf 'SKIP %s\n' "${1//$'\n'/ }"; }
 # has GREP-ARGS: grep -q of standard input that reads all of it (#58).
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
@@ -62,7 +76,7 @@ cp "$tmpl/f.s" "$tmpl/notes.txt"
 printf '{ global: *; };\n' > "$tmpl/vers.map"
 # A program in one input (links alone).
 printf '#define RET 0\n\t.text\n\t.globl main\nmain:\n\tmovl $RET, %%eax\n\tret\n\t.section .note.GNU-stack,"",@progbits\n' > "$tmpl/solo.S"
-(cd "$tmpl" && gcc -c f.s -o lib.o && ar rcs libfx.a lib.o) || { echo "FAIL cannot build the template"; exit 1; }
+(cd "$tmpl" && gcc -c f.s -o lib.o && ar rcs libfx.a lib.o) || { fail "cannot build the template"; exit 1; }
 work="$out/work"
 
 # same_as_gcc DESC ARGS...: run `gcc BASE ARGS` and `lean-cc ARGS` in the
@@ -220,8 +234,9 @@ echo "# code-generation settings reach the backend"
 # The settings are passed to the backend with each input; one it does not
 # carry out is refused before anything runs, never accepted unseen
 # (docs/DRIVER.md, Code-generation settings). C inputs go through the
-# verified backend (compileUnit).
-for f in -fvisibility=protected -fvisibility=internal -g -g3 \
+# verified backend (compileUnit). (-g is carried out since D1b3a; -g3 is
+# not: tests/debug/run.sh.)
+for f in -fvisibility=protected -fvisibility=internal -g3 \
          -fno-plt -fno-omit-frame-pointer; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
   # shellcheck disable=SC2086
@@ -356,13 +371,14 @@ code_of() {
     && awk '/^Relocation section/ {print $3; next} NF >= 5 && $1 ~ /^[0-9a-f]+$/ {print $1, $3, $5, $6, $7}' "$2.rel" >> "$2" \
     && has '^.\.rela\.data.$' < "$2"
 }
-# note_fields OBJ: the fields of OBJ's one vcc-unit-6 descriptor (the
+# note_fields OBJ: the fields of OBJ's one vcc-unit-8 descriptor (the
 # NUL-terminated fields of Record.encode), one repr per line, read from
 # the ELF note's exact descriptor bytes (its descsz) in the one
 # .note.vcc.unit section, of the notes whose owner is VCC and whose type
 # is the unit note's (1, UnitRecord.noteType); it fails unless exactly
 # one such descriptor is of that format, ends with a NUL and has exactly
-# 15 fields and the argument count field 14 declares.
+# the 17 fields, the arguments the count field 16 declares, and the
+# debug prefix maps' count and maps.
 note_fields() {
   python3 -I -c 'import struct, sys
 b = open(sys.argv[1], "rb").read()
@@ -386,10 +402,10 @@ while off < len(sec):
     if sec[off + 12:off + 12 + namesz] == b"VCC\0" and ty == 1:
         descs.append(sec[d:d + descsz])
     off = d + (descsz + 3) // 4 * 4
-descs = [d for d in descs if d.startswith(b"vcc-unit-6\0")]
+descs = [d for d in descs if d.startswith(b"vcc-unit-8\0")]
 assert len(descs) == 1 and descs[0].endswith(b"\0")
 fs = descs[0][:-1].split(b"\0")
-assert len(fs) >= 15 and len(fs) == 15 + int(fs[14])
+assert len(fs) >= 18 and len(fs) == 18 + int(fs[16]) + 2 * int(fs[17 + int(fs[16])])
 print("\n".join(repr(f) for f in fs))' "$1"
 }
 # note_field OBJ K: field K of that descriptor (9 the optimisation level,
@@ -1388,7 +1404,7 @@ refused_with "-nostdlib -fmacro-prefix-map" "is not supported with C input" -nos
 # is made (Codex rounds 8 and 11 on PR #155): its TMPDIR cannot be written,
 # so making one first would fail otherwise.
 rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -m 500 "$work/tmp"
-if [ -w "$work/tmp" ]; then echo "SKIP: -nostdlib -fmacro-prefix-map scratch test (a mode-500 directory is writable here)"
+if [ -w "$work/tmp" ]; then skip "-nostdlib -fmacro-prefix-map scratch test (a mode-500 directory is writable here)"
 elif (cd "$work" && TMPDIR="$work/tmp" "$cc" -nostdlib -fmacro-prefix-map=/x=/y pm.c -o fs 2>"$out/pmf.err"); then fail "-nostdlib -fmacro-prefix-map: accepted"
 elif grep -q "is not supported with C input" "$out/pmf.err" && [ -z "$(ls -A "$work/tmp")" ] && [ ! -e "$work/fs" ]; then pass "-nostdlib -fmacro-prefix-map: refused, no scratch directory left"
 else fail "-nostdlib -fmacro-prefix-map: $(head -1 "$out/pmf.err") $(ls -A "$work/tmp")"; fi
@@ -1430,7 +1446,7 @@ else
   elif grep -q "'-isystem' is not supported with C input" "$out/pmi.err" && [ ! -s "$work/loggcc/calls" ]; then pass "-fsyntax-only -Wa,-al -isystem: the frontend refusal, with no gcc run"
   else fail "-fsyntax-only -Wa,-al -isystem: $(head -1 "$out/pmi.err"), gcc runs: $(wc -l < "$work/loggcc/calls" 2>/dev/null)"; fi
 fi
-if [ -w "$work/tmp" ]; then echo "SKIP: -isystem scratch test (a mode-500 directory is writable here)"
+if [ -w "$work/tmp" ]; then skip "-isystem scratch test (a mode-500 directory is writable here)"
 elif (cd "$work" && TMPDIR="$work/tmp" "$cc" -isystem . -c pm.c -o fs.o 2>"$out/pmi.err"); then fail "-isystem with an unwritable TMPDIR: accepted"
 elif grep -q "'-isystem' is not supported with C input" "$out/pmi.err" && [ -z "$(ls -A "$work/tmp")" ]; then pass "-isystem with an unwritable TMPDIR: the frontend refusal, no scratch directory left"
 else fail "-isystem with an unwritable TMPDIR: $(head -1 "$out/pmi.err") $(ls -A "$work/tmp")"; fi
@@ -1470,7 +1486,7 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 # its symbols are named (Codex round 11 on PR #155).
 if printf '\t.text\n\t.globl INPUT\nINPUT:\n\tret\n' > "$work/coff.s" && as "$work/coff.s" -o "$work/coff.o" && objcopy -O pe-x86-64 "$work/coff.o" "$work/c.coff" 2>/dev/null; then
   (cd "$work" && "$cc" -r c.coff -o cr.o && "$cc" -r c.coff -o cr.o) && pass "-r of a COFF object with a symbol INPUT: rebuilt" || fail "-r of a COFF object rebuilt"
-else echo "SKIP: objcopy cannot write pe-x86-64"; fi
+else skip "objcopy cannot write pe-x86-64"; fi
 # A BigObj COFF object and a PE file whose signature lies past the first
 # 4096 bytes are no linker scripts either (Codex round 14 on PR #155).
 if objcopy -O pe-bigobj-x86-64 "$work/coff.o" "$work/b.obj" 2>/dev/null && objcopy -O pei-x86-64 "$work/coff.o" "$work/p.exe" 2>/dev/null; then
@@ -1497,7 +1513,7 @@ open(sys.argv[2], "wb").write(n)'
       pass "-nostdlib $f (with a symbol INPUT) replacing a file: linked"
     else fail "-nostdlib $f replacing a file: $(head -1 "$out/pe.err")"; fi
   done
-else echo "SKIP: objcopy cannot write pe-bigobj-x86-64 or pei-x86-64"; fi
+else skip "objcopy cannot write pe-bigobj-x86-64 or pei-x86-64"; fi
 # ld's -G takes a size, so a file named 8 is no input of -Wl,-G,8 (Codex
 # round 12 on PR #155): a link with one holding INPUT rebuilds.
 rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'INPUT(x.o)\n' > "$work/8"
@@ -1904,8 +1920,12 @@ exec "$LEAN_CC_REAL" "$@"
 WRAPPER
 chmod +x "$cc"; export LEAN_CC_REAL=$real
 # Control: without -MP the wrapper runs lean-cc and agrees with gcc.
-before=$fails; same_as_gcc "self-check control" -M main.S >/dev/null; control=$((fails - before)); fails=$before
-before=$fails; same_as_gcc "self-check" -M -MP main.S >"$out/self.txt"; caught=$((fails - before)); fails=$before
+# Their results are not this harness's: the counts are put back after
+# each, and they add nothing to the trailer's tally (#773).
+before=$fails; bpass=$passes; rcount=$results; results=/dev/null
+same_as_gcc "self-check control" -M main.S >/dev/null; control=$((fails - before)); fails=$before; passes=$bpass
+same_as_gcc "self-check" -M -MP main.S >"$out/self.txt"; caught=$((fails - before)); fails=$before; passes=$bpass
+results=$rcount
 cc=$real; unset LEAN_CC_REAL
 # The only difference must be gcc's phony rules (lines `FILE:`, and the
 # blank lines before them), missing from the wrapper's output.
@@ -1919,4 +1939,6 @@ elif grep -q '^<' "$out/self.diff" || ! grep -Eq '^> [^ ]+:$' "$out/self.diff" \
 else pass "harness self-check: a dropped flag is detected, by the rules it would add"; fi
 
 echo "---"; echo "$passes passed, $fails failed"
+wc -c < "$results" > /dev/null || { echo "FAIL the result counter $results cannot be read"; exit 2; }
+echo "flags: $(wc -c < "$results" | tr -d ' ') results"
 [ "$fails" -eq 0 ]

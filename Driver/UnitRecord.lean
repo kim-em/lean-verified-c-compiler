@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
+import VerifiedCC.Target.PrefixMap
 import Std.Data.HashSet
 import Std.Data.HashMap
 
@@ -33,7 +34,9 @@ frontend takes, `Driver.frontendOptions`), the code model (the PIE and
 PIC levels), the optimisation level, whether the compile was under
 `-fvisibility=hidden`, whether it was under `-fstack-clash-protection`
 (which the replay re-checks the dynamic-allocation gate under,
-`CUnit.dynAllocGate`), the include-path variables (`CPATH`,
+`CUnit.dynAllocGate`), the debug level and DWARF version (whether
+the level is above 0 decides whether the assembly carries line rows;
+the version is an assembler option), the include-path variables (`CPATH`,
 `C_INCLUDE_PATH`), the unit tag its anchors carry, and a hash of its
 printed assembly (`fnv1a64`). The descriptor's wire order is
 `Record.encode`'s, not `Record`'s: the format word, the source path,
@@ -42,9 +45,12 @@ empty when none is given), `w` (or empty without `-w`), the code-model
 word (`codeModelWord`: `0`, `1`, `2`, `pic1` or `pic2`), the
 optimisation level (`O0`, `O1`, …), the visibility (`hidden`, or
 empty for the default) and the stack-clash setting (`stack-clash` under
-`-fstack-clash-protection`, or empty), then `CPATH` and `C_INCLUDE_PATH`, then the count
-of the preprocessor arguments (a decimal) and the arguments, each field
-NUL-terminated. The hash is a mandatory
+`-fstack-clash-protection`, or empty), the debug setting (`debugWord`:
+`g1:4`, say, or empty at level 0), the compilation directory (empty at
+level 0; above it, empty only when a map gives it that spelling), then `CPATH` and `C_INCLUDE_PATH`, then the count
+of the preprocessor arguments (a decimal) and the arguments, then the
+count of the debug prefix maps (a decimal) and each map's old and new
+prefixes, each field NUL-terminated. The hash is a mandatory
 check that the record is not stale, not a cryptographic one: a unit
 whose recompiled assembly hashes otherwise is refused, by a link and by
 `--check-image`, before the image is compared (PR 61's third and fourth
@@ -69,7 +75,7 @@ def owner : String := "VCC"
 def noteType : Nat := 1
 
 /-- The first field of a record: its format. -/
-def version : String := "vcc-unit-6"
+def version : String := "vcc-unit-8"
 
 /-- How a unit was compiled (the `--c-unit` data of the unit). -/
 structure Record where
@@ -113,6 +119,37 @@ structure Record where
   that it re-checks the dynamic-allocation gate (`CUnit.dynAllocGate`)
   from the recorded setting. -/
   stackClash : Bool := false
+  /-- The compile's effective debug level (`Codegen.debugLevel`: 0, 1 or
+  2; level 3 is refused), which the replay compiles at again: above 0
+  the unit's assembly carries line rows (`Compile.Opts.debugLines`), so
+  a unit with code replayed at level 0 instead of above it, or the
+  reverse, prints other assembly; levels 1 and 2 print the same, and a
+  unit without code prints the same at every level. -/
+  debugLevel : Nat := 0
+  /-- The DWARF version the unit's object was assembled with
+  (`Codegen.dwarfVersionOf`: `-gdwarf-N`'s, else 5), at a debug level
+  above 0; 0 at level 0. An assembler option, outside the printed
+  assembly: recorded for the read-back of the object's debug sections
+  (D1b3b), and replayed with the level. -/
+  dwarfVersion : Nat := 0
+  /-- The debug prefix maps the unit was compiled with
+  (`Codegen.debugPrefixMap`, `Compile.Opts.debugPrefixMap`), in
+  command-line order: none at level 0. They decide the file names of the
+  line rows, so the replay compiles with them again (a unit with code
+  replayed under maps that rewrite one of its names otherwise prints
+  another file table; maps that match none of them change no byte, which
+  is why the AST record's check also compares the maps themselves). -/
+  debugMaps : List (String × String) := []
+  /-- The compilation directory the unit's debug information names
+  (`CUnit.debugCompDir`: the physical working directory under the maps),
+  at a debug level above 0, where a map can make it empty; empty at
+  level 0. Outside the printed assembly: the assembler's rule
+  (`Build.debugAsmArgs`) and, under DWARF 5, the `.file 0` line before
+  the printed program (`CUnit.file0Asm`; the output is that line, the
+  printed program, which alone is hashed, then the note), which the
+  replay regenerates from it. Above level 0 it is checked against the
+  working directory (`compDirProblem`). -/
+  compDir : String := ""
   /-- The preprocessor arguments (`Options.cppArgs`), in order. -/
   cppArgs : List String
   /-- The values of `CPATH` and `C_INCLUDE_PATH` at the compile (empty
@@ -151,13 +188,33 @@ def codeModelOfWord : String → Option (Nat × Nat)
 (empty without it), in both formats (`Record.encode`, `FrozenNote.encode`). -/
 def stackClashWord : String := "stack-clash"
 
+/-- The debug field of a descriptor: empty at level 0, else `gL:V` for
+level `L` (1 or 2) and DWARF version `V` (2 to 5). A pair that is not
+one of those (a level above 2, a version outside 2 to 5, or a version
+at level 0) gets a word `debugOfWord` refuses, so that it cannot be read
+back as another. -/
+def debugWord (level version : Nat) : String :=
+  if level == 0 && version == 0 then "" else s!"g{level}:{version}"
+
+/-- The debug level and DWARF version of a descriptor's debug field
+(`debugWord`), or none if it is not one. -/
+def debugOfWord (w : String) : Option (Nat × Nat) :=
+  if w.isEmpty then some (0, 0) else
+    match w.splitOn ":" with
+    | [l, v] =>
+      match (if l.startsWith "g" then (l.drop 1).toString.toNat? else none), v.toNat? with
+      | some l, some v => if (l == 1 || l == 2) && 2 ≤ v && v ≤ 5 && w == debugWord l v then some (l, v) else none
+      | _, _ => none
+    | _ => none
+
 /-- The record's descriptor: its fields, each followed by a NUL byte (no
 field contains one: they are paths and command-line words). -/
 def Record.encode (r : Record) : String :=
   String.join (([version, r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
     codeModelWord r.pie r.pic, optLevelName r.level, if r.hidden then "hidden" else "",
-    if r.stackClash then stackClashWord else "", r.cpath, r.cIncludePath,
-    toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
+    if r.stackClash then stackClashWord else "", debugWord r.debugLevel r.dwarfVersion, r.compDir, r.cpath,
+    r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs ++ [toString r.debugMaps.length] ++
+    r.debugMaps.flatMap (fun (a, b) => [a, b])).map (· ++ "\x00"))
 
 /-- The first field of the record of a frozen unit (`lean-cc
 --compile-frozen`, docs/LVCC-COMPILE.md, *Frozen units*), compiled from an
@@ -230,6 +287,28 @@ def decodeFrozen (s : String) : Except String FrozenNote := do
     pure { tag, hash, pie, level, stackClash := scp == stackClashWord, ns, root, path }
   | _ => throw "a frozen unit record without exactly its nine NUL-terminated fields"
 
+/-- Adjacent fields as pairs: `[a, b, c, d]` is `[(a, b), (c, d)]` (a
+trailing odd field dropped; `decode` checks the count first). -/
+def pairsOf : List String → List (String × String)
+  | a :: b :: rest => (a, b) :: pairsOf rest
+  | _ => []
+
+/-- Why a record's compilation directory is not one a compile gives, if
+it is not (`CUnit.recordOf`): above level 0 it is the physical working
+directory under the maps (`CUnit.debugCompDir`). The record's `cwd` is
+that directory unless it is the `/` sentinel of an absolute source
+(which a compile in `/` also writes), so the directory is then compared
+with its mapped value; with the sentinel and no maps it is still an
+absolute directory. At level 0 there is none, which `decode` checks. -/
+def compDirProblem (debugLevel : Nat) (cwd : String) (maps : List (String × String)) (compDir : String) :
+    Option String :=
+  if debugLevel == 0 then none
+  else if cwd != "/" && compDir != VerifiedCC.Target.mapName maps cwd then
+    some "a unit record whose compilation directory is not its working directory under its debug prefix maps"
+  else if cwd == "/" && maps.isEmpty && !compDir.startsWith "/" then
+    some "a unit record with no debug prefix map whose compilation directory is not absolute"
+  else none
+
 /-- A descriptor read back (`Record.encode`), or why it is not one. -/
 def decode (s : String) : Except String Record := do
   let fs := s.splitOn "\x00"
@@ -249,14 +328,29 @@ def decode (s : String) : Except String Record := do
       | .error e => throw e
       | .ok _ => throw frozenRefusal
     if v != version then
-      -- The earlier formats (`vcc-unit-1` to `vcc-unit-5`) are an older
+      -- The earlier formats (`vcc-unit-1` to `vcc-unit-7`; `-7` added the
+      -- debug field, `-8` the compilation directory and the debug prefix
+      -- maps) are an older
       -- lean-cc's; any other word is another lean-cc's, older or not.
-      let who := if ["vcc-unit-1", "vcc-unit-2", "vcc-unit-3", "vcc-unit-4", "vcc-unit-5"].contains v then "an older" else "another"
+      let who := if ["vcc-unit-1", "vcc-unit-2", "vcc-unit-3", "vcc-unit-4", "vcc-unit-5", "vcc-unit-6", "vcc-unit-7"].contains v then "an older" else "another"
       throw s!"a unit record of format '{v}', not this lean-cc's '{version}' (rebuild the objects and archives {who} lean-cc compiled)"
   match fs with
-  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: level :: vis :: scp :: cpath :: cIncludePath :: n :: args =>
-    let some k := n.toNat? | throw "a unit record whose argument count is not a number"
-    if k != args.length then throw "a unit record whose argument count does not match"
+  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: level :: vis :: scp :: dbg :: compDir :: cpath ::
+      cIncludePath :: n :: rest =>
+    let some k := n.toNat?
+      | throw "a unit record whose argument count is not a number"
+    let args := rest.take k
+    let some (mn :: ms) := (if rest.length > k then some (rest.drop k) else none)
+      | throw "a unit record whose argument count does not match"
+    let some m := mn.toNat?
+      | throw "a unit record whose debug prefix map count is not a number"
+    if ms.length != 2 * m then throw "a unit record whose debug prefix map count does not match"
+    let debugMaps := pairsOf ms
+    -- A map's new prefix has no `=`: the flag is split at its last `=`
+    -- (`Flags.debugMapOf?`), so only such a pair is one the replay's
+    -- flags give again (`CUnit.replayDriverOptions`).
+    if debugMaps.any (·.2.contains '=') then
+      throw "a unit record with a debug prefix map whose new prefix contains '=', which no -fdebug-prefix-map= gives"
     if w != "" && w != "w" then throw "a unit record with an unknown -w field"
     if vis != "" && vis != "hidden" then throw "a unit record with an unknown visibility field"
     if scp != "" && scp != stackClashWord then throw "a unit record with an unknown stack-clash field"
@@ -264,6 +358,14 @@ def decode (s : String) : Except String Record := do
       | throw "a unit record whose code model is not 0, 1, 2, pic1 or pic2"
     let some level := optLevelOfName? level
       | throw "a unit record whose optimisation level is not one lean-cc accepts"
+    let some (debugLevel, dwarfVersion) := debugOfWord dbg
+      | throw "a unit record whose debug field is not empty or g1 or g2 with a DWARF version from 2 to 5"
+    -- The compilation directory and the maps exist only above level 0.
+    -- There the directory can be empty: a map can give it the empty
+    -- spelling (`-fdebug-prefix-map=/build=` compiled in `/build`), which
+    -- `as` writes as it is.
+    if debugLevel == 0 && (!compDir.isEmpty || m != 0) then
+      throw "a unit record with a compilation directory or debug prefix maps at debug level 0"
     if path.isEmpty || canonical.isEmpty || cwd.isEmpty || tag.isEmpty then
       throw "a unit record with an empty path, directory or tag"
     -- `CUnit.recordOf` records an absolute directory (the process's, or
@@ -271,8 +373,10 @@ def decode (s : String) : Except String Record := do
     -- relative one would be read against the caller's directory, not
     -- name the compile's.
     unless cwd.startsWith "/" do throw "a unit record whose working directory is not absolute"
+    if let some e := compDirProblem debugLevel cwd debugMaps compDir then throw e
     pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, pic, level, hidden := vis == "hidden",
-           stackClash := scp == stackClashWord, cppArgs := args, cpath, cIncludePath }
+           stackClash := scp == stackClashWord, debugLevel, dwarfVersion, debugMaps, compDir, cppArgs := args, cpath,
+           cIncludePath }
   | _ => throw "a unit record with too few fields"
 
 
@@ -711,6 +815,112 @@ def notesOfFile (path : String) :
     IO (Kind × List String) :=
   (fun (k, ns, _) => (k, ns)) <$> scanFile path
 
+/-- One occurrence of a unit record in a link's inputs, for a link
+outside the check's scope (settled items 23 and 25 of #1068): the
+record, the verdict on the object that carries it (`walk`: whether its
+symbol table has a common row, or `none` when it cannot be read, or for
+a record of assembly this link assembles, which has no object), and,
+for an archive's member, the archive's path and the member's name, by
+which the link's map shows whether the link included it
+(`selectedOwners`). -/
+structure OwnerRow where
+  record : String
+  verdict : Option Bool
+  member : Option (String × String) := none
+  deriving BEq, Repr
+
+/-- **Each record's owner, judged by `walk`** (settled item 22 of
+#1068, as amended by items 23 and 25): for the link input `path`, an
+object or an archive, each unit record its objects carry (`elfScan`),
+with `walk` of the bytes of the object that carries it (the file, or the
+archive's member, named in the row): for the driver,
+`CheckImage.commonRowsOf`. A thin archive's member whose file is gone,
+or one not for the target, has no records and gives none here, as
+`memberNotes`. Read only for a link outside the check's scope. -/
+def scanCommons (path : String) (walk : ByteArray → Option Bool) : IO (List OwnerRow) := do
+  let b ← IO.FS.readBinFile path
+  if isElf b then
+    return match elfScan b with
+      | .ok (ns, _) => ns.map fun r => { record := r, verdict := walk b }
+      | .error _ => []
+  match members b with
+  | .error _ => return []
+  | .ok ms =>
+    let mut out : List OwnerRow := []
+    for m in ms do
+      if let some f := memberFile path m then
+        unless ← System.FilePath.pathExists f do continue
+      let data ← memberData path m
+      unless elfForTarget data do continue
+      if let .ok (ns, _) := elfScan data then
+        out := out ++ ns.map fun r => { record := r, verdict := walk data, member := some (path, m.name) }
+    return out
+
+/-- **The occurrences the link included** (settled item 25 of #1068),
+of the pre-scan's `rows`, by the names of the files its map lists
+(`mapOwners`, kept and discarded input sections; `none` when the link
+has no map that can be read): an object on the command line, or
+assembly this link assembles, always. An archive's member when the map
+names it as GNU ld spells it: a regular archive's as `ARCHIVE(MEMBER)`,
+with `ARCHIVE` the same file (its real path) and `MEMBER` its name, at
+any `(` of the name; a thin archive's by its file's path (P17;
+`memberFile`, compared as `CommonEvidence.memberCandidates` does, and by
+real path). Without a map, every member counts as possibly included;
+and so does a member that cannot be told from the map's names: a thin
+archive's member that names another archive's member, a member of an
+archive that cannot be read, and every member of an archive the map
+names with a member it does not have (#1115's seventh review: against
+all its members, so that a member without records the link took does
+not mark the others). Each fails closed: a member counted so is judged
+as an included one. -/
+def selectedOwners (rows : List OwnerRow) (owners : Option (Array String)) : IO (List OwnerRow) := do
+  let some owners := owners | return rows
+  let real (p : String) : IO String := do
+    try pure (← IO.FS.realPath p).toString catch _ => pure p
+  let norm (p : String) : String :=
+    (if p.startsWith "/" then "/" else "") ++ "/".intercalate ((p.splitOn "/").filter fun c => c != "." && c != "")
+  -- Each `ARCHIVE(MEMBER)` reading of the map's names, by the archive's
+  -- real path (every `(` that leaves an existing file before it).
+  let mut named : List (String × String) := []
+  for n in owners do
+    unless n.endsWith ")" do continue
+    let parts := n.splitOn "("
+    for i in List.range parts.length do
+      if i == 0 then continue
+      let ar := "(".intercalate (parts.take i)
+      if (← System.FilePath.pathExists ar) && !(← System.FilePath.isDir ar) then
+        named := named ++ [(← real ar, ("(".intercalate (parts.drop i)).dropEnd 1 |>.toString)]
+  -- The map's names as paths: a thin member's spelling.
+  let mut paths : List String := []
+  for n in owners do
+    paths := paths ++ [norm n, ← real n]
+  -- Each archive's members, read once (`none`: it cannot be read).
+  let mut cache : Std.HashMap String (Option (List Member)) := {}
+  let mut out : List OwnerRow := []
+  for row in rows do
+    match row.member with
+    | none => out := out ++ [row]
+    | some (ar, m) =>
+      let ms ← match cache.get? ar with
+        | some ms => pure ms
+        | none => do
+          let ms ← try pure ((members (← IO.FS.readBinFile ar)).toOption) catch _ => pure none
+          cache := cache.insert ar ms
+          pure ms
+      let some ms := ms | out := out ++ [row]; continue
+      let ra ← real ar
+      let ofAr := named.filter (·.1 == ra)
+      let unresolved := ofAr.any fun (_, n) => !ms.any (·.name == n)
+      let mine := ms.filter (·.name == m)
+      let taken ← mine.anyM fun mem => do
+        match memberFile ar mem with
+        | none => pure (ofAr.any (·.2 == m))
+        | some f =>
+          if mem.nested.isSome then pure true
+          else pure (paths.contains (norm f) || paths.contains (← real f))
+      if mine.isEmpty || taken || unresolved then out := out ++ [row]
+  return out
+
 /-- The descriptors of the notes `noteAsm` wrote into the assembly `text`
 (`lean-cc -S`'s output, assembled by the link that names it): each
 `.section` line of `sectionName` followed by `noteAsm`'s lines, its
@@ -964,6 +1174,12 @@ structure Prescan where
   `ldDefaultDirs`), read for a `-shared` link or one with `-l`: where
   the toolchain's linker scripts (`libc.so`) are. -/
   toolDirs : List String := []
+  /-- Each occurrence of a record found, with its owner's verdict
+  (`scanCommons`'s `walk`); a record of assembly this link assembles
+  (`notesOfAsm`) has no object, and `none`. Kept only when `prescan` is
+  given a `walk` (a link outside the check's scope: settled items 23
+  and 25 of #1068). -/
+  owners : List OwnerRow := []
 
 
 /-- **The pre-scan** (docs/DRIVER.md, *Checking separate links*): the unit
@@ -989,8 +1205,10 @@ the library is foreign, part of the link's environment (PIC PR 6c,
 or read has no records here; the link's own map then decides
 (`Driver/Main.lean`): every record in the output must be one this scan
 found, and every record of an input the link included must be in the
-output. -/
-def prescan (o : Options) (static0 : Bool) : IO Prescan := do
+output. Given `walk` (only for a link outside the check's scope), it
+also keeps each record's owners' verdicts (`Prescan.owners`,
+`scanCommons`). -/
+def prescan (o : Options) (static0 : Bool) (walk : Option (ByteArray → Option Bool) := none) : IO Prescan := do
   -- C is compiled here (its units are known); assembly is assembled
   -- here, so its notes are read from its text (`notesOfAsm`).
   let compiledHere := (o.inputs.filter fun i => i.lang == .c || i.lang == .cpp_output).map (·.path)
@@ -1032,6 +1250,7 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
   let mut static := static0 || hasDriverFlag o.items "-static"
   let mut saved : List Bool := []
   let mut out : List String := []
+  let mut owners : List OwnerRow := []
   let mut lto := false
   for a in ld do
     let file ← match a with
@@ -1086,7 +1305,9 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
     if asmHere.contains f then
       let some text := String.fromUTF8? (← IO.FS.readBinFile f)
         | throw (IO.userError s!"lean-cc: {f}: the assembly is not UTF-8 text")
-      out := out ++ notesOfAsm text; continue
+      out := out ++ notesOfAsm text
+      if walk.isSome then owners := owners ++ (notesOfAsm text).map fun r => { record := r, verdict := none }
+      continue
     if ← System.FilePath.isDir f then continue
     -- A shared library's records (a checked library's, or one `gcc
     -- -shared` made of recorded objects) stay in it: the library is
@@ -1099,11 +1320,13 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
     let (_, ns, l) ← scanFile f o.shared
     lto := lto || l
     out := out ++ ns
+    if let some w := walk then
+      unless ns.isEmpty do owners := owners ++ (← scanCommons f w)
   if let some why := unmodelled then
     -- A `-shared` link is always checked, its units compiled here or not.
     unless out.isEmpty && !o.shared do
       throw (IO.userError s!"lean-cc: the link has lean-cc's units, but which libraries it links cannot be known before it runs: {why}; not supported for a checked link")
-  return { found := out, lto, toolDirs := gccDirs ++ defaults }
+  return { found := out, lto, toolDirs := gccDirs ++ defaults, owners }
 
 /-! ## What the link included (its map) -/
 
@@ -1406,5 +1629,28 @@ def ownersRecords (owners : Array String) (records : Bool) : IO (Array (String �
       | .error e => throw (IO.userError e)
     else if let some ns := literal then out := out.push (name, ns)
   return out
+
+/-- The bytes of the map's owner `name` that has unit records
+(`ownersRecords`, which has already refused an owner it cannot tell
+apart): the ELF file of that name, or, for `ARCHIVE(MEMBER)`, the member
+with records of the archive that has it; `none` if there is none (the
+debug-section read-back, `DebugRead`). -/
+def ownerBytes (name : String) : IO (Option ByteArray) := do
+  if (← System.FilePath.pathExists name) && !(← System.FilePath.isDir name) then
+    let b ← IO.FS.readBinFile name
+    if isElf b then return some b
+  if name.endsWith ")" then
+    let parts := name.splitOn "("
+    for i in List.range parts.length do
+      if i == 0 then continue
+      let ar := "(".intercalate (parts.take i)
+      let mem := ("(".intercalate (parts.drop i)).dropEnd 1 |>.toString
+      unless (← System.FilePath.pathExists ar) && !(← System.FilePath.isDir ar) do continue
+      let .ok ms := members (← IO.FS.readBinFile ar) | continue
+      for m in ms do
+        unless m.name == mem do continue
+        if let some (ns, _) ← memberNotes ar m then
+          unless ns.isEmpty do return some (← memberData ar m)
+  return none
 
 end Driver.UnitRecord

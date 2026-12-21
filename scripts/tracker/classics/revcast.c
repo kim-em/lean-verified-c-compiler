@@ -5,11 +5,12 @@
  * redundant pointer casts older C code often carries, `(char *)s` of a
  * `char *` (software tracker, docs/TRACKER.md).
  *
- * The void-ptr demo: its only construct outside lean-cc's intake is a
- * cast of a pointer to its own type (C17 6.5.4p5), which the
- * slice refuses as an identity pointer cast. It took over from arena.c
- * when #440 PR 3b admitted the conversions between pointers and
- * integers. It prints with putchar.
+ * It was the void-ptr demo (its only construct outside lean-cc's intake
+ * was a cast of a pointer to its own type, C17 6.5.4p5, an identity
+ * pointer cast), taking over from arena.c when #440 PR 3b admitted the
+ * conversions between pointers and integers, until #808 admitted
+ * identity pointer casts and retired void-ptr, whose last refusals they
+ * were. It prints with putchar.
  */
 #include <stdio.h>
 

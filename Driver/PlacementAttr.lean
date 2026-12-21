@@ -338,7 +338,9 @@ under `lean-cc` than under GCC, one the scan never sees. Other queries
 in the set agree (both answer 0 to `__has_c_attribute(retain)`); the
 refusal covers the whole set, not only the queries known to differ. The driver
 records the queries the preprocessor makes (its `Host.query?`, which
-answers none of them, so the frontend's own answers stand) and refuses,
+answers none of these, so the frontend's own answers stand; it answers
+only a plain `__has_attribute` on an attribute that can conflict with
+`noreturn`, `NoreturnAttr.queryAnswer?`) and refuses,
 conservatively, a unit that makes any `__has_attribute`,
 `__has_cpp_attribute` or `__has_c_attribute` query on a name of
 `placementAttrs` or `pointerAttrs`, unscoped or under `gnu::` or
@@ -360,13 +362,12 @@ operand's tokens joined (`__has_attribute(ret ain)` is recorded as
 pinned parser reads an attribute name
 (`__attribute__((__attribute__((retain))))`) is scanned as a group. -/
 
-/-- The attribute that a recorded feature query `q` (`op(arg)`, as the
-preprocessor writes it, `Engine.query`) asks about, when the driver
-refuses it: one of `placementAttrs` or `pointerAttrs`, in any `__a__`
-spelling, unscoped or under `gnu`/`__gnu__`, asked by
-`__has_attribute`, `__has_cpp_attribute` or `__has_c_attribute`, except a
-plain `__has_attribute(a)` that the frontend answers 1. -/
-def queryRefused (q : String) : Option String :=
+/-- The parts of a recorded feature query `q` (`op(arg)`, as the
+preprocessor writes it, `Engine.query`) on an attribute: the operator
+(`__has_attribute`, `__has_cpp_attribute` or `__has_c_attribute`), the
+operand, whether it is scoped (under `gnu` or `__gnu__`), and the
+attribute's name in its plain spelling (`normName`). -/
+def queryParts? (q : String) : Option (String × String × Bool × String) :=
   -- Surrounding blanks, and (for the operand) the closing parenthesis.
   let strip (p : Char → Bool) (x : String) : String :=
     String.ofList (((x.toList.dropWhile p).reverse.dropWhile p).reverse)
@@ -378,18 +379,26 @@ def queryRefused (q : String) : Option String :=
     if !(op == "__has_attribute" || op == "__has_cpp_attribute" || op == "__has_c_attribute") then
       none
     else
-    let parsed : Option (Bool × String) := match arg.splitOn "::" with
-      | [a] => some (false, a)
-      | [ns, a] =>
-        if strip blank ns == "gnu" || strip blank ns == "__gnu__" then some (true, strip blank a) else none
-      | _ => none
-    match parsed with
-    | some (isScoped, a) =>
-      let n := normName a
-      if !((placementAttrs ++ pointerAttrs).any (·.1 == n)) then none
-      else if op == "__has_attribute" && !isScoped && InternalCpp.hasAttribute arg == 1 then none
-      else some n
-    | none => none
+    match arg.splitOn "::" with
+    | [a] => some (op, arg, false, normName (strip blank a))
+    | [ns, a] =>
+      if strip blank ns == "gnu" || strip blank ns == "__gnu__" then some (op, arg, true, normName (strip blank a))
+      else none
+    | _ => none
   | [] => none
+
+/-- The attribute that a recorded feature query `q` (`op(arg)`, as the
+preprocessor writes it, `Engine.query`) asks about, when the driver
+refuses it: one of `placementAttrs` or `pointerAttrs`, in any `__a__`
+spelling, unscoped or under `gnu`/`__gnu__`, asked by
+`__has_attribute`, `__has_cpp_attribute` or `__has_c_attribute`, except a
+plain `__has_attribute(a)` that the frontend answers 1. -/
+def queryRefused (q : String) : Option String :=
+  match queryParts? q with
+  | some (op, arg, isScoped, n) =>
+    if !((placementAttrs ++ pointerAttrs).any (·.1 == n)) then none
+    else if op == "__has_attribute" && !isScoped && InternalCpp.hasAttribute arg == 1 then none
+    else some n
+  | none => none
 
 end Driver.PlacementAttr

@@ -61,10 +61,24 @@ theorem update {m : Mem} {b : BlockId} {blk blk' : C.Block} (hb : m.blocks b = s
     · subst e; rw [hb] at h; cases h; exact ⟨blk', by simp [Mem.update], ho⟩
     · exact ⟨blk'', by simp [Mem.update, e, h], rfl⟩⟩
 
-theorem alloc (m : Mem) (n al : Nat) (v : List (Nat × Nat)) (k : BlockKind) (o : Owner) {rl : Bool} :
-    OwnK m (m.alloc n al v k o rl).1 :=
+theorem alloc (m : Mem) (n al : Nat) (ty : DeclTy) (k : BlockKind) (o : Owner) {rl : Bool} :
+    OwnK m (m.alloc n al ty k o rl).1 :=
   ⟨by simp [Mem.alloc, Mem.update], fun b blk hlt h =>
     ⟨blk, by simp [Mem.alloc, Mem.update, Nat.ne_of_lt hlt, h], rfl⟩⟩
+
+theorem setAt (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : OwnK m (m.setAt b off bs) := by
+  unfold Mem.setAt
+  split
+  · rename_i blk hb; exact update hb rfl
+  · exact refl m
+
+theorem vaInstall (m : Mem) (R O : BlockId) (l : List VaSlot) : OwnK m (m.vaInstall R O l) := by
+  induction l generalizing m with
+  | nil => exact refl m
+  | cons x l ih =>
+    simp only [Mem.vaInstall]
+    refine OwnK.trans ?_ (ih _)
+    exact (setAt m _ _ x.bytes).trans (ofEq rfl rfl)
 
 theorem free {m : Mem} {b : BlockId} {blk : C.Block} (hb : m.blocks b = some blk) : OwnK m (m.free b blk) :=
   ⟨by simp [Mem.free, Mem.update], fun b' blk'' _ h => by
@@ -171,10 +185,14 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | ptrDiff _ _ hO => exact sameObj hO
   | ptrAddDyn => exact commitAdd _ _ _
   | ptrDiffDyn _ _ _ hO => exact sameObj hO
+  | aload _ hL => exact load hL
+  | astore _ _ hS => exact store hS
+  | armw _ _ hL _ hS => exact (load hL).trans (store hS)
+  | afence => exact refl _
   | ptrToInt _ _ hP _ => exact ofGrow (ptrToInt_grow hP)
   | intToPtr => exact ofEq rfl rfl
   | ptrTruth => exact refl _
-  | @copy _ _ _ pd ps _ _ _ _ _ _ _ _ _ _ _ _ hbd =>
+  | @copy _ _ _ pd ps _ _ _ _ _ _ _ _ _ _ _ _ _ _ hbd =>
     refine ((commit m pd true).trans (commit _ ps true)).trans ?_
     exact update (by rw [commit_blocks, commit_blocks]; exact hbd) (by rfl)
   | copyZero _ _ hZd hZs => exact (zeroPick hZd).trans (zeroPick hZs)
@@ -260,26 +278,26 @@ theorem Good.append {m : Mem} {L₁ L₂ : List BlockId} (h₁ : Good m L₁) (h
 theorem Good.sub {m : Mem} {L L' : List BlockId} (hs : ∀ x ∈ L', x ∈ L) (h : Good m L) : Good m L' :=
   fun b hb => h b (hs b hb)
 
-theorem good_alloc (m : Mem) (n al : Nat) (v : List (Nat × Nat)) (k : BlockKind := .object true) {rl : Bool} :
-    Good (m.alloc n al v k .unit rl).1 [(m.alloc n al v k .unit rl).2] := by
+theorem good_alloc (m : Mem) (n al : Nat) (ty : DeclTy) (k : BlockKind) {rl : Bool} :
+    Good (m.alloc n al ty k .unit rl).1 [(m.alloc n al ty k .unit rl).2] := by
   intro b hb
   simp only [List.mem_singleton] at hb
   subst hb
   refine ⟨by simp [Mem.alloc], ?_⟩
   simp [Mem.alloc, Mem.update]
 
-theorem allocSlots {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId}
-    {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.AllocSlots f σ m ss σ' m' bs) :
+theorem allocSlots {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId}
+    {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.AllocSlots f u σ m ss σ' m' bs) :
     OwnK m m' ∧ Good m' bs := by
   induction h with
   | nil => exact ⟨OwnK.refl _, good_nil _⟩
   | @cons σ m s ss d σ' m' bs _ _ _ ih =>
     obtain ⟨hk, hg⟩ := ih
     refine ⟨(OwnK.alloc _ _ _ _ _ _).trans hk, ?_⟩
-    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align d.volatile (.object d.writable)).mono hk) hg
+    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align _ (.object true)).mono hk) hg
 
-theorem bindParams {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)} {vs : List Val}
-    {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.BindParams f σ m ps vs σ' m' bs) :
+theorem bindParams {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)} {vs : List Val}
+    {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.BindParams f u σ m ps vs σ' m' bs) :
     OwnK m m' ∧ Good m' bs := by
   induction h with
   | nil => exact ⟨OwnK.refl _, good_nil _⟩
@@ -287,7 +305,24 @@ theorem bindParams {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ps : L
     obtain ⟨hk, hg⟩ := ih
     have hk' := (OwnK.initialise hS).trans hk
     refine ⟨(OwnK.alloc _ _ _ _ _ _).trans hk', ?_⟩
-    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align d.volatile (.object d.writable)).mono hk') hg
+    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align _ (.object true)).mono hk') hg
+
+/-- A variadic entry (`IR.VaEntry`) keeps the blocks and allocates its
+two areas for the units. -/
+theorem vaEntry {T : LeanCFrontend.Target} {u : Nat} {va : Option (Nat × Nat × Nat)} {tys : List LeanCFrontend.Ast.CType} {vs : List Val} {m : Mem}
+    {bs : List BlockId} {vf : Option VaFrame} {bs' : List BlockId} {m' : Mem}
+    (h : VaEntry T u va tys vs m bs vf bs' m') (hg : Good m bs) : OwnK m m' ∧ Good m' bs' := by
+  cases h with
+  | plain => exact ⟨OwnK.refl _, hg⟩
+  | @va gp fp o tys vs m bs lay osz =>
+    have h₁ := OwnK.alloc m vaRegSaveSize 16 .untyped (.object true) .unit (rl := false)
+    have h₂ := OwnK.alloc (m.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1 (max osz 1) 16 .untyped
+      (.object true) .unit (rl := false)
+    have h₃ := OwnK.vaInstall (vaAlloc m osz).1 (vaAlloc m osz).2.1 (vaAlloc m osz).2.2 ‹_›
+    have hk : OwnK m (vaAlloc m osz).1 := h₁.trans h₂
+    refine ⟨hk.trans h₃, Good.append ((hg.mono hk).mono h₃) (Good.append (L₁ := [_]) ?_ ?_)⟩
+    · exact ((good_alloc m vaRegSaveSize 16 .untyped (.object true)).mono h₂).mono h₃
+    · exact (good_alloc _ (max osz 1) 16 .untyped (.object true)).mono h₃
 
 theorem stkLive_cons (fr : Cfg.Frame) (stk : List Cfg.Frame) :
     stkLive (fr :: stk) = (frameAct fr).live ++ stkLive stk := by
@@ -323,16 +358,17 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   | volUB => exact good_nil _
   | call hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ _ _ hbp _ =>
+    | internal _ _ _ _ _ _ _ _ _ hbp hva _ =>
       obtain ⟨hk, hg⟩ := bindParams hbp
+      obtain ⟨hk', hg'⟩ := vaEntry hva hg
       show Good _ (_ ++ stkLive (_ :: _))
       rw [stkLive_cons]
-      exact hg.append (h.mono hk)
+      exact hg'.append ((h.mono hk).mono hk')
     | _ =>
       rename_i hta _ hec
       show Good _ (stkLive (_ :: _))
       rw [stkLive_cons]
-      exact h.mono ((OwnK.toAbiList hta).trans (OwnK.ofGrow (exposeClosure_grow hec)))
+      exact h.mono (((OwnK.toAbiList hta).trans (OwnK.ofGrow (exposeClosure_grow hec))).trans (OwnK.ofGrow (Grow.pushView _)))
   | callUB => exact good_nil _
   | alloc hal =>
     obtain ⟨hk, hg⟩ := allocSlots hal
@@ -342,11 +378,11 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   | allocUB => exact good_nil _
   | @dynAlloc s n body term a stk m sz d _ _ _ =>
     show Good _ ([_] ++ (a.live ++ stkLive stk))
-    exact (good_alloc m (C.vlaBytes sz) DynDecl.align [] (.object d.writable)).append
+    exact (good_alloc m (C.vlaBytes sz) DynDecl.align .untyped (.object true)).append
       (h.mono (OwnK.alloc _ _ _ _ _ _))
   | dynAllocUB => exact good_nil _
   | @alloca x n body term a stk m sz _ _ =>
-    refine Good.sub ?_ ((good_alloc m (C.vlaBytes sz) DynDecl.align [] (.object true)).append
+    refine Good.sub ?_ ((good_alloc m (C.vlaBytes sz) DynDecl.align .untyped (.object true)).append
       (h.mono (OwnK.alloc _ _ _ _ _ _)))
     intro y hy
     simp only [liveOf, IR.allocDyn, List.mem_append, List.mem_singleton] at hy ⊢
@@ -388,7 +424,7 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   | retUB => exact good_nil _
   | trap => exact good_nil _
   | extRet hops hor =>
-    refine Good.sub ?_ (h.mono ((OwnK.envOps hops).trans (OwnK.ofAbiRet hor)))
+    refine Good.sub ?_ (h.mono (((OwnK.envOps hops).trans (OwnK.ofAbiRet hor)).trans (OwnK.ofGrow (Grow.popView _))))
     intro x hx
     simp only [liveOf, setDst_live] at hx
     show x ∈ stkLive (_ :: _)

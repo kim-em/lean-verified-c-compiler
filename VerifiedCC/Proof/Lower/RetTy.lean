@@ -41,7 +41,11 @@ theorem retR_start {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hinv : TInvAt ps fl (.expr (.src e) .ret k a stk m)) (hl : LowRAt X.E fl e n code r n₁) :
     RetR r a'.fn.sig.ret ∧ r.isSome := by
-  obtain ⟨⟨_, _, _, hc, -⟩, -⟩ := hinv
+  have hinv' : ExprTAt ps fl (.src e) .ret k a := by
+    rcases hinv.1 with h | ⟨h, -⟩
+    · exact h
+    · cases h
+  obtain ⟨_, _, _, hc, -⟩ := hinv'
   have h := hc e rfl
   have hT : X.E.T = Target.x86_64_linux := by rw [hX]; rfl
   cases fl with
@@ -49,7 +53,7 @@ theorem retR_start {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.
     simp only [Typed.stmt, Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨he, hs⟩, hty⟩ := h
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
-    have hsig := sigOf?_ret (func_inv hA.fn).2.1 hτ
+    have hsig := sigOf?_ret (func_inv hA.fn).2.1 (by rw [Frontend.Slice.defType_ret]; exact hτ)
     obtain ⟨v, rfl, hv⟩ := lowR_valOk hT e hl he τ (hty.trans hτ)
     rw [hsig]; exact ⟨congrArg some hv, rfl⟩
   | true =>
@@ -61,10 +65,10 @@ theorem retR_start {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
       have hv : a.fn.type.ret.ty ≠ .void := fun hv => by rw [slice_voidTy hv] at hτ; cases hτ
       obtain ⟨v, rfl, hv1⟩ := hok.1 τ hτ
-      rw [hsig hv, styOf?_sliceFl hτ, ← hv1]; exact ⟨rfl, rfl⟩
+      rw [hsig (by rw [Frontend.Slice.defType_ret]; exact hv), Frontend.Slice.defType_ret, styOf?_sliceFl hτ, ← hv1]; exact ⟨rfl, rfl⟩
     · obtain ⟨κ, hκ⟩ := Option.isSome_iff_exists.mp hs
       have hv : a.fn.type.ret.ty ≠ .void := by rw [flt?_ty hκ]; simp
       obtain ⟨v, rfl, hv1⟩ := hok.2 κ hκ
-      rw [hsig hv, hv1]; exact ⟨rfl, rfl⟩
+      rw [hsig (by rw [Frontend.Slice.defType_ret]; exact hv), Frontend.Slice.defType_ret, hv1]; exact ⟨rfl, rfl⟩
 
 end VerifiedCC.Proof.Lower

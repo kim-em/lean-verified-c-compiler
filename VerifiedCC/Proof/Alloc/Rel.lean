@@ -117,6 +117,10 @@ theorem accReserved_rel {FL : Bridge.FlatLayout} {a' a : Act} {stk' stk : List F
     (h : StkRel S stk' stk) : accReserved FL a' stk' = accReserved FL a stk := by
   funext x; simp only [accReserved, hs.reserved, stkReserved_rel h, pendSps_rel h, hs.heap]
 
+theorem ordReserved_rel {FL : Bridge.FlatLayout} {a' a : Act} {stk' stk : List Frame} (hs : Same a' a)
+    (h : StkRel S stk' stk) : ordReserved FL a' stk' = ordReserved FL a stk := by
+  funext x; simp only [ordReserved, accReserved_rel hs h]
+
 theorem snapAt_rel {FL : Bridge.FlatLayout} {stk' stk : List Frame} (h : StkRel S stk' stk) (sp : Nat) (hp : Bridge.Flat.Heap)
     (m : FMem) (sn : C.Snapshot) : SnapAt FL (.windows FL) stk' sp hp m sn = SnapAt FL (.windows FL) stk sp hp m sn := by
   unfold SnapAt; simp only [stkReserved_rel h, pendSps_rel h, EnvStack.windows_free_fn]

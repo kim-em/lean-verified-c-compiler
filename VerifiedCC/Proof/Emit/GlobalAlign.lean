@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Backend.X64.EmitLayout
 import VerifiedCC.Proof.Emit.SymFields
 import VerifiedCC.Proof.Emit.SecAlign
 
@@ -55,11 +56,11 @@ theorem ourObj_aligned {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {b
 
 /-- The address of a defined object's symbol is its label's. -/
 theorem ourObj_symAddr {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
-    {st : Link.Linked.Stack}
+    {st : Link.Linked.Stack} {F : Open.Iface}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
     {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) :
-    (Emit.layout L objs st).symAddr (Cfg.symOfRef u g.name) = symNat L (symLabel (optsOf os u) g.name) := by
+    (Emit.layout L objs st F).symAddr (Cfg.symOfRef u g.name) = symNat L (symLabel (optsOf os u) g.name) := by
   rw [layout_symAddr, symName_of he hl hu g.name (fun _ o ho => by
     obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u un hu
     rw [ho] at ho'; cases ho'; exact global_label_mem heo hg hi), Option.bind_some]
@@ -77,7 +78,7 @@ theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List R
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
     ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a,
-      (Emit.layout L objs st).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0 := by
+      (Emit.layout L objs st F).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0 := by
   intro u g x hg hx a ha
   have hwf := hld.link.wf
   have hu : ((Select.selUnits O gs).map prepare)[u]? = some (prepare (selectWith (O u) g)) := by

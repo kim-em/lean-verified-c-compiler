@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Backend.X64.EmitLayout
 import VerifiedCC.Proof.Emit.SymPlace
 import VerifiedCC.Proof.Emit.ForeignPlace
 import VerifiedCC.Proof.Emit.LayoutWF
@@ -305,8 +306,8 @@ theorem mem_of_lookup {α β : Type} [BEq α] [LawfulBEq α] {x : α} {y : β} :
       rw [this] at h
       exact List.mem_cons_of_mem _ (mem_of_lookup h)
 
-theorem symAddr_ext {L : Link.Linked} {objs : List Obj} {st : Link.Linked.Stack} {s : C.Sym} (hs : s.unit = none) :
-    (Emit.layout L objs st).symAddr s = Open.addrNat L s.name := by
+theorem symAddr_ext {L : Link.Linked} {objs : List Obj} {st : Link.Linked.Stack} {F : Open.Iface} {s : C.Sym} (hs : s.unit = none) :
+    (Emit.layout L objs st F).symAddr s = Open.addrNat L s.name := by
   rw [layout_symAddr]
   simp only [Emit.symName, hs, Option.bind_some]
   rfl
@@ -323,7 +324,7 @@ theorem ourObj_class (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok obj
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {y : Lc.Global} (hy : y ∈ un.globals)
     {items : Array LeanCFrontend.Ast.DataItem} (hi : y.init = some items) {s : C.Sym} (hs : s = Cfg.symOfRef u y.name) :
-    ∃ a, (Emit.layout L objs st).symAddr s = some a ∧ SymClass os ms L F s y.size a := by
+    ∃ a, (Emit.layout L objs st F).symAddr s = some a ∧ SymClass os ms L F s y.size a := by
   obtain ⟨p, a, hrun, hpf, hpk, ha, -⟩ := global_runIn he hl hb hbs hL hwf hu hy hi
   refine ⟨a, ?_, .inl ⟨u, un, y, items, p, hu, hy, hi, hs, rfl, hrun, hpf, hpk, ha⟩⟩
   rw [layout_symAddr, hs, symName_of he hl hu y.name (fun _ o ho => by
@@ -337,7 +338,7 @@ theorem ourFun_class (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok obj
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {fn : Mx.Func} (hfn : fn ∈ un.funcs)
     {s : C.Sym} (hs : s = Cfg.symOfRef u fn.name) :
-    ∃ a, (Emit.layout L objs st).symAddr s = some a ∧ SymClass os ms L F s 1 a := by
+    ∃ a, (Emit.layout L objs st F).symAddr s = some a ∧ SymClass os ms L F s 1 a := by
   obtain ⟨fi, hfi⟩ := List.getElem?_of_mem hfn
   obtain ⟨p, hrun, hpf, hpk⟩ := func_runIn he hl hb hbs hf hL hwf hu hfi
   obtain ⟨a, ha, -⟩ := labelRun_addr hwf hrun
@@ -352,7 +353,7 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ms F) {s : C.Sym} {n : Nat} (h : (s, n) ∈ Mx.symsOf ms) :
-    ∃ a, (Emit.layout L objs st).symAddr s = some a ∧ SymClass os ms L F s n a := by
+    ∃ a, (Emit.layout L objs st F).symAddr s = some a ∧ SymClass os ms L F s n a := by
   have hwf := hld.link.wf
   obtain ⟨u, un, hu, hcase⟩ := mx_symsOf_mem h
   rcases hcase with ⟨y, hy, rfl, rfl⟩ | ⟨d, hd, rfl, rfl⟩ | ⟨fn, hfn, rfl, rfl⟩
@@ -459,7 +460,7 @@ theorem symClass_at (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fu
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) {s : C.Sym} {n a : Nat} (h : (s, n) ∈ Bridge.symsOf gs)
-    (ha : (Emit.layout L objs st).symAddr s = some a) : SymClass os ((Select.selUnits O gs).map prepare) L F s n a := by
+    (ha : (Emit.layout L objs st F).symAddr s = some a) : SymClass os ((Select.selUnits O gs).map prepare) L F s n a := by
   rw [← Select.symsOf_selUnits, ← Destruct.symsOf_prepare] at h
   obtain ⟨a', ha', hc⟩ := symClass_of he hl hb hbs hf hL hld hI h
   rw [ha] at ha'; cases ha'
@@ -472,7 +473,7 @@ theorem symAddr_of (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
-    ∀ s n, (s, n) ∈ Bridge.symsOf gs → s ∈ Cfg.syms gs → ((Emit.layout L objs st).symAddr s).isSome := by
+    ∀ s n, (s, n) ∈ Bridge.symsOf gs → s ∈ Cfg.syms gs → ((Emit.layout L objs st F).symAddr s).isSome := by
   intro s n h _
   rw [← Select.symsOf_selUnits, ← Destruct.symsOf_prepare] at h
   obtain ⟨a, ha, -⟩ := symClass_of (st := st) he hl hb hbs hf hL hld hI h
@@ -486,7 +487,7 @@ theorem symBounds_of (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (f
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
-    ∀ s n a, (s, n) ∈ Bridge.symsOf gs → (Emit.layout L objs st).symAddr s = some a → 0 < a ∧
+    ∀ s n a, (s, n) ∈ Bridge.symsOf gs → (Emit.layout L objs st F).symAddr s = some a → 0 < a ∧
       a + n ≤ C.Mem.addrBound ∧ (a + n + 16 ≤ st.stackLo ∨ st.top ≤ a) := by
   intro s n a h ha
   obtain ⟨p, hp, h1, h2⟩ := symClass_piece hld.link.wf hld.declsFit (symClass_at he hl hb hbs hf hL hld hI h ha)
@@ -562,7 +563,7 @@ theorem disjoint_of (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fu
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
     ∀ s n s' n' a a', (s, n) ∈ Bridge.symsOf gs → (s', n') ∈ Bridge.symsOf gs → s ≠ s' →
-      (Emit.layout L objs st).symAddr s = some a → (Emit.layout L objs st).symAddr s' = some a' →
+      (Emit.layout L objs st F).symAddr s = some a → (Emit.layout L objs st F).symAddr s' = some a' →
       ¬ Bridge.Meets a n a' n' := by
   intro s n s' n' a a' h h' hne ha ha'
   have hwf := hld.link.wf
@@ -688,17 +689,17 @@ theorem symsInFootprint_of (he : (os.zip ((Select.selUnits O gs).map prepare)).m
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
-    ∀ x, Cfg.Owned gs (Emit.layout L objs st) x ∨ Bridge.InSym gs (Emit.layout L objs st) x →
+    ∀ x, Cfg.Owned gs (Emit.layout L objs st F) x ∨ Bridge.InSym gs (Emit.layout L objs st F) x →
       Open.footprint L st F x := by
   intro x hx
   have hwf := hld.link.wf
-  by_cases hs : (Emit.layout L objs st).stackLo - 16 ≤ x ∧ x < (Emit.layout L objs st).stackLo
+  by_cases hs : (Emit.layout L objs st F).stackLo - 16 ≤ x ∧ x < (Emit.layout L objs st F).stackLo
   · have horder := hld.link.loaded.order
     refine .inl ⟨hs.1, ?_⟩
     have h2 : x < st.stackLo := hs.2
     have h3 : st.stackLo ≤ st.top := horder.2
     split <;> omega
-  obtain ⟨s, n, b, h, ha, h1, h2⟩ : Bridge.InSym gs (Emit.layout L objs st) x := by
+  obtain ⟨s, n, b, h, ha, h1, h2⟩ : Bridge.InSym gs (Emit.layout L objs st F) x := by
     rcases hx with hx | hx
     · exact inSym_of_owned hx hs
     · exact hx
@@ -732,9 +733,11 @@ theorem layoutGaps_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Ru
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F)
     (hga : ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a,
-      (Emit.layout L objs st).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0) :
-    LayoutGaps os gs objs L st :=
+      (Emit.layout L objs st F).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0)
+    (hvi : ∀ x, (Emit.layout L objs st F).volB x = true →
+      ∃ s n a, (s, n) ∈ Bridge.symsOf gs ∧ (Emit.layout L objs st F).symAddr s = some a ∧ a ≤ x ∧ x < a + n) :
+    LayoutGaps os gs objs L st F :=
   ⟨hga, symAddr_of he hl hb hbs hf hL hld hI, symBounds_of he hl hb hbs hf hL hld hI, oneSize_of hI,
-    disjoint_of he hl hb hbs hf hL hld hI⟩
+    disjoint_of he hl hb hbs hf hL hld hI, hvi⟩
 
 end VerifiedCC.Proof.Emit

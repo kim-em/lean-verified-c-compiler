@@ -26,17 +26,17 @@ open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy)
 /-! ### Qualifiers -/
 
 theorem plain_iff {q : Quals} : plainQuals q = true ↔ q = {} := by
-  obtain ⟨c, v, r, a⟩ := q
+  obtain ⟨c, v, r, a, m⟩ := q
   simp only [plainQuals, Quals.isNone, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq]
   constructor
-  · rintro ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩; rfl
+  · rintro ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩; rfl
   · intro h; cases h; simp
 
 theorem sliceQuals_empty : Slice.sliceQuals {} = true := rfl
 
 theorem sliceQuals_vol {q : Quals} (h : Slice.sliceQuals q = true) : q.volatile = false := by
   simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at h
-  exact h.1
+  exact h.1.1
 
 theorem slice_quals {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
     Slice.sliceQuals q.quals = true := by
@@ -56,20 +56,22 @@ theorem void_quals {q : QualType} (h : isVoidTy q = true) : q.quals = {} ∧ q.t
   cases t <;> simp only [isVoidTy, Bool.false_eq_true] at h
   exact ⟨plain_iff.1 h, rfl⟩
 
-/-- A floating type of the floats slice is unqualified `float` or `double`
-(`Slice.QualType.flt?`). -/
+/-- A floating type of the floats slice is `float` or `double` with the
+slice's qualifiers (`Slice.QualType.flt?`: `const` or `restrict`, not
+`volatile`, of default alignment; #870). -/
 theorem flt_parts {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
-    q.quals = {} ∧ q.ty = .float k ∧ k ≠ .longDouble := by
+    Slice.sliceQuals q.quals = true ∧ q.ty = .float k ∧ k ≠ .longDouble := by
   obtain ⟨t, qs, w⟩ := q
   cases t with
   | float k' =>
     cases k' <;> simp only [Slice.QualType.flt?] at h
     all_goals first
       | cases h
-      | (split at h <;> cases h; rename_i hp; exact ⟨plain_iff.1 hp, rfl, by decide⟩)
+      | (split at h <;> cases h; rename_i hp; exact ⟨hp, rfl, by decide⟩)
   | _ => simp [Slice.QualType.flt?] at h
 
-theorem flt_quals {q : QualType} (h : (Slice.QualType.flt? q).isSome = true) : q.quals = {} := by
+theorem flt_quals {q : QualType} (h : (Slice.QualType.flt? q).isSome = true) :
+    Slice.sliceQuals q.quals = true := by
   obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
   exact (flt_parts hk).1
 
@@ -86,7 +88,7 @@ def ValTy (q : QualType) : Prop :=
 
 theorem ValTy.quals {q : QualType} (h : ValTy q) : Slice.sliceQuals q.quals = true :=
   h.elim (fun h => by rw [(void_quals h).1]; rfl)
-    (fun h => h.elim slice_quals' fun h => by rw [flt_quals h]; rfl)
+    (fun h => h.elim slice_quals' flt_quals)
 
 /-- The slice type of a type depends on its qualifiers only through
 `Slice.sliceQuals`. -/

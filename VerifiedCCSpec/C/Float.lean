@@ -17,7 +17,8 @@ operation is `lean-x86-float`'s C view of it"; docs/C-SEMANTICS.md,
 the intermediate languages both use:
 
 * the two formats (`FFmt`), and the format of a floating type on the
-  target (`fltFmt`, from the frontend's `Target.floatFormat`);
+  target (`fltFmt`, from the frontend's `Target.floatFormat`), both
+  defined in `VerifiedCCSpec/C/Layout.lean`;
 * the operations that may produce a NaN, as **relations**: `+ - * /`
   (`FltArith`) and the conversions between the formats (`FltConv`). Each
   relates the operands to every result the C view permits
@@ -47,15 +48,6 @@ namespace VerifiedCC.C
 open LeanCFrontend LeanCFrontend.Ast
 
 /-! ### Formats -/
-
-/-- The format of the floating type `k` on the target: `none` for a
-format the dialect has no values of (`long double`'s on the default
-target, x87 extended, or binary128 on AArch64). -/
-def fltFmt (T : Target) (k : FloatKind) : Option FFmt :=
-  match T.floatFormat k with
-  | .binary32 => some .f32
-  | .binary64 => some .f64
-  | _ => none
 
 /-- The format of a floating type's ABI value (the floats slice, the
 ABI): its format, for `float` and `double` (class SSE, psABI §3.2.3);

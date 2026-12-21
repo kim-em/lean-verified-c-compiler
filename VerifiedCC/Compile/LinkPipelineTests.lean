@@ -44,7 +44,7 @@ def rwMainLink : IO (List (String × Nat) × List LinkError × List LinkError) :
   let p ← match IR.Lc.LowerTests.parse src with
     | .ok p => pure p
     | .error e => throw (IO.userError s!"rw-main.c: {e}")
-  let o ← match compileUnit { unitTag := "rw", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } p with
+  let o ← match compileUnit { debugLines := false, debugPrefixMap := [], unitTag := "rw", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } p with
     | .ok o => pure o
     | .error e => throw (IO.userError s!"rw-main.c: compileUnit fails: {reprStr e}")
   let ours := o.component (o.sections.map fun _ => 0x401000)
@@ -106,7 +106,7 @@ def idPremises : IO (Bool × Bool × List LinkError × Bool × Bool × List Labe
   let p ← match IR.Lc.LowerTests.parse "int f(int x) { return x; }" with
     | .ok p => pure p
     | .error e => throw (IO.userError s!"f: {e}")
-  let units : List (Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, p)]
+  let units : List (Opts × LeanCFrontend.Ast.Program) := [({ debugLines := false, debugPrefixMap := [], unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, p)]
   let objs ← match units.mapM (fun u => compileUnit u.1 u.2) with
     | .ok os => pure os
     | .error e => throw (IO.userError s!"f: compileUnit fails: {reprStr e}")

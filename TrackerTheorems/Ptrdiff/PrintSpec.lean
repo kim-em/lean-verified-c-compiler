@@ -97,7 +97,8 @@ abbrev plAct (u : Nat) (b : BlockId) : Act := bindFrom (Act.start u plDecl plBod
 
 /-- The memory at `print_long`'s entry from the caller's `m`: one
 `long` cell, at `m.next`, holding `v`. -/
-abbrev plEntry (m : Mem) (v : Int) : Mem := pushArgs m plBody.params.toList [.int v]
+abbrev plEntry (L : Linked) (u : Nat) (m : Mem) (v : Int) : Mem :=
+  pushArgs (L.declTy u) m plBody.params.toList [.int v]
 
 /-- **A `long` argument `print_long` accepts**: in `long`'s range, and
 not `LONG_MIN`, whose negation overflows. -/
@@ -158,7 +159,7 @@ def PrintSpec (L : Linked) (E : EnvSpec) (u bp bc : Nat) : Prop :=
       (∀ evs m₂ (a' : Act), Writes (longText v) evs → a'.fn = plDecl → KeepsE m m₂ → MemOK m₂ →
         ExtInv L E u pcFty m₂ → Reach (openLTS L E) (fun c => P c.2) W Q (.ret .void .stop a' stk m₂, log ++ evs)) →
       Reach (openLTS L E) (fun c => P c.2) W Q
-        (.stmt plBody.body (.endBlock (List.range' m.next 1) .stop) (plAct u m.next) stk (plEntry m v), log)
+        (.stmt plBody.body (.endBlock (List.range' m.next 1) .stop) (plAct u m.next) stk (plEntry L u m v), log)
 
 /-- **The hypothesis `main`'s proof takes**: `print_long`'s
 specification holds of every link and environment with `PlLink`. -/

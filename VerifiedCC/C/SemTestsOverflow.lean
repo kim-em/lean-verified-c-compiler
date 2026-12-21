@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsR1
 
 /-!
@@ -109,7 +110,7 @@ theorem ovf_add_step :
   unfold ovfR
   refine ⟨_, .overflow (k := .int) (pq := intTy) (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl rfl
     (noConflict_first _)
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl), ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl), ?_⟩
   exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
     (.int (ints := [0, 0, 0, 128]) (exposeInts _ [0, 0, 0, 128]) rfl)⟩
 
@@ -121,7 +122,7 @@ theorem ovf_unsigned_step :
   unfold ovfR
   refine ⟨_, .overflow (k := .uint) (pq := uintTy) (c := .int 4 false) (al := 4) (b := 0) (off := 0) rfl rfl rfl
     (noConflict_first _)
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl), ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl), ?_⟩
   exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
     (.int (ints := [255, 255, 255, 255]) (exposeInts _ [255, 255, 255, 255]) rfl)⟩
 
@@ -173,7 +174,7 @@ theorem ovf_null_ub (m : Mem) :
 
 /-- A read-only object (here an unrevealed `int` defined `const`, written
 through a pointer converted from `const int *`). -/
-def roObj : Mem := mem1 (blk0 8 4 (.object false) .unit none false)
+def roObj : Mem := mem1 (blk0 (fixTy (fxArr (fxQ .int { const := true }) 2)) 8 4 (.object false) .unit none false)
 
 /-- Storing the result into a read-only object is undefined (C11 6.7.3p6). -/
 theorem ovf_readonly_ub : ¬ ∃ r m', Red ctxA (ovfR .add 1 2 (.blk 0 0)) roObj r m' := by
@@ -186,7 +187,7 @@ theorem ovf_readonly_ub : ¬ ∃ r m', Red ctxA (ovfR .add 1 2 (.blk 0 0)) roObj
       cases hr
       simp only [roObj, mem1, ↓reduceIte, Option.some.injEq] at hb
       subst hb
-      exact absurd hw (by decide)
+      exact absurd hw.1 (by decide)
 
 /-- A pointer to a volatile object is outside the slice: the store would
 be a volatile access, which this slice does not give its event. With the
@@ -209,9 +210,9 @@ theorem ovf_assign_same_ok :
   unfold ovfR
   refine ⟨_, .overflow (k := .int) (pq := intTy) (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl rfl
     (noConflict_first _)
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl), ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl), ?_⟩
   refine ⟨_, _, .assign rfl rfl (noConflict_nil_left _) (.mk (.blk rfl rfl rfl (by decide)
-    (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl) ?_⟩
+    (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl) ?_⟩
   unfold WriteClash Touch.Same
   decide
 
@@ -219,7 +220,7 @@ theorem ovf_assign_same_ok :
 def iL : Ast.Expr := .mk (.var (.local "i")) intTy .lvalue default
 
 /-- The read of `i`. -/
-def ldR : RExpr := .op (.conv .lvalue iL false false) intTy [.loc (.blk 0 0) []]
+def ldR : RExpr := .op (.conv .lvalue iL false false []) intTy [.loc (.blk 0 0) []]
 
 def rdI : Footprint := [⟨false, 0, 0, 4, false, false, false, .plain⟩]
 
@@ -229,7 +230,7 @@ def bothE : RExpr := .op plusNode intTy [ldR, ovfR .add 1 2 (.blk 0 0)]
 /-- The memory after `__builtin_add_overflow(1, 2, &i)` stores 3 into `i`. -/
 def mI3 : Mem :=
   (intObj.commit (.blk 0 0) true).update 0
-    (Mem.setBytes (blk0 8 4 (.object true) .unit none false) 0 ((bytesOfInt 4 3).map .int))
+    (Mem.setBytes (blk0 (fxInts 2) 8 4 (.object true) .unit none false) 0 ((bytesOfInt 4 3).map .int))
 
 /-- **Both orders**: in `i + __builtin_add_overflow(1, 2, &i)` (with `i`
 at 0), the read of `i` may come before the builtin's store, giving 0, or
@@ -253,7 +254,7 @@ theorem ovf_both_orders :
     unfold ovfR
     exact .overflow (k := .int) (pq := intTy) (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl rfl
       (noConflict_first _)
-      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl)
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl)
   refine ⟨⟨.kid (i := 0) rfl .here, ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
       (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
         (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) (by simp)) (by simp [WriteClash]), rfl⟩,

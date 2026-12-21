@@ -95,6 +95,39 @@ structure Opts where
   the statements, which take one `Opts` per unit, cover every level and
   every mixture of levels in a link. -/
   optLevel : OptLevel := .O0
+  /-- Whether the unit's assembly carries DWARF line rows (`.loc`) and
+  their file table (`.file`), from the presumed source positions of its
+  code (C17 6.10.4; docs/design/HARDENING.md, *D: debug information*).
+  The driver sets it when the effective debug level is above 0 (`-g`,
+  `-g1`, `-g2`, `-ggdb`; `Driver.Codegen.debugLevel`), and emission
+  reads it to write the rows (`Backend.X64.lineTbl`,
+  `Backend.X64.textItems`). Metadata, like the CFI: no execution rule
+  reads the rows and the object model passes over them
+  (`Backend.X64.itemsModel`), so the source semantics does not depend on
+  it (`Main.srcOf` does not read it), and the statements, which take one
+  `Opts` per unit, cover both values. -/
+  debugLines : Bool
+  /-- The debug prefix maps (`-fdebug-prefix-map=OLD=NEW`), in
+  command-line order, each as `(OLD, NEW)`: how the file names the
+  unit's line rows name (`debugLines`; the file table, `.file`) are
+  rewritten. A name is rewritten by the last map whose `OLD` is a prefix
+  of it, as a string and not by path components, to that map's `NEW`
+  followed by the rest of the name. At most one map applies, so a map's
+  result is not mapped again, and a name no map matches is kept (GCC
+  11.5's behaviour, checked on the build host; docs/design/HARDENING.md,
+  D1b3b). The driver sets it from the command line at a debug level above
+  0, and to `[]` at level 0, where no name is written
+  (`Driver.Codegen.debugPrefixMap`). Emission maps each position's name
+  before the file table is made (`Backend.X64.lineFiles`,
+  `Backend.X64.rowOf`), so a name the table cannot hold once mapped
+  takes the placeholder row. Metadata, like `debugLines`: no execution
+  rule reads the names and the object model passes over the rows
+  (`Backend.X64.itemsModel`), so the source semantics does not depend on
+  it (`Main.srcOf` does not read it), and the statements, which take one
+  `Opts` per unit, cover every value. The compilation directory is not
+  here: it is an assembler option the driver derives from the working
+  directory and these maps (`Driver.Build.debugAsmArgs`). -/
+  debugPrefixMap : List (String × String)
   deriving Repr, Inhabited
 
 end VerifiedCC.Compile

@@ -37,7 +37,7 @@ theorem star_selfs {a : Act} {term : Term} {stk : List Frame} {m : FMem} :
     obtain ⟨d, rfl⟩ := isSelf_eq (h i List.mem_cons_self)
     have hs : Step P FL (.windows FL) (.run a (mv d d :: (sl ++ rest)) term stk m) none (.run a (sl ++ rest) term stk m) := by
       have := Step.exec (P := P) (FL := FL) (O := .windows FL) (is := sl ++ rest) (t := term) (stk := stk)
-        (exec_mv P FL (accReserved FL a stk) a m d d)
+        (exec_mv P FL (ordReserved FL a stk) a m d d)
       rw [set_self] at this; exact this
     exact Star.step (l := none) hs (star_selfs (fun j hj => h j (List.mem_cons_of_mem _ hj)))
 
@@ -59,10 +59,10 @@ theorem exec_agree {R : Nat → Bool} {a' a : Act} (hs : Same a' a) (m : FMem)
   have := exec_rename (σ := id) P FL R hs m i (fun v hv => hu v hv) (fun _ _ _ _ hne he => hne he.symm)
   rwa [rename_id_instr] at this
 
-theorem vexec_agree {R : Nat → Bool} {a' a : Act} (hs : Same a' a) (m : FMem)
+theorem vexec_agree {R Ro : Nat → Bool} {a' a : Act} (hs : Same a' a) (m : FMem)
     {i : Mx.Instr} (hu : ∀ v ∈ i.uses, a'.regs v = a.regs v) :
-    VExecRel id i.defs a'.regs a.regs (vexec P FL R a' m i) (vexec P FL R a m i) := by
-  have := vexec_rename (σ := id) P FL R hs m i (fun v hv => hu v hv)
+    VExecRel id i.defs a'.regs a.regs (vexec P FL R Ro a' m i) (vexec P FL R Ro a m i) := by
+  have := vexec_rename (σ := id) P FL R Ro hs m i (fun v hv => hu v hv)
   rwa [rename_id_instr] at this
 
 /-! ### Edges -/

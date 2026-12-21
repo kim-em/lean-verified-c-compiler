@@ -161,9 +161,9 @@ theorem step_exec_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Ins
       have : exec P FL (rsv FL a stk) a m i = _ := h
       rw [he] at this; cases this
   | vol h | volWrong h =>
-      rcases exec_or_vexec_stuck P FL (rsv FL a stk) a m i with h' | h'
+      rcases exec_or_vexec_stuck P FL (rsv FL a stk) (vrsv FL a stk) (rsv FL a stk) a m i with h' | h'
       · rw [he] at h'; cases h'
-      · have : vexec P FL (rsv FL a stk) a m i = _ := h
+      · have : vexec P FL (vrsv FL a stk) (rsv FL a stk) a m i = _ := h
         rw [h'] at this; cases this
   | _ => simp [exec] at he
 
@@ -172,12 +172,12 @@ theorem step_exec_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Ins
 theorem ARel.update {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a)
     {temps : FTemps} {ρ : Regs} (hρ : RegsOn (funcTemps fa.fn) (ofFTemps temps) ρ) :
     ARel gs opt FL { fa with temps } { a with regs := ρ } :=
-  ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ⟩, h.fn, h.mem, h.fl, h.top, h.lo, h.heap⟩
+  ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ, h.on.slots⟩, h.fn, h.mem, h.fl, h.top, h.lo, h.heap, h.spFloor⟩
 
 theorem ARel.updateH {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a)
     {temps : FTemps} {ρ : Regs} (hρ : RegsOn (funcTemps fa.fn) (ofFTemps temps) ρ) {hm hf : Flat.Heap}
     (hh : hm = hf) : ARel gs opt FL { fa with temps, heap := hf } { a with regs := ρ, heap := hm } :=
-  ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ⟩, h.fn, h.mem, h.fl, h.top, h.lo, hh⟩
+  ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ, h.on.slots⟩, h.fn, h.mem, h.fl, h.top, h.lo, hh, h.spFloor⟩
 
 theorem ARel.withRegs {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a)
     {ρ : Regs} (hρ : RegsOn (funcTemps fa.fn) (ofFTemps fa.temps) ρ) : ARel gs opt FL fa { a with regs := ρ } :=
@@ -239,7 +239,7 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
   obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
   have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
   simp only [instExtra, Bool.and_eq_true] at hx
-  cases hfi : fa.instr FL (Cfg.accReserved FL fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
+  cases hfi : fa.instr FL (Cfg.ordReserved FL fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
   | none => exact .inl (silentBad_wrong (Cfg.FStep.instrWrong hi hv hfi))
   | some r =>
   obtain ⟨temps, m'⟩ := r
@@ -248,7 +248,7 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
   have hfi' : fa.instr FL (rsv FL a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (temps, m') := by
     rw [rsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
   obtain ⟨ρ', he, hρ⟩ := selInstr_on hB.act.on i hS (legal_of hx.1) hfi' k
-  have hne := selInstr_ne_nil opt i (isDyn_of_scaleOkB hx.1) k
+  have hne := selInstr_ne_nil opt i (isDyn_of_scaleOkB hx.1) (isAtomic_of_scaleOkB hx.1) k
   have hsplit := List.dropLast_concat_getLast hne
   rw [← hsplit] at he
   obtain ⟨ρs, ms, he₁, he₂⟩ := execs_append_inv he

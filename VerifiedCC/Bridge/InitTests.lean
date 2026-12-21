@@ -28,6 +28,7 @@ def FL0 : FlatLayout where
   frame _ := none
   stackLo := 0x2000
   top := 0x3000
+  vols := []
 
 /-- A loaded flat memory mapping exactly the stack: the guard below it,
 from `0x1000`, is unmapped. -/
@@ -66,6 +67,7 @@ theorem guard_unmapped_init : InitInv (genvOf []) [] FL0 (fun _ => none) m0 f0 w
   symSize := fun _ _ h => by simp [m0, Mem.empty] at h
   notHeap := fun _ _ h => by simp [m0, Mem.empty] at h
   writableW := fun _ _ _ h => by simp [m0, Mem.empty] at h
+  vol := fun _ _ _ _ h => by simp [m0, Mem.empty] at h
 
 /-- The invariant's `StackMapped` holds of the same memory. -/
 theorem guard_unmapped_stackMapped : StackMapped FL0 f0 := fun x h1 h2 => by

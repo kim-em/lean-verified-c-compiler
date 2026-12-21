@@ -256,7 +256,7 @@ theorem aligned_typedef_links : LG.WF := by
   have hod : LG.objDefs ⟨none, "g"⟩ = [(0, gAI)] := rfl
   have hf : LG.funDecls ⟨none, "g"⟩ = [] := rfl
   have hfd : LG.funDefs ⟨none, "g"⟩ = [] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   -- `tlsNoRef`: neither unit has an initialiser.
   case tlsNoRef =>
     intro u P hP g hg i hi
@@ -271,7 +271,7 @@ theorem aligned_typedef_links : LG.WF := by
   all_goals first | decide | trivial |
     exact ⟨⟨⟨trivial, Linked.compatTy_none (by decide)⟩, rfl, Linked.compatTy_none (by decide)⟩,
       ⟨rfl, Linked.compatTy_none (by decide)⟩, trivial, Linked.compatTy_none (by decide)⟩ |
-    exact ⟨fun _ => .inl rfl, fun _ => .inl rfl⟩ |
+    exact ⟨fun _ => rfl, fun _ => rfl⟩ |
     (refine ⟨⟨?_, ?_⟩, ?_, ?_⟩ <;> intro n n' h h' <;> exact Option.some.inj (h.symm.trans h')) |
     (intro h; exact absurd h (by decide)) |
     (intro n hn; exact ⟨List.replicate n (.int 0), by simp [initBytes, gAI, SemTests.gv]⟩) |

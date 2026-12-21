@@ -52,46 +52,46 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
     cases hs with
     | @exec _ i is _ _ _ ρ m' h =>
       obtain ⟨l0, b, pre, hb, hbody, rfl⟩ := hrun.pos
-      have hrel := exec_rename P FL (accReserved FL a stk) hrun.same m i (regs_uses hrun)
+      have hrel := exec_rename P FL (ordReserved FL a stk) hrun.same m i (regs_uses hrun)
         (defs_inj (hS a.fn) hb hbody)
       rw [h] at hrel
-      cases ht : exec P FL (accReserved FL a stk) a' m (i.rename (S a.fn)) with
+      cases ht : exec P FL (ordReserved FL a stk) a' m (i.rename (S a.fn)) with
       | ok p =>
         rcases p with ⟨ρ', m''⟩
         refine ⟨_, Step.exec (ρ := ρ') (m' := m'') ?_⟩
-        rw [exec_renU, accReserved_rel hrun.same hstk]; exact ht
+        rw [exec_renU, ordReserved_rel hrun.same hstk]; exact ht
       | wrong => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
     | @execWrong _ i is _ _ _ h =>
       obtain ⟨l0, b, pre, hb, hbody, rfl⟩ := hrun.pos
-      have hrel := exec_rename P FL (accReserved FL a stk) hrun.same m i (regs_uses hrun)
+      have hrel := exec_rename P FL (ordReserved FL a stk) hrun.same m i (regs_uses hrun)
         (defs_inj (hS a.fn) hb hbody)
       rw [h] at hrel
-      cases ht : exec P FL (accReserved FL a stk) a' m (i.rename (S a.fn)) with
+      cases ht : exec P FL (ordReserved FL a stk) a' m (i.rename (S a.fn)) with
       | wrong =>
         refine ⟨_, Step.execWrong ?_⟩
-        rw [exec_renU, accReserved_rel hrun.same hstk]; exact ht
+        rw [exec_renU, ordReserved_rel hrun.same hstk]; exact ht
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
     | @vol _ i is _ _ _ ev ρ m' h =>
-      have hrel := vexec_rename P FL (accReserved FL a stk) hrun.same m i (regs_uses hrun)
+      have hrel := vexec_rename P FL (accReserved FL a stk) (ordReserved FL a stk) hrun.same m i (regs_uses hrun)
       rw [h] at hrel
-      cases ht : vexec P FL (accReserved FL a stk) a' m (i.rename (S a.fn)) with
+      cases ht : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a' m (i.rename (S a.fn)) with
       | ok p =>
         rcases p with ⟨ev', ρ', m''⟩
         rw [ht] at hrel
         obtain ⟨rfl, -, -⟩ := hrel
         refine ⟨_, Step.vol (ρ := ρ') (m' := m'') ?_⟩
-        rw [vexec_renU, accReserved_rel hrun.same hstk]; exact ht
+        rw [vexec_renU, accReserved_rel hrun.same hstk, ordReserved_rel hrun.same hstk]; exact ht
       | wrong => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
     | @volWrong _ i is _ _ _ h =>
-      have hrel := vexec_rename P FL (accReserved FL a stk) hrun.same m i (regs_uses hrun)
+      have hrel := vexec_rename P FL (accReserved FL a stk) (ordReserved FL a stk) hrun.same m i (regs_uses hrun)
       rw [h] at hrel
-      cases ht : vexec P FL (accReserved FL a stk) a' m (i.rename (S a.fn)) with
+      cases ht : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a' m (i.rename (S a.fn)) with
       | wrong =>
         refine ⟨_, Step.volWrong ?_⟩
-        rw [vexec_renU, accReserved_rel hrun.same hstk]; exact ht
+        rw [vexec_renU, accReserved_rel hrun.same hstk, ordReserved_rel hrun.same hstk]; exact ht
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
     | callInt h1 h2 h3 h4 h5 h6 =>
@@ -147,8 +147,8 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
       obtain ⟨ρ', b', h'⟩ := edge_fwd hrun (by simp [Mx.Term.edges]) h
       exact ⟨_, Step.jmp h'⟩
     | @br _ w c x y e₁ e₂ _ _ v ρ b h1 h2 =>
-      have h1' : readOp FL (accReserved FL a' stk') a' m w (y.rename (S a.fn)) = .ok v := by
-        rw [accReserved_rel hrun.same hstk,
+      have h1' : readOp FL (ordReserved FL a' stk') a' m w (y.rename (S a.fn)) = .ok v := by
+        rw [ordReserved_rel hrun.same hstk,
           readOp_rename FL _ hrun.same m w y (fun v hv => regs_term hrun v (by simp [Mx.Term.uses, hv]))]
         exact h1
       obtain ⟨ρ', b', h'⟩ := edge_fwd hrun (by split <;> simp [Mx.Term.edges]) h2
@@ -159,7 +159,7 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
       exact ⟨_, Step.br h1' h'⟩
     | @brWrong _ w c x y e₁ e₂ _ _ h1 =>
       refine ⟨_, Step.brWrong ?_⟩
-      rw [accReserved_rel hrun.same hstk,
+      rw [ordReserved_rel hrun.same hstk,
         readOp_rename FL _ hrun.same m w y (fun v hv => regs_term hrun v (by simp [Mx.Term.uses, hv]))]
       exact h1
     | @retInt _ v _ _ c ret is t m' ρ h1 h2 =>

@@ -66,14 +66,16 @@ jobs:
       # /etc/localtime (Etc/UTC), which lean-c-frontend's built-in
       # preprocessor reads for __DATE__ and __TIME__ and which the bare
       # image lacks; acl, for the delivery tests of default ACLs
-      # (setfacl); and time, for run.sh's peak-RSS check (/usr/bin/time). The versions are logged, so that drift is visible.
+      # (setfacl); and time, for run.sh's peak-RSS check (/usr/bin/time);
+      # and gdb, for the debug area's breakpoints and backtraces by line
+      # (tests/debug/run.sh, which fails without it under CI). The versions are logged, so that drift is visible.
       - name: Install the toolchain and tools, and the user ci
         shell: bash --noprofile --norc -eo pipefail {0}
         run: |
           apt-get update -q
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates curl git gcc-11 libc6-dev binutils make python3 file unzip xz-utils zstd jq \
-            autoconf automake cmake meson ninja-build pkg-config shellcheck clang libclang-rt-18-dev tzdata acl time
+            autoconf automake cmake meson ninja-build pkg-config shellcheck clang libclang-rt-18-dev tzdata acl time gdb
           # GCC 11 under the plain names every test and lean-cc itself use;
           # the image has no other gcc. gcc, its tools and cpp go in /usr/bin,
           # which has none of them, so that with PATH unset lean-cc's
@@ -100,6 +102,7 @@ jobs:
           ldd --version
           clang --version
           python3 --version
+          gdb --version
           # The sanitizer runtimes (libclang-rt-18-dev, only recommended by
           # clang): the harness drops a sanitizer it cannot build with, so
           # check here that clang's ASan/UBSan links and runs.

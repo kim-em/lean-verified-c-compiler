@@ -36,12 +36,21 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `vstore` | `store`'s write, then `Mem.Reveal` and `VolVal` (`VolStep.store`, `VolAbi`), with an event |
 | `ptrAddDyn` | `Mem.PtrAdd` and `Mem.commitAdd` (`Red.vmPtrAdd`) |
 | `ptrDiffDyn` | `Mem.SameObj` (`Red.vmPtrDiff`) |
+| `aload` | `Mem.Load` at `aChunk` (`AtomicStep.load`, `Mem.ALoad`) |
+| `astore` | `Mem.Store` (`AtomicStep.store`, `Mem.AStore`) |
+| `armw` | `Mem.Load` at `aChunk`, then `Mem.Store` (`AtomicStep.exchange`, `AtomicStep.rmw`, `Mem.ARmw`) |
+| `afence` | nothing (`AtomicStep.fence`) |
 
 An instruction other than a call or a volatile access with no step is
 undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), as a redex of the C
-semantics with no `Red` step is (`Step.exprUB`); a volatile access with
-no step is too (`Lc.Step.volUB`, `Cfg.Step.volUB`, as `C.Step.volUB`). The instruction's undefined
-cases are not all the C rule's (a byte load of a `_Bool` reads any byte):
+semantics in its coverage (`RedInSlice`) with no `Red` step is
+(`Step.exprUB`, besides the other undefined cases, `Step.exprUBSome`;
+a volatile bit-field read is a redex the semantics does not cover); a
+volatile access with no step is too (`Lc.Step.volUB`, `Cfg.Step.volUB`,
+as `C.Step.volUB` is for a redex its volatile rules cover, `VolRedex`,
+`RevealPick`). The instruction's undefined
+cases are not all the C rule's (a byte load of a `_Bool` reads any byte;
+an ordinary access to a volatile byte is undefined, `NoVolHit`):
 that the source is undefined wherever the instruction is, or the
 instruction's results are the source's, is the lowering proof's.
 
@@ -80,9 +89,102 @@ def LoadAt : LoadKind → Mem → Chunk → Nat → Ptr → BlockId → Nat → 
   | .plain => Mem.Load
   | .fnPtr => fun m c => Mem.Load m (fnChunk c)
 
+/-- No bit of the `n` bytes at offset `off` of block `b` of `m` is
+volatile (`Block.VolBits`, of all eight bits of each byte: its declared
+type's, `Block.VolatileAt`). The four ordinary memory instructions
+(`load`, `store`, `init`, `copy`) are undefined on a volatile bit; the
+volatile accesses (`VolInstrStep`) are not (nor are calls' parameter
+bindings and the environment's operations, `EnvOps.write`, which these
+rules do not cover). This is an IR restriction, stricter than C: C17
+6.7.3p7 (N1570's p6) judges an access by the lvalue that designates the
+object, so a direct `s.i = 1` of a structure with a volatile member `v`
+beside it is judged by `i`, as the C semantics judges it (`RedUB.volObj`,
+`VolTouch`, #959); here only the bits matter. Which volatile accesses
+the C semantics covers is docs/C-SEMANTICS.md's (*Volatile*); this rule
+makes no claim about them. It adds no undefined behaviour to an accepted
+program because no memory the lowering's simulation meets has a
+volatile bit (`NoVolMem`: the startup memory of units that lower and
+link, `Linked.WF`, from a valid `InitMem`, `novol_init_of`; and each
+step, `InvAt.novol`; volatile part (c), c-1c-ii). -/
+def NoVolHit (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
+  ∀ blk, m.blocks b = some blk → ¬ blk.VolBits off n (fun _ => 255)
+
+/-- A block with no volatile bit has none an access hits. -/
+theorem NoVolHit.of_none {m : Mem} {b : BlockId} {off n : Nat}
+    (h : ∀ blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k) : NoVolHit m b off n := by
+  intro blk hb ⟨j, k, _, _, _, hv⟩
+  exact h blk hb j k hv
+
+/-- No bit of any block of `m` is volatile (`Block.VolatileAt`, of the
+block's declared type). The lowering's proof keeps it of the C memories
+its simulation meets (`InvAt.novol`), from the startup memory (a valid
+`InitMem`) of units that lower and link, `Linked.WF`
+(`novol_init_of`); the bridge only carries Cfg's `NoVolHit` premises
+through the steps it rebuilds. -/
+def NoVolMem (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k
+
+/-- A declared type with no volatile bit (`C.VolatileAt`), in an
+object of any size; storage with no declared type, or with one not
+available, has none (`Block.VolatileAt`). -/
+def NoVolTy : C.DeclTy → Prop
+  | .declared O => ∀ n j k, ¬ C.VolatileAt O n j k
+  | .untyped | .unknown => True
+
+/-- A block of a declared type with no volatile bit has none. -/
+theorem NoVolTy.block {blk : Block} (h : NoVolTy blk.ty) (j k : Nat) : ¬ blk.VolatileAt j k := by
+  unfold Block.VolatileAt
+  revert h
+  cases blk.ty with
+  | declared O => exact fun h hv => h _ _ _ hv.2
+  | untyped | unknown => exact fun _ => id
+
+/-- In a memory with no volatile bit, no access hits one. -/
+theorem NoVolMem.hit {m : Mem} (h : NoVolMem m) (b : BlockId) (off n : Nat) : NoVolHit m b off n :=
+  .of_none (h b)
+
+/-- Memories with the same blocks have the same volatile bits. -/
+theorem NoVolMem.of_blocks {m m' : Mem} (h : m'.blocks = m.blocks) (hv : NoVolMem m) : NoVolMem m' :=
+  fun b blk hb => hv b blk (h ▸ hb)
+
+/-- The chunk at which an atomic operation reads its object
+(`Instr.aload`, `Instr.armw`): C's chunk of a pointer to a function
+(`fnChunk`, `Chunk.fnPtr`) when `fn`, else the IR type's. -/
+def aChunk (fn : Bool) (t : Sty) : Chunk := if fn then fnChunk (Cfg.chunkOf t) else Cfg.chunkOf t
+
+/-- The new value an atomic read-modify-write installs (`Instr.armw`),
+from the old value `v` and the operand `y`, at IR type `t`: the operand
+for `xchg`, and for the integer operations the result at the object's
+width, wrapping (the locked instructions of docs/design/CONCURRENCY.md
+7.1). The C operation's own undefined cases (a signed overflow of `+=`,
+6.5p5) are the source's: the lowering's proof meets them there. -/
+def ARmwOp.apply : ARmwOp → Sty → Val → Val → Option Val
+  | .xchg, _, _, y => some y
+  | .add, .int w s, .int a, .int b => some (.int (convTo w s (a + b)))
+  | .sub, .int w s, .int a, .int b => some (.int (convTo w s (a - b)))
+  | .and, .int w s, .int a, .int b => some (.int (convTo w s (BitVec.ofInt w.n a &&& BitVec.ofInt w.n b).toNat))
+  | .or, .int w s, .int a, .int b => some (.int (convTo w s (BitVec.ofInt w.n a ||| BitVec.ofInt w.n b).toNat))
+  | .xor, .int w s, .int a, .int b => some (.int (convTo w s (BitVec.ofInt w.n a ^^^ BitVec.ofInt w.n b).toNat))
+  | _, _, _, _ => none
+
+/-- The bytes `bs` with each offset of `pad` replaced by the integer
+byte 0 (`Instr.copy`'s padding offsets). -/
+def zeroPad (pad : List Nat) (bs : List C.AByte) : List C.AByte :=
+  bs.mapIdx fun i b => if i ∈ pad then .int 0 else b
+
+@[simp] theorem zeroPad_nil (bs : List C.AByte) : zeroPad [] bs = bs := by
+  apply List.ext_getElem <;> simp [zeroPad]
+
+theorem zeroPad_getElem? (pad : List Nat) (bs : List C.AByte) (i : Nat) :
+    (zeroPad pad bs)[i]? = bs[i]?.map (fun b => if i ∈ pad then .int 0 else b) := by
+  simp [zeroPad, List.getElem?_mapIdx]
+
+@[simp] theorem zeroPad_length (pad : List Nat) (bs : List C.AByte) : (zeroPad pad bs).length = bs.length := by
+  simp [zeroPad]
+
 /-- One step of an instruction other than a call or a volatile access
 (`VolInstrStep`), in context `X`, with temporaries `ρ` and memory `m`:
-the temporaries and the memory after it. -/
+the temporaries and the memory after it. An ordinary access is
+undefined on a volatile byte (`NoVolHit`). -/
 inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps → Mem → Prop
   /-- `x := e` (the operators of `Expr.eval`). -/
   | set {t : Sty} {x : Temp t} {e : Expr t} {v m} : e.eval X ρ = some v →
@@ -95,11 +197,13 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   of a `_Bool` holding neither 0 nor 1 is recovered in the simulation
   (`step_loadBool`). -/
   | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al ch m q b off m' v} : p.eval X ρ = some (.ptr q) →
-      LoadAt ch m (Cfg.chunkOf t) al q b off m' v → InstrStep X ρ (.load x p al ch) m (ρ.set ⟨_, x⟩ v) m'
+      LoadAt ch m (Cfg.chunkOf t) al q b off m' v → NoVolHit m b off (Cfg.chunkOf t).size →
+      InstrStep X ρ (.load x p al ch) m (ρ.set ⟨_, x⟩ v) m'
   /-- `*p := v` (C11 6.5.16.1p2; `Mem.Store`): also undefined for a
   read-only object (6.7.3p6). -/
   | store {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m'} : p.eval X ρ = some (.ptr q) →
-      e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m' → InstrStep X ρ (.store p e al) m ρ m'
+      e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m' → NoVolHit m b off (Cfg.chunkOf t).size →
+      InstrStep X ρ (.store p e al) m ρ m'
   /-- The initialisation `*p := v` of an automatic object (C11 6.7.9;
   `Mem.Initialise`, as `Step.initV` and `BindParams`): a `const` object's
   too. The object must be the current instance of one of the
@@ -112,7 +216,7 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   fault there. -/
   | init {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m'} {s : SlotId} : p.eval X ρ = some (.ptr q) →
       e.eval X ρ = some v → m.Initialise (Cfg.chunkOf t) al q v b off m' → X.slot s = some b →
-      InstrStep X ρ (.init p e al) m ρ m'
+      NoVolHit m b off (Cfg.chunkOf t).size → InstrStep X ρ (.init p e al) m ρ m'
   /-- `x := p + k * scale` (C11 6.5.6p8; `Mem.PtrAdd`): the result must
   point into the object or one past its end. An ambiguous `p` is
   committed by the offset, or for a member's address by the size of the
@@ -169,14 +273,18 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   destination's writable; the two ranges disjoint, as `Red.memcpy` asks,
   or the same (a structure assignment `s = s`, `Red.assignAgg`, which is
   defined for an exact overlap, C17 6.5.16.1p3, where `Red.memcpy` has
-  no step); the bytes are copied as abstract bytes. -/
-  | copy {d s m pd ps bd od bs os blkd blks} {n : Nat} : 0 < n → d.eval X ρ = some (.ptr pd) →
+  no step); the bytes are copied as abstract bytes, except that each
+  offset of `pad`, all below `n`, is written as the integer byte 0
+  (`zeroPad`: a structure assignment's padding, one of the bytes
+  `C.PadStore` allows, C17 6.2.6.1p6). -/
+  | copy {d s m pd ps bd od bs os blkd blks} {n : Nat} {pad : List Nat} : 0 < n → (∀ o ∈ pad, o < n) →
+      d.eval X ρ = some (.ptr pd) →
       s.eval X ρ = some (.ptr ps) →
       Mem.Resolve m (m.norm pd) n 1 bd od → Mem.Resolve m (m.norm ps) n 1 bs os →
-      m.blocks bd = some blkd → blkd.isWritable → m.blocks bs = some blks →
-      (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od ∨ od = os) →
-      InstrStep X ρ (.copy d s n) m ρ
-        (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n)))
+      m.blocks bd = some blkd → blkd.WritableBytes od n → m.blocks bs = some blks →
+      (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od ∨ od = os) → NoVolHit m bd od n → NoVolHit m bs os n →
+      InstrStep X ρ (.copy d s n pad) m ρ
+        (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (zeroPad pad (Mem.getBytes blks os n))))
   /-- `*d := *s` for 0 bytes, with `Red.memcpyZero`'s pointer validity
   checks and picks (the IR has no footprints: a C copy whose operands'
   accesses conflict is undefined, which the lowering proof handles,
@@ -189,7 +297,7 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   then the source's, normalised in the memory after it. -/
   | copyZero {d s m pd ps bd bs m₁ m₂} : d.eval X ρ = some (.ptr pd) → s.eval X ρ = some (.ptr ps) →
       Mem.ZeroPick m (Mem.ZeroDst m) (m.norm pd) bd m₁ → Mem.ZeroPick m₁ (Mem.ZeroArg m₁) (m₁.norm ps) bs m₂ →
-      InstrStep X ρ (.copy d s 0) m ρ m₂
+      InstrStep X ρ (.copy d s 0 []) m ρ m₂
   -- The floats slice (docs/design/FLOATS.md, F14).
   /-- `x := a op b` in format `f` (C11 6.5.5, 6.5.6, F.3; `C.FltArith`,
   as `Red.farith`): any result the C view permits; never undefined for
@@ -230,6 +338,36 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       m.SameObj (m.norm pv) (m.norm qv) m' bk o₁ o₂ → 0 < sz → ((o₁ : Int) - o₂) % sz = 0 →
       FitsSigned 64 (((o₁ : Int) - o₂) / sz) →
       InstrStep X ρ (.ptrDiffDyn x p q stride) m (ρ.set ⟨_, x⟩ (.int (((o₁ : Int) - o₂) / sz))) m'
+  -- Milestone 9 (docs/design/ATOMICS.md): the atomic operations, one
+  -- thread. Their orders change nothing (`C.Mem.ALoad`, `C.Mem.AStore`,
+  -- `C.Mem.ARmw`); an order the operation does not allow is the source's
+  -- undefined behaviour, which the lowering never emits.
+  /-- An atomic load (`C.AtomicStep.load`, `Mem.ALoad`): `Mem.Load` at
+  the object's chunk (`aChunk`: C's chunk of a pointer to a function for
+  `fn`, `Chunk.fnPtr`, else the IR type's) and alignment; a character
+  object is read as its chunk, with no pick (`Mem.ALoad` is `Mem.Load`,
+  not `Mem.LoadV`). -/
+  | aload {t : Sty} {x : Temp t} {p : Expr .ptr} {al o fn m q b off m' v} : p.eval X ρ = some (.ptr q) →
+      m.Load (aChunk fn t) al q b off m' v → NoVolHit m b off (Cfg.chunkOf t).size →
+      InstrStep X ρ (.aload x p al o fn) m (ρ.set ⟨_, x⟩ v) m'
+  /-- An atomic store (`C.AtomicStep.store`, `Mem.AStore`): `Mem.Store`,
+  undefined for a read-only object (6.7.3p6). A pointer is stored at
+  `Chunk.ptr` whatever its pointee (`Mem.Store` encodes `.ptr` and
+  `.fnPtr` alike). -/
+  | astore {t : Sty} {p : Expr .ptr} {e : Expr t} {al o m q v b off m'} : p.eval X ρ = some (.ptr q) →
+      e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m' → NoVolHit m b off (Cfg.chunkOf t).size →
+      InstrStep X ρ (.astore p e al o) m ρ m'
+  /-- An atomic read-modify-write (`C.AtomicStep.exchange`,
+  `C.AtomicStep.rmw`, `Mem.ARmw`): the read of the old value `v` (at
+  `aChunk fn t`, as `aload`) and the write of `op.apply t v y` in one
+  step, nothing between them; `x` gets the old value. -/
+  | armw {t : Sty} {op : ARmwOp} {x : Temp t} {p : Expr .ptr} {e : Expr t} {al o fn m q y b off m₁ v z m₂} :
+      p.eval X ρ = some (.ptr q) → e.eval X ρ = some y → m.Load (aChunk fn t) al q b off m₁ v →
+      op.apply t v y = some z → m₁.Store (Cfg.chunkOf t) al q z b off m₂ →
+      NoVolHit m b off (Cfg.chunkOf t).size →
+      InstrStep X ρ (.armw op x p e al o fn) m (ρ.set ⟨_, x⟩ v) m₂
+  /-- A fence (`C.AtomicStep.fence`): nothing, with one thread. -/
+  | afence {o m} : InstrStep X ρ (.afence o) m ρ m
 
 /-- A value of IR type `t` that `C.VolAbi` may give an event value: an
 integer, a floating value of the type's format, or a pointer whose
@@ -329,27 +467,28 @@ def slotDecl (decls : List SlotDecl) (s : SlotId) : Option SlotDecl := decls.fin
 
 /-- Allocate new instances of slots `ss`, in order (C11 6.2.4p6: each
 entry into a block creates new instances, indeterminate, 6.7.9p10): the
-C semantics' `AllocLocals`, with the kind of the slot's object (`SlotDecl.writable`,
-C's `localKind`). An object no placement can hold is undefined
+C semantics' `AllocLocals`, `object true` with the slot's declared
+type, through `dt` (the allocating
+function's `ObjTables.declTy` in its activation's unit). An object no placement can hold is undefined
 (explicit restriction, "object too large to place"). -/
-inductive AllocSlots (decls : List SlotDecl) : Slots → Mem → List SlotId → Slots → Mem → List BlockId → Prop
-  | nil {σ m} : AllocSlots decls σ m [] σ m []
+inductive AllocSlots (decls : List SlotDecl) (dt : LeanCFrontend.Ast.QualType → C.DeclTy) : Slots → Mem → List SlotId → Slots → Mem → List BlockId → Prop
+  | nil {σ m} : AllocSlots decls dt σ m [] σ m []
   | cons {σ m s ss d σ' m' bs} : slotDecl decls s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).1 pl) →
-      AllocSlots decls (σ.bind s (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2) (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).1 ss σ' m' bs →
-      AllocSlots decls σ m (s :: ss) σ' m' ((m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (dt d.type) (.object true) .unit d.regLike).1 pl) →
+      AllocSlots decls dt (σ.bind s (m.alloc d.size d.align (dt d.type) (.object true) .unit d.regLike).2) (m.alloc d.size d.align (dt d.type) (.object true) .unit d.regLike).1 ss σ' m' bs →
+      AllocSlots decls dt σ m (s :: ss) σ' m' ((m.alloc d.size d.align (dt d.type) (.object true) .unit d.regLike).2 :: bs)
 
 /-- Allocate the parameter slots and initialise them with the arguments,
 one parameter after the other (C11 6.9.1p10, 6.5.2.2p4; `Mem.Initialise`,
 also into a `const` parameter): the C semantics' `BindParams`. -/
-inductive BindParams (decls : List SlotDecl) : Slots → Mem → List (SlotId × Sty) → List Val → Slots → Mem →
+inductive BindParams (decls : List SlotDecl) (dt : LeanCFrontend.Ast.QualType → C.DeclTy) : Slots → Mem → List (SlotId × Sty) → List Val → Slots → Mem →
     List BlockId → Prop
-  | nil {σ m} : BindParams decls σ m [] [] σ m []
+  | nil {σ m} : BindParams decls dt σ m [] [] σ m []
   | cons {σ m s t ps v vs d m₂ σ' m' bs} : slotDecl decls s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align d.volatile (.object d.writable)).1 pl) →
-      (m.alloc d.size d.align d.volatile (.object d.writable)).1.Initialise (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align d.volatile (.object d.writable)).2 0) v
-        (m.alloc d.size d.align d.volatile (.object d.writable)).2 0 m₂ →
-      BindParams decls (σ.bind s (m.alloc d.size d.align d.volatile (.object d.writable)).2) m₂ ps vs σ' m' bs →
-      BindParams decls σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align d.volatile (.object d.writable)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (dt d.type) (.object true) .unit false).1 pl) →
+      (m.alloc d.size d.align (dt d.type) (.object true) .unit false).1.Initialise (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 0) v
+        (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 0 m₂ →
+      BindParams decls dt (σ.bind s (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2) m₂ ps vs σ' m' bs →
+      BindParams decls dt σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 :: bs)
 
 end VerifiedCC.IR

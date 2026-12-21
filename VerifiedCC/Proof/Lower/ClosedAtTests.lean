@@ -63,11 +63,11 @@ def rv (n : ExprNode) (ty : QualType) : Expr := .mk n ty .rvalue pos0
 /-- The local `x`, an lvalue of type `ty`. -/
 def lv (x : String) (ty : QualType) : Expr := .mk (.var (.local x)) ty .lvalue pos0
 /-- The value of the local `x` of type `ty` (an lvalue conversion). -/
-def rd (x : String) (ty : QualType) : Expr := rv (.conv .lvalue (lv x ty) false false) ty
+def rd (x : String) (ty : QualType) : Expr := rv (.conv .lvalue (lv x ty) false false []) ty
 /-- A `double` constant, by its bits. -/
 def dc (b : BitVec 64) : Expr := rv (.floatConst (.binary64 b)) dblTy
 /-- A cast of `e` to `ty`. -/
-def cast (e : Expr) (ty : QualType) : Expr := rv (.conv .cast e true false) ty
+def cast (e : Expr) (ty : QualType) : Expr := rv (.conv .cast e true false []) ty
 
 /-- `double (double, float)`. -/
 def gTy : FunType := .mk dblTy [dblTy, fltTy] false true
@@ -99,7 +99,7 @@ def cBody : FunctionBody :=
           .break,
           .default .break]),
       -- `return g(s, (float)n);`
-      .ret (some (rv (.call (rv (.conv .functionDecay (.mk (.var (.global "g" none)) gFnTy .lvalue pos0) false false)
+      .ret (some (rv (.call (rv (.conv .functionDecay (.mk (.var (.global "g" none)) gFnTy .lvalue pos0) false false [])
           (.mk (.pointer gFnTy) {} none))
         #[rd "s" dblTy, cast (rd "n" intTy) fltTy] gTy false) dblTy))] }
 
@@ -141,7 +141,7 @@ theorem cUnit_wf : (srcL [cUnit]).WF := by
   have hff : (srcL [cUnit]).funDecls ⟨none, "f"⟩ = [(0, cF)] := rfl
   have hfdg : (srcL [cUnit]).funDefs ⟨none, "g"⟩ = [] := rfl
   have hfdf : (srcL [cUnit]).funDefs ⟨none, "f"⟩ = [(0, cF, cBody)] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   case tlsNoRef =>
     intro u P hP g hg
     rcases u with _ | u <;> simp only [List.getElem?_cons_zero, List.getElem?_cons_succ,
@@ -191,7 +191,7 @@ little-endian bytes ending in `0x80`, the sign (`C.Mem.encode`); the
 lowering gives `x` slot 0 as binary64. This checks the binding relation,
 the chunk and the encoding, not the bytes of the resulting memory. -/
 example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true = .ok fn) {m m' : C.Mem} {σ' bs}
-    (h : BindParams fn.slots (fun _ => none) m fn.params [.f64 negZero64, .int 3] σ' m' bs) :
+    (h : BindParams fn.slots (fn.tables.declTy 0) (fun _ => none) m fn.params [.f64 negZero64, .int 3] σ' m' bs) :
     (∃ a', C.BindParams (srcL [cUnit]) (C.Act.start 0 cF cBody) m cBody.params.toList [.f64 negZero64, .int 3] a' m' bs ∧
       ActRAt true [cUnit] cLcs cUnit a' { Lc.Act.start 0 fn with slots := σ' } ∧ a'.body = cBody) ∧
     C.entryVal Target.x86_64_linux dblTy.ty dblTy.ty (.f64 negZero64) = .f64 negZero64 ∧

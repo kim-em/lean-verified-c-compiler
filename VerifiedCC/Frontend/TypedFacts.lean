@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Frontend.Typed
+import VerifiedCC.Frontend.CallTypeFacts
 
 /-!
 # The conjuncts of `Typed.check`, by name
@@ -66,7 +67,7 @@ theorem Typed.usedDecls (h : Typed p) : Typed.usedDeclsOk p true = true := by
 theorem Typed.func_noVariadic {T : Target} {d : FunctionDecl} {body : FunctionBody}
     (h : Typed.func T p d body = true) : d.type.variadic = false := by
   simp only [Typed.func, Typed.funTypeOk, Bool.and_eq_true, Bool.not_eq_true'] at h
-  exact h.1.1.1.1.1.2.1.1.1
+  exact (Slice.defType_variadic d body).symm.trans h.1.1.1.1.1.2.1.1.1
 
 /-- A function `Typed.func` accepts has no volatile parameter (they are
 of slice types, which are not `volatile`). -/
@@ -82,7 +83,7 @@ theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBo
     split at h
     · rename_i hn
       simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hn
-      exact hn.1
+      exact hn.1.1
     · simp at h
   rw [key _ (hs q hq)] at hv
   cases hv
@@ -109,16 +110,27 @@ theorem Typed.func_noVariadicAt {fl : Bool} {T : Target} {d : FunctionDecl} {bod
   cases fl
   · exact Typed.func_noVariadic h
   · simp only [Typed.func, Typed.funTypeOk, Bool.and_eq_true, Bool.not_eq_true'] at h
-    exact h.1.1.1.1.1.2.1.1.1
+    exact (Slice.defType_variadic d body).symm.trans h.1.1.1.1.1.2.1.1.1
+
+/-- **A variadic definition `Typed.func` accepts has a prototype** (C17
+6.7.6.3: an identifier list has no ellipsis). The simulation of a call
+into a variadic definition reads it (`Proof.Lower.lc_of_c`,
+`Proof.Lower.call_reach`), not `func_noVariadicAt`, so it survives the
+acceptance of variadic definitions (varargs-defs 1a-ii), which must
+check it. Today it holds as no definition `Typed.func` accepts is
+variadic. -/
+theorem Typed.func_variadicProto {fl : Bool} {T : Target} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func T p d body fl = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
+  rw [Typed.func_noVariadicAt h] at hv; cases hv
 
 /-- A floating type of the slice is not `volatile` (`QualType.flt?`
-asks plain qualifiers). -/
+asks the slice's qualifiers, `sliceQuals`). -/
 theorem flt_notVolatile {t : QualType} (h : (Slice.QualType.flt? t).isSome = true) : t.quals.volatile = false := by
   obtain ⟨t, qs, w⟩ := t
   show qs.volatile = false
   cases t <;> simp [Slice.QualType.flt?] at h
   rename_i k
-  cases k <;> simp [Slice.plainQuals, Quals.isNone] at h <;> exact h.1.1.2
+  cases k <;> simp [Slice.sliceQuals] at h <;> exact h.1.1
 
 /-- `Typed.func_noVolParam` at either flag: a floating parameter's type
 is unqualified (`QualType.flt?`). -/
@@ -139,7 +151,7 @@ theorem Typed.func_noVolParamAt {fl : Bool} {T : Target} {d : FunctionDecl} {bod
         split at h
         · rename_i hn
           simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hn
-          exact hn.1
+          exact hn.1.1
         · simp at h
       · exact flt_notVolatile h
     rw [key _ (hs q hq)] at hv

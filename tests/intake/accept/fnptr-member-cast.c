@@ -25,6 +25,10 @@ int set_s(void);
 int set_t(void);
 long tag_t(void);
 int call_u(int x);
+extern F held;
+extern F late;
+void set_late(void);
+int unit_twice(int x) { return 2 * x; }
 
 static int inc(int x) { return x + 1; }
 static int dbl(int x) { return 2 * x; }
@@ -43,5 +47,9 @@ int main(void) {
   if (*pt || set_t()) return 4;
   *pt = dbl;
   if ((*pt)(5) != 10 || !set_t() || tag_t() != 7) return 5;
+  if (held != unit_twice || held(21) != 42 || (*held)(4) != 8) return 7;
+  if (late) return 8;
+  set_late();
+  if (late != unit_twice || late(9) != 18) return 9;
   return 0;
 }

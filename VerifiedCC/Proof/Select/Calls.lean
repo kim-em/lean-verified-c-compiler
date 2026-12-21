@@ -95,7 +95,7 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
     (htypes : vs.map (·.1) = fn.params.map (·.2)) (hin : ArgsIn (selFunc opt fn).params (vs.map Cfg.FVal.abi) ρ)
     (hout : Cfg.NotInternal fstk → outSP = csp) (hh : hp = hp') :
     ∃ m' blk, Cfg.bindParams (Cfg.slotAddrAt fr B) m fn.params vs = some m' ∧ fn.blocks.lookup fn.entry = some blk ∧
-      ∀ fa : Cfg.FAct, fa = ⟨u, fn, fr, B, csp, FTemps.zero, hp'⟩ →
+      ∀ fa : Cfg.FAct, fa = ⟨u, fn, fr, B, csp, FTemps.zero, hp', B - fr.size, []⟩ →
       RS gs O FL ((entryBlock fn).body.length + 1 +
           (selBlock opt blk (blockK opt fn.blocks 0 fn.entry)).1.body.length)
         (.run (enter u (selFunc opt fn) fr B outSP ρ hp) (entryBlock fn).body (.jmp ⟨fn.entry, []⟩) stk m)
@@ -112,20 +112,24 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
   have hB : B < 2 ^ 64 := by have := hwf.top.2.2; unfold C.Mem.addrBound at this; omega
   obtain ⟨ρ', he, hon⟩ := entry_ok (P := selUnits O gs) (FL := FL) (a := enter u (selFunc opt fn) fr B outSP ρ hp)
     (R := rsv FL (enter u (selFunc opt fn) fr B outSP ρ hp) stk) rfl rfl hfl hB (show fr.size ≤ B by omega)
-    (fun x h => by
-      simp only [rsv, accReserved, Bool.and_eq_true, Bool.or_eq_true] at h
-      exact h.1.imp id (hstk x)) hro hx.params hin hb
+    (fun x h h1 h2 => by
+      simp only [enter] at h1 h2
+      simp only [rsv, ordReserved, accReserved, Bool.and_eq_true, Bool.or_eq_true] at h
+      rcases h with ⟨h | h, -⟩ | h
+      · exact h
+      · have := hstk x h; omega
+      · rw [hwf.volB_stack (by omega) (by omega)] at h; cases h) hro hx.params hin hb
   refine ⟨m', blk, hb, hblk, fun fa hfa => ?_⟩
   subst hfa
   have hon' : RegsOn (funcTemps fn) (ofFTemps (mergeT (entryTemps fn) FTemps.zero ρ')) ρ' :=
     (mergeT_hold hon).regsOn_of_agree (fun _ _ _ => rfl)
   refine ⟨_, entry_seq hblk ρ' fstk m', ?_⟩
-  refine R.entry (fa := ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) FTemps.zero ρ', hp'⟩) he rfl hblk hpar
+  refine R.entry (fa := ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) FTemps.zero ρ', hp', B - fr.size, []⟩) he rfl hblk hpar
     (selFunc_block_of_lookup (by rw [lookup_eq_block]; exact hblk)) ?_
   exact {
     code := rfl
     term := rfl
-    act := ⟨⟨rfl, rfl, rfl, hon'⟩, rfl, hmem, hfr, htop, hlo, hh⟩
+    act := ⟨⟨rfl, rfl, rfl, hon', Cfg.FAct.slotAddr_static hx.dyns⟩, rfl, hmem, hfr, htop, hlo, hh, rfl, rfl⟩
     body := ⟨fn.entry, blk, [], lookup_pair hblk, rfl, rfl⟩
     srel := hsrel
     sinv := hsinv
@@ -223,7 +227,7 @@ theorem call_int (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs
   have hmem := findDef_mem hfd
   have htypes := call_types hgs hmem hsig hok (evalList_types hvs)
   have htop : frameBase fa.sp ≤ FL.top :=
-    Nat.le_trans (frameBase_le _) (Nat.le_trans (Nat.sub_le _ _) hA.top)
+    Nat.le_trans (frameBase_le _) (Nat.le_trans hA.sp_le hA.top)
   have hsp : ({ a with regs := ρs } : Act).sp = fa.sp := hA.sp
   have hainv : ActInv FL (enter u (selFunc (O u) fn) fr (frameBase fa.sp) 0 ρ a.heap)
       (.internal { a with regs := ρs } (selDst sig.ret dst) (selRest opt (selInstr opt (.call dst f sig args) k).2 b fterm) term :: stk) :=
@@ -257,7 +261,7 @@ theorem call_ext {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {st
   refine R.wait ?_ ⟨hB.ainv, hB.sinv⟩ notInternal_pending ?_ ?_ hB.mem hh
   · rw [hB.term]; exact .cons (.pending hA hB.body.tail hfd) hB.srel hB.out
   · simp only [Mx.envTop]; rw [← hsp]; exact ⟨Nat.le_refl _, hB.ainv.1⟩
-  · exact Nat.le_trans (Nat.sub_le _ _) hA.top
+  · exact Nat.le_trans hA.sp_le hA.top
 
 theorem findDirect_select (u : Nat) (g : SymRef) :
     findDirect (selUnits O gs) u g = (Cfg.findDef gs (Cfg.symOfRef u g)).map (fun p => (p.1, selFunc (O p.1) p.2)) :=

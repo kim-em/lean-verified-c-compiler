@@ -1,14 +1,13 @@
 # Status of lean-verified-c-compiler
 
-As of 2026-12-21 about 03:30 AEDT, main at `16bdb3434` (#887, merged 03:09).
-All times are AEDT.
+As of 2026-12-22 about 07:50 AEDT, main at `748882979` (#1209, batch 8,
+merged 07:47). All times are AEDT.
 
-Toolchain `leanprover/lean4:v4.38.0-rc1` (#955 moves it to rc2). Pins
-(`lake-manifest.json`): lean-c-frontend `9d5795b4` (Lake package
-`LeanCFrontend`), lean-verified-asm `4bd7a3c3`, Kraken `ced3a53d`,
-hardwarefloat `cc7213ac`. The next frontend bump targets lean-c-frontend
-`a467f1b8` (merged 02:05), 26 commits after `9d5795b4`; lean-c-frontend's
-main is at `18fef6fe`, 2 commits further on.
+Toolchain `leanprover/lean4:v4.38.0-rc2`. Pins (`lake-manifest.json`):
+lean-c-frontend `d4fe3bf7` (Lake package `LeanCFrontend`, pin bump 4,
+#1168, batch 7), lean-verified-asm `4bd7a3c3`, Kraken `ced3a53d`,
+hardwarefloat `c992de6c`. lean-c-frontend's main is at `b93fd1e9`, 4
+commits past `d4fe3bf7`.
 
 ## Milestones
 
@@ -20,176 +19,304 @@ assume the current pace on main holds and rest on the work in flight below.
 | 1 | Skeleton and boundaries | done | |
 | 2 | The memory-bridge spike | done | |
 | 3 | First slice | done | |
-| 4 | Language slices | in progress | 26–28 Dec |
-| 5 | Driver for real builds | in progress | 27 Dec – 3 Jan |
-| 6 | Code-model slices (PIE, then PIC) | in progress (PIE done) | 22–23 Dec |
+| 4 | Language slices | in progress | 26–28 Dec (unchanged; batches 7 and 8 landed on plan) |
+| 5 | Driver for real builds | in progress | 27 Dec – 3 Jan (unchanged; pin bump 4 landed) |
+| 6 | Code-model slices (PIE, then PIC) | in progress (PIE done) | 23–24 Dec, at risk (no #645 PR yet) |
 | 7 | SSA and the proved allocator | done (#306) | |
-| 8 | Optimisation slices | in progress | 27 Dec – 3 Jan |
-| 9 | Further language slices | in progress | 3–10 Jan |
-| 10 | Concurrency | in progress (stdio design merged, #430) | 10–17 Jan |
-| 11 | Hardening and debug information | in progress | 3–10 Jan |
-| 12 | Real code at scale | in progress | 10–17 Jan |
-| 13 | AArch64 | in progress; not staffed | 17–31 Jan |
-| 14 | C function specifications and Lean-toolchain interop | in progress | 3–10 Jan |
+| 8 | Optimisation slices | in progress | 27 Dec – 3 Jan (unchanged) |
+| 9 | Further language slices | in progress | 3–10 Jan (unchanged) |
+| 10 | Concurrency | in progress (stdio design merged, #430) | 10–17 Jan (unchanged) |
+| 11 | Hardening and debug information | in progress | 3–10 Jan (unchanged) |
+| 12 | Real code at scale | in progress | 14–24 Jan (unchanged; the musl design #1047 landed) |
+| 13 | AArch64 | in progress; not staffed | 17–31 Jan (unchanged; assumes staffing by about 24 Dec) |
+| 14 | C function specifications and Lean-toolchain interop | in progress | 3–10 Jan (unchanged) |
 
-No estimate moves since the 23:30 snapshot. What each one rests on:
+What each one rests on:
 
-- **4.** Left in flight: fn-ptr F3a (#752) and F3b-i (#782), the functions
-  unblocker's PRs A and B (#865, #907), incomplete composites (#964). F3a
-  and F3b-i are still the long pole.
+- **4.** On main since the last snapshot: fn-ptr F3a, function pointers in
+  the intake (#752, batch 8; rpn compiles); decision-72 rows and refusals
+  for five soundness gaps (#1137); structure assignment of padded
+  structures (#1162, nauty aggregates PR 2); definitions without a
+  prototype at any linkage (#1172); and varargs 1a-i, both halves (#1175
+  and #1183, batch 8). Next: fn-ptr F3b (#782, #1141), the #1121 tests
+  (#1149) and varargs 1a-ii (local; no PR on origin).
 - **5.** Follows the tracker unblockers, so it trails milestone 4 by a few
-  days. #887 (the lean-c-frontend pin to `9d5795b4`) is merged; the next
-  bump, to `a467f1b8`, has started. The interim driver refusals (#938) are
-  in the merge queue.
-- **6.** The estimate holds if the remaining #645 PRs go through in one or
-  two review rounds each.
-- **8.** The pass framework (#713) and 2a, B1 (#895) are merged. The rest
-  of the pass schedule is ahead.
-- **9.** M9 PR 1a (#957) and volatile c-1c-i (#943) are merged; M9 PR 1b
-  (#969) is at its final gate and volatile c-1c-ii-a (#970) is in review.
-  VLA 7b waits on the next frontend bump; that is what holds the range.
-- **10.** Waits on milestone 9's atomics; no PR in flight.
-- **11.** D1b3a (#939) is in the merge queue.
-- **12.** RC-1b (#848) is in review; the milestone 12 plan is being
-  written. The estimate follows the tracker unblockers.
-- **13.** Not staffed. The estimate assumes it is staffed by about 24 Dec.
-- **14.** The frozen system files (#853, closing #731) and link
-  monotonicity (#951, closing #913) are merged; #872 is at its stop round.
+  days. Pin bump 4 (#1168) has landed; #1204 starts retiring the GNU fold
+  guards it made stale (#1135).
+- **6.** At risk: #645 is open, and no #645 PR is open on origin. Without
+  one by about 12:00 on 22 Dec, the estimate moves by a day.
+- **8.** No VLA PR is open on origin.
+- **9.** Volatile c-2a-i (#1079) and c-2a-iii iii-1 (#1146) have landed.
+  Open: iii-0 (#1190), the c-2a-ii chain (local; no PR on origin), the
+  subobject pointer design (#1037), and d72-unions U1 (#1086, held for
+  Kim).
+- **10.** Waits on milestone 9's atomics (A1 merged; no A2 or A3 PR on
+  origin).
+- **11.** No change.
+- **12.** No musl test counts as evidence until a correctness theorem covers
+  attributed (weak-alias) links (`WF.noFunAttrs`). The musl profile design
+  (#1047) has landed; its scope and trust choices are Kim's ledger 190.
+- **13.** Not staffed.
+- **14.** The views at the last handoffs (#872, #699) and the digits
+  tracker theorem (#1185) have landed. Next: tracker theorems libraries PR
+  2 (#1165) and PR 2b (#1196, draft). #238 PR 3a has no PR on origin.
   `CImplements.toImage` (#240) is the long pole.
 
 ## Work in flight
 
-Heads are the live PR heads at about 03:30. "Draft" is marked; every other
-PR is ready for review.
+Heads are the live PR heads from gh at about 07:50. "Draft" is marked;
+every other PR is ready for review. Review rounds and gate states are the
+coordinator's report; they are not recorded on most PRs, so they are not
+verified here.
 
-**Merge queue.** Serialised, because the PRs share `Slice.lean`, `run.sh`,
-the goldens, C-SEMANTICS.md and TRUST.md. In order:
+**Merge process.** PRs merge in gated batches. Batch 8 (#1209) has landed.
+#1149 lands next. #1030 (`4f5476952`, choice oracle C2b, TRUSTED) waits for
+Kim's ledger 188 F; #1043 (`7addcf906`, draft, Quake Q5 C1a-ii) resumes
+after #1030.
 
-1. #962 (`65466c489`, draft): `volTable`'s fuel-out base is `[]` (cyclic
-   tables only; TRUSTED). Re-gating.
-2. #939 (`d591cff47`, draft): `-g` in the driver, records and replay
-   (milestone 11 D1b3a, TRUSTED).
-3. #964 (`4e341f003`, draft): the intake refuses an incomplete composite
-   entry that lists members (TRUSTED).
-4. #954 (`7d67a3b08`, draft): the layout definitions move to
-   `VerifiedCCSpec/C/Layout.lean` (Q6, c17-profile PR 3a, #597, TRUSTED).
-5. #865 (`36f8cf72b`): `_Noreturn` functions in the intake (functions
-   unblocker PR A, TRUSTED).
-6. #968 (`41e97fd90`, draft): identity pointer casts of object pointers
-   (Q8 PR B, part of #808, TRUSTED). Green.
-7. #938 (`4ae766c18`): driver refusals of the known frontend miscompiles,
-   and TRUST.md's known-defects list (ledger 173 F, TRUSTED).
-8. #942 (`b82d297df`, draft): `Slice.intake`'s top-level loops over
-   `toList`, linear in the kernel (#933, TRUSTED).
-9. #946 (`32f46758e`, draft): floating trailing arguments of variadic
-   calls (Q4-0, #868, TRUSTED).
-10. #965 (`184badfad`, draft): the SSE class in the variadic layout (Q4-1,
-    TRUSTED). Codex round 6.
-11. The next frontend bump, to lean-c-frontend `a467f1b8`: just started,
-    no PR yet; ETA about 21 Dec midday.
-12. Q1 E1a, enums: approved; waits for that bump. No PR yet.
-13. #955 (`c51e780c0`): toolchain to `v4.38.0-rc2`, hardwarefloat to
-    `v4.38.0-rc2-patch1`.
+**Milestone 4: function pointers.**
 
-**In review.**
+- #782 (`44c19a781`, draft): fn-ptr F3b-i (TRUSTED). Merging batch 8.
+- #1141 (`8498d2873`, draft): fn-ptr F3b-ii, pointers to structures and
+  unions in function-pointer types (TRUSTED). Merging batch 8.
+- #1149 (`fa6397ede`): regression tests for #1121's null-pointer-constant
+  conditional. Since pin bump 4 fixes the frontend, the PR is tests only.
+  Lands next.
 
-- #752 (`a804133b2`): fn-ptr F3a, function pointers in the intake
-  (TRUSTED). Codex round 17.
-- #782 (`cee9f2c83`, draft): fn-ptr F3b-i, stacked on #752 (TRUSTED).
-- #950 (`05858bcb6`, draft): common symbols in the linked semantics (Q7
-  PR B, TRUSTED). Codex round 8.
-- #970 (`23b93bd05`, draft): volatile c-1c-ii-a, IR ordinary accesses
-  undefined on volatile bytes. Codex round 1.
-- #969 (`f0c0671b0`): M9 PR 1b, the dynamic IR forms and their Lc and Cfg
-  semantics, refused downstream. Final gate.
-- #971 (`8287972c2`, draft): tracker sample theorems group A PR 3, cells,
-  words and records proved (#698). Codex round 3.
-- #848 (`2d3134bd7`): milestone 12 RC-1b, integer members of static
-  aggregates (#807).
-- #973 (`3c82a948f`, draft): a structure result returned in memory at the
-  environment boundary (Q5 PR C1a-i, TRUSTED). Being opened.
-- #966 (`1dc0a8f8b`, draft): a dead pointer's fragment reads as its
-  address byte (choice oracle C2a, #610 series, TRUSTED). Gate.
-- #907 (`12484c32e`): static functions without a prototype (functions
-  unblocker PR B, TRUSTED).
+**Milestone 4: other unblockers.**
 
-**At the stop round, waiting to merge.**
+- Varargs 1a-ii: local, no PR on origin. The bridge's variadic entry is
+  proved; Mx and Select are next. Follow-up issue #1170.
 
-- #872 (`3828b3b69`): milestone 14, the views at the last handoffs (#699,
-  TRUSTED).
-- #885 (`af36a7bf3`): a decay of an array type with no run-time length asks
-  no bytes (c17-153, #783, TRUSTED).
-- #904 (`10873ef24`): tests, sub-harnesses that ran nothing or stopped
-  early fail (#773).
+**Milestone 5.**
 
-**Quake workstream.** See *Quake* below.
+- #1204 (`42ea75562`): retires `driver.stmt-expr-decl` (#1135 PR 1,
+  TRUSTED). Stop round done; merging main. #1135 PR 2 (the other four
+  families) follows.
 
-**Not yet on origin.** The milestone 12 plan; the next frontend bump; Q1
-E1a.
+**Milestone 9: volatile.**
 
-**Not staffed.** Milestone 13 (AArch64); #922 (`C.usedSyms` ignores typed
-static initialisers, so `InitExprsOK` can pass vacuously); #818 (a foreign
-startup pointer with a block of its own, c17-154).
+- #1190 (`f4eec2466`): volatile c-2a-iii iii-0, the `vol` flag of `Typed`
+  (TRUSTED). Stop round done; merging main.
+- The c-2a-ii chain: local, no PR on origin. A new typing invariant,
+  `PathTyped`, is in progress.
+
+**Milestone 9: subobjects and unions.**
+
+- #1037 (`07bbbcb5f`): design, pointers that carry the subobject they
+  designate (decision 52:b). Follow-ups #1066, #1067, #1093, #1094, #1095.
+- #1086 (`707649c9b`): d72-unions U1, held for Kim.
+- #1201 (`ce506d50f`, draft): the handovers resolve shared fragments of
+  live pointees too (#1132, TRUSTED). Held on Kim's ledger 188 F.
+
+**Milestone 12.**
+
+- Quake Q7 commons: see *Quake* below.
+
+**Milestone 14.**
+
+- #1165 (`2bf1438e4`): tracker theorems libraries PR 2 (#698). Round 6.
+- #1196 (`6be74db26`, draft): tracker theorems PR 2b, generated rows;
+  stacked on #1165.
+- #1187 and #1186: follow-ups from the tracker theorems (the unused
+  `Reads` premise; `statement-deps.sh`'s probe file). PRs #1211 and #1210
+  opened just after the snapshot, off `748882979`; gates and Codex round 1
+  running.
+- #238 contract libraries: PR 3a has no PR on origin.
+
+**Benchmarks and infrastructure.**
+
+- #1147 (`3fa9d80ca`): benchmarks, the library workloads, and lean-cc in
+  the nightly pinned run. Round 12. Follow-up issue #1163.
+- #1005 (`5639fd21f`, draft): `regate_plan.py` and the area-inputs
+  manifest (merge-gate S2). Round 31.
+- #1199 (`c9ebc1845`): the frontend's `<math.h>` pruned on a real pinned
+  run's record (closes #1112). Stop round done; merging main.
+- #1171 (issue): driver refusals get no mutants. No PR on origin.
+
+**Not staffed.** Milestone 13 (AArch64); #818 (a foreign startup pointer
+with a block of its own); #1097 (the less-defined gap for unsequenced
+accesses through union pointers the environment hands over).
 
 **Plans (draft).** #709 (`592a36476`): aggregates plan. #712
 (`ac5b62d62`): fn-ptr plan.
 
-**Merged since the 23:30 snapshot.** #900 (`396fbd12f`), #927
-(`b5e45a81e`), #943 (`409f2a051`), #951 (`d0c0f0253`), #853
-(`d71c34ab5`), #957 (`37feb7a7f`), #949 (`97cafb65b`), #952
-(`4aab12ddf`), #887 (`16bdb3434`).
+**Merged since the 03:50 snapshot (#1178)**, in merge order:
+
+- #1172 (`a9ae73b04`, 04:10): definitions without a prototype at any
+  linkage (functions unblocker, TRUSTED). Scope (b) is #1153.
+- #1047 (`e2e8b9507`, 04:26): milestone 12 D3, the musl profile (design).
+- #1197 (`e6f1669f1`, 05:58): batch 7, one squash commit of #1137
+  (decision-72 rows and refusals), #1146 (volatile c-2a-iii iii-1), #1162
+  (padded structure assignment), #1168 (pin bump 4), #1125 (Lake tracks
+  test fixture files, closes #1109), #1185 (the digits tracker theorem) and
+  #872 (the views at the last handoffs, #699).
+- #1198 (`203c3c04a`, 06:40): the frozen intake runs `prunedHiddenRef` and
+  `prunedEmittedRef` (closes #1133; #1134's docs, TRUSTED).
+- #1205 (`623a3fad5`, 07:34): `headers.py --check`, a missing library
+  source is a FAIL line (closes #1203).
+- #1209 (`748882979`, 07:47): batch 8, one squash commit of #1189
+  (`--check-image` runs the C units' link check, #1177), #1115 (Q7 PR 2,
+  the image check's evidence for common symbols), #1183 (varargs 1a-i-L,
+  including #1175's 1a-i-P), #1079 (volatile c-2a-i) and #752 (fn-ptr F3a).
+
+The twelve batch members are closed, not merged.
+
+## Tracker
+
+The live page (https://kim-em.github.io/lean-verified-c-compiler/) is
+stamped "Generated from results of 2026-12-21T17:37:04Z · revision
+874fe575c" (results of 04:37 on 22 Dec, at #1157's commit). It predates
+batches 6, 7 and 8, #1172 and #1198.
+
+On that page, 55 of 118 programs compile and 63 are refused. Unblockers
+with only-blocker programs: atomics 4 (lean-binarytrees, lean-deriv,
+lean-rbmap, refcount); fn-ptr 3 (inih, qsort, rpn); gnu-ext 3
+(halfsiphash, kadane, siphash); vla 3 (bg-fannkuchredux, bg-spectralnorm,
+pascal); aggregates 2 (embench-depthconv, inssort); common 2 (quake,
+tentative); and one each for floats, abi-domain, varargs-defs, functions,
+jumps, volatile, builtins, enums-abi, attributes, pragma, names, driver,
+provenance, d72-unions, d72-sequencing, pic, codegen-settings, tls, asm,
+complex, hardening-debug, unsupported, computed-goto, flexible-init,
+math-builtins, return-void-expr and frontend.
+
+Per-program blockers of the rows followed here:
+
+- **quake**: common (68 diagnostics, `driver.option`, `-fcommon`).
+- **nauty-geng**: fn-ptr, volatile (160 diagnostics).
+- **nauty-dreadnaut** and **nauty-dreadnaut-dense**: fn-ptr, aggregates,
+  volatile (316 diagnostics each).
+
+The page shows each unit's first refusing stage only, so lifting a kind can
+expose others.
+
+## nauty
+
+The tracker's three nauty rows are refused. Since the page's revision,
+aggregates PR 2 (#1162), fn-ptr F3a (#752) and volatile c-2a-i and iii-1
+(#1079, #1146) have landed; the page does not show them yet.
+
+The order of blockers: fn-ptr F3b (#782, #1141); the rest of the volatile
+c-2 lane (#1190, then the local c-2a-ii chain). Each unit shows only its
+first refusing stage, so lifting these can expose more.
+
+Estimates (unchanged): geng compiles 25–27 Dec, after fn-ptr F3b and the
+volatile c-2 lane. dreadnaut (sparse and dense together) compiles 26–29
+Dec. The long poles are fn-ptr F3b (two drafts) and the c-2a-ii chain (no
+PR on origin).
 
 ## Quake
 
 The tracker's `quake` row is refused at the driver: lean-cc refuses
-`-fcommon` (`driver.option`), and WinQuake links only with it. Behind that
-refusal, the intake's refusals are being lifted item by item. What still
+`-fcommon` (`driver.option`), and WinQuake links only with it. What still
 blocks Quake compiling:
 
-- **Q7, `-fcommon`** (the row's blocker). PR A, the lean-c-frontend option
-  (lean-c-frontend #434, closing its #419), is merged and is in
-  `a467f1b8`. PR B, #950: Codex round 8. Then PR C (`.comm` emission, the
-  object model, the image check, lifting the intake refusal) and PR D (the
-  driver's `-fcommon`).
-- **Q1, enums.** E1a is approved and waits for the bump to `a467f1b8`,
-  which carries lean-c-frontend's enum erasure (`Program.eraseEnums`, its
-  #381).
-- **Q4, floating trailing arguments of variadic calls.** Q4-0, #946
-  (closes #868), and Q4-1, #965 (the SSE class), both in the merge queue.
-- **Q5, structure assignment with `float` and `double` members.** PR A
-  (#949) is merged. PR C1a-i, #973 (structure results returned in
-  memory), is being opened. The `trace_t`, `sizebuf_t` and `model_t`
-  copies wait for Q1 and for PR C.
-- **Q6, subobject provenance.** PR 3a, the `Layout` move, #954: in the
-  merge queue.
-- **Q8, small refusals.** PR A (#952, `goto` back) is merged. PR B, #968
-  (identity pointer casts, part of #808): green, in the merge queue. #870
-  (qualified floating types) is open.
+- **Q7, `-fcommon`** (the row's blocker). The design (#1063), PR 1 (#1104)
+  and PR 2, the image check (#1115, batch 8; #1068 is still open), are on
+  main. Next: PR 3, statement (#1076, PR #1119, `946a2b8ef`, draft, its
+  statement text awaiting Kim's ledger 189); then the commons Handoff
+  (#1167, PR #1184, `f5af8a74b`, stacked on #1119), the `PieTransfer` for
+  `checkFileCommons` (#1179, no PR on origin) and #1142 (`4e5d7f71d`,
+  COMMONS.md follow-up, DOC). PR 4, emission (#1077), has no PR; the driver
+  is #1055 (`92f89194a`, draft).
+- **Q1, enums.** E1a: no PR on origin.
+- **Q4, floating trailing arguments of variadic calls.** Q4-0 (#946) and
+  Q4-1 (#965) are merged. Varargs definitions: 1a-i is on main (#1175,
+  #1183); 1a-ii is local.
+- **Q5, structure assignment with `float` and `double` members.** C1a-ii
+  is #1043 (draft), resuming after #1030.
+- **Q6, subobject provenance.** 3c (#1008) and 3d (#1048) are on main. The
+  subobject pointer redesign is #1037.
+- **Q8, small refusals.** Qualified floating types (#1016) are merged.
 
-## Issues other sessions asked about
+Estimates (unchanged): Q7 lands, and the row moves past `-fcommon`, 26–29
+Dec; this rests on Kim's ledger 189 and PR 4, which has no PR yet. Quake
+compiling (linked, not run) follows Q1, Q5 and Q6: 30 Dec – 6 Jan.
+
+## Issues of interest
 
 - **#290** (priority; from verified_extern): open. Item 1 (`lvcc-compile`,
   #483), item 2's foreign `PT_TLS` (#532), PIE linking with Lake and lld,
   and both parts of the AST-only image check (#648, #662) are merged. Left:
   `CImplements.toImage` (#240), which waits on #36 (environment activity
-  between top-level calls). Both are open. Last status comment on the
-  issue: 19 Dec 00:42.
+  between top-level calls). Both are open. Last comment on the issue: 19
+  Dec 00:42.
 - **For lean-c-ffi-proofs and verified-extern-29: the frontend bumps.**
-  #887 is merged (`16bdb3434`, 03:09); main's lean-c-frontend pin is
-  `9d5795b4`. The next bump, to `a467f1b8`, has just started (no PR yet,
-  ETA about 21 Dec midday); lean-c-ffi-proofs waits on it. `a467f1b8`
-  includes the enum erasure (#381), the `__builtin_constant_p` folds (its
-  issue #382), the kernel-cheap checker functions (#427, #437) and
-  `-fcommon` (#434).
-- **#933** (from lean-c-ffi-proofs): open. `Slice.intake`'s top-level
-  loops over `toList`; PR #942 (draft, in the merge queue).
-- **#728** (from lean-ffi-proofs): closed (20 Dec 23:30). Main's
-  lean-c-frontend pin is after `85c8b066`.
-- **#913** (from lean-ffi-proofs): closed by #951 (link monotonicity).
-- **#731** (from lean-ffi-proofs): closed by #853. **#729** is closed by
-  #884.
-- **#243** (lean-cc as Lake's C compiler): open. The issue's exit, a
-  pinned third-party Lake package, needs `lean.h` and so comes after
-  milestone 9 (atomics).
+  Main's lean-c-frontend pin is `d4fe3bf7` (pin bump 4, #1168, batch 7).
+- **#1181** (from lean-c-ffi-proofs, filed 03:57 on 22 Dec): open. Asks
+  for `CImplementsFrom.topLevel_entry`, moving a binding proved for one
+  admitted symbol to a longer admitted list. No PR on origin.
+- **#1071** (from lean-c-ffi-proofs): closed.
+- **#1072** (from lean-c-ffi-proofs): closed by #1122 (batch 6).
+- **#933** (from lean-c-ffi-proofs): closed by #942.
+- **#728, #913, #731, #729** (from lean-ffi-proofs): all closed.
+- **#243** (lean-cc as Lake's C compiler): open. Its exit, a pinned
+  third-party Lake package, needs `lean.h` and so comes after milestone 9
+  (atomics).
 - **#245** (symbol visibility): open. Executables are done (#469, #677);
   the shared-object variant comes with the `-shared` slice.
+- **#238** (contract libraries): open. PR A (#1157) is merged; PR 3a has
+  no PR on origin. Follow-ups in #1158.
+
+Other open issues:
+
+- **#375**: legacy per-placement UB rules, existential for exhaustion.
+  Blocks the tracker's arena theorem.
+- **#980**: the three GNU folds; the driver refusal #982 is merged. #1135
+  retires the stale guards (#1204 is its PR 1).
+- **#986**: pre-existing difftest and bench test gaps.
+- **#987**: an environment object declared only with an enumerated type has
+  an unconstrained block size (c17-168).
+- **#989**: `Slice.prune` drops a system-header definition named only by a
+  retained typed initialiser.
+- **#990**: debug-section read-back refuses compressed debug sections.
+- **#992**: weak resolution reads the frontend's merged weak, which GCC's
+  binding can contradict.
+- **#997**: frontend GNU folds that differ from GCC beyond #980.
+- **#1021**: an `__asm__` label on a GNU builtin's declaration redirects
+  its direct call. #752, which fixes it, landed in batch 8; the issue is
+  still open.
+- **#1044**: gnu-ext PR 1 follow-ups.
+- **#1060**: `slice.call-order`, a nested assignment counts its own access
+  key twice at the 64-access cap (#1042).
+- **#1061**: hypothetical element of an empty flexible array member.
+- **#1062**: `litZeroAgg` omits bit-field coordinates.
+- **#1064**: an SSA value lemma for mixed links whose skipped units are not
+  in SSA form.
+- **#1065**: `tracker_test` should check each MANIFEST record's used-by
+  against `programs.toml`.
+- **#1066, #1067, #1093, #1094, #1095**: split from #1037, above.
+- **#1097** (not staffed): the union-pointer less-defined gap, above.
+- **#1112**: the frontend-header pruning test on a real pinned run's
+  record. #1199 closes it.
+- **#1114, #1116**: system-header leniency keyed by presumed name;
+  flexible-member structures and zero-length arrays at the link boundary.
+- **#1121**: the frontend treats `(void *)(void *)0` as a null pointer
+  constant. Pin bump 4 (#1168) fixes it upstream; #1149 adds the tests.
+- **#1132**: a byte of a live pointer copied into shared memory. #1201
+  (draft, held on ledger 188 F).
+- **#1134**: frozen units' producers are not bound to the frontend pin.
+  #1198 fixed its docs; the issue is still open.
+- **#1145**: an `Aliasing.effective` profile (6.5p7), reviving #1070's S3.
+- **#1153**: calls through `T f();` declarations without a definition in
+  the unit (functions unblocker, scope b).
+- **#1170**: the value-fits-type invariant, a varargs follow-up.
+- **#1177**: `--check-image` with `--unit` skips the C link check for its
+  `--c-unit` units. #1189 (batch 8) addresses it; the issue is still open.
+- **#1179**: `PieTransfer` for `checkFileCommons`, above.
+- **#1158–#1161, #1163, #1164, #1166, #1169, #1171, #1173, #1174, #1180,
+  #1182, #1186–#1188, #1191–#1195, #1200, #1202, #1206–#1208**: follow-ups
+  filed from reviews.
+- **#999** (DOC findings): open.
+
+## Open decisions for Kim
+
+From `.decisions/`:
+
+- Ledger 188: the revised guarantee digest, blocks D–H. #1030 and #1201
+  wait on 188 F.
+- Ledger 189: approving #1119's commons statement text (Q7 PR 3).
+- Ledger 190: four scope and trust choices for building musl and libc-test
+  with lean-cc (milestone 12, `docs/design/MUSL.md`).
+- Ledger 191: acknowledging or overturning six scope and behaviour rulings
+  made on 22 Dec.

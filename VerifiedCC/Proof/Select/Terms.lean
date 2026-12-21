@@ -172,7 +172,7 @@ theorem item_branch (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Nat} {a
   rw [hsT] at he''
   rw [(execs_nil_inv he'').1] at hh
   obtain ⟨ρ', htk, hA', hfn, hcs, hl⟩ := edge_ok hA hed hvs hh
-  have hread : readOp FL (accReserved FL { a with regs := ρs } stk)
+  have hread : readOp FL (ordReserved FL { a with regs := ρs } stk)
       { a with regs := ρs } m w (.imm 0) = .ok 0 := rfl
   have htk' : takeEdge { a with regs := ρs }
       (if Cond.ne.eval (low w (({ a with regs := ρs } : Act).regs rc)) (low w 0) then sel t else sel f) =

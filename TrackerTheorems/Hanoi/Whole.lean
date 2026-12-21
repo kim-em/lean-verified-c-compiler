@@ -246,7 +246,7 @@ theorem linked_wf : (linked o).WF where
   objTypes := by
     intro s hs d hd _
     obtain ⟨name, hn, rfl, rfl, -⟩ := objDecls_cases o hs hd
-    rcases hn with rfl | rfl <;> exact .inl rfl
+    rcases hn with rfl | rfl <;> exact rfl
   defTypes := by
     intro s hs d hd
     obtain ⟨name, hn, rfl, rfl, -⟩ := objDefs_cases o hs hd
@@ -310,6 +310,12 @@ theorem linked_wf : (linked o).WF where
     obtain ⟨name, hname, rfl, rfl, -⟩ := objDefs_cases o hs hd
     rw [objSize_static o name hname] at hn; cases hn
     exact ⟨_, initBytes_static o name hname, by simp⟩
+  commons := by
+    intro s hs d hd hc
+    obtain ⟨name, hn, rfl, rfl, -⟩ := objDecls_cases o hs hd
+    have : (staticDef name).common = false := by rcases hn with rfl | rfl <;> rfl
+    rw [this] at hc; cases hc
+  noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
 
 end
 

@@ -140,10 +140,10 @@ def nopInfo : AsmInfo := { template := "nop", basic := true, volatile := true, o
 
 /-- A one-function memory: a live, exposed, shared block of the function
 `n` of unit 0 at 64. -/
-def fnMem (n : String) : Mem := mem1 (blk0 1 1 (.function (some 0) n) .unit (some 64) true)
+def fnMem (n : String) : Mem := mem1 (blk0 .untyped 1 1 (.function (some 0) n) .unit (some 64) true)
 
 theorem fnMem_block {n : String} {b : BlockId} {blk : Block} (h : (fnMem n).blocks b = some blk) :
-    b = 0 ∧ blk = blk0 1 1 (.function (some 0) n) .unit (some 64) true := by
+    b = 0 ∧ blk = blk0 .untyped 1 1 (.function (some 0) n) .unit (some 64) true := by
   by_cases hb : b = 0 <;> simp_all [fnMem, mem1]
 
 theorem fnMem_closed (n : String) : Mem.EnvClosed (fnMem n) := fun _ _ _ hb => by

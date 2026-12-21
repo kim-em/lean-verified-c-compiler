@@ -43,9 +43,7 @@ theorem done_cuD (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m P X n
     (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n') : CU (srcL ps) a (a'.ctx us) a'.temps e m r := by
   have hA := hx.act.atomR hS.lower
   rw [← hx.ctx] at hA
-  obtain ⟨-, -, -, -, -, hg, -⟩ := hinv.sinv
-  obtain ⟨⟨_, _, ht, _, _⟩, _⟩ := hinv.typed
-  exact MRAt.catchUp hA hmr rfl hg ht
+  exact hinv.cu hA hmr
 
 /-- **An expression statement**: after a successful catch-up it hands
 off to the continuation; or C goes wrong. -/
@@ -123,7 +121,7 @@ theorem done_cond (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m P X 
     (done_cuD hS hx hinv hmr) with ⟨v, fp, hv, hs⟩ | hb
   rotate_left
   · exact .inl (.inl hb)
-  have hinv' : InvAt fl ps (.expr (.val v fp) c k a stk m) := InvAt.star hS.units hS.objs hs hinv
+  have hinv' : InvAt fl ps (.expr (.val v fp) c k a stk m) := InvAt.star hS.units hS.objs (SettingAt.novol hS) hs hinv
   refine stepOut_preD hs ?_
   cases hc with
   | @int _ w s ev =>

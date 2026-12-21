@@ -33,11 +33,14 @@ def rebaseRange (β : Nat) (r : Nat × Nat) : Nat × Nat := (r.1 + β, r.2 + β)
 def _root_.VerifiedCC.Target.Link.Component.rebase (β : Nat) (c : Component) : Component :=
   { c with pieces := c.pieces.map (·.rebase β), relro := c.relro.map (rebaseRange β) }
 
-/-- **The linked program at its run-time addresses**: every piece, and
-every kept range (`Linked.relro`; docs/design/CODE-MODELS.md, D5),
-moved by the load bias `β`. -/
+/-- **The linked program at its run-time addresses**: every piece, every
+kept range (`Linked.relro`; docs/design/CODE-MODELS.md, D5), and the
+generated common pieces and split tails (`Linked.commonPieces`,
+`Linked.commonTails`; docs/design/COMMONS.md, section 5), moved by the
+load bias `β`. -/
 def _root_.VerifiedCC.Target.Link.Linked.rebase (β : Nat) (L : Linked) : Linked :=
-  { L with pieces := L.pieces.map (·.rebase β), relro := L.relro.map (rebaseRange β) }
+  { L with pieces := L.pieces.map (·.rebase β), relro := L.relro.map (rebaseRange β),
+           commonPieces := L.commonPieces.map (·.rebase β), commonTails := L.commonTails.map (rebaseRange β) }
 
 /-- The image's sections and symbols moved by `β`, with the file's bytes
 (no relocation applied: the code's bytes, which no relocation writes,
@@ -75,6 +78,10 @@ variable (β : Nat)
 @[simp] theorem linked_symbols (L : Linked) : (L.rebase β).symbols = L.symbols := rfl
 @[simp] theorem comp_relro (c : Component) : (c.rebase β).relro = c.relro.map (rebaseRange β) := rfl
 @[simp] theorem linked_relro (L : Linked) : (L.rebase β).relro = L.relro.map (rebaseRange β) := rfl
+@[simp] theorem linked_commonPieces (L : Linked) :
+    (L.rebase β).commonPieces = L.commonPieces.map (·.rebase β) := rfl
+@[simp] theorem linked_commonTails (L : Linked) :
+    (L.rebase β).commonTails = L.commonTails.map (rebaseRange β) := rfl
 
 theorem comp_labels (c : Component) : (c.rebase β).labels = c.labels := by
   simp [Component.labels, List.flatMap_map]

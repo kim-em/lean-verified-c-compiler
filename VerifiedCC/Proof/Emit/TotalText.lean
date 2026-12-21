@@ -1064,9 +1064,21 @@ theorem plainTail_digit {x : Char} (h : x.isDigit = true) : PlainTail x := by
   simp only [Char.isDigit, Bool.and_eq_true, decide_eq_true_eq] at h
   exact .inl (.inl (.inr h))
 
+/-- The characters of a generated symbol's tail (`OwnedTail`) are plain. -/
+theorem ownedTail_chars {r : List Char} (h : OwnedTail r) : ∀ x ∈ r, PlainTail x := by
+  obtain ⟨w, c, cs, hr, -, -, hw, hd⟩ := h
+  rw [hr]
+  intro x hx
+  simp only [List.mem_append, List.mem_cons] at hx
+  rcases hx with hx | rfl | rfl | hx
+  · exact plainTail_of (hw x hx)
+  · exact plainTail_of (by decide)
+  · exact plainTail_digit (hd _ List.mem_cons_self)
+  · exact plainTail_digit (hd x (List.mem_cons_of_mem _ hx))
+
 /-- The characters of a literal's name (`LitName`) are plain. -/
 theorem litName_chars {s : String} (h : LitName s) : ∀ x ∈ s.toList, PlainTail x := by
-  obtain ⟨c, cs, hs, hd⟩ := h
+  obtain ⟨r, hs, hr⟩ := h
   rw [hs]
   intro x hx
   simp only [List.mem_cons] at hx
@@ -1076,7 +1088,7 @@ theorem litName_chars {s : String} (h : LitName s) : ∀ x ∈ s.toList, PlainTa
   · exact plainTail_of (by decide)
   · exact plainTail_of (by decide)
   · exact plainTail_of (by decide)
-  · exact plainTail_digit (hd x (by simpa using hx))
+  · exact ownedTail_chars hr x hx
 
 /-- No plain name starts with a digit. -/
 theorem digit_not_start {c : Char} {cs : List Char} (h : c.isDigit = true) :
@@ -1103,14 +1115,14 @@ theorem digit_not_start {c : Char} {cs : List Char} (h : c.isDigit = true) :
 /-- The characters of a block-scope static's name (`StaticName`) are
 plain. -/
 theorem staticName_chars {s : String} (h : StaticName s) : ∀ x ∈ s.toList, PlainTail x := by
-  obtain ⟨n, ds, hs, -, -, hn, -, hd⟩ := h
+  obtain ⟨n, r, hs, -, -, hn, hr⟩ := h
   rw [hs]
   intro x hx
   simp only [List.mem_append, List.mem_cons] at hx
   rcases hx with hx | rfl | hx
   · exact plainTail_of (hn x hx)
   · exact plainTail_of (by decide)
-  · exact plainTail_digit (hd x hx)
+  · exact ownedTail_chars hr x hx
 
 /-- What `NamesOk.plain` asks of a symbol: a plain name, or an internal
 literal's (`LitName`) or block-scope static's (`StaticName`). -/
@@ -1473,7 +1485,7 @@ def uSection : Target.Link.SecKind × List EItem → Section x86_64 := fun (k, e
 theorem emitUnit_asm : (emitUnit o m a).asm =
     { sections := (uParts o m a).map (uSection o m a),
       symbols := uFunSyms o m ++ uObjSyms o m ++ uStartSyms o m a ++ uUndefSyms o m a,
-      files := if m.lines then filesOf (lineTbl m) (textItems o m a) else [] } := by
+      files := if o.debugLines then filesOf (lineTbl o m) (textItems o m a) else [] } := by
   simp only [emitUnit, List.map_map, Function.comp_def, EItem.lower_fst]
   rfl
 

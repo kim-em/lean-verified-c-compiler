@@ -66,6 +66,9 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 theorem comps_of_unit {L : Linked} {u : Nat} {P : Program} (h : L.units[u]? = some P) : L.comps u = P.composites := by
   simp [Linked.comps, h]
 
+theorem enums_of_unit {L : Linked} {u : Nat} {P : Program} (h : L.units[u]? = some P) : L.enums u = P.enums := by
+  simp [Linked.enums, h]
+
 /-- A local's block alignment (`C.localAlign`) is positive and divides 16
 when the frontend's is and does. -/
 theorem localAlign_ok {T : Target} {cs : Array Composite} {lv : LocalVar} (h0 : 0 < lv.align)

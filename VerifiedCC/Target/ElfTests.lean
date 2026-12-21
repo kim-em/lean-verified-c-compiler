@@ -1718,6 +1718,37 @@ theorem shared_locals : True := by
   run_tac expectEq ((((localsF localsSyms).rawSymbols).toOption).map (·.map (·.name))) (some ["g", "hid", "obj", "dyn", "meta", "ldyn", "sect"])
   trivial
 
+/-- A local `STT_COMMON` (`lc`, first: locals precede the global and weak
+symbols), a global `STT_COMMON` (`gc`) and `STT_NOTYPE` (`gn`) in `.text`,
+and, in `commonDyn`, a dynamic `STT_COMMON`
+(`dc`), `STT_NOTYPE` (`dn`) and processor-specific type 13 (`dx`). -/
+def commonSyms : List Elf.Symbol :=
+  [{ index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
+   locSym 1 "lc" 0 4 (type := 5), locSym 2 "gc" 1 4 (type := 5), locSym 3 "gn" 1 4 (type := 0)]
+
+def commonDyn : List Elf.Symbol :=
+  [{ index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
+   { index := 1, name := "dc", value := 0x1040, size := 4, bind := 1, type := 5, shndx := 1 },
+   { index := 2, name := "dn", value := 0x1048, size := 4, bind := 1, type := 0, shndx := 1 },
+   { index := 3, name := "dx", value := 0x1050, size := 4, bind := 1, type := 13, shndx := 1 }]
+
+/-- **An allocated `STT_COMMON` is an object on every path of the
+reader** (#1068; the ELF gABI's *Symbol Table*: an allocated common
+symbol keeps its type): the global, localised and dynamic common rows
+are objects (`obj`) and not of no type, even in an executable section,
+so no contract makes them functions (`ImageCheck.modelWith`); only the
+`STT_NOTYPE` rows are `notype`, and a row of another type (`dx`) is
+none of the three. -/
+theorem common_is_object : True := by
+  run_tac (expectEq ((localsF commonSyms (dyn := commonDyn)).rawSymbols).toOption
+    (some [{ name := "gc", value := 0x1010, size := 4, func := false, obj := true },
+           { name := "gn", value := 0x1018, size := 4, func := false, obj := false, notype := true },
+           { name := "lc", value := 0x1008, size := 4, func := false, obj := true },
+           { name := "dc", value := 0x1040, size := 4, func := false, obj := true },
+           { name := "dn", value := 0x1048, size := 4, func := false, obj := false, notype := true },
+           { name := "dx", value := 0x1050, size := 4, func := false, obj := false }]))
+  trivial
+
 /-- `localsSyms` with `hid` moved down by one byte, its extent still in
 `.text` (`tests/link-image.sh`'s `hidemoved.so`). -/
 def movedSyms : List Elf.Symbol :=
@@ -2176,7 +2207,7 @@ def alignU (al : Nat) : ImageCheck.CompiledUnit := { name := "u", pieces := [{ k
 def alignF : Open.Iface := { extNames := [], objs := [("o", 4, 8192)], objAligns := [], vols := [] }
 /-- An array of unknown size declared elsewhere with `_Alignas(8192)`:
 only in `objAligns` (#169's fourth review). -/
-def alignAF : Open.Iface := { extNames := [], objs := [], objAligns := [("a", 8192, 1)], vols := [] }
+def alignAF : Open.Iface := { extNames := [], objs := [], objAligns := [("a", 8192)], vols := [] }
 def align8F : Elf.File :=
   { ImageTests.relocFile 2 with
     segments := [{ index := 0, type := Elf.PT_LOAD, flags := 6, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := 8192 }] }
@@ -2192,6 +2223,29 @@ theorem pie_bias_align : True := by
   run_tac expectEq (ImageCheck.biasAlignProblems align8F [alignU 8192] (some alignF)) []
   run_tac expectEq ((ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [alignU 16] (some alignAF)).length) 1
   run_tac expectEq (ImageCheck.biasAlignProblems align8F [alignU 16] (some alignAF)) []
+  trivial
+
+/-- An interpreted `ET_DYN` file (a PIE) with one load segment aligned to
+`a`. -/
+def pieAlignF (a : Nat) : Elf.File :=
+  { ImageTests.relocFile 2 with
+    header := { (ImageTests.relocFile 2).header with type := Elf.ET_DYN }
+    segments := [{ index := 0, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0x400000, filesz := 28, memsz := 28, align := 1 },
+      { index := 1, type := Elf.PT_LOAD, flags := 6, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := a }] }
+
+/-- **Rule 3, for the winning common alignments** (docs/design/COMMONS.md,
+section 5): an allocation aligned to 16 passes under `loadAlign` 4096;
+one aligned to 8192 is refused, and passes with a segment aligned to
+8192; the same in a PIE (`ET_DYN` with a program interpreter). -/
+theorem pie_bias_align_commons : True := by
+  run_tac expectEq (ImageCheck.biasAlignProblems (pieAlignF 4096) [] none [("x", 16)]) []
+  run_tac (expectEq (ImageCheck.biasAlignProblems (pieAlignF 4096) [] none [("x", 8192)])
+    [.biasAlign "the common allocation x" 8192])
+  run_tac expectEq (ImageCheck.biasAlignProblems (pieAlignF 8192) [] none [("x", 8192)]) []
+  run_tac expectEq (ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [] none [("x", 16)]) []
+  run_tac (expectEq (ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [] none [("x", 8192)])
+    [.biasAlign "the common allocation x" 8192])
+  run_tac expectEq (ImageCheck.biasAlignProblems align8F [] none [("x", 8192)]) []
   trivial
 
 /-- A PIE's view is its memory at bias 0 (`RawSection.withBias`): a bias

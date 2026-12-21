@@ -34,6 +34,13 @@ integer byte each: a string literal holds no pointer and no
 indeterminate byte). -/
 def unitBytes (w : Nat) (us : List Nat) : List AByte := us.flatMap fun (u : Nat) => (bytesOfInt w (u : Int)).map .int
 
+/-- The type of the array of the string literal `d` (C11 6.4.5p6):
+`d.units.size` elements of its element type, `const`-qualified for a
+function's `__func__` (6.4.2.2p1: `static const char __func__[]`). The
+declared type of its block (`InitMem.strs`). -/
+def strTy (d : StringData) : QualType :=
+  .mk (.array (.mk (.int d.elem) { const := d.func } none) (.fixed d.units.size)) {} none
+
 /-- `blk` is the startup block of the string literal `d` (C11 6.4.5p6),
 apart from its address, exposure and sharing (which `InitMem`
 constrains): an array of `d.units.size` elements of `d.elem`, of the
@@ -41,15 +48,15 @@ element type's alignment (the alignment of an array type is its
 element type's), holding the code units, terminating null included;
 read-only (6.4.5p7: modifying the array is undefined, though its type
 `char[N]` is not `const`-qualified); a unit's own object (it has no
-linkage, and only its unit can name it); with no volatile bytes. -/
+linkage, and only its unit can name it). A literal's array is not
+`volatile` (C11 6.4.5p6): its declared type, `strTy` (`InitMem.strs`),
+has no volatile bit. -/
 structure StrBlock (T : Target) (d : StringData) (blk : Block) : Prop where
   size : blk.size = d.units.size * unitSize T d.elem
   align : blk.align = (T.intLayout d.elem).align
   contents : ∀ i, blk.contents i = (unitBytes (unitSize T d.elem) d.units.toList).getD i .undef
   kind : blk.kind = .object false
   owner : blk.owner = .unit
-  /-- A literal's array is not `volatile` (C11 6.4.5p6). -/
-  volatile : blk.volatile = []
 
 /-- The bytes that `char s[n] = "..."` (or a wide array from a wide
 literal) writes into the array (C11 6.7.9p14, p15, p21; the frontend's `InitStep.string units count`): the first

@@ -50,12 +50,15 @@ def instrUses : Instr → List ATemp
   | .set _ e | .load _ e _ _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e | .fconv _ e => exprVars e
   | .store p v _ | .init p v _ => exprVars p ++ exprVars v
   | .ptrAdd _ p k _ _ => exprVars p ++ exprVars k
-  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ | .farith _ _ p q => exprVars p ++ exprVars q
+  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ _ | .farith _ _ p q => exprVars p ++ exprVars q
   | .call _ f _ args => calleeVars f ++ args.flatMap fun a => exprVars a.2
   | .vload _ p _ _ => exprVars p
   | .vstore p v _ => exprVars p ++ exprVars v
   | .ptrAddDyn _ p k _ st => exprVars p ++ exprVars k ++ exprVars st
   | .ptrDiffDyn _ p q st => exprVars p ++ exprVars q ++ exprVars st
+  | .aload _ p _ _ _ => exprVars p
+  | .astore p v _ _ | .armw _ _ p v _ _ _ => exprVars p ++ exprVars v
+  | .afence _ => []
 
 /-- The temporary an instruction writes, if any. -/
 def instrDef : Instr → Option ATemp
@@ -75,6 +78,8 @@ def instrDef : Instr → Option ATemp
   | .vstore .. => none
   | .ptrAddDyn x .. => some ⟨.ptr, x⟩
   | .ptrDiffDyn x .. => some ⟨.offset, x⟩
+  | .aload (t := t) x _ _ _ _ | .armw (t := t) _ x _ _ _ _ _ => some ⟨t, x⟩
+  | .astore .. | .afence _ => none
 
 def Inst.uses : Inst → List ATemp
   | .op i => instrUses i

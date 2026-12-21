@@ -40,9 +40,13 @@ namespace VerifiedCC.Backend.X64.Select
 open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
 open VerifiedCC.Bridge.Flat (frameBase)
 
-/-- The bytes a program access of `Mx` activation `a` running on stack
+/-- The bytes an ordinary program access of `Mx` activation `a` running
+on stack `stk` may not touch (`Mx.ordReserved`). -/
+def rsv (FL : FlatLayout) (a : Act) (stk : List Mx.Frame) : Nat → Bool := ordReserved FL a stk
+
+/-- The bytes a volatile access of `Mx` activation `a` running on stack
 `stk` may not touch (`Mx.accReserved`). -/
-def rsv (FL : FlatLayout) (a : Act) (stk : List Mx.Frame) : Nat → Bool := accReserved FL a stk
+def vrsv (FL : FlatLayout) (a : Act) (stk : List Mx.Frame) : Nat → Bool := accReserved FL a stk
 
 def _root_.VerifiedCC.Backend.X64.Mx.Frame.act : Mx.Frame → Act
   | .internal a .. | .pending a .. => a
@@ -111,6 +115,9 @@ structure ARel (fa : Cfg.FAct) (a : Act) : Prop where
   top : fa.base ≤ FL.top
   lo : FL.stackLo + fa.fl.size ≤ fa.base
   heap : a.heap = fa.heap
+  /-- The flat stack pointer is the static frame's floor, `Mx`'s
+  (`Cfg.FAct.SpStatic`; selection refuses the dynamic allocations). -/
+  spFloor : fa.SpStatic
 
 /-- `body` and `term` are the rest of a block of `fn`. -/
 def BodyOf (fn : Cfg.Func) (body : List Cfg.Inst) (term : Cfg.Term) : Prop :=
@@ -174,9 +181,10 @@ theorem Act.inSlot_eq {a : Act} {fa : Cfg.FAct} (hs : a.fn.slots = fa.fn.slots) 
 theorem ARel.reserved {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a) :
     a.reserved = fa.reserved := by
   have hs : a.fn.slots = fa.fn.slots := by rw [h.fn]; rfl
+  have hsp : fa.sp = fa.base - fa.fl.size := h.spFloor.1
   funext x
-  simp only [Act.reserved, Cfg.FAct.reserved, Act.sp, Cfg.FAct.sp, Act.inSlot_eq hs h.on.base h.on.frame,
-    h.on.base, h.on.frame]
+  simp only [Act.reserved, Cfg.FAct.reserved, Cfg.FAct.inDyn, h.spFloor.2, List.any_nil, Bool.not_false,
+    Bool.and_true, Act.sp, hsp, Act.inSlot_eq hs h.on.base h.on.frame, h.on.base, h.on.frame]
   by_cases h1 : fa.base - fa.fl.size ≤ x <;> by_cases h2 : x < fa.base <;> simp [h1, h2]
 
 theorem FrRel.reserved {gs : List Cfg.Unit} {FL : FlatLayout} {mf : Mx.Frame} {ff : Cfg.FFrame}
@@ -185,9 +193,14 @@ theorem FrRel.reserved {gs : List Cfg.Unit} {FL : FlatLayout} {mf : Mx.Frame} {f
   | internal ha _ => exact ha.reserved
   | pending ha _ _ => exact ha.reserved
 
+theorem ARel.sp_le {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act}
+    (h : ARel gs opt FL fa a) : fa.sp ≤ fa.base := by
+  have : fa.sp = fa.base - fa.fl.size := h.spFloor.1
+  omega
+
 theorem ARel.sp {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a) :
     a.sp = fa.sp := by
-  simp only [Act.sp, Cfg.FAct.sp, h.on.base, h.on.frame]
+  simp only [Act.sp, h.on.base, h.on.frame]; exact h.spFloor.1.symm
 
 theorem StkRel.reserved_at {gs : List Cfg.Unit} {FL : FlatLayout} (x : Nat) :
     ∀ {stk : List Mx.Frame} {fstk : List Cfg.FFrame}, StkRel gs FL stk fstk →
@@ -233,10 +246,27 @@ theorem StkRel.envReserved {gs : List Cfg.Unit} {FL : FlatLayout} {stk : List Mx
     (hs : StkRel gs FL stk fstk) : Mx.envReserved FL stk = Cfg.envReserved FL fstk := by
   funext x; simp only [Mx.envReserved, Cfg.envReserved, hs.reserved, hs.pendSps]
 
+theorem vrsv_eq {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} {stk : List Mx.Frame}
+    {fstk : List Cfg.FFrame} (ha : ARel gs opt FL fa a) (hs : StkRel gs FL stk fstk) :
+    vrsv FL a stk = Cfg.accReserved FL fa fstk := by
+  funext x; simp only [vrsv, accReserved, Cfg.accReserved, Cfg.runReserved, ha.reserved, hs.reserved, hs.pendSps, ha.heap]
+
+/-- Selection's ordinary accesses refuse the flat ones' bytes: those of
+`vrsv_eq`, and the same volatile bytes (`FlatLayout.volB`; volatile part
+(c), c-1c-ii-b). `selInstr_on` runs a defined flat instruction's tile
+under this same predicate: the tile succeeds under the flat
+instruction's `ordReserved`, so its accesses avoid every byte that
+predicate refuses, volatile bytes included. (It does not say the tile
+accesses the flat instruction's bytes at its width; the current tiles
+do, e.g. `Rules.loadCode`'s one load of the type's width, and a tile
+widening that load fails `load_sound`.) -/
 theorem rsv_eq {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} {stk : List Mx.Frame}
     {fstk : List Cfg.FFrame} (ha : ARel gs opt FL fa a) (hs : StkRel gs FL stk fstk) :
-    rsv FL a stk = Cfg.accReserved FL fa fstk := by
-  funext x; simp only [rsv, accReserved, Cfg.accReserved, Cfg.runReserved, ha.reserved, hs.reserved, hs.pendSps, ha.heap]
+    rsv FL a stk = Cfg.ordReserved FL fa fstk := by
+  funext x
+  have := congrFun (vrsv_eq ha hs) x
+  simp only [vrsv] at this
+  simp only [rsv, ordReserved, Cfg.ordReserved, this]
 
 theorem StkRel.notInt {gs : List Cfg.Unit} {FL : FlatLayout} {stk : List Mx.Frame} {fstk : List Cfg.FFrame}
     (hs : StkRel gs FL stk fstk) : NotInt stk ↔ Cfg.NotInternal fstk := by

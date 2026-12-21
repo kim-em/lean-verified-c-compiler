@@ -85,7 +85,7 @@ def checkExpr : Expr → Array Rejection
 def checkNode (loc : SrcPos) : ExprNode → Array Rejection
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => #[]
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => checkExpr e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -96,7 +96,9 @@ def checkNode (loc : SrcPos) : ExprNode → Array Rejection
   | .cond c a b | .vmPtrAdd c a b _ | .vmPtrDiff c a b | .atomicCompareExchange c a b _ _ _ _ _
   | .vmPtrCompoundAssign c a b _ =>
       checkExpr c ++ checkExpr a ++ checkExpr b
-  | .call fn args fty _ => tooMany loc "a call" fty ++ checkExpr fn ++ checkArgs args
+  -- A call without a prototype, at the arguments' types (`Slice.callType`).
+  | .call fn args fty _ => tooMany loc "a call" (if fty.prototyped then fty else Slice.callType fty args) ++
+      checkExpr fn ++ checkArgs args
   | .builtin _ args _ _ => checkArgs args
   | .compoundLit _ _ | .stmtExpr _ _ _ => #[]
 
@@ -116,7 +118,10 @@ mutual
 /-- The calls of a statement whose function type has too many
 parameters. -/
 def checkStmt : Stmt → Array Rejection
-  | .expr e => checkExpr e
+  | .expr e =>
+    match _h : Stmt.voidStmtExpr? (.expr e) with
+    | some body => checkStmts body
+    | none => checkExpr e
   | .init _ steps => steps.foldl (fun acc st => acc ++ checkInitStep st) #[]
   | .block _ body => checkStmts body
   | .ite c t e => checkExpr c ++ checkStmt t ++ checkStmt e
@@ -129,13 +134,17 @@ def checkStmt : Stmt → Array Rejection
   | .asm _ outs ins => checkArgs outs ++ checkArgs ins
   | .ret none | .null | .goto _ | .break | .continue | .vlaFree _ | .vmDecl _ | .vmStatic ..
   | .pragma _ => #[]
+  termination_by s => sizeOf s
+  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
 def checkStmts : Array Stmt → Array Rejection
   | ⟨ss⟩ => checkStmtList ss
+  termination_by ss => sizeOf ss
 
 def checkStmtList : List Stmt → Array Rejection
   | [] => #[]
   | s :: ss => checkStmt s ++ checkStmtList ss
+  termination_by ss => sizeOf ss
 end
 
 /-- The largest object size of the first slice, exclusive. -/
@@ -199,7 +208,7 @@ positive power of two. -/
 def check (p : Program) : Array Rejection :=
   p.functions.foldl (fun acc f =>
     match f.body with
-    | some b => acc ++ tooMany f.loc s!"the function '{f.name}'" f.type ++ checkStmt b.body
+    | some b => acc ++ tooMany f.loc s!"the function '{f.name}'" (Slice.defType f b) ++ checkStmt b.body
     | none =>
       -- A declaration the unit uses (as `Lower.unit` keeps it), whether
       -- called or not: an initialiser may take its address.

@@ -52,7 +52,7 @@ open VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Target.Li
 /-- The source. -/
 def src : String := "void g(void);\nvoid f(void) { g(); }\n"
 
-def opts : Opts := { unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+def opts : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
 def subRspFr : Instr := .regular .W64 .W64 (.sub (.reg (.low .rsp .W64)) (.imm (.int64 136))) false
 def probeI : Instr := .regular .W64 .W8
@@ -93,7 +93,7 @@ def ccLink : Except (List LinkError) Linked := link [ccComp, ccEnv] envRetL
 
 def ccL : Linked := match ccLink with
   | .ok L => L
-  | .error _ => ⟨[], [], [], "", [], [], [], .exe⟩
+  | .error _ => ⟨[], [], [], "", [], [], [], .exe, [], [], [], []⟩
 
 /-- The interface: our unit calls the foreign `g`. -/
 def ccF : Open.Iface := { extNames := ["g"], objs := [], objAligns := [], vols := [] }
@@ -142,7 +142,8 @@ def ccL' : Linked :=
   ⟨[{ foreign := false, kind := .text, base := 0x401000, dirs := ccDirs },
       opaquePiece .text 0x401030 16 [("g", 0), (envRetL, 8)]],
     [("g", 0)], ["f"], envRetL,
-    [{ name := "f", size := 46 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], [], [], .exe⟩
+    [{ name := "f", size := 46 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], [], [], .exe,
+    [], [], [], []⟩
 
 theorem ccL_eq : ccL = ccL' := by rfl
 
@@ -218,7 +219,7 @@ theorem iface_reads_target : True := by
     expectEq (p.target, p'.target) (LeanCFrontend.Target.x86_64_linux.name, LeanCFrontend.Target.x86_64_linux_ldbl64.name)
     let F := Main.ifaceOf .x86_64_linux [(opts, p)]
     let F' := Main.ifaceOf .x86_64_linux_ldbl64 [(opts, p')]
-    expectEq (F.objs, F.objAligns) ([], [("ld", 16, 1)])
+    expectEq (F.objs, F.objAligns) ([], [("ld", 16)])
     expectEq (F'.objs, F'.objAligns) ([("ld", 8, 8)], [])
     -- The statements' `(srcOf T units).WF` (by the link check,
     -- `Driver.CLinkCheck.wfCheck_sound`): the unit elaborated for ldbl64
@@ -360,23 +361,19 @@ theorem cc_good : ExeGood ccI where
     rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
       rfl | rfl | rfl <;> first | decide | cases hi
 
-/-- The instruction `i` is the `k`-th directive, inside the code, not
-intercepted (`InstrAt`), from a computed check. -/
+/-- The instruction `i` is the `k`-th directive, inside the code
+(`InstrAt`), from a computed check. -/
 theorem cc_instrAt {k n : Nat} {i : Instr} (hc : ccI.exe.program[k]? = some ⟨.instr i, n⟩)
     (hb : decide (0 < n ∧ 0x401000 ≤ (ccI.exe.addrOf k).toBitVec.toNat ∧
       (ccI.exe.addrOf k).toBitVec.toNat + n ≤ 0x401040 ∧
       (ccI.exe.addrOf k).toBitVec.toNat ≤ (ccI.exe.addrOf (k + 1)).toBitVec.toNat ∧
-      (ccI.exe.addrOf (k + 1)).toBitVec.toNat ≤ 0x401040 ∧
-      ccI.exe.addrOf k ≠ Int64.ofNat 0x401038 ∧ ccI.exe.addrOf k ≠ Int64.ofNat 0x401030) = true) :
+      (ccI.exe.addrOf (k + 1)).toBitVec.toNat ≤ 0x401040) = true) :
     InstrAt ccI k i := by
   have hb := of_decide_eq_true hb
-  refine ⟨⟨_, hc, rfl, hb.1, ?_, ?_⟩, ?_, fun h => ?_⟩
+  refine ⟨⟨_, hc, rfl, hb.1, ?_, ?_⟩, ?_⟩
   · rw [cc_code.1]; exact hb.2.1
   · rw [cc_code.2.1]; exact hb.2.2.1
-  · unfold Image.canExec; rw [cc_code.1, cc_code.2.1]; exact ⟨hb.2.1, hb.2.2.2.1, hb.2.2.2.2.1⟩
-  · rcases cc_intercepted h with h | h
-    · exact hb.2.2.2.2.2.1 h
-    · exact hb.2.2.2.2.2.2 h
+  · unfold Image.canExec; rw [cc_code.1, cc_code.2.1]; exact ⟨hb.2.1, hb.2.2.2.1, hb.2.2.2.2⟩
 
 theorem cc_at2 : InstrAt ccI 2 subRspFr := cc_instrAt (n := 7) rfl (by decide +kernel)
 
@@ -566,12 +563,11 @@ theorem cc_oat {k n : Nat} {i : Instr} (hc : ccI.exe.program[k]? = some ⟨.inst
       (ccI.exe.addrOf k).toBitVec.toNat + n ≤ 0x401040 ∧
       (ccI.exe.addrOf k).toBitVec.toNat ≤ (ccI.exe.addrOf (k + 1)).toBitVec.toNat ∧
       (ccI.exe.addrOf (k + 1)).toBitVec.toNat ≤ 0x401040 ∧
-      ccI.exe.addrOf k ≠ Int64.ofNat 0x401038 ∧ ccI.exe.addrOf k ≠ Int64.ofNat 0x401030 ∧
       (ccI.exe.addrOf k).toBitVec ≠ 0) = true) (ho : Open.OurCode TI (ccI.exe.addrOf k)) :
     OInstrAt TI ctl0 k i := by
   have hb' := of_decide_eq_true hb
-  exact ⟨cc_instrAt hc (decide_eq_true ⟨hb'.1, hb'.2.1, hb'.2.2.1, hb'.2.2.2.1, hb'.2.2.2.2.1, hb'.2.2.2.2.2.1,
-    hb'.2.2.2.2.2.2.1⟩), ho, ti_notRet hb'.2.2.2.2.2.2.2⟩
+  exact ⟨cc_instrAt hc (decide_eq_true ⟨hb'.1, hb'.2.1, hb'.2.2.1, hb'.2.2.2.1, hb'.2.2.2.2.1⟩), ho,
+    ti_notRet hb'.2.2.2.2.2⟩
 
 theorem oat2 : OInstrAt TI ctl0 2 subRspFr := cc_oat (n := 7) rfl (by decide +kernel) (by unfold Open.OurCode Open.InRanges; decide +kernel)
 
@@ -644,12 +640,23 @@ theorem st_call {s : MachineState} (hs : Is R3z ccMem (TI.base.exe.addrOf 11) s)
     cc_good oat11 hs.2.2.2 (by
       letI := TI.base.exe.labels; letI := TI.base.exe.resolver
       rw [hsz]
-      refine jumpWp_callRel (l := "g") (old := List.replicate 8 0) (by rw [← hsz, hs.2.2.2]; exact oat11.at_.exec) ?_ ?_ ?_
+      refine (jumpWp_callRel (Av := fun _ => True) (l := "g") (old := List.replicate 8 0)
+        (by rw [← hsz, hs.2.2.2]; exact oat11.at_.exec) ?_ ?_ (NatAv.true _ _) ?_).1
       · rw [hs.1, hs.2.1]; simp only [readBytes, byte_ccMem]; decide
       · rintro x _ _ ⟨r, hr, -⟩
         rw [show TI.base.readOnly = ccI.readOnly from rfl, cc_code.2.2] at hr; cases hr
       · rw [Kraken.Labels.label!_of_label? ((ti_addr "g").trans cc_addrs.2.1), ← hsz]; rfl)
   exact hst
+
+/-- At the placed `call g` (directive 11) and the placed probe (directive 3)
+no directive is a memory exchange, so their memory labels carry
+`xchg = false` (`Open.xchgAt`). -/
+theorem cc_noXchg : Open.xchgAt TI.base (TI.base.exe.addrOf 11) = false ∧
+    Open.xchgAt TI.base (TI.base.exe.addrOf 3) = false := by
+  have he : TI.base.exe = ccL'.exe := rfl
+  unfold Open.xchgAt
+  rw [he, dirsAt_eq, dirsAt_eq]
+  decide +kernel
 
 def R4 : Reg64s := { rsp := 0x11008, r11 := 0x40101f }
 def R5 : Reg64s := { rsp := 0x11098, r11 := 0x40101f }

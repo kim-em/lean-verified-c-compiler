@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Backend.X64.EmitLayout
 import VerifiedCC.Proof.Emit.Data
 import VerifiedCC.Proof.Emit.Total
 import VerifiedCC.Proof.Emit.Run
@@ -784,8 +785,9 @@ def LabelPlacement (L : Link.Linked) : Prop :=
 
 /-- The flat layout's symbol addresses are `symNat` of the symbols'
 linked names (`Emit.symName`). -/
-theorem layout_symAddr (L : Link.Linked) (objs : List Obj) (st : Link.Linked.Stack) (s : C.Sym) :
-    (Emit.layout L objs st).symAddr s = (Emit.symName objs s).bind (symNat L) := rfl
+theorem layout_symAddr (L : Link.Linked) (objs : List Obj) (st : Link.Linked.Stack) {F : VerifiedCC.Target.Open.Iface}
+    (s : C.Sym) :
+    (Emit.layout L objs st F).symAddr s = (Emit.symName objs s).bind (symNat L) := rfl
 
 theorem sizeOf_globalSds (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global)
     (items : Array LeanCFrontend.Ast.DataItem) (bss : Bool) :
@@ -807,7 +809,7 @@ whose initial data memory is `mem` (`Link.InitMem`, part of
 (`emit o u alloc = .ok obj`, its sections placed at `bases`) and a
 defined global `g` of the unit with initialiser `items`: `g`'s symbol is
 at some address `A` of the flat layout (`symNat L`, which is
-`(Emit.layout L objs st).symAddr`), and
+`(Emit.layout L objs st F).symAddr`), and
 
 * in `.rodata` and `.data`, the bytes from `A` are `globalBytes`: each
   item's encoding (integers and floating-point bit patterns
@@ -1062,7 +1064,7 @@ theorem def_of_external {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.
 unit (`emit o u alloc = .ok obj`, its sections all placed, at `bases`)
 and a defined global `g` of the unit with initialiser `items`, `g`'s
 symbol has an address `A` in the flat layout (`symNat L`, which is
-`(Emit.layout L objs st).symAddr`: `layout_symAddr`), and the initial
+`(Emit.layout L objs st F).symAddr`: `layout_symAddr`), and the initial
 machine memory from `A` is
 
 * in `.rodata` and `.data` (`globalKind g items ≠ .bss`), `globalBytes`:

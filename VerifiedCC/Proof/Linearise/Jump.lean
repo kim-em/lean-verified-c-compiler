@@ -162,13 +162,13 @@ theorem keptPart_build (a : Lc.Act) (keep : List BlockId) :
 /-- The `Cfg` allocations of the scopes `sss`, one `alloc` each, in
 order: the new instances `σ'`, and the instances `L` put on the live list
 (each `alloc` in front of the previous ones). -/
-inductive Allocs (decls : List SlotDecl) : Slots → Mem → List (List SlotId) → Slots → Mem → List BlockId → Prop
-  | nil {σ m} : Allocs decls σ m [] σ m []
-  | cons {σ m ss sss σ₁ m₁ bs σ' m' L} : IR.AllocSlots decls σ m ss σ₁ m₁ bs → Allocs decls σ₁ m₁ sss σ' m' L →
-      Allocs decls σ m (ss :: sss) σ' m' (L ++ bs)
+inductive Allocs (decls : List SlotDecl) (dt : LeanCFrontend.Ast.QualType → C.DeclTy) : Slots → Mem → List (List SlotId) → Slots → Mem → List BlockId → Prop
+  | nil {σ m} : Allocs decls dt σ m [] σ m []
+  | cons {σ m ss sss σ₁ m₁ bs σ' m' L} : IR.AllocSlots decls dt σ m ss σ₁ m₁ bs → Allocs decls dt σ₁ m₁ sss σ' m' L →
+      Allocs decls dt σ m (ss :: sss) σ' m' (L ++ bs)
 
-theorem allocSlots_det {decls σ m ss σ₁ m₁ bs σ₂ m₂ bs'} (h₁ : IR.AllocSlots decls σ m ss σ₁ m₁ bs)
-    (h₂ : IR.AllocSlots decls σ m ss σ₂ m₂ bs') : σ₂ = σ₁ ∧ m₂ = m₁ ∧ bs' = bs := by
+theorem allocSlots_det {decls dt σ m ss σ₁ m₁ bs σ₂ m₂ bs'} (h₁ : IR.AllocSlots decls dt σ m ss σ₁ m₁ bs)
+    (h₂ : IR.AllocSlots decls dt σ m ss σ₂ m₂ bs') : σ₂ = σ₁ ∧ m₂ = m₁ ∧ bs' = bs := by
   induction h₁ generalizing σ₂ m₂ bs' with
   | nil => cases h₂; exact ⟨rfl, rfl, rfl⟩
   | cons hd _ _ ih =>
@@ -178,8 +178,8 @@ theorem allocSlots_det {decls σ m ss σ₁ m₁ bs σ₂ m₂ bs'} (h₁ : IR.A
       obtain ⟨rfl, rfl, rfl⟩ := ih h₂'
       exact ⟨rfl, rfl, rfl⟩
 
-theorem allocs_det {decls σ m sss σ₁ m₁ L σ₂ m₂ L'} (h₁ : Allocs decls σ m sss σ₁ m₁ L)
-    (h₂ : Allocs decls σ m sss σ₂ m₂ L') : σ₂ = σ₁ ∧ m₂ = m₁ ∧ L' = L := by
+theorem allocs_det {decls dt σ m sss σ₁ m₁ L σ₂ m₂ L'} (h₁ : Allocs decls dt σ m sss σ₁ m₁ L)
+    (h₂ : Allocs decls dt σ m sss σ₂ m₂ L') : σ₂ = σ₁ ∧ m₂ = m₁ ∧ L' = L := by
   induction h₁ generalizing σ₂ m₂ L' with
   | nil => cases h₂; exact ⟨rfl, rfl, rfl⟩
   | cons ha _ ih =>
@@ -189,19 +189,19 @@ theorem allocs_det {decls σ m sss σ₁ m₁ L σ₂ m₂ L'} (h₁ : Allocs de
       obtain ⟨rfl, rfl, rfl⟩ := ih h₂'
       exact ⟨rfl, rfl, rfl⟩
 
-theorem Allocs.append {decls σ m sss σ₁ m₁ L₁ tss σ' m' L₂} (h₁ : Allocs decls σ m sss σ₁ m₁ L₁)
-    (h₂ : Allocs decls σ₁ m₁ tss σ' m' L₂) : Allocs decls σ m (sss ++ tss) σ' m' (L₂ ++ L₁) := by
+theorem Allocs.append {decls dt σ m sss σ₁ m₁ L₁ tss σ' m' L₂} (h₁ : Allocs decls dt σ m sss σ₁ m₁ L₁)
+    (h₂ : Allocs decls dt σ₁ m₁ tss σ' m' L₂) : Allocs decls dt σ m (sss ++ tss) σ' m' (L₂ ++ L₁) := by
   induction h₁ generalizing L₂ with
   | nil => simpa using h₂
   | cons ha _ ih => simpa [List.append_assoc] using Allocs.cons ha (ih h₂)
 
-theorem Allocs.snoc {decls σ m sss σ₁ m₁ L₁ ss σ' m' bs} (h₁ : Allocs decls σ m sss σ₁ m₁ L₁)
-    (h₂ : IR.AllocSlots decls σ₁ m₁ ss σ' m' bs) : Allocs decls σ m (sss ++ [ss]) σ' m' (bs ++ L₁) := by
+theorem Allocs.snoc {decls dt σ m sss σ₁ m₁ L₁ ss σ' m' bs} (h₁ : Allocs decls dt σ m sss σ₁ m₁ L₁)
+    (h₂ : IR.AllocSlots decls dt σ₁ m₁ ss σ' m' bs) : Allocs decls dt σ m (sss ++ [ss]) σ' m' (bs ++ L₁) := by
   simpa using h₁.append (.cons h₂ .nil)
 
 /-- `Enter` allocates the scopes of the frames in order. -/
 theorem enter_allocs {a m fs k a' m' k'} (h : Lc.Enter a m fs k a' m' k') :
-    ∃ L, Allocs a.fn.slots a.slots m (Lc.PathFrame.scopes fs) a'.slots m' L ∧ k'.scopes = L ++ k.scopes ∧
+    ∃ L, Allocs a.fn.slots (a.fn.tables.declTy a.unit) a.slots m (Lc.PathFrame.scopes fs) a'.slots m' L ∧ k'.scopes = L ++ k.scopes ∧
       a' = { a with slots := a'.slots } := by
   induction h with
   | nil => exact ⟨[], .nil, rfl, rfl⟩
@@ -214,7 +214,7 @@ theorem enter_allocs {a m fs k a' m' k'} (h : Lc.Enter a m fs k a' m' k') :
     rw [h3]
 
 theorem allocs_enter : ∀ {a : Lc.Act} {m fs k σ' m' L},
-    Allocs a.fn.slots a.slots m (Lc.PathFrame.scopes fs) σ' m' L →
+    Allocs a.fn.slots (a.fn.tables.declTy a.unit) a.slots m (Lc.PathFrame.scopes fs) σ' m' L →
     ∃ k', Lc.Enter a m fs k { a with slots := σ' } m' k' ∧ k'.scopes = L ++ k.scopes
   | _, _, [], _, _, _, _, h => by cases h; exact ⟨_, .nil, rfl⟩
   | a, m, .seq b :: fs, k, σ', m', L, h => by
@@ -261,36 +261,42 @@ theorem Built.chain {F : Cfg.Func} {cs fb st} (h : Built F (chain cs fb st).2) :
   have ⟨_, he⟩ := chain_prefix cs fb st; h.of_prefix he
 
 /-- **At a labelled statement of `s`**, with the continuation its frames
-build on `s`'s, the code compiled for it implements it. -/
-theorem cands_si {F : Cfg.Func} {σ : Slots} (hl : Labels F) {sw : Bool} : ∀ (s : Lc.Stmt) {env : List Ctl}
-    {k : Lc.Cont} {kt : Tail} {st : St} {fs : List Lc.PathFrame} {t : Lc.Stmt} {k' : Lc.Cont},
-    KI B F σ env k kt → StmtOK B F env s → Built F (go s env kt st).2 → (fs, t) ∈ s.cands sw →
-    BuildK σ fs k k' → ∃ env' kt' st', KI B F σ env' k' kt' ∧ StmtOK B F env' t ∧ Built F (go t env' kt' st').2
-  | .label l t₀, env, k, kt, st, fs, t, k', hk, hs, hb, hm, hbk => by
+build on `s`'s, the code compiled for it implements it, run with the
+stack the discipline gives its position. -/
+theorem cands_si {F : Cfg.Func} {σ : Slots} (hl : Labels F) {sw : Bool} : ∀ (s : Lc.Stmt) {T : List (List SlotId)}
+    {Δ Δo : List SlotId} {env : List Ctl} {k : Lc.Cont} {kt : Tail} {st : St} {fs : List Lc.PathFrame} {t : Lc.Stmt}
+    {k' : Lc.Cont},
+    KI B F σ T Δo env k kt → StmtOK B F env s → s.dyn (labs B) T Δ = some Δo → Built F (go s env kt st).2 →
+    (fs, t) ∈ s.cands sw → BuildK σ fs k k' →
+    ∃ T' Δt Δt' env' kt' st', KI B F σ T' Δt' env' k' kt' ∧ StmtOK B F env' t ∧ Built F (go t env' kt' st').2 ∧
+      t.dyn (labs B) T' Δt = some Δt'
+  | .label l t₀, T, Δ, Δo, env, k, kt, st, fs, t, k', hk, hs, hd, hb, hm, hbk => by
     simp only [Lc.Stmt.cands, List.mem_cons] at hm
     rcases hm with hm | hm
-    · cases hm; cases hbk; exact ⟨env, kt, st, hk, hs, hb⟩
-    · exact cands_si hl t₀ hk hs.label hb.emit hm hbk
-  | .case l lo hi t₀, env, k, kt, st, fs, t, k', hk, hs, hb, hm, hbk => by
+    · cases hm; cases hbk; exact ⟨T, Δ, Δo, env, kt, st, hk, hs, hb, hd⟩
+    · exact cands_si hl t₀ hk hs.label (dyn_label hd).2 hb.emit hm hbk
+  | .case l lo hi t₀, T, Δ, Δo, env, k, kt, st, fs, t, k', hk, hs, hd, hb, hm, hbk => by
     simp only [Lc.Stmt.cands, List.mem_cons] at hm
     rcases hm with hm | hm
-    · cases hm; cases hbk; exact ⟨env, kt, st, hk, hs, hb⟩
-    · exact cands_si hl t₀ hk hs.case hb.emit hm hbk
-  | .dflt l t₀, env, k, kt, st, fs, t, k', hk, hs, hb, hm, hbk => by
+    · cases hm; cases hbk; exact ⟨T, Δ, Δo, env, kt, st, hk, hs, hb, hd⟩
+    · exact cands_si hl t₀ hk hs.case (dyn_case hd).2 hb.emit hm hbk
+  | .dflt l t₀, T, Δ, Δo, env, k, kt, st, fs, t, k', hk, hs, hd, hb, hm, hbk => by
     simp only [Lc.Stmt.cands, List.mem_cons] at hm
     rcases hm with hm | hm
-    · cases hm; cases hbk; exact ⟨env, kt, st, hk, hs, hb⟩
-    · exact cands_si hl t₀ hk hs.dflt hb.emit hm hbk
-  | .seq a b, env, k, kt, st, fs, t, k', hk, hs, hb, hm, hbk => by
+    · cases hm; cases hbk; exact ⟨T, Δ, Δo, env, kt, st, hk, hs, hb, hd⟩
+    · exact cands_si hl t₀ hk hs.dflt (dyn_dflt hd).2 hb.emit hm hbk
+  | .seq a b, T, Δ, Δo, env, k, kt, st, fs, t, k', hk, hs, hd, hb, hm, hbk => by
     have ⟨hsa, hsb⟩ := hs.seq
+    obtain ⟨Δ₁, hda, hdb⟩ := dyn_seq hd
     have hb₁ : Built F (go a env (go b env kt st).1 (go b env kt st).2).2 := hb
     simp only [Lc.Stmt.cands, List.mem_append, List.mem_map] at hm
     rcases hm with ⟨q, hq, he⟩ | hm
     · cases he; cases hbk with
-      | seq hbk => exact cands_si hl a (.seq hk hsb hb₁.go) hsa hb₁ hq hbk
-    · exact cands_si hl b hk hsb hb₁.go hm hbk
-  | .ite c a b, env, k, kt, st, fs, t, k', hk, hs, hb, hm, hbk => by
+      | seq hbk => exact cands_si hl a (.seq hk hsb hdb hb₁.go) hsa hda hb₁ hq hbk
+    · exact cands_si hl b hk hsb hdb hb₁.go hm hbk
+  | .ite c a b, T, Δ, Δo, env, k, kt, st, fs, t, k', hk, hs, hd, hb, hm, hbk => by
     have hsab := hs.ite
+    obtain ⟨hda, hdb, rfl⟩ := dyn_ite hd
     have hbtb : Built F (go b env ([], goto (mat kt st).1)
         (mat (go a env ([], goto (mat kt st).1) (mat kt st).2).1 (go a env ([], goto (mat kt st).1) (mat kt st).2).2).2).2 :=
       Built.mat hb
@@ -299,15 +305,17 @@ theorem cands_si {F : Cfg.Func} {σ : Slots} (hl : Labels F) {sw : Bool} : ∀ (
     have hk0 := hk.of_runs (mat_runs hl hbta.go)
     simp only [Lc.Stmt.cands, List.mem_append] at hm
     rcases hm with hm | hm
-    · exact cands_si hl a hk0 hsab.1 hbta hm hbk
-    · exact cands_si hl b hk0 hsab.2 hbtb hm hbk
-  | .block b, env, k, kt, st, fs, t, k', hk, hs, hb, hm, hbk => by
+    · exact cands_si hl a hk0 hsab.1 hda hbta hm hbk
+    · exact cands_si hl b hk0 hsab.2 hdb hbtb hm hbk
+  | .block b, T, Δ, Δo, env, k, kt, st, fs, t, k', hk, hs, hd, hb, hm, hbk => by
+    obtain ⟨hdb, rfl⟩ := dyn_block hd
     have hb₁ : Built F (go b (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2 := hb
     simp only [Lc.Stmt.cands, List.mem_map] at hm
     obtain ⟨q, hq, he⟩ := hm
     cases he; cases hbk with
-    | block hbk => exact cands_si hl b (.block hk (mat_runs hl hb₁.go)) (hs.block _) hb₁ hq hbk
-  | .loop b, env, k, kt, st, fs, t, k', hk, hs, hb, hm, hbk => by
+    | block hbk => exact cands_si hl b (.block hk (mat_runs hl hb₁.go)) (hs.block _) hdb hb₁ hq hbk
+  | .loop b, T, Δ, Δo, env, k, kt, st, fs, t, k', hk, hs, hd, hb, hm, hbk => by
+    obtain ⟨hdb, rfl⟩ := dyn_loop hd
     simp only [Lc.Stmt.cands, List.mem_map] at hm
     obtain ⟨q, hq, he⟩ := hm
     cases he
@@ -320,19 +328,22 @@ theorem cands_si {F : Cfg.Func} {σ : Slots} (hl : Labels F) {sw : Bool} : ∀ (
           ([], goto (fresh (mat kt st).2).1) (fresh (mat kt st).2).2).1) :=
         hl.block (hb _ (by simp [emit, blkOf]))
       exact cands_si hl b (.loop hk (mat_runs hl (hb'.go.of_prefix (new := []) (by simp [fresh])))
-        (hs.loop _) hb' hh) (hs.loop _) hb' hq hbk
-  | .scope ss b, env, k, kt, st, fs, t, k', hk, hs, hb, hm, hbk => by
+        (hs.loop _) hdb hb' hh) (hs.loop _) hdb hb' hq hbk
+  | .scope ss b, T, Δ, Δo, env, k, kt, st, fs, t, k', hk, hs, hd, hb, hm, hbk => by
+    obtain ⟨hdb, rfl⟩ := dyn_scope hd
     simp only [Lc.Stmt.cands, List.mem_map] at hm
     obtain ⟨q, hq, he⟩ := hm
     cases he
     cases hbk with
     | scope hm' hbk =>
       have hsc := hs.scope
-      exact cands_si hl b (.scope hk hm' hsc.1 fun x hx hx' => by
+      exact cands_si hl b (.scope hk hm' hsc.1 (fun x hx hx' => by
         rcases List.mem_append.1 hx' with h | h
         · exact hsc.2.1 x hx h
-        · exact hs.par x (by simp [Lc.Stmt.binders, hx]) h) hsc.2.2 hb hq hbk
-  | .switch e b, env, k, kt, st, fs, t, k', hk, hs, hb, hm, hbk => by
+        · exact hs.par x (by simp [Lc.Stmt.binders, hx]) h) fun x hx => hs.nodyn x (by simp [Lc.Stmt.binders, hx]))
+        hsc.2.2 hdb hb hq hbk
+  | .switch e b, T, Δ, Δo, env, k, kt, st, fs, t, k', hk, hs, hd, hb, hm, hbk => by
+    obtain ⟨hdb, -, rfl⟩ := dyn_switch hd
     have hb₁ : Built F (go b (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2 := hb.chain
     simp only [Lc.Stmt.cands] at hm
     split at hm
@@ -340,11 +351,15 @@ theorem cands_si {F : Cfg.Func} {σ : Slots} (hl : Labels F) {sw : Bool} : ∀ (
       obtain ⟨q, hq, he⟩ := hm
       cases he
       cases hbk with
-      | block hbk => exact cands_si hl b (.block hk (mat_runs hl hb₁.go)) (hs.switch _) hb₁ hq hbk
+      | block hbk => exact cands_si hl b (.block hk (mat_runs hl hb₁.go)) (hs.switch _) hdb hb₁ hq hbk
     · simp at hm
-  | .skip, _, _, _, _, _, _, _, _, _, _, hm, _ | .instr _, _, _, _, _, _, _, _, _, _, _, hm, _
-  | .exit _, _, _, _, _, _, _, _, _, _, _, hm, _ | .ret _, _, _, _, _, _, _, _, _, _, _, hm, _
-  | .goto _ _, _, _, _, _, _, _, _, _, _, _, hm, _ => by simp [Lc.Stmt.cands] at hm
+  | .skip, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _ | .instr _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _
+  | .exit _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _ | .ret _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _
+  | .goto _ _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _ | .trap, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _
+  | .dynAlloc .., _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _
+  | .dynFree _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _
+  | .dynExit .., _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _
+  | .alloca .., _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _ => by simp [Lc.Stmt.cands] at hm
 
 /-- The code of a labelled statement is a jump to its label, whose block
 runs the code of its statement. -/
@@ -427,31 +442,26 @@ theorem mem_frameSlots {fs : List Lc.PathFrame} {x : SlotId} :
     x ∈ frameSlots fs ↔ x ∈ (Lc.PathFrame.scopes fs).flatten := by
   simp [frameSlots]
 
-/-- The end of the function body under a continuation that code
-implements: the parameters' scope. -/
-theorem KI.base {F σ env k kt} (h : KI B F σ env k kt) :
-    ∃ bs, k.base = .scope bs .stop ∧ (F.params.map (·.1)).map σ = bs.map some := by
-  induction h with
-  | top hm => exact ⟨_, rfl, hm⟩
-  | seq _ _ _ ih | block _ _ ih | loop _ _ _ _ _ ih | jump _ _ _ ih => exact ih
-  | @scope env k kt ss bs hk _ _ _ ih =>
-    obtain ⟨bs', h1, h2⟩ := ih
-    refine ⟨bs', ?_, h2⟩
-    simp only [Lc.Cont.base, h1]
-
 /-- The instances of the continuation's scopes: the enclosing scopes',
-then the parameters'. -/
-theorem KI.scopes_eq {F σ env k kt} (h : KI B F σ env k kt) :
-    k.scopes.map some = (scopeSlots env ++ F.params.map (·.1)).map σ := by
+then the parameters', then the `alloca` blocks, those of the outermost
+scope after the parameters'. -/
+theorem KI.shape {F σ T Δ env k kt} (h : KI B F σ T Δ env k kt) :
+    ∃ bs xs A, k.base = .scope (bs ++ xs) .stop ∧ (F.params.map (·.1)).map σ = bs.map some ∧ k.scopes = A ++ xs ∧
+      A.map some = (scopeSlots env ++ F.params.map (·.1)).map σ := by
   induction h with
-  | top hm => simp [Lc.Cont.scopes, scopeSlots, hm]
-  | seq _ _ _ ih | jump _ _ _ ih => exact ih
-  | block _ _ ih | loop _ _ _ _ _ ih => simpa [Lc.Cont.scopes, scopeSlots] using ih
-  | scope _ hm _ _ ih => simp [Lc.Cont.scopes, scopeSlots, hm, ih]
+  | @top bs xs hm => exact ⟨bs, xs, bs, rfl, hm, by simp [Lc.Cont.scopes], by simp [scopeSlots, hm]⟩
+  | seq _ _ _ _ ih | jump _ _ _ ih => exact ih
+  | block _ _ ih | loop _ _ _ _ _ _ ih =>
+    obtain ⟨bs, xs, A, h1, h2, h3, h4⟩ := ih
+    exact ⟨bs, xs, A, h1, h2, by simpa [Lc.Cont.scopes] using h3, by simpa [scopeSlots] using h4⟩
+  | @scope T Δ env k kt ss bs' _ hm _ _ _ ih =>
+    obtain ⟨bs, xs, A, h1, h2, h3, h4⟩ := ih
+    refine ⟨bs, xs, bs' ++ A, by rw [base_scope h1, h1], h2, by simp [Lc.Cont.scopes, h3], ?_⟩
+    simp [scopeSlots, hm, h4]
 
-theorem Allocs.split {decls σ m} : ∀ {sss tss : List (List SlotId)} {σ' m' L},
-    Allocs decls σ m (sss ++ tss) σ' m' L →
-    ∃ σ₁ m₁ L₁ L₂, Allocs decls σ m sss σ₁ m₁ L₁ ∧ Allocs decls σ₁ m₁ tss σ' m' L₂ ∧ L = L₂ ++ L₁
+theorem Allocs.split {decls dt σ m} : ∀ {sss tss : List (List SlotId)} {σ' m' L},
+    Allocs decls dt σ m (sss ++ tss) σ' m' L →
+    ∃ σ₁ m₁ L₁ L₂, Allocs decls dt σ m sss σ₁ m₁ L₁ ∧ Allocs decls dt σ₁ m₁ tss σ' m' L₂ ∧ L = L₂ ++ L₁
   | [], _, _, _, _, h => ⟨_, _, [], _, .nil, h, by simp⟩
   | ss :: sss, tss, σ', m', L, h => by
     cases h with
@@ -459,7 +469,7 @@ theorem Allocs.split {decls σ m} : ∀ {sss tss : List (List SlotId)} {σ' m' L
       obtain ⟨σ₁, m₁, L₁, L₂, h1, h2, rfl⟩ := Allocs.split h'
       exact ⟨σ₁, m₁, _, L₂, .cons ha h1, h2, by simp⟩
 
-theorem allocSlots_declared {decls σ m ss σ' m' bs} (h : IR.AllocSlots decls σ m ss σ' m' bs) :
+theorem allocSlots_declared {decls dt σ m ss σ' m' bs} (h : IR.AllocSlots decls dt σ m ss σ' m' bs) :
     ∀ x ∈ ss, (slotDecl decls x).isSome := by
   induction h with
   | nil => simp
@@ -469,7 +479,7 @@ theorem allocSlots_declared {decls σ m ss σ' m' bs} (h : IR.AllocSlots decls �
     · rw [hd]; rfl
     · exact ih x hx
 
-theorem Allocs.declared {decls σ m sss σ' m' L} (h : Allocs decls σ m sss σ' m' L) :
+theorem Allocs.declared {decls dt σ m sss σ' m' L} (h : Allocs decls dt σ m sss σ' m' L) :
     ∀ ss ∈ sss, ∀ x ∈ ss, (slotDecl decls x).isSome := by
   induction h with
   | nil => simp

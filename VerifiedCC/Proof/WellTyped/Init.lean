@@ -92,7 +92,7 @@ theorem subobject_good {cs : Array Composite} :
             simp only [Slice.compShallowOk, Bool.and_eq_true, Array.all_eq_true_iff_forall_mem] at hok
             have hmo := hok.2 mb (Array.mem_toList_iff.1 hmem)
             simp only [Slice.memberOk, Bool.and_eq_true, Bool.not_eq_true'] at hmo
-            refine ⟨by rw [hasVolatile_eq]; exact hmo.1.1.1.1.1.2, fun c'' hc'' c''' hr => ?_⟩
+            refine ⟨by rw [hasVolatile_eq]; exact hmo.1.1.1.1.2, fun c'' hc'' c''' hr => ?_⟩
             have he : Edge cs c' c'' := ⟨d, hd, mb, hmem, by rw [heldComp_ty]; exact hc''⟩
             exact hg.2 c' rfl c''' (.step he hr)
           · cases h
@@ -181,7 +181,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
     (hg : Good X.P.composites ty)
     (hobj : ObjTy ty)
     {st : InitStep} (hw : InitStepWT Γ ty.ty st) (hc : (Slice.checkInitStep loc st true).rejections.isEmpty = true)
-    (hm : (Slice.compInitStep X.P.composites loc' ty st true).rejections.isEmpty = true)
+    (hm : (Slice.compInitStep X.P.composites X.P.functions loc' ty st true).rejections.isEmpty = true)
     (hr : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P) : Typed.initStep X ty st true = true := by
   cases st with
   | store path v =>

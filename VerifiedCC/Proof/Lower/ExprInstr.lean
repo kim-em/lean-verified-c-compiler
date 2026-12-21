@@ -110,11 +110,11 @@ theorem valR_set {t : Sty} {x : Nat} {v : C.Val} (ht : TyOK t v) :
 /-- A load whose read clashes with an unsettled write in its
 designator's footprint has no step (C17 6.5p2, `Red.load`): undefined.
 `hl` is any load of the designator, which locates the object. -/
-theorem CUm.loadClash {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
+theorem CUm.loadClash {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
     {c c' : C.Chunk} {al al' : Nat} {b : C.BlockId} {off : Nat} {m₁ : C.Mem} {v : C.Val} {r : Option AExpr}
     (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (c, al))
-    (hl : m.Load c' al' q b off m₁ v) (hc : C.WriteClash fp ⟨false, b, off, c.size, false, false, C.lvRepr e, C.touchKind c e⟩) :
-    CUm L a G ρ (.op (.conv .lvalue e cf fe) ty [.loc q fp]) m m' r := by
+    (hl : m.Load c' al' q b off m₁ v) (hc : C.WriteClash fp ⟨false, b, off, c.size, false, false, C.MemberRepr m b off e, C.touchKind c e⟩) :
+    CUm L a G ρ (.op (.conv .lvalue e cf fe rp) ty [.loc q fp]) m m' r := by
   refine CUm.wrong ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; rfl,
     hv, by rw [hacc]; rfl⟩ ?_
   refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m'' hr hnp => ?_)
@@ -132,18 +132,18 @@ theorem CUm.loadClash {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {q : C.Ptr} 
 
 /-- **A load**: the lowered `load` of the address is C's lvalue
 conversion. -/
-theorem step_load {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
+theorem step_load {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
     (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (Cfg.chunkOf t, al))
     (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
     (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target e.ty)) m ρ' m') :
-    CUm L a G ρ' (.op (.conv .lvalue e cf fe) ty [k]) m m' (some ⟨t, .temp ⟨n₁⟩⟩) := by
+    CUm L a G ρ' (.op (.conv .lvalue e cf fe rp) ty [k]) m m' (some ⟨t, .temp ⟨n₁⟩⟩) := by
   cases h with
   | @load _ _ _ _ _ _ q b off _ v hp hl =>
     replace hl := loadAt_readKind hacc hl
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨t, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
     refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
     rw [← eval_agree hag _ hr, hp] at hq; cases hq
-    by_cases hc : C.WriteClash fp ⟨false, b, off, (Cfg.chunkOf t).size, false, false, C.lvRepr e, C.touchKind (Cfg.chunkOf t) e⟩
+    by_cases hc : C.WriteClash fp ⟨false, b, off, (Cfg.chunkOf t).size, false, false, C.MemberRepr m b off e, C.touchKind (Cfg.chunkOf t) e⟩
     · obtain ⟨_, _, hl'⟩ := hl.toLoad
       exact CUm.loadClash hv hacc hl' hc
     · exact CUm.red (.load hv hacc hl hc) (valR_set (loadV_tyOK hl))
@@ -163,11 +163,11 @@ theorem load_fn_tyOK {m m' : C.Mem} {al : Nat} {q : C.Ptr} {b off : Nat} {v : C.
 
 /-- **A load of a pointer to a function** (fn-ptr F3a): the marked
 `load` (`readKind`) reads at `IR.fnChunk`, C's `fnPtr` chunk. -/
-theorem step_loadFn {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {n₁ al : Nat} {pa : Expr .ptr}
+theorem step_loadFn {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {n₁ al : Nat} {pa : Expr .ptr}
     (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (.fnPtr, al))
     (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
     (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp .ptr) pa al (readKind L.target e.ty)) m ρ' m') :
-    CUm L a G ρ' (.op (.conv .lvalue e cf fe) ty [k]) m m' (some ⟨.ptr, .temp ⟨n₁⟩⟩) := by
+    CUm L a G ρ' (.op (.conv .lvalue e cf fe rp) ty [k]) m m' (some ⟨.ptr, .temp ⟨n₁⟩⟩) := by
   have hrk : readKind L.target e.ty = .fnPtr := by unfold readKind; rw [hacc]
   cases h with
   | @load _ _ _ _ _ _ q b off _ v hp hl =>
@@ -177,7 +177,7 @@ theorem step_loadFn {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} 
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨.ptr, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
     refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
     rw [← eval_agree hag _ hr, hp] at hq; cases hq
-    by_cases hc : C.WriteClash fp ⟨false, b, off, C.Chunk.fnPtr.size, false, false, C.lvRepr e, C.touchKind .fnPtr e⟩
+    by_cases hc : C.WriteClash fp ⟨false, b, off, C.Chunk.fnPtr.size, false, false, C.MemberRepr m b off e, C.touchKind .fnPtr e⟩
     · exact CUm.loadClash hv hacc hl hc
     · exact CUm.red (.load hv hacc hlv hc) (valR_set (load_fn_tyOK hl))
 
@@ -377,11 +377,11 @@ theorem step_ptrRel {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {k
 
 /-- **An integer to pointer conversion** to a pointer to an object type:
 the lowered `intToPtr` is C's `Conv.intToPtr`. -/
-theorem step_intToPtr {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat}
+theorem step_intToPtr {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat}
     {q : QualType} (hty : ty.ty = .pointer q) (hq : ∀ f, q.ty ≠ .function f)
     (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) (hr : ReadsBelow n₁ v)
     (h : InstrStep G ρ (.intToPtr ⟨n₁⟩ v) m ρ' m') :
-    CUm L a G ρ' (.op (.conv .intToPointer e cf fe) ty [k]) m m' (some ⟨.ptr, .temp ⟨n₁⟩⟩) := by
+    CUm L a G ρ' (.op (.conv .intToPointer e cf fe rp) ty [k]) m m' (some ⟨.ptr, .temp ⟨n₁⟩⟩) := by
   cases h with
   | @intToPtr _ _ _ _ _ z p he hp =>
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨.ptr, ⟨n₁⟩⟩ (.ptr p)) := agree_set (Nat.le_refl _) _
@@ -407,7 +407,7 @@ theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : St
     have hy' := hy.1
     rw [he] at hy'; cases hy'
     have hn : C.NodeInSlice L.target (.assign lv rv) ty := ⟨hv, by rw [hacc]; rfl⟩
-    by_cases hc : C.NoConflict [fx, fy] ∧ ¬ C.WriteClash (fx ++ fy) ⟨true, b, off, c.size, false, false, C.lvRepr lv, C.touchKind c lv⟩
+    by_cases hc : C.NoConflict [fx, fy] ∧ ¬ C.WriteClash (fx ++ fy) ⟨true, b, off, c.size, false, false, C.MemberRepr m b off lv, C.touchKind c lv⟩
     · exact CUm.red (.assign hv hacc hc.1 (hcr.store_iff.2 hst) hc.2) ⟨he, hy.2⟩
     · refine CUm.wrong ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl, hn⟩ ?_
       refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m'' hr hnp => ?_)
@@ -537,7 +537,7 @@ theorem red_TR {fl : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : 
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     exact absurd hs not_srcT_vlaBound
   | vlaBoundR | vmPtrCompound | vmPtrIncDec => exact .val
-  | allocaUnfold => exact absurd (tr_src hr) not_srcT_embedder
+  | allocaUnfold hb => cases hb; exact absurd (tr_src hr) not_srcT_alloca
   | logAndL =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     split
@@ -567,7 +567,7 @@ theorem red_TR {fl : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : 
   | litEval => cases hr with | seqd hs => obtain ⟨c, l, hs⟩ := hs; exact absurd hs not_srcT_compoundLit
   | litPickBF | litZeroBF | litStoreBF | litBFIndet =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
-  | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
+  | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf | vaArgSse | vaArgSseOvf => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
   | vlaSizeof | vmPtrAdd | vmPtrDiff => exact .val
   | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val

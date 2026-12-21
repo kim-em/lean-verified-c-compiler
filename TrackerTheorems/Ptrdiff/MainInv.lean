@@ -129,10 +129,10 @@ section
 variable {L : Linked} {a : Act} {M : Mem} {bt : BlockId} (hT : L.target = Target.x86_64_linux)
 include hT
 
-/-- The extent the decay of `table` checks: its 48 bytes, at `int`'s
+/-- The extent the decay of `table` checks: no bytes, at `int`'s
 alignment. -/
 theorem decayExtent_table (l : SrcPos) :
-    decayExtent L a M (.mk (.var (.global "table" none)) tArr .lvalue l) = (48, 4) := by
+    decayExtent L a M (.mk (.var (.global "table" none)) tArr .lvalue l) = (0, 4) := by
   rw [decayExtent_arrayVar rfl]
   have e := arrayExtent_int (T := L.target) (P := L.prog a.unit) (k := .int) (q := {}) (an := none)
     (n := 12) (sz := 4) (al := 4) (by rw [hT]; rfl) (by rw [hT]; rfl)
@@ -146,7 +146,7 @@ theorem ptrVal_tableE (hr : refBlock (mX L a) (.global "table" none) = some bt) 
   refine ptrVal_decay rfl hr hb ?_
   show DecayOK blk (decayExtent L a M _).1 (decayExtent L a M _).2
   rw [decayExtent_table hT]
-  exact ⟨hin.alive, by simp [Block.isObject, hk], by rw [hin.size]; exact Nat.le_refl _, by rw [hal]; decide⟩
+  exact ⟨hin.alive, by simp [Block.isObject, hk], Nat.zero_le _, by rw [hal]; decide⟩
 
 /-- **`table + 12`**: 48 bytes on, one past its last element. -/
 theorem ptrVal_endE (hr : refBlock (mX L a) (.global "table" none) = some bt) (htb : TableBlock bt M)
@@ -186,15 +186,16 @@ end
 
 /-- The block of `main`'s local `x`, of `n` bytes, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (n : Nat) (M : Mem) : Mem × BlockId :=
-  M.alloc n (localAlign L.target (L.comps u) (mLV x)) (volRanges L.target (L.comps u) n (mLV x).type)
-    (localKind (mLV x).type) (regLike := regLikeIn mainBody (mLV x))
+  M.alloc n (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type)
+    (.object true) .unit (regLikeIn mainBody (mLV x))
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem lAlloc_eq {x : String} {n : Nat} (hx : (x = "end" ∧ n = 8) ∨ (x = "v" ∧ n = 4) ∨ (x = "at" ∧ n = 8))
-    (M : Mem) : lAlloc L u x n M = M.alloc n n [] (.object true) .unit (regLikeIn mainBody (mLV x)) := by
+    (M : Mem) :
+    lAlloc L u x n M = M.alloc n n (L.declTy u (mLV x).type) (.object true) .unit (regLikeIn mainBody (mLV x)) := by
   rcases hx with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> (simp only [lAlloc]; rw [hT]; rfl)
 
 omit hT in
@@ -219,7 +220,7 @@ theorem lAlloc_memOK {x : String} {n : Nat} (hx : (x = "end" ∧ n = 8) ∨ (x =
 theorem lAlloc_cellAt {x : String} {n : Nat} (hx : (x = "end" ∧ n = 8) ∨ (x = "v" ∧ n = 4) ∨ (x = "at" ∧ n = 8))
     (M : Mem) : CellAt (lAlloc L u x n M).1 M.next n n := by
   rw [lAlloc_eq hT hx]
-  rcases hx with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+  rcases hx with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
 
 theorem lAlloc_blk {x : String} {n : Nat} (hx : (x = "end" ∧ n = 8) ∨ (x = "v" ∧ n = 4) ∨ (x = "at" ∧ n = 8))
     (M : Mem) : ∃ blk, (lAlloc L u x n M).1.blocks M.next = some blk ∧ blk.alive = true ∧ blk.shared = false := by

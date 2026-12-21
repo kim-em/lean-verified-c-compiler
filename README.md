@@ -12,11 +12,11 @@ compiles C in the first language slice through the milestone-3 pipeline
 
 ## Lean toolchain
 
-Pinned in `lean-toolchain`, currently `leanprover/lean4:v4.38.0-rc1`, tracking every Lean release
+Pinned in `lean-toolchain`, currently `leanprover/lean4:v4.38.0-rc2`, tracking every Lean release
 candidate and stable release. This repository, lean-hardware-float, lean-verified-asm,
 lean-c-frontend and Kraken share one toolchain and are bumped together (PLAN.md,
 *Ground rules*). Lake builds the whole workspace with this repository's toolchain;
-during the `v4.38.0-rc1` bump some pinned companion commits still name an older
+during the `v4.38.0-rc2` bump some pinned companion commits still name an older
 toolchain for their own standalone builds (`docs/TOOLCHAIN.md`, *Dependencies*). The bumps are kept current by an AI agent, see
 [kim-em/toolchain-bumps](https://github.com/kim-em/toolchain-bumps).
 

@@ -73,13 +73,13 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
     | alloc ha =>
       rw [h.cbody]
       have ha' := allocSlots_congr (func_slotDecl _).symm ha
-      rw [← h.same.fn, ← h.same.slots] at ha'
+      rw [← h.same.fn, ← h.same.slots, ← h.same.unit] at ha'
       exact ⟨_, .alloc ha'⟩
     | allocUB hsome hno =>
       rw [h.cbody]
       refine ⟨_, .allocUB (fun s hs' => by rw [h.same.fn]; exact hsome s hs') ?_⟩
       rintro ⟨σ, m', bs, ha⟩
-      rw [h.same.fn, h.same.slots] at ha
+      rw [h.same.fn, h.same.slots, h.same.unit] at ha
       exact hno ⟨σ, m', bs, allocSlots_congr (func_slotDecl _) ha⟩
     | free =>
       rw [h.cbody]; exact ⟨_, .free⟩
@@ -171,7 +171,7 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
         | pending _ => exact ⟨_, .extRet hops hof hbr⟩
     | @callIn _ _ _ _ _ _ _ _ fn _ _ _ _ _ _ _ hc ht hops hof hbp heb hbr =>
       have hok : ok fn = true := by
-        obtain ⟨_, _, _, _, _, _, _, _, hfi⟩ := ht
+        obtain ⟨_, _, _, _, _, _, _, _, hfi, -⟩ := ht
         exact hall _ _ _ hfi
       obtain ⟨eb', heb'⟩ := entry'_of_ok hok
       exact ⟨_, .callIn ((contractOK_rel hstk _).mpr hc) ((callInTarget_ssa gs).mpr ⟨fn, ht, rfl⟩) hops hof

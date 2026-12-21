@@ -28,7 +28,7 @@ at the next blocks. -/
 theorem bindParams_fd (hT : L.target = Target.x86_64_linux) (hv : Fits true 4 v) {pl : BlockId → Nat} {X : Nat}
     (hs : CallSlot m pl X) :
     BindParams L (Act.start u fdDecl fdBody) m fdBody.params.toList [.ptr p, .ptr q, .int v] (fdAct u m.next)
-      (fdEntry m p q v) (List.range' m.next 3) := by
+      (fdEntry L u m p q v) (List.range' m.next 3) := by
   have := bindParams_args (fdArgs_fit (p := p) (q := q) hT hv) (a := Act.start u fdDecl fdBody) hs
   rwa [fdBody_names] at this
 
@@ -36,7 +36,7 @@ theorem bindParams_fd (hT : L.target = Target.x86_64_linux) (hv : Fits true 4 v)
 theorem bindParams_fd_inv (hT : L.target = Target.x86_64_linux) (hv : Fits true 4 v) {a' : Act} {m' : Mem}
     {bs : List BlockId}
     (h : BindParams L (Act.start u fdDecl fdBody) m fdBody.params.toList [.ptr p, .ptr q, .int v] a' m' bs) :
-    bs = List.range' m.next 3 ∧ a' = fdAct u m.next ∧ m' = fdEntry m p q v := by
+    bs = List.range' m.next 3 ∧ a' = fdAct u m.next ∧ m' = fdEntry L u m p q v := by
   have := bindParams_args_inv (fdArgs_fit (p := p) (q := q) hT hv) h
   rwa [fdBody_names] at this
 
@@ -55,7 +55,7 @@ theorem fd_callStep (hL : FdLink L u bf) (hu : a.unit = u) (hok : MemOK m) (hb :
     ∃ e'', Plug r (.op (.call fn args fdFty gen) ty kids) (.hole fps.flatten) e'' ∧
       CallStep L E log r c k a stk m none
         (.stmt fdBody.body (.endBlock (List.range' m.next 3) .stop) (fdAct u m.next) (.internal e'' c k a :: stk)
-          (fdEntry m p q v)) := by
+          (fdEntry L u m p q v)) := by
   obtain ⟨e'', hp'⟩ := VerifiedCC.Logic.Plug.any hplug (.hole fps.flatten)
   obtain ⟨blk, hblk, hal, hkd⟩ := hb
   obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
@@ -81,7 +81,7 @@ theorem fd_callStep_inv (hL : FdLink L u bf) (hb : FindBlock u bf m) {r : RExpr}
         [.ptr p, .ptr q, .int v], fps))
     (hv : Fits true 4 v) {s : State} (hs : CallStep L E log r c k a stk m none s) :
     ∃ e'', s = .stmt fdBody.body (.endBlock (List.range' m.next 3) .stop) (fdAct u m.next)
-      (.internal e'' c k a :: stk) (fdEntry m p q v) := by
+      (.internal e'' c k a :: stk) (fdEntry L u m p q v) := by
   obtain ⟨-, fn, args, fty, gen, ty, kids, e', p', vs, fps, b', blk, u', sym, d, body, a', m'', bs, hplug, hvs,
     hnorm, hb', hkd, hdef, hbind, rfl⟩ := callStep_internal hint hs
   obtain ⟨-, fps', hvs'⟩ := hpos _ _ _ _ _ _ _ _ hplug (valsOf_done hvs)

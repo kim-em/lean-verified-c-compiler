@@ -283,8 +283,47 @@ def withBlocks (bs : List (IR.Label × Cfg.Block)) : Cfg.Unit :=
 -- The pass runs at every level but `O0`.
 #guard
   let g := mid "int f(void) { return 2 * 3; }"
-  let atL (l : OptLevel) := Opt.run { unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := l } g
+  let atL (l : OptLevel) := Opt.run { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := l } g
   (atL .O0).2.isEmpty && sets (atL .O0).1 == sets g &&
     [OptLevel.O1, .O2, .O3, .Os, .Og].all fun l => (atL l).2 == [("fold", 1, 0, 0)] && sets (atL l).1 == sets (fold.unit g)
+
+
+/-! ### A pass that needs SSA, in a schedule (M2)
+
+`foldSsa` is constant folding marked `needsSsa`: it meets the contract
+(its `Some` is folding's, given the premise), and the schedule's
+guarantee holds of it, on units in `Cfg.SsaInt`. At `O1` it changes a
+foldable unit, and at `O0` it does not run. -/
+
+def foldSsa : Pass := { fold with name := "foldSsa", needsSsa := true, levels := [.O1] }
+
+theorem foldSsa_some {gs gs' : List Cfg.Unit} (h : foldSsa.Some gs gs') : fold.Some gs gs' := by
+  induction h with
+  | nil => exact .nil
+  | keep _ ih => exact .keep ih
+  | apply _ _ ih => exact .apply ih fun hn => nomatch hn
+
+theorem foldSsa_correct : foldSsa.Correct where
+  header := fold_correct.header
+  pre := fold_correct.pre
+  refs := fold_correct.refs
+  imports := fold_correct.imports
+  keepsSsa := fold_correct.keepsSsa
+  correct gs gs' E m₀ hp hs h := fold_correct.correct gs gs' E m₀ hp hs (foldSsa_some h)
+
+example (us : List (Opts × Cfg.Unit)) (E : C.EnvSpec) (m₀ : C.Mem)
+    (hpre : ∀ p ∈ us, Pre p.2) (hssa : ∀ p ∈ us, Cfg.SsaInt p.2) (hst : Start (us.map (·.2)) m₀) :
+    Sem.Refines (Cfg.lts (us.map fun p => runOn [foldSsa] p.1 p.2) E) (.wait [] m₀, [])
+      (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, []) :=
+  (runOn_refines [foldSsa] (by simp [foldSsa_correct]) us E m₀ hpre hssa hst).2.1
+
+#guard
+  let g := mid "int f(void) { return 2 * 3; }"
+  let o (l : OptLevel) : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := l }
+  sets (runOn [foldSsa] (o .O1) g) == sets (fold.unit g) && sets (runOn [foldSsa] (o .O1) g) != sets g &&
+    reprStr (runOn [foldSsa] (o .O0) g) == reprStr g
+
+/-- `foldSsa` needs SSA, so a unit it changes is in `Cfg.SsaInt`. -/
+example : foldSsa.needsSsa = true := rfl
 
 end VerifiedCC.Proof.Opt.FoldTests

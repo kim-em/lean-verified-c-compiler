@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Mem
+import LeanCFrontend.Check.WellTyped
 
 /-!
 # Types shared by the intermediate languages
@@ -88,24 +89,41 @@ memory bridge it is a fixed range of the function's frame. -/
 abbrev SlotId := Nat
 
 /-- The declaration of a slot: the object's size and alignment in bytes,
-from the frontend's layout, and whether the object may be modified (a
-`const` object's block is read-only, as the C semantics' `localKind`:
-C11 6.7.3p6; its initialisation, `Instr.init`, is no modification). -/
+from the frontend's layout. Its block is `object true`, as in the C
+semantics; which of its bits may be modified is its declared type's
+(`type`, `C.Block.ConstAt`: C17 6.7.3p6; its initialisation,
+`Instr.init`, is no modification). -/
 structure SlotDecl where
   id : SlotId
   size : Nat
   align : Nat
-  writable : Bool := true
-  /-- The bytes of the object's volatile-qualified subobjects
-  (`C.volRanges`), which its block records (`C.Mem.Block.volatile`). -/
-  volatile : List (Nat × Nat)
   /-- The object is in C17 6.3.2.1p2's case, as `C.regLikeIn` takes it
   (named, not a parameter, with no alignment or initialiser, never
   addressed nor assigned to), which its block records
   (`C.Block.regLike`): a character read of its indeterminate byte
   gives an indeterminate value, not a picked one (`C.Mem.LoadChar`). -/
   regLike : Bool := false
+  /-- The object's declared type, which its block records (`C.Block.ty`)
+  with the function's tables (`ObjTables.declTy`). -/
+  type : LeanCFrontend.Ast.QualType := .mk .void {} none
   deriving DecidableEq, Repr
+
+/-- The tables that interpret a function's slot types: the target and
+its unit's composite and enum tables (`C.ObjType`, without the type and
+the unit). -/
+structure ObjTables where
+  target : LeanCFrontend.Target := LeanCFrontend.Target.x86_64_linux
+  comps : Array LeanCFrontend.Ast.Composite := #[]
+  enums : Array LeanCFrontend.Ast.EnumInfo := #[]
+
+instance : Repr ObjTables where
+  reprPrec _ _ := "⟨tables⟩"
+
+/-- The declared type `t` of a block allocated by an activation of unit
+`u` (the C semantics' `C.Linked.declTy u t` when the tables are unit
+`u`'s: for a parameter, the callee's unit, as in the C semantics). -/
+def ObjTables.declTy (tb : ObjTables) (u : Nat) (t : LeanCFrontend.Ast.QualType) : C.DeclTy :=
+  .declared { target := tb.target, unit := u, comps := tb.comps, enums := tb.enums, type := t }
 
 /-- The declaration of a dynamic slot (milestone 9, docs/design/VLA.md
 section 4.1): a variable length array, whose instances `Lc.Stmt.dynAlloc`
@@ -114,12 +132,13 @@ has no static size; its alignment is `DynDecl.align`, 16: the alignment
 V10 admits (the System V AMD64 ABI asks at least 16 of a variable length
 array; C's `vlaAlign al` is `max al 16`, so more for a stricter element
 or `_Alignas`, which V10 leaves out of the admitted slice), and its block
-has no volatile bytes (V5). `writable` is
-false for a `const` array (C's `vlaKind`). A function keeps its dynamic
+has no volatile bytes (V5). Its block is `object true` with no
+declared type (`.untyped`, docs/design/VLA.md), so every byte is
+writable: no less defined than the C semantics' block, which is `const`
+only where its instantiated type says. A function keeps its dynamic
 slots apart from its static ones (`Lc.Func.dyns`, `Cfg.Func.dyns`). -/
 structure DynDecl where
   id : SlotId
-  writable : Bool := true
   deriving DecidableEq, Repr
 
 /-- The alignment of every dynamic slot's instance: V10's 16 (the ABI's
@@ -164,10 +183,17 @@ mark for every parameter, `true` exactly at the pointers to functions,
 and `fnRet` exactly for such a result. Compatible prototyped C types
 get equal marks (`Proof.Common.map_isFnPtr_compatIn`), so the calls it
 emits through them match. The strictness therefore never makes an
-admitted program less defined: the intake takes only prototyped function
-types (`Slice.checkFunType`), and for an admitted call the IR's check is
+admitted program less defined: the intake takes prototyped function
+types, and a type without a prototype only for a definition of the
+unit (of any linkage), called directly when called without one, at the definition's entry type
+(`Slice.checkFunction`, `Slice.unprotoCallOk`, `Slice.defType`), and for an admitted call the IR's check is
 proved from C's (`Proof.Common.extSigOK_of_extCallOK` for an external
-call, the simulation for an internal one), so a call C17 accepts as
+call; the simulation for an internal one, from C's compatibility check
+for a prototyped definition and, for a call of a definition without a
+prototype, whose entry signature C's check of the two source types does
+not fix, from `Slice.CallDefOK` and `call_sig_def` for a direct call
+without a prototype, and from C's argument check `ArgsOK` and
+`call_sig_old` for a prototyped call from another unit), so a call C17 accepts as
 compatible passes it: the signature check is never why such a call
 steps to `wrong`. A C17-compatible pair
 the IR would tell apart, such as an unprototyped `int pick();` against
@@ -177,6 +203,13 @@ structure Sig where
   ret : Option Sty
   fnParams : List Bool := []
   fnRet : Bool := false
+  /-- For a call through a variadic function type, the C types of its
+  trailing arguments, past the type's named parameters, after the default
+  argument promotions (C17 6.5.2.2p7): what a call into a variadic
+  definition of the units records for each variadic argument
+  (`C.VaArg.ty`, `IR.VaEntry`). Empty for every other signature, a
+  definition's or a declaration's included. -/
+  vaTys : List LeanCFrontend.Ast.CType := []
   deriving DecidableEq, Repr, Inhabited
 
 /-- How a `load` reads (`Instr.load`, `LoadAt`): `plain` at its type's

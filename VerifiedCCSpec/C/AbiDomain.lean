@@ -9,7 +9,9 @@ import VerifiedCCSpec.C.Value
 
 `Abi.AbiMatch` (`Target/X64/Abi.lean`) covers calls whose parameters and
 result are scalars of the slice: integers, enumerations and pointers
-(class INTEGER), and `float` and `double` (class SSE), atomic or not.
+(class INTEGER), and `float` and `double` (class SSE), atomic or not,
+and, for a call in, a structure result returned in memory (`retInMem`),
+whose address crosses as an INTEGER argument and result.
 This file is the one place the domain is stated (docs/design/ABI-MATCH.md,
 section 4): `SigCovered .outbound` for a call out, through the callee's
 type, and `DefCovered` for a call in, through the definition it reaches
@@ -31,8 +33,8 @@ instead, with any arguments (`CallInShape`), if its operations are
 admissible (a read that disagrees with memory before any violation makes
 any response impossible, `EnvViolation`). They also read the shapes of the values the
 environment passes (`AbiShape`, `tyShape`): a response whose values do
-not have the shapes of the callee's parameters or the pending call's
-result is impossible, not a violation, so that the source cannot choose
+not have the shapes of the callee's incoming list (`inShapes`) or the
+pending call's result is impossible, not a violation, so that the source cannot choose
 an ill-shaped response that the ABI relation would match to any machine
 state (section 4, the shape rule). The compiler refuses a call out of a
 type that is not `SigCovered .outbound` (PR C2).
@@ -138,6 +140,21 @@ def RetCovered (T : Target) (es : Array EnumInfo) (r : QualType) : Bool :=
   | .void => true
   | t => abiScalar T es t
 
+/-- **A result returned in memory** (psABI §3.2.3, class MEMORY): the
+caller provides the space for the value and passes its address as the
+first argument; the callee stores the value there and returns the
+address. This is only the part of the MEMORY class the semantics
+supports (sketch; the definition is normative); the rest is outside the
+domain (`DefCovered`). Its rules are `InArgs.mem`, `Step.retOutMem` and
+`Step.retOutMemMissing`. -/
+def retInMem (T : Target) (cs : Array Composite) : CType → Bool
+  | .composite c =>
+    T.vaList == .sysvX86_64 &&
+      match cs[c]? with
+      | some d => !d.isUnion && d.complete && decide (16 < d.size)
+      | none => false
+  | _ => false
+
 /-- **The calls `AbiMatch` covers through the type `ft`** in direction
 `d`. The result is covered (`RetCovered`), and every parameter is a
 scalar of the slice (`abiScalar`). The type has a prototype: without one,
@@ -156,7 +173,8 @@ def SigCovered (d : Dir) (T : Target) (cs : Array Composite) (es : Array EnumInf
     ps.all (fun p => abiScalar T es p.ty && (d == .outbound || !isVaListParam cs p.ty.nonAtomic)) &&
     (d == .outbound || !v)
 
-/-- **A definition a call in covers.** Its result is covered, it is not
+/-- **A definition a call in covers.** Its result is covered or returned
+in memory (`retInMem`: the call in passes its address first), it is not
 variadic, and each parameter its body binds is covered: the type the
 caller passes (`Param.incoming`, the promoted type for a K&R definition)
 is a scalar of the slice, neither it nor the declared type is a `va_list`
@@ -175,7 +193,7 @@ promotions leave alone (`_Atomic int`, `_Atomic(int *)`) is covered, as
 `Linked.WF.knrProto` distinguishes them. -/
 def DefCovered (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ft : FunType) (body : FunctionBody) :
     Bool :=
-  (match ft with | .mk r _ v _ => RetCovered T es r && !v) &&
+  (match ft with | .mk r _ v _ => (RetCovered T es r || retInMem T cs r.ty) && !v) &&
   body.params.toList.all (fun q =>
     abiScalar T es q.incoming.ty &&
     !isVaListParam cs q.incoming.ty.nonAtomic && !isVaListParam cs q.var.type.ty.nonAtomic &&

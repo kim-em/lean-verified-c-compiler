@@ -26,7 +26,7 @@ extension of the bridge in `VerifiedCCSpec/C/CallSpec.lean` (section
 
 ### 1.1 The pointer, array and member layer
 
-That layer is built in three PRs. P1 has landed (#910, with rgb):
+That layer is built in three PRs, all landed. P1 landed with rgb (#910):
 
 - **landed (P1):** `pureVal`, mutual with `ptrVal`, covers the decay of
   a named fixed-size array, `ptrAdd` within its object (one past the
@@ -46,17 +46,17 @@ That layer is built in three PRs. P1 has landed (#910, with rgb):
   (`Ptrdiff/FindCall.lean`, `find(p, end, v)`; `Logic/CallArg.lean`'s
   `CalleeSpecP.exec`, consumed by `Logic/CallDiff.lean`), and registers
   ptrdiff's theorem row;
-- **P3,** members, stores through a pointer, local arrays and aggregate
-  initialisers, with cells, words and records.
+- **P3,** members, `&` of an lvalue (`ptrVal_addrOf`, so listsort's
+  `tail = &head`), stores through a pointer, local arrays and aggregate
+  initialisers, with cells, words and records (#971,
+  `VerifiedCCLogic/Lvalue.lean`, `AssignLv.lean`, `InitAgg.lean`).
 
-Not covered by P1–P3, as far as their branches show: `&` of a local
-(listsort's `tail = &head`, C17 6.5.3.2p3), pointer-valued truth tests
+Not covered by P1–P3: pointer-valued truth tests
 (`fast && fast->next`, whose right operand reads a member and is skipped
 when `fast` is null, 6.5.13p4), heap predicates relating a returned
 pointer to the heap a call changes, and eventful internal calls
-(section 7). PR 7 (section 12) takes these; its
-inventory is checked against P2 and P3 as they land, so that it starts
-from their interfaces.
+(section 7). PR 7 (section 12) takes these, starting from P2's and P3's
+interfaces.
 
 ### 1.2 The call-in bridge
 
@@ -75,8 +75,8 @@ This note does not redesign either one. It builds on them:
 - the library-call form (section 8) is proved through #884, extended as
   section 8.4 says.
 
-Section 12's order and sizes count P3 as done first; P2 (#924) and #884
-have landed.
+Section 12's order and sizes count P2 (#924), P3 (#971) and #884 as
+done.
 
 ## 2. What exists today
 
@@ -85,8 +85,10 @@ have landed.
   linked as `[(o, program)]`, in the environment `Common.env A`.
 - **The environment** (`TrackerTheorems/Common.lean`). `putchar` has
   `Libc.putchar`'s contract, every other function has `Contract.any`, and
-  the top-level caller is `Libc.hostedTop`. `hostedTop` calls in once with
-  no arguments and answers the return with `.exit s`.
+  the top-level caller is `Libc.hostedTop`. Its only responses are one
+  call in with no arguments and, after the return, `.exit s`; a
+  behaviour may also stop at either wait, before the call in or after
+  the return (see its docstring).
 - **The fact.** `Common.Says P` is a property of `text`: the characters
   the trace's `putchar` calls pass, read from the events' own arguments.
   So a fact is about attempts, which a call may fail with `EOF`. The
@@ -230,6 +232,8 @@ contract of the function called, at that call.
   world exposes, as fizzbuzz's does), and `hostedTopArgv`'s
   operations (section 6) with the same restriction for `.argv`. A
   `.call` world with `fputs` is refused by `WorldFits`; no row needs one.
+  `memcpy` and `memset` also depend on it: in such a world they refuse a
+  destination that overlaps `stdout` (section 4.8).
 
 **Types.** `envOf` takes the linked program `S` for the contracts' types
 (`Contract.type`, section 4.1, rule 3). A function's home unit,
@@ -510,8 +514,10 @@ The statements quantify over every initial state:
 
 So some executions can leave no address for the exposure. The semantics
 already says what happens then: with no placement for `row`, no
-`CallStep.external` exists, and with the operands evaluated `Step.callUB`
-steps to `.wrong` (`VerifiedCC/C/SemTestsRestriction1.lean` lists the
+`CallStep.external` exists, and for an isolated call such as times'
+`printf` of `row`, with the operands evaluated, `Step.callUB` steps to
+`.wrong` (its other premises matter when another call in the same
+expression can still step; `VerifiedCC/C/SemTestsRestriction1.lean` lists the
 case; docs/design/RESOURCE-FAULT.md, `Mem.Placement`, #313). It is
 undefined behaviour, so `Safe` is false for those executions, whatever the
 fact. Two repairs are implementable:
@@ -1271,9 +1277,12 @@ committing a choice where they say so; `Mem.norm` alone does not, while
 both blocks live. No tracker program copies pointers.
 
 **Volatile and const objects.** The builtin `memcpy` is undefined when a
-non-zero-length copy's bytes include a volatile object (`volCopy`, C17
-6.7.3p7, N1570's p6); a zero-length copy accesses no byte, and is defined even at a
-volatile object. `SharedView` does not record volatility, so the
+non-zero-length copy's bytes include a volatile object (`volCopy`); a
+zero-length copy accesses no byte, and is defined even at a volatile
+object. C17 does not say how the library accesses the bytes: the
+repository's model takes them as non-volatile `unsigned char` accesses,
+which C17 6.7.3p7 (N1570's p6) makes undefined (docs/C-SEMANTICS.md,
+*Builtins*). `SharedView` does not record volatility, so the
 contracts cannot check this. `CallsOK` does, with `volCopy`'s condition,
 by length and by the range accessed (section 4.10). The same clause
 covers the bytes `strlen`, `puts`, `fputs` and `printf` read.
@@ -1341,8 +1350,10 @@ does not get:
   included.
 
 These are of three kinds. The argument types and volatile accesses are
-mostly C17 undefined behaviour (7.21.6.1p9, 6.7.3p7, N1570's p6), which a
-contract that accepted them would make defined. Stricter than C17, and
+mostly C17 undefined behaviour (7.21.6.1p9; for the volatile accesses,
+6.7.3p7, N1570's p6, under the model's reading of the library's
+accesses, section 4.8), which a contract that accepted them would make
+defined. Stricter than C17, and
 obligations the sample theorems take on by rule 1, are the rendering
 bound (section 4.3), the refusal of a `memcpy` copying a pointer's
 representation (`memcpy(&q, &p, sizeof p)`, defined by C17 6.2.6.1p4
@@ -1671,12 +1682,12 @@ own (section 12, PR 7), before listsort and group C:
 
 - **Pointer arguments and results.** P2 brings both: `CallN.ArgVals`
   over `List Val`, a call with pointer arguments and a pointer result
-  (`find(p, end, v)`, `CalleeSpecP.exec`). What remains: a call such as
-  `md5_update(&c, abc, 3)` passes the address of a local, and listsort's
-  `merge(a, b)` changes the heap it is passed, so the rules gain `&` of
-  a local and specifications that describe the heap a call changes and
-  relate the returned pointer to it, with the memory predicates of
-  P1–P3. (The call-in bridge's pointer returns, section 8.4, are a
+  (`find(p, end, v)`, `CalleeSpecP.exec`), and P3 brings `&` of a local
+  (`ptrVal_addrOf`), as in `md5_update(&c, abc, 3)`. What remains:
+  listsort's `merge(a, b)` changes the heap it is passed, so the rules
+  gain specifications that describe the heap a call changes and relate
+  the returned pointer to it, with the memory predicates of P1–P3, and
+  pointer-valued truth tests (section 1.1). (The call-in bridge's pointer returns, section 8.4, are a
   separate extension.)
 - **Eventful function specifications.** `FunSpec.Holds` ends in a silent
   `Exec` in every environment. A library function that calls `memset`,
@@ -2103,7 +2114,10 @@ records them. C17 leaves the form of the status the host gets
 implementation-defined (7.22.4.4p5). On Linux the host observes the low
 8 bits (`hostedTop`'s documentation). The tests refuse `Exits W 0` for
 a completed `retOut` of 256 and for `.exit 256`, and accept both zero
-cases, so a comparison of the low byte only is caught.
+cases, so a comparison of the low byte only is caught. Unlike `Leaves`
+(section 8.2), `Exits` holds of every `.envBad` behaviour, including one
+whose trace has a completed `retOut` of 256 before the breach: a later
+breach discards the observed status.
 
 ## 10. Kim's principle: spec, then math
 

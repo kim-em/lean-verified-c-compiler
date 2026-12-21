@@ -97,7 +97,7 @@ theorem ourMentions_rebase (L : Linked) (β : Nat) : Open.ourMentionsOf (L.rebas
     piece_foreign, piece_mentions]
 
 theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L)
-    (hal : ∀ x ∈ F.objs, x.2.2 ∣ β) (hal' : ∀ x ∈ F.objAligns, x.2.1 ∣ β) (h : Open.declsFit L F = true) :
+    (hal : ∀ x ∈ F.objs, x.2.2 ∣ β) (hal' : ∀ x ∈ F.objAligns, x.2 ∣ β) (h : Open.declsFit L F = true) :
     Open.declsFit (L.rebase β) F = true := by
   have hA := addrNat_rebase hwf hβ
   unfold Open.declsFit at h ⊢
@@ -143,7 +143,7 @@ theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErro
   · intro x hx
     have h4x := h4 x hx
     have hd := hal' x hx
-    obtain ⟨l, al, _⟩ := x
+    obtain ⟨l, al⟩ := x
     simp only at h4x hd ⊢
     cases e : Open.addrNat L l with
     | none => simp [e] at h4x
@@ -211,7 +211,7 @@ def linkL0 (cs : List Component) (envRet : Label) : Linked :=
 /-- The linked program a successful `link` returns: its `let`-bound `L`
 (`linkL0`, with no ranges) with the kept RELRO ranges filled in. -/
 def linkL (cs : List Component) (envRet : Label) : Linked :=
-  { linkL0 cs envRet with relro := Linked.relroKept cs (linkL0 cs envRet) }
+  { linkL0 cs envRet with relro := Linked.relroKept (Linked.relroCandidates cs) cs (linkL0 cs envRet) }
 
 theorem linkL_pieces (cs : List Component) (envRet : Label) :
     (linkL cs envRet).pieces = (linkL0 cs envRet).pieces := rfl
@@ -340,20 +340,34 @@ theorem writableExtents_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebas
   | some a =>
     simp only [Option.map_some, (addr_nat hwf hβ ha).2.1, Nat.add_right_comm]
 
-theorem relroKept_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L) (cs : List Component) :
-    Linked.relroKept (cs.map (·.rebase β)) (L.rebase β) = (Linked.relroKept cs L).map (rebaseRange β) := by
-  rw [Linked.relroKept_eq, Linked.relroKept_eq]
+/-- `relroKept`'s writable-extent filter, of candidates moved by `β`. -/
+theorem relroKept_rebase_of {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L) (cs : List Component)
+    (rs : List (Nat × Nat)) :
+    Linked.relroKept (rs.map (rebaseRange β)) (cs.map (·.rebase β)) (L.rebase β) =
+      (Linked.relroKept rs cs L).map (rebaseRange β) := by
+  rw [Linked.relroKept_eq, Linked.relroKept_eq, writableExtents_rebase β hwf hβ, List.filter_map]
+  congr 1
+  apply List.filter_congr
+  intro ⟨lo, hi⟩ _
+  simp only [Function.comp_def, rebaseRange, List.all_map, Nat.add_le_add_iff_right]
+
+theorem relroCandidates_rebase (cs : List Component) :
+    Linked.relroCandidates (cs.map (·.rebase β)) = (Linked.relroCandidates cs).map (rebaseRange β) := by
   unfold Linked.relroCandidates
-  rw [writableExtents_rebase β hwf hβ, zipIdx_map, List.flatMap_map, List.filter_flatMap,
-    List.filter_flatMap, List.map_flatMap]
+  rw [zipIdx_map, List.flatMap_map, List.map_flatMap]
   congr 1
   funext ⟨c, i⟩
-  simp only [comp_relro, List.filter_map, List.filter_filter]
+  simp only [comp_relro, List.filter_map]
   congr 1
   apply List.filter_congr
   intro ⟨lo, hi⟩ _
   simp only [Function.comp_def, rebaseRange, List.any_map, comp_pieces, piece_hi, piece_base,
-    List.all_map, Nat.add_lt_add_iff_right, Nat.add_le_add_iff_right]
+    Nat.add_lt_add_iff_right]
+
+theorem relroKept_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L) (cs : List Component) :
+    Linked.relroKept (Linked.relroCandidates (cs.map (·.rebase β))) (cs.map (·.rebase β)) (L.rebase β) =
+      (Linked.relroKept (Linked.relroCandidates cs) cs L).map (rebaseRange β) := by
+  rw [relroCandidates_rebase, relroKept_rebase_of β hwf hβ]
 
 theorem linkL_rebase {cs : List Component} {envRet : Label} (hwf : (linkL0 cs envRet).wfErrors = [])
     (hβ : Rebase.Fits β (linkL0 cs envRet)) :

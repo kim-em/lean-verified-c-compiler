@@ -72,7 +72,8 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
       cases he with
       | node hk' => rw [kidsOf_of_vmKids hk] at hk'; cases hk'
       | _ => simp [vmKids] at hk
-  | allocaUnfold =>
+  | allocaUnfold hb =>
+    cases hb
     cases hr with
     | src he => cases he with | node hk' => simp [kidsOf, builtinKids, bitWidthOk] at hk'
   | @vmStride n _ sz _ _ _ _ _ hk =>
@@ -161,7 +162,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | litEval => cases hr with | seqd hn => exact absurd rfl (hn _ _)
   | litZeroAgg | litString => cases hr with | op hn => simp [NodeOK, NodeInSlice, AggOK] at hn
   | litPickBF | litZeroBF | litStoreBF | litBFIndet => cases hr with | op hn => simp [NodeOK, NodeInSlice, AggOK] at hn
-  | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
+  | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf | vaArgSse | vaArgSseOvf => exact .val
   | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
   | vlaSizeof | vmPtrAdd | vmPtrDiff => exact .val
@@ -330,6 +331,10 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
     exact (vaListGet_pres hg).trans ((commitAdd_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _)))
   | vaArgOvf _ _ hg _ _ _ _ _ hl =>
     exact (vaListGet_pres hg).trans ((commit_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _)))
+  | vaArgSse _ _ hg _ _ hl =>
+    exact (vaListGetFp_pres hg).trans ((commitAdd_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _)))
+  | vaArgSseOvf _ _ hg _ _ hl =>
+    exact (vaListGetFp_pres hg).trans ((commit_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _)))
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs =>
     exact (loadV_pres hl).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (store_pres hs)))
   | fincDec _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)
@@ -363,8 +368,8 @@ An expression of the slice has no volatile access: `NodeInSlice` asks
 the lvalue of a conversion or an assignment to be non-volatile, so no
 `VolStep` and no `Step.volUB` applies to its redexes. -/
 
-theorem GR.not_volLoad {cf fe : Bool} {el : Ast.Expr} {ty : QualType} {kids : List RExpr}
-    (h : GR L a (.op (.conv .lvalue el cf fe) ty kids)) (hv : el.ty.quals.volatile = true) : False := by
+theorem GR.not_volLoad {cf fe : Bool} {rp} {el : Ast.Expr} {ty : QualType} {kids : List RExpr}
+    (h : GR L a (.op (.conv .lvalue el cf fe rp) ty kids)) (hv : el.ty.quals.volatile = true) : False := by
   cases h with
   | op hn =>
     rcases hn with hn | ⟨_, _, _, _, hn, -⟩ | ⟨_, _, hn⟩ | hn
@@ -447,9 +452,10 @@ theorem GR.not_atomicRedex {r : RExpr} (h : GR L a r) (hv : AtomicRedex L.target
 
 /-! ### `Plug` -/
 
-/-- No embedder builtin has a rule of the slice (`__builtin_alloca` is
-outside it, `Step.alloca`). -/
-theorem not_GR_embedder {args nm fe ty kids} : ¬ GR L a (.op (.builtin .embedder args nm fe) ty kids) := by
+/-- `__builtin_alloca` (`IsAlloca`, `Step.alloca`) is not a node of the
+semantics' slice (`NodeInSlice`). -/
+theorem not_GR_alloca {b args nm fe ty kids} (hb : IsAlloca b) : ¬ GR L a (.op (.builtin b args nm fe) ty kids) := by
+  cases hb
   intro h
   cases h with
   | op hn => rcases hn with hn | ⟨_, _, _, hn⟩ | ⟨_, _, hn⟩ | hn <;> simp [NodeInSlice, bitWidthOk, AggOK] at hn
@@ -574,13 +580,91 @@ theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} {u₀ : Nat
   · rw [hr] at h; cases h
 
 -- Varargs.
-/-- Nor, in units with no variadic definition, a variadic call
-(`VaCallOut`). -/
+/-- Nor a call to a variadic definition (`VaCallOut`) whose result is
+no structure or union, whose named parameters have a layout (`vaFixed`),
+and whose arguments have classes and chunks, on System V's `va_list`:
+the clause names types only. -/
 theorem not_vaCallOut {L : Linked}
-    (hV : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false) {u₀ : Nat} {m : Mem}
-    {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} : ¬ VaCallOut L u₀ m args fty kids := by
-  rintro ⟨-, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, hv, -⟩
-  rw [hV hd] at hv; cases hv
+    (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
+    (hF : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) →
+      (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true)
+    (hT : L.target.vaList = .sysvX86_64) {u₀ : Nat} {m : Mem}
+    {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr}
+    (hA : ∀ x ∈ args.toList, (vaClass L.target x.ty.ty).isSome = true ∧ (chunkOf L.target x.ty.ty).isSome = true) :
+    ¬ VaCallOut L u₀ m args fty kids := by
+  rintro ⟨-, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, -, -, -, -, hor⟩
+  rcases hor with ⟨c, hc⟩ | hf | ⟨t, ht, hn⟩ | hv
+  · exact hR hd c hc
+  · have := hF hd; rw [hf] at this; cases this
+  · obtain ⟨x, hx, rfl⟩ := List.mem_map.1 (List.mem_of_mem_drop ht)
+    obtain ⟨h₁, h₂⟩ := hA x hx
+    rcases hn with hn | hn
+    · rw [hn] at h₁; cases h₁
+    · rw [hn] at h₂; cases h₂
+  · exact hv hT
+
+/-- **`vaLayout` fails only on a type or an encoding** (the premise of
+`VaCallOut`'s type-only clause, decision 72, #1170): its only `none`s are
+an argument type with no class (`vaClass`) or no chunk (`chunkOf`), and a
+value that does not encode at its chunk (`Mem.encode`). The placement
+(`vaNext`) and `vaArgsOf` are total, with no bound on the offsets or the
+overflow area's size. So with every argument classed, chunked and
+encoded, it lays them out from any offsets. -/
+theorem vaLayout_isSome {T : Target} :
+    ∀ {gp fp o : Nat} {xs : List VaArg}, (∀ x ∈ xs, ∃ k c bs, vaClass T x.ty = some k ∧ chunkOf T x.ty = some c ∧
+      Mem.encode c x.val = some bs) → ∃ r, vaLayout T gp fp o xs = some r
+  | _, _, o, [], _ => ⟨([], o), rfl⟩
+  | gp, fp, o, x :: xs, h => by
+    obtain ⟨k, c, bs, hk, hc, he⟩ := h x (List.mem_cons_self ..)
+    rcases hn : vaNext gp fp o k with ⟨pl, gp', fp', o'⟩
+    obtain ⟨r, hr⟩ := vaLayout_isSome (gp := gp') (fp := fp') (o := o') (xs := xs)
+      fun y hy => h y (List.mem_cons_of_mem _ hy)
+    exact ⟨_, by simp [vaLayout, hk, hc, he, hn, hr]; rfl⟩
+
+/-- **C's snapshot of a type keeps its class** (`snapLens` replaces
+variable lengths only, below the top constructor): `VaCallOut`'s
+type-only clause reads the argument types, `internalVa` lays out their
+snapshots, and the two agree on `vaClass`. -/
+theorem vaClass_snapLens (T : Target) (a : Act) (m : Mem) (t : CType) : vaClass T (snapLens a m t) = vaClass T t := by
+  cases t with
+  | pointer q => obtain ⟨t', q', w⟩ := q; rfl
+  | array e l => obtain ⟨t', q', w⟩ := e; rfl
+  | atomic b sz al => rfl
+  | function f => obtain ⟨⟨r, q, w⟩, ps, v, pr⟩ := f; rfl
+  | _ => rfl
+
+/-- And its chunk (`chunkOf`). -/
+theorem chunkOf_snapLens (T : Target) (a : Act) (m : Mem) (t : CType) : chunkOf T (snapLens a m t) = chunkOf T t := by
+  have hp : ∀ (t' : CType) q' w, chunkOf T (.pointer (.mk (snapLens a m t') q' w)) = chunkOf T (.pointer (.mk t' q' w)) := by
+    intro t' q' w
+    cases t' with
+    | function f => obtain ⟨⟨r, q, w⟩, ps, v, pr⟩ := f; rfl
+    | pointer q₂ => obtain ⟨_, _, _⟩ := q₂; rfl
+    | array e l => obtain ⟨_, _, _⟩ := e; rfl
+    | atomic _ _ _ => rfl
+    | _ => rfl
+  have hap : ∀ (t' : CType) q' w sz al, chunkOf T (.atomic (.pointer (.mk (snapLens a m t') q' w)) sz al) =
+      chunkOf T (.atomic (.pointer (.mk t' q' w)) sz al) := by
+    intro t' q' w sz al
+    cases t' with
+    | function f => obtain ⟨⟨r, q, w⟩, ps, v, pr⟩ := f; rfl
+    | pointer q₂ => obtain ⟨_, _, _⟩ := q₂; rfl
+    | array e l => obtain ⟨_, _, _⟩ := e; rfl
+    | atomic _ _ _ => rfl
+    | _ => rfl
+  cases t with
+  | pointer q => obtain ⟨t', q', w⟩ := q; exact hp t' q' w
+  | array e l => obtain ⟨_, _, _⟩ := e; rfl
+  | atomic b sz al =>
+    cases b with
+    | pointer q => obtain ⟨t', q', w⟩ := q; exact hap t' q' w sz al
+    | array e l => obtain ⟨_, _, _⟩ := e; rfl
+    | atomic _ _ _ => rfl
+    | function f => obtain ⟨⟨r, q, w⟩, ps, v, pr⟩ := f; rfl
+    | _ => rfl
+  | function f => obtain ⟨⟨r, q, w⟩, ps, v, pr⟩ := f; rfl
+  | _ => rfl
+
 /-- Arguments of no structure or union type have no padding layout to
 check (`AggsLaidOut`). -/
 theorem varAggs_args {n : Nat} {args : Array Ast.Expr}
@@ -603,7 +687,8 @@ theorem aggsLaidOut_args {T : Target} {cs : Array Composite} {args : Array Ast.E
 def Next (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop :=
   (∃ r'' m', Red ⟨L, a⟩ r m r'' m') ∨ RedInSlice L.target r ∨
     (∃ fn args fty gen ty kids, r = .op (.call fn args fty gen) ty kids ∧ (∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false) ∧
-      (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy L.target fty.ret.ty = false ∧ ∀ k ∈ kids, k.done.isSome) ∨
+      (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy L.target fty.ret.ty = false ∧
+      (∀ x ∈ args.toList, (vaClass L.target x.ty.ty).isSome ∧ (chunkOf L.target x.ty.ty).isSome) ∧ ∀ k ∈ kids, k.done.isSome) ∨
     (∃ ty nm fe, r = .op (.builtin .trap ⟨[]⟩ nm fe) ty []) ∨
     ∃ n ty kids, r = .op n ty kids ∧ (∀ k ∈ kids, k.done.isSome) ∧ AggNodeIn L.target (L.comps a.unit) n ty kids
 
@@ -640,9 +725,9 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
     have hz := holesL_zero (by simpa [RExpr.holes] using hh)
     by_cases hall : ∀ k ∈ kids, k.done.isSome
     · refine ⟨_, fun _ => ⟨_, .here⟩, ?_⟩
-      rcases hn with hn | ⟨f, args, fty, g, rfl, ha, hac, hty⟩ | ⟨nm, fe, rfl⟩ | hn
+      rcases hn with hn | ⟨f, args, fty, g, rfl, ha, hac, hty, hva⟩ | ⟨nm, fe, rfl⟩ | hn
       · exact .inr (.inl ⟨hall, hn⟩)
-      · exact .inr (.inr (.inl ⟨f, args, fty, g, ty, kids, rfl, ha, hac, hty, hall⟩))
+      · exact .inr (.inr (.inl ⟨f, args, fty, g, ty, kids, rfl, ha, hac, hty, hva, hall⟩))
       · exact .inr (.inr (.inr (.inl ⟨ty, nm, fe, by rw [htk _ _ rfl]⟩)))
       · exact .inr (.inr (.inr (.inr ⟨n, ty, kids, rfl, hall, aggOK_in hn kids⟩)))
     · have : ∃ (i : Nat) (k : RExpr), kids[i]? = some k ∧ k.done = none := by
@@ -696,11 +781,11 @@ theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
           obtain ⟨k', hk'⟩ := hr₁ r'
           obtain ⟨e', he'⟩ := hN (.op n ty [.loc p f₁, k', .val (.agg bs) []])
           exact ⟨e', CStep.Plug.trans he' (.kid (i := 1) rfl hk')⟩
-        rcases hn₁ with hs | hin | ⟨fn, args, fty, g, ty₁, kids₁, rfl, -, -, -, hall⟩ | ht
+        rcases hn₁ with hs | hin | ⟨fn, args, fty, g, ty₁, kids₁, rfl, -, -, -, -, hall⟩ | ht
         · exact ⟨r₁, hlift, .inl hs⟩
         · exact ⟨r₁, hlift, .inr (.inl hin)⟩
         · obtain ⟨k', hk'⟩ := hr₁ (.hole [])
-          exact ⟨_, hN, .inl ⟨_, _, .compoundDrop hl ⟨fn, args, fty, g, ty₁, kids₁, _, _, hk', hall⟩⟩⟩
+          exact ⟨_, hN, .inl ⟨_, _, .compoundDrop hl (.inl ⟨fn, args, fty, g, ty₁, kids₁, _, _, hk', hall⟩)⟩⟩
         · exact ⟨r₁, hlift, .inr (.inr ht)⟩
       | some v =>
         refine ⟨_, hN, .inr (.inl ⟨?_, ?_⟩)⟩
@@ -725,11 +810,11 @@ theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
           obtain ⟨k', hk'⟩ := hr₁ r'
           obtain ⟨e', he'⟩ := hN (.op _ ty [.loc p f₁, .val y f₂, .val (.agg bs) [], k'])
           exact ⟨e', CStep.Plug.trans he' (.kid (i := 3) rfl hk')⟩
-        rcases hn₁ with hs | hin | ⟨fn, args, fty, g, ty₁, kids₁, rfl, -, -, -, hall⟩ | ht
+        rcases hn₁ with hs | hin | ⟨fn, args, fty, g, ty₁, kids₁, rfl, -, -, -, -, hall⟩ | ht
         · exact ⟨r₁, hlift, .inl hs⟩
         · exact ⟨r₁, hlift, .inr (.inl hin)⟩
         · obtain ⟨k', hk'⟩ := hr₁ (.hole [])
-          exact ⟨_, hN, .inl ⟨_, _, .vmCompoundDrop ⟨fn, args, fty, g, ty₁, kids₁, _, _, hk', hall⟩⟩⟩
+          exact ⟨_, hN, .inl ⟨_, _, .vmCompoundDrop (.inl ⟨fn, args, fty, g, ty₁, kids₁, _, _, hk', hall⟩)⟩⟩
         · exact ⟨r₁, hlift, .inr (.inr ht)⟩
       | some v =>
         refine ⟨_, hN, .inr (.inl ⟨?_, ?_⟩)⟩
@@ -761,13 +846,16 @@ theorem agg_step {E : EnvSpec} {log : List Event} {e : RExpr} {c : ExprCont} {k 
 
 /-- **Progress of a full expression**: one that is not a value steps. -/
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
-    {m : Mem} (hV : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false)
+    {m : Mem} (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
+    (hF : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) →
+      (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true)
+    (hT : L.target.vaList = .sysvX86_64)
     (hP : ParamsNotComp L) (hPE : ParamsNotEnum L) (hPA : ParamsNotAtomicCplx L) (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
     ∃ l s', Step L E log (.expr e c k a stk m) l s' := by
   by_cases hx : ExprConflict e
   · exact ⟨_, _, .exprConflictUB hx⟩
   obtain ⟨r, hr, hn⟩ := decomp m he hh hd
-  rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, _, ty, kids, rfl, ha, hac, hty, hall⟩ | ⟨ty, nm, fe, rfl⟩ |
+  rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, _, ty, kids, rfl, ha, hac, hty, hva, hall⟩ | ⟨ty, nm, fe, rfl⟩ |
     ⟨n, ty, kids, rfl, hall, hin⟩
   · obtain ⟨e', hp⟩ := hr r''
     obtain ⟨_, hp⟩ := hp.plugRed
@@ -800,7 +888,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
     · obtain ⟨l, s, hc⟩ := hc
       exact ⟨_, _, .call hx hc (by simpa using hrmw)⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
-      exact ⟨_, _, .callUB hp (not_fltCallOut ha hty) (not_vaCallOut hV)
+      exact ⟨_, _, .callUB hp (not_fltCallOut ha hty) (not_vaCallOut hR hF hT hva)
         ⟨Or.inl ⟨aggsLaidOut_args hac, extVarAggs_args hac, intVolAgg_none hP, intAtomicCplx_none hPA⟩, intEnumCall_none hPE⟩ hall hc (by simpa using hrmw)⟩
   · obtain ⟨e', hp⟩ := hr (.hole [])
     exact ⟨_, _, .trap hx hp⟩

@@ -2,7 +2,7 @@
    access to a structure member holding a function pointer, through a
    pointer to the structure, in a function placed before any object of
    the structure type is defined (F3a refused this member access,
-   slice.member; Slice.fnPtrMemberOk lifts it). */
+   slice.member; F3b-i lifts it). */
 typedef int (*F)(int);
 struct S { F handlers[2]; };
 static int run(struct S *q) { return q->handlers[1](1); }

@@ -19,10 +19,9 @@ Build-time tests, on C sources parsed and elaborated by the frontend
 * the source predicates: a unit outside the slice or with a
   function of 23 parameters is rejected with its reasons (`Slice`,
   `Bounds`);
-* every program of `tests/intake/accept` satisfies `Typed` and lowers
-  to a well-formed unit
-  (`Lc.Ok`) whose symbols are the C semantics' (`C.unitSyms`), and every
-  program of `tests/intake/reject` is rejected.
+* the intake corpus (`tests/intake/accept` and `tests/intake/reject`)
+  is checked in `SliceCorpusTests`, a module of a fixture library
+  (lakefile.toml).
 
 Owner: lane A.
 -/
@@ -80,7 +79,7 @@ def Instr.tag : Instr → String
   | .ptrToInt .. => "ptrToInt"
   | .intToPtr .. => "intToPtr"
   | .ptrTruth .. => "ptrTruth"
-  | .copy _ _ n => s!"copy {n}"
+  | .copy _ _ n pad => s!"copy {n}{if pad.isEmpty then "" else s!" pad {pad}"}"
   | .call _ (.direct f) _ args => s!"call {f.name}/{args.length}"
   | .call .. => "call indirect"
   | .farith _ op _ _ => s!"farith {reprStr op}"
@@ -89,6 +88,10 @@ def Instr.tag : Instr → String
   | .vstore (t := t) .. => s!"vstore {reprStr t}"
   | .ptrAddDyn _ _ _ sub _ => s!"ptrAddDyn {sub}"
   | .ptrDiffDyn .. => "ptrDiffDyn"
+  | .aload (t := t) .. => s!"aload {reprStr t}"
+  | .astore (t := t) .. => s!"astore {reprStr t}"
+  | .armw (t := t) op .. => s!"armw {reprStr op} {reprStr t}"
+  | .afence o => s!"afence {reprStr o}"
 
 def tags : Lc.Stmt → List String
   | .skip => []
@@ -371,16 +374,16 @@ System V AMD64 ABI §3.1.2). -/
   | .ok u => u.funcs.map (fun fn => (fn.params.map (·.1), fn.slots.map fun d => (d.id, d.size, d.align)))
   | .error _ => []) = [([0, 1], [(0, 4, 4), (1, 8, 8), (2, 20, 16), (3, 8, 8)])]
 
-/- A `const` object (outside the slice, but lowered): its slot is
-read-only, as the C semantics' `localKind` makes its block, and its
-initialiser is an `init` (`Mem.Initialise`, which a read-only object
-admits), not a `store`; a `const` parameter's slot is read-only too, and
-the other objects' slots writable. -/
+/- A `const` object (outside the slice, but lowered): its slot keeps its
+`const` declared type, which makes its block's bits read-only as the C
+semantics' (`C.Block.ConstAt`), and its initialiser is an `init`
+(`Mem.Initialise`, which a `const` object admits), not a `store`; a
+`const` parameter's slot is `const` too, and the other objects' are not. -/
 #guard (match parse "int f(const int p, int q) { const int c = p; int d = c; const int a[2] = {1}; return d; }" with
   | .ok prog => match Lower.unit Target.x86_64_linux prog with
-    | .ok u => u.funcs.map fun fn => fn.slots.map fun d => (d.id, d.writable)
+    | .ok u => u.funcs.map fun fn => fn.slots.map fun d => (d.id, C.constObj d.type)
     | .error _ => []
-  | .error _ => []) = [[(0, false), (1, true), (2, false), (3, true), (4, false)]]
+  | .error _ => []) = [[(0, true), (1, false), (2, true), (3, false), (4, true)]]
 #guard bodyTagsAny "int f(void) { const int c = 1; return c; }" "f" =
   ["scope [0]", "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
    "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ret value", "end"]
@@ -491,7 +494,7 @@ def setConst (v : Int) : Ast.Expr → Ast.Expr
 /-- An "integer" conversion (here an assignment conversion) applied to
 the returned value, of the same type. -/
 def wrapAssign : Ast.Expr → Ast.Expr
-  | e@(.mk _ ty c l) => .mk (.conv .assign e false false) ty c l
+  | e@(.mk _ ty c l) => .mk (.conv .assign e false false []) ty c l
 
 -- Integer conversions convert integers only, not pointers.
 #guard typedAfter "int f(int x) { return x; }" (onBody (onRet wrapAssign)) = some true
@@ -506,7 +509,7 @@ def innerLocal : Ast.Stmt → Option String
 def retInner (p : Ast.Program) : Ast.Program :=
   onBody (fun s => match innerLocal s with
     | some x => onRet (fun
-        | .mk (.conv k (.mk (.var (.local _)) t c l) false false) ty c' l' => .mk (.conv k (.mk (.var (.local x)) t c l) false false) ty c' l'
+        | .mk (.conv k (.mk (.var (.local _)) t c l) false false _) ty c' l' => .mk (.conv k (.mk (.var (.local x)) t c l) false false []) ty c' l'
         | e => e) s
     | none => s) p
 
@@ -527,62 +530,25 @@ def retInner (p : Ast.Program) : Ast.Program :=
 def cSyms (p : Ast.Program) : List (String × Bool) :=
   (C.unitSyms 0 p).map fun s => (s.name, s.unit.isSome)
 
-/-- The fixtures the driver's frontend profile refuses whose tree, elaborated
-without it, is in the slice. -/
-def profileOnly : List String := ["/atomic-lock-free.c", "/atomic-struct.c"]
+/-- Whether `src` has a line that is a preprocessing directive: past
+blanks, a `#`, then blanks and a letter (the directive's name). A line
+marker (`# 1 "f.h" 1 3`), which preprocessed text keeps, is not one,
+nor a comment line that starts with an issue number (`#808)`). -/
+def hasDirective (src : String) : Bool :=
+  (src.splitOn "\n").any fun l =>
+    match l.toList.dropWhile Char.isWhitespace with
+    | '#' :: rest => match rest.dropWhile (fun c => c == ' ' || c == '\t') with
+      | c :: _ => c.isAlpha
+      | [] => false
+    | _ => false
 
-/-- Lower every accepted program (well formed, with the C symbols) and
-reject every rejected one but `profileOnly`'s; an exception fails the
-build. -/
-def checkSlice : IO PUnit := do
-  let dir : System.FilePath := "tests/intake"
-  for (sub, accept) in [("accept", true), ("reject", false)] do
-    let files ← (dir / sub).readDir
-    let cs := files.filter (·.path.extension == some "c")
-    if cs.isEmpty then throw (IO.userError s!"no C files in {dir / sub}")
-    for f in cs do
-      let src ← IO.FS.readFile f.path
-      -- `parse` reads the text without a preprocessor: a program that
-      -- includes a header is the driver's test (`tests/run.sh`).
-      if (src.splitOn "#include").length > 1 then continue
-      -- So is a program the driver refuses on the syntax tree, before the
-      -- intake (`Driver.alignedMemberAt`).
-      if (src.splitOn "expect: slice.member-align").length > 1 then continue
-      -- A rejection the driver makes before elaboration is not the
-      -- intake's (`Driver/CaseRange.lean`: the frontend drops the label,
-      -- so the elaborated program is in the slice).
-      if !accept && (src.splitOn "expect: slice.case-range").length > 1 then continue
-      -- Nor one the driver makes from the source tokens, of an attribute
-      -- that the frontend discards (`Driver/PlacementAttr.lean`): the
-      -- elaborated program no longer shows it, so lowering cannot check
-      -- the expected diagnostic, which the driver's harness does.
-      if !accept && (src.splitOn "expect: slice.placement-attribute").length > 1 then continue
-      -- Nor one the driver's frontend profile refuses during elaboration,
-      -- before the slice check, whose unprofiled tree is in the slice
-      -- (`Driver/Frontend.lean`, `frontendProfile`: a folded
-      -- `__atomic_is_lock_free` is in the slice once elaborated, and so
-      -- is atomic-struct.c's tree, whose one `_Atomic` is an unused
-      -- external declaration that the slice check does not see). The
-      -- other profile fixtures that reach `parse` (no `#include`) and
-      -- elaborate are still checked to be rejected.
-      if !accept && profileOnly.any (f.path.toString.endsWith ·) then continue
-      match parse src with
-      | .error e =>
-        -- A program the frontend rejects is not a test of the lowering.
-        if accept then throw (IO.userError s!"{f.path}: {e}")
-      | .ok p₀ =>
-        -- Pruned with no system header (see `Slice.prune`).
-        let p := Frontend.Slice.prune (fun _ => false) p₀
-        match lower p, accept with
-        | .ok u, true =>
-          unless Frontend.Typed p do throw (IO.userError s!"{f.path}: not Typed")
-          unless Lc.Ok u do throw (IO.userError s!"{f.path}: lowered to a unit that is not Lc.Ok")
-          unless u.syms.map (fun r => (r.name, r.internal)) == cSyms p do
-            throw (IO.userError s!"{f.path}: the lowered symbols are not the C semantics' symbols")
-        | .error e, true => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
-        | .ok _, false => throw (IO.userError s!"{f.path}: lowered, but outside the slice")
-        | .error (.rejected _), false => pure ()
-        | .error e, false => throw (IO.userError s!"{f.path}: not rejected: {reprStr e}")
+/-- The C files under `dir`, at any depth, sorted by path: the files
+lakefile.toml's `input_dir` of `dir` hashes (`System.FilePath.walkDir`,
+filtered on the extension `c`; issue #1109): the same set of files, so
+that a reader's trace has every file it reads. -/
+def cFilesUnder (dir : System.FilePath) : IO (Array System.FilePath) := do
+  let ps ← (← dir.walkDir).filterM fun p => return p.extension == some "c" && !(← p.isDir)
+  return ps.qsort (toString · < toString ·)
 
 /-! ### A null pointer constant of pointer type -/
 
@@ -593,13 +559,13 @@ def pos0 : SrcPos := ⟨"t.c", 0, 0, 0⟩
 
 /-- The local pointer `p` (slot 0), read. -/
 def readP : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "p")) intPtrTy .lvalue pos0) false false) intPtrTy .rvalue pos0
+  .mk (.conv .lvalue (.mk (.var (.local "p")) intPtrTy .lvalue pos0) false false []) intPtrTy .rvalue pos0
 
 def ctxP : Lower.ECtx := { T := Target.x86_64_linux, P := default, slotOf := fun x => if x = "p" then some 0 else none }
 
 /-- The value of `nullToPointer` of an expression, as the lowering gives it. -/
 def nullOf (e : Ast.Expr) : Option String :=
-  match ((Lower.rvalue ctxP (.mk (.conv .nullToPointer e false false) intPtrTy .rvalue pos0)).run {}) with
+  match ((Lower.rvalue ctxP (.mk (.conv .nullToPointer e false false []) intPtrTy .rvalue pos0)).run {}) with
   | .ok (some ⟨.ptr, .null⟩, _) => some "null"
   | .ok (some ⟨.ptr, .temp x⟩, _) => some s!"temp {x.idx}"
   | _ => none
@@ -627,11 +593,11 @@ def ctxPv : Frontend.Typed.Ctx :=
   { P := default, vars := [{ name := "p", type := intPtrTy, align := 8, loc := pos0 }] }
 
 /-- `(void)p`. -/
-def voidP : Ast.Expr := .mk (.conv .toVoid readP false false) voidTy .rvalue pos0
+def voidP : Ast.Expr := .mk (.conv .toVoid readP false false []) voidTy .rvalue pos0
 
 def condV (a b : Ast.Expr) : Ast.Expr := .mk (.cond readP a b) voidTy .rvalue pos0
 def commaV (b : Ast.Expr) : Ast.Expr := .mk (.comma readP b) voidTy .rvalue pos0
-def nullP (e : Ast.Expr) : Ast.Expr := .mk (.conv .nullToPointer e false false) intPtrTy .rvalue pos0
+def nullP (e : Ast.Expr) : Ast.Expr := .mk (.conv .nullToPointer e false false []) intPtrTy .rvalue pos0
 
 def typed (e : Ast.Expr) : Bool := Frontend.Typed.expr ctxPv e
 
@@ -712,7 +678,7 @@ def ctxXY : Frontend.Typed.Ctx :=
 and `c₂` (back). -/
 def compoundXY (op : Ast.ArithOp) (c₁ c₂ : Ast.ConvKind) : Ast.Expr :=
   .mk (.compoundAssign op (.signed 32) (.mk (.var (.local "x")) intTy .lvalue pos0)
-    (.mk (.conv .lvalue (.mk (.var (.local "y")) intTy .lvalue pos0) false false) intTy .rvalue pos0) intTy c₁ c₂ false)
+    (.mk (.conv .lvalue (.mk (.var (.local "y")) intTy .lvalue pos0) false false []) intTy .rvalue pos0) intTy c₁ c₂ false)
     intTy .rvalue pos0
 
 def compoundTyped (op : Ast.ArithOp) (c₁ c₂ : Ast.ConvKind) : Bool :=
@@ -731,16 +697,15 @@ theorem typed_compound_conv :
 -- The frontend's compound assignments are `Typed`.
 #guard typedAfter "void f(int x, int y) { x += y; x <<= y; x %= y; }" id = some true
 
-#eval checkSlice
 
 /-! ### `const` objects
 
-A `const` object's block is read-only in the C semantics (`localKind`),
-and its initialiser is an initialisation (`Mem.Initialise`), which a
-read-only object admits. The lowering declares its slot read-only
-(`SlotDecl.writable`, so that `AllocSlots` allocates the same kind of
-block) and lowers its initialiser to an `init`, not a `store` (which
-would be undefined on a read-only object). -/
+A `const` object's block is read-only in the C semantics by its declared
+type (`C.Block.ConstAt`), and its initialiser is an initialisation
+(`Mem.Initialise`), which a `const` object admits. The lowering gives its
+slot the object's type (`SlotDecl.type`, so that `AllocSlots` allocates
+the same block) and lowers its initialiser to an `init`, not a `store`
+(which would be undefined on a `const` object). -/
 
 def cintTy : Ast.QualType := .mk (.int .int) { const := true } none
 
@@ -764,9 +729,9 @@ def writes : Lc.Stmt → List Bool
 
 theorem lower_const_local :
     (match Lower.func Target.x86_64_linux default constFn constBody with
-      | .ok fn => (fn.slots.map (·.writable), writes fn.body)
-      | .error _ => ([], [])) = ([false, true], [true]) := by
-  decide
+      | .ok fn => (fn.slots.map (C.constObj ·.type), writes fn.body)
+      | .error _ => ([], [])) = ([true, false], [true]) := by
+  decide +kernel
 
 /-! ### A result that is a function pointer
 
@@ -788,7 +753,7 @@ def lowers (f : Ast.FunctionDecl) : Option Bool :=
 theorem lower_fnptr_ret :
     (lowers (retPtrFn (.mk (.function (.mk intTy [] false true)) {} none)), lowers (retPtrFn intTy)) =
       (some true, some false) := by
-  decide
+  decide +kernel
 
 /-! ### Builtins (milestone 4)
 
@@ -840,6 +805,15 @@ are rejected. -/
 #guard (bodyTags "void f(char *p, char *q) { for (__builtin_memcpy(p, q, 5); 0;) ; }" "f").filter
   (·.startsWith "copy") = ["copy 5"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, -1); }" = ["slice.expr"]
+-- A structure assignment's copy carries the structure's padding offsets
+-- (`Compile.aggPad`), which the copy zeroes; `__builtin_memcpy`'s none.
+#guard (bodyTags "struct s { char c; int a; } x, y; void f(void) { x = y; }" "f").filter
+  (·.startsWith "copy") = ["copy 8 pad [1, 2, 3]"]
+#guard (bodyTags "struct s { char c; int a; }; void f(struct s *p) { *p = *p; }" "f").filter
+  (·.startsWith "copy") = ["copy 8 pad [1, 2, 3]"]
+#guard (bodyTags "struct s { double d; unsigned char a[4081]; } x, y; void f(void) { x = y; }" "f").filter
+  (·.startsWith "copy") = ["copy 4096 pad [4089, 4090, 4091, 4092, 4093, 4094, 4095]"]
+#guard rejections "struct s { double d; unsigned char a[4081]; } x, y; void f(void) { x = y; }" = []
 #guard (rejections "void f(void *p, char *q) { __builtin_memcpy(p, q, 1); }").contains "slice.expr"
 -- A `void *` source is converted to `const void *`, and accepted.
 #guard (bodyTags "void f(char *p, void *q) { __builtin_memcpy(p, q, 1); }" "f").filter
@@ -930,7 +904,7 @@ def ctxOvf : Frontend.Typed.Ctx :=
 
 /-- The value of the pointer `x` of type `t`. -/
 def readQ (x : String) (t : Ast.QualType) : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue pos0) false false) t .rvalue pos0
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue pos0) false false []) t .rvalue pos0
 
 -- The object of an overflow-checking builtin is of an unqualified
 -- integer type of the slice other than `_Bool`: `int *` is `Typed`, but
@@ -960,7 +934,7 @@ theorem lower_trap :
     (match Lower.func Target.x86_64_linux default trapFn trapBody with
       | .ok fn => (tags fn.body).contains "trap"
       | .error _ => false) = true := by
-  decide
+  decide +kernel
 
 /-! ### The lowered byte swaps and bit counts
 
@@ -1069,13 +1043,38 @@ theorem typed_loop_conds :
     (stmtOk (.doWhile .null readP), stmtOk (.doWhile .null voidP)) = (true, false) ∧
     (stmtOk (.for (some readP) (some voidP) .null .none), stmtOk (.for (some voidP) none .null .none),
       stmtOk (.for none none .null .none)) = (true, false, true) := by
-  decide
+  decide +kernel
 
 theorem typed_loop_parts :
     (stmtOk (.doWhile (.expr (nullP voidP)) readP), stmtOk (.doWhile .null (nullP voidP)),
+      stmtOk (.for (some (nullP voidP)) none .null .none),
       stmtOk (.for none (some (nullP voidP)) .null .none), stmtOk (.for none none (.expr (nullP voidP)) .none)) =
-      (false, false, false, false) := by
-  decide
+      (false, false, false, false, false) := by
+  decide +kernel
+
+/-- `stmtOk` with `floats`, the arms `Typed.check` uses. -/
+def stmtOkF (s : Ast.Stmt) : Bool := Frontend.Typed.stmt ctxPv intTy s true
+
+/-- `1.0`, a floating condition (C17 6.2.5p21, 6.8.5p2). -/
+def oneF : Ast.Expr := .mk (.floatConst (.binary64 0x3FF0000000000000)) (.mk (.float .double) {} none) .rvalue pos0
+
+theorem typed_loop_conds_flt :
+    (stmtOkF (.doWhile .null readP), stmtOkF (.doWhile .null oneF), stmtOkF (.doWhile .null voidP)) =
+      (true, true, false) ∧
+    (stmtOkF (.for (some readP) (some voidP) .null .none), stmtOkF (.for (some oneF) none .null .none),
+      stmtOkF (.for (some voidP) none .null .none), stmtOkF (.for none none .null .none)) =
+      (true, true, false, true) := by
+  decide +kernel
+
+theorem typed_loop_parts_flt :
+    (stmtOkF (.doWhile (.expr (nullP voidP)) readP), stmtOkF (.doWhile .null (nullP voidP)),
+      stmtOkF (.for (some (nullP voidP)) none .null .none),
+      stmtOkF (.for none (some (nullP voidP)) .null .none), stmtOkF (.for none none (.expr (nullP voidP)) .none)) =
+      (false, false, false, false, false) ∧
+    -- A floating body and step are typed with floats too.
+    (stmtOkF (.doWhile (.expr oneF) readP), stmtOkF (.for none (some oneF) .null .none),
+      stmtOkF (.for none none (.expr oneF) .none)) = (true, true, true) := by
+  decide +kernel
 
 theorem typed_jumps :
     (Frontend.Typed.jumps false false .break, Frontend.Typed.jumps false false .continue,
@@ -1126,7 +1125,7 @@ theorem typed_switch :
         .case 2147483648 2147483648 .null])),
       stmtOk (.switch zeroL (.switch zeroC (.case 2147483648 2147483648 .null)))) =
       (false, true, false, false) := by
-  decide
+  decide +kernel
 
 /-- A bit-field width type (`IntKind.bits`, the frontend's type of a
 bit-field member read) is no operand type of a byte swap or bit count,
@@ -1153,7 +1152,7 @@ theorem typed_labels :
       (true, false, false, true) ∧
     (stmtOk (.label "L" .null), stmtOk (.label "L" (.expr (nullP voidP))), stmtOk (.goto "L")) =
       (true, false, true) := by
-  decide
+  decide +kernel
 
 /-- The condition, the step and the body of a loop are scoped
 (`Typed.stmtScoped`), also the body alone of a `do` loop with a
@@ -1166,7 +1165,7 @@ theorem typed_loop_scoped :
       Frontend.Typed.stmtScoped [] (.doWhile .null zeroC),
       Frontend.Typed.stmtScoped ["p"] (.for (some readP) (some readP) (.doWhile (.expr readP) readP) .none)) =
       (false, false, false, false, false, true, true) := by
-  decide
+  decide +kernel
 
 /-- `int f(void) { body }`. -/
 def jumpBody (body : Ast.Stmt) : Ast.FunctionBody := { params := #[], locals := #[], body }
@@ -1175,7 +1174,7 @@ theorem typed_func_jumps :
     (Frontend.Typed.func Target.x86_64_linux default constFn (jumpBody (.block #[] #[.break])),
       Frontend.Typed.func Target.x86_64_linux default constFn (jumpBody (.for none none (.block #[] #[.break]) .none))) =
       (false, true) := by
-  decide
+  decide +kernel
 
 /-! ### The unit's declarations
 
@@ -1225,7 +1224,7 @@ theorem lower_const_decl :
   decide
 
 /-- Only a `const` object is read-only: the frontend's placement flag on a
-definition whose type is not `const` (writable in C, `C.objKind`) is
+definition whose type is not `const` (writable in C: no bit of it is `C.ConstAt`) is
 ignored, so the object is not placed in `.rodata`; on a `const`
 definition it is kept. -/
 theorem lower_readonly_nonconst :
@@ -1235,6 +1234,33 @@ theorem lower_readonly_nonconst :
         (·.readOnly)) =
       (some false, some true) := by
   decide
+
+/-- `struct { enum E e; }`, whose member's size `objSize` does not give,
+so that `Compile.constCovered` cannot find a leaf for its bits, and
+`struct { int i; }`, which it covers. -/
+def enumStruct : Ast.Composite :=
+  { tag := none, isUnion := false,
+    members := #[{ name := some "e", type := .mk (.enum 0) {} none, offset := 0, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def intStruct : Ast.Composite :=
+  { tag := none, isUnion := false,
+    members := #[{ name := some "i", type := intTy, offset := 0, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+/-- A `const` definition the frontend places read-only keeps the flag
+only when `Compile.constCovered` finds every bit of it `const`: `const
+struct { enum E e; }` is lowered writable, `const struct { int i; }`
+read-only. -/
+theorem lower_readonly_covered :
+    ((Lower.global Target.x86_64_linux #[enumStruct]
+        { constDecl .definition (.mk (.composite 0) { const := true } none) with readOnly := true }).toOption.map
+        (·.readOnly),
+      (Lower.global Target.x86_64_linux #[intStruct]
+        { constDecl .definition (.mk (.composite 0) { const := true } none) with readOnly := true }).toOption.map
+        (·.readOnly)) =
+      (some false, some true) := by
+  decide +kernel
 
 /-! ### Globals of positive size
 
@@ -1323,10 +1349,12 @@ theorem align3_rejected_not_internal :
 -- The frontend's units have power-of-two alignments.
 #guard typedAfter "_Alignas(16) int a[1]; int f(void) { return a[0]; }" id = some true
 
-/-! Integration J: a used declaration, and a call's type, are prototyped
-(`Typed.check`, `Typed.funTypeOk`), for `Proof.Lower.decls_proto` and
-`Proof.Common.extSigOK_of_extCallOK`. The frontend's units are
-prototyped; dropping the prototype by hand makes them not `Typed`. -/
+/-! Integration J: a used foreign declaration, and a call's type of a
+foreign function, are prototyped (`Typed.check`, `Typed.funTypeOk`), for
+`Proof.Lower.decls_proto` and `Proof.Common.extSigOK_of_extCallOK`. The
+frontend's units are prototyped there; dropping the prototype by hand
+makes them not `Typed`. (A direct call without a prototype of a static
+K&R definition of the unit is `Typed`, through `Slice.unprotoCallOk`.) -/
 
 def unproto : Ast.FunType → Ast.FunType
   | .mk r ps v _ => .mk r ps v false
@@ -1365,7 +1393,10 @@ theorem typed_decl_variadic :
 
 /-- `Typed.callArity`: a call through `int g(int, ...)` passes at least
 its named argument and at most `Slice.maxCallArgs` in all; a call
-through a non-variadic type passes exactly its parameters. -/
+through a non-variadic prototyped type passes exactly its parameters
+(without a prototype, the call type `Slice.callType` has the arguments'
+types as its parameters, and agreement with the definition is
+`Slice.defType`'s). -/
 theorem typed_callArity :
     let i0 : Ast.Expr := .mk (.intConst 0) intTy .rvalue { file := "t.c", line := 1, col := 1 }
     let va : Ast.FunType := .mk intTy [intTy] true true
@@ -1399,7 +1430,8 @@ theorem typed_funType_proto :
 #guard typedAfter "int g(int); int f(void) { return g(1); }" id = some true
 #guard typedAfter "int g(int); int f(void) { return g(1); }" unprotoDecls = some false
 #guard typedAfter "int g(int); int f(void) { return 1; }" unprotoDecls = some true
--- A call through a type without a prototype is not `Typed`.
+-- A call through a type without a prototype of a foreign function is not
+-- `Typed`.
 #guard typedAfter "int g(int); int f(void) { return g(1); }" (onBody (onRet unprotoCallE)) = some false
 
 /-! StartBlocksPiece: a used declaration has a function type of the slice
@@ -1422,12 +1454,15 @@ theorem typed_usedDecl_slice :
 declaration in the unit (`Typed.calleeCompat`, C17 6.5.2.2p2, p9;
 6.7.6.3p15), so that the lowered direct call has its declaration's
 signature, or, for a variadic declaration, extends its parameters with
-the same result (`Emit.callDeclared`). -/
+the same result (`Emit.callDeclared`); a direct call without a
+prototype of a static K&R definition lowers at its call type
+(`Slice.callType`), compatible with the definition's entry type
+(`Slice.defType`). -/
 
 /-- The callee `g`, decayed, in `int g(void);`'s unit. -/
 def calleeG : Ast.Expr :=
   .mk (.conv .functionDecay (.mk (.var (.global "g")) (.mk (.function (.mk intTy [] false true)) {} none)
-    .lvalue pos0) false false) (.mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none) .rvalue pos0
+    .lvalue pos0) false false []) (.mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none) .rvalue pos0
 
 def ctxG : Frontend.Typed.Ctx := { P := { declsProg with functions := #[protoFn "g"] }, vars := [] }
 
@@ -1442,7 +1477,7 @@ theorem typed_callee_compat :
 /-- A function pointer `fp` of type `int (*)(int)` (fn-ptr F3a), as a value. -/
 def fnPtrTyI : LeanCFrontend.Ast.QualType := .mk (.pointer (.mk (.function (.mk intTy [intTy] false true)) {} none)) {} none
 def calleeFp : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "fp")) fnPtrTyI .lvalue pos0) false false) fnPtrTyI .rvalue
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) fnPtrTyI .lvalue pos0) false false []) fnPtrTyI .rvalue
     pos0
 
 /-- A call through a function pointer (fn-ptr F3a) is through its
@@ -1460,7 +1495,7 @@ theorem typed_fnptr_callee :
 
 /-- The pointer to `int (void)` that `g` decays to. -/
 def fnPtrTyV : LeanCFrontend.Ast.QualType := .mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none
-def convG (dst : Ast.QualType) : Ast.Expr := .mk (.conv .pointerToPointer calleeG false false) dst .rvalue pos0
+def convG (dst : Ast.QualType) : Ast.Expr := .mk (.conv .pointerToPointer calleeG false false []) dst .rvalue pos0
 def addrG (ty : Ast.QualType) : Ast.Expr :=
   .mk (.addrOf (.mk (.var (.global "g")) (.mk (.function (.mk intTy [] false true)) {} none) .lvalue pos0)) ty .rvalue pos0
 
@@ -1483,11 +1518,11 @@ its conversion to a pointer to a function is not, a refusal by type
 converts this null pointer (6.3.2.3p4; of a non-null value it is no C17
 conversion, p1, p8). -/
 def nullV : Ast.Expr :=
-  .mk (.conv .nullToPointer (.mk (.intConst 0) intTy .rvalue pos0) false false)
+  .mk (.conv .nullToPointer (.mk (.intConst 0) intTy .rvalue pos0) false false [])
     (.mk (.pointer (.mk .void {} none)) {} none) .rvalue pos0
 theorem typed_voidptr_to_fnptr :
     (Frontend.Typed.expr ctxG nullV,
-      Frontend.Typed.expr ctxG (.mk (.conv .pointerToPointer nullV false false) fnPtrTyV .rvalue pos0)) =
+      Frontend.Typed.expr ctxG (.mk (.conv .pointerToPointer nullV false false []) fnPtrTyV .rvalue pos0)) =
       (true, false) := by
   decide +kernel
 
@@ -1504,7 +1539,7 @@ value. -/
 def fnPtrTyN (n : Nat) : LeanCFrontend.Ast.QualType :=
   .mk (.pointer (.mk (.function (.mk intTy (List.replicate n intTy) false true)) {} none)) {} none
 def calleeFpN (n : Nat) : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "fp")) (fnPtrTyN n) .lvalue pos0) false false) (fnPtrTyN n) .rvalue
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) (fnPtrTyN n) .lvalue pos0) false false []) (fnPtrTyN n) .rvalue
     pos0
 
 /-- `Typed`'s own bound on a call through a function pointer
@@ -1852,7 +1887,7 @@ comma is refused. -/
 theorem typed_flt_nodes :
     (Frontend.Typed.expr ctxPv (.mk (.comma readP oneD) dblTy .rvalue pos0) true = true ∧
       Frontend.Typed.expr ctxPv (.mk (.comma readP oneD) dblTy .rvalue pos0) = false) ∧
-    Frontend.Typed.expr ctxPv (.mk (.conv .toVoid oneD false false) voidTy .rvalue pos0) true = true := by
+    Frontend.Typed.expr ctxPv (.mk (.conv .toVoid oneD false false []) voidTy .rvalue pos0) true = true := by
   decide
 
 /-- `double f(void) { return 1.0; }`, alone in a unit. -/
@@ -1865,7 +1900,7 @@ def dblUnit : Ast.Program := { (default : Ast.Program) with functions := #[dblFn
 floating result is refused off the floats slice, and accepted by the
 typing facts of the language the compiler accepts. -/
 theorem typed_check_pin : (Frontend.Typed.checkAt false dblUnit, Frontend.Typed.check dblUnit) = (false, true) := by
-  decide
+  decide +kernel
 
 /- Each operand is checked once (`Typed.fltNode`): 40 nested floating
 conditionals check in linear time. -/
@@ -2034,15 +2069,26 @@ def extSigsAny (src : String) (d f : String) : Option (List Sig × List Sig) :=
         ((u.decls.filter (·.name.name == d)).map (·.sig), callSigs fn.body)
     | .error _ => none
 
+/-- `extSigsAny` with the calls' trailing argument types (`Sig.vaTys`)
+dropped, and those types' shapes apart: whether each is a pointer. -/
+def extSigsVa (src : String) (d f : String) : Option (List Sig × List Sig × List (List Bool)) :=
+  (extSigsAny src d f).map fun (ds, cs) =>
+    (ds, cs.map ({ · with vaTys := [] }), cs.map fun s => s.vaTys.map fun | .pointer _ => true | _ => false)
+
 -- A variadic one's: the declaration marks its named parameters, the call
 -- its arguments too, a pointer to a function passed through `...` among
--- them (C17 6.5.2.2p7).
-#guard extSigsAny "typedef int (*FP)(void); FP pick(void *, ...); FP g(void *p, FP f) { return pick(p, f); }" "pick" "g" =
+-- them (C17 6.5.2.2p7); the call records the trailing argument's C type,
+-- a pointer (`Sig.vaTys`, for `IR.VaEntry`).
+#guard extSigsVa "typedef int (*FP)(void); FP pick(void *, ...); FP g(void *p, FP f) { return pick(p, f); }" "pick" "g" =
   some ([{ params := [.ptr], ret := some .ptr, fnParams := [false], fnRet := true }],
-    [{ params := [.ptr, .ptr], ret := some .ptr, fnParams := [false, true], fnRet := true }])
+    [{ params := [.ptr, .ptr], ret := some .ptr, fnParams := [false, true], fnRet := true }], [[true]])
 -- An external function's declaration and its call carry the same marks.
 #guard extSigsAny "typedef int (*FP)(void); FP pick(FP, int *); FP g(FP f, int *p) { return pick(f, p); }" "pick" "g" =
   let s : Sig := { params := [.ptr, .ptr], ret := some .ptr, fnParams := [true, false], fnRet := true }
   some ([s], [s])
+-- A call through a type that is not variadic records no trailing type.
+#guard extSigsVa "int pick(int, int); int g(int a) { return pick(a, a); }" "pick" "g" =
+  let s : Sig := { params := [.cint, .cint], ret := some .cint, fnParams := [false, false] }
+  some ([s], [s], [[]])
 
 end VerifiedCC.IR.Lc.LowerTests

@@ -78,7 +78,7 @@ def helperComp (weak : Bool) (base : Nat) (arity : Nat := 0) : Link.Component wh
 
 def src : String := "void g(void);\nvoid helper(void) { g(); }\n"
 
-def opts : Opts := { unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+def opts : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
 /-- A weak `helper`, which the unit's preempts; `g`; and the
 environment's return label. -/
@@ -353,7 +353,7 @@ theorem two_units : True := by
       | .error e => throw (.error .missing s!"{e}")
     let p1 ← parse src1
     let p2 ← parse src2
-    let units : List (Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, p1), ({ unitTag := "u2", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, p2)]
+    let units : List (Opts × LeanCFrontend.Ast.Program) := [({ debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, p1), ({ debugLines := false, debugPrefixMap := [], unitTag := "u2", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, p2)]
     expectEq (definedNames units, foreignSyms units, writableNames units) (["h", "f", "counter"], ["w"], ["w"])
     expectEq (definedFuns units) ["h", "f"]
     -- The source premise: the units link as C units (`wfCore_sound`).

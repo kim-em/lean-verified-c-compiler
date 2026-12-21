@@ -125,8 +125,13 @@ def check (cert : List Entry) (rs : List Replay) (key : String → String := Sha
     AstRecord.ensure (c.profile == r.profile)
       s!"the image's frozen unit {i}, {r.name}, is compiled under another profile than the certificate's unit {i}"
   return rs.map fun r =>
+    -- `debugLines` is `false`, explicitly: a frozen unit is compiled
+    -- without line rows (`Frozen.compile`), so this is what it was
+    -- compiled with. A future frozen debug setting must carry the
+    -- recorded value here, never a default.
     let o : Compile.Opts :=
-      { unitTag := r.tag, profile := r.profile, codeModel := r.codeModel, hiddenDefault := false, optLevel := r.optLevel }
+      { unitTag := r.tag, profile := r.profile, codeModel := r.codeModel, hiddenDefault := false, optLevel := r.optLevel,
+        debugLines := false, debugPrefixMap := [] }
     (o, r.unit)
 
 end Driver.ImageCert

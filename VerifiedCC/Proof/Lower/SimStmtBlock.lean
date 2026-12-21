@@ -53,7 +53,7 @@ theorem block_run {EM : EMatch} (hS : SettingAt fl ps us) {log i S K a' stk' m' 
   have hk' : LowKAt fl X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
   cases h with
   | @scope _ _ _ _ _ _ σ' m₁ bs ha =>
-    obtain ⟨a₁, hal, hr', hfn, hbd, hu⟩ := allocSlots_allocLocals (L := srcL ps) hok hr hxs hlv ha
+    obtain ⟨a₁, hal, hr', hfn, hbd, hu⟩ := allocSlots_allocLocals (L := srcL ps) hA.declTy hok hr hxs hlv ha
     have hal' := hal.ext m.extDefs
     rw [← hm.eq_withExt] at hal'
     have hA₁ : ActRAt fl ps us P a₁ { a' with slots := σ' } := hA.alloc (by rw [← hX]; exact hr') hfn hbd hu
@@ -65,7 +65,7 @@ theorem block_run {EM : EMatch} (hS : SettingAt fl ps us) {log i S K a' stk' m' 
     rintro ⟨a₁, m₁, bs, hal⟩
     have hal' := hal.ext m'.extDefs
     rw [hm] at hal'
-    obtain ⟨σ', h'⟩ := allocLocals_allocSlots (σ := a'.slots) hal' hok hxs
+    obtain ⟨σ', h'⟩ := allocLocals_allocSlots (σ := a'.slots) hal' hA.declTy hok hxs
     exact hno ⟨σ', _, bs, h'⟩
 
 end VerifiedCC.Proof.Lower

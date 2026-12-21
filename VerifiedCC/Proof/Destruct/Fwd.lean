@@ -72,11 +72,11 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
       rw [tailF_ne_jmp a.fn (by intro e h; cases h), dT_br]
       have hy : ∀ v ∈ y.vregs, v ≠ scratch a.fn := fun v hv => hpos.treg (by simp [Mx.Term.vregs, hv])
       have hx : a'.regs x = a.regs x := hpos.tuses hrg x (by simp [Mx.Term.uses])
-      have hR : (accReserved FL a' stk') = (accReserved FL a stk) := by
-        rw [accReserved_rel hs hstk]
+      have hR : (ordReserved FL a' stk') = (ordReserved FL a stk) := by
+        rw [ordReserved_rel hs hstk]
       cases hst with
       | @br _ _ _ _ _ _ _ _ _ v ρ bt h1 h2 =>
-        have h1' : readOp FL (accReserved FL a' stk') a' m w y = .ok v := by
+        have h1' : readOp FL (ordReserved FL a' stk') a' m w y = .ok v := by
           rw [hR, readOp_agree FL hs hrg _ m w y hy]; exact h1
         have hedge : ∀ j, j < 2 → ∃ ρ' b', takeEdge a' (if (emF a.fn (brEdge j e₁ e₂)).isEmpty
             then ⟨(brEdge j e₁ e₂).target, []⟩ else ⟨splitLabel (splitBase a.fn) l j, []⟩) = some (ρ', b') := by
@@ -124,13 +124,15 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
       exact ⟨_, _, Step.trap⟩
   · -- An instruction.
     rw [dropSelf_cons_false hi, List.cons_append]
-    have hR : (accReserved FL a' stk') = (accReserved FL a stk) := by
+    have hR : (ordReserved FL a' stk') = (ordReserved FL a stk) := by
+      rw [ordReserved_rel hs hstk]
+    have hV : (accReserved FL a' stk') = (accReserved FL a stk) := by
       rw [accReserved_rel hs hstk]
     cases hst with
     | exec h =>
-      have hrel := exec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+      have hrel := exec_agree P FL (R := ordReserved FL a stk) hs m (hpos.uses hrg)
       rw [h] at hrel
-      cases ht : exec P FL (accReserved FL a stk) a' m i with
+      cases ht : exec P FL (ordReserved FL a stk) a' m i with
       | ok p =>
         rcases p with ⟨ρ', m''⟩
         refine ⟨_, _, Step.exec (ρ := ρ') (m' := m'') ?_⟩
@@ -138,31 +140,31 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
       | wrong => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
     | execWrong h =>
-      have hrel := exec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+      have hrel := exec_agree P FL (R := ordReserved FL a stk) hs m (hpos.uses hrg)
       rw [h] at hrel
-      cases ht : exec P FL (accReserved FL a stk) a' m i with
+      cases ht : exec P FL (ordReserved FL a stk) a' m i with
       | wrong =>
         refine ⟨_, _, Step.execWrong ?_⟩
         rw [exec_unit, hR]; exact ht
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
     | vol h =>
-      have hrel := vexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+      have hrel := vexec_agree P FL (R := accReserved FL a stk) (Ro := ordReserved FL a stk) hs m (hpos.uses hrg)
       rw [h] at hrel
-      cases ht : vexec P FL (accReserved FL a stk) a' m i with
+      cases ht : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a' m i with
       | ok p =>
         rcases p with ⟨ev', ρ', m''⟩
         refine ⟨_, _, Step.vol (ev := ev') (ρ := ρ') (m' := m'') ?_⟩
-        rw [vexec_unit, hR]; exact ht
+        rw [vexec_unit, hV, hR]; exact ht
       | wrong => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
     | volWrong h =>
-      have hrel := vexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+      have hrel := vexec_agree P FL (R := accReserved FL a stk) (Ro := ordReserved FL a stk) hs m (hpos.uses hrg)
       rw [h] at hrel
-      cases ht : vexec P FL (accReserved FL a stk) a' m i with
+      cases ht : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a' m i with
       | wrong =>
         refine ⟨_, _, Step.volWrong ?_⟩
-        rw [vexec_unit, hR]; exact ht
+        rw [vexec_unit, hV, hR]; exact ht
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
     | callInt h1 h2 h3 h4 h5 h6 =>

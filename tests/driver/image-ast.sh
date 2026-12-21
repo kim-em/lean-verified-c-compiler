@@ -20,8 +20,22 @@ case $cc in /*) ;; *) cc=$(cd "$(dirname "$cc")" && pwd)/$(basename "$cc") ;; es
 case $fx in /*) ;; *) fx=$(cd "$(dirname "$fx")" && pwd)/$(basename "$fx") ;; esac
 rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0
-pass() { passes=$((passes+1)); echo "PASS $1"; }
-fail() { fails=$((fails+1)); echo "FAIL $1"; }
+# The completion trailer tests/run.sh checks (#773): each result line adds
+# a byte to this file (from a subshell too), and the last line printed is
+# "image-ast: N results", N the number of result lines (each one line: a
+# message's newlines become spaces).
+# Absolute (the harness may cd), and resolved before the counter is opened
+# (an unresolved OUTDIR is the failure, not a counter at /.results.count).
+# A newline in it is refused (command substitution would drop a trailing one).
+case $out in *$'\n'*) echo "FAIL refusing an output directory with a newline"; exit 2 ;; esac
+rdir=$(CDPATH= cd -- "$out" && pwd) && [ -d "$rdir" ] || { echo "FAIL cannot create or resolve the output directory $out"; exit 2; }
+results="$rdir/.results.count"; : > "$results" || { echo "FAIL cannot create $results"; exit 2; }
+# tally: one byte for a result; a counter that cannot be written is a
+# failure, reported (the trailer then disagrees with the result lines).
+tally() { printf . >> "$results" || { fails=$((fails+1)); echo "FAIL the result counter $results cannot be written"; }; }
+pass() { tally; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
+fail() { tally; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
+skip() { tally; printf 'SKIP %s\n' "${1//$'\n'/ }"; }
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 py() { python3 -I -X utf8 -c "$@"; }
 cd "$out" || exit 2
@@ -532,13 +546,16 @@ if unit lp a.c pkg la.o && unit lp b.c pkg lb1.o -O1 && member lb1.o.vcc.json co
       && pass "check: an image of a level-sensitive -O1 frozen unit is replayed at O1 and is the certificate's" || fail "check: level-sensitive -O1: $(tail -2 lk17.log)"
   else fail "setup: ld cannot link la.o lb1.o"; fi
 else fail "setup: lb1.o at -O1: $(tail -2 lb1.o.log lb1.o.fx.log)"; fi
-# An AST record of an earlier version (3), otherwise valid, is refused by
-# version in both the image check and the checked link.
-py 'import sys; s=open(sys.argv[1]).read(); assert "\"version\":4," in s; open(sys.argv[2],"w").write(s.replace("\"version\":4,", "\"version\":3,", 1))' b.o.vcc.json bv3.json || fail "setup: bv3.json"
-refused "check: a version-3 AST record is refused" "another version" lk18.log \
-  "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=bv3.json
-refused "driver: a version-3 AST record is refused" "another version" lk19.log \
-  "$cc" -nostdlib a.o b.o -o lk19 $(fr a.o.vcc.json bv3.json)
+# An AST record of an earlier version (5, before the debug prefix maps),
+# otherwise valid, is refused by version in both the image check and the
+# checked link.
+py 'import sys; s=open(sys.argv[1]).read(); assert "\"version\":6," in s; open(sys.argv[2],"w").write(s.replace("\"version\":6,", "\"version\":5,", 1))' b.o.vcc.json bv5.json || fail "setup: bv5.json"
+refused "check: a version-5 AST record is refused" "another version" lk18.log \
+  "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=bv5.json
+refused "driver: a version-5 AST record is refused" "another version" lk19.log \
+  "$cc" -nostdlib a.o b.o -o lk19 $(fr a.o.vcc.json bv5.json)
 
 echo "image-ast: $passes passed, $fails failed"
+wc -c < "$results" > /dev/null || { echo "FAIL the result counter $results cannot be read"; exit 2; }
+echo "image-ast: $(wc -c < "$results" | tr -d ' ') results"
 [ "$fails" -eq 0 ]

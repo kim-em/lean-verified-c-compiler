@@ -58,7 +58,7 @@ def idx (f : Func) : Term → Nat
 on stack `stk` and memory `m`. -/
 def Takes (FL : Bridge.FlatLayout) (a : Act) (stk : List Frame) (m : FMem) : Term → Edge → Prop
   | .jmp e, e' => e' = e
-  | .br w c x y e₁ e₂, e' => ∃ v, readOp FL (accReserved FL a stk) a m w y = .ok v ∧
+  | .br w c x y e₁ e₂, e' => ∃ v, readOp FL (ordReserved FL a stk) a m w y = .ok v ∧
       e' = if c.eval (low w (a.regs x)) (low w v) then e₁ else e₂
   | _, _ => False
 
@@ -194,6 +194,10 @@ theorem envReserved_rel {FL : Bridge.FlatLayout} {stk' stk : List Frame} (h : St
 theorem accReserved_rel {FL : Bridge.FlatLayout} {a' a : Act} {stk' stk : List Frame} (hs : Same a' a)
     (h : StkRel stk' stk) : accReserved FL a' stk' = accReserved FL a stk := by
   funext x; simp only [accReserved, hs.reserved, stkReserved_rel h, pendSps_rel h, hs.heap]
+
+theorem ordReserved_rel {FL : Bridge.FlatLayout} {a' a : Act} {stk' stk : List Frame} (hs : Same a' a)
+    (h : StkRel stk' stk) : ordReserved FL a' stk' = ordReserved FL a stk := by
+  funext x; simp only [ordReserved, accReserved_rel hs h]
 
 theorem snapAt_rel {FL : Bridge.FlatLayout} {stk' stk : List Frame} (h : StkRel stk' stk) (sp : Nat) (hp : Bridge.Flat.Heap)
     (m : FMem) (sn : C.Snapshot) : SnapAt FL (.windows FL) stk' sp hp m sn = SnapAt FL (.windows FL) stk sp hp m sn := by
