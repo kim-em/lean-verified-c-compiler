@@ -70,12 +70,15 @@ theorem global_label_mem {o : Opts} {u : Mx.Unit} {obj : Obj} (h : emit o u al =
   rw [(emit_ok_eq h).2.1, List.mem_flatMap]
   exact ⟨s, hs, by simp [hd, List.filterMap_append]⟩
 
-/-- A label of a unit's object is among its component's linked labels. -/
+/-- A label of a unit's object that its component does not lose is
+among its component's linked labels. -/
 theorem objLabel_comp {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
-    {u : Nat} {o : Obj} (ho : objs[u]? = some o) (hstrong : ∀ d ∈ o.defs, d.weak = false) {l : Kraken.Label}
+    {u : Nat} {o : Obj} (ho : objs[u]? = some o) {l : Kraken.Label}
+    (hk : ∀ b, (compsOf objs bases foreign)[u]? = some (o.component b) →
+      ((o.component b).defs.any (·.name == l) && Link.preempted (compsOf objs bases foreign) u l) = false)
     (hl : l ∈ o.labels) :
     ∃ c, (compsOf objs bases foreign)[u]? = some c ∧ l ∈ compLabels (compsOf objs bases foreign) (c, u) := by
   obtain ⟨b, hbu, hc⟩ := comps_get (foreign := foreign) hb ho
@@ -90,21 +93,25 @@ theorem objLabel_comp {objs : List Obj} {bases : List (List Nat)}
     exact ⟨(o.sections[j], b[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
   simp only [compLabels, List.mem_flatMap, List.mem_map]
   refine ⟨_, ⟨p, hpc, rfl⟩, ?_⟩
-  rw [erase_emitted hL hc hstrong]
-  exact hls
+  show l ∈ dirLabels (Link.erase _ u p _).dirs
+  rw [erase_dirs]
+  exact mem_dirLabels_erase (hk b hc) hls
 
-/-- **A label of two units' objects is of one unit** (the link's
-duplicate-label check). -/
+/-- **A label of two units' objects that neither loses is of one unit**
+(the link's duplicate-label check). -/
 theorem objLabel_unit {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
     (hwf : L.wfErrors = [])
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
-    {u u' : Nat} {o o' : Obj} (ho : objs[u]? = some o) (ho' : objs[u']? = some o')
-    (hs : ∀ d ∈ o.defs, d.weak = false) (hs' : ∀ d ∈ o'.defs, d.weak = false) {l : Kraken.Label}
+    {u u' : Nat} {o o' : Obj} (ho : objs[u]? = some o) (ho' : objs[u']? = some o') {l : Kraken.Label}
+    (hk : ∀ b, (compsOf objs bases foreign)[u]? = some (o.component b) →
+      ((o.component b).defs.any (·.name == l) && Link.preempted (compsOf objs bases foreign) u l) = false)
+    (hk' : ∀ b, (compsOf objs bases foreign)[u']? = some (o'.component b) →
+      ((o'.component b).defs.any (·.name == l) && Link.preempted (compsOf objs bases foreign) u' l) = false)
     (hl : l ∈ o.labels) (hl' : l ∈ o'.labels) : u = u' := by
-  obtain ⟨c, hc, hx⟩ := objLabel_comp hb hL hbs ho hs hl
-  obtain ⟨c', hc', hy⟩ := objLabel_comp hb hL hbs ho' hs' hl'
+  obtain ⟨c, hc, hx⟩ := objLabel_comp hb hL hbs ho hk hl
+  obtain ⟨c', hc', hy⟩ := objLabel_comp hb hL hbs ho' hk' hl'
   have hm : ∀ {i : Nat} {c : Link.Component}, (compsOf objs bases foreign)[i]? = some c →
       (c, i) ∈ (compsOf objs bases foreign).zipIdx := by
     intro i c h; rw [List.mem_zipIdx_iff_getElem?]; simpa using h
@@ -112,49 +119,31 @@ theorem objLabel_unit {objs : List Obj} {bases : List (List Nat)}
   exact (Prod.mk.inj this).2
 
 /-- **Two defined objects of a unit with one label are one.** -/
-theorem globalLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+theorem globalLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length)
-    (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
-    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {y y' : Lc.Global} (hy : y ∈ un.globals) (hy' : y' ∈ un.globals)
     {items items' : Array LeanCFrontend.Ast.DataItem} (hi : y.init = some items) (hi' : y'.init = some items')
     (heq : symLabel (optsOf os u) y.name = symLabel (optsOf os u) y'.name) : y = y' := by
-  obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
-  obtain ⟨s, hs, hk, -, pre, post, pad, hd, -⟩ := section_of_global (optsOf os u) un al hy hi
-  obtain ⟨s', hs', hk', -, pre', post', pad', hd', -⟩ := section_of_global (optsOf os u) un al hy' hi'
-  have hsE := hs
-  rw [← (emit_ok_eq heo).2.1] at hs hs'
-  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
-  obtain ⟨j', hj', rfl⟩ := List.getElem_of_mem hs'
-  obtain ⟨b, base, -, -, hmem⟩ := our_piece hb hL hbs ho (emit_defs_strong heo) hj
-  obtain ⟨b', base', -, -, hmem'⟩ := our_piece hb hL hbs ho (emit_defs_strong heo) hj'
-  have hx : symLabel (optsOf os u) y.name ∈
-      Link.Piece.labels { foreign := false, kind := o.sections[j].kind, base, dirs := o.sections[j].dirs } := by
-    simp [Link.Piece.labels, hd, List.filterMap_append]
-  have hx' : symLabel (optsOf os u) y.name ∈
-      Link.Piece.labels { foreign := false, kind := o.sections[j'].kind, base := base', dirs := o.sections[j'].dirs } := by
-    rw [heq]; simp [Link.Piece.labels, hd', List.filterMap_append]
-  have hpe := eq_of_nodup_flatMap (wf_labels_nodup hwf) hmem hmem' hx hx'
-  have hk2 : o.sections[j].kind = o.sections[j'].kind := congrArg Link.Piece.kind hpe
-  have hnd : (dirLabels o.sections[j].dirs).Nodup :=
-    (wf_labels_nodup hwf).sublist (sublist_flatMap_of_mem (f := Link.Piece.labels) hmem)
-  have hkt : o.sections[j].kind ≠ .text := by rw [hk]; exact globalKind_ne_text y items
-  have hsub := data_labels (optsOf os u) un al hsE hkt
-  have hm : ∀ {z : Lc.Global} {its : Array LeanCFrontend.Ast.DataItem}, z ∈ un.globals → z.init = some its →
-      globalKind z its = o.sections[j].kind →
-      (z, its, globalKind z its) ∈ (un.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).filter
-        (·.2.2 == o.sections[j].kind) := by
-    intro z its hz hzi hzk
-    exact List.mem_filter.mpr ⟨List.mem_filterMap.mpr ⟨z, hz, by simp [hzi]⟩, by simp [hzk]⟩
-  have := inj_of_nodup_map (hnd.sublist hsub) (hm hy hi hk.symm) (hm hy' hi' (by rw [← hk', hk2])) heq
-  exact (Prod.mk.inj this).1
+  obtain ⟨o, -, heo⟩ := objs_get os ms objs he hl u un hu
+  exact globalLabel_inj_obj heo hy hy' hi hi' heq
 
 /-- `r` is defined by the unit: one of its functions or of its objects
 with an initialiser. -/
 def DefIn (un : Mx.Unit) (r : SymRef) : Prop :=
   (∃ fn ∈ un.funcs, fn.name = r) ∨ ∃ y ∈ un.globals, ∃ items, y.init = some items ∧ y.name = r
+
+/-- `r` is defined by unit `u` and keeps its label in the link `cs`: one
+of its functions, or of its objects with an initialiser that is not a
+common object losing resolution (`Link.preempted`). -/
+def KDefIn (cs : List Link.Component) (o : Opts) (u : Nat) (un : Mx.Unit) (r : SymRef) : Prop :=
+  (∃ fn ∈ un.funcs, fn.name = r) ∨ ∃ y ∈ un.globals, ∃ items, y.init = some items ∧ y.name = r ∧
+    (y.common = true → y.name.internal = false → Link.preempted cs u (symLabel o y.name) = false)
+
+theorem KDefIn.defIn {cs : List Link.Component} {o : Opts} {u : Nat} {un : Mx.Unit} {r : SymRef}
+    (h : KDefIn cs o u un r) : DefIn un r := by
+  rcases h with h | ⟨y, hy, items, hi, hn, -⟩
+  · exact .inl h
+  · exact .inr ⟨y, hy, items, hi, hn⟩
 
 theorem defIn_label_mem {o : Opts} {un : Mx.Unit} {obj : Obj} (h : emit o un al = .ok obj) {r : SymRef}
     (hr : DefIn un r) : symLabel o r ∈ obj.labels := by
@@ -162,7 +151,30 @@ theorem defIn_label_mem {o : Opts} {un : Mx.Unit} {obj : Obj} (h : emit o un al 
   · exact func_label_mem h hf
   · exact global_label_mem h hy hi
 
-/-- **Two definitions with one label are of one symbol.** -/
+/-- A kept definition's label is not erased by its unit's resolution:
+a function's label is in `.text`, where no weak definition is
+(`emit_weak_not_text`). -/
+theorem keep_of_kdefIn {cs : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    (hL : Link.link cs envRet prof = .ok L) {u : Nat} {o : Opts} {un : Mx.Unit} {obj : Obj} {b : List Nat}
+    (heo : emit o un al = .ok obj) (hc : cs[u]? = some (obj.component b)) {r : SymRef} (hr : KDefIn cs o u un r) :
+    ((obj.component b).defs.any (·.name == symLabel o r) && Link.preempted cs u (symLabel o r)) = false := by
+  rcases hr with ⟨fn, hfn, rfl⟩ | ⟨y, hy, items, hi, rfl, hwin⟩
+  · cases hany : (obj.component b).defs.any (·.name == symLabel o fn.name)
+    · rfl
+    · obtain ⟨d, hd, hn⟩ := List.any_eq_true.mp hany
+      have hn' : d.name = symLabel o fn.name := by simpa using hn
+      cases hw : d.weak
+      · have := not_preempted hL hc hd hw
+        rw [hn'] at this; simp [this]
+      · exfalso
+        obtain ⟨s, hs, hk, hsub⟩ := text_labels o un al (List.ne_nil_of_mem hfn)
+        rw [← (emit_ok_eq heo).2.1] at hs
+        obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
+        refine emit_weak_not_text heo hd hw hj hk ?_
+        rw [hn']; exact hsub.subset (List.mem_map_of_mem hfn)
+  · exact keep_of_win hL heo hc hy hi hwin
+
+/-- **Two kept definitions with one label are of one symbol.** -/
 theorem defLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
@@ -171,17 +183,20 @@ theorem defLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
     {u u' : Nat} {un un' : Mx.Unit} (hu : ms[u]? = some un) (hu' : ms[u']? = some un') {r r' : SymRef}
-    (hr : DefIn un r) (hr' : DefIn un' r') (heq : symLabel (optsOf os u) r = symLabel (optsOf os u') r') :
+    (hr : KDefIn (compsOf objs bases foreign) (optsOf os u) u un r)
+    (hr' : KDefIn (compsOf objs bases foreign) (optsOf os u') u' un' r')
+    (heq : symLabel (optsOf os u) r = symLabel (optsOf os u') r') :
     u = u' ∧ r = r' := by
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
   obtain ⟨o', ho', heo'⟩ := objs_get os ms objs he hl u' un' hu'
-  have huu : u = u' := objLabel_unit hb hL hwf hbs ho ho' (emit_defs_strong heo) (emit_defs_strong heo')
-    (defIn_label_mem heo hr) (heq ▸ defIn_label_mem heo' hr')
+  have huu : u = u' := objLabel_unit hb hL hwf hbs ho ho'
+    (fun _ hc => keep_of_kdefIn hL heo hc hr) (fun _ hc => heq ▸ keep_of_kdefIn hL heo' hc hr')
+    (defIn_label_mem heo hr.defIn) (heq ▸ defIn_label_mem heo' hr'.defIn)
   subst huu
   rw [hu] at hu'; cases hu'
   refine ⟨rfl, ?_⟩
-  rcases hr with ⟨fn, hfn, rfl⟩ | ⟨y, hy, items, hi, rfl⟩ <;>
-    rcases hr' with ⟨fn', hfn', rfl⟩ | ⟨y', hy', items', hi', rfl⟩
+  rcases hr with ⟨fn, hfn, rfl⟩ | ⟨y, hy, items, hi, rfl, hw⟩ <;>
+    rcases hr' with ⟨fn', hfn', rfl⟩ | ⟨y', hy', items', hi', rfl, hw'⟩
   · obtain ⟨fi, hfi⟩ := List.getElem?_of_mem hfn
     obtain ⟨fi', hfi'⟩ := List.getElem?_of_mem hfn'
     have hD := funcLabelsDistinct_of he hl hb hL hwf (fun i o b ho hb' => Nat.le_of_eq (hbs i o b ho hb').symm)
@@ -190,29 +205,31 @@ theorem defLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
   · exfalso
     obtain ⟨fi, hfi⟩ := List.getElem?_of_mem hfn
     obtain ⟨p, hp, -, hpk⟩ := func_runIn he hl hb hbs hf hL hwf hu hfi
-    obtain ⟨p', a', hp', -, hpk', -⟩ := global_runIn he hl hb hbs hL hwf hu hy' hi'
+    obtain ⟨p', a', hp', -, hpk', -⟩ := global_runIn he hl hb hbs hL hwf hu hy' hi' hw'
     rw [← heq] at hp'
     exact hpk' (labelRun_piece hwf hp hp' ▸ hpk)
   · exfalso
     obtain ⟨fi, hfi⟩ := List.getElem?_of_mem hfn'
     obtain ⟨p, hp, -, hpk⟩ := func_runIn he hl hb hbs hf hL hwf hu hfi
-    obtain ⟨p', a', hp', -, hpk', -⟩ := global_runIn he hl hb hbs hL hwf hu hy hi
+    obtain ⟨p', a', hp', -, hpk', -⟩ := global_runIn he hl hb hbs hL hwf hu hy hi hw
     rw [heq] at hp'
     exact hpk' (labelRun_piece hwf hp hp' ▸ hpk)
-  · rw [globalLabel_inj he hl hb hbs hL hwf hu hy hy' hi hi' heq]
+  · rw [globalLabel_inj he hl hu hy hy' hi hi' heq]
 
 /-! ## The four kinds of symbol -/
 
 /-- **Where a symbol of the units is**, at address `a` with size `n`:
-(1) an object unit `u` defines, its label starting a run of `n` bytes
-in our non-text piece `p`; (2) a function unit `u` defines, its label
+(1) an object unit `u` defines and keeps (not a common object losing
+resolution in `cs`), its label starting a run of `n` bytes in our
+non-text piece `p`; (2) a function unit `u` defines, its label
 starting a run of a byte in our `.text` piece `p`; (3) a foreign object
 the units declare (`F.objs`, with the declarations' size `n`); (4) a
 foreign function the units declare (`F.extNames`), of size `1`. -/
-def SymClass (os : List Opts) (ms : List Mx.Unit) (L : Link.Linked) (F : Open.Iface) (s : C.Sym) (n a : Nat) :
-    Prop :=
+def SymClass (cs : List Link.Component) (os : List Opts) (ms : List Mx.Unit) (L : Link.Linked) (F : Open.Iface)
+    (s : C.Sym) (n a : Nat) : Prop :=
   (∃ (u : Nat) (un : Mx.Unit) (y : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem) (p : Link.Piece),
       ms[u]? = some un ∧ y ∈ un.globals ∧ y.init = some items ∧ s = Cfg.symOfRef u y.name ∧ n = y.size ∧
+      (y.common = true → y.name.internal = false → Link.preempted cs u (symLabel (optsOf os u) y.name) = false) ∧
       LabelRunIn L (symLabel (optsOf os u) y.name) n p ∧ p.foreign = false ∧ p.kind ≠ .text ∧
       symNat L (symLabel (optsOf os u) y.name) = some a) ∨
   (∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func) (p : Link.Piece),
@@ -265,9 +282,11 @@ theorem comp_ours (hf : ∀ c ∈ foreign, c.foreign = true) (hb : bases.length 
   · rw [List.getElem?_append_left hj, List.getElem?_map] at hc
     have hj' : j < objs.length := by simp at hj; omega
     have hjb : j < bases.length := by omega
-    rw [List.getElem?_zip_eq_some.mpr ⟨List.getElem?_eq_getElem hj', List.getElem?_eq_getElem hjb⟩] at hc
+    have hz : j < (objs.zip bases).length := by simp; omega
+    rw [List.getElem?_eq_getElem hz, List.getElem_zip] at hc
+    simp only [Option.map_some] at hc
     exact ⟨_, _, List.getElem?_eq_getElem hj', List.getElem?_eq_getElem hjb, (Option.some.inj hc).symm⟩
-  · rw [List.getElem?_append_right (by omega)] at hc
+  · rw [List.getElem?_append_right (Nat.le_of_not_lt hj)] at hc
     rw [hf c (List.mem_of_getElem? hc)] at hcf; cases hcf
 
 /-- **The winner of an external common object** of our units is a common
@@ -295,22 +314,20 @@ theorem common_winner (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok ob
   obtain ⟨un', hu'⟩ : ∃ un', ms[j]? = some un' := ⟨_, List.getElem?_eq_getElem hjm⟩
   obtain ⟨o'', ho'', heo'⟩ := objs_get os ms objs he hl j un' hu'
   rw [ho'] at ho''; cases ho''
-  have hyn : y.name = ⟨y.name.name, false⟩ := by cases hyn : y.name; simp_all
+  have hdn : d.name = y.name.name := by rw [hn]; simp [symLabel, hint]
+  have hext : ∀ r r' : SymRef, r.name = r'.name → r.internal = r'.internal → r = r' := by
+    intro r r' h1 h2; cases r; cases r'; simp only at h1 h2; subst h1; subst h2; rfl
   rcases emit_def_cases heo' hwd with ⟨f, hf', hfi, hfn, -, -⟩ | ⟨g, its, hg, hgi, hgint, hgn, hgw, -⟩
   · exfalso
     refine hI.oneKind u j un un' y f.name hu hu' hy (.inr (List.mem_map_of_mem hf')) ?_
-    have hfr : f.name = ⟨f.name.name, false⟩ := by cases hfr : f.name; simp_all
-    rw [hyn, hfr]
-    simp only [Cfg.symOfRef]
-    rw [← hfn, hwn, hn]; simp [symLabel, hint]
-  · have hgr : g.name = ⟨g.name.name, false⟩ := by cases hgr : g.name; simp_all
-    have hname : g.name = y.name := by
-      rw [hgr, hyn]; congr 1; rw [← hgn, hwn, hn]; simp [symLabel, hint]
+    simp only [Cfg.symOfRef, hint, hfi, Bool.false_eq_true, if_false]
+    rw [← hfn, hwn, hdn]
+  · have hname : g.name = y.name := hext _ _ (by rw [← hgn, hwn, hdn]) (by rw [hgint, hint])
     have hgc : g.common = true := hI.commonAgree u j un un' y g hu hu' hy hg
-      (by rw [hname]; simp [Cfg.symOfRef]) (by simp [hi]) (by simp [hgi]) hc
+      (by rw [hname]; simp [Cfg.symOfRef, hint]) (by simp [hi]) (by simp [hgi]) hc
     refine ⟨j, un', g, its, hu', hg, hgi, hname, hgc, ?_⟩
     have : symLabel (optsOf os j) g.name = d.name := by
-      rw [hn, hname]; simp [symLabel, hint]
+      rw [hdn, hname]; simp [symLabel, hint]
     rw [this]; unfold Link.preempted; rw [hwin]; simp
 
 theorem ourObj_class (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
@@ -318,13 +335,37 @@ theorem ourObj_class (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok obj
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {y : Lc.Global} (hy : y ∈ un.globals)
-    {items : Array LeanCFrontend.Ast.DataItem} (hi : y.init = some items) {s : C.Sym} (hs : s = Cfg.symOfRef u y.name) :
-    ∃ a, (Emit.layout L objs st F).symAddr s = some a ∧ SymClass os ms L F s y.size a := by
-  obtain ⟨p, a, hrun, hpf, hpk, ha, -⟩ := global_runIn he hl hb hbs hL hwf hu hy hi
-  refine ⟨a, ?_, .inl ⟨u, un, y, items, p, hu, hy, hi, hs, rfl, hrun, hpf, hpk, ha⟩⟩
+    {items : Array LeanCFrontend.Ast.DataItem} (hi : y.init = some items)
+    (hwin : y.common = true → y.name.internal = false →
+      Link.preempted (compsOf objs bases foreign) u (symLabel (optsOf os u) y.name) = false)
+    {s : C.Sym} (hs : s = Cfg.symOfRef u y.name) :
+    ∃ a, (Emit.layout L objs st F).symAddr s = some a ∧ SymClass (compsOf objs bases foreign) os ms L F s y.size a := by
+  obtain ⟨p, a, hrun, hpf, hpk, ha, -⟩ := global_runIn he hl hb hbs hL hwf hu hy hi hwin
+  refine ⟨a, ?_, .inl ⟨u, un, y, items, p, hu, hy, hi, hs, rfl, hwin, hrun, hpf, hpk, ha⟩⟩
   rw [layout_symAddr, hs, symName_of he hl hu y.name (fun _ o ho => by
     obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u un hu
     rw [ho] at ho'; cases ho'; exact global_label_mem heo hy hi), Option.bind_some, ha]
+
+/-- A defined object's symbol, at the kept definition of it: its own, or
+that of the common object that wins its resolution (`common_winner`). -/
+theorem ourObj_win (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
+    (hb : bases.length = objs.length)
+    (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
+    (hf : ∀ c ∈ foreign, c.foreign = true)
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = []) (hI : IfaceMx os ms F)
+    {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {y : Lc.Global} (hy : y ∈ un.globals)
+    {items : Array LeanCFrontend.Ast.DataItem} (hi : y.init = some items) {s : C.Sym} (hs : s = Cfg.symOfRef u y.name) :
+    ∃ a, (Emit.layout L objs st F).symAddr s = some a ∧ SymClass (compsOf objs bases foreign) os ms L F s y.size a := by
+  by_cases hw : y.common = true → y.name.internal = false →
+      Link.preempted (compsOf objs bases foreign) u (symLabel (optsOf os u) y.name) = false
+  · exact ourObj_class he hl hb hbs hL hwf hu hy hi hw hs
+  · have hc : y.common = true := Classical.byContradiction fun h => hw fun h' => absurd h' h
+    have hint : y.name.internal = false := Classical.byContradiction fun h => hw fun _ h' => absurd h' h
+    obtain ⟨u', un', y', items', hu', hy', hi', hn, -, hwin⟩ := common_winner he hl hb hf hL hI hu hy hi hc hint
+    have hsym : Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name := by
+      simp [Cfg.symOfRef, hn, hint]
+    rw [hI.sameSize u u' un un' y y' hu hu' hy hy' hsym]
+    exact ourObj_class he hl hb hbs hL hwf hu' hy' hi' (fun _ _ => hwin) (hs.trans hsym)
 
 theorem ourFun_class (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
@@ -333,7 +374,7 @@ theorem ourFun_class (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok obj
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {fn : Mx.Func} (hfn : fn ∈ un.funcs)
     {s : C.Sym} (hs : s = Cfg.symOfRef u fn.name) :
-    ∃ a, (Emit.layout L objs st F).symAddr s = some a ∧ SymClass os ms L F s 1 a := by
+    ∃ a, (Emit.layout L objs st F).symAddr s = some a ∧ SymClass (compsOf objs bases foreign) os ms L F s 1 a := by
   obtain ⟨fi, hfi⟩ := List.getElem?_of_mem hfn
   obtain ⟨p, hrun, hpf, hpk⟩ := func_runIn he hl hb hbs hf hL hwf hu hfi
   obtain ⟨a, ha, -⟩ := labelRun_addr hwf hrun
@@ -348,12 +389,12 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ms F) {s : C.Sym} {n : Nat} (h : (s, n) ∈ Mx.symsOf ms) :
-    ∃ a, (Emit.layout L objs st F).symAddr s = some a ∧ SymClass os ms L F s n a := by
+    ∃ a, (Emit.layout L objs st F).symAddr s = some a ∧ SymClass (compsOf objs bases foreign) os ms L F s n a := by
   have hwf := hld.link.wf
   obtain ⟨u, un, hu, hcase⟩ := mx_symsOf_mem h
   rcases hcase with ⟨y, hy, rfl, rfl⟩ | ⟨d, hd, rfl, rfl⟩ | ⟨fn, hfn, rfl, rfl⟩
   · cases hi : y.init with
-    | some items => exact ourObj_class he hl hb hbs hL hwf hu hy hi rfl
+    | some items => exact ourObj_win he hl hb hbs hf hL hwf hI hu hy hi rfl
     | none =>
       cases hint : y.name.internal with
       | true =>
@@ -361,7 +402,7 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs
         obtain ⟨items', hi'⟩ := Option.isSome_iff_exists.mp hi'
         have hsz := hI.sameSize u u un un y y' hu hu hy hy' (by rw [hn'])
         rw [hsz]
-        exact ourObj_class he hl hb hbs hL hwf hu hy' hi' (by rw [hn'])
+        exact ourObj_win he hl hb hbs hf hL hwf hI hu hy' hi' (by rw [hn'])
       | false =>
         by_cases hex : ∃ (u' : Nat) (un' : Mx.Unit) (y' : Lc.Global), ms[u']? = some un' ∧ y' ∈ un'.globals ∧ y'.name = y.name ∧ y'.init.isSome
         · obtain ⟨u', un', y', hu', hy', hn', hi'⟩ := hex
@@ -369,7 +410,7 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs
           have hsym : Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name := by
             simp [Cfg.symOfRef, hn', hint]
           rw [hI.sameSize u u' un un' y y' hu hu' hy hy' hsym]
-          exact ourObj_class he hl hb hbs hL hwf hu' hy' hi' hsym
+          exact ourObj_win he hl hb hbs hf hL hwf hI hu' hy' hi' hsym
         · have hm := hI.objDecl u un y hu hy hi hint (fun u' un' y' hu' hy' hn' => by
             cases h' : y'.init with
             | none => rfl
@@ -428,10 +469,10 @@ theorem obj_bounds {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = t
   exact ⟨p, hp, h1, h2, h3, h4⟩
 
 /-- Every symbol of the units with an address lies inside a linked piece. -/
-theorem symClass_piece {os : List Opts} {ms : List Mx.Unit} {L : Link.Linked} {F : Open.Iface}
-    (hwf : L.wfErrors = []) (hfit : Open.declsFit L F = true) {s : C.Sym} {n a : Nat}
-    (h : SymClass os ms L F s n a) : ∃ p ∈ L.pieces, p.base ≤ a ∧ a + n ≤ p.hi := by
-  rcases h with ⟨u, un, y, items, p, -, -, -, -, -, hrun, -, -, ha⟩ | ⟨u, un, fn, p, -, -, -, rfl, hrun, -, -, ha⟩ |
+theorem symClass_piece {cs : List Link.Component} {os : List Opts} {ms : List Mx.Unit} {L : Link.Linked}
+    {F : Open.Iface} (hwf : L.wfErrors = []) (hfit : Open.declsFit L F = true) {s : C.Sym} {n a : Nat}
+    (h : SymClass cs os ms L F s n a) : ∃ p ∈ L.pieces, p.base ≤ a ∧ a + n ≤ p.hi := by
+  rcases h with ⟨u, un, y, items, p, -, -, -, -, -, -, hrun, -, -, ha⟩ | ⟨u, un, fn, p, -, -, -, rfl, hrun, -, -, ha⟩ |
     ⟨al, -, hm, ha⟩ | ⟨-, rfl, hm, ha⟩
   · obtain ⟨hp, h1, h2⟩ := run_bounds hwf hrun ha; exact ⟨p, hp, h1, h2⟩
   · obtain ⟨hp, h1, h2⟩ := run_bounds hwf hrun ha; exact ⟨p, hp, h1, h2⟩
@@ -455,7 +496,8 @@ theorem symClass_at (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fu
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) {s : C.Sym} {n a : Nat} (h : (s, n) ∈ Bridge.symsOf gs)
-    (ha : (Emit.layout L objs st F).symAddr s = some a) : SymClass os ((Select.selUnits O gs).map prepare) L F s n a := by
+    (ha : (Emit.layout L objs st F).symAddr s = some a) :
+    SymClass (compsOf objs bases foreign) os ((Select.selUnits O gs).map prepare) L F s n a := by
   rw [← Select.symsOf_selUnits, ← Destruct.symsOf_prepare] at h
   obtain ⟨a', ha', hc⟩ := symClass_of he hl hb hbs hf hL hld hI h
   rw [ha] at ha'; cases ha'
@@ -519,7 +561,9 @@ theorem ours_meets {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
     {u u' : Nat} {un un' : Mx.Unit} (hu : ms[u]? = some un) (hu' : ms[u']? = some un') {r r' : SymRef}
-    (hr : DefIn un r) (hr' : DefIn un' r') (hne : Cfg.symOfRef u r ≠ Cfg.symOfRef u' r') {n n' a a' : Nat}
+    (hr : KDefIn (compsOf objs bases foreign) (optsOf os u) u un r)
+    (hr' : KDefIn (compsOf objs bases foreign) (optsOf os u') u' un' r') (hne : Cfg.symOfRef u r ≠ Cfg.symOfRef u' r')
+    {n n' a a' : Nat}
     {p p' : Link.Piece} (hrun : LabelRunIn L (symLabel (optsOf os u) r) n p)
     (hrun' : LabelRunIn L (symLabel (optsOf os u') r') n' p')
     (ha : symNat L (symLabel (optsOf os u) r) = some a) (ha' : symNat L (symLabel (optsOf os u') r') = some a') :
@@ -565,14 +609,14 @@ theorem disjoint_of (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fu
   have hfit := hld.declsFit
   have hc := symClass_at he hl hb hbs hf hL hld hI h ha
   have hc' := symClass_at he hl hb hbs hf hL hld hI h' ha'
-  rcases hc with ⟨u, un, y, items, p, hu, hy, hi, rfl, -, hrun, hpf, hpk, hsa⟩ |
+  rcases hc with ⟨u, un, y, items, p, hu, hy, hi, rfl, -, hw, hrun, hpf, hpk, hsa⟩ |
       ⟨u, un, fn, p, hu, hfn, rfl, rfl, hrun, hpf, hpk, hsa⟩ | ⟨al, hsu, hm, hsa⟩ | ⟨hsu, rfl, hm, hsa⟩ <;>
-    rcases hc' with ⟨u', un', y', items', p', hu', hy', hi', rfl, -, hrun', hpf', hpk', hsa'⟩ |
+    rcases hc' with ⟨u', un', y', items', p', hu', hy', hi', rfl, -, hw', hrun', hpf', hpk', hsa'⟩ |
       ⟨u', un', fn', p', hu', hfn', rfl, rfl, hrun', hpf', hpk', hsa'⟩ | ⟨al', hsu', hm', hsa'⟩ | ⟨hsu', rfl, hm', hsa'⟩
   -- ours and ours
-  · exact ours_meets he hl hb hbs hf hL hwf hu hu' (.inr ⟨y, hy, items, hi, rfl⟩) (.inr ⟨y', hy', items', hi', rfl⟩)
+  · exact ours_meets he hl hb hbs hf hL hwf hu hu' (.inr ⟨y, hy, items, hi, rfl, hw⟩) (.inr ⟨y', hy', items', hi', rfl, hw'⟩)
       hne hrun hrun' hsa hsa'
-  · exact ours_meets he hl hb hbs hf hL hwf hu hu' (.inr ⟨y, hy, items, hi, rfl⟩) (.inl ⟨fn', hfn', rfl⟩)
+  · exact ours_meets he hl hb hbs hf hL hwf hu hu' (.inr ⟨y, hy, items, hi, rfl, hw⟩) (.inl ⟨fn', hfn', rfl⟩)
       hne hrun hrun' hsa hsa'
   -- ours and foreign
   · obtain ⟨hp, h1, h2⟩ := run_bounds hwf hrun hsa
@@ -581,7 +625,7 @@ theorem disjoint_of (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fu
   · obtain ⟨hp, h1, h2⟩ := run_bounds hwf hrun hsa
     obtain ⟨q, hq, hqf, -, h3, h4⟩ := fun_bounds hfit hm' hsa'
     exact pieces_meets hwf hp hq (.inl (by rw [hpf, hqf]; decide)) h1 h2 h3 h4
-  · exact ours_meets he hl hb hbs hf hL hwf hu hu' (.inl ⟨fn, hfn, rfl⟩) (.inr ⟨y', hy', items', hi', rfl⟩)
+  · exact ours_meets he hl hb hbs hf hL hwf hu hu' (.inl ⟨fn, hfn, rfl⟩) (.inr ⟨y', hy', items', hi', rfl, hw'⟩)
       hne hrun hrun' hsa hsa'
   · exact ours_meets he hl hb hbs hf hL hwf hu hu' (.inl ⟨fn, hfn, rfl⟩) (.inl ⟨fn', hfn', rfl⟩)
       hne hrun hrun' hsa hsa'
@@ -698,7 +742,7 @@ theorem symsInFootprint_of (he : (os.zip ((Select.selUnits O gs).map prepare)).m
     rcases hx with hx | hx
     · exact inSym_of_owned hx hs
     · exact hx
-  rcases symClass_at he hl hb hbs hf hL hld hI h ha with ⟨u, un, y, items, p, -, -, -, -, -, hrun, hpf, -, hsa⟩ |
+  rcases symClass_at he hl hb hbs hf hL hld hI h ha with ⟨u, un, y, items, p, -, -, -, -, -, -, hrun, hpf, -, hsa⟩ |
       ⟨u, un, fn, p, -, -, -, rfl, hrun, hpf, -, hsa⟩ | ⟨al, hsu, hm, hsa⟩ | ⟨hsu, rfl, hm, hsa⟩
   · obtain ⟨hp, h3, h4⟩ := run_bounds hwf hrun hsa
     exact visible_ours hp hpf (by omega) (by omega)

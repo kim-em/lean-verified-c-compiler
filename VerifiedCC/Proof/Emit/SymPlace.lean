@@ -268,6 +268,22 @@ theorem eraseDir_noLabel_of {cs : List Link.Component} {i : Nat} {c : Link.Compo
     (h : NoLabel d) : NoLabel (eraseDir cs i c d) := by
   rw [eraseDir_noLabel h]; exact h
 
+/-- Resolution keeps a label its component does not lose. -/
+theorem mem_dirLabels_erase {cs : List Link.Component} {i : Nat} {c : Link.Component} {l : Kraken.Label}
+    (hk : (c.defs.any (·.name == l) && Link.preempted cs i l) = false) {ds : List Link.SDir}
+    (h : l ∈ dirLabels ds) : l ∈ dirLabels (ds.map (eraseDir cs i c)) := by
+  unfold dirLabels at h ⊢
+  obtain ⟨d, hd, hdl⟩ := List.mem_filterMap.mp h
+  refine List.mem_filterMap.mpr ⟨d, List.mem_map.mpr ⟨d, hd, ?_⟩, hdl⟩
+  unfold eraseDir
+  split
+  · next l' hl' =>
+    rw [hl'] at hdl
+    simp only [Option.some.injEq] at hdl
+    subst hdl
+    simp [hk]
+  · rfl
+
 /-- A label of an emitted unit's own defined object is kept by
 resolution unless the object is a common one that loses (a strong
 definition is never preempted, and a weak one is a common object's,
