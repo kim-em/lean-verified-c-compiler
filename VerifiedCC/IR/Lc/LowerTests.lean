@@ -1084,10 +1084,15 @@ theorem typed_loop_parts :
 /-- `stmtOk` with `floats`, the arms `Typed.check` uses. -/
 def stmtOkF (s : Ast.Stmt) : Bool := Frontend.Typed.stmt ctxPv intTy s true
 
+/-- `1.0`, a floating condition (C17 6.2.5p21, 6.8.5p2). -/
+def oneF : Ast.Expr := .mk (.floatConst (.binary64 0x3FF0000000000000)) (.mk (.float .double) {} none) .rvalue pos0
+
 theorem typed_loop_conds_flt :
-    (stmtOkF (.doWhile .null readP), stmtOkF (.doWhile .null voidP)) = (true, false) ∧
-    (stmtOkF (.for (some readP) (some voidP) .null .none), stmtOkF (.for (some voidP) none .null .none),
-      stmtOkF (.for none none .null .none)) = (true, false, true) := by
+    (stmtOkF (.doWhile .null readP), stmtOkF (.doWhile .null oneF), stmtOkF (.doWhile .null voidP)) =
+      (true, true, false) ∧
+    (stmtOkF (.for (some readP) (some voidP) .null .none), stmtOkF (.for (some oneF) none .null .none),
+      stmtOkF (.for (some voidP) none .null .none), stmtOkF (.for none none .null .none)) =
+      (true, true, false, true) := by
   decide
 
 theorem typed_loop_parts_flt :

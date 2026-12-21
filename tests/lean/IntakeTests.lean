@@ -4411,3 +4411,81 @@ private def withP' (e : Expr) : Program := vmFn #[lv "p" vpq] #["p"] #[.expr e]
 #guard vmOk (withP' (ex (.vmPtrCompoundAssign pL i0 i0 false) vpq)) == (false, false)
 #guard vmOk (withP' (ex (.vmPtrIncDec false true pL (ulc 4)) vpq)) == (true, true)
 #guard vmOk (withP' (ex (.vmPtrIncDec false true pL i0) vpq)) == (false, false)
+
+/-! #### Round 3 of the review (#1100) -/
+
+/-- The type of the unit's first `vmStatic` marker. -/
+private def markerTy? (p : Program) : Option QualType :=
+  p.functions.toList.findSome? fun f => f.body.bind fun b => match b.body with
+    | .block _ ss => ss.toList.findSome? fun s => match s with
+      | .vmStatic _ t => some t
+      | _ => none
+    | _ => none
+/-- The pointer `T (*)[x]` with its row's dimension erased to `[*]`. -/
+private def eraseOuter : QualType → QualType
+  | .mk (.pointer (.mk (.array e _) q w)) pq pw => .mk (.pointer (.mk (.array e .unspecified) q w)) pq pw
+  | t => t
+-- A backing global never keeps a block's bound (C17 6.7.6.2p2): its type
+-- the marker's, unerased, is refused, and so is `int (*)[*][n]`, an
+-- erased row of an unerased one.
+#guard (elab? ptrStatic).map (fun p => (markerTy? p).map fun t => vmOk (mapGlobal ({ · with type := t }) p)) ==
+  some (some (false, false))
+private def rows2 : String := "int f(int n) { static int (*p)[n][n]; return 0; }"
+#guard (elab? rows2).map (fun p => (markerTy? p).map fun t =>
+  (vmOk (mapGlobal ({ · with type := eraseOuter t }) p), vmOk p)) == some (some ((false, false), (true, true)))
+
+-- The backing global's type, at each level: a fixed length `[2]`
+-- rewritten to `[3]` in the backing type only, and a qualifier on the
+-- backing pointer, on its fixed array or on its erased row only, are each
+-- refused.
+private def ptrs2 : String := "int f(int n) { static int (*p[2])[n]; return 0; }"
+private def cq : Quals := { const := true }
+private def withQ (q : Quals) : QualType → QualType
+  | .mk t _ w => .mk t q w
+private def len3 : QualType → QualType
+  | .mk (.array e (.fixed _)) q w => .mk (.array e (.fixed 3)) q w
+  | t => t
+#guard (elab? ptrs2).map (fun p => (vmOk (mapGlobal (fun v => { v with type := len3 v.type }) p),
+  vmOk (mapGlobal (fun v => { v with type := withQ cq v.type }) p))) == some ((false, false), (false, false))
+#guard (elab? ptrStatic).map (fun p => (vmOk (mapGlobal ({ · with type := withQ cq aupQ }) p),
+  vmOk (mapGlobal ({ · with type := ptrTo (.mk (.array intQ .incomplete) cq none) }) p))) ==
+  some ((false, false), (false, false))
+
+-- A type name's bound has the value of the expression that uses the type
+-- (`vlaBoundExpr`'s `rest`): around the assignment of a structure, of the
+-- structure's type it is accepted, of type `long double` refused, in both
+-- float modes.
+private def sAssign : String := "struct S { int x; }; void f(void) { struct S a, b; a = b; }"
+/-- Each expression statement of the body wrapped in a `vlaBoundExpr`
+setting the `size_t` object `w`, of type `ty e`. -/
+private def wrapBound (ty : Expr → QualType) (p : Program) : Program :=
+  { p with functions := p.functions.map fun f => { f with body := f.body.map fun b =>
+      { b with locals := b.locals.push (lv "w" ulQ), body := match b.body with
+        | .block xs ss => .block (xs.push "w") (ss.map fun
+            | .expr e => .expr (ex (.vlaBoundExpr "w" i0 e) (ty e))
+            | s => s)
+        | s => s } } }
+#guard (elab? sAssign).map (fun p => (vmOk (wrapBound (·.ty) p), vmOk (wrapBound (fun _ => ldQ) p))) ==
+  some ((true, true), (false, false))
+
+-- Each VLA constructor of `Typed`, directly, refused without `vla` and
+-- accepted with it, in both float modes: the expression nodes, and the
+-- statements (the marker `vmStatic` in the unit of `static int (*p)[n];`).
+private def vlaX (P : Program) : VerifiedCC.Frontend.Typed.Ctx :=
+  { P, vars := [lv "b" ulQ, lv "p" vpq, { lv "a" vlaN with align := 4 }] }
+private def vlaNodes : List Expr :=
+  [ex (.vlaSizeof intQ (ulc 4)) ulQ, ex (.vlaBoundExpr "b" i0 i0) intQ,
+   ex (.vmPtrAdd (rd "p" vpq) i0 (ulc 4) false) vpq, ex (.vmPtrDiff (rd "p" vpq) (rd "p" vpq) (ulc 4)) longQ,
+   ex (.vmPtrCompoundAssign pL i0 (ulc 4) false) vpq, ex (.vmPtrIncDec false true pL (ulc 4)) vpq]
+#guard [false, true].all fun fl => vlaNodes.all fun e =>
+  (VerifiedCC.Frontend.Typed.expr (vlaX (unit #[])) e fl false,
+   VerifiedCC.Frontend.Typed.expr (vlaX (unit #[])) e fl true) == (false, true)
+private def vlaStmts : List Stmt :=
+  [.vlaBound "b" i0, .vlaAlloc "a" (ulc 4) 4, .vlaFree #["a"], .vlaExit #["a"] (.ret (some i0)), .vmDecl "p"]
+#guard [false, true].all fun fl => vlaStmts.all fun s =>
+  (VerifiedCC.Frontend.Typed.stmt (vlaX (unit #[])) intQ s fl false,
+   VerifiedCC.Frontend.Typed.stmt (vlaX (unit #[])) intQ s fl true) == (false, true)
+#guard (elab? ptrStatic).any fun p => (markerTy? p).any fun t => p.globals.toList.any fun g =>
+  [false, true].all fun fl =>
+    (VerifiedCC.Frontend.Typed.stmt (vlaX p) intQ (.vmStatic g.symbol t) fl false,
+     VerifiedCC.Frontend.Typed.stmt (vlaX p) intQ (.vmStatic g.symbol t) fl true) == (false, true)

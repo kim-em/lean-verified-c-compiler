@@ -596,13 +596,18 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- a promoted integer type (`qIsPromoted`: its positivity is checked on
   -- that value, before its conversion to the hidden object's `size_t`,
   -- `C.Step.vlaBoundV`, C17 6.7.6.2p5), stored in a `size_t` object of
-  -- the function, and the node has the type of the expression that uses
-  -- the type (`rest`); the pointer arithmetic is on a pointer to a
+  -- the function, and the node has the value of the expression that
+  -- uses the type (`rest`): `void`, the same slice or floating value, or
+  -- a structure or union of the same type; the pointer arithmetic is on a pointer to a
   -- variable length array (`isVPtr`), as `ptrAdd`, `ptrDiff`,
   -- `ptrCompoundAssign` and `ptrIncDec` are on other pointers.
   | .vlaSizeof _ sz, fl, true => expr X sz fl true && qIsSizeT X.T sz.ty && qIsSizeT X.T ty
   | .vlaBoundExpr b sz rest, fl, true => (X.varTy b).any (qIsSizeT X.T) && expr X sz fl true &&
-      qIsPromoted sz.ty && expr X rest fl true && sameValV ty rest.ty && isVoidTy ty == isVoidTy rest.ty
+      qIsPromoted sz.ty && expr X rest fl true &&
+      (isVoidTy ty && isVoidTy rest.ty ||
+        (Slice.QualType.vmSlice? ty).isSome && Slice.QualType.vmSlice? ty == Slice.QualType.vmSlice? rest.ty ||
+        (QualType.flt? ty).isSome && QualType.flt? ty == QualType.flt? rest.ty ||
+        (Slice.QualType.compObject? ty).isSome && ty.ty == rest.ty.ty)
   | .vmPtrAdd p i sz _, fl, true => expr X p fl true && expr X i fl true && expr X sz fl true && isVPtr p &&
       isIntTy i && qIsSizeT X.T sz.ty && Slice.QualType.vmSlice? ty == vtyOf p
   | .vmPtrDiff a b sz, fl, true => expr X a fl true && expr X b fl true && expr X sz fl true && isVPtr a &&
@@ -747,10 +752,12 @@ def isVmObj (q : QualType) : Bool := (vmObjView? q).any (·.1.hasVla)
 same type, constructor by constructor, array lengths, qualifiers and
 alignments included, except that where `m` has a variable dimension `b`
 has `[*]` or an incomplete one, the type the frontend erases the bound
-from (C17 6.7.6.2p2, p4, p6). Typedef spellings are not compared. -/
+from (C17 6.7.6.2p2, p4, p6), never the bound itself, which is a block's.
+Typedef spellings are not compared. -/
 def vmBacks : QualType → QualType → Bool
   | .mk (.array e (.variable _)) q _, .mk (.array e' .unspecified) q' _
   | .mk (.array e (.variable _)) q _, .mk (.array e' .incomplete) q' _ => q == q' && vmBacks e e'
+  | .mk (.array _ (.variable _)) _ _, _ => false
   | .mk (.array e n) q _, .mk (.array e' n') q' _ => n == n' && q == q' && vmBacks e e'
   | .mk (.pointer t) q _, .mk (.pointer t') q' _ => q == q' && vmBacks t t'
   | .mk t q _, .mk t' q' _ => t == t' && q == q'
@@ -1068,10 +1075,11 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
   | fl, true =>
     let vars := b.params.toList.map (·.var) ++ b.locals.toList
     let X : Ctx := { T, P, vars }
+    let bv := blockVars b.body
     b.params.toList.all (fun p => !qIsBool p.var.type) &&
     (vars.map (·.name)).Nodup &&
     vars.all (fun v => 0 < v.align && decide (16 % v.align = 0) &&
-      if (Slice.QualType.vlaObject? v.type).isSome then !(blockVars b.body).contains v.name
+      if (Slice.QualType.vlaObject? v.type).isSome then !bv.contains v.name
       else (C.objSize T P.composites v.type.ty).any (0 < ·)) &&
     b.params.toList.all (fun p =>
       (Slice.QualType.vmSlice? p.var.type).isSome || fl && (QualType.flt? p.var.type).isSome) &&
@@ -1079,7 +1087,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
       (Slice.defType f b).params.map Slice.QualType.vmSlice? &&
     b.params.toList.map (fun p => QualType.flt? p.var.type) == (Slice.defType f b).params.map QualType.flt? &&
     funTypeOkV (Slice.defType f b) fl &&
-    (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
+    (b.params.toList.map (·.var.name) ++ bv).Nodup &&
     stmt X f.type.ret b.body fl true &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body true &&
     jumps false false b.body && labelsOk b.body
