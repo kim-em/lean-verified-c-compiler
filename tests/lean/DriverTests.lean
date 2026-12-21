@@ -3018,8 +3018,9 @@ of which `Slice.check` is part). So the link check reruns the intake's
 twin sites (`Slice.twinHits`, with `used` from `Slice.defsCheck`) on the
 very program, pruned or not, the intake decided. -/
 theorem compileProgram_sourceCheck {path tag : String} {prof : VerifiedCC.C.Profile} {cm : VerifiedAsm.CodeModel}
-    {hidden : Bool} {lvl : VerifiedCC.Compile.OptLevel} {p : LeanCFrontend.Ast.Program} {ob : VerifiedCC.Backend.X64.Obj}
-    (h : CUnit.compileProgram path tag prof cm hidden lvl p = .ok ob) : VerifiedCC.Compile.sourceCheck p = .ok () := by
+    {hidden : Bool} {lvl : VerifiedCC.Compile.OptLevel} {lines : Bool} {maps : List (String × String)}
+    {p : LeanCFrontend.Ast.Program} {ob : VerifiedCC.Backend.X64.Obj}
+    (h : CUnit.compileProgram path tag prof cm hidden lvl lines maps p = .ok ob) : VerifiedCC.Compile.sourceCheck p = .ok () := by
   rw [CUnit.compileProgram_eq] at h
   cases hs : VerifiedCC.Compile.sourceCheck p with
   | ok u => rfl
