@@ -39,6 +39,7 @@ namespace TrackerTheorems.Heapsort
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Main VerifiedCC.Logic LeanCFrontend
   LeanCFrontend.Ast
 
+/-- `main` is the first function of `program` named `main`. -/
 theorem find_main : program.functions.toList.find? (·.symbol == "main") = some mainDecl := by rfl
 
 /-- `putchar`'s declaration (`<stdio.h>`). -/
