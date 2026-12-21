@@ -114,7 +114,12 @@ def main(argv):
                 print(f"FAIL {r['program']}: {r['ast']} {why}")
                 status = 1
                 continue
-            src_now = ta.sha256_file(os.path.join(REPO, r["src"]))
+            try:
+                src_now = ta.sha256_file(os.path.join(REPO, r["src"]))
+            except OSError as e:
+                print(f"FAIL {r['program']}: cannot read {r['src']}: {e}")
+                status = 1
+                continue
             if ta.skeleton(old) != ta.skeleton(module_text(r, "", listed, ta.command_of(r), src_now)):
                 print(f"FAIL {r['program']}: {r['ast']} is not the module of this library's source and command")
                 status = 1

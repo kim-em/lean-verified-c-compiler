@@ -10,16 +10,17 @@
 # only the specification and nothing trusted imports them
 # (scripts/logic-imports.sh); that the executable lean-cc imports no
 # test module and not the umbrella VerifiedCC (scripts/exe-imports.sh);
-# and that Driver/Pins.lean names the toolchain and the manifest's
-# revisions (scripts/check-pins.sh).
+# that Driver/Pins.lean names the toolchain and the manifest's
+# revisions (scripts/check-pins.sh). The file list is read NUL-delimited
+# and git's exit status checked; the executables' roots are read from
+# lakefile.toml with tomllib (as scripts/exe-imports.sh does).
 set -uo pipefail
-root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
-# Each list is read from its producer's whole output once the producer has
-# exited 0 (mapfile over a process substitution would not see a producer
-# that failed part way).
-list=$(git ls-files '*.lean') || { echo "audit: cannot list files" >&2; exit 2; }
-[ -n "$list" ] || { echo "audit: no Lean files found" >&2; exit 2; }
-mapfile -t files <<< "$list"
+root=$(cd "$(dirname "$0")/.." && pwd) && cd "$root" || { echo "audit: cannot enter the repository" >&2; exit 2; }
+lists=$(mktemp -d) && [ -n "$lists" ] && [ -d "$lists" ] || { echo "audit: cannot make a scratch directory" >&2; exit 2; }
+trap 'rm -rf "$lists"' EXIT
+git ls-files -z -- '*.lean' > "$lists/files" || { echo "audit: cannot list files" >&2; exit 2; }
+mapfile -d '' -t files < "$lists/files" || { echo "audit: cannot read the file list" >&2; exit 2; }
+[ "${#files[@]}" -gt 0 ] || { echo "audit: no Lean files found" >&2; exit 2; }
 status=0
 python3 -I scripts/audit_source.py "${files[@]}" || status=1
 # Module names of every tracked library module (not the audit scripts,
@@ -29,10 +30,13 @@ python3 -I scripts/audit_source.py "${files[@]}" || status=1
 # besides lean-cc's Driver.Main) each define their own top-level `main`,
 # which one environment cannot hold twice, so each is audited in an
 # environment of its own.
-list=$(awk '/^\[\[/ { e = ($0 == "[[lean_exe]]") } e && $1 == "root" { gsub(/"/, "", $3); print $3 }' lakefile.toml) \
+python3 -I -c 'import tomllib' 2>/dev/null || { echo "audit: python3 has no tomllib (Python 3.11 or later is needed to read lakefile.toml; docs/TOOLCHAIN.md)" >&2; exit 2; }
+python3 -I -c 'import tomllib
+for e in tomllib.load(open("lakefile.toml", "rb")).get("lean_exe", []):
+    print(e.get("root", e["name"]))  # Lake: the root defaults to the name' > "$lists/exes" \
   || { echo "audit: cannot read the executables of lakefile.toml" >&2; exit 2; }
-exes=()
-[ -z "$list" ] || mapfile -t exes <<< "$list"
+mapfile -t exes < "$lists/exes" || { echo "audit: cannot read the executables' list" >&2; exit 2; }
+[ "${#exes[@]}" -gt 0 ] || { echo "audit: lakefile.toml has no lean_exe root" >&2; exit 2; }
 mods=(); solo=()
 for f in "${files[@]}"; do
   case "$f" in

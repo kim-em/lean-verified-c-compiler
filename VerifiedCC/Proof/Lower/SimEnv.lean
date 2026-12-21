@@ -35,7 +35,7 @@ contract violation (`MatchedAt fl`, at the flag `fl` of the lowering).
   its address; the function block is the C definition's, whose lowering
   `Lc` runs (`funDefIn_of_funcInAt`); C reads the arguments as `Lc` does,
   and binds the parameters as `Lc` does (`actR_entry`). What this needs of
-  each definition of the units (`DefOKAt fl`: not variadic, its
+  each definition of the units (`DefOKAt fl`: its
   parameters' ABI types lowered alike, `AbiTyRAt fl`, bound as the
   lowering binds them, of positive sizes, in the ABI relation's domain,
   `DefOKAt.covered`) are facts of the first slice,
@@ -196,13 +196,12 @@ end
 
 /-- What the environment's calls need of a definition of the units and
 its lowering (facts of the first slice), at the flag `fl` of the floats
-slice: it is not variadic, the ABI types of its parameters (as the
+slice: the ABI types of its parameters (as the
 caller passes them) lower to the lowered parameters' types
 (`AbiTyRAt fl`: at `true`, a floating type to its floating IR type), its
 parameters are bound as the lowering binds them (`ParamOK`), have
 positive sizes, and it is in the ABI relation's domain (`DefCovered`). -/
 structure DefOKAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.Func) : Prop where
-  variadic : d.type.variadic = false
   abi : Pw (AbiTyRAt fl Target.x86_64_linux) (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2))
   entry : EntryOK Target.x86_64_linux P d body fn
   pos : ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux p.var.type.ty = some n → 0 < n
@@ -399,11 +398,16 @@ theorem _root_.VerifiedCC.C.Mem.MemEq.envBadOps {A} {mC mL : C.Mem} (hm : MemEq 
 
 theorem memEq_withExt (m : C.Mem) (d) : MemEq (m.withExt d) m := rfl
 
+/-- Installing a variadic layout keeps every block's kind. -/
+theorem funBlocks_vaInstall {L : C.Linked} {m : C.Mem} (hp : FunBlocks L m) (R O : C.BlockId) (lay : List C.VaSlot) :
+    FunBlocks L (m.vaInstall R O lay) := by
+  intro b blk hb uo x hk
+  obtain ⟨blk₀, hb₀, e⟩ := CStep.vaInstall_blocks R O lay m b blk hb
+  exact hp b blk₀ hb₀ uo x (by rw [e] at hk; exact hk)
+
 /-- **Every step of the C semantics keeps the function blocks**
-(`FunBlocks`), from a state satisfying the slice's invariant and with no
-entry into a variadic definition (`hnv`). -/
+(`FunBlocks`), from a state satisfying the slice's invariant. -/
 theorem funBlocks_step
-    (hnv : ∀ {u sym d body}, (srcL ps).funDefIn u sym = some (d, body) → d.type.variadic = false)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :
     ∀ m, memOf s' = some m → FunBlocks (srcL ps) m := by
   have hp : ∀ m, memOf s = some m → FunBlocks (srcL ps) m := hinv.funs
@@ -444,7 +448,10 @@ theorem funBlocks_step
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       cases hm'; exact funBlocks_bindParams hb (hp _ rfl)
-    | internalVa _ _ _ _ _ _ _ hdef hv => rw [hnv hdef] at hv; cases hv
+    | internalVa _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
+      cases hm'
+      exact funBlocks_vaInstall (funBlocks_alloc (funBlocks_alloc (funBlocks_bindParams hb (hp _ rfl))
+        (notFn_object _)) (notFn_object _)) _ _ _
     | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
       cases hm'; exact funBlocks_pushView (funBlocks_bindExt (funBlocks_exposeClosure hx (funBlocks_toAbiList ht (hp _ rfl))) _ _ _ _)
   | initV _ _ hi => cases hm'; exact funBlocks_initialise hi (hp _ rfl)
@@ -511,7 +518,7 @@ theorem InvAt.step (hU : Progress.UnitsAt fl (srcL ps)) {s s' : C.State} {l} (hs
     (hinv : InvAt fl ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) (hnv : ∀ m, memOf s' = some m → NoVolMem m) :
     InvAt fl ps s' :=
   ⟨Progress.SInvAt.step hU hst hinv.1, hpos, ActsOK.step hst hinv.acts, TInvAt.cstep hU.typed hst hinv.1 hinv.typed,
-    stateObjs_step hst hinv.objs, funBlocks_step (fun hd => Progress.def_noVariadic hU hd) hst hinv,
+    stateObjs_step hst hinv.objs, funBlocks_step hst hinv,
     hnv⟩
 
 theorem wait_memOK {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl ps (.wait stk m)) :
@@ -541,17 +548,18 @@ theorem callInTarget_lc (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl p
     {f u fn} (h : Lc.CallInTarget us mL f u fn) :
     ∃ P d body, ps[u]? = some P ∧ C.CallInTarget (srcL ps) mC f u d body ∧
       Lower.func Target.x86_64_linux P d body fl = .ok fn ∧ DefOKAt fl P d body fn := by
-  obtain ⟨b, blk, sym, hb, hal, hsh, ha, hk, hfn⟩ := h
+  obtain ⟨b, blk, sym, hb, hal, hsh, ha, hk, hfn, hva⟩ := h
   obtain ⟨P, d, body, hP, hdef, hf⟩ := funDefIn_of_funcInAt hl hfn
   have hok := hD u sym P d body fn hP hdef hf
-  exact ⟨P, d, body, hP, ⟨b, blk, sym, by rw [hm.blocks]; exact hb, hal, hsh, ha, hk, hdef, hok.variadic⟩, hf, hok⟩
+  exact ⟨P, d, body, hP, ⟨b, blk, sym, by rw [hm.blocks]; exact hb, hal, hsh, ha, hk, hdef, (func_va_none hf).1 hva⟩,
+    hf, hok⟩
 
 /-- Where `Lc` has no function to call, C has none either. -/
 theorem noTarget_c (hl : ps.mapM (lowerAt fl) = .ok us) {mC mL : C.Mem} (hm : MemEq mC mL) {f}
     (hno : ¬ ∃ u fn, Lc.CallInTarget us mL f u fn) : ¬ ∃ u d body, C.CallInTarget (srcL ps) mC f u d body := by
-  rintro ⟨u, d, body, b, blk, sym, hb, hal, hsh, ha, hk, hdef, -⟩
-  obtain ⟨P, fn, -, hfn, -⟩ := funcIn_of_funDefInAt hl hdef
-  exact hno ⟨u, fn, b, blk, sym, by rw [← hm.blocks]; exact hb, hal, hsh, ha, hk, hfn⟩
+  rintro ⟨u, d, body, b, blk, sym, hb, hal, hsh, ha, hk, hdef, hv⟩
+  obtain ⟨P, fn, -, hfn, hf⟩ := funcIn_of_funDefInAt hl hdef
+  exact hno ⟨u, fn, b, blk, sym, by rw [← hm.blocks]; exact hb, hal, hsh, ha, hk, hfn, (func_va_none hf).2 hv⟩
 
 /-- The shape rule for a call in, in `Lc`, gives C's: the callee and
 its parameters' shapes are the same. -/

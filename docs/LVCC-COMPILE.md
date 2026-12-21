@@ -422,8 +422,15 @@ list);
 
 with the program in the frontend's encoding (the program compiled is the
 one `AST.json` decodes to; the document must declare the pinned
-encoding's capabilities, `sizeof-erased-vm` and `used-externals`, so an
-AST from an older frontend pin is refused and must be regenerated), the pinned record and the manifest in the
+encoding's capabilities, `sizeof-erased-vm` and `used-externals`, so a
+document from an encoder without those guarantees is refused and must be
+regenerated. The capabilities bound the encoding, not the producer:
+nothing in the document, the pinned record or the manifest names the
+frontend revision that elaborated the program, and a document from
+another pin that declares them, earlier or later, is accepted (#1134).
+A frozen unit's source-level meaning is therefore its producer's: the
+compile and its theorem are about the AST as given (docs/TRUST.md),
+including any fold a since-fixed producer got wrong), the pinned record and the manifest in the
 frontend's own formats (`cfrontend/record`, `cfrontend/manifest`),
 the record's text published as for `-c` (docs/DRIVER.md, *Frozen units*).
 
@@ -476,7 +483,11 @@ and, whatever the
 classification, the other names of the symbols it removes and the
 string literal objects no kept definition designates (`unit.strings`:
 `sizeof "abc"`'s literal, an unevaluated operand, C17 6.5.3.4p2, is
-removed even from a unit with no system header); the checker accepts the
+removed even from a unit with no system header); the checks of the
+definitions the pruning removed, which compare the program with the
+pruned unit and read the AST only, refuse as on the source path
+(`prunedHiddenRef`, `prunedEmittedRef`, through
+`FrozenIntake.prunedRefs`; #1133); the checker accepts the
 pruned unit; and the intake's decision (`Compile.sourceCheck`) accepts
 it. The driver's source-level refusals (*Checking a record*, check 5,
 which cross-references their rules) read the preprocessed text, its
@@ -655,9 +666,10 @@ as above (the AST given, last):
    and no intake inputs but `kind` and `systemFiles`);
 5. `ast.document` is checked as above, and its frozen intake gives
    exactly `unit.document`: the target and the checks before pruning
-   (*The intake*), then the classification from `intakeInputs` and the
-   pruning. When the pruned unit's document is `unit.document`, that is
-   the whole check (check 4 has checked that unit); when it differs, the
+   (*The intake*), then the classification from `intakeInputs`, the
+   pruning, and the checks of the definitions it removed
+   (`FrozenIntake.prunedRefs`, whatever the pruned unit). When the pruned
+   unit's document is `unit.document`, that is the whole check (check 4 has checked that unit); when it differs, the
    checks after pruning run on the pruned unit first, so an intake
    refusal is reported before the mismatch;
 6. the unit tag's `root` and `path` are the primary file's (a
