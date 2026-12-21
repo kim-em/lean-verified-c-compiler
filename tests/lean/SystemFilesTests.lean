@@ -62,9 +62,12 @@ example : SystemFiles.isSystem manifest (record #[find "h.h" false none "fronten
 -- is renamed (a root `frontend-tools` is not).
 example : SystemFiles.systemFiles manifest (record #[find "./h.h" false none "frontend/./h.h"]) =
     ["<cfrontend-include>/./h.h"] := by decide +kernel
-example : SystemFiles.systemFiles { manifest with roots := (manifest.roots.push
+def toolsManifest : Pinned.Manifest :=
+  { manifest with roots := (manifest.roots.push
       ({ name := "frontend-tools", system := true, kind := .package "tools" } : Pinned.Root)) }
-    (record #[find "h.h" false none "frontend-tools/h.h" 3]) = ["frontend-tools/h.h"] := by decide +kernel
+example : SystemFiles.systemFiles toolsManifest
+    { record #[find "h.h" false none "frontend-tools/h.h"] with manifest := toolsManifest.digest } =
+      ["frontend-tools/h.h"] := by decide +kernel
 -- A user root named as the frontend's presumed directory gives its
 -- `math.h` the name the frontend's `math.h` has: the name is user, so
 -- neither file's definitions are pruned (and the name is not listed
@@ -82,12 +85,21 @@ def collideRecord (m : Pinned.Manifest) : Pinned.Record :=
                 .query (.find "#include_next" "math.h" false none 1 (some "<cfrontend-include>/math.h"))] }
 theorem presumed_collision_user :
     SystemFiles.systemFiles (collide false) (collideRecord (collide false)) = [] := by decide +kernel
+-- With both roots system, a veto of the vendor header (it has the primary
+-- file's identity) makes the shared name user too: the names are taken
+-- after the vetoes settle.
+example : SystemFiles.systemFiles (collide true)
+    { collideRecord (collide true) with
+      events := (collideRecord (collide true)).events.push (.identity "<cfrontend-include>/math.h" "src/m.c") } =
+      [] := by decide +kernel
 example : SystemFiles.systemFiles (collide true) (collideRecord (collide true)) =
     ["<cfrontend-include>/math.h"] := by decide +kernel
 -- So is the primary file's, in a source root of that name.
-example : SystemFiles.systemFiles { manifest with roots := (manifest.roots.push
+def vendorSource : Pinned.Manifest :=
+  { manifest with roots := (manifest.roots.push
       ({ name := "<cfrontend-include>", kind := .package "vendor" } : Pinned.Root)), source := "<cfrontend-include>" }
-    { manifest := manifest.digest, main := "<cfrontend-include>/float.h",
+example : SystemFiles.systemFiles vendorSource
+    { manifest := vendorSource.digest, main := "<cfrontend-include>/float.h",
       events := #[.read "<cfrontend-include>/float.h" (some "aa"),
                   .identity "<cfrontend-include>/float.h" "<cfrontend-include>/float.h",
                   find "float.h" false none "frontend/float.h"] } = [] := by decide +kernel

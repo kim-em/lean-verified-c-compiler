@@ -513,11 +513,13 @@ def mathProgram : Option Ast.Program :=
   (LeanCFrontend.elaborate env "#include <math.h>\nint f(int x) { return x; }\n" "src/m.c").toOption.map (·.program)
 -- The control: the frozen program has the helpers, with their bodies, at
 -- the presumed name, and the slice refuses the unpruned program for them
--- (several carry the block-scope pragmas of C17 7.6.1p2).
+-- (several carry `#pragma STDC FENV_ACCESS ON`, C17 7.6.1p2, and
+-- `#pragma STDC FENV_ROUND FE_DYNAMIC`, C23 7.6.2).
 #guard (mathProgram.map fun p => p.functions.any fun g =>
   g.name == "__lean_cfront_isnan" && g.body.isSome && g.loc.file == "<cfrontend-include>/math.h") == some true
 #guard (mathProgram.map fun p => (VerifiedCC.Frontend.Slice.check p).any fun r =>
-  r.id == "slice.pragma" && r.loc.map (·.file) == some "<cfrontend-include>/math.h") == some true
+  r.id == "slice.pragma" && (r.message.splitOn "STDC FENV_ACCESS ON").length == 2 &&
+    r.loc.map (·.file) == some "<cfrontend-include>/math.h") == some true
 #guard VerifiedCC.Frontend.SystemFiles.systemFiles mathManifest mathRecord == ["<cfrontend-include>/math.h", "sys/math.h"]
 -- The intake prunes every helper with a body (the header's `extern`
 -- declarations of its long double comparisons stay, as declarations) and
@@ -529,6 +531,16 @@ def mathProgram : Option Ast.Program :=
 #guard (mathProgram.bind fun p =>
   (Frozen.compile { program := p, manifest := mathManifest, package := "p", record := mathRecord } { pie := 2 }).toOption.map
     fun o => (o.unit.functions.filter (·.body.isSome)).map (·.name)) == some #["f"]
+-- A used helper is kept, and the slice refuses its pragmas: the pruning
+-- removes only what nothing reaches.
+#guard (do
+  let env := { mathManifest.env with
+    files := ({} : Std.HashMap String FileEntry).insert "sys/math.h"
+      { contents := "#define FP_NAN 0\n#define FP_INFINITE 1\n#define FP_ZERO 2\n#define FP_SUBNORMAL 3\n#define FP_NORMAL 4\n".toUTF8 } }
+  let e ← (LeanCFrontend.elaborate env "#include <math.h>\nint f(double x) { return isnan(x); }\n" "src/m.c").toOption
+  let (q, rs) := VerifiedCC.Frontend.SystemFiles.intake mathManifest mathRecord e.program
+  return (q.functions.any fun g => g.name == "__lean_cfront_isnan" && g.body.isSome,
+    rs.any (·.id == "slice.pragma"))) == some (true, true)
 -- The header's declarations stay.
 #guard (mathProgram.map fun p =>
   ((VerifiedCC.Frontend.SystemFiles.intake mathManifest mathRecord p).1.functions.any fun g =>
