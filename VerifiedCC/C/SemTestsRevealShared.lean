@@ -38,6 +38,20 @@ address `0x1234`.
   `huge_return_fault`: with `local` too large for any address, no
   resolution exists, and the return steps only to `State.refused`, a
   fault of the open semantics, not undefined behaviour;
+* `bndLive_reveal_every`, `hugeL_no_reveal`, `hugeL_return_refused`,
+  `hugeL_return_only_refused`, `hugeL_return_fault` (#1132): with
+  `local` alive but unshared and unplaced, every resolution places it at
+  an address `Mem.ValidAddr` allows (`Mem.RevealShared.live`), and where
+  it is too large for any address the return steps only to
+  `State.refused`, #1030's fault;
+* `placedL_reveal_same`, `placedL_reveal_every`, `placedL_reveal`
+  (#1132): with `local` alive and already placed, the live step is
+  `Mem.Reveal.known` and changes nothing, so the resolution is the
+  memory itself;
+* `ambM_norm`, `ambM_resolved`, `ambM_reveal_every`, `ambM_no_live`
+  (#1132): a shared fragment of an ambiguous pointer whose candidates are
+  both live is not placed by the live step, and the handover leaves the
+  memory as it was;
 * `argView_pad`: an aggregate argument holding a dead pointer's
   fragments is viewed as the resolved integer byte where the structure
   keeps its bytes, and as the fragment in its padding.
@@ -99,15 +113,13 @@ theorem likeU_sharedFrag_mk {m : Mem} (hm : LikeU m) : m.SharedFrag (.blk 2 0) :
 /-- Such a memory with `local` unplaced is not resolved. -/
 theorem likeU_not_resolved {m : Mem} (hm : LikeU m) {blk : Block} (hb : m.blocks 2 = some blk)
     (hna : blk.addr = none) : ¬ m.SharedResolved := fun h => by
-  obtain ⟨blk', hb', hal⟩ := hm.2
-  rw [hb] at hb'; cases hb'
-  have := h _ (likeU_sharedFrag_mk hm) 2 0 blk rfl hb hal
+  have := h _ (likeU_sharedFrag_mk hm) 2 0 blk rfl hb
   rw [hna] at this; cases this
 
 /-- Such a memory with `local` placed is resolved. -/
 theorem likeU_resolved {m : Mem} (hm : LikeU m) (h : ∀ blk, m.blocks 2 = some blk → blk.addr.isSome = true) :
     m.SharedResolved := by
-  intro p hp b off blk hn hb _
+  intro p hp b off blk hn hb
   obtain rfl := likeU_sharedFrag hm hp
   cases hn
   exact h blk hb
@@ -211,6 +223,14 @@ theorem likeU_reveal_every {m m₄ : Mem} (hm : LikeU m) {blk : Block} (hb : m.b
       · simp [Mem.update, hb2, hm.1 b hb2]
       · obtain ⟨blk', hb'', hal⟩ := hm.2; rw [hb] at hb''; cases hb''; exact hal
       · simp [Mem.update] at h'; subst h'; rfl
+  | live hf hq hv _ =>
+    obtain rfl := likeU_sharedFrag hm hf
+    cases hq
+    obtain ⟨blk', hb', hal⟩ := hm.2
+    rw [hb] at hb'; cases hb'
+    cases hv with
+    | known hb' hal' => rw [hb] at hb'; cases hb'; rw [hal] at hal'; cases hal'
+    | fresh hb' hal' => rw [hb] at hb'; cases hb'; rw [hal] at hal'; cases hal'
 
 /-- **Every resolution of `bndDeadU`** (`c17-143`) is `bndDeadU` with
 `local` at an address `Mem.DeadAddr` allows. -/
@@ -373,6 +393,250 @@ theorem huge_return_fault (L : Linked) (E : EnvSpec) (log : List Event) (a : Act
   obtain ⟨s, lg⟩ := c'
   simp only at he; subst he
   exact ⟨trivial, id⟩
+
+/-! ### A live pointee (#1132)
+
+`bndLive d` is `bndDeadU` with `local` (block 2) the live, unshared and
+unexposed block `d`: the shared byte of `saved` is a fragment of a
+pointer into a live object the environment cannot reach (one byte is no
+whole pointer), and the handover's resolution places that object
+(`Mem.RevealShared.live`) where it has no address. -/
+
+/-- `bndDeadU` with block 2 the live `d`. -/
+def bndLive (d : Block) : Mem := bndDeadU.update 2 d
+
+/-- The conditions on `d`: alive, unshared, unexposed. -/
+structure LiveD (d : Block) : Prop where
+  alive : d.alive = true
+  shared : d.shared = false
+  exposed : d.exposed = false
+
+theorem bndLive_blocks2 (d : Block) : (bndLive d).blocks 2 = some d := by simp [bndLive, Mem.update]
+
+theorem bndLive_blocks (d : Block) {b : BlockId} (h : b ≠ 2) : (bndLive d).blocks b = bndDeadU.blocks b := by
+  simp [bndLive, Mem.update, h]
+
+/-- The only live blocks of `bndLive d` are `saved` and `d`. -/
+theorem bndLive_alive {d : Block} {b : BlockId} {blk : Block} (hb : (bndLive d).blocks b = some blk)
+    (hal : blk.alive = true) : (b = 1 ∧ blk = savedShared) ∨ (b = 2 ∧ blk = d) := by
+  by_cases h2 : b = 2
+  · subst h2; rw [bndLive_blocks2] at hb; cases hb; exact .inr ⟨rfl, rfl⟩
+  · rw [bndLive_blocks d h2] at hb; exact .inl (bndDeadU_alive hb hal)
+
+/-- Its one shared fragment is still `saved`'s, of `&local`. -/
+theorem bndLive_sharedFrag {d : Block} (hd : LiveD d) {p : Ptr} (h : (bndLive d).SharedFrag p) : p = .blk 2 0 := by
+  obtain ⟨a, b, blk, base, i, ⟨hb, hal, -, hsh, hadr, h1, h2⟩, hc⟩ := h
+  rcases bndLive_alive hb hal with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · simp only [savedShared, Option.some.injEq] at hadr; subst hadr
+    simp [savedShared, objN] at h2
+    obtain rfl : a = 0x1010 := by omega
+    simp [savedShared, objN] at hc
+    exact hc.1.symm
+  · rw [hd.shared] at hsh; cases hsh
+
+theorem bndLive_sharedFrag_mk (d : Block) : (bndLive d).SharedFrag (.blk 2 0) :=
+  ⟨0x1010, 1, savedShared, 0x1010, 0, ⟨bndLive_blocks d (by decide), rfl, rfl, rfl, rfl, by decide, by decide⟩, rfl⟩
+
+/-- Everything the environment can reach in `bndLive d` at a return of
+an integer is shared: `d` is not reachable. -/
+theorem bndLive_reach_shared {d : Block} (hd : LiveD d) {z : Int} {b : BlockId} {blk : Block}
+    (hr : Mem.Reachable (bndLive d) [.int z] b) (hb : (bndLive d).blocks b = some blk) : blk.shared = true := by
+  obtain ⟨⟨blk', hb', hal⟩, hx⟩ := hr
+  rw [hb] at hb'; cases hb'
+  rcases bndLive_alive hb hal with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · rfl
+  · exfalso
+    rcases hx with ⟨blk', hb', hex⟩ | ⟨v, hv, hr'⟩ | ⟨b', blk', i, hb', hal', hsh', hsz, -⟩
+    · rw [bndLive_blocks2] at hb'; cases hb'; rw [hd.exposed] at hex; cases hex
+    · simp at hv; subst hv; exact hr'
+    · rcases bndLive_alive hb' hal' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · simp [savedShared, objN] at hsz
+      · rw [hd.shared] at hsh'; cases hsh'
+
+/-- So at such a return the sharing closure changes nothing. -/
+theorem bndLive_expose_done {d : Block} (hd : LiveD d) (z : Int) : (bndLive d).ExposeClosure [.int z] (bndLive d) :=
+  .done fun _ _ hr hb => bndLive_reach_shared hd hr hb
+
+theorem bndLive_expose_eq {d : Block} (hd : LiveD d) {z : Int} {m₃ : Mem}
+    (h : (bndLive d).ExposeClosure [.int z] m₃) : m₃ = bndLive d := by
+  cases h with
+  | done => rfl
+  | step hs _ =>
+    cases hs with
+    | mk hr hb hsh _ => rw [bndLive_reach_shared hd hr hb] at hsh; cases hsh
+
+/-- **Every resolution of `bndLive d` places `d`** where it has no
+address, at an address `Mem.ValidAddr` allows: the dead-fragment step
+does not apply (`d` is alive), and the live one (`RevealShared.live`)
+is `Mem.Reveal`'s. -/
+theorem bndLive_reveal_every {d : Block} (hd : LiveD d) (hna : d.addr = none) {m₄ : Mem}
+    (h : (bndLive d).RevealShared m₄) :
+    ∃ a, (bndLive d).ValidAddr 2 d a ∧ m₄ = (bndLive d).update 2 { d with addr := some a } := by
+  cases h with
+  | done hr =>
+    have := hr _ (bndLive_sharedFrag_mk d) 2 0 d rfl (bndLive_blocks2 d)
+    rw [hna] at this; cases this
+  | step hf hdd _ =>
+    obtain rfl := bndLive_sharedFrag hd hf
+    change Mem.RevealDead (bndLive d) (.blk 2 0) _ at hdd
+    cases hdd with
+    | known hb hal => rw [bndLive_blocks2] at hb; cases hb; rw [hd.alive] at hal; cases hal
+    | fresh hb hal => rw [bndLive_blocks2] at hb; cases hb; rw [hd.alive] at hal; cases hal
+    | none hb => rw [bndLive_blocks2] at hb; cases hb
+    | other hne => exact absurd rfl (hne _ _)
+  | @live _ _ _ _ _ _ x hf hq hv hr =>
+    obtain rfl := bndLive_sharedFrag hd hf
+    cases hq
+    cases hv with
+    | known hb _ ha => rw [bndLive_blocks2] at hb; cases hb; rw [hna] at ha; cases ha
+    | fresh hb _ _ hva =>
+      rw [bndLive_blocks2] at hb; cases hb
+      refine ⟨_, hva, hr.eq_of_resolved fun p hp b off blk hn hb => ?_⟩
+      have hd' : LiveD { d with addr := some x } := ⟨hd.alive, hd.shared, hd.exposed⟩
+      have e : (bndLive d).update 2 { d with addr := some x } = bndLive { d with addr := some x } := by
+        simp only [bndLive, Mem.update]; congr 1; funext b'; by_cases h : b' = 2 <;> simp [h]
+      rw [e] at hp hb
+      obtain rfl := bndLive_sharedFrag hd' hp
+      cases hn
+      rw [bndLive_blocks2] at hb; cases hb; rfl
+
+/-- `local`, live and unplaced, as large as the address space. -/
+def hugeL : Block := { localBlkU with size := Mem.addrBound }
+
+theorem hugeL_live : LiveD hugeL := ⟨rfl, rfl, rfl⟩
+
+/-- **No resolution of `bndLive hugeL` exists**: no positive address
+fits `local` (`Mem.ValidAddr`). -/
+theorem hugeL_no_reveal : ¬ ∃ m', (bndLive hugeL).RevealShared m' := by
+  rintro ⟨m', h⟩
+  obtain ⟨a, ⟨-, hpos, hle, -⟩, -⟩ := bndLive_reveal_every hugeL_live rfl h
+  simp [hugeL] at hle
+  omega
+
+/-- **A handover with a live unplaced pointee that has no valid address
+refuses** (#1132): a return of `0` from `bndLive hugeL` steps to
+`State.refused`, by `Step.retOutRefused` (#1030's placement refusal). -/
+theorem hugeL_return_refused (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (hT : L.target = T)
+    (hty : a.fn.type.ret.ty.nonAtomic = .int .int) (hd : a.resDest = none) :
+    Step L E log (.ret (.int 0) .stop a [] (bndLive hugeL)) none .refused :=
+  .retOutRefused (fun _ _ _ _ _ h => by cases h) hd (toAbiRet_int0 hT hty) (bndLive_expose_done hugeL_live 0)
+    hugeL_no_reveal
+
+/-- **The refusal is the return's only step**, and so a fault of the
+open semantics, not undefined behaviour (as `huge_return_fault`). -/
+theorem hugeL_return_only_refused (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (hT : L.target = T)
+    (hty : a.fn.type.ret.ty.nonAtomic = .int .int) (hd : a.resDest = none) (hnr : ¬ L.NoreturnFn a.fn)
+    (l : Option Event) (s' : State)
+    (h : Step L E log (.ret (.int 0) .stop a [] (bndLive hugeL)) l s') : l = none ∧ s' = .refused := by
+  have hv := toAbiRet_int0 (m := bndLive hugeL) hT hty
+  cases h with
+  | retOut _ _ hr hc hrs _ =>
+    obtain rfl := toAbiRet_int_mem hr
+    obtain rfl := bndLive_expose_eq hugeL_live hc
+    exact absurd ⟨_, hrs⟩ hugeL_no_reveal
+  | retOutRefused => exact ⟨rfl, rfl⟩
+  | retOutUB _ _ _ _ h => exact absurd ⟨_, _, hv⟩ h
+  | retOutShareUB _ _ _ _ h => exact absurd ⟨_, _, _, hv, bndLive_expose_done hugeL_live 0⟩ h
+  | retNoreturnUB h => exact absurd h hnr
+  | retOutMem _ h | retOutMemShareUB _ h | retOutMemGone _ h | retOutMemRefused _ h => exact nomatch hd.symm.trans h
+
+theorem hugeL_return_fault (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (hT : L.target = T)
+    (hty : a.fn.type.ret.ty.nonAtomic = .int .int) (hd : a.resDest = none) (hnr : ¬ L.NoreturnFn a.fn) :
+    (∃ l c', (openLTS L E).step (.ret (.int 0) .stop a [] (bndLive hugeL), log) l c') ∧
+      ∀ l c', (openLTS L E).step (.ret (.int 0) .stop a [] (bndLive hugeL), log) l c' →
+        (openLTS L E).fault c' ∧ ¬ (openLTS L E).ub c' := by
+  refine ⟨⟨none, (.refused, log), hugeL_return_refused L E log a hT hty hd, by simp⟩, fun l c' ⟨hs, _⟩ => ?_⟩
+  obtain ⟨-, he⟩ := hugeL_return_only_refused L E log a hT hty hd hnr l c'.1 hs
+  obtain ⟨s, lg⟩ := c'
+  simp only at he; subst he
+  exact ⟨trivial, id⟩
+
+/-- `local`, live, already at `0x1234`. -/
+def placedL : Block := { localBlkU with addr := some 0x1234 }
+
+theorem placedL_live : LiveD placedL := ⟨rfl, rfl, rfl⟩
+
+/-- **The live step leaves a placed pointee unchanged** (#1132): its
+`Mem.Reveal` can only be `known`, with the address the block has and
+the same memory. -/
+theorem placedL_reveal_same {m' : Mem} {a : Nat} (h : (bndLive placedL).Reveal 2 m' a) :
+    m' = bndLive placedL ∧ a = 0x1234 := by
+  cases h with
+  | known hb _ ha => rw [bndLive_blocks2] at hb; cases hb; cases ha; exact ⟨rfl, rfl⟩
+  | fresh hb _ hna => rw [bndLive_blocks2] at hb; cases hb; cases hna
+
+/-- **So the resolution is idempotent there**: `bndLive placedL` is
+resolved, and its only resolution is itself; a live step changes
+nothing. -/
+theorem placedL_resolved : (bndLive placedL).SharedResolved := by
+  intro p hp b off blk hn hb
+  obtain rfl := bndLive_sharedFrag placedL_live hp
+  cases hn
+  rw [bndLive_blocks2] at hb; cases hb; rfl
+
+theorem placedL_reveal_every {m₄ : Mem} (h : (bndLive placedL).RevealShared m₄) : m₄ = bndLive placedL :=
+  h.eq_of_resolved placedL_resolved
+
+theorem placedL_reveal : (bndLive placedL).RevealShared (bndLive placedL) :=
+  .live (bndLive_sharedFrag_mk placedL) rfl (.known (bndLive_blocks2 placedL) rfl rfl) (.done placedL_resolved)
+
+/-! ### A fragment of an ambiguous pointer (#1132)
+
+The live step places only the block of a `.blk` pointer
+(`Mem.RevealShared.live`). A fragment of an ambiguous pointer (`.amb`,
+one past one object and at the next) whose candidates are both live and
+no choice is recorded stays `.amb` under `Mem.norm`: the live step does
+not place it, `Mem.SharedResolved` asks nothing of it, and the handover
+leaves the memory as it was. -/
+
+/-- `saved`, holding fragment 0 of `.amb 2 3 0`. -/
+def savedAmb : Block := { savedShared with contents := fun j => if j = 0 then .frag (.amb 2 3 0) 0 else .int 0 }
+
+/-- `bndDeadU` with `saved` holding the ambiguous fragment, and blocks 2
+and 3 live, unshared and unplaced. -/
+def ambM : Mem :=
+  { bndDeadU with blocks := fun b =>
+      if b = 1 then some savedAmb else if b = 2 ∨ b = 3 then some localBlkU else bndDeadU.blocks b }
+
+/-- With both candidates alive and no choice recorded, the pointer stays
+ambiguous. -/
+theorem ambM_norm : ambM.norm (.amb 2 3 0) = .amb 2 3 0 := by
+  simp [Mem.norm, Mem.choiceOf, Mem.aliveB, ambM, localBlkU, objN, bndDeadU, bndDead, lfDead, lfCopied, lfMem,
+    lfMem0, Mem.freeAll, Mem.free, Mem.update, innerBlocks]
+
+/-- Its one shared fragment is `saved`'s, of the ambiguous pointer. -/
+theorem ambM_sharedFrag {p : Ptr} (h : ambM.SharedFrag p) : p = .amb 2 3 0 := by
+  obtain ⟨a, b, blk, base, i, ⟨hb, hal, -, hsh, hadr, h1, h2⟩, hc⟩ := h
+  by_cases e1 : b = 1
+  · subst e1; simp only [ambM, ite_true, Option.some.injEq] at hb; subst hb
+    simp only [savedAmb, savedShared, Option.some.injEq] at hadr; subst hadr
+    simp [savedAmb, savedShared, objN] at h2
+    obtain rfl : a = 0x1010 := by omega
+    simp [savedAmb] at hc
+    exact hc.1.symm
+  · by_cases e23 : b = 2 ∨ b = 3
+    · simp only [ambM, e1, e23, ite_true, ite_false, Option.some.injEq] at hb; subst hb; simp [localBlkU, objN] at hsh
+    · simp only [ambM, e1, e23, ite_false] at hb
+      obtain ⟨rfl, rfl⟩ := bndDeadU_alive hb hal
+      exact absurd rfl e1
+
+/-- **Already resolved**: no shared fragment's pointer normalises to a
+`.blk` pointer. -/
+theorem ambM_resolved : ambM.SharedResolved := by
+  intro p hp b off blk hn _
+  rw [ambM_sharedFrag hp, ambM_norm] at hn
+  cases hn
+
+/-- **The handover places neither candidate**: the only resolution of
+`ambM` is `ambM` itself, so blocks 2 and 3 keep no address, and the
+live step does not apply to the ambiguous fragment. -/
+theorem ambM_reveal_every {m₄ : Mem} (h : ambM.RevealShared m₄) : m₄ = ambM :=
+  h.eq_of_resolved ambM_resolved
+
+theorem ambM_no_live {p : Ptr} (hp : ambM.SharedFrag p) : ∀ b off, ambM.norm p ≠ .blk b off := by
+  intro b off hn
+  rw [ambM_sharedFrag hp, ambM_norm] at hn
+  cases hn
 
 /-! ### The argument view keeps padding unresolved -/
 

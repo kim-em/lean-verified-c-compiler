@@ -124,6 +124,7 @@ theorem funBlocks_revealShared {m m' : Mem} (h : RevealShared m m') (hp : FunBlo
   induction h with
   | done => exact hp
   | step _ hd _ ih => exact ih (funBlocks_revealDead hd hp)
+  | live _ _ hr _ ih => exact ih (funBlocks_reveal hr hp)
 
 theorem funBlocks_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') (hp : FunBlocks L m) : FunBlocks L m' := by
   induction h with

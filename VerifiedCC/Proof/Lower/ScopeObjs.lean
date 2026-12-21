@@ -149,6 +149,7 @@ theorem funBack_revealShared {m m' : Mem} (h : RevealShared m m') : FunBack m m'
   induction h with
   | done => exact .refl _
   | step _ hr _ ih => exact (funBack_revealDead hr).trans ih
+  | live _ _ hv _ ih => exact (funBack_reveal hv).trans ih
 
 theorem funBack_exposeFrags {m m' : Mem} {bs} (h : ExposeFrags m bs m') : FunBack m m' := by
   induction h with

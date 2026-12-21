@@ -1156,10 +1156,10 @@ theorem f_reads_x :
 
 /-! ### Lifetime -/
 
-/-- A memory none of whose blocks is dead has its shared bytes' dead
+/-- A memory all of whose blocks have addresses has its shared bytes'
 fragments resolved (`Mem.SharedResolved`: there are none to resolve). -/
-private theorem sharedResolved_of_allAlive {m : Mem} (h : ∀ b blk, m.blocks b = some blk → blk.alive = true) :
-    m.SharedResolved := fun _ _ b _ blk _ hb hal => by rw [h b blk hb] at hal; cases hal
+private theorem sharedResolved_of_allAlive {m : Mem} (h : ∀ b blk, m.blocks b = some blk → blk.addr.isSome = true) :
+    m.SharedResolved := fun _ _ b _ blk _ hb => h b blk hb
 
 /-- A memory whose shared blocks hold no fragment is resolved. -/
 private theorem sharedResolved_of_sharedNoFrag {m : Mem}

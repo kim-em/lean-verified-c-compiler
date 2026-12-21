@@ -63,7 +63,7 @@ open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsR2 Verif
 /-- A memory whose blocks all have addresses has its shared bytes' dead
 fragments resolved. -/
 private theorem sharedResolved_of_placed {m : Mem} (h : m.AllPlaced) : m.SharedResolved :=
-  fun _ _ b _ blk _ hb _ => h b blk hb
+  fun _ _ b _ blk _ hb => h b blk hb
 
 /-! ### Undefined behaviour at entry
 

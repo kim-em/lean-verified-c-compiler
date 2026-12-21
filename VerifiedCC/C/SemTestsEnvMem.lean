@@ -431,7 +431,7 @@ theorem pre_sees_shared_buffer {L : Linked} {e e' : RExpr} {c : ExprCont} {k : C
     CallStep L strlenE log e c k a stk m (some (.extCall "strlen" abis 0))
       (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₃.bindExt "strlen" h t knr)) := by
   refine .external hp hv hnc hn hb hal hk hx hr hva ?_ hta hl hcl hrs
-  have h7 : m₃.blocks 7 = some strBlk := hrs.blocks_live h7 rfl
+  have h7 : m₃.blocks 7 = some strBlk := hrs.blocks_live h7 rfl rfl
   obtain ⟨t', ts, hts⟩ : ∃ t' ts, args.toList.map (·.ty.ty) = t' :: ts := by
     cases hts : args.toList.map (·.ty.ty) with
     | nil => rw [hts, List.zip_nil_left] at hta; cases hta; simp at hl
@@ -488,7 +488,7 @@ theorem agg_pre_ok (L : Linked) (u₀ : Nat) (ts : List CType) : ExtPreOK L aggE
   obtain ⟨blk, a, hb, hal, hex, ha⟩ := agg_frag_exposed (by simpa [argFrags, aggArgs] using h1)
   obtain ⟨blk', hb', hal', hex', ha', -⟩ := (SemTestsCallInVis.keeps_exposeClosure h2).2 0 blk a hb hal hex ha
   have hsh := SemTestsCallInVis.exposeClosure_final h2 0 blk' ⟨⟨blk', hb', hal'⟩, .inl ⟨blk', hb', hex'⟩⟩ hb'
-  have hb'' := h3.blocks_live hb' hal'
+  have hb'' := h3.blocks_live hb' hal' (by simp [ha'])
   show ∃ B, m₃.sharedView.blocks B
   exact ⟨⟨a, blk'.size, blk'.shKind⟩, 0, by simp [Mem.shBlock?, hb'', hal', hsh, ha']⟩
 

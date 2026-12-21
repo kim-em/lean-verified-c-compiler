@@ -140,6 +140,7 @@ theorem RevealShared.ext {m m' : Mem} (h : RevealShared m m') : RevealShared (m.
   induction h with
   | done h1 => exact .done h1
   | step h1 h2 _ ih => exact .step h1 (h2.ext d) ih
+  | live h1 h2 h3 _ ih => exact .live h1 (by rw [norm_ext]; exact h2) (h3.ext d) ih
 
 theorem ReadOK.ext {m m' : Mem} {a v} (h : ReadOK m a v m') : ReadOK (m.withExt d) a v (m'.withExt d) := by
   obtain ⟨b, blk, base, m₁, h1, h2, h3, h4⟩ := h

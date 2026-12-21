@@ -13348,7 +13348,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Known imprecisions (TODO)](#c17-114) | 6.5p2 | treating such an unsequenced character access as undefined (or the execution as unreachable), and reordering the field's read-modify-write past the character access so that the result is none of the semantics' orders (a character store lost on the write-back) |
 | [Known imprecisions (TODO)](#c17-115) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy (docs/design/C17-PROFILE.md, section 6) keeps the choice, and retiring it is a later PR of its own (section 9 there, the retirement obligation) |
 | [Known imprecisions (TODO)](#c17-116) | 6.2.4p6, 6.7.9p10 | giving the never-written neighbour different values at different uses, or, where 6.3.2.1p2 applies, treating a branch on it as undefined (retiring it lets uses differ, and makes the branch undefined only there) |
-| [Restrictions of the supported domain](#c17-1030-1) | 7.1.4p1, 7.22.4.4p2 | treating an external call to a library function as undefined for a precondition of its clause that fails whatever the addresses, where the shared bytes' dead fragments cannot be resolved (`CallStep.placeRefused` faults first; unreachable in a matched run, `Bridge.MemInv.revealShared_exists`) |
+| [Restrictions of the supported domain](#c17-1030-1) | 7.1.4p1, 7.22.4.4p2 | treating an external call to a library function as undefined for a precondition of its clause that fails whatever the addresses, where the shared bytes' fragments cannot be resolved (`CallStep.placeRefused` faults first; unreachable in a matched run, `Bridge.MemInv.revealShared_exists`) |
 | [Restrictions of the supported domain](#c17-1030-2) | 5.1.2.2.3p1, 7.22.4.4p2 | treating the return from the initial call of `main` as undefined for a failed precondition of the implied `exit` where the return's resolution fails (`Step.retOutRefused` faults first; unreachable in a matched run) |
 | [Restrictions of the supported domain](#c17-1030-3) | 7.1.4p1 | treating a library call that `FltCallOut` or `CallReady` exempts from `Step.callUB` as undefined for a failed precondition where no resolution exists (`ExtPreOK` holds vacuously; the call has no step; unreachable in a matched run) |
 
@@ -13438,9 +13438,10 @@ justified*):
    classifies every UB constructor; at the open startup, see also
    `openInit`.
 
-   At a handover to the environment, where the shared bytes' dead fragments
+   At a handover to the environment, where the shared bytes' fragments
    cannot all be given addresses (`Mem.RevealShared`, no `Mem.DeadAddr`
-   allowing one), the units refuse to go on: a silent step to
+   allowing one for a dead pointee, or `Mem.ValidAddr` for a live one,
+   #1132), the units refuse to go on: a silent step to
    `State.refused` (`CallStep.placeRefused`, `Step.retOutRefused`). That
    state is a fault (`LTS.fault`, in `openLTS` and `closedLTS`), not
    undefined behaviour. So a source fault licenses nothing: it is not in
@@ -13463,7 +13464,7 @@ justified*):
    7.22.4.4p2 for a second `exit`): forbids* treating an external call
    to a library function as undefined for such a precondition that
    fails whatever the addresses, such as one that depends only on the
-   trace, where the shared bytes' dead fragments cannot be resolved:
+   trace, where the shared bytes' fragments cannot be resolved:
    the call takes `CallStep.placeRefused` to `State.refused` (a fault),
    not `Step.callPreUB`, which needs a resolution (`Mem.RevealShared`).
    The same holds of any other precondition of an external function's

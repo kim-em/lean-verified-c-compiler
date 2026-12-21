@@ -85,7 +85,7 @@ theorem envClosed (h : MemOK m) : m.EnvClosed := by
 /-- **The shared bytes' dead fragments are resolved**, so a handover to
 the environment is no placement refusal (`Mem.RevealShared.done`). -/
 theorem sharedResolved (h : MemOK m) : m.SharedResolved := by
-  rintro p ⟨a, b, blk, base, i, ⟨hb, -, hobj, hsh, -, h1, h2⟩, hc⟩ b₀ off blk₀ hn hb₀ -
+  rintro p ⟨a, b, blk, base, i, ⟨hb, -, hobj, hsh, -, h1, h2⟩, hc⟩ b₀ off blk₀ hn hb₀
   obtain ⟨blk₁, hb₁, -, ha⟩ := h.frags b blk _ p i hb hobj hsh (by omega) hc b₀ (ptrBlock_of_norm (by rw [hn]; exact .inl ⟨off, rfl⟩))
   rw [hb₀] at hb₁; cases hb₁; exact ha
 
