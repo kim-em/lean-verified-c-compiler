@@ -12,6 +12,8 @@
      from a pointer read from an object (Slice.punBase), as siphash's
      SIP_U8TO64_LE((const unsigned char *)src + 8) spells it, classified
      as *p is (PunFacts.punBase_repr);
+   - the same through &* (*&*(unsigned char *)p, (&*(unsigned char *)p)[i]),
+     each pointer operand evaluated once;
    - a byte view of a variable of an integer type (Slice.varView), as zlib's
      endianness test *(unsigned char *)&endian spells it.
    Each value is printed in full, and the program's output compared with
@@ -33,6 +35,15 @@ static unsigned long u8to64(const void *src) {
   return ((unsigned long)(((const unsigned char *)src + 8)[0]) << 0)
        | ((unsigned long)(((const unsigned char *)src + 8)[1]) << 8)
        | ((unsigned long)(((const unsigned char *)src + 8)[7]) << 56);
+}
+
+/* A byte read through *&* and through (&*...)[i] on a call's result
+   (Slice.punBase's &* arm): the call is evaluated once per access (C17
+   6.5.3.2p3: &*E is E, with E evaluated). */
+static int calls;
+static struct key *nextkey(void) { calls++; return &key; }
+static int amp_star(void) {
+  return *&*(unsigned char *)nextkey() + (&*(unsigned char *)nextkey())[3];
 }
 
 static int little(void) {
@@ -61,6 +72,8 @@ int main(void) {
   digit((long)((w >> 8) & 0xff));
   digit((long)(w >> 56));
   digit(little());
+  digit(amp_star());
+  digit(calls);
   putchar('\n');
   return 0;
 }
