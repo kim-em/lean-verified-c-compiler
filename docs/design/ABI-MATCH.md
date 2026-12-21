@@ -1235,7 +1235,8 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
   the intake's (`Slice.checkVaArgs`, `slice.call`) and `Typed`'s
   (`Typed.callArity`), not `Bounds`', since the emission proof reads it
   through `Typed`; the trailing arguments are the slice's integer and
-  pointer types; variadic definitions are refused with their own message
+  pointer types (since #868, 2026-12-20, also `double`, counted with the
+  named floating ones against the eight SSE ones, `Slice.checkVaArgTy`); variadic definitions are refused with their own message
   (issue #335); and the linked-image check gives a variadic prototype
   its fixed-parameter arity (`ImageCheck.protosOf`, `CUnit.foreignOf`).
 - **Emitter.** Nothing new: PR C already sets `%al` before every call

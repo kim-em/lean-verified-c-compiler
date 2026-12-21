@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.SliceFactsCheck
+import VerifiedCC.C.ObjDefs
 import VerifiedCC.Proof.Lower.VolFree
 
 /-!
@@ -496,7 +497,7 @@ theorem objDef_pos {fl : Bool} {ps : List Program} [Profiles ps]
     {u : Nat} {g : GlobalVar} (hd : (u, g) ∈ (srcL ps).objDefs s) {n : Nat}
     (hn : C.objSize Target.x86_64_linux ((srcL ps).comps u) g.type.ty = some n) : 0 < n := by
   unfold C.Linked.objDefs at hd
-  obtain ⟨hd, hdef⟩ := List.mem_filter.1 hd
+  obtain ⟨hd, hdef⟩ := List.mem_filter.1 (C.mem_keepFirstCommon hd)
   unfold C.Linked.objDecls at hd
   obtain ⟨⟨u', P⟩, hu, hg⟩ := List.mem_flatMap.1 hd
   obtain ⟨g', hg', he⟩ := List.mem_map.1 hg
