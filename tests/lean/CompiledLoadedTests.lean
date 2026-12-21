@@ -644,7 +644,8 @@ theorem st_call {s : MachineState} (hs : Is R3z ccMem (TI.base.exe.addrOf 11) s)
     cc_good oat11 hs.2.2.2 (by
       letI := TI.base.exe.labels; letI := TI.base.exe.resolver
       rw [hsz]
-      refine jumpWp_callRel (l := "g") (old := List.replicate 8 0) (by rw [← hsz, hs.2.2.2]; exact oat11.at_.exec) ?_ ?_ ?_
+      refine (jumpWp_callRel (Av := fun _ => True) (l := "g") (old := List.replicate 8 0)
+        (by rw [← hsz, hs.2.2.2]; exact oat11.at_.exec) ?_ ?_ (NatAv.true _ _) ?_).1
       · rw [hs.1, hs.2.1]; simp only [readBytes, byte_ccMem]; decide
       · rintro x _ _ ⟨r, hr, -⟩
         rw [show TI.base.readOnly = ccI.readOnly from rfl, cc_code.2.2] at hr; cases hr

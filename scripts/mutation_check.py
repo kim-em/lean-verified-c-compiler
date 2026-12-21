@@ -8084,6 +8084,9 @@ EVAL_EXEMPT = {
     ("VerifiedCC/C/SemTestsRestriction1.lean", 336, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
         "throws on a mismatch; adds nothing",
+    ("VerifiedCC/Proof/Emit/QuietVolDepsTests.lean", 106, "run_cmd do"):
+        "walks the constants the emission proof and the negative controls reach and throws if one reaches a "
+        "forbidden constant or misses a required one; adds no declaration",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 51, "#eval checkAccept"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 75, "#eval checkGap"):

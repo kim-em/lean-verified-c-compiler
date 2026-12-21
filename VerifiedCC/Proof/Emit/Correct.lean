@@ -307,7 +307,7 @@ function `fi` of unit `u` (`k` the body's length: the terminator's code),
 of a function's code (its first entry label), and of the code just after the `call` instruction
 of the call that is instruction `k` (or, for a volatile load there, just
 after its access: where its `callRet` begins). That the code emission gives each
-is placed there (`PlacedAt`, `Runnable`) is the link's and emission's
+is placed there (`PlacedAt`, `ORunnable`) is the link's and emission's
 placement lemma, owed by the obligations' proofs. -/
 structure Placement where
   body : Nat → Nat → IR.Label → Nat → Nat

@@ -20,22 +20,31 @@ lowering's refusal of every volatile object of static storage duration
 without changing its statement, so this file checks the constants it
 reaches.
 
-`checkDeps n avoid need` follows the constants `n`'s value and type use,
-through every declaration of the project's modules (`VerifiedCC.*`),
-and fails if it reaches one of `avoid` or misses one of `need`.
+`checkDeps n avoid need` follows the constants used by the type and the
+value of `n` and of every declaration of the project's modules
+(`VerifiedCC.*`) it reaches, the bodies of `opaque` declarations
+included (`ConstantInfo.value?` with `allowOpaque`), and fails if it
+reaches one of `avoid` or misses one of `need`. A declaration of
+another module is recorded but not followed.
 
 * `emitCorrect`: neither refusal lemma, and it uses
   `Placed.spanAvoid_stack`.
 * `QuietInTests.stack_ends`: it uses `Placed.spanAvoid_stack`.
+* Negative controls (`rejects`, which fails unless the check refuses its
+  constant for the expected reason): a theorem that uses `vols_of`
+  directly, and one that reaches it only through an `opaque` body, are
+  each refused; a theorem that does not use `Placed.spanAvoid_stack`
+  fails the `need` check.
 -/
 
 namespace VerifiedCC.Proof.Emit.QuietVolDepsTests
 
 open Lean Elab Command
 
-/-- The constants reachable from `todo`, through the declarations of the
-project's modules (constants of other modules are recorded but not
-followed). -/
+/-- The constants reachable from `todo`: those used by the type and the
+value (an `opaque` body included) of every declaration of the project's
+modules reached. Constants of other modules are recorded but not
+followed. -/
 partial def reach (todo : List Name) (seen : NameSet) : CoreM NameSet := do
   match todo with
   | [] => return seen
@@ -43,31 +52,65 @@ partial def reach (todo : List Name) (seen : NameSet) : CoreM NameSet := do
     if seen.contains n then return ← reach rest seen
     let seen := seen.insert n
     let env ← getEnv
-    let inEmit := match env.getModuleIdxFor? n with
+    let inProject := match env.getModuleIdxFor? n with
       | some i => (`VerifiedCC).isPrefixOf env.header.moduleNames[i.toNat]!
       | none => true
-    unless inEmit do return ← reach rest seen
+    unless inProject do return ← reach rest seen
     let more := match env.find? n with
-      | some (.thmInfo t) => t.value.getUsedConstants.toList ++ t.type.getUsedConstants.toList
-      | some (.defnInfo d) => d.value.getUsedConstants.toList ++ d.type.getUsedConstants.toList
-      | some ci => ci.type.getUsedConstants.toList
+      | some ci => ci.type.getUsedConstants.toList ++
+          ((ci.value? (allowOpaque := true)).map (·.getUsedConstants.toList)).getD []
       | none => []
     reach (more ++ rest) seen
 
-/-- Fail if `n` reaches a constant of `avoid` or misses one of `need`. -/
-def checkDeps (n : Name) (avoid : List Name) (need : List Name := []) : CommandElabM Unit := liftCoreM do
-  unless (← getEnv).contains n do throwError "unknown constant {n}"
+/-- Why `n` fails the check, if it does: it reaches a constant of
+`avoid`, or misses one of `need`. -/
+def fault (n : Name) (avoid : List Name) (need : List Name := []) : CoreM (Option String) := do
+  unless (← getEnv).contains n do return some s!"unknown constant {n}"
   let s ← reach [n] {}
   for b in avoid do
-    if s.contains b then throwError "{n} depends on {b}"
+    if s.contains b then return some s!"{n} depends on {b}"
   for g in need do
-    unless s.contains g do throwError "{n} does not use {g}"
+    unless s.contains g do return some s!"{n} does not use {g}"
+  return none
+
+/-- Fail if `n` reaches a constant of `avoid` or misses one of `need`. -/
+def checkDeps (n : Name) (avoid : List Name) (need : List Name := []) : CommandElabM Unit := liftCoreM do
+  if let some e ← fault n avoid need then throwError e
+
+/-- Fail unless `n` fails the check, for the reason `why`. -/
+def rejects (n : Name) (avoid : List Name) (need : List Name) (why : String) : CommandElabM Unit := liftCoreM do
+  match ← fault n avoid need with
+  | some e => unless e = why do throwError "{n} is refused, but not as expected: {e}"
+  | none => throwError "{n} is accepted, but should be refused: {why}"
 
 /-- The lowering's refusal of volatile objects of static storage
 duration, and the emptiness of the ranges it gives. -/
 def refusal : List Name := [``Proof.Iface.global_noVol, ``Proof.Iface.vols_of]
 
-run_cmd checkDeps ``emitCorrect refusal [``Placed.spanAvoid_stack]
-run_cmd checkDeps ``QuietInTests.stack_ends [] [``Placed.spanAvoid_stack]
+/-! ### Negative controls -/
+
+/-- Uses the refusal directly. -/
+theorem usesRefusal : True := by have := @Proof.Iface.vols_of; trivial
+
+/-- Uses the refusal in an `opaque` body only: its type mentions neither. -/
+opaque hidesRefusal : Nat := let _h := @Proof.Iface.vols_of; 0
+
+/-- Reaches the refusal only through `hidesRefusal`'s body. -/
+theorem viaOpaque : hidesRefusal = hidesRefusal := rfl
+
+/-- Uses nothing of the emission proof. -/
+theorem usesNothing : True := trivial
+
+/-! ### The checks -/
+
+run_cmd do
+  checkDeps ``emitCorrect refusal [``Placed.spanAvoid_stack]
+  checkDeps ``QuietInTests.stack_ends [] [``Placed.spanAvoid_stack]
+  rejects ``usesRefusal refusal []
+    "VerifiedCC.Proof.Emit.QuietVolDepsTests.usesRefusal depends on VerifiedCC.Proof.Iface.global_noVol"
+  rejects ``viaOpaque refusal []
+    "VerifiedCC.Proof.Emit.QuietVolDepsTests.viaOpaque depends on VerifiedCC.Proof.Iface.global_noVol"
+  rejects ``usesNothing [] [``Placed.spanAvoid_stack]
+    "VerifiedCC.Proof.Emit.QuietVolDepsTests.usesNothing does not use VerifiedCC.Proof.Emit.Placed.spanAvoid_stack"
 
 end VerifiedCC.Proof.Emit.QuietVolDepsTests

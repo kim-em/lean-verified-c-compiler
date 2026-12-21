@@ -14,8 +14,8 @@ The `jmp` field of `EmitSim` (`Correct.lean`), from the edge's sequence
 (`OpenRun.lean`).
 
 * **Runs ending in a jump** (`oreach_of_seqJumpA`, `ev_of_seqJumpA`):
-  the open-process versions of `reach_of_seqJump`, with every access
-  granted avoiding the volatile ranges (`SeqWpA`, `JumpWpA`; issue
+  placed straight-line code followed by a jump runs in the open
+  process to the jump's end states, with every access granted avoiding the volatile ranges (`SeqWpA`, `JumpWpA`; issue
   #998). A run whose first
   directive is an instruction completes the source step whatever state
   the jump lands in (`OStepsIn`: the first step taken explicitly, so the

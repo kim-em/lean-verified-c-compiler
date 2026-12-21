@@ -6,22 +6,15 @@ import VerifiedCC.Proof.Emit.Run
 import VerifiedCC.Proof.Emit.Exec
 
 /-!
-# Emission proof toolkit: placed straight-line code runs
+# Emission proof toolkit: placed code
 
-The bridge from `SeqWp` (straight-line code, run directive by directive
-from an address) to `Reach` (the machine's runs). Sized `code` placed at
-indices `[j, j + code.length)` of the image's executable (`PlacedAt`),
-each directive an instruction meeting `InstrAt` or of size zero, runs from
-`addrOf j` to `addrOf (j + code.length)`, taking at most one step per
-directive (`reach_of_seqWp`).
-
-Faults: the `SeqWp`'s fault predicate `F` is a fixed predicate while a
-guard fault depends on the memory at its step, so the multi-directive
-bridge takes either the stuck flag or a fault-free `F` (`¬ F f` for every
-`f`, which `SeqWp.monoF` reaches from `F := fun _ => False`). A stack
-probe that may fault in the guard is one instruction: `reach_of_step1`
-takes it with `F` the guard faults of the memory at that step, and
-`Reach.trans` / `Reach.then1` compose it with the rest.
+Sized `code` placed at indices `[j, j + code.length)` of the image's
+executable (`PlacedAt`), and the weakening of a weakest precondition's
+fault predicate (`WpF.monoF`, `SeqWp.monoF`, and their `A` forms). The
+open process runs placed code in `OpenRun.lean` (`oreach_of_seqWpA`). A
+stack probe that may fault in the guard is one instruction:
+`reach_of_step1` takes it with `F` the guard faults of the memory at
+that step.
 -/
 
 set_option linter.unusedSimpArgs false
@@ -77,55 +70,6 @@ theorem PlacedAt.append {j : Nat} {a b : List (Kraken.Sized Directive)} (h : Pla
    fun m hm => by
     rw [show j + a.length + m = j + (a.length + m) by omega, h _ (by simp; omega),
       List.getElem?_append_right (by omega)]; simp⟩
-
-/-- Every directive of the placed code is an instruction meeting
-`InstrAt` or has size zero. -/
-def Runnable (I : Image) (j : Nat) (code : List (Kraken.Sized Directive)) : Prop :=
-  ∀ m, ∀ c, m < code.length → code[m]? = some c →
-    (∃ i, c.directive = .instr i ∧ InstrAt I (j + m) i) ∨ c.size = 0
-
-theorem Runnable.cons {j : Nat} {c : Kraken.Sized Directive} {cs : List (Kraken.Sized Directive)}
-    (h : Runnable I j (c :: cs)) :
-    ((∃ i, c.directive = .instr i ∧ InstrAt I j i) ∨ c.size = 0) ∧ Runnable I (j + 1) cs :=
-  ⟨by simpa using h 0 c (by simp) rfl, fun m c' hm hc' => by
-    have := h (m + 1) c' (by simp; omega) (by simpa using hc')
-    rwa [show j + (m + 1) = j + 1 + m by omega] at this⟩
-
-/-- **Placed straight-line code runs.** From `addrOf j`, code placed at
-`[j, j + code.length)` whose `SeqWp` holds reaches `addrOf (j +
-code.length)` with `Q`, in at most `code.length` steps; it faults only in
-the guard, and fails only when `stk` holds. -/
-theorem reach_of_seqWp {ctl : List Ctl} {stk : Prop} {F : Fault → Prop} {Q : MachineData → Prop}
-    (hG : ExeGood I) (hF : stk ∨ ∀ f, ¬ F f) :
-    ∀ (code : List (Kraken.Sized Directive)) (j : Nat) (s : MachineState),
-      PlacedAt I j code → Runnable I j code → s.pc = I.exe.addrOf j →
-      SeqWp I F Q (I.exe.addrOf j) code s.data →
-      Reach I ctl stk (fun t => t.pc = I.exe.addrOf (j + code.length) ∧ Q t.data) code.length s
-  | [], j, s, _, _, hpc, h => .done ⟨by simpa using hpc, h⟩
-  | c :: cs, j, s, hP, hR, hpc, h => by
-    obtain ⟨hc, hP'⟩ := hP.cons
-    obtain ⟨hk, hR'⟩ := hR.cons
-    have hnext := addrOf_succ_eq hc
-    have ih := reach_of_seqWp (ctl := ctl) (Q := Q) hG hF cs (j + 1)
-    rw [show j + (c :: cs).length = j + 1 + cs.length by simp; omega]
-    simp only [SeqWp, Step1] at h
-    rw [hnext] at h
-    rcases hk with ⟨i, hi, hk⟩ | hz
-    · -- an instruction: one machine step
-      rw [List.length_cons]
-      refine Reach.instr (F := F) hG hk hpc ?_ ?_
-      · rcases hF with hF | hF
-        · exact .inr hF
-        · exact .inl fun f hf => absurd hf (hF f)
-      · rw [← hi, hpc]
-        exact WpF.mono (fun t ht => ih t hP' hR' ht.1 ht.2) h
-    · -- a zero-size directive: inert, no machine step
-      have hm : c ∈ I.exe.program := List.mem_of_getElem? hc
-      have hinert := hG.inert c hm hz
-      rw [hinert] at h
-      simp only [WpF] at h
-      have hpc' : s.pc = I.exe.addrOf (j + 1) := by rw [hpc, ← hnext, hz]; simp
-      exact (ih s hP' hR' hpc' h.2).mono (fun _ h => h) (by simp)
 
 /-- **One placed instruction**, from its `Step1` (for a stack probe, with
 `F` the guard faults of the memory at that step). -/

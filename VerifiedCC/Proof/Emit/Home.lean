@@ -282,9 +282,6 @@ def HomeVal (c : FCtx) (d : MachineData) (v : Mx.VReg) (x : BitVec 64) : Prop :=
 def HomeAv (c : FCtx) (Av : DataAccess → Prop) (d : MachineData) (v : Mx.VReg) : Prop :=
   ∀ k, c.a.loc v = .spill k → NatAv Av ((d.regs.get64 .rsp).toNat + c.fr.spillOff k) 8
 
-theorem HomeAv.true (c : FCtx) (d : MachineData) (v : Mx.VReg) : HomeAv c (fun _ => True) d v :=
-  fun _ _ => NatAv.true _ _
-
 theorem HomeAv.of_rsp {c : FCtx} {Av : DataAccess → Prop} {s d : MachineData} {v : Mx.VReg}
     (he : d.regs.get64 .rsp = s.regs.get64 .rsp) (h : HomeAv c Av s v) : HomeAv c Av d v := by
   intro k hk; rw [he]; exact h k hk

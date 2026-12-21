@@ -8,8 +8,7 @@ import VerifiedCC.Proof.Emit.Correct
 /-!
 # Emission proof toolkit: runs of the open process
 
-`Reach` and `reach_of_seqWp` (Exec.lean, Place.lean) run over
-`X64.Step`. The open process (`Open.lts`) steps a running state with
+`Reach` (Exec.lean) runs over `X64.Step`. The open process (`Open.lts`) steps a running state with
 `Open.Step.exec`/`guard`/`hwFault`/`unimpl` exactly as `X64.Step` does,
 when the program counter is in our code and not the innermost call in's
 return address. Those steps are labelled by their data accesses
