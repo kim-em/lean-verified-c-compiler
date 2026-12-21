@@ -10,6 +10,7 @@ import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCCSpec.Frontend.Typed
+import VerifiedCCSpec.Frontend.Scoped
 import Lean.Elab.Tactic
 
 /-! Unit tests for the first-slice intake (`VerifiedCC.Frontend.Slice`),
@@ -2016,7 +2017,7 @@ private def has (id : String) (src : String) : Bool :=
 -- temporary since lean-c-frontend#173): refused, for the array and the
 -- statement expression.
 #guard ids? "int f(int n) { int r = 0; ({ int a[n]; a[0] = 42; (void)(r = a[0]); }); return r; }" ==
-  some ["slice.type", "slice.expr"]
+  some ["slice.vla", "slice.expr"]
 -- A `goto` out of a statement expression in an `asm` operand, from a VLA's
 -- scope (wrapped in its `vlaExit` since lean-c-frontend#197): refused, as an
 -- `asm` statement.
@@ -4014,3 +4015,81 @@ private def litBody : String := "return (int){ ({ typedef int Row[n]; static Row
   some (["p.2"], true, ["slice.type", "slice.expr"])
 #guard prunedVm? (vmStaticHdrIn initBody "int f(void) { return 0; }\n") == some ([], true, [])
 #guard prunedVm? (vmStaticHdrIn litBody "int f(void) { return 0; }\n") == some ([], true, [])
+
+/-! ### Variably modified types (pre-7b-4b)
+
+The slice's views of the variably modified types
+(`Slice.QualType.vmSlice?`, `vlaObject?`, `liftedSlice?`,
+`liftedObject?`), the holdback that refuses them until the VLA lift
+(`slice.vla`, `QualType.vmHeld`), `Typed`'s VLA facts behind its `vla`
+flag, and `Scoped`'s traversal of the VLA statements and nodes
+(docs/design/VLA.md, section 3.1). -/
+
+private def vlaN : QualType := .mk (.array intQ (.variable "b")) {} none
+private def vlaStar : QualType := .mk (.array intQ .unspecified) {} none
+private def ptrTo (q : QualType) : QualType := .mk (.pointer q) {} none
+private def incomplete (q : QualType) : QualType := .mk (.array q .incomplete) {} none
+
+-- `int (*)[n]` and its `[*]` view are one type, a pointer to a run-time
+-- length, which `slice?` does not have; `int (*)` is unchanged.
+#guard QualType.vmSlice? (ptrTo vlaN) == some (.ptr (.vla (.int .int)))
+#guard QualType.vmSlice? (ptrTo vlaStar) == some (.ptr (.vla (.int .int)))
+#guard QualType.slice? (ptrTo vlaN) == none
+#guard QualType.vmSlice? (ptrTo intQ) == QualType.slice? (ptrTo intQ)
+#guard QualType.vmSlice? (ptrTo (arrOf vlaN 2)) == some (.ptr (.arr (.vla (.int .int)) 2))
+-- A VLA object: `int a[n]`, `int a[2][n][3]`; not `[*]`, nor a fixed array.
+#guard QualType.vlaObject? vlaN == some (.vla (.int .int))
+#guard QualType.vlaObject? (arrOf (.mk (.array (arrOf intQ 3) (.variable "b")) {} none) 2) ==
+  some (.arr (.vla (.arr (.int .int) 3)) 2)
+#guard QualType.vlaObject? vlaStar == none
+#guard QualType.vlaObject? (arrOf intQ 2) == none
+-- A lifted declaration's erased type: a pointer to an incomplete row, and a
+-- fixed array of them.
+#guard QualType.liftedSlice? (ptrTo (incomplete intQ)) == some (.ptr (.vla (.int .int)))
+#guard QualType.liftedObject? (arrOf (ptrTo (incomplete intQ)) 2) == some (.ptr (.vla (.int .int)), 2)
+#guard QualType.vmSlice? (ptrTo (incomplete intQ)) == none
+-- The holdback.
+#guard !QualType.vmHeld intQ && QualType.vmHeld (ptrTo vlaStar) && QualType.vmHeld vlaN
+
+-- A unit whose only VLA is a variably modified prototype is still
+-- refused, for the type (`slice.vla`), not `slice.type`.
+#guard (ids? "int g(int (*)[*]); int f(void) { return g(0); }").any fun r =>
+  r.contains "slice.vla" && !r.contains "slice.type"
+
+/-- `Typed.checkAt` with `vla`, and `Scoped.check`, of a frontend unit. -/
+private def vlaTyped? (src : String) : Option (Bool × Bool × Bool × Bool) :=
+  (elab? src).map fun p => (VerifiedCC.Frontend.Typed.check p,
+    VerifiedCC.Frontend.Typed.checkAt true p (vla := true), VerifiedCC.Frontend.Typed.checkAt false p (vla := true),
+    VerifiedCC.Proof.Progress.Scoped.check p)
+
+-- The pinned example: `Typed.check` (at `vla := false`, until 7b) refuses
+-- it; with `vla`, both float branches accept it, and so does `Scoped`.
+#guard vlaTyped? "int f(int n) { int a[n]; a[0] = 1; return a[0]; }" == some (false, true, true, true)
+-- A VM parameter's two views (`int (*)[*]` in the signature, `int (*)[n]`
+-- in the body), on a definition and on an actual call of it.
+#guard vlaTyped? "int g(int n, int (*p)[n]) { return p[0][0]; }" == some (false, true, true, true)
+#guard vlaTyped? ("int g(int n, int (*p)[n]) { return p[0][0]; } " ++
+  "int f(int n) { int a[2][n]; a[0][0] = 1; return g(n, a); }") == some (false, true, true, true)
+-- A VLA of rows, and one in a loop left by `break` (a `vlaExit`).
+#guard vlaTyped? "int f(int n) { int a[n][3]; a[0][1] = 1; return a[0][1]; }" == some (false, true, true, true)
+#guard vlaTyped? "int f(int n) { for (int i = 0; i < 2; i++) { int a[n]; a[0] = i; if (i) break; } return 0; }" ==
+  some (false, true, true, true)
+
+/-- `x`, read. -/
+private def rd (x : String) (q : QualType := intQ) : Expr :=
+  ex (.conv .lvalue (.mk (.var (.local x)) q .lvalue (at_ "t.c")) false false) q
+
+/-- `Scoped.check` of `int f(void) { body }`. -/
+private def scopedBody (body : Stmt) : Bool :=
+  VerifiedCC.Proof.Progress.Scoped.check (unit #[mkFn "f" "t.c" .external [] #[] body])
+
+-- The `Scoped` oracle (C17 6.2.1p4, p7, 6.2.4p6): a `vlaBoundExpr` whose
+-- size reads `x` after `x`'s block has ended is out of scope, inside it is
+-- not; so is a bound object no block declares; an array freed before its
+-- allocation is out of scope, after it is not.
+#guard !scopedBody (.block #["b"] #[.block #["x"] #[.expr i0], .expr (ex (.vlaBoundExpr "b" (rd "x") i0) intQ)])
+#guard scopedBody (.block #["b"] #[.block #["x"] #[.expr (ex (.vlaBoundExpr "b" (rd "x") i0) intQ)]])
+#guard !scopedBody (.block #[] #[.expr (ex (.vlaBoundExpr "b" i0 i0) intQ)])
+#guard !scopedBody (.block #["b"] #[.vlaFree #["a"], .vlaAlloc "a" (rd "b" ulQ) 4])
+#guard scopedBody (.block #["b"] #[.vlaBound "b" i0, .vlaAlloc "a" (rd "b" ulQ) 4, .vlaFree #["a"]])
+#guard !scopedBody (.block #[] #[.vlaBound "b" i0])

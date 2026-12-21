@@ -1030,6 +1030,7 @@ theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
   | void => simp [Ty.size]
   | arr => simp [Ty.size]
   | flt k => cases k <;> decide
+  | vla => simp [Ty.size]
 
 /-- The objects of a definition of an `InSlice` unit are of positive size
 and of an alignment dividing 16. -/
@@ -1054,6 +1055,7 @@ theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice.QualType.slice? q = some
   | void => exact (slice_ne_voidTy hτ).elim
   | arr => exact (slice_ne_arr hτ).elim
   | flt => exact (slice_ne_flt hτ).elim
+  | vla => exact (slice_ne_vla hτ).elim
 
 /-- The parameters of a lowered `Typed` function have declared slots as
 large as their types. -/

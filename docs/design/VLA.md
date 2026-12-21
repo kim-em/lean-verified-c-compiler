@@ -230,7 +230,23 @@ removing the refusals (pre-7b, section 10):
   traversal or updated with it). Pinned: the frontend-produced `int
   f(int n) { int a[n]; a[0] = 1; return a[0]; }` through `Typed.check`
   and `Scoped.check` in pre-7b-4, and through `sourceCheck` in 7b (C17
-  6.2.4p6–p7, 6.7.6.2p5). A
+  6.2.4p6–p7, 6.7.6.2p5).
+  *As built (pre-7b-4b), a departure from the text above:* `Typed`'s
+  VLA facts are behind a flag, `vla`, of `Typed.checkAt` (and of
+  `Typed.func`, `stmt`, `expr` and the other walkers), off by default,
+  and the pinned example passes `Typed.checkAt true p (vla := true)`;
+  `Typed.check` stays `checkAt true p` at `vla := false`, which refuses
+  the VLA statements and nodes, until 7b. The VM parameter views are
+  likewise not a change to `QualType.slice?`, but a separate projection,
+  `Slice.QualType.vmSlice?`, equal to `slice?` on a type that is not
+  variably modified (`VerifiedCC.Proof.WellTyped.vmSlice_eq`), which
+  `Typed` uses only with `vla`. The reason: progress (`C.progress`, under
+  `UnitsAt`, which is `Typed` and `Scoped`) and the lowering simulation
+  (`SimStmtMain.not_typed_of`) discharge the VLA statements by `Typed`
+  refusing them, and a VM-aware `slice?` would change the types the
+  existing proofs read (an lvalue of a VLA type would decay to a slice
+  pointer). 7b turns the flag on in `Typed.check` together with the
+  proofs that cover the VLA statements. A
   bound expression has any promoted integer type (`int n` in `int
   a[n]`), not `size_t`: `Typed` states that, and the positivity and
   range check is on the promoted value before its conversion to the

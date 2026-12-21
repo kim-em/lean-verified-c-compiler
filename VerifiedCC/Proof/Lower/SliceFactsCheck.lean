@@ -375,6 +375,7 @@ theorem ty_size_pos (t : Ty) : 0 < t.size := by
   | void => simp [Ty.size]
   | arr => simp [Ty.size]
   | flt k => cases k <;> decide
+  | vla => simp [Ty.size]
 
 /-- A slice type is its object type, of one element. -/
 theorem object_of_slice {q : QualType} {t : Ty} (h : QualType.slice? q = some t) :

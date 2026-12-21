@@ -333,6 +333,15 @@ inductive Ty where
   -- `QualType.object?`) only, never a value's type. A floating scalar is
   -- `QualType.flt?`'s, not a `Ty`, and `CType.slice?` never gives `flt`.
   | flt (k : FloatKind)
+  -- An array whose length is known only at run time (a variable length
+  -- array, `[n]`, or its unspecified view, `[*]`; the bound erased, C17
+  -- 6.7.6.2p4, p6), of elements `t`: as a pointer's target (`int (*)[n]`)
+  -- or an array's element only, never a value's type. Only the variably
+  -- modified views give it (`QualType.vmSlice?`, `QualType.vlaObject?`,
+  -- `QualType.liftedSlice?`), never `QualType.slice?`, and the intake
+  -- refuses every type that has one (`slice.vla`) until the VLA lift
+  -- (docs/design/VLA.md, section 3.1, *Types*).
+  | vla (t : Ty)
   deriving DecidableEq, Repr
 
 /-- Size, and alignment, in bytes on x86-64 (the frontend's
@@ -358,6 +367,8 @@ def Ty.size : Ty → Nat
   | .arr _ _ => 1
   -- Read by `checkAlign`, for an array of a floating type (`object?`).
   | .flt k => (Target.x86_64_linux.floatLayout k).size
+  -- A placeholder, as for `arr`: its size is a run-time value.
+  | .vla _ => 1
 
 def IntKind.show : IntKind → String
   | .bool => "_Bool" | .char => "char" | .schar => "signed char" | .uchar => "unsigned char"
@@ -453,6 +464,102 @@ def QualType.elem? : QualType → Option Ty
   | .mk t q _ => if sliceQuals q then CType.slice? t else none
 end
 
+/-! ### Variably modified types (pre-7b-4b)
+
+The views of the variably modified types (C17 6.7.6p3) that the VLA lift
+admits (docs/design/VLA.md, section 3.1, *Types*): arrays with a variable
+dimension at any depth, mixed with fixed ones (`int a[2][n][3]`), pointers
+to them (`int (*p)[n]`), the fixed rows of a VLA (`a[0][0]` has type
+`int[3]`, `QualType.elem?`'s), and the erased types of a lifted
+declaration (`static Row *p` becomes a global whose type is a pointer to
+an incomplete array; a prototype may carry `[*]`). A variable length and
+its unspecified view `[*]` are one slice type, the bound erased (`Ty.vla`,
+C17 6.7.6.2p6, 6.7.6.3p15), so that the two views of a parameter (`int
+(*)[*]` in the signature, `int (*)[n]` in the body) agree. The
+element and qualifier restrictions are those of `QualType.slice?` and
+`QualType.elem?`, applied through the variable dimensions. Until the lift
+the intake refuses every such type (`slice.vla`, the holdback of
+`checkTy` and `checkObjTy`), and `Typed` uses them only with its `vla`
+flag. -/
+
+/-- The type has a run-time length (`Ty.vla`) at some depth. -/
+def Ty.hasVla : Ty → Bool
+  | .vla _ => true
+  | .ptr t | .arr t _ => Ty.hasVla t
+  | _ => false
+
+mutual
+/-- `CType.slice?`, with the variably modified pointer targets of
+`QualType.vmElem?`. -/
+def CType.vmSlice? : CType → Option Ty
+  | .int k => if intKindOk k then some (.int k) else none
+  | .pointer (.mk (.composite c) q _) => if sliceQuals q then some (.ptr (.comp c)) else none
+  | .pointer (.mk .void q _) => if sliceQuals q then some (.ptr .void) else none
+  | .pointer q => (QualType.vmElem? q).map .ptr
+  | _ => none
+
+/-- `QualType.slice?`, with the variably modified pointer targets: equal
+to it on every type that is not variably modified
+(`VerifiedCC.Proof.WellTyped.vmSlice_eq`). -/
+def QualType.vmSlice? : QualType → Option Ty
+  | .mk t q _ => if sliceQuals q then CType.vmSlice? t else none
+
+/-- `QualType.elem?`, with a variable dimension or its unspecified view
+(`[n]`, `[*]`: `Ty.vla`) at any depth, beside the fixed ones. Not an
+incomplete one (`[]`, which only a lifted declaration's erased type has,
+`QualType.liftedSlice?`). -/
+def QualType.vmElem? : QualType → Option Ty
+  | .mk (.array e (.fixed n)) q _ =>
+    if sliceQuals q && n > 0 then (QualType.vmElem? e).map (.arr · n) else none
+  | .mk (.array e (.variable _)) q _ | .mk (.array e .unspecified) q _ =>
+    if sliceQuals q then (QualType.vmElem? e).map .vla else none
+  | .mk (.float .float) q _ => if sliceQuals q then some (.flt .float) else none
+  | .mk (.float .double) q _ => if sliceQuals q then some (.flt .double) else none
+  | .mk t q _ => if sliceQuals q then CType.vmSlice? t else none
+end
+
+/-- The arrays an allocation can size: every dimension fixed and positive
+or variable (`[n]`, a run-time bound), the terminal element a scalar
+element of the slice (`QualType.elem?`). Not `[*]` nor an incomplete
+length, which no allocation sizes (C17 6.7.6.2p4). -/
+def QualType.vlaArr? : QualType → Option Ty
+  | .mk (.array e (.fixed n)) q _ =>
+    if sliceQuals q && n > 0 then (QualType.vlaArr? e).map (.arr · n) else none
+  | .mk (.array e (.variable _)) q _ => if sliceQuals q then (QualType.vlaArr? e).map .vla else none
+  | .mk (.array _ _) _ _ => none
+  | t => QualType.elem? t
+
+/-- The type of a variable length array object (a `vlaAlloc`'s binder):
+an array the allocation sizes (`QualType.vlaArr?`) with a variable
+dimension at some depth (`int a[n]`, `int a[2][n][3]`). -/
+def QualType.vlaObject? (q : QualType) : Option Ty := (QualType.vlaArr? q).filter Ty.hasVla
+
+/-- The value types of a lifted declaration's backing global (`vmStatic`):
+`QualType.vmSlice?`, and a pointer to an incomplete array (`static Row
+*p` for `typedef int Row[n]`, the erased `int (*)[]`), viewed as a
+pointer to a run-time length (C17 6.7.6.2p2, p4). By type alone the
+latter is also an ordinary `int (*p)[]`, so the allowance belongs with
+the marker that names the global (docs/design/VLA.md, section 3.1). -/
+def QualType.liftedSlice? : QualType → Option Ty
+  | .mk (.pointer (.mk (.array e .incomplete) q' _)) q _ =>
+    if sliceQuals q && sliceQuals q' then (QualType.vmElem? e).map (.ptr ∘ .vla) else none
+  | t => QualType.vmSlice? t
+
+/-- The object types of a lifted declaration's backing global: a value
+type of `QualType.liftedSlice?`, or a fixed, positive array of them
+(`static int (*p[2])[n];`, an array of pointers to incomplete rows), with
+the number of elements. -/
+def QualType.liftedObject? : QualType → Option (Ty × Nat)
+  | .mk (.array e (.fixed n)) q _ =>
+    if sliceQuals q && n > 0 then (QualType.liftedSlice? e).map (·, n) else none
+  | t => (QualType.liftedSlice? t).map (·, 1)
+
+/-- The holdback of the VLA recognisers (pre-7b-4b): a variably modified
+type the views above admit, which the intake refuses until the VLA lift
+(docs/design/VLA.md, section 3.1). -/
+def QualType.vmHeld (q : QualType) : Bool :=
+  (QualType.vmSlice? q).any Ty.hasVla || (QualType.vlaObject? q).isSome
+
 /-! ### The floats slice behind its flag
 
 The floating types are checked with `floats := true` only
@@ -533,6 +640,17 @@ def isVoidTy : QualType → Bool
   | .mk .void q _ => plainQuals q
   | _ => false
 
+/-- The refusal of `q`'s type for `what` (`checkTy`, `checkObjTy`), one
+rejection: `slice.type`, its message listing the slice's types
+(`scope`), or `slice.vla` for a variably modified type the VLA
+recognisers admit, the holdback until the VLA lift (`QualType.vmHeld`;
+docs/design/VLA.md, section 3.1). -/
+abbrev typeReject (loc : SrcPos) (what : String) (q : QualType) (scope : String) : Result :=
+  reject (if QualType.vmHeld q then "slice.vla" else "slice.type") loc
+    (if QualType.vmHeld q then
+      s!"{what} has the variably modified type '{QualType.show q}', outside the slice (variable length arrays and variably modified types)"
+    else s!"{what} has type '{QualType.show q}', outside the slice {scope}")
+
 /-- Check that `q` is a slice type, for `what`; with `floats`, also a
 floating type (`QualType.flt?`). -/
 def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
@@ -540,10 +658,10 @@ def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := fals
   | some _ => ok
   | none =>
     match floats with
-    | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator)"
-    | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator)"
+    | true => if (QualType.flt? q).isSome then ok else typeReject loc what q
+        "(only the integer types other than __int128, float, double, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator)"
+    | false => typeReject loc what q
+      "(only the integer types other than __int128, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator)"
 
 /-- Check that `q` is an object type of the slice, for `what`: a scalar
 type, a structure or union, a one-dimensional array of either, or an
@@ -553,10 +671,10 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
   | some _, _ | _, some _ => ok
   | none, none =>
     match floats with
-    | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator)"
-    | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator)"
+    | true => if (QualType.flt? q).isSome then ok else typeReject loc what q
+        "(only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator)"
+    | false => typeReject loc what q
+      "(only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator)"
 
 /-- Check a function type: slice parameters and a slice or `void` result.
 It may be variadic (`...`): a variadic function may be declared and
