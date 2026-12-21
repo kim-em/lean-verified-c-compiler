@@ -323,7 +323,8 @@ FN_ADDR_NOPIE_MID = (
     "', a function with external linkage this unit only declares, taken in a non-PIE compile "
     "(-fno-pie, or the host compiler's default where that is not PIE), is ")
 FN_ADDR_NOPIE_AFTER = (
-    " (a non-PIE link resolves our PC-relative reference to a PLT entry of the executable's, which is "
+    " (if a shared library defines the function, a non-PIE link resolves our PC-relative reference to a "
+    "PLT entry of the executable's, which is "
     "the function's address only if the link makes it the canonical one; a shared library that binds "
     "its own references locally, or whose function the link does not give a canonical entry, takes it "
     "at another address, and the two compare unequal, which C17 6.5.9p6 excludes; an address word in "

@@ -968,6 +968,16 @@ unblocker = "attributes"
 code = "slice.align"
 unblocker = "attributes"
 
+# An explicit declaration of a GNU builtin, a function labelled with a
+# builtin's reserved name, and a builtin's address (fn-ptr F3a, rounds
+# 20-23): GNU usage the slice refuses for good, not a missing builtin
+# operation, so before the operation rules, which match the quoted name.
+[[rule]]
+code = "slice.builtin"
+match = "an explicit declaration of '__builtin_|a GNU builtin's reserved name|the address of the GNU builtin"
+unblocker = "gnu-ext"
+alone = true
+
 # The builtin nodes of lean-c-frontend f8a2f9da (#230, #195) that the
 # semantics has no rule for (#536).
 [[rule]]

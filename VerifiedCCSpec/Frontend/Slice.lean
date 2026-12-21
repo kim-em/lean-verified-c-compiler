@@ -3235,6 +3235,11 @@ def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
       | .array .. | .composite .. => some v.name
       | _ => none) b.body
 
+/-- The refusal of an explicit declaration of the GNU builtin `name`
+(`checkStaticDecl`, `checkUnitAsms`). -/
+def builtinDeclMsg (name : String) : String :=
+  s!"an explicit declaration of '{name}', a GNU builtin's reserved name (C17 7.1.3p1), is outside the slice (GCC may bind it to a library function, which the frontend's folding does not follow; where '{name.drop 10}' is a library function, call it instead; otherwise call a builtin the slice supports, undeclared)"
+
 /-- A function with internal linkage that the unit declares, does not
 define (`static int f(void);` and no definition) and uses (`used`, the
 unit's `C.usedSyms`). C17 6.9p3 allows such a declaration only when the
@@ -3265,9 +3270,19 @@ def checkStaticDecl (used : List String) (f : FunctionDecl) : Result :=
     reject "slice.static" f.loc
       s!"the function '{f.name}' is declared static and never defined (C17 6.9p3), outside the slice"
   else if f.name.startsWith "__builtin_" then
-    reject "slice.builtin" f.loc
-      s!"an explicit declaration of '{f.name}', a GNU builtin's reserved name (C17 7.1.3p1), is outside the slice (GCC may bind it to a library function, which the frontend's folding does not follow; call builtins undeclared)"
+    reject "slice.builtin" f.loc (builtinDeclMsg f.name)
   else ok
+
+/-- File-scope `asm` statements, which put assembler text among the
+unit's symbols, which the slice does not see; and an explicit declaration
+of a GNU builtin among the other C names of a shared symbol
+(`sharedFunctions`, `__asm__` labels), as `checkStaticDecl` refuses one
+in `functions` (fn-ptr F3a's twenty-third review). -/
+def checkUnitAsms (p : Program) : Result :=
+  p.fileAsms.foldl (fun acc a =>
+    acc ++ reject "slice.asm" a.loc "a file-scope asm statement is outside the slice") ok ++
+  p.sharedFunctions.foldl (fun acc f =>
+    if f.name.startsWith "__builtin_" then acc ++ reject "slice.builtin" f.loc (builtinDeclMsg f.name) else acc) ok
 
 /-! ## Structures and unions
 
@@ -4805,10 +4820,9 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
       if g.status == .declaration && used g.symbol then acc ++ checkGlobal g floats else acc) ok ++
     p.functions.foldl (fun acc f =>
       if f.body.isNone && f.definition == .none && used f.symbol then acc ++ checkFunction f floats else acc) ok
-  -- File-scope `asm` statements put assembler text among the unit's
-  -- symbols, which the slice does not see.
-  let asms : Result := p.fileAsms.foldl (fun acc a =>
-    acc ++ reject "slice.asm" a.loc "a file-scope asm statement is outside the slice") ok
+  -- File-scope `asm` statements, and builtin declarations among shared
+  -- names (`checkUnitAsms`).
+  let asms : Result := checkUnitAsms p
   -- String literals (the strings slice): the semantics gives each
   -- literal of the unit an object in the startup memory (`InitMem.strs`),
   -- which the compiler emits as a read-only global of the unit

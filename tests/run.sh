@@ -678,6 +678,9 @@ shd="$out/shared"; mkdir -p "$shd"
 # The driver refuses -shared with the CRT search variables set; the
 # positive fixtures run without them (scc), and each refusal sets one.
 scc() { env -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH "$cc" "$@"; }
+# rej1 CMD...: CMD exits with status 1, a refusal (not a crash or a
+# signal, whose status is any other nonzero).
+rej1() { "$@"; [ $? -eq 1 ]; }
 shared_ok() { # NAME OUT ARGS...: lean-cc ARGS -o OUT links a checked shared object
   local name=$1 so=$2; shift 2
   rm -f "$so" "$shd/time.jsonl"
@@ -983,7 +986,7 @@ printf 'static int inc(int x) { return x + 1; }\nint main(void) { int (*f)(int) 
 printf 'int inc(int x) { return x + 1; }\n_Static_assert(sizeof &inc == 8, "a pointer");\nint main(void) { return (int)sizeof &inc - 8; }\n' > "$shd/fa-sizeof.c"
 for t in init:2 assign:3 static:2 cross:2; do
   n=${t%%:*}; l=${t#*:}; rm -f "$shd/fa.o"
-  if ! scc -fPIC -c "$shd/fa-$n.c" -o "$shd/fa.o" 2>"$shd/err" && [ ! -e "$shd/fa.o" ] \
+  if rej1 scc -fPIC -c "$shd/fa-$n.c" -o "$shd/fa.o" 2>"$shd/err" && [ ! -e "$shd/fa.o" ] \
      && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "the address of 'inc', a function with external linkage, taken in a PIC compile" < "$shd/err" \
      && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
      && has -F -- "or, if a unit of the executable defines it, compile as a PIE" < "$shd/err" && has -F -- "(#859)" < "$shd/err"; then
@@ -994,9 +997,9 @@ done
 # the same refusal, to each form.
 for t in init:2 assign:3 static:2 cross:2; do
   n=${t%%:*}; l=${t#*:}; rm -f "$shd/fa.s"
-  if ! "$cc" --emit-c-unit="$shd/fa-$n.c" -fPIC -o "$shd/fa.s" 2>"$shd/err" && [ ! -e "$shd/fa.s" ] \
+  if rej1 "$cc" --emit-c-unit="$shd/fa-$n.c" -fPIC -o "$shd/fa.s" 2>"$shd/err" && [ ! -e "$shd/fa.s" ] \
      && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
-     && ! "$cc" -fsyntax-only -fPIC "$shd/fa-$n.c" 2>"$shd/err" \
+     && rej1 "$cc" -fsyntax-only -fPIC "$shd/fa-$n.c" 2>"$shd/err" \
      && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
     pass "shared: --emit-c-unit -fPIC and -fsyntax-only -fPIC refuse the address of an external function: fa-$n.c"
   else fail "shared: --emit-c-unit or -fsyntax-only -fPIC of fa-$n.c: $(head -3 "$shd/err")"; fi
@@ -1033,7 +1036,7 @@ if fp -pie scc -fvcc-require-image-check "$shd/fa-cross.c" "$shd/fa-def.c" -o "$
 else fail "shared: default PIE build of fa-cross.c with fa-def.c: $(head -3 "$shd/err")"; fi
 # The reconstruction of --check-image --c-unit (CUnit.compileCSrc) applies
 # the PIC refusal too: the same source, given as a -fPIC unit.
-if [ -x "$shd/fa-pie" ] && ! scc --check-image="$shd/fa-pie" --c-unit="$shd/fa-init.c" -fPIC 2>"$shd/err" \
+if [ -x "$shd/fa-pie" ] && rej1 scc --check-image="$shd/fa-pie" --c-unit="$shd/fa-init.c" -fPIC 2>"$shd/err" \
    && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
   pass "shared: --check-image --c-unit -fPIC refuses the address of an external function"
 else fail "shared: --check-image --c-unit -fPIC of fa-init.c: $(head -3 "$shd/err")"; fi
@@ -1056,7 +1059,7 @@ printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { ret
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { putchar(89); return p(88) != 88; }\n' > "$shd/fa-dso-mixed.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { int (*q)(int) = putchar; return p == q && p(88) == 88 ? 0 : 1; }\n' > "$shd/fa-dso-canon.c"
 rm -f "$shd/fa-dso"
-if ! scc -fPIE -pie "$shd/fa-dso.c" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+if rej1 scc -fPIE -pie "$shd/fa-dso.c" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
    && has -F -- "relocation R_X86_64_PC32 against symbol \`putchar" < "$shd/err" && has -F -- "can not be used when making a PIE object" < "$shd/err"; then
   pass "shared: ld refuses a PIE taking a shared library's function's address in a body"
 else fail "shared: -pie fa-dso.c: $(head -3 "$shd/err")"; fi
@@ -1064,7 +1067,7 @@ for t in "data:declared foreign function putchar is not a function defined outsi
          "mixed:the dynamic loader writes"; do
   n=${t%%:*}; want=${t#*:}
   rm -f "$shd/fa-dso"
-  if ! scc -fPIE -pie "$shd/fa-dso-$n.c" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+  if rej1 scc -fPIE -pie "$shd/fa-dso-$n.c" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
      && has -F -- "the linked image does not match the compiled program" < "$shd/err" && has -F -- "$want" < "$shd/err" \
      && { [ "$n" != data ] || has -F -- 'LinkError.undefinedRef 0 "putchar"' < "$shd/err"; }; then
     pass "shared: the check refuses a shared library's function's address in our data (-fPIE -pie): fa-dso-$n.c"
@@ -1090,7 +1093,7 @@ for t in fa-dso:2 fa-dso-data:2 fa-dso-mixed:2 fa-dso-canon:3 fa-grab:4; do
   n=${t%%:*}; l=${t#*:}
   for m in "-fno-pie -no-pie:this unit only declares, taken in a non-PIE compile" "-fPIE -no-pie:no lean-cc C unit of the link defines with external linkage (another compiler's object does not count), taken by a unit linked into a non-PIE executable"; do
     fl=${m%%:*}; want=${m#*:}; rm -f "$shd/fa-dso"
-    if ! scc $fl -fvcc-require-image-check "$shd/$n.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+    if rej1 scc $fl -fvcc-require-image-check "$shd/$n.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
        && has -F -- "$shd/$n.c:$l:" < "$shd/err" && has -F -- "$want" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
       pass "shared: a non-PIE build ($fl) refuses a shared library's function's address: $n.c"
     else fail "shared: $fl $n.c: $(head -3 "$shd/err")"; fi
@@ -1101,9 +1104,9 @@ done
 rm -f "$shd/fa-grab.o" "$shd/fa-grab"
 if scc -fPIE -c "$shd/fa-grab.c" -o "$shd/fa-grab.o" 2>"$shd/err" \
    && gcc -no-pie -Wl,-z,now,--emit-relocs "$shd/fa-grab.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab" \
-   && ! scc --check-image="$shd/fa-grab" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
-   && ! scc --check-image="$shd/fa-grab" --c-unit="$shd/fa-grab.c" -fPIE 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
-   && ! scc -fsyntax-only -fno-pie "$shd/fa-grab.c" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+   && rej1 scc --check-image="$shd/fa-grab" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc --check-image="$shd/fa-grab" --c-unit="$shd/fa-grab.c" -fPIE 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -fsyntax-only -fno-pie "$shd/fa-grab.c" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
   pass "shared: --check-image of a -no-pie image and -fsyntax-only -fno-pie refuse a shared library's function's address"
 else fail "shared: --check-image or -fsyntax-only of fa-grab.c: $(head -3 "$shd/err")"; fi
 # Not refused: a non-PIE build's address of a function its unit defines
@@ -1122,10 +1125,10 @@ else fail "shared: non-PIE fa-init.c or fa-cross.o with fa-def.c: $(head -3 "$sh
 # image guard does not refuse, so that only the compile guard can give the
 # code (fn-ptr F3a's twenty-second review).
 rm -f "$shd/fa.s" "$shd/fa-xpie"
-if ! scc --emit-c-unit="$shd/fa-cross.c" -fno-pie -o "$shd/fa.s" 2>"$shd/err" && [ ! -e "$shd/fa.s" ] \
+if rej1 scc --emit-c-unit="$shd/fa-cross.c" -fno-pie -o "$shd/fa.s" 2>"$shd/err" && [ ! -e "$shd/fa.s" ] \
    && has -F -- "$shd/fa-cross.c:2:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
    && scc -fPIE -pie "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-xpie" 2>"$shd/err" && "$shd/fa-xpie" \
-   && ! scc --check-image="$shd/fa-xpie" --c-unit="$shd/fa-cross.c" --c-unit="$shd/fa-def.c" -fno-pie 2>"$shd/err" \
+   && rej1 scc --check-image="$shd/fa-xpie" --c-unit="$shd/fa-cross.c" --c-unit="$shd/fa-def.c" -fno-pie 2>"$shd/err" \
    && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
   pass "shared: --emit-c-unit -fno-pie and --check-image --c-unit -fno-pie refuse a declared function's address"
 else fail "shared: --emit-c-unit or --check-image --c-unit -fno-pie of fa-cross.c: $(head -3 "$shd/err")"; fi
@@ -1134,7 +1137,7 @@ else fail "shared: --emit-c-unit or --check-image --c-unit -fno-pie of fa-cross.
 # seventh review).
 printf 'static int inc(int x) { return x; }\nint helper(int x) { return inc(x); }\n' > "$shd/fa-static-inc.c"
 rm -f "$shd/fa-dso"
-if ! scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-grab.c" "$shd/fa-static-inc.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+if rej1 scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-grab.c" "$shd/fa-static-inc.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
    && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
   pass "shared: a -no-pie link refuses a shared library's function's address beside another unit's static function of its name"
 else fail "shared: -fPIE -no-pie fa-grab.c with fa-static-inc.c: $(head -3 "$shd/err")"; fi
@@ -4620,18 +4623,24 @@ if [ -f "$e" ] && grep -F -- "$root/tests/intake/reject/fnptr-qual-call.c:9:" "$
      | grep -E -- ': error: the called pointer .*: it points to a qualified function type, .*\[slice\.type\]$' >/dev/null; then
   pass "intake: fnptr-qual-call.c's call through the pointer is refused at line 9, naming the qualified function type"
 else fail "intake: fnptr-qual-call.c: no slice.type for the called pointer at line 9: $(head -3 "$e" 2>/dev/null)"; fi
-# The same for the call's own diagnostic in three more fixtures, each of
-# which an earlier diagnostic could otherwise satisfy (fn-ptr F3a's
-# twenty-first review): FILE:LINE, then the message's pattern.
+# The same for the use's or the declaration's own diagnostic in eight
+# more fixtures, each of which another diagnostic could otherwise satisfy
+# (fn-ptr F3a's twenty-first and twenty-third reviews): FILE:LINE, then
+# the pattern.
 while IFS='|' read -r fx ln pat; do
   e="$out/reject-$fx.err"
   if [ -f "$e" ] && grep -F -- "$root/tests/intake/reject/$fx:$ln:" "$e" | grep -E -- "$pat" >/dev/null; then
-    pass "intake: $fx's call is refused at line $ln with its own reason"
+    pass "intake: $fx is refused at line $ln with its own reason"
   else fail "intake: $fx: no diagnostic matching '$pat' at line $ln: $(head -3 "$e" 2>/dev/null)"; fi
 done <<'PINS'
 fncast-blockstruct.c|13|: error: the called pointer has type .*its parameter 1 has type .*\[slice\.type\]$
 fnptr-variadic.c|8|: error: the called pointer has type .*it points to a variadic function type.*\[slice\.type\]$
 fnptr-memcpy.c|11|: error: a __builtin_memcpy operand converted from a pointer to a function .*pass its address \('&fp'\).*\[slice\.conv\]$
+fnptr-builtin-local.c|9|: error: the address of the GNU builtin '__builtin_memcpy' is outside the slice .*\[slice\.builtin\]$
+fnptr-builtin-static.c|6|: error: the address of the GNU builtin '__builtin_putchar' is outside the slice .*\[slice\.builtin\]$
+fnptr-builtin-table.c|7|: error: the address of the GNU builtin '__builtin_abs' is outside the slice .*\[slice\.builtin\]$
+fnptr-builtin-shared.c|9|: error: an explicit declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-shared-objptr.c|6|: error: an explicit declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
 PINS
 # The string fixtures' refusals end normally: status 1 and the driver's
 # summary last. The designated volatile one is refused by the driver

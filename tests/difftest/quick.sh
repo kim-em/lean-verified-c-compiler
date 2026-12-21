@@ -340,7 +340,7 @@ v, msg = harness.slice_check(harness.slice_argv(), sys.argv[2]); print(v); print
      && dt_lines=$(grep -n 'dt_apply(' "$out/fnptr3.c" | cut -d: -f1) && [ -n "$dt_lines" ] \
      && [ "$(for L in $dt_lines; do grep -F "$out/fnptr3.c:$L:" "$out/fnptr3.err" || true; done \
            | grep -c ': error: .*\[slice\.type\]$')" -ge 1 ]
-  then pass "the real slice check rejects the opt-in function pointers where dt_apply is called, for its function-pointer parameter (medium seed 3)"
+  then pass "the real slice check rejects the opt-in function pointers at dt_apply's declaration or call, for its function-pointer parameter (medium seed 3)"
   else fail "the real slice check on function pointers (exit $rc): $(tail -1 "$out/real-slice-fnptr.log")"; fi
   # ... and admits them as locals, called indirectly, dt_apply uncalled
   # (fn-ptr F3a; medium seed 81, docs/TESTING.md): the source checked to

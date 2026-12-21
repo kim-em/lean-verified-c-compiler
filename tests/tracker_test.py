@@ -522,6 +522,19 @@ fe_ = [("unsupported.computed-goto", "computed 'goto *' is not supported", "comp
         "variants are outside the slice", "math-builtins"),
        ("slice.builtin", "__builtin_copysign and its variants are outside the slice", "math-builtins"),
        ("slice.builtin", "the elementwise minimum and maximum builtins are outside the slice", "math-builtins"),
+       # fn-ptr F3a (rounds 20-23): an explicit builtin declaration, a label
+       # naming a builtin and a builtin's address are gnu-ext, not the
+       # quoted builtin's operation (a declared __builtin_copysign).
+       ("slice.builtin", "an explicit declaration of '__builtin_copysign', a GNU builtin's reserved name (C17 "
+        "7.1.3p1), is outside the slice (GCC may bind it to a library function, which the frontend's folding "
+        "does not follow; where 'copysign' is a library function, call it instead; otherwise call a builtin "
+        "the slice supports, undeclared)", "gnu-ext"),
+       ("slice.builtin", "an explicit declaration of '__builtin_copysignl', a GNU builtin's reserved name (C17 "
+        "7.1.3p1), is outside the slice", "gnu-ext"),
+       ("slice.builtin", "the function 'h' has the __asm__ label '__builtin_floor', a GNU builtin's reserved "
+        "name (C17 7.1.3p1), outside the slice", "gnu-ext"),
+       ("slice.builtin", "the address of the GNU builtin '__builtin_copysign' is outside the slice (only calls "
+        "of builtins are in the slice)", "gnu-ext"),
        # A control: the generic rule still takes the other slice.builtin refusals.
        ("slice.builtin", "__builtin_va_arg_pack and __builtin_va_arg_pack_len are outside the slice", "builtins"),
        ("slice.init", "the initialiser of the global 's' gives its flexible array member elements (a GNU extension), "

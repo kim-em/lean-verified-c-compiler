@@ -1057,7 +1057,8 @@ int f(int x) { int (*p)(int) = ext; return p(x); }
 C
 if fixture fn ffn; then
   rm -f fn-np.o
-  if ! frozen fn ffn pkg fn-np.o -fno-pie > fn1.log 2>&1 && [ ! -e fn-np.o ] && has -F -- "[driver.fn-addr-nopie]" < fn1.log \
+  frozen fn ffn pkg fn-np.o -fno-pie > fn1.log 2>&1; st=$?
+  if [ "$st" = 1 ] && [ ! -e fn-np.o ] && has -F -- "[driver.fn-addr-nopie]" < fn1.log \
      && frozen fn ffn pkg fn-pie.o -fPIE > fn2.log 2>&1 && [ -s fn-pie.o ]; then
     pass "compile: --compile-frozen -fno-pie refuses a declared function's address; -fPIE compiles it"
   else fail "compile: frozen fn-addr: $(cat fn1.log fn2.log | head -3)"; fi
