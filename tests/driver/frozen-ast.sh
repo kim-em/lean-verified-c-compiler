@@ -19,8 +19,22 @@ case $cc in /*) ;; *) cc=$(cd "$(dirname "$cc")" && pwd)/$(basename "$cc") ;; es
 case $fx in /*) ;; *) fx=$(cd "$(dirname "$fx")" && pwd)/$(basename "$fx") ;; esac
 rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0
-pass() { passes=$((passes+1)); echo "PASS $1"; }
-fail() { fails=$((fails+1)); echo "FAIL $1"; }
+# The completion trailer tests/run.sh checks (#773): each result line adds
+# a byte to this file (from a subshell too), and the last line printed is
+# "frozen-ast: N results", N the number of result lines (each one line: a
+# message's newlines become spaces).
+# Absolute (the harness may cd), and resolved before the counter is opened
+# (an unresolved OUTDIR is the failure, not a counter at /.results.count).
+# A newline in it is refused (command substitution would drop a trailing one).
+case $out in *$'\n'*) echo "FAIL refusing an output directory with a newline"; exit 2 ;; esac
+rdir=$(CDPATH= cd -- "$out" && pwd) && [ -d "$rdir" ] || { echo "FAIL cannot create or resolve the output directory $out"; exit 2; }
+results="$rdir/.results.count"; : > "$results" || { echo "FAIL cannot create $results"; exit 2; }
+# tally: one byte for a result; a counter that cannot be written is a
+# failure, reported (the trailer then disagrees with the result lines).
+tally() { printf . >> "$results" || { fails=$((fails+1)); echo "FAIL the result counter $results cannot be written"; }; }
+pass() { tally; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
+fail() { tally; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
+skip() { tally; printf 'SKIP %s\n' "${1//$'\n'/ }"; }
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 py() { python3 -I -X utf8 -c "$@"; }
 cd "$out" || exit 2
@@ -491,7 +505,7 @@ mkdir -p fk-gccmark; printf '%s\n' '#!/bin/sh' 'touch gcc-ran' 'exit 1' > fk-gcc
 ln -sfn lp.o lp.o; mkdir -p noacc; rm -f lp.rec gcc-ran
 # (The EACCES case only where the mode bits hold: a runner that bypasses
 # them, CAP_DAC_OVERRIDE, can search the directory anyway.)
-chmod 000 noacc; if [ -e noacc/. ]; then nacc=; echo "SKIP refuse: noacc: this runner can search a mode-000 directory"; else nacc=noacc/x.o; fi; chmod 755 noacc
+chmod 000 noacc; if [ -e noacc/. ]; then nacc=; skip "refuse: noacc: this runner can search a mode-000 directory"; else nacc=noacc/x.o; fi; chmod 755 noacc
 for o in lp.o $nacc; do
   [ "$o" = noacc/x.o ] && chmod 000 noacc
   PATH="$PWD/fk-gccmark:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
@@ -548,7 +562,7 @@ if timeout 10 unshare -Urpf true 2>/dev/null; then
   [ "$ns" -ne 0 ] && has "names one of the inputs" < r11.log && cmp -s ns.o fa.ast.json \
     && pass "refuse: the unlinked descriptor input, in a PID namespace whose /proc is another's" \
     || fail "refuse: unlinked descriptor input in a PID namespace: $(tail -1 r11.log)"
-else echo "SKIP refuse: no unprivileged PID namespace (unshare -Urpf)"; fi
+else skip "refuse: no unprivileged PID namespace (unshare -Urpf)"; fi
 # A streamed input (a pipe) aliases no output: a rebuild over existing
 # outputs (another valid pair, of PIE level 0) from a piped AST replaces
 # both, and the result replays.
@@ -633,7 +647,7 @@ if timeout 20 unshare -Urm sh -c 'mount -t tmpfs none /proc && test ! -e /proc/s
     && fail "refuse: a compile without procfs accepted" \
     || { has "/proc/self/exe is not available" < rq.log && [ ! -e np.o ] && [ ! -e np.rec ] && pass "refuse: without procfs, before anything is written" \
          || fail "refuse: no procfs: $(tail -1 rq.log)"; }
-else echo "SKIP refuse: no mount namespace with /proc masked (unshare -Urm)"; fi
+else skip "refuse: no mount namespace with /proc masked (unshare -Urm)"; fi
 # A record destination that is not a record is refused before the object
 # is written: a seeded object is left as it was.
 cp s0.o dp.o; echo 'not a record' > dp.rec
@@ -1062,4 +1076,6 @@ printf 'INPUT(a.o)\n' > in.ld
        || fail "link: linker script, freestanding: $(tail -1 l6.log)"; }
 
 echo "frozen-ast: $passes passed, $fails failed"
+wc -c < "$results" > /dev/null || { echo "FAIL the result counter $results cannot be read"; exit 2; }
+echo "frozen-ast: $(wc -c < "$results" | tr -d ' ') results"
 [ "$fails" -eq 0 ]
