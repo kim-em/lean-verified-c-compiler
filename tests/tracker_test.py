@@ -341,17 +341,33 @@ check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic
                        "included)", rules) == "unclassified")
 # A structure assignment out of place (Slice.checkAggPlaced) names "a
 # builtin" and "a volatile read" among what it refuses; it is aggregates,
-# not builtins (Quake, pr_cmds.c) or volatile. A refused __builtin_memcpy
-# and the floating builtins stay builtins.
+# not builtins (Quake, pr_cmds.c) or volatile. The builtins rule itself
+# must not fit it, nor another slice.expr message that only says
+# "builtin" (so reverting that rule's pattern alone fails here, though the
+# aggregates rule before it would still catch the structure assignment).
+# The builtin messages are as real C source produces them: the
+# structure assignment and the floating builtins from the corpus
+# (sqlite3.c, glibc-libm s_fabs.c), the two __builtin_memcpy refusals from
+# tests/intake/reject/memcpy-large.c and memcpy-value.c.
+AGG_PLACED_ = ("a structure assignment inside a larger expression (other than on a path of comma operands and "
+               "casts to void from the full expression's root), or with an operand holding a store, a call, a "
+               "builtin or a volatile read: its whole store and read could be unsequenced with another access to "
+               "the structure's bytes, which the semantics treats as a conflict where C17 may not "
+               "(docs/C-SEMANTICS.md, decision 72)")
+BUILTINS_RULES_ = [r for r in rules if r["unblocker"] == "builtins" and gen.rule_codes(r) == ("slice.expr",)]
 check("classify: slice.expr's builtin rule takes builtins only, not a structure assignment's mention of one",
-      gen.classify_all("slice.expr", "a structure assignment inside a larger expression (other than on a path of "
-                       "comma operands and casts to void from the full expression's root), or with an operand "
-                       "holding a store, a call, a builtin or a volatile read: its whole store and read could be "
-                       "unsequenced with another access to the structure's bytes, which the semantics treats as a "
-                       "conflict where C17 may not (docs/C-SEMANTICS.md, decision 72)", rules) == ["aggregates"]
-      and gen.classify("slice.expr", "a __builtin_memcpy whose type is not 'void *'", rules) == "builtins"
-      and gen.classify("slice.expr", "__builtin_memcpy with other than three operands", rules) == "builtins"
-      and gen.classify("slice.expr", "the floating builtins are outside the slice", rules) == "builtins")
+      len(BUILTINS_RULES_) == 1
+      and not gen.fits(BUILTINS_RULES_[0], "slice.expr", AGG_PLACED_)
+      and not gen.fits(BUILTINS_RULES_[0], "slice.expr", "an operand holding a builtin is outside the slice")
+      and gen.classify("slice.expr", "an operand holding a builtin is outside the slice", rules) != "builtins"
+      and gen.classify_all("slice.expr", AGG_PLACED_, rules) == ["aggregates"]
+      and gen.classify_all("slice.expr", "the size of __builtin_memcpy must be an integer literal (possibly cast) "
+                           "or a sizeof, from 0 to 4096, and a converted literal must have an integer type of the "
+                           "slice, not volatile (not an enumerated one); other constant expressions, such as 1 + 1, "
+                           "are refused", rules) == ["builtins"]
+      and gen.classify_all("slice.expr", "the value of __builtin_memcpy is used; the slice admits it only where its "
+                           "value is discarded (as a statement, or cast to void)", rules) == ["builtins"]
+      and gen.classify_all("slice.expr", "the floating builtins are outside the slice", rules) == ["builtins"])
 # A refused comparison names its operands' type (Slice.lean, checkExpr):
 # double is floats, double _Complex complex (not floats, which its
 # 'double' would match), __int128 and long double unsupported (PLAN.md,
