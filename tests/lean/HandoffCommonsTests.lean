@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Main.HandoffCommons
 import Main.Compose
 import CompiledLoadedTests
-import Driver
+import Driver.Build
 import HandoffImage
 import HandoffCommonsImage
 
@@ -30,11 +30,12 @@ compileObj` premise, at the link addresses. Here:
   `commonsImage_check` evaluates on the same terms (evaluation, not
   proof): the unit compiles, and the common check passes; with one byte
   of the compiled `f` changed, it does not;
-* `commonsImage_inputs`: the fixture's evidence is the driver's
-  (`CheckImage.commonInputs` of the fixture's map and input objects, at
-  test time), and the evidence collection refuses the Handoff image
-  fixture's unit (`HandoffImage`: its assembly as printed, with no
-  lean-cc unit note), with the message pinned.
+* `commonsImage_inputs`: the fixture's witness and unit note are the
+  driver's (`CheckImage.commonInputs` of the fixture's image, map and
+  input objects, at test time), and, with the same link, the evidence
+  collection refuses the unit replayed as the Handoff image fixture's was
+  assembled (its printed assembly, with no lean-cc unit note), with the
+  message pinned.
 
 The unit has no common: this shows that the common check's hypotheses
 can be met, not a common. A fixture with a common of ours is #1077's,
@@ -51,8 +52,9 @@ compiles under `opts` to an object `o` (both hypotheses), a passing common
 check of an image against `o` (any file, listing, interface `F`, witness
 and replayed objects the check accepts, also a hypothesis) gives one link
 `L` that is both the statements' `LinkedFrom compileObj` witness, with
-the model's common bases and foreign components, and the link the image
-facts are about: `L`'s interface fits (`objsFit`, `declsFit`) and its
+some common bases and foreign components (those of the model the check
+accepted, `linkedFrom_of_checkCommons`), and the link the image facts are
+about: `L`'s interface fits (`objsFit`, `declsFit`) and its
 well-formedness come from `ImageFacts` of that same `L`; and its linked
 source is the units' (`srcAt_of_linkedFrom`). -/
 theorem checkCommons_consumed {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object}
@@ -67,8 +69,8 @@ theorem checkCommons_consumed {p : LeanCFrontend.Ast.Program} {o : Backend.X64.O
         Main.srcOf LeanCFrontend.Target.x86_64_linux [(opts, p)] := by
   have hobjs : [(opts, p)].mapM (fun u => Compile.compileObj u.1 u.2) = .ok [o] := by
     simp [List.mapM_cons, List.mapM_nil, h, bind, Except.bind, pure, Except.pure]
-  obtain ⟨_, _, _, foreign, commons, L, -, -, -, -, -, hF, hL⟩ :=
-    Main.Handoff.linkedFrom_of_checkCommons hobjs rfl hc
+  obtain ⟨_, _, _, foreign, commons, L, _, _, -, -, -, -, -, -, -, -, -, -, hF, -, -, -, -, -, hL⟩ :=
+    Main.Handoff.linkedFrom_of_checkCommons hobjs (Nat.le_refl _) hc
   obtain ⟨hof, hdf⟩ := hF.ifaceFits F rfl
   exact ⟨L, _, commons, foreign, hL, hof, hdf, hF.wf, Main.srcAt_of_linkedFrom hL _⟩
 
@@ -125,8 +127,8 @@ proof): `HandoffCommonsImage.imageBytes` hash to the recorded
 unit `p`; `compileObj opts p` gives an object `o`; and `commonsProblems p
 o`, the check `commonsImage_consumed` names, of those same `p` and `o`, is
 `[]`. Control: with one byte of the compiled `f` changed
-(`HandoffCommonsImage.fOffset`) the same check, `commonsProblemsOf`, is not
-`[]`. -/
+(`HandoffCommonsImage.fOffset`) the same check, `commonsProblemsOf`,
+reports that the image's code is not the model's (`ImageError.code`). -/
 theorem commonsImage_check : True := by
   run_tac do
     expectEq (Driver.Sha256.hashBytes HandoffCommonsImage.imageBytes) HandoffCommonsImage.imageSha256
@@ -140,41 +142,47 @@ theorem commonsImage_check : True := by
     unless ps.isEmpty do throw (.error .missing s!"the common check fails: {ps.map toString}")
     let b := HandoffCommonsImage.imageBytes
     let bad := b.set! HandoffCommonsImage.fOffset (b.get! HandoffCommonsImage.fOffset ^^^ 0xff)
-    if (commonsProblemsOf bad p o).isEmpty then
-      throw (.error .missing "the common check passes with a byte of f changed")
+    let isCode (q : ImageCheck.Problem) : Bool := match q with
+      | .image (.code _) => true
+      | _ => false
+    unless (commonsProblemsOf bad p o).any isCode do
+      throw (.error .missing s!"the common check does not refuse f's changed byte as code: {(commonsProblemsOf bad p o).map toString}")
   trivial
 
 /-! ### The fixture's evidence is the driver's -/
 
 /-- The evidence collection (`CheckImage.commonInputs`) of the unit of
-`o` replayed from the assembly `asm`, for the image `b`, the fixture's map
-and its two input objects, written to a fresh directory: the witness and
-the replayed objects, as `repr`, or the problems, each prefixed with
+`o` replayed from the assembly `asm`, for the fixture's image, map and two
+input objects, written to a fresh directory: the witness, as `repr`, and
+the replayed objects' unit notes, or the problems, each prefixed with
 `refused: `. -/
-def inputsOf (o : Backend.X64.Object) (asm : String) (b : ByteArray) : IO (List String) := do
+def inputsOf (o : Backend.X64.Object) (asm : String) : IO (List String) := do
   let dir ← Driver.mkTempDir
   try
     IO.FS.writeBinFile (dir ++ "/start.o") (HandoffImage.ofHex HandoffCommonsImage.startObjHex)
     IO.FS.writeBinFile (dir ++ "/u.o") (HandoffImage.ofHex HandoffCommonsImage.unitObjHex)
     let us := Main.Handoff.unitsOf ["u"] [o]
-    match ← Driver.CheckImage.commonInputs (us.map fun u => (u, .asm asm)) b (some HandoffCommonsImage.mapText)
-        (some dir) Driver.mkTempDir with
+    match ← Driver.CheckImage.commonInputs (us.map fun u => (u, .asm asm)) HandoffCommonsImage.imageBytes
+        (some HandoffCommonsImage.mapText) (some dir) Driver.mkTempDir with
     | .error ps => return ps.map (s!"refused: {·}")
-    | .ok (w, objs) => return [reprStr w, reprStr objs]
+    | .ok (w, objs) => return reprStr w :: objs.map (·.note)
   finally
     IO.FS.removeDirAll dir
 
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
-/-- **The fixture's evidence is the driver's, and the Handoff image
-fixture's unit is refused** (by running the evidence collection when this
-file is elaborated: it assembles the replayed unit with the host's `gcc`):
-`CheckImage.commonInputs` of the fixture's map and input objects, with the
-unit replayed from `HandoffCommonsImage.unitAsm` (the driver's assembly,
-with its note), gives exactly `HandoffCommonsImage.witness` and
-`unitObjs`. Control: for the image of `HandoffImage`, with the unit
-replayed from its printed assembly with no lean-cc unit note (how
-`HandoffImage`'s unit object was assembled), it refuses: the replayed
-object carries no unit note. -/
+/-- **The fixture's evidence is the driver's, and a unit with no lean-cc
+unit note is refused** (by running the evidence collection when this file
+is elaborated: it assembles the replayed unit with the host's `gcc`).
+`CheckImage.commonInputs` of the fixture's image, map and input objects,
+with the unit replayed from `HandoffCommonsImage.unitAsm` (the driver's
+assembly, with its note), gives exactly `HandoffCommonsImage.witness` and
+the unit note of `unitObjs`. The replayed object's sections and symbols
+are compared only by `regen.sh --check`, on the recorded toolchain: they
+depend on the host assembler (GNU as's `.note.gnu.property`, for one).
+Control: with the same image, map and input objects, and the unit
+replayed from its printed assembly with no note (how the Handoff image
+fixture's unit object, `HandoffImage`'s, was assembled), it refuses: the
+replayed object carries no unit note. -/
 theorem commonsImage_inputs : True := by
   run_tac do
     let p ← match IR.Lc.LowerTests.parse src with
@@ -183,9 +191,9 @@ theorem commonsImage_inputs : True := by
     let u ← match compileUnit opts p with
       | .ok u => pure u
       | .error e => throw (.error .missing s!"compileUnit fails: {reprStr e}")
-    let got ← (inputsOf u.toObject HandoffCommonsImage.unitAsm HandoffCommonsImage.imageBytes : IO _)
-    expectEq got [reprStr HandoffCommonsImage.witness, reprStr HandoffCommonsImage.unitObjs]
-    let bare ← (inputsOf u.toObject u.asm.print HandoffImage.imageBytes : IO _)
+    let got ← (inputsOf u.toObject HandoffCommonsImage.unitAsm : IO _)
+    expectEq got (reprStr HandoffCommonsImage.witness :: HandoffCommonsImage.unitObjs.map (·.note))
+    let bare ← (inputsOf u.toObject u.asm.print : IO _)
     expectEq bare ["refused: unit u: its input in the link cannot be shown to be its object: its replayed object " ++
       "carries 0 lean-cc unit notes, not one"]
   trivial

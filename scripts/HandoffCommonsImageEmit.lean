@@ -4,13 +4,14 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import CompiledLoadedTests
 import Main.Handoff
-import Driver
+import Driver.Build
 
 /-!
 The two generation steps of the Handoff commons image fixture
-(`tests/fixtures/handoff-commons-image/regen.sh`, issue #1167), run when
-this file is elaborated (`lake lean`); not a module of the build (a
-script, as `scripts/` holds them). `$HANDOFF_COMMONS_STAGE` selects one:
+(`tests/fixtures/handoff-commons-image/regen.sh`, issue #1167), done by
+`main`; not a module of the build (a script, as `scripts/` holds them),
+and it evaluates nothing when elaborated: `regen.sh` runs `main`.
+`$HANDOFF_COMMONS_STAGE` selects one:
 
 * `asm`: the assembly of `CompiledLoadedTests.src` under
   `CompiledLoadedTests.opts` (unit tag `u`) as the driver writes a
@@ -30,9 +31,10 @@ script, as `scripts/` holds them). `$HANDOFF_COMMONS_STAGE` selects one:
 
 open VerifiedCC VerifiedCC.Compile.CompiledLoadedTests
 
-/-- The unit's record: `CUnit.recordOf`'s fields for a compile of
-`/handoff-commons/u.c` in `/handoff-commons`, at level 0, of the printed
-assembly `asm`, with no environment search path. -/
+/-- The unit's record: `CUnit.recordOf`'s fields for a compile of the
+absolute path `/handoff-commons/u.c`, at level 0, of the printed assembly
+`asm`, with no relative option or environment search path (so its `cwd`
+is `/`, as `recordOf` records it then). -/
 def record (asm : String) : Driver.UnitRecord.Record :=
   { path := "/handoff-commons/u.c", canonical := "/handoff-commons/u.c", cwd := "/", tag := "u",
     hash := Driver.UnitRecord.hex16 (Driver.UnitRecord.fnv1a64 asm), std := "", noWarnings := false, cppArgs := [] }
@@ -47,7 +49,7 @@ def env (v : String) : IO String := do
   let some x ← IO.getEnv v | throw (IO.userError s!"{v} is not set")
   pure x
 
-#eval show IO Unit from do
+def main : IO Unit := do
   let stage ← env "HANDOFF_COMMONS_STAGE"
   let out ← env "HANDOFF_COMMONS_OUT"
   let p ← match IR.Lc.LowerTests.parse src with

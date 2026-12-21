@@ -31,7 +31,7 @@ gcc: gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)
 as: GNU assembler version 2.41-50.amzn2023.0.5
 ld: GNU ld version 2.41-50.amzn2023.0.5
 objdump: GNU objdump version 2.41-50.amzn2023.0.5
-link: ld -static --emit-relocs -z noseparate-code -Map=map.txt start.o u.o
+link: ld -m elf_x86_64 -static --emit-relocs -z noseparate-code -Map=map.txt start.o u.o -o image
 ```
 -/
 

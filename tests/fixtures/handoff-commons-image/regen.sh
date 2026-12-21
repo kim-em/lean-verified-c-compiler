@@ -10,11 +10,20 @@
 # under /var/tmp. Nothing here runs the image.
 #
 # With --check, writes into the scratch directory instead and fails unless
-# the result is byte for byte the committed file and versions.txt.
-# Run from anywhere, after `lake build CompiledLoadedTests Main Driver`.
+# the result is byte for byte the checked-out tests/lean/HandoffCommonsImage.lean
+# and versions.txt. Run from anywhere. Every tool runs in the C locale (GNU
+# ld's map headings, which the evidence collection reads, and the tools'
+# version banners are translated otherwise), and the link names its
+# emulation, with GNUTARGET and LDEMULATION cleared.
 set -euo pipefail
 check=0
-if [ "${1:-}" = "--check" ]; then check=1; fi
+case "$#:${1:-}" in
+  0:) ;;
+  1:--check) check=1 ;;
+  *) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
+export LC_ALL=C LANG=C
+unset GNUTARGET LDEMULATION
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 here="$root/tests/fixtures/handoff-commons-image"
 start="$root/tests/fixtures/handoff-image/start.s"
@@ -22,25 +31,35 @@ work=$(mktemp -d -p /var/tmp handoff-commons-image.XXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/link" "$work/tmp"
 cd "$root"
+# The script's `main`, run by `lake lean` on a copy of it in the scratch
+# directory that ends by evaluating `main` (`lake lean` reads its imports
+# from the build, also when they are only in Lake's artifact cache, which
+# `lake env lean --run` does not; no file of the repository evaluates
+# anything when elaborated, as scripts/mutation_check.py requires).
+{ cat scripts/HandoffCommonsImageEmit.lean; printf '\n#%s main\n' eval; } > "$work/Emit.lean"
 emit() {
   HANDOFF_COMMONS_STAGE="$1" HANDOFF_COMMONS_OUT="$2" HANDOFF_COMMONS_ASM="$work/link/u.s" \
     HANDOFF_COMMONS_IMAGE="$work/link/image" HANDOFF_COMMONS_MAP="$work/link/map.txt" \
-    HANDOFF_COMMONS_DIR="$work/link" TMPDIR="$work/tmp" lake lean scripts/HandoffCommonsImageEmit.lean
+    HANDOFF_COMMONS_DIR="$work/link" TMPDIR="$work/tmp" lake lean "$work/Emit.lean"
 }
 emit asm "$work/link/u.s"
 # The link runs in its directory, with relative input names, so that the
 # map names no scratch path.
 (cd "$work/link" && gcc -c u.s -o u.o && cp -- "$start" start.s && gcc -c start.s -o start.o &&
-  ld -static --emit-relocs -z noseparate-code -Map=map.txt start.o u.o -o image)
+  ld -m elf_x86_64 -static --emit-relocs -z noseparate-code -Map=map.txt start.o u.o -o image)
 # The listing names the file it reads: read it as `image`.
-(cd "$work/link" && LC_ALL=C LANG=C objdump -d -z -w --insn-width=16 -- image) > "$work/listing.txt"
+(cd "$work/link" && objdump -d -z -w --insn-width=16 -- image) > "$work/listing.txt"
 emit inputs "$work/inputs.txt"
+# The versions, each probe's failure failing the script; the assembler is
+# the one gcc runs (`gcc -print-prog-name=as`).
+gccv=$(gcc --version); asv=$("$(gcc -print-prog-name=as)" --version)
+ldv=$(ld --version); objdumpv=$(objdump --version)
 {
-  echo "gcc: $(gcc --version | head -1)"
-  echo "as: $(as --version | head -1)"
-  echo "ld: $(ld --version | head -1)"
-  echo "objdump: $(objdump --version | head -1)"
-  echo "link: ld -static --emit-relocs -z noseparate-code -Map=map.txt start.o u.o"
+  echo "gcc: ${gccv%%$'\n'*}"
+  echo "as: ${asv%%$'\n'*}"
+  echo "ld: ${ldv%%$'\n'*}"
+  echo "objdump: ${objdumpv%%$'\n'*}"
+  echo "link: ld -m elf_x86_64 -static --emit-relocs -z noseparate-code -Map=map.txt start.o u.o -o image"
 } > "$work/tools.txt"
 if [ "$check" = 1 ]; then
   out="$work/HandoffCommonsImage.lean"; vers="$work/versions.txt"
@@ -51,5 +70,5 @@ python3 -I "$here/gen.py" "$work/link" "$work/listing.txt" "$work/inputs.txt" "$
 if [ "$check" = 1 ]; then
   cmp -- "$out" "$root/tests/lean/HandoffCommonsImage.lean"
   cmp -- "$vers" "$here/versions.txt"
-  echo "handoff-commons-image: regeneration reproduces the committed fixture"
+  echo "handoff-commons-image: regeneration matches the checked-out fixture and versions.txt"
 fi
