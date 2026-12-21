@@ -278,7 +278,8 @@ for the owner and occurrence rules) is kept separately, in map order,
 and claims no order. The map prints a statement as the script wrote it,
 so it does not show an effective sort that `--sort-section` imposes on
 an unsorted wildcard (`SORT_NONE` aside). The driver refuses
-`--sort-section` for a checked link with our commons; for the
+`--sort-section` for a checked link with our commons (PROPOSED,
+section 8); for the
 standalone check the effective-order part is under the map's
 authenticity premise, and a misread order changes only the
 association's numbering, not any verdict (below).
@@ -473,6 +474,8 @@ same components and requires all of the following:
   `ImageFacts` reads: pieces, externs, exported names, symbols, vols,
   `envRet`, profile and `relro`. Otherwise it refuses
   (`opaqueLinkWith`).
+
+Both conditions are PROPOSED completeness limits (section 8).
 
 The `relro` equality is checked, not inferred. PR 1's transfer
 (`LinkWithFacts.linkWith_nil_of_link`) does not prove it, and its
@@ -1020,6 +1023,43 @@ Each is a `Problem` with its own constructor and diagnostic:
 `linkWith`'s own errors (`badCommon`, `commonBase`, `multiplyDefined`,
 `duplicateLabel`, `defNotLabel`) are reported through `linkProblems`,
 as `link`'s are.
+
+**Completeness limits, PROPOSED.** These refuse links GNU ld accepts,
+or that main accepts today, and wait for the coordinator's ruling. Each
+names the alternative.
+
+* **`--sort-section` (PROPOSED).** The driver refuses it for a checked
+  link with our commons. Reason: the map prints the statement as
+  written, so the effective order is not in it, and COMMONS.md
+  section 8 refuses "when it cannot identify the selected inputs and
+  their order uniquely". Alternative: compute the effective order by
+  applying the sort (by name or by alignment, as `--sort-section`
+  selects) to the statement's listed sections, read from the inputs.
+* **Opaque path: `opaqueDupLabel`, `opaqueLinkWith` (PROPOSED).** New
+  conditions on links with no common of ours, which main accepts with
+  no such check. Reason: COMMONS.md section 8 makes every accepted
+  verdict, the opaque path included, a `linkWith` verdict, and PR 1's
+  transfer needs distinct foreign labels and does not prove the `relro`
+  equality. Alternative: prove the transfer for those cases, so that
+  the conditions are theorems rather than checks.
+* **Split foreign pieces, `declsFit` (PROPOSED).** Section 5.2's
+  admission limit: a foreign declare-only extent across two evidence
+  pieces is refused. This applies only to links with our commons.
+  Alternative: check a contiguous foreign extent across adjacent pieces.
+* **Input forms, `commonInputForm` (PROPOSED where not missing
+  evidence).** Section 3.2 refuses TLS and IFUNC rows of our names, and
+  sections with `SHF_MERGE`, `SHF_STRINGS`, `SHF_COMPRESSED` or
+  `SHF_GROUP` holding them. Reason: these are where GNU ld moves bytes
+  or the model has no matching kind, so the placement or contribution
+  cannot be established. Alternative: model each form.
+* **`--just-symbols` and unresolvable thin spellings.** Not proposed:
+  a `--just-symbols` input has no section rows (P18), and a spelling
+  naming no member, several, or both a direct object and a thin member
+  does not identify the input. Both are COMMONS.md section 8's
+  refusals when the inputs cannot be identified.
+* **`commonEntry`.** Not proposed: main has no common-form definition
+  (PR 1 adds `SymDef.form`), so the legacy entry refuses nothing main
+  accepts.
 
 ## 9. Tests
 
