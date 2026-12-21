@@ -970,7 +970,9 @@ def modelCommons (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (cont
   let missing := foreignConflicts contracts ++ missing ++ contractProblems ours code contracts ++
     visProblems syms units cs f.isShared localised f.isDynamic ++
     weakTies fsyms weakOurs ++
-    ((symTypeProblems syms cs).filter fun p => match p with | .symType l _ => !ns.contains l | _ => true) ++
+    -- Our names are phase 4's (`finalRowProblems`): left out of the scan
+    -- (a name's winner reads only its own definitions).
+    symTypeProblems syms (cs.map fun c => if c.foreign then c else { c with defs := c.defs.filter (!ns.contains ·.name) }) ++
     (alignErrors (placements units ours)).map .image
   match modelLink g.bases cs envRet with
   | .ok L =>
@@ -1167,7 +1169,11 @@ def phase4Problems (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (w 
   let rIdx : Std.HashMap String RawSym := R.symbols.foldr (fun d s => s.insert d.name d) {}
   let hidden : Std.HashSet Label := Std.HashSet.ofList (units.flatMap (·.hidden))
   let byOcc : Std.HashMap Nat InputObj := w.inputs.foldl (fun m o => m.insert o.occ o) {}
-  g.names.flatMap (phase4Name f m (fun x => ((extMap L)[x]?).isSome) idx (provIndex L) (ownerBases L) symIdx rIdx
+  -- The indexes, built once, outside the per-name closure.
+  let ext := extMap L
+  let prov := provIndex L
+  let ownB := ownerBases L
+  g.names.flatMap (phase4Name f m (fun x => (ext[x]?).isSome) idx prov ownB symIdx rIdx
     hidden byOcc (compOf g.assoc) (groupBy (·.sym.name) g.rows) g units.length)
 
 /-! ## After the model -/
