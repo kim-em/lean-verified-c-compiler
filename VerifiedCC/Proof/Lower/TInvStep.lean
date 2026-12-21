@@ -570,6 +570,7 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
   | exprUB | exprUBSome | exprConflictUB | callUB | callPreUB => trivial
   | call _ hc =>
     cases hc with
+    | placeRefused | placeMemRefused => trivial
     | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv => rw [tinv_noVolParam hT hdef] at hv; cases hv
     | internalVa _ _ _ _ _ _ _ hdef hv => rw [tinv_noVariadic hT hdef] at hv; cases hv
     | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
@@ -609,7 +610,8 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
   | retInternal _ hp =>
     exact ⟨ExprT.plugRet (hs (.internal _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
-  | retIndetUB | retOutUB | retOutShareUB | retOutMemShareUB | retOutMemMissingShareUB | retOutMemGone => trivial
+  | retIndetUB | retOutUB | retOutShareUB | retOutRefused | retOutMemRefused | retOutMemMissingRefused
+    | retOutMemShareUB | retOutMemMissingShareUB | retOutMemGone => trivial
   | retOut | retOutMem | retOutMemMissing => exact typedF_recordEv hs _
   | extRet _ _ _ hp =>
     exact ⟨ActT.congr (ExprT.plugRet (hs (.pending _ _ _ _ _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val)

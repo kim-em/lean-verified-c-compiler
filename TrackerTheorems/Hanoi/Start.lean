@@ -182,6 +182,24 @@ theorem envStatic_word (hm : InitMem (linked o) m) {b : Nat} {blk : Block} (hb :
     rcases hpb with ⟨o', ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho
     exact ⟨tb, htb, hown'⟩
 
+/-- A fragment byte of a block of the environment's own storage at
+startup is part of a pointer stored whole to a block the environment can
+name (`EnvBytes`). -/
+theorem envStatic_frag (hm : InitMem (linked o) m) {b : Nat} {blk : Block} (hb : m.blocks b = some blk)
+    (hst : EnvStatic blk) {i : Nat} {p : Ptr} {k : Nat} (hi : i < blk.size) (hc : blk.contents i = .frag p k)
+    {b₀ : BlockId} (hpb : PtrBlock p b₀) :
+    ∃ tb, m.blocks b₀ = some tb ∧ ((∃ s, (linked o).syms[b₀]? = some s ∧ s.unit = none) ∨ tb.owner = .env) := by
+  obtain ⟨hobj, hown, -⟩ := hst
+  rcases hm.envBytes b blk hb hown hobj i hi with ⟨v, hv⟩ | ⟨j, b', off, tb, hj, hij, hj8, hg', htb, hown', -⟩
+  · rw [hv] at hc; cases hc
+  · have hc' : blk.contents i = .frag (.blk b' off) (i - j) := by
+      have := congrArg (·[i - j]?) hg'
+      simp only [Mem.getBytes, List.getElem?_map, List.getElem?_range (show i - j < 8 by omega)] at this
+      simpa [show j + (i - j) = i by omega] using this
+    rw [hc'] at hc; injection hc with hc; subst hc
+    rcases hpb with ⟨o', ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho
+    exact ⟨tb, htb, hown'⟩
+
 /-- **The environment reaches neither static** (`moves`, `check`) at startup. -/
 theorem exportReach_ge (hm : InitMem (linked o) m) {b : Nat} (h : ExportReach (linked o) m b) : 2 ≤ b := by
   have named : ∀ {b₀ : Nat} {tb : Block}, m.blocks b₀ = some tb →
@@ -229,16 +247,26 @@ theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ 
   refine ⟨⟨hm.noOther, fun b blk hb _ => init_died hm hb, hpl⟩,
     fun b blk d hb hd => (by rw [init_died hm hb] at hd; cases hd),
     fun c hc => ⟨(hcs c hc).1.mono h6, (hcs c hc).2.mono h6⟩,
-    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_⟩
-  intro b blk i p hb hsh hi hp b₀ hpb
-  rcases init_block hm hb with ⟨h2, -⟩ | ⟨-, -, hsz, -⟩ | ⟨-, hst⟩
-  · rw [(static_private hm hb h2).1] at hsh; cases hsh
-  · omega
-  · obtain ⟨tb, htb, hn⟩ := envStatic_word hm hb hst hi hp hpb
-    refine ⟨tb, htb, (hm.sharedIff _ tb htb).2 ?_⟩
-    rcases hn with ⟨s, hs, hu⟩ | ho
-    · exact .sym hs hu
-    · exact .env htb ho
+    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_, ?_⟩
+  · intro b blk i p hb hsh hi hp b₀ hpb
+    rcases init_block hm hb with ⟨h2, -⟩ | ⟨-, -, hsz, -⟩ | ⟨-, hst⟩
+    · rw [(static_private hm hb h2).1] at hsh; cases hsh
+    · omega
+    · obtain ⟨tb, htb, hn⟩ := envStatic_word hm hb hst hi hp hpb
+      refine ⟨tb, htb, (hm.sharedIff _ tb htb).2 ?_⟩
+      rcases hn with ⟨s, hs, hu⟩ | ho
+      · exact .sym hs hu
+      · exact .env htb ho
+  · intro b blk i p k hb hobj hsh hi hc b₀ hpb
+    rcases init_block hm hb with ⟨h2, -⟩ | ⟨-, -, -, -, hfn⟩ | ⟨-, hst⟩
+    · rw [(static_private hm hb h2).1] at hsh; cases hsh
+    · rw [hfn] at hobj; cases hobj
+    · obtain ⟨tb, htb, hn⟩ := envStatic_frag hm hb hst hi hc hpb
+      have hts : tb.shared = true := (hm.sharedIff _ tb htb).2 (by
+        rcases hn with ⟨s, hs, hu⟩ | ho
+        · exact .sym hs hu
+        · exact .env htb ho)
+      exact ⟨tb, htb, hts, by rw [hm.revealed _ tb htb]; exact hts⟩
 
 end
 

@@ -249,9 +249,11 @@ theorem disc_step (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Even
       rcases List.mem_cons.1 hf' with rfl | hf'
       · exact h.1.op.mono hn
       · exact (h.2 fr hf').mono hn
+    | placeRefused => trivial
     | _ =>
-      rename_i hta _ hec
-      have hn := ((OwnK.toAbiList hta).trans (OwnK.ofGrow (Bridge.exposeClosure_grow hec))).next
+      rename_i hta _ hec hrs
+      have hn := ((OwnK.toAbiList hta).trans (OwnK.ofGrow
+        ((Bridge.exposeClosure_grow hec).trans (Bridge.revealShared_grow hrs)))).next
       intro fr hf
       rcases List.mem_cons.1 hf with rfl | hf
       · exact h.1.op.mono hn
@@ -340,10 +342,12 @@ theorem disc_step (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Even
     have hfr := h.2 _ (List.mem_cons_self ..)
     exact ⟨(ActDisc.setDst hfr dst v).mono hn, stk_mono (fun fr hf => h.2 fr (List.mem_cons_of_mem _ hf)) hn⟩
   | retIndetUB => trivial
-  | retOut _ _ hta hec =>
-    have hn := (((OwnK.toAbiRet hta).trans (OwnK.freeAll _ _)).trans (OwnK.ofGrow (Bridge.exposeClosure_grow hec))).next
+  | retOut _ _ hta hec hrs =>
+    have hn := (((OwnK.toAbiRet hta).trans (OwnK.freeAll _ _)).trans (OwnK.ofGrow
+      ((Bridge.exposeClosure_grow hec).trans (Bridge.revealShared_grow hrs)))).next
     exact stk_recordEv (stk_mono h.2 hn) _
   | retOutUB => trivial
+  | retOutRefused => trivial
   | retUB => trivial
   | trap => trivial
   | extRet hops hor =>

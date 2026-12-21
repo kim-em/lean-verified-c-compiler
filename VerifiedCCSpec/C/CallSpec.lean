@@ -184,14 +184,14 @@ terminal state has depth 0. -/
 def State.depth : State → Nat
   | .stmt _ _ _ stk _ | .expr _ _ _ _ stk _ | .ret _ _ _ stk _ | .wait stk _ => stk.length
   | .emit _ s => s.depth
-  | .wrong | .envWrong | .halted | .trapped => 0
+  | .wrong | .envWrong | .halted | .trapped | .refused => 0
 
 /-- The snapshot masks a state's memory has recorded (`Mem.retMasks`):
 none for a state with no memory. -/
 def State.retMasks : State → List (Nat → Prop)
   | .stmt _ _ _ _ m | .expr _ _ _ _ _ m | .ret _ _ _ _ m | .wait _ m => m.retMasks
   | .emit _ s => s.retMasks
-  | .wrong | .envWrong | .halted | .trapped => []
+  | .wrong | .envWrong | .halted | .trapped | .refused => []
 
 /-- **The invocation's trace as a specification sees it**: the events `t`
 after the entry `callIn` `ev` that followed `log`, in the projected
@@ -373,7 +373,11 @@ structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List F
   one that stops inside a callback that never returns, or while the
   environment idles. The one exception is the environment's placement
   fallback (`EnvPlaceStep`). The step from `c₀` with label `l` is the
-  call's: its trace after the entry, `t'`, is inside the call. -/
+  call's: its trace after the entry, `t'`, is inside the call. The units'
+  placement refusal at a handover (`State.refused`: `Step.retOutRefused`,
+  `CallStep.placeRefused`, `CallStep.placeMemRefused`) is admitted: a fault, neither undefined
+  behaviour nor stuck (`Sem.LTS.Stuck`), so neither this field nor
+  `noStuck` rules it out. -/
   safe : ∀ t c₀ l c, Star (openLTS L E) (.wait stk m, log) t c₀ → (openLTS L E).step c₀ l c →
     (∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t') → (openLTS L E).ub c → EnvPlaceStep E c₀ l
   /-- No execution of the call reaches a stuck state. -/

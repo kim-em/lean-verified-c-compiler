@@ -163,13 +163,13 @@ theorem retIndetUB_step {i v k a stk m K a' dst K' a'' stk' m'}
     cases v <;> simp_all [C.Passable, C.Val.Indet]
 
 /-- **Returning to the environment.** -/
-theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ sn}
+theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ m₄ sn}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hr : Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
-    (hsn : m₃.SnapOK sn) :
+    (hrs : m₃.RevealShared m₄) (hsn : m₄.SnapOK sn) :
     MatchedAt EM ps us fl E log (.ret v k a stk m) (some (.retOut r sn))
-      (.wait (Lc.recordEv stk' (.retOut r (C.Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) := by
+      (.wait (Lc.recordEv stk' (.retOut r (C.Snapshot.restrict sn m₄.sharedMask))) m₄.recordRet) := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
@@ -178,17 +178,40 @@ theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt fl ps) {
     have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
       rw [hk, ← freeAll_ext]; exact hx.ext _
     have hst : C.Step (srcL ps) E log (.ret v k a stk m) (some (.retOut r sn))
-        (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₃.sharedMask))) (m₃.withExt m.extDefs).recordRet) :=
-      C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hinv.1.2.2.2 hr' hx' (hsn.ext _)
+        (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₄.sharedMask))) (m₄.withExt m.extDefs).recordRet) :=
+      C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hinv.1.2.2.2 hr' hx' (hrs.ext _) (hsn.ext _)
     refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn r).recordEv _)
-      (memEq_withExt m₃.recordRet m.extDefs), ?_⟩)⟩
-    exact InvAt.step hU hst hinv (fun m₄ h₄ => by
-      cases h₄
-      exact (objPos_exposeClosure hx' (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv))) : ObjPos (m₃.withExt m.extDefs)))
-      fun m₄ h₄ => by
-      cases h₄
-      exact (noVolMem_exposeClosure hx' (noVolMem_freeAll _ (noVolMem_toAbiRet hr' (hinv.novol _ rfl))) :
-        NoVolMem (m₃.withExt m.extDefs))
+      (memEq_withExt m₄.recordRet m.extDefs), ?_⟩)⟩
+    exact InvAt.step hU hst hinv (fun m₅ h₅ => by
+      cases h₅
+      exact (objPos_revealShared (hrs.ext _) (objPos_exposeClosure hx'
+        (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv)))) : ObjPos (m₄.withExt m.extDefs)))
+      fun m₅ h₅ => by
+      cases h₅
+      exact (noVolMem_revealShared (hrs.ext _) (noVolMem_exposeClosure hx'
+        (noVolMem_freeAll _ (noVolMem_toAbiRet hr' (hinv.novol _ rfl)))) : NoVolMem (m₄.withExt m.extDefs))
+
+/-- **A placement refusal at a return to the environment**: C refuses
+too, at the same memory. -/
+theorem retOutRefused_step (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃}
+    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl ps (.ret v k a stk m))
+    (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
+    (hr : Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
+    (hno : ¬ ∃ m₄, m₃.RevealShared m₄) :
+    MatchedAt EM ps us fl E log (.ret v k a stk m) none .refused := by
+  cases hms with
+  | ret hA hk hrv hs hdc hm =>
+    have hrt := hR _ _ _ _ _ hA.prog hA.fn
+    have hr' : C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m a.fn.type.ret.ty.nonAtomic v (m₁.withExt m.extDefs) r := by
+      rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (hr.ext _)
+    have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
+      rw [hk, ← freeAll_ext]; exact hx.ext _
+    have hno' : ¬ ∃ m₄, (m₃.withExt m.extDefs).RevealShared m₄ := fun ⟨m₄, h₄⟩ => hno ⟨_, by
+      have := h₄.ext m₃.extDefs
+      rwa [withExt_withExt, withExt_self] at this⟩
+    have hst : C.Step (srcL ps) E log (.ret v k a stk m) none .refused :=
+      C.Step.retOutRefused (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hinv.1.2.2.2 hr' hx' hno'
+    exact ⟨_, hst, .inr (.inr ⟨0, .refused, InvAt.step hU hst hinv (fun _ h => by cases h) fun _ h => by cases h⟩)⟩
 
 /-- A value `Lc` cannot pass to the environment (no `Cfg.ToAbiRet`): C
 cannot either, and goes wrong. -/
@@ -217,7 +240,8 @@ theorem ret_step (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt fl ps) (hre
   cases h with
   | retInternal _ => exact retInternal_step hU hres hms hinv
   | retIndetUB hv => exact retIndetUB_step hms hv
-  | retOut hn hr hx hsn => exact retOut_step hU hR hms hinv hn hr hx hsn
+  | retOut hn hr hx hrs hsn => exact retOut_step hU hR hms hinv hn hr hx hrs hsn
+  | retOutRefused hn hr hx hno => exact retOutRefused_step hU hR hms hinv hn hr hx hno
   | retOutUB hn hno => exact retOutUB_step hR hms hinv hn hno
 
 end VerifiedCC.Proof.Lower

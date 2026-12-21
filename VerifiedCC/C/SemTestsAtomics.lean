@@ -1913,6 +1913,14 @@ theorem reveal_alive {m m₁ : Mem} (h : Mem.RevealMore m m₁) {b : BlockId} {b
       · subst hbb; rw [hb] at hb₀; cases hb₀
         exact ih (blk := { blk with addr := some a' }) (by simp [Mem.update]) ha
       · exact ih (by simp [Mem.update, hbb, hb]) ha
+  | dead hr _ ih =>
+    cases hr with
+    | @fresh b' _ _ a' hb₀ =>
+      by_cases hbb : b = b'
+      · subst hbb; rw [hb] at hb₀; cases hb₀
+        exact ih (blk := { blk with addr := some a' }) (by simp [Mem.update]) ha
+      · exact ih (by simp [Mem.update, hbb, hb]) ha
+    | _ => exact ih hb ha
 
 /-- From `x++ + op(..)` with `x++`'s store pending (to a live object) and
 `op`'s operands evaluated, when `op` itself is no undefined redex of the
@@ -2517,6 +2525,7 @@ theorem retOut_atomic (log : List Event) :
     Step LG {} log (.ret (.int 7) .stop actK [] Mem.empty) (some (.retOut (some (.mk 32 7)) (fun _ => none))) (.wait [] Mem.empty.recordRet) :=
   .retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+    (.done fun _ ⟨_, _, _, _, _, ⟨hb, _⟩, _⟩ => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
     fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.freeAll, Mem.empty] at hb
 
 /-- An atomic floating type is floating (`isFltTy`), and an `_Atomic

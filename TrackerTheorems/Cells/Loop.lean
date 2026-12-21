@@ -219,7 +219,7 @@ theorem loop2_spec (hL : MainLink L E u bpool bs bp bc N) (hp : PrintSpec L E u 
       hPa ?_
     rintro _ ⟨fpa', hfa', rfl⟩
     refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard hfa' ⟨blkc, hbc, halc, hkc⟩ rfl
-      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₂.ext.callOK hd₀ rfl _) hok₂.envClosed hPa ?_ ?_
+      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₂.ext.callOK hd₀ rfl _) hok₂.envClosed hok₂.sharedResolved hPa ?_ ?_
     · intro sp
       rw [List.append_assoc, ← charArg_nl]
       exact hPl _ (hline ▸ WritesPre.call hw₁)

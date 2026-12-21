@@ -6287,10 +6287,10 @@ withdrawn.
 
 ## Quake Q5 PR C1a-ii: a call out whose result is returned in memory
 
-The rules mutated here are `C.CallStep.external` and
-`C.CallStep.externalMem`, `C.RetShape`, `C.ExtRetVal`, `C.Step.extRet`,
+The rules mutated here are `C.CallStep.external`,
+`C.CallStep.externalMem` and `C.CallStep.placeMemRefused`, `C.RetShape`, `C.ExtRetVal`, `C.Step.extRet`,
 `C.Step.extRetNoreturnUB`, `C.EnvViolation`, `C.EnvRespOK` and
-`C.SigCovered`; see their definitions. The ten mutations below are not
+`C.SigCovered`; see their definitions. The twelve mutations below are not
 yet run (the weekly hosted run takes them); each changes a rule one
 assertion of `VerifiedCC/C/SemTestsCallOutMem.lean` rejects.
 
@@ -6299,7 +6299,7 @@ with the same named targets:
 
 * `c-callext-defined`, `flt-ext-ret`, `c-r4-pre-log`,
   `c-237-pre-after-share` and `m4sv-extcall-unit` quoted premises
-  `CallStep.externalMem` repeats; they mutate `CallStep.external` only,
+  `CallStep.externalMem` and `CallStep.placeMemRefused` repeat; they mutate `CallStep.external` only,
   their hunks widened to text only it has.
 * `c-contract-extret`, `extret-decode-before-ops`, `cc-extret-bycall`,
   `cc-extret-plugret` and `c-extret-guard` quote `Step.extRet`, which
@@ -6334,6 +6334,8 @@ with the same named targets:
 | `q5-sig-outbound-mem` | C/AbiDomain | SigCovered: a call out with a result returned in memory not covered | C/SemTestsCallOutMem `sig_outbound_mem` | not measured |
 | `q5-envviol-ofabiret` | C/Step | EnvViolation: a return checked as OfAbiRet reads it | C/SemTestsCallOutMem `mem_ret_no_violation` | not measured |
 | `q5-respok-ofabiret` | C/Step | EnvRespOK: a return admitted only as OfAbiRet reads it | C/SemTestsCallOutMem `mem_ret_respOK` | not measured |
+| `q5-placemem-refused` | C/Step | CallStep.placeMemRefused: an unplaceable temporary undefined, not refused | C/SemTestsCallOutMem `call_mem_refused` | not measured |
+| `q5-placemem-noplace` | C/Step | CallStep.placeMemRefused: refused where the temporary can be placed | C/SemTestsCallOutMem `call_mem_refused` | not measured |
 
 ## #440 PR 3b: conversions between pointers and integers
 
@@ -7172,6 +7174,11 @@ links and lean-cc's own.
 | `snap-retout-premise` | C/Step | Step.retOut: the snapshot need not agree with the memory (no `Mem.SnapOK` premise) | C/SemTestsTls `main_return_snapshot` | not measured |
 | `snap-values` | C/Mem | Mem.SnapOK: a shared byte need only be mapped, to any value | C/SemTestsTls `main_return_snapshot` | not measured |
 | `snap-mapped` | C/Mem | Mem.SnapOK: a shared byte may be unmapped in the snapshot | C/SemTestsTls `main_return_snapshot` | not measured |
+| `c2b-retout-no-reveal` | C/Step | Step.retOut: the resolution of the shared bytes' dead fragments is discarded (snapshot, mask and record at `m₃`, before it) | C/SemTestsStructAbi `retOut_agg_step` | not measured |
+| `c2b-refused-not-fault` | C/Step | openLTS: `State.refused` is not a fault | C/SemTestsRevealShared `huge_return_fault` | not measured |
+| `c2b-retout-refused-wrong` | C/Step | Step.retOutRefused: a return whose shared dead fragments cannot be resolved is undefined (`.wrong`, not `.refused`) | C/SemTestsRevealShared `huge_return_refused` | not measured |
+| `c2b-argview-pad` | C/Env | Mem.argViewAt: a padding byte of an aggregate argument is resolved too (no `¬ PadAt` condition) | C/SemTestsRevealShared `argView_pad` | not measured |
+| `c2b-shared-resolved-alive` | C/Mem | Mem.SharedResolved: only live pointees need an address, so a shared fragment of a dead block with none counts as resolved | C/RevealSharedFacts `RevealShared.eq_of_resolved` | not measured |
 | `snap-open-label` | Target/X64/Open | Step.retOut: the return's snapshot is empty, not the data memory | OpenTests `retOut_at_ra` | not measured |
 | `open-retout-df` | Target/X64/Open | Step.retOut: the direction flag need not be clear | OpenTests `retOut_needs_df_clear` | not measured |
 | `open-retout-saved` | Target/X64/Open | Step.retOut: the saved registers need not be restored | OpenTests `retOut_needs_saved` | not measured |
@@ -7242,7 +7249,7 @@ keeps the representative idempotent.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `c440-char-read-exposes` | C/Mem | Decode.int: an integer read of a pointer's fragment reveals its object without exposing it, so, for an object not yet exposed, v[7] = v[7] loses *p | C/SemTestsPtrBytes `char_read_exposes` | not measured |
-| `c440-expose-skip` | C/Mem | ExposeFrags.fragDead: a live pointer's fragment may be skipped, so a character read of it need not expose its object | C/SemTestsPtrBytes `expose_known` | not measured |
+| `c440-expose-skip` | C/Mem | ExposeFrags.fragDead: a live pointer's fragment may be skipped (no reveal of a dead block either), so a character read of it need not expose its object | C/SemTestsPtrBytes `expose_known` | not measured |
 | `c440-cand-unexposed` | C/Mem | Cand: an unexposed object is a candidate, so v[7] = 0 with no read, of an object not yet exposed, keeps *p | C/SemTestsPtrBytes `no_cand` | not measured |
 | `c440-inttoptr-none-any` | C/Mem | IntToPtr.none: an address with a candidate may still convert to empty provenance, so a reload after v[7] = v[7] may lose *p | C/SemTestsPtrBytes `charcopy_reload_every` | not measured |
 | `c440-inttoptr-two-upper` | C/Mem | IntToPtr.two: an address at the boundary of two exposed objects converts to the upper one, not an ambiguity | C/SemTestsPtrBytes `boundary_load` | not measured |
@@ -7301,7 +7308,8 @@ declaration reached again, `Step.initIndet`)
 of an object that is not `register`-like picks the byte and writes it
 back (`Mem.LoadChar.pick`); a `register`-like object's byte stored as `.undef`
 (`Block.regLike`, set at `AllocLocals` from `regLikeIn`, C17 6.3.2.1p2)
-and a dead pointer's fragment still read as `.undef`. `RedUB.picked`
+and, at C1 (before C2a, section *A dead pointer's fragment reads as its address byte* below),
+a dead pointer's fragment still read as `.undef`. `RedUB.picked`
 makes a redex undefined when some pick of the byte it reads as a
 character (`RedReadsChar`, `readTarget`) leaves it no step.
 
@@ -7320,7 +7328,7 @@ they follow the move and were not rerun.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `ix-pick-reglike` | C/Mem | LoadChar.pick: a register-like object's never-written byte is picked too | C/SemTestsIndet `regLike_read_only` | not measured |
-| `ix-pick-written` | C/Mem | LoadChar.pick: any byte read as indeterminate is picked, a dead pointer's fragment included | C/SemTestsIndet `frag_read_only` | not measured |
+| `ix-pick-written` | C/Mem | LoadChar.pick: any byte of a block whose regLike is false read as indeterminate may also be picked, a fragment of a pointer into a missing block included | C/SemTestsIndet `frag_read_only` | not measured |
 | `ix-pick-writeback` | C/Mem | LoadChar.pick: the picked byte is not written back, so a later read may differ | C/SemTestsIndet `pick_read` | not measured |
 | `ix-reglike-any` | C/Mem | LoadChar.regLike: any object's never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
 | `ix-undef-any` | C/Mem | LoadChar.undef: a never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
@@ -8209,3 +8217,18 @@ on the PR.
 | `fl869-object-double` | Frontend/Slice | QualType.object?: an array of `double` is no object type | tests/lean/IntakeTests `flt_array_object` | the floating-array `#guard`s |
 | `fl869-object-count` | Frontend/Slice | QualType.object?: an array of `float` counts one element | tests/lean/IntakeTests `flt_array_object` | not measured |
 | `fl869-size` | Frontend/Slice | Ty.size: a floating element has size 1, so `checkAlign` refuses its type's alignment | tests/lean/IntakeTests `flt_array_align` | the floating-array `#guard`s |
+
+## A dead pointer's fragment reads as its address byte (C2a of #267's indeterminate-read fix)
+
+The rules are `Mem.intByte`, `Mem.fragAddr`, `Mem.RevealDead`,
+`Mem.DeadAddr`, `Mem.ExposeFrags` and `Mem.AllPlaced`; each mutation in
+the table weakens one of them, as its Change column says.
+Registered and run once on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c2a-fragaddr-live` | C/Mem | Mem.fragAddr: a dead block's fragment has no address, so a copied pointer byte is lost when its pointee dies | C/SemTestsLostFrag `decode_dead_mk` | not measured |
+| `c2a-deadaddr-any` | C/Mem | Mem.DeadAddr: any positive, aligned, bounded address, also one over an object alive with the dead block | C/SemTestsLostFrag `deadAddr_avoids_live` | not measured |
+| `c2a-revealdead-unrecorded` | C/Mem | Mem.RevealDead.fresh: the revealed address is not recorded, so intByte stays none (a character read gives undef) | C/SemTestsLostFrag `own_unplaced_reads` | not measured |
+| `c2a-expose-noreveal` | C/Mem | ExposeFrags.fragDead: a dead block with no address is not revealed, so intByte stays none (a character read gives undef) | C/SemTestsLostFrag `ownU_expose` | not measured |
+| `c2a-allplaced-live` | C/Asm | Mem.AllPlaced: only the live blocks need an address, so an asm entry can leave a dead block unplaced | C/SemTestsAsm `asm_entry_places_dead` | not measured |

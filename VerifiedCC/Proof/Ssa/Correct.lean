@@ -81,6 +81,7 @@ def bsim (hG : Good) (hall : AllOk gs) : BSim (Cfg.lts (gs.map ssa) E) (Cfg.lts 
     | envWrong => exact .inl ⟨_, Star.refl _, .inr trivial⟩
     | halted => exact (hnf trivial).elim
     | trapped => exact .inr (.inr (.inr (.inl trivial)))
+    | refused => exact .inr (.inr (.inl trivial))
   step := by
     rintro _ ⟨t, tl⟩ ⟨s, sl⟩ l ⟨t', tl'⟩ ⟨hr, rfl⟩ ⟨ht, ht2⟩
     rcases step_back hG hall hr ht with ⟨s', j, hs, hr'⟩ | ⟨rfl, rfl, hr'⟩

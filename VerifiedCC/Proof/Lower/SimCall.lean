@@ -75,7 +75,7 @@ def CExt (L : C.Linked) (E : C.EnvSpec) (log : List C.Event) (a : C.Act) (m : C.
     (fty : FunType) (vp : C.Val) (vs : List C.Val) (fps : List C.Footprint) : Prop :=
   ∃ p b blk sym h t knr m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function none sym ∧
-    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre (L.profile a.unit).std (C.Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView ∧
+    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧
     C.ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
     m₁.ExposeClosure vs m₂
 
@@ -89,7 +89,7 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty gen t
     (h : C.CallStep L E log e₁ c k a stk m l s) :
     CInt L a m cargs fty vp vs fps ∨ CExt L E log a m cargs fty vp vs fps := by
   cases h with
-  | externalMem hp hv' _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+  | externalMem hp hv' _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hp hv' _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
     rw [hrm] at hr; cases hr
   | internalVa _ _ _ _ _ _ _ hdef hvar => rw [hnv hdef] at hvar; cases hvar
@@ -100,12 +100,13 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty gen t
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
     exact .inl ⟨_, _, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hdef, hcomp, hargs, hpass, hbind⟩
-  | external hp hv' hnc hn hb hal hk hext _ _ hpre hta hlen hx _ =>
+  | external hp hv' hnc hn hb hal hk hext _ _ _ hta hlen hx _
+  | placeRefused hp hv' hnc hn hb hal hk hext _ _ hta hlen hx _ =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
     rw [hv] at hv'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
-    exact .inr ⟨_, _, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hext, hpre, hta, hlen, hx⟩
+    exact .inr ⟨_, _, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hext, hta, hlen, hx⟩
 
 /-- The definition C calls, and its lowering, with their facts. -/
 theorem def_facts {fl : Bool} (hS : SettingAt fl ps us) {u sym d body}
@@ -178,7 +179,7 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
     (h : CInt (srcL ps) a m₁ cargs fty vp vs fps ∨ CExt (srcL ps) E log a m₁ cargs fty vp vs fps) :
     ∃ l s, Lc.CallStep us log a' K stk' m' (.call dst f sig args) l s := by
   rcases h with ⟨p, b, blk, u, sym, d, body, a'', m'', bs, rfl, -, hn, hb, hal', hk, hdef, hcomp, hargs, hpass,
-    hbind⟩ | ⟨p, b, blk, sym, hu, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, hext, -, hta, hlen, hx⟩
+    hbind⟩ | ⟨p, b, blk, sym, hu, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, hext, hta, hlen, hx⟩
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
     -- The call's signature is the definition's: through compatible
     -- prototypes, or at the type the definition is entered at
@@ -210,8 +211,12 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
     have hproto : fty.prototyped = true := hcx _ _ _ _ rfl hn hb hk
     have hes := Proof.Common.extSigOK_of_extCallOK Target.x86_64_linux hext hproto hsig (us.map (·.decls))
       (decls_protoAt hS.lower sym)
-    exact ⟨_, _, .external (w := 0) hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
-      hes hta' hlen (hx.ext _)⟩
+    by_cases hrs : ∃ m₄, (m₃.withExt m'.extDefs).RevealShared m₄
+    · obtain ⟨m₄, hrs⟩ := hrs
+      exact ⟨_, _, .external (w := 0) hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
+        hes hta' hlen (hx.ext _) hrs⟩
+    · exact ⟨_, _, .placeRefused hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
+        hes hta' hlen (hx.ext _) hrs⟩
 
 theorem plus_of_star_step {σ ε} {L : LTS σ ε} {a b c : σ} {l : Option ε} (h₁ : Star L a [] b) (h₂ : L.step b l c) :
     Plus L a l.toList c := by
@@ -325,11 +330,11 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
         (Nat.le_refl _) (.cons (.internal hsusp') hstk) ⟨by dsimp only [Lc.Act.start]; rw [hsg]; exact hdst, hdc⟩⟩
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
-  | @external _ _ _ _ _ _ _ symL _ _ m₂L wL hcv' hev' hcb _ hta hlen hx =>
+  | @external _ _ _ _ _ _ _ symL _ _ m₂L m₃L wL hcv' hev' hcb _ hta hlen hx hrsL =>
     rw [hcv] at hcv'; cases hcv'
     rw [hev] at hev'; cases hev'
     rcases hinfo with ⟨p, b, blk, u, sym, d, body, -, -, -, rfl, -, hn, hbk, -, hk, -⟩ |
-      ⟨p, b, blk, sym, hu, t, knr, -, -, -, rfl, hncf, hn, hbk, hal', hk, hext, -, -, -, -⟩
+      ⟨p, b, blk, sym, hu, t, knr, -, -, -, rfl, hncf, hn, hbk, hal', hk, hext, -, -, -⟩
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
@@ -338,24 +343,46 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
       rw [← hm₁.eq_withExt] at hta'
       -- The precondition sees the memory after sharing, at the placement this
       -- call chose: where it fails there, C's call is undefined (`callPreUB`).
-      by_cases hpre : (E.contract symL).pre ((srcL ps).profile a.unit).std (C.Event.eraseLog ((m₂L.withExt m₁.extDefs).histView log))
-          (vs.map (m₂L.withExt m₁.extDefs).argView) (m₂L.withExt m₁.extDefs).sharedView
+      have hrs := hrsL.ext m₁.extDefs
+      by_cases hpre : (E.contract symL).pre ((srcL ps).profile a.unit).std (C.Event.eraseLog ((m₃L.withExt m₁.extDefs).histView log))
+          ((m₃L.withExt m₁.extDefs).argViewsAt (srcL ps).target ((srcL ps).comps a.unit) (cargs.toList.map (·.ty.ty)) vs)
+          (m₃L.withExt m₁.extDefs).sharedView
       case neg =>
         exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callPreUB (L := srcL ps) (E := E) (log := log)
           (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hext
           (by rw [hS.units.target, ← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).1)
           (fun x hx => by rw [hS.units.target]; exact (Progress.argList_noAbiAt hal x hx).1)
           (Progress.varAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2)) hpre hta'
-          hlen (hx.ext m₁.extDefs) hrmw, by simp⟩), .inl trivial⟩
+          hlen (hx.ext m₁.extDefs) hrs hrmw, by simp⟩), .inl trivial⟩
       have hstC := C.Step.call hnc (C.CallStep.external (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk)
         (sp := wL) hpe' hvals hncf hn hbk hal' hk hext
         (by rw [hS.units.target, ← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).1)
         (Progress.varAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2)) hpre hta'
-        hlen (hx.ext m₁.extDefs) hrm) hrmw
+        hlen (hx.ext m₁.extDefs) hrs hrm) hrmw
       exact .inr ⟨i, (_, log ++ [.extCall _ _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait
         (.cons (by rw [sigOf?_abiRet hsig, Frontend.Slice.callType_ret fty cargs]
                    exact .pending hsusp' (Frontend.Slice.callType_ret fty cargs ▸ retTyR_of_sig hft hsig)) hstk)
         (fun _ => ⟨by rw [Sig.abiRet_ty]; exact hdst, hdc⟩)
         ((memEq_withExt _ _).bindExt _ _ _ _)⟩
+  | @placeRefused _ _ _ _ _ _ _ symL _ _ m₂L hcv' hev' hcb _ hta hlen hx hnoL =>
+    rw [hcv] at hcv'; cases hcv'
+    rw [hev] at hev'; cases hev'
+    rcases hinfo with ⟨p, b, blk, u, sym, d, body, -, -, -, rfl, -, hn, hbk, -, hk, -⟩ |
+      ⟨p, b, blk, sym, hu, t, knr, -, -, -, rfl, hncf, hn, hbk, hal', hk, hext, -, -, -⟩
+    · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
+      rw [hk] at hk'; cases hk'
+    · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
+      rw [hk] at hk'; cases hk'
+      have hta' := (toAbiList_lc (tb := (srcL ps).comps a.unit) (te := (srcL ps).enums a.unit) habi hta).ext m₁.extDefs
+      rw [← hm₁.eq_withExt] at hta'
+      have hno : ¬ ∃ m₃, (m₂L.withExt m₁.extDefs).RevealShared m₃ := fun ⟨m₃, h₃⟩ => hnoL ⟨_, by
+        have := h₃.ext m₂L.extDefs
+        rwa [C.Mem.withExt_withExt, C.Mem.withExt_self] at this⟩
+      have hstC := C.Step.call hnc (C.CallStep.placeRefused (L := srcL ps) (E := E) (log := log) (c := c) (k := k)
+        (stk := stk) hpe' hvals hncf hn hbk hal' hk hext
+        (by rw [hS.units.target, ← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).1)
+        (Progress.varAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2)) hta'
+        hlen (hx.ext m₁.extDefs) hno) hrmw
+      exact .inr ⟨i, (.refused, log), .inl (plus_of_star_step hst ⟨hstC, by simp⟩), .inl .refused⟩
 
 end VerifiedCC.Proof.Lower

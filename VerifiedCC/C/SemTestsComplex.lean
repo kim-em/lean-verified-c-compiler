@@ -1612,6 +1612,18 @@ theorem revealMore_one {blk : Block} {m₁ : Mem} (h : Mem.RevealMore (mem1 blk)
           simp only [mem1, Mem.update, Mem.mk.injEq, and_true]; funext b'; split <;> simp_all)
         exact ⟨o, rfl⟩
       · simp [mem1, h0] at hb
+  | dead hr _ ih =>
+    subst hm
+    cases hr with
+    | @fresh b _ _ a hb _ _ _ =>
+      by_cases h0 : b = 0
+      · subst h0
+        simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+        obtain ⟨o, rfl⟩ := ih (blk := { blk with addr := some a }) (by
+          simp only [mem1, Mem.update, Mem.mk.injEq, and_true]; funext b'; split <;> simp_all)
+        exact ⟨o, rfl⟩
+      · simp [mem1, h0] at hb
+    | _ => exact ih rfl
 
 /-- In every such memory, the 16 bytes of block 0 (zero bytes, an
 8-aligned writable object) can be loaded and stored as a `double
@@ -2021,7 +2033,7 @@ theorem cplx_boundary (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive = true)
     (hpass : ∀ v ∈ vs, Passable m v ∧ v ≠ .void)
     (hkd : blk.kind = .function none "f") {h t knr} (hok : ExtCallOK L E m u₀ "f" fty [x.ty.ty] vs h t knr)
-    (hpre : ExtPreOK L E log u₀ "f" m vs) {kids' fps'}
+    (hpre : ExtPreOK L E log u₀ "f" m [x.ty.ty] vs) {kids' fps'}
     (hk' : valsOf kids' = some ([.ptr p, .mixed (List.replicate 16 .undef)], fps')) :
     ¬ Step L E log (.ret (.c32 one32 two32) k a [] m) none .wrong ∧
       FltCallOut L E log u₀ m #[x] fty kids ∧

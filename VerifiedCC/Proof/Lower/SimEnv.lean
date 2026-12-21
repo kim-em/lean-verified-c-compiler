@@ -91,7 +91,7 @@ theorem objPos_exposeFrags {m m' : Mem} {bs} (h : ExposeFrags m bs m') (hp : Obj
   induction h with
   | nil => exact hp
   | fragLive _ h _ ih => exact ih (objPos_ptrToInt h hp)
-  | fragDead _ _ ih => exact ih hp
+  | fragDead _ hd _ ih => exact ih (objPos_revealDead hd hp)
   | other _ _ ih => exact ih hp
 
 /-- Recording a return's mask (`Mem.recordRet`) keeps `ObjPos`. -/
@@ -451,9 +451,12 @@ theorem funBlocks_step
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       cases hm'; exact funBlocks_bindParams hb (hp _ rfl)
     | internalVa _ _ _ _ _ _ _ hdef hv => rw [hnv hdef] at hv; cases hv
-    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
-      cases hm'; exact funBlocks_bindExt (funBlocks_exposeClosure hx (funBlocks_toAbiList ht (hp _ rfl))) _ _ _ _
-    | externalMem hpl _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs =>
+      cases hm'
+      exact funBlocks_bindExt (funBlocks_revealShared hrs (funBlocks_exposeClosure hx (funBlocks_toAbiList ht (hp _ rfl))))
+        _ _ _ _
+    | placeRefused => cases hm'
+    | externalMem hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
       obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
       exact absurd hr (by rw [C.retInMem_call_false (Progress.plug_GR hpl he).1.call_retNotComp]; decide)
   | initV _ _ hi => cases hm'; exact funBlocks_initialise hi (hp _ rfl)
@@ -465,8 +468,13 @@ theorem funBlocks_step
     obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hinv.sinv
     rw [hc.2] at hv; cases hv
   | retInternal => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
-  | retOutMem _ h | retOutMemMissing _ h => exact nomatch hinv.1.2.2.2.symm.trans h
-  | retOut _ _ hr hx => cases hm'; exact funBlocks_recordRet (funBlocks_exposeClosure hx (funBlocks_freeAll _ (funBlocks_toAbiRet hr (hp _ rfl))))
+  | retOutMem _ h | retOutMemMissing _ h | retOutMemRefused _ h | retOutMemMissingRefused _ h =>
+    exact nomatch hinv.1.2.2.2.symm.trans h
+  | retOut _ _ hr hx hrs =>
+    cases hm'
+    exact funBlocks_recordRet (funBlocks_revealShared hrs
+      (funBlocks_exposeClosure hx (funBlocks_freeAll _ (funBlocks_toAbiRet hr (hp _ rfl)))))
+  | retOutRefused => cases hm'
   | extRet _ hops hv _ =>
     cases hm'
     exact funBlocks_ofAbiRet (hv.ofAbiRet_of_outDest (hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest)

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Logic.CallIn
 import VerifiedCC.C.SemTestsCallSpec
 import LeanCFrontend.Frontend
+import VerifiedCC.C.RevealSharedFacts
 
 /-! Tests of the call-in bridge (`TrackerTheorems/Logic/CallIn.lean`,
 #729): `h_seven` reproved through it, and
@@ -14,6 +15,54 @@ proved end to end, its body by `c_exec`. -/
 namespace VerifiedCC.CallInTests
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Logic VerifiedCC.Logic.CallIn
+
+/-- No shared block is an object. -/
+private def NoSharedObj (m : Mem) : Prop :=
+  ∀ b blk, m.blocks b = some blk → blk.shared = true → blk.isObject = false
+
+private theorem noSharedObj_update {m : Mem} {b : BlockId} {blk : Block} (h : NoSharedObj m)
+    (hb : blk.shared = true → blk.isObject = false) : NoSharedObj (m.update b blk) := by
+  intro b' blk' hb'
+  simp only [Mem.update] at hb'
+  split at hb'
+  · cases hb'; exact hb
+  · exact h b' blk' hb'
+
+private theorem commit_blocks (m : Mem) (p : Ptr) (s : Bool) : (m.commit p s).blocks = m.blocks := by
+  cases p <;> simp only [Mem.commit] <;> split <;> rfl
+
+private theorem noSharedObj_alloc {m : Mem} (h : NoSharedObj m) (n al : Nat) (ty : DeclTy) (vr : List (Nat × Nat))
+    (k : BlockKind) (o : Owner) (rl : Bool) : NoSharedObj (m.alloc n al ty vr k o rl).1 :=
+  noSharedObj_update (m := m) h (fun h => nomatch h)
+
+private theorem noSharedObj_write {m : Mem} (h : NoSharedObj m) (p : Ptr) {b : BlockId} {blk : Block}
+    (hb : m.blocks b = some blk) (off : Nat) (bs : List AByte) :
+    NoSharedObj ((m.commit p true).update b (Mem.setBytes blk off bs)) :=
+  noSharedObj_update (by intro b' blk' hb'; rw [commit_blocks] at hb'; exact h b' blk' hb') (h b blk hb)
+
+private theorem noSharedObj_bind {L : Linked} {a m ps vs a' m' bs} (hb : BindParams L a m ps vs a' m' bs)
+    (h : NoSharedObj m) : NoSharedObj m' := by
+  induction hb with
+  | nil => exact h
+  | cons _ _ _ hi _ ih =>
+    cases hi with | mk _ hb _ => exact ih (noSharedObj_write (noSharedObj_alloc h _ _ _ _ _ _ _) _ hb _ _)
+  | consFlt _ _ _ _ _ _ _ _ _ hi _ ih =>
+    cases hi with | mk _ hb _ => exact ih (noSharedObj_write (noSharedObj_alloc h _ _ _ _ _ _ _) _ hb _ _)
+  | consAgg _ _ _ _ _ _ hi _ ih =>
+    cases hi with | mk _ hb _ => exact ih (noSharedObj_write (noSharedObj_alloc h _ _ _ _ _ _ _) _ hb _ _)
+
+private theorem noSharedObj_freeAll {m : Mem} (bs : List BlockId) (h : NoSharedObj m) : NoSharedObj (m.freeAll bs) := by
+  induction bs generalizing m with
+  | nil => exact h
+  | cons b bs ih =>
+    simp only [Mem.freeAll]
+    split
+    · next blk hb => exact ih (noSharedObj_update h (h b blk hb))
+    · exact ih h
+
+private theorem NoSharedObj.resolved {m : Mem} (h : NoSharedObj m) : m.SharedResolved :=
+  Mem.sharedResolved_of_noFrag fun _ ⟨_, b, blk, _, _, ⟨hb, _, ho, hs, _⟩, _⟩ => by
+    rw [h b blk hb hs] at ho; cases ho
 
 section HSeven
 
@@ -25,7 +74,7 @@ theorem h_seven' : CImplements LH EnvSpec.any hSym (retSpec seven) := by
   refine cImplements_of_exec_ret (n := 4) rfl (by decide) rfl ⟨rfl, h_not_noreturn, _, rfl, rfl⟩ ?_
   intro stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs _ _ _ _ _ _ _ _ _ _ _ _ hb
   cases hb
-  exact exec_ret (x := 7) rfl (.done ⟨7, _, rfl, rfl, .of_forall fun _ => rfl⟩)
+  exact exec_ret (x := 7) rfl (.done ⟨7, _, rfl, rfl, fun _ _ => .of_forall fun _ => rfl⟩)
 
 end HSeven
 
@@ -226,7 +275,7 @@ theorem xor_impl_at (f : String) (b : Nat) (us : List Program) (pr : Nat → Ver
   obtain ⟨w, rfl, hE⟩ := xor_body f b us pr E d stk log fa args ops lo top m₁ m₂ vs a' m₃ bs hd hb
   refine hE.mono ?_
   rintro _ ⟨x, k, rfl, hk, hx⟩
-  exact ⟨x, k, rfl, hk, .of_forall fun _ => by rw [hx]; exact hpost _ w hpre rfl _ _⟩
+  exact ⟨x, k, rfl, hk, fun _ _ => .of_forall fun _ => by rw [hx]; exact hpost _ w hpre rfl _ _⟩
 
 /-- **`lffi_xor` implements `xorSpec`**, in any such link (`xor_impl_at`). -/
 theorem xor_spec_at (f : String) (b : Nat) (us : List Program) (pr : Nat → VerifiedCC.C.Profile) (E : EnvSpec)
@@ -361,7 +410,21 @@ theorem runs : ∃ sn c, Star (openLTS LX EnvSpec.any) (.wait [] m0, [])
   have hs : CallerStack (recordEv [] (.callIn 64 [.mk 64 0] [] 0 0)) := CallIn.callerStack_recordEv (stk := []) trivial _
   obtain ⟨l, s', h3⟩ := ret_has_step (log := [] ++ [.callIn 64 [.mk 64 0] [] 0 0]) (E := EnvSpec.any) (x := x)
     hs hf hw₃ ⟨_, expose_int_done hc₃⟩
-  obtain ⟨sn, _, rfl, -, -, rfl⟩ := ret_step hs hf ⟨_, expose_int_done hc₃⟩ h3
+  have hres : (m₃.freeAll k.scopes).SharedResolved :=
+    (noSharedObj_freeAll _ (noSharedObj_bind hb fun b blk hb' _ => by
+      obtain ⟨rfl, rfl⟩ := fnMem_block hb'; rfl)).resolved
+  obtain ⟨-, rfl⟩ | ⟨sn, m₃', m₄, rfl, hx', hr, -, rfl⟩ := ret_step hs hf ⟨_, expose_int_done hc₃⟩ h3
+  · exfalso
+    cases h3 with
+    | retOutMemRefused _ hd' => exact nomatch hf.1.symm.trans hd'
+    | retOutRefused _ _ h₁ hx'' hr'' =>
+      obtain ⟨-, -, rk, hret, hsz⟩ := hf
+      rw [hret] at h₁
+      obtain ⟨rfl, rfl⟩ := toAbiRet_int hsz h₁
+      rw [expose_int_eq hc₃ hx''] at hr''
+      exact hr'' ⟨_, .done hres⟩
+  rw [expose_int_eq hc₃ hx'] at hr
+  obtain rfl := hr.eq_of_resolved hres
   rw [hx] at h3
   have h3' : (openLTS LX EnvSpec.any).step (.ret (.int x) k a' (recordEv [] (.callIn 64 [.mk 64 0] [] 0 0)) m₃,
       [] ++ [.callIn 64 [.mk 64 0] [] 0 0]) (some (.retOut (some (.mk 64 (0 ^^^ xorConst))) sn))

@@ -38,6 +38,12 @@ b, c; }`, 24 bytes, entry 0 of unit 0's table.
 * **The environment cannot free the temporary** (`temp_owner_unit`,
   `env_free_refused`): `Mem.EnvOps.free` frees only blocks the
   environment allocated (`Owner.envHeap`).
+* **A temporary that cannot be placed is refused, a fault**
+  (`temp_unplaceable`, `call_mem_refused`, `call_mem_refused_fault`):
+  beside a live block filling the address space, no address fits the
+  temporary, and the call takes `CallStep.placeMemRefused` to
+  `State.refused`, which the open semantics counts as a fault, not
+  undefined behaviour.
 -/
 
 namespace VerifiedCC.C.SemTestsCallOutMem
@@ -86,7 +92,7 @@ theorem call_out_mem {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Ac
     (hs : CallStep LS E log e c k a stk m l (.wait (.pending sym abis hist rt e' c' k' a' :: stk') m')) :
     ∃ bt r₀ rest, a'.outDest = some (.blk bt 0) ∧ abis = r₀ :: rest := by
   cases hs with
-  | external _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+  | external _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
     rw [ha, hrt] at hr; exact absurd hr (by decide)
   | externalMem => exact ⟨_, _, _, rfl, rfl⟩
 
@@ -187,7 +193,7 @@ theorem second_call_out_none {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont}
     a'.outDest = none := by
   cases hs with
   | external => rfl
-  | externalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr => rw [hrt] at hr; simp [retInMem] at hr
+  | externalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr => rw [hrt] at hr; simp [retInMem] at hr
 
 /-- ... **and reads its result as `OfAbiRet` does.** -/
 theorem second_extRetVal_reg {m : Mem} {r : Option AbiVal} {m₂ : Mem} {v : Val} :
@@ -258,5 +264,71 @@ theorem env_free_refused (A : Nat → Prop) (ops : List EnvOp) (m' : Mem) : ¬ m
     · split at hb
       · cases hb; cases ho
       · cases hb
+
+/-! ### A temporary that cannot be placed -/
+
+/-- `wall`: live, neither exposed nor shared, at address 1, filling the
+rest of the address space. -/
+def wallBlk : Block :=
+  { size := Mem.addrBound - 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 1,
+    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .unit,
+    volatile := [], ty := .unknown }
+
+/-- **No address fits a temporary beside `wall`**: a fresh block of
+positive size overlaps it wherever it is put (`Mem.ValidAddr`), so its
+address cannot be converted (`ToAbi.ptr`, `Mem.PtrToInt`). -/
+theorem temp_unplaceable {m : Mem} {w : BlockId} (hw : m.blocks w = some wallBlk) (hne : w ≠ m.next)
+    {n : Nat} (hn : 0 < n) (al : Nat) (t : DeclTy) (T : Target) (cs : Array Composite) (es : Array EnumInfo)
+    (q : QualType) :
+    ¬ ∃ m₄ r₀ m₅, ToAbi T cs es (m.alloc n al t [] (.object true) .unit false).1 (.pointer q)
+        (.ptr (.blk (m.alloc n al t [] (.object true) .unit false).2 0)) m₄ r₀ ∧
+      m₄.ExposeClosure [.ptr (.blk (m.alloc n al t [] (.object true) .unit false).2 0)] m₅ := by
+  rintro ⟨m₄, r₀, m₅, hta, -⟩
+  cases hta with
+  | ptr _ hpi =>
+    cases hpi with
+    | blk hb _ hex =>
+      cases hex with
+      | mk hr _ =>
+        cases hr with
+        | known hb' _ ha => simp [Mem.alloc, Mem.update] at hb'; subst hb'; simp at ha
+        | fresh hb' _ _ hv =>
+          simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hb'
+          subst hb'
+          obtain ⟨-, hpos, hle, hdis, -⟩ := hv
+          have hw' : (m.alloc n al t [] (.object true) .unit false).1.blocks w = some wallBlk := by
+            simp [Mem.alloc, Mem.update, hne, hw]
+          have hab : Mem.addrBound = 140737488355328 := rfl
+          rcases hdis w wallBlk 1 hne hw' rfl trivial with h | h <;> simp [wallBlk, hab] at h hle <;> omega
+
+/-- **A call out whose temporary cannot be placed is refused**
+(`CallStep.placeMemRefused`): a call from unit 0 with a `struct t`
+result, its arguments shared and resolved to a memory with `wall`. -/
+theorem call_mem_refused {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
+    {fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂} {m₃ : Mem} {w : BlockId}
+    (ha : a.unit = 0) (hrt : fty.ret.ty = .composite 0)
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
+    (hv : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps)
+    (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
+    (hx : ExtCallOK LS E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr)
+    (hva : ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)))
+    (hpre : (E.contract sym).pre (LS.profile a.unit).std (Event.eraseLog (m₃.histView log))
+      (m₃.argViewsAt LS.target (LS.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView)
+    (hta : ToAbiList LS.target (LS.comps a.unit) (LS.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis)
+    (hl : abis.length = vs.length) (hcl : m₁.ExposeClosure vs m₂) (hrs : m₂.RevealShared m₃)
+    (hw : m₃.blocks w = some wallBlk) (hne : w ≠ m₃.next) :
+    CallStep LS E log e c k a stk m none .refused :=
+  .placeMemRefused (n := 24) (al := 8) hp hv hnc hn hb hal hk hx (by rw [hrt]; rfl) hva hpre hta hl hcl hrs
+    (by rw [ha, hrt]; rfl) (by rw [ha, hrt]; rfl) (by rw [ha, hrt]; rfl) rfl
+    (temp_unplaceable hw hne (by decide) _ _ _ _ _ _)
+
+/-- **The refusal is a fault, not undefined behaviour**, in the open
+semantics. -/
+theorem call_mem_refused_fault {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
+    {m : Mem} (hc : ¬ ExprConflict e) (hrmw : e.rmwOpen = false)
+    (hs : CallStep LS E log e c k a stk m none .refused) :
+    (openLTS LS E).step (.expr e c k a stk m, log) none (.refused, log) ∧
+      (openLTS LS E).fault (.refused, log) ∧ ¬ (openLTS LS E).ub (.refused, log) :=
+  ⟨⟨.call hc hs hrmw, by simp⟩, trivial, id⟩
 
 end VerifiedCC.C.SemTestsCallOutMem

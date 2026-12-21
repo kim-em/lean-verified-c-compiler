@@ -269,7 +269,7 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
       (pureVal_digitV hT hc' l₃) _ .src) hPa ?_
     rintro _ ⟨fpa, hfa, rfl⟩
     refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
-      (signed_int hT) rfl (by rw [hT]; rfl) (hext'.callOK hd₀ rfl _) hok'.envClosed hPa ?_ ?_
+      (signed_int hT) rfl (by rw [hT]; rfl) (hext'.callOK hd₀ rfl _) hok'.envClosed hok'.sharedResolved hPa ?_ ?_
     · intro sp
       rw [List.append_assoc, ← charArg_digit hd10]
       exact hP _ (hpre ▸ WritesPre.call hw)

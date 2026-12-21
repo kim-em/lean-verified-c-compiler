@@ -228,12 +228,18 @@ theorem revealMore_full {m₀ : Mem} : Mem.RevealMore mFullR m₀ → m₀ = mFu
       · simp [mFullR] at hb; subst hb; cases hn
       · exact absurd ⟨_, _, .fresh hb hal hn hv⟩ reveal_full_none.2
       · simp [mFullR] at hb
+  | dead hr _ ih =>
+    intro he; subst he; apply ih
+    cases hr with
+    | @fresh b _ _ _ hb hal _ _ =>
+      rcases b with _ | _ | b <;> simp [mFullR] at hb <;> subst hb <;> simp [fullBlk, oneBlk] at hal
+    | _ => rfl
 
 /-- `mFullR` has no `RevealMore` to an `AllPlaced` memory. -/
 theorem full_not_placed : ¬ ∃ m₀, Mem.RevealMore mFullR m₀ ∧ m₀.AllPlaced := by
   rintro ⟨m₀, hr, hp⟩
   rw [revealMore_full hr] at hp
-  have := hp 1 oneBlk rfl rfl
+  have := hp 1 oneBlk rfl
   simp [oneBlk] at this
 
 /-- **`Step.asmS0PlaceUB`'s witness**, in `mFullR` (restriction 1 (b)). -/
@@ -816,7 +822,7 @@ theorem rc_sharedAt {b : BlockId} {blk : Block} {base : Nat} (h : Mem.SharedAt m
 /-- The byte the fragment reads as, once `x` is at 8. -/
 theorem rc_byte {m : Mem} (h : RcBad m) : m.intByte (.frag (.blk 2 0) 0) = some 8 := by
   obtain ⟨-, -, ⟨s, h2⟩, -, -⟩ := h
-  simp [Mem.intByte, Mem.ptrAddr, Mem.norm, h2, rcX]
+  simp [Mem.intByte, Mem.ptrAddr, Mem.fragAddr, Mem.norm, h2, rcX]
   decide
 
 /-- **`Step.envPlaceUB`'s witness through `readClosure`**: a read of 8
@@ -1130,10 +1136,11 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
       · show Mem.Consistent mCh plBad; ch_cases
   have hr8 := ch_toAbi 8 (hv 8 (.inl rfl))
   -- The closure after `x` went to 8: share `x`, then `y` at 16.
-  have hcl : ∃ m₃, (chExposed 8).ExposeClosure [vCh] m₃ := by
+  -- Its result's one shared fragment points to the live `y`: nothing to resolve.
+  have hcl : ∃ m₃, (chExposed 8).ExposeClosure [vCh] m₃ ∧ m₃.SharedResolved := by
     refine ⟨_, .step (.mk (b := 2) ⟨⟨_, rfl, rfl⟩, .inr (.inl ⟨vCh, List.mem_singleton_self _, .inl ⟨0, rfl⟩⟩)⟩ rfl rfl
       (.mk (.known rfl rfl rfl) rfl)) (.step (.mk (b := 3) (blk := chY) ?_ rfl rfl
-      (.mk (blk := { chY with addr := some 16 }) (.fresh (blk := chY) (a := 16) rfl rfl rfl ?_) rfl)) (.done ?_))⟩
+      (.mk (blk := { chY with addr := some 16 }) (.fresh (blk := chY) (a := 16) rfl rfl rfl ?_) rfl)) (.done ?_)), ?_⟩
     · exact ⟨⟨_, rfl, rfl⟩, .inr (.inr ⟨2, _, 0, rfl, rfl, rfl, by decide, ⟨.blk 3 0, by decide, .inl ⟨0, rfl⟩⟩⟩)⟩
     · refine ⟨by decide, by decide, by simp [chY, Mem.addrBound], fun b' blk' a' hne hb' ha' _ => ?_,
         plCh, hP (by simp [chExposed, Mem.update, mCh]) (by simp [chExposed, Mem.update, mCh]) ?_, rfl⟩
@@ -1146,6 +1153,13 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
         | rfl
         | (obtain ⟨blk', hb', hal⟩ := hrb.1
            simp [chExposed, Mem.update, mCh] at hb'; subst hb'; simp [chZ] at hal)
+    · rintro p ⟨a, b, blk, base, i, ⟨hb, hal, -⟩, hc⟩ b' off blk' hn hb' hd
+      rcases b with _ | _ | _ | _ | _ | b <;> simp [chExposed, Mem.update, mCh] at hb <;> subst hb <;>
+        simp [chL, chH, chX, chY, chZ] at hc hal
+      obtain ⟨rfl, -⟩ := hc
+      dsimp only [Mem.norm] at hn
+      cases hn
+      simp [chExposed, Mem.update, mCh] at hb'; subst hb'; simp [chY] at hd
   have hw : VerifiedCC.C.MInv mCh :=
     ⟨fun b hb => by
       rcases b with _ | _ | _ | _ | _ | b
@@ -1154,10 +1168,11 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
        rcases b with _ | _ | _ | _ | _ | b <;> simp [mCh] at hb <;> subst hb <;> first | rfl | simp [chZ] at ha,
      ⟨plCh, by show Mem.Consistent mCh plCh; ch_cases⟩⟩
   have hcl' : ((chExposed 8).freeAll Cont.stop.scopes).ExposeClosure [vCh] hcl.choose := by
-    simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec
+    simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec.1
   have hw₃ := (VerifiedCC.Proof.CStep.exposeClosure_pres hcl') ((VerifiedCC.Proof.CStep.toAbiRet_pres hr8) hw).1
   refine ⟨⟨_, _, ch_toAbi 12 (hv 12 (.inr rfl)), fun ⟨m₃, hc⟩ => chBad_no_closure ?_ hc⟩, fun h => ?_,
-    _, _, _, .retOut (fun _ _ _ _ _ h => nomatch h) rfl hr8 hcl' (VerifiedCC.Proof.CStep.snapOK_snapOf hw₃.1)⟩
+    _, _, _, .retOut (fun _ _ _ _ _ h => nomatch h) rfl hr8 hcl' (.done hcl.choose_spec.2)
+      (VerifiedCC.Proof.CStep.snapOK_snapOf hw₃.1)⟩
   · exact ⟨rfl, rfl, ⟨true, false, rfl⟩, rfl, rfl, fun b hb => by
       simp [Mem.freeAll, Cont.scopes, chExposed, Mem.update, mCh, show b ≠ 0 by omega, show b ≠ 1 by omega,
         show b ≠ 2 by omega, show b ≠ 3 by omega, show b ≠ 4 by omega]⟩
@@ -1165,7 +1180,7 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
   cases h with
   | retOutUB _ _ _ _ hno => exact hno ⟨_, _, hr8⟩
   | retNoreturnUB hn => exact hnr hn
-  | retOutShareUB _ _ _ _ hno => exact hno ⟨_, _, _, hr8, by simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec⟩
+  | retOutShareUB _ _ _ _ hno => exact hno ⟨_, _, _, hr8, by simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec.1⟩
   | retOutMemShareUB _ hd => cases hd
 
 end VerifiedCC.C.SemTestsDeep

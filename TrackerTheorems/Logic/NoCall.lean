@@ -159,7 +159,7 @@ def stNC : State → Bool
   | .ret _ k a stk _ => kNC k && actNC a && stkNC stk
   | .emit _ s => stNC s
   | .wait .. => false
-  | .wrong | .envWrong | .halted | .trapped => true
+  | .wrong | .envWrong | .halted | .trapped | .refused => true
 
 /-! ### A call node at an evaluable position -/
 

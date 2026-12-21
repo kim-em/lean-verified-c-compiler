@@ -162,7 +162,7 @@ theorem loop_spec (hL : PrLink L E u bp bc bh) (hW : ∀ c, PutW c → W c) {m :
     rintro _ ⟨fpa, hfa, rfl⟩
     have hch := (hexBytes_digit ((v >>> (20 - 4 * j)) &&& 15) (Nat.lt_succ_of_le Nat.and_le_right)).2.2.2
     refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl
-      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi.ext.callOK hd₀ rfl _) hi.ok.envClosed hP₀ ?_ ?_
+      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi.ext.callOK hd₀ rfl _) hi.ok.envClosed hi.ok.sharedResolved hP₀ ?_ ?_
     · intro sp
       rw [hch]
       have := hPl _ (WritesPre.call (sp := sp) (ch := hexAt v j) Writes.nil)
@@ -264,7 +264,7 @@ theorem printSpec (hL : PrLink L E u bp bc bh) : PrintSpec L E u bp bc bh := by
     refine hP _ ?_
     rw [rgbText, ← List.singleton_append]; exact hp.append _
   refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl
-    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext₂.callOK hd₀ rfl _) hok₂.envClosed hP₀ ?_ ?_
+    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext₂.callOK hd₀ rfl _) hok₂.envClosed hok₂.sharedResolved hP₀ ?_ ?_
   · intro sp
     rw [hch]
     simpa using hPh _ (WritesPre.call (sp := sp) (ch := '#') Writes.nil)

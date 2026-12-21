@@ -190,7 +190,7 @@ theorem main_spec (hL : CkLink L u bb) (hH : HexLink L E u bc bh) (hrk : L.resol
     (show refBlock ⟨L, mA u b⟩ (.global "putchar" none) = some bc from hH.resolvePc) (v := 10) rfl _ .src) hPa ?_
   rintro _ ⟨fpa', hfa', rfl⟩
   refine reach_putchar hW hH.contract hH.noret notAsm_discard hfa' hW₈.pc rfl
-    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hW₈.ext.callOK hd₀ rfl _) hW₈.ok.envClosed hPa ?_ ?_
+    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hW₈.ext.callOK hd₀ rfl _) hW₈.ok.envClosed hW₈.ok.sharedResolved hPa ?_ ?_
   · intro sp
     rw [List.append_assoc, ← charArg_nl]
     exact hP _ (by rw [← output_hex]; simpa using WritesPre.call (ch := '\n') (sp := sp) hw₁)

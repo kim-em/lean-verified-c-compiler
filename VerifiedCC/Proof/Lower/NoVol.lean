@@ -102,12 +102,17 @@ theorem noVolMem_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') (hp : N
   | addr => exact hp
   | amb hr => exact noVolMem_reveal hr hp
 
+theorem noVolMem_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') (hp : NoVolMem m) : NoVolMem m' := by
+  cases h with
+  | @fresh _ _ blk _ hb => exact noVolMem_update hp (hp _ blk hb)
+  | _ => exact hp
+
 theorem noVolMem_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') (hp : NoVolMem m) :
     NoVolMem m' := by
   induction h with
   | nil => exact hp
   | fragLive _ hq _ ih => exact ih (noVolMem_revealPtr hq hp)
-  | fragDead _ _ ih => exact ih hp
+  | fragDead _ hd _ ih => exact ih (noVolMem_revealDead hd hp)
   | other _ _ ih => exact ih hp
 
 theorem noVolMem_expose {m m' : Mem} {b a} (h : Expose m b m' a) (hp : NoVolMem m) : NoVolMem m' := by
@@ -132,7 +137,7 @@ theorem noVolMem_exposeFrags {m m' : Mem} {bs} (h : ExposeFrags m bs m') (hp : N
   induction h with
   | nil => exact hp
   | fragLive _ h _ ih => exact ih (noVolMem_ptrToInt h hp)
-  | fragDead _ _ ih => exact ih hp
+  | fragDead _ hd _ ih => exact ih (noVolMem_revealDead hd hp)
   | other _ _ ih => exact ih hp
 
 theorem noVolMem_exposeClosure {roots} {m m' : Mem} (h : ExposeClosure roots m m') (hp : NoVolMem m) :
@@ -142,6 +147,11 @@ theorem noVolMem_exposeClosure {roots} {m m' : Mem} (h : ExposeClosure roots m m
   | step h _ ih =>
     cases h with
     | mk _ _ _ h => exact ih (noVolMem_share h hp)
+
+theorem noVolMem_revealShared {m m' : Mem} (h : RevealShared m m') (hp : NoVolMem m) : NoVolMem m' := by
+  induction h with
+  | done => exact hp
+  | step _ hd _ ih => exact ih (noVolMem_revealDead hd hp)
 
 theorem noVolMem_readOK {m m' : Mem} {a v} (h : ReadOK m a v m') (hp : NoVolMem m) : NoVolMem m' := by
   obtain ⟨_, _, _, _, _, h2, _, h4⟩ := h

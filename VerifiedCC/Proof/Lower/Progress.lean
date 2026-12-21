@@ -159,10 +159,14 @@ theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
   have hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀ := fun dst k' a'' stk₀ h =>
     hin ⟨dst, k', a'', stk₀, h⟩
   by_cases hr : ∃ m₁ r, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r
-  · by_cases hx : ∃ m₁ r m₃ sn, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧
-        (m₁.freeAll K.scopes).ExposeClosure [v] m₃ ∧ m₃.SnapOK sn
-    · obtain ⟨m₁, r, m₃, sn, h₁, h₂, h₃⟩ := hx
-      exact .inr ⟨_, _, .retOut hn h₁ h₂ h₃⟩
+  · by_cases hx : ∃ m₁ r m₃ m₄ sn, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧
+        (m₁.freeAll K.scopes).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄ ∧ m₄.SnapOK sn
+    · obtain ⟨m₁, r, m₃, m₄, sn, h₁, h₂, h₃, h₄⟩ := hx
+      exact .inr ⟨_, _, .retOut hn h₁ h₂ h₃ h₄⟩
+    by_cases hrf : ∃ m₁ r m₃, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧
+        (m₁.freeAll K.scopes).ExposeClosure [v] m₃ ∧ ¬ ∃ m₄, m₃.RevealShared m₄
+    · obtain ⟨m₁, r, m₃, h₁, h₂, h₃⟩ := hrf
+      exact .inr ⟨_, _, .retOutRefused hn h₁ h₂ h₃⟩
     · refine .inl ⟨id, id, id, id, id, fun l s' hst => ?_⟩
       cases hms with
       | ret hA hk _ hsk _ hm =>
@@ -173,17 +177,26 @@ theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
         cases hs' with
         | retInternal => exact hsk.notInternal hn _ _ _ _ _ rfl
         | retIndetUB => exact hsk.notInternal hn _ _ _ _ _ rfl
-        | retOut _ _ h₁ h₂ h₃ =>
+        | retOut _ _ h₁ h₂ h₃ h₄ =>
           rw [retTyR_nonAtomic hrt] at h₁
           have h₁' := (toAbiRetAt_c hrt h₁).ext m'.extDefs
           rw [hm] at h₁'
           have h₂' := h₂.ext m'.extDefs
           rw [freeAll_ext, hk] at h₂'
-          exact hx ⟨_, _, _, _, h₁', h₂', h₃.ext m'.extDefs⟩
+          exact hx ⟨_, _, _, _, _, h₁', h₂', h₃.ext m'.extDefs, h₄.ext m'.extDefs⟩
+        | @retOutRefused _ _ _ _ _ _ _ m₃c _ _ h₁ h₂ h₃ =>
+          rw [retTyR_nonAtomic hrt] at h₁
+          have h₁' := (toAbiRetAt_c hrt h₁).ext m'.extDefs
+          rw [hm] at h₁'
+          have h₂' := h₂.ext m'.extDefs
+          rw [freeAll_ext, hk] at h₂'
+          refine hrf ⟨_, _, _, h₁', h₂', fun ⟨m₄, h₄⟩ => h₃ ⟨m₄.withExt m₃c.extDefs, ?_⟩⟩
+          have := h₄.ext m₃c.extDefs
+          rwa [C.Mem.withExt_withExt, C.Mem.withExt_self] at this
         | retNoreturnUB h => exact hnr h
         | retOutShareUB hne' _ hna h₁ hcl => exact hbad ⟨hne', hna, h₁, hcl⟩
         | retOutMem _ h | retOutMemMissing _ h | retOutMemShareUB _ h | retOutMemMissingShareUB _ h
-          | retOutMemGone _ h => exact nomatch hd.symm.trans h
+          | retOutMemGone _ h | retOutMemRefused _ h | retOutMemMissingRefused _ h => exact nomatch hd.symm.trans h
         | retOutUB _ _ _ _ hno =>
           obtain ⟨m₁, r, h⟩ := hr
           refine hno ⟨m₁.withExt m.extDefs, r, ?_⟩
@@ -202,8 +215,8 @@ theorem ms_progress (hR : RetsOKAt fl ps)
     (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m mL code B a' → CodeOK a'.fn code B)
     {i t s₁} (hms : MSAt EM ps us fl i t s₁) (hinv : InvAt fl ps s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
-    SilentBad (C.openLTS (srcL ps) E) (s₁, log) ∨ (C.openLTS (srcL ps) E).Stuck (s₁, log) ∨ t = .trapped ∨
-      ∃ l t', Lc.Step us E log t l t' := by
+    SilentBad (C.openLTS (srcL ps) E) (s₁, log) ∨ (C.openLTS (srcL ps) E).Stuck (s₁, log) ∨
+      (t = .trapped ∨ t = .refused) ∨ ∃ l t', Lc.Step us E log t l t' := by
   cases hms with
   | stmt hA hX _ hs =>
     rcases hs.allOK (hA.slotsDecl hX) with h | h
@@ -214,22 +227,24 @@ theorem ms_progress (hR : RetsOKAt fl ps)
     exact (ret_progress (i := i) hR (.ret hA hk hrv hs hdc hm) hinv.1.2.2.2).imp_right (Or.imp_right .inr)
   | @wait _ _ _ stk' => exact .inr (.inr (.inr (wait_progress fun h => hf (by subst h; trivial))))
   | halted => exact absurd trivial hf
-  | trapped => exact .inr (.inr (.inl rfl))
+  | trapped => exact .inr (.inr (.inl (.inl rfl)))
+  | refused => exact .inr (.inr (.inl (.inr rfl)))
 
 /-- **The target's progress** (`BSim.progress` of `bsimAt`). -/
 theorem rel_progress (F : ExprFactsAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E : C.EnvSpec} {i t s}
     (h : RelAt (F.EM ps us) ps us fl E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
-      (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' := by
+      (Lc.lts us E).fault t ∨ (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' := by
   obtain ⟨t, log⟩ := t
   obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv⟩⟩ := h
   · exact .inl hb
   · dsimp only at hlog; subst hlog
-    rcases ms_progress hS.rets (fun hA hX hc => F.codeOK hS hA hX hc) hms hinv hf with hb | hst | rfl | ⟨l, t', ht⟩
+    rcases ms_progress hS.rets (fun hA hX hc => F.codeOK hS hA hX hc) hms hinv hf with hb | hst | (rfl | rfl) | ⟨l, t', ht⟩
     · obtain ⟨v, hv, hu⟩ := hb
       exact .inl ⟨v, hs.trans hv, hu⟩
     · exact .inr (.inl ⟨_, hs, hst⟩)
+    · exact .inr (.inr (.inr (.inl trivial)))
     · exact .inr (.inr (.inl trivial))
-    · exact .inr (.inr (.inr ⟨l, (t', s.2 ++ l.toList), ht, rfl⟩))
+    · exact .inr (.inr (.inr (.inr ⟨l, (t', s.2 ++ l.toList), ht, rfl⟩)))
 
 end VerifiedCC.Proof.Lower

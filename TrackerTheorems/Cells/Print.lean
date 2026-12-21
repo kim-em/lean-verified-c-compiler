@@ -119,7 +119,7 @@ theorem printSpec (hL : PlLink L E u bp bc) : PrintSpec L E u bp bc := by
       (pureVal_digitL hT hc₂ hn l₄) _ .src) hPb ?_
     rintro _ ⟨fpa, hfa, rfl⟩
     refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
-      (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext₂.callOK hd₀ rfl _) hok₂.envClosed hPb ?_ ?_
+      (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext₂.callOK hd₀ rfl _) hok₂.envClosed hok₂.sharedResolved hPb ?_ ?_
     · intro sp
       rw [List.append_assoc, ← charArg_digit hd10]
       exact hP _ (hinit ▸ WritesPre.call hw)

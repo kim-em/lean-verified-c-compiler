@@ -230,7 +230,7 @@ theorem main_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Print
     (show refBlock (mX L u b) (.global "putchar" none) = some bc from hLp.resolvePc) (v := 10) rfl _ .src) hPb ?_
   rintro _ ⟨fpa', hfa', rfl⟩
   refine reach_putchar hW hLp.contract hLp.noret notAsm_discard hfa' ⟨blkc, hbc, halc, hkc⟩ rfl
-    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₇.ext.callOK hd₀ rfl _) hok₂.envClosed hPb ?_ ?_
+    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₇.ext.callOK hd₀ rfl _) hok₂.envClosed hok₂.sharedResolved hPb ?_ ?_
   · intro sp
     rw [List.append_assoc, ← charArg_nl]
     exact hPl _ (WritesPre.call hw₂)

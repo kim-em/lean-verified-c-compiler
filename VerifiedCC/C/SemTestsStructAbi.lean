@@ -1623,8 +1623,8 @@ def bsU : List AByte := [.int 7, .undef] ++ List.replicate 14 (.int 7)
 
 def bsF : List AByte := [.int 7, .frag (.blk 0 0) 0] ++ List.replicate 14 (.int 7)
 
-/-- Nor is a pointer fragment in padding (it would be indeterminate once
-its object dies). -/
+/-- Nor is a pointer fragment in padding: a kept padding byte must be an
+integer byte (`PadStore`), and a fragment is not one. -/
 theorem pad_store_no_frag : ¬ PadStore T cs2 (.composite 0) bsF bsF := by
   rintro ⟨_, _, h⟩
   rcases h 1 _ _ rfl rfl with ⟨-, h⟩ | ⟨-, v, h⟩
@@ -1824,7 +1824,7 @@ theorem toAbi_agg_unit1 (m : Mem) :
 /-- An external call made from unit 1 passes the `union u` argument
 with unit 1's table (`CallStep.external`). -/
 theorem extCall_agg_step (E : EnvSpec) (log : List Event) {e e' : RExpr} {c : ExprCont} {k : Cont} {a : Act}
-    {stk : List Frame} {m m₂ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType}
+    {stk : List Frame} {m m₂ m₃ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType}
     {kids : List RExpr} {p : Ptr} {fps : List Footprint} {b : BlockId} {blk : Block} {sym : String} {h : Nat} {t : FunType}
     {knr : Bool} (ha : a.unit = 1) (hargs : args.toList.map (·.ty.ty) = [.composite 0])
     (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
@@ -1832,25 +1832,28 @@ theorem extCall_agg_step (E : EnvSpec) (log : List Event) {e e' : RExpr} {c : Ex
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
     (hx : ExtCallOK L2u E m a.unit sym fty (args.toList.map (·.ty.ty)) [.agg zeros4] h t knr)
     (hr : noAbiTy L2u.target fty.ret.ty = false) (hpar : t.params.length = 1)
-    (hpre : (E.contract sym).pre .c17 (Event.eraseLog (m₂.histView log)) [m₂.argView (.agg zeros4)] m₂.sharedView) (hcl : m.ExposeClosure [.agg zeros4] m₂)
+    (hpre : (E.contract sym).pre .c17 (Event.eraseLog (m₃.histView log))
+      (m₃.argViewsAt L2u.target (L2u.comps 1) [.composite 0] [.agg zeros4]) m₃.sharedView)
+    (hcl : m.ExposeClosure [.agg zeros4] m₂) (hrs : m₂.RevealShared m₃)
     (hrm : retInMem L2u.target (L2u.comps a.unit) fty.ret.ty = false) :
     CallStep L2u E log e c k a stk m (some (.extCall sym [.agg (List.replicate 4 0)] 0))
-      (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr)) :=
-  .external hp hv hnc hn hb hal hk hx hr (by rw [hargs, hpar]; rintro ⟨_, h, _⟩; simp at h) hpre (by rw [ha, hargs]; exact (toAbi_agg_unit1 m).1) rfl hcl hrm
+      (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr)) :=
+  .external hp hv hnc hn hb hal hk hx hr (by rw [hargs, hpar]; rintro ⟨_, h, _⟩; simp at h) (by rw [ha, hargs]; exact hpre)
+    (by rw [ha, hargs]; exact (toAbi_agg_unit1 m).1) rfl hcl hrs hrm
 
 /-- A function of unit 1 returning a `union u` to the environment, from
 a return state given as a premise, returns its four bytes with unit 1's
 table (`Step.retOut`). The state is synthetic: no call in reaches it,
 since `DefCovered` refuses a definition with a union result; it has no
 result object (`hd`), as `retInMem` puts no union in memory. -/
-theorem retOut_agg_step (E : EnvSpec) (log : List Event) {k : Cont} {a : Act} {stk : List Frame} {m m₃ : Mem}
+theorem retOut_agg_step (E : EnvSpec) (log : List Event) {k : Cont} {a : Act} {stk : List Frame} {m m₃ m₄ : Mem}
     {sn : Snapshot}
     (ha : a.unit = 1) (hrt : a.fn.type.ret.ty = .composite 0)
     (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') (hd : a.resDest = none)
-    (hcl : (m.freeAll k.scopes).ExposeClosure [.agg zeros4] m₃) (hsn : m₃.SnapOK sn) :
+    (hcl : (m.freeAll k.scopes).ExposeClosure [.agg zeros4] m₃) (hrs : m₃.RevealShared m₄) (hsn : m₄.SnapOK sn) :
     Step L2u E log (.ret (.agg zeros4) k a stk m) (some (.retOut (some (.agg (List.replicate 4 0))) sn))
-      (.wait (recordEv stk (.retOut (some (.agg (List.replicate 4 0))) (Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) :=
-  .retOut hn hd (by rw [ha, hrt]; exact .val (toAbi_u1 m)) hcl hsn
+      (.wait (recordEv stk (.retOut (some (.agg (List.replicate 4 0))) (Snapshot.restrict sn m₄.sharedMask))) m₄.recordRet) :=
+  .retOut hn hd (by rw [ha, hrt]; exact .val (toAbi_u1 m)) hcl hrs hsn
 
 /-! ### Unknown layouts are outside the domain, not undefined -/
 
@@ -2372,7 +2375,8 @@ theorem call_missing_variadic_ub (E : EnvSpec) (log : List Event) (c : ExprCont)
       | kid hi hp' =>
         rename_i i _ _
         rcases i with _ | _ | _ | i <;> simp at hi <;> subst hi <;> cases hp'
-    | external hp hv _ hn hb _ hk | externalMem hp hv _ hn hb _ hk =>
+    | external hp hv _ hn hb _ hk | placeRefused hp hv _ hn hb _ hk | externalMem hp hv _ hn hb _ hk
+    | placeMemRefused hp hv _ hn hb _ hk =>
       cases hp with
       | here =>
         obtain ⟨rfl, -⟩ := hvals hv

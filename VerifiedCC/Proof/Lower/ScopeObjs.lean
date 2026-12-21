@@ -140,18 +140,28 @@ theorem funBack_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') : FunBac
   | addr => exact .refl _
   | amb hr => exact funBack_reveal hr
 
+theorem funBack_revealDead {m m' : Mem} {p} (h : RevealDead m p m') : FunBack m m' := by
+  cases h with
+  | fresh hb => exact funBack_update_of hb (by rfl)
+  | _ => exact .refl _
+
+theorem funBack_revealShared {m m' : Mem} (h : RevealShared m m') : FunBack m m' := by
+  induction h with
+  | done => exact .refl _
+  | step _ hr _ ih => exact (funBack_revealDead hr).trans ih
+
 theorem funBack_exposeFrags {m m' : Mem} {bs} (h : ExposeFrags m bs m') : FunBack m m' := by
   induction h with
   | nil => exact .refl _
   | fragLive _ h _ ih => exact (funBack_ptrToInt h).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ h _ ih => exact (funBack_revealDead h).trans ih
   | other _ _ ih => exact ih
 
 theorem funBack_revealFrags {m m' : Mem} {bs} (h : RevealFrags m bs m') : FunBack m m' := by
   induction h with
   | nil => exact .refl _
   | fragLive _ h _ ih => exact (funBack_revealPtr h).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ h _ ih => exact (funBack_revealDead h).trans ih
   | other _ _ ih => exact ih
 
 theorem funBack_exposeClosure {roots} {m m' : Mem} (h : ExposeClosure roots m m') : FunBack m m' := by
@@ -476,6 +486,7 @@ theorem funBack_revealMore {m m' : Mem} (h : RevealMore m m') : FunBack m m' := 
   induction h with
   | refl => exact .refl _
   | step hr _ ih => exact (funBack_reveal hr).trans ih
+  | dead hr _ ih => exact (funBack_revealDead hr).trans ih
 
 theorem funBack_asmKill (rs : List AsmRegion) (m : Mem) : FunBack m (asmKill rs m) := by
   intro b blk' hb hf
@@ -714,13 +725,16 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     | internalVa _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       simpa [StateObjs, Cont.scopes, stkScopes_cons, Frame.scopes, List.append_assoc] using
         stateObjs_vaEntry (by simpa [StateObjs] using hs) hb
-    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx _ =>
-      have := ScopeObjs.back hs ((funBack_toAbiList ht).trans (funBack_exposeClosure hx))
+    | placeRefused => trivial
+    | placeMemRefused => trivial
+    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs _ =>
+      have := ScopeObjs.back hs (((funBack_toAbiList ht).trans (funBack_exposeClosure hx)).trans
+        (funBack_revealShared hrs))
       simp only [StateObjs, stkScopes_cons, Frame.scopes]
       exact this
-    | externalMem _ _ _ _ _ _ _ _ _ _ _ ht _ hx _ _ _ hal hr hx' =>
-      have := ScopeObjs.back hs ((((funBack_toAbiList ht).trans (funBack_exposeClosure hx)).trans
-        (funBack_allocEq hal)).trans ((funBack_toAbi hr).trans (funBack_exposeClosure hx')))
+    | externalMem _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs _ _ _ hal hr hx' =>
+      have := ScopeObjs.back hs (((((funBack_toAbiList ht).trans (funBack_exposeClosure hx)).trans
+        (funBack_revealShared hrs)).trans (funBack_allocEq hal)).trans ((funBack_toAbi hr).trans (funBack_exposeClosure hx')))
       simp only [StateObjs, stkScopes_cons, Frame.scopes]
       exact this
   | initV _ _ hi => exact ScopeObjs.back hs (funBack_initialise hi)
@@ -733,16 +747,17 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | retInternal =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact hs.leave _
-  | retOut _ _ hr hx =>
+  | retOut _ _ hr hx hrs =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
-    exact (ScopeObjs.back hs (funBack_toAbiRet hr)).leave _ |>.back (funBack_exposeClosure hx) |>.back (FunBack.refl _)
-  | retOutMem _ _ _ _ _ _ hst hf hr hx =>
+    exact (ScopeObjs.back hs (funBack_toAbiRet hr)).leave _ |>.back (funBack_exposeClosure hx)
+      |>.back (funBack_revealShared hrs) |>.back (FunBack.refl _)
+  | retOutMem _ _ _ _ _ _ hst hf hr hx hrs =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
     exact (ScopeObjs.back hs (((funBack_storeAgg hst).trans (funBack_exposeFrags hf)).trans (funBack_toAbi hr))).leave _
-      |>.back (funBack_exposeClosure hx) |>.back (FunBack.refl _)
-  | retOutMemMissing _ _ hx =>
+      |>.back (funBack_exposeClosure hx) |>.back (funBack_revealShared hrs) |>.back (FunBack.refl _)
+  | retOutMemMissing _ _ hx hrs =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
-    exact (hs.leave _).back (funBack_exposeClosure hx) |>.back (FunBack.refl _)
+    exact (hs.leave _).back (funBack_exposeClosure hx) |>.back (funBack_revealShared hrs) |>.back (FunBack.refl _)
   | extRet _ hops hv _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact ScopeObjs.back hs ((funBack_envOps hops).trans (funBack_extRetVal hv))

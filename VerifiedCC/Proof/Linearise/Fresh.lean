@@ -241,6 +241,7 @@ theorem rel_alloc {us : List Lc.Unit} {i T s} (h : Rel us i T s) {ss body term a
   | wait => cases he
   | halted => cases he
   | trapped => cases he
+  | refused => cases he
   | envWrong => cases he
   | wrong => cases he
 

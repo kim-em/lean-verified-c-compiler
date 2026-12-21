@@ -113,6 +113,7 @@ inductive SRel (K : Corr) : State → State → Prop
   | envWrong : SRel K .envWrong .envWrong
   | halted : SRel K .halted .halted
   | trapped : SRel K .trapped .trapped
+  | refused : SRel K .refused .refused
 
 /-- **Equal states up to temporaries** (`Opt.TEq`): related states with
 equal traces. -/
@@ -258,5 +259,6 @@ theorem TEq.refl (c : State × List C.Event) : TEq Corr.id c c := by
   | envWrong => exact .envWrong
   | halted => exact .halted
   | trapped => exact .trapped
+  | refused => exact .refused
 
 end VerifiedCC.Proof.Opt

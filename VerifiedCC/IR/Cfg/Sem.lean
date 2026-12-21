@@ -364,6 +364,9 @@ inductive State where
   | halted
   /-- The program has trapped (`Term.trap`). -/
   | trapped
+  /-- The units refused at a handover whose shared dead fragments cannot
+  all be resolved (`C.State.refused`): a fault. -/
+  | refused
 
 /-- Record an event in the history of the innermost pending external
 call, if any, past the frames of internal calls above it (as
@@ -468,14 +471,22 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
   nor recorded; the call's signature agrees with every declaration of
   `sym` (`Lc.ExtSigOK`: equal, or, for a variadic declaration, it starts
   with the declaration's parameters and has its result). -/
-  | external {p vs b blk sym m₁ abis m₂ w} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
+  | external {p vs b blk sym m₁ abis m₂ m₃ w} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
       evalList R (a.ctx gs) a.temps args = some vs →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
       Lc.ExtSigOK (gs.map (·.decls)) sym sig →
       ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
-      m₁.ExposeClosure vs m₂ →
+      m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
       CallStep log a dst f sig args body term stk m (some (.extCall sym abis w))
-        (.wait (.pending sym abis [] sig.abiRet dst body term a :: stk) m₂)
+        (.wait (.pending sym abis [] sig.abiRet dst body term a :: stk) m₃)
+  /-- `C.CallStep.placeRefused`. -/
+  | placeRefused {p vs b blk sym m₁ abis m₂} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
+      evalList R (a.ctx gs) a.temps args = some vs →
+      m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      Lc.ExtSigOK (gs.map (·.decls)) sym sig →
+      ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
+      m₁.ExposeClosure vs m₂ → (¬ ∃ m₃, m₂.RevealShared m₃) →
+      CallStep log a dst f sig args body term stk m none .refused
 
 /-- The function at address `fa` the environment may call: a live
 function block of the units revealed at `fa`, shared with the
@@ -665,10 +676,14 @@ inductive Step : State → Option Event → State → Prop
   environment can reach is shared; the event carries the memory at the
   return (`C.Mem.SnapOK`, as in the C semantics). The instances die in
   `Act.retFrees`'s order. -/
-  | retOut {r first a stk m v m₁ x m₃ s} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
+  | retOut {r first a stk m v m₁ x m₃ m₄ s} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
       retVal R gs a r = some v → ToAbiRet m a.fn.sig.ret v m₁ x → (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ →
-      m₃.SnapOK s →
-      Step (.run [] (.ret r first) a stk m) (some (.retOut x s)) (.wait (recordEv stk (.retOut x (C.Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)
+      m₃.RevealShared m₄ → m₄.SnapOK s →
+      Step (.run [] (.ret r first) a stk m) (some (.retOut x s)) (.wait (recordEv stk (.retOut x (C.Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
+  /-- `C.Step.retOutRefused`. -/
+  | retOutRefused {r first a stk m v m₁ x m₃} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
+      retVal R gs a r = some v → ToAbiRet m a.fn.sig.ret v m₁ x → (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ →
+      (¬ ∃ m₄, m₃.RevealShared m₄) → Step (.run [] (.ret r first) a stk m) none .refused
   /-- Returning a value with no ABI value to the environment (an
   indeterminate one) is undefined (explicit restriction). -/
   | retOutUB {r first a stk m v} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
@@ -730,5 +745,6 @@ def ltsWith (R : InstrSem) (gs : List Unit) (E : EnvSpec) : LTS (State × List E
   ub := fun c => match c.1 with | .wrong => True | _ => False
   envBad := fun c => match c.1 with | .envWrong => True | _ => False
   trap := fun c => match c.1 with | .trapped => True | _ => False
+  fault := fun c => match c.1 with | .refused => True | _ => False
 
 end VerifiedCC.IR.Cfg

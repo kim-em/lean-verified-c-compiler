@@ -650,6 +650,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | exprConflictUB => trivial
   | callUB => trivial
   | callPreUB => trivial
+
   | call _ hc =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hgc, hk⟩ := hs
     cases hc with
@@ -664,11 +665,13 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
             · exact hsusp
             · exact hm.2.2 f hf⟩
       exact enter_fun hU hdef hm₁ hbind
-    | externalMem hp _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+    | placeRefused => trivial
+    | externalMem hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
       exact absurd hr (by rw [retInMem_call_false (plug_GR hp he).1.call_retNotComp]; decide)
-    | external hp _ _ _ _ _ _ _ _ _ _ hto _ hcl _ =>
+    | external hp _ _ _ _ _ _ _ _ _ _ hto _ hcl hrs =>
       have hsusp := suspend hp hP hact he hh hl hgc hk
-      obtain ⟨hm', hkp⟩ := hm.pres (((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans (bindExt_pres _ _ _ _ _))
+      obtain ⟨hm', hkp⟩ := hm.pres ((((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans
+        (revealShared_pres hrs)).trans (bindExt_pres _ _ _ _ _))
       exact ⟨hm'.1, by simpa [stkScopes_cons, Frame.scopes] using hm'.2.1,
         fun f hf => by
           rcases List.mem_cons.1 hf with rfl | hf
@@ -752,22 +755,24 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
     exact ⟨hm', hact.sk hsk, P, B, hP, rest⟩
   | retIndetUB => trivial
-  | retOut _ _ hto hcl =>
+  | retOut _ _ hto hcl hrs =>
     obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
     obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := _) (cur := []) (by simpa using hm₁)
-    obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
+    obtain ⟨hm₃, -⟩ := hm₂.pres ((exposeClosure_pres hcl).trans (revealShared_pres hrs))
     exact (hm₃.recordEv _).recordRet
+  | retOutRefused => trivial
   | retOutUB => trivial
   | retOutShareUB => trivial
-  | retOutMem _ _ _ _ _ _ hst hf hto hcl =>
+  | retOutMem _ _ _ _ _ _ hst hf hto hcl hrs =>
     obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (((storeAgg_pres hst).trans (exposeFrags_pres hf)).trans (toAbi_pres hto))
     obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := _) (cur := []) (by simpa using hm₁)
-    obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
+    obtain ⟨hm₃, -⟩ := hm₂.pres ((exposeClosure_pres hcl).trans (revealShared_pres hrs))
     exact (hm₃.recordEv _).recordRet
-  | retOutMemMissing _ _ hcl =>
+  | retOutMemMissing _ _ hcl hrs =>
     obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := _) (cur := []) (by simpa using hs.1)
-    obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
+    obtain ⟨hm₃, -⟩ := hm₂.pres ((exposeClosure_pres hcl).trans (revealShared_pres hrs))
     exact (hm₃.recordEv _).recordRet
+  | retOutMemRefused | retOutMemMissingRefused => trivial
   | retOutMemShareUB | retOutMemMissingShareUB => trivial
   | retOutMemGone => trivial
   | trap => trivial

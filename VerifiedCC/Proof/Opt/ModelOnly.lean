@@ -83,8 +83,8 @@ operand's listed case makes the node genuine).
   (below);
 * every failure an indeterminate operand (`undef`, `mixed`) causes,
   whatever the operator (an independent listed failure beside one,
-  `x + (1 / 0)` with `x` indeterminate, stays genuine): `c17-147`, the C99-only `c17-127` and the lost
-  fragments of `c17-143` and `c17-144`, and `c17-146`'s indeterminate
+  `x + (1 / 0)` with `x` indeterminate, stays genuine): `c17-147`, the C99-only `c17-127`,
+  and `c17-146`'s indeterminate
   member read (docs/C-SEMANTICS.md)
   are model-only failures of this kind. A C99 unit that reaches
   `c17-127`'s failure (`unsigned char x; return x + 1;`, an unspecified
@@ -351,6 +351,7 @@ theorem genuine_step {gs : List Cfg.Unit} {E : C.EnvSpec} {s s' : State × List 
   | branchEdgeUB => trivial
   | retInternal hr => rw [retVal_genuine hg] at hr; cases hr
   | retIndetUB => trivial
+  | retOutRefused _ hr => rw [retVal_genuine hg] at hr; cases hr
   | retOut _ hr => rw [retVal_genuine hg] at hr; cases hr
   | retOutUB => trivial
   | retUB => trivial

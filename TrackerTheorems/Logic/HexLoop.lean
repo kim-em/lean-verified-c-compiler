@@ -407,7 +407,7 @@ theorem hexLoop_spec (hL : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a 
     rintro _ ⟨fpa, hfa, rfl⟩
     have hch := (hxBytes_digit ((v >>> (4 * (n - 1 - j))) &&& 15) (Nat.lt_succ_of_le Nat.and_le_right)).2.2.2
     refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl
-      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hf.ext.callOK hd₀ rfl _) hf.ok.envClosed hP₀ ?_ ?_ hod
+      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hf.ext.callOK hd₀ rfl _) hf.ok.envClosed hf.ok.sharedResolved hP₀ ?_ ?_ hod
     · intro sp
       rw [hch]
       have := hPl _ (WritesPre.call (sp := sp) (ch := hexAtN n v j) Writes.nil)

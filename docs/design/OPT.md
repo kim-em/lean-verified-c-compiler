@@ -479,8 +479,11 @@ falsify the premise), deliberately: signed
 a conservative choice of the list), every failure an indeterminate
 operand causes (an independent listed failure beside one, `x + (1 / 0)`,
 stays genuine)
-(`c17-147`, the C99-only `c17-127`, the lost fragments of `c17-143` and
-`c17-144`, and `c17-146`'s indeterminate member read), restriction 2's passing or returning of an
+(`c17-147`, the C99-only `c17-127`, and `c17-146`'s indeterminate member
+read; since C2a of #267's indeterminate-read fix, `c17-143` and
+`c17-144` no longer make the resolved character value of a dead
+pointer's fragment indeterminate, though an invalid `_Bool` byte can
+fail at the load, 6.2.6.1p5), restriction 2's passing or returning of an
 indeterminate value or a dangling pointer, every memory, pointer and
 call failure for another reason, and placement failures (`allocUB`,
 `callInUB`). `genuine_step` checks the list is sound against

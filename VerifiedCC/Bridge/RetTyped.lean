@@ -135,6 +135,7 @@ theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : 
       refine ⟨fn_ok hok hm heb, hm, ?_, hbody, hf, hbl, hch⟩
       intro x hx
       show some x.1 = _ ; simp only [Cfg.Act.start]; rw [hsig]; exact hct.2 x hx
+    | placeRefused => trivial
     | _ =>
       exact ⟨⟨hbody, hf, hbl, hch⟩, fun _ _ _ _ _ h => by cases h⟩
   | callUB => trivial
@@ -168,6 +169,7 @@ theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : 
     obtain ⟨-, -, -, hc⟩ := h
     exact ⟨chain_recordEv _ hc, notInt_recordEv _ hni⟩
   | retOutUB => trivial
+  | retOutRefused => trivial
   | retUB => trivial
   | trap => trivial
   | @extRet f args hist rt dst body term a stk m r ops m₁ m₂ v _ _ =>

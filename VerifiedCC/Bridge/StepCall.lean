@@ -255,7 +255,8 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
   rw [hfev] at hfev''; cases hfev''
   obtain ⟨m₁', hT', hI₁, hg₁⟩ := toAbiList_exists hM hlr (toAbiList_shape hT)
   obtain ⟨m₂', hX, hI₂, hg₂⟩ := hI₁.exposeClosure_exists vs
-  have hg := hg₁.trans hg₂
+  obtain ⟨m₃', hRS, hI₃, hg₃⟩ := hI₂.revealShared_exists _ rfl
+  have hg := (hg₁.trans hg₂).trans hg₃
   have he := hg.memExt ta
   have hk' := Keeps.ofGrow hg
   have hlen' : (fvs.map FVal.abi).length = vs.length := by
@@ -264,22 +265,22 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     simp only [List.length_map, ← this, hlen, Nat.min_self]
   have hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m)
       (some (.extCall sym (fvs.map FVal.abi) (outWit FL fa.sp)))
-      (.wait (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk) m₂') :=
-    Step.call (CallStep.external hc hev hn hb hal hk hx hT' hlen' hX)
-  have hstk : StackRel FL ta m₂' (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk)
+      (.wait (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk) m₃') :=
+    Step.call (CallStep.external hc hev hn hb hal hk hx hT' hlen' hX hRS)
+  have hstk : StackRel FL ta m₃' (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk)
       (.pending fa dst sig.ret sym body term :: fstk) := by
     have h := StackRel.pending (f := sym) (args := fvs.map FVal.abi) (hist := []) (ret := sig.abiRet) (dst := dst)
       (body := body) (term := term) (ha.keeps he hk') (hs.keeps he hk')
     rwa [Sig.abiRet_ty] at h
   have hnest' : Nested FL (.pending fa dst sig.ret sym body term :: fstk) := ⟨hfits, hnest⟩
-  have hown' : StackOwn FL ta m₂' (stkLive (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk))
+  have hown' : StackOwn FL ta m₃' (stkLive (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk))
       (callsOf FL (some (outWit FL fa.sp)) fa.base fstk) := by
     rw [stkLive_cons]
     exact (stackOwn_grow hown hg).weaken (callsOf_out_sub (fits_stackLo hfits) hwf.top.1)
   refine ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
   exact
     { reach := reach_step ⟨tr, hreach⟩ hstep
-      rel := ⟨hI₂, hsr.ext he, hstk, ⟨wait_avoids hwf.stackLo.2 hown' hstk hnest'
+      rel := ⟨hI₃, hsr.ext he, hstk, ⟨wait_avoids hwf.stackLo.2 hown' hstk hnest'
           (fun _ hy => envReserved_free hnest' ⟨hroom', hroom⟩ hy),
         hfi.readOnly.keeps hk' fun _ _ => rfl, hfi.covered.grow hg, VolAt.keeps hfi.vol hk' fun _ _ => rfl⟩⟩
       geo := ⟨Nat.le_refl _, hnest'⟩
@@ -351,7 +352,31 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
         | instrWrong h _ => exact absurd rfl (h _ _ _ _)
         | vol hv _ => cases hv
         | volWrong hv _ => cases hv
-      | @external p vs b blk x m₁ abis m₂ _ hc hev hn hb hal hk hx hT hlen hX =>
+      | @external p vs b blk x m₁ abis m₂ m₃ _ hc hev hn hb hal hk hx hT hlen hX _ =>
+        obtain ⟨sym, hres, hfd, hu, hname⟩ := callee_sym hwf hM hsr ha hI.fn hc hn hb hk
+        obtain ⟨fvs, hfev, -, -⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
+        have hfev' : fa.evalList FL args = some fvs := hfev
+        cases hst with
+        | call hcall =>
+          cases hcall with
+          | internal h1 h2 =>
+            rw [hres] at h1; cases h1
+            rw [hfd] at h2; cases h2
+          | fault h1 h2 =>
+            rw [hres] at h1; cases h1
+            rw [hfd] at h2; cases h2
+          | external h1 h2 h3 h4 h5 =>
+            rw [hres] at h1; cases h1
+            rw [hfev'] at h5; cases h5
+            rw [hname]
+            have hco := callsOut_of_ext hI.code.1 ha.unit hres hfd hu
+            exact .inr (ext_sim hwf hI (room_of_ext ha hco) hc hev hn hb hal hk hx hT hfev')
+        | callWrong hno => exact absurd ⟨_, _, .external hres hfd hu (by rw [hname]; exact hx) hfev'⟩ hno
+        | instr h => simp [FAct.instr] at h
+        | instrWrong h _ => exact absurd rfl (h _ _ _ _)
+        | vol hv _ => cases hv
+        | volWrong hv _ => cases hv
+      | @placeRefused p vs b blk x m₁ abis m₂ hc hev hn hb hal hk hx hT hlen hX _ =>
         obtain ⟨sym, hres, hfd, hu, hname⟩ := callee_sym hwf hM hsr ha hI.fn hc hn hb hk
         obtain ⟨fvs, hfev, -, -⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
         have hfev' : fa.evalList FL args = some fvs := hfev

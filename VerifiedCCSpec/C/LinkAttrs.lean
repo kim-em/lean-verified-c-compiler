@@ -1645,6 +1645,7 @@ def openLTSA (E : EnvSpec) : LTS (Linked × (State × List Event)) Event where
   ub c := (openLTS c.1 E).ub c.2
   envBad c := (openLTS c.1 E).envBad c.2
   trap c := (openLTS c.1 E).trap c.2
+  fault c := (openLTS c.1 E).fault c.2
 
 /-- The initial states: those of the open semantics of a resolution. -/
 def openInitA (LE : LinkEnv) (L : Linked) (c : Linked × (State × List Event)) : Prop :=
@@ -1657,6 +1658,7 @@ def closedLTSA (E : EnvSpec) : LTS (Linked × CState) Event where
   final c := (closedLTS c.1 E).final c.2
   ub c := (closedLTS c.1 E).ub c.2
   trap c := (closedLTS c.1 E).trap c.2
+  fault c := (closedLTS c.1 E).fault c.2
 
 /-- No unit declares `main` `inline` or `_Noreturn` (or GNU `noreturn`,
 which the frontend records the same way): C17 6.7.4p4 forbids a function

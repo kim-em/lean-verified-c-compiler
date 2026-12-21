@@ -670,7 +670,7 @@ theorem vx_resolve : vxMem.Resolve (.blk 0 0) 4 4 0 0 :=
   .blk rfl rfl rfl (by decide) (SemTestsAsm.aligned rfl rfl (by decide))
 
 theorem vx_placed : vxMem.AllPlaced := by
-  intro b blk hb _
+  intro b blk hb
   rcases b with _ | b <;> simp [vxMem] at hb; subst hb; rfl
 
 /-- **`asm ("" : "=r"(*(int *)&x))` with `x` defined `volatile`** is
@@ -831,11 +831,18 @@ theorem revealMore_dup {m₀ : Mem} : Mem.RevealMore dupMem m₀ → m₀ = dupM
         simp [SemTestsDeep.fullBlk, dupBlk, SemTestsDeep.oneBlk, Mem.addrBound] at h1 this
         omega
       · simp [dupMem] at hb
+  | dead hr _ ih =>
+    intro he; subst he; apply ih
+    cases hr with
+    | @fresh b _ _ _ hb hal _ _ =>
+      rcases b with _ | _ | b <;> simp [dupMem] at hb <;> subst hb <;>
+        simp [SemTestsDeep.fullBlk, dupBlk, SemTestsDeep.oneBlk] at hal
+    | _ => rfl
 
 theorem dup_not_placed : ¬ ∃ m₀, Mem.RevealMore dupMem m₀ ∧ m₀.AllPlaced := by
   rintro ⟨m₀, hr, hp⟩
   rw [revealMore_dup hr] at hp
-  have := hp 1 dupBlk rfl rfl
+  have := hp 1 dupBlk rfl
   simp [dupBlk, SemTestsDeep.oneBlk] at this
 
 /-- See `asm_place_overlap_not_ub`. -/
@@ -901,7 +908,7 @@ theorem ovp_reveal : ∃ m₀, Mem.RevealMore ovpMem m₀ ∧ m₀.AllPlaced := 
           simp [SemTestsAsm.blkAt, Mem.addrBound]), rfl⟩) .refl, ?_⟩
   · rcases b' with _ | _ | b' <;> simp [ovpMem, vxMem] at hb' hne
     subst hb'; simp [SemTestsAsm.blkAt] at ha'; subst ha'; simp [bufBlk, SemTests.blk0, SemTestsAsm.blkAt]
-  · intro b blk hb _
+  · intro b blk hb
     rcases b with _ | _ | b <;> simp [Mem.update, ovpMem, vxMem] at hb <;> subst hb <;> rfl
 
 /-- `asm ("" : "+r"(*(int *)&x), "=r"(*(int *)buf), "=r"(*(int *)buf),
@@ -933,6 +940,16 @@ theorem revealMore_fields {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
         obtain ⟨blk', h1, h2⟩ := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
         exact ⟨blk', h1, by simpa using congrArg (fun x : Block => { x with addr := blk.addr }) h2⟩
       · exact ih (by simp [Mem.update, hbb, hb])
+  | dead hr _ ih =>
+    intro b blk hb
+    cases hr with
+    | @fresh b' _ _ _ hb' =>
+      by_cases hbb : b = b'
+      · subst hbb; rw [hb] at hb'; cases hb'
+        obtain ⟨blk', h1, h2⟩ := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
+        exact ⟨blk', h1, by simpa using congrArg (fun x : Block => { x with addr := blk.addr }) h2⟩
+      · exact ih (by simp [Mem.update, hbb, hb])
+    | _ => exact ih hb
 
 /-- In every complete placement one pair of the buffer's outputs
 resolves, and its two outputs overlap: at offset 0 where the buffer's
@@ -946,7 +963,7 @@ theorem ovp_overlap {m₀ : Mem} (hrm : Mem.RevealMore ovpMem m₀) (hpl : m₀.
   have hlive : blk.alive = true := congrArg Block.alive heq
   have hk : blk.kind = .object true := congrArg Block.kind heq
   have hobj : blk.isObject = true := by simp [Block.isObject, hk]
-  obtain ⟨a, ha⟩ := Option.isSome_iff_exists.1 (hpl 1 blk hb1 hlive)
+  obtain ⟨a, ha⟩ := Option.isSome_iff_exists.1 (hpl 1 blk hb1)
   have hres : ∀ off, (∀ pl, m₀.Consistent pl → (a + off) % 4 = 0) → off + 4 ≤ 8 →
       m₀.Resolve (.blk 1 off) 4 4 1 off := fun off h hle =>
     .blk hb1 hlive hobj (by omega) (fun pl hc => by

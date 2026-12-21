@@ -155,7 +155,7 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
         (pureVal_digitL hT hc₂ hn l₄) _ .src) hPb ?_
       rintro _ ⟨fpa, hfa, rfl⟩
       refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
-        (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext₂.callOK hd₀ rfl _) hok₂.envClosed hPb ?_ ?_
+        (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext₂.callOK hd₀ rfl _) hok₂.envClosed hok₂.sharedResolved hPb ?_ ?_
       · intro sp
         rw [List.append_assoc, ← charArg_digit hd10]
         exact hP _ (htext' ▸ WritesPre.call hw)
@@ -224,7 +224,7 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
       rw [longText, signedDecimal_neg hneg0, hvn]; rfl
     have hPh : ∀ p, WritesPre ['-'] p → P (log ++ p) := fun p hp => hP _ (htext ▸ hp.append _)
     refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
-      (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (he.ext.callOK hd₀ rfl _) he.ok.envClosed hP₀ ?_ ?_
+      (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (he.ext.callOK hd₀ rfl _) he.ok.envClosed he.ok.sharedResolved hP₀ ?_ ?_
     · intro sp
       rw [hch]
       simpa using hPh _ (WritesPre.call (sp := sp) (ch := '-') Writes.nil)

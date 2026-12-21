@@ -562,6 +562,35 @@ def argView (m : Mem) : Val → ArgView
   | .c64 re im => .c64 re im
   | .agg bs => .agg (bs.map m.byteView)
 
+/-- A byte of an argument as the precondition of an external call sees
+it (`argViewAt`): as `byteView`, except that a fragment of a pointer into
+a dead block whose byte resolves (`intByte`) is that integer byte, with
+no provenance (part C2b of the indeterminate-read fix). -/
+def byteViewRes (m : Mem) (x : AByte) : ByteView :=
+  match x with
+  | .frag p i => match m.norm p, intByte m (.frag p i) with
+    | .blk b _, some v => if m.aliveB b then .frag (m.ptrView p) i else .int v
+    | _, _ => .frag (m.ptrView p) i
+  | x => m.byteView x
+
+open Classical in
+/-- An argument of type `t` as the precondition of an external call
+sees it (`CallStep.external`, `ExtPreOK`): as `argView`, except that a
+byte of a structure or union that the argument must preserve (one of a
+laid-out type, `LaidOut`, not padding, `PadAt`) is `byteViewRes`'s.
+Padding keeps `byteView`'s, as `PadStore` may replace it (C17
+6.2.6.1p6). -/
+noncomputable def argViewAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (m : Mem)
+    (t : LeanCFrontend.Ast.CType) : Val → ArgView
+  | .agg bs => .agg (bs.mapIdx fun i x =>
+      if LaidOut T cs t ∧ ¬ PadAt T cs t i then m.byteViewRes x else m.byteView x)
+  | v => m.argView v
+
+/-- The arguments `vs`, of the types `ts`, as `argViewAt` presents them. -/
+noncomputable def argViewsAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (m : Mem)
+    (ts : List LeanCFrontend.Ast.CType) (vs : List Val) : List ArgView :=
+  (ts.zip vs).map fun tv => m.argViewAt T cs tv.1 tv.2
+
 /-- **The shared view of `m`** (`SharedView`): its live shared blocks
 and their bytes, masked where the source has no integer value, and the
 `va_list` records of those blocks, all by address. -/

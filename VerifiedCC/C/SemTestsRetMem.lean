@@ -298,18 +298,20 @@ path**: it stores the result and gives back the address (`retOutMem`),
 or, for a definition that returned no value, stores nothing and gives
 any INTEGER bits (`retOutMemMissing`), or is
 undefined (`retOutMemShareUB`, `retOutMemMissingShareUB`,
-`retNoreturnUB`), or the environment's violation (`retOutMemGone`);
-never `retOut`, `retOutUB` or `retOutShareUB`. -/
+`retNoreturnUB`), the environment's violation (`retOutMemGone`), or the
+placement refusal (`retOutMemRefused`, `retOutMemMissingRefused`); never
+`retOut`, `retOutUB`, `retOutShareUB` or `retOutRefused`. -/
 theorem ret_dest_steps {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
     {p : Ptr} {l : Option Event} {s : State} (hd : a.resDest = some p)
     (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') (hs : Step L E log (.ret v k a stk m) l s) :
-    s = .envWrong ∨ s = .wrong ∨ ∃ r sn, l = some (.retOut (some r) sn) := by
+    s = .envWrong ∨ s = .wrong ∨ s = .refused ∨ ∃ r sn, l = some (.retOut (some r) sn) := by
   cases hs with
   | retInternal => exact absurd rfl (hn _ _ _ _ _)
   | retIndetUB => exact absurd rfl (hn _ _ _ _ _)
-  | retOut _ h | retOutUB _ h | retOutShareUB _ h => rw [hd] at h; cases h
-  | retOutMem => exact .inr (.inr ⟨_, _, rfl⟩)
-  | retOutMemMissing => exact .inr (.inr ⟨_, _, rfl⟩)
+  | retOut _ h | retOutUB _ h | retOutShareUB _ h | retOutRefused _ h => rw [hd] at h; cases h
+  | retOutMem => exact .inr (.inr (.inr ⟨_, _, rfl⟩))
+  | retOutMemMissing => exact .inr (.inr (.inr ⟨_, _, rfl⟩))
+  | retOutMemRefused | retOutMemMissingRefused => exact .inr (.inr (.inl rfl))
   | retOutMemShareUB | retOutMemMissingShareUB | retNoreturnUB => exact .inr (.inl rfl)
   | retOutMemGone => exact .inl rfl
 
@@ -326,7 +328,8 @@ theorem internal_ret_steps {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : 
   | retInternal _ hp => exact ⟨rfl, .inr ⟨_, _, hp, rfl⟩⟩
   | retIndetUB | retNoreturnUB => exact ⟨rfl, .inl rfl⟩
   | retOut hne | retOutUB hne | retOutShareUB hne | retOutMem hne | retOutMemMissing hne | retOutMemShareUB hne
-    | retOutMemMissingShareUB hne | retOutMemGone hne => exact absurd rfl (hne _ _ _ _ _)
+    | retOutMemMissingShareUB hne | retOutMemGone hne | retOutRefused hne | retOutMemRefused hne
+    | retOutMemMissingRefused hne => exact absurd rfl (hne _ _ _ _ _)
 
 /-- Binding parameters keeps the activation's result object. -/
 theorem bindParams_resDest {L : Linked} {a : Act} {m : Mem} {ps : List Param} {vs : List Val} {a' : Act} {m' : Mem}
