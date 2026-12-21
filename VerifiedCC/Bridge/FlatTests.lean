@@ -143,7 +143,15 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
 * the snapshot at a return to the environment (`SnapAt`) agrees with
   the memory outside the free stack `[stackLo, sp)` and the reserved
   bytes: `snapAt_rejects_sp`, `snapAt_rejects_below_lo`; inside them
-  it may disagree: `snapAt_free_any`, `snapAt_reserved_any`.
+  it may disagree: `snapAt_free_any`, `snapAt_reserved_any`;
+* a variadic callee (varargs-defs 1a-ii): the environment may read its
+  overflow area at the caller's stack pointer and its register save area
+  while it waits on a call out (`va_ovf_env_read_unreserved`); the
+  entry's layout from the fixed offsets `fvaFixed` puts INTEGER trailing
+  arguments past the sixth INTEGER argument at `.ovf 0`, `.ovf 8`, ...
+  and `double`s in the FP slots (`va_overflow_layout`), with their
+  little-endian bytes (`va_overflow_bytes`), and a concrete `FVaEntry`
+  writes both areas (`va_entry_example`).
 -/
 
 namespace VerifiedCC.Bridge.FlatTests
@@ -2449,5 +2457,74 @@ def padExp : List (Option (BitVec 8)) :=
   some ((List.range 16).map fun i => some (BitVec.ofNat 8 (0x30 + i)))
 #guard (padRun (Expr.sym ⟨"v", false⟩) (Expr.sym ⟨"v", false⟩)).map (fun m => (List.range 16).map (fun i => m (0x9030 + i))) =
   some padExp
+
+/-! ### The variadic entry's layout past the argument registers (varargs-defs 1a-ii) -/
+
+/-- An `int` argument of the flat semantics. -/
+def vaI (n : Nat) : FVal := ⟨.int .b32 true, BitVec.ofNat 32 n⟩
+/-- A `double` argument (its bits). -/
+def vaD (b : Nat) : FVal := ⟨.flt .f64, BitVec.ofNat 64 b⟩
+/-- Named parameters: `n` `int`s, then `k` `double`s. -/
+def vaPs (n k : Nat) : List (SlotId × Sty) :=
+  (List.range n).map (fun i => (i, .int .b32 true)) ++ (List.range k).map (fun i => (n + i, .flt .f64))
+/-- Trailing arguments: seven `int`s, then two `double`s. -/
+def vaTrail : List FVal := (List.range 7).map (fun i => vaI (i + 1)) ++ [vaD 0x3FF0000000000000, vaD 0x4000000000000000]
+
+/-- **The overflow area past the argument registers**, the flat entry's
+layout (`fvaLayout`) from the fixed offsets `fvaFixed` records
+(`ProgOk.vaFix`). For `f(int, ...)` (offsets `(8, 48, 0)`) called with
+seven trailing `int`s and two `double`s, the first five `int`s go in the
+register save area's GP slots 8 to 40, the sixth and seventh to the
+overflow area at `.ovf 0` and `.ovf 8`, and the `double`s to the FP
+slots `.reg 48` and `.reg 64`; the area is 16 bytes (`fvaSize`). For
+six named `int`s and a named `double` (offsets `(48, 64, 0)`) every
+trailing `int` is past the sixth INTEGER argument, at `.ovf 0` to
+`.ovf 48`, the `double`s at `.reg 64` and `.reg 80`, and the area is 56
+bytes. A function that is not variadic has none. -/
+theorem va_overflow_layout :
+    fvaFixed (vaPs 1 0) = (8, 48, 0) ∧
+      (fvaLayout 8 48 0 vaTrail).1.map (·.1) =
+        [.reg 8, .reg 16, .reg 24, .reg 32, .reg 40, .ovf 0, .ovf 8, .reg 48, .reg 64] ∧
+      fvaSize (some (fvaFixed (vaPs 1 0))) vaTrail = 16 ∧
+      fvaFixed (vaPs 6 1) = (48, 64, 0) ∧
+      (fvaLayout 48 64 0 vaTrail).1.map (·.1) =
+        [.ovf 0, .ovf 8, .ovf 16, .ovf 24, .ovf 32, .ovf 40, .ovf 48, .reg 64, .reg 80] ∧
+      fvaSize (some (fvaFixed (vaPs 6 1))) vaTrail = 56 ∧
+      fvaSize none vaTrail = 0 := by
+  decide
+
+/-- An `int` slot holds its four little-endian bytes and a `double`'s
+its eight (`fvaLayout`, `bytesOf`): the seventh trailing `int` of
+`f(int, ...)`, 7, at `.ovf 8`, and the first `double`, 1.0, at
+`.reg 48`. -/
+theorem va_overflow_bytes :
+    (fvaLayout 8 48 0 vaTrail).1[6]? = some (.ovf 8, [7, 0, 0, 0]) ∧
+      (fvaLayout 8 48 0 vaTrail).1[7]? = some (.reg 48, [0, 0, 0, 0, 0, 0, 0xF0, 0x3F]) := by
+  decide
+
+/-- **A concrete flat variadic entry** (`FVaEntry.va`): `f(int, ...)`
+with its register save area at offset `0xC0` below the frame base
+`0x1FF60`, entered with `1` and `2.0` as trailing arguments: the save
+area's 176 bytes, the `int` at GP offset 8 and the `double` at FP offset
+48, are written at `0x1FF60 - 0xC0`, and the one-byte overflow area
+(none of the arguments overflows; `fvaSize` is at least 1) at
+`0x1FF60`. -/
+theorem va_entry_example :
+    ∃ m₂, FVaEntry vaCallee.fl 0x1FF60 (some (8, 48, 0)) [vaI 1, vaD 0x4000000000000000] m1 m₂ := by
+  let rb : List (BitVec 8) :=
+    List.replicate 8 0 ++ [1, 0, 0, 0] ++ List.replicate 36 0 ++ [0, 0, 0, 0, 0, 0, 0, 0x40] ++
+      List.replicate 120 0
+  have hslots : ∀ x ∈ (fvaLayout 8 48 0 [vaI 1, vaD 0x4000000000000000]).1, FVaSlotIn rb [0] x.1 x.2 := by
+    have hl : (fvaLayout 8 48 0 [vaI 1, vaD 0x4000000000000000]).1 =
+        [(.reg 8, [1, 0, 0, 0]), (.reg 48, [0, 0, 0, 0, 0, 0, 0, 0x40])] := by decide
+    rw [hl]
+    intro x hx
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hx
+    rcases hx with rfl | rfl <;> (simp only [FVaSlotIn]; decide)
+  have hw : ∀ (m : FMem) (a : Nat) (bs : List (BitVec 8)),
+      ((List.range bs.length).all fun i => (m (a + i)).isSome) = true →
+      writeBytes m a bs = some fun j => if a ≤ j ∧ j < a + bs.length then bs[j - a]? else m j := by
+    intro m a bs h; unfold writeBytes; simp only [h, ite_true]
+  exact ⟨_, .va rfl (by decide +kernel) rfl hslots (hw _ _ _ (by decide +kernel)) (hw _ _ _ (by decide +kernel))⟩
 
 end VerifiedCC.Bridge.FlatTests

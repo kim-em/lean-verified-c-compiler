@@ -3452,8 +3452,8 @@ signature, `callType` (the fixed parameters, then the promoted trailing
 arguments' types), with at most `maxCallArgs` arguments of class INTEGER
 and `maxSseArgs` of class SSE, counted apart, each trailing one of the
 slice's integer or pointer types or, with the floats flag, `double`
-(#868, `checkVaArgTy`); a variadic definition is refused with its own
-message (#335). -/
+(#868, `checkVaArgTy`). A variadic definition is in the slice since
+varargs-defs PR 1a (`variadic_definition_accepted`, below). -/
 
 /-- `int g(int, ...)`, the callee of the tests below. -/
 private def vaTy : FunType := .mk intQ [intQ] true true
