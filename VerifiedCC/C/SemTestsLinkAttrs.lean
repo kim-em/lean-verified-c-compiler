@@ -3520,7 +3520,7 @@ theorem mP_init : InitMem LP' mP := by
   · intro b blk h; rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;> rfl
-  · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;> rfl
 
 /-- **An undefined weak reference starts, and is null**: the units of
 `int *p = &w;` with `w` weak and undefined resolve (`weak_p_ok`), the
@@ -3795,7 +3795,7 @@ theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDe
     simp only [symBlk]; cases s.unit <;> rfl
   · intro b blk h; simp only [startMem, startMem₀, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h
     simp only [symBlk]
-  · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h; rfl
+  · intro b blk h; simp only [startMem, startMem₀, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h; rfl
 
 theorem grid_allocArg (m : Mem) (n al : Nat) (c : Nat → AByte) (a : Nat) (h : SemTestsMainArgv.Grid m)
     (hn : m.next < 1000) (hs : n ≤ 4096) (ha : 4096 % al = 0) (hA : a = 4096 * (m.next + 1)) :

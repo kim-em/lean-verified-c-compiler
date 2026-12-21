@@ -701,7 +701,7 @@ theorem LV_initMem : InitMem LV mV := by
     revert hb; simp only [mV, mV₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
-    revert hb; simp only [mV]; intro hb; repeat' split at hb
+    revert hb; simp only [mV, mV₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · intro b s hs
     rw [LV_syms] at hs

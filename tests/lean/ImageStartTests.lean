@@ -126,7 +126,7 @@ theorem mU_init : InitMem (Main.srcOf .x86_64_linux unitsU) mU := by
     revert hb; simp only [mU, mU₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
-    revert hb; simp only [mU]; intro hb; repeat' split at hb
+    revert hb; simp only [mU, mU₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [syms_U] at h
     match b, h with
@@ -536,7 +536,7 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
     revert hb; simp only [mYr, mYr₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
-    revert hb; simp only [mYr]; intro hb; repeat' split at hb
+    revert hb; simp only [mYr, mYr₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [syms_Y] at h
     match b, h with

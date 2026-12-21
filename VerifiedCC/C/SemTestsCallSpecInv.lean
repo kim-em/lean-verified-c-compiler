@@ -52,21 +52,21 @@ theorem startup_envClosed (L : Linked) : StartupEstablishes L Mem.EnvClosed :=
 
 /-- The environment of `EnvSpec.any`, but with a top-level caller that
 never aborts. -/
-def noAbortEnv : EnvSpec := { topLevel := fun _ _ ev => ∀ ops, ev ≠ .abort ops }
+def noAbortEnv : EnvSpec := { topLevel := fun _ _ _ ev => ∀ ops, ev ≠ .abort ops }
 
 /-- `noAbortEnv`'s top-level caller permits no abort, with any
 operations. -/
-theorem noAbortEnv_abort (log : List Event) (V : SharedView) (ops : List EnvOp) :
-    ¬ noAbortEnv.topLevel log V (.abort ops) := fun h => h ops rfl
+theorem noAbortEnv_abort (log : List Event) (V₀ V : SharedView) (ops : List EnvOp) :
+    ¬ noAbortEnv.topLevel log V₀ V (.abort ops) := fun h => h ops rfl
 
 /-- ... and still permits a call in. -/
-theorem noAbortEnv_callIn (log : List Event) (V : SharedView) (fa : Nat) (args : List AbiVal) (ops : List EnvOp)
-    (lo top : Nat) : noAbortEnv.topLevel log V (.callIn fa args ops lo top) := fun _ h => by cases h
+theorem noAbortEnv_callIn (log : List Event) (V₀ V : SharedView) (fa : Nat) (args : List AbiVal) (ops : List EnvOp)
+    (lo top : Nat) : noAbortEnv.topLevel log V₀ V (.callIn fa args ops lo top) := fun _ h => by cases h
 
 /-- **`h` implements its specification under a top-level caller that
 permits less** (`CImplementsFrom.topLevel_mono`, #913): `noAbortEnv`'s
 contracts and image area are `EnvSpec.any`'s. -/
 theorem h_seven_noAbort : CImplements LH noAbortEnv hSym (retSpec seven) :=
-  CImplementsFrom.topLevel_mono h_seven rfl rfl rfl fun _ _ _ _ => trivial
+  CImplementsFrom.topLevel_mono h_seven rfl rfl rfl fun _ _ _ _ _ => trivial
 
 end VerifiedCC.C.SemTestsCallSpecInv

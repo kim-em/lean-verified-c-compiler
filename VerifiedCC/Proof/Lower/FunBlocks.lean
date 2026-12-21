@@ -207,6 +207,10 @@ theorem funBlocks_bumpAmb {m : Mem} (hp : FunBlocks L m) : FunBlocks L m.bumpAmb
 
 theorem funBlocks_bindExt {m : Mem} (hp : FunBlocks L m) (sym h t knr) : FunBlocks L (m.bindExt sym h t knr) := hp
 
+theorem funBlocks_pushView {m : Mem} (hp : FunBlocks L m) : FunBlocks L m.pushView := hp
+
+theorem funBlocks_popView {m : Mem} (hp : FunBlocks L m) : FunBlocks L m.popView := hp
+
 theorem funBlocks_decode {m m' : Mem} {c bs v} (h : Decode m c bs m' v) (hp : FunBlocks L m) : FunBlocks L m' := by
   cases h with
   | ptrWhole => exact hp

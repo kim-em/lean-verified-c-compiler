@@ -1111,7 +1111,7 @@ theorem env_static_startup : InitMem LE mE := by
     revert hb; simp only [mE, mE₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
-    revert hb; simp only [mE]; intro hb; repeat' split at hb
+    revert hb; simp only [mE, mE₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [hs] at h
     match b, h with

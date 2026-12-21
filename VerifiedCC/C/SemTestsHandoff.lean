@@ -183,11 +183,12 @@ theorem delta_allowed :
   rw [memH₁_eq]
   exact ⟨rfl, rfl, 0x3000#64, 2, 1, rfl, memC_byte_at 2, memC_byte_at 1, rfl⟩
 
-/-- ... and the return steps, judged on both views (`Step.extRet`). -/
-theorem delta_returns :
+/-- ... and the return steps, judged on both views (`Step.extRet`), when it leaves no announcement in
+the stack below the call (`RetBreach`). -/
+theorem delta_returns (hbr : ¬ RetBreach log memH₁) :
     ∃ e', Step L2 deltaE log (.wait [decFrame [.envStep [.write 0x3000 1]]] memH₁) (some (.extRet none []))
       (.expr e' .discard .stop actA [] memH₁.popView) :=
-  ⟨_, .extRet (delta_allowed log) .nil .void .here⟩
+  ⟨_, .extRet (delta_allowed log) .nil .void .here hbr⟩
 
 /-- **Without the write, the return is refused**: the count is still 2. -/
 theorem delta_unchanged_refused :
@@ -264,7 +265,7 @@ theorem memR₀_eq : memR₀ = { memC 0 with retMasks := memR.retMasks, handoffV
   · simp [h]
 
 /-- The write, as the call in's operations. -/
-theorem top_write : memR.EnvOps keepE.imageArea [.write 0x3000 0] memR₀ :=
+theorem top_write {A : Nat → Prop} : memR.EnvOps A [.write 0x3000 0] memR₀ :=
   .write ⟨rfl, rfl, rfl, rfl, rfl, by omega, by simp [cntBlk, bytesBlk, blk0]⟩ rfl .nil
 
 /-- **After the write, a call in is refused**: the count was 1 at the

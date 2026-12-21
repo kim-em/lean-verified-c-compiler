@@ -546,9 +546,10 @@ theorem invView_ret (ms : List (Nat → Prop)) (log : List Event) (ev : Event) (
 
 /-- The entry of a call in, as the specification sees it (`CallEntry`):
 the projected history before it, the arguments and operations, and the
-shared view of the waiting memory. -/
+shared view of the waiting memory and the view at the last handoff
+(`Mem.lastView`). -/
 noncomputable abbrev entryOf (m : Mem) (log : List Event) (args : List AbiVal) (ops : List EnvOp) : CallEntry :=
-  ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩
+  ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩
 
 /-- The postcondition of a return, as the bridge asks it of the body, of
 the result `r` and the memory `mf` the return leaves (before its mask is

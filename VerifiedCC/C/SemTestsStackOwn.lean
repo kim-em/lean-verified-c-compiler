@@ -51,7 +51,7 @@ def bufBlk (a : Nat) : Block :=
 /-- A memory holding only the announced buffer at `a` (block 0). -/
 def bufMem (a : Nat) : Mem :=
   { blocks := fun b => if b = 0 then some (bufBlk a) else none,
-    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false, retMasks := [] }
+    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false, retMasks := [], handoffViews := [] }
 
 /-- The trace of one call in, its stack `[0x7000, 0x8000)`. -/
 def inLog : List Event := [.callIn 64 [] [] 0x7000 0x8000]
@@ -109,7 +109,7 @@ theorem empty_range_ok : ¬ (bufMem 0x6ff8).EnvMeets 0x7000 0x7000 := by
 /-- A memory holding only `blk` (block 0). -/
 def oneMem (blk : Block) : Mem :=
   { blocks := fun b => if b = 0 then some blk else none,
-    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false, retMasks := [] }
+    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false, retMasks := [], handoffViews := [] }
 
 /-- Only the environment's announcements count: a unit's shared object
 in the call's stack, and an empty announcement inside it, meet nothing. -/
@@ -237,7 +237,7 @@ check reads the memory after the return's operations. -/
 theorem ret_free_step :
     Step SemTests.L2 .any outLog (.wait [gFrame] (bufMem 0x7b00)) (some (.extRet (some (.mk 32 0)) [.free 0x7b00]))
       (.expr (.val (.int 0) (Footprint.settleCall [])) .discard .stop SemTests.actA []
-        (Mem.free (bufMem 0x7b00) 0 (bufBlk 0x7b00))) := by
+        (Mem.free (bufMem 0x7b00) 0 (bufBlk 0x7b00)).popView) := by
   refine .extRet trivial (.free rfl rfl rfl rfl .nil) (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here ?_
   show ¬ (Mem.free (bufMem 0x7b00) 0 (bufBlk 0x7b00)).EnvMeets 0x7000 0x7c00
   rintro ⟨b, blk, a, hb, hal, -⟩

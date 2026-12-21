@@ -432,7 +432,7 @@ theorem funBlocks_step
       cases hm'; exact funBlocks_bindParams hb (hp _ rfl)
     | internalVa _ _ _ _ _ _ _ hdef hv => rw [hnv hdef] at hv; cases hv
     | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
-      cases hm'; exact funBlocks_bindExt (funBlocks_exposeClosure hx (funBlocks_toAbiList ht (hp _ rfl))) _ _ _ _
+      cases hm'; exact funBlocks_pushView (funBlocks_bindExt (funBlocks_exposeClosure hx (funBlocks_toAbiList ht (hp _ rfl))) _ _ _ _)
   | initV _ _ hi => cases hm'; exact funBlocks_initialise hi (hp _ rfl)
   | initNullptr _ _ _ hi => cases hm'; exact funBlocks_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
@@ -443,7 +443,7 @@ theorem funBlocks_step
     rw [hc.2] at hv; cases hv
   | retInternal => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
   | retOut _ hr hx => cases hm'; exact funBlocks_recordRet (funBlocks_exposeClosure hx (funBlocks_freeAll _ (funBlocks_toAbiRet hr (hp _ rfl))))
-  | extRet _ hops hv _ => cases hm'; exact funBlocks_ofAbiRet hv (funBlocks_envOps hops (hp _ rfl))
+  | extRet _ hops hv _ => cases hm'; exact funBlocks_popView (funBlocks_ofAbiRet hv (funBlocks_envOps hops (hp _ rfl)))
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     cases hm'; exact funBlocks_bindParams hb (funBlocks_ofAbiList hv (funBlocks_envOps hops (hp _ rfl)))

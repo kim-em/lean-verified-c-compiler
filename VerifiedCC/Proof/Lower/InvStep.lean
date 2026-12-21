@@ -384,7 +384,7 @@ theorem noVolMem_step (hV : ObjsNoVol ps)
   | retInternal => cases hm'; exact noVolMem_freeAll _ (hp _ rfl)
   | retOut _ hr hx =>
     cases hm'; have h₁ := noVolMem_exposeClosure hx (noVolMem_freeAll _ (noVolMem_toAbiRet hr (hp _ rfl))); exact h₁
-  | extRet _ hops hv _ => cases hm'; exact noVolMem_ofAbiRet hv (noVolMem_envOps hops (hp _ rfl))
+  | extRet _ hops hv _ => cases hm'; have h₁ := noVolMem_ofAbiRet hv (noVolMem_envOps hops (hp _ rfl)); exact h₁
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     cases hm'; exact noVolMem_bindParams hb (hV.params hdef) (noVolMem_ofAbiList hv (noVolMem_envOps hops (hp _ rfl)))

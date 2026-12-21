@@ -1096,7 +1096,7 @@ def vsbTy : QualType := .mk (.composite 0) { volatile := true } none
 
 /-- Block 0, `s`, with the volatile bytes `vol` and the declared type `t`. -/
 def memB (vol : List (Nat × Nat)) (t : QualType) : Mem :=
-  { blocks := fun b => if b = 0 then some { blk 8 with volatile := vol, ty := XB.L.declTy 0 t } else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some { blk 8 with volatile := vol, ty := XB.L.declTy 0 t } else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem bfAt0 (vol : List (Nat × Nat)) (t : QualType) : BFAt (XB.L.comps XB.act.unit) (memB vol t) 0 0 (.blk 0 0) bfF0 0 0 :=
   ⟨_, 8, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))⟩

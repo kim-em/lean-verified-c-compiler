@@ -2203,7 +2203,7 @@ def mPQ : Mem :=
       else if b = 1 then some (pqBlk (fun _ => .int 0))
       else if b = 2 then some (SemTestsMemcpy.obj16 (fun _ => .int 0) (ty := SemTests.fixTy (SemTests.fxArr (SemTests.fxArr (SemTests.fxQ .int) 1) 4)))
       else none,
-    next := 3, clock := 3, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 3, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The store of `p++`, pending, for `p` (block 1 of `mPQ`): the bytes of
 a pointer to block 2 at 4. -/

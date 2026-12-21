@@ -810,10 +810,10 @@ theorem trans {m m' m'' : Mem} {k₁ k₂ : Nat} (h₁ : Pushed m m' k₁) (h₂
     have e₁ := h₁.rest; have e₂ := h₂.rest
     cases m; cases m'; cases m''
     simp only [Mem.mk.injEq] at e₁ e₂ ⊢
-    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7, h8⟩ := e₁
-    obtain ⟨-, -, -, g1, g2, g3, g4, -, g6, g7, g8⟩ := e₂
+    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7, h8, h9⟩ := e₁
+    obtain ⟨-, -, -, g1, g2, g3, g4, -, g6, g7, g8, g9⟩ := e₂
     exact ⟨trivial, trivial, trivial, g1.trans h1, g2.trans h2, g3.trans h3, g4.trans h4, trivial, g6.trans h6,
-      g7.trans h7, g8.trans h8⟩
+      g7.trans h7, g8.trans h8, g9.trans h9⟩
   ext := h₂.ext.trans h₁.ext
 
 end Pushed

@@ -315,7 +315,7 @@ theorem startup_mem : InitMem (LAV) m₀ := by
     revert hb; simp only [m₀, m₀₀, mainBlk]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
-    revert hb; simp only [m₀, mainBlk]; intro hb; repeat' split at hb
+    revert hb; simp only [m₀, m₀₀, mainBlk]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · intro b s h
     rw [hs] at h
@@ -594,7 +594,7 @@ theorem args_untyped {m' : Mem} {b : BlockId} (h : ArgsMem m₀ args2 m' b) :
   rcases hs with _ | ⟨hs⟩
   rcases hs with _ | ⟨hs⟩
   rcases hs with _ | _
-  simp [Mem.allocArg, Mem.update, m₀]
+  simp [Mem.allocArg, Mem.update, m₀, m₀₀]
 
 /-! ### Refused forms of `main` -/
 

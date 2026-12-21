@@ -67,7 +67,7 @@ def aBlk : Block :=
 /-- The memory before the read. -/
 def aMem : Mem :=
   { blocks := fun b => if b = 0 then some aBlk else none,
-    next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The bytes of `a[0]`. -/
 def a0Bytes : List AByte := [.undef, .int 1, .int 2, .int 3, .int 4, .int 5, .int 6, .int 7]

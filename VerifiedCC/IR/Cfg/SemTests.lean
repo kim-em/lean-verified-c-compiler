@@ -792,7 +792,7 @@ def blkX : C.Block :=
 
 def memOut : Mem :=
   { blocks := fun b => if b = 0 then some blkG else if b = 1 then some blkV else if b = 2 then some blkX else none,
-    next := 3, clock := 3, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 3, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A pointer-returning function with the dynamic slot 3. -/
 def ptrDynFn : Func := { ptrFn with dyns := [⟨3, true⟩] }
