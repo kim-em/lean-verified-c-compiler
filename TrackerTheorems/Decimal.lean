@@ -22,8 +22,7 @@ byte, C17 7.21.7.3p3), for an argument whose negation is representable
     putchar('0' + (int)(v % 10));
 
 and the `int` argument `'0' + d` of the call for a digit `d` is the
-digit's `charArg` (`charArg_digit`). Bytes appended to bytes are bytes
-(`Bytes.append`).
+digit's `charArg` (`charArg_digit`).
 -/
 
 namespace TrackerTheorems.Common
@@ -35,12 +34,5 @@ theorem charArg_digit {d : Nat} (h : d < 10) : charArg d.digitChar = BitVec.ofIn
   apply BitVec.eq_of_toNat_eq
   simp only [BitVec.toNat_ofNat, BitVec.toNat_ofInt]
   omega
-
-/-- Bytes (`Bytes`) appended to bytes are bytes. -/
-theorem Bytes.append {a b : List Char} (ha : Bytes a) (hb : Bytes b) : Bytes (a ++ b) := by
-  intro ch hch
-  rcases List.mem_append.1 hch with h | h
-  · exact ha ch h
-  · exact hb ch h
 
 end TrackerTheorems.Common

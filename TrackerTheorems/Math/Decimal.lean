@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import TrackerTheorems.Text
 
 /-!
 # Decimal text, with no C semantics
@@ -12,7 +13,7 @@ integer's magnitude after a `-` for a negative one, with the facts the
 printers' proofs recur on: a number below 10 is its one digit
 (`decimal_lt`), a larger one the digits of `n / 10` then that of
 `n % 10` (`decimal_ge`), and every character of `decimal n` is a byte
-(`decimal_bytes`) and a digit (`isDigit_of_mem_decimal`), so it has no
+(`decimal_bytes`; bytes appended to bytes are bytes, `Text.Bytes.append`) and a digit (`isDigit_of_mem_decimal`), so it has no
 space or newline (`space_not_mem_decimal`, `newline_not_mem_decimal`).
 They are about numbers and characters only, so a row's model and math
 modules use them without importing the C semantics
@@ -74,3 +75,11 @@ theorem newline_not_mem_decimal (n : Nat) : '\n' ∉ decimal n :=
   fun h => absurd (isDigit_of_mem_decimal h) (by decide)
 
 end TrackerTheorems.Common
+
+/-- Bytes (`Text.Bytes`) appended to bytes are bytes. -/
+theorem TrackerTheorems.Text.Bytes.append {a b : List Char} (ha : Text.Bytes a) (hb : Text.Bytes b) :
+    Text.Bytes (a ++ b) := by
+  intro ch hch
+  rcases List.mem_append.1 hch with h | h
+  · exact ha ch h
+  · exact hb ch h

@@ -5,7 +5,6 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Heapsort.Model
 import TrackerTheorems.Text
 import TrackerTheorems.Math.Decimal
-import TrackerTheorems.Math.Word
 
 /-!
 # heapsort: the fact about the model
@@ -605,7 +604,7 @@ theorem output_bytesL : Bytes output := by
       (bytes_char (by decide)))
 
 /-- **Word 0 of line 1 of `outputS` is `12497500`**: the serial sum. -/
-theorem output_word : Common.Word '\n' 1 ' ' 0 "12497500" outputS.toList := by
+theorem output_word : Text.Word '\n' 1 ' ' 0 "12497500" outputS.toList := by
   rw [outputS_toList]; exact output_wordL
 
 /-- **`outputS`'s characters are bytes.** -/

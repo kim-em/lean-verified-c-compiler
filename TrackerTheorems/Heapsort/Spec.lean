@@ -5,7 +5,6 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Heapsort.Program
 import TrackerTheorems.Heapsort.Model
 import TrackerTheorems.Statements
-import TrackerTheorems.Math.Word
 
 /-!
 # heapsort: a heap sort keeps every record, in C and in machine code
