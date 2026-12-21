@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.IR.Instr.LoadV
 
@@ -174,7 +175,7 @@ theorem vol_add_events :
   refine ⟨_, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl (compoundNC_of noConflict_rd)
     (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (reveal16 (off := 4)) (.int rfl)
     (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (noClash_nil _) (.int rfl), ?_⟩
+    (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl) (noClash_nil _) (.int rfl), ?_⟩
   intro blk' h
   simp only [Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at h
   subst h
@@ -269,7 +270,7 @@ theorem vol_postinc_events :
     ∃ m', VolRMW T P (vinc false true) (mem 8 seven vI2) [rdEv, .vol true 20 (.mk 32 8)] (.val (.int 7) [rd, wr]) m' :=
   ⟨_, .incDec (pre := false) (inc := true) (r := 8) (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) (kl := .int) (kc := .int) rfl rfl rfl rfl
     rfl (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (reveal16 (off := 4)) (.int rfl) rfl
-    (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (noClash_nil _) (.int rfl)⟩
+    (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl) (noClash_nil _) (.int rfl)⟩
 
 /-- **`--v` reads 7 and writes 6, and its value is the new value**
 (6.5.3.1p2). -/
@@ -277,7 +278,7 @@ theorem vol_predec_events :
     ∃ m', VolRMW T P (vinc true false) (mem 8 seven vI2) [rdEv, .vol true 20 (.mk 32 6)] (.val (.int 6) [rd, wr]) m' :=
   ⟨_, .incDec (pre := true) (inc := false) (r := 6) (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) (kl := .int) (kc := .int) rfl rfl rfl rfl
     rfl (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (reveal16 (off := 4)) (.int rfl) rfl
-    (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (noClash_nil _) (.int rfl)⟩
+    (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl) (noClash_nil _) (.int rfl)⟩
 
 /-! ### `p++` and `p += 1` for `int *volatile p` pointing to `x`
 
@@ -308,7 +309,7 @@ theorem vol_ptr_postinc_events :
       ∃ m'', m'.Load .ptr 8 (.blk 0 0) 0 0 m'' (.ptr (.blk 1 4)) :=
   ⟨_, .ptrIncDec (al := 8) (b := 0) (off := 0) (base := 16) (q' := .blk 1 4) rfl rfl memP_load
     (.known rfl rfl rfl) memP_volAbi (.blk rfl rfl rfl (by decide) (by decide) (by decide))
-    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl) (noClash_nil _)
     (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl),
     _, .mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))⟩
 
@@ -321,7 +322,7 @@ theorem vol_ptr_add_events :
   ⟨_, .ptrCompound (al := 8) (b := 0) (off := 0) (base := 16) (q' := .blk 1 4) rfl rfl
     (compoundNC_of (noConflict_reads _ (by decide))) memP_load
     (.known rfl rfl rfl) memP_volAbi (.blk rfl rfl rfl (by decide) (by decide) (by decide))
-    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl) (noClash_nil _)
     (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl),
     _, .mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))⟩
 
@@ -342,7 +343,7 @@ theorem vol_add_after_call_ok :
       by unfold Conflict Touch.Same; decide⟩
     (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (reveal16 (off := 4)) (.int rfl)
     (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (by unfold WriteClash Touch.Same; decide) (.int rfl)⟩
+    (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl) (by unfold WriteClash Touch.Same; decide) (.int rfl)⟩
 
 /-- **`p += f(p = q)` likewise on a pointer**, with `f` returning 1. -/
 theorem vol_ptr_add_after_call_ok :
@@ -354,7 +355,7 @@ theorem vol_ptr_add_after_call_ok :
     ⟨by rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all,
       by unfold Conflict Touch.Same; decide⟩ memP_load
     (.known rfl rfl rfl) memP_volAbi (.blk rfl rfl rfl (by decide) (by decide) (by decide))
-    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide)
     (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl)⟩
 
@@ -703,7 +704,7 @@ theorem vol_add_volatile_rhs_trace (E : EnvSpec) (log : List Event) (a : Act) (k
     ⟨_, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
       (compoundNC_of (noConflict_reads _ (by decide))) (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (reveal16 (off := 4)) (.int rfl)
       (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-      (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (noClash_reads _ (by decide) _) (.int rfl)⟩
+      (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl) (noClash_reads _ (by decide) _) (.int rfl)⟩
   obtain ⟨m', hv⟩ := hv
   refine ⟨m', ?_⟩
   have h₂ : (openLTS L E).step
@@ -968,7 +969,7 @@ theorem vol_rmw_lvalue_once (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
       (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
       (.ptrIncDec (pre := false) (inc := true) (al := 8) (b := 0) (off := 0) (q' := .blk 1 4) rfl rfl memP_load
         (.blk rfl rfl rfl (by decide) (by decide) (by decide))
-        (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)),
+        (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl) (noClash_nil _)),
     .exprStep (onceE_no_conflict _ (deref_no_conflict _ (fun _ _ _ _ _ h => nomatch h)))
       (.of_plug (by rfl) (.kid (i := 0) rfl .here)) .deref,
     .volRMW (onceE_no_conflict _ (fun _ _ _ _ _ h => nomatch h)) .here
@@ -977,7 +978,7 @@ theorem vol_rmw_lvalue_once (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
           (.int (exposeInts _ [0, 0, 0, 0]) rfl)) (by simp))
         (.known rfl rfl rfl) (.int rfl)
         (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-        (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc.1])) rfl rfl rfl)
+        (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc.1])) rfl (by writable_bytes) rfl)
         (by rintro ⟨x, hx, -, -, hs⟩; simp only [pTouches, List.append_nil, List.mem_cons, List.mem_nil_iff, or_false] at hx
             rcases hx with rfl | rfl <;> exact absurd hs.1 (by decide))
         (.int rfl))
@@ -1034,7 +1035,7 @@ theorem vol_uchar_add_events :
   refine ⟨_, .compound (c := .int 1 false) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
     (compoundNC_of (noConflict_reads _ (by decide))) (.ofLoad (.mk resolveC rfl decode100) (by simp)) (reveal16 (off := 4)) (.int rfl)
     (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk resolveC rfl rfl rfl) (noClash_nil _) (.int rfl), ?_⟩
+    (.mk resolveC rfl (by writable_bytes) rfl) (noClash_nil _) (.int rfl), ?_⟩
   intro blk' h
   simp only [Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at h
   subst h
@@ -1060,7 +1061,7 @@ def sadd : RExpr := .op saddN scharTy [.loc (.blk 0 0) [], .val (.int intMax) []
 /-- `c`'s declared type. -/
 def scTy : DeclTy := SemTests.fixTy vscharTy
 
-theorem bmem_resolve {ty vol} (m : Mem) (hb : m.blocks 0 = some (bBlk0 ty vol)) : m.Resolve (.blk 0 0) 1 1 0 0 :=
+theorem bmem_resolve {ty} (m : Mem) (hb : m.blocks 0 = some (bBlk0 ty)) : m.Resolve (.blk 0 0) 1 1 0 0 :=
   .blk hb rfl rfl (by simp [bBlk0]) (fun _ _ => Nat.mod_one _)
 
 /-- **`c += INT_MAX` has a step** in `bmem`: with block 1 placed at 256,
@@ -1071,7 +1072,7 @@ theorem sadd_step : ∃ evs r' m', VolRMW T P sadd (bmem scTy) evs r' m' :=
       (.int (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (bmem_reveal 256 (by decide) (by decide)) rfl)) .nil) rfl)) (by simp))
     (.known rfl rfl rfl) (.int rfl)
     (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (bmem_resolve _ rfl) rfl rfl rfl) (noClash_nil _) (.int rfl)⟩
+    (.mk (bmem_resolve _ rfl) rfl (by writable_bytes) rfl) (noClash_nil _) (.int rfl)⟩
 
 /-- With block 1 at 25, `c` reads 25, and `25 + INT_MAX` overflows: no step. -/
 theorem sadd_no_step_at25 : ¬ ∃ evs r' m', VolRMW T P sadd (bmemAt 25 scTy) evs r' m' := by
@@ -1248,7 +1249,7 @@ theorem uadd_pick_steps : ∃ fp m', VolRMW T P uadd (mem 8 undefs (ucAt 0))
     (m₄ := upick 255) (m₅ := upick 255)
     rfl rfl (compoundNC_of (noConflict_nil_right _)) (undefs_pick false 255) (upick_reveal 255) (.int rfl)
     ?_ rfl (by decide) ?_
-    (.mk (blk := Mem.setBytes (blk 8 undefs (ucAt 0)) 0 [.int 255]) (upick_resolve 255) (by simp [upick, Mem.update]) rfl rfl)
+    (.mk (blk := Mem.setBytes (blk 8 undefs (ucAt 0)) 0 [.int 255]) (upick_resolve 255) (by simp [upick, Mem.update]) (by writable_bytes) rfl)
     (noClash_nil _) (.int rfl), ?_⟩
   · exact .int (by simp) rfl rfl
   · exact .int (by simp) rfl rfl
@@ -1269,7 +1270,7 @@ theorem uinc_pick_steps : ∃ fp m', VolRMW T P uinc (mem 8 undefs (ucAt 0))
     (b := 0) (off := 0) (base := 16) (s := true) (w := 32) (x := 255) (r := 256)
     (m₁ := upick 255) (m₂ := upick 255) (m₃ := upick 255) (m₄ := upick 255 |>.update 0 (Mem.setBytes (Mem.setBytes (blk 8 undefs (ucAt 0)) 0 [.int 255]) 0 [.int 0]))
     rfl rfl rfl rfl rfl (undefs_pick false 255) (upick_reveal 255) (.int rfl) (by decide)
-    (.mk (blk := Mem.setBytes (blk 8 undefs (ucAt 0)) 0 [.int 255]) (upick_resolve 255) (by simp [upick, Mem.update]) rfl rfl)
+    (.mk (blk := Mem.setBytes (blk 8 undefs (ucAt 0)) 0 [.int 255]) (upick_resolve 255) (by simp [upick, Mem.update]) (by writable_bytes) rfl)
     (noClash_nil _) (.int rfl), ?_⟩
   simp [Mem.update, Mem.setBytes, upick, mem, blk]
 
@@ -1299,7 +1300,7 @@ theorem sadd_steps_of {m : Mem} (hl : m.LoadV (.int 1 true) 1 (.blk 0 0) 0 0 (up
   ⟨_, _, _, .compound (c := .int 1 true) (al := 1) (b := 0) (off := 0) (base := 16) rfl rfl
     (compoundNC_of (noConflict_nil_right _)) hl (upick_reveal 0) (.int rfl)
     (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (blk := Mem.setBytes (blk 8 undefs vsc8) 0 [.int 0]) (upick_resolve 0) (by simp [upick, Mem.update]) rfl rfl)
+    (.mk (blk := Mem.setBytes (blk 8 undefs vsc8) 0 [.int 0]) (upick_resolve 0) (by simp [upick, Mem.update]) (by writable_bytes) rfl)
     (noClash_nil _) (.int rfl)⟩
 
 /-- The read of `upick x`'s `c` as a `signed char` is `x`'s value. -/
@@ -1468,11 +1469,11 @@ theorem vm_ptr_inc (a : Act) :
         (.val (.ptr (.blk 1 12)) [rdP, wrP]) m' ∧ holdsRow m' 12 :=
   ⟨⟨_, .vmPtrIncDec (al := 8) (b := 0) (off := 0) (q' := .blk 1 12) rfl rfl memR_load
       (.blk rfl rfl rfl (by decide) (by decide) (by decide))
-      (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _),
+      (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl) (noClash_nil _),
     _, rfl, by decide⟩,
    _, .vmPtrIncDec (al := 8) (b := 0) (off := 0) (q' := .blk 1 12) rfl rfl memR_load
       (.blk rfl rfl rfl (by decide) (by decide) (by decide))
-      (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _),
+      (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl) (noClash_nil _),
     _, rfl, by decide⟩
 
 /-- **`p++`'s store may be deferred** (`Red.defer`, as `i++`'s): the
@@ -1490,7 +1491,7 @@ theorem vm_ptr_inc_defers (a : Act) :
   ⟨_, _, .defer rfl (fun _ h => by cases h)
       (.vmPtrIncDec (al := 8) (b := 0) (off := 0) (q' := .blk 1 12) rfl rfl memR_load
         (.blk rfl rfl rfl (by decide) (by decide) (by decide))
-        (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _))
+        (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl) (noClash_nil _))
       rfl rfl rfl rfl rfl,
     rfl, rfl, ⟨_, rfl, by decide⟩, _, .pendFire rfl rfl, _, rfl, by decide⟩
 
@@ -1502,7 +1503,7 @@ theorem vm_ptr_add (a : Act) :
   ⟨_, .vmPtrCompound (al := 8) (b := 0) (off := 0) (q' := .blk 1 24) rfl rfl
     (compoundNC_of (noConflict_reads _ (by decide))) memR_load
     (.blk rfl rfl rfl (by decide) (by decide) (by decide))
-    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _),
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl) (noClash_nil _),
    _, rfl, by decide⟩
 
 /-- `p`'s bytes, as `memR` has them, are the pointer to `x`. -/
@@ -1737,7 +1738,7 @@ theorem vm_ptr_sub_held (a : Act) :
       (compoundNC_of (noConflict_reads _ (by decide)))
       (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide)))
       (.blk rfl rfl rfl (by decide) (by decide) (by decide))
-      (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)),
+      (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl) (noClash_nil _)),
    _, rfl, by decide⟩
 
 /-- A call with no operands, ready. -/
@@ -1768,12 +1769,12 @@ given up, `alloca` allocates its block, added to the function's
 outermost block (`Step.alloca`), wherever a placement holds it (C17
 6.5.16.2p3, 6.5.2.2p10: the read comes after the call). -/
 theorem vm_rmw_held_drop_alloca (L' : Linked) (E : EnvSpec) (log : List Event) (a : Act) (stk : List Frame) (m : Mem)
-    (hpl : ∃ pl, Mem.Consistent (m.alloc (vlaBytes 1) allocaAlign .untyped [] (.object true) .unit false).1 pl) :
+    (hpl : ∃ pl, Mem.Consistent (m.alloc (vlaBytes 1) allocaAlign .untyped (.object true) .unit false).1 pl) :
     RExpr.rmwOpen heldA = true ∧ Red ⟨L', a⟩ heldA m droppedA m ∧ RExpr.rmwOpen droppedA = false ∧
       Step L' E log (.expr droppedA .discard (.endBlock [0] .stop) a stk m) none
         (.expr (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.ptr (.blk m.next 0)) []])
           .discard (.endBlock [0, m.next] .stop) a stk
-          (m.alloc (vlaBytes 1) allocaAlign .untyped [] (.object true) .unit false).1) :=
+          (m.alloc (vlaBytes 1) allocaAlign .untyped (.object true) .unit false).1) :=
   ⟨rfl, .vmCompoundDrop (.inr ⟨_, _, _, _, _, _, .hole [], .hole [], rfl, .here, by simp [RExpr.done]⟩), rfl,
     .alloca (noConflict_le1 _ (by simp [droppedA, readyA, RExpr.touched, touchedList])) rfl rfl (.kid (i := 2) rfl .here) hpl⟩
 
@@ -1792,7 +1793,7 @@ theorem vol_vm_ptr_postinc_events :
       [.vol false 16 (.mk 64 32), .vol true 16 (.mk 64 44)] (.val (.ptr (.blk 1 0)) [rdP, wrP]) m' ∧ holdsRow m' 12 :=
   ⟨_, .vmPtrIncDec (al := 8) (b := 0) (off := 0) (base := 16) (q' := .blk 1 12) rfl rfl memR_load
     (.known rfl rfl rfl) memR_volAbi (.blk rfl rfl rfl (by decide) (by decide) (by decide))
-    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl) (noClash_nil _)
     (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl),
    _, rfl, by decide⟩
 
@@ -1804,7 +1805,7 @@ theorem vol_vm_ptr_add_events :
   ⟨_, .vmPtrCompound (al := 8) (b := 0) (off := 0) (base := 16) (q' := .blk 1 12) rfl rfl
     (compoundNC_of (noConflict_reads _ (by decide))) memR_load
     (.known rfl rfl rfl) memR_volAbi (.blk rfl rfl rfl (by decide) (by decide) (by decide))
-    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl) (noClash_nil _)
     (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl),
    _, rfl, by decide⟩
 

@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsMemcpy
 import VerifiedCC.IR.Instr.LoadV
 
@@ -87,7 +88,7 @@ open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsMemcpy
 holding `bytes`. -/
 def objN (ty : DeclTy) (n al : Nat) (bytes : Nat → AByte) : Block :=
   { size := n, align := al, contents := bytes, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, volatile := [], owner := .unit, ty }
+    died := none, kind := .object true, owner := .unit, ty }
 
 /-- `p`: an `int *` holding the eight fragments of `&local`. -/
 def pBlk : Block := objN (fixTy (fxPtr (fxQ .int))) 8 8 fun j => if j < 8 then .frag (.blk 2 0) j else .undef
@@ -265,7 +266,7 @@ theorem lost_frag_copy :
         r = .val (.ptr (.blk 1 0)) qSettled ∧
         (m'.blocks 1).map (·.contents 0) = some (.frag (.blk 2 0) 0) := by
   refine ⟨.memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide)), ?_⟩
+      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)), ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -782,7 +783,7 @@ theorem own_copy_dead :
   have hl : Mem.Load ownCopied (.int 1 false) 1 (.blk 1 0) 1 0 ownCopied (.int 0x34) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (decode_dead_mk ownCopied dblk hdb hal ha)
   refine ⟨.memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide)), ?_, ?_,
+      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)), ?_, ?_,
       ⟨_, .load (c := .int 1 false) (al := 1) rfl rfl (.ofLoad hl (by simp)) (noClash _ _ (by simp))⟩, ?_⟩
   · intro r m' h
     cases h with
@@ -855,20 +856,20 @@ theorem deadMem_dst (d : Block) (o : Nat) :
 theorem copy_wide : Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1 [] [qTouch]) (dstMem (zBlk uintTy 4 4))
     (.val (.ptr (.blk 1 0)) qSettled) (copiedMem (zBlk uintTy 4 4) 0) :=
   .memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
 
 /-- The copy of `p`'s byte `o` into a 1-byte `_Bool`. -/
 theorem copy_bool (o : Nat) (ho : o < 8) :
     Red ctxA (mcR (.blk 1 0) (.blk 0 o) 1 [] [qTouch]) (dstMem (zBlk boolTy 1 1))
       (.val (.ptr (.blk 1 0)) qSettled) (copiedMem (zBlk boolTy 1 1) o) :=
   .memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by simp [pBlk, objN]; omega) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
+    (.blk rfl rfl rfl (by simp [pBlk, objN]; omega) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
 
 /-- The copy into an 8-byte `double`. -/
 theorem copy_dbl : Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1 [] [qTouch]) (dstMem (zBlk dblTy 8 8))
     (.val (.ptr (.blk 1 0)) qSettled) (copiedMem (zBlk dblTy 8 8) 0) :=
   .memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
 
 /-- `unsigned int`. -/
 def uintQT : QualType := .mk (.int .uint) {} none

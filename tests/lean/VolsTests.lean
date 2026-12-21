@@ -27,7 +27,7 @@ type's size) and the link (`Main.volEntry_of`), whatever the entries.
   included), and `Main.ifaceOf_vols` is gone. Positive controls that the
   walk follows imported modules: `vols_in` reaches `volEntry_of` and
   `Proof.Iface.volsOf_mem`, `vols_correspond` reaches `volHit_initBlock`
-  and `VolWhole.volRanges_whole`, and the lowering theorem
+  and `Proof.CStep.hasLeaf_of_coversB`, and the lowering theorem
   `Proof.Lower.lower_lcOk` reaches the lowering's refusal
   (`Proof.Iface.global_noVol`, which the pipeline's totality proof still
   uses through it until c-2b-ii; the four roots above do not). Negative
@@ -54,7 +54,8 @@ type's size) and the link (`Main.volEntry_of`), whatever the entries.
 * **The startup blocks** (`volHit_initBlock`) on a well-formed link
   (`wfCheck_sound`): every byte of any startup block of an object defined
   in one unit and declared volatile in another, and of one no unit
-  defines, is volatile.
+  defines, is volatile (`Block.VolBits`), the coverage of the symbols'
+  declarations (`coversB`) decided.
 -/
 
 namespace VerifiedCC.VolsTests
@@ -123,7 +124,7 @@ theorem viaOpaque : hidesVolsOf = hidesVolsOf := rfl
 run_cmd do
   checkDeps ``Main.volEntry_of emptiness
   checkDeps ``Main.vols_in emptiness [``Main.volEntry_of, ``Proof.Iface.volsOf_mem]
-  checkDeps ``Main.vols_correspond emptiness [``Main.volHit_initBlock, ``Proof.Lower.VolWhole.volRanges_whole]
+  checkDeps ``Main.vols_correspond emptiness [``Main.volHit_initBlock, ``Proof.CStep.hasLeaf_of_coversB]
   checkDeps ``Main.volHit_initBlock emptiness
   if (← getEnv).contains `VerifiedCC.Main.ifaceOf_vols then throwError "Main.ifaceOf_vols is still there"
   rejects ``usesVolsOf emptiness
@@ -230,7 +231,9 @@ uses (`volatile int *p = &e;`) and no unit defines; unit 1 declares
 `volatile int r;`. Every byte of any startup block of `r` is volatile,
 from unit 1's declaration (`objUnit`: the definition's type is
 compatible, so volatile too), and so is every byte of any startup block
-of `e` (`objEnv`: the environment's object, of the declaration's size). -/
+of `e` (`objEnv`: the environment's object, of the declaration's size).
+The coverage premise (every complete volatile declaration of the symbol
+has a leaf at every bit, `coversB`) is decided. -/
 
 open VerifiedCC.Target.OpenVolTests (gv volIntTy) in
 def rS : C.Linked :=
@@ -247,18 +250,18 @@ theorem rS_wf : rS.WF := Driver.CLinkCheck.wfCheck_sound (by decide +kernel)
 open VerifiedCC.Target.OpenVolTests (gv volIntTy) in
 /-- Every byte of a startup block of `r` (defined in unit 0) is volatile, from unit 1's declaration. -/
 theorem r_block {blk : C.Block} (hib : C.InitBlock rS ⟨none, "r"⟩ blk) {i : Nat} (hi : i < blk.size) :
-    C.VolHit blk.volatile i 1 :=
+    blk.VolBits i 1 (fun _ => 255) :=
   Main.volHit_initBlock rS_wf (by decide +kernel) hib
     (Proof.Lower.VolFree.mem_objDecls (u := 1) (P := rS.units[1]) rfl (List.mem_of_getElem? (i := 0) rfl))
-    (by decide) (n := 4) (by decide +kernel) hi
+    (by decide) (by decide +kernel) hi
 
 open VerifiedCC.Target.OpenVolTests (gv volIntTy) in
 /-- Every byte of a startup block of `e` (no unit defines it) is volatile. -/
 theorem e_block {blk : C.Block} (hib : C.InitBlock rS ⟨none, "e"⟩ blk) {i : Nat} (hi : i < blk.size) :
-    C.VolHit blk.volatile i 1 :=
+    blk.VolBits i 1 (fun _ => 255) :=
   Main.volHit_initBlock rS_wf (by decide +kernel) hib
     (Proof.Lower.VolFree.mem_objDecls (u := 0) (P := rS.units[0]) rfl (List.mem_of_getElem? (i := 1) rfl))
-    (by decide) (n := 4) (by decide +kernel) hi
+    (by decide) (by decide +kernel) hi
 
 /-- The two branches are the ones exercised: `r` has a definition, `e` none. -/
 theorem rS_defs : (rS.objDefs ⟨none, "r"⟩).length = 1 ∧ rS.objDefs ⟨none, "e"⟩ = [] := by decide +kernel
