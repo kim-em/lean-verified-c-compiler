@@ -252,7 +252,8 @@ above), and #1121's. The theorems would still hold of the
 elaborated program; what would fail is applying them to the source
 text. A new one is refused by the driver with a scan of the preprocessed
 unit's tokens until the fix that lifts it is pinned (ledger 173 F),
-unless no scan can refuse it precisely, as for #1121's; such
+unless no scan can refuse it precisely, as for #1121's outside
+floating static initialisers (below); such
 a scan reads source text, so a frozen unit (docs/LVCC-COMPILE.md,
 *Frozen units*), whose intake runs no check that needs tokens
 (`Driver/FrozenIntake.lean`), is not covered by it.
@@ -275,6 +276,17 @@ tests/intake/reject/null-nonconst-static-*.c); the static initialiser
 of an integer object that the fold would reduce to a constant
 (`(char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a`) is refused by
 the driver already, as one that could form a pointer (`Driver/BoolInit.lean`).
+A floating object's or member's static initialiser the frontend folds
+whole to a floating constant, so a conditional there leaves no trace either
+(`static double d = (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a;`
+is 4, GCC's 1): the driver refuses a floating static initialiser that has
+both a `?` and a token that may form a pointer, an identifier other than an
+enumeration constant or integer typedef name, a `&` or a string literal
+(`driver.null-cond-float`, `Driver/BoolInit.lean`, `floatCondPtrs`;
+tests/intake/driver-reject/null-cond-float-*.c), correct pointer
+conditionals too, and a conditional beside a floating typedef name
+(`(real)(1 ? 2 : 3)` with `typedef double real;`), which is no integer
+typedef name.
 Where only its type is used, the expression leaves no trace in the elaborated
 program, and nothing refuses it: the arm `_Generic` selects, the size
 `sizeof` gives (`sizeof(*(1 ? &x : (void *)(void *)0))` is 4, GCC's 1),
@@ -287,8 +299,8 @@ the pattern precisely needs the typedefs (`(V)(V)0`) and the integer
 constant expressions (`(void *)(void *)(1 - 1)`) a token scan does not
 have, and refusing every conditional in those operands would also refuse
 correct code. It is fixed upstream in lean-c-frontend d4fe3bf7, and pin
-bump 4, which pins it, retires both refusals' reason and this paragraph's
-units.
+bump 4, which pins it, retires the refusals' reason, the driver's
+`driver.null-cond-float` included, and this paragraph's units.
 
 The earlier miscompiles of #837, #829 and #844 (items 1 to 4, v1, v2,
 v4, v11 and v12) are fixed in the frontend pinned by #887, and #899's

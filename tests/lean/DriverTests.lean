@@ -1961,6 +1961,36 @@ theorem alignof_comma_scan : True := by
   run_tac expectEq (alignofCommaCols "int x = _Alignof(int (*)(int, int));") []
   trivial
 
+/-- The positions (line, column) of the conditionals of `src`'s floating
+static initialisers that `BoolInit.floatCondPtrsIn` refuses. -/
+def floatCondCols (src : String) : Option (List (Nat × Nat)) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => some ((BoolInit.floatCondPtrsIn ({} : LeanCFrontend.Options).dialect "test.c" src p).map
+      fun q => (q.line, q.col))
+  | .error _ => none
+
+/-- A floating static initialiser with a `?` and a token that may form a
+pointer is refused at its `?` (`driver.null-cond-float`, #1121): the
+pinned frontend folds `(char *)((1 ? a : (void *)(void *)0) + 1) - (char
+*)a` to 4, GCC's value is 1. In an object, an array, a structure's
+member (and a nested one), a block-scope static object and a compound
+literal's object; not without a `?`, without a pointer-forming token, or
+in an integer or pointer member. -/
+theorem null_cond_float_scan : True := by
+  run_tac expectEq (floatCondCols "int a[4];\nstatic double d = (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a;") (some [(2, 31)])
+  run_tac expectEq (floatCondCols "int a[4];\ndouble d = (char *)((1 ? a : (void *)(void *)0) + 1) == (char *)a + 1;") (some [(2, 24)])
+  run_tac expectEq (floatCondCols "int a[4];\nfloat d[2] = { 0, (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a };") (some [(2, 31)])
+  run_tac expectEq (floatCondCols "int a[4];\nstruct S { int k; double x; } s = { 0, (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a };") (some [(2, 52)])
+  run_tac expectEq (floatCondCols "int a[4];\nstruct T { struct { double x; } in; } t = { { (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a } };") (some [(2, 59)])
+  run_tac expectEq (floatCondCols "int a[4];\nint f(void) { static double d = (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a; return (int)d; }") (some [(2, 45)])
+  run_tac expectEq (floatCondCols "enum { E = 1 };\nstatic double d = 1 ? 2.0 : 3.0;\nstatic double e = sizeof(int);\nstatic double f = E ? 1.5 : 2.5;\nstatic double g = 0;") (some [])
+  run_tac expectEq (floatCondCols "int a[4], x;\nstruct S { int *p; int k; double y; } s = { 1 ? &x : 0, 1 ? 2 : 3, 1.0 };") (some [])
+  run_tac expectEq (floatCondCols "int a[4];\nstatic double d = (char *)((1 ? a : (void *)0) + 1) - (char *)a;") (some [(2, 31)])
+  -- Over-refused too: a floating typedef name, as a cast next to a `?`,
+  -- is an identifier `IntNames.ok` does not take.
+  run_tac expectEq (floatCondCols "typedef double real;\nstatic double d = (real)(1 ? 2 : 3);") (some [(2, 28)])
+  trivial
+
 /-- A static `_Bool`'s initialiser (also an element of a `_Bool` array,
 also a block-scope static) may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces;

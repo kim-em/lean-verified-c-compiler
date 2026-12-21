@@ -258,7 +258,8 @@ def failure_in(lines):
 # tests/tracker_test.py checks are these).
 DRIVER_REFUSAL_CODES = ("overflow", "overflow-check", "folded-rem", "bool-init", "visibility",
                         "hidden-library", "hidden-sysdef", "alignof-function", "alignof-assign",
-                        "stmt-expr-decl", "stmt-expr-attr", "alignof-comma")
+                        "stmt-expr-decl", "stmt-expr-attr", "alignof-comma",
+                        "null-cond-float")
 DRIVER_CODED = r" \[(?P<dcode>driver\.(?:" + "|".join(DRIVER_REFUSAL_CODES) + r"))\]"
 DRIVER_CODED_LINE = re.compile(r"^lean-cc: .*" + DRIVER_CODED + r"$", re.S)
 REJECTED = re.compile(

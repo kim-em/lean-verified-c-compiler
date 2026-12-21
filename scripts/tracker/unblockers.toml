@@ -613,6 +613,19 @@ code = "slice.conv"
 match = "of a null pointer that is no null pointer constant"
 unblocker = "frontend"
 
+# The same defect where the frontend folds it away: pointer arithmetic on
+# a conditional in a static initialiser (Slice.checkStaticInit) and a
+# conditional in a floating one (driver.null-cond-float,
+# Driver/BoolInit.lean); the frontend's fix lifts both.
+[[rule]]
+code = "slice.init"
+match = "pointer arithmetic on a conditional in a static initializer"
+unblocker = "frontend"
+
+[[rule]]
+code = "driver.null-cond-float"
+unblocker = "frontend"
+
 [[rule]]
 code = "slice.conv"
 type = "\\baligned\\("
