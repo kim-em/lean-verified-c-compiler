@@ -1127,13 +1127,13 @@ FAIL); a Lean-dependent case takes only the rows whose modules are
 present. No case yet breaks only the units' order, the agreement of the
 C and machine facts, or a transitive import of the frontend's
 interpreter. The audit (`scripts/audit.sh`) covers the committed library
-as it covers every tracked Lean file, its textual check all of them; its
-semantic check leaves out a tracked module whose imports reach a
-generated module absent here (audited instead by the area, on the host
-that replays it). `scripts/Audit.lean` audits every `TrackerTheorems`
+as it covers every tracked Lean file, textually and semantically; a
+tracked module it cannot build (one importing a generated module absent
+here) fails it. `scripts/Audit.lean` audits every `TrackerTheorems`
 module the named roots import, so a generated row's helper module is
-audited though only its program modules are named. When lean-cc's unit for a program
-changes, regenerate its module with `theorem-ast.py` and fix the proofs.
+audited though only its program modules are named. When lean-cc's unit
+for a program changes, regenerate its module with `theorem-ast.py` and
+fix the proofs.
 
 The page attaches a generated row's theorem to a collected program only
 if its build is the one the manifest records, and the manifest's units

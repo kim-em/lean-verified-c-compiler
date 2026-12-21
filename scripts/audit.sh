@@ -38,44 +38,6 @@ for f in "${files[@]}"; do
   for x in "${exes[@]}"; do [ "$x" = "$m" ] && [ "$m" != Driver.Main ] && own=1; done
   if [ $own = 1 ]; then solo+=("$m"); else mods+=("$m"); fi
 done
-# A tracked module whose imports reach a generated program module
-# (TrackerTheorems/Generated/, git-ignored, written by
-# scripts/tracker/theorem-ast.py --replay where its fetched inputs are) that
-# is absent here cannot be built here: it is left out of the semantic audit
-# (the textual check above still covers it) and audited on the replay host,
-# where the theorems area of tests/run.sh audits the replayed rows.
-mapfile -t needgen < <(python3 -I - "${mods[@]}" <<'PY'
-import os, re, sys
-imports = {}
-def deps(m):
-    if m not in imports:
-        p = m.replace(".", "/") + ".lean"
-        try:
-            with open(p, encoding="utf-8") as f:
-                imports[m] = re.findall(r"^import\s+(\S+)", f.read(), re.M)
-        except OSError:
-            imports[m] = []
-    return imports[m]
-memo = {}
-def needs(m, seen=()):
-    if m in memo:
-        return memo[m]
-    if m.startswith("TrackerTheorems.Generated.") and not os.path.isfile(m.replace(".", "/") + ".lean"):
-        memo[m] = True
-        return True
-    memo[m] = False
-    memo[m] = any(needs(d) for d in deps(m) if d.split(".")[0] in ("TrackerTheorems", "TrackerTheoremsGen"))
-    return memo[m]
-for m in sys.argv[1:]:
-    if needs(m):
-        print(m)
-PY
-) || { echo "audit: cannot read the modules' imports" >&2; exit 2; }
-if [ "${#needgen[@]}" -gt 0 ]; then
-  echo "audit: not built here, their generated program modules absent (audited on the replay host): ${needgen[*]}"
-  keep=(); for m in "${mods[@]}"; do skip=0; for g in "${needgen[@]}"; do [ "$m" = "$g" ] && skip=1; done
-    [ $skip = 0 ] && keep+=("$m"); done; mods=("${keep[@]}")
-fi
 LAKE_RESTORE_ARTIFACTS=true lake build "${mods[@]}" "${solo[@]}" >/dev/null 2>&1 || { echo "audit: not every module builds" >&2; exit 2; }
 lake env lean --run scripts/Audit.lean "${mods[@]}" || status=1
 for m in "${solo[@]}"; do lake env lean --run scripts/Audit.lean "$m" || status=1; done
