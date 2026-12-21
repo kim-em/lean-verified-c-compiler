@@ -3581,3 +3581,11 @@ private def puns : String := "struct S { char c; int i; }; struct S s; "
 #guard (msgs? "int f(long double x) { int y = 1; return y += x; }").map
     (·.contains "a compound assignment computed in type 'long double', outside integer arithmetic and floating + - * /") ==
   some true
+
+-- Between types of the slice `identityConv` alone decides (`startsTC`):
+-- an access through a volatile or nested qualifier-only conversion of an
+-- in-slice object keeps its refusals (the type checks'), and a const one
+-- stays in.
+#guard ids? "int f(void) { int x = 1; return *(volatile int *)&x; }" == some ["slice.type", "slice.type"]
+#guard ids? "int f(void) { int x = 1; int *p = &x; return **(int *volatile *)&p; }" == some ["slice.type", "slice.type"]
+#guard ids? "int f(void) { int x = 1; int *p = &x; return **(int *const *)&p + **(const int *const *)&p; }" == some []

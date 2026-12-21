@@ -1401,17 +1401,20 @@ def sameButQuals : CType → CType → Bool
 `C.ptrConvQualOnly` follows it: pointer conversions, identity casts, the
 right operands of comma expressions and assignments, both arms of
 conditionals, `&*q` and `q + 0`) has a type other than `dst` other than
-in qualifiers (`identityConv` false, also of a pointer pointee, and not
-`sameButQuals`: a type outside the slice, such as `const volatile double
-*`, which the type checks refuse for itself, has no `identityConv`): the
-chain is not a round trip. -/
+in qualifiers (`identityConv` false, also of a pointer pointee, and,
+when either type is outside the slice, not `sameButQuals`: such a type,
+`const volatile double *` for one, which the type checks refuse for
+itself, has no `identityConv`; between two types of the slice
+`identityConv` alone decides, as before #1034): the chain is not a round
+trip. -/
 def startsTC (dst : QualType) : Expr → Bool
   | .mk (.conv .pointerToPointer x _ _) .. | .mk (.conv .cast x _ _) .. => startsTC dst x
   | .mk (.comma _ r) .. | .mk (.assign _ r) .. => startsTC dst r
   | .mk (.cond _ t e) .. => startsTC dst t || startsTC dst e
   | .mk (.addrOf (.mk (.deref q _) ..)) .. => startsTC dst q
   | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => startsTC dst q
-  | x => !(identityConv x.ty dst || sameButQuals x.ty.ty dst.ty)
+  | x => !(identityConv x.ty dst ||
+      ((QualType.slice? x.ty).isNone || (QualType.slice? dst).isNone) && sameButQuals x.ty.ty dst.ty)
 termination_by structural q => q
 
 /-- Whether the pointer `q`, as the classifiers walk it (as `convIn`),
