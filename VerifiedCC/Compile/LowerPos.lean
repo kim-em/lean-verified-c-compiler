@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Lc
 import LeanCFrontend.Ast.Program
+import VerifiedCCSpec.Frontend.StmtExpr
 
 /-!
 # The positions of a lowered body (`Lc.Func.pos`)
@@ -112,7 +113,12 @@ mutual
 enclosing statement with an expression at `enc`, in pre-order (before
 `fit`). -/
 def walk (vars : Vars) (enc : LinePos) : Stmt → Lc.Stmt → List LinePos
-  | .expr e, b => fill (posOf e) b
+  -- A statement expression at statement position is lowered to its
+  -- statements (`Lower.stmt`), each at its own position.
+  | .expr e, b =>
+    match _h : VerifiedCC.Frontend.Stmt.voidStmtExpr? (.expr e) with
+    | some body => walkArr vars (posOf e) body b
+    | none => fill (posOf e) b
   | .init x steps, b => fill ((initPos? vars x steps).getD enc) b
   | .block _ body, .scope _ b => enc :: walkArr vars enc body b
   | .ite c t e, .seq sc (.ite _ bt be) =>
@@ -137,10 +143,13 @@ def walk (vars : Vars) (enc : LinePos) : Stmt → Lc.Stmt → List LinePos
   | .default t, .dflt _ b => enc :: fit enc b (walk vars enc t b)
   | .label _ t, .label _ b => enc :: fit enc b (walk vars enc t b)
   | _, b => fill enc b
+  termination_by s => sizeOf s
+  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
 /-- The positions of `seqList` of the lowerings of `ss` (`Lower.stmts`). -/
 def walkArr (vars : Vars) (enc : LinePos) : Array Stmt → Lc.Stmt → List LinePos
   | ⟨ss⟩, b => walkList vars enc [] ss b
+  termination_by ss => sizeOf ss
 
 /-- As `Lower.seqList`: none is `skip`, one is itself, more a `seq`.
 `before` is the statements before, latest first (`stmtEnc`).
@@ -155,6 +164,7 @@ def walkList (vars : Vars) (enc : LinePos) (before : List Stmt) : List Stmt → 
     let e := stmtEnc vars enc before s
     enc :: (fit e a (walk vars e s a) ++ walkList vars enc (s :: before) ss r)
   | _, b => fill enc b
+  termination_by ss => sizeOf ss
 end
 
 /-- The declaration positions of a function body's objects. -/

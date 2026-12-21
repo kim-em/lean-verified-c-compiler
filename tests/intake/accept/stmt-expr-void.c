@@ -9,7 +9,7 @@
    is fixed (stmt-expr-void.stdout, exit 0). */
 int putchar(int c);
 
-static int failures;
+static int failures, calls;
 
 static void fail(int line) {
   failures++;
@@ -40,7 +40,12 @@ int main(void) {
   line(x);
   ((void) sizeof ((x == 10) ? 1 : 0), __extension__ ({ if (x == 10) ; else fail(1); }));
   ((void) sizeof ((x == 11) ? 1 : 0), __extension__ ({ if (x == 11) ; else fail(2); }));
-  ({ ({ x++; ; }); { x *= 2; } for (; x < 25; ) x++; ; });
+  ((void) sizeof ((++calls == 1) ? 1 : 0), __extension__ ({ if (++calls == 1) ; else fail(3); }));
+  line(calls);
+  ({ ({ x++; ; }); { x *= 2; } line(x); for (; x < 25; ) x++; ; });
+  line(x);
+  ({});
+  ({ do { ++x; } while (0); });
   line(x);
   line(sum_to(4));
   (void)({ while (x > 20) { x--; } });

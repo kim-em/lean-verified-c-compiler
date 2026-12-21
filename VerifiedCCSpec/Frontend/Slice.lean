@@ -2532,7 +2532,7 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
     | some body =>
       (if seStmtsOk body then ok else
         reject "slice.stmt-expr" e.loc
-          "a statement expression whose statements have a label, a jump (goto, break, continue, return), a declaration or a switch is outside the slice") ++
+          "a statement expression at statement position is in the slice only if its statements are expression statements, null statements, blocks without objects, if statements and loops: not a label, a jump (goto, break, continue, return), a declaration of an object with automatic storage, a switch, an asm statement or a pragma") ++
       checkStmts e.loc body fl
     | none => checkDiscarded e ++ checkExpr e (discarded := true) (floats := fl)
   | .init x steps, fl =>
