@@ -267,7 +267,7 @@ theorem fold_defines (g : Cfg.Unit) (r : SymRef) : Defines (fold.unit g) r ↔ D
     · exact .inr hy
 
 theorem fold_foreign (g : Cfg.Unit) (k : SymRef × ForeignKind) : Foreign (fold.unit g) k ↔ Foreign g k := by
-  obtain ⟨r, _ | _⟩ := k <;> simp only [Foreign, fold_refs, fold_defines]
+  obtain ⟨r, _ | _⟩ := k <;> simp only [Foreign, fold_refs, fold_defines, Pass.unit_imports]
 
 /-- **Which units of a link a pass transformed** (`Pass.Some`): unit `u`
 is `P.unit` of the input's if `ap u`, and the input's otherwise. -/
