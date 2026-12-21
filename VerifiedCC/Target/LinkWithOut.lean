@@ -9,10 +9,11 @@ import VerifiedCC.Target.LinkWithFacts
 
 The refinement proofs read a few facts of the link of our components
 with foreign ones: where our pieces are, that resolution erases none of
-our labels, and that the link is well formed. Today they read them from
-`Link.link`; these are the same facts from `Link.linkWith commons`, for
-any foreign components (commons included), so the statements' proofs do
-not go through the `linkWith []` transfer.
+our labels, and that the link is well formed. These are those facts from
+`Link.linkWith commons`, for any foreign components (commons included);
+the refinement proofs read them here, so they do not go through the
+`linkWith []` transfer. The separate derivation of the same facts from
+`Link.link` remains available.
 -/
 
 namespace VerifiedCC.Target.LinkWithOut
