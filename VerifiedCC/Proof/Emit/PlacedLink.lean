@@ -1123,7 +1123,8 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
     (hld : Open.LinkLoaded L st F s₀ prof) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
-    (hal : ∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) (hqv : Open.volRangesOf L st F = []) :
+    (hal : ∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) (hqv : Open.volRangesOf L st F = [])
+    (hvo : ∀ x, st.stackLo ≤ x → x < st.top → (Emit.layout L objs st F).volB x = false) :
     Placed (ctxOf os ms al objs L st F (placementOf L os ms al)) where
   toCodePlaced := codePlaced_link he hl hb hL hld hg hcov hS
   body u un fi f l b k hu hf hb' := placed_body k hu hf hb'
@@ -1143,6 +1144,7 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
     exact ((h.1.1.1.1.1 f hf).2 lb hlb).2
   quietVol := hqv
+  volsOff := hvo
 
 /-! ## `EnvAgree` -/
 
@@ -1290,11 +1292,12 @@ theorem placed_ctxOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
     (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
     (hld : Open.LinkLoaded L st F s₀ prof) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
     (hD : FuncLabelsDistinct os ms) (hal : ∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f)
-    (hqv : Open.volRangesOf L st F = []) :
+    (hqv : Open.volRangesOf L st F = [])
+    (hvo : ∀ x, st.stackLo ≤ x → x < st.top → (Emit.layout L objs st F).volB x = false) :
     ∃ pl, Placed (ctxOf os ms al objs L st F pl) ∧ LabelsPlaced (ctxOf os ms al objs L st F pl) ∧
       TrampPlaced (ctxOf os ms al objs L st F pl) ∧ FramesPlaced (ctxOf os ms al objs L st F pl) ∧
       FuncLabels (ctxOf os ms al objs L st F pl) ∧ EnvAgree (ctxOf os ms al objs L st F pl) :=
-  ⟨placementOf L os ms al, placed_link he hl hb hL hld hg hcov hS hal hqv, labelsPlaced he hl hb hL hld.link.wf hcov,
+  ⟨placementOf L os ms al, placed_link he hl hb hL hld hg hcov hS hal hqv hvo, labelsPlaced he hl hb hL hld.link.wf hcov,
     trampPlaced he hl hb hL hld hg hcov hS, framesPlaced he hl hD,
     funcLabels he hl hb hL hld.link.wf hcov, envAgree_link hg (guard16_of hld)⟩
 

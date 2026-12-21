@@ -312,7 +312,7 @@ theorem simAt_body_run {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List
     rw [hP.body _ _ _ _ _ _ _ hu hf hb, hP.body _ _ _ _ _ _ _ hu hf hb, instrOff_succ _ _ _ _ _ _ _ hk, sized_length,
       instrAt_of hv]
     simp [ectxOf]; omega
-  refine Or.inr (ev_of_seqWp (fun h => ECtx.quiet hP.quietVol h) hP.good hpl1 hrun1 hne hpc hw fun t ht hq => ?_)
+  refine Or.inr (ev_of_seqWp (fun h => ECtx.quietNil hP.quietVol h) hP.good hpl1 hrun1 hne hpc hw fun t ht hq => ?_)
   obtain ⟨s', hs', hm⟩ := hQ t.data hq
   refine ⟨s', hs', ?_⟩
   have ht' : t = ⟨t.data, E.addr (E.pl.body a.unit (fidx E a) l (k + 1))⟩ := by
