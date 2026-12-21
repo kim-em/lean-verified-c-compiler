@@ -147,7 +147,7 @@ whose result goes to the temporary `n₂` after the operands'
 (`CallRes`); the arguments' lowered values are of their types. -/
   | call {fl fn args fty gen ty kf ks n callee n₁ vs n₂ sig dst r n'} : MCalleeAt X G ρ m fl kf n [] callee n₁ →
       MArgsAt X G ρ m fl ks n₁ [] vs n₂ → sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → CallRes sig dst n₂ r n' →
-      ArgsTy fl args.toList vs →
+      ArgsTy fl args.toList vs → CalleeOf X fn callee →
       OwnAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n [.instr (.call dst callee sig vs)] r n'
   -- The floats slice (`fl = true`; `MRAt`'s floating constructors, their
   -- operands' code all run).
@@ -635,21 +635,23 @@ theorem dec_compound {fe : Bool} {op ak lv rv ct tc fc ty kl kr n cl p n₁ cr v
 /-- The index of a typed `p += i` is an `int` operand of `Typed`. -/
 theorem ptrCompound_idx {Y : Typed.Ctx} {lv i : Ast.Expr} {sz sub ty c l}
     (h : SrcTAt Y fl (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : Typed.expr Y i fl = true ∧ Typed.isIntTy i = true := by
-  rcases h with h | h | h
+  rcases h with h | h | h | h
   · cases fl <;>
       simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true, ite_false] at h <;>
       exact ⟨h.1.1.1.2, h.1.1.2⟩
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
+  · simp [AggSrcT] at h
 
 /-- The element size of a typed `p += i` is positive. -/
 theorem ptrCompound_sz {Y : Typed.Ctx} {lv i : Ast.Expr} {sz sub ty c l}
     (h : SrcTAt Y fl (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : 0 < sz := by
-  rcases h with h | h | h
+  rcases h with h | h | h | h
   · cases fl <;> simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, decide_eq_true_eq,
       Bool.false_eq_true, ite_false] at h <;> exact h.2
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
+  · simp [AggSrcT] at h
 
 /-- The lowered index of a typed `p += i` has the lowered type of its
 slice type (`lowR_valOk`; `lowR_valOkT` with the flag), for
@@ -925,6 +927,77 @@ theorem dec_copy {d s k ty ks n ca pd ps v n₁ nm fe} (hv : Frontend.Slice.memc
       (Q := MRPAt X G fl n (some ⟨.ptr, pd⟩) n₁) fun _ _ _ _ hp _ => hp
     simpa using this
 
+/-- A structure assignment whose right operand is unfolded
+(`MRAt.assignAggOp`): the right designator's code, then the `copy`. -/
+theorem dec_assignAggOp {lv e cf fe rty c' l' ty kl ke n p n₁ ce q n₂ k sz} (hk : lv.ty.ty = .composite k)
+    (hl : MLAt X G ρ m fl kl n [] p n₁) (he : MLAt X G ρ m fl ke n₁ ce q n₂)
+    (hz : AggCopy X k sz) (db : DLAt L a X G Y ρ m fl ke n₁ ce q n₂)
+    (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe) rty [ke]]))
+    (ht : TRAt Y fl (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe) rty [ke]])) :
+    DecompAt L a X G Y ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe) rty [ke]])
+      n (ce ++ [.instr (.copy p q sz)]) (MRPAt X G fl n none n₂) := by
+  by_cases h0 : ce = []
+  · subst h0; simpa using DecompAt.own (.copy (.aggOp hk hl he hz)) hg ht
+  · have hK : IsCtx (fun x => C.RExpr.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty
+        [kl, .op (.conv .lvalue e cf fe) rty [x]]) := (isCtx_two_right _ _ kl).comp (isCtx_one _ _)
+    have hgk : GR L a ke := gr_kid (gr_kid (k := .op (.conv .lvalue e cf fe) rty [ke]) hg (by simp)) (by simp)
+    have htk : TRAt Y fl ke := tr_kid (tr_kid (k := .op (.conv .lvalue e cf fe) rty [ke]) ht (by simp)) (by simp)
+    exact DecompAt.lift hK (MLAt.bounds hl).1 (db h0 hgk htk) fun ρ' m' e' c h hag =>
+      .assignAggOp hk (MLAt.done hl rfl hag) h hz
+
+/-- A structure assignment with its right operand unfolded
+(`Red.unfold` of the lvalue conversion) is in the domain and typed. -/
+theorem assignAgg_unfold {lv e cf fe rty c' l' ty kl}
+    (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe) rty c' l')]))
+    (ht : TRAt Y fl (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe) rty c' l')])) :
+    GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe) rty [.src e]]) ∧
+      TRAt Y fl (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe) rty [.src e]]) := by
+  have hkid : C.kidsOf (.conv .lvalue e cf fe) = some [e] := rfl
+  have hgr : GE L a (.mk (.conv .lvalue e cf fe) rty c' l') := gr_src (gr_kid hg (by simp))
+  have htr : SrcTAt Y fl (.mk (.conv .lvalue e cf fe) rty c' l') := tr_src (tr_kid ht (by simp))
+  obtain ⟨hn, hes, hseq⟩ := ge_node hgr hkid
+  have hg' : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty
+      [kl, .op (.conv .lvalue e cf fe) rty [.src e]]) := by
+    cases hg with
+    | op h1 h2 h3 _ =>
+      refine .op h1 h2 (fun x hx => ?_) (fun _ _ h => by cases h)
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+      rcases hx with rfl | rfl
+      · exact h3 _ (by simp)
+      · exact .op hn hseq (fun y hy => by simp at hy; subst hy; exact .src (hes e (by simp)))
+          (fun _ _ h => by cases h)
+  have ht' : TRAt Y fl (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty
+      [kl, .op (.conv .lvalue e cf fe) rty [.src e]]) := by
+    refine .op (tr_op ht).1 fun x hx => ?_
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+    rcases hx with rfl | rfl
+    · exact tr_kid ht (by simp)
+    · exact .op ⟨c', l', htr⟩ fun y hy => by simp at hy; subst hy; exact .src (srcT_kids htr hkid e (by simp))
+  exact ⟨hg', ht'⟩
+
+/-- **A structure assignment** (`MRAt.assignAgg`): the left designator's
+code; then C unfolds the right operand's lvalue conversion
+(`Red.unfold`), and the right designator's code; then the `copy`. -/
+theorem dec_assignAgg {lv e cf fe rty c' l' ty kl n cl p n₁ ce q n₂ k sz} (hk : lv.ty.ty = .composite k)
+    (hl : MLAt X G ρ m fl kl n cl p n₁) (he : LowLAt X fl e n₁ ce q n₂)
+    (hz : AggCopy X k sz) (da : DLAt L a X G Y ρ m fl kl n cl p n₁)
+    (de : ce ≠ [] → GE L a e → SrcTAt Y fl e → DecompAt L a X G Y ρ m fl (.src e) n₁ ce (MLPAt X G fl n₁ q n₂))
+    (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe) rty c' l')]))
+    (ht : TRAt Y fl (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe) rty c' l')])) :
+    DecompAt L a X G Y ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe) rty c' l')])
+      n (cl ++ ce ++ [.instr (.copy p q sz)]) (MRPAt X G fl n none n₂) := by
+  by_cases h0 : cl = []
+  · subst h0
+    have hkid : C.kidsOf (.conv .lvalue e cf fe) = some [e] := rfl
+    obtain ⟨hg', ht'⟩ := assignAgg_unfold hg ht
+    refine DecompAt.pre ((RStar.single (RStep.red (C.Red.unfold hkid))).ctx (isCtx_two_right _ _ kl)) ?_
+    simpa using dec_assignAggOp hk hl (.src he) hz
+      (fun h1 h2 h3 => de h1 (gr_src h2) (tr_src h3)) hg' ht'
+  · exact (DecompAt.lift (isCtx_two_left _ _ _) (Nat.le_refl _) (da h0 (gr_kid hg (by simp)) (tr_kid ht (by simp)))
+      (rest := ce ++ [.instr (.copy p q sz)]) fun ρ' m' e' c h _ => by
+        simpa using MRAt.assignAgg (cf := cf) (fe := fe) (rty := rty) (c' := c') (l' := l') (ty := ty) hk h he hz).code
+      (by simp)
+
 /-- A builtin the lowering computes unfolds to its operand. -/
 theorem kidsOf_bitExpr {nm : String} {fe : Bool} {b : Builtin} {e : Ast.Expr} {w : Bits} {s : Bool} {v : Expr (.int w s)} {r : AExpr}
     (hb : BitOps.bitExpr? b v = some r) : C.kidsOf (.builtin b ⟨[e]⟩ nm fe) = some [e] := by
@@ -962,12 +1035,13 @@ theorem argList_typed {Y : Typed.Ctx} :
 /-- The arguments of a typed call are typed. -/
 theorem call_args_typed {Y : Typed.Ctx} {fn args fty gen ty c l} (h : SrcTAt Y fl (.mk (.call fn args fty gen) ty c l)) :
     ∀ e ∈ args.toList, Typed.expr Y e fl = true := by
-  rcases h with h | h | h
+  rcases h with h | h | h | h
   · cases fl <;>
       simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true, ite_false] at h <;>
       exact argList_typed h.1.2
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
+  · simp [AggSrcT] at h
 
 /-- **The lowered arguments of a typed call are of their types.** -/
 theorem lowArgs_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
@@ -1009,8 +1083,8 @@ variable (hA : AtomR X G L a)
 include hA
 
 -- The match on `LowRAt` at either flag (its floating constructors at `true`)
--- takes a little over the default heartbeats.
-set_option maxHeartbeats 400000 in
+-- takes several times the default heartbeats.
+set_option maxHeartbeats 1600000 in
 mutual
 theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → code ≠ [] → GE L a e → SrcTAt Y fl e →
     DecompAt L a X G Y ρ m fl (.src e) n code (MRPAt X G fl n r n')
@@ -1094,6 +1168,11 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
     dec_ovf hk (LowArgs.toM hargs) hs hal hes
       (fun h1 hf => LowArgsAt.decomp hargs (pre := []) h1
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
+  | _, _, _, _, _, _, .assignAgg hrv hk hl he hz, _, hg, ht => by
+    subst hrv
+    exact dec_unfold rfl hg ht fun gg tt =>
+      dec_assignAgg hk (.src hl) he hz (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3))
+        (fun h1 h2 h3 => LowLAt.decomp he h1 h2 h3) gg tt
   | _, _, _, _, _, _, .memcpy hv hargs, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_copy hv (LowArgs.toM hargs)
       (fun h1 hf => LowArgsAt.decomp hargs (pre := []) h1
@@ -1116,20 +1195,22 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
   | _, _, _, _, _, _, .fincDec hl h₁ h₂ hal hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_fincDec (.src hl) h₁ h₂ hal hk (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .callVoid (fn := fn) hcal hargs hsig hret, _, hg, ht =>
+    have hco := calleeOf_of hcal
     have hvo := lowArgs_argsTy hA.T hargs (call_args_typed ht)
     dec_unfold rfl hg ht fun gg tt =>
     dec_call (.src hcal) (LowArgs.toM hargs) (.inr (all_src _))
-      (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret hvo)
-      (fun h0 h1 => by subst h0 h1; exact .call (.src hcal) (LowArgs.toM hargs) hsig (.inl ⟨hret, rfl, rfl, rfl⟩) hvo)
+      (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret hvo hco)
+      (fun h0 h1 => by subst h0 h1; exact .call (.src hcal) (LowArgs.toM hargs) hsig (.inl ⟨hret, rfl, rfl, rfl⟩) hvo hco)
       (fun h1 h2 h3 => CalleeRAt.decomp hcal h1 (gr_src h2) (tr_src h3))
       (fun _ h1 hf => LowArgsAt.decomp hargs (pre := [.src fn]) h1
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
   | _, _, _, _, _, _, .callVal (fn := fn) hcal hargs hsig hret, _, hg, ht =>
+    have hco := calleeOf_of hcal
     have hvo := lowArgs_argsTy hA.T hargs (call_args_typed ht)
     dec_unfold rfl hg ht fun gg tt =>
     dec_call (.src hcal) (LowArgs.toM hargs) (.inr (all_src _))
-      (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVal h₁ h₂ h₃ hsig hret hvo)
-      (fun h0 h1 => by subst h0 h1; exact .call (.src hcal) (LowArgs.toM hargs) hsig (.inr ⟨_, hret, rfl, rfl, rfl⟩) hvo)
+      (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVal h₁ h₂ h₃ hsig hret hvo hco)
+      (fun h0 h1 => by subst h0 h1; exact .call (.src hcal) (LowArgs.toM hargs) hsig (.inr ⟨_, hret, rfl, rfl, rfl⟩) hvo hco)
       (fun h1 h2 h3 => CalleeRAt.decomp hcal h1 (gr_src h2) (tr_src h3))
       (fun _ h1 hf => LowArgsAt.decomp hargs (pre := [.src fn]) h1
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
@@ -1294,6 +1375,10 @@ theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' →
       (fun h1 hf => MArgsAt.decomp hargs (pre := []) h1
         (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht
   | _, _, _, _, _, _, .ovfTail hk hs hal hot, _, hg, ht => DecompAt.own (.ovf (.tail hk hs hal hot)) hg ht
+  | _, _, _, _, _, _, .assignAgg hk hl he hz, _, hg, ht =>
+    dec_assignAgg hk hl he hz (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3) (fun h1 h2 h3 => LowLAt.decomp hA he h1 h2 h3) hg ht
+  | _, _, _, _, _, _, .assignAggOp hk hl he hz, _, hg, ht =>
+    dec_assignAggOp hk hl he hz (fun h1 h2 h3 => MLAt.decomp he h1 h2 h3) hg ht
   | _, _, _, _, _, _, .memcpy hv hargs, _, hg, ht =>
     dec_copy hv hargs
       (fun h1 hf => MArgsAt.decomp hargs (pre := []) h1
@@ -1310,15 +1395,15 @@ theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' →
       (fun h1 h2 h3 => MRAt.decomp hr h1 h2 h3) hg ht
   | _, _, _, _, _, _, .fincDec hl h₁ h₂ hal hk, _, hg, ht =>
     dec_fincDec hl h₁ h₂ hal hk (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3) hg ht
-  | _, _, _, _, _, _, .callVoid (kf := kf) hcal hargs hq hsig hret hvo, _, hg, ht =>
-    dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret hvo)
-      (fun h0 h1 => by subst h0 h1; exact .call hcal hargs hsig (.inl ⟨hret, rfl, rfl, rfl⟩) hvo)
+  | _, _, _, _, _, _, .callVoid (kf := kf) hcal hargs hq hsig hret hvo hco, _, hg, ht =>
+    dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret hvo hco)
+      (fun h0 h1 => by subst h0 h1; exact .call hcal hargs hsig (.inl ⟨hret, rfl, rfl, rfl⟩) hvo hco)
       (fun h1 h2 h3 => MCalleeAt.decomp hcal h1 h2 h3)
       (fun _ h1 hf => MArgsAt.decomp hargs (pre := [kf]) h1
         (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht
-  | _, _, _, _, _, _, .callVal (kf := kf) hcal hargs hq hsig hret hvo, _, hg, ht =>
-    dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVal h₁ h₂ h₃ hsig hret hvo)
-      (fun h0 h1 => by subst h0 h1; exact .call hcal hargs hsig (.inr ⟨_, hret, rfl, rfl, rfl⟩) hvo)
+  | _, _, _, _, _, _, .callVal (kf := kf) hcal hargs hq hsig hret hvo hco, _, hg, ht =>
+    dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVal h₁ h₂ h₃ hsig hret hvo hco)
+      (fun h0 h1 => by subst h0 h1; exact .call hcal hargs hsig (.inr ⟨_, hret, rfl, rfl, rfl⟩) hvo hco)
       (fun h1 h2 h3 => MCalleeAt.decomp hcal h1 h2 h3)
       (fun _ h1 hf => MArgsAt.decomp hargs (pre := [kf]) h1
         (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht

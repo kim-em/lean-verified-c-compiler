@@ -45,7 +45,7 @@ def splitProgRev : Ast.Program := { splitProg with globals := #[xInternal, declI
 /-- The label `p`'s address word refers to, in the emitted unit. -/
 def wordLabel (P : Ast.Program) : String :=
   match Lower.unit Target.x86_64_linux P with
-  | .ok u => refLabel { unitTag := "u0", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (select (linearise u)) "x"
+  | .ok u => refLabel { debugLines := false, debugPrefixMap := [], unitTag := "u0", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (select (linearise u)) "x"
   | .error _ => "error"
 
 /-- The C semantics resolves `x` by the first entry. -/

@@ -59,7 +59,7 @@ theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E l
   obtain ⟨rfl, hkf⟩ := cfg_consD (by rw [hcode]; rfl) hns
   have hw : C.MInv m := hinv.sinv.1.1
   have hpos : ObjPos m := hinv.pos m rfl
-  have hstep := MidHAt.step (L := srcL ps) (A := a) hS.units.target hw hpos hH
+  have hstep := MidHAt.step (L := srcL ps) (A := a) hS.units.target hw hpos (hinv.novol m rfl) hH
   have hcfg : (cfg .skip K).1 = rest ++ tail₀ ++ tail := by simp [cfg, flatS, hkf]
   have hcfg2 : (cfg .skip K).2 = (cfg (.instr i₀) K).2 := rfl
   have hlt : meas .skip K < meas (.instr i₀) K := by simp [meas, stSize]
@@ -80,8 +80,8 @@ theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E l
           (Nat.le_refl _) hstk hdc
         rw [hcfg2]; exact hfull
       · exact .inl (.inl hb)
-    · exact .inl (.inl (silentBad_of_redWrong hK .refl hwr))
-  | instrUB _ _ hn => exact .inl (.inl (silentBad_of_redWrong hK .refl (hstep.2 hn)))
+    · exact .inl (.inl (silentBad_of_redWrong hK .refl (.inl hwr)))
+  | instrUB _ _ hn => exact .inl (.inl (silentBad_of_redWrong hK .refl (.inl (hstep.2 hn))))
   | call hc => cases hc <;> simp [Cfg.isCall] at hic
   | callUB hc => rw [hic] at hc; cases hc
   | vol hs => exact absurd (VolInstrStep.isVol hs) (by rw [hiv]; decide)

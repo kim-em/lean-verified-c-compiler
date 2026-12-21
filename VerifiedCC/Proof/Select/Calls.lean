@@ -111,7 +111,14 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
     exact .inl (.inl ⟨by omega, by omega⟩)
   have hB : B < 2 ^ 64 := by have := hwf.top.2.2; unfold C.Mem.addrBound at this; omega
   obtain ⟨ρ', he, hon⟩ := entry_ok (P := selUnits O gs) (FL := FL) (a := enter u (selFunc opt fn) fr B outSP ρ hp)
-    (stkR := stkReserved stk) rfl rfl hfl hB (show fr.size ≤ B by omega) hstk hro hx.params hin hb
+    (R := rsv FL (enter u (selFunc opt fn) fr B outSP ρ hp) stk) rfl rfl hfl hB (show fr.size ≤ B by omega)
+    (fun x h h1 h2 => by
+      simp only [enter] at h1 h2
+      simp only [rsv, ordReserved, accReserved, Bool.and_eq_true, Bool.or_eq_true] at h
+      rcases h with ⟨h | h, -⟩ | h
+      · exact h
+      · have := hstk x h; omega
+      · rw [hwf.volB_stack (by omega) (by omega)] at h; cases h) hro hx.params hin hb
   refine ⟨m', blk, hb, hblk, fun fa hfa => ?_⟩
   subst hfa
   have hon' : RegsOn (funcTemps fn) (ofFTemps (mergeT (entryTemps fn) FTemps.zero ρ')) ρ' :=
@@ -237,12 +244,12 @@ theorem call_ext {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {st
     {fa : Cfg.FAct} {dst : Option ATemp} {f : Callee} {sig : Sig} {args : List AExpr} {b : List Cfg.Inst}
     {fterm : Cfg.Term} {fstk : List Cfg.FFrame}
     (hB : Bnd gs opt FL k a code term stk m fa (.op (.call dst f sig args) :: b) fterm fstk) {ρs : Regs}
-    (hA : ARel gs opt FL fa { a with regs := ρs }) {s : C.Sym} {vs : List FVal} {wit : Nat}
+    (hA : ARel gs opt FL fa { a with regs := ρs }) {s : C.Sym} {vs : List FVal}
     (hres : Cfg.resolveCallee gs FL fa f = some s) (hvs : fa.evalList FL args = some vs)
     (hnone : Cfg.findDef gs s = none) (hunit : s.unit = none) (hx : Lc.ExtSigOK (gs.map (·.decls)) s.name sig)
     (hfd : ∀ d, dst = some d → sig.ret = some d.1) :
     Plus (Cfg.flatLTS gs FL) (.run fa (.op (.call dst f sig args) :: b) fterm fstk m)
-        [.extCall s.name (vs.map Cfg.FVal.abi) wit]
+        [.extCall s.name (vs.map Cfg.FVal.abi) (min (fa.sp + Flat.argWindow) FL.top)]
         (.wait (.pending fa dst sig.ret s.name b fterm :: fstk) m fa.sp fa.heap) ∧
       R gs O FL 0 (.wait (.pending { a with regs := ρs } (selDst sig.ret dst) (selRest opt (selInstr opt (.call dst f sig args) k).2 b fterm) term :: stk) m
         ({ a with regs := ρs } : Act).sp a.heap)
@@ -297,9 +304,9 @@ theorem call_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF 
       ∃ i s', Plus (Cfg.flatLTS gs FL) (.run fa (.op (.call dst f sig args) :: b) fterm fstk m) [] s' ∧
         RS gs O FL i .fault s') ∧
     (∀ u fn', Mx.findDef (selUnits O gs) s = some (u, fn') → argsFit fn'.params fn'.pflt (abiArgs ρs rs) = false → False) ∧
-    (Mx.findDef (selUnits O gs) s = none → s.unit = none → Lc.ExtSigOK (gs.map (·.decls)) s.name sig → ∀ wit,
+    (Mx.findDef (selUnits O gs) s = none → s.unit = none → Lc.ExtSigOK (gs.map (·.decls)) s.name sig →
       ∃ i s', Plus (Cfg.flatLTS gs FL) (.run fa (.op (.call dst f sig args) :: b) fterm fstk m)
-          [.extCall s.name (abiArgs ρs rs) wit] s' ∧
+          [.extCall s.name (abiArgs ρs rs) (min (({ a with regs := ρs } : Act).sp + Flat.argWindow) FL.top)] s' ∧
         RS gs O FL i (.wait (.pending { a with regs := ρs } (selDst sig.ret dst) (selRest opt (selInstr opt (.call dst f sig args) k).2 b fterm) term :: stk) m
           ({ a with regs := ρs } : Act).sp a.heap) s') := by
   have hsp : ({ a with regs := ρs } : Act).sp = fa.sp := hA.sp
@@ -320,10 +327,11 @@ theorem call_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF 
       argsFit_of_types fn.params 0
       (call_types hgs (findDef_mem hfd) (hsigs _ _ hfd) hok (evalList_types hvs))] at hfit
     cases hfit
-  · intro hnone hunit hx wit
+  · intro hnone hunit hx
     rw [hab]
-    have h := call_ext (O := O) (wit := wit) hB hA hres hvs (findDef_selNone hnone) hunit hx hfdst
-    exact ⟨_, _, h.1, h.2.rs⟩
+    have h := call_ext (O := O) hB hA hres hvs (findDef_selNone hnone) hunit hx hfdst
+    refine ⟨_, _, ?_, h.2.rs⟩
+    rw [hsp]; exact h.1
 
 theorem exec_call_stuck {P : List Mx.Unit} {R : Nat → Bool} {a : Act} {m : FMem} {f : SymRef} {rs : List Mx.Arg}
     {ret : Option (Bits × Bool × Option VReg)} : exec P FL R a m (.call f rs ret) = .stuck := rfl
@@ -347,7 +355,7 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       simp only [blockTemps, List.mem_append, List.mem_flatMap]
       exact .inl (.inr ⟨_, hib, by simpa [instTemps] using hp⟩))
   have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
-  simp only [instExtra, IR.Instr.sigOk, Cfg.isVol, Bool.not_false, and_true, Bool.and_eq_true] at hx
+  simp only [instExtra, IR.Instr.sigOk, Bool.and_eq_true] at hx
   obtain ⟨-, hok, hdst⟩ := hx
   have hfdst : ∀ d, dst = some d → sig.ret = some d.1 := by
     rintro d rfl; simpa using hdst
@@ -358,7 +366,7 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
   | direct g =>
     obtain ⟨⟨ia, rs, k₂⟩, hsa⟩ : ∃ x, selArgs (ET opt) args k = x := ⟨_, rfl⟩
     obtain ⟨ρs, he, hf, -, hh, -⟩ :=
-      selArgs_ok (P := selUnits O gs) (R := rsv a stk) (m := m) args k hB.act.on hargsT hvs
+      selArgs_ok (P := selUnits O gs) (R := rsv FL a stk) (m := m) args k hB.act.on hargsT hvs
     rw [hsa] at he hf hh
     have hA : ARel gs opt FL fa { a with regs := ρs } := hB.act.withRegs (hB.act.on.regs.frame hf)
     have hab := abiArgs_eq hh
@@ -376,7 +384,7 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       | none =>
         have hu := (hext (findDef_selNone hfd)).1
         rw [symOfRef_unit] at hu
-        exact ⟨_, _, Step.callExt (wit := 0) hu (hfdir.trans hfd)⟩
+        exact ⟨_, _, Step.callExt hu (hfdir.trans hfd)⟩
       | some p =>
         obtain ⟨u, fn'⟩ := p
         obtain ⟨fn, hfd', rfl⟩ := findDef_selFunc hfd
@@ -395,24 +403,26 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       cases hs with
       | exec h => rw [exec_call_stuck] at h; cases h
       | execWrong h => rw [exec_call_stuck] at h; cases h
+      | vol h => simp [vexec] at h
+      | volWrong h => simp [vexec] at h
       | callInt hfd hfr hfit hlo hblk hin => exact hInt _ _ _ _ (hfdir.symm.trans hfd) hfr hlo _ hblk hin
       | callFault hfd hfr hfit hlt => exact hFault _ _ _ (hfdir.symm.trans hfd) hfr hlt
       | callBad hfd hfit => exact (hBad _ _ (hfdir.symm.trans hfd) hfit).elim
-      | @callExt _ _ _ _ _ _ _ _ wit hint hnone =>
+      | @callExt _ _ _ _ _ _ _ _ hint hnone =>
         have := hExt (hfdir.symm.trans hnone) ((symOfRef_unit _ _).mpr hint)
-          (hext (findDef_selNone (hfdir.symm.trans hnone))).2 wit
+          (hext (findDef_selNone (hfdir.symm.trans hnone))).2
         rwa [symOfRef_name] at this
   | indirect p =>
     simp only [Cfg.resolveCallee, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hres
     obtain ⟨v, hv, ⟨s', _⟩, hfind, rfl⟩ := hres
     have hpT : ∀ q ∈ p.temps, q ∈ funcTemps fa.fn := fun q hq =>
       hT q (by simp only [IR.Instr.temps, List.mem_append, Callee.temps]; exact .inl (.inr hq))
-    have ht0 := toReg_ok (exprTile_on (opt := opt) (P := selUnits O gs) (R := rsv a stk) (m := m) hB.act.on hpT hv k)
+    have ht0 := toReg_ok (exprTile_on (opt := opt) (P := selUnits O gs) (R := rsv FL a stk) (m := m) hB.act.on hpT hv k)
     obtain ⟨⟨ip, rp, k₁⟩, ht⟩ : ∃ x, toReg (ET opt _ p k) = x := ⟨_, rfl⟩
     simp only [toRegT, ht] at ht0
     obtain ⟨ρ₁, he₁, hval, hf₁, hr₁, -⟩ := ht0
     obtain ⟨⟨ia, rs, k₂⟩, hsa⟩ : ∃ x, selArgs (ET opt) args k₁ = x := ⟨_, rfl⟩
-    obtain ⟨ρs, he₂, hf₂, -, hh, -⟩ := selArgs_ok (P := selUnits O gs) (R := rsv a stk) (m := m) args
+    obtain ⟨ρs, he₂, hf₂, -, hh, -⟩ := selArgs_ok (P := selUnits O gs) (R := rsv FL a stk) (m := m) args
       (a := { a with regs := ρ₁ }) k₁ (hB.act.on.withRegs (hB.act.on.regs.frame hf₁)) hargsT hvs
     rw [hsa] at he₂ hf₂ hh
     have hA : ARel gs opt FL fa { a with regs := ρs } :=
@@ -438,7 +448,7 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     · cases hfd : Mx.findDef (selUnits O gs) s' with
       | none =>
         obtain ⟨hu, hx⟩ := hext (findDef_selNone hfd)
-        exact ⟨_, _, Step.callIndExt (wit := 0) hsym hfd hu
+        exact ⟨_, _, Step.callIndExt hsym hfd hu
           (declFits_select hx hh (by rw [evalList_types hvs]; simpa using hok))⟩
       | some q =>
         obtain ⟨u, fn'⟩ := q
@@ -458,6 +468,8 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       cases hs with
       | exec h => rw [exec_callInd_stuck] at h; cases h
       | execWrong h => rw [exec_callInd_stuck] at h; cases h
+      | vol h => simp [vexec] at h
+      | volWrong h => simp [vexec] at h
       | callIndInt hsa' hfd hfr hfit hlo hblk hin =>
         rw [hsym] at hsa'; cases hsa'
         exact hInt _ _ _ _ hfd hfr hlo _ hblk hin
@@ -469,7 +481,7 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
         exact (hBad _ _ hfd hfit).elim
       | callIndExt hsa' hnone hu _ =>
         rw [hsym] at hsa'; cases hsa'
-        exact hExt hnone hu (hext (findDef_selNone hnone)).2 _
+        exact hExt hnone hu (hext (findDef_selNone hnone)).2
       | callIndWrong hw =>
         rcases hw with hw | ⟨sym, hsa', hnone, hu⟩ | ⟨sym, hsa', hnone, -, hfit⟩
         · rw [hsym] at hw; cases hw

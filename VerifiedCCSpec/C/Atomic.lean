@@ -394,8 +394,8 @@ def AtomicRedex (T : Target) : RExpr → Prop
 (`Step.atomicUBSome`, as `RedUB` for `Step.exprUBSome`). There are three
 cases. The first is a floating read-modify-write, not under `FENV_ACCESS ON`, where, after a successful nonvolatile load and
 forward conversion of the old value, with conflict-free operands, a result
-`FltArith` permits does not convert back to the object's type (a truncated value out of range, 6.3.1.4p1, or a NaN or
-an infinity, 4p2, to an integer type other than `_Bool`), whether or not another permitted result converts, as
+`FltArith` permits does not convert back to the object's type (a truncated value out of range, or a NaN or
+an infinity, 6.3.1.4p1, to an integer type other than `_Bool`), whether or not another permitted result converts, as
 `RedUB.fcompoundBack` has it for the non-atomic operator. It applies only to conversions of the slice
 (`FltCompoundInSlice`): one outside it has no result for any value, and
 the operation is stuck, not undefined. The second is a compare-exchange
@@ -433,7 +433,7 @@ inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
   /-- A compare-exchange whose `*expected`, read, and on failure written,
   through the non-volatile lvalue `expected`, touches an object defined
   `volatile` (`VolTouch`, at the bytes `Mem.Load` would resolve), as
-  `RedUB.volObj` has an ordinary access (C17 6.7.3p6): the generic
+  `RedUB.volObj` has an ordinary access (C17 6.7.3p7 (N1570's p6)): the generic
   function's `expected` is a `C *`, not a pointer to volatile
   (7.17.7.4p1). The object operand is not judged so: the generic
   functions take it as a `volatile A *` (7.17.7), so an object defined

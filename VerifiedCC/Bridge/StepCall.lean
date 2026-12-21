@@ -54,6 +54,42 @@ theorem stkLive_cons (fr : Cfg.Frame) (stk : List Cfg.Frame) :
     stkLive (fr :: stk) = (frameAct fr).live ++ stkLive stk := by
   simp [stkLive]
 
+/-- A function that makes a call out of the units may call out
+(`Cfg.Func.callsOut`): the callee is a pointer, or a symbol of external
+linkage, which is not the function itself (the units define that). -/
+theorem callsOut_of_ext {u : Nat} {fn : Func} {fa : FAct} {dst : Option ATemp} {g : Callee} {sig : Sig}
+    {args : List AExpr} {body : List Inst} {term : Term} {sym : C.Sym}
+    (hc : CodeAt gs u fn (.op (.call dst g sig args) :: body) term) (hu : fa.unit = u)
+    (hres : resolveCallee gs FL fa g = some sym) (hfd : findDef gs sym = none) (hsu : sym.unit = none) :
+    fn.callsOut = true := by
+  obtain ⟨hmem, l, blk, hlb, hsuf, -⟩ := hc
+  unfold Func.callsOut
+  rw [List.any_eq_true]
+  refine ⟨(l, blk), hlb, List.any_eq_true.2 ⟨_, hsuf.subset List.mem_cons_self, ?_⟩⟩
+  cases g with
+  | indirect p => rfl
+  | direct g' =>
+    simp only [resolveCallee, Option.some.injEq] at hres
+    subst hres
+    have hint : g'.internal = false := by
+      cases h : g'.internal
+      · rfl
+      · simp [symOfRef, h] at hsu
+    simp only [hint, Bool.not_false, Bool.true_and, bne_iff_ne, ne_eq]
+    rintro rfl
+    rw [hu] at hfd
+    unfold findDef at hfd
+    rw [List.find?_eq_none] at hfd
+    exact hfd _ hmem (by simp)
+
+/-- A pending call's activation has room for its argument window
+(`FrameLayout.WF.out`). -/
+theorem room_of_ext {ta : TA} {m : Mem} {ca : Cfg.Act} {fa : FAct} (ha : ActRel FL ta m ca fa)
+    (h : ca.fn.callsOut = true) : fa.Room := by
+  have hwf := ha.frame.2
+  rw [← ha.fn] at h hwf
+  exact hwf.out h
+
 /-- **An internal call**: the flat machine stores the arguments in the
 callee's frame, and the source's step to the callee is related. -/
 theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
@@ -64,7 +100,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
     {vs : List Val} {u : Nat} {fn : Func} {σ : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
     {eb : Cfg.Block} {sym : C.Sym} {fl : FrameLayout} {fvs : List FVal}
     (hev : evalList instrSem (ca.ctx gs) ca.temps args = some vs) (hsig : fn.sig = sig)
-    (hbp : BindParams fn (fun _ => none) m fn.params vs σ m' bs) (hent : fn.block fn.entry = some eb)
+    (hbp : BindParams fn u (fun _ => none) m fn.params vs σ m' bs) (hent : fn.block fn.entry = some eb)
     (hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m) none
       (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m'))
     (hfd : findDef gs sym = some (u, fn)) (hfr : FL.frame (symOfRef u fn.name) = some fl)
@@ -73,7 +109,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
       ∃ ta', Inv gs E FL m₀ ta' (.run ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap⟩ eb.body eb.term
           (.internal fa dst body term :: fstk) f')
         (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m') (log ++ []) := by
-  obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped, hheap⟩ := hI
+  obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped, hheap, hcalls, hroom⟩ := hI
   obtain ⟨-, -, hM, hsr, ha, hs, hfi⟩ := hrel
   have hmem := findDef_mem hfd
   have hfok := funcOk_of_mem hok hmem
@@ -94,7 +130,8 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
   -- The callee's frame is free.
   have hocc : Occ fn fl (frameBase fa.sp) ta m [] := by
     intro b blk x hb hal hx
-    rcases run_above hown ha hs hfits hnest b blk x hb hal hx with hout | hge
+    rcases run_above hown ha hs hfits hnest (fun _ h1 h2 => run_below_held hfits hnest h1 h2) b blk x hb hal hx
+      with hout | hge
     · unfold OutStack at hout; omega
     · omega
   obtain ⟨f', ta', hbind, hI', hext, hold, haddr', hmapeq, -, hnd, hL, hN, hσo⟩ :=
@@ -125,17 +162,19 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
     obtain ⟨-, -, -, -, -, x, hx, h1, h2⟩ := hN b blk hb hm
     rw [hx] at hta; cases hta
     omega
-  have hown' : StackOwn FL ta' m' ((Act.start u fn σ bs).live ++ stkLive (.internal dst body term ca :: stk)) := by
+  have hown' : StackOwn FL ta' m' ((Act.start u fn σ bs).live ++ stkLive (.internal dst body term ca :: stk))
+      (callsOf FL none fa.base fstk) := by
     intro b blk x hb hal hx
     cases hm : m.blocks b with
-    | none => exact .inr (List.mem_append_left _ (hN b blk hb hm).1)
+    | none => exact .inr (.inl (List.mem_append_left _ (hN b blk hb hm).1))
     | some blk₀ =>
       have := hold b blk₀ hm
       rw [hb] at this; cases this
       rw [hext.ta_eq b (by simp [hm])] at hx
-      rcases hown b blk x hm hal hx with h | h
+      rcases hown b blk x hm hal hx with h | h | h
       · exact .inl h
-      · exact .inr (List.mem_append_right _ (by rw [stkLive_cons]; exact h))
+      · exact .inr (.inl (List.mem_append_right _ (by rw [stkLive_cons]; exact h)))
+      · exact .inr (.inr h)
   have hro : Avoids ta' m' (readOnlyB gs FL) kindWritable := by
     intro b blk a i hb hal ho hw hta hi
     cases hm : m.blocks b with
@@ -147,36 +186,50 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
       rw [hb] at this; cases this
       rw [hext.ta_eq b (by simp [hm])] at hta
       exact hfi.readOnly b blk a i hm hal ho hw hta hi
-  have hcov : Covered ta' m' (Owned gs FL) := by
+  have hvol : VolAt ta' m' FL.volB := by
+    intro b blk a i hb hal ho hta hi hv
+    cases hm : m.blocks b with
+    | none =>
+      have := hnew b blk a hb hm hta
+      rw [hwf.volB_stack (by omega) (by omega)] at hv; cases hv
+    | some blk₀ =>
+      have := hold b blk₀ hm
+      rw [hb] at this; cases this
+      rw [hext.ta_eq b (by simp [hm])] at hta
+      exact hfi.vol b blk a i hm hal ho hta hi hv
+  have hcov : Covered ta' m' (OwnedStk gs FL) := by
     intro b blk a hb hal hadd hta i hi
     cases hm : m.blocks b with
     | none =>
       have := hnew b blk a hb hm hta
-      exact .inl ⟨by omega, by omega⟩
+      exact .inr ⟨by omega, by omega⟩
     | some blk₀ =>
       have := hold b blk₀ hm
       rw [hb] at this; cases this
       rw [hext.ta_eq b (by simp [hm])] at hta
       exact hfi.covered b blk a hm hal hadd hta i hi
+  have hheap' : HeapInv gs FL ta' m' fa.heap := hheap.step fun b blk hb hal => by
+    change m'.blocks b = some blk at hb
+    cases hm : m.blocks b with
+    | none =>
+      obtain ⟨-, -, hown, -⟩ := hN b blk hb hm
+      exact .inr ⟨by rw [hown]; nofun, fun y hy => hnew b blk y hb hm hy⟩
+    | some blk₀ =>
+      have := hold b blk₀ hm
+      rw [hb] at this; cases this
+      exact .inl ⟨blk, hm, hal, rfl, rfl, rfl, hext.ta_eq b (by simp [hm]), id⟩
   exact
     { reach := reach_step ⟨tr, hreach⟩ hstep
       rel := ⟨rfl, rfl, hI', hsr.ext hext, hact, hstk,
-        ⟨run_avoids h16.2 hown' hact hstk hfits' hnest', hro, hcov⟩⟩
+        ⟨run_avoids h16.2 hown' hact hstk hfits' hnest' (accReserved_heap (a := ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap⟩) hheap' hfits' hnest' hroom), hro, hcov, hvol⟩⟩
       geo := ⟨hfits', hnest'⟩
       own := hown'
       fn := funInv_adds hfun hext hold fun b blk hb hm => (hN b blk hb hm).2.1
       code := ⟨⟨hmem, fn.entry, eb, lookup_mem' hent, List.suffix_refl _, rfl⟩, code_rest hcode, hstkc⟩
       mapped := fun x h1 h2 => by rw [show fmemOf _ = f' from rfl, hmapeq x]; exact hmapped x h1 h2
-      heap := hheap.step fun b blk hb hal => by
-        change m'.blocks b = some blk at hb
-        cases hm : m.blocks b with
-        | none =>
-          obtain ⟨-, -, hown, -⟩ := hN b blk hb hm
-          exact .inr ⟨by rw [hown]; nofun, fun y hy => hnew b blk y hb hm hy⟩
-        | some blk₀ =>
-          have := hold b blk₀ hm
-          rw [hb] at this; cases this
-          exact .inl ⟨blk, hm, hal, rfl, rfl, rfl, hext.ta_eq b (by simp [hm])⟩ }
+      heap := hheap'
+      calls := by show activeCalls _ = _; simp only [List.append_nil]; exact hcalls
+      room := hroom }
 
 /-- **An external call**: the source passes the flat machine's ABI
 values, and its step to the environment is related. -/
@@ -186,7 +239,7 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     (hI : Inv gs E FL m₀ ta (.run fa (.op (.call dst g sig args) :: body) term fstk f)
       (.run (.op (.call dst g sig args) :: body) term ca stk m) log)
     {p : Ptr} {vs : List Val} {b : BlockId} {blk : C.Block} {sym : String} {m₁ : Mem} {abis : List AbiVal}
-    {fvs : List FVal} {wit : Nat}
+    {fvs : List FVal} (hroom' : fa.Room)
     (hc : calleeVal instrSem (ca.ctx gs) ca.temps g = some (.ptr p))
     (hev : evalList instrSem (ca.ctx gs) ca.temps args = some vs)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive)
@@ -194,8 +247,8 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     (hT : ToAbiList m ((args.map (·.1)).zip vs) m₁ abis) (hfev : fa.evalList FL args = some fvs) :
     ∃ s', Rel gs E FL m₀ 0 (.wait (.pending fa dst sig.ret sym body term :: fstk) f fa.sp fa.heap) s' ∧
       Plus (Cfg.lts gs E) (.run (.op (.call dst g sig args) :: body) term ca stk m, log)
-        [.extCall sym (fvs.map FVal.abi) wit] s' := by
-  obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped, hheap⟩ := hI
+        [.extCall sym (fvs.map FVal.abi) (outWit FL fa.sp)] s' := by
+  obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped, hheap, hcalls, hroom⟩ := hI
   obtain ⟨-, -, hM, hsr, ha, hs, hfi⟩ := hrel
   obtain ⟨fvs', hfev', hlr, hlen⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
   have hfev'' : fa.evalList FL args = some fvs' := hfev'
@@ -210,7 +263,7 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     simp only [List.length_zip, List.length_map] at this
     simp only [List.length_map, ← this, hlen, Nat.min_self]
   have hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m)
-      (some (.extCall sym (fvs.map FVal.abi) wit))
+      (some (.extCall sym (fvs.map FVal.abi) (outWit FL fa.sp)))
       (.wait (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk) m₂') :=
     Step.call (CallStep.external hc hev hn hb hal hk hx hT' hlen' hX)
   have hstk : StackRel FL ta m₂' (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk)
@@ -219,19 +272,29 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
       (body := body) (term := term) (ha.keeps he hk') (hs.keeps he hk')
     rwa [Sig.abiRet_ty] at h
   have hnest' : Nested FL (.pending fa dst sig.ret sym body term :: fstk) := ⟨hfits, hnest⟩
-  have hown' : StackOwn FL ta m₂' (stkLive (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk)) := by
-    rw [stkLive_cons]; exact stackOwn_grow hown hg
+  have hown' : StackOwn FL ta m₂' (stkLive (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk))
+      (callsOf FL (some (outWit FL fa.sp)) fa.base fstk) := by
+    rw [stkLive_cons]
+    exact (stackOwn_grow hown hg).weaken (callsOf_out_sub (fits_stackLo hfits) hwf.top.1)
   refine ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
   exact
     { reach := reach_step ⟨tr, hreach⟩ hstep
-      rel := ⟨hI₂, hsr.ext he, hstk, ⟨wait_avoids hwf.stackLo.2 hown' hstk hnest',
-        hfi.readOnly.keeps hk' fun _ _ => rfl, hfi.covered.grow hg⟩⟩
+      rel := ⟨hI₂, hsr.ext he, hstk, ⟨wait_avoids hwf.stackLo.2 hown' hstk hnest'
+          (fun _ hy => envReserved_free hnest' ⟨hroom', hroom⟩ hy),
+        hfi.readOnly.keeps hk' fun _ _ => rfl, hfi.covered.grow hg, VolAt.keeps hfi.vol hk' fun _ _ => rfl⟩⟩
       geo := ⟨Nat.le_refl _, hnest'⟩
       own := hown'
       fn := funInv_grow hfun hg
       code := ⟨code_rest hcode, hstkc⟩
       mapped := hmapped
-      heap := hheap.keeps hk' }
+      heap := hheap.keeps hk'
+      calls := by
+        change activeCalls (log ++ [Event.extCall sym (List.map FVal.abi fvs) (outWit FL fa.sp)]) = _
+        rw [activeCalls_snoc, show activeCalls log = _ from hcalls]
+        show ActiveCall.next (callsOf FL none fa.base fstk) _ = callsOf FL (some (outWit FL fa.sp)) fa.base fstk
+        rw [callsOf_setOut none (some (outWit FL fa.sp)) fa.base fstk]
+        cases callsOf FL none fa.base fstk <;> rfl
+      room := ⟨⟨hroom', hroom⟩, fun _ _ _ _ _ h => by cases h⟩ }
 
 end VerifiedCC.Bridge.CallStep
 
@@ -305,8 +368,9 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
             rw [hres] at h1; cases h1
             rw [hfev'] at h5; cases h5
             rw [hname]
-            exact .inr (ext_sim hwf hI hc hev hn hb hal hk hx hT hfev')
-        | callWrong hno => exact absurd ⟨_, _, .external (w := 0) hres hfd hu (by rw [hname]; exact hx) hfev'⟩ hno
+            have hco := callsOut_of_ext hI.code.1 ha.unit hres hfd hu
+            exact .inr (ext_sim hwf hI (room_of_ext ha hco) hc hev hn hb hal hk hx hT hfev')
+        | callWrong hno => exact absurd ⟨_, _, .external hres hfd hu (by rw [hname]; exact hx) hfev'⟩ hno
         | instr h => simp [FAct.instr] at h
         | instrWrong h _ => exact absurd rfl (h _ _ _ _)
         | vol hv _ => cases hv

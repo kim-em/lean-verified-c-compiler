@@ -32,7 +32,8 @@ So the size of every instruction is the encoder's, fixed before the link
 **Names.** An external symbol keeps its name; an internal-linkage one is
 qualified by the unit's tag (`symLabel`), and the local labels of each
 function are `.Lv<tag>_<function>_<suffix>`: its blocks' (`blockLabel`),
-its trampolines' (`trampLabel`), its end (`endLabel`) and, in a PIC
+its trampolines' (`trampLabel`), its volatile accesses' (`volLabel`,
+`v<block>v<position>`), its end (`endLabel`) and, in a PIC
 compile and with external linkage, its alias (`aliasLabel`), so these
 `.Lv` labels are distinct across a link whenever the tags are
 (docs/design/LINKING.md). For all the units' labels, see `uLabels_cross`;
@@ -73,6 +74,13 @@ def symLabel (o : Opts) (g : SymRef) : String :=
 /-- The local label of block `l` of function number `fi`. -/
 def blockLabel (o : Opts) (fi : Nat) (l : IR.Label) : String :=
   s!".Lv{encTag o.unitTag}_{fi}_{l}"
+
+/-- The local label of instruction `j` of block `l` of function `fi`, a
+volatile access: just before its access instruction (`SCtx.instrAt`), the
+label of its entry in the unit's table of volatile accesses
+(`Link.Component.vols`, `Emit.unitVols`). -/
+def volLabel (o : Opts) (fi : Nat) (l : IR.Label) (j : Nat) : String :=
+  s!".Lv{encTag o.unitTag}_{fi}_v{l}v{j}"
 
 /-- The local label of the trampoline `n` of function `fi` (an edge with
 arguments of a conditional branch). -/
@@ -468,6 +476,33 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
   | .fsetcc f op d a b => c.ldV .rcx b ++ c.ldV .rax a ++ fsetccCore f op ++ c.stV d .rax
   -- The truth value: `a != +0.0`.
   | .ftest f d a => ldImm .rcx 0 ++ c.ldV .rax a ++ fsetccCore f .ne ++ c.stV d .rax
+  -- Volatile accesses: `mov`'s and `store`'s sequences. The volatile
+  -- access, of exactly its width, is the load's read of `a` and the
+  -- store's final write of `a`; a store's memory source is an ordinary
+  -- read before it, and the homes' reads and writes are ordinary.
+  | .vload w d a => c.ldOp w .rax (.mem a) ++ zext w .rax ++ c.stV d .rax
+  | .vstore w a s => c.ldOp w .rax s ++ c.addr a ++ storeAt w
+
+/-- The code of instruction `j` of block `l`: `SCtx.instr`'s, with, for
+a volatile access, its label (`volLabel`) just before the access
+instruction (the load's read, the store's final write). -/
+def SCtx.instrAt (c : SCtx) (l : IR.Label) (j : Nat) : Mx.Instr → Code
+  | .vload w d a => c.addr a ++ .label (volLabel c.o c.fi l j) :: loadAt w .rax ++ zext w .rax ++ c.stV d .rax
+  | .vstore w a s => c.ldOp w .rax s ++ c.addr a ++ .label (volLabel c.o c.fi l j) :: storeAt w
+  | i => c.instr i
+
+/-- The code of the instructions `is` of block `l`, the first numbered
+`j` (a `flatMap` over `zipIdx`, both tail-recursive in the compiled
+code, so a long block does not deepen the host stack;
+`SCtx.bodyFrom_cons` is its recursion equation). -/
+def SCtx.bodyFrom (c : SCtx) (l : IR.Label) (j : Nat) (is : List Mx.Instr) : Code :=
+  (is.zipIdx j).flatMap fun p => c.instrAt l p.2 p.1
+
+@[simp] theorem SCtx.bodyFrom_nil (c : SCtx) (l : IR.Label) (j : Nat) : c.bodyFrom l j [] = [] := rfl
+
+theorem SCtx.bodyFrom_cons (c : SCtx) (l : IR.Label) (j : Nat) (i : Mx.Instr) (is : List Mx.Instr) :
+    c.bodyFrom l j (i :: is) = c.instrAt l j i ++ c.bodyFrom l (j + 1) is := by
+  simp [SCtx.bodyFrom, List.zipIdx_cons]
 
 /-- Jump to label `l`. -/
 def jumpTo (l : Kraken.Label) : Code := [leaLabel .r11 l, i64 (w := .W64) (.jmp (.reg (r64 .r11)) false)]

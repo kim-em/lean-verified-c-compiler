@@ -52,8 +52,8 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
     {stk' stk : List Frame} {m : FMem} (hs : Same a' a) (hfn : a'.fn = func a.fn) (hok : a.fn.Ok)
     (hrg : Agree a.fn a'.regs a.regs) (hpos : Pos a.fn code term l b) (hstk : StkRel stk' stk)
     (hal : code = [] ∨ ∃ i r, code = i :: r ∧ isSelf i = false)
-    {lb : Option C.Event} {s1 : State} (hst : Step P FL (.below FL) (.run a code term stk m) lb s1) :
-    ∃ l' t1, Step (P.map Destruct.unit) FL (.below FL) (.run a' (dropSelf code ++ tailF a.fn term) (dT a.fn l term) stk' m) l' t1 := by
+    {lb : Option C.Event} {s1 : State} (hst : Step P FL (.windows FL) (.run a code term stk m) lb s1) :
+    ∃ l' t1, Step (P.map Destruct.unit) FL (.windows FL) (.run a' (dropSelf code ++ tailF a.fn term) (dT a.fn l term) stk' m) l' t1 := by
   rcases hal with rfl | ⟨i, r, rfl, hi⟩
   · -- The terminator.
     simp only [dropSelf, List.filter_nil, List.nil_append]
@@ -72,11 +72,11 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
       rw [tailF_ne_jmp a.fn (by intro e h; cases h), dT_br]
       have hy : ∀ v ∈ y.vregs, v ≠ scratch a.fn := fun v hv => hpos.treg (by simp [Mx.Term.vregs, hv])
       have hx : a'.regs x = a.regs x := hpos.tuses hrg x (by simp [Mx.Term.uses])
-      have hR : (fun z => a'.reserved z || stkReserved stk' z) = (fun z => a.reserved z || stkReserved stk z) := by
-        rw [hs.reserved, stkReserved_rel hstk]
+      have hR : (ordReserved FL a' stk') = (ordReserved FL a stk) := by
+        rw [ordReserved_rel hs hstk]
       cases hst with
       | @br _ _ _ _ _ _ _ _ _ v ρ bt h1 h2 =>
-        have h1' : readOp FL (fun z => a'.reserved z || stkReserved stk' z) a' m w y = .ok v := by
+        have h1' : readOp FL (ordReserved FL a' stk') a' m w y = .ok v := by
           rw [hR, readOp_agree FL hs hrg _ m w y hy]; exact h1
         have hedge : ∀ j, j < 2 → ∃ ρ' b', takeEdge a' (if (emF a.fn (brEdge j e₁ e₂)).isEmpty
             then ⟨(brEdge j e₁ e₂).target, []⟩ else ⟨splitLabel (splitBase a.fn) l j, []⟩) = some (ρ', b') := by
@@ -112,25 +112,27 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
             refine ⟨_, _, Step.retInt (by rw [hs.sp, hs.base]; exact h1) (ρ := ρ') ?_⟩
             rw [hsus.eret]; exact h2'
       | retOut h0 h1 h2 h3 =>
-        have := Step.retOut (P := P.map Destruct.unit) (FL := FL) (O := .below FL) (a := a') (v := v) (stk := stk') (m := m)
+        have := Step.retOut (P := P.map Destruct.unit) (FL := FL) (O := .windows FL) (a := a') (v := v) (stk := stk') (m := m)
           ((notInternal_rel hstk).mpr h0) (by rw [hs.sig]; exact h1) (by rw [hs.sp, hs.base]; exact h2)
-          (by rw [SnapAt, stkReserved_rel hstk, hs.outSP, hs.heap]; exact h3)
+          (by rw [snapAt_rel hstk, hs.outSP, hs.heap]; exact h3)
         exact ⟨_, _, this⟩
       | @retOutMissing _ _ y _ _ _ _ h0 h1 h2 h3 =>
         exact ⟨_, _, Step.retOutMissing (y := y) ((notInternal_rel hstk).mpr h0) (by rw [hs.sig]; exact h1)
-          (by rw [hs.sp, hs.base]; exact h2) (by rw [SnapAt, stkReserved_rel hstk, hs.outSP, hs.heap]; exact h3)⟩
+          (by rw [hs.sp, hs.base]; exact h2) (by rw [snapAt_rel hstk, hs.outSP, hs.heap]; exact h3)⟩
     | trap =>
       rw [tailF_ne_jmp a.fn (by intro e h; cases h), dT_trap]
       exact ⟨_, _, Step.trap⟩
   · -- An instruction.
     rw [dropSelf_cons_false hi, List.cons_append]
-    have hR : (fun z => a'.reserved z || stkReserved stk' z) = (fun z => a.reserved z || stkReserved stk z) := by
-      rw [hs.reserved, stkReserved_rel hstk]
+    have hR : (ordReserved FL a' stk') = (ordReserved FL a stk) := by
+      rw [ordReserved_rel hs hstk]
+    have hV : (accReserved FL a' stk') = (accReserved FL a stk) := by
+      rw [accReserved_rel hs hstk]
     cases hst with
     | exec h =>
-      have hrel := exec_agree P FL (R := fun x => a.reserved x || stkReserved stk x) hs m (hpos.uses hrg)
+      have hrel := exec_agree P FL (R := ordReserved FL a stk) hs m (hpos.uses hrg)
       rw [h] at hrel
-      cases ht : exec P FL (fun x => a.reserved x || stkReserved stk x) a' m i with
+      cases ht : exec P FL (ordReserved FL a stk) a' m i with
       | ok p =>
         rcases p with ⟨ρ', m''⟩
         refine ⟨_, _, Step.exec (ρ := ρ') (m' := m'') ?_⟩
@@ -138,12 +140,31 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
       | wrong => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
     | execWrong h =>
-      have hrel := exec_agree P FL (R := fun x => a.reserved x || stkReserved stk x) hs m (hpos.uses hrg)
+      have hrel := exec_agree P FL (R := ordReserved FL a stk) hs m (hpos.uses hrg)
       rw [h] at hrel
-      cases ht : exec P FL (fun x => a.reserved x || stkReserved stk x) a' m i with
+      cases ht : exec P FL (ordReserved FL a stk) a' m i with
       | wrong =>
         refine ⟨_, _, Step.execWrong ?_⟩
         rw [exec_unit, hR]; exact ht
+      | ok p => rw [ht] at hrel; exact (hrel : False).elim
+      | stuck => rw [ht] at hrel; exact (hrel : False).elim
+    | vol h =>
+      have hrel := vexec_agree P FL (R := accReserved FL a stk) (Ro := ordReserved FL a stk) hs m (hpos.uses hrg)
+      rw [h] at hrel
+      cases ht : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a' m i with
+      | ok p =>
+        rcases p with ⟨ev', ρ', m''⟩
+        refine ⟨_, _, Step.vol (ev := ev') (ρ := ρ') (m' := m'') ?_⟩
+        rw [vexec_unit, hV, hR]; exact ht
+      | wrong => rw [ht] at hrel; exact (hrel : False).elim
+      | stuck => rw [ht] at hrel; exact (hrel : False).elim
+    | volWrong h =>
+      have hrel := vexec_agree P FL (R := accReserved FL a stk) (Ro := ordReserved FL a stk) hs m (hpos.uses hrg)
+      rw [h] at hrel
+      cases ht : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a' m i with
+      | wrong =>
+        refine ⟨_, _, Step.volWrong ?_⟩
+        rw [vexec_unit, hV, hR]; exact ht
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
     | callInt h1 h2 h3 h4 h5 h6 =>
@@ -158,7 +179,7 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
       have habi := call_args hpos hrg
       exact ⟨_, _, Step.callBad (findDirect_fwd P (by rw [hs.unit]; exact h1)) (by rw [habi]; exact h3)⟩
     | callExt h0 h1 =>
-      exact ⟨_, _, Step.callExt (wit := 0) h0 (by rw [findDirect_unit, hs.unit, h1]; rfl)⟩
+      exact ⟨_, _, Step.callExt h0 (by rw [findDirect_unit, hs.unit, h1]; rfl)⟩
     | callIndInt h0 h1 h2 h3 h4 h5 h6 =>
       have habi := callInd_args hpos hrg
       exact ⟨_, _, Step.callIndInt (by rw [symAt_unit, callInd_target hpos hrg]; exact h0) (findDef_fwd P h1) h2
@@ -172,7 +193,7 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
       exact ⟨_, _, Step.callIndBad (by rw [symAt_unit, callInd_target hpos hrg]; exact h0) (findDef_fwd P h1)
         (by rw [habi]; exact h3)⟩
     | callIndExt h0 h1 h2 h3 =>
-      exact ⟨_, _, Step.callIndExt (wit := 0) (by rw [symAt_unit, callInd_target hpos hrg]; exact h0)
+      exact ⟨_, _, Step.callIndExt (by rw [symAt_unit, callInd_target hpos hrg]; exact h0)
         (by rw [findDef_unit, h1]; rfl) h2 (by rw [declFits_unit]; exact h3)⟩
     | callIndWrong h =>
       refine ⟨_, _, Step.callIndWrong ?_⟩
@@ -182,8 +203,8 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
 /-- **In a waiting state, the destructed units step where the original
 does.** -/
 theorem fwd_wait {stk' stk : List Frame} {m : FMem} {sp : Nat} {h : Bridge.Flat.Heap} (hstk : StkRel stk' stk)
-    {lb : Option C.Event} {s1 : State} (hst : Step P FL (.below FL) (.wait stk m sp h) lb s1) :
-    ∃ l' t1, Step (P.map Destruct.unit) FL (.below FL) (.wait stk' m sp h) l' t1 := by
+    {lb : Option C.Event} {s1 : State} (hst : Step P FL (.windows FL) (.wait stk m sp h) lb s1) :
+    ∃ l' t1, Step (P.map Destruct.unit) FL (.windows FL) (.wait stk' m sp h) l' t1 := by
   cases hst with
   | extRet h1 h2 h3 =>
     have h2' := h2
@@ -195,10 +216,10 @@ theorem fwd_wait {stk' stk : List Frame} {m : FMem} {sp : Nat} {h : Bridge.Flat.
         obtain ⟨ρ', h3'⟩ := resultIn_fwd (c' := _) h3
         exact ⟨_, _, Step.extRet (by rw [hs.eret]; exact h1) h2' (by rw [hs.eret]; exact h3')⟩
   | callIn h1 h2 h3 h4 h5 h6 h7 h8 =>
-    exact ⟨_, _, Step.callIn (lo := 0) (wit := 0) (by rw [envResp_rel FL P hstk]; exact h1) (findByAddr_fwd P FL h2) h3 h4
+    exact ⟨_, _, Step.callIn (by rw [envResp_rel FL P hstk]; exact h1) (findByAddr_fwd P FL h2) h3 h4
       (by rw [EnvSP_rel FL hstk]; exact h5) h6 (entry_fwd h7) h8⟩
   | callInFault h1 h2 h3 h4 h5 h6 =>
-    exact ⟨_, _, Step.callInFault (lo := 0) (wit := 0) (by rw [envResp_rel FL P hstk]; exact h1) (findByAddr_fwd P FL h2) h3 h4
+    exact ⟨_, _, Step.callInFault (by rw [envResp_rel FL P hstk]; exact h1) (findByAddr_fwd P FL h2) h3 h4
       (by rw [EnvSP_rel FL hstk]; exact h5) h6⟩
   | @exit _ _ _ _ st _ _ h1 => exact ⟨_, _, Step.exit (s := st) (by rw [envResp_rel FL P hstk]; exact h1)⟩
   | abort h1 => exact ⟨_, _, Step.abort (by rw [envResp_rel FL P hstk]; exact h1)⟩
@@ -215,7 +236,7 @@ theorem fwd_wait {stk' stk : List Frame} {m : FMem} {sp : Nat} {h : Bridge.Flat.
 /-- During an edge, the destructed units step. -/
 theorem fwd_edge {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {e : Edge} {k : Nat} {stk' stk : List Frame}
     {m : FMem} (hfn : a'.fn = func a.fn) (hok : a.fn.Ok) (hpos : Pos a.fn [] term l b) (htk : Takes FL a stk m term e) :
-    ∃ l' t1, Step (P.map Destruct.unit) FL (.below FL) (.run a' ((emF a.fn e).drop k) (.jmp ⟨e.target, []⟩) stk' m) l' t1 := by
+    ∃ l' t1, Step (P.map Destruct.unit) FL (.windows FL) (.run a' ((emF a.fn e).drop k) (.jmp ⟨e.target, []⟩) stk' m) l' t1 := by
   rcases Nat.lt_or_ge k (seqF a.fn e).length with hlt | hge
   · rw [emF_drop hlt]
     exact ⟨_, _, Step.exec (exec_mv _ FL _ a' m _ _)⟩

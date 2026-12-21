@@ -888,23 +888,6 @@ theorem store_sound (t : Sty) : RuleSound (.store t .addr .expr) none (storeCode
     exact ⟨ρ, he, trivial⟩
   · cases hm
 
-/-- A volatile access's rule (volatile part (c)): its flat step is not
-`Cfg.FAct.instr`'s (`Cfg.FAct.vinstr`), so `InstrSound` asks nothing of
-it. Selection's premise (`Backend.X64.Select.instExtra`) refuses a volatile
-access until its tile makes the event (docs/TARGET-SEMANTICS.md,
-*Volatile accesses*). -/
-theorem vload_sound (t : Sty) : RuleSound (.vload t .addr) none (loadCode t) := by
-  refine ⟨exprSound_of_instr rfl _ _, ?_⟩
-  intro i m hm hacc hleg k os hs P FL R fa act mem h hh temps mem' hi
-  cases i <;> simp only [Pat.matchI, reduceCtorEq] at hm
-  simp [Cfg.FAct.instr] at hi
-
-theorem vstore_sound (t : Sty) : RuleSound (.vstore t .addr .expr) none (storeCode t) := by
-  refine ⟨exprSound_of_instr rfl _ _, ?_⟩
-  intro i m hm hacc hleg k os hs P FL R fa act mem h hh temps mem' hi
-  cases i <;> simp only [Pat.matchI, reduceCtorEq] at hm
-  simp [Cfg.FAct.instr] at hi
-
 theorem init_sound (t : Sty) : RuleSound (.init t .addr .expr) none (storeCode t) := by
   refine ⟨exprSound_of_instr rfl _ _, ?_⟩
   intro i m hm hacc hleg k os hs P FL R fa act mem h hh temps mem' hi
@@ -1245,8 +1228,8 @@ theorem itof_sound (w : Bits) (s : Bool) (f : C.FFmt) : RuleSound (.itof w s f .
 `ftruth`, C17 6.3.1.2p1) is undefined (`.wrong`) exactly where the flat
 conversion is:
 when the value truncated toward zero is out of the integer type's range,
-and for a NaN or an infinity (C17 6.3.1.4p1, and 4p2 for the non-finite
-values; ordinary C, not Annex F.4).
+and for a NaN or an infinity (C17 6.3.1.4p1: no integral part that can
+be represented; ordinary C, not Annex F.4).
 The rule is required to run only where the source evaluates, so the
 conversion is in range here. -/
 theorem ftoi_sound (f : C.FFmt) (w : Bits) (s : Bool) : RuleSound (.ftoi f w s .reg) none (ftoiCode f w s) := by

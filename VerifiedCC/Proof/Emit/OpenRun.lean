@@ -14,8 +14,8 @@ import VerifiedCC.Proof.Emit.Correct
 when the program counter is in our code and not the innermost call in's
 return address. Those steps are labelled by their data accesses
 (`Open.memLabel`): none, or a memory event (`Quiet`), which the boundary
-relation of the emission proof matches to no source event, as it has no
-volatile range (`quiet_lblBy`). This file states the open-process runs
+relation of the emission proof matches to no source event when it has no
+volatile range (`quiet_lblBy`, `Placed.quietVol`). This file states the open-process runs
 (`OReach`), lifts placed straight-line code to them (`oreach_of_seqWp`,
 `oreach_jump`), and turns a run whose end states complete a source step
 into the `Ev` of `Correct.lean` (`ev_of_oreach`).
@@ -58,8 +58,10 @@ theorem quiet_lblBy {X : Abi.Ctx} (hX : X.volRanges = []) : ∀ {l : Option Abi.
   | some (.mem x accs), _ => .mem (accsMatch_nil hX x accs)
 
 /-- The emission proof's relation matches every quiet label to the empty
-block. -/
-theorem ECtx.quiet {E : ECtx} {l : Option Abi.X64Event} (h : Quiet l) : LblBy E.EM l [] := quiet_lblBy rfl h
+block, when its context has no volatile range (`Placed.quietVol`, issue
+#998). -/
+theorem ECtx.quiet {E : ECtx} (hX : E.X.volRanges = []) {l : Option Abi.X64Event} (h : Quiet l) :
+    LblBy E.EM l [] := quiet_lblBy hX h
 
 /-- Runs of the open process from a running state with the boundary's
 `ctl` and heap `h` fixed: every step is quiet, to the permitted fault or

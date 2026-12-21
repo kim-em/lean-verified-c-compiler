@@ -107,7 +107,7 @@ theorem objPos_readOK {m m' : Mem} {a v} (h : ReadOK m a v m') (hp : ObjPos m) :
   obtain ⟨_, _, _, _, _, h2, _, h4⟩ := h
   exact objPos_exposeClosure h4 (objPos_exposeFrags h2 hp)
 
-theorem objPos_alloc {m : Mem} (hp : ObjPos m) {n al v k o} {rl : Bool} (hn : 0 < n) : ObjPos (m.alloc n al v k o rl).1 := by
+theorem objPos_alloc {m : Mem} (hp : ObjPos m) {n al ty v k o} {rl : Bool} (hn : 0 < n) : ObjPos (m.alloc n al ty v k o rl).1 := by
   intro b blk hb hal hob
   rw [alloc_blocks] at hb
   split at hb
@@ -204,6 +204,9 @@ structure DefOKAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionB
   /-- `Lc` reads its parameters from the ABI as C reads them: marked where
   the type the caller passes is a pointer to a function (`abiOf`). -/
   marks : fn.abiParams = abiOfs (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2))
+  /-- Its parameters have no volatile part (`objsNoVol_of_lower`), so binding
+  them keeps `InvAt.novol` (`noVolMem_bindParams`). -/
+  novol : ∀ p ∈ body.params.toList, ∀ n, C.volRanges Target.x86_64_linux P.composites n p.var.type = []
 
 /-- `DefOKAt` without the floats slice. -/
 abbrev DefOK := DefOKAt false
@@ -386,17 +389,114 @@ theorem _root_.VerifiedCC.C.Mem.MemEq.envBadOps {A} {mC mL : C.Mem} (hm : MemEq 
 
 theorem memEq_withExt (m : C.Mem) (d) : MemEq (m.withExt d) m := rfl
 
+/-- **Every step of the C semantics keeps the function blocks**
+(`FunBlocks`), from a state satisfying the slice's invariant and with no
+entry into a variadic definition (`hnv`). -/
+theorem funBlocks_step
+    (hnv : ∀ {u sym d body}, (srcL ps).funDefIn u sym = some (d, body) → d.type.variadic = false)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :
+    ∀ m, memOf s' = some m → FunBlocks (srcL ps) m := by
+  have hp : ∀ m, memOf s = some m → FunBlocks (srcL ps) m := hinv.funs
+  intro m' hm'
+  cases h with
+  | nullEnd => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
+  | block hal => cases hm'; exact funBlocks_allocLocals hal (hp _ rfl)
+  | initZero _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
+  | initString _ _ _ _ _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
+  | initZeroBF _ _ hw => cases hm'; exact funBlocks_bfWrite hw (hp _ rfl)
+  | initBFV _ _ hw => cases hm'; exact funBlocks_bfWrite hw (hp _ rfl)
+  | initBFIndet _ _ _ hw => cases hm'; exact funBlocks_bfWrite hw (hp _ rfl)
+  | initZeroVol _ _ _ _ hb _ _ _ hr => cases hm'; exact funBlocks_reveal hr (funBlocks_setBytes (hp _ rfl) hb _ _)
+  | initAgg _ _ _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
+  | breakS => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
+  | continueS => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
+  | exprStep _ _ hr => cases hm'; exact funBlocks_red hr (hp _ rfl)
+  | vol _ hpl hv =>
+    -- No volatile access in the slice (`GR.not_volStep`).
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
+  | volRMW _ hpl hv =>
+    -- Nor a volatile read-modify-write (`GR.not_volRMW`).
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
+  | atomic _ hpl _ ha =>
+    -- No atomic operation in the slice (`GR.not_atomicStep`).
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+  | atomicVol _ hpl hv =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+  | call _ hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+      cases hm'; exact funBlocks_bindParams hb (hp _ rfl)
+    | internalVa _ _ _ _ _ _ _ hdef hv => rw [hnv hdef] at hv; cases hv
+    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
+      cases hm'; exact funBlocks_bindExt (funBlocks_exposeClosure hx (funBlocks_toAbiList ht (hp _ rfl))) _ _ _ _
+  | initV _ _ hi => cases hm'; exact funBlocks_initialise hi (hp _ rfl)
+  | initNullptr _ _ _ hi => cases hm'; exact funBlocks_initialise hi (hp _ rfl)
+  | initIndet _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
+  | initAggV _ _ _ _ _ hi => cases hm'; exact funBlocks_initAgg hi (hp _ rfl)
+  | initVol _ hv =>
+    -- No volatile object in the slice (`GoodC`).
+    obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hinv.sinv
+    rw [hc.2] at hv; cases hv
+  | retInternal => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
+  | retOut _ hr hx => cases hm'; exact funBlocks_recordRet (funBlocks_exposeClosure hx (funBlocks_freeAll _ (funBlocks_toAbiRet hr (hp _ rfl))))
+  | extRet _ hops hv _ => cases hm'; exact funBlocks_ofAbiRet hv (funBlocks_envOps hops (hp _ rfl))
+  | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
+    obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
+    cases hm'; exact funBlocks_bindParams hb (funBlocks_ofAbiList hv (funBlocks_envOps hops (hp _ rfl)))
+  | envStep _ hops => cases hm'; exact funBlocks_envOps hops (hp _ rfl)
+  | emitCons | emitNil => exact hp _ hm'
+  | gotoLeave => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
+  -- Variable length arrays and `alloca` are outside the slice.
+  | vlaFreeS =>
+    obtain ⟨-, -, P, B, -, hg, -⟩ := hinv.sinv
+    simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
+  | vlaBoundV | vlaAllocV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    exact hc.elim
+  | alloca _ _ _ hpl =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact (Progress.not_GR_embedder (Progress.plugRet_GR hpl he).1).elim
+  | gotoS _ _ _ hen =>
+    cases hm'
+    exact (Proof.CStep.Enter.allocs (P := fun a m => FunBlocks (srcL ps) m)
+      (fun hal hpm => funBlocks_allocLocals hal hpm) hen (hp _ rfl))
+  | switchV _ hen =>
+    cases hm'
+    exact (Proof.CStep.Enter.allocs (P := fun a m => FunBlocks (srcL ps) m)
+      (fun hal hpm => funBlocks_allocLocals hal hpm) hen (hp _ rfl))
+  | stmtExprS _ _ hal => cases hm'; exact funBlocks_allocLocals hal (hp _ rfl)
+  | stmtExprVal | stmtExprLoc | stmtExprVoid | gotoInLeave => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
+  | gotoInS _ _ _ hen =>
+    cases hm'
+    exact (Proof.CStep.Enter.allocs (P := fun a m => FunBlocks (srcL ps) m)
+      (fun hal hpm => funBlocks_allocLocals hal hpm) hen (hp _ rfl))
+  -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
+  | asmEnter | asmS0 | asmRet | asmStep =>
+    have hs := hinv.sinv
+    first
+      | (simp [Progress.SInvAt, Progress.GoodSAt, VerifiedCC.Frontend.Typed.stmt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.GoodCAt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
+  | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
+
 theorem envMeets_withExt (m : C.Mem) (d) (lo hi : Nat) : (m.withExt d).EnvMeets lo hi ↔ m.EnvMeets lo hi := Iff.rfl
 
 theorem retBreach_withExt (log : List C.Event) (m : C.Mem) (d) : C.RetBreach log (m.withExt d) ↔ C.RetBreach log m := by
   unfold C.RetBreach; split <;> exact Iff.rfl
 
 /-- The invariants after a C step, given the positive sizes of its
-memory's live objects. -/
+memory's live objects and that every block's volatile range list is
+empty (`NoVolMem`). -/
 theorem InvAt.step (hU : Progress.UnitsAt fl (srcL ps)) {s s' : C.State} {l} (hst : C.Step (srcL ps) E log s l s')
-    (hinv : InvAt fl ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) : InvAt fl ps s' :=
+    (hinv : InvAt fl ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) (hnv : ∀ m, memOf s' = some m → NoVolMem m) :
+    InvAt fl ps s' :=
   ⟨Progress.SInvAt.step hU hst hinv.1, hpos, ActsOK.step hst hinv.acts, TInvAt.cstep hU.typed hst hinv.1 hinv.typed,
-    stateObjs_step hst hinv.objs⟩
+    stateObjs_step hst hinv.objs, funBlocks_step (fun hd => Progress.def_noVariadic hU hd) hst hinv,
+    hnv⟩
 
 theorem wait_memOK {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl ps (.wait stk m)) :
     Progress.MemOKAt fl (srcL ps) m [] stk := hinv.1
@@ -550,8 +650,9 @@ theorem envStep_step (hU : Progress.UnitsAt fl (srcL ps)) {i stk m stk' m' f arg
     have hst := C.Step.envStep (L := srcL ps) (E := E) (log := log) (rt := rt₀) (e := e) (c := c) (k := k) (a := a)
       (stk := stk₀) ha (hm.envOps hops)
     refine ⟨_, hst, .inr (.inr ⟨0, .wait (.cons (.pending hf hr) hs₀) (fun r => hdc r) (memEq_withExt _ _), ?_⟩)⟩
-    exact InvAt.step hU hst hinv fun m₂ h₂ => by
-      cases h₂; exact objPos_envOps (hm.envOps hops) (wait_objPos hinv)
+    exact InvAt.step hU hst hinv (fun m₂ h₂ => by
+      cases h₂; exact objPos_envOps (hm.envOps hops) (wait_objPos hinv)) fun m₂ h₂ => by
+      cases h₂; exact noVolMem_envOps (hm.envOps hops) (hinv.novol _ rfl)
 
 /-- The environment terminates the process, or, where its contract at
 the pending call's edition forbids that (`C.ContractOK`, which `Lc` does
@@ -566,7 +667,7 @@ theorem exit_step (hU : Progress.UnitsAt fl (srcL ps)) {i stk m stk' m' st ops m
     rotate_left
     · exact ⟨_, .envBad (.inr ⟨_, hm.envOps hops, hc⟩), .inr (.inl rfl)⟩
     have hst := C.Step.exit (L := srcL ps) hc (hm.envOps hops)
-    exact ⟨_, hst, .inr (.inr ⟨0, .halted, InvAt.step hU hst hinv fun _ h => by cases h⟩)⟩
+    exact ⟨_, hst, .inr (.inr ⟨0, .halted, InvAt.step hU hst hinv (fun _ h => by cases h) fun _ h => by cases h⟩)⟩
 
 /-- The environment aborts the process, or breaks its contract in C, as
 `exit_step`. -/
@@ -580,7 +681,7 @@ theorem abort_step (hU : Progress.UnitsAt fl (srcL ps)) {i stk m stk' m' ops m�
     rotate_left
     · exact ⟨_, .envBad (.inr ⟨_, hm.envOps hops, hc⟩), .inr (.inl rfl)⟩
     have hst := C.Step.abort (L := srcL ps) hc (hm.envOps hops)
-    exact ⟨_, hst, .inr (.inr ⟨0, .halted, InvAt.step hU hst hinv fun _ h => by cases h⟩)⟩
+    exact ⟨_, hst, .inr (.inr ⟨0, .halted, InvAt.step hU hst hinv (fun _ h => by cases h) fun _ h => by cases h⟩)⟩
 
 /-- A suspended frame of the progress invariant has its call hole. -/
 theorem pending_hole {L : C.Linked} {m : C.Mem} {f args hist rt e c k a stk}
@@ -623,8 +724,9 @@ theorem extRet_step (hU : Progress.UnitsAt fl (srcL ps)) (hres : ResumesExt EM)
       (hres X e c k a dst _ _ a' rt₀ fp e' v _ _ hsusp hpl (map_abiOf_ty rt₀ rt.ty ▸ retVal_ofAbiRet hv)
         (map_abiOf_ty rt₀ rt.ty ▸ (hdc none).1) (memEq_withExt _ _))
       (Nat.le_refl _) hs₀ ((hdc none).2.setDst dst v), ?_⟩)⟩
-    exact InvAt.step hU hst hinv fun m₃ h₃ => by
-        cases h₃; exact objPos_ofAbiRet hv' (objPos_envOps hops' (wait_objPos hinv))
+    exact InvAt.step hU hst hinv (fun m₃ h₃ => by
+        cases h₃; exact objPos_ofAbiRet hv' (objPos_envOps hops' (wait_objPos hinv))) fun m₃ h₃ => by
+        cases h₃; exact noVolMem_ofAbiRet hv' (noVolMem_envOps hops' (hinv.novol _ rfl))
 
 /-- The arguments of a call read from the ABI need no conversion at
 entry. -/
@@ -650,7 +752,7 @@ theorem callIn_step (hU : Progress.UnitsAt fl (srcL ps)) (hl : ps.mapM (lowerAt 
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl ps (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
     (hops : m'.EnvOps (E.area log) ops m₁) (hv : Cfg.OfAbiList m₁ fn.abiParams args m₂ vs)
-    (hb : BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) (hbr : ¬ m₁.EnvMeets lo top) :
+    (hb : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params vs σ' m₃ bs) (hbr : ¬ m₁.EnvMeets lo top) :
     MatchedAt EM ps us fl E log (.wait stk m) (some (.callIn f args ops lo top))
       (.stmt fn.body (.scope bs .stop) { Lc.Act.start u fn with slots := σ' } (Lc.recordEv stk' (.callIn f args ops lo top)) m₃) := by
   cases hms with
@@ -680,9 +782,12 @@ theorem callIn_step (hU : Progress.UnitsAt fl (srcL ps)) (hl : ps.mapM (lowerAt 
     refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope bs .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
       (by rw [hbody]) (by rw [hbody]; rfl) (.run hS (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _)) (Nat.le_refl _)
       (hs.recordEv _) ((hdc _).recordEv _), ?_⟩)⟩
-    exact InvAt.step hU hst hinv fun m₄ h₄ => by
+    exact InvAt.step hU hst hinv (fun m₄ h₄ => by
       cases h₄
-      exact objPos_bindParams hb' hok.pos (objPos_ofAbiList hv' (objPos_envOps hops' (wait_objPos hinv)))
+      exact objPos_bindParams hb' hok.pos (objPos_ofAbiList hv' (objPos_envOps hops' (wait_objPos hinv)))) fun m₄ h₄ => by
+      cases h₄
+      exact noVolMem_bindParams hb' (fun p hp n => by rw [CStep.comps_of_unit hP]; exact hok.novol p hp n)
+        (noVolMem_ofAbiList hv' (noVolMem_envOps hops' (hinv.novol _ rfl)))
 
 /-- A callback whose parameters cannot be placed, in `Lc`, cannot be in
 C either; or C's environment breaks its contract (`C.ContractOK`). -/
@@ -691,7 +796,7 @@ theorem callInUB_step (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
     (hops : m'.EnvOps (E.area log) ops m₁) (hv : Cfg.OfAbiList m₁ fn.abiParams args m₂ vs)
-    (hno : ¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) (hbr : ¬ m₁.EnvMeets lo top) :
+    (hno : ¬ ∃ σ' m₃ bs, BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params vs σ' m₃ bs) (hbr : ¬ m₁.EnvMeets lo top) :
     MatchedAt EM ps us fl E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong := by
   cases hms with
   | wait hs hdc hm =>
@@ -714,7 +819,7 @@ theorem callInUB_step (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
       (by rw [hok.incoming_nonAtomic]; exact hv') ?_ (fun h => hbr ((envMeets_withExt _ _ _ _).1 h)), .inl rfl⟩
     rintro ⟨a', m₃, bs, hb⟩
     have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
-    obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb (by rw [hcs]; exact hok.entry.params)
+    obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb (fun t => declTy_of_func hP hf t) (by rw [hcs]; exact hok.entry.params)
       (entryIds hok.entry.params hv')
     exact hno ⟨σ', m₃.withExt m₂.extDefs, bs, by simpa using hb'.ext m₂.extDefs⟩
 

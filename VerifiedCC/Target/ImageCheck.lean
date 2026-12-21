@@ -156,6 +156,9 @@ structure CompiledUnit where
   `Compile.Opts.hiddenDefault` and the `visibility` attributes;
   `visProblems` compares them with the image). -/
   hidden : List Label := []
+  /-- Its table of volatile accesses (`Component.vols`, as `Obj.vols`):
+  carried into the placed component, not checked against the image. -/
+  vols : List (Label × VolAcc) := []
 
 /-- A declared foreign function: its name and its calling convention
 (its contract): its numbers of INTEGER-class arguments (`arity`, the
@@ -588,7 +591,7 @@ def place (secs : List Elf.Section) (syms : List Elf.Symbol) (u : CompiledUnit) 
       | none => throw (.anchorSection u.name l)
     | [] => throw (.anchorMissing u.name l)
     | _ => throw (.anchorAmbiguous u.name l)
-  pure { foreign := false, pieces, defs := u.defs, writable := u.writable, relro := [] }
+  pure { foreign := false, pieces, defs := u.defs, writable := u.writable, vols := u.vols, relro := [] }
 
 /-- The labels of a unit's pieces. -/
 def UnitPiece.labels (p : UnitPiece) : List Label :=

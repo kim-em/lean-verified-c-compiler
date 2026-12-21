@@ -4,12 +4,20 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCLogic.Exec
 import VerifiedCCLogic.Cells
+import VerifiedCCLogic.PtrCells
 import VerifiedCCLogic.Pure
+import VerifiedCCLogic.Arrays
+import VerifiedCCLogic.Lvalue
+import VerifiedCCLogic.AssignLv
+import VerifiedCCLogic.InitAgg
 import VerifiedCCLogic.ExprStep
 import VerifiedCCLogic.Stmt
 import VerifiedCCLogic.Assign
 import VerifiedCCLogic.IncDec
+import VerifiedCCLogic.Compound
 import VerifiedCCLogic.Rules
+import VerifiedCCLogic.PtrStmt
+import VerifiedCCLogic.Cond
 import VerifiedCCLogic.Tactic
 import VerifiedCCLogic.FunSpec
 
@@ -29,7 +37,48 @@ only.
 * `exec_incDec`: prefix and postfix `++` and `--` on an integer
   variable (as above), signed overflow undefined (the rule's
   side condition).
+* `exec_compound`: compound assignment `x op= e` to an integer variable
+  (as above) of a pure value, with integer conversions and arithmetic,
+  signed overflow undefined (the rule's side condition).
+* `Arrays`: the read of an element of a named array, `a[k]`.
+* `Lvalue`: the runtime designator of a member (`e.i`, `p->i`) or of
+  `*p` (`locVal`); integer reads through `*p` and through a member
+  (of integer bytes), pointer reads of an object or `void` pointer member
+  only (of a whole stored pointer's fragments; no pointer-valued `*p`,
+  no function pointer member); `&e` when `locVal` computes `e`'s
+  designator (not `&s.a[0]`, whose subscript needs the decay of the
+  member array `s.a`, which `decayPtr` does not cover); and the frontend's
+  `.conv .pointerToPointer` conversions between object pointer types,
+  to and from `void *` included (C17 6.3.2.3p1), in a supported subset (`castPtr`: adding qualifiers, for any pointer,
+  null and foreign ones included, or otherwise a block pointer of a live
+  block, one past its end included, whose offset and block's recorded alignment suit the target;
+  other pointers, null among them, are not covered when the conversion
+  does more than add qualifiers). An identity cast such as
+  `(unsigned *)p` for `unsigned *p` is elaborated as `.conv .cast`, not
+  `.pointerToPointer`, and is not covered (`ptrVal` is `none` for it),
+  nor is a null pointer constant's conversion (`.nullToPointer`). The
+  implicit removal of a qualifier from an operand of a comparison, a
+  `.pointerToPointer` node too, gets `castPtr`'s ordinary checks: it is
+  covered where they pass (an aligned block pointer), not where only
+  `Red.convQualImplicit`'s exemption from the alignment check applies. (Sketch; the definition is normative.)
+* `exec_assignLStmt`: assignment `lhs = e` of an integer or of an
+  object or `void` pointer (a `.ptr` access chunk; not a function
+  pointer, whose chunk is `.fnPtr`) through such an lvalue, of a right
+  operand whose value `pureVal` or `ptrVal` computes (so not
+  `s.p = next()`, a call) (`AssignLv`). (Sketch; the definition is normative.)
+* `exec_initZeroAgg`: `T x = {0};` for a local structure, union or
+  array of them whose first scalar is a non-bit-field integer other than
+  `_Bool` (`intTy`, an `.int` access chunk) and whose remaining steps
+  are ordinary zero steps (`ZeroStepOK`: no bit-field zero step,
+  `initZeroBF`, so not `struct S { int n; unsigned f : 3; } s = {0};`), which leaves its bytes
+  zero, padding included by the model's prefill (`Step.initAgg`), in a
+  live object block of sufficient size with no volatile range whose
+  recorded alignment suits the first scalar (`ReadOK`; so not
+  `volatile struct S { int n; } s = {0};`) (`InitAgg`). (Sketch; the definition is normative.)
 * `Rules`: the statement rules `c_exec` applies.
+* `Cond`: conditions (`condVal`): pointer `==` and `!=` within one live
+  block, which ends in an observed memory (`Observed`), and `!`, `&&`
+  and `||`; their `while`, `for`, `if` and `return` rules.
 * `FunSpec`: specifications of function bodies, reused across units
   only when the bodies and their resolved bindings are equal.
 -/

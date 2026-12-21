@@ -298,6 +298,57 @@ theorem place_ok : True := by
   run_tac expectEq (placed [symAt "aux" 0x401020, symLocal "aux_data" 0x403010]) (some [0x401020, 0x403010])
   trivial
 
+/-- `place` carries the unit's table of volatile accesses into the
+placed component (`CompiledUnit.vols`, unchecked; `Main.Handoff.place_unitOf`). -/
+def placedVols (vols : List (Label × VolAcc)) : Option (List (Label × VolAcc)) :=
+  ((place placeSecs [symAt "aux" 0x401020, symLocal "aux_data" 0x403010]
+    { ImageUnits.aux with vols }).map (·.vols)).toOption
+
+theorem place_vols : True := by
+  run_tac expectEq (placedVols [(".Lvaux_0_v1v0", ⟨true, 4⟩)]) (some [(".Lvaux_0_v1v0", ⟨true, 4⟩)])
+  run_tac expectEq (placedVols []) (some [])
+  trivial
+
+/-- `aux` with two reads of `aux_data` (eight bytes each,
+`ImageUnits.loadRip`, seven bytes of code) before its `ret`, the second
+labelled just before it as emission labels an access instruction (seven
+bytes after `aux`), and a table naming that label and a label `aux`
+lacks. `aux`'s size counts the reads. -/
+def auxLabelled : CompiledUnit :=
+  { ImageUnits.aux with
+    pieces := ImageUnits.aux.pieces.map fun p =>
+      { p with dirs := p.dirs.flatMap fun d =>
+          if d.directive == .instr ImageUnits.retI then
+            [⟨.instr (ImageUnits.loadRip "aux_data"), 7⟩, ⟨.label ".Lvaux_0_v0v0", 0⟩,
+              ⟨.instr (ImageUnits.loadRip "aux_data"), 7⟩, d]
+          else [d] }
+    defs := ImageUnits.aux.defs.map fun d => if d.name == "aux" then { d with size := 15 } else d
+    vols := [(".Lvaux_0_v0v0", ⟨false, 8⟩), (".Lvaux_0_v9v9", ⟨true, 1⟩)] }
+
+/-- Of the placed component's table, the link keeps the entry at an
+instruction of the unit (`Component.ownVols`) and drops the other. -/
+def placedOwnVols : Option (List (Label × VolAcc)) :=
+  ((place placeSecs [symAt "aux" 0x401020, symLocal "aux_data" 0x403010] auxLabelled).map
+    (·.ownVols)).toOption
+
+theorem place_ownVols : True := by
+  run_tac expectEq placedOwnVols (some [(".Lvaux_0_v0v0", ⟨false, 8⟩)])
+  trivial
+
+/-- Linked with the C library's component, the placed unit's entry is
+the link's (`Linked.vols`), its label at the read's address in the
+placed text (`0x401020` for `aux`, then the first read: `0x401027`). -/
+def placedLinkVols : Option (List (Label × VolAcc) × Option Int64) :=
+  match place placeSecs [symAt "aux" 0x401020, symLocal "aux_data" 0x403010] auxLabelled with
+  | .ok c => match Link.link [c, LinkTests.libc] LinkTests.envRetL with
+    | .ok L => some (L.vols, L.addr ".Lvaux_0_v0v0")
+    | .error _ => none
+  | .error _ => none
+
+theorem place_link_vols : True := by
+  run_tac expectEq placedLinkVols (some ([(".Lvaux_0_v0v0", ⟨false, 8⟩)], some (Int64.ofNat 0x401027)))
+  trivial
+
 theorem place_ambiguous : True := by
   run_tac expectEq (placeProblem [symAt "aux" 0x401020, symAt "aux" 0x401030, symLocal "aux_data" 0x403010]) (true, false)
   trivial
@@ -837,6 +888,27 @@ theorem model_piece_align : True := by
   run_tac expectEq alignPlaced [(1, 0x401020), (16, 0x403018)]
   trivial
 
+/-- The checker's model (`modelFast`, as the driver runs it) of the image
+of `alignFile` with `aux` at `a0`, of the unit `auxLabelled`, moved by
+the load bias `β` (`Linked.rebase`): its link's table, and the address
+its entry's label resolves to. -/
+def modelVols (a0 : Nat) (β : Nat := 0) : Option (List (Label × VolAcc) × Option Int64) :=
+  let f := alignFile 0x403010
+  match modelFast { f with symbols := f.symbols.map fun s => if s.name == "aux" then { s with value := a0 } else s }
+      alignRaw [auxLabelled] [] envRetL with
+  | .ok (_, L) => let L := L.rebase β; some (L.vols, L.addr ".Lvaux_0_v0v0")
+  | .error _ => none
+
+/-- The table survives the whole model and a load bias, and its entry's
+label follows the code where the image and the bias put it (seven bytes
+after `aux`, at `0x401020` or `0x401040`; moved by a bias of
+`0x200000`). -/
+theorem model_vols : True := by
+  run_tac expectEq (modelVols 0x401020) (some ([(".Lvaux_0_v0v0", ⟨false, 8⟩)], some (Int64.ofNat 0x401027)))
+  run_tac expectEq (modelVols 0x401040) (some ([(".Lvaux_0_v0v0", ⟨false, 8⟩)], some (Int64.ofNat 0x401047)))
+  run_tac expectEq (modelVols 0x401020 0x200000) (some ([(".Lvaux_0_v0v0", ⟨false, 8⟩)], some (Int64.ofNat 0x601027)))
+  trivial
+
 /-- `model` with `aux` of visibility `v` in the image and the units
 `us`: `.ok` with the problems it reports beside the model it builds, or
 `.error` with those that stop it. -/
@@ -1161,7 +1233,7 @@ def libcY (size off : Nat) : Component :=
 
 def yL (size off : Nat) : Linked := match link [unitA, libcY size off] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 /-- Our units declare `int y` without defining it: four bytes, aligned to 4. -/
 def yIface : Open.Iface := { extNames := [], objs := [("y", 4, 4)], objAligns := [], vols := [] }
@@ -1187,7 +1259,7 @@ def libcObj : Component := { libc with defs := [{ name := "helper", size := 8, f
 
 def objL : Linked := match link [unitA, libcObj] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 /-- The fixture's library with `helper` at the end of its first `.text`
 piece, which is where a second foreign `.text` piece starts: `helper`'s
@@ -1197,7 +1269,7 @@ def libcEnd : Component :=
 
 def endL : Linked := match link [unitA, libcEnd] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 /-- Our units declare and use `ghost`, which the link gives no address
 (dead code alone names it). -/
@@ -1259,7 +1331,7 @@ def libcYZ (size : Nat) : Component :=
 
 def yzL : Linked := match link [unitA, libcYZ 4] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 /-- #558's first review: the image check names each failing clause's
 objects on its own. A misaligned `y` is named beside an unaddressed
@@ -1292,7 +1364,7 @@ def libcAlias : Component :=
 
 def aliasL : Linked := match link [unitA, libcAlias] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 def boundaryNames (L : Linked) : List Label :=
   (boundaryProblems L image).filterMap fun | .boundary g _ => some g | _ => none
@@ -1422,7 +1494,7 @@ def sandwichL : Linked :=
   match link [{ unitA with pieces := unitA.pieces ++
       [{ foreign := false, kind := .rodata, base := 0x400000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }, libc] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 /-- The other direction of `LinkTests.check_code_mapped_ro` (#490's
 seventh review): with code between two read-only pieces, the model's
@@ -1455,7 +1527,7 @@ def libcMainAlias : Component :=
 
 def aliasedL : Linked := match link [aliasedA, libcMainAlias] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 theorem export_erased_alias : True := by
   run_tac expectEq aliasedL.exported ["main"]
@@ -1500,7 +1572,7 @@ def libcDataHelper : Component :=
 
 def dataHelperL : Linked := match link [libcDataHelper, weakHelperA] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 /-- Our direct branches reach a declared foreign function or an
 instruction of ours: the fixture's `call helper` (an external) passes, and
@@ -1591,7 +1663,7 @@ def unitWith (ins : Instr) : Component :=
 
 def linkedWith (ins : Instr) : Linked := match link [unitWith ins, libc] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 /-- The fixture with `call helper@PLT` for its `call helper` (not linked:
 `Linked.wfErrors` would refuse the modifier). -/
@@ -1626,7 +1698,7 @@ theorem call_dest : True := by
 label `f{i}` and a `call f{(7i + 3) % n}`, then a `call f0+1` (inside
 `f0`'s `call`) and a `call nosuch` (no address). -/
 def manyCalls (n : Nat) : Linked :=
-  { relro := [], pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
+  { relro := [], profile := .exe, pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
       ((List.range n).flatMap fun i =>
         [⟨.label s!"f{i}", 0⟩, ⟨.instr (ImageUnits.callTo s!"f{(7 * i + 3) % n}"), 5⟩]) ++
       [⟨.instr (ImageUnits.callOff "f0" 1), 5⟩, ⟨.instr (ImageUnits.callTo "nosuch"), 5⟩] }]
@@ -1641,7 +1713,7 @@ def manyCallsWant (n : Nat) : List Problem :=
 /-- `n` labels `a{i}` at `0x401000`, then a `call a{n-1}` there and a
 `ret`: two runs of directives at one address (issue #95). -/
 def aliased (n : Nat) : Linked :=
-  { relro := [], pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
+  { relro := [], profile := .exe, pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
       ((List.range n).map fun i => ⟨.label s!"a{i}", 0⟩) ++
       [⟨.instr (ImageUnits.callTo s!"a{n - 1}"), 5⟩, ⟨.instr ImageUnits.retI, 1⟩] }]
     externs := [], exported := [], envRet := "" }
@@ -1649,7 +1721,7 @@ def aliased (n : Nat) : Linked :=
 /-- `main: ret` of ours, and a foreign `.rodata` piece of `n` labels: no
 direct branch (issue #95). -/
 def noBranch (n : Nat) : Linked :=
-  { relro := [], pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := [⟨.label "main", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] },
+  { relro := [], profile := .exe, pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := [⟨.label "main", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] },
       { foreign := true, kind := .rodata, base := 0x402000, dirs := (List.range n).map fun i => ⟨.label s!"d{i}", 0⟩ }]
     externs := [], exported := [], envRet := "" }
 
@@ -1701,7 +1773,7 @@ theorem call_target_index : True := by
 /-- `n` functions of ours, the `i`th a label `f{i}` and a
 `call f{(7i + 3) % n}`, then a `ret`. -/
 def callChain (n : Nat) : Linked :=
-  { relro := [], pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
+  { relro := [], profile := .exe, pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
       ((List.range n).flatMap fun i =>
         [⟨.label s!"f{i}", 0⟩, ⟨.instr (ImageUnits.callTo s!"f{(7 * i + 3) % n}"), 5⟩]) ++
       [⟨.instr ImageUnits.retI, 1⟩] }]
@@ -1801,7 +1873,7 @@ theorem check_fast : True := by
 
 /-- `n` pieces of ours, each a label and a `ret`, one after another. -/
 def manyPieces (n : Nat) : Linked :=
-  { relro := [], pieces := (List.range n).map fun i =>
+  { relro := [], profile := .exe, pieces := (List.range n).map fun i =>
       { foreign := false, kind := .text, base := 0x401000 + 2 * i, dirs := [⟨.label s!"p{i}", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] }
     externs := [], exported := [], envRet := "" }
 

@@ -17,10 +17,14 @@ both semantics so that the environment behaves identically in each.
 The flat machine does not know which objects are alive or shared, so it
 constrains the environment only where the back end needs it to:
 * reading or writing a byte the back end reserved (frame bytes that are
-  not slots, a pending call's pad; the predicate `R`) breaks the
+  not slots, a pending call's pad; the predicate `R`, `Cfg.envReserved`,
+  which leaves out the pending calls' argument windows) breaks the
   environment's contract (as in the spike);
-* allocating an object over memory the units own (their static objects,
-  the stack and the 16 bytes below it; the predicate `O`) breaks it too:
+* allocating an object over memory the units own (their defined static
+  objects, tentative definitions included, their functions and the 16 bytes below the stack;
+  the predicate `O`, `Cfg.Owned`) breaks it too; the stack itself is not
+  owned, so the environment may announce a stack buffer in its free
+  stack or a pending call's argument window:
   the units' objects stay where the layout put them whether or not their
   addresses were ever observed, so an environment object placed over one
   would be a second live object at its address;
@@ -103,16 +107,75 @@ def heapAfter : Heap → List C.EnvOp → Heap
   | h, .free a :: ops => heapAfter (unrecord a h) ops
   | h, _ :: ops => heapAfter h ops
 
+/-- The live allocations `h` without those meeting `[lo, hi)` (both
+nonempty; an empty range drops nothing): the environment's stack buffers
+where the units' frames go when they resume (`Cfg.FStep.extRet`,
+`Cfg.FStep.callIn`). In the block semantics none is live there: at a
+return one below the call out's witness is the environment's violation
+(`C.RetBreach`), and the stack the chain holds above it lies in the
+environment's area (`C.EnvSpec.area`, where it may not allocate), so
+none was announced there; at a call in one meeting the
+callee's range is a violation (`C.Mem.EnvMeets`). The flat machine
+forgets them. -/
+def heapDrop (lo hi : Nat) (h : Heap) : Heap :=
+  h.filter fun r => !(decide (lo < hi) && decide (lo < r.2) && decide (r.1 < hi) && decide (r.1 < r.2))
+
+theorem inHeap_heapDrop {lo hi : Nat} {h : Heap} {x : Nat} (hx : inHeap (heapDrop lo hi h) x = true) :
+    inHeap h x = true ∧ (x < lo ∨ hi ≤ x) := by
+  simp only [inHeap, heapDrop, List.any_eq_true, List.mem_filter, Bool.and_eq_true, decide_eq_true_eq,
+    Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not] at hx ⊢
+  obtain ⟨r, ⟨hr, hd⟩, h1, h2⟩ := hx
+  exact ⟨⟨r, hr, h1, h2⟩, by omega⟩
+
+theorem heapDrop_sublist (lo hi : Nat) (h : Heap) : (heapDrop lo hi h).Sublist h := List.filter_sublist
+
 /-- The bytes `[lo, sp)`: the geometric free stack below the bound `sp`,
-the environment's while it has control in today's semantics. With the
-same bottom and bound it contains `Target.Open.FreeStack`, which also
-leaves out the live recorded allocations; where the target's bound is
-larger (a pending call out's argument window, `Open.envBound`), the
-emission proof covers the difference (`Proof.Emit.EnvMirror`,
-`envMirror_below`). -/
+part of the environment's stack while it has control (`EnvFree`, with
+the pending calls' argument windows, outside the live allocations).
+Where the target's bound is larger (a pending call out's argument
+window, `Open.envBound`), the windows cover the difference
+(`Proof.Emit.EnvMirror`, `envMirror_windows`). -/
 @[simp] def below (lo sp a : Nat) : Prop := lo ≤ a ∧ a < sp
 
 instance (lo sp a : Nat) : Decidable (below lo sp a) := inferInstanceAs (Decidable (_ ∧ _))
+
+/-- The maximum extent of a pending call out's argument window above the
+call's return slot (`Target.Open.argWindow`; `Proof.Emit.argWindow_eq`
+checks the two agree). The window is cut at the stack's top, and what
+the environment may change there is the target's (`Target.Open.envBound`,
+`Target.Open.FreeStack`). -/
+def argWindow : Nat := 128
+
+/-- `x` lies in the argument window of a pending call out made with
+stack pointer `sp`, with its alignment pad: `[frameBase sp, sp +
+argWindow)`, cut at the top of the stack `top`. It ends at the call's
+layout witness (`C.Event.extCall`'s `sp`, `Abi.outWitness`): the units'
+suspended chain holds `[witness, chainBase)` above it, the environment
+the window; bytes at the chain's base and above may be the host's
+(docs/design/CODE-MODELS.md, section 10). -/
+def inWindow (top sp x : Nat) : Bool := decide (frameBase sp ≤ x) && decide (x < min (sp + argWindow) top)
+
+/-- `x` lies in the argument window of one of the pending call outs
+made with stack pointers `sps` (`inWindow`). -/
+def inWindows (top : Nat) (sps : List Nat) (x : Nat) : Bool := sps.any fun sp => inWindow top sp x
+
+theorem inWindows_top {top : Nat} {sps : List Nat} {x : Nat} (h : inWindows top sps x = true) : x < top := by
+  simp only [inWindows, inWindow, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨_, _, _, h2⟩ := h
+  omega
+
+/-- **The environment's share of the stack** while it has control, at
+a wait state with bound `sp`, pending call outs made with stack
+pointers `sps` and live allocations `h`: the free stack `[lo, sp)` and
+every pending call's argument window (`inWindows`), outside the live
+allocations. The bytes it may change unlisted (`Scribble`): a stack
+buffer the environment announced keeps its contents but for listed
+writes, as `Target.Open.FreeStack` asks. -/
+def EnvFree (lo top sp : Nat) (sps : List Nat) (h : Heap) (x : Nat) : Prop :=
+  (below lo sp x ∨ inWindows top sps x = true) ∧ inHeap h x = false
+
+instance (lo top sp : Nat) (sps : List Nat) (h : Heap) (x : Nat) : Decidable (EnvFree lo top sp sps h x) :=
+  inferInstanceAs (Decidable (_ ∧ _))
 
 /-- What the environment may do to memory unlisted while it has control
 (`Target.Open.Scribble`): the free stack `F`, the bytes the semantics
@@ -130,7 +193,8 @@ registers and spills there), with the mapping unchanged. -/
 def FrameMem (lo hi : Nat) (m m' : FMem) : Prop :=
   ∀ a, (lo ≤ a ∧ a < hi → (m' a).isSome = (m a).isSome) ∧ (¬ (lo ≤ a ∧ a < hi) → m' a = m a)
 
-/-- The environment's operations, in order (`R`: reserved bytes; `O`:
+/-- The environment's operations, in order (`R`: reserved bytes, which
+reads and writes may not touch; `O`:
 bytes the units own; `W`: bytes the environment may not write, the
 units' read-only objects). A read sees the mapped byte, as left by the
 earlier writes; a write hits a mapped, writable byte; an allocation

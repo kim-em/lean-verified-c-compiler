@@ -93,6 +93,46 @@ mkdir -p replay-only && cp a.o a.o.vcc.json replay-only/
 if (cd replay-only && "$cc" --check-ast-record=a.o.vcc.json a.o) > k0.log 2>&1 && has "matches" < k0.log; then
   pass "check: --check-ast-record replays the frozen record from its AST and intake inputs alone"
 else fail "check: replay alone: $(tail -3 k0.log)"; fi
+# -fstack-clash-protection (milestone 9, 7a): a static unit compiles under
+# it; the note and the record name it, and the check replays it (its
+# dynamic-allocation gate under the recorded setting); the record's
+# setting changed, the note's no longer matches.
+rm -f sc.o sc.o.vcc.json
+if frozen a fa pkg sc.o -fPIE -fno-stack-clash-protection -fstack-clash-protection > sc.log 2>&1 \
+   && py 'import sys; b=open("sc.o","rb").read(); i=b.index(b"vcc-unit-frozen-3\0"); sys.exit(0 if b[i:].split(b"\0")[5]==b"stack-clash" else 1)' \
+   && py 'import json; assert json.load(open("sc.o.vcc.json"))["config"]["codegen"]["stackClashProtection"] is True' \
+   && "$cc" --check-ast-record=sc.o.vcc.json sc.o > sc-k.log 2>&1 && has "matches" < sc-k.log; then
+  pass "compile: -fstack-clash-protection is recorded in the frozen note and the record, and replays"
+else fail "compile: -fstack-clash-protection: $(cat sc.log sc-k.log 2>/dev/null | tail -2)"; fi
+# Each fixture is written to its own file, and a check runs only once
+# its fixture was written.
+rm -f sc-off.json sc-bad-0.json sc-bad-1.json sc-bad-2.json sc-del.json
+if ! py 'import json; r=json.load(open("sc.o.vcc.json")); r["config"]["codegen"]["stackClashProtection"]=False
+open("sc-off.json","w").write(json.dumps(r,separators=(",",":"))+"\n")'; then fail "check: the flipped stack-clash fixture was not written"
+elif "$cc" --check-ast-record=sc-off.json sc.o > sc-off.log 2>&1; then fail "check: a record whose stack-clash setting is not the note's accepted"
+elif has "stack-clash setting" < sc-off.log; then pass "check: a record whose stack-clash setting is not the note's is refused"
+else fail "check: stack-clash setting: $(tail -1 sc-off.log)"; fi
+k=0
+for v in 'None' '"true"' '1'; do
+  if ! py 'import json,sys; r=json.load(open("sc.o.vcc.json")); r["config"]["codegen"]["stackClashProtection"]=eval(sys.argv[1])
+open(sys.argv[2],"w").write(json.dumps(r,separators=(",",":"))+"\n")' "$v" "sc-bad-$k.json"; then fail "check: the stack-clash $v fixture was not written"
+  elif "$cc" --check-ast-record="sc-bad-$k.json" sc.o > sc-bad.log 2>&1; then fail "check: a stack-clash setting $v accepted"
+  elif has "stack-clash setting is not a boolean" < sc-bad.log; then pass "check: a stack-clash setting $v (not a Boolean) is refused"
+  else fail "check: stack-clash setting $v: $(tail -1 sc-bad.log)"; fi
+  k=$((k + 1))
+done
+if ! py 'import json; r=json.load(open("sc.o.vcc.json")); del r["config"]["codegen"]["stackClashProtection"]
+open("sc-del.json","w").write(json.dumps(r,separators=(",",":"))+"\n")'; then fail "check: the stack-clash-less fixture was not written"
+elif "$cc" --check-ast-record=sc-del.json sc.o > sc-del.log 2>&1; then fail "check: a record without the stack-clash setting accepted"
+elif has "no member 'config.codegen.stackClashProtection'" < sc-del.log; then pass "check: a current record without only the stack-clash setting is refused by the member's name"
+else fail "check: no stack-clash setting: $(tail -1 sc-del.log)"; fi
+rm -f sc0.o sc0.o.vcc.json
+frozen a fa pkg sc0.o -fPIE -fstack-clash-protection -fno-stack-clash-protection > sc0.log 2>&1 \
+  && py 'import json; assert json.load(open("sc0.o.vcc.json"))["config"]["codegen"]["stackClashProtection"] is False' \
+  && py 'import sys; b=open("sc0.o","rb").read(); i=b.index(b"vcc-unit-frozen-3\0"); sys.exit(0 if b[i:].split(b"\0")[5]==b"" else 1)' \
+  && pass "compile: the last of -f[no-]stack-clash-protection wins (enable then disable records it off)" || fail "compile: stack-clash last wins: $(tail -1 sc0.log)"
+py 'import json; assert json.load(open("a.o.vcc.json"))["config"]["codegen"]["stackClashProtection"] is False' \
+  && pass "compile: without -fstack-clash-protection the record names it off" || fail "compile: the default stack-clash setting"
 if "$cc" --check-ast-record=a.o.vcc.json a.o --ast=fa.ast.json > k1.log 2>&1 && has "and the AST given" < k1.log; then
   pass "check: --check-ast-record with --ast= the elaborated AST"
 else fail "check: --ast: $(tail -3 k1.log)"; fi
@@ -132,9 +172,13 @@ LC_ALL=C readelf -x .note.vcc.unit a.o 2>/dev/null | has "vcc-unit-frozen" \
   && pass "note: the object carries a frozen unit record" || fail "note: no frozen unit record in a.o"
 
 # Deterministic; and the same package in another checkout gives the same
-# AST, record and object (the tag and the classification are of logical
-# names only): the records' intake inputs, of which the classification is
-# a function, are byte for byte the original's, and so is the pruned unit.
+# AST, record and object. The tag is of logical names and the manifest's
+# digest only; the classification is a function of the record's intake
+# inputs (its recorded manifest, with the search order and `system` flags,
+# its recorded lookups, identities and read digests, which a
+# matching primary-file digest can use to veto a file), and the replay
+# below compares the AST, the object and the record, intake inputs
+# included, byte for byte with the original's, and so the pruned unit.
 frozen a fa pkg a2.o -fPIE > c2.log 2>&1 && cmp -s a.o a2.o && cmp -s a.o.vcc.json a2.o.vcc.json && pass "compile: deterministic" \
   || fail "compile: two compiles differ, or the second failed ($(tail -1 c2.log))"
 cp -r a b-elsewhere
@@ -306,11 +350,25 @@ mkpkg ol; printf 'long at(long *p, long i) { return p[i]; }\n' >> ol/src/m.c
 if fixture ol fol && frozen ol fol pkg ol1.o -fPIE -O1 > ol.log 2>&1 && frozen ol fol pkg ol0.o -fPIE > ol0.log 2>&1 \
    && [ "$(member ol1.o.vcc.json config.codegen.optLevel)" = O1 ] && [ "$(member ol0.o.vcc.json config.codegen.optLevel)" = O0 ] \
    && [ "$(member ol1.o.vcc.json object.asmSha256)" != "$(member ol0.o.vcc.json object.asmSha256)" ] \
-   && [ "$(member ol1.o.vcc.json format)" = vcc-ast-record ] && [ "$(member ol1.o.vcc.json version)" = 4 ] \
+   && [ "$(member ol1.o.vcc.json format)" = vcc-ast-record ] && [ "$(member ol1.o.vcc.json version)" = 6 ] \
+   && [ "$(member ol1.o.vcc.json config.codegen.debugLevel)" = 0 ] && [ "$(member ol1.o.vcc.json config.codegen.dwarfVersion)" = 0 ] \
+   && [ "$(member ol1.o.vcc.json config.codegen.debugPrefixMap)" = "[]" ] \
    && LC_ALL=C objdump -d ol1.o | has 'lea .*,8),' && ! LC_ALL=C objdump -d ol0.o | has ',8),' \
    && "$cc" --check-ast-record=ol1.o.vcc.json ol1.o > olk.log 2>&1 && has "matches" < olk.log; then
-  pass "settings: an -O1 frozen unit is compiled at O1 (the scaled-index lea, which -O0 does not emit), recorded as O1 in a version-4 record, and its check replays it to the same assembly"
+  pass "settings: an -O1 frozen unit is compiled at O1 (the scaled-index lea, which -O0 does not emit), recorded as O1 (debug level 0, DWARF version 0, no prefix maps) in a version-6 record, and its check replays it to the same assembly"
 else fail "settings: -O1 frozen compile: $(cat fol.fx.log ol.log ol0.log olk.log 2>/dev/null | tail -2)"; fi
+# A frozen compile has no debug setting: its record edited to level 1 at
+# DWARF 5 (a valid pair for a source unit) is refused, though the
+# compilation, without line rows, is the same.
+py 'import json,sys; r=json.load(open(sys.argv[1])); c=r["config"]["codegen"]; c["debugLevel"]=1; c["dwarfVersion"]=5; json.dump(r,open(sys.argv[2],"w"))' ol1.o.vcc.json ol1g.json
+if "$cc" --check-ast-record=ol1g.json ol1.o > ol1g.log 2>&1; then fail "check: a frozen record edited to debug level 1 accepted"
+elif has "debug level is not 0, the only one a frozen unit is compiled at" < ol1g.log; then pass "check: a frozen record edited to debug level 1 at DWARF 5 is refused"
+else fail "check: a frozen record edited to debug level 1: $(tail -2 ol1g.log)"; fi
+# Nor debug prefix maps: its record edited to carry one is refused.
+py 'import json,sys; r=json.load(open(sys.argv[1])); r["config"]["codegen"]["debugPrefixMap"]=[["/a","/b"]]; json.dump(r,open(sys.argv[2],"w"))' ol1.o.vcc.json ol1m.json
+if "$cc" --check-ast-record=ol1m.json ol1.o > ol1m.log 2>&1; then fail "check: a frozen record edited to carry a debug prefix map accepted"
+elif has "debug prefix maps" < ol1m.log; then pass "check: a frozen record edited to carry a debug prefix map is refused"
+else fail "check: a frozen record with a debug prefix map: $(tail -2 ol1m.log)"; fi
 py 'import json,sys; r=json.load(open(sys.argv[1])); r["config"]["codegen"]["optLevel"]=sys.argv[2]; json.dump(r,open(sys.argv[3],"w"))' ol1.o.vcc.json O0 ol1e.json
 "$cc" --check-ast-record=ol1e.json ol1.o > ol1e.log 2>&1 && fail "check: an -O1 frozen record edited to O0 accepted" \
   || { has "compiles to other assembly" < ol1e.log && pass "check: an -O1 frozen record edited to O0 is refused by the replayed assembly" \
@@ -319,16 +377,19 @@ py 'import json,sys; r=json.load(open(sys.argv[1])); r["config"]["codegen"]["opt
 # object's record edited to O2 is refused by the note's exact level.
 py 'import json,sys; r=json.load(open(sys.argv[1])); r["config"]["codegen"]["optLevel"]="O2"; json.dump(r,open(sys.argv[2],"w"))' ol1.o.vcc.json ol1o2.json
 frozen ol fol pkg ol2.o -fPIE -O2 > ol2.log 2>&1 && [ "$(member ol2.o.vcc.json object.asmSha256)" = "$(member ol1.o.vcc.json object.asmSha256)" ] \
-  && { "$cc" --check-ast-record=ol1o2.json ol1.o > ol1o2.log 2>&1; [ $? -ne 0 ]; } && has "optimisation level, namespace" < ol1o2.log \
+  && { "$cc" --check-ast-record=ol1o2.json ol1.o > ol1o2.log 2>&1; [ $? -ne 0 ]; } && has "optimisation level, stack-clash setting, namespace" < ol1o2.log \
   && pass "check: an -O1 frozen record edited to O2 (the same assembly) is refused by the object's note" \
   || fail "check: frozen O1 note edited to O2: $(cat ol2.log ol1o2.log 2>/dev/null | tail -2)"
-# A level that changes nothing in a unit's code (fixture a's): the note.
-frozen a fa pkg on1.o -fPIE -O1 > on.log 2>&1 && frozen a fa pkg on0.o -fPIE > on0.log 2>&1 \
+# A level that changes nothing in a unit's code: the note. The unit has
+# only 64-bit integers (since OPT.md B1, a 32-bit assignment is selected
+# differently at -O1, so mkpkg's int functions would change).
+mkpkg on; printf 'long counter = 5;\nlong f(long x) { return x; }\n' > on/src/m.c
+fixture on fon && frozen on fon pkg on1.o -fPIE -O1 > on.log 2>&1 && frozen on fon pkg on0.o -fPIE > on0.log 2>&1 \
   && [ "$(member on1.o.vcc.json object.asmSha256)" = "$(member on0.o.vcc.json object.asmSha256)" ] \
   && py 'import json,sys; r=json.load(open(sys.argv[1])); r["config"]["codegen"]["optLevel"]="O1"; json.dump(r,open(sys.argv[2],"w"))' on0.o.vcc.json on0e.json \
-  && { "$cc" --check-ast-record=on0e.json on0.o > on0e.log 2>&1; [ $? -ne 0 ]; } && has "optimisation level, namespace" < on0e.log \
+  && { "$cc" --check-ast-record=on0e.json on0.o > on0e.log 2>&1; [ $? -ne 0 ]; } && has "optimisation level, stack-clash setting, namespace" < on0e.log \
   && pass "check: a frozen record whose level is edited, for a unit the level does not change, is refused by the object's note (which names the level)" \
-  || fail "check: frozen note level: $(cat on.log on0.log on0e.log 2>/dev/null | tail -2)"
+  || fail "check: frozen note level: $(cat fon.fx.log on.log on0.log on0e.log 2>/dev/null | tail -2)"
 
 # Refusals of the compile.
 frozen a fa pkg r1.o > r1.log 2>&1 && fail "refuse: no PIE level accepted" \
@@ -865,7 +926,7 @@ LC_ALL=C objcopy --remove-section .note.vcc.unit a.o n0.o && notecase n0.o n0.js
 cat note.bin note.bin > note2.bin && LC_ALL=C objcopy --update-section .note.vcc.unit=note2.bin a.o n2.o \
   && notecase n2.o n2.json "carries 2 lean-cc unit records" "an object with two copies of its note" \
   || fail "check: cannot make an object with two notes"
-for f in 1:tag 2:hash 4:level 5:namespace 6:root 7:path; do
+for f in 1:tag 2:hash 4:level 6:namespace 7:root 8:path; do
   i=${f%%:*}; name=${f#*:}
   py 'import sys,struct
 b=open("note.bin","rb").read(); nsz,dsz,ty=struct.unpack("<III",b[:12]); off=12+((nsz+3)//4)*4
@@ -877,6 +938,17 @@ open(sys.argv[2],"wb").write(b[:off]+nd+b[off+dsz:])' "$i" note-$name.bin \
     && notecase nf-$name.o nf-$name.json "names another tag, assembly, PIE level" "an object note with another $name" \
     || fail "check: cannot make an object note with another $name"
 done
+# An object note of the previous format (vcc-unit-frozen-2, the same
+# fields but for the stack-clash setting) with a current record is
+# refused by its format's name (milestone 9, 7a).
+py 'import sys,struct
+b=open(sys.argv[1],"rb").read(); nsz,dsz,ty=struct.unpack("<III",b[:12]); off=12+((nsz+3)//4)*4
+d=b[off:off+dsz].split(b"\0"); assert d[0]==b"vcc-unit-frozen-3" and len(d)==10
+d=[b"vcc-unit-frozen-2"]+d[1:5]+d[6:]; nd=b"\0".join(d)
+open(sys.argv[2],"wb").write(struct.pack("<III",nsz,len(nd),ty)+b[12:off]+nd+b"\0"*(-len(nd)%4))' note.bin note-old.bin \
+  && LC_ALL=C objcopy --update-section .note.vcc.unit=note-old.bin a.o nf-old.o \
+  && notecase nf-old.o nf-old.json "format 'vcc-unit-frozen-2'" "an object note of the previous frozen format (vcc-unit-frozen-2)" \
+  || fail "check: cannot make an object note of the previous frozen format"
 # Producer-specific intake inputs come before the AST (check 4, then 5).
 tamper 'r["intakeInputs"]["record"]="x"; del r["ast"]' t6.json
 "$cc" --check-ast-record=t6.json a.o > t6.log 2>&1 && fail "check: two faults accepted" \

@@ -25,7 +25,7 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
   target-independent part of `Bridge.ProgOk`, and the slot discipline
   (`SlotDisc`, section 2.2, `Compile/Opt/Slots.lean`), which gives
   `Bridge.FreshAllocs'` (`Proof/Opt/Slots.lean`).
-* `Header`: a function's name, signature, slots and parameters (F7),
+* `Header`: a function's name, signature, slots, object tables and parameters (F7),
   which a pass keeps.
 * `Refs` and `Foreign`: the references a unit's blocks make, which a pass
   may not add to (emission's totality reads them), and the foreign
@@ -59,9 +59,10 @@ open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Compile VerifiedCC.Compile.Opt
 
 /-! ## The headers (F7) -/
 
-/-- A function's header: its name, signature, slots and parameters. -/
-def Header (f : Func) : SymRef × Sig × List SlotDecl × List (SlotId × Sty) :=
-  (f.name, f.sig, f.slots, f.params)
+/-- A function's header: its name, signature, slots, object tables (`Func.tables`, the
+slots' declared types' tables), dynamic slots and parameters. -/
+def Header (f : Func) : SymRef × Sig × List SlotDecl × ObjTables × List DynDecl × List (SlotId × Sty) :=
+  (f.name, f.sig, f.slots, f.tables, f.dyns, f.params)
 
 /-! ## What every pass may assume and must keep -/
 
@@ -144,8 +145,9 @@ theorem foreignCallB_iff (g : Cfg.Unit) (r : SymRef) :
 /-! ## The startup memory -/
 
 /-- A function with its blocks dropped: its header (`Header`) and an
-entry label of 0. -/
-def funcHead (f : Func) : Func := { f with entry := 0, blocks := [] }
+entry label of 0, without its source positions (`pos`, `declPos`:
+annotations `Header` leaves out). -/
+def funcHead (f : Func) : Func := { f with entry := 0, blocks := [], pos := [], declPos := none }
 
 /-- A unit with its functions' blocks dropped. -/
 def unitHead (g : Cfg.Unit) : Cfg.Unit := { g with funcs := g.funcs.map funcHead }
@@ -157,7 +159,7 @@ theorem syms_heads (gs : List Cfg.Unit) : Cfg.syms (gs.map unitHead) = Cfg.syms 
 theorem funcHead_eq {f f' : Func} (h : Header f = Header f') : funcHead f = funcHead f' := by
   cases f; cases f'
   simp only [Header, Prod.mk.injEq] at h
-  obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
   rfl
 
 /-- **The startup facts** a pass may use, which `Main/Compose.lean`

@@ -107,12 +107,15 @@ inductive Event where
   objects on the same stack*; #645 PR C2): no live announcement may meet
   it after the operations (`Mem.EnvMeets`, `EnvViolation`), and while
   the call is in progress the environment may announce nothing in the
-  part of it the call holds (`activeCalls`, `EnvSpec.area`). The linked
-  environment's `EnvSpec.imageArea` still covers the whole modelled
-  stack (`Open.footprint`), so a caller may announce no stack byte yet
-  (an `EnvOp.alloc` there is refused, `EnvOps.alloc`), and these rules
-  refuse nothing more for an execution the ABI relation matches.
-  Contracts never see the witness (`Event.erase`). -/
+  part of it the call holds (`activeCalls`, `EnvSpec.area`). For an
+  executable the linked footprint has the whole modelled stack
+  (`Open.footprint`), which the linked environment's `EnvSpec.imageArea`
+  covers, so a caller may announce no stack byte (an `EnvOp.alloc` there
+  is refused, `EnvOps.alloc`); a shared object's footprint keeps, of the
+  stack, only the 16 bytes below it (its other terms still count, and
+  its `EnvSpec.imageArea` may reserve more),
+  and these rules keep the caller's announcements off the parts of the
+  frames our calls in progress hold. Contracts never see the witness (`Event.erase`). -/
   | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat)
   /-- A function the environment called returns, with the memory `mem`
   at the return (`Mem.SnapOK`: every byte of a live object shared with
@@ -157,8 +160,11 @@ inductive Event where
   5.1.2.3p6): one indivisible access to the object at address `addr`,
   which reads `old` and writes `new`, as ABI values (`VolAbi`). It is one
   event, not a read and a write, since no other access can come between
-  the two (GCC emits one locked `xchg`; `Step.atomicVol`,
-  `AtomicVolStep.exchange`). The target relation (`Target.Abi.AccsMatch`)
+  the two (`Step.atomicVol`, `AtomicVolStep.exchange`, for the
+  exchanges the C semantics supports in value form). For comparison,
+  GCC emits an inline exchange of a type such as `_Atomic int` as one
+  locked `xchg`, and calls `__atomic_exchange_16` for a 16-byte type and
+  the generic `__atomic_exchange` for a wider one. The target relation (`Target.Abi.AccsMatch`)
   has no case for it yet: the intake refuses every atomic operation. -/
   | volRMW (addr : Nat) (old new : AbiVal)
   -- GNU inline assembly (docs/C-SEMANTICS.md, *Inline assembly*): an
@@ -267,20 +273,25 @@ area and the stack the calls in progress hold): see the constructors.
 The block `EnvOps.alloc` creates has no volatile ranges, because the
 event carries no type and the constructor supplies none. The block may
 stand for allocated storage or for a declared object of the host's (an
-`int` array, say); that no announced object is a `const` or `volatile`
-one is the R3 premise on the concrete environment (docs/TRUST.md, *The
-environment announces no qualified object*). -/
+`int` array, say), `const` or `volatile` ones included. The block is
+writable and has no volatile bytes either way, so for a `const` or
+`volatile` object the source is more defined than C17 6.7.3p7: the
+original qualifiers alone make no otherwise permitted access
+undefined, such as a store through a non-`const` lvalue to the `const`
+object or an access through a non-volatile lvalue to the `volatile`
+one; the ordinary access and sequencing rules still apply
+(docs/C-SEMANTICS.md, row c17-60, and restriction 8 (a)). -/
 inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | nil {m} : EnvOps A m [] m
   | read {m m₁ m' a v ops} : ReadOK m a v m₁ → EnvOps A m₁ ops m' → EnvOps A m (.read a v :: ops) m'
   | write {m m' a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
       EnvOps A (m.update b (setBytes blk (a - base) [.int v])) ops m' → EnvOps A m (.write a v :: ops) m'
   | alloc {m m' a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
-      (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
-      ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
-      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+      (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 .unknown [] (.object true) .envHeap false).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) →
-      EnvOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+      EnvOps A ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops m' →
       EnvOps A m (.alloc a n :: ops) m'
   | free {m m' a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
@@ -298,17 +309,17 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | write {m a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
       EnvBadOps A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvBadOps A m (.write a v :: ops)
   | allocBad {m a n ops} : (n = 0 ∨ (∃ i, i < n ∧ A (a + i)) ∨
-      ∀ blk, (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
-      ¬ (ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a ∧
-        KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+      ∀ blk, (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk →
+      ¬ (ValidAddr (m.alloc n 1 .unknown [] (.object true) .envHeap false).1 m.next blk a ∧
+        KeepsBound m ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
           { blk with addr := some a, exposed := true, shared := true }))) →
       EnvBadOps A m (.alloc a n :: ops)
   | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
-      (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
-      ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
-      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+      (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 .unknown [] (.object true) .envHeap false).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) →
-      EnvBadOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+      EnvBadOps A ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops →
       EnvBadOps A m (.alloc a n :: ops)
   | freeBad {m a ops} : (∀ b blk, m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr ≠ some a) →
@@ -341,11 +352,11 @@ inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
   | write {m a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
       EnvPlaceFail A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvPlaceFail A m (.write a v :: ops)
   | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
-      (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
-      ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
-      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+      (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 .unknown [] (.object true) .envHeap false).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) →
-      EnvPlaceFail A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+      EnvPlaceFail A ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops →
       EnvPlaceFail A m (.alloc a n :: ops)
   | free {m a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
@@ -361,8 +372,15 @@ of the environment reads them, and the compiled IRs do not keep them.
 So an `asm` block's contract is given this view (`AsmContract.pre`;
 an external contract gets the shared view, `Mem.sharedView`), and cannot tell two
 executions apart by the definitions they bound
-(docs/C-SEMANTICS.md, *External contracts*). -/
-def envView (m : Mem) : Mem := { m with extDefs := fun _ => none }
+(docs/C-SEMANTICS.md, *External contracts*). Each block's declared type
+and effective-type tags (`Block.ty`, `Block.eff`) are erased too: they
+are the semantics' record of the source's types, which an `asm` block
+does not see, and a startup memory may pick either of two compatible
+declarations' types for an environment object (`InitBlock.objEnv`), so
+a contract reading them could tell equal executions apart. -/
+def envView (m : Mem) : Mem :=
+  { m with extDefs := fun _ => none,
+           blocks := fun b => (m.blocks b).map fun blk => { blk with ty := .unknown, eff := fun _ => none } }
 
 /-- The environment's view does not depend on `extDefs`. -/
 @[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
@@ -377,7 +395,8 @@ top-level caller's contract (`EnvSpec.topLevel`) see memory through a
 projection onto the live blocks shared with the environment
 (`Mem.sharedView`; the milestone 14 plan, #236, *Memory-aware contracts*;
 docs/C-SEMANTICS.md, *External contracts*). It is unlike `Mem.envView`,
-which erases only `extDefs` and still shows every private block. The
+which erases `extDefs` and each block's `ty` and `eff` and still shows
+every private block. The
 projection:
 
 * shows no private block: a block the units have not shared, or a dead
@@ -809,10 +828,12 @@ structure EnvSpec where
   different contracts). -/
   asm : LeanCFrontend.Ast.AsmInfo → AsmContract := fun _ => AsmContract.any
   /-- **The image's area**: the addresses the program occupies once it
-  is linked and loaded, at which the environment never allocates: the
-  stack, and the static storage and code of the image (the units' objects
-  and functions, and the objects and functions of the environment that
-  they declare). C11 7.22.3p1: an allocation yields an object disjoint
+  is linked and loaded, at which the environment never allocates. The
+  linked theorems ask it to include the footprint (`Target.Open.footprint`:
+  the stack term, an executable's stack with the 16 bytes below it and a
+  shared object's 16 bytes alone; the whole `.text` hull; our pieces of
+  every kind; and the extent of every object symbol the link keeps, also
+  a foreign object no unit declares), and it may include more. C11 7.22.3p1: a successful allocation of nonzero size yields an object disjoint
   from every other object; Linux: absent `MAP_FIXED` (which may replace
   an existing mapping), `mmap` returns no range already mapped, and
   `brk` only moves the program break, which starts after the
@@ -822,8 +843,9 @@ structure EnvSpec where
   premise, not a consequence of Linux's behaviour. An allocation
   meeting it is a contract violation (`Mem.EnvBadOps.allocBad`), also
   over a block of the units whose address the semantics has not
-  revealed, and over the stack, which the semantics does not know
-  (docs/C-SEMANTICS.md, *The environment*). It restricts nothing else:
+  revealed, and, for an executable, over the stack, which the semantics
+  does not know (a shared object's stack is kept per call instead,
+  `area`; docs/C-SEMANTICS.md, *The environment*). It restricts nothing else:
   blocks are placed as before (`Mem.Consistent`). -/
   imageArea : Nat → Prop := fun _ => False
   /-- **The top-level caller's contract** (PR 21's third review): which
@@ -862,13 +884,31 @@ environment may not announce storage there (`EnvSpec.area`), and two of
 its responses that would leave an announcement where the units' frames
 go are violations (`Mem.EnvMeets`, `C.EnvViolation`, judged after the
 response's operations, for a response of an admissible shape whose
-operations have an outcome). The linked
-environment's `EnvSpec.imageArea` still covers the whole modelled stack
-(`Target.Open.footprint`, of either profile), so no caller may announce
-storage of its stack yet, and these rules refuse nothing more for an
-execution the ABI relation matches; a `lib` link's footprint leaving
-the stack out, which lets a shared object's caller announce storage of
-its own stack, is #645 PR C2b. -/
+operations have an outcome). An executable's linked footprint has the
+whole modelled stack (`Target.Open.footprint`), which its environment's
+`EnvSpec.imageArea` covers, so no caller may announce storage of its
+stack (as before: the stack is the process's own from startup, and the
+planned closed corollary calls `main` silently, a call no held range
+records). A shared object's footprint drops the stack term but for the
+16 bytes below it (symbol extents still count wherever they lie), so its caller may announce storage of its own stack
+outside its own `imageArea`, and these rules are what keep the
+announcements off our frames: when no call into the library is in
+progress it has no live frame; while a call into it runs or waits on a call out, the
+frames it holds lie in `EnvSpec.area` (`ActiveCall.Holds`: `[lo, top)`
+while it runs, `[sp, top)` from a pending call out's witness `sp` while
+it waits). Two rules apply, each to a
+response of an admissible shape (a call in's shape is judged in the
+memory before its operations for the first rule, after them for the
+second, `EnvViolation`). An announcement there that a
+permitted prefix of the response's operations reaches is a bad
+operation (`EnvBadOps.allocBad`), and the response a violation; and a
+response whose whole operation list has an outcome and leaves a live
+announcement meeting the callee's `[lo, top)` at a call in, or, at a
+return from a call out, `[lo, sp)` of the innermost call in progress
+when that call waits on the call out (no older call is read), is a
+violation (`Mem.EnvMeets`, `RetBreach`). An inline
+assembly block's reply is judged by its own rules (`Mem.AsmBadOps`,
+`AsmViolation`). -/
 
 /-- **A call of the units in progress**, read off the trace: its call
 in's witness (`lo`, the stack's bottom, and `top`, the caller's stack

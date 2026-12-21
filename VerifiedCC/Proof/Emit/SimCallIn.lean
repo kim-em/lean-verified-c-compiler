@@ -50,7 +50,7 @@ variable {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap}
 
 /-- A run of the open process all of whose paths fault is a big step of
 a faulted source. -/
-theorem evI_fault_of_oreach {E : ECtx} :
+theorem evI_fault_of_oreach {E : ECtx} (hX : E.X.volRanges = []) :
     ∀ {n : Nat} {t : MachineState}, OReach E.I ctl h (fun _ => False) n t →
       EvI E.EM E.tgt E.src (Match E) .fault (.run t ctl h)
   | _, _, .done hq => hq.elim
@@ -59,8 +59,8 @@ theorem evI_fault_of_oreach {E : ECtx} :
     · obtain ⟨l, t', ht'⟩ := h₃; exact ⟨l, t', ht'⟩
     · obtain ⟨hl, ht'⟩ := h₁ l t' hs
       rcases ht' with rfl | ⟨s', rfl⟩
-      · exact .inr ⟨ECtx.quiet hl, .inl trivial⟩
-      · exact .inr ⟨ECtx.quiet hl, .inr (evI_fault_of_oreach (h₂ l s' hs))⟩
+      · exact .inr ⟨ECtx.quiet hX hl, .inl trivial⟩
+      · exact .inr ⟨ECtx.quiet hX hl, .inr (evI_fault_of_oreach hX (h₂ l s' hs))⟩
 
 /-- The first directive of placed runnable code, an instruction. -/
 theorem oreach_head {Q : MachineState → Prop} {n j : Nat} {c : Kraken.Sized Directive}
@@ -263,7 +263,7 @@ theorem emitSim_pfault {E : ECtx} (hP : Placed E) (hGB : GuardBig E) :
     ∀ s ctl h, OInv E.I (.run s ctl h) → PFault E s ctl → SimAtI E (.run s ctl h) .fault := by
   intro s ctl h hi hpf
   obtain ⟨u, un, fi, f, hu, hf, hpc, henv, hlo, htop, hlt⟩ := hpf
-  refine .inr (evI_fault_of_oreach (n := (grow ((Frame.ofFunc f (E.al f)).size - 8)).length) ?_)
+  refine .inr (evI_fault_of_oreach hP.quietVol (n := (grow ((Frame.ofFunc f (E.al f)).size - 8)).length) ?_)
   have hpl := hP.func u un fi f hu hf
   have hrun := placed_func_runnable hP hu hf henv
   have hcode : sized (emitFunc (E.opts u) (E.fns u) fi f (E.al f)) =
@@ -594,53 +594,6 @@ theorem clsOf_inArgs (ps : List (Bits × Mx.VReg)) (fl : List Bool) (d : Machine
         simp [hx, Mx.abiOf, AbiClassify.isSse]
       | false => cases inVal fl d top i p.1 <;> simp [Mx.abiOf, AbiClassify.isSse]
 
-theorem leBytes_natOfBytes : ∀ bs : List (BitVec 8), Abi.leBytes (C.natOfBytes bs) bs.length = bs
-  | [] => rfl
-  | b :: bs => by
-    have e : ∀ (x n : Nat), Abi.leBytes x (n + 1) = BitVec.ofNat 8 x :: Abi.leBytes (x / 256) n := by
-      intro x n
-      simp only [Abi.leBytes, List.range_succ_eq_map, List.map_cons, List.map_map, Nat.pow_zero, Nat.div_one,
-        List.cons.injEq, true_and]
-      apply List.map_congr_left
-      intro i _
-      simp only [Function.comp, Nat.pow_succ, Nat.div_div_eq_div_mul, Nat.mul_comm]
-    have hb := b.isLt
-    rw [List.length_cons, e, C.natOfBytes,
-      show (b.toNat + 256 * C.natOfBytes bs) / 256 = C.natOfBytes bs by omega, leBytes_natOfBytes bs]
-    congr 1
-    apply BitVec.eq_of_toNat_eq
-    simp only [BitVec.toNat_ofNat]
-    omega
-
-theorem bits_n_eq (w : Bits) : w.n = 8 * w.bytes := by cases w <;> rfl
-
-theorem ofBytes_toNat {bs : List (BitVec 8)} {w : Bits} (hl : bs.length = w.bytes) :
-    (Mx.ofBytes bs).toNat = C.natOfBytes bs := by
-  have hlt := natOfBytes_lt bs
-  have h8 := bytes_le8 w
-  have hle : 2 ^ (8 * bs.length) ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (by omega)
-  simp only [Mx.ofBytes, Bridge.Flat.ofBytes, BitVec.toNat_ofNat]
-  exact Nat.mod_eq_of_lt (by omega)
-
-/-- The bytes of a stack argument read at its width are its value's. -/
-theorem valBytes_ofBytes {bs : List (BitVec 8)} {w : Bits} (hl : bs.length = w.bytes) :
-    Abi.valBytes (.mk w.n ((Mx.ofBytes bs).setWidth w.n)) = bs := by
-  have hlt := natOfBytes_lt bs
-  simp only [Abi.valBytes, BitVec.toNat_setWidth, ofBytes_toNat hl]
-  rw [bits_n_eq, hl.symm.trans (by rfl), show 8 * bs.length / 8 = bs.length by omega,
-    Nat.mod_eq_of_lt hlt, leBytes_natOfBytes]
-
-theorem zext_ofBytes {bs : List (BitVec 8)} {w : Bits} (hl : bs.length = w.bytes) :
-    Val.zext w (Mx.ofBytes bs) = Mx.ofBytes bs := by
-  have hlt := natOfBytes_lt bs
-  apply BitVec.eq_of_toNat_eq
-  simp only [Val.zext, BitVec.truncate_eq_setWidth, BitVec.zeroExtend_eq_setWidth, BitVec.toNat_setWidth,
-    ofBytes_toNat hl]
-  rw [bits_n_eq, ← hl, Nat.mod_eq_of_lt hlt, Nat.mod_eq_of_lt (by
-    have h8 := bytes_le8 w
-    have : 2 ^ (8 * bs.length) ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (by omega)
-    omega)]
-
 /-- **A call in's arguments where the psABI puts them** (`ArgsInAt`):
 the low bits of each parameter's register (`argSrcs`, by class: the
 INTEGER and SSE argument registers in order), at the parameters' widths,
@@ -781,15 +734,12 @@ the guard are separate). -/
 theorem pend_callTop {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
     (h : Pend E M stk ctl) (hp : Bridge.Flat.Heap) {r : Nat} (hr : r ≤ Open.bound E.I ctl) :
     E.O.top stk (Open.bound E.I ctl) hp r := by
-  simp only [ECtx.O, Mx.EnvStack.below_top]; rw [pend_envTop h]; exact hr
+  simp only [ECtx.O, Mx.EnvStack.windows_top]; rw [pend_envTop h]; exact hr
 
-theorem pend_bound_le {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
-    (h : Pend E M stk ctl) : Open.bound E.I ctl ≤ E.I.base.top := by
-  cases h with
-  | nil => exact Nat.le_refl _
-  | pending hok _ _ hsp =>
-    rw [bound_ext, hsp]
-    have := sp_le_ra hok; have := hok.frameIn.2.2.1; have := hok.size8; omega
+/-- A waiting source's stack has no running chain above the call in. -/
+theorem Pend.chainTop {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    (h : Pend E M stk ctl) (B : Nat) : chainTop B stk = B := by
+  cases h <;> rfl
 
 theorem getElem?_idxOf {α : Type} [BEq α] [LawfulBEq α] {l : List α} {a : α} (h : a ∈ l) :
     l[l.idxOf a]? = some a := by
@@ -807,7 +757,7 @@ that is not readable is an argument the environment did not pass
 is the source's `envBad`, with no arguments: `C.CallInShape` admits any
 there (docs/design/ABI-MATCH.md, section 3). -/
 theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E)
-    (hSh : ShapeStep E.I) (hEI : EntryIface E) :
+    (hg : E.I.base.guardLo ≤ E.I.base.stackLo) (hSh : ShapeStep E.I) (hEI : EntryIface E) :
     ∀ s ctl h stk m sp hp f d lo top ops t',
       OInv E.I (.wait s ctl h) → Match E (.wait s ctl h) (.wait stk m sp hp) →
       E.tgt.step (.wait s ctl h) (some (.callIn f d lo top ops)) t' →
@@ -815,12 +765,13 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   intro s ctl h stk m sp hp f d' lo top ops t' hi hm hst
   have hwf := hWF _ _ _ _ _ _ _ hm
   have hi' := hSh _ _ _ hi hst
-  obtain ⟨hpend, hMA, hsp, rfl⟩ := hm
-  have hwin := envBound_window hpend
+  obtain ⟨hpend, hMA, hsp, hsub⟩ := hm
+  have hWW := wait_windows hEA hg hpend
   subst hsp
   cases hst with
   | @callIn _ _ _ pc _ M' h' _ ra hours henv h16 hlo hbnd hfr hra hdm hdf =>
-  have hmir := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hwin.2 hwin.1 hMA henv
+  have hmir := envMirror_windows hEA hsub (fun y hy => (hwf y (envRes_stk hy)).1.2)
+    (fun y hy => (hwf y (envRes_stk hy)).2) hWW.1 hWW.2.1 hg hWW.2.2 hMA henv
   cases hfind : Mx.findByAddr E.P E.FL pc.toBitVec.toNat with
   | none =>
     have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' E.I.base.stackLo (Open.bound E.I ctl) ops))
@@ -874,7 +825,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   have hfit := argsFit_entry fn.params fn.pflt _ hpl hlen'
   have hfrm := hEI.frame u un fn hu hfm
   have hsh' : MemShape E.I M' := by rw [← hdm]; exact hi'.1
-  have hbt := pend_bound_le hpend
+  have hbt := Pend.bound_le_top hpend
   have hstk := hEA.stackLo
   -- the stack pointer
   generalize hr : d'.regs.rsp.toNat = r at h16 hlo hbnd hra
@@ -888,10 +839,14 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   have henvsp : Mx.EnvSP E.FL E.O stk (Open.bound E.I ctl) (Bridge.Flat.heapAfter hp ops) (r + 8) :=
     ⟨by omega, by omega, pend_callTop hpend _ hbnd⟩
   have hsz : (frameOf fn (E.al fn)).size = (Frame.ofFunc fn (E.al fn)).size := rfl
+  have hlbl' : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' E.I.base.stackLo (Open.bound E.I ctl) ops))
+      [.callIn pc.toBitVec.toNat (entryArgs fn.params fn.pflt (inXs fn.params fn.pflt d' (Open.bound E.I ctl))) ops
+        E.FL.stackLo (r + 8)] := by
+    rw [hstk, ← hr]; exact hlbl
   have h16f := size_ge16 fn (E.al fn)
   by_cases hfits : E.FL.stackLo + (frameOf fn (E.al fn)).size ≤ r + 8
   case neg =>
-    refine ⟨_, .fault, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.callInFault hresp hfind hfit hfrm henvsp
+    refine ⟨_, .fault, hlbl', plus_one (L := E.src) (l := some _) (Mx.Step.callInFault hresp hfind hfit hfrm henvsp
       (by omega)), ?_⟩
     refine ⟨u, un, un.funcs.idxOf fn, fn, hu, getElem?_idxOf hfm, hpcE, fun sv ra' ctl' hc => ?_,
       ?_, ?_, ?_⟩
@@ -903,8 +858,9 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   let fr := frameOf fn (E.al fn)
   let dflt : Mx.VReg → BitVec 64 := homeRegs fn (E.al fn) d'.regs.get64 M' (r + 8 - fr.size)
   let ρ := entryRegs fn.params (inXs fn.params fn.pflt d' (Open.bound E.I ctl)) dflt
-  let a : Mx.Act := Mx.enter u fn fr (r + 8) (Open.bound E.I ctl) ρ (Bridge.Flat.heapAfter hp ops)
-  refine ⟨_, .run a b.body b.term stk m', hlbl, plus_one (L := E.src) (l := some _)
+  let a : Mx.Act := Mx.enter u fn fr (r + 8) (Open.bound E.I ctl) ρ
+    (Bridge.Flat.heapDrop E.FL.stackLo (r + 8) (Bridge.Flat.heapAfter hp ops))
+  refine ⟨_, .run a b.body b.term stk m', hlbl', plus_one (L := E.src) (l := some _)
     (Mx.Step.callIn hresp hfind hfit hfrm henvsp hfits hb
       (argsIn_entry dflt fn.params fn.pflt _ (hEI.paramsNodup u un fn hu hfm) hpl hlen')), ?_⟩
   have hok : FrameOK E a := ⟨⟨un, hu, hfm⟩, rfl, by show (r + 8) % 16 = 0; omega,
@@ -912,9 +868,20 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
     by show (frameOf fn (E.al fn)).size ≤ r + 8; omega,
     by show r + 8 ≤ _; omega, hP.topLe⟩
   have hasp : a.sp = r + 8 - fr.size := rfl
-  refine ⟨hheap.symm, hdf, hMA'.mono fun x hx => ?_, fn.entry, b, 0, hb, rfl, rfl, Nat.zero_le _, .inr (.inl ?_)⟩
-  · simp only [Bool.or_eq_false_iff] at hx
-    rw [hdm]; exact hMA' x hx.2
+  have hct := Pend.chainTop hpend a.base
+  refine ⟨⟨?_, ?_, by rw [hct]; exact Nat.le_refl _, by show E.FL.stackLo ≤ r + 8 - (frameOf fn (E.al fn)).size; omega⟩, hdf,
+    hMA'.mono fun x hx => ?_, fn.entry, b, 0, hb, rfl, rfl, Nat.zero_le _, .inr (.inl ?_)⟩
+  · rw [hheap]; exact (Bridge.Flat.heapDrop_sublist _ _ _).trans (heapAfter_sublist ops hsub)
+  · intro x hx h1 h2
+    rw [hct] at h2
+    have h2' : x < r + 8 := h2
+    have := (Bridge.Flat.inHeap_heapDrop hx).2
+    omega
+  · rw [hdm]; refine hMA' x ?_
+    rcases accReserved_false hx with hx | ⟨-, hw⟩
+    · simp only [Bool.or_eq_false_iff] at hx
+      simp [Mx.envReserved, hx.2]
+    · simp [Mx.envReserved, hw]
   have hfidx : fidx E a = un.funcs.idxOf fn := by simp [fidx, a, Mx.enter, hu]
   refine ⟨rfl, rfl, by show pc = _; rw [hpcE, hfidx]; rfl, by show d'.regs.rsp.toNat + 8 = r + 8; omega,
     fun q hq => ?_, fun j p hj => ?_, fun v hv hnp => ?_, ?_⟩
@@ -975,7 +942,11 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       rcases hR with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
     · show (d'.regs.rsp + 8).toNat = r + 8
       rw [UInt64.toNat_add, hr]; exact Nat.mod_eq_of_lt (by simpa using htop2)
-    · rw [hdm]; exact Pend.congrRW hP.valid hN hpend fun y hy hy2 => hkeep y hy hy2
+    · rw [hdm]
+      refine Pend.congrW hP.valid hN hpend fun y hy hy2 hw => hkeep y (by simp [Mx.envReserved, hy, hw]) ?_
+      rcases Nat.lt_or_ge y (Open.envBound E.I ctl) with h2 | h2
+      · rw [hWW.1 y hy2 h2] at hw; cases hw
+      · exact h2
 
 
 end VerifiedCC.Proof.Emit

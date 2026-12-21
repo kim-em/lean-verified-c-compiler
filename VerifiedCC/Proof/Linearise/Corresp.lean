@@ -71,8 +71,8 @@ the code of its body. -/
 theorem lineariseFunc_spec {f : Lc.Func} (h : f.check = true) :
     Labels (lineariseFunc f) ∧ Cfg.FuncOk (lineariseFunc f) ∧
       (lineariseFunc f).block (lineariseFunc f).entry =
-        some (blkOf (go f.body [] ([], .ret none) ⟨firstLabel f.body, []⟩).1) ∧
-      Built (lineariseFunc f) (go f.body [] ([], .ret none) ⟨firstLabel f.body, []⟩).2 := by
+        some (blkOf (go f.body [] ([], .ret none []) ⟨firstLabel f.body, []⟩).1) ∧
+      Built (lineariseFunc f) (go f.body [] ([], .ret none []) ⟨firstLabel f.body, []⟩).2 := by
   have hp := Proof.Lower.funcPre_of_check h
   obtain ⟨hi, hm⟩ := body_spec _ f.body hp.scopes hp.gotos hp.labels hp.labelsLt hp.labelsAll
   refine ⟨hi.nodup, lineariseFunc_ok f hp, lookup_of_mem hi.nodup hm, fun lb hlb => ?_⟩
@@ -90,8 +90,8 @@ theorem stmtOK_body {f : Lc.Func} (h : f.check = true) : StmtOK f.body (linearis
 
 theorem slotDecl_linearise (f : Lc.Func) (s : SlotId) : (lineariseFunc f).slotDecl s = slotDecl f.slots s := rfl
 
-theorem allocSlots_iff {f : Lc.Func} {σ m ss σ' m' bs} :
-    Cfg.AllocSlots (lineariseFunc f) σ m ss σ' m' bs ↔ IR.AllocSlots f.slots σ m ss σ' m' bs := by
+theorem allocSlots_iff {f : Lc.Func} {u σ m ss σ' m' bs} :
+    Cfg.AllocSlots (lineariseFunc f) u σ m ss σ' m' bs ↔ IR.AllocSlots f.slots (f.tables.declTy u) σ m ss σ' m' bs := by
   constructor
   · intro h
     induction h with
@@ -102,8 +102,8 @@ theorem allocSlots_iff {f : Lc.Func} {σ m ss σ' m' bs} :
     | nil => exact .nil
     | cons hd hp _ ih => exact .cons hd hp ih
 
-theorem bindParams_iff {f : Lc.Func} {σ m ps vs σ' m' bs} :
-    Cfg.BindParams (lineariseFunc f) σ m ps vs σ' m' bs ↔ IR.BindParams f.slots σ m ps vs σ' m' bs := by
+theorem bindParams_iff {f : Lc.Func} {u σ m ps vs σ' m' bs} :
+    Cfg.BindParams (lineariseFunc f) u σ m ps vs σ' m' bs ↔ IR.BindParams f.slots (f.tables.declTy u) σ m ps vs σ' m' bs := by
   constructor
   · intro h
     induction h with
@@ -116,7 +116,7 @@ theorem bindParams_iff {f : Lc.Func} {σ m ps vs σ' m' bs} :
 
 /-- Allocating distinct slots makes each slot's instance its new block,
 and leaves the other slots alone. -/
-theorem allocSlots_slots {decls σ m ss σ' m' bs} (h : IR.AllocSlots decls σ m ss σ' m' bs) :
+theorem allocSlots_slots {decls dt σ m ss σ' m' bs} (h : IR.AllocSlots decls dt σ m ss σ' m' bs) :
     ss.Nodup → ss.map σ' = bs.map some ∧ ∀ x, x ∉ ss → σ' x = σ x := by
   induction h with
   | nil => exact fun _ => ⟨rfl, fun _ _ => rfl⟩
@@ -131,7 +131,7 @@ theorem allocSlots_slots {decls σ m ss σ' m' bs} (h : IR.AllocSlots decls σ m
       have : x ≠ s := fun e => hx (e ▸ List.mem_cons_self ..)
       simp [Slots.bind, this]
 
-theorem bindParams_other {decls σ m ps vs σ' m' bs} (h : IR.BindParams decls σ m ps vs σ' m' bs) :
+theorem bindParams_other {decls dt σ m ps vs σ' m' bs} (h : IR.BindParams decls dt σ m ps vs σ' m' bs) :
     ∀ x, x ∉ ps.map (·.1) → σ' x = σ x := by
   induction h with
   | nil => exact fun _ _ => rfl
@@ -143,7 +143,7 @@ theorem bindParams_other {decls σ m ps vs σ' m' bs} (h : IR.BindParams decls �
 
 /-- Binding distinct parameters makes each parameter's instance its new
 block. -/
-theorem bindParams_slots {decls σ m ps vs σ' m' bs} (h : IR.BindParams decls σ m ps vs σ' m' bs) :
+theorem bindParams_slots {decls dt σ m ps vs σ' m' bs} (h : IR.BindParams decls dt σ m ps vs σ' m' bs) :
     (ps.map (·.1)).Nodup → (ps.map (·.1)).map σ' = bs.map some := by
   induction h with
   | nil => exact fun _ => rfl

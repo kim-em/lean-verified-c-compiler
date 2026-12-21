@@ -50,7 +50,7 @@ theorem step_wait (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
     have hlf := check_of_funcIn hok hfi
     obtain ⟨-, -, hentry, hbuilt⟩ := lineariseFunc_spec hlf
     rw [hentry] at h6; cases h6
-    have hr := Rel.run (us := us) (t := (go lf.body [] ([], .ret none) ⟨firstLabel lf.body, []⟩).1) (s := lf.body) (k := .scope bs .stop)
+    have hr := Rel.run (us := us) (t := (go lf.body [] ([], .ret none []) ⟨firstLabel lf.body, []⟩).1) (s := lf.body) (k := .scope bs .stop)
       (a := { Lc.Act.start u lf with slots := σ }) (m := m₃) (env := []) hlf
       ⟨_, _, .top (bindParams_slots (bindParams_iff.1 h5) (params_nodup hlf)), stmtOK_body hlf, hbuilt, rfl⟩
       (Suffix.blk hentry) (recordEv_rel (ev := .callIn f args ops lo top) hs)
@@ -130,7 +130,7 @@ theorem take_or {F : Cfg.Func} (hF : Cfg.FuncOk F) {l : Label} {blk : Cfg.Block}
 
 /-- Code that does not return steps. -/
 theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockId) {stk m} {t : Tail}
-    (lg : List Event) (hsuf : Suffix (lineariseFunc a.fn) t) (hnr : ∀ r, t ≠ ([], .ret r)) :
+    (lg : List Event) (hsuf : Suffix (lineariseFunc a.fn) t) (hnr : ∀ r f, t ≠ ([], .ret r f)) :
     ∃ l c, Cfg.Step instrSem (us.map linearise) E lg (.run t.1 t.2 (cact a live) stk m) l c := by
   obtain ⟨hl, hF, -, -⟩ := lineariseFunc_spec hck
   obtain ⟨body, term⟩ := t
@@ -157,7 +157,7 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
           · exact ⟨none, _, .callUB h⟩
         | _ => simp [Cfg.isCall] at hc
     | alloc ss =>
-      by_cases h : ∃ σ m' bs, Cfg.AllocSlots (cact a live).fn (cact a live).slots m ss σ m' bs
+      by_cases h : ∃ σ m' bs, Cfg.AllocSlots (cact a live).fn (cact a live).unit (cact a live).slots m ss σ m' bs
       · obtain ⟨σ, m', bs, h⟩ := h; exact ⟨none, _, .alloc h⟩
       · refine ⟨none, _, .allocUB (fun x hx => ?_) h⟩
         have hx' := hF.slots lb blk (lookup_mem hb) (.alloc ss) (by rw [hbody]; simp) x hx
@@ -166,6 +166,14 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
         simp only [cact, Cfg.Func.slotDecl, Option.isSome_iff_exists]
         exact List.find?_isSome.2 ⟨d, hd, by simp⟩ |> Option.isSome_iff_exists.1
     | free ss => exact ⟨none, _, .free⟩
+    | dynAlloc s n =>
+      have := lineariseFunc_static a.fn (Proof.Lower.funcPre_of_check hck) lb blk (lookup_mem hb) (.dynAlloc s n)
+        (by rw [hbody]; simp)
+      simp [Cfg.Inst.isDyn] at this
+    | alloca x n =>
+      have := lineariseFunc_static a.fn (Proof.Lower.funcPre_of_check hck) lb blk (lookup_mem hb) (.alloca x n)
+        (by rw [hbody]; simp)
+      simp [Cfg.Inst.isDyn] at this
   | nil =>
     cases term with
     | jump e =>
@@ -183,7 +191,7 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
             (cact a live) rfl with h | ⟨blk', a', h⟩
           · exact ⟨none, _, .branchEdgeUB hv htr h⟩
           · exact ⟨none, _, .branch hv htr h⟩
-    | ret r => exact absurd rfl (hnr r)
+    | ret r f => exact absurd rfl (hnr r f)
     | trap => exact ⟨none, _, .trap⟩
 
 /-- **Progress of running code**: the `Cfg` code steps, unless it returns
@@ -196,13 +204,14 @@ theorem run_progress {s k a stk stk' m env} {t : Tail} (lg : List Event) (hck : 
       ∃ l c, Cfg.Step instrSem (us.map linearise) E lg (.run t.1 t.2 (cact a k.scopes) stk m) l c := by
   obtain ⟨hl, hF, -, -⟩ := lineariseFunc_spec hck
   classical
-  by_cases hret : ∃ r, t = ([], .ret r)
-  · obtain ⟨r, rfl⟩ := hret
+  by_cases hret : ∃ r f, t = ([], .ret r f)
+  · obtain ⟨r, f, rfl⟩ := hret
+    obtain ⟨rfl, -⟩ := retnorm (us := us) (E := E) hl a stk' m lg (msize s k + 1) (Nat.lt_succ_self _) hsi
     -- The `Lc` side reaches the return.
     have hX : ∀ v, Cfg.retVal instrSem (us.map linearise) (cact a k.scopes) r = some v →
         RetOK us E (.stmt s k a stk' m) lg a stk' m k.scopes v := by
       intro v hv
-      rcases retnorm (us := us) (E := E) hl a stk' m lg (msize s k + 1) (Nat.lt_succ_self _) hsi with
+      rcases (retnorm (us := us) (E := E) hl a stk' m lg (msize s k + 1) (Nat.lt_succ_self _) hsi).2 with
         ⟨k₂, h1, h2⟩ | ⟨rfl, bs, h1, h2⟩
       · rw [← h1] at hv ⊢
         obtain ⟨kk, mm, h3, h4⟩ := (retOK_explicit (us := us) (E := E) a k₂ stk' m r lg).1 v hv
@@ -239,7 +248,7 @@ theorem run_progress {s k a stk stk' m env} {t : Tail} (lg : List Event) (hck : 
               obtain ⟨m₁', hT', -⟩ := hA _ _ hT
               exact hno ⟨_, _, hT'⟩
           · exact .inr ⟨none, _, .retOutUB hn hrv hT⟩
-  · exact .inr (code_progress hck k.scopes lg hsuf fun r h => hret ⟨r, h⟩)
+  · exact .inr (code_progress hck k.scopes lg hsuf fun r f h => hret ⟨r, f, h⟩)
 
 /-- The simulation relation on states with their traces: related states,
 the same trace. -/
@@ -331,12 +340,12 @@ def sim (hok : ∀ U ∈ us, Lc.Ok U) : BSim (Cfg.lts (us.map linearise) E) (Lc.
       · exact .inr (.inr (.inr (.inr ⟨l, (c, lg ++ l.toList), h, rfl⟩)))
     | @enter _ _ a stk _ _ _ K _ _ _ rs σ₁ m₁ L _ hck _ _ _ _ _ hsuf =>
       obtain ⟨l, c, h⟩ := code_progress (us := us) (E := E) (a := { a with slots := σ₁ }) (stk := stk) (m := m₁)
-        hck (L ++ K.scopes) lg hsuf fun r h => by simp [goto] at h
+        hck (L ++ K.scopes) lg hsuf fun r f h => by simp [goto] at h
       exact .inr (.inr (.inr (.inr ⟨l, (c, lg ++ l.toList), h, rfl⟩)))
     | @chain w sg e body k a stk stk' m env kt st pre cs hck _ _ _ _ hsuf _ _ hne =>
       obtain ⟨c', tl, fl, hsh⟩ := chain_shape (cs.map (caseEntry e)) (switchFallback body (mat kt st).1)
         (go body (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2 (by simpa using hne)
-      obtain ⟨l, c, h⟩ := code_progress (us := us) (E := E) hck _ lg hsuf fun r h => by rw [hsh] at h; cases h
+      obtain ⟨l, c, h⟩ := code_progress (us := us) (E := E) hck _ lg hsuf fun r f h => by rw [hsh] at h; cases h
       exact .inr (.inr (.inr (.inr ⟨l, (c, lg ++ l.toList), h, rfl⟩)))
     | wait hs =>
       cases hs with

@@ -36,7 +36,10 @@ def x1 : Temp .cint := ⟨1⟩
 def set1 : Instr := .set x0 (.const (s := true) (w := .b32) 1)
 def set2 : Instr := .set x1 (.const (s := true) (w := .b32) 2)
 
-def slots4 : List SlotDecl := [⟨0, 4, 4, true, [], false⟩, ⟨1, 4, 4, true, [], false⟩, ⟨2, 4, 4, true, [], false⟩, ⟨3, 4, 4, true, [], false⟩]
+/-- `int`, the slots' declared type. -/
+def intQ : LeanCFrontend.Ast.QualType := .mk (.int .int) {} none
+
+def slots4 : List SlotDecl := [⟨0, 4, 4, true, [], false, intQ⟩, ⟨1, 4, 4, true, [], false, intQ⟩, ⟨2, 4, 4, true, [], false, intQ⟩, ⟨3, 4, 4, true, [], false, intQ⟩]
 
 def fnOf (body : Lc.Stmt) : Lc.Func :=
   { name := ⟨"f", false⟩, sig := { params := [], ret := none }, slots := slots4, params := [], body }
@@ -56,8 +59,8 @@ theorem lin_straight_line :
 back edge from block 2), 0 the continuation of the `block` (free slot 0,
 return), 3 the `break` (free slot 1, then to 0). -/
 theorem lin_loop :
-    lineariseFunc (fnOf (.scope [0] (.block (.loop (.seq (.ite (.temp x0) .skip (.exit 1))
-      (.seq (.instr set1) (.scope [1] (.ite (.temp x0) (.exit 1) .skip)))))))) =
+    (lineariseFunc (fnOf (.scope [0] (.block (.loop (.seq (.ite (.temp x0) .skip (.exit 1))
+      (.seq (.instr set1) (.scope [1] (.ite (.temp x0) (.exit 1) .skip))))))))).erasePos =
     { name := ⟨"f", false⟩, sig := { params := [], ret := none }, slots := slots4, params := [], entry := 5,
       blocks := [(0, blk [.free [0]] (.ret none)),
                  (2, blk [.free [1]] (.jump ⟨1, []⟩)),
@@ -126,7 +129,7 @@ def sw1 : Lc.Stmt :=
   .switch (.temp x0) (.seq (.case 0 1 1 (.instr set1)) (.seq (.case 1 2 3 (.seq (.instr set2) (.exit 0))) (.dflt 2 .skip)))
 
 theorem lin_switch :
-    lineariseFunc (fnOf sw1) =
+    (lineariseFunc (fnOf sw1)).erasePos =
     { name := ⟨"f", false⟩, sig := { params := [], ret := none }, slots := slots4, params := [], entry := 5,
       blocks := [(3, blk [] (.ret none)), (2, blk [] (.jump ⟨3, []⟩)), (1, blk [.op set2] (.jump ⟨3, []⟩)),
                  (0, blk [.op set1] (.jump ⟨1, []⟩)), (4, blk [] (.branch (inRange 2 3) ⟨1, []⟩ ⟨2, []⟩)),

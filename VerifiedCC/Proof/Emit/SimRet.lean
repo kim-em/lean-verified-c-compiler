@@ -34,40 +34,6 @@ namespace VerifiedCC.Proof.Emit
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
-/-! ## Big steps through more steps -/
-
-section Generic
-
-variable {τ σ α ε : Type} {EM : α → List ε → Prop} {T : LTS τ α} {S : LTS σ ε} {M : τ → σ → Prop}
-
-theorem Ev.mono {s : σ} : ∀ {n m : Nat} {t : τ}, n ≤ m → Ev EM T S M s n t → Ev EM T S M s m t
-  | 0, _, _, _, h => h.elim
-  | n + 1, m, t, hnm, ⟨h1, h2, h3⟩ => by
-    obtain ⟨m', rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
-    refine ⟨h1, h2, fun l t' hs => ?_⟩
-    rcases h3 l t' hs with h | ⟨hl, h | h⟩
-    · exact .inl h
-    · exact .inr ⟨hl, .inl h⟩
-    · exact .inr ⟨hl, .inr (Ev.mono (by omega) h)⟩
-
-end Generic
-
-/-- A run to states that are `Ev` (of a later source step) is `Ev`. -/
-theorem ev_of_oreach' {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap}
-    {σ : Type} {EM : Abi.X64Event → List C.Event → Prop} {S : LTS σ C.Event} {M : Open.OState → σ → Prop}
-    {s₀ : σ} {Q : MachineState → Prop} {k : Nat} (hq : ∀ {l}, Quiet l → LblBy EM l [])
-    (hQ : ∀ t, Q t → Ev EM (Open.lts I) S M s₀ k (.run t ctl h)) :
-    ∀ {n : Nat} {t : MachineState}, OReach I ctl h Q n t → Ev EM (Open.lts I) S M s₀ (n + k) (.run t ctl h)
-  | _, _, .done hq' => (hQ _ hq').mono (by omega)
-  | _, t, .step (n := n) h₁ h₂ h₃ => by
-    rw [show n + 1 + k = (n + k) + 1 by omega]
-    refine ⟨fun hf => by simp [Open.lts] at hf, fun _ => .inl ?_, fun l t' hs => ?_⟩
-    · obtain ⟨l, t', ht'⟩ := h₃; exact ⟨l, t', ht'⟩
-    · obtain ⟨hl, ht'⟩ := h₁ l t' hs
-      rcases ht' with rfl | ⟨s', rfl⟩
-      · exact .inr ⟨hq hl, .inl trivial⟩
-      · exact .inr ⟨hq hl, .inr (ev_of_oreach' hq hQ (h₂ l s' hs))⟩
-
 /-! ## The epilogue's code -/
 
 theorem allI_shrink : ∀ n, AllI (shrink n)
@@ -197,26 +163,72 @@ theorem not_reserved_out {a : Mx.Act} {x : Nat} (hx : ¬ (a.sp ≤ x ∧ x < a.b
     simp [this]
   · simp [h1]
 
-theorem memAgree_retMem {E : ECtx} {h h' : Open.Heap} {a : Mx.Act} {R : Nat → Bool} {M : DataMem} {m : Mx.FMem}
-    (hMA : MemAgree E h (fun x => a.reserved x || R x) M m)
+theorem memAgree_retMem {E : ECtx} {h h' : Open.Heap} {a : Mx.Act} {R R' : Nat → Bool} {M : DataMem} {m : Mx.FMem}
+    (hMA : MemAgree E h R M m) (hR : ∀ x, ¬ (a.sp ≤ x ∧ x < a.base) → R' x = false → R x = false)
     (hmap : ∀ x, a.sp ≤ x → x < a.base → (m x).isSome = (byte M x).isSome) :
-    MemAgree E h' R M (retMem a M m) := by
+    MemAgree E h' R' M (retMem a M m) := by
   refine ⟨fun x hx => ?_, fun x h1 h2 => ?_⟩
   · unfold retMem
     split
     · rfl
-    · next hx' => exact hMA x (by simp [not_reserved_out hx', hx])
+    · next hx' => exact hMA x (hR x hx' hx)
   · show (if a.sp ≤ x ∧ x < a.base then byte M x else m x).isSome
     split
     · next hx => rw [← hmap x hx.1 hx.2]; exact hMA.mapped x h1 h2
     · exact hMA.mapped x h1 h2
 
+/-- **A return to the environment leaves the wait relation**: outside the
+returning frame, the bytes the running activation's accesses may not
+touch that the environment's may are bytes of a pending call's argument
+window outside the source's live allocations, the environment's share
+of the stack, where only the mapping need agree. -/
+theorem waitAgree_retMem {E : ECtx} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame} {M : DataMem} {m : Mx.FMem}
+    (hMA : MemAgree E h (Mx.accReserved E.FL a stk) M m)
+    (hmap : ∀ x, a.sp ≤ x → x < a.base → (m x).isSome = (byte M x).isSome)
+    (hT : ∀ x, Mx.stkReserved stk x = true → E.I.base.stackLo ≤ x ∧ x < E.I.base.top)
+    (hM : ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → (byte M x).isSome) :
+    WaitAgree E (Mx.envReserved E.FL stk) (E.O.free stk a.outSP a.heap) M (retMem a M m) := by
+  refine ⟨fun x hx => ?_, (memAgree_retMem (h' := h) hMA (fun _ _ h => h) hmap).mapped⟩
+  by_cases hfr : a.sp ≤ x ∧ x < a.base
+  · simp only [retMem, hfr, and_self, ↓reduceIte]; exact ⟨fun _ => trivial, fun _ => trivial⟩
+  · simp only [retMem, hfr, ↓reduceIte]
+    cases hA : Mx.accReserved E.FL a stk x
+    · exact ⟨fun _ => by rw [hMA x hA], fun _ => hMA x hA⟩
+    · have hres := not_reserved_out hfr
+      simp only [Mx.accReserved, hres, Bool.false_or, Bool.and_eq_true, Bool.not_eq_true',
+        Bool.and_eq_false_iff] at hA
+      simp only [Mx.envReserved, hA.1, Bool.true_and, Bool.not_eq_false'] at hx
+      have hF : E.O.free stk a.outSP a.heap x := by
+        simp only [ECtx.O, Mx.EnvStack.windows_free, Bridge.Flat.EnvFree]
+        refine ⟨.inr hx, ?_⟩
+        rcases hA.2 with h1 | h1
+        · exact h1
+        · rw [hx] at h1; cases h1
+      have hb := hT x hA.1
+      exact ⟨fun _ => by rw [hM x hb.1 hb.2]; exact (hMA.mapped x hb.1 hb.2).symm, fun h => absurd hF h⟩
+
+/-- The activation's frame lies in the stack its chain holds. -/
+theorem Rest.base_le {E : ECtx} {M : DataMem} :
+    ∀ {stk : List Mx.Frame} {a : Mx.Act} {ρ : Reg64 → BitVec 64} {ctl : List Open.Ctl},
+      Rest E M a ρ stk ctl → a.base ≤ chainTop a.base stk
+  | [], _, _, _, _ => Nat.le_refl _
+  | .pending .. :: _, _, _, _, _ => Nat.le_refl _
+  | .internal c .. :: stk, a, _, _, h => by
+    cases h with
+    | @internal _ _ c _ _ _ _ _ _ _ _ hok hra hcs hra' hb hh hr =>
+      have := Rest.base_le hr
+      have hca : a.base ≤ c.sp := hb ▸ frameBase_le c.sp
+      have : c.sp ≤ c.base := Nat.sub_le _ _
+      show a.base ≤ chainTop c.base stk
+      omega
+    | env _ _ hni => exact absurd rfl (hni _ _ _ _ _)
+
 /-- **`ret` at the terminator's body position.** -/
 theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base.stackLo)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {v : Option (Bits × Mx.VReg)}
     {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block}
-    (hhp : a.heap = h) (hdf : s.data.df = false)
-    (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hMA : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
     (hi : OInv E.I (.run s ctl h)) (hb : a.fn.block l = some b) (hterm : b.term = .ret v)
     (hbody : BodyAt E s a l b.body.length stk ctl) :
     SimAt E (.run s ctl h) (.run a [] (.ret v) stk m) := by
@@ -248,7 +260,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
   have hcfr : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
   have hcfr' : c.fr = Frame.ofFunc a.fn (E.al a.fn) := by rw [← hcdef]; rfl
   have hcrf : c.rflt = a.fn.rflt := by rw [← hcdef]; rfl
-  rw [List.drop_length, List.flatMap_nil, List.nil_append, hterm, term_ret] at hpl hrun
+  rw [List.drop_length, bodyFrom_nil, List.nil_append, hterm, term_ret] at hpl hrun
   rw [sized_append, sized_append] at hpl hrun
   have hplj := hpl.append.1
   have hrunj := hrun.append.1
@@ -380,7 +392,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
       unfold Bridge.Flat.frameBase Mx.Act.sp; have := hcin.2.1; omega
     have hlt : a.base < 2 ^ 64 := by
       rw [hbase, hcsp]; unfold Mx.Act.sp; have := hcin.2.1; have := hcin.2.2.1; have := hcin.2.2.2; omega
-    refine Or.inr (ev_of_seqJump (fun h => ECtx.quiet h) hP.good c0 hi0 rest _ rfl j s hplj hrunj hpc hw ?_)
+    refine Or.inr (ev_of_seqJump (fun h => ECtx.quiet hP.quietVol h) hP.good c0 hi0 rest _ rfl j s hplj hrunj hpc hw ?_)
     rintro t' ⟨d, hd1, hd2, hd3, hd4, hd5, hd6, rfl⟩
     obtain ⟨bb, hbb, his, htt, hcall⟩ := hcs
     have hk' : k' < bb.body.length := by
@@ -393,9 +405,14 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
           heap := a.heap } is t stk' (retMem a s.data.dmem m),
       plus_one (L := E.src) (Mx.Step.retInt (frameMem_retMem fun y h1 h2 => hmap y h1 h2)
         (resultIn_ret c'.regs a.regs a.fn.rflt v (fun b => retVal b d) (hrv d hd5 hd6) ret)), ?_⟩
-    refine ⟨hhp, hd2.trans hdf, ?_, l', bb, k' + 1, hbb, his, htt, hk', .inr (.inr ?_)⟩
-    · rw [hd1]; exact memAgree_retMem hMA hmap
-    refine ⟨k', ret, is, t, rfl, ⟨bb, hbb, his, htt, hcall⟩, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨⟨hhp.sub, hhp.clear, (Rest.base_le hr : c'.base ≤ chainTop c'.base stk'), by rw [hlo]; exact hcin.1⟩, hd2.trans hdf, ?_, l', bb, k' + 1,
+      hbb, his, htt, hk', .inr (.inr ?_)⟩
+    · rw [hd1]
+      refine memAgree_retMem hMA (fun x hx h' => ?_) hmap
+      have := not_reserved_out hx
+      simp only [Mx.accReserved, Mx.stkReserved, Mx.pendSps, this, Bool.false_or] at h' ⊢
+      exact h'
+    refine ⟨k', ret, is, t, rfl, .inl ⟨bb, hbb, his, htt, hcall⟩, ?_, ?_, ?_, ?_, ?_⟩
     · show (Int64.ofBitVec (ofBytes bs)).toBitVec = _
       rw [Int64.toBitVec_ofBitVec, ← hraEq ra' hra', hra'']; rfl
     · show (d.regs.get64 .rsp).toNat = c'.sp
@@ -416,7 +433,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
   | @env _ _ stk0 ctl' sv ra' hok' hra' hni hsv hsp' hout hfr hbo hp =>
     have hra0 := hraEq ra' hra'
     have hlt : a.base < 2 ^ 64 := by rw [← hsp']; exact sv.rsp.toNat_lt_size
-    refine Or.inr ⟨_, ev_of_oreach' (k := 1) (Q := J) (fun h => ECtx.quiet h) ?_
+    refine Or.inr ⟨_, ev_of_oreach' (k := 1) (Q := J) (fun h => ECtx.quiet hP.quietVol h) ?_
       (oreach_of_seqJump hP.good (c0 :: rest) _ rfl j s hplj hrunj hpc (by rw [hlenX]; exact hw))⟩
     rintro t' ⟨d, hd1, hd2, hd3, hd4, hd5, hd6, rfl⟩
     have hdrsp : (d.regs.get64 .rsp).toNat = a.base := hrsp' d hd4 hlt
@@ -436,10 +453,12 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
       rw [hdrsp, ← hsp']; rfl
     have hpcra : (Int64.ofBitVec (ofBytes bs)).toBitVec = ra' := by rw [Int64.toBitVec_ofBitVec, hra0]
     have hdfd : d.df = false := hd2.trans hdf
-    have hwa : WaitAgree E (Mx.stkReserved stk) (Bridge.Flat.below E.I.base.stackLo a.outSP) d.dmem
+    have hwa : WaitAgree E (Mx.envReserved E.FL stk) (E.O.free stk a.outSP a.heap) d.dmem
         (retMem a s.data.dmem m) := by
-      rw [hd1]; exact (memAgree_retMem (h' := h) hMA hmap).wait _
-    have hsn := hwa.snapAt_below (h := a.heap) hlo
+      rw [hd1]
+      exact waitAgree_retMem hMA hmap (fun x hx => by have := Pend.reserved_above hp x hx; omega)
+        (fun x h1 h2 => hi.1.2.1 x h1 h2)
+    have hsn := hwa.snapAt
     -- the source's return, whose value `rax` holds (`RetAt`)
     obtain ⟨v', hsrc, hret⟩ : ∃ v', Plus E.src (.run a [] (.ret v) stk m) [.retOut v' (byte d.dmem)]
         (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) ∧ Abi.RetAt v' d := by
@@ -482,7 +501,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
             exact AbiClassify.retAt_of_xmm0 hw (xmmVal_xlo d _ hw)
     have hwm : Match E (.wait ⟨d, Int64.ofBitVec (ofBytes bs)⟩ ctl' h)
         (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) :=
-      ⟨by rw [hd1]; exact hp, hwa, hout, hhp⟩
+      ⟨by rw [hd1]; exact hp, hwa, hout, hhp.sub⟩
     refine ⟨fun hf => by simp [ECtx.tgt, Open.lts] at hf, fun _ => .inl ⟨_, _, Open.Step.retOut hpcra hHolds hdfd⟩,
       fun l t'' hst => ?_⟩
     have hin : Open.InnerRet (.env sv ra' :: ctl') (Int64.ofBitVec (ofBytes bs)) := ⟨sv, ra', ctl', rfl, hpcra⟩

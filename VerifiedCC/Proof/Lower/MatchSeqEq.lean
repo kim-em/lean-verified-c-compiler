@@ -193,12 +193,20 @@ theorem MRAt.seqEq {fl : Bool} : ∀ {e e' n code r n'}, MRAt X G ρ m fl e n co
     obtain ⟨_, rfl, h₁⟩ := seqEq_opL hs; exact .overflow hk (MArgsAt.seqEq ha h₁) h₃ h₄ h₅
   | _, _, _, _, _, _, .memcpy hk ha, hs => by
     obtain ⟨_, rfl, h₁⟩ := seqEq_opL hs; exact .memcpy hk (MArgsAt.seqEq ha h₁)
-  | _, _, _, _, _, _, .callVoid hc ha ho h₄ h₅ h₆, hs => by
+  | _, _, _, _, _, _, .assignAgg hk hl he hz, hs => by
+    obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
+    rw [seqEq_flat h₂ (by simp [Flat, Leafy])]
+    exact .assignAgg hk (MLAt.seqEq hl h₁) he hz
+  | _, _, _, _, _, _, .assignAggOp hk hl he hz, hs => by
+    obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
+    obtain ⟨_, rfl, h₃⟩ := seqEq_op1 h₂
+    exact .assignAggOp hk (MLAt.seqEq hl h₁) (MLAt.seqEq he h₃) hz
+  | _, _, _, _, _, _, .callVoid hc ha ho h₄ h₅ h₆ h₇, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_opCons hs
-    exact .callVoid (MCalleeAt.seqEq hc h₁) (MArgsAt.seqEq ha h₂) (orSrc_seqEqL ho h₂) h₄ h₅ h₆
-  | _, _, _, _, _, _, .callVal hc ha ho h₄ h₅ h₆, hs => by
+    exact .callVoid (MCalleeAt.seqEq hc h₁) (MArgsAt.seqEq ha h₂) (orSrc_seqEqL ho h₂) h₄ h₅ h₆ h₇
+  | _, _, _, _, _, _, .callVal hc ha ho h₄ h₅ h₆ h₇, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_opCons hs
-    exact .callVal (MCalleeAt.seqEq hc h₁) (MArgsAt.seqEq ha h₂) (orSrc_seqEqL ho h₂) h₄ h₅ h₆
+    exact .callVal (MCalleeAt.seqEq hc h₁) (MArgsAt.seqEq ha h₂) (orSrc_seqEqL ho h₂) h₄ h₅ h₆ h₇
   | _, _, _, _, _, _, .fltConv hk h ht hb hst hv, hs => by
     obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .fltConv hk (MRAt.seqEq h h₁) ht hb hst hv
   | _, _, _, _, _, _, .fneg h hk, hs => by

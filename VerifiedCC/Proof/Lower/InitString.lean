@@ -131,17 +131,17 @@ theorem zgood_strSt {F : Nat} {s : SlotId} {b : C.BlockId} (hs : G.slot s = some
     ∀ {off bs n cs n'}, StrSt s off bs n cs n' →
     ∀ {L : List St} {B : Lc.Cont} {mC₀ : C.Mem} {blk : C.Block},
       mC₀.blocks b = some blk → blk.alive = true → blk.isObject = true → blk.size ≤ C.Mem.addrBound →
-      off + bs.length ≤ blk.size →
+      off + bs.length ≤ blk.size → blk.volatile = [] →
       (∀ ρ' mL', MemEq (mC₀.update b (C.Mem.setBytes blk off (bs.map .int))) mL' → ZGood G tgt mC F (L, B) ρ' mL') →
       ∀ ρ mL, MemEq mC₀ mL → ZGood G tgt mC F (cs ++ L, B) ρ mL := by
   intro off bs n cs n' h
   induction h with
   | nil =>
-    intro L B mC₀ blk hb _ _ _ _ hrest ρ mL hm
+    intro L B mC₀ blk hb _ _ _ _ _ hrest ρ mL hm
     apply hrest
     simpa [setBytes_nil, update_same hb] using hm
   | @cons off bs n w co a n₁ cs n₂ hbne hw ho hst ih =>
-    intro L B mC₀ blk hb hal hob hsz hle hrest ρ mL hm
+    intro L B mC₀ blk hb hal hob hsz hle hvb hrest ρ mL hm
     have hbL : mL.blocks b = some blk := by rw [← hm.blocks]; exact hb
     have hpos : 0 < bs.length := by cases bs with | nil => exact absurd rfl hbne | cons => simp
     have hk := pieceLen_le hpos
@@ -166,7 +166,7 @@ theorem zgood_strSt {F : Nat} {s : SlotId} {b : C.BlockId} (hs : G.slot s = some
       rw [(hmem _).2 rfl] at h'
       exact hrest ρ' mL' h'
     have hcont := ih (L := L) (B := B) hb₁ (by simpa using hal) (by simpa using hob) (by simpa using hsz)
-      (by simp; omega) hrest'
+      (by simp; omega) hvb hrest'
     -- the store, from temporaries in which the address has its value
     have hstore : ∀ ρ₂, a.eval G ρ₂ = some (.ptr (.blk b off)) →
         ZGood G tgt mC F (.instr (.init a (constOf w false (C.natOfBytes (bs.take (pieceLen bs.length)) : Nat)) 1) ::
@@ -179,9 +179,9 @@ theorem zgood_strSt {F : Nat} {s : SlotId} {b : C.BlockId} (hs : G.slot s = some
         exact C.Mem.Initialise.mk (.blk hbL hal hob (by simp [C.Chunk.size]; omega) (fun _ _ => Nat.mod_one _)) hbL henc
       have hv : (constOf w false (C.natOfBytes (bs.take (pieceLen bs.length)) : Nat)).eval G ρ₂ =
           some (.int (constVal false (BitVec.ofInt w.n ((C.natOfBytes (bs.take (pieceLen bs.length)) : Nat) : Int)))) := rfl
-      refine zgood_instr rfl ⟨_, _, .init hbase hv hI hs⟩ fun ρ₃ mL₃ hst => ?_
+      refine zgood_instr rfl ⟨_, _, .init hbase hv hI hs (.of_block hbL hvb)⟩ fun ρ₃ mL₃ hst => ?_
       cases hst with
-      | init ha' hv' hI' _ =>
+      | init ha' hv' hI' _ _ =>
       rw [hbase] at ha'; cases ha'
       rw [hv] at hv'; cases hv'
       obtain ⟨-, -, rfl⟩ := initialise_det hI hI'
@@ -281,12 +281,13 @@ theorem strH (hS : SettingAt fl ps us) : StrHAt fl ps us E := by
     | some hlt ho hz =>
       obtain ⟨F, hF⟩ := zgood_zero_u (G := a'.ctx us) (L := code) (B := B) ho hz hb hb₁ (by simpa using hal)
         (by simpa using hob) (by simpa using hbs) (by simp; rw [Nat.sub_mul]; have := Nat.mul_le_mul_right w hcN; omega)
+        (have h := hinv.novol _ rfl _ _ hblk; h)
       refine ⟨F, fun ρ mL hm₁ => ?_⟩
       have := hF ρ mL hm₁
       rw [hfin] at this
       simpa [List.append_assoc] using this
   have hrun := zgood_strSt (tgt := (code, B)) (F := F) hb hst (L := cf ++ code) (B := B) hblk hal hob hbs
-    (by rw [hdl]; have := Nat.mul_le_mul_right w hcN; omega) hfill a'.temps m' hm
+    (by rw [hdl]; have := Nat.mul_le_mul_right w hcN; omega) (hinv.novol _ rfl _ _ hblk) hfill a'.temps m' hm
   rw [← List.append_assoc] at hrun
   exact ⟨_, hrun S K hcf⟩
 
@@ -297,7 +298,7 @@ theorem zeroH (hS : SettingAt fl ps us) : ZeroHAt fl ps us E :=
   ⟨zeroH_of_obj hS fun hinv b hb blk h => hinv.objs b (List.mem_append_left _ hb) blk h, zeroAggH hS, zeroRunH hS,
     strH hS⟩
 
-/-- **`StmtFacts.stmt`**, from `ExprFacts`, `Setting` and the step lemmas
+/-- **The statements' steps**, from `ExprFactsAt fl`, `SettingAt fl` and the step lemmas
 of calls; the initialisation premises come from `zeroH`. -/
 theorem stmtFacts_stmt_of_call (F : ExprFactsAt fl)
     (hcall : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E}, CallHAt fl (F.EM ps us) ps us E) :

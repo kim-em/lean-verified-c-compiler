@@ -21,7 +21,11 @@
 # and required parts that do not run. Fast: no build tool runs.
 #
 # OUTDIR must not exist or be an empty real directory (as run.sh's); it
-# is never deleted or emptied, and every fixture is made below it.
+# is never deleted or emptied. The fixtures are made in a private
+# workspace under TMPDIR, or /tmp when TMPDIR is unset or empty
+# (make_workspace, as run.sh's), and OUTDIR
+# receives only the published logs and timing reports
+# (lean-link-times.jsonl; finish_run).
 #
 # Usage: tests/build-systems/selftest.sh LEAN-CC OUTDIR
 set -uo pipefail
@@ -172,9 +176,9 @@ for s in run selftest; do
 done
 
 # --- Failures judged per invocation (lean-cc-wrap.sh records them).
-# Outside the first slice (a floating-point type); do, for, break and
-# continue, and structures and unions, are in it since milestone 4.
-printf 'double f(double x) { return x; }\n' > "$out/rej.c"
+# Outside the slice: `long double`, which stays refused now that float
+# and double are in the slice (#692's S3b, #878).
+printf 'long double f(long double x) { return x; }\n' > "$out/rej.c"
 # Stand-ins for lean-cc (the wrapper runs nothing not named lean-cc): one
 # that crashes, one that fails silently.
 mkdir "$out/crashing" "$out/silent"

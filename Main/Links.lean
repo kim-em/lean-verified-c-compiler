@@ -602,6 +602,8 @@ theorem LocalLbl.tail_us (x : LocalLbl) : '_' ∉ x.tail := by
   · exact Nat.underscore_not_in_toDigits
   · simp only [List.mem_cons, not_or]; exact ⟨by decide, Nat.underscore_not_in_toDigits⟩
   · decide
+  · simp only [List.mem_cons, List.mem_append, not_or]
+    exact ⟨by decide, Nat.underscore_not_in_toDigits, by decide, Nat.underscore_not_in_toDigits⟩
 
 /-- Local labels of two tags agree only for one tag. -/
 theorem LocalLbl.tag_eq {o o' : Opts} {x y : LocalLbl} (h : x.str o = y.str o') : o.unitTag = o'.unitTag := by
@@ -893,7 +895,7 @@ theorem Setting.at_of_ps (hS : Setting units lcs objs bases) {i : Nat} {P : Ast.
   exact ⟨o', U, obj, b, hA⟩
 
 theorem At.lowU {i o P U obj b} (hA : At units lcs objs bases i o P U obj b) :
-    Lower.unit Target.x86_64_linux P = .ok U := (lower_ok hA.low).2.2
+    Lower.unit Target.x86_64_linux P true = .ok U := (lower_ok hA.low).2.2
 
 theorem mOf_funcs (o : Opts) (U : Lc.Unit) :
     (mOf o U).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc (rulesFor o) (postFunc o U f)) :=

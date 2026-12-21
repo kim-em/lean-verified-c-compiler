@@ -6,6 +6,7 @@ import VerifiedCC.Target.ImageUnits
 import Driver.CUnit
 import Driver.CLinkCheck
 import Driver.ImageCert
+import Driver.DebugRead
 
 /-!
 # The linked-image check in the driver (PLAN.md, *Testing*, item 6)
@@ -53,11 +54,14 @@ check only: `--loader-only` parses them and checks none.
 (`Driver/CUnit.lean`: `compileUnit` on the frontend's unit), or fails
 with the reason it cannot be compiled; `--c-unit=FILE.c` checks the
 image against that compiled unit (`CUnit.unitOfObj`: its sections,
-symbols and writable objects), as `postLink` does with the units the
+symbols, writable objects, hidden symbols and volatile-access table, the
+last carried unchecked), as `postLink` does with the units the
 driver compiles. The frontend options given (`frontendArg`: `-D`, `-U`,
 `-I`, `-include`, `-std`, `-w`, `-pthread`, the code-model flags
-`pieArgs` and the visibility flags `visArgs`, wherever they appear; without a code-model flag, the host
-gcc's default; without a visibility flag, the default visibility; each
+`pieArgs`, the visibility flags `visArgs` and the stack-clash flags
+`stackClashArgs`, wherever they appear; without a code-model flag, the host
+gcc's default; without a visibility flag, the default visibility; without
+a stack-clash flag, no dynamic-allocation gate (`CUnit.dynAllocGate`); each
 applies to every `--c-unit`, while a check from the unit records takes
 each unit's own from its note) replay the units' compilation: every `--c-unit` is elaborated with the frontend options, and emitted with the visibility flag, as the driver
 elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
@@ -601,18 +605,26 @@ their C units: the default visibility of the units' definitions
 (`Compile.Opts.hiddenDefault`), which changes their symbol tables. -/
 def visArgs : List String := ["-fvisibility=hidden", "-fvisibility=default"]
 
+/-- The stack-clash flags (`Codegen.stackClashProtection`, the last
+given), which change no code but under which the dynamic-allocation gate
+runs (`CUnit.dynAllocGate`): the check of a `--c-unit` re-runs it under
+the setting given, as one from the unit records does under each note's. -/
+def stackClashArgs : List String := ["-fstack-clash-protection", "-fno-stack-clash-protection"]
+
 /-- A frontend option that `--check-image` takes for its `--c-unit`s, in
 one argument: `-DNAME[=VALUE]`, `-UNAME`, `-IDIR`, `-std=STD`, `-w`,
 `-pthread` (`_REENTRANT`, `Driver.pthreadFirst`; PR 50's first review)
 and the code-model flags (`pieArgs`)
 (the options `frontendOptions` maps that change the elaborated unit),
-and the visibility flags (`visArgs`), which change its symbol table.
+and the visibility flags (`visArgs`), which change its symbol table,
+and the stack-clash flags (`stackClashArgs`), the gate's setting.
 The compilation of the units in the image is replayed with them, as the
 driver ran it (`Driver.parse`, `frontendOptions`), so a unit compiled
 with `-DVAL=2` is checked as compiled. -/
 def frontendArg (a : String) : Bool :=
   (a.startsWith "-D" && a.length > 2) || (a.startsWith "-U" && a.length > 2) || (a.startsWith "-I" && a.length > 2) ||
-    a.startsWith "-std=" || a == "-w" || a == "-pthread" || pieArgs.contains a || visArgs.contains a
+    a.startsWith "-std=" || a == "-w" || a == "-pthread" || pieArgs.contains a || visArgs.contains a ||
+    stackClashArgs.contains a
 
 /-- Whether the arguments ask for one of this file's modes: the first
 argument is the mode option (only there, so that an option's value is
@@ -650,8 +662,9 @@ options `o`, at that unit's own level (`cUnitLevels`). -/
 def cUnitOptions (o : Options) (cUnits : Array (String × OptLevel)) : Array (String × Options) :=
   cUnits.map fun (v, lvl) => (v, { o with codegen := { o.codegen with optLevel := lvl } })
 
-/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL FLAG…] [-fvisibility=hidden | -fvisibility=default] [-O<level>]`
-(`pieArgs`, `visArgs`): the verified pipeline's assembly
+/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL FLAG…] [-fvisibility=hidden | -fvisibility=default] [-f[no-]stack-clash-protection] [-O<level>]`
+(`pieArgs`, `visArgs`, `stackClashArgs`: the last of these is the
+dynamic-allocation gate's setting, `CUnit.dynAllocGate`): the verified pipeline's assembly
 for a C file (`CUnit.compileC`) at the level given (`levelArgs`; `-O0`
 when none is), its code-model macros (PIE or PIC) the host gcc's default's
 (`hostPieLevel`, `Driver.pieLevelOf`: the bare baseline's default, read
@@ -668,8 +681,8 @@ def emitC (hostPieLevel : Options → IO Nat)
     match rest with
     | "-o" :: f :: more => out := some f; rest := more
     | a :: more =>
-      if pieArgs.contains a || visArgs.contains a || levelArgs.contains a then flags := flags.push a; rest := more
-      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, the code-model flags (-fpie, -fPIE, -fpic, -fPIC, -fno-pie, -fno-PIE, -fno-pic, -fno-PIC), -fvisibility=hidden or -fvisibility=default, and an optimisation level (-O0, -O1, -O, -O2, -O3, -Os, -Og)"
+      if pieArgs.contains a || visArgs.contains a || levelArgs.contains a || stackClashArgs.contains a then flags := flags.push a; rest := more
+      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, the code-model flags (-fpie, -fPIE, -fpic, -fPIC, -fno-pie, -fno-PIE, -fno-pic, -fno-PIC), -fvisibility=hidden or -fvisibility=default, -f[no-]stack-clash-protection, and an optimisation level (-O0, -O1, -O, -O2, -O3, -Os, -Og)"
     | [] => rest := []
   let o ← match Driver.parse flags.toList with
     | .ok o => pure o
@@ -784,7 +797,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
   if (certificate.isSome || !astRecords.isEmpty) && (!units.isEmpty || !cUnits.isEmpty || loaderOnly || emit.isSome || image.isNone) then
     return ← fail "lean-cc: --ast-record= and --certificate= check an image's own frozen units (--check-image=FILE alone): not with --unit, --c-unit, --loader-only or --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
-    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, the code-model flags and -fvisibility=) apply to --c-unit only"
+    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, the code-model flags, -fvisibility= and -f[no-]stack-clash-protection) apply to --c-unit only"
   if levelPending then
     return ← fail "lean-cc: an optimisation level (-O0, -O1, …) applies to the --c-unit options after it only"
   if !cUnits.isEmpty then
@@ -856,9 +869,14 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
       -- listed once per occurrence, and a kept one must be kept in every
       -- copy (`ImageCheck.copiesProblem`).
       let mut recs : Array (String × Nat) := #[]
+      -- What each source unit's record says its debug sections are
+      -- (`DebugRead.expectOf`), with its number of occurrences, aligned
+      -- with `units` (`none` for a frozen unit), for the read-back below.
+      let mut dbg : Array (Option (DebugRead.Expect × Nat)) := #[]
       for (r, n) in recordCounts notes do
         -- A frozen unit's note: bound to the AST record whose replay gives
-        -- exactly it (its tag, assembly hash, PIE level, optimisation level and tag inputs).
+        -- exactly it (its tag, assembly hash, PIE level, optimisation level, stack-clash
+        -- setting and tag inputs).
         -- Told apart by the format word, so that a malformed frozen note
         -- is refused for what is wrong with it.
         if r == UnitRecord.frozenVersion || r.startsWith (UnitRecord.frozenVersion ++ "\x00") then
@@ -869,13 +887,14 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
             | -- A record of the same tag and hash differs in another field
               -- (its PIE level, say): named, as the likeliest mix-up.
               let near := match sidecars.find? (fun s => s.note.tag == fz.tag && s.note.hash == fz.hash) with
-                | some o => s!"; {o.file} has its tag and hash, with PIE level {o.note.pie}, optimisation level {optLevelName o.note.level}, namespace {o.note.ns}, root {o.note.root} and path {o.note.path}"
+                | some o => s!"; {o.file} has its tag and hash, with PIE level {o.note.pie}, optimisation level {optLevelName o.note.level}, stack-clash setting {if o.note.stackClash then "on" else "off"}, namespace {o.note.ns}, root {o.note.root} and path {o.note.path}"
                 | none => ""
-              return ← fail s!"lean-cc: {path}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}, optimisation level {optLevelName fz.level}) has no AST record among the --ast-record= files whose replay gives its note (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level, with another -O another optimisation level){near}"
+              return ← fail s!"lean-cc: {path}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}, optimisation level {optLevelName fz.level}, stack-clash setting {if fz.stackClash then "on" else "off"}) has no AST record among the --ast-record= files whose replay gives its note (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level, with another -O another optimisation level, with another -f[no-]stack-clash-protection another stack-clash setting){near}"
           usedSidecars := usedSidecars.set! i true
           frozenOrder := frozenOrder.push s
           units := units.push (CUnit.unitOfObj s.replay.name s.ob); srcs := srcs.push (s.replay.unit, s.note.tag)
           recs := recs.push (discardedFrozenLine path fz, n)
+          dbg := dbg.push none
           continue
         -- A source unit's note: in the certificate's mode, every unit
         -- note must be a frozen one the certificate covers, so it is refused,
@@ -893,6 +912,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
           -- As after a link (PR 61's third review): a stale unit is refused.
           unless same do return ← fail (CUnit.staleMessage path d)
           units := units.push (CUnit.unitOfObj d.path ob); srcs := srcs.push (p, ob.tag); recs := recs.push (discardedLine path d, n)
+          dbg := dbg.push (some (DebugRead.expectOf d ob.asm.files, n))
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
       -- Every AST record given is the record of a unit of the image.
       if let some s := (sidecars.toList.zip usedSidecars.toList).find? (!·.2) |>.map (·.1) then
@@ -932,6 +952,19 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
         units := ((units.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
         srcs := ((srcs.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
         kept := ds.map (!·)
+      -- The debug-section read-back (D1b3b): the DWARF version is an
+      -- assembler option outside the record's hash, so the image's
+      -- compilation units are compared with the records of the source
+      -- units the link kept, each once per occurrence (`DebugRead.verdict`);
+      -- an image without debug sections that a unit expected is reported,
+      -- with no verdict.
+      let keptDbg := ((dbg.toList.zip kept).filterMap fun (e, k) => if k then e else none).flatMap
+        fun (e, n) => List.replicate n e
+      unless keptDbg.isEmpty do
+        match DebugRead.read b >>= (DebugRead.verdict path · keptDbg false false) with
+        | .error e => return ← fail (if e.startsWith "lean-cc: " then e else s!"lean-cc: {path}: its debug sections cannot be read: {e}")
+        | .ok (some note) => IO.eprintln note
+        | .ok none => pure ()
       -- Units with no code or data (declarations alone) leave nothing to
       -- compare with the image (PR 61's second review).
       if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then

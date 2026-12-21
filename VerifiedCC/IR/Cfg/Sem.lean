@@ -311,6 +311,9 @@ def Func.block (f : Func) (l : Label) : Option Block := f.blocks.lookup l
 /-- The declaration of slot `s`. -/
 def Func.slotDecl (f : Func) (s : SlotId) : Option SlotDecl := f.slots.find? (·.id == s)
 
+/-- The declaration of dynamic slot `s` (milestone 9). -/
+def Func.dynDecl (f : Func) (s : SlotId) : Option DynDecl := IR.dynDecl f.dyns s
+
 /-! ### States -/
 
 /-- An activation of a function of unit `unit`. -/
@@ -382,30 +385,55 @@ def ContractOK (E : EnvSpec) (log : List Event) (m : C.Mem) : List Frame → Eve
 
 /-! ### Allocation -/
 
+/-- A new block of `vlaBytes n` bytes (`C.vlaBytes`: one byte for a
+request of none) at alignment 16, indeterminate, with no volatile bytes
+and no declared type (`untyped`), of kind `kind`, and its identifier:
+the allocation of `Step.alloca` (`allocaAlign`, a writable object, with
+no declared type) and, but for the declared type, of C's `vlaAllocV`
+(at `vlaAlign`'s 16, of `vlaKind`'s writability; C gives the block the
+array's type with its bounds' values, `vlaTy`, which the dynamic IR
+forms do not carry yet: the VLA lowering adds it, docs/design/VLA.md).
+Milestone 9 (docs/design/VLA.md sections 4.1 and 4.2), shared by `Lc`
+and `Cfg`. -/
+def _root_.VerifiedCC.IR.allocDyn (m : Mem) (n : Int) (kind : C.BlockKind) : Mem × BlockId :=
+  m.alloc (C.vlaBytes n) DynDecl.align .untyped [] kind .unit false
+
+/-- `allocDyn` for `alloca` is exactly C's `Step.alloca` allocation. -/
+theorem _root_.VerifiedCC.IR.allocDyn_alloca (m : Mem) (n : Int) :
+    IR.allocDyn m n (.object true) = m.alloc (C.vlaBytes n) C.allocaAlign .untyped [] (.object true) .unit false := rfl
+
+/-- `allocDyn` for a variable length array is C's `vlaAllocV`
+allocation, for its alignment (`vlaAlign`) of 16 and no volatile
+bytes, but with no declared type (C's is `vlaTy`'s instance, which the
+VLA lowering will carry). -/
+theorem _root_.VerifiedCC.IR.allocDyn_vla (m : Mem) (n : Int) (al : Nat) (h : C.vlaAlign al = 16) (w : Bool) :
+    IR.allocDyn m n (.object w) = m.alloc (C.vlaBytes n) (C.vlaAlign al) .untyped [] (.object w) .unit false := by
+  rw [h]; rfl
+
 /-- Allocate new instances of the slots `ss` of `f`, in order (as
 `C.AllocLocals`, with the kind of the slot's object, `SlotDecl.writable`):
 indeterminate contents, and some placement must hold
 the memory with each new object (otherwise undefined, the C semantics'
 explicit restriction "object too large to place"). -/
-inductive AllocSlots (f : Func) : (SlotId → Option BlockId) → Mem → List SlotId →
+inductive AllocSlots (f : Func) (u : Nat) : (SlotId → Option BlockId) → Mem → List SlotId →
     (SlotId → Option BlockId) → Mem → List BlockId → Prop
-  | nil {σ m} : AllocSlots f σ m [] σ m []
+  | nil {σ m} : AllocSlots f u σ m [] σ m []
   | cons {σ m s ss d σ' m' bs} : f.slotDecl s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).1 pl) →
-      AllocSlots f (setSlot σ s (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2) (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).1 ss σ' m' bs →
-      AllocSlots f σ m (s :: ss) σ' m' ((m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike).1 pl) →
+      AllocSlots f u (setSlot σ s (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike).2) (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike).1 ss σ' m' bs →
+      AllocSlots f u σ m (s :: ss) σ' m' ((m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike).2 :: bs)
 
 /-- Allocate the parameter slots of `f` and initialise them with the arguments
 (as `C.BindParams`, C11 6.9.1p10). -/
-inductive BindParams (f : Func) : (SlotId → Option BlockId) → Mem → List (SlotId × Sty) → List Val →
+inductive BindParams (f : Func) (u : Nat) : (SlotId → Option BlockId) → Mem → List (SlotId × Sty) → List Val →
     (SlotId → Option BlockId) → Mem → List BlockId → Prop
-  | nil {σ m} : BindParams f σ m [] [] σ m []
+  | nil {σ m} : BindParams f u σ m [] [] σ m []
   | cons {σ m s t ps v vs d m₂ σ' m' bs} : f.slotDecl s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align d.volatile (.object d.writable)).1 pl) →
-      (m.alloc d.size d.align d.volatile (.object d.writable)).1.Initialise (chunkOf t) d.align (.blk (m.alloc d.size d.align d.volatile (.object d.writable)).2 0) v
-        (m.alloc d.size d.align d.volatile (.object d.writable)).2 0 m₂ →
-      BindParams f (setSlot σ s (m.alloc d.size d.align d.volatile (.object d.writable)).2) m₂ ps vs σ' m' bs →
-      BindParams f σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align d.volatile (.object d.writable)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1 pl) →
+      (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1.Initialise (chunkOf t) d.align (.blk (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).2 0) v
+        (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).2 0 m₂ →
+      BindParams f u (setSlot σ s (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).2) m₂ ps vs σ' m' bs →
+      BindParams f u σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).2 :: bs)
 
 /-- A fresh activation of `fn` of unit `u`, its parameters bound. -/
 def Act.start (u : Nat) (fn : Func) (σ : SlotId → Option BlockId) (bs : List BlockId) : Act :=
@@ -429,7 +457,7 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
       evalList R (a.ctx gs) a.temps args = some vs →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
       funcIn gs u sym = some fn → fn.sig = sig → (∀ v ∈ vs, ¬ v.Indet) →
-      BindParams fn (fun _ => none) m fn.params vs σ m' bs → fn.block fn.entry = some eb →
+      BindParams fn u (fun _ => none) m fn.params vs σ m' bs → fn.block fn.entry = some eb →
       CallStep log a dst f sig args body term stk m none
         (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term a :: stk) m')
   /-- A call to a function of the environment: the arguments become ABI
@@ -509,6 +537,15 @@ def eraseEach (l : List BlockId) : List BlockId → List BlockId
 /-- The live instances of slots `ss`. -/
 def Act.instances (a : Act) (ss : List SlotId) : List BlockId := (ss.filterMap a.slots).filter (· ∈ a.live)
 
+/-- The instances a return with `first` frees, in order (milestone 9,
+docs/design/VLA.md section 4.2): the live instances of `first`, then
+the rest of the live list in its order. With `first = []` it is the live
+list (`Act.retFrees_nil`). -/
+def Act.retFrees (a : Act) (first : List SlotId) : List BlockId :=
+  a.instances first ++ eraseEach a.live (a.instances first)
+
+@[simp] theorem Act.retFrees_nil (a : Act) : a.retFrees [] = a.live := rfl
+
 /-- Take edge `e` from activation `a`: the target block, and the
 activation entering it. -/
 def Take (a : Act) (e : Edge) (blk : Block) (a' : Act) : Prop :=
@@ -547,16 +584,53 @@ inductive Step : State → Option Event → State → Prop
   | callUB {dst f sig args body term a stk m} : (¬ ∃ l s, CallStep R gs log a dst f sig args body term stk m l s) →
       Step (.run (.op (.call dst f sig args) :: body) term a stk m) none .wrong
   /-- New instances of a scope's slots (C11 6.2.4p6). -/
-  | alloc {ss body term a stk m σ m' bs} : AllocSlots a.fn a.slots m ss σ m' bs →
+  | alloc {ss body term a stk m σ m' bs} : AllocSlots a.fn a.unit a.slots m ss σ m' bs →
       Step (.run (.alloc ss :: body) term a stk m) none
         (.run body term { a with slots := σ, live := bs ++ a.live } stk m')
   /-- Slots that cannot be placed (explicit restriction). -/
   | allocUB {ss body term a stk m} : (∀ s ∈ ss, (a.fn.slotDecl s).isSome) →
-      (¬ ∃ σ m' bs, AllocSlots a.fn a.slots m ss σ m' bs) → Step (.run (.alloc ss :: body) term a stk m) none .wrong
+      (¬ ∃ σ m' bs, AllocSlots a.fn a.unit a.slots m ss σ m' bs) → Step (.run (.alloc ss :: body) term a stk m) none .wrong
   /-- The end of the lifetimes of the live instances of `ss` (C11
-  6.2.4p2); each leaves the live list once (`eraseEach`). -/
+  6.2.4p2), static or dynamic; each leaves the live list once
+  (`eraseEach`). -/
   | free {ss body term a stk m} : Step (.run (.free ss :: body) term a stk m) none
       (.run body term { a with live := eraseEach a.live (a.instances ss) } stk (m.freeAll (a.instances ss)))
+  /-- A new instance of the dynamic slot `s`, of the size `n` evaluates
+  to (`allocDyn`, as C's `vlaAllocV`), the slot's current instance, at
+  the front of the live list (milestone 9, docs/design/VLA.md section
+  4.2). -/
+  | dynAlloc {s n body term a stk m sz d} : R.eval (a.ctx gs) a.temps n = some (.int sz) →
+      a.fn.dynDecl s = some d → (∃ pl, Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl) →
+      Step (.run (.dynAlloc s n :: body) term a stk m) none
+        (.run body term
+          { a with slots := setSlot a.slots s (allocDyn m sz (.object d.writable)).2, live := (allocDyn m sz (.object d.writable)).2 :: a.live }
+          stk (allocDyn m sz (.object d.writable)).1)
+  /-- A dynamic allocation of a declared slot whose size is not an
+  integer, or whose block no placement can hold, is undefined (as C's
+  `vlaAllocUB`). An undeclared slot (`Func.dynDecl` none) has neither
+  this step nor `dynAlloc`: it is stuck, whatever the size. -/
+  | dynAllocUB {s n body term a stk m d} : a.fn.dynDecl s = some d →
+      (¬ ∃ sz, R.eval (a.ctx gs) a.temps n = some (.int sz) ∧
+        ∃ pl, Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl) →
+      Step (.run (.dynAlloc s n :: body) term a stk m) none .wrong
+  /-- `x := __builtin_alloca(n)` (as C's `Step.alloca`): a new writable
+  block of the size `n` evaluates to, its pointer in `x`, appended at the
+  end of the live list (as `Cont.addBase` puts it in C): no `free` names
+  it, so it dies when the activation returns (`Act.retFrees`): the
+  instances of a nonempty `first` die first, then the rest of the live
+  list in order, so the `alloca` blocks die after every `alloc` and
+  `dynAlloc` instance still live, the older before the newer. -/
+  | alloca {x n body term a stk m sz} : R.eval (a.ctx gs) a.temps n = some (.int sz) →
+      (∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
+      Step (.run (.alloca x n :: body) term a stk m) none
+        (.run body term
+          { a with temps := a.temps.set ⟨_, x⟩ (.ptr (.blk (allocDyn m sz (.object true)).2 0)), live := a.live ++ [(allocDyn m sz (.object true)).2] }
+          stk (allocDyn m sz (.object true)).1)
+  /-- An `alloca` whose size is not an integer, or whose block no
+  placement can hold, is undefined (as C's `allocaUB`). -/
+  | allocaUB {x n body term a stk m} :
+      (¬ ∃ sz, R.eval (a.ctx gs) a.temps n = some (.int sz) ∧ ∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
+      Step (.run (.alloca x n :: body) term a stk m) none .wrong
   -- Terminators.
   | jump {e a stk m blk a'} : Take R gs a e blk a' →
       Step (.run [] (.jump e) a stk m) none (.run blk.body blk.term a' stk m)
@@ -577,28 +651,31 @@ inductive Step : State → Option Event → State → Prop
       Step (.run [] (.branch c t f) a stk m) none .wrong
   -- Returns.
   /-- Returning into a caller of the units: the activation's slot
-  instances die, and the value goes to the caller's destination. -/
-  | retInternal {r a dst body term a' stk m v} : retVal R gs a r = some v → ¬ v.Indet →
-      Step (.run [] (.ret r) a (.internal dst body term a' :: stk) m) none
-        (.run body term (a'.setDst dst v) stk (m.freeAll a.live))
+  instances die (those of `first` first, `Act.retFrees`), and the value
+  goes to the caller's destination. -/
+  | retInternal {r first a dst body term a' stk m v} : retVal R gs a r = some v → ¬ v.Indet →
+      Step (.run [] (.ret r first) a (.internal dst body term a' :: stk) m) none
+        (.run body term (a'.setDst dst v) stk (m.freeAll (a.retFrees first)))
   /-- Returning an indeterminate value into the units is undefined
   (explicit restriction, as in the C semantics). -/
-  | retIndetUB {r a dst body term a' stk m v} : retVal R gs a r = some v → v.Indet →
-      Step (.run [] (.ret r) a (.internal dst body term a' :: stk) m) none .wrong
+  | retIndetUB {r first a dst body term a' stk m v} : retVal R gs a r = some v → v.Indet →
+      Step (.run [] (.ret r first) a (.internal dst body term a' :: stk) m) none .wrong
   /-- Returning to the environment: the value becomes an ABI value while
   the activation's objects are alive, then they die, and what the
   environment can reach is shared; the event carries the memory at the
-  return (`C.Mem.SnapOK`, as in the C semantics). -/
-  | retOut {r a stk m v m₁ x m₃ s} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
-      retVal R gs a r = some v → ToAbiRet m a.fn.sig.ret v m₁ x → (m₁.freeAll a.live).ExposeClosure [v] m₃ →
+  return (`C.Mem.SnapOK`, as in the C semantics). The instances die in
+  `Act.retFrees`'s order. -/
+  | retOut {r first a stk m v m₁ x m₃ s} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
+      retVal R gs a r = some v → ToAbiRet m a.fn.sig.ret v m₁ x → (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ →
       m₃.SnapOK s →
-      Step (.run [] (.ret r) a stk m) (some (.retOut x s)) (.wait (recordEv stk (.retOut x (C.Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)
+      Step (.run [] (.ret r first) a stk m) (some (.retOut x s)) (.wait (recordEv stk (.retOut x (C.Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)
   /-- Returning a value with no ABI value to the environment (an
   indeterminate one) is undefined (explicit restriction). -/
-  | retOutUB {r a stk m v} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
-      retVal R gs a r = some v → (¬ ∃ m₁ x, ToAbiRet m a.fn.sig.ret v m₁ x) → Step (.run [] (.ret r) a stk m) none .wrong
+  | retOutUB {r first a stk m v} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
+      retVal R gs a r = some v → (¬ ∃ m₁ x, ToAbiRet m a.fn.sig.ret v m₁ x) →
+      Step (.run [] (.ret r first) a stk m) none .wrong
   /-- A return value that does not evaluate is undefined. -/
-  | retUB {r a stk m} : retVal R gs a r = none → Step (.run [] (.ret r) a stk m) none .wrong
+  | retUB {r first a stk m} : retVal R gs a r = none → Step (.run [] (.ret r first) a stk m) none .wrong
   /-- A trap (`Lc.Step.trap`). -/
   | trap {a stk m} : Step (.run [] .trap a stk m) none .trapped
   -- The environment.
@@ -612,13 +689,13 @@ inductive Step : State → Option Event → State → Prop
   or as a callback during an external call. -/
   | callIn {stk m f args ops lo w u fn m₁ m₂ vs σ m₃ bs eb} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
       CallInTarget gs m₁ f u fn → m.EnvOps (E.area log) ops m₁ → OfAbiList m₁ fn.abiParams args m₂ vs →
-      BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs → fn.block fn.entry = some eb → ¬ m₁.EnvMeets lo w →
+      BindParams fn u (fun _ => none) m₂ fn.params vs σ m₃ bs → fn.block fn.entry = some eb → ¬ m₁.EnvMeets lo w →
       Step (.wait stk m) (some (.callIn f args ops lo w))
         (.run eb.body eb.term (Act.start u fn σ bs) (recordEv stk (.callIn f args ops lo w)) m₃)
   /-- A callback whose parameters cannot be placed (explicit restriction). -/
   | callInUB {stk m f args ops lo w u fn m₁ m₂ vs} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
       CallInTarget gs m₁ f u fn → m.EnvOps (E.area log) ops m₁ → OfAbiList m₁ fn.abiParams args m₂ vs →
-      (¬ ∃ σ m₃ bs, BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs) → ¬ m₁.EnvMeets lo w →
+      (¬ ∃ σ m₃ bs, BindParams fn u (fun _ => none) m₂ fn.params vs σ m₃ bs) → ¬ m₁.EnvMeets lo w →
       Step (.wait stk m) (some (.callIn f args ops lo w)) .wrong
   /-- The environment terminates the process, after its operations (as
   the top-level caller's contract allows, when no call is pending). -/

@@ -202,15 +202,18 @@ theorem Avoids.sub {ta : TA} {m m' : Mem} {R R' : Nat → Bool} {sel : BlockKind
 theorem Covered.sub {ta : TA} {m m' : Mem} {O : Nat → Prop} (h : Covered ta m O) (hm : AliveIn m m') :
     Covered ta m' O := fun b blk a hb hal => h b blk a (hm b blk hb hal) hal
 
-theorem StackOwn.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} {L : List BlockId} (h : StackOwn FL ta m L)
-    (hk : Keeps m m') : StackOwn FL ta m' L := by
+theorem VolAt.sub {ta : TA} {m m' : Mem} {V : Nat → Bool} (h : VolAt ta m V) (hm : AliveIn m m') :
+    VolAt ta m' V := fun b blk a i hb hal => h b blk a i (hm b blk hb hal) hal
+
+theorem StackOwn.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} {L : List BlockId} {C : List ActiveCall}
+    (h : StackOwn FL ta m L C) (hk : Keeps m m') : StackOwn FL ta m' L C := by
   intro b blk' x hb' hal hta
   cases hb : m.blocks b with
   | none => rw [hk.gone b hb] at hb'; cases hb'
   | some blk =>
-    obtain ⟨blk₁, h₁, e1, -, e3, -⟩ := hk.kept b blk hb
+    obtain ⟨blk₁, h₁, e1, -, e3, -, e5, -⟩ := hk.kept b blk hb
     rw [hb'] at h₁; cases h₁
-    rw [e1]; exact h b blk x hb (by rw [← e3]; exact hal) hta
+    rw [e1, e5]; exact h b blk x hb (by rw [← e3]; exact hal) hta
 
 theorem FunInv.keeps {genv : C.Sym → Option BlockId} {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA}
     {m m' : Mem} (h : FunInv genv gs FL ta m) (hk : Keeps m m') : FunInv genv gs FL ta m' := by
@@ -326,12 +329,15 @@ die, its frame bytes may change, and the rest of the state keeps its
 relation, for the reserved bytes of the suspended activations. -/
 theorem ret_free {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {f f' : FMem} {a : Cfg.Act}
     {fa : FAct} {stk : List Cfg.Frame} {fstk : List FFrame} (hI : MemInv ta m f) (hsr : SymRel gs FL ta m)
-    (ha : ActRel FL ta m a fa) (hst : StackRel FL ta m stk fstk) (hfi : FrameInv gs FL ta m (runReserved fa fstk))
-    (hown : StackOwn FL ta m (a.live ++ stkLive stk)) (hfn : FunInv (genvOf gs) gs FL ta m)
+    (ha : ActRel FL ta m a fa) (hst : StackRel FL ta m stk fstk) (hfi : FrameInv gs FL ta m (accReserved FL fa fstk))
+    {C : List ActiveCall} (hown : StackOwn FL ta m (a.live ++ stkLive stk) C) (hfn : FunInv (genvOf gs) gs FL ta m)
+    (hC : ∀ x, fa.sp ≤ x → x < fa.base → ∃ c ∈ C, c.Holds x)
     (hf : Fits FL fa (stkSp FL fstk)) (hn : Nested FL fstk) (hfm : FrameMem fa.sp fa.base f f') :
     MemInv ta (m.freeAll a.live) f' ∧ SymRel gs FL ta (m.freeAll a.live) ∧
-      StackRel FL ta (m.freeAll a.live) stk fstk ∧ FrameInv gs FL ta (m.freeAll a.live) (stackReserved fstk) ∧
-      StackOwn FL ta (m.freeAll a.live) (stkLive stk) ∧ FunInv (genvOf gs) gs FL ta (m.freeAll a.live) ∧
+      StackRel FL ta (m.freeAll a.live) stk fstk ∧
+      FrameInv gs FL ta (m.freeAll a.live)
+        (fun x => stackReserved fstk x && !(inHeap fa.heap x && inWindows FL.top (pendSps fstk) x)) ∧
+      StackOwn FL ta (m.freeAll a.live) (stkLive stk) C ∧ FunInv (genvOf gs) gs FL ta (m.freeAll a.live) ∧
       MemExt ta ta m (m.freeAll a.live) := by
   have hal : ∀ b ∈ a.live, m.isAlive b := fun b hb => by
     obtain ⟨s, d, blk, -, -, h3, h4, -⟩ := ha.live b hb; exact ⟨blk, h3, h4⟩
@@ -340,27 +346,34 @@ theorem ret_free {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {f f
   have hunch : ∀ b ∈ stkLive stk, (m.freeAll a.live).blocks b = m.blocks b := fun b hb =>
     freeAll_not_mem _ (fun h => live_not_stk hI ha hf hst hn h hb)
   refine ⟨hI'.fmem ?_, hsr.ext hext, StackRel.unchanged hext (NoRevive.freeAll _ _) hst hunch,
-    ⟨Avoids.sub hfi.reserved hsub ?_, Avoids.sub hfi.readOnly hsub (fun _ h => h), Covered.sub hfi.covered hsub⟩,
+    ⟨Avoids.sub hfi.reserved hsub ?_, Avoids.sub hfi.readOnly hsub (fun _ h => h), Covered.sub hfi.covered hsub,
+      VolAt.sub hfi.vol hsub⟩,
     ?_, ?_, hext⟩
   · intro b blk x i hb hal' _ hta hi
     obtain ⟨hnot, hb₀⟩ := freeAll_alive hb hal'
     apply (hfm (x + i)).2
     have hlo := hf.lo; have := hf.caller; have := hf.hi; have htop := stkSp_le_top hn
-    rcases hown b blk x hb₀ hal' hta with ho' | hin
+    rcases hown b blk x hb₀ hal' hta with ho' | hin | ⟨-, -, -, hnh⟩
     · unfold OutStack at ho'; simp only [FAct.sp]; omega
     · rcases List.mem_append.1 hin with h | h
       · exact absurd h hnot
       · obtain ⟨y, hy, hle⟩ := stk_above hst hn b h
         rw [hta] at hy; cases hy
         simp only [FAct.sp]; omega
-  · intro x h; simp [runReserved, h]
+    · rintro ⟨h1, h2⟩
+      obtain ⟨c, hc, hh⟩ := hC _ h1 h2
+      exact hnh i hi c hc hh
+  · intro x h
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp only [accReserved, runReserved, h.1, Bool.or_true, h.2, Bool.not_false, Bool.and_self]
   · intro b blk x hb hal' hta
     obtain ⟨hnot, hb₀⟩ := freeAll_alive hb hal'
-    rcases hown b blk x hb₀ hal' hta with h | h
+    rcases hown b blk x hb₀ hal' hta with h | h | h
     · exact .inl h
     · rcases List.mem_append.1 h with h | h
       · exact absurd h hnot
-      · exact .inr h
+      · exact .inr (.inl h)
+    · exact .inr (.inr h)
   · intro b blk uo x hb hk
     obtain ⟨blk₀, hb₀, hk', hsame⟩ := freeAll_kind hb
     by_cases hin : b ∈ a.live

@@ -55,7 +55,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F13 | Classifier | the trusted boundary (`Abi.AbiMatch`) uses `lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`); emission computes its own placement (`Frame.intArgs`, `sseArgs`, `argSrcs`, `stackArgs`, `stackParams`), and the emission proof relates the two (`Target/AbiClassify.lean`), so an ABI extension changes both. When this was written the trusted lifting had its own small rule, proved to agree with it; since decision 50's PR C2c the trusted boundary relation (`Abi.AbiMatch`) uses the classifier itself, which is trusted with it, and the agreement proof (`ClassifyAgree`) is gone. The complex slice extends the classifier |
 | F14 | IR | `Sty.flt FFmt`. Arithmetic and demotion are *instructions* with a relational step, since they can produce a NaN. Comparisons and integer→float conversions are pure `Expr`s, and float→integer conversion is an `Expr` with an undefined case |
 | F15 | Selection | baseline SSE2, legacy encodings only: no AVX/VEX, no FMA, no x87, no packed memory operands, no constant pool |
-| F16 | Slice bounds | landed (S2b2b): parameters at most 22 INTEGER (6 in registers, up to 16 on the stack, since #755) and 8 SSE (all in registers), counted per bank (`Bounds.tooMany`, emission's `regsFit`); a call at most 6 INTEGER arguments in registers plus up to 16 INTEGER ones on the stack (the outgoing area, since call-stack-args), and at most 8 SSE arguments, all in registers, with no SSE argument on the stack (`Slice.checkVaArgs`, `Typed.callArity`, emission's `callArgsOk`; only a variadic call passes more than its parameters). An SSE argument or result is 32 or 64 bits (`Emit.sseWidthOk`). The linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list of the scalar types `Abi.abiTy` supports that the classifier places (an aggregate the classifier could place has no `Abi.abiTy`), though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552. Incoming INTEGER stack parameters are compiled since #755, the stack slot indexed by INTEGER position (`Frame.stackParams`); SSE arguments and parameters on the stack are not planned for this slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected; every call sets `%al` to its number of SSE arguments (`Frame.alSet`, since S2b2b; decision 50's PR C2b cleared it). Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
+| F16 | Slice bounds | landed (S2b2b): parameters at most 22 INTEGER (6 in registers, up to 16 on the stack, since #755) and 8 SSE (all in registers), counted per bank (`Bounds.tooMany`, emission's `regsFit`); a call at most 6 INTEGER arguments in registers plus up to 16 INTEGER ones on the stack (the outgoing area, since call-stack-args), and at most 8 SSE arguments, all in registers, with no SSE argument on the stack (`Slice.checkVaArgs` and `Typed.callArity`'s per-bank cap for a variadic call, `Bounds.checkNode` for the others, emission's `callArgsOk`; only a variadic call passes more arguments than the callee's parameter count; a call without a prototype, whose source type lists no parameters, is bounded by `Bounds.checkNode` at its arguments (`Slice.callType`), whose number and types `Slice.unprotoCallOk` asks to match the definition's parameters). An SSE argument or result is 32 or 64 bits (`Emit.sseWidthOk`). The linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list of the scalar types `Abi.abiTy` supports that the classifier places (an aggregate the classifier could place has no `Abi.abiTy`), though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552. Incoming INTEGER stack parameters are compiled since #755, the stack slot indexed by INTEGER position (`Frame.stackParams`); SSE arguments and parameters on the stack are not planned for this slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected, but for direct calls of a static definition of the unit without one (the `functions` unblocker's PR B; a `double` parameter admitted, a `float` one, converted at entry, refused); every call sets `%al` to its number of SSE arguments (`Frame.alSet`, since S2b2b; decision 50's PR C2b cleared it). Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
 
 ## 1. Where the dependencies stand
 
@@ -170,9 +170,11 @@ Two constructors, rather than one indexed by a format, keep the trusted
 **Indeterminate values.** The uninitialised-read rule
 (`docs/C-SEMANTICS.md`, *Bytes and the uninitialised-read rule*) applies
 unchanged. A wider read containing an indeterminate byte yields
-`mixed bs`. Every use of an indeterminate value other than copying it
-is undefined. Binary32 and binary64 have no trap representations, but
-the rule does not depend on that.
+`mixed bs`. A use of it that needs a determinate value is undefined;
+copying it into a non-volatile object of the same type, or discarding
+it, is not. Binary32 and binary64 have no trap representations, but
+the rule does not depend on that (it is less defined than C17 there,
+`c17-147`, section 17).
 
 ## 3. Evaluation method, rounding and environment
 
@@ -527,7 +529,7 @@ sequence.
 | `uint64` → F | `ofUInt64` | never | `lean-verified-asm`'s `Builtin.u64ToFloat` (halve to odd above `2^63`), or its port (section 9) |
 | `__int128` ↔ F | in the C semantics, to F, `Conv.wideToFlt` (rounded to nearest even, so an `unsigned __int128` from `2^128 - 2^103` up gives binary32 `+∞`); from F, `Conv.fltToWide` (truncated, as `fltToInt`; `docs/C-SEMANTICS.md`, *Small constructs*) | from F: a truncated value out of range, a NaN or an infinity | **refused** by the compiler's intake (F16) |
 | F → `_Bool` (6.3.1.2) | `ne x 0` | never | `ucomis` against a zeroed `%xmm` (`xorps` register form), `setne`/`setp`, `or` |
-| F → `int8/16/32` | `toInt32?`, then a range check for the narrow types | a finite value whose truncated value is not representable (6.3.1.4p1); NaN and ±∞ (C17 4p2: no definition, see below) | `cvtts{s,d}2si` (32-bit), then the low bits |
+| F → `int8/16/32` | `toInt32?`, then a range check for the narrow types | a finite value whose truncated value is not representable (6.3.1.4p1); NaN and ±∞ (6.3.1.4p1: no representable integral part, see below) | `cvtts{s,d}2si` (32-bit), then the low bits |
 | F → `int64` | `toInt64?` | likewise | `cvtts{s,d}2si` (64-bit) |
 | F → `uint8/16` | `toInt32?` and a range check | outside `(-1, 2^w)` | 32-bit `cvtts*2si`, then the low bits |
 | F → `uint32` | `toUInt32?` | outside `(-1, 2^32)` | 64-bit `cvtts*2si`, then the low 32 bits (the defined range lies within `int64`) |
@@ -544,14 +546,15 @@ types need their own range check: `(signed char)300.0` is undefined
 `44`. Selection may produce any value there, since the source is
 undefined.
 
-**NaN and infinities converted to an integer.** 6.3.1.4p1 begins "When a
-*finite* value of real floating type is converted…", so it does not
-cover NaNs or infinities. Ordinary C gives such a conversion no
-definition at all, and C17 4p2 makes behaviour undefined "by the omission
-of any explicit definition of behavior"; only F.4 (not adopted, section
-3) defines it. The semantics cites 4p2 and 6.3.1.4p1 together for this
-case, and `docs/C-SEMANTICS.md` lists it with F8 as a dialect choice,
-since it is a consequence of not claiming Annex F.
+**NaN and infinities converted to an integer type other than
+`_Bool`.** (`(_Bool)NaN` is 1 and `(_Bool)INFINITY` is 1, by
+6.3.1.2p1: the table's F → `_Bool` row.) Undefined by 6.3.1.4p1
+itself: the behaviour is undefined when "the value of the integral part
+cannot be represented by the integer type", and a NaN or an infinity has
+no integral part that can be (the S3b ruling, 2026-12-19: this reading,
+stronger than undefined by omission, C17 4p2, is the one cited). Only
+F.4 (not adopted, section 3) defines it. `docs/C-SEMANTICS.md` lists it
+with F8, a consequence of not claiming Annex F.
 
 ## 6. Constant folding constraints
 
@@ -688,24 +691,42 @@ that disagree on the register class cannot produce equal traces. This
 matters for calls through mismatched declarations, where an `int` and
 a `float` of the same width travel in different registers.
 
-**Calls without a prototype stay out of this slice.** psABI §3.2.3 asks
+**Calls without a prototype stay out of this slice**, but for a direct
+call of a static definition of the unit without one (below). psABI §3.2.3 asks
 a caller of a function without a prototype to pass `%al` as for a
 variadic call: for `double f(); … f(1.0)`, an upper bound on the vector
 registers used, between 1 and 8. `X86Asm.Call.classify` fills
 `CallLayout.al` only when `sig.variadic` is true. The core sets `%al`
 before every call to the number of its SSE arguments (`Frame.alSet`,
 since S2b2b; decision 50's PR C2b cleared it), an exact and so valid
-bound for a prototyped call, but unprototyped calls are not admitted. So
-`Slice`'s existing rejection of unprototyped function types ("the
-slice needs prototypes") is kept for every function type, float-free
-ones and K&R definitions included. Admitting unprototyped calls belongs
-with the varargs slice. Computing `%al` from the SSE count of the
+bound for a prototyped call, and for a call without a prototype too.
+`Slice`'s rejection of function types without a prototype ("the slice
+needs prototypes") was kept here for every function type; the
+`functions` unblocker's PR B lifted it for a static definition of the
+unit, called directly at its parameters' types (docs/design/SLICES.md,
+*Functions without a prototype*), and keeps it
+for every other function the intake checks (a definition, or a
+declaration the unit uses; an unused declaration is not checked,
+docs/design/SLICES.md). Computing `%al` from the SSE count of the
 actual arguments, an exact and therefore valid upper bound, is done:
-emission sets it on every call (`alSet`, since S2b2b). What stays pending
-is the compiler's intake and lowering of unprototyped calls; the C
-semantics already has them (`C.CallStep.internal` through `ArgsOK` and
-`BindParams`, which apply the default argument promotions and the
-exceptions of C17 6.5.2.2p6 for a K&R definition, C-SEMANTICS.md).
+emission sets it on every call (`alSet`, since S2b2b). For a call without a
+prototype the three stages are separate: the frontend applies the
+default argument promotions to the arguments (C17 6.5.2.2p6, a `float`
+argument passed as `double`); the C semantics' `ArgsOK` checks the
+promoted argument types against the types the parameters come in at
+(`Param.incoming`, the promoted parameter types for a K&R definition,
+`double` for a `float` one; with the exceptions of 6.5.2.2p6 only for
+a call without a prototype of a K&R definition: the C semantics' call
+check enables them by `!fty.prototyped && knr` (the definition's
+old-style flag; `ArgsOK`'s exceptions flag, `VerifiedCCSpec/C/Step.lean`),
+while 6.5.2.2p6 gives them when the definition's type does not include
+a prototype; the two differ for a K&R definition with a prototype
+visible at it, whose composite type has one (6.2.7p3–p4), which the
+slice refuses (`knr-proto.c`)), the
+6.5.2.2p6 compatibility check; and `BindParams` converts each value
+to its parameter's declared type on entry (6.9.1p10, `double` to a
+declared `float`, `C.BindParams.consFlt`; C-SEMANTICS.md,
+`C.CallStep.internal`).
 
 **The lifting** (`Target/X64/Open.lean`, trusted), as planned and built
 by floats PR 2. Decision 50's PR C2c removed it again: the target has no
@@ -795,8 +816,9 @@ where the classifier does (docs/design/ABI-MATCH.md):
   C17 6.5.2.2p7), is outside the slice's trailing types, and the
   named arguments' types are checked against the prototype by
   `Typed.argList` (C17 6.5.2.2p7). The proof that the checks pass on every admitted unit is
-  `unitChecks_of_lower` (`Proof/Emit/TotalUnit.lean`, with the floats
-  flag off, from the flags-off facts of `sigOf?`), whose result
+  `unitChecks_of_lower` (`Proof/Emit/TotalUnit.lean`, for the shipped
+  `lower`, at the floats flag since #692's S3b, from the facts of
+  `sigOf?` at `true`), whose result
   `Emit.total` takes as its `unitChecks` premise (`Proof/Emit/EmitChecks.lean`
   extracts the per-check facts from a successful emission); its premises
   are the intake's per-bank predicate for signatures and the call bound
@@ -905,9 +927,10 @@ PR C2c removed:
 
 Deferred to PR S2b2, which first passes a floating value: emission's
 per-class caps (with `Bounds`'s `[bounds.params]` per class, imported by
-the emission checks). The intake refuses floating point, so these see
-INTEGER-only signatures, for which the total and the INTEGER count
-agree.
+the emission checks). When this was written the intake refused floating
+point, so these saw INTEGER-only signatures, for which the total and the
+INTEGER count agree; since #692's S3b they see floating signatures, and
+the counts are per class (S2b2b).
 
 **The shared classifier (F13).** PLAN.md and PROFILE.md require one
 classifier, `lean-verified-asm`'s `X86Asm.Call.classify : Signature →
@@ -1010,14 +1033,17 @@ flattens these the same way.
   `X86Float.C.BinOp.eval`, and `fconvBits`), and the memory bridge
   shows that the C view permits them (`Bridge.instr_sim`).
 
+Landed since: `lower` of floating expressions (floats PR 3b; see the
+status of floats PR 3b-1 below; since #692's S3b the shipped `lower` is
+`lowerAt true`), and the intake of floating programs (#692's S3b,
+section 16, the S3b note).
+
 Not yet:
 - `fabs` and `fsqrt`. The C semantics has rules for `__builtin_fabs` and
   for `__builtin_sqrt` off its domain error (`Red.fltBuiltin`); the
-  intake refuses both;
-- `lower` of floating expressions (floats PR 3b): see the status of
-  floats PR 3b-1 below;
-- the intake of floating programs (S3b): selection itself is done
-  (step 6). Until S3a, `Select.funcFltFree`, part of `FuncExtra`, kept
+  intake refuses both.
+
+Selection itself is done (step 6). Until S3a, `Select.funcFltFree`, part of `FuncExtra`, kept
   floating operations, floating types where the ABI passes them, and
   floating block parameters and edge arguments out of the selected code; S3a drops it and proves `Select.correct` for
   floating code (section 16, the S3a note), and `FuncExtra` has no
@@ -1033,11 +1059,13 @@ Not yet:
   `unitChecks` counts defined functions' and declarations' parameters
   per class (`regsFit`) and bounds a call's arguments per class
   (`callArgsOk`); `Mx.Func.Ok` no longer refuses one (its `sigNoFlt`
-  is gone). Emission's totality with the flag is S3's (section 11),
-  with the `sigOf?` changes; as built: `lowR_good` and `CallGood` (`Proof/Lower/EmitFacts.lean`,
-  used only by `Proof/Emit/TotalSource.lean`) take the typing without
-  the flag, and `CallGood` asks for `sigOf?` without it, as emission's
-  float-free signatures do (`sigOf?_fltFree`);
+  is gone). Emission's totality with the flag was S3's (section 11),
+  with the `sigOf?` changes; as built (S3b), `unitChecks_of_lower`
+  holds for the shipped `lower`: `lowR_good` and `lowS_good`
+  (`Proof/Lower/EmitFacts.lean`, used only by `Proof/Emit/TotalSource.lean`)
+  take the typing at the flag, and `CallGood` asks for `sigOf?` with it
+  and for `Typed.funTypeOk` of the call's type with it, whose parameters'
+  classes `Proof.Emit.sigOf?_classes` reads;
 - conversion to `_Bool` is `ftruth`, never `ftoi` at `.int .b8 false`
   (6.3.1.2p1). `ftruth` gives an `int`, which `conv` narrows to
   `.int .b8 false`. Lowering must choose this from the C type.
@@ -1318,7 +1346,8 @@ landed; the pin flip is open:
   takes no flag: a floating parameter has the floating kind the caller
   passes, so not a K&R `float` passed as a `double`, which C converts at
   entry (`C.BindParams.consFlt`); the intake at the flag refuses a K&R
-  definition with a floating parameter (`slice.function`), so this
+  definition with a `float` parameter, passed as a `double`
+  (`slice.function`; one with a `double` parameter, static, is in), so this
   refuses no unit it admits. `DefsOKAt true` stays a hypothesis of
   `SettingAt true`, satisfiable (`SInvAtTests.dblUnit_defsOKAt`, of
   `double f(void) { return 1.0; }` and its lowering at `true`). When
@@ -1553,20 +1582,22 @@ listed above. `Frontend.Bounds` counts the parameters per register
 bank since S2b2b: at most 22 INTEGER (since #755) and eight SSE ones in a
 definition, a declaration that is used, or a call's type
 (`Bounds.tooMany`), so seven `double` parameters pass the count and a
-ninth is refused. A definition with seven `double` parameters that
-passes the count is refused until S3 by the intake's type check
+ninth is refused. Before S3b a definition with seven `double`
+parameters that passed the count was refused by the intake's type check
 (`Slice.checkTy`, `slice.type`), which the shipped pipeline's `lower`
-runs (it takes no flag). It lowers through the separate `lowerAt true`.
-If the pipeline called `lowerAt true` with nothing else changed, the
-next gate, `checkLowered`, would refuse it first, since it runs
-`Frontend.Typed.check` at the flag off. Until S3a a CFG with a floating
+ran at the flag off, and lowered only through the separate `lowerAt
+true`; had the pipeline called `lowerAt true` with nothing else
+changed, the next gate, `checkLowered`, would have refused it first,
+since it ran `Frontend.Typed.check` at the flag off. Since S3b `lower`
+is `lowerAt true` (`Proof.Lower.lowerAt_true`) and both checks are
+pinned to `true`, so the definition is accepted. Until S3a a CFG with a floating
 operation, or with a floating type in a signature, parameter, block
 parameter, edge argument or returned value (such as this definition's),
 that reached `checkLinearised` was refused there too (the selection's
 `ShapeExtra`, whose `FuncExtra` included `Select.funcFltFree`; a
 floating load and store was allowed). S3a drops that condition, so of
-the compiler pipeline's three gates the pin flip (S3b) has two left to
-move; the driver's `sourceCheck` and the statements (`Main.Intake`,
+the compiler pipeline's three gates the pin flip (S3b) had two left to
+move, and moved them; the driver's `sourceCheck` and the statements (`Main.Intake`,
 `TotalWTStatement`) move with them, all through the two shared pins
 (section 16, the S3a note).
 
@@ -1612,7 +1643,8 @@ value, and only then loads.
 operation and the conversion back in one step must not hide an
 undefined choice. In `int i = 1; i += sNaN;` the permitted results of
 `1.0 + sNaN` include `1.0`, which converts back, and NaNs, whose
-conversion back is undefined (4p2 with 6.3.1.4p1, section 5). As for
+conversion back is undefined (6.3.1.4p1: a NaN has no integral part
+that can be represented, section 5). As for
 placements (`docs/C-SEMANTICS.md`, *Placements are not angelic*),
 `RedUB.fcompoundBack` makes the redex undefined when **some** permitted
 result of the operation has no `fromCompute` result. `Red.fcompound`
@@ -1659,7 +1691,9 @@ a comparison the negation rule of section 4 applies: eliminating that
 
 **`Mx`** (deterministic, x86-64):
 - vregs stay 64-bit values. **An `f32` vreg holds its bits
-  zero-extended**, the same invariant as 32-bit integers. Not every
+  zero-extended**. (32-bit integer temporaries need not: since OPT.md
+  B1 a 32-bit integer's value is its register's low 32 bits, and its
+  upper half may be a 64-bit copy's.) Not every
   binary32 producer clears bits 32–63 of its destination: the legacy
   `addss`…`sqrtss`, `cvtsd2ss`, `cvtsi2ss` and the unsigned-conversion
   sequences keep the destination's other bits, so a scratch register
@@ -1700,7 +1734,8 @@ until emission lowers it to the sign-bit operation above. A conversion
 to `_Bool` is the truth value (`ftruth`, C17 6.3.1.2p1), not `ftoi`. `ftoi` whose
 value truncated toward zero is out of the integer type's range, or of a
 NaN or an infinity, is undefined in `Mx` (`.wrong`) exactly where it is
-in C (C17 6.3.1.4p1, and 4p2 for the non-finite values) and the flat
+in C (C17 6.3.1.4p1, for the non-finite values too: they have no
+integral part that can be represented) and the flat
 semantics has no value, so the tile's soundness never needs it to run
 (`ftoi_sound`). The rules are proved at the tile level (`RuleSound`,
 through `exprTile` and `selInstr_flat`), and since S3a `Select.correct`
@@ -1768,7 +1803,7 @@ steps one `AvxOperation.interp`; `instr_fbin` … `instr_ftest`), against
 the C view: `F32`/`F64`'s operations, `cmpPred`, and the facts
 `X86Float.Consumer.u64ToF32_eq`, `X86Float.Consumer.u64ToF64_eq`,
 `X86Float.Consumer.toU64Seq_of_toInt?` and
-`X86Float.Spec.cvtt_of_toInt?_some`. `simAt_flt`
+`X86Float.SSE.cvtt_of_toInt?_some`. `simAt_flt`
 (`Proof/Emit/SimFlt.lean`) puts them in the instruction simulation, so
 `unitChecks` no longer refuses a floating instruction. Floating
 parameters, arguments and results (the ABI) are S2b's.
@@ -1815,9 +1850,10 @@ declares but does not define has the declaration's widths and classes
 against the definition by `Mx.argsFit`, and goes wrong, `callBad`, when
 it does not fit). The intake bounds the same counts (`Bounds.tooMany`,
 `Slice.checkVaArgs`, `Typed.callArity`, over `Slice.sseTy`), so a
-floating signature it admits passes emission's checks. The pipeline
-still lowers with the flag off, so no compiled program has a floating
-signature until S3.
+floating signature it admits passes emission's checks. Since #692's
+S3b the pipeline lowers with the flag on, so compiled programs have
+floating signatures, and `unitChecks_of_lower` proves that the shipped
+`lower`'s output passes these checks.
 
 **Instruction-selection subset (F15).** Only these, all baseline SSE2
 with legacy encodings, all modelled by Kraken at `00992c82d`, and all
@@ -1898,7 +1934,9 @@ New trusted content, each item in a TRUSTED commit with its reason:
   - the IEEE 754 rules adopted as dialect rules, with the statement
     that the dialect does not claim Annex F (section 3);
   - *Restrictions*: F8; the `__int128` rejections (conversions with
-    floats, and in signatures); unprototyped calls; and, with section
+    floats, and in signatures); unprototyped calls, but for direct calls
+    of a static definition of the unit whose merged type has no
+    prototype (a K&R `float` parameter refused); and, with section
     3's `<fenv.h>` proposal (not implemented), its `[floats.fenv]`
     rejection, its UB rule, and its restrictions;
   - a note that default control modes at every entry into compiled
@@ -1924,28 +1962,29 @@ excludes.
 | `lower` refines C for float expressions | `Proof/Lower` | the relational `fbin` steps choose the same `r` as the source; conversions match the C semantics clause for clause |
 | linearisation, block→flat bridge | unchanged in shape; new chunk cases | integer-byte lemmas reused (F11) |
 | `select`: each Mx float rule produces a result the Cfg step permits | `Proof/Select` | `Double/Single.x86_permitted`, `BinOp.eval_permitted`, `convertEval_permitted` (between formats; a same-format cast is the identity), `UnOp.eval_permitted` (`lean-hardware-float`'s `X86Float/C/Permitted.lean` at the current pin) |
-| comparison flags | `Proof/Select` or `Proof/Emit` | `Theory/Compare.lean`: `ucomi_zf`, `ucomi_pf`, `ucomi_cf`, `Cmp.rflags_*`, `cmp_swap`, `lt_iff`, `le_iff`; plus a short bridge from the API's `F64.cmpRflags a b = BitVec.ofNat 64 (cmp a b).rflags` to the `Bits` statements (to write here) |
+| comparison flags | `Proof/Select` or `Proof/Emit` | `X86Float/Theory/Compare.lean`: `ucomi_zf`, `ucomi_pf`, `ucomi_cf`, `X86Float.SSE.rflags_zf`, `rflags_pf`, `rflags_cf`, `lt_iff`, `le_iff`, and `IEEEFloat/Theory/Compare.lean`: `cmp_swap`; plus a short bridge from the API's `F64.cmpRflags a b = UInt64.ofNat (X86Float.SSE.rflags (cmp a b))` (a `UInt64` since lean-hardware-float's value-type API) to the `Bits` statements, through `.toBitVec` (`VerifiedCC.Proof.Emit.nc_ofRflags`, in `Proof/Emit/SeqFlt.lean`, is one such step) |
 | truncating conversions agree where defined | `Proof/Emit` | `Theory/ToIntBasic.lean`: `C.Double.cvtt32_of_toInt32?`, `cvtt64_of_toInt64?`, and the `Single` ones (exist) |
 | unsigned conversions | `Proof/Emit` (port) | `X86Float.Consumer.*` (exist); `lean-verified-asm` `Builtin/Convert.lean` (exists) |
 | stepping each selected instruction | `Proof/Emit` | `lean-verified-asm`'s `X86Asm/Sse/Step.lean` (R1, settled). When this was written, missing: Kraken has the semantics (`MachineData.sseScalar`, `movScalar`, `AvxRegOrMem.interpScalar`) and `sseScalar_mono` only. There are no `RegZmms` get/set lemmas and no stepping lemmas. `lean-verified-asm` has register-form lemmas (`X86Asm/Builtin/SseStep.lean`: `ucomiss`, `ucomisd`, `scalar`, `movScalar`, `cvtsi2ssq`/`sdq`, `cvttss2siq`/`sdq`, `orps`; `Feasibility/Float.lean`: `take_get_xmm`, `setLegacyLow`), but none for memory sources, the 32-bit conversion forms or `movd`/`movq` (request R1) |
 | f32 vregs stay zero-extended | `Proof/Emit` | one lemma: every binary32 value reaches its home zero-extended. From an SSE register: by `movd` (the 32-bit `movOut`, which zero-extends) after an SSE operation, or by `movq` followed by `mov eax, eax` (a parameter or call result); on the GPR paths, by the 32-bit operation itself (`fneg`'s `xor` at 32 bits, `fnegCore`) or by `zext` (a same-format conversion); then a 64-bit GPR store, whatever the scratch register held. Existing guards: `Proof/Emit/Tests.lean`'s `mixUnit` checks the printed `movq %xmm0, %rax; movl %eax, %eax` and store of one kept `float` call result, and `CallInTests`' `mixed_sse_payloads` checks the decoding of an entry snapshot (no prologue run, no spill read). The stored-value spill test (section 12) is pending |
-| intake, interface, boundary and emission share one argument classification (landed in S2b2b: intake and emission count per bank, 22 INTEGER parameters and arguments, the seventh and later on the stack, and 8 SSE ones in registers; since decision 50's PR C2c the interface and the boundary have none) | `Proof/Iface`, `Proof/Emit/TotalUnit.lean` | the compiler's caps (6 INTEGER in registers plus 16 on the stack, 8 SSE, all in registers) are two checks on two inputs: `Bounds.tooMany` on the C `QualType`s (`Slice.intCount`, `Slice.sseCount`), and emission's `regsFit` on an Mx signature's class flags (`pflt`) and `callArgsOk` on a call's `Mx.Arg.flt`. `Abi.AbiMatch` is no cap: it applies the classifier to the ABI values, whose placement domain is wider (it describes a ninth SSE argument on the stack, `Abi.ArgsAt`, which emission never makes); within the caps, emission's placement agrees with it (`AbiClassify`). When this was written a shared `AbiSig.fitsSig` was planned; decision 50's PR C2c removed the target's signatures. That lowering's output passes emission's checks is proved with the floats flag off (`unitChecks_of_lower`, from the flags-off facts of `sigOf?`); the flag-on discharge is S3's |
+| intake, interface, boundary and emission share one argument classification (landed in S2b2b: intake and emission count per bank, 22 INTEGER parameters and arguments, the seventh and later on the stack, and 8 SSE ones in registers; since decision 50's PR C2c the interface and the boundary have none) | `Proof/Iface`, `Proof/Emit/TotalUnit.lean` | the compiler's caps (6 INTEGER in registers plus 16 on the stack, 8 SSE, all in registers) are two checks on two inputs: `Bounds.tooMany` on the C `QualType`s (`Slice.intCount`, `Slice.sseCount`), and emission's `regsFit` on an Mx signature's class flags (`pflt`) and `callArgsOk` on a call's `Mx.Arg.flt`. `Abi.AbiMatch` is no cap: it applies the classifier to the ABI values, whose placement domain is wider (it describes a ninth SSE argument on the stack, `Abi.ArgsAt`, which emission never makes); within the caps, emission's placement agrees with it (`AbiClassify`). When this was written a shared `AbiSig.fitsSig` was planned; decision 50's PR C2c removed the target's signatures. That lowering's output passes emission's checks is proved for the shipped `lower`, at the floats flag since #692's S3b (`unitChecks_of_lower`, from the facts of `sigOf?` at `true`) |
 | the lifting reads what the classifier assigns | `classify_scalar_agrees` (landed; gone since decision 50's PR C2c, whose `AbiMatch` uses the classifier itself) | `X86Asm.Call.Properties` |
 | no MXCSR or x87 control write | by construction | the subset (section 9). Kraken has no such instruction |
 | the main theorems | statements change, as of S2b2b, through the per-class counts of `Bounds.tooMany`, `Slice.checkVaArgs` and `Typed.callArity` (`Slice.intCount`, `Slice.sseCount`), not `AbiVal`/`AbiSlot` | statement-deps goldens updated in the TRUSTED commit |
-| totality | `lower` rejects only by the intake predicates, all of them named and decidable: the existing ones, F16's (per-bank arity, landed in S2b2b; single-eightbyte signatures, prototypes, no `__int128` conversions) and the proposed `[floats.fenv]`; `select` and `emit` total on every unit that passes them (proved with floats off; the flag-on totality is S3's) | the subset is encodable (`lean-verified-asm` M3: every SSE operation over every `%xmm` and memory form) |
+| totality | `lower` rejects only by the intake predicates, all of them named and decidable: today `Intake ∧ Bounds ∧ Names` on the unit, with `Opts.TagOk` on the compile options for emission (the shipped checks, F16's included: per-bank arity, landed in S2b2b; single-eightbyte signatures, prototypes but for direct calls of a unit's static definition without one, no `__int128` conversions; the pragma check `slice.fenv`), and, once implemented, the proposed `[floats.fenv]` function-reference check; `select` and `emit` total on every unit that passes them (proved for the shipped `lower`, at the floats flag since #692's S3b) | the subset is encodable (`lean-verified-asm` M3: every SSE operation over every `%xmm` and memory form) |
 
 ## 12. Test plan
 
 **Differential testing** (`tests/difftest`; PLAN.md, *Testing* 1). This
-needs the driver to compile floats (today it checks the intake at
-`false` until S3 switches floats on; emission accepts
-floating signatures since S2b2b), `gen_slice.py`
+needs the driver to compile floats (it does since #692's S3b, whose
+pins check the intake at `true`; emission accepts floating signatures
+since S2b2b), `gen_slice.py`
 features `+float` and `+double`, and a bump of `GENERATOR_VERSION`.
 - **Program shapes:** float and double locals, globals with
   initialisers, parameters, results and structure members (the intake
-  refuses standalone floating arrays, element access through a floating
-  pointer, and `__builtin_fabs` and `__builtin_sqrt`, section 9, so the first generator leaves them out, and with them
+  refused standalone floating arrays and element access through a
+  floating pointer until #869, section 17, and refuses `__builtin_fabs`
+  and `__builtin_sqrt`, section 9, so the first generator leaves them out, and with them
   `fabs`, a `memcpy` from a floating object's address and a static
   initialiser with a free result, `slice.init`; the observations below
   that use them are for a later generator). Mixed int/float
@@ -2261,7 +2300,7 @@ gets stuck on finite rational arithmetic).
    agrees with it.
 9. **`lean-hardware-float` provides everything for `float` and
    `double`** except 128-bit integer conversions (R4; the C semantics
-   now has them: to a floating type through `X86Float.Spec.ofInt`). The C view,
+   now has them: to a floating type through `IEEEFloat.Spec.ofInt X86Float.x86Policy`). The C view,
    `Permitted` with its evaluation and congruence theorems, the
    comparison-flag theory, the truncation theorems and the consumer
    sequences are all at `6e4f0bc5`, the commit Kraken pins.
@@ -2652,6 +2691,292 @@ it to be closed.
      `int v(double, ...)` call with 22 INTEGER arguments) and
      `Correctness.lean`'s docstring on the bounds (22 INTEGER and 8
      SSE).
+
+   **As built (2026-12-19): S3b.** The pins are `Slice.check := checkAt
+   true` and `Typed.check := checkAt true`, and `lower` is `Lower.unit …
+   true` (`Proof.Lower.lowerAt_true`), so the compiler, the driver and
+   the statements all take the floats slice. The proofs moved with them:
+   `Lower.correct` is `correctAt` at `true`, the facts emission's
+   totality uses are stated at the flag (`Proof.Lower.lowR_good`,
+   `lowS_good`, `LinChecks`), and the flag-off floating invariant is
+   gone (`exprFltFree`, `instrFltFree`, `sigFltFree`,
+   `sigOf?_fltFree`). Emission's checks count per class:
+   `regsFit` and `callArgsOk` take their bounds from `Bounds` (22
+   INTEGER and 8 SSE, counted apart, `Slice.intCount`, `Slice.sseCount`)
+   for a function, a used declaration and a call of a non-variadic type,
+   and from `Typed.callArity` for a variadic call
+   (`Proof.Emit.bounds_fun`, `call_facts`). Still refused at S3b (since
+   #869 the arrays of floating types, their element accesses and the
+   pointers to them are admitted, section 17): `long double`
+   values and standalone objects (a member that only occupies storage
+   stays in),
+   arrays of floating types as objects and any floating element access
+   (a structure's or a union's floating array member is admitted as
+   storage, defined and initialised, as `struct S { double a[2]; } s =
+   {{1.0, 2.0}};`, but `s.a[0]` needs a pointer to a floating type; an
+   automatic initialisation whose path meets an array of arrays is
+   refused for every element type, `Slice.rowsOnPath`, `slice.init`),
+   pointers to floating types, qualified floating types, the run-time
+   floating builtin nodes (`__builtin_fabs`, `__builtin_sqrt`; `<math.h>`'s
+   `fabs` and `sqrt` are ordinary external calls), floating trailing
+   arguments of a variadic call (`Slice.checkVaArgs`), and, in a unit
+   the frontend elaborates, a file-scope `#pragma STDC FENV_ACCESS` (C17
+   7.6.1; `slice.fenv`) and any `#pragma` in a function body
+   (`slice.pragma`, as `<math.h>`'s `FENV_ROUND FE_DYNAMIC`). A
+   file-scope `#pragma STDC FENV_ROUND` (the frontend's C23 extension)
+   with `FE_TONEAREST` or `FE_DYNAMIC` that the frontend elaborates is
+   admitted, both leaving the default rounding (#871); the frontend
+   rejects the other directions, and `FE_TONEAREST` while `FENV_ACCESS
+   ON` is in effect, in either order (`unsupported.pragma`), while
+   `FE_DYNAMIC` with `FENV_ACCESS ON` elaborates and the slice refuses
+   the `FENV_ACCESS` directive (`slice.fenv`).
 7. Difftest and ABI generators, the Cerberus probes, and the exit
    criteria (a number of seeds with zero disagreements, all four ABI
    combinations green).
+
+## 17. Arrays of floating types and pointers to them (#869): plan
+
+Status: **as built**, 2026-12-20: the plan below, written against
+`main` at `736b7158c` (S3b), with the coordinator's rulings on its
+questions (at the end of this section).
+
+**Why they are refused.** The intake's `Ty` has no floating type, so
+`CType.slice?` has no pointer to `float` or `double` and
+`QualType.object?` no floating element. Nothing downstream needs more:
+- the C semantics is by `CType`: `chunkOf` gives `.flt f`, `Decode.flt`
+  reads it, and `Red.deref`, the loads and stores, `ptrAdd`, `ptrDiff`
+  and `memcpy` are type-generic;
+- `Typed`'s `deref`, `ptrAdd`, `addrOf` and `ptrDiff` check the
+  pointer by `isPtr` (`addrOf` an lvalue and a pointer result, `ptrAdd`
+  a positive scale, `ptrDiff` its result and the scale's bound), so a
+  new pointee kind needs no operator branch of its own. That a scale is
+  the pointee's size is not a `Typed` check: it is the frontend's
+  elaboration of the pointer operation. `nodeF`'s
+  lvalue conversion and assignment read the lvalue's `flt?`;
+- `lower` is by `CType` too (`styOf?`, `lvalue`, `readKind`);
+- selection and emission are generic over `Sty`: the load and store
+  tables cover `Sty.all`, `.flt` included, and S2a emits `movss` and
+  `movsd` with any memory operand.
+
+So the change is to the intake's types, and the backend is expected to
+need nothing.
+
+**Trusted change (`VerifiedCCSpec/Frontend/Slice.lean` only).**
+- `Ty.flt (k : FloatKind)` is a new constructor. Like `void`, `comp`
+  and `arr`, it is only a pointer's target or an array's element.
+  `CType.slice?` and `QualType.slice?` never give it, so floating
+  scalars stay `flt?`'s. The readers of `slice?` (`accessSize`,
+  `toBoolConv`, the integer typing) are unchanged as definitions, but
+  their domain grows: `accessSize` of a `double *` is now `some 8`,
+  where it was `none`;
+- `Ty.size (.flt k)` is `floatLayout k`'s size: 4 or 8 for the two
+  kinds `elem?` and `object?` give (`Ty.flt` carries any `FloatKind`,
+  and `long double`'s 16 is never reached). Its reader is
+  `checkAlign`, for `object?`'s element;
+- `QualType.elem?` gives `.flt k` for an unqualified `float` or
+  `double` (`plainQuals`, as `flt?`). Through `CType.slice?`'s generic
+  pointer case, unchanged, that gives `double *`, `float **` and
+  `double (*)[3]`, and `checkConv`'s decay check of `double a[4]` and
+  `double m[2][3]`;
+- `QualType.object?` gives `(.flt k, count)` for an array, to any depth,
+  of fixed positive lengths, whose scalar element is an unqualified
+  `float` or `double` (two cases of its own, before the generic array
+  case, so that no new definition is needed). A floating scalar still gives `none`, so the
+  `flt?` branches of `checkObjTy` and `checkAlign` stay as they are;
+- the diagnostic text of `checkTy` and `checkObjTy`, and the doc comments
+  of the floats section.
+
+No other trusted definition changes:
+- in `Slice.lean`: the body of `CType.slice?` (re-elaborated in
+  `elem?`'s mutual block), `slice?`, `flt?`, `checkAlign`, `checkConv`,
+  `ptrToPtrConv` and `checkBackCast`;
+- `Typed.lean`, apart from docstrings at most;
+- the C semantics and the target;
+- `Correctness.lean`.
+
+The statement-deps goldens of the three statements whose closures
+hold the intake's `Ty` move (`TotalIntakeStatement`, `TotalWTStatement`
+and `NoStuckStatement`).
+Qualified pointees stay refused (`const double *`, `const double
+a[2]`): their lvalue conversion needs `flt?` of a qualified type, which
+is #870's.
+
+**The flag-off intake.** `checkAt false` is the integer slice that
+docs/design/AARCH64.md's floating row cites. Without a gate it would
+admit floating arrays, and pointers to floating types, as storage and as
+addresses. It would still admit no floating value: a floating scalar
+object type, parameter or result is refused by `checkObjTy` and
+`checkTy` with the flag off, and every floating load, store, constant
+and operation by `Typed`'s floating branches (`nodeF`), which need the
+flag. Not every address passes, though: `checkExpr` checks the type of
+every designator (`var`, `deref`, `member`) with `checkObjTy`, even
+under `&`, so `&a[1]` and `&*p` of a floating element are refused
+(`slice.type`) with the flag off, while
+`a + 1` and `p` are admitted. That is a refusal, so it is allowed; it
+is pinned in `IntakeTests`. The alternative is a
+refusal at `false`, in `checkTy` and `checkObjTy`, of a `Ty` that
+contains `.flt`. That costs more trusted text, for a flag no statement
+reads (Q1).
+
+**Untrusted.**
+- The proofs:
+  - `sty (.flt k)`;
+  - `Proof/Lower/Expr.lean` (`ptr_slice` and the `slice_ne_*` family);
+  - `Proof/WellTyped`: `elem_size_pos`, `SigTy` and the `object?` facts;
+  - `SliceFactsCheck`, `SimCallSig`, `Emit/TotalUnit` (globals by
+    `object?`) and `Iface/Lower`.
+- Mutation blocks for the `elem?` and `object?` floating cases and for
+  `Ty.size (.flt k)`.
+
+**Decision-72 audit.**
+1. *Character-written bytes read as a float.* Bytes written through a
+   character lvalue into a declared `float` or `double`, then read as
+   that object: `Decode.flt` of integer bytes is defined, as 6.5p7 (a
+   character lvalue) and 6.2.6.1p4 have it. The other direction is not
+   C17's: reading the bytes of a character array as a `double`
+   (a standalone automatic `unsigned char buf[16] = {0}; double *p =
+   (double *)buf; return *p == 0.0;`, which the intake admits) is
+   undefined by 6.5p6-7, the bytes' effective type being
+   `unsigned char`. The model defines it too (`c17-3`: no effective-type rule,
+   more defined than C17, a restriction on the compiler only).
+2. *Indeterminate bytes.* A floating load of bytes any of which is
+   `.undef` gives `mixed` (`Decode.indet`). A use that needs a
+   determinate value (arithmetic, a comparison, a branch, a conversion,
+   passing or returning it) is then undefined; a copy into a
+   non-volatile object of the same type (`Mem.encode` writes the bytes
+   back), or discarding it, is not.
+   - binary32 and binary64 have no non-value representation (F1). An
+     array not declared `register` and accessed through an element is
+     not `register`-like, since the element access decays it (an array
+     used only as `sizeof`'s operand is not converted, 6.3.2.1p3, and
+     the model marks it `register`-like; a `register` array's decay is
+     `c17-19`'s), so 6.3.2.1p2 does not apply, and C17 gives an
+     unspecified value.
+     The semantics is therefore less defined than C17.
+   - `double a[2]; return a[0] > 0;` reaches this case.
+   - It is `c17-147`'s class (#574), but that row named only integer
+     loads. Since S3b the case is already reachable through a floating
+     member of an addressed structure with no initialiser, and through
+     a floating scalar whose address is taken only under `sizeof`
+     (`(void)sizeof &x`); since #869, which admits `double *`, through a
+     scalar whose address is evaluated too (`g(&x)`) (Q2). A never-addressed `register`-like scalar's read is
+     undefined in C17 as well (6.3.2.1p2).
+3. *NaN payloads.* Memory does no canonicalisation (F9, `Decode.flt`),
+   and neither do `movss` and `movsd`.
+4. *Aliasing through `char *`.* A character read of a float's
+   determinate bytes is a `LoadChar` of integer bytes. The
+   representation classifiers (`ptrConvQualOnly`) follow conversion
+   chains by syntax, but `qualOnlyPtrConv` judges the chain's start by
+   type, and recognises integer and composite pointees only: so a round
+   trip `(double *)(void *)&d` counts as changing the type, as
+   `(int **)(void *)&p` already does (their documented conservative
+   case), where `(int *)(void *)&i` does not. Type-based alias analysis
+   is excluded by `c17-3`.
+5. *`memcpy` of float arrays.* `Red.memcpy` copies bytes.
+   - Copying the `.undef` markers is `c17-149`'s; a floating load of
+     the copied bytes afterwards is `c17-147`'s (item 2).
+   - Dead pointer fragments, by the lifetime at the first copy: a
+     pointer's byte copied into a float array while its pointee lives,
+     then read after the pointee dies, is `c17-143`'s, whose row said
+     that pointers to floating types are refused (#869), so its text
+     changes: the class becomes reachable directly. A byte first copied
+     from the pointer after its pointee died (`{ int x; p = &x; }
+     __builtin_memcpy(a, &p, 1);`) is `c17-144`'s: the pointer is then
+     indeterminate, and C17 permits an unspecified byte.
+6. *Misaligned pointers.* `(double *)buf`, for an unrevealed
+   `unsigned char buf[8]` whose recorded alignment is 1 (a standalone
+   automatic array of 16 bytes or more is 16-aligned, `C.localAlign`,
+   so no placement misaligns it; that does not hold of a member, though
+   a member such as `s.buf` of `struct S { double h; char pad; unsigned
+   char buf[16]; }`, at offset 9, misaligns `(double *)s.buf` in every
+   placement, which is undefined in C17 too, not this class), is `c17-129`'s class with a floating
+   destination: alignment that depends on placement (blocking, #925).
+   The row's text needs updating, and no refusal is added (Q3).
+7. *Rows of a flexible array member.* A `double (*p)[3]` that foreign
+   code returns, designating an empty flexible member `double rows[][3]`
+   of `struct S { long n; double rows[][3]; }`, asks the row's 24 bytes
+   when `*p` decays, where C17 6.7.2.1p18 defines forming the pointer:
+   `c17-153`'s class (#783), recorded for every element type
+   (docs/design/SLICES.md, *Arrays of arrays*); #869 adds floating rows
+   to it, with no new refusal.
+
+**Tests.** The admissions are checked to flip: on the base they are
+refused (a scratch build with the `elem?` and `object?` floating cases
+removed refuses `float-arrays.c` and `dsum.c`, and the mutation blocks
+are killed by their named tests). The exclusions (`const double *`,
+`const float *`, qualified floating arrays, `long double`, zero-length
+floating arrays) passed on the base too and are expected to keep
+passing. `SemTestsIndetFloat` pins the C semantics, unchanged by #869:
+it is expected to flip when #574 lands.
+- `IntakeTests`: the floating-array and floating-pointer guards above
+  flip, and their positive neighbours are added.
+- An accept fixture, `tests/intake/accept/float-arrays.c`, with an
+  `accept-env` component built by gcc, compared with gcc by the
+  intake area, at the default level and at `-O1`. It covers:
+  - `double *` and `float *` passed to and returned from foreign code;
+  - a NaN payload's round trip through an array and through
+    `memcpy`, and `-0.0`;
+  - a float's bytes read through `unsigned char *`;
+  - a two-dimensional `float` array, through a pointer to a row (a
+    two-dimensional `double` array is an `IntakeTests` guard);
+  - `s.a[i]` of a floating array member;
+  - pointer arithmetic and subtraction.
+- An ABI test passing `double *` and `float *` arguments and results in
+  both directions.
+- `LowerTests`: typing guards (`typedAt`) only. The emit smoke tests
+  have no floating array; the end-to-end coverage of lowering and
+  emission is the accept fixture, at `-O0` and `-O1`.
+
+The random difftest generator has no floats: the floating reference is
+#882's. So the gcc-referenced coverage is the accept fixture and the ABI
+test.
+
+**PRs.**
+- **One TRUSTED PR** carries the intake, the proofs, the tests, the
+  docs, the C-SEMANTICS rows and the tracker swap. `tests/tracker_test.py`
+  compiles the demos with the built lean-cc, so `dsum` moves to
+  `LEAN_OK` in the same PR. `floats` then gets a new only-blocker demo,
+  refused for a `const double *` (#870).
+- **A backend PR before it**, only if the tests find a gap. None is
+  expected.
+
+**As built.**
+- The trusted change is the list above, and nothing else.
+- In the proofs, `sty (.flt k)` and `stySl (.flt k)` are `.ptr`, the
+  placeholder of the other pointee-only types: `.flt` is never a value's
+  type. `elem_compat` has a floating case: compatible floating elements
+  are the same `Ty.flt`.
+- The backend needed nothing: `dsum.c` and the accept fixture compile
+  and run as gcc's at `-O0` and `-O1`.
+- The ABI coverage is in the accept fixture
+  (`tests/intake/accept/float-arrays.c`, with its gcc-built component in
+  `accept-env`), with no separate `abi.py` subcommand. Arguments of both
+  pointer types go both ways. Results from gcc to the unit: `env_pick`'s
+  `float *`, through which the unit stores, then prints the element by
+  its own index (`m[1][1]`), and `env_last`'s `double *`, dereferenced
+  and printed. From the unit to gcc: the unit calls gcc's `env_cb`,
+  which calls back the unit's `unit_mid` (a `double *`), `unit_get` and
+  `unit_at` (a `float *`), dereferences both results and returns their
+  sum with `unit_get`'s, which the unit prints.
+- The tracker's `floats` demo is now `dnorm.c`, refused for a pointer
+  to `const double` (#870). `dsum.c` compiles, and is in `LEAN_OK`.
+
+**Questions, with the rulings.**
+- **Q1:** gate `checkAt false` or not.
+  *Ruling: no gate.* docs/design/AARCH64.md's floating row says that
+  `checkAt false` admits these types as storage and addresses, and no
+  floating value.
+- **Q2:** what to do about indeterminate floating loads:
+  - (a) widen `c17-147` and #574 to floating loads (recommended);
+  - (b) a new row, `c17-164`, with its own fix issue;
+  - (c) refuse automatic floating arrays without an initialiser.
+    This leaves reads through pointers into arrays that are only
+    partly written.
+
+  *Ruling: (a).* `c17-147` names floating loads, with S3b's
+  structure-member case recorded explicitly. The witnesses are
+  `SemTestsIndetFloat.a0_read_mixed` and `cmp_mixed_no_step`.
+- **Q3:** widen `c17-129`'s text to floating destinations, or refuse
+  those conversions.
+  *Ruling: widen the text*, with no refusal. `c17-143`'s sentence on
+  pointers to floating types is updated too.

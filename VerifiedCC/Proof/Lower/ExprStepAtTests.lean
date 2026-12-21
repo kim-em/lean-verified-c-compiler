@@ -335,6 +335,14 @@ def ppI : Instr → String
   | .vload (t := t) x p al ch =>
     s!"t{x.idx}:{tyS t} := vload{match ch with | .char => " char" | .fnPtr => " fnptr" | .plain => ""} {ppE p} @{al}"
   | .vstore (t := t) p v al => s!"vstore<{tyS t}> {ppE p} {ppE v} @{al}"
+  | .ptrAddDyn x p k sub st => s!"t{x.idx}:ptr := ptrAddDyn {ppE p} {ppE k} sub {sub} *{ppE st}"
+  | .ptrDiffDyn x p q st => s!"t{x.idx}:i64 := ptrDiffDyn({ppE p}, {ppE q}) /{ppE st}"
+  | .aload (t := t) x p al o fn =>
+    s!"t{x.idx}:{tyS t} := aload{if fn then " fnptr" else ""} {ctor (reprStr o)} {ppE p} @{al}"
+  | .astore (t := t) p v al o => s!"astore<{tyS t}> {ctor (reprStr o)} {ppE p} {ppE v} @{al}"
+  | .armw (t := t) op x p v al o fn =>
+    s!"t{x.idx}:{tyS t} := armw{if fn then " fnptr" else ""} {ctor (reprStr op)} {ctor (reprStr o)} {ppE p} {ppE v} @{al}"
+  | .afence o => s!"afence {ctor (reprStr o)}"
 
 /-- A braced statement. -/
 def br (s : String) : String := "{" ++ s ++ "}"
@@ -362,6 +370,10 @@ def ppS : Lc.Stmt → String
   | .goto l path => s!"goto {l} {path}"
   | .switch e b => s!"switch {ppE e} {br (ppS b)}"
   | .trap => "trap"
+  | .dynAlloc sl n => s!"dynAlloc {sl} {ppE n}"
+  | .dynFree ss => s!"dynFree {ss}"
+  | .dynExit ss j => s!"dynExit {ss} {br (ppS j)}"
+  | .alloca x n => s!"t{x.idx}:ptr := alloca {ppE n}"
 
 /-- A lowered path frame, with its payload. -/
 def ppF : Lc.PathFrame → String
@@ -827,7 +839,7 @@ example {G : Cfg.Ctx} {ρ : Cfg.Temps} (m : C.Mem) :
 a signalling NaN, the sum is no `fmin`/`fmax` tie, and the reference sum
 is not a NaN, so a permitted result is the reference exactly. -/
 theorem sum_half {r : BitVec 64}
-    (h : X86Float.C.Double.BinPermitted .add 0x3FE0000000000000 0x3FF0000000000000 r) : r = 0x3FF8000000000000 := by
+    (h : X86Float.C.Double.BinPermitted .add (.ofBits 0x3FE0000000000000) (.ofBits 0x3FF0000000000000) (.ofBits r)) : r = 0x3FF8000000000000 := by
   unfold X86Float.C.Double.BinPermitted IEEEFloat.C.BinOp.Permitted IEEEFloat.C.BinOp.PermittedBy at h
   split at h
   · rename_i hs; exact absurd hs (by decide +kernel)
@@ -836,7 +848,7 @@ theorem sum_half {r : BitVec 64}
   exact (h.1 (by decide +kernel)).trans (of_decide_eq_true (inst := instDecidableEqBitVec _ _) (by decide +kernel))
 
 theorem sum_threeHalves {r : BitVec 64}
-    (h : X86Float.C.Double.BinPermitted .add 0x3FF8000000000000 0x3FF0000000000000 r) : r = 0x4004000000000000 := by
+    (h : X86Float.C.Double.BinPermitted .add (.ofBits 0x3FF8000000000000) (.ofBits 0x3FF0000000000000) (.ofBits r)) : r = 0x4004000000000000 := by
   unfold X86Float.C.Double.BinPermitted IEEEFloat.C.BinOp.Permitted IEEEFloat.C.BinOp.PermittedBy at h
   split at h
   · rename_i hs; exact absurd hs (by decide +kernel)

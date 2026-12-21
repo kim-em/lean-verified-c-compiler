@@ -119,7 +119,11 @@ def X : Ctx := { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.ba
 
 def ex (n : ExprNode) (ty : QualType) : Ast.Expr := .mk n ty .lvalue default
 
-def ptObj (size : Nat) : Mem := mem1 (blk0 size 8 (.object true) .unit none false)
+/-- The declared types of the fixtures' `struct pt` and `union u` objects, with `P`'s table. -/
+def ptDecl : DeclTy := X.L.declTy 0 ptTy
+def uDecl : DeclTy := X.L.declTy 0 (.mk (.composite 3) {} none)
+
+def ptObj (size : Nat) : Mem := mem1 (blk0 ptDecl size 8 (.object true) .unit none false)
 
 /-- `s.x` designates offset 4 of `s`'s object. -/
 theorem member_offset :
@@ -167,7 +171,7 @@ theorem member_one_past_ub (r : RExpr) (m' : Mem) :
 /-- Two adjacent live objects of a `struct pt` each, blocks 0 and 1, and
 an ambiguous pointer `amb 0 1 0` to them (one past block 0, or the start
 of block 1), whose choice is not made yet. -/
-def ptBlk : Block := blk0 16 8 (.object true) .unit none false
+def ptBlk : Block := blk0 ptDecl 16 8 (.object true) .unit none false
 
 def ambMem : Mem :=
   { blocks := fun b => if b = 0 ∨ b = 1 then some ptBlk else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -311,7 +315,7 @@ theorem member_needs_lvalue :
 /-- Storing `s.c` (one byte at offset 0) leaves the padding byte at
 offset 1 as it was (C17 6.2.6.1p6: the stored member's bytes only). -/
 theorem member_store_keeps_padding (m' : Mem) (b off : Nat)
-    (h : Mem.Store (mem1 (blk0 16 8 (.object true) .unit none false (.int 7)))
+    (h : Mem.Store (mem1 (blk0 ptDecl 16 8 (.object true) .unit none false (.int 7)))
       (.int 1 true) 1 (.blk 0 0) (.int 5) b off m') : ∃ blk, m'.blocks 0 = some blk ∧ blk.contents 1 = .int 7 ∧ blk.contents 0 = .int 5 := by
   cases h with
   | mk hr hb _ he =>
@@ -324,17 +328,17 @@ theorem member_store_keeps_padding (m' : Mem) (b off : Nat)
       exact ⟨_, by simp [Mem.update, Mem.commit, mem1]; rfl, by decide, by decide⟩
 
 def unionObj : Mem :=
-  (mem1 (blk0 4 4 (.object true) .unit none false .undef)).update 0
-    (Mem.setBytes (blk0 4 4 (.object true) .unit none false .undef) 0 ((bytesOfInt 4 0x01020304).map .int))
+  (mem1 (blk0 uDecl 4 4 (.object true) .unit none false .undef)).update 0
+    (Mem.setBytes (blk0 uDecl 4 4 (.object true) .unit none false .undef) 0 ((bytesOfInt 4 0x01020304).map .int))
 
 /-- After `u.i = 0x01020304`, reading `u.b[0]` (a `char` at offset 0)
 gives the low byte, 4 (C17 6.5.2.3p3, footnote 97: the bytes are
 reinterpreted; little-endian). -/
 theorem union_pun_low_byte :
     Mem.Load unionObj (.int 1 true) 1 (.blk 0 0) 0 0 unionObj (.int 4) := by
-  refine .mk (blk := Mem.setBytes (blk0 4 4 (.object true) .unit none false .undef) 0
+  refine .mk (blk := Mem.setBytes (blk0 uDecl 4 4 (.object true) .unit none false .undef) 0
     ((bytesOfInt 4 0x01020304).map .int)) (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl ?_
-  have hb : Mem.getBytes (Mem.setBytes (blk0 4 4 (.object true) .unit none false .undef) 0
+  have hb : Mem.getBytes (Mem.setBytes (blk0 uDecl 4 4 (.object true) .unit none false .undef) 0
       ((bytesOfInt 4 0x01020304).map .int)) 0 (Chunk.int 1 true).size = [.int 4] := by decide
   have hv : (Val.int 4) = .int (intOfBytes true [4]) := by decide
   rw [hb, hv]
@@ -354,7 +358,7 @@ def uLv : LocalVar := { name := "u", type := uTy, align := 4, loc := default }
 def uAct : Act :=
   { unit := 0, fn := default, body := { params := #[], locals := #[uLv], body := .null },
     locals := fun x => if x = "u" then some 0 else none, va := none }
-def uMem : Mem := mem1 (blk0 4 4 (.object true) .unit none false .undef)
+def uMem : Mem := mem1 (blk0 uDecl 4 4 (.object true) .unit none false .undef)
 
 /-- `union u v = { .c = 1 };` (steps `steps`): the initialisation first sets
 all four bytes of `v` to zero, the bytes of `i` that `c` does not cover
@@ -367,7 +371,7 @@ theorem union_init_zeroes (E : EnvSpec) (log : List Event) (steps : Array InitSt
     (hw : wholeInit steps = false) (k : Cont) (stk : List Frame)
     (ev : Option Event) (s' : State) (h : Step X.L E log (.stmt (.init "u" steps) k uAct stk uMem) ev s') :
     ev = none ∧ s' = .stmt .null (.initRest 0 uTy steps.toList k) uAct stk
-      (uMem.update 0 (Mem.setBytes (blk0 4 4 (.object true) .unit none false .undef) 0 (List.replicate 4 (.int 0)))) := by
+      (uMem.update 0 (Mem.setBytes (blk0 uDecl 4 4 (.object true) .unit none false .undef) 0 (List.replicate 4 (.int 0)))) := by
   have hlv : uAct.localVar "u" = some uLv := rfl
   cases h with
   | initS _ hl hco =>

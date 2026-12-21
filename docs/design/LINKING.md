@@ -21,7 +21,7 @@ components. This note explains the design; the definitions are in
 | `VerifiedCC/Target/ImageCheck.lean` | `CompiledUnit`, `ForeignFn`, the model of a linked file (`model`), `checkFile`, `CompiledUnit.toProgram`/`asm` |
 | `VerifiedCC/Target/ImageUnits.lean` | hand-written units standing for the code generator's output in the end-to-end tests |
 | `Driver/CheckImage.lean` | the driver's post-link step (`postLink`), `lean-cc --check-image` and `--emit-unit` |
-| `tests/link-image.sh`, `tests/link-image/`, `tests/lean/ElfTests.lean` | the end-to-end tests with `as`, `gcc` and `ld`, and the reader's unit tests |
+| `tests/link-image.sh`, `tests/link-image/`, `VerifiedCC/Target/ElfTests.lean` | the end-to-end tests with `as`, `gcc` and `ld`, and the reader's unit tests |
 
 ## The idea
 
@@ -179,7 +179,9 @@ type's and ignores it, which the frontend could give to the entity, is
 refused, with some GCC honours, docs/COMPLETENESS.md).
 
 **The link-model rule: hidden symbols are not preemptible.** In the
-executables checked (non-PIE and PIE; `-shared` is refused) no name of
+executables checked (non-PIE and PIE; a shared object, which the
+driver's `-shared` links and checks, has its own rules, docs/DRIVER.md,
+*Shared objects*, and docs/design/CODE-MODELS.md, section 10) no name of
 our units is preemptible at all: `Linked.model` has `pre = false`
 (*Symbol resolution and preemption*). Visibility does not change the static
 binding of an admitted link (a hidden definition is still the one
@@ -338,33 +340,28 @@ exactly `Spike.Event`. Calls between our units, and from our units to
 our units through function pointers, are Kraken steps and produce no
 event.
 
-**Outstanding: the C semantics' events differ.** The C LTS
+**Historical: the C semantics' events differ.** The C LTS
 (`VerifiedCC/C`, docs/C-SEMANTICS.md) uses `VerifiedCC.C.Event`, whose
 calls and returns carry sized ABI values, whose results are optional
 (`void`), and whose environment operations include allocation and
 freeing as well as accesses; it also has termination events (`exit`,
 `abort`), which the target does not. So it cannot instantiate
-`SepCompCorrect` as stated. Milestone 3 must either give the target the C events (an
-ABI-level reading of `extCall`/`extRet`/`callIn`/`retOut`: argument
-widths from the external's type, `void` returns, the environment's
-allocations as newly mapped memory) or state the theorem through a
-relation between the two event types; until then the statement shape
-and the C semantics do not meet (docs/C-SEMANTICS.md, *Known
-imprecisions*: the target lifting must carry the allocation and free
-annotations and the ABI-width events).
+`SepCompCorrect` as stated. The main theorem instead relates the open
+machine's events (`Open.lts`) to the C events (`C.openLTS`) through
+`Abi.EvMatch` (VerifiedCCSpec/Correctness.lean).
 
 ## The separate-compilation statement
 
-`SepCompCorrect compile obj Meets srcLink Init envRet` is the statement
-shape of the primary theorem: if every unit compiles, every foreign
+`SepCompCorrect compile obj Meets srcLink Init envRet` was the planned
+statement shape of the primary theorem (the main theorem is
+Correctness.lean's, through `Abi.EvMatch`; nothing instantiates
+`SepCompCorrect`): if every unit compiles, every foreign
 object meets its specification (`Meets`: the ABI and its behavioural
 contract), the objects link into `L`, the loader assumption holds
 (`LinkLoaded`) and the initial states are related (`Init`), then the image
 of `L` refines `srcLink units specs`, the linked sources with the foreign
 specifications. The whole-program theorem is the corollary with the C
-library and startup files as the foreign components. It is a `Prop` with
-the source side as parameters; the C semantics and the milestone-3
-compiler instantiate and prove it.
+library and startup files as the foreign components.
 
 ## The loader assumption
 
@@ -721,11 +718,17 @@ their replay, the listing of discards, any of which may refuse the link
 before it). It runs after a link `lean-cc` performs of C units it compiled in
 the same invocation (or replayed from their records), with those of them
 the link kept (`CUnit.unitOfObj`; docs/DRIVER.md, *Units the link
-discarded*) and the foreign functions their prototyped declarations name with their
+discarded*), the foreign functions their prototyped declarations name with their
 contracts (`CUnit.foreignOf`, through `ImageCheck.protosOf` since decision
-50's PR C2c removed `Open.extOf`; the arity-dependent checks stay until
-PR C3 removes them), and fails the build listing
-every problem. It runs on **freestanding links** (`-nostdlib`): the
+50's PR C2c removed `Open.extOf`), and, separately, the units' prototypes
+(`protos`, `CUnit.protosOfTagged`). The prototype comparison
+`ImageCheck.arityProblems` reads both, and they can differ on a
+standalone check, where an explicit `--foreign` contract can disagree
+with the derived prototype. The planned PR C3 removes the link model's
+arity gates, `LinkError.arity` and `noArity`, but not these inputs.
+`postLink` fails the build and lists the diagnostics the image checker
+returns (a reader or model error is returned before the later checks
+run). It runs on **freestanding links** (`-nostdlib`): the
 driver links them with `-static -no-pie -Wl,--emit-relocs` and its own
 startup object first (`Driver.startupAsm`: `_start` calls `main`, the
 return site is `__vcc_env_ret`, the process exits with `main`'s result),
@@ -747,7 +750,26 @@ both are refused, docs/DRIVER.md, *Shared objects*). For those the driver
 prints a note on standard error (`Driver.uncheckedNote`), and
 `-fvcc-require-image-check` refuses the link instead. This is a
 temporary deviation from PLAN.md (*Testing*, item 6), recorded in
-docs/TRUST.md. Objects compiled by `lean-cc -c` (or `-r`) carry unit
+docs/TRUST.md. A link in scope, where the check is mandatory, can
+still leave it nothing to check, and the check does not run: one that
+included none of the recorded units its inputs carry (an archive of
+lean-cc's units of which it took no member), or whose kept units have
+no code or data (declarations alone, `CUnit.hasCheckedBytes`). An
+executable's link of either kind gets a note (`Driver.uncheckedNote`,
+with that reason); under `-fvcc-require-image-check` it gets a refusal
+instead, after the link, publishing neither the executable nor a
+requested link map (`-Map`; a compile step's output, such as a `-MD`
+dependency file, may already be written); a freestanding one whose
+link succeeds (with no `main` at all the link itself fails) is refused
+before that by the checked-`main` requirement
+(`CLinkCheck.mainProblem`), and under `-shared` each is refused
+(docs/DRIVER.md, *Shared objects*). Both cases are decided after the
+discard classification (`CheckImage.discardFlags`, which with no unit
+classifies nothing, and otherwise `ImageCheck.discardsOf`, whose
+refusals keep a link that seems to have discarded its units from
+passing as one that checks nothing). A link that reaches the image
+comparison is refused there if its image has no `.symtab`
+(`Elf.Error.noSymtab`). Objects compiled by `lean-cc -c` (or `-r`) carry unit
 records (`.note.vcc.unit`), and a later link of them is checked from
 those records, replayed (docs/DRIVER.md, *Checking separate links*),
 against the units the link kept; a final link with no record in its
@@ -978,8 +1000,9 @@ The model:
   `G` of a `R_X86_64_JUMP_SLOT` relocation against the undefined function
   `f` is `f`'s address. Our call of `f` is resolved by `ld` to the entry
   (`call f`, `R_X86_64_PLT32` or `_PC32`, no `@PLT` modifier), and the
-  boundary intercepts it there as a call of `f` (`extCall`), with `f`'s
-  contract (`--foreign`). As a consistency check, `G` holds what `ld`
+  open machine takes a call out there (`Open.Step.callOut`), which
+  `Abi.AbiMatch` matches with the C call of `f` (`C.Event.extCall`)
+  under `f`'s contract (`--foreign`). As a consistency check, `G` holds what `ld`
   writes there, the entry's lazy stub (`push $i` of the relocation's
   index), though eager binding overwrites it: so a corrupted PLT byte, a
   corrupted GOT byte, and a relocation moved off its slot are each

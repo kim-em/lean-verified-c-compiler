@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.CStep.Placed
+import VerifiedCC.Proof.Lower.NoVol
 
 /-!
 # The combined load-and-compute redexes, between the lowered load and store
@@ -346,7 +347,7 @@ theorem compStage_stuck {op : ArithOp} {ρ' : Cfg.Temps} {cs cs' : List St} {i :
     (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩) (hvr : ReadsBelow n₂ vr.2)
     (hy : vr.2.eval G ρ = some (.int y)) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₂ a)
     (h : CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs ρ') (hc : cs = .instr i :: cs')
-    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m₁ ρ'' m'') :
+    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m₁ ρ'' m'') (hnv : NoVolMem m₁) :
     ¬ ∃ xi z m₄, x = .int xi ∧ C.intArith op sc wc.n (convTo wc sc xi) y = some z ∧
         m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
         ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ := by
@@ -372,7 +373,8 @@ theorem compStage_stuck {op : ArithOp} {ρ' : Cfg.Temps} {cs cs' : List St} {i :
     simp only [compSets, List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     rw [compEr_eval har hvr hy, hi] at hz; cases hz
-    exact ⟨_, _, .store (by rw [← eval_agree hag _ hra]; exact ha) (by simp [Expr.eval, Cfg.Temps.set]) hs⟩
+    exact ⟨_, _, .store (by rw [← eval_agree hag _ hra]; exact ha) (by simp [Expr.eval, Cfg.Temps.set]) hs
+      (hnv.hit _ _ _)⟩
 
 /-- **The lowered store of a compound assignment is the C step**: in the
 memory before the combined step, the redex steps to the stored value,

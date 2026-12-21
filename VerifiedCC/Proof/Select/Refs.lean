@@ -49,6 +49,11 @@ def instrSlots : IR.Instr → List SlotId
   | .fconv _ a => exprSlots a
   | .vload _ p _ _ => exprSlots p
   | .vstore p v _ => exprSlots p ++ exprSlots v
+  | .ptrAddDyn _ p k _ st => exprSlots p ++ exprSlots k ++ exprSlots st
+  | .ptrDiffDyn _ p q st => exprSlots p ++ exprSlots q ++ exprSlots st
+  | .aload _ p _ _ _ => exprSlots p
+  | .astore p v _ _ | .armw _ _ p v _ _ _ => exprSlots p ++ exprSlots v
+  | .afence _ => []
 
 /-- The symbols an expression names. -/
 def exprSyms : {t : Sty} → Expr t → List SymRef
@@ -70,6 +75,11 @@ def instrSymsIR : IR.Instr → List SymRef
   | .fconv _ a => exprSyms a
   | .vload _ p _ _ => exprSyms p
   | .vstore p v _ => exprSyms p ++ exprSyms v
+  | .ptrAddDyn _ p k _ st => exprSyms p ++ exprSyms k ++ exprSyms st
+  | .ptrDiffDyn _ p q st => exprSyms p ++ exprSyms q ++ exprSyms st
+  | .aload _ p _ _ _ => exprSyms p
+  | .astore p v _ _ | .armw _ _ p v _ _ _ => exprSyms p ++ exprSyms v
+  | .afence _ => []
   | .call .. => []
 
 /-! ### Code naming slots and symbols of given sets -/
@@ -206,8 +216,7 @@ theorem matchAt_in : ∀ (p : Pat) (t : Sty) (e : Expr t) (m : Match), p.matchAt
     all_goals simp only [List.mem_singleton, List.not_mem_nil] at hv
     all_goals subst hv
     all_goals first | exact he.2 _ (by simp [exprSyms]) | exact he.1 _ (by simp [exprSlots])
-  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv
-  | vload | vstore =>
+  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv =>
     intro t e m h; cases e <;> simp [Pat.matchAt] at h
 
 theorem matchE_in {p : Pat} {t : Sty} {e : Expr t} {m : Match} (h : p.matchE e = some m) (he : ExprIn S G e) :
@@ -326,6 +335,17 @@ theorem selArgs_in (opt : List Rule) : ∀ (es : List AExpr) (k : Nat), (∀ a �
     simp only [selArgs]
     exact (toReg_selExpr_in opt e k (h _ (List.mem_cons_self ..))).append
       (selArgs_in opt es _ fun a ha => h a (List.mem_cons_of_mem _ ha))
+
+/-- A pointer as an address (`selAddr`, a volatile access's): its code
+and the address name only what the pointer names. -/
+theorem selAddr_in (opt : List Rule) (p : Expr .ptr) (k : Nat) (he : ExprIn S G p) :
+    CodeIn S G (selAddr (ET opt) p k).1 ∧ (∀ s ∈ (selAddr (ET opt) p k).2.1.slots, S s) ∧
+      (∀ g ∈ (selAddr (ET opt) p k).2.1.refSyms, G g) := by
+  unfold selAddr
+  split
+  · exact ⟨CodeIn.nil, by simp [Mx.Addr.slots], fun g hg => he.2 g (by simpa [Mx.Addr.refSyms, exprSyms] using hg)⟩
+  · exact ⟨CodeIn.nil, fun s hs => he.1 s (by simpa [Mx.Addr.slots, exprSlots] using hs), by simp [Mx.Addr.refSyms]⟩
+  · exact ⟨toReg_selExpr_in opt _ k he, by simp [Mx.Addr.slots], by simp [Mx.Addr.refSyms]⟩
 
 /-- A straight-line instruction's tile names only what the instruction
 names, and has no call. -/

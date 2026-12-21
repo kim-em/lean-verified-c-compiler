@@ -21,10 +21,6 @@ selector.
 * `coverage`: every table signature has a side-condition-free baseline
   rule whose pattern covers it; `fixed_coverage`: every fixed signature
   has a fixed rule;
-* `fltFree_expr`, `fltFree_instr`: the lowering's floating-point
-  invariant at the flag off refuses exactly the floating operations'
-  table signatures and a floating type in a call's signature (a
-  floating `load`, `store` or `set` passes);
 * `load_sym`, `load_slot`, `store_sym`, `store_slot`: a load or store at
   a symbol or a slot addresses it in the memory operand, with no `lea`;
 * `copy_0` … `copy_16`: the copy tile's shape at 0, 7, 8, 15 and 16
@@ -79,6 +75,10 @@ theorem sigs_complete_instr (i : IR.Instr) : sigOf i ∈ Sigs.all := by
   | call _ f sig _ =>
     rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | fm⟩⟩ <;> cases f <;> (try cases w) <;> (try cases s) <;>
       (try cases fm) <;> simp only [sigOf] <;> exact mem_fixed (by decide)
+  | @vload t _ _ _ _ | @vstore t _ _ _ =>
+    rcases t with ⟨w, s⟩ | _ | f <;> (try cases w) <;> (try cases s) <;> (try cases f) <;> simp only [sigOf] <;>
+      exact mem_fixed (by decide)
+  | ptrAddDyn | ptrDiffDyn | aload | astore | armw | afence => (try simp only [sigOf]); exact mem_fixed (by decide)
   | _ => exact mem_table (table_complete _)
 
 theorem sigs_complete_inst (i : Cfg.Inst) : sigOf i ∈ Sigs.all := by
@@ -99,75 +99,6 @@ theorem coverage : ∀ s ∈ Sigs.table, baseline.any (fun r => r.pat.covers s &
   decide +kernel
 
 theorem fixed_coverage : ∀ s ∈ Sigs.fixed, fixed.any (·.covers s) = true := by decide +kernel
-
-/-! ### The floating-point check
-
-With the floating operations' table signatures (`OpSig.isFltOp`, which
-the table lowers to the floating `Mx` instructions, or for a constant to
-an immediate), the signatures are exactly what the lowering's
-floating-point invariant at the flag off refuses by a node's own
-constructor: `exprFltFree` and `instrFltFree` hold exactly when no
-node has a floating operation's signature (`OpSig.fltFree`), and
-`instrFltFree` also when no floating type is a parameter or result type
-of a call's signature (`fltFree_expr`, `fltFree_instr`). Other recorded
-floating types pass: a load into a `double` temporary, for one. -/
-
-/-- A floating operation's table signature. -/
-def _root_.VerifiedCC.Backend.X64.Rules.OpSig.isFltOp : OpSig → Bool
-  | .table (.fconst _) | .table (.fneg _) | .table (.fcmp ..) | .table (.ftruth _) | .table (.itof ..)
-  | .table (.ftoi ..) | .table (.farith ..) | .table (.fconv ..) => true
-  | _ => false
-
-/-- Not a floating operation's. -/
-def _root_.VerifiedCC.Backend.X64.Rules.OpSig.fltFree (s : OpSig) : Bool := !s.isFltOp
-
-@[simp] theorem fltFree_fixed (s : FSig) : (OpSig.fixed s).fltFree = true := rfl
-
-/-- The signatures of every node of an expression. -/
-def exprSigs : {t : Sty} → Expr t → List OpSig
-  | _, e@(.bin _ a b) | _, e@(.shift _ a b) | _, e@(.cmp _ a b) | _, e@(.fcmp _ a b) =>
-      sigOf e :: (exprSigs a ++ exprSigs b)
-  | _, e@(.un _ a) | _, e@(.lnot a) | _, e@(.conv a) | _, e@(.fneg a) | _, e@(.ftruth a) | _, e@(.itof a)
-  | _, e@(.ftoi a) => sigOf e :: exprSigs a
-  | _, e => [sigOf e]
-
-def argsSigs : List AExpr → List OpSig
-  | [] => []
-  | ⟨_, e⟩ :: es => exprSigs e ++ argsSigs es
-
-/-- The signatures of an instruction and of every node of its operands. -/
-def instrSigs (i : IR.Instr) : List OpSig :=
-  sigOf i :: match i with
-    | .set _ e | .load _ e _ _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e | .fconv _ e => exprSigs e
-    | .store p v _ | .init p v _ => exprSigs p ++ exprSigs v
-    | .ptrAdd _ p k _ _ => exprSigs p ++ exprSigs k
-    | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ | .farith _ _ p q => exprSigs p ++ exprSigs q
-    | .call _ (.direct _) _ args => argsSigs args
-    | .call _ (.indirect p) _ args => exprSigs p ++ argsSigs args
-    | .vload _ p _ _ => exprSigs p
-    | .vstore p v _ => exprSigs p ++ exprSigs v
-
-theorem fltFree_expr {t : Sty} (e : Expr t) : exprFltFree e = (exprSigs e).all (·.fltFree) := by
-  induction e <;> simp_all [exprSigs, exprFltFree, sigOf, OpSig.fltFree, OpSig.isFltOp, List.all_append]
-
-theorem fltFree_args (es : List AExpr) : es.all (exprFltFree ·.2) = (argsSigs es).all (·.fltFree) := by
-  induction es with
-  | nil => rfl
-  | cons e es ih =>
-    obtain ⟨t, e⟩ := e
-    rw [List.all_cons, ih]; simp [argsSigs, List.all_append, fltFree_expr]
-
-theorem fltFree_instr (i : IR.Instr) :
-    instrFltFree i = ((instrSigs i).all (·.fltFree) &&
-      match i with | .call _ _ sig _ => sig.params.all (!·.isFlt) && sig.ret.all (!·.isFlt) | _ => true) := by
-  cases i with
-  | call d c sig args =>
-    cases c <;>
-      simp [instrFltFree, instrSigs, sigOf, calleeFltFree, fltFree_fixed, sigFltFree,
-        List.all_append, fltFree_expr, ← fltFree_args, Bool.and_assoc] <;>
-      simp only [Bool.and_assoc, Bool.and_comm]
-  | _ => simp [instrFltFree, instrSigs, sigOf, OpSig.fltFree, OpSig.isFltOp, List.all_append,
-      fltFree_expr]
 
 /-! ### Loads and stores at a symbol or a slot -/
 
@@ -223,7 +154,7 @@ def dummyF : Mx.Func :=
   { name := { name := "d" }, sig := { params := [], ret := none }, slots := [], params := [], entry := 0, blocks := [] }
 
 /-- The stack is `[0x100, 0x200)`: the bytes there are writable. -/
-def memFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0x100, top := 0x200 }
+def memFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0x100, top := 0x200, vols := [] }
 
 def dummyAct (ρ : Regs) : Act :=
   { unit := 0, fn := dummyF, base := 0, frame := { size := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
@@ -479,8 +410,8 @@ def agreeConv (a : Nat) : Option (BitVec 64) :=
   agree (.ftoi (w := .b8) (s := true) (.temp (d 9))) && agree (.ftoi (w := .b32) (s := true) (.temp (d 17)))
 -- Undefined, in `Mx` (`.wrong`, not stuck) as in the flat semantics:
 -- the first integral values out of `signed char`'s range, out of
--- `int`'s on both sides, 1e300, a NaN and an infinity (C17 6.3.1.4p1,
--- and 4p2 for the non-finite values).
+-- `int`'s on both sides, 1e300, a NaN and an infinity (C17 6.3.1.4p1:
+-- a NaN or an infinity has no integral part that can be represented).
 #guard wrongBoth (.ftoi (w := .b8) (s := true) (.temp (d 10)))
 #guard wrongBoth (.ftoi (w := .b8) (s := true) (.temp (d 11)))
 #guard wrongBoth (.ftoi (w := .b32) (s := true) (.temp (d 15)))
@@ -596,9 +527,18 @@ parameters in slots 0 and 1, `x` loaded into temporary 1. -/
 def fltB : Cfg.Block :=
   { params := [], body := [.op (.load (fs 1) (.slot 0) 4 .plain)], term := .ret (some ⟨.flt .f32, .temp (fs 1)⟩) }
 
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
 def fltF : Cfg.Func :=
   { name := { name := "h" }, sig := { params := [.flt .f32, .cint], ret := some (.flt .f32) },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [] }, { id := 1, size := 4, align := 4, volatile := [] }],
+    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }, { id := 1, size := 4, align := 4, volatile := [], type := slotTy 4 }],
     params := [(0, .flt .f32), (1, .cint)], entry := 0, blocks := [(0, fltB)] }
 
 -- The selected function passes `Mx.Func.check` (evaluated: its entry
@@ -675,43 +615,30 @@ one kept, a tie keeps the earlier. -/
 theorem larger_fold :
     [("a", 1), ("b", 3), ("c", 3), ("d", 2)].foldl (larger (·.2)) none = some ("b", 3) := by decide
 
-/-! ### Volatile accesses: their own signatures and patterns -/
+/-! ### Volatile accesses: fixed signatures, no table rule -/
 
 def vlI : IR.Instr := .vload (t := .cint) ⟨0⟩ (.temp ⟨1⟩) 4 .plain
 def ldI : IR.Instr := .load (t := .cint) ⟨0⟩ (.temp ⟨1⟩) 4 .plain
 def vsI : IR.Instr := .vstore (t := .cint) (.temp ⟨1⟩) (.temp ⟨2⟩) 4
 def stI : IR.Instr := .store (t := .cint) (.temp ⟨1⟩) (.temp ⟨2⟩) 4
 
-/-- A volatile load and store have their own table signatures, not the
-ordinary load's and store's ... -/
-theorem vol_sigs : sigOf vlI = .table (.vload .cint) ∧ sigOf vsI = .table (.vstore .cint) ∧
+/-- A volatile load and store have their own fixed signatures (c-1b-ii),
+not the ordinary load's and store's table ones, so no table rule,
+optional or baseline, matches one ... -/
+theorem vol_sigs : sigOf vlI = .fixed (.vload .cint) ∧ sigOf vsI = .fixed (.vstore .cint) ∧
     sigOf vlI ≠ sigOf ldI ∧ sigOf vsI ≠ sigOf stI := by decide
 
-/-- ... and their own patterns: each matches its instruction, binding
-the alignment, and not the ordinary one, nor the ordinary patterns
-them. -/
-theorem vol_pats :
-    ((Pat.vload .cint .expr).matchI vlI).map (·.metas) = some [.nat 4] ∧
-    ((Pat.vstore .cint .expr .expr).matchI vsI).map (·.metas) = some [.nat 4] ∧
-    (Pat.vload .cint .expr).matchI ldI = none ∧ (Pat.load .cint .expr).matchI vlI = none ∧
-    (Pat.vstore .cint .expr .expr).matchI stI = none ∧ (Pat.store .cint .expr .expr).matchI vsI = none :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
-
-/-- The alignment bound is the instruction's, not the type's: at
-alignment 1 an `int` access binds `.nat 1`. -/
-theorem vol_pats_align :
-    ((Pat.vload .cint .expr).matchI (.vload (t := .cint) ⟨0⟩ (.temp ⟨1⟩) 1 .plain)).map (·.metas) = some [.nat 1] ∧
-    ((Pat.vstore .cint .expr .expr).matchI (.vstore (t := .cint) (.temp ⟨1⟩) (.temp ⟨2⟩) 1)).map (·.metas) =
-      some [.nat 1] :=
+/-- ... nor does the ordinary load's or store's pattern. -/
+theorem vol_pats : (Pat.load .cint .expr).matchI vlI = none ∧ (Pat.store .cint .expr .expr).matchI vsI = none :=
   ⟨rfl, rfl⟩
 
-/-- A pattern matches only its scalar type: an `unsigned int` pattern
-matches no `int` access of the same width, either way round. -/
-theorem vol_pats_type :
-    (Pat.vload (.int .b32 false) .expr).matchI vlI = none ∧
-    (Pat.vstore (.int .b32 false) .expr .expr).matchI vsI = none ∧
-    (Pat.vload .cint .expr).matchI (.vload (t := .int .b32 false) ⟨0⟩ (.temp ⟨1⟩) 4 .plain) = none ∧
-    (Pat.vstore .cint .expr .expr).matchI (.vstore (t := .int .b32 false) (.temp ⟨1⟩) (.temp ⟨2⟩) 4) = none :=
+/-- `Mx`'s volatile accesses are not straight-line instructions, so no
+rule's code (`List Mx.Straight`) contains one; a load and a store are. -/
+theorem vol_not_straight :
+    (Mx.Instr.vload .b8 ⟨0⟩ { base := .slot 0 }).straight = false ∧
+    (Mx.Instr.vstore .b8 { base := .slot 0 } (.imm 0)).straight = false ∧
+    (Mx.Instr.mov .b8 ⟨0⟩ (.mem { base := .slot 0 })).straight = true ∧
+    (Mx.Instr.store .b8 { base := .slot 0 } (.imm 0)).straight = true :=
   ⟨rfl, rfl, rfl, rfl⟩
 
 end VerifiedCC.Backend.X64.RulesTests

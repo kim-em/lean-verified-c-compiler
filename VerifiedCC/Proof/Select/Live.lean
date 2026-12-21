@@ -204,7 +204,7 @@ theorem instr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S f
     refine ⟨e₂, ?_, hA⟩
     simp only [FAct.instr, ev d (fun u hu => by simp [instrUses, hu]), ev s (fun u hu => by simp [instrUses, hu]),
       hv, hw, Option.bind_eq_bind, Option.bind_some, hm]; rfl
-  | call | vload | vstore => simp [FAct.instr] at h
+  | call | vload | vstore | ptrAddDyn | ptrDiffDyn | aload | astore | armw | afence => simp [FAct.instr] at h
   | farith x op p q =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h
@@ -428,6 +428,29 @@ theorem StkEq.reserved {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') :
       show (_ || _ || Cfg.stackReserved _ x) = (_ || _ || Cfg.stackReserved _ x)
       rw [ih]; rfl
 
+theorem StkEq.pendSps {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') :
+    Cfg.pendSps stk' = Cfg.pendSps stk := by
+  induction h with
+  | nil => rfl
+  | cons hf _ ih =>
+    cases hf with
+    | internal h => obtain ⟨t, rfl, -⟩ := h; exact ih
+    | pending h => obtain ⟨t, rfl, -⟩ := h; exact congrArg (_ :: ·) ih
+
+theorem StkEq.chainBase {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') :
+    ∀ {a a' : FAct}, a.base = a'.base → Cfg.chainBase a stk = Cfg.chainBase a' stk' := by
+  induction h with
+  | nil => intro a a' hb; exact hb
+  | cons hf _ ih =>
+    intro a a' hb
+    cases hf with
+    | internal h => obtain ⟨t, rfl, -⟩ := h; exact ih rfl
+    | pending h => exact hb
+
+theorem StkEq.envReserved {FL : FlatLayout} {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') :
+    Cfg.envReserved FL stk' = Cfg.envReserved FL stk := by
+  funext x; simp only [Cfg.envReserved, h.reserved, h.pendSps]
+
 theorem StkEq.envTop {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') (sp : Nat) :
     Cfg.envTop stk' sp = Cfg.envTop stk sp := by
   cases h with
@@ -447,11 +470,11 @@ variable {gs : List Cfg.Unit} {FL : FlatLayout}
 
 theorem StkEq.envResp {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') {sp : Nat} {m : FMem} {hp : Flat.Heap}
     {ops : List C.EnvOp} {m' : FMem} (he : Cfg.EnvResp gs FL stk sp m hp ops m') : Cfg.EnvResp gs FL stk' sp m hp ops m' := by
-  unfold Cfg.EnvResp at he ⊢; rw [h.reserved]; exact he
+  unfold Cfg.EnvResp at he ⊢; rw [h.envReserved, h.pendSps]; exact he
 
 theorem StkEq.envRespBad {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') {sp : Nat} {m : FMem} {hp : Flat.Heap}
     {ops : List C.EnvOp} (he : Cfg.EnvRespBad gs FL stk sp m hp ops) : Cfg.EnvRespBad gs FL stk' sp m hp ops := by
-  unfold Cfg.EnvRespBad at he ⊢; rw [h.reserved]; exact he
+  unfold Cfg.EnvRespBad at he ⊢; rw [h.envReserved, h.pendSps]; exact he
 
 theorem StkEq.envSP {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') {sp sp' : Nat}
     (he : Cfg.EnvSP FL stk sp sp') : Cfg.EnvSP FL stk' sp sp' := by
@@ -575,13 +598,17 @@ theorem slot_liveAt {f : Cfg.Func} {i : Cfg.Inst} {is : List Cfg.Inst} {t : Cfg.
     {v : ATemp} (hv : v ∈ liveAt f is t) : v ∈ liveAt f (i :: is) t :=
   mem_liveAt_cons.mpr (.inr ⟨hv, by simp [hi]⟩)
 
-theorem runReserved_eq {a : FAct} {t : FTemps} {stk stk' : List Cfg.FFrame} (hS : StkEq stk stk') :
-    Cfg.runReserved { a with temps := t } stk' = Cfg.runReserved a stk := by
-  funext x; simp only [Cfg.runReserved, hS.reserved]; rfl
+theorem accReserved_eq {FL : FlatLayout} {a : FAct} {t : FTemps} {stk stk' : List Cfg.FFrame} (hS : StkEq stk stk') :
+    Cfg.accReserved FL { a with temps := t } stk' = Cfg.accReserved FL a stk := by
+  funext x; simp only [Cfg.accReserved, Cfg.runReserved, hS.reserved, hS.pendSps]; rfl
+
+theorem ordReserved_eq {FL : FlatLayout} {a : FAct} {t : FTemps} {stk stk' : List Cfg.FFrame} (hS : StkEq stk stk') :
+    Cfg.ordReserved FL { a with temps := t } stk' = Cfg.ordReserved FL a stk := by
+  funext x; simp only [Cfg.ordReserved, accReserved_eq hS]
 
 /-- The value a return delivers. -/
 theorem ret_live {a : FAct} {t : FTemps} {S : List ATemp} (hA : LAgree S a.temps t) {v : Option AExpr}
-    (hS : ∀ x ∈ (Cfg.Term.ret v).uses, x ∈ S) :
+    (hS : ∀ x ∈ (Cfg.Term.ret v []).uses, x ∈ S) :
     (v.map fun e => (({ a with temps := t } : FAct).eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) =
       (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) := by
   rcases v with _ | ⟨ty, e⟩
@@ -614,14 +641,14 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
       obtain ⟨temps', hi', hA'⟩ := instr_live hAg (fun v hv => uses_liveAt (i := .op _) hv) hi
-      refine ⟨_, .instr ((runReserved_eq hk) ▸ hi'), .run ⟨temps', rfl, hA'.mono fun _ => liveAt_tail (i := .op i)⟩ hk⟩
+      refine ⟨_, .instr ((ordReserved_eq hk) ▸ hi'), .run ⟨temps', rfl, hA'.mono fun _ => liveAt_tail (i := .op i)⟩ hk⟩
   | @instrWrong a i body term stk m hc hv hn =>
     cases hS with
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
       refine ⟨_, .instrWrong hc hv ?_, .wrong⟩
-      rw [runReserved_eq hk]
-      cases h' : ({ a with temps := t } : FAct).instr FL (Cfg.runReserved a stk)
+      rw [ordReserved_eq hk]
+      cases h' : ({ a with temps := t } : FAct).instr FL (Cfg.ordReserved FL a stk)
           (fun x => !Cfg.writableB gs FL a.heap x) m i with
       | none => rfl
       | some p =>
@@ -633,14 +660,14 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
       obtain ⟨temps', hi', hA'⟩ := vinstr_live hAg (fun v hv => uses_liveAt (i := .op _) hv) hi
-      refine ⟨_, .vol hv ((runReserved_eq hk) ▸ hi'), .run ⟨temps', rfl, hA'.mono fun _ => liveAt_tail (i := .op i)⟩ hk⟩
+      refine ⟨_, .vol hv ((accReserved_eq hk) ▸ hi'), .run ⟨temps', rfl, hA'.mono fun _ => liveAt_tail (i := .op i)⟩ hk⟩
   | @volWrong a i body term stk m hv hn =>
     cases hS with
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
       refine ⟨_, .volWrong hv ?_, .wrong⟩
-      rw [runReserved_eq hk]
-      cases h' : ({ a with temps := t } : FAct).vinstr FL (Cfg.runReserved a stk)
+      rw [accReserved_eq hk]
+      cases h' : ({ a with temps := t } : FAct).vinstr FL (Cfg.accReserved FL a stk)
           (fun x => !Cfg.writableB gs FL a.heap x) m i with
       | none => rfl
       | some p =>
@@ -723,7 +750,7 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
       exact ⟨_, .retOut (hk.notInternal hn) ((ret_live hAg fun x hx => term_uses_liveAt hx).trans hv) hr hm
-        (by rw [Cfg.SnapAt, hk.reserved]; exact hsn), .wait hk⟩
+        (by rw [Cfg.SnapAt, hk.reserved, hk.pendSps]; exact hsn), .wait hk⟩
   | retInternalMissing hr hm hd =>
     cases hS with
     | run hA hk =>
@@ -739,7 +766,7 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
     cases hS with
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
-      exact ⟨_, .retOutMissing (hk.notInternal hn) hr hm (by rw [Cfg.SnapAt, hk.reserved]; exact hsn), .wait hk⟩
+      exact ⟨_, .retOutMissing (hk.notInternal hn) hr hm (by rw [Cfg.SnapAt, hk.reserved, hk.pendSps]; exact hsn), .wait hk⟩
   | @retWrong a v stk m h1 h2 =>
     cases hS with
     | run hA hk =>
@@ -763,7 +790,7 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
         | pending hc =>
           obtain ⟨tc, rfl, hcg⟩ := hc
           obtain ⟨temps', hd', hc'⟩ := setDst_live hcg hd
-          exact ⟨_, .extRet (hk0.envResp he) hr hd', .run ⟨temps', rfl, hc'.mono fun _ => liveAt_of_after⟩ hk⟩
+          exact ⟨_, .extRet (hk0.envResp he) hr hd', .run ⟨temps', by congr 2 <;> first | rfl | (refine (hk.chainBase ?_).symm; rfl), hc'.mono fun _ => liveAt_of_after⟩ hk⟩
   | callIn hn hf he hv hsp hfl hlo hb hblk =>
     cases hS with
     | wait hk =>

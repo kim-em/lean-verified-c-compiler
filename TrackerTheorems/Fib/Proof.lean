@@ -59,21 +59,6 @@ theorem Inv.pre {pl' : BlockId → Nat} (hp : Pre u bf N m pl X) (hk : Keeps (en
   bfN := hp.bfN
   align := by have := hp.align; omega
   pos := by have := hp.pos; omega
-
-/-- The variables of the activation read alike after a call. -/
-theorem readsAlike_call (hL : Link L u bf N) {b : BlockId} {m₁ m₂ : Mem} (hk : Keeps m₁ m₂) (hb : b < m₁.next)
-    (hN : N ≤ m₁.next) : ReadsAlike (ctx L u b) m₂ m₁ := by
-  refine readsAlike_of_cells fun r b' hr n s al => hk.cellVal ?_ n s al
-  cases r with
-  | «local» x =>
-    simp only [refBlock, actOf, Act.bind, Act.start] at hr
-    split at hr
-    · cases hr; exact hb
-    · cases hr
-  | global g nm =>
-    cases nm with
-    | none => exact Nat.lt_of_lt_of_le (hL.globals g b' hr) hN
-    | some _ => cases hr
 end
 
 /-! ### A call -/
@@ -227,7 +212,7 @@ theorem body_spec (hL : Link L u bf N) (E : EnvSpec) [E.PreTrue] (log : List Eve
           refine .done (.inr ⟨_, _, rfl, ⟨⟨hi.1.trans hk3, pl₂, Keeps.call_consistent hk₂' hc₂,
             Keeps.below hk3 hbel fun b hb => ?_, fun b hb => ?_⟩,
             .hi h2 (.op (.val (reads_settleCall (by simpa using hfa)))
-              (hk₂.alike (readsAlike_call hL hk3 (by bomega) hpre.hN))) (reads_settleCall hfp)⟩, ?_⟩)
+              (hk₂.alike (hk3.liveAlike hi.1.fresh))) (reads_settleCall hfp)⟩, ?_⟩)
           · rw [hag₂ b (by bomega)]; simp [plAt, show b ≠ m'.next by bomega]
           · rw [hag₂ b (by bomega)]; simp only [plAt, show b ≠ m'.next by bomega, ↓reduceIte]; exact hag b hb
           · simp [μ, μl]
@@ -256,7 +241,7 @@ theorem body_spec (hL : Link L u bf N) (E : EnvSpec) [E.PreTrue] (log : List Eve
           have hk3 : Keeps m' (m₂.freeAll [m'.next]) := Keeps.call hi.1.fresh hk₂'
           refine .done (.inr ⟨_, _, rfl, ⟨⟨hi.1.trans hk3, pl₂, Keeps.call_consistent hk₂' hc₂,
             Keeps.below hk3 hbel fun b hb => ?_, fun b hb => ?_⟩,
-            .hi h2 (.op (hk₁.alike (readsAlike_call hL hk3 (by bomega) hpre.hN))
+            .hi h2 (.op (hk₁.alike (hk3.liveAlike hi.1.fresh))
               (.val (reads_settleCall (by simpa using hfa)))) (reads_settleCall hfp)⟩, ?_⟩)
           · rw [hag₂ b (by bomega)]; simp [plAt, show b ≠ m'.next by bomega]
           · rw [hag₂ b (by bomega)]; simp only [plAt, show b ≠ m'.next by bomega, ↓reduceIte]; exact hag b hb

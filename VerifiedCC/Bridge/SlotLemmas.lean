@@ -29,21 +29,8 @@ open C IR Flat IR.Cfg Sem
 
 /-! ### Geometry -/
 
-theorem frameBase_le (x : Nat) : frameBase x ≤ x := by unfold frameBase; omega
-
-theorem frameBase_mono {x y : Nat} (h : x ≤ y) : frameBase x ≤ frameBase y := by
-  unfold frameBase; exact Nat.mul_le_mul_right _ (Nat.div_le_div_right h)
-
 theorem le_frameBase {x y : Nat} (hx : x % 16 = 0) (h : x ≤ y) : x ≤ frameBase y := by
   unfold frameBase; omega
-
-theorem stkSp_le_top {FL : FlatLayout} : ∀ {stk : List FFrame}, Nested FL stk → stkSp FL stk ≤ FL.top
-  | [], _ => Nat.le_refl _
-  | fr :: _, ⟨hf, hn⟩ => by
-    have := stkSp_le_top hn
-    have := hf.caller; have := hf.hi
-    show (fframeAct fr).base - (fframeAct fr).fl.size ≤ FL.top
-    omega
 
 theorem Fits.sp_lo {FL : FlatLayout} {a : FAct} {hi : Nat} (h : Fits FL a hi) : FL.stackLo ≤ a.sp := by
   have := h.lo; unfold FAct.sp; omega
@@ -219,13 +206,19 @@ theorem stack_avoid {FL : FlatLayout} (hlo : FL.stackLo % 16 = 0) {ta : TA} {m :
 `FrameInv.reserved` from the geometry. -/
 theorem reserved_run {FL : FlatLayout} (hlo : FL.stackLo % 16 = 0) {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct}
     {stk : List Cfg.Frame} {fstk : List FFrame} (hf : Fits FL fa (stkSp FL fstk)) (hn : Nested FL fstk)
-    (hown : StackOwn FL ta m (a.live ++ stkLive stk)) (ha : ActRel FL ta m a fa) (hs : StackRel FL ta m stk fstk) :
-    Avoids ta m (runReserved fa fstk) fun _ => true := by
+    {C : List ActiveCall} (hown : StackOwn FL ta m (a.live ++ stkLive stk) C) (ha : ActRel FL ta m a fa)
+    (hs : StackRel FL ta m stk fstk)
+    (hC : ∀ b blk y, m.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta b = some y →
+      ∀ i, i < blk.size → (∀ c ∈ C, ¬ c.Holds (y + i)) → accReserved FL fa fstk (y + i) = false) :
+    Avoids ta m (accReserved FL fa fstk) fun _ => true := by
   intro b blk y i hb hal _ _ hy hi
   have htop := stkSp_le_top hn
   have h1 := hf.caller; have h2 := hf.hi; have h3 := hf.base16; have h4 := hf.sp_lo
-  simp only [runReserved, Bool.or_eq_false_iff]
-  rcases hown b blk y hb hal hy with hout | hl
+  rcases hown b blk y hb hal hy with hout | hl | ⟨how, -, -, hnh⟩
+  rotate_right
+  · exact hC b blk y hb hal how hy i hi (hnh i hi)
+  all_goals simp only [accReserved, runReserved, Bool.and_eq_false_iff, Bool.or_eq_false_iff]
+  all_goals refine .inl ?_
   · unfold OutStack at hout
     constructor
     · cases hr : fa.reserved (y + i)
@@ -253,15 +246,20 @@ theorem reserved_run {FL : FlatLayout} (hlo : FL.stackLo % 16 = 0) {ta : TA} {m 
 /-- No live object meets a reserved byte while the environment has control. -/
 theorem reserved_wait {FL : FlatLayout} (hlo : FL.stackLo % 16 = 0) {ta : TA} {m : Mem}
     {stk : List Cfg.Frame} {fstk : List FFrame} (hn : Nested FL fstk)
-    (hown : StackOwn FL ta m (stkLive stk)) (hs : StackRel FL ta m stk fstk) :
-    Avoids ta m (stackReserved fstk) fun _ => true := by
+    {C : List ActiveCall} (hown : StackOwn FL ta m (stkLive stk) C) (hs : StackRel FL ta m stk fstk)
+    (hC : ∀ y, (∀ c ∈ C, ¬ c.Holds y) → envReserved FL fstk y = false) :
+    Avoids ta m (envReserved FL fstk) fun _ => true := by
   intro b blk y i hb hal _ _ hy hi
-  rcases hown b blk y hb hal hy with hout | hl
+  rcases hown b blk y hb hal hy with hout | hl | ⟨-, -, -, hnh⟩
   · unfold OutStack at hout
+    simp only [envReserved, Bool.and_eq_false_iff]
+    refine .inl ?_
     cases hr : stackReserved fstk (y + i)
     · rfl
     · have := stackReserved_bounds hlo hn hr; omega
-  · exact stack_avoid hlo hs hn b hl y blk i hy hb hi
+  · simp only [envReserved, Bool.and_eq_false_iff]
+    exact .inl (stack_avoid hlo hs hn b hl y blk i hy hb hi)
+  · exact hC _ (hnh i hi)
 
 end VerifiedCC.Bridge
 
@@ -281,11 +279,11 @@ theorem Keeps.back {m m' : Mem} (hk : Keeps m m') {b : BlockId} {blk' : C.Block}
     rw [h] at h''; cases h''
     exact ⟨blk, rfl, hs, hal, hkd, how⟩
 
-theorem StackOwn.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} {L : List BlockId} (h : StackOwn FL ta m L)
-    (hk : Keeps m m') : StackOwn FL ta m' L := by
+theorem StackOwn.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} {L : List BlockId} {C : List ActiveCall}
+    (h : StackOwn FL ta m L C) (hk : Keeps m m') : StackOwn FL ta m' L C := by
   intro b blk' x hb hal hx
-  obtain ⟨blk, hb0, hs, hal', -, -⟩ := hk.back hb
-  rw [hs]; exact h b blk x hb0 (hal' ▸ hal) hx
+  obtain ⟨blk, hb0, hs, hal', -, how⟩ := hk.back hb
+  rw [hs, how]; exact h b blk x hb0 (hal' ▸ hal) hx
 
 theorem FunInv.keeps {genv : C.Sym → Option BlockId} {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA}
     {m m' : Mem} (h : FunInv genv gs FL ta m) (hk : Keeps m m') : FunInv genv gs FL ta m' := by
@@ -634,6 +632,10 @@ theorem Covered.alive {ta : TA} {m m' : Mem} {O : Nat → Prop} (h : Covered ta 
     Covered ta m' O :=
   fun b blk y hb hal hadd hy i hi => h b blk y (hs b blk hb hal) hal hadd hy i hi
 
+theorem VolAt.alive {ta : TA} {m m' : Mem} {V : Nat → Bool} (h : VolAt ta m V) (hs : AliveSame m m') :
+    VolAt ta m' V :=
+  fun b blk y i hb hal => h b blk y i (hs b blk hb hal) hal
+
 end VerifiedCC.Bridge
 
 namespace VerifiedCC.Bridge
@@ -642,9 +644,9 @@ open C IR Flat IR.Cfg Sem
 
 /-! ### `alloc`: placing new slot instances -/
 
-theorem Clear.alloc {ta : TA} {m : Mem} {lo hi x n al : Nat} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
+theorem Clear.alloc {ta : TA} {m : Mem} {lo hi x n al : Nat} {ty : DeclTy} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
     {rl : Bool} (h : Clear ta m lo hi) (hx : x + n ≤ lo ∨ hi ≤ x) :
-    Clear (extTa ta m.next x) (m.alloc n al vol kind owner rl).1 lo hi := by
+    Clear (extTa ta m.next x) (m.alloc n al ty vol kind owner rl).1 lo hi := by
   intro b blk y hb hal hy
   rw [alloc_blocks] at hb
   by_cases e : b = m.next
@@ -667,9 +669,9 @@ def SlotBlock (d : SlotDecl) (blk : C.Block) : Prop :=
 
 /-- **Placing the new instances** of distinct slots, each at its place in
 the frame, which no live block meets and no other's meets. -/
-theorem allocSlots_sim {fn : Func} {fl : FrameLayout} {base : Nat} {f : FMem} :
+theorem allocSlots_sim {fn : Func} {u : Nat} {fl : FrameLayout} {base : Nat} {f : FMem} :
     ∀ {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId} {σ' : SlotId → Option BlockId} {m' : Mem}
-      {bs : List BlockId}, Cfg.AllocSlots fn σ m ss σ' m' bs → ∀ {ta : TA}, MemInv ta m f → ss.Nodup →
+      {bs : List BlockId}, Cfg.AllocSlots fn u σ m ss σ' m' bs → ∀ {ta : TA}, MemInv ta m f → ss.Nodup →
     (∀ s ∈ ss, ∃ d o, SlotPlace fn fl base f s d o ∧ Clear ta m (base - o) (base - o + d.size)) →
     (∀ s ∈ ss, ∀ s' ∈ ss, s ≠ s' → ∀ d o d' o', fn.slotDecl s = some d → fl.slotOff s = some o →
       fn.slotDecl s' = some d' → fl.slotOff s' = some o' → ¬ Meets (base - o) d.size (base - o') d'.size) →
@@ -681,12 +683,12 @@ theorem allocSlots_sim {fn : Func} {fl : FrameLayout} {base : Nat} {f : FMem} :
   | _, _, _, _, _, _, .nil, ta, hI, _, _, _ =>
     ⟨ta, hI, MemExt.refl ta _, fun _ _ => rfl, fun b hb hs => absurd ((hI.alloc b).1 hs) (Nat.not_lt.2 hb),
       fun _ h => (by cases h), List.nodup_nil, fun _ _ => rfl, fun _ h => (by cases h), fun _ h => (by cases h)⟩
-  | σ, m, _, σ', m', _, @Cfg.AllocSlots.cons _ _ _ s ss d _ _ bs hd _ hrest, ta, hI, hnd, hpl, hdisj => by
+  | σ, m, _, σ', m', _, @Cfg.AllocSlots.cons _ _ _ _ s ss d _ _ bs hd _ hrest, ta, hI, hnd, hpl, hdisj => by
     obtain ⟨d₀, o, ⟨hd₀, ho, hn, hal, hpos, hlt, hmap⟩, hclear⟩ := hpl s (List.mem_cons_self ..)
     rw [hd] at hd₀; cases hd₀
     have hs_ss : s ∉ ss := (List.nodup_cons.1 hnd).1
-    have hI₁ := hI.allocAt (vol := d.volatile) (kind := .object d.writable) (owner := .unit) (rl := d.regLike) hn hal hpos hlt hclear hmap
-    have hext₁ := hI.memExt_alloc (base - o) d.size d.align d.volatile (.object d.writable) .unit (rl := d.regLike)
+    have hI₁ := hI.allocAt (ty := fn.tables.declTy u d.type) (vol := d.volatile) (kind := .object d.writable) (owner := .unit) (rl := d.regLike) hn hal hpos hlt hclear hmap
+    have hext₁ := hI.memExt_alloc (base - o) d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit (rl := d.regLike)
     obtain ⟨ta', hI', hext', hold, hnew, hge, hnd', hσ, hbs, hss⟩ := allocSlots_sim hrest hI₁
       (List.nodup_cons.1 hnd).2
       (by
@@ -697,17 +699,17 @@ theorem allocSlots_sim {fn : Func} {fl : FrameLayout} {base : Nat} {f : FMem} :
         have := hdisj s (List.mem_cons_self ..) s' (List.mem_cons_of_mem _ hs') hne d o d' o' hd ho hp'.1 hp'.2.1
         unfold Meets at this; omega)
       (fun s₁ h₁ s₂ h₂ => hdisj s₁ (List.mem_cons_of_mem _ h₁) s₂ (List.mem_cons_of_mem _ h₂))
-    have hnext : (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).1.next = m.next + 1 := rfl
-    have hnb : (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).1.blocks m.next = some (newBlock m d.size d.align d.volatile (.object d.writable) .unit d.regLike) := by
+    have hnext : (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike).1.next = m.next + 1 := rfl
+    have hnb : (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike).1.blocks m.next = some (newBlock m d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike) := by
       rw [alloc_blocks]; simp
     refine ⟨ta', hI', hext₁.trans hext', fun b hb => ?_, fun b hb hs => ?_, fun b hb => ?_, ?_, fun s' hs' => ?_,
       fun b hb => ?_, fun s' hs' => ?_⟩
-    · have h1 : b < (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).1.next := by rw [hnext]; exact Nat.lt_succ_of_lt hb
+    · have h1 : b < (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike).1.next := by rw [hnext]; exact Nat.lt_succ_of_lt hb
       have h2 : b ≠ m.next := Nat.ne_of_lt hb
       rw [hold b h1, alloc_blocks]; simp [h2]
     · by_cases e : b = m.next
       · subst e; exact List.mem_cons_self ..
-      · have h1 : (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).1.next ≤ b := by rw [hnext]; exact Nat.succ_le_of_lt (Nat.lt_of_le_of_ne hb (Ne.symm e))
+      · have h1 : (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike).1.next ≤ b := by rw [hnext]; exact Nat.succ_le_of_lt (Nat.lt_of_le_of_ne hb (Ne.symm e))
         exact List.mem_cons_of_mem _ (hnew b h1 hs)
     · rcases List.mem_cons.1 hb with rfl | hb
       · exact Nat.le_refl _

@@ -6,7 +6,8 @@ import Driver.Frozen
 import Driver.AstRecord
 
 /-! Unit tests for the frozen-AST compile's intake inputs
-(`Driver.FrozenIntake.systemFiles`, the interim classification) and its
+(`Driver.FrozenIntake.systemFiles`, the interim classification,
+`VerifiedCC.Frontend.SystemFiles.systemFiles` sorted) and its
 tags (`Driver.Frozen.tagOf`), checked at build time. -/
 
 open Driver LeanCFrontend
@@ -34,12 +35,16 @@ def record (evs : Array Pinned.Event) : Pinned.Record :=
 
 def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles manifest (record evs)
 
+-- The specification's `dirOf`, by characters, is the frontend's.
+#guard ["sys/sub/a.h", "a.h", "/", "", "a/", "//x", "/a/b", "sys/./g.h", "../h.h",
+        "é/ü/ß.h", "a//b/", "./x"].all fun p => VerifiedCC.Frontend.SystemFiles.dirOf p == InternalCpp.dirOf p
+
 -- The search list is the roots with `search`, in manifest order.
-#guard FrozenIntake.roleOf manifest "h.h" none 0 "sys/h.h" == .entry true
-#guard FrozenIntake.roleOf manifest "h.h" none 0 "usr/h.h" == .entry false
-#guard FrozenIntake.roleOf manifest "h.h" (some "sys/") 0 "sys/h.h" == .beside "sys/"
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifest "h.h" none 0 "sys/h.h" == .entry true
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifest "h.h" none 0 "usr/h.h" == .entry false
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifest "h.h" (some "sys/") 0 "sys/h.h" == .beside "sys/"
 -- `#include_next` from after `sys`: not the `sys` entry.
-#guard FrozenIntake.roleOf manifest "h.h" none 3 "sys/h.h" == .user
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifest "h.h" none 3 "sys/h.h" == .user
 -- A quoted search whose includer's directory has no candidate falls back
 -- to the search list. C17 6.10.2p3 leaves the quoted search
 -- implementation-defined and, where it fails, reprocesses the directive
@@ -47,7 +52,7 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
 -- manifest's search list, is the pinned frontend's policy, which this
 -- pins: `"h.h"` from `src/m.c`, found in `sys`, is that system entry's,
 -- and the header is system.
-#guard FrozenIntake.roleOf manifest "h.h" (some "src/") 0 "sys/h.h" == .entry true
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifest "h.h" (some "src/") 0 "sys/h.h" == .entry true
 #guard sys #[find "h.h" true (some "src/") "sys/h.h"] == #["sys/h.h"]
 
 -- An aliased system include (`<./h.h>`) and a quoted include beside it:
@@ -92,8 +97,10 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
     { manifest := manifest.digest, main := "src/m.c",
       events := #[.read "src/m.c" (some "aa"), find "m.h" false none "sys/m.h",
                   .read "sys/m.h" (some "aa"), .identity "sys/m.h" "sys/m.h"] } == #[]
--- With both identities known and distinct, equal bytes are two files:
--- the header is system.
+-- With both recorded identities known and distinct, equal bytes are
+-- taken as two files: the header is system. (A recorded identity is the
+-- canonical path, not the physical file: two hard links have distinct
+-- recorded identities.)
 #guard sys #[find "m.h" false none "sys/m.h", .read "sys/m.h" (some "aa"),
              .identity "sys/m.h" "sys/m.h"] == #["sys/m.h"]
 
@@ -114,8 +121,8 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
 -- A beside hit in a directory with no included file has an empty set of
 -- possible includers, so it is user, though the same path is also found
 -- through a system entry.
-#guard FrozenIntake.roleOf manifest "sub/../h.h" none 0 "sys/sub/../h.h" == .entry true
-#guard FrozenIntake.roleOf manifest "../h.h" (some "sys/sub/") 0 "sys/sub/../h.h" == .beside "sys/sub/"
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifest "sub/../h.h" none 0 "sys/sub/../h.h" == .entry true
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifest "../h.h" (some "sys/sub/") 0 "sys/sub/../h.h" == .beside "sys/sub/"
 #guard sys #[find "sub/../h.h" false none "sys/sub/../h.h", find "../h.h" true (some "sys/sub/") "sys/sub/../h.h"] == #[]
 
 -- Quoted siblings of a system header that include each other: every
@@ -137,9 +144,9 @@ def manifestHid : Pinned.Manifest :=
 
 -- A root off the search list gives no search hit, and `start` indexes
 -- the search list (where `sys` is the third entry).
-#guard FrozenIntake.roleOf manifestHid "h.h" none 0 "hid/h.h" == .user
-#guard FrozenIntake.roleOf manifestHid "h.h" none 2 "sys/h.h" == .entry true
-#guard FrozenIntake.roleOf manifestHid "h.h" none 3 "sys/h.h" == .user
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifestHid "h.h" none 0 "hid/h.h" == .user
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifestHid "h.h" none 2 "sys/h.h" == .entry true
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifestHid "h.h" none 3 "sys/h.h" == .user
 
 -- A quoted child of a system header that is later vetoed (also reached
 -- as a user file) is not left system: the fixed point is recomputed
@@ -256,24 +263,43 @@ def note : UnitRecord.FrozenNote := { tag := "m_1", hash := "00", pie := 2, ns :
   | .error e => e == UnitRecord.frozenRefusal
   | .ok _ => false
 -- Each guard of the frozen reader: another format word (the previous
--- one's, and its seven-field layout), a PIE level spelled `02` or out of
--- range, an optimisation level that is no spelling, an empty tag,
--- namespace, root or path, a trailing field, a missing final NUL.
+-- ones', and their eight- and seven-field layouts), a PIE level spelled
+-- `02` or out of range, an optimisation level that is no spelling, a
+-- stack-clash field that is no spelling, an empty tag, namespace, root or
+-- path, a trailing field, a missing final NUL.
 def noteText (fs : List String) : String := String.join (fs.map (· ++ "\x00"))
 #guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "O0", "p@d", "src", "m.c"])).toOption.isNone
 #guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "02", "O0", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "-O1", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "3", "O0", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "", "00", "2", "O0", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", ""])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", "m.c", "x"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen ((noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", "m.c"]).dropEnd 1).toString).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", "m.c"])).toOption == some note
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O1", "p@d", "src", "m.c"])).toOption == some { note with level := .O1 }
+-- The previous format's genuine layout is named by its format word.
+#guard match UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", "m.c"]) with
+  | .error e => e == "a frozen unit record of format 'vcc-unit-frozen-2', not this lean-cc's 'vcc-unit-frozen-3' (rebuild the frozen objects an older lean-cc compiled)"
+  | .ok _ => false
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "", "p@d", "src", "m.c"])).toOption.isNone
+-- The source decoder, which the checked link and the image check
+-- dispatch every other format word to, names it as a frozen one too.
+#guard match UnitRecord.decode (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", "m.c"]) with
+  | .error e => e == "a frozen unit record of format 'vcc-unit-frozen-2', not this lean-cc's 'vcc-unit-frozen-3' (rebuild the frozen objects an older lean-cc compiled)"
+  | .ok _ => false
+-- A format word this lean-cc does not know is another lean-cc's, not
+-- necessarily an older one's.
+#guard match UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-4", "m_1", "00", "2", "O0", "", "p@d", "src", "m.c"]) with
+  | .error e => e == "a frozen unit record of format 'vcc-unit-frozen-4', not this lean-cc's 'vcc-unit-frozen-3' (rebuild the frozen objects another lean-cc compiled)"
+  | .ok _ => false
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "02", "O0", "", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "-O1", "", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "3", "O0", "", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "scp", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "", "00", "2", "O0", "", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "", "", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "", "p@d", "", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "", "p@d", "src", ""])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "", "p@d", "src", "m.c", "x"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen ((noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "", "p@d", "src", "m.c"]).dropEnd 1).toString).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "", "p@d", "src", "m.c"])).toOption == some note
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O1", "", "p@d", "src", "m.c"])).toOption == some { note with level := .O1 }
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "stack-clash", "p@d", "src", "m.c"])).toOption == some { note with stackClash := true }
+#guard (UnitRecord.decodeFrozen ({ note with stackClash := true }).encode).toOption == some { note with stackClash := true }
 #guard (UnitRecord.decodeFrozen ({ note with level := .Os }).encode).toOption == some { note with level := .Os }
 
 -- The type-tree bound of the round trip (`Frozen.typeTreeSizes`).
@@ -315,6 +341,55 @@ def compileSrc (dialect src : String) (target := Target.x86_64_linux) (pie := 2)
     Frozen.compile { program := e.program, manifest := m, package := "p",
                      record := { manifest := m.digest, main := "src/m.c", events } } { pie, optLevel }
   | .error _ => .error "not elaborated"
+/-- The frozen gate's reachable case today (Codex round 1 on #879): a
+VLA in an inline definition of `sharedFunctions` (its symbol's external
+definition is another identifier's, `g`), which the intake does not
+check, so the post-intake unit has a dynamic allocation; the gate
+refuses it under `-fstack-clash-protection` and lets it through without. -/
+def sharedVlaSrc : String :=
+  "int g(int n) __asm__(\"f\");\nint g(int n) { return n; }\ninline int f(int n) { int a[n]; return (int)sizeof(a); }\n"
+def compileScp (src : String) (scp : Bool) : Except String Frozen.Output :=
+  match LeanCFrontend.elaborate {} src "src/m.c" with
+  | .ok e => Frozen.compile { program := e.program, manifest := plainManifest, package := "p",
+                              record := { manifest := plainManifest.digest, main := "src/m.c", events := #[] } }
+                            { pie := 2, stackClashProtection := scp }
+  | .error _ => .error "not elaborated"
+#guard (compileScp sharedVlaSrc false).toOption.map (fun o => (VerifiedCC.C.hasDynAlloc o.unit, o.unit.sharedFunctions.size)) == some (true, 1)
+#guard match compileScp sharedVlaSrc true with
+  | .error e => e.startsWith "lean-cc: src/m.c (frozen): a dynamic allocation" && (e.splitOn "under -fstack-clash-protection").length == 2
+  | .ok _ => false
+/-- The replay's gate (`AstRecord.checkFrozen`, which the standalone
+frozen record check, the checked link and `CheckImage.replaySidecar`
+share): the flag-off compile's record replays; the same record naming the
+setting on is refused by the gate, before any note comparison. -/
+def sharedVlaReplay (scp : Bool) : Except String String :=
+  match compileScp sharedVlaSrc false with
+  | .ok o =>
+    let src : AstRecord.FrozenSource := { version := "v", executableSha256 := String.ofList (List.replicate 64 (Char.ofNat 48)), object := .empty, out := o }
+    -- The record's Boolean edited in its text (the writer takes it from
+    -- the note, which says off); the member occurs once.
+    let text := (AstRecord.frozenToJson src).render ++ "\n"
+    let off := "\"stackClashProtection\":false"
+    let rec_ := if scp then text.replace off "\"stackClashProtection\":true" else text
+    if (text.splitOn off).length != 2 then .error "the record's stack-clash member is not written once" else
+    match AstRecord.producerOf rec_ with
+    | .ok (j, input) => match (AstRecord.replayFrozen j input "v").2 with
+      | .ok _ => .ok "replayed"
+      | .error e => .error e
+    | .error e => .error e
+  | .error e => .error e
+#guard (sharedVlaReplay false).toOption == some "replayed"
+#guard match sharedVlaReplay true with
+  | .error e => e.startsWith "lean-cc: the record's unit: a dynamic allocation" && (e.splitOn "under -fstack-clash-protection").length == 2
+  | .ok _ => false
+-- The writer takes the record's Boolean from the note, so a hand-built
+-- output whose settings disagree with its note still writes the note's.
+#guard match compileScp sharedVlaSrc false with
+  | .ok o =>
+    let out : Frozen.Output := { o with settings := { o.settings with stackClashProtection := true } }
+    let src : AstRecord.FrozenSource := { version := "v", executableSha256 := "", object := .empty, out }
+    ((AstRecord.frozenToJson src).render.splitOn "\"stackClashProtection\":false").length == 2
+  | .error _ => false
 -- The PIE levels the library takes, and the code model it returns.
 #guard ((compileSrc "c17" "int f(int x) { return x; }\n" (pie := 0)).toOption.map (·.opts.codeModel)) == some .nonPic
 #guard ((compileSrc "c17" "int f(int x) { return x; }\n" (pie := 1)).toOption.map (·.opts.codeModel)) == some .pie
@@ -444,6 +519,17 @@ def boundSrc (extra : Nat) : String :=
   | .ok e => match Frozen.roundTrip "p" e.program with
     | .error m => (m.splitOn s!"more than {Frozen.maxTypeTree} nodes").length == 2
     | .ok _ => false
+  | .error _ => false
+-- The stack-clash setting (milestone 9, 7a): a static unit compiles
+-- under it, and the note and the record's settings name it.
+#guard match LeanCFrontend.elaborate {} "int f(int x) { return x; }\n" "src/m.c" with
+  | .ok e =>
+    let i : Frozen.Input := { program := e.program, manifest := plainManifest, package := "p",
+                              record := { manifest := plainManifest.digest, main := "src/m.c", events := #[] } }
+    match Frozen.compile i { pie := 2, stackClashProtection := true }, Frozen.compile i { pie := 2 } with
+    | .ok o, .ok o' => o.note.stackClash && o.settings.codegen.stackClashProtection && !o'.note.stackClash &&
+        (UnitRecord.decodeFrozen o.note.encode).toOption == some o.note
+    | _, _ => false
   | .error _ => false
 -- The profile's edition is the manifest dialect's: C99 for `c99`, C17
 -- for `gnu11`; a C23 manifest has none lean-cc implements.

@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Backend.X64.EmitLayout
 import VerifiedCC.Proof.Emit.SeqInstr
 import VerifiedCC.Proof.Emit.ArgSrcs
 import VerifiedCC.Proof.Emit.Names
@@ -41,16 +42,33 @@ This file reduces it to per-step obligations, and proves the reduction.
   (`BodyAt`: before the code of instruction `k` of block `l`, `k` the
   body's length for the terminator; `EntryAt`: at the function's label
   after a call in; `ContAt`: just after a call's `call` instruction, after
-  an external call returned): the program counter at the placed code
+  an external call returned, or just after a volatile load's access,
+  before its result's store, `ContSite`): the program counter at the placed code
   (`Placement`, from the link), `rsp` at the frame, every virtual
-  register's home holding its value (`HomeIn`, as `HomeVal`), the frames
+  register's home holding its value (`HomeIn`, as `HomeVal`; at
+  `EntryAt` the parameters are where the call put them, in argument
+  registers or stack slots, and the prologue stores them into their
+  homes; at `ContAt` every home but the destination's, if the call or
+  volatile load has one: its result is in `rax` (or `%xmm0`), and
+  `callRet` stores it into its home), the frames
   and calls below (`Rest`/`Pend`: each frame's return address, saved
   registers, base, the environment's calls in and the pending external
   calls, with the callee-saved registers the environment must get back),
-  and memory equal outside the reserved bytes and the environment's
-  private ones (`MemAgree`). Waiting states match with the pending calls
-  and the same memory; faults, halts match themselves; a source that has
-  gone wrong matches anything.
+  the source's live allocations of the environment as `HeapOK` relates
+  them to the target's (the source forgets stack buffers, `heapDrop`),
+  and memory equal outside the bytes a program access may not touch
+  (`MemAgree` at `Mx.accReserved`; the environment's private bytes
+  included). Waiting states match with the pending calls (`Pend`), the
+  source's live allocations a sublist of the target's, the bound `sp` at
+  `Open.bound`, and memory
+  equal outside the bytes the environment may not touch
+  (`Mx.envReserved`) but for the source's share of the stack (`ECtx.O`:
+  the free stack below `sp` and the pending calls' argument windows,
+  outside the source's live allocations), where only the mapping agrees
+  (`WaitAgree`). Faults, halts and traps match as `Match` gives them (a
+  running target about to fault in its prologue, `PFault`, matches a
+  source fault); a source that has gone wrong (`.wrong`, `.envWrong`)
+  matches anything.
 * **The obligations** (`EmitSim`): one field per kind of source state
   (an instruction other than a call, a direct call, an indirect call,
   `jmp`, `br`, `ret`, the environment's turn). Each is the `Ev` of the
@@ -287,7 +305,8 @@ open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X6
 `I.base.exe.program`) of the code of instruction `k` of block `l` of
 function `fi` of unit `u` (`k` the body's length: the terminator's code),
 of a function's code (its first entry label), and of the code just after the `call` instruction
-of the call that is instruction `k`. That the code emission gives each
+of the call that is instruction `k` (or, for a volatile load there, just
+after its access: where its `callRet` begins). That the code emission gives each
 is placed there (`PlacedAt`, `Runnable`) is the link's and emission's
 placement lemma, owed by the obligations' proofs. -/
 structure Placement where
@@ -322,17 +341,20 @@ theorem fnsOf_of {ms : List Mx.Unit} {u : Nat} {un : Mx.Unit} (h : ms[u]? = some
   simp [fnsOf, h]
 
 /-- The environment's share of the stack in the source semantics
-(`Mx.EnvStack`): today's, the free stack `[E.FL.stackLo, sp)` below the
-wait state's bound (`Mx.EnvStack.below`), the geometric interval. The
-open process's `Open.Scribble` has `Open.FreeStack`, the bytes of
-`[E.I.base.stackLo, Open.envBound)` outside the live recorded
-allocations. The bottoms agree (`EnvAgree.stackLo`), but the target's
-`envBound` may pass the wait state's bound (a pending call out's argument
-window); outside the reserved bytes, `envMirror_below` gets the target's
-free stack inside this interval from the argument-window premise
-(`hwin`, the window's bytes reserved), and the bytes of the interval it
-leaves out are not private to the target's environment. -/
-def ECtx.O (E : ECtx) : Mx.EnvStack := .below E.FL
+(`Mx.EnvStack.windows`): the free stack `[E.FL.stackLo, sp)` below the
+wait state's bound and the pending calls' argument windows, outside the
+source's live allocations. The open process's `Open.Scribble` has
+`Open.FreeStack`, the bytes of `[E.I.base.stackLo, Open.envBound)`
+outside the target's live recorded allocations. The bottoms agree
+(`EnvAgree.stackLo`); the target's `envBound` may pass the wait state's
+bound, by the innermost pending call's argument window, which is the
+source's too; the source's allocations are a sublist of the target's
+(the source forgets the environment's stack buffers where a resuming
+chain's frames go, `Bridge.Flat.heapDrop`). `envMirror_windows` gets the
+target's free stack inside the source's outside the reserved bytes, and
+the bytes of the source's it leaves out not private to the target's
+environment. -/
+def ECtx.O (E : ECtx) : Mx.EnvStack := .windows E.FL
 
 /-- The source semantics. -/
 def ECtx.src (E : ECtx) : LTS Mx.State C.Event := Mx.lts E.P E.FL E.O
@@ -341,9 +363,10 @@ def ECtx.src (E : ECtx) : LTS Mx.State C.Event := Mx.lts E.P E.FL E.O
 def ECtx.tgt (E : ECtx) : LTS Open.OState Abi.X64Event := Open.lts E.I
 
 /-- The boundary relation's context of the emission proof: the link's
-symbol addresses, and no volatile range (the lowering refuses an object
-with a volatile part, `IfaceMx.noVol`, so `Open.volRangesOf` is empty). -/
-def ECtx.X (E : ECtx) : Abi.Ctx := ⟨E.abiAddr, []⟩
+symbol addresses, and the layout's volatile ranges (`FlatLayout.vols`,
+which `Emit.layout` takes from the link, `Open.volRangesOf`), so that the
+source's ordinary accesses and the boundary refuse the same bytes. -/
+def ECtx.X (E : ECtx) : Abi.Ctx := ⟨E.abiAddr, E.FL.vols⟩
 
 /-- The boundary relation the emission proof's traces are compared
 through (`Abi.EvMatch`). -/
@@ -426,7 +449,27 @@ def CallSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Bool �
   ∃ b, c.fn.block l = some b ∧ is = b.body.drop (k + 1) ∧ t = b.term ∧
     ((∃ f args, b.body[k]? = some (.call f args ret)) ∨ ∃ g args, b.body[k]? = some (.callInd g args ret))
 
-/-- The return address of the call at instruction `k` of block `l`. -/
+/-- Instruction `k` of block `l` of `c`'s function is one whose code
+continues, at its continuation (`contAddr`), with `callRet` of its
+result `ret` (for a result of width `w`: a floating one moved from
+`%xmm0` into `rax`, the zero extension of `rax` from `w`, nothing at 64
+bits, then the store of `rax` into the result's home; nothing for no
+result): a call (`CallSite`), or
+a volatile load `vload w d _`, whose result is `(w, false, some d)`,
+from `rax` (volatile part (c)).
+A load's code is its address, its access's label (`volLabel`) and its
+access (`callPre`), then exactly a call's `callRet`; its access's step completes the source's volatile
+event, so the code after it is a continuation, as after a call's
+return. Only `ContAt` uses this: a frame's return address is a call's
+(`Rest`'s `CallSite`), never a load's. -/
+def ContSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Bool × Option Mx.VReg))
+    (is : List Mx.Instr) (t : Mx.Term) : Prop :=
+  CallSite c l k ret is t ∨
+    ∃ b, c.fn.block l = some b ∧ is = b.body.drop (k + 1) ∧ t = b.term ∧
+      ∃ w d x, ret = some (w, false, some d) ∧ b.body[k]? = some (.vload w d x)
+
+/-- The return address of the call at instruction `k` of block `l`, or
+the address just after the access of a volatile load there. -/
 def contAddr (E : ECtx) (c : Mx.Act) (l : IR.Label) (k : Nat) : BitVec 64 :=
   (E.addr (E.pl.cont c.unit (fidx E c) l k)).toBitVec
 
@@ -470,9 +513,8 @@ def StackMapped (E : ECtx) (m : Mx.FMem) : Prop :=
 /-- Memory agrees outside the reserved bytes `R`, and the source's stack
 is mapped (`StackMapped`). The environment's
 private bytes (`Open.Private`) agree too: the source's environment makes
-the same changes to them as the target's (lane D2's `Mx` change (a); until
-it lands, the `extRet` and `callIn` obligations state it as a hypothesis,
-`EnvPrivMirror`). The heap `h` is not used. -/
+the same changes to them as the target's (`envMirror`, under
+`EnvAgree`). The heap `h` is not used. -/
 structure MemAgree (E : ECtx) (h : Open.Heap) (R : Nat → Bool) (M : DataMem) (m : Mx.FMem) : Prop where
   agree : ∀ x, R x = false → byte M x = m x
   /-- The source's stack is mapped (the source never unmaps a stack byte). -/
@@ -483,8 +525,10 @@ instance {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataMem} {m : Mx.FMe
 
 /-- Memory agrees outside the reserved bytes `R` while the environment
 has control with free stack `F` (whichever the caller supplies: `Match`
-the target's below `Open.bound`; `WaitAgree.congr` moves it to another
-that is the same outside `R`, such as the source's `ECtx.O.free`): on
+the source's `ECtx.O.free`, the free stack and the pending calls'
+argument windows outside the source's live allocations, with `R` the
+bytes the environment's reads and writes may not touch,
+`Mx.envReserved`): on
 the free stack only the mapping (the environment may change those bytes;
 in today's `Match` at a pending call out, the target's `call` has
 written its return address there), elsewhere the bytes. -/
@@ -498,14 +542,19 @@ instance {E : ECtx} {R : Nat → Bool} {F : Nat → Prop} {M : DataMem} {m : Mx.
 
 /-- **The snapshot at a return to the environment** (#36's snapshot
 part): when the target's memory `M` agrees with `Mx`'s memory `m` at a
-wait state, the target's bytes (`byte M`, the snapshot its `retOut`
-carries) are a snapshot of `m` (`Mx.SnapAt`). Kept for the switch to
-machine events, where `Abi.AbiMatch`'s `retOut` case compares the C
-snapshot with the machine's data memory. -/
-theorem WaitAgree.snapAt {E : ECtx} {O : Mx.EnvStack} {stk : List Mx.Frame} {sp : Nat} {h : Bridge.Flat.Heap}
-    {M : DataMem} {m : Mx.FMem} (hA : WaitAgree E (Mx.stkReserved stk) (O.free stk sp h) M m) :
-    Mx.SnapAt O stk sp h m (byte M) :=
-  fun x hr hfs => (hA x hr).2 hfs
+wait state outside the bytes the environment's operations may not touch
+(`Mx.envReserved`) and its share of the stack (`ECtx.O`), the target's
+bytes (`byte M`, the snapshot its `retOut` carries) are a snapshot of
+`m` (`Mx.SnapAt`). -/
+theorem WaitAgree.snapAt {E : ECtx} {stk : List Mx.Frame} {sp : Nat} {h : Bridge.Flat.Heap}
+    {M : DataMem} {m : Mx.FMem} (hA : WaitAgree E (Mx.envReserved E.FL stk) (E.O.free stk sp h) M m) :
+    Mx.SnapAt E.FL E.O stk sp h m (byte M) := by
+  intro x hr hfs
+  refine (hA x ?_).2 hfs
+  simp only [Mx.envReserved, Bool.and_eq_false_iff, Bool.not_eq_false', Bool.and_eq_true] at hr ⊢
+  rcases hr with hr | hr
+  · exact .inl hr
+  · exact .inr hr.2
 
 /-- Agreement over one free stack is agreement over another that is the
 same outside the reserved bytes. -/
@@ -513,14 +562,6 @@ theorem WaitAgree.congr {E : ECtx} {R : Nat → Bool} {F F' : Nat → Prop} {M :
     (hA : WaitAgree E R F M m) (hF : ∀ x, R x = false → (F x ↔ F' x)) : WaitAgree E R F' M m :=
   ⟨fun x hx => ⟨fun h => (hA x hx).1 ((hF x hx).2 h), fun h => (hA x hx).2 fun h' => h ((hF x hx).1 h')⟩,
     hA.mapped⟩
-
-/-- `WaitAgree.snapAt` at today's free stacks: the target's below `sp`
-(as `Match` has it) and the source's (`ECtx.O`), with the same bottom. -/
-theorem WaitAgree.snapAt_below {E : ECtx} {stk : List Mx.Frame} {sp : Nat} {h : Bridge.Flat.Heap}
-    {M : DataMem} {m : Mx.FMem}
-    (hA : WaitAgree E (Mx.stkReserved stk) (Bridge.Flat.below E.I.base.stackLo sp) M m)
-    (hlo : E.FL.stackLo = E.I.base.stackLo) : Mx.SnapAt E.O stk sp h m (byte M) :=
-  WaitAgree.snapAt (hA.congr fun x _ => by simp [ECtx.O, hlo])
 
 theorem MemAgree.wait {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataMem} {m : Mx.FMem}
     (hA : MemAgree E h R M m) (F : Nat → Prop) : WaitAgree E R F M m :=
@@ -564,7 +605,8 @@ def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) 
       HomeIn (fctx E a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
     Rest E s.data.dmem a s.data.regs.get64 stk ctl
 
-/-- Just after the `call` of instruction `k - 1`, its callee returned:
+/-- Just after the `call` of instruction `k - 1`, its callee returned
+(or just after the access of a volatile load `k - 1`: `ContSite`):
 the result's low bits, of the result's width, in `rax`, or for an SSE
 one in `%xmm0`'s low 64 bits (`retVal`; the register may hold other bits
 above the width, which the code after the call discards when it
@@ -572,7 +614,7 @@ zero-extends the result into its destination's home), every other home
 holding its value. -/
 def ContAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=
-  ∃ k' ret is t, k = k' + 1 ∧ CallSite a l k' ret is t ∧ s.pc.toBitVec = contAddr E a l k' ∧
+  ∃ k' ret is t, k = k' + 1 ∧ ContSite a l k' ret is t ∧ s.pc.toBitVec = contAddr E a l k' ∧
     (s.data.regs.get64 .rsp).toNat = a.sp ∧
     (∀ w r, Mx.Instr.retReg ret = some (w, r) → a.regs r = Val.zext w (retVal (Mx.Instr.retFlt ret) s.data)) ∧
     (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ Mx.Instr.retReg ret → p.2 ≠ v) →
@@ -616,20 +658,87 @@ def PFault (E : ECtx) (s : MachineState) (ctl : List Open.Ctl) : Prop :=
     E.I.base.stackLo ≤ (s.data.regs.get64 .rsp).toNat ∧ (s.data.regs.get64 .rsp).toNat + 8 ≤ E.I.base.top ∧
     (s.data.regs.get64 .rsp).toNat + 8 < E.I.base.stackLo + (Frame.ofFunc f (E.al f)).size
 
+/-- The outermost frame base of a chain of activations whose innermost
+one has frame base `B`, on call stack `stk` (`Mx.chainBase`, by the
+base alone). -/
+def chainTop (B : Nat) : List Mx.Frame → Nat
+  | .internal c .. :: stk => chainTop c.base stk
+  | _ => B
+
+theorem chainBase_eq : ∀ (a : Mx.Act) (stk : List Mx.Frame), Mx.chainBase a stk = chainTop a.base stk
+  | _, [] => rfl
+  | _, .internal c .. :: stk => chainBase_eq c stk
+  | _, .pending .. :: _ => rfl
+
+/-- **The source's live allocations while it runs**: those of the target
+but for some the source forgot (`Bridge.Flat.heapDrop`, at a return to
+the running chain or a call in, which the target keeps), in order (the
+two record and free alike), and none in the stack below the chain's
+outermost frame base (where the chain's frames, and so the argument
+windows of its calls out, lie). -/
+structure HeapOK (E : ECtx) (a : Mx.Act) (stk : List Mx.Frame) (h : Open.Heap) : Prop where
+  sub : a.heap.Sublist h
+  clear : ∀ x, Bridge.Flat.inHeap a.heap x = true → E.FL.stackLo ≤ x → x < chainTop a.base stk → False
+  /-- The activation's frame lies in the chain's stack. -/
+  base : a.base ≤ chainTop a.base stk
+  lo : E.FL.stackLo ≤ a.sp
+
+/-- `HeapOK` sees the activation's frame and allocations only. -/
+theorem HeapOK.regs {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap} (hh : HeapOK E a stk h)
+    (ρ : Mx.Regs) : HeapOK E { a with regs := ρ } stk h :=
+  ⟨hh.sub, hh.clear, hh.base, hh.lo⟩
+
+/-- `HeapOK` across a call into the units: the callee's frame lies in its
+caller's stack, with the same allocations. -/
+theorem HeapOK.push {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap} (hh : HeapOK E a stk h)
+    {c : Mx.Act} {ret : Option (Bits × Bool × Option Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
+    (hheap : c.heap = a.heap) (hb : c.base ≤ a.base) (hlo : E.FL.stackLo ≤ c.sp) :
+    HeapOK E c (.internal a ret is t :: stk) h :=
+  ⟨hheap ▸ hh.sub, fun x hx h1 h2 => hh.clear x (hheap ▸ hx) h1 h2, Nat.le_trans hb hh.base, hlo⟩
+
+/-- The running activation's reserved bytes are bytes its accesses may
+not touch: no live allocation of the source lies in its frame. -/
+theorem HeapOK.acc_of_reserved {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap} (hh : HeapOK E a stk h)
+    {x : Nat} (hr : a.reserved x = true) : Mx.accReserved E.FL a stk x = true := by
+  have hb := hh.base; have hl := hh.lo
+  simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq] at hr
+  simp only [Mx.accReserved, Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq, hr, Bool.or_eq_true,
+    true_or, Bool.not_eq_true', Bool.and_eq_false_iff, true_and]
+  cases hx : Bridge.Flat.inHeap a.heap x
+  · exact .inl rfl
+  · exact absurd (hh.clear x hx (by omega) (by omega)) id
+
+theorem HeapOK.res_false {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap} (hh : HeapOK E a stk h)
+    {x : Nat} (hx : Mx.accReserved E.FL a stk x = false) : a.reserved x = false := by
+  cases hr : a.reserved x
+  · rfl
+  · rw [hh.acc_of_reserved hr] at hx; cases hx
+
+/-- Outside the bytes the running activation's accesses may not touch,
+the suspended frames' reserved bytes lie in a pending call's argument
+window, covered by a live allocation. -/
+theorem accReserved_false {FL : Bridge.FlatLayout} {a : Mx.Act} {stk : List Mx.Frame} {x : Nat}
+    (hx : Mx.accReserved FL a stk x = false) :
+    (a.reserved x || Mx.stkReserved stk x) = false ∨
+      (Bridge.Flat.inHeap a.heap x = true ∧ Bridge.Flat.inWindows FL.top (Mx.pendSps stk) x = true) := by
+  simp only [Mx.accReserved, Bool.and_eq_false_iff, Bool.not_eq_false', Bool.and_eq_true] at hx
+  exact hx
+
+
 /-- **The simulation relation** of emission. -/
 def Match (E : ECtx) : Open.OState → Mx.State → Prop
   | _, .wrong => True
   | _, .envWrong => True
   | .run s ctl h, .run a code term stk m =>
-      a.heap = h ∧ s.data.df = false ∧
-      MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m ∧
+      HeapOK E a stk h ∧ s.data.df = false ∧
+      MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m ∧
       ∃ l b k, a.fn.block l = some b ∧ code = b.body.drop k ∧ term = b.term ∧ k ≤ b.body.length ∧
         (BodyAt E s a l k stk ctl ∨ EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl)
   | .wait s ctl h, .wait stk m sp hp =>
       Pend E s.data.dmem stk ctl ∧
-        WaitAgree E (Mx.stkReserved stk) (Bridge.Flat.below E.I.base.stackLo sp) s.data.dmem m ∧
+        WaitAgree E (Mx.envReserved E.FL stk) (E.O.free stk sp hp) s.data.dmem m ∧
         sp = Open.bound E.I ctl ∧
-        hp = h
+        hp.Sublist h
   | .run s ctl _, .fault => PFault E s ctl
   | .fault, .fault => True
   | .halted, .halted => True
@@ -812,12 +921,12 @@ pending, the same memory, the top of the stack. -/
 theorem init_match (E : ECtx) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState)
     (hi : MemShape E.I s₀.data.dmem) :
     Match E (Open.init s₀) (Mx.init E.FL (flatOf s₀)) :=
-  ⟨.nil, MemAgree.wait (h := []) ⟨fun _ _ => rfl, fun x h1 h2 => hi.2.1 x h1 h2⟩ _, htop, rfl⟩
+  ⟨.nil, MemAgree.wait (h := []) ⟨fun _ _ => rfl, fun x h1 h2 => hi.2.1 x h1 h2⟩ _, htop, .slnil⟩
 
 /-- The context of a link of emitted units. -/
 def ctxOf (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj) (L : Link.Linked)
     (st : Link.Linked.Stack) (F : Open.Iface) (pl : Placement) : ECtx :=
-  { I := Open.image L st F, P := ms, opts := optsOf os, FL := Emit.layout L objs st, pl, al,
+  { I := Open.image L st F, P := ms, opts := optsOf os, FL := Emit.layout L objs st F, pl, al,
     abiAddr := Open.addrNat L }
 
 /-- **`Emit.correct` from its obligations**, for one context. -/
@@ -907,10 +1016,6 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
   oneKind : ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), ms[u]? = some un → ms[u']? = some un' →
     y ∈ un.globals → (r ∈ un'.decls.map (·.name) ∨ r ∈ un'.funcs.map (·.name)) →
     Cfg.symOfRef u y.name ≠ Cfg.symOfRef u' r
-  /-- No object has a volatile part (`Open.volsOf`; milestone 4: the
-  lowering refuses one until volatile part (c)), so the boundary relation
-  has no volatile range (`Open.volRangesOf`). -/
-  noVol : F.vols = []
 
 /-- **`Emit.correct`, its statement** (the former chain field `emit_correct` without the
 `WF` conjunct, for the units `ms` with options `os`): the units
@@ -918,7 +1023,18 @@ emit to `objs` with an assignment `al` valid for each of their functions
 (`Assignment.Valid`: injective, registers only from `allocatable`), which, placed at `bases`, link with
 foreign components into `L`, loaded with interface `F`; then the open
 process of `L` refines `Mx.lts` of the units under `Emit.layout`, from
-the loaded machine's memory and the layout's top of the stack. -/
+the loaded machine's memory and the layout's top of the stack, through
+the boundary relation with the link's volatile ranges
+(`Open.volRangesOf`, which are `Emit.layout`'s, `ECtx.X`).
+
+The premise that those ranges are empty is the one emptiness fact of
+the emission proof (`Placed.quietVol`): it stands for the
+label-avoidance threading volatile part (c), c-2, owes (issue #998),
+that every access an ordinary instruction makes touches no volatile
+range, threaded through `WpF` and `OReach` at every machine-memory site
+(about 300 uses across 25 files of Proof/Emit). The chain discharges it
+from the lowering, which refuses every volatile object of static storage
+duration (`Proof.Iface.vols_of`). -/
 def EmitCorrectStatement : Prop :=
   ∀ (prof : Link.Profile) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj) (bases : List (List Nat))
     (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
@@ -929,9 +1045,9 @@ def EmitCorrectStatement : Prop :=
     (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
     (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
-    Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
-    RefinesBy (Abi.EvMatch ⟨Open.addrNat L, []⟩) (Open.lts (Open.image L st F)) (Open.init s₀)
-      (Mx.lts ms (Emit.layout L objs st) (.below (Emit.layout L objs st))) (Mx.init (Emit.layout L objs st) (flatOf s₀))
+    Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → Open.volRangesOf L st F = [] →
+    RefinesBy (Abi.EvMatch ⟨Open.addrNat L, Open.volRangesOf L st F⟩) (Open.lts (Open.image L st F)) (Open.init s₀)
+      (Mx.lts ms (Emit.layout L objs st F) (.windows (Emit.layout L objs st F))) (Mx.init (Emit.layout L objs st F) (flatOf s₀))
 
 /-- **The reduction**: `Emit.correct` follows from a placement with the
 obligations for every link of emitted units. The obligations may assume
@@ -947,10 +1063,11 @@ theorem correct_of_sims (hw : WriteWZext)
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
-      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → ∃ pl, EmitSim (ctxOf os ms al objs L st F pl)) :
+      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → Open.volRangesOf L st F = [] →
+      ∃ pl, EmitSim (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement := by
-  intro prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
-  obtain ⟨pl, hs⟩ := h hw prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
+  intro prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hqv
+  obtain ⟨pl, hs⟩ := h hw prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hqv
   exact correct_of_sim hs (ctx_top os ms al objs L st F pl) s₀ (memShape_init hld)
 
 end VerifiedCC.Proof.Emit

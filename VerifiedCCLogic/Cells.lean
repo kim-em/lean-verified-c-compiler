@@ -17,6 +17,13 @@ read has exactly one outcome, which leaves the memory as it is
 one outcome, which changes only that block (`store_cell`,
 `store_cell_inv`). Revealing addresses changes no `cellVal`
 (`cellVal_revealMore`).
+
+`cellValAt m b off n s al`: the same for a read at offset `off`, of a
+block that may be read-only (`ReadOK`): what a read through a pointer
+into an array sees (`load_cellAt`, `load_cellAt_inv`). Both depend only
+on the block's shape (`shapeOf`: size, alignment, liveness, kind,
+volatile bytes and contents), which revealing addresses keeps
+(`shapeOf_revealMore`).
 -/
 
 namespace VerifiedCC.Logic
@@ -284,6 +291,249 @@ theorem cellVal_nonvol {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat} {
   obtain ⟨blk', ints, hb', hok, -, -⟩ := cellVal_some h
   rw [hb] at hb'; cases hb'; exact hok.2.2.2.2.2.2
 
+/-! ### Reading at an offset -/
+
+/-- A block that a scalar integer read of `n` bytes at offset `off`,
+with alignment `al`, reads as an integer object: a live object,
+writable or read-only, holding the bytes, with no volatile bytes, the
+offset and the block's alignment multiples of `al`. -/
+def ReadOK (blk : Block) (off n al : Nat) : Prop :=
+  0 < n ∧ blk.alive = true ∧ blk.isObject = true ∧ off + n ≤ blk.size ∧ al ∣ blk.align ∧ al ∣ off ∧
+    0 < al ∧ blk.volatile = []
+
+instance (blk : Block) (off n al : Nat) : Decidable (ReadOK blk off n al) := by unfold ReadOK; infer_instance
+
+/-- **The integer at byte offset `off` of block `b`**, read with the
+chunk `.int n s` and alignment `al`, if the block reads it (`ReadOK`)
+and its `n` bytes there are integer bytes. Unlike `cellVal`, the block
+may be read-only (a `const` object); `cellVal` is its offset-0 case for
+writable blocks (`cellValAt_of_cellVal`). -/
+def cellValAt (m : Mem) (b : BlockId) (off n : Nat) (s : Bool) (al : Nat) : Option Int :=
+  match m.blocks b with
+  | some blk => if ReadOK blk off n al then (intsOf (Mem.getBytes blk off n)).map (intOfBytes s) else none
+  | none => none
+
+/-- **The pointer at byte offset `off` of block `b`**, read whole (a
+pointer object's eight bytes are the fragments of one pointer,
+`wholePtr`, as a store of it leaves them: `Decode.ptrWhole`, which keeps
+its provenance), with the checks `ReadOK` makes of an integer read at
+alignment `al`; none otherwise (bytes that are no whole pointer read as
+an integer's value, `Decode.ptrInts`, which this does not cover). -/
+def ptrCellAt (m : Mem) (b : BlockId) (off al : Nat) : Option Ptr :=
+  match m.blocks b with
+  | some blk => if ReadOK blk off 8 al then Mem.wholePtr (Mem.getBytes blk off 8) else none
+  | none => none
+
+theorem cellValAt_some {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int}
+    (h : cellValAt m b off n s al = some v) :
+    ∃ blk ints, m.blocks b = some blk ∧ ReadOK blk off n al ∧ intsOf (Mem.getBytes blk off n) = some ints ∧
+      v = intOfBytes s ints := by
+  unfold cellValAt at h
+  split at h
+  · rename_i blk hb
+    split at h
+    · rename_i hok
+      cases hi : intsOf (Mem.getBytes blk off n) with
+      | none => simp [hi] at h
+      | some ints => simp [hi] at h; exact ⟨blk, ints, hb, hok, hi, h.symm⟩
+    · cases h
+  · cases h
+
+/-- A writable cell's value is its value at offset 0. -/
+theorem cellValAt_of_cellVal {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat} {v : Int}
+    (h : cellVal m b n s al = some v) : cellValAt m b 0 n s al = some v := by
+  obtain ⟨blk, ints, hb, hok, hi, rfl⟩ := cellVal_some h
+  have hok' : ReadOK blk 0 n al :=
+    ⟨hok.1, hok.2.1, by simp [Block.isObject, hok.2.2.1], by simpa using hok.2.2.2.1, hok.2.2.2.2.1,
+      Nat.dvd_zero _, hok.2.2.2.2.2.1, hok.2.2.2.2.2.2⟩
+  simp [cellValAt, hb, hok', hi]
+
+/-- A block read at an offset is aligned for its access, in every
+placement. -/
+theorem aligned_at {m : Mem} {b : BlockId} {blk : Block} {off al : Nat} (hb : m.blocks b = some blk)
+    (ha : al ∣ blk.align) (ho : al ∣ off) : Mem.Aligned m (.blk b off) al := by
+  intro pl hpl
+  obtain ⟨h1, -, -, -⟩ := hpl.1.1 b blk hb
+  simp only [Mem.locOf]
+  exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans ha (Nat.dvd_of_mod_eq_zero h1)) ho)
+
+theorem resolve_at {m : Mem} {b : BlockId} {blk : Block} {off n al : Nat} (hb : m.blocks b = some blk)
+    (hok : ReadOK blk off n al) : m.Resolve (.blk b off) n al b off :=
+  .blk hb hok.2.1 hok.2.2.1 hok.2.2.2.1 (aligned_at hb hok.2.2.2.2.1 hok.2.2.2.2.2.1)
+
+theorem resolve_at_inv {m : Mem} {b off n al b' off' : Nat} (h : m.Resolve (.blk b off) n al b' off') :
+    b' = b ∧ off' = off := by
+  cases h; exact ⟨rfl, rfl⟩
+
+/-- **A read at an offset reads its value**, leaving the memory as it is. -/
+theorem load_cellAt {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int}
+    (h : cellValAt m b off n s al = some v) : m.Load (.int n s) al (.blk b off) b off m (.int v) := by
+  obtain ⟨blk, ints, hb, hok, hi, rfl⟩ := cellValAt_some h
+  exact .mk (resolve_at hb hok) hb (.int (exposeFrags_of_ints _ hi) (intBytes_of_ints _ hi))
+
+/-- **A read at an offset has one outcome.** -/
+theorem load_cellAt_inv {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int}
+    (h : cellValAt m b off n s al = some v) {b' off' : Nat} {m' : Mem} {v' : Val}
+    (hl : m.Load (.int n s) al (.blk b off) b' off' m' v') : b' = b ∧ off' = off ∧ m' = m ∧ v' = .int v := by
+  obtain ⟨blk, ints, hb, hok, hi, rfl⟩ := cellValAt_some h
+  cases hl with
+  | mk hr hb' hd =>
+    obtain ⟨rfl, rfl⟩ := resolve_at_inv hr
+    rw [hb] at hb'; cases hb'
+    simp only [Mem.commit, Chunk.size] at hd
+    cases hd with
+    | int he hbytes =>
+      obtain rfl := exposeFrags_ints hi he
+      rw [intBytes_of_ints _ hi] at hbytes; cases hbytes
+      exact ⟨rfl, rfl, rfl, rfl⟩
+    | indet _ _ he hbytes =>
+      obtain rfl := exposeFrags_ints hi he
+      rw [intBytes_of_ints _ hi] at hbytes; cases hbytes
+
+/-- A read at an offset as a scalar read (`Mem.LoadV`, a character read
+included). -/
+theorem loadV_cellAt {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int}
+    (h : cellValAt m b off n s al = some v) : m.LoadV (.int n s) al (.blk b off) b off m (.int v) :=
+  Mem.LoadV.ofLoad (load_cellAt h) (by simp)
+
+theorem loadV_cellAt_inv {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int}
+    (h : cellValAt m b off n s al = some v) {b' off' : Nat} {m' : Mem} {v' : Val}
+    (hl : m.LoadV (.int n s) al (.blk b off) b' off' m' v') : b' = b ∧ off' = off ∧ m' = m ∧ v' = .int v := by
+  cases hl with
+  | char hc =>
+    cases hc with
+    | load hl _ => exact load_cellAt_inv h hl
+    | regLike hl => exact absurd (load_cellAt_inv h hl).2.2.2 (by simp)
+    | undef hl => exact absurd (load_cellAt_inv h hl).2.2.2 (by simp)
+    | pick hl => exact absurd (load_cellAt_inv h hl).2.2.2 (by simp)
+  | other _ hl => exact load_cellAt_inv h hl
+
+/-- The bytes a read at an offset reads are integer bytes. -/
+theorem cellValAt_byte {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int} {blk : Block}
+    (h : cellValAt m b off n s al = some v) (hb : m.blocks b = some blk) {i : Nat} (hi : i < n) :
+    ∃ x, blk.contents (off + i) = .int x := by
+  obtain ⟨blk', ints, hb', -, hints, -⟩ := cellValAt_some h
+  rw [hb] at hb'; cases hb'
+  exact intsOf_mem hints _ (by simp [Mem.getBytes]; exact ⟨i, hi, by simp⟩)
+
+theorem cellValAt_nonvol {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int} {blk : Block}
+    (h : cellValAt m b off n s al = some v) (hb : m.blocks b = some blk) : blk.volatile = [] := by
+  obtain ⟨blk', ints, hb', hok, -, -⟩ := cellValAt_some h
+  rw [hb] at hb'; cases hb'; exact hok.2.2.2.2.2.2.2
+
+theorem ptrCellAt_some {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p) :
+    ∃ blk, m.blocks b = some blk ∧ ReadOK blk off 8 al ∧ Mem.wholePtr (Mem.getBytes blk off 8) = some p := by
+  unfold ptrCellAt at h
+  split at h
+  · rename_i blk hb
+    split at h
+    · rename_i hok; exact ⟨blk, hb, hok, h⟩
+    · cases h
+  · cases h
+
+/-- **A whole pointer read at an offset reads it**, leaving the memory as
+it is (`Decode.ptrWhole`). -/
+theorem load_ptrCellAt {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p) :
+    m.Load .ptr al (.blk b off) b off m (.ptr p) := by
+  obtain ⟨blk, hb, hok, hw⟩ := ptrCellAt_some h
+  exact .mk (resolve_at hb hok) hb (.ptrWhole hw)
+
+/-- **A whole pointer read has one outcome.** -/
+theorem load_ptrCellAt_inv {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p)
+    {b' off' : Nat} {m' : Mem} {v' : Val} (hl : m.Load .ptr al (.blk b off) b' off' m' v') :
+    b' = b ∧ off' = off ∧ m' = m ∧ v' = .ptr p := by
+  obtain ⟨blk, hb, hok, hw⟩ := ptrCellAt_some h
+  cases hl with
+  | mk hr hb' hd =>
+    obtain ⟨rfl, rfl⟩ := resolve_at_inv hr
+    rw [hb] at hb'; cases hb'
+    simp only [Mem.commit, Chunk.size] at hd
+    cases hd with
+    | ptrWhole hw' => rw [hw] at hw'; cases hw'; exact ⟨rfl, rfl, rfl, rfl⟩
+    | ptrInts hn => rw [hw] at hn; cases hn
+    | ptrIndet hn => rw [hw] at hn; cases hn
+    | indet hc => exact absurd rfl hc
+
+theorem loadV_ptrCellAt {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p) :
+    m.LoadV .ptr al (.blk b off) b off m (.ptr p) :=
+  Mem.LoadV.ofLoad (load_ptrCellAt h) (by simp)
+
+theorem loadV_ptrCellAt_inv {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p)
+    {b' off' : Nat} {m' : Mem} {v' : Val} (hl : m.LoadV .ptr al (.blk b off) b' off' m' v') :
+    b' = b ∧ off' = off ∧ m' = m ∧ v' = .ptr p := by
+  cases hl with
+  | other _ hl => exact load_ptrCellAt_inv h hl
+
+theorem ptrCellAt_nonvol {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} {blk : Block}
+    (h : ptrCellAt m b off al = some p) (hb : m.blocks b = some blk) : blk.volatile = [] := by
+  obtain ⟨blk', hb', hok, -⟩ := ptrCellAt_some h
+  rw [hb] at hb'; cases hb'; exact hok.2.2.2.2.2.2.2
+
+theorem cellValAt_storeMem_ne {m : Mem} {b b' : BlockId} {off n n' : Nat} {s : Bool} {al : Nat} {v : Int}
+    (hne : b' ≠ b) : cellValAt (storeMem m b n v) b' off n' s al = cellValAt m b' off n' s al := by
+  simp only [cellValAt, storeMem_blocks_ne hne]
+
+/-! ### What a read sees of a block -/
+
+/-- What the reads of a block see (`cellVal`, `cellValAt`, and the checks
+of array decay and pointer arithmetic): every field but its address,
+exposure, lifetime stamps, sharing, owner and `register`-likeness. -/
+def blockShape (blk : Block) : Nat × Nat × Bool × BlockKind × List (Nat × Nat) × (Nat → AByte) :=
+  (blk.size, blk.align, blk.alive, blk.kind, blk.volatile, blk.contents)
+
+/-- What the reads of block `b` see in memory `m`. -/
+def shapeOf (m : Mem) (b : BlockId) : Option (Nat × Nat × Bool × BlockKind × List (Nat × Nat) × (Nat → AByte)) :=
+  (m.blocks b).map blockShape
+
+theorem shapeOf_eq {m₁ m : Mem} {b : BlockId} (h : shapeOf m₁ b = shapeOf m b) :
+    (m₁.blocks b = none ∧ m.blocks b = none) ∨ ∃ blk₁ blk, m₁.blocks b = some blk₁ ∧ m.blocks b = some blk ∧
+      blk₁.size = blk.size ∧ blk₁.align = blk.align ∧ blk₁.alive = blk.alive ∧ blk₁.kind = blk.kind ∧
+      blk₁.volatile = blk.volatile ∧ blk₁.contents = blk.contents := by
+  unfold shapeOf at h
+  cases h₁ : m₁.blocks b <;> cases h₂ : m.blocks b <;> simp_all [blockShape]
+
+theorem cellValAt_congr {m₁ m : Mem} {b : BlockId} (h : shapeOf m₁ b = shapeOf m b) (off n : Nat) (s : Bool)
+    (al : Nat) : cellValAt m₁ b off n s al = cellValAt m b off n s al := by
+  rcases shapeOf_eq h with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, e1, e2, e3, e4, e5, e6⟩
+  · simp [cellValAt, h₁, h₂]
+  · have hr : ReadOK blk₁ off n al = ReadOK blk off n al := by simp [ReadOK, Block.isObject, e1, e2, e3, e4, e5]
+    have hg : Mem.getBytes blk₁ off n = Mem.getBytes blk off n := by simp [Mem.getBytes, e6]
+    simp only [cellValAt, h₁, h₂, hr, hg]
+
+theorem cellVal_congr {m₁ m : Mem} {b : BlockId} (h : shapeOf m₁ b = shapeOf m b) (n : Nat) (s : Bool)
+    (al : Nat) : cellVal m₁ b n s al = cellVal m b n s al := by
+  rcases shapeOf_eq h with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, e1, e2, e3, e4, e5, e6⟩
+  · simp [cellVal, h₁, h₂]
+  · have hr : CellOK blk₁ n al = CellOK blk n al := by simp [CellOK, e1, e2, e3, e4, e5]
+    have hg : Mem.getBytes blk₁ 0 n = Mem.getBytes blk 0 n := by simp [Mem.getBytes, e6]
+    simp only [cellVal, h₁, h₂, hr, hg]
+
+theorem ptrCellAt_congr {m₁ m : Mem} {b : BlockId} (h : shapeOf m₁ b = shapeOf m b) (off al : Nat) :
+    ptrCellAt m₁ b off al = ptrCellAt m b off al := by
+  rcases shapeOf_eq h with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, e1, e2, e3, e4, e5, e6⟩
+  · simp [ptrCellAt, h₁, h₂]
+  · have hr : ReadOK blk₁ off 8 al = ReadOK blk off 8 al := by simp [ReadOK, Block.isObject, e1, e2, e3, e4, e5]
+    have hg : Mem.getBytes blk₁ off 8 = Mem.getBytes blk off 8 := by simp [Mem.getBytes, e6]
+    simp only [ptrCellAt, h₁, h₂, hr, hg]
+
+theorem shapeOf_reveal {m m' : Mem} {b a : Nat} (h : m.Reveal b m' a) (b' : BlockId) :
+    shapeOf m' b' = shapeOf m b' := by
+  cases h with
+  | known => rfl
+  | fresh hb _ _ _ =>
+    by_cases hbb : b' = b
+    · subst hbb; simp [shapeOf, Mem.update, hb, blockShape]
+    · simp [shapeOf, Mem.update, hbb]
+
+/-- **Revealing addresses changes nothing a read sees.** -/
+theorem shapeOf_revealMore {m m' : Mem} (h : Mem.RevealMore m m') (b : BlockId) : shapeOf m' b = shapeOf m b := by
+  induction h with
+  | refl => rfl
+  | step hr _ ih => rw [ih, shapeOf_reveal hr]
+
+theorem shapeOf_of_blocks {m₁ m : Mem} {b : BlockId} (h : m₁.blocks b = m.blocks b) : shapeOf m₁ b = shapeOf m b := by
+  simp [shapeOf, h]
+
 /-! ### The integer a store leaves -/
 
 /-- The integer `v` as an integer of `n` bytes, signed or not: its
@@ -431,27 +681,27 @@ theorem initialise_cell_inv {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : N
 
 /-! ### Allocation -/
 
-theorem cellAt_alloc {m : Mem} {size align : Nat} {owner : Owner} {rl : Bool} {n al : Nat} (hn : 0 < n)
+theorem cellAt_alloc {m : Mem} {size align : Nat} {ty : DeclTy} {owner : Owner} {rl : Bool} {n al : Nat} (hn : 0 < n)
     (hsz : n ≤ size) (hal : al ∣ align) (hal0 : 0 < al) :
-    CellAt (m.alloc size align [] (.object true) owner rl).1 m.next n al :=
+    CellAt (m.alloc size align ty [] (.object true) owner rl).1 m.next n al :=
   ⟨{ size, align, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := m.clock,
-      died := none, kind := .object true, owner, volatile := [], regLike := rl },
+      died := none, kind := .object true, owner, volatile := [], regLike := rl, ty },
     by simp [Mem.alloc, Mem.update], hn, rfl, rfl, hsz, hal, hal0, rfl⟩
 
-theorem alloc_blocks_ne {m : Mem} {size align : Nat} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
-    {rl : Bool} {b : BlockId} (hb : b ≠ m.next) : (m.alloc size align vol kind owner rl).1.blocks b = m.blocks b := by
+theorem alloc_blocks_ne {m : Mem} {size align : Nat} {ty : DeclTy} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
+    {rl : Bool} {b : BlockId} (hb : b ≠ m.next) : (m.alloc size align ty vol kind owner rl).1.blocks b = m.blocks b := by
   simp [Mem.alloc, Mem.update, hb]
 
-theorem cellVal_alloc_ne {m : Mem} {size align : Nat} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
+theorem cellVal_alloc_ne {m : Mem} {size align : Nat} {ty : DeclTy} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
     {rl : Bool} {b : BlockId} (hb : b ≠ m.next) (n : Nat) (s : Bool) (al : Nat) :
-    cellVal (m.alloc size align vol kind owner rl).1 b n s al = cellVal m b n s al := by
+    cellVal (m.alloc size align ty vol kind owner rl).1 b n s al = cellVal m b n s al := by
   simp only [cellVal, alloc_blocks_ne hb]
 
-theorem alloc_next {m : Mem} {size align : Nat} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
-    {rl : Bool} : (m.alloc size align vol kind owner rl).1.next = m.next + 1 := rfl
+theorem alloc_next {m : Mem} {size align : Nat} {ty : DeclTy} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
+    {rl : Bool} : (m.alloc size align ty vol kind owner rl).1.next = m.next + 1 := rfl
 
-theorem alloc_id {m : Mem} {size align : Nat} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
-    {rl : Bool} : (m.alloc size align vol kind owner rl).2 = m.next := rfl
+theorem alloc_id {m : Mem} {size align : Nat} {ty : DeclTy} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
+    {rl : Bool} : (m.alloc size align ty vol kind owner rl).2 = m.next := rfl
 
 theorem storeMem_next {m : Mem} {b : BlockId} {n : Nat} {v : Int} : (storeMem m b n v).next = m.next := by
   unfold storeMem; split <;> rfl

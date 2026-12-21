@@ -459,7 +459,7 @@ anyway; section 5.3 and 7.2 give the argument.
     machine takes that reading: unordered accesses through overlapping
     union members, at least one a write and one not atomic, are a data
     race. No implementation gives the literal reading. The C-SEMANTICS
-    entry that the implementing PR writes for this verdict is tagged **"UB by interpretation"**; so is the whole-span journal of a typed aggregate load, store or initialisation (`Mem.LoadAgg`, `StoreAgg`, `InitAgg`), padding included, which 6.2.6.1p6 and footnote 51 let omit padding: unreachable while intake refuses structure values (`tests/intake/reject/struct-copyinit.c`, `struct-assign.c`, `struct-param.c`, `struct-return.c`), the profile's dependency, and an explicit `memcpy` accesses it (7.24.2.1p2). The two notions answer
+    entry that the implementing PR writes for this verdict is tagged **"UB by interpretation"**; so is the whole-span journal of a typed aggregate load, store or initialisation (`Mem.LoadAgg`, `StoreAgg`, `InitAgg`), padding included, which 6.2.6.1p6 and footnote 51 let omit padding: unreachable while intake refuses structure values (`tests/intake/reject/struct-copyinit.c`, `struct-param.c`, `struct-return.c`) but the structure assignment of the aggregates unblocker's PR B, which only admits a structure with no padding byte (`Slice.copyOk`, `tests/intake/reject/struct-assign.c`), the profile's dependency, and an explicit `memcpy` accesses it (7.24.2.1p2). The two notions answer
     different questions (5.1.2.4p4 and 6.5p2) and are kept separate; the
     race check does not use `Touch.Same`. The alternative, per-object
     locations from effective types, is decision D12.
@@ -857,7 +857,7 @@ outside the fragment, not given a different meaning.
   so `atomic_thread_fence(1 / n ? memory_order_acquire :
   memory_order_relaxed)` with `n == 0` divides by zero before the fence.
 - **Scalar `_Atomic` types the sequential rules do not lay out or
-  step**: a type `atomicScalarOk` rejects (`VerifiedCCSpec/C/Value.lean`),
+  step**: a type `atomicScalarOk` rejects (`VerifiedCCSpec/C/Layout.lean`),
   such as `_Atomic(float _Complex)` or an `_Atomic` enumeration,
   **wherever it appears**, a declaration with no atomic operation
   included (its object still needs a layout), though the frontend emits
@@ -951,7 +951,7 @@ blocking* the follow-up that lifts the refusal.
   entry and runs `AsmContract.pre` on `Mem.envView`, neither of which
   is right with a peer running; with one thread live the sequential
   rules apply unchanged.
-- **N8. The prefill invariant: no live instance can have published its address, or been accessed, before its prefill.** For each initialised automatic aggregate `x` whose address can escape (7.1's drain predicate) or that has an `_Atomic` subobject at any depth (the prefill is unjournalled, so it must meet no atomic history on `x`'s bytes, 3.2; no other `x` can carry one, since N3 refuses the GNU builtins on non-`_Atomic` objects and any other route needs the address), intake checks on the AST, so a direct AST client meets it too: (a) `x`'s block has exactly one `.init x`, a direct statement of that block (not inside a nested statement, so not in a loop); (b) before it in the block, `x` is named (`Expr.namesLocal`) only in an unbroken run of `.init`s of `__initv.N` temporaries directly before it, each of the frontend's `hoistSelfReads` shape: a fresh temporary with exactly one whole-object store, whose value is an `Expr.hoistSafe` address computation naming `x`, and which no expression (`Expr.namesLocal`) names but `x`'s `.init` (so a temporary with further stores, or one read elsewhere, fails), so none can carry the address anywhere before that `.init`; (c) no `goto` after it in its block, at any depth, targets a label at or before it in that block, at any depth, which covers both a second reach of the declaration (6.2.4p6) and a first reach after a jump past it (6.8p3). With (a) to (c), on every admitted path to the prefill the current instance's address has not been published, so no peer can read in 7.1's window, and nothing has accessed its bytes, which are a fresh block's (`Mem.alloc`), so the prefill meets no atomic history (3.2). Static refusals: on main `slice.goto-reinit` already refuses (c)'s jumps, for every aggregate (and `slice.jump-init` the jump past the declaration that a first reach needs). docs/design/C17-PROFILE.md's PR 3 lifts them, with its own re-entry lowering, and from PR C6 on intake refuses (c)'s jumps again for the aggregates N8 covers, so that lift stands, for aggregates, only for those it does not (COMPLETENESS); (a) and (b) are new, hold of every frontend output the slice admits, and bind direct AST clients from PR C6 on, the first PR to accept threads at intake (7.3).
+- **N8. The prefill invariant: no live instance can have published its address, or been accessed, before its prefill.** For each initialised automatic aggregate `x` whose address can escape (7.1's drain predicate) or that has an `_Atomic` subobject at any depth (the prefill is unjournalled, so it must meet no atomic history on `x`'s bytes, 3.2; no other `x` can carry one, since N3 refuses the GNU builtins on non-`_Atomic` objects and any other route needs the address), intake checks on the AST, so a direct AST client meets it too: (a) `x`'s block has exactly one `.init x`, a direct statement of that block (not inside a nested statement, so not in a loop); (b) before it in the block, `x` is not named (a syntactic test that counts a compound literal or statement expression as naming it, conservatively; the slice's initialiser checks use the plain occurrence, `Expr.mentionsLocal`, since it refuses both forms anyway) (the frontend evaluates each initialiser value in place, at its own step, since its decision 56, lean-c-frontend#318, so it emits no temporary naming `x` before its `.init`), so nothing can carry the address anywhere before that `.init`; (c) no `goto` after it in its block, at any depth, targets a label at or before it in that block, at any depth, which covers both a second reach of the declaration (6.2.4p6) and a first reach after a jump past it (6.8p3). With (a) to (c), on every admitted path to the prefill the current instance's address has not been published, so no peer can read in 7.1's window, and nothing has accessed its bytes, which are a fresh block's (`Mem.alloc`), so the prefill meets no atomic history (3.2). Static refusals: on main `slice.goto-reinit` already refuses (c)'s jumps, for every aggregate (and `slice.jump-init` the jump past the declaration that a first reach needs). docs/design/C17-PROFILE.md's PR 3 lifts them, with its own re-entry lowering, and from PR C6 on intake refuses (c)'s jumps again for the aggregates N8 covers, so that lift stands, for aggregates, only for those it does not (COMPLETENESS); (a) and (b) are new, hold of every frontend output the slice admits, and bind direct AST clients from PR C6 on, the first PR to accept threads at intake (7.3).
 
 **Known imprecisions (interim).** In these cases the design drops a
 `volatile` event, until a named fix: C17 requires it where the access is
@@ -3573,7 +3573,8 @@ converts that static's address to an integer, 6.3.2.3p6), as does a
 peer's commitment of a pointer ambiguity (an unresolved pointer
 argument with two candidates projects to one block once a peer's use
 commits the choice, `Mem.norm` reading `ambChoice` and `ambRep`).
-`AsmContract.pre` sees `Mem.envView`, which erases only `extDefs`.
+`AsmContract.pre` sees `Mem.envView`, which erases `extDefs` and each
+block's `ty` and `eff`.
 PR C3 keeps `journal` out of both, with lemmas that each ignores it
 (`env_view_ignores_journal` for `envView`). Otherwise a contract could distinguish two
 byte-identical memories by a silent load. The alternative is to change `Step`'s signature to return the
@@ -3937,9 +3938,23 @@ Steps:
   The step runs through the existing lifting's interpreter
   (`Target/Lift.lean`: `Out`, permissions checked, faults kept
   apart from unsupported instructions, all choices quantified). It
-  collects the write spans from the `require_write_access` hooks that
-  Kraken's `MachineData.store` issues, in order, and reads the written
-  bytes from the resulting memory. Then:
+  collects every granted data access in order, through the overlay, as
+  `Target.OutA` lists them (a hook the step refused contributes no
+  span): the read spans from the `require_read_access` hooks and the write spans from the
+  `require_write_access` hooks that Kraken's loads and
+  `MachineData.store` issue (`Target.OutA`), and reconstructs their
+  bytes as the sequential lifting does (`Abi.liftAccesses`), with the
+  overlaid memory as the step's input: a read's bytes are those the
+  memory holds at that access, after the instruction's own earlier
+  writes (a forward two-iteration `rep movsb` from `a` to `a + 1` reads
+  at `a + 1` the byte its first iteration wrote), a write's those it
+  left, and a byte the lifting cannot determine, on a fault path say,
+  stays undetermined, which makes the whole access's payload `none`, its
+  address and width kept (a forward `rep movsw` from `a - 2` to `a + 1`
+  whose third write faults). So a load forwarded from the buffer is still a
+  read access, with the buffered bytes, and a volatile load so forwarded
+  makes its event.
+  Then:
   - if the instruction is **locked** (`lock` is set, or it is `xchg`
     with a memory operand) or is **`mfence`**, the step is possible only
     with `t`'s buffer empty, and the writes go straight to `mem`. Locked
@@ -3974,20 +3989,22 @@ Steps:
   image records the instructions that lower inline atomic operations,
   the inline flag operations among them, in a table. Such an
   instruction may touch a volatile range with no volatile event. The
-  trace matcher erases that access only at a PC and span the table
-  records (6.2), not as an ordinary access and not as a volatile event,
-  and that the instruction is the source step's atomic access at that
-  address (the inline flag lowering's too, an atomic store or exchange
-  of the flag's byte) is a simulation obligation of the per-thread
+  trace matcher erases that access only as the table's entry for its
+  PC allows (6.2), not as an ordinary access and not as a volatile event,
+  and that a committing instruction's erased accesses are to the span of
+  the source step's atomic access (the inline flag lowering's too, an
+  atomic store or exchange of the flag's byte; the instruction's own
+  accesses, such as the read of an `xchg` implementing a `seq_cst`
+  store, are 7.1's) is a simulation obligation of the per-thread
   proof (7.2), not something the matcher sees. **Each entry is
   tied to checked lowering evidence**: the lowering emits the table from
   the atomic node it lowers, with that node's site, and the image
   checker verifies that every entry is the instruction of an inline
   atomic node's lowering (an `AtomicAcc` site) and never of a volatile
-  access; the match then requires the source step at that site to be
-  that node's step at the committing instruction, while a retry loop's
-  sample load and a failed internal attempt are matched as 7.1's
-  uncommitted retry instructions (the span the RMW would access, checked,
+  access; the per-thread simulation (7.2), not the matcher, relates the
+  committing instruction to that node's step, and a retry loop's sample
+  load and a failed internal attempt are 7.1's uncommitted retry
+  instructions (the span the RMW would access, checked,
   with no label). A mistaken entry could otherwise erase a genuine
   volatile access and let the trace match another source execution (a
   relaxed flag that decides whether a genuine volatile load runs, with
@@ -4002,13 +4019,13 @@ Steps:
   line up, and a single-threaded race-free volatile load has the same
   trace on both sides.
 - **the boundary's own memory accesses go through the buffer.**
-  `Open.Step.extCall` reads the return address from the stack, and
+  `Open.Step.callOut` reads the return address from the stack, and
   `callIn`, which on `origin/main` runs `EnvMem` and then checks that
   the return slot holds the foreign return address, becomes in the
   concurrent version an explicit buffered write of that slot, checked
   through the calling thread's overlay. Neither is a Kraken instruction or an `EnvOp`. In the
   TSO model they are accesses of the acting thread like any other.
-  `extCall` reads through the thread's view memory, so it sees the
+  `callOut` reads through the thread's view memory, so it sees the
   return address that the `call` just pushed, still in the buffer.
   `callIn`'s write of the return slot, and any argument bytes it places
   on the stack, are appended to the thread's buffer, after any older
@@ -4812,7 +4829,29 @@ statements are stated the same way, over thread-tagged events:
   their `X64Event` counterparts, which `AbiMatch` relates by identity;
 - the relation is the **thread-aware lift** `Abi.TEvMatch X live (t, x)
   cs`. It holds when every event of `cs` is tagged `t` and
-  `Abi.EvMatch (X.withVols live) x (cs.map Prod.snd)` holds, except that until C6's concurrent snapshot relation a C `retOut v mem` matches a machine `retOut d` by `RetAt v d` alone (the snapshot erased, above; `TEvMatch` is the concurrency statements' relation only, and the sequential statements' `Abi.EvMatch` keeps #493's snapshot comparison), where `X.withVols live` adds `live` to the context's fixed image ranges and does not replace them: a static `volatile` load stays observable (5.1.2.3p6) with no live TLS range and after a child's ranges change, and a control checks both. That is,
+  `Abi.EvMatch (X.withVols live) x (cs.map Prod.snd)` holds, with two
+  exceptions. First, a machine memory event `mem xchg pc accs` of thread
+  `t` matches the whole block `cs.map Prod.snd`, as in `Abi.EvMatch`,
+  when `Abi.AccsMatch` over `X.withVols live` consumes it with its
+  existing constructors (`nil`, which ends it, `vol`, `xchg`, `skip`,
+  and `forbidden`, which consumes the `.forbidden` marker; any other C
+  event in the block is rejected), with `skip` extended only to the
+  accesses that the image's checked table of inline atomic instructions
+  names for the instruction at `pc`: those of its memory operand, at the
+  address the TSO step reports in `accs` (the matcher has no registers
+  to compute it from; the simulation relates it to the source access)
+  and the width the table records, of
+  the kinds the checked machine instruction makes (the
+  write of a `mov` store, the read of a `mov` load, and both the read and
+  the write of a memory `xchg`, including one that implements a
+  `seq_cst` store or a flag clear; another admitted inline
+  read-modify-write instruction by its lowering, its retry obligation
+  kept separately) (the checked atomic exception,
+  below; the per-thread proof obligation still ties each erased
+  committing access to the source step's atomic operation, while the
+  separately stated retry obligation, 7.1, covers samples and failed
+  attempts with no source step); every other machine event
+  matches as in `Abi.EvMatch`. Second, until C6's concurrent snapshot relation a C `retOut v mem` matches a machine `retOut d` by `RetAt v d` alone (the snapshot erased, above; `TEvMatch` is the concurrency statements' relation only, and the sequential statements' `Abi.EvMatch` keeps #493's snapshot comparison), where `X.withVols live` adds `live` to the context's fixed image ranges and does not replace them: a static `volatile` load stays observable (5.1.2.3p6) with no live TLS range and after a child's ranges change, and a control checks both. That is,
   one machine event of thread `t` matches the C events of the same
   thread, as in the sequential relation;
 - **`live` is the set of volatile ranges of every TLS instance live at
@@ -4832,13 +4871,16 @@ statements are stated the same way, over thread-tagged events:
   goes into `X`, the machine's `mem` event carries the PC, and `skip`
   may erase an access to a volatile range only at a PC in that table,
   and only the access the table names for that instruction (its memory
-  operand, at the address the instruction computes and the width the
-  table records), never an access to another object. **The matcher does
-  not see the source atomic access**, which makes no event; that the
-  erased span is the one the source step used is a **simulation
-  obligation** of the per-thread proof (7.2), which relates each inline
-  atomic instruction to its source atomic step and their spans (5.2),
-  so the matcher checks the PC and span against the table only.
+  operand, at the address the TSO step reports). **The
+  matcher does not see the source atomic access**, which makes no
+  event; that the erased span is the one the source step used (for a
+  committing access; a retry loop's sample load or failed attempt is
+  7.1's separate retry obligation), and so never an access to another
+  object, is a **simulation obligation** of the per-thread proof (7.2),
+  which relates each committing inline atomic instruction to its
+  source atomic step and their spans (5.2),
+  so the matcher checks the PC, the span's width and the access kind
+  against the table only.
   **The table is checked, not trusted to be harmless**: `compile`'s
   check admits a PC only if it is an instruction the lowering emitted
   for an inline atomic node (never `volatile`, N1), and the statements take the table through
@@ -4974,7 +5016,7 @@ execution only under these hypotheses, each stated in 3.1:
   out);
 - it makes no atomic access to an object defined `volatile` only in a
   foreign component (1.4's imprecision, N1, as 3.1 excludes it), whose
-  `volatile` event the trace drops (5.1.2.3p6, 6.7.3p7);
+  `volatile` event the trace drops (5.1.2.3p6, 6.7.3p8);
 - every library call's **memory accesses are the ones C17 gives it**.
   An execution that takes a documented runtime departure that changes
   a call's accesses is outside the corollary, because a race that C17
@@ -5081,7 +5123,7 @@ operations today, and the rest of the compound-operation lowering
 | `atomic_signal_fence`, any order | nothing | no signal handlers in the model |
 | objects that are not lock-free, sizes over 8 | refused (1.4, N5) | |
 
-**The aggregate prefill is drained** (the #281 checkpoint ruling, under decision 44). For every automatic aggregate whose address can escape (the address of it or of any subobject taken by `&`, it or an array subobject of it decaying, or it or a subobject used as an `asm` memory operand, anywhere in the function), the compiled code issues an `mfence` after `Step.initAgg`'s zero prefill and before the initialiser's first step, a C6 lowering obligation, proved in C7; the over-approximation is intended, and narrowing it later is an optimisation that needs its own proof. `mfence` drains the buffer (SDM 11.2.2; 5.2), so the prefill is in memory before any later instruction of the thread, whatever then carries the address to a peer: a store, an external call's arguments, a `retOut`, a volatile store, an environment step. **The window between the prefill's stores and the drain** matters only if a peer already holds the address when the declaration is reached. Within one lifetime of the block, code in the identifier's scope (it begins just after the completion of its declarator, 6.2.1p7) runs before a reach of the declaration only through a jump from that scope back to before it: a second reach (6.2.4p6), or a first reach after a jump past it (6.8p3). A `switch` jumps only into its own body, a loop body is a block of its own (6.8.5p5), `longjmp` is outside the model (`docs/TRUST.md`), and `asm goto`, statement expressions and compound literals are refused. Without such a jump, the initialiser, the first place the address can be named (a hoisted `__initv` temporary holds only an address computation, private until the `.init`, 1.4 N8(b)), runs after the drain. With one, or with a direct AST that repeats the `.init` or names `x` first, a peer holding the address can read during the window. A read of a byte some member step writes races with that step, as in C17. For a byte only the prefill writes (padding, a union's bytes beyond its initialised member), the source would match a stale read by ordering the read before `initAgg`, which is one step and journals nothing; **that fails** when the drain is partial and the peer reads two such bytes, one already zero and one still old (old padding a character write, `memcpy` or structure assignment made non-zero), since no single source order gives both. So intake enforces N8's prefill invariant (1.4), which refuses that jump and those AST shapes.
+**The aggregate prefill is drained** (the #281 checkpoint ruling, under decision 44). For every automatic aggregate whose address can escape (the address of it or of any subobject taken by `&`, it or an array subobject of it decaying, or it or a subobject used as an `asm` memory operand, anywhere in the function), the compiled code issues an `mfence` after `Step.initAgg`'s zero prefill and before the initialiser's first step, a C6 lowering obligation, proved in C7; the over-approximation is intended, and narrowing it later is an optimisation that needs its own proof. `mfence` drains the buffer (SDM 11.2.2; 5.2), so the prefill is in memory before any later instruction of the thread, whatever then carries the address to a peer: a store, an external call's arguments, a `retOut`, a volatile store, an environment step. **The window between the prefill's stores and the drain** matters only if a peer already holds the address when the declaration is reached. Within one lifetime of the block, code in the identifier's scope (it begins just after the completion of its declarator, 6.2.1p7) runs before a reach of the declaration only through a jump from that scope back to before it: a second reach (6.2.4p6), or a first reach after a jump past it (6.8p3). A `switch` jumps only into its own body, a loop body is a block of its own (6.8.5p5), `longjmp` is outside the model (`docs/TRUST.md`), and `asm goto`, statement expressions and compound literals are refused. Without such a jump, the initialiser, the first place the address can be named (nothing names it before the `.init`, 1.4 N8(b)), runs after the drain. With one, or with a direct AST that repeats the `.init` or names `x` first, a peer holding the address can read during the window. A read of a byte some member step writes races with that step, as in C17. For a byte only the prefill writes (padding, a union's bytes beyond its initialised member), the source would match a stale read by ordering the read before `initAgg`, which is one step and journals nothing; **that fails** when the drain is partial and the peer reads two such bytes, one already zero and one still old (old padding a character write, `memcpy` or structure assignment made non-zero), since no single source order gives both. So intake enforces N8's prefill invariant (1.4), which refuses that jump and those AST shapes.
 
 **Notes on the compound read-modify-write row.**
 - **The row is chosen by the computation type, not the object's type.**
