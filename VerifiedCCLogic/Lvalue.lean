@@ -38,7 +38,8 @@ as `.conv .pointerToPointer` leaves the value unchanged (`PE.pconv`;
 keeping the same `Ptr` is the model's choice of a converted value that
 meets 6.3.2.3p2 and p7's guarantees) in the cases `castPtr`
 supports. An identity cast (`(unsigned *)p` for `unsigned *p`, kept by
-6.5.4p5 and 6.3p2) is elaborated as `.conv .cast` and is not covered.
+6.5.4p5 and 6.3p2) is elaborated as `.conv .cast` and keeps the value
+too (`ptrVal_cast`, `Pure.lean`: `PE.pcast`, `castSameB`).
 
 This module gives the equations the program proofs rewrite with:
 
@@ -168,7 +169,7 @@ theorem castPtr_aligned {q₀ q : QualType} {b : BlockId} {off : Nat} {blk : Blo
 included, C17 6.3.2.3p1) that the frontend elaborates as
 `.conv .pointerToPointer`: the pointer `castPtr` keeps. An
 identity cast, such as `(unsigned *)p` for `unsigned *p`, is elaborated
-as `.conv .cast` instead, for which `ptrVal` is `none`. -/
+as `.conv .cast` instead (`ptrVal_cast`). -/
 theorem ptrVal_pconv {e : Ast.Expr} {f₁ f₂ : Bool} {rp} {ty : QualType} {cat : ValueCat} {l : SrcPos} {p : Ptr}
     (hp : ptrVal X m e = some p) :
     ptrVal X m (.mk (.conv .pointerToPointer e f₁ f₂ rp) ty cat l) = castPtr X m e.ty.ty ty.ty p := by

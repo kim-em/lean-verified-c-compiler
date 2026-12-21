@@ -375,4 +375,41 @@ theorem emitSim_envEnd {E : ECtx} (hEA : EnvAgree E) (hWF : WaitFrames E)
       exact ⟨_, .halted, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.abort hresp), trivial⟩
     · exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.envBad hbad), trivial⟩
 
+/-! ## Growing the stack: `sub rsp` and the probe -/
+
+section StackGrowth
+variable [Kraken.Labels] [SymbolResolver] {I : Image} {F : Fault → Prop} {Q : MachineState → Prop} {s : MachineData}
+  {Av : DataAccess → Prop}
+  {p : Std.Rco Int64} {next : MachineData → Effects} {jmp : Int64 → MachineData → Effects}
+
+/-- `sub rsp, n` (any resolver): the registers but `rsp` and the vector
+registers are kept. -/
+theorem wp_subRsp' {n : Nat} (hp : I.canExec p)
+    (hn : ∀ d, RegRes s (s.regs.set64 .rsp (s.regs.get64 .rsp - BitVec.ofNat 64 n)) d → d.zmms = s.zmms →
+      WpA I s.dmem Av F Q (next d)) :
+    WpA I s.dmem Av F Q (Directive.interp (i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat n))))) s p next jmp) := by
+  simp only [i64, Directive.interp, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+    MachineData.set, Reg.interp, ConstExpr.interp!]
+  refine wpA_exec hp (hn _ ?_ rfl)
+  simp [RegRes, MachineData.setReg, Reg64s.set, Reg64s.get, Reg.base, Reg.offset, BitVec.drop, BitVec.take]
+
+/-- The stack probe `cmp byte [rsp], 0` (any resolver), its byte
+readable: flags only. -/
+theorem wp_probe' (hp : I.canExec p) {bs : List (BitVec 8)}
+    (hr : readBytes (byte s.dmem) (s.regs.get64 .rsp).toNat 1 = some bs)
+    (hS : NatAv Av (s.regs.get64 .rsp).toNat 1)
+    (hn : ∀ st, WpA I s.dmem Av F Q (next { s with status := st })) :
+    WpA I s.dmem Av F Q (Directive.interp (i64 (w := .W8) (.cmp (.mem (Ad .rsp 0)) (.imm (.int64 0)))) s p next jmp) := by
+  simp only [i64, Directive.interp, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+    MachineData.load, MachineData.set, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
+  refine wpA_exec hp ?_
+  rw [addr_eq _ _, addr_ofNat]
+  refine wpA_read _ _ ?_ ?_ ?_
+  · exact (readBytes_ofNat hr (by decide)).symm ▸ rfl
+  · exact hS.read (by simp) (add_le_of_readBytes (by rw [hr]; rfl))
+  simp only [Width.bytes, Nat.add_zero, loadInt_some hr]
+  exact hn _
+
+end StackGrowth
+
 end VerifiedCC.Proof.Emit

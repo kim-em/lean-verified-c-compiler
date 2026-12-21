@@ -2138,9 +2138,12 @@ private def withGen : ExprNode → Bool → ExprNode
 -- representation access, a type-punned character access written inline,
 -- and a back-cast to a structure stay refused.
 #guard ids? "int f(int *p, int k) { int x = 0; return *(int *)(int *)(void *)(k ? &x : p); }" == some ["slice.expr"]
-#guard ids? "int f(void) { int x = 1; return *(char *)(char *)&x; }" == some ["slice.pun"]
+#guard ids? "struct T { int i; } y; int f(void) { return *(char *)(char *)&y.i; }" == some ["slice.pun"]
+-- (A byte view of an integer variable is in since #361 P1, through an
+-- identity cast too, `Slice.varView`.)
+#guard ids? "int f(void) { int x = 1; return *(char *)(char *)&x; }" == some []
 #guard ids? "int f(int k) { char c = 0; int x = 0; return *(char *)(char *)(k ? &c : (char *)&x); }" == some ["slice.expr"]
-#guard ids? "struct S { int a; }; struct S *g; void f(void) { int x = 0; g = (struct S *)(int *)&x; }" == some ["slice.conv"]
+#guard ids? "struct S { int a; }; struct S *g; void f(void) { int x = 0; g = (struct S *)(int *)&x; }" == some []
 #guard ids? "typedef unsigned char byte; int f(byte *p, int u) { return ((byte *)p)[u]; }" == some []
 #guard ids? "struct s { int a; }; int f(struct s *p) { return ((struct s *)p)->a; }" == some []
 #guard ids? "int f(int **p) { return **(int **)p; }" == some []
@@ -2209,10 +2212,16 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int f(unsigned long n) { int *v[3] = { (int *)n, 0, (int *)0 }; return v[0] == v[1]; }" == some []
 #guard ids? "int f(unsigned long n) { int *v[2] = { [0] = (int *)n, [1] = 0 }; return !v[1]; }" == some []
 #guard ids? "int f(unsigned long n) { int *v[2] = { [1] = (int *)n, [1] = 0, [0] = 0 }; return !v[0]; }" == some []
--- Element-access spellings outside `goodPun`'s forms stay refused.
-#guard ids? "int f(unsigned long n) { return *((int *)n + 1 + 1); }" == some ["slice.pun"]
-#guard ids? "int f(int k, int *p, unsigned long n) { return *(k ? p : (int *)n); }" == some ["slice.pun"]
-#guard ids? "int f(unsigned long n) { return *&*(int *)n; }" == some ["slice.pun"]
+-- Byte element-access spellings outside `goodPun`'s forms stay refused:
+-- a conditional. Since #361 P1 any pointer arithmetic and `&*` in the
+-- chain are among its forms (`Slice.punBase`), and an access wider than a
+-- byte is admitted in any form (`Slice.wideChunk`).
+#guard ids? "unsigned char f(int k, unsigned char *p, unsigned long n) { return *(k ? p : (unsigned char *)n); }" == some ["slice.pun"]
+#guard ids? "unsigned char f(unsigned long n) { return *((unsigned char *)n + 1 + 1); }" == some []
+#guard ids? "unsigned char f(unsigned long n) { return *&*(unsigned char *)n; }" == some []
+#guard ids? "int f(unsigned long n) { return *((int *)n + 1 + 1); }" == some []
+#guard ids? "int f(int k, int *p, unsigned long n) { return *(k ? p : (int *)n); }" == some []
+#guard ids? "int f(unsigned long n) { return *&*(int *)n; }" == some []
 -- The integer spellings of the recorded byte-value gaps are admitted
 -- (docs/C-SEMANTICS.md, `c17-143`, `c17-144`, `c17-147`).
 #guard ids? "unsigned char f(void) { int x = 1; int *p = &x; unsigned char c; __builtin_memcpy(&c, (unsigned char *)(unsigned long)&p, 1); return c; }" == some []
@@ -2229,8 +2238,8 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int f(void) { static int x = 7; unsigned long t = (unsigned long)&x; return t != 0; }" == some []
 #guard ids? "static int x = 7; int f(void) { unsigned long t = (unsigned long)&x; return t != 0; }" == some []
 -- A conversion to a structure pointer of a conversion from an integer
--- stays `checkBackCast`'s refusal (`directBase` is not widened).
-#guard ids? "struct S { int a; }; struct S *f(unsigned long n) { return (struct S *)(int *)n; }" == some ["slice.conv"]
+-- is in since P2 of #361 (`checkBackCast` removed): no access follows it.
+#guard ids? "struct S { int a; }; struct S *f(unsigned long n) { return (struct S *)(int *)n; }" == some []
 -- A conversion to `_Bool` stays `toBool`'s, and function pointers stay
 -- out, both ways.
 #guard ids? "_Bool f(int *p) { return (_Bool)p; }" == some []
@@ -2251,8 +2260,14 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)p; return (((struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun"]
 #guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(int k) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)p; return ((k ? p : (struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun", "slice.pun"]
 #guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; return (p->c = 1) + (q->i = 2); }" == some []
-#guard ids? "struct S { int a; } s; int f(unsigned long n) { return ((struct S *)n)->a; }" == some ["slice.pun"]
-#guard ids? "struct S { int a; } s; int f(unsigned long n) { return (&((struct S *)n)->a)[0]; }" == some ["slice.pun", "slice.pun"]
+#guard ids? "struct S { unsigned char a; } s; unsigned char f(unsigned long n) { return ((struct S *)n)->a; }" == some ["slice.pun"]
+#guard ids? "struct S { unsigned char a; } s; unsigned char f(unsigned long n) { return (&((struct S *)n)->a)[0]; }" == some ["slice.pun", "slice.pun"]
+-- An access wider than a byte is admitted (`Slice.wideChunk`, #361 P1).
+#guard ids? "struct S { int a; } s; int f(unsigned long n) { return ((struct S *)n)->a; }" == some []
+#guard ids? "struct S { int a; } s; int f(unsigned long n) { return (&((struct S *)n)->a)[0]; }" == some []
+-- Not only integer chunks: a pointer and a `double` member.
+#guard ids? "struct S { int a; int *p; } s; int f(void *v) { return ((struct S *)v)->p != 0; }" == some []
+#guard ids? "struct S { int a; double d; } s; double f(void *v) { return ((struct S *)v)->d; }" == some []
 #guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct B *q = v; unsigned long n = (unsigned long)v; return (*&((struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun", "slice.pun"]
 #guard ids? "int f(unsigned long n) { return *(int *)n + ((unsigned char *)n)[1] + *((int *)n + 1); }" == some []
 -- Where the conditional's arms are classified differently and a
@@ -2269,9 +2284,23 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; static union U { struct A a; struct B b; } u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)&p->c; return (*(unsigned char *)n = 1) + (q->i = 2); }" == some []
 #guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; static union U { struct A a; struct B b; } u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned char *r = &p->c; return (*r = 1) + (q->i = 2); }" == some []
 #guard ids? "struct A { long x; }; struct B { long long y; }; static union U { struct A a; struct B b; } u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)&p->x; return (*(long *)n = 1) + (q->y = 2); }" == some []
-#guard ids? "union U { int i; unsigned u; } g; int f(void) { return ((union U *)(unsigned long)&g)->i + (g.u = 1); }" == some ["slice.pun", "slice.union-unseq"]
+#guard ids? "union U { int i; unsigned u; } g; int f(void) { return ((union U *)(unsigned long)&g)->i + (g.u = 1); }" == some ["slice.union-unseq"]
 #guard ids? "union U { int i; unsigned u; } g; int f(void) { return *(int *)(unsigned long)&g + (g.u = 1); }" == some ["slice.union-unseq"]
-#guard ids? "struct S { int a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some ["slice.pun"]
+#guard ids? "struct S { int a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some []
+#guard ids? "struct S { unsigned char a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some ["slice.pun"]
+-- docs/C-SEMANTICS.md `c17-144` (ledger 104 a): a read wider than a byte
+-- of a pointer object after its pointee dies is admitted written inline
+-- (#361 P1, `Slice.wideChunk`) as through an `unsigned *` held in a
+-- variable (the same touch and value); the inline byte read stays
+-- refused (`Slice.varView` takes integer variables only).
+#guard ids? "static int *p; unsigned f(void) { { int x; p = &x; } return *(unsigned *)(void *)&p; }" == some []
+#guard ids? "static int *p; unsigned f(void) { unsigned *q = (unsigned *)(void *)&p; { int x; p = &x; } return *q; }" == some []
+#guard ids? "static int *p; int f(void) { { int x; p = &x; } return ((unsigned char *)&p)[0] != 0; }" == some ["slice.pun"]
+-- A bit-field in a one-byte storage unit through a type-changing cast
+-- stays refused: bit-fields are outside the slice (`ExprNode.forbidden?`),
+-- and `bfTouch` never reads the representation classification.
+#guard ids? "struct B { unsigned char b : 1; }; int f(unsigned long n) { return ((struct B *)n)->b; }" == some ["slice.expr"]
+#guard ids? "struct B { unsigned b : 1; }; int f(unsigned long n) { return ((struct B *)n)->b; }" == some ["slice.expr"]
 -- A one-byte member of a visible union against an overlapping store, and
 -- a disjoint byte-member control (the byte is a declared member, not a
 -- representation access, 6.2.5p20).
@@ -2405,12 +2434,35 @@ theorem identity_cast_int :
 
 /-- An integer-to-pointer conversion is a type-changing conversion for
 `slice.pun` (`tcIn`) and a base of an element access it admits
-(`punBase`), but not one of `checkBackCast`'s recognised forms
-(`directBase`): `((struct s *)n)->a` and `(struct s *)(int *)n` are
-refused, `*(int *)n` is not (#440 PR 3b). -/
+(`punBase`): `*(int *)n` is in (#440 PR 3b), and a byte member through
+`(struct s *)n` stays refused (`slice.pun`, `.base` mode). -/
 theorem intToPtr_pun :
-    (tcIn (ex (.conv .intToPointer i0 false false []) ipQ), punBase (ex (.conv .intToPointer i0 false false []) ipQ),
-      directBase (ex (.conv .intToPointer i0 false false []) ipQ)) = (true, true, false) := by
+    (tcIn (ex (.conv .intToPointer i0 false false []) ipQ), punBase (ex (.conv .intToPointer i0 false false []) ipQ)) =
+      (true, true) := by
+  decide
+
+private def ucQ : QualType := .mk (.int .uchar) {} none
+private def ucpQ : QualType := .mk (.pointer ucQ) {} none
+private def sQ : QualType := .mk (.composite 0) {} none
+/-- `(unsigned char *)n`, a byte pointer converted from an integer. -/
+private def ucN : Expr := ex (.conv .intToPointer i0 false false []) ucpQ
+/-- `(unsigned char *)&v` for a variable `v` of type `q`. -/
+private def ucView (q : QualType) : Expr :=
+  ex (.conv .pointerToPointer (ex (.addrOf (.mk (.var (.local "x")) q .lvalue (at_ "t.c"))) (.mk (.pointer q) {} none))
+    false false []) ucpQ
+
+/-- #361 P1's recognised forms: `punBase` follows pointer arithmetic and
+`&*` (`(unsigned char *)n + 1`, `&*(unsigned char *)n`); `varView` takes
+the address of a variable of a scalar type, through a conversion and
+pointer arithmetic, but not of a structure or a pointer (`c17-144`'s
+inline byte read stays out); `wideChunk` holds of an
+access wider than a byte only, not of a byte or a structure. -/
+theorem pun_p1_forms :
+    punBase (ex (.ptrAdd ucN i0 1 false) ucpQ) = true ∧
+      punBase (ex (.addrOf (ex (.deref ucN false) ucQ)) ucpQ) = true ∧
+      varView (ucView uQ) = true ∧ varView (ex (.ptrAdd (ucView uQ) i0 1 false) ucpQ) = true ∧
+      varView (ucView sQ) = false ∧ varView (ucView ucpQ) = false ∧
+      wideChunk uQ = true ∧ wideChunk ucQ = false ∧ wideChunk sQ = false := by
   decide
 
 private def longQ : QualType := .mk (.int .long) {} none
@@ -2775,16 +2827,99 @@ theorem range_float_op_rejected : True := by
 #guard idsAt? true "double f(double *p, int i) { double a[3] = {1.0, 2.0, 3.0}; p[i] = a[1]; return *p; }" == some []
 #guard idsAt? true "int f(double *p, double *q) { return (int)(q - p) + (p < q); }" == some []
 #guard idsAt? true "double f(void) { double m[2][2]; double (*r)[2] = m; r[1][0] = 1.0; return m[1][0]; }" == some []
--- Not yet: a qualified floating pointee or element (#870), `long double`.
-#guard (idsAt? true "int f(const double *p) { return 0; }").map (·.contains "slice.type") == some true
-#guard (idsAt? true "const double a[2] = {1.0, 2.0}; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+-- Since #870 a floating pointee, element or scalar with the slice's
+-- qualifiers (`sliceQuals`: `const`, `restrict`) is in the floats slice.
+#guard idsAt? true "int f(const double *p) { return 0; }" == some []
+#guard idsAt? true "const double a[2] = {1.0, 2.0}; int f(void) { return 0; }" == some []
+#guard idsAt? true "int f(const float *p) { return 0; }" == some []
+#guard idsAt? true "const float a[2] = {1.0f, 2.0f}; int f(void) { return 0; }" == some []
+#guard idsAt? true "double f(const double *p, int n) { double s = 0.0; for (int i = 0; i < n; i++) s += p[i]; return s; }" == some []
+#guard idsAt? true "double f(const double x) { const double y = x * 2.0; return y; }" == some []
+#guard idsAt? true "float f(const float *restrict p) { return *p; }" == some []
+#guard idsAt? true "static const double t[2] = {0.5, -0.5}; double f(int i) { return t[i]; }" == some []
+-- A `const` member stays refused at every member type (`Slice.memberOk`,
+-- docs/design/SLICES.md, *Writability*), a floating one included.
+#guard idsAt? true "struct A { const double p; char c; }; double f(struct A *a) { return a->p; }" == some ["slice.member"]
+-- A floating member read through a pointer to a `const` structure.
+#guard idsAt? true "struct A { double p; char c; }; double f(const struct A *a) { return a->p; }" == some []
+#guard idsAt? true "const double *f(double *p) { return p; }" == some []
+-- Still refused: `volatile` floating types (#1004), an aligned floating
+-- typedef, and `long double`.
 #guard (idsAt? true "int f(long double *p) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "long double a[2]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
--- Each format on its own: a qualified `float` pointee or element, and a
--- zero-length innermost dimension (GNU C), of either.
-#guard (idsAt? true "int f(const float *p) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "int f(volatile double *p) { return 0; }").map (·.contains "slice.type") == some true
-#guard (idsAt? true "const float a[2] = {1.0f, 2.0f}; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "double f(void) { volatile double x = 1.0; return x; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "volatile float a[2]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+-- The scalar `float` arm on its own (Codex #1016 round 6).
+#guard (idsAt? true "float f(void) { volatile float x = 1.0f; return x; }").map (·.contains "slice.type") == some true
+-- A store through a `const` floating lvalue is a constraint violation the
+-- frontend reports (C17 6.3.2.1p1, 6.5.16p2), whatever the pointee's
+-- object; through a plain one it elaborates (Codex #1016 round 6).
+#guard (elab? "void f(const double *p) { *p = 1.0; }").isNone
+#guard (elab? "void f(const float *p) { p[0] = 1.0f; }").isNone
+#guard (elab? "void f(double *p) { *p = 1.0; }").isSome
+#guard (idsAt? true "int f(const volatile double *p) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "typedef double ad __attribute__((aligned(16))); ad x; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+-- Each of the four type messages names the GNU type-alignment
+-- restriction, the cause of these refusals, for an aligned typedef and
+-- for an alignment at a pointer declarator: an object of the type
+-- (`checkObjTy`, whose message also lists the structures and their
+-- arrays) and a pointer to it as a parameter's type (`checkTy`), each
+-- checker at both flags.
+#guard ["typedef double ad __attribute__((aligned(16))); ad x; int f(void) { return 0; }",
+    "typedef double ad __attribute__((aligned(16))); int f(ad *p) { return p != 0; }",
+    "double * __attribute__((aligned(16))) q; int f(void) { return 0; }",
+    "int f(double * __attribute__((aligned(16))) *p) { return p != 0; }"].all fun src =>
+  [true, false].all fun fl => match elab? src with
+    | some p => let rs := (checkAt fl p).toList.filter (·.id == "slice.type")
+        !rs.isEmpty && rs.all (·.message.endsWith "not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator)")
+    | none => false
+#guard [true, false].all fun fl =>
+  match elab? "typedef double ad __attribute__((aligned(16))); int f(ad *p) { ad *q = p; return q != 0; }" with
+  | some p => let ms := ((checkAt fl p).toList.filter (·.id == "slice.type")).map (·.message)
+      ms.any (·.contains "one-dimensional arrays of them") && ms.any (!·.contains "one-dimensional arrays of them")
+  | none => false
+-- An aligned structure type (the attribute on its tag, kept in its
+-- layout) and an aligned typedef of the natural alignment (dropped) are
+-- in the slice: the clause names only the realignments kept in the
+-- qualifiers (Codex #1016 round 5).
+#guard idsAt? true "struct S { long x[2]; } __attribute__((aligned(16))); struct S a; int f(struct S *p) { return p == &a; }" == some []
+#guard idsAt? false "struct S { long x[2]; } __attribute__((aligned(16))); struct S a; int f(struct S *p) { return p == &a; }" == some []
+#guard idsAt? true "typedef double D __attribute__((aligned(8))); const D a[2]; int f(void) { return 0; }" == some []
+-- Each checker on its own (Codex #1016 round 5), for each spelling: an
+-- aligned typedef's `double`, a pointer to it, and a pointer realigned at
+-- its declarator, at both flags. `checkTy` refuses each with its message
+-- (no structures), `checkObjTy` with its own (structures and their
+-- arrays), both with the alignment clause.
+#guard [QualType.mk (.float .double) { align := 16 } none,
+    .mk (.pointer (.mk (.float .double) { align := 16 } none)) {} none,
+    .mk (.pointer dblQ) { align := 16 } none].all fun q => [true, false].all fun fl =>
+  let t := (checkTy (at_ "t.c") "x" q fl).rejections.toList.map (·.message)
+  let o := (checkObjTy (at_ "t.c") "x" q fl).rejections.toList.map (·.message)
+  !t.isEmpty && !o.isEmpty &&
+    (t ++ o).all (·.endsWith "not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator)") &&
+    t.all (!·.contains "one-dimensional arrays of them") && o.all (·.contains "one-dimensional arrays of them")
+-- Off the floats slice, qualified floating arrays and pointees are
+-- storage and addresses as the unqualified ones are (#869's Q1), and a
+-- floating element's designator is refused even under `&`.
+#guard idsAt? false "const double *f(void) { static const double a[2]; return a + 1; }" == some []
+-- and `Typed` admits them too (Codex #1016 round 5).
+#guard (elab? "const double *f(void) { static const double a[2]; return a + 1; }").map
+  (VerifiedCC.Frontend.Typed.checkAt false) == some true
+#guard (elab? "static const double a[2][3]; int f(void) { const double (*p)[3] = a; return p + 1 != a; }").map
+  (VerifiedCC.Frontend.Typed.checkAt false) == some true
+#guard idsAt? false "const double *f(void) { static const double a[2]; return &a[1]; }" == some ["slice.type"]
+-- `&*p` of a pointer to `const double`, null included (C17 6.5.3.2p3).
+#guard idsAt? true "const double *f(const double *p) { return &*p; } const double *g(void) { return f(0); }" == some []
+-- Rows of a qualified floating array (Codex #1016 round 3): the decay to
+-- `const double (*)[3]` and row arithmetic are admitted at either flag; an
+-- element read needs the floats slice (C17 6.3.2.1p3, 6.7.6.2p3).
+#guard idsAt? false "static const double a[2][3]; int f(void) { const double (*p)[3] = a; return p + 1 != a; }" == some []
+#guard idsAt? true "static const double a[2][3]; int f(void) { const double (*p)[3] = a; return p + 1 != a; }" == some []
+#guard idsAt? true "static const double a[2][3]; double f(void) { const double (*p)[3] = a; return p[1][2]; }" == some []
+#guard idsAt? false "static const double a[2][3]; int f(void) { const double (*p)[3] = a; (void)p[1][2]; return 0; }" == some ["slice.type"]
+#guard idsAt? true "static const double a[2][3]; int f(void) { const double (*p)[3] = a; (void)p[1][2]; return 0; }" == some []
+-- A zero-length innermost dimension (GNU C), of either format.
 #guard (idsAt? true "float a[2][0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "double a[2][0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "float a[0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
@@ -2826,7 +2961,7 @@ theorem range_float_op_rejected : True := by
   let bad (d : Diagnostic) := d.severity == .error && d.id == "unsupported.pragma"
   ds.any bad || ds'.any bad
 #guard idsAt? true "int f(double *p) { return 0; }" == some []
-#guard idsAt? true "const double c = 2.0; double f(void) { return c; }" == some ["slice.type", "slice.type"]
+#guard idsAt? true "const double c = 2.0; double f(void) { return c; }" == some []
 #guard idsAt? true "double f(double x) { return __builtin_fabs(x); }" == some ["slice.expr"]
 -- `fabsf` and `fabsl` are the same node at `float` and `long double`
 -- (lean-c-frontend#230), refused as `fabs` is (`slice.expr`,
@@ -3016,15 +3151,18 @@ theorem float_unit_rejected :
 
 /-- **Pointers to floating types** (#869): `double *`, `float **` and
 `double (*)[3]` are slice types (`QualType.elem?`'s floating case);
-`long double *` and `const double *` are not. -/
+and since #870 `const double *`; `long double *` and `volatile double *`
+are not. -/
 theorem flt_ptr_slice :
     (VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer dblQ) {} none),
       VerifiedCC.Frontend.Slice.QualType.slice?
         (.mk (.pointer (.mk (.pointer (.mk (.float .float) {} none)) {} none)) {} none),
       VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.array dblQ (.fixed 3)) {} none)) {} none),
       VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .longDouble) {} none)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { const := true } none)) {} none)) =
-      (some (.ptr (.flt .double)), some (.ptr (.ptr (.flt .float))), some (.ptr (.arr (.flt .double) 3)), none, none) := by
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { const := true } none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { volatile := true } none)) {} none)) =
+      (some (.ptr (.flt .double)), some (.ptr (.ptr (.flt .float))), some (.ptr (.arr (.flt .double) 3)), none,
+        some (.ptr (.flt .double)), none) := by
   decide
 
 /-- **Arrays of floating types** (#869): `double [2]` and `float [2][3]`
@@ -3038,6 +3176,42 @@ theorem flt_array_object :
       VerifiedCC.Frontend.Slice.QualType.object? (.mk (.array (.mk (.float .longDouble) {} none) (.fixed 2)) {} none)) =
       (some (.flt .double, 2), some (.flt .float, 6), none, none) := by
   decide
+
+/-- **Qualified floating types** (#870): a floating scalar, element or
+pointee with the slice's qualifiers (`sliceQuals`: `const`, `restrict`)
+is in the floats slice, its kind and element type those of the
+unqualified type; `volatile` (#1004) and an alignment of an aligned
+typedef are not. -/
+theorem flt_quals_slice :
+    (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .double) { const := true } none) == some .double &&
+      VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .float) { const := true, restrict := true } none) == some .float &&
+      (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .double) { volatile := true } none)).isNone &&
+      (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .float) { volatile := true } none)).isNone &&
+      (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .double) { align := 16 } none)).isNone &&
+      (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .float) { const := true, align := 16 } none)).isNone) = true ∧
+    (VerifiedCC.Frontend.Slice.QualType.object?
+        (.mk (.array (.mk (.float .double) { const := true } none) (.fixed 2)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.object?
+        (.mk (.array (.mk (.float .float) { volatile := true } none) (.fixed 2)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.object?
+        (.mk (.array (.mk (.float .double) { volatile := true } none) (.fixed 2)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .float) { const := true } none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .float) { volatile := true } none)) {} none)) =
+      (some (.flt .double, 2), none, none, some (.ptr (.flt .float)), none) ∧
+    (VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { const := true } none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { align := 16 } none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .float) { align := 16 } none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.object?
+        (.mk (.array (.mk (.float .double) { align := 16 } none) (.fixed 2)) {} none)) =
+      (some (.ptr (.flt .double)), none, none, none) ∧
+    (VerifiedCC.Frontend.Slice.QualType.object?
+        (.mk (.array (.mk (.float .float) { const := true } none) (.fixed 3)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.object?
+        (.mk (.array (.mk (.array (.mk (.float .double) { const := true } none) (.fixed 3)) {} none) (.fixed 2)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.object?
+        (.mk (.array (.mk (.float .float) { align := 16 } none) (.fixed 2)) {} none)) =
+      (some (.flt .float, 3), some (.flt .double, 6), none) := by
+  exact ⟨by decide, by decide, by decide, by decide⟩
 
 /-- An array object of a floating type (a global or a standalone local,
 whose alignment `checkAlign` checks) has its element's alignment, or 16

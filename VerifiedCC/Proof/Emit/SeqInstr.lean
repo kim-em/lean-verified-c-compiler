@@ -64,19 +64,6 @@ theorem mem_scratchRegs_of {rs : List Reg64} (h : ∀ r ∈ rs, r = .rax ∨ r =
   intro r hr
   rcases h r hr with rfl | rfl | rfl | rfl | rfl <;> simp [scratchRegs]
 
-/-- The last step of most instructions: some code leaves `x` in `rax`,
-changing only scratch registers; then `c.stV dst .rax`. -/
-theorem seq_then_stV {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : FCtx} {pre : Code}
-    {dst : Mx.VReg} {x : BitVec 64} (hS : Spans I pc (sized (pre ++ c.stV dst .rax)))
-    (hpre : ∀ {Q' : MachineData → Prop}, Spans I pc (sized pre) →
-      (∀ m, RegEffect s m scratchRegs → m.regs.get64 .rax = x → Q' m) → SeqWp I F Q' pc (sized pre) s)
-    (hd : HomeWritable c I s dst) (hQ : ∀ e, InstrPost c s e dst x → Q e) :
-    SeqWp I F Q pc (sized (pre ++ c.stV dst .rax)) s :=
-  seq_then (P := fun m => RegEffect s m scratchRegs ∧ m.regs.get64 .rax = x) hS
-    (fun hS1 hk => hpre hS1 fun m h1 h2 => hk m ⟨h1, h2⟩)
-    fun m ⟨hm, hmx⟩ hS2 => seq_stV hS2 (by decide) (hd.keep hm (rsp_not_mem (fun _ h => h))) fun e he =>
-      hQ e ⟨m, hm, hmx ▸ he⟩
-
 /-! ### The instructions -/
 
 section Instrs

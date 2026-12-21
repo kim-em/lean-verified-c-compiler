@@ -8,10 +8,10 @@ import VerifiedCC.C.SemTestsStructAbi
 /-!
 # Regression tests of the C semantics: a pointer's fragment copied by structure assignment
 
-Definitions-only tests that pin two cases less defined than C17, reached
-by a structure assignment (`Red.loadAgg`, then `Red.assignAgg`) where
-`SemTestsLostFrag` reaches them by `__builtin_memcpy` (docs/C-SEMANTICS.md,
-*Pointers through bytes*, `c17-143` and `c17-144`; issue #514). A whole
+Definitions-only tests of two cases reached by a structure assignment
+(`Red.loadAgg`, then `Red.assignAgg`) where `SemTestsLostFrag` reaches
+them by `__builtin_memcpy` (docs/C-SEMANTICS.md, *Pointers through
+bytes*, `c17-143` and `c17-144`; issue #514). A whole
 read of a structure gives its abstract bytes, so a structure member that
 overlays a pointer in a union is copied as the pointer's fragments, not
 as integer bytes, and the copy's member reads as `SemTestsLostFrag`'s
@@ -27,22 +27,27 @@ char c; }`), holding the eight fragments of `&local`; block 1, there
   out.c == before;`, the whole read of `u.b` while `local` lives gives
   `p`'s fragment 0, and the assignment stores it into `out`, giving
   `SemTestsLostFrag.lfCopied`. After the inner block's exit that is
-  `lfDead`, where the read of `out.c` gives `undef` and nothing else
-  (`SemTestsLostFrag.lost_frag_dead`), so the comparison is undefined,
-  where C17 gives 1 (6.2.6.1p4, 6.5.16.1p2).
+  `lfDead`, where the read of `out.c` gives `0x34`, the byte `before`
+  read, and nothing else (`SemTestsLostFrag.lost_frag_dead`), so the
+  comparison gives 1, as in C17 (6.2.6.1p4, 6.5.16.1p2).
 * `agg_frag_copy_dead` (`c17-144`, a copy out after the pointee dies):
   in `{ int local = 0; u.p = &local; } out = u.b; return out.c + 1 == 0;`,
   the same copy made once `local` is dead (`SemTestsLostFrag.ownDead`)
   stores the dead fragment into `out`, giving
-  `SemTestsLostFrag.ownCopied`, where the read of `out.c` gives `undef`
-  (`SemTestsLostFrag.own_copy_dead`), where C17 gives an unspecified
-  byte (6.2.4p2, 6.2.6.1p5). Issue #514's reproducer copies a four-byte
-  `struct D { unsigned n; }`, whose wider load gives a `mixed` value
-  (`SemTestsLostFrag.wide_dead`); the one-byte structure here reuses the
-  character read's fixtures.
+  `SemTestsLostFrag.ownCopied`, where the read of `out.c` gives `0x34`,
+  the byte of `local`'s address (`SemTestsLostFrag.own_copy_dead`), one
+  of the unspecified bytes C17 allows (6.2.4p2, 6.2.6.1p5). Issue #514's
+  reproducer copies a four-byte `struct D { unsigned n; }` after the
+  death, whose wider load decodes its bytes as `SemTestsLostFrag.wide_dead`
+  shows for a copy made while the pointee lived (no test here builds that
+  load); the one-byte structure here reuses the character read's fixtures.
 
-These pin today's behaviour; they fail, and are replaced by tests of the
-defined reads, when C2 of #267's indeterminate-read fix lands
+Each theorem builds the copy's two evaluated steps (`copy_steps`) and
+then constrains every scalar read of the destination byte; the
+constraint alone is conditional, and the read's existence is
+`SemTestsLostFrag`'s (`lost_frag_dead`, `own_copy_dead`).
+
+The reads are defined by C2 of #267's indeterminate-read fix
 (docs/design/CHOICE-ORACLE.md, section 9).
 -/
 
@@ -131,27 +136,27 @@ theorem copy_steps (m : Mem) (hp : m.blocks 0 = some pBlk) (hs : m.blocks 1 = so
 /-- **The first copy of a fragment byte** (`c17-143`): `out = u.b` while
 `local` lives reads `p`'s fragment 0 and stores it into `out`, giving
 `lfCopied`, `lost_frag_copy`'s memory, whose scope exit gives `lfDead`,
-where the read of `out.c` gives `undef` and nothing else
-(`lost_frag_dead`). This flips when C2 of #267's indeterminate-read fix
-lands. -/
+where the read of `out.c` gives `0x34`, with the read of `out` as its
+footprint, and nothing else (`lost_frag_dead`). The fixture's scope
+exit (`lfDead`) also ends `u`'s block, a simplification: the example's
+`u` outlives `local`, and the read concerns only `out`. -/
 theorem agg_frag_copy :
     Red X readUB lfMem (.val (.agg [.frag (.blk 2 0) 0]) readFp) lfMem ∧
       Red X (assignR [.frag (.blk 2 0) 0]) lfMem
         (.val (.agg [.frag (.blk 2 0) 0]) ([] ++ readFp ++ aggBitWrites 1 0 1 ++ aggTouches true 1 0 1)) lfCopied ∧
       lfDead = lfCopied.freeAll innerBlocks ∧
-      ∀ r m', Red ctxA loadR lfDead r m' → ∃ fp, r = .val .undef fp :=
+      ∀ r m', Red ctxA loadR lfDead r m' → m' = lfDead ∧ r = .val (.int 0x34) [savedTouch] :=
   ⟨(copy_steps lfMem rfl rfl).1, (copy_steps lfMem rfl rfl).2, rfl, lost_frag_dead.2⟩
 
 /-- **A copy out after the pointee dies** (`c17-144`): `out = u.b` once
 `local` is dead reads `p`'s dead fragment 0 and stores it into `out`,
-giving `ownCopied`, where the read of `out.c` gives `undef` and nothing
-else (`own_copy_dead`). This flips when C2 of #267's indeterminate-read
-fix lands. -/
+giving `ownCopied`, where the read of `out.c` gives `0x34`, the byte of
+`local`'s address, and nothing else (`own_copy_dead`). -/
 theorem agg_frag_copy_dead :
     Red X readUB ownDead (.val (.agg [.frag (.blk 2 0) 0]) readFp) ownDead ∧
       Red X (assignR [.frag (.blk 2 0) 0]) ownDead
         (.val (.agg [.frag (.blk 2 0) 0]) ([] ++ readFp ++ aggBitWrites 1 0 1 ++ aggTouches true 1 0 1)) ownCopied ∧
-      ∀ r m', Red ctxA loadR ownCopied r m' → ∃ fp, r = .val .undef fp :=
+      ∀ r m', Red ctxA loadR ownCopied r m' → m' = ownCopied ∧ ∃ fp, r = .val (.int 0x34) fp :=
   ⟨(copy_steps ownDead rfl rfl).1, (copy_steps ownDead rfl rfl).2, own_copy_dead.2.2.2.2⟩
 
 end VerifiedCC.C.SemTestsLostFragAgg

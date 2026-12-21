@@ -1121,6 +1121,10 @@ theorem revealMore_placed {m m₁ : Mem} (hp : ∀ b blk, m.blocks b = some blk 
     cases hr with
     | known => exact ih hp
     | fresh hb _ ha => exact absurd ha (hp _ _ hb)
+  | dead hr _ ih =>
+    cases hr with
+    | fresh hb _ ha _ => exact absurd ha (hp _ _ hb)
+    | _ => exact ih hp
 
 theorem mcVolHi_placed : ∀ b blk, mcVolHi.blocks b = some blk → blk.addr ≠ none := by
   intro b blk h

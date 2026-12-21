@@ -140,18 +140,23 @@ theorem funBack_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') : FunBac
   | addr => exact .refl _
   | amb hr => exact funBack_reveal hr
 
+theorem funBack_revealDead {m m' : Mem} {p} (h : RevealDead m p m') : FunBack m m' := by
+  cases h with
+  | fresh hb => exact funBack_update_of hb (by rfl)
+  | _ => exact .refl _
+
 theorem funBack_exposeFrags {m m' : Mem} {bs} (h : ExposeFrags m bs m') : FunBack m m' := by
   induction h with
   | nil => exact .refl _
   | fragLive _ h _ ih => exact (funBack_ptrToInt h).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ h _ ih => exact (funBack_revealDead h).trans ih
   | other _ _ ih => exact ih
 
 theorem funBack_revealFrags {m m' : Mem} {bs} (h : RevealFrags m bs m') : FunBack m m' := by
   induction h with
   | nil => exact .refl _
   | fragLive _ h _ ih => exact (funBack_revealPtr h).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ h _ ih => exact (funBack_revealDead h).trans ih
   | other _ _ ih => exact ih
 
 theorem funBack_exposeClosure {roots} {m m' : Mem} (h : ExposeClosure roots m m') : FunBack m m' := by
@@ -244,6 +249,12 @@ theorem funBack_vaListGet {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {o
   | mk _ _ h₁ h₂ h₃ =>
     exact (funBack_commit _ _ _).trans ((funBack_decode h₁).trans ((funBack_vaPtrField h₂).trans (funBack_vaPtrField h₃)))
 
+theorem funBack_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat} {ovf reg : Ptr}
+    (h : VaListGetFp m p b off m' fo ovf reg) : FunBack m m' := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ =>
+    exact (funBack_commit _ _ _).trans ((funBack_decode h₁).trans ((funBack_vaPtrField h₂).trans (funBack_vaPtrField h₃)))
+
 theorem funBack_vaInstall (R O : BlockId) :
     ∀ (lay : List VaSlot) (m : Mem), FunBack m (m.vaInstall R O lay)
   | [], m => .refl m
@@ -293,6 +304,10 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
     exact (funBack_vaListGet hg).trans ((funBack_commitAdd _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
   | vaArgOvf _ _ hg _ _ _ _ _ hl =>
     exact (funBack_vaListGet hg).trans ((funBack_commit _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
+  | vaArgSse _ _ hg _ _ hl =>
+    exact (funBack_vaListGetFp hg).trans ((funBack_commitAdd _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
+  | vaArgSseOvf _ _ hg _ _ hl =>
+    exact (funBack_vaListGetFp hg).trans ((funBack_commit _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact (funBack_loadV hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
   | fincDec _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)
@@ -465,6 +480,7 @@ theorem funBack_revealMore {m m' : Mem} (h : RevealMore m m') : FunBack m m' := 
   induction h with
   | refl => exact .refl _
   | step hr _ ih => exact (funBack_reveal hr).trans ih
+  | dead hr _ ih => exact (funBack_revealDead hr).trans ih
 
 theorem funBack_asmKill (rs : List AsmRegion) (m : Mem) : FunBack m (asmKill rs m) := by
   intro b blk' hb hf
