@@ -3893,8 +3893,9 @@ def sizeMayAlias : Option Nat → Option Nat → Bool
 /-- The class of an access of type `t` for the effective type rule
 (6.5p7), coarser than compatibility (6.2.7p1), so that two types of
 different classes are never compatible, nor qualified versions, nor
-signed and unsigned versions, of each other: the integer types (but the
-character types and `_Bool`) by their size, all pointer types, `float`,
+signed and unsigned versions, of each other: the integer kinds `short`
+to `unsigned __int128` by their size (not the character types, `_Bool`,
+an enumerated type or a bit-field's kind), all pointer types, `float`,
 `double`. None for every other type, a character type among them, which
 may access any object (6.5p7). -/
 def accessClass (t : QualType) : Option String :=
@@ -3916,11 +3917,13 @@ a variable and the classes differ. A variable's effective type is its
 declared type (6.5p6), the type of the access naming it, so an access to
 its stored value of a type of another class, none of the types 6.5p7
 allows (a type compatible with it, or a qualified or a signed or
-unsigned version of one, or a character type; a variable that is no
-structure or union has no member a structure or union access could
-reach it through), is undefined. Not for a part of a variable: a union
-member's object may be accessed through the type of another member
-(6.5.2.3p3). -/
+unsigned version of one, or a character type; and the aggregate or
+union access types 6.5p7 also allows have no class here), is undefined.
+A member access never names a variable itself: after a store to `u.l`,
+reading `u.d` reinterprets the stored bytes (6.5.2.3p3), so a member's
+type is not the bytes' effective type. A variable named itself may
+still be kept apart from a member access of another class, as in
+SQLite's `pMem->u.r` against `ix`. -/
 def typeMayAlias : Option (Bool × String) → Option (Bool × String) → Bool
   | some (x, k), some (y, l) => k == l || !(x || y)
   | _, _ => true
@@ -3929,8 +3932,9 @@ def typeMayAlias : Option (Bool × String) → Option (Bool × String) → Bool
 syntax shows one, with whether it is an automatic object whose address,
 or any part's, the function never takes, by `&` or an array's decay, which
 no pointer reaches), its size
-(`accessSize`), and whether it names a variable itself with its class
-(`typeMayAlias`). -/
+(`accessSize`), and, for a type with a class, whether it names a
+variable itself with that class (`accessClass`; compared by
+`typeMayAlias`). -/
 abbrev Access := Option (Bool × String) × Option Nat × Option (Bool × String)
 
 /-- The access of lvalue `e`; `addr` lists the automatic objects whose
