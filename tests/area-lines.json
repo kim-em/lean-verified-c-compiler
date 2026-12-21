@@ -208,7 +208,7 @@
   ]
  },
  "scripts/dep_pins.py": {
-  "digest": "eee55bdc752e9568f113a0aef7aa2c208728fbeb1c15e46bc984023f91518d9d",
+  "digest": "9b7c48fc09dd5571208f72256dea2324fab3cc6905c314fa2114daff5812c5dd",
   "none": [
    "import contextlib",
    "import io",

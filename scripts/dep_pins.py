@@ -265,10 +265,12 @@ def partial_clone(d):
     if rc not in (0, 1):
         return f"git config failed in the checkout ({err})"
     for k in (keys.splitlines() if rc == 0 else []):
-        rc, v, err = git(d, "config", "--bool", "--get", k)
+        # Every value, not the last: git registers the promisor on any true
+        # (a later false does not undo it).
+        rc, v, err = git(d, "config", "--bool", "--get-all", k)
         if rc not in (0, 1):
             return f"git config failed in the checkout ({err})"
-        on = on or v == "true"
+        on = on or "true" in v.splitlines()
     if on and not no_lazy_fetch(d):
         return "the checkout is a partial clone and git is older than 2.45: it may fetch the pinned objects rather than read them"
     return None
@@ -718,6 +720,11 @@ def selftest_cases():
         try:
             g("config", "remote.origin.promisor", "false")
             expect_s("a promisor setting false is no partial clone, whatever git's version")
+            g("config", "--add", "remote.origin.promisor", "true")
+            g("config", "--add", "remote.origin.promisor", "false")
+            expect_s("a promisor true followed by false is a partial clone (git registers it on the true)",
+                     "Dep: the checkout is a partial clone")
+            g("config", "--unset-all", "remote.origin.promisor")
             g("config", "remote.origin.promisor", "true")
             expect_s("a partial clone fails with --strict and a git older than 2.45 (it may fetch from its promisor)",
                      "Dep: the checkout is a partial clone")

@@ -150,8 +150,15 @@ the worktree it is run in; requires `git rev-parse --show-toplevel` to
 equal the worktree's `pwd -P` (else exit 2); and refuses (exit 2) a
 FIFO, socket or device anywhere outside .git, .lake included (the build
 reads fixture directories before the first sample). It reads HEAD once
-(head=, and base= judged from it), and each sample compares HEAD with it
-before and after (else genv=1, `head-moved`). A caller reads genv:
+(head=); base=, the merge base and `changed mct` use head=, not HEAD,
+and whether the planner's contract applies at all is decided from head=
+itself (`git cat-file -e <head>:scripts/regate_plan.py`), never from the
+files on disk later. In every tree, with the planner or not, HEAD is
+compared with head= before the checks start and again before any
+verdict is printed, and each sample compares it before and after; a
+mismatch gives genv=1 (`head-moved: HEAD is not <sha> before the
+checks|after the checks`). The mct skip, the empty-plan skip and the
+--only subset all require an unmoved HEAD. A caller reads genv:
 anything but 0 or n/a means every check and area is re-run, even when
 areas=skip. One gate runs per worktree at a time (a lock in the
 worktree's private git directory) and per log directory (a lock there);
@@ -1474,9 +1481,13 @@ def refresh_locked(top, lp, files, out):
     names = inventory_of(worktree_texts(top))
     bad = 0
     for f_ in files:
-        rel = posixpath.normpath(os.path.relpath(os.path.abspath(f_), top).replace(os.sep, "/"))
-        fp = os.path.join(top, rel)
-        if rel.startswith("../") or os.path.islink(fp) or not os.path.isfile(fp):
+        # The operand's directory resolved in filesystem order (a .. after a
+        # link is the link target's parent), its last component kept (a link
+        # there is refused), and contained in the physical top level.
+        fd, fb = os.path.split(f_)
+        fp = os.path.join(os.path.realpath(fd or "."), fb)
+        rel = os.path.relpath(fp, os.path.realpath(top)).replace(os.sep, "/")
+        if fb in ("", ".", "..") or rel == ".." or rel.startswith("../") or os.path.islink(fp) or not os.path.isfile(fp):
             raise PlanError(f"{f_}: not a regular file of the working tree")
         with open(fp, "rb") as fh:
             t = text(fh.read())
@@ -1843,7 +1854,13 @@ def selftest():
         GIT_EXTRA.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, HOME=scratch, XDG_CONFIG_HOME=scratch,
                          GIT_ATTR_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
                          GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
-        selftest_repo(scratch, check)
+        gv = re.search(r"(\d+)\.(\d+)", text(git(scratch, "version").stdout))
+        gv = (int(gv.group(1)), int(gv.group(2))) if gv else (0, 0)
+        if gv < GIT_MIN:  # the planner refuses such a git (exit 2); its other checks above still ran
+            print(f"SKIP regate_plan: the planted repositories (git {gv[0]}.{gv[1]}; plan and changed need "
+                  f"{'.'.join(map(str, GIT_MIN))} or later)")
+        else:
+            selftest_repo(scratch, check)
     except Exception as e:  # a setup failure is a failed test, never a pass
         check(f"the planted repositories: {type(e).__name__}: {e}", False)
     finally:
@@ -2296,6 +2313,30 @@ def selftest_repo(scratch, check):
     g("checkout", "-q", "--", ".")
     check("refresh-lines: a trigger line not listed and a listed line gone are printed, exit 1",
           rrc4 == 1 and "listed:" in " ".join(rout4) and "gone:" in " ".join(rout4))
+    # Round 27: an operand spelled through a link to the checkout is its
+    # file; a .. after a link is the link target's parent (as the
+    # filesystem resolves it), so it names that file, not the top level's.
+    os.symlink(repo_dir, os.path.join(scratch, "alias"))
+    os.makedirs(os.path.join(repo_dir, "tests", "deep", "inner"))
+    os.symlink(os.path.join(repo_dir, "tests", "deep", "inner"), os.path.join(repo_dir, "jump"))
+    try:
+        ok_alias = not raises(lambda: cmd_refresh(repo, [os.path.join(scratch, "alias", "tests", "tool.sh")], out=Buf()))
+        g("checkout", "-q", "--", ".")
+        # jump/../tool.sh is tests/deep/tool.sh, which does not exist: refused
+        # (a lexical reading would take the top level's, also absent; so
+        # plant one there to tell the two apart).
+        with open(os.path.join(repo_dir, "tool.sh"), "w") as fh:
+            fh.write("echo\n")
+        bad_jump = raises(lambda: cmd_refresh(repo, [os.path.join(repo_dir, "jump", "..", "tool.sh")], out=Buf()))
+    finally:
+        os.remove(os.path.join(scratch, "alias"))
+        os.remove(os.path.join(repo_dir, "jump"))
+        if os.path.exists(os.path.join(repo_dir, "tool.sh")):
+            os.remove(os.path.join(repo_dir, "tool.sh"))
+        shutil.rmtree(os.path.join(repo_dir, "tests", "deep"))
+        g("checkout", "-q", "--", ".")
+    check("refresh-lines: an operand through a link to the checkout is its file", ok_alias)
+    check("refresh-lines: a .. after a link is resolved in filesystem order (not the top level's file)", bad_jump)
     # The inventory is the working tree's: a new untracked helper's name makes its caller's line a trigger line (F02).
     g("checkout", "-q", "-B", "m-dg5", m_dg3)
     write({"tests/tool.sh": wk.replace("work=$(mktemp -d)", "work=$(mktemp -d); work=$root/Tool") + "./plain-tool\n",

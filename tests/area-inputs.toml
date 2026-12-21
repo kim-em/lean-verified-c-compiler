@@ -88,8 +88,11 @@
 # every directory writable, no default ACL, an owner-writable umask and
 # an absolute HOME, are listed there; so are the gate's own: no
 # inherited GIT_* variable, the worktree its own git top level, no FIFO
-# before the build (.lake included), HEAD read once and compared at each
-# sample, a lock per worktree and per log directory; a genv other than 0
+# before the build (.lake included), HEAD read once (head=, which
+# decides whether the planner applies and gives the merge base) and
+# compared, in every tree, before the checks, before any verdict and at
+# each sample (every skip needs an unmoved HEAD), a lock per worktree and
+# per log directory; a genv other than 0
 # or n/a means everything re-runs, even with areas=skip). Nothing but the
 # gate writes the worktree during the run; a change made and undone
 # between the samples is outside the contract.
