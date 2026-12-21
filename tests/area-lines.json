@@ -208,7 +208,7 @@
   ]
  },
  "scripts/dep_pins.py": {
-  "digest": "f32ebea472df56eeba0ae2f8c5efc91eec4ae0efddc869af1cc9234de4e2002b",
+  "digest": "0f9af2e87a37d1cb93a07650b06d8c5e5c2842b51e63a0116e93e596867313b3",
   "none": [
    "import contextlib",
    "import io",
@@ -335,7 +335,10 @@
    "expect_s(f\"with --strict, a tracked file under .lake/build {how} fails\", f\"(first: ' {code} .lake/build/A.olean')\")",
    "for how, edit, code in ((\"edited\", lambda: put(pkg, {\".lake/build/A.olean\": \"y\"}), \"M\"), (\"removed\", lambda: os.remove(olean), \"D\")):",
    "report(f\"without --strict, a tracked file under .lake/build {how} passes (excluded from the status, index and byte checks alike)\", got == [], got)",
-   "return not strict and (path == \".lake/build\" or path.startswith(\".lake/build/\"))"
+   "return not strict and (path == \".lake/build\" or path.startswith(\".lake/build/\"))",
+   "expect(\"a tracked name ending in a carriage return fails (its bytes cannot be compared)\", root,\n\"a tracked path holds a newline or ends in a carriage return ('B.lean\\\\r')\")",
+   "os.remove(os.path.join(pkg, \"B.lean\\r\"))",
+   "write(rev=commit({\"B.lean\\r\": \"x\\n\", \"B.lean\": \"y\\n\"}, \"a name ending in CR\"))"
   ]
  },
  "scripts/pipefail-lint.sh": {
@@ -2151,7 +2154,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "279c6b37e4b99faff95c4e0937b0f7edbcdd9e523542193d36f8b3b16b68d2cc",
+  "digest": "d0df7ea9a8b5e688be42da0a5629bad4897a921a73d501b7b7c8ed9838ab9f8b",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2522,14 +2525,16 @@
    "\"libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused\"",
    "# No default ACL on a directory there (outside .git, .lake and tests/out): it",
    "gate_prune=( \\( -path \"$root_p/.git\" -o -path \"$root_p/.lake\" -o -path \"$root_p/tests/out\" \\) -prune -o )",
-   "# for the check above), and the physical path of the lake on PATH (one",
    "# selects: `lean --print-prefix` run in it (an Elan proxy's choice, an",
-   "# taken from a toolchain directly); a lean that fails prints no state.",
    "else printf 'lake absent\\n'; fi",
    "if command -v lean > /dev/null 2>&1; then",
    "if lk=$(command -v lake 2> /dev/null); then",
    "lp=$(cd \"$root\" && lean --print-prefix 2> /dev/null) || exit 1",
-   "printf 'lake %q\\n' \"$lk\""
+   "# by `lake --version` run in the checkout (one taken from a toolchain",
+   "# directly; an Elan proxy's choice); a lean or lake that fails prints",
+   "# for the check above), and the lake on PATH by its physical path and",
+   "lv=$(cd \"$root\" && lake --version 2> /dev/null) || exit 1",
+   "printf 'lake %q %q\\n' \"$lk\" \"$lv\""
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",

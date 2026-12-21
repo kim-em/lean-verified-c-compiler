@@ -349,8 +349,10 @@ except OSError:
     # line, before the run and after it. Also the Lean the checkout
     # selects: `lean --print-prefix` run in it (an Elan proxy's choice, an
     # Elan directory override included, even with no elan command on PATH
-    # for the check above), and the physical path of the lake on PATH (one
-    # taken from a toolchain directly); a lean that fails prints no state.
+    # for the check above), and the lake on PATH by its physical path and
+    # by `lake --version` run in the checkout (one taken from a toolchain
+    # directly; an Elan proxy's choice); a lean or lake that fails prints
+    # no state.
     if ! gate_state=$( {
           if command -v lean > /dev/null 2>&1; then
             lp=$(cd "$root" && lean --print-prefix 2> /dev/null) || exit 1
@@ -358,7 +360,8 @@ except OSError:
           else printf 'lean-prefix absent\n'; fi
           if lk=$(command -v lake 2> /dev/null); then
             lk=$(realpath -e -- "$lk") || exit 1
-            printf 'lake %q\n' "$lk"
+            lv=$(cd "$root" && lake --version 2> /dev/null) || exit 1
+            printf 'lake %q %q\n' "$lk" "$lv"
           else printf 'lake absent\n'; fi
           for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR PYTHONDONTWRITEBYTECODE; do
             seen=0; for kv in "${gate_rec[@]}"; do [ "${kv%%=*}" = "$v" ] && seen=1; done
@@ -6469,7 +6472,7 @@ gate_set() {
     && ln -s "$gate_repo/tests/hop" "$gate_dir/chain/gcc" && ln -s "$gate_dir/ext" "$gate_repo/.cache/pbin" \
     && ln -s "$gate_repo/.cache/pbin" "$gate_dir/via" && ln -s "$gate_repo/.cache/pbin" "$gate_dir/alias" \
     && ln -s "$gate_dir/alias/tool" "$gate_dir/mid/gcc" || return 1
-  chmod 311 "$gate_dir/unlisted"
+  chmod 311 "$gate_dir/unlisted" || return 1
 }
 gate_unset() {
   if [ -n "$gate_dir" ]; then chmod 755 "$gate_dir/unlisted" 2> /dev/null; rm -rf -- "$gate_dir"; fi
@@ -6510,12 +6513,13 @@ for pe in "tests:$gate_base" "$gate_base:" ":$gate_base" "$gate_base::/usr/bin" 
     "/usr/lib/../bin:$gate_base" "$gate_dir/chain:$gate_base" "$gate_dir/via:$gate_base" "$gate_dir/mid:$gate_base"; do
   g_p+=" $(gate_probe "$pe" --only=scripts -- VCC_GATE_ENV=1)"; g_n=$((g_n + 1))
 done
+g_unl=" (the entry whose links cannot be listed skipped: its mode does not bind here)"
 if ! ls "$gate_dir/unlisted" > /dev/null 2>&1; then  # the mode binds (not root)
-  g_p+=" $(gate_probe "$gate_dir/unlisted:$gate_base" --only=scripts -- VCC_GATE_ENV=1)"; g_n=$((g_n + 1))
+  g_p+=" $(gate_probe "$gate_dir/unlisted:$gate_base" --only=scripts -- VCC_GATE_ENV=1)"; g_n=$((g_n + 1)); g_unl=
 fi
 g_want=$(for _ in $(seq "$g_n"); do printf ' %s' "$g_all"; done)
 if [ "$g_p" = "$g_want" ]; then
-  pass "run.sh --gate: a PATH entry relative, empty, with a . or .. component, in the checkout (also through a doubled /, or not yet made), holding a link into it or one whose chain passes through it (also through a directory component of a link target), an entry that resolves through it, one whose links cannot be listed, or a newline in PATH, or an elan that reports another toolchain here or fails: every area runs"
+  pass "run.sh --gate: a PATH entry relative, empty, with a . or .. component, in the checkout (also through a doubled /, or not yet made), holding a link into it or one whose chain passes through it (also through a directory component of a link target), an entry that resolves through it, one whose links cannot be listed, or a newline in PATH, or an elan that reports another toolchain here or fails: every area runs$g_unl"
 else fail "run.sh --gate: PATH entries and elan: got [$g_p]"; fi
 # --gate --check-env: the check alone, nothing run; 0 and the state line
 # (64 hexadecimal digits) in the environment, 1 and its reason outside
@@ -6525,7 +6529,8 @@ else fail "run.sh --gate: PATH entries and elan: got [$g_p]"; fi
 # its mode, the cache reached through a link, and an allowlisted value
 # each change it, and the same cache reached through a link from
 # .cache/bench is read as it is (its state the same, not an absent
-# cache's); nothing else changes it.
+# cache's); nothing else among these changes it (the Lean selection
+# probe below covers the toolchain records).
 gate_ce() { local r pa=$1; shift; r=$(env -i PATH="$pa" HOME="$gate_dir/home" VCC_GATE_ENV=1 "${g_benv[@]}" "$@" VCC_RUN_SH_SELFTEST=1 \
   timeout 60 bash "${g_run:-$gate_repo/tests/run.sh}" --selftest-areas --gate --check-env 2>&1); echo "$r:$?"; }
 g_hex='state=[0-9a-f]{64}:0'
@@ -6535,25 +6540,30 @@ g_c2=$(gate_probe "$gate_base" --check-env --only=scripts -- VCC_GATE_ENV=1)
 g_c3=$(env -i PATH="$gate_base" HOME="$gate_dir/home" VCC_GATE_ENV=1 VCC_RUN_SH_SELFTEST=1 timeout 60 bash "$gate_repo/tests/run.sh" \
   --selftest-areas --check-env > /dev/null 2>&1; echo $?)
 g_lang=$(gate_ce "$gate_base" LANG=C)
-# Round 33: the Lean the checkout selects is in the state, with the same
-# PATH and no elan command on it: a lean (an Elan proxy's stand-in) whose
-# --print-prefix changes, and a lake linked to another toolchain's, each
-# change the state; a lean that fails prints none.
-g_sel="$gate_dir/sel"
-if mkdir -p "$g_sel" "$gate_dir/tcA/bin" "$gate_dir/tcB/bin" && printf '#!/bin/sh\n' > "$gate_dir/tcA/bin/lake" && printf '#!/bin/sh\n' > "$gate_dir/tcB/bin/lake" \
+# Rounds 33-34: the Lean the checkout selects is in the state, on a PATH
+# with no elan command (verified): a lean (an Elan proxy's stand-in)
+# whose --print-prefix changes, a lake linked to another toolchain's, and
+# a lake at the same path whose --version changes (a proxy's dispatch)
+# each change the state; a lean or a lake that fails prints none.
+g_sel="$gate_dir/sel" g_pp="$gate_dir/sel:/usr/bin:/bin"
+if ! env -i PATH="$g_pp" sh -c 'command -v elan' > /dev/null 2>&1 && mkdir -p "$g_sel" "$gate_dir/tcA/bin" "$gate_dir/tcB/bin" \
+    && printf '#!/bin/sh\nexec cat "%s/lakechoice"\n' "$gate_dir" > "$gate_dir/tcA/bin/lake" && cp "$gate_dir/tcA/bin/lake" "$gate_dir/tcB/bin/lake" \
     && printf '#!/bin/sh\nexec cat "%s/selchoice"\n' "$gate_dir" > "$g_sel/lean" && chmod +x "$g_sel/lean" "$gate_dir/tcA/bin/lake" "$gate_dir/tcB/bin/lake" \
-    && ln -s "$gate_dir/tcA/bin/lake" "$g_sel/lake" && echo "$gate_dir/tcA" > "$gate_dir/selchoice"; then
-  g_sl0=$(gate_ce "$g_sel:$gate_base"); g_sl0b=$(gate_ce "$g_sel:$gate_base")
-  echo "$gate_dir/tcB" > "$gate_dir/selchoice"; g_sl1=$(gate_ce "$g_sel:$gate_base"); echo "$gate_dir/tcA" > "$gate_dir/selchoice"
-  ln -sfn "$gate_dir/tcB/bin/lake" "$g_sel/lake"; g_sl2=$(gate_ce "$g_sel:$gate_base")
-  rm "$gate_dir/selchoice"; g_slf=$(gate_ce "$g_sel:$gate_base")
-  g_sln=$(printf '%s\n' "$g_sl0" "$g_sl1" "$g_sl2" | sort -u | wc -l)
-  if [[ $g_sl0 =~ ^$g_hex$ ]] && [[ $g_sl1 =~ ^$g_hex$ ]] && [[ $g_sl2 =~ ^$g_hex$ ]] && [ "$g_sl0b" = "$g_sl0" ] && [ "$g_sln" = 3 ] \
-      && [ "$g_slf" = "run.sh --gate --check-env: the local inputs could not be read, or the state not printed:1" ]; then
-    pass "run.sh --gate --check-env: the state holds the Lean the checkout selects (with the same PATH and no elan command, another lean prefix or a lake from another toolchain changes it; a lean that fails prints no state)"
-  else fail "run.sh --gate --check-env: Lean selection: [$g_sl0|$g_sl0b] prefix [$g_sl1] lake [$g_sl2] failing lean [$g_slf]"; fi
+    && ln -s "$gate_dir/tcA/bin/lake" "$g_sel/lake" && echo "$gate_dir/tcA" > "$gate_dir/selchoice" && echo "Lake A" > "$gate_dir/lakechoice"; then
+  g_sl0=$(gate_ce "$g_pp"); g_sl0b=$(gate_ce "$g_pp")
+  echo "$gate_dir/tcB" > "$gate_dir/selchoice"; g_sl1=$(gate_ce "$g_pp"); echo "$gate_dir/tcA" > "$gate_dir/selchoice"
+  ln -sfn "$gate_dir/tcB/bin/lake" "$g_sel/lake"; g_sl2=$(gate_ce "$g_pp"); ln -sfn "$gate_dir/tcA/bin/lake" "$g_sel/lake"
+  echo "Lake B" > "$gate_dir/lakechoice"; g_sl3=$(gate_ce "$g_pp")
+  rm "$gate_dir/lakechoice"; g_slkf=$(gate_ce "$g_pp")
+  rm "$gate_dir/selchoice"; g_slf=$(gate_ce "$g_pp")
+  g_sln=$(printf '%s\n' "$g_sl0" "$g_sl1" "$g_sl2" "$g_sl3" | sort -u | wc -l)
+  g_nost="run.sh --gate --check-env: the local inputs could not be read, or the state not printed:1"
+  if [[ $g_sl0 =~ ^$g_hex$ ]] && [[ $g_sl1 =~ ^$g_hex$ ]] && [[ $g_sl2 =~ ^$g_hex$ ]] && [[ $g_sl3 =~ ^$g_hex$ ]] && [ "$g_sl0b" = "$g_sl0" ] \
+      && [ "$g_sln" = 4 ] && [ "$g_slf" = "$g_nost" ] && [ "$g_slkf" = "$g_nost" ]; then
+    pass "run.sh --gate --check-env: the state holds the Lean the checkout selects (with the same PATH and no elan command on it, another lean prefix, a lake from another toolchain, or a lake at the same path reporting another version, changes it; a lean or a lake that fails prints no state)"
+  else fail "run.sh --gate --check-env: Lean selection: [$g_sl0|$g_sl0b] prefix [$g_sl1] lake link [$g_sl2] lake version [$g_sl3] failing lean [$g_slf] failing lake [$g_slkf]"; fi
   rm -r "$g_sel" "$gate_dir/tcA" "$gate_dir/tcB"
-else fail "run.sh --gate --check-env: the Lean-selection fixture could not be made"; fi
+else fail "run.sh --gate --check-env: the Lean-selection fixture could not be made (or an elan is on $g_pp)"; fi
 mkdir -p "$gate_repo/.cache/bench/c-testsuite" && echo x > "$gate_repo/.cache/bench/c-testsuite/a"; g_c4=$(gate_ce "$gate_base")
 chmod +x "$gate_repo/.cache/bench/c-testsuite/a"; g_mode=$(gate_ce "$gate_base")
 # A record replaced by a link to it: both setup steps made and the link
@@ -6630,8 +6640,10 @@ if command -v setfacl > /dev/null 2>&1 && setfacl -d -m u::r-x "$gate_repo/tests
 fi
 g_own=$(gate_ce "$gate_base"); rm -r "$gate_repo/tests/out"
 [ "$g_ownok" = 1 ] || g_own="(the FIFO fixture under tests/out/ could not be made) $g_own"
-g_ro=skip; chmod a-w "$gate_repo/tests"
-if [ ! -w "$gate_repo/tests" ]; then g_ro=$(gate_ce "$gate_base"); fi  # the mode binds (not root)
+g_ro=skip g_ronote=
+if ! chmod a-w "$gate_repo/tests"; then g_ro="(chmod a-w on tests/ failed)"
+elif [ ! -w "$gate_repo/tests" ]; then g_ro=$(gate_ce "$gate_base")  # the mode binds (not root)
+else g_ronote=" (the unwritable-directory case skipped: its mode does not bind here)"; fi
 chmod u+w "$gate_repo/tests"
 g_benv=(); g_nl=$(gate_ce "$gate_base" LANG=$'C\nPYTHONDONTWRITEBYTECODE=1'); g_benv=(PYTHONDONTWRITEBYTECODE=1)
 # Round 24: a relative HOME, a umask that takes the owner's write bit,
@@ -6667,11 +6679,11 @@ if [[ $g_c0 =~ ^$g_hex$ ]] && [[ $g_lang =~ ^$g_hex$ ]] && [[ $g_c4 =~ ^$g_hex$ 
     && [ "$g_c1" = "$g_why PATH-entry:''):1" ] && [ "$g_c5" = "$g_why checkout:not-its-commit):1" ] \
     && [ "$g_ign" = "$g_why checkout:ignored-local-file:'stray'):1" ] && [ "$g_au" = "$g_why checkout:index-flags):1" ] \
     && [ "$g_fifo" = "$g_why checkout:special-file):1" ] && [ "$g_afifo" = "$g_fifo" ] && [ "$g_own" = "$g_c0" ] && [ "$g_dfifo" = "$g_ov" ] && [ "$g_nl" = "$g_nob" ] \
-    && { [ "$g_ro" = skip ] || [ "$g_ro" = "$g_why checkout:directory-permissions):1" ]; } \
+    && { { [ "$g_ro" = skip ] && [ -n "$g_ronote" ]; } || [ "$g_ro" = "$g_why checkout:directory-permissions):1" ]; } \
     && [ "$g_home" = "$g_why HOME:not-absolute):1" ] && [ "$g_um" = "$g_why umask:owner-bits):1" ] \
     && { { [ "$g_acl" = skip ] && [ -n "$g_aclnote" ]; } || [ "$g_acl" = "$g_why checkout:default-acl):1" ]; } \
     && [ "$g_c6" = "$g_why checkout:not-its-commit):1" ]; then
-  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode, a record replaced by a link to it, an allowlisted value, and PATH inherited rather than bash's own each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, an assume-unchanged entry, bytes git's conversions call clean, a dirty dependency checkout or one with an assume-unchanged entry, a Lake package overrides file beside clean pinned checkouts, an ignored file in a dependency checkout, replacement refs in either, PYTHONDONTWRITEBYTECODE absent, empty or not 1 (also when a newline in another value spells it), a checkout path with a blank, a FIFO in the checkout (also reached through a link to it; not in the run's own tests/out/, which may hold a FIFO and a default ACL) or a dependency checkout, a directory the run cannot write, a relative HOME, a umask taking the owner's bits, a default ACL on a directory), running nothing, and no state line when a step of its digest fails; with --only, or without --gate, refused$g_pathnote$g_ownacl$g_aclnote"
+  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode, a record replaced by a link to it, an allowlisted value, and PATH inherited rather than bash's own each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, an assume-unchanged entry, bytes git's conversions call clean, a dirty dependency checkout or one with an assume-unchanged entry, a Lake package overrides file beside clean pinned checkouts, an ignored file in a dependency checkout, replacement refs in either, PYTHONDONTWRITEBYTECODE absent, empty or not 1 (also when a newline in another value spells it), a checkout path with a blank, a FIFO in the checkout (also reached through a link to it; not in the run's own tests/out/, which may hold a FIFO and a default ACL) or a dependency checkout, a directory the run cannot write, a relative HOME, a umask taking the owner's bits, a default ACL on a directory), running nothing, and no state line when a step of its digest fails; with --only, or without --gate, refused$g_pathnote$g_ownacl$g_aclnote$g_ronote"
 else fail "run.sh --gate --check-env: in [$g_c0|$g_c0b|$g_c0c] lang [$g_lang] cache [$g_c4] mode [$g_mode] sub-link [$g_sub] absent [$g_abs] link [$g_lnk] out [$g_c1] untracked [$g_c5] ignored [$g_ign] assume [$g_au] crlf [$g_crlf] dep dirty [$g_dd] dep assume [$g_da] overrides [$g_ov] dep ignored [$g_dign] dep replace [$g_drepl] replace [$g_repl] no bytecode setting [$g_nob|$g_nob0|$g_nob1] blank path [$g_sp] no PATH [${g_nopath:-}] default PATH [${g_defpath:-}] sort [$g_sort] fifo [$g_fifo|$g_afifo|$g_dfifo] own outputs [$g_own] read-only [$g_ro] newline [$g_nl] home [$g_home] umask [$g_um] acl [$g_acl] modified [$g_c6] with --only [$g_c2] without --gate [$g_c3]"; fi
 fi
 # The blocks themselves, by the textual convention (lines that are exactly

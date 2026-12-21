@@ -191,8 +191,8 @@ def hidden_state(d, strict=False):
         if len(f) == 3 and f[1] in ("blob", "tree"):
             every.append((f[1], f[2]))
         if len(f) == 3 and f[0] in ("100644", "100755") and f[1] == "blob" and not outputs(path):
-            if "\n" in path:
-                return out + [f"a tracked path holds a newline ({path!r}): its bytes cannot be compared"]
+            if "\n" in path or path.endswith("\r"):
+                return out + [f"a tracked path holds a newline or ends in a carriage return ({path!r}): its bytes cannot be compared"]
             blobs.append(f[2])
             paths.append(path)
     if paths:
@@ -658,6 +658,17 @@ def selftest_cases():
         exe = g("rev-parse", "HEAD")
         write(rev=exe)
         expect("the pinned checkout with an executable passes", root)
+        # A tracked name ending in a carriage return: git hash-object
+        # --stdin-paths would strip it and hash a sibling's bytes.
+        write(rev=commit({"B.lean\r": "x\n", "B.lean": "y\n"}, "a name ending in CR"))
+        expect("a tracked name ending in a carriage return fails (its bytes cannot be compared)", root,
+               "a tracked path holds a newline or ends in a carriage return ('B.lean\\r')")
+        os.remove(os.path.join(pkg, "B.lean\r"))
+        os.remove(os.path.join(pkg, "B.lean"))
+        g("add", "-A")
+        g("commit", "-qm", "no CR name")
+        write(rev=g("rev-parse", "HEAD"))
+        expect("without it, passes again", root)
         g("config", "core.fileMode", "false")
         os.chmod(os.path.join(pkg, "run.sh"), 0o644)
         expect("a lost executable bit fails, whatever core.fileMode says", root, "has local changes or untracked files (first: ' M run.sh')")

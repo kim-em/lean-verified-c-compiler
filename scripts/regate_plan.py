@@ -111,7 +111,8 @@ Since a skip can be taken with no run at all (plan names no area, or
 outside it), run in the environment the areas run in, exits 0. On exit
 0 it prints `state=DIGEST`, a digest of the allowlisted variables as
 inherited, the Lean the checkout selects (`lean --print-prefix` run in
-it, and the lake on PATH by its physical path), and the checkout's
+it, and the lake on PATH by its physical path and `lake --version` run
+in it), and the checkout's
 ignored local inputs (the bench cache, .cache/bench, which build-systems
 and difftest use when present), and the gate reuses an earlier run's results only
 from a run whose check exited 0 with the same state line. `plan` and `changed`
