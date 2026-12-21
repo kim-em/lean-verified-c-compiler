@@ -549,6 +549,18 @@ code = "slice.type"
 type = "\\b(long double|__int128)\\b"
 unblocker = "unsupported"
 
+# An array of float or double the slice refuses for its shape (an
+# incomplete array, `extern const double a[]`, or one of length 0, a GNU
+# extension, at any depth: a fixed, positive length of float or double,
+# const or not, is in since #869 and #870; volatile ones are volatile's,
+# above): arrays as objects, aggregates, not floats (#1034).
+[[rule]]
+code = "slice.type"
+type = "\\barray of ((const|restrict) )*(float|double)\\b"
+unblocker = "aggregates"
+
+# A floating type the slice still refuses by name: the trailing variadic
+# argument of a type outside the ABI's floating classes (#868).
 [[rule]]
 code = "slice.type"
 type = "\\b(float|double)\\b"
@@ -643,20 +655,11 @@ code = "slice.expr"
 match = "arithmetic on a 'void \\*'"
 unblocker = "gnu-ext"
 
-# A conversion between pointer types to or from a float or double
-# pointee (Lua's, glibc-libm's and sqlite3-shell's 'pointer to double' to
-# 'pointer to void'): the check takes conversions between pointer types of
-# the slice, 'void *' included (C17 6.3.2.3p1, p7), so it is the pointee
-# that is refused: floats, not the pointer rule below.
-[[rule]]
-code = "slice.conv"
-type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
-unblocker = "floats"
-
 # A conversion between pointer types one of which is outside the slice
 # for its pointee (sqlite3-shell's 'pointer to volatile unsigned int' to
 # 'pointer to void', and its 'pointer to pointer to a function type' to
-# 'pointer to void'): the restricted type's unblocker, as the first
+# 'pointer to void'; a 'pointer to const volatile double' converted to
+# _Bool or cast to its own type, #1034): the restricted type's unblocker, as the first
 # match, so the catch-all below does not make it unclassified (each `also`
 # rule above that fits only appends its unblocker after the first match's).
 [[rule]]
@@ -669,6 +672,16 @@ code = "slice.conv"
 type = "\\ba function type\\b"
 unblocker = "fn-ptr"
 
+# A conversion from or to a float or double the check refuses (the
+# pointer conversions with a float or double pointee, Lua's, glibc-libm's
+# and sqlite3-shell's 'pointer to double' to 'pointer to void', before
+# #869 and #870 admitted them): floats. By the quoted types only, after
+# volatile and function types (#1034).
+[[rule]]
+code = "slice.conv"
+type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
+unblocker = "floats"
+
 # A pointer conversion no typed rule above claims: void-ptr's until it
 # was retired (#808 admitted the identity pointer casts, its last
 # refusals); no collected program has one.
@@ -676,11 +689,6 @@ unblocker = "fn-ptr"
 code = "slice.conv"
 match = "pointer"
 unblocker = "unclassified"
-
-[[rule]]
-code = "slice.conv"
-match = "\\b(float|double)\\b|floating"
-unblocker = "floats"
 
 [[rule]]
 code = "slice.conv"
@@ -734,9 +742,26 @@ code = "slice.expr"
 type = "enumerated type"
 unblocker = "enums-abi"
 
+# A refused operation names the type it is computed in (Slice.lean,
+# checkExpr: "computed in type 'T'", since #1034; a comparison its
+# operands' type), so the floating rule reads that type, not the words
+# "floating + - * /" listing what the slice takes (#1034: a compound
+# assignment in 'long double' is unsupported's, by the rule above).
 [[rule]]
 code = "slice.expr"
-match = "\\b(float|double)\\b|floating"
+match = "volatile"
+unblocker = "volatile"
+
+[[rule]]
+code = "slice.expr"
+type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
+unblocker = "floats"
+
+# A floating constant outside the floats slice (ExprNode.forbidden?,
+# without the floats flag; mandel's refusal before #692's S3b).
+[[rule]]
+code = "slice.expr"
+match = "^floating constants are outside the slice"
 unblocker = "floats"
 
 [[rule]]
@@ -754,11 +779,6 @@ unblocker = "gnu-ext"
 code = "slice.expr"
 match = "^a pointer subtraction whose element size is 2\\^63 bytes or more"
 unblocker = "unclassified"
-
-[[rule]]
-code = "slice.expr"
-match = "volatile"
-unblocker = "volatile"
 
 [[rule]]
 code = "slice.expr"
@@ -783,9 +803,11 @@ code = "slice.init"
 type = "\\baligned\\("
 unblocker = "attributes"
 
+# The static initialiser folding a floating result that is not unique
+# (#1036).
 [[rule]]
 code = "slice.init"
-match = "floating"
+match = "folds a floating-point operation"
 unblocker = "floats"
 
 # An initialiser of a subobject whose type is refused for its own reason
@@ -810,14 +832,11 @@ unblocker = "unsupported"
 
 [[rule]]
 code = "slice.init"
-type = "(?<!long )\\b(float|double)\\b"
-unblocker = "floats"
-
-[[rule]]
-code = "slice.init"
 type = "\\ban enumerated type\\b"
 unblocker = "enums-abi"
 
+# A volatile or atomic subobject before the floating rule ('pointer to
+# const volatile double' is volatile's alone, #1034).
 [[rule]]
 code = "slice.init"
 type = "\\bvolatile\\b"
@@ -827,6 +846,11 @@ unblocker = "volatile"
 code = "slice.init"
 type = "\\b_Atomic\\b"
 unblocker = "atomics"
+
+[[rule]]
+code = "slice.init"
+type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
+unblocker = "floats"
 
 [[rule]]
 code = "slice.init"

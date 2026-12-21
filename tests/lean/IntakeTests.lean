@@ -3544,3 +3544,40 @@ theorem unproto_param_passed :
       (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.function",
       (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.type") = (true, false, true) := by
   decide +kernel
+
+/-! ### #1034: refusals name what they refuse
+
+A qualifier-only conversion out of the slice is refused by the type
+checks alone, not also as a type-changing pointer conversion
+(`Slice.sameButQuals`, `startsTC`), and it is still refused: the set of
+refused units is unchanged. A conversion that changes the type is still
+`slice.pun`, and an admitted qualifier-only one (`const`) stays in. -/
+
+private def msgs? (src : String) : Option (List String) :=
+  (elab? src).map fun p => (check p).toList.map (·.message)
+
+private def puns : String := "struct S { char c; int i; }; struct S s; "
+
+#guard (ids? (puns ++ "int f(void) { return ((const volatile struct S *)&s)->c; }")).map
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
+#guard ids? (puns ++ "int f(void) { return ((const struct S *)&s)->c; }") == some []
+#guard ids? (puns ++ "struct T { char d; int j; }; int f(void) { return ((struct T *)&s)->d; }") ==
+  some ["slice.pun", "slice.pun"]
+#guard (ids? "int f(void) { double x = 1; return *(const volatile double *)&x > 0.0; }").map
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
+#guard (ids? "int f(void) { double x = 1; return ((const volatile double *)&x)[0] > 0.0; }").map
+    (fun l => (l.contains "slice.pun", !l.isEmpty)) == some (false, true)
+
+-- A pair of types the same but for qualifiers at every depth, and two
+-- that differ.
+#guard sameButQuals (.pointer (.mk (.float .double) {} none))
+  (.pointer (.mk (.float .double) { const := true, volatile := true } none))
+#guard !sameButQuals (.pointer (.mk (.float .double) {} none)) (.pointer (.mk (.float .float) {} none))
+#guard !sameButQuals (.pointer (.mk (.array (.mk (.float .double) {} none) (.fixed 2)) {} none))
+  (.pointer (.mk (.array (.mk (.float .double) {} none) (.fixed 3)) {} none))
+
+-- A refused operation names the type it is computed in: a compound
+-- assignment in `long double` (besides the type checks' refusals).
+#guard (msgs? "int f(long double x) { int y = 1; return y += x; }").map
+    (·.contains "a compound assignment computed in type 'long double', outside integer arithmetic and floating + - * /") ==
+  some true
