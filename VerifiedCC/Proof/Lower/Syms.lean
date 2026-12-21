@@ -420,7 +420,7 @@ theorem flatMap_zipIdx_strs {fl : Bool} :
     rw [flatMap_zipIdx_strs hs (n + 1), lowerAt_strs h, strSyms, List.map_map]; rfl
 
 theorem strs_eq_strSyms (T : Target) (pf : Nat → C.Profile) (ps : List Program) :
-    (⟨T, ps, pf⟩ : C.Linked).strs.map (fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym)) =
+    ({ target := T, units := ps, profile := pf } : C.Linked).strs.map (fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym)) =
       ps.zipIdx.flatMap fun (P, u) => strSyms u P := by
   simp [C.Linked.strs, strSyms, List.map_flatMap, List.map_map, Function.comp_def]
 
@@ -455,7 +455,7 @@ theorem flatMap_zipIdx_syms {fl : Bool} :
 order** (`C.Linked.statics`): their symbols, then their literals'. -/
 theorem lower_syms {T : Target} {pf : Nat → C.Profile} {fl : Bool} {ps : List Program} {us : List Lc.Unit}
     (h : ps.mapM (lowerAt fl) = .ok us) :
-    Lc.syms us = (⟨T, ps, pf⟩ : C.Linked).statics := by
+    Lc.syms us = ({ target := T, units := ps, profile := pf } : C.Linked).statics := by
   have hall := lowerAt_all_strings h
   unfold Lc.syms C.Linked.statics C.Linked.syms
   rw [flatMap_zipIdx_syms (forall₂_of_mapM h) 0, flatMap_zipIdx_strs (forall₂_of_mapM h) 0,
@@ -500,7 +500,7 @@ theorem statics_block {L : C.Linked} {x : C.Sym}
 theorem symOf_not_strs {T : Target} {pf : Nat → C.Profile} {ps : List Program}
     (hall : ∀ p ∈ ps, Frontend.Slice.stringsOk p = true) {u : Nat} {P : Program} (hP : ps[u]? = some P)
     {s : String} {l : Linkage} (hl : C.declLinkage P s = some l) :
-    C.symOf u s l ∉ (⟨T, ps, pf⟩ : C.Linked).strs.map fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym) := by
+    C.symOf u s l ∉ ({ target := T, units := ps, profile := pf } : C.Linked).strs.map fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym) := by
   rw [strs_eq_strSyms]
   intro hm
   obtain ⟨⟨P', n⟩, hn, hm⟩ := List.mem_flatMap.1 hm
@@ -522,7 +522,7 @@ there with linkage `l`, resolves to the block the C semantics gives `s`
 theorem resolve_refOfAt {T : Target} {pf : Nat → C.Profile} {fl : Bool} {ps : List Program} {us : List Lc.Unit}
     (h : ps.mapM (lowerAt fl) = .ok us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) {s : String} {l : Linkage} (hl : C.declLinkage P s = some l) :
-    Lc.resolve us u (Lower.refOf s l) = (⟨T, ps, pf⟩ : C.Linked).resolve u s := by
+    Lc.resolve us u (Lower.refOf s l) = ({ target := T, units := ps, profile := pf } : C.Linked).resolve u s := by
   unfold Lc.resolve C.Linked.resolve C.Linked.blockOf
   simp only [hP, hl, symOfRef_refOf, lower_syms (T := T) (pf := pf) h]
   exact statics_block (symOf_not_strs (lowerAt_all_strings h) hP hl)
@@ -532,14 +532,14 @@ resolves to the literal's block (`C.Linked.strBlock`). -/
 theorem resolve_strAt {T : Target} {pf : Nat → C.Profile} {fl : Bool} {ps : List Program} {us : List Lc.Unit}
     (h : ps.mapM (lowerAt fl) = .ok us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) {s : String} (hs : P.strings.any (·.symbol == s) = true) :
-    Lc.resolve us u ⟨s, true⟩ = (⟨T, ps, pf⟩ : C.Linked).strBlock u s := by
+    Lc.resolve us u ⟨s, true⟩ = ({ target := T, units := ps, profile := pf } : C.Linked).strBlock u s := by
   have hall := lowerAt_all_strings h
   obtain ⟨d, hd, hds⟩ := List.any_eq_true.1 (Array.any_toList ▸ hs)
   rw [beq_iff_eq] at hds; subst hds
-  have hB : (⟨some u, d.symbol⟩ : C.Sym) ∈ (⟨T, ps, pf⟩ : C.Linked).strs.map fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym) := by
+  have hB : (⟨some u, d.symbol⟩ : C.Sym) ∈ ({ target := T, units := ps, profile := pf } : C.Linked).strs.map fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym) := by
     rw [strs_eq_strSyms]
     exact List.mem_flatMap.2 ⟨(P, u), List.mk_mem_zipIdx_iff_getElem?.2 hP, List.mem_map.2 ⟨d, hd, rfl⟩⟩
-  have hA : (⟨some u, d.symbol⟩ : C.Sym) ∉ (⟨T, ps, pf⟩ : C.Linked).syms := by
+  have hA : (⟨some u, d.symbol⟩ : C.Sym) ∉ ({ target := T, units := ps, profile := pf } : C.Linked).syms := by
     intro hm
     rcases mem_foldl_dedup _ [] hm with hm | hm
     · cases hm
@@ -549,7 +549,7 @@ theorem resolve_strAt {T : Target} {pf : Nat → C.Profile} {fl : Bool} {ps : Li
   unfold C.Linked.statics
   rw [if_pos (List.mem_append_right _ hB), List.idxOf_append, if_neg hA]
   obtain ⟨⟨u', d'⟩, hm, e⟩ := List.mem_map.1 hB
-  have hex : ∃ x, x ∈ (⟨T, ps, pf⟩ : C.Linked).strs ∧ (x.1 == u && x.2.symbol == d.symbol) = true :=
+  have hex : ∃ x, x ∈ ({ target := T, units := ps, profile := pf } : C.Linked).strs ∧ (x.1 == u && x.2.symbol == d.symbol) = true :=
     ⟨(u', d'), hm, by simp only [C.Sym.mk.injEq, Option.some.injEq] at e; simp [e.1, e.2]⟩
   rw [List.findIdx?_eq_some_of_exists hex, Option.map_some, List.idxOf, List.findIdx_map, Nat.add_comm]
   congr 1
@@ -560,7 +560,7 @@ theorem resolve_strAt {T : Target} {pf : Nat → C.Profile} {fl : Bool} {ps : Li
 
 theorem resolve_refOf {T : Target} {pf : Nat → C.Profile} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) {s : String} {l : Linkage} (hl : C.declLinkage P s = some l) :
-    Lc.resolve us u (Lower.refOf s l) = (⟨T, ps, pf⟩ : C.Linked).resolve u s :=
+    Lc.resolve us u (Lower.refOf s l) = ({ target := T, units := ps, profile := pf } : C.Linked).resolve u s :=
   resolve_refOfAt (fl := true) h hP hl
 
 /-! ### Functions -/
@@ -735,7 +735,7 @@ class Profiles (ps : List Program) where
 /-- The linked C units of the sources (`C.openLTS`'s argument), each at
 its profile (`Profiles`). -/
 abbrev srcL (ps : List Program) [Profiles ps] : C.Linked :=
-  ⟨Target.x86_64_linux, ps, Profiles.profile ps⟩
+  { target := Target.x86_64_linux, units := ps, profile := Profiles.profile ps }
 
 /-- **A function block designates the lowering of the definition it
 designates in the C semantics.** -/

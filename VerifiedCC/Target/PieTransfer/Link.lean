@@ -96,11 +96,84 @@ theorem ourMentions_rebase (L : Linked) (β : Nat) : Open.ourMentionsOf (L.rebas
   simp only [Open.ourMentionsOf, linked_pieces, List.filter_map, List.flatMap_map, Function.comp_def,
     piece_foreign, piece_mentions]
 
+theorem objRanges_eq (L : Linked) (keep : Label → Bool) : Open.objRanges L keep =
+    L.symbols.filterMap fun d => if d.func || !keep d.name then none else
+      (Open.addrNat L d.name).map fun a => (a, a + d.size) := by
+  simp only [Open.objRanges, Open.addrNat, Option.map_map]
+  rfl
+
+theorem objRanges_rebase {L : Linked} (hwf : L.wfErrors = []) {β : Nat} (hβ : Rebase.Fits β L)
+    (keep : Label → Bool) : Open.objRanges (L.rebase β) keep = (Open.objRanges L keep).map (rebaseRange β) := by
+  rw [objRanges_eq, objRanges_eq, linked_symbols, List.map_filterMap]
+  congr 1
+  funext d
+  split
+  · rfl
+  · rw [addrNat_rebase hwf hβ]
+    cases Open.addrNat L d.name <;> simp [rebaseRange, Nat.add_right_comm]
+
+/-- `declsFit` (f) is kept by the move: the tails, the source extents and
+the recorded ranges all move by `β`. -/
+theorem declsFitTail_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErrors = [])
+    (hβ : Rebase.Fits β L)
+    (h : (L.commonTails.isEmpty ||
+      F.objAligns.all (fun (l, _, _) => F.objs.any (·.1 == l) ||
+        match Open.addrNat L l with
+        | some a => L.commonTails.all fun (_, thi) => decide (thi ≤ a)
+        | none => false) &&
+      ((F.objs.filterMap fun (l, n, _) => (Open.addrNat L l).map fun a => (a, a + n)) ++
+        Open.objRanges L F.declares).all
+        fun (lo, hi) => L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo)) = true) :
+    ((L.rebase β).commonTails.isEmpty ||
+      F.objAligns.all (fun (l, _, _) => F.objs.any (·.1 == l) ||
+        match Open.addrNat (L.rebase β) l with
+        | some a => (L.rebase β).commonTails.all fun (_, thi) => decide (thi ≤ a)
+        | none => false) &&
+      ((F.objs.filterMap fun (l, n, _) => (Open.addrNat (L.rebase β) l).map fun a => (a, a + n)) ++
+        Open.objRanges (L.rebase β) F.declares).all
+        fun (lo, hi) => (L.rebase β).commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo)) =
+      true := by
+  have hS : (F.objs.filterMap fun (l, n, _) => (Open.addrNat (L.rebase β) l).map fun a => (a, a + n)) =
+      (F.objs.filterMap fun (l, n, _) => (Open.addrNat L l).map fun a => (a, a + n)).map (rebaseRange β) := by
+    rw [List.map_filterMap]
+    congr 1
+    funext x
+    obtain ⟨l, n, _⟩ := x
+    simp only [addrNat_rebase hwf hβ]
+    cases Open.addrNat L l <;> simp [rebaseRange, Nat.add_right_comm]
+  rw [hS, objRanges_rebase hwf hβ, ← List.map_append, linked_commonTails, List.isEmpty_map]
+  simp only [Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true, List.mem_map] at h ⊢
+  rcases h with h | ⟨ha, hr⟩
+  · exact .inl h
+  · refine .inr ⟨fun x hx => ?_, ?_⟩
+    · obtain ⟨l, al, k⟩ := x
+      rcases ha _ hx with h1 | h1
+      · exact .inl h1
+      · refine .inr ?_
+        simp only [addrNat_rebase hwf hβ] at h1 ⊢
+        cases e : Open.addrNat L l with
+        | none => simp [e] at h1
+        | some a =>
+          simp only [e, Option.map_some, List.all_eq_true, List.mem_map, decide_eq_true_eq] at h1 ⊢
+          rintro _ ⟨⟨tlo, thi⟩, ht, rfl⟩
+          have := h1 _ ht
+          simp only [rebaseRange] at this ⊢
+          omega
+    rintro _ ⟨⟨lo, hi⟩, hr', rfl⟩ _ ⟨⟨tlo, thi⟩, ht, rfl⟩
+    have := hr _ hr' _ ht
+    simp only [rebaseRange] at this ⊢
+    rcases this with h | h
+    · exact .inl (decide_eq_true (Nat.add_le_add_right (of_decide_eq_true h) β))
+    · exact .inr (decide_eq_true (Nat.add_le_add_right (of_decide_eq_true h) β))
+
 theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L)
     (hal : ∀ x ∈ F.objs, x.2.2 ∣ β) (hal' : ∀ x ∈ F.objAligns, x.2.1 ∣ β) (h : Open.declsFit L F = true) :
     Open.declsFit (L.rebase β) F = true := by
   have hA := addrNat_rebase hwf hβ
   unfold Open.declsFit at h ⊢
+  rw [Bool.and_eq_true] at h ⊢
+  obtain ⟨h, h6⟩ := h
+  refine ⟨?_, declsFitTail_rebase hwf hβ h6⟩
   rw [ourMentions_rebase]
   simp only [hA, Bool.and_eq_true, List.all_eq_true, linked_symbols, linked_externs, linked_pieces,
     List.any_map] at h ⊢

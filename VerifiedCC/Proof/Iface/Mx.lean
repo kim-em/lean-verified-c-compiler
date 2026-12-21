@@ -90,7 +90,7 @@ theorem mem_syms {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) {s : C.Sym} 
 theorem global_unitSyms {u : Nat} {P : Ast.Program} {g : GlobalVar} (hg : g ∈ P.globals.toList)
     (hk : kept P g = true) : C.symOf u g.symbol g.linkage ∈ C.unitSyms u P := by
   unfold C.unitSyms
-  exact List.mem_append_left _ (List.mem_map.2 ⟨g, List.mem_filter.2 ⟨hg, hk⟩, rfl⟩)
+  exact List.mem_append_left _ (List.mem_map.2 ⟨g, List.mem_filter.2 ⟨hg, by simpa only [List.contains_nil, Bool.or_false, kept] using hk⟩, rfl⟩)
 
 theorem func_unitSyms {u : Nat} {P : Ast.Program} {f : FunctionDecl} (hf : f ∈ P.functions.toList)
     (hk : (f.body.isSome || (C.usedSyms P).contains f.symbol) = true) :
@@ -528,7 +528,7 @@ theorem vols_of (hl : ps.mapM lower = .ok lcs) (tags : List String) :
   split
   · next hc =>
     rw [Bool.and_eq_true] at hc
-    obtain ⟨y, -, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hc.2
+    obtain ⟨y, -, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg (by simpa [Thunk.get, kept] using hc.2)
     rw [global_noVol hgy] at hc
     exact absurd hc.1 (by simp)
   · rfl

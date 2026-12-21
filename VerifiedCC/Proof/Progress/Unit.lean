@@ -53,6 +53,15 @@ theorem mem_foldl_dedup {α : Type} [DecidableEq α] (x : α) :
 theorem mem_dedup {α : Type} [DecidableEq α] {x : α} {l : List α} : x ∈ dedup l ↔ x ∈ l := by
   unfold dedup; rw [mem_foldl_dedup]; simp
 
+/-- A symbol of a unit is one whatever it retains (`Linked.retained`). -/
+theorem mem_unitSyms_keep {u : Nat} {P : Program} {s : Sym} (keep : List String) (h : s ∈ unitSyms u P) :
+    s ∈ unitSyms u P keep := by
+  unfold unitSyms at h ⊢
+  simp only [List.mem_append, List.mem_map, List.mem_filter, Bool.or_eq_true] at h ⊢
+  rcases h with ⟨g, ⟨hg, hc⟩, e⟩ | h
+  · exact .inl ⟨g, ⟨hg, by rcases hc with hc | hc <;> simp_all⟩, e⟩
+  · exact .inr h
+
 /-- A global that unit `u` declares and uses resolves. -/
 theorem resolve_of_used {L : Linked} {u : Nat} {P : Program} (hP : L.units[u]? = some P) {s : String}
     (hd : (declLinkage P s).isSome) (hu : s ∈ usedSyms P) : (L.resolve u s).isSome := by
@@ -77,7 +86,7 @@ theorem resolve_of_used {L : Linked} {u : Nat} {P : Program} (hP : L.units[u]? =
   have hsyms : symOf u s l ∈ L.syms := by
     unfold Linked.syms
     rw [mem_dedup]
-    exact List.mem_flatMap.2 ⟨(P, u), List.mk_mem_zipIdx_iff_getElem?.2 hP, hmem⟩
+    exact List.mem_flatMap.2 ⟨(P, u), List.mk_mem_zipIdx_iff_getElem?.2 hP, mem_unitSyms_keep _ hmem⟩
   simp [Linked.resolve, hP, hl, Linked.blockOf, hsyms]
 
 /-! ### Definitions -/
