@@ -304,6 +304,7 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(void) { return ((union u *)(void *)&g)->c; }") []
   run_tac expectEq (rejections "struct node { int v; void *next; }; int f(struct node *n) { struct node *m = (struct node *)n->next; return m->v; }") []
   run_tac expectEq (rejections "struct s { int a; }; struct o { struct s in; int z; }; struct o g; int f(void) { return ((struct s *)(void *)&g.in)->a; }") []
+  run_tac expectEq (rejections "struct s { unsigned char c; }; struct o { struct s in; int z; }; struct o g; unsigned char f(void) { return ((struct s *)(void *)&g.in)->c; }") []
   run_tac expectEq (rejections "struct s { int a; }; struct o { struct s in; int z; }; struct o g; struct s *f(void) { return (struct s *)(0, (void *)&g.in); }") []
   -- A round trip through `char *`, refused by `Slice.checkCompCast` until
   -- #755 PR 3 (from `char *` to a structure of alignment 4).
@@ -395,6 +396,13 @@ theorem voidptr_outside : True := by
   run_tac expectEq (reasons "struct S { int x; }; int f(void) { unsigned char buf[8]; unsigned char *b = buf; struct S *p = (struct S *)b; struct S *q = (struct S *)(void *)b; return (p != 0) + (q != 0); }") []
   run_tac expectEq (reasons "struct S { int x; }; int f(void) { unsigned char buf[8]; struct S *p = (struct S *)buf; return p != 0; }") []
   run_tac expectEq (reasons "struct S { int x; }; int f(void) { unsigned char buf[8]; struct S *p = (struct S *)(void *)buf; return p != 0; }") []
+  -- Since #361's P2, a conversion to a first member's structure type in a
+  -- builtin's operand, a static initializer's address constant, and the
+  -- direct odd-address conversion to an incomplete pointee (C17
+  -- 6.7.2.1p15, 6.6p9, 6.3.2.3p7) are in as well.
+  run_tac expectEq (rejections "struct B { int x; }; struct D { struct B b; }; struct D d = {{7}}; int f(void) { struct B out; __builtin_memcpy(&out, (struct B *)&d, sizeof out); return out.x; }") []
+  run_tac expectEq (rejections "struct B { int x; }; struct D { struct B b; }; struct D d = {{7}}; struct B *g = (struct B *)&d;") []
+  run_tac expectEq (rejections "struct opaque; static int x; struct opaque *f(void) { return (struct opaque *)((char *)&x + 1); }") []
   run_tac expectEq (reasons "struct lo { char c[4]; }; struct hi { int x; }; struct hi *f(struct lo *p) { return (struct hi *)p; }") []
   run_tac expectEq (rejections "struct s { int a, b; }; struct s *f(unsigned *p) { return (struct s *)p; }") []
   run_tac expectEq (reasons "struct s { int a; }; struct s (*f(char *c))[2] { return (struct s (*)[2])c; }") ["slice.type", "slice.type"]
