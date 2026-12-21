@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCCSpec.C.Mem
 
 /-!
@@ -395,7 +396,7 @@ read, the store of `v[7] = v[7]` (`x` exposed); with no read, `v[7] = 0`
 theorem char_store (X : Block) :
     (pm X pFrags).Store (.int 1 false) 1 (.blk 1 7) (.int 0) 1 7 (pm X pStored) := by
   rw [← pm_upd1]
-  exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl
+  exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl
 
 /-- **Every** such store gives `pStored`. -/
 theorem char_store_every (X : Block) (b : BlockId) (off : Nat) (m' : Mem) :
@@ -569,7 +570,7 @@ theorem interior_chain :
     exact .int (ints := [0]) (.fragLive (show Mem.isAlive (pm (aBlk false) aFrags) 0 from ⟨_, rfl, rfl⟩)
       (.blk (blk := aBlk false) rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl
   · rw [← pm_upd1_a]
-    exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl
+    exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl
   · exact .mk (.blk rfl rfl rfl (by decide) (p_aligned _ _ rfl)) rfl
       (.ptrInts (ints := [4, 0x10, 0, 0, 0, 0, 0, 0]) (by decide) revealFrags_a_stored rfl
         (Mem.IntToPtr.one (v := BitVec.ofNat 64 0x1004) a_cand a_only_cand))
@@ -845,7 +846,7 @@ theorem lower_only_chain :
       (qm false 0 pStored).Load .ptr 8 (.blk 1 0) 1 0 (qm false 1 pStored) (.ptr (.blk 2 16)) := by
   refine ⟨?_, fun b off m' h => ?_, lower_only_reload⟩
   · rw [← qm_upd1]
-    exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl
+    exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl
   · rw [store_every (B := pBlk pFrags) rfl h, qm_upd1]
 
 /-- And `*p`, an access of 4 bytes one past `y`'s end, is undefined: no
@@ -1147,7 +1148,7 @@ theorem boundary_stored_chain :
     rw [qm_upd0] at this; subst this
     exact ⟨rfl, hv [0] rfl⟩
   · rw [← qm_upd1]
-    exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl
+    exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl
   · rw [store_every (B := pBlk pFrags) rfl h, qm_upd1]
   · exact boundary_load_every n pStored
       (fun _ h => revealFrags_id h (stored_frags _ (xBlk true) rfl rfl)) rfl (by decide)

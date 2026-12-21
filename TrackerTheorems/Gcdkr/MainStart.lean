@@ -27,7 +27,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 /-- The block of `main`'s local `x`, of 8 bytes, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (M : Mem) : Mem × BlockId :=
   M.alloc 8 (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type)
-    (volRanges L.target (L.comps u) 8 (mLV x).type) (localKind (mLV x).type) .unit (regLikeIn mainBody (mLV x))
+    (volRanges L.target (L.comps u) 8 (mLV x).type) (.object true) .unit (regLikeIn mainBody (mLV x))
 
 /-- The memory once `main`'s four locals are allocated. -/
 abbrev mAlloc (L : Linked) (u : Nat) (M : Mem) : Mem :=
@@ -110,7 +110,7 @@ theorem Allocd.zero (h : MemOK m₀) : Allocd m₀ 0 m₀ where
   cell _ h := absurd h (Nat.not_lt_zero _)
   blk _ h := absurd h (Nat.not_lt_zero _)
 
-theorem Allocd.step {n : Nat} (h : Allocd m₀ n M) {ty : DeclTy} {rl : Bool} :
+theorem Allocd.step {n : Nat} (h : Allocd m₀ n M) {ty : DeclTy} (hty : tyConstFree ty = true) {rl : Bool} :
     Allocd m₀ (n + 1) (M.alloc 8 8 ty [] (.object true) .unit rl).1 where
   ok := h.ok.alloc (by decide) (by decide)
   next := by simp [Mem.alloc, h.next, Nat.add_assoc]
@@ -118,7 +118,7 @@ theorem Allocd.step {n : Nat} (h : Allocd m₀ n M) {ty : DeclTy} {rl : Bool} :
   ext := h.ext
   cell k hk := by
     by_cases e : k = n
-    · subst e; rw [← h.next]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+    · subst e; rw [← h.next]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) hty
     · obtain ⟨blk, hb, hr⟩ := h.cell k (by omega)
       exact ⟨blk, by rw [alloc_blocks_ne (by rw [h.next]; bomega), hb], hr⟩
   blk k hk := by
@@ -141,7 +141,8 @@ theorem mPre_alloc {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux) 
     MPre m₀ (fun _ => none) (mAlloc L u m₀) := by
   simp only [mAlloc, lAlloc_eq hT (show "i" ∈ mNames by simp [mNames]), lAlloc_eq hT (show "j" ∈ mNames by simp [mNames]),
     lAlloc_eq hT (show "l" ∈ mNames by simp [mNames]), lAlloc_eq hT (show "sum" ∈ mNames by simp [mNames])]
-  exact (Allocd.zero h).step.step.step.step.toPre
+  have hcf : tyConstFree (L.declTy u tULong) = true := tyConstFree_declared rfl rfl
+  exact (((((Allocd.zero h).step hcf).step hcf).step hcf).step hcf).toPre
 
 /-- **A store to a local**, `v` in range: the local `k` holds `v`. -/
 theorem MPre.store (h : MPre m₀ f M) {k : Nat} (hk : k < 4) {v : Nat} (hv : v < 2 ^ 64) :

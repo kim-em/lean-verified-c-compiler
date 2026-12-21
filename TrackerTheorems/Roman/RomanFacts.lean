@@ -163,41 +163,42 @@ end
 
 /-! ### The caller's blocks -/
 
-/-- **`letters`' block** `bl`: live, read-only, of 8 bytes aligned to 1,
-with no volatile bytes, holding `"IVXLCDM"` and its null. -/
+/-- **`letters`' block** `bl`: live, of 8 bytes aligned to 1, with no
+volatile bytes, holding `"IVXLCDM"` and its null, and of a declared
+type with a `const` bit (`blockConstFree` false). -/
 def LetBlock (bl : BlockId) (m : Mem) : Prop :=
-  ∃ blk, m.blocks bl = some blk ∧ blk.alive = true ∧ blk.kind = .object false ∧ blk.size = 8 ∧ blk.align = 1 ∧
-    blk.volatile = [] ∧ Mem.getBytes blk 0 8 = lrBytes
+  ∃ blk, m.blocks bl = some blk ∧ blk.alive = true ∧ blk.kind = .object true ∧ blk.size = 8 ∧ blk.align = 1 ∧
+    blk.volatile = [] ∧ Mem.getBytes blk 0 8 = lrBytes ∧ blockConstFree blk = false
 
 theorem LetBlock.of_blocks {bl : BlockId} {m m' : Mem} (h : LetBlock bl m) (e : m'.blocks bl = m.blocks bl) :
     LetBlock bl m' := by
   obtain ⟨blk, hb, hr⟩ := h; exact ⟨blk, e.trans hb, hr⟩
 
 /-- **`buf`'s block** `bd`: live, writable, private, of at least 16
-bytes, with no volatile bytes. -/
+bytes, with no volatile bytes, of a declared type with no `const` bit. -/
 def BufBlk (bd : BlockId) (m : Mem) : Prop :=
   ∃ blk, m.blocks bd = some blk ∧ blk.alive = true ∧ blk.kind = .object true ∧ 16 ≤ blk.size ∧
-    blk.volatile = [] ∧ blk.shared = false
+    blk.volatile = [] ∧ blk.shared = false ∧ blockConstFree blk = true
 
 theorem BufBlk.of_blocks {bd : BlockId} {m m' : Mem} (h : BufBlk bd m) (e : m'.blocks bd = m.blocks bd) :
     BufBlk bd m' := by
   obtain ⟨blk, hb, hr⟩ := h; exact ⟨blk, e.trans hb, hr⟩
 
 theorem BufBlk.wrIn {bd : BlockId} {m m' : Mem} (h : BufBlk bd m) (hw : WrIn bd m m') : BufBlk bd m' := by
-  obtain ⟨blk, hb, ha, hk, hs, hv, hsh⟩ := h
+  obtain ⟨blk, hb, ha, hk, hs, hv, hsh, hcf⟩ := h
   obtain ⟨blk', hb', he⟩ := hw.flags hb
-  rw [← he] at ha hk hs hv hsh
-  exact ⟨blk', hb', ha, hk, hs, hv, hsh⟩
+  rw [← he] at ha hk hs hv hsh hcf
+  exact ⟨blk', hb', ha, hk, hs, hv, hsh, hcf⟩
 
 theorem BufBlk.priv {bd : BlockId} {m : Mem} (h : BufBlk bd m) : ∀ blk, m.blocks bd = some blk → blk.shared = false := by
-  obtain ⟨blk, hb, -, -, -, -, hs⟩ := h
+  obtain ⟨blk, hb, -, -, -, -, hs, -⟩ := h
   intro blk' hb'; rw [hb] at hb'; cases hb'; exact hs
 
 /-- A byte of `buf` is a writable one-byte slot. -/
 theorem BufBlk.slot {bd : BlockId} {m : Mem} (h : BufBlk bd m) {i : Nat} (hi : i < 16) : SlotAt m bd i 1 1 := by
-  obtain ⟨blk, hb, ha, hk, hs, hv, -⟩ := h
+  obtain ⟨blk, hb, ha, hk, hs, hv, -, hcf⟩ := h
   exact ⟨blk, hb, ⟨by decide, ha, by simp [Block.isObject, hk], by omega, Nat.one_dvd _, Nat.one_dvd _, by decide, hv⟩,
-    by simp [Block.isWritable, hk]⟩
+    writableBytes_of_blockConstFree (by simp [Block.isWritable, hk]) hcf _ _⟩
 
 /-- **The first bytes of `buf` hold the text `t`**: byte `i` read as a
 `char` is the code of `t`'s character `i`. -/

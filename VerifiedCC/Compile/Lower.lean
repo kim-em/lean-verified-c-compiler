@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Compile.Error
 import VerifiedCC.Compile.BitOps
+import VerifiedCC.Compile.ConstCover
 import VerifiedCC.Compile.Overflow
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCCSpec.Frontend.Names
@@ -66,7 +67,8 @@ parentheses, `docs/C-SEMANTICS.md`):
   by its position among the function's parameters and locals (the
   frontend makes their names unique); each C block is a `scope` of its
   objects, in the order the C semantics allocates them (`AllocLocals`),
-  read-only for a `const` object (`localKind`, `SlotDecl.writable`).
+  `object true` with its declared type, which says which bits are
+  `const` (`C.Block.ConstAt`).
   Initialisations are `init`s (`Mem.Initialise`, also into a `const`
   object) of the object or its element (`Step.initStore`); zero
   initialisation is `init`s of integer zeros of the element size
@@ -1273,7 +1275,7 @@ def refOf (symbol : String) (l : Linkage) : SymRef := ⟨symbol, l != .external�
 
 /-- Lower a function definition. Its parameters and locals are slots
 `0, 1, …` in the order of the frontend's `params` and `locals`, a
-`const` object's read-only (`C.localKind`), one with a volatile part
+`const` object's bits read-only by its declared type, one with a volatile part
 volatile (`C.volRanges`, which looks only at the structures and unions
 the slot's type holds), one in C17 6.3.2.1p2's case `register`-like
 (`C.regLikeIn`, which gives the condition), of the alignment of the
@@ -1284,7 +1286,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
     let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
-    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type, regLike := C.regLikeIn body v,
+    pure ({ id := i, size, align := C.localAlign T P.composites v, volatile := C.volRanges T P.composites size v.type, regLike := C.regLikeIn body v,
                type := v.type } : SlotDecl)
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
@@ -1309,12 +1311,16 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
 `const` object that is not a definition (nor a tentative one) is read-only, whatever the
 frontend's placement flag (`GlobalVar.readOnly` is only for initialised
 definitions): its definition may be in a foreign read-only section, and
-in C a store to it is undefined (its startup block's kind is
-`C.objKind`, not writable, and `Mem.Store` refuses it). Only a `const`
-object is read-only: the frontend's flag on an object of a type that is
-not `const` is ignored, since C lets the program modify that object
-(its block is writable, `C.objKind`), and placing it in `.rodata` would
-make the machine fault where C is defined. -/
+in C a store to it is undefined (its startup block is read-only storage,
+`object false`, when every declaration is `const`: `C.InitBlock.objEnv`).
+A definition is placed read-only only when the frontend places it so
+and every bit of it is `const` (`constCovered`, sound by
+`Proof.CStep.constAt_of_constCovered`): its startup block is `object
+true`, and C lets the program modify every bit its type does not make
+`const` (`C.Block.WritableAt`), so placing a definition with such a bit
+in `.rodata` would make the machine fault where C is defined. A `const`
+definition whose type the check does not accept (one with an enumerated
+type, or nested deeper than `constCoverFuel`) is placed in `.data`. -/
 def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileError Lc.Global := do
   -- No object with a volatile part yet (milestone 4, volatile part (c)):
   -- the intake refuses one (`Slice.checkObjTy`), and the open process's
@@ -1323,7 +1329,7 @@ def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileE
   let size ← liftOpt s!"the global '{g.name}' has a type of no size" (C.objSize T cs g.type.ty)
   let init := if g.status == .declaration then none else
     some ((g.init.map (·.flat)).getD #[.zeros size])
-  let readOnly := C.constObj g.type && (g.readOnly || g.status == .declaration)
+  let readOnly := C.constObj g.type && ((g.readOnly && constCovered T cs g.type) || g.status == .declaration)
   pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly, init }
 
 /-- The read-only global of a string literal (C11 6.4.5p6: an array of

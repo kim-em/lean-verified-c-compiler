@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsCharMember
 import VerifiedCC.C.SemTestsCompoundCall
 import VerifiedCC.C.SemTestsR3
@@ -110,7 +111,7 @@ theorem inc_step : Red X incR (uMem 0) (.val (.int 0) [rI, wI]) incMem :=
     (.ofLoad (.mk (blk := uBlk 0) (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
       (decode_ints [0, 0, 0, 0] (by decide))) (by simp))
     (by decide) (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
-      rfl rfl rfl) (by simp [WriteClash])
+      rfl (by writable_bytes) rfl) (by simp [WriteClash])
 
 /-- **`g.i++`'s store, deferred** (`Red.defer`): the value 0, the
 footprint with the write, and `g.i`'s old bytes in memory. -/
@@ -263,7 +264,7 @@ theorem order_assign_member_ub :
       Conflict (incA [wI, rB] 0) (readA 0) := by
   have hs : Red X asgR (uMem 0) (.val (.int 1) [wI]) incMem :=
     .assign (c := .int 4 true) (al := 4) rfl rfl (noConflict_nil_left _)
-      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl)
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl)
       (by simp [WriteClash])
   exact ⟨.defer rfl (fun _ h => by cases h) hs rfl rfl rfl rfl rfl,
     load_b0 0 _ rfl (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) (by decide)
@@ -300,7 +301,7 @@ theorem cN_held_inner :
     ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (decode_ints [0] (by decide))) (by simp))
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide)
 
 theorem cN_held_step :
@@ -1116,9 +1117,10 @@ theorem held_placement_ub :
 def stI : PendStore := ⟨0, 0, (bytesOfInt 4 1).map .int, true⟩
 
 /-- The overflow builtin's step, storing 5 to `i`, from a memory whose
-block 0 is `blk` (`SemTests.intObj`'s, with any contents). -/
+block 0 is `blk` (`SemTests.intObj`'s, with any contents; no `const`
+part). -/
 theorem ovf5_step (blk : Block) (hs : blk.size = 8) (ha : blk.align = 4) (hl : blk.alive = true)
-    (hk : blk.kind = .object true) :
+    (hk : blk.kind = .object true) (hc : blk.constFree = true) :
     Red SemTests.ctxA (SemTestsOverflow.ovfR .add 5 0 (.blk 0 0)) (SemTests.mem1 blk) (.val (.int 0) [])
       (((SemTests.mem1 blk).commit (.blk 0 0) true).update 0 (Mem.setBytes blk 0 ((bytesOfInt 4 5).map .int))) := by
   unfold SemTestsOverflow.ovfR
@@ -1126,7 +1128,7 @@ theorem ovf5_step (blk : Block) (hs : blk.size = 8) (ha : blk.align = 4) (hl : b
     (SemTestsOverflow.noConflict_first _)
     (.mk (.blk rfl (by simp [hl]) (by simp [Block.isObject, hk]) (by rw [hs]; decide)
       (aligned_of _ _ blk 0 4 rfl (by rw [ha]; exact Nat.dvd_refl 4) (Nat.dvd_zero 4)))
-      rfl (by simp [Block.isWritable, hk]) rfl)
+      rfl (Block.writableBytes_of_constFree (by simp [Block.isWritable, hk]) hc _ _) rfl)
 
 /-- **`i++ + __builtin_add_overflow(5, 0, &i)` may leave `i` 1** (docs/C-SEMANTICS.md,
 Known imprecisions, *Callee-like builtins and deferred read-modify-write
@@ -1146,11 +1148,11 @@ theorem rmw_builtin_outcomes (fp : Footprint) :
     (∃ m₁ m₂ blk, Red SemTests.ctxA (.pend stI (.val (.int 0) fp)) SemTests.intObj (.val (.int 0) fp) m₁ ∧
       Red SemTests.ctxA (SemTestsOverflow.ovfR .add 5 0 (.blk 0 0)) m₁ (.val (.int 0) []) m₂ ∧ m₂.blocks 0 = some blk ∧
       Mem.getBytes blk 0 4 = (bytesOfInt 4 5).map .int) := by
-  refine ⟨rfl, ⟨_, _, _, ovf5_step _ rfl rfl rfl rfl, .pendFire rfl rfl, rfl, by decide⟩, ?_⟩
+  refine ⟨rfl, ⟨_, _, _, ovf5_step _ rfl rfl rfl rfl rfl, .pendFire rfl rfl, rfl, by decide⟩, ?_⟩
   have h₁ : (SemTests.intObj.update 0 (Mem.setBytes (SemTests.blk0 (SemTests.fxInts 2) 8 4 (.object true) .unit none false) 0 stI.bytes)) =
       SemTests.mem1 (Mem.setBytes (SemTests.blk0 (SemTests.fxInts 2) 8 4 (.object true) .unit none false) 0 stI.bytes) := by
     unfold SemTests.intObj SemTests.mem1 Mem.update; congr 1; funext b; by_cases h : b = 0 <;> simp [h]
-  refine ⟨_, _, _, .pendFire rfl rfl, h₁ ▸ ovf5_step _ rfl rfl rfl rfl, rfl, by decide⟩
+  refine ⟨_, _, _, .pendFire rfl rfl, h₁ ▸ ovf5_step _ rfl rfl rfl rfl rfl, rfl, by decide⟩
 
 
 /-- **...as steps of the full expression** (`Step.exprStep`): in `i++ +

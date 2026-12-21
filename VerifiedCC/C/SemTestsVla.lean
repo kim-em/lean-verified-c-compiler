@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsJump
 import VerifiedCC.C.SemTestsVolatile
@@ -29,7 +30,9 @@ for them.
   (`vla_alloc_block`, `vla_alloc_align`, `vla_alloc_align_big`); the
   continuation is unchanged, so a jump that stays in the scope keeps it
   (`vla_alloc_keeps_cont`); a `const` element type, at any depth, gives a
-  read-only block (`vla_alloc_const_readonly`, `vla_alloc_const_2d`); one
+  read-only block (`vla_alloc_const_readonly`, `vla_alloc_const_2d`), a
+  store into which through a cast pointer is undefined
+  (`vla_const_cast_store_ub`); one
   that no placement holds is undefined (`vla_alloc_unplaceable_ub`), as
   is one whose `size_t` size is not its exact size or exceeds
   `PTRDIFF_MAX` (`vla_size_exact`, `vla_alloc_wrapped_ub`,
@@ -545,12 +548,18 @@ theorem vla_alloc_keeps_cont (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Li
        done)
     | skip
 
-/-- `const int c[n]` is allocated read-only (C17 6.7.3p6). -/
+/-- `const int c[n]` is allocated read-only (C17 6.7.3p6): writable
+storage, every bit of whose 12 bytes is `const` by its declared type
+(`Block.ConstAt`), so no store may modify any of them. -/
 theorem vla_alloc_const_readonly (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (.val (.int 12) fp) (.vlaAlloc "c" 4) k actV stk m0) none
-      (.stmt .null k (actV.bind "c" 1) stk (m0.alloc 12 16 (vTy LV actV m0 lvC) [] (.object false) .unit false).1) ∧
-      ∃ blk, (m0.alloc 12 16 (vTy LV actV m0 lvC) [] (.object false) .unit false).1.blocks 1 = some blk ∧ blk.isWritable = false :=
-  ⟨.vlaAllocV (lv := lvC) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 12 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide)), _, rfl, rfl⟩
+      (.stmt .null k (actV.bind "c" 1) stk (m0.alloc 12 16 (vTy LV actV m0 lvC) [] (.object true) .unit false).1) ∧
+      ∃ blk, (m0.alloc 12 16 (vTy LV actV m0 lvC) [] (.object true) .unit false).1.blocks 1 = some blk ∧
+        ∀ j k, j < 12 → k < 8 → blk.ConstAt j k :=
+  ⟨.vlaAllocV (lv := lvC) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 12 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide)),
+    _, rfl, fun j k hj hk => ⟨hj, VerifiedCC.C.constAt_array1 (m := 3) (e := .mk (.int .int) { const := true } none)
+      (qa := {}) (w := none) (by decide +kernel) (by intro c h; cases h) (by intro e l h; cases h) (sz := 4)
+      (by decide +kernel) rfl (by omega) hk⟩⟩
 
 /-- `volatile int v[n]` is allocated with its bytes volatile (`volRanges`,
 of the computed size, as for any automatic object), so an access through
@@ -561,12 +570,82 @@ theorem vla_alloc_volatile_ranges (E : EnvSpec) (fp : Footprint) (k : Cont) (stk
       ∃ blk, (m0.alloc 12 16 (vTy LV actV m0 lvV) [(0, 12)] (.object true) .unit false).1.blocks 1 = some blk ∧ blk.volatile = [(0, 12)] :=
   ⟨.vlaAllocV (lv := lvV) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 12 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide)), _, rfl, rfl⟩
 
-/-- `const int a[2][n]`: the frontend puts `const` on the innermost
-element type, two dimensions down; the array is read-only all the same
-(C17 6.7.3p9). -/
-theorem vla_alloc_const_2d :
-    vlaKind (.mk (.array (.mk (.array (.mk (.int .int) { const := true } none) (.variable bnd)) {} none)
-      (.fixed 2)) {} none) = .object false := rfl
+/-- `const int c2[2][n]`: the frontend puts `const` on the innermost
+element type, two dimensions down (C17 6.7.3p9). -/
+def cvla2Ty : QualType :=
+  .mk (.array (.mk (.array (.mk (.int .int) { const := true } none) (.variable bnd)) {} none) (.fixed 2)) {} none
+def lvC2 : LocalVar := { name := "c2", type := cvla2Ty, align := 4, loc := default }
+def vbC2 : FunctionBody := { vb with locals := vb.locals.push lvC2 }
+def actC2 : Act := { actV with fn := mainFd vbC2, body := vbC2 }
+
+/-- **`const int c2[2][n]` is allocated `const` at every bit**, with the
+bound holding 3: writable storage of 24 bytes, every bit of both rows
+`const` by the declared type the allocation gives it (`vlaTy`, which
+keeps the element's qualifiers when it fixes the inner length), the
+second row (bytes 12 to 23) included. -/
+theorem vla_alloc_const_2d (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
+    Step LV E log (.expr (.val (.int 24) fp) (.vlaAlloc "c2" 4) k actC2 stk m0) none
+      (.stmt .null k (actC2.bind "c2" 1) stk (m0.alloc 24 16 (vTy LV actC2 m0 lvC2) [] (.object true) .unit false).1) ∧
+      ∃ blk, (m0.alloc 24 16 (vTy LV actC2 m0 lvC2) [] (.object true) .unit false).1.blocks 1 = some blk ∧
+        ∀ j k, j < 24 → k < 8 → blk.ConstAt j k :=
+  ⟨.vlaAllocV (lv := lvC2) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 24 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide)),
+    _, rfl, fun j k hj hk => ⟨hj, VerifiedCC.C.constAt_array2 (m := 2) (m' := 3)
+      (r := .mk (.array (.mk (.int .int) { const := true } none) (.fixed 3)) {} none)
+      (e := .mk (.int .int) { const := true } none) (qa := {}) (w := none) (qr := {}) (w' := none)
+      (by decide +kernel) rfl (by intro c h; cases h) (by intro e l h; cases h) (sz := 4)
+      (by decide +kernel) (by decide +kernel) rfl (by omega) hk⟩⟩
+
+/-- The memory after `const int c[n]`'s allocation, the bound holding 3
+(`vla_alloc_const_readonly`): `c`'s block is block 1. -/
+def mCV : Mem := (m0.alloc 12 16 (vTy LV actV m0 lvC) [] (.object true) .unit false).1
+
+/-- `*(int *)c = 1`, its operands evaluated: the cast removes `const`
+from the pointer, so the lvalue is an `int` (not `const`), designating
+byte 0 of `c`'s block. -/
+def castStoreCV : RExpr :=
+  .op (.assign (.mk (.var (.local "p")) (.mk (.int .int) {} none) .lvalue default)
+    (.mk (.intConst 1) (.mk (.int .int) {} none) .rvalue default)) (.mk (.int .int) {} none)
+    [.loc (.blk 1 0) [], .val (.int 1) []]
+
+/-- **A store through a cast pointer into a `const` VLA is undefined**
+(C17 6.7.3p6): `*(int *)c = 1` for `const int c[n]` has no step, though
+its lvalue is not `const`, since `Mem.Store` checks the block's declared
+type (`Block.ConstAt`, `vla_alloc_const_readonly`), not the lvalue's;
+the redex is of the slice, so the step is `Step.exprUB`'s, to `.wrong`.
+The IR gives the same block no type (`Compile.LineariseTests.lin_const_vla`):
+C's semantics is where this is undefined. -/
+theorem vla_const_cast_store_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    Step LV E log (.expr castStoreCV c k actV stk mCV) none .wrong := by
+  obtain ⟨-, blk, hb, hc⟩ := vla_alloc_const_readonly log E [] k stk
+  refine .exprUB (r' := .hole []) (e' := .hole []) .here
+    ⟨fun k hk => ?_, rfl, rfl⟩ fun ⟨r', m', h⟩ => ?_
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+    rcases hk with rfl | rfl <;> rfl
+  · -- No step to a value; so none that defers the store (`Red.defer`).
+    have H : ∀ r' m', Red ⟨LV, actV⟩ castStoreCV mCV r' m' → (∀ st e, r' ≠ .pend st e) → False := by
+      intro r' m' h hnp
+      cases h with
+      | defer => exact hnp _ _ rfl
+      | compoundRead _ _ _ hd => simp [RExpr.done] at hd
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | assign _ hacc _ hs =>
+        change accessOf LV.target (.mk (.int .int) {} none) = _ at hacc
+        have e : accessOf LV.target (.mk (.int .int) {} none) = some (.int 4 true, 4) := rfl
+        rw [e] at hacc; cases hacc
+        cases hs with
+        | mk hr hb' hw' =>
+          cases hr with
+          | blk hb'' =>
+            change mCV.blocks 1 = some blk at hb; rw [hb] at hb'; cases hb'
+            exact Block.not_writableBytes_of_constAt (j := 0) (k := 0) (Nat.zero_le _) (by decide)
+              (by decide) (hc 0 0 (by decide) (by decide)) hw'
+      | assignNullptr _ ht => cases ht
+    by_cases hp : ∃ st e, r' = .pend st e
+    · cases h with
+      | defer _ _ hi => exact H _ _ hi (fun _ _ h => by cases h)
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | _ => obtain ⟨_, _, hp⟩ := hp; cases hp
+    · exact H _ _ h fun st e he => hp ⟨st, e, he⟩
 
 /-- An object of at least `2 ^ 47` bytes cannot be placed (the allocation
 cause of `vla_alloc_unplaceable_ub` and `alloca_huge_ub`; see
@@ -1267,7 +1346,7 @@ theorem vla_std_example :
         (.val (.int 99) ([] ++ [⟨false, 1, 20, 4, false, false, lvRepr a12E, touchKind (.int 4 true) a12E⟩])) mEx :=
   ⟨.vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide)),
    .assign (f₁ := []) (f₂ := []) (c := .int 4 true) (al := 4) rfl rfl (noConflict_empty _ (by simp))
-     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl rfl rfl)
+     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
      (by simp [WriteClash]),
    .vmPtrDiff (o₁ := 12) (o₂ := 0) (noConflict_empty _ (by simp)) (.blk ⟨_, rfl, rfl, rfl⟩) (by decide)
      (by decide) rfl (by decide)
@@ -1320,7 +1399,7 @@ theorem vla_std_example_writeback :
   ⟨_, _, _,
    .vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide)),
    .assign (f₁ := []) (f₂ := []) (c := .ptr) (al := 8) rfl rfl (noConflict_empty _ (by simp))
-     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl rfl rfl)
+     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
      (by simp [WriteClash]),
    loadE (c := .ptr) (al := 8) (b := 2) (off := 0) rfl rfl
      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
@@ -2078,7 +2157,7 @@ theorem vla_sizeof_deref_from_load (E : EnvSpec) (k : Cont) (stk : List Frame) :
       TailOk log E k stk m₂ (.blk 1 0) rdP :=
   ⟨_, _,
    .assign (f₁ := []) (f₂ := []) (c := .ptr) (al := 8) rfl rfl (noConflict_empty _ (by simp))
-     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl rfl rfl)
+     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
      (by simp [WriteClash]),
    .exprStep (SemTestsVolatile.noConflict_le1 _ (by simp [atLoad, RExpr.touched, touchedList]))
      (.of_plug rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))))
@@ -2593,7 +2672,7 @@ theorem vm_rmw_builtin_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k 
   have h₁ : Red SemTests.ctxA (SemTestsMemcpy.mcR (.blk 1 0) (.blk 0 0) 8) mPQ
       (.val (.ptr (.blk 1 0)) []) (SemTestsMemcpy.copied mPQ 0 0 8) :=
     .memcpy SemTestsMemcpy.noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
-      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl rfl rfl (.inl (by decide))
+      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
   have h₂ : Red SemTests.ctxA (.pend stP (.val (.int 0) [])) (SemTestsMemcpy.copied mPQ 0 0 8)
       (.val (.int 0) []) _ :=
     .pendFire (blk := Mem.setBytes (pqBlk (fun _ => .int 0)) 0 (Mem.getBytes (pqBlk SemTestsMemcpy.srcBytes) 0 8)) rfl rfl
@@ -2892,7 +2971,7 @@ theorem n_inc : Red XN (.op incN intTy [.loc (.blk 0 0) []]) (mInt 1) (.val (.in
   .incDec (c := .int 4 true) (al := 4) (kl := .int) (kc := .int) (r := 2) (x := 1) rfl rfl rfl rfl rfl
     (.ofLoad (.mk (blk := nBlk 1) (resolveN rfl rfl rfl rfl rfl) rfl
       (SemTestsEvalOrder.decode_ints [1, 0, 0, 0] (by decide))) (by simp))
-    (by decide) (.mk (resolveN rfl rfl rfl rfl rfl) rfl rfl rfl)
+    (by decide) (.mk (resolveN rfl rfl rfl rfl rfl) rfl (by writable_bytes) rfl)
     (by simp [WriteClash])
 
 /-! ### `n = (__builtin_alloca(n++) != 0)` -/
@@ -2964,7 +3043,7 @@ theorem placeable_mA : ∃ pl, Mem.Consistent mA pl :=
 theorem n_assign (f : Footprint) (hw : ¬ WriteClash ([] ++ f) wN) :
     Red XN (.op assignN intTy [.loc (.blk 0 0) [], .val (.int 1) f]) mO (.val (.int 1) ([] ++ f ++ [wN])) mF :=
   .assign (c := .int 4 true) (al := 4) rfl rfl (SemTestsCompoundCall.noConflict_nil_left _)
-    (.mk (blk := nTwo) (resolveN rfl rfl rfl rfl rfl) rfl rfl rfl) hw
+    (.mk (blk := nTwo) (resolveN rfl rfl rfl rfl rfl) rfl (by writable_bytes) rfl) hw
 
 /-- The footprint of the assignment's value: the increment's read and
 write, settled by the call, and the store. -/
@@ -3054,7 +3133,7 @@ theorem n_inc0 : Red XN (.op incN intTy [.loc (.blk 0 0) []]) (mInt 0) (.val (.i
   .incDec (c := .int 4 true) (al := 4) (kl := .int) (kc := .int) (r := 1) (x := 0) rfl rfl rfl rfl rfl
     (.ofLoad (.mk (blk := nBlk 0) (resolveN rfl rfl rfl rfl rfl) rfl
       (SemTestsEvalOrder.decode_ints [0, 0, 0, 0] (by decide))) (by simp))
-    (by decide) (.mk (resolveN rfl rfl rfl rfl rfl) rfl rfl rfl)
+    (by decide) (.mk (resolveN rfl rfl rfl rfl rfl) rfl (by writable_bytes) rfl)
     (by simp [WriteClash])
 
 /-- **`n++` reads 0 and its store is deferred** (`Red.defer`): a
@@ -3395,7 +3474,7 @@ theorem arm_flag0 (E : EnvSpec) (log : List Event) (stk : List Frame) :
       (to_short _ rfl _ _) ?_
     refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl .here) rfl
       (.assign (c := .int 2 true) (al := 2) rfl rfl (SemTestsCompoundCall.noConflict_nil_left _)
-        (.mk (blk := uBlkI 0) (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl rfl rfl) (by simp [WriteClash])) ?_
+        (.mk (blk := uBlkI 0) (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl (by writable_bytes) rfl) (by simp [WriteClash])) ?_
     -- the comma, the condition
     refine Silent.red (by decide) (.kid (i := 1) rfl .here) rfl (.commaL rfl) ?_
     refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd .here) rfl (.unfold rfl) ?_
@@ -3414,7 +3493,7 @@ theorem arm_flag0 (E : EnvSpec) (log : List Event) (stk : List Frame) :
           (.ofLoad (.mk (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl
             (SemTestsEvalOrder.decode_ints [0, 0, 0, 0] (by decide))) (by simp))
           (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-          (.mk (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl rfl rfl)
+          (.mk (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl (by writable_bytes) rfl)
           (by unfold WriteClash Touch.Same; decide))) ?_
     exact .refl
   case mem => exact ⟨_, rfl, by decide⟩
@@ -3465,7 +3544,7 @@ theorem arm_flag1 (E : EnvSpec) (log : List Event) (stk : List Frame) :
       (to_short _ rfl _ _) ?_
     refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl .here) rfl
       (.assign (c := .int 2 true) (al := 2) rfl rfl (SemTestsCompoundCall.noConflict_nil_left _)
-        (.mk (blk := uBlkI 0) (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl rfl rfl) (by simp [WriteClash])) ?_
+        (.mk (blk := uBlkI 0) (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl (by writable_bytes) rfl) (by simp [WriteClash])) ?_
     -- the comma, the condition
     refine Silent.red (by decide) (.kid (i := 1) rfl .here) rfl (.commaL rfl) ?_
     refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd .here) rfl (.unfold rfl) ?_
@@ -3504,7 +3583,7 @@ theorem arm_flag1 (E : EnvSpec) (log : List Event) (stk : List Frame) :
         (.ofLoad (.mk (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl
           (SemTestsEvalOrder.decode_ints [1, 0, 0, 0] (by decide))) (by simp))
         (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-        (.mk (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl rfl rfl)
+        (.mk (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl (by writable_bytes) rfl)
         (by unfold WriteClash Touch.Same; decide)) ?_
     exact .refl
   case mem => exact ⟨_, rfl, by decide⟩

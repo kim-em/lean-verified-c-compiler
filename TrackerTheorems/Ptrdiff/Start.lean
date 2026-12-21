@@ -61,8 +61,6 @@ end
 
 theorem staticDef_table_align : (staticDef "table").align = 16 := by rfl
 
-theorem objKind_table : objKind (staticDef "table").type = .object true := by rfl
-
 /-- **`table` at startup**: block 0 is the unit's private, writable,
 live 48-byte object aligned to 16, with no volatile bytes, holding
 `tableBytes`. -/
@@ -73,7 +71,7 @@ theorem init_table {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
   obtain ⟨blk, hb, hi⟩ := init_obj hm hs (objDefs_table o) (funDecls_table o) (objSize_table o)
     (initBytes_table o) (volRanges_table o)
   obtain ⟨hsh, hex, -⟩ := init_private hm (noInitAddrs_linked o) hs rfl hb hi.owner
-  exact ⟨blk, hb, hi, by rw [hi.kind, objKind_table], by rw [hi.align, staticDef_table_align], hsh, hex⟩
+  exact ⟨blk, hb, hi, hi.kind, by rw [hi.align, staticDef_table_align], hsh, hex⟩
 
 /-- **The scalars of `table`'s initialiser are integer constants.** -/
 theorem staticScalars_table {i} (hi : (staticDef "table").init = some i) :

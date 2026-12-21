@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCCSpec.C.Step
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsVolRMW
@@ -308,7 +309,7 @@ theorem asm_ret_stores (log : List Event) (k : Cont) (a : Act) (ins : List (Opti
       (some (.asmRet [.mk 32 12] [] none)) (.stmt .null k a [] m') ∧
       (m'.blocks 0).map (fun b => Mem.getBytes b 0 4) = some (([12, 0, 0, 0] : List (BitVec 8)).map .int) :=
   ⟨_, .asmRet trivial .nil (.cons (OfAbi.int (n := 4) (by decide) rfl rfl) .nil)
-    (.cons rfl (.mk resolveX rfl rfl rfl) .nil), by decide⟩
+    (.cons rfl (.mk resolveX rfl (by writable_bytes) rfl) .nil), by decide⟩
 
 /-- `asm ("" : "=r"(b))` for a `_Bool b`. -/
 def boolInfo : AsmInfo := mkInfo #[oR .write] #[]
@@ -415,7 +416,7 @@ theorem asm_nomem_write_shared_bad : Mem.AsmBadOps (fun _ => False) false [] mem
 /-- **With `"memory"`, it is not**: the same write is permitted. -/
 theorem asm_memory_write_shared_ok :
     ∃ m', Mem.AsmOps (fun _ => False) (asmMemory addMemInfo) [] mem [.write 48 1] m' :=
-  ⟨_, .write (.inr ⟨by simp [asmMemory, addMemInfo, mkInfo], sharedG, fun _ => rfl⟩) .nil⟩
+  ⟨_, .write (.inr ⟨by simp [asmMemory, addMemInfo, mkInfo], sharedG, fun _ => (by writable_bytes)⟩) .nil⟩
 
 /-- **Without `"memory"`, no allocation**: a block without the clobber
 cannot allocate (a system call that maps memory), and doing so is a
@@ -639,7 +640,7 @@ theorem asm_readonly_output_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
     | outMem _ _ hres _ _ hr hb hw =>
       simp only [RExpr.loc.injEq] at hres; obtain ⟨rfl, rfl⟩ := hres
       cases hr
-      simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [blkAt, Block.isWritable] at hw
+      simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [blkAt, Block.WritableBytes, Block.WritableAt, Block.isWritable] at hw
     | inVal h => exact absurd h (by decide)
     | inMem h => exact absurd h (by decide)
 
@@ -670,7 +671,7 @@ theorem asm_readonly_reg_output_late (log : List Event) (k : Cont) (a : Act) :
     | mk hr hb hw =>
       cases hr with
       | blk hb' _ =>
-        simp only [mem, ↓reduceIte, Option.some.injEq] at hb hb'; subst hb; simp [blkAt, Block.isWritable] at hw
+        simp only [mem, ↓reduceIte, Option.some.injEq] at hb hb'; subst hb; simp [blkAt, Block.WritableBytes, Block.WritableAt, Block.isWritable] at hw
 
 /-- **The read of a read-write output is one of its operand's accesses**
 (6.5p2): `asm ("" : "+r"(x) : "r"(x = 1))` is undefined, the input
@@ -824,7 +825,7 @@ theorem asm_callIn_mem_ops_bad (log : List Event) (k : Cont) (a : Act) (f : Nat)
       .envWrong := by
   have hc : ¬ ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1] 0 0) :=
     fun h => absurd (h.2.2 _ (List.mem_singleton_self _)) (by decide)
-  exact ⟨hc, .envBad (.inr ⟨_, .write sharedG rfl .nil, hs _ (.write sharedG rfl .nil), .inl hc⟩)⟩
+  exact ⟨hc, .envBad (.inr ⟨_, .write sharedG (by writable_bytes) .nil, hs _ (.write sharedG (by writable_bytes) .nil), .inl hc⟩)⟩
 
 /-- **An end of the process during a block carries input and output
 only** (`asmRespOK`): under `EnvSpec.any`, even with `"memory"`, an
@@ -850,7 +851,7 @@ it has the permissions of a `"memory"` block. -/
 theorem asm_basic_memory :
     ∃ m', Mem.AsmOps (fun _ => False) (asmMemory { template := "nop", basic := true, volatile := true }) [] mem
       [.write 48 1] m' :=
-  ⟨_, .write (.inr ⟨rfl, sharedG, fun _ => rfl⟩) .nil⟩
+  ⟨_, .write (.inr ⟨rfl, sharedG, fun _ => (by writable_bytes)⟩) .nil⟩
 
 /-- **An empty basic `asm ("")` may not access shared memory**: GCC's
 manual (*Basic Asm*) gives the permission to a non-empty template only,
@@ -901,7 +902,7 @@ theorem asm_memory_alloc_ok :
     ⟨by decide, by decide, by simp [Mem.addrBound], fun b' _ _ hne hb' _ _ => ?_,
       fun _ => 0x1000, Mem.placement_of_bounded hc hbd, rfl⟩
     (VerifiedCC.C.SemTestsR4.keeps_of_reveal rfl hc hbd rfl) .nil)
-    (.write (b := 0) (base := 0x1000) (.inr ⟨rfl, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, fun _ => rfl⟩)
+    (.write (b := 0) (base := 0x1000) (.inr ⟨rfl, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, fun _ => (by writable_bytes)⟩)
       .nil)⟩
   simp only [Mem.alloc, Mem.update, Mem.empty] at hne hb'
   by_cases h : b' = 0
@@ -1086,7 +1087,7 @@ theorem asm_float_out_ok (log : List Event) (k : Cont) (a : Act) (bits : BitVec 
       (.outW (b := 0) (off := 0) rfl rfl rfl rfl rfl resolveX .nil)
       (nc_reads (by simp [asmFootprints, asmItems, fltInfo, mkInfo, RExpr.touched])) (disj_single _)
       (share_none (by simp [asmMemory, fltInfo, mkInfo])) trivial⟩,
-    ⟨_, .asmRet trivial .nil (.cons (OfAbi.f32 rfl) .nil) (.cons rfl (.mk resolveX rfl rfl rfl) .nil)⟩⟩
+    ⟨_, .asmRet trivial .nil (.cons (OfAbi.f32 rfl) .nil) (.cons rfl (.mk resolveX rfl (by writable_bytes) rfl) .nil)⟩⟩
 
 /-- **The tag is the type's, not the register's**: `asm ("" : "=r"(f))`
 for a `float f` (GCC puts the bits in a general-purpose register) ends
@@ -1104,7 +1105,7 @@ theorem asm_float_gpr_tag (log : List Event) (k : Cont) (a : Act) (bits : BitVec
       (.outW (b := 0) (off := 0) rfl rfl rfl rfl rfl resolveX .nil)
       (nc_reads (by simp [asmFootprints, asmItems, outInfo, mkInfo, RExpr.touched])) (disj_single _)
       (share_none (by simp [asmMemory, outInfo, mkInfo])) trivial⟩,
-    ⟨_, .asmRet trivial .nil (.cons (OfAbi.f32 rfl) .nil) (.cons rfl (.mk resolveX rfl rfl rfl) .nil)⟩⟩
+    ⟨_, .asmRet trivial .nil (.cons (OfAbi.f32 rfl) .nil) (.cons rfl (.mk resolveX rfl (by writable_bytes) rfl) .nil)⟩⟩
 
 /-- `asm ("" :: "x"(d))` for a `double d`. -/
 def dblInInfo : AsmInfo := mkInfo #[] #[{ constraint := { places := [.reg .x] } }]
@@ -1187,7 +1188,7 @@ theorem asm_mem_out_dead (log : List Event) (k : Cont) (a : Act) :
       (m'.blocks 0).map (fun b => b.contents 0) = some .undef :=
   ⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) (ws := []) rfl rfl memOutInfo_ok .refl (mem_placed _ _)
     (.outMem (p := .blk 0 0) (fp := []) (n := 4) (al := 4) (b := 0) (off := 0) (base := 16) rfl rfl rfl rfl rfl
-      resolveX rfl rfl (.mk (.known rfl rfl rfl) rfl) .nil)
+      resolveX rfl (by writable_bytes) (.mk (.known rfl rfl rfl) rfl) .nil)
     (nc_reads (by simp [asmFootprints, asmItems, memOutInfo, mkInfo, RExpr.touched])) disj_nil
     (share_none (by simp [asmMemory, memOutInfo, mkInfo])) trivial, by decide⟩
 
@@ -1210,7 +1211,7 @@ theorem asm_mem_rw_keeps (log : List Event) (k : Cont) (a : Act) :
       (m'.blocks 0).map (fun b => b.contents 0) = (mem.blocks 0).map (fun b => b.contents 0) :=
   ⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) (ws := []) rfl rfl memRWInfo_ok .refl (mem_placed _ _)
     (.outMem (p := .blk 0 0) (fp := []) (n := 4) (al := 4) (b := 0) (off := 0) (base := 16) rfl rfl rfl rfl rfl
-      resolveX rfl rfl (.mk (.known rfl rfl rfl) rfl) .nil)
+      resolveX rfl (by writable_bytes) (.mk (.known rfl rfl rfl) rfl) .nil)
     (nc_reads (by simp [asmFootprints, asmItems, memRWInfo, mkInfo, RExpr.touched])) disj_nil
     (share_none (by simp [asmMemory, memRWInfo, mkInfo])) trivial, by decide⟩
 
@@ -1417,9 +1418,11 @@ theorem asm_pre_placement_operand_ub (log : List Event) (k : Cont) (a : Act) :
   | inVal _ h => cases h
 
 /-- A block of the environment's view (`Mem.envView`) is a block of the
-memory, its declared type and effective-type tags erased. -/
+memory, its kind projected (`Block.viewKind`) and its declared type and
+effective-type tags erased. -/
 theorem envView_blocks {m : Mem} {b : BlockId} {blk : Block} (h : m.envView.blocks b = some blk) :
-    ∃ blk₀, m.blocks b = some blk₀ ∧ blk = { blk₀ with ty := .unknown, eff := fun _ => none } := by
+    ∃ blk₀, m.blocks b = some blk₀ ∧
+      blk = { blk₀ with kind := blk₀.viewKind, ty := .unknown, eff := fun _ => none } := by
   simp only [Mem.envView, Option.map_eq_some_iff] at h
   obtain ⟨blk₀, h, rfl⟩ := h
   exact ⟨blk₀, h, rfl⟩
@@ -1432,8 +1435,58 @@ theorem asm_pre_placement_enter (log : List Event) (k : Cont) (a : Act) :
       (.wait [.asm (mkInfo #[] #[]) [] [] [] [] k a]
         (pmem.update 0 { blkAt 0 (intBytes 0) with addr := some 0x1008 })) :=
   .asmS0 rfl (.step (.fresh rfl rfl rfl pmem_valid) .refl) (pmem_placed _) (share_none (by simp [asmMemory, mkInfo]))
-    ⟨{ blkAt 0 (intBytes 0) with addr := some 0x1008, ty := .unknown, eff := fun _ => none },
-      by simp [Mem.envView, Mem.update], rfl⟩
+    ⟨{ blkAt 0 (intBytes 0) with
+        addr := some 0x1008, kind := (blkAt 0 (intBytes 0)).viewKind, ty := .unknown, eff := fun _ => none },
+      by simp [Mem.envView, Mem.update]; rfl, rfl⟩
+
+/-- `c` (block 0): a placed object defined `const int`. Its kind is
+`object true`, as every object the program defines; its constness is
+its declared type's (`Block.ConstAt`). -/
+def cmem : Mem :=
+  { blocks := fun b => if b = 0 then some (blkAt 16 (intBytes 7) (ty := intOf (.object false))) else none,
+    next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+theorem cmem_placed : cmem.AllPlaced := by
+  intro b blk hb
+  simp only [cmem] at hb
+  split at hb
+  · cases hb; rfl
+  · cases hb
+
+/-- A block whose contract asks that `c` be read-only storage. -/
+def roSpec : EnvSpec :=
+  { asm := fun _ => { pre := fun _ _ m => ∀ blk, m.blocks 0 = some blk → blk.kind = .object false } }
+
+/-- A block whose contract asks that `c` be writable storage. -/
+def rwSpec : EnvSpec :=
+  { asm := fun _ => { pre := fun _ _ m => ∀ blk, m.blocks 0 = some blk → blk.kind = .object true } }
+
+/-- **An `asm` block's contract sees a `const` object as read-only**
+(`Mem.envView`, `Block.viewKind`): with `c` defined `const int`, a
+precondition asking for read-only storage holds, so the block starts
+(`asmS0`), and one asking for writable storage fails, undefined
+(`asmS0UB`), though `c`'s kind is `object true` and the view erases its
+declared type. -/
+theorem asm_view_const (log : List Event) (k : Cont) (a : Act) :
+    Step L roSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a [] cmem) (some (.asm (mkInfo #[] #[]) []))
+      (.wait [.asm (mkInfo #[] #[]) [] [] [] [] k a] cmem) ∧
+    Step L rwSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a [] cmem) none .wrong := by
+  have h0 : asmMemory (mkInfo #[] #[]) = false := by simp [asmMemory, mkInfo]
+  refine ⟨.asmS0 rfl .refl cmem_placed (share_none h0) fun blk hb => ?_,
+    .asmS0UB rfl .refl cmem_placed fun ⟨m₂, hs, hp⟩ => ?_⟩
+  · simp only [cmem, Mem.envView, ↓reduceIte, Option.map_some, Option.some.injEq] at hb
+    subst hb; rfl
+  · rw [h0] at hs; cases hs
+    exact absurd (hp _ rfl) (by decide)
+
+/-- **Read-only storage stays read-only in the view**: an untyped block
+of kind `object false` (a string literal's, C17 6.4.5p7) is read-only
+to an `asm` block's contract and to an external one (`Block.viewKind`,
+`Block.shKind`), though it has no `const` declared type. -/
+theorem view_readonly_storage :
+    (blkAt 16 (intBytes 7) (kind := .object false) (ty := .untyped)).viewKind = .object false ∧
+    (blkAt 16 (intBytes 7) (kind := .object false) (ty := .untyped)).shKind = .object false .unit :=
+  ⟨rfl, rfl⟩
 
 /-- `x` holds the first byte of a pointer to `y` (block 1, private and
 not exposed). -/
@@ -1467,7 +1520,7 @@ theorem asm_frag_read_shares :
       (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil)
     (.inl (by decide))
     (.memory (.step (.mk (b := 1) ?_ rfl rfl (.mk (.known rfl rfl rfl) rfl)) (.done ?_)))
-    (.write (b := 1) (base := 32) (.inr ⟨rfl, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, fun _ => rfl⟩) .nil)⟩
+    (.write (b := 1) (base := 32) (.inr ⟨rfl, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, fun _ => (by writable_bytes)⟩) .nil)⟩
   · exact ⟨by simp [Mem.isAlive, Mem.update, fmem, blkAt],
       .inl ⟨_, rfl, rfl⟩⟩
   · rintro b blk ⟨-, ⟨blk', hb', he⟩ | ⟨_, hv, -⟩ | ⟨b', blk'', i, hb'', -, -, hi, -⟩⟩ hb
@@ -1544,7 +1597,7 @@ theorem asm_entry_places_dead (log : List Event) (k : Cont) (a : Act) (s' : Stat
     rw [h0] at hsh; cases hsh
     obtain ⟨blk, hb, -⟩ := revealMore_alive hrm (b := 0) rfl
     have h1 := hpl 0 blk hb
-    have h2 : blk.addr = none := hpre { blk with ty := .unknown, eff := fun _ => none } (by simp [Mem.envView, hb])
+    have h2 : blk.addr = none := hpre { blk with kind := blk.viewKind, ty := .unknown, eff := fun _ => none } (by simp [Mem.envView, hb])
     simp [h2] at h1
 
 /-- Killing dead bytes keeps every block, and whether it is alive. -/
@@ -1627,7 +1680,7 @@ theorem asm_operand_entry_places (log : List Event) (k : Cont) (a : Act) (ev : E
       obtain ⟨blk', hk, -⟩ := kill_blocks [] hb
       have := allPlaced_kill [] hpl 0 _ hk
       have hz : blk'.addr = none :=
-        hpre { blk' with ty := .unknown, eff := fun _ => none } (by simp [Mem.envView, hk])
+        hpre { blk' with kind := blk'.viewKind, ty := .unknown, eff := fun _ => none } (by simp [Mem.envView, hk])
       rw [hz] at this; cases this
     | outW h => exact absurd h (by decide)
     | outRW h => exact absurd h (by decide)
@@ -1776,7 +1829,7 @@ theorem asm_amb_mem_out_commits (log : List Event) (k : Cont) (a : Act) :
       exact ⟨fun h => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide), fun _ => ⟨⟨_, rfl, by decide⟩, rfl⟩⟩)
     .refl amem_placed
     (.outMem (p := .amb 0 1 0) (fp := []) (n := 4) (al := 4) (b := 1) (off := 0) (base := 20) rfl rfl rfl rfl rfl
-      resolveAmb rfl rfl (.mk (.known rfl rfl rfl) rfl) .nil)
+      resolveAmb rfl (by writable_bytes) (.mk (.known rfl rfl rfl) rfl) .nil)
     (nc_reads (by simp [asmFootprints, asmItems, memOutInfo, mkInfo, RExpr.touched])) disj_nil
     (share_none (by simp [asmMemory, memOutInfo, mkInfo])) trivial, by decide⟩
 
@@ -1819,7 +1872,7 @@ theorem asm_dead_out_not_shared (log : List Event) (k : Cont) (a : Act) :
       exact ⟨fun h => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide), fun _ => ⟨⟨_, rfl, by decide⟩, rfl⟩⟩)
     .refl kmem_placed
     (.outMem (p := .blk 0 0) (fp := []) (n := 8) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl rfl rfl rfl
-      (.blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))) rfl rfl (.mk (.known rfl rfl rfl) rfl) .nil)
+      (.blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))) rfl (by writable_bytes) (.mk (.known rfl rfl rfl) rfl) .nil)
     (nc_reads (by simp [asmFootprints, asmItems, memOutMemInfo, mkInfo, RExpr.touched])) disj_nil
     (share_mem (by simp [asmMemory, memOutMemInfo, mkInfo])
       (.step (.mk (b := 0) ?_ rfl rfl (.mk (.known rfl rfl rfl) rfl)) (.done ?_))) trivial, by decide⟩
@@ -1863,8 +1916,8 @@ theorem asm_two_outputs (log : List Event) (k : Cont) (a : Act) :
     (nc_reads (by simp [asmFootprints, asmItems, xyInfo, mkInfo, RExpr.touched])) ?_
     (share_none (by simp [asmMemory, xyInfo, mkInfo])) trivial⟩,
     ⟨_, .asmRet trivial .nil (.cons (OfAbi.int (n := 4) (by decide) rfl rfl) (.cons (OfAbi.int (n := 4) (by decide) rfl rfl) .nil))
-      (.cons rfl (.mk resolveX rfl rfl rfl) (.cons (b := 1) (off := 0) rfl
-        (.mk (blk := blkAt 32 (intBytes 5)) (.blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))) rfl rfl rfl)
+      (.cons rfl (.mk resolveX rfl (by writable_bytes) rfl) (.cons (b := 1) (off := 0) rfl
+        (.mk (blk := blkAt 32 (intBytes 5)) (.blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))) rfl (by writable_bytes) rfl)
         .nil)), by decide, by decide⟩⟩
   · intro i j t u hij hi hj
     match i, j, hi, hj with

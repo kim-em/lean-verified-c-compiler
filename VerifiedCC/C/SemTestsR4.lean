@@ -278,19 +278,26 @@ def unitTC : Program where
 def LTC : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitTC] }
 
 /-- The tentative definition `const int x;` (which the frontend does not
-mark read-only) is a read-only block (C11 6.7.3p6). -/
-theorem tentative_const_readonly (blk : Block) (h : InitBlock LTC ⟨none, "x"⟩ blk) : blk.isWritable = false := by
+mark read-only) is read-only (C11 6.7.3p6): its block, of kind `object
+true` as every object a unit defines, has every bit of its 4 bytes
+`const` by its declared type (`Block.ConstAt`), so no store of any byte
+of it is allowed (`Block.WritableBytes`). -/
+theorem tentative_const_readonly (blk : Block) (h : InitBlock LTC ⟨none, "x"⟩ blk) :
+    blk.kind = .object true ∧ ∀ j k, j < 4 → k < 8 → blk.ConstAt j k := by
   have hd : LTC.objDefs ⟨none, "x"⟩ = [(0, gTC)] := rfl
   have hf : LTC.funDefs ⟨none, "x"⟩ = [] := rfl
   have hfd : LTC.funDecls ⟨none, "x"⟩ = [] := rfl
   cases h with
   | fnUnit h => rw [hf] at h; cases h
   | fnEnv hne => exact absurd hfd hne
-  | objUnit hdef _ _ _ _ hk =>
+  | objUnit hdef hn _ hs _ hk _ _ _ hty =>
     rw [hd] at hdef
     simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hdef
     obtain ⟨rfl, rfl⟩ := hdef
-    simp [Block.isWritable, hk, objKind, constObj, gTC, constInt]
+    rw [show objSize LTC.target (LTC.comps 0) gTC.type.ty = some 4 by decide +kernel] at hn
+    cases hn
+    refine ⟨hk, fun j k hj hk' => Block.constAt_scalar hty (by intro c h; cases h) (by intro e l h; cases h)
+      (s := 4) (by decide +kernel) rfl hj (by rw [hs]; exact hj) hk'⟩
   | objEnv _ hnd => rw [hd] at hnd; cases hnd
 
 def gEC : GlobalVar := { gv "y" .external .declaration with type := constInt }
@@ -319,7 +326,8 @@ theorem extern_const_readonly (blk : Block) (h : InitBlock LEC ⟨none, "y"⟩ b
     rw [hd, List.mem_singleton] at hmem
     simp only [Prod.mk.injEq] at hmem
     obtain ⟨rfl, rfl⟩ := hmem
-    simp [Block.isWritable, hk, objKind, constObj, gEC, constInt]
+    rw [hd] at hk
+    simp [Block.isWritable, hk, constObj, gEC, constInt]
 
 /-! ### `void *` round trips: `int *p = (int *)1; void *v = p; (int *)v` -/
 

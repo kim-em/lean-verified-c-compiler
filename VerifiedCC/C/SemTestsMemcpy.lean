@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsOverflow
 
 /-!
@@ -119,10 +120,12 @@ theorem aligned_one (m : Mem) (p : Ptr) : Mem.Aligned m p 1 := fun _ _ => Nat.mo
 theorem noConflict_nil3 : NoConflict [[], [], []] := by
   rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
 
-/-- An empty copy's destination pick on a block pointer into a writable object. -/
+/-- An empty copy's destination pick on a block pointer into a writable
+object with no `const` part. -/
 theorem zd {m : Mem} {b off blk} (hb : m.blocks b = some blk) (ha : blk.alive = true) (ho : blk.isObject = true)
-    (hs : off ≤ blk.size) (hw : blk.isWritable = true) : Mem.ZeroPick m (Mem.ZeroDst m) (.blk b off) b m :=
-  .blk ⟨.blk hb ha ho hs, blk, hb, hw⟩
+    (hs : off ≤ blk.size) (hw : blk.isWritable = true) (hc : blk.constFree = true) :
+    Mem.ZeroPick m (Mem.ZeroDst m) (.blk b off) b m :=
+  .blk ⟨.blk hb ha ho hs, blk, hb, Block.zeroDst_of_constFree hw hc⟩
 
 /-- An empty copy's source pick on a block pointer. -/
 theorem zs {m : Mem} {b off blk} (hb : m.blocks b = some blk) (ha : blk.alive = true) (ho : blk.isObject = true)
@@ -145,7 +148,7 @@ theorem memcpy_copies :
       ∀ j < 16, ((copied mcMem 0 0 16).blocks 1).map (·.contents j) = some (srcBytes j) := by
   refine ⟨?_, fun j hj => ?_⟩
   · exact .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
+      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
   · simp [copied, mcMem, Mem.update, Mem.setBytes, Mem.getBytes, obj16, hj]
 
 /-- A partial copy at unequal offsets, `memcpy(d + 3, s + 6, 4)`: the
@@ -159,7 +162,7 @@ theorem memcpy_partial :
           .int 0, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0] := by
   refine ⟨?_, ?_⟩
   · exact .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
+      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
   · simp [copied, mcMem, Mem.update, Mem.setBytes, Mem.getBytes, obj16, srcBytes, List.range, List.range.loop]
 
 /-- Ranges of one object that touch but do not overlap are defined, the
@@ -169,9 +172,9 @@ theorem memcpy_adjacent_ok :
     (∃ r m', Red ctxA (mcR (.blk 0 8) (.blk 0 0) 8) mcMem r m') ∧
       ∃ r m', Red ctxA (mcR (.blk 0 0) (.blk 0 8) 8) mcMem r m' :=
   ⟨⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inr (.inr (by decide)))⟩,
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inr (.inr (by decide)))⟩,
    ⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inr (.inl (by decide)))⟩⟩
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inr (.inl (by decide)))⟩⟩
 
 /-- A write in the count, `memcpy(d, s, i++)` (`i` in block 3), does not
 conflict with the pointers, and is settled when the builtin returns. -/
@@ -179,7 +182,7 @@ theorem memcpy_count_settled :
     Red ctxA (mcR (.blk 1 0) (.blk 0 0) 4 [] [] mcN [⟨true, 3, 0, 4, false, false, false, .plain⟩]) mcMem
       (.val (.ptr (.blk 1 0)) [⟨true, 3, 0, 4, true, true, false, .plain⟩]) (copied mcMem 0 0 4) := by
   refine .memcpy ?_ (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
   rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
 
 /-! ### The empty copy -/
@@ -187,7 +190,7 @@ theorem memcpy_count_settled :
 /-- Copying 0 bytes to just past an object is defined. -/
 theorem memcpy_zero_past_ok :
     ∃ r m', Red ctxA (mcR (.blk 1 16) (.blk 0 0) 0) mcMem r m' :=
-  ⟨_, _, .memcpyZero noConflict_nil3 rfl (zd rfl rfl rfl (by decide) rfl) (zs rfl rfl rfl (by decide))⟩
+  ⟨_, _, .memcpyZero noConflict_nil3 rfl (zd rfl rfl rfl (by decide) rfl (by decide +kernel)) (zs rfl rfl rfl (by decide))⟩
 
 /-- Copying 0 bytes to a pointer beyond just past an object is undefined
 (7.24.1p2). -/
@@ -212,7 +215,7 @@ defined under the model's reading (C17 7.24.1p2 asks a valid pointer,
 theorem memcpy_zero_src_beyond_ub :
     (∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 16) 0) mcMem r m') ∧
       ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 17) 0) mcMem r m' := by
-  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl (zd rfl rfl rfl (by decide) rfl) (zs rfl rfl rfl (by decide))⟩,
+  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl (zd rfl rfl rfl (by decide) rfl (by decide +kernel)) (zs rfl rfl rfl (by decide))⟩,
     fun ⟨r, m', h⟩ => ?_⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -274,7 +277,7 @@ theorem memcpy_zero_result :
     (∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcN [⟨true, 3, 0, 4, false, false, false, .plain⟩]) mcMem r m') ∧
       ∀ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcN [⟨true, 3, 0, 4, false, false, false, .plain⟩]) mcMem r m' →
         r = .val (.ptr (.blk 1 0)) [⟨true, 3, 0, 4, true, true, false, .plain⟩] ∧ m' = mcMem := by
-  refine ⟨⟨_, _, .memcpyZero ?_ rfl (zd rfl rfl rfl (by decide) rfl) (zs rfl rfl rfl (by decide))⟩,
+  refine ⟨⟨_, _, .memcpyZero ?_ rfl (zd rfl rfl rfl (by decide) rfl (by decide +kernel)) (zs rfl rfl rfl (by decide))⟩,
     fun r m' h => ?_⟩
   · rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
   · cases h with
@@ -295,7 +298,7 @@ theorem memcpy_zero_keeps_amb :
         m' = mcMem ∧ Mem.PtrAdd m' (m'.norm (.amb 1 2 0)) (-1) (.blk 1 15) := by
   have hn : mcMem.norm (.amb 1 2 0) = .amb 1 2 0 := by simp [Mem.norm, Mem.choiceOf, mcMem, Mem.aliveB, obj16]
   refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl
-    (by rw [hn]; exact .both (b := 2) ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩ ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩ (.inr rfl))
+    (by rw [hn]; exact .both (b := 2) ⟨.ambLo rfl rfl rfl, _, rfl, (by zero_dst)⟩ ⟨.ambHi rfl rfl rfl, _, rfl, (by zero_dst)⟩ (.inr rfl))
     (zs rfl rfl rfl (by decide))⟩, fun r m' h => ?_⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -309,8 +312,8 @@ theorem memcpy_zero_keeps_amb :
         refine ⟨rfl, ?_⟩
         show Mem.PtrAdd mcMem (.amb 1 2 0) (-1) (.blk 1 15)
         exact .ambDown (blk := { obj16 (fun _ => .int 0) true with alive := true }) rfl rfl (by decide) (by decide)
-    | lo _ h => exact absurd ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩ h
-    | hi h _ => exact absurd ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩ h
+    | lo _ h => exact absurd ⟨.ambHi rfl rfl rfl, _, rfl, (by zero_dst)⟩ h
+    | hi h _ => exact absurd ⟨.ambLo rfl rfl rfl, _, rfl, (by zero_dst)⟩ h
 
 /-- **An empty copy valid under only the lower candidate picks it.** `p`,
 ambiguous between the end of block 1 (writable) and the start of block 2
@@ -327,7 +330,7 @@ theorem memcpy_zero_amb_lo_ok :
   have hno : ¬ Mem.ZeroDst (mcMem true true false) (.amb 1 2 0) 2 := fun ⟨_, _, hb, hw⟩ => by
     simp [mcMem] at hb; subst hb; simp [obj16, Block.isWritable] at hw
   refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl
-    (by rw [hn]; exact .lo ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩ hno)
+    (by rw [hn]; exact .lo ⟨.ambLo rfl rfl rfl, _, rfl, (by zero_dst)⟩ hno)
     (zs rfl rfl rfl (by decide))⟩, fun r m' h => ?_⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -338,7 +341,7 @@ theorem memcpy_zero_amb_lo_ok :
     | both _ h₂ => exact absurd h₂ hno
     | lo => cases hs with
       | blk => exact ⟨rfl, by simp [Mem.norm, Mem.commit, Mem.choiceOf, mcMem, Mem.blockSize, obj16]⟩
-    | hi h _ => exact absurd ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩ h
+    | hi h _ => exact absurd ⟨.ambLo rfl rfl rfl, _, rfl, (by zero_dst)⟩ h
 
 /-- Copying 0 bytes into an object defined `const` is undefined: a
 pointer to storage that cannot be modified is an invalid argument for the
@@ -368,7 +371,7 @@ theorem mcHi_norm : mcHi.norm (.amb 1 2 0) = .amb 1 2 0 := by
 theorem mcHi_lo_bad (m : Mem) (hm : m.blocks = mcHi.blocks) (p : Ptr) : ¬ Mem.ZeroDst m p 1 :=
   fun ⟨_, _, hb, hw⟩ => by rw [hm] at hb; simp [mcMem] at hb; subst hb; simp [obj16, Block.isWritable] at hw
 
-theorem mcHi_hi_ok : Mem.ZeroDst mcHi (.amb 1 2 0) 2 := ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩
+theorem mcHi_hi_ok : Mem.ZeroDst mcHi (.amb 1 2 0) 2 := ⟨.ambHi rfl rfl rfl, _, rfl, (by zero_dst)⟩
 
 /-- **An empty copy valid under only the upper candidate picks it**, in
 every step: `p`, ambiguous between the end of the read-only block 1 and
@@ -421,7 +424,7 @@ theorem memcpy_zero_linked_alias :
   have hn : mcLinked.norm (.amb 1 2 1) = .amb 1 2 1 := by
     simp [Mem.norm, Mem.choiceOf, mcMem, Mem.aliveB, obj16]
   refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl
-    (by rw [hn]; exact .hi (mcHi_lo_bad mcLinked rfl _) ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩)
+    (by rw [hn]; exact .hi (mcHi_lo_bad mcLinked rfl _) ⟨.ambHi rfl rfl rfl, _, rfl, (by zero_dst)⟩)
     (zs rfl rfl rfl (by decide))⟩, fun r m' h => ?_⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -453,7 +456,7 @@ theorem memcpy_zero_committed :
   have hT : (mcChosen true).norm (.amb 1 2 0) = .blk 2 0 := by simp [Mem.norm, Mem.choiceOf, mcMem]
   have hF : (mcChosen false).norm (.amb 1 2 0) = .blk 1 16 := by
     simp [Mem.norm, Mem.choiceOf, Mem.blockSize, mcMem, obj16]
-  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl (by rw [hT]; exact zd rfl rfl rfl (by decide) rfl)
+  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl (by rw [hT]; exact zd rfl rfl rfl (by decide) rfl (by decide +kernel))
     (zs rfl rfl rfl (by decide))⟩, fun r m' h => ?_, fun ⟨r, m', h⟩ => ?_⟩
   · cases h with
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -523,10 +526,10 @@ theorem memcpy_zero_src_keeps_amb :
       ∃ r m', Red ctxA (mcR (.blk 0 0) (.amb 1 2 0) 0) (mcMem false true false) r m' := by
   have hn2 : (mcMem false true false).norm (.amb 1 2 0) = .amb 1 2 0 := by
     simp [Mem.norm, Mem.choiceOf, mcMem, Mem.aliveB, obj16]
-  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl (zd rfl rfl rfl (by decide) rfl)
+  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl (zd rfl rfl rfl (by decide) rfl (by decide +kernel))
     (by rw [mcHi_norm]; exact .both (b := 1) (.ambLo rfl rfl rfl) (.ambHi rfl rfl rfl) (.inl rfl))⟩,
     fun r m' h => ?_,
-    ⟨_, _, .memcpyZero noConflict_nil3 rfl (zd rfl rfl rfl (by decide) rfl)
+    ⟨_, _, .memcpyZero noConflict_nil3 rfl (zd rfl rfl rfl (by decide) rfl (by decide +kernel))
       (by rw [hn2]; exact .both (b := 1) (.ambLo rfl rfl rfl) (.ambHi rfl rfl rfl) (.inl rfl))⟩⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -556,7 +559,7 @@ theorem memcpy_zero_commit_then_free :
   have hF : (mcHi.free 2 blk2).norm (.amb 1 2 0) = .blk 1 16 := by
     simp [Mem.norm, Mem.free, Mem.update, Mem.choiceOf, Mem.aliveB, Mem.blockSize, mcMem, blk2, obj16]
   refine ⟨fun ⟨r, m', h⟩ => ?_, ⟨_, _, .memcpyZero noConflict_nil3 rfl
-    (zd (by simp [Mem.free, Mem.update, mcMem]; rfl) rfl rfl (by decide) rfl)
+    (zd (by simp [Mem.free, Mem.update, mcMem]; rfl) rfl rfl (by decide) rfl (by decide +kernel))
     (by rw [hF]; exact .blk (.blk (by simp [Mem.free, Mem.update, mcMem]; rfl) rfl rfl (by decide)))⟩⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -657,7 +660,7 @@ theorem memcpy_zero_lo_then_free :
   have hD : (mcMem.free 2 blk2).norm (.amb 1 2 0) = .blk 1 16 := by
     simp [Mem.norm, Mem.free, Mem.update, Mem.choiceOf, Mem.aliveB, Mem.blockSize, mcMem, blk2, obj16]
   refine ⟨fun ⟨r, m', h⟩ => ?_, ⟨_, _, .memcpyZero noConflict_nil3 rfl
-    (by rw [hD]; exact zd (by simp [Mem.free, Mem.update, mcMem]; rfl) rfl rfl (by decide) rfl)
+    (by rw [hD]; exact zd (by simp [Mem.free, Mem.update, mcMem]; rfl) rfl rfl (by decide) rfl (by decide +kernel))
     (zs (by simp [Mem.free, Mem.update, mcMem]; rfl) rfl rfl (by decide))⟩, fun r m' h => ?_⟩
   · cases h with
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -694,7 +697,7 @@ theorem memcpy_zero_dead_candidates :
     cases h with
     | blk hb ha => simp [Mem.free, Mem.update, mcMem] at hb; subst hb; simp at ha
   refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl
-    (by rw [hL]; exact zd (by simp [Mem.free, Mem.update, mcMem]; rfl) rfl rfl (by decide) rfl)
+    (by rw [hL]; exact zd (by simp [Mem.free, Mem.update, mcMem]; rfl) rfl rfl (by decide) rfl (by decide +kernel))
     (zs (by simp [Mem.free, Mem.update, mcMem]; rfl) rfl rfl (by decide))⟩,
     fun r m' h => ?_, fun ⟨r, m', h⟩ => ?_, fun ⟨r, m', h⟩ => ?_⟩
   · cases h with
@@ -775,7 +778,7 @@ theorem memcpy_zero_unlinked_kept :
   have hn : mcHi.norm (.amb 1 2 1) = .amb 1 2 1 := by
     simp [Mem.norm, Mem.choiceOf, mcMem, Mem.aliveB, obj16]
   refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl
-    (by rw [hn]; exact .hi (mcHi_lo_bad mcHi rfl _) ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩)
+    (by rw [hn]; exact .hi (mcHi_lo_bad mcHi rfl _) ⟨.ambHi rfl rfl rfl, _, rfl, (by zero_dst)⟩)
     (zs rfl rfl rfl (by decide))⟩, fun r m' h => ?_⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -871,7 +874,7 @@ theorem memcpy_zero_same_amb_lo :
   have hno : ¬ Mem.ZeroDst (mcMem true true false) (.amb 1 2 0) 2 := fun ⟨_, _, hb, hw⟩ => by
     simp [mcMem] at hb; subst hb; simp [obj16, Block.isWritable] at hw
   refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl
-    (by rw [hn]; exact .lo ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩ hno)
+    (by rw [hn]; exact .lo ⟨.ambLo rfl rfl rfl, _, rfl, (by zero_dst)⟩ hno)
     (by rw [h1]; exact .blk (.blk (blk := { obj16 (fun _ => .int 0) true with alive := true }) rfl rfl rfl
       (by decide)))⟩, fun r m' h => ?_⟩
   cases h with
@@ -882,7 +885,7 @@ theorem memcpy_zero_same_amb_lo :
     cases hd with
     | both _ h₂ => exact absurd h₂ hno
     | lo => rw [h1] at hs; cases hs; rfl
-    | hi h _ => exact absurd ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩ h
+    | hi h _ => exact absurd ⟨.ambLo rfl rfl rfl, _, rfl, (by zero_dst)⟩ h
 
 /-! ### Ambiguous pointers -/
 
@@ -914,7 +917,7 @@ theorem memcpy_commits_amb :
       ∀ r m', Red ctxA (mcR (.amb 2 1 0) (.amb 1 0 1) 16) chainMem r m' →
         m'.norm (.amb 2 1 0) = .blk 1 0 ∧ m'.norm (.amb 1 0 1) = .blk 0 0 := by
   refine ⟨⟨_, _, .memcpy noConflict_nil3 (by decide) (.amb rfl rfl rfl (by decide) (aligned_one _ _))
-    (.amb rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))⟩, fun r m' h => ?_⟩
+    (.amb rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))⟩, fun r m' h => ?_⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy => constructor <;> rfl
@@ -968,7 +971,7 @@ theorem memcpy_readonly_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 4)
     cases hd
     simp only [mcMem] at hb
     simp at hb; subst hb
-    simp [obj16, Block.isWritable] at hw
+    simp [obj16, Block.WritableBytes, Block.WritableAt, Block.isWritable] at hw
   | memcpyZero _ hn => simp at hn
 
 /-- A copy into a dead object is undefined (6.2.4p2). -/
@@ -1047,7 +1050,7 @@ theorem memcpy_volatile_dst_ub :
         (copied (mcVolMem false) 0 0 16) ∧
       RedUB ctxA (mcR (.blk 1 0) (.blk 0 0) 16 [] [] mcVolN) (mcVolMem false) :=
   ⟨trivial, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide)),
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)),
    .volCopy (q := .blk 1 0) (by decide) (.inl ⟨rfl, rfl⟩) (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl
      (show VolHit _ _ _ from ⟨by decide, (0, 16), List.mem_singleton_self _, by decide, by decide, by decide⟩)⟩
 
@@ -1100,7 +1103,7 @@ theorem memcpy_volatile_zero_ok (h : RedUB ctxA (mcR (.blk 1 0) (.blk 0 0) 0) (m
 (`Red.memcpyZero`): the destination, memory unchanged. -/
 theorem memcpy_volatile_zero_steps :
     Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0) (mcVolMem false) (.val (.ptr (.blk 1 0)) []) (mcVolMem false) :=
-  .memcpyZero noConflict_nil3 rfl (zd rfl rfl rfl (by decide) rfl) (zs rfl rfl rfl (by decide))
+  .memcpyZero noConflict_nil3 rfl (zd rfl rfl rfl (by decide) rfl (by decide +kernel)) (zs rfl rfl rfl (by decide))
 
 /-- `mcHi` with the writable block 2 defined `volatile`, and every block
 placed (block `b` at `0x1000 + 16 * b`), so that no refinement of the
@@ -1151,7 +1154,7 @@ theorem memcpy_volatile_zero_amb :
       ¬ RedUB ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) mcVolHi := by
   have hstep : ∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) mcVolHi r m' :=
     ⟨_, _, .memcpyZero noConflict_nil3 rfl
-      (by rw [mcVolHi_norm]; exact .hi (mcVolHi_lo_bad _) ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩)
+      (by rw [mcVolHi_norm]; exact .hi (mcVolHi_lo_bad _) ⟨.ambHi rfl rfl rfl, _, rfl, (by zero_dst)⟩)
       (zs rfl rfl rfl (by decide))⟩
   refine ⟨hstep, fun r m' h => ?_, fun h => ?_⟩
   · cases h with

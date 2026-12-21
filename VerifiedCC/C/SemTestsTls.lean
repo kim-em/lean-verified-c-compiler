@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.C.Tls
 import VerifiedCCSpec.C.Closed
@@ -636,7 +637,7 @@ defines is determined by the definition (`InitBlock.objUnit`). -/
 theorem objUnit_eq {L : Linked} {s : Sym} {u : Nat} {g : GlobalVar} {blk : Block} (hw : L.WF) (hsym : s ∈ L.syms)
     (hd : L.objDefs s = [(u, g)]) (h : InitBlock L s blk) :
     ∃ n bs, objSize L.target (L.comps u) g.type.ty = some n ∧ initBytes L u g n = some bs ∧ blk.size = n ∧
-      blk.align = g.align ∧ blk.kind = objKind g.type ∧ blk.owner = .unit ∧ (∀ i, blk.contents i = bs.getD i .undef) ∧
+      blk.align = g.align ∧ blk.kind = .object true ∧ blk.owner = .unit ∧ (∀ i, blk.contents i = bs.getD i .undef) ∧
       blk.volatile = volRanges L.target (L.comps u) n g.type ∧ blk.ty = L.declTy u g.type := by
   have hne : L.objDecls s ≠ [] := fun h0 => by simp [Linked.objDefs, h0] at hd
   have hf : L.funDecls s = [] := (hw.oneKind s hsym).resolve_left hne
@@ -835,7 +836,7 @@ theorem memcpy_then_read_picks (X : Ctx) (ty : QualType) (x : BitVec 8) :
       simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hf'
       subst hf'; cases hy)
     (by decide) (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
-    (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl (.inl (by decide))
+    (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl (.inl (by decide))
   simpa [Mem.commit, Mem.getBytes, cLocal, mC', mC, Footprint.settleCall] using h
 
 /-- **No later thread's instance is `register`-like** (`TlsInstance.regLike`):
@@ -1432,7 +1433,7 @@ theorem atexit_reads_main_tls :
       rcases i with _ | _ | i <;> simp at hf <;> exact hf
     subst this; cases hx
   refine ⟨.assign (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl hnc
-      (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl rfl rfl)
+      (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl (by writable_bytes) rfl)
       ?_, .mainRet (main_ret_step7 _ _) trivial,
     ⟨_, .step (.callIn (u := 0) (d := hFd) (body := hBody)
         (show ContractOK LH exitE (logH ++ [.extCall "exit" [.mk 32 0] 0]) mH7 [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) from

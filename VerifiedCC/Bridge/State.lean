@@ -127,7 +127,7 @@ def OwnedStk (gs : List Cfg.Unit) (FL : FlatLayout) (x : Nat) : Prop := Owned gs
 current state. -/
 structure FrameInv (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) (R : Nat → Bool) : Prop where
   reserved : Avoids ta m R fun _ => true
-  readOnly : Avoids ta m (readOnlyB gs FL) kindWritable
+  readOnly : Avoids ta m (readOnlyB gs FL) wSel
   covered : Covered ta m (OwnedStk gs FL)
   /-- The layout's volatile bytes inside a live object are that object's
   volatile bytes (`VolAt`; volatile part (c), c-1c-ii-b). -/
@@ -213,7 +213,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     {body : List Inst} {term : Term} {fstk : List FFrame} {f : FMem} {a : Cfg.Act} {stk : List Cfg.Frame}
     {m : Mem} {l : Option Event} {fs' : FState} {log : List Event}
     (hr : StateRel gs FL ta (.run fa (.op i :: body) term fstk f) (.run (.op i :: body) term a stk m))
-    (hW : Avoids ta m (fun x => !writableB gs FL fa.heap x) kindWritable)
+    (hW : Avoids ta m (fun x => !writableB gs FL fa.heap x) wSel)
     (hWs : ∀ s b blk x, (a.ctx gs).slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → (!writableB gs FL fa.heap (x + i)) = false)
     (hi : isCall i = false) (hv : isVol i = false) (hat : i.isAtomic = false)
@@ -267,7 +267,7 @@ theorem init_rel {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m₀ : Mem} {
     obtain ⟨a, ha, -⟩ := h.mem.placed b blk hblk
     exact ⟨blk, a, hblk, ha, by show FL.symAddr _ = _; rw [← hta, ha]⟩
   · intro b blk a i hb hal ho hw hta hi
-    exact h.readOnly b blk a i hb hal ho (by rw [isWritable_eq]; exact hw) hta hi
+    exact h.readOnly b blk a i hb hal ho hw hta hi
 
 /-! ### The statement -/
 

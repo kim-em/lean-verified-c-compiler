@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsCallInVis
 
@@ -258,7 +259,7 @@ block 1 has both. -/
 theorem view_frag_private_addr :
     fragMem.argView (.agg [.frag (.blk 0 0) 0, .frag (.blk 1 2) 0]) =
       .agg [.frag ⟨none, []⟩ 0, .frag ⟨some 0x6002, [⟨0x6000, 8, .object true .unit⟩]⟩ 0] := by
-  simp [Mem.argView, Mem.byteView, Mem.ptrView, Mem.norm, Mem.shBlock?, mem2, blk0, Block.shKind]
+  simp [Mem.argView, Mem.byteView, Mem.ptrView, Mem.norm, Mem.shBlock?, mem2, blk0, Block.shKind, fxLong, fixTy] <;> decide
 
 /-- A slot record and a live `va_list` mark at offset 16 of the 16-byte
 shared object at `0x1000`, one past its end. -/
@@ -429,8 +430,8 @@ theorem pre_sees_shared_buffer {L : Linked} {e e' : RExpr} {c : ExprCont} {k : C
       (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₂.bindExt "strlen" h t knr)) := by
   refine .external hp hv hnc hn hb hal hk hx hr hva ?_ hta hl hcl
   refine ⟨_, 0x1000, 2, ⟨0x1000, 3, .object true .unit⟩, rfl, ?_, ?_, by decide, by decide, strlen_two h7⟩
-  · simp [Mem.ptrView, Mem.norm, Mem.shBlock?, Block.shKind, h7, strBlk, bytesBlk, blk0]
-  · simp [Mem.ptrView, Mem.norm, Mem.shBlock?, h7, strBlk, bytesBlk, blk0, Block.shKind]
+  · simp [Mem.ptrView, Mem.norm, Mem.shBlock?, Block.shKind, fxBytes, fixTy, h7, strBlk, bytesBlk, blk0] <;> decide
+  · simp [Mem.ptrView, Mem.norm, Mem.shBlock?, h7, strBlk, bytesBlk, blk0, Block.shKind, fxBytes, fixTy] <;> decide
 
 /-! ### The precondition sees a pointer passed only inside a structure
 
@@ -554,7 +555,7 @@ theorem memC₁_eq : memC₁ = memC 0 := by
 
 /-- The decrement's operations: writing 0 over the count of 1. -/
 theorem dec_write_ops {A : Nat → Prop} : (memC 1).EnvOps A [.write 0x3000 0] memC₁ :=
-  .write ⟨rfl, rfl, rfl, rfl, rfl, by omega, by simp [cntBlk, bytesBlk, blk0]⟩ rfl .nil
+  .write ⟨rfl, rfl, rfl, rfl, rfl, by omega, by simp [cntBlk, bytesBlk, blk0]⟩ (by writable_bytes) .nil
 
 /-- **The decrement**: from a count of 1 the environment writes 0, and
 the call stays pending. -/

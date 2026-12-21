@@ -65,19 +65,25 @@ end
 
 theorem staticDef_heap_align : (staticDef "heap").align = 16 := by rfl
 
-theorem objKind_heap : objKind (staticDef "heap").type = .object true := by rfl
-
 /-- **`heap` at startup**: block 0 is the unit's private, writable,
-live 40000-byte object aligned to 16, with no volatile bytes, holding
-zeros. -/
+live 40000-byte object aligned to 16, with no volatile bytes and a
+declared type with no `const` bit, holding zeros. -/
 theorem init_heap {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
     ∃ blk, m.blocks 0 = some blk ∧ InitObj (staticDef "heap") 40000 zeroHeapBytes blk ∧ blk.kind = .object true ∧
-      blk.align = 16 ∧ blk.shared = false ∧ blk.exposed = false := by
+      blk.align = 16 ∧ blk.shared = false ∧ blk.exposed = false ∧ blockConstFree blk = true := by
   have hs : (linked o).syms[0]? = some ⟨some 0, "heap"⟩ := by rw [linked_syms]; rfl
   obtain ⟨blk, hb, hi⟩ := init_obj hm hs (objDefs_heap o) (funDecls_heap o) (objSize_heap o)
     (initBytes_heap o) (volRanges_heap o)
   obtain ⟨hsh, hex, -⟩ := init_private hm (noInitAddrs_linked o) hs rfl hb hi.owner
-  exact ⟨blk, hb, hi, by rw [hi.kind, objKind_heap], by rw [hi.align, staticDef_heap_align], hsh, hex⟩
+  have hty := init_obj_ty hm hs (objDefs_heap o) (funDecls_heap o) hb
+  exact ⟨blk, hb, hi, hi.kind, by rw [hi.align, staticDef_heap_align], hsh, hex,
+    by
+      unfold blockConstFree; rw [hty]
+      have hc : (linked o).comps 0 = (linked default).comps 0 := rfl
+      have ht : (linked o).target = (linked default).target := rfl
+      have he : (linked o).enums 0 = (linked default).enums 0 := rfl
+      simp only [Linked.declTy, hc, ht, he]
+      decide +kernel⟩
 
 /-- **The scalars of `heap`'s initialiser are integer constants**
 (vacuously: it has none). -/

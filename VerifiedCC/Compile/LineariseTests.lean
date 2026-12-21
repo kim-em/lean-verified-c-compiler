@@ -6,6 +6,7 @@ import VerifiedCC.Compile.Linearise
 import VerifiedCC.IR.Cfg.Check
 import VerifiedCC.IR.Cfg.SemTests
 import VerifiedCC.IR.Instr.Sem
+import VerifiedCC.C.WritableTactics
 
 /-!
 # Tests of linearisation, independent of any proof
@@ -58,7 +59,7 @@ def set2 : Instr := .set x1 (.const (s := true) (w := .b32) 2)
 /-- `int`, the slots' declared type. -/
 def intQ : LeanCFrontend.Ast.QualType := .mk (.int .int) {} none
 
-def slots4 : List SlotDecl := [⟨0, 4, 4, true, [], false, intQ⟩, ⟨1, 4, 4, true, [], false, intQ⟩, ⟨2, 4, 4, true, [], false, intQ⟩, ⟨3, 4, 4, true, [], false, intQ⟩]
+def slots4 : List SlotDecl := [⟨0, 4, 4, [], false, intQ⟩, ⟨1, 4, 4, [], false, intQ⟩, ⟨2, 4, 4, [], false, intQ⟩, ⟨3, 4, 4, [], false, intQ⟩]
 
 def fnOf (body : Lc.Stmt) : Lc.Func :=
   { name := ⟨"f", false⟩, sig := { params := [], ret := none }, slots := slots4, params := [], body }
@@ -232,7 +233,7 @@ theorem lin_trap (env : List Linearise.Ctl) (k : Linearise.Tail) (st : Linearise
 def n4 : Expr .size := .const (BitVec.ofNat 64 4)
 
 /-- A function with the dynamic slot 9 (and 8). -/
-def dynFn (body : Lc.Stmt) : Lc.Func := { fnOf body with dyns := [⟨8, true⟩, ⟨9, true⟩] }
+def dynFn (body : Lc.Stmt) : Lc.Func := { fnOf body with dyns := [⟨8⟩, ⟨9⟩] }
 
 /-- `Lc.Func.DynScoped`'s counterexamples (docs/design/VLA.md section
 4.1), each beside an accepted control: two instances of one slot live at
@@ -374,8 +375,8 @@ theorem lc_dyn_checked :
       (dynFn (.seq (.dynFree [9, 7]) (.ret none))).check = false ∧
       (dynFn (.dynExit [9, 8] (.ret none))).check = true ∧
       (dynFn (.dynExit [9, 7] (.ret none))).check = false ∧
-      ({ fnOf (.seq (.dynAlloc 3 n4) (.dynExit [3] (.ret none))) with dyns := [⟨3, true⟩] } : Lc.Func).check = false ∧
-      ({ fnOf (.seq A (.dynExit [9] (.ret none))) with dyns := [⟨9, true⟩, ⟨9, true⟩] } : Lc.Func).check = false ∧
+      ({ fnOf (.seq (.dynAlloc 3 n4) (.dynExit [3] (.ret none))) with dyns := [⟨3⟩] } : Lc.Func).check = false ∧
+      ({ fnOf (.seq A (.dynExit [9] (.ret none))) with dyns := [⟨9⟩, ⟨9⟩] } : Lc.Func).check = false ∧
       (dynFn (.scope [0] (.ret none))).check = true ∧
       (dynFn (.scope [9] (.ret none))).check = false ∧
       ({ dynFn (.ret none) with sig := { params := [.cint], ret := none }, params := [(0, .cint)] } : Lc.Func).check = true ∧
@@ -443,7 +444,7 @@ theorem lin_death_order (E : EnvSpec) :
       a₃.live = [1, 0] ∧ a₃.slots 9 = some 0 ∧ a₃.slots 0 = some 1 ∧
       (m₃.blocks 0).bind (·.died) = some 2 ∧ (m₃.blocks 1).bind (·.died) = some 3 ∧ c.temps ⟨_, x1⟩ = .int 1 :=
   ⟨by decide, by decide, rfl, rfl, _, _, _, _, _, _, _,
-    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .dynAlloc (sz := 4) (d := ⟨9⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
     .alloc (.cons rfl ⟨_, consistent_spread ((spread_empty.allocDyn (by decide) _).alloc (by decide) (by decide)
       (by decide) _ _ _ _ _)⟩ .nil),
     .op rfl rfl (.set (v := .int 1) (by decide)),
@@ -488,7 +489,7 @@ theorem lin_loop_merged_free (E : EnvSpec) :
     .jump (blk := blk loopCode (.jump ⟨0, []⟩)) ⟨rfl, [], rfl, rfl, rfl⟩,
     .alloc (.cons rfl ⟨_, consistent_spread (spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _ _)⟩ .nil),
     .op rfl rfl (.set (v := .int 1) (by decide)),
-    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl
+    .dynAlloc (sz := 4) (d := ⟨9⟩) (by decide) rfl
       ⟨_, consistent_spread ((spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _ _).allocDyn (by decide) _)⟩,
     .op rfl rfl (.set (v := .int 2) (by decide)), .free, .jump (blk := blk [] (.ret none [])) ⟨rfl, [], rfl, rfl, rfl⟩,
     .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, by decide, by decide, by decide, by decide⟩
@@ -514,44 +515,33 @@ theorem lin_zero_twice (E : EnvSpec) :
       (m₂.blocks 1).map (fun b => (b.size, b.alive)) = some (1, true) ∧
       ∀ pl, Mem.Consistent m₂ pl → pl 0 ≠ pl 1 :=
   ⟨by decide, by decide, rfl, rfl, _, _, _, _,
-    .dynAlloc (sz := 0) (d := ⟨8, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
-    .dynAlloc (sz := 0) (d := ⟨9, true⟩) (by decide) rfl
+    .dynAlloc (sz := 0) (d := ⟨8⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .dynAlloc (sz := 0) (d := ⟨9⟩) (by decide) rfl
       ⟨_, consistent_spread ((spread_empty.allocDyn (by decide) _).allocDyn (by decide) _)⟩,
     rfl, rfl, rfl, by decide, by decide, fun pl hc => by
       rcases hc.2.1 0 1 _ _ (by decide) rfl rfl trivial trivial with h | h <;>
         simp [C.vlaBytes] at h <;> omega⟩
 
-/-- `const int a[2]`: slot 6, read-only. -/
+/-- `const int a[2]`: slot 6. -/
 def constFn : Lc.Func :=
-  { fnOf (.seq (.dynAlloc 6 (sz 8)) (.seq (.dynExit [6] (.ret none)) (.dynFree [6]))) with dyns := [⟨6, false⟩] }
+  { fnOf (.seq (.dynAlloc 6 (sz 8)) (.seq (.dynExit [6] (.ret none)) (.dynFree [6]))) with dyns := [⟨6⟩] }
 
 /-- The `const` array's block: exactly its 8 bytes, at the dynamic
-alignment 16, read-only, so that a store into `a[0]` has no step
-(C17 6.7.3p6). -/
+alignment 16, writable and with no declared type (`allocDyn`: the IR's
+block is no less defined than C's, which is read-only by its
+instantiated type, C17 6.7.3p6). -/
+-- C's pin: a store through a cast pointer into it is undefined (`C.SemTestsVla.vla_const_cast_store_ub`).
 theorem lin_const_vla (E : EnvSpec) :
     constFn.check = true ∧ constFn.DynScoped ∧
     (lineariseFunc constFn).blocks = [(0, blk [.dynAlloc 6 (sz 8)] (.ret none [6]))] ∧
     entryState constFn stkL Mem.empty = some (.run [.dynAlloc 6 (sz 8)] (.ret none [6]) (startAct constFn) stkL Mem.empty) ∧
     ∃ a₁ m₁, Cfg.Step instrSem [] E [] (.run [.dynAlloc 6 (sz 8)] (.ret none [6]) (startAct constFn) stkL Mem.empty)
         none (.run [] (.ret none [6]) a₁ stkL m₁) ∧
-      a₁.slots 6 = some 0 ∧ (m₁.blocks 0).map (fun b => (b.size, b.align, b.kind)) = some (8, 16, .object false) ∧
-      ¬ ∃ ρ' m', InstrStep (a₁.ctx []) a₁.temps (.store (.slot 6) (.const (s := true) (w := .b32) 7) 4) m₁ ρ' m' :=
+      a₁.slots 6 = some 0 ∧
+      (m₁.blocks 0).map (fun b => (b.size, b.align, b.kind, b.ty)) = some (8, 16, .object true, .untyped) :=
   ⟨by decide, by decide, rfl, rfl, _, _,
-    .dynAlloc (sz := 8) (d := ⟨6, false⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
-    rfl, by decide, by
-      rintro ⟨ρ', m', h⟩
-      cases h with
-      | store hp _ hs =>
-        simp only [Expr.eval, Cfg.Act.ctx, Cfg.setSlot] at hp
-        cases hp
-        cases hs with
-        | mk hr hb hw _ =>
-          cases hr with
-          | blk hb' =>
-            rw [hb] at hb'; cases hb'
-            simp [allocDyn, Mem.alloc, Mem.update, Mem.empty] at hb
-            subst hb
-            simp [C.Block.isWritable] at hw⟩
+    .dynAlloc (sz := 8) (d := ⟨6⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    rfl, rfl⟩
 
 def xq : Temp .ptr := ⟨6⟩
 
@@ -605,11 +595,11 @@ theorem lin_ret_death_order (E : EnvSpec) :
   refine ⟨by decide, by decide, rfl, rfl, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
     .alloca (sz := 4) (by decide) ⟨_, consistent_spread s₁⟩,
     .alloca (sz := 4) (by decide) ⟨_, consistent_spread s₂⟩,
-    .dynAlloc (sz := 8) (d := ⟨8, true⟩) (by decide) rfl ⟨_, consistent_spread s₃⟩,
-    .dynAlloc (sz := 8) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread s₄⟩,
+    .dynAlloc (sz := 8) (d := ⟨8⟩) (by decide) rfl ⟨_, consistent_spread s₃⟩,
+    .dynAlloc (sz := 8) (d := ⟨9⟩) (by decide) rfl ⟨_, consistent_spread s₄⟩,
     .alloc (.cons rfl ⟨_, consistent_spread (s₄.alloc (by decide) (by decide) (by decide) _ _ _ _ _)⟩ .nil),
     .op rfl rfl (.store (q := .blk 4 0) (v := .int 5) (by decide) (by decide)
-      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl rfl rfl) (.of_nil fun blk h => by cases h; rfl)),
+      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl (by writable_bytes) rfl) (.of_nil fun blk h => by cases h; rfl)),
     .op rfl rfl (.load (q := .blk 4 0) (by decide) (Mem.Load.mk (.blk rfl rfl rfl (by decide) ?_) rfl
       (.int (ints := [5, 0, 0, 0]) ?_ ?_)) (.of_nil fun blk h => by cases h; rfl)),
     .retInternal (v := .int 5) (by decide) (by simp [C.Val.Indet]), ?_, rfl, by decide, by decide, by decide,
@@ -656,7 +646,7 @@ theorem lin_fallthrough_free (E : EnvSpec) :
       a₁.live = [0] ∧ a₂.live = [] ∧ (m₂.blocks 0).bind (·.died) = some 1 ∧
       a₃.live = [1] ∧ m₃.aliveB 1 = true ∧ (m₄.blocks 1).bind (·.died) = some 3 :=
   ⟨by decide, by decide, rfl, rfl, _, _, _, _, _, _, _,
-    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .dynAlloc (sz := 4) (d := ⟨9⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
     .free,
     .alloca (sz := 4) (by decide)
       ⟨_, consistent_spread (((spread_empty.allocDyn (by decide) _).freeAll _).allocDyn (n := 4) (by decide) _)⟩,
@@ -699,7 +689,7 @@ theorem lin_goto_dyn (E : EnvSpec) :
   ⟨by decide, by decide, rfl, rfl, _, _, _, _, _, _, _, _, _, _, _,
     .alloc (.cons rfl ⟨_, consistent_spread (spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _ _)⟩ .nil),
     .op rfl rfl (.set (v := .int 1) (by decide)),
-    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl
+    .dynAlloc (sz := 4) (d := ⟨9⟩) (by decide) rfl
       ⟨_, consistent_spread ((spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _ _).allocDyn (by decide) _)⟩,
     .free,
     .alloc (.cons rfl ⟨_, consistent_spread ((((spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _ _).allocDyn
@@ -740,7 +730,7 @@ theorem lin_switch_dyn_case (E : EnvSpec) :
       a₅.instances [9] = [0] ∧ a₆.live = [] ∧ (m₆.blocks 0).bind (·.died) = some 1 :=
   ⟨by decide, by decide, rfl, rfl, _, _, _, _, _, _, _, _, _,
     .op rfl rfl (.set (v := .int 1) (by decide)),
-    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .dynAlloc (sz := 4) (d := ⟨9⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
     .branch (b := true) (blk := blk [.op set2] (.jump ⟨1, []⟩)) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
     .op rfl rfl (.set (v := .int 2) (by decide)),
     .jump (blk := blk [.free [9]] (.ret none [])) ⟨rfl, [], rfl, rfl, rfl⟩,
@@ -771,7 +761,7 @@ theorem lin_switch_dyn_default (E : EnvSpec) :
       a₄.instances [9] = [0] ∧ a₅.live = [] ∧ (m₅.blocks 0).bind (·.died) = some 1 :=
   ⟨by decide, by decide, rfl, rfl, _, _, _, _, _, _, _, _,
     .op rfl rfl (.set (v := .int 1) (by decide)),
-    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .dynAlloc (sz := 4) (d := ⟨9⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
     .branch (b := false) (blk := blk [] (.jump ⟨2, []⟩)) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
     .jump (blk := blk [.free [9]] (.ret none [])) ⟨rfl, [], rfl, rfl, rfl⟩,
     .free,
@@ -799,7 +789,7 @@ theorem lin_switch_dyn_miss (E : EnvSpec) :
       a₃.instances [9] = [0] ∧ a₄.live = [] ∧ (m₄.blocks 0).bind (·.died) = some 1 :=
   ⟨by decide, by decide, rfl, rfl, _, _, _, _, _, _, _,
     .op rfl rfl (.set (v := .int 1) (by decide)),
-    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .dynAlloc (sz := 4) (d := ⟨9⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
     .branch (b := false) (blk := blk [.free [9]] (.ret none [])) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
     .free,
     .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, by decide, by decide, rfl, by decide⟩
@@ -900,9 +890,9 @@ theorem lin_goto_live (E : EnvSpec) :
       a₆.slots 9 = some 0 ∧ a₆.instances [9] = [0] ∧ a₇.live = [] ∧ (m₇.blocks 0).bind (·.died) = some 3 :=
   ⟨rfl, rfl, _, _, _, _, _, _, _, _, _, _, _, _,
     .op rfl rfl (.set (v := .int 1) (by decide)),
-    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .dynAlloc (sz := 4) (d := ⟨9⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
     .branch (b := true) (blk := blk [.dynAlloc 8 n4, .free [8]] (.jump ⟨0, []⟩)) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
-    .dynAlloc (sz := 4) (d := ⟨8, true⟩) (by decide) rfl
+    .dynAlloc (sz := 4) (d := ⟨8⟩) (by decide) rfl
       ⟨_, consistent_spread ((spread_empty.allocDyn (by decide) _).allocDyn (n := 4) (by decide) _)⟩,
     .free,
     .jump (blk := blk [.free [9]] (.ret none [])) ⟨rfl, [], rfl, rfl, rfl⟩,
@@ -929,7 +919,7 @@ theorem lin_goto_live_bare (E : EnvSpec) :
       a₄.live = [] ∧ (m₄.blocks 0).bind (·.died) = some 1 :=
   ⟨rfl, rfl, _, _, _, _, _, _, _,
     .op rfl rfl (.set (v := .int 1) (by decide)),
-    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .dynAlloc (sz := 4) (d := ⟨9⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
     .branch (b := true) (blk := blk [.free [9]] (.ret none [])) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
     .free,
     .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, rfl, by decide, rfl, by decide⟩
@@ -962,12 +952,12 @@ theorem lin_exit_live (E : EnvSpec) :
   have s₁ := spread_empty.allocDyn (n := 4) (by decide) (.object true)
   have s₂ := s₁.allocDyn (n := 4) (by decide) (.object true)
   refine ⟨rfl, rfl, _, _, _, _, _, _, _, _, _, _, _,
-    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread s₁⟩,
-    .dynAlloc (sz := 4) (d := ⟨8, true⟩) (by decide) rfl ⟨_, consistent_spread s₂⟩,
+    .dynAlloc (sz := 4) (d := ⟨9⟩) (by decide) rfl ⟨_, consistent_spread s₁⟩,
+    .dynAlloc (sz := 4) (d := ⟨8⟩) (by decide) rfl ⟨_, consistent_spread s₂⟩,
     .free,
     .jump (blk := blk exitLiveAfter (.ret none [])) ⟨rfl, [], rfl, rfl, rfl⟩,
     .op rfl rfl (.store (q := .blk 0 0) (v := .int 5) (by decide) (by decide)
-      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl rfl rfl) (.of_nil fun blk h => by cases h; rfl)),
+      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl (by writable_bytes) rfl) (.of_nil fun blk h => by cases h; rfl)),
     .free,
     .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, rfl, rfl, by decide, by decide, rfl,
     rfl, by decide⟩
@@ -1008,7 +998,7 @@ theorem lin_switch_scope (E : EnvSpec) :
       a₁₀.live = [] ∧ (m₁₀.blocks 0).bind (·.died) = some 3 :=
   ⟨rfl, rfl, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
     .op rfl rfl (.set (v := .int 1) (by decide)),
-    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .dynAlloc (sz := 4) (d := ⟨9⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
     .branch (b := false) (blk := blk [] t4) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
     .branch (b := true) (blk := blk [.alloc [0]] (.jump ⟨1, []⟩)) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
     .alloc (.cons rfl ⟨_, consistent_spread ((spread_empty.allocDyn (by decide) _).alloc (by decide) (by decide)
@@ -1052,12 +1042,12 @@ theorem lin_loop_twice (E : EnvSpec) :
   ⟨rfl, rfl, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
     .op rfl rfl (.set (v := .int 0) (by decide)),
     .jump (blk := blk loopBody2 tl) ⟨rfl, [], rfl, rfl, rfl⟩,
-    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .dynAlloc (sz := 4) (d := ⟨9⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
     .op rfl rfl (.set (v := .int 1) (by decide)),
     .branch (b := false) (blk := blk [.free [9]] (.jump ⟨1, []⟩)) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
     .free,
     .jump (blk := blk loopBody2 tl) ⟨rfl, [], rfl, rfl, rfl⟩,
-    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl
+    .dynAlloc (sz := 4) (d := ⟨9⟩) (by decide) rfl
       ⟨_, consistent_spread (((spread_empty.allocDyn (by decide) _).freeAll _).allocDyn (n := 4) (by decide) _)⟩,
     .op rfl rfl (.set (v := .int 2) (by decide)),
     .branch (b := true) (blk := blk [.free [9]] (.jump ⟨0, []⟩)) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
@@ -1090,7 +1080,7 @@ theorem lin_ptr_dyn (E : EnvSpec) :
       a₅.live = [] ∧ (m₅.blocks 0).bind (·.died) = some 1 :=
   ⟨rfl, rfl, _, _, _, _, _, _, _, _, _, _,
     .op rfl rfl (.set (v := .int 4) (by decide)),
-    .dynAlloc (sz := 8) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .dynAlloc (sz := 8) (d := ⟨9⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
     .op rfl rfl (.ptrAddDyn (q := .blk 0 0) (n := 1) (sz := 4) (by decide) (by decide) (by decide)
       (.blk rfl rfl rfl (by decide) (by decide) (by decide))),
     .op rfl rfl (.ptrDiffDyn (pv := .blk 0 4) (qv := .blk 0 0) (o₁ := 4) (o₂ := 0) (sz := 4) (by decide) (by decide) (by decide)
@@ -1128,7 +1118,7 @@ theorem lin_alloca_scope (E : EnvSpec) :
       _ _ _ _ _).allocDyn (by decide) _)⟩,
     .free,
     .op rfl rfl (.store (q := .blk 1 0) (v := .int 7) (by decide) (by decide)
-      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl rfl rfl) (.of_nil fun blk h => by cases h; rfl)),
+      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl (by writable_bytes) rfl) (.of_nil fun blk h => by cases h; rfl)),
     .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, by decide, by decide, by decide⟩
   intro pl ⟨hc, _⟩
   have := (hc.1 1 _ rfl).1
@@ -1303,11 +1293,11 @@ theorem lin_dyn_two :
     (lineariseFunc ret2Fn).blocks = [(0, blk [.dynAlloc 8 n4, .dynAlloc 9 n4] (.ret (some ⟨_, .temp x0⟩) [9, 8]))] :=
   ⟨rfl, rfl, rfl⟩
 
-/-- A read-only dynamic slot keeps its declaration: the linearised
-function's `dyns` is the source's, `writable` included. -/
-def roFn : Lc.Func := { fnOf (.seq A (.seq F (.ret none))) with dyns := [⟨8, true⟩, ⟨9, false⟩] }
+/-- A dynamic slot keeps its declaration: the linearised function's
+`dyns` is the source's. -/
+def roFn : Lc.Func := { fnOf (.seq A (.seq F (.ret none))) with dyns := [⟨8⟩, ⟨9⟩] }
 
-theorem lin_dyns_header : (lineariseFunc roFn).dyns = [⟨8, true⟩, ⟨9, false⟩] := rfl
+theorem lin_dyns_header : (lineariseFunc roFn).dyns = [⟨8⟩, ⟨9⟩] := rfl
 
 -- These are checked `Lc` functions, and `Cfg.checkFunc` accepts their
 -- linearisations.

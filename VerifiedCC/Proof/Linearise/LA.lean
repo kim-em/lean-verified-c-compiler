@@ -295,7 +295,7 @@ theorem bindParams_fresh {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {
   | @cons σ m s t ps v vs d m₂ σ' m' bs _ _ hS _ ih =>
     obtain ⟨hk, hf⟩ := ih
     have hk' := (KeepA.initialise hS).trans hk
-    have hfa := fresh_alloc (rl := false) m d.size d.align (f.tables.declTy u d.type) d.volatile d.writable
+    have hfa := fresh_alloc (rl := false) m d.size d.align (f.tables.declTy u d.type) d.volatile true
     have hf₁ : Fresh m _ [_] := ⟨hfa.1, fun b hb => by
       obtain ⟨h1, h2, h3⟩ := hfa.2 b hb
       exact ⟨h1, Nat.lt_of_lt_of_le h2 (KeepA.initialise hS).next, (KeepA.initialise hS).live _ h2 h3⟩⟩

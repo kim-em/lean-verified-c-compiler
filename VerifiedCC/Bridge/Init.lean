@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Bridge.Access
+import VerifiedCC.Bridge.WSel
 import VerifiedCC.IR.Cfg.Flat
 
 /-!
@@ -76,9 +77,9 @@ structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL 
   /-- Unrevealed blocks are the units'. -/
   unrevealedUnit : ∀ b blk, m₀.blocks b = some blk → blk.addr = none → blk.owner = .unit
   /-- No writable object meets a read-only byte (the read-only objects'
-  blocks are not writable). -/
+  blocks are read-only storage or `const` at every bit, `wSel`). -/
   readOnly : ∀ b blk a i, m₀.blocks b = some blk → blk.alive = true → blk.isObject = true →
-    blk.isWritable = true → ta b = some a → i < blk.size → IR.Cfg.readOnlyB gs FL (a + i) = false
+    wSel blk = true → ta b = some a → i < blk.size → IR.Cfg.readOnlyB gs FL (a + i) = false
   /-- Function blocks are the units' function symbols' blocks. -/
   funcs : FunInv genv gs FL ta m₀
   /-- Every block is of its symbol's size in the layout's list (so it lies
@@ -86,10 +87,10 @@ structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL 
   symSize : ∀ b blk, m₀.blocks b = some blk → ∃ s, genv s = some b ∧ (s, blk.size) ∈ symsOf gs
   /-- No block is an allocation of the environment yet. -/
   notHeap : ∀ b blk, m₀.blocks b = some blk → blk.owner ≠ .envHeap
-  /-- A writable object is writable in the flat machine (a writable object
-  of the units). -/
+  /-- A writable object (`wSel`) is writable in the flat machine (a
+  writable object of the units). -/
   writableW : ∀ b blk a, m₀.blocks b = some blk → blk.alive = true → blk.isObject = true →
-    blk.isWritable = true → ta b = some a → ∀ i, i < blk.size → IR.Cfg.writableB gs FL [] (a + i) = true
+    wSel blk = true → ta b = some a → ∀ i, i < blk.size → IR.Cfg.writableB gs FL [] (a + i) = true
   /-- The layout's volatile bytes inside an object are its volatile bytes. -/
   vol : VolAt ta m₀ FL.volB
 

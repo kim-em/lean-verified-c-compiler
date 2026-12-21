@@ -62,7 +62,7 @@ theorem entry_consBelow (h : ConsBelow m m.next) (v : Int) : ConsBelow (entryMem
 theorem entry_cellAt (hT : L.target = Target.x86_64_linux) :
     CellAt (paramAlloc L (Act.start u fibDecl fibBody) m fibParam 4).1 m.next 4 4 := by
   simp only [paramAlloc, fibParam_type, fibParam_align, volRanges_int hT]
-  exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+  exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
 
 theorem entry_cell (hT : L.target = Target.x86_64_linux) {v : Int} (h0 : -2 ^ 31 ≤ v) (h1 : v < 2 ^ 31) :
     cellVal (entryMem L u m v) m.next 4 true 4 = some v := by
@@ -73,7 +73,7 @@ theorem entry_consistent (hp : Pre u bf N m pl X) (v : Int) :
     Consistent (entryMem L u m v) (plAt m pl X) ∧ Below (entryMem L u m v) (plAt m pl X) (X + 4) := by
   obtain ⟨hc, hb⟩ := consistent_allocAt (size := 4) (align := fibParam.var.align)
     (vr := volRanges L.target (L.comps (Act.start u fibDecl fibBody).unit) 4 fibParam.var.type)
-    (k := localKind fibParam.var.type) (o := .unit) (rl := false)
+    (k := .object true) (o := .unit) (rl := false)
     hp.cons hp.fresh hp.clocked hp.below hp.consBelow (Nat.le_refl _)
     (by rw [fibParam_align]; have := hp.align; omega) hp.pos (by rw [fibParam_align]; decide)
   exact ⟨consistent_storeMem hc _ _ _, below_storeMem hb _ _ _⟩

@@ -48,7 +48,7 @@ include hT
 
 theorem pu_cellAt : CellAt (paramAlloc L (Act.start u puDecl puBody) m puParam 8).1 m.next 8 8 := by
   simp only [paramAlloc, puParam_type, puParam_align, volRanges_ull hT]
-  exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+  exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
 
 theorem pu_cell {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64) :
     cellVal (puEntry L u m v) m.next 8 false 8 = some v := by

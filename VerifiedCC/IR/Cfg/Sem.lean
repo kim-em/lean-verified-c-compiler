@@ -390,7 +390,7 @@ request of none) at alignment 16, indeterminate, with no volatile bytes
 and no declared type (`untyped`), of kind `kind`, and its identifier:
 the allocation of `Step.alloca` (`allocaAlign`, a writable object, with
 no declared type) and, but for the declared type, of C's `vlaAllocV`
-(at `vlaAlign`'s 16, of `vlaKind`'s writability; C gives the block the
+(at `vlaAlign`'s 16, `object true` as there; C gives the block the
 array's type with its bounds' values, `vlaTy`, which the dynamic IR
 forms do not carry yet: the VLA lowering adds it, docs/design/VLA.md).
 Milestone 9 (docs/design/VLA.md sections 4.1 and 4.2), shared by `Lc`
@@ -411,7 +411,7 @@ theorem _root_.VerifiedCC.IR.allocDyn_vla (m : Mem) (n : Int) (al : Nat) (h : C.
   rw [h]; rfl
 
 /-- Allocate new instances of the slots `ss` of `f`, in order (as
-`C.AllocLocals`, with the kind of the slot's object, `SlotDecl.writable`):
+`C.AllocLocals`, `object true` with the slot's declared type):
 indeterminate contents, and some placement must hold
 the memory with each new object (otherwise undefined, the C semantics'
 explicit restriction "object too large to place"). -/
@@ -419,9 +419,9 @@ inductive AllocSlots (f : Func) (u : Nat) : (SlotId → Option BlockId) → Mem 
     (SlotId → Option BlockId) → Mem → List BlockId → Prop
   | nil {σ m} : AllocSlots f u σ m [] σ m []
   | cons {σ m s ss d σ' m' bs} : f.slotDecl s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike).1 pl) →
-      AllocSlots f u (setSlot σ s (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike).2) (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike).1 ss σ' m' bs →
-      AllocSlots f u σ m (s :: ss) σ' m' ((m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit d.regLike).1 pl) →
+      AllocSlots f u (setSlot σ s (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit d.regLike).2) (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit d.regLike).1 ss σ' m' bs →
+      AllocSlots f u σ m (s :: ss) σ' m' ((m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit d.regLike).2 :: bs)
 
 /-- Allocate the parameter slots of `f` and initialise them with the arguments
 (as `C.BindParams`, C11 6.9.1p10). -/
@@ -429,11 +429,11 @@ inductive BindParams (f : Func) (u : Nat) : (SlotId → Option BlockId) → Mem 
     (SlotId → Option BlockId) → Mem → List BlockId → Prop
   | nil {σ m} : BindParams f u σ m [] [] σ m []
   | cons {σ m s t ps v vs d m₂ σ' m' bs} : f.slotDecl s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1 pl) →
-      (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1.Initialise (chunkOf t) d.align (.blk (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).2 0) v
-        (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).2 0 m₂ →
-      BindParams f u (setSlot σ s (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).2) m₂ ps vs σ' m' bs →
-      BindParams f u σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit false).1 pl) →
+      (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit false).1.Initialise (chunkOf t) d.align (.blk (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit false).2 0) v
+        (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit false).2 0 m₂ →
+      BindParams f u (setSlot σ s (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit false).2) m₂ ps vs σ' m' bs →
+      BindParams f u σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object true) .unit false).2 :: bs)
 
 /-- A fresh activation of `fn` of unit `u`, its parameters bound. -/
 def Act.start (u : Nat) (fn : Func) (σ : SlotId → Option BlockId) (bs : List BlockId) : Act :=
@@ -600,18 +600,18 @@ inductive Step : State → Option Event → State → Prop
   the front of the live list (milestone 9, docs/design/VLA.md section
   4.2). -/
   | dynAlloc {s n body term a stk m sz d} : R.eval (a.ctx gs) a.temps n = some (.int sz) →
-      a.fn.dynDecl s = some d → (∃ pl, Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl) →
+      a.fn.dynDecl s = some d → (∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
       Step (.run (.dynAlloc s n :: body) term a stk m) none
         (.run body term
-          { a with slots := setSlot a.slots s (allocDyn m sz (.object d.writable)).2, live := (allocDyn m sz (.object d.writable)).2 :: a.live }
-          stk (allocDyn m sz (.object d.writable)).1)
+          { a with slots := setSlot a.slots s (allocDyn m sz (.object true)).2, live := (allocDyn m sz (.object true)).2 :: a.live }
+          stk (allocDyn m sz (.object true)).1)
   /-- A dynamic allocation of a declared slot whose size is not an
   integer, or whose block no placement can hold, is undefined (as C's
   `vlaAllocUB`). An undeclared slot (`Func.dynDecl` none) has neither
   this step nor `dynAlloc`: it is stuck, whatever the size. -/
   | dynAllocUB {s n body term a stk m d} : a.fn.dynDecl s = some d →
       (¬ ∃ sz, R.eval (a.ctx gs) a.temps n = some (.int sz) ∧
-        ∃ pl, Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl) →
+        ∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
       Step (.run (.dynAlloc s n :: body) term a stk m) none .wrong
   /-- `x := __builtin_alloca(n)` (as C's `Step.alloca`): a new writable
   block of the size `n` evaluates to, its pointer in `x`, appended at the

@@ -1319,10 +1319,11 @@ hunks follow the new text: `c-contract-extret` and `c-r2-idle-contract`
 (the contracts now see the trace, `allowed log ...`, `diverge log ...`),
 `c-r1-openinit-wf` (`openInit` is over a state and its trace),
 `c-r1-main-exit` (`CState.run` carries the trace), `c-r2-knr-entry`
-(parameters are allocated with `localKind`) and `c-r2-ext-def-type`
+(parameters were allocated with `localKind`, removed by c17-profile PR 3c) and `c-r2-ext-def-type`
 (`ExtTypeOK` takes whether the definition is old-style). The `const`
-parameter test `const_param_readonly` guards the same definition as
-`c-r3-const-local`.
+parameter test `const_param_readonly` guarded the same definition as
+`c-r3-const-local` (`localKind`, removed by c17-profile PR 3c, which
+retargets `c-r3-const-local` at the block's type `AllocLocals` gives).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -1336,7 +1337,7 @@ parameter test `const_param_readonly` guards the same definition as
 | `c-r3-ext-knr` | C/Step | ExtTypeOK: a call without a prototype to an old-style definition of the environment has no exceptions of 6.5.2.2p6 (f(1u) for int f(x) int x; is undefined) | C/SemTestsR3 `ext_knr_arg_exception` | none |
 | `c-r3-empty-oldstyle` | C/Program | Linked.WF.knrProto: an empty old-style definition int f() { ... } is not checked against prototypes | C/SemTestsR3 `empty_oldstyle_proto_unlinkable` | none |
 | `c-r3-incomplete-decay` | C/Expr | arrayExtent: an array of unknown length has extent 0, so a one-past designator decays | C/SemTestsR3 `one_past_incomplete_decay_ub` | none |
-| `c-r3-const-local` | C/Step | localKind: const automatic objects are writable, so *(int *)&x = 2 for const int x is defined | C/SemTestsR3 `const_local_readonly` | none |
+| `c-r3-const-local` | C/Step | AllocLocals: an automatic object's block is untyped, so *(int *)&x = 2 for const int x is defined | C/SemTestsR3 `const_local_readonly` | none |
 | `c-r3-const-init` | C/Step | Step.initV: an initialiser is a store, so a const automatic object cannot be initialised | C/SemTestsR3 `const_local_init_ok` | none |
 | `c-r3-main-type` | C/Closed | MainDef: main's return type is not checked, so int *main(void) boots | C/SemTestsR3 `ptr_main_not_booted` | none |
 | `c-r3-placed-ub` | C/Expr | RedUB.placed: a step that picks a placement and then computes is defined if some placement gives it a result (x += 4 overflowing for one placement of the exposed block is defined) | C/SemTestsR3 `compound_placement_ub` | none |
@@ -1416,8 +1417,8 @@ the new mutants are rejected by their own test, not before it.
 | `c-r4-conflict-call` | C/Step | Step.call: calls are still made in a conflicting expression, so a later exit ends normally | C/SemTestsR4 `conflict_only_ub` | none |
 | `c-r4-char-alias` | C/Expr | Touch.Same: a byte access to a scalar is another object, so (x = 1) + (*(unsigned char *)&x = 2) is defined | C/SemTestsR4 `char_alias_conflicts` | none |
 | `c-r4-char-alias-span` | C/Expr | Touch.Same: any two accesses to one block are to one scalar, so distinct array elements conflict | C/SemTestsR4 `elements_independent` | none |
-| `c-r4-tentative-const` | C/Program | InitBlock.objUnit: writability from GlobalVar.readOnly, so a tentative const int x; is writable | C/SemTestsR4 `tentative_const_readonly` | none |
-| `c-r4-extern-const` | C/Program | InitBlock.objEnv: writability from GlobalVar.readOnly, so extern const int y; is writable | C/SemTestsR4 `extern_const_readonly` | none |
+| `c-r4-tentative-const` | C/Program | InitBlock.objUnit: a unit's object is untyped, so a tentative const int x; is writable | C/SemTestsR4 `tentative_const_readonly` | none |
+| `c-r4-extern-const` | C/Program | InitBlock.objEnv: an object no unit defines is writable, so extern const int y; is writable | C/SemTestsWritable `objEnv_all_const` (PR 3c; `SemTestsR2`'s `objEnv_two` rejects it first otherwise) | C/SemTestsR4 `extern_const_readonly` |
 | `c-r4-void-round-trip` | C/Value | Conv.ptrToPtr: a conversion from void * is checked for alignment, so a void * round trip of a misaligned int * is undefined | C/SemTestsR4 `void_ptr_round_trip` | none |
 | `c-r4-env-align` | C/Program | InitBlock.objEnv: the alignment is the witness declaration's, so _Alignas(32) on another declaration is ignored | C/SemTestsR4 `env_obj_align_all_decls` | none |
 | `c-r4-def-align` | C/Program | Linked.WF.alignDef: a definition less aligned than another unit's declaration links | C/SemTestsR4 `def_align_unlinkable` | none |
@@ -3991,7 +3992,7 @@ Each was run once with
 | `asm-access-memory` | C/Asm | Mem.AsmAccess: a block without "memory" may access shared memory | VerifiedCC/C/SemTestsAsm `asm_nomem_write_shared_bad` | not measured |
 | `asm-alloc-memory` | C/Asm | Mem.AsmOps.alloc: a block without "memory" may allocate | VerifiedCC/C/SemTestsAsm `asm_nomem_alloc_bad` | not measured |
 | `asm-output-io` | C/Asm | Mem.AsmOps.output: a block may not write to a file | VerifiedCC/C/SemTestsAsm `asm_output_io_ok` | not measured |
-| `asm-outw-eager` | C/Asm | AsmArgs.outW: a register output's object must be writable when the block starts | VerifiedCC/C/SemTestsAsm `asm_readonly_reg_output_late` | not measured |
+| `asm-outw-eager` | C/Asm | AsmArgs.outW: a register output's object must be writable storage (its kind) when the block starts | VerifiedCC/C/SemTestsAsm `asm_readonly_reg_output_late` | not measured |
 | `asm-outrw-ins` | C/Asm | AsmArgs.outRW: a read-write output's current value is not received | VerifiedCC/C/SemTestsAsm `asm_rw_enter` | not measured |
 | `asm-outmem-writable` | C/Asm | AsmArgs.outMem: a memory output may be read-only | VerifiedCC/C/SemTestsAsm `asm_readonly_output_ub` | not measured |
 | `asm-inmem-region` | C/Asm | AsmArgs.inMem: a memory input's object is not the block's to read | VerifiedCC/C/SemTestsAsm `asm_mem_in_enter` | not measured |
@@ -4354,7 +4355,7 @@ through one, the object's own or a member's (`Slice.rowsOnPath`).
 | `md-objalign-depth` | C/Layout | objAlign: an array of arrays has no alignment | C/SemTestsMultidim `layout` | |
 | `md-extent-row` | C/Expr | arrayExtent: an array of rows of unknown length asks a scalar element's size | C/SemTestsMultidim `extent` | |
 | `md-subobject-elem` | C/Subobject | subobject: no path into an array of arrays | C/SemTestsMultidim `paths` | |
-| `md-constobj-depth` | C/Program | constObj: only one level of arrays | C/SemTestsMultidim `const_any_depth` | |
+| `md-constobj-depth` | C/Layout | constObj: only one level of arrays | C/SemTestsMultidim `const_any_depth` | |
 | `md-slice-rows` | Frontend/Slice | rowsOnPath: an initialiser through a member array of arrays is in the intake | tests/lean/StructsTests `comp_init_rows` | |
 | `md-ptralign-depth` | C/Value | rowAlign (for ptrAlign and arrayExtent): an array of arrays skips its element alignment (1, beside the pointee's own Quals.align), at a conversion to a pointer to one (`int (*)[2][3]`) and at the decay of an array whose element is one (`int[2][2][3]`; `arrayExtent` of `int[2][3]` asks `rowAlign` of `int[3]`, unchanged) | C/SemTestsMultidim `cast_mat_ptr_align` | |
 | `md-slice-rows-elem` | Frontend/Slice | rowsOnPath: a path through an element of an array of structures is not followed | tests/lean/StructsTests `comp_init_rows` | |
@@ -4543,7 +4544,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-bound-ub` | C/Step | Step.vlaBoundUB: a size of 0 is not undefined (C17 6.7.6.2p5) | VerifiedCC/C/SemTestsVla `vla_bound_zero_ub` | not measured |
 | `vla-alloc-eval` | C/Step | Step.vlaAllocS: the allocation forgets the element alignment | VerifiedCC/C/SemTestsVla `vla_alloc_eval` | not measured |
 | `vla-alloc-bind` | C/Step | Step.vlaAllocV: the new block is not given to the array | VerifiedCC/C/SemTestsVla `vla_alloc_block` | not measured |
-| `vla-alloc-kind` | C/Step | Step.vlaAllocV: a VLA of const elements is writable | VerifiedCC/C/SemTestsVla `vla_alloc_const_readonly` | not measured |
+| `vla-alloc-kind` | C/Step | Step.vlaAllocV: the array's block is untyped, so a VLA of const elements is writable | VerifiedCC/C/SemTestsVla `vla_alloc_const_readonly` | not measured |
 | `vla-align` | C/Vla | vlaAlign: a VLA is aligned to its element only, not to 16 (psABI 3.1.2) | VerifiedCC/C/SemTestsVla `vla_alloc_block` | not measured |
 | `vla-dynalloc-vla` | C/Vla | hasDynAlloc: a VLA's allocation is not a dynamic allocation (the stack-clash gate, `CUnit.dynAllocGate`, lets it through) | VerifiedCC/C/SemTestsVla `dyn_vla_nested` | not measured |
 | `vla-alloc-ub` | C/Step | Step.vlaAllocUB: a VLA that no placement holds is not undefined | VerifiedCC/C/SemTestsVla `vla_alloc_unplaceable_ub` | not measured |
@@ -4636,7 +4637,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-rowalign-layout` | C/Value | rowAlign: an element the slice has no values of asks no alignment | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
 | `vla-sizeknown` | C/Step | Step.vlaAllocUB: an allocation whose exact size nothing computes is undefined, not stuck | VerifiedCC/C/SemTestsVla `vla_alloc_unknown_stuck` | not measured |
 | `vla-exact-layout` | C/Expr | vlaExact: the innermost element is sized by the slice's scalars only, not the frontend's layout | VerifiedCC/C/SemTestsVla `vla_alloc_long_double_wrapped_ub` | not measured |
-| `vla-const-depth` | C/Vla | vlaConst: only the outermost element type's const counts | VerifiedCC/C/SemTestsVla `vla_alloc_const_2d` | not measured |
+| `vla-const-depth` | C/Expr | snapLens: an array's scalar element type loses its qualifiers (PR 3c: `vlaConst` is gone, the block's declared type says it) | VerifiedCC/C/SemTestsVla `vla_alloc_const_2d` | not measured |
 | `vla-alloca-rmw` | C/Step | Step.alloca: alloca starts while a read-modify-write has made its read and not its store | VerifiedCC/C/SemTestsVla `alloca_waits_rmw` | not measured |
 | `vla-allocaub-rmw` | C/Step | Step.allocaUB: an unplaceable alloca is undefined while a read-modify-write has made its read and not its store | VerifiedCC/C/SemTestsVla `alloca_ub_after_rmw` | not measured |
 | `vla-callready-alloca` | C/Expr | CallReadyIn: a ready alloca is no call ready, so a held read is not given up for it | VerifiedCC/C/SemTestsVla `alloca_ready` | not measured |
@@ -6327,6 +6328,7 @@ withdrawn.
 | `q5-inargs-mem-volatile` | C/Step | InArgs.mem: the result object may have a volatile part | C/SemTestsRetMem `vol_no_inArgs` | not measured |
 | `q5-respok-resolve` | C/Step | EnvRespOK: a call in's result object looked for in the memory before its operations | C/SemTestsRetMem `bad_respOK` | not measured |
 | `q5-retout-nodest` | C/Step | Step.retOut: a return with a result object may skip the store | C/SemTestsRetMem `ret_dest_steps` | not measured |
+| `c17-gone-writable` | C/Step | Step.retOutMemGone: a result object with a const bit is no violation (stuck return) | C/SemTestsRetMem `const_gone_envWrong` | not measured |
 | `q5-gone-wrong` | C/Step | Step.retOutMemGone: undefined, not the environment's violation | C/SemTestsRetMem `gone_envWrong` | not measured |
 
 ## #440 PR 3b: conversions between pointers and integers
@@ -8182,6 +8184,51 @@ All nineteen were run on 2026-12-20, and each was killed by the test it names.
 | `tb-blk-volatileat-guard` | C/Mem | Block.VolatileAt: no `j < blk.size` | C/SemTestsTyped `blk_guard_vol_atomic` | not measured |
 | `tb-blk-atomicat-guard` | C/Mem | Block.AtomicAt: no `j < blk.size` | C/SemTestsTyped `blk_guard_vol_atomic` | not measured |
 | `tb-memloc-run-contiguous` | C/Layout | MemLoc.bfRun: a run over ordinary members | C/SemTestsTyped `memLoc_b_not_a` | not measured |
+
+## Typed blocks: writability per bit (c17-profile PR 3c, #597)
+
+Writability judged per bit by the block's declared type
+(`Block.WritableAt`, `WritableBytes`, `BFWritable`, `Mem.ZeroDst`'s
+whole-block rule, `Block.shKind`, `InitBlock.objEnv`'s kind;
+docs/design/C17-PROFILE.md, section 4.4), and initialisation exempt from
+it (`Mem.Initialise`). The tests are `VerifiedCC/C/SemTestsWritable.lean`.
+PR 3c also retargets `c-r3-const-local`, `vla-alloc-kind`,
+`c-r4-tentative-const` and `c-r4-extern-const` (the kinds `localKind`,
+`vlaKind` and `objKind` they mutated are gone): each now makes the
+block untyped, or the environment object writable; the first three are
+killed by the same test as before, `c-r4-extern-const` by
+`objEnv_all_const` (below). It also retargets `vla-const-depth` (its
+`vlaConst` is gone) at `snapLens`, killed by the new
+`vla_alloc_const_2d` step test.
+
+The tests are in `VerifiedCC/C/SemTestsWritable.lean`, whose imports
+hold no step proof through `BindParams` or `Red.litStore` (the fixtures
+it needs are in `SemTestsR1Base.lean` and `SemTestsCompLitBase.lean`), so
+that a mutant of a rule other fixtures also prove a step of reaches the
+test that names it, and in `SemTestsWritableSteps.lean`, which uses the
+fixtures of `SemTestsVarargs` and `SemTestsR3`. `wr-writableat-const` is
+killed by the lemma `Block.not_writableBytes_of_constAt`
+(`VerifiedCC/C/WritableFacts.lean`, whose test tactics live in
+`WritableTactics.lean`), which states the property it breaks. Of the
+retargeted mutants, `c-r4-extern-const` names
+`SemTestsWritable`'s `objEnv_all_const`. All nine were run on
+2026-12-20, and each was killed by the test it names.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `wr-writableat-const` | C/Mem | Block.WritableAt: no bit's constness checked | C/WritableFacts `Block.not_writableBytes_of_constAt` | not measured |
+| `wr-bfwritable-mask` | C/BitField | Block.BFWritable: every bit of the field's bytes | C/SemTestsWritable `bf_writable_b` | not measured |
+| `wr-zerodst-noconst` | C/Mem | Mem.ZeroDst: no constness rule | C/SemTestsWritable `zeroDst_const_obj` | not measured |
+| `wr-zerodst-somebit` | C/Mem | Mem.ZeroDst: one const bit excludes the block | C/SemTestsWritable `zeroDst_const_member` | not measured |
+| `wr-vaarg-gp-bytes` | C/Expr | Red.vaArgReg: eight bytes writable, not gp_offset's four | C/SemTestsWritableSteps `va_arg_const_fp` | not measured |
+| `wr-vaarg-reg-base` | C/Expr | Red.vaArgReg: gp_offset's bytes checked from the block's start | C/SemTestsWritableSteps `va_arg_reg_const_gp_no_step` | not measured |
+| `wr-vaarg-ovf-base` | C/Expr | Red.vaArgOvf: overflow_arg_area's bytes checked from the block's start | C/SemTestsWritableSteps `va_arg_ovf_const_gp` | not measured |
+| `wr-envview-kind` | C/Env | Mem.envView: a const declared type writable to an asm contract | C/SemTestsAsm `asm_view_const` | not measured |
+| `wr-viewkind-storage` | C/Env | Block.viewKind: read-only storage of no const type writable to a contract | C/SemTestsAsm `view_readonly_storage` | not measured |
+| `wr-shkind-const` | C/Env | Block.shKind: a const declared type writable to a contract | C/SemTestsWritable `shKind_const_obj` | not measured |
+| `wr-objenv-all` | C/Program | InitBlock.objEnv: writable only if no declaration is const | C/SemTestsWritable `objEnv_one_writable` | not measured |
+| `wr-bindparams-store` | C/Step | BindParams.cons: a parameter bound by a store | C/SemTestsWritable `const_param_binds` | not measured |
+| `wr-litstore-store` | C/Expr | Red.litStore: a compound literal's member stored, not initialised | C/SemTestsWritable `const_lit_inits` | not measured |
 
 ## Arrays of floating types and pointers to them (#869)
 

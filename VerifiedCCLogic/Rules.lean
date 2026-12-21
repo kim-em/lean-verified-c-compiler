@@ -71,7 +71,7 @@ theorem allocLocals_one {a m x a' m' bs} (h : AllocLocals L a m [x] a' m' bs) :
     ∃ lv n, a.localVar x = some lv ∧ objSize L.target (L.comps a.unit) lv.type.ty = some n ∧
       a' = a.bind x m.next ∧ bs = [m.next] ∧
       m' = (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type)
-        (localKind lv.type) .unit (regLikeIn a.body lv)).1 := by
+        (.object true) .unit (regLikeIn a.body lv)).1 := by
   cases h with
   | cons hlv hn _ h' => cases h'; exact ⟨_, _, hlv, hn, rfl, rfl, rfl⟩
 

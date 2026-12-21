@@ -551,7 +551,7 @@ def LIC : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base
 def LCI : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAC, unitAI] }
 
 /-- The environment's eight-byte `a`, of declared type `ty`. -/
-def envA (ty : DeclTy) : Block := blk0 ty 8 gAC.align (objKind gAC.type) .env none true
+def envA (ty : DeclTy) : Block := blk0 ty 8 gAC.align (.object true) .env none true
 
 theorem objEnv_two {L : Linked} {u u' : Nat} (hd : L.objDecls ⟨none, "a"⟩ = [(u, gAI), (u', gAC)] ∨
       L.objDecls ⟨none, "a"⟩ = [(u', gAC), (u, gAI)]) (hdef : L.objDefs ⟨none, "a"⟩ = [])
@@ -559,7 +559,7 @@ theorem objEnv_two {L : Linked} {u u' : Nat} (hd : L.objDecls ⟨none, "a"⟩ = 
     InitBlock L ⟨none, "a"⟩ (envA (L.declTy u' gAC.type)) := by
   have hmem : ∀ d, d ∈ L.objDecls ⟨none, "a"⟩ ↔ d = (u, gAI) ∨ d = (u', gAC) := by
     intro d; rcases hd with hd | hd <;> rw [hd] <;> simp [or_comm]
-  refine .objEnv (u := u') (g := gAC) ((hmem _).2 (.inr rfl)) hdef ?_ rfl ?_ rfl rfl (Nat.succ_pos 7) ?_
+  refine .objEnv (u := u') (g := gAC) ((hmem _).2 (.inr rfl)) hdef ?_ rfl ?_ (by rcases hd with hd | hd <;> rw [hd] <;> rfl) rfl (Nat.succ_pos 7) ?_
     ⟨(u', gAC), (hmem _).2 (.inr rfl), rfl, ?_⟩
   · intro d hd' n hn
     rcases (hmem d).1 hd' with rfl | rfl

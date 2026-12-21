@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsR3
 import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
@@ -476,7 +477,7 @@ theorem bf_element_offset :
     ⟨s1Members[0]!, 16, .int, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blkArr, blk0]) (fun _ _ => Nat.mod_one _)⟩
   refine ⟨?_, Red.bfLoad (bty := intTy) rfl hat (by decide) (bfRead_ints rfl rfl (by decide)), ?_⟩
   · decide
-  · exact ⟨_, Red.bfAssign (bty := intTy) (r := ex (.intConst 1) intTy) rfl hat rfl rfl (by decide) noConflict_nil
+  · exact ⟨_, Red.bfAssign (bty := intTy) (r := ex (.intConst 1) intTy) rfl hat rfl (by bf_writable) (by decide) noConflict_nil
       (Mem.BFWrite.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
       bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide)⟩
 
@@ -493,7 +494,7 @@ theorem bf_assign_wraps :
         (memB gccS1) (.val (.int (-3)) (bfFoot bfA true 0 0)) (afterStore gccS1 bfA 5 [0]) ∧
       Mem.BFRead (afterStore gccS1 bfA 5 [0]) bfB 0 0 (afterStore gccS1 bfA 5 [0]) (.int 7) := by
   refine ⟨Red.bfAssign (bty := intTy) (blk := blkB gccS1) rfl (bfAt 0 0 bfA s1Members[0]! .int gccS1 true rfl rfl rfl rfl)
-    rfl rfl (by decide) noConflict_nil (Mem.BFWrite.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) ?_, ?_⟩
+    rfl (by bf_writable) (by decide) noConflict_nil (Mem.BFWrite.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) ?_, ?_⟩
   · decide
   · exact bfRead_ints rfl rfl (by decide)
 
@@ -504,7 +505,7 @@ theorem bf_postinc :
     Red X (.op (.incDec false true (fE 0 0 intTy) (.signed 32) intTy false) intTy [bfL 0 0 intTy (.blk 0 0)])
         (memB [3]) (.val (.int 3) (bfFoot bfA false 0 0 ++ bfFoot bfA true 0 0)) (afterStore [3] bfA 4 [0]) :=
   Red.bfIncDec (bty := intTy) (blk := blkB [3]) (kl := .int) (kc := .int) (s := true) (w := 32) (r := 4) (v := 3) rfl
-    (bfAt 0 0 bfA s1Members[0]! .int [3] true rfl rfl rfl rfl) rfl rfl rfl rfl rfl
+    (bfAt 0 0 bfA s1Members[0]! .int [3] true rfl rfl rfl rfl) rfl (by bf_writable) rfl rfl rfl
     (bfRead_ints rfl rfl (by decide)) (by decide) (Mem.BFWrite.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl)
     (by decide)
 
@@ -513,7 +514,7 @@ theorem bf_preinc :
     Red X (.op (.incDec true true (fE 0 0 intTy) (.signed 32) intTy false) intTy [bfL 0 0 intTy (.blk 0 0)])
         (memB [3]) (.val (.int (-4)) (bfFoot bfA false 0 0 ++ bfFoot bfA true 0 0)) (afterStore [3] bfA 4 [0]) :=
   Red.bfIncDec (bty := intTy) (blk := blkB [3]) (kl := .int) (kc := .int) (s := true) (w := 32) (r := 4) (v := 3) rfl
-    (bfAt 0 0 bfA s1Members[0]! .int [3] true rfl rfl rfl rfl) rfl rfl rfl rfl rfl
+    (bfAt 0 0 bfA s1Members[0]! .int [3] true rfl rfl rfl rfl) rfl (by bf_writable) rfl rfl rfl
     (bfRead_ints rfl rfl (by decide)) (by decide) (Mem.BFWrite.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl)
     (by decide)
 
@@ -525,7 +526,7 @@ theorem bf_postdec :
         (memB [0]) (.val (.int 0) (bfFoot bfB false 0 0 ++ bfFoot bfB true 0 0)) (afterStore [0] bfB 4294967295 [0]) ∧
       Mem.BFRead (afterStore [0] bfB 4294967295 [0]) bfB 0 0 (afterStore [0] bfB 4294967295 [0]) (.int 31) :=
   ⟨Red.bfIncDec (bty := uintTy) (blk := blkB [0]) (kl := .uint) (kc := .int) (s := true) (w := 32) (r := -1) (v := 0) rfl
-    (bfAt 0 1 bfB s1Members[1]! .uint [0] true rfl rfl rfl rfl) rfl rfl rfl rfl rfl
+    (bfAt 0 1 bfB s1Members[1]! .uint [0] true rfl rfl rfl rfl) rfl (by bf_writable) rfl rfl rfl
     (bfRead_ints rfl rfl (by decide)) (by decide) (Mem.BFWrite.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
    bfRead_ints rfl rfl (by decide)⟩
 
@@ -539,7 +540,7 @@ theorem bf_compound_wraps :
         (memB [248]) (.val (.int 0) (bfFoot bfB false 0 0 ++ bfFoot bfB true 0 0)) (afterStore [248] bfB 32 [0]) ∧
       Mem.BFRead (afterStore [248] bfB 32 [0]) bfA 0 0 (afterStore [248] bfB 32 [0]) (.int 0) :=
   ⟨Red.bfCompound (bty := uintTy) (blk := blkB [248]) (v := .int 31) (a := 31) (z := 32) (z' := 32) rfl
-    (bfAt 0 1 bfB s1Members[1]! .uint [248] true rfl rfl rfl rfl) rfl rfl
+    (bfAt 0 1 bfB s1Members[1]! .uint [248] true rfl rfl rfl rfl) rfl (by bf_writable)
     ⟨noConflict_nil, by decide⟩
     (bfRead_ints rfl rfl (by decide)) (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
@@ -558,7 +559,7 @@ theorem bf_compound_shl_sign :
       Mem.BFRead (afterStore [11] bfB 2147483648 [0]) bfB 0 0 (afterStore [11] bfB 2147483648 [0]) (.int 0) ∧
       Mem.BFRead (afterStore [11] bfB 2147483648 [0]) bfA 0 0 (afterStore [11] bfB 2147483648 [0]) (.int 3) :=
   ⟨Red.bfCompound (bty := uintTy) (blk := blkB [11]) (v := .int 1) (a := 1) (z := -2147483648) (z' := 2147483648) rfl
-    (bfAt 0 1 bfB s1Members[1]! .uint [11] true rfl rfl rfl rfl) rfl rfl
+    (bfAt 0 1 bfB s1Members[1]! .uint [11] true rfl rfl rfl rfl) rfl (by bf_writable)
     ⟨noConflict_nil, by decide⟩
     (bfRead_ints rfl rfl (by decide)) (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
@@ -615,7 +616,7 @@ theorem bf_fcompound_int128 :
         (.val (.int 1) (bfFoot bfW false 0 0 ++ bfFoot bfW true 0 0)) (afterStore [0] bfW 1 [0]) ∧
       BFRedex X.L.target (.op bfFCW u128Ty [.op (.bitField sE 4 0) u128Ty [.loc (.blk 0 0) []], .val (.f64 onePt5) []]) :=
   ⟨Red.bfFCompound (bty := u128Ty) (blk := blkB [0]) (v := .int 0) (a := .f64 0) (z := .f64 onePt5) (z' := 1) rfl
-    (bfAt 4 0 bfW wMembers[0]! .uint128 [0] true rfl rfl rfl rfl) rfl rfl
+    (bfAt 4 0 bfW wMembers[0]! .uint128 [0] true rfl rfl rfl rfl) rfl (by bf_writable)
     ⟨noConflict_nil, by decide⟩
     (bfRead_ints rfl rfl (by decide)) (.wideToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl
     (.f64 rfl (by decide +kernel)) (.fltToWide (.inl rfl) rfl rfl rfl (by decide) (by decide +kernel))
@@ -634,7 +635,7 @@ theorem bf_fcompound :
         (.val (.int 1) (bfFoot bfB false 0 0 ++ bfFoot bfB true 0 0)) (afterStore [0] bfB 1 [0]) ∧
       Mem.BFRead (afterStore [0] bfB 1 [0]) bfB 0 0 (afterStore [0] bfB 1 [0]) (.int 1) :=
   ⟨Red.bfFCompound (bty := uintTy) (blk := blkB [0]) (v := .int 0) (a := .f64 0) (z := .f64 onePt5) (z' := 1) rfl
-    (bfAt 0 1 bfB s1Members[1]! .uint [0] true rfl rfl rfl rfl) rfl rfl
+    (bfAt 0 1 bfB s1Members[1]! .uint [0] true rfl rfl rfl rfl) rfl (by bf_writable)
     ⟨noConflict_nil, by decide⟩
     (bfRead_ints rfl rfl (by decide)) (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl
     (.f64 rfl (by decide +kernel)) (.fltToInt (.inl rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel))
@@ -759,7 +760,7 @@ theorem bf_fcompound_bool :
     Mem.BFRead (afterStore [0, 0] bfC 1 [0]) bfC 0 0 (afterStore [0, 0] bfC 1 [0]) (.int 1) :=
   ⟨.floatConst rfl rfl rfl,
    Red.bfFCompound (bty := boolTy) (blk := blkB [0, 0]) (v := .int 0) (a := .f64 0) (z := .f64 0x3FE0000000000000)
-    (z' := 1) rfl (bfAt 0 2 bfC s1Members[2]! .bool [0, 0] true rfl rfl rfl rfl) rfl rfl ⟨noConflict_nil, by decide⟩
+    (z' := 1) rfl (bfAt 0 2 bfC s1Members[2]! .bool [0, 0] true rfl rfl rfl rfl) rfl (by bf_writable) ⟨noConflict_nil, by decide⟩
     (bfRead_ints rfl rfl (by decide)) (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl
     (.f64 rfl (by decide +kernel)) (.toBool (t := true) (by simp only [truth]; decide +kernel))
     (by decide) (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
@@ -779,7 +780,7 @@ theorem bf_fcompound_snan :
       (.val (.int 1) (bfFoot bfB false 0 0 ++ bfFoot bfB true 0 0)) m') ∧
     RedUB X (.op bfFC uintTy [bfL 0 1 uintTy (.blk 0 0), .val (.f64 snan64) []]) (memB [0]) := by
   refine ⟨⟨_, Red.bfFCompound (bty := uintTy) (blk := blkB [0]) (v := .int 0) (a := .f64 0) (z := .f64 one64)
-    (z' := 1) rfl (bfAt 0 1 bfB s1Members[1]! .uint [0] true rfl rfl rfl rfl) rfl rfl
+    (z' := 1) rfl (bfAt 0 1 bfB s1Members[1]! .uint [0] true rfl rfl rfl rfl) rfl (by bf_writable)
     ⟨noConflict_nil, by decide⟩
     (bfRead_ints rfl rfl (by decide)) (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl
     (.f64 rfl (by decide +kernel)) (.fltToInt (.inl rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel))
@@ -810,7 +811,7 @@ theorem bf_assign_float :
         (memB gccS1) (.val (.int 8) (bfFoot bfB true 0 0)) (afterStore gccS1 bfB 8 [0]) ∧
       RedUB X (.op (.assign (fE 0 0 intTy) fltR) intTy [bfL 0 0 intTy (.blk 0 0), .val (.int 8) []]) (memB gccS1) := by
   refine ⟨Red.bfAssign (bty := uintTy) (blk := blkB gccS1) rfl (bfAt 0 1 bfB s1Members[1]! .uint gccS1 true rfl rfl rfl rfl)
-    rfl rfl (by decide) noConflict_nil (Mem.BFWrite.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide), ?_⟩
+    rfl (by bf_writable) (by decide) noConflict_nil (Mem.BFWrite.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide), ?_⟩
   refine .bitField .refl (.assign rfl rfl) ?_
   rintro ⟨r', m', h⟩
   cases h with
@@ -853,7 +854,7 @@ theorem bf_compound_call_ok :
           bfFoot bfB true 0 0))
         (afterStore [248] bfB 32 [0]) :=
   Red.bfCompound (bty := uintTy) (blk := blkB [248]) (v := .int 31) (a := 31) (z := 32) (z' := 32) rfl
-    (bfAt 0 1 bfB s1Members[1]! .uint [248] true rfl rfl rfl rfl) rfl rfl
+    (bfAt 0 1 bfB s1Members[1]! .uint [248] true rfl rfl rfl rfl) rfl (by bf_writable)
     ⟨by
       intro i j f g hij hf hg ⟨x, hx, y, hy, _⟩
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hf hg hij <;> subst hf hg <;> simp at hx hy,
@@ -888,7 +889,7 @@ theorem bf_compound_comma_call_ok (E : EnvSpec) (log : List Event) :
         (.val (.int 7) (bfWrSeq.settleCall ++ bfFoot bfB false 0 0 ++ bfFoot bfB true 0 0)) (afterStore [24] bfB 7 [0]) := by
   refine ⟨.retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.seqd .here)), .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), ?_⟩
   exact Red.bfCompound (bty := uintTy) (blk := blkB [24]) (v := .int 3) (a := 3) (z := 7) (z' := 7) rfl
-    (bfAt 0 1 bfB s1Members[1]! .uint [24] true rfl rfl rfl rfl) rfl rfl
+    (bfAt 0 1 bfB s1Members[1]! .uint [24] true rfl rfl rfl rfl) rfl (by bf_writable)
     ⟨by
       intro i j f g hij hf hg ⟨x, hx, y, hy, _⟩
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hf hg hij <;> subst hf hg <;> simp at hx hy,
@@ -957,7 +958,7 @@ theorem bf_readonly_ub :
   | bfAssign _ hat hb hw =>
     obtain ⟨_, _, _, _, _, _, _, hr⟩ := hat
     cases hr
-    simp only [memB, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [blkB, blk0, Block.isWritable] at hw
+    simp only [memB, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [blkB, blk0, Block.BFWritable, Block.WritableAt, Block.isWritable] at hw
   | bfAssignIndet _ _ _ _ hi => simp [bfIndetVal] at hi
 
 /-- **An indeterminate value copied into a bit-field is not undefined**
@@ -972,10 +973,10 @@ theorem bf_store_indet_copy :
           [bfL 0 1 uintTy (.blk 0 0), .val (.mixed [.undef, .int 1, .int 0, .int 0]) []])
         (memB [7]) (.val .undef (bfFoot bfB true 0 0)) (afterStore [7] bfB 0 [0]) :=
   ⟨Red.bfAssignIndet (bty := uintTy) (blk := blkB [7]) (x' := 0) rfl
-    (bfAt 0 1 bfB s1Members[1]! .uint [7] true rfl rfl rfl rfl) rfl rfl rfl noConflict_nil (by decide)
+    (bfAt 0 1 bfB s1Members[1]! .uint [7] true rfl rfl rfl rfl) rfl (by bf_writable) rfl noConflict_nil (by decide)
     (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
    Red.bfAssignIndet (bty := uintTy) (blk := blkB [7]) (x' := 0) rfl
-    (bfAt 0 1 bfB s1Members[1]! .uint [7] true rfl rfl rfl rfl) rfl rfl rfl noConflict_nil (by decide)
+    (bfAt 0 1 bfB s1Members[1]! .uint [7] true rfl rfl rfl rfl) rfl (by bf_writable) rfl noConflict_nil (by decide)
     (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide)⟩
 
 /-- A `struct S1` object of indeterminate bytes. -/
@@ -1598,7 +1599,7 @@ theorem bf_union_store_step (E : EnvSpec) (log : List Event) (k : Cont) :
           | 0, hi' => cases hi'; cases hp''
       | 1, hi => cases hi; cases hp'
   refine ⟨.exprStep hnc (.of_plug (by rfl) .here)
-    (Red.bfAssign (bty := uintTy) (blk := blkB [0xf8]) rfl hat rfl rfl (by decide) noConflict_nil
+    (Red.bfAssign (bty := uintTy) (blk := blkB [0xf8]) rfl hat rfl (by bf_writable) (by decide) noConflict_nil
       (Mem.BFWrite.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide)), ?_⟩
   exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
     rfl (.int (ints := [0xfd]) (exposeFrags_ints _ _ (by decide)) (by decide))

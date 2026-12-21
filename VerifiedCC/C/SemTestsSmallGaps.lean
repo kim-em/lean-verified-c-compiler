@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsFloat
 import VerifiedCC.C.SemTestsVolatile
@@ -422,7 +423,7 @@ theorem nullptr_assign (v : Val) (hv : v = .int 0 ∨ v = .ptr (.addr 0)) :
       (.val (.int 0) [⟨true, 0, 0, 8, false, false, false, .plain⟩]) m' ∧
       ∀ i < 8, (m'.blocks 0).map (·.contents i) = some (.frag (.addr 0) i) := by
   refine ⟨_, .assignNullptr rfl rfl (by rcases hv with rfl | rfl <;> trivial) (noConflict_nil_left _)
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl rfl) ?_, ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl) ?_, ?_⟩
   · unfold WriteClash Touch.Same
     decide
   · decide
@@ -500,7 +501,7 @@ theorem intPtrAdd_step :
       (.bool (exposeInts _ [0]) rfl (by decide))) (by simp))
     (.blk (blk := B0) rfl rfl rfl (by decide) (by decide) (by decide)) (.toBool (t := true) rfl)
     (.mk (blk := B0) (.blk (blk := B0) rfl rfl rfl (by decide) (aligned_of _ _ _ 0 1 rfl (Nat.one_dvd _)
-      (Nat.one_dvd _))) rfl rfl rfl) ?_ (fun _ _ h h' => by cases h; cases h')⟩
+      (Nat.one_dvd _))) rfl (by writable_bytes) rfl) ?_ (fun _ _ h h' => by cases h; cases h')⟩
   unfold WriteClash Touch.Same
   decide
 
@@ -534,7 +535,7 @@ theorem intPtrAdd_long :
     · exact Mem.PtrToInt.blk (blk := lBlk) rfl (by decide) (.mk (blk := lBlk) (.known rfl rfl rfl) rfl)
     · decide
   · exact .mk (m := lObj') (blk := { lBlk with exposed := true })
-      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl rfl
+      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
@@ -579,7 +580,7 @@ theorem intPtrAdd_char_pick :
     · exact Mem.PtrToInt.blk (blk := cBlk0) rfl (by decide) (.mk (blk := cBlk0) (.known rfl rfl rfl) rfl)
     · decide
   · exact .mk (m := cObj0') (blk := { cBlk0 with exposed := true })
-      (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl
+      (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
@@ -661,7 +662,7 @@ theorem intPtrAdd_after_call :
     · exact Mem.PtrToInt.blk (blk := lBlk) rfl (by decide) (.mk (blk := lBlk) (.known rfl rfl rfl) rfl)
     · decide
   · exact .mk (m := lObj') (blk := { lBlk with exposed := true })
-      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl rfl
+      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'

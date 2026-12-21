@@ -1006,6 +1006,10 @@ C_EXPR = "VerifiedCCSpec/C/Expr.lean"
 C_STEP = "VerifiedCCSpec/C/Step.lean"
 C_VOLF = "VerifiedCCSpec/C/Volatile.lean"
 C_TESTS = "VerifiedCC/C/SemTests.lean"
+# c17-profile PR 3c (writability per bit)
+C_TESTS_WR = "VerifiedCC/C/SemTestsWritable.lean"
+C_TESTS_WRS = "VerifiedCC/C/SemTestsWritableSteps.lean"
+C_WRF = "VerifiedCC/C/WritableFacts.lean"
 MUTATIONS += [
     dict(id="c-signed-overflow",
          what="intArith: signed + does not overflow (INT_MAX + 1 is defined)",
@@ -1099,7 +1103,7 @@ MUTATIONS += [
     dict(id="c-store-readonly",
          what="Mem.Store: a read-only (const) object may be written",
          file=C_MEM,
-         hunks=[("blk.isWritable →\n      encode c v = some bs", "True →\n      encode c v = some bs")],
+         hunks=[("blk.WritableBytes off c.size →\n      encode c v = some bs", "True →\n      encode c v = some bs")],
          test=(C_TESTS, "store_readonly_ub")),
     dict(id="c-bool-range",
          what="Mem.Decode.bool: a _Bool holding 2 can be read",
@@ -1508,8 +1512,8 @@ MUTATIONS += [
     dict(id="c-r2-knr-entry",
          what="BindParams: a K&R parameter holds its promoted argument unconverted (_Bool b holds 2)",
          file=C_STEP,
-         hunks=[("        (entryVal L.target p.incoming.ty p.var.type.ty v) (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2 0 m₂ →",
-                 "        v (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2 0 m₂ →")],
+         hunks=[("        (entryVal L.target p.incoming.ty p.var.type.ty v) (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (.object true) .unit false).2 0 m₂ →",
+                 "        v (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (.object true) .unit false).2 0 m₂ →")],
          test=(C_TESTS_R2, "knr_bool_entry")),
     dict(id="c-r2-knr-proto",
          what="Linked.WF.knrProto: a prototype need not agree with a K&R definition's parameters",
@@ -1653,10 +1657,10 @@ MUTATIONS += [
                  "  | .array (.mk t q _) _ => (0, max q.align (rowAlign T P t))")],
          test=(C_TESTS_R3, "one_past_incomplete_decay_ub")),
     dict(id="c-r3-const-local",
-         what="localKind: const automatic objects are writable, so *(int *)&x = 2 for const int x is defined",
+         what="AllocLocals: an automatic object's block is untyped, so *(int *)&x = 2 for const int x is defined",
          file=C_STEP,
-         hunks=[("def localKind (t : QualType) : BlockKind := .object (!constObj t)",
-                 "def localKind (t : QualType) : BlockKind := .object true")],
+         hunks=[("  | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →\n      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit (regLikeIn a.body lv)).1 pl) →\n      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit (regLikeIn a.body lv)).2)\n        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit (regLikeIn a.body lv)).1 xs a' m' bs →\n      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit (regLikeIn a.body lv)).2 :: bs)",
+                 "  | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →\n      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) .untyped (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit (regLikeIn a.body lv)).1 pl) →\n      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) .untyped (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit (regLikeIn a.body lv)).2)\n        (m.alloc n (localAlign L.target (L.comps a.unit) lv) .untyped (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit (regLikeIn a.body lv)).1 xs a' m' bs →\n      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) .untyped (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit (regLikeIn a.body lv)).2 :: bs)")],
          test=(C_TESTS_R3, "const_local_readonly")),
     dict(id="c-r3-const-init",
          what="Step.initV: an initialiser is a store, so a const automatic object cannot be initialised",
@@ -1901,16 +1905,17 @@ MUTATIONS += [
          hunks=[("∨\n    (y.size = 1 ∧ y.repr ∧ x.off ≤ y.off ∧ y.off < x.off + x.size) ∨\n", "∨ x.blk = x.blk ∨\n")],
          test=(C_TESTS_R4, "elements_independent")),
     dict(id="c-r4-tentative-const",
-         what="InitBlock.objUnit: writability from GlobalVar.readOnly, so a tentative const int x; is writable",
+         what="InitBlock.objUnit: a unit's object is untyped, so a tentative const int x; is writable",
          file=C_PROG,
-         hunks=[("      blk.kind = objKind g.type → blk.owner = .unit →", "      blk.kind = .object (!g.readOnly) → blk.owner = .unit →")],
+         hunks=[('      blk.ty = L.declTy u g.type → InitBlock L s blk',
+                 '      blk.ty = .untyped → InitBlock L s blk')],
          test=(C_TESTS_R4, "tentative_const_readonly")),
     dict(id="c-r4-extern-const",
-         what="InitBlock.objEnv: writability from GlobalVar.readOnly, so extern const int y; is writable",
+         what='InitBlock.objEnv: an object no unit defines is writable, so extern const int y; is writable',
          file=C_PROG,
-         hunks=[("      blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size →\n",
-                 "      blk.kind = .object (!g.readOnly) → blk.owner = .env → 0 < blk.size →\n")],
-         test=(C_TESTS_R4, "extern_const_readonly")),
+         hunks=[('      blk.kind = .object ((L.objDecls s).any fun d => !constObj d.2.type) → blk.owner = .env →',
+                 '      blk.kind = .object true → blk.owner = .env →')],
+         test=(C_TESTS_WR, "objEnv_all_const")),
     dict(id="c-r4-void-round-trip",
          what="Conv.ptrToPtr: a conversion from void * is checked for alignment, so a void * round trip of a "
               "misaligned int * is undefined",
@@ -4751,8 +4756,8 @@ MUTATIONS += [
     dict(id="tb-envview-ty",
          what="Mem.envView: an asm block's contract sees the blocks' declared types and effective-type tags",
          file="VerifiedCCSpec/C/Env.lean",
-         hunks=[("  { m with extDefs := fun _ => none,\n           blocks := fun b => (m.blocks b).map fun blk => { blk with ty := .unknown, eff := fun _ => none } }",
-                 "  { m with extDefs := fun _ => none }")],
+         hunks=[("             { blk with kind := blk.viewKind, ty := .unknown, eff := fun _ => none } }",
+                 "             { blk with kind := blk.viewKind } }")],
          test=(C_TESTS_TYPED, "envView_ty")),
     dict(id="tb-atomicat-any",
          what="AtomicAt: every byte with a leaf is atomic",
@@ -6826,7 +6831,7 @@ MUTATIONS += [
     dict(id="m4-mc-writable",
          what="Red.memcpy: the destination may be read-only",
          file=C_EXPR,
-         hunks=[("m.blocks bd = some blkd → blkd.isWritable → m.blocks bs", "m.blocks bd = some blkd → m.blocks bs")],
+         hunks=[("m.blocks bd = some blkd → blkd.WritableBytes od n.toNat → m.blocks bs", "m.blocks bd = some blkd → m.blocks bs")],
          test=(C_TESTS_MC, "memcpy_readonly_ub")),
     dict(id="m4-mc-bytes",
          what="Red.memcpy: the bytes are copied as their integer values (pointer fragments lose provenance)",
@@ -8160,7 +8165,7 @@ EVAL_EXEMPT = {
     ("tests/lean/FrozenKernelTests.lean", 154, "#eval show CoreM Unit from do"):
         "reads the environment's SystemFiles constants (no well-founded recursion, no other implementation) "
         "and throws if one is; adds nothing",
-    ("tests/lean/LogicTests.lean", 1367, "run_elab do"):
+    ("tests/lean/LogicTests.lean", 1368, "run_elab do"):
         "runs c_exec's condShape and pureShape screens on six pointer comparisons and differences and on "
         "!p++, p++ && 0 and p++ || 1, and throws if one is screened wrongly; adds no declaration",
 }
@@ -8941,7 +8946,7 @@ MUTATIONS += [
     dict(id="va-target-start",
          what="Red.vaStart: va_start writes the System V layout on any target",
          file=C_EXPR,
-         hunks=[("blk.isWritable →\n      X.L.target.vaList = .sysvX86_64 →\n      Red X (.op (.builtin .vaStart", "blk.isWritable →\n      Red X (.op (.builtin .vaStart")],
+         hunks=[("blk.WritableBytes off vaListSize →\n      X.L.target.vaList = .sysvX86_64 →\n      Red X (.op (.builtin .vaStart", "blk.WritableBytes off vaListSize →\n      Red X (.op (.builtin .vaStart")],
          test=(VA_TESTS, "va_start_sysv")),
     dict(id="va-target-end",
          what="Red.vaEnd: va_end steps on any target's va_list",
@@ -8956,14 +8961,14 @@ MUTATIONS += [
     dict(id="va-target-arg-reg",
          what="Red.vaArgReg: va_arg reads the System V register save area on any target",
          file=C_EXPR,
-         hunks=[("blk.isWritable → X.L.target.vaList = .sysvX86_64 →\n      (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →\n        VaShape X.act m ty.ty t') →\n      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)\n        (m₂.setAt b off (",
-                 "blk.isWritable →\n      (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →\n        VaShape X.act m ty.ty t') →\n      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)\n        (m₂.setAt b off (")],
+         hunks=[("blk.WritableBytes off 4 → X.L.target.vaList = .sysvX86_64 →\n      (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →\n        VaShape X.act m ty.ty t') →\n      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)\n        (m₂.setAt b off (",
+                 "blk.WritableBytes off 4 →\n      (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →\n        VaShape X.act m ty.ty t') →\n      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)\n        (m₂.setAt b off (")],
          test=(VA_TESTS, "va_arg_sysv")),
     dict(id="va-target-arg-ovf",
          what="Red.vaArgOvf: va_arg reads the System V overflow area on any target",
          file=C_EXPR,
-         hunks=[("blk.isWritable → X.L.target.vaList = .sysvX86_64 →\n      (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →\n        VaShape X.act m ty.ty t') →\n      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)\n        (m₂.setAt b (off + 8)",
-                 "blk.isWritable →\n      (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →\n        VaShape X.act m ty.ty t') →\n      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)\n        (m₂.setAt b (off + 8)")],
+         hunks=[("blk.WritableBytes (off + 8) 8 → X.L.target.vaList = .sysvX86_64 →\n      (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →\n        VaShape X.act m ty.ty t') →\n      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)\n        (m₂.setAt b (off + 8)",
+                 "blk.WritableBytes (off + 8) 8 →\n      (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →\n        VaShape X.act m ty.ty t') →\n      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)\n        (m₂.setAt b (off + 8)")],
          test=(VA_TESTS, "va_arg_sysv")),
     dict(id="va-target-slice",
          what="NodeInSlice: va_start, va_end and va_copy are of the slice on any target",
@@ -9946,8 +9951,8 @@ MUTATIONS += [
     dict(id="fknr-consflt-unconverted",
          what="BindParams.consFlt: a K&R float parameter stores its promoted double argument unconverted",
          file=C_STEP,
-         hunks=[("        v' (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2 0 m₂ →",
-                 "        v (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2 0 m₂ →")],
+         hunks=[("        v' (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (.object true) .unit false).2 0 m₂ →",
+                 "        v (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (.object true) .unit false).2 0 m₂ →")],
          test=(C_TESTS_FLT, "bindParams_knr_float")),
     dict(id="fknr-consflt-any",
          what="BindParams.consFlt: a K&R float parameter holds any value, not a permitted rounding of its argument",
@@ -10683,8 +10688,8 @@ MUTATIONS += [
     dict(id="asm-access-memory",
          what="Mem.AsmAccess: a block without \"memory\" may access shared memory",
          file=C_ASM,
-         hunks=[("  (mem = true ∧ SharedAt m a b blk base ∧ (write = true → blk.isWritable = true))",
-                 "  (SharedAt m a b blk base ∧ (write = true → blk.isWritable = true))")],
+         hunks=[("  (mem = true ∧ SharedAt m a b blk base ∧ (write = true → blk.WritableBytes (a - base) 1))",
+                 "  (SharedAt m a b blk base ∧ (write = true → blk.WritableBytes (a - base) 1))")],
          test=(ASM_TESTS, "asm_nomem_write_shared_bad")),
     dict(id="asm-alloc-memory",
          what="Mem.AsmOps.alloc: a block without \"memory\" may allocate",
@@ -10699,7 +10704,7 @@ MUTATIONS += [
                  "  | output {m m' fd v ops} : False → AsmOps A mem rs m ops m' → AsmOps A mem rs m (.output fd v :: ops) m'")],
          test=(ASM_TESTS, "asm_output_io_ok")),
     dict(id="asm-outw-eager",
-         what="AsmArgs.outW: a register output's object must be writable when the block starts",
+         what="AsmArgs.outW: a register output's object must be writable storage (its kind) when the block starts",
          file=C_ASM,
          hunks=[("      m.Resolve (m.norm p) c.size al b off →\n      AsmArgs T cs es (m.commit p true) items",
                  "      m.Resolve (m.norm p) c.size al b off → (m.blocks b).any (·.isWritable) = true →\n"
@@ -10714,7 +10719,7 @@ MUTATIONS += [
     dict(id="asm-outmem-writable",
          what="AsmArgs.outMem: a memory output may be read-only",
          file=C_ASM,
-         hunks=[("      m.Resolve (m.norm p) n al b off → m.blocks b = some blk → blk.isWritable = true →\n"
+         hunks=[("      m.Resolve (m.norm p) n al b off → m.blocks b = some blk → blk.WritableBytes off n →\n"
                  "      (m.commit p true).Expose b m₁ base → AsmArgs T cs es m₁ items m' ins vals rs ds xs ws roots →",
                  "      m.Resolve (m.norm p) n al b off → m.blocks b = some blk →\n"
                  "      (m.commit p true).Expose b m₁ base → AsmArgs T cs es m₁ items m' ins vals rs ds xs ws roots →")],
@@ -12021,7 +12026,7 @@ MUTATIONS += [
          test=(C_TESTS_MD, "paths")),
     dict(id="md-constobj-depth",
          what="constObj: only one level of arrays (const int a[2][3] is writable)",
-         file=C_PROG,
+         file=C_LAYOUT,
          hunks=[("  | .mk (.array q' _) q _ => q.const || constObj q'", "  | .mk (.array q' _) q _ => q.const || q'.quals.const")],
          test=(C_TESTS_MD, "const_any_depth")),
     dict(id="md-slice-rows",
@@ -12390,7 +12395,7 @@ MUTATIONS += [
     dict(id="bf-assign-writable",
          what="Red.bfAssign: a read-only object may be stored to",
          file=C_EXPR,
-         hunks=[("      BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk → blk.isWritable →\n"
+         hunks=[("      BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk → blk.BFWritable bf o →\n"
                  "      (bfFromFloat r = true → bfWrap bf v = v) →",
                  "      BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk → True →\n"
                  "      (bfFromFloat r = true → bfWrap bf v = v) →")],
@@ -12755,20 +12760,14 @@ MUTATIONS += [
     dict(id="vla-alloc-bind",
          what="Step.vlaAllocV: the new block is not given to the array",
          file=C_STEP,
-         hunks=[("(.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).2) stk",
+         hunks=[("(.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).2) stk",
                  "(.stmt .null k a stk")],
          test=(VLA_TESTS, "vla_alloc_block")),
     dict(id="vla-alloc-kind",
-         what="Step.vlaAllocV: a VLA of const elements is writable",
+         what="Step.vlaAllocV: the array's block is untyped, so a VLA of const elements is writable",
          file=C_STEP,
-         hunks=[("      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →\n"
-                 "      Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none\n"
-                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).2) stk\n"
-                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1)",
-                 "      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1 pl) →\n"
-                 "      Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none\n"
-                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).2) stk\n"
-                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1)")],
+         hunks=[('      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1 pl) →\n      Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none\n        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).2) stk\n          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1)',
+                 '      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) .untyped (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1 pl) →\n      Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none\n        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) .untyped (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).2) stk\n          (m.alloc (vlaBytes s) (vlaAlign al) .untyped (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1)')],
          test=(VLA_TESTS, "vla_alloc_const_readonly")),
     dict(id="vla-align",
          what="vlaAlign: a VLA is aligned to its element only, not to 16 (psABI 3.1.2)",
@@ -12784,16 +12783,16 @@ MUTATIONS += [
          what="Step.vlaAllocUB: a VLA that no placement holds is not undefined",
          file=C_STEP,
          hunks=[("      (¬ ∃ s, v = .int s ∧ VlaSizeOk L a m lv.type.ty s ∧\n"
-                 "        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →",
+                 "        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1 pl) →",
                  "      (¬ ∃ s, v = .int s ∧ VlaSizeOk L a m lv.type.ty s) →")],
          test=(VLA_TESTS, "vla_alloc_unplaceable_ub")),
     dict(id="vla-alloc-ub-placeable",
          what="Step.vlaAllocUB: a VLA that a placement holds may also be undefined",
          file=C_STEP,
          hunks=[("      (¬ ∃ s, v = .int s ∧ VlaSizeOk L a m lv.type.ty s ∧\n"
-                 "        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →",
+                 "        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1 pl) →",
                  "      (¬ ∃ s, v = .int s ∧ VlaSizeOk L a m lv.type.ty s ∧ s < 0 ∧\n"
-                 "        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →")],
+                 "        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1 pl) →")],
          test=(VLA_TESTS, "vla_alloc_keeps_cont")),
     dict(id="vla-free",
          what="Step.vlaFreeS: the end of a VLA's block does not free it",
@@ -13297,9 +13296,10 @@ MUTATIONS += [
          hunks=[("  let bs ← (Mem.getBytes blk 0 8).mapM", "  let bs ← (Mem.getBytes blk 0 4).mapM")],
          test=(VLA_TESTS, "vla_alloc_wrapped_ub")),
     dict(id="vla-const-depth",
-         what="vlaConst: only the outermost element type's const counts",
-         file=C_VLA,
-         hunks=[("  | .mk (.array e _) q _ => q.const || vlaConst e", "  | .mk (.array e _) q _ => q.const || (match e with | .mk (.array ..) _ _ => false | _ => vlaConst e)")],
+         what="snapLens: an array's scalar element type loses its qualifiers, so const int a[2][n] is writable",
+         file=C_EXPR,
+         hunks=[("  | .array (.mk t q w) l =>\n      .array (.mk (snapLens a m t) q w) (match l, lenVal a m l with",
+                 "  | .array (.mk t q w) l =>\n      .array (.mk (snapLens a m t) (match t with | .array .. => q | _ => {}) w) (match l, lenVal a m l with")],
          test=(VLA_TESTS, "vla_alloc_const_2d")),
     dict(id="vla-alloca-rmw",
          what="Step.alloca: alloca starts while a read-modify-write has made its read and not its store",
@@ -13615,7 +13615,7 @@ MUTATIONS += [
     dict(id="atom-casfail-writable",
          what="AtomicStep.casFail: a failing compare-exchange on a const object is defined",
          file=C_ATOMIC,
-         hunks=[("Mem.ACasFail fo m (casChunk c) al p b off m₁ v → m.WritableAt b → m₁.Load (casChunk c) al' pe be oe m₂ e →\n      AtomicSame m₂ v e m₃ eq → (eq = false ∨ weak = true) → d ≠ .void",
+         hunks=[("Mem.ACasFail fo m (casChunk c) al p b off m₁ v → m.WritableAt b off c.size → m₁.Load (casChunk c) al' pe be oe m₂ e →\n      AtomicSame m₂ v e m₃ eq → (eq = false ∨ weak = true) → d ≠ .void",
                  "Mem.ACasFail fo m (casChunk c) al p b off m₁ v → True → m₁.Load (casChunk c) al' pe be oe m₂ e →\n      AtomicSame m₂ v e m₃ eq → (eq = false ∨ weak = true) → d ≠ .void")],
          test=(C_TESTS_ATOM, "cas_readonly_ub")),
     dict(id="atom-casfail-spurious",
@@ -13894,7 +13894,7 @@ MUTATIONS += [
     dict(id="atom-writeback-writable",
          what="Mem.CasWriteBack: a read-only *expected may be written",
          file=C_ATOMIC,
-         hunks=[("m.blocks eb = some eblk ∧ eblk.isWritable = true ∧\n", "m.blocks eb = some eblk ∧\n")],
+         hunks=[("m.blocks eb = some eblk ∧ eblk.WritableBytes eoff size ∧\n", "m.blocks eb = some eblk ∧\n")],
          test=(C_TESTS_ATOM, "cas_weak_readonly_ub")),
     dict(id="atom-settlecall",
          what="AtomicStep.rmw: the operands are settled as by a sequence point, not as a call's",
@@ -14240,7 +14240,7 @@ MUTATIONS += [
     dict(id="m4sv-storeagg-writable",
          what="Mem.StoreAgg: a whole store into a read-only object is defined",
          file=C_MEM,
-         hunks=[("m.blocks b = some blk → blk.isWritable →\n      bs.length = n → StoreAgg",
+         hunks=[("m.blocks b = some blk → blk.WritableBytes off n →\n      bs.length = n → StoreAgg",
                  "m.blocks b = some blk →\n      bs.length = n → StoreAgg")],
          test=(C_TESTS_SABI, "assign_agg_readonly_ub")),
     dict(id="m4sv-memberval-offset",
@@ -16111,24 +16111,24 @@ MUTATIONS += [
     dict(id="m4vc1-alloc-locals",
          what="AllocLocals: a volatile local's block has no volatile bytes",
          file=C_STEP,
-         hunks=[("        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) .unit (regLikeIn a.body lv)).1 xs a' m' bs →",
-                 "        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) [] (localKind lv.type) .unit (regLikeIn a.body lv)).1 xs a' m' bs →")],
+         hunks=[("        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit (regLikeIn a.body lv)).1 xs a' m' bs →",
+                 "        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) [] (.object true) .unit (regLikeIn a.body lv)).1 xs a' m' bs →")],
          test=(VOL_TESTS, "allocLocals_volatile")),
     dict(id="m4vc1-bind-params",
          what="BindParams: a volatile parameter's block has no volatile bytes",
          file=C_STEP,
-         hunks=[("(localKind p.var.type) .unit false).1 pl) →\n"
-                 "      (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).1.Initialise c al",
-                 "(localKind p.var.type) .unit false).1 pl) →\n"
-                 "      (m.alloc n p.var.align (L.declTy a.unit p.var.type) [] (localKind p.var.type) .unit false).1.Initialise c al")],
+         hunks=[("(.object true) .unit false).1 pl) →\n"
+                 "      (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (.object true) .unit false).1.Initialise c al",
+                 "(.object true) .unit false).1 pl) →\n"
+                 "      (m.alloc n p.var.align (L.declTy a.unit p.var.type) [] (.object true) .unit false).1.Initialise c al")],
          test=(VOL_TESTS, "bindParams_volatile")),
     dict(id="m4vc1-bind-params-flt",
          what="BindParams.consFlt: a K&R volatile float parameter's block has no volatile bytes",
          file=C_STEP,
          hunks=[("FltConv f₁ f₂ v v' →\n"
-                 "      (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).1.Initialise c al",
+                 "      (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (.object true) .unit false).1.Initialise c al",
                  "FltConv f₁ f₂ v v' →\n"
-                 "      (m.alloc n p.var.align (L.declTy a.unit p.var.type) [] (localKind p.var.type) .unit false).1.Initialise c al")],
+                 "      (m.alloc n p.var.align (L.declTy a.unit p.var.type) [] (.object true) .unit false).1.Initialise c al")],
          test=(VOL_TESTS, "knr_volatile_float_bind")),
     dict(id="m4vc1-initblock-unit",
          what="InitBlock.objUnit: the block's volatile bytes are not the definition's type's",
@@ -16452,26 +16452,26 @@ MUTATIONS += [
     dict(id="m4vc1-vla-vol",
          what="Step.vlaAllocV: a variable length array of volatile elements is allocated with no volatile bytes",
          file=C_STEP,
-         hunks=[("      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →\n"
+         hunks=[("      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1 pl) →\n"
                  "      Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none\n"
-                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).2) stk\n"
-                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1)\n",
-                 "      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) [] (vlaKind lv.type) .unit false).1 pl) →\n"
+                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).2) stk\n"
+                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1)\n",
+                 "      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) [] (.object true) .unit false).1 pl) →\n"
                  "      Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none\n"
-                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) [] (vlaKind lv.type) .unit false).2) stk\n"
-                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) [] (vlaKind lv.type) .unit false).1)\n")],
+                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) [] (.object true) .unit false).2) stk\n"
+                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) [] (.object true) .unit false).1)\n")],
          test=(VLA_TESTS, "vla_alloc_volatile_ranges")),
     dict(id="m4vc1-vla-vol-exact",
          what="Step.vlaAllocV: the volatile ranges are of the block's size, so the extra byte of an array of no bytes is volatile",
          file=C_STEP,
-         hunks=[("      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →\n"
+         hunks=[("      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1 pl) →\n"
                  "      Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none\n"
-                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).2) stk\n"
-                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1)\n",
-                 "      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type) .unit false).1 pl) →\n"
+                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).2) stk\n"
+                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1)\n",
+                 "      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (.object true) .unit false).1 pl) →\n"
                  "      Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none\n"
-                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type) .unit false).2) stk\n"
-                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type) .unit false).1)\n")],
+                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (.object true) .unit false).2) stk\n"
+                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (.object true) .unit false).1)\n")],
          test=(VLA_TESTS, "vla_alloc_empty_volatile_none")),
     dict(id="m4vc1-asm-vol-placed",
          what="Step.asmVolUB: the register outputs' overlap is judged before the placement, so outputs aligned in only some placements never overlap",
@@ -21043,15 +21043,15 @@ MUTATIONS += [
          what="AllocLocals: no local's block is register-like",
          file=C_STEP,
          hunks=[("  | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →\n"
-                 "      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) .unit (regLikeIn a.body lv)).1 pl) →\n"
-                 "      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) .unit (regLikeIn a.body lv)).2)\n"
-                 "        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) .unit (regLikeIn a.body lv)).1 xs a' m' bs →\n"
-                 "      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) .unit (regLikeIn a.body lv)).2 :: bs)",
+                 "      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit (regLikeIn a.body lv)).1 pl) →\n"
+                 "      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit (regLikeIn a.body lv)).2)\n"
+                 "        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit (regLikeIn a.body lv)).1 xs a' m' bs →\n"
+                 "      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit (regLikeIn a.body lv)).2 :: bs)",
                  "  | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →\n"
-                 "      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) .unit false).1 pl) →\n"
-                 "      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) .unit false).2)\n"
-                 "        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) .unit false).1 xs a' m' bs →\n"
-                 "      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) .unit false).2 :: bs)")],
+                 "      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit false).1 pl) →\n"
+                 "      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit false).2)\n"
+                 "        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit false).1 xs a' m' bs →\n"
+                 "      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (.object true) .unit false).2 :: bs)")],
          test=(C_TESTS_IX, "allocLocals_regLike")),
     dict(id="ix-compoundread-load",
          what="Red.compoundRead: the early read is a Load, so it holds a never-written byte the right operand may pick",
@@ -23143,6 +23143,89 @@ MUTATIONS += [
          test=(C_TESTS_CB, "invView_erased")),
 ]
 
+
+# --- Typed blocks: writability per bit (c17-profile PR 3c, #597) ---
+C_BITF = "VerifiedCCSpec/C/BitField.lean"
+MUTATIONS += [
+    dict(id="wr-writableat-const",
+         what="Block.WritableAt: no bit's constness checked, so a const member may be stored to",
+         file=C_MEM,
+         hunks=[("  blk.isWritable = true ∧ ∀ j k, off ≤ j → j < off + n → (mask j).getLsbD k = true → ¬ blk.ConstAt j k",
+                 "  blk.isWritable = true")],
+         test=(C_WRF, "Block.not_writableBytes_of_constAt")),
+    dict(id="wr-bfwritable-mask",
+         what="Block.BFWritable: every bit of the field's bytes, so a field beside a const one in its byte is read-only",
+         file=C_BITF,
+         hunks=[("    (fun j => BitVec.ofNat 8 (bfByteMask bf (j - (o + bfCoverOff bf))))", "    (fun _ => 255)")],
+         test=(C_TESTS_WR, "bf_writable_b")),
+    dict(id="wr-zerodst-noconst",
+         what="Mem.ZeroDst: no constness rule, so an all-const block is a destination",
+         file=C_MEM,
+         hunks=[("ZeroArg m p b ∧ ∃ blk, m.blocks b = some blk ∧ blk.isWritable ∧\n    ¬ (0 < blk.size ∧ ∀ j < blk.size, ∀ k < 8, blk.ConstAt j k)",
+                 "ZeroArg m p b ∧ ∃ blk, m.blocks b = some blk ∧ blk.isWritable")],
+         test=(C_TESTS_WR, "zeroDst_const_obj")),
+    dict(id="wr-zerodst-somebit",
+         what="Mem.ZeroDst: one const bit makes the block no destination (less defined than C17)",
+         file=C_MEM,
+         hunks=[("¬ (0 < blk.size ∧ ∀ j < blk.size, ∀ k < 8, blk.ConstAt j k)",
+                 "¬ (0 < blk.size ∧ ∃ j < blk.size, ∃ k < 8, blk.ConstAt j k)")],
+         test=(C_TESTS_WR, "zeroDst_const_member")),
+    dict(id="wr-vaarg-gp-bytes",
+         what="Red.vaArgReg: the whole first eight bytes of the va_list must be writable, not gp_offset's four",
+         file=C_EXPR,
+         hunks=[("m₂.blocks b = some blk → blk.WritableBytes off 4 → X.L.target.vaList = .sysvX86_64 →",
+                 "m₂.blocks b = some blk → blk.WritableBytes off 8 → X.L.target.vaList = .sysvX86_64 →")],
+         test=(C_TESTS_WRS, "va_arg_const_fp")),
+    dict(id="wr-vaarg-reg-base",
+         what="Red.vaArgReg: gp_offset's four bytes are checked from the block's start, not the va_list's offset",
+         file=C_EXPR,
+         hunks=[("m₂.blocks b = some blk → blk.WritableBytes off 4 → X.L.target.vaList = .sysvX86_64 →",
+                 "m₂.blocks b = some blk → blk.WritableBytes 0 4 → X.L.target.vaList = .sysvX86_64 →")],
+         test=(C_TESTS_WRS, "va_arg_reg_const_gp_no_step")),
+    dict(id="wr-vaarg-ovf-base",
+         what="Red.vaArgOvf: overflow_arg_area's eight bytes are checked from the block's start, not the va_list's offset",
+         file=C_EXPR,
+         hunks=[("m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → X.L.target.vaList = .sysvX86_64 →\n      (∀ u' t' gp' fp' bo' oo',",
+                 "m₂.blocks b = some blk → blk.WritableBytes 8 8 → X.L.target.vaList = .sysvX86_64 →\n      (∀ u' t' gp' fp' bo' oo',")],
+         test=(C_TESTS_WRS, "va_arg_ovf_const_gp")),
+    dict(id="wr-envview-kind",
+         what="Mem.envView: the kind shown unprojected, so an asm block's contract sees a const object as writable storage",
+         file=C_ENV,
+         hunks=[("             { blk with kind := blk.viewKind, ty := .unknown, eff := fun _ => none } }",
+                 "             { blk with ty := .unknown, eff := fun _ => none } }")],
+         test=(ASM_TESTS, "asm_view_const")),
+    dict(id="wr-viewkind-storage",
+         what="Block.viewKind: the storage kind dropped, so read-only storage of no const type is writable to a contract",
+         file=C_ENV,
+         hunks=[("  | .object w => .object (w && !(match blk.ty with | .declared O => constObj O.type | _ => false))",
+                 "  | .object w => .object (!(match blk.ty with | .declared O => constObj O.type | _ => false))")],
+         test=(ASM_TESTS, "view_readonly_storage")),
+    dict(id="wr-shkind-const",
+         what="Block.shKind: a block const by its declared type is writable to a contract",
+         file=C_ENV,
+         hunks=[("def Block.shKind (blk : Block) : ShKind :=\n  match blk.viewKind with",
+                 "def Block.shKind (blk : Block) : ShKind :=\n  match blk.kind with")],
+         test=(C_TESTS_WR, "shKind_const_obj")),
+    dict(id="wr-objenv-all",
+         what="InitBlock.objEnv: writable only when every declaration is not const",
+         file=C_PROG,
+         hunks=[("blk.kind = .object ((L.objDecls s).any fun d => !constObj d.2.type)",
+                 "blk.kind = .object ((L.objDecls s).all fun d => !constObj d.2.type)")],
+         test=(C_TESTS_WR, "objEnv_one_writable")),
+    dict(id="wr-bindparams-store",
+         what="BindParams.cons: a parameter is bound by a store, so a const parameter cannot be bound",
+         file=C_STEP,
+         hunks=[("(.object true) .unit false).1.Initialise c al\n        (.blk (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (.object true) .unit false).2 0)\n        (entryVal",
+                 "(.object true) .unit false).1.Store c al\n        (.blk (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (.object true) .unit false).2 0)\n        (entryVal")],
+         test=(C_TESTS_WR, "const_param_binds")),
+    dict(id="wr-litstore-store",
+         what="Red.litStore: a compound literal's member is initialised by a store, so (const int){7} has no step",
+         file=C_EXPR,
+         hunks=[("      accessOf X.L.target sty = some (c, al) → sty.quals.volatile = false →\n      m.Initialise c al (.blk b off) v b off m' →",
+                 "      accessOf X.L.target sty = some (c, al) → sty.quals.volatile = false →\n      m.Store c al (.blk b off) v b off m' →")],
+         test=(C_TESTS_WR, "const_lit_inits")),
+]
+
 # --- Floats S2b2b (#692): parameters and arguments counted per register class (F16) ---
 MUTATIONS += [
     dict(id="f16-sse-ty",
@@ -23277,13 +23360,13 @@ MUTATIONS += [
     dict(id="q5-inargs-mem-resolve",
          what="InArgs.mem: the address need not resolve to an object of the result's size and alignment",
          file=C_STEP,
-         hunks=[("      Mem.Resolve m₀ (m₀.norm p) n al b off → m₀.blocks b = some blk → blk.isWritable →",
-                 "      True → m₀.blocks b = some blk → blk.isWritable →")],
+         hunks=[("      Mem.Resolve m₀ (m₀.norm p) n al b off → m₀.blocks b = some blk → blk.WritableBytes off n →",
+                 "      True → m₀.blocks b = some blk → blk.WritableBytes off n →")],
          test=(C_TESTS_RETMEM, "short_no_inArgs")),
     dict(id="q5-inargs-mem-volatile",
          what="InArgs.mem: the result object may have a volatile part",
          file=C_STEP,
-         hunks=[("blk.isWritable → ¬ VolHit blk.volatile off n →", "blk.isWritable → True →")],
+         hunks=[("blk.WritableBytes off n → ¬ VolHit blk.volatile off n →", "blk.WritableBytes off n → True →")],
          test=(C_TESTS_RETMEM, "vol_no_inArgs")),
     dict(id="q5-respok-resolve",
          what="EnvRespOK: a call in's result object is looked for in the memory before its operations (InArgs, not InArgsDecode)",
@@ -23297,11 +23380,17 @@ MUTATIONS += [
          hunks=[("  | retOut {v k a stk m m₁ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →",
                  "  | retOut {v k a stk m m₁ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → True →")],
          test=(C_TESTS_RETMEM, "ret_dest_steps")),
+    dict(id="c17-gone-writable",
+         what="Step.retOutMemGone: a result object with a const bit is not the environment's violation (the return is stuck)",
+         file=C_STEP,
+         hunks=[("m.blocks b = some blk ∧ blk.WritableBytes off n) →\n      Step (.ret v k a stk m) none .envWrong",
+                 "m.blocks b = some blk ∧ blk.isWritable) →\n      Step (.ret v k a stk m) none .envWrong")],
+         test=(C_TESTS_RETMEM, "const_gone_envWrong")),
     dict(id="q5-gone-wrong",
          what="Step.retOutMemGone: a result object gone by the return is undefined, not the environment's violation",
          file=C_STEP,
-         hunks=[("      (¬ ∃ b off blk, Mem.Resolve m (m.norm p) n al b off ∧ m.blocks b = some blk ∧ blk.isWritable) →\n      Step (.ret v k a stk m) none .envWrong",
-                 "      (¬ ∃ b off blk, Mem.Resolve m (m.norm p) n al b off ∧ m.blocks b = some blk ∧ blk.isWritable) →\n      Step (.ret v k a stk m) none .wrong")],
+         hunks=[("      (¬ ∃ b off blk, Mem.Resolve m (m.norm p) n al b off ∧ m.blocks b = some blk ∧ blk.WritableBytes off n) →\n      Step (.ret v k a stk m) none .envWrong",
+                 "      (¬ ∃ b off blk, Mem.Resolve m (m.norm p) n al b off ∧ m.blocks b = some blk ∧ blk.WritableBytes off n) →\n      Step (.ret v k a stk m) none .wrong")],
          test=(C_TESTS_RETMEM, "gone_envWrong")),
 ]
 

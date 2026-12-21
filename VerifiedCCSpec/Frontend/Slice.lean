@@ -393,8 +393,8 @@ no alignment of an aligned typedef. A slice type (`Ty`) does not record
 them: `const` changes no value, size, alignment or access of an object
 (C17 6.2.5p26: the qualified and unqualified versions of a type have the
 same representation and alignment), only whether it may be modified,
-which the semantics reads from the declared type (`C.objKind`,
-`C.localKind`: a modification is undefined, 6.7.3p6); `restrict` the
+which the semantics reads from the block's declared type
+(`Block.ConstAt`: a modification is undefined, 6.7.3p6); `restrict` the
 semantics ignores (docs/C-SEMANTICS.md: its violations are undefined,
 6.7.3.1p4). -/
 def sliceQuals (q : Quals) : Bool := !q.volatile && q.align == 0
@@ -600,8 +600,8 @@ designator is refused there even under `&` (`&a[1]`, `&*p`), while
 with the slice's qualifiers (`sliceQuals`, since #870: `const double` is
 `double`'s kind, as `const int` is `int`'s slice type; C17 6.2.5p26, the
 same representation and alignment; a modification of a `const` object
-is undefined, 6.7.3p6, read by the semantics from the declared type,
-`C.objKind`, `C.localKind`). Not `long double` (PLAN.md, *Not supported*), whose values
+is undefined, 6.7.3p6, read by the semantics from the block's declared
+type, `Block.ConstAt`). Not `long double` (PLAN.md, *Not supported*), whose values
 this intake refuses (it has no slice type), though the pinned frontend
 elaborates them. -/
 def QualType.flt? : QualType → Option FloatKind

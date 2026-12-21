@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCCSpec.C.Closed
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsFloat
@@ -1590,7 +1591,7 @@ theorem vol_imag_store (r : Ast.Expr) : ∃ m',
       (.vol true 24 (.mk 64 one64))
       (.val (.f64 one64) [⟨true, 0, 8, 8, false, false, true, .part⟩]) m' := by
   refine ⟨_, .store (c := .flt .f64) (al := 8) (b := 0) (off := 8) (base := 16) rfl rfl noConflict_nil
-    (.mk (.blk rfl rfl rfl (by decide) (SemTestsVolatile.aligned0 rfl rfl (by decide))) rfl rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (SemTestsVolatile.aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl)
     (by simp [WriteClash]) (.known rfl rfl rfl) (.f64 rfl)⟩
 
 /-- Revealing addresses in a one-block memory only fixes that block's
@@ -1626,9 +1627,10 @@ theorem revealMore_one {blk : Block} {m₁ : Mem} (h : Mem.RevealMore (mem1 blk)
     | _ => exact ih rfl
 
 /-- In every such memory, the 16 bytes of block 0 (zero bytes, an
-8-aligned writable object) can be loaded and stored as a `double
-_Complex`. -/
-theorem cplx_access_one (ty : DeclTy) (o : Option Nat) :
+8-aligned writable object with no `const` part) can be loaded and stored
+as a `double _Complex`. -/
+theorem cplx_access_one (ty : DeclTy) (o : Option Nat)
+    (hc : (blk0 ty 16 8 (.object true) .unit none false).constFree = true := by decide +kernel) :
     let m := mem1 { blk0 ty 16 8 (.object true) .unit none false with addr := o }
     (∃ m' v, m.Load (.cplx .f64) 8 (.blk 0 0) 0 0 m' v ∧ ¬ v.Indet) ∧
       ∃ m', m.Store (.cplx .f64) 8 (.blk 0 0) (.c64 one64 two64) 0 0 m' := by
@@ -1644,7 +1646,7 @@ theorem cplx_access_one (ty : DeclTy) (o : Option Nat) :
     | nil => exact .nil
     | cons _ l ih => exact .other (fun _ _ h => by cases h) ih
   exact ⟨⟨_, _, .mk hres rfl (.cplx (hx (List.range 16)) rfl), by simp [cplxOfBytes, Val.Indet]⟩,
-    ⟨_, .mk hres rfl rfl rfl⟩⟩
+    ⟨_, .mk hres rfl (Block.writableBytes_of_constFree rfl hc _ _) rfl⟩⟩
 
 /-- **A valid volatile complex access is stuck, not undefined**: a read
 of a volatile `double _Complex` object, and a store of `1 + 2i` to it,
@@ -1969,7 +1971,7 @@ theorem cplx_store_touches (X : Ctx) (hX : X.L.target = T) (r : Ast.Expr) :
       simp only [Mem.locOf, Nat.add_zero]
       simpa [blk0] using h
   exact ⟨⟨m', .assign rfl ha noConflict_nil hs (nc _)⟩,
-    ⟨_, .assign rfl hp noConflict_nil (.mk hres rfl rfl rfl) (nc _)⟩⟩
+    ⟨_, .assign rfl hp noConflict_nil (.mk hres rfl (by writable_bytes) rfl) (nc _)⟩⟩
 
 /-- `__real__ z += 1.5` and `(__imag__ z)++` (a part of `double` format
 holding `+0.0`, at offset 0 of block 0): the floating compound
@@ -2014,8 +2016,8 @@ theorem cplx_imag_store_keeps_real :
       obtain ⟨v, rfl⟩ := h b (List.mem_cons_self ..)
       exact .other (fun _ _ h => by cases h) (ih fun b' hb => h b' (List.mem_cons_of_mem _ hb))
   refine ⟨_, _, _, .mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide)))
-      rfl rfl rfl,
-    .mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 8 8 rfl (by decide) (by decide))) rfl rfl rfl,
+      rfl (by writable_bytes) rfl,
+    .mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 8 8 rfl (by decide) (by decide))) rfl (by writable_bytes) rfl,
     _, .mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide))) rfl
       (.cplx (hnf _ _ (by decide +kernel)) rfl), by decide +kernel⟩
 
@@ -2505,7 +2507,7 @@ theorem cplx_param_call (d : FunctionDecl) (body : FunctionBody) (E : EnvSpec) (
       Step Lx E log (.ret (.c64 one64 two64) k a (.internal (.hole []) c k' a' :: stk) m) none
         (.expr (.val (.c64 one64 two64) []) c k' a' stk (m.freeAll k.scopes)) := by
   refine ⟨?_, .retInternal (by simp [Passable, Val.Indet]) .here⟩
-  have hc : Mem.Consistent (Mem.empty.alloc 16 8 (Lx.declTy 0 cdTy) [] (localKind cdTy) .unit false).1 (fun _ => 16) := by
+  have hc : Mem.Consistent (Mem.empty.alloc 16 8 (Lx.declTy 0 cdTy) [] (.object true) .unit false).1 (fun _ => 16) := by
     refine ⟨fun b bk hb => ?_, fun b b' bk bk' hne hb hb' _ _ => ?_, fun c hc => by
       simp [Mem.alloc, Mem.update, Mem.empty] at hc⟩
     · by_cases h0 : b = 0
@@ -2592,7 +2594,7 @@ theorem cplx_va_ret_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : 
     ∃ s k' a' stk', CallStep LVC E log (.op (callFC (exI (.intConst 5))) cdTy
         [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) []]) c k actNo stk SemTestsVarargs.mF none
         (.stmt s k' a' stk' SemTestsVarargs.mE) ∧ a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ := by
-  have hout : ∀ (m : Mem), m = (SemTestsVarargs.mF.alloc 4 4 (LVC.declTy 0 intTy) [] (localKind intTy) .unit false).1 ∨ m = ((SemTestsVarargs.mN.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc 1 16 .untyped [] (.object true) .unit false).1 →
+  have hout : ∀ (m : Mem), m = (SemTestsVarargs.mF.alloc 4 4 (LVC.declTy 0 intTy) [] (.object true) .unit false).1 ∨ m = ((SemTestsVarargs.mN.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc 1 16 .untyped [] (.object true) .unit false).1 →
       ∀ b, 4 ≤ b → m.blocks b = none := by
     rintro m (rfl | rfl) b hb <;>
     · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
@@ -2691,7 +2693,7 @@ theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
     ∃ a' m', Step LC E log (.expr (.op callC cdTy [.val (.ptr (.blk 0 0)) [], .val (.c64 one64 two64) []])
         c k actC stk mF) none (.stmt cidBody.body (.endBlock [1] .stop) a' (.internal (.hole []) c k actC :: stk) m') ∧
       a'.locals "z" = some 1 := by
-  have hc : Mem.Consistent (mF.alloc 16 8 (LC.declTy 0 cdTy) [] (localKind cdTy) .unit false).1 (fun b => if b = 0 then 8 else 16) := by
+  have hc : Mem.Consistent (mF.alloc 16 8 (LC.declTy 0 cdTy) [] (.object true) .unit false).1 (fun b => if b = 0 then 8 else 16) := by
     refine ⟨fun b bk hb => ?_, fun b b' bk bk' hne hb hb' _ _ => ?_, fun c hc => by
       simp [Mem.alloc, Mem.update, mF] at hc⟩
     · by_cases h0 : b = 0
@@ -2705,7 +2707,7 @@ theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
           subst hb
           exact ⟨by decide, by decide, by decide, fun a ha => by cases ha⟩
         · simp [Mem.alloc, Mem.update, mF, h0, h1] at hb
-    · have hb0 : ∀ x bk, (mF.alloc 16 8 (LC.declTy 0 cdTy) [] (localKind cdTy) .unit false).1.blocks x = some bk → x = 0 ∨ x = 1 := by
+    · have hb0 : ∀ x bk, (mF.alloc 16 8 (LC.declTy 0 cdTy) [] (.object true) .unit false).1.blocks x = some bk → x = 0 ∨ x = 1 := by
         intro x bk h
         by_cases h0 : x = 0
         · exact .inl h0
@@ -2721,7 +2723,7 @@ theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
         simp only [Mem.alloc, Mem.update, mF, show (0 : Nat) ≠ 1 by decide, ↓reduceIte, Option.some.injEq] at hb'
         subst hb'; decide
       · exact absurd rfl hne
-  have hal : ((mF.alloc 16 8 (LC.declTy 0 cdTy) [] (localKind cdTy) .unit false).1).Aligned (.blk 1 0) 8 := fun pl hc' => by
+  have hal : ((mF.alloc 16 8 (LC.declTy 0 cdTy) [] (.object true) .unit false).1).Aligned (.blk 1 0) 8 := fun pl hc' => by
     have h := (hc'.1.1 1 _ rfl).1
     simpa [Mem.locOf] using h
   refine ⟨_, _, .call (by first | exact SemTestsR1.noExprConflict_vals _ _ _ (by simp) | trivial)
@@ -2822,7 +2824,7 @@ theorem bf_assign_cplx :
     (blk := SemTestsBitfields.blkB SemTestsBitfields.gccS1) rfl
     (SemTestsBitfields.bfAt 0 0 SemTestsBitfields.bfA SemTestsBitfields.s1Members[0]! .int SemTestsBitfields.gccS1 true
       rfl rfl rfl rfl)
-    rfl rfl (fun h => nomatch h) noConflict_nil
+    rfl (by bf_writable) (fun h => nomatch h) noConflict_nil
     (Mem.BFWrite.mk (fill := [0]) rfl (SemTestsBitfields.exposeFrags_ints _ _ rfl) rfl rfl) (by decide)⟩⟩
   rintro ⟨r', m', h⟩
   cases h with

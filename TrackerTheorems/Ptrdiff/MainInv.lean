@@ -187,7 +187,7 @@ end
 /-- The block of `main`'s local `x`, of `n` bytes, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (n : Nat) (M : Mem) : Mem × BlockId :=
   M.alloc n (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type)
-    (volRanges L.target (L.comps u) n (mLV x).type) (localKind (mLV x).type) .unit (regLikeIn mainBody (mLV x))
+    (volRanges L.target (L.comps u) n (mLV x).type) (.object true) .unit (regLikeIn mainBody (mLV x))
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
@@ -220,7 +220,7 @@ theorem lAlloc_memOK {x : String} {n : Nat} (hx : (x = "end" ∧ n = 8) ∨ (x =
 theorem lAlloc_cellAt {x : String} {n : Nat} (hx : (x = "end" ∧ n = 8) ∨ (x = "v" ∧ n = 4) ∨ (x = "at" ∧ n = 8))
     (M : Mem) : CellAt (lAlloc L u x n M).1 M.next n n := by
   rw [lAlloc_eq hT hx]
-  rcases hx with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+  rcases hx with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
 
 theorem lAlloc_blk {x : String} {n : Nat} (hx : (x = "end" ∧ n = 8) ∨ (x = "v" ∧ n = 4) ∨ (x = "at" ∧ n = 8))
     (M : Mem) : ∃ blk, (lAlloc L u x n M).1.blocks M.next = some blk ∧ blk.alive = true ∧ blk.shared = false := by

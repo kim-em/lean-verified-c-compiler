@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsMemcpy
 import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
@@ -190,7 +191,7 @@ theorem copy_d_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) 
       (.expr (.val (.ptr (.blk 1 0)) []) c k actF stk (SemTestsMemcpy.copied SemTestsMemcpy.mcMem 0 0 4)) :=
   .exprStep (r := copyR nodeD) (copyR_no_conflict _) (show PlugRet _ _ _ _ from .here)
     (.memcpy SemTestsMemcpy.noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
-      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl rfl rfl (.inl (by decide)))
+      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)))
 
 /-- Revealing more addresses keeps every block but for its address. -/
 theorem revealMore_same {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
@@ -229,10 +230,13 @@ theorem copy_d_steps_revealed {m₁ : Mem} (hm : Mem.RevealMore SemTestsMemcpy.m
   have a1 : b1.alive = true := congrArg Block.alive e1
   have k1 : b1.kind = .object true := congrArg Block.kind e1
   have s1 : b1.size = 16 := congrArg Block.size e1
+  have t1 := congrArg Block.ty e1
+  dsimp only at t1
   exact ⟨_, _, .memcpy SemTestsMemcpy.noConflict_nil3 (by decide)
     (.blk h1 a1 (by simp [Block.isObject, k1]) (by rw [s1]; decide) (SemTestsMemcpy.aligned_one _ _))
     (.blk h0 a0 (by simp [Block.isObject, k0]) (by rw [s0]; decide) (SemTestsMemcpy.aligned_one _ _)) h1
-    (by simp [Block.isWritable, k1]) h0 (.inl (by decide))⟩
+    (Block.writableBytes_of_constFree (by simp [Block.isWritable, k1])
+      (by unfold Block.constFree; rw [t1]; decide +kernel) _ _) h0 (.inl (by decide))⟩
 
 /-- **And it is not undefined**: neither its destination `&d` nor its
 source `&s` designates a volatile object, so `RedUB.volCopy` does not
@@ -360,11 +364,11 @@ theorem assign_ptrs (rp rq : Ast.Expr) :
     ∃ r', Red ctxF (.op (.assign (pLv "q") rq) intPT [.loc (.blk 4 0) [], .val (.ptr (.blk 2 0)) []]) memPa r' memPb :=
   ⟨⟨_, .assign rfl rfl noConflict_nil2
       (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memP 3 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
-        rfl rfl rfl)
+        rfl (by writable_bytes) rfl)
       (fun ⟨_, hx, _⟩ => by simp at hx)⟩,
    ⟨_, .assign rfl rfl noConflict_nil2
       (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPa 4 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
-        rfl rfl rfl)
+        rfl (by writable_bytes) rfl)
       (fun ⟨_, hx, _⟩ => by simp at hx)⟩⟩
 
 /-- **Reading `p` and `q` gives back the pointers to `v` and `d`**, with
@@ -411,7 +415,7 @@ theorem copy_ptr_plain (dst : Ast.Expr) (h : addrObj dst = none) :
     ∀ blk, memPb.blocks 2 = some blk → ¬ VolTouch ctxF ((some dst).bind addrObj) blk 0 4 := by
   refine ⟨⟨_, _, .memcpy SemTestsMemcpy.noConflict_nil3 (by decide)
     (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl rfl rfl (.inl (by decide))⟩, fun blk hb => ?_⟩
+    (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))⟩, fun blk hb => ?_⟩
   rw [Option.bind_some, h]
   simp only [memPb, memPa, memP, Mem.update, Mem.commit] at hb; cases hb
   exact (show ¬ VolHit (volRanges T #[] 4 intT) 0 4 by decide)

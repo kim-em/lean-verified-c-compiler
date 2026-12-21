@@ -192,7 +192,7 @@ theorem SlotStep.freeSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List I
           hfi.readOnly.alive halive, hfi.covered.alive halive,
           VolAt.alive hfi.vol halive⟩⟩,
       ⟨hf, hn⟩, hown', ?_, ?_, hmap,
-      hheap.step fun b blk' hb hal => .inl ⟨blk', halive b blk' hb hal, hal, rfl, rfl, rfl, rfl, id⟩,
+      hheap.step fun b blk' hb hal => .inl ⟨blk', halive b blk' hb hal, hal, rfl, rfl, rfl, rfl, rfl, id⟩,
       by show activeCalls _ = _; simp only [Option.toList, List.append_nil]; exact hcalls, hroom⟩
     · intro b blk' uo x hb hkd
       change (m.freeAll (a.instances ss)).blocks b = some blk' at hb
@@ -419,7 +419,7 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
     · refine hheap.step fun b blk' hb hal => ?_
       change m'.blocks b = some blk' at hb
       rcases hcases b blk' hb with hb0 | hb0
-      · exact .inl ⟨blk', hb0, hal, rfl, rfl, rfl, hta b blk' hb0, id⟩
+      · exact .inl ⟨blk', hb0, hal, rfl, rfl, rfl, rfl, hta b blk' hb0, id⟩
       · obtain ⟨sl, d, o, blk, -, -, -, -, hy', hblk, ⟨hsz, -, -, hown, -⟩, g1, g2⟩ := hbsi b hb0
         rw [hb] at hblk; cases hblk
         refine .inr ⟨by rw [hown]; nofun, fun x hx => ?_⟩

@@ -596,7 +596,7 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
       · exact Or.inr ⟨ta', m', .read hok haw, hI', (hg₁.memExt ta).trans hle, hc'⟩
     · exact Or.inl (.readBad fun b blk base h => hex ⟨b, blk, base, h⟩)
   | @write f₀ f₁ f₂ a v ops _ _ hwb _ ih =>
-    by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base ∧ blk.isWritable = true
+    by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base ∧ blk.WritableBytes (a - base) 1
     · obtain ⟨b, blk, base, he, hwr⟩ := hex
       have hc₁ : Covered ta (m.update b (Mem.setBytes blk (a - base) [.int v])) O :=
         hc.update he.1 rfl id id

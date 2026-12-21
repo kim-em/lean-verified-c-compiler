@@ -210,7 +210,7 @@ noncomputable def blockFor (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat →
       let n := (C.objSize S.target (S.comps u) g.type.ty).getD 0
       let bs := (initBytes S u g n).getD []
       { size := n, align := g.align, contents := fun i => bs.getD i .undef, alive := true, addr := revealAt FL sh s, exposed := sh,
-        born := 0, died := none, shared := sh, kind := objKind g.type, owner := .unit,
+        born := 0, died := none, shared := sh, kind := .object true, owner := .unit,
         volatile := volRanges S.target (S.comps u) n g.type, ty := S.declTy u g.type }
     | _ =>
       { size := envSize S s, align := (envDecl S s).align,
@@ -219,7 +219,8 @@ noncomputable def blockFor (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat →
             | some w => .int w
             | none => .int 0
           | none => .int 0,
-        alive := true, addr := revealAt FL sh s, exposed := sh, born := 0, died := none, shared := sh, kind := objKind (envDecl S s).type,
+        alive := true, addr := revealAt FL sh s, exposed := sh, born := 0, died := none, shared := sh,
+        kind := .object ((S.objDecls s).any fun d => !constObj d.2.type),
         owner := .env, volatile := (S.objDecls s).flatMap fun d => volRanges S.target (S.comps d.1) (envSize S s) d.2.type, ty := envTy S s }
 
 /-- The facts of the program the startup blocks need: linking's checks,

@@ -63,26 +63,32 @@ end
 
 theorem staticDef_next_align : (staticDef "next").align = 8 := by rfl
 
-theorem objKind_next : objKind (staticDef "next").type = .object true := by rfl
-
 theorem staticDef_next_symbol : (staticDef "next").symbol = "next.0" := by rfl
 
 /-- **`next` at startup**: block 0 is the unit's private, writable,
 live 8-byte object aligned to 8, with no volatile bytes, holding 1. -/
 theorem init_next {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
     ∃ blk, m.blocks 0 = some blk ∧ InitObj (staticDef "next") 8 nextBytes blk ∧ blk.kind = .object true ∧
-      blk.align = 8 ∧ blk.shared = false ∧ blk.exposed = false := by
+      blk.align = 8 ∧ blk.shared = false ∧ blk.exposed = false ∧ blockConstFree blk = true := by
   have hs : (linked o).syms[0]? = some ⟨some 0, "next.0"⟩ := by rw [linked_syms]; rfl
   obtain ⟨blk, hb, hi⟩ := init_obj hm hs (objDefs_next o) (funDecls_next o) (objSize_next o)
     (initBytes_next o) (volRanges_next o)
   obtain ⟨hsh, hex, -⟩ := init_private hm (noInitAddrs_linked o) hs rfl hb hi.owner
-  exact ⟨blk, hb, hi, by rw [hi.kind, objKind_next], by rw [hi.align, staticDef_next_align], hsh, hex⟩
+  have hty := init_obj_ty hm hs (objDefs_next o) (funDecls_next o) hb
+  exact ⟨blk, hb, hi, hi.kind, by rw [hi.align, staticDef_next_align], hsh, hex,
+    by
+      unfold blockConstFree; rw [hty]
+      have hc : (linked o).comps 0 = (linked default).comps 0 := rfl
+      have ht : (linked o).target = (linked default).target := rfl
+      have he : (linked o).enums 0 = (linked default).enums 0 := rfl
+      simp only [Linked.declTy, hc, ht, he]
+      decide +kernel⟩
 
 /-- **`next`'s startup block reads as the `unsigned long` 1.** -/
 theorem init_next_cell {blk : Block} (hi : InitObj (staticDef "next") 8 nextBytes blk) (hk : blk.kind = .object true)
-    (hal : blk.align = 8) {m : Mem} (hb : m.blocks 0 = some blk) : cellVal m 0 8 false 8 = some 1 := by
+    (hal : blk.align = 8) (hcf : blockConstFree blk = true) {m : Mem} (hb : m.blocks 0 = some blk) : cellVal m 0 8 false 8 = some 1 := by
   have hg : Mem.getBytes blk 0 8 = nextBytes := hi.getBytes
-  have hok : CellOK blk 8 8 := ⟨by decide, hi.alive, hk, by rw [hi.size]; decide, by rw [hal]; decide, by decide, hi.vol⟩
+  have hok : CellOK blk 8 8 := ⟨by decide, hi.alive, hk, by rw [hi.size]; decide, by rw [hal]; decide, by decide, hi.vol, hcf⟩
   simp only [cellVal, hb, hok, ↓reduceIte, hg]
   rfl
 

@@ -8,6 +8,7 @@ import TrackerTheorems.Logic.CallOp
 import TrackerTheorems.Logic.CallValR
 import TrackerTheorems.Logic.KeepsPFrame
 import LeanCFrontend.Frontend
+import VerifiedCC.C.WritableTactics
 
 /-! Tests of `VerifiedCCLogic` (milestone 14, #241): a scalar loop proved
 with `c_exec` against `C.Step`, its non-vacuity, and a check that the
@@ -73,7 +74,7 @@ theorem hsize {L : Linked} (hT : L.target = Target.x86_64_linux) (cs : Array Com
   rw [hT]; rfl
 
 example (T : Target) (cs : Array Composite) : volRanges T cs 4 tInt = [] := by rfl
-example : localKind tInt = .object true := by rfl
+example : constObj tInt = false := by rfl
 
 theorem wrap4 {v : Int} (h1 : -2147483648 ≤ v) (h2 : v < 2147483648) : wrapInt true 4 v = v :=
   wrapInt_signed (by simpa using h1) (by simpa using h2) (by decide)
@@ -100,7 +101,7 @@ theorem twice_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target 
   refine exec_nullSeq ?_
   refine exec_init (b := m.next) (lv := lvS) (by simp [Act.bind]) (by simpa [Act.localVar, Act.bind] using hlv)
     rfl rfl (hacc hT) rfl ?_ (v := 0) rfl ?_
-  · exact cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+  · exact cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
   refine exec_nullSeq (exec_label ?_)
   -- Facts about the activation.
   have hdS : declVol ⟨L, a.bind "s" m.next⟩ (.local "s") = false := by
@@ -151,8 +152,8 @@ theorem twice_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target 
       refine exec_nullSeq (exec_ret (x := 2 * N) ?_ (.done (.inl ⟨_, _, _, rfl⟩)))
       simp [rd, var, pureVal, hrS, hcs]
   · have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvS) (L.declTy a.unit lvS.type) (volRanges L.target (L.comps a.unit) 4 lvS.type)
-        (localKind lvS.type) Owner.unit (regLikeIn a.body lvS)).1 m.next 4 4 :=
-      cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+        (.object true) Owner.unit (regLikeIn a.body lvS)).1 m.next 4 4 :=
+      cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
     refine ⟨N, h0, Int.le_refl N, ?_, ?_⟩
     · rw [cellVal_storeMem_ne hfresh, cellVal_alloc_ne hfresh, hN]
     · rw [cellVal_storeMem' hcA, wrap4 (by decide) (by decide)]; simp
@@ -180,8 +181,8 @@ theorem twice_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.targe
     fun mm => readVal_eq rfl hdN hbN (hacc hT)
   have hA : accessOf L.target tInt = some (.int 4 true, 4) := hacc hT
   have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvS) (L.declTy a.unit lvS.type) (volRanges L.target (L.comps a.unit) 4 lvS.type)
-      (localKind lvS.type) Owner.unit (regLikeIn a.body lvS)).1 m.next 4 4 :=
-    cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+      (.object true) Owner.unit (regLikeIn a.body lvS)).1 m.next 4 4 :=
+    cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
   c_exec using loop "loop" (inv := Inv bn m.next N) (variant := Var bn)
   · rintro mm ⟨i, hi0, hiN, hci, hcs⟩
     have hcS : CellAt mm m.next 4 4 := cellAt_of_cellVal hcs
@@ -241,7 +242,7 @@ def mW : Mem := storeMem (Mem.empty.alloc 4 4 (LW.declTy 0 lvN.type) [] (.object
 theorem mW_n : cellVal mW 0 4 true 4 = some 3 := by
   have h := cellVal_storeMem' (s := true)
     (cellAt_alloc (m := Mem.empty) (size := 4) (align := 4) (ty := LW.declTy 0 lvN.type) (owner := .unit) (rl := false) (n := 4) (al := 4)
-      (by decide) (by decide) (by decide) (by decide)) 3
+      (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)) 3
   rw [wrap4 (by decide) (by decide)] at h
   exact h
 
@@ -904,7 +905,7 @@ theorem tf_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target = T
   refine exec_nullSeq ?_
   refine exec_init (b := m.next) (lv := lvSF) (by simp [Act.bind]) (by simpa [Act.localVar, Act.bind] using hlv)
     rfl rfl (hacc hT) rfl ?_ (v := 0) rfl ?_
-  · exact cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+  · exact cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
   refine exec_nullSeq ?_
   have hdS : declVol ⟨L, a.bind "s" m.next⟩ (.local "s") = false := by
     simp [declVol, Act.localVar, Act.bind, hb, tfBody, lvSF, lvNF, tInt]; rfl
@@ -948,9 +949,9 @@ theorem tf_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target = T
       refine exec_nullSeq (exec_ret (x := 2 * N) ?_ (.done (.inl ⟨_, _, _, rfl⟩)))
       simp [rdF, varF, pureVal, hrS, hcs]
   · have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvSF)
-        (L.declTy a.unit lvSF.type) (volRanges L.target (L.comps a.unit) 4 lvSF.type) (localKind lvSF.type) Owner.unit (regLikeIn a.body lvSF)).1
+        (L.declTy a.unit lvSF.type) (volRanges L.target (L.comps a.unit) 4 lvSF.type) (.object true) Owner.unit (regLikeIn a.body lvSF)).1
         m.next 4 4 :=
-      cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+      cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
     refine ⟨N, h0, Int.le_refl N, ?_, ?_⟩
     · rw [cellVal_storeMem_ne hfresh, cellVal_alloc_ne hfresh, hN]
     · rw [cellVal_storeMem' hcA, wrap4 (by decide) (by decide)]; simp
@@ -980,9 +981,9 @@ theorem tf_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target =
     fun mm => readVal_eq rfl hdN hbN (hacc hT)
   have hA : accessOf L.target tInt = some (.int 4 true, 4) := hacc hT
   have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvSF)
-      (L.declTy a.unit lvSF.type) (volRanges L.target (L.comps a.unit) 4 lvSF.type) (localKind lvSF.type) Owner.unit (regLikeIn a.body lvSF)).1
+      (L.declTy a.unit lvSF.type) (volRanges L.target (L.comps a.unit) 4 lvSF.type) (.object true) Owner.unit (regLikeIn a.body lvSF)).1
       m.next 4 4 :=
-    cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+    cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
   c_exec using loop "for" (inv := Inv bn m.next N) (variant := Var bn)
   · rintro mm ⟨i, hi0, hiN, hci, hcs⟩
     have hcS : CellAt mm m.next 4 4 := cellAt_of_cellVal hcs
@@ -1077,9 +1078,9 @@ theorem tc_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target =
     fun mm => readVal_eq rfl hdN hbN (hacc hT)
   have hA : accessOf L.target tInt = some (.int 4 true, 4) := hacc hT
   have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvSC)
-      (L.declTy a.unit lvSC.type) (volRanges L.target (L.comps a.unit) 4 lvSC.type) (localKind lvSC.type) Owner.unit (regLikeIn a.body lvSC)).1
+      (L.declTy a.unit lvSC.type) (volRanges L.target (L.comps a.unit) 4 lvSC.type) (.object true) Owner.unit (regLikeIn a.body lvSC)).1
       m.next 4 4 :=
-    cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+    cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
   c_exec using loop "for" (inv := InvC bn m.next N) (variant := Var bn)
   · rintro mm ⟨i, hi0, hiN, hci, hcs⟩
     have hit : intTy tInt = true := rfl
@@ -1150,7 +1151,7 @@ def mP : Mem := storePtrMem mP₀ 1 0 (.blk 0 0)
 
 theorem mP₀_slot : SlotAt mP₀ 1 0 8 8 :=
   slotAt_of_cellAt (cellAt_alloc (m := mT) (size := 8) (align := 8) (ty := LW.declTy 0 tIntPtr) (owner := .unit)
-    (rl := false) (n := 8) (al := 8) (by decide) (by decide) (by decide) (by decide))
+    (rl := false) (n := 8) (al := 8) (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl))
 
 /-- A stored pointer reads back. -/
 theorem mP_cell : ptrCellAt mP 1 0 8 = some (.blk 0 0) := ptrCellAt_storePtrMem mP₀_slot.readAt _
@@ -1204,7 +1205,7 @@ example {E : EnvSpec} {L : Linked} {a : Act} {m : Mem} {k : Cont} {stk : List Fr
       (.stmt (.init "e" #[.store #[] e]) k a stk m) :=
   exec_initPtr hb hlv hcomp hbf hacc hvol ⟨blk, hblk, hok⟩ hv
     (.done ⟨_, rfl, ptrCellAt_storePtrMem ⟨blk, hblk, hok⟩ q,
-      fun ⟨blk', hb', _, hw⟩ => by rw [hblk] at hb'; cases hb'; simp [hro] at hw⟩)
+      fun ⟨blk', hb', _, hw⟩ => by rw [hblk] at hb'; cases hb'; exact absurd hw.1 (by simp [hro])⟩)
 
 /-- `const long d = 7;` into a readable block reads back 7
 (`cellValAt_storeMem_eq`). -/
@@ -1876,6 +1877,45 @@ example (hT : L.target = Target.x86_64_linux) {b : BlockId} (hb : a.locals "n" =
 
 end Edges
 
+/-! ### Only the composites an object contains are checked for `const`
+
+`struct A { int x; } a;` in a unit that also declares
+`struct Unused { const int c; }`: `a`'s block has no `const` bit, so its
+`int` member reads (`cellVal`), whatever the unrelated composite holds. -/
+
+section ConstReach
+
+def cfA : Composite :=
+  { tag := some "A", isUnion := false, complete := true, hasFlexibleArray := false, packed := false,
+    size := 4, align := 4, members := #[{ name := some "x", type := tInt, offset := 0, align := 4 }] }
+def cfUnused : Composite :=
+  { tag := some "Unused", isUnion := false, complete := true, hasFlexibleArray := false, packed := false,
+    size := 4, align := 4,
+    members := #[{ name := some "c", type := .mk (.int .int) { const := true } none, offset := 0, align := 4 }] }
+
+/-- `a`, holding 7 in its member `x`, in the table `#[A, Unused]`. -/
+def cfObj : ObjType :=
+  { target := Target.x86_64_linux, unit := 0, comps := #[cfA, cfUnused], enums := #[],
+    type := .mk (.composite 0) {} none }
+
+def cfBlk : Block :=
+  { size := 4, align := 4, contents := (fun j => .int (if j = 0 then 7 else 0)), alive := true, addr := none,
+    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    ty := .declared cfObj }
+
+def cfMem : Mem :=
+  { blocks := fun b => if b = 0 then some cfBlk else none, next := 1, clock := 0, ambRep := id,
+    vaSlots := fun _ _ => none, vaLive := fun _ _ => false, retMasks := [] }
+
+theorem cellVal_a_x : cellVal cfMem 0 4 true 4 = some 7 := by decide +kernel
+
+/-- The const composite is not `const`-free, so the check does read the
+members of the composites it reaches. -/
+theorem constFreeIn_unused : constFreeIn #[cfA, cfUnused] (.mk (.composite 1) {} none) = false := by
+  decide +kernel
+
+end ConstReach
+
 /-! ### Callees that change the caller's memory (`TrackerTheorems/Logic/CallEff.lean`, `CompoundCall.lean`)
 
 The interface `CalleeSpecR` and its two rules on small forms: `f((unsigned
@@ -2464,7 +2504,7 @@ theorem asgTS_pre : AsgAgg ⟨LR, aR⟩ mR tL sL 1 0 0 0 8 4 sBytes where
   noPad := fun i _ => noPad_ints (d := recComp) rfl (by decide) i
   read := ⟨_, rfl, by decide⟩
   bytes := by decide
-  slot := ⟨_, rfl, by decide, by decide⟩
+  slot := ⟨_, rfl, by decide, by writable_bytes⟩
   overlap := .inr (.inl (by decide))
 
 /-- **`t = s;`** copies `s`'s bytes into `t`. -/
@@ -2528,7 +2568,7 @@ theorem asgOv_iff :
       noPad := fun i _ => noPad_ints (d := recComp) rfl (by decide) i
       read := ⟨_, rfl, by decide⟩
       bytes := by decide
-      slot := ⟨_, rfl, by decide, by decide⟩
+      slot := ⟨_, rfl, by decide, by writable_bytes⟩
       overlap := h }⟩
 
 /-- **`w.s.r2 = w.r;` is excluded**: its bytes at offset 4 of `w`'s

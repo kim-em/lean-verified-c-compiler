@@ -2,8 +2,9 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsJump
-import VerifiedCC.C.SemTestsStructs
+import VerifiedCC.C.SemTestsCompLitBase
 import VerifiedCC.C.SemTestsMemcpy
 
 /-!
@@ -118,101 +119,6 @@ open VerifiedCC.C.SemTestsJump (actF kOuter sx cn fBody inner)
 
 /-! ### Compound literals -/
 
-def litName : String := "__compound_literal.0"
-
-/-- The literal's object, of type `ty`. -/
-def lvOf (ty : QualType) : LocalVar := { name := litName, type := ty, align := 8, loc := default }
-def iLv : LocalVar := { name := "i", type := intTy, align := 4, loc := default }
-
-/-- The activation: the literal's object in block 0, `i` in block 1. -/
-def actOf (ty : QualType) : Act :=
-  { unit := 0, fn := default, body := { params := #[], locals := #[lvOf ty, iLv], body := .null },
-    locals := fun x => if x = litName then some 0 else if x = "i" then some 1 else none, va := none }
-
-/-- The unit has the structures of `SemTestsStructs` (`struct pt` at 0). -/
-def LS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [SemTestsStructs.P] }
-
-def XL (ty : QualType) : Ctx := { L := LS, act := actOf ty }
-
-/-- The literal's block, holding `bytes`: of the declared type `ty` in
-unit 0 of `L`, as `AllocLocals` gives it, of `ty`'s `size`, aligned to
-`al` (by default 8, `lvOf`'s), read-only unless `w` (a `const` literal),
-with the volatile bytes `vol`. -/
-def litBlk (ty : QualType) (size : Nat) (bytes : Nat → AByte) (w : Bool := true) (L : Linked := LS)
-    (al : Nat := 8) (vol : List (Nat × Nat) := []) : Block :=
-  { size, align := al, contents := bytes, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object w, volatile := vol, owner := .unit, ty := L.declTy 0 ty }
-
-/-- `i`, block 1: an `int` of unit 0 of `L`, holding 0. -/
-def iBlk (L : Linked := LS) : Block :=
-  { size := 4, align := 4, contents := fun _ => .int 0, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, volatile := [], owner := .unit, ty := L.declTy 0 intTy }
-
-/-- Block 0, the literal's `b0`; block 1, `i`. -/
-def memOf (b0 : Block) (L : Linked := LS) : Mem :=
-  { blocks := fun b => if b = 0 then some b0 else if b = 1 then some (iBlk L) else none,
-    next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
-
-/-- The fresh literal of type `ty` (`size` bytes, indeterminate, see
-`litBlk`) in block 0, and `i` in block 1. -/
-def litMem (ty : QualType) (size : Nat) (w : Bool := true) (L : Linked := LS) (al : Nat := 8)
-    (vol : List (Nat × Nat) := []) : Mem :=
-  memOf (litBlk ty size (fun _ => .undef) w L al vol) L
-
-def litN (steps : Array InitStep) : ExprNode := .compoundLit litName steps
-def litSrc (ty : QualType) (steps : Array InitStep) : RExpr := .src (.mk (litN steps) ty .lvalue default)
-
-def seven : Ast.Expr := ex (.intConst 7)
-def int2Ty : QualType := .mk (.array intTy (.fixed 2)) {} none
-def constIntTy : QualType := .mk (.int .int) { const := true } none
-def volIntTy : QualType := .mk (.int .int) { volatile := true } none
-def ptrPtrTy : QualType := .mk (.pointer ptrTy) {} none
-
-theorem al4 (ty : QualType) (n : Nat) (w : Bool) : Mem.Aligned (litMem ty n w) (.blk 0 0) 4 :=
-  aligned_of _ 0 _ 0 4 rfl ⟨2, rfl⟩ (by decide)
-
-/-- Steps that store no assignment assign no range temporary
-(`RangeTemp`). -/
-theorem noRange (steps : List InitStep)
-    (h : ∀ st ∈ steps, ∀ p e, st = .store p e → ∀ l r ty cat loc, e ≠ .mk (.assign l r) ty cat loc) :
-    ¬ RangeTemp steps := by
-  rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
-  exact h _ (List.mem_of_getElem? hi) _ _ rfl _ _ _ _ _ rfl
-
-theorem noRange1 (st : InitStep)
-    (h : ∀ p e, st = .store p e → ∀ l r ty cat loc, e ≠ .mk (.assign l r) ty cat loc) : ¬ RangeTemp [st] :=
-  noRange _ fun st' hm => by simp at hm; subst hm; exact h
-
-theorem noAssign_seven : ∀ l r ty cat loc, seven ≠ .mk (.assign l r) ty cat loc := by
-  intro l r ty cat loc h; cases h
-
-/-- The slot of a pending step of the literal of type `ty` whose value
-is not held (`litOpen`). -/
-abbrev op1 (ty : QualType) : RExpr := litOpen litName ty
-
-theorem slots_nil {x : String} {ty : QualType} : LitSlots x ty [] := fun _ h => nomatch h
-
-theorem slots_open {x : String} {ty : QualType} {hs : List RExpr} (h : LitSlots x ty hs) :
-    LitSlots x ty (litOpen x ty :: hs) := by
-  intro r hr
-  rcases List.mem_cons.1 hr with rfl | hr
-  · exact .inl rfl
-  · exact h r hr
-
-theorem slots_val {x : String} {ty : QualType} {hs : List RExpr} {v : Val} (h : LitSlots x ty hs) :
-    LitSlots x ty (.val v [] :: hs) := by
-  intro r hr
-  rcases List.mem_cons.1 hr with rfl | hr
-  · exact .inr ⟨v, rfl⟩
-  · exact h r hr
-
-/-- The slots of steps none of whose values is held. -/
-theorem slots_lit (x : String) (ty : QualType) (steps : List InitStep) : LitSlots x ty (litSlots x ty steps) := by
-  intro r hr
-  simp only [litSlots, List.mem_map] at hr
-  obtain ⟨_, _, rfl⟩ := hr
-  exact .inl rfl
-
 /-- The hold of a literal's one store (`Red.litHold`): its value fills
 its slot. -/
 theorem hold1 {X : Ctx} {x : String} {ty : QualType} {path : Array SubobjectStep} {e : Ast.Expr} {v : Val}
@@ -241,9 +147,6 @@ theorem pickAligned (ty : QualType) (n off : Nat) (h : 4 ∣ off) :
   intro b hb
   simp [XL, actOf] at hb; subst hb
   exact ⟨_, _, rfl, aligned_of _ 0 _ off 4 rfl ⟨2, rfl⟩ h⟩
-
-/-- The store of `(int){7}`. -/
-def st7 : InitStep := .store #[] seven
 
 /-- **A run**: `(int){7}` starts with its one step pending and its slot
 open, evaluates the store's value (here already `7`), holds it, stores
@@ -294,7 +197,7 @@ theorem lit_incr_defined :
     simp [init1, Mem.update, Mem.commit]
   have hal : Mem.Aligned init1 (.blk 0 0) 4 := aligned_of _ 0 _ 0 4 hb (by decide) (by decide)
   refine ⟨_, .incDec (c := .int 4 true) (al := 4) (p := .blk 0 0) (b := 0) (off := 0) (m₁ := init1) (x := 1) (r := 2) (kl := .int) (kc := .int) rfl rfl rfl rfl rfl
-    (.ofLoad (.mk (.blk hb rfl rfl (by decide) hal) hb ?_) (by simp)) rfl (.mk (.blk hb rfl rfl (by decide) hal) hb rfl rfl) ?_⟩
+    (.ofLoad (.mk (.blk hb rfl rfl (by decide) hal) hb ?_) (by simp)) rfl (.mk (.blk hb rfl rfl (by decide) hal) hb (by writable_bytes) rfl) ?_⟩
   · have e : Mem.getBytes (Mem.setBytes (litBlk intTy 4 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int)) 0
         (Chunk.int 4 true).size = [.int 1, .int 0, .int 0, .int 0] := by decide
     have hv : (Val.int 1) = .int (intOfBytes true [1, 0, 0, 0]) := by decide
@@ -722,9 +625,9 @@ def cmTy : QualType := .mk (.composite 0) {} none
 def XC : Ctx := { L := LC, act := actOf cmTy }
 
 /-- A literal with a `const` member, not `const` itself, has no start:
-its block would be writable (`localKind`), so a store to the member
-through a cast pointer would not be undefined as 6.7.3p6 makes it.
-Outside the domain: stuck. -/
+a refusal kept until the intake lifts #222's refusal of `const` members
+(`ConstPart`; the member's bits are read-only by the block's type,
+`Block.ConstAt`). Outside the domain: stuck. -/
 theorem lit_const_member_stuck (steps : Array InitStep) (m : Mem) :
     ¬ ∃ r' m', Red XC (litSrc cmTy steps) m r' m' := by
   rintro ⟨r', m', h⟩
@@ -1384,7 +1287,7 @@ theorem lit_loop_new_object (E : EnvSpec) (log : List Event) (cc : Ast.Expr) (bo
 /-- The memory of the next iteration of `lit_loop_new_object`, after its
 entry into the body places the literal's new object. -/
 def nextMem : Mem :=
-  (((litMem intTy 4).freeAll [0]).alloc 4 8 (LS.declTy (actOf intTy).unit (lvOf intTy).type) [] (localKind intTy)
+  (((litMem intTy 4).freeAll [0]).alloc 4 8 (LS.declTy (actOf intTy).unit (lvOf intTy).type) [] (.object true)
     .unit false).1
 
 /-- C17 6.5.2.5p16 (EXAMPLE 9) across the iteration boundary: where the
@@ -1421,7 +1324,7 @@ theorem lit_const_init :
     rw [hb'] at hb; cases hb
     simp [constInit, Mem.update, Mem.commit, litMem, memOf] at hb'
     subst hb'
-    simp [Block.isWritable, Mem.setBytes, litBlk] at hw
+    simp [Block.WritableBytes, Block.WritableAt, Block.isWritable, Mem.setBytes, litBlk] at hw
 
 /-- `(int){i++} + i`: the initialiser's write of `i` (block 1) is in the
 literal's footprint, unsequenced with the read of `i` in the other
@@ -1572,7 +1475,7 @@ theorem stmt_expr_rmw_blocked (E : EnvSpec) (log : List Event) (c : ExprCont) (k
   | stmtExprS _ _ _ hr | call _ _ hr => simp [RExpr.rmwOpen, rmwOpenList, heldRead, hst] at hr
 
 /-- The memory after the statement expression's `int` object is placed. -/
-def mI (m : Mem) : Mem := (m.alloc 4 4 (LS.declTy (actOf intTy).unit iLv.type) [] (localKind intTy) .unit false).1
+def mI (m : Mem) : Mem := (m.alloc 4 4 (LS.declTy (actOf intTy).unit iLv.type) [] (.object true) .unit false).1
 
 /-- **Entry with an object**: `({ int i = ...; ...; }) + 1`, here with
 the object `i`. Entering allocates a new block for `i` (`AllocLocals`,
