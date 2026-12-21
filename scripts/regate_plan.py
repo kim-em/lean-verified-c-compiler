@@ -1484,6 +1484,12 @@ def refresh_locked(top, lp, files, out):
         # The operand's directory resolved in filesystem order (a .. after a
         # link is the link target's parent), its last component kept (a link
         # there is refused), and contained in the physical top level.
+        # The operand as given must exist (an intermediate component that is
+        # missing or not a directory is refused, not resolved away by ..).
+        try:
+            os.lstat(f_)
+        except OSError:
+            raise PlanError(f"{f_}: not a regular file of the working tree")
         fd, fb = os.path.split(f_)
         fp = os.path.join(os.path.realpath(fd or "."), fb)
         rel = os.path.relpath(fp, os.path.realpath(top)).replace(os.sep, "/")
@@ -1856,9 +1862,11 @@ def selftest():
                          GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
         gv = re.search(r"(\d+)\.(\d+)", text(git(scratch, "version").stdout))
         gv = (int(gv.group(1)), int(gv.group(2))) if gv else (0, 0)
-        if gv < GIT_MIN:  # the planner refuses such a git (exit 2); its other checks above still ran
-            print(f"SKIP regate_plan: the planted repositories (git {gv[0]}.{gv[1]}; plan and changed need "
-                  f"{'.'.join(map(str, GIT_MIN))} or later)")
+        if gv < GIT_MIN:  # plan refuses such a git (exit 2); the checks above still ran
+            name = (f"the planted repositories (git {gv[0]}.{gv[1]}: their plan cases need "
+                    f"{'.'.join(map(str, GIT_MIN))} or later)")
+            results.append(name)  # counted in the trailer, as the harness counts the line
+            print("SKIP regate_plan: " + name)
         else:
             selftest_repo(scratch, check)
     except Exception as e:  # a setup failure is a failed test, never a pass
@@ -2337,6 +2345,13 @@ def selftest_repo(scratch, check):
         g("checkout", "-q", "--", ".")
     check("refresh-lines: an operand through a link to the checkout is its file", ok_alias)
     check("refresh-lines: a .. after a link is resolved in filesystem order (not the top level's file)", bad_jump)
+    # Round 28: an operand whose intermediate component is a regular file,
+    # or a directory that does not exist, is refused (not taken as the file
+    # its .. would lexically name).
+    check("refresh-lines: an intermediate component that is a file, or is missing, is refused",
+          raises(lambda: cmd_refresh(repo, [os.path.join(repo_dir, "tests", "tool.sh", "..", "tool.sh")], out=Buf()))
+          and raises(lambda: cmd_refresh(repo, [os.path.join(repo_dir, "tests", "gone", "..", "tool.sh")], out=Buf())))
+    g("checkout", "-q", "--", ".")
     # The inventory is the working tree's: a new untracked helper's name makes its caller's line a trigger line (F02).
     g("checkout", "-q", "-B", "m-dg5", m_dg3)
     write({"tests/tool.sh": wk.replace("work=$(mktemp -d)", "work=$(mktemp -d); work=$root/Tool") + "./plain-tool\n",

@@ -208,7 +208,7 @@
   ]
  },
  "scripts/dep_pins.py": {
-  "digest": "9b7c48fc09dd5571208f72256dea2324fab3cc6905c314fa2114daff5812c5dd",
+  "digest": "8124300eca3c77a3835d78bd40ee144aacfbe3bdbec6c7bb50ae3f47cc5f0dec",
   "none": [
    "import contextlib",
    "import io",
@@ -315,10 +315,10 @@
    "import zlib",
    "pdir = os.path.join(root, \".lake\", \"packages\")",
    "put(pkg, {\"sub/x.lean\": \"x\"})",
-   "sk.bind(os.path.join(pkg, \"scratch.lean\"))",
    "# objects (scripts/mutation_check.py) need them intact.",
    "other = g(\"rev-parse\", old + \":A.lean\")",
-   "for odd in (\"../shared-packages\", os.path.join(root, \".lake\", \"packages\")):"
+   "for odd in (\"../shared-packages\", os.path.join(root, \".lake\", \"packages\")):",
+   "sk.bind(\"scratch.lean\")"
   ]
  },
  "scripts/pipefail-lint.sh": {
@@ -1721,13 +1721,12 @@
   ]
  },
  "tests/driver/frozen-kernel.sh": {
-  "digest": "0696029b21eac6ed7bcf3645fc90ae74d1d8f9133b441fb72e4f6681cf3ca723",
+  "digest": "ae0ac98b9763168dc2bf04c3794b163d81d4df2baa3efcf6a7c2030c85ff9514",
   "lean:tests/lean/FrozenKernelTests.lean": [
    "mod=$root/tests/lean/FrozenKernelTests.lean"
   ],
   "none": [
    "# The freshness of tests/lean/FrozenKernelTests.lean's include_c fixture",
-   "# (tests/lean/frozen-kernel/, issue #731). Lake does not trace the fixture's",
    "# Usage: tests/driver/frozen-kernel.sh LEAN-CC FIXTURE-TOOL OUTDIR",
    "dir=$root/tests/lean/frozen-kernel",
    "fail \"frozen-kernel: tests/lean/frozen-kernel is not a directory (a symbolic link is refused)\"",
@@ -1736,7 +1735,9 @@
    "pass \"frozen-kernel: the fixture's files are exactly those FrozenKernelTests.lean lists, with its digests\"",
    "fail \"frozen-kernel: the fixture's files differ from FrozenKernelTests.lean's fixtureDigests: $(diff <(LC_ALL=C sort \"$out/listed.txt\") \"$out/actual.txt\" | head -5 | tr '\\n' ' ')\"",
    "# The completion trailer tests/run.sh checks (#773): the last line printed",
-   "# vcc-frozen-fixture --system-files (scripts/intake-lean-h.py's): the"
+   "# vcc-frozen-fixture --system-files (scripts/intake-lean-h.py's): the",
+   "# (lakefile.toml, FrozenKernelFixtureTests; issue #1109); this test checks",
+   "# (tests/lean/frozen-kernel/, issue #731). Lake traces the fixture's bytes"
   ],
   "target:vcc-frozen-fixture": [
    "case $fx in */*) ;; *) fx=$(command -v \"$fx\") || { echo \"frozen-kernel.sh: no command $2\" >&2; exit 2; } ;; esac"
@@ -2133,7 +2134,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "b1be0a95c8d35f8c9a4c20b3ea4a9eca3da238e90e2333202b40ee6356c1de07",
+  "digest": "4594ac262c46d12c2065bd94309cad134af3dbf13cab3ebc437119150c6036cb",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2502,7 +2503,8 @@
    "HOME=*|TMPDIR=*|LAKE_CACHE_DIR=*) gate_extra+=\" ${kv%%=*}:not-absolute\" ;;",
    "HOME=/*|TMPDIR=/*|LAKE_CACHE_DIR=/*) ;;",
    "dirs[:] = [x for x in dirs if x not in (\".git\", \".lake\")]",
-   "gate_prune=( \\( -path \"$root_p/.git\" -o -path \"$root_p/.lake\" \\) -prune -o )"
+   "gate_prune=( \\( -path \"$root_p/.git\" -o -path \"$root_p/.lake\" \\) -prune -o )",
+   "\"libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused\""
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",

@@ -244,6 +244,15 @@ name = "theorems"
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md"]
 
+# The contract libraries' header units (scripts/libc/headers.py --check,
+# with the checkout's lean-cc): the script, the tracker modules it loads,
+# its C sources, the generated Lean modules it reads as text, and lean-cc's
+# whole input; every file but the documents, like the sample theorems.
+[[area]]
+name = "libc"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md"]
+
 [[area]]
 name = "link-image"
 paths = ["**"]

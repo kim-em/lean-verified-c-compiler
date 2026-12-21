@@ -667,9 +667,12 @@ def selftest_cases():
                  "Dep: 'scratch.lean' is not a regular file, directory or link")
         os.remove(os.path.join(pkg, "scratch.lean"))
         sk = socket.socket(socket.AF_UNIX)
+        here = os.getcwd()
         try:
-            sk.bind(os.path.join(pkg, "scratch.lean"))
+            os.chdir(pkg)  # bound by a relative name: a long TMPDIR would pass the socket path limit
+            sk.bind("scratch.lean")
         finally:
+            os.chdir(here)
             sk.close()
         expect_s("a socket in a checkout fails with --strict", "Dep: 'scratch.lean' is not a regular file, directory or link")
         os.remove(os.path.join(pkg, "scratch.lean"))
