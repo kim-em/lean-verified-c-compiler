@@ -22,7 +22,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py"
+  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe path (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py"
   "tracker: tests/tracker_test.py"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
   "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported"
@@ -4446,6 +4446,35 @@ else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-
 (cd "$root" && scripts/logic-imports.sh) > "$out/logic-imports.log" 2>&1; r=$?
 if [ "$r" -eq 0 ]; then pass "logic-imports: VerifiedCCLogic imports only the specification, nothing trusted imports it, and the checks fail on planted imports"
 else fail "logic-imports: exit $r: $(grep -m3 -E 'FAIL|logic-imports:' "$out/logic-imports.log")"; fi
+# --- statement-deps.sh leaves a file it did not create at its probe path
+#     as it is (#1186): it refuses to run (exit 2), and neither overwrites
+#     nor deletes a planted file or symbolic link; with the path free, it
+#     removes the probe it claimed when it stops. Run on a copy of the
+#     script and its theorem lists in a scratch tree, where no Lake project
+#     exists, so a run with the path free stops at its first build.
+if sd=$(mktemp -d); then
+  mkdir -p "$sd/scripts" "$sd/VerifiedCC" \
+    && cp "$root"/scripts/statement-deps.sh "$root"/scripts/main-theorems.sh \
+      "$root"/scripts/main-theorems.txt "$root"/scripts/main-statements.txt "$sd/scripts/" \
+    || fail "#1186: setup of the statement-deps probe tests"
+  sp="$sd/VerifiedCC/StatementDepsProbe.lean"
+  printf 'theorem mine : True := trivial\n' > "$sp"; cp "$sp" "$sd/mine.lean"
+  "$sd/scripts/statement-deps.sh" > "$sd/out" 2>&1; r=$?
+  if [ "$r" -eq 2 ] && cmp -s "$sp" "$sd/mine.lean" && has -F "already exists" < "$sd/out"; then
+    pass "#1186: statement-deps.sh refuses to run over a file at its probe path, which survives unchanged"
+  else fail "#1186: statement-deps.sh with a file at its probe path: exit $r, file $(cmp -s "$sp" "$sd/mine.lean" && echo kept || echo changed): $(head -2 "$sd/out")"; fi
+  rm -f "$sp"; ln -s "$sd/nowhere" "$sp"
+  "$sd/scripts/statement-deps.sh" > "$sd/out" 2>&1; r=$?
+  if [ "$r" -eq 2 ] && [ -L "$sp" ] && [ ! -e "$sd/nowhere" ]; then
+    pass "#1186: statement-deps.sh refuses to run over a dangling symbolic link at its probe path, and leaves it (and its target) as they are"
+  else fail "#1186: statement-deps.sh with a dangling link at its probe path: exit $r: $(head -2 "$sd/out")"; fi
+  rm -f "$sp"
+  timeout 120 "$sd/scripts/statement-deps.sh" > "$sd/out" 2>&1; r=$?
+  if [ "$r" -eq 2 ] && [ ! -e "$sp" ] && [ ! -L "$sp" ] && has -F "do not build" < "$sd/out"; then
+    pass "#1186: statement-deps.sh with its probe path free claims it and removes it when it stops"
+  else fail "#1186: statement-deps.sh with its probe path free: exit $r, probe $([ -e "$sp" ] && echo left || echo removed): $(head -2 "$sd/out")"; fi
+  rm -rf "$sd"
+else fail "#1186: mktemp -d failed for the statement-deps probe tests"; fi
 # --- The dependency-pin check fails on each kind of drift (its self-test).
 python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log" 2>&1; r=$?
 if [ "$r" -eq 0 ] && has -m1 '^SKIP' < "$out/dep-pins-selftest.log"; then pass "dep-pins: the check fails on each kind of checkout drift it covers ($(grep -m1 '^SKIP' "$out/dep-pins-selftest.log"))"

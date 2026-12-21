@@ -27,13 +27,26 @@ mt_list=scripts/main-statements.txt; . scripts/main-theorems.sh
 for m in "${th_mods[@]}"; do case " ${mt_mods[*]} " in *" $m "*) ;; *) mt_mods+=("$m") ;; esac; done
 mt_names=("${th_names[@]}" "${mt_names[@]}")
 mt_modules=$(IFS=,; echo "${mt_mods[*]}")
-scratch=$(mktemp -d)
+# The probe module (#1186): its path must be free, and is claimed before
+# the cleanup that removes it is registered. A file already there is not
+# this run's (a run removes its probe when it exits), so it is neither
+# overwritten nor deleted: the run is refused. The claim is exclusive
+# (noclobber: O_EXCL for a path that does not exist), so a file created
+# after the test is not taken over either; the explicit test also refuses
+# what noclobber lets through (a symbolic link, dangling or to a device).
 probe=VerifiedCC/StatementDepsProbe.lean
+if [ -e "$probe" ] || [ -L "$probe" ] || ! (set -C; : > "$probe") 2>/dev/null; then
+  echo "statement-deps: $probe already exists (or cannot be created); it is not this run's probe, so it is left as it is: move it away and run again" >&2
+  exit 2
+fi
+scratch=
 cleanup() {
-  rm -rf "$scratch"; rm -f "$probe"
+  if [ -n "$scratch" ]; then rm -rf "$scratch"; fi
+  rm -f "$probe"
   rm -rf .lake/build/lib/lean/VerifiedCC/StatementDepsProbe.* .lake/build/ir/VerifiedCC/StatementDepsProbe.*
 }
 trap cleanup EXIT
+scratch=$(mktemp -d) || { echo "statement-deps: mktemp -d failed" >&2; exit 2; }
 LAKE_RESTORE_ARTIFACTS=true lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "statement-deps: the main theorems' modules do not build" >&2; exit 2; }
 lake env lean --run scripts/StatementDeps.lean "$scratch/now" "$mt_modules" --elide="$elide" "${mt_names[@]}" \
   || { echo "statement-deps: listing failed" >&2; exit 2; }
