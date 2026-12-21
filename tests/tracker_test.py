@@ -2740,6 +2740,7 @@ try:
           and not any(c_ in etext_ for c_ in "\r\u2028\u2029") and len(ecmd_.splitlines()) == 1
           and gen.encoded(ecmd_) and gen.encoded(esrc_)
           and not gen.encoded('lean-cc -DTEXT="a\\b" x.c') and not gen.encoded("a-/b")
+          and not gen.encoded("a\\-b.c") and not gen.encoded("a\u2028b") and gen.encoded("a\\u2028b")
           and tam_.listed_headers(etext_) == [("1" * 64, "/usr/include/x-/y.h")]
           and gen.uncomment(esrc_) == "scripts/a-/b.c"
           and [x_ for x_ in shlex.split(gen.uncomment(ecmd_)) if x_.startswith("-D")] == erow_["defs"])
@@ -4152,7 +4153,8 @@ try:
     # object unless NOOBJ is set.
     el_cc_ = ('rec=; obj=; prev=\nfor a; do [ "$prev" = -o ] && obj=$a; case $a in -fvcc-ast-record=*) '
               'rec=${a#-fvcc-ast-record=};; esac; prev=$a; done\n'
-              'cp "$EREC" "$rec"\n[ -n "${NOOBJ:-}" ] || echo obj > "$obj"\n')
+              'cp "$EREC" "$rec"\nif [ "${NOOBJ:-}" = empty ]; then : > "$obj"; elif [ -z "${NOOBJ:-}" ]; then'
+              ' echo obj > "$obj"; fi\n')
     el_bin_ = os.path.join(work, "el-lean-cc")
     with open(el_bin_, "w") as f:
         f.write("#!/bin/sh\n" + el_cc_)
@@ -4170,7 +4172,7 @@ try:
         saved_ = {k_: os.environ.get(k_) for k_ in ("EREC", "NOOBJ", "BENCH_CACHE")}
         os.environ["EREC"] = rec_
         if noobj:
-            os.environ["NOOBJ"] = "1"
+            os.environ["NOOBJ"] = noobj if isinstance(noobj, str) else "1"
         if cache:
             os.environ["BENCH_CACHE"] = cache
         try:
@@ -4218,6 +4220,39 @@ try:
                 el_([os.path.join(el_cache_, "r", "sub", "..", "x.c")], cache=el_cache_)]
     el_symsrc_ = el_(["/usr/include/stdio.h"], cache=el_cache_, src=os.path.join(el_cache_, "r", "sub", "x.c"))
     el_out_ = el_(["/usr/include/stdio.h"], src=os.path.join(el_else_, "x.c"))
+    # Two links: one outside the cache to a link inside it, which points
+    # out of the cache, or back into the repository (realpath follows both
+    # at once; the kernel's walk sees the inner one). For a read and for the
+    # primary source.
+    el_in_out_ = os.path.join(el_cache_, "r", "out2")
+    el_in_back_ = os.path.join(el_cache_, "r", "back2")
+    for l_, t_ in ((el_in_out_, el_else_), (el_in_back_, os.path.join(ROOT, "scripts", "tracker", "classics")),
+                   (os.path.join(work, "el-alias-out"), el_in_out_), (os.path.join(work, "el-alias-back"), el_in_back_)):
+        if not os.path.lexists(l_):
+            os.symlink(t_, l_)
+    el_two_ = [el_([os.path.join(work, "el-alias-out", "zlib.h")], cache=el_cache_),
+               el_([os.path.join(work, "el-alias-back", "wc.c")], cache=el_cache_)]
+    el_two_src_ = [el_(["/usr/include/stdio.h"], cache=el_cache_, src=os.path.join(work, "el-alias-out", "x.c")),
+                   el_(["/usr/include/stdio.h"], cache=el_cache_, src=os.path.join(work, "el-alias-back", "wc.c"))]
+    check("theorem-ast: a two-link chain (a link outside the cache to one inside it, pointing out of the cache or back"
+          " into the repository) is a fetched record's name, for a read and for the primary source",
+          all(x_ is not None and "includes a fetched record's file" in x_ for x_ in el_two_)
+          and all(x_ is not None and "resolves to a fetched record's file" in x_ for x_ in el_two_src_))
+    # A verdict is one line whatever a path in it holds; lean-cc's
+    # transcript goes to stderr, indented, outside the verdict stream.
+    sy_buf_, sy_err_ = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(sy_buf_), contextlib.redirect_stderr(sy_err_):
+        tam_.say("SKIP", "p", "headers differ (/usr/include/a\nFAIL x: b.h, c\u2028d.h)")
+        tam_.transcript("PASS q: not a verdict\nsecond")
+    check("theorem-ast: a verdict with a line break in a path is one line; the compiler's transcript is indented, on"
+          " stderr",
+          sy_buf_.getvalue().count("\n") == 1 and sy_buf_.getvalue().startswith("SKIP p: ")
+          and "\\u000a" in sy_buf_.getvalue()
+          and sy_err_.getvalue() == "  | PASS q: not a verdict\n  | second\n")
+    # An empty object is no object.
+    el_empty_ = el_(["/usr/include/stdio.h"], noobj="empty")
+    check("theorem-ast: a compile that writes an empty object is refused, as one that writes none is",
+          el_empty_ is not None and "wrote no object, or an empty one" in el_empty_)
     check("theorem-ast: a name through a symbolic link inside the bench cache (a record directory, one in the middle"
           " of the path, the file itself) is a fetched record's, for a read and for the primary source; a primary"
           " source outside the repository is refused",

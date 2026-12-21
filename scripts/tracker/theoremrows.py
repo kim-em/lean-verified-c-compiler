@@ -80,14 +80,42 @@ def workload_recipe(name, p, ws):
                          " or from one source of this repository")
     w = ws[bench[0]]
     srcs, defs = w.get("srcs"), w.get("defs", [])
-    if not (isinstance(srcs, list) and len(srcs) == 1 and srcs[0][0] == "repo") or w.get("incs") \
-            or w.get("flags_str"):
-        raise ValueError(f"{name}: its workload is not one source of this repository with defines only")
+    one = (isinstance(srcs, list) and len(srcs) == 1 and isinstance(srcs[0], (list, tuple)) and len(srcs[0]) == 2
+           and srcs[0][0] == "repo" and isinstance(srcs[0][1], str) and srcs[0][1]
+           and not os.path.isabs(srcs[0][1]) and ".." not in srcs[0][1].split("/"))
+    if not one or w.get("incs") or w.get("flags_str"):
+        raise ValueError(f"{name}: its workload is not one source of this repository (a relative path with no"
+                         " '..') with defines only")
     if not (isinstance(defs, list) and all(isinstance(d, str) and MACRO_OPTION.fullmatch(d) for d in defs)):
         bad = [d for d in defs if not (isinstance(d, str) and MACRO_OPTION.fullmatch(d))] if isinstance(defs, list) else [defs]
         raise ValueError(f"{name}: its workload's defs give {bad[0]!r}, which is not a define (-DNAME, -DNAME=VALUE)"
                          " or an undefine (-UNAME) joined to its operand; the unit's level and dialect are fixed")
     return srcs[0][1], list(defs)
+
+
+# A program module's doc-comment metadata (theorem-ast.py writes it,
+# generate.py reads it): a backslash before `\\`, `/` and `-` (so the text
+# can neither close nor open a Lean block comment) and each character
+# str.splitlines breaks a line at written `\\uXXXX`.
+LINE_BREAKS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
+COMMENT_ESC = {"\\": "\\\\", **{c: f"\\u{ord(c):04x}" for c in LINE_BREAKS}}
+COMMENT_UNESC = re.compile(r"\\(u[0-9a-f]{4}|.)", re.S)
+
+
+def comment(text):
+    out = "".join(COMMENT_ESC.get(c, c) for c in text)
+    return out.replace("-/", "-\\/").replace("/-", "/\\-")
+
+
+def uncomment(text):
+    return COMMENT_UNESC.sub(lambda m: chr(int(m.group(1)[1:], 16)) if len(m.group(1)) == 5 else m.group(1), text)
+
+
+def encoded(text):
+    """Whether `text` is metadata exactly as comment writes it: read back
+    and written again, byte for byte (an older generator's, or a stray
+    `\\-`, would be misread)."""
+    return comment(uncomment(text)) == text
 
 
 def names(v, n):

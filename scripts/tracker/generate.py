@@ -1918,24 +1918,10 @@ def statement_body(text, defline, last):
     return "\n".join(text.split("\n")[defline - 1:last])
 
 
-def uncomment(text):
-    """A program module's doc-comment metadata read back: theorem-ast.py
-    escapes a backslash before `\\`, `/` and `-`, and each line break as
-    `\\uXXXX`, so that the text cannot close or open the comment, nor
-    break its line."""
-    return re.sub(r"\\(u[0-9a-f]{4}|.)",
-                  lambda m: chr(int(m.group(1)[1:], 16)) if len(m.group(1)) == 5 else m.group(1), text)
-
-
-# Metadata as theorem-ast.py writes it: every backslash starts one of its
-# escapes, and no comment delimiter is left bare.
-ENCODED = re.compile(r"(?:[^\\]|\\[\\/-]|\\u(?:000a|000d|000b|000c|001c|001d|001e|0085|2028|2029))*")
-
-
-def encoded(text):
-    """Whether `text` is metadata in theorem-ast.py's escaping (an older
-    generator's, with a bare backslash, say, would be misread)."""
-    return bool(ENCODED.fullmatch(text)) and "-/" not in text and "/-" not in text
+# A program module's doc-comment metadata, as theorem-ast.py writes it
+# (theoremrows.comment), read back; and whether a text is exactly that.
+uncomment = theoremrows.uncomment
+encoded = theoremrows.encoded
 
 
 def load_theorems(path=THEOREMS, root=REPO):
