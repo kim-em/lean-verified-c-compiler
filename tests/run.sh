@@ -81,11 +81,15 @@ fi
 # not list (as --list prints it, read here) stops the whole run, even from
 # a subshell: such a block would run in a full run but never under --only,
 # so the merge gate (scripts/regate_plan.py) could not schedule it.
-run_sh_areas=" "; for e in "${area_list[@]}"; do run_sh_areas+="${e%%:*} "; done
+run_sh_areas=" "; for e in "${area_list[@]}"; do
+  [[ ${e%%:*} =~ ^[a-z-]+$ ]] || { echo "run.sh: area_list entry '$e' does not start with one name" >&2; exit 2; }
+  run_sh_areas+="${e%%:*} "
+done
 readonly run_sh_areas  # area() reads it; a block reusing the name fails at once
 area() {
   if [ $# -ne 1 ] || [[ ! $1 =~ ^[a-z-]+$ ]] || [[ $run_sh_areas != *" $1 "* ]]; then
-    echo "run.sh: area '$*' is not in area_list (one listed name)" >&2; kill -TERM "$$"; exit 2
+    echo "run.sh: area '$*' is not in area_list (one listed name)" >&2
+    kill -TERM "$$"; sleep 1; kill -KILL "$$"; exit 2  # KILL if TERM was ignored on entry
   fi
   [ "$only_set" = 0 ] && return 0
   local a; for a in "${only_areas[@]}"; do [ "$a" = "$1" ] && return 0; done

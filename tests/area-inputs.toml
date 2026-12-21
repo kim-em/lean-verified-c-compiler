@@ -253,7 +253,7 @@ name = "bench"
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
-lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean", "bench/**/*.lean"]  # bench/run.py checks bench/embench's exact entries
 
 # tests/workflow_check.py reads .github/workflows (the pinned container
 # blocks of ci.yml and nightly.yml, and more) and run.sh whole: everything

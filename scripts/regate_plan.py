@@ -114,12 +114,14 @@ What counts as a changed input of an entry:
 """
 
 import ast
+import collections
 import json
 import os
 import posixpath
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -373,7 +375,14 @@ def manifests(repo, revs, override, lenient=()):
     """The manifest versions to use: the file OVERRIDE, or the manifest at
     each of REVS that has one, each checked against run.sh at its revision
     (not one of LENIENT: the merge's, whose areas `plan` checks itself)."""
+    for r in revs:  # both metadata files, at every revision named: never a link (Repo.show)
+        for f in (RUNSH, MANIFEST):
+            e = repo.tree(r).get(f)
+            if e is not None and e[0] == "120000":
+                raise PlanError(f"{f} is a symbolic link at {r[:12]}: the planner reads it as a file (the repository has no link)")
     if override:
+        if os.path.islink(override):
+            raise PlanError(f"{override} is a symbolic link: give the file itself")
         try:
             with open(override, "rb") as f:
                 s = f.read().decode("utf-8")
@@ -526,13 +535,14 @@ def header(s, i=0, lean=True):
         m = re.compile(r"import(?=\s|/-|--)").match(s, i)
         if not m:
             return out, i
+        at = i
         i = skip_trivia(s, m.end())
         m = re.compile(r"all(?=\s|/-|--)").match(s, i)
         if m:
             i = skip_trivia(s, m.end())
         m = NAME.match(s, i)
         if not m and not lean and i < len(s) and not (s[i].isalpha() or s[i] in "_«"):
-            return out, i  # in a script's text, no name can start here (`import (`, prose): the header ends
+            return out, at  # in a script's text, no name can start here (`import (`, prose): the header ends before it
         if not m or not re.compile(r"\s|/-|--|,|\Z").match(s, m.end()):
             return None, i
         out.append(name_parts(m.group(0)))
@@ -598,16 +608,23 @@ def modules_of(p, dirs):
     return [(p[len(d) + 1:] if d else p)[:-5].replace("/", ".") for d in dirs if d == "" or p.startswith(d + "/")]
 
 
+def target_name(x):
+    """A target's name or a reference to one, as Lake decodes it (`«Alias»`
+    is Alias); X itself if this cannot read it as a name."""
+    return module_name(x) or x if isinstance(x, str) else x
+
+
 def target_roots(lf):
-    """{target name: root modules} of lakefile.toml's executables and libraries."""
+    """{target name: root modules} of lakefile.toml's executables and
+    libraries, names as Lake decodes them (target_name)."""
     out = {}
     for t in targets_of(lf, "lean_exe"):
         if isinstance(t.get("name"), str):
-            out[t["name"]] = [module_name(t.get("root", t["name"]))]
+            out[target_name(t["name"])] = [module_name(t.get("root", t["name"]))]
     for t in targets_of(lf, "lean_lib"):
         if isinstance(t.get("name"), str):
             rs = t.get("roots", [t["name"]])
-            out[t["name"]] = [module_name(x) for x in rs] if isinstance(rs, list) else [None]
+            out[target_name(t["name"])] = [module_name(x) for x in rs] if isinstance(rs, list) else [None]
     return out  # a root this cannot read is None: its users take every module
 
 
@@ -674,7 +691,7 @@ class Graph:
 EMBEDDED_IMPORT = re.compile(r"^[ \t]*(?:module|(?:(?:public|meta|private)[ \t]+)*import)\b", re.M)
 IMPORT_WORD = re.compile(r"\bimport[ \t]+(?:all[ \t]+)?(" + NAME.pattern + ")", re.U)
 MODULE_WORD = re.compile(r"(?<![\w.])[A-Z][\w']*(?:\.[\w']+)+")
-LEAN_PATH = re.compile(r"""["']([^"'\n]*\.lean)["']|([\w./-]+\.lean)\b""")
+LEAN_PATH = re.compile(r"""["']([^"'\n]*\.lean)["']|([\w./-]+\.lean)(?![\w-])""")
 # The unit tests of the tools (tests/*_test.py, tests/workflow_check.py)
 # are run by the scripts, tracker and workflows areas: scripts and tracker
 # take every Lean file, and workflow_check.py builds and imports no Lean
@@ -700,20 +717,51 @@ RUN_SCRIPT = re.compile(r"""(?:(?:bash|sh|python3?|py|exec)[ \t]+(?:-\S+[ \t]+)*
 # Each hit must be text the scanner classified (its spans), or match an
 # allowlist entry (with its reason); any other hit fails the self-test.
 # (A hyphen joins a word: lean-cc, lake-nogc are other names, not lean or lake.)
-CRUDE = re.compile(r"(?<![\w-])(?:lake|lean)(?![\w-])|\.lean\b|\bimport\b|LEAN_PATH")
-CRUDE_ALLOW = [
-    (re.compile(r"\.lake\b"), "Lake's build directory, by name: what reads it is classified where it runs"),
-    (re.compile(r"\.lean-cc-"), "the prefix of lean-cc's scratch directories, not a Lean file"),
-    (re.compile(r"#import <"), "a C preprocessor directive written to a C file"),
-    (re.compile(r"\\\.lean\b"), "a regular expression (an escaped dot) over text naming a file, not a path read"),
-    (re.compile(r"-u LEAN_PATH\b"), "env -u: the variable unset, for Lake's own"),
-    (re.compile(r"\bimport(?=[,\"'])"), "the word import ending a quoted string or before a comma: no module follows it"),
-    (re.compile(r"\blean\.h\b"), "Lean's C header, named in C text"),
-    (re.compile(r'"\$2\.sh"'), "tests/driver/flags.sh's readelf listing, a data file named $2.sh"),
-    (re.compile(r'cp "\$plt/repo/"\*\.sh'), "the pipefail lint's fixture scripts copied: data"),
+CRUDE = re.compile(r"(?<![\w-])(?:lake|lean|LAKE)(?![\w-])|\.lean\b|\bimport\b|LEAN_PATH")
+CRUDE_ALLOW = [  # (the script it applies to, or None for any; the text; the reason)
+    (None, re.compile(r"\.lake\b"), "Lake's build directory, by name: what reads it is classified where it runs"),
+    (None, re.compile(r"\.lean-cc-"), "the prefix of lean-cc's scratch directories, not a Lean file"),
+    (None, re.compile(r"#import <"), "a C preprocessor directive written to a C file"),
+    (None, re.compile(r"\bimport(?=[,\"'])"), "the word import ending a quoted string or before a comma: no module follows it"),
+    (None, re.compile(r"\blean\.h\b"), "Lean's C header, named in C text"),
+    (RUNSH, re.compile(r"-u LEAN_PATH\b"), "lake_run's env -u: the variable unset, for Lake's own"),
+    ("tests/driver/flags.sh", re.compile(r'"\$2\.sh"'), "flags.sh's readelf listing, a data file named $2.sh"),
+    (RUNSH, re.compile(r'cp "\$plt/repo/"\*\.sh'), "the pipefail lint's fixture scripts copied: data"),
 ]
 # A script named through a variable or a glob: a crude hit too.
 VAR_SCRIPT = re.compile(r"(?:[*?}\]]|\$\{?\w+\}?)\.(?:sh|py)\b")
+
+
+TOOL_AREAS = {"scripts", "tracker", "theorems", "pipefail"}
+# The areas whose manifest entries take every file (no closure, nothing
+# excluded but the documents): their blocks of tests/run.sh run only when
+# they run, so closure_auto (every other area's) does not read them. The
+# self-test checks the entries.
+FULL_AREAS = {"scripts", "tracker", "theorems"}
+
+
+def area_blocks(t, areas):
+    """The spans of tests/run.sh's blocks (`if area ...; then` to its `fi`
+    at the start of a line) whose areas are all AREAS."""
+    out = []
+    for m in re.finditer(r"^if area [^\n]*\n(?:.*\n)*?fi\b", t, re.M):
+        names = set(re.findall(r"\barea ([a-z-]+)", t[m.start():t.find("\n", m.start())]))
+        if names and names <= areas:
+            out.append(m.span())
+    return out
+
+
+def tool_blocks(t):
+    """The blocks that may run scripts/ tools (RUNSH_TOOLS)."""
+    return area_blocks(t, TOOL_AREAS)
+
+
+def runsh_scanned(t):
+    """tests/run.sh's text as closure_auto reads it: FULL_AREAS' blocks
+    blanked (lengths kept)."""
+    for a, b in area_blocks(t, FULL_AREAS):
+        t = t[:a] + re.sub(r"[^\n]", " ", t[a:b]) + t[b:]
+    return t
 
 
 def var_script_spans(p, t):
@@ -732,7 +780,8 @@ def var_script_spans(p, t):
             a -= 1
         x = t[a:m.end()].replace('"', "")
         x = re.sub(r"^\$\{?root\}?/", "", x)
-        if (x.startswith("tests/") and not x.startswith("tests/cerberus/")) or (p == RUNSH and x.startswith("scripts/")) \
+        if (x.startswith("tests/") and not x.startswith("tests/cerberus/")) \
+                or (p == RUNSH and x.startswith("scripts/") and any(u <= a < v for u, v in tool_blocks(t))) \
                 or (here and re.match(r"\$\{?here\}?/[^/]*\Z", x)):
             out.append((a, m.end()))
         elif ok and code[m.start()] == "q":
@@ -740,7 +789,7 @@ def var_script_spans(p, t):
             if head and head[0] in MESSAGE_CMDS:
                 out.append((a, m.end()))  # named in a message
     return out
-PY_HEREDOC = re.compile(r"\bpython3?\b[^\n]*?\s-(?:\s[^\n]*)?<<-?[ \t]*(['\"])(\w+)\1[^\n]*\n(.*?)\n[ \t]*\2\n", re.S)
+PY_HEREDOC = re.compile(r"\bpython3?\b(?:[^\n]|\\\n)*?\s-(?:\s(?:[^\n]|\\\n)*?)?<<-?[ \t]*(['\"])(\w+)\1[^\n]*\n(.*?)\n[ \t]*\2\n", re.S)
 EXEC_HEADS = {"bash", "sh", "eval", "xargs", "command", "sudo", "nohup", "parallel", "find", "watch", "ssh", "script", "source", "."}
 LEAN_WORD = re.compile(r"(?<![\w-])lean(?![\w-])")
 
@@ -793,7 +842,9 @@ def lean_word_spans(p, t):
             out.append(m.span())  # an assignment's value
             continue
         j, head = seg_head(t2, code, i, w0)
-        if head and not (head[0] == "timeout" and len(head) == 2):
+        lake_env = len(head) == 1 and re.fullmatch(r"(?:\S*/)?lake|\$\{?lake\}?|\$\{?LAKE\}?|q+", head[0]) and \
+            LAKE_WORD.search(t2[j:w0])  # lake env lean, lake lean: lean is the command run
+        if head and not (head[0] == "timeout" and len(head) == 2) and not lake_env:
             runs_args = head[0] in EXEC_HEADS or posixpath.basename(head[0]) in EXEC_HEADS
             if head[0] == "find":
                 runs_args = bool(re.search(r"\s-(?:exec|execdir|ok|okdir)\b", t2[j:le]))
@@ -866,28 +917,42 @@ def resolve_mention(x, tree):
 
 
 def unclassified_hits(repo, graph, helpers):
-    """The crude detector's hits in the scripts closure_auto reads that
-    neither the scanner classified nor CRUDE_ALLOW admits: [(rev, path,
-    line number, hit, line)]. HELPERS are the script names (basenames)
-    whose mention is a hit too."""
+    """The crude detector: (hits, used, others). HITS are its hits in the
+    scripts closure_auto reads that neither the scanner classified nor
+    CRUDE_ALLOW admits: [(rev, path, line number, hit, line)], and each
+    helper edge auto_roots skipped other than tests/run.sh's to a tool's
+    unit test. USED are the CRUDE_ALLOW reasons that admitted a hit.
+    OTHERS are the other tracked scripts and workflows, each with why
+    closure_auto does not read it. HELPERS are the script names
+    (basenames) whose mention is a hit too."""
     trace = {}
     auto_roots(repo, graph, trace)
+    skipped = trace.pop("skipped", [])
     hit_rx = re.compile(CRUDE.pattern + "|" + VAR_SCRIPT.pattern + ("|" + "|".join(r"(?<![\w.-])" + re.escape(h) + r"(?![\w-])"
                                                          for h in sorted(helpers)) if helpers else ""))
     mods = set(graph.files)
-    out = []
+    out, used = [], set()
+    for r, p, f in skipped:
+        if not (p == RUNSH and re.fullmatch(r"tests/(?:[^/]*_test|workflow_check)\.py", f)):
+            out.append((r, p, 0, f, f"followed no further: {f} (SCRIPT_FILE excludes it)"))
     for (r, p), spans in sorted(trace.items()):
         t = repo.show(r, p) or ""
+        if p == RUNSH:
+            spans = list(spans) + area_blocks(t, FULL_AREAS)  # read by no closure (FULL_AREAS)
+            t = runsh_scanned(t)
+        tree = repo.tree(r)
+        allf = {f for f in tree if f.endswith(".lean")}
         sp = list(spans) + comment_spans(p, t)
         for m in EMBEDDED_IMPORT.finditer(t):
             try:
-                _, end = header(t, m.start(), lean=False)
+                imps, end = header(t, m.start(), lean=False)
             except ScanError:
-                end = m.end()
-            sp.append((m.start(), max(end, m.end())))
+                imps, end = None, m.start()
+            if imps is not None and end > m.start():
+                sp.append((m.start(), end))  # the header as far as it was read
         sp += [m.span() for m in IMPORT_WORD.finditer(t)]
         sp += [m.span() for m in MODULE_WORD.finditer(t) if m.group(0) in mods]
-        sp += [m.span() for m in LEAN_PATH.finditer(t)]
+        sp += [span for span, _, kind in lean_paths(p, t, tree, allf) if kind is not None]
         sp += [span for span, _ in script_mentions(t, helpers, [])]  # followed, or excluded with a reason
         sp += lean_word_spans(p, t) + var_script_spans(p, t)
         if not p.endswith(".py"):  # a Python program in a quoted here-document: read as Python
@@ -902,10 +967,23 @@ def unclassified_hits(repo, graph, helpers):
             ls = t.rfind("\n", 0, a) + 1
             le = t.find("\n", a)
             line = t[ls:le if le >= 0 else len(t)]
-            if any(x.start() <= a - ls and b - ls <= x.end() for rx, _ in CRUDE_ALLOW for x in rx.finditer(line)):
+            why = next((why for q, rx, why in CRUDE_ALLOW if q in (None, p)
+                        for x in rx.finditer(line) if x.start() <= a - ls and b - ls <= x.end()), None)
+            if why is not None:
+                used.add(why)
                 continue
             out.append((r, p, t.count("\n", 0, a) + 1, m.group(0), line.strip()))
-    return out
+    others = {}
+    scanned = {p for _, p in trace}
+    for r in graph.revs:
+        for f in repo.tree(r):
+            if f in scanned or f in others or not (f.endswith((".sh", ".py")) or f.startswith(".github/workflows/")):
+                continue
+            others[f] = ("a workflow: CI runs it, no area does" if f.startswith(".github/") else
+                         "excluded (SCRIPT_FILE): a tool's unit test, or tests/cerberus/" if f.startswith("tests/") else
+                         "mentioned by no script closure_auto reads (tests/run.sh's scripts/ tools: RUNSH_TOOLS)")
+    return out, used, others
+
 
 
 def lake_argv(words):
@@ -1049,7 +1127,11 @@ def lake_uses_sh(path, t, spans=None):
         if r is None:
             return None
         uses.append(r)
-        spans.append((j, k))
+        if r[0] == "none":  # lake env CMD, lake lean FILE: only lake and its subcommand; what it runs is read apart
+            sub = re.match(r"(?:\s+(?:-[dfR]\s+\S+|-\S+))*\s+\S+", t[m.end():k])
+            spans.append((j, m.end() + (sub.end() if sub else 0)))
+        else:
+            spans.append((j, k))
     return uses, runs
 
 
@@ -1067,8 +1149,11 @@ PROC_CALLS = {"run", "Popen", "call", "check_call", "check_output", "getoutput",
 
 
 def py_lines(t, node):
-    """The (start, end) offsets in T of the lines NODE spans."""
+    """The (start, end) offsets in T of NODE (its lines, where Python, 3.7,
+    gives no end column: the detector's check needs 3.8)."""
     offs = [0] + [i + 1 for i, c in enumerate(t) if c == "\n"] + [len(t) + 1]
+    if getattr(node, "end_col_offset", None) is not None:
+        return offs[node.lineno - 1] + node.col_offset, offs[node.end_lineno - 1] + node.end_col_offset
     a, b = node.lineno, getattr(node, "end_lineno", None) or node.lineno
     return offs[a - 1], offs[min(b, len(offs) - 1)] - 1
 
@@ -1123,7 +1208,7 @@ def lake_uses_py(t, spans=None):
         if not (argv and isinstance(up, (ast.Assign, ast.AnnAssign))):
             spans.append(py_lines(t, node))  # a string naming lake that no process takes, not bound as a command: data
     for node in ast.walk(tree):
-        if _const(node) is None or id(node) in vec:
+        if (_const(node) is None and not isinstance(node, ast.JoinedStr)) or id(node) in vec:
             continue
         up, argv = parent.get(id(node)), True
         while up is not None and not isinstance(up, ast.Call) and not isinstance(up, ast.stmt):
@@ -1134,6 +1219,90 @@ def lake_uses_py(t, spans=None):
         if name not in PROC_CALLS and not (argv and isinstance(up, (ast.Assign, ast.AnnAssign))):
             spans.append(py_lines(t, node))  # a string no process call takes, not bound as a command: data
     return uses, []
+
+
+# Variables the scanner knows hold scratch paths though no assignment
+# shows it: (script, variable, reason).
+SCRATCH_PARAMS = [("tests/run.sh", "lk", "lake_fixture's parameter: the lake area's scratch package, under $out")]
+
+
+def scratch_vars(p, t, tree):
+    """The variables of script P (text T) that hold scratch paths: every
+    assignment of each is a mktemp, or a path under another one or under
+    $root/tests/out (untracked: the harness's own output), or SCRATCH_PARAMS
+    names it."""
+    assigns = {}
+    for m in re.finditer(r"^[ \t]*(?:local[ \t]+|export[ \t]+)?(\w+)=(\S*)", t, re.M):
+        assigns.setdefault(m.group(1), []).append(m.group(2).strip('"\''))
+    out_tracked = any(f.startswith("tests/out/") for f in tree)
+    known = {v for q, v, _ in SCRATCH_PARAMS if q == p}
+    changed = True
+    while changed:
+        changed = False
+        for v, vals in assigns.items():
+            if v in known:
+                continue
+
+            def scratch(x):
+                if x.startswith("$(mktemp"):
+                    return True
+                m = re.match(r"\$\{?(\w+)\}?(?:/|\Z)", x)
+                if m and m.group(1) in known:
+                    return True
+                return not out_tracked and re.match(r"\$\{?root\}?/tests/out(?:/|\Z)", x) is not None
+            if all(scratch(x) for x in vals):
+                known.add(v)
+                changed = True
+    return known
+
+
+def lean_paths(p, t, tree, allf):
+    """Each .lean path script P (text T) names: (span, files, kind), kind
+    "file" (FILES: what it resolves to: exactly, else the files it ends,
+    else those with its basename), "scratch" (under a scratch variable, or
+    a name the script writes itself) or None (this cannot tell: closure_auto
+    takes every module, and the crude detector does not credit it)."""
+    sv = scratch_vars(p, t, tree)
+    here = posixpath.dirname(p) if re.search(r'^[ \t]*here=\$\((?:cd "?)?\$\(dirname "\$0"\)', t, re.M) else None
+    out = []
+    for m in LEAN_PATH.finditer(t):
+        n = m.group(1) or m.group(2)
+        span = m.span(1) if m.group(1) is not None else m.span(2)
+        pre = re.match(r"(?:\$\{?\w+\}?/)*", n).group(0)
+        vs = re.findall(r"\$\{?(\w+)\}?/", pre)
+        rest = n[len(pre):]
+        if posixpath.basename(rest) == ".lean":
+            out.append((span, set(), "scratch"))  # the suffix alone (f.endswith(".lean")): no file
+            continue
+        if re.search(r"\s", rest) and m.group(1) is not None:
+            last = re.search(r"[\w./-]+\.lean\Z", rest)  # a message ending in a name: the name
+            if last and not any(f == rest or f.endswith("/" + rest) for f in allf):
+                span, rest, pre, vs = (span[0] + last.start(), span[1]), last.group(0), "", []
+        if vs and vs[0] in sv:
+            out.append((span, set(), "scratch"))
+            continue
+        if vs and vs[0] == "here" and here is not None and len(vs) == 1:
+            rest = posixpath.join(here, rest)
+        elif vs and vs[0] not in ("root",):
+            out.append((span, set(), None))
+            continue
+        if re.search(r"\$|`|\{", rest):  # a substitution in the name: every tracked file it can be
+            wild = re.compile(r"(?:\A|.*/)" + "".join("[^/]*" if part.startswith(("$", "`", "{")) else re.escape(part)
+                                                      for part in re.split(r"(\$\{?\w+\}?|\$\([^)]*\)|`[^`]*`|\{[^}]*\})", rest)
+                                                      if part) + r"\Z")
+            hit = {f for f in allf if wild.match(f)}
+            out.append((span, hit, "file" if hit else None))
+            continue
+        rest = posixpath.normpath(rest)
+        hit = {f for f in allf if f == rest or f.endswith("/" + rest)} or {
+            f for f in allf if posixpath.basename(f) == posixpath.basename(rest)}
+        if hit:
+            out.append((span, hit, "file"))
+        elif re.search(r">[ \t]*[\"']?(?:\./)?" + re.escape(posixpath.basename(rest)) + r"\b", t):
+            out.append((span, set(), "scratch"))  # a file the script writes itself
+        else:
+            out.append((span, set(), None))
+    return out
 
 
 def auto_roots(repo, graph, trace=None):
@@ -1160,12 +1329,13 @@ def auto_roots(repo, graph, trace=None):
     roots, named = set(), set()
     mods = set(graph.files)
     for r, lf in zip(graph.revs, graph.lake):
+        allf = {f for f in repo.tree(r) if f.endswith(".lean")}
         targets = target_roots(lf)
-        globbed = {t.get("name") for t in targets_of(lf, "lean_lib") if "globs" in t}
+        globbed = {target_name(t.get("name")) for t in targets_of(lf, "lean_lib") if "globs" in t}
         defaults = lf.get("defaultTargets") if lf is not None else None
         if isinstance(defaults, list) and all(isinstance(d, str) for d in defaults):
             bare = set()
-            for d in defaults:
+            for d in map(target_name, defaults):
                 if d in globbed or (d not in targets and d not in mods):
                     bare = set(mods)
                     break
@@ -1188,6 +1358,8 @@ def auto_roots(repo, graph, trace=None):
         while queue:
             p = queue.pop()
             t = repo.show(r, p) or ""
+            if p == RUNSH:
+                t = runsh_scanned(t)
             sp = [] if trace is None else trace.setdefault((r, p), [])
             got = lake_uses_py(t, sp) if p.endswith(".py") else lake_uses_sh(p, t, sp)
             if got is None:
@@ -1199,13 +1371,14 @@ def auto_roots(repo, graph, trace=None):
                     roots |= bare
                 for w in words:
                     if kind == "exe":
+                        w = target_name(w)
                         roots |= set(targets[w]) if w in targets else mods
                         continue
                     if w.startswith("+"):  # a module, whatever target has its name
-                        w = w[1:].split(":")[0]
+                        w = target_name(w[1:].split(":")[0])
                         roots |= {w} if w in mods else mods
                         continue
-                    w = w.split(":")[0]
+                    w = target_name(w.split(":")[0])
                     if w in globbed:
                         roots |= mods
                     elif w in targets:
@@ -1223,6 +1396,8 @@ def auto_roots(repo, graph, trace=None):
                     if p == RUNSH and f.startswith("scripts/"):
                         continue  # the scripts, tracker, theorems and pipefail blocks' tools (RUNSH_TOOLS)
                     if f.startswith("tests/") and not SCRIPT_FILE.match(f):
+                        if trace is not None:
+                            trace.setdefault("skipped", []).append((r, p, f))
                         continue  # a tool's unit test, or tests/cerberus/ (SCRIPT_FILE)
                     if f not in seen:
                         seen.add(f)
@@ -1235,17 +1410,12 @@ def auto_roots(repo, graph, trace=None):
                 roots |= mods if imps is None else set(imps)
             roots.update(w for w in MODULE_WORD.findall(t) if w in mods)
             roots.update(name_parts(w) for w in IMPORT_WORD.findall(t))  # a header written by printf, say
-            named.update(a or b for a, b in LEAN_PATH.findall(t))
-    files = set()
-    if named:
-        allf = graph.everything()
-        for n in named:
-            pre = re.match(r"(?:\$\{?\w+\}?/)*", n).group(0)
-            if pre not in ("", "$root/", "${root}/"):
-                continue  # under another directory ($work/Main.lean): a scratch file
-            n = posixpath.normpath(n[len(pre):])
-            hit = {f for f in allf if f == n or f.endswith("/" + n)}
-            files |= hit or {f for f in allf if posixpath.basename(f) == posixpath.basename(n)}
+            for _, hit, kind in lean_paths(p, t, tree, allf):
+                if kind is None:
+                    roots |= mods  # a .lean path this cannot resolve
+                named |= hit
+    files = set(named)
+    if files:
         for r in graph.revs:
             tree = repo.tree(r)
             ent = [tree[f][1] for f in files if f in tree]
@@ -1453,12 +1623,12 @@ class Side:
             roots, files = {module_name(x) for x in e.get("closure", [])}, set()
             for r, lf in zip(self.graph.revs, self.graph.lake):
                 targets = target_roots(lf)
-                globbed = {t.get("name") for t in targets_of(lf, "lean_lib") if "globs" in t}
+                globbed = {target_name(t.get("name")) for t in targets_of(lf, "lean_lib") if "globs" in t}
                 for lst in e.get("closure_lists", []):
                     for l in (self.repo.show(r, lst) or "").splitlines():
                         l = l.strip()
                         if l and not l.startswith("#"):
-                            w = l.split()[0]
+                            w = target_name(l.split()[0])
                             roots.add(module_name(w))  # a module, and what `lake build W` builds if W names a target
                             roots |= set(self.graph.files) if w in globbed or lf is None else set(targets.get(w, []))
                 for p, (mode, o) in self.repo.tree(r).items():
@@ -1680,14 +1850,31 @@ def selftest():
         hd = rp.rev("HEAD")
         tr = rp.tree(hd)
         helpers = {posixpath.basename(f) for f in tr if f.endswith((".sh", ".py"))}
-        hits = unclassified_hits(rp, Graph(rp, [hd]), helpers)
-        texts = [rp.show(hd, f) or "" for f in tr if f.endswith((".sh", ".py"))]
-        dead = [why for rx, why in CRUDE_ALLOW if not any(rx.search(x) for x in texts)]
-        dead += [why for q, rx, why in MENTION_ALLOW if q not in tr or not rx.search(rp.show(hd, q) or "")]
-        check("crude detector: every lake, lean, .lean, import, LEAN_PATH and script-name hit in the scripts closure_auto "
-              "reads (this repository's HEAD) is classified by the scanner or allowlisted, and every allowlist entry is used"
-              + ("".join(f"; {p}:{n}: {h}" for _, p, n, h, _ in hits[:8]) + ("; dead: " + ", ".join(dead) if dead else "")),
-              not hits and not dead)
+        hits, used, others = unclassified_hits(rp, Graph(rp, [hd]), helpers)
+        dead = [why for _, _, why in CRUDE_ALLOW if why not in used]
+        for q, rx, why in MENTION_ALLOW:
+            qt = rp.show(hd, q) or ""
+            if not any(script_mentions(qt[a:b], helpers, []) for a, b in (m.span() for m in rx.finditer(qt))):
+                dead.append(why)
+        if sys.version_info < (3, 8):
+            check("crude detector: needs Python 3.8's node positions (skipped here)", True)
+        else:
+            check(f"crude detector: every lake, LAKE, lean, .lean, import, LEAN_PATH and script-name hit in the scripts "
+                  f"closure_auto reads (this repository's HEAD) is classified by the scanner or admitted by an allowlist "
+                  f"entry, every entry admits one, and each other tracked script has its reason ({len(others)}: "
+                  + ", ".join(f"{n} {w.split(':')[0]}" for w, n in sorted(collections.Counter(others.values()).items())) + ")"
+                  + "".join(f"; {p}:{n}: {h}" for _, p, n, h, _ in hits[:8]) + ("; dead: " + ", ".join(dead) if dead else ""),
+                  not hits and not dead)
+        # FULL_AREAS' blocks are not read by closure_auto: their entries take every file.
+        man_now = load_manifest(rp.show(hd, MANIFEST) or "", MANIFEST)
+        notfull = [a for a in sorted(FULL_AREAS) if a not in man_now["area"] or man_now["area"][a].get("paths") != ["**"]
+                   or any(man_now["area"][a].get(k) for k in CLOSURE_KEYS)
+                   or not set(man_now["area"][a].get("exclude", [])) <= {"*.md", "docs/**/*.md"}]
+        check("closure_auto: FULL_AREAS' (" + ", ".join(sorted(FULL_AREAS)) + ") entries take every file but the documents, "
+              "so their blocks of tests/run.sh need no closure" + (f": not {notfull}" if notfull else ""), not notfull)
+        bench_lp = man_now["area"].get("bench", {}).get("lean_paths", [])
+        check("manifest: bench's lean_paths take bench/embench's Lean entries (bench/run.py checks them)",
+              any(glob_re(g).match("bench/embench/Probe.lean") for g in bench_lp))
     except (PlanError, OSError) as e:
         check(f"crude detector: this repository: {e}", False)
     # closure_auto does not follow tests/run.sh into scripts/ (RUNSH_TOOLS):
@@ -1743,8 +1930,9 @@ def selftest():
                      "public import G\nimport all H\nimport\n  I.J\nimport «K».L\nimport M /- x\ny -/\nimport N\n\ndef f := 1\n"
                      "/-- a docstring's\nimport Z -/\ndef g := 2\n") == ["A.B", "E", "G", "H", "I.J", "K.L", "M", "N"])
     check("imports: in a Lean file, an operand this cannot read as a name (`import ℘`) makes the header unknown; in a "
-          "script's text, prose after import ends it", imports_of("import ℘\n") is None
-          and imports_of("import (\n") is None and header("import (x)\n", lean=False) == ([], 7))
+          "script's text, prose after import ends it before the import", imports_of("import ℘\n") is None
+          and imports_of("import (\n") is None and header("import (x)\n", lean=False) == ([], 0)
+          and header("import A\nimport ℘\n", lean=False) == (["A"], 9))
     check("names: a root or list word is read as Lake decodes it (`«Solo»` is Solo); one this cannot read is None",
           target_roots({"lean_lib": [{"name": "S", "roots": ["«Solo»", "A.«b c»"]}], "lean_exe": [{"name": "e", "root": "℘"}]})
           == {"S": ["Solo", "A.b c"], "e": [None]} and module_name("«Solo»") == "Solo")
@@ -1792,9 +1980,15 @@ def selftest():
         with open(os.path.join(ROOT, RUNSH), encoding="utf-8") as f:
             rtext = f.read()
         mark = "# For this script's self-test (the scripts area): print the areas `area`"
-        for label, line in (("an area it does not list", "x=$(area no-such-area && echo y)"),
-                            ("two listed names in one argument", 'x=$(area "fixtures separate-link" && echo y)')):
+        for label, line, decl, ign in (
+                ("an area it does not list", "x=$(area no-such-area && echo y)", None, False),
+                ("two listed names in one argument", 'x=$(area "fixtures separate-link" && echo y)', None, False),
+                ("an area it does not list, with SIGTERM ignored on entry", "x=$(area no-such-area && echo y)", None, True),
+                ("a listed name, when an area_list entry has two names", "x=$(area fixtures && echo y)",
+                 '  "fixtures driver: x"\n', False)):
             probe = rtext.replace(mark, line + '\necho "ran on"\n' + mark, 1)
+            if decl:
+                probe = probe.replace("area_list=(\n", "area_list=(\n" + decl, 1)
             d = os.path.abspath(tempfile.mkdtemp(prefix="regate-plan-guard-", dir=os.environ.get("TMPDIR") or None))
             try:
                 os.mkdir(os.path.join(d, "tests"))
@@ -1802,11 +1996,13 @@ def selftest():
                     f.write(probe)
                 r = subprocess.run(["bash", os.path.join(d, RUNSH), "--selftest-areas", "--only", "scripts"], cwd=d,
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
-                                   env=dict(os.environ, VCC_RUN_SH_SELFTEST="1"))
+                                   env=dict(os.environ, VCC_RUN_SH_SELFTEST="1"),
+                                   preexec_fn=(lambda: signal.signal(signal.SIGTERM, signal.SIG_IGN)) if ign else None)
             finally:
                 shutil.rmtree(d, ignore_errors=True)
-            check(f"run.sh: this repository's runner stops the run at a guard (in a substitution) naming {label}",
-                  mark in rtext and r.returncode != 0 and b"ran on" not in r.stdout and b"not in area_list" in r.stderr)
+            why = b"does not start with one name" if decl else b"not in area_list"
+            check(f"run.sh: this repository's runner stops the run at {'its start' if decl else 'a guard (in a substitution)'} "
+                  f"naming {label}", mark in rtext and r.returncode != 0 and b"ran on" not in r.stdout and why in r.stderr)
     except (OSError, subprocess.SubprocessError) as e:
         check(f"run.sh: the unlisted-guard probe: {e}", False)
     try:
@@ -2061,6 +2257,10 @@ def selftest_repo(scratch, check):
     # closure_auto, one way in at a time
     h_w = branch("h-w", {"Tool/W.lean": "def w := 2\n"})
     m_alias = branch("m-alias", {"tests/tool.sh": "lake build Alias\n"})
+    m_galias = branch("m-galias", {"tests/tool.sh": "lake build \u00abAlias\u00bb\n"})
+    pcheck("plan: closure_auto reads a guillemet target name (`\u00abAlias\u00bb` is Alias)",
+           plan(branch("h-w", {"Tool/W.lean": "def w := 2\n"}), m_galias)["areas"] == "driver"
+           and plan(branch("h-x2", {"Tool/X.lean": "def x := 2\n"}), m_galias)["areas"] == "none")
     pcheck("plan: closure_auto follows a `lake build` of a target to its roots (driver); closure does not (intake)",
           plan(h_w, m_alias)["areas"] == "driver")
     h_tx = branch("h-tx", {"Tool/X.lean": "def x := 2\n"})
@@ -2137,9 +2337,12 @@ def selftest_repo(scratch, check):
     for k, body in enumerate(("cat <<EOF\nimport all Solo\nEOF\n", "printf 'import \u00abSolo\u00bb\\n' > t.lean\n")):
         pcheck(f"plan: closure_auto reads {('`import all M`', 'a guillemet name')[k]}",
                plan(h_solo, branch(f"m-imp{k}", {"tests/tool.sh": body}))["areas"] == "driver")
-    m_dots = branch("m-dots", {"tests/tool.sh": 'lake env lean "$root/tests/../Tool/U.lean"\nlake env lean "$work/U.lean"\n'})
-    pcheck("plan: closure_auto resolves a quoted path's dot segments, and skips a scratch file under another variable",
+    m_dots = branch("m-dots", {"tests/tool.sh": 'work=$(mktemp -d)\nlake env lean "$root/tests/../Tool/U.lean"\nlake env lean "$work/U.lean"\n'})
+    pcheck("plan: closure_auto resolves a quoted path's dot segments, and skips a scratch file under a mktemp variable",
            plan(h_u, m_dots)["areas"] == "driver" and plan(h_solo, m_dots)["areas"] == "none")
+    m_repo = branch("m-repo", {"tests/tool.sh": 'repo=$PWD\nlean --run "$repo/Xtra.lean"\n'})
+    pcheck("plan: closure_auto widens for a .lean path under a variable it cannot read (`repo=$PWD`)",
+           plan(h_solo, m_repo)["areas"] == "driver")
     m_help = branch("m-help", {"tests/tool.sh": 'bash "$root/bench/helper.sh"\n', "bench/helper.sh": "lake build Xtra\n"})
     pcheck("plan: closure_auto follows a test script into a helper outside tests/",
            plan(h_tx, m_help)["areas"] == "driver" and plan(h_solo, m_help)["areas"] == "none")
@@ -2157,20 +2360,31 @@ def selftest_repo(scratch, check):
     m_rl = branch("m-rl", {"tests/run-real.sh": PLANT_RUNSH, RUNSH: ("link", "run-real.sh")})
     m_ml = branch("m-ml", {"tests/m-real.toml": PLANT_MANIFEST, MANIFEST: ("link", "m-real.toml")})
     check("plan: tests/run.sh or tests/area-inputs.toml as a symbolic link is an error, not its target's name read as text",
-          raises(lambda: plan(h_solo, m_rl)) and raises(lambda: plan(h_solo, m_ml, manifest=None)))
+          raises(lambda: plan(h_solo, m_rl)) and raises(lambda: plan(h_solo, m_ml, manifest=None))
+          and raises(lambda: plan(h_solo, m_ml)))
     # The crude detector's controls: each new form below is a hit the
     # scanner does not classify (red); the clean script has none (green).
     def crude(files):
         rv = branch("m-crude", files)
         tr = repo.tree(rv)
         helpers = {posixpath.basename(f) for f in tr if f.endswith((".sh", ".py"))}
-        return [h for h in unclassified_hits(repo, Graph(repo, [rv]), helpers) if h[1] in files]
+        return [h for h in unclassified_hits(repo, Graph(repo, [rv]), helpers)[0] if h[1] in files]
     red = {"lean on a variable": 'lean "$f"\n', "an import of a variable": "printf 'import %s\\n' \"$m\" > t.lean\n",
            "a script named by a variable outside tests/": 'bash "$root/bench/$x.sh"\n',
-           "lake in a here-document's Python": "python3 - <<'EOF'\nimport subprocess\ncmd = 'lake build Xtra'\nsubprocess.run(cmd, shell=True)\nEOF\n"}
+           "lake in a here-document's Python": "python3 - <<'EOF'\nimport subprocess\ncmd = 'lake build Xtra'\nsubprocess.run(cmd, shell=True)\nEOF\n",
+           "$LAKE on a variable target": '"$LAKE" build "$t"\n', "lake env lean on a variable": 'lake env lean "$file"\n',
+           "an embedded import this cannot read": "printf 'import \u2118\\n' > t.lean\n",
+           "a script named by a positional parameter": 'exec "$2.sh"\n'}
     missed = [k for k, body in red.items() if not crude({"tests/tool.sh": body})]
     missed += ["a lake command string bound to a name (Python)"] if not crude(
         {"tests/tool.py": "import subprocess\ncmd = 'lake build Xtra'\nsubprocess.run(cmd, shell=True)\n"}) else []
+    missed += ["Python statements on one line"] if not crude(
+        {"tests/tool.py": "import subprocess; cmd = 'lake build Xtra'; subprocess.run(cmd, shell=True)\n"}) else []
+    missed += ["a scripts/ path under a variable in a non-tool block of tests/run.sh"] if not crude(
+        {RUNSH: PLANT_RUNSH.replace("echo driver 1", 'python3 "$root/scripts/$x.py"')}) else []
+    missed += ["a chain into tests/cerberus through bench/"] if not crude(
+        {"tests/tool.sh": 'bash "$root/bench/h.sh"\n', "bench/h.sh": 'bash "$root/tests/cerberus/c.sh"\n',
+         "tests/cerberus/c.sh": "lake build Xtra\n"}) else []
     clean = crude({"tests/tool.sh": 'lake build Xtra\necho "lean-cc: lake build failed"\nfor w in gcc lean; do :; done\n'
                                     'bash "$root/tests/other.sh"\n# lean "$f"\n', "tests/other.sh": "echo\n"})
     check("crude detector: a new unclassified form turns it red (" + ", ".join(red) + ", a bound lake string); a script "
@@ -2311,8 +2525,9 @@ def selftest_repo(scratch, check):
     h_ren = branch("h-ren", {"draft.txt": None, "Drv/Trial.lean": "def dr := 1\n", "Drv/Main.lean": "import Drv.Core\nimport Drv.Trial\n"})
     m_dr = branch("m-dr", {"draft.txt": "def dr := 2\n"})
     p = plan(h_ren, m_dr)
-    check("plan: a rename on one side carries the other side's edit of the old path (build, mct)",
-          step(p, "build") == "need" and step(p, "mct") == "need")
+    check("plan: a rename on one side carries the other side's edit of the old path to the new one (ax takes .lean "
+          "files only: MAIN's draft.txt counts as Drv/Trial.lean)",
+          step(p, "ax") == "need" and "main Drv/Trial.lean" in p["ax"] and step(p, "build") == "need")
     # the manifest's area list against run.sh
     mm = load_manifest(PLANT_MANIFEST, "m")
     check("manifest: an area of run.sh without an entry is reported",
