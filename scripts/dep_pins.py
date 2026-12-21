@@ -164,12 +164,16 @@ def hidden_state(d, strict=False):
     entries, a sparse checkout, and tracked files whose bytes are not
     their blobs at HEAD; with STRICT, also HEAD's commit, trees and blobs
     not readable whole from the local object store. Problem strings
-    (none: none found)."""
+    (none: none found). Without STRICT, entries under .lake/build are
+    left out here as from the ordinary status (Lake's outputs)."""
     out = []
+
+    def outputs(path):
+        return not strict and (path == ".lake/build" or path.startswith(".lake/build/"))
     rc, flags, err = git(d, "ls-files", "-v", "-z")
     if rc != 0:
         return [f"git ls-files failed in the checkout ({err})"]
-    marked = [e[2:] for e in flags.split("\0") if e and (e[0].islower() or e[0] == "S")]
+    marked = [e[2:] for e in flags.split("\0") if e and (e[0].islower() or e[0] == "S") and not outputs(e[2:])]
     if marked:
         out.append(f"an index entry is marked assume-unchanged or skip-worktree (first: {marked[0]!r}): git status cannot see its changes")
     rc, sparse, err = git(d, "config", "--bool", "core.sparseCheckout")
@@ -186,7 +190,7 @@ def hidden_state(d, strict=False):
         f = meta.split(" ")
         if len(f) == 3 and f[1] in ("blob", "tree"):
             every.append((f[1], f[2]))
-        if len(f) == 3 and f[0] in ("100644", "100755") and f[1] == "blob":
+        if len(f) == 3 and f[0] in ("100644", "100755") and f[1] == "blob" and not outputs(path):
             if "\n" in path:
                 return out + [f"a tracked path holds a newline ({path!r}): its bytes cannot be compared"]
             blobs.append(f[2])
@@ -760,6 +764,12 @@ def selftest_cases():
         expect_s("with --strict, a mode change on a tracked file under an ignored .lake/build fails",
                  "(first: ' M .lake/build/A.olean')")
         os.chmod(olean, 0o644)
+        for how, edit, code in (("edited", lambda: put(pkg, {".lake/build/A.olean": "y"}), "M"), ("removed", lambda: os.remove(olean), "D")):
+            edit()
+            got, _ = check(root)
+            report(f"without --strict, a tracked file under .lake/build {how} passes (excluded from the status, index and byte checks alike)", got == [], got)
+            expect_s(f"with --strict, a tracked file under .lake/build {how} fails", f"(first: ' {code} .lake/build/A.olean')")
+            put(pkg, {".lake/build/A.olean": "x"})
         put(pkg, {".lake/build.log": "x", ".lake/compiler trace \u00e9.log": "x"})
         expect_s("with --strict, ignored files under its .lake/ outside .lake/build pass (also one whose name git quotes)")
         os.remove(os.path.join(pkg, ".lake", "build.log"))

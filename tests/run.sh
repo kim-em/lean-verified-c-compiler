@@ -4528,9 +4528,11 @@ else fail "dep-pins selftest: exit $r: $(grep -m3 '^FAIL' "$out/dep-pins-selftes
 # Round 28: the self-test under a TMPDIR of 100 bytes or more (agent shells
 # here run with long ones; its socket probe must not pass the path limit).
 # The setup must succeed, and Python must take that directory (tempfile
-# falls back to another one it can write).
+# falls back to another one it can write). The scratch directory is taken
+# by its physical absolute path, so that a TMPDIR spelt with a trailing
+# slash or relatively names the directory as Python does.
 dpl= dplong= dpok=0
-if dpl=$(mktemp -d "${TMPDIR:-/var/tmp}/dep-pins-long.XXXXXX") && dplong=$dpl/$(printf 'd%.0s' $(seq 100)) && mkdir "$dplong" \
+if dpl=$(mktemp -d "${TMPDIR:-/var/tmp}/dep-pins-long.XXXXXX") && dpl=$(cd -P -- "$dpl" && pwd -P) && dplong=$dpl/$(printf 'd%.0s' $(seq 100)) && mkdir "$dplong" \
     && [ "$(TMPDIR=$dplong python3 -I -c 'import tempfile; print(tempfile.gettempdir())')" = "$dplong" ]; then dpok=1; fi
 if [ "$dpok" = 1 ] && [ "${#dplong}" -ge 100 ] && TMPDIR=$dplong python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest-long.log" 2>&1; then
   pass "dep-pins: its self-test passes under a TMPDIR of ${#dplong} bytes"

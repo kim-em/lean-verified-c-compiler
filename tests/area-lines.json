@@ -208,7 +208,7 @@
   ]
  },
  "scripts/dep_pins.py": {
-  "digest": "46bac69bd76fde108522bbe862ef18b91e8d1ecd4af46101f5c5a82b1ffe6071",
+  "digest": "f32ebea472df56eeba0ae2f8c5efc91eec4ae0efddc869af1cc9234de4e2002b",
   "none": [
    "import contextlib",
    "import io",
@@ -330,7 +330,12 @@
    "put(pkg, {\".lake/build/scratch\": \"x\"})",
    "rc, status, err = git(d, \"-c\", \"core.fileMode=true\", \"status\", \"--porcelain\", \"--untracked-files=all\",\n\"--\", \".\", \":(exclude).lake/build\")",
    "report(\"without --strict, an untracked, unignored file under .lake/build passes (excluded)\", got == [], got)",
-   "status = \"\\n\".join(repr(x)[1:-1] for x in status.split(\"\\0\") if x and not (x.startswith(\"!! \") and x[3:].startswith(\".lake/\")))"
+   "status = \"\\n\".join(repr(x)[1:-1] for x in status.split(\"\\0\") if x and not (x.startswith(\"!! \") and x[3:].startswith(\".lake/\")))",
+   "\"\"\"What git status cannot see in the checkout at D: marked index\nentries, a sparse checkout, and tracked files whose bytes are not\ntheir blobs at HEAD; with STRICT, also HEAD's commit, trees and blobs\nnot readable whole from the local object store. Problem strings\n(none: none found). Without STRICT, entries under .lake/build are\nleft out here as from the ordinary status (Lake's outputs).\"\"\"",
+   "expect_s(f\"with --strict, a tracked file under .lake/build {how} fails\", f\"(first: ' {code} .lake/build/A.olean')\")",
+   "for how, edit, code in ((\"edited\", lambda: put(pkg, {\".lake/build/A.olean\": \"y\"}), \"M\"), (\"removed\", lambda: os.remove(olean), \"D\")):",
+   "report(f\"without --strict, a tracked file under .lake/build {how} passes (excluded from the status, index and byte checks alike)\", got == [], got)",
+   "return not strict and (path == \".lake/build\" or path.startswith(\".lake/build/\"))"
   ]
  },
  "scripts/pipefail-lint.sh": {
@@ -2146,7 +2151,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "ed597b259c8bb1fe29fcb4e4f13d0e17b33cc900afbcf2666e94da93e1738ca0",
+  "digest": "2685c5a8285fa3392dac00d805d37c93e7328cf65e3fec8e03a2a916ae6bfbaf",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
