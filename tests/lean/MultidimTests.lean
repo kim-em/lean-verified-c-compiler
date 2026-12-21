@@ -167,7 +167,7 @@ theorem multidim_programs : True := by
   -- and a byte read through one stays refused (`slice.pun`, as for any
   -- pointer).
   run_tac expectEq (rejections "static int m[2][3] = {{7}}; void *v = m; int f(void) { int (*p)[3] = v; return (*p)[0]; }") []
-  run_tac expectEq ((rejections "static int m[2][3] = {{7}}; void *v = m; int f(void) { return (*(int (*)[3])v)[0]; }").contains "slice.pun") false
+  run_tac expectEq (rejections "static int m[2][3] = {{7}}; void *v = m; int f(void) { return (*(int (*)[3])v)[0]; }") []
   run_tac expectEq ((rejections "static unsigned char m[2][3] = {{7}}; void *v = m; int f(void) { return (*(unsigned char (*)[3])v)[0]; }").contains "slice.pun") true
   trivial
 

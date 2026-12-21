@@ -3,7 +3,8 @@
    refused until #361 P1 (Slice.checkCondArms):
    - an access wider than a byte through any spelling (Slice.wideChunk):
      a member of a structure reached through a cast of a void * or of an
-     integer, an int read through a cast of the address of a member, under
+     integer, an unsigned read through a cast of the address of an int
+     member (C17 6.5p7 allows the corresponding unsigned type), under
      a conditional, and a store and compound assignment through one; the
      semantics reads an access's classification only for a byte access
      (Touch.Same; VerifiedCC/Frontend/PunFacts.lean);
@@ -11,9 +12,10 @@
      from a pointer read from an object (Slice.punBase), as siphash's
      SIP_U8TO64_LE((const unsigned char *)src + 8) spells it, classified
      as *p is (PunFacts.punBase_repr);
-   - a byte view of a variable of a scalar type (Slice.varView), as zlib's
+   - a byte view of a variable of an integer type (Slice.varView), as zlib's
      endianness test *(unsigned char *)&endian spells it.
-   Each value is printed, and the program's output compared with gcc's. */
+   Each value is printed in full, and the program's output compared with
+   gcc's. */
 int putchar(int c);
 
 struct S { int a; long b; };
@@ -38,7 +40,12 @@ static int little(void) {
   return *(unsigned char *)&endian;
 }
 
-static void digit(long x) { putchar('0' + (int)(x % 10)); }
+static void dec(long x) {
+  if (x >= 10) dec(x / 10);
+  putchar('0' + (int)(x % 10));
+}
+
+static void digit(long x) { dec(x); putchar(' '); }
 
 int main(void) {
   int i = 9;
@@ -48,11 +55,11 @@ int main(void) {
   digit(s.a);
   digit(pick(1, &i, &s));
   digit(pick(0, &i, &s));
-  digit(*(int *)(void *)&s.a);
+  digit((long)*(unsigned *)(void *)&s.a);
   unsigned long w = u8to64(&key);
   digit((long)(w & 0xff));
   digit((long)((w >> 8) & 0xff));
-  digit((long)((w >> 56) % 10));
+  digit((long)(w >> 56));
   digit(little());
   putchar('\n');
   return 0;
