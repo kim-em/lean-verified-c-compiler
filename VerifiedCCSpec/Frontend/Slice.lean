@@ -739,8 +739,8 @@ def fltKind : ArithKind → Bool
 /-- The type an operation of kind `k` is computed in, spelt for a
 diagnostic: the floating and complex kinds by their own names (the
 frontend's `ct` of a compound assignment is what the left operand is
-converted to, `double` for `x += z` with a `double _Complex z`, while the
-operation is complex, C17 6.3.1.8p1); an integer kind by `ty`, the type
+converted to, `double` for `x += z` with an `int x` and a `double
+_Complex z`, while the operation is complex, C17 6.3.1.8p1); an integer kind by `ty`, the type
 it is computed in (#1034). -/
 def ArithKind.showIn (k : ArithKind) (ty : QualType) : String :=
   match k with

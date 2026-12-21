@@ -3547,15 +3547,16 @@ theorem unproto_param_passed :
 
 /-! ### #1034: refusals name what they refuse
 
-A qualifier-only conversion out of the slice is refused by the type
-checks alone, not also as a type-changing pointer conversion
-(`Slice.sameButQuals`, `startsTC`), and it is still refused: the set of
-refused units is unchanged. A byte member access through a conversion
+A qualifier-only conversion out of the slice is no longer also refused
+as a type-changing pointer conversion (`slice.pun`; `Slice.sameButQuals`,
+`startsTC`), and the unit is still refused, by the type checks (and,
+where they apply, the conversion check): the set of refused units is
+unchanged. A byte member access through a conversion
 that changes the structure type is still `slice.pun`, and an admitted
 qualifier-only one (`const`) stays in. -/
 
-private def msgs? (src : String) : Option (List String) :=
-  (elab? src).map fun p => (check p).toList.map (·.message)
+private def pairs? (src : String) : Option (List (String × String)) :=
+  (elab? src).map fun p => (check p).toList.map fun r => (r.id, r.message)
 
 private def puns : String := "struct S { char c; int i; }; struct S s; "
 
@@ -3579,8 +3580,12 @@ private def puns : String := "struct S { char c; int i; }; struct S s; "
 
 -- A refused operation names the type it is computed in: a compound
 -- assignment in `long double` (besides the type checks' refusals).
-#guard (msgs? "int f(long double x) { int y = 1; return y += x; }").map
-    (·.contains "a compound assignment computed in type 'long double', outside integer arithmetic and floating + - * /") ==
+#guard (pairs? "int f(long double x) { int y = 1; return y += x; }").map
+    (·.contains ("slice.expr", "a compound assignment computed in type 'long double', outside integer arithmetic and floating + - * /")) ==
+  some true
+-- An integer kind outside the slice is named by its type.
+#guard (pairs? "int f(int x) { int y = 1; return y += (__int128)x; }").map
+    (·.contains ("slice.expr", "a compound assignment computed in type '__int128', outside integer arithmetic and floating + - * /")) ==
   some true
 
 -- Between types of the slice `identityConv` alone decides (`startsTC`):
@@ -3598,10 +3603,17 @@ private def alignedS : String :=
 #guard (ids? (alignedS ++ "S s; int f(void) { return ((SA *)&s)->c; }")).map
     (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
 #guard (ids? (alignedS ++ "SA t; int f(void) { return ((S *)&t)->c; }")).map
-    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (fun i => i == "slice.type" || i == "slice.conv"))) ==
-  some (false, true, true)
+    (fun l => (l.contains "slice.pun", l.contains "slice.type", l.contains "slice.conv",
+      l.all (fun i => i == "slice.type" || i == "slice.conv"))) ==
+  some (false, true, true, true)
 
--- `sameButQuals` compares array elements as well as bounds.
+-- `sameButQuals` compares array elements as well as bounds, and ignores
+-- typedef names below the pointers and arrays (`CType.same`): two
+-- function types whose parameter is `int` written as `I` and as `int`.
+#guard sameButQuals (.pointer (.mk (.function (.mk intQ [.mk (.int .int) {} (some "I")] false true)) {} none))
+  (.pointer (.mk (.function (.mk intQ [intQ] false true)) {} none))
+#guard !sameButQuals (.pointer (.mk (.function (.mk intQ [intQ] false true)) {} none))
+  (.pointer (.mk (.function (.mk intQ [intQ, intQ] false true)) {} none))
 private def dQ (q : Quals := {}) : QualType := .mk (.float .double) q none
 #guard sameButQuals (.array (.mk (.pointer (dQ)) {} none) (.fixed 2))
   (.array (.mk (.pointer (dQ { volatile := true })) { const := true } none) (.fixed 2))
@@ -3619,6 +3631,6 @@ private def dpQ (q : Quals := {}) : QualType := .mk (.pointer (dQ q)) {} none
 
 -- A complex compound assignment names its complex computation type,
 -- though the frontend converts the left operand to `double`.
-#guard (msgs? "int f(void) { double _Complex z = 1.0; int x = 1; return x += z; }").map
-    (·.contains "a compound assignment computed in type 'double _Complex', outside integer arithmetic and floating + - * /") ==
+#guard (pairs? "int f(void) { double _Complex z = 1.0; int x = 1; return x += z; }").map
+    (·.contains ("slice.expr", "a compound assignment computed in type 'double _Complex', outside integer arithmetic and floating + - * /")) ==
   some true

@@ -6221,9 +6221,16 @@ check("classify_all: #1034, floats only for a refused floating type",
       and ca_("slice.type", ty_.format("pointer to array of pointer to pointer to double")) == ["aggregates"]
       and ca_("slice.type", ty_.format("array of pointer to volatile double")) == ["volatile"]
       and ca_("slice.type", ty_.format("array of pointer to a function type")) == ["fn-ptr"]
-      # source: struct S { double (*p)[]; } s = {0};
+      # source: int f(void) { struct S { double (*p)[]; } s = {0}; return s.p == 0; }
       and ca_("slice.init", SUBINIT_.format("pointer to array of double")) == ["aggregates"]
       and ca_("slice.init", SUBINIT_.format("pointer to array of pointer to float")) == ["aggregates"]
+      # source: double *f(void (*p)(void)) { return (double *)p; }
+      and ca_("slice.conv", PCONV_.format("pointer to a function type", "pointer to double")) == ["fn-ptr"]
+      # source: int f(void) { struct S { int v; } floating; return 0; } (a name, not a floating type)
+      and ca_("slice.init", "'floating' in 'f' is a structure (or an array of them) without an initialiser whose "
+              "address the function never takes, that it never assigns to and that has no alignment specifier (the "
+              "intake classes it register-like, C17 6.3.2.1p2); such an object needs an initialiser in this step")
+      == ["aggregates"]
       and ca_("slice.conv", TOBOOL_.format("pointer to _Atomic double")) == ["atomics"]
       and ca_("slice.conv", PCONV_.format("pointer to _Atomic double", "pointer to double")) == ["atomics"]
       # source: int f(void) { double _Complex z = 1.0; int x = 1; return x += z; }
@@ -6232,6 +6239,7 @@ check("classify_all: #1034, floats only for a refused floating type",
       and ca_("slice.type", ty_.format("array of float")) == ["aggregates"]
       and ca_("slice.type", ty_.format("array of array of const double")) == ["aggregates"]
       and ca_("slice.type", ty_.format("array of volatile double")) == ["volatile"]
+      # abbreviated (the floats-off variadic message)
       and ca_("slice.type", "a variadic argument of 'printf' has type 'double', outside the slice (only the integer "
               "types other than __int128, and pointers to slice types)") == ["floats"]
       and ca_("slice.expr", OP_.format("a compound assignment", "long double")) == ["unsupported"]

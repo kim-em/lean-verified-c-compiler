@@ -657,11 +657,11 @@ code = "slice.expr"
 match = "arithmetic on a 'void \\*'"
 unblocker = "gnu-ext"
 
-# A conversion between pointer types one of which is outside the slice
-# for its pointee (sqlite3-shell's 'pointer to volatile unsigned int' to
-# 'pointer to void', and its 'pointer to pointer to a function type' to
-# 'pointer to void'; a 'pointer to const volatile double' converted to
-# _Bool or to an integer, #1034): the restricted type's unblocker, as the first
+# A conversion from or to a pointer type outside the slice for its
+# pointee (sqlite3-shell's 'pointer to volatile unsigned int' to 'pointer
+# to void', and its 'pointer to pointer to a function type' to 'pointer
+# to void'; a 'pointer to const volatile double' converted to _Bool or to
+# an integer, #1034): the restricted type's unblocker, as the first
 # match, so the catch-all below does not make it unclassified (each `also`
 # rule above that fits only appends its unblocker after the first match's).
 [[rule]]
@@ -856,7 +856,8 @@ unblocker = "atomics"
 
 # A subobject of an array (or a pointer to an array) of float or double,
 # or of pointers to them, refused for its shape, as slice.type's
-# (`struct S { double (*p)[]; } s = {0};`, #1034): aggregates.
+# (in a function, `struct S { double (*p)[]; } s = {0};`, #1034):
+# aggregates.
 [[rule]]
 code = "slice.init"
 type = "\\barray of ((const|restrict) )*((pointer to|array of) ((const|restrict) )*)*(float|double)\\b"
