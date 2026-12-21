@@ -162,7 +162,7 @@ theorem vg_reach (hssa : SsaInt (unitOf vg)) :
   have s₁ : (lts [unitOf vg] {}).step (.run [.op (.set x (c 2))] (go 1) a₀ [] memF, [evF]) none
       (.run [] (go 1) a₁ [] memF, [evF]) := ⟨Step.op rfl rfl (InstrStep.set rfl), by simp⟩
   have t₁ := Track.step t₀ s₁
-  simp only [adv, ite_true] at t₁
+  simp only [adv] at t₁
   have s₂ : (lts [unitOf vg] {}).step (.run [] (go 1) a₁ [] memF, [evF]) none
       (.run blk₁.body blk₁.term (a₁.enter blk₁ []) [] memF, [evF]) :=
     ⟨Step.jump ⟨rfl, [], rfl, rfl, rfl⟩, by simp⟩
