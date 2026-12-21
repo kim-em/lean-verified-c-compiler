@@ -71,10 +71,10 @@ theorem mem_of_funcIn {u : Nat} {sym : String} {f : Lc.Func} (h : Lc.funcIn us u
     exact ⟨U, List.mem_of_getElem? hu, List.mem_of_find?_eq_some h⟩
 
 /-- The functions the units define are well formed. -/
-theorem check_of_funcIn (hok : ∀ U ∈ us, OkS U) {u : Nat} {sym : String} {f : Lc.Func}
+theorem check_of_funcIn (hok : ∀ U ∈ us, Lc.Ok U) {u : Nat} {sym : String} {f : Lc.Func}
     (h : Lc.funcIn us u sym = some f) : f.check = true := by
   obtain ⟨U, hU, hf⟩ := mem_of_funcIn h
-  have hU := (hok U hU).1
+  have hU := hok U hU
   simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hU
   exact hU.2 f hf
 
@@ -104,14 +104,14 @@ theorem lineariseFunc_spec {f : Lc.Func} (h : f.check = true) :
 theorem body_binders {f : Lc.Func} (h : f.check = true) :
     f.body.binders.Nodup ∧ ∀ x ∈ f.body.binders, x ∉ (lineariseFunc f).params.map (·.1) := by
   simp only [Lc.Func.check, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hnd⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨-, hnd⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
   exact ⟨(List.nodup_append.mp hnd).2.1, fun x hx hp => (List.nodup_append.mp hnd).2.2 x hp x hx rfl⟩
 
 theorem stmtOK_body {f : Lc.Func} (h : f.check = true) (hs : f.body.isStatic = true) :
     StmtOK f.body (lineariseFunc f) [] f.body := by
   have hb := body_binders h
   simp only [Lc.Func.check, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, -⟩, -⟩, hc⟩, -⟩, -⟩, -⟩, hg⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, -⟩, hc⟩, -⟩, -⟩, -⟩, hg⟩ := h
   exact ⟨hc, hb.1, by simp [scopeSlots], hb.2, hg, hs⟩
 
 /-! ### Slots -/
@@ -184,7 +184,7 @@ theorem bindParams_slots {decls dt σ m ps vs σ' m' bs} (h : IR.BindParams decl
 /-- The parameters of a well-formed function are distinct. -/
 theorem params_nodup {f : Lc.Func} (h : f.check = true) : (f.params.map (·.1)).Nodup := by
   simp only [Lc.Func.check, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hnd⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨-, hnd⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
   exact (List.nodup_append.mp hnd).1
 
 theorem filterMap_of_map {σ : Slots} : ∀ {ss : List SlotId} {bs : List BlockId}, ss.map σ = bs.map some →

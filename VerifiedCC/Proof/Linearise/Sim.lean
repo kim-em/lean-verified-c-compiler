@@ -348,7 +348,7 @@ theorem callStep_cfg (hok : ∀ U ∈ us, OkS U) {a : Lc.Act} {k : Lc.Cont} {dst
     rw [ctx_cact] at h1 h2
     rw [funcIn_linearise, Option.map_eq_some_iff] at h7
     obtain ⟨lf, h7, rfl⟩ := h7
-    have hlf := check_of_funcIn hok h7
+    have hlf := check_of_funcIn (fun U hU => (hok U hU).1) h7
     obtain ⟨hl, -, hentry, hbuilt⟩ := lineariseFunc_spec hlf
     rw [hentry] at h11; cases h11
     have hr := Rel.run (us := us) (t := (go lf.body [] ([], .ret none []) ⟨firstLabel lf.body, []⟩).1) (s := lf.body) (k := .scope bs .stop)
@@ -375,7 +375,7 @@ open VerifiedCC.IR VerifiedCC.C VerifiedCC.Sem
 variable {us : List Lc.Unit} {E : EnvSpec} {B : Lc.Stmt}
 
 /-- The `Lc` call of an activation is a `Cfg` call of its linearisation. -/
-theorem callStep_lc (hok : ∀ U ∈ us, OkS U) {a : Lc.Act} {k : Lc.Cont} {dst f sig args body term}
+theorem callStep_lc (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {dst f sig args body term}
     {stk : List Cfg.Frame} {stk' : List Lc.Frame} {m lg l s'}
     (h : Lc.CallStep us lg a k stk' m (.call dst f sig args) l s') :
     ∃ c, Cfg.CallStep instrSem (us.map linearise) lg (cact a k.scopes) dst f sig args body term stk m l c := by
@@ -933,7 +933,7 @@ theorem step_run (hok : ∀ U ∈ us, OkS U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
         exact Goal.step hr (.call hlc)
       | callUB hno =>
         exact Goal.bad (.callUB rfl fun ⟨l', s', h⟩ => hno (by
-          obtain ⟨c', hc'⟩ := callStep_lc (stk := stk) (body := kt.1) (term := kt.2) hok h
+          obtain ⟨c', hc'⟩ := callStep_lc (stk := stk) (body := kt.1) (term := kt.2) (fun U hU => (hok U hU).1) h
           exact ⟨l', c', hc'⟩))
     | ite c sa sb =>
       have hsab := hs.ite

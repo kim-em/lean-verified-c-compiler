@@ -60,7 +60,6 @@ def GotosIn (S : List SlotId) (N : Nat) : Lc.Stmt → Prop
 
 /-- What linearisation needs of an `Lc` function. -/
 structure FuncPre (f : Lc.Func) : Prop where
-  slotIds : (f.slots.map (·.id)).Nodup
   params : ∀ p ∈ f.params, p.1 ∈ f.slots.map (·.id)
   paramsNodup : (f.params.map (·.1)).Nodup
   sig : f.params.map (·.2) = f.sig.params
@@ -74,6 +73,10 @@ structure FuncPre (f : Lc.Func) : Prop where
   ids : (f.slots.map (·.id) ++ f.dyns.map (·.id)).Nodup
   /-- The dynamic statements name declared dynamic slots. -/
   dynSlots : ∀ x ∈ f.body.dynSlots, x ∈ f.dyns.map (·.id)
+
+/-- The static slot declarations are distinct (from `FuncPre.ids`). -/
+theorem FuncPre.slotIds {f : Lc.Func} (h : FuncPre f) : (f.slots.map (·.id)).Nodup :=
+  (List.nodup_append.mp h.ids).1
 
 def Pre (u : Lc.Unit) : Prop := ∀ f ∈ u.funcs, FuncPre f
 
@@ -183,6 +186,23 @@ theorem mat_spec {S P st t} (hi : Inv S D P st) (ht : TailOK S D st.next t) :
   · rename_i l
     exact ⟨hi, (ht.1 ⟨l, []⟩ (List.mem_singleton_self _)).2, Nat.le_refl _⟩
   · refine ⟨inv_emit (inv_fresh hi) (ht.mono (Nat.le_succ _)), Nat.lt_succ_self _, Nat.le_succ _⟩
+
+/-- `freeOf` emits a `free` of `acc` or nothing, so its slots are
+`acc`'s and it emits no dynamic instruction. -/
+theorem freeOf_slots {S : List SlotId} {acc : List SlotId} (ha : ∀ s ∈ acc, s ∈ S) :
+    ∀ i ∈ freeOf acc, ∀ s ∈ i.slots, s ∈ S := by
+  intro i hi s hs
+  unfold freeOf at hi
+  split at hi
+  · simp at hi
+  · simp only [List.mem_singleton] at hi; subst hi; exact ha s hs
+
+theorem freeOf_static (acc : List SlotId) : ∀ i ∈ freeOf acc, i.isDyn = false := by
+  intro i hi
+  unfold freeOf at hi
+  split at hi
+  · simp at hi
+  · simp only [List.mem_singleton] at hi; subst hi; rfl
 
 theorem freeOf_ok {S : List SlotId} {acc : List SlotId} (ha : ∀ s ∈ acc, s ∈ S) :
     ∀ i ∈ freeOf acc, InstOK S D i := by

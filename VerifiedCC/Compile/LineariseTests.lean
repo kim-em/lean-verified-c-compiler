@@ -217,7 +217,7 @@ def dynFn (body : Lc.Stmt) : Lc.Func := { fnOf body with dyns := [⟨8, true⟩,
 
 /-- `Lc.Func.DynScoped`'s counterexamples (docs/design/VLA.md section
 4.1), each beside an accepted control: two instances of one slot live at
-once; a `goto` into the region of an allocation (its label's stack has
+once (refused by `Stmt.dyn` itself, not only by `Func.OneDynSite`); a `goto` into the region of an allocation (its label's stack has
 the instance, the `goto`'s has not); a `switch` dispatch into such a
 region; a second `dynFree` of an ended instance; a `dynExit` of one; a
 `ret` in the region without a `dynExit`; and the controls `dynAlloc 9;
@@ -227,6 +227,8 @@ allocation, and `dynExit [9] ret` in the region. A jump's fall-through
 `dynFree` follows it, as in structured code. -/
 theorem dynScoped_cases :
     ¬ (dynFn (.seq (.dynAlloc 9 n4) (.seq (.dynAlloc 9 n4) (.seq (.dynFree [9, 9]) (.ret none))))).DynScoped ∧
+      (let f := dynFn (.seq (.dynAlloc 9 n4) (.seq (.dynAlloc 9 n4) (.seq (.dynFree [9, 9]) (.ret none))))
+       f.body.dyn f.dynLabels [] [] = none) ∧
       (dynFn (.seq (.dynAlloc 9 n4) (.seq (.dynFree [9]) (.ret none)))).DynScoped ∧
       ¬ (dynFn (.seq (.goto 0 []) (.seq (.dynAlloc 9 n4) (.label 0 (.seq (.dynFree [9]) (.ret none)))))).DynScoped ∧
       (dynFn (.seq (.goto 0 []) (.label 0 (.seq (.dynAlloc 9 n4) (.seq (.dynFree [9]) (.ret none)))))).DynScoped ∧
@@ -318,7 +320,9 @@ def xp : Temp .ptr := ⟨5⟩
 accepted. -/
 theorem dynScoped_alloca :
     ¬ (dynFn (.seq A (.seq (.alloca xp n4) (.seq F (.ret none))))).DynScoped ∧
-      (dynFn (.seq A (.seq F (.seq (.alloca xp n4) (.ret none))))).DynScoped := by
+      (dynFn (.seq A (.seq F (.seq (.alloca xp n4) (.ret none))))).DynScoped ∧
+      (fnOf (.seq (.alloca xp n4) (.ret none))).check = true ∧
+      (fnOf (.seq (.alloca xp n4) (.ret none))).DynScoped := by
   decide
 
 /-- `switch c { default: skip; A; default: F }`: only the first
@@ -354,15 +358,87 @@ theorem lc_dyn_checked :
 
 /-- A `dynExit`'s jump keeps its own checks, each beside a control: an
 `exit` within the depth (`block`), and not past it; a `ret` of the
-function's result type, and not of another; a `goto` with the scopes on
-its way, and not other ones. -/
+function's result type (`none`, then `int`), and not of another; a
+`goto` with the scopes on its way, and not other ones; and the jump is
+not itself a `dynExit`. -/
 theorem lc_dynExit_child :
     (dynFn (.seq A (.block (.seq (.dynExit [9] (.exit 0)) F)))).check = true ∧
       (dynFn (.seq A (.seq (.dynExit [9] (.exit 0)) F))).check = false ∧
       (dynFn (.seq A (.dynExit [9] (.ret none)))).check = true ∧
       (dynFn (.seq A (.dynExit [9] (.ret (some ⟨_, .temp x0⟩))))).check = false ∧
+      ({ dynFn (.seq A (.dynExit [9] (.ret (some ⟨_, .temp x0⟩)))) with
+          sig := { params := [], ret := some .cint } } : Lc.Func).check = true ∧
+      (dynFn (.seq A (.dynExit [9] (.dynExit [8] (.ret none))))).check = false ∧
       (dynFn (.scope [0] (.seq A (.seq (.dynExit [9] (.goto 0 [[0], [1]])) (.seq F (.scope [1] (.label 0 (.ret none)))))))).check = true ∧
       (dynFn (.scope [0] (.seq A (.seq (.dynExit [9] (.goto 0 [[1]])) (.seq F (.scope [1] (.label 0 (.ret none)))))))).check = false := by
   decide
+
+/-- A wrapped `goto` (`dynExit ss (goto 0)`) out of the region of slot 8
+to label 0, where 9 is still live: `label 1: ; A; if (x0) { dynAlloc 8;
+dynExit ss (goto l); dynFree [8] } L0: F; return`. Accepted for `ss =
+[8]` and `l = 0`; refused when `ss` also frees 9 or is empty, and when
+the target is label 1, before `A`. One site per slot, so the residual
+stacks alone decide. -/
+def gotoOut (ss : List SlotId) (l : Label) : Lc.Func :=
+  dynFn (.seq (.label 1 .skip) (.seq A (.seq (.ite (.temp x0)
+    (.seq (.dynAlloc 8 n4) (.seq (.dynExit ss (.goto l [])) (.dynFree [8]))) .skip)
+    (.label 0 (.seq F (.ret none))))))
+
+theorem dynScoped_goto_live :
+    (gotoOut [8] 0).DynScoped ∧ ¬ (gotoOut [8, 9] 0).DynScoped ∧ ¬ (gotoOut [] 0).DynScoped ∧
+      ¬ (gotoOut [8] 1).DynScoped ∧ (gotoOut [8, 9] 0).check = true ∧ (gotoOut [8] 1).check = true := by
+  decide
+
+/-- `switch c { case 0: A; default: F }`: the first `default` is the
+dispatch target, reached with no instance, but its fallthrough from
+`case 0` has 9 live; refused. The control frees 9 before the
+`default`. -/
+theorem dynScoped_first_default :
+    ¬ (dynFn (.switch (.temp x0) (.seq (.case 0 0 0 A) (.dflt 1 F)))).DynScoped ∧
+      (dynFn (.switch (.temp x0) (.seq (.case 0 0 0 (.seq A F)) (.dflt 1 .skip)))).DynScoped := by
+  decide
+
+/-- `switch c { case 0: skip; A; case 0: F }`: the second `case 0` is
+shadowed on dispatch, yet `DynScoped` checks its dispatch stack `[]`
+against the fallthrough's `[9]` and refuses the function. The refusal is
+deliberate: C17 6.8.4.2p3 forbids duplicate case values, and lowering
+never emits them. -/
+theorem dynScoped_duplicate_case :
+    (dynFn (.switch (.temp x0) (.seq (.case 0 0 0 (.seq .skip A)) (.case 1 0 0 F)))).check = true ∧
+      ¬ (dynFn (.switch (.temp x0) (.seq (.case 0 0 0 (.seq .skip A)) (.case 1 0 0 F)))).DynScoped := by
+  decide
+
+/-! #### The compiled dynamic statements -/
+
+/-- `A; F; alloca xp n4; return`. -/
+def insFn : Lc.Func := dynFn (.seq A (.seq F (.seq (.alloca xp n4) (.ret none))))
+/-- `block { { slot 0: A; dynExit [9] (exit 0); F } } return`. -/
+def exitFn : Lc.Func := dynFn (.seq (.block (.scope [0] (.seq A (.seq (.dynExit [9] (.exit 0)) F)))) (.ret none))
+/-- `{ slot 0: A; dynExit [9] (goto L); F } L: return`. -/
+def gotoFn : Lc.Func := dynFn (.seq (.scope [0] (.seq A (.seq (.dynExit [9] (.goto 0 [])) F))) (.label 0 (.ret none)))
+/-- `A; dynExit [9] (return x0)` in an `int` function. -/
+def retFn : Lc.Func :=
+  { dynFn (.seq A (.dynExit [9] (.ret (some ⟨_, .temp x0⟩)))) with sig := { params := [], ret := some .cint } }
+
+/-- `insFn` is one block: `dynAlloc`, `free [9]` and `alloca` in order. -/
+theorem lin_dyn_insts : (lineariseFunc insFn).blocks = [(0, blk [.dynAlloc 9 n4, .free [9], .alloca xp n4] (.ret none []))] :=
+  rfl
+
+/-- A wrapped `exit` or `goto` leaving slot 9 and the static slot 0: the
+jump's one `free` lists 9, then 0. -/
+theorem lin_dynExit_merged :
+    (lineariseFunc exitFn).blocks =
+      [(0, blk [] (.ret none [])), (1, blk [.alloc [0], .dynAlloc 9 n4, .free [9, 0]] (.jump ⟨0, []⟩))] ∧
+    (lineariseFunc gotoFn).blocks =
+      [(0, blk [] (.ret none [])), (1, blk [.alloc [0], .dynAlloc 9 n4, .free [9, 0]] (.jump ⟨0, []⟩))] :=
+  ⟨rfl, rfl⟩
+
+/-- A wrapped return's `first` is `[9]`. -/
+theorem lin_dynExit_ret : (lineariseFunc retFn).blocks = [(0, blk [.dynAlloc 9 n4] (.ret (some ⟨_, .temp x0⟩) [9]))] :=
+  rfl
+
+-- The four are checked `Lc` functions, and `Cfg.checkFunc` accepts
+-- their linearisations.
+#guard [insFn, exitFn, gotoFn, retFn].all fun f => f.check && Cfg.checkFunc (lineariseFunc f)
 
 end VerifiedCC.Compile.LineariseTests
