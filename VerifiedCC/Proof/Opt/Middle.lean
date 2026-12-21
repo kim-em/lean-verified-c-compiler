@@ -165,8 +165,9 @@ theorem pre_middle {lc : Lc.Unit} (hok : Lc.Ok lc) (hst : Linearise.StaticU lc) 
     exact retTyped_of (hb fn hfn (l, blk) hl).2
 
 /-- **SSA of the non-floating temporaries of the middle end's output**
-for an `Lc.Ok` unit. -/
-theorem ssaInt_middle {lc : Lc.Unit} (hok : Lc.Ok lc) : Cfg.SsaInt (middle lc) :=
-  Proof.Ssa.construct_ssaInt (Linearise.ok hok) (Linearise.noParams hok)
+for an `Lc.Ok` unit with no dynamic slots (`Linearise.StaticU`). -/
+theorem ssaInt_middle {lc : Lc.Unit} (hok : Lc.Ok lc) (hst : Linearise.StaticU lc) :
+    Cfg.SsaInt (middle lc) :=
+  Proof.Ssa.construct_ssaInt (Linearise.ok hok) (Linearise.noParams hok hst)
 
 end VerifiedCC.Proof.Opt
