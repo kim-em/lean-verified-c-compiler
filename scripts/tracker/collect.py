@@ -847,8 +847,9 @@ class Program:
             self.defs = list(w.get("defs", []))
             self.flags_str = bool(w.get("flags_str"))
             self.libs = list(w.get("libs", []))
-            # A classic that is also a workload (fib, hanoi) is still run
-            # and checked as a classic; its build is the workload's.
+            # A row that is also a workload (the classics fib and hanoi,
+            # the library rows) is still run and checked as a row; its
+            # build is the workload's.
             self.link, self.run = True, bool(spec.get("run", False))
             self.args = list(spec.get("args", []))
             self.stdin = os.path.join(REPO, spec["stdin"]) if spec.get("stdin") else None

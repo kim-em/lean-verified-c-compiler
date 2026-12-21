@@ -1101,8 +1101,8 @@ witness = "flexible-init"
 # --- Real programs and libraries (docs/TRACKER.md, Packages, *Real
 # programs*): small, permissively licensed third-party code, each a
 # tests/MANIFEST record, pinned and fetched by checksum. The rows with a
-# driver of ours (scripts/tracker/packages/) are linked and run; the rest
-# are compiled only, the backlog of real code that lean-cc does not take
+# driver of ours (the library workloads', bench/libs/, through bench) are
+# linked and run; the rest are compiled only, the backlog of real code that lean-cc does not take
 # yet, each shown with what blocks it. When an unblocker lands, re-survey
 # them and give each one that now compiles a driver.
 
@@ -1169,7 +1169,8 @@ kind = "software"
 bench = ["zlib-adler32"]
 run = true
 
-# The backlog: compiled only.
+# The backlog when it was surveyed, in its order: the rows with bench
+# (library workloads) now link and run; the rest are compiled only.
 
 [[program]]
 name = "bcon-aes"

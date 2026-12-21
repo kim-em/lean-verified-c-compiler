@@ -7,7 +7,7 @@
  * "Wiki" and "Secret"), each key stream XORed with its plaintext. Then
  * BENCH_PASSES times: arcfour_key_setup with a 128-bit key taken from the
  * buffer, and arcfour_generate_stream of a key stream the buffer's length,
- * its last 16 bytes folded into the buffer.
+ * its last 16 bytes XORed into the key's bytes for the next pass.
  */
 #include "bench_lib.h"
 #include "arcfour.h"
@@ -38,7 +38,8 @@ int main(void)
   for (pass = 0; pass < BENCH_PASSES; pass++) {
     arcfour_key_setup(state, bench_buf, 16);
     arcfour_generate_stream(state, stream, BENCH_BUF);
-    bench_chain(pass, stream + BENCH_BUF - 16, 16);
+    for (i = 0; i < 16; i++)
+      bench_buf[i] ^= stream[BENCH_BUF - 16 + i];
   }
   bench_result(stream + BENCH_BUF - 16, 16);
   return 0;

@@ -30,12 +30,13 @@ int main(void)
   bench_unhex("2b7e151628aed2a6abf7158809cf4f3c", key, 16);
   bench_unhex("000102030405060708090a0b0c0d0e0f", iv, 16);
   bench_unhex("6bc1bee22e409f96e93d7e117393172a", pt, 16);
-  AesInitialise(&aes, key, AES_KEY_SIZE_128);
+  bench_must("AesInitialise", AesInitialise(&aes, key, AES_KEY_SIZE_128) == 0);
   AesCbcInitialise(&cbc, &aes, iv);
-  bench_require("cbc encrypt", AesCbcEncrypt(&cbc, pt, out, 16) == 0);
+  bench_must("AesCbcEncrypt", AesCbcEncrypt(&cbc, pt, out, 16) == 0);
   bench_check("cbc", out, "7649abac8119b246cee98e9b12e9197d", 16);
   AesCbcInitialise(&cbc, &aes, iv);
-  bench_require("cbc decrypt", AesCbcDecrypt(&cbc, out, back, 16) == 0 && memcmp(back, pt, 16) == 0);
+  bench_must("AesCbcDecrypt", AesCbcDecrypt(&cbc, out, back, 16) == 0);
+  bench_require("cbc decrypt", memcmp(back, pt, 16) == 0);
   AesOfbInitialise(&ofb, &aes, iv);
   AesOfbXor(&ofb, pt, out, 16);
   bench_check("ofb", out, "3b3fd92eb72dad20333449f8e83cfb4a", 16);
@@ -58,9 +59,9 @@ int main(void)
   bench_fill();
   memset(iv, 0, sizeof iv);
   for (pass = 0; pass < BENCH_PASSES; pass++) {
-    AesInitialise(&aes, bench_buf, AES_KEY_SIZE_128);
+    bench_must("AesInitialise", AesInitialise(&aes, bench_buf, AES_KEY_SIZE_128) == 0);
     AesCbcInitialise(&cbc, &aes, iv);
-    AesCbcEncrypt(&cbc, bench_buf, a, BENCH_BUF);
+    bench_must("AesCbcEncrypt", AesCbcEncrypt(&cbc, bench_buf, a, BENCH_BUF) == 0);
     AesOfbInitialise(&ofb, &aes, iv);
     AesOfbXor(&ofb, a, b, BENCH_BUF);
     AesCtrInitialise(&ctr, &aes, iv);

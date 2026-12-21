@@ -42,7 +42,7 @@ int main(void)
   memset(iv, 0, sizeof iv);
   for (pass = 0; pass < BENCH_PASSES; pass++) {
     aes_key_setup(bench_buf, ks, 128);
-    aes_encrypt_cbc(bench_buf, BENCH_BUF, ct, ks, 128, iv);
+    bench_must("aes_encrypt_cbc", aes_encrypt_cbc(bench_buf, BENCH_BUF, ct, ks, 128, iv) != 0);
     memcpy(iv, ct + BENCH_BUF - 16, 16);
     bench_chain(pass, iv, 16);
   }

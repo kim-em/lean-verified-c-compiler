@@ -5,16 +5,20 @@
  * branchless-utf8 (docs/BENCHMARKS.md, Libraries; bench/libs/bench_lib.h).
  * Known answers: utf8_decode of one character of each length ("$", U+00A2,
  * U+20AC, U+10348) gives its code point and no error, and an overlong
- * encoding and a surrogate half give an error. Then BENCH_PASSES times:
- * utf8_decode over a valid UTF-8 text of nearly the buffer's length (code
- * points of every length drawn from the buffer's bytes, followed by the
- * zero bytes the decoder may read past the end), each code point and error
- * folded into a checksum that runs across the passes.
+ * encoding and a surrogate half give an error; each valid decode returns
+ * the address after its character. Then BENCH_PASSES times: utf8_decode
+ * over a valid UTF-8 text of about 54 KB (code points of every length
+ * drawn from the buffer's bytes, followed by the zero bytes the decoder
+ * may read past the end), each code point and error folded into a
+ * checksum that runs across the passes; after each pass one ASCII
+ * character of the text, chosen by the checksum, is replaced by another
+ * the checksum picks, so that each pass decodes a different text.
  */
 #include "bench_lib.h"
 #include "utf8.h"
 
 static unsigned char text[BENCH_BUF + 4];
+static size_t ascii[BENCH_BUF];
 
 /* Appends the UTF-8 encoding of CP at P; returns the byte after it. */
 static unsigned char *put(unsigned char *p, uint32_t cp)
@@ -39,12 +43,12 @@ static unsigned char *put(unsigned char *p, uint32_t cp)
 
 static void one(const char *what, const char *hex, size_t n, uint32_t want, int bad)
 {
-  unsigned char s[8] = {0};
+  unsigned char s[8] = {0}, *next;
   uint32_t c;
   int e;
   bench_unhex(hex, s, n);
-  utf8_decode(s, &c, &e);
-  bench_require(what, bad ? e != 0 : (e == 0 && c == want));
+  next = utf8_decode(s, &c, &e);
+  bench_require(what, bad ? e != 0 : (e == 0 && c == want && next == s + n));
 }
 
 int main(void)
@@ -53,7 +57,7 @@ int main(void)
   unsigned long pass;
   uint32_t c, sum = 0;
   int e;
-  size_t i;
+  size_t i, nascii = 0;
   one("1 byte", "24", 1, 0x24, 0);
   one("2 bytes", "c2a2", 2, 0xa2, 0);
   one("3 bytes", "e282ac", 3, 0x20ac, 0);
@@ -71,11 +75,13 @@ int main(void)
     switch (bench_buf[i] & 3) {
     case 0: cp = v % 0x80; break;
     case 1: cp = 0x80 + v % 0x780; break;
-    case 2: cp = 0x800 + v % 0xd000; if (cp >= 0xd800) cp += 0x800; break;
+    case 2: cp = 0x800 + v % 0xf000; if (cp >= 0xd800) cp += 0x800; break;
     default: cp = 0x10000 + (v * 17u) % 0x100000; break;
     }
     if (cp == 0)
       cp = 1;
+    if (cp < 0x80)
+      ascii[nascii++] = (size_t)(p - text);
     p = put(p, cp);
   }
   end = p;
@@ -84,6 +90,7 @@ int main(void)
       p = utf8_decode(p, &c, &e);
       sum = sum * 31u + c + (uint32_t)e;
     }
+    text[ascii[sum % nascii]] = (unsigned char)(1 + (sum >> 16) % 127);
   }
   memcpy(bench_buf, text, BENCH_BUF);
   {

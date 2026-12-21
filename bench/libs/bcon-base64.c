@@ -3,11 +3,12 @@
  *
  * bench/libs/bcon-base64.c: the driver of the library workload
  * bcon-base64 (docs/BENCHMARKS.md, Libraries; bench/libs/bench_lib.h).
- * Known answers: RFC 4648's examples (the prefixes of "foobar"), each
+ * Known answers: RFC 4648's six nonempty examples (the prefixes of
+ * "foobar"), each
  * encoded with base64_encode and decoded back with base64_decode. Then
  * BENCH_PASSES times: base64_encode of the whole buffer (no newlines) and
- * base64_decode of the encoding, which must give the buffer back (else
- * exit 1), the encoding's last 16 bytes folded into the buffer.
+ * base64_decode of the encoding, which must have the expected length and
+ * give the buffer back (else exit 1), the encoding's last 16 bytes folded into the buffer.
  */
 #include "bench_lib.h"
 #include "base64.h"
@@ -23,8 +24,8 @@ int main(void)
   int k;
   for (k = 0; k < 6; k++) {
     n = base64_encode((const BYTE *)"foobar", out, (size_t)k + 1, 0);
-    bench_require("encoded length", n == strlen(enc[k]));
-    bench_require(enc[k], memcmp(out, enc[k], strlen(enc[k])) == 0);
+    bench_must("base64_encode length", n == strlen(enc[k]));
+    bench_require(enc[k], memcmp(out, enc[k], n) == 0);
     m = base64_decode(out, back, n);
     bench_require("decode", m == (size_t)k + 1 && memcmp(back, "foobar", m) == 0);
   }
@@ -34,6 +35,7 @@ int main(void)
   n = 0;
   for (pass = 0; pass < BENCH_PASSES; pass++) {
     n = base64_encode(bench_buf, text, BENCH_BUF, 0);
+    bench_must("base64_encode length", n == (BENCH_BUF + 2) / 3 * 4);
     m = base64_decode(text, dec, n);
     if (m != BENCH_BUF || memcmp(dec, bench_buf, BENCH_BUF) != 0) {
       printf("pass %lu: decoding the encoding did not give the buffer back\n", pass);

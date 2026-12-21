@@ -1360,7 +1360,8 @@ prototype); CMake identifies lean-cc as an unknown compiler
 compiler-specific flags (no `-MD` dependency files, no `-fPIC`) until the
 slice covers that file.
 
-**The pinned real projects** (`tests/MANIFEST`, kind tool): expat 2.6.4
+**The pinned real projects** (`tests/MANIFEST`, kind tool, except zlib,
+which is kind bench as the input of a benchmark workload too): expat 2.6.4
 (Autoconf and Libtool, MIT), zlib 1.3.1 (CMake, Zlib) and inih r58 (Meson,
 BSD-3-Clause), built when `bench/fetch.sh expat zlib inih` has fetched them
 (the nightly `long` job does; CI does not). Each is configured and built

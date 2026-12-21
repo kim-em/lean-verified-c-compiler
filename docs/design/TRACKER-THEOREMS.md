@@ -2059,10 +2059,12 @@ states.
 ### 8.5 branchless-utf8: the decoder is `static`
 
 Note (2026-12-21): the row now compiles the library workload's driver
-`bench/libs/branchless-utf8.c` (docs/BENCHMARKS.md, *Libraries*), whose
-`main` calls the decoder, in place of the unit below, which was removed.
-The decoder is still `static`, so what follows about an exported entry
-still holds; the wrapper would now go in that driver.
+`bench/libs/branchless-utf8.c` (docs/BENCHMARKS.md, *Libraries*) in place
+of the unit below, which was removed. Its exported `main` reaches the
+decoder, so the compiled program does contain decoder code; but the
+decoder is still `static`, so no external caller can call it directly,
+and a statement about one call of it still needs the wrapper below,
+which would now go in that driver (with the call descriptor below).
 
 `utf8_decode` is `static`, and the tracker's unit
 (`scripts/tracker/packages/branchless-utf8/unit.c`) includes `utf8.h`

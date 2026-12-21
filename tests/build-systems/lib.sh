@@ -574,9 +574,13 @@ demo_output() {
 # verify_record NAME CACHE: the record NAME in CACHE (a private snapshot
 # of BENCH_CACHE's, so that what is verified is what is built: PR 50's
 # third review) verifies against the checked-in tests/MANIFEST, whatever
-# BENCH_MANIFEST says: these inputs are executed.
+# BENCH_MANIFEST says: these inputs are executed. The pinned projects are
+# kind tool, except zlib, which is kind bench because it is also the input
+# of the zlib-adler32 benchmark workload (docs/BENCHMARKS.md, Libraries).
 verify_record() {
-  BENCH_CACHE="$2" BENCH_MANIFEST="$root/tests/MANIFEST" "$root/bench/fetch.sh" --verify-only --kind=tool "$1"
+  local kind=tool
+  [ "$1" = zlib ] && kind=bench
+  BENCH_CACHE="$2" BENCH_MANIFEST="$root/tests/MANIFEST" "$root/bench/fetch.sh" --verify-only --kind="$kind" "$1"
 }
 
 # times_mark FILE: the number of lines of the time report FILE (each

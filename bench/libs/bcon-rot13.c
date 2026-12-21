@@ -6,7 +6,8 @@
  * rot13 of "Hello, World!" is "Uryyb, Jbeyq!", and rot13 of that gives
  * the string back. Then BENCH_PASSES times: rot13 of a string the
  * buffer's length (the buffer's bytes mapped to printable ASCII), after
- * which one letter, at a position that moves with the pass, changes case.
+ * which the character at a position that moves with the pass is replaced
+ * by the next printable character (which does not commute with rot13).
  */
 #include "bench_lib.h"
 #include "rot-13.h"
@@ -31,8 +32,7 @@ int main(void)
   for (pass = 0; pass < BENCH_PASSES; pass++) {
     rot13(text);
     i = (size_t)((pass * 4099u) % BENCH_BUF);
-    if ((text[i] >= 'a' && text[i] <= 'z') || (text[i] >= 'A' && text[i] <= 'Z'))
-      text[i] ^= 0x20;
+    text[i] = (char)(' ' + (text[i] - ' ' + 1) % 95);
   }
   memcpy(bench_buf, text, BENCH_BUF);
   bench_result((const unsigned char *)text, 16);

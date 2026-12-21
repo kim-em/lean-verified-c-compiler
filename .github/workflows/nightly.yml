@@ -129,7 +129,7 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: lake build
       # The pinned real projects of tests/build-systems/run.sh
-      # (tests/MANIFEST, kind tool), which tests/run.sh builds with
+      # (tests/MANIFEST, kind tool; zlib kind bench), which tests/run.sh builds with
       # CC=lean-cc when their cache is present; the build tools come from
       # the image's archive (the first step).
       - name: Fetch the pinned build-system projects
@@ -488,8 +488,10 @@ jobs:
         run: >-
           BENCH_CACHE="$HOME/bench-cache" python3 -I bench/pinned.py measure --set "$SET"
           --lean-cc "$RUNNER_TEMP/lean-cc/lean-cc" --lean-cc-run "$LEAN_CC_RUN" --out "$RUNNER_TEMP/bench"
+      # A re-run of this job measures again and replaces the artefact.
       - uses: actions/upload-artifact@v4
         with:
           name: bench-pinned-${{ github.run_id }}
           path: ${{ runner.temp }}/bench/*.json
+          overwrite: true
           if-no-files-found: error

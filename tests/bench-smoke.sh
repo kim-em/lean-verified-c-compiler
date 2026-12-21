@@ -1187,10 +1187,14 @@ import run
 # The sample predates the library workloads (docs/BENCHMARKS.md, Sample
 # results): their absence, and stale fingerprints, are the only problems.
 lib = {w["name"] for w in run.WORKLOADS if w["suite"] == "Libraries"}
-def ok(l):
+def missing(l):
     m = re.search(r"workloads missing: (.*\S)\s*$", l)
-    return "input fingerprints" in l or (m is not None and {x.strip() for x in m.group(1).split(",")} <= lib)
-sys.exit(0 if all(ok(l) for l in open(sys.argv[1]) if l.startswith("  - ")) else 1)' "$t/cpub.txt" "$root"; then
+    return {x.strip() for x in m.group(1).split(",")} if m else None
+ls = [l for l in open(sys.argv[1]) if l.startswith("  - ")]
+# At least the library workloads missing, exactly them, and nothing else
+# but stale fingerprints.
+sys.exit(0 if any(missing(l) == lib for l in ls)
+         and all("input fingerprints" in l or missing(l) == lib for l in ls) else 1)' "$t/cpub.txt" "$root"; then
   pass "compare.py --targets: the checked-in baseline is protocol-grade except for stale input fingerprints and the library workloads it predates"
 else fail "compare.py --targets on the checked-in baseline (rc=$rc): $(grep '^  - ' "$t/cpub.txt" | head -3)"; fi
 no_verdict startload base "host not idle (load average up to 1.20 at the start" "a start load above 1"
@@ -2574,7 +2578,7 @@ while IFS= read -r l; do
     "FAIL: "*) fail "${l#FAIL: }"; pt_n=$((pt_n+1)) ;;
   esac
 done <<< "$pt_out"
-[ "$pt_rc" -eq 0 ] && [ "$pt_n" -eq 17 ] && pass "tests/bench_pinned_test.py ran all 17 checks" \
+[ "$pt_rc" -eq 0 ] && [ "$pt_n" -eq 22 ] && pass "tests/bench_pinned_test.py ran all 22 checks" \
   || fail "tests/bench_pinned_test.py (rc=$pt_rc, $pt_n checks): $(printf '%s\n' "$pt_out" | tail -n 3)"
 
 echo "bench: $passes passed, $fails failed"

@@ -2185,24 +2185,57 @@ try:
           f"{sorted(with_ratio_)})",
           bool(leanfiles) and len(clangfiles) == 4 and not bad_ and with_ratio_ == {"fib", "hanoi"})
     # The index says which files its runtime columns read, and marks † a
-    # ratio from a file whose host was not quiet (docs/TRACKER.md,
-    # *Benchmark results*).
+    # ratio from a file whose host was not quiet, or of a noisy runtime
+    # (docs/TRACKER.md, *Benchmark results*): each case alone, and the
+    # exact cells it marks (fib's gcc and clang ratios).
     os.makedirs(os.path.join(work, "busy"), exist_ok=True)
-    with open(os.path.join(work, "busy", "lean-cc-O1.json"), "w") as f:
-        json.dump(dict(l1_, host=dict(l1_["host"], loadavg_start=[3.0, 2.0, 1.0])), f)
+    busy_host_ = lambda b_: dict(b_, host=dict(b_["host"], loadavg_start=[3.0, 2.0, 1.0]))
+    def noisy_fib_(b_):
+        b_ = json.loads(json.dumps(b_))
+        b_["workloads"]["fib"]["runtime"]["rel_spread"] = 0.07
+        return b_
+    with open(os.path.join(ROOT, "bench", "results", "clang-O1.json")) as f:
+        c1_ = json.load(f)
+    dg_cases_ = {"ok": {}, "lean-cc busy": {"lean-cc-O1": busy_host_(l1_)}, "gcc busy": {"gcc-O1": busy_host_(g1_)},
+                 "clang busy": {"clang-O1": busy_host_(c1_)}, "gcc noisy": {"gcc-O1": noisy_fib_(g1_)}}
     dg_ = {}
-    for tag_, lf_ in (("ok", leanfiles), ("busy", [os.path.join(work, "busy", "lean-cc-O1.json")])):
+    for tag_, repl_ in dg_cases_.items():
+        d_ = os.path.join(work, "busy", tag_.replace(" ", "-"))
+        os.makedirs(d_, exist_ok=True)
+        files_ = []
+        for f_ in benchfiles + clangfiles + leanfiles:
+            n_ = os.path.basename(f_)[:-len(".json")]
+            if n_ in repl_:
+                with open(os.path.join(d_, n_ + ".json"), "w") as f:
+                    json.dump(repl_[n_], f)
+                files_.append(os.path.join(d_, n_ + ".json"))
+            else:
+                files_.append(f_)
         with contextlib.redirect_stdout(io.StringIO()):
-            gen.main(["--results", rpath, "--out", os.path.join(work, "site-" + tag_), "--bench"]
-                     + benchfiles + clangfiles + lf_)
-        dg_[tag_] = open(os.path.join(work, "site-" + tag_, "index.html"), encoding="utf-8").read()
-    dmark_ = '<a href="#runtime-files">†</a></sup>'
-    check("generate: the index lists the files its runtime ratios come from, and marks † (linking that list) each "
-          "ratio from a file that is not protocol-grade, not one from quiet hosts",
-          all('<p id="runtime-files">' in t_ and "lean-cc -O1: <code>lean-cc-O1.json</code>" in t_
-              for t_ in dg_.values())
-          and dmark_ not in dg_["ok"] and dg_["busy"].count(dmark_) == 2
-          and "not protocol-grade</strong>: " in dg_["busy"] and "not protocol-grade</strong>" not in dg_["ok"])
+            gen.main(["--results", rpath, "--out", os.path.join(d_, "site"), "--bench"] + files_)
+        idx_ = open(os.path.join(d_, "site", "index.html"), encoding="utf-8").read()
+        page_ = open(os.path.join(d_, "site", "p", "fib.html"), encoding="utf-8").read()
+        row_ = re.search(r'(?s)<tr><td class="name"><a href="p/fib\.html".*?</tr>', idx_).group(0)
+        cells_ = [c_ for c_ in re.findall(r'(?s)<td class="num">(.*?)</td>', row_) if "#bench-measured-fib" in c_]
+        dg_[tag_] = (idx_, ['†</a></sup>' in c_ for c_ in cells_], page_)
+    check("generate: the index lists the files its runtime ratios come from, and marks † (linking that list) exactly "
+          "the ratios from a file that is not protocol-grade or of a noisy runtime, numerator or baseline "
+          f"(marks: {[(t_, v_[1]) for t_, v_ in dg_.items()]})",
+          all('<p id="runtime-files">' in v_[0] and "lean-cc -O1: <code>lean-cc-O1.json</code>" in v_[0]
+              for v_ in dg_.values())
+          and dg_["ok"][1] == [False, False] and dg_["lean-cc busy"][1] == [True, True]
+          and dg_["gcc busy"][1] == [True, False] and dg_["clang busy"][1] == [False, True]
+          and dg_["gcc noisy"][1] == [True, False]
+          and '<a href="#runtime-files">†</a>' in dg_["gcc busy"][0]
+          and "gcc -O1: noisy (spread 7.0%, limit 5%)" in dg_["gcc noisy"][0]
+          and "not protocol-grade</strong>: " in dg_["gcc busy"][0] and "not protocol-grade</strong>" not in dg_["ok"][0])
+    check("generate: a program page marks † its runtime ratios that are not protocol-grade, linking its list of "
+          "the files read",
+          '<a href="#results-files">†</a>' in dg_["gcc busy"][2] and '<a href="#results-files">†</a>' not in dg_["ok"][2]
+          and 'id="results-files"' in dg_["ok"][2])
+    with open(os.path.join(ROOT, "bench", "compare.py"), encoding="utf-8") as f:
+        check("generate: its noisy-runtime limit is compare.py's NOISY_SPREAD",
+              f"NOISY_SPREAD = {gen.NOISY_SPREAD}\n" in f.read())
     outdir = os.path.join(work, "site")
     rc = gen.main(["--results", rpath, "--out", outdir, "--bench"] + benchfiles)
     check("generate: exits 0", rc == 0)
@@ -2705,7 +2738,9 @@ try:
                 continue
             rt_cells_.append((name_, rt_cols_[k_]))
             rt_cellcols_.add((name_, k_))
-            m_ = re.fullmatch(r'<a href="p/([a-z0-9-]+)\.html#([a-z0-9-]+)">[0-9.]+×</a>', cell_)
+            # A ratio that is not protocol-grade carries its † mark.
+            m_ = re.fullmatch(r'<a href="p/([a-z0-9-]+)\.html#([a-z0-9-]+)">[0-9.]+×</a>'
+                              r'(?:<sup title="not protocol-grade: [^"<>]*"><a href="#runtime-files">†</a></sup>)?', cell_)
             want_ = ("host-measured" if rt_cols_[k_] == "host runtime vs"
                      else "bench-measured-" + toml_rows_[name_].get("bench", ["?"])[0])
             if not m_ or m_.group(1) != name_ or m_.group(2) != want_:
@@ -5336,10 +5371,23 @@ try:
               == "inputs not recorded (no fingerprint of tests/MANIFEST)"
               and gen.bench_ratio(bb, lean_key, base_key, "coremark", True) is None)
     bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=dict(
-        g1["protocol"]["inputs"], repo=dict(g1["protocol"]["inputs"]["repo"], **{"bench/lua/x.lua": "0" * 64})))))
-    check("pair_problem: a repository input that differs is named, not blamed on tests/MANIFEST",
-          gen.pair_problem(bb, lean_key, base_key, "coremark", True)
-          == "different repository inputs (re-measure with the same bench/lua/x.lua)")
+        g1["protocol"]["inputs"], repo=dict(g1["protocol"]["inputs"]["repo"], **{"bench/lua/tables.lua": "0" * 64})))))
+    check("pair_problem: a repository input the workload reads that differs is named, not blamed on tests/MANIFEST, "
+          "and does not stop a workload that does not read it",
+          gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
+          == "different repository inputs (re-measure with the same bench/lua/tables.lua)"
+          and gen.pair_problem(bb, lean_key, base_key, "coremark", True) is None)
+    # One file only with a fingerprint of an input the workload does not
+    # read: compared; with an include option in the flags, every
+    # repository input counts.
+    bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=dict(
+        g1["protocol"]["inputs"], repo=dict(g1["protocol"]["inputs"]["repo"], **{"bench/libs/bcon-aes.c": "1" * 64})))))
+    check("pair_problem: a fingerprint one file has of an input the workload does not read neither stops nor "
+          "allows the comparison; with an include option, every repository input is compared",
+          gen.pair_problem(bb, lean_key, base_key, "coremark", True) is None
+          and gen.pair_problem(bb, lean_key, base_key, "embench-md5sum", True) is None
+          and gen.pair_repo_inputs(g1, dict(g1, cflags=["-O1", "-I", "x"]), "coremark") == gen.repo_inputs()
+          and gen.pair_repo_inputs(g1, g1, "coremark") == [])
     bb = bset_of(variant(protocol={k: v for k, v in g1["protocol"].items() if k != "inputs"}))
     check("pair_problem: a file without input fingerprints says so",
           gen.pair_problem(bb, lean_key, base_key, "coremark", True) == "inputs not recorded")
@@ -6927,45 +6975,135 @@ def fp_run_(i_, at_, **kw_):
 
 fp_ok_ = [{"name": "pinned", "conclusion": "success"}]
 fp_art_ = lambda i_, a_, **kw_: [dict(dict(name=f"bench-pinned-{i_}", id=a_, expired=False), **kw_)]
-fp_files_ = lambda set_, tag_: {"pinned.json": json.dumps({"set": set_}), "gcc-O1.json": tag_, "lean-cc-O1.json": tag_}
+FP_C_ = "c" * 40
+FP_RES_ = {}
+
+
+def fp_res_(name_, tag_, commit_=FP_C_, like_=None):
+    """A results file of configuration NAME_ (the committed one, or LIKE_'s),
+    measured at COMMIT_, tagged TAG_."""
+    src_ = like_ or name_
+    if src_ not in FP_RES_:
+        with open(os.path.join(ROOT, "bench", "results", src_ + ".json"), encoding="utf-8") as f:
+            FP_RES_[src_] = json.load(f)
+    return json.dumps(dict(FP_RES_[src_], source={"commit": commit_, "clean": True, "run": None}, fp_tag=tag_))
+
+
+def fp_files_(set_, tag_, **prov_):
+    f_ = {"pinned.json": json.dumps(dict(dict(schema="lvcc-bench-pinned/1", set=set_, configs=fp.SETS[set_],
+                                              missing=[], commit=FP_C_), **prov_))}
+    f_.update({c_ + ".json": fp_res_(c_, tag_) for c_ in fp.SETS[set_]})
+    return f_
+
+
+fp_fail_ = [{"name": "pinned", "conclusion": "failure"}]
 fp_runs_ = [fp_run_(10, "2026-12-14"), fp_run_(11, "2026-12-15"), fp_run_(12, "2026-12-16"),
-            fp_run_(13, "2026-12-17"), fp_run_(14, "2026-12-18"), fp_run_(15, "2026-12-19", head_branch="x")]
+            fp_run_(13, "2026-12-17"), fp_run_(14, "2026-12-18"), fp_run_(15, "2026-12-19", head_branch="x"),
+            fp_run_(16, "2026-12-20"), fp_run_(17, "2026-12-21")]
+fp_full_names_ = sorted(c_ + ".json" for c_ in fp.SETS["full"])
+fp_index_names_ = sorted(c_ + ".json" for c_ in fp.SETS["index"])
 fp_get_ = fp_api_(fp_runs_,
-                  {10: fp_ok_, 11: fp_ok_, 12: fp_ok_, 13: [{"name": "pinned", "conclusion": "failure"}], 14: fp_ok_,
-                   15: fp_ok_},
+                  {10: fp_ok_, 11: fp_ok_, 12: fp_ok_, 13: fp_fail_, 14: fp_ok_, 15: fp_ok_, 16: fp_ok_, 17: fp_ok_},
                   {10: fp_art_(10, 100), 11: fp_art_(11, 110), 12: fp_art_(12, 120, expired=True), 13: fp_art_(13, 130),
-                   14: fp_art_(14, 140), 15: fp_art_(15, 150)},
+                   14: fp_art_(14, 140), 15: fp_art_(15, 150), 16: fp_art_(16, 160), 17: fp_art_(17, 170)},
                   {100: fp_zip_(fp_files_("full", "old full")), 110: fp_zip_(fp_files_("full", "full")),
                    130: fp_zip_(fp_files_("index", "failed job")), 140: fp_zip_(fp_files_("index", "newest")),
-                   150: fp_zip_(fp_files_("index", "other branch"))})
+                   150: fp_zip_(fp_files_("index", "other branch")),
+                   # Claims the full set but is not one: it neither counts as
+                   # the full set nor stops the search for one.
+                   160: fp_zip_(dict(fp_files_("full", "bad full"), **{"gcc-O3.json": "not json"})),
+                   170: fp_zip_(dict(fp_files_("index", "bad index"), **{"gcc-O1.json": fp_res_("gcc-O1", "x", "d" * 40)}))})
 fp_out_ = os.path.join(fp_work_, "pinned-fetch")
 fp_log_ = []
 fp_paths_ = fp.fetch("o/r", fp_out_, get=fp_get_, log=fp_log_.append)
-check("fetch_pinned: the newest run on main whose pinned job succeeded (not a failed job, an expired artefact or "
-      "another branch), after the newest full set, the full set's files first",
+check("fetch_pinned: the newest run on main whose pinned job succeeded with a complete artefact (not a failed job, "
+      "an expired or malformed artefact, or another branch), after the newest full set, the full set's files first",
       [os.path.relpath(x_, fp_out_) for x_ in fp_paths_]
-      == ["11/gcc-O1.json", "11/lean-cc-O1.json", "14/gcc-O1.json", "14/lean-cc-O1.json"]
-      and open(os.path.join(fp_out_, "14", "gcc-O1.json")).read() == "newest"
-      and os.path.isfile(os.path.join(fp_out_, "11", "pinned.json")))
+      == [f"11/{n_}" for n_ in fp_full_names_] + [f"14/{n_}" for n_ in fp_index_names_]
+      and json.load(open(os.path.join(fp_out_, "14", "gcc-O1.json")))["fp_tag"] == "newest"
+      and os.path.isfile(os.path.join(fp_out_, "11", "pinned.json"))
+      and any("run 16: skipped" in l_ for l_ in fp_log_) and any("run 17: skipped" in l_ for l_ in fp_log_))
 fp_out2_ = os.path.join(fp_work_, "pinned-fetch2")
 fp_paths2_ = fp.fetch("o/r", fp_out2_, get=fp_api_([fp_run_(11, "a")], {11: fp_ok_}, {11: fp_art_(11, 110)},
                                                     {110: fp_zip_(fp_files_("full", "full"))}), log=fp_log_.append)
 fp_paths3_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch3"), get=fp_api_([], {}, {}, {}), log=fp_log_.append)
 check("fetch_pinned: a newest run of the full set is read alone; no run is nothing, and said so",
-      [os.path.relpath(x_, fp_out2_) for x_ in fp_paths2_] == ["11/gcc-O1.json", "11/lean-cc-O1.json"]
+      [os.path.relpath(x_, fp_out2_) for x_ in fp_paths2_] == [f"11/{n_}" for n_ in fp_full_names_]
       and fp_paths3_ == [] and "committed set only" in fp_log_[-1])
-check("fetch_pinned: an artefact with any other member, or without pinned.json, is refused",
+
+
+def fp_attempts_get_(path_, raw=False):
+    # Run 11's latest attempt re-ran a hosted job only: its pinned job
+    # succeeded in the first attempt, which only filter=all lists.
+    if re.search(r"/actions/runs/11/jobs", path_):
+        return {"jobs": fp_ok_ if "filter=all" in path_ else [{"name": "slow", "conclusion": "success"}]}
+    return fp_api_([fp_run_(11, "a")], {}, {11: fp_art_(11, 110)}, {110: fp_zip_(fp_files_("full", "full"))})(path_, raw)
+
+
+check("fetch_pinned: a pinned job that succeeded in an earlier attempt of the run counts",
+      len(fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch-att"), get=fp_attempts_get_, log=fp_log_.append))
+      == len(fp_full_names_))
+fp_good_ = fp_files_("index", "g")
+fp_bad_ = {
+    "a results file that is not JSON": dict(fp_good_, **{"gcc-O1.json": "{"}),
+    "a results file of another schema": dict(fp_good_, **{"gcc-O1.json": json.dumps({"schema": "x"})}),
+    "a results file of another configuration": dict(fp_good_, **{"gcc-O1.json": fp_res_("gcc-O1", "g", like_="gcc-O2")}),
+    "a sizes file where a timed one belongs": dict(fp_good_, **{"gcc-O1.json": fp_res_("gcc-O1", "g", like_="gcc-Os-size")}),
+    "a results file of another commit": dict(fp_good_, **{"lean-cc-O1.json": fp_res_("lean-cc-O1", "g", "d" * 40)}),
+    "a configuration missing": {k_: v_ for k_, v_ in fp_good_.items() if k_ != "clang-O1.json"},
+    "an extra configuration": dict(fp_good_, **{"gcc-O2.json": fp_res_("gcc-O2", "g")}),
+    "pinned.json of another schema": dict(fp_good_, **{"pinned.json": json.dumps(dict(json.loads(fp_good_["pinned.json"]), schema="x"))}),
+    "pinned.json naming configurations missing": fp_files_("index", "g", missing=["clang-O1"]),
+    "pinned.json with another set's configurations": fp_files_("index", "g", configs=fp.SETS["full"]),
+    "pinned.json without a commit": fp_files_("index", "g", commit=None),
+    "pinned.json that is not JSON": dict(fp_good_, **{"pinned.json": "["}),
+}
+fp_badres_ = {w_: raises(lambda f_=f_: fp.check_artifact(fp.unpack(fp_zip_(f_))), (ValueError, KeyError, TypeError))
+              for w_, f_ in fp_bad_.items()}
+check("fetch_pinned: only a complete measurement of its set is read; each defect alone is refused "
+      f"(not refused: {[w_ for w_, ok_ in fp_badres_.items() if not ok_]})",
+      fp.check_artifact(fp.unpack(fp_zip_(fp_good_)))["set"] == "index" and all(fp_badres_.values()))
+import warnings  # noqa: E402
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")  # zipfile warns of the duplicate name it writes
+    fp_dup_b_ = io.BytesIO()
+    with zipfile.ZipFile(fp_dup_b_, "w") as z_:
+        for n_, d_ in list(fp_good_.items()) + [("gcc-O1.json", fp_good_["gcc-O1.json"])]:
+            z_.writestr(n_, d_)
+check("fetch_pinned: an artefact with any other member, a member twice, or without pinned.json, is refused",
       all(raises(lambda f_=f_: fp.unpack(fp_zip_(f_)), ValueError)
           for f_ in ({"pinned.json": "{}", "../x.json": "x"}, {"pinned.json": "{}", "d/gcc-O1.json": "x"},
                      {"pinned.json": "{}", "notes.txt": "x"}, {"gcc-O1.json": "x"}))
+      and raises(lambda: fp.unpack(fp_dup_b_.getvalue()), ValueError)
       and set(fp.unpack(fp_zip_({"pinned.json": "{}", "gcc-Os-size.json": "x"}))) == {"pinned.json", "gcc-Os-size.json"})
+# A damaged download: the deflated stream corrupted.
+fp_dz_ = io.BytesIO()
+with zipfile.ZipFile(fp_dz_, "w", zipfile.ZIP_DEFLATED) as z_:
+    for n_, d_ in fp_good_.items():
+        z_.writestr(n_, d_)
+fp_dz_ = bytearray(fp_dz_.getvalue())
+for k_ in range(200, 260):
+    fp_dz_[k_] ^= 0x5a
 fp_paths4_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch4"),
-                      get=fp_api_([fp_run_(11, "a"), fp_run_(12, "b")], {11: fp_ok_, 12: fp_ok_},
-                                  {11: fp_art_(11, 110), 12: fp_art_(12, 120)},
-                                  {110: fp_zip_(fp_files_("full", "full")), 120: fp_zip_({"evil.sh": "x"})}),
+                      get=fp_api_([fp_run_(11, "a"), fp_run_(12, "b"), fp_run_(13, "c")],
+                                  {11: fp_ok_, 12: fp_ok_, 13: fp_ok_},
+                                  {11: fp_art_(11, 110), 12: fp_art_(12, 120), 13: fp_art_(13, 130)},
+                                  {110: fp_zip_(fp_files_("full", "full")), 120: fp_zip_({"evil.sh": "x"}),
+                                   130: bytes(fp_dz_)}),
                       log=fp_log_.append)
-check("fetch_pinned: a malformed artefact is skipped, not read", [os.path.basename(os.path.dirname(x_)) for x_ in fp_paths4_]
-      == ["11", "11"] and any("run 12: skipped" in l_ for l_ in fp_log_))
+check("fetch_pinned: a malformed or damaged artefact is skipped, and an older one read",
+      {os.path.basename(os.path.dirname(x_)) for x_ in fp_paths4_} == {"11"}
+      and any("run 12: skipped" in l_ for l_ in fp_log_) and any("run 13: skipped" in l_ for l_ in fp_log_))
+# Nothing is written through a path already there.
+fp_out5_ = os.path.join(fp_work_, "pinned-fetch5")
+os.makedirs(fp_out5_)
+os.makedirs(os.path.join(fp_work_, "elsewhere"))
+os.symlink(os.path.join(fp_work_, "elsewhere"), os.path.join(fp_out5_, "11"))
+check("fetch_pinned: a run directory already there (a symlink) is not written through",
+      raises(lambda: fp.fetch("o/r", fp_out5_, get=fp_api_([fp_run_(11, "a")], {11: fp_ok_}, {11: fp_art_(11, 110)},
+                                                            {110: fp_zip_(fp_files_("full", "full"))}),
+                              log=fp_log_.append), OSError)
+      and os.listdir(os.path.join(fp_work_, "elsewhere")) == [])
 with open(os.path.join(ROOT, ".github", "workflows", "tracker.yml"), encoding="utf-8") as f:
     tw_ = f.read()
 check("tracker.yml: the build job reads the nightly pinned results (actions: read) and gives them to generate.py after "

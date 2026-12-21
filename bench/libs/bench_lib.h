@@ -6,8 +6,9 @@
  * of one library workload: it first checks the library against published
  * known-answer vectors (exiting 1 if one differs), then runs the library
  * over a fixed 64 KiB buffer BENCH_PASSES times (a define the workload
- * sets), each pass's input depending on the previous pass's output, and
- * prints the final value. Written from the libraries' headers and the
+ * sets), each pass's input written from the previous pass's output, and
+ * prints the final value. A library call that reports failure stops the
+ * driver (exit 1) before its output is used. Written from the libraries' headers and the
  * published vectors, not from the libraries' code.
  */
 #ifndef BENCH_LIB_H
@@ -16,16 +17,19 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifndef BENCH_PASSES
 #error "a library workload defines BENCH_PASSES (bench/run.py)"
 #endif
+#if BENCH_PASSES < 1
+#error "BENCH_PASSES is at least 1"
+#endif
 
 #define BENCH_BUF 65536
 
-/* The buffer, with 16 bytes of zeros after it (branchless-utf8 reads up
- * to 3 bytes past the last character). */
+/* The buffer, with 16 spare bytes after it. */
 static unsigned char bench_buf[BENCH_BUF + 16];
 
 /* Fills the buffer from a 32-bit linear congruential generator (Numerical
@@ -77,6 +81,15 @@ static void bench_require(const char *what, int ok)
   }
 }
 
+/* Stops the driver (exit 1) if a library call WHAT reported failure. */
+static void bench_must(const char *what, int ok)
+{
+  if (!ok) {
+    printf("%s: failed\n", what);
+    exit(1);
+  }
+}
+
 /* After the vectors: prints their verdict; nonzero if one failed (the
  * driver then exits 1 without timing anything). */
 static int bench_kat_verdict(void)
@@ -114,7 +127,7 @@ static void bench_result(const unsigned char *p, size_t n)
   size_t i;
   printf("passes %d result ", BENCH_PASSES);
   for (i = 0; i < n; i++)
-    printf("%02x", p[i]);
+    printf("%02x", (unsigned)p[i]);
   printf(" buffer %08x\n", (unsigned)bench_fnv(bench_buf, BENCH_BUF));
 }
 

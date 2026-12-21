@@ -917,7 +917,7 @@ UNSET_ENV = ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"]
 
 def source_info():
     """Where the run comes from: the checkout's commit (None if REPO is not
-    a git checkout), whether its tracked files had local changes, and,
+    the top of a git checkout), whether its tracked files had local changes, and,
     under GitHub Actions, the workflow run's URL (else None). The tracker
     shows them beside the numbers (docs/TRACKER.md)."""
     def git(*args):
@@ -926,7 +926,10 @@ def source_info():
         except (OSError, subprocess.TimeoutExpired):
             return None
         return p.stdout if p.returncode == 0 else None
-    head = (git("rev-parse", "--verify", "HEAD^{commit}") or "").strip()
+    # Only REPO's own checkout: not one that encloses it.
+    top = (git("rev-parse", "--show-toplevel") or "").strip()
+    own = bool(top) and os.path.realpath(top) == os.path.realpath(REPO)
+    head = (git("rev-parse", "--verify", "HEAD^{commit}") or "").strip() if own else ""
     commit = head if re.fullmatch(r"[0-9a-f]{40}", head) else None
     status = git("status", "--porcelain", "--untracked-files=no") if commit else None
     run = None

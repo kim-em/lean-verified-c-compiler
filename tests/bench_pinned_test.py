@@ -43,8 +43,11 @@ check("pinned: the index set on a weekday, the full set on a scheduled Sunday, a
       and pinned.choose_set("schedule", "no", sun) == "index")
 check("pinned: the index set is what the index compares and the -Os sizes; the full set adds every level",
       pinned.INDEX == ["gcc-O1", "clang-O1", "gcc-Os-size", "lean-cc-O1"]
-      and set(pinned.INDEX) < set(pinned.FULL) and len(pinned.FULL) == 10
-      and pinned.config("clang-O2", "LC") == ("clang-20", ["--no-default-config", "-O2"])
+      and pinned.FULL == ["gcc-O0", "gcc-O1", "gcc-O2", "gcc-O3", "clang-O0", "clang-O1", "clang-O2", "clang-O3",
+                          "gcc-Os-size", "lean-cc-O1"]
+      and all(pinned.config(f"gcc-O{n}", "LC") == ("gcc14-gcc", [f"-O{n}"])
+              and pinned.config(f"clang-O{n}", "LC") == ("clang-20", ["--no-default-config", f"-O{n}"])
+              for n in "0123")
       and pinned.config("gcc-Os-size", "LC") == ("gcc14-gcc", ["-Os", "--size-only"])
       and pinned.config("lean-cc-O1", "/x/lean-cc") == ("/x/lean-cc", ["-O1"])
       and raises(lambda: pinned.config("tcc-O1", "LC")))
@@ -72,20 +75,34 @@ def fake_api(runs, arts, cmp):
 
 
 def run_(i, sha, at, **kw):
-    return dict(dict(id=i, head_sha=sha, head_branch="main", event="push", created_at=at,
+    return dict(dict(id=i, head_sha=sha, head_branch="main", event="push", created_at=at, conclusion="success",
                      repository={"full_name": REPO}), **kw)
 
 
 art = [{"name": "lean-cc", "expired": False}]
-runs = [run_(1, A, "2026-12-20T01:00:00Z"), run_(2, B, "2026-12-20T02:00:00Z"),
+E = "e" * 40
+# Shuffled, two eligible (0 and 1, 1 the newer), and newer ones that are not.
+runs = [run_(1, A, "2026-12-20T01:00:00Z"), run_(0, E, "2026-12-20T00:30:00Z"), run_(2, B, "2026-12-20T02:00:00Z"),
         run_(3, C, "2026-12-20T03:00:00Z", head_branch="other"), run_(4, D, "2026-12-20T04:00:00Z", event="workflow_dispatch"),
-        run_(5, D, "2026-12-20T05:00:00Z")]
-get, calls = fake_api(runs, {1: art, 2: [{"name": "lean-cc", "expired": True}], 3: art, 4: art, 5: art},
-                      {A: "ahead", D: "diverged"})
-check("pinned pick: the newest run of a push to main whose lean-cc artefact is there and whose commit is on main "
-      "(not another branch, not a dispatch, not an expired artefact, not a commit off main)",
+        run_(5, D, "2026-12-20T05:00:00Z"), run_(6, C, "2026-12-20T06:00:00Z", conclusion="failure")]
+get, calls = fake_api(runs, {0: art, 1: art, 2: [{"name": "lean-cc", "expired": True}], 3: art, 4: art, 5: art, 6: art},
+                      {A: "ahead", E: "ahead", C: "identical", D: "diverged"})
+check("pinned pick: the newest successful run of a push to main whose lean-cc artefact is there and whose commit "
+      "is on main (not a failed run, another branch, a dispatch, an expired artefact or a commit off main)",
       pinned.pick(REPO, get) == (A, 1)
-      and any("branch=main" in c and "event=push" in c and "status=completed" in c for c in calls))
+      and any("branch=main" in c and "event=push" in c and "status=success" in c for c in calls))
+# A second page is read when the first is full.
+p2 = {"n": 0}
+
+
+def paged(path):
+    if "/actions/workflows/ci.yml/runs?" in path:
+        p2["n"] += 1
+        return {"workflow_runs": [run_(10 + p2["n"], D, "x")] if re.search(r"[?&]page=1(&|$)", path) else [run_(99, A, "y")]}
+    return fake_api([], {99: art}, {A: "ahead"})[0](path)
+
+
+check("pinned pick: the runs are read page by page", pinned.pick(REPO, paged, per_page=1, pages=3) == (A, 99))
 get, _ = fake_api([run_(1, A, "x")], {1: [{"name": "other"}]}, {A: "identical"})
 check("pinned pick: no run with the artefact is an error", raises(lambda: pinned.pick(REPO, get)))
 get, _ = fake_api([run_(1, "A" * 40, "x"), run_("2", B, "y")], {1: art, 2: art}, {B: "identical"})
@@ -108,9 +125,11 @@ with open(exe, "w") as f:
 pinned.stamp(art_dir, repo)
 os.chmod(exe, 0o644)  # as an artefact download leaves it
 head = pinned.git_head(repo)
+# The fixture's sha256, computed independently (sha256sum).
+EXE_SHA = "87e2a0d68a41a19ea8aac973ab14d3fdbfbd3129f9b736f79f95c620eaddab3a"
 check("pinned stamp: the commit and the binary's sha256",
       open(os.path.join(art_dir, "commit")).read().strip() == head
-      and open(os.path.join(art_dir, "lean-cc.sha256")).read().strip() == pinned.sha256_file(exe))
+      and open(os.path.join(art_dir, "lean-cc.sha256")).read().strip() == EXE_SHA == pinned.sha256_file(exe))
 check("pinned verify: the artefact of the checkout's commit passes and its binary is made executable",
       pinned.verify(art_dir, repo) == exe and os.stat(exe).st_mode & stat.S_IXUSR)
 subprocess.run(["git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "2"], check=True, env=env)
@@ -136,15 +155,33 @@ class Clock:
         self.t += s
 
 
-loads = iter([[3.0, 2.0, 1.5], [1.2, 1.0, 1.0], [0.9, 1.0, 1.0]])
+loads = iter([[3.0, 2.0, 1.5], [0.5, 1.2, 1.0], [0.5, 1.0, 1.1], [0.9, 1.0, 1.0]])
 c, log = Clock(), []
-check("pinned wait-idle: returns once every load average is at most 1",
+check("pinned wait-idle: returns once every load average (each of the three) is at most 1",
       pinned.wait_idle(600, 30, loadavg=lambda: next(loads), sleep=c.sleep, clock=c, log=log.append) is True
-      and c.t == 60 and "idle after 60 s" in log[-1])
+      and c.t == 90 and "idle after 90 s" in log[-1])
 c, log = Clock(), []
 check("pinned wait-idle: at the bound it measures anyway and says the run is not protocol-grade",
       pinned.wait_idle(90, 30, loadavg=lambda: [1.5, 1.5, 1.5], sleep=c.sleep, clock=c, log=log.append) is False
       and c.t == 90 and "not protocol-grade" in log[-1])
+c, log = Clock(), []
+check("pinned wait-idle: no sleep passes the bound (a 1 s bound with a 30 s poll waits 1 s)",
+      pinned.wait_idle(1, 30, loadavg=lambda: [1.5, 1.5, 1.5], sleep=c.sleep, clock=c, log=log.append) is False
+      and c.t == 1)
+
+
+class LateClock(Clock):
+    """A sleep that wakes 50 s late."""
+
+    def sleep(self, s):
+        self.t += s + 50
+
+
+late = iter([[1.5, 1.5, 1.5], [0.1, 0.1, 0.1]])
+c, log = LateClock(), []
+check("pinned wait-idle: an idle reading first taken after the bound does not count",
+      pinned.wait_idle(60, 30, loadavg=lambda: next(late), sleep=c.sleep, clock=c, log=log.append) is False
+      and "not protocol-grade" in log[-1])
 
 # --- measure: one results file per configuration; a missing one fails.
 stub = os.path.join(SCRATCH, "stub-run.sh")
@@ -160,6 +197,22 @@ check("pinned measure: each configuration's run.sh with its flags; lean-cc's rec
       missing == ["clang-O1"] and sorted(os.listdir(mout)) == ["gcc-O1.json", "gcc-Os-size.json", "lean-cc-O1.json"]
       and any("--cc /x/lean-cc -O1 --out" in l and l.endswith("--workloads fib") for l in log)
       and any("--cc clang-20 --no-default-config -O1" in l for l in log))
+# Into a directory that already holds a file (an old result): refused, so
+# no old file is taken for this invocation's.
+check("pinned measure: a directory that is not empty is refused",
+      raises(lambda: pinned.measure(["clang-O1"], "/x/lean-cc", mout, [], run_sh=stub, log=log.append)))
+# A lean-cc path with a space reaches run.sh as one --cc word that
+# run.py's shlex.split keeps whole.
+argv_log = os.path.join(SCRATCH, "argv.txt")
+stub2 = os.path.join(SCRATCH, "stub-argv.sh")
+with open(stub2, "w") as f:
+    f.write(f'printf "%s\\n" "$@" > {argv_log}\n'
+            'out=; while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done; echo "{{}}" > "$out"\n')
+pinned.measure(["lean-cc-O1"], "/x y/lean-cc", os.path.join(SCRATCH, "pin-out3"), [], run_sh=stub2, log=log.append)
+argv = open(argv_log).read().splitlines()
+check("pinned measure: a lean-cc path with a space stays one compiler path",
+      argv[argv.index("--cc") + 1] == "'/x y/lean-cc'"
+      and run.shlex.split(argv[argv.index("--cc") + 1]) == ["/x y/lean-cc"])
 prov_out = os.path.join(SCRATCH, "pin-out2")
 saved = pinned.measure
 pinned.measure = lambda names, lc, out, extra, **k: (os.makedirs(out, exist_ok=True), [])[1]
@@ -171,7 +224,8 @@ finally:
 prov = json.load(open(os.path.join(prov_out, "pinned.json")))
 check("pinned measure: pinned.json names the set, its configurations, the commit, the artefact's run and the binary",
       rc == 0 and prov["set"] == "full" and prov["configs"] == pinned.FULL and prov["commit"] == A
-      and prov["lean_cc_run"] == "7" and prov["lean_cc_sha256"] == pinned.sha256_file(exe) and prov["missing"] == [])
+      and prov["lean_cc_run"] == "7" and prov["lean_cc_sha256"] == pinned.sha256_file(exe) and prov["missing"] == []
+      and prov["schema"] == "lvcc-bench-pinned/1")
 
 # --- The library workloads: each a driver of ours, fingerprinted, with an
 # expected value, outside the targets, from a bench record.
@@ -214,6 +268,9 @@ try:
     os.makedirs(run.REPO)
     os.environ["GIT_CEILING_DIRECTORIES"] = SCRATCH
     si3 = run.source_info()
+    run.REPO = os.path.join(repo, "nested")  # inside another checkout: not that checkout's commit
+    os.makedirs(run.REPO)
+    si4 = run.source_info()
 finally:
     run.REPO = saved_repo
     os.environ.clear()
@@ -221,4 +278,4 @@ finally:
 check("run.py source: the commit, whether the tracked files were clean, and the workflow run under GitHub Actions",
       si == dict(commit=pinned.git_head(repo), clean=True, run="https://github.com/o/r/actions/runs/42")
       and si2 == dict(commit=pinned.git_head(repo), clean=False, run=None)
-      and si3 == dict(commit=None, clean=None, run=None))
+      and si3 == dict(commit=None, clean=None, run=None) and si4 == dict(commit=None, clean=None, run=None))

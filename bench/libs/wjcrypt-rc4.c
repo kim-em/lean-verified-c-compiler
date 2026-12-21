@@ -7,7 +7,7 @@
  * "Wiki" and "Secret"), through Rc4XorWithKey. Then BENCH_PASSES times:
  * Rc4Initialise with a 128-bit key taken from the buffer (no bytes
  * dropped), and Rc4Xor of the whole buffer, the last 16 bytes of its
- * output folded into the buffer.
+ * output XORed into the key's bytes for the next pass.
  */
 #include "bench_lib.h"
 #include "WjCryptLib_Rc4.h"
@@ -22,7 +22,7 @@ int main(void)
 {
   Rc4Context c;
   unsigned long pass;
-  int k;
+  int k, i;
   for (k = 0; k < 3; k++) {
     uint32_t n = (uint32_t)strlen(vec[k][1]);
     bench_require("rc4", Rc4XorWithKey((const uint8_t *)vec[k][0], (uint32_t)strlen(vec[k][0]), 0,
@@ -33,9 +33,10 @@ int main(void)
     return 1;
   bench_fill();
   for (pass = 0; pass < BENCH_PASSES; pass++) {
-    Rc4Initialise(&c, bench_buf, 16, 0);
+    bench_must("Rc4Initialise", Rc4Initialise(&c, bench_buf, 16, 0) == 0);
     Rc4Xor(&c, bench_buf, out, BENCH_BUF);
-    bench_chain(pass, out + BENCH_BUF - 16, 16);
+    for (i = 0; i < 16; i++)
+      bench_buf[i] ^= out[BENCH_BUF - 16 + i];
   }
   bench_result(out + BENCH_BUF - 16, 16);
   return 0;

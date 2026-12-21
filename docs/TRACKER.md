@@ -331,10 +331,12 @@ digits; a placeholder such as `unknown` is no fingerprint), with a
 fingerprint of every repository input the workload reads (its repository
 sources and arguments, the inputs in its repository include directories
 and the headers beside its repository sources; every input
-`bench/run.py` lists for a workload it does not have; else "inputs not
-recorded"),
-with the same manifest and the same repository inputs (the page names
-those that differ). So any change
+`bench/run.py` lists for a workload it does not have, and every
+repository input when a file's flags add an include directory or file;
+else "inputs not recorded"), with the same manifest and the same
+fingerprints of those inputs (the page names those that differ); the
+fingerprints of repository inputs the workload does not read are not
+compared. So any change
 to the manifest separates new results from the baselines measured before
 it: the baselines (`bench/results/`) and the `lean-cc` results must be
 measured as a matched set, with the same manifest. Program pages list the
@@ -361,13 +363,18 @@ set's, if that run measured only the index set: docs/BENCHMARKS.md,
 workload is read from the last file given that has it, so the nightly
 files take the place of the sample set's where they measured it. If no
 nightly results can be read (none yet, or the API unreachable), the
-workflow warns and the page shows the sample set. Each results file
-records its commit and workflow run (`source`, bench/run.py), and the
-page shows them beside every file it compares, with the file's date: the
-index lists the files its runtime columns read, so a stale nightly run
-is visible. A file whose recorded load averages break the protocol's
-idle rule (docs/BENCHMARKS.md, *Quiet host*) is said to be not
-protocol-grade there, and on the index each ratio it gives is marked †.
+workflow warns and the page shows the sample set. A results file
+of the nightly run records its commit and workflow run (`source`,
+bench/run.py), and the page shows them beside every file it compares,
+with the file's date: the index lists the files its runtime columns
+read, so a stale nightly run is visible. A file without them (the
+committed sample predates `source`; a local run has no workflow run) is
+shown with "a commit not recorded" or without a run link. A file whose
+recorded load averages break the protocol's idle rule (docs/BENCHMARKS.md,
+*Quiet host*) is said to be not protocol-grade there, and each runtime
+ratio it gives, on the index and on the program page, is marked †, as is
+a runtime ratio of a workload that is noisy in either file (a spread
+over 5%, docs/BENCHMARKS.md, *Variance*).
 
 ## What the runtimes measure
 
@@ -397,9 +404,11 @@ fails, and then no time is shown; with `--run-reps 0`,
 that nothing was timed). Commands are shown as a shell would need them:
 each real argument quoted where it has to be, placeholders (`CC`,
 `LEVEL`, `UNIT`, `-IDIR` for each include directory, ...) as they are. A library with no
-`main` is run through a driver of ours (`repo_srcs`): the page links the
-driver and says what it calls and how many times (`driver_calls`, which
-every such row must have; `collect.py` refuses one without it). These
+`main` is run through a driver of ours: a library workload's
+(`bench`, `bench/libs/`), whose calls `generate.py` describes, or one in
+`repo_srcs`, whose row says what it calls and how many times
+(`driver_calls`, which every such row must have; `collect.py` refuses
+one without it). The page links the driver and says what it calls. These
 come from the results file: `collect.py` records the build and run of
 each row that reached its build (`build`; a row with missing inputs or a
 failed generation step has none) with no host path (files as this
@@ -579,7 +588,9 @@ a driver of ours, `bench/libs/<row>.c` (Apache-2.0, written from the
 libraries' headers and the published test vectors, nothing copied). The
 row is linked and run like any other, its output compared with gcc's,
 and its runtime is measured under the benchmark protocol, so the index's
-runtime columns show it. Each driver checks the library against the
+runtime columns show it once the results files read hold matching
+successful measurements of it (the committed sample predates these
+workloads: until the first nightly run they show "—"). Each driver checks the library against the
 published test vectors of its algorithm (or, for ROT-13 and
 branchless-utf8's errors, expectations computed independently), exits 1
 on a mismatch, then runs the library over a 64 KiB buffer (the workload's
@@ -1235,7 +1246,9 @@ is published with the page (`results.json`) and is never committed to
 - The workflow's permissions are `contents: read`, which is all the
   first three `newer` checks need. Only the deploy job has
   `deployments: read` (its check reads the deployment records), and
-  `pages: write` and `id-token: write`, which `deploy-pages` needs.
+  `pages: write` and `id-token: write`, which `deploy-pages` needs. The
+  build job also has `actions: read`, to download the nightly pinned
+  runs' results (*Benchmark results*).
   Checkout keeps no credentials; the `newer` checks use the run's
   automatic token (`github.token`), and no configured secret is needed;
   every action is pinned by its full commit SHA.

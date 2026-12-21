@@ -31,7 +31,7 @@ int main(void)
   bench_unhex("00112233445566778899aabbccddeeff", pt, 16);
   for (k = 0; k < 3; k++) {
     bench_unhex(keys[k], key, 16 + 8 * k);
-    bench_require("initialise", AesInitialise(&c, key, 16 + 8 * k) == 0);
+    bench_must("AesInitialise", AesInitialise(&c, key, 16 + 8 * k) == 0);
     AesEncrypt(&c, pt, out);
     bench_check("encrypt", out, cts[k], 16);
     AesDecrypt(&c, out, back);
@@ -42,7 +42,7 @@ int main(void)
   bench_fill();
   memset(iv, 0, sizeof iv);
   for (pass = 0; pass < BENCH_PASSES; pass++) {
-    AesInitialise(&c, bench_buf, AES_KEY_SIZE_128);
+    bench_must("AesInitialise", AesInitialise(&c, bench_buf, AES_KEY_SIZE_128) == 0);
     for (off = 0; off < BENCH_BUF; off += 16) {
       for (i = 0; i < 16; i++)
         iv[i] ^= bench_buf[off + i];

@@ -450,6 +450,23 @@ def workload_repo_inputs(workload):
                                or (x.endswith(".h") and os.path.dirname(x) in srcdirs)})
 
 
+# The options that add a directory or file to the preprocessor's search,
+# through which a build can read repository files the workload table does
+# not name (C17 6.10.2).
+INCLUDE_OPTS = re.compile(r"-(?:I|iquote|isystem|idirafter|include|imacros|iprefix|iwithprefix|iwithprefixbefore)")
+
+
+def pair_repo_inputs(a, b, workload):
+    """The repository inputs whose fingerprints results files A and B must
+    both record, and agree on, for WORKLOAD: the workload's
+    (workload_repo_inputs), or all of them when a file's flags add an
+    include directory or file (which may be in the repository)."""
+    flags = [f for x in (a, b) for k in ("cflags", "ldflags") for f in (x.get(k) or []) if isinstance(f, str)]
+    if any(INCLUDE_OPTS.match(f) for f in flags):
+        return repo_inputs()
+    return workload_repo_inputs(workload)
+
+
 def pair_problem(bench, new_key, base_key, workload, timed):
     """Why WORKLOAD's measurement under NEW_KEY cannot be compared with
     BASE_KEY's (None if it can): both files must be of one protocol
@@ -474,7 +491,8 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     if not isinstance(ia, dict) or not isinstance(ib, dict) \
             or not isinstance(ia.get("repo"), dict) or not isinstance(ib.get("repo"), dict):
         return "inputs not recorded"  # the manifest's and the repository inputs' fingerprints
-    missing = [k for k in workload_repo_inputs(workload) for x in (ia, ib)
+    need = pair_repo_inputs(a, b, workload)
+    missing = [k for k in need for x in (ia, ib)
                if not re.fullmatch(r"[0-9a-f]{64}", str(x["repo"].get(k)))]
     if missing:
         return "inputs not recorded (no fingerprint of " + ", ".join(sorted(set(missing))) + ")"
@@ -482,13 +500,14 @@ def pair_problem(bench, new_key, base_key, workload, timed):
         return "inputs not recorded (no fingerprint of tests/MANIFEST)"
     if ia.get("manifest_sha256") != ib.get("manifest_sha256"):
         return "different inputs (re-measure the baselines with the same tests/MANIFEST)"
-    if ia != ib:
-        ra, rb = ia.get("repo"), ib.get("repo")
-        if isinstance(ra, dict) and isinstance(rb, dict) and set(ia) == set(ib) == {"manifest_sha256", "repo"}:
-            diff = sorted(k for k in set(ra) | set(rb) if ra.get(k) != rb.get(k))
-            return ("different repository inputs (re-measure with the same "
-                    + ", ".join(str(k) for k in diff) + ")")
+    # Both presence and equality only for the repository inputs the
+    # workload reads: a fingerprint of an input it does not read neither
+    # stops nor allows the comparison.
+    if set(ia) != set(ib) or any(ia[k] != ib[k] for k in ia if k not in ("manifest_sha256", "repo")):
         return "different inputs"
+    diff = sorted(k for k in need if ia["repo"][k] != ib["repo"][k])
+    if diff:
+        return "different repository inputs (re-measure with the same " + ", ".join(diff) + ")"
     if any(not isinstance(x.get(k), list) for x in (a, b) for k in ("cflags", "ldflags")):
         return "flags not recorded"
     if other_flags(a) != other_flags(b):
@@ -536,6 +555,43 @@ def provenance(b):
     return (f"protocol {p.get('version')}, {p.get('mode')} mode"
             + (", sizes only" if p.get("size_only") else "")
             + f", {h.get('cpu_model')}, {h.get('os')}, {b.get('date')}")
+
+
+# compare.py's NOISY_SPREAD: a workload whose relative spread exceeds it
+# in a results file is noisy, and that file is not protocol-grade for it
+# (docs/BENCHMARKS.md, Variance).
+NOISY_SPREAD = 0.05
+# The anchor of the program page's list of the results files it reads.
+PROGRAM_FILES_ID = "results-files"
+
+
+def ratio_grade(bench, new_key, base_key, workload, timed):
+    """Why the ratio of WORKLOAD's measurements under NEW_KEY and BASE_KEY
+    is not protocol-grade: for a runtime, a file whose host was not quiet
+    (grade_problem) or whose runtime of the workload is noisy; [] if it is
+    (a size does not depend on the host's load)."""
+    if not timed:
+        return []
+    out = []
+    for k in (new_key, base_key):
+        f = bench_file(bench, k, "runtime", workload)
+        if f is None:
+            continue
+        g = grade_problem(f)
+        if g:
+            out.append(f"{' '.join(k)}: {g}")
+        sp = ((measured(f, workload) or {}).get("runtime") or {}).get("rel_spread")
+        if isinstance(sp, (int, float)) and not isinstance(sp, bool) and sp > NOISY_SPREAD:
+            out.append(f"{' '.join(k)}: noisy (spread {sp:.1%}, limit {NOISY_SPREAD:.0%})")
+    return out
+
+
+def grade_mark(reasons, anchor):
+    """The † after a ratio that is not protocol-grade (REASONS, its title),
+    linking ANCHOR, the list of the files read; "" for none."""
+    if not reasons:
+        return ""
+    return f'<sup title="not protocol-grade: {esc("; ".join(reasons))}"><a href="#{anchor}">†</a></sup>'
 
 
 def grade_problem(b):
@@ -1282,9 +1338,9 @@ LIB_CALLS = {
                      "<code>arcfour_key_setup</code> and <code>arcfour_generate_stream</code>",
                      "<code>arcfour_key_setup</code> with a 128-bit key from the buffer and one "
                      "<code>arcfour_generate_stream</code> of 65 536 bytes"),
-    "bcon-base64": ("RFC 4648's six examples (the prefixes of \"foobar\"), each through <code>base64_encode</code> and "
+    "bcon-base64": ("RFC 4648's six nonempty examples (the prefixes of \"foobar\"), each through <code>base64_encode</code> and "
                     "<code>base64_decode</code>", "one <code>base64_encode</code> of the buffer and one "
-                    "<code>base64_decode</code> of the encoding, compared with the buffer"),
+                    "<code>base64_decode</code> of the encoding, its length and contents compared with the buffer's"),
     "bcon-rot13": ("<code>rot13</code> of \"Hello, World!\", twice", "one <code>rot13</code> of a 65 536-character "
                    "string"),
     "bcon-aes": ("FIPS-197 appendix C's AES-128, -192 and -256 examples through <code>aes_key_setup</code>, "
@@ -1325,17 +1381,26 @@ LIB_CALLS = {
                         "1000 one-byte <code>sha_256_write</code> calls agreeing with <code>calc_sha_256</code>",
                         "one <code>calc_sha_256</code> of the buffer"),
     "branchless-utf8": ("<code>utf8_decode</code> of one character of each length and of an overlong encoding and a "
-                        "surrogate half", "<code>utf8_decode</code> of every character of a valid UTF-8 text of "
-                        "nearly 65 536 bytes"),
+                        "surrogate half (each valid one returning the address after its character)",
+                        "<code>utf8_decode</code> of every character of a valid UTF-8 text of about 54 KB"),
     "zlib-adler32": ("<code>adler32</code> of \"Wikipedia\" and of nothing, and <code>adler32_combine</code> of the "
                      "buffer's halves' checksums against <code>adler32</code> of the whole",
                      "one <code>adler32</code> of the buffer, continuing the running checksum"),
 }
+# How a library driver's pass feeds the next (bench/libs/); the others
+# fold the pass's result into the buffer the next pass reads.
+LIB_FEED = {
+    "bcon-arcfour": "XORing the key stream's last 16 bytes into the key the next pass sets up",
+    "wjcrypt-rc4": "XORing the output's last 16 bytes into the key the next pass sets up",
+    "bcon-rot13": "then replacing the character at a position that moves with the pass by the next printable one",
+    "branchless-utf8": "folding each code point into a checksum that runs across the passes, which then picks an "
+                       "ASCII character of the text and its replacement, so that each pass decodes a different text",
+}
 HARNESS_CALLS.update({
     f"bench/libs/{name}.c": f"<code>main</code> is our driver <code>bench/libs/{esc(name)}.c</code>, which, in one run, "
-    f"checks {checks} (exiting 1 if a result differs), then, <code>BENCH_PASSES</code> times (a define of the build), "
-    "calls "
-    f"{each}, folding the pass's result into the buffer the next pass reads."
+    f"checks {checks} (exiting 1 if a result differs, and stopping if a library call reports failure), then, "
+    "<code>BENCH_PASSES</code> times (a define of the build), calls "
+    f"{each}, {LIB_FEED.get(name, 'folding the pass' + chr(39) + 's result into the buffer the next pass reads')}."
     for name, (checks, each) in LIB_CALLS.items()})
 
 
@@ -1364,7 +1429,15 @@ def bench_build_html(recipe, ctx):
             inside = [x for x in ctx["repo_inputs"] if os.path.dirname(x) == s["repo"]]
             used += inside
             incs[-1] += " (" + ", ".join(source_html({"repo": x}, ctx) for x in inside) + ")"
+    # The headers beside a repository source, which it can include as
+    # "..." (C17 6.10.2p3): the same set workload_repo_inputs compares on.
+    srcdirs = {os.path.dirname(x["repo"]) for x in srcs if "repo" in x}
+    beside = [x for x in ctx["repo_inputs"] if x.endswith(".h") and os.path.dirname(x) in srcdirs and x not in used]
+    used += beside
     ul = ["<li>Sources: " + sources_html(srcs, ctx) + ".</li>"]
+    if beside:
+        ul.append("<li>Headers beside the repository sources: "
+                  + ", ".join(source_html({"repo": x}, ctx) for x in beside) + ".</li>")
     if incs:
         ul.append("<li>Include directories (each as <code>-IDIR</code>): " + ", ".join(incs) + ".</li>")
     defs = list(recipe.get("defs", [])) + ([Ph("'-DFLAGS_STR=\"CFLAGS\"'")] if recipe.get("flags_str") else [])
@@ -1709,7 +1782,8 @@ def index_bench_files_html(progs, bench, repo):
         return ""
     return (f'<p id="{BENCH_FILES_ID}">The runtime columns compare the latest results file of each configuration '
             "(the nightly pinned run's, where the tracker could read one, else the committed sample set's); a ratio "
-            "from a file that is not protocol-grade is marked †:</p><ul class=\"small\">" + "".join(items) + "</ul>")
+            "from a file that is not protocol-grade, or of a runtime that is noisy in either file (spread over "
+            f"{NOISY_SPREAD:.0%}), is marked †:</p><ul class=\"small\">" + "".join(items) + "</ul>")
 
 
 def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
@@ -1811,13 +1885,8 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
             w = bench_workload(p)
             for base, timed in INDEX_PAIRS:
                 r = bench_ratio(bench, ("lean-cc", "-O1"), base, w, timed)
-                mark = ""
-                if r is not None:
-                    bad = [g for k in (("lean-cc", "-O1"), base) for g in [grade_problem(bench_file(
-                        bench, k, "runtime" if timed else "size", w))] if g]
-                    if bad:
-                        mark = (f'<sup title="not protocol-grade: {esc("; ".join(bad))}">'
-                                f'<a href="#{BENCH_FILES_ID}">†</a></sup>')
+                mark = (grade_mark(ratio_grade(bench, ("lean-cc", "-O1"), base, w, timed), BENCH_FILES_ID)
+                        if r is not None else "")
                 cells.append(f'<td class="num">{ratio_link(r, name, BENCH_ID + "-" + w if w else BENCH_ID)}'
                              f'{mark}</td>')
         cells.append('<td class="spacer-col"></td>')
@@ -2374,7 +2443,8 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
                         r = bench_ratio(bench, ("lean-cc", "-O1"), (comp, lv), wl, timed) if offered else None
                         txt = fmt_ratio(r) if offered else ""
                         if timed and r is not None:
-                            txt = a_href(f"#{BENCH_ID}-{wl}", txt)
+                            txt = a_href(f"#{BENCH_ID}-{wl}", txt) + grade_mark(
+                                ratio_grade(bench, ("lean-cc", "-O1"), (comp, lv), wl, timed), PROGRAM_FILES_ID)
                         cells.append(f'<td class="num">{txt}</td>')
                     out.append(f"<tr><td>{esc(label)}</td>{''.join(cells)}</tr>")
                 out.append("</tbody></table>")
@@ -2389,7 +2459,9 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
                                     f"<code>{esc(b.get('_file'))}</code>{esc(state)}, {esc(provenance(b))}, "
                                     f"{origin_html(b, repo)}</li>")
         if prov:
-            out.append('<p class="small">Results files read:</p><ul class="small">' + "".join(prov) + "</ul>")
+            out.append(f'<p class="small" id="{PROGRAM_FILES_ID}">Results files read (a runtime ratio from a file '
+                       "that is not protocol-grade, or of a noisy runtime, is marked †):</p>"
+                       '<ul class="small">' + "".join(prov) + "</ul>")
         out.append(bench_measured_html(p, bench, results, ctx))
         if any(k[0] == "lean-cc" for k in bench):
             probs = []

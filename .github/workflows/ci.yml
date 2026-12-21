@@ -149,25 +149,6 @@ jobs:
       - name: Build
         run: lake build
 
-      # The lean-cc the nightly pinned job measures (nightly.yml, bench/pinned.py):
-      # the binary, the commit it was built from and its sha256. Lake links it
-      # against the Lean release's bundled glibc, so it runs on the pinned
-      # machine's Amazon Linux too.
-      - name: Stamp lean-cc for the pinned benchmark job
-        id: leancc
-        run: |
-          d="$HOME/lean-cc-artifact"
-          rm -rf "$d" && mkdir -p "$d"
-          cp .lake/build/bin/lean-cc "$d/lean-cc"
-          python3 -I bench/pinned.py stamp "$d"
-          echo "dir=$d" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: lean-cc
-          path: ${{ steps.leancc.outputs.dir }}
-          retention-days: 7
-          if-no-files-found: error
-
       # The manifest's dependency checkouts on disk, after the build: at
       # their pins, clean, with origin configured as the manifest's URL
       # (scripts/dep_pins.py).
@@ -226,3 +207,25 @@ jobs:
       # review.
       - name: Statement dependencies of the main theorems
         run: scripts/statement-deps.sh
+
+      # The lean-cc the nightly pinned job measures (nightly.yml, bench/pinned.py):
+      # the binary, the commit it was built from and its sha256. Lake links it
+      # against the Lean release's bundled glibc, so it runs on the pinned
+      # machine's Amazon Linux too. Last, so that only a run whose every check
+      # passed publishes it (bench/pinned.py pick also takes only successful
+      # runs); a re-run of the job replaces the artefact of the same name.
+      - name: Stamp lean-cc for the pinned benchmark job
+        id: leancc
+        run: |
+          d="$HOME/lean-cc-artifact"
+          rm -rf "$d" && mkdir -p "$d"
+          cp .lake/build/bin/lean-cc "$d/lean-cc"
+          python3 -I bench/pinned.py stamp "$d"
+          echo "dir=$d" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lean-cc
+          path: ${{ steps.leancc.outputs.dir }}
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
