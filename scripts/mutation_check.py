@@ -8253,6 +8253,10 @@ EVAL_EXEMPT = {
     ("VerifiedCC/Proof/Emit/QuietVolDepsTests.lean", 120, "run_cmd do"):
         "walks the constants the emission proof and the negative controls reach, and throws if a positive "
         "check fails or a negative control is not refused for its expected reason; adds no declaration",
+    ("VerifiedCC/Proof/Lower/VaDepsTests.lean", 92, "run_cmd do"):
+        "walks the constants the call simulation and the invariant steps reach (up to func_variadicProto) and "
+        "throws if one reaches the refusal of variadic definitions or a negative control is not refused for "
+        "its expected reason; adds no declaration",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 51, "#eval checkAccept"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 75, "#eval checkGap"):
