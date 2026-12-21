@@ -1944,13 +1944,13 @@ def ptrTo (t : QualType) : QualType := .mk (.pointer t) {} none
 /-- The object `p`, of type `rt *`. -/
 def pVar (rt : QualType) : Ast.Expr := .mk (.var (.local "p")) (ptrTo rt) .lvalue default
 /-- The read of `p`. -/
-def pRd (rt : QualType) : Ast.Expr := .mk (.conv .lvalue (pVar rt) false false) (ptrTo rt) .rvalue default
+def pRd (rt : QualType) : Ast.Expr := .mk (.conv .lvalue (pVar rt) false false []) (ptrTo rt) .rvalue default
 /-- `*p`, of the row type `rt`. -/
 def sdStar (rt : QualType) : Ast.Expr := .mk (.deref (pRd rt) false) rt .lvalue default
 /-- The decay of `*p`, to a pointer to its element `el`. -/
-def decN (rt : QualType) : ExprNode := .conv .arrayDecay (sdStar rt) false false
+def decN (rt : QualType) : ExprNode := .conv .arrayDecay (sdStar rt) false false []
 def decE (rt el : QualType) : Ast.Expr := .mk (decN rt) (ptrTo el) .rvalue default
-def voidN (rt el : QualType) : ExprNode := .conv .toVoid (decE rt el) false false
+def voidN (rt el : QualType) : ExprNode := .conv .toVoid (decE rt el) false false []
 def voidE (rt el : QualType) : Ast.Expr := .mk (voidN rt el) voidQT .rvalue default
 def szOf (rt : QualType) (sz : Ast.Expr) : Ast.Expr := .mk (.vlaSizeof rt sz) ulongTy .rvalue default
 /-- `sizeof *p` as the pinned frontend lowers it. -/
@@ -1959,7 +1959,7 @@ def commaN (rt el : QualType) (sz : Ast.Expr) : ExprNode := .comma (voidE rt el)
 /-- The statement's expression at the load of `p`, at `p`'s location `l`. -/
 def atLoad (rt el : QualType) (sz : Ast.Expr) (l : Spike.Ptr) : RExpr :=
   .op (commaN rt el sz) ulongTy [.op (voidN rt el) voidQT [.op (decN rt) (ptrTo el)
-    [.op (.deref (pRd rt) false) rt [.op (.conv .lvalue (pVar rt) false false) (ptrTo rt) [.loc l []]]]]]
+    [.op (.deref (pRd rt) false) rt [.op (.conv .lvalue (pVar rt) false false []) (ptrTo rt) [.loc l []]]]]]
 /-- At `Red.deref`: `p`'s value `q`, with the read's footprint `fp`. -/
 def atDeref (rt el : QualType) (sz : Ast.Expr) (q : Spike.Ptr) (fp : Footprint) : RExpr :=
   .op (commaN rt el sz) ulongTy [.op (voidN rt el) voidQT [.op (decN rt) (ptrTo el)

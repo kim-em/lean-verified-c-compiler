@@ -348,7 +348,7 @@ theorem frontend_sizeof_deref_evaluates : True := by
       let (_, b) ← fnOf {} "f" src
       let e ← (stmtExprOf b ret fun e => e.node matches .comma ..).mapError (s!"{src}: " ++ ·)
       let .comma (.mk (.conv .toVoid (.mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .lvalue
-          (.mk (.var (.local "p")) _ _ _) _ _) _ _ _) _) rt _ _) _ _) _ _ _) _ _) _ _ _) (.mk (.vlaSizeof t sz) st _ _) :=
+          (.mk (.var (.local "p")) _ _ _) _ _ _) _ _ _) _) rt _ _) _ _ _) _ _ _) _ _ _) _ _ _) (.mk (.vlaSizeof t sz) st _ _) :=
           e.node | .error s!"{src}: not (void)(*p decayed), vlaSizeof"
       check (t == rt) s!"{src}: the vlaSizeof's type is not *p's"
       check (rt.ty matches .array _ (.variable _)) s!"{src}: *p is not of a VLA type"
@@ -357,7 +357,7 @@ theorem frontend_sizeof_deref_evaluates : True := by
     let src := "int f(int n, int (*p)[2][n]) { sizeof p[0][0]; return 0; }"
     let (_, b) ← fnOf {} "f" src
     let e ← (stmtExprOf b false fun e => e.node matches .comma ..).mapError (s!"{src}: " ++ ·)
-    let .comma (.mk (.conv .toVoid (.mk (.conv .arrayDecay x _ _) _ _ _) _ _) _ _ _) (.mk (.vlaSizeof t sz) _ _ _) :=
+    let .comma (.mk (.conv .toVoid (.mk (.conv .arrayDecay x _ _ _) _ _ _) _ _ _) _ _ _) (.mk (.vlaSizeof t sz) _ _ _) :=
         e.node | .error s!"{src}: not (void)(x decayed), vlaSizeof"
     check (x.ty == t && (t.ty matches .array _ (.variable _))) s!"{src}: the operand is not of the VLA type"
     check ((reprStr x).contains "VarRef.local \"p\"") s!"{src}: p is not read"
@@ -408,7 +408,7 @@ theorem frontend_sizeof_null_cond_elided : True := by
         "int f(int n, int (*p)[n]) { sizeof *(0 ? p : (void *)0); return 0; }"] do
       let (_, b) ← fnOf {} "f" src
       let e ← (stmtExprOf b false fun e => e.node matches .comma ..).mapError (s!"{src}: " ++ ·)
-      let .comma (.mk (.conv .toVoid (.mk (.conv .arrayDecay _ _ _) _ _ _) _ _) _ _ _) (.mk (.vlaSizeof _ _) _ _ _) :=
+      let .comma (.mk (.conv .toVoid (.mk (.conv .arrayDecay _ _ _ _) _ _ _) _ _ _) _ _ _) (.mk (.vlaSizeof _ _) _ _ _) :=
           e.node | .error s!"{src}: not evaluated"
   trivial
 
