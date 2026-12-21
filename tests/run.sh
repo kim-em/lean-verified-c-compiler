@@ -6533,21 +6533,31 @@ if area theorems; then
 # 1. theorem-ast.py --check: each program module is the unit lean-cc
 #    compiles now (SKIP on a host whose system headers are not those the
 #    module lists);
-# 2. theorem-proofs.py: each proof that theorems.toml names proves its
-#    statement with the standard axioms only.
+# 2. theorem-proofs.py, only if every module checked: each proof that
+#    theorems.toml names proves its statement with the standard axioms
+#    only (a proof is not checked against a program module that failed).
 # With TRACKER_THEOREM_GATE=1, or under the merge gate (whose fixed
 # environment carries VCC_GATE_ENV=1), a module whose listed headers this
 # host lacks is a FAIL, reported as a missing prerequisite.
+# The negative tables below are checked whatever the stages' verdicts.
 gate=()
 if [ "${TRACKER_THEOREM_GATE:-}" = 1 ] || [ "${VCC_GATE_ENV:-}" = 1 ]; then gate=(--gate); fi
+proofs_ran=0
 for tn in theorem-ast theorem-proofs; do
-  if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --check "${gate[@]}"); else targs=(); fi
+  if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --check "${gate[@]}")
+  else
+    targs=()
+    if [ "$ast_rc" -ne 0 ]; then
+      fail "theorems: theorem-proofs.py not run, since theorem-ast.py --check did not pass"; continue; fi
+    proofs_ran=1
+  fi
   TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/$tn.py" "${targs[@]}" > "$out/$tn.log" 2>&1; trc=$?
   grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log"
   passes=$((passes + $(grep -c '^PASS ' "$out/$tn.log")))
   fails=$((fails + $(grep -c '^FAIL ' "$out/$tn.log")))
   if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/$tn.log"; then
     fail "$tn.py exited $trc: $(tail -3 "$out/$tn.log")"; fi
+  if [ "$tn" = theorem-ast ]; then ast_rc=$trc; fi
 done
 # The negative rows (docs/design/TRACKER-THEOREMS.md section 3.6): from the
 # table's rows, independent tables, one per rule of theorem-proofs.py
@@ -6562,7 +6572,8 @@ negs=(swapped:"a proof of another statement is refused"
       impuremath:"a math module that imports the semantics is refused"
       otherworld:"a statement whose world is not the row's world module's is refused"
       libc:"a world listing a library function with no contract in this revision is refused")
-python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out" "$out/theorems-counts" "$root" <<'PY'
+if ! python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out" "$out/theorems-counts" "$root" \
+    > "$out/theorems-negatives.log" 2>&1 <<'PY'
 import json, os, re, sys
 sys.path.insert(0, sys.argv[1])
 import tomlsubset
@@ -6655,9 +6666,11 @@ write("libc", lc, [x for r in lc for x in fails(r, lambda i: "the row's libc lis
 with open(sys.argv[4], "w", encoding="utf-8") as f:
     f.write(f"{len(rows)} {sum(len(r['statements']) for r in rows)}\n")
 PY
-read -r want_ast want_proofs < "$out/theorems-counts"
+then fail "theorems: the negative tables are written ($(tail -3 "$out/theorems-negatives.log"))"; fi
+read -r want_ast want_proofs < "$out/theorems-counts" || { want_ast=-; want_proofs=-; }
 for tn in theorem-ast theorem-proofs; do
   if [ "$tn" = theorem-ast ]; then want=$want_ast; else want=$want_proofs; fi
+  if [ "$tn" = theorem-proofs ] && [ "$proofs_ran" = 0 ]; then continue; fi
   got=$(grep -cE '^(PASS|FAIL|SKIP) ' "$out/$tn.log")
   if [ "$got" != "$want" ]; then fail "theorems: $tn.py gave $got verdicts, not $want"; fi
 done
@@ -6679,7 +6692,7 @@ for neg in "${negs[@]}"; do
 done
 # A row without its summary: the table is refused (exit status 2), before
 # any statement is checked.
-python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorems-nosummary.toml" <<'PY'
+if ! python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorems-nosummary.toml" <<'PY'
 import json, sys
 sys.path.insert(0, sys.argv[1])
 import tomlsubset
@@ -6690,6 +6703,7 @@ with open(sys.argv[3], "w", encoding="utf-8") as f:
     f.write("\n".join("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items())
                       for r in rows))
 PY
+then fail "theorems: the table without a summary is written"; fi
 TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-nosummary.toml" \
   > "$out/theorem-proofs-nosummary.log" 2>&1; src=$?
 if [ "$src" = 2 ] && grep -q "a row has the keys" "$out/theorem-proofs-nosummary.log" \
