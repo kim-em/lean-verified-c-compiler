@@ -148,22 +148,37 @@ units; to conclude that an executable `lean-cc` produced behaves as its
 C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
   (lean-c-frontend), and the external preprocessor when it is used.
-  Known wrong values in it (GCC's, compared with GCC 11 and 14), which
-  the intake does not yet refuse, all in GNU extensions and present at
-  `9d5795b4` and `a467f1b8` alike: GNU `__alignof__` of a function declared
-  `aligned(N)` folds to 1 (`__alignof__(g)`, GCC gives N); of the
-  pointee of a pointer assignment's result, to the outer type's
+  Known wrong values in it (GCC's, compared with GCC 11 and 14), all in
+  GNU extensions and present at `9d5795b4` and `a467f1b8` alike, refused
+  by the driver on the source path, #980 (`Driver/GnuFold.lean`, a scan of
+  the preprocessed tokens, since the folded constant names nothing in the
+  elaborated program; `--compile-frozen` has no tokens to scan, and a
+  frozen unit's theorem is about the AST as given): GNU `__alignof__` of a function declared
+  `aligned(N)` folds to 1 (`__alignof__(g)`, GCC gives N; `driver.alignof-function`); of
+  the pointee of a pointer assignment's result, to the outer type's
   alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q` is 1,
-  GCC gives 8; also for `p += 1` and `p -= i`); and a statement
-  expression whose body ends in a declaration that defines no object (a
-  typedef, `extern int x;`, a prototype, a tag) has type `void`, so that
-  its `sizeof` is 1 (`sizeof (({ 1L; typedef int T; }))`, GCC gives 8,
-  skipping the declaration; a result-type difference, which also changes
-  `__alignof__` and a `_Generic` selection on it). Reported to
-  lean-c-frontend (PR #978's review, round 1). A fourth, new at `a467f1b8`,
+  GCC gives 8; also for `p += 1` and `p -= i`; `driver.alignof-assign`);
+  and a statement expression whose body ends in a declaration that
+  defines no object (a typedef, `extern int x;`, a prototype, a tag) has
+  type `void`, so that its `sizeof` is 1 (`sizeof (({ 1L; typedef int
+  T; }))`, GCC gives 8, skipping the declaration; a result-type
+  difference, which also changes `__alignof__` and a `_Generic`
+  selection on it; `driver.stmt-expr-decl`). These scans are guards
+  outside the verified specification, not a check the theorems rely on:
+  for a unit they admit, this bullet's trust in the frontend's
+  elaboration stands as before (and the driver's trusted data flow,
+  below, is unchanged); the module's docstring gives the shapes they
+  refuse. Reported to lean-c-frontend (PR #978's review,
+  round 1); each refusal is lifted, with its bullet here, when the
+  frontend's fix is pinned. A fourth, new at `a467f1b8`,
   GNU `__alignof__` of a comma expression folded from its right operand
   only (`__alignof__(*(char *)(tick(), p))` is 8, GCC gives 1), is
-  refused on the source path (`driver.alignof-comma`). And on
+  refused on the source path (`driver.alignof-comma`). A fifth, at both
+  pins, issue #997: a statement expression that ends in a GNU attribute
+  statement after an expression statement has the expression's type,
+  where GCC gives `void` (`sizeof (({ 1L; __attribute__((fallthrough));
+  }))` is 8, GCC gives 1), refused on the source path
+  (`driver.stmt-expr-attr`, `Driver/GnuFold.lean`). And on
   `--compile-frozen` only, from a producer that runs the pinned frontend
   without its VLA refusal: a statement expression the frontend folds
   away drops a marked (`erasedVM`) `sizeof` or alignof in it, so the
