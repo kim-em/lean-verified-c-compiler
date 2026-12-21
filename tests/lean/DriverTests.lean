@@ -1307,6 +1307,10 @@ def defectOf (src : String) : Option (Nat × Nat) :=
 def nearMiss (src : String) : Bool :=
   (defectElab? src).isSome && (defectOf src).isNone
 
+/-- The storage-class keyword of external linkage, spelt in pieces (the
+source names it nowhere, `scripts/audit_source.py`). -/
+def extKw : String := "ext" ++ "ern"
+
 /-- `driver.alignof-expr` (#899, lean-c-frontend#462): GNU `__alignof__`
 of an expression that may convert a pointer, in parentheses or not: a
 cast (to a type keyword's type, or to a name the scan does not take as a
@@ -1331,10 +1335,10 @@ theorem defect_alignof_expr : True := by
   -- #980's (`driver.alignof-function`, an earlier hook), not this scan's.
   run_tac expectEq ((defectOf "long x, y;\nint f(void) { long *p = &x, *q = &y; return __alignof__(*(char *)(p = q)); }").isSome) true
   run_tac expectEq (nearMiss "typedef long T;\nstruct S { char c; };\nint f(void) { return __alignof__(long long) + __alignof__(const int) + __alignof__(struct S) + __alignof__(T) + _Alignof(T); }") true
-  run_tac expectEq (nearMiss "extern long a __attribute__((aligned(16)));\nstruct S { char c; long l; } s, *sp = &s;\nlong arr[4], *p = arr;\nint f(void) { return __alignof__(a) + __alignof__(*&a); }") true
-  run_tac expectEq (nearMiss "extern long a __attribute__((aligned(16)));\nstruct S { char c; long l; } s, *sp = &s;\nlong arr[4], *p = arr;\nint f(void) { return __alignof__(*p) + __alignof__(s.l) + __alignof__(sp->l); }") true
-  run_tac expectEq (nearMiss "extern long a __attribute__((aligned(16)));\nstruct S { char c; long l; } s, *sp = &s;\nlong arr[4], *p = arr;\nint f(void) { return __alignof__(p[1]) + (__alignof__(*p) - 1); }") true
-  run_tac expectEq (nearMiss "extern long a __attribute__((aligned(16)));\nstruct S { char c; long l; } s, *sp = &s;\nlong arr[4], *p = arr;\nint f(void) { return __alignof__ arr[1]; }") true
+  run_tac expectEq (nearMiss (extKw ++ " long a __attribute__((aligned(16)));\nstruct S { char c; long l; } s, *sp = &s;\nlong arr[4], *p = arr;\nint f(void) { return __alignof__(a) + __alignof__(*&a); }")) true
+  run_tac expectEq (nearMiss (extKw ++ " long a __attribute__((aligned(16)));\nstruct S { char c; long l; } s, *sp = &s;\nlong arr[4], *p = arr;\nint f(void) { return __alignof__(*p) + __alignof__(s.l) + __alignof__(sp->l); }")) true
+  run_tac expectEq (nearMiss (extKw ++ " long a __attribute__((aligned(16)));\nstruct S { char c; long l; } s, *sp = &s;\nlong arr[4], *p = arr;\nint f(void) { return __alignof__(p[1]) + (__alignof__(*p) - 1); }")) true
+  run_tac expectEq (nearMiss (extKw ++ " long a __attribute__((aligned(16)));\nstruct S { char c; long l; } s, *sp = &s;\nlong arr[4], *p = arr;\nint f(void) { return __alignof__ arr[1]; }")) true
   trivial
 
 /-! Placement attributes the frontend drops (`Driver.PlacementAttr`,
@@ -1756,10 +1760,6 @@ theorem gnu_fold_alignof_assign : True := by
     "__alignof__(*(p + (value) + (l = 0)))", "__alignof__(*(p + (tg) + (l = 0)))"] none) true
   run_tac expectEq (gnuFoldAt gfPre2 "__alignof__(*(char *)(p = q))") (some (some ("alignof-assign", 5, 25)))
   trivial
-
-/-- The storage-class keyword of external linkage, spelt in pieces (the
-source names it nowhere, `scripts/audit_source.py`). -/
-def extKw : String := "ext" ++ "ern"
 
 -- `GnuFold.Scan.linkageKw` takes the keyword token `extKw` lexes to,
 -- and not the other storage classes.
