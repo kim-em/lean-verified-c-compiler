@@ -147,18 +147,21 @@ example : SystemFiles.isSystem manifest fm.record "frontend/math.h" = false := b
 example : SystemFiles.isSystem manifest fm.record "<cfrontend-include>/math.h" = true := by decide +kernel
 example : SystemFiles.isSystem manifest fm.record "src/fm.c" = false := by decide +kernel
 -- The intake prunes every unused static inline helper of the frontend's
--- `<math.h>`: `f` is the only definition left. The header's six
--- declarations without a body (its `long double` comparisons, of external
--- linkage, which no pruning removes) stay, and the slice refuses none of
--- what is left.
+-- `<math.h>`: `f` is the only definition left, of a function or an
+-- object. The header's six declarations without a body (its `long double`
+-- comparisons, of external linkage, which no pruning removes) stay, and
+-- the slice refuses none of what is left.
 theorem kernel_frontend_pruned :
-    (SystemFiles.intake manifest fm.record fm.elaborated.program).1.functions.map (·.name) =
-      #["__lean_cfront_isgreaterl", "__lean_cfront_isgreaterequall", "__lean_cfront_islessl",
-        "__lean_cfront_islessequall", "__lean_cfront_islessgreaterl", "__lean_cfront_isunorderedl", "f"] := by
+    (SystemFiles.intake manifest fm.record fm.elaborated.program).1.functions.map
+      (fun g => (g.name, g.linkage, g.body.isSome)) =
+      #[("__lean_cfront_isgreaterl", .external, false), ("__lean_cfront_isgreaterequall", .external, false),
+        ("__lean_cfront_islessl", .external, false), ("__lean_cfront_islessequall", .external, false),
+        ("__lean_cfront_islessgreaterl", .external, false), ("__lean_cfront_isunorderedl", .external, false),
+        ("f", .external, true)] := by
   decide +kernel
-theorem kernel_frontend_pruned_bodies :
-    ((SystemFiles.intake manifest fm.record fm.elaborated.program).1.functions.filter (·.body.isSome)).map
-      (·.name) = #["f"] := by
+theorem kernel_frontend_no_object_definitions :
+    ((SystemFiles.intake manifest fm.record fm.elaborated.program).1.globals.filter
+      (·.status != .declaration)).size = 0 := by
   decide +kernel
 theorem kernel_frontend_no_rejections :
     (SystemFiles.intake manifest fm.record fm.elaborated.program).2.size = 0 := by decide +kernel
