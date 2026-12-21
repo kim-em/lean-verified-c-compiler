@@ -350,8 +350,8 @@ theorem indet_addr_deref_no_step {X : Ctx} {e : Ast.Expr} {sb : Bool} {ty : Qual
 (fn-ptr F3b-i admits it): both pointer conversions need a pointer, where
 C17 converts the null pointer the copy may have left (6.3.2.3p4, p8),
 and `(void)(G)p` discards the result (c17-155, #839). -/
-theorem indet_fnptr_conv_no_step {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {f : Footprint} {m : Mem} :
-    ¬ ∃ r m', Red X (.op (.conv .pointerToPointer e cst fe) ty [.val (.mixed (iBytes.map wMem.intAByte)) f]) m r m' := by
+theorem indet_fnptr_conv_no_step {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {rp : List ConvKind} {ty : QualType} {f : Footprint} {m : Mem} :
+    ¬ ∃ r m', Red X (.op (.conv .pointerToPointer e cst fe rp) ty [.val (.mixed (iBytes.map wMem.intAByte)) f]) m r m' := by
   rintro ⟨r, m', h⟩
   cases h with
   | conv hc => cases hc <;> simp_all

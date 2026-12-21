@@ -937,14 +937,15 @@ def derefCallCheck (loc : SrcPos) (e : Expr) : Result :=
 
 /-- The refusal of `q`'s type for `what` (`checkTy`, `checkObjTy`), one
 rejection: `slice.type`, its message listing the slice's types
-(`scope`), or `slice.vla` for a variably modified type the VLA
-recognisers admit, the holdback until the VLA lift (`QualType.vmHeld`;
-docs/design/VLA.md, section 3.1). -/
+(`scope`) and, for a type holding a pointer to a function of the slice,
+that its function type is not the reason (`fnOkNote`), or `slice.vla`
+for a variably modified type the VLA recognisers admit, the holdback
+until the VLA lift (`QualType.vmHeld`; docs/design/VLA.md, section 3.1). -/
 abbrev typeReject (loc : SrcPos) (what : String) (q : QualType) (scope : String) : Result :=
   reject (if QualType.vmHeld q then "slice.vla" else "slice.type") loc
     (if QualType.vmHeld q then
       s!"{what} has the variably modified type '{QualType.show q}', outside the slice (variable length arrays and variably modified types)"
-    else s!"{what} has type '{QualType.show q}', outside the slice {scope}")
+    else s!"{what} has type '{QualType.show q}', outside the slice {scope}{fnOkNote q}")
 
 /-- Check that `q` is a slice type, for `what`; with `floats`, also a
 floating type (`QualType.flt?`). -/

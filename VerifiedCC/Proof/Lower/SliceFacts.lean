@@ -475,9 +475,9 @@ theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSlic
     -- one of the type the caller passes (fn-ptr F3b-i).
     show abiTys _ fn.sig.fnParams = _
     rw [sigOf?_fnParams (func_inv hf).2.1]
-    have hm : fnMarks d.type.params = body.params.toList.map (fun p => isFnPtr p.incoming.ty) := by
+    have hm : fnMarks (Slice.defType d body).params = body.params.toList.map (fun p => isFnPtr p.incoming.ty) := by
       have hft := hs.fnTy
-      have h1 : fnMarks d.type.params = (d.type.params.map Slice.QualType.slice?).map
+      have h1 : fnMarks (Slice.defType d body).params = ((Slice.defType d body).params.map Slice.QualType.slice?).map
           (fun o => o.any Slice.Ty.isFnPtr) := by
         rw [fnMarks, List.map_map]
         refine List.map_congr_left fun q hq => ?_

@@ -1511,7 +1511,7 @@ theorem typed_fnptr_callee :
 
 /-- The pointer to `int (void)` that `g` decays to. -/
 def fnPtrTyV : LeanCFrontend.Ast.QualType := .mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none
-def convG (dst : Ast.QualType) : Ast.Expr := .mk (.conv .pointerToPointer calleeG false false) dst .rvalue pos0
+def convG (dst : Ast.QualType) : Ast.Expr := .mk (.conv .pointerToPointer calleeG false false []) dst .rvalue pos0
 def addrG (ty : Ast.QualType) : Ast.Expr :=
   .mk (.addrOf (.mk (.var (.global "g")) (.mk (.function (.mk intTy [] false true)) {} none) .lvalue pos0)) ty .rvalue pos0
 
@@ -1534,11 +1534,11 @@ its conversion to a pointer to a function is not, a refusal by type
 converts this null pointer (6.3.2.3p4; of a non-null value it is no C17
 conversion, p1, p8). -/
 def nullV : Ast.Expr :=
-  .mk (.conv .nullToPointer (.mk (.intConst 0) intTy .rvalue pos0) false false)
+  .mk (.conv .nullToPointer (.mk (.intConst 0) intTy .rvalue pos0) false false [])
     (.mk (.pointer (.mk .void {} none)) {} none) .rvalue pos0
 theorem typed_voidptr_to_fnptr :
     (Frontend.Typed.expr ctxG nullV,
-      Frontend.Typed.expr ctxG (.mk (.conv .pointerToPointer nullV false false) fnPtrTyV .rvalue pos0)) =
+      Frontend.Typed.expr ctxG (.mk (.conv .pointerToPointer nullV false false []) fnPtrTyV .rvalue pos0)) =
       (true, false) := by
   decide +kernel
 

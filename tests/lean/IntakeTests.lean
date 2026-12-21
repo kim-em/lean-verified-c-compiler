@@ -3618,9 +3618,11 @@ theorem fnptr_call_bounds :
 #guard ids? "typedef int (*F)(int); static F make(void) { return 0; } int h(void) { (void)&*make(); return 0; }" == some ["slice.expr"]
 #guard ids? "typedef int (*F)(int); F g; static F make(void) { return g; } int h(int c) { (void)&*(c ? g : make()); (void)&*(0, make()); return 0; }" == some ["slice.expr", "slice.expr"]
 #guard ids? "typedef int (*F)(int); F g; static F make(void) { return g; } int h(int c) { (void)&*(c ? g : g); (void)&*(make(), g); return 0; }" == some []
--- A GNU builtin's address is refused on F3b-i's paths too: `&`, a
--- returned designator and an argument (`Slice.checkFnDesignator`).
-#guard ids? "void *__builtin_memcpy(void *, const void *, unsigned long); int __builtin_abs(int); typedef int (*A)(int); typedef void *(*M)(void *, const void *, unsigned long); static int apply(A f, int x) { return f(x); } M m(void) { return &__builtin_memcpy; } A r(void) { return __builtin_abs; } int h(void) { return apply(__builtin_abs, -1); }" == some ["slice.builtin", "slice.builtin", "slice.builtin"]
+-- A GNU builtin's address on F3b-i's paths (`&`, a returned designator
+-- and an argument): since #1096's pin the frontend refuses each use of a
+-- builtin the unit redeclares (unsupported.builtin-redeclaration,
+-- tests/intake/reject/fnptr-builtin-*.c).
+#guard (ids? "void *__builtin_memcpy(void *, const void *, unsigned long); int __builtin_abs(int); typedef int (*A)(int); typedef void *(*M)(void *, const void *, unsigned long); static int apply(A f, int x) { return f(x); } M m(void) { return &__builtin_memcpy; } A r(void) { return __builtin_abs; } int h(void) { return apply(__builtin_abs, -1); }").isNone
 -- `&*p` reads no object through `p` (C17 6.5.3.2p3), so it is no union
 -- access beside a union member's write (`Expr.facts`); `*p == 0` and a
 -- `*q` load are the controls.

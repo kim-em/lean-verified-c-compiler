@@ -813,14 +813,15 @@ check("classify: round 12's array-shape, element-type, nested, member and '&*' d
 # Codex round 13 on #782, from the checker's own diagnostics: a volatile
 # pointer before an array is not an element's reason (the generic
 # signature reason, with volatile beside it), and a member holding such a
-# pointer credits the quoted leaf type's owners too (volatile, floats,
-# attributes; aggregates by the quoted-type rule's over-attribution, #814).
+# pointer credits the quoted leaf type's owners too (volatile, attributes;
+# aggregates by the quoted-type rule's over-attribution, #814; not floats,
+# whose `also` rule #1016 removed, float and double being in the slice).
 _r13_ = [
     ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to volatile pointer to array of int', and the function's signature holds a type outside the slice", ['fn-ptr', 'volatile', 'aggregates']),
     ('slice.member', "a member of a structure or union with a member holding a pointer to a function type outside the slice (that member has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to volatile int', and the function's signature holds a type outside the slice) is outside the slice", ['fn-ptr', 'volatile']),
     ('slice.member', "a member of a structure or union with a member holding a pointer to a function type outside the slice (that member has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of volatile int', an array, or a pointer to one, whose element type is outside the slice) is outside the slice", ['aggregates', 'volatile']),
-    ('slice.member', "a member of a structure or union with a member holding a pointer to a function type outside the slice (that member has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of double', an array, or a pointer to one, whose element type is outside the slice) is outside the slice", ['aggregates', 'floats']),
-    ('slice.member', "a member of a structure or union with a member holding a pointer to a function type outside the slice (that member has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'double', and the function's signature holds a type outside the slice) is outside the slice", ['fn-ptr', 'floats']),
+    ('slice.member', "a member of a structure or union with a member holding a pointer to a function type outside the slice (that member has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of double', an array, or a pointer to one, whose element type is outside the slice) is outside the slice", ['aggregates']),
+    ('slice.member', "a member of a structure or union with a member holding a pointer to a function type outside the slice (that member has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'double', and the function's signature holds a type outside the slice) is outside the slice", ['fn-ptr']),
     ('slice.member', "a member of a structure or union with a member holding a pointer to a function type outside the slice (that member has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to aligned(16) int', and the function's signature holds a type outside the slice) is outside the slice", ['fn-ptr', 'attributes']),
 ]
 check("classify: round 13's qualified pointer before an array, and a member's quoted leaf types, credit their own owners",

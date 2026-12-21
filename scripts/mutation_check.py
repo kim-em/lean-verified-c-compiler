@@ -23053,7 +23053,7 @@ MUTATIONS += [
     dict(id="fnptr-sig-ok",
          what="Slice.Ty.fnSigOk: a function type may take a pointer to a structure (fn-ptr F3b-ii's)",
          file=SLICE,
-         hunks=[("  | .comp _ => false\n", "  | .comp _ => true\n")],
+         hunks=[("  | .comp _ | .vla _ => false\n", "  | .comp _ => true\n  | .vla _ => false\n")],
          test=(INTAKE_TESTS, "fnptr_slice_types")),
     dict(id="fnptr-param-plain",
          what="Slice.QualType.sliceParams?: a function type of the slice may have a qualified parameter",

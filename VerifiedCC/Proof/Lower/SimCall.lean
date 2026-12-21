@@ -235,6 +235,66 @@ theorem params_agree {fl : Bool} {Y : Typed.Ctx} {T : Target} {L : C.Linked} {u�
   | [], _ :: _, _, _, ha, _, _ | _ :: _, [], _, _, ha, _, _ => by cases fl <;> simp [Typed.argList] at ha
   | _ :: _, _ :: _, [], _, _, hargs, _ => by cases hargs with | extra h => cases h
 
+/-- Two types of one slice type, or of one floating type, are pointers to
+functions alike. -/
+theorem isFnPtr_sameVal {a b : QualType} (hs : Slice.QualType.slice? a = Slice.QualType.slice? b)
+    (hf : Slice.QualType.flt? a = Slice.QualType.flt? b)
+    (h : (Slice.QualType.slice? a).isSome = true ∨ (Slice.QualType.flt? a).isSome = true) :
+    isFnPtr a.ty = isFnPtr b.ty := by
+  rcases h with h | h
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
+    rw [isFnPtr_slice hτ, isFnPtr_slice (hs ▸ hτ)]
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp h
+    rw [flt?_ty hk, flt?_ty (hf ▸ hk)]
+
+/-- An argument `Typed.argList` admits is a pointer to a function as its
+parameter's type is. -/
+theorem argList_fn {Y : Typed.Ctx} {fl : Bool} {e : Ast.Expr} {es : List Ast.Expr} {q : QualType}
+    {qs : List QualType} (h : Typed.argList Y (e :: es) (q :: qs) fl = true) :
+    isFnPtr q.ty = isFnPtr e.ty.ty := by
+  cases fl with
+  | false =>
+    simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq, Typed.tyOf] at h
+    obtain ⟨⟨⟨-, h₁⟩, h₂⟩, -⟩ := h
+    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h₂
+    rw [isFnPtr_slice hτ, isFnPtr_slice (h₁.trans hτ)]
+  | true =>
+    simp only [Typed.argList, Typed.sameVal, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at h
+    obtain ⟨⟨⟨-, h₁, h₂⟩, h₃⟩, -⟩ := h
+    have h₁' : Slice.QualType.slice? q = Slice.QualType.slice? e.ty := by simpa using h₁.symm
+    have h₂' : Slice.QualType.flt? q = Slice.QualType.flt? e.ty := (fltKind_beq.mp h₂).symm
+    exact isFnPtr_sameVal h₁' h₂' h₃
+
+/-- The parameters of a definition the slice receives at their declared
+types, called through a prototype as in `params_agree`: each is a pointer
+to a function as the prototype's parameter is (fn-ptr F3b-i). -/
+theorem params_fn {fl : Bool} {Y : Typed.Ctx} {T : Target} {L : C.Linked} {u₁ u₂ : Nat} :
+    ∀ {es : List Ast.Expr} {qs : List QualType} {ps : List Param} {vs : List C.Val},
+      Typed.argList Y es qs fl = true →
+      C.ArgsOK T (L.CompatTy u₁ u₂) false false (es.map (·.ty.ty)) (ps.map (·.incoming.ty)) vs →
+      (∀ p ∈ ps, (∃ τ, Slice.QualType.slice? p.var.type = some τ ∧ Slice.QualType.slice? p.incoming = some τ ∧
+        p.var.align = τ.size) ∨ (fl = true ∧ ∃ k, Slice.QualType.flt? p.var.type = some k ∧
+          Slice.QualType.flt? p.incoming = some k ∧ p.var.align = Slice.fltAlign k)) →
+      qs.map (fun q => isFnPtr q.ty) = ps.map (fun p => isFnPtr p.var.type.ty)
+  | [], [], [], _, _, _, _ => rfl
+  | e :: es, q :: qs, p :: ps, _, ha, hargs, hp => by
+    have he := argList_fn ha
+    obtain ⟨-, ha'⟩ := argList_sty ha
+    cases hargs with
+    | cons hc hargs' =>
+      simp only [List.map_cons, List.cons.injEq]
+      refine ⟨?_, params_fn ha' hargs' fun p' hp' => hp p' (List.mem_cons_of_mem _ hp')⟩
+      rcases hc with ⟨R, -, -, hc⟩ | ⟨h, -⟩
+      · have hvi : isFnPtr p.incoming.ty = isFnPtr p.var.type.ty := by
+          rcases hp p (List.mem_cons_self ..) with ⟨τ, h₁, h₂, -⟩ | ⟨-, k, h₁, h₂, -⟩
+          · rw [isFnPtr_slice h₁, isFnPtr_slice h₂]
+          · rw [flt?_ty h₁, flt?_ty h₂]
+        rw [he, Proof.Common.isFnPtr_compatIn hc, hvi]
+      · cases h
+  | [], [], _ :: _, _, _, hargs, _ => by cases hargs
+  | [], _ :: _, _, _, ha, _, _ | _ :: _, [], _, _, ha, _, _ => by cases fl <;> simp [Typed.argList] at ha
+  | _ :: _, _ :: _, [], _, _, hargs, _ => by cases hargs with | extra h => cases h
+
 theorem mapM_agree {α β γ : Type} {f : α → Option γ} {g : β → Option γ} {R : α → β → Prop}
     (hR : ∀ a b, R a b → ∀ y y', f a = some y → g b = some y' → y = y') :
     ∀ {as : List α} {bs : List β} {ss ss' : List γ}, Pw R as bs → as.mapM f = some ss →
@@ -285,17 +345,6 @@ theorem sigOf?_agree {fl : Bool} {T : Target} {f g : FunType} {s s' : Sig}
     obtain ⟨y', hy', rfl⟩ := e2 s' hs'
     rw [hr y y' hy hy', hrf]
 
-/-- A function type `Typed.funTypeOk` accepts has no parameter that is a
-pointer to a function. -/
-theorem fnMarks_funTypeOk {fl : Bool} {f : FunType} (h : Typed.funTypeOk f fl = true) :
-    fnMarks f.params = f.params.map fun _ => false := by
-  unfold fnMarks
-  apply List.map_congr_left
-  intro q hq
-  cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
-  · exact SF.isFnPtr_sliceFlt (.inl (h.1.2 q hq))
-  · exact SF.isFnPtr_sliceFlt (h.1.2 q hq)
-
 /-- **The lowered signatures agree** for a call through a prototype of a
 definition without one, from C's checks of the call. -/
 theorem call_sig_knr {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
@@ -327,9 +376,8 @@ theorem call_sig_knr {fl : Bool} {P : Program} {d : FunctionDecl} {body : Functi
   refine (sigOf?_agree (f := .mk ⟨r, rq, rw⟩ ps v p) (g := .mk d.type.ret _ d.type.variadic true) ?_ ?_ ?_ ?_ ?_ hsig hfs).symm
   · intro ss ss' h h'
     exact mapM_agree (fun a b hab => hab) hagree h h'
-  · rw [fnMarks_funTypeOk hft, fnMarks_funTypeOk hft']
-    simp only [FunType.params, List.map_const']
-    exact congrArg (List.replicate · false) (SF.pw_length hagree)
+  · simp only [fnMarks, FunType.params, List.map_map]
+    exact params_fn hal hargs hsl.params
   · intro y y' hy hy'
     have h₁ := Proof.Common.styOfK?_compatIn_left Target.x86_64_linux hr hy
     have h₂ := Proof.Common.styOfK?_of_styOf? Target.x86_64_linux (L.enumRel u₂ u₁).left hy'

@@ -72,8 +72,8 @@ theorem checkNode_of {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos
 
 /-- A conversion the slice admits is not an integer conversion kind of a
 pointer. -/
-theorem convOk_of {loc : SrcPos} {k : ConvKind} {e : Expr} {ty : QualType}
-    (h : (Slice.checkConv loc k e.ty ty true).rejections.isEmpty = true) : convOk k e = true := by
+theorem convOk_of {loc : SrcPos} {k : ConvKind} {e : Expr} {ty : QualType} {n : Bool}
+    (h : (Slice.checkConv loc k e.ty ty true (nullSrc := n)).rejections.isEmpty = true) : convOk k e = true := by
   have key : (k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) →
       convOk k e = true := fun hk => by
     rcases intConv_ok hk h with h' | h' | h'

@@ -243,6 +243,17 @@ theorem checkTy_sigF {loc : SrcPos} {w : String} {q : QualType}
       · exact .inr ‹_›
       · simp [reject_ne] at h
 
+/-- A parameter type of a function without a prototype, checked
+(`checkSigTy`, which refuses one holding a pointer to a function before
+`checkTy`'s check), is one of `Typed.sigTyOk` or a floating type. -/
+theorem checkSigTy_okF {loc : SrcPos} {w : String} {q : QualType}
+    (h : (checkSigTy loc w q true).rejections.isEmpty = true) :
+    Typed.sigTyOk q = true ∨ (Slice.QualType.flt? q).isSome = true := by
+  unfold checkSigTy at h
+  split at h
+  · simp [reject_ne] at h
+  · exact checkTy_sigF h
+
 /-- A checked function type has a signature of the slice. -/
 theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
     (h : (checkFunType loc name f true).rejections.isEmpty = true) : Typed.sliceSig f true = true := by

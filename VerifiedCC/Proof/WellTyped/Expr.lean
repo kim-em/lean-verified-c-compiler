@@ -1307,7 +1307,7 @@ theorem flt_of_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = som
   obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty h
   rcases Lower.ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨p, τ', rfl, rfl⟩ <;> rfl
 
-theorem intConv_ok {k : ConvKind} {loc : SrcPos} {a b : QualType}
+theorem intConv_ok {k : ConvKind} {loc : SrcPos} {a b : QualType} {n : Bool}
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion)
     (h : (Slice.checkConv loc k a b true (nullSrc := n)).rejections.isEmpty = true) :
     Slice.intToIntConv a b = true ∨ Slice.fltConvOk k a b = true ∨ Slice.identityPtrCast k a b = true := by
@@ -1421,8 +1421,8 @@ theorem res_fnDecay (hS : Setting Γ X) {x : Expr} {fc fe : Bool} {rp} {ty : Qua
         · cases hm
     all_goals simp [Slice.checkFnDesignator, reject_ne] at hd
 
-theorem ptrToPtr_of {loc : SrcPos} {a b : QualType}
-    (h : (Slice.checkConv loc .pointerToPointer a b).rejections.isEmpty = true) : Slice.ptrToPtrConv a b = true := by
+theorem ptrToPtr_of {loc : SrcPos} {a b : QualType} {n : Bool}
+    (h : (Slice.checkConv loc .pointerToPointer a b (nullSrc := n)).rejections.isEmpty = true) : Slice.ptrToPtrConv a b = true := by
   simp only [Slice.checkConv] at h
   cases hp : Slice.ptrToPtrConv a b
   · rw [hp] at h
@@ -1458,7 +1458,7 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
-  have hn' : (Slice.checkConv loc k x.ty ty true).rejections.isEmpty = true ∧
+  have hn' : (Slice.checkConv loc k x.ty ty true (nullSrc := Slice.nullVoidConst x)).rejections.isEmpty = true ∧
       (checkExpr x (k == .toVoid) true).rejections.isEmpty = true := by
     cases k <;> first
       | exact absurd rfl hk0
@@ -1552,7 +1552,7 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
         (fun k h => by rw [h] at hTp; cases hTp)
       simp only [Typed.expr, Typed.fltNode, hf, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true]
       refine ⟨hxe, ?_⟩
-      rcases ptrToPtr_nf (ptrToPtr_of hk) with ⟨hna, hnb⟩ | ⟨hfa, hfb⟩
+      rcases ptrToPtr_nf (ptrToPtr_of (n := Slice.nullVoidConst x) hk) with ⟨hna, hnb⟩ | ⟨hfa, hfb⟩
       · have h1 : Typed.isPtr x = true := isPtr_of hxv hxp hna
         simp [h1, isPtr_of hv hTp hnb]
       · -- Between two pointers to functions (fn-ptr F3b-i).
