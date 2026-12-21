@@ -6152,6 +6152,12 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 | `m72-call-order-base-p2p` | Frontend/Slice | Slice.Expr.ptrBase?: a pointer-to-pointer conversion keeps the variable | tests/lean/StructsTests `d72_call_order_conv` | not measured |
 | `m72-call-order-size` | Frontend/Slice | Slice.sizeMayAlias: accesses of any two sizes count as possibly to one object | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-union-addr-decay` | Frontend/Slice | Slice.d72Node: a union member array's decay is not checked (`slice.union-addr`) | tests/lean/StructsTests `d72_union_addr` | not measured |
+| `m72-union-addr-confined-linkage` | Frontend/Slice | Slice.confinedParam: the internal-linkage requirement is removed, so a function with external linkage counts as a confined callee | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
+| `m72-union-addr-confined-leak` | Frontend/Slice | Slice.ExprNode.leaksParam: an operand carrying the parameter or its value (an assignment, a call's argument, a comparison, a conversion, ++) is not a leak | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
+| `m72-union-addr-confined-addr` | Frontend/Slice | Slice.ExprNode.leaksParam: the address of an lvalue reached through the parameter (&p[1], p->arr) is not a leak | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
+| `m72-union-addr-confined-root` | Frontend/Slice | Slice.Expr.confines: a full expression that is the parameter's value itself (return p, an initialiser q = p) is not a leak | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
+| `m72-union-addr-confined-write` | Frontend/Slice | Slice.Expr.confines: a full expression dereferencing the parameter may write anything (through it, a global) | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
+| `m72-union-addr-confined-addrlocals` | Frontend/Slice | Slice.confinedParam: every automatic object of the callee counts as unreached, its address taken or not | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
 | `m72-check-hooked` | Frontend/Slice | Slice.checkAt: the decision-72 refusals are not part of the intake | tests/lean/StructsTests `d72_checked` | tests/run.sh (not measured) |
 
 ## Aggregates PR A: automatic structures without an initialiser
