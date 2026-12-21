@@ -11,8 +11,10 @@
    calls through a function pointer member by a first-member conversion,
    an object pointer, with no member-selection node. Selecting such a
    member, and storing another value of a type holding a function
-   pointer into a member or its subobject, stay fn-ptr F3b's
-   (tests/intake/reject/fnptr-member*.c). */
+   pointer into a member or its subobject, are admitted since fn-ptr
+   F3b-i for a member type of the slice (accept/fnptr-member-access.c),
+   and refused for one outside it, such as a pointer to a variadic
+   function (tests/intake/reject/fnptr-member*.c). */
 typedef void *(*alloc_func)(void *opaque, unsigned items, unsigned size);
 typedef void (*free_func)(void *opaque, void *address);
 /* No padding byte, so that a whole structure may be assigned. */

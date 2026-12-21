@@ -1493,6 +1493,39 @@ theorem typed_fnptr_callee :
       (true, false, false, false, false, true) := by
   decide +kernel
 
+/-- The pointer to `int (void)` that `g` decays to. -/
+def fnPtrTyV : LeanCFrontend.Ast.QualType := .mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none
+def convG (dst : Ast.QualType) : Ast.Expr := .mk (.conv .pointerToPointer calleeG false false []) dst .rvalue pos0
+def addrG (ty : Ast.QualType) : Ast.Expr :=
+  .mk (.addrOf (.mk (.var (.global "g")) (.mk (.function (.mk intTy [] false true)) {} none) .lvalue pos0)) ty .rvalue pos0
+
+/-- A conversion between two pointers to functions is `Typed` (fn-ptr
+F3b-i, C17 6.3.2.3p8), one to `void *` is not; `&g` at a pointer to a
+function is, at `g`'s slice type only (as `g`'s decay). `Typed` does not
+check the C type of the result exactly (its object-pointer arm takes the
+result types `qIsPtr` recognises, slice object pointers and `void *`, so
+a function-pointer result of the wrong slice type is refused, as here):
+`WellTyped` does. -/
+theorem typed_fnptr_conv_addr :
+    (Frontend.Typed.expr ctxG (convG fnPtrTyI), Frontend.Typed.expr ctxG (convG (.mk (.pointer (.mk .void {} none)) {} none)),
+      Frontend.Typed.expr ctxG (addrG fnPtrTyV), Frontend.Typed.expr ctxG (addrG fnPtrTyI)) =
+      (true, false, true, false) := by
+  decide +kernel
+
+/-- A `void *` value, the null pointer constant converted, is `Typed`;
+its conversion to a pointer to a function is not, a refusal by type
+(`Typed.node'` needs both ends to be pointers to functions), though C17
+converts this null pointer (6.3.2.3p4; of a non-null value it is no C17
+conversion, p1, p8). -/
+def nullV : Ast.Expr :=
+  .mk (.conv .nullToPointer (.mk (.intConst 0) intTy .rvalue pos0) false false [])
+    (.mk (.pointer (.mk .void {} none)) {} none) .rvalue pos0
+theorem typed_voidptr_to_fnptr :
+    (Frontend.Typed.expr ctxG nullV,
+      Frontend.Typed.expr ctxG (.mk (.conv .pointerToPointer nullV false false []) fnPtrTyV .rvalue pos0)) =
+      (true, false) := by
+  decide +kernel
+
 /-- Nor through a function type of the same arity with another parameter
 or result type (`int (long)`, `long (int)`). -/
 theorem typed_fnptr_callee_types :
@@ -2093,6 +2126,16 @@ def volFnPtrSrc : String :=
 #guard (match parse volFnPtrSrc with
   | .ok p => (p.globals.toList.find? (fun (g : Ast.GlobalVar) => g.symbol == "fp")).map (·.type)
   | .error _ => none) = some volFnPtrTy
+-- After fn-ptr F3b-i's merge with the flag: its arms keep the volatile
+-- object typed at `vol := true` alone, as above. `&g` stored to it (the
+-- `&f` arm), a function-pointer argument read from it (a parameter of a
+-- function pointer type), a conversion between two function pointer
+-- types of its value (the fn-to-fn `pointerToPointer` arm) and `&*fp`
+-- (the `deref` arm under `&`).
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = &g; int main(void){ fp(); fp = &g; return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = g; void run(void (*cb)(void)) { cb(); } int main(void){ run(fp); return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int h(int x) { return x; } int (* volatile fp)(int) = h; int main(void){ long (*q)(long) = (long (*)(long))fp; return q == 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = g; int main(void){ (&*fp)(); return 0; }" = some [false, true, false, false, false, true, false, false]
 
 /-- **Each access to a volatile function pointer object is a volatile
 access** (c-2a-iii-0, with fn-ptr F3a): the C semantics judges the read
