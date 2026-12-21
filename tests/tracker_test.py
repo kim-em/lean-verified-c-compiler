@@ -6218,12 +6218,10 @@ DRED_GRAPHS_ = [("the Paley graph on GF(121)", "@"), ("the Paley graph, relabell
                 ("the 4 x 4 rook's graph, relabelled", "#"), ("the Shrikhande graph", "#")]
 check("programs.toml: nauty-dreadnaut-dense is nauty-dreadnaut's build, linked and run on its own committed script,"
       " which its generator writes, testing dense isomorphism in dense mode (An) only",
-      all(prow_["nauty-dreadnaut-dense"][k_] == prow_["nauty-dreadnaut"][k_]
-          for k_ in ("record", "root", "srcs", "incs", "defs", "link", "run"))
-      and "args" not in prow_["nauty-dreadnaut-dense"]
+      {k_: v_ for k_, v_ in prow_["nauty-dreadnaut-dense"].items() if k_ not in ("name", "title", "stdin")}
+      == {k_: v_ for k_, v_ in prow_["nauty-dreadnaut"].items() if k_ not in ("name", "title", "stdin")}
       and prow_["nauty-dreadnaut-dense"]["stdin"] == "scripts/tracker/packages/nauty/dreadnaut-dense.dre"
       and dred_gen_.returncode == 0 and dred_gen_.stdout == dred_text_
-      and not re.search(rb"(?m)^A[st]", dred_text_)
       and dred_cmds_ == ["An c -a -m M=400"] + [l_ for t_, w_ in DRED_GRAPHS_
                                                 for l_ in (f'"dense nauty, {t_}:\\n"', "> /dev/null x ->", f"o z {w_}")]
       + ["q"]

@@ -59,17 +59,28 @@ def gf_sub(u, v):
     return ((a - c) % P) * P + (b - d) % P
 
 
+ONE = P           # the element 1 (a = 1, b = 0)
+
+
 def primitive():
-    """The least-numbered element of GF(121) of multiplicative order 120,
-    and its powers g^0, ..., g^119."""
+    """The powers g^0, ..., g^119 of g, the least-numbered element of
+    GF(121) of multiplicative order 120."""
     for g in range(1, Q):
-        pw, x = [], 1
+        pw, x = [], ONE
         for _ in range(Q - 1):
             pw.append(x)
             x = gf_mul(x, g)
         if len(set(pw)) == Q - 1:
+            assert x == ONE
             return pw
     raise AssertionError("GF(121) has no primitive element")
+
+
+def power(x, e):
+    y = ONE
+    for _ in range(e):
+        y = gf_mul(y, x)
+    return y
 
 
 def cayley_gf(conn):
@@ -135,7 +146,10 @@ def coded(n, es):
 
 def main():
     pw = primitive()
-    paley = cayley_gf({pw[j] for j in range(0, Q - 1, 2)})
+    squares = {pw[j] for j in range(0, Q - 1, 2)}
+    # The nonzero squares are the x with x^60 = 1.
+    assert pw[0] == ONE and squares == {x for x in range(1, Q) if power(x, (Q - 1) // 2) == ONE}
+    paley = cayley_gf(squares)
     peisert = cayley_gf({pw[j] for j in range(Q - 1) if j % 4 in (0, 1)})
     families = [
         ((121, 60, 29, 30),
