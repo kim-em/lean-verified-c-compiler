@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Fib.Main
 import TrackerTheorems.Fib.Spec
 import TrackerTheorems.Top.Startup
+import TrackerTheorems.Top.StartMem
 import TrackerTheorems.Says
 
 /-!
@@ -13,8 +14,9 @@ import TrackerTheorems.Says
 The facts of the linked unit (`linked o`) the proofs of the functions
 assume (`Link`, `PLink`), computed: its symbols are `putchar`, `fib`,
 `print_ulong` and `main` (blocks 0 to 3), it has no objects and no
-string literals, and `main` is its only definition with no parameters,
-the only one the environment can call in with none (`funDefIn_main`).
+string literals, and `main` is defined in unit 0 (`funDefIn_main`). The
+world `{}` fits it (`worldFits`, its startup class decided by
+`Top.startupCheck`).
 A startup memory of the link (`C.InitMem`) has the startup the program
 needs (`StartupOK`, `startupOK`), holds the functions' blocks and the
 environment's own static storage only, and is one the proofs start
@@ -109,35 +111,8 @@ theorem link_pu (A : Nat → Prop) : PLink (linked o) (Common.env A) 0 2 0 where
       exact Linked.compatTy_none rfl
     · exact .cons (.inl (Linked.compatTy_none rfl)) .nil
 
-/-- **The only definition with no parameters is `main`'s.** -/
-theorem funDefIn_main {u : Nat} {f : String} {d : FunctionDecl} {body : FunctionBody}
-    (h : (linked o).funDefIn u f = some (d, body)) (hp : body.params.toList = []) :
-    u = 0 ∧ d = mainDecl ∧ body = mainBody := by
-  have hall : program.functions.toList.all (fun x => match x.body with
-      | some b => b.params.size != 0 || x.symbol == "main" | none => true) = true := by rfl
-  have hfind : program.functions.toList.find? (·.symbol == "main") = some mainDecl := by rfl
-  unfold Linked.funDefIn at h
-  rw [linked_units] at h
-  cases u with
-  | succ u => simp at h
-  | zero =>
-    simp only [List.getElem?_cons_zero] at h
-    cases hx : program.functions.toList.find? (·.symbol == f) with
-    | none => rw [hx] at h; cases h
-    | some x =>
-      rw [hx] at h
-      obtain ⟨b, hb, e⟩ := Option.map_eq_some_iff.1 h
-      cases e
-      have hmem := List.mem_of_find?_eq_some hx
-      have hsym := List.find?_some hx
-      have := List.all_eq_true.1 hall _ hmem
-      rw [hb] at this
-      have hsz : body.params.size = 0 := by rw [← Array.length_toList, hp]; rfl
-      simp only [hsz, bne_self_eq_false, Bool.false_or, beq_iff_eq] at this
-      simp only [beq_iff_eq] at hsym
-      rw [← hsym, this, hfind] at hx
-      cases hx
-      exact ⟨rfl, rfl, by rw [mainDecl_body] at hb; cases hb; rfl⟩
+/-- `main`'s definition, in unit 0. -/
+theorem funDefIn_main : (linked o).funDefIn 0 "main" = some (mainDecl, mainBody) := by rfl
 
 /-- The startup is defined: the unit has no objects. -/
 theorem startupOK (m : Mem) : StartupOK (linked o) m := by
@@ -254,6 +229,15 @@ theorem init_died (hm : InitMem (linked o) m) {b : Nat} {blk : Block} (hb : m.bl
   rcases init_block hm hb with ⟨-, -, h⟩ | ⟨-, h⟩
   · exact h
   · exact h.2.2.2.2.1
+
+/-- **The world `{}` fits the link**: `putchar` only, no `stdin`, the
+startup class (`Top.startupCheck`, decided on the link of the unit with
+any profile, which it does not read), and `int main(void)` defined once,
+external, in the ABI relation's domain. -/
+theorem worldFits : Common.WorldFits (linked o) {} := by
+  have h : Top.startupCheck ⟨Target.x86_64_linux, [program], fun _ => C.Profile.base⟩ = true := by decide
+  refine ⟨by simp, rfl, Top.startupClass_of_check h, 0, mainDecl, mainBody, by rfl, funDefIn_main o, by rfl,
+    by rw [linked_syms]; simp, by rfl, by rfl, by rfl, mainBody_params⟩
 
 /-- **A startup memory is one the proofs start from**, with recorded
 comparisons `cs` that name only the startup blocks of the units' symbols

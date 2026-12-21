@@ -67,6 +67,8 @@ import TrackerTheorems.Top.StartMem
 import TrackerTheorems.Top.Realize
 import TrackerTheorems.Top.Full
 import TrackerTheorems.Fib.Program
+import TrackerTheorems.Fib.Model
+import TrackerTheorems.Fib.Math
 import TrackerTheorems.Fib.Spec
 import TrackerTheorems.Fib.Body
 import TrackerTheorems.Fib.Facts
