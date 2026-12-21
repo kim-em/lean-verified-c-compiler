@@ -2,6 +2,7 @@
 
 As of 2026-12-22 about 00:50 AEDT, main at `5caaf24db` (#1015, merged 00:46),
 just after batch 5 landed. All times are AEDT.
+After the snapshot, #1131 (`d624f6a9d`) and #1127 (`082408491`) merged; main is now `082408491`.
 
 Toolchain `leanprover/lean4:v4.38.0-rc2`. Pins (`lake-manifest.json`):
 lean-c-frontend `650ee909` (Lake package `LeanCFrontend`, #1096), lean-verified-asm
@@ -57,7 +58,7 @@ What each one rests on:
   attributed (weak-alias) links (`WF.noFunAttrs`). The musl profile design
   (#1047) is in review; the commons design (#1063) has landed.
 - **13.** Not staffed. The estimate assumes it is staffed by about 24 Dec.
-- **14.** #872 is still open; #1122 (for #1072) and #1131
+- **14.** #872 is in batch 6; #1122 (for #1072) and #1131
   (`Libc.hostedTopAt`) are in review. `CImplements.toImage` (#240) is the
   long pole.
 
@@ -68,9 +69,11 @@ PR is ready for review.
 
 **Merge process.** PRs merge in gated batches. Batch 5 has landed: 22 PRs,
 00:36 to 00:46 (listed under *Merged since the 23:30 snapshot*). Of the
-PRs batch 5 named, #885 (`2332d0696`), #872 (`1841544aa`) and #1070
-(`5dbd63811`) did not land with it; they are open at the same heads. #1043
-resumes after #1030 lands, in batch 6.
+PRs batch 5 named, #885 (`2332d0696`) and #872 (`1841544aa`) were held
+out of it to be ported to main; they are in batch 6. #1070 was withdrawn
+and closed unmerged: d72-sequencing S3 is unsound under the `.unchecked`
+profile, and #1145 tracks reviving it. #1043 resumes after #1030 lands, in
+batch 6.
 
 **Batch 6 (next)**, in merge order:
 
@@ -82,6 +85,12 @@ resumes after #1030 lands, in batch 6.
 - #1025 (`3b0cdb7c2`): GNU statement expressions at statement position
   (TRUSTED). Follow-ups in #1044.
 - The `Resolve.blk` follow-up to #1015 (no PR on origin yet).
+- #1101 (`98c2560fb`): tracker theorems, isqrt and crc32, proved (#698).
+  It merges before #885.
+- #885 (`2332d0696`): a decay of an array type with no run-time length
+  asks no bytes (TRUSTED); being ported to main.
+- #872 (`1841544aa`): the views at the last handoffs (#699, TRUSTED);
+  being ported to main.
 
 **In review.**
 
@@ -116,16 +125,15 @@ resumes after #1030 lands, in batch 6.
 
 - #1086 (`2e03f108e`, d72-unions U1), for Kim's ledger 185 H.
 - #1119 (`be068cb2c`, draft): Q7 PR 3, the `Correctness.lean` statement for
-  common symbols (#1076), for Kim's ledger 186. Statement text only; its
+  common symbols (#1076), for Kim's ledger 189 (approving its statement
+  text). Statement text only; its
   Codex rounds come first.
 
-**Open, not in a batch.** #885 (`2332d0696`), #872 (`1841544aa`) and #1070
-(`5dbd63811`), above; #782 (`748a20fa7`, draft, fn-ptr F3b-i, stacked on
+**Open, not in a batch.** #782 (`748a20fa7`, draft, fn-ptr F3b-i, stacked on
 #752); #1141 (`8003e1c9a`, draft, fn-ptr F3b-ii, stacked on #782); #1043
 (`7addcf906`, draft, Quake Q5 C1a-ii, resumes after batch 6); #1055
 (`92f89194a`, draft, the driver accepts `-fcommon`); #1079 (`805a67a4f`,
-volatile c-2a-i); #1101 (`98c2560fb`, tracker theorems isqrt and crc32,
-proved); #1120 (`bfa7f2f51`, draft, tracker theorems digits, endian and
+volatile c-2a-i); #1120 (`bfa7f2f51`, draft, tracker theorems digits, endian and
 bytes).
 
 **Follow-ups filed.** #1112 (the frontend-header pruning test on a real
@@ -135,7 +143,7 @@ boundary).
 
 **Other workstreams.** Docs follow-up #999 (DOC findings) is open. Tracker
 sample theorems (#698): heapsort (#1106) and isqrt and crc32 as plain
-classics (#1083) have landed; #1101 and #1120 are open.
+classics (#1083) have landed; #1101 is in batch 6 and #1120 is open.
 
 **Quake and nauty workstreams.** See *Quake* and *nauty* below.
 
@@ -217,26 +225,24 @@ expose others.
 
 ## nauty
 
-The tracker's three nauty rows are refused, chiefly by fn-ptr (above).
-Measured on a scratch tree of fn-ptr F3b-ii (#1141, on #782 and #752), not
-yet on main, what remains is:
+The tracker's three nauty rows are refused. Batch 5 changed no nauty or
+Quake refusal. Re-probed on main `5caaf24db`:
 
-- **dreadnaut** (sparse and dense; they are one build): 101 refusals.
-  - provenance (`slice.pun`), 32: expected to clear with #1105.
-  - aggregates, 22: the 4 union locals are #1126 (in review); the 18
-    structure assignments are aggregates PR 2 (no PR on origin).
-  - functions (`_Noreturn`), 21: an agent has just started (branch
-    `functions-noreturn`, no PR).
-  - volatile, 16: the volatile c-2 lane (#1079, #1136; c-2b-ii not on
-    origin).
-  - floats, 10: variadic doubles, which pass only with the floats flag.
-- **geng**: 19 refusals: functions 9, volatile 6, floats 4.
+- **geng**: 4 of 7 units refused; fn-ptr 154, volatile 6.
+- **dreadnaut** (sparse and dense, identical): 6 of 11 units refused;
+  fn-ptr 282, aggregates 22 (18 padded structure assignments, 4 unions
+  without an initialiser), volatile 16.
 
-Estimates: geng compiles 25–27 Dec, once the fn-ptr stack, the `_Noreturn`
-PR, the volatile c-2 lane and the variadic doubles land. dreadnaut (sparse
-and dense together) compiles 26–29 Dec: also #1105, #1126 and aggregates PR
-2. The long poles are the fn-ptr stack (two drafts) and the volatile c-2
-lane.
+The order of blockers: the fn-ptr stack (#752, then #782, draft, then
+#1141, draft); then the volatile c-2 lane (#1079, #1136; c-2b-ii not on
+origin); then, for dreadnaut only, aggregates PR 2 (no PR on origin; the 4
+union locals are #1126, in review). Each unit shows only its first
+refusing stage, so lifting these can expose more.
+
+Estimates: geng compiles 25–27 Dec, after the fn-ptr stack and the volatile
+c-2 lane. dreadnaut (sparse and dense together) compiles 26–29 Dec, after
+aggregates PR 2 as well. The long poles are the fn-ptr stack (two drafts)
+and the volatile c-2 lane.
 
 ## Quake
 
@@ -248,7 +254,7 @@ blocks Quake compiling:
 - **Q7, `-fcommon`** (the row's blocker). The design (#1063) and PR 1, the
   link and object model (#1075, PR #1104), landed in batch 5, with #1102's
   ELF reader fix. Next: PR 2, image check (#1068, PR #1115, draft); PR 3,
-  statement (#1076, PR #1119, draft, held for ledger 186); PR 4, emission
+  statement (#1076, PR #1119, draft, held for ledger 189); PR 4, emission
   (#1077, no PR); the driver (#1055, draft).
 - **Q1, enums.** E1a: no PR on origin.
 - **Q4, floating trailing arguments of variadic calls.** Q4-0 (#946) and
@@ -261,7 +267,7 @@ blocks Quake compiling:
 - **Q8, small refusals.** Qualified floating types (#1016) are merged.
 
 Estimates: Q7 lands, and the row moves past `-fcommon`, 26–29 Dec; this
-rests on Kim's ledger 186 and PR 4, which has no PR yet. Quake compiling
+rests on Kim's ledger 189 and PR 4, which has no PR yet. Quake compiling
 (linked, not run) follows Q1, Q5 and Q6: 30 Dec – 6 Jan.
 
 ## Issues of interest
@@ -324,5 +330,5 @@ Other issues, state as of 00:50:
 ## Open decisions for Kim
 
 - Ledger 185: the 21 Dec guarantee digest (six blocks, C–H).
-- Ledger 186: the `Correctness.lean` statement shape for common symbols
-  (#1063's design; the statement text is #1119, draft).
+- Ledger 189: approving #1119's statement text (Q7 PR 3, common symbols).
+  Ledger 186, the statement shape, was answered (a).
