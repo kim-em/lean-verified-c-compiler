@@ -565,4 +565,118 @@ theorem ptrObj_ninv {X : Ctx} {T : QualType} : ∀ (p : Ast.Expr) {acc : Option 
     all_goals simp [ptrObj] at h
 end
 
+/-! ### The object a copy's pointer operand names (`addrObj`)
+
+`rootL (addrObj q) = rootP q` (c-2a-ii settled items 28, 29: option (A)).
+`addrObjP` follows a node with no pending conversion (`pd = none`)
+whatever its type, so the lemma needs the typing facts `PtrAt` of those
+positions: the operand is of a pointer type (`isPtrTy`), and along the
+path a `&*p`'s and a `p + k`'s `p` are, and a comma expression's or a
+`vlaBoundExpr`'s type is its right operand's. They come from the typing
+invariant at the use sites (`Typed.expr`: `addrOf`, `ptrAdd`, `comma`,
+`vlaBoundExpr`; `Typed.lvalue`'s `deref`). -/
+
+/-- The typing facts of `addrObjP`'s path (`PtrAt`). -/
+def PtrAt : Ast.Expr → Prop
+  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => isPtrTy p.ty = true ∧ PtrAt p
+  | .mk (.ptrAdd p _ _ _) _ _ _ => isPtrTy p.ty = true ∧ PtrAt p
+  | .mk (.conv _ p _ _ _) _ _ _ => PtrAt p
+  | .mk (.comma _ b) ty _ _ => isPtrTy b.ty = isPtrTy ty ∧ PtrAt b
+  | .mk (.vlaBoundExpr _ _ b) ty _ _ => isPtrTy b.ty = isPtrTy ty ∧ PtrAt b
+  | _ => True
+
+theorem pointee_ptr_left : ∀ {s d : QualType}, (samePointee s d || signPointee s d) = true → isPtrTy s = true
+  | ⟨.pointer _, _, _⟩, _, _ => rfl
+  | ⟨.void, _, _⟩, _, h | ⟨.int _, _, _⟩, _, h | ⟨.enum _, _, _⟩, _, h | ⟨.float _, _, _⟩, _, h
+  | ⟨.complex _, _, _⟩, _, h | ⟨.array .., _, _⟩, _, h | ⟨.function _, _, _⟩, _, h | ⟨.composite _, _, _⟩, _, h
+  | ⟨.atomic .., _, _⟩, _, h | ⟨.nullptr, _, _⟩, _, h => by simp [samePointee, signPointee] at h
+
+theorem pendKeeps_some_ptr {T ty : QualType} (h : pendKeeps (some T) ty = true) : isPtrTy ty = true := by
+  simp only [pendKeeps, Bool.and_eq_true] at h; exact h.1
+
+/-- **The root of the object a pointer operand names is the operand's.** -/
+theorem addrObjP_root : ∀ (q : Ast.Expr) {pd : Option QualType} {e : Ast.Expr}, ChainP q → PtrAt q →
+    (pd = none → isPtrTy q.ty = true) → addrObjP pd q = some e → rootL e = rootP q
+  | ⟨n, ty, cat, loc⟩, pd, e, hc, hp, ht, h => by
+    cases n
+    case addrOf a =>
+      rcases a with ⟨an, aty, acat, aloc⟩
+      cases an
+      case deref q s =>
+        simp only [addrObjP] at h; simp only [ChainP] at hc; simp only [PtrAt] at hp; simp only [rootP]
+        have hq : ∀ {pd'}, addrObjP pd' q = some e → rootL e = rootP q :=
+          fun h => addrObjP_root q hc hp.2 (fun _ => hp.1) h
+        split at h
+        · exact hq h
+        · split at h
+          · cases hx : addrObjP none q with
+            | some x => rw [hx] at h; cases h; exact hq hx
+            | none => rw [hx] at h; cases h; rfl
+          · exact hq h
+      all_goals
+        simp only [addrObjP] at h; split at h
+        · cases h; rfl
+        · cases h
+    case conv k a fc fe rp =>
+      cases k
+      case arrayDecay =>
+        simp only [addrObjP] at h; split at h
+        · cases h; rfl
+        · cases h
+      all_goals
+        simp only [ChainP] at hc; simp only [PtrAt] at hp
+        have hty : isPtrTy ty = true := by
+          cases pd with
+          | none => exact ht rfl
+          | some T =>
+            simp only [addrObjP] at h
+            split at h
+            · rename_i hs; simp only [Option.any_some, Bool.and_eq_true] at hs; exact ptr_of_vc hs.1
+            · split at h
+              · rename_i hs; simp only [Option.isSome_some, Bool.true_and, Bool.and_eq_true] at hs; exact ptr_of_vc hs.1
+              · split at h
+                · rename_i hs; simp only [Option.isSome_some, Bool.true_and] at hs; exact samePointee_ptr hs
+                · split at h
+                  · rename_i hs; exact pendKeeps_some_ptr hs
+                  · cases h
+        try (have h0 : isPtrTy ty = false := by simpa using hc.1
+             rw [h0] at hty; cases hty)
+        all_goals
+          set_option linter.unusedSimpArgs false in
+          simp only [rootP, hty, Bool.true_and, bne_iff_ne, ne_eq, reduceCtorEq, not_false_eq_true, ↓reduceIte]
+          simp only [addrObjP] at h
+          split at h
+          · rename_i hs
+            cases pd with
+            | none => simp at hs
+            | some T =>
+              simp only [Option.any_some, Bool.and_eq_true] at hs
+              exact addrObjP_root a hc.2 hp (fun _ => pointee_ptr_left hs.2) h
+          · split at h
+            · exact addrObjP_root a hc.2 hp (by rintro rfl; simp at *) h
+            · split at h
+              · exact addrObjP_root a hc.2 hp (by rintro rfl; simp at *) h
+              · split at h
+                · exact addrObjP_root a hc.2 hp (by intro h'; cases h') h
+                · cases h
+    case ptrAdd q j el sub =>
+      simp only [addrObjP] at h; simp only [ChainP] at hc; simp only [PtrAt] at hp; simp only [rootP]
+      split at h
+      · exact addrObjP_root q hc hp.2 (fun _ => hp.1) h
+      · split at h
+        · exact addrObjP_root q hc hp.2 (fun _ => hp.1) h
+        · cases h
+    case comma a b =>
+      simp only [addrObjP] at h; simp only [ChainP] at hc; simp only [PtrAt] at hp; simp only [rootP]
+      exact addrObjP_root b hc hp.2 (fun hn => hp.1.trans (ht hn)) h
+    case vlaBoundExpr x sz b =>
+      simp only [addrObjP] at h; simp only [ChainP] at hc; simp only [PtrAt] at hp; simp only [rootP]
+      exact addrObjP_root b hc hp.2 (fun hn => hp.1.trans (ht hn)) h
+    all_goals simp [addrObjP] at h
+
+/-- `rootL (addrObj q) = rootP q`, for a pointer operand `q`. -/
+theorem addrObj_root {q e : Ast.Expr} (hc : ChainP q) (hp : PtrAt q) (ht : isPtrTy q.ty = true)
+    (h : addrObj q = some e) : rootL e = rootP q :=
+  addrObjP_root q hc hp (fun _ => ht) h
+
 end VerifiedCC.Proof.Lower
