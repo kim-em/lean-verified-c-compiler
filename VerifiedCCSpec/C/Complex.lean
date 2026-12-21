@@ -84,14 +84,6 @@ def FFmt.partsOf : (f : FFmt) → Val → Option (f.Bits × f.Bits)
   | .f64, .c64 a b => some (a, b)
   | _, _ => none
 
-/-- The format of the complex type `complex fk`'s parts on the target
-(`none` for `long double _Complex`, which has no values, on every
-target: also where `long double` has the format of a `double`,
-`x86_64_linux_ldbl64`, as `abiFmt` excludes `long double`). -/
-def cplxFmt (T : Target) : FloatKind → Option FFmt
-  | .longDouble => none
-  | fk => fltFmt T fk
-
 /-- The part format of a complex arithmetic kind. -/
 def cplxArithOf (T : Target) : ArithKind → Option FFmt
   | .complexFloat => fltFmt T .float
@@ -145,16 +137,16 @@ def cplxConst (f : FFmt) (re im : FloatBits) : Option Val :=
 /-- Unary minus (C11 6.5.3.3p3, G.5.1): both parts negated, each a sign
 flip (`fltNeg`). -/
 def cplxNeg : Val → Option Val
-  | .c32 a b => some (.c32 (X86Float.C.Single.neg a) (X86Float.C.Single.neg b))
-  | .c64 a b => some (.c64 (X86Float.C.Double.neg a) (X86Float.C.Double.neg b))
+  | .c32 a b => some (.c32 (X86Float.C.Single.neg (.ofBits a)).toBits (X86Float.C.Single.neg (.ofBits b)).toBits)
+  | .c64 a b => some (.c64 (X86Float.C.Double.neg (.ofBits a)).toBits (X86Float.C.Double.neg (.ofBits b)).toBits)
   | _ => none
 
 /-- The truth value of a complex value (C11 6.3.1.2, 6.8.4.1p2: whether it
 compares unequal to 0): true when either part is nonzero (`fltTruth`; a
 NaN part is nonzero, `-0.0` is zero). -/
 def cplxTruth : Val → Option Bool
-  | .c32 a b => some (X86Float.C.Single.ne a 0 || X86Float.C.Single.ne b 0)
-  | .c64 a b => some (X86Float.C.Double.ne a 0 || X86Float.C.Double.ne b 0)
+  | .c32 a b => some (X86Float.C.Single.ne (.ofBits a) (.ofBits 0) || X86Float.C.Single.ne (.ofBits b) (.ofBits 0))
+  | .c64 a b => some (X86Float.C.Double.ne (.ofBits a) (.ofBits 0) || X86Float.C.Double.ne (.ofBits b) (.ofBits 0))
   | _ => none
 
 /-- Equality of complex values of format `f` (C11 6.5.9p4):

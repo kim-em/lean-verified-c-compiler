@@ -188,6 +188,17 @@ inductive Instr where
   total on every `Cfg` program (`IR.Callee.indirect`), and so that the
   later slice does not change the type. -/
   | callInd (f : VReg) (args : List Arg) (ret : Option (Bits × Bool × Option VReg))
+  /-- **Volatile part (c).** A volatile load, `dst := *a` at width `w`
+  (zero-extended, as `mov` from memory), and a volatile store, `*a := src`
+  at width `w` (`src` a register, an immediate or a memory operand, as
+  `store`; a memory source is an ordinary read, before the store). The
+  volatile access (the load's read of `a`, the store's write of `a`) is,
+  when it succeeds, one access of exactly its width, with an event
+  (`Mx.vexec`; a failed one goes wrong silently, `Step.volWrong`): it is
+  not `Straight`, so no rule's code contains one, and emission makes it
+  one machine access (docs/TARGET-SEMANTICS.md, *Volatile accesses*). -/
+  | vload (w : Bits) (dst : VReg) (a : Addr)
+  | vstore (w : Bits) (a : Addr) (src : Opnd)
   deriving DecidableEq, Repr
 
 /-- The register a call's result goes to, with its width, if it is used. -/
@@ -196,6 +207,11 @@ def Instr.retReg (ret : Option (Bits × Bool × Option VReg)) : Option (Bits × 
 
 /-- Whether a call's result is of class SSE (returned in `%xmm0`). -/
 def Instr.retFlt (ret : Option (Bits × Bool × Option VReg)) : Bool := ret.any (·.2.1)
+
+/-- Is the instruction a volatile access (`vload`, `vstore`)? -/
+def Instr.isVol : Instr → Bool
+  | .vload .. | .vstore .. => true
+  | _ => false
 
 structure Edge where
   target : Label
@@ -226,7 +242,30 @@ structure Func where
   params : List (Bits × VReg)
   entry : Label
   blocks : List (Label × Block)
+  /-- The presumed source positions of the blocks' code, by label
+  (`IR/Pos.lean`): one per instruction of a body, and the terminator's.
+  No semantics reads it; emission's line rows do (D1b2,
+  `Backend/X64/Lines.lean`), when the unit is compiled with them
+  (`Compile.Opts.debugLines`). -/
+  pos : PosTable := []
+  /-- The position of the function's definition (`IR/Pos.lean`: D1b2's
+  rows before the first positioned code, the prologue). No semantics
+  reads it. -/
+  declPos : Option LinePos := none
   deriving DecidableEq, Repr
+
+/-- The label of the first entry of `pos`, in table order, that is not
+the shape of the blocks: not a block's, a repeat of an earlier entry's
+label, or with a body of a different length (`PosTable.misaligned`). -/
+def Func.posMisaligned (f : Func) : Option Label :=
+  f.pos.misaligned (f.blocks.map fun lb => (lb.1, lb.2.body.length))
+
+/-- The function without its positions. -/
+def Func.erasePos (f : Func) : Func := { f with pos := [], declPos := none }
+
+/-- `pos` has the shape of the blocks (`IR/Pos.lean`): what emission's
+line rows check before reading it. -/
+def Func.posAligned (f : Func) : Bool := f.posMisaligned.isNone
 
 structure Unit where
   target : String
@@ -298,6 +337,8 @@ def Instr.slots : Instr → List SlotId
   | .mov _ _ src | .movx _ _ _ src => src.slots
   | .store _ a src => a.slots ++ src.slots
   | .lea _ a => a.slots
+  | .vload _ _ a => a.slots
+  | .vstore _ a src => a.slots ++ src.slots
   | .alu _ _ _ _ b | .shift _ _ _ _ b | .setcc _ _ _ _ b => b.slots
   | _ => []
 

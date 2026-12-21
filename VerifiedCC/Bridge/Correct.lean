@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Bridge.Heap
+import VerifiedCC.Bridge.Held
 
 /-!
 # The memory bridge: the backward simulation
@@ -13,7 +13,9 @@ state is related to a source state if the source silently reaches
 undefined behaviour or a contract violation (after which the target is
 unconstrained), if it is the fault state (a fault is permitted after any
 trace the source produces), or if the invariant `Inv` holds. The index
-is unused: every flat step is matched by at least one source step.
+is unused: every flat step is matched by at least one source step, or
+the source silently reaches undefined behaviour or a contract violation
+(`StepGoal`'s `SilentBad` branch).
 
 This file proves the simulation's obligations about final, undefined,
 contract-violating and stuck states, and reduces `Bridge.correct` to the
@@ -94,12 +96,19 @@ theorem envResp_nil (stk : List FFrame) (sp : Nat) (m : FMem) (h : Heap) : EnvRe
 
 theorem frameMem_refl (lo hi : Nat) (m : FMem) : FrameMem lo hi m m := fun _ => ⟨fun _ => rfl, fun _ => rfl⟩
 
-/-- A running flat state always has a step. -/
-theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFrame) (f : FMem) :
+/-- A running flat state has a step, unless it is at a dynamic
+allocation of milestone 9 (a `dynAlloc` or `alloca`) or a return with a
+nonempty `first`, which are stuck (interim). A dynamic pointer operation
+has a step, to `.wrong` (`FStep.instrWrong`). -/
+theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFrame) (f : FMem)
+    (hret : ∀ v first, body = [] → term = .ret v first → first = [])
+    (hins : ∀ i rest, body = i :: rest → i.isDyn = false) :
     ∃ l t', FStep gs FL (.run a body term stk f) l t' := by
   match body with
   | .alloc _ :: _ => exact ⟨_, _, .alloc⟩
   | .free _ :: _ => exact ⟨_, _, .free⟩
+  | .dynAlloc .. :: _ => exact absurd (hins _ _ rfl) (by simp [Inst.isDyn])
+  | .alloca .. :: _ => exact absurd (hins _ _ rfl) (by simp [Inst.isDyn])
   | .op (.call dst g sig args) :: rest =>
     by_cases h : ∃ l s, FCallStep gs FL a dst g sig args rest term stk f l s
     · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .call h⟩
@@ -111,9 +120,15 @@ theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFr
       · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .call h⟩
       · exact ⟨_, _, .callWrong h⟩
     · have hc' : ∀ dst g sig args, i ≠ .call dst g sig args := fun dst g sig args h => hc ⟨dst, g, sig, args, h⟩
-      cases h : a.instr FL (runReserved a stk) (fun x => !writableB gs FL a.heap x) f i with
-      | none => exact ⟨_, _, .instrWrong hc' h⟩
-      | some r => obtain ⟨temps, f'⟩ := r; exact ⟨_, _, .instr h⟩
+      cases hv : isVol i with
+      | true =>
+        cases h : a.vinstr FL (accReserved FL a stk) (fun x => !writableB gs FL a.heap x) f i with
+        | none => exact ⟨_, _, .volWrong hv h⟩
+        | some r => obtain ⟨ev, temps, f'⟩ := r; exact ⟨_, _, .vol hv h⟩
+      | false =>
+        cases h : a.instr FL (ordReserved FL a stk) (fun x => !writableB gs FL a.heap x) f i with
+        | none => exact ⟨_, _, .instrWrong hc' hv h⟩
+        | some r => obtain ⟨temps, f'⟩ := r; exact ⟨_, _, .instr h⟩
   | [] =>
     match term with
     | .jump e =>
@@ -127,7 +142,8 @@ theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFr
         cases h : a.edge FL (if v ≠ 0 then t else e) with
         | none => exact ⟨_, _, .branchWrong (.inr ⟨v, hc, h⟩)⟩
         | some r => obtain ⟨a', blk⟩ := r; exact ⟨_, _, .branch hc h⟩
-    | .ret v =>
+    | .ret v first =>
+      obtain rfl : first = [] := hret v first rfl rfl
       by_cases hr : ∃ r, (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r ∧
           (r.map (·.1)) = a.fn.sig.ret ∧ ∀ c dst rest term stk', stk = .internal c dst rest term :: stk' →
             (setDst c.temps dst r).isSome
@@ -154,7 +170,7 @@ theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFr
 /-! ### The simulation -/
 
 /-- The backward simulation, given the step obligation. -/
-def sim (hstep : StepSim gs E FL m₀) : BSim (flatLTS gs FL) (Cfg.lts gs E) where
+def sim (hns : NoStuckCode gs) (hstep : StepSim gs E FL m₀) : BSim (flatLTS gs FL) (Cfg.lts gs E) where
   R := Rel gs E FL m₀
   final := by
     rintro i t s (hb | rfl | ⟨ta, hI⟩) hf
@@ -184,12 +200,23 @@ def sim (hstep : StepSim gs E FL m₀) : BSim (flatLTS gs FL) (Cfg.lts gs E) whe
     rintro i t s (hb | rfl | ⟨ta, hI⟩) hnf
     · exact .inl hb
     · exact .inr (.inr (.inl trivial))
-    · refine .inr (.inr (.inr ?_))
-      have hg := rel_good hI.rel
+    · have hg := rel_good hI.rel
       cases t with
-      | run a body term stk f => exact .inr (run_progress a body term stk f)
-      | wait stk f sp h => exact .inr ⟨_, _, .exit (s := 0) (envResp_nil stk sp f h)⟩
-      | trapped => exact .inl trivial
+      | run a body term stk f =>
+        -- No dynamic allocation and no return with a nonempty `first`
+        -- (`NoStuckCode`), at which the flat machine is stuck.
+        obtain ⟨c, log⟩ := s
+        have hr := hI.rel
+        have hc := hI.code
+        cases c <;> try exact hr.elim
+        obtain ⟨rfl, rfl, -⟩ := hr
+        obtain ⟨hins, hterm⟩ := hns _ _ _ _ hc.1
+        refine .inr (.inr (.inr (.inr (run_progress a body term stk f (fun v first _ ht => ?_)
+          (fun i rest hb => ?_)))))
+        · subst ht; exact hterm
+        · subst hb; exact hins i List.mem_cons_self
+      | wait stk f sp h => exact .inr (.inr (.inr (.inr ⟨_, _, .exit (s := 0) (envResp_nil stk sp f h)⟩)))
+      | trapped => exact .inr (.inr (.inr (.inl trivial)))
       | halted => exact absurd trivial hnf
       | fault => exact absurd rfl hg.2.2
       | wrong => exact absurd rfl hg.1
@@ -204,9 +231,9 @@ def sim (hstep : StepSim gs E FL m₀) : BSim (flatLTS gs FL) (Cfg.lts gs E) whe
 
 /-- The flat semantics refines the block semantics from states satisfying
 the invariant, given the step obligation. -/
-theorem refines_of_inv (hstep : StepSim gs E FL m₀) {ta : TA} {t : FState} {s : Cfg.State} {log : List Event}
+theorem refines_of_inv (hns : NoStuckCode gs) (hstep : StepSim gs E FL m₀) {ta : TA} {t : FState} {s : Cfg.State} {log : List Event}
     (h : Inv gs E FL m₀ ta t s log) : Refines (flatLTS gs FL) t (Cfg.lts gs E) (s, log) :=
-  (sim hstep).refines (i := 0) (.inr (.inr ⟨ta, h⟩))
+  (sim hns hstep).refines (i := 0) (.inr (.inr ⟨ta, h⟩))
 
 /-! ### The startup states -/
 
@@ -219,7 +246,7 @@ theorem init_inv {ta : TA} {f₀ : FMem} (hwf : FL.WF gs) (h : InitInv (genvOf g
     have h1 := h.stack b blk x hb hal hta
     have := hwf.stackLo.1
     unfold OutStack
-    omega
+    exact .inl (by omega)
   fn := h.funcs
   code := trivial
   mapped := h.stackMapped
@@ -231,7 +258,10 @@ theorem init_inv {ta : TA} {f₀ : FMem} (hwf : FL.WF gs) (h : InitInv (genvOf g
       exact .inr ⟨s, blk.size, x, hsz, hx.symm, by omega, by omega⟩,
       fun b blk x hb hal ho hw _ hta i hi =>
         h.writableW b blk x hb hal ho (by rw [isWritable_eq]; exact hw) hta i hi,
-      fun b blk _ hb _ hown _ => absurd hown (h.notHeap b blk hb)⟩
+      fun b blk _ hb _ hown _ => absurd hown (h.notHeap b blk hb),
+      fun b blk hb _ hown => absurd hown (h.notHeap b blk hb)⟩
+  calls := rfl
+  room := ⟨trivial, fun _ _ _ _ _ h => by cases h⟩
 
 /-- **`Bridge.correct`** (the statement; COMPILER-ARCH.md 3.3): the flat
 semantics refines the block semantics from related startup states, in
@@ -251,6 +281,6 @@ theorem correct_of_stepSim
       StepSim gs E FL m₀) :
     Correct gs E := by
   intro FL m₀ f₀ hwf ⟨ta, hinit⟩ hA hok hnames hfresh
-  exact refines_of_inv (hstep FL m₀ hwf hA hok hnames hfresh) (init_inv hwf hinit)
+  exact refines_of_inv hok.static.noStuck (hstep FL m₀ hwf hA hok hnames hfresh) (init_inv hwf hinit)
 
 end VerifiedCC.Bridge

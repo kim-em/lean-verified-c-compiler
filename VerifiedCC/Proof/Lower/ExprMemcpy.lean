@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Lower.ExprOverflow
+import VerifiedCC.Proof.Lower.ExprAggCopy
 
 /-!
 # The own code of `__builtin_memcpy`
@@ -15,6 +15,10 @@ size `v` is C's `Red.memcpy` (`InstrStep.copy`, more than 0 bytes) or
 `Red.memcpyZero` (`InstrStep.copyZero`), on the same pointer checks and
 picks; operands whose accesses conflict (a check the IR, with no
 footprints, does not make), or a `copy` with no step, make C go wrong.
+The `copy` also runs on the same range, for a structure assignment
+`s = s`, where `Red.memcpy` has no rule and C goes wrong. The `copy` of a
+structure assignment (`CopyHeadAt.agg`, `CopyHeadAt.aggOp`) is
+`ExprAggCopy.lean`'s.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -34,7 +38,7 @@ variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ
 /-- **The `copy` of `__builtin_memcpy`** on its operands' values. -/
 theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {pd ps : Expr .ptr} {v : Int} {qd qs : C.Ptr}
     {g₁ g₂ g₃ : C.Footprint} {n n₁ : Nat} (hd : pd.eval G ρ = some (.ptr qd)) (hs : ps.eval G ρ = some (.ptr qs))
-    (hrd : ReadsBelow n₁ pd) (hn : n ≤ n₁) (h0 : 0 ≤ v) (h1 : v ≤ 4096) :
+    (hrd : ReadsBelow n₁ pd) (hn : n ≤ n₁) (h0 : 0 ≤ v) (h1 : v ≤ 4096) (hnvm : NoVolMem m) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty [.val (.ptr qd) g₁, .val (.ptr qs) g₂, .val (.int v) g₃])
       n (.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)) [] (some ⟨.ptr, pd⟩) n₁ := by
   have hN := copyLen_eq h0 h1
@@ -46,12 +50,26 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
   have hvr : ValR G ρ (.ptr qd) (some ⟨.ptr, pd⟩) := valR_ptr hd
   refine HeadOKAt.instr rfl (fun ρ' m' h => ?_) (fun _ hp => by cases hp; exact hrd) hn fun h => ?_
   · cases h with
-    | copy hpos hd' hs' hRd hRs hbd hwr hbs hdisj =>
+    | @copy _ _ _ _ _ bd od bs os _ _ _ hpos hd' hs' hRd hRs hbd hwr hbs hdisj =>
       subst hN
       rw [hd] at hd'; cases hd'
       rw [hs] at hs'; cases hs'
+      -- The `copy` also runs on the same range (a structure assignment
+      -- `s = s`), which `__builtin_memcpy` leaves undefined.
+      by_cases hdj : ¬ (bd ≠ bs ∨ od + v.toNat ≤ os ∨ os + v.toNat ≤ od)
+      · refine CUm.wrong hin ?_
+        rintro ⟨r', m'', hr⟩
+        cases hr with
+        | memcpy _ _ hRd' hRs' _ _ _ hdisj' =>
+          obtain ⟨rfl, rfl⟩ := resolve_det hRd hRd'
+          obtain ⟨rfl, rfl⟩ := resolve_det hRs hRs'
+          exact hdj hdisj'
+        | memcpyZero _ hz => omega
+        | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+        | _ => simp_all
+      rw [Classical.not_not] at hdj
       by_cases hnc : C.NoConflict [g₁, g₂, g₃]
-      · exact CUm.red (.memcpy hnc hpos hRd hRs hbd hwr hbs hdisj) hvr
+      · exact CUm.red (.memcpy hnc hpos hRd hRs hbd hwr hbs hdj) hvr
       · refine CUm.wrong hin ?_
         rintro ⟨r', m'', hr⟩
         cases hr with
@@ -75,7 +93,9 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
     rintro ⟨r', m'', hr⟩
     cases hr with
     | memcpy _ hpos hRd hRs hbd hwr hbs hdisj =>
-      subst hN; exact h ⟨_, _, .copy hpos hd hs hRd hRs hbd hwr hbs hdisj⟩
+      subst hN
+      exact h ⟨_, _, .copy hpos hd hs hRd hRs hbd hwr hbs (hdisj.imp_right (fun h => h.imp_right .inl))
+        (hnvm.hit _ _ _) (hnvm.hit _ _ _)⟩
     | memcpyZero _ hz hZd hZs =>
       rw [hN, hz] at h
       exact h ⟨_, _, .copyZero hd hs hZd hZs⟩
@@ -109,7 +129,7 @@ theorem copy_start {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty 
     by_cases hptr : ∃ qd qs, w₁ = .ptr qd ∧ w₂ = .ptr qs
     · obtain ⟨qd, qs, rfl, rfl⟩ := hptr
       obtain ⟨hS, hW⟩ := copy_vals (L := L) (a := a) (X := X) (m := m) (d := d) (s := s) (k := k) (ty := ty)
-        (g₁ := g₁) (g₂ := g₂) (g₃ := g₃) h₁.1 h₂.1 (hrv ⟨_, pd⟩ (by simp)) hn₁ h0 h1
+        (g₁ := g₁) (g₂ := g₂) (g₃ := g₃) h₁.1 h₂.1 (hrv ⟨_, pd⟩ (by simp)) hn₁ h0 h1 henv.novol
       exact ⟨fun ρ' m' s' h => (hS ρ' m' s' h).pre hst, fun h => (hW h).pre hst⟩
     · have hw : Wrongs L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty
           [.val w₁ g₁, .val w₂ g₂, .val (.int v) g₃]) m := by
@@ -126,7 +146,8 @@ theorem copy_start {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty 
 
 end
 
-/-- **The own code of `__builtin_memcpy`**, at either flag. -/
+/-- **The own code of `__builtin_memcpy` and of a structure assignment**,
+at either flag. -/
 theorem copy_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => CopyHeadAt X G ρ m fl) := by
   intro L a X G Y ρ m k n s rest r n' henv hg ht hh
   generalize hc : s :: rest = code at hh
@@ -135,5 +156,13 @@ theorem copy_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => CopyHeadAt X 
     simp only [List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     exact copy_start henv hg ht hv hargs
+  | agg hk hl he hz =>
+    simp only [List.cons.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    exact copy_aggHead henv hg ht hk hl he hz
+  | aggOp hk hl he hz =>
+    simp only [List.cons.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    exact copy_aggHeadOp henv hg ht hk hl he hz
 
 end VerifiedCC.Proof.Lower

@@ -288,6 +288,10 @@ theorem MRAt.good {fl : Bool} : ∀ {k n code r n'}, MRAt X G ρ m fl k n code r
   | _, _, _, _, _, .memcpy _ ha => by
     obtain ⟨hhf, hul, -⟩ := MArgsAt.good ha
     exact ⟨⟨hf_op (heldRead_none rfl) hhf, uc_op hul⟩, fun h => (nil_ne h).elim⟩
+  | _, _, _, _, _, .assignAgg _ hl _ _ =>
+    ⟨good_two (MLAt.good hl).1 quiet_src.good (.inr quiet_src), fun hc => by simp at hc⟩
+  | _, _, _, _, _, .assignAggOp _ hl he _ =>
+    ⟨good_two (MLAt.good hl).1 (good_one (MLAt.good he).1) (.inl ((MLAt.good hl).2 rfl)), fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .ovfTail .. => by
     refine ⟨⟨hf_op rfl ?_, uc_op (ucl_cons quiet_val.good.2 (ucl_cons quiet_val.good.2
       (ucl_cons quiet_val.good.2 ucl_nil (.inl quiet_val.2)) (.inl quiet_val.2)) (.inl quiet_val.2))⟩,

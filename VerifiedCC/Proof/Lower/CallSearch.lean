@@ -176,17 +176,19 @@ theorem call_argList {fl : Bool} {Y : Typed.Ctx} {fn args fty gen ty c l}
     Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl = true := by
   cases fl with
   | false =>
-    rcases h with h | h | h
+    rcases h with h | h | h | h
     · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
       exact h.1.2
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h
+    · simp [AggSrcT] at h
   | true =>
-    rcases h with h | h | h
+    rcases h with h | h | h | h
     · simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ite_false, Typed.node', Bool.and_eq_true] at h
       exact h.1.2
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h
+    · simp [AggSrcT] at h
 
 @[simp] theorem setDst_ctx (a : Lc.Act) (us : List Lc.Unit) (dst : Option ATemp) (v : C.Val) :
     (a.setDst dst v).ctx us = a.ctx us := by
@@ -217,7 +219,7 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
   · exact .inl hw.bad
   rotate_left
   · cases ho; simp at hcode
-  obtain ⟨fn, cargs, fty, gen, ty, kf, ks, callee, n₁, vs, n₂, sig', dst', rfl, hi, rfl, hcal, hargs, hsig, hres, hvo⟩ :=
+  obtain ⟨fn, cargs, fty, gen, ty, kf, ks, callee, n₁, vs, n₂, sig', dst', rfl, hi, rfl, hcal, hargs, hsig, hres, hvo, hco⟩ :=
     OwnAt.callHead ho hcode.symm rfl
   simp only [Instr.call.injEq] at hi
   obtain ⟨rfl, rfl, rfl, rfl⟩ := hi
@@ -241,8 +243,8 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
     have hcal' : MCalleeAt X.E (a'.ctx us) a'.temps m fl (.val vp fpf) n₀ [] f n₁ := .val hvp hrf hn₀₁
     have hargs' := hmargs a'.temps m (AgreeBelow.refl _)
     rcases hres with ⟨hret, rfl, rfl, rfl⟩ | ⟨t, hret, rfl, rfl, rfl⟩
-    · simpa using MRAt.callVoid hcal' hargs' (.inl rfl) hsig hret hvo
-    · simpa using MRAt.callVal hcal' hargs' (.inl rfl) hsig hret hvo
+    · simpa using MRAt.callVoid hcal' hargs' (.inl rfl) hsig hret hvo hco
+    · simpa using MRAt.callVal hcal' hargs' (.inl rfl) hsig hret hvo hco
   have hme := hmc _ _ _ _ hmh (AgreeBelow.refl _)
   have hgood := (MRAt.good hme).1
   have hready : ReadyCall h' := ⟨fn, cargs, fty, gen, ty, _, rfl, fun k hk => by
@@ -258,7 +260,7 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
   obtain ⟨cc, ll, hsrc⟩ := hsrc
   refine .inr ⟨K₁ h', m, fn, cargs, fty, gen, ty, .val vp fpf :: ks', vp, ws, fpf :: fps, X, hstar, hmem, hcf, hgood.1.2,
     fun x => ⟨_, hK₁ h' x⟩, by simp [C.valsOf, hvals], ?_, hvp, evalList_of hpw,
-    argList_abi (call_argList hsrc) hvo, argFits_of hpw, hAt.T ▸ hsig, ?_, ?_, hV, ?_⟩
+    argList_abi (call_argList hsrc) hvo, argFits_of hpw, hAt.T ▸ hsig, ?_, hco, ?_, hV, ?_⟩
   · intro fn' cargs' fty' gen' ty' kids' x e'' hp hd
     obtain ⟨h1, -⟩ := hgood.2 _ _ x _ _ (hK₁ h' x) hp hready ⟨_, _, _, _, _, _, rfl, hd⟩
     simp only [h', C.RExpr.op.injEq, ExprNode.call.injEq] at h1
@@ -278,7 +280,7 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
     rcases hres with ⟨hret, rfl, rfl, rfl⟩ | ⟨t, hret, rfl, rfl, rfl⟩
     · have hv : v = .void := DstOK.none hdok
       subst hv
-      have := hmc a'.temps m'' (.val .void (C.Footprint.settleCall (fpf :: fps).flatten)) [] (.val rfl .none (by omega)) (AgreeBelow.refl _)
+      have := hmc a'.temps m'' (.val .void (C.Footprint.settleCall (fpf :: fps).flatten)) [] (.val (.inl rfl) .none (by omega)) (AgreeBelow.refl _)
       simpa [MRP, Lc.Act.setDst] using this
     · have hv : TyOK t v := DstOK.some hdok
       have := hmc (a'.temps.set ⟨t, ⟨n₂⟩⟩ v) m'' (.val v (C.Footprint.settleCall (fpf :: fps).flatten)) []

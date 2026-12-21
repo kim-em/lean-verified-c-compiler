@@ -5,6 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Progress.Expr
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.CallTypeFacts
+import VerifiedCC.Frontend.CopyFacts
+import VerifiedCC.Frontend.IdentityCastFacts
 
 /-!
 # From the source predicates to the expression invariant
@@ -324,6 +326,13 @@ theorem isIntTy_scalar {e : Ast.Expr} (h : Typed.isIntTy e = true) : (Slice.Qual
 
 theorem isIntTy_q {e : Ast.Expr} (h : Typed.isIntTy e = true) : Typed.qIsIntTy e.ty = true := h
 
+theorem ptrTy_ty {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some (.ptr τ)) :
+    ∃ p, q.ty = .pointer p := by
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
+  rcases ctype_slice ht with ⟨_, -, rfl, h'⟩ | ⟨q', τ', rfl, -⟩
+  · cases h'
+  · exact ⟨_, rfl⟩
+
 theorem arithOk_isSome {k : ArithKind} {τ : Option Slice.Ty} (h : Typed.arithOk k τ = true) :
     (arithIntOf k).isSome = true := by
   unfold Typed.arithOk at h
@@ -391,6 +400,8 @@ structure SCtx (L : Linked) (a : Act) (P : Program) (B : List String) : Prop whe
   resolve : ∀ s, (declLinkage P s).isSome → s ∈ usedSyms P → (L.resolve a.unit s).isSome
   /-- A string literal of the unit has its block. -/
   str : ∀ s, P.strings.any (·.symbol == s) = true → (L.strBlock a.unit s).isSome
+  /-- The unit's composite table is the program's. -/
+  comps : L.comps a.unit = P.composites
 
 abbrev IHE (L : Linked) (a : Act) (P : Program) (B : List String) (fl : Bool) (e : Ast.Expr) : Prop :=
   Typed.expr (ctxOf P a) e fl = true → scE B e = true → (∀ s ∈ exprRefs e, s ∈ usedSyms P) → GE L a e
@@ -408,12 +419,12 @@ theorem bit_nodeInSlice {nm : String} {fe : Bool} {T : Target} {b : Builtin} {ar
   cases b <;> simp_all [Typed.bitBuiltinOk, NodeInSlice, bitWidthOk]
 
 theorem ge_one {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos} {e : Ast.Expr}
-    (hk : kidsOf n = some [e]) (hn : NodeOK L.target n ty) (hs : seqRest n = []) (he : GE L a e) :
+    (hk : kidsOf n = some [e]) (hn : NodeOK L.target (L.comps a.unit) n ty) (hs : seqRest n = []) (he : GE L a e) :
     GE L a (.mk n ty c l) :=
   .node hk hn (by simpa using he) (by simp [hs])
 
 theorem ge_two {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos} {x y : Ast.Expr}
-    (hk : kidsOf n = some [x, y]) (hn : NodeOK L.target n ty) (hs : seqRest n = []) (hx : GE L a x)
+    (hk : kidsOf n = some [x, y]) (hn : NodeOK L.target (L.comps a.unit) n ty) (hs : seqRest n = []) (hx : GE L a x)
     (hy : GE L a y) : GE L a (.mk n ty c l) :=
   .node hk hn (by simp [hx, hy]) (by simp [hs])
 
@@ -426,24 +437,27 @@ theorem ge_callee (hc : SCtx L a P B) {fn : Ast.Expr} (h : Typed.callee (ctxOf P
     exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl (.globalVar (hc.resolve f h hf))
   · cases h
 
-/-- An integer conversion kind, which `Scoped` admits on integers only. -/
+/-- An integer conversion kind. `Scoped` refuses its kinds other than
+`cast` on a pointer operand; `Typed` gives the operand and result types:
+integers, or for a `cast` of a pointer the identity pointer cast
+(`Slice.identityPtrCast`, `C.CastSame`). -/
 theorem ge_convInt {fl cf fe : Bool} {k : ConvKind} {e : Ast.Expr} {ty : QualType} {c : ValueCat} {l : SrcPos}
     (ih : IHE L a P B fl e) (hk : Typed.intConv k = true)
     (h₁ : Typed.node' (ctxOf P a) ty (.conv k e cf fe) fl = true) (h₂ : scN B (.conv k e cf fe) = true)
     (h₃ : ∀ s ∈ nodeRefs (.conv k e cf fe), s ∈ usedSyms P) : GE L a (.mk (.conv k e cf fe) ty c l) := by
   have hn : Typed.intConv k = true ∧ Typed.expr (ctxOf P a) e fl = true ∧
-      ((Typed.isIntTy e = true ∧ Typed.qIsIntTy ty = true) ∨
-        ((Typed.isPtr e = true ∧ Typed.qIsPtr ty = true) ∧ Slice.QualType.slice? ty = Typed.tyOf e)) := by
+      ((Typed.isIntTy e = true ∧ Typed.qIsIntTy ty = true ∧ Typed.qIsBool ty = false) ∨
+        Slice.identityPtrCast k e.ty ty = true) := by
     cases k <;> simp_all [Typed.node', Typed.intConv]
   simp only [scN, Bool.and_eq_true] at h₂
-  have hc' : Typed.isIntTy e = true ∧ Typed.qIsIntTy ty = true := by
-    rcases hn.2.2 with h | ⟨⟨hp, -⟩, -⟩
-    · exact h
-    · simp [convOk, hk, hp] at h₂
-  have hint : (∃ k₁, e.ty.ty = .int k₁) ∧ ∃ k₂, ty.ty = .int k₂ :=
-    ⟨intTy_ty (isIntTy_q hc'.1), intTy_ty hc'.2⟩
   have hn' : NodeInSlice L.target (.conv k e cf fe) ty := by
-    cases k <;> simp only [Typed.intConv] at hk <;> first | exact Or.inl hint | cases hk
+    rcases hn.2.2 with hc' | hid
+    · have hint : (∃ k₁, e.ty.ty = .int k₁) ∧ ∃ k₂, ty.ty = .int k₂ :=
+        ⟨intTy_ty (isIntTy_q hc'.1), intTy_ty hc'.2.1⟩
+      cases k <;> simp only [Typed.intConv] at hk <;> first | exact Or.inl hint | cases hk
+    · obtain ⟨rfl, ⟨τ, hτ⟩, -, hcomp⟩ := identityPtrCast_spec hid
+      obtain ⟨p, hp⟩ := ptrTy_ty hτ
+      exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, Or.inl ⟨p, hp, hcomp⟩⟩))))))
   exact ge_one rfl (.inl hn') rfl (ih hn.2.1 h₂.2 (by simpa [nodeRefs] using h₃))
 
 mutual
@@ -750,13 +764,34 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
     simp only [scN] at h₂
     exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl (ge_lvalue hc fl e h₁.1 h₂ (by simpa [nodeRefs] using h₃))
   | fl, _, _, _, .assign x y, h₁, h₂, h₃ => by
-    simp only [Typed.node', Bool.and_eq_true] at h₁
+    simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    obtain ⟨⟨⟨⟨hx, hsx⟩, hy⟩, -⟩, -⟩ := h₁
-    have := scalar_access hsx
-    exact ge_two rfl (.inl (by simp only [NodeInSlice, hc.target]; exact this)) rfl
-      (ge_lvalue hc fl x hx h₂.1 (refs_sub h₃).1) (ge_expr hc fl y hy h₂.2 (refs_sub h₃).2)
+    obtain ⟨hx, h₁ | h₁⟩ := h₁
+    · obtain ⟨⟨⟨hsx, hy⟩, -⟩, -⟩ := h₁
+      have := scalar_access hsx
+      exact ge_two rfl (.inl (by simp only [NodeInSlice, hc.target]; exact this)) rfl
+        (ge_lvalue hc fl x hx h₂.1 (refs_sub h₃).1) (ge_expr hc fl y hy h₂.2 (refs_sub h₃).2)
+    · -- A structure assignment: `y` is the lvalue conversion of `e`.
+      obtain ⟨k, e₀, cf, fe, rty, c', lc, hy, hk, -, hek, -, hvl, hve, he, hok⟩ := aggAssignOk_spec h₁
+      -- Split `y` itself, so that `e` is its operand (for the recursion).
+      cases y with | mk yn yty yc yl =>
+      cases yn <;> try (simp at hy; done)
+      rename_i ck e ycf yfe
+      cases ck <;> try (simp at hy; done)
+      simp only [Expr.mk.injEq, ExprNode.conv.injEq, true_and] at hy
+      obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩ := hy
+      have hok' : Slice.copyOk (L.comps a.unit) k = true := by rw [hc.comps]; exact hok
+      obtain ⟨n, al, hn, -, -, -, hlo, -, hnv⟩ := copyOk_facts hok' hk hvl
+      obtain ⟨n', al', hn', -, -, -, -, -, hnv'⟩ := copyOk_facts hok' hek hve
+      have hge : GE L a e := ge_lvalue hc fl e he (by simp only [scE, scN, Bool.and_eq_true] at h₂; exact h₂.2.2)
+        (by simpa [exprRefs, nodeRefs] using (refs_sub h₃).2)
+      exact ge_two rfl (.inr (.inr (.inr (by
+          simp only [AggOK, hc.target]; exact ⟨⟨k, hk⟩, by rw [hn]; rfl, hvl, hnv, hlo⟩)))) rfl
+        (ge_lvalue hc fl x hx h₂.1 (refs_sub h₃).1)
+        (.node rfl (.inr (.inr (.inr (by
+          simp only [AggOK, hc.target]; exact ⟨hve, hnv', ⟨k, hek⟩, by rw [hn']; rfl⟩)))) (by simpa using hge)
+          (by simp [seqRest]))
   | fl, _, _, _, .compoundAssign _ k x y ct _ _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
@@ -823,7 +858,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
     obtain ⟨hb, -⟩ := h₁
     cases b <;> try cases hb
     · exact .node rfl (.inl trivial) (by simp) (by simp [seqRest])
-    · exact .node rfl (.inr (.inr ⟨_, _, rfl⟩)) (by simp) (by simp [seqRest])
+    · exact .node rfl (.inr (.inr (.inl ⟨_, _, rfl⟩))) (by simp) (by simp [seqRest])
   | fl, _, _, _, .builtin bi ⟨[x, y, z]⟩ _ _, h₁, h₂, h₃ => by
     cases bi
     case overflow o =>

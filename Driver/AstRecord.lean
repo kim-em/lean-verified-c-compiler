@@ -36,7 +36,9 @@ the printed assembly's digest, and the object's own unit record
 of the replayed compilation, and whose visibility (a source note's) must
 be the record's `config.codegen.visibility`. The intake is replayed from the record's
 pre-intake AST and intake inputs: a C source's system files, or a frozen
-unit's manifest and pinned record (`FrozenIntake.intake`), never from
+unit's manifest and pinned record (`checkFrozen`: `FrozenIntake.pruned`,
+and only when its unit differs from the record's,
+`FrozenIntake.checkPruned` for the intake's diagnostic), never from
 source.
 -/
 
@@ -55,10 +57,14 @@ the proof identity names the optimisation level too
 as provenance, and a frozen unit is compiled and replayed at it. A
 record of another version is refused (`producerOf`) before its other
 fields are read; no older version is read compatibly (greenfield), and
-this lean-cc's version 4 also requires the PIC fields
+version 4 also required the PIC fields, as this lean-cc's version 6 does
 (`config.codegen.pic`, and in a C source's record `source.pic`; a frozen
-unit's has no `source`). -/
-def formatVersion : Nat := 4
+unit's has no `source`). 5 since the debug settings are recorded
+(`config.codegen.debugLevel` and `dwarfVersion`) and the proof identity
+names `Compile.Opts.debugLines` (`identity`, D1b3a); 6 since the debug
+prefix maps are recorded (`config.codegen.debugPrefixMap`) and the proof
+identity names them (`Compile.Opts.debugPrefixMap`, D1b3b). -/
+def formatVersion : Nat := 6
 
 /-- The kind of intake inputs a record of a C source carries: the sorted
 set of presumed file names (which `#line` can change) of tokens with
@@ -70,7 +76,8 @@ def systemFilesKind : String := "system-files"
 /-- The kind of intake inputs a record of a frozen unit carries: the
 canonical text of the manifest (`FrozenIntake.manifestText`) and of the
 pinned record (`Pinned.Record.render`) of its elaboration, from which the
-interim classification is computed (`FrozenIntake.systemFiles`). -/
+interim classification is computed (`SystemFiles.systemFiles`, through
+`FrozenIntake.pruned`). -/
 def pinnedRecordKind : String := "pinned-record"
 
 /-- What a record of a unit compiled from C source (`lean-cc -c`) is made
@@ -144,13 +151,22 @@ def natOf? : Json → Option Nat
     else if m.toNat % 10 ^ (-e).toNat == 0 then some (m.toNat / 10 ^ (-e).toNat) else none
   | _ => none
 
+/-- Debug prefix maps (`Compile.Opts.debugPrefixMap`) as a record holds
+them: a list of `[OLD, NEW]` pairs, in command-line order. -/
+def mapsJson (maps : List (String × String)) : Json :=
+  .arr (maps.map fun (a, b) => Json.arr #[.str a, .str b]).toArray
+
 /-- The `config.codegen` member: the effective code-generation settings,
 with the PIE and PIC levels. -/
 def codegenJson (c : Codegen) (pie pic : Nat) : Json :=
   .obj #[("optLevel", .str (optLevelName c.optLevel)), ("pie", num pie), ("pic", num pic),
          ("visibility", .str (visibilityName c.visibility)),
          ("functionSections", .bool c.functionSections),
-         ("dataSections", .bool c.dataSections)]
+         ("dataSections", .bool c.dataSections),
+         ("stackClashProtection", .bool c.stackClashProtection),
+         ("debugLevel", num c.debugLevel),
+         ("dwarfVersion", num (if c.debugLines then c.dwarfVersionOf else 0)),
+         ("debugPrefixMap", mapsJson c.debugPrefixMap)]
 
 /-- The members both producers' records begin with: the format, the
 producer (`input` names which), the toolchain, the pins, and the
@@ -212,6 +228,33 @@ def toJson (s : Source) : Except String Json := do
     throw "the unit's visibility is not default or hidden"
   unless s.opts.hiddenDefault == s.codegen.hidden && s.note.hidden == s.codegen.hidden do
     throw "the unit's visibility is not the one of its code-generation settings"
+  -- The stack-clash setting, under which the check re-runs the
+  -- dynamic-allocation gate (`stackClashOf`), is the note's.
+  unless s.note.stackClash == s.codegen.stackClashProtection do
+    throw "the unit record's stack-clash setting is not the one of its code-generation settings"
+  -- The debug settings: the note's, and `Opts.debugLines` the level's.
+  unless s.note.debugLevel == s.codegen.debugLevel &&
+      s.note.dwarfVersion == (if s.codegen.debugLines then s.codegen.dwarfVersionOf else 0) do
+    throw "the unit record's debug settings are not the ones of its code-generation settings"
+  unless s.opts.debugLines == s.codegen.debugLines do
+    throw "the unit's line rows are not the ones of its debug level"
+  -- The debug prefix maps: the note's and `Opts.debugPrefixMap` the
+  -- settings'.
+  unless s.note.debugMaps == s.codegen.debugPrefixMap && s.opts.debugPrefixMap == s.codegen.debugPrefixMap do
+    throw "the unit's debug prefix maps are not the ones of its code-generation settings"
+  -- No compilation directory or maps at level 0, as the note's decode
+  -- requires (`UnitRecord.decode`).
+  unless s.note.debugLevel != 0 || (s.note.compDir.isEmpty && s.note.debugMaps.isEmpty) do
+    throw "the unit record has a compilation directory or debug prefix maps at debug level 0"
+  -- Above it, the directory a compile gives, as the note's decode
+  -- requires (`UnitRecord.compDirProblem`).
+  if let some e := UnitRecord.compDirProblem s.note.debugLevel s.note.cwd s.note.debugMaps s.note.compDir then
+    throw s!"the unit record is refused: {e}"
+  -- And a pair `debugOf` reads back: level 0 with version 0, or level 1
+  -- or 2 with a version from 2 to 5.
+  unless (s.note.debugLevel == 0 && s.note.dwarfVersion == 0) ||
+      ((s.note.debugLevel == 1 || s.note.debugLevel == 2) && 2 ≤ s.note.dwarfVersion && s.note.dwarfVersion ≤ 5) do
+    throw "the unit's debug settings are not level 0, or level 1 or 2 with a DWARF version from 2 to 5"
   -- The profile's edition is the one the note's dialect selects, as the
   -- check asks (`checkWith`).
   unless editionOf (if s.note.std.isEmpty then none else some s.note.std) == some s.opts.profile.std do
@@ -231,7 +274,7 @@ def toJson (s : Source) : Except String Json := do
                       ("canonical", .str n.canonical), ("cwd", .str n.cwd), ("std", .str n.std),
                       ("noWarnings", .bool n.noWarnings), ("pie", num n.pie), ("pic", num n.pic),
                       ("cppArgs", .arr (n.cppArgs.toArray.map .str)), ("cpath", .str n.cpath),
-                      ("cIncludePath", .str n.cIncludePath)])])
+                      ("cIncludePath", .str n.cIncludePath), ("compDir", .str n.compDir)])])
 
 /-- The record's text: its JSON, then a newline. -/
 def encode (s : Source) : Except String String := return (← toJson s).render ++ "\n"
@@ -261,7 +304,11 @@ def frozenToJson (s : FrozenSource) : Json :=
     ("config", .obj #[("unitTag", .obj #[("tag", .str o.note.tag), ("namespace", .str o.note.ns),
                                           ("root", .str o.note.root), ("path", .str o.note.path)]),
                       ("profile", profileJson o.opts.profile),
-                      ("codegen", codegenJson o.settings.codegen o.note.pie 0)]),
+                      -- The stack-clash setting is copied from `out.note`;
+                      -- that the object's note is that one is the CLI's
+                      -- check (`Main`), and the record check rejects a
+                      -- disagreement.
+                      ("codegen", codegenJson { o.settings.codegen with stackClashProtection := o.note.stackClash } o.note.pie 0)]),
     ("object", objectJson s.object o.asm),
     ("frozen", .obj #[("noteFormat", .str UnitRecord.frozenVersion),
                       ("manifest", .str o.input.record.manifest), ("main", .str o.input.record.main)])])
@@ -358,6 +405,58 @@ def hiddenOf (j : Json) : Except String Bool := do
   | "default" => return false
   | v => throw s!"the record's visibility '{v}' is not default or hidden"
 
+/-- A record's `config.codegen.stackClashProtection`: whether the unit was
+compiled under `-fstack-clash-protection`, under which its check re-runs
+the dynamic-allocation gate (`CUnit.dynAllocGate`; `checkSource`,
+`checkFrozen`) and which the object's unit record must also name. Not a
+theorem input (no `Compile.Opts` field: the flag changes no code), so not
+in the proof identity (`identityOfInputs`). -/
+def stackClashOf (j : Json) : Except String Bool := do
+  match ← field j ["config", "codegen", "stackClashProtection"] with
+  | .bool b => return b
+  | _ => throw "the record's stack-clash setting is not a boolean"
+
+/-- A record's debug level, `config.codegen.debugLevel`: 0, 1 or 2. The
+proof identity reads it alone (`identityOfInputs`: whether it is above
+0 is `Compile.Opts.debugLines`); `debugOf` reads it with the version. -/
+def debugLevelOf (j : Json) : Except String Nat := do
+  let some l := (natOf? (← field j ["config", "codegen", "debugLevel"])).filter (· ≤ 2)
+    | throw "the record's debug level is not 0, 1 or 2"
+  return l
+
+/-- A record's debug settings, `config.codegen.debugLevel` and
+`config.codegen.dwarfVersion`: the level 0, 1 or 2, and the DWARF version
+0 at level 0, else 2 to 5 (as a unit record's, `UnitRecord.debugOfWord`).
+At a level above 0 the unit is compiled with line rows
+(`Compile.Opts.debugLines`); the version is an assembler option, outside
+the assembly. -/
+def debugOf (j : Json) : Except String (Nat × Nat) := do
+  let l ← debugLevelOf j
+  let some v := natOf? (← field j ["config", "codegen", "dwarfVersion"])
+    | throw "the record's DWARF version is not a number"
+  unless (l == 0 && v == 0) || (l > 0 && 2 ≤ v && v ≤ 5) do
+    throw "the record's DWARF version is not 0 at debug level 0, or from 2 to 5 above it"
+  return (l, v)
+
+/-- A record's debug prefix maps, `config.codegen.debugPrefixMap`: a list
+of `[OLD, NEW]` string pairs (`mapsJson`), in command-line order. The
+proof identity reads them as they are (`identityOfInputs`); `debugMapsOf`
+also requires none at debug level 0, where the driver compiles with
+none (`Codegen.debugPrefixMap`). -/
+def mapsOf (j : Json) : Except String (List (String × String)) := do
+  match ← field j ["config", "codegen", "debugPrefixMap"] with
+  | .arr xs => xs.toList.mapM fun
+      | .arr #[.str a, .str b] => .ok (a, b)
+      | _ => .error "the record's debug prefix maps are not pairs of strings"
+  | _ => throw "the record's debug prefix maps are not a list"
+
+/-- A record's debug prefix maps (`mapsOf`), none at debug level 0. -/
+def debugMapsOf (j : Json) : Except String (List (String × String)) := do
+  let m ← mapsOf j
+  if (← debugLevelOf j) == 0 && !m.isEmpty then
+    throw "the record has debug prefix maps at debug level 0, where no name is written"
+  return m
+
 /-- The name of a code model in a record's proof identity. -/
 def codeModelName : VerifiedAsm.CodeModel → String
   | .nonPic => "nonPic"
@@ -369,8 +468,10 @@ encodings of the theorems' own inputs for the unit, the post-intake unit
 (`unit.document`) and its `Compile.Opts` (the tag, `config.unitTag.tag`,
 the profile, `config.profile`, the code model of the PIE and PIC
 levels, `CUnit.codeModelOf` of `config.codegen.pie` and `.pic`,
-`hiddenDefault`, whether `config.codegen.visibility` is `hidden`, and
-the optimisation level, `config.codegen.optLevel`: version 4;
+`hiddenDefault`, whether `config.codegen.visibility` is `hidden`, the
+optimisation level, `config.codegen.optLevel`: version 4; and
+`debugLines`, whether `config.codegen.debugLevel` is above 0: version 5;
+and `debugPrefixMap`, `config.codegen.debugPrefixMap`: version 6;
 docs/design/OPT.md, *Separate links replay the level*). Provenance is left out: the
 pre-intake AST and the intake inputs (which the check replays,
 `checkWith`), what the tag is derived from, the levels beyond their code
@@ -400,12 +501,16 @@ def identityOfInputs (j : Json) : Except String String := do
   let hidden ← hiddenOf j
   let some lvl := optLevelOfName? (← strField j ["config", "codegen", "optLevel"])
     | throw "the record's optimisation level is not one this lean-cc knows"
+  let dl ← debugLevelOf j
+  let maps ← mapsOf j
   return (Json.obj #[("unit", .str doc),
     ("opts", .obj #[("unitTag", .str (← strField j ["config", "unitTag", "tag"])),
                     ("profile", profileJson prof),
                     ("codeModel", .str (codeModelName (CUnit.codeModelOf pie pic))),
                     ("hiddenDefault", .bool hidden),
-                    ("optLevel", .str (optLevelName lvl))])]).render
+                    ("optLevel", .str (optLevelName lvl)),
+                    ("debugLines", .bool (dl > 0)),
+                    ("debugPrefixMap", mapsJson maps)])]).render
 
 /-- **The proof identity of a record** (`identityOfInputs`), for a record
 of this lean-cc's format and version only: the members of another
@@ -418,6 +523,10 @@ def identity (j : Json) : Except String String := do
     throw "the file is not an AST record"
   unless isNat j ["version"] formatVersion do
     throw s!"an AST record of another version than this lean-cc's ({formatVersion}) has no identity here"
+  -- A record's debug settings are a pair `debugOf` reads back, though
+  -- the identity names the level alone, and its maps are none at level 0.
+  let _ ← debugOf j
+  let _ ← debugMapsOf j
   identityOfInputs j
 
 /-- Do two records name the same unit (`identity`: the same post-intake
@@ -463,7 +572,13 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
   -- recompiled at and which the object's note must also record.
   let some lvl := optLevelOfName? (← strField j ["config", "codegen", "optLevel"])
     | throw "the record's optimisation level is not one this lean-cc compiles at"
-  let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie pic) hidden lvl q
+  -- The dynamic-allocation gate, under the recorded setting.
+  let sc ← stackClashOf j
+  CUnit.dynAllocGate "the record's unit" sc q
+  -- With line rows at the recorded debug level.
+  let (dl, dv) ← debugOf j
+  let dm ← debugMapsOf j
+  let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie pic) hidden lvl (dl > 0) dm q
   let asm := ob.asm.print
   ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
     "the record's unit compiles to other assembly than the record names"
@@ -473,9 +588,12 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
   ensure (d.tag == tag && d.level == lvl && d.hash == UnitRecord.hex16 (UnitRecord.fnv1a64 asm))
     "the object's unit record names another tag, optimisation level or assembly than the record's unit compiles to"
   -- The provenance the note also records: the source, the tag's path,
-  -- the dialect, the PIE and PIC levels, the visibility and the
-  -- preprocessing inputs. (`codegen`'s other settings change no compiled
-  -- code and are informational.)
+  -- the dialect, the PIE and PIC levels, the visibility, the stack-clash
+  -- setting, the debug level and DWARF version (the pair, compared
+  -- exactly, though levels 1 and 2 compile to the same assembly), the
+  -- debug prefix maps, the compilation directory, and the
+  -- preprocessing inputs. (`codegen`'s section switches change no
+  -- compiled code and are informational.)
   let jn (b : Bool) : Json := .bool b
   ensure ((← strField j ["source", "noteFormat"]) == UnitRecord.version &&
       (← strField j ["source", "path"]) == d.path && (← strField j ["source", "canonical"]) == d.canonical &&
@@ -483,10 +601,11 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
       (← strField j ["source", "std"]) == d.std &&
       (← field j ["source", "noWarnings"]).render == (jn d.noWarnings).render &&
       isNat j ["source", "pie"] d.pie && pie == d.pie && isNat j ["source", "pic"] d.pic && pic == d.pic &&
-      hidden == d.hidden &&
+      hidden == d.hidden && sc == d.stackClash && dl == d.debugLevel && dv == d.dwarfVersion && dm == d.debugMaps &&
       (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
-      (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath)
-    "the object's unit record names another source, directory, dialect, PIE or PIC level, visibility or preprocessing than the record"
+      (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath &&
+      (← strField j ["source", "compDir"]) == d.compDir)
+    "the object's unit record names another source, directory, dialect, PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory or preprocessing than the record"
   -- The profile's edition is the one the dialect selects (`editionOf`).
   ensure (editionOf (if d.std.isEmpty then none else some d.std) == some prof.std)
     "the record's profile names another edition of C than its dialect selects"
@@ -572,16 +691,22 @@ def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.
   -- recompiled at and which the object's note must also record.
   let some lvl := optLevelOfName? (← strField j ["config", "codegen", "optLevel"])
     | throw "the record's optimisation level is not one this lean-cc compiles at"
-  let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie 0) false lvl q
+  -- The dynamic-allocation gate, under the recorded setting.
+  let sc ← stackClashOf j
+  CUnit.dynAllocGate "the record's unit" sc q
+  -- A frozen compile has no debug setting (`Frozen.compile`).
+  ensure ((← debugOf j) == (0, 0)) "the record's debug level is not 0, the only one a frozen unit is compiled at"
+  ensure ((← mapsOf j).isEmpty) "the record has debug prefix maps, which a frozen unit is never compiled with"
+  let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie 0) false lvl false [] q
   let text := ob.asm.print
   if asm then frozenAsm j text
   let note : UnitRecord.FrozenNote :=
-    { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 text), pie, level := lvl, ns, root, path }
+    { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 text), pie, level := lvl, stackClash := sc, ns, root, path }
   if let some notes := notes then
     let [n] := notes | throw s!"the object carries {notes.length} lean-cc unit records, not one"
     let d ← UnitRecord.decodeFrozen n
     ensure (d == note)
-      "the object's unit record names another tag, assembly, PIE level, optimisation level, namespace, root or path than the record's unit compiles to"
+      "the object's unit record names another tag, assembly, PIE level, optimisation level, stack-clash setting, namespace, root or path than the record's unit compiles to"
   return (note, ob, prof, text)
 
 /-- Are the record `j`'s members its producer's: no top-level `top` and no

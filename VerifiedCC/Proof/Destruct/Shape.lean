@@ -441,15 +441,19 @@ theorem declFits_unit : declFits (P.map Destruct.unit) = declFits P := by
   rw [List.all_map]
   rfl
 
-theorem EnvResp_unit : EnvResp (P.map Destruct.unit) FL (.below FL) = EnvResp P FL (.below FL) := by
+theorem EnvResp_unit : EnvResp (P.map Destruct.unit) FL (.windows FL) = EnvResp P FL (.windows FL) := by
   unfold EnvResp; rw [symsOf_unit, readOnly_unit]
 
-theorem EnvRespBad_unit : EnvRespBad (P.map Destruct.unit) FL (.below FL) = EnvRespBad P FL (.below FL) := by
+theorem EnvRespBad_unit : EnvRespBad (P.map Destruct.unit) FL (.windows FL) = EnvRespBad P FL (.windows FL) := by
   unfold EnvRespBad; rw [symsOf_unit, readOnly_unit]
 
 theorem exec_unit : exec (P.map Destruct.unit) FL = exec P FL := by
   funext R a m i
   cases i <;> simp only [exec, writable_unit]
+
+theorem vexec_unit : vexec (P.map Destruct.unit) FL = vexec P FL := by
+  funext R Ro a m i
+  cases i <;> simp only [vexec, writable_unit]
 
 /-- A function found in the units is one of a unit's functions. -/
 theorem findDef_mem {s : C.Sym} {u : Nat} {fn : Func} (h : findDef P s = some (u, fn)) : ∃ m ∈ P, fn ∈ m.funcs := by

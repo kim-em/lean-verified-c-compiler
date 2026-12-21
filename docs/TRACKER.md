@@ -12,21 +12,33 @@ such as `[profile.*]`), and nothing falls back to another compiler.
 
 No other verified C compiler is run, read or shown (decision 47).
 
+The index lists the programs in two tables (Kim, 2026-12-19). *Compiles*
+holds those lean-cc `-O1` compiles, with their sample theorems (*Theorems*),
+their compile-time ratios and their runtime ratios (*Runtime and code
+size*); it has no *Blocked by* column. *Refused* holds the rest, those
+refused, ordered by their observed blockers, then those not collected or
+failed otherwise (a failed link, an error), with the observed refusal
+blockers of each (*Unblockers*; a program that failed otherwise has none
+there, and its page says what failed); it has no *Theorem*, compile-time or runtime column, so a
+program not collected shows no benchmark ratio on the index, only on its
+own page.
+
 ## Files
 
 | File | Does |
 |---|---|
 | `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build; the classics `fib` and `hanoi` are workloads too), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), the package rows, Lean-emitted C included (*Packages*), and some small classics |
-| `scripts/tracker/packages/` | what the package rows need of ours (see *Packages*): stand-in headers, drivers, generation steps and the sqlite3 shell's SQL input (Apache-2.0) |
+| `scripts/tracker/packages/` | what the package rows need of ours (see *Packages*): stand-in headers, drivers, generation steps, the sqlite3 shell's SQL input and dreadnaut's script, with the script that writes it (Apache-2.0) |
 | `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0), among them the only-blocker demos (see *Unblockers*); `NAME.expected` is a demo's expected output, and `wc.input` the word count's standard input |
 | `scripts/tracker/tomlsubset.py` | reads the subset of TOML the tables use (Python 3.9 and later; `tomllib` needs 3.11) |
 | `scripts/tracker/procgroup.py` | runs a command bounded, in a process group of its own, and kills the whole group and reaps it (the leader, then attempts the rest for up to 60 s) when it is done, times out or is interrupted (Linux): `collect.py`'s generation steps and `tests/tracker_test.py`'s compiler and demo checks |
 | `scripts/tracker/unblockers.toml` | what unblocks each refusal reason: a table of *unblockers* (a title, a rough order, a PLAN.md section and milestone, open PRs and issues) and *rules* that map a diagnostic (its code, optionally a regex on its message) to one. The first rule without `also` that fits wins; unless it is marked `alone`, each `also` rule that fits adds its unblocker too, when it is not one already credited, so a diagnostic naming two restricted features with different unblockers needs both (the file's header gives the fields). Update the `prs` and `issues` when PRs open or merge |
+| `scripts/tracker/stale_prs.py` | flags each `prs` entry of `unblockers.toml` that is no longer an open PR (merged, closed, or unreadable through `gh pr view`); the tracker workflow runs it in a job of its own (`stale-prs`), which no publishing job needs, as a warning annotation that never stops the page from publishing |
 | `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/3`; it records, for each of lean-cc's units, whether one of its reasons has a code, and, since version 3, in each row that reached its build, its build and run, `build`, and at the top level `run_reps`, `programs_file`, `inputs_checked`, `inputs`, `verified`, `workloads` and `repo_inputs` (*What the runtimes measure*); the generator reads no other version) |
 | `scripts/tracker/generate.py` | writes the static pages from that results file, the benchmark results files and the unblocker table |
 | `scripts/tracker/static/` | the stylesheets (see *Look*) |
 | `.github/workflows/tracker.yml` | collects, generates and deploys |
-| `scripts/tracker/theorems.toml` | the sample theorems (see *Theorems*): for each program with one, its Lean namespace, program module, statement file, statements and proofs |
+| `scripts/tracker/theorems.toml` | the sample theorems (see *Theorems*): for each program with one, its Lean namespace, program module, statement file, statements, the fact in words (`summary`) and proofs |
 | `scripts/tracker/theorem-ast.py` | writes each sample theorem's program module (`TrackerTheorems/*/Program.lean`) from lean-cc's AST record, or with `--check` compares it (see *Theorems*) |
 | `scripts/tracker/theorem-proofs.py` | checks that each proof `theorems.toml` names proves its statement, with the standard axioms only (see *Theorems*) |
 | `scripts/tracker/theoremrows.py` | the rows of `theorems.toml`, validated once for its three readers (`theorem-ast.py`, `theorem-proofs.py`, `generate.py`) |
@@ -36,7 +48,8 @@ No other verified C compiler is run, read or shown (decision 47).
 
 ```sh
 bench/fetch.sh coremark embench-iot benchmarksgame sqlite lua expat zlib inih \
-  nauty quake glibc-libm linux-lib lean4-compile-bench
+  nauty quake glibc-libm linux-lib lean4-compile-bench b-con-crypto wjcryptlib \
+  siphash blake2 monocypher tiny-aes tiny-regex heatshrink jsmn branchless-utf8 sha-2
 python3 -I scripts/tracker/collect.py --lean-cc .lake/build/bin/lean-cc --out results.json
 python3 -I scripts/tracker/generate.py --results results.json --bench bench/results/*.json --out site
 ```
@@ -484,6 +497,7 @@ tracker compiles some packages:
 | Row | Record | What |
 |---|---|---|
 | `nauty-geng` | `[nauty]` | nauty's graph generator, run as `geng -cq 9`; every unit is compiled with `-DMAXN=WORDSIZE -DWORDSIZE=32`, which the release's `makefile.basic` (and `makefile.in`, its configure template) gives all but `gtools.c` and `schreier.c` (built with `-DWORDSIZE=32` alone) and `naurng.c` (built with neither) (a deliberate difference: one set of flags per row) |
+| `nauty-dreadnaut` | `[nauty]` | nauty's sparse graph isomorphism: the release's `dreadnaut`, its units those the link command of `makefile.basic` and `makefile.in` names (`dreadnaut.c` with `traces.c`, `naututil.c`, `nautinv.c`, `gtools.c` and the nauty objects `nauty.c`, `nautil.c`, `nausparse.c`, `naugraph.c`, `schreier.c` and `naurng.c`), each built with no defines, as there. It reads `scripts/tracker/packages/nauty/dreadnaut-sparse.dre`, written by `dreadnaut-sparse.py` beside it, which tests isomorphism of 6-regular graphs on 512 vertices (the 8 × 8 × 8 torus, the same torus relabelled, and a twisted torus, which is not isomorphic to it) twice: in dreadnaut's sparse mode (`As`: nauty on the sparse representation, `nausparse.c`) and with Traces (`At`, `traces.c`). Each canonical labelling is computed 200 times (`M=200`, so that the run is long enough to time), and its statistics, which include the CPU time, go to `/dev/null`; what is printed (the orbits, the canonical graph's hash and the comparisons) is fixed by the graphs, though dreadnaut seeds its random numbers (which Traces uses) from the clock |
 | `quake` | `[quake]` | WinQuake with its null drivers, compiled with `-fcommon` and linked, not run (there is no game data, so it would stop at startup). Its headers make tentative definitions (C17 6.9.2) of variables in several units, more than the one external definition C17 6.9p5 allows, so it links only with `-fcommon`, which merges them as common symbols (the extension of C17 J.5.11): gcc and clang get it, and lean-cc's refusal of it (by design, `docs/DRIVER.md`) is the row's blocker, the `common` unblocker. The driver's refusal of an option (`lean-cc: '-fcommon' is not supported: ...`) as a unit's last line counts as a refusal, with the code `driver.option`, when it names one of the unit's arguments as written; a row of `programs.toml` therefore gives each option in the spelling lean-cc quotes (joined, `-DN`, `--sysroot=V`, `-Wp,X`), and the collector refuses an alias or an option with a separate operand, which the driver rewrites before quoting (`collect.py`, `REWRITTEN_OPTIONS`). The row also goes beyond C17's portable hosted programs apart from `-fcommon`: `WinQuake/sys_null.c` defines `void main (int argc, char **argv)`, which is not one of the forms of C17 5.1.2.2.1p1, only possibly "some other implementation-defined manner", which gcc and clang do not document it as; they accept it in the GNU C17 mode the row is built in (as an extension, which a strict, pedantic build diagnoses), and the row is linked, not run. Its startup would also go beyond C17 before it looked for game data: `COM_Init` (`WinQuake/common.c`) tests the byte order by reading a declared `byte swaptest[2]` through a `short` lvalue (`*(short *)swaptest`), which C17 6.5p7 leaves undefined, and the conversion assumes the array is suitably aligned for `short` (6.3.2.3p7); the row does not run, so this is not exercised |
 | `glibc-libm` | `[glibc-libm]` | glibc's double-precision floor, ceil, trunc, round, rint, fabs and copysign, with stand-ins for two of glibc's internal headers and a driver that prints every result's bits. The row is for an x86-64 glibc host: its `double` is IEEE 754 binary64 (C17 Annex F, which C17 does not require) with the size and byte order of `uint64_t` (both are 8 bytes: the driver's `bits` copies `sizeof (uint64_t)` bytes out of a `double` and its `from_bits` `sizeof (double)` bytes out of a `uint64_t`, and the stand-in `math_private.h` copies 8 each way; with a larger `double`, `from_bits` would read past the `uint64_t` and the other copies would see part of the `double`, and on another layout the bit patterns would not encode the values the driver names), and its `<math.h>` is glibc's, which declares the `__floor`, `__rint` and like entry points the driver calls. `rint` is checked in the default floating-point environment only (round to nearest; nothing changes the rounding mode), and the inputs include signed zeros, subnormals, the infinities and a quiet NaN, for `copysign` too |
 | `sqlite3-shell` | `[sqlite]` | the sqlite3 shell (`shell.c` with `sqlite3.c`, `-DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION`), run as `sqlite3 -noinit :memory:` (no startup file) reading `scripts/tracker/packages/sqlite3-shell.sql` |
@@ -550,9 +564,12 @@ the repository's x86-64 target (docs/PROFILE.md):
 | `wjcrypt-aes` | `[wjcryptlib]` | Unlicense | FIPS 197 (2001) appendix C, the 128-, 192- and 256-bit keys, encrypted and decrypted |
 | `zlib-adler32` | `[zlib]` (the milestone 5 record) | Zlib | Adler-32 of "Wikipedia", and a 100000-byte input whole, in pieces, and in two halves combined |
 
-The other rows are compiled only: a backlog of real code that lean-cc
-does not take yet, each shown on the index with what blocks it. They are
-the rest of `[b-con-crypto]` (AES, Blowfish, DES) and of `[wjcryptlib]`
+The other rows are compiled only (they have no driver, so they are not
+linked or run): a backlog of real code, each row that lean-cc does not
+take yet shown on the index with what blocks it. Some of them compile
+already (WjCryptLib's MD5, RC4, SHA-256 and SHA-512, `branchless-utf8`
+and amosnier's SHA-256, say): being compiled only is the row's
+configuration, not a refusal. They are the rest of `[b-con-crypto]` (AES, Blowfish, DES) and of `[wjcryptlib]`
 (the AES modes, MD5, RC4, SHA-1, SHA-256, SHA-512), and `[siphash]`
 (SipHash and HalfSipHash), `[blake2]` (BLAKE2b and BLAKE2s, `ref/`),
 `[monocypher]`, `[tiny-aes]`, `[tiny-regex]`, `[heatshrink]`, `[jsmn]`
@@ -758,14 +775,23 @@ unblocker that no program, demo or not, is left blocked by alone is
 retired, its rules routed to the unblocker that owns the refusals:
 `varargs-calls`, when calls passed stack arguments (`times.c`, its
 demo, compiles), its one refusal left, a call of more than 22
-arguments, going to `bounds`; and `bounds`, when the intake took
-`records.c`'s conversion (#755 PR 3). A demo that compiles is replaced if its
+arguments, going to `bounds`; `bounds`, when the intake took
+`records.c`'s conversion (#755 PR 3); and `void-ptr`, when the intake
+took identity pointer casts of object pointers (#808), every one of its
+collected refusals and `revcast.c`'s (its demo, which compiles), its
+two rules, a `void` type and a pointer conversion that no other rule
+claims, going to `unclassified`. A demo that compiles is replaced if its
 unblocker still blocks programs: `rgb.c`, `bounds`' demo until
 definitions took stack parameters, by `words.c`, a byte pointer
 converted back to a word pointer, and `words.c`, once the intake took
 that conversion (#755 PR 2), by `records.c`, a byte pointer converted
 back to a pointer to a structure of a stricter alignment
-(`Slice.checkCompCast`, removed by #755 PR 3).
+(`Slice.checkCompCast`, removed by #755 PR 3); and `mandel.c`, the
+`floats` demo until the slice took `float` and `double` scalars (#692's
+S3b), by `dsum.c`, an array of `double` and the pointer to `double` its
+subscript takes, and `dsum.c`, once the slice took those (#869), by
+`dnorm.c`, a pointer to `const double` (a qualified floating type,
+#870).
 The intake's remaining limits, which no collected program reaches
 (`bounds.*` but `bounds.volatile`, which goes to `volatile`; `slice.call`,
 a variadic call of more than 22 arguments the slice counts as INTEGER,
@@ -813,23 +839,41 @@ for it, and carried to its machine code by the compiler's safe-program
 corollary. The fact is short to state and hard to get without the whole
 package: the C semantics of every statement the program runs, and the
 compiler's correctness (Kim's preference, relayed by the coordinator,
-2026-12-19). The page's Theorem column (and a row of the program's own
-page) shows the C statement's text, links each statement to its lines at
-the revision published (or, when the table was read at another revision
-than the published one, says so), and names the proofs `theorems.toml`
-lists for it, or says "no proof named yet"; a program with no row shows
-nothing. A row's theorem is shown only for a result built from what its
-program module records: the program's workloads, its one source path,
+2026-12-19). The index's Theorem column (in its *Compiles* table) shows
+the fact in words, the row's `summary` in `theorems.toml`, linked to the C
+statement's lines at the revision published (when the table, the statements
+file and the program module were all read at the published revision;
+otherwise unlinked, and it says so), and says
+"no proof named yet" when `theorems.toml` names no proofs; a program with
+no row shows a dash. The summary is required: 1 to 120 printable
+characters (so one line), with no leading or trailing whitespace; Kim approves each (ledger 167): for fib, "Line 38 is
+39088169" (counting from 0, as `Common.Piece` does), for hanoi, "27
+discs take 134217727 moves", for rgb, "Alpha 0 blend gives pure
+#0040ff", for ptrdiff, "9 first occurs at index 5", for cells, "First chain
+sums to 63042", for words, "Word checksum is 45442d69", and for records,
+"Record checksum is a0ac0164". The Theorem row of the program's own page
+also shows the C statement's text, links each statement, and names the
+proofs `theorems.toml` lists, or says "no proof named yet". A row's theorem is shown only for a result built from what its
+program module records: the program's workloads (or, for a classic that
+is no workload, a build from this repository's files with none, by the
+plain recipe: its recorded build names that one repository file and the
+same defines, and records no include directories, `FLAGS_STR`,
+generation step, driver or extra link arguments, so a row given any of
+these shows no theorem), its one source path,
 that source's SHA-256 and the defines (`collect.py` records each
 program's `defs` and `unit_sha256`; a result without them shows none).
 The digest is the source's before the program's first build, and is
 recorded only if the source has it again immediately before and after
 every compiler invocation (each compile, each repetition of one, and
-each link), so an edit between invocations drops the theorem; an edit
-made and reverted within a single compiler invocation is not detected
-(the digests bound what was on disk between invocations, not what one
-compiler read).
+each link), so a disagreement at any of these samples drops the
+theorem; an edit made after one sample and undone before the next,
+within one compiler invocation or between two, is not detected (the
+digests bound what was on disk at the samples, not what a compiler
+read).
 The page does not check the proofs: the `theorems` area of `tests/run.sh` does (below).
+The plan for theorems about the other compiling programs (libc contracts
+beyond `putchar`, `argv`, several units, library calls and `Exits`) is
+[docs/design/TRACKER-THEOREMS.md](design/TRACKER-THEOREMS.md), a design note not yet implemented.
 
 *What a theorem is about.* Its subject is the unit recorded in the
 program's `Program.lean`, compiled with `-O1` on the host whose headers
@@ -841,7 +885,13 @@ the recorded ones byte for byte.
 The theorems are the `TrackerTheorems` library, one directory per program
 (`TrackerTheorems/Fib`), apart from the compiler's: nothing the compiler
 or its correctness theorems import depends on it
-(`scripts/spec-imports.sh`). Each program has:
+(`scripts/spec-imports.sh`). Its program logic (`TrackerTheorems/Logic`)
+extends `VerifiedCCLogic` with lemmas that need the compiler's proofs
+of the semantics (`VerifiedCC/Proof`), which `VerifiedCCLogic` may not
+import. These lemmas include the call-in bridge (`Logic/CallIn.lean`,
+#729): `C.CImplements` for a function with an integer result, from an
+`Exec` proof of its body. `tests/lean/CallInTests.lean` tests it. Each
+program has:
 
 * **its program** (`Program.lean`, generated: do not edit), the
   post-intake unit `lean-cc -O1 -std=gnu17 DEFS -c -x c SRC` compiles, as the
@@ -851,7 +901,8 @@ or its correctness theorems import depends on it
   elaborator, the frontend's decoder and the freezer, which the kernel
   does not check. `scripts/tracker/theorem-ast.py` writes it, with the
   defines of the program's `bench/run.py` workload (for fib,
-  `-DFIB_MAX=38`); the module records the SHA-256 of the source and of
+  `-DFIB_MAX=38`), or none, for a classic of one source of this
+  repository that is no workload (rgb, ptrdiff, cells, words, records); the module records the SHA-256 of the source and of
   its document, which the check compares on every host, and lists the SHA-256 of the system
   headers the record names (the presumed names of the system files the
   unit's tokens come from, each refused unless an existing absolute file;
@@ -866,7 +917,24 @@ or its correctness theorems import depends on it
   the calls attempt) have the property (for fib, `Common.Piece '\n' 38
   "39088169"`: line 38, counting from 0, is `39088169`; for hanoi,
   built with `-DDISCS=27`, `Common.Piece ' ' 0 "134217727"`: the first
-  number, the moves for 27 discs, is `2 ^ 27 - 1`), or, where the
+  number, the moves for 27 discs, is `2 ^ 27 - 1`; for rgb,
+  `Common.Piece ' ' 0 "#0040ff"`: the first colour, the blend at weight
+  0, is the second colour exactly; for ptrdiff, `Common.Piece '\n' 9
+  "9 5"`: line 9 is `9 5`, the value 9 and the index, 5, of its first
+  occurrence in the table: `find`'s pointer scan returns a pointer to
+  that element (or one past the table, for a value not there), and
+  `main` subtracts the table's start from that pointer to get the
+  index, reporting -1 when it is 12, past the table; for cells,
+  `Common.Piece '\n' 0 "63042"`: line 0 is `63042`, the sum of the chain
+  from the pool's first cell, 63 links each counted 1000 and the 42 in its last
+  cell, `sum_chain` following the pointer member of a union in each
+  link cell;
+  for words, `Common.Piece '\n' 0 "45442d69"`: line 0 is the checksum's
+  8 hexadecimal digits, `checksum` reading each word through its
+  character view converted back to a pointer to the word; for records,
+  `Common.Piece '\n' 0 "a0ac0164"`: the same for an array of
+  structures, `checksum` reading each record's `key` and `val` members
+  through the pointer converted back to a pointer to the structure), or, where the
   environment broke its contract, or idled for ever in a call of
   `putchar`, those passed before are a prefix of characters that have
   it, or the environment stopped before calling the program in (nothing
@@ -883,17 +951,43 @@ or its correctness theorems import depends on it
   record is the stream `stdout`'s (the contract's reading, so a buffered
   C library keeps it: call by call, the bytes each call wrote to the
   stream, not what reaches the file, which a later write error may
-  lose); startup and `exit` list no reads of modeled memory, `stdout` is
-  open and of byte or no orientation, as at startup, its buffer is the
-  library's own, no foreign code runs inside the library's startup,
-  `putchar` or `exit` (a constructor or `atexit` handler, a signal
-  handler, a stream with user callbacks; the toolchain's ordinary C runtime hooks,
-  such as GCC's `crtbegin.o`, count as the library's: so `exit`, if it is called, is
-  called with `main`'s value; whether it then ends the process, or blocks
-  in its flush, the theorems do not say), all the state of the library that `putchar`
-  touches (the stream's control object, buffer and error indicator) is
-  outside the memory the operations model, and no signal ends the process during a call, at
-  startup or in `exit`'s flush (premises of the contracts: `putchar`'s
+  lose); the premises of the contracts (`VerifiedCCSpec/C/Libc.lean`)
+  are: `stdout` is open and of byte or no orientation, as at startup;
+  its buffer is not memory the operations model, so not a modeled array
+  (a unit's, one of foreign code the units' memory includes, or one the
+  environment announced) that the library uses after `setvbuf(stdout,
+  buf, …)` or `setbuf(stdout, buf)` supplied it (defined C17 when made
+  first on the stream, but for an unsuccessful `setvbuf`, with a
+  writable array of the size passed, or `BUFSIZ`, that lives until the
+  stream is closed, 7.21.5.6p2, 7.21.5.5p2), which `putchar` would then write, or read to flush it:
+  outside the contract from the first such access (the programs call no
+  `setvbuf`); foreign code may run inside the library's startup and
+  `exit` (a constructor or `atexit` handler, a signal handler, code the
+  toolchain's ordinary C runtime hooks, such as GCC's `crtbegin.o`,
+  dispatch) only if it reads no modeled memory (startup and `exit` list
+  no reads), enters no unit (one call in, and no other), changes neither
+  the exit value nor how the process ends as the contract sees them (the
+  only response after the call in is `.exit`, once `main` has returned,
+  with `main`'s value: no `_Exit` from a constructor, no `_Exit` with
+  another value or `abort()` ending the process abnormally from an
+  `atexit` handler; so an `.exit` response carries the value `main`
+  returned; `exit`'s flush may instead block after `main` returns, and
+  the trace then ends at the return with no `.exit`; whether the
+  process ends, the theorems do not say), and makes only operations the environment may
+  make (`Mem.EnvOps`: it starts no thread, among others); foreign code
+  that runs inside a call of `putchar` (a signal handler, a stream with
+  user callbacks) adds no operation the model lists to the call's own
+  (no access to modeled memory, no input or output), enters no unit,
+  does not end the process, and changes neither the call's return value
+  nor the byte it writes (the response stays one the contract allows:
+  the byte written and returned, or `EOF` with that byte written or
+  nothing); the rest of the library's state that `putchar` touches (the
+  pointer object `stdout`, the stream's control object and its error
+  indicator) is not modeled memory when `putchar` touches it (no block
+  covers it: no unit uses a declaration of it, and the environment
+  announced none of it); and no
+  signal ends the process during a call, at
+  startup or in `exit`'s processing, its handlers and its flush (premises of the contracts: `putchar`'s
   contract asks each call to return, while the open semantics also lets
   the environment idle in one for ever, a behaviour the fact allows); the program is called
   in as a function the startup can call with no arguments, which for each
@@ -910,10 +1004,12 @@ or its correctness theorems import depends on it
   execution reaches a final state through states of an invariant, but for
   the environment's waits), composed one function at a time, with the
   program logic (`VerifiedCCLogic`) and the library's own lemmas
-  (`TrackerTheorems/Logic`); the corollary from it and
+  (`TrackerTheorems/Logic`), the part that does not depend on the program
+  stated once (`TrackerTheorems/Top`: a program supplies its link facts,
+  facts of its startup memory, and `main`'s proof, `Top.Facts`); the corollary from it and
   `Main.compile_safe`, with the image's placement of the startup blocks
   consistent (`Main.pin_consistent`) and the C theorem's start
-  (`reach_init`) taken from a startup memory with the image's placement
+  (`Top.reach_init`) taken from a startup memory with the image's placement
   facts recorded.
 
 `tests/run.sh`'s `theorems` area checks that each program module is the

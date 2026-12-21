@@ -87,9 +87,9 @@ def mixed : Pass where
 
 -- No counts at `O0`; at every other level, constant folding's row alone,
 -- counting each of the three functions once.
-#guard (Opt.run { unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := .O0 } unit3).2.isEmpty
+#guard (Opt.run { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := .O0 } unit3).2.isEmpty
 #guard [OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>
-  match (Opt.run { unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := l } unit3).2 with
+  match (Opt.run { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := l } unit3).2 with
   | [("fold", c, n, 0)] => c + n == 3
   | _ => false
 
@@ -253,6 +253,9 @@ def unitC : Cfg.Unit :=
   !decide (Refs unitC (.call (some { name := "sh" }) { params := [.cint], ret := some .cint, fnParams := [false] }))
 #guard !foreignCallB unitC { name := "sh", internal := true }
 #guard termRefs fR (.ret none) == [] && termRefs fR .trap == []
+-- A return's `first` slots are references too (milestone 9), after its value's.
+#guard termRefs fR (.ret none [3, 1]) == [.slot fR 3, .slot fR 1]
+#guard termRefs fR (.ret (some ⟨.ptr, .sym { name := "r" }⟩) [3]) == [.sym { name := "r" }, .slot fR 3]
 
 /-- A pass whose every result keeps the input leaves the unit as it is. -/
 theorem unit_of_keeps {P : Pass} (h : ∀ g f, P.func g f = f) (g : Cfg.Unit) : P.unit g = g := by

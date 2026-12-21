@@ -123,7 +123,7 @@ theorem done_cond (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m P X 
     (done_cuD hS hx hinv hmr) with ⟨v, fp, hv, hs⟩ | hb
   rotate_left
   · exact .inl (.inl hb)
-  have hinv' : InvAt fl ps (.expr (.val v fp) c k a stk m) := InvAt.star hS.units hS.objs hs hinv
+  have hinv' : InvAt fl ps (.expr (.val v fp) c k a stk m) := InvAt.star hS.units hS.objs hS.novol hs hinv
   refine stepOut_preD hs ?_
   cases hc with
   | @int _ w s ev =>
@@ -149,7 +149,7 @@ theorem done_cond (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m P X 
         have hc₁ : (cfg .skip K).1 = rest := by simpa [cfg, flatS] using hK
         rw [hc₁]
         rw [htl] at hf; exact hf
-    | instrUB _ hno =>
+    | instrUB _ _ hno =>
       cases ht : C.truth m v with
       | none => exact .inl (reach_condUBD hcond ht)
       | some b =>
@@ -157,6 +157,8 @@ theorem done_cond (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m P X 
         exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ hno
     | call hc => cases hc
     | callUB hcall => simp [Cfg.isCall] at hcall
+    | vol hs => cases hs
+    | volUB hv => cases hv
   | @flt f x =>
     cases ht : C.truth m v with
     | none => exact .inl (reach_condUBD hcond ht)

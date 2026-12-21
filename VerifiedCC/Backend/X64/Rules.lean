@@ -17,11 +17,11 @@ semantics (`RuleSound`), that an instruction rule's code is never empty
 (`code_ne_nil`), that the code names only the slots and symbols of the
 match (`RefsOk`), and that each register it writes is written once and
 read only after it is written (`Rule.ScratchSsa`). A rule's code is
-straight-line (`Mx.Straight`: no call).
+straight-line (`Mx.Straight`: no call, no volatile access).
 
 The baseline rules (`Backend/X64/Rules/Baseline.lean`) are today's tiles,
 one per typed signature of the IR (`TSig`); calls, the lifetime
-instructions and the terminators are lowered by **fixed rules**
+instructions, the terminators and the volatile accesses are lowered by **fixed rules**
 (`FixedRule`), outside the table. `Sigs.all` lists every signature,
 `sigs_complete` (`Backend/X64/RulesTests.lean`) checks that every IR node
 has one, and `coverage` and `fixed_coverage` check that each has a
@@ -60,13 +60,17 @@ open VerifiedCC.IR VerifiedCC.Bridge
 
 namespace Mx
 
-/-- Not a call: the instructions a rule's code may contain. -/
+/-- Neither a call nor a volatile access: the instructions a rule's
+code may contain. -/
 def Instr.straight : Instr → Bool
-  | .call .. | .callInd .. => false
+  | .call .. | .callInd .. | .vload .. | .vstore .. => false
   | _ => true
 
 /-- Straight-line `Mx` instructions: no `call` or `callInd` (a call
-suspends the frame; it is a fixed rule's, not a rule's, code). -/
+suspends the frame; it is a fixed rule's, not a rule's, code), and no
+volatile access (`vload`, `vstore`: its step, when it succeeds, has an
+event, and `exec`, the rules' semantics, does not run it; volatile part
+(c)). -/
 abbrev Straight := { i : Instr // i.straight = true }
 
 /-- The symbols an address names. -/
@@ -79,13 +83,16 @@ def Opnd.refSyms : Opnd → List SymRef
   | .mem a => a.refSyms
   | _ => []
 
-/-- The symbols a straight-line instruction names (its addresses). -/
+/-- The symbols an `Mx` instruction names: its addresses' (a volatile
+access's included) and a direct call's target. -/
 def Instr.refSyms : Instr → List SymRef
   | .mov _ _ src | .movx _ _ _ src => src.refSyms
   | .store _ a src => a.refSyms ++ src.refSyms
   | .lea _ a => a.refSyms
   | .alu _ _ _ _ b | .shift _ _ _ _ b | .setcc _ _ _ _ b => b.refSyms
   | .call f _ _ => [f]
+  | .vload _ _ a => a.refSyms
+  | .vstore _ a src => a.refSyms ++ src.refSyms
   | _ => []
 
 end Mx
@@ -225,47 +232,6 @@ structure ActRel (fa : Cfg.FAct) (a : Mx.Act) : Prop where
   base : a.base = fa.base
   frame : a.frame = fa.fl
   regs : RegsHold (ofFTemps fa.temps) a.regs
-
-/-! ### No floating point at the flag off (the floats slice)
-
-Selection lowers the floating operations (the table's floating rules,
-`Rules/Baseline.lean`), and its simulation carries them, with floating
-values in signatures, parameters, block parameters, call arguments and
-results and returned values (`Proof/Select`; docs/design/FLOATS.md,
-section 16, S3a). The intake does not admit floating point yet (#692,
-S3b): the lowering at the flag off has no floating operation and no
-floating type in a call's signature (`exprFltFree`, `instrFltFree`, the
-lowering's invariants `Proof.Lower.SlotsLt` and `IOk`), and no floating
-type in a signature it computes (`sigFltFree`, through
-`Proof.Lower.sigOf?_fltFree`, which emission's totality uses,
-`Proof/Emit/TotalUnit.lean`). -/
-
-/-- No floating operation. -/
-def exprFltFree : {t : Sty} → Expr t → Bool
-  | _, .temp _ => true
-  | _, .const _ | _, .sym _ | _, .slot _ | _, .null => true
-  | _, .bin _ a b | _, .shift _ a b | _, .cmp _ a b => exprFltFree a && exprFltFree b
-  | _, .un _ a | _, .lnot a | _, .conv a => exprFltFree a
-  | _, .fconst _ | _, .fneg _ | _, .fcmp .. | _, .ftruth _ | _, .itof _ | _, .ftoi _ => false
-
-def calleeFltFree : Callee → Bool
-  | .direct _ => true
-  | .indirect p => exprFltFree p
-
-def sigFltFree (sig : Sig) : Bool := sig.params.all (!·.isFlt) && sig.ret.all (!·.isFlt)
-
-/-- An instruction with no floating operation, and a call with no
-floating type in its signature (so none in its arguments or destination,
-which `Instr.sigOk` makes the signature's). -/
-def instrFltFree : IR.Instr → Bool
-  | .set _ e | .load _ e _ _ => exprFltFree e
-  | .store p v _ | .init p v _ => exprFltFree p && exprFltFree v
-  | .ptrAdd _ p k _ _ => exprFltFree p && exprFltFree k
-  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => exprFltFree p && exprFltFree q
-  | .ptrToInt _ p | .ptrTruth _ p => exprFltFree p
-  | .intToPtr _ e => exprFltFree e
-  | .call _ f sig args => calleeFltFree f && sigFltFree sig && args.all (exprFltFree ·.2)
-  | .farith .. | .fconv .. => false
 
 end Select
 
@@ -591,7 +557,11 @@ def instrDst : IR.Instr → Option ATemp
   | .ptrTruth x _ => some ⟨.cint, x⟩
   | .farith (f := f) x .. => some ⟨.flt f, x⟩
   | .fconv (f' := f') x _ => some ⟨.flt f', x⟩
-  | .store .. | .init .. | .copy .. | .call .. => none
+  | .vload (t := t) x _ _ _ => some ⟨t, x⟩
+  | .ptrAddDyn x .. => some ⟨.ptr, x⟩
+  | .ptrDiffDyn x .. => some ⟨.offset, x⟩
+  | .aload (t := t) x .. | .armw (t := t) _ x .. => some ⟨t, x⟩
+  | .store .. | .init .. | .copy .. | .call .. | .vstore .. | .astore .. | .afence _ => none
 
 /-- The destination the tiler gives an instruction's rule. -/
 def destOf (i : IR.Instr) : Dest :=
@@ -875,8 +845,9 @@ inductive TSig where
 
 /-- The signatures of the fixed rules: calls by callee kind and the result
 type of the call's signature (a call's arguments are expressions of their own, in
-any number), the lifetime instructions, and the terminators (an edge's
-arguments are not recorded: any number of them). -/
+any number), the lifetime instructions, the terminators (an edge's
+arguments are not recorded: any number of them), and the volatile
+accesses by type. -/
 inductive FSig where
   | callDirect (ret : Option Sty)
   | callInd (ret : Option Sty)
@@ -886,6 +857,18 @@ inductive FSig where
   | branch (w : Bits) (s : Bool)
   | ret (t : Option Sty)
   | trap
+  /-- A volatile access of type `t` (`IR.Instr.vload`, `vstore`; volatile
+  part (c)): not a table signature, so no rule, optional or baseline,
+  matches one and no tile fuses one into another instruction. -/
+  | vload (t : Sty)
+  | vstore (t : Sty)
+  /-- Milestone 9's dynamic forms (`IR.Instr.ptrAddDyn`, `ptrDiffDyn`,
+  `Cfg.Inst.dynAlloc`, `alloca`) and atomic operations
+  (`IR.Instr.aload`, `astore`, `armw`, `afence`; docs/design/ATOMICS.md): selection refuses them,
+  through `ShapeExtra` (`Select.instExtra`), until milestone 9's PR 5
+  (the dynamic forms) and PR A4 (the atomic operations); their fixed
+  rule emits no code and is never reached from a checked unit. -/
+  | dyn
   deriving DecidableEq, Repr
 
 /-- A signature of the IR. -/
@@ -971,19 +954,23 @@ instance : HasSig IR.Instr where
     | .call _ (.indirect _) sig _ => .fixed (.callInd sig.ret)
     | .farith (f := f) _ op _ _ => .table (.farith f op)
     | .fconv (f := f) (f' := f') _ _ => .table (.fconv f f')
+    | .vload (t := t) .. => .fixed (.vload t)
+    | .vstore (t := t) .. => .fixed (.vstore t)
+    | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => .fixed .dyn
 
 instance : HasSig Cfg.Inst where
   sigOf
     | .op i => sigOf i
     | .alloc _ => .fixed .alloc
     | .free _ => .fixed .free
+    | .dynAlloc .. | .alloca .. => .fixed .dyn
 
 instance : HasSig Cfg.Term where
   sigOf
     | .jump _ => .fixed .jump
     | .branch (w := w) (s := s) .. => .fixed (.branch w s)
-    | .ret none => .fixed (.ret none)
-    | .ret (some e) => .fixed (.ret (some e.1))
+    | .ret none _ => .fixed (.ret none)
+    | .ret (some e) _ => .fixed (.ret (some e.1))
     | .trap => .fixed .trap
 
 /-- Every integer and pointer type. -/
@@ -1029,31 +1016,36 @@ def Sigs.table : List TSig :=
     FFmt.all.flatMap (fun f => FBin.all.map (.farith f)) ++
     FFmt.all.flatMap (fun f => FFmt.all.map (.fconv f))
 
-/-- The fixed rules' signatures, at every scalar result type. -/
+/-- The fixed rules' signatures, at every scalar type (a call's or
+return's result type, a volatile access's accessed type). -/
 def Sigs.fixed : List FSig :=
   (none :: Sty.all.map some).map .callDirect ++ (none :: Sty.all.map some).map .callInd ++ [.alloc, .free, .jump] ++
-    ints.map (fun p => .branch p.1 p.2) ++ (none :: Sty.all.map some).map .ret ++ [.trap]
+    ints.map (fun p => .branch p.1 p.2) ++ (none :: Sty.all.map some).map .ret ++ [.trap] ++
+    Sty.all.map .vload ++ Sty.all.map .vstore ++ [.dyn]
 
 /-- Every signature of the IR. -/
 def Sigs.all : List OpSig := Sigs.table.map .table ++ Sigs.fixed.map .fixed
 
 /-! ### Fixed rules
 
-Calls, the lifetime instructions and the terminators (SSA.md 6.2): a
-fixed lowering per signature, parametric in the expression tiler, which
-lowers their operand expressions. Their soundness is a simulation-step
-lemma each (a call suspends the frame, a terminator transfers control;
-neither is a straight-line `Mx.execs` run): `item_call`
+Calls, the lifetime instructions, the terminators (SSA.md 6.2) and the
+volatile accesses: a fixed lowering per signature, parametric in the
+expression tiler, which lowers their operand expressions. Their
+soundness is a simulation-step lemma each (a call suspends the frame, a
+terminator transfers control, a volatile access is a labelled step;
+none is a straight-line `Mx.execs` run): `item_call`
 (`Proof/Select/Calls.lean`), `item_jump`, `item_branch`, `item_ret`,
-`item_trap` (`Proof/Select/Terms.lean`), and the erasure of `alloc` and
-`free` (`Proof/Select/Correct.lean`, `run_cases`). -/
+`item_trap` (`Proof/Select/Terms.lean`), `item_vol`
+(`Proof/Select/Vol.lean`), and the erasure of `alloc` and `free`
+(`Proof/Select/Correct.lean`, `itemOK`'s cases, by `itemOK_lift`). -/
 
 /-- An expression tiler: what the fixed rules lower operands with. -/
 abbrev ETiler := (t : Sty) → Expr t → Nat → Tile
 
 /-- What a fixed rule lowers, by its signature: a call's destination,
 callee and arguments; the slots of a lifetime instruction; a
-terminator's operands. -/
+terminator's operands; a volatile load's destination and address, a
+volatile store's address and stored value. -/
 def FSig.Node : FSig → Type
   | .callDirect _ => Option ATemp × SymRef × List AExpr
   | .callInd _ => Option ATemp × Expr .ptr × List AExpr
@@ -1063,11 +1055,14 @@ def FSig.Node : FSig → Type
   | .ret none => Unit
   | .ret (some t) => Expr t
   | .trap => Unit
+  | .vload t => Temp t × Expr .ptr
+  | .vstore t => Expr .ptr × Expr t
+  | .dyn => Unit
 
 /-- What a fixed rule produces: an instruction's code, or a terminator's
 code and `Mx` terminator. -/
 def FSig.Code : FSig → Type
-  | .callDirect _ | .callInd _ | .alloc | .free => List Mx.Instr
+  | .callDirect _ | .callInd _ | .alloc | .free | .vload _ | .vstore _ | .dyn => List Mx.Instr
   | _ => List Mx.Instr × Mx.Term
 
 /-- A fixed rule of signature `s`. Its lowering numbers scratch registers

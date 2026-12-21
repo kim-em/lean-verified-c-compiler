@@ -135,7 +135,7 @@ def sLv : LocalVar := { name := "s", type := smat, align := 4, loc := default }
 def sAct : Act :=
   { unit := 0, fn := default, body := { params := #[], locals := #[sLv], body := .null },
     locals := fun x => if x = "s" then some 0 else none, va := none }
-def sMem : Mem := mem1 (blk0 32 16 (.object true) .unit none false (.int 7))
+def sMem : Mem := mem1 (blk0 (LS.declTy 0 smat) 32 16 (.object true) .unit none false (.int 7))
 
 /-- **`struct S s[2][2] = ...;` first zeroes all 32 bytes**, both rows
 (`Step.initAgg`, with the whole matrix's `objSize`), before any of its
@@ -145,8 +145,8 @@ one. -/
 theorem init_agg_steps (E : EnvSpec) (steps : Array InitStep) (hw : wholeInit steps = false) (k : Cont) (stk : List Frame) :
     Step LS E log (.stmt (.init "s" steps) k sAct stk sMem) none
       (.stmt .null (.initRest 0 smat steps.toList k) sAct stk
-        (sMem.update 0 (Mem.setBytes (blk0 32 16 (.object true) .unit none false (.int 7)) 0 (List.replicate 32 (.int 0))))) :=
-  .initAgg (lv := sLv) (n := 32) (blk := blk0 32 16 (.object true) .unit none false (.int 7)) rfl rfl rfl hw rfl rfl
+        (sMem.update 0 (Mem.setBytes (blk0 (LS.declTy 0 smat) 32 16 (.object true) .unit none false (.int 7)) 0 (List.replicate 32 (.int 0))))) :=
+  .initAgg (lv := sLv) (n := 32) (blk := blk0 (LS.declTy 0 smat) 32 16 (.object true) .unit none false (.int 7)) rfl rfl rfl hw rfl rfl
     rfl (by decide)
 
 /-- Every step of that declaration with an initialiser (some steps) is
@@ -155,7 +155,7 @@ alternative: the object becomes indeterminate, C17 6.8p3.) -/
 theorem init_agg_whole_matrix (E : EnvSpec) (steps : Array InitStep) (hne : steps.size ≠ 0) (hw : wholeInit steps = false) (k : Cont) (stk : List Frame)
     (ev : Option Event) (s' : State) (h : Step LS E log (.stmt (.init "s" steps) k sAct stk sMem) ev s') :
     ev = none ∧ s' = .stmt .null (.initRest 0 smat steps.toList k) sAct stk
-      (sMem.update 0 (Mem.setBytes (blk0 32 16 (.object true) .unit none false (.int 7)) 0 (List.replicate 32 (.int 0)))) := by
+      (sMem.update 0 (Mem.setBytes (blk0 (LS.declTy 0 smat) 32 16 (.object true) .unit none false (.int 7)) 0 (List.replicate 32 (.int 0)))) := by
   have hlv : sAct.localVar "s" = some sLv := rfl
   cases h with
   | initS _ hl hco =>
@@ -183,7 +183,7 @@ def actM : Act := Act.start 0 (fd "f" .external .external none) bodyM
 theorem localAlign_mat : localAlign T #[] lvA = 16 := rfl
 
 /-- The memory after `a`'s allocation. -/
-def mA : Mem := (Mem.empty.alloc 24 16 [] (localKind mat)).1
+def mA : Mem := (Mem.empty.alloc 24 16 (L2.declTy actM.unit lvA.type) [] (localKind mat) .unit false).1
 
 theorem mA_consistent : mA.Consistent (fun _ => 16) := by
   refine ⟨fun b blk h => ?_, fun b b' blk blk' hne h h' _ _ => ?_, fun c hc => by simp [mA, Mem.alloc, Mem.update, Mem.empty] at hc⟩
@@ -215,7 +215,7 @@ bytes, `*` designates the row, an `int [3]`, which decays to an `int *`
 (6.5.2.1p3), and `+ j` scales by 4 (`frontend_index`). The steps below
 run on `a`, a live 24-byte block 0, 16-aligned. -/
 
-def matObj : Mem := mem1 (blk0 24 16 (.object true) .unit none false)
+def matObj : Mem := mem1 (blk0 (fixTy mat) 24 16 (.object true) .unit none false)
 
 theorem noConflict_nil2 : NoConflict [[], []] := by
   rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
@@ -298,8 +298,10 @@ theorem row_decay_past_one_past_ub (r' : RExpr) (m' : Mem) : ¬ Red ctxA (decayR
 
 /-- The block of the foreign `static struct S { long tag; int data[]; } s;`
 of `flex_row_decay`: 8 bytes, 8-aligned, its flexible member `data` empty, at
-offset 8. -/
-def flexObj : Mem := mem1 (blk0 8 8 (.object true) .unit none false)
+offset 8. The private static of a unit outside the link has no symbol
+in it, so the block is the environment's (`.env`), of a type the link
+cannot name (`.unknown`). -/
+def flexObj : Mem := mem1 (blk0 .unknown 8 8 (.object true) .env none false)
 /-- `int [1]` and `int (*)[1]`. -/
 def row1 : QualType := .mk (.array intTy (.fixed 1)) {} none
 def row1PtrTy : QualType := .mk (.pointer row1) {} none
@@ -330,7 +332,7 @@ theorem flex_row_decay :
 
 /-- `s`'s block, exposed at 4096 (announced to the environment), and no
 other object: the memory in which the foreign `row` returns. -/
-def flexExp : Mem := mem1 (blk0 8 8 (.object true) .unit (some 4096) true)
+def flexExp : Mem := mem1 (blk0 .unknown 8 8 (.object true) .env (some 4096) true)
 
 /-- **The foreign handoff of `flex_row_decay`**: `row`'s result, the
 address 4104 one past `s`'s 8 bytes at 4096, decodes (`OfAbi.ptr`,
@@ -342,7 +344,7 @@ theorem flex_row_decay_from_abi :
         (.ptr (.blk 0 8)) ∧
       Red ctxA (.op flexRowDecay ptrTy [.loc (.blk 0 8) []]) flexExp.bumpAmb (.val (.ptr (.blk 0 8)) [])
         flexExp.bumpAmb := by
-  have hc : Mem.Cand flexExp (BitVec.ofNat 64 4104).toNat 0 (blk0 8 8 (.object true) .unit (some 4096) true) 4096 :=
+  have hc : Mem.Cand flexExp (BitVec.ofNat 64 4104).toNat 0 (blk0 .unknown 8 8 (.object true) .env (some 4096) true) 4096 :=
     ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
   have hi : flexExp.IntToPtr (BitVec.ofNat 64 4104) (.blk 0 ((BitVec.ofNat 64 4104).toNat - 4096)) :=
     .one hc fun b' blk' a' h => by
@@ -376,8 +378,8 @@ the start of `b`, with no recorded choice: a state after `Mem.IntToPtr`
 has issued identifier 5 (`ambNext` is past it), as for a foreign `int
 (*row(void))[3]`'s result `b` (its decay, `&b[0]`) where `a` ends at `b`. -/
 def twoObj : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 8 8 (.object true) .unit none false)
-      else if b = 1 then some (blk0 24 16 (.object true) .unit none false) else none,
+  { blocks := fun b => if b = 0 then some (blk0 fxLong 8 8 (.object true) .unit none false)
+      else if b = 1 then some (blk0 (fixTy mat) 24 16 (.object true) .unit none false) else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false,
     ambNext := 6 }
 
@@ -511,7 +513,7 @@ def cmat2 : QualType := .mk (.array crow (.fixed 2)) {} none
 /-- The frontend's steps of `char a[2][4] = {"ab", "cd"}` (`frontend_init_paths`): one string step per row. -/
 def strRow0 : InitStep := .string #[.element 0] #[97, 98, 0] 3
 def strRow1 : InitStep := .string #[.element 1] #[99, 100, 0] 3
-def blkC : Block := blk0 8 16 (.object true) .unit none false .undef
+def blkC : Block := blk0 (fixTy cmat2) 8 16 (.object true) .unit none false .undef
 def memC : Mem := mem1 blkC
 def blkC1 : Block := Mem.setBytes blkC 0 (strInitBytes (unitSize T .char) #[97, 98, 0] 3 4)
 def blkC2 : Block := Mem.setBytes blkC1 4 (strInitBytes (unitSize T .char) #[99, 100, 0] 3 4)
@@ -543,7 +545,7 @@ theorem init_store_path (E : EnvSpec) (e : Ast.Expr) (k : Cont) (m : Mem) :
 theorem init_zero_row (E : EnvSpec) (k : Cont) :
     Step L2 E log (.stmt .null (.initRest 0 mat [.zero #[.element 1]] k) actA0 [] matObj) none
       (.stmt .null (.initRest 0 mat [] k) actA0 []
-        (matObj.update 0 (Mem.setBytes (blk0 24 16 (.object true) .unit none false) 12 (List.replicate 12 (.int 0))))) :=
+        (matObj.update 0 (Mem.setBytes (blk0 (fixTy mat) 24 16 (.object true) .unit none false) 12 (List.replicate 12 (.int 0))))) :=
   .initZero rfl rfl rfl rfl rfl (by decide)
 
 
@@ -649,9 +651,9 @@ def splitSteps : List InitStep :=
     .zero #[.element 1, .element 1]]
 
 /-- A live, revealed 32-byte block 0 at 64, for `volatile int a[2][2][2]`. -/
-def vObj : Mem := mem1 (blk0 32 16 (.object true) .unit (some 64) true)
+def vObj : Mem := mem1 (blk0 (fixTy vcube) 32 16 (.object true) .unit (some 64) true)
 /-- `vObj` after the zero write of `a[1][0][0]`. -/
-def vObj1 : Mem := vObj.update 0 (Mem.setBytes (blk0 32 16 (.object true) .unit (some 64) true) 16 (List.replicate 4 (.int 0)))
+def vObj1 : Mem := vObj.update 0 (Mem.setBytes (blk0 (fixTy vcube) 32 16 (.object true) .unit (some 64) true) 16 (List.replicate 4 (.int 0)))
 
 /-- **The first split element is a volatile write of zero** (`Step.initZeroVol`):
 32 bits of 0 at `a`'s address plus 16, `a[1][0][0]`, with its event. -/
@@ -659,7 +661,7 @@ theorem split_vol_write (E : EnvSpec) (k : Cont) :
     Step L2 E log (.stmt .null (.initRest 0 vcube splitSteps k) actA0 [] vObj) (some (.vol true 80 (.mk 32 0)))
       (.stmt .null (.initRest 0 vcube (splitSteps.eraseIdx 0) k) actA0 [] vObj1) :=
   .initZeroVol (path := #[.element 1, .element 0, .element 0]) (off := 16) (n := 4)
-    (blk := blk0 32 16 (.object true) .unit (some 64) true) rfl rfl id rfl rfl rfl
+    (blk := blk0 (fixTy vcube) 32 16 (.object true) .unit (some 64) true) rfl rfl id rfl rfl rfl
     (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)
 
 /-- **And the second only after it** (the order `Step.initZeroSplit`
@@ -674,10 +676,10 @@ theorem split_vol_order (E : EnvSpec) (k : Cont) (ev : Event) (s' : State)
       Step L2 E log (.stmt .null (.initRest 0 vcube (splitSteps.eraseIdx 0) k) actA0 [] vObj1)
         (some (.vol true 84 (.mk 32 0)))
         (.stmt .null (.initRest 0 vcube ((splitSteps.eraseIdx 0).eraseIdx 0) k) actA0 []
-          (vObj1.update 0 (Mem.setBytes (Mem.setBytes (blk0 32 16 (.object true) .unit (some 64) true) 16
+          (vObj1.update 0 (Mem.setBytes (Mem.setBytes (blk0 (fixTy vcube) 32 16 (.object true) .unit (some 64) true) 16
             (List.replicate 4 (.int 0))) 20 (List.replicate 4 (.int 0))))) := by
   refine ⟨?_, .initZeroVol (path := #[.element 1, .element 0, .element 1]) (off := 20) (n := 4)
-    (blk := Mem.setBytes (blk0 32 16 (.object true) .unit (some 64) true) 16 (List.replicate 4 (.int 0)))
+    (blk := Mem.setBytes (blk0 (fixTy vcube) 32 16 (.object true) .unit (some 64) true) 16 (List.replicate 4 (.int 0)))
     rfl rfl id rfl rfl rfl (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)⟩
   unfold splitSteps at h
   cases h with
@@ -912,7 +914,7 @@ evaluation). More defined than C17 6.5.6p8 (docs/C-SEMANTICS.md,
 theorem static_row_one_past_decays :
     ∃ fp m', RedStar (staticCtx LQ 0) (.src qExpr) matObj (.val (.ptr (.blk 0 24)) fp) m' := by
   have hres : LQ.resolve 0 "a" = some 0 := by decide
-  have hb : matObj.blocks 0 = some (blk0 24 16 (.object true) .unit none false) := rfl
+  have hb : matObj.blocks 0 = some (blk0 (fixTy mat) 24 16 (.object true) .unit none false) := rfl
   exact ⟨_, _,
       .step .here (.unfold rfl)
       (.step (.kid (i := 0) rfl .here) (.unfold rfl)

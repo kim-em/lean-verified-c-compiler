@@ -246,7 +246,7 @@ theorem LP_wf_but_noAddr
     rcases hg with rfl | rfl
     · simp [gv] at hi
     · simp only [pAddrT, gv, Option.some.injEq] at hi; subst hi; simp [staticInitRefs] at hsym
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, hr, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, hr, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP; simp only [LP, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs] at hs'
   all_goals simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
@@ -301,7 +301,7 @@ theorem LB_wf_but_noRef
   have hod : LB.objDefs ⟨none, "b"⟩ = [(0, bRefT)] := rfl
   have hf : LB.funDecls ⟨none, "b"⟩ = [] := rfl
   have hfd : LB.funDefs ⟨none, "b"⟩ = [] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP; simp only [LB, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -323,9 +323,9 @@ def tRefE : StaticInit :=
 /-- `struct { _Bool a, b; }` (composite 0) and `union { _Bool c; }`
 (composite 1). -/
 def aggComps : Array Composite :=
-  #[{ tag := some "S", isUnion := false, members := #[⟨some "a", boolTy, 0, none, 1, none, none⟩, ⟨some "b", boolTy, 1, none, 1, none, none⟩],
+  #[{ tag := some "S", isUnion := false, members := #[{ name := some "a", type := boolTy, offset := 0 }, { name := some "b", type := boolTy, offset := 1 }],
       size := 2, align := 1, complete := true, hasFlexibleArray := false, packed := false },
-    { tag := some "U", isUnion := true, members := #[⟨some "c", boolTy, 0, none, 1, none, none⟩],
+    { tag := some "U", isUnion := true, members := #[{ name := some "c", type := boolTy, offset := 0 }],
       size := 1, align := 1, complete := true, hasFlexibleArray := false, packed := false }]
 
 /-- `b` of type `ty`, with the typed initialiser `typed` and the
@@ -498,7 +498,7 @@ theorem LV_wf : LV.WF := by
         rcases hg' with rfl | rfl | rfl <;> simp_all [gv, qAddrG]
     · simp only [unitV1, unitOf, List.mem_cons, List.not_mem_nil, or_false] at hg
       subst hg; simp [gv] at hi
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP
     simp only [LV, List.mem_cons, List.not_mem_nil, or_false] at hP
     rcases hP with rfl | rfl <;> rfl
@@ -597,7 +597,8 @@ theorem fresh_instance_init (m₀ : Mem) (hm : InitMem LT m₀) (t : Nat) (blk :
 thread's start. -/
 theorem tlsBlockOf_init {L : Linked} {s : Sym} {t : Nat} {blk : Block} (h : L.tlsBlockOf s t = some blk) :
     (L.objDecls s).any (·.2.threadLocal) = true ∧ (∃ u g, L.objDefs s = [(u, g)]) ∧
-      InitBlock L s blk ∧ blk.alive = true ∧ blk.born = t ∧ blk.died = none ∧ blk.regLike = false := by
+      InitBlock L s blk ∧ blk.alive = true ∧ blk.born = t ∧ blk.died = none ∧ blk.regLike = false ∧
+      blk.eff = fun _ => none := by
   unfold Linked.tlsBlockOf at h
   split at h
   · cases h
@@ -607,7 +608,7 @@ theorem tlsBlockOf_init {L : Linked} {s : Sym} {t : Nat} {blk : Block} (h : L.tl
     split at h
     · rename_i n hn
       obtain ⟨bs, hbs, rfl⟩ := Option.map_eq_some_iff.mp h
-      exact ⟨by simpa using htl, ⟨u, g, hd⟩, .objUnit hd hn hbs rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl, rfl⟩
+      exact ⟨by simpa using htl, ⟨u, g, hd⟩, .objUnit hd hn hbs rfl rfl rfl rfl (fun _ => rfl) rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
     · cases h
   · cases h
 
@@ -617,11 +618,11 @@ theorem objUnit_eq {L : Linked} {s : Sym} {u : Nat} {g : GlobalVar} {blk : Block
     (hd : L.objDefs s = [(u, g)]) (h : InitBlock L s blk) :
     ∃ n bs, objSize L.target (L.comps u) g.type.ty = some n ∧ initBytes L u g n = some bs ∧ blk.size = n ∧
       blk.align = g.align ∧ blk.kind = objKind g.type ∧ blk.owner = .unit ∧ (∀ i, blk.contents i = bs.getD i .undef) ∧
-      blk.volatile = volRanges L.target (L.comps u) n g.type := by
+      blk.volatile = volRanges L.target (L.comps u) n g.type ∧ blk.ty = L.declTy u g.type := by
   have hne : L.objDecls s ≠ [] := fun h0 => by simp [Linked.objDefs, h0] at hd
   have hf : L.funDecls s = [] := (hw.oneKind s hsym).resolve_left hne
   cases h with
-  | objUnit hd' hn hb hs ha hk ho hc hv => rw [hd] at hd'; cases hd'; exact ⟨_, _, hn, hb, hs, ha, hk, ho, hc, hv⟩
+  | objUnit hd' hn hb hs ha hk ho hc hv hty => rw [hd] at hd'; cases hd'; exact ⟨_, _, hn, hb, hs, ha, hk, ho, hc, hv, hty⟩
   | objEnv _ hd' => rw [hd] at hd'; cases hd'
   | fnUnit hd' => simp [Linked.funDefs, hf] at hd'
   | fnEnv hd' => exact absurd hf hd'
@@ -638,16 +639,16 @@ theorem allocTls_instance {L : Linked} {m₀ m m' : Mem} {s : Sym} {b₀ b : Nat
   unfold Mem.allocTls at h
   obtain ⟨blk, hb, he⟩ := Option.map_eq_some_iff.mp h
   cases he
-  obtain ⟨htl, ⟨u, g, hd⟩, hi, ha, hborn, hdied, hrl⟩ := tlsBlockOf_init hb
+  obtain ⟨htl, ⟨u, g, hd⟩, hi, ha, hborn, hdied, hrl, heff⟩ := tlsBlockOf_init hb
   obtain ⟨blk₀, hb₀, hi₀, -⟩ := hm₀.blocks b₀ s hs
   have hsym : s ∈ L.syms := List.mem_of_getElem? hs
-  obtain ⟨n, bs, hn, hbs, h1, h2, h3, h4, h5, h6⟩ := objUnit_eq hw hsym hd hi
-  obtain ⟨n', bs', hn', hbs', h1', h2', h3', h4', h5', h6'⟩ := objUnit_eq hw hsym hd hi₀
+  obtain ⟨n, bs, hn, hbs, h1, h2, h3, h4, h5, h6, h7⟩ := objUnit_eq hw hsym hd hi
+  obtain ⟨n', bs', hn', hbs', h1', h2', h3', h4', h5', h6', h7'⟩ := objUnit_eq hw hsym hd hi₀
   rw [hn] at hn'; cases hn'; rw [hbs] at hbs'; cases hbs'
   have htls : L.tlsBlock b₀ = true := by simp only [Linked.tlsBlock, hs]; exact htl
   refine ⟨rfl, rfl, rfl, fun b' hb' => by simp [Mem.update, hb'], blk, by simp [Mem.update], htls,
     ⟨blk₀, hb₀, by rw [h1, h1'], by rw [h2, h2'], by rw [h3, h3'], by rw [h4, h4'],
-      funext fun i => by rw [h5, h5'], by rw [h6, h6']⟩, ha, hborn, hdied, hrl⟩
+      funext fun i => by rw [h5, h5'], by rw [h6, h6'], by rw [h7, h7'], by rw [heff, hm₀.noEff b₀ blk₀ hb₀]⟩, ha, hborn, hdied, hrl⟩
 
 /-! #### A startup memory of the valid program `LV` -/
 
@@ -655,16 +656,16 @@ def bytesG : List AByte := List.replicate 4 (.int 0)
 def bytesQ : List AByte := (List.range 8).map fun i => .frag (.blk 1 0) i
 
 /-- A block of `LV`'s startup memory: shared, exposed, revealed at `a`. -/
-def vBlk (size align a : Nat) (contents : Nat → AByte) (kind : BlockKind) : Block :=
+def vBlk (size align a : Nat) (contents : Nat → AByte) (kind : BlockKind) (ty : DeclTy) : Block :=
   { size, align, contents, alive := true, addr := some a, exposed := true, born := 0, died := none,
-    shared := true, kind, owner := .unit, volatile := [] }
+    shared := true, kind, owner := .unit, volatile := [], ty }
 
 def mV : Mem where
   blocks := fun b =>
-    if b = 0 then some (vBlk 4 4 16 (fun i => bytes3.getD i .undef) (.object true))
-    else if b = 1 then some (vBlk 4 4 32 (fun i => bytesG.getD i .undef) (.object true))
-    else if b = 2 then some (vBlk 8 8 48 (fun i => bytesQ.getD i .undef) (.object true))
-    else if b = 3 then some (vBlk 1 1 64 (fun _ => .undef) (.function (some 1) "f"))
+    if b = 0 then some (vBlk 4 4 16 (fun i => bytes3.getD i .undef) (.object true) (LV.declTy 0 (gv "x" .external .definition true init3).type))
+    else if b = 1 then some (vBlk 4 4 32 (fun i => bytesG.getD i .undef) (.object true) (LV.declTy 0 (gv "g" .external .tentative false).type))
+    else if b = 2 then some (vBlk 8 8 48 (fun i => bytesQ.getD i .undef) (.object true) (LV.declTy 0 qAddrG.type))
+    else if b = 3 then some (vBlk 1 1 64 (fun _ => .undef) (.function (some 1) "f") .untyped)
     else none
   next := 4
   clock := 1
@@ -693,22 +694,25 @@ theorem LV_initMem : InitMem LV mV := by
     ⟨fun b => 16 * (b + 1), ?_, ?_, ?_⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mV]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    fun b blk hb => by
+    revert hb; simp only [mV]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · intro b s hs
     rw [LV_syms] at hs
     match b, hs with
     | 0, hs =>
       cases hs
-      exact ⟨_, rfl, .objUnit LV_objDefs_x rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide), rfl, rfl, rfl⟩
+      exact ⟨_, rfl, .objUnit LV_objDefs_x rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide) rfl, rfl, rfl, rfl⟩
     | 1, hs =>
       cases hs
-      exact ⟨_, rfl, .objUnit LV_objDefs_g rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide), rfl, rfl, rfl⟩
+      exact ⟨_, rfl, .objUnit LV_objDefs_g rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide) rfl, rfl, rfl, rfl⟩
     | 2, hs =>
       cases hs
-      exact ⟨_, rfl, .objUnit LV_objDefs_q rfl (by decide) rfl rfl rfl rfl (fun _ => rfl) (by decide), rfl, rfl, rfl⟩
+      exact ⟨_, rfl, .objUnit LV_objDefs_q rfl (by decide) rfl rfl rfl rfl (fun _ => rfl) (by decide) rfl, rfl, rfl, rfl⟩
     | 3, hs =>
       cases hs
-      exact ⟨_, rfl, .fnUnit LV_funDefs_f rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+      exact ⟨_, rfl, .fnUnit LV_funDefs_f rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
   · intro b h1 h2; rw [LV_syms, hstr] at h1; simp only [mV, List.length_cons, List.length_nil] at h1 h2; omega
   · intro b h
     have : b ≠ 0 ∧ b ≠ 1 ∧ b ≠ 2 ∧ b ≠ 3 := by
@@ -775,10 +779,11 @@ theorem init_copy_read_picks {L : Linked} {m m' : Mem} {s : Bool} {al : Nat} {p 
 not `register`-like, beside `LV`'s startup memory `mV`. -/
 def cLocal : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 1,
-    died := none, shared := false, kind := .object true, owner := .unit, volatile := [] }
+    died := none, shared := false, kind := .object true, owner := .unit, volatile := [],
+    ty := LV.declTy 0 (.mk (.int .uchar) {} none) }
 def mC : Mem := { mV with blocks := fun b => if b = 4 then some cLocal else mV.blocks b, next := 5 }
 /-- `mC` after `__builtin_memcpy(&g, &c, 1)`: `g`'s byte 0 is now `.undef`. -/
-def gBlk : Block := vBlk 4 4 32 (fun i => bytesG.getD i .undef) (.object true)
+def gBlk : Block := vBlk 4 4 32 (fun i => bytesG.getD i .undef) (.object true) (LV.declTy 0 (gv "g" .external .tentative false).type)
 def mC' : Mem := mC.update 1 (Mem.setBytes gBlk 0 [.undef])
 
 /-- **The startup scenario `init_read_picks` names, from a startup
@@ -990,7 +995,7 @@ theorem exported_tls_shared (m : Mem) (hm : InitMem LT m) :
 /-- An object of the environment holding a whole pointer to block `b`. -/
 def envPtrBlk (b : Nat) : Block :=
   { size := 8, align := 8, contents := fun i => .frag (.blk b 0) i, alive := true, addr := none,
-    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env, volatile := [] }
+    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env, volatile := [], ty := .unknown }
 
 /-- **No startup pointer to an instance** (`EnvBytes`; C11 6.6p9,
 6.7.9p4): a foreign object's startup bytes cannot hold the address of
@@ -1053,7 +1058,8 @@ theorem resolveIn_other_thread :
 /-- The main thread's instance of `x`, holding 3, revealed at 16. -/
 def xBlk : Block :=
   { size := 4, align := 4, contents := fun i => bytes3.getD i .undef, alive := true, addr := some 16,
-    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, volatile := [] }
+    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, volatile := [],
+    ty := LT.declTy 0 (gv "x" .external .definition true init3).type }
 
 def mX : Mem := { blocks := fun b => if b = 0 then some xBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -1073,7 +1079,7 @@ theorem revealInts (m : Mem) : ∀ l : List (BitVec 8), Mem.RevealFrags m (l.map
 the main thread's instance of `x` in `mX`. -/
 def envIntBlk : Block :=
   { size := 8, align := 8, contents := fun i => if i = 0 then .int 16 else .int 0, alive := true, addr := none,
-    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env, volatile := [] }
+    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env, volatile := [], ty := .unknown }
 
 /-- **A startup integer may equal an instance's address** (`EnvBytes`
 refuses only pointer fragments to an instance; C11 6.6p9 allows an
@@ -1124,7 +1130,7 @@ theorem f_reads_x :
     (.other (by simp) (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_)) (by simp [WriteClash])
   · simp only [Mem.locOf, (hc.1.1 0 _ rfl).2.2.2 16 rfl]
   · rw [show (Chunk.int 4 true).size = 4 from rfl,
-      show Mem.getBytes (vBlk 4 4 16 (fun i => bytes3.getD i .undef) (.object true)) 0 4 =
+      show Mem.getBytes (vBlk 4 4 16 (fun i => bytes3.getD i .undef) (.object true) (LV.declTy 0 (gv "x" .external .definition true init3).type)) 0 4 =
         ([3, 0, 0, 0] : List (BitVec 8)).map .int from rfl]
     exact .int (exposeInts _ [3, 0, 0, 0]) rfl
 
@@ -1188,10 +1194,11 @@ theorem main_return_snapshot (E : EnvSpec) (a : Act) (r : Option AbiVal) (sn : S
       · cases hb
 
 
-/-- An automatic object of `main`, block 1, born at its block's entry. -/
+/-- An automatic `int` of `main`, block 1, born at its block's entry. -/
 def locBlk : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none,
-    exposed := false, born := 1, died := none, shared := false, kind := .object true, owner := .unit, volatile := [] }
+    exposed := false, born := 1, died := none, shared := false, kind := .object true, owner := .unit, volatile := [],
+    ty := LT.declTy 0 intTy }
 
 /-- `mX` with `main`'s automatic object alive. -/
 def mXL : Mem :=
@@ -1288,7 +1295,7 @@ def LH : Linked :=
 def aMain : Act := { unit := 0, fn := mainHFd, body := mainHBody, locals := fun _ => none, va := none }
 
 /-- `h`'s function block, shared (its address, 64, passed to `atexit`). -/
-def hBlk : Block := vBlk 1 1 64 (fun _ => .undef) (.function (some 0) "h")
+def hBlk : Block := vBlk 1 1 64 (fun _ => .undef) (.function (some 0) "h") .untyped
 
 /-- The memory before `x = 7;`: the main thread's instance of `x`
 holding its initialiser, and `h`'s block. -/
@@ -1408,7 +1415,7 @@ theorem atexit_reads_main_tls :
     ⟨_, .step (.callIn (u := 0) (d := hFd) (body := hBody)
         (show ContractOK LH exitE (logH ++ [.extCall "exit" [.mk 32 0] 0]) mH7 [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) from
           fun _ => ⟨[], [.extCall "exit" [.mk 32 0] 0], rfl⟩)
-        ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil .nil rfl .nil)
+        ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil .nil rfl .nil (Mem.not_envMeets_zero _ _))
       (by simp) (fun _ _ _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
       (fun _ _ _ h' => by cases h'), ?_⟩, fun h => absurd (h rfl) regH_not_exit,
       fun h => absurd (h rfl) regH_not_failed⟩
@@ -1642,7 +1649,7 @@ theorem threadStart_placed : ThreadStart LV mV mV2 1 (mV.threadStart LV).2.2 := 
 def mV7 : Mem :=
   { mV with blocks := fun b =>
       if b = 0 then some (vBlk 4 4 16 (fun i => ([.int 7, .int 0, .int 0, .int 0] : List AByte).getD i .undef)
-        (.object true))
+        (.object true) (LV.declTy 0 (gv "x" .external .definition true init3).type))
       else mV.blocks b }
 
 /-- **A new thread's instance holds the initialiser, not the main
@@ -1658,7 +1665,7 @@ theorem threadStart_after_change :
 space but its first byte. -/
 def fullBlk : Block :=
   { size := Mem.addrBound - 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 1,
-    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env, volatile := [] }
+    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env, volatile := [], ty := .unknown }
 
 /-- A memory that meets every other premise of `ThreadStart` for `LV`
 (time 1, its next block past `LV`'s four startup blocks, no block born
@@ -1788,7 +1795,7 @@ theorem threadStart_tick_used (m' : Mem) (t : Nat) (inst : TlsMap) : ¬ ThreadSt
 /-- `mV` with an object of the environment at its next block, 4, born at
 startup: a memory no allocation keeps (`InitMem.noOther`). -/
 def mVOcc : Mem :=
-  { mV with blocks := fun b => if b = 4 then some (vBlk 4 4 80 (fun _ => .undef) (.object true)) else mV.blocks b }
+  { mV with blocks := fun b => if b = 4 then some (vBlk 4 4 80 (fun _ => .undef) (.object true) .unknown) else mV.blocks b }
 
 /-- **A thread's start overwrites no block** (`ThreadStart`): in `mVOcc`
 the next block is taken, so `Mem.allocTls` would replace it with the new
@@ -2008,16 +2015,16 @@ same unannounced success is an ordinary return (`Step.extRet`): the
 caller resumes with `0`, single-threaded. There the refusal rests on the
 environment's executions being labelled faithfully. -/
 theorem thread_create_unannounced_any (args : List AbiVal) (hist : List Event)
-    (k : Cont) (a : Act) (m : Mem) :
+    (k : Cont) (a : Act) (m : Mem) (hbr : ¬ RetBreach log m) :
     Step LV EnvSpec.any log (.wait [.pending "pthread_create" args hist intTy (.hole []) .discard k a] m)
       (some (.extRet (some (.mk 32 0)) [])) (.expr (.val (.int 0) (Footprint.settleCall [])) .discard k a [] m) :=
-  .extRet trivial .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here
+  .extRet trivial .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here hbr
 
 /-- **Ending the main thread before the process** (`thrd_exit` from
 `main`, C17 7.26.5.5p5) is a contract violation too: the semantics' main
 thread lives as long as the process. -/
 theorem thread_exit_envWrong (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) :
-    m.EnvBadOps E.imageArea [.threadExit] ∧ (∀ m', ¬ m.EnvOps E.imageArea [.threadExit] m') ∧
+    m.EnvBadOps (E.area log) [.threadExit] ∧ (∀ m', ¬ m.EnvOps (E.area log) [.threadExit] m') ∧
       Step L E log (.wait stk m) (some (.envStep [.threadExit])) .envWrong :=
   ⟨.threadExit, fun _ h => (by cases h), .envBad (Or.inl .threadExit)⟩
 
@@ -2030,16 +2037,16 @@ theorem asm_thread_envWrong (L : Linked) (E : EnvSpec) (info : LeanCFrontend.Ast
     (ins : List (Option AbiVal)) (hist : List Event) (rs : List AsmRegion) (ds : List (Ptr × QualType))
     (k : Cont) (a : Act) (stk : List Frame) (m : Mem) (outs : List AbiVal) (s' : State)
     (op : EnvOp) (hop : op = .threadStart ∨ op = .threadExit) (houts : ∀ v ∈ outs, v.isUnread = false) :
-    (∀ m', ¬ m.AsmOps E.imageArea (asmMemory info) rs [op] m') ∧
+    (∀ m', ¬ m.AsmOps (E.area log) (asmMemory info) rs [op] m') ∧
       Step L E log (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmStep [op])) .envWrong ∧
       Step L E log (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs [op] none)) .envWrong ∧
       (Step L E log (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmStep [op])) s' →
         s' = .envWrong) := by
-  have hbad : m.AsmBadOps E.imageArea (asmMemory info) rs [op] := by
+  have hbad : m.AsmBadOps (E.area log) (asmMemory info) rs [op] := by
     rcases hop with rfl | rfl
     · exact .threadStart
     · exact .threadExit
-  have hok : ∀ m', ¬ m.AsmOps E.imageArea (asmMemory info) rs [op] m' := by
+  have hok : ∀ m', ¬ m.AsmOps (E.area log) (asmMemory info) rs [op] m' := by
     rcases hop with rfl | rfl <;> intro _ h <;> cases h
   refine ⟨hok, Step.asmBad (Or.inl hbad), Step.asmBad ⟨houts, Or.inl hbad⟩, fun h => ?_⟩
   cases h with

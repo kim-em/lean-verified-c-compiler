@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCLogic.IncDec
+import VerifiedCCLogic.Compound
 
 /-!
 # The rules of `c_exec`
@@ -12,7 +12,7 @@ states its executions reach: every execution (there may be several, an
 assignment's store made at once or deferred, `int x;` keeping or
 resetting its bytes) reaches a state the rule's premises cover. The side
 conditions are the value of a pure expression (`pureVal`), the
-cell an assignment or an increment writes (`Asg`, `Inc`), the objects a block allocates
+cell an assignment, an increment or a compound assignment writes (`Asg`, `Inc`, `Cpd`), the objects a block allocates
 (`AllocLocals`). A loop is cut at its `while` with an invariant and a
 variant (`exec_loop`), and a condition splits on its value
 (`exec_while`, `exec_ite`).
@@ -70,8 +70,8 @@ theorem allocLocals_det {a m xs a₁ m₁ bs₁ a₂ m₂ bs₂} (h₁ : AllocLo
 theorem allocLocals_one {a m x a' m' bs} (h : AllocLocals L a m [x] a' m' bs) :
     ∃ lv n, a.localVar x = some lv ∧ objSize L.target (L.comps a.unit) lv.type.ty = some n ∧
       a' = a.bind x m.next ∧ bs = [m.next] ∧
-      m' = (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type)
-        (localKind lv.type) (regLike := regLikeIn a.body lv)).1 := by
+      m' = (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type)
+        (localKind lv.type) .unit (regLikeIn a.body lv)).1 := by
   cases h with
   | cons hlv hn _ h' => cases h'; exact ⟨_, _, hlv, hn, rfl, rfl, rfl⟩
 
@@ -100,6 +100,14 @@ theorem exec_incDecStmt {lhs : Ast.Expr} {pre inc fe : Bool} {kd : ArithKind} {c
     (h : Exec L E log Q (.stmt .null k a stk (storeMem m b n (convInt L.target kl r)))) :
     Exec L E log Q (.stmt (.expr (.mk (.incDec pre inc lhs kd ct fe) ty cat loc)) k a stk m) :=
   only_exprS.exec <| (exec_incDec ha notAsm_discard).bind fun _ ⟨_, he⟩ => he ▸ only_discardV.exec h
+
+/-- **A compound assignment statement** (`x += e;`). -/
+theorem exec_compoundStmt {lhs rhs : Ast.Expr} {o : ArithOp} {kd : ArithKind} {ct : QualType} {tc fc : ConvKind}
+    {fe : Bool} {ty cat loc} {k a stk m} {b n s al x y z kl}
+    (ha : Cpd ⟨L, a⟩ m lhs rhs o kd ct tc fc b n s al x y z kl)
+    (h : Exec L E log Q (.stmt .null k a stk (storeMem m b n (convInt L.target kl z)))) :
+    Exec L E log Q (.stmt (.expr (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) k a stk m) :=
+  only_exprS.exec <| (exec_compound ha notAsm_discard).bind fun _ ⟨_, he⟩ => he ▸ only_discardV.exec h
 
 /-- **A `while` loop's test**, split on the condition's value. -/
 theorem exec_while {c : Ast.Expr} {body k a stk m} {x : Int} (hv : pureVal ⟨L, a⟩ m c = some x)
@@ -260,6 +268,16 @@ theorem exec_nullForIncDec {c : Option Ast.Expr} {lhs : Ast.Expr} {pre inc fe : 
     Exec L E log Q (.stmt .null (.loopFor c (some (.mk (.incDec pre inc lhs kd ct fe) ty cat loc)) body i k) a stk m) :=
   exec_nullForStep (exec_incDec ha notAsm_forStep) fun _ ⟨fp, he⟩ => ⟨_, fp, _, he, h⟩
 
+/-- **A `for` step that is a compound assignment** (`i += 4`). -/
+theorem exec_nullForCompound {c : Option Ast.Expr} {lhs rhs : Ast.Expr} {o : ArithOp} {kd : ArithKind}
+    {ct : QualType} {tc fc : ConvKind} {fe : Bool} {ty cat loc} {body : Stmt} {i : ForInit} {k a stk m}
+    {b n s al x y z kl} (ha : Cpd ⟨L, a⟩ m lhs rhs o kd ct tc fc b n s al x y z kl)
+    (h : Exec L E log Q (.stmt (.for c (some (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) body i) k a
+      stk (storeMem m b n (convInt L.target kl z)))) :
+    Exec L E log Q
+      (.stmt .null (.loopFor c (some (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) body i k) a stk m) :=
+  exec_nullForStep (exec_compound ha notAsm_forStep) fun _ ⟨fp, he⟩ => ⟨_, fp, _, he, h⟩
+
 /-- **The end of a pass through a `for` body with no step.** -/
 theorem exec_nullFor {c : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk m}
     (h : Exec L E log Q (.stmt (.for c none body i) k a stk m)) :
@@ -335,6 +353,14 @@ theorem exec_initNone {x : String} {k a stk m} {b : BlockId} {lv : LocalVar} {n 
     | initIndet hb' hlv' hn' hblk hal hsz =>
       rw [hb] at hb'; cases hb'; rw [hlv] at hlv'; cases hlv'; rw [hn] at hn'; cases hn'
       exact h _ (.inr ⟨_, hblk, hal, hsz, rfl⟩)
+
+/-- **A declaration with no initialiser**, as a postcondition: every
+execution goes on from the object's bytes kept or reset (`exec_initNone`). -/
+theorem exec_initNone_post {x : String} {k a stk m} {b : BlockId} {lv : LocalVar} {n : Nat} (hb : a.locals x = some b)
+    (hlv : a.localVar x = some lv) (hcomp : holdsComp lv.type.ty = false)
+    (hn : objSize L.target (L.comps a.unit) lv.type.ty = some n) :
+    Exec L E log (fun st => ∃ m', ResetOf m b n m' ∧ st = .stmt .null k a stk m') (.stmt (.init x #[]) k a stk m) :=
+  exec_initNone hb hlv hcomp hn fun m' hr => .done ⟨m', hr, rfl⟩
 
 /-! ### Postconditions that are not vacuous -/
 
@@ -464,6 +490,52 @@ theorem exec_nullForIncDec_auto {c : Option Ast.Expr} {lhs : Ast.Expr} {pre inc 
       (storeMem m b n (convInt L.target kl (incOf L.target inc sg w kc (cellOf m b n s al)))))) :
     Exec L E log Q (.stmt .null (.loopFor c (some (.mk (.incDec pre inc lhs kd ct fe) ty cat loc)) body i k) a stk m) :=
   exec_nullForIncDec (inc_auto hl hb ht hd hacc htk hct hk hc hr) h
+
+/-- The result of a compound assignment's arithmetic as `c_exec` writes
+it, before the conversion back to the variable's type: `0` where
+`intArith` has none, which the rules using it exclude by their premise
+that it has one (`hr`). -/
+abbrev cpdOf (T : Target) (o : ArithOp) (sg : Bool) (w : Nat) (kc : IntKind) (x y : Int) : Int :=
+  (intArith o sg w (convInt T kc x) y).getD 0
+
+theorem cpd_auto {a : Act} {m : Mem} {lhs rhs : Ast.Expr} {o : ArithOp} {kd : ArithKind} {ct : QualType}
+    {tc fc : ConvKind} {r : VarRef} {t : QualType} {l : SrcPos} {b n s al kl kc sg w}
+    (hl : lhs = .mk (.var r) t .lvalue l) (hb : refBlock ⟨L, a⟩ r = some b) (ht : intTy t = true)
+    (hd : declVol ⟨L, a⟩ r = false) (hacc : accessOf L.target t = some (.int n s, al)) (htk : t.ty = .int kl)
+    (hct : ct.ty = .int kc) (htc : intConvKind tc = true) (hfc : intConvKind fc = true)
+    (hk : arithIntOf kd = some (sg, w)) (hc : (cellVal m b n s al).isSome) (hv : (pureVal ⟨L, a⟩ m rhs).isSome)
+    (hr : (intArith o sg w (convInt L.target kc (cellOf m b n s al)) (valOf L a m rhs)).isSome) :
+    Cpd ⟨L, a⟩ m lhs rhs o kd ct tc fc b n s al (cellOf m b n s al) (valOf L a m rhs)
+      (cpdOf L.target o sg w kc (cellOf m b n s al) (valOf L a m rhs)) kl := by
+  refine ⟨⟨r, t, l, hl, hb, ht, hd, hacc, htk⟩, ?_, pureVal_valOf hv, ⟨htc, hfc⟩, kc, sg, w, hct, hk, ?_⟩
+  · obtain ⟨v, hv⟩ := isSome_iff.mp hc; simp [cellOf, hv]
+  · obtain ⟨v, hv⟩ := isSome_iff.mp hr; simp [cpdOf, hv]
+
+theorem exec_compoundStmt_auto {lhs rhs : Ast.Expr} {o : ArithOp} {kd : ArithKind} {ct : QualType}
+    {tc fc : ConvKind} {fe : Bool} {ty cat loc} {k a stk m} {r : VarRef} {t : QualType} {l : SrcPos}
+    {b n s al kl kc sg w} (hl : lhs = .mk (.var r) t .lvalue l) (hb : refBlock ⟨L, a⟩ r = some b)
+    (ht : intTy t = true) (hd : declVol ⟨L, a⟩ r = false) (hacc : accessOf L.target t = some (.int n s, al))
+    (htk : t.ty = .int kl) (hct : ct.ty = .int kc) (htc : intConvKind tc = true) (hfc : intConvKind fc = true)
+    (hk : arithIntOf kd = some (sg, w)) (hc : (cellVal m b n s al).isSome) (hv : (pureVal ⟨L, a⟩ m rhs).isSome)
+    (hr : (intArith o sg w (convInt L.target kc (cellOf m b n s al)) (valOf L a m rhs)).isSome)
+    (h : Exec L E log Q (.stmt .null k a stk
+      (storeMem m b n (convInt L.target kl (cpdOf L.target o sg w kc (cellOf m b n s al) (valOf L a m rhs)))))) :
+    Exec L E log Q (.stmt (.expr (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) k a stk m) :=
+  exec_compoundStmt (cpd_auto hl hb ht hd hacc htk hct htc hfc hk hc hv hr) h
+
+theorem exec_nullForCompound_auto {c : Option Ast.Expr} {lhs rhs : Ast.Expr} {o : ArithOp} {kd : ArithKind}
+    {ct : QualType} {tc fc : ConvKind} {fe : Bool} {ty cat loc} {body : Stmt} {i : ForInit} {k a stk m}
+    {r : VarRef} {t : QualType} {l : SrcPos} {b n s al kl kc sg w} (hl : lhs = .mk (.var r) t .lvalue l)
+    (hb : refBlock ⟨L, a⟩ r = some b) (ht : intTy t = true) (hd : declVol ⟨L, a⟩ r = false)
+    (hacc : accessOf L.target t = some (.int n s, al)) (htk : t.ty = .int kl) (hct : ct.ty = .int kc)
+    (htc : intConvKind tc = true) (hfc : intConvKind fc = true) (hk : arithIntOf kd = some (sg, w))
+    (hc : (cellVal m b n s al).isSome) (hv : (pureVal ⟨L, a⟩ m rhs).isSome)
+    (hr : (intArith o sg w (convInt L.target kc (cellOf m b n s al)) (valOf L a m rhs)).isSome)
+    (h : Exec L E log Q (.stmt (.for c (some (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) body i) k a
+      stk (storeMem m b n (convInt L.target kl (cpdOf L.target o sg w kc (cellOf m b n s al) (valOf L a m rhs)))))) :
+    Exec L E log Q
+      (.stmt .null (.loopFor c (some (.mk (.compoundAssign o kd lhs rhs ct tc fc fe) ty cat loc)) body i k) a stk m) :=
+  exec_nullForCompound (cpd_auto hl hb ht hd hacc htk hct htc hfc hk hc hv hr) h
 
 theorem exec_ite_auto {c : Ast.Expr} {t e : Stmt} {k a stk m} (hv : (pureVal ⟨L, a⟩ m c).isSome)
     (ht : valOf L a m c ≠ 0 → Exec L E log Q (.stmt t k a stk m))

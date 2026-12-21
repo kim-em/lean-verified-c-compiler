@@ -66,7 +66,7 @@ exists (a private block as large as the address space), so its parameter
 cannot be allocated: the call in is undefined (`Step.callInUB`). -/
 
 /-- A private block as large as the address space, unplaced. -/
-def bigBlk : Block := blk0 Mem.addrBound 1 (.object true) .unit none false
+def bigBlk : Block := blk0 (fxBytes Mem.addrBound) Mem.addrBound 1 (.object true) .unit none false
 
 /-- No placement exists of a memory holding `bigBlk`. -/
 theorem no_consistent_big {m : Mem} {b : BlockId} (hb : m.blocks b = some bigBlk) (pl : BlockId → Nat) :
@@ -86,7 +86,7 @@ def LK : Linked := { LH with units := [{ unitH with functions := #[kF] }] }
 
 /-- `k`'s block at 64 and `bigBlk`. -/
 def kMem : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "k") .unit (some 64) true)
+  { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "k") .unit (some 64) true)
       else if b = 1 then some bigBlk else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, vaLive := fun _ _ => false, ambRep := id }
 
@@ -108,7 +108,8 @@ theorem k_no_bind {a vs a' m₃ bs} : ¬ BindParams LK a kMem kBody.params.toLis
 theorem k_entry_step : (openLTS LK EnvSpec.any).step (.wait [] kMem, []) (some (.callIn 64 [.mk 32 7] [] 0 0))
     (.wrong, [.callIn 64 [.mk 32 7] [] 0 0]) :=
   ⟨Step.callInUB trivial ⟨0, _, "k", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide +kernel) .nil
-    (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil) (fun ⟨_, _, _, h⟩ => k_no_bind h), rfl⟩
+    (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil) (fun ⟨_, _, _, h⟩ => k_no_bind h)
+    (Mem.not_envMeets_zero _ _), rfl⟩
 
 theorem k_entry_ub : Star (openLTS LK EnvSpec.any) (.wait [] kMem, []) [.callIn 64 [.mk 32 7] [] 0 0]
     (.wrong, [.callIn 64 [.mk 32 7] [] 0 0]) := by
@@ -121,6 +122,35 @@ theorem k_entry_unsafe : ¬ CallInTotal LK EnvSpec.any anySpec [] kMem [] 64 [.m
   obtain ⟨_, _, _, _, -, hl, ho, hf, -⟩ :=
     hT.safe [] _ _ _ (.refl _) k_entry_step ⟨[], rfl, by simp [InCall, invDepth]⟩ trivial
   cases hl; cases ho; cases hf
+
+/-- `kMem` with a live announced buffer at `0x7f00` (block 2), inside
+the call's stack `[0x7000, 0x8000)`: #645 PR C2a. -/
+def kBuf : Block :=
+  { size := 16, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x7f00, exposed := true,
+    born := 0, died := none, shared := true, owner := .envHeap, volatile := [], kind := .object true, ty := .unknown }
+
+def kBufMem : Mem :=
+  { kMem with blocks := fun b => if b = 2 then some kBuf else kMem.blocks b, next := 3 }
+
+theorem kBufMem_meets : kBufMem.EnvMeets 0x7000 0x8000 :=
+  ⟨2, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩
+
+/-- **With the buffer in its stack, the same well-shaped call of `k`,
+whose parameter has no binding, is only the environment's violation**:
+the overlap is judged before the entry's undefined behaviour
+(`Step.callInUB` takes the overlap's negation). -/
+theorem k_overlap_only_envWrong :
+    Step LK EnvSpec.any [] (.wait [] kBufMem) (some (.callIn 64 [.mk 32 7] [] 0x7000 0x8000)) .envWrong ∧
+      ∀ s, Step LK EnvSpec.any [] (.wait [] kBufMem) (some (.callIn 64 [.mk 32 7] [] 0x7000 0x8000)) s →
+        s = .envWrong := by
+  refine ⟨.envBad (.inr ⟨_, .nil, .inr ⟨0, kF, kBody, ⟨0, _, "k", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+      by decide +kernel, rfl⟩, .inr (.inr (.inr kBufMem_meets))⟩), fun s h => ?_⟩
+  cases h
+  all_goals try rfl
+  case envPlaceUB => rename_i hf _ he _ _; simp only [envRespOps, Option.some.injEq] at he; subst he; cases hf
+  case callIn => rename_i hops hbr _; cases hops; exact absurd kBufMem_meets hbr
+  case callInVol => rename_i hops hbr _; cases hops; exact absurd kBufMem_meets hbr
+  case callInUB => rename_i hops hbr _; cases hops; exact absurd kBufMem_meets hbr
 
 /-! ### Generic step lemmas
 
@@ -303,21 +333,21 @@ def pAct : Act := Act.start 0 pF pBody
 def qAct : Act := Act.start 0 qF qBody
 
 /-- A shared, writable byte at 96, holding 0. -/
-def dBlk : Block := blk0 1 1 (.object true) .unit (some 96) true
+def dBlk : Block := blk0 fxChar 1 1 (.object true) .unit (some 96) true
 
 /-- `p`'s block at 64 and `q`'s at 80, both shared, and `dBlk`; with the
 mask of `pqLog`'s return (`Mem.retMasks`): `dBlk`'s byte, the one shared
 object byte (`pqMem_mask`). -/
 def pqMem : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "p") .unit (some 64) true)
-      else if b = 1 then some (blk0 1 1 (.function (some 0) "q") .unit (some 80) true)
+  { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true)
+      else if b = 1 then some (blk0 .untyped 1 1 (.function (some 0) "q") .unit (some 80) true)
       else if b = 2 then some dBlk else none,
     next := 3, clock := 1, retMasks := [fun a => a = 96], vaSlots := fun _ _ => none, vaLive := fun _ _ => false,
     ambRep := id }
 
 theorem pqMem_block {b : BlockId} {blk : Block} (h : pqMem.blocks b = some blk) :
-    (b = 0 ∧ blk = blk0 1 1 (.function (some 0) "p") .unit (some 64) true) ∨
-      (b = 1 ∧ blk = blk0 1 1 (.function (some 0) "q") .unit (some 80) true) ∨ (b = 2 ∧ blk = dBlk) := by
+    (b = 0 ∧ blk = blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true) ∨
+      (b = 1 ∧ blk = blk0 .untyped 1 1 (.function (some 0) "q") .unit (some 80) true) ∨ (b = 2 ∧ blk = dBlk) := by
   by_cases h0 : b = 0
   · subst h0; simp [pqMem] at h; exact .inl ⟨rfl, h.symm⟩
   · by_cases h1 : b = 1
@@ -755,7 +785,7 @@ theorem pq_to_block {lg} :
     Star SPQ (.wait [] pqMem, lg) [.callIn 64 [] pqOps 0 0, aEv] (.wait [pFr []] pqMem, lg ++ [.callIn 64 [] pqOps 0 0, aEv]) := by
   have h1 : ∀ lg, Step LPQ cbE lg (.wait [] pqMem) (some (.callIn 64 [] pqOps 0 0)) (.stmt pBody.body K0 pAct [] pqMem) :=
     fun _ => Step.callIn (bs := []) trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) (.output .nil) .nil
-      rfl .nil
+      rfl .nil (Mem.not_envMeets_zero _ _)
   have h2 : ∀ lg, Step LPQ cbE lg (.stmt pBody.body K0 pAct [] pqMem) none
       (.stmt .null (.seq pStmts (.endBlock [] K0)) pAct [] pqMem) := fun _ => Step.block .nil
   have h3 : ∀ lg, Step LPQ cbE lg (.stmt .null (.seq pStmts (.endBlock [] K0)) pAct [] pqMem) none
@@ -769,7 +799,7 @@ theorem pq_to_ret :
     Star SPQ (.wait [] pqMem, pqLog) pqRun (.wait [] pqMem.recordRet.recordRet, pqLog ++ pqRun) := by
   have h5 : ∀ lg, Step LPQ cbE lg (.wait [pFr []] pqMem) (some cEv) (.stmt qBody.body K0 qAct [pFr [cEv]] pqMem) :=
     fun _ => Step.callIn (bs := []) ⟨.inl ⟨rfl, rfl⟩, rfl, by simp⟩ ⟨1, _, "q", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-      (by decide) .nil .nil rfl .nil
+      (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _)
   have h6 : ∀ lg, Step LPQ cbE lg (.ret (.int 8) K0 qAct [pFr [cEv]] pqMem) (some (.retOut (some eight) snP))
       (.wait [pFr [cEv, .retOut (some eight) (Snapshot.restrict snP pqMem.sharedMask)]] pqMem.recordRet) :=
     fun _ => Step.retOut (by simp [pFr]) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed) snP_ok
@@ -794,6 +824,7 @@ theorem pq_runs :
   have h1 : ∀ lg, Step LPQ cbE lg (.wait [] pqMem.recordRet.recordRet) (some cEv)
       (.stmt qBody.body K0 qAct [] pqMem.recordRet.recordRet) :=
     fun _ => Step.callIn (bs := []) trivial ⟨1, _, "q", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) .nil .nil rfl .nil
+      (Mem.not_envMeets_zero _ _)
   have h2 : ∀ lg, Step LPQ cbE lg (.ret (.int 8) K0 qAct [] pqMem.recordRet.recordRet) (some (.retOut (some eight) snP))
       (.wait [] pqMem.recordRet.recordRet.recordRet) :=
     fun _ => Step.retOut (by simp) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed.recordRet.recordRet)
@@ -1086,7 +1117,7 @@ theorem pq_keeps : KeepsInv LPQ cbE DZero [] pqMem pqLog 64 [] pqOps 0 0 := ⟨p
 /-- The memory after the environment writes 1 at 96. -/
 def dSet : Mem := pqMem.recordRet.recordRet.update 2 (Mem.setBytes dBlk 0 [.int 1])
 
-theorem d_write : pqMem.recordRet.recordRet.EnvOps cbE.imageArea [.write 96 1] dSet :=
+theorem d_write {A : Nat → Prop} : pqMem.recordRet.recordRet.EnvOps A [.write 96 1] dSet :=
   .write (b := 2) (blk := dBlk) (base := 96) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ rfl .nil
 
 theorem dSet_block {b : BlockId} {blk : Block} (h : dSet.blocks b = some blk) :
@@ -1115,7 +1146,7 @@ theorem pq_later_breaks :
   have h1 : ∀ lg, Step LPQ cbE lg (.wait [] pqMem.recordRet.recordRet) (some (.callIn 64 [] [.write 96 1] 0 0))
       (.stmt pBody.body K0 pAct [] dSet) :=
     fun _ => Step.callIn (bs := []) trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) d_write .nil
-      rfl .nil
+      rfl .nil (Mem.not_envMeets_zero _ _)
   have h2 : ∀ lg, Step LPQ cbE lg (.stmt pBody.body K0 pAct [] dSet) none
       (.stmt .null (.seq pStmts (.endBlock [] K0)) pAct [] dSet) := fun _ => Step.block .nil
   have h3 : ∀ lg, Step LPQ cbE lg (.stmt .null (.seq pStmts (.endBlock [] K0)) pAct [] dSet) none
@@ -1142,7 +1173,7 @@ theorem pqN_runs :
       (.ret (.int 8) K0 (Act.start 0 qFN qBody) [pFr [cEv]] pqMem, [.callIn 64 [] [] 0 0, aEv, cEv]) := by
   have h1 : (openLTS LPQN cbE).step (.wait [] pqMem, []) (some (.callIn 64 [] [] 0 0))
       (.stmt pBody.body K0 pAct [] pqMem, [.callIn 64 [] [] 0 0]) :=
-    ⟨Step.callIn (bs := []) trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) .nil .nil rfl .nil, rfl⟩
+    ⟨Step.callIn (bs := []) trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
   have h2 : (openLTS LPQN cbE).step (.stmt pBody.body K0 pAct [] pqMem, [.callIn 64 [] [] 0 0]) none
       (.stmt .null (.seq pStmts (.endBlock [] K0)) pAct [] pqMem, [.callIn 64 [] [] 0 0]) :=
     ⟨Step.block .nil, rfl⟩
@@ -1154,7 +1185,7 @@ theorem pqN_runs :
   have h5 : (openLTS LPQN cbE).step (.wait [pFr []] pqMem, [.callIn 64 [] [] 0 0, aEv]) (some cEv)
       (.stmt qBody.body K0 (Act.start 0 qFN qBody) [pFr [cEv]] pqMem, [.callIn 64 [] [] 0 0, aEv, cEv]) :=
     ⟨Step.callIn (bs := []) ⟨.inl ⟨rfl, rfl⟩, rfl, by simp⟩ ⟨1, _, "q", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-      (by decide) .nil .nil rfl .nil, rfl⟩
+      (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
   have := Star.step h1 (Star.step h2 (Star.step h3 (Star.step h4 (Star.step h5 retN_star))))
   simpa using this
 
@@ -1188,24 +1219,25 @@ stack is not the top level's. -/
 /-- The pending external call of `g` that the call in interrupts. -/
 def gPend : Frame := .pending "g" [] [] intTy (.hole []) .ret K0 pAct
 
-/-- A shared eight-byte object at `2 ^ 47 - 8` whose first byte is a
+/-- A shared `void *` object at `2 ^ 47 - 8` whose first byte is a
 fragment of a pointer to block 2. -/
 def epFrag : Block :=
   { size := 8, align := 8, contents := fun i => if i = 0 then .frag (.blk 2 0) 0 else .int 0, alive := true,
-    addr := some (Mem.addrBound - 8), exposed := true, born := 0, died := none, volatile := [], shared := true }
+    addr := some (Mem.addrBound - 8), exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit,
+    ty := fixTy (fxPtr (.mk .void {} none)) }
 
-/-- A live one-byte object with no address, not shared. -/
+/-- A live `char` object with no address, not shared. -/
 def epObj : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [] }
+    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := fxChar }
 
 /-- Shared objects filling `[1, 64)` and `[65, 2 ^ 47 - 8)`. -/
-def epLo : Block := { epObj with size := 63, addr := some 1, exposed := true, shared := true }
-def epHi : Block := { epObj with size := Mem.addrBound - 73, addr := some 65, exposed := true, shared := true }
+def epLo : Block := { epObj with size := 63, ty := fxBytes 63, addr := some 1, exposed := true, shared := true }
+def epHi : Block := { epObj with size := Mem.addrBound - 73, ty := fxBytes (Mem.addrBound - 73), addr := some 65, exposed := true, shared := true }
 
 /-- `p`'s block at 64, `epFrag`, `epObj`, `epLo` and `epHi`. -/
 def epMem : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "p") .unit (some 64) true)
+  { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true)
       else if b = 1 then some epFrag else if b = 2 then some epObj else if b = 3 then some epLo
       else if b = 4 then some epHi else none,
     next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, vaLive := fun _ _ => false, ambRep := id }
@@ -1348,7 +1380,7 @@ pending. -/
 theorem ep_safe : ∀ t c₀ l c, Star SEP (.wait [gPend] epMem, []) t c₀ → SEP.step c₀ l c →
     (∃ t', t ++ l.toList = .callIn 64 [] epOps 0 0 :: t' ∧ InCall t') → SEP.ub c →
     ∃ stk m ev ops, c₀.1 = .wait stk m ∧ l = some ev ∧ envRespOps ev = some ops ∧
-      m.EnvPlaceFail EnvSpec.any.imageArea ops ∧ ¬ ∃ m₁, m.EnvOps EnvSpec.any.imageArea ops m₁ := by
+      m.EnvPlaceFail (EnvSpec.any.area c₀.2) ops ∧ ¬ ∃ m₁, m.EnvOps (EnvSpec.any.area c₀.2) ops m₁ := by
   rintro t c₀ l c h hst ⟨t', ht, -⟩ -
   cases t with
   | nil =>
@@ -1488,7 +1520,7 @@ theorem w_loops_rejected : ¬ CallInTotal LW wE anySpec [] (fnMem "w") [] 64 [] 
   have hs : (openLTS LW wE).step (.wait [] (fnMem "w"), []) (some hCall)
       (.stmt wBody.body (.endBlock [] .stop) wAct [] (fnMem "w"), [hCall]) :=
     ⟨Step.callIn (bs := []) trivial ⟨0, _, "w", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
-      (by decide) .nil .nil rfl .nil, rfl⟩
+      (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
   refine hT.total _ (Star.single hs) wLoop (inCall_of_lbl _ fun k r sn => ?_) (fun i D hD => ?_)
   · simp only [wLoop, wL]; split <;> simp
   · cases D with
@@ -1583,6 +1615,7 @@ noncomputable def cbLoop : InfExec (openLTS LPQ EnvSpec.any) (cbS 0 0, [.callIn 
       simp only [cbS, cbL, h, h1, h2]
       exact Step.callIn (bs := []) ⟨trivial, asmMemory_nop, by simp⟩
         ⟨1, _, "q", by rw [pqMemN_blocks]; rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) .nil .nil rfl .nil
+        (Mem.not_envMeets_zero _ _)
     · have h1 : (n + 1) % 5 = 2 := by omega
       have h2 : (n + 1) / 5 = n / 5 := by omega
       simp only [cbS, cbL, h, h1, h2]
@@ -1625,13 +1658,13 @@ def LPG : Linked := { LH with units := [{ unitH with functions := #[pF, gF] }] }
 
 /-- `p` at 64 and `g` at 80, both shared. -/
 def pgMem : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "p") .unit (some 64) true)
-      else if b = 1 then some (blk0 1 1 (.function (some 0) "g") .unit (some 80) true) else none,
+  { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true)
+      else if b = 1 then some (blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 80) true) else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, vaLive := fun _ _ => false, ambRep := id }
 
 theorem pgMem_block {b : BlockId} {blk : Block} (h : pgMem.blocks b = some blk) :
-    (b = 0 ∧ blk = blk0 1 1 (.function (some 0) "p") .unit (some 64) true) ∨
-      (b = 1 ∧ blk = blk0 1 1 (.function (some 0) "g") .unit (some 80) true) := by
+    (b = 0 ∧ blk = blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true) ∨
+      (b = 1 ∧ blk = blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 80) true) := by
   by_cases h0 : b = 0
   · subst h0; simp [pgMem] at h; exact .inl ⟨rfl, h.symm⟩
   · by_cases h1 : b = 1
@@ -1669,7 +1702,7 @@ def gCb : InfExec (openLTS LPG EnvSpec.any) (.wait [pFr []] pgMem, [.callIn 64 [
       show Step LPG EnvSpec.any [.callIn 64 [] [] 0 0, aEv] (.wait [pFr []] pgMem) (some cEv)
         (.stmt gBody.body (.endBlock [] .stop) gAct (recordEv [pFr []] cEv) pgMem)
       exact Step.callIn (bs := []) ⟨trivial, asmMemory_nop, by simp⟩ ⟨1, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-        (by decide) .nil .nil rfl .nil
+        (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _)
     | n + 1 =>
       refine ⟨?_, by simp⟩
       have h4 : (n + 1) % 4 = (n % 4 + 1) % 4 := by omega
@@ -1716,7 +1749,7 @@ def pCb : InfExec (openLTS LPG EnvSpec.any) (.wait [pFr []] pgMem, [.callIn 64 [
     match n with
     | 0 =>
       exact ⟨Step.callIn (bs := []) ⟨trivial, asmMemory_nop, by simp⟩ ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-        (by decide) .nil .nil rfl .nil, rfl⟩
+        (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
     | 1 => exact ⟨Step.block .nil, rfl⟩
     | 2 => exact ⟨Step.nullSeq, rfl⟩
     | 3 =>

@@ -17,7 +17,8 @@ Regressions for `TInvAt` with the floats slice (`fl = true`):
 - `return 1.0;` of a `double` function is typed at `true`
   (`TypedCAt … .ret`), not at `false`;
 - entering `double f(void) { return 1.0; }`, whose unit has
-  `TypedAt true` but not `Typed` (`LowerTests.typed_check_pin`), gives
+  `TypedAt true` (`Typed`, since #692's S3b) but not `TypedAt false`
+  (`LowerTests.typed_check_pin`), gives
   its body the typing at `true` (`tinv_entry`);
 - a state of the full expression `-1.0` has `TInvAt true` but not
   `TInv`, and its unfolding (`Red.unfold`) keeps `TInvAt true`
@@ -76,10 +77,12 @@ example {a : C.Act} (hu : a.unit = 0) (hf : a.fn = dblFn) (hb : a.body = jumpBod
     simp [C.Linked.funDefIn, dblUnit, dblFn]
   exact tinv_entry dblUnit_typedAt hd hu hf hb []
 
-/-- The same unit has no `Typed` (`Typed.check` is `checkAt false`). -/
-example : ¬ Typed dblUnit := fun h => by
-  have := congrArg Prod.fst typed_check_pin
-  simp only at this; rw [show Typed.check dblUnit = true from h] at this; cases this
+/-- The same unit is `Typed` (`Typed.check` is `checkAt true`), and not
+typed off the floats slice. -/
+example : Typed dblUnit ∧ ¬ TypedAt false dblUnit := by
+  have h := typed_check_pin
+  simp only [Prod.mk.injEq] at h
+  exact ⟨h.2, fun h' => by unfold TypedAt at h'; rw [h.1] at h'; cases h'⟩
 
 /-! ### A redex step of a state typed only at `true` -/
 
@@ -99,7 +102,9 @@ example (m : C.Mem) : ¬ TInv [dblUnit] (.expr (.src negOne) .discard .stop dblA
   rintro ⟨⟨P, hP, ht, -⟩, -⟩
   cases hP
   cases ht with
-  | src h => rcases h with h | h | h <;> revert h <;> decide
+  | src h =>
+    rcases h with h | h | h | ⟨_, _, _, _, _, _, _, h, -⟩
+    all_goals first | (revert h; decide) | cases h
 
 /-- Unfolding `-1.0` (`Red.unfold`) keeps the invariant at `true`
 (`TInvAt.rstep`): the floating operand `1.0`, still unevaluated, keeps

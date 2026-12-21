@@ -142,14 +142,14 @@ def aW : Act := { unit := 0, fn := default, body := default, locals := fun _ => 
 /-- A startup block of the unit's: `n` zero bytes (a tentative
 definition, C17 6.9.2p2, 6.7.9p10), shared, exposed and at its load
 address `addr`, as an external object is (`InitMem`). -/
-def zeroBlk (n al addr : Nat) : Block :=
+def zeroBlk (n al addr : Nat) (ty : DeclTy) : Block :=
   { size := n, align := al, contents := fun i => (List.replicate n (.int 0 : AByte)).getD i .undef, alive := true,
     addr := some addr, exposed := true, born := 0, died := none, shared := true, kind := .object true,
-    owner := .unit, volatile := [] }
+    owner := .unit, volatile := [], ty := ty }
 
 /-- `g` (block 0, `g.i` zero) and `a` (block 1, zeros). -/
-def gBlk : Block := zeroBlk 4 4 4096
-def aBlk : Block := zeroBlk 16 16 8192
+def gBlk : Block := zeroBlk 4 4 4096 (LW.declTy 0 wTy)
+def aBlk : Block := zeroBlk 16 16 8192 (LW.declTy 0 aTy)
 def m0 : Mem :=
   { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some aBlk else none, next := 2, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -163,14 +163,14 @@ theorem m0_init : InitMem LW m0 := by
     intro b blk hb
     rcases b with _ | _ | b <;> simp [m0, gBlk, aBlk, zeroBlk] at hb <;> subst hb <;> simp
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | _ | b
     · cases h
-      exact ⟨gBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide), rfl, rfl, rfl⟩
+      exact ⟨gBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide) rfl, rfl, rfl, rfl⟩
     · cases h
-      exact ⟨aBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide), rfl, rfl, rfl⟩
+      exact ⟨aBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide) rfl, rfl, rfl, rfl⟩
     · simp at h
   · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | _ | b <;> simp [m0] at h1 h2 <;> omega
   · intro b h; rcases b with _ | _ | b <;> simp [m0] at h ⊢
@@ -179,6 +179,7 @@ theorem m0_init : InitMem LW m0 := by
     rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> simp only [gBlk, aBlk, zeroBlk, true_iff]
     · exact .sym (s := ⟨none, "g"⟩) (by rw [hs]; rfl) rfl
     · exact .sym (s := ⟨none, "a"⟩) (by rw [hs]; rfl) rfl
+  · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl

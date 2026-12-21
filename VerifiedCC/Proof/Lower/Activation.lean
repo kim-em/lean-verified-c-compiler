@@ -51,6 +51,20 @@ structure ActRAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (P : Progra
   slots : SlotR (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.slots a.locals
   ok : SlotsOK Target.x86_64_linux P.composites (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.fn.slots a
 
+/-- The lowered function's object tables, in the activation's unit, give
+the C semantics' declared types. -/
+theorem declTy_of_func {ps : List Program} [Profiles ps] {P : Program} {u : Nat} {d : FunctionDecl}
+    {body : FunctionBody} {fl : Bool} {fn : Lc.Func} (hP : ps[u]? = some P)
+    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (t : QualType) :
+    fn.tables.declTy u t = (srcL ps).declTy u t := by
+  rw [func_tables hf]
+  simp only [ObjTables.declTy, C.Linked.declTy, C.Linked.comps, C.Linked.enums, srcL, hP]
+
+theorem ActRAt.declTy {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program}
+    {a : C.Act} {a' : Lc.Act} (hr : ActRAt fl ps us P a a') (t : QualType) :
+    a'.fn.tables.declTy a'.unit t = (srcL ps).declTy a.unit t := by
+  rw [hr.unit]; exact declTy_of_func hr.prog hr.fn t
+
 /-- `ActRAt` without the floats slice. -/
 abbrev ActR := ActRAt false
 
@@ -71,10 +85,10 @@ theorem ActRAt.atomR {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc
     rw [hr.unit]
     exact resolve_strAt (T := Target.x86_64_linux) h hr.prog hs
 
-theorem ActR.atomR {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {P : Program}
-    {a : C.Act} {a' : Lc.Act} (hr : ActR ps us P a a') :
+theorem ActR.atomR {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM (lowerAt false) = .ok us)
+    {P : Program} {a : C.Act} {a' : Lc.Act} (hr : ActR ps us P a a') :
     AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a :=
-  ActRAt.atomR (fl := false) h hr
+  ActRAt.atomR h hr
 
 /-- Setting temporaries keeps the relation. -/
 theorem ActRAt.temps {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (ρ : Cfg.Temps) :
@@ -123,7 +137,8 @@ def ParamOK (T : Target) (cs : Array Composite) (slotOf : String → Option Slot
   slotOf p.var.name = some st.1 ∧ C.entryVal T p.incoming.ty p.var.type.ty = C.entryVal T p.incoming.ty p.incoming.ty ∧
     (∃ d, slotDecl decls st.1 = some d ∧ C.sizeOf T p.var.type.ty = some d.size ∧ d.align = p.var.align ∧
       C.accessOf T p.var.type = some (Cfg.chunkOf st.2, d.align) ∧
-      C.localKind p.var.type = .object d.writable ∧ C.volRanges T cs d.size p.var.type = d.volatile) ∧
+      C.localKind p.var.type = .object d.writable ∧ C.volRanges T cs d.size p.var.type = d.volatile ∧
+      d.type = p.var.type) ∧
     ∀ fk₁ fk₂, p.incoming.ty.nonAtomic = .float fk₁ → p.var.type.ty.nonAtomic = .float fk₂ → fk₁ = fk₂
 
 /-- An argument that is its own value at entry (`C.entryVal`): no
@@ -141,64 +156,68 @@ theorem initialise_store {m : C.Mem} {c al p v b off m'} (h : m.Initialise c al 
   | mk hr hb he => exact .mk hr hb (hw _ hb) he
 
 /-- **Entry, from the lowered binding.** -/
-theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls : List SlotDecl} :
+theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls : List SlotDecl}
+    {dt : QualType → C.DeclTy} :
     ∀ {params : List Param} {lps : List (SlotId × Sty)} {vs : List C.Val} {σ σ' : Slots} {a : C.Act}
-      {m m' : C.Mem} {bs : List Spike.BlockId},
+      {m m' : C.Mem} {bs : List Spike.BlockId}, (∀ t, dt t = L.declTy a.unit t) →
     Pw (ParamOK L.target (L.comps a.unit) slotOf decls) params lps → Pw (EntryId L.target) params vs →
     (∀ x y s, slotOf x = some s → slotOf y = some s → x = y) → SlotR slotOf σ a.locals →
-    BindParams decls σ m lps vs σ' m' bs →
+    BindParams decls dt σ m lps vs σ' m' bs →
     ∃ a', C.BindParams L a m params vs a' m' bs ∧ SlotR slotOf σ' a'.locals ∧ a'.fn = a.fn ∧
       a'.body = a.body ∧ a'.unit = a.unit
-  | [], [], [], _, _, a, _, _, _, .nil, .nil, _, hr, h => by
+  | [], [], [], _, _, a, _, _, _, _, .nil, .nil, _, hr, h => by
     cases h; exact ⟨a, .nil, hr, rfl, rfl, rfl⟩
-  | p :: params, (s, t) :: lps, v :: vs, σ, σ', a, m, m', bs, .cons hp hps, .cons hv hvs, hinj, hr, h => by
-    obtain ⟨hs, hinc, ⟨d, hd, hsz, hal, hacc, hk, hvd⟩, -⟩ := hp
+  | p :: params, (s, t) :: lps, v :: vs, σ, σ', a, m, m', bs, hdt, .cons hp hps, .cons hv hvs, hinj, hr, h => by
+    obtain ⟨hs, hinc, ⟨d, hd, hsz, hal, hacc, hk, hvd, hty⟩, -⟩ := hp
     cases h with
     | cons hd' hpl hst h =>
       rw [hd] at hd'; cases hd'
-      have hr' := hr.bind hinj hs (m.alloc d.size d.align d.volatile (.object d.writable)).2
-      obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := bindParams_lc (a := a.bind p.var.name (m.alloc d.size d.align d.volatile (.object d.writable)).2)
-        hps hvs hinj hr' h
+      rw [hdt, hty] at hpl hst h
+      have hr' := hr.bind hinj hs (m.alloc d.size d.align (L.declTy a.unit p.var.type) d.volatile (.object d.writable) .unit false).2
+      obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := bindParams_lc (a := a.bind p.var.name (m.alloc d.size d.align (L.declTy a.unit p.var.type) d.volatile (.object d.writable) .unit false).2)
+        hdt hps hvs hinj hr' h
       refine ⟨a', ?_, hr'', hfn, hb, hu⟩
       have hev : C.entryVal L.target p.incoming.ty p.var.type.ty v = v := hv
       have := C.BindParams.cons (L := L) (a := a) (m := m) (p := p) (ps := params) (v := v) (vs := vs) hsz hacc
         (by rw [hk, hvd, ← hal]; exact hpl) (by rw [hk, hvd, ← hal, hev]; exact hst)
         (by rw [hk, hvd, ← hal]; exact ha)
       rw [hk, hvd, ← hal] at this; exact this
-  | [], _ :: _, _, _, _, _, _, _, _, h, _, _, _, _ => nomatch h
-  | _ :: _, [], _, _, _, _, _, _, _, h, _, _, _, _ => nomatch h
-  | [], [], _ :: _, _, _, _, _, _, _, _, h, _, _, _ => nomatch h
-  | _ :: _, _ :: _, [], _, _, _, _, _, _, _, h, _, _, _ => nomatch h
+  | [], _ :: _, _, _, _, _, _, _, _, _, h, _, _, _, _ => nomatch h
+  | _ :: _, [], _, _, _, _, _, _, _, _, h, _, _, _, _ => nomatch h
+  | [], [], _ :: _, _, _, _, _, _, _, _, _, h, _, _, _ => nomatch h
+  | _ :: _, _ :: _, [], _, _, _, _, _, _, _, _, h, _, _, _ => nomatch h
 
 /-- **Entry, from the C binding** (for a binding the C semantics has,
 the lowered one exists: so neither is undefined without the other). -/
 theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls : List SlotDecl}
-    {params : List Param} {vs : List C.Val} {a a' : C.Act} {m m' : C.Mem} {bs : List Spike.BlockId}
+    {dt : QualType → C.DeclTy} {params : List Param} {vs : List C.Val} {a a' : C.Act} {m m' : C.Mem} {bs : List Spike.BlockId}
     (h : C.BindParams L a m params vs a' m' bs) :
-    ∀ {lps : List (SlotId × Sty)} {σ : Slots}, Pw (ParamOK L.target (L.comps a.unit) slotOf decls) params lps →
-      Pw (EntryId L.target) params vs → ∃ σ', BindParams decls σ m lps vs σ' m' bs := by
+    ∀ {lps : List (SlotId × Sty)} {σ : Slots}, (∀ t, dt t = L.declTy a.unit t) →
+      Pw (ParamOK L.target (L.comps a.unit) slotOf decls) params lps →
+      Pw (EntryId L.target) params vs → ∃ σ', BindParams decls dt σ m lps vs σ' m' bs := by
   induction h with
-  | nil => intro lps σ hp _; cases hp; exact ⟨σ, .nil⟩
+  | nil => intro lps σ _ hp _; cases hp; exact ⟨σ, .nil⟩
   | @cons a m p ps v vs n c al m₂ a' m' bs hsz hacc hpl hin _ ih =>
-    intro lps σ hp hv
+    intro lps σ hdt hp hv
     cases hp with
     | @cons _ st _ lps hp hps =>
       cases hv with
       | cons hv hvs =>
-        obtain ⟨hs, hinc, ⟨d, hd, hsz', hal, hacc', hk, hvd⟩, -⟩ := hp
+        obtain ⟨hs, hinc, ⟨d, hd, hsz', hal, hacc', hk, hvd, hty⟩, -⟩ := hp
         rw [hsz] at hsz'; cases hsz'
         rw [hacc] at hacc'; cases hacc'
         have hev : C.entryVal L.target p.incoming.ty p.var.type.ty v = v := hv
-        rw [hk, hvd, ← hal] at hpl hin ⊢
+        rw [hk, hvd, ← hal] at hpl hin ih
         rw [hev] at hin
-        obtain ⟨σ', h'⟩ := ih (σ := σ.bind st.1 (m.alloc d.size d.align d.volatile (.object d.writable)).2) hps hvs
-        exact ⟨σ', .cons hd hpl hin h'⟩
+        rw [← hty] at hpl hin ih
+        obtain ⟨σ', h'⟩ := ih (σ := σ.bind st.1 (m.alloc d.size d.align (L.declTy a.unit d.type) d.volatile (.object d.writable) .unit false).2) hdt hps hvs
+        exact ⟨σ', .cons hd (by rw [hdt]; exact hpl) (by rw [hdt]; exact hin) (by rw [hdt]; exact h')⟩
   | consFlt _ _ _ hinc hty hne =>
-    intro lps σ hp _
+    intro lps σ _ hp _
     cases hp with
     | cons hp _ => exact (hne (hp.2.2.2 _ _ hinc hty)).elim
   | consAgg hc =>
-    intro lps σ hp _
+    intro lps σ _ hp _
     cases hp with
     | cons hp _ =>
       obtain ⟨-, -, ⟨_, _, hsz', _⟩, -⟩ := hp
@@ -221,13 +240,13 @@ theorem actR_entry {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.U
     {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
     (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (he : EntryOK Target.x86_64_linux P d body fn)
     {vs : List C.Val} (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
-    {bs : List Spike.BlockId} (h : BindParams fn.slots (fun _ => none) m fn.params vs σ' m' bs) :
+    {bs : List Spike.BlockId} (h : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params vs σ' m' bs) :
     ∃ a', C.BindParams (srcL ps) (C.Act.start u d body) m body.params.toList vs a' m' bs ∧
       ActRAt fl ps us P a' { Lc.Act.start u fn with slots := σ' } ∧ a'.body = body := by
   have hinj := (he.slots (C.Act.start u d body) rfl).1
   have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
   obtain ⟨a', hb, hr, hfn, hbd, hu⟩ :=
-    bindParams_lc (L := srcL ps) (a := C.Act.start u d body) (by rw [hcs]; exact he.params) hv hinj slotR_start h
+    bindParams_lc (L := srcL ps) (a := C.Act.start u d body) (declTy_of_func hP hf) (by rw [hcs]; exact he.params) hv hinj slotR_start h
   refine ⟨a', hb, ⟨by rw [hu]; exact hP, by rw [hu]; rfl, by rw [hfn, hbd]; exact hf, by rw [hbd]; exact hr,
     by rw [hbd]; exact he.slots a' hbd⟩, hbd⟩
 

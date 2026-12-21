@@ -66,14 +66,16 @@ jobs:
       # /etc/localtime (Etc/UTC), which lean-c-frontend's built-in
       # preprocessor reads for __DATE__ and __TIME__ and which the bare
       # image lacks; acl, for the delivery tests of default ACLs
-      # (setfacl); and time, for run.sh's peak-RSS check (/usr/bin/time). The versions are logged, so that drift is visible.
+      # (setfacl); and time, for run.sh's peak-RSS check (/usr/bin/time);
+      # and gdb, for the debug area's breakpoints and backtraces by line
+      # (tests/debug/run.sh, which fails without it under CI). The versions are logged, so that drift is visible.
       - name: Install the toolchain and tools, and the user ci
         shell: bash --noprofile --norc -eo pipefail {0}
         run: |
           apt-get update -q
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates curl git gcc-11 libc6-dev binutils make python3 file unzip xz-utils zstd jq \
-            autoconf automake cmake meson ninja-build pkg-config shellcheck clang libclang-rt-18-dev tzdata acl time
+            autoconf automake cmake meson ninja-build pkg-config shellcheck clang libclang-rt-18-dev tzdata acl time gdb
           # GCC 11 under the plain names every test and lean-cc itself use;
           # the image has no other gcc. gcc, its tools and cpp go in /usr/bin,
           # which has none of them, so that with PATH unset lean-cc's
@@ -100,6 +102,7 @@ jobs:
           ldd --version
           clang --version
           python3 --version
+          gdb --version
           # The sanitizer runtimes (libclang-rt-18-dev, only recommended by
           # clang): the harness drops a sanitizer it cannot build with, so
           # check here that clang's ASan/UBSan links and runs.
@@ -141,15 +144,23 @@ jobs:
       # (CPU 8 is the pinned machine's; hosted runners have fewer CPUs).
       # The downloads are cached, keyed on the manifest and fetch script;
       # fetch.sh re-verifies every checksum and every unpacked tree on a
-      # cache hit, and re-downloads anything that does not match.
+      # cache hit: a fetched file that does not match is downloaded again,
+      # and an unpacked tree that does not match its (verified) archives is
+      # re-extracted from them. The paths are the cache's entries, not the
+      # directory itself: the cache action hands the matched paths to tar,
+      # which archives a directory whole, so an exclusion only removes an
+      # entry the pattern matched. Every entry of .cache/bench is kept but
+      # build, results, .tmp.* (fetch.sh's scratch: an interrupted download,
+      # extraction or lock creation) and .lock.* (the records' locks).
       - name: Restore benchmark downloads
         uses: actions/cache@v4
         with:
           path: |
-            .cache/bench
+            .cache/bench/*
             !.cache/bench/build
             !.cache/bench/results
             !.cache/bench/.tmp.*
+            !.cache/bench/.lock.*
           key: bench-inputs-${{ hashFiles('tests/MANIFEST', 'bench/fetch.sh') }}
       # The restore ran as root.
       - name: Hand the restored downloads to ci

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.Target.OpenTests
+import VerifiedCC.Proof.CStep.Mem
 
 /-!
 # Foreign static storage exposed through a call (PR 21's third review)
@@ -11,7 +12,10 @@ import VerifiedCC.Target.OpenTests
 A foreign function that returns the address of its own static storage
 (GCC's `int *get(void) { static int x = 7; return &x; }`) exposes an
 object the source semantics has no block for: the units declare no `x`,
-and the startup memory has only the symbols' blocks (`Main.ImageMem`).
+and the startup memory the main statements take (`Main.ImageMem`) has
+only the blocks of the symbols and of the units' string literals
+(`C.Linked.statics`; plain `C.InitMem` also admits blocks the
+environment owns, `C.EnvStatic`).
 The contract format describes it as an **announcement**: the response
 that first hands out the address allocates the object (`EnvOp.alloc`) and
 writes its current bytes (`EnvOp.write`), so the returned pointer has the
@@ -25,8 +29,9 @@ at 4096:
   pointer to it (`Mem.IntToPtr`, `OfAbi.ptr`); `announce_step`: the
   return steps on with that pointer as the call's value;
   `unannounced_no_provenance`:
-  without the announcement the same address has empty provenance (so
-  `*get()` is undefined, the reading Codex's finding describes);
+  without the announcement the same address has empty provenance in the
+  test's memory, which is empty (`Mem.empty`; so `*get()` is
+  undefined, the reading Codex's finding describes);
 * the contract (`getSpec`): its first return must announce `x`, later
   ones must not (the object is live already); `announce_allowed`, and
   `unannounced_envBad`: under it, the return without the announcement is
@@ -76,9 +81,9 @@ def getFrame : Frame := .pending "get" [] [] ptrTy (.hole []) .discard .stop Sem
 /-- The block `x` becomes. -/
 def xBlk : Block :=
   { size := 4, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, owner := .envHeap, volatile := [] }
+    died := none, kind := .object true, owner := .envHeap, volatile := [], ty := .unknown }
 
-theorem alloc_x : (Mem.empty.alloc 4 1 [] (.object true) .envHeap).1 = mem1 xBlk := rfl
+theorem alloc_x : (Mem.empty.alloc 4 1 .unknown [] (.object true) .envHeap false).1 = mem1 xBlk := rfl
 
 /-- The memory after the announcement's allocation, before its writes. -/
 def mA : Mem := (mem1 xBlk).update 0 { xBlk with addr := some 4096, exposed := true, shared := true }
@@ -209,7 +214,10 @@ call's value (`Step.extRet` decodes it after the operations). -/
 theorem announce_step : ∃ fp m₂, Step L2 getSpec [.extCall "get" [] 0] (.wait [getFrame] Mem.empty)
     (some (.extRet getRet announceOps)) (.expr (.val (.ptr (.blk 0 0)) fp) .discard .stop SemTests.actA [] m₂) := by
   obtain ⟨m₁, hops, -, -, hofs⟩ := announce_source
-  exact ⟨_, _, .extRet announce_allowed hops (.val (hofs _ _)) .here⟩
+  have hA : ∀ x, getSpec.area [.extCall "get" [] 0] x → getSpec.imageArea x :=
+    fun _ h => h.elim id fun ⟨_, hc, _⟩ => by simp [activeCalls, ActiveCall.next] at hc
+  exact ⟨_, _, .extRet announce_allowed (Proof.CStep.envOps_mono hA hops) (.val (hofs _ _)) .here
+    (by simp [RetBreach, activeCalls, ActiveCall.next])⟩
 
 /-- **Under `getSpec`, the unannounced return is the environment's
 violation**: the step exists, and every step on that response goes to

@@ -34,8 +34,9 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
 * a call in with too little stack faults (`callIn_low_faults`), one with
   enough does not (`callIn_low_ok_not_fault`);
 * the environment may not read a reserved byte (`env_read_reserved_bad`),
-  nor allocate over the stack (`env_alloc_stack_bad`); it may allocate
-  over mapped memory the units do not own (`env_alloc_heap_ok`);
+  nor allocate over the 16 bytes below the stack (`env_alloc_stack_bad`);
+  it may allocate over mapped memory the units do not own
+  (`env_alloc_heap_ok`), the free stack included (`env_alloc_free_stack_ok`);
 * `exit` carries the environment's operations (`exit_read_reserved_bad`,
   `exit_halts`);
 * the environment calls a function at its address: a call in at an
@@ -59,8 +60,43 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   `store_global_ok`, `store_declared_ok`, `store_stack_ok`,
   `store_heap_ok`; not `store_padding_wrong`, `store_foreign_wrong`,
   `store_heap_over_rodata_wrong`;
+* an ordinary access may not touch a volatile byte of the layout
+  (`FlatLayout.vols`); each wrong case is defined with no volatile range
+  (`*_ok_novol`) and has the silent step to `.wrong` and no other
+  (`OnlyWrong`): `ord_load8_low_only_wrong` (a load widened into the
+  range), `ord_load1_lo_only_wrong` (a byte at `lo`),
+  `ord_load4_high_only_wrong`, `ord_store4_high_only_wrong`,
+  `ord_store4_cross_lo_only_wrong` (a store crossing `lo`),
+  `ord_first_range_only_wrong`, `ord_second_range_only_wrong` (both of
+  two ranges), `copy_src_vol_only_wrong`, `copy_dst_vol_only_wrong`,
+  `copy8_src_vol_only_wrong`, `copy8_dst_vol_only_wrong`,
+  `copy12_src_tail_only_wrong`, `copy12_dst_tail_only_wrong` (a copy's
+  source or destination alone in the range, in its tail, its 8-byte loop
+  and a copy running both), `copy0_src_unresolved_only_wrong`,
+  `copy0_dst_unresolved_only_wrong` (a copy of no bytes still evaluates
+  its operands), `init_vol` (an `init`, at the instruction); the
+  accesses outside it are defined, each its one step with its effect
+  (`OnlyStep`): `ord_load4_low_only_step`, `ord_store4_low_only_step`,
+  `ord_hi_byte_only_step` (the byte at `hi`),
+  `ord_second_range_ok_first_only`, `ord_gap_only_step` (between two
+  ranges), `set_vol_addr_only_step` (an address computed, not
+  accessed), `copy_low_only_step`, `copy8_nonvol_only_step`,
+  `copy12_nonvol_only_step`, `copy0_vol_only_step` (a copy of no bytes,
+  its operands in the range, memory unchanged); a volatile access to it
+  has its labelled step and no other: `vload4_high_only_step`,
+  `vstore4_high_only_step`; volatility and writability are
+  independent: `vol_unmarked_only_step`, `vload_ro_marked_only_step`,
+  `vstore_ro_marked_only_wrong`; and the environment may write and read
+  it while it has control, which a resumed volatile load sees
+  (`env_write_then_vload`, `env_write_read_not_envWrong`), while a
+  response misreporting the byte it wrote has no step
+  (`env_write_misread_no_step`);
 * pointer subtraction is the distance from the second operand to the
   first (`ptrDiff_dist`);
+* milestone 9's dynamic allocations and a return with a nonempty `first`
+  have no flat step (`dyn_alloc_stuck`, `ret_first_stuck`), and its
+  dynamic pointer operations step to `.wrong` (`dyn_ptr_wrong`), until
+  milestone 9's PR 4a;
 * the snapshot at a return to the environment (`SnapAt`) agrees with
   the memory outside the free stack `[stackLo, sp)` and the reserved
   bytes: `snapAt_rejects_sp`, `snapAt_rejects_below_lo`; inside them
@@ -133,7 +169,16 @@ theorem flt_abi_bits :
 
 /-! ### A program -/
 
-def slot0 : SlotDecl := { id := 0, size := 4, align := 4, volatile := [] }
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
+def slot0 : SlotDecl := { id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }
 
 def fSym : C.Sym := ⟨none, "f"⟩
 def gSym : C.Sym := ⟨none, "g"⟩
@@ -198,6 +243,7 @@ def FL1 : FlatLayout where
     else none
   stackLo := 0x10000
   top := 0x20000
+  vols := []
 
 /-- The stack is mapped (all zero); nothing else is. -/
 def m1 : FMem := fun a => if 0x10000 ≤ a ∧ a < 0x20000 then some 0 else none
@@ -215,7 +261,7 @@ theorem frameMem_refl (lo hi : Nat) (m : FMem) : FrameMem lo hi m m := fun _ => 
 /-- The environment calls `f`, which stores 42 into its slot (at frame
 base `0x20000`, slot offset 12), loads it back and returns it. -/
 theorem slot_roundtrip : ∃ m, Star (flatLTS [unit1] FL1) (flatInit FL1 m1)
-    [.callIn 0x1000 [] [] 0 0, .retOut (some (.mk 32 42)) m] (.wait [] m 0x20000 []) := by
+    [.callIn 0x1000 [] [] 0x10000 0x20000, .retOut (some (.mk 32 42)) m] (.wait [] m 0x20000 []) := by
   apply Exists.intro
   refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl (envResp_nil _ _ _ _)
     rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
@@ -252,12 +298,13 @@ def FLK : FlatLayout where
   frame s := if s = ⟨none, "k"⟩ then some frame32 else none
   stackLo := 0x10000
   top := 0x20000
+  vols := []
 
 /-- The environment calls `k` with a noncanonical NaN of class SSE; `k`
 binds it to its parameter slot, loads it back and returns it: the same
 SSE bits come out (`ofAbi`, `bindParams`, the load, `FVal.abi`). -/
 theorem flt_param_roundtrip : ∃ m, Star (flatLTS [unitK] FLK) (flatInit FLK m1)
-    [.callIn 0x1000 [.sse 32 sNaN32] [] 0 0, .retOut (some (.sse 32 sNaN32)) m] (.wait [] m 0x20000 []) := by
+    [.callIn 0x1000 [.sse 32 sNaN32] [] 0x10000 0x20000, .retOut (some (.sse 32 sNaN32)) m] (.wait [] m 0x20000 []) := by
   apply Exists.intro
   refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl
     ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩
@@ -296,14 +343,17 @@ def FLC : FlatLayout where
   frame s := if s = ⟨none, "c"⟩ then some { size := 16, slotOff := fun _ => none } else none
   stackLo := 0x10000
   top := 0x20000
+  vols := []
 
 /-- An outbound call with an INTEGER and an SSE argument, in order and of
 their classes (`.mk 64 5`, then the signalling NaN's bits as `.sse 64`),
-and an SSE result that the caller keeps in its temporary and returns:
+and an SSE result that the caller keeps in its temporary and returns (a
+capped raw-semantics fixture: its 16-byte frame puts the return address
+in the argument window, outside `FrameLayout.WF.out`):
 the environment's `.sse 64` bits come back out unchanged (`FVal.abi`,
 `ofAbiRet`, `setDst`). -/
 theorem flt_ext_call_roundtrip : ∃ m, Star (flatLTS [unitC] FLC) (flatInit FLC m1)
-    [.callIn 0x1000 [] [] 0 0, .extCall "e2" [.mk 64 5, .sse 64 0x7FF4000000000001] 0,
+    [.callIn 0x1000 [] [] 0x10000 0x20000, .extCall "e2" [.mk 64 5, .sse 64 0x7FF4000000000001] 0x20000,
       .extRet (some (.sse 64 0x7FF8000000000042)) [], .retOut (some (.sse 64 0x7FF8000000000042)) m]
     (.wait [] m 0x20000 []) := by
   apply Exists.intro
@@ -319,6 +369,12 @@ theorem flt_ext_call_roundtrip : ∃ m, Star (flatLTS [unitC] FLC) (flatInit FLC
 
 /-- The activation of `g` at frame base `0x20000`. -/
 def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, []⟩
+
+/-- `g`'s activation with a 128-byte outgoing area below its slot and
+return address, as a frame of a function that calls out: the pending
+call's argument window `[0x1FF60, 0x1FFE8)` leaves the return address
+`0x1FFF8` reserved. -/
+def gActP : FAct := { gAct with fl := { size := 0x98, slotOff := fun s => if s = 0 then some 12 else none } }
 
 /-- A conversion between the formats keeps a quiet NaN's payload as far
 as it fits, as `cvtss2sd` and `cvtsd2ss` do: `float` payload `0x123`
@@ -359,25 +415,25 @@ theorem store_retaddr_wrong : Star (flatLTS [unit1] FL1)
     (.run gAct [.op (.ptrAdd ⟨1⟩ (.slot 0) (.const 4) 1 none),
       .op (.store (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 0) 1), .free [0]] (.ret none) [] m1) [] .wrong := by
   refine Star.silent (.instr rfl) ?_
-  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl) (.refl _)
+  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl) (.refl _)
 
 /-- A load from an unmapped address is undefined. -/
 theorem load_unmapped_wrong : Star (flatLTS [unit1] FL1)
     (.run gAct [.op (.ptrAdd ⟨1⟩ .null (.const 0x100) 1 none), .op (.load (ti 2) (.temp ⟨1⟩) 4 .plain)] (.ret none) [] m1)
     [] .wrong := by
   refine Star.silent (.instr rfl) ?_
-  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl) (.refl _)
+  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl) (.refl _)
 
 /-- A call in with the stack pointer 16 bytes above the stack's bottom
 cannot hold `f`'s 32-byte frame: the probe faults. -/
-theorem callIn_low_faults : (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [] 0 0)) .fault :=
+theorem callIn_low_faults : (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [] 0x10000 0x10010)) .fault :=
   .callInFault (sp' := 0x10010) notInternal_nil rfl (envResp_nil _ _ _ _) rfl
     ⟨by decide, by decide, by decide⟩ rfl (by decide)
 
 /-- At a wait state during a call from `g`, the environment reads `g`'s
 return address: a contract violation. -/
 theorem env_read_reserved_bad :
-    (flatLTS [unit1] FL1).step (.wait [.pending gAct none none "e" [] (.ret none)] m1 gAct.sp [])
+    (flatLTS [unit1] FL1).step (.wait [.pending gActP none none "e" [] (.ret none)] m1 gActP.sp [])
       (some (.extRet none [.read (0x20000 - 8) 0])) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
@@ -387,7 +443,7 @@ theorem env_read_reserved_bad :
 reserved byte is a contract violation, and one with permitted operations
 halts. -/
 theorem exit_read_reserved_bad :
-    (flatLTS [unit1] FL1).step (.wait [.pending gAct none none "e" [] (.ret none)] m1 gAct.sp [])
+    (flatLTS [unit1] FL1).step (.wait [.pending gActP none none "e" [] (.ret none)] m1 gActP.sp [])
       (some (.exit 0 [.read (0x20000 - 8) 0])) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
@@ -404,15 +460,17 @@ theorem exit_output_halts :
   .exit ⟨m1, m1, scribble_refl _ _ _, .output (.input .nil), scribble_refl _ _ _⟩
 
 theorem output_read_reserved_bad :
-    (flatLTS [unit1] FL1).step (.wait [.pending gAct none none "e" [] (.ret none)] m1 gAct.sp [])
+    (flatLTS [unit1] FL1).step (.wait [.pending gActP none none "e" [] (.ret none)] m1 gActP.sp [])
       (some (.extRet none [.output 1 65, .read (0x20000 - 8) 0])) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
     exact ⟨_, _, _, _, _, _, _, rfl, trivial, Or.inl ⟨m1, scribble_refl _ _ _, .output (.readBad (by decide))⟩⟩)
 
-/-- An allocation by the environment over the stack is a violation. -/
+/-- An allocation by the environment over the 16 bytes below the stack
+(the guard's top) is a violation (one in the free stack is a stack
+buffer it announces, `env_alloc_free_stack_ok`). -/
 theorem env_alloc_stack_bad :
-    (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [.alloc 0x18000 16] 0 0)) .envWrong :=
+    (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [.alloc 0xFFF0 16] 0x10000 0x20000)) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
     exact ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inl ⟨m1, scribble_refl _ _ _, .allocBad ⟨0, by decide, Or.inl (by decide)⟩⟩⟩)
@@ -425,20 +483,21 @@ permitted operations; with operations that are neither permitted nor
 rejected (a read of `0xFFF0`, just below the stack and so not private,
 which holds 0, seeing 1) the response is impossible: no violation. -/
 theorem callIn_unknown_bad :
-    (flatLTS [unit1] FL1).step (flatInit FL1 m2) (some (.callIn 0x3000 [] [] 0 0)) .envWrong :=
+    (flatLTS [unit1] FL1).step (flatInit FL1 m2) (some (.callIn 0x3000 [] [] 0x10000 0x20000)) .envWrong :=
   .envWrong ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inr (Or.inl ⟨m2, envResp_nil _ _ _ _, rfl⟩)⟩
 
 theorem callIn_unknown_impossible :
-    ¬ (flatLTS [unit1] FL1).step (flatInit FL1 m2) (some (.callIn 0x3000 [] [.read 0xFFF0 1] 0 0)) .envWrong := by
+    ¬ (flatLTS [unit1] FL1).step (flatInit FL1 m2) (some (.callIn 0x3000 [] [.read 0xFFF0 1] 0x10000 0x20000)) .envWrong := by
   intro h
   cases h with
   | envWrong hw =>
-    have hm : ∀ m₁, Scribble (FL1.Private (symsOf [unit1]) []) (below FL1.stackLo FL1.top) m2 m₁ → m₁ 0xFFF0 = some 0 :=
-      fun m₁ he => ((he 0xFFF0).2 (by simp [below, FL1]) (fun hp => hp.2.1 (by simp [FL1]))).trans (by simp [m2])
+    have hm : ∀ m₁, Scribble (FL1.Private (symsOf [unit1]) []) (EnvFree FL1.stackLo FL1.top FL1.top (pendSps []) []) m2 m₁ →
+        m₁ 0xFFF0 = some 0 :=
+      fun m₁ he => ((he 0xFFF0).2 (by simp [EnvFree, below, FL1, inWindows, pendSps]) (fun hp => hp.2.1 (by simp [FL1]))).trans (by simp [m2])
     obtain ⟨-, -, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩⟩ := hw
     · cases hb with
       | readBad h => rcases h with h | h
-                     · simp [stackReserved] at h
+                     · simp [envReserved, stackReserved] at h
                      · rw [hm mh he] at h; cases h
       | read _ h => rw [hm mh he] at h; cases h
     · cases ho with
@@ -455,20 +514,32 @@ theorem env_alloc_heap_ok : EnvResp [unit1] FL1 [] 0x20000 m2 [] [.alloc 0x8000 
     rcases this with h | h | h <;> cases h <;>
       simp [FL1, symOfRef, fFun, gFun, hFun, fSym, gSym, hSym] at ha <;> omega
 
+/-- An allocation in the free stack is a stack buffer the environment
+announces. -/
+theorem env_alloc_free_stack_ok : EnvResp [unit1] FL1 [] 0x20000 m1 [] [.alloc 0x18000 16] m1 := by
+  refine ⟨m1, m1, scribble_refl _ _ _, .alloc (fun i hi => ⟨?_, by simp [m1]; omega⟩) .nil, scribble_refl _ _ _⟩
+  rintro (⟨-, h1⟩ | ⟨u, g, y, a, hg, hy, -⟩ | ⟨u, f, hf, ha⟩)
+  · simp [FL1] at h1; omega
+  · rcases u with _ | u <;> simp at hg; subst hg; simp [unit1] at hy
+  · have : (u, f) = (0, fFun) ∨ (u, f) = (0, gFun) ∨ (u, f) = (0, hFun) := by
+      simpa [funcsOf, unit1, List.zipIdx] using hf
+    rcases this with h | h | h <;> cases h <;>
+      simp [FL1, symOfRef, fFun, gFun, hFun, fSym, gSym, hSym] at ha <;> omega
+
 /-! ### Operations during a pending external call, and calls by address -/
 
 /-- During `g`'s call of `e` the environment may make operations and
 keep control (`envStep`): the call stays pending ... -/
-def gPend : List FFrame := [.pending gAct none none "e" [] (.ret none)]
+def gPend : List FFrame := [.pending gActP none none "e" [] (.ret none)]
 
 theorem envStep_output :
-    (flatLTS [unit1] FL1).step (.wait gPend m1 gAct.sp []) (some (.envStep [.output 1 65])) (.wait gPend m1 gAct.sp []) :=
+    (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.output 1 65])) (.wait gPend m1 gActP.sp []) :=
   .envStep ⟨m1, m1, scribble_refl _ _ _, .output .nil, scribble_refl _ _ _⟩
 
 /-- ... with the allocations its operations record ... -/
 theorem envStep_alloc_heap :
-    (flatLTS [unit1] FL1).step (.wait gPend m2 gAct.sp []) (some (.envStep [.alloc 0x8000 16]))
-      (.wait gPend m2 gAct.sp [(0x8000, 0x8010)]) := by
+    (flatLTS [unit1] FL1).step (.wait gPend m2 gActP.sp []) (some (.envStep [.alloc 0x8000 16]))
+      (.wait gPend m2 gActP.sp [(0x8000, 0x8010)]) := by
   refine .envStep ⟨m2, m2, scribble_refl _ _ _,
     .alloc (fun i hi => ⟨?_, by simp [m2]; omega⟩) .nil, scribble_refl _ _ _⟩
   rintro (⟨h1, -⟩ | ⟨u, g, y, a, hg, hy, -⟩ | ⟨u, f, hf, ha⟩)
@@ -481,7 +552,7 @@ theorem envStep_alloc_heap :
 
 /-- ... an impermissible operation there breaks the contract ... -/
 theorem envStep_read_reserved_bad :
-    (flatLTS [unit1] FL1).step (.wait gPend m1 gAct.sp []) (some (.envStep [.read (0x20000 - 8) 0])) .envWrong :=
+    (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read (0x20000 - 8) 0])) .envWrong :=
   .envWrong ⟨_, _, _, _, _, _, _, rfl, ⟨m1, scribble_refl _ _ _, .readBad (by decide)⟩⟩
 
 /-- ... and without a pending external call there is no `envStep`. -/
@@ -493,7 +564,7 @@ theorem envStep_needs_pending (s : FState) : ¬ (flatLTS [unit1] FL1).step (flat
 /-- The environment calls by address: at the address of the external `e`,
 which no unit defines, the call in is a contract violation. -/
 theorem callIn_decl_addr_bad :
-    (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1030 [] [] 0 0)) .envWrong :=
+    (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1030 [] [] 0x10000 0x20000)) .envWrong :=
   .envWrong ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inr (Or.inl ⟨m1, envResp_nil _ _ _ _, rfl⟩)⟩
 
 /-- `h`'s activation at frame base `0x20000`. -/
@@ -508,9 +579,11 @@ theorem internal_call_base : ∃ m', (flatLTS [unit1] FL1).step (.run hAct hBody
 
 /-- `h`'s call of the external `e` with argument 7 is the event
 `extCall "e" [7 as 32 bits]`, and the environment then has control at
-`h`'s stack pointer. -/
+`h`'s stack pointer (a capped raw-semantics fixture: its 16-byte frame
+puts the return address in the argument window, outside
+`FrameLayout.WF.out`). -/
 theorem ext_call_event : (flatLTS [unit1] FL1).step (.run hAct [hCallE] hTerm [] m1)
-    (some (.extCall "e" [.mk 32 7] 0))
+    (some (.extCall "e" [.mk 32 7] 0x20000))
     (.wait [.pending hAct (some ⟨.cint, ti 1⟩) (some .cint) "e" [] hTerm] m1 (0x20000 - 16) []) :=
   .call (.external (s := ⟨none, "e"⟩) (vs := [⟨.cint, 7⟩]) rfl rfl rfl (by intro ds hds d hd _; simp [unit1] at hds; subst hds; simp at hd; subst hd; rfl) rfl)
 
@@ -530,6 +603,7 @@ def FL2 : FlatLayout where
   frame s := if s = fSym then some frame32 else none
   stackLo := 0x10000
   top := 0x20000
+  vols := []
 
 /-- The stack and the object `k` are mapped. -/
 def m3 : FMem := fun a => if 0x8000 ≤ a ∧ a < 0x20000 then some 0 else none
@@ -539,18 +613,18 @@ its bytes are mapped. -/
 theorem store_readonly_wrong : Star (flatLTS [unit2] FL2)
     (.run gAct [.op (.store (Expr.sym ⟨"k", false⟩) (Expr.const (w := .b32) (s := true) 1) 4)] (.ret none) [] m3)
     [] .wrong :=
-  Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl) (.refl _)
+  Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl) (.refl _)
 
 /-- The environment writing `k` breaks its contract. -/
 theorem env_write_readonly_bad :
-    (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn 0x1000 [] [.write 0x9000 1] 0 0)) .envWrong :=
+    (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn 0x1000 [] [.write 0x9000 1] 0x10000 0x20000)) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
     exact ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inl ⟨m3, scribble_refl _ _ _, .writeBad (Or.inr (Or.inl (by decide)))⟩⟩)
 
 /-- The environment reading unmapped memory breaks its contract. -/
 theorem env_read_unmapped_bad :
-    (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn 0x1000 [] [.read 0x100 0] 0 0)) .envWrong :=
+    (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn 0x1000 [] [.read 0x100 0] 0x10000 0x20000)) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
     exact ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inl ⟨m3, scribble_refl _ _ _, .readBad (Or.inr (by decide))⟩⟩)
@@ -577,6 +651,7 @@ def FLW : FlatLayout where
   frame s := if s = gSym then some frame16 else none
   stackLo := 0x10000
   top := 0x20000
+  vols := []
 
 /-- `g`'s activation with the address `x` in temporary 1 and the
 environment's live allocations `h`, about to store a byte there. -/
@@ -600,15 +675,514 @@ theorem store_heap_ok :
   ⟨_, .instr rfl, nofun⟩
 
 /-- ... and nothing else: not the padding after a read-only object, nor
-mapped foreign bytes, nor a symbol of the units an allocation of the
-environment covers. -/
+mapped foreign bytes, nor the read-only `k` when an allocation of the
+environment covers it (the heap arm of `writableB` grants nothing in a
+symbol's extent; a writable declared object such as `y` would stay
+writable through its own arm). -/
 theorem store_padding_wrong : (flatLTS [unitW] FLW).step (stW 0x9004 []) none .wrong :=
-  .instrWrong (fun _ _ _ _ h => by cases h) rfl
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl
 theorem store_foreign_wrong : (flatLTS [unitW] FLW).step (stW 0x8000 []) none .wrong :=
-  .instrWrong (fun _ _ _ _ h => by cases h) rfl
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl
 theorem store_heap_over_rodata_wrong :
     (flatLTS [unitW] FLW).step (stW 0x9000 [(0x9000, 0x9010)]) none .wrong :=
-  .instrWrong (fun _ _ _ _ h => by cases h) rfl
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl
+
+/-! ### Volatile accesses (volatile part (c), `FAct.vinstr`) -/
+
+def vstoreIt : Inst := .op (.vstore (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 7) 1)
+def vloadIt : Inst := .op (.vload (t := .int .b8 false) ⟨2⟩ (Expr.temp ⟨1⟩) 1 .plain)
+
+def vstW (i : Inst) (x : BitVec 64) (m : FMem := m3) : FState := .run (wAct x []) [i] (.ret none) [] m
+
+/-- `m3` with the byte 5 at `0x9013`. -/
+def mV5 : FMem := fun a => if a = 0x9013 then some 5 else m3 a
+
+/-- The memory and the destination byte of a running state. -/
+def memAt (s : FState) (a : Nat) : Option (BitVec 8) :=
+  match s with | .run _ _ _ _ m => m a | _ => none
+def dstAt (s : FState) : Option (BitVec 8) :=
+  match s with | .run fa _ _ _ _ => some (fa.temps.get (⟨2⟩ : Temp (.int .b8 false))) | _ => none
+def dst32At (s : FState) : Option (BitVec 32) :=
+  match s with | .run fa _ _ _ _ => some (fa.temps.get (⟨2⟩ : Temp (.int .b32 false))) | _ => none
+/-- The address temporary 1 of a running state. -/
+def adrAt (s : FState) : Option (BitVec 64) :=
+  match s with | .run fa _ _ _ _ => some (fa.temps.get (⟨1⟩ : Temp .ptr)) | _ => none
+
+/-- A volatile store is `store`'s, with an event of its address and the
+bits written, and it writes them; a volatile load is `load`'s, with an
+event of its address and the bits read, and it sets its destination to
+them. -/
+theorem vstore_event : ∃ s, (flatLTS [unitW] FLW).step (vstW vstoreIt 0x9013) (some (.vol true 0x9013 (.mk 8 7))) s ∧
+    memAt s 0x9013 = some 7 ∧ memAt s 0x9012 = some 0 ∧ memAt s 0x9014 = some 0 ∧ adrAt s = some 0x9013 :=
+  ⟨_, .vol rfl rfl, rfl, rfl, rfl, rfl⟩
+theorem vload_event : ∃ s, (flatLTS [unitW] FLW).step (vstW vloadIt 0x9013 mV5) (some (.vol false 0x9013 (.mk 8 5))) s ∧
+    dstAt s = some 5 ∧ memAt s 0x9013 = some 5 ∧ adrAt s = some 0x9013 :=
+  ⟨_, .vol rfl rfl, rfl, rfl, rfl⟩
+
+/-- A defined volatile access has no silent step to `.wrong` (neither
+`instrWrong`, which excludes it, nor `volWrong`). -/
+theorem vstore_not_wrong : ¬ (flatLTS [unitW] FLW).step (vstW vstoreIt 0x9013) none .wrong := by
+  intro h
+  cases h with
+  | instrWrong _ hv _ => cases hv
+  | volWrong _ hf => exact absurd hf (Option.ne_none_iff_isSome.2 rfl)
+theorem vload_not_wrong : ¬ (flatLTS [unitW] FLW).step (vstW vloadIt 0x9013 mV5) none .wrong := by
+  intro h
+  cases h with
+  | instrWrong _ hv _ => cases hv
+  | volWrong _ hf => exact absurd hf (Option.ne_none_iff_isSome.2 rfl)
+
+/-- Where `store` and `load` are undefined, so are they: a volatile store
+to the read-only `k`, a volatile load of unmapped bytes, a 4-byte store
+into `w` from its last byte (past it, into padding); neither is
+`instr`'s (`FAct.instr` has none). A 4-byte store at `w` itself is
+defined. -/
+theorem vstore_readonly_wrong : (flatLTS [unitW] FLW).step (vstW vstoreIt 0x9000) none .wrong :=
+  .volWrong rfl rfl
+theorem vload_unmapped_wrong : (flatLTS [unitW] FLW).step (vstW vloadIt 0x100) none .wrong :=
+  .volWrong rfl rfl
+
+def vstore4It : Inst := .op (.vstore (Expr.temp ⟨1⟩) (Expr.const (w := .b32) (s := false) 0x12345678) 1)
+
+theorem vstore4_past_wrong : (flatLTS [unitW] FLW).step (vstW vstore4It 0x9013) none .wrong :=
+  .volWrong rfl rfl
+/-- ... and writes all four bytes, little-endian. -/
+theorem vstore4_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vstore4It 0x9010)
+      (some (.vol true 0x9010 (.mk 32 0x12345678))) s ∧
+    (memAt s 0x9010, memAt s 0x9011, memAt s 0x9012, memAt s 0x9013) = (some 0x78, some 0x56, some 0x34, some 0x12) :=
+  ⟨_, .vol rfl rfl, rfl⟩
+
+/-- A 4-byte volatile load whose second byte is unmapped is undefined. -/
+def mV6 : FMem := fun a => if a = 0x9011 then none else m3 a
+def vload4It : Inst := .op (.vload (t := .int .b32 false) ⟨2⟩ (Expr.temp ⟨1⟩) 1 .plain)
+theorem vload4_partly_unmapped_wrong : (flatLTS [unitW] FLW).step (vstW vload4It 0x9010 mV6) none .wrong :=
+  .volWrong rfl rfl
+
+/-- Neither may touch the frame's reserved bytes: `g`'s slot is
+`[0x1fff4, 0x1fff8)` of its frame `[0x1fff0, 0x20000)`, so a 4-byte access
+from `0x1fff6` reaches its reserved `0x1fff8`; one at `0x1fff4` is
+defined. -/
+theorem vload4_reserved_wrong : (flatLTS [unitW] FLW).step (vstW vload4It 0x1fff6) none .wrong :=
+  .volWrong rfl rfl
+theorem vstore4_reserved_wrong : (flatLTS [unitW] FLW).step (vstW vstore4It 0x1fff6) none .wrong :=
+  .volWrong rfl rfl
+theorem vload4_slot_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vload4It 0x1fff4) (some (.vol false 0x1fff4 (.mk 32 0))) s :=
+  ⟨_, .vol rfl rfl⟩
+
+/-- Nor a suspended caller's: with `g` suspended and the access made by
+an activation below it (frame base `0x1ff00`), the same span reaches
+`g`'s reserved `0x1fff8`. -/
+def vstWS (i : Inst) (x : BitVec 64) : FState :=
+  .run { wAct x [] with base := 0x1ff00 } [i] (.ret none) [.internal gAct none [] (.ret none)] m3
+theorem vload4_caller_reserved_wrong : (flatLTS [unitW] FLW).step (vstWS vload4It 0x1fff6) none .wrong :=
+  .volWrong rfl rfl
+theorem vstore4_caller_reserved_wrong : (flatLTS [unitW] FLW).step (vstWS vstore4It 0x1fff6) none .wrong :=
+  .volWrong rfl rfl
+
+/-- A wide load reads its bytes little-endian into its destination. -/
+def mV7 : FMem := fun a =>
+  if a = 0x9010 then some 1 else if a = 0x9011 then some 2 else if a = 0x9012 then some 3
+  else if a = 0x9013 then some 4 else m3 a
+theorem vload4_bytes : ∃ s, (flatLTS [unitW] FLW).step (vstW vload4It 0x9010 mV7)
+      (some (.vol false 0x9010 (.mk 32 0x04030201))) s ∧ dst32At s = some 0x04030201 :=
+  ⟨_, .vol rfl rfl, rfl⟩
+
+/-- A binary64 access's event carries all 64 bits as `.mk 64` (as
+`C.VolAbi.f64`, not the call ABI's `.sse`): its load reads eight bytes,
+little-endian, into its destination, and its store writes them. -/
+def vloadF64It : Inst := .op (.vload (t := .flt .f64) ⟨3⟩ (Expr.temp ⟨1⟩) 8 .plain)
+def vstoreF64It : Inst := .op (.vstore (Expr.temp ⟨1⟩) (Expr.fconst (f := .f64) 0x8877665544332211) 8)
+/-- `m3` with the bytes `0x11`, `0x22`, ..., `0x88` from `0x18000`. -/
+def mV8 : FMem := fun a =>
+  if 0x18000 ≤ a ∧ a < 0x18008 then some (BitVec.ofNat 8 ((a - 0x18000 + 1) * 0x11)) else m3 a
+def dstF64At (s : FState) : Option (BitVec 64) :=
+  match s with | .run fa _ _ _ _ => some (fa.temps.get (⟨3⟩ : Temp (.flt .f64))) | _ => none
+theorem vloadF64_bytes : ∃ s, (flatLTS [unitW] FLW).step (vstW vloadF64It 0x18000 mV8)
+      (some (.vol false 0x18000 (.mk 64 0x8877665544332211))) s ∧ dstF64At s = some 0x8877665544332211 :=
+  ⟨_, .vol rfl rfl, rfl⟩
+theorem vstoreF64_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vstoreF64It 0x18000)
+      (some (.vol true 0x18000 (.mk 64 0x8877665544332211))) s ∧
+    [0x18000, 0x18001, 0x18002, 0x18003, 0x18004, 0x18005, 0x18006, 0x18007].map (memAt s) =
+      [some 0x11, some 0x22, some 0x33, some 0x44, some 0x55, some 0x66, some 0x77, some 0x88] :=
+  ⟨_, .vol rfl rfl, rfl⟩
+
+/-- A volatile load may read a read-only byte (of `k`, mapped, `0x9000`;
+only a store needs it writable) ... -/
+def mV9 : FMem := fun a => if a = 0x9000 then some 9 else m3 a
+theorem vload_readonly_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vloadIt 0x9000 mV9)
+      (some (.vol false 0x9000 (.mk 8 9))) s ∧ dstAt s = some 9 :=
+  ⟨_, .vol rfl rfl, rfl⟩
+
+/-- ... and a volatile store may write every byte a store may: a declared
+object's (`y`, `0x9020`) and an environment's live allocation's (the heap,
+`0x8000`). -/
+def vstWH (i : Inst) (x : BitVec 64) (h : Heap) : FState := .run (wAct x h) [i] (.ret none) [] m3
+theorem vstore_declared_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vstoreIt 0x9020)
+      (some (.vol true 0x9020 (.mk 8 7))) s ∧ memAt s 0x9020 = some 7 :=
+  ⟨_, .vol rfl rfl, rfl⟩
+theorem vstore_heap_ok : ∃ s, (flatLTS [unitW] FLW).step (vstWH vstoreIt 0x8000 [(0x8000, 0x8010)])
+      (some (.vol true 0x8000 (.mk 8 7))) s ∧ memAt s 0x8000 = some 7 :=
+  ⟨_, .vol rfl rfl, rfl⟩
+/-- Without the allocation, the same store is undefined (foreign bytes). -/
+theorem vstore_foreign_wrong : (flatLTS [unitW] FLW).step (vstWH vstoreIt 0x8000 []) none .wrong :=
+  .volWrong rfl rfl
+
+/-- A wide store into `w` with an unmapped byte inside it is undefined. -/
+theorem vstore4_partly_unmapped_wrong : (flatLTS [unitW] FLW).step (vstW vstore4It 0x9010 mV6) none .wrong :=
+  .volWrong rfl rfl
+
+/-- An access whose address has no value (a symbol no unit or layout
+defines) is undefined. -/
+def vloadSymIt : Inst := .op (.vload (t := .int .b8 false) ⟨2⟩ (Expr.sym ⟨"nope", false⟩) 1 .plain)
+def vstoreSymIt : Inst := .op (.vstore (Expr.sym ⟨"nope", false⟩) (Expr.const (w := .b8) (s := false) 7) 1)
+theorem vload_sym_wrong : (flatLTS [unitW] FLW).step (vstW vloadSymIt 0x9013) none .wrong :=
+  .volWrong rfl rfl
+theorem vstore_sym_wrong : (flatLTS [unitW] FLW).step (vstW vstoreSymIt 0x9013) none .wrong :=
+  .volWrong rfl rfl
+
+/-- A volatile store whose value has none (a division by zero, C17
+6.5.5p5) is undefined, at a writable address. -/
+def vstoreDivIt : Inst := .op (.vstore (Expr.temp ⟨1⟩)
+  (Expr.bin .div (Expr.const (w := .b8) (s := false) 1) (Expr.const 0)) 1)
+theorem vstore_div_wrong : (flatLTS [unitW] FLW).step (vstW vstoreDivIt 0x9013) none .wrong :=
+  .volWrong rfl rfl
+theorem vstore_not_instr : (wAct 0x9013 []).instr FLW (fun _ => false) (fun _ => false) m3
+    (.vstore (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 7) 1) = none := rfl
+theorem vload_not_instr : (wAct 0x9013 []).instr FLW (fun _ => false) (fun _ => false) mV5
+    (.vload (t := .int .b8 false) ⟨2⟩ (Expr.temp ⟨1⟩) 1 .plain) = none := rfl
+
+/-! ### Ordinary accesses to volatile bytes (volatile part (c), `ordReserved`)
+
+The writable `v` (8 bytes at `0x9030`), just past it the writable `u`
+(4 bytes at `0x9038`), the writable `z` and `y8` (8 bytes each, at
+`0x9040` and `0x9048`) and the read-only `ro` (4 bytes at `0x9050`),
+over `mC` (each byte of `[0x9030, 0x9060)` distinct: its address's low
+byte), under the layouts: `FLV`, whose volatile ranges
+`FlatLayout.vols` make `v`'s upper half `[0x9034, 0x9038)` volatile;
+`FLV2`, which also makes `u`'s upper half `[0x903A, 0x903C)` volatile (a
+second, disjoint range, with the mapped gap `[0x9038, 0x903A)` between
+them); `FLV3`, which makes `y8`'s lower half `[0x9048, 0x904C)` volatile;
+`FLVR`, which makes `ro` volatile; and `FLV0`, the same with none. An
+ordinary access (`FAct.instr`, `ordReserved`) may not touch a volatile
+byte; a volatile one (`FAct.vinstr`, `accReserved`) may, and is checked
+for everything else as before. Each wrong case below is defined under
+`FLV0` and has the silent step to `.wrong` and no other (`OnlyWrong`);
+each defined one has its step and no other, with its effect checked
+(`OnlyStep`). -/
+
+def vGlobal : Lc.Global := { name := ⟨"v", false⟩, size := 8, align := 8, readOnly := false, init := some #[] }
+def uGlobal : Lc.Global := { name := ⟨"u", false⟩, size := 4, align := 4, readOnly := false, init := some #[] }
+def zGlobal : Lc.Global := { name := ⟨"z", false⟩, size := 8, align := 8, readOnly := false, init := some #[] }
+def y8Global : Lc.Global := { name := ⟨"y8", false⟩, size := 8, align := 8, readOnly := false, init := some #[] }
+def roGlobal : Lc.Global := { name := ⟨"ro", false⟩, size := 4, align := 4, readOnly := true, init := some #[] }
+
+def unitV : Cfg.Unit := { unitW with globals := [vGlobal, uGlobal, zGlobal, y8Global, roGlobal] }
+
+def FLV0 : FlatLayout := { FLW with symAddr := fun s => if s = ⟨none, "v"⟩ then some 0x9030 else if s = ⟨none, "u"⟩ then some 0x9038 else if s = ⟨none, "z"⟩ then some 0x9040 else if s = ⟨none, "y8"⟩ then some 0x9048 else if s = ⟨none, "ro"⟩ then some 0x9050 else if s = gSym then some 0x1010 else none }
+
+def FLV : FlatLayout := { FLV0 with vols := [(0x9034, 0x9038)] }
+
+def FLV2 : FlatLayout := { FLV0 with vols := [(0x9034, 0x9038), (0x903A, 0x903C)] }
+
+def FLV3 : FlatLayout := { FLV0 with vols := [(0x9048, 0x904C)] }
+
+def FLVR : FlatLayout := { FLV0 with vols := [(0x9050, 0x9054)] }
+
+/-- `m3` with each byte of `[0x9030, 0x9060)` its address's low byte. -/
+def mC : FMem := fun a => if 0x9030 ≤ a ∧ a < 0x9060 then some (BitVec.ofNat 8 a) else m3 a
+
+def vsC (i : Inst) (x : BitVec 64) : FState := vstW i x mC
+
+def load1It : Inst := .op (.load (t := .int .b8 false) ⟨2⟩ (Expr.temp ⟨1⟩) 1 .plain)
+def load4It : Inst := .op (.load (t := .int .b32 false) ⟨2⟩ (Expr.temp ⟨1⟩) 4 .plain)
+def load8It : Inst := .op (.load (t := .int .b64 false) ⟨2⟩ (Expr.temp ⟨1⟩) 8 .plain)
+def store4It : Inst := .op (.store (Expr.temp ⟨1⟩) (Expr.const (w := .b32) (s := false) 0x12345678) 4)
+
+/-- The memory of a running state. -/
+def memOfS (s : FState) : Option FMem :=
+  match s with | .run _ _ _ _ m => some m | _ => none
+
+/-- Under `FL`, `s` steps silently to `.wrong`, and has no other step. -/
+def OnlyWrong (FL : FlatLayout) (s : FState) : Prop :=
+  (flatLTS [unitV] FL).step s none .wrong ∧ ∀ l s', (flatLTS [unitV] FL).step s l s' → l = none ∧ s' = .wrong
+
+/-- Under `FL`, `s` has a step labelled `l`, not to `.wrong`, to a state
+with `Q`, and every step of `s` is that one. -/
+def OnlyStep (FL : FlatLayout) (s : FState) (l : Option C.Event) (Q : FState → Prop) : Prop :=
+  ∃ s', (flatLTS [unitV] FL).step s l s' ∧ s' ≠ .wrong ∧ Q s' ∧
+    ∀ l' s'', (flatLTS [unitV] FL).step s l' s'' → l' = l ∧ s'' = s'
+
+/-- Each case of a step of an instruction, given the step it must be. -/
+macro "flat_inv" : tactic =>
+  `(tactic| first | exact ⟨rfl, rfl⟩ | (rename_i _ h; cases h; exact ⟨rfl, rfl⟩) | (rename_i h; cases h; exact ⟨rfl, rfl⟩) | (rename_i h; cases h; done) | (rename_i h _; cases h; done))
+
+/-- The 4-byte load of `v`'s lower half, outside the volatile range, has
+its one step, reading `0x30, ..., 0x33` ... -/
+theorem ord_load4_low_only_step : OnlyStep FLV (vsC load4It 0x9030) none (fun s => dst32At s = some 0x33323130) :=
+  ⟨_, .instr rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩
+/-- ... but the same load widened to 8 bytes reaches the volatile upper
+half and goes wrong, though defined with no volatile range. -/
+theorem ord_load8_low_only_wrong : OnlyWrong FLV (vsC load8It 0x9030) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem ord_load8_low_ok_novol : ∃ s, (flatLTS [unitV] FLV0).step (vsC load8It 0x9030) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+
+/-- An ordinary load or store of the upper half goes wrong, a one-byte
+load at `lo` itself included ... -/
+theorem ord_load1_lo_only_wrong : OnlyWrong FLV (vsC load1It 0x9034) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem ord_load4_high_only_wrong : OnlyWrong FLV (vsC load4It 0x9034) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem ord_store4_high_only_wrong : OnlyWrong FLV (vsC store4It 0x9034) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+/-- ... though each is defined with no volatile range ... -/
+theorem ord_load1_lo_ok_novol : ∃ s, (flatLTS [unitV] FLV0).step (vsC load1It 0x9034) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+theorem ord_load4_high_ok_novol : ∃ s, (flatLTS [unitV] FLV0).step (vsC load4It 0x9034) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+theorem ord_store4_high_ok_novol : ∃ s, (flatLTS [unitV] FLV0).step (vsC store4It 0x9034) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+/-- ... and the ordinary store of the lower half is defined. -/
+theorem ord_store4_low_only_step :
+    OnlyStep FLV (vsC store4It 0x9030) none (fun s => memAt s 0x9030 = some 0x78 ∧ memAt s 0x9033 = some 0x12) :=
+  ⟨_, .instr rfl, nofun, ⟨rfl, rfl⟩, fun l s h => by cases h <;> flat_inv⟩
+
+/-- The range's boundaries: a store from below `lo` that crosses it
+(`[0x9032, 0x9036)`) goes wrong (defined with no volatile range), while
+the byte at `hi` (`u`'s first, `0x9038`) is not volatile: an ordinary
+load and store of it are defined. -/
+theorem ord_store4_cross_lo_only_wrong : OnlyWrong FLV (vsC store4It 0x9032) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem ord_store4_cross_lo_ok_novol : ∃ s, (flatLTS [unitV] FLV0).step (vsC store4It 0x9032) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+theorem ord_hi_byte_only_step : OnlyStep FLV (vsC load1It 0x9038) none (fun s => dstAt s = some 0x38) ∧
+    OnlyStep FLV (vsC storeIt 0x9038) none (fun s => memAt s 0x9038 = some 1) :=
+  ⟨⟨_, .instr rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩,
+    ⟨_, .instr rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩⟩
+
+/-- Under `FLV2` both ranges are checked: a one-byte load at the first's
+`lo` (`0x9034`) and at the second's (`0x903A`) go wrong (the latter steps
+under `FLV`, which lacks the range), while one in the gap, `0x9039`,
+steps, reading `0x39`. -/
+theorem ord_first_range_only_wrong : OnlyWrong FLV2 (vsC load1It 0x9034) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem ord_second_range_only_wrong : OnlyWrong FLV2 (vsC load1It 0x903A) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem ord_second_range_ok_first_only : ∃ s, (flatLTS [unitV] FLV).step (vsC load1It 0x903A) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+theorem ord_gap_only_step : OnlyStep FLV2 (vsC load1It 0x9039) none (fun s => dstAt s = some 0x39) :=
+  ⟨_, .instr rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩
+
+/-- Computing a volatile byte's address is no access: a pointer-valued
+`set` of `0x9034` is defined under `FLV`, with the address. -/
+def setPtrIt : Inst := .op (.set (⟨3⟩ : Temp .ptr) (Expr.temp ⟨1⟩))
+def ptr3At (s : FState) : Option (BitVec 64) :=
+  match s with | .run fa _ _ _ _ => some (fa.temps.get (⟨3⟩ : Temp .ptr)) | _ => none
+theorem set_vol_addr_only_step : OnlyStep FLV (vsC setPtrIt 0x9034) none (fun s => ptr3At s = some 0x9034) :=
+  ⟨_, .instr rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩
+
+/-- A copy's source and destination are both ordinary accesses, in its
+byte-at-a-time tail (4 bytes), in its 8-byte loop (8 bytes), and in a
+12-byte copy that runs both and hits the range only in its tail: each
+copy below from the volatile range into a nonvolatile object, or from a
+nonvolatile object into it, goes wrong (defined with no volatile range)
+... -/
+def copyFromIt : Inst := .op (.copy (Expr.sym ⟨"u", false⟩) (Expr.temp ⟨1⟩) 4)
+def copyToIt : Inst := .op (.copy (Expr.temp ⟨1⟩) (Expr.sym ⟨"u", false⟩) 4)
+def copy8FromIt : Inst := .op (.copy (Expr.sym ⟨"z", false⟩) (Expr.temp ⟨1⟩) 8)
+def copy8ToIt : Inst := .op (.copy (Expr.temp ⟨1⟩) (Expr.sym ⟨"z", false⟩) 8)
+/-- `v` and `u` (12 bytes from `0x9030`) from `z` and `y8`'s first half,
+and the reverse. -/
+def copy12FromIt : Inst := .op (.copy (Expr.sym ⟨"v", false⟩) (Expr.sym ⟨"z", false⟩) 12)
+def copy12ToIt : Inst := .op (.copy (Expr.sym ⟨"z", false⟩) (Expr.sym ⟨"v", false⟩) 12)
+
+theorem copy_src_vol_only_wrong : OnlyWrong FLV (vsC copyFromIt 0x9034) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem copy_dst_vol_only_wrong : OnlyWrong FLV (vsC copyToIt 0x9034) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem copy8_src_vol_only_wrong : OnlyWrong FLV (vsC copy8FromIt 0x9030) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem copy8_dst_vol_only_wrong : OnlyWrong FLV (vsC copy8ToIt 0x9030) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+/-- Under `FLV3` (`[0x9048, 0x904C)`, the last 4 of `z`-and-`y8`'s 12
+bytes), the 12-byte copy out of them and the one into them. -/
+theorem copy12_src_tail_only_wrong : OnlyWrong FLV3 (vsC copy12FromIt 0) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem copy12_dst_tail_only_wrong : OnlyWrong FLV3 (vsC copy12ToIt 0) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem copy_vol_ok_novol : (∃ s, (flatLTS [unitV] FLV0).step (vsC copyFromIt 0x9034) none s ∧ s ≠ .wrong) ∧
+    (∃ s, (flatLTS [unitV] FLV0).step (vsC copyToIt 0x9034) none s ∧ s ≠ .wrong) ∧
+    (∃ s, (flatLTS [unitV] FLV0).step (vsC copy8FromIt 0x9030) none s ∧ s ≠ .wrong) ∧
+    (∃ s, (flatLTS [unitV] FLV0).step (vsC copy8ToIt 0x9030) none s ∧ s ≠ .wrong) ∧
+    (∃ s, (flatLTS [unitV] FLV0).step (vsC copy12FromIt 0) none s ∧ s ≠ .wrong) ∧
+    ∃ s, (flatLTS [unitV] FLV0).step (vsC copy12ToIt 0) none s ∧ s ≠ .wrong :=
+  ⟨⟨_, .instr rfl, nofun⟩, ⟨_, .instr rfl, nofun⟩, ⟨_, .instr rfl, nofun⟩, ⟨_, .instr rfl, nofun⟩,
+    ⟨_, .instr rfl, nofun⟩, ⟨_, .instr rfl, nofun⟩⟩
+
+/-- ... while the same copies between nonvolatile bytes are defined, and
+copy the source's bytes: `v`'s lower half into `u` and back, `y8` into
+`z` and back, and a 12-byte copy under `FLV` (whose range it does not
+touch) of `[0x9050, 0x905C)` into `z` and `y8`'s first half. -/
+def copy12CtlIt : Inst := .op (.copy (Expr.sym ⟨"z", false⟩) (Expr.temp ⟨1⟩) 12)
+
+theorem copy_low_only_step : OnlyStep FLV (vsC copyFromIt 0x9030) none
+      (fun s => memAt s 0x9038 = some 0x30 ∧ memAt s 0x903B = some 0x33 ∧ memAt s 0x9030 = some 0x30) ∧
+    OnlyStep FLV (vsC copyToIt 0x9030) none (fun s => memAt s 0x9030 = some 0x38 ∧ memAt s 0x9033 = some 0x3B) :=
+  ⟨⟨_, .instr rfl, nofun, ⟨rfl, rfl, rfl⟩, fun l s h => by cases h <;> flat_inv⟩,
+    ⟨_, .instr rfl, nofun, ⟨rfl, rfl⟩, fun l s h => by cases h <;> flat_inv⟩⟩
+theorem copy8_nonvol_only_step : OnlyStep FLV (vsC copy8FromIt 0x9048) none
+      (fun s => memAt s 0x9040 = some 0x48 ∧ memAt s 0x9047 = some 0x4F) ∧
+    OnlyStep FLV (vsC copy8ToIt 0x9048) none (fun s => memAt s 0x9048 = some 0x40 ∧ memAt s 0x904F = some 0x47) :=
+  ⟨⟨_, .instr rfl, nofun, ⟨rfl, rfl⟩, fun l s h => by cases h <;> flat_inv⟩,
+    ⟨_, .instr rfl, nofun, ⟨rfl, rfl⟩, fun l s h => by cases h <;> flat_inv⟩⟩
+theorem copy12_nonvol_only_step : OnlyStep FLV (vsC copy12CtlIt 0x9050) none
+    (fun s => memAt s 0x9040 = some 0x50 ∧ memAt s 0x9047 = some 0x57 ∧ memAt s 0x9048 = some 0x58 ∧
+      memAt s 0x904B = some 0x5B ∧ memAt s 0x904C = some 0x4C) :=
+  ⟨_, .instr rfl, nofun, ⟨rfl, rfl, rfl, rfl, rfl⟩, fun l s h => by cases h <;> flat_inv⟩
+
+/-- A copy of no bytes accesses none: with its operands pointing into the
+volatile range it is defined and leaves the memory as it was; but its
+operands are still evaluated, so one whose source or destination is a
+symbol no unit or layout defines goes wrong. -/
+def copy0It : Inst := .op (.copy (Expr.temp ⟨1⟩) (Expr.temp ⟨1⟩) 0)
+def copy0SrcIt : Inst := .op (.copy (Expr.temp ⟨1⟩) (Expr.sym ⟨"nope", false⟩) 0)
+def copy0DstIt : Inst := .op (.copy (Expr.sym ⟨"nope", false⟩) (Expr.temp ⟨1⟩) 0)
+
+theorem copy0_vol_only_step : OnlyStep FLV (vsC copy0It 0x9034) none (fun s => memOfS s = some mC) :=
+  ⟨_, .instr rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem copy0_src_unresolved_only_wrong : OnlyWrong FLV (vsC copy0SrcIt 0x9034) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem copy0_dst_unresolved_only_wrong : OnlyWrong FLV (vsC copy0DstIt 0x9034) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+
+/-- `.init` is checked as a store (`FAct.instr`; the block rule defines
+it only on a slot, so this is the instruction alone): a 4-byte `init` of
+the volatile upper half is undefined under `FLV`, and defined under
+`FLV0`; one of the lower half is defined under `FLV`. -/
+def initAt (FL : FlatLayout) (x : BitVec 64) : Bool :=
+  ((wAct x []).instr FL (ordReserved FL (wAct x []) []) (fun y => !writableB [unitV] FL [] y) m3
+    (.init (Expr.temp ⟨1⟩) (Expr.const (w := .b32) (s := false) 0x12345678) 4)).isSome
+
+theorem init_vol : initAt FLV 0x9034 = false ∧ initAt FLV0 0x9034 = true ∧ initAt FLV 0x9030 = true := by decide
+
+/-- The volatile load and store of the upper half step, with their
+events, loading `0x34, ..., 0x37` or writing the stored bytes, and only
+so. -/
+theorem vload4_high_only_step :
+    OnlyStep FLV (vsC vload4It 0x9034) (some (.vol false 0x9034 (.mk 32 0x37363534))) (fun s => dst32At s = some 0x37363534) :=
+  ⟨_, .vol rfl rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem vstore4_high_only_step :
+    OnlyStep FLV (vsC vstore4It 0x9034) (some (.vol true 0x9034 (.mk 32 0x12345678)))
+      (fun s => memAt s 0x9034 = some 0x78 ∧ memAt s 0x9037 = some 0x12 ∧ memAt s 0x9038 = some 0x38) :=
+  ⟨_, .vol rfl rfl, nofun, ⟨rfl, rfl, rfl⟩, fun l s h => by cases h <;> flat_inv⟩
+
+/-- Volatility and writability are independent. With a range present, a
+volatile load and store of unmarked writable bytes (`v`'s lower half)
+are defined; a volatile load of marked read-only bytes (`ro` under
+`FLVR`) is defined, and a volatile store to them goes wrong (they are
+not writable). -/
+theorem vol_unmarked_only_step :
+    OnlyStep FLV (vsC vload4It 0x9030) (some (.vol false 0x9030 (.mk 32 0x33323130))) (fun s => dst32At s = some 0x33323130) ∧
+      OnlyStep FLV (vsC vstore4It 0x9030) (some (.vol true 0x9030 (.mk 32 0x12345678))) (fun s => memAt s 0x9030 = some 0x78) :=
+  ⟨⟨_, .vol rfl rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩,
+    ⟨_, .vol rfl rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩⟩
+theorem vload_ro_marked_only_step :
+    OnlyStep FLVR (vsC vload4It 0x9050) (some (.vol false 0x9050 (.mk 32 0x53525150))) (fun s => dst32At s = some 0x53525150) :=
+  ⟨_, .vol rfl rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem vstore_ro_marked_only_wrong : OnlyWrong FLVR (vsC vstore4It 0x9050) :=
+  ⟨.volWrong rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+
+/-- The environment may write and read a volatile byte while it has
+control: a return from the (synthetic) pending call to `e` in `g`'s
+activation whose operations write `0xAB` to `0x9034` and then read
+`0xAB` back is accepted (the environment's operations are not the units'
+accesses, and `FlatLayout.vols` does not restrict them) and is no
+violation; the resumed volatile load of that byte reads `0xAB`, and has
+no other step. A response that writes `0xAB` and claims to read `0xAC`
+there is neither accepted nor a violation: no return step at all. -/
+def pendStk : List FFrame := [.pending (wAct 0x9034 []) none none "e" [vloadIt] (.ret none)]
+def pendVol : FState := .wait pendStk m3 (wAct 0x9034 []).sp []
+
+theorem writeBytes_one {m m' : FMem} {a : Nat} {v : BitVec 8} (h : writeBytes m a [v] = some m') : m' a = some v := by
+  unfold writeBytes at h
+  split at h
+  · cases h; simp
+  · cases h
+
+/-- Every memory the environment may scribble from `m3` at `pendVol`
+keeps `v`'s byte `0x9034` (it is a symbol's, not private). -/
+theorem pendVol_keeps {m₁ : FMem}
+    (h : Scribble (FLV.Private (symsOf [unitV]) []) (EnvFree FLV.stackLo FLV.top (wAct 0x9034 []).sp (pendSps pendStk) [])
+      m3 m₁) : m₁ 0x9034 = some 0 :=
+  ((h 0x9034).2 (by decide)
+    (fun hp => hp.2.2.1 ⟨⟨none, "v"⟩, 8, 0x9030, by simp [symsOf, unitSymSizes, unitV, unitW, vGlobal, symOfRef], rfl,
+      by omega, by omega⟩)).trans rfl
+
+theorem env_write_then_vload :
+    ∃ s, (flatLTS [unitV] FLV).step pendVol (some (.extRet none [.write 0x9034 0xAB, .read 0x9034 0xAB])) s ∧
+      OnlyStep FLV s (some (.vol false 0x9034 (.mk 8 0xAB))) (fun s => dstAt s = some 0xAB) :=
+  ⟨_, .extRet ⟨_, _, scribble_refl _ _ _, .write (by decide) (by decide) rfl (.read (by decide) rfl .nil),
+      scribble_refl _ _ _⟩ rfl rfl,
+    _, .vol rfl rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩
+
+theorem env_write_read_not_envWrong :
+    ¬ (flatLTS [unitV] FLV).step pendVol (some (.extRet none [.write 0x9034 0xAB, .read 0x9034 0xAB])) .envWrong := by
+  intro h
+  cases h with
+  | envWrong hw =>
+    obtain ⟨_, _, _, _, _, _, _, hstk, -, hw⟩ := hw
+    cases hstk
+    rcases hw with ⟨m₁, hsc, hb⟩ | ⟨_, -, hr⟩
+    · have hm := pendVol_keeps hsc
+      cases hb with
+      | writeBad h =>
+        rcases h with h | h | h
+        · exact absurd h (by decide)
+        · exact absurd h (by decide)
+        · rw [hm] at h; cases h
+      | write _ _ hw hb =>
+        have h1 := writeBytes_one hw
+        cases hb with
+        | readBad h =>
+          rcases h with h | h
+          · exact absurd h (by decide)
+          · rw [h1] at h; cases h
+        | read _ _ hb => cases hb
+    · cases hr
+
+theorem env_write_misread_no_step (s : FState) :
+    ¬ (flatLTS [unitV] FLV).step pendVol (some (.extRet none [.write 0x9034 0xAB, .read 0x9034 0xAC])) s := by
+  intro h
+  cases h with
+  | extRet he _ _ =>
+    obtain ⟨m₁, m₂, -, ho, -⟩ := he
+    cases ho with
+    | write _ _ hw ho =>
+      cases ho with
+      | read _ hv _ => rw [writeBytes_one hw] at hv; cases hv
+  | envWrong hw =>
+    obtain ⟨_, _, _, _, _, _, _, hstk, -, hw⟩ := hw
+    cases hstk
+    rcases hw with ⟨m₁, hsc, hb⟩ | ⟨_, ⟨m₁, m₂, -, ho, -⟩, -⟩
+    · have hm := pendVol_keeps hsc
+      cases hb with
+      | writeBad h =>
+        rcases h with h | h | h
+        · exact absurd h (by decide)
+        · exact absurd h (by decide)
+        · rw [hm] at h; cases h
+      | write _ _ hw hb =>
+        have h1 := writeBytes_one hw
+        cases hb with
+        | readBad h =>
+          rcases h with h | h
+          · exact absurd h (by decide)
+          · rw [h1] at h; cases h
+        | read _ hv _ => rw [h1] at hv; cases hv
+    · cases ho with
+      | write _ _ hw ho =>
+        cases ho with
+        | read _ hv _ => rw [writeBytes_one hw] at hv; cases hv
 
 /-- Pointer subtraction `p - q` with `p` at `0x100` and `q` null, in
 elements of 4 bytes, is `0x40`: the distance from `q` to `p` (C11
@@ -627,7 +1201,8 @@ def m4 : FMem := fun a => if a = 0x100 then some 5 else m1 a
 /-- The environment may map and change a byte private to it. -/
 theorem env_scribble_private_ok : EnvResp [unit1] FL1 [] 0x20000 m1 [] [] m4 := by
   refine ⟨m4, m4, fun a => ⟨fun h => ?_, fun _ hp => ?_⟩, .nil, scribble_refl _ _ _⟩
-  · have : a ≠ 0x100 := by simp only [below, FL1] at h; omega
+  · have : a ≠ 0x100 := by
+      simp [EnvFree, below, FL1, inWindows, pendSps, inHeap] at h; omega
     simp [m4, this]
   · by_cases ha : a = 0x100
     · subst ha
@@ -682,10 +1257,12 @@ def snap8 : C.Snapshot := fun x => if x = 0x8000 then some 1 else m1 x
 /-- **The snapshot is checked against the environment's free-stack
 bound** (`callerSp`), not the call in's frame: the return admits a
 disagreement at `0x19000`. -/
-theorem snapAt_19 : SnapAt FL1 [] 0x20000 m1 snap19 := by
+theorem snapAt_19 : SnapAt FL1 [] 0x20000 [] m1 snap19 := by
   intro x _ hfs
   by_cases hx : x = 0x19000
-  · subst hx; exact absurd ⟨by decide, by decide⟩ hfs
+  · subst hx
+    exact absurd (⟨.inl (show below _ _ _ from ⟨by decide, by decide⟩), rfl⟩ :
+      EnvFree FL1.stackLo FL1.top 0x20000 (pendSps []) [] 0x19000) hfs
   · simp [snap19, hx]
 
 theorem ret_bound_free :
@@ -726,32 +1303,78 @@ theorem flat_trap {gs : List Cfg.Unit} {FL : FlatLayout} {a : FAct} {stk : List 
 
 /-! ### The snapshot at a return (`SnapAt`, #36's snapshot part) -/
 
-/-- A disagreement exactly at `sp`, outside the reserved bytes, is no
-snapshot: the free stack is `[stackLo, sp)`. -/
-theorem snapAt_rejects_sp (FL : FlatLayout) (stk : List FFrame) (sp : Nat) (m : FMem) (s : C.Snapshot)
-    (hr : stackReserved stk sp = false) (hne : s sp ≠ m sp) : ¬ SnapAt FL stk sp m s :=
-  fun h => hne (h sp hr (by omega))
+/-- A disagreement exactly at `sp`, outside the reserved bytes and the
+argument windows, is no snapshot: the free stack is `[stackLo, sp)`. -/
+theorem snapAt_rejects_sp (FL : FlatLayout) (stk : List FFrame) (sp : Nat) (h : Heap) (m : FMem) (s : C.Snapshot)
+    (hr : stackReserved stk sp = false) (hw : inWindows FL.top (pendSps stk) sp = false) (hne : s sp ≠ m sp) :
+    ¬ SnapAt FL stk sp h m s :=
+  fun hs => hne (hs sp (by simp [hr]) (by simp [EnvFree, hw]))
 
 /-- Nor is one at a byte below the stack's low end (not free stack,
 though below `sp`). -/
-theorem snapAt_rejects_below_lo (FL : FlatLayout) (stk : List FFrame) (sp x : Nat) (m : FMem) (s : C.Snapshot)
-    (hx : x < FL.stackLo) (hr : stackReserved stk x = false) (hne : s x ≠ m x) : ¬ SnapAt FL stk sp m s :=
-  fun h => hne (h x hr (by omega))
+theorem snapAt_rejects_below_lo (FL : FlatLayout) (stk : List FFrame) (sp x : Nat) (h : Heap) (m : FMem) (s : C.Snapshot)
+    (hx : x < FL.stackLo) (hr : stackReserved stk x = false) (hw : inWindows FL.top (pendSps stk) x = false)
+    (hne : s x ≠ m x) : ¬ SnapAt FL stk sp h m s :=
+  fun hs => hne (hs x (by simp [hr]) (by simp [EnvFree, hw]; omega))
 
-/-- A disagreement just below `sp`, in the free stack, is allowed. -/
-theorem snapAt_free_any (FL : FlatLayout) (stk : List FFrame) (sp : Nat) (m : FMem) (v : Option (BitVec 8))
-    (hlo : FL.stackLo < sp) : SnapAt FL stk sp m (fun y => if y = sp - 1 then v else m y) := by
+/-- A disagreement just below `sp`, in the free stack outside the live
+allocations, is allowed. -/
+theorem snapAt_free_any (FL : FlatLayout) (stk : List FFrame) (sp : Nat) (h : Heap) (m : FMem) (v : Option (BitVec 8))
+    (hlo : FL.stackLo < sp) (hh : inHeap h (sp - 1) = false) :
+    SnapAt FL stk sp h m (fun y => if y = sp - 1 then v else m y) := by
   intro x _ hfs
   by_cases hx : x = sp - 1
-  · exact absurd ⟨by omega, by omega⟩ hfs
+  · subst hx
+    exact absurd (⟨.inl (show below _ _ _ from ⟨by omega, by omega⟩), hh⟩ :
+      EnvFree FL.stackLo FL.top sp (pendSps stk) h (sp - 1)) hfs
   · simp [hx]
 
-/-- So is one at a reserved byte of a suspended frame. -/
-theorem snapAt_reserved_any (FL : FlatLayout) (stk : List FFrame) (sp x₀ : Nat) (m : FMem) (v : Option (BitVec 8))
-    (hx : stackReserved stk x₀ = true) : SnapAt FL stk sp m (fun y => if y = x₀ then v else m y) := by
+/-- So is one at a reserved byte of a suspended frame, outside the
+argument windows. -/
+theorem snapAt_reserved_any (FL : FlatLayout) (stk : List FFrame) (sp x₀ : Nat) (h : Heap) (m : FMem) (v : Option (BitVec 8))
+    (hx : stackReserved stk x₀ = true) (hw : inWindows FL.top (pendSps stk) x₀ = false) :
+    SnapAt FL stk sp h m (fun y => if y = x₀ then v else m y) := by
   intro x hr _
   by_cases h : x = x₀
-  · subst h; rw [hx] at hr; cases hr
+  · subst h; simp [hx, hw] at hr
   · simp [h]
+
+/-! ### Milestone 9's dynamic forms (interim)
+
+Until milestone 9's PR 4a, the flat machine has no step at a dynamic
+allocation (`dynAlloc`, `alloca`) or at a return with a nonempty
+`first`: those states are stuck. A dynamic pointer operation has a step,
+to `.wrong` (`FAct.instr` gives it none). -/
+
+theorem dyn_alloc_stuck (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (s : SlotId) (n : Expr .size)
+    (x : Temp .ptr) (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) (l : Option C.Event) (t' : FState) :
+    ¬ FStep gs FL (.run a (.dynAlloc s n :: b) t stk m) l t' ∧ ¬ FStep gs FL (.run a (.alloca x n :: b) t stk m) l t' :=
+  ⟨fun h => (by cases h), fun h => (by cases h)⟩
+
+theorem ret_first_stuck (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (v : Option AExpr) (s : SlotId)
+    (first : List SlotId) (stk : List FFrame) (m : FMem) (l : Option C.Event) (t' : FState) :
+    ¬ FStep gs FL (.run a [] (.ret v (s :: first)) stk m) l t' := fun h => by cases h
+
+theorem dyn_ptr_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p q : Expr .ptr) (k : Expr .cint)
+    (st : Expr .size) (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) :
+    FStep gs FL (.run a (.op (.ptrAddDyn ⟨0⟩ p k false st) :: b) t stk m) none .wrong ∧
+      FStep gs FL (.run a (.op (.ptrDiffDyn ⟨0⟩ p q st) :: b) t stk m) none .wrong :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl⟩
+
+/-! ### Atomic operations (interim, docs/design/ATOMICS.md)
+
+Until PR A2, an atomic operation has a flat step, to `.wrong`
+(`FAct.instr` gives it none), and `Bridge.ProgOk.static` excludes it
+(`StaticInst`; `Proof.Select.OkTests.atomic_not_progOk`). -/
+
+theorem atomic_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p : Expr .ptr) (v : Expr .cint)
+    (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) :
+    FStep gs FL (.run a (.op (.aload (t := .cint) ⟨0⟩ p 4 .seqCst false) :: b) t stk m) none .wrong ∧
+      FStep gs FL (.run a (.op (.astore p v 4 .release) :: b) t stk m) none .wrong ∧
+      FStep gs FL (.run a (.op (.armw .add ⟨0⟩ p v 4 .relaxed false) :: b) t stk m) none .wrong ∧
+      FStep gs FL (.run a (.op (.afence .seqCst) :: b) t stk m) none .wrong :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl,
+    .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl⟩
+
 
 end VerifiedCC.Bridge.FlatTests

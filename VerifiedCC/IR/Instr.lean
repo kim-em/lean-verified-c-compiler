@@ -18,7 +18,8 @@ Every case of each instruction maps to one rule of the C semantics
 (docs/C-SEMANTICS.md): `load`/`store` to `Mem.Load`/`Mem.Store` (an
 access at its alignment), `ptrAdd` to `Mem.PtrAdd`, `ptrCmp` to
 `Mem.PtrEq`/`Mem.SameObj`, `ptrToInt` to `Mem.PtrToInt` (exposure),
-`intToPtr` to `Mem.IntToPtr` (TS 6010), `ptrTruth` to `truth`, `copy` to
+`intToPtr` to `Mem.IntToPtr` (TS 6010), `ptrAddDyn` and `ptrDiffDyn`
+to `Red.vmPtrAdd` and `Red.vmPtrDiff`, `aload`, `astore`, `armw` and `afence` to `AtomicStep` (an atomic read at `aChunk`, C's chunk of the object), `ptrTruth` to `truth`, `copy` to
 `Red.memcpy`, `call` to
 `CallStep` (internal or external, decided by the callee's block, as in
 the C semantics, so that linking makes calls internal without changing
@@ -39,6 +40,16 @@ inductive Callee where
 /-- The floating arithmetic operators (C11 6.5.5, 6.5.6). -/
 inductive FBin where
   | add | sub | mul | div
+  deriving DecidableEq, Repr
+
+/-- The operation of an atomic read-modify-write on the object's value
+(docs/design/ATOMICS.md; docs/design/CONCURRENCY.md 7.1): `xchg`
+installs the operand (C17 7.17.7.3, on any of the IR types: an integer or a pointer); the others combine
+the old integer value with the operand at the object's width, wrapping
+(the locked `add`, `sub`, `and`, `or`, `xor` and `xadd` of 7.1's
+table). -/
+inductive ARmwOp where
+  | xchg | add | sub | and | or | xor
   deriving DecidableEq, Repr
 
 inductive Instr where
@@ -96,7 +107,63 @@ inductive Instr where
   /-- `x := (f') a`, a conversion between the floating formats (C11
   6.3.1.5; `C.FltConv`): any result the C view permits. -/
   | fconv {f f' : C.FFmt} (x : Temp (.flt f')) (a : Expr (.flt f))
+  -- Volatile part (c) (milestone 4, docs/TARGET-SEMANTICS.md, *Volatile
+  -- accesses*): a volatile access is its own instruction, with its event,
+  -- so that the correspondence of each volatile event to the instruction
+  -- that performs it is by construction (docs/design/COMPILER-ARCH.md).
+  /-- `x := *p` through a volatile lvalue (C17 5.1.2.3p6, 6.7.3p7;
+  `C.VolStep.load`): `load`'s read, which is also an event. -/
+  | vload {t : Sty} (x : Temp t) (p : Expr .ptr) (align : Nat) (kind : LoadKind)
+  /-- `*p := v` through a volatile lvalue (`C.VolStep.store`): `store`'s
+  write, which is also an event. -/
+  | vstore {t : Sty} (p : Expr .ptr) (v : Expr t) (align : Nat)
+  -- Milestone 9 (docs/design/VLA.md section 4.1): pointer arithmetic on a
+  -- pointer to a variable length array, whose element size is computed at
+  -- run time.
+  /-- `x := p ± k * stride` (C11 6.5.6p8; `C.Red.vmPtrAdd`): the index
+  `k` is the promoted integer with its own type and signedness, `sub`
+  the direction (`p - i`, `p -= i`, `--`), `stride` the element size in
+  bytes as a `size_t` value (wrapped or not). -/
+  | ptrAddDyn (x : Temp .ptr) (p : Expr .ptr) {w : Bits} {s : Bool} (k : Expr (.int w s)) (sub : Bool)
+      (stride : Expr .size)
+  /-- `x := (byte offset of p - byte offset of q) / stride` (C11 6.5.6p9;
+  `C.Red.vmPtrDiff`), with the element size `stride` computed at run
+  time. -/
+  | ptrDiffDyn (x : Temp .offset) (p q : Expr .ptr) (stride : Expr .size)
+  -- Milestone 9 (docs/design/ATOMICS.md): the atomic operations. Each
+  -- object access is indivisible, and the memory order chooses the
+  -- instructions (docs/design/CONCURRENCY.md 7.1); with one thread the
+  -- order changes nothing (`C.Mem.ALoad`, `C.Mem.AStore`, `C.Mem.ARmw`).
+  /-- `x := *p`, an atomic load at alignment `align` (`C.AtomicStep.load`);
+  `fn` for an object of a pointer-to-function type, whose bytes are read
+  at C's chunk of one (`C.Chunk.fnPtr`, as `LoadKind.fnPtr` reads them),
+  which the IR type `ptr` alone does not tell apart from a pointer to an
+  object. -/
+  | aload {t : Sty} (x : Temp t) (p : Expr .ptr) (align : Nat) (order : LeanCFrontend.Ast.MemOrder) (fn : Bool)
+  /-- `*p := v`, an atomic store (`C.AtomicStep.store`). -/
+  | astore {t : Sty} (p : Expr .ptr) (v : Expr t) (align : Nat) (order : LeanCFrontend.Ast.MemOrder)
+  /-- `x := *p; *p := op(x, v)` in one indivisible access, yielding the
+  old value (`C.AtomicStep.exchange`, and `C.AtomicStep.rmw` for the
+  operations whose new value the lowering reconstructs from it); `fn`
+  as for `aload`, for the read of the old value. -/
+  | armw {t : Sty} (op : ARmwOp) (x : Temp t) (p : Expr .ptr) (v : Expr t) (align : Nat)
+      (order : LeanCFrontend.Ast.MemOrder) (fn : Bool)
+  /-- `atomic_thread_fence(order)` (C17 7.17.4.1; `C.AtomicStep.fence`). -/
+  | afence (order : LeanCFrontend.Ast.MemOrder)
   deriving Repr
+
+/-- The instruction is an atomic operation, which selection refuses
+until docs/design/ATOMICS.md's PR A4. -/
+def Instr.isAtomic : Instr → Bool
+  | .aload .. | .astore .. | .armw .. | .afence _ => true
+  | _ => false
+
+/-- The instruction is one of milestone 9's dynamic forms (`ptrAddDyn`,
+`ptrDiffDyn`), which the flat semantics and selection refuse until
+milestone 9's PRs 4a and 5 (docs/design/VLA.md section 10). -/
+def Instr.isDyn : Instr → Bool
+  | .ptrAddDyn .. | .ptrDiffDyn .. => true
+  | _ => false
 
 /-- The offset by which `ptrAdd` commits an ambiguous pointer
 (`Mem.commitAdd`): the object's size `sz` for a member's address

@@ -118,7 +118,7 @@ def cLcs : List Lc.Unit := match [cUnit].mapM (lowerAt true) with | .ok u => u |
 theorem cUnit_ok : ([cUnit].mapM (lowerAt true)).isOk = true := by decide +kernel
 
 /-- The lowering without the floats slice refuses it. -/
-theorem cUnit_refused : (lower cUnit).isOk = false := by decide +kernel
+theorem cUnit_refused : (lowerAt false cUnit).isOk = false := by decide +kernel
 
 theorem cUnit_lowers : [cUnit].mapM (lowerAt true) = .ok cLcs := by
   have h := cUnit_ok
@@ -141,7 +141,7 @@ theorem cUnit_wf : (srcL [cUnit]).WF := by
   have hff : (srcL [cUnit]).funDecls ⟨none, "f"⟩ = [(0, cF)] := rfl
   have hfdg : (srcL [cUnit]).funDefs ⟨none, "g"⟩ = [] := rfl
   have hfdf : (srcL [cUnit]).funDefs ⟨none, "f"⟩ = [(0, cF, cBody)] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   case tlsNoRef =>
     intro u P hP g hg
     rcases u with _ | u <;> simp only [List.getElem?_cons_zero, List.getElem?_cons_succ,
@@ -191,7 +191,7 @@ little-endian bytes ending in `0x80`, the sign (`C.Mem.encode`); the
 lowering gives `x` slot 0 as binary64. This checks the binding relation,
 the chunk and the encoding, not the bytes of the resulting memory. -/
 example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true = .ok fn) {m m' : C.Mem} {σ' bs}
-    (h : BindParams fn.slots (fun _ => none) m fn.params [.f64 negZero64, .int 3] σ' m' bs) :
+    (h : BindParams fn.slots (fn.tables.declTy 0) (fun _ => none) m fn.params [.f64 negZero64, .int 3] σ' m' bs) :
     (∃ a', C.BindParams (srcL [cUnit]) (C.Act.start 0 cF cBody) m cBody.params.toList [.f64 negZero64, .int 3] a' m' bs ∧
       ActRAt true [cUnit] cLcs cUnit a' { Lc.Act.start 0 fn with slots := σ' } ∧ a'.body = cBody) ∧
     C.entryVal Target.x86_64_linux dblTy.ty dblTy.ty (.f64 negZero64) = .f64 negZero64 ∧
@@ -258,7 +258,7 @@ def dLcs : List Lc.Unit := match [dUnit].mapM (lowerAt true) with | .ok u => u |
 
 /-- The lowering at `true` accepts it and the lowering without the
 floats slice refuses it. -/
-theorem dUnit_lowers : [dUnit].mapM (lowerAt true) = .ok dLcs ∧ (lower dUnit).isOk = false := by
+theorem dUnit_lowers : [dUnit].mapM (lowerAt true) = .ok dLcs ∧ (lowerAt false dUnit).isOk = false := by
   have h : ([dUnit].mapM (lowerAt true)).isOk = true := by decide +kernel
   refine ⟨?_, by decide +kernel⟩
   unfold dLcs
@@ -305,11 +305,14 @@ example : ∃ q, cLcs = [q] ∧ Lc.Ok q := by
   rw [cUnit_lowers] at h
   exact ⟨q, Except.ok.inj h, hok⟩
 
-/-- At `false`, `total` is the theorem without the floats slice: its
-flag-indexed premises are `InSlice` and `Typed` (with `Bounds`, `Names`
-and `Scoped`), and its lowering is `lower`. -/
+/-- At `true`, `total` is the theorem of the compiler's pins (#692,
+S3b): its flag-indexed premises are `InSlice` and `Typed` (with `Bounds`,
+`Names` and `Scoped`), and its lowering is `lower` (`lowerAt_true`). -/
 example {p : Program} (h1 : Frontend.Slice.InSlice p) (h2 : Frontend.Bounds p) (hn : Frontend.Names p)
-    (h3 : Frontend.Typed p) (h4 : Proof.Progress.Scoped p) : ∃ q, lower p = .ok q ∧ Lc.Ok q :=
-  total (fl := false) h1 h2 hn h3 h4
+    (h3 : Frontend.Typed p) (h4 : Proof.Progress.Scoped p) : ∃ q, lower p = .ok q ∧ Lc.Ok q := by
+  rw [← lowerAt_true]; exact total (fl := true) h1 h2 hn h3 h4
+
+/-- The lowering, the compiler's, accepts the unit of the floats slice. -/
+theorem cUnit_lower : (lower cUnit).isOk = true := by decide +kernel
 
 end VerifiedCC.Proof.Lower.ClosedAtTests

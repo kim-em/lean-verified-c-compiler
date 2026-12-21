@@ -57,18 +57,11 @@
 # tests/tracker_test.py checks that every intake code in the Lean sources
 # has a rule without `also`, `match`, `quoted` or `type`.
 #
-# When a PR merges or a new one opens, update `prs` here.
+# When a PR merges or a new one opens, update `prs` here. The tracker
+# workflow warns of a listed PR that is no longer open
+# (scripts/tracker/stale_prs.py).
 
 # --- Intake PRs in flight ---------------------------------------------------
-
-[[unblocker]]
-id = "void-ptr"
-title = "Conversions to and from void * (and other pointer conversions)"
-order = 12
-plan = "milestones"
-milestone = "4 (language slices)"
-prs = []
-issues = []
 
 [[unblocker]]
 id = "provenance"
@@ -81,12 +74,12 @@ issues = [361]
 
 [[unblocker]]
 id = "floats"
-title = "Floating types (float, double) through the compiler"
+title = "Floating types beyond scalars: qualified ones, floating variadic arguments"
 order = 14
 plan = "milestones"
 milestone = "4 (floats)"
-prs = [216]
-issues = [692]
+prs = []
+issues = [692, 868, 870]
 
 # --- The rest of milestone 4 ------------------------------------------------
 
@@ -114,7 +107,7 @@ title = "Structures, unions and arrays as values, and their initialisers"
 order = 21
 plan = "milestones"
 milestone = "4 (structs and unions)"
-prs = [212, 220]
+prs = [709, 771]
 issues = []
 
 [[unblocker]]
@@ -123,12 +116,12 @@ title = "Function pointers (indirect calls, callbacks)"
 order = 21
 plan = "milestones"
 milestone = "4 (language slices)"
-prs = [712, 726]
+prs = [712, 752, 782]
 issues = [727]
 
 [[unblocker]]
 id = "functions"
-title = "Further function forms (_Noreturn, unprototyped functions)"
+title = "Further function forms (unprototyped functions and K&R definitions)"
 order = 22
 plan = "language-scope"
 milestone = "4 (language slices)"
@@ -150,7 +143,7 @@ title = "volatile"
 order = 24
 plan = "milestones"
 milestone = "4 (volatile)"
-prs = [162]
+prs = []
 issues = []
 
 [[unblocker]]
@@ -159,7 +152,7 @@ title = "The remaining builtins (object size, libc string builtins, __builtin_*)
 order = 25
 plan = "milestones"
 milestone = "4 (the builtins)"
-prs = [168]
+prs = []
 issues = []
 
 [[unblocker]]
@@ -168,7 +161,7 @@ title = "Enumerated types (objects of them and conversions from and to them)"
 order = 26
 plan = "milestones"
 milestone = "4 (language slices)"
-prs = [205, 219, 220]
+prs = []
 issues = []
 
 [[unblocker]]
@@ -177,7 +170,7 @@ title = "GNU attributes, linkage attributes and inline-only definitions"
 order = 27
 plan = "language-scope"
 milestone = "4 (language slices)"
-prs = [171]
+prs = []
 issues = []
 
 [[unblocker]]
@@ -245,7 +238,7 @@ title = "PIE and PIC (code models)"
 order = 40
 plan = "milestones"
 milestone = "6 (code models)"
-prs = [169, 187]
+prs = []
 issues = [245]
 
 [[unblocker]]
@@ -263,7 +256,7 @@ title = "VLAs and alloca"
 order = 50
 plan = "milestones"
 milestone = "9 (VLAs and alloca)"
-prs = [157]
+prs = []
 issues = [26]
 
 [[unblocker]]
@@ -290,7 +283,7 @@ title = "Atomics (_Atomic and the __atomic builtins)"
 order = 52
 plan = "milestones"
 milestone = "9 (atomics); 10 (concurrency)"
-prs = [165, 149]
+prs = [1010]
 issues = []
 
 [[unblocker]]
@@ -308,7 +301,7 @@ title = "float _Complex and double _Complex"
 order = 54
 plan = "milestones"
 milestone = "9 (complex numbers)"
-prs = [167]
+prs = []
 issues = []
 
 # --- Outside the plan -------------------------------------------------------
@@ -397,7 +390,7 @@ plan = ""
 milestone = ""
 prs = []
 issues = []
-no_demo = "a refusal no rule maps, or one without a code: a gap in this table or in lean-cc's diagnostics, not a construct; or an intake limit (bounds.*, slice.call, the pointer-subtraction bound) mapped here once no collected program reached it"
+no_demo = "a refusal no rule maps, or one without a code: a gap in this table or in lean-cc's diagnostics, not a construct; or an intake limit (bounds.*, slice.call, the pointer-subtraction bound) mapped here once no collected program reached it; or, since void-ptr was retired (#808 admitted the identity pointer casts, its last refusals), a 'void' type or a pointer conversion that no other rule claims"
 
 # --- Rules ------------------------------------------------------------------
 
@@ -479,6 +472,16 @@ code = "slice.function"
 match = "\\bhas a variadic definition\\b"
 unblocker = "varargs-defs"
 
+# A call without a prototype that is not a direct call of a static
+# definition of the unit, whose merged type has no prototype, with
+# matching parameters (Slice.unprotoCallOk; "a call without a prototype
+# of 'f', whose merged type has one" for the merged-prototype
+# restriction): the functions unblocker's remaining forms.
+[[rule]]
+code = "slice.call"
+match = "\\ba call without a prototype\\b"
+unblocker = "functions"
+
 # A call of a variadic function passing more than 22 arguments counted as
 # INTEGER (Slice.maxCallArgs; Slice.intCount counts every argument but a
 # floating scalar, an argument of a type outside the slice included) or
@@ -488,6 +491,15 @@ unblocker = "varargs-defs"
 [[rule]]
 code = "slice.call"
 unblocker = "unclassified"
+
+# main declared _Noreturn, a constraint violation (C17 6.7.4p4), and a
+# _Noreturn function whose assembler symbol is 'main' (an intake
+# restriction: closedInitA refuses such an entry), refused by
+# design (Slice.checkNoreturn), not further function forms.
+[[rule]]
+code = "slice.function"
+match = "forbids a function specifier on main|is _Noreturn and has the symbol 'main'"
+unblocker = "unsupported"
 
 [[rule]]
 code = "slice.function"
@@ -543,10 +555,12 @@ code = "slice.type"
 type = "\\b(float|double)\\b"
 unblocker = "floats"
 
+# A 'void' type no other rule claims: void-ptr's until it was retired
+# (#808), and no collected program has one.
 [[rule]]
 code = "slice.type"
 type = "\\bvoid\\b"
-unblocker = "void-ptr"
+unblocker = "unclassified"
 
 # The intake names an enumerated type 'an enumerated type'.
 [[rule]]
@@ -649,10 +663,13 @@ code = "slice.conv"
 type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
 unblocker = "floats"
 
+# A pointer conversion no typed rule above claims: void-ptr's until it
+# was retired (#808 admitted the identity pointer casts, its last
+# refusals), and no collected program has one.
 [[rule]]
 code = "slice.conv"
 match = "pointer"
-unblocker = "void-ptr"
+unblocker = "unclassified"
 
 [[rule]]
 code = "slice.conv"
@@ -813,8 +830,15 @@ unblocker = "aggregates"
 # effects (Slice.lean, checkInitOrder): lean-c-frontend gives the list
 # order (lean-c-frontend#166), GCC the layout order; waits for the
 # semantics to adopt GCC's order (decision 43; docs/COMPLETENESS.md). Also
-# a value after the first naming the object, which the frontend evaluates
-# before the stores (checkHoisted, lean-c-frontend 63fa194).
+# a value with a side effect or read naming the object beside a zero or
+# string step, and the self-use refusals: a value naming an object with a
+# structure or union in it that may read or modify an object
+# (compSelfUseAt?; an address that reads nothing, {1, &s.x}, is accepted)
+# and, in an array of scalars, any read of the object, a write other than
+# to subobjects earlier steps stored or later ones store a nonzero
+# constant into, and, after a write or a stored value naming the object,
+# a later value naming it that reads something (selfReadAt?), lifted as
+# docs/COMPLETENESS.md records.
 [[rule]]
 code = "slice.init-order"
 unblocker = "aggregates"
@@ -861,6 +885,12 @@ unblocker = "attributes"
 [[rule]]
 code = "slice.placement-attribute"
 unblocker = "attributes"
+
+# A noreturn that GCC ignores (Driver.NoreturnAttr): refused until the
+# frontend records only the effective promise.
+[[rule]]
+code = "slice.noreturn-attribute"
+unblocker = "frontend"
 
 [[rule]]
 code = "slice.align"
@@ -929,6 +959,16 @@ unblocker = "atomics"
 # (lean-c-frontend 521a0a90's VarRef.global name field).
 [[rule]]
 code = "slice.asm-shared"
+unblocker = "asm"
+
+# The driver's temporary refusal of every unit that uses
+# __builtin_constant_p and in which __asm__ labels give one symbol several
+# C names (driver.asm-shared-fold): the pinned
+# frontend can fold __builtin_constant_p of an expression comparing their
+# addresses to 1 (lean-c-frontend#382). A guard broader than the defect, lifted with
+# the frontend's fix.
+[[rule]]
+code = "driver.asm-shared-fold"
 unblocker = "asm"
 
 [[rule]]
@@ -1070,6 +1110,12 @@ unblocker = "atomics"
 code = "profile.vla"
 unblocker = "vla"
 
+# __builtin_alloca and its variants (lean-c-frontend#365), which the
+# driver's profile refuses until milestone 9.
+[[rule]]
+code = "profile.alloca"
+unblocker = "vla"
+
 [[rule]]
 code = "profile.thread-local"
 unblocker = "tls"
@@ -1122,6 +1168,15 @@ unblocker = "asm"
 [[rule]]
 code = "profile.annex-f"
 unblocker = "floats"
+
+# The stopgap of lean-c-frontend#347 (#361): a tag body in an atomic
+# builtin's operands, which the frontend elaborates out of source order,
+# or a tag body or named tag reference in __builtin_va_start's later
+# operands, which C23 discards with their declarations. The frontend's
+# fix removes it.
+[[rule]]
+code = "profile.nested-tag-body"
+unblocker = "frontend"
 
 [[rule]]
 code = "profile.*"

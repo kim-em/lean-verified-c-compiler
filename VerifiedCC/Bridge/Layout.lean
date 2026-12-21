@@ -37,10 +37,35 @@ B - size              the stack pointer during the body
 ```
 
 The bytes of the frame that are not slots (the return address, spill
-slots, saved registers, outgoing arguments in later slices) are the
-back end's own: the flat semantics treats them as reserved, so neither
-the units nor the environment may access them (the spike's
-`StackReserved`).
+slots, saved registers, the outgoing argument area) are the back end's
+own: the flat semantics treats them as reserved, so neither the units
+nor the environment may access them (`Cfg.FAct.reserved`,
+`Cfg.stackReserved`, `IR/Cfg/Flat.lean`; the spike's `StackReserved`),
+except in a pending call's argument window, which `Cfg.envReserved`
+opens to the environment and `Cfg.accReserved` to program accesses of
+the environment's buffers announced there.
+The outgoing argument area differs from the other reserved homes on
+the target. It
+is the frame's bottom (`Backend.X64.outArea` bytes), which the back end
+gives to a function that may call out or makes a direct call of more
+than six arguments (`Backend.X64.callsOut`), and it holds only the stack
+arguments of the call being made (a call's INTEGER arguments past the
+sixth, of a call of the units' own functions too). While a call out is
+pending the target lets the environment change, unlisted, the call's
+argument window above its return slot (`Target.Open.argWindow`, up to
+`Target.Open.envBound`), which is that area, outside the live recorded
+allocations (`Target.Open.FreeStack`; the target may record one there,
+and then, for an executable, the matching source announcement is the
+environment's violation under the statements' premise that
+`E.imageArea` covers `Open.footprint`, the whole stack included,
+`C.Mem.EnvBadOps.allocBad`; the stack term of a shared object's
+footprint keeps only the 16 bytes below the stack), so the compiled code keeps
+nothing there across a call out; `FrameLayout.WF.out` keeps the window
+free of slots for a function that may call out (`Cfg.Func.callsOut`),
+and the emission proof relates the target's permitted changes there,
+beyond the free stack below `sp`, to the source's share of the stack,
+the windows included (`Proof.Emit.envMirror_windows`,
+`Mx.EnvStack.windows`).
 
 Owner: lane C (types and `WF`); lane E produces values of these types.
 -/
@@ -69,6 +94,22 @@ structure FlatLayout where
   /-- The initial stack pointer, one past the highest stack byte
   (`Image.top`). -/
   top : Nat
+  /-- The bytes of the volatile parts of the units' objects of static
+  storage duration, as ranges `[lo, hi)` of flat addresses (volatile part
+  (c), c-1c-ii-b; the target's `Target.Open.volRangesOf`). That they are
+  bytes of static objects (not of functions, say) is the layout
+  producer's to supply: `WF.vols` asks only that each lies in some
+  symbol's extent, so outside the stack. An ordinary
+  access to one of them is undefined in the flat semantics and in `Mx`
+  (`Cfg.ordReserved`, `Mx.ordReserved`), a volatile store's memory
+  source in `Mx` included (`Mx.vexec`); the volatile access itself is
+  not. -/
+  vols : List (Nat × Nat)
+
+/-- The byte at `x` lies in one of the layout's volatile ranges
+(`FlatLayout.vols`). -/
+def FlatLayout.volB (FL : FlatLayout) (x : Nat) : Bool :=
+  FL.vols.any fun r => decide (r.1 ≤ x ∧ x < r.2)
 
 /-! ### Symbols of a list of `Cfg` units -/
 
@@ -110,12 +151,28 @@ def FlatLayout.Private (FL : FlatLayout) (syms : List (C.Sym × Nat)) (h : Flat.
 
 /-! ### Well-formedness -/
 
+/-- The function may call out of the units: it has an indirect call, or
+a direct call of a symbol of external linkage other than itself (the
+external-boundary cases of the back end's `Frame.callsOut`, which also
+gives the outgoing area to a direct call of more than six arguments; a
+call of another unit's function counts, as the unit cannot tell). -/
+def _root_.VerifiedCC.IR.Cfg.Func.callsOut (f : Cfg.Func) : Bool :=
+  f.blocks.any fun (_, b) => b.body.any fun
+    | .op (.call _ (.direct g) _ _) => !g.internal && g != f.name
+    | .op (.call _ (.indirect _) _ _) => true
+    | _ => false
+
 /-- A frame layout is well formed for the function `f`: a whole number of
 16-byte units (so that every frame base is 16-byte aligned, System V),
 with room for the return address at `B - 8`; every slot of `f` has an
 offset, lies inside the frame below the return address, is aligned to
 its alignment from every 16-byte-aligned base, and is disjoint from the
-other slots. -/
+other slots. A function that may call out (`Cfg.Func.callsOut`) keeps
+the bottom `Flat.argWindow` bytes of its frame free of slots and below
+its return address (the back end's outgoing argument area,
+`Frame.outArea`): while its call out is
+pending they are the environment's argument window (`Flat.inWindow`),
+where the environment may announce storage. -/
 structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
   size16 : fl.size % 16 = 0
   retAddr : 8 ≤ fl.size
@@ -123,6 +180,8 @@ structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
     0 < d.align ∧ 16 % d.align = 0 ∧ o % d.align = 0
   disjoint : ∀ d ∈ f.slots, ∀ d' ∈ f.slots, d.id ≠ d'.id → ∀ o o', fl.slotOff d.id = some o →
     fl.slotOff d'.id = some o' → ¬ Meets (fl.size - o) d.size (fl.size - o') d'.size
+  out : f.callsOut = true → Flat.argWindow + 8 ≤ fl.size ∧
+    ∀ d ∈ f.slots, ∀ o, fl.slotOff d.id = some o → o + Flat.argWindow ≤ fl.size
 
 /-- The layout is well formed for the units `gs`:
 * the stack `[stackLo, top)` is 16-byte aligned at both ends, with room
@@ -132,7 +191,8 @@ structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
 * every symbol the units reference has an address; every symbol with an
   address is aligned (objects to their alignment), positive, not
   wrapping, outside the stack and the 16 bytes below it;
-* distinct symbols have disjoint ranges, and one symbol has one size.
+* distinct symbols have disjoint ranges, and one symbol has one size;
+* every volatile byte (`FlatLayout.vols`) lies in a symbol's extent.
 
 The units' own facts that the layout relies on (slots of positive size,
 alignments dividing 16) are stated in `FrameLayout.WF` as conditions the
@@ -154,5 +214,30 @@ structure FlatLayout.WF (FL : FlatLayout) (gs : List Cfg.Unit) : Prop where
   oneSize : ∀ s n n', (s, n) ∈ symsOf gs → (s, n') ∈ symsOf gs → n = n'
   disjoint : ∀ s n s' n' a a', (s, n) ∈ symsOf gs → (s', n') ∈ symsOf gs → s ≠ s' →
     FL.symAddr s = some a → FL.symAddr s' = some a' → ¬ Meets a n a' n'
+  /-- Every volatile byte of the layout lies in the extent of a symbol of
+  the units (so, by `sym`, outside the stack and the 16 bytes below it).
+  This is all it establishes: symbol containment and stack exclusion. A
+  function's symbol has a one-byte extent (`symsOf`), so a layout may
+  mark it and satisfy this field; that the ranges are bytes of static
+  objects is the layout producer's to supply (`FlatLayout.vols`).
+  This does not keep the environment's allocations off volatile bytes:
+  `EnvResp` accepts an allocation over mapped bytes of a symbol; the
+  Bridge excludes them by a separate invariant of the environment
+  (`ImageAreaOK`, maintained as `HeapInv`). -/
+  vols : ∀ x, FL.volB x = true → ∃ s n a, (s, n) ∈ symsOf gs ∧ FL.symAddr s = some a ∧ a ≤ x ∧ x < a + n
+
+/-- No volatile byte of the layout is in the stack or the 16 bytes below it. -/
+theorem FlatLayout.WF.volB_stack {FL : FlatLayout} {gs : List Cfg.Unit} (hwf : FL.WF gs) {x : Nat}
+    (h1 : FL.stackLo - 16 ≤ x) (h2 : x < FL.top) : FL.volB x = false := by
+  cases h : FL.volB x with
+  | false => rfl
+  | true =>
+    obtain ⟨s, n, a, hs, ha, h3, h4⟩ := hwf.vols x h
+    have := (hwf.sym s n a hs ha).2.2
+    omega
+
+/-- A layout with no volatile ranges has no volatile byte. -/
+theorem FlatLayout.volB_nil {FL : FlatLayout} (h : FL.vols = []) (x : Nat) : FL.volB x = false := by
+  simp [FlatLayout.volB, h]
 
 end VerifiedCC.Bridge

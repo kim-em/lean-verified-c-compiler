@@ -76,7 +76,7 @@ def caN (o : ArithOp) (k : ArithKind) (lq ct : QualType) (tc : ConvKind := .usua
 def idN (pre inc : Bool) (k : ArithKind) (q : QualType) : ExprNode := .incDec pre inc (lvx q) k q false
 
 /-- 8 zero bytes, aligned to 8: `+0.0` as a `double`, `0` as an `int`. -/
-def dObj : Mem := mem1 (blk0 8 8 (.object true) .unit none false)
+def dObj : Mem := mem1 (blk0 (fixTy (.mk (.float .double) {} none)) 8 8 (.object true) .unit none false)
 
 def onePt5d : BitVec 64 := 0x3FF8000000000000   -- 1.5
 def three9 : BitVec 64 := 0x41E65A0BC0000000    -- 3e9
@@ -130,7 +130,7 @@ theorem load_i_det {al b off m₁ x} (h : dObj.LoadV (.int 4 true) al (.blk 0 0)
     cases hr with
     | blk hb₀ =>
       simp only [dObj, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
-      have e : Mem.getBytes (blk0 8 8 (.object true) .unit none false) 0 (Chunk.int 4 true).size =
+      have e : Mem.getBytes (blk0 (fixTy (.mk (.float .double) {} none)) 8 8 (.object true) .unit none false) 0 (Chunk.int 4 true).size =
           ([0, 0, 0, 0] : List (BitVec 8)).map .int := rfl
       rw [e] at hd
       cases hd with
@@ -152,7 +152,7 @@ theorem load_d_det {al b off m₁ x} (h : dObj.LoadV (.flt .f64) al (.blk 0 0) b
     cases hr with
     | blk hb₀ =>
       simp only [dObj, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
-      have e : Mem.getBytes (blk0 8 8 (.object true) .unit none false) 0 (Chunk.flt .f64).size =
+      have e : Mem.getBytes (blk0 (fixTy (.mk (.float .double) {} none)) 8 8 (.object true) .unit none false) 0 (Chunk.flt .f64).size =
           ([0, 0, 0, 0, 0, 0, 0, 0] : List (BitVec 8)).map .int := rfl
       rw [e] at hd
       cases hd with
@@ -223,7 +223,7 @@ theorem fcompound_int_trunc :
 
 def ucQT : QualType := .mk (.int .uchar) {} none
 /-- A never-written `unsigned char`, not `register`-like (block 0). -/
-def ucBlk : Block := blk0 1 1 (.object true) .unit none false .undef
+def ucBlk : Block := blk0 (fixTy ucQT) 1 1 (.object true) .unit none false .undef
 def ucObj : Mem := mem1 ucBlk
 
 /-- **`c += 1.5` on a never-written `unsigned char c` steps from the
@@ -575,7 +575,7 @@ theorem fincDec_edges :
 
 /-- An object of 8 bytes, aligned to 8, holding `bs` (then zeros). -/
 def memOf (bs : List (BitVec 8)) : Mem :=
-  mem1 { blk0 8 8 (.object true) .unit none false with contents := fun j => .int (bs.getD j 0) }
+  mem1 { blk0 (fixTy (.mk (.float .double) {} none)) 8 8 (.object true) .unit none false with contents := fun j => .int (bs.getD j 0) }
 
 theorem alOf (bs : List (BitVec 8)) (al : Nat) (h : al ∣ 8) : Mem.Aligned (memOf bs) (.blk 0 0) al :=
   aligned_of _ _ _ 0 al rfl h (Nat.dvd_zero al)
@@ -857,7 +857,7 @@ theorem fcompound_bool_back_total
   | earlyVolObj _ _ _ _ hd => simp [RExpr.done] at hd
   | fcompoundBack _ _ _ _ _ _ ha hn =>
     cases ha with
-    | f64 _ _ => exact absurd ⟨_, _, .toBool (t := X86Float.C.Double.ne _ 0) rfl⟩ hn
+    | f64 _ _ => exact absurd ⟨_, _, .toBool (t := X86Float.C.Double.ne _ (.ofBits 0)) rfl⟩ hn
   | volObj hacc _ _ _ _ hb ht =>
     simp only [accessed] at hacc
     obtain ⟨rfl, rfl, rfl⟩ := hacc

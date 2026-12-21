@@ -145,7 +145,7 @@ open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne)
 
 /-- A statement the slice admits declares no variable length array or
 variably modified object: it leaves `vmLive` as it is. -/
-theorem after_slice {loc : SrcPos} {s : Stmt} (h : (Slice.checkStmt loc s).rejections.isEmpty = true)
+theorem after_slice {loc : SrcPos} {s : Stmt} (h : (Slice.checkStmt loc s true).rejections.isEmpty = true)
     (l : Live) : l.after s = l := by
   cases s <;> first | rfl | simp [Slice.checkStmt, reject_ne] at h
 
@@ -162,7 +162,7 @@ mutual
 /-- **Every automatic object a well-typed statement of the slice names is
 in scope** (`Typed.stmtScoped`), for a scope that holds the judgement's. -/
 theorem scoped_of : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List String}, StmtWT Γ s → NoVLA Γ →
-    (∀ x ∈ Γ.scope, x ∈ inScope) → (Slice.checkStmt loc s).rejections.isEmpty = true →
+    (∀ x ∈ Γ.scope, x ∈ inScope) → (Slice.checkStmt loc s true).rejections.isEmpty = true →
     Typed.stmtScoped inScope s = true
   | .expr _, _, _, _, hw, hvm, hsc, _ => by
     cases hw with
@@ -183,7 +183,7 @@ theorem scoped_of : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List Str
     cases hw with
     | block _ h =>
       simp only [Typed.stmtScoped, Typed.stmtArrScoped]
-      simp only [Slice.checkStmt, Slice.checkStmts, rej_append, isEmpty_append] at hc; replace hc := hc.1
+      simp only [Slice.checkStmt, Slice.checkStmts] at hc
       refine (scopedList_of ss h (hvm.enterBlock _) (fun x hx => ?_) hc :)
       rcases List.mem_append.1 hx with hx | hx
       · exact List.mem_append_right _ hx
@@ -251,7 +251,7 @@ theorem scoped_of : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List Str
     cases hc
 
 theorem scopedList_of : ∀ (ss : List Stmt) {Γ : Env} {loc : SrcPos} {inScope : List String}, StmtsWT Γ ss →
-    NoVLA Γ → (∀ x ∈ Γ.scope, x ∈ inScope) → (Slice.checkStmtList loc ss).rejections.isEmpty = true →
+    NoVLA Γ → (∀ x ∈ Γ.scope, x ∈ inScope) → (Slice.checkStmtList loc ss true).rejections.isEmpty = true →
     Typed.stmtListScoped inScope ss = true
   | [], _, _, _, _, _, _, _ => rfl
   | s :: ss, Γ, _, _, hw, hvm, hsc, hc => by

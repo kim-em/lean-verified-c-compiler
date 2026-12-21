@@ -117,7 +117,7 @@ def fixture : Except (List LinkError) Linked := link [unitA, libc] envRetL
 
 def fixtureL : Linked := match fixture with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 def textBytes : ByteArray := ⟨#[0xe8, 0x0b, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x05, 0xf4, 0x1f, 0x00, 0x00, 0xc3,
   0x90, 0x90, 0x90, 0xf3, 0x0f, 0x1e, 0xfa, 0x31, 0xc0, 0xc3, 0x90, 0xf4, 0xf4, 0xf4, 0xf4, 0xf4, 0xf4, 0xf4, 0xf4]⟩
@@ -234,7 +234,7 @@ def unitIL : Component :=
 
 def ilL : Linked := match link [unitIL, libc] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 /-- The image of `ilL`, matching it in every byte and symbol: `.text`
 split around a read-only section holding `msg`, and `.data`'s word the
@@ -258,6 +258,7 @@ theorem check_code_mapped_ro :
 overflows. -/
 def farL : Linked where
   relro := []
+  profile := .exe
   pieces := [
     { foreign := false, kind := .text, base := 0x401000,
       dirs := [⟨.instr (.regular .W64 .W64 (.call (.rel (.sub (.label "far") .after_current_instruction)) false) false), 5⟩] },
@@ -839,11 +840,21 @@ ours, passed as the return label (PIC PR 5, round 1): the link takes a
 fresh label instead (`link_lib_envRet`). -/
 def libL : Linked := match link [unitA, libc] "main" .lib with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 theorem libL_envRet : libL.envRet ≠ "main" ∧ fixtureL.addr libL.envRet = none := by decide +kernel
 
-theorem libL_eq : libL = { fixtureL with envRet := libL.envRet } := by
+/-- The link records its profile (`Linked.profile`, which the footprint
+reads, `Open.footprint`). -/
+theorem link_records_profile : libL.profile = .lib ∧ fixtureL.profile = .exe := by
+  constructor <;> decide +kernel
+
+/-- The milestone-2 single-unit link is an executable's. -/
+theorem single_records_exe (code : Program) [Kraken.WellFormedLayout code] (externs : List (Label × Nat))
+    (exported : List Label) (envRet : Label) : (Linked.single code externs exported envRet).profile = .exe :=
+  rfl
+
+theorem libL_eq : libL = { fixtureL with envRet := libL.envRet, profile := .lib } := by
   have h : ∀ L : Linked, L = { L with } := fun _ => rfl
   rw [h libL]
   congr 1 <;> decide +kernel

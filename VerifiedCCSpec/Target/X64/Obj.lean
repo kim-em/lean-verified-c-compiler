@@ -13,22 +13,28 @@ import X86Asm.Encode.Lower
 Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`, *The artifact*).
 PLAN.md (*Totality*) names the artifact: the asm library's checked
 program for each translation unit. `Object` is that program, with the proof
-that the asm library's checker accepts it (so the assembler does not
-reject it), together with the model of the same code that the linked
-target semantics uses: its sections as Kraken directives with the sizes
-of the asm library's encoding, and its symbol definitions. The model,
+that the asm library's checker accepts it, together with the model of the
+same code that the linked target semantics uses: its sections as Kraken
+directives with the sizes of the asm library's encoding, and its symbol
+definitions. The model,
 placed at the addresses the linker chose, is our link component
 (`Object.component`); the linked-image check (lane F) compares it with the
 linked bytes.
 
 That the model is the program's is part of the object (`Object.Models`,
 decision 53): each section of the model is the corresponding section of
-the program item by item (its CFI directives aside, which put no bytes in
-the section), each with the size the asm library's encoder
+the program item by item (its CFI directives and `.loc` line entries
+aside, which put no bytes in the section), each with the size the asm
+library's encoder
 gives it, and each symbol definition of the model is one of the
 program's symbols. What remains trusted is that the asm library's printer
 and the assembler encode each Kraken directive in that size
-(docs/TRUST.md, *Known weaknesses of the statements*).
+(docs/TRUST.md, *Known weakness of the statements*). The checker's
+acceptance does not mean that GNU `as` accepts the program: a `call` to
+`label + k` whose resolved 32-bit displacement overflows (`f:` followed
+by `call f+2147483653`) passes the checker and GNU `as` 2.41 refuses
+it. That is not in the statements either (docs/TRUST.md, same
+paragraph): the driver then fails with no object.
 
 This is the object interface of the specification: what the statements
 (`VerifiedCCSpec/Correctness.lean`) say about a compiler's output. The
@@ -106,9 +112,9 @@ directive is itself, with its size; zero fill and alignment padding are
 `Link.blank` of their size, which in `.text` the model does not describe
 (execution never enters it) and in `.rodata`, `.data` and `.bss` stands
 for zero bytes (`Link.Linked.dirBytes`, the zero-initialised `.bss`).
-CFI directives are not items of the model (`itemsModel` passes over
-them). Other items (`.loc`, comments, assembler-filled alignment) have
-none, and refuse the object. -/
+CFI directives and `.loc` line entries are not items of the model
+(`itemsModel` passes over them). Other items (comments,
+assembler-filled alignment) have none, and refuse the object. -/
 def itemDir (pos : Nat) : Item X86Asm.x86_64 → Option Link.SDir
   | .kraken d => (dirSize? d).map (⟨d, ·⟩)
   | .zero n => some (Link.blank n)
@@ -119,10 +125,17 @@ def itemDir (pos : Nat) : Item X86Asm.x86_64 → Option Link.SDir
 directive (`.cfi_startproc`, `.cfi_def_cfa_offset`, ...) puts no bytes in
 its section: the assembler writes the call frame information it describes
 into `.eh_frame`, which the model does not describe. So it has no model
-directive and moves no offset. -/
+directive and moves no offset. Nor does a `.loc` line entry
+(`.loc file line column`): it sets the source position of the
+instructions that follow, and any line row the assembler writes for it
+goes into `.debug_line` (one with no instruction after it in its section
+gives none), which the model does not describe either; the file table
+it numbers into (`Program.files`) is a field of the program, not an
+item. -/
 def itemsModel : Nat → List (Item X86Asm.x86_64) → Option (List Link.SDir)
   | _, [] => some []
   | pos, .cfi _ :: its => itemsModel pos its
+  | pos, .loc _ _ _ :: its => itemsModel pos its
   | pos, it :: its => do
     let d ← itemDir pos it
     let ds ← itemsModel (pos + d.size) its

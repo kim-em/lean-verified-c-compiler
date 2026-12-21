@@ -111,12 +111,14 @@ theorem blockSlots_map (hS : ∀ t (e : Expr t), exprSlots (k t e) = exprSlots e
     blockSlots (mapBlock k b) = blockSlots b := by
   have hi : ∀ i : Cfg.Inst, instSlots (mapInst k i) = instSlots i := by
     intro i
-    rcases i with i | _ | _
+    rcases i with i | _ | _ | _ | _
     · cases i with
       | call dst f sig args => cases f <;> simp [mapInst, mapInstr, mapCallee, instSlots, instrSlots, hS, argsSlots_map hS]
       | _ => simp [mapInst, mapInstr, instSlots, instrSlots, hS]
     · rfl
     · rfl
+    · simp [mapInst, instSlots, hS]
+    · simp [mapInst, instSlots, hS]
   have ht : ∀ t : Cfg.Term, termSlots (mapTerm k t) = termSlots t := by
     intro t
     rcases t with _ | _ | v | _
@@ -130,11 +132,10 @@ theorem sigOk_map (i : IR.Instr) : (mapInstr k i).sigOk = i.sigOk := by
   cases i <;> simp [mapInstr, Instr.sigOk, mapArgs_fst]
 
 theorem instExtra_map (i : Cfg.Inst) : instExtra (mapInst k i) = instExtra i := by
-  rcases i with i | _ | _
+  rcases i with i | _ | _ | _ | _
   · simp only [mapInst, instExtra, sigOk_map]
     cases i <;> rfl
-  · rfl
-  · rfl
+  all_goals rfl
 
 theorem termExtra_map (hT : ∀ t (x : Temp t), k t (.temp x) = .temp x) {t : Cfg.Term} (h : termExtra t = true) :
     termExtra (mapTerm k t) = true := by
@@ -149,6 +150,7 @@ theorem termExtra_map (hT : ∀ t (x : Temp t), k t (.temp x) = .temp x) {t : Cf
   | branch c tE fE =>
     simp only [mapTerm, mapEdge, termExtra, Bool.and_eq_true] at h ⊢
     exact ⟨ha _ h.1, ha _ h.2⟩
+  | ret v first => simpa [mapTerm, termExtra] using h
   | _ => rfl
 
 end
@@ -181,7 +183,7 @@ theorem fold_x64Keeps : X64Keeps fold := by
   · intro f' hf'
     obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf'
     have hx := h₁.funcs f hf
-    refine ⟨?_, ?_, hx.params⟩
+    refine ⟨?_, ?_, hx.params, hx.dyns⟩
     · intro lb hlb i' hi'
       obtain ⟨l, blk'⟩ := lb
       obtain ⟨blk, hm, rfl⟩ := (mem_mapFunc_blocks _).mp hlb

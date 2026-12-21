@@ -178,12 +178,13 @@ theorem loadV_tyOK {m m' : C.Mem} {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat}
     | flt => cases hc
 
 /-- The value `v` of an evaluated operand is that of its lowered result;
-an operand with no result (a `void` one: `Typed` gives a `void` `?:`
-`void` operands and a `void` comma a `void` right operand) has the
-value `.void`, which is what the lowered `ret none` returns. -/
+an operand with no result has the value `.void` (a `void` one: `Typed`
+gives a `void` `?:` `void` operands and a `void` comma a `void` right
+operand), which is what the lowered `ret none` returns, or a structure's
+bytes (a structure assignment, whose value the slice discards). -/
 def ValR (G : Cfg.Ctx) (ρ : Cfg.Temps) (v : C.Val) : Option AExpr → Prop
   | some r => r.2.eval G ρ = some v ∧ TyOK r.1 v
-  | none => v = .void
+  | none => v = .void ∨ ∃ bs, v = .agg bs
 
 /-- A condition is ready for the lowered `ite`: the integer it branches
 on has the truth value, in the C memory, of the operand's value `v`. -/
@@ -394,6 +395,21 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | assign {fl lv rv ty kl kr n cl a n₁ t cr v n₂ al} : MLAt fl kl n cl a n₁ → styOf? X.T lv.ty.ty fl = some t →
       MRAt fl kr n₁ cr (some ⟨t, v⟩) n₂ → Seq2 cl kr → C.alignOf X.T lv.ty.ty = some al →
       MRAt fl (.op (.assign lv rv) ty [kl, kr]) n (cl ++ cr ++ [.instr (.store a v al)]) (some ⟨t, v⟩) n₂
+  /-- A structure assignment `lv = e` (`LowRAt.assignAgg`), its right
+  operand not yet unfolded: the left designator, then the right one's
+  code, then the `copy`. -/
+  | assignAgg {fl lv e cf fe rty c' l' ty kl n cl a n₁ ce b n₂ k sz} : lv.ty.ty = .composite k →
+      MLAt fl kl n cl a n₁ → LowLAt X fl e n₁ ce b n₂ → AggCopy X k sz →
+      MRAt fl (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe) rty c' l')])
+        n (cl ++ ce ++ [.instr (.copy a b sz)]) none n₂
+  /-- A structure assignment whose left designator's lowered code is
+  exhausted (its C expression may still be unevaluated, as a named
+  global's `.src x`, which C catches up on) and whose right operand's
+  lvalue conversion is unfolded (`Red.unfold`). -/
+  | assignAggOp {fl lv e cf fe rty c' l' ty kl ke n a n₁ ce b n₂ k sz} : lv.ty.ty = .composite k →
+      MLAt fl kl n [] a n₁ → MLAt fl ke n₁ ce b n₂ → AggCopy X k sz →
+      MRAt fl (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe) rty [ke]])
+        n (ce ++ [.instr (.copy a b sz)]) none n₂
   | compound {fl op ak lv rv ct tc fc ty kl kr n cl a n₁ cr vr n₂ wl sl wc sc al er fe} :
       MLAt fl kl n cl a n₁ → MRAt fl kr n₁ cr (some vr) n₂ → Seq2 cl kr → styOf? X.T lv.ty.ty fl = some (.int wl sl) →
       styOf? X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T lv.ty.ty = some al → KindR ak (.int wc sc) →
@@ -496,10 +512,12 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | callVoid {fl fn args fty gen ty kf ks n cc callee n₁ ca vs n₂ sig} :
       MCalleeAt fl kf n cc callee n₁ → MArgsAt fl ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
       sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → sig.ret = none → ArgsTy fl args.toList vs →
+      CalleeOf X fn callee →
       MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n (cc ++ ca ++ [.instr (.call none callee sig vs)]) none n₂
   | callVal {fl fn args fty gen ty kf ks n cc callee n₁ ca vs n₂ sig t} :
       MCalleeAt fl kf n cc callee n₁ → MArgsAt fl ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
       sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → sig.ret = some t → ArgsTy fl args.toList vs →
+      CalleeOf X fn callee →
       MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n
         (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee sig vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
 
@@ -596,6 +614,7 @@ theorem MRAt.done {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m
   | _, _, _, _, _, .compound .., hc, _ | _, _, _, _, _, .ptrCompound .., hc, _ | _, _, _, _, _, .incDec .., hc, _
   | _, _, _, _, _, .ptrIncDec .., hc, _ | _, _, _, _, _, .callVoid .., hc, _ | _, _, _, _, _, .callVal .., hc, _
   | _, _, _, _, _, .ovfTail .., hc, _ | _, _, _, _, _, .memcpy .., hc, _
+  | _, _, _, _, _, .assignAgg .., hc, _ | _, _, _, _, _, .assignAggOp .., hc, _
   | _, _, _, _, _, .fltConv .., hc, _ | _, _, _, _, _, .fneg .., hc, _ | _, _, _, _, _, .farith .., hc, _
   | _, _, _, _, _, .fcmp .., hc, _ | _, _, _, _, _, .fcompound .., hc, _ | _, _, _, _, _, .fincDec .., hc, _ => by
     simp at hc
@@ -768,12 +787,12 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
       rcases hc with rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
     · cases pre <;> exact .some (.temp (by first | omega | simp))
-  | _, _, _, _, _, .callVoid hc ha _ _ _ _ => by
+  | _, _, _, _, _, .callVoid hc ha _ _ _ _ _ => by
     obtain ⟨h₁, h₂, -⟩ := MCalleeAt.bounds hc
     obtain ⟨h₄, h₅, -⟩ := MArgsAt.bounds ha
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
       (.instr (by simp [Instr.dst])), .none⟩
-  | _, _, _, _, _, .callVal hc ha _ _ _ _ => by
+  | _, _, _, _, _, .callVal hc ha _ _ _ _ _ => by
     obtain ⟨h₁, h₂, -⟩ := MCalleeAt.bounds hc
     obtain ⟨h₄, h₅, -⟩ := MArgsAt.bounds ha
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
@@ -793,6 +812,15 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
   | _, _, _, _, _, .memcpy _ ha => by
     obtain ⟨h₁, h₂, h₃⟩ := MArgsAt.bounds ha
     exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .some (h₃ _ (by simp))⟩
+  | _, _, _, _, _, .assignAgg _ hl he _ => by
+    obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
+    obtain ⟨h₄, h₅, -⟩ := lowL_temps he
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst])), .none⟩
+  | _, _, _, _, _, .assignAggOp _ hl he _ => by
+    obtain ⟨h₁, -, -⟩ := MLAt.bounds hl
+    obtain ⟨h₄, h₅, -⟩ := MLAt.bounds he
+    exact ⟨by omega, (h₅.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst])), .none⟩
   | _, _, _, _, _, .fltConv _ h _ _ hst _ => by
     obtain ⟨h₁, h₂, -⟩ := MRAt.bounds h
     cases hst <;>

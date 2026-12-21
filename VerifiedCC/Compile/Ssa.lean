@@ -121,6 +121,14 @@ def renI (u d : ATemp → Nat) : Instr → Instr
   | .call dst f sig args => .call (dst.map fun x => ⟨x.1, ⟨d x⟩⟩) (renCallee u f) sig (args.map (renA u))
   | .farith x op a b => .farith (renT d x) op (renE u a) (renE u b)
   | .fconv x a => .fconv (renT d x) (renE u a)
+  | .vload x p al ch => .vload (renT d x) (renE u p) al ch
+  | .vstore p v al => .vstore (renE u p) (renE u v) al
+  | .ptrAddDyn x p k sub st => .ptrAddDyn (renT d x) (renE u p) (renE u k) sub (renE u st)
+  | .ptrDiffDyn x p q st => .ptrDiffDyn (renT d x) (renE u p) (renE u q) (renE u st)
+  | .aload x p al o fn => .aload (renT d x) (renE u p) al o fn
+  | .astore p v al o => .astore (renE u p) (renE u v) al o
+  | .armw op x p v al o fn => .armw op (renT d x) (renE u p) (renE u v) al o fn
+  | .afence o => .afence o
 
 /-! ### Versions and environments -/
 
@@ -149,7 +157,8 @@ def updEnv (σ : Env) (n : Nat) : Inst → Env
   | .op i => match instrDef i with
     | some x => σ.insert x (defK n)
     | none => σ
-  | .alloc _ | .free _ => σ
+  | .alloc _ | .free _ | .dynAlloc .. => σ
+  | .alloca x _ => σ.insert ⟨_, x⟩ (defK n)
 
 /-- The renaming of the destination of the instruction at position `n`:
 its new version, `defK n`, or 0 for a floating temporary (`Env.get`). -/
@@ -163,6 +172,8 @@ def rwInst (N : Nat) (σ : Env) (n : Nat) : Inst → Inst
   | .op i => .op (renI (uRen N σ) (dRen N n) i)
   | .alloc ss => .alloc ss
   | .free ss => .free ss
+  | .dynAlloc s e => .dynAlloc s (renE (uRen N σ) e)
+  | .alloca x e => .alloca (renT (dRen N n) x) (renE (uRen N σ) e)
 
 /-- `renI` reads its destination renaming only at the destination. -/
 theorem renI_congr_d (u : ATemp → Nat) {d d' : ATemp → Nat} :
@@ -242,7 +253,7 @@ def rwEdge (N : Nat) (phi : Label → List ATemp) (σ : Env) (e : Edge) : Edge :
 def rwTerm (N : Nat) (phi : Label → List ATemp) (σ : Env) : Term → Term
   | .jump e => .jump (rwEdge N phi σ e)
   | .branch c t f => .branch (renE (uRen N σ) c) (rwEdge N phi σ t) (rwEdge N phi σ f)
-  | .ret v => .ret (v.map (renA (uRen N σ)))
+  | .ret v first => .ret (v.map (renA (uRen N σ))) first
   | .trap => .trap
 
 /-! ### Certificates -/

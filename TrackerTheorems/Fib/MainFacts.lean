@@ -31,8 +31,8 @@ theorem mainAct_locals (u : Nat) (bi : BlockId) : (mainAct u bi).locals "i" = so
 
 /-- `i`'s block, allocated in `m`. -/
 abbrev iAlloc (L : Linked) (u : Nat) (m : Mem) : Mem × BlockId :=
-  m.alloc 4 (localAlign L.target (L.comps u) mainLV) (volRanges L.target (L.comps u) 4 mainLV.type)
-    (localKind mainLV.type) (regLike := regLikeIn mainBody mainLV)
+  m.alloc 4 (localAlign L.target (L.comps u) mainLV) (L.declTy u mainLV.type) (volRanges L.target (L.comps u) 4 mainLV.type)
+    (localKind mainLV.type) .unit (regLikeIn mainBody mainLV)
 
 theorem iAlloc_snd {L : Linked} {u : Nat} (m : Mem) : (iAlloc L u m).2 = m.next := by simp [Mem.alloc]
 
@@ -42,7 +42,7 @@ include hT
 
 theorem localAlign_i : localAlign L.target (L.comps u) mainLV = 4 := by rw [hT]; rfl
 
-theorem iAlloc_eq (m : Mem) : iAlloc L u m = m.alloc 4 4 [] (.object true) .unit (regLikeIn mainBody mainLV) := by
+theorem iAlloc_eq (m : Mem) : iAlloc L u m = m.alloc 4 4 (L.declTy u mainLV.type) [] (.object true) .unit (regLikeIn mainBody mainLV) := by
   simp only [iAlloc, localAlign_i hT, mainLV_type, volRanges_int hT]; rfl
 
 theorem allocLocals_main {m : Mem} (hpl : ∃ pl, Consistent (iAlloc L u m).1 pl) :
@@ -55,50 +55,6 @@ theorem allocLocals_main {m : Mem} (hpl : ∃ pl, Consistent (iAlloc L u m).1 pl
 theorem iAlloc_cellAt (m : Mem) : CellAt (iAlloc L u m).1 m.next 4 4 := by
   rw [iAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
 end
-
-/-! ### Memory -/
-
-theorem _root_.VerifiedCC.Logic.MemOK.resetOf {m m' : Mem} (h : MemOK m) {b : BlockId} {n : Nat}
-    (hb : ∀ blk, m.blocks b = some blk → blk.shared = false) (hr : ResetOf m b n m') : MemOK m' := by
-  rcases hr with rfl | ⟨blk, hblk, -, -, rfl⟩
-  · exact h
-  have hsh := hb blk hblk
-  refine h.of_flags ((VerifiedCC.Proof.CStep.pres_update (blk' := Mem.setBytes blk 0 (List.replicate n .undef)) hblk
-    ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl) h.minv).1 ?_ (fun c hc => h.cons c (by simpa [Mem.update] using hc))
-    (fun b' blk' hb' => ?_)
-    (fun b' blk₀ hb' hs => ?_)
-  · intro b' blk' d hb' hd
-    by_cases e : b' = b
-    · subst e; simp [Mem.update] at hb'; subst hb'
-      have := h.clocked b' blk d hblk (by simpa [Mem.setBytes] using hd); simpa [Mem.update] using this
-    · simp [Mem.update, e] at hb'; have := h.clocked b' blk' d hb' hd; simpa [Mem.update] using this
-  · by_cases e : b' = b
-    · subst e; simp [Mem.update] at hb'; subst hb'
-      exact .inr ⟨blk, hblk, rfl, rfl, rfl, fun hs => by rw [hsh] at hs; cases hs⟩
-    · simp [Mem.update, e] at hb'; exact .inr ⟨blk', hb', rfl, rfl, rfl, fun _ => rfl⟩
-  · by_cases e : b' = b
-    · subst e; rw [hblk] at hb'; cases hb'; rw [hsh] at hs; cases hs
-    · exact ⟨blk₀, by simp [Mem.update, e, hb'], hs⟩
-
-theorem resetOf_extDefs {m m' : Mem} {b : BlockId} {n : Nat} (hr : ResetOf m b n m') : m'.extDefs = m.extDefs := by
-  rcases hr with rfl | ⟨blk, -, -, -, rfl⟩ <;> rfl
-
-theorem storeMem_extDefs (m : Mem) (b : BlockId) (n : Nat) (v : Int) : (storeMem m b n v).extDefs = m.extDefs := by
-  unfold storeMem; split <;> rfl
-
-theorem alloc_extDefs (m : Mem) {size align vr kd o rl} : (m.alloc size align vr kd o rl).1.extDefs = m.extDefs := rfl
-
-/-- A block's flags, alive and not shared, survive a store to it. -/
-theorem storeMem_flags {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (n : Nat) (v : Int) :
-    ∃ blk', (storeMem m b n v).blocks b = some blk' ∧ blk'.alive = blk.alive ∧ blk'.shared = blk.shared := by
-  simp [storeMem, hb, Mem.update, Mem.setBytes]
-
-theorem resetOf_flags {m m' : Mem} {b : BlockId} {n : Nat} {blk : Block} (hr : ResetOf m b n m')
-    (hb : m.blocks b = some blk) :
-    ∃ blk', m'.blocks b = some blk' ∧ blk'.alive = blk.alive ∧ blk'.shared = blk.shared := by
-  rcases hr with rfl | ⟨blk₀, hb₀, -, -, rfl⟩
-  · exact ⟨blk, hb, rfl, rfl⟩
-  · rw [hb] at hb₀; cases hb₀; simp [Mem.update, Mem.setBytes]
 
 /-! ### The loop's memory -/
 

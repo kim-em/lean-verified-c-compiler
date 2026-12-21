@@ -364,11 +364,11 @@ and resumes the caller with its bits in the call's destination temporary
 `x` (`Lc.Step.extRet`). The history of the call is not empty here. -/
 example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {f : String} {args : List C.AbiVal} {ev : C.Event}
     {x : ATemp} {k : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {m m₁ : C.Mem} {ops} (b : BitVec 32)
-    (hops : m.EnvOps E.imageArea ops m₁) :
+    (hops : m.EnvOps (E.area log) ops m₁) (hbr : ¬ C.RetBreach log m₁) :
     Lc.Step us E log (.wait (.pending f args [ev] (some ⟨.flt .f32, false⟩) (some x) k a :: stk) m)
         (some (.extRet (some (.sse 32 b)) ops)) (.stmt .skip k { a with temps := a.temps.set x (.f32 b) } stk m₁) ∧
       Lc.RetShape (.pending f args [ev] (some ⟨.flt .f32, false⟩) (some x) k a :: stk) (some (.sse 32 b)) :=
-  ⟨.extRet hops (.val .f32), by simp [Lc.RetShape, Cfg.RetFits, Cfg.shapeOf, C.AbiVal.shape]⟩
+  ⟨.extRet hops (.val .f32) hbr, by simp [Lc.RetShape, Cfg.RetFits, Cfg.shapeOf, C.AbiVal.shape]⟩
 
 /-- **An INTEGER response of the same width to a pending `float` call**
 does not fit (`RetShape`), whatever the environment's operations, so it
@@ -380,7 +380,7 @@ example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {f : String} {a
       ¬ Lc.EnvViolation us E log (.pending f args [ev] (some ⟨.flt .f32, false⟩) dst k a :: stk) m (.extRet (some (.mk 32 b)) ops) ∧
       (∀ s', ¬ Lc.Step us E log (.wait (.pending f args [ev] (some ⟨.flt .f32, false⟩) dst k a :: stk) m)
         (some (.extRet (some (.mk 32 b)) ops)) s') ∧
-      (m.EnvBadOps E.imageArea ops → Lc.Step us E log (.wait (.pending f args [ev] (some ⟨.flt .f32, false⟩) dst k a :: stk) m)
+      (m.EnvBadOps (E.area log) ops → Lc.Step us E log (.wait (.pending f args [ev] (some ⟨.flt .f32, false⟩) dst k a :: stk) m)
         (some (.extRet (some (.sse 32 b)) ops)) .envWrong) := by
   have hno : ¬ Lc.RetShape (.pending f args [ev] (some ⟨.flt .f32, false⟩) dst k a :: stk) (some (.mk 32 b)) := by
     simp [Lc.RetShape, Cfg.RetFits, Cfg.shapeOf, C.AbiVal.shape]
@@ -417,9 +417,9 @@ with that `callIn` event (`recordEv`). -/
 example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {f : String} {args : List C.AbiVal} {ev : C.Event}
     {rt : Option AbiTy} {dst : Option ATemp} {k : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {m m₁ m₃ : C.Mem}
     {fa u : Nat} {fn : Lc.Func} {ops} {σ' bs}
-    (ht : Lc.CallInTarget us m₁ fa u fn) (hops : m.EnvOps E.imageArea ops m₁)
+    (ht : Lc.CallInTarget us m₁ fa u fn) (hops : m.EnvOps (E.area log) ops m₁)
     (hp : fn.abiParams = mixAbiTy)
-    (hb : BindParams fn.slots (fun _ => none) m₁ fn.params (mixLc.map (·.2)) σ' m₃ bs) :
+    (hb : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₁ fn.params (mixLc.map (·.2)) σ' m₃ bs) :
     Lc.Step us E log (.wait (.pending f args [ev] rt dst k a :: stk) m) (some (.callIn fa mixAbi ops 0 0))
       (.stmt fn.body (.scope bs .stop) { Lc.Act.start u fn with slots := σ' }
         (.pending f args [ev, .callIn fa mixAbi ops 0 0] rt dst k a :: stk) m₃) := by
@@ -427,7 +427,7 @@ example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {f : String} {a
     rw [hp, ← mix_abiOfs]
     exact ofAbiListAt_c (tb := #[]) (te := #[]) mix_abiTy
       (.cons (.int (n := 4) (by decide) (by decide) (by decide)) (.cons (.f32 rfl) (.cons (.f64 rfl) .nil)))
-  exact .callIn trivial ht hops hl hb
+  exact .callIn trivial ht hops hl hb (C.Mem.not_envMeets_zero _ _)
 
 /-- `double h(float, int, double)`, and the same type with its `int`
 parameter `const` (a parameter's top-level qualifiers are ignored when

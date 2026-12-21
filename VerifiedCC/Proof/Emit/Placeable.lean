@@ -12,7 +12,8 @@ import VerifiedCC.Proof.Emit.ArgSrcs
 model has a positive size, that is, that the asm library's encoder
 (`X86Asm.Encode.encode`, near form) encodes it (`instrSize` is `0` on
 failure; a successful encoding has an opcode). This file proves it of
-every unit and every assignment (`emitUnit_placeable`), with no premise:
+every unit and every assignment with no premise (`emitUnit_placeable'`;
+`emitUnit_placeable` is its form with the pipeline's unused premises):
 
 * the instructions with a number or a label in them, symbolically: `mov`
   of a 64-bit immediate (`movImm`), the `rsp`-relative accesses with a
@@ -456,6 +457,8 @@ theorem enc_instr (c : SCtx) (i : Mx.Instr) : Enc (c.instr i) := by
   cases i with
   | mov w d s => exact ((enc_ldOp _ _ _ ha _).append (enc_zext _ _)).append (enc_stV _ _ _)
   | store w a s => exact ((enc_ldOp _ _ _ ha _).append (enc_addr _ _)).append (enc_storeAt _)
+  | vload w d a => exact ((enc_ldOp _ _ _ ha _).append (enc_zext _ _)).append (enc_stV _ _ _)
+  | vstore w a s => exact ((enc_ldOp _ _ _ ha _).append (enc_addr _ _)).append (enc_storeAt _)
   | movx e w d s =>
     refine ((enc_ldOp _ _ _ ha _).append ?_).append (enc_stV _ _ _)
     cases e
@@ -550,22 +553,38 @@ theorem saves_ne (f : Mx.Func) (a : Assignment) : ∀ p ∈ (Frame.ofFunc f a).s
   simp only [allocatable, List.mem_cons, List.not_mem_nil, or_false] at this
   rcases this with h | h | h | h | h | h <;> rw [h] <;> decide
 
+theorem enc_instrAt (c : SCtx) (l : IR.Label) (j : Nat) (i : Mx.Instr) : Enc (c.instrAt l j i) := by
+  have ha : Reg64.rax ≠ .rsp := by decide
+  by_cases hv : i.isVol = false
+  · rw [show c.instrAt l j i = c.instr i by cases i <;> first | rfl | cases hv]
+    exact enc_instr c i
+  cases i <;> simp only [Mx.Instr.isVol, not_true_eq_false] at hv
+  case vload w d a =>
+    exact (((enc_addr _ _).append (Enc.cons (Enc.label _) (enc_loadAt _ _))).append (enc_zext _ _)).append
+      (enc_stV _ _ _)
+  case vstore w a s =>
+    exact ((enc_ldOp _ _ _ ha _).append (enc_addr _ _)).append (Enc.cons (Enc.label _) (enc_storeAt _))
+
+theorem enc_bodyFrom (c : SCtx) (l : IR.Label) : ∀ (j : Nat) (is : List Mx.Instr), Enc (c.bodyFrom l j is)
+  | _, [] => Enc.nil
+  | j, i :: is => (enc_instrAt c l j i).append (enc_bodyFrom c l (j + 1) is)
+
 theorem enc_blocks (c : SCtx) (hs : ∀ p ∈ c.fr.saves, p.1 ≠ .rsp) (o : Opts) (fi : Nat) :
     ∀ (bl : List (IR.Label × Mx.Block)) (acc : Code × Code × Nat), Enc acc.1 → Enc acc.2.1 →
       Enc (bl.foldl (fun (acc : Code × Code × Nat) (l, b) =>
         let (bs, ts, n) := acc
         let (tc, tt) := c.term n b.term
-        (bs ++ [.label (blockLabel o fi l)] ++ b.body.flatMap c.instr ++ tc, ts ++ tt, n + 2)) acc).1 ∧
+        (bs ++ [.label (blockLabel o fi l)] ++ c.bodyFrom l 0 b.body ++ tc, ts ++ tt, n + 2)) acc).1 ∧
       Enc (bl.foldl (fun (acc : Code × Code × Nat) (l, b) =>
         let (bs, ts, n) := acc
         let (tc, tt) := c.term n b.term
-        (bs ++ [.label (blockLabel o fi l)] ++ b.body.flatMap c.instr ++ tc, ts ++ tt, n + 2)) acc).2.1
+        (bs ++ [.label (blockLabel o fi l)] ++ c.bodyFrom l 0 b.body ++ tc, ts ++ tt, n + 2)) acc).2.1
   | [], _, h1, h2 => ⟨h1, h2⟩
   | (l, b) :: bl, ⟨bs, ts, n⟩, h1, h2 => by
     rw [List.foldl_cons]
     have ht := enc_term c hs n b.term
     exact enc_blocks c hs o fi bl _
-      (((h1.append (Enc.one (Enc.label _))).append (Enc.flatMap fun i _ => enc_instr c i)).append ht.1)
+      (((h1.append (Enc.one (Enc.label _))).append (enc_bodyFrom c l 0 b.body)).append ht.1)
       (h2.append ht.2)
 
 /-- The context `emitFunc` emits a function in. -/

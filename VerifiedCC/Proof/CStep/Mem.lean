@@ -44,18 +44,18 @@ theorem update_ne (m : Mem) {b b' : BlockId} (blk : Block) (h : b' ≠ b) : (m.u
   simp [h]
 
 /-- The block `alloc` creates. -/
-def newBlock (m : Mem) (size align : Nat) (volatile : List (Nat × Nat)) (kind : BlockKind) (owner : Owner)
+def newBlock (m : Mem) (size align : Nat) (ty : DeclTy) (volatile : List (Nat × Nat)) (kind : BlockKind) (owner : Owner)
     (regLike : Bool := false) : Block :=
   { size, align, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := m.clock,
-    died := none, kind, owner, volatile, regLike }
+    died := none, kind, owner, ty, eff := fun _ => none, volatile, regLike }
 
-theorem alloc_blocks (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} (b : BlockId) :
-    (m.alloc n al v k o rl).1.blocks b = if b = m.next then some (newBlock m n al v k o rl) else m.blocks b := rfl
+theorem alloc_blocks (m : Mem) (n al : Nat) {ty : DeclTy} {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} (b : BlockId) :
+    (m.alloc n al ty v k o rl).1.blocks b = if b = m.next then some (newBlock m n al ty v k o rl) else m.blocks b := rfl
 
-@[simp] theorem alloc_snd (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} : (m.alloc n al v k o rl).2 = m.next := rfl
+@[simp] theorem alloc_snd (m : Mem) (n al : Nat) {ty : DeclTy} {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} : (m.alloc n al ty v k o rl).2 = m.next := rfl
 
-@[simp] theorem alloc_next (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} :
-    (m.alloc n al v k o rl).1.next = m.next + 1 := rfl
+@[simp] theorem alloc_next (m : Mem) (n al : Nat) {ty : DeclTy} {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} :
+    (m.alloc n al ty v k o rl).1.next = m.next + 1 := rfl
 
 theorem free_blocks (m : Mem) (b : BlockId) (blk : Block) (b' : BlockId) :
     (m.free b blk).blocks b' = if b' = b then some { blk with alive := false, died := some m.clock } else m.blocks b' :=
@@ -175,11 +175,11 @@ recorded comparison's operand locations must not depend on the new
 block's position `pl m.next`. That holds when the comparisons refer only
 to allocated blocks. -/
 theorem alloc_consistent {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
-    (hb : ∀ b, m.next ≤ b → m.blocks b = none) {size align : Nat} {vr : List (Nat × Nat)} {k : BlockKind}
+    (hb : ∀ b, m.next ≤ b → m.blocks b = none) {size align : Nat} {ty : DeclTy} {vr : List (Nat × Nat)} {k : BlockKind}
     {o : Owner} {rl : Bool} (hal : 0 < align) (hfit : align + size ≤ addrBound)
     (hcon : ∀ c ∈ m.constraints, ∀ x, locOf (fun b => if b = m.next then x else pl b) c.p = locOf pl c.p ∧
       locOf (fun b => if b = m.next then x else pl b) c.q = locOf pl c.q) :
-    ∃ pl', Consistent (m.alloc size align vr k o rl).1 pl' ∧ pl' m.next = align * (placedEnd m pl m.next + 1) ∧
+    ∃ pl', Consistent (m.alloc size align ty vr k o rl).1 pl' ∧ pl' m.next = align * (placedEnd m pl m.next + 1) ∧
       ∀ b, b ≠ m.next → pl' b = pl b := by
   let X := align * (placedEnd m pl m.next + 1)
   have hX : placedEnd m pl m.next < X :=
@@ -593,8 +593,8 @@ theorem sameObj_pres {m m' : Mem} {p q : Ptr} {b : BlockId} {o₁ o₂ : Nat} (h
 
 /-- Allocating a block keeps the invariant if the result has a consistent
 placement. -/
-theorem alloc_pres {m : Mem} {n al : Nat} {v : List (Nat × Nat)} {k : BlockKind} {o : Owner} {rl : Bool}
-    (hc : ∃ pl, Consistent (m.alloc n al v k o rl).1 pl) : Pres m (m.alloc n al v k o rl).1 := by
+theorem alloc_pres {m : Mem} {n al : Nat} {ty : DeclTy} {v : List (Nat × Nat)} {k : BlockKind} {o : Owner} {rl : Bool}
+    (hc : ∃ pl, Consistent (m.alloc n al ty v k o rl).1 pl) : Pres m (m.alloc n al ty v k o rl).1 := by
   intro hw
   refine ⟨⟨fun b hb => ?_, fun b blk hb hal => ?_, hc⟩, fun b blk hb => ⟨blk, ?_, rfl, rfl, fun h _ => h⟩⟩
   · have hb' : m.next + 1 ≤ b := hb
@@ -606,8 +606,8 @@ theorem alloc_pres {m : Mem} {n al : Nat} {v : List (Nat × Nat)} {k : BlockKind
     · exact hw.died b blk hb hal
   · rw [alloc_blocks]; simp only [(Nat.ne_of_lt (hw.lt_next hb)), ↓reduceIte]; exact hb
 
-theorem alloc_new (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} :
-    (m.alloc n al v k o rl).1.blocks m.next = some (newBlock m n al v k o rl) := by
+theorem alloc_new (m : Mem) (n al : Nat) {ty : DeclTy} {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} :
+    (m.alloc n al ty v k o rl).1.blocks m.next = some (newBlock m n al ty v k o rl) := by
   simp only [alloc_blocks, ↓reduceIte]
 
 /-- Freeing a live block keeps the invariant, and every other block. -/
@@ -715,8 +715,8 @@ theorem envOps_pres {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : EnvO
     intro hw
     obtain ⟨-, -, hlt, -, pl, ⟨hc, -⟩, hpl⟩ := hv
     have hw₁ := (alloc_pres ⟨pl, hc⟩ hw)
-    have hS : Shape (m.alloc n 1 [] (.object true) .envHeap).1
-        ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next { blk with addr := some a, exposed := true, shared := true }) :=
+    have hS : Shape (m.alloc n 1 .unknown [] (.object true) .envHeap false).1
+        ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next { blk with addr := some a, exposed := true, shared := true }) :=
       Shape.update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
     refine ⟨hS.minv hw₁.1 ⟨pl, consistent_of hc (fun b' x hx => ?_) (fun b' x hx a' ha' => ?_)
       (fun b' x hx a' ha' => ?_) hc.2.2⟩, hw₁.2.trans hS.keep⟩
@@ -800,6 +800,75 @@ theorem ofAbiRet_pres {L : Linked} {cs es} {m m' : Mem} {t : CType} {r : Option 
   | void => exact Pres.refl m
   | val h => exact ofAbi_pres h
 
+/-- **Operations permitted over one area, judged over another** (#645 PR
+C2): they are permitted there too, or they break the contract there (at
+the first allocation that meets the other area). -/
+theorem envOps_widen {A A' : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : m.EnvOps A ops m') :
+    m.EnvOps A' ops m' ∨ m.EnvBadOps A' ops := by
+  induction h with
+  | nil => exact .inl .nil
+  | read hr _ ih => exact ih.elim (fun h => .inl (.read hr h)) (fun h => .inr (.read hr h))
+  | write hs hw _ ih => exact ih.elim (fun h => .inl (.write hs hw h)) (fun h => .inr (.write hs hw h))
+  | @alloc _ _ a n _ _ hn _ hb hv hk _ ih =>
+    by_cases hA : ∀ i, i < n → ¬ A' (a + i)
+    · exact ih.elim (fun h => .inl (.alloc hn hA hb hv hk h)) (fun h => .inr (.alloc hn hA hb hv hk h))
+    · refine .inr (.allocBad (.inr (.inl ?_)))
+      exact Classical.byContradiction fun hne => hA fun i hi hA' => hne ⟨i, hi, hA'⟩
+  | free hb ha ho hadr _ ih => exact ih.elim (fun h => .inl (.free hb ha ho hadr h)) (fun h => .inr (.free hb ha ho hadr h))
+  | output _ ih => exact ih.elim (fun h => .inl (.output h)) (fun h => .inr (.output h))
+  | input _ ih => exact ih.elim (fun h => .inl (.input h)) (fun h => .inr (.input h))
+
+/-- Operations permitted over an area are permitted over a smaller one. -/
+theorem envOps_mono {A A' : Nat → Prop} (hA : ∀ x, A x → A' x) {m m' : Mem} {ops : List EnvOp}
+    (h : m.EnvOps A' ops m') : m.EnvOps A ops m' := by
+  induction h with
+  | nil => exact .nil
+  | read hr _ ih => exact .read hr ih
+  | write hs hw _ ih => exact .write hs hw ih
+  | alloc hn hA' hb hv hk _ ih => exact .alloc hn (fun i hi h => hA' i hi (hA _ h)) hb hv hk ih
+  | free hb ha ho hadr _ ih => exact .free hb ha ho hadr ih
+  | output _ ih => exact .output ih
+  | input _ ih => exact .input ih
+
+/-- Operations with no allocation that are permitted over one area are
+permitted, with the same outcome, over any other. -/
+theorem envOps_noAlloc {A A' : Nat → Prop} {m m' : Mem} {ops : List EnvOp}
+    (h : m.EnvOps A ops m') (hn : ∀ a n, EnvOp.alloc a n ∉ ops) : m.EnvOps A' ops m' := by
+  induction h with
+  | nil => exact .nil
+  | read hr _ ih => exact .read hr (ih fun a n h => hn a n (by simp [h]))
+  | write hs hw _ ih => exact .write hs hw (ih fun a n h => hn a n (by simp [h]))
+  | alloc _ _ _ _ _ _ _ => exact absurd List.mem_cons_self (hn _ _)
+  | free hb ha ho hadr _ ih => exact .free hb ha ho hadr (ih fun a n h => hn a n (by simp [h]))
+  | output _ ih => exact .output (ih fun a n h => hn a n (by simp [h]))
+  | input _ ih => exact .input (ih fun a n h => hn a n (by simp [h]))
+
+
+/-- Operations that break the contract over an area break it over a
+larger one. -/
+theorem envBadOps_mono {A A' : Nat → Prop} (hA : ∀ x, A x → A' x) {m : Mem} {ops : List EnvOp}
+    (h : m.EnvBadOps A ops) : m.EnvBadOps A' ops := by
+  induction h with
+  | readBad h => exact .readBad h
+  | read hr _ ih => exact .read hr ih
+  | writeBad h => exact .writeBad h
+  | write hs hw _ ih => exact .write hs hw ih
+  | allocBad h =>
+    rcases h with h | ⟨i, hi, h⟩ | h
+    · exact .allocBad (.inl h)
+    · exact .allocBad (.inr (.inl ⟨i, hi, hA _ h⟩))
+    · exact .allocBad (.inr (.inr h))
+  | @alloc _ a n _ _ hn _ hb hv hk _ ih =>
+    by_cases hA' : ∀ i, i < n → ¬ A' (a + i)
+    · exact .alloc hn hA' hb hv hk ih
+    · refine .allocBad (.inr (.inl ?_))
+      exact Classical.byContradiction fun hne => hA' fun i hi h' => hne ⟨i, hi, h'⟩
+  | freeBad h => exact .freeBad h
+  | free hb ha ho hadr _ ih => exact .free hb ha ho hadr ih
+  | output _ ih => exact .output ih
+  | input _ ih => exact .input ih
+  | threadStart => exact .threadStart
+  | threadExit => exact .threadExit
 
 /-- Recording a return's mask (`Mem.recordRet`, #699) keeps `MInv`: it
 changes only `retMasks`. -/

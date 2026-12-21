@@ -32,19 +32,33 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
   | run hrr hstk =>
     obtain ⟨l, b, done, h⟩ := hrr
     cases hs with
-    | op hcall hx =>
+    | op hcall hvol hx =>
       rw [h.cbody]
       obtain ⟨ρ', hx', _⟩ := step_ren' (d := dRen (cf _).N ((cf _).baseOf l + done.length))
         h.uses hx
-      exact ⟨_, .op (by rwa [isCall_renI]) (by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact hx')⟩
-    | opUB hcall hno =>
+      exact ⟨_, .op (by rwa [isCall_renI]) (by rwa [isVol_renI]) (by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact hx')⟩
+    | opUB hcall hvol hno =>
       rw [h.cbody]
-      refine ⟨_, .opUB (by rwa [isCall_renI]) ?_⟩
+      refine ⟨_, .opUB (by rwa [isCall_renI]) (by rwa [isVol_renI]) ?_⟩
       rintro ⟨ρ', m', hx⟩
       change InstrStep _ _ _ _ _ _ at hx
       rw [h.same.ctx] at hx
       obtain ⟨ρs', hx', _⟩ := step_ren h.uses hx
       exact hno ⟨ρs', m', hx'⟩
+    | vol hvol _ hx =>
+      rw [h.cbody]
+      obtain ⟨ρ', hx', _⟩ := vstep_ren' (d := dRen (cf _).N ((cf _).baseOf l + done.length))
+        h.uses hx
+      exact ⟨_, .vol (by rwa [isVol_renI]) hx'.volEv
+        (by change VolInstrStep _ _ _ _ _ _ _; rw [h.same.ctx]; exact hx')⟩
+    | volUB hvol hno =>
+      rw [h.cbody]
+      refine ⟨_, .volUB (by rwa [isVol_renI]) ?_⟩
+      rintro ⟨ev, ρ', m', -, hx⟩
+      change VolInstrStep _ _ _ _ _ _ _ at hx
+      rw [h.same.ctx] at hx
+      obtain ⟨ρs', hx', _⟩ := vstep_ren h.uses hx
+      exact hno ⟨ev, ρs', m', hx'.volEv, hx'⟩
     | call hc =>
       rw [h.cbody]
       obtain ⟨s'', hc'⟩ := callStep_fwd hall h hc _ _
@@ -59,16 +73,34 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
     | alloc ha =>
       rw [h.cbody]
       have ha' := allocSlots_congr (func_slotDecl _).symm ha
-      rw [← h.same.fn, ← h.same.slots] at ha'
+      rw [← h.same.fn, ← h.same.slots, ← h.same.unit] at ha'
       exact ⟨_, .alloc ha'⟩
     | allocUB hsome hno =>
       rw [h.cbody]
       refine ⟨_, .allocUB (fun s hs' => by rw [h.same.fn]; exact hsome s hs') ?_⟩
       rintro ⟨σ, m', bs, ha⟩
-      rw [h.same.fn, h.same.slots] at ha
+      rw [h.same.fn, h.same.slots, h.same.unit] at ha
       exact hno ⟨σ, m', bs, allocSlots_congr (func_slotDecl _) ha⟩
     | free =>
       rw [h.cbody]; exact ⟨_, .free⟩
+    | dynAlloc h1 h2 h3 =>
+      rw [h.cbody]
+      exact ⟨_, .dynAlloc (by rw [h.eval_inst (fun y hy => hy)]; exact h1) (by rw [h.same.fn]; exact h2) h3⟩
+    | dynAllocUB h1 h2 =>
+      rw [h.cbody]
+      refine ⟨_, .dynAllocUB (by rw [h.same.fn]; exact h1) ?_⟩
+      rintro ⟨sz, he, hpl⟩
+      rw [h.eval_inst (fun y hy => hy)] at he
+      exact h2 ⟨sz, he, hpl⟩
+    | alloca h1 h2 =>
+      rw [h.cbody]
+      exact ⟨_, .alloca (by rw [h.eval_inst (fun y hy => hy)]; exact h1) h2⟩
+    | allocaUB h1 =>
+      rw [h.cbody]
+      refine ⟨_, .allocaUB ?_⟩
+      rintro ⟨sz, he, hpl⟩
+      rw [h.eval_inst (fun y hy => hy)] at he
+      exact h1 ⟨sz, he, hpl⟩
     | jump hT =>
       have e := h.cbody; simp only [rwBody] at e; subst e
       rw [h.cterm]
@@ -114,7 +146,7 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       have e := h.cbody; simp only [rwBody] at e; subst e
       rw [h.cterm]
       rw [← h.retVal_eq] at hv
-      rw [← h.same.live] at hex
+      rw [← h.retFrees_eq] at hex
       exact ⟨_, .retOut ((notInternal_rel hstk).mpr hni) hv (by rw [h.same.fn]; exact hab) hex hsn⟩
     | retOutUB hni hv hno =>
       have e := h.cbody; simp only [rwBody] at e; subst e
@@ -132,21 +164,21 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       rw [h.cterm]; exact ⟨_, .trap⟩
   | wait hstk =>
     cases hs with
-    | extRet hops hof =>
+    | extRet hops hof hbr =>
       cases hstk with
       | cons hf _ =>
         cases hf with
-        | pending _ => exact ⟨_, .extRet hops hof⟩
-    | @callIn _ _ _ _ _ _ _ _ fn _ _ _ _ _ _ _ hc ht hops hof hbp heb =>
+        | pending _ => exact ⟨_, .extRet hops hof hbr⟩
+    | @callIn _ _ _ _ _ _ _ _ fn _ _ _ _ _ _ _ hc ht hops hof hbp heb hbr =>
       have hok : ok fn = true := by
         obtain ⟨_, _, _, _, _, _, _, _, hfi⟩ := ht
         exact hall _ _ _ hfi
       obtain ⟨eb', heb'⟩ := entry'_of_ok hok
       exact ⟨_, .callIn ((contractOK_rel hstk _).mpr hc) ((callInTarget_ssa gs).mpr ⟨fn, ht, rfl⟩) hops hof
-        (bindParams_congr (func_slotDecl fn).symm hbp) heb'⟩
-    | @callInUB _ _ _ _ _ _ _ _ fn _ _ _ hc ht hops hof hno =>
+        (bindParams_congr (func_slotDecl fn).symm hbp) heb' hbr⟩
+    | @callInUB _ _ _ _ _ _ _ _ fn _ _ _ hc ht hops hof hno hbr =>
       exact ⟨_, .callInUB ((contractOK_rel hstk _).mpr hc) ((callInTarget_ssa gs).mpr ⟨fn, ht, rfl⟩) hops hof
-        (fun ⟨σ, m₃, bs, hb⟩ => hno ⟨σ, m₃, bs, bindParams_congr (func_slotDecl fn) hb⟩)⟩
+        (fun ⟨σ, m₃, bs, hb⟩ => hno ⟨σ, m₃, bs, bindParams_congr (func_slotDecl fn) hb⟩) hbr⟩
     | exit hc hops => exact ⟨_, .exit ((contractOK_rel hstk _).mpr hc) hops⟩
     | abort hc hops => exact ⟨_, .abort ((contractOK_rel hstk _).mpr hc) hops⟩
     | envIdle =>

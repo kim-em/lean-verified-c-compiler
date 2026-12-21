@@ -16,8 +16,10 @@ themselves, with their proofs, are in `Backend/X64/Rules/Baseline.lean`.
 The only change of code is the copy's numbering: a fresh scratch
 register per chunk (`copyPieces`), which `Rule.ScratchSsa` requires.
 
-The fixed lowerings (calls, terminators) are parametric in the expression
-tiler (`ETiler`): `selArgs`, `selDst`, `selEdge`.
+The fixed lowerings (calls, terminators, volatile accesses) are
+parametric in the expression tiler (`ETiler`): `selArgs`, `selDst`,
+`selEdge`, `selAddr` (a volatile access's address: a symbol or slot
+directly, any other pointer in a register).
 
 Owner: lane D.
 -/
@@ -31,7 +33,7 @@ namespace Rules
 open Select
 
 /-- An instruction as a straight-line one (`rfl` for every instruction
-but a call). -/
+but a call or a volatile access). -/
 abbrev sx (i : Mx.Instr) (h : i.straight = true := by rfl) : Mx.Straight := ⟨i, h⟩
 
 /-- The type of a rule's code. -/
@@ -98,6 +100,16 @@ def convCode (w : Bits) (s : Bool) (w' : Bits) : Code := fun _ os _ k =>
 
 /-- `x := e`: `?e`. -/
 def setCode (t : Sty) : Code := fun _ os d k => ([sx (.mov (Mx.width t) d.r (os.opnd 0))], .dest d.r, k)
+
+/-- `x := e` at a 32-bit integer type, as a 64-bit copy of the register
+holding `e`'s value: `?r`. The upper half is that register's: a
+temporary's value depends only on its register's low bits
+(`Select.RegsOn`), though the machine may move all 64, so the result is
+never read as zero-extended. When colouring gives `x` and the source one register the
+copy is a 64-bit self-move, which destruction drops
+(`Destruct.dropSelf`); the baseline's 32-bit `mov` is a zero-extension,
+which stays. -/
+def copy64Code : Code := fun _ os d k => ([sx (.mov .b64 d.r (.reg (os.reg 0)))], .dest d.r, k)
 
 /-- `x := *p`: `?a`. -/
 def loadCode (t : Sty) : Code := fun _ os d k => ([sx (.mov (Mx.width t) d.r (.mem (os.addr 0)))], .dest d.r, k)
@@ -285,6 +297,17 @@ for a floating result, SSE), with the register of the destination `dst`
 if the result is used. -/
 def selDst (r : Option Sty) (dst : Option ATemp) : Option (Bits × Bool × Option Mx.VReg) :=
   r.map fun t => (Mx.width t, t.isFlt, dst.map fun d => tempReg d.2)
+
+/-- A pointer expression as an address, as a rule's `?a` hole is tiled
+(`Select.tileHole`): a symbol or a slot as is, anything else into a
+register. -/
+def selAddr (T : ETiler) (p : Expr .ptr) (k : Nat) : List Mx.Instr × Mx.Addr × Nat :=
+  match p with
+  | .sym g => ([], { base := .sym g }, k)
+  | .slot s => ([], { base := .slot s }, k)
+  | p =>
+    let (is, r, k') := toReg (T .ptr p k)
+    (is, { base := .reg r }, k')
 
 /-- An edge: its arguments computed into registers first. -/
 def selEdge (T : ETiler) (e : Cfg.Edge) (k : Nat) : List Mx.Instr × Mx.Edge × Nat :=
