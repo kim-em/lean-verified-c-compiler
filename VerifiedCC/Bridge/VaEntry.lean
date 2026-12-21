@@ -380,4 +380,156 @@ theorem va_mem {ta : TA} {m : Mem} {f f₁ f₂ : FMem} {xr B osz : Nat} {rb ob 
     _ hI₃ (MemExt.refl _ _) (SameShape.refl _)
   exact ⟨hI₄, he.trans he₄⟩
 
+/-! ### The flat entry exists -/
+
+/-- A slot is past the cursors `(gp, fp, o)`: an INTEGER register's at
+or past `gp` and below `vaGpEnd`, a vector register's at or past `fp`,
+an overflow slot at or past `o`. -/
+def Fresh (gp fp o : Nat) (x : VaPlace × List (BitVec 8)) : Prop :=
+  match x.1 with
+  | .reg a => (gp ≤ a ∧ a + 8 ≤ vaGpEnd) ∨ fp ≤ a
+  | .ovf a => o ≤ a
+
+/-- Two slots of one area do not meet. -/
+def SlotDisj (x y : VaPlace × List (BitVec 8)) : Prop :=
+  match x.1, y.1 with
+  | .reg a, .reg b => a + x.2.length ≤ b ∨ b + y.2.length ≤ a
+  | .ovf a, .ovf b => a + x.2.length ≤ b ∨ b + y.2.length ≤ a
+  | _, _ => True
+
+theorem fvaLayout_fresh : ∀ (gp fp o : Nat) (vs : List FVal), vaGpEnd ≤ fp →
+    ∀ x ∈ (fvaLayout gp fp o vs).1, Fresh gp fp o x
+  | _, _, _, [], _, x, hx => by simp [fvaLayout] at hx
+  | gp, fp, o, v :: vs, hfp, x, hx => by
+    rw [fvaLayout_cons] at hx
+    have hl := sty_width_le v.1
+    rcases List.mem_cons.1 hx with rfl | hx
+    · unfold vaClassOfSty; split
+      · simp only [vaNext]; split
+        · simp [Fresh]
+        · simp [Fresh]
+      · simp only [vaNext, Nat.mul_one, show ¬ ((1:Nat) = 2) from by decide, ↓reduceIte]; split
+        · simp only [Fresh, vaGpEnd] at *; omega
+        · simp [Fresh]
+    · have ih := fvaLayout_fresh _ _ _ vs ?_ x hx
+      · revert ih
+        unfold vaClassOfSty; split
+        · simp only [vaNext]; split
+          · simp only [Fresh]; split <;> omega
+          · simp only [Fresh]; split <;> omega
+        · simp only [vaNext, Nat.mul_one, show ¬ ((1:Nat) = 2) from by decide, ↓reduceIte]; split
+          · simp only [Fresh]; split <;> omega
+          · simp only [Fresh]; split <;> omega
+      · unfold vaClassOfSty; split
+        · simp only [vaNext]; split <;> simp only <;> omega
+        · simp only [vaNext, Nat.mul_one, show ¬ ((1:Nat) = 2) from by decide, ↓reduceIte]; split <;> simp only <;> omega
+
+theorem fvaLayout_disj : ∀ (gp fp o : Nat) (vs : List FVal), vaGpEnd ≤ fp →
+    (fvaLayout gp fp o vs).1.Pairwise SlotDisj
+  | _, _, _, [], _ => by simp [fvaLayout]
+  | gp, fp, o, v :: vs, hfp => by
+    rw [fvaLayout_cons]
+    have hl := sty_width_le v.1
+    have hfp' : vaGpEnd ≤ (vaNext gp fp o (vaClassOfSty v.1)).2.2.1 := by
+      unfold vaClassOfSty; split
+      · simp only [vaNext]; split <;> simp only <;> omega
+      · simp only [vaNext, Nat.mul_one, show ¬ ((1:Nat) = 2) from by decide, ↓reduceIte]; split <;> simp only <;> omega
+    refine List.pairwise_cons.2 ⟨fun y hy => ?_, fvaLayout_disj _ _ _ vs hfp'⟩
+    have hf := fvaLayout_fresh _ _ _ vs hfp' y hy
+    have hyl := (fvaLayout_slot _ _ _ vs y hy).1
+    revert hf
+    unfold vaClassOfSty; split
+    · simp only [vaNext]; split
+      · simp only [Fresh, SlotDisj, length_bytesOf]; split <;> simp_all [vaGpEnd] <;> omega
+      · simp only [Fresh, SlotDisj, length_bytesOf]; split <;> simp_all <;> omega
+    · simp only [vaNext, Nat.mul_one, show ¬ ((1:Nat) = 2) from by decide, ↓reduceIte]; split
+      · simp only [Fresh, SlotDisj, length_bytesOf]; split <;> simp_all [vaGpEnd] <;> omega
+      · simp only [Fresh, SlotDisj, length_bytesOf]; split <;> simp_all <;> omega
+
+/-- The register save area's bytes (`sel = regOff`) or the overflow
+area's (`sel = ovfOff`) a layout's slots give, `0` elsewhere; the first
+slot wins. -/
+def fill (sel : VaPlace → Option Nat) : List (VaPlace × List (BitVec 8)) → Nat → BitVec 8
+  | [], _ => 0
+  | x :: r, j => match sel x.1 with
+    | some a => if a ≤ j ∧ j < a + x.2.length then x.2[j - a]?.getD 0 else fill sel r j
+    | none => fill sel r j
+
+def regOff : VaPlace → Option Nat
+  | .reg a => some a
+  | .ovf _ => none
+
+def ovfOff : VaPlace → Option Nat
+  | .reg _ => none
+  | .ovf a => some a
+
+theorem fill_slot (sel : VaPlace → Option Nat)
+    (hsel : ∀ x y a b, SlotDisj x y → sel x.1 = some a → sel y.1 = some b →
+      a + x.2.length ≤ b ∨ b + y.2.length ≤ a) :
+    ∀ (lay : List (VaPlace × List (BitVec 8))), lay.Pairwise SlotDisj → ∀ x ∈ lay, ∀ a, sel x.1 = some a →
+      ∀ i (h : i < x.2.length), fill sel lay (a + i) = x.2[i]
+  | [], _, x, hx, _, _, _, _ => by simp at hx
+  | y :: r, hp, x, hx, a, ha, i, hi => by
+    obtain ⟨hy, hr⟩ := List.pairwise_cons.1 hp
+    rcases List.mem_cons.1 hx with rfl | hx
+    · simp only [fill, ha]
+      simp only [show (a ≤ a + i ∧ a + i < a + x.2.length) from ⟨by omega, by omega⟩]; simp [hi]
+    · simp only [fill]
+      cases hb : sel y.1 with
+      | none => exact fill_slot sel hsel r hr x hx a ha i hi
+      | some b =>
+        simp only
+        have := hsel y x b a (hy x hx) hb ha
+        simp only [show ¬ (b ≤ a + i ∧ a + i < b + y.2.length) by omega, ↓reduceIte]
+        exact fill_slot sel hsel r hr x hx a ha i hi
+
+theorem regOff_sel : ∀ x y a b, SlotDisj x y → regOff x.1 = some a → regOff y.1 = some b →
+    a + x.2.length ≤ b ∨ b + y.2.length ≤ a := by
+  intro ⟨px, bx⟩ ⟨py, b'⟩ a b h ha hb
+  cases px <;> cases py <;> simp_all [regOff, SlotDisj] <;> (subst_vars; assumption)
+
+theorem ovfOff_sel : ∀ x y a b, SlotDisj x y → ovfOff x.1 = some a → ovfOff y.1 = some b →
+    a + x.2.length ≤ b ∨ b + y.2.length ≤ a := by
+  intro ⟨px, bx⟩ ⟨py, b'⟩ a b h ha hb
+  cases px <;> cases py <;> simp_all [ovfOff, SlotDisj] <;> (subst_vars; assumption)
+
+/-- **The flat variadic entry exists** where the frame is mapped, for
+offsets whose vector cursor is past the INTEGER registers. -/
+theorem fvaEntry_exists {fl : FrameLayout} {B gp fp o r : Nat} {vs : List FVal} {m : FMem}
+    (hr : fl.vaOff = some r) (hfp : vaGpEnd ≤ fp)
+    (hmR : ∀ i, i < vaRegSaveSize → (m (B - r + i)).isSome)
+    (hmO : ∀ i, i < fvaSize (some (gp, fp, o)) vs → (m (B + i)).isSome)
+    (hRO : B - r + vaRegSaveSize ≤ B) :
+    ∃ m', FVaEntry fl B (some (gp, fp, o)) vs m m' := by
+  let lay := (fvaLayout gp fp o vs).1
+  have hd := fvaLayout_disj gp fp o vs hfp
+  let rb := (List.range vaRegSaveSize).map (fill regOff lay)
+  let ob := (List.range (fvaSize (some (gp, fp, o)) vs)).map (fill ovfOff lay)
+  obtain ⟨m₁, hw₁⟩ := writeBytes_some (f := m) (a := B - r) (ws := rb) (by
+    intro i hi; simp only [rb, List.length_map, List.length_range] at hi; exact hmR i hi)
+  obtain ⟨m₂, hw₂⟩ := writeBytes_some (f := m₁) (a := B) (ws := ob) (by
+    intro i hi
+    simp only [ob, List.length_map, List.length_range] at hi
+    rw [writeBytes_eq hw₁]
+    split
+    · rename_i h; simp only [rb, List.length_map, List.length_range] at h; omega
+    · exact hmO i hi)
+  refine ⟨m₂, .va hr (by simp [rb]) (by simp [ob]) (fun x hx => ?_) hw₁ hw₂⟩
+  obtain ⟨hl8, hpf⟩ := fvaLayout_slot gp fp o vs x hx
+  obtain ⟨pl, ws⟩ := x
+  cases pl with
+  | reg a =>
+    simp only [PlaceFits] at hpf
+    intro i hi
+    simp only [rb, List.getElem?_map, List.getElem?_range (by simp only at hl8 hi; omega : a + i < vaRegSaveSize),
+      Option.map_some, Option.some.injEq]
+    exact fill_slot regOff regOff_sel lay hd _ hx a rfl i hi
+  | ovf a =>
+    simp only [PlaceFits] at hpf
+    intro i hi
+    have : a + i < fvaSize (some (gp, fp, o)) vs := by
+      simp only at hl8 hi; simp only [fvaSize]; omega
+    simp only [ob, List.getElem?_map, List.getElem?_range this, Option.map_some, Option.some.injEq]
+    exact fill_slot ovfOff ovfOff_sel lay hd _ hx a rfl i hi
+
 end VerifiedCC.Bridge.CallStep
