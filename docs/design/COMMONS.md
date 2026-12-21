@@ -166,8 +166,11 @@ from every unit's declarations of it (`C.Linked.objDecls`,
   alignment (the largest declared), and whether some unit may modify it
   (`writableNames`' test, over every interface object).
 `none` for an object no unit declares with a complete type: the slice
-refuses a used global of incomplete type, so no interface name of an
-accepted unit has one. -/
+refuses a used global of incomplete type, so every accepted interface
+object has at least one declaration with a modelled size (another may be
+incomplete: an unused `extern int a[];` beside `extern int a[4];`, C17
+6.2.7p3, 6.7.6.2p6), and its alignment still comes from all its
+declarations. -/
 inductive Need
   | code
   | storage (size align : Nat) (writable : Bool)
@@ -363,7 +366,8 @@ Notes on the statement:
   a common at `2 ^ 47 − 4` of 8 bytes and alignment 4, or two common allocations of distinct names at one base (or two base
   entries for one name),
   fail `Placed`, so they are outside the totality guarantee; called on
-  them directly, `linkWith` refuses them too (`tooHigh`, overlap). `Link.linkWith` takes `commons` too.
+  them directly, `linkWith` refuses them too (`tooHigh`, the layout's
+  overlap, and `commonBase` respectively). `Link.linkWith` takes `commons` too.
   `Placed` also asks each object section's base to be a multiple of its
   alignment, as `LinkedFrom` already does; without it a `.data` piece at
   an odd base could not meet an `int`'s need.
@@ -619,8 +623,9 @@ definition and a matching label links as today's link of the
 corresponding regular-form input does, and the old totality theorem's
 domain is unchanged. PR 3 moves the statements to `linkWith`.
 
-The `linkWith []` transfer from `Link.link` has two premises: no input
-has a common-form definition, and every foreign component has at most
+The `linkWith []` transfer starts from a successful `Link.link … = .ok
+L` and has two input-shape premises: no input has a common-form
+definition, and every foreign component has at most
 one label of each name (section 6; `Link.link` accepts two `x` labels in
 a losing component, which erasure removes, and `linkWith` refuses them).
 It preserves the listed projections, not the whole `Linked`: the
@@ -655,7 +660,7 @@ refuses one that fails it. The resolution and
 | What fails | Layer | Mechanism |
 |---|---|---|
 | Two strong definitions of a name (ours, foreign, or one of each) | static resolution | `LinkError.multiplyDefined`, as today |
-| A reference of ours to a name no input defines | static resolution | `LinkError.undefinedRef`, as today; a name with two strong definitions gives `multiplyDefined`, not `undefinedRef` (error computation: #1075) |
+| An unresolved reference of ours (one in `Component.refs`, not resolved by its own component's labels) whose name has no input definition | static resolution | `LinkError.undefinedRef`, as today; a name with two strong definitions gives `multiplyDefined`, not `undefinedRef` (error computation: #1075) |
 | An invalid common definition | static resolution | `LinkError.badCommon` (new) |
 | A missing, duplicate or misaligned common base, or a base for a name with no common resolution (a regular winner, or no winner) | static resolution | `LinkError.commonBase` (new) |
 | Incompatible C types of one name's declarations in our units | the source | `WF.sameObjType` (two object declarations), `WF.oneKind` (an object against a function), `WF.sameFunType` with `knrProto` (two function declarations); C17 6.2.7p2, 6.7.6.3p15; as today |
@@ -663,7 +668,7 @@ refuses one that fails it. The resolution and
 | Our units' commons of one name with different effective alignments, or a declaration whose effective alignment does not divide the definition's | the source (model restrictions on effective alignment, checked by divisibility; C17 6.7.5p8 governs the alignment specifiers, and lets a declaration omit one the definition has) | over `srcJ` (totality): `WF.commons` over the commons that survive its rewrite, and `alignDef` over every declaration against the definition (a strong definition aligned for both requests admits two differently aligned commons it shadows); over `srcAt` (refinement): after a foreign override both commons are declarations, and the loader checks the winning address against every source declaration's alignment (`declsFit`); as today |
 | Two common definitions of one name in our units with a volatile part | the driver's link check, on the common entries that survive the rewrites (today's slice refuses volatile globals in any case) | `CLinkCheck.commonsOKB`, a completeness limit (#979), as today |
 | An invalid foreign common definition, shadowed or not | the totality premise | `ForeignFor` form validity (new), the same predicate as `badCommon`'s |
-| A foreign provider of the wrong kind, too small, misaligned, or read-only where the units may write | the totality premise; for refinement, the loader premise's `objsFit` (declared size against the symbol) and `declsFit` (source extent, alignment, kind, disjointness), the static link's `readOnlyObject` (a writable source extent in a read-only piece) and the image check's RELRO rules, and, for an evidenced foreign override of one of our commons, the check of the need against the witnessed input extent (section 8) | `ForeignFor.providerFits` (new) |
+| A foreign provider of the wrong kind, too small, misaligned, or read-only where the units may write | the totality premise; for refinement, the loader premise's `objsFit` (declared size against the symbol) and `declsFit` (source extent, alignment, kind, disjointness), the static link's `readOnlyObject` (a writable source extent meeting the `.rodata` hull; the piece-kind requirement is `providerFits`' and `declsFit`'s) and the image check's RELRO rules, and, for an evidenced foreign override of one of our commons, the check of the need against the witnessed input extent (section 8) | `ForeignFor.providerFits` (new) |
 | Two foreign providers whose need extents overlap | the totality premise; for refinement, `declsFit`'s disjointness | `ForeignFor.providersApart` (new) |
 | A foreign override that leaves a used hidden declaration of ours with no definition | the refinement premise `(srcAt …).WF`; the image check's `wfCheck` on `srcAt` (section 8) | `WF.visDef`, as today (a completeness limit) |
 | A foreign common whose name is in the compiler's label namespace (`u1.slot`) | the totality premise | `Reserved` (`Correctness.lean`), applied to every foreign definition's name, commons included |
@@ -859,7 +864,14 @@ included; shared libraries are section 9's); the image's storage for
 the name is the model's (the linker's common allocation, or the exact
 input provider); and a foreign regular winner is sized and meets the
 source's need on its input extent. `L.resolution n = expectedResolution
-… n` then follows by `linkWith`'s definition. The evidence structure,
+… n` then follows by `linkWith`'s definition. A source-bearing accepted
+verdict also establishes the loader premise `Open.LinkLoaded` on the
+same `srcAt` interface and `LinkedFrom` witness, its strengthened
+`declsFit` included: no interface extent, a source extent or a visible
+range from another symbol's recorded size, meets a split tail (section
+3). The evidence obligations above do not imply it (a foreign `y` whose
+source extent ends at our `x` but whose recorded size reaches into
+`x`'s tail), so the checker checks it, as it checks `declsFit` today. The evidence structure,
 the input witness and its model-to-input association, the replay
 checkability and partial-discard rules, and the tests are PR 2's spec
 (#1068); the source-relative part is PR 3's (#1076).
@@ -959,9 +971,10 @@ PR 2.
   refusals are at the image-check and driver layer, not in
   `Link.linkWith`, whose static resolution of a `lib` link is the same as
   an executable's. They are keyed by name, for every name in
-  `ourCommonNames units` (section 8), whatever the storage was
-  reconstructed as: our common allocation, its foreign tail, or a
-  foreign regular winner.
+  `ourCommonNames units` (section 8), whatever the resolution: a common
+  allocation (a split tail is part of it, not a resolution of its own)
+  or a foreign regular winner. The name ban below applies to either; the
+  COPY interval check also covers the tail.
   * In any profile, no such name may be in the dynamic symbol table, as
     a definition or an import. This excludes a shared object binding
     to `x` directly. A shared object's constructor can still write `x`
@@ -1017,7 +1030,7 @@ regular:
 * at most one strong regular definition: in one of our units, an
   explicit initialiser or a tentative definition whose resolved `common`
   is false (zero-initialised, C17 6.9.2p2 and 6.7.9p10); in foreign
-  code, a regular static object definition meeting the premises of
+  code, a strong external ELF object definition meeting the premises of
   section 6 (a sized assembly object `x: .long 7` with `.size x,4`
   included).
 
@@ -1036,8 +1049,11 @@ These are one object:
   foreign) loses to a common, in either order (GNU ld; gABI: a global
   symbol takes precedence over a weak one), so `x` is 0.
 
-ISO C makes the program undefined because there is more than one
-external definition (6.9p5, J.2). Exactly one external definition of
+For two C units (`int x;` in one, `int x = 7;` in another), ISO C makes
+the program undefined because there is more than one external
+definition (6.9p5, J.2). A foreign ELF provider is not itself a C
+external definition; with it, the row is the ELF rule: one strong
+external ELF definition beside common requests provides the object. Exactly one external definition of
 the name satisfies 6.9p5's count and needs no row; its declarations
 must still be compatible (6.2.7p2) and meet 6.7.5p8.
 
@@ -1086,9 +1102,10 @@ is):
   accepted mode, and its explanation of why a dropped pointer-declarator
   `nocommon` matters, extended to default commons under `-fcommon`
   (with PR 5);
-* DRIVER.md's "only `-fno-common`" text, and C-SEMANTICS.md's *Common
-  attribute* entry pointing to that driver restriction (both with PR
-  5).
+* DRIVER.md's rejected-option table (which lists `-fcommon`) and its
+  accepted-option table (`-fno-common`), and C-SEMANTICS.md's *Common
+  attribute* entry and placement-attribute explanation, which state the
+  "only `-fno-common`" restriction (all with PR 5).
 
 ## 11. Implementation PRs, and #1054 and #1055
 
@@ -1121,10 +1138,12 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
      one label of each name per foreign component (regressions: #1075);
    * the exact `Object.Models` correspondence;
    * `Link.link` unchanged, and the `linkWith []` transfer from it, under
-     its two premises (section 4);
-   * **`linkWith`'s RELRO filter** (settled items 13, 14): a candidate
-     is dropped only when it meets another component's nonforeign piece
-     or a nonforeign common piece; `Link.link`'s results unchanged;
+     its premises (section 4);
+   * **`linkWith`'s RELRO candidate filter** (`relroCandidates`;
+     settled items 13, 14): a candidate is dropped only when it meets
+     another component's nonforeign piece or a nonforeign common piece,
+     and the later `relroKept` filter keeps its separate writable-extent
+     rule; `Link.link`'s results unchanged;
      tested by the two-GCC-object PIE regression and an unreferenced
      `const` common under a foreign range;
    * the PIE transfer of common bases.
@@ -1141,7 +1160,8 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    combined-resolution label premises, no `weakOfDefined`); `Placed`
    and `LinkedFrom` with `commons`; `srcJ`, `srcAt`, and the refinement
    statements over `srcAt` with the premise `(srcAt …).WF`; the
-   connection of PR 2's evidence to `LinkedFrom`; the source gates
+   connection of PR 2's evidence to `LinkedFrom`, with the strengthened
+   `declsFit` on `srcAt` (section 8); the source gates
    replaced by `wfCheck` on `srcAt`; the totality proof
    for links without our commons; the source-relative part of the image
    check; TRUST.md's totality and *Known weakness* text; the goldens.
@@ -1162,7 +1182,9 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    explicit replay entry points, which filter options before
    `Driver.parse` (`--check-image … --c-unit`, through `frontendArg`, and
    `--emit-c-unit`), so a unit compiled with `-fcommon` is replayed with
-   the same definition form; the `common` unblocker retired. Test obligations: #1055.
+   the same definition form (the explicit `--c-unit` option set applies
+   to all C inputs; a link mixing `-fcommon` and `-fno-common` units is
+   replayed from per-unit recorded options); the `common` unblocker retired. Test obligations: #1055.
 
 **#1054** is closed as superseded once PR 4 opens; its branch is kept
 until then. **#1055** stays a draft until PR 4 exists.
