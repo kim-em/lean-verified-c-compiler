@@ -61,7 +61,8 @@ These tests check the flag against particular block layouts:
   `((union U5 *)&f()->b)->c` and their array-decay forms
   (`arith_addr_root_repr`, `call_addr_root_repr`, `arith_decay_root_repr`,
   `call_decay_root_repr`); `((union U5 *)&g5.s.b)->c` is cleared
-  (`direct_addr_root_repr`);
+  (`direct_addr_root_repr`); and, a completeness limit, over a member of
+  an array element, `((union z *)k.arr[0].a)->i` (`elem_member_root_repr`);
 * at the leaf, an offset inside a multibyte member and an access type
   other than the member's keep the flag (`leaf_interior_repr`,
   `leaf_type_repr`);
@@ -608,6 +609,20 @@ def directAddrRoot : Ast.Expr :=
   let b := ex (.member (ex (.member (ex (.var (.global "g5")) u5Ty) 2 2) s5Ty) 0 0) ucharTy
   toU5c (rv (.addrOf b) (pTy ucharTy))
 theorem direct_addr_root_repr : MemberRepr u5Mem 0 0 directAddrRoot = false := by decide +kernel
+
+/-- `((union z *)k.arr[0].a)->i`: the decay of a member of an array
+element, whose base is `*(k.arr + 0)`, a dereference of pointer
+arithmetic and so no root (`lvBase`): kept, a completeness limit, as
+before C1 (`((union z *)&k.i)->i` is cleared). -/
+def elemMemberRoot : Ast.Expr :=
+  let arr := ex (.member (ex (.var (.global "k")) zTy) 1 1) sArr1
+  let el := ex (.deref (rv (.ptrAdd (rv (.conv .arrayDecay arr false false) (pTy sTy)) (rv (.intConst 0) intTy) 2 false) (pTy sTy)) true) sTy
+  let a := ex (.member el 0 0) ucArr1
+  let cast := rv (.conv .pointerToPointer (rv (.conv .arrayDecay a false false) (pTy ucharTy)) true false) (pTy zTy)
+  ex (.member (ex (.deref cast false) zTy) 1 0) intTy
+
+theorem elem_member_root_lvRepr : lvRepr elemMemberRoot = true := by decide +kernel
+theorem elem_member_root_repr : MemberRepr zMem 0 0 elemMemberRoot = true := by decide +kernel
 
 /-! ### The scalar leaf -/
 
