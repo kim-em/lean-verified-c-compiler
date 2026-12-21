@@ -201,7 +201,8 @@ entered at (`func`, `Slice.defType`: its own type, or, for one without
 a prototype, its result and declared parameter types), so a variadic
 definition fails it. `Slice` checks more:
 `Slice.checkFunType` accepts a variadic prototype, `Slice.checkVaArgs`
-refuses floating trailing arguments whatever the flag and bounds the
+admits a floating trailing argument only as a `double` with the flag
+(`Slice.checkVaArgTy`) and bounds the
 argument count (as `callArity` here), and `Slice.checkFunction` refuses
 variadic definitions with their own message. `Slice.callType` always
 has a prototype, even for a call through a type without one (whose

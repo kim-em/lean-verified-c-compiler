@@ -3095,9 +3095,11 @@ theorem visibility_attrs : True := by
 
 /-! Calls of variadic functions (issue #687): a call is typed at its own
 signature, `callType` (the fixed parameters, then the promoted trailing
-arguments' types), with at most `maxCallArgs` arguments in all, each
-trailing one of the slice's integer or pointer types; a variadic
-definition is refused with its own message (#335). -/
+arguments' types), with at most `maxCallArgs` arguments of class INTEGER
+and `maxSseArgs` of class SSE, counted apart, each trailing one of the
+slice's integer or pointer types or, with the floats flag, `double`
+(#868, `checkVaArgTy`); a variadic definition is refused with its own
+message (#335). -/
 
 /-- `int g(int, ...)`, the callee of the tests below. -/
 private def vaTy : FunType := .mk intQ [intQ] true true
@@ -3118,8 +3120,10 @@ theorem variadic_stack_args :
 
 /-- Six arguments in all are accepted, 23 are `slice.call`
 (`variadic_stack_args`); a
-trailing `double` is `slice.type`, with floats on too, and so is a
-trailing structure (its type only is read); 23
+trailing `double` is `slice.type` with floats off and accepted with
+floats on (#868, `checkVaArgTy`; `variadic_float_trailing` for the
+other floating types); a
+trailing structure is `slice.type` (its type only is read); 23
 through a non-variadic type are not `checkVaArgs`' to refuse. -/
 theorem variadic_call_checked :
     (idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, l0, i0, i0, i0]).rejections,
@@ -3128,7 +3132,17 @@ theorem variadic_call_checked :
       idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, d0] true).rejections,
       idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, .mk (.intConst 0) (.mk (.composite 0) {} none) .rvalue (at_ "t.c")]).rejections,
       idsOf (checkVaArgs (at_ "t.c") "g" (.mk intQ [intQ] false true) (Array.replicate 23 i0)).rejections) =
-    ([], ["slice.call"], ["slice.type"], ["slice.type"], ["slice.type"], []) := by
+    ([], ["slice.call"], ["slice.type"], [], ["slice.type"], []) := by
+  decide +kernel
+
+/-- With floats on, a trailing `float` (which the promotions never leave,
+C17 6.5.2.2p7) and a trailing `long double` are `slice.type`
+(`checkVaArgTy`: only `double` among the floating types, #868). -/
+theorem variadic_float_trailing :
+    (idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, .mk (.intConst 0) (.mk (.float .float) {} none) .rvalue (at_ "t.c")]
+        true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, ld0] true).rejections) =
+    (["slice.type"], ["slice.type"]) := by
   decide +kernel
 
 /-- Six fixed parameters and six arguments (none trailing) are accepted,
@@ -3143,12 +3157,16 @@ theorem variadic_six_fixed :
   decide +kernel
 
 /-- With floats on, a floating *named* argument of a variadic call is not
-`checkVaArgs`' to refuse (its type is `checkFunType`'s, at the flag); a
-trailing one is. -/
+`checkVaArgs`' to refuse (its type is `checkFunType`'s, at the flag);
+since #868 a trailing `double` is not either, and the two count together
+against the eight SSE ones: a named `double` and eight trailing ones are
+`slice.call`. -/
 theorem variadic_named_double :
     (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, i0] true).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, d0] true).rejections) =
-    ([], ["slice.type"]) := by
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, d0] true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (Array.replicate 8 d0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (Array.replicate 9 d0) true).rejections) =
+    ([], [], [], ["slice.call"]) := by
   decide +kernel
 
 /-- A variadic call's arguments are counted per register class (F16,
@@ -3165,19 +3183,36 @@ theorem variadic_per_class :
     ([], [], ["slice.call"], ["slice.call"]) := by
   decide +kernel
 
-/-- 23 `int` arguments and a trailing `double` (floats on) get both
+-- A trailing `long double` counts as INTEGER (`Slice.sseTy` is `float` and
+-- `double` only): 21 trailing `int`s after the fixed one and a `long double`
+-- make 23, so the count's refusal and the type's both come.
+#guard ((checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 |>.push ld0) true).rejections.toList.map
+      fun r => (r.id, decide ((r.message.splitOn "passes 23 arguments of class INTEGER").length > 1))) ==
+      [("slice.call", true), ("slice.type", false)]
+
+/-- Both ceilings at once (#868): one fixed `int`, 21 trailing `int`s and
+eight trailing `double`s (22 INTEGER, eight SSE) are accepted; a 23rd
+INTEGER is `slice.call`, and so, apart, is a ninth SSE. -/
+theorem variadic_joint_ceilings :
+    (idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 ++ Array.replicate 8 d0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0 ++ Array.replicate 8 d0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 ++ Array.replicate 9 d0) true).rejections) =
+    ([], ["slice.call"], ["slice.call"]) := by
+  decide +kernel
+
+/-- 23 `int` arguments and a trailing `long double` (floats on) get both
 refusals, the INTEGER count's first, so neither hides the other. -/
 theorem variadic_call_both_refusals :
-    idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0 |>.push d0) true).rejections =
+    idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0 |>.push ld0) true).rejections =
       ["slice.call", "slice.type"] := by
   decide +kernel
 
--- Eight named `double`s, 23 INTEGER arguments and a trailing `double`
--- (floats on) get all three refusals: the INTEGER count's, then the SSE
--- count's (both `slice.call`, told apart by their messages' classes), then
--- the trailing type's.
+-- Eight named `double`s, 23 INTEGER arguments, a trailing `double` (the
+-- ninth SSE one) and a trailing `long double` (floats on) get all three
+-- refusals: the INTEGER count's, then the SSE count's (both `slice.call`,
+-- told apart by their messages' classes), then the trailing type's.
 #guard ((checkCallee (at_ "t.c") vaFn (.mk intQ (List.replicate 8 dblQ) true true)
-        (Array.replicate 8 d0 ++ Array.replicate 23 i0 |>.push d0) true).rejections.toList.map
+        (Array.replicate 8 d0 ++ Array.replicate 23 i0 |>.push d0 |>.push ld0) true).rejections.toList.map
       fun r => (r.id, decide ((r.message.splitOn "of class INTEGER").length > 1),
         decide ((r.message.splitOn "of class SSE").length > 1))) ==
       [("slice.call", true, false), ("slice.call", false, true), ("slice.type", false, false)]
