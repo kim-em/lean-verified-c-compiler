@@ -191,6 +191,11 @@ inductive PlaceProj where
   | unknown (index value : Nat)
   deriving DecidableEq, Repr
 
+/-- The section index of a place (0 for any other place). -/
+def secIndexOf : InputPlace → Nat
+  | .section k _ => k
+  | _ => 0
+
 def placeProj (secs : List InputSec) : InputPlace → PlaceProj
   | .undef => .undef
   | .common s a l => .common s a l
@@ -502,7 +507,7 @@ def rowsByOwner (rows : List MapRow) : Std.HashMap String (List MapRow) :=
 
 /-- **Every regular row's placement** (section 5.3, phase 2), losers
 included: each `(occurrence, section index)` holding one, placed once. -/
-def placements (w : InputWitness) (rows : List WRow) : Except Problem (Std.HashMap (Nat × Nat) (Nat × String)) := do
+def placeRows (w : InputWitness) (rows : List WRow) : Except Problem (Std.HashMap (Nat × Nat) (Nat × String)) := do
   let byOwner := rowsByOwner w.rows
   let byOcc : Std.HashMap Nat InputObj := w.inputs.foldl (fun m o => m.insert o.occ o) {}
   rows.foldlM (fun m r => match r.sym.place, byOcc[r.occ]? with
@@ -547,7 +552,7 @@ def gather (f : Elf.File) (units : List CompiledUnit) (fnNames : Std.HashSet Lab
     | none => []
   need (requestProblems rows)
   need (kindProblems assoc rows fnNames names)
-  let placed ← (placements w rows).mapError ([·])
+  let placed ← (placeRows w rows).mapError ([·])
   let allocs ← (names.filterMapM fun n => match predict assoc rows n with
     | some (.commonStorage s a) => do
       let b ← allocOf f w rows n s a imageRows[n]?
@@ -555,5 +560,318 @@ def gather (f : Elf.File) (units : List CompiledUnit) (fnNames : Std.HashSet Lab
     | _ => pure none).mapError ([·])
   pure { names, assoc, rows, imageRows, placed, bases := allocs.map fun (n, b, _) => (n, b),
          allocSizes := allocs.map fun (n, _, s) => (n, s) }
+
+/-! ## The model (section 5.2) -/
+
+/-- **The model's link**: the one call of the trusted `Link.linkWith`
+(an executable's profile: `dynProblems` refuses a shared object). The
+checker's one-pass resolver (`linkWithFast`, `linkWithFast_eq`) replaces
+it here. -/
+def modelLink (commons : List (Label × Nat)) (cs : List Component) (envRet : Label) :
+    Except (List LinkError) Linked :=
+  Link.linkWith commons cs envRet
+
+/-- The model a link with commons is checked against: our placed units,
+the evidence components, the opaque one, the common bases, the foreign
+symbols outside our pieces and the reserved ranges, and the link. -/
+structure CommonModel where
+  ours : List Component
+  evs : List Component
+  opq : Component
+  commons : List (Label × Nat)
+  fsyms : List RawSym
+  L : Linked
+
+/-- The model's components, `ours ++ evidence ++ [opq]`. -/
+def CommonModel.cs (M : CommonModel) : List Component := M.ours ++ M.evs ++ [M.opq]
+
+/-- The foreign components, `evidence ++ [opq]`. -/
+def CommonModel.foreign (M : CommonModel) : List Component := M.evs ++ [M.opq]
+
+/-- An evidence occurrence's pieces (section 5.2): one per section
+holding a regular row of our names, as placed, opq, of the kind of
+the image's output section, with one label per distinct `(name,
+offset)`. Rows of one name at two places are refused
+(`commonInputSection`). Each piece comes with its base and size. -/
+def evidencePieces (R : RawImage) (g : Gathered) (o : InputObj) : Except Problem (List (Nat × Nat × SecKind × List (Label × Nat))) := do
+  let rs := g.rows.filter (·.occ == o.occ)
+  let regs := rs.filterMap fun r => match r.sym.place with
+    | .section k v => some (r.sym.name, k, v)
+    | _ => none
+  -- One place per name.
+  for (n, k, v) in regs do
+    if regs.any fun (n', k', v') => n' == n && (k' != k || v' != v) then
+      throw (.commonInputSection o.name n "rows of it at two places of one input")
+  let ks := (regs.map (·.2.1)).eraseDups
+  ks.mapM fun k => do
+    let some sec := o.secs[k]? | throw (.commonInputSection o.name "" s!"section index {k}")
+    let some (a, out) := g.placed[(o.occ, k)]? | throw (.commonInputSection o.name "" s!"section {sec.name} is not placed")
+    let some kind := (R.sections.find? (·.name == out)).bind (·.kind)
+      | throw (.commonInputSection o.name "" s!"its output section {out} is not one of the image's, or has no model kind")
+    let labels := ((regs.filter (·.2.1 == k)).map fun (n, _, v) => (n, v)).eraseDups
+    pure (a, sec.size, kind, labels)
+
+/-- `[b, b + s)` meets the extents `ivs`. -/
+def inAny (ivs : List (Nat × Nat)) (v : Nat) : Bool := ivs.any fun (a, b) => a ≤ v && v < b
+
+/-- **The model of a link with commons** (section 5.2): the placed units,
+the evidence components, the opaque component (today's foreign pieces
+less our pieces and the reserved ranges, with today's definitions less
+our names and the symbols in reserved ranges), `modelLink` of them with
+the common bases, and the model-stage problems, which `modelWith`
+reports today, on the full component list. -/
+def modelCommons (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (contracts : List ForeignFn)
+    (envRet : Label) (w : InputWitness) (g : Gathered) : Except (List Problem) (List Problem × CommonModel) := do
+  let ns : Std.HashSet Label := Std.HashSet.ofList g.names
+  let syms := f.definedSymbols
+  let ours ← (units.mapM (place f.sections syms)).mapError ([·])
+  let ourPieces := ours.flatMap (·.pieces)
+  let inOurs (v : Nat) := ourPieces.any fun p => p.base ≤ v && v < p.hi
+  let strongOurs := units.flatMap fun u => (u.defs.filter (!·.weak)).map (·.name)
+  let weakOurs := units.flatMap fun u => (u.defs.filter (·.weak)).map (·.name)
+  let byOcc : Std.HashMap Nat InputObj := w.inputs.foldl (fun m o => m.insert o.occ o) {}
+  let k := units.length
+  let evOccs := (g.assoc.filter (k ≤ ·.1)).filterMap fun (_, o) => byOcc[o]?
+  let evPieces ← (evOccs.mapM (evidencePieces R g)).mapError ([·])
+  let allocIvs := g.bases.filterMap fun (n, b) => (g.allocSizes.lookup n).map fun s => (b, b + s)
+  let evIvs := evPieces.flatten.map fun (a, sz, _, _) => (a, a + sz)
+  let inForeign (v : Nat) := !inOurs v && !inAny allocIvs v && R.sections.any fun s => s.addr ≤ v && v < s.addr + s.size
+  let localNames : Std.HashSet String := syms.foldl (fun h s =>
+    if s.bind == Elf.STB_LOCAL then h.insert s.name else h) {}
+  let nonLocal : Std.HashSet String := f.symbols.foldl (fun h s =>
+    if s.index != 0 && s.bind != Elf.STB_LOCAL then h.insert s.name else h) {}
+  let dynNames : Std.HashSet String := f.dynsyms.foldl (fun h s => if s.index != 0 then h.insert s.name else h) {}
+  let localised : Std.HashSet String := R.symbols.foldl (fun h s =>
+    if localNames.contains s.name && !nonLocal.contains s.name && !dynNames.contains s.name then h.insert s.name
+    else h) {}
+  let fsyms := R.symbols.filter fun s => (f.isShared || !localised.contains s.name) && !ns.contains s.name &&
+    !strongOurs.contains s.name && inForeign s.value
+  let fdef (s : RawSym) : SymDef :=
+    let decl := (contracts.find? (·.name == s.name)).map (·.arity)
+    { name := s.name, weak := s.weak, func := s.func || (decl.isSome && !s.obj), size := s.size, arity := decl }
+  -- The evidence component, by index in `evPieces`, holding an address.
+  let evAt (v : Nat) : Option Nat := evPieces.zipIdx.findSome? fun (ps, j) =>
+    if ps.any fun (a, sz, _, _) => a ≤ v && v < a + sz then some j else none
+  let envLabel ← match syms.filter (·.name == envRet) with
+    | [s] => pure (if fsyms.any (·.name == envRet) then [] else [(envRet, s.value)])
+    | _ => throw [Problem.envRetMissing envRet]
+  let labelsAt (j : Nat) := (fsyms.filter (evAt ·.value == some j)).map (fun s => (s.name, s.value)) ++
+    envLabel.filter (evAt ·.2 == some j)
+  let evs : List Component := (evOccs.zip evPieces).zipIdx.map fun ((o, ps), j) =>
+    let extra := labelsAt j
+    { foreign := true, relro := [],
+      defs := ((g.rows.filter (·.occ == o.occ)).map WRow.toDef) ++
+        (fsyms.filter (evAt ·.value == some j)).map fdef,
+      pieces := ps.map fun (a, sz, kind, ls) =>
+        opaquePiece kind a sz (sortByFast (·.2)
+          (ls ++ (extra.filter fun (_, v) => a ≤ v && v < a + sz).map fun (l, v) => (l, v - a))) }
+  let reserved : List Piece := (evIvs ++ allocIvs).map fun (a, b) =>
+    { foreign := true, kind := .bss, base := a, dirs := [blank (b - a)] }
+  let opSyms := fsyms.filter fun s => (evAt s.value).isNone
+  let opq : Component :=
+    { foreign := true,
+      pieces := foreignPiecesFast R (ourPieces ++ reserved) (opSyms.map (fun s => (s.name, s.value)) ++
+        envLabel.filter fun x => (evAt x.2).isNone),
+      defs := opSyms.map fdef, relro := (relroRanges f).filter fun (lo, hi) => lo < hi }
+  let cs := ours ++ evs ++ [opq]
+  let fdefs := fsyms.map fdef
+  let missing := contracts.filter (fun g => !fdefs.any fun d => d.name == g.name && d.func)
+    |>.map (Problem.foreignMissing ·.name)
+  let code := foreignCodeLabels R fsyms (piecesCallees ourPieces) ++ [envRet]
+  let missing := foreignConflicts contracts ++ missing ++ contractProblems ours code contracts ++
+    visProblems syms units cs f.isShared localised f.isDynamic ++
+    weakTies fsyms weakOurs ++
+    ((symTypeProblems syms cs).filter fun p => match p with | .symType l _ => !ns.contains l | _ => true) ++
+    (alignErrors (placements units ours)).map .image
+  match modelLink g.bases cs envRet with
+  | .ok L =>
+    pure (missing ++ (opq.relro.filter (!L.relro.contains ·)).map (fun (lo, hi) => .relroDropped lo hi),
+      { ours, evs, opq, commons := g.bases, fsyms, L })
+  | .error es => throw (missing ++ linkProblems R (cs.flatMap (·.pieces)) es)
+
+/-! ## Phase 4: after the model (section 5.3) -/
+
+/-- **A one-pass index** (section 7): the elements of `xs` by key, each
+key's in their order in `xs` (`groupBy_getD`). -/
+def groupBy {α : Type} (key : α → Label) (xs : List α) : Std.HashMap Label (List α) :=
+  xs.foldr (fun x m => m.insert (key x) (x :: m.getD (key x) [])) {}
+
+theorem groupBy_getD {α : Type} (key : α → Label) (n : Label) :
+    ∀ xs : List α, (groupBy key xs).getD n [] = xs.filter (key · == n)
+  | [] => by simp [groupBy]
+  | x :: xs => by
+    have ih := groupBy_getD key n xs
+    simp only [groupBy, List.foldr_cons] at ih ⊢
+    rw [Std.HashMap.getD_insert, List.filter_cons]
+    by_cases h : key x = n
+    · subst h; simp [ih]
+    · simp [h, ih]
+
+/-- The model's rows by name, built once from `L.inputs`. -/
+def modelIndex (L : Linked) : Std.HashMap Label (List (InputDefId × SymDef)) := groupBy (·.2.name) L.inputs
+
+/-- The resolution of `n` from the index: `Linked.resolution`
+(`indexResolution_eq`). -/
+def indexResolution (idx : Std.HashMap Label (List (InputDefId × SymDef))) (n : Label) : Option Resolution :=
+  expectedResolution ((idx.getD n []).map fun (x, d) => (x, d.contribution)) n
+
+theorem expectedResolution_filter (cs : List (InputDefId × Contribution)) (n : Label) :
+    expectedResolution (cs.filter (·.2.name == n)) n = expectedResolution cs n := by
+  unfold expectedResolution
+  rw [List.filter_filter]
+  simp only [Bool.and_self]
+
+theorem indexResolution_eq (L : Linked) (n : Label) : indexResolution (modelIndex L) n = L.resolution n := by
+  unfold indexResolution modelIndex Linked.resolution
+  rw [groupBy_getD]
+  conv => rhs; rw [← expectedResolution_filter, List.filter_map]
+  congr 2
+
+/-- The model side of `contributions` from the index: `modelCanon`
+(`indexCanon_eq`). -/
+def indexCanon (idx : Std.HashMap Label (List (InputDefId × SymDef))) (n : Label) :
+    List (Nat × Nat × Contribution.Form × Bool) :=
+  (idx.getD n []).map fun (x, d) => (x.comp, x.nth, d.contribution.form, d.func)
+
+theorem indexCanon_eq (L : Linked) (n : Label) : indexCanon (modelIndex L) n = modelCanon L n := by
+  unfold indexCanon modelIndex modelCanon
+  rw [groupBy_getD]
+
+/-- The common alignments of the link (obligation (a), section 5.5): for
+each name with a common-form input definition whose resolution is
+common storage, its alignment, foreign requests included. -/
+def commonAligns (L : Linked) (idx : Std.HashMap Label (List (InputDefId × SymDef))) : List (Label × Nat) :=
+  ((L.inputs.filter (·.2.form != .regular)).map (·.2.name)).eraseDups.filterMap fun n =>
+    match indexResolution idx n with
+    | some (.commonStorage _ a) => some (n, a)
+    | _ => none
+
+/-- **The final row** of `n` (section 5.3, phase 4, `commonRow`): the
+image row `sym` is at the model's address, of the size `size` (which is
+also the model's symbol's), `STB_GLOBAL` (or `STB_LOCAL` for a hidden
+name of ours), of type `type`, and the reader's row passes
+`LinkCheck.symOkWith` against the model's symbol. -/
+def finalRowProblems (m : Std.HashMap Label Int64) (L : Linked)
+    (symIdx : Std.HashMap Label SymDef) (rIdx : Std.HashMap String RawSym) (hidden : Std.HashSet Label)
+    (n : Label) (sym : Elf.Symbol) (size type : Nat) : List Problem :=
+  if (m[n]?).map (·.toBitVec.toNat) != some sym.value then [.commonRow n "the image row is not at the model's address"]
+  else if sym.size != size then [.commonRow n s!"its st_size is {sym.size}, not {size}"]
+  else if (symIdx[n]?).map (·.size) != some size then [.commonRow n "the model's symbol has another size"]
+  else if !(sym.bind == Elf.STB_GLOBAL || (sym.bind == Elf.STB_LOCAL && hidden.contains n)) then
+    [.commonRow n s!"its binding is {sym.bind}, not STB_GLOBAL"]
+  else if sym.type != type then [.commonRow n s!"its type is {sym.type}, not {type}"]
+  else match symIdx[n]? with
+    | some d =>
+      if symOkWith (rIdx[·]?) (m[·]?) (fun x => L.externs.any (·.1 == x)) d then []
+      else [.commonRow n "the reader's row of it fails the symbol comparison with the model's"]
+    | none => [.commonRow n "the model has no symbol of it"]
+
+/-- **Phase 4 for one name** (section 5.3): `contributions`, `storage`,
+`provider`, `sized` and the final row, in that order. `k` is the number
+of our units (the components before `k` are ours). -/
+def phase4Name (f : Elf.File) (m : Std.HashMap Label Int64) (L : Linked)
+    (idx : Std.HashMap Label (List (InputDefId × SymDef))) (symIdx : Std.HashMap Label SymDef)
+    (rIdx : Std.HashMap String RawSym) (hidden : Std.HashSet Label) (byOcc : Std.HashMap Nat InputObj)
+    (g : Gathered) (k : Nat) (n : Label) : List Problem :=
+  if indexCanon idx n != witnessCanon g.assoc g.rows n then [.commonContribution n] else
+  match indexResolution idx n, g.imageRows[n]? with
+  | some (.commonStorage s _), some sym => finalRowProblems m L symIdx rIdx hidden n sym s Elf.STT_OBJECT
+  | some (.regular x), some sym =>
+    match rowOfId g.assoc g.rows x with
+    | none => [.commonProvider n "the winning input definition has no witness row"]
+    | some r => match r.sym.place, (byOcc[r.occ]?).bind (·.secs[secIndexOf r.sym.place]?) with
+      | .section sk v, some isec => match g.placed[(r.occ, sk)]? with
+        | some (a, out) =>
+          if sym.value != a + v then [.commonProvider n s!"the image symbol is at {Elf.hex sym.value}, not at the placed {Elf.hex (a + v)}"]
+          else if !(match f.sections[sym.shndx]? with
+              | some sec => sec.name == out && sec.addr ≤ a && a + isec.size ≤ sec.addr + sec.size
+              | none => false) then
+            [.commonProvider n "the image symbol's section is not the placed section's output section holding it"]
+          else if x.comp < k && (m[n]?).map (·.toBitVec.toNat) != some (a + v) then
+            [.commonProvider n "our placed label is elsewhere"]
+          else if k ≤ x.comp && L.providerDef n != some r.toDef then
+            [.commonProvider n "the model's provider is not the witnessed row"]
+          else if k ≤ x.comp && !((L.pieces.zip L.owners).any fun (p, o) => o == some x.comp && p.base == a) then
+            [.commonProvider n "no piece of the provider's component is at the placed section"]
+          else if k ≤ x.comp && r.sym.size == 0 then [.commonProviderUnsized n]
+          else finalRowProblems m L symIdx rIdx hidden n sym r.sym.size r.sym.type
+        | none => [.commonProvider n "the winning row's section is not placed"]
+      | _, _ => [.commonProvider n "the winning row is not in a section of its input"]
+  | some _, none => [.commonRow n "the image has no row of it"]
+  | none, _ => [.commonContribution n]
+
+/-- **Phase 4** for every name of ours. -/
+def phase4Problems (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (w : InputWitness) (g : Gathered)
+    (L : Linked) (m : Std.HashMap Label Int64) (idx : Std.HashMap Label (List (InputDefId × SymDef))) :
+    List Problem :=
+  let symIdx : Std.HashMap Label SymDef := L.symbols.foldr (fun d s => s.insert d.name d) {}
+  let rIdx : Std.HashMap String RawSym := R.symbols.foldr (fun d s => s.insert d.name d) {}
+  let hidden : Std.HashSet Label := Std.HashSet.ofList (units.flatMap (·.hidden))
+  let byOcc : Std.HashMap Nat InputObj := w.inputs.foldl (fun m o => m.insert o.occ o) {}
+  g.names.flatMap (phase4Name f m L idx symIdx rIdx hidden byOcc g units.length)
+
+/-! ## After the model -/
+
+/-- **A copy into a common allocation** (section 6): an `R_X86_64_COPY`
+of any name whose target `[r_offset, r_offset + st_size)` meets a common
+piece of `L` (`commonCopy`). -/
+def copyIntoProblems (f : Elf.File) (L : Linked) : List Problem :=
+  ((f.dynRelocs.flatMap (·.relocs)).filterMap fun r =>
+    if r.type != 5 then none else
+    let s := f.dynsyms.find? (·.index == r.sym)
+    let sz := (s.map (·.size)).getD 0
+    if L.commonPieces.any fun p => p.base < p.hi && r.offset < p.hi && p.base < r.offset + max sz 1 then
+      some (.commonCopy ((s.map (·.name)).getD s!"at {Elf.hex r.offset}"))
+    else none)
+
+/-- **The checks after the model** (section 5.2), as `checkFile` runs
+them, with the common alignments in the PIE rules (obligation (a)) and
+section 6's copy into an allocation. -/
+def postProblems (f : Elf.File) (R : RawImage) (L : Linked) (m : Std.HashMap Label Int64) (listing : String)
+    (start : Option Label) (iface : Option Open.Iface) (protos contracts : List ForeignFn)
+    (units : List CompiledUnit) (aligns : List (Label × Nat)) : List Problem :=
+  (checkFast m L R).map .image ++ relocProblemsFast f L ++ readBackProblemsFast m L R listing ++
+    imageProblemsFast m f R L start ++ arityProblems protos contracts ++ sseProblems contracts ++
+    (match iface with | some F => ifaceProblems L F (addrOfMap m) | none => []) ++
+    pieProblemsFast m f L units iface aligns ++ sharedExportProblems (m[·]?) f L units ++ copyIntoProblems f L
+
+/-- The stages up to phase 4: the evidence gathered, the model, the
+model-stage problems (empty), and phase 4 passed. -/
+def commonStage (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (contracts : List ForeignFn)
+    (envRet : Label) (protos : List ForeignFn) (w : InputWitness) (objs : List UnitObj) :
+    Except (List Problem) (Gathered × CommonModel) := do
+  let fnNames : Std.HashSet Label := Std.HashSet.ofList (contracts.map (·.name) ++ protos.map (·.name))
+  let g ← gather f units fnNames w objs
+  let (ps, M) ← modelCommons f R units contracts envRet w g
+  need ps
+  need (phase4Problems f R units w g M.L (labelMap M.L) (modelIndex M.L))
+  pure (g, M)
+
+/-- `checkFileCommons` of the parsed file `f`, its loader view `R`, and
+the witness in canonical order. -/
+def checkParsed (f : Elf.File) (R : RawImage) (listing : String) (units : List CompiledUnit)
+    (contracts : List ForeignFn) (envRet : Label) (start : Option Label) (iface : Option Open.Iface)
+    (protos : List ForeignFn) (w : InputWitness) (objs : List UnitObj) : List Problem :=
+  match commonStage f R units contracts envRet protos w objs with
+  | .error ps => ps
+  | .ok (_, M) => postProblems f R M.L (labelMap M.L) listing start iface protos contracts units
+      (commonAligns M.L (modelIndex M.L))
+
+/-- **The linked-image check of a link with commons** (see the module
+documentation): every problem found, `[]` when the image is the linked
+program of our units, the evidence components and the opaque foreign
+component, with the witness's evidence for each name of
+`ourCommonNames units`. `units` are the kept units (the driver's
+common-aware discard classification, `commonDiscardProblems`, runs
+first, on every unit), `objs` their replayed objects, in order;
+`contracts` the declared foreign contracts. The witness is read in the
+canonical order of its occurrences (`canonWitness`). -/
+def checkFileCommons (b : ByteArray) (listing : String) (units : List CompiledUnit) (contracts : List ForeignFn)
+    (envRet : Label) (start : Option Label) (iface : Option Open.Iface) (protos : List ForeignFn)
+    (w : InputWitness) (objs : List UnitObj) : List Problem :=
+  if !occDistinct w then [.commonInputUnknown "two selected inputs have one occurrence identity"] else
+  match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+  | .error e => [.elf e]
+  | .ok (f, R) => checkParsed f R listing units contracts envRet start iface protos (canonWitness w) objs
 
 end VerifiedCC.Target.ImageCommons
