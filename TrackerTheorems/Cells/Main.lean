@@ -171,7 +171,7 @@ theorem main_spec : MainSpecOK := by
   have hw' : Writes output evs := output_eq_out2 ▸ hw
   have hPc : P (log₀ ++ evs) := hP _ (WritesPre.done hw')
   obtain ⟨blkI, hbI, haI, -⟩ := hi.iblk
-  have hfin := hk evs M (.seq [ret0 r₂] (.endBlock [b] (.endBlock [] .stop))) (mA u b) hw' rfl
+  have hfin := hk evs M (.seq [ret0 r₂] (.endBlock [b] (.endBlock [] .stop))) (mA u b) hw' rfl rfl
     (by simpa [Cont.scopes] using hi.ok.freeAll_one hbI haI)
   exact reach_of_rule (fun h => exec_nullSeqEnd (exec_nullEnd (exec_nullSeq (exec_ret rfl h)))) hPc hfin
 
