@@ -9912,6 +9912,27 @@ contract shape `Contract.chk` (`Builtins.lean`), built from the contract
 of the unchecked function: *Object sizes, overflow predicates and the
 checking functions*.
 
+**Contract libraries** (`Libc/Library.lean`, #238). A library is the
+contracts of the functions a set of headers declares, with the headers'
+elaboration: the header-only unit the pinned frontend records for them
+(`Library.header`; for glibc, `<stdio.h>`, `<stdlib.h>` and `<string.h>`
+from the host's glibc 2.34 headers, hashed, decision 64:
+`Libc/Glibc/Headers.lean`, which `scripts/libc/headers.py` writes and the
+`libc` area of `tests/run.sh` checks). That unit's tables are the
+library's own type table. Each entry gives its type in that table, which
+must be compatible with the header's declaration (`Library.check`).
+Since `Contract.type` names structures, unions and enumerated types by
+a unit's indices, building an environment (`Libc.build`, for libraries
+with disjoint symbols) installs each entry that a unit declares with
+its type **rebased** into a home unit's tables. The translation is
+checked compatible with the library's type across the two tables
+(`Linked.CompatTy`, decided by `compatB`; `rebase_sound`). Every unit's
+declaration is checked against the library's type too
+(`declsAgree_sound`), since `ExtDefOK` compares declarations with the
+home's type only. A declared entry with no home, or a disagreeing
+declaration, makes the build fail. It never installs an empty
+`Contract.type`. A combined type table for types no unit has is #1123.
+
 TODO (cross-repository): PLAN.md asks that the contract format be shared
 with the frontend interpreter's libc model, which does not exist at the
 pinned frontend commit. This format is the proposal to offer.
