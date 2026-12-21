@@ -410,23 +410,26 @@ def rowCands (f : Elf.File) (n : Label) : List Elf.Symbol :=
     s.index != 0 && s.name == n && s.type != Elf.STT_SECTION && s.type != Elf.STT_FILE && s.defined
 
 /-- `imageRowOf` of the candidate rows `rows` of `n`. -/
-def imageRowOfC (rows : List Elf.Symbol) (hidden : Std.HashSet Label) (n : Label) : Except Problem (Option Elf.Symbol) :=
+def imageRowOfC (rows : List Elf.Symbol) (n : Label) : Except Problem (Option Elf.Symbol) :=
   match rows.filter (·.bind != Elf.STB_LOCAL) with
   | [s] => .ok (some s)
   | _ :: _ :: _ => .error (.commonAllocation n "the image has two non-local defined rows of it")
   | [] =>
-    if !hidden.contains n then .ok none
-    else match rows with
-      | [] => .ok none
-      | [s] => .ok (some s)
-      | _ => .error (.commonAllocation n "the image has two local defined rows of it")
+    match rows with
+    | [] => .ok none
+    | [s] => .ok (some s)
+    | _ => .error (.commonAllocation n "the image has two local defined rows of it")
 
 /-- **The image row of `n`**, from the parsed `.symtab` (`f.symbols`,
-not the reader's): the one defined non-local row; else, for a name our
-units make hidden (`hidden`), the one defined local row; else none. Two
-candidates are refused (`commonAllocation`). -/
-def imageRowOf (f : Elf.File) (hidden : Std.HashSet Label) (n : Label) : Except Problem (Option Elf.Symbol) :=
-  imageRowOfC (rowCands f n) hidden n
+not the reader's): the one defined non-local row; else the one defined
+local row; else none. Two candidates are refused (`commonAllocation`).
+A local row is selected whatever the visibility our units give `n`, so
+that the allocation and placement checks pass it and the model's
+`visProblems` judges it: admitted as a hidden name's localisation, a
+default name's refused (`defaultLocalized`); the final row's binding
+(`finalRowProblems`) admits `STB_LOCAL` only for a hidden name. -/
+def imageRowOf (f : Elf.File) (n : Label) : Except Problem (Option Elf.Symbol) :=
+  imageRowOfC (rowCands f n) n
 
 /-- The candidate image rows of every name, built once
 (`candIdx_getD`). -/
@@ -444,9 +447,9 @@ theorem candIdx_getD (f : Elf.File) (n : Label) : (candIdx f).getD n [] = rowCan
 
 /-- One name's step of the image rows: its row (`imageRowOf`), of any
 type; an `STT_COMMON` row is an object's (`sameKind`, #1102's reader). -/
-def imageRowStep (ci : Std.HashMap Label (List Elf.Symbol)) (hidden : Std.HashSet Label)
+def imageRowStep (ci : Std.HashMap Label (List Elf.Symbol))
     (m : Std.HashMap Label Elf.Symbol) (n : Label) : Except Problem (Std.HashMap Label Elf.Symbol) := do
-  match ← imageRowOfC (ci.getD n []) hidden n with
+  match ← imageRowOfC (ci.getD n []) n with
   | some s => pure (m.insert n s)
   | none => pure m
 
@@ -730,9 +733,8 @@ def gather (f : Elf.File) (units : List CompiledUnit) (fnNames : Std.HashSet Lab
   need (if (order.filterMap ((ofFirst (evs.map fun o => (o.name, o)))[·]?)).length == evs.length then []
     else [.commonOrderUnknown "the evidence inputs' spellings are not unique in the input order"])
   need (assignProblems ns w)
-  let hidden : Std.HashSet Label := Std.HashSet.ofList (units.flatMap (·.hidden))
   let ci := candIdx f
-  let imageRows ← (names.foldlM (imageRowStep ci hidden) {}).mapError ([·])
+  let imageRows ← (names.foldlM (imageRowStep ci) {}).mapError ([·])
   let byOcc : Std.HashMap Nat InputObj := w.inputs.foldl (fun m o => m.insert o.occ o) {}
   let rows := assoc.flatMap fun (_, o) => match byOcc[o]? with
     | some i => inputRows ns i
@@ -1449,19 +1451,17 @@ of the parsed `.symtab` (not the reader's), not the null row, named `n`,
 neither `STT_SECTION` nor `STT_FILE`, and defined (an `STT_COMMON` row
 included: #1102's reader reads it as an object's);
 either the one such non-local row, or, with none, the one such local
-row of a name our units make hidden. -/
+row. -/
 structure ImageRow (f : Elf.File) (units : List CompiledUnit) (n : Label) (s : Elf.Symbol) : Prop where
   mem : s ∈ f.symbols
   cand : s.index ≠ 0 ∧ s.name = n ∧ s.type ≠ Elf.STT_SECTION ∧ s.type ≠ Elf.STT_FILE ∧ s.defined = true
   unique : (rowCands f n).filter (·.bind != Elf.STB_LOCAL) = [s] ∨
-    ((rowCands f n).filter (·.bind != Elf.STB_LOCAL) = [] ∧ n ∈ units.flatMap (·.hidden) ∧ rowCands f n = [s])
+    ((rowCands f n).filter (·.bind != Elf.STB_LOCAL) = [] ∧ rowCands f n = [s])
 
 theorem imageRow_of {f : Elf.File} {units : List CompiledUnit} {n : Label} {s : Elf.Symbol}
-    (h : imageRowOf f (Std.HashSet.ofList (units.flatMap (·.hidden))) n = .ok (some s)) :
-    ImageRow f units n s := by
+    (h : imageRowOf f n = .ok (some s)) : ImageRow f units n s := by
   have hu : (rowCands f n).filter (·.bind != Elf.STB_LOCAL) = [s] ∨
-      ((rowCands f n).filter (·.bind != Elf.STB_LOCAL) = [] ∧ n ∈ units.flatMap (·.hidden) ∧
-        rowCands f n = [s]) := by
+      ((rowCands f n).filter (·.bind != Elf.STB_LOCAL) = [] ∧ rowCands f n = [s]) := by
     unfold imageRowOf imageRowOfC at h
     split at h
     · rename_i t ht; simp only [Except.ok.injEq, Option.some.injEq] at h; subst h; exact .inl ht
@@ -1469,15 +1469,10 @@ theorem imageRow_of {f : Elf.File} {units : List CompiledUnit} {n : Label} {s : 
     · rename_i ht
       split at h
       · cases h
-      · rename_i hh
-        simp only [Bool.not_eq_true', Bool.not_eq_false, Std.HashSet.contains_ofList,
-          List.contains_iff_mem] at hh
-        split at h
-        · cases h
-        · rename_i t ht'; simp only [Except.ok.injEq, Option.some.injEq] at h; subst h; exact .inr ⟨ht, hh, ht'⟩
-        · cases h
+      · rename_i t ht'; simp only [Except.ok.injEq, Option.some.injEq] at h; subst h; exact .inr ⟨ht, ht'⟩
+      · cases h
   have hm : s ∈ rowCands f n := by
-    rcases hu with hu | ⟨-, -, hu⟩
+    rcases hu with hu | ⟨-, hu⟩
     · exact (List.mem_filter.mp (hu ▸ List.mem_singleton_self s)).1
     · exact hu ▸ List.mem_singleton_self s
   unfold rowCands at hm
@@ -1486,10 +1481,10 @@ theorem imageRow_of {f : Elf.File} {units : List CompiledUnit} {n : Label} {s : 
   simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at hp
   exact ⟨hm, ⟨hp.1.1.1.1, hp.1.1.1.2, hp.1.1.2, hp.1.2, hp.2⟩, hu⟩
 
-theorem foldlM_imageRowStep {f : Elf.File} {hidden : Std.HashSet Label} :
+theorem foldlM_imageRowStep {f : Elf.File} :
     ∀ (ns : List Label) (m0 m : Std.HashMap Label Elf.Symbol),
-      ns.foldlM (imageRowStep (candIdx f) hidden) m0 = .ok m → ∀ n s, m[n]? = some s →
-        m0[n]? = some s ∨ (n ∈ ns ∧ imageRowOf f hidden n = .ok (some s))
+      ns.foldlM (imageRowStep (candIdx f)) m0 = .ok m → ∀ n s, m[n]? = some s →
+        m0[n]? = some s ∨ (n ∈ ns ∧ imageRowOf f n = .ok (some s))
   | [], m0, m, h, n, s, hs => by
     simp only [List.foldlM, pure, Except.pure, Except.ok.injEq] at h; subst h; exact .inl hs
   | x :: xs, m0, m, h, n, s, hs => by

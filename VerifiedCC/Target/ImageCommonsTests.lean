@@ -223,6 +223,16 @@ theorem assigned : True := by
   run_tac (expectEq (tags (run { cWit with assigns := [{ addr := 0x500000, target := "q" }] })) [])
   trivial
 
+/-- **A default common the image localises** (case 6): its only final
+row local, as a version script's `local: x` makes it. The row is
+selected, the allocation passes, and the model's `visProblems` refuses
+it (`defaultLocalized`), not the allocation (`commonAllocation`). The
+same row of a hidden common of ours is its admitted localisation. -/
+theorem localised_default : True := by
+  run_tac (expectEq (run (f := cFile { xSym with bind := 0 })) [.defaultLocalized "x"])
+  run_tac (expectEq (tags (run (f := cFile { xSym with bind := 0 }) (units := [{ aUnit with hidden := ["x"] }]))) [])
+  trivial
+
 /-- Request validity: a zero-size foreign request is `linkWith`'s own
 `badCommon`. -/
 theorem bad_request : True := by

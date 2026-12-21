@@ -791,13 +791,20 @@ address would otherwise leave the address check true.
 `.symtab` (`f.symbols`), independently of the reader's `R.symbols`
 (whose `localCandidate` filter drops a localised `STT_COMMON` row).
 `STT_FILE` and `STT_SECTION` rows are filtered out first, as the reader
-does. The row is the one defined non-local row of `n`; else, only for a
-name our units define hidden, the one defined local row of `n` at the
-allocation's or the winning row's placement (the localisation
-`visProblems` admits); else none. A local `n` of any other kind, such
+does. The row is the one defined non-local row of `n`; else the one defined
+local row of `n`; else none. Two candidates refuse
+(`commonAllocation`). A local row is selected whatever the visibility
+our units give `n`, and judged later: the allocation (or the winning
+row's placement) must put it where the evidence does, and the model's
+`visProblems` then admits it as a hidden name's localisation, or
+refuses a default name's (`defaultLocalized`, case 6), so that a
+localised default common is not preempted by the allocation's "no
+final symbol" (`commonAllocation`). The final row's binding admits
+`STB_LOCAL` only for a hidden name. A local `n` of another kind, such
 as a foreign file-scope `static int x` (a distinct object, C17
-6.2.2p2-3), is not a candidate. Two candidates refuse
-(`commonAllocation`). Every
+6.2.2p2-3), fails the allocation or placement comparison, or the model's
+reading (the reader does not let a localised row stand for a foreign
+definition). Every
 later phase reads this row. A selected row of type `STT_COMMON` is
 read as an object's, by #1102's kind rule (`Elf.objType`; the reader
 reads it so on every path, the localised one included), and phase 4
