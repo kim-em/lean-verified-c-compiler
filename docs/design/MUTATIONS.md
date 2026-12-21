@@ -3904,6 +3904,8 @@ the flexible-array flag (*The last gaps of type compatibility*):
 | `va-callout-layout` | C/Step | VaCallOut: a variadic argument with no layout makes the call undefined | C/SemTestsVarargs `call_va_nullptr_out` | not measured |
 | `va-callout-types-only` | C/Step | VaCallOut: every variadic call with a trailing argument is outside the domain, whatever its type | C/SemTestsVarargs `call_va_scalars_not_out` | not measured |
 | `va-callout-value-layout` | C/Step | VaCallOut: a trailing value that does not encode at its type's chunk puts the call outside the domain | C/SemTestsVarargs `call_va_value_mismatch_not_out` | not measured |
+| `va-def-unproto-slice` | Frontend/Slice | Slice.checkFunction: a variadic definition without a prototype is admitted | C/SemTestsVarargsFrontend `intake_refuses_variadic_unproto` | not measured |
+| `va-def-unproto-typed` | Frontend/Typed | Typed.func: a variadic definition without a prototype is typed | C/SemTestsVarargsFrontend `intake_refuses_variadic_unproto` | not measured |
 | `va-callout-fixed` | C/Step | VaCallOut: a named parameter with no psABI class leaves the call inside the domain | C/SemTestsStructAbi `call_va_named_agg_out` | not measured |
 | `va-target-entry` | C/Step | CallStep.internalVa: the System V layout on any target | C/SemTestsVarargs `call_va_sysv` | not measured |
 | `va-target-callout` | C/Step | VaCallOut: a call on a non-System V target is not outside the domain | C/SemTestsVarargs `call_va_aapcs64_out` | not measured |
