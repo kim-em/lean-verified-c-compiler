@@ -2289,7 +2289,8 @@ theorem lc_armw_add :
     omega
   refine .armw (q := .blk 0 4) (y := .int 5) (v := .int 7) (z := .int 12) (by decide) (by decide)
     (Mem.Load.mk (.blk hb rfl rfl (by decide) hal) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_)) (by decide)
-    (.mk (blk := Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) (.blk hb rfl rfl (by decide) hal) hb rfl rfl)
+    (.mk (blk := Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) (.blk hb rfl rfl (by decide) hal) hb
+      (by writable_bytes) rfl)
     (.of_nil fun blk h => by rw [hb] at h; cases h; rfl)
   · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
       (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
@@ -2298,7 +2299,7 @@ theorem lc_armw_add :
 /-- An atomic store into a read-only (`const`) object has no step, as an
 ordinary store into it has none (`lc_init_const`; C11 6.7.3p6). -/
 theorem lc_astore_const :
-    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.astore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4 .relaxed) memRO ρ' m' := by
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.astore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4 .relaxed) memC ρ' m' := by
   rintro ⟨ρ', m', h⟩
   cases h with
   | astore hp he hS hnv => exact lc_init_const.2 ⟨_, _, .store hp he hS hnv⟩
