@@ -292,13 +292,16 @@ def level_refused(spec_, br_):
         return str(e)
 
 
-ol_br_ = types.SimpleNamespace(WORKLOADS=[dict(name="w", record="repo", srcs=["a.c"], defs=["-DN=1", "-O3"])],
-                               build_id=lambda w: "b", resolve=lambda s: "/r/" + s)
-ol_ = [level_refused(dict(name="t", title="t", kind="classic", record="repo", root="scripts/tracker/classics",
-                          srcs=["fib.c"], defs=["-O2"]), None),
-       level_refused(dict(name="t", title="t", kind="classic", bench=["w"]), ol_br_)]
-check("collect: a level in defs, a row's or its bench workload's, is refused",
-      all(x_ is not None and "the optimisation level '-O" in x_ for x_ in ol_))
+ol_ = []
+for lv_ in ("-O2", "--optimize", "--optimize=3"):
+    ol_br_ = types.SimpleNamespace(WORKLOADS=[dict(name="w", record="repo", srcs=["a.c"], defs=["-DN=1", lv_])],
+                                   build_id=lambda w: "b", resolve=lambda s: "/r/" + s)
+    ol_ += [(lv_, level_refused(dict(name="t", title="t", kind="classic", record="repo",
+                                     root="scripts/tracker/classics", srcs=["fib.c"], defs=[lv_]), None)),
+            (lv_, level_refused(dict(name="t", title="t", kind="classic", bench=["w"]), ol_br_))]
+check("collect: a level in defs, a row's or its bench workload's, is refused: -O2, and GCC's --optimize and"
+      " --optimize=3",
+      len(ol_) == 6 and all(x_ is not None and f"the optimisation level '{lv_}'" in x_ for lv_, x_ in ol_))
 
 # --- generate.py: classification ----------------------------------------------
 ubs, rules = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
@@ -2522,6 +2525,30 @@ try:
           and gen.theorem_of(thf_, {k: v for k, v in okp_.items() if k != "build"}) is None
           and gen.theorem_of(thf_, dict(okp_, build=dict(okp_["build"], incs=[{"repo": "i"}]))) is None
           and gen.theorem_of(thf_, dict(okp_, build=dict(okp_["build"], flags_str=True))) is None)
+    # A result whose defines were redacted (a host path in one) attaches no
+    # theorem, though its shown defines equal the theorem's; collection
+    # marks it so. A source spelled with '..' is refused by collection.
+    rd_prog_ = collect.Program(dict(name="t", title="t", kind="classic", record="repo",
+                                    root="scripts/tracker/classics", srcs=["fib.c"], defs=["-DROOT=/var/tmp/config"]),
+                               None, "/c")
+    rd_shown_, rd_flag_ = collect.published_defs(rd_prog_)
+    rd_plain_ = collect.published_defs(collect.Program(dict(name="t", title="t", kind="classic", record="repo",
+                                                            root="scripts/tracker/classics", srcs=["fib.c"],
+                                                            defs=["-DN=1"]), None, "/c"))
+    rd_thf_ = {"fib": dict(thf_["fib"], defs=rd_shown_)}
+    rd_okp_ = dict(okp_, defs=rd_shown_, build=dict(okp_["build"], defs=rd_shown_))
+    try:
+        collect.Program(dict(name="t", title="t", kind="classic", record="repo", root="scripts/tracker/classics",
+                             srcs=["alias/../fib.c"]), None, "/c")
+        dd_err_ = None
+    except SystemExit as e:
+        dd_err_ = str(e)
+    check("theorem_of: a result whose defines were redacted for publication has no theorem, though its shown"
+          " defines are the theorem's; collection refuses a source spelled with '..'",
+          rd_shown_ == ["-DROOT=config"] and rd_flag_ is True and rd_plain_ == (["-DN=1"], False)
+          and gen.theorem_of(rd_thf_, rd_okp_) is not None
+          and gen.theorem_of(rd_thf_, dict(rd_okp_, defs_redacted=True)) is None
+          and dd_err_ is not None and "has a '..' component" in dd_err_)
     # Every registered row attaches to its program's result as collect.py
     # records it (its real recipe, sources and digests, and the committed
     # module's metadata), not only the representative rows below.
@@ -4106,6 +4133,8 @@ try:
                '[ "${OBJMODE:-}" = empty ] && [ -n "$comp" ] && { : > "$obj"; exit 0; }\n'
                '[ "${OBJMODE:-}" = emptyfirst ] && [ -n "$comp" ] && [ "$n" -eq 0 ] && { : > "$obj"; exit 0; }\n'
                '[ "${OBJMODE:-}" = emptylink ] && [ -z "$comp" ] && { : > "$obj"; exit 0; }\n'
+               'if [ "${OBJMODE:-}" = panicky ]; then i=0; while [ $i -lt 20 ]; do echo "PANIC: p $i" >&2; i=$((i + 1));'
+               ' done; exit 0; fi\n'
                'if [ "${OBJMODE:-}" = noisy ]; then i=0; while [ $i -lt 40 ]; do echo "a note $i" >&2; i=$((i + 1)); done;'
                ' exit 0; fi\n'
                '[ "${OBJMODE:-}" = once ] && [ "$n" -ge 1 ] && exit 0\n'
@@ -4144,6 +4173,7 @@ try:
     # reason out of the capped list; a program with two units of one
     # displayed name is refused before it is compiled.
     nob5_ = run_nob("nob5.json", "noisy")
+    nob5p_ = run_nob("nob5p.json", "panicky")
     nobd_ = os.path.join(work, "nob-dup-programs.toml")
     with open(nobd_, "w") as f:
         f.write('[[program]]\nname = "nob"\ntitle = "T"\nkind = "classic"\nrecord = "repo"\n'
@@ -4167,10 +4197,13 @@ try:
           and all(any("wrote no object" in y_ for y_ in x_.get("other_errors", [])) for x_ in (nob7_, nob8_))
           and nob9_["results"]["lean-cc"]["-O1"].get("link") == "failed"
           and nob9_["results"]["lean-cc"]["-O1"]["status"] == "link-failed")
-    check("collect: the no-object reason is kept ahead of forty ordinary lines; two units shown under one name are"
-          " refused",
+    check("collect: the no-object reason is kept ahead of forty ordinary lines, and of twenty failure lines; two units"
+          " shown under one name are refused",
           nob5_["results"]["lean-cc"]["-O1"]["status"] == "error"
           and any("wrote no object" in x_ for x_ in nob5_.get("other_errors", []))
+          and nob5p_["results"]["lean-cc"]["-O1"]["status"] == "error"
+          and len(nob5p_.get("other_errors", [])) == collect.MAX_OTHER
+          and any("wrote no object" in x_ for x_ in nob5p_.get("other_errors", []))
           and nobd_err_ is not None and "two of its units are shown as" in nobd_err_)
     # theorem-ast.py's committed path: the record is accepted only from a
     # compile that wrote its object, and a unit whose preprocessing read a
