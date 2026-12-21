@@ -59,11 +59,11 @@ reject their mutations. The frontend-parsed tests are in
   `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `uncalled_inline_static_dead`, `address_use_inline_live`, `inline_chain_dead`, `owner_static_dead`, `pack_static_resolves`, `pack_static_null_refused`, `dead_init_refused`, `dead_matrix_triggers`, `dead_matrix_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
   `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
   `alias_section_refused`, `inert_attrs_plain`, `live_decl_attrs_stripped`,
-  `typed_dropped_refused`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`, `section_tls_refused`, `section_puts_refused`, `compiler_call_names`, `gone_tls_refused`, `pack_tls_not_live`, `pack_tls_resolves`, `alias_unseen_refused`, `alias_seen_other_refused`, `alias_tls_refused`,
+  `typed_dropped_resolves`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`, `section_tls_refused`, `section_puts_refused`, `compiler_call_names`, `gone_tls_refused`, `pack_tls_not_live`, `pack_tls_resolves`, `alias_unseen_refused`, `alias_seen_other_refused`, `alias_tls_refused`,
   `inline_env_decl_refused`, `weak_array_cast_null`, `env_bounds_refused`,
   `weak_knr_dropped_refused`, `weak_null_offset_refused`, `inline_env_weak_refused`,
   `noreturn_main_refused`, `weak_array_deref_addr_null`, `null_decls_refused`,
-  `typed_kept_refused`, `typed_kept_inline_resolves`, `inline_asm_refused`,
+  `typed_kept_resolves`, `typed_kept_inline_resolves`, `inline_asm_refused`,
   `null_kind_refused`, `weak_static_refused`, `alias_string_refused`,
   `local_kept_refused`, `env_kept_refused`, `foreign_kept_refused`, `mix_links`,
   `env_alias_kept_refused`, `null_typed_refused`, `main_asm_refused`,
@@ -381,11 +381,12 @@ theorem weak_call_resolved_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) 
     simp [Mem.norm] at hn
   · intro k hk; simp at hk; subst hk; rfl
 
-/-- An undefined weak array `xs` (declared `int xs[]` with `weak`, and
-not defined): the decay of `xs` is a null
-pointer (not a decay of `*(int (*)[])0`, which designates no array), so
+/-- An undefined weak array `xs` (declared `int xs[4]` with `weak`, and
+not defined; the semantics has no object of incomplete array type,
+`DeclTypeOK`): the decay of `xs` is a null
+pointer (not a decay of `*(int (*)[4])0`, which designates no array), so
 `xs != 0` is false and `int *p = xs;` holds a null pointer. -/
-def arrTy : QualType := .mk (.array intTy .incomplete) {} none
+def arrTy : QualType := .mk (.array intTy (.fixed 4)) {} none
 
 def xsDecl : GlobalVar := { gv "xs" .external .declaration with type := arrTy, attrs := weakA }
 
@@ -404,19 +405,34 @@ theorem weak_array_null (m : Mem) :
         (.val (.ptr (.addr 0)) []) m ∧ truth m (.ptr (.addr 0)) = some false :=
   ⟨by decide, .conv .nullInt, by simp [truth, Mem.norm, Mem.ptrTruth]⟩
 
+/-- The same for `int xs[]` with `weak`, undefined: the decay is null
+(`nullArr` rewrites the decay whatever the bound; an unresolved weak
+symbol leaves the link, so `DeclTypeOK` never sees the declaration). -/
+def arrTyInc : QualType := .mk (.array intTy .incomplete) {} none
+
+def xsDeclInc : GlobalVar := { xsDecl with type := arrTyInc }
+
+def decayXsInc : Ast.Expr :=
+  .mk (.conv .arrayDecay (.mk (.var (.global "xs")) arrTyInc .lvalue default) false false []) ptrTy .rvalue default
+
+theorem weak_array_incomplete_null :
+    isNullConst (mainBodyOf ((LOf [unitOf #[xsDeclInc] #[mainFd { mainRet0 with body := .expr decayXsInc }]]).resolveWith
+      (undefEnv "xs") noInl)) = true := by
+  decide
+
 /-- `*&xs` designates the same array, and decays to a null pointer too. -/
 def derefAddrXs : Ast.Expr :=
   .mk (.conv .arrayDecay (.mk (.deref (.mk (.addrOf (.mk (.var (.global "xs")) arrTy .lvalue default))
     (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false []) ptrTy .rvalue default
 
-/-- `*(volatile int (*)[])&xs`: a pointer conversion keeps the address. -/
+/-- `*(volatile int (*)[4])&xs`: a pointer conversion keeps the address. -/
 def castAddrXs : Ast.Expr :=
   .mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .pointerToPointer
     (.mk (.addrOf (.mk (.var (.global "xs")) arrTy .lvalue default)) (.mk (.pointer arrTy) {} none) .rvalue default)
     false false []) (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false []) ptrTy
     .rvalue default
 
-/-- `*(int (*)[])&xs`, a cast to the same pointer type, which the
+/-- `*(int (*)[4])&xs`, a cast to the same pointer type, which the
 frontend gives as `.cast`. -/
 def sameCastAddrXs : Ast.Expr :=
   .mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .cast
@@ -834,12 +850,15 @@ def aWeakDef : GlobalVar := { gv "a" .external .definition with attrs := weakA }
 def bTypedA : GlobalVar :=
   { gv "b" .external .definition with init := some { typed := .scalar (ex (.var (.global "a"))), flat := #[.int 1 1] } }
 
-/-- A weak definition that the environment overrides is referred to by
-no typed initialiser: after resolution it could be no symbol of the
-link. -/
-theorem typed_dropped_refused : ¬ ∃ ch, (LOf [unitOf #[aWeakDef, bTypedA] #[]]).ResolveOK (overEnv "a") ch := by
-  rintro ⟨ch, h⟩
-  exact absurd (h.typedKept 0 _ rfl "a" (of_decide_eq_true rfl) (by decide)) (of_decide_eq_true rfl)
+/-- A weak definition that the environment overrides, referred to only
+by a typed initialiser (`_Bool b = a;`), keeps its block after
+resolution: the typed reference is a use (`usedSyms`, #922), so `a`
+stays a symbol of the link, now the environment's, and `typedKept`
+holds of it. -/
+theorem typed_dropped_resolves :
+    (LOf [unitOf #[aWeakDef, bTypedA] #[]]).resolve 0 "a" ≠ none ∧
+      ((LOf [unitOf #[aWeakDef, bTypedA] #[]]).resolveWith (overEnv "a") noInl).resolve 0 "a" ≠ none := by
+  decide
 
 /-- `int f(void) { return a; }`, weak. -/
 def fWeakA : FunctionDecl :=
@@ -852,11 +871,12 @@ from it by a typed initialiser only, and defines `f` weakly reading
 def LTypedKept : Linked :=
   LOf [unitOf #[gv "a" .external .declaration, bTypedA] #[fWeakA], unitOf #[] #[fDef 2 false]]
 
-/-- Resolution drops the weak `f`, the only reference to `a` that
-`usedSyms` counts, leaving `b`'s typed one: refused. -/
-theorem typed_kept_refused : ¬ LTypedKept.ResolveOK LinkEnv.plain noInl := by
-  intro h
-  exact absurd (h.typedKept 0 _ rfl "a" (by decide) (by decide)) (by decide)
+/-- Resolution drops the weak `f`, leaving `b`'s typed reference to
+`a`, which `usedSyms` counts (#922): `a` keeps its block, and
+`typedKept` holds of it. -/
+theorem typed_kept_resolves :
+    LTypedKept.resolve 0 "a" ≠ none ∧ (LTypedKept.resolveWith LinkEnv.plain noInl).resolve 0 "a" ≠ none := by
+  decide
 
 /-- A foreign `main` overriding the units' weak one: the closed semantics
 has no initial state (the program's entry would be the environment's). -/
@@ -1695,8 +1715,9 @@ theorem inline_mixed_resolves :
 
 /-- `_Bool b = sq;` beside the inline-only `sq` and `main` calling it,
 with the external `sq` in another unit: calling the copy leaves `b`'s
-reference typed-only, but it still resolves (unit 1 defines `sq`), so
-`typedKept` allows that choice. -/
+reference the unit's only one to `sq`, which `usedSyms` counts (#922),
+and it still resolves (unit 1 defines `sq`), so `typedKept` allows that
+choice. -/
 def boolQT : QualType := .mk (.int .bool) {} none
 
 /-- `(_Bool)sq`: the decay of `sq` converted to `_Bool`. -/
@@ -1722,7 +1743,7 @@ theorem tsq_unit' {u : Nat} {P : Program} (h : LTypedSq.units[u]? = some P) : P 
 
 theorem typed_kept_inline_resolves :
     "sq" ∈ typedRefs UTypedSq ∧
-    ((LTypedSq.resolveWith LinkEnv.plain allInl).units[0]?.map fun P => (usedSyms P).contains "sq") = some false ∧
+    ((LTypedSq.resolveWith LinkEnv.plain allInl).units[0]?.map fun P => (usedSyms P).contains "sq") = some true ∧
     (LTypedSq.resolveWith LinkEnv.plain allInl).resolve 0 "sq" ≠ none ∧
     LTypedSq.Resolves LinkEnv.plain (LTypedSq.resolveWith LinkEnv.plain allInl) := by
   refine ⟨by decide, by decide, by decide, allInl, ?_, rfl⟩
@@ -3464,7 +3485,7 @@ theorem lp'_wf : LP'.WF := by
     | (intro d hd _
        have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, (objSize LP'.target (LP'.comps d.1) d.2.type.ty).isSome := by
          decide
-       exact .inl (key d hd))
+       exact key d hd)
     | (have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, ∀ d' ∈ LP'.objDecls ⟨none, "p"⟩,
           objSize LP'.target (LP'.comps d.1) d.2.type.ty = objSize LP'.target (LP'.comps d'.1) d'.2.type.ty := by
         decide

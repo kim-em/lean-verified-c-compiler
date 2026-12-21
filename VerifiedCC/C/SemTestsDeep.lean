@@ -285,7 +285,7 @@ theorem asm_place_refused_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (
     exact Bool.false_ne_true this
   | asmUB _ _ _ hrm hpl => exact full_not_placed ⟨_, hrm, hpl⟩
   | asmVolUB _ _ _ _ _ _ _ _ _ _ _ _ _ _ hrm hpl => exact full_not_placed ⟨_, hrm, hpl⟩
-  | allocaUB _ _ hp _ _ => cases hp
+  | allocaUB _ hp _ _ _ => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu

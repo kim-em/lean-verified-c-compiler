@@ -37,6 +37,11 @@ namespace VerifiedCC.C
 theorem PlugRed.of_plug {e r r' e' : RExpr} (hb : r.isBuiltin = false) (h : Plug e r r' e') : PlugRed e r r' e' := by
   rw [PlugRed, if_neg (by simp [hb])]; exact h
 
+/-- A `Plug` position, its result forgotten: `plugRet_plug`'s shape, for a
+proof that takes either (the `vla-alloca-plugret` mutant gives
+`Step.alloca` a `Plug` premise). -/
+theorem plug_ex {e r r' e' : RExpr} (h : Plug e r r' e') : ∃ e₁, Plug e r r' e₁ := ⟨_, h⟩
+
 /-- A `PlugRet` position is a `Plug` one. -/
 theorem plugRet_plug {e r r' e' : RExpr} (h : PlugRet e r r' e') : ∃ e₁, Plug e r r' e₁ := by
   induction h with
@@ -230,6 +235,7 @@ theorem unsupported_builtin_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualTy
   cases h with
   | unfold hk => cases hk
   | vmUnfold hk => cases hk
+  | allocaUnfold hb => simp [IsAlloca] at hb
 
 /-- A byte swap or bit count at a width outside this slice's set
 (`bitWidthOk`; here a 128-bit byte swap, which the frontend never gives)
@@ -246,6 +252,7 @@ theorem bswap128_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : 
   cases h with
   | unfold hk => cases hk
   | vmUnfold hk => cases hk
+  | allocaUnfold hb => simp [IsAlloca] at hb
 
 /-- A bit count at a width outside the slice's set (`.clz 16`) is stuck
 too: `kidsOf` does not unfold it, and with an evaluated operand it is not
@@ -260,6 +267,7 @@ theorem clz16_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : Val
   cases h with
   | unfold hk => cases hk
   | vmUnfold hk => cases hk
+  | allocaUnfold hb => simp [IsAlloca] at hb
 
 /-! ### Arrays (`int table[4]`, as in the shared two-unit fixture) -/
 

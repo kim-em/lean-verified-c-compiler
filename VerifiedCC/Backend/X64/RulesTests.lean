@@ -157,7 +157,7 @@ def dummyF : Mx.Func :=
 def memFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0x100, top := 0x200, vols := [] }
 
 def dummyAct (ρ : Regs) : Act :=
-  { unit := 0, fn := dummyF, base := 0, frame := { size := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
+  { unit := 0, fn := dummyF, base := 0, frame := { size := 0, outArea := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
     heap := [] }
 
 /-- Run straight-line code from registers `ρ` and memory `m`. -/

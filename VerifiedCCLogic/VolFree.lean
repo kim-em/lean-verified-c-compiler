@@ -116,7 +116,7 @@ private theorem member_of_compNoVol {cs : Array Composite} {f c : Nat} {d : Comp
 /-- Along a subobject of a `volFree` type: its type is not `volatile` at
 any array depth, its inherited qualifiers not `volatile`, and the
 composites it contains pass `compNoVol`. -/
-private theorem sub_volFree (hO : objVolFree O = true) {n p o t q} (h : Sub O n p o t q) :
+theorem sub_volFree (hO : objVolFree O = true) {n p o t q} (h : Sub O n p o t q) :
     qtNoVol t = true ∧ q.volatile = false ∧ ∃ f, compNoVol O.comps f (qtComp t) = true := by
   simp only [objVolFree, Bool.and_eq_true] at hO
   obtain ⟨ht, hc⟩ := hO

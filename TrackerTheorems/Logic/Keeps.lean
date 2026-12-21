@@ -12,6 +12,10 @@ blocks of `m` as they were, and every block the call allocated is dead
 (died before the current clock). Every other part of the memory is as
 it was. So the caller's cells survive (`Keeps.cellVal`), and the blocks
 the call left behind never overlap in lifetime a block allocated later.
+A scope of one block (`OneMore`: an allocation, `OneMore.alloc`, then
+writes to it, `OneMore.setNew`) whose block is freed at its end keeps
+the memory before it (`Keeps.scope`); a call's parameter cell is a case
+(`Keeps.call`).
 `KeepsE m m₂` is `Keeps` for a call that may call the environment, which
 binds the definitions of its functions (`Mem.bindExt`): the definitions
 bound are set aside.
@@ -39,6 +43,47 @@ structure Keeps (m m₂ : Mem) : Prop where
   rest : { m₂ with blocks := m.blocks, next := m.next, clock := m.clock, extDefs := m.extDefs } = m
   /-- No external call bound a definition (`Mem.bindExt`). -/
   ext : m₂.extDefs = m.extDefs
+
+/-- **`X` is `T` with one more block, at `T.next`**, live and private
+(neither shared with the environment nor its address exposed), the
+clock one further on. -/
+structure OneMore (T X : Mem) : Prop where
+  next : X.next = T.next + 1
+  clock : X.clock = T.clock + 1
+  old : ∀ b, b < T.next → X.blocks b = T.blocks b
+  new : ∃ blk, X.blocks T.next = some blk ∧ blk.shared = false ∧ blk.exposed = false ∧ blk.alive = true
+  rest : { X with blocks := T.blocks, next := T.next, clock := T.clock, extDefs := T.extDefs } = T
+  ext : X.extDefs = T.extDefs
+
+theorem OneMore.constraints {T X : Mem} (h : OneMore T X) : X.constraints = T.constraints := by
+  have e := h.rest; rw [← e]
+
+namespace OneMore
+
+/-- An allocation is one more block. -/
+theorem alloc (T : Mem) (size align : Nat) (ty : DeclTy) (kd : BlockKind) (o : Owner)
+    (rl : Bool) : OneMore T (T.alloc size align ty kd o rl).1 where
+  next := by simp [Mem.alloc]
+  clock := by simp [Mem.alloc]
+  old b hb := by simp [Mem.alloc, Mem.update, show b ≠ T.next by bomega]
+  new := by simp [Mem.alloc, Mem.update]
+  rest := by cases T; simp [Mem.alloc, Mem.update]
+  ext := by simp [Mem.alloc, Mem.update]
+
+/-- A write of the new block keeps it one more. -/
+theorem setNew {T X : Mem} (h : OneMore T X) (off : Nat) (bs : List AByte) :
+    OneMore T (setMem X T.next off bs) where
+  next := by rw [setMem_next]; exact h.next
+  clock := by rw [setMem_clock]; exact h.clock
+  old b hb := by rw [setMem_blocks_ne (by bomega)]; exact h.old b hb
+  new := by
+    obtain ⟨blk, hb, hs, he, ha⟩ := h.new
+    exact ⟨_, setMem_blocks_self hb, by simpa [Mem.setBytes] using hs, by simpa [Mem.setBytes] using he,
+      by simpa [Mem.setBytes] using ha⟩
+  rest := by rw [setMem_eq]; exact h.rest
+  ext := by rw [setMem_extDefs]; exact h.ext
+
+end OneMore
 
 namespace Keeps
 
@@ -103,58 +148,57 @@ theorem blocks_of {m m₂ : Mem} (hk : Keeps m m₂) (hf : Mem.Fresh m) {b : Blo
 theorem constraints {m m₂ : Mem} (h : Keeps m m₂) : m₂.constraints = m.constraints := by
   have e := h.rest; rw [← e]
 
-/-- **A whole call**: the callee's parameter block, allocated and
-initialised in `m`, whatever the body does in between that keeps it
-(`Keeps m₁ m₂`), dies at the return. -/
-theorem call {m m₂ : Mem} {size align : Nat} {ty : DeclTy} {kd : BlockKind} {n : Nat} {x : Int}
-    (hf : Mem.Fresh m)
-    (h : Keeps (storeMem (m.alloc size align ty kd .unit false).1 m.next n x) m₂) :
-    Keeps m (m₂.freeAll [m.next]) := by
-  have hb₁ : ∀ b, b ≠ m.next → (storeMem (m.alloc size align ty kd .unit false).1 m.next n x).blocks b = m.blocks b := by
-    intro b hb; simp [storeMem, Mem.alloc, Mem.update, hb]
-  have hb₀ : ((storeMem (m.alloc size align ty kd .unit false).1 m.next n x).blocks m.next).isSome := by
-    simp [storeMem, Mem.alloc, Mem.update]
-  have hn₁ : (storeMem (m.alloc size align ty kd .unit false).1 m.next n x).next = m.next + 1 := by
-    simp [storeMem, Mem.alloc, Mem.update]
-  have hc₁ : (storeMem (m.alloc size align ty kd .unit false).1 m.next n x).clock = m.clock + 1 := by
-    simp [storeMem, Mem.alloc, Mem.update]
-  have hnl := h.next_le; rw [hn₁] at hnl
-  have hcl := h.clock_le; rw [hc₁] at hcl
-  obtain ⟨blk, hblk⟩ : ∃ blk, m₂.blocks m.next = some blk := by
-    rw [h.old _ (by rw [hn₁]; bomega)]; exact Option.isSome_iff_exists.mp hb₀
-  have hfa : m₂.freeAll [m.next] = m₂.free m.next blk := by simp [Mem.freeAll, hblk]
+/-- **A scope of one block**: a memory `m₂` that keeps `X`, `T` with one
+more block (`OneMore`), with that block then freed, keeps `T`. -/
+theorem scope {T X m₂ : Mem} (hX : OneMore T X) (h : Keeps X m₂) : Keeps T (m₂.freeAll [T.next]) := by
+  have hnl := h.next_le; rw [hX.next] at hnl
+  have hcl := h.clock_le; rw [hX.clock] at hcl
+  obtain ⟨blk₀, hb₀, hsh₀, hex₀, -⟩ := hX.new
+  obtain ⟨blk, hblk⟩ : ∃ blk, m₂.blocks T.next = some blk := ⟨blk₀, by rw [h.old _ (by rw [hX.next]; bomega), hb₀]⟩
+  have hfa : m₂.freeAll [T.next] = m₂.free T.next blk := by simp [Mem.freeAll, hblk]
   have hsh : blk.shared = false ∧ blk.exposed = false := by
-    rw [h.old _ (by rw [hn₁]; bomega)] at hblk
-    simp [storeMem, Mem.alloc, Mem.update, Mem.setBytes] at hblk
-    rw [← hblk]; exact ⟨rfl, rfl⟩
+    rw [h.old _ (by rw [hX.next]; bomega), hb₀] at hblk
+    cases hblk; exact ⟨hsh₀, hex₀⟩
   rw [hfa]
   refine ⟨?_, fun b hb => ?_, fun b blk' hb h' => ?_, fun b blk' hb h' => ?_, fun b hb => ?_, ?_, ?_, ?_⟩
   · simp [Mem.free, Mem.update]; bomega
-  · have hne : b ≠ m.next := by bomega
+  · have hne : b ≠ T.next := by bomega
     simp only [Mem.free, Mem.update, hne, ↓reduceIte]
-    rw [h.old b (by rw [hn₁]; bomega), hb₁ b hne]
+    rw [h.old b (by rw [hX.next]; bomega), hX.old b hb]
   · simp only [Mem.free, Mem.update] at h'
-    by_cases e : b = m.next
+    by_cases e : b = T.next
     · subst e; simp at h'; subst h'; exact ⟨rfl, _, rfl, Nat.lt_succ_self _⟩
     · simp only [e, ↓reduceIte] at h'
-      have hb' : m.next + 1 ≤ b := by bomega
-      obtain ⟨ha, d, hd, hlt⟩ := h.dead b blk' (by rw [hn₁]; bomega) h'
+      obtain ⟨ha, d, hd, hlt⟩ := h.dead b blk' (by rw [hX.next]; bomega) h'
       exact ⟨ha, d, hd, by simp [Mem.free, Mem.update]; bomega⟩
   · simp only [Mem.free, Mem.update] at h'
-    by_cases e : b = m.next
+    by_cases e : b = T.next
     · subst e; simp at h'; subst h'; exact hsh
     · simp only [e, ↓reduceIte] at h'
-      exact h.priv b blk' (by rw [hn₁]; bomega) h'
-  · have hne : b ≠ m.next := by simp [Mem.free, Mem.update] at hb; bomega
+      exact h.priv b blk' (by rw [hX.next]; bomega) h'
+  · have hne : b ≠ T.next := by simp [Mem.free, Mem.update] at hb; bomega
     simp only [Mem.free, Mem.update, hne, ↓reduceIte]
     exact h.fresh b (by simpa [Mem.free, Mem.update] using hb)
   · simp [Mem.free, Mem.update]; bomega
   · have e := h.rest
-    cases m₂; cases m
-    simp only [storeMem, Mem.alloc, Mem.update, Mem.free, Mem.mk.injEq] at e ⊢
+    have e' := hX.rest
+    have hext := h.ext
+    have hext' := hX.ext
+    cases m₂; cases X; cases T
+    simp only [Mem.free, Mem.update, Mem.mk.injEq] at e e' hext hext' ⊢
     simp_all
   · have := h.ext
-    simpa [Mem.free, Mem.update, storeMem, Mem.alloc] using this
+    simpa [Mem.free, Mem.update, hX.ext] using this
+
+/-- **A whole call**: the callee's parameter block, allocated and
+initialised in `m`, whatever the body does in between that keeps it
+(`Keeps m₁ m₂`), dies at the return: a scope of one block (`scope`). -/
+theorem call {m m₂ : Mem} {size align : Nat} {ty : DeclTy} {kd : BlockKind} {n : Nat} {x : Int}
+    (_hf : Mem.Fresh m)
+    (h : Keeps (storeMem (m.alloc size align ty kd .unit false).1 m.next n x) m₂) :
+    Keeps m (m₂.freeAll [m.next]) := by
+  rw [storeMem_eq_setMem] at h
+  exact scope ((OneMore.alloc m size align ty kd .unit false).setNew 0 _) h
 
 /-- The frame with the definitions bound set to `X` on both sides. -/
 theorem setExt {m m₂ : Mem} (h : Keeps m m₂) (X : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :

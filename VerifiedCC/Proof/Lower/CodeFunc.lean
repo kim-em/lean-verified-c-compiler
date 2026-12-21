@@ -59,6 +59,17 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
     rw [funcCtx] at hr; simp only [funcVars] at hr; rw [hr] at hb; cases hb
     exact ⟨_, lowS_setPaths _ (stmt_inv _ _ _ _ _ hr').1⟩
 
+/-- A lowered function has no dynamic slot (milestone 9: the lowering
+makes no dynamic form yet). -/
+theorem func_dyns {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
+    (h : func T P f body fl = .ok fn) : fn.dyns = [] := by
+  unfold func at h
+  obtain ⟨slots, -, h⟩ := bind_ok h
+  obtain ⟨params, -, h⟩ := bind_ok h
+  obtain ⟨sig, -, h⟩ := bind_ok h
+  obtain ⟨b, -, h⟩ := bind_ok h
+  cases h; rfl
+
 /-- A lowered function's object tables are its unit's. -/
 theorem func_tables {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
     (h : func T P f body fl = .ok fn) : fn.tables = { target := T, comps := P.composites, enums := P.enums } := by

@@ -159,7 +159,7 @@ def incMxU : Mx.Unit := { selectWith [] incU with funcs := [incMx] }
           term := .ret (some (.b32, tempReg (ti 1))) })] }]
 
 /-- `inc`'s frame: 16 bytes, slot 0 at `B - 16`. -/
-def fr : FrameLayout := { size := 16, slotOff := fun s => if s = 0 then some 16 else none }
+def fr : FrameLayout := { size := 16, outArea := 0, slotOff := fun s => if s = 0 then some 16 else none }
 
 def FL : FlatLayout :=
   { symAddr := fun s => if s = ⟨none, "inc"⟩ then some 0x1000 else none,
@@ -1016,7 +1016,7 @@ def dummyF : Mx.Func :=
 def dummyFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0, top := 0, vols := [] }
 
 def dummyAct (ρ : Regs) : Act :=
-  { unit := 0, fn := dummyF, base := 0, frame := { size := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
+  { unit := 0, fn := dummyF, base := 0, frame := { size := 0, outArea := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
     heap := [] }
 
 /-- Run straight-line code from registers `ρ` (no memory access). -/
