@@ -51,7 +51,7 @@ theorem span_eq {span : Std.Rco Kraken.AddressBound} {A : BitVec 64} {n : Nat} (
   rcases span with ⟨⟨lo, hlo⟩, ⟨hi, hhi⟩⟩
   simp only at h1 h2; subst h1 h2
   simp only [accSpan, Std.Rco.mk.injEq]
-  exact ⟨rfl, Fin.ext (by simp only [Fin.val_mk]; omega)⟩
+  exact ⟨rfl, Fin.ext (by simp only; omega)⟩
 
 /-- `call l`, run to a successor, writes exactly the 8 bytes below `rsp`. -/
 theorem outA_callRel {l : Kraken.Label} (hA : (s.regs.get64 .rsp - 8).toNat + 8 ≤ 2 ^ 64)
