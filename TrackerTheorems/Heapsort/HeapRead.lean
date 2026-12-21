@@ -60,10 +60,10 @@ section
 variable {X : Ctx} {bh : BlockId} {M : Mem} {a : Arr} (hX : HeapCtx X bh) (hH : HeapHolds bh M a)
 include hX
 
-/-- The extent the decay of `heap` checks: its 40000 bytes, at the
-alignment 4 of `struct rec`. -/
+/-- The extent the decay of `heap` checks: no bytes (a fixed-size
+array's decay checks only its start), at the alignment 4 of `struct rec`. -/
 theorem decayExtent_heap (l : SrcPos) :
-    decayExtent X.L X.act M (heapV l) = (40000, 4) := by
+    decayExtent X.L X.act M (heapV l) = (0, 4) := by
   rw [decayExtent_arrayVar rfl, hX.prog, hX.target]
   rfl
 

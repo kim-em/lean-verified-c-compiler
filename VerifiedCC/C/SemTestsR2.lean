@@ -271,7 +271,7 @@ theorem condA_reaches (st : DefStatus) (k : Nat) (hk : k ≤ 8) (m : Mem)
             (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl
                 (.kid (i := 0) rfl .here))))) (.globalVar hres)
               (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here))))
-                (.arrayDecay rfl (.blk hb rfl rfl (Nat.le_refl 8) (aligned_of _ _ _ 0 4 hb (Nat.dvd_refl 4)
+                (.arrayDecay rfl (.blk hb rfl rfl (Nat.zero_le _) (aligned_of _ _ _ 0 4 hb (Nat.dvd_refl 4)
                   (Nat.dvd_zero 4))))
                 (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
                   (.conv (.ptrToPtr rfl (.inr (.inr (aligned_of _ _ _ 0 1 hb (Nat.one_dvd _) (Nat.one_dvd _))))))
