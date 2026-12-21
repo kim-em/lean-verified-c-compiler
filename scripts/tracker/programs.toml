@@ -457,6 +457,7 @@ root = "scripts/tracker/classics"
 srcs = ["qsort.c"]
 link = true
 run = true
+witness = "fn-ptr"
 
 [[program]]
 name = "wc"
@@ -715,7 +716,6 @@ root = "scripts/tracker/classics"
 srcs = ["rpn.c"]
 link = true
 run = true
-witness = "fn-ptr"
 
 [[program]]
 name = "gcdkr"

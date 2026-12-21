@@ -610,7 +610,7 @@ theorem callStep_cfg (hok : ∀ U ∈ us, OkD U) {a : Lc.Act} {k : Lc.Cont} {dst
     (h : Cfg.CallStep instrSem (us.map linearise) lg (cact a L) dst f sig args body term stk m l c) :
     ∃ i s', Rel us i c s' ∧ Lc.CallStep us lg a k stk' m (.call dst f sig args) l s' := by
   cases h with
-  | @internal p vs b blk u sym fn σ m' bs eb h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
+  | @internal p vs b blk u sym fn σ m' bs eb va bva m'' h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 hva h11 =>
     rw [ctx_cact] at h1 h2
     rw [funcIn_linearise, Option.map_eq_some_iff] at h7
     obtain ⟨lf, h7, rfl⟩ := h7
@@ -619,20 +619,21 @@ theorem callStep_cfg (hok : ∀ U ∈ us, OkD U) {a : Lc.Act} {k : Lc.Cont} {dst
     obtain ⟨hl, -, hentry, hbuilt⟩ := lineariseFunc_spec hlf
     rw [hentry] at h11; cases h11
     have hbp := bindParams_iff.1 h10
-    have htop := KI.top (B := lf.body) (F := lineariseFunc lf) (σ := σ) (xs := [])
+    obtain ⟨xs, rfl⟩ := hva.blocks
+    have htop := KI.top (B := lf.body) (F := lineariseFunc lf) (σ := σ) (xs := xs)
       (bindParams_slots hbp (params_nodup hlf))
-    rw [List.append_nil] at htop
     have hr := Rel.run (us := us) (t := (go lf.body [] ([], .ret none []) ⟨firstLabel lf.body, []⟩).1) (s := lf.body)
-      (k := .scope bs .stop) (a := { Lc.Act.start u lf with slots := σ }) (L := bs)
+      (k := .scope (bs ++ xs) .stop) (a := { Lc.Act.start u lf with slots := σ, va }) (L := bs ++ xs)
       (stk := .internal dst body term (cact a L) :: stk)
-      (stk' := .internal dst k a :: stk') (m := m') (env := []) hlf hdl
-      ⟨_, _, [], htop, stmtOK_body hlf, hbuilt, rfl, hdl.1⟩ (by simpa [Lc.Cont.scopes] using (LR.nil : LR _ σ [] bs bs))
+      (stk' := .internal dst k a :: stk') (m := m'') (env := []) hlf hdl
+      ⟨_, _, [], htop, stmtOK_body hlf, hbuilt, rfl, hdl.1⟩ (by simpa [Lc.Cont.scopes] using (LR.nil : LR _ σ [] (bs ++ xs) (bs ++ xs)))
       (fun y b hy _ => bindParams_none hbp hy)
       (Suffix.blk hentry) (.cons (.internal hck hds hk hLR hax hsuf) hs)
-    have hc : cact { Lc.Act.start u lf with slots := σ } bs = Cfg.Act.start u (lineariseFunc lf) σ bs := by
+    have hc : cact { Lc.Act.start u lf with slots := σ, va } (bs ++ xs) =
+        { Cfg.Act.start u (lineariseFunc lf) σ (bs ++ xs) with va } := by
       simp [cact, Cfg.Act.start, Lc.Act.start]
     rw [hc] at hr
-    exact ⟨_, _, hr, .internal h1 h2 ⟨_, blk, rfl, h3, h4, h5, h6⟩ h7 h8 h9 hbp⟩
+    exact ⟨_, _, hr, .internal h1 h2 ⟨_, blk, rfl, h3, h4, h5, h6⟩ h7 h8 h9 hbp hva⟩
   | @external p vs b blk sym m₁ abis m₂ _ h1 h2 h3 h4 h5 h6 hx h8 h9 h10 =>
     rw [ctx_cact] at h1 h2
     rw [decls_linearise] at hx
@@ -644,11 +645,12 @@ theorem callStep_lc (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {ds
     (h : Lc.CallStep us lg a k stk' m (.call dst f sig args) l s') :
     ∃ c, Cfg.CallStep instrSem (us.map linearise) lg (cact a L) dst f sig args body term stk m l c := by
   cases h with
-  | internal h1 h2 h3 h4 h5 h6 h7 =>
+  | internal h1 h2 h3 h4 h5 h6 h7 hva =>
     obtain ⟨p, blk, rfl, h3a, h3b, h3c, h3d⟩ := h3
     obtain ⟨-, -, hentry, -⟩ := lineariseFunc_spec (check_of_funcIn hok h4)
     rw [← ctx_cact us a L] at h1 h2
-    exact ⟨_, .internal h1 h2 h3a h3b h3c h3d (by rw [funcIn_linearise, h4]; rfl) h5 h6 (bindParams_iff.2 h7) hentry⟩
+    exact ⟨_, .internal h1 h2 h3a h3b h3c h3d (by rw [funcIn_linearise, h4]; rfl) h5 h6 (bindParams_iff.2 h7) hva
+      hentry⟩
   | external h1 h2 h3 hx h5 h6 h7 =>
     obtain ⟨p, blk, rfl, h3a, h3b, h3c, h3d⟩ := h3
     rw [← ctx_cact us a L] at h1 h2

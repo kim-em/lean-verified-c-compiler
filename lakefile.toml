@@ -1,6 +1,6 @@
 name = "verified-c-compiler"
 version = "0.1.0"
-defaultTargets = ["VerifiedCCSpec", "VerifiedCCLogic", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests", "IntakeFixtureTests", "AcceptFixtureTests", "LinkImageFixtureTests", "DriverFixtureTests", "FrozenKernelFixtureTests", "TrackerTheorems"]
+defaultTargets = ["VerifiedCCSpec", "VerifiedCCLogic", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests", "IntakeFixtureTests", "AcceptFixtureTests", "LinkImageFixtureTests", "DriverFixtureTests", "FrozenKernelFixtureTests", "CommonEvidenceFixtureTests", "TrackerTheorems"]
 
 [[require]]
 name = "Kraken"
@@ -76,6 +76,21 @@ name = "Driver"
 name = "vcc-frozen-fixture"
 srcDir = "tests/lean"
 root = "FrozenFixture"
+
+# The check of a link with our commons on structural units, for
+# tests/link-image/commons.sh (docs/design/COMMON-EVIDENCE.md, section 9):
+# a test tool, not `lean-cc`. Not a default target: tests/link-image.sh
+# builds it for the link-image area.
+[[lean_exe]]
+name = "vcc-common-evidence"
+srcDir = "tests/lean"
+root = "CommonEvidenceTool"
+
+[[lean_exe]]
+# The obligation-(b) measurement of #1068 (bench/linkwith/README.md): not a
+# default target, built by hand with `lake build vcc-linkwith-bench`.
+name = "vcc-linkwith-bench"
+root = "bench.linkwith.LinkWithBench"
 
 # The pipeline's stages timed one by one, each middle-end pass with its
 # outcome counts (docs/design/OPT.md, section 2.3, *Reporting*): a
@@ -253,8 +268,16 @@ name = "frozen-kernel-m-json"
 path = "tests/lean/frozen-kernel/m.json"
 
 [[input_file]]
+name = "frozen-kernel-m-records-fm-c-json"
+path = "tests/lean/frozen-kernel/m.records/fm.c.json"
+
+[[input_file]]
 name = "frozen-kernel-m-records-k-c-json"
 path = "tests/lean/frozen-kernel/m.records/k.c.json"
+
+[[input_file]]
+name = "frozen-kernel-src-fm-c"
+path = "tests/lean/frozen-kernel/src/fm.c"
 
 [[input_file]]
 name = "frozen-kernel-src-k-c"
@@ -267,6 +290,10 @@ path = "tests/lean/frozen-kernel/src/local.h"
 [[input_file]]
 name = "frozen-kernel-sys-inner-h"
 path = "tests/lean/frozen-kernel/sys/inner.h"
+
+[[input_file]]
+name = "frozen-kernel-sys-math-h"
+path = "tests/lean/frozen-kernel/sys/math.h"
 
 [[input_file]]
 name = "frozen-kernel-sys-sh-h"
@@ -301,12 +328,26 @@ srcDir = "tests/lean"
 roots = ["DriverTests"]
 needs = ["link-image-rw-main", "link-image-unused-decl", "link-unit-ai8-g-decl", "link-unit-align-arr-decl-4", "link-unit-align-decl-4", "link-unit-align-decl-8", "link-unit-align-redecl-def", "link-unit-align-used-8", "link-unit-align-used-arr", "link-unit-enum-in-decl", "link-unit-enum-obj-decl", "link-unit-gnu-aligned-32", "link-unit-gnu-aligned-4", "link-unit-inc-arr", "link-unit-inc-decl", "link-unit-inc-used", "link-unit-int-g-decl", "link-unit-md-decl", "link-unit-md-decl-swapped", "link-unit-md-inc-rows"]
 
-# `include_c "k.c" using "frozen-kernel/m.json"`: every file of
-# tests/lean/frozen-kernel, and by name the manifest, the record and the
-# unit's files. A default
+# `include_c "k.c"` and `include_c "fm.c"`, using "frozen-kernel/m.json":
+# every file of tests/lean/frozen-kernel, and by name the manifest, the
+# records and the units' files. A default
 # target, as `Tests` is.
 [[lean_lib]]
 name = "FrozenKernelFixtureTests"
 srcDir = "tests/lean"
 roots = ["FrozenKernelTests"]
-needs = ["frozen-kernel", "frozen-kernel-binding", "frozen-kernel-m-json", "frozen-kernel-m-records-k-c-json", "frozen-kernel-src-k-c", "frozen-kernel-src-local-h", "frozen-kernel-sys-inner-h", "frozen-kernel-sys-sh-h"]
+needs = ["frozen-kernel", "frozen-kernel-binding", "frozen-kernel-m-json", "frozen-kernel-m-records-fm-c-json", "frozen-kernel-m-records-k-c-json", "frozen-kernel-src-fm-c", "frozen-kernel-src-k-c", "frozen-kernel-src-local-h", "frozen-kernel-sys-inner-h", "frozen-kernel-sys-math-h", "frozen-kernel-sys-sh-h"]
+
+# `mapOf` (`run_tac`): the saved GNU ld maps of tests/link-image/commons/maps
+# (#1115), by name, so the directory's `.map` files. A default target, as
+# `Tests` is.
+[[input_dir]]
+name = "link-image-commons-maps"
+path = "tests/link-image/commons/maps"
+filter.extension = ["map"]
+
+[[lean_lib]]
+name = "CommonEvidenceFixtureTests"
+srcDir = "tests/lean"
+roots = ["CommonEvidenceTests"]
+needs = ["link-image-commons-maps"]
