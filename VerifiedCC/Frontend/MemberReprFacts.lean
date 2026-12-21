@@ -7,16 +7,17 @@ import VerifiedCCSpec.C.Expr
 /-!
 # The representation flag of a member access
 
-The semantics marks an access `Touch.repr` with `C.MemberRepr m b off e`:
-`C.lvRepr e`, except that a member designation (`C.memberDesig`) is not a
-representation access where the block's declared type has a scalar
-subobject of the access's type at that offset (`C.scalarAt`), or where the
-block has no declared type or none available. These are the facts the
-proofs use: `MemberRepr` never flags an access `lvRepr` does not flag
-(`MemberRepr_le`), it is `lvRepr` on any lvalue that is no member
-designation (`MemberRepr_of_not_desig`), and it is `false` on a member
-designation in an untyped or unknown block (`MemberRepr_untyped`,
-`MemberRepr_unknown`) and where the declared type has the scalar there
+The semantics marks a scalar access `Touch.repr` with `C.MemberRepr m b off e`:
+`C.lvRepr e`, except that the flag of a member path (`C.memberPath`) is
+cleared where the block's declared type has a subobject of the path's
+composite type from which the path ends at that offset at a scalar of the
+access's type (`C.aggAt`, which gives up with `true` after `C.aggAtFuel`
+levels), and where the block has no declared type, none available, or no
+block is there. These are the facts the proofs use: `MemberRepr` never
+flags an access `lvRepr` does not flag (`MemberRepr_le`), it is `lvRepr` on
+any lvalue with no member path (`MemberRepr_of_no_path`), and it is
+`false` on a member path in an untyped or unknown block
+(`MemberRepr_untyped`, `MemberRepr_unknown`) and where `aggAt` holds
 (`MemberRepr_declared`). It reads only the block's declared type
 (`MemberRepr_congr`), which a store, a reveal and a pick keep
 (`update_ty`, `reveal_ty`, `revealMore_ty`, `pickAt_ty`).
@@ -32,33 +33,36 @@ theorem MemberRepr_le {m : Mem} {b : BlockId} {off : Nat} {e : Ast.Expr}
   unfold MemberRepr at h
   exact (Bool.and_eq_true _ _ ▸ h).1
 
-/-- On an lvalue that is no member designation, `MemberRepr` is `lvRepr`. -/
-theorem MemberRepr_of_not_desig {m : Mem} {b : BlockId} {off : Nat} {e : Ast.Expr}
-    (h : memberDesig e = false) : MemberRepr m b off e = lvRepr e := by
+/-- On an lvalue with no member path, `MemberRepr` is `lvRepr`. -/
+theorem MemberRepr_of_no_path {m : Mem} {b : BlockId} {off : Nat} {e : Ast.Expr}
+    (h : memberPath e = none) : MemberRepr m b off e = lvRepr e := by
   simp [MemberRepr, h]
 
-/-- A member designation in a block with no declared type is no
-representation access. -/
-theorem MemberRepr_untyped {m : Mem} {b : BlockId} {off : Nat} {e : Ast.Expr} {blk : Block}
-    (hb : m.blocks b = some blk) (ht : blk.ty = .untyped) (hd : memberDesig e = true) :
-    MemberRepr m b off e = false := by
-  simp [MemberRepr, hb, ht, hd]
-
-/-- A member designation in a block whose declared type is not available
-is no representation access. -/
-theorem MemberRepr_unknown {m : Mem} {b : BlockId} {off : Nat} {e : Ast.Expr} {blk : Block}
-    (hb : m.blocks b = some blk) (ht : blk.ty = .unknown) (hd : memberDesig e = true) :
-    MemberRepr m b off e = false := by
-  simp [MemberRepr, hb, ht, hd]
-
-/-- A member designation in a block whose declared type has a scalar
-subobject of the access's type at the offset is no representation
+/-- A member path in a block with no declared type is no representation
 access. -/
+theorem MemberRepr_untyped {m : Mem} {b : BlockId} {off : Nat} {e : Ast.Expr} {blk : Block}
+    {p : Nat × List (Option Nat)}
+    (hb : m.blocks b = some blk) (ht : blk.ty = .untyped) (hd : memberPath e = some p) :
+    MemberRepr m b off e = false := by
+  simp [MemberRepr, hb, ht, hd]
+
+/-- A member path in a block whose declared type is not available is no
+representation access. -/
+theorem MemberRepr_unknown {m : Mem} {b : BlockId} {off : Nat} {e : Ast.Expr} {blk : Block}
+    {p : Nat × List (Option Nat)}
+    (hb : m.blocks b = some blk) (ht : blk.ty = .unknown) (hd : memberPath e = some p) :
+    MemberRepr m b off e = false := by
+  simp [MemberRepr, hb, ht, hd]
+
+/-- A member path whose aggregate is in the block's declared type, and
+leads there to a scalar of the access's type at the offset, is no
+representation access. -/
 theorem MemberRepr_declared {m : Mem} {b : BlockId} {off : Nat} {e : Ast.Expr} {blk : Block}
-    {O : ObjType} (hb : m.blocks b = some blk) (ht : blk.ty = .declared O)
-    (hs : scalarAt O.target O.comps scalarAtFuel O.type.ty off e.ty.ty = true)
-    (hd : memberDesig e = true) : MemberRepr m b off e = false := by
-  simp [MemberRepr, hb, ht, hs, hd]
+    {O : ObjType} {c : Nat} {s : List (Option Nat)}
+    (hb : m.blocks b = some blk) (ht : blk.ty = .declared O) (hd : memberPath e = some (c, s))
+    (hs : aggAt O.target O.comps c s e.ty.ty aggAtFuel O.type.ty off = true) :
+    MemberRepr m b off e = false := by
+  simp [MemberRepr, hb, ht, hd, hs]
 
 /-- `MemberRepr` reads only the declared type of the block. -/
 theorem MemberRepr_congr {m m' : Mem} {b : BlockId} {off : Nat} {e : Ast.Expr}

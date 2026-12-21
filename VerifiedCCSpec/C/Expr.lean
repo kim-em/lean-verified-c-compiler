@@ -255,73 +255,117 @@ def arrReprBase : Ast.Expr → Bool
 end
 
 mutual
-/-- Whether the lvalue `e` designates a member, or an element of an array
-a member designates, with no pointer conversion after the member
-access: `p->c`, `((struct S *)q)->c`, `((struct S *)q)->b[i]`,
-`*&p->c`, but not `*(unsigned char *)&p->c` (a conversion after it) or
-`*(unsigned char *)q`. Syntactic; `MemberRepr` reads it. -/
-def memberDesig : Ast.Expr → Bool
-  | .mk (.member ..) .. => true
-  | .mk (.deref q _) .. => memberAddr q
-  | _ => false
-/-- `memberDesig` of `*q`: `q` is the address of such an lvalue, the decay
-of an array one designates, or either plus an offset. -/
-def memberAddr : Ast.Expr → Bool
-  | .mk (.addrOf a) .. => memberDesig a
-  | .mk (.conv .arrayDecay a _ _) .. => memberDesig a
-  | .mk (.ptrAdd q _ _ _) .. => memberAddr q
-  | _ => false
+/-- The member path an lvalue `e` names, if it is a member access or an
+element of an array a member access names, with no pointer conversion
+after the first member access: the composite the first access selects
+from, and each step after it, `some i` for member `i` and `none` for an
+element (`p->c`: `p`'s composite, `[some c]`; `((struct S *)q)->b[i]`:
+`S`, `[some b, none]`; `*&p->c` as `p->c`). An index is a step only on
+the decay of a member array, once: not on the address of a scalar
+member (`*(&g.s.a + 1)`, one past `a`, C17 6.5.6p8) nor after another
+index (`*(g.s.a + 2 - 2)`). Syntax only; `MemberRepr` checks the path
+against the block's declared layout (`aggAt`). -/
+def memberPath : Ast.Expr → Option (CompositeId × List (Option Nat))
+  | .mk (.member a c i) .. =>
+    match memberPath a with
+    | some (r, s) => some (r, s ++ [some i])
+    | none => some (c, [some i])
+  | .mk (.deref q _) .. => addrPath q
+  | _ => none
+/-- `memberPath` of `*q`: `q` is the address of a member lvalue, the
+decay of a member array (its element 0), or that decay plus an index. -/
+def addrPath : Ast.Expr → Option (CompositeId × List (Option Nat))
+  | .mk (.addrOf a) .. => memberPath a
+  | .mk (.conv .arrayDecay a _ _) .. => (memberPath a).map fun (r, s) => (r, s ++ [none])
+  | .mk (.ptrAdd (.mk (.conv .arrayDecay a _ _) ..) _ _ _) .. =>
+    (memberPath a).map fun (r, s) => (r, s ++ [none])
+  | _ => none
 end
 
-/-- Whether an object of type `t`, with the composite table `cs`, has at
-byte offset `off` a scalar subobject of type `a` that is no bit-field (an
-element, C17 6.2.5p20, 6.5.2.1p2; a member, 6.7.2.1p6, p15, p16; and so
-on), or the search runs out of `fuel` levels of nesting: `true` then, the
-answer that makes `MemberRepr` false, more defined (docs/C-SEMANTICS.md,
-*Member accesses through a converted pointer*). -/
-def scalarAt (T : Target) (cs : Array Composite) : Nat → CType → Nat → CType → Bool
-  | 0, _, _, _ => true
-  | fuel + 1, .array (.mk el _ _) (.fixed n), off, a =>
-    match objSize T cs el with
-    | some sz => sz != 0 && off / sz < n && scalarAt T cs fuel el (off % sz) a
-    | none => false
-  | fuel + 1, .composite c, off, a =>
+/-- Whether, in an object of type `t` with the composite table `cs`, the
+member path `s` (`memberPath`) leads from offset 0 to byte offset `off`
+and ends at a scalar of type `a`: each member step selects that member,
+no bit-field, whose bytes hold `off` (C17 6.7.2.1p6, p15, p16), and
+each element step an element of that array within its bounds (6.5.2.1p2,
+6.5.6p8). -/
+def pathAt (T : Target) (cs : Array Composite) : CType → Nat → List (Option Nat) → CType → Bool
+  | t, off, [], a => off == 0 && t == a
+  | .composite c, off, some i :: s, a =>
     match cs[c]? with
-    | some d => d.members.toList.any fun mb =>
+    | some d =>
+      match d.members[i]? with
+      | some mb =>
         mb.bitField.isNone && mb.offset ≤ off &&
           (match objSize T cs mb.type.ty with
            | some sz => off < mb.offset + sz
            | none => false) &&
-          scalarAt T cs fuel mb.type.ty (off - mb.offset) a
+          pathAt T cs mb.type.ty (off - mb.offset) s a
+      | none => false
     | none => false
-  | _ + 1, t, off, a => off == 0 && t == a
+  | .array (.mk el _ _) (.fixed n), off, none :: s, a =>
+    match objSize T cs el with
+    | some sz => sz != 0 && off / sz < n && pathAt T cs el (off % sz) s a
+    | none => false
+  | _, _, _, _ => false
 
-/-- The nesting `scalarAt` searches before it gives up (`true`). -/
-def scalarAtFuel : Nat := 64
+/-- Whether an object of type `t` with the composite table `cs` has a
+subobject of composite type `c` (itself, an element or a member, no
+bit-field, at any depth) from which the member path `s` leads to byte
+offset `off` and a scalar of type `a` (`pathAt`): the path's aggregate
+is there and the access designates the scalar it names (C17 6.5.2.3p4).
+After `fuel` levels of nesting the search gives up with `true`, the
+answer that makes `MemberRepr` false (more defined, docs/C-SEMANTICS.md,
+`c17-171`). -/
+def aggAt (T : Target) (cs : Array Composite) (c : CompositeId) (s : List (Option Nat)) (a : CType) :
+    Nat → CType → Nat → Bool
+  | 0, _, _ => true
+  | fuel + 1, t, off =>
+    (t == .composite c && pathAt T cs t off s a) ||
+      match t with
+      | .array (.mk el _ _) (.fixed n) =>
+        match objSize T cs el with
+        | some sz => sz != 0 && off / sz < n && aggAt T cs c s a fuel el (off % sz)
+        | none => false
+      | .composite c' =>
+        match cs[c']? with
+        | some d => d.members.toList.any fun mb =>
+            mb.bitField.isNone && mb.offset ≤ off &&
+              (match objSize T cs mb.type.ty with
+               | some sz => off < mb.offset + sz
+               | none => false) &&
+              aggAt T cs c s a fuel mb.type.ty (off - mb.offset)
+        | none => false
+      | _ => false
 
-/-- The representation flag (`Touch.repr`) of an access through the
-lvalue `e` at offset `off` of block `b` in `m` (decision 52, ledger 182
-(a)): `lvRepr e`, except that a member designation (`memberDesig`), which
-`lvRepr` flags when its structure or union is reached through a
-converted pointer (`memberBaseCast`), is not a representation access
-where the block's declared type (`Block.ty`) has a scalar subobject of
-the access's type at that offset (`scalarAt`: the member designates a
-declared object there, C17 6.5.2.3p4 with 6.7.2.1p15, p16:
+/-- The nesting `aggAt` searches before it gives up (`true`). -/
+def aggAtFuel : Nat := 64
+
+/-- The representation flag (`Touch.repr`) of a scalar access through
+the lvalue `e` at offset `off` of block `b` in `m` (decision 52, ledger
+182 (a)): `lvRepr e`, except for a member path (`memberPath`), which
+`lvRepr` flags when its first structure or union is reached through a
+converted pointer (`memberBaseCast`). The flag is cleared where the
+block's declared type (`Block.ty`) has a subobject of that composite
+type from which the path, member by member and within each array's
+bounds, ends at `off` at a scalar of the access's type (`aggAt`:
 `((const struct normal_encoding *)enc)->type[i]` for a declared `struct
-normal_encoding`, `((union u *)&g.i)->c` for a declared `union u g`), nor
-in storage with no declared type or none available (`untyped`,
-`unknown`: the member of the object there, 6.5.2.3p4, 6.5p6), more
-defined than `lvRepr` (docs/C-SEMANTICS.md, *Member accesses through a
-converted pointer*). A raw dereference keeps `lvRepr`'s answer. Never
-`true` where `lvRepr e` is `false` (`Frontend.MemberReprFacts`). -/
+normal_encoding`, `((union u *)&g.i)->c` for a declared `union u g`; not
+`((struct fake *)&g.i)->c`, with no `struct fake` there). It is also
+cleared in storage with no declared type or none available (`untyped`,
+`unknown`), where the model does not consult C17's effective-type rules
+(6.5p6). Both are more defined than `lvRepr` (docs/C-SEMANTICS.md,
+`c17-171`). Any other lvalue keeps `lvRepr`'s answer. Never `true`
+where `lvRepr e` is `false` (`Frontend.MemberReprFacts`). -/
 def MemberRepr (m : Mem) (b : BlockId) (off : Nat) (e : Ast.Expr) : Bool :=
-  lvRepr e && !(memberDesig e &&
-    match m.blocks b with
-    | some blk =>
-      match blk.ty with
-      | .declared O => scalarAt O.target O.comps scalarAtFuel O.type.ty off e.ty.ty
-      | .untyped | .unknown => true
-    | none => true)
+  lvRepr e && !(match memberPath e with
+    | none => false
+    | some (c, s) =>
+      match m.blocks b with
+      | some blk =>
+        match blk.ty with
+        | .declared O => aggAt O.target O.comps c s e.ty.ty aggAtFuel O.type.ty off
+        | .untyped | .unknown => true
+      | none => true)
 
 /-- What an access is of, for C11 6.5p2 (`Touch.Same`): a whole complex
 object (`whole`, a load or store of a complex chunk), a part of one

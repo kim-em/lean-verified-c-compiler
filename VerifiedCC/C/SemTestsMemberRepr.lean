@@ -3,32 +3,37 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsCharMember
-import VerifiedCC.Frontend.MemberReprFacts
 
 /-!
 # Member accesses through a converted pointer (`C.MemberRepr`, #599 C1)
 
-A member designation whose structure or union is reached through a
-converted pointer is flagged by the syntax (`lvRepr`, `memberBaseCast`).
-The access rules record `MemberRepr m b off e` instead, which drops the
-flag where the block shows the member is there (decision 52's class C,
-ledger 182 (a); docs/C-SEMANTICS.md, *Byte accesses through a member*,
-`c17-171`):
+A member access whose structure or union is reached through a converted
+pointer is flagged by the syntax (`lvRepr`, `memberBaseCast`). The access
+rules record `MemberRepr m b off e` instead, which clears the flag of a
+member path (`memberPath`) where the block's declared type has the
+path's aggregate, and the path leads within bounds to a scalar of the
+access's type at the offset (`aggAt`), or where the block has no declared
+type (docs/C-SEMANTICS.md, *Byte accesses through a member*, `c17-171`).
+These tests check the flag against particular block layouts:
 
 * the expat shape, `((const struct ne *)enc)->type[i]` for a declared
-  `struct ne { int minBytes; unsigned char type[256]; }`: an element of
-  `type` is there, so the byte read is a member access
-  (`expat_member_repr`), while a byte of `minBytes` reached the same way
-  is not one of `type`'s elements and stays flagged (`expat_mismatch`);
-* the union back-cast, `((union u *)&g.i)->c` for a declared `union u g`
-  (C17 6.7.2.1p16 makes it designate `g.c`): not flagged
-  (`backcast_member_repr`), so its byte read steps past a pending store to
-  `g.i` (`backcast_pending_wide_ok`), as `g.c`'s does
-  (`SemTestsCharMember.load_member_pending_wide_ok`);
-* a raw dereference keeps `lvRepr`'s flag in the same block
-  (`raw_deref_repr`);
-* in `malloc`ed storage, with no declared type, the member designation is
-  not flagged (`untyped_member_repr`).
+  `struct ne { int minBytes; unsigned char type[256]; }`: cleared at
+  elements 7 and 255 (`expat_member_repr`, `expat_last_element`), kept at
+  a byte of `minBytes` (`expat_mismatch`);
+* the union back-cast, `((union u *)&g.i)->c` for a declared `union u g`:
+  cleared (`backcast_member_repr`), so a byte read with a pending store to
+  `g.i` in its designator does not clash (`backcast_pending_wide_ok`, a
+  `WriteClash` fixture);
+* kept where the aggregate is absent, `((struct pt *)&g.i)->c` in the
+  same `union u` (`absent_aggregate_repr`), for one past a scalar member,
+  `*(&g.c + 1)` (`scalar_one_past_repr`), and for an element past its
+  member array, `((union v *)&h.i)->s.a[1]`, whose bytes are `h.s.b`'s
+  (`element_past_array_repr`; `h.s.a[0]` and `h.s.b` are cleared,
+  `element_in_array_member_repr`, `next_member_repr`), and for an index
+  after an index, `*(((union v *)&h.i)->s.a + 2 - 2)` (`nested_index_repr`);
+* a raw dereference keeps `lvRepr`'s flag (`raw_deref_repr`);
+* in `malloc`ed storage, with no declared type, the flag is cleared
+  (`untyped_member_repr`).
 -/
 
 namespace VerifiedCC.C.SemTestsMemberRepr
@@ -89,8 +94,9 @@ theorem backcast_lvRepr : lvRepr backcastC = true := by decide +kernel
 /-- `union u`'s member `c` is at offset 0 of the declared `g`. -/
 theorem backcast_member_repr : MemberRepr unionObj 0 0 backcastC = false := by decide +kernel
 
-/-- `((g.i = 2) != 0) + ((union u *)&g.i)->c`'s read: with the store to
-`g.i` pending, the byte read through `c` does not clash with it and steps. -/
+/-- A `WriteClash` fixture: with a store to `g.i` pending in its
+designator's footprint, the byte read of `((union u *)&g.i)->c` does not
+clash with it and steps. -/
 theorem backcast_pending_wide_ok :
     Red X (.op (.conv .lvalue backcastC false false) intTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩]])
       unionObj (.val (.int 4) [⟨true, 0, 0, 4, false, false, false, .plain⟩, ⟨false, 0, 0, 1, false, false, false, .plain⟩]) unionObj := by
@@ -107,7 +113,85 @@ theorem raw_deref_repr : MemberRepr unionObj 0 0 SemTestsCharMember.derefQ = tru
 /-- A `malloc`ed block of 4 bytes. -/
 def heapMem : Mem := mem1 (blk0 .untyped 4 16 (.object true) .unit none false)
 
-theorem untyped_member_repr : MemberRepr heapMem 0 0 backcastC = false :=
-  Frontend.MemberReprFacts.MemberRepr_untyped rfl rfl (by decide)
+theorem untyped_member_repr : MemberRepr heapMem 0 0 backcastC = false := by decide +kernel
+
+/-- Element 255 of `type`, its last, at offset 259: cleared. -/
+theorem expat_last_element : MemberRepr neMem 0 259 expatE = false := by decide +kernel
+
+/-! ### Paths the declared layout does not hold -/
+
+/-- `((struct pt *)&g.i)->c`: `struct pt`'s `char c` is at offset 0, as
+`union u`'s `c` is, but no `struct pt` is in `g` (C17 6.5.2.3p4): kept. -/
+def absentC : Ast.Expr :=
+  let ptTy' : QualType := .mk (.composite 0) {} none
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false) (pTy ptTy')
+  ex (.member (ex (.deref cast false) ptTy') 0 0) charTy
+
+theorem absent_aggregate_lvRepr : lvRepr absentC = true := by decide +kernel
+theorem absent_aggregate_repr : MemberRepr unionObj 0 0 absentC = true := by decide +kernel
+
+/-- `*(&g.c + 1)`: one past the scalar `g.c` (C17 6.5.6p8) is no element
+of a member array: kept, though `union u` has no byte there either way. -/
+def onePastC : Ast.Expr :=
+  ex (.deref (rv (.ptrAdd (rv (.addrOf SemTestsCharMember.gMemberC) (pTy charTy))
+    (rv (.intConst 1) intTy) 1 false) (pTy charTy)) true) charTy
+
+theorem scalar_one_past_lvRepr : lvRepr onePastC = true := by decide +kernel
+theorem scalar_one_past_repr : MemberRepr unionObj 0 1 onePastC = true := by decide +kernel
+
+/-- `union v { int i; struct s { unsigned char a[1], b; } s; }`. -/
+def ucArr1 : QualType := .mk (.array ucharTy (.fixed 1)) {} none
+def sComp : Composite :=
+  { tag := some "s", isUnion := false,
+    members := #[{ name := some "a", type := ucArr1, offset := 0, align := 1 },
+      { name := some "b", type := ucharTy, offset := 1, align := 1 }],
+    size := 2, align := 1, complete := true, hasFlexibleArray := false, packed := false }
+def sTy : QualType := .mk (.composite 0) {} none
+def vComp : Composite :=
+  { tag := some "v", isUnion := true,
+    members := #[{ name := some "i", type := intTy, offset := 0, align := 4 },
+      { name := some "s", type := sTy, offset := 0, align := 1 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def vTy : QualType := .mk (.composite 1) {} none
+
+/-- A declared `union v h`. -/
+def vMem : Mem :=
+  mem1 (blk0 (.declared { target := T, unit := 0, comps := #[sComp, vComp], enums := #[], type := vTy })
+    4 4 (.object true) .unit none false)
+
+/-- `((union v *)&h.i)->s`. -/
+def hS : Ast.Expr :=
+  let hI := ex (.member (ex (.var (.global "h")) vTy) 1 0) intTy
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf hI) (pTy intTy)) true false) (pTy vTy)
+  ex (.member (ex (.deref cast false) vTy) 1 1) sTy
+
+/-- `((union v *)&h.i)->s.a[k]`. -/
+def hSA (k : Int) : Ast.Expr :=
+  let mem := ex (.member hS 0 0) ucArr1
+  let decay := rv (.conv .arrayDecay mem false false) (pTy ucharTy)
+  ex (.deref (rv (.ptrAdd decay (rv (.intConst k) intTy) 1 false) (pTy ucharTy)) true) ucharTy
+
+/-- `((union v *)&h.i)->s.b`. -/
+def hSB : Ast.Expr := ex (.member hS 0 1) ucharTy
+
+theorem element_past_array_lvRepr : lvRepr (hSA 1) = true := by decide +kernel
+/-- `a[1]` is past `a` (C17 6.5.2.1p2, 6.5.6p8), at `h.s.b`'s byte: kept. -/
+theorem element_past_array_repr : MemberRepr vMem 0 1 (hSA 1) = true := by decide +kernel
+/-- `a[0]`, at offset 0: cleared. -/
+theorem element_in_array_member_repr : MemberRepr vMem 0 0 (hSA 0) = false := by decide +kernel
+/-- `s.b`, at offset 1: cleared. -/
+theorem next_member_repr : MemberRepr vMem 0 1 hSB = false := by decide +kernel
+
+/-- `*(((union v *)&h.i)->s.a + 2 - 2)`: `a + 2` is beyond one past `a`
+(C17 6.5.6p8), though the result is back at `a[0]`; an index after an
+index is no step of a member path: kept. -/
+def hSA22 : Ast.Expr :=
+  let mem := ex (.member hS 0 0) ucArr1
+  let decay := rv (.conv .arrayDecay mem false false) (pTy ucharTy)
+  let up := rv (.ptrAdd decay (rv (.intConst 2) intTy) 1 false) (pTy ucharTy)
+  ex (.deref (rv (.ptrAdd up (rv (.intConst 2) intTy) 1 true) (pTy ucharTy)) true) ucharTy
+
+theorem nested_index_lvRepr : lvRepr hSA22 = true := by decide +kernel
+theorem nested_index_repr : MemberRepr vMem 0 0 hSA22 = true := by decide +kernel
 
 end VerifiedCC.C.SemTestsMemberRepr

@@ -114,7 +114,7 @@ theorem Inc.red_val (h : Inc X m lhs inc k ct b n s al x r kl) {pre fe : Bool} {
     rw [har] at har'; cases har'
     obtain ⟨-, -, rfl⟩ := store_cell_inv (cellAt_of_cellVal hcell) hst
     refine ⟨rfl, rfl, ?_, ?_⟩
-    · simp [incTouch, Chunk.size, MemberRepr, memberDesig]
+    · simp [incTouch, Chunk.size, MemberRepr, memberPath]
     · intro t ht; simp at ht; subst ht; rfl
   case fincDec => cases k <;> simp_all [arithIntOf, arithFltOf]
   all_goals first
