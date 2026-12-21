@@ -1235,6 +1235,46 @@ theorem d72_union_unseq :
       rejIds (Slice.fullChecks cs [] (asg gM (asgConv (rv starQ)))) = [] := by
   decide +kernel
 
+/-- What `slice.union-unseq` looks at (`Slice.fullChecks`): the distinct
+members its union member accesses select (`FullFacts.unionSel`, counted
+across all unions), and, beside a dereference, an access of character
+type through a union member or a dereference (`Slice.Expr.reprAccess`).
+Every member access selecting one member names one object where two
+share bytes; without a character access, the members are conflated only
+through a pointer the environment hands over or the program converts
+(docs/C-SEMANTICS.md, *Union members of the same size at the same
+offset*; #455). -/
+theorem d72_union_unseq_members : True := by
+  -- admitted: WjCryptLib's SHA-1 `blk` (WjCryptLib_Sha1.c), one member through a pointer, written nested
+  run_tac expectEq (ids? "typedef union { unsigned char c[64]; unsigned l[16]; } B; unsigned r(B *block, unsigned z, unsigned v, int i) { z += v + (block->l[i & 15] = (block->l[(i + 13) & 15] ^ block->l[i & 15]) << 1); return z; }") (some [])
+  -- admitted: zlib's `tree[n].Dad = tree[m].Dad = (ush)node` (trees.c)
+  run_tac expectEq (ids? "typedef struct { union { unsigned short freq; unsigned short code; } fc; union { unsigned short dad; unsigned short len; } dl; } ct_data; void g(ct_data *tree, int n, int m, int node) { tree[n].dl.dad = tree[m].dl.dad = (unsigned short)node; }") (some [])
+  -- admitted: SQLite's `pLoop->u.btree.nEq = pLoop->nLTerm = nKeyCol`
+  run_tac expectEq (ids? "struct WhereLoop { union { struct { unsigned short nEq; } btree; int x; } u; unsigned short nLTerm; }; void g(struct WhereLoop *pLoop, unsigned short nKeyCol) { pLoop->u.btree.nEq = pLoop->nLTerm = nKeyCol; }") (some [])
+  -- admitted: SQLite's `pOut->u.i = p->apCsr[pOp->p1]->seqCount++`
+  run_tac expectEq (ids? "struct Mem { union { long i; double r; } u; }; struct C { long seqCount; }; struct V { struct C **apCsr; }; struct Op { int p1; }; void g(struct Mem *pOut, struct V *p, struct Op *pOp) { pOut->u.i = p->apCsr[pOp->p1]->seqCount++; }") (some [])
+  -- admitted: one member written and read, unsequenced: one object, undefined in C17 too (6.5p2)
+  run_tac expectEq (ids? "union U { int i; unsigned u; } g; int f(void) { return (g.i = 1) + g.i; }") (some [])
+  -- admitted: a non-character access through a pointer beside a member's write, the documented gaps
+  run_tac expectEq (ids? "union U { int i; unsigned u; } g; int f(unsigned *q) { return ((g.i = 2) != 0) + (int)*q; }") (some [])
+  -- admitted: a character access to a named object cannot share the union's bytes
+  run_tac expectEq (ids? "union U { int i; unsigned u; } g; int f(unsigned *q) { unsigned char c; return ((g.i = (c = 2)) != 0) + (int)*q; }") (some [])
+  -- refused: two members, one written, unsequenced
+  run_tac expectEq (ids? "union U { int i; unsigned u; } g; int f(void) { return (g.i = 1) + g.u; }") (some ["slice.union-unseq"])
+  run_tac expectEq (ids? "union U { int i; unsigned u; } g; int h(int, unsigned); int f(void) { return h(g.i = 1, g.u); }") (some ["slice.union-unseq"])
+  -- refused: two union types nested in one object, each member counted
+  run_tac expectEq (ids? "union A { int i; unsigned j; }; union B { union A a; unsigned u; } b; int f(void) { return (b.a.i = 1) + (int)b.u; }") (some ["slice.union-unseq"])
+  run_tac expectEq (ids? "union A { int i; unsigned j; }; union B { union A a; unsigned u; } b; int f(void) { return (b.a.i = 1) + (int)b.a.j; }") (some ["slice.union-unseq"])
+  -- refused: a character read through a pointer, beside a member's write
+  run_tac expectEq (ids? "union u { unsigned i; unsigned char c; } g; int f(unsigned char *q) { return ((g.i = 2) != 0) + *q; }") (some ["slice.union-unseq"])
+  -- refused: a character write through a pointer, nested
+  run_tac expectEq (ids? "union u { unsigned i; unsigned char c; } g; void f(unsigned char *q) { g.i = (*q = 1); }") (some ["slice.union-unseq"])
+  -- refused: a character write through a pointer at the root, a member's write nested
+  run_tac expectEq (ids? "union u { unsigned i; unsigned char c; } g; void f(unsigned char *q) { *q = (g.i = 2); }") (some ["slice.union-unseq"])
+  -- refused: a character member read, beside a write through a pointer
+  run_tac expectEq (ids? "union u { unsigned i; unsigned char b[4]; } g; int f(unsigned *p) { return (*p = 2) + g.b[0]; }") (some ["slice.union-unseq"])
+  trivial
+
 def iL : Expr := .mk (.var (.local "i")) intTy .lvalue pos0
 def iPP : Expr := .mk (.incDec false true iL (.signed 32) intTy false) intTy .rvalue pos0
 def rL : Expr := .mk (.var (.local "r")) intTy .lvalue pos0

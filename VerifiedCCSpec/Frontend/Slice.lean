@@ -217,9 +217,10 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
     of one, unless dereferenced directly (under pointer arithmetic, only
     an array's elements, also through `&*`; not through a conditional);
   - `slice.union-unseq`: a full expression writing through a union
-    member, not at its root, with another union member access; or with
-    a union member access, a dereference, and a write not at its root
-    through a union member or a dereference;
+    member, not at its root, with union member accesses that select two
+    distinct members; or with a union member access, a dereference, a
+    write not at its root through a union member or a dereference, and
+    a character-typed access through either;
   - `slice.builtin-rmw`: a callee-like builtin with a read-modify-write,
     not at the root, that it may reach;
   - `slice.call-order`: a write not at the root with another access
@@ -3854,6 +3855,14 @@ the way, does not. -/
 def Expr.mayOverlap (cs : Array Composite) (e : Expr) : Bool :=
   Expr.unionPath cs e || Expr.derefBase e
 
+/-- The lvalue is of a character type, which may access any object's
+representation (6.5p7), and may share bytes with an object distinct
+from it (`Expr.mayOverlap`). -/
+def Expr.reprAccess (cs : Array Composite) (e : Expr) : Bool :=
+  (match e.ty with
+   | .mk (.int .char) _ _ | .mk (.int .schar) _ _ | .mk (.int .uchar) _ _ => true
+   | _ => false) && Expr.mayOverlap cs e
+
 mutual
 /-- The variable an lvalue is part of, with whether it is automatic,
 when its syntax shows one: the variable (`x`), a member of an lvalue that
@@ -4056,12 +4065,14 @@ def Expr.localName? : Expr → Option String
   | _ => none
 
 /-- What a full expression does, for the decision-72 refusals of
-`fullChecks`: how many member accesses to a union it has (`unionAcc`),
-whether it writes, other than at its root, to an lvalue whose member path
+`fullChecks`: which members of unions its member accesses select
+(`unionSel`, each `(composite, index)` once), whether it writes, other than at its root, to an lvalue whose member path
 passes through a union (`unionWrite`), whether it has a dereference
 (`deref`) and a write, other than at its root, to an lvalue through a
 union member or a dereference (`riskyWrite`: one that may share bytes
-with a distinct object), whether it has a builtin that acts
+with a distinct object), whether it has an access of character type
+through a union member or a dereference, at its root or not
+(`reprAcc`, `Expr.reprAccess`), whether it has a builtin that acts
 as a callee (`__builtin_memcpy` and the overflow builtins: `builtin`),
 and whether it has a read-modify-write (`++`, `--`, a compound
 assignment) other than at its root (`rmw`, each by its target: the
@@ -4092,10 +4103,11 @@ them; every access is there when it has no call), the root's store and,
 for a read-modify-write, read (`rootWrite`, `rootRead`), and its writes
 other than at its root (`nestedWrites`). -/
 structure FullFacts where
-  unionAcc : Nat := 0
+  unionSel : List (Nat × Nat) := []
   unionWrite : Bool := false
   deref : Bool := false
   riskyWrite : Bool := false
+  reprAcc : Bool := false
   builtin : Bool := false
   rmw : List (Option String) := []
   call : Bool := false
@@ -4110,8 +4122,9 @@ structure FullFacts where
   nestedWrites : List NestedWrite := []
 
 def FullFacts.join (a b : FullFacts) : FullFacts :=
-  { unionAcc := a.unionAcc + b.unionAcc, unionWrite := a.unionWrite || b.unionWrite,
+  { unionSel := a.unionSel ++ b.unionSel.filter (!a.unionSel.contains ·), unionWrite := a.unionWrite || b.unionWrite,
     deref := a.deref || b.deref, riskyWrite := a.riskyWrite || b.riskyWrite,
+    reprAcc := a.reprAcc || b.reprAcc,
     builtin := a.builtin || b.builtin, rmw := a.rmw ++ b.rmw,
     call := a.call || b.call, sureCall := a.sureCall || b.sureCall,
     calls := a.calls + b.calls, accs := if a.manyAccs || b.manyAccs || 64 < a.accs.length + b.accs.length then [] else AccSet.union a.accs b.accs,
@@ -4163,13 +4176,14 @@ def Expr.facts (cs : Array Composite) (addr : List String) (track : Bool) : Expr
   termination_by structural x => x
 
 def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : ExprNode → (root : Bool := false) → FullFacts
-  | .member e c _, _ => { unionAcc := if compIsUnion cs c then 1 else 0 } ++ Expr.facts cs addr track e
+  | .member e c i, _ => { unionSel := if compIsUnion cs c then [(c, i)] else [] } ++ Expr.facts cs addr track e
   | .conv .toVoid e _ _, root => Expr.facts cs addr track e root
   | .assign a b, root =>
     let ops := FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b)
     let w : Access := if track then Access.of addr a else (none, none)
     let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
+      reprAcc := Expr.reprAccess cs a,
       accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
       rootWrite := if root then some w else none,
       nWrites := if nested then 1 else 0,
@@ -4180,6 +4194,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
     let w : Access := if track then Access.of addr a else (none, none)
     let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
+      reprAcc := Expr.reprAccess cs a,
       rmw := if root then [] else [Expr.localName? a],
       accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
       rootWrite := if root then some w else none,
@@ -4192,6 +4207,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
     let w : Access := if track then Access.of addr a else (none, none)
     let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
+      reprAcc := Expr.reprAccess cs a,
       rmw := if root then [] else [Expr.localName? a],
       accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
       rootWrite := if root then some w else none,
@@ -4208,7 +4224,8 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   | .conv .lvalue e _ _, _ =>
     let fe := Expr.facts cs addr track e
     let r := Access.of addr e
-    { accs := if track then [(r, 1)] else [], accsN := if track then [(r, 1)] else [] } ++
+    { reprAcc := Expr.reprAccess cs e,
+      accs := if track then [(r, 1)] else [], accsN := if track then [(r, 1)] else [] } ++
       { fe with nestedWrites := NestedWrite.pairAccess track fe.nestedWrites r }
   | .logAnd a b, _ | .logOr a b, _ => FullFacts.seq track (Expr.facts cs addr track a) (Expr.facts cs addr track b) false
   | .comma a b, _ => FullFacts.seq track (Expr.facts cs addr track a) (Expr.facts cs addr track b) true
@@ -4256,19 +4273,30 @@ end
 statement, a condition, a `for` clause, a `return` value, an
 initialiser's value).
 
-* `[slice.union-unseq]`: two or more member accesses to unions, and a
+* `[slice.union-unseq]`: member accesses to unions that select two or
+  more distinct members (`(composite, index)` pairs, counted across all
+  unions, so two union types nested in one object count apart), and a
   write, other than at the root, to an lvalue through a union member.
   `Touch.Same` makes two accesses to the same bytes with the same size
   one scalar object's, so `(g.i = 1) + g.u` with `union { int i;
   unsigned u; } g` is undefined in the semantics, where 6.5p2 does not
   make it undefined for distinct members (6.2.5p20; *Known
   imprecisions*, *Union members of the same size at the same offset*).
-  Also refused: a member access to a union, a dereference, and a write,
-  other than at the root, through a union member or a dereference
-  (`((g.i = 2) != 0) + *q`): `q` may be the address of `g`'s byte member
-  computed by the environment from `&g`, and a character access through
-  it is a representation access (`C.lvRepr`; *A byte member reached
-  through a pointer*).
+  When every member access selects the same member, two of them that
+  share bytes name one object, and an unsequenced pair is undefined in
+  C17 too. Also refused: a member access to a union, a dereference, a
+  write, other than at the root, through a union member or a
+  dereference, and an access of character type through a union member
+  or a dereference (`((g.i = 2) != 0) + *q` with `q` an `unsigned char
+  *`): `q` may be the address of `g`'s byte member computed by the
+  environment from `&g`, and a character access through it is a
+  representation access (`C.lvRepr`; *A byte member reached through a
+  pointer*). Without a character access, such an expression conflates
+  two members only where a pointer the environment hands over, or one
+  the program converts (6.7.2.1p16), designates a member other than the
+  one the expression names: the documented gaps *Pointers the
+  environment hands over* and a member reached through a converted
+  pointer (#455), not kept out here.
 * `[slice.call-order]`: a write other than at the root with another
   access unsequenced with it that may be to the same object
   (`mayMeet`), and a call (or a builtin) whose body may run between
@@ -4331,7 +4359,7 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
   -- The call-order counts only when the expression has a call (`track`).
   let f0 := Expr.facts cs addr false e (root := true)
   let f := if f0.call then Expr.facts cs addr true e (root := true) else f0
-  (if f.unionAcc ≥ 2 && f.unionWrite || f.unionAcc ≥ 1 && f.deref && f.riskyWrite then
+  (if 2 ≤ f.unionSel.length && f.unionWrite || !f.unionSel.isEmpty && f.deref && f.riskyWrite && f.reprAcc then
     reject "slice.union-unseq" e.loc
       "an expression with a write, not at its root, through a union member or a pointer, and a union member access that may overlap it, the two possibly unsequenced: the semantics takes two members with the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++

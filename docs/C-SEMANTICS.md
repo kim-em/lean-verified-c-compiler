@@ -13867,17 +13867,31 @@ over-approximation, and refuses more than the programs it is for:
   (`c17-149`). Tests: tests/intake/reject/union-addr.c,
   tests/intake/accept/union-addr-confined.c, tests/lean/StructsTests.lean
   `d72_union_addr_confined`.
-* `[slice.union-unseq]`: a full expression with two or more member
-  accesses to unions and a write, other than at its root, to an lvalue
-  through a member of a union (`(g.i = 1) + g.u`, `g.i = (g.u++ != 0)`,
-  `h(g.i = 1, g.u)`). A write at the root (`g.i = (g.u != 0)`, `g.i += (g.u != 0)`,
-  `g.u++`) is sequenced after its operands' value computations, and is
-  admitted (*Union members of the same size at the same offset*). Also a
-  full expression with a member access to a union, a dereference, and a
-  write, other than at its root, through a union member or a dereference
-  (`((g.i = 2) != 0) + *q`, `g.i = (*q = 1)`): `q` may be the address of
-  `g`'s byte member that the environment computed from `&g`, which the
-  units' code cannot see. Test: tests/intake/reject/union-unseq.c.
+* `[slice.union-unseq]`: a full expression whose member accesses to
+  unions select two or more distinct members (a union type and a member
+  index, counted across all unions, so `(b.a.i = 1) + b.u` with a union
+  nested in another counts both) and a write, other than at its root, to
+  an lvalue through a member of a union (`(g.i = 1) + g.u`, `g.i =
+  (g.u++ != 0)`, `h(g.i = 1, g.u)`). A write at the root (`g.i = (g.u !=
+  0)`, `g.i += (g.u != 0)`, `g.u++`) is sequenced after its operands'
+  value computations, and is admitted (*Union members of the same size
+  at the same offset*). Since d72-unions U1, member accesses that all
+  select one member are admitted (`tree[n].Dad = tree[m].Dad`): two of
+  them that share bytes name one object, and an unsequenced pair is
+  undefined in C17 too. Also a full expression with a member access to
+  a union, a dereference, a write, other than at its root, through a
+  union member or a dereference, and an access of character type
+  through a union member or a dereference (`((g.i = 2) != 0) + *q`,
+  `g.i = (*q = 1)`, `*q = (g.i = 2)` with an `unsigned char *q`): `q`
+  may be the address of `g`'s byte member that the environment computed
+  from `&g`, which the units' code cannot see, and a character access
+  through it is a representation access. Without a character access
+  (`((g.i = 2) != 0) + (int)*q` with an `unsigned *q`), the expression
+  conflates two members only through a pointer the environment hands
+  over or the program converts, and is admitted since U1 (*Not yet kept
+  out*, *Pointers the environment hands over*; #455). Tests:
+  tests/intake/reject/union-unseq.c, tests/intake/accept/union-unseq-one.c,
+  tests/lean/StructsTests `d72_union_unseq_members`.
 * `[slice.builtin-rmw]`: `__builtin_memcpy` or an overflow builtin in a
   full expression with a `++`, `--` or compound assignment, other than
   at its root, of an lvalue the builtin may reach: any but an automatic
@@ -14600,6 +14614,29 @@ profile refusal):
   `int f(const float *p, unsigned *q) { return ((*q = 0x3f800000U) != 0)
   + (*p >= 0.0f); }` with `&g.f` and `&g.u` of a union `{ float f;
   unsigned u; }` (coordinator ruling on #1016, round 3: the entry widened, no refusal added, its issue kept).
+  Since d72-unions U1, also beside an access to a member of a union the
+  units name, where `slice.union-unseq` no longer refuses a dereference
+  without an access of character type (coordinator ruling on U1, option
+  (a); the entry widened, no refusal added): with `union U { int i;
+  unsigned u; } g`, `((g.i = 2) != 0) + (int)*q` for an `unsigned *q`
+  holding `&g.u`; WjCryptLib's SHA-1 `z += v + (block->l[i & 15] =
+  rol(block->l[(i + 13) & 15] ^ ..., 1))`, zlib's `tree[n].Dad =
+  tree[m].Dad = (ush)node` (trees.c), and SQLite's `pLoop->u.btree.nEq =
+  pLoop->nLTerm = nKeyCol` and `pOut->u.i =
+  p->apCsr[pOp->p1]->seqCount++`, if a pointer they dereference
+  designates another member of the union they name. The direction is
+  the entry's: the semantics takes two members with the same bytes for
+  one object (`Touch.Same`) and the expression for undefined, where C17
+  has two objects. It applies only when such a pointer designates a
+  member other than the one the expression names or writes: a pointer
+  the environment hands over (ruling 7 of #1042), or one the program
+  converts from a pointer to the union (6.7.2.1p16), the gap of a
+  member reached through a converted pointer (#455: `*(int *)(unsigned
+  long)&g + (g.u = 1)`, `int *p = (int *)&g; ... *p + (g.u = 1)`,
+  tests/lean/IntakeTests). A character access through a union member or
+  a dereference (a representation access, *A byte member reached
+  through a pointer*) and two distinct members named by the expression
+  stay refused.
 * *Passing or returning an indeterminate value or a dangling pointer*
   (restriction 2): C17 copies it as if by assignment (6.5.2.2p4,
   6.8.6.4p3), where evaluating it is itself defined: not for an
@@ -15521,7 +15558,7 @@ refusal.
   and 6.5p2 does not clearly make such an expression undefined; the
   semantics does, which may be a spurious undefined behaviour (the unsafe
   direction). Telling the members apart would need the touch to record
-  which member it went through. Model choice, kept for now. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses, and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take, except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
+  which member it went through. Model choice, kept for now. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses (where they name two distinct members, or one beside a character access through a pointer; since d72-unions U1 not beside a non-character access through a pointer, which reaches another member only through the pointers below), and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take, except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
   holds for two bit-fields of a union with the same first bit and width
   (`union { unsigned a:3, b:3; } u;`, `(u.a = 1) + u.b`: one bit range,
   `bf_union_same_layout_conflict`), as on main; overlapping bit-fields
