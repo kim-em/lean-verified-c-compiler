@@ -7262,7 +7262,7 @@ non-volatile lvalue (6.7.3p6) or against 6.5p7, so no access C17
 defines is undefined here. Where the bits do not show what the access
 designates, it is defined here, more defined than C17, in four cases:
 
-* <a id="c17-NNNN-1"></a>**A union's overlapping members through a
+* <a id="c17-1048-1"></a>**A union's overlapping members through a
   pointer.** C17 has `*(int *)&u.v` for `union { volatile int v; int i;
   } u` refer to `u.v`, a volatile object, through a non-volatile lvalue
   (6.7.3p6, 6.5.2.3p3): undefined. Here each bit of `v` is also `i`'s,
@@ -7280,7 +7280,7 @@ designates, it is defined here, more defined than C17, in four cases:
   of a union's bytes are volatile only when every member's are.
   *More defined than C17 (6.7.3p6): forbids* treating such an access as
   unreachable.
-* <a id="c17-NNNN-2"></a>**A volatile bit-field whose bits another
+* <a id="c17-1048-2"></a>**A volatile bit-field whose bits another
   member holds.** C17 has `p->v` for `union { volatile unsigned v : 3;
   unsigned w : 3; } *p` refer to the volatile bit-field `v`: undefined.
   Here bits 0 to 2 are `w`'s too, so they are not volatile at every leaf,
@@ -7288,7 +7288,7 @@ designates, it is defined here, more defined than C17, in four cases:
   same byte in a structure touches only `f`'s bits and is defined, as in
   C17, `bf_beside_vol_ptr_defined`.) *More defined than C17 (6.7.3p6):
   forbids* treating such an access as unreachable.
-* <a id="c17-NNNN-3"></a>**Aggregate puns.** C17 may have a copy
+* <a id="c17-1048-3"></a>**Aggregate puns.** C17 may have a copy
   `*(struct T *)p` refer to a volatile structure or union at `p` (6.7.3p6,
   or against 6.5p7 if `T` is not its type): undefined. Here a
   non-volatile structure or union of the copy's size at the offset, of
@@ -7301,7 +7301,7 @@ designates, it is defined here, more defined than C17, in four cases:
   bytes at offset 4 of `struct P { int a; volatile int b; }`). *More
   defined than C17 (6.7.3p6, 6.5p7): forbids* treating such a copy as
   unreachable.
-* <a id="c17-NNNN-4"></a>**An object only declared `volatile` here and
+* <a id="c17-1048-4"></a>**An object only declared `volatile` here and
   defined by the environment.** C17 has a read through `int *` of an
   object a unit declares `extern volatile int v;` (a declaration that is
   no definition) refer to a volatile object: undefined. When the unit
@@ -12818,10 +12818,10 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Volatile accesses](#c17-58) | 6.7.9p23 | an earlier element's initialisation write between two sequence points of a later initialiser's evaluation, or after the evaluation of a later initialiser with an implicit conversion as if by assignment (`convAtWrite`) ([#812](https://github.com/kim-em/lean-verified-c-compiler/issues/812); narrowed by #688, which lifted the list-order restriction on the evaluations, `Step.initEarly`; the writes' places stay fixed, [c17-57](#c17-57)) |
 | [Volatile accesses](#c17-59) | 6.5.2.2p4, 6.9.1p10 | emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes |
 | [Volatile accesses](#c17-60) | 6.7.3p6 | treating a non-volatile access to a volatile object in storage the semantics gives no declared type (a foreign unit's private static reached through a pointer, a block announced by `EnvOp.alloc`) as unreachable |
-| [Volatile accesses](#c17-NNNN-1) | 6.7.3p6 | treating a non-volatile access through a pointer to a union's volatile member whose bits a non-volatile member also holds as unreachable |
-| [Volatile accesses](#c17-NNNN-2) | 6.7.3p6 | treating a non-volatile access through a pointer to a volatile bit-field whose bits another member also holds as unreachable |
-| [Volatile accesses](#c17-NNNN-3) | 6.7.3p6, 6.5p7 | treating a structure or union copy through a pointer as unreachable when a non-volatile structure or union of its size is at its offset, or none is and an object containing it is not volatile |
-| [Volatile accesses](#c17-NNNN-4) | 6.7.3p6 | treating a non-volatile access to an object a unit only declares `volatile`, reached through a pointer foreign code passes, as unreachable |
+| [Volatile accesses](#c17-1048-1) | 6.7.3p6 | treating a non-volatile access through a pointer to a union's volatile member whose bits a non-volatile member also holds as unreachable |
+| [Volatile accesses](#c17-1048-2) | 6.7.3p6 | treating a non-volatile access through a pointer to a volatile bit-field whose bits another member also holds as unreachable |
+| [Volatile accesses](#c17-1048-3) | 6.7.3p6, 6.5p7 | treating a structure or union copy through a pointer as unreachable when a non-volatile structure or union of its size is at its offset, or none is and an object containing it is not volatile |
+| [Volatile accesses](#c17-1048-4) | 6.7.3p6 | treating a non-volatile access to an object a unit only declares `volatile`, reached through a pointer foreign code passes, as unreachable |
 | [Volatile accesses](#c17-124) | 6.7.3p6, 6.5.16p3 | cutting the execution off before the events of the right operand's evaluation up to the point where no call is left in it (the volatile read of `w` in `*(int *)&v += (w ? 1 : f())`) on the strength of the early read through a non-volatile lvalue of a volatile object |
 | [Volatile read-modify-write](#c17-61) | 6.5.16p3 | re-reading the volatile object for the value of a compound or a simple assignment (`VolStep.store` makes the same choice: `return (v = 1);` makes one write and returns the stored value), an extra observable read that C17's footnote permits (GCC does not make it either) |
 | [Volatile read-modify-write](#c17-62) | 6.5p2, 5.1.2.3p3; decision 26 | reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write |
