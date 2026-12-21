@@ -269,7 +269,11 @@ def main (args : List String) : IO UInt32 := do
         let acc ← Driver.CheckImage.postLink path us foreign.toList none protos.toList envRet
           (start.getD (some Driver.CheckImage.defaultStart)) (commons := some (.ok (w, os)))
         let some (f', L') := acc | IO.println "start-call refused: postLink returned no accepted pair"; return 1
-        unless f'.definedSymbols.length == f.definedSymbols.length && L'.pieces.length == L.pieces.length do
+        -- The symbols by equality; the pieces (`Piece` has no `BEq`) by
+        -- every field: ownership, kind, address and each directive, as
+        -- printed, with its size.
+        let pieceKey (p : Piece) := (p.foreign, p.kind, p.base, p.dirs.map fun d => (toString (repr d.directive), d.size))
+        unless L'.pieces.map pieceKey == L.pieces.map pieceKey && L'.symbols == L.symbols do
           IO.println "start-call refused: postLink's pair is not the accepted one"; return 1
         match Driver.CheckImage.startCallProblemOf f' L' (Driver.CheckImage.envRetOf (.ok f') none (some Driver.CheckImage.defaultStart)) with
         | some e => IO.println s!"start-call refused: {e}"; return 1
