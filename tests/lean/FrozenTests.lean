@@ -521,7 +521,7 @@ def mathProgram : Option Ast.Program :=
   r.id == "slice.pragma" && (r.message.splitOn "STDC FENV_ACCESS ON").length == 2 &&
     r.loc.map (·.file) == some "<cfrontend-include>/math.h") == some true
 #guard VerifiedCC.Frontend.SystemFiles.systemFiles mathManifest mathRecord == ["<cfrontend-include>/math.h", "sys/math.h"]
--- The intake prunes every helper with a body (the header's `extern`
+-- The intake prunes every helper with a body (the header's bodiless
 -- declarations of its long double comparisons stay, as declarations) and
 -- rejects nothing, by the specification's intake and by the driver's
 -- frozen compile.
