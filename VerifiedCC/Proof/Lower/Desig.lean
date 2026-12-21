@@ -17,14 +17,13 @@ It has two parts, with a third fact for the scopes:
   elements), so that it is volatile throughout (`VolWhole.sub_volatile`).
   Nothing here mentions a pointer, so #1037's pointers leave it alone.
 * **D2, the named lvalues** (`DesigOK`): in a state's expression, each
-  evaluated operand of a node, a location, a pointer or an integer, whose
-  source names an object by its root variable (`rootL`, `rootP`: the
-  variable `namedObj` and `ptrObj` reach), lies in that variable's block
-  (`RootAt`): the block itself for a location or a pointer into a block,
-  and the block's address range, ends included, for an address or an
-  integer (a pointer that went through an integer conversion, which
-  `ptrObj` follows). It is stated over the source's root variable only,
-  not over pointer values' provenance, so #1037's pointers do not enter it.
+  operand of a node whose source names an object by its root variable
+  (`rootL` for an lvalue, `rootP` for a pointer: the variable `namedObj`
+  and `ptrObj` reach) is at that variable's block (`RootAt`): a location
+  (for an lvalue) or a pointer value (for a pointer) into the block
+  itself; an operand not yet evaluated, by its own source's root. It is
+  stated over the source's root variable only, not over pointer values'
+  provenance, so #1037's pointers do not enter it.
 * **The scopes** (`LocalNoVolAt`): the blocks of a state's scopes and
   the object being initialised have no volatile bit.
 
@@ -33,6 +32,38 @@ that hits a volatile byte is in a block that is volatile throughout
 (D1), and when its lvalue names an object, the object is that block's
 (D2 and the instance bounds), so the object, or one it is in, is
 declared `volatile`, or its type has a volatile part.
+
+## Design rulings
+
+The coordinator's rulings on the invariant (c-2a-ii settled items),
+recorded so that they need not be derived again:
+
+* **17** `rootP` stops at every integer↔pointer conversion, and `RootAt`
+  of an evaluated operand is exactly a `.blk` location or pointer into the
+  root's block (no `Ptr.amb`, no address, no integer): `Mem.Resolve` of
+  `.amb b₁ b₂` may land at `b₂`, so an address-range form would let a
+  named access be judged by `x`'s designation while it hits an adjacent
+  volatile block.
+* **19** Two semantics tests pin both sides of `IntToPtr`:
+  `*(int *)((uintptr_t)&x + sizeof x)` with the next block volatile is
+  `RedUB` by the touched volatile bits; `*(int *)(uintptr_t)&x` resolves
+  to `x` and is defined.
+* **20** `rootP (.conv k p ty) = if isPtrTy ty && k != .toBool then
+  rootP p else none`: a `toBool` value is an integer whatever the node's
+  type. Typing facts of the path (`ChainL`, `ChainP`, member typing) are
+  taken from the typing invariant only inside `VolAccAt`'s proof, so
+  `DesigOK`'s preservation needs no typing.
+* **21** `RootAt` extends to operands not yet evaluated (`.src`, `.op`,
+  `.seqd` by their node's root, through `.pend`), so that `DesigOK` is
+  kept by every redex step and closed under `Plug` with no typing;
+  `DesigOK` has no memory argument.
+* **22** `RootAt L a lv b` is split by category: an lvalue root
+  (`lv = true`, `rootL`) needs a `.loc (.blk b _)`, a pointer root a
+  `.val (.ptr (.blk b _))`, so an ill-typed node (a load of a pointer
+  value) is vacuous. Of the values, only the pointer-free ones (`void`,
+  `f32`, `f64`, `c32`, `c64`) are at every root; `int`, `undef`, `mixed`,
+  `agg` (which may hold pointer fragments), `amb` and address pointers,
+  and `.hole` are at none.
 -/
 
 namespace VerifiedCC.Proof.Lower

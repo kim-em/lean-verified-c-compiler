@@ -18,11 +18,6 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
-open Lean Elab Tactic in
-elab "report_tag" : tactic => do
-  let g ← getMainTag
-  logInfo m!"LEFT {g}"
-
 theorem DesigOK.kid {L : C.Linked} {a : C.Act} {n ty kids} (hd : DesigOK L a (.op n ty kids)) {es}
     (hk : kidsOf n = some es) {i : Nat} {e k} (he : es[i]? = some e) (hk' : kids[i]? = some k) : KidOK L a e k :=
   hd.1 es (.inl hk) i e k he hk'
@@ -77,6 +72,90 @@ theorem rootAt_blk {L : C.Linked} {a : C.Act} {lv b p fp} (h : RootAt L a lv b (
 theorem rootAt_ptr {L : C.Linked} {a : C.Act} {lv b p fp} (h : RootAt L a lv b (.val (.ptr p) fp)) :
     lv = false ∧ ∃ o, p = .blk b o := by
   rcases p with ⟨b', o⟩ | _ | _ <;> simp_all [RootAt]
+
+theorem desigOKs_iff {L : C.Linked} {a : C.Act} {ks : List C.RExpr} :
+    DesigOK.DesigOKs L a ks ↔ ∀ k ∈ ks, DesigOK L a k := by
+  induction ks with
+  | nil => simp [DesigOK.DesigOKs]
+  | cons k ks ih => simp [DesigOK.DesigOKs, ih]
+
+/-- A node whose operands at the source positions are at least as rooted
+as before, and all of whose operands keep `DesigOK`, keeps `DesigOK`. -/
+theorem DesigOK.mono {L : C.Linked} {a : C.Act} {n ty ks ks'} (hd : DesigOK L a (.op n ty ks))
+    (hk : ∀ es, (kidsOf n = some es ∨ vmKids n = some es) → ∀ i < es.length, ∀ k', ks'[i]? = some k' →
+      ∃ k, ks[i]? = some k ∧ ∀ lv b, RootAt L a lv b k → RootAt L a lv b k')
+    (ho : ∀ k ∈ ks', DesigOK L a k) : DesigOK L a (.op n ty ks') := by
+  refine ⟨fun es hes i e k' he hk' => ?_, desigOKs_iff.2 ho⟩
+  obtain ⟨k, hk0, hr⟩ := hk es hes i (List.getElem?_eq_some_iff.1 he).1 k' hk'
+  exact fun lv b h => hr lv b (hd.1 es hes i e k he hk0 lv b h)
+
+theorem DesigOK.mem {L : C.Linked} {a : C.Act} {n ty ks} (hd : DesigOK L a (.op n ty ks)) {k} (hk : k ∈ ks) :
+    DesigOK L a k := desigOKs_iff.1 hd.2 k hk
+
+/-- Operands appended past the source positions. -/
+theorem DesigOK.append {L : C.Linked} {a : C.Act} {n ty ks extra} (hd : DesigOK L a (.op n ty ks))
+    (hl : ∀ es, (kidsOf n = some es ∨ vmKids n = some es) → es.length ≤ ks.length)
+    (he : ∀ k ∈ extra, DesigOK L a k) : DesigOK L a (.op n ty (ks ++ extra)) := by
+  refine hd.mono (fun es hes i hi k' hk' => ⟨k', ?_, fun _ _ h => h⟩) (fun k hk => ?_)
+  · rw [List.getElem?_append_left (by have := hl es hes; omega)] at hk'; exact hk'
+  · rcases List.mem_append.1 hk with hk | hk
+    · exact hd.mem hk
+    · exact he k hk
+
+theorem DesigOK.prefix {L : C.Linked} {a : C.Act} {n ty ks extra} (hd : DesigOK L a (.op n ty (ks ++ extra))) :
+    DesigOK L a (.op n ty ks) :=
+  hd.mono (fun _ _ _ _ k' hk' => ⟨k', by rw [List.getElem?_append_left (List.getElem?_eq_some_iff.1 hk').1]; exact hk',
+    fun _ _ h => h⟩) (fun _ hk => hd.mem (List.mem_append_left _ hk))
+
+theorem desigOK_lit {L : C.Linked} {a : C.Act} {x steps ty kids} (h : ∀ k ∈ kids, DesigOK L a k) :
+    DesigOK L a (.op (.compoundLit x steps) ty kids) :=
+  ⟨fun es hes => by simp [kidsOf, vmKids] at hes, desigOKs_iff.2 h⟩
+
+theorem desigOK_slots {L : C.Linked} {a : C.Act} {x ty hs} (h : LitSlots x ty hs) : ∀ k ∈ hs, DesigOK L a k := by
+  intro k hk
+  rcases h k hk with rfl | ⟨v, rfl⟩
+  · exact desigOK_lit (by simp)
+  · trivial
+
+theorem mem_litHold {v : Val} {e : Ast.Expr} {sts : List InitStep} {hs : List C.RExpr} {k}
+    (h : k ∈ litHold v e sts hs) : k ∈ hs ∨ k = .val v [] := by
+  induction sts generalizing hs with
+  | nil => exact .inl (by simpa [litHold] using h)
+  | cons st sts ih =>
+    rcases hs with _ | ⟨h₀, hs⟩
+    · simp [litHold] at h
+    · rcases st with ⟨_, e'⟩ | _ | _ <;> simp only [litHold, List.mem_cons] at h
+      all_goals first
+        | (rcases h with rfl | h
+           · split <;> simp_all
+           · rcases ih h with h | h <;> simp_all)
+        | (rcases h with rfl | h
+           · simp
+           · rcases ih h with h | h <;> simp_all)
+
+theorem not_rootAt_lit {L : C.Linked} {a : C.Act} {lv b x steps ty kids} :
+    ¬ RootAt L a lv b (.op (.compoundLit x steps) ty kids) := by
+  rintro ⟨c, l, r, hr, -⟩; cases lv <;> simp [rootL, rootP] at hr
+
+theorem enumFlt_not_ptr {es s d p} (h : enumFltConvTys es s d = some p) (q : QualType) (hq : q.ty = d) :
+    isPtrTy q = false := by
+  cases hp : isPtrTy q
+  · rfl
+  · obtain ⟨t, ht⟩ := isPtrTy_ty hp
+    rw [ht] at hq; subst hq
+    cases s <;> simp [enumFltConvTys] at h
+
+theorem desigOK_val {L : C.Linked} {a : C.Act} {v fp} : DesigOK L a (.val v fp) := trivial
+theorem desigOK_src {L : C.Linked} {a : C.Act} {e} : DesigOK L a (.src e) := trivial
+theorem desigOK_loc {L : C.Linked} {a : C.Act} {p fp} : DesigOK L a (.loc p fp) := trivial
+
+theorem compoundLhs_kids {n : ExprNode} {l} (h : compoundLhs n = some l) :
+    ∀ es, (kidsOf n = some es ∨ vmKids n = some es) → es.length ≤ 2 := by
+  intro es hes; cases n <;> simp_all [compoundLhs, kidsOf, vmKids] <;> (rcases hes with rfl <;> simp)
+
+theorem vmStride_kids {n : ExprNode} {sz} (h : vmStride n = some sz) :
+    ∀ es, (kidsOf n = some es ∨ vmKids n = some es) → es.length ≤ 2 := by
+  intro es hes; cases n <;> simp_all [vmStride, kidsOf, vmKids] <;> (rcases hes with rfl <;> simp)
 
 set_option maxHeartbeats 4000000 in
 theorem desig_red {L : C.Linked} {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} (h : Red ⟨L, a⟩ r m r' m')
@@ -198,6 +277,104 @@ theorem desig_red {L : C.Linked} {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} (h 
       obtain ⟨o', rfl⟩ := ptrAdd_blk hp'
       simp [RootAt]
     · simp [rootL] at hr
+  case litStart =>
+    refine ⟨desigOK_lit fun k hk => ?_, fun lv b hb => ?_⟩
+    · rcases List.mem_cons.1 hk with rfl | hk
+      · trivial
+      · simp only [litSlots, List.mem_map] at hk; obtain ⟨_, -, rfl⟩ := hk; exact desigOK_lit (by simp)
+    · obtain ⟨r, hr, -⟩ := hb; cases lv <;> simp [rootL, rootP] at hr
+  case litStartAgg =>
+    refine ⟨desigOK_lit fun k hk => ?_, fun lv b hb => ?_⟩
+    · rcases List.mem_cons.1 hk with rfl | hk
+      · trivial
+      · simp only [litSlots, List.mem_map] at hk; obtain ⟨_, -, rfl⟩ := hk; exact desigOK_lit (by simp)
+    · obtain ⟨r, hr, -⟩ := hb; cases lv <;> simp [rootL, rootP] at hr
+  case litPick | litPickBF =>
+    rename_i hsl _
+    refine ⟨desigOK_lit fun k hk => ?_, fun lv b hb => absurd hb not_rootAt_lit⟩
+    rcases List.mem_cons.1 hk with rfl | hk
+    · trivial
+    · exact desigOK_slots hsl k hk
+  case litEval =>
+    exact ⟨desigOK_lit (fun k hk => by simp at hk; subst hk; trivial), fun lv b hb => absurd hb.1 (by rintro ⟨c, l, r, hr, -⟩; cases lv <;> simp [rootL, rootP] at hr)⟩
+  case litHold =>
+    rename_i hsl
+    refine ⟨desigOK_lit fun k hk => ?_, fun lv b hb => absurd hb not_rootAt_lit⟩
+    rcases List.mem_cons.1 hk with rfl | hk
+    · trivial
+    · rcases mem_litHold hk with hk | rfl
+      · exact desigOK_slots hsl k hk
+      · trivial
+  case litStore | litZero | litZeroAgg | litString | litStoreBF | litBFIndet | litZeroBF =>
+    rename_i hsl
+    refine ⟨desigOK_lit fun k hk => ?_, fun lv b hb => absurd hb not_rootAt_lit⟩
+    rcases List.mem_cons.1 hk with rfl | hk
+    · trivial
+    · exact desigOK_slots hsl k hk
+  case bfLoad =>
+    refine ⟨trivial, fun lv b hb => ?_⟩
+    obtain ⟨c, l, r, hr, hv⟩ := hb
+    have hk := hd.kid (i := 0) rfl rfl rfl
+    cases lv <;> simp only [rootL, rootP, Bool.false_eq_true, ↓reduceIte] at hr
+    · split at hr
+      · obtain ⟨c', l', r', hr', -⟩ := hk false b ⟨r, by simpa using hr, hv⟩
+        simp [rootP] at hr'
+      · cases hr
+    · cases hr
+  case defer => rename_i ih; exact ih hd
+  case compoundHeld =>
+    rename_i ih
+    have hd' := hd.prefix (ks := [_, _]) (extra := [_])
+    exact ⟨trivial, fun lv b hb => (ih hd').2 lv b hb⟩
+  case pendLift =>
+    rename_i n ty kids i st k m _ hi
+    refine ⟨hd.mono (fun es _ j _ k' hk' => ?_) (fun k' hk' => ?_), fun lv b hb => hb⟩
+    · by_cases hij : j = i
+      · subst hij
+        rw [List.getElem?_set_self (List.getElem?_eq_some_iff.1 hi).1] at hk'
+        cases hk'; exact ⟨_, hi, fun _ _ h => h⟩
+      · rw [List.getElem?_set_ne (Ne.symm hij)] at hk'; exact ⟨k', hk', fun _ _ h => h⟩
+    · rcases List.mem_or_eq_of_mem_set hk' with hk' | rfl
+      · exact hd.mem hk'
+      · have := hd.mem (List.mem_of_getElem? hi); exact this
+  case compoundRead =>
+    exact ⟨hd.append (ks := [_, _]) (extra := [_]) (fun es hes => compoundLhs_kids ‹_› es hes) (by simp [desigOK_val]),
+      fun lv b hb => hb⟩
+  case vmStride =>
+    exact ⟨hd.append (ks := [_, _]) (extra := [_]) (fun es hes => vmStride_kids ‹_› es hes) (by simp [desigOK_src]),
+      fun lv b hb => hb⟩
+  case vmCompoundStride =>
+    exact ⟨hd.append (ks := [_, _]) (extra := [_]) (fun es hes => by simp [kidsOf, vmKids] at hes; subst hes; simp) (by simp [desigOK_src]),
+      fun lv b hb => hb⟩
+  case vmCompoundStrideHeld =>
+    exact ⟨hd.append (ks := [_, _, _]) (extra := [_]) (fun es hes => by simp [kidsOf, vmKids] at hes; subst hes; simp) (by simp [desigOK_src]),
+      fun lv b hb => hb⟩
+  case vmIncDecStride =>
+    exact ⟨hd.append (ks := [_]) (extra := [_]) (fun es hes => by simp [kidsOf, vmKids] at hes; subst hes; simp) (by simp [desigOK_src]),
+      fun lv b hb => hb⟩
+  case compoundDrop => exact ⟨hd.prefix (ks := [_, _]) (extra := [_]), fun lv b hb => hb⟩
+  case vmCompoundDrop =>
+    refine ⟨hd.mono (fun es hes i hi k' hk' => ⟨k', ?_, fun _ _ h => h⟩) (fun k hk => hd.mem (by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl | rfl <;> simp)),
+      fun lv b hb => hb⟩
+    have : es.length = 2 := by simp [kidsOf, vmKids] at hes; subst hes; rfl
+    match i, hk' with
+    | 0, hk' => exact hk'
+    | 1, hk' => exact hk'
+    | _ + 2, hk' => omega
+  case convEnumFlt =>
+    rename_i ty _ _ _ _ _ _ _ _ _ hty _
+    refine ⟨trivial, fun lv b hb => ?_⟩
+    obtain ⟨c, l, r, hr, hv⟩ := hb
+    cases lv
+    · rcases ‹_ ∨ _› with rfl | rfl | rfl <;> simp [rootP, enumFlt_not_ptr hty ty rfl] at hr
+    · simp [rootL] at hr
+  case allocaUnfold =>
+    refine ⟨⟨fun es hes => ?_, ?_⟩, fun lv b hb => ⟨_, _, hb⟩⟩
+    · rename_i hb; cases hb; simp [kidsOf, builtinKids, vmKids] at hes
+      obtain ⟨-, rfl⟩ := hes
+      intro i e k he hk; rw [List.getElem?_map, he] at hk; cases hk; exact fun lv b h => h
+    · exact desigOKs_iff.2 (by simp [desigOK_src])
   all_goals first
     | (refine ⟨?_, fun lv b hb => ?_⟩ <;>
         simp_all [DesigOK, DesigOK.DesigOKs, RootAt, RootOf, rootL, rootP] <;> done)
@@ -206,6 +383,70 @@ theorem desig_red {L : C.Linked} {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} (h 
        have hk := hd.kid (i := 0) rfl rfl rfl
        cases lv <;> simp only [rootL, rootP, Bool.false_eq_true, ↓reduceIte] at hr <;> (try split at hr) <;>
          first | (cases hr; done) | (have := hk false b ⟨r, by simpa using hr, hv⟩; desig_close) | (have := hk true b ⟨r, by simpa using hr, hv⟩; desig_close))
-    | (report_tag; simp only [DesigOK, DesigOK.DesigOKs, RootAt, RootOf, rootL, rootP] at hd ⊢; trace_state; sorry)
+
+/-- The operand `i` replaced by one at least as rooted, keeping `DesigOK`. -/
+theorem DesigOK.set {L : C.Linked} {a : C.Act} {n ty kids i k k'} (hd : DesigOK L a (.op n ty kids))
+    (hi : kids[i]? = some k) (hk' : DesigOK L a k') (hr : ∀ lv b, RootAt L a lv b k → RootAt L a lv b k') :
+    DesigOK L a (.op n ty (kids.set i k')) := by
+  refine hd.mono (fun es _ j _ k'' hk'' => ?_) (fun k'' hk'' => ?_)
+  · by_cases hij : j = i
+    · subst hij
+      rw [List.getElem?_set_self (List.getElem?_eq_some_iff.1 hi).1] at hk''
+      cases hk''; exact ⟨_, hi, hr⟩
+    · rw [List.getElem?_set_ne (Ne.symm hij)] at hk''; exact ⟨k'', hk'', fun _ _ h => h⟩
+  · rcases List.mem_or_eq_of_mem_set hk'' with hk'' | rfl
+    · exact hd.mem hk''
+    · exact hk'
+
+/-- `DesigOK` and the roots, kept by a step in a context (`Plug`). -/
+theorem desig_plug {L : C.Linked} {a : C.Act} {e r r' e' : C.RExpr} (hp : Plug e r r' e')
+    (hr : DesigOK L a r → DesigOK L a r' ∧ ∀ lv b, RootAt L a lv b r → RootAt L a lv b r')
+    (hd : DesigOK L a e) : DesigOK L a e' ∧ ∀ lv b, RootAt L a lv b e → RootAt L a lv b e' := by
+  induction hp with
+  | here => exact hr hd
+  | kid hi _ ih =>
+    have := ih hr (hd.mem (List.mem_of_getElem? hi))
+    exact ⟨hd.set hi this.1 this.2, fun _ _ h => h⟩
+  | seqd _ ih => exact ⟨(ih hr hd).1, fun lv b h => ⟨h.1, (ih hr hd).2 lv b h.2⟩⟩
+  | pend _ ih => exact ih hr hd
+
+/-- `desig_plug` for a returning call's or a builtin's position (`PlugRet`). -/
+theorem desig_plugRet {L : C.Linked} {a : C.Act} {e r r' e' : C.RExpr} (hp : PlugRet e r r' e')
+    (hr : DesigOK L a r → DesigOK L a r' ∧ ∀ lv b, RootAt L a lv b r → RootAt L a lv b r')
+    (hd : DesigOK L a e) : DesigOK L a e' ∧ ∀ lv b, RootAt L a lv b e → RootAt L a lv b e' := by
+  induction hp with
+  | here => exact hr hd
+  | kid hi _ ih =>
+    have := ih hr (hd.mem (List.mem_of_getElem? hi))
+    exact ⟨hd.set hi this.1 this.2, fun _ _ h => h⟩
+  | seqd _ ih => exact ⟨(ih hr hd).1, fun lv b h => ⟨h.1, (ih hr hd).2 lv b h.2⟩⟩
+  | pend _ ih => exact ih hr hd
+
+theorem desig_plugRed {L : C.Linked} {a : C.Act} {e r r' e' : C.RExpr} (hp : PlugRed e r r' e')
+    (hr : DesigOK L a r → DesigOK L a r' ∧ ∀ lv b, RootAt L a lv b r → RootAt L a lv b r')
+    (hd : DesigOK L a e) : DesigOK L a e' ∧ ∀ lv b, RootAt L a lv b e → RootAt L a lv b e' := by
+  unfold PlugRed at hp; split at hp
+  · exact desig_plugRet hp hr hd
+  · exact desig_plug hp hr hd
+
+/-- `DesigOK`, kept by a redex step in a context (`RStepA`). -/
+theorem desig_rstepA {L : C.Linked} {a : C.Act} {x x' : C.RExpr} {m m' : C.Mem} (h : RStepA L a x m x' m')
+    (hd : DesigOK L a x) : DesigOK L a x' := by
+  obtain ⟨r, r', hp, hr⟩ := h
+  exact (desig_plugRed hp (desig_red hr) hd).1
+
+/-- `DesigOK`, kept by redex steps (`RStar`). -/
+theorem desig_rstar {L : C.Linked} {a : C.Act} {x x' : C.RExpr} {m m' : C.Mem} (h : RStar L a x m x' m')
+    (hd : DesigOK L a x) : DesigOK L a x' := by
+  induction h with
+  | refl => exact hd
+  | step hs _ ih => exact ih (desig_rstepA hs.toA hd)
+
+/-- `DesigOK`, kept by the C steps of one step of the lowered code (`RStarB`). -/
+theorem desig_rstarB {L : C.Linked} {a : C.Act} {x x' : C.RExpr} {m m' : C.Mem} (h : RStarB L a x m x' m')
+    (hd : DesigOK L a x) : DesigOK L a x' := by
+  obtain ⟨x₁, m₁, hs, ⟨rfl, rfl⟩ | ht⟩ := h
+  · exact desig_rstar hs hd
+  · exact desig_rstepA ht (desig_rstar hs hd)
 
 end VerifiedCC.Proof.Lower
