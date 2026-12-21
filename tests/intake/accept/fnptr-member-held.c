@@ -48,6 +48,9 @@ static struct strm g_arr[2] = { [1] = { .zfree = (free_func)0, .avail_in = 3u } 
    between: the copy carries the function pointer's bytes. */
 typedef int (*cbf)(int);
 struct cbh { cbf cb; long k; };
+/* Null pointer constants other than a literal `0`, at static and
+   automatic storage, observed through a first-member conversion. */
+static struct cbh g_cz = { (long)0, 1L }, g_cv = { (void *)0, 2L };
 static int twice(int x) { return 2 * x; }
 
 static void touch(union handler *h) { (void)h; }
@@ -85,6 +88,10 @@ int main(void) {
     c1.k = 4L;
     c2 = c1;
     if ((*(cbf *)&c2)(21) != 42 || c2.k != 4L) r |= 256;
+  }
+  {
+    struct cbh c3 = { 1 - 1, 5L };
+    if (*(cbf *)&g_cz != 0 || *(cbf *)&g_cv != 0 || *(cbf *)&c3 != 0 || g_cz.k + g_cv.k + c3.k != 8L) r |= 512;
   }
   a.flags = 9;
   return (r != 0) + (a.flags == 9 ? 0 : 2);

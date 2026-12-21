@@ -3533,12 +3533,20 @@ theorem fnptr_member_init :
     -- `(void *)0`, and `(void *)(void *)0` (#1121), no null pointer constant.
     let nv := ex (.conv .nullToPointer vz false false []) (fnPtrQ (fnTy [intQ]))
     let nvv := ex (.conv .nullToPointer (ex (.conv .cast vz false false []) vpQ) false false []) (fnPtrQ (fnTy [intQ]))
-    (idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] f)).rejections,
-      idsOf (checkInitStep (at_ "t.c") (.store #[.element 1, .member 0 0] f)).rejections,
-      idsOf (checkInitStep (at_ "t.c") (.store #[.element 1] f)).rejections,
-      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] n)).rejections,
-      (nullConstE nl, nullConstE nv, nullConstE nvv)) =
-      (["slice.init"], ["slice.init"], [], [], (true, true, false)) := by
+    -- `(void *)(void *)0` into a member of type `F *`, which `checkConv`
+    -- does not judge (an object pointer): the member guard alone refuses it.
+    let fpQ : QualType := .mk (.pointer (fnPtrQ (fnTy [intQ]))) {} none
+    let nvvP := ex (.conv .nullToPointer (ex (.conv .cast vz false false []) vpQ) false false []) fpQ
+    -- A floating operand, which no well-typed unit has: not taken.
+    let nf := ex (.conv .nullToPointer (ex (.floatConst (.binary64 0)) dblQ) false false []) (fnPtrQ (fnTy [intQ]))
+    idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] f)).rejections = ["slice.init"] ∧
+      idsOf (checkInitStep (at_ "t.c") (.store #[.element 1, .member 0 0] f)).rejections = ["slice.init"] ∧
+      idsOf (checkInitStep (at_ "t.c") (.store #[.element 1] f)).rejections = [] ∧
+      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] n)).rejections = [] ∧
+      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] nl)).rejections = [] ∧
+      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] nv)).rejections = [] ∧
+      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] nvvP)).rejections = ["slice.init"] ∧
+      (nullConstE nl, nullConstE nv, nullConstE nvv, nullConstE nf) = (true, true, false, false) := by
   decide +kernel
 
 /-- A static initialiser storing a pointer to a function into a member of
@@ -3548,10 +3556,20 @@ theorem fnptr_member_static :
     let f := Expr.mk (.conv .functionDecay (.mk (.var (.global "inc" none)) (.mk (.function (fnTy [intQ])) {} none)
       .lvalue (at_ "t.c")) false false []) (fnPtrQ (fnTy [intQ])) .rvalue (at_ "t.c")
     let n := ex (.conv .nullToPointer (ex (.intConst 0) intQ) false false []) (fnPtrQ (fnTy [intQ]))
+    -- `(long)0` and `(void *)0`, retained, and `(void *)(void *)0` into a
+    -- member of type `F *`.
+    let nl := ex (.conv .nullToPointer (ex (.conv .usualArith (ex (.intConst 0) intQ) false false [])
+      (.mk (.int .long) {} none)) false false []) (fnPtrQ (fnTy [intQ]))
+    let vz := ex (.conv .nullToPointer (ex (.intConst 0) intQ) false false []) vpQ
+    let nv := ex (.conv .nullToPointer vz false false []) (fnPtrQ (fnTy [intQ]))
+    let nvvP := ex (.conv .nullToPointer (ex (.conv .cast vz false false []) vpQ) false false [])
+      (.mk (.pointer (fnPtrQ (fnTy [intQ]))) {} none)
     (StaticInit.fnMember false (.struct #[.scalar f]), StaticInit.fnMember false (.union 0 (.scalar f)),
       StaticInit.fnMember false (.array #[.struct #[.array #[.scalar f]]]),
-      StaticInit.fnMember false (.array #[.scalar f]), StaticInit.fnMember false (.struct #[.scalar n])) =
-      (true, true, true, false, false) := by
+      StaticInit.fnMember false (.array #[.scalar f])) = (true, true, true, false) ∧
+      (StaticInit.fnMember false (.struct #[.scalar n]), StaticInit.fnMember false (.struct #[.scalar nl]),
+      StaticInit.fnMember false (.struct #[.scalar nv]), StaticInit.fnMember false (.struct #[.scalar nvvP])) =
+      (false, false, false, true) := by
   decide +kernel
 
 /-- A `nullToPointer` conversion to a pointer to a function of an operand

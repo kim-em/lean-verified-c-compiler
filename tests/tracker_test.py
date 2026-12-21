@@ -690,11 +690,13 @@ check("classify: fn-ptr F3a's refusals (F3b, F5) are fn-ptr",
       and ca_("slice.member", "a member of type 'pointer to a function type', which holds a pointer to a function, "
               "is outside the slice until fn-ptr F3b (read, assigned, called through or addressed)") == ["fn-ptr"]
       and ca_("slice.init", "an initialiser storing a value of type 'pointer to a function type', which holds a "
-              "pointer to a function, other than a null pointer, into a member of a structure or union is outside the "
-              "slice until fn-ptr F3b") == ["fn-ptr"]
+              "pointer to a function, into a member of a structure or union, other than as the direct conversion of "
+              "a null pointer constant ('0', '(void *)0' or another integer constant expression of value 0), is "
+              "outside the slice until fn-ptr F3b") == ["fn-ptr"]
       and ca_("slice.init", "the initialiser of the global 't' stores a value of a type holding a pointer to a function "
-              "(a pointer to a function, or an array of or pointer to one), other than a null pointer, into a member of "
-              "a structure or union, outside the slice until fn-ptr F3b") == ["fn-ptr"])
+              "(a pointer to a function, or an array of or pointer to one) into a member of a structure or union, or "
+              "into a subobject of one, other than as the direct conversion of a null pointer constant ('0', "
+              "'(void *)0' or another integer constant expression of value 0), outside the slice until fn-ptr F3b") == ["fn-ptr"])
 check("classify: a conversion between a function pointer and an object pointer (J.5.7), and a memcpy "
       "operand so converted, are gnu-ext",
       ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to a function type' to 'pointer to void', "
