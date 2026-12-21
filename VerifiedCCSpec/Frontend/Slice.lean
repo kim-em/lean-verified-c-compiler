@@ -1109,7 +1109,7 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
     some ("slice.builtin", "__builtin_alloca and its variants are outside the slice")
   | .vaArg _ => some ("slice.expr", "va_arg is outside the slice")
   | .compoundLit _ _ => some ("slice.expr", "compound literals are outside the slice")
-  | .stmtExpr _ _ _ => some ("slice.expr", "statement expressions are outside the slice")
+  | .stmtExpr _ _ _ => some ("slice.expr", "a statement expression is outside the slice, except one at statement position with no objects and no value")
   | .vlaSizeof .. => some ("slice.vla", "sizeof of a variable length array is outside the slice")
   | .vmPtrAdd .. | .vmPtrDiff .. | .vmPtrCompoundAssign .. | .vmPtrIncDec .. =>
     some ("slice.vla", "pointer arithmetic on a pointer to a variable length array is outside the slice")
@@ -2565,7 +2565,7 @@ def checkSEShell (fl : Bool) : Expr → Result
   | .mk n@(.comma l _) _ _ loc =>
     (match ExprNode.forbidden? n with
       | some (id, msg) => reject id loc msg
-      | none => ok) ++ checkExpr l (discarded := true) (floats := fl)
+      | none => ok) ++ checkDiscarded l ++ checkExpr l (discarded := true) (floats := fl)
   | .mk n _ _ loc =>
     match ExprNode.forbidden? n with
     | some (id, msg) => reject id loc msg

@@ -2413,15 +2413,16 @@ private def seComma (l : Expr) : Expr := ex (.comma (toVoidF l false) seV) voidQ
 (`checkSEShell`) is checked as any other: a conversion to `void` marked
 `fenvAccess` is refused (`slice.fenv`), as the outer cast and as the
 comma's left operand, and so is a left `sizeof` whose result type is
-volatile (`slice.type`) or whose operand had a size expression the
-frontend dropped (`erasedVM`, `slice.vla`). The unmarked forms are
-admitted. -/
+volatile (`slice.type`). A left `sizeof` whose operand had a size
+expression the frontend dropped (`erasedVM`) is not in the view's comma
+form, so the ordinary path refuses it (`slice.vla`) and the statement
+expression (`slice.expr`). The unmarked forms are admitted. -/
 theorem stmt_expr_stmt_shell_checked :
     idsOf (check (inBody #[.expr seV, .expr (toVoidF seV false), .expr (seComma (ex (.sizeofType intQ 4 false) ulQ))])) = [] ∧
       idsOf (check (inBody #[.expr (toVoidF seV true)])) = ["slice.fenv"] ∧
       idsOf (check (inBody #[.expr (ex (.comma (toVoidF (ex (.sizeofType intQ 4 false) ulQ) true) seV) voidQ)])) = ["slice.fenv"] ∧
       idsOf (check (inBody #[.expr (seComma (ex (.sizeofType intQ 4 false) (.mk (.int .ulong) { volatile := true } none)))])) = ["slice.type"] ∧
-      (idsOf (check (inBody #[.expr (seComma (ex (.sizeofType intQ 4 true) ulQ))]))).contains "slice.vla" := by
+      idsOf (check (inBody #[.expr (seComma (ex (.sizeofType intQ 4 true) ulQ))])) = ["slice.vla", "slice.expr"] := by
   decide +kernel
 
 /-- A node flagged `fenvAccess` (in the scope of `#pragma STDC FENV_ACCESS
