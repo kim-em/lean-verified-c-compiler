@@ -186,6 +186,16 @@ if "$cc" -c mq.c -o mq.o -fvcc-ast-record=mq.rec > c5.log 2>&1 \
    && py 'import json; r = json.load(open("mq.rec")); rs = r["source"]["reads"]; sf = r["intakeInputs"]["systemFiles"]; q = [f for f in rs if f.endswith(("mq.h", "zq.h", "aq.h"))]; assert len(q) == 3 and q == sorted(q) and q[0].endswith("aq.h") and q[2].endswith("zq.h"), rs; assert rs == sorted(set(rs)), rs; assert not any(f.endswith(("mq.h", "zq.h", "aq.h")) for f in sf), sf'; then
   pass "record: quoted headers of macros only are in source.reads, each once (one read twice) and sorted (one read later named earlier), not in intakeInputs.systemFiles"
 else fail "record: quoted headers of macros only ($(tail -2 c5.log))"; fi
+# Found by the system search (lean-cc takes no -isystem with C input
+# yet): <stdbool.h>, a header of macros only, read, so in source.reads,
+# but not in intakeInputs.systemFiles, beside <stdint.h>, whose
+# declaration the unit uses, so in both (both are system headers by
+# their search; only the one tokens come from is listed).
+printf '#include <stdbool.h>\n#include <stdint.h>\nuint32_t sm(void) { return true; }\n' > sm.c
+if "$cc" -c sm.c -o sm.o -fvcc-ast-record=sm.rec > c7.log 2>&1 \
+   && py 'import json; r = json.load(open("sm.rec")); rs = r["source"]["reads"]; sf = r["intakeInputs"]["systemFiles"]; assert any(f.endswith("/stdbool.h") for f in rs) and any(f.endswith("/stdint.h") for f in rs), rs; assert any(f.endswith("int.h") or "/bits/" in f for f in sf), sf; assert not any(f.endswith("/stdbool.h") for f in sf), sf'; then
+  pass "record: a system header of macros only (<stdbool.h>) is in source.reads, not systemFiles; one whose declaration is used (<stdint.h>) is read and gives system files"
+else fail "record: system headers of macros only and of declarations ($(tail -2 c7.log))"; fi
 # A unit whose system header has unused definitions (glibc's static inline
 # byte swaps): the intake prunes them, so the elaborated AST is not the
 # unit, and the check replays the pruning.
