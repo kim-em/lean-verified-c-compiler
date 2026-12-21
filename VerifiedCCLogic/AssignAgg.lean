@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCLogic.AssignLv
+import VerifiedCCLogic.IncAsg
 
 /-!
 # Assignment of a structure
@@ -426,6 +427,169 @@ theorem AsgAgg.inertA_conv (h : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al b
     notVolRMWRedex := by cases ks <;> simp [VolRMWRedex]
     notUB := h.not_redUB_conv hk
     slice := fun hs => absurd hs (not_slice_conv_comp hc) }
+
+end
+
+/-! ### The right operand and the assignment's node -/
+
+/-- The forms of the right operand, the lvalue conversion of `src`: the
+source, the read with `src` partly designated (`PE`), and the bytes read. -/
+inductive AggR (X : Ctx) (m : Mem) (src : Ast.Expr) (cst fe : Bool) (ty : QualType) (rc : ValueCat) (rl : SrcPos)
+    (b' off' n : Nat) (bs : List AByte) : RExpr → Prop
+  | src : AggR X m src cst fe ty rc rl b' off' n bs (.src (.mk (.conv .lvalue src cst fe) ty rc rl))
+  | node {ks} : PE X m src ks → AggR X m src cst fe ty rc rl b' off' n bs (.op (.conv .lvalue src cst fe) ty [ks])
+  | val {fp} : Reads fp → AggR X m src cst fe ty rc rl b' off' n bs (.val (.agg bs) (aggReadFp fp b' off' n))
+
+section
+variable {X : Ctx} {m : Mem} {lhs src rhs : Ast.Expr} {b off b' off' n al : Nat} {bs : List AByte}
+  {cst fe : Bool} {ty ty' : QualType} {rc : ValueCat} {rl : SrcPos}
+
+theorem AggR.reads {kr : RExpr} (h : AggR X m src cst fe ty rc rl b' off' n bs kr) : Reads kr.touched := by
+  cases h with
+  | src => exact reads_nil
+  | node hk => simpa [RExpr.touched, touchedList] using hk.reads
+  | val hf => exact reads_aggReadFp hf _ _ _
+
+theorem AggR.not_exprConflict {kr : RExpr} (h : AggR X m src cst fe ty rc rl b' off' n bs kr) :
+    ¬ ExprConflict kr := by
+  cases h with
+  | src => exact not_exprConflict_src
+  | node hk => exact not_exprConflict_one hk.not_exprConflict
+  | val => exact not_exprConflict_val
+
+theorem AggR.not_pend {kr : RExpr} (h : AggR X m src cst fe ty rc rl b' off' n bs kr) {st : PendStore} {r : RExpr}
+    (he : kr = .pend st r) : False := by
+  cases h <;> cases he
+
+theorem AggR.done {kr : RExpr} (h : AggR X m src cst fe ty rc rl b' off' n bs kr) (hd : kr.done.isSome) :
+    ∃ fp, Reads fp ∧ kr = .val (.agg bs) (aggReadFp fp b' off' n) := by
+  cases h with
+  | val hf => exact ⟨_, hf, rfl⟩
+  | _ => simp [RExpr.done] at hd
+
+theorem getElem_pair_pendA {kl kr r : RExpr} {i : Nat} {st : PendStore} (hl : PE X m lhs kl)
+    (hr : AggR X m src cst fe ty rc rl b' off' n bs kr) (h : [kl, kr][i]? = some (.pend st r)) : False := by
+  match i, h with
+  | 0, h => simp at h; subst h; exact hl.not_pend
+  | 1, h => simp at h; exact hr.not_pend h
+
+/-- **The steps of the assignment's node**: the store, made at once. -/
+theorem AsgAgg.red_node (h : AsgAgg X m lhs src b off b' off' n al bs) {kl kr : RExpr} (hl : PE X m lhs kl)
+    (hr : AggR X m src cst fe ty rc rl b' off' n bs kr) {r' : RExpr} {m' : Mem}
+    (hred : Red X (.op (.assign lhs rhs) ty' [kl, kr]) m r' m') :
+    ∃ fp, r' = .val (.agg bs) fp ∧ m' = setMem m b off bs := by
+  obtain ⟨c, hc⟩ := h.comp
+  cases hred with
+  | assign _ hacc => rw [accessOf_composite hc] at hacc; cases hacc
+  | assignAgg _ _ _ hsz _ _ hps hst =>
+    obtain ⟨_, -, hkl⟩ := h.lhs_done hl (by simp [RExpr.done])
+    cases hkl
+    obtain ⟨_, -, hkr⟩ := hr.done (by simp [RExpr.done])
+    cases hkr
+    rw [h.size] at hsz; cases hsz
+    have := padStore_eq h.len h.noPad hps
+    subst this
+    cases hst with
+    | mk hres hb _ _ =>
+      obtain ⟨rfl, rfl⟩ := resolve_at_inv (by simpa [Mem.norm] using hres)
+      exact ⟨_, rfl, by simp [setMem, hb]⟩
+  | defer hsl hnc => simp only [storeLhs, Option.some.injEq] at hsl; subst hsl; exact absurd hc (hnc c)
+  | pendLift _ hki => exact (getElem_pair_pendA hl hr hki).elim
+  | _ => first
+    | (simp_all [Ast.Expr.ty]; done)
+    | (simp [compoundLhs] at *; done)
+    | (cases hl; done)
+    | (obtain ⟨_, _, hkk⟩ := h.lhs_done hl (by simp [RExpr.done]); cases hkk; done)
+    | (obtain ⟨_, _, hkk⟩ := hr.done (by simp [RExpr.done]); cases hkk; done)
+    | skip
+
+/-- The node with its operands evaluated has a step, in any memory where
+the destination is a slot. -/
+theorem AsgAgg.red_node_exists (h : AsgAgg X m lhs src b off b' off' n al bs) {f₁ fp : Footprint}
+    (hf₁ : Reads f₁) (hf : Reads fp) {m₁ : Mem} (hs : SlotAt m₁ b off n al) :
+    ∃ r' m', Red X (.op (.assign lhs rhs) ty' [.loc (.blk b off) f₁, .val (.agg bs) (aggReadFp fp b' off' n)])
+      m₁ r' m' := by
+  obtain ⟨c, hc⟩ := h.comp
+  obtain ⟨blk, hb, hok, hw⟩ := hs
+  have hf₂ := reads_aggReadFp hf b' off' n
+  exact ⟨_, _, .assignAgg h.nonvol h.noVolIn hc h.size h.align (noConflict_reads (by simp [hf₁, hf₂]))
+    (padStore_self h.laid h.len h.noPad) (.mk (resolve_at hb hok) hb hw h.len)
+    (fun t _ => not_writeClash_reads (reads_append hf₁ hf₂) t) h.not_overlap⟩
+
+theorem not_slice_assign_comp {T : Target} {lhs rhs : Ast.Expr} {c : CompositeId} (hc : lhs.ty.ty = .composite c)
+    {kids : List RExpr} : ¬ RedInSlice T (.op (.assign lhs rhs) ty' kids) := by
+  simp [RedInSlice, NodeInSlice, accessOf_composite hc]
+
+theorem not_nullptr_assign_comp {lhs rhs : Ast.Expr} {c : CompositeId} (hc : lhs.ty.ty = .composite c)
+    {kids : List RExpr} : ¬ NullptrRedex (.op (.assign lhs rhs) ty' kids) := by
+  unfold NullptrRedex
+  split <;> simp_all
+
+/-- **The assignment's node is not undefined.** -/
+theorem AsgAgg.not_redUB_node (h : AsgAgg X m lhs src b off b' off' n al bs) {kl kr : RExpr}
+    (hl : PE X m lhs kl) (hr : AggR X m src cst fe ty rc rl b' off' n bs kr) :
+    ¬ RedUB X (.op (.assign lhs rhs) ty' [kl, kr]) m := by
+  obtain ⟨c, hc⟩ := h.comp
+  intro hu
+  cases hu with
+  | placed _ hs _ => exact not_slice_assign_comp hc hs
+  | picked _ _ _ hs _ => exact not_slice_assign_comp hc hs
+  | volObj _ _ _ _ _ _ _ hs =>
+    rcases hs with hs | hs
+    · exact not_slice_assign_comp hc hs
+    · exact not_nullptr_assign_comp hc hs
+  | nullptrAccess hn => exact not_nullptr_assign_comp hc hn
+  | volCplxStore hv => simp [h.nonvol] at hv
+  | bitField _ hbf _ => cases hbf; cases hl
+  | volBitField _ _ _ _ _ hbf => cases hbf; cases hl
+  | volAgg hacc _ _ _ _ _ hres _ hb _ hvt =>
+    obtain ⟨p, f₁, v₀, f₂, rfl, rfl, he⟩ := accessed_assign hacc
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl, rfl⟩ := he
+    obtain ⟨_, -, hkl⟩ := h.lhs_done hl (by simp [RExpr.done])
+    cases hkl
+    obtain ⟨rfl, rfl⟩ := resolve_at_inv (by simpa [Mem.norm] using hres)
+    exact not_volTouchAgg (by simpa using namedObj_volFree h.vol) (h.slot.nonvol hb) hvt
+  | earlyRead hl' => simp [compoundLhs] at hl'
+  | earlyVolObj hl' => simp [compoundLhs] at hl'
+  | volVa hva => simp [vaAccessed] at hva
+  | _ => first
+    | (simp_all [compoundLhs]; done)
+    | skip
+
+end
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {lhs src rhs : Ast.Expr} {b off b' off' n al : Nat} {bs : List AByte}
+  {cst fe : Bool} {ty ty' : QualType} {rc : ValueCat} {rl : SrcPos}
+
+theorem AsgAgg.inertA_node (h : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs) {kl kr : RExpr}
+    (hl : PE ⟨L, a⟩ m lhs kl) (hr : AggR ⟨L, a⟩ m src cst fe ty rc rl b' off' n bs kr) :
+    InertA L a m (.op (.assign lhs rhs) ty' [kl, kr]) := by
+  obtain ⟨c, hc⟩ := h.comp
+  exact {
+    notBuiltin := rfl
+    notCall := by intros; simp
+    notVol := by
+      intro _ _ _ _ hv
+      cases hv with
+      | store hvol => simp [h.nonvol] at hvol
+    notVolRedex := by cases kl <;> cases kr <;> simp [VolRedex, h.nonvol]
+    notAtomic := by intro _ _ _ _ _ h; cases h
+    notAtomicVol := by intro _ _ _ _ _ h; cases h
+    notAtomicRedex := by simp [AtomicRedex, AtomicNodeIn]
+    notAtomicUBSome := by intro _ _ h; cases h
+    aggStep := by
+      intro _ _ _ he hall _ m₁ hrm
+      cases he
+      obtain ⟨f₁, hf₁, rfl⟩ := h.lhs_done hl (hall _ (by simp))
+      obtain ⟨fp, hf, rfl⟩ := hr.done (hall _ (by simp))
+      exact h.red_node_exists hf₁ hf (slotAt_revealMore hrm h.slot)
+    notStmtExpr := by intros; simp
+    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMWRedex := by simp [VolRMWRedex]
+    notUB := h.not_redUB_node hl hr
+    slice := fun hs => absurd hs (not_slice_assign_comp hc) }
 
 end
 
