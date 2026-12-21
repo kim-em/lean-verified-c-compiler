@@ -9,8 +9,8 @@ tests/intake/lean-h/lean.json by vcc-frozen-fixture (the elaboration
 include_c runs). The manifest's system roots are `frontend`, whose headers
 the frontend itself supplies, and three machine roots, which this script
 binds: `lean` to the include directory of the repository's Lean toolchain
-(`lean --print-prefix`, refused unless `lean --version` is
-lean-toolchain's release), `clang` to its include/clang, and `usr` to
+(`lean --print-prefix`, refused unless that installation's own
+`bin/lean --version` is lean-toolchain's release), `clang` to its include/clang, and `usr` to
 /usr/include. The binding is a local binding file written only into a
 scratch copy of the manifest and the source, in a new temporary directory
 (under TMPDIR, refused inside a Lake workspace's packages; it is in the
@@ -166,14 +166,19 @@ def frontend_checkout(rev):
 
 def selected_prefix(toolchain):
     """The prefix of the toolchain `lean` selects in the repository, which
-    must be lean-toolchain's release by `lean --version` (so that one an
-    override such as ELAN_TOOLCHAIN selects is refused unless it is that
-    release)."""
+    must be lean-toolchain's release by its own `bin/lean --version` (so
+    that one an override such as ELAN_TOOLCHAIN selects is refused unless
+    it is that release)."""
     release = toolchain.rsplit(":", 1)[-1].removeprefix("v")
-    version = run(["lean", "--version"])
+    # The prefix first, then the version of that installation's own
+    # `lean` (beside the `lake` build_tool runs), so that an override
+    # changed in between cannot pair one release's check with another's
+    # prefix.
+    prefix = run(["lean", "--print-prefix"]).strip()
+    version = run([os.path.join(prefix, "bin", "lean"), "--version"])
     if not re.match(r"Lean \(version " + re.escape(release) + r"[,)]", version):
         raise Failure(f"lean selects another toolchain than lean-toolchain's {toolchain}: {version.strip()}")
-    return run(["lean", "--print-prefix"]).strip()
+    return prefix
 
 
 def header_text(src_sha, man_sha, rev, toolchain, heads):
@@ -262,9 +267,16 @@ def generate(tool, dirs, inputs, lean_string):
             doc = f.read()
         with open(out + ".record.json") as f:
             record = json.load(f)
-        files = run([tool, "--system-files", manifest, out + ".record.json"], env=env).split()
+        files = run([tool, "--system-files", manifest, out + ".record.json"], env=env).splitlines()
     if not files:
         raise Failure("the unit has no system files")
+    # The module's header and its systemFiles list are read back by
+    # committed_header, which takes a path to have no white space, comma,
+    # bracket, quote or backslash: another name is refused here rather
+    # than published unreadable.
+    for p in files:
+        if not re.fullmatch(r"[^\s,\[\]\"\\]+", p):
+            raise Failure(f"the system file {p!r} has a character the module's header cannot hold")
     reads = {}
     for e in record.get("events", []):
         if isinstance(e, dict) and "read" in e and "sha256" in e:
@@ -373,6 +385,8 @@ def check(ast):
     toolchain = now["Toolchain"]
 
     def settled(verdict):
+        # The frontend checkout too: still the clean locked revision.
+        frontend_checkout(now["Frontend"])
         if snapshot() != before:
             raise Failure(f"{OUT_REL} or an input of it changed during the check")
         return verdict
@@ -432,10 +446,6 @@ def main():
         dirs = {"lean": os.path.join(prefix, "include"), "clang": os.path.join(prefix, "include", "clang"),
                 "usr": "/usr/include"}
         text, n = generate(build_tool(inputs[1], prefix), dirs, inputs, ast.lean_string)
-        # The inputs are read again: a source, manifest or pin changed
-        # during the run fails it rather than publishing a stale module.
-        if repo_inputs() != inputs or f"\nSource: {sha256(os.path.join(PKG, 'src', SRC))}  " not in text:
-            raise Failure(f"{PKG_REL} or a pin changed during the run: run it again")
         # Written to a file of its own beside the module, then moved over
         # it: an interrupted run leaves a whole module.
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(OUT), prefix=".IntakeLeanHUnit.", suffix=".tmp")
@@ -443,6 +453,13 @@ def main():
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
             os.chmod(tmp, 0o644)
+            # The inputs are read again once the module is written, just
+            # before it is published: a source, manifest, pin or frontend
+            # checkout changed during the run fails it rather than
+            # publishing a stale module.
+            frontend_checkout(inputs[1])
+            if repo_inputs() != inputs or f"\nSource: {sha256(os.path.join(PKG, 'src', SRC))}  " not in text:
+                raise Failure(f"{PKG_REL} or a pin changed during the run: run it again")
             os.replace(tmp, OUT)
         except BaseException:
             if os.path.exists(tmp):

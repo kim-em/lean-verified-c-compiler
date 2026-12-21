@@ -6272,16 +6272,21 @@ elif cn=$(grep -c -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"); [ "$(tail -1
 # The verdicts of scripts/intake-lean-h.py --check, with stand-in inputs
 # (issue #933): on every host, whatever its headers.
 python3 -I "$root/tests/intake_lean_h_test.py" > "$out/intake-lean-h-test.log" 2>&1; ilrc=$?
+if ! [ -f "$out/intake-lean-h-test.log" ] || ! [ -r "$out/intake-lean-h-test.log" ]; then
+  # No readable log: no counts to take, and the run fails.
+  fail "intake-lean-h unit tests left no readable log (exit $ilrc)"
+else
 grep -E '^(PASS|FAIL) ' "$out/intake-lean-h-test.log"
 passes=$((passes + $(grep -c '^PASS ' "$out/intake-lean-h-test.log")))
 fails=$((fails + $(grep -c '^FAIL ' "$out/intake-lean-h-test.log")))
 if { [ "$ilrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/intake-lean-h-test.log"; } || [ "$ilrc" -gt 1 ]; then
   # 1 is its status for failed tests; anything else is a crash.
   fail "intake-lean-h unit tests exited $ilrc: $(tail -3 "$out/intake-lean-h-test.log")"
-elif ln=$(grep -c -E '^(PASS|FAIL) ' "$out/intake-lean-h-test.log"); [ "$(tail -1 "$out/intake-lean-h-test.log")" != "intake-lean-h-test: $ln tests" ] \
-     || [ "$ln" -lt 1 ]; then
+elif ln=$(grep -c -E '^(PASS|FAIL) ' "$out/intake-lean-h-test.log"); [ "$ln" -lt 1 ] \
+     || ! printf 'intake-lean-h-test: %s tests\n' "$ln" | cmp -s - <(tail -n 1 "$out/intake-lean-h-test.log"); then
   # Its last line counts its tests: a run cut short, or with none, fails.
   fail "intake-lean-h unit tests did not finish: $(tail -3 "$out/intake-lean-h-test.log")"; fi
+fi
 fi # scripts
 
 if area tracker; then

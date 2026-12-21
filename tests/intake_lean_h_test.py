@@ -3,10 +3,12 @@ run by tests/run.sh, area scripts), with controlled inputs: the module's
 header, the inputs, the machine headers and the regenerated module are
 stand-ins, so the tests need no Lean build, no frontend checkout and no
 particular host headers. Checked: PASS when the regenerated module is the
-committed one; FAIL when it differs; a stale input FAILs before any
-header is looked at; a header that is not a regular file FAILs although
-an earlier one is missing (no SKIP hides it); SKIP builds nothing; and a
-change during the check FAILs. Prints one PASS/FAIL line per test, then
+committed one; FAIL when it differs; a stale input (source, manifest,
+frontend, toolchain), a malformed opening or a header list other than
+`systemFiles` FAILs although a header is missing (no SKIP hides it); a
+header that is not a regular file FAILs although an earlier one is
+missing; SKIP builds nothing; and a change during the check FAILs, on
+the PASS and the SKIP paths. Prints one PASS/FAIL line per test, then
 "intake-lean-h-test: N tests"; exits 1 if any fails. Scratch goes to
 $TMPDIR, else /var/tmp.
 Usage: python3 -I tests/intake_lean_h_test.py"""
@@ -16,6 +18,9 @@ import os
 import shutil
 import sys
 import tempfile
+
+# No bytecode of the generator (or theorem-ast.py) in the checkout.
+sys.dont_write_bytecode = True
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -59,16 +64,20 @@ def module(heads, src=SRC):
             + ",\n   ".join(ast.lean_string(p) for p, _ in heads) + "]\n\nend IntakeLeanH\n")
 
 
-def run_check(committed, regenerated, now_src=SRC, change=False):
+def run_check(committed, regenerated, now=None, change=False):
     """`check` with the stand-ins: its verdict or its Failure, and whether
-    it built the tool."""
+    it built the tool. `now` overrides inputs of the checkout; `change`
+    makes the second reading's source another."""
     built = []
     calls = [0]
 
     def snapshot():
         calls[0] += 1
-        src = "d" * 64 if change and calls[0] > 1 else now_src
-        return committed, {"Source": src, "Manifest": MAN, "Frontend": REV, "Toolchain": TC}
+        got = {"Source": SRC, "Manifest": MAN, "Frontend": REV, "Toolchain": TC}
+        got.update(now or {})
+        if change and calls[0] > 1:
+            got["Source"] = "d" * 64
+        return committed, got
 
     def build_tool(rev, pre):
         built.append(rev)
@@ -98,10 +107,14 @@ try:
     v, built = run_check(good, good + "-- another\n")
     check("the regenerated module differs: FAIL", v.startswith("FAIL ") and "is not what the fixture gives now" in v
           and built, v)
-    v, built = run_check(good, good, now_src="e" * 64)
-    check("a changed source: FAIL before any header or build", v.startswith("FAIL ") and "regenerate it" in v
-          and not built, v)
     missing = module([("lean/lean/gone.h", "f" * 64), ("lean/lean/a.h", d1)])
+    # A stale input fails before any header is looked at: with a missing
+    # header, which would otherwise SKIP.
+    for k, v0 in (("Source", "e" * 64), ("Manifest", "e" * 64), ("Frontend", "e" * 40),
+                  ("Toolchain", "leanprover/lean4:v9.9.9")):
+        v, built = run_check(missing, missing, now={k: v0})
+        check(f"a changed {k.lower()}, with a missing header: FAIL, not SKIP, and nothing built",
+              v.startswith("FAIL ") and "regenerate it" in v and not built, v)
     v, built = run_check(missing, missing)
     check("a missing header: SKIP, and nothing built", v.startswith("SKIP intake-lean-h: lean/lean/gone.h ")
           and not built, v)
@@ -116,6 +129,17 @@ try:
           v.startswith("FAIL ") and "is not a regular file" in v and not built, v)
     v, built = run_check(good, good, change=True)
     check("an input changed during the check: FAIL", v.startswith("FAIL ") and "changed during the check" in v, v)
+    v, built = run_check(missing, missing, change=True)
+    check("an input changed during a check that would SKIP: FAIL", v.startswith("FAIL ")
+          and "changed during the check" in v and not built, v)
+    bad = missing.replace("# The lean.h unit (generated; do not edit)", "# The lean.h unit")
+    v, built = run_check(bad, bad)
+    check("a malformed opening, with a missing header: FAIL, not SKIP", v.startswith("FAIL ")
+          and "layout" in v and not built, v)
+    unlisted = missing.replace(ast.lean_string("lean/lean/a.h") + "]", ast.lean_string("lean/lean/b.h") + "]")
+    v, built = run_check(unlisted, unlisted)
+    check("a header list other than systemFiles, with a missing header: FAIL, not SKIP",
+          v.startswith("FAIL ") and "systemFiles" in v and not built, v)
 finally:
     shutil.rmtree(work, ignore_errors=True)
 
