@@ -73,4 +73,11 @@ theorem decimal_bytes (n : Nat) : ∀ ch ∈ decimal n, ch.toNat < 256 := by
       · simp only [List.mem_singleton] at hc
         subst hc; rw [Nat.toNat_digitChar_of_lt_ten (Nat.mod_lt _ (by decide))]; omega
 
+/-- Bytes (`Bytes`) appended to bytes are bytes. -/
+theorem Bytes.append {a b : List Char} (ha : Bytes a) (hb : Bytes b) : Bytes (a ++ b) := by
+  intro ch hch
+  rcases List.mem_append.1 hch with h | h
+  · exact ha ch h
+  · exact hb ch h
+
 end TrackerTheorems.Common

@@ -74,10 +74,7 @@ theorem memOK_tblMem {n : Nat} (hok : MemOK m) (h : ArrBlk bt n m) : ∀ j, MemO
 
 theorem tblMem_extDefs : ∀ j, (tblMem bt m j).extDefs = m.extDefs
   | 0 => rfl
-  | j + 1 => by
-    have e : ∀ (m' : Mem) (b : BlockId) (off : Nat) (bs : List AByte), (setMem m' b off bs).extDefs = m'.extDefs := by
-      intro m' b off bs; unfold setMem; split <;> rfl
-    rw [tblMem, e, tblMem_extDefs j]
+  | j + 1 => by rw [tblMem, setMem_extDefs, tblMem_extDefs j]
 
 /-- A value in range is stored as itself. -/
 theorem wrapInt_unsigned {n : Nat} {x : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ (8 * n)) : wrapInt false n x = x := by
@@ -131,7 +128,6 @@ theorem mtA_c : (mtA u b).locals "c" = some (b + 2) := by simp [Act.bind, bindFr
 theorem mtA_declVol {x : String} (hx : x = "i" ∨ x = "k" ∨ x = "c") : declVol ⟨L, mtA u b⟩ (.local x) = false := by
   rcases hx with rfl | rfl | rfl <;> rfl
 
-theorem mtA_fn : (mtA u b).fn = mtDecl := rfl
 end
 
 /-! ### Values -/
@@ -265,6 +261,9 @@ theorem MtF.storeKC (h : MtF bt m j M) {c : BlockId} (hc : c = m.next + 1 ∨ c 
     · exact cellAt_storeMem h.cc
 end
 
+/-- `exec_nullEnd` for a block with no locals, stated with the memory `m`
+itself: `exec_nullEnd (bs := [])` leaves `m.freeAll []` in the goal, which
+the proofs' later `generalize` of the memory then fails to match. -/
 theorem exec_nullEnd0 {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {a : Act}
     {stk : List Frame} {m : Mem} (h : Exec L E log Q (.stmt .null k a stk m)) :
     Exec L E log Q (.stmt .null (.endBlock [] k) a stk m) := exec_nullEnd h

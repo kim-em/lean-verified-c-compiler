@@ -98,8 +98,6 @@ theorem volRanges_buf : volRanges (linked o).target ((linked o).comps 0) 65536 (
 end
 
 theorem staticDef_table_align : (staticDef "table").align = 16 := by rfl
-theorem staticDef_check_align : (staticDef "check").align = 1 := by rfl
-theorem staticDef_hex_align : (staticDef "hex").align = 16 := by rfl
 theorem staticDef_buf_align : (staticDef "buf").align = 16 := by rfl
 
 theorem objKind_table : objKind (staticDef "table").type = .object true := by rfl

@@ -174,9 +174,6 @@ theorem convInt_uchar (x : Int) : convInt L.target .uchar x = x % 256 := by
   rw [hT]; rfl
 end
 
-theorem intTy_tU : intTy tU = true := rfl
-theorem intTy_tI : intTy tI = true := rfl
-theorem intTy_tUL : intTy tUL = true := rfl
 
 /-! ### Values -/
 

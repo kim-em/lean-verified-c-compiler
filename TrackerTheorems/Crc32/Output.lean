@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import TrackerTheorems.Decimal
 import TrackerTheorems.Hex
 
 /-!
@@ -125,11 +126,6 @@ theorem output_line0 : Piece '\n' 0 "cbf43926" output := by
 
 /-! ### Bytes -/
 
-theorem bytes_append {a b : List Char} (ha : Bytes a) (hb : Bytes b) : Bytes (a ++ b) := by
-  intro ch hch
-  rcases List.mem_append.1 hch with h | h
-  · exact ha ch h
-  · exact hb ch h
 
 theorem bytes_hexText (ss : List Nat) (v : Nat) : Bytes (hexText ss v) := by
   intro ch h
@@ -146,7 +142,7 @@ theorem bytes_hexText (ss : List Nat) (v : Nat) : Bytes (hexText ss v) := by
 
 /-- `output`'s characters are bytes. -/
 theorem output_bytes : Bytes output := by
-  refine bytes_append (bytes_hexText _ _) ?_
+  refine Bytes.append (bytes_hexText _ _) ?_
   intro ch h
   simp only [List.mem_cons] at h
   rcases h with rfl | h

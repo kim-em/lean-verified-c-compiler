@@ -46,7 +46,6 @@ theorem mA_i : (mA u b).locals "i" = some b := by simp [Act.bind, bindFrom]
 theorem mA_declVol : declVol ⟨L, mA u b⟩ (.local "i") = false := rfl
 theorem mLVi_int (hT : L.target = Target.x86_64_linux) : IntVar L.target mLVi 8 false := by
   rw [hT]; exact IntVar.x86 rfl rfl (by simp [x86Ints])
-theorem mLVi_type : mLVi.type = tUL := rfl
 
 theorem refBlock_mI : refBlock ⟨L, mA u b⟩ (.local "i") = some b := by simp [refBlock, Act.bind, bindFrom]
 

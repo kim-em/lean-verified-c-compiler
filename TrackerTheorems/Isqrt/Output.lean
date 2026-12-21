@@ -177,24 +177,19 @@ theorem output_piece7 : Piece ' ' 7 "3162" output := by
 
 /-! ### Bytes -/
 
-theorem bytes_append {a b : List Char} (ha : Bytes a) (hb : Bytes b) : Bytes (a ++ b) := by
-  intro ch hch
-  rcases List.mem_append.1 hch with h | h
-  · exact ha ch h
-  · exact hb ch h
 
 theorem bytes_decimal_nl (n : Nat) : Bytes (decimal n ++ ['\n']) :=
-  bytes_append (decimal_bytes n) (by intro ch h; simp at h; subst h; decide)
+  Bytes.append (decimal_bytes n) (by intro ch h; simp at h; subst h; decide)
 
 theorem entry_bytes (k : Nat) : Bytes (entry k) :=
-  bytes_append (decimal_bytes _) (by intro ch h; simp at h; subst h; split <;> decide)
+  Bytes.append (decimal_bytes _) (by intro ch h; simp at h; subst h; split <;> decide)
 
 theorem line0_bytes (k : Nat) : Bytes (line0 k) := by
   induction k with
   | zero => intro ch h; simp [line0] at h
-  | succ k ih => exact bytes_append ih (entry_bytes _)
+  | succ k ih => exact Bytes.append ih (entry_bytes _)
 
 /-- `output`'s characters are bytes. -/
-theorem output_bytes : Bytes output := bytes_append (line0_bytes _) (bytes_decimal_nl _)
+theorem output_bytes : Bytes output := Bytes.append (line0_bytes _) (bytes_decimal_nl _)
 
 end TrackerTheorems.Isqrt
