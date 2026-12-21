@@ -357,6 +357,8 @@ import TrackerTheorems.Crc32.Machine
 import TrackerTheorems.Endian.Machine
 import TrackerTheorems.Endian.Program
 import TrackerTheorems.Endian.Spec
+import TrackerTheorems.Endian.Model
+import TrackerTheorems.Endian.Math
 import TrackerTheorems.Bytes.Program
 import TrackerTheorems.Bytes.Spec
 import TrackerTheorems.Bytes.Model
