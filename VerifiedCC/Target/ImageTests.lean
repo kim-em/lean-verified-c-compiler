@@ -1117,7 +1117,7 @@ theorem checkFile_model {b : ByteArray} {listing : String} {units : List Compile
   simp only [checkFile, hf, hR, bind, Except.bind, Except.map, hm]
   exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
     (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
-      (List.mem_append_left _ hp))))))))
+      (List.mem_append_left _ (List.mem_append_left _ hp)))))))))
 
 /-- The link of `LinkTests.unitA` and `LinkTests.libcD` (a RELRO range
 `[0x403800, 0x403c00)` over a foreign-only piece) moved by the PIE bias
