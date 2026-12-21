@@ -436,10 +436,13 @@ without block identifiers. -/
 
 /-- What a live shared block is: an object, writable or not, owned by the
 units, by the environment's static storage, or by its allocations
-(`Owner`); or a function designator. -/
+(`Owner`); or the designator of the function `name`, defined in unit
+`unit` or by the environment (`unit = none`), as its block's kind says
+(`BlockKind.function`), so that a contract can tell which function is at
+an address. -/
 inductive ShKind where
   | object (writable : Bool) (owner : Owner)
-  | function
+  | function (unit : Option Nat) (name : String)
   deriving DecidableEq, Repr
 
 /-- A live block shared with the environment, as a contract sees it: its
@@ -536,7 +539,7 @@ writable, its `const` bytes refused write by write (`EnvOps.write`,
 def Block.shKind (blk : Block) : ShKind :=
   match blk.viewKind with
   | .object w => .object w blk.owner
-  | .function _ _ => .function
+  | .function u name => .function u name
 
 namespace Mem
 
@@ -590,9 +593,9 @@ def sharedView (m : Mem) : SharedView where
   byte a v := ∃ b blk base, m.SharedAt a b blk base ∧ intByte m (blk.contents (a - base)) = some v
   vaSlot a s := ∃ b B off u t gp fp bo o, m.shBlock? b = some B ∧ a = B.base + off ∧
     m.vaSlots b off = some (u, t, gp, fp, bo, o) ∧ s = ⟨u, t, gp, fp, (m.shBlock? bo).map (·.base + o)⟩ ∧
-    off < B.size ∧ B.kind ≠ .function
+    off < B.size ∧ ∀ uo x, B.kind ≠ .function uo x
   vaLive a := ∃ b B off, m.shBlock? b = some B ∧ a = B.base + off ∧ m.vaLive b off = true ∧
-    off + 24 ≤ B.size ∧ B.kind ≠ .function
+    off + 24 ≤ B.size ∧ ∀ uo x, B.kind ≠ .function uo x
 
 /-- The shared view does not depend on `extDefs`. -/
 @[simp] theorem sharedView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
