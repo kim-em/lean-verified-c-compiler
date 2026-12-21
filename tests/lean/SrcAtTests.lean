@@ -9,6 +9,7 @@ import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsMainArgv
 import VerifiedCC.C.SemTestsEvalOrderSteps
 import VerifiedCC.Proof.CStep.Snap
+import VerifiedCC.Target.AbiTests
 
 /-!
 # The statements' linked source `srcAt`, over AST units (issue #1076)
@@ -70,8 +71,11 @@ checked C replays are PR 4's):
   (`Driver.CLinkCheck.wfCheck_sound`), so `default_srcAt_WF` is the
   statements' premise itself.
 
-`EXT` in these comments stands for the C storage-class keyword for external
-linkage, which may not be spelt in Lean source.
+`EXT` in these comments stands for the C storage-class specifier that the
+audit forbids spelling in Lean source (C17 6.7.1). Every declaration
+written with it here is at file scope with no earlier declaration of its
+name in view, so it has external linkage (C17 6.2.2p4; after a visible
+declaration with internal linkage it would take that linkage instead).
 -/
 
 namespace VerifiedCC.Main.SrcAtTests
@@ -171,6 +175,16 @@ theorem common_not_overridden : overriddenCommons uR [fXC] = [] := by decide +ke
 
 theorem common_own_objs : (Open.ifaceOf (srcAt Target.x86_64_linux uR [fXC]) ["u1"]).objs.any (·.1 == "x") = false := by
   decide +kernel
+
+/-- And `x` stays A's own definition in `srcAt`: one definition, of unit
+0, A's common `x` (against a resolved source that lost `x`). -/
+theorem weak_own_def :
+    ((srcAt Target.x86_64_linux uR [fXW]).objDefs ⟨none, "x"⟩).map (fun (u, g) => (u, g.name, g.status)) =
+      [(0, "x", gx.status)] := by decide +kernel
+
+theorem common_own_def :
+    ((srcAt Target.x86_64_linux uR [fXC]).objDefs ⟨none, "x"⟩).map (fun (u, g) => (u, g.name, g.status)) =
+      [(0, "x", gx.status)] := by decide +kernel
 
 /-! ## A strong definition shadows a common, through `srcAt` -/
 
@@ -492,8 +506,9 @@ theorem g_boots_returns_seven :
 file: it is `mR` with `p` holding `&x`'s address, `0x1000`, as eight
 `.int` bytes, the representation an `ImageMem` startup memory gives an
 environment-owned object, whose bytes are the loaded ones the loader wrote
-(C17 6.6p9: `&x` is an address constant; 6.7.9p4: the initializer of an
-object with static storage duration is a constant expression). The run
+(the scalar initializer `&x` is an address constant, C17 6.6p9, as
+6.7.9p4 requires of the expressions in an initializer of an object with
+static storage duration). The run
 below starts from `C.openInit` with it; `mI_image` below relates it to a
 loaded image. The load of `p`
 (C17 6.3.2.1p2) decodes them as an integer (`Decode.ptrInts`) and finds
@@ -694,7 +709,10 @@ the loaded bytes as integers. So the statements' initial state from it,
 very state (`image_returns_seven`: `Main.pin` adds the image's placement
 constraints, `Main.pins`, here `cI`, which the grid placement satisfies). The
 control: with the loaded byte at `0x2001` (the second byte of the
-address, `0x10`) changed, `mI` matches no such image (`image_bytes_checked`). -/
+address, `0x10`) changed, `mI` matches no such image (`image_bytes_checked`).
+Both hold of concrete loaded states too: `imgState` has those bytes
+(`imgState_bytes`, so `imgState_returns_seven`), and `badState`, the
+same with the byte changed, matches no image (`badState_unmatched`). -/
 
 /-- The link at `mI`'s addresses. -/
 def LI : Link.Linked where
@@ -789,6 +807,58 @@ theorem image_bytes_checked (s₀ : MachineState) (hb : Target.X64.byte s₀.dat
   rw [addrI_p] at ha; cases ha
   rw [hb] at hw; cases hw
   revert hc; decide
+
+/-- `x`'s loaded bytes, `7`, by address. -/
+def imgX (a : Nat) : BitVec 8 := (C.bytesOfInt 4 7).getD (a - 4096) 0
+
+/-- `p`'s loaded bytes, `&x`'s address `0x1000`, by address. -/
+def imgP (a : Nat) : BitVec 8 := (C.bytesOfInt 8 4096).getD (a - 8192) 0
+
+/-- A loaded data memory: `x`'s four bytes at `0x1000`, `p`'s eight at
+`0x2000`, nothing else mapped. -/
+def imgMem : DataMem := AbiTests.fill imgP (AbiTests.fill imgX ∅ 4096 4) 8192 8
+
+/-- A loaded state with `imgMem`. -/
+def imgState : MachineState := ⟨{ dmem := imgMem }, 0⟩
+
+theorem byte_imgMem (a : Nat) :
+    Target.X64.byte imgMem a =
+      if 8192 ≤ a ∧ a < 8192 + 8 then some (imgP a) else if 4096 ≤ a ∧ a < 4096 + 4 then some (imgX a) else none := by
+  unfold imgMem
+  rw [AbiTests.byte_fill _ _ _ _ (by omega), AbiTests.byte_fill _ _ _ _ (by omega)]
+  have he : Target.X64.byte (∅ : DataMem) a = none := by unfold Target.X64.byte; split <;> simp
+  rw [he]
+
+/-- **`imgState` has the image's bytes**, so `image_returns_seven` holds
+of a concrete loaded state, not only under the hypothesis. -/
+theorem imgState_bytes : ImageBytes imgState := by
+  refine ⟨fun i hi => ?_, fun i hi => ?_⟩
+  · show Target.X64.byte imgMem (4096 + i) = _
+    rw [byte_imgMem, AbiTests.ite_f' (by omega), AbiTests.ite_t' (by omega)]
+    simp [imgX]
+  · show Target.X64.byte imgMem (8192 + i) = _
+    rw [byte_imgMem, AbiTests.ite_t' (by omega)]
+    simp [imgP]
+
+/-- `image_returns_seven` at `imgState`. -/
+theorem imgState_returns_seven :
+    Main.ImageStart uR SR LI imgState (.wait [] (Main.pin uR SR LI mI), []) ∧
+    ∃ sn m', VerifiedCC.Sem.Star (C.openLTS SR C.EnvSpec.any) (.wait [] (Main.pin uR SR LI mI), [])
+      [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]
+      (.wait [] m', [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]) :=
+  image_returns_seven imgState imgState_bytes
+
+/-- The control's state: `imgState` with `p`'s second byte, at `0x2001`,
+`0x20` instead of `0x10`. -/
+def badState : MachineState := ⟨{ dmem := imgMem.insert (BitVec.ofNat 64 0x2001) (UInt8.ofBitVec 0x20) }, 0⟩
+
+/-- **The control, at a concrete state**: `badState` matches no image of
+`LI` with `mI`. -/
+theorem badState_unmatched : ¬ Main.ImageMem uR SR LI badState mI :=
+  image_bytes_checked badState (by
+    show Target.X64.byte (imgMem.insert _ _) 0x2001 = _
+    rw [AbiTests.byte_ins _ (by omega)]
+    rfl)
 
 /-! ## `wfCheck` on the rewritten AST -/
 

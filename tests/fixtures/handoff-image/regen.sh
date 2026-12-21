@@ -20,17 +20,37 @@ cd "$root"
 { cat scripts/HandoffImageEmit.lean; printf '\n#eval main\n'; } > "$work/emit.lean"
 mkdir "$work/tmp"
 HANDOFF_ASM_OUT="$work/u.s" TMPDIR="$work/tmp" lake lean "$work/emit.lean"
-gcc -c "$work/u.s" -o "$work/u.o"
-gcc -c "$here/start.s" -o "$work/start.o"
-ld -static --emit-relocs -z noseparate-code "$work/start.o" "$work/u.o" -o "$work/image"
-# The listing names the file it reads: read it as `image`, in the scratch
-# directory, so the listing does not depend on that directory's name.
-(cd "$work" && LC_ALL=C LANG=C objdump -d -z -w --insn-width=16 -- image) > "$work/listing.txt"
+# The tools run in the scratch directory, with it as TMPDIR, in the C
+# locale (objdump's listing, ld's messages and every version banner), and
+# without the environment variables that change ld's or the BFD
+# library's target (LDEMULATION, GNUTARGET); ld's emulation is named.
+# The assembler probed is the one gcc runs.
+export LC_ALL=C LANG=C
+unset LDEMULATION GNUTARGET
+as_prog=$(gcc -print-prog-name=as)
+link="ld -m elf_x86_64 -static --emit-relocs -z noseparate-code start.o u.o"
+(
+  cd "$work"
+  export TMPDIR="$work/tmp"
+  gcc -c u.s -o u.o
+  gcc -c "$here/start.s" -o start.o
+  $link -o image
+  # The listing names the file it reads: read it as `image`, in the
+  # scratch directory, so the listing does not depend on that
+  # directory's name.
+  objdump -d -z -w --insn-width=16 -- image > listing.txt
+)
+# Each probe is captured on its own, so a failing one fails the script.
+first() { printf '%s\n' "${1%%$'\n'*}"; }
+gcc_v=$(gcc --version)
+as_v=$("$as_prog" --version)
+ld_v=$(ld --version)
+objdump_v=$(objdump --version)
 {
-  echo "gcc: $(gcc --version | head -1)"
-  echo "as: $(as --version | head -1)"
-  echo "ld: $(ld --version | head -1)"
-  echo "objdump: $(objdump --version | head -1)"
-  echo "link: ld -static --emit-relocs -z noseparate-code start.o u.o"
+  echo "gcc: $(first "$gcc_v")"
+  echo "as: $(first "$as_v")"
+  echo "ld: $(first "$ld_v")"
+  echo "objdump: $(first "$objdump_v")"
+  echo "link: $link"
 } > "$work/tools.txt"
 python3 -I "$here/gen.py" "$work/image" "$work/listing.txt" "$root/tests/lean/HandoffImage.lean" "$here/versions.txt" "$work/tools.txt"
