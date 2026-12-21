@@ -91,7 +91,7 @@ theorem Linked.resolveIn_main (L : Linked) (u : Nat) (name : String) :
 the thread-local object whose startup block is `b` in the startup memory
 `m₀` (6.2.4p4): a copy of that block as it was at startup, so of the
 object's one definition (C17 6.9p5), whoever defines it: its size,
-alignment, writability, owner, volatile bytes (`Block.volatile`), declared type and effective types
+alignment, writability, owner, declared type (with it, its `const` and volatile bits) and effective types
 (`Block.ty`, `Block.eff`), and its initial bytes (for an object a
 unit defines, its initialiser or zeros, `InitBlock`, 6.7.9p10; for an
 object of the environment, the bytes its definition gives, which every
@@ -103,7 +103,7 @@ thread's business, as for any block; the main thread's are fixed by
 structure TlsInstance (L : Linked) (m₀ : Mem) (b : BlockId) (t : Nat) (blk : Block) : Prop where
   tls : L.tlsBlock b = true
   image : ∃ blk₀, m₀.blocks b = some blk₀ ∧ blk.size = blk₀.size ∧ blk.align = blk₀.align ∧
-    blk.kind = blk₀.kind ∧ blk.owner = blk₀.owner ∧ blk.contents = blk₀.contents ∧ blk.volatile = blk₀.volatile ∧
+    blk.kind = blk₀.kind ∧ blk.owner = blk₀.owner ∧ blk.contents = blk₀.contents ∧
     blk.ty = blk₀.ty ∧ blk.eff = blk₀.eff
   alive : blk.alive = true
   born : blk.born = t
@@ -116,8 +116,8 @@ structure TlsInstance (L : Linked) (m₀ : Mem) (b : BlockId) (t : Nat) (blk : B
 /-- **A fresh instance's block** of the thread-local object `s` that a
 unit defines, for a thread started at logical time `t`: as its startup
 block (`InitBlock.objUnit`), of the object's size, alignment and
-writability, with the volatile bytes and the declared type of its
-definition's type (`volRanges`, `Linked.declTy`, as `InitBlock.objUnit`), holding its initialiser (`initBytes`: the initial value in
+writability, with the declared type of its definition's type
+(`Linked.declTy`, as `InitBlock.objUnit`), holding its initialiser (`initBytes`: the initial value in
 every thread, 6.2.4p4, 6.7.9p10), alive from `t`, not yet revealed,
 exposed or shared. `none` for a symbol that is not thread-local, and for
 an object the units do not define: the environment allocates its own
@@ -129,7 +129,7 @@ def Linked.tlsBlockOf (L : Linked) (s : Sym) (t : Nat) : Option Block :=
     | some n => (initBytes L u g n).map fun bs =>
         { size := n, align := g.align, contents := fun i => bs.getD i .undef, alive := true, addr := none,
           exposed := false, born := t, died := none, kind := .object true, owner := .unit,
-          ty := L.declTy u g.type, volatile := volRanges L.target (L.comps u) n g.type }
+          ty := L.declTy u g.type }
     | none => none
   | _ => none
 

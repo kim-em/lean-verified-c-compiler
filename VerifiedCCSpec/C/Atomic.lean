@@ -447,7 +447,7 @@ inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
   | volExpected {obj ex des weak so fo wb ty p pe d f₁ f₂ f₃ m c al al' be oe blk} :
       atomicAccessNV X.L.target obj.ty = some (c, al) → ex.ty.quals.volatile = false →
       accessOf X.L.target ex.ty = some (c, al') → m.Resolve (m.norm pe) c.size al' be oe → m.blocks be = some blk →
-      VolTouch X (some ex) blk oe c.size →
+      VolTouch X (some ex) blk oe c.size (fun _ => 255) →
       AtomicUBSome X (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
 
 end VerifiedCC.C

@@ -3250,77 +3250,111 @@ def hasLayout (X : Ctx) : QualType → Bool
   | .mk (.array _ _) _ _ => true
   | t => (nameSize X t).isSome
 
-/-- An access of `n` bytes at offset `off` of `blk`, through the lvalue
-`e` when there is one, touches an object defined `volatile`. When `e`
-names its object (`namedObj`) and the access lies in the bytes of
-the instance of that object it falls in, by designation: that object, or one it is a member
-of, is declared `volatile`, or the access meets the bytes of one of its
-own volatile subobjects (`volRanges` of its type, over the object's
-bytes, where the block's bytes are volatile too, `VolHitIn`: the block's
-mask is the defining unit's layout, and a compatible declaration in
+/-- An access of `n` bytes at offset `off` of `blk`, of the bits `mask j`
+of each byte `j` (all eight for a byte access, the field's for a
+bit-field), through the lvalue `e` when there is one, touches an object
+defined `volatile`. When `e` names its object (`namedObj`) and the
+access lies in the bytes of the instance of that object it falls in, by
+designation: that object, or one it is a member of, is declared
+`volatile`, or the access meets the bytes of one of its own volatile
+subobjects (`volRanges` of its type, over the object's bytes) at a bit
+the block's declared type makes volatile too (`Block.VolBits`: the
+block's type is the defining unit's, and a compatible declaration in
 another unit may lay out a flexible array member's bytes differently;
-so a copy of `s.a`'s bytes of `struct { int a; volatile int v; }
-s` from `&s` meets none); so `u.i` for `union { volatile int v; int i; } u` touches
-none. Otherwise, by the bytes (`VolHit`, `Block.volatile`): the access
-is through a pointer, whose designation the memory does not keep beyond
-its block and offset, or out of the named object's bytes (`s.a[1]` for
-`struct { int a[1]; volatile int v; } s` reaches `v`), or the named
-object's type, as this unit declares it, has no layout to judge by
-(`hasLayout`: a declaration `struct S s;` with `S` incomplete here, which
-another unit defines with a volatile member). -/
-def VolTouch (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) : Prop :=
+so a copy of `s.a`'s bytes of `struct { int a; volatile int v; } s`
+from `&s` meets none); so `u.i` for `union { volatile int v; int i; } u`
+touches none. Otherwise, by the bits (`Block.VolBits`: a bit volatile
+at every leaf covering it, `Block.VolatileAt`): the access is through a
+pointer, whose designation the memory does not keep beyond its block
+and offset, or out of the named object's bytes (`s.a[1]` for `struct {
+int a[1]; volatile int v; } s` reaches `v`), or the named object's
+type, as this unit declares it, has no layout to judge by (`hasLayout`:
+a declaration `struct S s;` with `S` incomplete here, which another
+unit defines with a volatile member). Through a pointer, a byte of `v`
+in `union { volatile int v; int i; } u` is no volatile bit, since `i`
+covers it too: `*(int *)&u.v` is defined here, more defined than C17
+(docs/C-SEMANTICS.md, *Volatile accesses*). -/
+def VolTouch (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) (mask : Nat → BitVec 8) : Prop :=
   match e.bind (namedObj X) with
   | some (t, v, _, loc) =>
     match loc off with
     | some (lo, hi) =>
       if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then
-        v = true ∨ VolHitIn (volRanges X.L.target (X.L.comps X.act.unit) (hi.getD blk.size - lo) t) lo blk.volatile off n
-      else VolHit blk.volatile off n
-    | none => VolHit blk.volatile off n
-  | none => VolHit blk.volatile off n
+        v = true ∨ ∃ r ∈ volRanges X.L.target (X.L.comps X.act.unit) (hi.getD blk.size - lo) t,
+          blk.VolBits (max (r.1 + lo) off) (min (r.2 + lo) (off + n) - max (r.1 + lo) off) mask
+      else blk.VolBits off n mask
+    | none => blk.VolBits off n mask
+  | none => blk.VolBits off n mask
 
-/-- A whole read or assignment of a structure or union, of `n` bytes at
-offset `off` of `blk`, through the lvalue `e` of a type without a
-volatile part (`VolIn`), touches an object defined `volatile`: as
-`VolTouch`, but by designation only when the named object, or one it is
-a member of, is declared `volatile`. The type's own volatile bytes
-(`volRanges`) are those of a flexible array member only, also of one in
-a union's member, which the copy ignores (C17 6.7.2.1p18), so `v = u`
-for `union { struct { char a, b; volatile unsigned char t[]; } s;
-unsigned i; } u` touches nothing, though `u.i` shares bytes with `t`.
-Otherwise, by the bytes (`VolHit`), as `VolTouch`. -/
-def VolTouchAgg (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) : Prop :=
+/-- An aggregate access of type `t` (as unit `u` writes it), of `n`
+bytes at offset `off` of `blk`, whose designation is lost, refers to an
+object defined `volatile`. Its candidate referents are the block's
+declared subobjects (`Sub`, with their inherited qualifiers) at `off`
+whose type is compatible with `t` (`Linked.CompatTy`); only if there is
+none, the declared subobjects and object containing the access. It is
+undefined only when some candidate exists and every one is volatile.
+C17 6.7.3p6 is about the object the lvalue refers to: where a
+subobject of the accessed type sits at the access, it is the referent,
+so `*(struct I *)&s.m` for `struct S { volatile struct I m; } s` refers
+to `m`, volatile. Asking every candidate to be volatile makes a
+non-volatile reading (a union sibling) win, so no access C17 defines is
+undefined here; a pun of a type found nowhere in the object, over
+volatile members of a non-volatile one, is defined, more defined than
+C17 (docs/C-SEMANTICS.md, *Volatile accesses*). Never for a block
+without a declared type. -/
+def Block.VolAggAt (L : Linked) (u : Nat) (blk : Block) (off n : Nat) (t : QualType) : Prop :=
+  match blk.ty with
+  | .declared O =>
+    ((∃ p q t', Sub O blk.size p off t' q ∧ L.CompatTy O.unit u t'.ty t.ty) ∧
+      ∀ p q t', Sub O blk.size p off t' q → L.CompatTy O.unit u t'.ty t.ty → q.volatile = true) ∨
+    ((¬ ∃ p q t', Sub O blk.size p off t' q ∧ L.CompatTy O.unit u t'.ty t.ty) ∧
+      (∃ p o q t' s, Sub O blk.size p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
+      ∀ p o q t' s, Sub O blk.size p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s →
+        q.volatile = true)
+  | .untyped | .unknown => False
+
+/-- A whole read or assignment of a structure or union of type `t`, of
+`n` bytes at offset `off` of `blk`, through the lvalue `e` of a type
+without a volatile part (`VolIn`), touches an object defined
+`volatile`: by designation when `e` names its object (`namedObj`) and
+the access lies in its bytes, when the named object, or one it is a
+member of, is declared `volatile` (a flexible array member's bytes,
+which the copy ignores, C17 6.7.2.1p18, do not count, so `v = u` for
+`union { struct { char a, b; volatile unsigned char t[]; } s; unsigned
+i; } u` touches nothing); otherwise by its candidate referents
+(`Block.VolAggAt`). -/
+def VolTouchAgg (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) (t : QualType) : Prop :=
   match e.bind (namedObj X) with
-  | some (t, v, _, loc) =>
+  | some (t', v, _, loc) =>
     match loc off with
     | some (lo, hi) =>
-      if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then v = true
-      else VolHit blk.volatile off n
-    | none => VolHit blk.volatile off n
-  | none => VolHit blk.volatile off n
+      if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t' = true then v = true
+      else blk.VolAggAt X.L X.act.unit off n t
+    | none => blk.VolAggAt X.L X.act.unit off n t
+  | none => blk.VolAggAt X.L X.act.unit off n t
 
-/-- A bit-field access, of `n` bytes at offset `off` of `blk`, through the
-lvalue `x.f` of member `i` of entry `c`, touches an object defined
-`volatile`. When `x` names a structure or union of entry `c`
-(`namedObj`) whose bytes hold the access, by designation: the access is
-of the field, which is defined `volatile` when `x`'s object, or one it
-is a member of, is, or the member is declared `volatile`; so `s.f`
-touches nothing in `struct { unsigned f : 3; volatile unsigned v : 3; }
-s`, though `f` and `v` share a byte. Otherwise, as `VolTouch` judges `x`
-(the bytes, when `x` names nothing). The bytes do not tell bits apart, so
-`p->f` through a pointer to such a structure is undefined here, though
-C17 defines it: stricter than C, and outside the compiler's intake, which
-refuses every volatile member (`Slice.memberOk`,
-tests/intake/reject/struct-volatile-bitfield-ptr.c). -/
-def BFTouch (X : Ctx) (x : Ast.Expr) (c : CompositeId) (i : Nat) (blk : Block) (off n : Nat) : Prop :=
+/-- A bit-field access, of the field `bf` of member `i` of entry `c`, at
+offset `o` of `blk` (its bits `bfMask` of the bytes that hold them),
+through the lvalue `x.f`, touches an object defined `volatile`. When
+`x` names a structure or union of entry `c` (`namedObj`) whose bytes
+hold the access, by designation: the access is of the field, which is
+defined `volatile` when `x`'s object, or one it is a member of, is, or
+the member is declared `volatile`; so `s.f` touches nothing in `struct
+{ unsigned f : 3; volatile unsigned v : 3; } s`, though `f` and `v`
+share a byte. Otherwise, as `VolTouch` judges `x`, by the field's bits
+(`bfMask`): `p->f` through a pointer to such a structure touches no
+volatile bit, as C17 has it. -/
+def BFTouch (X : Ctx) (x : Ast.Expr) (c : CompositeId) (i : Nat) (blk : Block) (bf : BitFieldLayout) (o : Nat) :
+    Prop :=
   match namedObj X x, memberOf (X.L.comps X.act.unit) c i with
   | some (.mk (.composite c') _ _, v, _, loc), some mb =>
-    match loc off with
+    match loc (o + bfCoverOff bf) with
     | some (lo, hi) =>
-      if c' = c ∧ lo ≤ off ∧ off + n ≤ hi.getD blk.size then v = true ∨ mb.type.quals.volatile = true
-      else VolTouch X (some x) blk off n
-    | none => VolTouch X (some x) blk off n
-  | _, _ => VolTouch X (some x) blk off n
+      if c' = c ∧ lo ≤ o + bfCoverOff bf ∧ o + bfCoverOff bf + bfCoverLen bf ≤ hi.getD blk.size then
+        v = true ∨ mb.type.quals.volatile = true
+      else VolTouch X (some x) blk (o + bfCoverOff bf) (bfCoverLen bf) (bfMask bf o)
+    | none => VolTouch X (some x) blk (o + bfCoverOff bf) (bfCoverLen bf) (bfMask bf o)
+  | _, _ => VolTouch X (some x) blk (o + bfCoverOff bf) (bfCoverLen bf) (bfMask bf o)
 
 /-- The read `volEntry` makes of a volatile parameter's bound value
 (`paramRead`, `Step.lean`): parameter `p` of the activation, read by
@@ -3572,7 +3606,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   program's (`EntryRead`). -/
   | volObj {r m p t e c al b off blk} : accessed r = some (p, t, e) → t.quals.volatile = false →
       ¬ EntryRead X r → volAccessOf X.L.target t = some (c, al) → m.Resolve (m.norm p) c.size al b off →
-      m.blocks b = some blk → VolTouch X e blk off c.size →
+      m.blocks b = some blk → VolTouch X e blk off c.size (fun _ => 255) →
       (RedInSlice X.L.target r ∨ NullptrRedex r) → RedUB X r m
   /-- A compound assignment's early read (`Red.compoundRead`, as
   `earlyRead`: its right operand still being evaluated, with no call or
@@ -3598,7 +3632,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       volAccessOf X.L.target l.ty = some (c, al) → NodeInSlice X.L.target n ty → r.done = none →
       r.earlyOk false = true → m.Load c al p b off m x → m.blocks b = some blk →
       (heldBytes c (Mem.getBytes blk off c.size)).isSome →
-      VolTouch X (some l) blk off c.size → RedUB X (.op n ty [.loc p f₁, r]) m
+      VolTouch X (some l) blk off c.size (fun _ => 255) → RedUB X (.op n ty [.loc p f₁, r]) m
   /-- `__builtin_memcpy(d, s, n)` with `n > 0` is undefined when the
   bytes it would read at `s` or write at `d` (`Mem.Resolve`, as
   `Red.memcpy` resolves them) touch an object defined `volatile`
@@ -3609,7 +3643,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   accesses none (`Red.memcpyZero`). -/
   | volCopy {args nm fe ty d s n fd fs fn m q a b off blk} : 0 < n.toNat →
       (q = d ∧ a = args.toList[0]? ∨ q = s ∧ a = args.toList[1]?) →
-      m.Resolve (m.norm q) n.toNat 1 b off → m.blocks b = some blk → VolTouch X (a.bind addrObj) blk off n.toNat →
+      m.Resolve (m.norm q) n.toNat 1 b off → m.blocks b = some blk → VolTouch X (a.bind addrObj) blk off n.toNat (fun _ => 255) →
       RedUB X (.op (.builtin .memcpy args nm fe) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m
   /-- A bit-field access (`bfAccessed`: `Red.bfLoad`, `bfAssign`,
   `bfCompound`, `bfIncDec`, `bfFCompound`) through a non-volatile
@@ -3623,7 +3657,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   computation outside the slice, stays a refusal. -/
   | volBitField {r m x c i bty p bf b o blk} : bfAccessed r = some (x, c, i, bty, p) → bty.quals.volatile = false →
       BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
-      BFTouch X x c i blk (o + bf.unitOffset + bf.bitPos / 8) ((bf.bitPos + bf.width + 7) / 8 - bf.bitPos / 8) →
+      BFTouch X x c i blk bf o →
       BFRedex X.L.target r → RedUB X r m
   /-- A `va_start`, `va_end`, `va_copy` or `va_arg` (`vaAccessed`) whose
   `va_list` operand's structure (`vaListSize` bytes, `Mem.Resolve` as
@@ -3637,26 +3671,23 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   `va_arg` of a type of the INTEGER class); `va_arg(ap, double)` stays a
   refusal. -/
   | volVa {r m p a b off blk} : (p, a) ∈ vaAccessed r → m.Resolve (m.norm p) vaListSize 8 b off →
-      m.blocks b = some blk → VolTouch X (a.bind addrObj) blk off vaListSize →
+      m.blocks b = some blk → VolTouch X (a.bind addrObj) blk off vaListSize (fun _ => 255) →
       RedInSlice X.L.target r → RedUB X r m
   /-- A whole read or store of a structure or union (`accessed`:
   `Red.loadAgg`, `Red.assignAgg`) through a non-volatile lvalue of a type
   without a volatile part (`VolIn`), of the object's bytes (`objSize`;
   `Mem.Resolve` as `Mem.LoadAgg` and `Mem.StoreAgg` resolve them), that
-  touches an object defined `volatile` (`VolTouchAgg`, as `volObj` for a
-  scalar: by designation for a named lvalue, otherwise by the bytes):
-  `*(struct S *)&vs` for `volatile struct S vs`, read or assigned, is an
-  access through a non-volatile lvalue (C17 6.7.3p7 (N1570's p6)). The bytes are
-  those the copy accesses (`aggCopyRanges`): not those of a flexible
-  array member, which the assignment ignores (6.7.2.1p18), also of one
-  in a union's member. Only an assignment the semantics can store
-  (`LaidOut`, as `AggNodeIn` asks); another stays a refusal. -/
-  | volAgg {r m p t e c n al b off blk lo hi} : accessed r = some (p, t, e) → t.quals.volatile = false →
+  touches an object defined `volatile` (`VolTouchAgg`: by designation
+  for a named lvalue, otherwise by its candidate referents,
+  `Block.VolAggAt`): `*(struct S *)&vs` for `volatile struct S vs`, read
+  or assigned, is an access through a non-volatile lvalue (C17 6.7.3p7
+  (N1570's p6)). Only an assignment the semantics can store (`LaidOut`,
+  as `AggNodeIn` asks); another stays a refusal. -/
+  | volAgg {r m p t e c n al b off blk} : accessed r = some (p, t, e) → t.quals.volatile = false →
       ¬ VolIn (X.L.comps X.act.unit) t → t.ty = .composite c → objSize X.L.target (X.L.comps X.act.unit) t.ty = some n →
       objAlign X.L.target (X.L.comps X.act.unit) t.ty = some al → m.Resolve (m.norm p) n al b off →
       (∀ l q ty kids, r = .op (.assign l q) ty kids → LaidOut X.L.target (X.L.comps X.act.unit) t.ty) →
-      m.blocks b = some blk → (lo, hi) ∈ aggCopyRanges X.L.target (X.L.comps X.act.unit) c →
-      VolTouchAgg X e blk (off + lo) (hi - lo) → RedUB X r m
+      m.blocks b = some blk → VolTouchAgg X e blk off n t → RedUB X r m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no
 step (`RedInSlice`), or one that may be (`RedUB`). -/

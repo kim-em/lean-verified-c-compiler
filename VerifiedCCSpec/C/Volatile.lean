@@ -8,14 +8,13 @@ import VerifiedCCSpec.C.Subobject
 # Objects with a volatile part
 
 Which bytes of an object are those of its volatile-qualified subobjects
-(`volRanges`). The block of an object records those bytes
-(`Mem.Block.volatile`). An access through a non-volatile lvalue to an
-object defined `volatile` is undefined (C17 6.7.3p7 (N1570's p6), `RedUB.volObj`;
-docs/C-SEMANTICS.md, *Volatile accesses*): judged by the designation
-when the lvalue names its object (`VolTouch`, `namedObj`: `u.i = 1`
-beside a volatile `u.v` touches nothing, though the two share bytes),
-and by these bytes only otherwise, through a pointer. Which bytes a
-whole copy of a structure or union accesses (`aggCopyRanges`).
+(`volRanges`), as ranges of its type's layout. An access through a
+non-volatile lvalue to an object defined `volatile` is undefined (C17
+6.7.3p7 (N1570's p6), `RedUB.volObj`; docs/C-SEMANTICS.md, *Volatile
+accesses*): judged by the designation when the lvalue names its object
+(`VolTouch`, `namedObj`: `u.i = 1` beside a volatile `u.v` touches
+nothing, though the two share bytes), against these ranges of the named
+type, and otherwise by the block's volatile bits (`Block.VolBits`).
 -/
 
 namespace VerifiedCC.C
@@ -178,51 +177,6 @@ def compMemo {α : Type} (cs : Array Composite) (deps : Composite → List Nat)
         let a := f d fun c' => (memo'.get? c').getD dflt
         (a, memo'.insert c a)
 
-/-- The structures and unions a whole read or assignment of `d` needs the
-ranges of (`aggCopyOne`): a union's members'. -/
-def aggCopyDeps (d : Composite) : List Nat :=
-  if d.isUnion then
-    d.members.toList.filterMap fun m => match m.bitField, m.type with
-      | none, .mk (.composite c') _ _ => some c'
-      | _, _ => none
-  else []
-
-/-- The bytes a whole read or assignment of `d` accesses, with `tab`
-those of each structure and union (`aggCopyRanges`). -/
-def aggCopyOne (T : Target) (cs : Array Composite) (tab : Nat → List (Nat × Nat)) (d : Composite) :
-    List (Nat × Nat) :=
-  if d.isUnion then
-    (d.members.toList.map fun m => match m.bitField with
-      | some bf =>
-        if m.name.isNone then []
-        else [(bf.unitOffset + bf.bitPos / 8, bf.unitOffset + (bf.bitPos + bf.width + 7) / 8)]
-      | none => match m.type with
-        | .mk (.composite c') _ _ => tab c'
-        | t => wholeRange ((typeSize T cs t).getD d.size)).foldl
-      (fun acc rs => mergeRanges (acc.length + rs.length + 1) acc rs) []
-  else if d.hasFlexibleArray then wholeRange ((d.members.back?.map (·.offset)).getD d.size)
-  else wholeRange d.size
-
-/-- The bytes, from its start, that a whole read or assignment of the
-structure or union `c` accesses. A structure's are all its bytes,
-padding included, but those of its flexible array member, which the
-assignment ignores (C17 6.7.2.1p18). A union's are those of each of its
-members: a structure or union member gives its own (so a structure with
-a flexible array member, which may be a union's member, 6.7.2.1p3,
-leaves out that member's bytes), a bit-field the bytes its bits are in
-(its storage unit's layout, from the frontend; an unnamed one none, it
-is padding, 6.7.2.1p12), any other member all its bytes
-(`typeSize`; all the union's when it has no size here, an enumerated
-type). They are computed once for each structure or union the copy
-reaches (`compMemo`), so a union whose members are two of another union
-costs no more than one; a table whose unions held themselves by value
-would be judged by all the bytes past `cs.size + 1` levels. These are the bytes `RedUB.volAgg` judges, not the
-bytes the copy reads or writes: `Mem.LoadAgg` and `Mem.StoreAgg` copy
-all `sizeof` bytes, a flexible array member's within them too
-(6.7.2.1p25). -/
-def aggCopyRanges (T : Target) (cs : Array Composite) (c : Nat) : List (Nat × Nat) :=
-  (compMemo cs aggCopyDeps (fun d tab => aggCopyOne T cs tab d) (fun d => wholeRange d.size) [] (cs.size + 1) c .nil).1
-
 /-- The structures and unions an object of type `t` holds at its top
 level (itself, or its elements). -/
 def topComps : QualType → List Nat
@@ -264,22 +218,5 @@ volatile where a volatile member's are (docs/C-SEMANTICS.md, *Volatile
 accesses*). -/
 def volRanges (T : Target) (cs : Array Composite) (size : Nat) (t : QualType) : List (Nat × Nat) :=
   volRangesWith T cs (volTable T cs t) size t
-
-/-- An access of `n > 0` bytes at offset `off` touches a byte of the
-ranges `rs`. -/
-def VolHit (rs : List (Nat × Nat)) (off n : Nat) : Prop :=
-  0 < n ∧ ∃ r ∈ rs, r.1 < off + n ∧ off < r.2 ∧ r.1 < r.2
-
-instance (rs : List (Nat × Nat)) (off n : Nat) : Decidable (VolHit rs off n) := by
-  unfold VolHit; infer_instance
-
-/-- An access of `n > 0` bytes at offset `off` touches a byte both of the
-ranges `rs`, shifted by `lo`, and of the ranges `bs`. -/
-def VolHitIn (rs : List (Nat × Nat)) (lo : Nat) (bs : List (Nat × Nat)) (off n : Nat) : Prop :=
-  ∃ r ∈ rs, ∃ b ∈ bs, VolHit [(max (r.1 + lo) b.1, min (r.2 + lo) b.2)] off n
-
-instance (rs : List (Nat × Nat)) (lo : Nat) (bs : List (Nat × Nat)) (off n : Nat) :
-    Decidable (VolHitIn rs lo bs off n) := by
-  unfold VolHitIn; infer_instance
 
 end VerifiedCC.C
