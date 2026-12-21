@@ -963,7 +963,9 @@ def sameKind (u t : Nat) : Bool := u == t || (Elf.objType u && Elf.objType t)
 /-- **The final row** of `n` (section 5.3, phase 4, `commonRow`): the
 image row `sym` is at the model's address, of the size `size` (which is
 also the model's symbol's), `STB_GLOBAL` (or `STB_LOCAL` for a hidden
-name of ours), of the kind of `type` (`sameKind`), and the reader's row passes
+name of ours), of the kind of `type` (`sameKind`, #1102: on both paths, so a
+regular `STT_OBJECT` winner's final row may be `STT_COMMON`, the gABI's
+object kind; settled item 23), and the reader's row passes
 `LinkCheck.symOkWith` against the model's symbol (`isExt`: the model's
 external functions, `extMap`). -/
 def finalRowProblems (m : Std.HashMap Label Int64) (isExt : Label → Bool)
