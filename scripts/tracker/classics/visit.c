@@ -4,9 +4,9 @@
  * scripts/tracker/classics/visit.c: a callback applied to each element of
  * an array of structures (software tracker, docs/TRACKER.md).
  *
- * The fn-ptr demo: since fn-ptr F3b-i, its only construct outside
- * lean-cc's intake is a pointer to a function taking a pointer to a
- * structure (fn-ptr F3b-ii).
+ * The fn-ptr demo until fn-ptr F3b-ii, which admits its pointer to a
+ * function taking a pointer to a structure; lean-cc compiles it since
+ * (the fn-ptr demo is sentinel.c).
  */
 #include <stdio.h>
 

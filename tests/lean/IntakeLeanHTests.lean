@@ -71,7 +71,8 @@ def checkD72Arr (p : Program) (used : String → Bool) : Result :=
   p.functions.foldl (fun acc f =>
     match f.body with
     | some b => acc ++ d72Stmt p.composites (confinedParam p) (Stmt.addrLocals b.body) b.body
-    | none => acc) ok
+    | none => acc) ok ++
+  checkTwins p used
 
 /-- `Slice.checkComps` over the arrays. -/
 def checkCompsArr (p : Program) (used : String → Bool) (floats : Bool := false) : Result :=
@@ -157,7 +158,7 @@ theorem checkComps_eq (p : Program) (used : String → Bool) (floats : Bool) :
   simp only [checkComps, checkCompsArr, Array.foldl_toList]
 
 theorem checkAt_eq (floats : Bool) (p : Program) : checkAtArr floats p = checkAt floats p := by
-  simp only [checkAt, checkAtArr, checkComps_eq, checkD72_eq, fenvPragmas_eq,
+  simp only [checkAt, defsCheck, checkAtArr, checkComps_eq, checkD72_eq, fenvPragmas_eq,
     Array.foldl_toList, Array.contains_toList]
   rw [show p.functions.toList ++ p.sharedFunctions.toList = (p.functions ++ p.sharedFunctions).toList from
     (Array.toList_append ..).symm, Array.foldl_toList]
