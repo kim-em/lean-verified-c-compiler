@@ -163,6 +163,13 @@ theorem kernel_frontend_no_object_definitions :
     ((SystemFiles.intake manifest fm.record fm.elaborated.program).1.globals.filter
       (·.status != .declaration)).size = 0 := by
   decide +kernel
+-- No inline definition (`sharedFunctions`, C17 6.7.4p7) and no string
+-- literal's object (`strings`, 6.4.5p6) is left either.
+theorem kernel_frontend_no_shared_or_strings :
+    ((SystemFiles.intake manifest fm.record fm.elaborated.program).1.sharedFunctions.filter
+      (·.body.isSome)).size = 0 ∧
+    (SystemFiles.intake manifest fm.record fm.elaborated.program).1.strings.size = 0 := by
+  decide +kernel
 theorem kernel_frontend_no_rejections :
     (SystemFiles.intake manifest fm.record fm.elaborated.program).2.size = 0 := by decide +kernel
 -- The controls: the frozen program has the helpers, with bodies, at the

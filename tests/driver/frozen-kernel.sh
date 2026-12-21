@@ -20,8 +20,8 @@ passes=0; fails=0
 # The completion trailer tests/run.sh checks (#773): the last line printed
 # is "frozen-kernel: N results", N the number of result lines (none comes
 # from a subshell).
-pass() { passes=$((passes+1)); echo "PASS $1"; }
-fail() { fails=$((fails+1)); echo "FAIL $1"; }
+pass() { passes=$((passes+1)); printf 'PASS %s\n' "$1"; }
+fail() { fails=$((fails+1)); printf 'FAIL %s\n' "$1"; }
 dir=$root/tests/lean/frozen-kernel
 mod=$root/tests/lean/FrozenKernelTests.lean
 # The fixture's root must be the directory itself: through a symbolic link,
@@ -150,11 +150,12 @@ fi
 # hold them (so that two empty files cannot match), and both capture
 # files must be created before the tool runs. A mismatch shows both sides
 # as Python byte-string literals (`repr` of the bytes), so a missing or
-# extra newline, or any other byte, shows.
+# extra newline, or any other byte, shows; `fail` prints its message
+# literally (`printf`, not `echo`), so the FAIL line stays one line.
 expect_fm='<cfrontend-include>/math.h
 sys/math.h'
 if ! printf '%s\n' "$expect_fm" > "$out/sysfiles-fm.expected" \
-   || [ "$(cat "$out/sysfiles-fm.expected")" != "$expect_fm" ]; then
+   || ! printf '%s\n' "$expect_fm" | cmp -s - "$out/sysfiles-fm.expected"; then
   fail "frozen-kernel: setup: cannot write $out/sysfiles-fm.expected, so fm.c's system files are not checked"
 elif ! : > "$out/sysfiles-fm.txt" || ! : > "$out/sysfiles-fm.err"; then
   fail "frozen-kernel: setup: cannot create the capture files of --system-files on fm.c's record"
