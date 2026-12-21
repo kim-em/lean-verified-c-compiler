@@ -701,12 +701,17 @@ try:
         saved_env = {v: os.environ.pop(v) for v in ("TMPDIR", "TEMP", "TMP") if v in os.environ}
         saved_td, saved_def = tempfile.tempdir, mc.SCRATCH_DEFAULT
         tf_default, disk = os.path.join(work, "tempfile-default"), os.path.join(work, "disk")
-        os.makedirs(tf_default)
-        os.makedirs(disk)
+        given, ro, plain = os.path.join(work, "given"), os.path.join(work, "read-only"), os.path.join(work, "plain")
+        for dd in (tf_default, disk, given, ro):
+            os.makedirs(dd)
+        with open(plain, "w", encoding="utf-8") as fh:
+            fh.write("not a directory\n")
+        os.chmod(ro, 0o555)
 
         def lands(env, default):
-            """(scratch_root(), the parent of a new scratch dir, which is then
-            removed) with ENV set and SCRATCH_DEFAULT = DEFAULT."""
+            """(scratch_root(), the parent of a new scratch dir, whether that
+            dir still exists after remove_scratch), with only ENV of the
+            three variables set and SCRATCH_DEFAULT = DEFAULT."""
             for v in ("TMPDIR", "TEMP", "TMP"):
                 os.environ.pop(v, None)
             os.environ.update(env)
@@ -719,16 +724,23 @@ try:
         try:
             cases = [("unset", {}, disk, (disk, disk, False)),
                      ("all empty", {"TMPDIR": "", "TEMP": "", "TMP": ""}, disk, (disk, disk, False)),
-                     ("unset, the default missing", {}, os.path.join(work, "none"), (None, tf_default, False))]
-            cases += [(v + " set", {v: tf_default}, disk, (None, tf_default, False)) for v in ("TMPDIR", "TEMP", "TMP")]
+                     ("unset, the default missing", {}, os.path.join(work, "none"), (None, tf_default, False)),
+                     ("unset, the default a regular file", {}, plain, (None, tf_default, False)),
+                     ("TMPDIR empty, TEMP set", {"TMPDIR": "", "TEMP": given}, disk, (None, tf_default, False))]
+            if os.geteuid() != 0:  # root can write anywhere
+                cases.append(("unset, the default not writable", {}, ro, (None, tf_default, False)))
+            # tempfile's own choice (its cache, here) decides, not the variable's value.
+            cases += [(v + " set", {v: given}, disk, (None, tf_default, False)) for v in ("TMPDIR", "TEMP", "TMP")]
             bad = [label for label, env, default, want in cases if lands(env, default) != want]
         finally:
+            os.chmod(ro, 0o755)
             for v in ("TMPDIR", "TEMP", "TMP"):
                 os.environ.pop(v, None)
             os.environ.update(saved_env)
             tempfile.tempdir, mc.SCRATCH_DEFAULT = saved_td, saved_def
-        check("scratch_dir: with TMPDIR, TEMP and TMP unset or empty, scratch goes to SCRATCH_DEFAULT (/var/tmp), "
-              "or to tempfile's choice if that is missing; with any of them set, to tempfile's"
+        check("scratch_dir: with none of TMPDIR, TEMP and TMP non-empty, scratch goes to SCRATCH_DEFAULT (/var/tmp) "
+              "if that is a writable directory, otherwise to tempfile's choice; with any of them non-empty, to "
+              "tempfile's choice"
               + (": wrong for " + ", ".join(bad) if bad else ""), not bad and mc.SCRATCH_DEFAULT == "/var/tmp")
         per = {"A": {"modules": {"A": rec(["I"]), "I": rec([]), "N": rec([])}},
                "B": {"modules": {"B": rec(["I"]), "I": rec([])}}}

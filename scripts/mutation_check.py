@@ -7062,23 +7062,25 @@ def pool_map(fn, items, workers):
 _SCRATCH = []  # the scratch directories scratch_dir made and remove_scratch has not removed
 
 
-SCRATCH_DEFAULT = "/var/tmp"  # on disk; /tmp can be RAM (tmpfs), and a run's copies are large
+SCRATCH_DEFAULT = "/var/tmp"  # disk-backed on the shared dev host, where /tmp is RAM (tmpfs); a run's copies are large
 
 
 def scratch_root():
     """Where scratch directories go: None (left to tempfile) when TMPDIR,
     TEMP or TMP is set and non-empty; otherwise SCRATCH_DEFAULT if it is a
-    directory (tempfile would usually pick /tmp on Linux), else None."""
+    directory this process can write (tempfile would usually pick /tmp on
+    Linux), else None."""
     if any(os.environ.get(v) for v in ("TMPDIR", "TEMP", "TMP")):
         return None
-    return SCRATCH_DEFAULT if os.path.isdir(SCRATCH_DEFAULT) else None
+    ok = os.path.isdir(SCRATCH_DEFAULT) and os.access(SCRATCH_DEFAULT, os.W_OK | os.X_OK)
+    return SCRATCH_DEFAULT if ok else None
 
 
 def scratch_dir(prefix, keep=False):
     """A new scratch directory (tempfile.mkdtemp, under scratch_root). Unless
-    KEEP (`--keep`) it is registered, and remove_scratch removes it or, if a
-    stop skips that (a signal at the entry to its `finally`), the exit
-    sweep of registered directories does."""
+    KEEP (`--keep`) it is registered once made, and remove_scratch tries to
+    remove it or, if a stop skips that (a signal at the entry to its
+    `finally`), the exit sweep of registered directories tries."""
     d = tempfile.mkdtemp(prefix=prefix, dir=scratch_root())
     if not keep:
         _SCRATCH.append(d)
