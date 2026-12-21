@@ -189,6 +189,15 @@ translation.
   `include`), `src/internal`, `obj/include` and `include`. Those
   variables are refused or cleared, and the checked compile and the
   recorded replay (`Driver/CUnit.lean`) use the same ordered search.
+  Fixing the search is not enough either: the driver accepts `-include`
+  into its pre-includes (`Driver/Frontend.lean:395`) and `hostCpp`
+  forwards user preprocessing flags, so `CPPFLAGS=-include
+  /usr/include/linux/version.h` reads a host header even under
+  `-ffreestanding -nostdinc` (an absolute `#include` likewise). The
+  rule is therefore over the headers actually read: on compile, replay
+  and `-E`, a dependency trace of every header read, forced and
+  absolute ones included, must lie under the approved roots, or the
+  profile refuses the compile.
 * (b) Build musl hosted, with the host's headers searched after musl's,
   as the plan's survey did. This is not musl's own build, the units can
   see glibc's headers, and `__STDC_HOSTED__` is wrong.
@@ -295,7 +304,9 @@ attribute through `noFunAttrs`, 3.7 and section 8.1) and the image
 check refuses; with only a checked weak *alias*
 (`__syscall_cp_c`, of `sccp`), `ResolveOK.visDef` passes and `visDefB`
 on the original units fails. MUSL-6 has a case for each, asserting the
-three source verdicts and the image check's separately. A hidden declaration a unit only includes fails neither. The ones checked units call: `__clone`, `__set_thread_area`,
+three source verdicts and the image check's separately. A hidden declaration a unit only includes fails none of the source-link
+visibility predicates (an explicitly hidden reserved one still gets the
+compile-stage `driver.hidden-library` first). The ones checked units call: `__clone`, `__set_thread_area`,
 `__unmapself` (hidden by its declaration in `pthread_impl.h`; the `.s`
 file has no `.hidden`), `__syscall_cp_asm`, `__fesetround` and others.
 `__restore_rt` is not called but referred to: `sigaction.c` takes its
@@ -565,7 +576,16 @@ order, or a reviewed tie rule), and MUSL-6 tests the selected foreign
 and checked outcomes, asserting the source resolution and the image
 verdict separately; the same check applies to `mremap.o`'s weak
 `__vm_wait` against `mmap.o` and `munmap.o` if O8's route makes
-`mremap.o` foreign. That route also leaves two callable names at one
+`mremap.o` foreign. A name whose winner changes between supported links
+needs one visibility disposition for the one archive member:
+`timer_create.o` and `pthread_create.o` both define and refer to the
+hidden weak `__pthread_tsd_run_dtors`, so with the foreign winner a
+checked caller needs Q2's patch, while with the checked winner a
+foreign caller reaches a checked weak definition (K5). When any
+supported link needs the patch for a name, it applies build-wide to
+that member (or the profile builds separate archive variants, each
+recorded), K5 still checks the winner of each link independently, and
+MUSL-6 asserts the post-patch visibility in both links. That route also leaves two callable names at one
 address: musl aliases `mremap` to `__mremap` (the same section and
 value in the object), the allocator calls `__mremap` and an application
 `mremap`, and `ImageCheck.boundaryProblemsWith` refuses the image since
@@ -779,8 +799,10 @@ substitutes have cases of their own:
   C17 6.2.6.1p6, 7.24.5.1p2), in the word that reaches the XOR; and `memccpy` with a padded source,
   an equally aligned destination and a known match after the first
   word, asserting the affected path is reached and the source behaviour
-  is defined through the match, the returned destination pointer
-  included. Copying stored pointers is a second problem (K6):
+  is defined through the first match in the permitted representation
+  (an earlier padding byte may equal the sentinel, C17 6.2.6.1p6, so
+  the returned destination pointer is checked against that first
+  match), with a separate witness for the later-match path. Copying stored pointers is a second problem (K6):
   in the model, the generic loops' byte and word loads decode pointer
   fragments as integers, which loses the provenance that `Red.memcpy`
   keeps (`docs/C-SEMANTICS.md`, *Pointers through bytes*). The GNU
@@ -1415,8 +1437,9 @@ Each is about a day's review or less. None is opened by this document.
    3.7's application role, with lean-c-frontend, and add it to the
    pin queue. When it lands, its pin PR tests a unit that uses
    `__STDC_HOSTED__`, a `src/include` wrapper over a public header of
-   the same name, and a run with `CPATH` and `C_INCLUDE_PATH` pointed
-   at host headers, plus two headers, one that only the host supplies
+   the same name, a run with `CPATH` and `C_INCLUDE_PATH` pointed
+   at host headers, a forced-include control (`-include` of a host
+   header, and an absolute `#include`) that must be refused, plus two headers, one that only the host supplies
    and one that only the frontend's own header directory supplies, with
    the expected result written per path. The host-only header is found
    by ordinary `-E`, compile and replay. The frontend-only one is found
@@ -1546,7 +1569,14 @@ Each is about a day's review or less. None is opened by this document.
      or the model, which entry form is called, for `main(void)`, `main(int, char **)`
      and the suite's empty-list definition `int main() {}` (`api/main.c`,
      which specifies no parameters but supplies no prototype,
-     6.7.6.3p14) (a `main(void)` that
+     6.7.6.3p14; `Slice.checkFunction` refuses an external definition
+     without a prototype, `VerifiedCCSpec/Frontend/Slice.lean:2901`, so
+     the raw form waits for the `functions` unblocker's admission of an
+     external `()` definition, and until then MUSL-7 records a `(void)`
+     transformation for the 30 suite files that define `int main()`,
+     `functional/basename.c:14` and `regression/strverscmp.c:8` among
+     them, while the raw-form fixture establishes only the entry
+     dispatch) (a `main(void)` that
      returns zero passes on x86-64 even through the stock
      three-argument call), and the `AT_PHDR` case asserts a consequence
      of a selected header (a non-default `PT_GNU_STACK` size between the initial size and the cap, asserted as the new `__default_stacksize`); and a test whose `main` comes from a
@@ -1609,7 +1639,7 @@ Each is about a day's review or less. None is opened by this document.
      (`unsigned int` destinations, `int` kept for `%n`);
    * `functional/vfork.c:34–36` applies `WEXITSTATUS` after `w()`'s
      `-1` sentinel (`:10–21`) without a kind check that stops it, and
-     `:43` calls `t_error` in the child after a failed `execl` (the
+     `:44` calls `t_error` in the child after a failed `execl` (the
      test stays gcc-built and outside the evidence; short-circuited
      assertions and `_exit` with a failure status);
    * failure paths that use a producer's output after it failed:
@@ -1618,18 +1648,36 @@ Each is about a day's review or less. None is opened by this document.
      (`T` reports and continues, `:17–20`) and
      `regression/fflush-exit.c:32` (`ASSERT` likewise, `:12–16`) read
      the status after a failed `waitpid`; `functional/fcntl.c:35` and
-     `:41` retry only `EINTR`, and the second can reuse the first
+     `:43` retry only `EINTR`, and the second can reuse the first
      child's status; `functional/spawn.c:30–38`, `ipc_msg.c:102–104`,
      `regression/fflush-exit.c:34–35`, `regression/fgets-eof.c:14–17`
      and `functional/dlopen.c:16–20` and `:42–48` continue after a
      failed `pipe` or `posix_spawnp`, `msgrcv`, `pread`, `fmemopen` or
      `fgets`, and `dlsym` (C17 6.3.2.1p2, 6.5.3.2p4, 7.1.4p1); each
      dependent path stops on failure, keeping the diagnostic;
+   * the same class at further sites: `functional/socket.c:39` and
+     `:47` test a flag bit of a possibly failed `fcntl`, and `:30–31`
+     reads `buf[0]` after a failed `recvfrom`; `functional/vfork.c:56–58`
+     and the kill path after it (`:60–65`) decode an unchecked status;
+     `functional/argv.c:11–13` reads `argv[1]` after a bad count; the
+     IPC tests read `IPC_STAT` output after a failure (`ipc_sem.c:58`,
+     `ipc_msg.c:55`, `:75`, `ipc_shm.c:52`, `:72`);
+     `regression/raise-race.c:67–75` uses the thread after a failed
+     `pthread_create`; and the DSO tests call a failed lookup
+     (`functional/dlopen.c:24–27`, `tls_init_dlopen.c:11–21`,
+     `regression/tls_get_new-dtv.c:18–19`; omitted under Q5 unless
+     reinstated). Each of these paths
+     runs only after the test has already reported a failure, so no
+     pass reaches it; the class disposition is that MUSL-7's
+     status-and-diagnostic rule records such a run as failed, and the
+     recorded patch gates each dependent use on success;
    * error diagnostics with the wrong variadic types: the IPC tests
      report `uid_t` with `%d` (`ipc_sem.c:59–60`, `ipc_msg.c:56–57`,
      `ipc_shm.c:53–54`), `ipc_msg.c:71` and `:76` unsigned long counts
-     and `ipc_shm.c:58` a `size_t` with `%d`, and `dlopen.c:47` `int *`
-     with `%p` (7.21.6.1p7–p9; matching conversions, `void *` casts).
+     and `ipc_shm.c:58` a `size_t` with `%d`, `dlopen.c:47` `int *`
+     with `%p`, and the IPC tests also `gid_t` with `%d`, the literal
+     `0666` with `%o`, `ipc_sem.c:64` `sem_nsems` and `ipc_msg.c:61`
+     `msg_qnum` with `%d` (7.21.6.1p7–p9; matching conversions, `void *` casts).
 
 MUSL-5 and later wait for the `attributes` unblocker (with Q6) and for
 the frontend's freestanding support. MUSL-4 also waits for RC-8, and
@@ -1908,7 +1956,7 @@ musl and the profile's configuration.
 | K22 | indeterminate bytes (padding; `calloc`'s fixture reaches the backward word test: a controlled allocation with `__malloc_allzerop` false, a page-aligned end and at least a page left at the scan, asserting the load meets indeterminate bytes and the allocation is still zeroed, C17 7.22.3.2p2) through the generic `memcpy`'s shift-and-merge path for an unaligned destination, and through the in-bounds word scans of `memchr` and `memccpy`, and `calloc`'s word test of fresh memory for zero (`mal0_clear`, through a `__may_alias__` `uint64_t`) | `src/string/memcpy.c`, `src/string/memmove.c`, `src/string/memchr.c`, `src/string/memccpy.c`, `src/malloc/calloc.c`, `docs/C-SEMANTICS.md` | MUSL-6: a semantic or source fix, an intake refusal that keeps the case out (with its code and a test), or an explicit "blocking" follow-up under decision 72's procedure (`docs/C-SEMANTICS.md`); recording the limitation alone is not enough |
 | K23 | the read-modify-write atomics' destinations, declared `"=m"` only, made indeterminate by `asmKill` | `arch/x86_64/atomic_arch.h`, `src/thread/sem_trywait.c`, `VerifiedCCSpec/C/Asm.lean` | milestone 9's slice under (A2) (a `"+m"` patch or a reviewed rule) |
 | K24 | word loads past the end of a valid object in the GNU branches of the string scans | `src/string/strlen.c`, `strchrnul.c`, `stpcpy.c`, `stpncpy.c`, `strlcpy.c`, `memchr.c`, `strnlen.c`, `src/multibyte/mbsrtowcs.c`, `VerifiedCCSpec/C/Mem.lean` (`Mem.Resolve`) | MUSL-6 (O9) |
-| K25 | musl 1.2.5's formatted I/O, each item checked against the source at the cited line: (a) wide `%p` is forwarded as a narrow `%jp` (`vfwprintf.c:149`, `sizeprefix`), which the narrow parser rejects, its `j` state having no `p` (`vfprintf.c:92–97`, then `inval`, `:656`), so a valid wide `%p` fails with `EINVAL` (C17 7.29.2.1p8); (b) the wide formatter forwards every integer conversion with `arg.i`, a `uintmax_t` (`vfwprintf.c:325`; `union arg`, `vfprintf.c:102–104`), to a generated `%jd`, so a negative value leaves `VaArgOK`'s representable exception; (c) it adds the forwarded call's result to its count unchecked, so a `-1` after a prefix gives a nonnegative count (`vfwprintf.c:171–174`; C17 7.29.2.1p14); (d) both wide bridges orient the stream wide (`vfwprintf.c:363`, `vfwscanf.c:106`) and then forward byte I/O on it (C17 7.21.2p5); (e) both scanners store a `j` conversion as `ll` (`vfscanf.c:143–144`, `vfwscanf.c:166–167`), writing an `intmax_t` (`long` here) through `long long *` (6.5p7); (f) both return `EOF` when end of input follows a completed suppressed conversion or `%n`, since a conversion is counted only on assignment (`if (dest) matches++`, then `if (!matches) matches--`: `vfscanf.c:328`, `vfwscanf.c:321`; `%n` at `vfscanf.c:178`, `vfwscanf.c:206`), where 7.21.6.2p16 and 7.29.2.2p16 require zero; `%%` is not a conversion (7.21.6.2p12), so `sscanf("%", "%%%d", &n)` correctly returns `EOF`; (g) both accumulate a field width as `10*width + *p - '0'` in `int` (`vfscanf.c:121`, `vfwscanf.c:144`), which overflows at `%2147483647d` and beyond (6.5p5); (h) `vfwprintf`'s discovery pass reads positional widths and precisions from `nl_arg` before populating them (`vfwprintf.c:203`, `:216`; `L"%3$*1$.*2$d"`); (i) both printf engines negate a star width of `INT_MIN` (`w=-w`, `vfprintf.c:488`, `vfwprintf.c:209`; 6.5p5, 7.21.6.1p5); (j) `vswscanf`'s adapter converts a whole chunk with `wcsrtombs` and returns no input when any character cannot be encoded (`vswscanf.c:11–15`), so in the C locale `swscanf(L"A\u03BB", L"%lc", &wc)` loses the `A` and `swscanf(L"\u03BB", L"%lc", &wc)` fails, where `%lc` reads wide characters directly (7.29.2.2p12, 7.29.2.4p2); (k) `timer_create.c:51` nests `!setjmp(jb)` under `&&` (7.13.1.1p4–p5; the unit is already foreign for the nonlocal transfer). The wide scanner's `%X` is handled (`vfwscanf.c:178`, `:299`); a review claim otherwise was withdrawn | `src/stdio/vfwprintf.c`, `vfprintf.c`, `vfscanf.c`, `vfwscanf.c`, `vswscanf.c`, `src/time/timer_create.c`, at the lines cited in each item | MUSL-3: a typed patch, checked by O8: (a) forward `void *` with an ordinary `%p`, or format the pointer in the wide code; (b) forward an `intmax_t` for the signed conversions; (c) propagate a negative bridge result before adding to the count (prefixed `L"x%p"` and a controlled bridge failure; 7.29.2.3p3); (d) a private helper or a recorded musl-specific contract for the forwarding on a wide-oriented stream; (e) a typed `j` store through `intmax_t *` or `uintmax_t *` (`sscanf("7", "%jd%jn", &a, &n)` and its wide form, with a source or AST assertion of the store lvalue type, the bytes being the same, and a `SIZE_ll` control; the wide `%jn` is stored locally); (f) a completed-conversion flag kept apart from the assignment count, for suppressed conversions and `%n`, in both scanners; (g) checked width accumulation, with an explicit representation for widths above `INT_MAX`; (h) collect types first, as the narrow formatter does; (i) detect the overflow before negating; (j) a wide-character input path for `vswscanf` (one assignment of `L'A'`, and `L'\u03BB'` read in the C locale); (k) none (foreign); and a `swscanf(L"FF", L"%X", &u)` fixture as a regression for the typed bridge |
+| K25 | musl 1.2.5's formatted I/O, each item checked against the source at the cited line: (a) wide `%p` is forwarded as a narrow `%jp` (`vfwprintf.c:149`, `sizeprefix`), which the narrow parser rejects, its `j` state having no `p` (`vfprintf.c:92–97`, then `inval`, `:656`), so a valid wide `%p` fails with `EINVAL` (C17 7.29.2.1p8); (b) the wide formatter forwards every integer conversion with `arg.i`, a `uintmax_t` (`vfwprintf.c:325`; its `union arg`, `vfwprintf.c:95–100`), to a generated `%jd`, so a negative value leaves `VaArgOK`'s representable exception; (c) it adds the forwarded call's result to its count unchecked, so a `-1` after a prefix gives a nonnegative count (`vfwprintf.c:171–174`; C17 7.29.2.1p14); (d) both wide bridges orient the stream wide (`vfwprintf.c:363`, `vfwscanf.c:106`) and then forward byte I/O on it (C17 7.21.2p5); (e) both scanners store a `j` conversion as `ll` (`vfscanf.c:143–144`, `vfwscanf.c:166–167`), writing an `intmax_t` (`long` here) through `long long *` (6.5p7); (f) both return `EOF` when end of input follows a completed suppressed conversion or `%n`, since a conversion is counted only on assignment (`if (dest) matches++`, then `if (!matches) matches--`: `vfscanf.c:328`, `vfwscanf.c:321`; `%n` at `vfscanf.c:178`, `vfwscanf.c:206`), where 7.21.6.2p16 and 7.29.2.2p16 require zero; `%%` is not a conversion (7.21.6.2p12), so `sscanf("%", "%%%d", &n)` correctly returns `EOF`; (g) both accumulate a field width as `10*width + *p - '0'` in `int` (`vfscanf.c:121`, `vfwscanf.c:144`), which overflows at `%2147483647d` and beyond (6.5p5); (h) `vfwprintf`'s discovery pass reads positional widths and precisions from `nl_arg` before populating them (`vfwprintf.c:203`, `:216`; `L"%3$*1$.*2$d"`); (i) both printf engines negate a star width of `INT_MIN` (`w=-w`, `vfprintf.c:488`, `vfwprintf.c:209`; 6.5p5, 7.21.6.1p5); (j) `vswscanf`'s adapter converts a whole chunk with `wcsrtombs` and returns no input when any character cannot be encoded (`vswscanf.c:11–15`), so in the C locale `swscanf(L"A\u03BB", L"%lc", &wc)` loses the `A` and `swscanf(L"\u03BB", L"%lc", &wc)` fails, where `%lc` reads wide characters directly (7.29.2.2p12, 7.29.2.4p2); (k) `timer_create.c:51` nests `!setjmp(jb)` under `&&` (7.13.1.1p4–p5; the unit is already foreign for the nonlocal transfer); (l) `strfmon` and `strfmon_l` return the byte count without writing a terminating null (`src/locale/strfmon.c:15–19`, `:75–79`), which POSIX requires within `maxsize`; (m) `strfmon` accumulates `fw`, `lp` and `rp` in `int` (`strfmon.c:52–58`) and sums them unchecked. The wide scanner's `%X` is handled (`vfwscanf.c:178`, `:299`); a review claim otherwise was withdrawn | `src/stdio/vfwprintf.c`, `vfprintf.c`, `vfscanf.c`, `vfwscanf.c`, `vswscanf.c`, `src/time/timer_create.c`, `src/locale/strfmon.c`, at the lines cited in each item | MUSL-3: a typed patch, checked by O8: (a) forward `void *` with an ordinary `%p`, or format the pointer in the wide code; (b) forward an `intmax_t` for the signed conversions; (c) propagate a negative bridge result before adding to the count (prefixed `L"x%p"` and a controlled bridge failure; 7.29.2.3p3); (d) a private helper or a recorded musl-specific contract for the forwarding on a wide-oriented stream; (e) a typed `j` store through `intmax_t *` or `uintmax_t *` (`sscanf("7", "%jd%jn", &a, &n)` and its wide form, with a source or AST assertion of the store lvalue type, the bytes being the same, and a `SIZE_ll` control; the wide `%jn` is stored locally); (f) a completed-conversion flag kept apart from the assignment count, for suppressed conversions and `%n`, in both scanners; (g) checked width accumulation, with an explicit representation for widths above `INT_MAX`; (h) collect types first, as the narrow formatter does; (i) detect the overflow before negating; (j) a wide-character input path for `vswscanf` (one assignment of `L'A'`, `L'\u03BB'` read in the C locale, and `swscanf(L"7\u03BB", L"%d", &n)` assigning 7, whose next wide character ends the numeric item, 7.29.2.2p9–p12); (k) none (foreign); (l) reserve room for and write the terminator, asserting it after a literal-only format and after a literal suffix; (m) checked accumulation and sum, tested on POSIX's `E2BIG` path with a small buffer; and a `swscanf(L"FF", L"%X", &u)` fixture as a regression for the typed bridge |
 
 | | Inventory | Computed from | Fails on |
 |---|---|---|---|
@@ -2019,7 +2067,7 @@ Each inventory fails if any conjunct fails.
 | O8 | a `va_arg` site no enumerated form reaches and with no disposition | the 21 units' `va_arg` sites |
 | O8 | a site with no disposition | the same sites |
 | O8 | under a typed patch, a form whose fetches disagree with its path's required sequence in order or promoted type, beyond `VaArgOK`'s exceptions | the form's expected sequence, early failure and positional traversal included; the positional, surplus-argument, deleted-fetch and extra-fetch controls |
-| O8 | a wide bridge whose generated format or forwarded values do not meet the narrow destination's contract for its direction, that forwards on a wide-oriented stream without a private helper or recorded contract, or that adds a negative bridge result to its count; a scanner `j` store through a type other than the conversion's; a scanner returning `EOF` after a completed suppressed conversion or `%n` (while `%%` followed by end of input must still give `EOF`); scanner width arithmetic that overflows for a width that fits in `int`, or a width above `INT_MAX` that does not follow the stated large-width route; a formatter that negates an `INT_MIN` star width; a `vswscanf` that does not read `%lc` input as wide characters; a wide positional discovery pass that reads indeterminate width or precision values (K25) | the generated output formats and values against C17 7.21.6.1p4–p9, the generated input formats and destination objects against 7.21.6.2p3 and p10–p12, and the stream precondition (7.21.2p5); the wide `%p` (output and count checked), prefixed wide `%p` and controlled bridge-failure, negative wide `%jd`, suppressed wide conversion and wide-oriented stream fixtures; the store-type assertion and its `SIZE_ll` control; the `%*d%d` and `%n%d` return-value fixtures and their per-directive controls, and the `%%%d` controls expecting `EOF`; the `INT_MAX` width fixture and the large-width route's narrow and wide controls (`"7"` with `%2147483648d`) in both scanners; the `INT_MIN` star-width controls for each output engine; the `vswscanf` `%lc` fixtures; the wide positional fixture and its early-read controls (K25) |
+| O8 | a wide bridge whose generated format or forwarded values do not meet the narrow destination's contract for its direction, that forwards on a wide-oriented stream without a private helper or recorded contract, or that adds a negative bridge result to its count; a scanner `j` store through a type other than the conversion's; a scanner returning `EOF` after a completed suppressed conversion or `%n` (while `%%` followed by end of input must still give `EOF`); scanner width arithmetic that overflows for a width that fits in `int`, or a width above `INT_MAX` that does not follow the stated large-width route; a formatter that negates an `INT_MIN` star width; a `vswscanf` that does not read `%lc` input as wide characters; a wide positional discovery pass that reads indeterminate width or precision values (K25) | the generated output formats and values against C17 7.21.6.1p4–p9, the generated input formats and destination objects against 7.21.6.2p3 and p10–p12, and the stream precondition (7.21.2p5); the wide `%p` (output and count checked), prefixed wide `%p` and controlled bridge-failure, negative wide `%jd`, suppressed wide conversion and wide-oriented stream fixtures; the store-type assertion and its `SIZE_ll` control; the `%*d%d` and `%n%d` return-value fixtures and their per-directive controls, and the `%%%d` controls expecting `EOF`; the `INT_MAX` width fixture and the large-width route's narrow and wide controls (`"7"` with `%2147483648d`) in both scanners; the `INT_MIN` star-width controls for each output engine; the `vswscanf` `%lc` fixtures and its numeric-prefix fixture (`L"7\u03BB"` with `%d`); the wide positional fixture and its early-read controls (K25) |
 | O9 | a word-load path with no disposition, or an exclusion that leaves the call admitted with no source step unless a named blocking follow-up is recorded (decision 72; the blocker satisfies this conjunct and keeps milestone acceptance blocked) | the GNU branches of the eleven `__may_alias__` string and multibyte units, and `calloc.c`'s `mal0_clear`, classified in bounds, with its indeterminate-byte disposition recorded as K22's |
 | O9 | a disposition a post-patch check does not confirm | the patched units' selected branches; for an exclusion, the refusal's diagnostic test or the named blocking follow-up |
 | O9 | an affected path with no fixture of its own that reaches it | the fixtures, `mbsrtowcs`'s `dst == NULL` and five-element cases among them |
