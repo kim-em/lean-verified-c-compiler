@@ -1442,6 +1442,36 @@ def goodPun : ReprMode → Expr → Bool
   | .base, _ => false
   | _, q => punBase q || varView q
 
+/-- Since #599's C2 (ledger 182:a): the accesses through a type-changing
+conversion whose member path the semantics recognises, by its own
+functions: `*q` with `C.addrPath q` (the element of a member array a
+path names, `((const struct normal_encoding *)enc)->type[i]`) and a
+member of `*q` with `C.ptrRoot q` (`((union u *)&g.i)->c`; the operand
+`*q` itself, of a structure or union type, is checked as `.elem` too,
+and its own aggregate touches are flagged whatever its classification,
+`C.aggTouches`). The
+semantics clears the flag of such an access where the block's declared
+layout holds its path (`C.MemberRepr`). Where it keeps it, the access is
+either undefined in C17 or one of `C.MemberRepr`'s completeness limits,
+which can conflict spuriously only with an unsequenced write that may
+share its bytes, which `slice.pun-unseq` refuses (`fullChecks`;
+docs/C-SEMANTICS.md, *`slice.pun` and member chains*). -/
+def memberPun : ReprMode → QualType → Expr → Bool
+  | .elem, ty, q => (C.addrPath q).isSome || ((ty.ty matches .composite _) && C.ptrRoot q)
+  | .base, _, q => C.ptrRoot q
+  | .arr, _, _ => false
+
+/-- Whether an access of type `ty` is of a one-byte chunk, the only size
+whose classification `Touch.Same` reads. -/
+def byteChunk (ty : QualType) : Bool :=
+  match C.chunkOf Target.x86_64_linux ty.ty with
+  | some c => c.size == 1
+  | none => false
+
+/-- A byte access through `q` that `slice.pun` admits only by `memberPun`. -/
+def pun2 (m : ReprMode) (ty : QualType) (q : Expr) : Bool :=
+  tcIn q && !goodPun m q && byteChunk ty && memberPun m ty q
+
 /-- Interim refusal (#221, Codex rounds 5 to 8): an access through the
 pointer `q` (`*q`: `ReprMode.elem`; a member of `*q`: `ReprMode.base`)
 that goes through a pointer conversion whose starts, through the arms of
@@ -1473,7 +1503,9 @@ directly to a pointer read from an object, returned by a call or (since
 offsets anywhere in the chain, `((unsigned char *)p + 8)[1]`), or since
 #361 P1 applied to the address of a variable of a scalar type
 (`varView`: `*(unsigned char *)&x`); never a member access through such
-a chain. Nor is an access refused, since #361 P1, whose type has a chunk
+a chain, except, since #599's C2, one whose member path the semantics
+recognises (`memberPun`; docs/C-SEMANTICS.md, *`slice.pun` and member
+chains*, with `slice.pun-unseq` beside it). Nor is an access refused, since #361 P1, whose type has a chunk
 other than one byte (`wideChunk`: `*(long *)&g.i`, `((struct s *)v)->a`
 for an `int a`, `&((struct s *)v)->a`): the semantics reads the
 classification only for a byte access (`Touch.Same`), so it cannot be
@@ -1499,7 +1531,7 @@ def checkCondArms (m : ReprMode) (loc : SrcPos) (ty : QualType) (q : Expr) : Res
   if mixedConv false m q then
     reject "slice.expr" loc
       "a pointer conversion of a conditional whose arms the semantics classifies differently (one a member access, the other a possible representation access) is outside the slice"
-  else if tcIn q && !goodPun m q && !wideChunk ty then
+  else if tcIn q && !goodPun m q && !wideChunk ty && !memberPun m ty q then
     reject "slice.pun" loc
       "a type-changing pointer conversion used inline for an access is outside the slice until subobject provenance (see Slice.checkCondArms)"
   else ok
@@ -4096,6 +4128,7 @@ structure FullFacts where
   unionWrite : Bool := false
   deref : Bool := false
   riskyWrite : Bool := false
+  pun2 : Bool := false
   builtin : Bool := false
   rmw : List (Option String) := []
   call : Bool := false
@@ -4112,6 +4145,7 @@ structure FullFacts where
 def FullFacts.join (a b : FullFacts) : FullFacts :=
   { unionAcc := a.unionAcc + b.unionAcc, unionWrite := a.unionWrite || b.unionWrite,
     deref := a.deref || b.deref, riskyWrite := a.riskyWrite || b.riskyWrite,
+    pun2 := a.pun2 || b.pun2,
     builtin := a.builtin || b.builtin, rmw := a.rmw ++ b.rmw,
     call := a.call || b.call, sureCall := a.sureCall || b.sureCall,
     calls := a.calls + b.calls, accs := if a.manyAccs || b.manyAccs || 64 < a.accs.length + b.accs.length then [] else AccSet.union a.accs b.accs,
@@ -4159,7 +4193,11 @@ mutual
 /-- The facts of an expression; `root` says that it is the root of its
 full expression, whose own write is exempt from `unionWrite`. -/
 def Expr.facts (cs : Array Composite) (addr : List String) (track : Bool) : Expr → (root : Bool := false) → FullFacts
-  | .mk n _ _ _, root => ExprNode.facts cs addr track n root
+  | .mk n ty _ _, root =>
+    { pun2 := match n with
+        | .deref q _ => pun2 .elem ty q
+        | .member (.mk (.deref q _) ..) _ _ => pun2 .base ty q
+        | _ => false } ++ ExprNode.facts cs addr track n root
   termination_by structural x => x
 
 def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : ExprNode → (root : Bool := false) → FullFacts
@@ -4334,6 +4372,10 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
   (if f.unionAcc ≥ 2 && f.unionWrite || f.unionAcc ≥ 1 && f.deref && f.riskyWrite then
     reject "slice.union-unseq" e.loc
       "an expression with a write, not at its root, through a union member or a pointer, and a union member access that may overlap it, the two possibly unsequenced: the semantics takes two members with the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)"
+  else ok) ++
+  (if f.pun2 && f.riskyWrite then
+    reject "slice.pun-unseq" e.loc
+      "an expression with a byte access through a type-changing pointer conversion to a member path and a write, not at its root, through a union member or a pointer: the semantics may keep the access's representation flag where C17 has a distinct member, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.builtin && f.rmw.any (fun | some x => addr.contains x | none => true) then
     reject "slice.builtin-rmw" e.loc
