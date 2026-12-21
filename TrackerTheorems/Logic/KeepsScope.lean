@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.Logic.Keeps
+import TrackerTheorems.Logic.Observed
 
 /-!
 # A scope of one block, kept
@@ -75,18 +75,6 @@ theorem Keeps.scope {T X m₂ : Mem} (hX : OneMore T X) (h : Keeps X m₂) : Kee
     simp_all
   · have := h.ext
     simpa [Mem.free, Mem.update, hX.ext] using this
-
-theorem freeAll_setCons (cs : List PlaceCon) :
-    ∀ (m : Mem) (bs : List BlockId), ({ m with constraints := cs } : Mem).freeAll bs = { m.freeAll bs with constraints := cs }
-  | _, [] => rfl
-  | m, b :: bs => by
-    simp only [Mem.freeAll]
-    split
-    · next blk hb =>
-      have := freeAll_setCons cs (m.free b blk) bs
-      simp only [Mem.free, Mem.update] at this ⊢
-      exact this
-    · exact freeAll_setCons cs m bs
 
 /-- **A scope of one block, kept but for placement constraints.** -/
 theorem KeepsP.scope {T X m₂ : Mem} (hX : OneMore T X) (h : KeepsP X m₂) : KeepsP T (m₂.freeAll [T.next]) := by
