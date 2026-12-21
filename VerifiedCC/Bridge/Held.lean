@@ -43,8 +43,8 @@ theorem stkSp_le_top : ∀ {fstk : List FFrame}, Nested FL fstk → stkSp FL fst
   | [], _ => Nat.le_refl _
   | fr :: rest, ⟨hf, hn⟩ => by
     have := stkSp_le_top hn
-    have := hf.caller; have := hf.hi
-    show (fframeAct fr).base - (fframeAct fr).fl.size ≤ FL.top
+    have := hf.caller; have := hf.hi; have := hf.sp_eq
+    show (fframeAct fr).sp ≤ FL.top
     omega
 
 /-! ### The calls of a call stack -/
@@ -57,15 +57,15 @@ theorem callsOf_head {out : Option Nat} :
   | b, [], _, hb => ⟨b, [], rfl, Nat.le_refl _, hb⟩
   | b, .internal a .. :: stk, ⟨hf, hn⟩, hb => by
     simp only [fframeAct] at hf
-    have := hf.caller; have := hf.hi
+    have := hf.caller; have := hf.hi; have := hf.sp_eq
     obtain ⟨T, rest, h, h1, h2⟩ := callsOf_head (out := out) (b := a.base) hn (by omega)
     refine ⟨T, rest, h, ?_, h2⟩
-    simp only [stkSp, fframeAct, FAct.sp] at hb; omega
+    simp only [stkSp, fframeAct] at hb; omega
   | b, .pending a .. :: stk, ⟨hf, hn⟩, hb => by
     simp only [fframeAct] at hf
-    have := hf.caller; have := hf.hi; have := stkSp_le_top hn
+    have := hf.caller; have := hf.hi; have := hf.sp_eq; have := stkSp_le_top hn
     refine ⟨b, _, rfl, Nat.le_refl _, ?_⟩
-    simp only [stkSp, fframeAct, FAct.sp] at hb; omega
+    simp only [stkSp, fframeAct] at hb; omega
 
 /-- The innermost call in progress of a chain of activations reaches
 the chain's outermost frame base (`chainBase`). -/
@@ -77,8 +77,9 @@ theorem callsOf_chainBase {out : Option Nat} :
 
 /-- A pending call's witness is at or below its frame base, when the
 activation has room for its window. -/
-theorem outWit_le {a : FAct} (hr : a.Room) (hle : a.fl.size ≤ a.base) : outWit FL a.sp ≤ a.base := by
-  have := hr.1; unfold outWit FAct.sp argWindow at *; omega
+theorem outWit_le {a : FAct} (hr : a.Room) (hsp : a.sp = a.base - a.fl.size) (hle : a.fl.size ≤ a.base) :
+    outWit FL a.sp ≤ a.base := by
+  have := hr.1; unfold outWit argWindow at *; omega
 
 /-- **Every frame byte of a suspended activation, outside its argument
 window if it is pending, is held by a call** of the call stack. -/
@@ -90,24 +91,24 @@ theorem stk_frame_held :
   | _, _, [], _, _, _, _, fr, hfr, _, _, _, _ => by simp at hfr
   | out, b, .internal a dst rest term :: stk, ⟨hf, hn⟩, hr, hb, hw, fr, hfr, x, h1, h2, hwin => by
     simp only [fframeAct] at hf
-    have := hf.caller; have := hf.hi
+    have := hf.caller; have := hf.hi; have := hf.sp_eq
     rcases List.mem_cons.1 hfr with rfl | hfr
     · obtain ⟨T, rest', he, hT, -⟩ := callsOf_head (out := out) hn (show a.base ≤ stkSp FL stk by omega)
       refine ⟨_, by show _ ∈ callsOf FL out a.base stk; rw [he]; exact List.mem_cons_self, ?_⟩
-      simp only [fframeAct, FAct.sp] at h1 h2
-      have := hf.lo
+      simp only [fframeAct] at h1 h2
+      have := hf.lo; have := hf.sp_eq
       cases out with
       | none => show FL.stackLo ≤ x ∧ x < T; exact ⟨by omega, by omega⟩
       | some w =>
         have := hw w rfl
-        simp only [stkSp, fframeAct, FAct.sp] at hb
+        simp only [stkSp, fframeAct] at hb
         show w ≤ x ∧ x < T; exact ⟨by omega, by omega⟩
     · exact stk_frame_held (out := out) (b := a.base) hn hr (by omega)
-        (fun w hw' => by have := hw w hw'; simp only [stkSp, fframeAct, FAct.sp] at hb; omega) fr hfr x h1 h2 hwin
+        (fun w hw' => by have := hw w hw'; simp only [stkSp, fframeAct] at hb; omega) fr hfr x h1 h2 hwin
   | out, b, .pending a dst ret f rest term :: stk, ⟨hf, hn⟩, ⟨hra, hr⟩, hb, hw, fr, hfr, x, h1, h2, hwin => by
     simp only [fframeAct] at hf
-    have := hf.caller; have := hf.hi
-    have hwa := outWit_le (FL := FL) hra (by have := hf.lo; omega)
+    have := hf.caller; have := hf.hi; have := hf.sp_eq
+    have hwa := outWit_le (FL := FL) hra hf.sp_eq (by have := hf.lo; have := hf.sp_eq; omega)
     rcases List.mem_cons.1 hfr with rfl | hfr
     · obtain ⟨T, rest', he, hT, -⟩ := callsOf_head (out := some (outWit FL a.sp)) hn
         (show a.base ≤ stkSp FL stk by omega)
@@ -137,9 +138,9 @@ theorem stackReserved_held :
       exact stk_frame_held hn hr hb hw _ List.mem_cons_self x h.1.1 h.1.2 (fun _ _ _ _ _ _ h => by cases h)
     · have hf := hn.1
       simp only [fframeAct] at hf
-      have := hf.caller; have := hf.hi
+      have := hf.caller; have := hf.hi; have := hf.sp_eq
       obtain ⟨c, hc, hh⟩ := stackReserved_held (out := out) (b := a.base) hn.2 hr (by omega)
-        (fun w hw' => by have := hw w hw'; simp only [stkSp, fframeAct, FAct.sp] at hb; omega) h hwin
+        (fun w hw' => by have := hw w hw'; simp only [stkSp, fframeAct] at hb; omega) h hwin
       exact ⟨c, hc, hh⟩
   | out, b, .pending a dst ret f rest term :: stk, hn, hr, hb, hw, x, h, hwin => by
     simp only [pendSps, inWindows, List.any_cons, Bool.or_eq_false_iff] at hwin
@@ -149,19 +150,18 @@ theorem stackReserved_held :
     · simp only [inWindow, Bool.and_eq_false_iff, decide_eq_false_iff_not] at hw1
       have hf := hn.1
       simp only [fframeAct] at hf
-      have := hf.lo; have := hf.caller; have := hf.hi; have := stkSp_le_top hn.2
+      have := hf.lo; have := hf.sp_eq; have := hf.caller; have := hf.hi; have := hf.sp_eq; have := stkSp_le_top hn.2
       have := hr.1.1
       unfold argWindow at this hw1
-      simp only [FAct.sp] at h hw1
       omega
     · simp only [FAct.reserved, Bool.and_eq_true, decide_eq_true_eq] at h
       exact stk_frame_held hn hr hb hw _ List.mem_cons_self x h.1.1 h.1.2
         (fun a' _ _ _ _ _ he => by cases he; exact hw1)
     · have hf := hn.1
       simp only [fframeAct] at hf
-      have := hf.caller; have := hf.hi
+      have := hf.caller; have := hf.hi; have := hf.sp_eq
       obtain ⟨c, hc, hh⟩ := stackReserved_held (out := some (outWit FL a.sp)) (b := a.base) hn.2 hr.2 (by omega)
-        (fun w hw' => by cases hw'; exact outWit_le hr.1 (by have := hf.lo; omega)) h hw2
+        (fun w hw' => by cases hw'; exact outWit_le hr.1 hf.sp_eq (by have := hf.lo; have := hf.sp_eq; omega)) h hw2
       exact ⟨c, List.mem_cons_of_mem _ hc, hh⟩
 
 /-! ### The environment's allocations no call holds -/
@@ -169,10 +169,9 @@ theorem stackReserved_held :
 /-- A running activation's frame bytes are held by the first call. -/
 theorem run_frame_held {a : FAct} {stk : List FFrame} (hf : Fits FL a (stkSp FL stk)) (hn : Nested FL stk)
     {x : Nat} (h1 : a.sp ≤ x) (h2 : x < a.base) : ∃ c ∈ callsOf FL none a.base stk, c.Holds x := by
-  have := hf.caller; have := hf.hi; have := hf.lo
+  have := hf.caller; have := hf.hi; have := hf.sp_eq; have := hf.lo; have := hf.sp_eq
   obtain ⟨T, rest, he, hT, -⟩ := callsOf_head (out := none) hn (show a.base ≤ stkSp FL stk by omega)
   refine ⟨_, by rw [he]; exact List.mem_cons_self, ?_⟩
-  simp only [FAct.sp] at h1
   show FL.stackLo ≤ x ∧ x < T
   omega
 
@@ -180,7 +179,7 @@ theorem run_frame_held {a : FAct} {stk : List FFrame} (hf : Fits FL a (stkSp FL 
 held by the first call. -/
 theorem run_below_held {a : FAct} {stk : List FFrame} (hf : Fits FL a (stkSp FL stk)) (hn : Nested FL stk)
     {x : Nat} (h1 : FL.stackLo ≤ x) (h2 : x < a.base) : ∃ c ∈ callsOf FL none a.base stk, c.Holds x := by
-  have := hf.caller; have := hf.hi
+  have := hf.caller; have := hf.hi; have := hf.sp_eq
   obtain ⟨T, rest, he, hT, -⟩ := callsOf_head (out := none) hn (show a.base ≤ stkSp FL stk by omega)
   refine ⟨_, by rw [he]; exact List.mem_cons_self, ?_⟩
   show FL.stackLo ≤ x ∧ x < T
@@ -193,7 +192,7 @@ the covered bytes of the windows out. -/
 theorem accReserved_free {a : FAct} {stk : List FFrame} (hf : Fits FL a (stkSp FL stk)) (hn : Nested FL stk)
     (hr : PendRoom stk) {y : Nat} (hh : inHeap a.heap y = true)
     (hy : ∀ c ∈ callsOf FL none a.base stk, ¬ c.Holds y) : accReserved FL a stk y = false := by
-  have := hf.caller; have := hf.hi
+  have := hf.caller; have := hf.hi; have := hf.sp_eq
   unfold accReserved runReserved
   cases hra : a.reserved y
   · cases hs : stackReserved stk y
@@ -212,7 +211,7 @@ by the call waiting for it. -/
 theorem pend_frame_held {a : FAct} {stk : List FFrame} (hf : Fits FL a (stkSp FL stk)) (hn : Nested FL stk)
     {x : Nat} (h1 : a.sp ≤ x) (h2 : x < a.base) (hw : inWindow FL.top a.sp x = false) :
     ∃ c ∈ callsOf FL (some (outWit FL a.sp)) a.base stk, c.Holds x := by
-  have := hf.caller; have := hf.hi
+  have := hf.caller; have := hf.hi; have := hf.sp_eq
   obtain ⟨T, rest, he, hT, -⟩ := callsOf_head (out := some (outWit FL a.sp)) hn (show a.base ≤ stkSp FL stk by omega)
   refine ⟨_, by rw [he]; exact List.mem_cons_self, ?_⟩
   simp only [inWindow, Bool.and_eq_false_iff, decide_eq_false_iff_not] at hw
@@ -230,7 +229,7 @@ theorem envReserved_free {a : FAct} {dst : Option ATemp} {ret : Option Sty} {f :
     envReserved FL (.pending a dst ret f rest term :: stk) y = false := by
   have hf := hn.1
   simp only [fframeAct] at hf
-  have := hf.caller; have := hf.hi
+  have := hf.caller; have := hf.hi; have := hf.sp_eq
   unfold envReserved
   cases hs : stackReserved (.pending a dst ret f rest term :: stk) y
   · rfl
@@ -239,13 +238,13 @@ theorem envReserved_free {a : FAct} {dst : Option ATemp} {ret : Option Sty} {f :
       simp only [stackReserved, Bool.or_eq_true, decide_eq_true_eq] at hs
       rcases hs with (h | h) | h
       · simp only [inWindow, Bool.and_eq_false_iff, decide_eq_false_iff_not] at hw
-        have := hr.1.1; have := hf.lo; have := stkSp_le_top hn.2
-        unfold argWindow at *; simp only [FAct.sp] at *; omega
+        have := hr.1.1; have := hf.lo; have := hf.sp_eq; have := stkSp_le_top hn.2
+        unfold argWindow at *; omega
       · simp only [FAct.reserved, Bool.and_eq_true, decide_eq_true_eq] at h
         obtain ⟨c, hc, hh'⟩ := pend_frame_held hf hn.2 h.1.1 h.1.2 hw.1
         exact absurd hh' (hy c hc)
       · obtain ⟨c, hc, hh'⟩ := stackReserved_held (out := some (outWit FL a.sp)) (b := a.base) hn.2 hr.2 (by omega)
-          (fun w hw' => by cases hw'; exact outWit_le hr.1 (by have := hf.lo; omega)) h hw.2
+          (fun w hw' => by cases hw'; exact outWit_le hr.1 hf.sp_eq (by have := hf.lo; have := hf.sp_eq; omega)) h hw.2
         exact absurd hh' (hy c hc)
     · rfl
 

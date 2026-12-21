@@ -94,7 +94,7 @@ theorem take_sim {ta : TA} {fa fa' : FAct} {term : Term} {fstk : List FFrame} {f
     exact {
       reach := hreach
       rel := ⟨rfl, rfl, hM, hsr, ⟨ha.unit, ha.fn, ha.frame, hρ, ha.slots, ha.live, ha.liveNodup, ha.slotLive⟩, hst, hfi⟩
-      geo := ⟨⟨hgeo.1.base16, hgeo.1.lo, hgeo.1.caller, hgeo.1.hi⟩, hgeo.2⟩
+      geo := ⟨⟨hgeo.1.sp, hgeo.1.base16, hgeo.1.lo, hgeo.1.caller, hgeo.1.hi⟩, hgeo.2⟩
       own := hown
       fn := hfn
       code := ⟨⟨hcode.1.1, e.target, blk, lookup_mem hblk, List.suffix_refl _, rfl⟩, hcode.2⟩
@@ -400,7 +400,7 @@ theorem retInternal_goal {ta : TA} {fa : FAct} {r : Option AExpr} {c : FAct} {ds
           exact .inr (.inr ⟨ta, {
             reach := reach_step hI.reach hs
             rel := ⟨rfl, rfl, hM', hsr', actRel_setDst hac' hset hres _, hsk'', hfi'⟩
-            geo := ⟨⟨hgc.base16, hgc.lo, hgc.caller, hgc.hi⟩, hgn'⟩
+            geo := ⟨⟨hgc.sp, hgc.base16, hgc.lo, hgc.caller, hgc.hi⟩, hgn'⟩
             own := by show StackOwn _ _ _ ((a'.setDst dst val).live ++ _) _; rw [hl]; exact hown'
             fn := hfn'
             code := by

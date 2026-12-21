@@ -283,7 +283,7 @@ def selDiff (p q : BitVec 64) : Option (BitVec 64) :=
 /-- The flat `t3 := (t1 - t2) / t4` (`ptrDiffDyn`), with `t4 = 4`. -/
 def flatDiff (p q : BitVec 64) : Option (BitVec 64) :=
   let fa : Cfg.FAct := ⟨0, fn1 [] ret7, { size := 16, slotOff := fun _ => none }, 0x20000, 0x20000,
-    ((FTemps.zero.set (⟨1⟩ : Temp .ptr) p).set (⟨2⟩ : Temp .ptr) q).set (⟨4⟩ : Temp .size) 4, []⟩
+    ((FTemps.zero.set (⟨1⟩ : Temp .ptr) p).set (⟨2⟩ : Temp .ptr) q).set (⟨4⟩ : Temp .size) 4, [], 0x20000 - 16⟩
   (fa.instr selFL (fun _ => false) (fun _ => false) (fun _ => some 0)
     (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.temp ⟨4⟩))).map fun r => r.1.get (⟨3⟩ : Temp .offset)
 

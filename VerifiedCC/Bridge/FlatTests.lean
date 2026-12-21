@@ -378,13 +378,14 @@ theorem flt_ext_call_roundtrip : ∃ m, Star (flatLTS [unitC] FLC) (flatInit FLC
     (frameMem_refl _ _ _) (fun _ _ _ => rfl)) (.refl _)
 
 /-- The activation of `g` at frame base `0x20000`. -/
-def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, []⟩
+def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 16⟩
 
 /-- `g`'s activation with a 128-byte outgoing area below its slot and
 return address, as a frame of a function that calls out: the pending
 call's argument window `[0x1FF60, 0x1FFE8)` leaves the return address
 `0x1FFF8` reserved. -/
-def gActP : FAct := { gAct with fl := { size := 0x98, slotOff := fun s => if s = 0 then some 12 else none } }
+def gActP : FAct :=
+  { gAct with fl := { size := 0x98, slotOff := fun s => if s = 0 then some 12 else none }, sp := 0x20000 - 0x98 }
 
 /-- A conversion between the formats keeps a quiet NaN's payload as far
 as it fits, as `cvtss2sd` and `cvtsd2ss` do: `float` payload `0x123`
@@ -578,11 +579,11 @@ theorem callIn_decl_addr_bad :
   .envWrong ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inr (Or.inl ⟨m1, envResp_nil _ _ _ _, rfl⟩)⟩
 
 /-- `h`'s activation at frame base `0x20000`. -/
-def hAct : FAct := ⟨0, hFun, { size := 16, slotOff := fun _ => none }, 0x20000, 0x20000, FTemps.zero, []⟩
+def hAct : FAct := ⟨0, hFun, { size := 16, slotOff := fun _ => none }, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 16⟩
 
 /-- `h` calls `f`: `f`'s frame base is `frameBase` of `h`'s stack pointer. -/
 theorem internal_call_base : ∃ m', (flatLTS [unit1] FL1).step (.run hAct hBody hTerm [] m1)
-    none (.run ⟨0, fFun, frame32, 0x20000 - 16, 0x20000 - 16, FTemps.zero, []⟩ fBody fTerm
+    none (.run ⟨0, fFun, frame32, 0x20000 - 16, 0x20000 - 16, FTemps.zero, [], 0x20000 - 16 - 32⟩ fBody fTerm
       [.internal hAct (some ⟨.cint, ti 0⟩) [hCallE] hTerm] m') :=
   ⟨_, .call (.internal (gs := [unit1]) (FL := FL1) (a := hAct) (s := fSym) (fl := frame32) rfl rfl rfl rfl rfl
     (by decide) rfl rfl)⟩

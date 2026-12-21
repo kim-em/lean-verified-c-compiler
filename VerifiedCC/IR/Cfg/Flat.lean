@@ -94,9 +94,12 @@ open VerifiedCC.Bridge VerifiedCC.Bridge.Flat VerifiedCC.Sem
 /-- An activation of a function of unit `unit`: its frame layout, its
 frame base `base`, the environment's free-stack bound to give back
 when it returns there (`callerSp`: its wait state's bound when it
-called in, not the stack pointer of the call in), its temporaries, and the
+called in, not the stack pointer of the call in), its temporaries, the
 environment's live allocations (`heap`: the running activation's is
-current, a suspended one's is replaced when it resumes). -/
+current, a suspended one's is replaced when it resumes), and its current
+stack pointer `sp` (docs/design/VLA.md section 4.4), which calls,
+returns and the reserved bytes read. Every rule sets it to `base -
+fl.size` at entry and keeps it (`FAct.SpStatic`). -/
 structure FAct where
   unit : Nat
   fn : Func
@@ -105,9 +108,11 @@ structure FAct where
   callerSp : Nat
   temps : FTemps
   heap : Heap
+  sp : Nat
 
-/-- The stack pointer during the activation's body. -/
-def FAct.sp (a : FAct) : Nat := a.base - a.fl.size
+/-- The stack pointer is the static frame's floor (no dynamic
+reservation). -/
+def FAct.SpStatic (a : FAct) : Prop := a.sp = a.base - a.fl.size
 
 /-- The address of slot `s` in the frame with base `base`. -/
 def slotAddrAt (fl : FrameLayout) (base : Nat) (s : SlotId) : Option Nat := (fl.slotOff s).map (base - ·)
@@ -561,7 +566,7 @@ inductive FCallStep : FAct → Option ATemp → Callee → Sig → List AExpr �
       bindParams (slotAddrAt fl (frameBase a.sp)) m fn.params vs = some m' →
       fn.blocks.lookup fn.entry = some blk →
       FCallStep a dst f sig args rest term stk m none
-        (.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.zero, a.heap⟩ blk.body blk.term
+        (.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.zero, a.heap, frameBase a.sp - fl.size⟩ blk.body blk.term
           (.internal a dst rest term :: stk) m')
   | fault {a dst f sig args rest term stk m s u fn fl vs} :
       resolveCallee gs FL a f = some s → findDef gs s = some (u, fn) → fn.sig = sig →
@@ -701,7 +706,7 @@ inductive FStep : FState → Option C.Event → FState → Prop
       FL.frame (symOfRef u fn.name) = some fl → FL.stackLo + fl.size ≤ sp' →
       bindParams (slotAddrAt fl sp') m₁ fn.params vs = some m' → fn.blocks.lookup fn.entry = some blk →
       FStep (.wait stk m sp h) (some (.callIn f args ops FL.stackLo sp'))
-        (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter h ops)⟩ blk.body blk.term stk m')
+        (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter h ops), sp' - fl.size⟩ blk.body blk.term stk m')
   /-- The environment calls in with too little stack for the callee's frame. -/
   | callInFault {stk m sp h sp' f args ops u fn m₁ vs fl} : NotInternal stk →
       findByAddr gs FL f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →
