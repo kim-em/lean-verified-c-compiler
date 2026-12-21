@@ -706,9 +706,28 @@ byte, in this order:
    the designated member never supply a witness. A one-byte write through
    `(unsigned char *)&u.x` for `union { const int x; int y; } u` is
    therefore undefined (N7), though the touch is `repr`.
-Case 1 restricts 3c's witnesses and 3d's candidates to the designated
-object, which is one of them, so it is never more defined than they are;
-where it is less defined, the case is N7 or N8.
+Case 1 is bounded in both directions. It restricts 3c's witnesses and
+3d's candidates to the designated object, which is one of them, so it is
+never more defined than they are. It is never less defined than C17: it
+applies only to declared designations, so the object is one *defined*
+with its type (6.7.3p6 speaks of objects defined with a qualified type;
+untyped and `malloc`ed storage keeps the fallback), and each case it
+refuses is undefined by the clause below. Every refusal it adds over 3c
+and 3d is in N7 or N8.
+
+| Refused by case 1 | Example | C17 |
+|---|---|---|
+| a store (assignment, `++`, `--`, compound assignment, bit-field store) whose written bits lie in a declared scalar whose inherited qualifiers include `const` | `*(int *)&u.x = 1` for `union { const int x; int y; } u` | 6.7.3p6, first sentence: modifying an object defined with a const-qualified type through a non-const lvalue; a member of a `const` object is part of that object (6.5.2.3p3 gives the member the qualification) |
+| a character store into a byte of such a scalar | `*(unsigned char *)&u.x = 0` | 6.7.3p6, first sentence (the `unsigned char` lvalue is not const-qualified; 6.5p7 permits the access type, not the modification) |
+| a nonempty library copy or fill (`memcpy`, `memmove`, `memset`, and their builtins) writing a byte of such a scalar | `memcpy((void *)&u.x, &v, sizeof u.x)` | 6.7.3p6, first sentence, through the copy's character accesses (7.24.2.1p2, 7.24.6.1p2); 7.1.4p1 |
+| a write to a byte under a declared designated aggregate, where every leaf of that aggregate holding the written bit is `const` | `memcpy((void *)&s.in, src, n)` for a member `const struct { int a, b; } in` | 6.7.3p6, first sentence: every object the byte belongs to within the designated aggregate is defined const, so the write modifies one |
+| an access through a non-volatile lvalue (a load, a store, a character access, a library copy's accesses) to a byte of a declared scalar whose inherited qualifiers include `volatile` | `int *p = (int *)&u.v; *p` | 6.7.3p6, second sentence: referring to an object defined with a volatile-qualified type through a non-volatile lvalue |
+| such an access to a byte under a declared designated aggregate, where every leaf of that aggregate holding it is volatile (3d's `VolAggAt`, restricted to the aggregate) | a non-volatile copy out of `(void *)&s.regs`, a member `volatile struct { int a, b; } regs` | 6.7.3p6, second sentence |
+
+Case 1 refuses nothing else: reads of `const` objects, volatile lvalues
+referring to non-volatile objects, a zero-length copy (c17-7, ruling R3),
+and the bytes outside the designated object (case 2) are judged as
+today.
 
 2. **Every other byte**, including the bytes of a copy that extend past
    the designated object into an adjacent member, and every byte of an
