@@ -396,12 +396,25 @@ check("classify: unsupported types nested or qualified, aligned arrays, volatile
       # (each the restricted type's alone, not the catch-all's unclassified).
       and [gen.classify_all("slice.conv", "a conversion between different pointer types from '" + f_ + "' to '" + t_
                             + "' is outside the slice (only between pointer types of the slice, 'void *' included)", rules)
-           for f_, t_ in (("pointer to volatile unsigned int", "pointer to void"),
+           for f_, t_ in (("pointer to volatile a structure or union type", "pointer to void"),
+                          ("pointer to volatile unsigned int", "pointer to void"),
+                          ("pointer to volatile unsigned int", "pointer to unsigned int"),
                           ("pointer to pointer to volatile unsigned int", "pointer to void"),
                           ("pointer to volatile a structure or union type", "pointer to a structure or union type"),
+                          ("pointer to volatile unsigned short", "pointer to char"),
+                          ("pointer to volatile unsigned int", "pointer to char"),
+                          ("pointer to volatile unsigned short", "pointer to unsigned char"),
+                          ("pointer to volatile unsigned int", "pointer to unsigned char"),
+                          ("pointer to volatile unsigned short", "pointer to unsigned int"),
                           ("pointer to const pointer to a function type", "pointer to void"),
+                          ("pointer to pointer to a function type", "pointer to void"),
                           ("pointer to pointer to a function type", "pointer to pointer to void"))] \
-          == [["volatile"]] * 3 + [["fn-ptr"]] * 2
+          == [["volatile"]] * 10 + [["fn-ptr"]] * 3
+      # Neither is `alone`: another restricted type adds its unblocker.
+      and [gen.classify_all("slice.conv", "a conversion between different pointer types from '" + f_
+                            + "' to 'pointer to void' is outside the slice", rules)
+           for f_ in ("pointer to volatile _Atomic int", "pointer to _Atomic pointer to a function type")] \
+          == [["volatile", "atomics"], ["fn-ptr", "atomics"]]
       and gen.classify("slice.init", "a string initialiser of a destination of type 'array of volatile char' is "
                        "outside the slice (a volatile array, or one inside a volatile object)", rules) == "volatile"
       and gen.classify("unsupported.long-double", "long double _Complex values are not supported",
