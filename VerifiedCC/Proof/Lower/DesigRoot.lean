@@ -124,4 +124,98 @@ theorem ptrObj_root {X : Ctx} : ∀ (p : Ast.Expr) {acc : Option Int} {pd : Opti
     all_goals simp [ptrObj] at h
 end
 
+/-! ### The volatility a designation inherits from its root -/
+
+/-- `hasVolatile` is the volatility the innermost elements get. -/
+theorem hasVolatile_arrayQuals : ∀ t : QualType, hasVolatile t = (arrayQuals t).volatile
+  | ⟨.array e _, q, _⟩ => by
+    simp only [hasVolatile, arrayQuals, Quals.union, hasVolatile_arrayQuals e, Bool.or_comm]
+  | ⟨.void, _, _⟩ | ⟨.int _, _, _⟩ | ⟨.enum _, _, _⟩ | ⟨.float _, _, _⟩ | ⟨.complex _, _, _⟩
+  | ⟨.pointer _, _, _⟩ | ⟨.function _, _, _⟩ | ⟨.composite _, _, _⟩ | ⟨.atomic .., _, _⟩ | ⟨.nullptr, _, _⟩ => by
+    simp [hasVolatile, arrayQuals]
+
+/-- The declared type of the root variable `r`, as `namedObj` reads it. -/
+def rootTy (X : Ctx) : VarRef → Option QualType
+  | .local x => (X.act.localVar x).map (·.type)
+  | .global s _ =>
+    match X.L.units[X.act.unit]? with
+    | some P => (P.globals.toList.find? (·.symbol == s)).map (·.type)
+    | none => none
+
+/-- **What a designation inherits from a root of type `T`**: it is
+`volatile` when its own type is, and when `T` has a volatile part, it
+is `volatile` or its innermost elements are. -/
+def NInv (T : QualType) (o : QualType × Bool × Bool × (Nat → Option (Nat × Option Nat))) : Prop :=
+  (o.1.quals.volatile = true → o.2.1 = true) ∧ (hasVolatile T = true → o.2.1 = true ∨ (arrayQuals o.1).volatile = true)
+
+theorem NInv.member {T t : QualType} {v p : Bool} {l l'} (mt : QualType) (hc : ∃ c, t.ty = .composite c)
+    (h : NInv T (t, v, p, l)) : NInv T (mt, v || mt.quals.volatile, p, l') := by
+  obtain ⟨c, hc⟩ := hc
+  obtain ⟨h1, h2⟩ := h
+  dsimp only at h1 h2 ⊢
+  refine ⟨fun hm => by simp [hm], fun hv => ?_⟩
+  rcases h2 hv with h3 | h3
+  · simp [h3]
+  · rcases t with ⟨ty, q, w⟩
+    simp only [QualType.ty] at hc; subst hc
+    simp only [arrayQuals] at h3
+    simp [h1 h3]
+
+theorem NInv.sub {T : QualType} {X : Ctx} {i : Option Nat} {o o'} (h : NInv T o)
+    (hs : subscriptObj X i (some o) = some o') : NInv T o' := by
+  obtain ⟨⟨ty, q, w⟩, v, p, l⟩ := o
+  obtain ⟨h1, h2⟩ := h
+  dsimp only at h1 h2
+  cases ty with
+  | array el len =>
+    simp only [subscriptObj] at hs
+    split at hs
+    · cases hs
+    · cases hs
+      refine ⟨fun hm => by simp [hm], fun hv => ?_⟩
+      dsimp only
+      rcases h2 hv with h3 | h3
+      · simp [h3]
+      · simp only [arrayQuals, Quals.union, Bool.or_eq_true] at h3
+        rcases h3 with h3 | h3
+        · exact .inr h3
+        · simp [h1 h3]
+  | _ => simp [subscriptObj] at hs
+
+theorem NInv.wrap {T t : QualType} {v p : Bool} {l} (h : NInv T (t, v, p, l)) :
+    NInv T (.mk (.array t (.fixed 1)) {} none, v, p, l) :=
+  ⟨fun hm => absurd hm Bool.false_ne_true, fun hv => by
+    rcases h.2 hv with h1 | h1
+    · exact .inl h1
+    · exact .inr (by simp [arrayQuals, Quals.union, h1])⟩
+
+theorem NInv.fms {T : QualType} {X : Ctx} {dst : QualType} :
+    ∀ (f : Nat) {o o'}, NInv T o → o' ∈ firstMemberObjs X dst f o → NInv T o'
+  | 0, ⟨t, v, p, l⟩, o', h, hm => by
+    unfold firstMemberObjs at hm
+    split at hm
+    · simp only [List.mem_singleton] at hm; subst hm; exact h
+    · simp at hm
+  | f + 1, ⟨t, v, p, l⟩, o', h, hm => by
+    unfold firstMemberObjs at hm
+    split at hm
+    · simp only [List.mem_singleton] at hm; subst hm; exact h
+    · cases ht : t.ty with
+      | composite c =>
+        simp only [ht] at hm
+        split at hm
+        · simp only [List.mem_flatMap, List.mem_filter] at hm
+          obtain ⟨mb, -, hm⟩ := hm
+          exact NInv.fms f (NInv.member mb.type ⟨c, ht⟩ h) hm
+        · simp at hm
+      | _ => simp [ht] at hm
+
+theorem NInv.fm {T : QualType} {X : Ctx} {dst : QualType} {f : Nat} {o o'} (h : NInv T o)
+    (hs : firstMemberObj X dst f (some o) = some o') : NInv T o' := by
+  simp only [firstMemberObj] at hs
+  split at hs
+  · obtain ⟨tl, htl⟩ := List.head?_eq_some_iff.1 hs
+    exact NInv.fms f h (by rw [htl]; exact List.mem_cons_self ..)
+  · cases hs
+
 end VerifiedCC.Proof.Lower
