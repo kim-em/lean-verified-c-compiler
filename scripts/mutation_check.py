@@ -22627,10 +22627,6 @@ MUTATIONS += [
          test=(LOWER_TESTS, "typed_callArity_per_class")),
 ]
 
-if __name__ == "__main__":
-    install_stop_handlers()
-    sys.exit(exit_status(main, sys.argv[1:]))
-
 VOLBITS_TESTS = "VerifiedCC/C/SemTestsVolBits.lean"
 VOLBITS_ASM = "VerifiedCC/C/SemTestsVolBitsAsm.lean"
 
@@ -22675,3 +22671,7 @@ MUTATIONS += [
                  'm₂.blocks b = some blk → True →\n')],
          test=(VOLBITS_ASM, "asm_ret_union_defined")),
 ]
+
+if __name__ == "__main__":
+    install_stop_handlers()
+    sys.exit(exit_status(main, sys.argv[1:]))
