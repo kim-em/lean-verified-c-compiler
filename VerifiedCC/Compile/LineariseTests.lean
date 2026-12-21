@@ -317,11 +317,13 @@ theorem oneSite_reuse :
 
 def xp : Temp .ptr := ⟨5⟩
 
-/-- An `alloca` while a dynamic slot is live is refused; after its free,
-accepted. -/
+/-- An `alloca` while a dynamic slot is live is refused; before its
+allocation or after its free, accepted; and an `alloca` in a function
+with no dynamic slot is checked and accepted. -/
 theorem dynScoped_alloca :
     ¬ (dynFn (.seq A (.seq (.alloca xp n4) (.seq F (.ret none))))).DynScoped ∧
       (dynFn (.seq A (.seq F (.seq (.alloca xp n4) (.ret none))))).DynScoped ∧
+      (dynFn (.seq (.alloca xp n4) (.seq A (.seq F (.ret none))))).DynScoped ∧
       (fnOf (.seq (.alloca xp n4) (.ret none))).check = true ∧
       (fnOf (.seq (.alloca xp n4) (.ret none))).DynScoped := by
   decide
@@ -419,6 +421,16 @@ theorem dynScoped_exit_depth :
       ¬ (dynFn (.block (.seq A (.seq (.scope [0] (.exit 0)) F)))).DynScoped := by
   decide
 
+/-- Jumps that keep the live 9, with `[9]` at both ends: a bare `goto`
+(`A; goto L; L: F; return`), a bare `exit 0` out of a `block` (`A; block
+{ exit 0 }; F`), and a wrapped one leaving slot 8 only (`A; block {
+dynAlloc 8; dynExit [8] (exit 0); dynFree [8] }; F`). -/
+theorem dynScoped_jump_live :
+    (dynFn (.seq A (.seq (.goto 0 []) (.label 0 (.seq F (.ret none)))))).DynScoped ∧
+      (dynFn (.seq A (.seq (.block (.exit 0)) F))).DynScoped ∧
+      (dynFn (.seq A (.seq (.block (.seq (.dynAlloc 8 n4) (.seq (.dynExit [8] (.exit 0)) (.dynFree [8])))) F))).DynScoped := by
+  decide
+
 /-- `switch c { case 0: A; switch c { case 0: ; case 1: ; } F }`: the
 inner `case`s (stack `[9]`) are the inner `switch`'s dispatch targets,
 not the outer's (stack `[]`); accepted. -/
@@ -477,8 +489,38 @@ theorem lin_dynExit_enter :
 theorem lin_dynExit_ret : (lineariseFunc retFn).blocks = [(0, blk [.dynAlloc 9 n4] (.ret (some ⟨_, .temp x0⟩) [9]))] :=
   rfl
 
--- The five are checked `Lc` functions, and `Cfg.checkFunc` accepts
--- their linearisations.
-#guard [insFn, exitFn, gotoFn, enterFn, retFn].all fun f => f.check && Cfg.checkFunc (lineariseFunc f)
+/-- `A; dynExit [9] (return)`: the void return's `first` is `[9]`. -/
+def voidFn : Lc.Func := dynFn (.seq A (.dynExit [9] (.ret none)))
+
+theorem lin_dynExit_void : (lineariseFunc voidFn).blocks = [(0, blk [.dynAlloc 9 n4] (.ret none [9]))] := rfl
+
+/-- Two dynamic operands, innermost first: `dynAlloc 8; A; dynFree [9, 8];
+return` frees `[9, 8]`; `block { { slot 0: dynAlloc 8; A; dynExit [9, 8]
+(exit 0); dynFree [9, 8] } } return` frees `[9, 8, 0]`; and `dynAlloc 8;
+A; dynExit [9, 8] (return x0)` returns with `first` `[9, 8]`. -/
+def free2Fn : Lc.Func := dynFn (.seq (.dynAlloc 8 n4) (.seq A (.seq (.dynFree [9, 8]) (.ret none))))
+def exit2Fn : Lc.Func :=
+  dynFn (.seq (.block (.scope [0] (.seq (.dynAlloc 8 n4) (.seq A (.seq (.dynExit [9, 8] (.exit 0)) (.dynFree [9, 8]))))))
+    (.ret none))
+def ret2Fn : Lc.Func :=
+  { dynFn (.seq (.dynAlloc 8 n4) (.seq A (.dynExit [9, 8] (.ret (some ⟨_, .temp x0⟩))))) with
+    sig := { params := [], ret := some .cint } }
+
+theorem lin_dyn_two :
+    (lineariseFunc free2Fn).blocks = [(0, blk [.dynAlloc 8 n4, .dynAlloc 9 n4, .free [9, 8]] (.ret none []))] ∧
+    (lineariseFunc exit2Fn).blocks =
+      [(0, blk [] (.ret none [])), (1, blk [.alloc [0], .dynAlloc 8 n4, .dynAlloc 9 n4, .free [9, 8, 0]] (.jump ⟨0, []⟩))] ∧
+    (lineariseFunc ret2Fn).blocks = [(0, blk [.dynAlloc 8 n4, .dynAlloc 9 n4] (.ret (some ⟨_, .temp x0⟩) [9, 8]))] :=
+  ⟨rfl, rfl, rfl⟩
+
+/-- A read-only dynamic slot keeps its declaration: the linearised
+function's `dyns` is the source's, `writable` included. -/
+def roFn : Lc.Func := { fnOf (.seq A (.seq F (.ret none))) with dyns := [⟨8, true⟩, ⟨9, false⟩] }
+
+theorem lin_dyns_header : (lineariseFunc roFn).dyns = [⟨8, true⟩, ⟨9, false⟩] := rfl
+
+-- These are checked `Lc` functions, and `Cfg.checkFunc` accepts their
+-- linearisations.
+#guard [insFn, exitFn, gotoFn, enterFn, retFn, voidFn, free2Fn, exit2Fn, ret2Fn, roFn].all fun f => f.check && Cfg.checkFunc (lineariseFunc f)
 
 end VerifiedCC.Compile.LineariseTests
