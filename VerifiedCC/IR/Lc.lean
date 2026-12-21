@@ -207,13 +207,12 @@ def Stmt.cands (sw : Bool) : Stmt → List (List PathFrame × Stmt)
   | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => []
 
 /-- The statement has no jump and no label (`switch`, `goto` and the
-labels), and no dynamic statement of milestone 9. -/
+labels). -/
 def Stmt.jumpFree : Stmt → Bool
-  | .skip | .instr _ | .exit _ | .ret _ | .trap => true
+  | .skip | .instr _ | .exit _ | .ret _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => true
   | .seq a b | .ite _ a b => Stmt.jumpFree a && Stmt.jumpFree b
-  | .block b | .loop b | .scope _ b => Stmt.jumpFree b
+  | .block b | .loop b | .scope _ b | .dynExit _ b => Stmt.jumpFree b
   | .label .. | .case .. | .dflt .. | .goto .. | .switch .. => false
-  | .dynAlloc .. | .dynFree _ | .alloca .. | .dynExit .. => false
 
 /-- The label of a labelled statement. -/
 def Stmt.labelId : Stmt → Option Nat
