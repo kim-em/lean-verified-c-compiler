@@ -25,5 +25,8 @@ long tag_t(void) { return t_obj.tag; }
    6.5.2.2p9). */
 int unit_twice(int x);
 F held = unit_twice;
+/* The same, written by a foreign call after startup. */
+F late;
+void set_late(void) { late = unit_twice; }
 /* A call through the union's member, as stored by the unit. */
 int call_u(int x) { return u_obj.cb(x); }

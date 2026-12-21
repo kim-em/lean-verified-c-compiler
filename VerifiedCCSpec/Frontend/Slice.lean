@@ -2023,9 +2023,9 @@ violation whatever the value, 6.5.2.2p2, 6.5.16.1p1), and stays
 outside the slice after fn-ptr F3b; a copy of a function pointer
 object's bytes passes `&fp`, which designates that object. -/
 def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
-  | .mk (.conv .pointerToPointer e _ _) ty _ _, fl =>
+  | .mk (.conv .pointerToPointer e cast _) ty _ _, fl =>
     if (QualType.slice? e.ty).any Ty.isFnPtr || CType.isFnPtr e.ty.ty then
-      reject "slice.conv" loc s!"a __builtin_memcpy operand converted from a pointer to a function to '{QualType.show ty}' (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; the argument's implicit conversion violates a constraint whatever the value, 6.5.2.2p2, 6.5.16.1p1; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the slice; to copy the pointer itself, pass its address ('&fp')"
+      reject "slice.conv" loc s!"a __builtin_memcpy operand converted from a pointer to a function to '{QualType.show ty}' (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4{if cast then "" else "; the argument's implicit conversion violates a constraint whatever the value, 6.5.2.2p2, 6.5.16.1p1"}; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the slice; to copy the pointer itself, pass its address ('&fp')"
     else if isVoidPtrTy ty then checkExpr e (floats := fl) else
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
@@ -3177,17 +3177,12 @@ def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
   checkObjTy v.loc what v.type floats ++ checkAlign v.loc what v.type v.align floats
 
 /-- A function's symbol attributes (`checkAttrs`), and an `__asm__` label
-that renames a GNU builtin or gives a function a builtin's reserved name
-(C17 7.1.3p1): GCC ignores a label on a builtin and binds the builtin
-(`int __builtin_abs(int) __asm__("not_abs");` calls and takes `abs`),
-where the slice's designator and call follow the label, so the two
-bindings differ (fn-ptr F3a's twenty-first review). -/
+that gives a function a GNU builtin's reserved name (C17 7.1.3p1)
+(fn-ptr F3a's twenty-first review). A builtin's own declaration,
+renamed or not, is refused by `checkStaticDecl`. -/
 def checkFnAttrs (f : FunctionDecl) (what : String) : Result :=
   checkAttrs f.loc what f.attrs ++
-  (if f.name != f.symbol && f.name.startsWith "__builtin_" then
-    reject "slice.builtin" f.loc
-      s!"{what}, a GNU builtin, has the __asm__ label '{f.symbol}', which GCC ignores, binding the builtin; outside the slice"
-   else if f.name != f.symbol && f.symbol.startsWith "__builtin_" then
+  (if f.name != f.symbol && f.symbol.startsWith "__builtin_" then
     reject "slice.builtin" f.loc
       s!"{what} has the __asm__ label '{f.symbol}', a GNU builtin's reserved name (C17 7.1.3p1), outside the slice"
    else ok)
@@ -3256,11 +3251,22 @@ with it. A used function without a body whose linkage is not external is
 rejected the same way, whatever its `definition` field says: a function
 has internal or external linkage (C17 6.2.2p3, p5), so the frontend never
 gives one with no linkage, but the AST admits it, and its symbol would be
-internal (`Lower.refOf`) with no definition to call. -/
+internal (`Lower.refOf`) with no definition to call.
+
+Every function is checked here, used or not, so this also refuses an
+explicit declaration of a GNU builtin (a reserved name, C17 7.1.3p1):
+the frontend can fold a static initialiser's comparison of its address
+(`(__builtin_abs == abs) ? yes : no`) as of a function distinct from the
+library one, where GCC binds the two to one function (6.5.9p6), and the
+folded condition leaves the slice nothing to see (fn-ptr F3a's
+twenty-second review). -/
 def checkStaticDecl (used : List String) (f : FunctionDecl) : Result :=
   if f.linkage != .external && f.body.isNone && used.contains f.symbol then
     reject "slice.static" f.loc
       s!"the function '{f.name}' is declared static and never defined (C17 6.9p3), outside the slice"
+  else if f.name.startsWith "__builtin_" then
+    reject "slice.builtin" f.loc
+      s!"an explicit declaration of '{f.name}', a GNU builtin's reserved name (C17 7.1.3p1), is outside the slice (GCC may bind it to a library function, which the frontend's folding does not follow; call builtins undeclared)"
   else ok
 
 /-! ## Structures and unions
