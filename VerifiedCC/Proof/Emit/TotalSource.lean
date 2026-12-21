@@ -233,7 +233,7 @@ def CallKey (P : Ast.Program) (S : List String) (f : SymRef) (sig : Sig) : Prop 
   ∃ s ln d fty args, f = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
     P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
     Frontend.Slice.CallDefOK d fty args ∧
-      sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) true = some { sig with vaTys := [] } ∧
+      sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
     Frontend.Typed.callArity fty args = true ∧ Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true = true
 
 /-- A call is direct, of a callee and signature `CallKey` takes. -/
@@ -637,7 +637,7 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInst
     · exact hpre x hx
     · rw [List.mem_singleton] at hx; subst hx
       simp only [IR.Instr.sigOk, Bool.and_eq_true, beq_iff_eq] at hok
-      refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, cargs, { sig with vaTys := [] }, rfl, hl, hu, hd, hc, hpr,
+      refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, cargs, { sig with vaTys := [], va := false }, rfl, hl, hu, hd, hc, hpr,
         hsig, har, ?_, ?_,
         ?_, ?_, ?_⟩
       · rw [selArgs_w, ← hok.1, List.map_map]; rfl

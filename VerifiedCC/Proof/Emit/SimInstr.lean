@@ -76,7 +76,7 @@ theorem map_fst_zipIdx_pair {α : Type} (g : Nat → Nat) : ∀ (l : List α) (n
 
 theorem saves_fst (f : Mx.Func) (al : Assignment) : (Frame.ofFunc f al).saves.map Prod.fst = usedSaved f al := by
   simp only [Frame.ofFunc]
-  exact map_fst_zipIdx_pair (fun i => roundUp (layoutSlots 8 f.slots).snd 8 + 8 * (i + 1)) (usedSaved f al) 0
+  exact map_fst_zipIdx_pair (fun i => roundUp (vaEnd f (layoutSlots 8 f.slots).snd) 8 + 8 * (i + 1)) (usedSaved f al) 0
 
 theorem usedSaved_nodup (f : Mx.Func) (al : Assignment) : (usedSaved f al).Nodup :=
   (show allocatable.Nodup by decide).sublist (List.filter_sublist)

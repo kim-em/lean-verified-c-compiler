@@ -66,15 +66,52 @@ def namedArgs {α : Type} (va : Option (Nat × Nat × Nat)) (n : Nat) (vs : List
 
 @[simp] theorem namedArgs_none {α : Type} (n : Nat) (vs : List α) : namedArgs none n vs = vs := rfl
 
+/-- The psABI class an argument of IR type `t` is passed in, as the flat
+semantics and `Mx` lay a variadic argument out (varargs-defs 1a-ii): SSE
+for a floating type, otherwise one INTEGER eightbyte (every IR integer
+type and the pointer type are at most 8 bytes). -/
+def vaClassOfSty (t : Sty) : VaClass := if t.isFlt then .sse else .int 1
+
+/-- The chunk `ch` stores a value of IR type `t` as its `t.width / 8`
+little-endian bytes: an integer chunk of the type's size (`_Bool`'s of
+one byte), a pointer's (to a function's too), or the float's own. -/
+def VaChunkFits : C.Chunk → Sty → Prop
+  | .int n _, .int w _ => n = w.bytes
+  | .bool, .int w _ => w.bytes = 1
+  | .ptr, .ptr | .fnPtr, .ptr => True
+  | .flt f, .flt f' => f = f'
+  | _, _ => False
+
+/-- **A trailing argument's C type fits the IR type it is passed at**
+(varargs-defs 1a-ii): where C lays it out (`C.vaClass` and `C.chunkOf`
+both defined), its class is the one the flat semantics gives the IR type
+(`vaClassOfSty`) and its chunk stores the IR type's bytes
+(`VaChunkFits`). -/
+def VaTyFits (c : CType) (t : Sty) : Prop :=
+  ∀ k ch, vaClass LeanCFrontend.Target.x86_64_linux c = some k →
+    chunkOf LeanCFrontend.Target.x86_64_linux c = some ch → k = vaClassOfSty t ∧ VaChunkFits ch t
+
+/-- `VaTyFits` pointwise: the trailing arguments' C types against the
+trailing parameters' IR types, as many of each. -/
+inductive VaTysFit : List CType → List Sty → Prop
+  | nil : VaTysFit [] []
+  | cons {c t cs ts} : VaTyFits c t → VaTysFit cs ts → VaTysFit (c :: cs) (t :: ts)
+
 /-- **A call's signature fits the function it enters.** For a function
 that is not variadic, the call has its signature (`sig = fsig`, as
 before); for a variadic one, the call's starts with the function's
 parameters and their marks and has its result (as `Lc.DeclSigOK` for a
-variadic declaration). -/
+variadic declaration), and its trailing arguments' C types
+(`Sig.vaTys`) are the trailing parameters', one each, at the IR types
+they are passed at (`VaTysFit`, varargs-defs 1a-ii): so the entry lays
+out the values the call passes, as the flat semantics lays out their
+bits. A call through a prototype with another number of named parameters
+does not fit (C17 6.5.2.2p9 with 6.7.6.3p15 makes it undefined). -/
 def SigFits (va : Option (Nat × Nat × Nat)) (fsig sig : Sig) : Prop :=
   if va.isSome then
     fsig.params <+: sig.params ∧ fsig.ret = sig.ret ∧
-      fsig.fnParams = sig.fnParams.take fsig.params.length ∧ fsig.fnRet = sig.fnRet
+      fsig.fnParams = sig.fnParams.take fsig.params.length ∧ fsig.fnRet = sig.fnRet ∧
+      VaTysFit sig.vaTys (sig.params.drop fsig.params.length)
   else fsig = sig
 
 @[simp] theorem sigFits_none (fsig sig : Sig) : SigFits none fsig sig ↔ fsig = sig := by
@@ -88,8 +125,13 @@ theorem SigFits.ret {va : Option (Nat × Nat × Nat)} {fsig sig : Sig} (h : SigF
 theorem SigFits.fnRet {va : Option (Nat × Nat × Nat)} {fsig sig : Sig} (h : SigFits va fsig sig) :
     fsig.fnRet = sig.fnRet := by
   unfold SigFits at h; split at h
-  · exact h.2.2.2
+  · exact h.2.2.2.1
   · rw [h]
+
+/-- A variadic entry's trailing types are the trailing parameters'. -/
+theorem SigFits.vaTys {va : Option (Nat × Nat × Nat)} {fsig sig : Sig} (h : SigFits va fsig sig)
+    (hv : va.isSome = true) : VaTysFit sig.vaTys (sig.params.drop fsig.params.length) := by
+  unfold SigFits at h; simp only [hv, ↓reduceIte] at h; exact h.2.2.2.2
 
 theorem SigFits.params {va : Option (Nat × Nat × Nat)} {fsig sig : Sig} (h : SigFits va fsig sig) :
     fsig.params <+: sig.params := by

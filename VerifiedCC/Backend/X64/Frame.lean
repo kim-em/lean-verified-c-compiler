@@ -28,6 +28,7 @@ lies at `B - o`, which is `rsp + (size - o)` during the body:
 [B - 8, B)                 the return address
 [B - 16, B - 8)            the canary, in a protected function's frame only
 slots                      each at a multiple of its alignment (at most 16), in order
+register save area         a variadic function's only: 176 bytes at a multiple of 16 (`vaEnd`)
 saved registers            8 bytes each: the callee-saved registers the assignment uses
 spill slots                8 bytes each, spill slot k at spillBase + 8 (k + 1)
 edge buffer                8 bytes each: the parallel moves of block arguments
@@ -208,12 +209,15 @@ arguments, of any function and of any classes (an allocation condition
 counting all arguments, conservative: a call of eight `double`s and an
 `int` passes everything in registers), whose INTEGER arguments past the
 sixth go in the area, where the callee reads its INTEGER parameters
-past the sixth (`prologue`). -/
+past the sixth (`prologue`), or it has a direct call through a
+variadic prototype (`Mx.Func.callsVa`, varargs-defs 1a-ii): a variadic
+callee of the units has its overflow area at the caller's stack pointer,
+in the area. -/
 def callsOut (f : Mx.Func) : Bool :=
-  f.blocks.any fun (_, b) => b.body.any fun
+  (f.blocks.any fun (_, b) => b.body.any fun
     | .call g args _ => (!g.internal && g != f.name) || decide (6 < args.length)
     | .callInd _ _ _ => true
-    | _ => false
+    | _ => false) || f.callsVa
 
 /-- The function's outgoing argument area: `outArea` bytes if
 `callsOut` (a call that may leave the units, or any call passing more
@@ -252,23 +256,35 @@ structure Frame where
   /-- The canary's offset below the frame base, in a protected frame:
   it occupies `[B - 16, B - 8)`. -/
   canary : Option Nat
+  /-- A variadic function's register save area's offset below the frame
+  base (`vaEnd`): it occupies `[B - r, B - r + 176)`, where the prologue
+  spills `%rdi`-`%r9` and `%xmm0`-`%xmm7`; `none` for any other function. -/
+  va : Option Nat := none
+
+/-- The end, below the frame base, of the slots ending at `cur` and of a
+variadic function's register save area after them (varargs-defs 1a-ii:
+`C.vaRegSaveSize` bytes, its offset `vaEnd f cur` a multiple of 16, so
+that the prologue's `movaps` spills are aligned); `cur` for a function
+that is not variadic. -/
+def vaEnd (f : Mx.Func) (cur : Nat) : Nat :=
+  if f.va.isSome then roundUp (cur + C.vaRegSaveSize) 16 else cur
 
 /-- The frame of `f` under `a`, protected (with the canary) if `prot`. -/
 def Frame.ofFunc (f : Mx.Func) (a : Assignment) (prot : Bool := false) : Frame :=
   let (slots, cur) := layoutSlots (slotStart prot) f.slots
   let sv := usedSaved f a
-  let saveBase := roundUp cur 8
+  let saveBase := roundUp (vaEnd f cur) 8
   let saves := sv.zipIdx.map fun (r, i) => (r, saveBase + 8 * (i + 1))
   let spillBase := saveBase + 8 * sv.length
   let spills := spillCount f a
   let edgeBase := spillBase + 8 * spills
   { size := roundUp (edgeBase + 8 * edgeCount f + outAreaOf f) 16, slots, saves, spillBase, spills, edgeBase,
-    canary := if prot then some 16 else none }
+    canary := if prot then some 16 else none, va := if f.va.isSome then some (vaEnd f cur) else none }
 
 /-- The frame layout the flat semantics sees (`Bridge.FrameLayout`). -/
 def frameOf (f : Mx.Func) (a : Assignment) : Bridge.FrameLayout :=
   let fr := Frame.ofFunc f a
-  { size := fr.size, slotOff := fun s => fr.slots.lookup s, outArea := outAreaOf f }
+  { size := fr.size, slotOff := fun s => fr.slots.lookup s, outArea := outAreaOf f, vaOff := fr.va }
 
 /-- The `rsp`-relative offset of an object at offset `o` below the frame base. -/
 def Frame.rspOff (fr : Frame) (o : Nat) : Nat := fr.size - o

@@ -115,7 +115,13 @@ past the canary, at 16, in a protected frame). -/
 theorem slotStart_ge (p : Bool) : 8 ≤ slotStart p := by cases p <;> decide
 
 /-- The end of the slot area, rounded to 8: the save area starts here. -/
-def Frame.saveBase (f : Mx.Func) (p : Bool := false) : Nat := roundUp (layoutSlots (slotStart p) f.slots).2 8
+def Frame.saveBase (f : Mx.Func) (p : Bool := false) : Nat := roundUp (vaEnd f (layoutSlots (slotStart p) f.slots).2) 8
+
+/-- The register save area ends at or past the slots. -/
+theorem le_vaEnd (f : Mx.Func) (cur : Nat) : cur ≤ vaEnd f cur := by
+  unfold vaEnd; split
+  · have := roundUp_ge (cur + C.vaRegSaveSize) 16 (by decide); omega
+  · exact Nat.le_refl _
 
 variable {f : Mx.Func} {a : Assignment} {p : Bool}
 
@@ -132,8 +138,24 @@ theorem slot_at {x : SlotId} {o : Nat} (h : (Frame.ofFunc f a p).slots.lookup x 
   rw [h2] at hf
   have hp4 := h4 q hq
   have h8 := slotStart_ge p
-  have hr := roundUp_ge (layoutSlots (slotStart p) f.slots).2 8 (by decide)
+  have hr := roundUp_ge (vaEnd f (layoutSlots (slotStart p) f.slots).2) 8 (by decide)
+  have hv := le_vaEnd f (layoutSlots (slotStart p) f.slots).2
   exact ⟨q.1, hf, by omega, by unfold Frame.saveBase; omega, by rw [← ho]; exact hp4.2.2⟩
+
+/-- A slot's offset is at most the end of the slot area. -/
+theorem slot_le_end {x : SlotId} {o : Nat} (h : (Frame.ofFunc f a p).slots.lookup x = some o) :
+    o ≤ (layoutSlots (slotStart p) f.slots).2 := by
+  obtain ⟨Z, h1, -, -, h4, -⟩ := layoutSlots_spec (slotStart p) f.slots
+  have hs : (Frame.ofFunc f a p).slots = (layoutSlots (slotStart p) f.slots).1 := rfl
+  rw [hs, h1] at h
+  obtain ⟨q, hq, -, ho, -⟩ := lookup_map_pair h
+  have := (h4 q hq).2.1
+  omega
+
+/-- A variadic function's register save area is at `vaEnd` of the slots'
+end (varargs-defs 1a-ii); none for any other function. -/
+theorem ofFunc_va : (Frame.ofFunc f a p).va =
+    if f.va.isSome then some (vaEnd f (layoutSlots (slotStart p) f.slots).2) else none := rfl
 
 theorem slotOff_at {x : SlotId} {o : Nat} (h : (frameOf f a).slotOff x = some o) :
     ∃ s, f.slots.find? (·.id == x) = some s ∧ 8 + s.size ≤ o ∧ o ≤ Frame.saveBase f ∧
@@ -209,13 +231,14 @@ structure Layout (f : Mx.Func) (a : Assignment) (p : Bool := false) : Prop where
 theorem ofFunc_layout (f : Mx.Func) (a : Assignment) (p : Bool := false) : Layout f a p := by
   obtain ⟨Z, -, -, h3, -, -⟩ := layoutSlots_spec (slotStart p) f.slots
   have h8 := slotStart_ge p
-  have hsb := roundUp_ge (layoutSlots (slotStart p) f.slots).2 8 (by decide)
+  have hsb := roundUp_ge (vaEnd f (layoutSlots (slotStart p) f.slots).2) 8 (by decide)
+  have hv := le_vaEnd f (layoutSlots (slotStart p) f.slots).2
   have hsz : (Frame.ofFunc f a p).edgeBase + 8 * edgeCount f + outAreaOf f ≤ (Frame.ofFunc f a p).size :=
     roundUp_ge ((Frame.ofFunc f a p).edgeBase + 8 * edgeCount f + outAreaOf f) 16 (by decide)
   refine ⟨by unfold Frame.saveBase; omega, roundUp_mod _ _, rfl, rfl, rfl, by omega, hsz, roundUp_mod _ _,
     ?_, ?_⟩
   · have : 8 ≤ (Frame.ofFunc f a p).edgeBase := by
-      show 8 ≤ roundUp (layoutSlots (slotStart p) f.slots).2 8 + 8 * (usedSaved f a).length + 8 * spillCount f a
+      show 8 ≤ roundUp (vaEnd f (layoutSlots (slotStart p) f.slots).2) 8 + 8 * (usedSaved f a).length + 8 * spillCount f a
       omega
     omega
   · intro r o h
@@ -336,7 +359,8 @@ theorem canary_off : (Frame.ofFunc f a).canary = none := rfl
 or more in a protected frame. -/
 theorem saveBase_ge_slotStart : slotStart p ≤ Frame.saveBase f p := by
   obtain ⟨Z, -, -, h3, -, -⟩ := layoutSlots_spec (slotStart p) f.slots
-  have := roundUp_ge (layoutSlots (slotStart p) f.slots).2 8 (by decide)
+  have := roundUp_ge (vaEnd f (layoutSlots (slotStart p) f.slots).2) 8 (by decide)
+  have := le_vaEnd f (layoutSlots (slotStart p) f.slots).2
   unfold Frame.saveBase; omega
 
 /-- **Every slot lies below the canary**: in a protected frame a slot

@@ -371,7 +371,7 @@ parameters, here none), with the `int` 5 at offset 0 of the register
 save area. -/
 theorem call_va_enters (E : EnvSpec) :
     ∃ m'', Step R [unitGVa] E []
-      (.run [.op (.call none (.direct ⟨"g", false⟩) { voidSig with vaTys := [.int .int] }
+      (.run [.op (.call none (.direct ⟨"g", false⟩) { voidSig with params := [.cint], vaTys := [.int .int] }
         [⟨.cint, .const 5⟩])] (.ret none) callerG [] memGH) none
       (.run [] (.ret none) { Act.start 0 gVa (fun _ => none) [2, 3] with va := some ⟨2, 3, 0, C.vaGpEnd, 0⟩ }
         [.internal none [] (.ret none) callerG] m'') ∧
@@ -380,7 +380,11 @@ theorem call_va_enters (E : EnvSpec) :
       (C.vaArgsOf 0 [.int .int] [.int 5]) = some (layG, 0) := rfl
   refine ⟨_, .call (.internal (p := .blk 1 0) (b := 1) (vs := [.int 5]) (u := 0) (sym := "g") (fn := gVa)
     (eb := blkRet none) (σ := fun _ => none) (bs := []) (m' := memGH) ?_ rfl rfl rfl rfl rfl rfl
-    (by simp [SigFits, gVa, gFn, voidSig]) (by simp [Val.Indet]) .nil (.va hlay vaAlloc_consistent) rfl), ?_⟩
+    ⟨by simp [gVa, gFn, voidSig], rfl, rfl, rfl, .cons (fun _ _ hk hch => by
+      simp (config := {decide := true}) [C.vaClass, C.vaWords, C.scalarSize, C.chunkOf,
+        LeanCFrontend.Target.x86_64_linux] at hk hch
+      subst_vars; exact ⟨rfl, rfl⟩) .nil⟩
+    (by simp [Val.Indet]) .nil (.va hlay vaAlloc_consistent) rfl), ?_⟩
   · decide
   · decide
 

@@ -24,7 +24,7 @@ The facts the simulation of `C.CallStep.internalVa` by `Lc`'s
   with as many parameters (`C.funCompatIn`);
 * `mapM_append_some`, `sigOf?_prefix`, `call_sigFits_va`,
   `typed_params_length`, `callDefOK_va`, `callTarget_va`, `vaTys_eq`, `func_va_some`,
-  `sigFits_vaTys`: the call's signature fits the definition's lowering
+  the call's signature fits the definition's lowering
   (`IR.SigFits`), its trailing types are the ones C lays out, and the
   lowering records C's offsets past the named parameters;
 * `setAt_ext`, `vaInstall_ext`, `memEq_vaEntry`: C's entry memory is
@@ -219,16 +219,66 @@ theorem sigOf?_prefix {T : Target} {fl : Bool} {r : QualType} {ps qs : List Qual
       hm, rfl⟩
     simp [ht]
 
+theorem mapM_append_split {α β : Type} {f : α → Option β} :
+    ∀ {xs ys : List α} {zs : List β}, (xs ++ ys).mapM f = some zs →
+      ∃ zs₁ zs₂, xs.mapM f = some zs₁ ∧ ys.mapM f = some zs₂ ∧ zs = zs₁ ++ zs₂
+  | [], ys, zs, h => ⟨[], zs, rfl, by simpa using h, rfl⟩
+  | x :: xs, ys, zs, h => by
+    simp only [List.cons_append, List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨z, hz, zs', hzs', rfl⟩ := h
+    obtain ⟨zs₁, zs₂, h₁, h₂, rfl⟩ := mapM_append_split hzs'
+    exact ⟨z :: zs₁, zs₂, by simp [List.mapM_cons, hz, h₁], h₂, rfl⟩
+
+/-- **A type the lowering takes fits as a trailing argument's**
+(`IR.VaTyFits`): where C lays it out, its class and chunk are those of
+its lowered IR type. -/
+theorem vaTyFits_of_styOf? {c : CType} {fl : Bool} {t : Sty} (h : styOf? Target.x86_64_linux c fl = some t) :
+    VaTyFits c t := by
+  intro k ch hk hch
+  cases fl <;> cases c <;> simp only [styOf?] at h <;> (try (cases h; done))
+  case false.pointer | true.pointer =>
+    cases h
+    simp only [C.vaClass, C.vaWords, C.scalarSize] at hk
+    cases hk
+    rename_i q
+    rcases q with ⟨ty, _, _⟩
+    cases ty <;> simp only [C.chunkOf] at hch <;> cases hch <;> exact ⟨rfl, trivial⟩
+  case true.float fk =>
+    cases fk <;> cases h <;>
+      simp (config := {decide := true}) [C.vaClass, C.chunkOf, C.fltFmt, Target.x86_64_linux] at hk hch <;>
+      subst_vars <;> exact ⟨rfl, rfl⟩
+  all_goals
+    rename_i ik
+    cases ik <;> simp only at h <;> (try (cases h; done)) <;>
+      simp (config := {decide := true}) [bitsOf, Target.intWidth, Target.isSigned, Target.x86_64_linux] at h <;>
+      subst h <;>
+      simp (config := {decide := true}) [C.vaClass, C.vaWords, C.scalarSize, C.chunkOf, Target.x86_64_linux,
+        Target.isSigned] at hk hch <;>
+      subst hk hch <;> exact ⟨rfl, rfl⟩
+
+/-- The trailing types of a call fit the IR types they are passed at. -/
+theorem forall₂_vaTyFits {fl : Bool} : ∀ {qs : List QualType} {zs : List Sty},
+    qs.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) = some zs → VaTysFit (qs.map (·.ty)) zs
+  | [], zs, h => by simp at h; subst h; exact .nil
+  | q :: qs, zs, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨z, hz, zs', hzs', rfl⟩ := h
+    exact .cons (vaTyFits_of_styOf? hz) (forall₂_vaTyFits hzs')
+
 /-- **A call into a variadic definition fits it** (`IR.SigFits`): the
 call passes its arguments at the type `Slice.callType`, the call type's
 named parameters then the trailing arguments' types, whose signature
 starts with the call type's prototype's, the definition's
-(`sigOf?_compatIn`). -/
+(`sigOf?_compatIn`), and records the trailing arguments' C types
+(`vaTysOf`), which fit the lowered types it passes them at
+(`forall₂_vaTyFits`). -/
 theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {x : Nat × Nat × Nat}
     (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
     (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
-    (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
+    (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [], va := false })
+    (hvt : sig.vaTys = vaTysOf fty cargs)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hva : fn.va = some x) :
     SigFits fn.va fn.sig sig := by
   obtain ⟨hfp, hfv, -⟩ := compatTy_fun_variadic hc hdv hdp
@@ -248,7 +298,15 @@ theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
   subst he
   rw [hva]
   simp only [SigFits, Option.isSome_some, ↓reduceIte]
-  exact ⟨hp, hr, hm, hfr⟩
+  refine ⟨hp, hr, hm, hfr, ?_⟩
+  have hq : (ps ++ (cargs.toList.drop ps.length).map (·.ty)).mapM (fun q => styOf? Target.x86_64_linux q.ty fl) =
+      some sig.params := sigOf?_params hsig
+  obtain ⟨zs₁, zs₂, h₁, h₂, he⟩ := mapM_append_split hq
+  have hs₁ : ps.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) = some fn.sig.params := sigOf?_params hs
+  rw [h₁] at hs₁; cases hs₁
+  rw [he, List.drop_left, hvt]
+  have h3 := forall₂_vaTyFits h₂
+  simpa [vaTysOf, FunType.prototyped, FunType.variadic, FunType.params, List.map_map, Function.comp_def] using h3
 
 /-- A definition `Typed.func` accepts has as many parameters as the type
 it is entered at. -/
@@ -313,10 +371,6 @@ theorem func_va_some {fl : Bool} {P : Program} {d : FunctionDecl} {body : Functi
   simp only [vaOf, hdv, ↓reduceIte, hx] at h
   injection h with h; exact h.symm
 
-/-- A variadic entry's fit ignores the call's trailing types. -/
-theorem sigFits_vaTys {va : Option (Nat × Nat × Nat)} {f s : Sig} (hv : va.isSome = true)
-    (h : SigFits va f { s with vaTys := [] }) : SigFits va f s := by
-  unfold SigFits at h ⊢; simp only [hv, ↓reduceIte] at h ⊢; exact h
 
 /-! ### The entry's memory, up to the environment's definitions -/
 

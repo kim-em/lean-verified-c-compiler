@@ -2037,10 +2037,13 @@ def extSigsAny (src : String) (d f : String) : Option (List Sig × List Sig) :=
     | .error _ => none
 
 /-- `extSigsAny` with the calls' trailing argument types (`Sig.vaTys`)
-dropped, and those types' shapes apart: whether each is a pointer. -/
-def extSigsVa (src : String) (d f : String) : Option (List Sig × List Sig × List (List Bool)) :=
+and variadic marks (`Sig.va`) dropped, and those apart: whether the call
+is through a variadic prototype, and whether each trailing type is a
+pointer. -/
+def extSigsVa (src : String) (d f : String) : Option (List Sig × List Sig × List (Bool × List Bool)) :=
   (extSigsAny src d f).map fun (ds, cs) =>
-    (ds, cs.map ({ · with vaTys := [] }), cs.map fun s => s.vaTys.map fun | .pointer _ => true | _ => false)
+    (ds, cs.map ({ · with vaTys := [], va := false }),
+      cs.map fun s => (s.va, s.vaTys.map fun | .pointer _ => true | _ => false))
 
 -- A variadic one's: the declaration marks its named parameters, the call
 -- its arguments too, a pointer to a function passed through `...` among
@@ -2048,14 +2051,21 @@ def extSigsVa (src : String) (d f : String) : Option (List Sig × List Sig × Li
 -- a pointer (`Sig.vaTys`, for `IR.VaEntry`).
 #guard extSigsVa "typedef int (*FP)(void); FP pick(void *, ...); FP g(void *p, FP f) { return pick(p, f); }" "pick" "g" =
   some ([{ params := [.ptr], ret := some .ptr, fnParams := [false], fnRet := true }],
-    [{ params := [.ptr, .ptr], ret := some .ptr, fnParams := [false, true], fnRet := true }], [[true]])
+    [{ params := [.ptr, .ptr], ret := some .ptr, fnParams := [false, true], fnRet := true }], [(true, [true])])
 -- An external function's declaration and its call carry the same marks.
 #guard extSigsAny "typedef int (*FP)(void); FP pick(FP, int *); FP g(FP f, int *p) { return pick(f, p); }" "pick" "g" =
   let s : Sig := { params := [.ptr, .ptr], ret := some .ptr, fnParams := [true, false], fnRet := true }
   some ([s], [s])
--- A call through a type that is not variadic records no trailing type.
+-- A call through a type that is not variadic records no trailing type,
+-- and is not marked variadic.
 #guard extSigsVa "int pick(int, int); int g(int a) { return pick(a, a); }" "pick" "g" =
   let s : Sig := { params := [.cint, .cint], ret := some .cint, fnParams := [false, false] }
-  some ([s], [s], [[]])
+  some ([s], [s], [(false, [])])
+-- A call through a variadic prototype passing no trailing argument is
+-- marked (`Sig.va`), with no trailing type: its caller keeps the
+-- outgoing area (`Cfg.Func.callsOut`, varargs-defs 1a-ii's option (a)).
+#guard extSigsVa "int pick(int, ...); int g(int a) { return pick(a); }" "pick" "g" =
+  let s : Sig := { params := [.cint], ret := some .cint, fnParams := [false] }
+  some ([s], [s], [(true, [])])
 
 end VerifiedCC.IR.Lc.LowerTests

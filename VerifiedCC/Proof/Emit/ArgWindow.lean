@@ -147,7 +147,8 @@ theorem callsOut_call {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {k : Nat} {g :
     {ret : Option (Bits × Bool × Option Mx.VReg)} (hb : f.block l = some b) (hk : b.body[k]? = some (.call g args ret))
     (hint : g.internal = false) (hne : g ≠ f.name) : callsOut f = true := by
   unfold callsOut
-  refine List.any_eq_true.2 ⟨(l, b), block_mem (bl := f.blocks) hb, List.any_eq_true.2 ⟨_, List.mem_of_getElem? hk, ?_⟩⟩
+  rw [Bool.or_eq_true]
+  refine .inl <| List.any_eq_true.2 ⟨(l, b), block_mem (bl := f.blocks) hb, List.any_eq_true.2 ⟨_, List.mem_of_getElem? hk, ?_⟩⟩
   simp [hint, hne]
 
 /-- A direct call with more than six arguments (counting all classes),
@@ -158,7 +159,8 @@ theorem callsOut_many {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {k : Nat} {g :
     {ret : Option (Bits × Bool × Option Mx.VReg)} (hb : f.block l = some b) (hk : b.body[k]? = some (.call g args ret))
     (h6 : 6 < args.length) : callsOut f = true := by
   unfold callsOut
-  refine List.any_eq_true.2 ⟨(l, b), block_mem (bl := f.blocks) hb, List.any_eq_true.2 ⟨_, List.mem_of_getElem? hk, ?_⟩⟩
+  rw [Bool.or_eq_true]
+  refine .inl <| List.any_eq_true.2 ⟨(l, b), block_mem (bl := f.blocks) hb, List.any_eq_true.2 ⟨_, List.mem_of_getElem? hk, ?_⟩⟩
   simp [h6]
 
 /-- An indirect call makes the function one that may call out. -/
@@ -166,7 +168,8 @@ theorem callsOut_callInd {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {k : Nat} {
     {ret : Option (Bits × Bool × Option Mx.VReg)} (hb : f.block l = some b) (hk : b.body[k]? = some (.callInd g args ret)) :
     callsOut f = true := by
   unfold callsOut
-  exact List.any_eq_true.2 ⟨(l, b), block_mem (bl := f.blocks) hb, List.any_eq_true.2 ⟨_, List.mem_of_getElem? hk, rfl⟩⟩
+  rw [Bool.or_eq_true]
+  exact .inl <| List.any_eq_true.2 ⟨(l, b), block_mem (bl := f.blocks) hb, List.any_eq_true.2 ⟨_, List.mem_of_getElem? hk, rfl⟩⟩
 
 /-- `WaitAgree` asks nothing of reserved bytes. -/
 theorem WaitAgree.congr_reserved {E : ECtx} {R : Nat → Bool} {F : Nat → Prop} {M M' : DataMem} {m : Mx.FMem}

@@ -2139,7 +2139,7 @@ theorem header_sizes : gDyn.headerSize = 16 ∧ gFun.headerSize = 8 ∧ gDyn.cal
   decide
 
 theorem flG_wf {f : Func} (hs : f.slots = [slot0]) (hc : f.callsOut = false) {o : Nat} (h1 : 4 + f.headerSize ≤ o)
-    (h2 : o + 0 ≤ 32) (h3 : o % 4 = 0) (hh : f.headerSize ≤ 32) : (flG o 0).WF f where
+    (h2 : o + 0 ≤ 32) (h3 : o % 4 = 0) (hh : f.headerSize ≤ 32) (hv : f.va = none := by decide) : (flG o 0).WF f where
   size16 := by show 32 % 16 = 0; decide
   slot d hd := by
     rw [hs, List.mem_singleton] at hd; subst hd
@@ -2151,6 +2151,7 @@ theorem flG_wf {f : Func} (hs : f.slots = [slot0]) (hc : f.callsOut = false) {o 
   outHeader := by show 0 + f.headerSize ≤ 32; omega
   outSlots d hd o' ho := by
     rw [hs, List.mem_singleton] at hd; subst hd; cases ho; exact h2
+  va h := by rw [hv] at h; cases h
 
 /-- **No slot of a dynamic function occupies its saved `%rbp`**: a slot
 `[B - 20, B - 16)`, immediately below the header, is accepted, and one at
@@ -2182,6 +2183,7 @@ theorem out_area_ok : (flH 144 128).WF hFun where
   outCalls _ := rfl
   outHeader := by show 128 + hFun.headerSize ≤ 144; rw [show hFun.headerSize = 8 by decide]; decide
   outSlots d hd := by simp [hFun] at hd
+  va h := absurd h (by decide)
 
 theorem out_area_over_header_bad : ¬ (flH 128 128).WF hFun := fun h => by
   have := h.outHeader; rw [show hFun.headerSize = 8 by decide] at this; exact absurd this (by decide)
@@ -2202,7 +2204,7 @@ def gCall : Func := { gFun with blocks := [(0, { params := [], body := [hCallE],
 theorem gCall_calls : gCall.callsOut = true ∧ gCall.headerSize = 8 := by decide
 
 theorem flS_wf {f : Func} (hs : f.slots = [slot0]) (hh : f.headerSize = 8) {o : Nat} (h1 : 12 ≤ o) (h2 : o + 128 ≤ 144)
-    (h3 : o % 4 = 0) : (flS o).WF f where
+    (h3 : o % 4 = 0) (hv : f.va = none := by decide) : (flS o).WF f where
   size16 := by show 144 % 16 = 0; decide
   slot d hd := by
     rw [hs, List.mem_singleton] at hd; subst hd
@@ -2214,6 +2216,7 @@ theorem flS_wf {f : Func} (hs : f.slots = [slot0]) (hh : f.headerSize = 8) {o : 
   outHeader := by show 128 + f.headerSize ≤ 144; rw [hh]; decide
   outSlots d hd o' ho := by
     rw [hs, List.mem_singleton] at hd; subst hd; cases ho; exact h2
+  va h := by rw [hv] at h; cases h
 
 /-- **A static slot lies above the outgoing area**: with a 128-byte area
 in a 144-byte frame, a 4-byte slot at offset 16, just above the area, is

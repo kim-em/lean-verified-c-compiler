@@ -64,8 +64,8 @@ theorem callsOut_of_ext {u : Nat} {fn : Func} {fa : FAct} {dst : Option ATemp} {
     fn.callsOut = true := by
   obtain ⟨hmem, l, blk, hlb, hsuf, -⟩ := hc
   unfold Func.callsOut
-  rw [List.any_eq_true]
-  refine ⟨(l, blk), hlb, List.any_eq_true.2 ⟨_, hsuf.subset List.mem_cons_self, ?_⟩⟩
+  rw [Bool.or_eq_true, List.any_eq_true]
+  refine .inl ⟨(l, blk), hlb, List.any_eq_true.2 ⟨_, hsuf.subset List.mem_cons_self, ?_⟩⟩
   cases g with
   | indirect p => rfl
   | direct g' =>
