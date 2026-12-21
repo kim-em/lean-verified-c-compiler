@@ -146,11 +146,11 @@ theorem Agree.trans {n n' : Nat} {A A₁ A₂ : Label → List SlotId} (h₁ : A
     (hn : n ≤ n') : Agree n A A₂ := fun x hx => (h₂ x (Nat.lt_of_lt_of_le hx hn)).trans (h₁ x hx)
 
 theorem Agree.tail {S : List SlotId} {n : Nat} {A A' : Label → List SlotId} {t : Tail} (h : Agree n A A')
-    (ht : TailOK S n t) (D : List SlotId) : tailOk A' D t.1 t.2 = tailOk A D t.1 t.2 :=
+    (ht : TailOK S [] n t) (D : List SlotId) : tailOk A' D t.1 t.2 = tailOk A D t.1 t.2 :=
   (tailOk_congr (fun e he => (h e.target (ht.1 e he).2).symm) D t.1).symm
 
 theorem Agree.blocks {S : List SlotId} {Q : List Label} {st : St} {A A' : Label → List SlotId}
-    (h : Agree st.next A A') (hi : Inv S Q st) (hb : BlocksOk A st.blocks) : BlocksOk A' st.blocks := by
+    (h : Agree st.next A A') (hi : Inv S [] Q st) (hb : BlocksOk A st.blocks) : BlocksOk A' st.blocks := by
   intro lb hlb
   have hlt := hi.lt lb.1 (List.mem_map_of_mem hlb)
   rw [h _ hlt, h.tail (hi.blocks lb hlb).2]
@@ -245,7 +245,7 @@ theorem exitTail_disc {P : List SlotId} {A : Label → List SlotId} :
 
 /-- `mat` gives the code `t` a label whose annotation has `D`. -/
 theorem mat_disc {S : List SlotId} {Q : List Label} {st : St} {t : Tail} {A : Label → List SlotId}
-    {D : List SlotId} (hi : Inv S Q st) (ht : TailOK S st.next t) (hb : BlocksOk A st.blocks)
+    {D : List SlotId} (hi : Inv S [] Q st) (ht : TailOK S [] st.next t) (hb : BlocksOk A st.blocks)
     (hd : tailOk A D t.1 t.2 = true) :
     ∃ A', Agree st.next A A' ∧ BlocksOk A' (mat t st).2.blocks ∧ ∀ x ∈ D, x ∈ A' (mat t st).1 := by
   rcases mat_cases t st with ⟨l, rfl, he⟩ | ⟨-, he⟩
@@ -265,20 +265,20 @@ theorem mat_disc {S : List SlotId} {Q : List Label} {st : St} {t : Tail} {A : La
 /-- A compare chain from tests and a fallback that respect `A` from `D`. -/
 theorem chain_disc {S : List SlotId} {D : List SlotId} (P : List SlotId) :
     ∀ (cs : List (Expr .cint × Tail)) (fb : Tail) {Q : List Label} {st : St} {A : Label → List SlotId},
-      Inv S Q st → (∀ c ∈ cs, TailOK S st.next c.2) → TailOK S st.next fb → BlocksOk A st.blocks →
+      Inv S [] Q st → (∀ c ∈ cs, TailOK S [] st.next c.2) → TailOK S [] st.next fb → BlocksOk A st.blocks →
       (∀ c ∈ cs, tailOk A D c.2.1 c.2.2 = true) → tailOk A D fb.1 fb.2 = true →
       ∃ A', Agree st.next A A' ∧ BlocksOk A' (chain cs fb st).2.blocks ∧
         tailOk A' D (chain cs fb st).1.1 (chain cs fb st).1.2 = true
   | [], fb, _, st, A, _, _, _, hb, _, hf => ⟨A, Agree.refl _ _, hb, hf⟩
   | (c, tt) :: cs, fb, Q, st, A, hi, hc, hft, hb, hcd, hf => by
     dsimp only [chain]
-    have hc' : ∀ c ∈ cs, TailOK S st.next c.2 := fun c' h => hc c' (List.mem_cons_of_mem _ h)
+    have hc' : ∀ c ∈ cs, TailOK S [] st.next c.2 := fun c' h => hc c' (List.mem_cons_of_mem _ h)
     obtain ⟨hi₁, hk₁, hn₁⟩ := chain_spec cs fb hi hc' hft
     obtain ⟨A₁, ha₁, hb₁, hd₁⟩ := chain_disc P cs fb hi hc' hft hb
       (fun c' h => hcd c' (List.mem_cons_of_mem _ h)) hf
     obtain ⟨hi₂, hl₂, hn₂⟩ := mat_spec hi₁ hk₁
     obtain ⟨A₂, ha₂, hb₂, hd₂⟩ := mat_disc hi₁ hk₁ hb₁ hd₁
-    have htt : TailOK S st.next tt := hc (c, tt) (List.mem_cons_self ..)
+    have htt : TailOK S [] st.next tt := hc (c, tt) (List.mem_cons_self ..)
     have htt' := htt.mono (Nat.le_trans hn₁ hn₂)
     have hdt : tailOk A₂ D tt.1 tt.2 = true := by
       rw [(ha₁.trans ha₂ hn₁).tail htt]; exact hcd (c, tt) (List.mem_cons_self ..)
@@ -290,6 +290,12 @@ theorem chain_disc {S : List SlotId} {D : List SlotId} (P : List SlotId) :
     rw [ha₃ _ hl₂]; exact hd₂ x hx
 
 /-! ## Compiling a statement -/
+
+/-- Milestone 9's interim: a statement the simulation covers names no
+dynamic slot (`StmtOK.static`). -/
+theorem dyn0 {B : Lc.Stmt} {F : Cfg.Func} {env : List Ctl} {s : Lc.Stmt} (h : StmtOK B F env s) :
+    ∀ x ∈ s.dynSlots, x ∈ ([] : List SlotId) := by
+  rw [Lc.Stmt.dynSlots_of_static h.static]; intro x hx; cases hx
 
 section
 
@@ -399,7 +405,7 @@ and that the code `go` returns respects, from the enclosing scopes'
 slots and the parameters. -/
 theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params.map (·.1)) :
     ∀ (s : Lc.Stmt) {Q : List Label} {env : List Ctl} {k : Tail} {st : St} {A : Label → List SlotId},
-      Inv S (s.labels ++ Q) st → TailOK S st.next k → EnvOK S st.next env → ScopesIn S s →
+      Inv S [] (s.labels ++ Q) st → TailOK S [] st.next k → EnvOK S st.next env → ScopesIn S s →
       GotosIn S N s → N ≤ st.next → StmtOK B F env s → BodyOk B P N A →
       LabOk P A (labSets s (scopeSlots env)) → EnvDisc P A env → BlocksOk A st.blocks →
       tailOk A (scopeSlots env ++ P) k.1 k.2 = true →
@@ -408,12 +414,12 @@ theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params
   | .skip, _, _, _, _, A, _, _, _, _, _, _, _, _, _, _, hb, hk => ⟨A, Agree.refl _ _, hb, hk⟩
   | .instr i, _, _, k, _, A, _, _, _, _, _, _, _, _, _, _, hb, hk => ⟨A, Agree.refl _ _, hb, by simpa [go, tailOk] using hk⟩
   | .seq a b, Q, env, k, st, A, hi, hk, he, hs, hg, hN, hso, hB, hlab, hed, hb, hkd => by
-    have hi' : Inv S (b.labels ++ (a.labels ++ Q)) st :=
+    have hi' : Inv S [] (b.labels ++ (a.labels ++ Q)) st :=
       hi.perm (by simp only [Lc.Stmt.labels, List.append_assoc]; exact List.perm_append_comm_assoc _ _ _)
     have hlt : ∀ l ∈ (a.seq b).labels, l < st.next := fun l hl => (hi.pending l (List.mem_append_left _ hl)).1
     have hlab' : ∀ p ∈ labSets (a.seq b) (scopeSlots env), p.1 < st.next := fun p hp =>
       hlt _ (by rw [← labSets_labels _ (scopeSlots env)]; exact List.mem_map_of_mem hp)
-    obtain ⟨hi₁, hk₁, hn₁⟩ := go_spec b hi' hk he hs.2 hg.2 hN
+    obtain ⟨hi₁, hk₁, hn₁⟩ := go_spec b hi' hk he hs.2 hg.2 hN (dyn0 hso.seq.2)
     obtain ⟨A₁, ha₁, hb₁, hd₁⟩ := go_disc hP b hi' hk he hs.2 hg.2 hN hso.seq.2 hB
       (fun p hp => hlab p (by simp [labSets, hp])) hed hb hkd
     have hlab₁ := ha₁.lab P hlab' hlab
@@ -422,13 +428,14 @@ theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params
     exact ⟨A₂, ha₁.trans ha₂ hn₁, hb₂, hd₂⟩
   | .ite c a b, Q, env, k, st, A, hi, hk, he, hs, hg, hN, hso, hB, hlab, hed, hb, hkd => by
     dsimp only [go]
-    have hi' : Inv S (a.labels ++ (b.labels ++ Q)) st := by simpa [Lc.Stmt.labels, List.append_assoc] using hi
+    have hi' : Inv S [] (a.labels ++ (b.labels ++ Q)) st := by simpa [Lc.Stmt.labels, List.append_assoc] using hi
     have hlab' : ∀ p ∈ labSets (.ite c a b) (scopeSlots env), p.1 < st.next := fun p hp =>
       (hi.pending p.1 (List.mem_append_left _ (by rw [← labSets_labels _ (scopeSlots env)]; exact List.mem_map_of_mem hp))).1
     obtain ⟨hi₁, hl₁, hn₁⟩ := mat_spec hi' hk
     obtain ⟨A₁, ha₁, hb₁, hd₁⟩ := mat_disc hi' hk hb hkd
     have hlab₁ := ha₁.lab P hlab' hlab
     obtain ⟨hi₂, hk₂, hn₂⟩ := go_spec a hi₁ (tail_goto hl₁) (he.mono hn₁) hs.1 hg.1 (Nat.le_trans hN hn₁)
+      (dyn0 hso.ite.1)
     obtain ⟨A₂, ha₂, hb₂, hd₂⟩ := go_disc hP a hi₁ (tail_goto hl₁) (he.mono hn₁) hs.1 hg.1 (Nat.le_trans hN hn₁)
       hso.ite.1 (hB.agree ha₁ hN) (fun p hp => hlab₁ p (by simp [labSets, hp])) (ha₁.env P he hed) hb₁
       (tailOk_goto hd₁)
@@ -439,6 +446,7 @@ theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params
     have hn₃' : st.next ≤ _ := Nat.le_trans hn₁ (Nat.le_trans hn₂ hn₃)
     have hl₁' := Nat.lt_of_lt_of_le hl₁ (Nat.le_trans hn₂ hn₃)
     obtain ⟨hi₄, hk₄, hn₄⟩ := go_spec b hi₃ (tail_goto hl₁') (he.mono hn₃') hs.2 hg.2 (Nat.le_trans hN hn₃')
+      (dyn0 hso.ite.2)
     have hgoto : tailOk A₃ (scopeSlots env ++ P) [] (goto (mat k st).1) = true := by
       apply tailOk_goto; intro x hx
       rw [ha₃ _ (Nat.lt_of_lt_of_le hl₁ hn₂), ha₂ _ hl₁]; exact hd₁ x hx
@@ -475,7 +483,7 @@ theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params
     have ha₁₂ := ha₁.trans ha₂ hn₁
     obtain ⟨hi₂, hk₂, hn₂⟩ := go_spec body hf (tail_goto hlt)
       (env_target (he.mono (Nat.le_trans hn₁ (Nat.le_of_lt hlt))) (Nat.lt_trans hl₁ hlt)) hs hg
-      (Nat.le_trans hN (Nat.le_trans hn₁ (Nat.le_of_lt hlt)))
+      (Nat.le_trans hN (Nat.le_trans hn₁ (Nat.le_of_lt hlt))) (dyn0 (hso.loop 0))
     have hbf : BlocksOk A₂ (fresh (mat k st).2).2.blocks := by
       have := Agree.blocks ha₂ hi₁ hb₁; exact this
     obtain ⟨A₃, ha₃, hb₃, hd₃⟩ := go_disc hP body hf (tail_goto hlt)
@@ -500,13 +508,8 @@ theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params
     ⟨A, Agree.refl _ _, hb, exitTail_disc env n [] _ hed fun x hx => .inr hx⟩
   | .scope ss body, Q, env, k, st, A, hi, hk, he, hs, hg, hN, hso, hB, hlab, hed, hb, hkd => by
     obtain ⟨hssnd, hssd, hso'⟩ := hso.scope
-    have hk' : TailOK S st.next (.free ss :: k.1, k.2) := ⟨hk.1, fun i hi' s hs' => by
-      rcases List.mem_cons.1 hi' with rfl | hi'
-      · exact hs.1 s hs'
-      · exact hk.2.1 i hi' s hs', fun i hi' => by
-      rcases List.mem_cons.1 hi' with rfl | hi'
-      · rfl
-      · exact hk.2.2.1 i hi', hk.2.2.2⟩
+    have hk' : TailOK S [] st.next (.free ss :: k.1, k.2) :=
+      TailOK.cons (instOK_free fun x hx => .inl (hs.1 x hx)) hk
     have he' : EnvOK S st.next (.scope ss :: env) := ⟨fun l h => by
         rcases List.mem_cons.1 h with h | h
         · cases h
@@ -531,16 +534,21 @@ theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params
     · exact hssd x hx hx'
     · exact hso.par x (by simp [Lc.Stmt.binders, hx]) (hP ▸ hx')
   | .ret v, _, _, _, _, A, _, _, _, _, _, _, _, _, _, _, hb, _ => ⟨A, Agree.refl _ _, hb, by simp [go, tailOk, Cfg.Term.edges]⟩
+  | .dynAlloc .., _, _, _, _, _, _, _, _, _, _, _, hso, _, _, _, _, _
+  | .dynFree _, _, _, _, _, _, _, _, _, _, _, _, hso, _, _, _, _, _
+  | .dynExit .., _, _, _, _, _, _, _, _, _, _, _, hso, _, _, _, _, _
+  | .alloca .., _, _, _, _, _, _, _, _, _, _, _, hso, _, _, _, _, _ => absurd hso.static (by simp [Lc.Stmt.isStatic])
   | .trap, _, _, _, _, A, _, _, _, _, _, _, _, _, _, _, hb, _ => ⟨A, Agree.refl _ _, hb, by simp [go, tailOk, Cfg.Term.edges]⟩
   | .label l b, Q, env, k, st, A, hi, hk, he, hs, hg, hN, hso, hB, hlab, hed, hb, hkd
   | .case l _ _ b, Q, env, k, st, A, hi, hk, he, hs, hg, hN, hso, hB, hlab, hed, hb, hkd
   | .dflt l b, Q, env, k, st, A, hi, hk, he, hs, hg, hN, hso, hB, hlab, hed, hb, hkd => by
     have hl : l < st.next := (hi.pending l (by simp [Lc.Stmt.labels])).1
-    have hi' : Inv S (b.labels ++ (l :: Q)) st :=
+    have hi' : Inv S [] (b.labels ++ (l :: Q)) st :=
       hi.perm (by simp only [Lc.Stmt.labels, List.cons_append]; exact List.perm_middle.symm)
     have hlabs : ∀ p ∈ labSets b (scopeSlots env), p.1 < st.next := fun p hp =>
       (hi'.pending p.1 (List.mem_append_left _ (by rw [← labSets_labels _ (scopeSlots env)]; exact List.mem_map_of_mem hp))).1
     obtain ⟨hi₁, hk₁, hn₁⟩ := go_spec b hi' hk he hs hg hN
+      (dyn0 (by first | exact hso.label | exact hso.case | exact hso.dflt))
     obtain ⟨A₁, ha₁, hb₁, hd₁⟩ := go_disc hP b hi' hk he hs hg hN
       (by first | exact hso.label | exact hso.case | exact hso.dflt) hB
       (fun p hp => hlab p (by simp [labSets, hp])) hed hb hkd
@@ -561,7 +569,7 @@ theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params
     obtain ⟨hi₁, hl₁, hn₁⟩ := mat_spec hi hk
     obtain ⟨A₁, ha₁, hb₁, hd₁⟩ := mat_disc hi hk hb hkd
     obtain ⟨hi₂, -, hn₂⟩ := go_spec body hi₁ (tail_goto hl₁) (env_target (he.mono hn₁) hl₁) hs hg
-      (Nat.le_trans hN hn₁)
+      (Nat.le_trans hN hn₁) (dyn0 (hso.switch 0))
     obtain ⟨A₂, ha₂, hb₂, -⟩ := go_disc hP body hi₁ (tail_goto hl₁) (env_target (he.mono hn₁) hl₁) hs hg
       (Nat.le_trans hN hn₁) (hso.switch _) (hB.agree ha₁ hN) (ha₁.lab P hlab' hlab)
       ⟨hd₁, ha₁.env P he hed⟩ hb₁ (tailOk_goto hd₁)
@@ -569,7 +577,7 @@ theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params
     have hlab₂ : LabOk P A₂ (labSets body (scopeSlots env)) := ha₁₂.lab P hlab' hlab
     have hn := Nat.le_trans hn₁ hn₂
     -- The tests and the fallback, as `go_spec` bounds them.
-    have hfb : TailOK S (go body (.target (mat k st).1 :: env) ([], goto (mat k st).1) (mat k st).2).2.next
+    have hfb : TailOK S [] (go body (.target (mat k st).1 :: env) ([], goto (mat k st).1) (mat k st).2).2.next
         (switchFallback body (mat k st).1) := by
       unfold switchFallback; split
       · rename_i fs t hd
@@ -590,7 +598,7 @@ theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params
         exact enter_disc hso hP hlab₂ ht h1
       · exact tailOk_goto fun x hx => by rw [ha₂ _ hl₁]; exact hd₁ x hx
     have hcs : ∀ c ∈ switchTests e body (switchFallback body (mat k st).1),
-        TailOK S (go body (.target (mat k st).1 :: env) ([], goto (mat k st).1) (mat k st).2).2.next c.2 ∧
+        TailOK S [] (go body (.target (mat k st).1 :: env) ([], goto (mat k st).1) (mat k st).2).2.next c.2 ∧
           tailOk A₂ (scopeSlots env ++ P) c.2.1 c.2.2 = true := by
       intro c hc
       unfold switchTests at hc
@@ -611,10 +619,12 @@ end
 
 /-! ## The function -/
 
-/-- **The linearisation of a checked function has a slot discipline.** -/
-theorem lineariseFunc_disc {f : Lc.Func} (h : f.check = true) : FuncDisc (lineariseFunc f) := by
+/-- **The linearisation of a checked function has a slot discipline**
+(milestone 9's interim: of a static one). -/
+theorem lineariseFunc_disc {f : Lc.Func} (h : f.check = true) (hst : f.body.isStatic = true) :
+    FuncDisc (lineariseFunc f) := by
   have hp := Proof.Lower.funcPre_of_check h
-  have hso := stmtOK_body h
+  have hso := stmtOK_body h hst
   let P := (lineariseFunc f).params.map (·.1)
   let N := firstLabel f.body
   let A₀ : Label → List SlotId := fun l => annOf (labSets f.body []) l ++ P
@@ -623,14 +633,14 @@ theorem lineariseFunc_disc {f : Lc.Func} (h : f.check = true) : FuncDisc (linear
     refine ⟨hso.nodup, fun x hx hx' => hso.par x hx hx', fun l hl => hp.labelsLt l hl, ?_⟩
     intro q hq x
     simp only [A₀, annOf, lookup_of_mem hkeys hq, Option.getD_some]
-  have hi₀ := inv_start (f.slots.map (·.id)) f.body hp.labels hp.labelsLt hp.labelsAll
+  have hi₀ := inv_start (D := []) (f.slots.map (·.id)) f.body hp.labels hp.labelsLt hp.labelsAll
   obtain ⟨A, -, hb, hd⟩ := go_disc (B := f.body) (F := lineariseFunc f) (N := N) (Q := []) (k := ([], .ret none []))
     (A := A₀) (rfl : P = _) f.body (by simpa using hi₀)
-    ⟨by simp [Cfg.Term.edges], by simp⟩ ⟨by simp, by simp⟩ hp.scopes hp.gotos (Nat.le_refl _) hso hB
+    ⟨by simp [Cfg.Term.edges], by simp, by simp⟩ ⟨by simp, by simp⟩ hp.scopes hp.gotos (Nat.le_refl _) hso hB
     (fun q hq x => hB.lab q hq x) trivial (fun _ h => by cases h) (by simp [tailOk, Cfg.Term.edges])
   obtain ⟨hi, hk, -⟩ := go_spec f.body (P := []) (env := []) (k := ([], .ret none []))
-    (by simpa using hi₀) ⟨by simp [Cfg.Term.edges], by simp⟩ ⟨by simp, by simp⟩ hp.scopes hp.gotos
-    (Nat.le_refl _)
+    (by simpa using hi₀) ⟨by simp [Cfg.Term.edges], by simp, by simp⟩ ⟨by simp, by simp⟩ hp.scopes hp.gotos
+    (Nat.le_refl _) (dyn0 hso)
   -- The entry block: the parameters.
   let t := go f.body [] ([], .ret none []) ⟨firstLabel f.body, []⟩
   let A' : Label → List SlotId := fun x => if x = t.2.next then P else A x
@@ -649,12 +659,12 @@ theorem lineariseFunc_disc {f : Lc.Func} (h : f.check = true) : FuncDisc (linear
       simpa [scopeSlots] using hd
 
 /-- **Linearisation gives every function a slot discipline.** -/
-theorem linearise_slotDisc {q : Lc.Unit} (hok : Lc.Ok q) : SlotDisc (linearise q) := by
+theorem linearise_slotDisc {q : Lc.Unit} (hok : Lc.Ok q) (hst : StaticU q) : SlotDisc (linearise q) := by
   intro f hf
   simp only [linearise, List.mem_map] at hf
   obtain ⟨fn, hfn, rfl⟩ := hf
   have hck : fn.check = true := by
     simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 fn hfn
-  exact lineariseFunc_disc hck
+  exact lineariseFunc_disc hck (hst fn hfn)
 
 end VerifiedCC.Proof.Opt

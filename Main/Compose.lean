@@ -151,7 +151,8 @@ def Pipeline (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (objs : L
   units.mapM (fun u => lower u.2) = .ok lcs ∧
     (units.zip lcs).mapM (fun p => X64.emit p.1.1 (X64.prepare (X64.selectFor p.1.1 (middleAt p.1.1 p.2))) X64.place) = .ok objs ∧
     units.length = lcs.length ∧
-    (∀ u ∈ units, Frontend.Typed u.2 ∧ Proof.Progress.Scoped u.2) ∧ (∀ U ∈ lcs, Lc.Ok U) ∧
+    (∀ u ∈ units, Frontend.Typed u.2 ∧ Proof.Progress.Scoped u.2) ∧
+    (∀ U ∈ lcs, Lc.Ok U ∧ Linearise.StaticU U) ∧
     ∀ g ∈ middles (units.map (·.1)) lcs, X64.Select.ShapeExtra g ∧ progExtra g = true
 
 /-- The optional rules unit `u` of a link with options `os` is selected
@@ -204,7 +205,7 @@ theorem pipeline_of_compile :
           · exact h₄ v hv
         · intro V hV
           rcases List.mem_cons.mp hV with rfl | hV
-          · exact hok
+          · exact ⟨hok, Proof.Lower.lower_static hlc⟩
           · exact h₅ V hV
         · intro V hV
           rw [List.map_cons, middles_cons] at hV
@@ -276,9 +277,9 @@ theorem shapeExtra_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List 
 /-- **`Pre` of the passes' input** (`Proof.Opt.pre_middle`): `Lc.Ok` of the
 lowered unit, and positive slot sizes, which the check after the passes
 (`progExtra`) gives through the headers the passes keep. -/
-theorem pre_middle_of_checks {o : Opts} {U : Lc.Unit} (hok : Lc.Ok U) (hx : progExtra (middleAt o U) = true) :
-    Proof.Opt.Pre (middle U) := by
-  refine Proof.Opt.pre_middle hok fun fn hfn d hd => ?_
+theorem pre_middle_of_checks {o : Opts} {U : Lc.Unit} (hok : Lc.Ok U) (hst : Linearise.StaticU U)
+    (hx : progExtra (middleAt o U) = true) : Proof.Opt.Pre (middle U) := by
+  refine Proof.Opt.pre_middle hok hst fun fn hfn d hd => ?_
   rw [middle_eq] at hfn
   obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hfn
   simp only [progExtra, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hx
@@ -287,7 +288,7 @@ theorem pre_middle_of_checks {o : Opts} {U : Lc.Unit} (hok : Lc.Ok U) (hx : prog
 /-- `Pre` of the passes' input of a pipeline's unit (`pre_middle_of_checks`). -/
 theorem pre_middle_of {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) {u : Nat} {U : Lc.Unit} (hU : lcs[u]? = some U) : Proof.Opt.Pre (middle U) :=
-  pre_middle_of_checks (hp.2.2.2.2.1 U (List.mem_of_getElem? hU))
+  pre_middle_of_checks (hp.2.2.2.2.1 U (List.mem_of_getElem? hU)).1 (hp.2.2.2.2.1 U (List.mem_of_getElem? hU)).2
     (hp.2.2.2.2.2 _ (List.mem_of_getElem? (middles_get (os := units.map (·.1)) hU))).2
 
 /-- `Pre` of the passes' inputs of a pipeline (`passInputs`). -/
@@ -302,7 +303,8 @@ theorem ssaInt_passInputs {units : List (Opts × Ast.Program)} {lcs : List Lc.Un
     (hp : Pipeline units lcs objs) : ∀ p ∈ passInputs (units.map (·.1)) lcs, Cfg.SsaInt p.2 := by
   intro p hp'
   obtain ⟨u, U, hU, rfl⟩ := mem_passInputs hp'
-  exact Proof.Opt.ssaInt_middle (hp.2.2.2.2.1 U (List.mem_of_getElem? hU))
+  exact Proof.Opt.ssaInt_middle (hp.2.2.2.2.1 U (List.mem_of_getElem? hU)).1
+    (hp.2.2.2.2.1 U (List.mem_of_getElem? hU)).2
 
 /-- `Pre` of the units after the passes (`Proof.Opt.pre_middleAt`). -/
 theorem pre_middles {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
@@ -311,22 +313,24 @@ theorem pre_middles {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {o
   obtain ⟨u, U, hU, rfl⟩ := mem_middles hg
   exact Proof.Opt.pre_middleAt _ (pre_middle_of hp hU)
 
-/-- A function of a unit with `ShapeExtra` has no dynamic form of
-milestone 9 (`Bridge.ProgOk.static`): `FuncExtra.dyns`, and `instExtra`
-and `termExtra` refuse the dynamic instructions and a nonempty `first`. -/
+/-- A function of a unit with `ShapeExtra` has no dynamic allocation
+form of milestone 9 (`Bridge.ProgOk.static`): `FuncExtra.dyns`, and
+`instExtra` and `termExtra` refuse the allocations and a nonempty
+`first`. -/
 theorem static_of_funcExtra {fn : Cfg.Func} (h : X64.Select.FuncExtra fn) : Bridge.StaticFn fn := by
   refine ⟨h.dyns, fun l blk hb => ⟨fun i hi => ?_, ?_⟩⟩
   · have hx := h.insts (l, blk) hb i hi
     cases i with
     | op i =>
       simp only [X64.Select.instExtra, Bool.and_eq_true] at hx
-      exact ⟨X64.Select.isDyn_of_scaleOkB hx.1, X64.Select.isAtomic_of_scaleOkB hx.1⟩
+      exact X64.Select.isAtomic_of_scaleOkB hx.1
     | alloc | free => trivial
     | dynAlloc | alloca => simp [X64.Select.instExtra] at hx
   · have hx := h.terms (l, blk) hb
     cases ht : blk.term <;> simp_all [X64.Select.termExtra, Bridge.StaticTerm]
 
-/-- Units with `ShapeExtra` have no dynamic form (`static_of_funcExtra`). -/
+/-- Units with `ShapeExtra` have no dynamic allocation form
+(`static_of_funcExtra`). -/
 theorem staticProg_of_shapeExtra {gs : List Cfg.Unit} (hs : ∀ g ∈ gs, X64.Select.ShapeExtra g) :
     Bridge.StaticProg gs := by
   intro u fn hf
@@ -334,7 +338,7 @@ theorem staticProg_of_shapeExtra {gs : List Cfg.Unit} (hs : ∀ g ∈ gs, X64.Se
   exact static_of_funcExtra ((hs g hg).funcs fn hfn)
 
 /-- **`Bridge.ProgOk` of checked units**: `Cfg.Ok`, `progExtra`, and no
-dynamic form (`Bridge.StaticProg`, milestone 9's interim). -/
+dynamic allocation form (`Bridge.StaticProg`, milestone 9's interim). -/
 theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true)
     (hs : Bridge.StaticProg gs) :
     Bridge.ProgOk gs := by
@@ -354,7 +358,7 @@ theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx
 
 /-- **`prog_ok`**: the units of a pipeline after the passes are
 `Bridge.ProgOk` (`Cfg.Ok` is `Pre.ok`; call and return typing and slot
-sizes the pipeline's `progExtra`; no dynamic form, `ProgOk.static`, its
+sizes the pipeline's `progExtra`; no dynamic allocation form, `ProgOk.static`, its
 `ShapeExtra`, `staticProg_of_shapeExtra`). -/
 theorem progOk_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) : Bridge.ProgOk (middles (units.map (·.1)) lcs) :=
@@ -398,7 +402,8 @@ theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {bases : List 
     (G : Proof.Emit.LayoutGaps (units.map (·.1)) (middles (units.map (·.1)) lcs) objs L st F) :
     (X64.Emit.layout L objs st F).WF (middles (units.map (·.1)) lcs) :=
   Proof.Emit.layout_wf_of_gaps (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hb hbs hL hld
-    (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2) G
+    (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2)
+    (fun u f hf => (staticProg_of_shapeExtra (shapeExtra_of_pipeline hp) u f hf).headerSize) G
 
 /-- The bytes `Bridge.ImageAreaOK` asks the image's area to cover lie in
 the loaded image's footprint, for either profile: the bytes the flat
@@ -697,9 +702,9 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
       (fun _ _ f _ => X64.place_valid f) (emit_of_pipeline hp).2 hb hbs hf hl hld hI
       (fun x h1 h2 => hWF.volB_stack (Nat.le_trans (Nat.sub_le _ _) h1) h2)
     have hlok : ∀ g ∈ lcs.map linearise, Cfg.Ok g := fun g hg => by
-      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.ok (hp.2.2.2.2.1 q hq)
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.ok (hp.2.2.2.2.1 q hq).1
     have hlnd : ∀ g ∈ lcs.map linearise, ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup := fun g hg => by
-      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.noParams (hp.2.2.2.2.1 q hq)
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.noParams (hp.2.2.2.2.1 q hq).1 (hp.2.2.2.2.1 q hq).2
     -- The bridge's `FreshAllocs'`, from the slot discipline of every unit
     -- after the passes (`Pre.slots`).
     have hfresh : Bridge.FreshAllocs' (middles (units.map (·.1)) lcs) E (pin .x86_64_linux units L m₀) :=
@@ -719,7 +724,7 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
       (Bridge.correct _ _ _ hWF hrel
         (imageAreaOK_of_footprint hA (Proof.Emit.symsInFootprint_of he hlen hb hbs hf hl hld hI)) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
         hfresh).trans <| hrun.trans <| hssa.trans <|
-      (Linearise.correct lcs E hp.2.2.2.2.1 _).trans
+      (Linearise.correct lcs E (fun U hU => (hp.2.2.2.2.1 U hU).1) (fun U hU => (hp.2.2.2.2.1 U hU).2) _).trans
         (lower_correct_proved units lcs E _ hp.1 hp.2.2.2.1 hwf hup)
   · exact ⟨_, hinit, .inl rfl, refinesBy_of_ub (S := C.openLTS (srcOf .x86_64_linux units) E) trivial⟩
 
@@ -808,9 +813,9 @@ theorem safe_of_refines {compile : Compiler} (h : RefinesStatement compile) : Sa
 /-- **`Cfg.Ok` after the passes** of any level, for an `Lc.Ok` unit
 whose check after the passes (`progExtra`) passes: `Pre.ok` of
 `Opt.pre_middleAt` (`Opt.run_pre`) of `pre_middle_of_checks`. -/
-theorem middleAt_cfgOk {o : Opts} {q : Lc.Unit} (hok : Lc.Ok q) (hx : progExtra (middleAt o q) = true) :
-    Cfg.Ok (middleAt o q) :=
-  (Proof.Opt.pre_middleAt o (pre_middle_of_checks hok hx)).ok
+theorem middleAt_cfgOk {o : Opts} {q : Lc.Unit} (hok : Lc.Ok q) (hst : Linearise.StaticU q)
+    (hx : progExtra (middleAt o q) = true) : Cfg.Ok (middleAt o q) :=
+  (Proof.Opt.pre_middleAt o (pre_middle_of_checks hok hst hx)).ok
 
 /-- **Theorem 1's first conjunct (every unit compiles) from the lanes'
 totality lemmas**, for the units after the passes of the unit's level
@@ -838,7 +843,7 @@ theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → 
     {NamesOk : Opts → X64.Mx.Unit → Prop}
     (lower_total : ∀ p, Accepted p → ∃ q, lower p = .ok q ∧ Lc.Ok q)
     (intake : ∀ p, Accepted p → Frontend.Typed p ∧ Proof.Progress.Scoped p)
-    (middle_ok : ∀ o q, Lc.Ok q → progExtra (middleAt o q) = true → CfgOk (middleAt o q))
+    (middle_ok : ∀ o q, Lc.Ok q → Linearise.StaticU q → progExtra (middleAt o q) = true → CfgOk (middleAt o q))
     (lin_checks : ∀ o p q, Accepted p → lower p = .ok q →
       X64.Select.ShapeExtra (middleAt o q) ∧ progExtra (middleAt o q) = true)
     (select_ok : ∀ o g, CfgOk g → X64.Select.ShapeExtra g → MxOk (X64.selectFor o g))
@@ -848,7 +853,7 @@ theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → 
   intro o p ho hp
   obtain ⟨q, hq, hok⟩ := lower_total p hp
   have hl := lin_checks o p q hp hq
-  obtain ⟨obj, hobj⟩ := emit_total o _ (select_ok o _ (middle_ok o q hok hl.2) hl.1) (names_ok o p q ho hp hq)
+  obtain ⟨obj, hobj⟩ := emit_total o _ (select_ok o _ (middle_ok o q hok (Proof.Lower.lower_static hq) hl.2) hl.1) (names_ok o p q ho hp hq)
   have hc : compileBare o p = .ok obj :=
     compileBare_ok.mpr ⟨q, hq, (intake p hp).1, (intake p hp).2, hok, hl.1, hl.2, hobj⟩
   exact ⟨obj.toObject, by rw [compileObj_bare, hc]; rfl⟩
@@ -867,7 +872,7 @@ example {Accepted : Ast.Program → Prop} {NamesOk : Opts → X64.Mx.Unit → Pr
     (emit_total : ∀ o (m : X64.Mx.Unit), m.Ok → NamesOk o m →
       ∃ obj, X64.emit o (X64.prepare m) X64.place = .ok obj) :
     ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compileObj o p = .ok obj :=
-  total_of_passes lower_total intake (fun _ _ h hx => middleAt_cfgOk h hx) lin_checks
+  total_of_passes lower_total intake (fun _ _ h hs hx => middleAt_cfgOk h hs hx) lin_checks
     (fun _ _ h hx => X64.Select.Select.ok_of_cfgOk h hx) names_ok emit_total
 
 /-- `total_of_passes`'s premise `lin_checks`, for any totality premise

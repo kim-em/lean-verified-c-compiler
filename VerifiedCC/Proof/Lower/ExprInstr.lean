@@ -504,7 +504,7 @@ theorem red_TR {fl : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : 
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     exact absurd hs not_srcT_vlaBound
   | vlaBoundR | vmPtrCompound | vmPtrIncDec => exact .val
-  | allocaUnfold => exact absurd (tr_src hr) not_srcT_embedder
+  | allocaUnfold hb => cases hb; exact absurd (tr_src hr) not_srcT_alloca
   | logAndL =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     split

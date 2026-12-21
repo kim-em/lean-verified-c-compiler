@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Prune.Basic
 import VerifiedCC.Proof.Ssa.Preserve
-import VerifiedCC.Proof.Lower.Pre
+import VerifiedCC.Proof.Lower.LinChecks
 import VerifiedCC.Proof.Opt.Fold
 
 /-!
@@ -16,8 +16,9 @@ Until the lowering makes dynamic forms (milestone 9's interim), every
 unit reaching the prunes under the schedule (`Opt.schedule`, which
 `compileUnit` runs; a pass list given to `compileWithPasses` may make a
 unit dynamic, PipelineTests.lean) is static, so each returns its input
-(`prune_static`): linearisation of an `Lc.Ok` unit makes none
-(`linearise_static`, `Linearise.lineariseFunc_static`), and SSA
+(`prune_static`): linearisation of a lowered unit makes none
+(`linearise_static`; `Lc.Ok` admits the dynamic statements, the lowering
+makes none), and SSA
 construction and the schedule's passes add none (`ssa_static`,
 `runPasses_static`; the schedule is constant folding, an expression
 rewrite). So `compileUnit_ok` states the compiler, with the prunes gone,
@@ -36,20 +37,24 @@ theorem hasDyn_false_iff {f : Func} :
   unfold Func.hasDyn
   simp only [Bool.or_eq_false_iff, Bool.not_eq_false', List.isEmpty_iff, List.any_eq_false, Bool.not_eq_true]
 
-/-- **Linearisation makes no dynamic form** from a function with the
-precondition (milestone 9's interim). -/
-theorem lineariseFunc_hasDyn {f : Lc.Func} (h : Linearise.FuncPre f) : (lineariseFunc f).hasDyn = false :=
-  hasDyn_false_iff.mpr ⟨h.dyns, fun lb hlb i hi => Linearise.lineariseFunc_static f h lb.1 lb.2 hlb i hi⟩
-
-theorem linearise_static {lc : Lc.Unit} (h : Lc.Ok lc) : ∀ f ∈ (linearise lc).funcs, f.hasDyn = false := by
+/-- **Linearisation of a lowered unit makes no dynamic form**
+(milestone 9's interim: the lowering makes none, `Lower.func_dyns`,
+`Lower.lin_blocks`). -/
+theorem linearise_static {p : LeanCFrontend.Ast.Program} {lc : Lc.Unit} (hq : lower p = .ok lc) :
+    ∀ f ∈ (linearise lc).funcs, f.hasDyn = false := by
   intro f hf
   simp only [linearise, List.mem_map] at hf
   obtain ⟨f₀, hf₀, rfl⟩ := hf
-  exact lineariseFunc_hasDyn (Lower.pre_of_ok h f₀ hf₀)
+  obtain ⟨g, -, b, -, hlow⟩ := Lower.lowered_func hq hf₀
+  obtain ⟨N, -, hb⟩ := Lower.lin_blocks hq (Lower.lower_lcOk hq) hf₀
+  refine hasDyn_false_iff.mpr ⟨Lower.func_dyns hlow, fun lb hlb i hi => ?_⟩
+  have := (hb lb hlb).2.1 i hi
+  cases i <;> simp_all [Inst.isDyn, Linearise.InstEvery]
 
 /-- The prune after linearisation returns its input. -/
-theorem prune_linearise {lc : Lc.Unit} (h : Lc.Ok lc) : prune (linearise lc) = linearise lc :=
-  prune_static (linearise_static h)
+theorem prune_linearise {p : LeanCFrontend.Ast.Program} {lc : Lc.Unit} (hq : lower p = .ok lc) :
+    prune (linearise lc) = linearise lc :=
+  prune_static (linearise_static hq)
 
 theorem isDyn_rwInst (N : Nat) (σ : Compile.Ssa.Env) (n : Nat) (i : Inst) :
     (Compile.Ssa.rwInst N σ n i).isDyn = i.isDyn := by
@@ -96,14 +101,14 @@ theorem runPasses_static : ∀ (ps : List Opt.Pass), (∀ P ∈ ps, P = Opt.fold
     exact h f₀ hf₀
 
 /-- **The prune after the middle end returns its input** on the middle
-end's output from an `Lc.Ok` unit. -/
-theorem prune_run_static (o : Opts) {lc : Lc.Unit} (h : Lc.Ok lc) :
+end's output from a lowered unit. -/
+theorem prune_run_static (o : Opts) {p : LeanCFrontend.Ast.Program} {lc : Lc.Unit} (h : lower p = .ok lc) :
     prune (Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))).1 =
       (Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))).1 :=
   prune_static (runPasses_static _ (fun P hP => by simpa [Opt.schedule] using (List.mem_filter.mp hP).1) _
     (ssa_static (linearise_static h)))
 
-theorem prune_middleAt (o : Opts) {lc : Lc.Unit} (h : Lc.Ok lc) : prune (middleAt o lc) = middleAt o lc :=
+theorem prune_middleAt (o : Opts) {p : LeanCFrontend.Ast.Program} {lc : Lc.Unit} (h : lower p = .ok lc) : prune (middleAt o lc) = middleAt o lc :=
   prune_run_static o h
 
 end VerifiedCC.Proof.Prune
@@ -134,7 +139,7 @@ theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj
         cases u
         simp only [bind, Except.bind, h, hk] at hc
         obtain ⟨h₁, h₂, h₃⟩ := checkLowered_ok.mp hk
-        rw [Proof.Prune.prune_linearise h₃, Proof.Prune.prune_run_static o h₃] at hc
+        rw [Proof.Prune.prune_linearise h, Proof.Prune.prune_run_static o h] at hc
         cases hg : checkLinearised x64 (Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))).1 with
         | error e => rw [hg] at hc; cases hc
         | ok u =>
@@ -150,8 +155,8 @@ theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj
             exact ⟨lc, rfl, h₁, h₂, h₃, h₄, h₅, obj₀, he, rfl⟩
   · rintro ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, obj₀, he, rfl⟩
     unfold middleAt middle Opt.run at h₄ h₅ he
-    simp only [bind, Except.bind, hl, checkLowered_ok.mpr ⟨h₁, h₂, h₃⟩, Proof.Prune.prune_linearise h₃,
-      Proof.Prune.prune_run_static o h₃, checkLinearised_ok.mpr ⟨h₄, h₅⟩]
+    simp only [bind, Except.bind, hl, checkLowered_ok.mpr ⟨h₁, h₂, h₃⟩, Proof.Prune.prune_linearise hl,
+      Proof.Prune.prune_run_static o hl, checkLinearised_ok.mpr ⟨h₄, h₅⟩]
     simp only [x64_select, x64_emit, he]
     rfl
 

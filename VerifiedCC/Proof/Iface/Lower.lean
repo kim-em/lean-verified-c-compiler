@@ -314,6 +314,8 @@ def stySl : Frontend.Slice.Ty → Sty
   | .arr _ _ => .ptr
   -- Only a pointer's target or an array's element (#869), never a value's.
   | .flt _ => .ptr
+  -- Likewise a run-time length (`Slice.Ty.vla`, with `Typed`'s `vla` flag).
+  | .vla _ => .ptr
 
 theorem styOf?_slice {q : QualType} {τ : Frontend.Slice.Ty} (h : Frontend.Slice.QualType.slice? q = some τ) :
     styOf? Target.x86_64_linux q.ty = some (stySl τ) := by

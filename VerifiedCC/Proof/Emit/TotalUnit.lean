@@ -649,6 +649,7 @@ theorem slice_align_le {g : GlobalVar} {fl : Bool} (h : (Slice.checkGlobal g fl)
         | void => simp [Slice.Ty.size]
         | arr => simp [Slice.Ty.size]
         | flt k => cases k <;> decide
+        | vla => simp [Slice.Ty.size]
       · omega
     · exact nomatch h2
 
@@ -1224,7 +1225,7 @@ variable {p : Ast.Program} {q : Lc.Unit} {o oa : Opts} {opt : List Rules.Rule}
 `progExtra`). -/
 theorem pre_of_lower (hq : lower p = .ok q) : Proof.Opt.Pre (middle q) := by
   have hx := Proof.Ssa.ssa_progExtra (Proof.Lower.lin_checks_of_lower (src_of_lower hq).1 hq).2
-  refine Proof.Opt.pre_middle (Proof.Lower.lower_lcOk hq) fun fn hfn d hd => ?_
+  refine Proof.Opt.pre_middle (Proof.Lower.lower_lcOk hq) (Proof.Lower.lower_static hq) fun fn hfn d hd => ?_
   simp only [progExtra, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hx
   exact ((hx fn hfn).1 d hd).1
 
