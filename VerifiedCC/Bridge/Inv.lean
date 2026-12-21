@@ -151,9 +151,11 @@ def CallsOK (FL : FlatLayout) (log : List Event) (t : FState) : Prop :=
 /-- The activation's frame keeps its bottom `argWindow` bytes free of
 slots, below its return address (`FrameLayout.WF.out`, for a function
 that may call out): while its call out is pending they are the
-environment's (`Flat.inWindow`). -/
+environment's (`Flat.inWindow`). A variadic function's register save
+area lies above them too (`FrameLayout.WF.va`). -/
 def _root_.VerifiedCC.IR.Cfg.FAct.Room (a : FAct) : Prop :=
-  argWindow + 8 ≤ a.fl.size ∧ ∀ d ∈ a.fn.slots, ∀ o, a.fl.slotOff d.id = some o → o + argWindow ≤ a.fl.size
+  argWindow + 8 ≤ a.fl.size ∧ (∀ d ∈ a.fn.slots, ∀ o, a.fl.slotOff d.id = some o → o + argWindow ≤ a.fl.size) ∧
+    (a.fn.va.isSome = true → ∀ r, a.fl.vaOff = some r → r + argWindow ≤ a.fl.size)
 
 /-- Every pending call's activation has room for the argument window. -/
 def PendRoom : List FFrame → Prop

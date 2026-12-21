@@ -762,9 +762,9 @@ def Adds (m m' : Mem) : Prop := ∀ b blk, m.blocks b = some blk → m'.blocks b
 
 theorem VaAt.adds {ta' : TA} {m' : Mem} {ca : Cfg.Act} {fa : FAct} {vf : VaFrame} (h : VaAt ta m ca fa vf)
     (he : MemExt ta ta' m m') (hk : Adds m m') : VaAt ta' m' ca fa vf := by
-  obtain ⟨r, blkR, blkO, hf, hr, hR, hRa, hRo, hRs, hRt, hO, hOa, hOo, hOs, hOt, hne, hRl, hOl⟩ := h
+  obtain ⟨r, blkR, blkO, hf, hr, hR, hRa, hRo, hRs, hRt, hO, hOa, hOo, hOs, hOt, hne, hRl, hOl, hRn, hOn⟩ := h
   exact ⟨r, blkR, blkO, hf, hr, hk _ _ hR, hRa, hRo, hRs, by rw [he.ta_eq _ (by simp [hR])]; exact hRt, hk _ _ hO,
-    hOa, hOo, hOs, by rw [he.ta_eq _ (by simp [hO])]; exact hOt, hne, hRl, hOl⟩
+    hOa, hOo, hOs, by rw [he.ta_eq _ (by simp [hO])]; exact hOt, hne, hRl, hOl, hRn, hOn⟩
 
 theorem actRel_adds {ta' : TA} {m' : Mem} {ca : Cfg.Act} {fa : FAct} (h : ActRel FL ta m ca fa)
     (he : MemExt ta ta' m m') (hk : Adds m m') : ActRel FL ta' m' ca fa where
@@ -856,3 +856,123 @@ theorem funcOk_of_mem (hok : ProgOk gs) {u : Nat} {fn : Func} (h : (u, fn) ∈ f
   exact hok.ok g (List.mem_of_getElem? hm) fn hf
 
 end VerifiedCC.Bridge.CallStep
+
+namespace VerifiedCC.Bridge
+
+open C IR Flat IR.Cfg Sem
+
+theorem VaAt.preserve {ta ta' : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct} {vf : VaFrame}
+    (h : VaAt ta m a fa vf) (he : MemExt ta ta' m m') (hs : ∀ b ∈ a.live, m'.blocks b = m.blocks b) :
+    VaAt ta' m' a fa vf := by
+  obtain ⟨r, blkR, blkO, hf, hr, hR, hRa, hRo, hRs, hRt, hO, hOa, hOo, hOs, hOt, hne, hRl, hOl, hRn, hOn⟩ := h
+  exact ⟨r, blkR, blkO, hf, hr, by rw [hs _ hRl]; exact hR, hRa, hRo, hRs,
+    by rw [he.ta_eq _ (by simp [hR])]; exact hRt, by rw [hs _ hOl]; exact hO,
+    hOa, hOo, hOs, by rw [he.ta_eq _ (by simp [hO])]; exact hOt, hne, hRl, hOl, hRn, hOn⟩
+
+/-- A slot's instance is no variadic area (`VaAt`). -/
+theorem ActRel.slot_notVa {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct}
+    (h : ActRel FL ta m a fa) {s : SlotId} {b : BlockId} (hs : a.slots s = some b) : ¬ IsVaBlock a b := by
+  rintro ⟨vf, hvf, hb | hb⟩ <;> subst hb
+  · obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hR, -⟩ := h.va vf hvf
+    exact hR s hs
+  · obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hO⟩ := h.va vf hvf
+    exact hO s hs
+
+/-- Address bounds of a live instance: in the frame, or, for the overflow
+area of a variadic activation, at its base. -/
+theorem ActRel.live_bounds {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {hi : Nat}
+    (h : ActRel FL ta m a fa) (hf : Fits FL fa hi) {b : BlockId} (hb : b ∈ a.live) :
+    ∃ y blk, ta b = some y ∧ m.blocks b = some blk ∧ fa.sp ≤ y ∧ (y + blk.size + 8 ≤ fa.base ∨ y = fa.base) := by
+  have := hf.lo; have := hf.sp_eq
+  have hex : ∃ y blk, ta b = some y ∧ m.blocks b = some blk := by
+    rcases h.live b hb with ⟨s, d, blk, hs, -, hblk, -⟩ | ⟨vf, hvf, hR | hO⟩
+    · obtain ⟨blk', y, hb', hta, -⟩ := h.slots s b hs
+      exact ⟨y, blk', hta, hb'⟩
+    · subst hR
+      obtain ⟨r, blkR, -, -, -, hR, -, -, -, hRt, -⟩ := h.va vf hvf
+      exact ⟨_, _, hRt, hR⟩
+    · subst hO
+      obtain ⟨-, -, blkO, -, -, -, -, -, -, -, hO, -, -, -, hOt, -⟩ := h.va vf hvf
+      exact ⟨_, _, hOt, hO⟩
+  obtain ⟨y, blk, hta, hblk⟩ := hex
+  refine ⟨y, blk, hta, hblk, ?_⟩
+  rcases CallStep.live_loc h (by omega) hf.sp_eq hb hblk hta with ⟨h1, h2, -, -⟩ | ⟨-, -, -, rfl, -⟩
+  · exact ⟨h1, .inl h2⟩
+  · exact ⟨by omega, .inr rfl⟩
+
+/-! ### Variadic areas kept by memory changes -/
+
+theorem VaOutAt.ext {ta ta' : TA} {m m' : Mem} (he : MemExt ta ta' m m') {ca : Cfg.Act} {fa : FAct} :
+    ∀ {fstk : List FFrame}, VaOutAt m ca fa fstk → VaOutAt m' ca fa fstk
+  | .internal .. :: _, h => fun vf hvf => by
+    obtain ⟨blk, hb, h1, h2, h3, h4⟩ := h vf hvf
+    obtain ⟨blk', hb', e, -⟩ := he.blk _ _ hb
+    exact ⟨blk', hb', h1, by rw [e]; exact h2, by rw [e]; exact h3, by rw [e]; exact h4⟩
+  | .pending .. :: _, h => h
+  | [], h => h
+
+theorem VaOutStk.ext {ta ta' : TA} {m m' : Mem} (he : MemExt ta ta' m m') :
+    ∀ {stk : List Cfg.Frame} {fstk : List FFrame}, VaOutStk m stk fstk → VaOutStk m' stk fstk
+  | _ :: _, _ :: _, h => ⟨VaOutAt.ext he h.1, VaOutStk.ext he h.2⟩
+  | [], _, _ => trivial
+  | _ :: _, [], _ => trivial
+
+/-- `VaOutAt` survives a change of memory that keeps every block's size. -/
+theorem VaOutAt.sized {m m' : Mem} {a : Cfg.Act} {fa : FAct}
+    (hk : ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size) :
+    ∀ {fstk : List FFrame}, VaOutAt m a fa fstk → VaOutAt m' a fa fstk
+  | [], h => h
+  | .pending .. :: _, h => h
+  | .internal .. :: _, h => fun vf hvf => by
+    obtain ⟨blk, hb, h1, h2, h3, h4⟩ := h vf hvf
+    obtain ⟨blk', hb', e⟩ := hk _ _ hb
+    exact ⟨blk', hb', h1, by rw [e]; exact h2, by rw [e]; exact h3, by rw [e]; exact h4⟩
+
+theorem VaOutStk.sized {m m' : Mem}
+    (hk : ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size) :
+    ∀ {stk : List Cfg.Frame} {fstk : List FFrame}, VaOutStk m stk fstk → VaOutStk m' stk fstk
+  | [], _, _ => trivial
+  | _ :: _, [], _ => trivial
+  | _ :: _, _ :: _, h => ⟨VaOutAt.sized hk h.1, VaOutStk.sized hk h.2⟩
+
+/-- `VaOutAt` reads only the activation's variadic frame and the flat
+activation's base. -/
+theorem VaOutAt.congr {m : Mem} {a a' : Cfg.Act} {fa fa' : FAct} (hva : a'.va = a.va) (hb : fa'.base = fa.base) :
+    ∀ {fstk : List FFrame}, VaOutAt m a fa fstk → VaOutAt m a' fa' fstk
+  | [], h => by simp only [VaOutAt] at h ⊢; rw [hva]; exact h
+  | .pending .. :: _, h => by simp only [VaOutAt] at h ⊢; rw [hva]; exact h
+  | .internal .. :: _, h => fun vf hvf => by rw [hb]; exact h vf (hva ▸ hvf)
+
+/-- A non-variadic activation has no overflow area to place. -/
+theorem VaOutAt.of_none {m : Mem} {a : Cfg.Act} {fa : FAct} (h : a.va = none) :
+    ∀ {fstk : List FFrame}, VaOutAt m a fa fstk
+  | [] => h
+  | .pending .. :: _ => h
+  | .internal .. :: _ => fun vf hvf => by rw [h] at hvf; cases hvf
+
+theorem VaOutStk.recordEv {m : Mem} (ev : Event) :
+    ∀ {stk : List Cfg.Frame} {fstk : List FFrame}, VaOutStk m stk fstk → VaOutStk m (Cfg.recordEv stk ev) fstk
+  | .pending .. :: _, _ :: _, h => h
+  | .internal .. :: _, _ :: _, h => ⟨h.1, VaOutStk.recordEv ev h.2⟩
+  | [], _, h => h
+  | _ :: _, [], h => by cases ‹Cfg.Frame› <;> trivial
+
+/-- `VaAt` moved to another memory, target addresses and activation that
+agree on the areas. -/
+theorem VaAt.transfer {ta ta' : TA} {m m' : Mem} {a a' : Cfg.Act} {fa : FAct} {vf : VaFrame}
+    (h : VaAt ta m a fa vf) (hR : m'.blocks vf.reg = m.blocks vf.reg) (hO : m'.blocks vf.ovf = m.blocks vf.ovf)
+    (htR : ta' vf.reg = ta vf.reg) (htO : ta' vf.ovf = ta vf.ovf) (hlR : vf.reg ∈ a'.live) (hlO : vf.ovf ∈ a'.live)
+    (hsR : ∀ s, a'.slots s ≠ some vf.reg) (hsO : ∀ s, a'.slots s ≠ some vf.ovf) : VaAt ta' m' a' fa vf := by
+  obtain ⟨r, blkR, blkO, hf, hr, hR', hRa, hRo, hRs, hRt, hO', hOa, hOo, hOs, hOt, hne, -, -, -, -⟩ := h
+  exact ⟨r, blkR, blkO, hf, hr, by rw [hR]; exact hR', hRa, hRo, hRs, by rw [htR]; exact hRt, by rw [hO]; exact hO',
+    hOa, hOo, hOs, by rw [htO]; exact hOt, hne, hlR, hlO, hsR, hsO⟩
+
+/-- The live instances of slots are no variadic areas. -/
+theorem instances_notVa {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel FL ta m a fa)
+    {ss : List SlotId} {b : BlockId} (hb : b ∈ a.instances ss) : ¬ IsVaBlock a b := by
+  unfold Act.instances at hb
+  obtain ⟨hb, -⟩ := List.mem_filter.1 hb
+  obtain ⟨s, -, hs⟩ := List.mem_filterMap.1 hb
+  exact h.slot_notVa hs
+
+end VerifiedCC.Bridge

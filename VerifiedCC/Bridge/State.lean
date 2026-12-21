@@ -107,7 +107,8 @@ def VaAt (ta : TA) (m : Mem) (a : Cfg.Act) (fa : FAct) (vf : VaFrame) : Prop :=
     m.blocks vf.reg = some blkR ∧ blkR.alive = true ∧ blkR.isObject = true ∧ blkR.size = vaRegSaveSize ∧
     ta vf.reg = some (fa.base - r) ∧
     m.blocks vf.ovf = some blkO ∧ blkO.alive = true ∧ blkO.isObject = true ∧ blkO.size ≤ argWindow ∧
-    ta vf.ovf = some fa.base ∧ vf.reg ≠ vf.ovf ∧ vf.reg ∈ a.live ∧ vf.ovf ∈ a.live
+    ta vf.ovf = some fa.base ∧ vf.reg ≠ vf.ovf ∧ vf.reg ∈ a.live ∧ vf.ovf ∈ a.live ∧
+    (∀ s, a.slots s ≠ some vf.reg) ∧ (∀ s, a.slots s ≠ some vf.ovf)
 
 /-- A source activation and a flat one. -/
 structure ActRel (FL : FlatLayout) (ta : TA) (m : Mem) (a : Cfg.Act) (fa : FAct) : Prop where
@@ -126,6 +127,18 @@ structure ActRel (FL : FlatLayout) (ta : TA) (m : Mem) (a : Cfg.Act) (fa : FAct)
   slotLive : ∀ s b, a.slots s = some b → ∃ blk, m.blocks b = some blk ∧ (blk.alive = true → b ∈ a.live)
   /-- A variadic activation's areas (`VaAt`). -/
   va : ∀ vf, a.va = some vf → VaAt ta m a fa vf
+
+/-- Each live instance of an activation is a live object. -/
+theorem ActRel.live_obj {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel FL ta m a fa)
+    {b : BlockId} (hb : b ∈ a.live) : ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true := by
+  rcases h.live b hb with ⟨-, -, blk, -, -, h3, h4, h5, -⟩ | ⟨vf, hvf, hR | hO⟩
+  · exact ⟨blk, h3, h4, h5⟩
+  · subst hR
+    obtain ⟨-, blkR, -, -, -, hR, hRa, hRo, -⟩ := h.va vf hvf
+    exact ⟨blkR, hR, hRa, hRo⟩
+  · subst hO
+    obtain ⟨-, -, blkO, -, -, -, -, -, -, -, hO, hOa, hOo, -⟩ := h.va vf hvf
+    exact ⟨blkO, hO, hOa, hOo⟩
 
 /-- Call stacks, frame by frame. -/
 inductive StackRel (FL : FlatLayout) (ta : TA) (m : Mem) : List Cfg.Frame → List FFrame → Prop
@@ -184,11 +197,11 @@ theorem Block.isObject_keeps {blk blk' : C.Block} (e : blk'.kind = blk.kind) (h 
 
 theorem VaAt.keeps {ta : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct} {vf : VaFrame}
     (h : VaAt ta m a fa vf) (hk : Keeps m m') : VaAt ta m' a fa vf := by
-  obtain ⟨r, blkR, blkO, hf, hr, hR, hRa, hRo, hRs, hRt, hO, hOa, hOo, hOs, hOt, hne, hRl, hOl⟩ := h
+  obtain ⟨r, blkR, blkO, hf, hr, hR, hRa, hRo, hRs, hRt, hO, hOa, hOo, hOs, hOt, hne, hRl, hOl, hRn, hOn⟩ := h
   obtain ⟨blkR', hR', e1, -, e3, e4, -, -⟩ := hk.kept _ _ hR
   obtain ⟨blkO', hO', f1, -, f3, f4, -, -⟩ := hk.kept _ _ hO
   exact ⟨r, blkR', blkO', hf, hr, hR', e3 ▸ hRa, Block.isObject_keeps e4 hRo, e1.trans hRs, hRt, hO', f3 ▸ hOa,
-    Block.isObject_keeps f4 hOo, by rw [f1]; exact hOs, hOt, hne, hRl, hOl⟩
+    Block.isObject_keeps f4 hOo, by rw [f1]; exact hOs, hOt, hne, hRl, hOl, hRn, hOn⟩
 
 theorem ActRel.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct}
     (h : ActRel FL ta m a fa) (he : MemExt ta ta m m') (hk : Keeps m m') : ActRel FL ta m' a fa where
