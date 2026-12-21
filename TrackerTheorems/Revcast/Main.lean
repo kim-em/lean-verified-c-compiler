@@ -212,7 +212,7 @@ theorem main_spec (hL : MLink L E u) (hW : ∀ c, PutW c → W c) (log₀ : List
     (show refBlock ⟨L, mA u b⟩ (.global "putchar" none) = some 1 from hL.resolvePc) (v := 10) rfl _ .src) hPa ?_
   rintro _ ⟨fpa', hfa', rfl⟩
   refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa' hI.pc rfl
-    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hI.ext.callOK hd₀ rfl _) hI.ok.envClosed hPa ?_ ?_
+    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hI.ext.callOK hd₀ rfl _) hI.ok.envClosed hI.ok.sharedResolved hPa ?_ ?_
   · intro sp
     rw [List.append_assoc, ← charArg_nl]
     exact hP _ (by simpa [output] using WritesPre.call (ch := '\n') (sp := sp) hw)

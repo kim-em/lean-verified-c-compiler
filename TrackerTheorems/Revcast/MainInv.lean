@@ -180,7 +180,7 @@ theorem reach_pcReadyM (hL : MLink L E u) (hW : ∀ c, PutW c → W c) (hi : MIn
   have hok : ∃ h t' knr, ExtCallOK L E M (mA u b).unit "putchar" pcFty [e.ty.ty] [.int w] h t' knr := by
     rw [he]; exact hi.ext.callOK hd₀ rfl _
   refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa hi.pc he (by rw [hT]; rfl)
-    (by rw [hT]; rfl) rfl (by rw [hT]; rfl) hok hi.ok.envClosed hP₀ ?_ ?_
+    (by rw [hT]; rfl) rfl (by rw [hT]; rfl) hok hi.ok.envClosed hi.ok.sharedResolved hP₀ ?_ ?_
   · intro sp
     rw [← hch]
     simpa using hP _ (WritesPre.call (ch := ch) (sp := sp) .nil)

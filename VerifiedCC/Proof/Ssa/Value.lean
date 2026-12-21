@@ -359,7 +359,7 @@ frame after an external call, and the returning activation's dropped
 after a return out; none in a terminal state (undefined behaviour, the
 environment's breach, termination, a trap), which has no activations. -/
 def adv (gs : List Cfg.Unit) : State → List Pt → State → List Pt
-  | _, _, .wrong | _, _, .envWrong | _, _, .halted | _, _, .trapped => []
+  | _, _, .wrong | _, _, .envWrong | _, _, .halted | _, _, .trapped | _, _, .refused => []
   | .run (_ :: _) _ _ stk _, (l, i) :: ps, .run _ _ a' stk' _ =>
     if stk'.length = stk.length then (l, i + 1) :: ps else (a'.fn.entry, 0) :: (l, i) :: ps
   | .run [] (.jump e) _ _ _, _ :: ps, .run _ _ _ _ _ => (e.target, 0) :: ps
@@ -520,6 +520,7 @@ theorem at_step {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {E : C.EnvSp
       simp only [adv, List.length_cons, Nat.succ_ne_self, ite_false]
       exact ⟨actAt_start hgs hf heb _ _, .cons (callerAt_of ha) hstk⟩
     | external => exact FramesAt.cons (callerAt_of ha) hstk
+    | placeRefused => simp only [adv, At]
   | alloc _ =>
     obtain ⟨l, i, ps, rfl⟩ := run_pts hi
     obtain ⟨ha, hstk⟩ := hi
