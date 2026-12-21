@@ -6,6 +6,7 @@ import TrackerTheorems.Crc32.Facts
 import TrackerTheorems.Logic.AsgCond
 import TrackerTheorems.Logic.PushedE
 import TrackerTheorems.Logic.Statics
+import TrackerTheorems.Logic.Internal
 
 /-!
 # `make_table` fills `table`
@@ -445,6 +446,63 @@ theorem mt_body (hL : CLink L E u I) {m : Mem} (hok : MemOK m) (hbt : I.tbl < m.
   have hC := Keeps.callN_consistent hF.pushed (Keeps.refl hF.ok.fresh) hpl
   rw [tblMem_next] at hK hC
   exact hk _ hK ((memOK_tblMem hok hA 256).keeps hK ⟨_, hC⟩)
+end
+
+/-! ### The call -/
+
+/-- `make_table`'s block, live, of unit `u`. -/
+abbrev MtBlock (u bm : Nat) (m : Mem) : Prop :=
+  ∃ blk, m.blocks bm = some blk ∧ blk.alive = true ∧ blk.kind = .function (some u) "make_table"
+
+section
+variable {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {Q : State → Prop} {u : Nat} {I : Ids}
+
+/-- **The call statement `make_table();`** from an activation of unit
+`u`, in a sound memory with `make_table`'s block live and `table`'s a
+writable array below `m.next`: every execution goes on to the caller's
+continuation after the call, silently, in a sound memory keeping
+`tblMem I.tbl m 256`. -/
+theorem exec_mtCall (hL : CLink L E u I) {a : Act} (ha : a.unit = u) {m : Mem} (hok : MemOK m)
+    (hbt : I.tbl < m.next) (hA : ArrBlk I.tbl 1024 m) (hmb : MtBlock u I.mt m) {fnT pT : QualType} {lv lf l : SrcPos}
+    {K : Cont} {stk : List Frame}
+    (hk : ∀ M, Keeps (tblMem I.tbl m 256) M → MemOK M → Exec L E log Q (.stmt .null K a stk M)) :
+    Exec L E log Q
+      (.stmt (.expr (callNE (.global "make_table" none) fnT lv pT lf #[] mtFty false tVoid .rvalue l)) K a stk m) := by
+  refine only_exprS.exec ((exec_callN (vs := []) notAsm_discard (by simp only [refBlock, ha]; exact hL.rMt) rfl _
+    .src).bind ?_)
+  rintro _ ⟨kas, hav, rfl⟩
+  obtain ⟨blk, hblk, hal, hkd⟩ := hmb
+  obtain ⟨fps, hvk, hfps⟩ := hav.valsOf
+  have hint : CallsInternal L m (readyN (.global "make_table" none) fnT lv pT lf #[] mtFty false tVoid I.mt kas) := by
+    intro fn args fty gen ty kids x e' p vs fps' b' blk' hplug hv' hnorm hb'
+    rcases readyN_plug hav hplug with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
+    simp only [VerifiedCC.C.valsOf, hvk, Option.map_some, Option.some.injEq, Prod.mk.injEq, List.cons.injEq,
+      Val.ptr.injEq] at hv'
+    obtain ⟨⟨rfl, -⟩, -⟩ := hv'
+    simp [Mem.norm] at hnorm; subst hnorm
+    rw [hblk] at hb'; cases hb'
+    exact ⟨u, "make_table", mtDecl, mtBody, hkd, hL.defnMt, mtDecl_variadic, mtBody_hasVolParam⟩
+  have hvk' : VerifiedCC.C.valsOf (.val (.ptr (.blk I.mt 0)) [] :: kas) = some ([.ptr (.blk I.mt 0)], [] :: fps) := by
+    simp [VerifiedCC.C.valsOf, hvk]
+  refine exec_readyN_internal notAsm_discard hav hint ⟨_, .internal .here hvk'
+    (noConflict_reads (by simpa using ⟨reads_nil, hfps⟩)) (by simp [Mem.norm]) hblk hal hkd hL.defnMt mtDecl_variadic
+    (by rw [ha, mtDecl_type]; exact hL.compatMt) (by rw [show mtBody.params.toList = [] from mtBody_params]; exact .nil)
+    (by intro w hw; simp at hw) mtBody_hasVolParam (by rw [mtBody_params]; exact .nil)⟩ ?_
+  intro st hst
+  obtain ⟨-, fn, args, fty, gen, ty, kids, e', p, vs, fps', b', blk', u', sym, dd, body, a', m'', bs, hplug, hv',
+    hnorm, hb', hkd', hdef, hbind, rfl⟩ := callStep_internal hint hst
+  rcases readyN_plug hav hplug with ⟨he, rfl⟩ | ⟨w, fp, he⟩ <;> cases he
+  rw [hvk'] at hv'
+  simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv'
+  obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩ := hv'
+  simp [Mem.norm] at hnorm; subst hnorm
+  rw [hblk] at hb'; cases hb'
+  rw [hkd] at hkd'; cases hkd'
+  rw [hL.defnMt] at hdef; cases hdef
+  rw [mtBody_params] at hbind
+  cases hbind
+  refine mt_body hL hok hbt hA fun M₂ hK hok₂ => ?_
+  exact exec_retVoid (mtDecl_noreturn L) (hk _ hK hok₂)
 end
 
 end TrackerTheorems.Crc32
