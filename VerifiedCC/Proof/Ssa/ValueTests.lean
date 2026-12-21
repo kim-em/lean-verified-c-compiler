@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Ssa.Value
 import VerifiedCC.Compile.SsaTests
+import VerifiedCC.C.SemTests
 
 /-!
 # Tests of `Cfg.SsaInt` and the SSA value lemma (M2)
@@ -22,12 +23,16 @@ docs/design/OPT.md, section 2.3.
   (`vf_run`).
 * `vg`: an equation in the entry, in scope in another block it
   dominates (`vg_scope`).
+* Executions from the start: a call in reaches each fixture's entry
+  (`track_entry`), and `vf_reach` and `vg_reach` (through the jump, at
+  the reachable block 1) apply the value lemma there.
 * The exclusions: no equation has a floating destination, reads a
   floating temporary (a floating constant is allowed) or a slot's
   address.
 * A terminal state has no points (`track_trapped`).
 * `both`: integers renamed and floats kept in one function; its output
-  has `Cfg.SsaInt` and fails `Ssa.check`.
+  has `Cfg.SsaInt` and fails `Ssa.check`, and its uses read the renamed
+  versions (`bothUses`).
 -/
 
 namespace VerifiedCC.Proof.Ssa.ValueTests
@@ -91,7 +96,7 @@ theorem vf_run {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {E : C.EnvSpe
   exact hH .cint y e1 0 1 (hf₂ ▸ vf_eqn) (hf₂ ▸ vf_scope (by decide))
 
 /-- Across blocks: `x := 2` in the entry, which dominates block 1. -/
-def vg : Func := fn 0 [(0, blk [] [.op (.set x (c 2))] (go 1)), (1, blk [] [] vfTerm)]
+def vg : Func := fn 0 [(0, blk [] [.op (.set x (c 2))] (go 1)), (1, blk [] [] (.ret (some ⟨.cint, tx⟩)))]
 
 theorem path_start {f : Func} {l₀ : IR.Label} : ∀ {ls : List IR.Label} {l : IR.Label}, Path f l₀ ls l → l₀ ∈ ls
   | _, _, .refl => List.mem_singleton_self _
@@ -101,6 +106,75 @@ theorem vg_eqn : Eqn vg x (c 2) 0 0 := ⟨⟨_, rfl, rfl⟩, rfl, fun _ h => by 
 
 /-- The distinct-block case of `Scope`: the entry dominates block 1. -/
 theorem vg_scope : Scope vg 0 0 1 0 := .inr ⟨by decide, fun _ h => path_start h⟩
+
+/-! ### Executions from the start
+
+The environment calls in to a function `f` (no parameters) whose block
+is shared at 64 (`memF`), under the default contract (`EnvSpec`'s,
+which allows every call in): an execution from `(.wait [] memF, [])`
+at `f`'s entry (`track_entry`). From there `vf` runs its two
+assignments (`vf_reach`), and `vg` its assignment and its jump to block
+1, where the entry's equation holds (`vg_reach`). The units' SSA form
+is a hypothesis, as for `floatTwice` (`Ssa.checkUnit` accepts them). -/
+
+/-- `f`'s function block, shared at 64. -/
+def fBlk : C.Block := C.SemTests.blk0 .untyped 1 1 (.function (some 0) "f") .unit (some 64) true
+
+def memF : C.Mem := C.SemTests.mem1 fBlk
+
+/-- A call in at 64, no arguments, no operations, an empty stack range. -/
+def evF : C.Event := .callIn 64 [] [] 0 0
+
+theorem track_entry {f : Func} (hname : f.name.name = "f") (hsig : f.abiParams = []) (hps : f.params = [])
+    {eb : Block} (heb : f.block f.entry = some eb) :
+    Track [unitOf f] {} memF (.run eb.body eb.term (Act.start 0 f (fun _ => none) []) [] memF, [evF]) [(f.entry, 0)] := by
+  have hs : Step instrSem [unitOf f] {} [] (.wait [] memF) (some evF)
+      (.run eb.body eb.term (Act.start 0 f (fun _ => none) []) (recordEv [] evF) memF) :=
+    Step.callIn (m₂ := memF) (vs := []) (σ := fun _ => none) (m₃ := memF) (bs := []) trivial
+      ⟨0, fBlk, "f", rfl, rfl, rfl, rfl, rfl, by simp [funcIn, unitOf, hname]⟩ .nil (by rw [hsig]; exact .nil)
+      (by rw [hps]; exact .nil) heb (fun ⟨_, _, _, _, _, _, _, hlt, _⟩ => absurd hlt (Nat.lt_irrefl 0))
+  exact Track.step Track.start ⟨hs, rfl⟩
+
+#guard Ssa.checkUnit (unitOf vf) && Ssa.checkUnit (unitOf vg)
+
+theorem singleton_ssa {f : Func} (h : SsaInt (unitOf f)) : ∀ g ∈ [unitOf f], SsaInt g := by
+  intro g hg
+  rw [List.mem_singleton] at hg
+  subst hg; exact h
+
+/-- **`vf` from the start**: called in, it runs both assignments, and at
+the execution's point `(0, 2)` the value lemma gives `y = x + 1 = 3`. -/
+theorem vf_reach (hssa : SsaInt (unitOf vf)) :
+    ∃ a₂ : Act, Track [unitOf vf] {} memF (.run [] vfTerm a₂ [] memF, [evF]) [(0, 2)] ∧
+      a₂.temps ⟨.cint, y⟩ = .int 3 ∧ e1.eval (a₂.ctx [unitOf vf]) a₂.temps = some (a₂.temps ⟨.cint, y⟩) :=
+  vf_run (singleton_ssa hssa) rfl (track_entry (eb := blk [] vfBody vfTerm) rfl rfl rfl rfl)
+
+/-- **`vg` from the start**: called in, it runs `x := 2` and its jump;
+at the execution's point `(1, 0)`, block 1 is reachable and the entry's
+equation, in scope by dominance, gives `x = 2`. -/
+theorem vg_reach (hssa : SsaInt (unitOf vg)) :
+    ∃ a : Act, Track [unitOf vg] {} memF (.run [] (.ret (some ⟨.cint, tx⟩)) a [] memF, [evF]) [(1, 0)] ∧
+      Reachable vg 1 ∧ a.temps ⟨.cint, x⟩ = .int 2 := by
+  have t₀ := track_entry (f := vg) (eb := blk [] [.op (.set x (c 2))] (go 1)) rfl rfl rfl rfl
+  let a₀ := Act.start 0 vg (fun _ => none) []
+  let a₁ : Act := { a₀ with temps := a₀.temps.set ⟨.cint, x⟩ (.int 2) }
+  let blk₁ : Block := blk [] [] (.ret (some ⟨.cint, tx⟩))
+  have s₁ : (lts [unitOf vg] {}).step (.run [.op (.set x (c 2))] (go 1) a₀ [] memF, [evF]) none
+      (.run [] (go 1) a₁ [] memF, [evF]) := ⟨Step.op rfl rfl (InstrStep.set rfl), by simp⟩
+  have t₁ := Track.step t₀ s₁
+  simp only [adv, ite_true] at t₁
+  have s₂ : (lts [unitOf vg] {}).step (.run [] (go 1) a₁ [] memF, [evF]) none
+      (.run blk₁.body blk₁.term (a₁.enter blk₁ []) [] memF, [evF]) :=
+    ⟨Step.jump ⟨rfl, [], rfl, rfl, rfl⟩, by simp⟩
+  have t₂ := Track.step t₁ s₂
+  simp only [adv, go] at t₂
+  refine ⟨a₁.enter blk₁ [], t₂, ?_⟩
+  obtain ⟨-, -, -, -, -, hr, hH⟩ := ssa_value_at (singleton_ssa hssa) t₂
+  have h := hH .cint x (c 2) 0 0 vg_eqn vg_scope
+  refine ⟨hr, ?_⟩
+  have hc : (c 2).eval ((a₁.enter blk₁ []).ctx [unitOf vg]) (a₁.enter blk₁ []).temps = some (.int 2) := rfl
+  rw [hc] at h
+  exact (Option.some.inj h).symm
 
 /-! ### The exclusions -/
 
@@ -162,6 +236,18 @@ def intSites (f : Func) : List ATemp := ((Ssa.defSites f).filter (·.1.1 == .cin
 
 #guard siteCount (ssaOf both) ⟨.flt .f64, fx⟩ == 2 && siteCount both ax == 2 &&
   (intSites (ssaOf both)).length == 2 && (intSites (ssaOf both)).eraseDups.length == 2
+
+/-- The uses renamed: block 1's `x + 1` reads block 0's version, the
+return reads block 1's, and the store reads `fx` itself. -/
+def bothUses (f : Func) : Bool :=
+  match f.block 0, f.block 1 with
+  | some { body := [.op (.set (t := .cint) d₀ _), _], .. },
+    some { body := [.op (.set (t := .cint) d₁ (.bin .add (.temp u₁) _)), _, .op (.store _ (.temp s) _)],
+           term := .ret (some ⟨.cint, .temp r⟩), .. } =>
+    u₁.idx == d₀.idx && r.idx == d₁.idx && d₀.idx != d₁.idx && s.idx == fx.idx
+  | _, _ => false
+
+#guard bothUses (ssaOf both)
 
 theorem both_ssaInt (hok : Cfg.Ok (unitOf both)) : Cfg.SsaInt (Compile.ssa (unitOf both)) :=
   construct_ssaInt hok fun f hf lb hlb => by
