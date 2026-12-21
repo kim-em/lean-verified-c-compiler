@@ -6,7 +6,8 @@
    imprecisions, the home of an external definition). Since fn-ptr F3a
    the intake refuses the call through the pointer, and the cast, by the
    pointer's type: its parameter holds a pointer to a structure, outside
-   the slice until fn-ptr F3b, which must keep this call out.
+   the slice until fn-ptr F3b-ii, which must keep this call out (its
+   decision-72 refusal, slice.fnptr-twin).
    expect: slice.type */
 struct S { int a; };
 void f(struct S *);
