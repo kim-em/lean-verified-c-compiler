@@ -66,11 +66,12 @@ def pairs? (src : String) : Option (List (List (List Nat × List Nat))) := do
   let (_, es) ← lastBody p
   some (es.map pairs)
 
-/-- Sizes for the floating and complex types, which `Slice.accessSize`
-does not give (a `float` of 4 bytes, a `float _Complex` of 8). -/
+/-- Sizes for `float` (4 bytes) and `float _Complex` (8), which
+`Slice.accessSize` does not give; no size for the other floating types. -/
 def floatSize (q : QualType) : Option Nat := match q.ty with
-  | .complex _ => some 8
-  | .float _ => some 4
+  | .complex .float => some 8
+  | .float .float => some 4
+  | .complex _ | .float _ => none
   | _ => accessSize q
 
 /-- For each pair of each expression `lastBody` selects, with sizes from
@@ -115,20 +116,31 @@ theorem ua_admissible : True := by
     unsigned f(B *block, unsigned z, unsigned w, unsigned i) {
       z += (w ^ 3) + (block->l[i & 15] = block->l[(i + 13) & 15] ^ block->l[(i + 8) & 15]) + 7; return z; }")
     (some [[.disjoint, .disjoint], []]))
-  -- zlib's `tree[n].Code = bi_reverse(next_code[len]++, len)`: the call
+  -- zlib 1.3.1 `gen_codes`: `tree[n].Code = bi_reverse(next_code[len]++, len)`,
+  -- with `tree` a parameter and `next_code` an automatic array. The call
   -- settles the increment before the store (`ownMeets`).
   run_tac (expectEq (classes? "typedef unsigned short ush;
-    struct ct { union { ush freq; ush code; } fc; union { ush dad; ush len; } dl; } tree[10];
-    ush next_code[16]; unsigned bi_reverse(unsigned c, int l);
-    void f(int n, int len) { tree[n].fc.code = (ush)bi_reverse(next_code[len]++, len); }")
-    (some [[.disjoint, .disjoint]]))
-  -- The positions of those two pairs: the increment against the read of
-  -- `n` in the store's designator, and against the read of `len` beside it.
+    typedef struct ct { union { ush freq; ush code; } fc; union { ush dad; ush len; } dl; } ct_data;
+    unsigned bi_reverse(unsigned c, int l);
+    void f(ct_data *tree, int n, int len) { ush next_code[16];
+      tree[n].fc.code = (ush)bi_reverse(next_code[len]++, len); }")
+    (some [[.disjoint, .disjoint, .disjoint]]))
+  -- The positions of those pairs: the increment against the loads of
+  -- `tree` and of `n` in the store's designator, and against the read of
+  -- `len` beside it.
   run_tac (expectEq (pairs? "typedef unsigned short ush;
-    struct ct { union { ush freq; ush code; } fc; union { ush dad; ush len; } dl; } tree[10];
-    ush next_code[16]; unsigned bi_reverse(unsigned c, int l);
-    void f(int n, int len) { tree[n].fc.code = (ush)bi_reverse(next_code[len]++, len); }")
-    (some [[([0, 0, 0, 0, 1], [1, 0, 1, 0]), ([1, 0, 1, 0], [1, 0, 2])]]))
+    typedef struct ct { union { ush freq; ush code; } fc; union { ush dad; ush len; } dl; } ct_data;
+    unsigned bi_reverse(unsigned c, int l);
+    void f(ct_data *tree, int n, int len) { ush next_code[16];
+      tree[n].fc.code = (ush)bi_reverse(next_code[len]++, len); }")
+    (some [[([0, 0, 0, 0, 0], [1, 0, 1, 0]), ([0, 0, 0, 0, 1], [1, 0, 1, 0]), ([1, 0, 1, 0], [1, 0, 2])]]))
+  -- A comma settles a write before a compound's store, but not before its
+  -- read (`C.CompoundNoConflict`, `ownMeets`): the pair stays. A call
+  -- settles it before both, and the pair goes (6.5.17p2, 6.5.2.2p10).
+  run_tac (expectEq (pairs? "union U { int i; short s; } u; int f(void) { u.i += (u.s = 1, 2); return 0; }")
+    (some [[([], [1, 0])], []]))
+  run_tac (expectEq (pairs? "union U { int i; short s; } u; int g(int);
+    int f(void) { u.i += g(u.s = 1); return 0; }") (some [[], []]))
   -- A stable automatic pointer is a `ptr` root: two members through it are
   -- of one root, and of different sizes; the read of `p` is another object.
   run_tac (expectEq (classes? "union U { int i; short s; } a[4];
@@ -136,7 +148,9 @@ theorem ua_admissible : True := by
   run_tac (expectEq (pairs? "union U { int i; short s; } a[4];
     int f(union U *p) { return (p->i = 1) + p->s; }") (some [[([0], [1, 0]), ([0], [1, 0, 0, 0, 0])]]))
   -- Adjacent members of a structure in a union: disjoint by their byte
-  -- ranges (6.7.2.1p15), the first ending where the second starts.
+  -- ranges. C17 orders the members (6.7.2.1p15) and allows padding
+  -- between them; in this target's layout the first ends where the
+  -- second starts.
   run_tac (expectEq (classes? "struct S { int a; int b; }; union U { struct S s; short t; } u;
     int f(void) { return (u.s.a = 1) + u.s.b; }") (some [[.disjoint]]))
   -- A declared character member is no representation access: against a

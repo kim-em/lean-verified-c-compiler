@@ -52,8 +52,10 @@ unit's files* below). Another is the classifier of pairs of accesses
 (`Frontend/UnionAdmit.lean`: the designations of a full expression's
 accesses and their syntactic referents, the candidate pairs of accesses
 the semantics may compare, and `classify`; ledger 188 H), which the
-intake does not use yet. Its soundness (`classify_sound`) and the
-enumeration's coverage are proved in `VerifiedCC/Frontend/`: for a
+intake does not use yet. Its soundness (`classify_sound`, under a
+valuation satisfying `DVal.Wf`, for touches matching the designations,
+`Desig.At`, whose referents resolve) and the enumeration's coverage are
+proved in `VerifiedCC/Frontend/`: for a
 covered full expression, two touches of positive size, one a write,
 that the unsequenced-operand checks compare were made at positions the
 enumeration pairs (`CoversSib`), and an operand's write that a node's

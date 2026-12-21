@@ -13,11 +13,13 @@ the semantics cannot take them for one scalar object (`C.Touch.Same`),
 and their syntactic referents (`Desig.ref`: root and resolved path)
 differ. For a pair in `exact`, the semantics takes them for one object
 exactly when their syntactic referents are equal. This holds under every
-valuation that satisfies `DVal.Wf`, for the touches the semantics makes
-for them (`Desig.At`), and whenever both have a referent. A syntactic
-referent is C17's object only within one root: `a[0]` and `*p` after
-`p = a` have different ones, and `classify` places pairs of different
-roots that may meet in `unresolved`.
+valuation that satisfies `DVal.Wf`, for touches that match them
+(`Desig.At`; that the semantics' touches do is A2's to prove), and
+whenever both have a referent. A syntactic referent is a key, C17's
+object only within one root and for paths of the same form: `*p` and
+`p[0]` have different ones for one object, as do `a[0]` and `*p` after
+`p = a`, and `classify` places such pairs conservatively (different roots
+that may meet in `unresolved`).
 
 `desig?_memberRepr` and `desig?_kind` give `Desig.At`'s `repr` and
 `kind` conditions for an extracted designation (`Expr.desig?`), from

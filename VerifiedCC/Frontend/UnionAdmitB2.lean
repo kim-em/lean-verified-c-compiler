@@ -301,8 +301,9 @@ def nk (n : ExprNode) : Nat := ((C.kidsOf n).getD []).length
 
 mutual
 /-- `r` is a state of the evaluation of the source expression `k` at
-position `P`, with each touch of its footprints attributed, by the
-history `H`, to the occurrence of `k` that made it: a finished value or
+position `P`, with each touch of positive size of its footprints
+attributed, by the history `H`, to an occurrence of `k` that made it
+(size-zero touches, `C.tmpMark`, are exempt): a finished value or
 designator with its flags (`AttrF`), a call in progress without them
 (`AttrW`), an operator with each operand a state of the operand it
 stands for (`StL`), and a sequenced operator with its first operand's
@@ -369,7 +370,8 @@ theorem kids_getElem?_lt {n : ExprNode} {i : Nat} (h : i < nk n) :
   simp only [kids, nk] at h ⊢
   rw [List.getElem?_append_left h]
 
-/-- Every touch a state has made was made at an occurrence. -/
+/-- Every touch of positive size a state has made was made at an
+occurrence. -/
 theorem St.touched : ∀ {k : Expr} {P : List Nat} (r : C.RExpr), St H k P r → AttrW H P (occs k) r.touched
   | _, _, .src _, _ => by simp only [C.RExpr.touched]; exact AttrW.nil
   | _, _, .val _ _, h => by simp only [St] at h; exact h.attrW
@@ -616,7 +618,9 @@ theorem St.src_node {k : Expr} {n : ExprNode} {ty : QualType} {cat : ValueCat} {
   subst h
   exact Slice.covered_node hc
 
-/-- The reads `C.memberFp` adds are already in the footprint. -/
+/-- The reads `C.memberFp` adds, for a member within the value's bytes
+(`o + n ≤ N`, as `C.Red.memberValAgg` requires), are already in the
+footprint. -/
 theorem memberFp_sub {f : C.Footprint} {N o n : Nat} (h : o + n ≤ N) :
     ∀ t ∈ C.memberFp f N o n, t ∈ f := by
   intro t ht
@@ -1052,10 +1056,14 @@ theorem covers_sib {X : C.Ctx} {e : Expr} {r z r' : C.RExpr} {H : Hist} {n : Exp
 
 /-- B2, for a node's own access `t` at an evaluable position of a state
 of a covered full expression's evaluation, and a write `x` of positive
-size in a finished operand's footprint, not settled (for a read,
-`C.WriteClash`) or not settled by a call (for a write,
-`C.WriteClash` and `C.CompoundNoConflict`): `x` was made at a position
-under that operand that the enumeration pairs with the node. -/
+size in a finished operand's footprint. For a node that only reads
+(`w = false`), `x` not settled: `C.WriteClash` against the read. For a
+node that may write (`w = true`), `x` not settled, or not settled by a
+call: `C.WriteClash` skips settled writes against the store, and
+`C.CompoundNoConflict` compares the compound's read against the right
+operand's writes not settled by a call; the premise covers both. Then
+`x` was made at a position under that operand that the enumeration pairs
+with the node. -/
 theorem covers_own {X : C.Ctx} {e : Expr} {r z r' : C.RExpr} {H : Hist} {n : ExprNode} {ty : QualType}
     {ks : List C.RExpr} {i : Nat} {w : Bool} {ki : C.RExpr} {fp : C.Footprint} {t x : C.Touch}
     (hc : Expr.covered e = true) (hr : ExprReachH X e r H) (hp : C.Plug r (.op n ty ks) z r')
