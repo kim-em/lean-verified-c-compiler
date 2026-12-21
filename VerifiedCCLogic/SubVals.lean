@@ -162,23 +162,23 @@ end
 
 /-- No read at the node `e₀` may designate an object of block `bx`. -/
 def LA (X : Ctx) (m : Mem) (bx : BlockId) (e₀ : Ast.Expr) : Prop :=
-  ∀ s cst fe ty cat loc, e₀ = .mk (.conv .lvalue s cst fe []) ty cat loc → ∀ p, locVal X m s = some p → ¬ PtrIn p bx
+  ∀ s cst fe rp ty cat loc, e₀ = .mk (.conv .lvalue s cst fe rp) ty cat loc → ∀ p, locVal X m s = some p → ¬ PtrIn p bx
 
 section
 variable {X : Ctx} {m : Mem} {bx : BlockId}
 
 theorem loadsAvoid_of {e : Ast.Expr} (h : AllSub (LA X m bx) e) : LoadsAvoid X m bx e :=
-  fun s cst fe ty cat loc hs p hp => h _ hs s cst fe ty cat loc rfl p hp
+  fun s cst fe rp ty cat loc hs p hp => h _ hs s cst fe rp ty cat loc rfl p hp
 
 /-- A node that is no lvalue conversion reads nothing itself. -/
-theorem la_other {e : Ast.Expr} (h : ∀ s cst fe ty cat loc, e ≠ .mk (.conv .lvalue s cst fe []) ty cat loc) :
-    LA X m bx e := fun s cst fe ty cat loc he => absurd he (h s cst fe ty cat loc)
+theorem la_other {e : Ast.Expr} (h : ∀ s cst fe rp ty cat loc, e ≠ .mk (.conv .lvalue s cst fe rp) ty cat loc) :
+    LA X m bx e := fun s cst fe rp ty cat loc he => absurd he (h s cst fe rp ty cat loc)
 
 /-- The read of a variable of another block. -/
 theorem la_rdVar {r : VarRef} {t ty : QualType} {l l' : SrcPos} {f₁ f₂ : Bool} {cat : ValueCat} {b : BlockId}
     (hb : refBlock X r = some b) (hne : b ≠ bx) :
     LA X m bx (.mk (.conv .lvalue (.mk (.var r) t .lvalue l) f₁ f₂ []) ty cat l') := by
-  intro s cst fe ty' cat' loc he p hp
+  intro s cst fe rp ty' cat' loc he p hp
   cases he
   simp only [locVal, hb, Option.map_some, Option.some.injEq] at hp
   subst hp
@@ -188,7 +188,7 @@ theorem la_rdVar {r : VarRef} {t ty : QualType} {l l' : SrcPos} {f₁ f₂ : Boo
 theorem la_loadDeref {p : Ast.Expr} {sb : Bool} {t ty : QualType} {l l' : SrcPos} {f₁ f₂ : Bool} {cat : ValueCat}
     {b : BlockId} {off : Nat} (hv : ptrVal X m p = some (.blk b off)) (hne : b ≠ bx) :
     LA X m bx (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) f₁ f₂ []) ty cat l') := by
-  intro s cst fe ty' cat' loc he q hq
+  intro s cst fe rp ty' cat' loc he q hq
   cases he
   simp only [locVal, hv, Option.some.injEq] at hq
   subst hq

@@ -30,7 +30,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 /-- `k` is an operand of `e`, one the evaluation of a pure expression
 descends into. -/
 inductive Kid : Ast.Expr → Ast.Expr → Prop
-  | conv {k e cst fe ty cat loc} : Kid e (.mk (.conv k e cst fe []) ty cat loc)
+  | conv {k e cst fe rp ty cat loc} : Kid e (.mk (.conv k e cst fe rp) ty cat loc)
   | arith₁ {o k a b fe ty cat loc} : Kid a (.mk (.arith o k a b fe) ty cat loc)
   | arith₂ {o k a b fe ty cat loc} : Kid b (.mk (.arith o k a b fe) ty cat loc)
   | cmp₁ {o k a b fe ty cat loc} : Kid a (.mk (.cmp o k a b fe) ty cat loc)
@@ -187,7 +187,7 @@ def PtrIn : Ptr → BlockId → Prop
 
 /-- No lvalue `e` converts (reads) may designate an object of block `bx`. -/
 def LoadsAvoid (X : Ctx) (m : Mem) (bx : BlockId) (e : Ast.Expr) : Prop :=
-  ∀ s cst fe ty cat loc, Sub (.mk (.conv .lvalue s cst fe []) ty cat loc) e → ∀ p, locVal X m s = some p →
+  ∀ s cst fe rp ty cat loc, Sub (.mk (.conv .lvalue s cst fe rp) ty cat loc) e → ∀ p, locVal X m s = some p →
     ¬ PtrIn p bx
 
 theorem resolve_norm_in {m : Mem} {p : Ptr} {n al b off : Nat} (h : m.Resolve (m.norm p) n al b off) :
@@ -278,7 +278,7 @@ theorem PE.not_bitField {X : Ctx} {m : Mem} {e : Ast.Expr} {x : Ast.Expr} {c : C
 read, of an object the lvalue it converts may designate. -/
 theorem red_PE_touched {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) {x : RExpr} {m' : Mem}
     (hr : Red X r m x m') : ∀ t ∈ x.touched, t ∈ r.touched ∨
-      ∃ s cst fe ty cat loc p, e = .mk (.conv .lvalue s cst fe []) ty cat loc ∧ locVal X m s = some p ∧
+      ∃ s cst fe rp ty cat loc p, e = .mk (.conv .lvalue s cst fe rp) ty cat loc ∧ locVal X m s = some p ∧
         PtrIn p t.blk := by
   intro t ht
   have hx := (red_PE h hr).2.1
@@ -303,8 +303,8 @@ theorem red_PE_avoid {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} {bx : BlockI
   intro t ht
   rcases plug_touched hp t ht with h₁ | h₁
   · exact ha t h₁
-  · rcases red_PE_touched h₀ hr t h₁ with h₂ | ⟨s, cst, fe, ty, cat, loc, q, rfl, hq, hin⟩
+  · rcases red_PE_touched h₀ hr t h₁ with h₂ | ⟨s, cst, fe, rp, ty, cat, loc, q, rfl, hq, hin⟩
     · exact ha t (plug_touched_sub hp t h₂)
-    · intro hb; rw [hb] at hin; exact hl s cst fe ty cat loc hs q hq hin
+    · intro hb; rw [hb] at hin; exact hl s cst fe rp ty cat loc hs q hq hin
 
 end VerifiedCC.Logic

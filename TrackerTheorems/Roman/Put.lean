@@ -86,7 +86,7 @@ theorem ptrVal_letAdd (hL : RmLink L u bl) (hA : RmA u b A) (hlet : LetBlock bl 
   obtain ⟨blk, hb, hok, hs⟩ := hlet.decay (A := A) hL.target l[0]!
   have hres : refBlock ⟨L, A⟩ (.global "letters" none) = some bl := by
     simp only [refBlock]; rw [hA.unit]; exact hL.resolveL
-  have hd := ptrVal_decay (X := ⟨L, A⟩) (m := P) (f₁ := false) (f₂ := false) (pt := tPCC) (cat := .rvalue)
+  have hd := ptrVal_decay (X := ⟨L, A⟩) (m := P) (f₁ := false) (f₂ := false) (rp := []) (pt := tPCC) (cat := .rvalue)
     (l' := l[1]!) rfl hres hb hok
   have hp := ptrVal_ptrAdd (sz := 1) (pt := tPCC) (cat := .rvalue) (l := l[2]!) hd hi hb hok.1 hok.2.1
     (Nat.zero_le _) (by omega) (by rw [hs]; omega)
@@ -123,7 +123,7 @@ theorem exec_put (hL : RmLink L u bl) (hA : RmA u b A) {i : Ast.Expr} {idx : Nat
   have hrv : pureVal ⟨L, A⟩ P (letE i li) = some ((letter idx).toNat : Int) := by
     have := pureVal_derefInt (X := ⟨L, A⟩) (m := P) (p := .mk (.ptrAdd (.mk (.conv .arrayDecay
       (.mk (.var (.global "letters" none)) tLetters .lvalue li[0]!) false false []) tPCC .rvalue li[1]!) i 1 false) tPCC
-      .rvalue li[2]!) (sb := true) (l := li[3]!) (f₁ := false) (f₂ := false) (ty := tChar) (cat := .rvalue)
+      .rvalue li[2]!) (sb := true) (l := li[3]!) (f₁ := false) (f₂ := false) (rp := []) (ty := tChar) (cat := .rvalue)
       (l' := li[4]!) rfl hvol hpa (access_cchar hT)
     rw [this, letters_read hlet hidx]
   have hcv : convInt L.target .int ((t.length : Int) + 1) = (t.length : Int) + 1 :=
@@ -167,11 +167,11 @@ theorem exec_put (hL : RmLink L u bl) (hA : RmA u b A) {i : Ast.Expr} {idx : Nat
       exact allSub_conv (va_loadDeref hpA hpa hlb)
         (allSub_deref (va_deref hpA) (allSub_ptrAdd hpA (allSub_conv hdA (allSub_var va_var)) hag))
     avO := loadsAvoid_of (allSub_conv (la_rdVar (b := b + 1) (by simp [refBlock, hA.out]) (show b + 1 ≠ b + 2 by bomega))
-      (allSub_var (la_other fun _ _ _ _ _ _ h => by cases h)))
+      (allSub_var (la_other fun _ _ _ _ _ _ _ h => by cases h)))
     avR := loadsAvoid_of (allSub_conv (la_loadDeref hpa hne₂)
-      (allSub_deref (la_other fun _ _ _ _ _ _ h => by cases h)
-        (allSub_ptrAdd (la_other fun _ _ _ _ _ _ h => by cases h)
-          (allSub_conv (la_other fun _ _ _ _ _ _ h => by cases h) (allSub_var (la_other fun _ _ _ _ _ _ h => by cases h)))
+      (allSub_deref (la_other fun _ _ _ _ _ _ _ h => by cases h)
+        (allSub_ptrAdd (la_other fun _ _ _ _ _ _ _ h => by cases h)
+          (allSub_conv (la_other fun _ _ _ _ _ _ _ h => by cases h) (allSub_var (la_other fun _ _ _ _ _ _ _ h => by cases h)))
           hla))) }
   refine exec_asgIncStmt hS ?_
   simp only [IAS.mS, IAS.wI]
