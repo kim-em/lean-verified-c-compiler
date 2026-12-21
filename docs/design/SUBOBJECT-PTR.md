@@ -1085,9 +1085,14 @@ below, by its existing conversion route, and can keep a designation:
    load fixture has this variant.
 
    If `d.chr` is not set:
-   - `R` is `B`, the object `d` designates at `off` (or the one-past
-     position of its array): `⟨Des.boundOf d R, s.des⟩`, a round trip back
-     to the pointer's own object;
+   - `R` is `B`, the object `d` designates at `off`: `⟨Des.boundOf d R,
+     s.des⟩`, a round trip back to the pointer's own object;
+   - `R` is the one-past position: in object mode, `⟨Des.boundOf d B,
+     s.des⟩` for the object it is one past; in elements mode, where no
+     element witnesses the position, `⟨Des.extentOf d A, s.des⟩` for the
+     array `A` at `d.path`. So for `struct { int a[2][3]; int tail[3]; }
+     s`, `int (*q)[3] = (void *)(s.a + 2)` is bounded by `s.a`: `q - 2`
+     is defined and `q + 1` is not (N5, 6.5.6p8); S2b pins both;
    - `R` is an ancestor of `B`: the designation is *rebased* to `R`. If
      `R` is an element of an array, `des'` designates that array in
      elements mode (`path` the array's, `elems := true`); otherwise `des'`
@@ -1208,7 +1213,11 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
     reload, of a one-past pointer too, keeps the bound: `&s.c + 1` for
     `struct S { unsigned char c, next; } s` stored in an `unsigned char
     *` and reloaded still cannot read `next` (N2), and `p - 1` stays
-    defined. A stored part pointer keeps `part` (N12);
+    defined. A stored part pointer keeps `part` (N12), at its one-past
+    endpoint too: for a part pointer, `T` compatible with the part type
+    at the part's end (`&__imag__ z + 1`) keeps `s`. S3 and S4 pin
+    `double *end = &__imag__ z + 1`, saved, reloaded and stepped back by
+    `end - 1`, for the N12 conflict and the N8 part anchor;
   - otherwise `PtrSub.conv` to `T *` by its cases 1, 3 and 4 (section
     3.5), the source pointee type being unknown: a character or `void`
     `T` widens, an ancestor of `B` (the enclosing `struct S`) rebases
@@ -1227,7 +1236,10 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   `CasWriteBack`) copy the original fragments unchanged; and an asm
   operand read (`AsmArgs`). `Red.vaArgReg` and `Red.vaArgOvf` keep their
   own rule above, and the qualifier checks are unchanged. S2a pins a
-  pointer atomic RMW and both write-back routes. In the IR, `load` and
+  pointer atomic RMW (`cell += 0` on `_Atomic(struct S *) cell`) in C,
+  the returned old pointer of a constructed IR `armw.xchg` (the IR has
+  no pointer arithmetic RMW; its parity passes to the PR that lowers
+  it), and both write-back routes. In the IR, `load` and
   `vload` of a pointer carry the C pointee type and its dimension
   operands in an S2a payload (the IR's pointer type has no pointee), and
   apply the same function; so do the constructed atomic load and RMW
@@ -1432,7 +1444,9 @@ S2b adds end-to-end fixtures, each also checking the converted pointers'
     schema, parser, validation and canonical encoding are a frontend
     change that S2a consumes through the pin. Until it lands, frozen
     packages compile at level 0 and frozen replay refuses a nonzero
-    level; S2a tests old manifests and manifests at levels 0 and 3
+    level. The canonical encoding omits the default, so an old manifest
+    keeps its digest and its existing pinned record; S2a tests old
+    manifests with their existing pinned records, and manifests at levels 0 and 3
     through the actual parser and replay.
 
   A record of the older format, or with the field missing or out of
@@ -1660,8 +1674,14 @@ shared by ordinary accesses and the asm items' accesses:
    unsigned char *)u.c)[1]`, beside a representation access formed from
    `&u` itself, which does conflict.
 3. A typed aggregate access (an aggregate load or store, `aggTouches` and
-   `aggBits`) through a declared designation of an aggregate at `path`:
-   every entry is `agg path`. Without a declared designation, `repr none`,
+   `aggBits`) through a declared designation: the aggregate of the
+   access type is first resolved at the access (`Des.resolve d off T`,
+   downward matches included, as section 5.2 resolves it), and every
+   entry is `agg path` for the resolved object's path. With no unique
+   match it falls to case 4. So `sink(*p, u.b.x = 2)` for `struct A *p
+   = (struct A *)&u`, `union U { struct A { unsigned x; } a; struct B {
+   unsigned char x; } b; } u`, reads `agg u.a` and does not conflict
+   (D3), while `sink(*p, u.a.x = 2)` does; S3 pins both. Without a declared designation, `repr none`,
    as today.
 4. Otherwise `unknown`: no designation (an environment pointer, a byte
    round trip), a non-unique resolution, or an offset outside the root
@@ -2032,7 +2052,10 @@ and a compare-exchange with `expected` a saved `int *q = (int *)&u.v`
 write-back separately), `va_start`, `va_arg`, `va_copy` and `va_end`
 each on a saved pointer to a `volatile va_list` alternative, and an asm
 `"+r"` operand and a write-only `"=r"` return store through a saved
-pointer are each judged as 3d judges them, one control per check site.
+pointer are each judged as 3d judges them, one control per check site;
+and an ordinary `_Atomic` load beside an atomic builtin load, each
+through a saved designation over an overlapping plain alternative, both
+keeping 3d's result (Q-G).
 
 External library calls keep today's checks *(ruling R2.2)*. The syntactic recovery (`namedObj`,
 `ptrObj`, `parentObj`, `firstMemberObj`, `subscriptObj`, `addrObj` and
@@ -2202,8 +2225,10 @@ What the IR needs (section 7 gives the proofs):
        operand.
 
      S2a pins the incomplete extern root at C level: an array declared
-     `extern int a[];` in the accessing unit and completed in another
-     unit (6.2.7p3, 6.7.6.2p6). The lowering needs `objSize` for each
+     `extern int a[];` in the accessing unit and completed as `int a[3]`
+     in another unit (6.2.7p3, 6.7.6.2p6), decayed in the accessing
+     unit, asserting the bound, the path of `a[2]` and no designated
+     object at one past. The lowering needs `objSize` for each
      used global and refuses the incomplete declaration today, so the IR
      and flat parts use constructed linked inputs, and a separate test
      keeps the existing lowering refusal; lowering the route is not part
@@ -2556,7 +2581,13 @@ integer-byte round trip giving `PtrSub.whole`.
   normalised `.blk` pointer. The unresolved ambiguous base is S2c's in
   either order: until S2c, it asks what main asks at that point (#885's
   0 if #885 has landed, today's positive request otherwise) and, as
-  main's `Red.arrayDecay` does, records no commit. So between S2b and S2c, while #885 has not landed, an
+  main's `Red.arrayDecay` does, records no commit. Case (b)'s probe
+  changes with #885 in either order too: for an indirect incomplete
+  array of fixed rows it asks one row before #885 and 0 after. The PR
+  that lands second makes the change and updates c17-160 for it; S2b
+  pins a bounded `int [][2]` view at the start of a 4-byte block with a
+  4-byte bound, where the one-row probe fails and the zero-byte probe
+  passes, with the verdict expected for each order. So between S2b and S2c, while #885 has not landed, an
   unresolved fixed-row pointer whose upper block is shorter than the row
   still fails as today, under c17-104 and c17-108; once #885 has landed,
   it asks 0 bytes and that shortage alone does not make it fail. S2c then asks 0 and commits by `ZeroPick`
@@ -2657,14 +2688,18 @@ integer-byte round trip giving `PtrSub.whole`.
        dependencies. A constructor is marked by its own type's change or
        by a changed constant among its premises. Premises and the
        conclusion are resolved separately: the relation at the head of
-       the conclusion does not count as a reference, so an unchanged
+       the conclusion alone does not count as a reference (its other
+       arguments do: `Red.litString` builds its footprint with
+       `byteWrites` in its conclusion, and a change there marks it), so
+       an unchanged
        constructor of a relation with one changed constructor stays
        unmarked, but a premise that runs a relation with a changed
        constructor (`Red.defer` and `Red.compoundHeld` run `Red`) marks
        its constructor, whose sites are its own source sites. A
        constructor deleted at the head is mapped from the merge-base
        environment, where its redex head still exists. The script's
-       tests add a changed recursive premise and a deleted constructor. So a change inside `Mem.PtrAdd`, `Mem.Resolve`,
+       tests add a changed recursive premise, a deleted constructor and a
+       helper used only in a conclusion index. So a change inside `Mem.PtrAdd`, `Mem.Resolve`,
        `Touch.Same` or a conflict predicate marks every constructor that
        applies it, though the constructor's own type is unchanged. The
        script then lists the changed constructors of every inductive
