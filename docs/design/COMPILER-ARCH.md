@@ -376,8 +376,8 @@ the target of its simulation).
 
   For the composition (`Chain.refines`) this adds the premises
   `∀ U ∈ lcs, Lc.Ok U` and `∀ U ∈ lcs, U.DynScoped` (the latter from
-  `Linearise.dynScoped_of_static`, the lowering making no dynamic
-  statement), since Theorem 2 has no `Accepted` premise (see
+  `Proof.Lower.lower_dynScoped`, the lowering making no dynamic
+  statement until milestone 9's PR 3), since Theorem 2 has no `Accepted` premise (see
   `RefinesAt` for its premises). The composition takes it from the
   pipeline's check (`Compile.checkLowered`, through `checkLowered_ok`
   and `compileUnit_ok`); independently, `lower p = .ok q → Lc.Ok q` is
@@ -1121,9 +1121,9 @@ requires).
 
 ### How they compose
 
-With `lcs = lower <$> units`, `ls = linearise <$> lcs`, `gs = ssa <$> ls`
-(the middle end, `Compile.middle`), `gs₁ = middles os lcs` (the units
-after each unit's level's passes, `Compile.middleAt`; milestone 8, PR
+With `lcs = lower <$> units`, `ls = linearise <$> lcs`, `gs = ssa <$> (prune <$> ls)`
+(the middle end, `Compile.middle`), `rs` the passes' outputs at each unit's level, `gs₁ = middles os lcs = rs.map prune` (the units
+after each unit's level's passes and the prune, `Compile.middleAt`; milestone 8, PR
 1b-ii-a: the selection, bridge and emission facts are stated over
 `gs₁`), `ms = selUnits (rulesOf os) gs₁`
 (each unit `u` selected with the rules of its own options, `rulesFor` of
@@ -1143,8 +1143,10 @@ Cfg.flatLTS gs₁ FL              ⊑  Cfg.lts gs₁ E            Bridge.correct
                                                             m₀ = pin … m, m from piece 1 (StartMemPiece);
                                                             InitRel of m₀ from Bridge.init
                                                             (Main.bridgeInit_of_pieces)
-Cfg.lts gs₁ E                   ⊑  Cfg.lts gs E             Opt.run_refines  (milestone 8)
-Cfg.lts gs E                    ⊑  Cfg.lts ls E             Ssa.correct      (milestone 7)
+Cfg.lts gs₁ E                   ⊑  Cfg.lts rs E             Prune.prune_refines (milestone 9)
+Cfg.lts rs E                    ⊑  Cfg.lts gs E             Opt.run_refines  (milestone 8)
+Cfg.lts gs E                    ⊑  Cfg.lts (ls.map prune) E Ssa.correct      (milestone 7)
+Cfg.lts (ls.map prune) E        ⊑  Cfg.lts ls E             Prune.prune_refines (milestone 9)
 Cfg.lts ls E                    ⊑  Lc.lts lcs E             Linearise.correct (B)
 Lc.lts lcs E                    ⊑  C.openLTS (srcOf units) E Lower.correct   (A)
 ```

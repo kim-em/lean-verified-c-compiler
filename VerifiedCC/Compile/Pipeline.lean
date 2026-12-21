@@ -35,16 +35,13 @@ decision (its earlier checks, `B.ready` and `progExtra`, can fail on a
 its caller to have pruned: on an unpruned dynamic unit it can report the
 discipline's error of a unit that satisfies `Cfg.DynOk`
 (`DynOkTests.unreached_dynOk`). A unit with no dynamic function is
-returned unchanged (`Proof.Prune.prune_static`), so today's outputs
-are: the lowering's units are static (milestone 9's interim), and so are
-the outputs of the schedule's passes (`Proof/Prune/Pipeline.lean`; a
-pass list given to `compileWithPasses` may make a unit dynamic), where
-`compileUnit_ok` is stated, with the prunes gone, of `middleAt`.
+returned unchanged (`Proof.Prune.prune_static`).
 
-The middle end (`middle`) is linearisation followed by SSA construction
-(docs/design/SSA.md); at options `o` it is followed by the passes of
-`o`'s level (`middleAt`, `Opt.run`; docs/design/OPT.md), whose outcome
-counts the object carries (`Backend.report`, `X64.Obj.passes`).
+The middle end (`middle`) is linearisation, the prune, and SSA
+construction (docs/design/SSA.md); at options `o` it is followed by the
+passes of `o`'s level and the second prune (`middleAt`, `Opt.run`;
+docs/design/OPT.md), whose outcome counts the object carries
+(`Backend.report`, `X64.Obj.passes`).
 `compileBare` is `compileUnit` with the counts dropped: emission's
 object, which the composition reads (`compileBare_ok`).
 
@@ -162,7 +159,7 @@ def compileWithPasses (ps : List Opt.Pass) (B : Backend) (o : Opts) (p : LeanCFr
     Except CompileError B.Obj := do
   let lc ← lower p
   checkLowered p lc
-  let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (IR.Cfg.prune (linearise lc)))
+  let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (middle lc)
   let g := IR.Cfg.prune r.1
   checkLinearised B g
   let obj ← B.emit o (B.select o g)
@@ -180,9 +177,9 @@ of the AST API check `WellTyped` first*). -/
 def compileUnit (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj :=
   compileWith x64 o p
 
-/-- The middle end at options `o`: linearisation, SSA construction, and
-the passes of `o`'s level (`Opt.run`, docs/design/OPT.md, section 2). -/
-def middleAt (o : Opts) (lc : IR.Lc.Unit) : IR.Cfg.Unit := (Opt.run o (middle lc)).1
+/-- The middle end at options `o`: `middle`, the passes of `o`'s level
+(`Opt.run`, docs/design/OPT.md, section 2), and the prune. -/
+def middleAt (o : Opts) (lc : IR.Lc.Unit) : IR.Cfg.Unit := IR.Cfg.prune (Opt.run o (middle lc)).1
 
 /-- `compileUnit` with the middle end's outcome counts dropped
 (`X64.Obj.strip`): emission's output (`compileBare_ok`), the objects the

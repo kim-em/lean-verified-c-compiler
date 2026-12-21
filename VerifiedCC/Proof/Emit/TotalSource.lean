@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.EmitFacts
 import VerifiedCC.Proof.Emit.TotalText
 import VerifiedCC.Proof.Ssa.Preserve
 import VerifiedCC.Proof.Opt.Pass
+import VerifiedCC.Proof.Prune.Basic
 
 /-!
 # Emission's premises, from the source
@@ -422,7 +423,7 @@ theorem BlockGood.rw {ret : Option Sty} {b : Cfg.Block} (h : BlockGood p ret b) 
 /-- The blocks of the middle end's output for a lowered function. -/
 theorem middle_good {q : Lc.Unit} (hq : Compile.lower p = .ok q) (hok : Lc.Ok q) {fn : Lc.Func} (h : fn ∈ q.funcs) :
     ∀ lb ∈ (Compile.middleFunc fn).blocks, BlockGood p fn.sig.ret lb.2 :=
-  Proof.Ssa.func_blocks (P := BlockGood p fn.sig.ret) (fun lb hlb => BlockGood.of_every (lin_good hq hok h lb hlb))
+  Proof.Ssa.func_blocks (P := BlockGood p fn.sig.ret) (fun lb hlb => BlockGood.of_every (lin_good hq hok h lb (Proof.Prune.mem_pruneFunc_blocks (l := lb.1) (b := lb.2) hlb)))
     ⟨fun _ h => (nomatch h), fun _ h => (nomatch h)⟩ (fun _ _ _ h => h.rw _ _)
 
 end

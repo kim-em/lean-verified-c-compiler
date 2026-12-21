@@ -52,12 +52,6 @@ theorem funcIn_linearise (us : List Lc.Unit) (u : Nat) (sym : String) :
   | none => rfl
   | some U => simp [linearise, List.find?_map, Function.comp_def, lineariseFunc]
 
-/-- Milestone 9's interim: every function body of the unit is static
-(`Lc.Stmt.isStatic`). The slot discipline of the linearised code
-(`linearise_slotDisc`) and `Linearise.noParams` cover such units only,
-until they cover the dynamic statements. -/
-def StaticU (U : Lc.Unit) : Prop := ∀ f ∈ U.funcs, f.body.isStatic = true
-
 /-- The premise of `Linearise.correct`'s lemmas: the unit is well formed
 and keeps the dynamic stack discipline (`Lc.Unit.DynScoped`). -/
 def OkD (U : Lc.Unit) : Prop := Lc.Ok U ∧ U.DynScoped
@@ -84,14 +78,6 @@ theorem dynScoped_of_funcIn (hok : ∀ U ∈ us, OkD U) {u : Nat} {sym : String}
     (h : Lc.funcIn us u sym = some f) : f.DynScoped := by
   obtain ⟨U, hU, hf⟩ := mem_of_funcIn h
   exact (hok U hU).2 f hf
-
-/-- A well-formed static unit is dynamically scoped. -/
-theorem dynScoped_of_static {U : Lc.Unit} (hok : Lc.Ok U) (hst : StaticU U) : U.DynScoped := by
-  intro f hf
-  have hck : f.check = true := by
-    simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 f hf
-  simp only [Lc.Func.check, Bool.and_eq_true] at hck
-  exact Lc.Func.dynScoped_static hck.1.1.1.1.2 (hst f hf)
 
 /-! ### The code of a function -/
 
