@@ -8257,10 +8257,6 @@ EVAL_EXEMPT = {
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 75, "#eval checkGap"):
         "an IO check of one program that throws on a failure; adds no declaration",
-    ("VerifiedCC/Proof/Lower/NoVolSitesTests.lean", 264, "run_cmd liftCoreM do"):
-        "walks the constants of the main theorems' import closure and throws if one outside the invariant's "
-        "modules directly uses a no-volatile-byte invariant constant or a control is judged wrongly; adds no "
-        "declaration",
     ("tests/lean/FrozenKernelTests.lean", 154, "#eval show CoreM Unit from do"):
         "reads the environment's SystemFiles constants (no well-founded recursion, no other implementation) "
         "and throws if one is; adds nothing",

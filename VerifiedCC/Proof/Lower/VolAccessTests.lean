@@ -8,6 +8,8 @@ import VerifiedCC.Proof.Lower.InitString
 import VerifiedCC.Proof.Lower.ExprInit
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsVolCases
+import VerifiedCC.C.SemTestsLostFrag
+import VerifiedCC.C.SemTestsVolBits
 
 /-!
 # Tests of the access-level volatility facts on memories with volatile bytes
@@ -224,9 +226,11 @@ def derefK : RExpr := .op (.deref (rv (.mk (.pointer intTy) {} none)) false) int
 
 /-- **The stuck load goes wrong, after the operand's catch-up**: the
 fact is carried along C's step to the location (`Wrongs.op1Ls`,
-`VolAccAt.star`). -/
-example (a : Act) (hva : VolAccAt L a (.op (.conv .lvalue (lv intTy) false false []) intTy [derefK]) (mem 8 seven vI2)) :
-    Wrongs L a (.op (.conv .lvalue (lv intTy) false false []) intTy [derefK]) (mem 8 seven vI2) :=
+`VolAccAt.star`). The conversion records a replaced conversion path
+(`rp`, here `[.usualArith]`), which the catch-up keeps. -/
+example (a : Act)
+    (hva : VolAccAt L a (.op (.conv .lvalue (lv intTy) false false [.usualArith]) intTy [derefK]) (mem 8 seven vI2)) :
+    Wrongs L a (.op (.conv .lvalue (lv intTy) false false [.usualArith]) intTy [derefK]) (mem 8 seven vI2) :=
   step_load_stuck (e := lv intTy) (G := G) (ρ := ρpq (.blk 0 4) (.blk 0 4)) (pa := .temp ⟨1⟩) rfl rfl (.inl rfl)
     (.inl ⟨_, _, .single (.red .deref), by decide⟩)
     lc_nload_stuck hva
@@ -363,9 +367,9 @@ accesses are judged by the bytes (`VolTouchAgg`'s unnamed case), as
 def aLv : Ast.Expr := SemTestsStructAbi.lv aTy
 
 /-- `aLv = aLv`, its two operands at their locations. -/
-def aCopy (d s : Ptr) : RExpr :=
-  .op (.assign aLv (.mk (.conv .lvalue aLv false false []) aTy .rvalue default)) aTy
-    [.loc d [], .op (.conv .lvalue aLv false false []) aTy [.loc s []]]
+def aCopy (d s : Ptr) (rp : List ConvKind := []) : RExpr :=
+  .op (.assign aLv (.mk (.conv .lvalue aLv false false rp) aTy .rvalue default)) aTy
+    [.loc d [], .op (.conv .lvalue aLv false false rp) aTy [.loc s []]]
 
 /-- The lowered copy of 8 bytes from temporary 2's `q` into temporary
 1's `p`, one of them block 0's, is stuck. -/
@@ -380,11 +384,11 @@ theorem lc_aCopy_stuck {p q : Ptr} (hpq : p = .blk 1 0 ∧ q = .blk 0 0 ∨ p = 
     · have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval G (ρpq (.blk 0 0) (.blk 1 0)) = some (.ptr (.blk 0 0)) := by decide
       rw [hq] at hd; cases hd; cases hRd; exact aMem_hit0 hnd
 
-theorem aggOK_assign :
-    Progress.AggOK La.target (La.comps aa.unit) (.assign aLv (.mk (.conv .lvalue aLv false false []) aTy .rvalue default)) aTy :=
+theorem aggOK_assign {rp : List ConvKind} :
+    Progress.AggOK La.target (La.comps aa.unit) (.assign aLv (.mk (.conv .lvalue aLv false false rp) aTy .rvalue default)) aTy :=
   ⟨⟨7, rfl⟩, rfl, rfl, novol_flat rfl rfl rfl rfl, laidOut_flat rfl rfl⟩
 
-theorem aggOK_read : Progress.AggOK La.target (La.comps aa.unit) (.conv .lvalue aLv false false []) aTy :=
+theorem aggOK_read {rp : List ConvKind} : Progress.AggOK La.target (La.comps aa.unit) (.conv .lvalue aLv false false rp) aTy :=
   ⟨rfl, novol_flat rfl rfl rfl rfl, ⟨7, rfl⟩, rfl⟩
 
 theorem aMem_resolve0 : aMem.Resolve (aMem.norm (.blk 0 0)) 8 4 0 0 :=
@@ -447,8 +451,10 @@ theorem aAcc_ub :
       (fun _ _ _ _ _ => laidOut_flat rfl rfl) rfl hv⟩
 
 /-- **A copy from the volatile structure goes wrong**, through the
-source's `RedUB` branch. -/
-example (hva : VolAccAt La aa (aCopy (.blk 1 0) (.blk 0 0)) aMem) : Wrongs La aa (aCopy (.blk 1 0) (.blk 0 0)) aMem :=
+source's `RedUB` branch; its conversion with a replaced conversion path
+(`rp`, here `[.usualArith]`), which `copy_aggLocs` keeps. -/
+example (hva : VolAccAt La aa (aCopy (.blk 1 0) (.blk 0 0) [.usualArith]) aMem) :
+    Wrongs La aa (aCopy (.blk 1 0) (.blk 0 0) [.usualArith]) aMem :=
   (copy_aggLocs (G := G) (ρ := ρpq (.blk 1 0) (.blk 0 0)) (pa := .temp ⟨1⟩) (pb := .temp ⟨2⟩) (by decide) (by decide)
     rfl rfl rfl (by decide) a_nopad aggOK_assign aggOK_read hva).2 (lc_aCopy_stuck (.inl ⟨rfl, rfl⟩))
 
@@ -591,5 +597,67 @@ theorem store_after_pick (x : BitVec 8) :
     (.mk (.blk hb rfl rfl (by simp [Mem.setBytes, plainU, plainB, SemTestsVolatile.blk, Cfg.chunkOf]; decide) (aligned_at (b := 1) hb rfl (by decide))) hb
       (show plainU.WritableBytes 0 1 by writable_bytes) rfl)
     ((memU_local.hit 0 1).keep (VolKeep.loadV (pick_load x)))⟩
+
+/-! ### The witness carried across a dead block's placement
+
+`SemTestsLostFrag.ownDeadU`: block 0 holds a fragment of a pointer to
+block 2, `x`, dead and never placed. The integer read of that byte
+records an address for `x` (`RevealDead.fresh`, through the read's
+`ExposeFrags`), updating block 2. A `NoVolHit` witness for block 2 is
+kept through the read (`VolKeep.load`, by `VolKeep.revealDead`). -/
+
+section
+open SemTestsLostFrag (ownDeadU ownPlaced deadU ownDeadU_blocks2 ownPlaced_blocks2 notLive_dead ownU_deadAddr
+  ownPlaced_intBytes)
+
+/-- The read of the fragment's byte, placing `x` at `0x1234`. -/
+theorem dead_load : Mem.Load ownDeadU (.int 1 false) 1 (.blk 0 0) 0 0 (ownPlaced 0x1234) (.int 0x34) := by
+  have hd : Mem.Decode ownDeadU (.int 1 false) [.frag (.blk 2 0) 0] (ownPlaced 0x1234) (.int 0x34) :=
+    .int (ints := [0x34]) (.fragDead (i := 0) (notLive_dead ownDeadU_blocks2 rfl)
+      (.fresh ownDeadU_blocks2 rfl rfl ownU_deadAddr) .nil)
+      (by rw [ownPlaced_intBytes]; decide)
+  exact .mk (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl hd
+
+/-- The read places block 2: it had no address, and has one after. -/
+theorem dead_load_places : ownDeadU.blocks 2 = some deadU ∧ deadU.addr = none ∧
+    (ownPlaced 0x1234).blocks 2 = some { deadU with addr := some 0x1234 } :=
+  ⟨ownDeadU_blocks2, rfl, ownPlaced_blocks2 _⟩
+
+theorem deadU_local : LocalNoVol ownDeadU 2 := fun blk h => by
+  rw [ownDeadU_blocks2] at h; cases h
+  exact Block.not_volatileAt_of_volFree (by decide +kernel)
+
+/-- **The witness survives the placement.** -/
+example : IR.NoVolHit (ownPlaced 0x1234) 2 0 4 := (deadU_local.hit 0 4).keep (VolKeep.load dead_load)
+
+end
+
+/-! ### A block with one volatile bit field in a byte
+
+`SemTestsVolBits`' `struct B { unsigned f : 3; volatile unsigned g : 3; }`
+(bits 0 to 2 and 3 to 5 of byte 0): byte 0 holds a volatile bit, so a
+byte access of it is stuck (`¬ NoVolHit`), while byte 1 holds none
+(`NoVolHit`), and its witness survives a store of the block's bytes,
+which keeps its bit layout (`VolKeep.update`). -/
+
+section
+open SemTestsVolBits (vb compT)
+
+/-- One block, a `struct B`. -/
+def mB : Mem := SemTests.mem1 (vb 4 (compT 1))
+
+theorem mB_hit0 : ¬ IR.NoVolHit mB 0 0 1 :=
+  fun h => h _ rfl (Block.volBits_of_volAtB 0 3 (by decide) (by decide) (by decide) (by decide +kernel))
+
+theorem mB_plain1 : IR.NoVolHit mB 0 1 1 := fun blk h => by
+  simp only [mB, SemTests.mem1, ↓reduceIte, Option.some.injEq] at h; subst h
+  exact Block.not_volBits_of_noVolBitsB (by decide +kernel)
+
+/-- **The plain byte's witness survives a store into the block**, of
+byte 0 here, the layout unchanged. -/
+example : IR.NoVolHit (mB.update 0 (Mem.setBytes (vb 4 (compT 1)) 0 [.int 5])) 0 1 1 :=
+  mB_plain1.keep (VolKeep.update rfl rfl)
+
+end
 
 end VerifiedCC.Proof.Lower.VolAccessTests

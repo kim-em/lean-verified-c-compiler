@@ -13,12 +13,7 @@
 # that Driver/Pins.lean names the toolchain and the manifest's
 # revisions (scripts/check-pins.sh). The file list is read NUL-delimited
 # and git's exit status checked; the executables' roots are read from
-# lakefile.toml with tomllib (as scripts/exe-imports.sh does). Where the
-# main theorems' proofs may name the lowering's no-volatile-byte
-# invariant is checked over the environment by the test module
-# VerifiedCC/Proof/Lower/NoVolSitesTests.lean, when it is elaborated: it
-# imports the main theorems' modules, so a change to any module of their
-# import closure rebuilds it (no audit step runs it).
+# lakefile.toml with tomllib (as scripts/exe-imports.sh does).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd) && cd "$root" || { echo "audit: cannot enter the repository" >&2; exit 2; }
 lists=$(mktemp -d) && [ -n "$lists" ] && [ -d "$lists" ] || { echo "audit: cannot make a scratch directory" >&2; exit 2; }

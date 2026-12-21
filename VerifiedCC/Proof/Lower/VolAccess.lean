@@ -2,7 +2,8 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Lower.NoVol
+import VerifiedCC.IR.Instr.Sem
+import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.IR.Instr.LoadV
 import VerifiedCC.Proof.CStep.SimPlug
 
@@ -30,8 +31,7 @@ by `InvAt.volAcc` and the `LocalNoVol` lemmas `InvAt.scopeNoVol`,
 `InvAt.initRestNoVol`, `InvAt.initNoVol` (Rel.lean), so they hold
 vacuously. Those lemmas are the one place the lowering's proof still
 assumes it at an access (volatile part (c), c-2a-ii, replaces
-`InvAt.novol` with a designation invariant, see `OrdAccess`;
-`NoVolSitesTests.lean` keeps the sites off it). Besides, the
+`InvAt.novol` with a designation invariant, see `OrdAccess`). Besides, the
 steps of an access between its read and its write keep each block's
 volatile bytes (`VolKeep`).
 -/
