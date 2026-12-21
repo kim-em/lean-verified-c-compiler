@@ -625,7 +625,7 @@ instance : ToString Problem where
     | .commonAllocation n w => s!"common {n}: its allocation is not witnessed: {w}"
     | .commonAssigned n => s!"common {n}: a script assignment of the link sets it"
     | .commonProvider n w => s!"common {n}: its regular provider: {w}"
-    | .commonProviderUnsized n => s!"common {n}: the foreign definition that wins it has st_size 0 in its input, so GNU ld's output size depends on the input order"
+    | .commonProviderUnsized n => s!"common {n}: the foreign definition that wins it has st_size 0 in its input, so its input extent is unknown, and GNU ld can give the output row a size that depends on the input order"
     | .commonProviderKind n => s!"common {n}: a function wins over our object common"
     | .commonRow n w => s!"common {n}: the image's symbol row: {w}"
     | .commonContribution n => s!"common {n}: the model's contributions are not the link's (the input witness's)"
@@ -3013,7 +3013,11 @@ boundary's, the exports' and the dynamic loader's checks with a merge
 sort and that map (`modelFast`, `imageProblemsFast`; issue #116), proved
 equal to `LinkCheck.check`, `relocProblems`, `readBackProblems`, `model`
 and `imageProblems`, in whose terms `checkFile_nil` states what a passing
-check establishes. -/
+check establishes. A unit with a common-form definition is refused
+(`commonEntryProblems`, appended after the other problems, so a model
+that builds still reports them); a model that does not build returns its
+own problems before that append, which a unit with a common can reach
+(`Link.link` has no common). -/
 def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (foreign : List ForeignFn)
     (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) (protos : List ForeignFn := []) :
     List Problem :=

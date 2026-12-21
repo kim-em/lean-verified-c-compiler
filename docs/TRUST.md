@@ -4274,14 +4274,27 @@ error (`Driver.uncheckedNote`), never silently, and
 `-fvcc-require-image-check` refuses such a link before any step of the
 build runs (docs/DRIVER.md has the order).
 Neither is only noted when it may hold a unit with a common symbol
-(#1068, settled items 22 and 23): a unit compiled in the invocation or a
-recorded unit whose replay succeeds, with a common-form definition, is
-refused by name; a recorded unit whose replay fails is refused
-(`commonUnchecked`) unless every object of the inputs carrying its
-record has a readable symbol table with no `SHN_COMMON` row (a record in
-assembly the link assembles, or in no object, refuses). The trusted
-parts are the pre-scan's walk (`UnitRecord.scanCommons`) and the
-symbol-table reader it uses (`Driver.CommonEvidence.readRelObj`).
+(#1068, settled items 22, 23 and 25): a unit compiled in the invocation
+or a recorded unit whose replay succeeds, with a common-form definition,
+is refused by name; a recorded unit whose replay fails, or throws, is
+refused (`commonUnchecked`) unless every included object of the inputs
+carrying its record has a symbol table, readable, with no `SHN_COMMON`
+or `SHN_X86_64_LCOMMON` row (a record in assembly the link assembles, or
+in no object, refuses). The records judged are the pre-scan's, of the
+inputs the link included, not the output's notes: every object on the
+command line, and an archive's member when the link's map names it (the
+driver's private map, copied byte for byte to a user's `-Map`). A narrow
+exception (settled item 25 (d)) fails closed: with no map the driver can
+read, every member carrying the record counts as possibly included, so
+such a link with a failing replay and a possibly included common is
+refused though GNU ld would not have taken that member. Its cases:
+`-M` or `--print-map`, `-Map=-`, a `%` in the user's map name, a user's
+map named by a directory, `--no-print-map-discarded`, and a private map
+that cannot be read. The trusted parts are the pre-scan's walk
+(`UnitRecord.scanCommons`), the selection (`UnitRecord.selectedOwners`,
+by the map's names, `UnitRecord.mapOwners`), the verdict
+(`CheckImage.uncheckedVerdict`) and the symbol-table reader it uses
+(`Driver.CommonEvidence.readRelObj`, through `CheckImage.commonRowsOf`).
 (Were one of them missed, the check itself refuses the image: lazy
 binding and a static glibc's relocations are reader errors, so the
 build fails, it does not pass unchecked. A PIE is not missed: the
@@ -4439,10 +4452,11 @@ row, must have a row, else the image is refused (`commonMapIncomplete`).
 (docs/design/COMMONS.md, section 6) are trusted here:
 
 * **A shared object's other routes to our storage.** No shared object
-  binds a name of ours: the check refuses a shared-object image with our
-  commons (`commonShared`), any name of ours in the image's `.dynsym`
-  (`commonDynamic`), and an `R_X86_64_COPY` naming one or copying into a
-  common allocation (`commonCopy`). A library can still reach our
+  binds an evidenced common name (a name of `ourCommonNames`, one to
+  which a unit of ours contributes a common request): the check refuses
+  a shared-object image with our commons (`commonShared`), any such name
+  in the image's `.dynsym` (`commonDynamic`), and an `R_X86_64_COPY`
+  naming one or copying into a common allocation (`commonCopy`). A library can still reach our
   storage by another route, a pointer it is handed. Until entry to
   `main` that is the premise of *Initializers and finalizers* (*The
   dynamic loader* above): startup and initialisers preserve the visible
@@ -4463,16 +4477,21 @@ section 8). They are refusals of the check, not departures of the
 source semantics (decision 72, PLAN.md, is about those):
 
 * **sorted input-section statements** (`commonOrderUnknown`): the input
-  order is read from the first `SORT`-free input-section statement that
-  lists every relevant occurrence once. A link whose covering statements
+  order is read from every `SORT`-free input-section statement that
+  lists every relevant occurrence (a covering statement); each must
+  list them once, and all must agree. A link whose covering statements
   are all sorted, by its script's `SORT…` or by `--sort-section`, which
   GNU ld 2.41 prints in the map as the effective `SORT_BY_…` selector
   (probe P21), is refused, on the driver's path and the standalone one
-  alike;
+  alike; so is one whose covering statement has a row of a relevant
+  input's `SHF_LINK_ORDER` section, which GNU ld orders by its linked
+  section, not the input order (P22);
 * **split foreign pieces** (`declsFit`): an evidence piece is cut out of
   the opaque foreign piece that holds it, so a foreign declare-only
-  object whose recorded extent runs across an evidence piece's boundary
-  spans two foreign pieces, which `Open.declsFit` refuses;
+  object whose declared source extent (the size its declaration gives,
+  `Open.Iface.objs`, not the image's recorded `st_size`) runs across an
+  evidence piece's boundary spans two foreign pieces, which
+  `Open.declsFit` refuses;
 * **input forms** (`commonInputForm`): a non-local row of one of our
   names that is `STB_GNU_UNIQUE`, `STT_TLS` or `STT_GNU_IFUNC`, a common
   of type `STT_FUNC`, a weak common, absolute or at another reserved

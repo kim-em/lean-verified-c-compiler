@@ -736,9 +736,11 @@ checked bytes. A unit whose only definitions are common symbols is a
 third case: it is not declaration-only, and it is checked through the
 link's evidence (docs/design/COMMON-EVIDENCE.md), so a success compares
 compiled bytes or, for such units, their common contributions with the
-link's. That commons-aware verdict supplies the replay correspondence;
-the bridge from it to `LinkedFrom` with common bases is follow-up work
-(section 4, *Premises*; COMMONS.md, section 8).
+link's. For a link with such units, the evidence check (Q7 PR 2) states
+what an accepted verdict establishes about the image and the input
+witness (`checkFileCommons_nil`), which supplies the replay
+correspondence; the bridge from it to `LinkedFrom` with common bases is
+follow-up work (section 4, *Premises*; COMMONS.md, section 8).
 
 **Trust boundary.** The check is an executed program, not a kernel
 proof: its soundness lemmas (`ImageCheck.checkFile_nil`, and the
