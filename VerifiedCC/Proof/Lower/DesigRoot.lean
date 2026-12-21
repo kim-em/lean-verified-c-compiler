@@ -317,53 +317,79 @@ def rootTy (X : Ctx) : VarRef → Option QualType
 
 /-- **What a designation inherits from a root of type `T`**: it is
 `volatile` when its own type is, and when `T` has a volatile part, it
-is `volatile` or its innermost elements are. -/
-def NInv (T : QualType) (o : QualType × Bool × Bool × (Nat → Option (Nat × Option Nat))) : Prop :=
-  (o.1.quals.volatile = true → o.2.1 = true) ∧ (hasVolatile T = true → o.2.1 = true ∨ (arrayQuals o.1).volatile = true)
+is `volatile` or its innermost elements are; and then, when `T` has a
+size in the unit (`nameSize`), a designation that is not `volatile` is
+an array or element whose instance `[lo, h)` is exactly its own size
+(the position fact, c-2a-ii settled item 30), so all of its bytes are
+volatile (`volRanges_nameSize`). -/
+def NInv (X : Ctx) (T : QualType) (o : QualType × Bool × Bool × (Nat → Option (Nat × Option Nat))) : Prop :=
+  (o.1.quals.volatile = true → o.2.1 = true) ∧ (hasVolatile T = true → o.2.1 = true ∨ (arrayQuals o.1).volatile = true) ∧
+  (hasVolatile T = true → (nameSize X T).isSome = true → o.2.1 = false → ∀ off lo hi, o.2.2.2 off = some (lo, hi) →
+    ∃ h, hi = some h ∧ lo ≤ h ∧ nameSize X o.1 = some (h - lo))
 
-theorem NInv.member {T t : QualType} {v p : Bool} {l l'} (mt : QualType) (hc : ∃ c, t.ty = .composite c)
-    (h : NInv T (t, v, p, l)) : NInv T (mt, v || mt.quals.volatile, p, l') := by
-  obtain ⟨c, hc⟩ := hc
-  obtain ⟨h1, h2⟩ := h
-  dsimp only at h1 h2 ⊢
-  refine ⟨fun hm => by simp [hm], fun hv => ?_⟩
-  rcases h2 hv with h3 | h3
-  · simp [h3]
-  · rcases t with ⟨ty, q, w⟩
-    simp only [QualType.ty] at hc; subst hc
-    simp only [arrayQuals] at h3
-    simp [h1 h3]
-
-theorem NInv.sub {T : QualType} {X : Ctx} {i : Option Nat} {o o'} (h : NInv T o)
-    (hs : subscriptObj X i (some o) = some o') : NInv T o' := by
-  obtain ⟨⟨ty, q, w⟩, v, p, l⟩ := o
-  obtain ⟨h1, h2⟩ := h
+theorem NInv.member {X : Ctx} {T t : QualType} {v p : Bool} {l l'} (mt : QualType)
+    (hc : hasVolatile T = true → ∃ c, t.ty = .composite c)
+    (h : NInv X T (t, v, p, l)) : NInv X T (mt, v || mt.quals.volatile, p, l') := by
+  obtain ⟨h1, h2, -⟩ := h
   dsimp only at h1 h2
+  have hv : hasVolatile T = true → v = true := fun hT => by
+    obtain ⟨c, hc⟩ := hc hT
+    rcases h2 hT with h3 | h3
+    · exact h3
+    · rcases t with ⟨ty, q, w⟩
+      simp only [QualType.ty] at hc; subst hc
+      simp only [arrayQuals] at h3
+      exact h1 h3
+  refine ⟨fun hm => by simp [hm], fun hT => .inl (by simp [hv hT]), fun hT _ hf => ?_⟩
+  simp [hv hT] at hf
+
+theorem NInv.sub {X : Ctx} {T : QualType} {i : Option Nat} {o o'} (h : NInv X T o)
+    (hs : subscriptObj X i (some o) = some o') : NInv X T o' := by
+  obtain ⟨⟨ty, q, w⟩, v, p, l⟩ := o
+  obtain ⟨h1, h2, hP⟩ := h
+  dsimp only at h1 h2 hP
   cases ty with
   | array el len =>
     simp only [subscriptObj] at hs
     split at hs
     · cases hs
     · cases hs
-      refine ⟨fun hm => by simp [hm], fun hv => ?_⟩
-      dsimp only
-      rcases h2 hv with h3 | h3
-      · simp [h3]
-      · simp only [arrayQuals, Quals.union, Bool.or_eq_true] at h3
-        rcases h3 with h3 | h3
-        · exact .inr h3
-        · simp [h1 h3]
+      refine ⟨fun hm => by simp [hm], fun hv => ?_, fun hv hn hf off lo hi hl => ?_⟩
+      · dsimp only
+        rcases h2 hv with h3 | h3
+        · simp [h3]
+        · simp only [arrayQuals, Quals.union, Bool.or_eq_true] at h3
+          rcases h3 with h3 | h3
+          · exact .inr h3
+          · simp [h1 h3]
+      · dsimp only at hf hl ⊢
+        have hv' : v = false := by simp only [Bool.or_eq_false_iff] at hf; exact hf.1
+        simp only [elemLoc] at hl
+        obtain ⟨⟨lo₀, hi₀⟩, hl₀, hl⟩ := Option.bind_eq_some_iff.1 hl
+        obtain ⟨h₀, rfl, -, hN⟩ := hP hv hn hv' off lo₀ hi₀ hl₀
+        cases len with
+        | fixed n =>
+          simp only [nameSize] at hN
+          obtain ⟨sz, hsz, -⟩ := Option.map_eq_some_iff.1 hN
+          simp only [hsz] at hl
+          split at hl <;>
+            (simp only [Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at hl
+             obtain ⟨-, rfl, rfl⟩ := hl
+             exact ⟨_, rfl, Nat.le_add_right _ _, by simp [hsz]⟩)
+        | _ => simp [nameSize, typeSize, objSize, scalarSize] at hN
   | _ => simp [subscriptObj] at hs
 
-theorem NInv.wrap {T t : QualType} {v p : Bool} {l} (h : NInv T (t, v, p, l)) :
-    NInv T (.mk (.array t (.fixed 1)) {} none, v, p, l) :=
+theorem NInv.wrap {X : Ctx} {T t : QualType} {v p : Bool} {l} (h : NInv X T (t, v, p, l)) :
+    NInv X T (.mk (.array t (.fixed 1)) {} none, v, p, l) :=
   ⟨fun hm => absurd hm Bool.false_ne_true, fun hv => by
-    rcases h.2 hv with h1 | h1
+    rcases h.2.1 hv with h1 | h1
     · exact .inl h1
-    · exact .inr (by simp [arrayQuals, Quals.union, h1])⟩
+    · exact .inr (by simp [arrayQuals, Quals.union, h1]), fun hv hn hf off lo hi hl => by
+    obtain ⟨h₀, rfl, hle, hN⟩ := h.2.2 hv hn hf off lo hi hl
+    exact ⟨h₀, rfl, hle, by simp [nameSize, hN]⟩⟩
 
 theorem NInv.fms {T : QualType} {X : Ctx} {dst : QualType} :
-    ∀ (f : Nat) {o o'}, NInv T o → o' ∈ firstMemberObjs X dst f o → NInv T o'
+    ∀ (f : Nat) {o o'}, NInv X T o → o' ∈ firstMemberObjs X dst f o → NInv X T o'
   | 0, ⟨t, v, p, l⟩, o', h, hm => by
     unfold firstMemberObjs at hm
     split at hm
@@ -379,12 +405,12 @@ theorem NInv.fms {T : QualType} {X : Ctx} {dst : QualType} :
         split at hm
         · simp only [List.mem_flatMap, List.mem_filter] at hm
           obtain ⟨mb, -, hm⟩ := hm
-          exact NInv.fms f (NInv.member mb.type ⟨c, ht⟩ h) hm
+          exact NInv.fms f (NInv.member mb.type (fun _ => ⟨c, ht⟩) h) hm
         · simp at hm
       | _ => simp [ht] at hm
 
-theorem NInv.fm {T : QualType} {X : Ctx} {dst : QualType} {f : Nat} {o o'} (h : NInv T o)
-    (hs : firstMemberObj X dst f (some o) = some o') : NInv T o' := by
+theorem NInv.fm {T : QualType} {X : Ctx} {dst : QualType} {f : Nat} {o o'} (h : NInv X T o)
+    (hs : firstMemberObj X dst f (some o) = some o') : NInv X T o' := by
   simp only [firstMemberObj] at hs
   split at hs
   · obtain ⟨tl, htl⟩ := List.head?_eq_some_iff.1 hs
@@ -399,22 +425,36 @@ part, it is `volatile` or an array of volatile elements. It needs each
 member access on the path to be of a structure or union (`MemsC`, from
 `PathTyped`; c-2a-ii settled item 26). -/
 
-/-- Each member operand of `e` designates a structure or union. -/
-def MemsC (X : Ctx) (e : Ast.Expr) : Prop :=
-  ∀ e' ∈ exprMems e, ∀ ob, namedObj X e' = some ob → ∃ c, ob.1.ty = .composite c
+/-- Each member operand of `e` rooted at `r` designates a structure or
+union, when `r`'s declared type has a volatile part (from `PathTyped`,
+`memsC_of_pt`). -/
+def MemsC (X : Ctx) (r : VarRef) (e : Ast.Expr) : Prop :=
+  ∀ e' ∈ exprMems e, rootL e' = some r → ∀ T, rootTy X r = some T → hasVolatile T = true →
+    ∀ ob, namedObj X e' = some ob → ∃ c, ob.1.ty = .composite c
 
-theorem MemsC.sub {X : Ctx} {e e' : Ast.Expr} (h : MemsC X e) (hs : exprMems e' ⊆ exprMems e) : MemsC X e' :=
+theorem MemsC.sub {X : Ctx} {r : VarRef} {e e' : Ast.Expr} (h : MemsC X r e) (hs : exprMems e' ⊆ exprMems e) :
+    MemsC X r e' :=
   fun x hx => h x (hs hx)
 
-theorem ninv_root {X : Ctx} {T : QualType} {r : VarRef} (hr : rootTy X r = some T) {ty cat loc o}
-    (h : namedObj X ⟨.var r, ty, cat, loc⟩ = some o) : NInv T o := by
-  have hv : ∀ t : QualType, NInv t (t, t.quals.volatile, false, fun _ => some (0, nameSize X t)) :=
-    fun t => ⟨fun hq => hq, fun hv => .inr (by rw [← hasVolatile_arrayQuals]; exact hv)⟩
+/-- `NInv` of a root's designation carried to a derived one. -/
+theorem NInv.ex {X : Ctx} {r : VarRef} {o o'} (h : ∃ T, rootTy X r = some T ∧ NInv X T o)
+    (f : ∀ T, rootTy X r = some T → NInv X T o → NInv X T o') : ∃ T, rootTy X r = some T ∧ NInv X T o' :=
+  let ⟨T, hT, hi⟩ := h; ⟨T, hT, f T hT hi⟩
+
+theorem ninv_root {X : Ctx} {r : VarRef} {ty cat loc o}
+    (h : namedObj X ⟨.var r, ty, cat, loc⟩ = some o) : ∃ T, rootTy X r = some T ∧ NInv X T o := by
+  have hv : ∀ t : QualType, NInv X t (t, t.quals.volatile, false, fun _ => some (0, nameSize X t)) :=
+    fun t => ⟨fun hq => hq, fun hv => .inr (by rw [← hasVolatile_arrayQuals]; exact hv),
+      fun _ hn _ off lo hi hl => by
+        obtain ⟨h₀, hh⟩ := Option.isSome_iff_exists.1 hn
+        simp only [Option.some.injEq, Prod.mk.injEq] at hl
+        obtain ⟨rfl, rfl⟩ := hl
+        exact ⟨h₀, hh, Nat.zero_le _, by simp [hh]⟩⟩
   cases r with
   | «local» x =>
-    simp only [namedObj] at h; simp only [rootTy] at hr
+    simp only [namedObj] at h
     obtain ⟨lv, hlv, rfl⟩ := Option.map_eq_some_iff.1 h
-    rw [hlv] at hr; cases hr; exact hv _
+    exact ⟨_, by simp [rootTy, hlv], hv _⟩
   | «global» s so =>
     cases so with
     | some _ => simp [namedObj] at h
@@ -422,31 +462,29 @@ theorem ninv_root {X : Ctx} {T : QualType} {r : VarRef} (hr : rootTy X r = some 
     cases hP : X.L.units[X.act.unit]? with
     | none => simp [namedObj, hP] at h
     | some P =>
-      simp only [rootTy, hP] at hr
       have h' : (P.globals.toList.find? (·.symbol == s)).map (fun g =>
           (g.type, g.type.quals.volatile, false, fun _ => some (0, nameSize X g.type))) = some o := by
         simpa [namedObj, hP] using h
       obtain ⟨g, hg, rfl⟩ := Option.map_eq_some_iff.1 h'
-      rw [hg] at hr; cases hr; exact hv _
+      exact ⟨g.type, by simp [rootTy, hP, hg], hv _⟩
 
 mutual
-theorem namedObj_ninv {X : Ctx} {T : QualType} : ∀ (e : Ast.Expr) {o}, MemsC X e →
-    (rootL e).bind (rootTy X) = some T → namedObj X e = some o → NInv T o
+theorem namedObj_ninv {X : Ctx} {r : VarRef} : ∀ (e : Ast.Expr) {o}, MemsC X r e →
+    rootL e = some r → namedObj X e = some o → ∃ T, rootTy X r = some T ∧ NInv X T o
   | ⟨n, ty, cat, loc⟩, o, hm, hr, h => by
     cases n
-    case var r =>
-      simp only [rootL, Option.bind_some] at hr; exact ninv_root hr h
+    case var r' =>
+      simp only [rootL, Option.some.injEq] at hr; subst hr; exact ninv_root h
     case member e c i =>
       simp only [namedObj] at h; simp only [rootL] at hr
       split at h
       · rename_i t v pk lc d hn hd
         obtain ⟨mb, -, rfl⟩ := Option.map_eq_some_iff.1 h
-        have hc := hm e (by simp [exprMems, nodeMems]) _ hn
-        exact NInv.member mb.type hc
-          (namedObj_ninv e (hm.sub (by intro x hx; simp [exprMems, nodeMems, hx])) hr hn)
+        exact NInv.ex (namedObj_ninv e (hm.sub (by intro x hx; simp [exprMems, nodeMems, hx])) hr hn) fun T hT hi =>
+          NInv.member mb.type (fun hv => hm e (by simp [exprMems, nodeMems]) hr T hT hv _ hn) hi
       · cases h
     case deref p sf =>
-      have hmp : MemsC X p := hm.sub (by intro x hx; simp [exprMems, nodeMems, hx])
+      have hmp : MemsC X r p := hm.sub (by intro x hx; simp [exprMems, nodeMems, hx])
       rcases p with ⟨pn, pty, pcat, ploc⟩
       cases pn
       case ptrAdd p k el sub =>
@@ -457,13 +495,13 @@ theorem namedObj_ninv {X : Ctx} {T : QualType} : ∀ (e : Ast.Expr) {o}, MemsC X
         exact ptrObj_ninv _ hmp hr h
     all_goals simp [namedObj] at h
 
-theorem parentObj_ninv {X : Ctx} {T : QualType} {dst : QualType} : ∀ (e : Ast.Expr) {o}, MemsC X e →
-    (rootL e).bind (rootTy X) = some T → parentObj X dst e = some o → NInv T o
+theorem parentObj_ninv {X : Ctx} {r : VarRef} {dst : QualType} : ∀ (e : Ast.Expr) {o}, MemsC X r e →
+    rootL e = some r → parentObj X dst e = some o → ∃ T, rootTy X r = some T ∧ NInv X T o
   | ⟨n, ty, cat, loc⟩, o, hm, hr, h => by
     cases n
     case member p c i =>
       simp only [parentObj] at h; simp only [rootL] at hr
-      have hm' : MemsC X p := hm.sub (by intro x hx; simp [exprMems, nodeMems, hx])
+      have hm' : MemsC X r p := hm.sub (by intro x hx; simp [exprMems, nodeMems, hx])
       split at h
       · split at h
         · split at h
@@ -473,18 +511,18 @@ theorem parentObj_ninv {X : Ctx} {T : QualType} {dst : QualType} : ∀ (e : Ast.
       · cases h
     all_goals simp [parentObj] at h
 
-theorem ptrObj_ninv {X : Ctx} {T : QualType} : ∀ (p : Ast.Expr) {acc : Option Int} {pd : Option QualType} {o},
-    MemsC X p → (rootP p).bind (rootTy X) = some T → ptrObj X acc pd p = some o → NInv T o
+theorem ptrObj_ninv {X : Ctx} {r : VarRef} : ∀ (p : Ast.Expr) {acc : Option Int} {pd : Option QualType} {o},
+    MemsC X r p → rootP p = some r → ptrObj X acc pd p = some o → ∃ T, rootTy X r = some T ∧ NInv X T o
   | ⟨n, ty, cat, loc⟩, acc, pd, o, hm, hr, h => by
     cases n
     case conv k a fc fe rp =>
-      have hma : MemsC X a := hm.sub (by intro x hx; simp [exprMems, nodeMems, hx])
+      have hma : MemsC X r a := hm.sub (by intro x hx; simp [exprMems, nodeMems, hx])
       cases k
       case arrayDecay =>
         simp only [ptrObj] at h; simp only [rootP] at hr
         split at h
         · obtain ⟨o₁, hn⟩ := Option.isSome_iff_exists.1 (subscriptObj_some h)
-          rw [hn] at h; exact NInv.sub (namedObj_ninv a hma hr hn) h
+          rw [hn] at h; exact NInv.ex (namedObj_ninv a hma hr hn) fun _ _ hi => hi.sub h
         · split at h
           · obtain ⟨_, -, h⟩ := bind_some h
             cases hs : subscriptObj X (some 0) (namedObj X a) with
@@ -493,10 +531,10 @@ theorem ptrObj_ninv {X : Ctx} {T : QualType} : ∀ (p : Ast.Expr) {acc : Option 
               rw [hs] at h
               obtain ⟨o₁, hn⟩ := Option.isSome_iff_exists.1 (subscriptObj_some hs)
               rw [hn] at hs
-              exact NInv.fm (NInv.sub (namedObj_ninv a hma hr hn) hs) h
+              exact NInv.ex (namedObj_ninv a hma hr hn) fun _ _ hi => (hi.sub hs).fm h
           · cases h
       all_goals
-        have hr' : (rootP a).bind (rootTy X) = some T := by
+        have hr' : rootP a = some r := by
           simp only [rootP] at hr; split at hr
           · exact hr
           · simp at hr
@@ -509,7 +547,7 @@ theorem ptrObj_ninv {X : Ctx} {T : QualType} : ∀ (p : Ast.Expr) {acc : Option 
             · exact ptrObj_ninv a hma hr' h
             · obtain ⟨_, -, h⟩ := bind_some h; exact ptrObj_ninv a hma hr' h
     case ptrAdd q j el sub =>
-      have hmq : MemsC X q := hm.sub (by intro x hx; simp [exprMems, nodeMems, hx])
+      have hmq : MemsC X r q := hm.sub (by intro x hx; simp [exprMems, nodeMems, hx])
       simp only [ptrObj] at h; simp only [rootP] at hr
       split at h
       · exact ptrObj_ninv q hmq hr h
@@ -521,14 +559,14 @@ theorem ptrObj_ninv {X : Ctx} {T : QualType} : ∀ (p : Ast.Expr) {acc : Option 
             · obtain ⟨_, -, h⟩ := bind_some h
               cases hs : ptrObj X (constOff X.L.target sub j) none q with
               | none => rw [hs] at h; simp [firstMemberObj] at h
-              | some o₂ => rw [hs] at h; exact NInv.fm (ptrObj_ninv q hmq hr hs) h
+              | some o₂ => rw [hs] at h; exact NInv.ex (ptrObj_ninv q hmq hr hs) fun _ _ hi => hi.fm h
             · cases h
     case addrOf e =>
-      have hme : MemsC X e := hm.sub (by intro x hx; simp [exprMems, nodeMems, hx])
+      have hme : MemsC X r e := hm.sub (by intro x hx; simp [exprMems, nodeMems, hx])
       rcases e with ⟨en, ety, ecat, eloc⟩
       cases en
       case deref q s =>
-        have hmq : MemsC X q := hme.sub (by intro x hx; simp [exprMems, nodeMems, hx])
+        have hmq : MemsC X r q := hme.sub (by intro x hx; simp [exprMems, nodeMems, hx])
         simp only [ptrObj] at h; simp only [rootP] at hr
         split at h
         · exact ptrObj_ninv q hmq hr h
@@ -543,7 +581,7 @@ theorem ptrObj_ninv {X : Ctx} {T : QualType} : ∀ (p : Ast.Expr) {acc : Option 
           | some o₁ =>
             rw [hn] at h
             obtain ⟨t, v, pk, l⟩ := o₁
-            exact NInv.sub (NInv.wrap (namedObj_ninv _ hme hr hn)) h
+            exact NInv.ex (namedObj_ninv _ hme hr hn) fun _ _ hi => hi.wrap.sub h
         · split at h
           · obtain ⟨dst, -, h⟩ := bind_some h
             cases hc' : (if ptrToComp ty then firstMemberObj X dst (X.L.comps X.act.unit).size (namedObj X _) else none) with
@@ -552,7 +590,7 @@ theorem ptrObj_ninv {X : Ctx} {T : QualType} : ∀ (p : Ast.Expr) {acc : Option 
               split at hc'
               · cases hn : namedObj X _ with
                 | none => rw [hn] at hc'; simp [firstMemberObj] at hc'
-                | some o₁ => rw [hn] at hc'; exact NInv.fm (namedObj_ninv _ hme hr hn) hc'
+                | some o₁ => rw [hn] at hc'; exact NInv.ex (namedObj_ninv _ hme hr hn) fun _ _ hi => hi.fm hc'
               · cases hc'
             | none => rw [hc'] at h; exact parentObj_ninv (X := X) (dst := dst) _ hme hr (by simpa using h)
           · cases h

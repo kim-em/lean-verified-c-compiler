@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.DesigSyms
 import VerifiedCC.Proof.Lower.DesigTyped
 import VerifiedCC.Proof.Lower.DesigRed
 import VerifiedCC.Proof.Lower.VolAccess
+import VerifiedCC.Proof.Lower.VolWhole
 
 /-!
 # `VolAccAt` from the designation invariant (building blocks)
@@ -127,5 +128,152 @@ theorem named_root_block_ptr {L : C.Linked} {a : C.Act} {q : Ast.Expr} {p : C.Pt
     ∃ b₀ o₀, p = .blk b₀ o₀ ∧ varBlock L a r = some b₀ := by
   obtain ⟨-, b₀, o₀, hb, rfl⟩ := rootAt_ptr (hk false (varBlock L a r) ⟨r, by simp [hr], rfl⟩)
   exact ⟨b₀, o₀, rfl, hb⟩
+
+
+/-! ### Sizes and volatile ranges by `nameSize` -/
+
+/-- `nameSize` agrees with `typeSize` where the latter is defined. -/
+theorem nameSize_of_typeSize {X : Ctx} : ∀ {t : QualType} {n : Nat},
+    typeSize X.L.target (X.L.comps X.act.unit) t = some n → nameSize X t = some n
+  | ⟨.array e (.fixed k), q, w⟩, n, h => by
+    obtain ⟨te, qe, we⟩ := e
+    simp only [typeSize] at h
+    obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 h
+    simp [nameSize, nameSize_of_typeSize (t := ⟨te, qe, we⟩) hm]
+  | ⟨.array _ .incomplete, _, _⟩, _, h | ⟨.array _ (.variable _), _, _⟩, _, h | ⟨.array _ .unspecified, _, _⟩, _, h
+  | ⟨.enum _, _, _⟩, _, h => by simp [typeSize, objSize, scalarSize] at h
+  | ⟨.void, _, _⟩, _, h | ⟨.int _, _, _⟩, _, h | ⟨.float _, _, _⟩, _, h | ⟨.complex _, _, _⟩, _, h
+  | ⟨.pointer _, _, _⟩, _, h | ⟨.function _, _, _⟩, _, h | ⟨.composite _, _, _⟩, _, h | ⟨.atomic .., _, _⟩, _, h
+  | ⟨.nullptr, _, _⟩, _, h => by simpa [nameSize] using h
+
+/-- **Every byte of a named object with a volatile part is volatile**
+(`VolWhole.volRangesWith_whole`, with the size `namedObj` gives it). -/
+theorem volRangesWith_nameSize {X : Ctx} {tab : Nat → List (Nat × Nat)} :
+    ∀ {t : QualType} {N : Nat}, hasVolatile t = true → nameSize X t = some N →
+      volRangesWith X.L.target (X.L.comps X.act.unit) tab N t = wholeRange N
+  | ⟨.array e len, q, w⟩, N, hv, hs => by
+    unfold volRangesWith
+    cases hq : q.volatile
+    · simp only [Bool.false_eq_true, ite_false]
+      have he : hasVolatile e = true := by simpa [hasVolatile, hq] using hv
+      cases len with
+      | fixed m =>
+        obtain ⟨te, qe, we⟩ := e
+        simp only [nameSize] at hs
+        obtain ⟨sz, hse, rfl⟩ := Option.map_eq_some_iff.1 hs
+        cases ht : typeSize X.L.target (X.L.comps X.act.unit) ⟨te, qe, we⟩ with
+        | none => simp [he]
+        | some sz' =>
+          have : sz' = sz := by rw [nameSize_of_typeSize ht] at hse; cases hse; rfl
+          subst this
+          simp only
+          by_cases h0 : sz' = 0
+          · subst h0; simp [wholeRange]
+          · rw [volRangesWith_nameSize (t := ⟨te, qe, we⟩) he hse]
+            simp [wholeRange, h0, Nat.mul_div_cancel _ (Nat.pos_of_ne_zero h0)]
+      | _ => simp [nameSize, typeSize, objSize, scalarSize] at hs
+    · simp
+  | ⟨.composite c, q, w⟩, _, hv, _ => by
+    have hq : q.volatile = true := by simpa [hasVolatile] using hv
+    simp [volRangesWith, hq]
+  | ⟨.void, q, _⟩, _, hv, _ | ⟨.int _, q, _⟩, _, hv, _ | ⟨.enum _, q, _⟩, _, hv, _
+  | ⟨.float _, q, _⟩, _, hv, _ | ⟨.complex _, q, _⟩, _, hv, _ | ⟨.pointer _, q, _⟩, _, hv, _
+  | ⟨.function _, q, _⟩, _, hv, _ | ⟨.nullptr, q, _⟩, _, hv, _ | ⟨.atomic .., q, _⟩, _, hv, _ => by
+    have hq : q.volatile = true := by simpa [hasVolatile] using hv
+    simp [volRangesWith, hq]
+
+/-! ### A global root -/
+
+mutual
+/-- A global root is among the symbols an lvalue refers to. -/
+theorem refs_of_rootL : ∀ (e : Ast.Expr) {s o}, rootL e = some (.global s o) → s ∈ exprRefs e
+  | ⟨n, ty, c, l⟩, s, o, h => by
+    cases n
+    case var r => simp only [rootL, Option.some.injEq] at h; subst h; simp [exprRefs, nodeRefs]
+    case member e _ _ => simp only [rootL] at h; simpa [exprRefs, nodeRefs] using refs_of_rootL e h
+    case deref p _ => simp only [rootL] at h; simpa [exprRefs, nodeRefs] using refs_of_rootP p h
+    all_goals simp [rootL] at h
+
+/-- A global root is among the symbols a pointer expression refers to. -/
+theorem refs_of_rootP : ∀ (p : Ast.Expr) {s o}, rootP p = some (.global s o) → s ∈ exprRefs p
+  | ⟨n, ty, c, l⟩, s, o, h => by
+    cases n
+    case conv k a _ _ _ =>
+      cases k
+      case arrayDecay => simp only [rootP] at h; simpa [exprRefs, nodeRefs] using refs_of_rootL a h
+      all_goals
+        simp only [rootP] at h; split at h
+        · simpa [exprRefs, nodeRefs] using refs_of_rootP a h
+        · cases h
+    case ptrAdd q j _ _ => simp only [rootP] at h; simp [exprRefs, nodeRefs, refs_of_rootP q h]
+    case addrOf e =>
+      rcases e with ⟨en, ety, ec, el⟩
+      cases en
+      case deref q _ => simp only [rootP] at h; simpa [exprRefs, nodeRefs] using refs_of_rootP q h
+      all_goals simp only [rootP] at h; simpa [exprRefs, nodeRefs] using refs_of_rootL _ h
+    case comma a b => simp only [rootP] at h; simp [exprRefs, nodeRefs, refs_of_rootP b h]
+    case vlaBoundExpr x a b => simp only [rootP] at h; simp [exprRefs, nodeRefs, refs_of_rootP b h]
+    all_goals simp [rootP] at h
+end
+
+/-- **The member typing of a global root** (`MemsC`), from `PathTyped`
+(`MemberTyped`) of the root path's member operands and the root being
+used by its unit. -/
+theorem memsC_of_pt {L : C.Linked} {a : C.Act} {e : Ast.Expr} {s : String} {o} {P : Program}
+    (hpt : ∀ e' ∈ exprMems e, MemberTyped L a.unit e') (hP : L.units[a.unit]? = some P) (hu : s ∈ usedSyms P) :
+    MemsC ⟨L, a⟩ (.global s o) e := by
+  intro e' he' hr T hT hv ob hn
+  simp only [rootTy, hP] at hT
+  obtain ⟨g, hg, rfl⟩ := Option.map_eq_some_iff.1 hT
+  exact hpt e' he' s o P g hr hP (by simp [hu]) hg hv a rfl ob hn
+
+open VolFree VolWhole in
+/-- **A global root whose block has a volatile bit is of a type with a
+volatile part, sized in its unit** (task 1 of handoff 10): the block
+keeps the declared type of one of the symbol's declarations
+(`GlobalTys`), which has a volatile part (D1, `VolDeclOK`), so the
+unit's own compatible declaration has one (`Linked.WF.sameObjType`),
+and is sized, being used (`used_sized_of_volatile'`). -/
+theorem global_root_vol {L : C.Linked} {a : C.Act} {m : C.Mem} {s : String} {b₀ : C.BlockId} {blk : C.Block}
+    {T : QualType} {P : Program} {j k : Nat} (hwf : L.WF) (hG : GlobalTys L m) (hD : VolDeclOK m)
+    (hb : L.resolve a.unit s = some b₀) (hblk : m.blocks b₀ = some blk) (hv : blk.VolatileAt j k)
+    (hr : rootTy ⟨L, a⟩ (.global s none) = some T) (hP : L.units[a.unit]? = some P) (hu : s ∈ usedSyms P) :
+    hasVolatile T = true ∧ (nameSize ⟨L, a⟩ T).isSome = true := by
+  simp only [rootTy, hP] at hr
+  obtain ⟨g, hg, rfl⟩ := Option.map_eq_some_iff.1 hr
+  have hgs : g.symbol = s := by simpa using List.find?_some hg
+  have hgm : g ∈ P.globals.toList := List.mem_of_find?_eq_some hg
+  have hl : declLinkage P s = some g.linkage := by simp [declLinkage, hg]
+  simp only [Linked.resolve, hP, hl, Linked.blockOf] at hb
+  split at hb
+  · rename_i hsym
+    cases hb
+    have hsb : L.syms[L.syms.idxOf (symOf a.unit s g.linkage)]? = some (symOf a.unit s g.linkage) := by
+      rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem hsym), List.getElem_idxOf]
+    obtain ⟨blk', hb', blk₀, hib, hty⟩ := hG _ _ hsb
+    rw [hblk] at hb'; cases hb'
+    have hd : (a.unit, g) ∈ L.objDecls (symOf a.unit s g.linkage) := hgs ▸ mem_objDecls hP hgm
+    have key : ∃ d ∈ L.objDecls (symOf a.unit s g.linkage), blk.ty = L.declTy d.1 d.2.type := by
+      cases hib with
+      | fnUnit _ _ _ _ _ h => rw [h] at hty; simp [Block.VolatileAt, hty] at hv
+      | fnEnv _ _ _ _ _ _ h => rw [h] at hty; simp [Block.VolatileAt, hty] at hv
+      | @objUnit u g₀ n bs _ hd₀ _ _ _ _ _ _ _ h =>
+        have hmem : (u, g₀) ∈ L.objDefs (symOf a.unit s g.linkage) := by rw [hd₀]; exact List.mem_singleton_self _
+        exact ⟨_, (List.mem_filter.1 (VerifiedCC.C.mem_keepFirstCommon hmem)).1, hty.trans h⟩
+      | objEnv _ _ _ _ _ _ _ _ hdt =>
+        obtain ⟨d, hdm, hdty, -⟩ := hdt
+        exact ⟨d, hdm, hty.trans hdty⟩
+    obtain ⟨d, hdm, hO⟩ := key
+    have hvT : hasVolatile g.type = true := by
+      rcases hD _ _ _ hblk hO with hn | hvO
+      · exact absurd hv (hn j k)
+      · obtain ⟨hcvr, R, -, -, hty'⟩ := hwf.sameObjType _ hsym d hdm _ hd
+        have hq : d.2.type.quals.volatile = g.type.quals.volatile := by
+          simpa [Quals.cvr] using congrArg Quals.volatile hcvr
+        exact hasVolatile_of_compat hq hty' hvO
+    refine ⟨hvT, ?_⟩
+    obtain ⟨n, hn⟩ := hwf.used_sized_of_volatile' hsym hd (.inr ⟨P, hP, hgs ▸ hu⟩) hvT
+    exact Option.isSome_iff_exists.2 ⟨n, nameSize_of_typeSize (typeSize_of_objSize hn)⟩
+  · cases hb
 
 end VerifiedCC.Proof.Lower
