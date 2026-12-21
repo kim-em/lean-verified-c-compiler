@@ -1576,10 +1576,52 @@ assumes of the other code in the process:
   argument shapes, is the C semantics' (`C.CallInTarget`,
   `C.CallInShape`); where the arguments are is `AbiMatch`'s
   (`ArgsInAt`).
+- **A result returned in memory (psABI §3.2.3; Quake Q5 PR C1a-i).**
+  Sketch; the definitions are normative: `C.retInMem` in
+  `VerifiedCCSpec/C/AbiDomain.lean`; `C.InArgs`, `C.InArgsDecode`,
+  `C.inShapes`, `C.Step.retOutMem`, `C.Step.retOutMemMissing` and
+  `C.Step.retOutMemGone` in `VerifiedCCSpec/C/Step.lean`. A call in to a
+  covered definition whose result `C.retInMem` puts in memory passes the
+  address of the space for the result as its first, INTEGER, argument,
+  and a return with a value stores the result there and returns the
+  address as an INTEGER result. The relation is unchanged
+  (`Abi.AbiMatch`, `RetAt`). The environment must provide the object
+  `C.InArgs.mem` describes, for the whole call. A call in of the right
+  shapes (`C.CallInShape`) whose operations take place and that provides
+  none is its violation (`EnvViolation`; for operations that fail at
+  placement, see `C.EnvRespOK`). So is a return with a value after the
+  object is gone (`C.Step.retOutMemGone`; the space is the caller's, for
+  the result alone); a return with no value does not check the object
+  (`C.Step.retOutMemMissing`). The premise also has what the semantics does not
+  check:
+  - None of the result's bytes may be volatile where the semantics
+    records no volatility (an announced object, or foreign storage no
+    unit declares). This is a restriction of the model on the foreign
+    caller: GCC may pass `&r` itself for `volatile struct S r = f();`,
+    where a complying caller passes a temporary and copies it.
+  - The space must not overlap any data the callee can reach by another
+    name (psABI §3.2.3), so a caller lowering `g = f()` must not pass
+    `&g` when `f` can read `g`; the semantics stores the result where it
+    is given.
+  - On an executable's executions, foreign space on the modelled stack
+    cannot be used: the executable's footprint reserves the whole stack
+    (`Open.footprint`, below), so a caller that passes a buffer of its
+    own frame (`%rsp`, as GCC does for `struct S r = f();`) is the
+    environment's violation. A live, aligned, writable object of the
+    units there (a local whose address they gave the environment) can
+    still be the destination when it meets `C.InArgs.mem`.
+
+  A return with a value can have no step when the store has no padding
+  layout (#972); PR C1b closes that before the slice admits structure
+  results. The slice admits no such definition yet, so the premise
+  constrains no execution of the current units. On AArch64, AAPCS64
+  passes the address of an indirect result in `x8`, no argument
+  register: a later branch (docs/design/AARCH64.md).
 - **The shape of a call in or a return (decision 50).** A call in whose
   argument count or shapes (`AbiShape`: an integer width, an SSE width,
-  an aggregate size) differ from the definition's parameters, and a
-  return from the environment (`extRet`) whose shape differs from the
+  an aggregate size) differ from the definition's incoming list (its
+  parameters, after a result returned in memory's address, `C.inShapes`),
+  and a return from the environment (`extRet`) whose shape differs from the
   pending call's result type,
   cannot happen (`CallInShape`, `RetShape`, `tyShape`): the register
   file always holds some value of the right shape, so such an event is
@@ -1749,7 +1791,8 @@ assumes of the other code in the process:
     from startup that has a memory, its `retMasks` has as many entries
     as the trace has `retOut`s (`retAligned_reachable` for the open
     semantics, `cRetAligned_reachable` for the closed one; every rule
-    but `Step.retOut` keeps the masks, `retAligned_step`). A terminated
+    but `Step.retOut`, `Step.retOutMem` and `Step.retOutMemMissing` keeps
+    the masks, `retAligned_step`). A terminated
     state has no memory and no masks, which is why `CallInTotal`'s
     `halt` and `trap` project the trace with the masks of the state
     before the last step. `C.CallInTotal` and `C.CImplementsFrom`
