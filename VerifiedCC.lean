@@ -96,6 +96,7 @@ import VerifiedCC.Target.ElfTests
 import VerifiedCC.Target.PieCommonsTests
 import VerifiedCC.Target.ProviderForTests
 import VerifiedCC.Target.ProviderFitTests
+import VerifiedCC.Target.ForeignForTests
 import VerifiedCC.Spike.LinkedSingle
 import VerifiedCC.IR.Types
 import VerifiedCC.IR.Expr
