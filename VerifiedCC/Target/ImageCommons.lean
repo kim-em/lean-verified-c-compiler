@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Target.ImageCheck
 import VerifiedCC.Target.CommonEvidence
 import VerifiedCC.Target.LinkWithFacts
+import VerifiedCC.Target.LinkWithFast
 
 /-!
 # The linked-image check of a link with commons (docs/design/COMMON-EVIDENCE.md)
@@ -25,16 +26,18 @@ object's tables (`UnitObj`). It runs, in this order (section 5.3,
    inputs sit in `InputWitness.inputs` (`checkFileCommons_unassoc_perm`);
 2. the dynamic refusals of section 6 (`dynProblems`);
 3. intake: the owners and spellings (`ownerProblems`), the input order
-   (`orderOf`), the input forms of section 3.2 (`formProblems`), the
-   association and each unit's `UnitIdentity` (`assocProblems`);
+   (`orderOf`), the input forms of section 3.2 (`formProblemsOf`), each
+   unit's input and `UnitIdentity` (`unitProblems`), and the association
+   (`associate`; a witness's own association, when it gives one, must
+   be it);
 4. the active assignments (`assignProblems`);
 5. the image row of each name (`imageRowOf`) and the interim
    `STT_COMMON` guard;
 6. request validity (`requestProblems`);
 7. the provider-kind guard (`kindProblems`);
-8. every regular row's placement (`placementProblems`);
+8. every regular row's placement (`placeRows`);
 9. the common allocations (`allocOf`), giving the bases;
-10. the model (`modelLink`, the one call of `Link.linkWith`), its own
+10. the model (`modelLink`, the one link, `Link.linkWith` by `linkWithFast_apply`), its own
     errors, and the model-stage problems (`ImageCheck.modelWith`'s,
     on the component list `ours ++ evidence ++ [opaque]`);
 11. phase 4 (`phase4Problems`): `commonContribution`, `commonProvider`,
@@ -563,13 +566,13 @@ def gather (f : Elf.File) (units : List CompiledUnit) (fnNames : Std.HashSet Lab
 
 /-! ## The model (section 5.2) -/
 
-/-- **The model's link**: the one call of the trusted `Link.linkWith`
-(an executable's profile: `dynProblems` refuses a shared object). The
-checker's one-pass resolver (`linkWithFast`, `linkWithFast_eq`) replaces
-it here. -/
+/-- **The model's link**: the one link of the check, the one-pass
+`LinkWithFast.linkWithFast`, equal to the trusted `Link.linkWith`
+(`linkWithFast_apply`; an executable's profile: `dynProblems` refuses a
+shared object). -/
 def modelLink (commons : List (Label × Nat)) (cs : List Component) (envRet : Label) :
     Except (List LinkError) Linked :=
-  Link.linkWith commons cs envRet
+  LinkWithFast.linkWithFast commons cs envRet
 
 /-- The model a link with commons is checked against: our placed units,
 the evidence components, the opaque one, the common bases, the foreign
@@ -1378,7 +1381,7 @@ theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List Co
       obtain ⟨hours, -, hlink⟩ := modelCommons_ok hm
       have hlink' : Link.linkWith M.commons (M.ours ++ M.foreign) envRet = .ok M.L := by
         have : M.cs = M.ours ++ M.foreign := by simp [CommonModel.cs, CommonModel.foreign]
-        rw [← this]; exact hlink
+        rw [← this, ← LinkWithFast.linkWithFast_apply]; exact hlink
       obtain ⟨hif, hcopy⟩ := postProblems_facts h (linkWith_wf hlink') (fun _ _ _ hr => mem_commonAligns hr)
       unfold phase4Problems at h4
       have h4' := List.flatMap_eq_nil_iff.mp h4
