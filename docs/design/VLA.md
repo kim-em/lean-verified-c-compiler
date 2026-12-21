@@ -859,7 +859,18 @@ PR owning the update.
   s; dynFree [s]; dynFree [s]; ret` is outside it: `Mem.freeAll` would
   stamp a second death, while the linearised `free` skips the dead
   instance). Tests: a duplicate `dynFree` and a `dynExit` of a dead
-  instance. Without it a hand-built
+  instance. The stack names an instance by its slot, so each dynamic
+  slot has at most one `dynAlloc` site in the body (`Func.OneDynSite`):
+  with two, equal stacks can hold different instances at a boundary
+  (`if c { A; goto L; F } else { A; L: F }`, with `A` a `dynAlloc s`
+  and `F` its `dynFree [s]`, brings the first arm's instance to `L`; a
+  switch dispatch, a compound statement's fallthrough, a loop's back
+  edge and an `exit` likewise). Reuse of a slot goes through its one
+  site (a loop), and `A; F; A; F` is refused by design; the lowering
+  makes one `dynAlloc` per VLA declaration, each with its own slot (the
+  slice's check: each VLA's `vlaAlloc` occurs once and binds a distinct
+  local). Tests: each of these, with the loop as the accepted
+  control. Without it a hand-built
   function could allocate `s`, publish its pointer and return with no
   cleanup: in `Lc` the block would survive, while `Cfg`'s return frees
   everything in `live`; and a `dynExit` naming a dead instance would

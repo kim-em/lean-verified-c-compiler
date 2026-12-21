@@ -649,7 +649,10 @@ discipline:
 * a labelled statement has its label's stack `Λ l`, so every edge into
   it (the fallthrough, a `goto`, a `switch`'s dispatch to a `case` or
   `default` label) agrees;
-* an `alloca` occurs where the stack is empty (V1, as `Cfg.DynOk`).
+* an `alloca` occurs where the stack is empty (V1, as `Cfg.DynOk`);
+* each dynamic slot has at most one `dynAlloc` site (`Func.OneDynSite`,
+  a conjunct of `Func.DynScoped`): the stacks name instances by their
+  slots, which is sound only when a slot has one site.
 
 The stack at each label is the stack at its position (`Stmt.labelStacks`,
 `Func.dynLabels`), so `Func.DynScoped`, the function body running from
@@ -682,12 +685,17 @@ def Stmt.jumpStack (Λ : Nat → List SlotId) (T : List (List SlotId)) : Stmt �
   | .ret _ => some []
   | _ => none
 
-/-- The `case` and `default` labels of a `switch` body (those its dispatch
-can reach) have the stack `Δ`. -/
+/-- The labels a `switch` body's dispatch can reach have the stack `Δ`:
+its `case` labels (outside nested `switch`es), and the `default` label
+the dispatch falls back to (`seek .dflt`, the first; a later `default`
+is reached by fallthrough only). -/
 def Stmt.switchStacks (Λ : Nat → List SlotId) (Δ : List SlotId) (b : Stmt) : Bool :=
-  (b.cands false).all fun p => match p.2 with
-    | .label .. => true
-    | t => Λ (t.labelId.getD 0) == Δ
+  ((b.cands false).all fun p => match p.2 with
+    | .case l .. => Λ l == Δ
+    | _ => true) &&
+  match seek .dflt b with
+  | some (_, t) => Λ (t.labelId.getD 0) == Δ
+  | none => true
 
 /-- **The dynamic stack discipline**: the stack where `s` falls through,
 from `Δ`, or `none` (see the section's description). -/
@@ -712,13 +720,36 @@ def Stmt.dyn (Λ : Nat → List SlotId) : List (List SlotId) → List SlotId →
 /-- The stack at label `l` of the function body (`Stmt.labelStacks`). -/
 def Func.dynLabels (f : Func) (l : Nat) : List SlotId := ((f.body.labelStacks []).lookup l).getD []
 
+/-- The slots of the `dynAlloc`s of `s`, one entry per allocation site:
+`List.count x s.dynSites` is the number of sites of slot `x`. -/
+def Stmt.dynSites : Stmt → List SlotId
+  | .seq a b | .ite _ a b => a.dynSites ++ b.dynSites
+  | .block b | .loop b | .scope _ b | .switch _ b | .label _ b | .case _ _ _ b | .dflt _ b => b.dynSites
+  | .dynAlloc s _ => [s]
+  | .dynExit _ j => j.dynSites
+  | _ => []
+
+/-- **Each dynamic slot has at most one allocation site** in the function
+body. `Stmt.dyn` compares stacks of slots, so it identifies an instance
+by its slot; with one site per slot, two equal stacks hold the same
+instances (an instance of a slot is that one site's allocation, last
+run). Legitimate reuse of a slot goes through its one site, run again
+(a loop). -/
+def Func.OneDynSite (f : Func) : Prop := f.body.dynSites.Nodup
+
+instance (f : Func) : Decidable f.OneDynSite := inferInstanceAs (Decidable (List.Nodup _))
+
+theorem Func.oneDynSite_iff (f : Func) : f.OneDynSite ↔ ∀ x, List.count x f.body.dynSites ≤ 1 :=
+  List.nodup_iff_count
+
 /-- **`Lc.DynScoped`** (docs/design/VLA.md section 4.1): the function body
 keeps the dynamic stack discipline (`Stmt.dyn`), from the empty stack to
-the empty stack, with the stacks of its labels at their positions. A
-premise of `Linearise.correct`. -/
-def Func.DynScoped (f : Func) : Prop := f.body.dyn f.dynLabels [] [] = some []
+the empty stack, with the stacks of its labels at their positions, and
+each dynamic slot has at most one allocation site (`Func.OneDynSite`,
+so that a slot names one instance). A premise of `Linearise.correct`. -/
+def Func.DynScoped (f : Func) : Prop := f.body.dyn f.dynLabels [] [] = some [] ∧ f.OneDynSite
 
-instance (f : Func) : Decidable f.DynScoped := inferInstanceAs (Decidable (_ = _))
+instance (f : Func) : Decidable f.DynScoped := inferInstanceAs (Decidable (_ = _ ∧ _))
 
 /-- Every function of the unit is `DynScoped`. -/
 def Unit.DynScoped (u : Unit) : Prop := ∀ f ∈ u.funcs, f.DynScoped
@@ -790,8 +821,10 @@ theorem Stmt.dyn_static {Λ : Nat → List SlotId} (hΛ : ∀ l, Λ l = []) :
     simp only [Stmt.isStatic, Stmt.check, Bool.and_eq_true] at h hc
     have := b.dyn_static hΛ ([] :: T) (by simpa using hT) h hc.1
     have hs : b.switchStacks Λ [] = true := by
-      simp only [Stmt.switchStacks, List.all_eq_true]
-      intro p _; split <;> simp [hΛ]
+      simp only [Stmt.switchStacks, Bool.and_eq_true, List.all_eq_true]
+      refine ⟨fun p _ => ?_, ?_⟩
+      · split <;> simp [hΛ]
+      · split <;> simp [hΛ]
     simp [Stmt.dyn, this, hs]
   | .dynAlloc .., _, _, _, h, _ | .dynFree _, _, _, _, h, _ | .dynExit .., _, _, _, h, _
   | .alloca .., _, _, _, h, _ => by simp [Stmt.isStatic] at h
@@ -805,6 +838,16 @@ theorem lookup_mem' {β : Type} : ∀ {xs : List (Nat × β)} {l : Nat} {b : β}
       simp only [List.lookup, hb'] at h
       exact List.mem_cons_of_mem _ (lookup_mem' h)
 
+/-- A static statement has no allocation site. -/
+theorem Stmt.dynSites_of_static : ∀ {s : Stmt}, s.isStatic = true → s.dynSites = []
+  | .skip, _ | .exit _, _ | .ret _, _ | .instr _, _ | .goto _ _, _ | .trap, _ => rfl
+  | .seq a b, h | .ite _ a b, h => by
+    simp only [Stmt.isStatic, Bool.and_eq_true] at h
+    simp [Stmt.dynSites, dynSites_of_static h.1, dynSites_of_static h.2]
+  | .block b, h | .loop b, h | .label _ b, h | .case _ _ _ b, h | .dflt _ b, h | .switch _ b, h
+  | .scope _ b, h => by simp only [Stmt.isStatic] at h; simp [Stmt.dynSites, dynSites_of_static h]
+  | .dynAlloc .., h | .dynFree _, h | .dynExit .., h | .alloca .., h => by simp [Stmt.isStatic] at h
+
 /-- **A checked function with no dynamic statement is `DynScoped`.** -/
 theorem Func.dynScoped_static {f : Func} (hc : f.body.check f.sig.ret 0 = true) (h : f.body.isStatic = true) :
     f.DynScoped := by
@@ -816,6 +859,7 @@ theorem Func.dynScoped_static {f : Func} (hc : f.body.check f.sig.ret 0 = true) 
     | some Δ =>
       simp only [Option.getD_some]
       exact Stmt.labelStacks_static f.body h (l, Δ) (lookup_mem' hl)
-  exact f.body.dyn_static hΛ [] (by simp) h hc
+  refine ⟨f.body.dyn_static hΛ [] (by simp) h hc, ?_⟩
+  unfold Func.OneDynSite; rw [Stmt.dynSites_of_static h]; exact List.nodup_nil
 
 end VerifiedCC.IR.Lc
