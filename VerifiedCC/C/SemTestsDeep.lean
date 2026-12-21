@@ -228,12 +228,18 @@ theorem revealMore_full {m₀ : Mem} : Mem.RevealMore mFullR m₀ → m₀ = mFu
       · simp [mFullR] at hb; subst hb; cases hn
       · exact absurd ⟨_, _, .fresh hb hal hn hv⟩ reveal_full_none.2
       · simp [mFullR] at hb
+  | dead hr _ ih =>
+    intro he; subst he; apply ih
+    cases hr with
+    | @fresh b _ _ _ hb hal _ _ =>
+      rcases b with _ | _ | b <;> simp [mFullR] at hb <;> subst hb <;> simp [fullBlk, oneBlk] at hal
+    | _ => rfl
 
 /-- `mFullR` has no `RevealMore` to an `AllPlaced` memory. -/
 theorem full_not_placed : ¬ ∃ m₀, Mem.RevealMore mFullR m₀ ∧ m₀.AllPlaced := by
   rintro ⟨m₀, hr, hp⟩
   rw [revealMore_full hr] at hp
-  have := hp 1 oneBlk rfl rfl
+  have := hp 1 oneBlk rfl
   simp [oneBlk] at this
 
 /-- **`Step.asmS0PlaceUB`'s witness**, in `mFullR` (restriction 1 (b)). -/
@@ -816,7 +822,7 @@ theorem rc_sharedAt {b : BlockId} {blk : Block} {base : Nat} (h : Mem.SharedAt m
 /-- The byte the fragment reads as, once `x` is at 8. -/
 theorem rc_byte {m : Mem} (h : RcBad m) : m.intByte (.frag (.blk 2 0) 0) = some 8 := by
   obtain ⟨-, -, ⟨s, h2⟩, -, -⟩ := h
-  simp [Mem.intByte, Mem.ptrAddr, Mem.norm, h2, rcX]
+  simp [Mem.intByte, Mem.ptrAddr, Mem.fragAddr, Mem.norm, h2, rcX]
   decide
 
 /-- **`Step.envPlaceUB`'s witness through `readClosure`**: a read of 8

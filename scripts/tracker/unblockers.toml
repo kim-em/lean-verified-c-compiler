@@ -591,15 +591,6 @@ unblocker = "d72-sequencing"
 code = "slice.pun"
 unblocker = "provenance"
 
-# A conversion the intake refuses for a reason it names (provenance),
-# whatever its operand types: this
-# comes first, as a separate diagnostic from the conversion's own.
-[[rule]]
-code = "slice.conv"
-match = "until subobject provenance"
-unblocker = "provenance"
-alone = true
-
 [[rule]]
 code = "slice.conv"
 type = "\\baligned\\("
@@ -1042,6 +1033,15 @@ unblocker = "pic"
 [[rule]]
 code = ["driver.alignof-function", "driver.alignof-assign", "driver.stmt-expr-decl", "driver.stmt-expr-attr"]
 unblocker = "gnu-ext"
+
+# The driver's temporary refusal of the pattern the pinned
+# lean-c-frontend miscompiles (Driver/FrontendDefect.lean, ledger 173 F;
+# docs/TRUST.md, Known frontend defects): GNU __alignof__ of an
+# expression that may convert a pointer (driver.alignof-expr, #899,
+# lean-c-frontend#462). Lifted by the frontend pin that fixes it.
+[[rule]]
+code = "driver.alignof-expr"
+unblocker = "frontend"
 
 # The driver's refusal of an option it rejects by design (Driver/Flags.lean).
 [[rule]]

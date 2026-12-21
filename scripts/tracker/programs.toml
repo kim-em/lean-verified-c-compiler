@@ -223,6 +223,28 @@ run = true
 stdin = "scripts/tracker/packages/nauty/dreadnaut-sparse.dre"
 
 [[program]]
+name = "nauty-dreadnaut-dense"
+title = "nauty 2.9.3 dreadnaut (dense graph isomorphism: dense nauty)"
+kind = "software"
+record = "nauty"
+root = "nauty/unpacked/nauty2_9_3"
+# The same build as nauty-dreadnaut's: the units of the release's
+# dreadnaut link command (makefile.basic and makefile.in), each with no
+# defines. The release builds one dreadnaut for all its modes, so this row
+# differs from that one only in its script.
+srcs = ["dreadnaut.c", "nauty.c", "nautil.c", "nausparse.c", "naugraph.c", "schreier.c", "naurng.c",
+        "nautinv.c", "gtools.c", "naututil.c", "traces.c"]
+incs = ["."]
+defs = []
+link = true
+run = true
+# Isomorphism of dense strongly regular graphs with nauty in dreadnaut's
+# dense mode (An: nauty.c on packed sets, naugraph.c): what the script
+# does, and why its statistics go to /dev/null, is in its generator,
+# scripts/tracker/packages/nauty/dreadnaut-dense.py.
+stdin = "scripts/tracker/packages/nauty/dreadnaut-dense.dre"
+
+[[program]]
 name = "quake"
 title = "Quake (WinQuake, null drivers; linked, not run)"
 kind = "software"
@@ -617,6 +639,16 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["bytes.c"]
+link = true
+run = true
+
+[[program]]
+name = "bytetype"
+title = "A tokenizer's byte classes (a byte member through a cast)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["bytetype.c"]
 link = true
 run = true
 witness = "provenance"

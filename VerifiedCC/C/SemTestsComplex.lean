@@ -1612,6 +1612,18 @@ theorem revealMore_one {blk : Block} {m₁ : Mem} (h : Mem.RevealMore (mem1 blk)
           simp only [mem1, Mem.update, Mem.mk.injEq, and_true]; funext b'; split <;> simp_all)
         exact ⟨o, rfl⟩
       · simp [mem1, h0] at hb
+  | dead hr _ ih =>
+    subst hm
+    cases hr with
+    | @fresh b _ _ a hb _ _ _ =>
+      by_cases h0 : b = 0
+      · subst h0
+        simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+        obtain ⟨o, rfl⟩ := ih (blk := { blk with addr := some a }) (by
+          simp only [mem1, Mem.update, Mem.mk.injEq, and_true]; funext b'; split <;> simp_all)
+        exact ⟨o, rfl⟩
+      · simp [mem1, h0] at hb
+    | _ => exact ih rfl
 
 /-- In every such memory, the 16 bytes of block 0 (zero bytes, an
 8-aligned writable object) can be loaded and stored as a `double
@@ -2553,13 +2565,14 @@ complex result is allowed (its premise excludes only structure and union
 results, and `vaLayout` places an empty list of variadic arguments), so
 `double _Complex f(int n, ...)` called as `f(0)` enters and returns as a
 non-variadic call does on x86-64; a complex argument is not, named or
-variadic: `isFltTy` holds of it, so `VaCallOut` (outside the domain, not
-`Step.callUB`) covers `f(0, z)` whether or not `f` reads it, and
-`vaLayout` has no place for it (`vaWords`), so `CallStep.internalVa`
-does not step. -/
-theorem cplx_va_paths (u gp o : Nat) (v : Val) :
-    (∀ c, (CType.complex .double) ≠ .composite c) ∧ vaLayout T gp o (vaArgsOf u [] []) = some ([], o) ∧
-      isFltTy (.complex .double) = true ∧ vaLayout T gp o (vaArgsOf u [.complex .double] [v]) = none :=
+variadic: neither `vaFixed` (for a named one) nor `vaLayout` (for a
+variadic one; the case this theorem checks) has a place for it
+(`vaClass`), so `CallStep.internalVa` does not step, and `VaCallOut` (outside the
+domain, not `Step.callUB`) covers `f(0, z)` whether or not `f` reads
+it. -/
+theorem cplx_va_paths (u gp fo o : Nat) (v : Val) :
+    (∀ c, (CType.complex .double) ≠ .composite c) ∧ vaLayout T gp fo o (vaArgsOf u [] []) = some ([], o) ∧
+      vaClass T (.complex .double) = none ∧ vaLayout T gp fo o (vaArgsOf u [.complex .double] [v]) = none :=
   ⟨(fun _ h => nomatch h), rfl, rfl, rfl⟩
 
 namespace VaCplx
@@ -2655,15 +2668,16 @@ theorem cplx_va_ret_parsed (E : EnvSpec) (log : List Event) (k : Cont) (c : Expr
     .retV (fun h => nomatch h), .retInternal (by simp [Passable, Val.Indet]) .here⟩
 
 /-- **A complex variadic argument is outside the domain, not undefined**
-(`VaCallOut`, so `Step.callUB` does not apply; `callUB_notVa`):
+(`VaCallOut`, so `Step.callUB` does not apply; `vaCallOut_no_ub`):
 `f(1, z)` would enter `f` (which may well not read it) but for the
-complex value, as for the `double` of `call_va_double_out`. -/
+complex value, which has no layout (`vaClass`), as for the `long double`
+of `call_va_long_double_out`. -/
 theorem cplx_va_arg_out :
     VaCallOut LV 0 SemTestsVarargs.mF #[exI (.intConst 1), .mk (.intConst 0) cdTy .rvalue default] fV
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.c64 one64 two64) []] :=
   ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
-    let ⟨a', bs, h⟩ := bind_n; ⟨a', SemTestsVarargs.mN, bs, h⟩, .inl ⟨.mk (.intConst 0) cdTy .rvalue default, by simp, rfl⟩⟩
+    let ⟨a', bs, h⟩ := bind_n; ⟨a', SemTestsVarargs.mN, bs, h⟩, .inr (.inl fun _ _ _ _ => rfl)⟩
 
 end VaCplx
 

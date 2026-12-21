@@ -739,7 +739,7 @@ other than the one last stored) waits for a further rule (section 8):
 | VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5); the block's extent stays `vlaBytes`, at least one byte: GNU's zero-size `int a[n][0]` keeps its reserved byte, with a leaf of its own carrying the element type's `const` (as `vlaKind` reads it) and never `volatile`, as on main | `object true` |
 | `alloca`, argument strings and the `argv` array (`Mem.allocArg`) | `untyped` | `object true` |
 | an environment announcement (`EnvOps.alloc`), which can denote a fresh allocation or an existing foreign static | `unknown`, like the environment's static storage (`EnvOps` sees no contract classification; that mechanism is the 6.5p7 PR's) | `object true` |
-| a variadic call's register save and overflow areas (`CallStep.internalVa`, kept by Quake's variadic definitions, section 9) | `untyped` | `object true` |
+| a variadic call's register save and overflow areas (`CallStep.internalVa`, kept by Quake's variadic definitions, section 9, and docs/design/ABI-MATCH.md §8's note of 2026-12-20) | `untyped` | `object true` |
 | environment's private static storage (`EnvStatic`) | `unknown` | as today: `object true`, or `object false` for read-only storage |
 | TLS instances (#156) | their template's type | `object true` |
 | IR slots (`AllocSlots`) and IR parameters (both IRs' `BindParams`) | the source object's type, copied by lowering (replaces `SlotDecl.writable`), with `ObjType.unit` the unit of the function owning the storage: for a parameter, the resolved callee's, passed into parameter binding, since a call binds parameters before it builds the activation; so the C/IR memory equality holds at any link index | `object true` |
@@ -819,18 +819,22 @@ bits of several, and no correlation is lost. `Mem` gets one counter,
    holds as determinate); untouched `.fill` bits keep their identity. A
    partial write into a pointer fragment keeps the fragment's bits under
    its block's placement for a live block (and exposes it, as
-   `Mem.BFWrite` does today), and gives a dead block's fragment fresh
-   `.fill` identities (6.2.4p2).
+   `Mem.BFWrite` does today), and for a dead block's fragment as
+   `Mem.BFWrite` does since C2a of the indeterminate-read fix
+   (`Mem.ExposeFrags.fragDead`): the address is resolved before deciding
+   which untouched bits need a fill.
 3. *Loads keep determinacy.* `Decode.indet` and `intAByte` return the
    bytes as they are, except a pointer fragment in a scalar read that is
    not a whole pointer: a live block's becomes its concrete address
    byte, with today's exposure (an integer read exposes; a pointer-typed
-   read of a partly indeterminate pointer only reveals), and a dead
-   block's becomes indeterminate bits, as this branch's main's
-   `intAByte` makes it `.undef` (fresh identities, from
-   `Mem.undefNext`), unless #267's representation read rule applies
-   first. A value read from a partly determinate byte is a
-   `Val.mixed` of those bytes.
+   read of a partly indeterminate pointer only reveals), and so does a
+   dead block's, under the block's recorded or first revealed address
+   (`Mem.RevealDead`, since C2a of #267's indeterminate-read fix), so a
+   wide load mixing such a fragment and an unresolved byte keeps the
+   fragment's integer byte in its `Val.mixed`; fresh identities (from
+   `Mem.undefNext`) are only for bytes that stay unresolved, such as a
+   fragment of a pointer into a missing block. A value read from a
+   partly determinate byte is a `Val.mixed` of those bytes.
 4. *Value stores and copies.* Storing a value (`encode`) keeps the known
    bits and the mask of the bytes it copies (padding follows
    `PadStore`, as on main, 6.2.6.1p6) and gives its `.indet` bits fresh
@@ -865,9 +869,9 @@ it.
   as 0 in one place and 1 in another. A fragment `frag p i` has the bits
   of byte `i` of `p`'s address (a live block not yet placed is placed
   by the comparison, revealed without exposure; a dead block uses its
-  kept `blk.addr`, or, if it was never placed, one base address for
-  the block chosen with the valuation, a second component `α : BlockId
-  → Nat` beside `ν`, each fragment's pointer offset applied), so fragments and
+  kept `blk.addr`, or, if it was never placed, the address
+  `Mem.RevealDead` records at the comparison; each fragment's pointer
+  offset applied, `Mem.fragAddr`), so fragments and
   integer bytes compare by bits; the comparison makes no scalar use of a
   dangling pointer valid. A strong compare-exchange over never-written
   padding may then fail once, a representation mismatch (not a weak
@@ -1295,40 +1299,42 @@ each:
   (oracle-readable `.indet` bits), the lift's committed valuation and a
   contract `pre` committing `.fill` bits;
 - scalar CAS operands read through #267's indeterminate-read fix first;
-- the identities of a lost dead fragment's bits and their order with
-  #267's representation read;
+- the identities of the bits of a fragment that stays unresolved
+  (`Mem.intByte` gives `none`; rule 3 of section 5.1);
 - `c17-143` (#514): a byte `Red.memcpy` copied from a live pointer's
   fragment (or a later copy of such a byte) into storage outside any pointer object or pointer subobject
   (character data, or an `unsigned`, a `_Bool` or a `float` copied into
   directly) keeps the
   value C17 gives it (6.2.6.1p4, 7.24.1p3) after the pointee's lifetime
-  ends (today it is lost while the byte still holds the fragment, once
-  the fragment's pointer, normalised, is into a dead block). C2 of #267's indeterminate-read fix gives it that value
-  (docs/design/CHOICE-ORACLE.md, section 9) before PR 4, on the
-  character, `_Bool`, wider integer and floating loads (every decode
-  through `Mem.intBytes`; floating objects and loads are in the
-  compiler's default intake since #692 S3b, reached through a structure's floating
-  member, so C2 must cover them too (`SemTestsLostFrag.float_dead`,
-  `double_dead`); a resolved `_Bool` byte
-  of 0 or 1 decodes, any other still fails `Decode.bool`'s check) and on
-  the boundary reads (`Mem.ReadOK`,
+  ends. C2 of #267's indeterminate-read fix gives it that value
+  (docs/design/CHOICE-ORACLE.md, section 9, lists the paths) before
+  PR 4: C2a on the loads that decode through `Mem.intBytes` and on the
+  boundary reads that run `ExposeFrags` (`Mem.ReadOK`,
   `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`,
-  `Mem.SnapOK`). PR 4 carries C2's fixed byte forward on all of them:
-  rule 3 of section 5.1 keeps it for the load ("unless #267's
-  representation read rule applies first"), and the *Boundaries*
+  `ToAbi.agg`, for the bytes that survive its `PadStore`; the scalar
+  loads pinned by `SemTestsLostFrag.lost_frag_dead`, `wide_dead`,
+  `float_dead`, `double_dead`, `bool_dead_invalid`, and `ReadOK` by
+  `bnd_read_only`),
+  C2b on `Mem.SnapOK`, `SharedView.byte` and `byteView`
+  (`snap_unplaced_any` pins the snapshot gap until then; for
+  `byteView`, only the bytes the argument must preserve, not padding
+  `PadStore` may replace, C17 6.2.6.1p6, with the dead block kept out of
+  its pointer provenance). PR 4 carries C2's fixed byte forward on all of them:
+  rule 3 of section 5.1 keeps it for the load (its dead fragment
+  "under the block's recorded or first revealed address"), and the *Boundaries*
   provision of section 5.2 keeps it at the boundary, provided PR 4
   resolves the C2 byte under the run's placement before applying that
   provision's "any byte agreeing with the determinate bits", so that
-  all eight bits are constrained on each listed path, `Mem.SnapOK` included; PR 4's regressions check both.
-  `SemTestsLostFrag.lost_frag_dead` and `bnd_read_any` pin main's loss
-  until C2;
+  all eight bits are constrained on each listed path, `Mem.SnapOK` included (for `ToAbi.agg`, on the bytes that survive `PadStore`; a padding byte keeps the freedom 6.2.6.1p6 gives it); PR 4's regressions check both;
 - the regressions found in review (the dead-fragment orders, a byte
   that is `.int` today against `.indet`, scalar CAS with `.fill` and
   with `.indet` bits, oracle-readable against genuinely indeterminate
   bytes, `ReprSame` and the write-back's copy relation
   tested directly);
-- when a dead, never-placed block's address used by `ReprSame` becomes
-  fixed, consistent with `Mem.Consistent`;
+- carrying `ReprSame`'s reveal of a dead, never-placed block's address
+  (section 5.2: recorded at the comparison, `Mem.RevealDead`) through
+  both the success and the failure outcome, so that a retry after a
+  failed strong compare-exchange reuses it;
 - mask-preserving `Decode` and `encode`, and fresh identities at every
   direct reset;
 - drawing the valuations through #267's `Choice`, read antitonically;
@@ -1422,16 +1428,16 @@ or may not meet), blocked on the choice-oracle work and #925;
 `c17-143` (a byte `__builtin_memcpy` copied, while the pointee lives,
 from a pointer's fragment, or a later copy of it, into storage outside any pointer object or
 pointer subobject (character data, or an `unsigned`, a `_Bool` or a
-`float` copied into directly), which loses its value while it still holds the fragment, once
-the fragment's pointer, normalised, is into a dead block), blocked
-on C2 of #267's indeterminate-read fix, whose result PR 4 keeps, and
-tracked by #514 (*Deferred to PR 4*); and its sibling `c17-144` (a
-character read of a pointer object's own byte, while it still holds the
-pointer's fragment, after its pointee's lifetime ends, or of a copy of
-it `__builtin_memcpy` made then, while the copy still holds the
-fragment, once the fragment's pointer, normalised, is into a dead
-block, and a wider scalar read of such a copy that decodes through
-`Decode.indet`), on the same fix. The driver test
+`float` copied into directly), whose value a return's snapshot and the
+shared view still lose when the dead pointee has no recorded address,
+and an aggregate argument's view loses in a byte the argument must
+preserve, `byteView`), blocked on C2b of #267's indeterminate-read fix, whose result
+PR 4 keeps; within the same entry, the reload of a pointer object whose
+bytes are not one pointer's fragments in order but in C17 still
+represent a determinate pointer can lose or change that pointer's provenance,
+blocked on #514 (docs/C-SEMANTICS.md, *Subtraction in the intake*); and its sibling `c17-144` (the
+same snapshot and view cases for a pointer object's own byte, or a copy
+of it made after the pointee's lifetime ends), on C2b. The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by
 `profile.atomics`: the diagnostic is recorded during elaboration,

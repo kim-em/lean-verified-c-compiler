@@ -188,6 +188,7 @@ import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.CopyFacts
 import VerifiedCC.Frontend.IdentityCastFacts
 import VerifiedCC.Frontend.IntKindFacts
+import VerifiedCC.Frontend.PunFacts
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCC.Proof.Lower.Expr
 import VerifiedCC.Proof.Lower.IntKinds
@@ -526,6 +527,7 @@ import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Emit.LayoutVolTests
 import VerifiedCC.Proof.Emit.QuietInTests
 import VerifiedCC.Proof.Emit.QuietVolDepsTests
+import VerifiedCC.Proof.Emit.CallVolTests
 import VerifiedCC.Proof.Alloc.Lookup
 import VerifiedCC.Proof.Alloc.Exec
 import VerifiedCC.Proof.Alloc.Rel

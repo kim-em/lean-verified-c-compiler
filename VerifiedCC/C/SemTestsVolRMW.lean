@@ -141,6 +141,10 @@ theorem revealMore_fixed {m m₁ : Mem} (hm : ∀ b blk, m.blocks b = some blk �
     cases hr with
     | known => exact ih hm
     | fresh hb _ hn => have := hm _ _ hb; rw [hn] at this; cases this
+  | dead hr _ ih =>
+    cases hr with
+    | fresh hb _ hn _ => have := hm _ _ hb; rw [hn] at this; cases this
+    | _ => exact ih hm
 
 theorem mem_addrs {size : Nat} {contents : Nat → AByte} {ty : DeclTy} :
     ∀ b blk, (mem size contents ty).blocks b = some blk → blk.addr.isSome := by
@@ -1102,7 +1106,7 @@ theorem sadd_no_step_at25 : ¬ ∃ evs r' m', VolRMW T P sadd (bmemAt 25 scTy) e
               | known hb1 =>
                 simp only [bmemAt, bmem, Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at hb1 hb'
                 subst hb1; subst hb'
-                simp [Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.norm, Mem.update, Mem.commit, bmemAt, bmem, bBlk1] at hi
+                simp [Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.update, Mem.commit, bmemAt, bmem, bBlk1] at hi
               | fresh hb1 _ hn =>
                 simp only [bmemAt, bmem, Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at hb1
                 subst hb1; cases hn
@@ -1120,7 +1124,7 @@ theorem sadd_no_step_at25 : ¬ ∃ evs r' m', VolRMW T P sadd (bmemAt 25 scTy) e
               | known hb1 =>
                 simp only [bmemAt, bmem, Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at hb1 hb'
                 subst hb1; subst hb'
-                simp [Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.norm, Mem.update, Mem.commit, bmemAt, bmem, bBlk1] at hi
+                simp [Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.update, Mem.commit, bmemAt, bmem, bBlk1] at hi
                 subst hi
                 obtain ⟨h₁, rfl⟩ := conv_to_int hc₁
                 cases h₁; cases hk

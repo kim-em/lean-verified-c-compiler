@@ -1291,6 +1291,7 @@ stub alfn 'echo "lean-cc: x.c:3:25: this __alignof__ of an expression that may d
 stub alas 'echo "lean-cc: x.c:3:25: this __alignof__ of an indirection through a cast of an assignment'"'"'s result is outside the verified subset: issue #980 [driver.alignof-assign]" >&2; exit 1'
 stub sxattr 'echo "lean-cc: x.c:2:34: this statement expression, whose last block item is an attribute statement after an expression statement, is outside the verified subset: issue #997 [driver.stmt-expr-attr]" >&2; exit 1'
 stub sxdecl 'echo "lean-cc: x.c:2:34: this statement expression, whose last block item is a declaration that GCC skips, is outside the verified subset: issue #980 [driver.stmt-expr-decl]" >&2; exit 1'
+stub alignexpr 'echo "lean-cc: x.c:2:5: this GNU __alignof__ is outside the verified subset [driver.alignof-expr]" >&2; exit 1'
 stub alcomma 'echo "lean-cc: x.c:1:9: a GNU __alignof__ whose operand has a comma is outside the verified subset: this temporary guard is lifted with the frontend'"'"'s fix [driver.alignof-comma]" >&2; exit 1'
 stub forcon 'echo "x.c:2:8: error: a declaration in a for clause declares a function [constraint.for-decl]" >&2; echo "lean-cc: x.c: violates a constraint (C17 6.8.5p3) that the elaborated program no longer shows" >&2; exit 1'
 stub warnincl 'echo "x.c:1:9: warning: [cpp.include-not-found] [cpp.pragma-warning]" >&2; echo "x.c:2:1: error: the type double is outside the slice [slice.type]" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
@@ -1720,7 +1721,7 @@ else
   fstubs=
   skip "codegen-baseline accepting stubs (no assembler)"
 fi
-for k in reject refusal overflow ovfcheck boolinit vis hidlib hidsys alfn alas sxdecl sxattr alcomma forcon warnincl; do
+for k in reject refusal overflow ovfcheck boolinit vis hidlib hidsys alfn alas sxdecl sxattr alignexpr alcomma forcon warnincl; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/rej-$k.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && tail -n 1 "$cb/rej-$k.tsv" | has '^TOTAL(0 ok)' && [ "$(cut -f2 "$cb/rej-$k.tsv" | sed '1d;$d' | sort -u)" = rejected ] \
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \

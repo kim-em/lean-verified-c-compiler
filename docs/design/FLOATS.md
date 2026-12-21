@@ -989,7 +989,15 @@ The design:
   `float` one reaches the call promoted to `double`,
   `Slice.checkVaArgTy`), at most eight SSE ones in all, and its `%al`
   counts both.
-  Variadic definitions stay rejected (`Slice.checkFunction`).
+  Variadic definitions stay rejected (`Slice.checkFunction`). The C
+  semantics lays out variadic SSE arguments in a variadic definition's
+  register save area, and past the eight vector registers in its
+  overflow area (named SSE parameters only set the initial cursors:
+  register-passed ones advance `fp_offset` by 16 each, stack-passed ones
+  `overflow_arg_area` by 8 each, `vaFixed`),
+  since Quake Q4-1 (`vaClass`, `fp_offset`, `Red.vaArgSse`,
+  `Red.vaArgSseOvf`;
+  docs/C-SEMANTICS.md, *Variadic functions*), ahead of the compiler.
 
 ## 9. The compiler
 

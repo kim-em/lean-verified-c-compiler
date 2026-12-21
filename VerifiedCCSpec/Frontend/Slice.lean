@@ -146,9 +146,8 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   by assignment and casts, C17 6.3.1), conversion of an integer or a
   pointer to `_Bool` (`toBool`, 6.3.1.2) and conversions
   between pointer types of the slice, `void *` included, implicit or cast
-  (`ptrToPtrConv`, 6.3.2.3p1, p7, the type check; `checkBackCast` and
-  `checkCondArms` restrict which such conversions and accesses through
-  them are in); the integer operators in a promoted
+  (`ptrToPtrConv`, 6.3.2.3p1, p7, the type check; `checkCondArms`
+  restricts which accesses through them are in); the integer operators in a promoted
   type, signed or unsigned, of 32 or 64 bits (all arithmetic,
   bitwise and shift operators, negation, `~`, `!`, comparisons), pointer
   comparison, pointer plus or minus an integer (scaled by the element
@@ -223,9 +222,10 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
     through a union member or a dereference;
   - `slice.builtin-rmw`: a callee-like builtin with a read-modify-write,
     not at the root, that it may reach;
-  - `slice.call-order`: a call or builtin, and a write not at the root
-    with another access unsequenced with it that may be to the same
-    object; also any call with a write not at the root once two
+  - `slice.call-order`: a write not at the root with another access
+    unsequenced with it that may be to the same object, and a call or
+    builtin whose body may run between them (conservatively: some
+    sequenced pairs are counted too); also any call with a write not at the root once two
     summaries being merged (at every merge: a nested operator's operands
     and its own access, a call's arguments joined in turn; the root's
     store and read are kept apart and do not count) have more than 64
@@ -313,8 +313,7 @@ structure or union type: a structure or union is no scalar, and its
 objects are `QualType.compObject?`). So is `void`, of any qualifiers of
 the slice: `ptr void` is `void *` or `const void *` (C17 6.2.5p28), whose
 conversions to and from every other pointer type of the slice pass the
-type check (`checkConv`, 6.3.2.3p1; `checkBackCast` refuses some of
-them). `void` is an
+type check (`checkConv`, 6.3.2.3p1). `void` is an
 incomplete object type that cannot be completed (6.2.5p19): the slice has
 no objects, values or lvalues of type `void`, and `CType.slice?` never
 gives it. -/
@@ -638,9 +637,8 @@ def intToIntConv (src dst : QualType) : Bool :=
 
 /-- The type check of a conversion between two pointer types of the
 slice (C17 6.3.2.3p1, p7), as the frontend tags an implicit one or a
-cast (`pointerToPointer`; `checkBackCast` refuses some of them,
-structure or union destinations outside its recognised forms, and
-`checkCondArms` some accesses through them):
+cast (`pointerToPointer`; `checkCondArms` refuses some accesses
+through them):
 between `void *` and a pointer to an object type of the slice, either
 way, and between two pointers to object types of the slice. Its value is
 the operand's, under the alignment premises of `C.Conv.ptrToPtr`, or with
@@ -1336,14 +1334,59 @@ termination_by structural q => q
 PR 3b), through a chain of pointer conversions and identity casts applied
 to it directly: the bases of an element access `slice.pun` admits
 (`goodPun`). `C.elemRepr` flags an access through a conversion from an
-integer as it does one through a pointer read from an object. Not used
-by `checkBackCast`, whose recognised forms stay `directBase`'s. -/
+integer as it does one through a pointer read from an object. -/
 def punBase : Expr → Bool
   | .mk (.conv .pointerToPointer x _ _) .. => punBase x
   | .mk (.conv .cast x _ _) .. => punBase x
   | .mk (.conv .intToPointer _ _ _) .. => true
+  -- Since #361 P1: pointer arithmetic, of any offset, and `&*q` (which is
+  -- `q`, 6.5.3.2p3), at any place in the chain. `C.elemRepr` and
+  -- `C.arrRepr` flag an access through every such chain, as they flag
+  -- `*p` for a pointer `p` read from an object
+  -- (`Frontend.PunFacts.punBase_repr`).
+  | .mk (.ptrAdd q _ _ _) .. => punBase q
+  | .mk (.addrOf (.mk (.deref q _) ..)) .. => punBase q
   | q => directBase q
 termination_by structural q => q
+
+/-- Since #361 P1: whether the pointer `q` is the address of a variable
+of an integer type (one with an integer chunk, `C.chunkOf`), through a chain of
+pointer conversions, identity casts and pointer arithmetic applied to it
+directly: `(unsigned char *)&x`, `((unsigned char *)&x)[1]` for an
+`unsigned x`. An access
+through it is to the bytes of that variable's object, which no other
+declared object overlaps (a variable is its own object, never a member
+of a union). The semantics classifies a byte access through it as a
+representation access (`C.elemRepr`), which conflicts with an unsequenced
+access to the variable (`Touch.Same`: `(x = 1) + (*(unsigned char *)&x
+= 2)` modifies the representation of `x` twice), the model choice that
+a byte view of `x` is an access to `x`. A union member's address
+(`(unsigned char *)&g.i`) or a structure's is no such start: a view of
+a member of a union could designate another member it overlaps. Nor is a
+pointer variable's (`((unsigned char *)&p)[0]`): a byte read of a
+pointer object is docs/C-SEMANTICS.md `c17-143` and `c17-144`'s, whose
+inline spellings stay refused. -/
+def varView : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) .. => varView x
+  | .mk (.conv .cast x _ _) .. => varView x
+  | .mk (.ptrAdd q _ _ _) .. => varView q
+  | .mk (.addrOf (.mk (.var _) vty _ _)) .. => (C.chunkOf Target.x86_64_linux vty.ty matches some (.int ..))
+  | _ => false
+termination_by structural q => q
+
+/-- Since #361 P1: whether an access of type `ty` is of a chunk other
+than one byte (`C.chunkOf`, `C.Chunk.size`): an integer wider than a
+character, a pointer, a floating value. The semantics' classification
+of the access's lvalue (`Touch.repr`) is read only for an access of one
+byte (`Touch.Same`), so for such an access it changes nothing
+(`Frontend.PunFacts.wideChunk_size`, `C.Touch.same_repr_left`,
+`C.Touch.same_repr_right`, `C.writeClash_repr`). A type with no chunk (a
+structure, a union, an array, a bit-field) is not one: an access of a
+member or element of it is classified through it. -/
+def wideChunk (ty : QualType) : Bool :=
+  match C.chunkOf Target.x86_64_linux ty.ty with
+  | some c => c.size != 1
+  | none => false
 
 /-- Whether a start of the chain of pointer conversions `q` to `dst` (as
 `C.ptrConvQualOnly` follows it: pointer conversions, identity casts, the
@@ -1386,16 +1429,19 @@ termination_by structural e => e
 
 /-- The recognised forms of an access through a type-changing conversion
 (`tcIn`) the intake accepts: an element access (`*q`, `q[i]`; not a
-member of `*q`) through a chain of conversions applied directly to a
-pointer read from an object, returned by a call or converted from an
-integer (`punBase`: `*(int *)p`, `((unsigned char *)p)[i]`,
-`*((int *)v + 1)`, `*(int *)n`), which the semantics classifies as it
-does `*p`, whatever the conversion. A member access through such a
-chain is refused (`((struct s *)n)->a`). -/
+member of `*q`) through a chain of conversions and pointer arithmetic
+applied directly to a pointer read from an object, returned by a call or
+converted from an integer (`punBase`: `*(int *)p`, `((unsigned char
+*)p)[i]`, `*((int *)v + 1)`, `*(int *)n`, and since #361 P1
+`((unsigned char *)p + 8)[1]`), which the semantics classifies as it
+does `*p`, whatever the conversion; and since #361 P1 an element access
+through a chain applied to the address of a variable of a scalar type
+(`varView`: `*(unsigned char *)&x`). A member access through such a
+chain is refused (`((struct s *)n)->c`) unless its type is wider than a
+byte (`wideChunk`, `checkCondArms`). -/
 def goodPun : ReprMode → Expr → Bool
   | .base, _ => false
-  | _, .mk (.ptrAdd q _ _ _) .. => punBase q
-  | _, q => punBase q
+  | _, q => punBase q || varView q
 
 /-- Interim refusal (#221, Codex rounds 5 to 8): an access through the
 pointer `q` (`*q`: `ReprMode.elem`; a member of `*q`: `ReprMode.base`)
@@ -1421,100 +1467,50 @@ conservative, as the intake does not see the context of `*q`.
 Also refused (`slice.pun`, Codex rounds 14 to 16; decision 72): an
 access through `q` when `q` goes through a type-changing pointer
 conversion (`tcIn`: not a round trip), unless it has a recognised form
-(`goodPun`): `*q` or `q[i]` (or `*(q + i)`, `*(q - i)`: one outer
-pointer offset) with `q` a chain of conversions applied
+(`goodPun`): `*q` or `q[i]` with `q` a chain of conversions and
+pointer arithmetic applied
 directly to a pointer read from an object, returned by a call or (since
-#440 PR 3b) converted from an integer (`*(int *)n`); never a member
-access through such a chain. `mixedConv` is checked first, so where it
+#440 PR 3b) converted from an integer (`*(int *)n`; since #361 P1 with
+offsets anywhere in the chain, `((unsigned char *)p + 8)[1]`), or since
+#361 P1 applied to the address of a variable of a scalar type
+(`varView`: `*(unsigned char *)&x`); never a member access through such
+a chain. Nor is an access refused, since #361 P1, whose type has a chunk
+other than one byte (`wideChunk`: `*(long *)&g.i`, `((struct s *)v)->a`
+for an `int a`, `&((struct s *)v)->a`): the semantics reads the
+classification only for a byte access (`Touch.Same`), so it cannot be
+spurious for this one. `mixedConv` is checked first, so where it
 applies (`((const struct s *)(k ? &g : (struct s *)n))->a`) the
 refusal is `slice.expr`'s, not this one's.
-Everything else is refused, conservatively: a type-punned access written
-inline (`*(unsigned char *)&g.i`, `((unsigned char *)&x)[1]`), a forward
+Everything else is refused, conservatively: a byte access written
+inline through the address of a member or of a structure or union
+(`*(unsigned char *)&g.i`, `((unsigned char *)&s)[1]`), a forward
 cast to a first member (`((union U *)&h)->c`, 6.7.2.1p15), arithmetic
 between conversions (`((union U *)((unsigned char *)&g + 1 - 1))->c`),
-offsets between or below conversions, conditionals, and a member access through any
-type-changing conversion (`((struct s *)v)->a`) or a conversion from an
-integer (`((struct s *)n)->a`, since #440 PR 3b). C17 makes many of these
+conditionals, an access of a structure, union or array type (a member
+or element of it is classified through it), and a byte member access
+through any type-changing conversion (`((struct s *)v)->c`) or a
+conversion from an integer (`((struct s *)n)->c`, since #440 PR 3b). C17 makes many of these
 designate a declared member, which the semantics' syntactic
 classification cannot tell from a representation access, so an
 unsequenced store to an overlapping member would be a spurious conflict.
 Round trips through `void *` alone and qualifier-only conversions pass
 this check (see `tcIn`; `mixedConv` is checked first). Conservative: may refuse other spellings C17 defines (#361);
 subobject provenance (ledger decision 52) widens both lists. -/
-def checkCondArms (m : ReprMode) (loc : SrcPos) (q : Expr) : Result :=
+def checkCondArms (m : ReprMode) (loc : SrcPos) (ty : QualType) (q : Expr) : Result :=
   if mixedConv false m q then
     reject "slice.expr" loc
       "a pointer conversion of a conditional whose arms the semantics classifies differently (one a member access, the other a possible representation access) is outside the slice"
-  else if tcIn q && !goodPun m q then
+  else if tcIn q && !goodPun m q && !wideChunk ty then
     reject "slice.pun" loc
       "a type-changing pointer conversion used inline for an access is outside the slice until subobject provenance (see Slice.checkCondArms)"
   else ok
 
 /-- `checkCondArms` for a member access `e.m`, with `e` the operand: when
 `e` is `*q`, the semantics classifies the access by `C.ptrCast q`
-(`C.memberBaseCast`). -/
-def checkMemberCondArms (loc : SrcPos) : Expr → Result
-  | .mk (.deref q _) .. => checkCondArms .base loc q
+(`C.memberBaseCast`); `ty` is the member's type. -/
+def checkMemberCondArms (loc : SrcPos) (ty : QualType) : Expr → Result
+  | .mk (.deref q _) .. => checkCondArms .base loc ty q
   | _ => ok
-
-/-- Whether `q` is a null pointer constant converted to a pointer
-(`(void *)0`, C17 6.3.2.3p3), possibly through a chain of pointer
-conversions and identity casts: a pointer that points to no object. -/
-def nullStart : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. => nullStart x
-  | .mk (.conv .cast x _ _) .. => nullStart x
-  | .mk (.conv .nullToPointer _ _ _) .. => true
-  | _ => false
-termination_by structural q => q
-
-/-- Interim refusal (#221, Codex rounds 13 to 16; decision 72): a
-conversion to a pointer to a structure or union (`dst`) is accepted only
-in recognised forms: a null pointer constant (`nullStart`: the frontend
-converts the right operand of `p == (void *)0` to the type of `p`, C17
-6.5.9p5), a round trip, every start of its chain (as
-`C.ptrConvQualOnly` follows it) of `dst`'s type up to qualifiers
-(`startsTC` false: `(union u *)(void *)&g`, `(struct s *)(void *)&o.in`),
-or a chain of conversions applied directly to a pointer read from an
-object or returned by a call (`directBase`: `(struct s *)malloc(n)`,
-`(struct s *)v`, `(struct node *)n->next`). Every other one is refused:
-the address of a member or of an object of another type, nonzero
-arithmetic between the conversions, and the rest (`(union U *)&g.i`,
-`(union U *)(void *)&g.i`, `(struct s *)g.b`, `(union U *)((unsigned char
-*)&g.i + 1 - 1)`, `(struct s *)&x`). C17 6.7.2.1p15 and p16 make many of
-these point to an enclosing or first-member object, so a member access
-through them designates a declared member, which the semantics
-classifies by syntax as a possible representation access (`C.ptrCast`):
-a spurious unsequenced conflict. The list is conservative, refusing
-defined forms too; subobject provenance (ledger decision 52) widens it.
-
-A conversion between two pointer types of the slice whose source pointee
-is not `void` and whose destination pointee is an integer or pointer type
-of a larger `Ty.size`, or an array of them (`Ty.arr`, since aggregates
-PR C: `(int (*)[3])cp`; `C.Conv.ptrToPtr` asks `C.ptrAlign`, the
-element's alignment) (`(unsigned *)b` for an `unsigned char *b`; a
-structure or union source counted 1, so `(int *)` of a `struct S { long
-x; } *` too) is not refused here (since #755 PR 2; #221's round 17
-refused it by that size comparison): `C.Conv.ptrToPtr` checks the
-destination's alignment in every placement the memory permits
-(`Mem.Aligned`). A value aligned in all of them converts and one
-misaligned in all of them is undefined, as in C17 (6.3.2.3p7). A value
-that some permitted placement misaligns has no step, though C17 defines
-the conversion in the placements that align it (an unrevealed `unsigned
-char buf[8]`, recorded alignment 1, and `(int *)buf`): less defined than
-C17, docs/C-SEMANTICS.md `c17-129` (blocking; issue #925), a class the
-intake already admitted through a checked conversion from a source of
-equal alignment (`int *p = v; (unsigned *)p`, `v` such a buffer's `void
-*`). Through `void *` alone (`(int *)(void *)buf`, unchecked,
-`fromVoidPtr`) the loss comes only at a later operation that needs the
-destination's alignment, such as an `int` load. -/
-def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Result :=
-  match k, dst.ty with
-  | .pointerToPointer, .pointer (.mk (.composite _) _ _) =>
-    if !directBase e && !nullStart e && startsTC dst e then
-      reject "slice.conv" loc
-        s!"a conversion to '{QualType.show dst}' of a pointer that is neither of that type nor a pointer read from an object or returned by a call (an address, pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance"
-    else ok
-  | _, _ => ok
 
 /-- The shape of a structure assignment of the slice (`checkExpr`): `l =
 r` of a structure or union type, the right operand the lvalue
@@ -1622,7 +1618,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .labelAddr .., _ =>
     reject "slice.label-address" loc "the address of a label ('&&label', a GNU extension) is outside the slice"
   | .conv .toVoid e _ _, fl => checkConv loc .toVoid e.ty ty fl ++ checkExpr e (discarded := true) (floats := fl)
-  | .conv k e _ _, fl => checkBackCast loc k e ty ++ checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
+  | .conv k e _ _, fl => checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
   | .unary _ k e, false =>
     (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
       checkExpr e
@@ -1688,12 +1684,12 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     | _ => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   | .cond c a b, fl => checkExpr c (floats := fl) ++ checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   -- Whether `*e` is a subscript (its flag) does not change what it does.
-  | .deref e _, fl => checkCondArms .elem loc e ++ checkExpr e (floats := fl)
+  | .deref e _, fl => checkCondArms .elem loc ty e ++ checkExpr e (floats := fl)
   | .addrOf e, fl => checkExpr e (floats := fl)
   -- The operand designates a structure or union (`Typed.lvalue`); the
   -- member exists, and its structure or union is in the slice
   -- (`checkComps`).
-  | .member e _ _, fl => checkMemberCondArms loc e ++ checkExpr e (floats := fl)
+  | .member e _ _, fl => checkMemberCondArms loc ty e ++ checkExpr e (floats := fl)
   | .compoundAssign _ k a b ct c₁ c₂ _, false =>
     (if intKind k && isIntTy ct && compoundConvOk c₁ c₂ then ok else
       reject "slice.expr" loc "a compound assignment outside integer arithmetic") ++
@@ -3467,8 +3463,7 @@ misaligns has no step, where C17 defines the placements that align it
 #925), a class already admitted through a checked conversion from a
 source of equal alignment. Through `void *` (unchecked, `fromVoidPtr`)
 a member access checks only the member's alignment (`c17-4`), so that
-spelling is more defined. `checkBackCast`'s recognised forms still
-apply to such a destination (subobject provenance). -/
+spelling is more defined. -/
 
 mutual
 /-- The composite-layout checks of an expression: its member accesses
@@ -3709,13 +3704,14 @@ While a byte still holds `.undef`:
 Stores to ordinary scalar members write only their member's bytes
 (`C.Mem.Store`; a bit-field store, `C.Mem.BFWrite`, has its own rule). An object
 initialised by a list is zeroed first (`C.Step.initAgg`), so its padding
-is determinate after that zeroing. It can read as indeterminate again
-through a byte copy of a pointer's fragment into it, once the pointee
-dies (docs/C-SEMANTICS.md, `c17-143`), or through a store of `.undef`
+is determinate after that zeroing. A byte copy of a pointer's fragment
+into it reads as `C.Mem.intByte` gives it, also after the pointee dies
+(docs/C-SEMANTICS.md, `c17-143`). A
+store of `.undef`
 bytes into it (a byte copy, `__builtin_memcpy`, from an uninitialised object, also
 from one of the list's own expressions, or a scalar store of an
-indeterminate value through a character view) brings them back
-(docs/C-SEMANTICS.md, `c17-149`). One initialised by a single expression
+indeterminate value through a character view) makes it read as
+indeterminate again (docs/C-SEMANTICS.md, `c17-149`). One initialised by a single expression
 (`wholeInit`, `C.Step.initS` then `C.Step.initAggV`) is not zeroed: its
 bytes outside padding are the value's, and its padding bytes are chosen
 concrete bytes, which may differ from the value's (`C.PadStore`, C17
@@ -3948,41 +3944,112 @@ def AccSet.union (s t : AccSet) : AccSet := t.foldl (fun r (k, n) => r.add k n) 
 def AccSet.meet (w : Access) (s : AccSet) : Nat :=
   s.foldl (fun n (k, m) => if mayMeet w k then n + m else n) 0
 
-/-- A write other than at the root of its full expression: its access,
-how many accesses that may meet it (`mayMeet`) are not to be paired
-with it (`ordered`: itself, every access of its own operands, and those
-across a sequence point from it, or in the other arm of a conditional).
-Its store follows only its operands' value computations (6.5.16p3), so
-counting their side effects too over-counts: an unsequenced pair among
-them, as in `x = (x = 1)`, is caught from the inner write's own count
-instead. Then whether it is sequenced
-before the root's store (`beforeRoot`: it is before a sequence point, or
-`byCall`), and whether it is in a call's designator or arguments
-(`byCall`), which the semantics also orders before the read of a root
-compound assignment (`CompoundNoConflict`); `condCalls`, if not zero,
-counts the calls of an operand after a sequence point from it that may be
-skipped, which settle it when they run: when they are all the calls of
-the full expression, a run that skips them has no call to order the
-write, and is undefined in C17 too. -/
+/-- A write other than at the root of its full expression, for
+`slice.call-order`: its access, and what the calls of the part of the
+expression summarised so far can do to it. A call can order two
+accesses that are otherwise unsequenced only when its body can run
+between them: the body is indeterminately sequenced with every
+evaluation not otherwise sequenced with it (6.5.2.2p10), but follows the
+evaluations of its designator and arguments and those before a sequence
+point from it, and precedes those after one and every operator's access
+whose operand holds the call (an access follows its operands' value
+computations, 6.5p1, 6.5.16p3, and a call's value follows its body). So
+a call cannot separate two accesses both before it or both after it, or
+when either is in the other arm of a conditional from it. Fields:
+* `reach`: some call is not in the other arm of a conditional from the
+  write (it may run when the write does);
+* `precede`: some call's body may run after the write: the write is
+  sequenced before it, or indeterminately sequenced with it
+  (6.5.2.2p10), and not in the other arm from it (the root's
+  store and read follow every call: the store its operands' value
+  computations, 6.5.16p3, and the read of a compound assignment,
+  increment or decrement is part of a single evaluation with it,
+  6.5.16.2p3, 6.5.2.4p2, 6.5.3.1p2; so only such a call can separate the
+  write from them);
+* `pending`: some pair of the write with an access that may meet it
+  (`mayMeet`), not sequenced with it, had, when it was formed, no call
+  that could run between them;
+* `bad`: for some such pair a call can run between them: the pair the
+  check refuses. Both accumulate over the write's pairs (and `bad`
+  suffices for refusal whatever `pending` says).
+The tracking is conservative: it may pair a write with an access the
+two are sequenced by (in `(x = (x = 1, f())) + 1` the outer store is
+paired with the inner one), and a refusal is always sound.
+`pending` records that a pair was formed with no call known to separate
+it; when an operand not sequenced with both, with a call, joins them
+(`NestedWrite.join`), that call may run between them, and the pair is
+also `bad` (`pending` stays set; `bad` decides).
+Then whether it is sequenced before the root's store (`beforeRoot`: it
+is before a sequence point, or `byCall`), and whether a call's return
+settles it in the semantics (`byCall`: it is in a call's designator or
+arguments, or before a sequence point before a call evaluated whenever
+it is, `PlugRet`), which then also orders it before the read of a root
+compound assignment (`CompoundNoConflict`, 6.5.16.2p3: the compound
+assignment is a single evaluation with respect to the call);
+`condCalls`, if not zero, counts the calls of an operand after a
+sequence point from it that may be skipped, which settle it when they
+run: when they are all the calls of the full expression, a run that
+skips them has no call to order the write, and is undefined in C17
+too. -/
 structure NestedWrite where
   access : Access
-  ordered : Nat
-  beforeRoot : Bool
-  byCall : Bool
+  reach : Bool := false
+  precede : Bool := false
+  pending : Bool := false
+  bad : Bool := false
+  beforeRoot : Bool := false
+  byCall : Bool := false
   condCalls : Nat := 0
 
-/-- The writes, now also sequenced with `others` (across a sequence
-point), and, when `before`, before the root's store; when `call`, a call
-that is evaluated whenever they are follows them across the sequence
-point, whose return the semantics marks them settled by (`PlugRet`), as
+/-- The writes `ws` of one of two operands not sequenced with each other,
+the other operand having `n` calls and the accesses `others`, of which
+`othersN` are those no call of it may run with (each call there in the
+other arm of a conditional from them: `FullFacts.accsN`). Each call of
+the other operand is not sequenced with the writes, so it may run
+before or after each, and between a write and an access of its own
+operand still `pending` with it. A new pair, a write with an access of
+the other operand that may meet it, can be separated by a call of the
+write's operand that may run when it does (`reach`), or by a call of the
+other operand that may run when the access does; otherwise it is
+`pending`. -/
+def NestedWrite.join (track : Bool) (ws : List NestedWrite) (n : Nat) (others othersN : AccSet) :
+    List NestedWrite :=
+  if !track then ws else
+  ws.map fun w =>
+    let m := AccSet.meet w.access others
+    let mN := AccSet.meet w.access othersN
+    { w with reach := w.reach || 0 < n, precede := w.precede || 0 < n,
+             bad := w.bad || 0 < n && w.pending || (if w.reach then 0 < m else mN < m),
+             pending := w.pending || !w.reach && 0 < mN }
+
+/-- The writes of an operand of a sequenced operator, the other operand
+having `n` calls, all after them when `before` (and before them
+otherwise): those calls, when they run (an operand of `&&`, `||` or
+`?:` may be skipped), cannot separate a pair within the operand; when `before`, each may run after the writes.
+Each write is also sequenced with the other operand's accesses, and,
+when `before`, before the root's store; when `call`, a call that is
+evaluated whenever they are follows them across the sequence point,
+whose return the semantics marks them settled by (`PlugRet`), as
 `byCall`. -/
-def NestedWrite.seq (track : Bool) (ws : List NestedWrite) (others : AccSet)
+def NestedWrite.seq (track : Bool) (ws : List NestedWrite) (n : Nat)
     (before : Bool) (call : Bool := false) (condCalls : Nat := 0) : List NestedWrite :=
   if !track then ws else
   ws.map fun w =>
-    { w with ordered := w.ordered + AccSet.meet w.access others,
+    { w with reach := w.reach || 0 < n, precede := w.precede || before && 0 < n,
              beforeRoot := w.beforeRoot || before, byCall := w.byCall || call,
              condCalls := max w.condCalls condCalls }
+
+/-- The writes `ws` of the operands of an operator whose own access `s`
+(a read, a store or a read-modify-write's store) follows their value
+computations, and so their calls, but not their side effects: each that
+may meet `s` is paired with it, `bad` when a call may run after the
+write (`precede`), and so between it and `s`, `pending` otherwise. -/
+def NestedWrite.pairAccess (track : Bool) (ws : List NestedWrite) (s : Access) : List NestedWrite :=
+  if !track then ws else
+  ws.map fun w =>
+    if mayMeet w.access s then
+      if w.precede then { w with bad := true } else { w with pending := true }
+    else w
 
 /-- The automatic object the lvalue names, if it is one (`x`). -/
 def Expr.localName? : Expr → Option String
@@ -4020,9 +4087,11 @@ the check refuses for a full expression with a call and a nested write
 (the root's store and compound read are kept apart, `rootWrite` and
 `rootRead`, and do not count toward the cap); the cap is tested on the two summaries'
 sets before they are merged, so it is conservative: two operands with
-the same 40 accesses set it too), the root's store and, for a
-read-modify-write, read (`rootWrite`, `rootRead`), and its writes other
-than at its root (`nestedWrites`). -/
+the same 40 accesses set it too), those of its accesses no call of it may
+run with (`accsN`: each call in the other arm of a conditional from
+them; every access is there when it has no call), the root's store and,
+for a read-modify-write, read (`rootWrite`, `rootRead`), and its writes
+other than at its root (`nestedWrites`). -/
 structure FullFacts where
   unionAcc : Nat := 0
   unionWrite : Bool := false
@@ -4034,6 +4103,7 @@ structure FullFacts where
   sureCall : Bool := false
   calls : Nat := 0
   accs : AccSet := []
+  accsN : AccSet := []
   manyAccs : Bool := false
   nWrites : Nat := 0
   rootWrite : Option Access := none
@@ -4046,10 +4116,21 @@ def FullFacts.join (a b : FullFacts) : FullFacts :=
     builtin := a.builtin || b.builtin, rmw := a.rmw ++ b.rmw,
     call := a.call || b.call, sureCall := a.sureCall || b.sureCall,
     calls := a.calls + b.calls, accs := if a.manyAccs || b.manyAccs || 64 < a.accs.length + b.accs.length then [] else AccSet.union a.accs b.accs,
+    accsN := if a.manyAccs || b.manyAccs || 64 < a.accs.length + b.accs.length then [] else
+      AccSet.union (if 0 < b.calls then [] else a.accsN) (if 0 < a.calls then [] else b.accsN),
     manyAccs := a.manyAccs || b.manyAccs || 64 < a.accs.length + b.accs.length || 64 < a.nWrites + b.nWrites, rootWrite := a.rootWrite <|> b.rootWrite,
     rootRead := a.rootRead <|> b.rootRead,
     nWrites := a.nWrites + b.nWrites,
     nestedWrites := if 64 < a.nWrites + b.nWrites then [] else a.nestedWrites ++ b.nestedWrites }
+
+/-- The facts of two operands not sequenced with each other (of an
+operator, or a call's designator and arguments): each write of one is
+paired with the other's accesses that may meet it (`NestedWrite.join`). -/
+def FullFacts.sib (track : Bool) (a b : FullFacts) : FullFacts :=
+  { FullFacts.join a b with
+    nestedWrites := if 64 < a.nWrites + b.nWrites then [] else
+      NestedWrite.join track a.nestedWrites b.calls b.accs b.accsN ++
+        NestedWrite.join track b.nestedWrites a.calls a.accs a.accsN }
 
 /-- The facts of the two operands of a sequenced operator (`,`, `&&`,
 `||`, and `?:` with its arms together): each write is sequenced with the
@@ -4061,14 +4142,17 @@ def FullFacts.seq (track : Bool) (a b : FullFacts) (runs : Bool) : FullFacts :=
   { FullFacts.join a b with
     sureCall := a.sureCall || sure,
     nestedWrites := if 64 < a.nWrites + b.nWrites then [] else
-      NestedWrite.seq track a.nestedWrites b.accs true sure (if sure then 0 else b.calls) ++
-        NestedWrite.seq track b.nestedWrites a.accs false }
+      NestedWrite.seq track a.nestedWrites b.calls true sure (if sure then 0 else b.calls) ++
+        NestedWrite.seq track b.nestedWrites a.calls false }
 
-/-- The facts of a call's designator and arguments, `a`: its writes are
-sequenced before the root's store. -/
+/-- The facts of a call's designator and arguments, `a`: they precede
+the call's body (6.5.2.2p10), so the call may run after each, but
+cannot separate two of them; its writes are sequenced before the root's
+store. -/
 def FullFacts.callee (a : FullFacts) : FullFacts :=
-  let ws := a.nestedWrites.map fun w => { w with beforeRoot := true, byCall := true }
-  { a with call := true, sureCall := true, calls := a.calls + 1, nestedWrites := ws }
+  let ws := a.nestedWrites.map fun w =>
+    { w with reach := true, precede := true, beforeRoot := true, byCall := true }
+  { a with call := true, sureCall := true, calls := a.calls + 1, accsN := [], nestedWrites := ws }
 
 instance : Append FullFacts := ⟨FullFacts.join⟩
 
@@ -4083,47 +4167,61 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   | .member e c _, _ => { unionAcc := if compIsUnion cs c then 1 else 0 } ++ Expr.facts cs addr track e
   | .conv .toVoid e _ _, root => Expr.facts cs addr track e root
   | .assign a b, root =>
-    let fa := Expr.facts cs addr track a
-    let fb := Expr.facts cs addr track b
+    let ops := FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b)
     let w : Access := if track then Access.of addr a else (none, none)
+    let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
-      accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,
-      nWrites := if root || !track then 0 else 1,
-      nestedWrites := if root || !track then [] else [⟨w, if track then AccSet.meet w ((fa.accs.union fb.accs).add w 1) else 0, false, false, 0⟩] } ++ fa ++ fb
+      accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
+      rootWrite := if root then some w else none,
+      nWrites := if nested then 1 else 0,
+      nestedWrites := if nested then [{ access := w, reach := 0 < ops.calls }] else [] } ++
+      (if nested then { ops with nestedWrites := NestedWrite.pairAccess track ops.nestedWrites w } else ops)
   | .compoundAssign _ _ a b _ _ _ _, root | .ptrCompoundAssign a b _ _, root =>
-    let fa := Expr.facts cs addr track a
-    let fb := Expr.facts cs addr track b
+    let ops := FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b)
     let w : Access := if track then Access.of addr a else (none, none)
+    let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       rmw := if root then [] else [Expr.localName? a],
-      accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,
+      accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
+      rootWrite := if root then some w else none,
       rootRead := if root then some w else none,
-      nWrites := if root || !track then 0 else 1,
-      nestedWrites := if root || !track then [] else [⟨w, if track then AccSet.meet w ((fa.accs.union fb.accs).add w 1) else 0, false, false, 0⟩] } ++ fa ++ fb
+      nWrites := if nested then 1 else 0,
+      nestedWrites := if nested then [{ access := w, reach := 0 < ops.calls }] else [] } ++
+      (if nested then { ops with nestedWrites := NestedWrite.pairAccess track ops.nestedWrites w } else ops)
   | .incDec _ _ a _ _ _, root | .ptrIncDec _ _ a _, root =>
     let fa := Expr.facts cs addr track a
     let w : Access := if track then Access.of addr a else (none, none)
+    let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       rmw := if root then [] else [Expr.localName? a],
-      accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,
+      accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
+      rootWrite := if root then some w else none,
       rootRead := if root then some w else none,
-      nWrites := if root || !track then 0 else 1,
-      nestedWrites := if root || !track then [] else [⟨w, if track then AccSet.meet w (fa.accs.add w 1) else 0, false, false, 0⟩] } ++ fa
+      nWrites := if nested then 1 else 0,
+      nestedWrites := if nested then [{ access := w, reach := 0 < fa.calls }] else [] } ++
+      (if nested then { fa with nestedWrites := NestedWrite.pairAccess track fa.nestedWrites w } else fa)
   | .builtin b args _ _, _ =>
     { builtin := match b with | .memcpy | .overflow _ => true | _ => false } ++
       (Expr.argsFacts cs addr track args).callee
-  | .call f args _ _, _ => (Expr.facts cs addr track f ++ Expr.argsFacts cs addr track args).callee
+  | .call f args _ _, _ =>
+    (FullFacts.sib track (Expr.facts cs addr track f) (Expr.argsFacts cs addr track args)).callee
   | .deref e _, _ => { deref := true } ++ Expr.facts cs addr track e
-  | .conv .lvalue e _ _, _ => { accs := if track then [(Access.of addr e, 1)] else [] } ++ Expr.facts cs addr track e
+  | .conv .lvalue e _ _, _ =>
+    let fe := Expr.facts cs addr track e
+    let r := Access.of addr e
+    { accs := if track then [(r, 1)] else [], accsN := if track then [(r, 1)] else [] } ++
+      { fe with nestedWrites := NestedWrite.pairAccess track fe.nestedWrites r }
   | .logAnd a b, _ | .logOr a b, _ => FullFacts.seq track (Expr.facts cs addr track a) (Expr.facts cs addr track b) false
   | .comma a b, _ => FullFacts.seq track (Expr.facts cs addr track a) (Expr.facts cs addr track b) true
   | .cond c t e, _ =>
     let ft := Expr.facts cs addr track t
     let fe := Expr.facts cs addr track e
+    -- The arms never both run: their accesses are not paired, and no call
+    -- of one arm runs with an access of the other.
     let arms := { ft ++ fe with
       sureCall := ft.sureCall && fe.sureCall,
-      nestedWrites := if 64 < ft.nWrites + fe.nWrites then [] else
-        NestedWrite.seq track ft.nestedWrites fe.accs false ++ NestedWrite.seq track fe.nestedWrites ft.accs false }
+      accsN := if ft.manyAccs || fe.manyAccs || 64 < ft.accs.length + fe.accs.length then [] else
+        AccSet.union ft.accsN fe.accsN }
     FullFacts.seq track (Expr.facts cs addr track c) arms true
   | .vlaSizeof _ e, _ | .conv _ e _ _, _ | .unary _ _ e, _ | .logNot e, _ | .addrOf e, _
   | .bitField e _ _, _ | .complexPart _ e, _ | .vaArg e, _ | .atomicLoad e _ _, _ => Expr.facts cs addr track e
@@ -4134,10 +4232,12 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   -- `vla_nodes_forbidden`, mutants `s1-vla-bound-expr`, `s1-vla-ptr-rmw`);
   -- their own writes are not counted here, and lifting that refusal must
   -- count them.
-  | .vlaBoundExpr _ a b, _ | .vmPtrIncDec _ _ a b, _ => Expr.facts cs addr track a ++ Expr.facts cs addr track b
+  | .vlaBoundExpr _ a b, _ | .vmPtrIncDec _ _ a b, _ =>
+    FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b)
   | .vmPtrAdd c t e _, _ | .vmPtrDiff c t e, _ | .atomicCompareExchange c t e _ _ _ _ _, _
   | .vmPtrCompoundAssign c t e _, _ =>
-    Expr.facts cs addr track c ++ Expr.facts cs addr track t ++ Expr.facts cs addr track e
+    FullFacts.sib track (FullFacts.sib track (Expr.facts cs addr track c) (Expr.facts cs addr track t))
+      (Expr.facts cs addr track e)
   | .var _, _ | .intConst _, _ | .floatConst _, _ | .complexConst .., _ | .stringLit _, _
   | .sizeofType .., _ | .alignofType .., _ | .atomicFence _, _ | .atomicSignalFence _, _
   | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .labelAddr .., _ => {}
@@ -4149,7 +4249,7 @@ def Expr.argsFacts (cs : Array Composite) (addr : List String) (track : Bool) : 
 
 def Expr.listFacts (cs : Array Composite) (addr : List String) (track : Bool) : List Expr → FullFacts
   | [] => {}
-  | e :: es => Expr.facts cs addr track e ++ Expr.listFacts cs addr track es
+  | e :: es => FullFacts.sib track (Expr.facts cs addr track e) (Expr.listFacts cs addr track es)
   termination_by structural x => x
 end
 
@@ -4170,15 +4270,19 @@ initialiser's value).
   computed by the environment from `&g`, and a character access through
   it is a representation access (`C.lvRepr`; *A byte member reached
   through a pointer*).
-* `[slice.call-order]`: a call (or a builtin), and a write other than
-  at the root with another access unsequenced with it that may be to the
-  same object (`mayMeet`). The body of a call is indeterminately
+* `[slice.call-order]`: a write other than at the root with another
+  access unsequenced with it that may be to the same object
+  (`mayMeet`), and a call (or a builtin) whose body may run between
+  them (`NestedWrite`). The body of a call is indeterminately
   sequenced with every evaluation of the expression not otherwise
   sequenced with it (6.5.2.2p10: its arguments and designator precede
   it),
   so it can order two of them when one precedes the body and the other
-  follows it (two of its own arguments both precede it; such a pair is
-  still counted, conservatively), and the program can depend on which
+  follows it (it cannot when both are in its arguments, both before a
+  sequence point before it or after one after it, both after it as an
+  operator's own access and a write in that operator's operands that
+  also follows the call, or when one is in the other arm of a
+  conditional from it), and the program can depend on which
   order it took: with `x = y = flag = 0`, `*pick() += (x = 1, 1)` (`pick`
   returning `x ? &x : &y`), `(x = 1) + (peek() && x)`, `((x = 1) +
   mark()) + (flag && x)` (`mark` doing `flag = x` and returning 0), `(x =
@@ -4197,7 +4301,24 @@ initialiser's value).
   across a sequence point from it (`NestedWrite.seq`), the root's store
   after a write before a sequence point or in a call's arguments, and the
   root compound assignment's read after a write the semantics marks
-  settled by a call (`NestedWrite.byCall`).
+  settled by a call (`NestedWrite.byCall`). Nor are pairs no call can
+  separate: such a pair is unsequenced in C17 as in the semantics, so
+  an execution where the two touch one scalar object is undefined in
+  both (6.5p2). So `B->b[B->n++] = c` after `(B->n < B->size ||
+  grow(B))` and a comma (Lua's `luaL_addchar`), `s->a = t->c = f()`
+  with `s` and `t` parameters (the call precedes both stores; with `s` a
+  global its load is paired with the store to `t->c`, conservatively), and `h(x = 1, x)` (both precede
+  `h`'s body) stay in. The check is conservative (it may pair accesses
+  that are sequenced), and it reads the program as lowered: a call the
+  frontend lowers away, as `__builtin_expect` (issue #358), is no call
+  here. Two caveats, gaps this rule does not keep out, as they are not
+  kept out without a call: where the semantics takes two distinct
+  objects for one (`Touch.Same`, union members of the same size at the
+  same offset reached through pointers the environment hands over), a
+  pair is undefined here only (docs/C-SEMANTICS.md, *Pointers the
+  environment hands over*); and `__builtin_expect`'s erased call
+  boundary (*`__builtin_expect`'s erased call boundary and dropped
+  hint*).
 * `[slice.builtin-rmw]`: `__builtin_memcpy` or an overflow builtin, and
   a `++`, `--` or compound assignment other than at the root, of an
   lvalue the builtin may reach: any but an automatic object whose address
@@ -4220,10 +4341,9 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
       "an expression with both __builtin_memcpy or an overflow builtin and a '++', '--' or compound assignment inside it: the semantics lets the builtin run between the read and the store of the read-modify-write, an outcome C17 excludes (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.call && (f.manyAccs && 0 < f.nWrites || f.nestedWrites.any (fun w =>
-       decide (w.ordered <
-         AccSet.meet w.access f.accs +
-           (if w.beforeRoot then 0 else (f.rootWrite.filter (mayMeet w.access)).toList.length) +
-           (if w.byCall || 0 < w.condCalls && w.condCalls == f.calls then 0 else (f.rootRead.filter (mayMeet w.access)).toList.length)))) then
+       w.bad || w.precede &&
+         (!w.beforeRoot && (f.rootWrite.any (mayMeet w.access)) ||
+          !(w.byCall || 0 < w.condCalls && w.condCalls == f.calls) && (f.rootRead.any (mayMeet w.access))))) then
     reject "slice.call-order" e.loc
       "an expression with a call, and a write inside it with another access that may be to the same object (or, past the check's cap of 64 accesses or 64 writes at any merge of two summaries, a nested operator's own access included and the root's not, counted conservatively, any write inside it): the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
   else ok)
