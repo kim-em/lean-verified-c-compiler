@@ -1073,4 +1073,396 @@ theorem relro_empty_dropped :
     relroOf (link [unitA, { libcD with relro := [(0x403800, 0x403800)] }] envRetL) = [] := by
   decide +kernel
 
+/-! ### The link with commons (`linkWith`; docs/design/COMMONS.md, section 4)
+
+Issue #1075's tests. The fixtures: `ourC cds rs`, one of our units with a
+`.text` piece at `0x401000` (`main`, a RIP-relative load of each name of
+`rs`, `ret`) and the definitions `cds`; `libc` for the environment's
+return label; `fc cds pieces`, a foreign component. `comm n s a` is a
+valid common request. Each test asserts the whole error list, or the
+projection it names. -/
+
+namespace Commons
+
+/-- `mov rax, [rip + l]` (7 bytes). -/
+def loadOf (l : Label) : Instr := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.regOrMem (.mem
+    { base := some .rip, idx := none, disp := .sub (.label l) .after_current_instruction, seg := none }))) false
+
+/-- One of our units: `main: load each of rs; ret`, with `main` and the
+definitions `cds`. -/
+def ourC (cds : List SymDef) (rs : List Label) : Component where
+  relro := []
+  foreign := false
+  pieces := [{ foreign := false, kind := .text, base := 0x401000,
+                dirs := ⟨.label "main", 0⟩ :: rs.map (fun l => ⟨.instr (loadOf l), 7⟩) ++ [⟨.instr retI, 1⟩] }]
+  defs := { name := "main", size := 7 * rs.length + 1 } :: cds
+
+/-- A common request of `n`, `s` bytes aligned to `a`. -/
+def comm (n : Label) (s a : Nat) : SymDef := { name := n, func := false, size := s, form := .common a }
+
+/-- A foreign component. -/
+def fc (cds : List SymDef) (ps : List Piece := []) (relro : List (Nat × Nat) := []) : Component where
+  relro
+  foreign := true
+  pieces := ps
+  defs := cds
+
+/-- A strong foreign object `n` of `s` bytes at `b` in `.data`. -/
+def strongObj (n : Label) (b s : Nat) : Component :=
+  fc [{ name := n, func := false, size := s }] [opaquePiece .data b s [(n, 0)]]
+
+/-- A piece's shape: classification, kind, base, end and labels. -/
+def shape (p : Piece) : Bool × SecKind × Nat × Nat × List Label := (p.foreign, p.kind, p.base, p.hi, p.labels)
+
+def resOf (r : Except (List LinkError) Linked) (n : Label) : Option Resolution :=
+  match r with | .ok L => L.resolution n | .error _ => none
+
+def provOf (r : Except (List LinkError) Linked) (n : Label) : Option SymDef :=
+  match r with | .ok L => L.providerDef n | .error _ => none
+
+def commonsOf (r : Except (List LinkError) Linked) : List (Bool × SecKind × Nat × Nat × List Label) :=
+  match r with | .ok L => L.commonPieces.map shape | .error _ => []
+
+def tailsOf (r : Except (List LinkError) Linked) : List (Nat × Nat) :=
+  match r with | .ok L => L.commonTails | .error _ => [(0, 0)]
+
+def addrOf (r : Except (List LinkError) Linked) (n : Label) : Option Int64 :=
+  match r with | .ok L => L.addr n | .error _ => none
+
+def symsOf (r : Except (List LinkError) Linked) : List SymDef :=
+  match r with | .ok L => L.symbols | .error _ => []
+
+/-- The placed pieces with their owners. -/
+def placedOf (r : Except (List LinkError) Linked) : List ((Bool × SecKind × Nat × Nat × List Label) × Option Nat) :=
+  match r with | .ok L => (L.pieces.map shape).zip L.owners | .error _ => []
+
+/-! #### Common storage, its pieces and its symbol -/
+
+/-- Our 4-byte common `x` and a foreign 16-byte one: the allocation is 16
+bytes aligned to 16, our 4 bytes a nonforeign `.bss` piece labelled `x`
+at the base, the other 12 a foreign split tail; the output symbol is the
+allocation's; the generated pieces have no owner. -/
+def commonLink : Except (List LinkError) Linked :=
+  linkWith [("x", 0x405000)] [ourC [comm "x" 4 4] ["x"], libc, fc [comm "x" 16 16]] envRetL
+
+theorem common_storage :
+    errors commonLink = [] ∧ resOf commonLink "x" = some (.commonStorage 16 16) ∧
+      commonsOf commonLink = [(false, .bss, 0x405000, 0x405004, ["x"]), (true, .bss, 0x405004, 0x405010, [])] ∧
+      tailsOf commonLink = [(0x405004, 0x405010)] ∧ addrOf commonLink "x" = some 0x405000 ∧
+      (symsOf commonLink).find? (·.name == "x") = some { name := "x", weak := false, func := false, size := 16 } ∧
+      (placedOf commonLink == [((false, .text, 0x401000, 0x401008, ["main"]), some 0),
+        ((true, .text, 0x401010, 0x401020, ["helper", envRetL]), some 1),
+        ((false, .bss, 0x405000, 0x405004, ["x"]), none), ((true, .bss, 0x405004, 0x405010, []), none)]) = true := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- Only foreign requests: the whole allocation is one foreign piece
+labelled `x`, and it is no split tail. -/
+theorem common_foreign_only :
+    let r := linkWith [("x", 0x405000)] [ourC [] ["x"], libc, fc [comm "x" 8 8]] envRetL
+    errors r = [] ∧ commonsOf r = [(true, .bss, 0x405000, 0x405008, ["x"])] ∧ tailsOf r = [] := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- Our request the largest: one nonforeign piece, no tail. -/
+theorem common_ours_largest :
+    let r := linkWith [("x", 0x405000)] [ourC [comm "x" 16 8] ["x"], libc, fc [comm "x" 8 8]] envRetL
+    errors r = [] ∧ commonsOf r = [(false, .bss, 0x405000, 0x405010, ["x"])] ∧ tailsOf r = [] := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- **The merge takes the two maxima from different requests**: `(16, 4)`
+and `(8, 64)` give `.commonStorage 16 64`, in both orders. -/
+theorem common_two_maxima :
+    resOf (linkWith [("x", 0x405040)] [ourC [] ["x"], libc, fc [comm "x" 16 4], fc [comm "x" 8 64]] envRetL) "x" =
+        some (.commonStorage 16 64) ∧
+      resOf (linkWith [("x", 0x405040)] [ourC [] ["x"], libc, fc [comm "x" 8 64], fc [comm "x" 16 4]] envRetL) "x" =
+        some (.commonStorage 16 64) := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- A base divisible by 4 but not by 64, for that merge, is
+`commonBase` for the name, in both input orders. -/
+theorem common_two_maxima_base :
+    errors (linkWith [("x", 0x405020)] [ourC [] ["x"], libc, fc [comm "x" 16 4], fc [comm "x" 8 64]] envRetL) =
+        [.commonBase "x"] ∧
+      errors (linkWith [("x", 0x405020)] [ourC [] ["x"], libc, fc [comm "x" 8 64], fc [comm "x" 16 4]] envRetL) =
+        [.commonBase "x"] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-! #### Each resolution case -/
+
+/-- A strong regular definition preempts the commons: it is the provider
+(its row, by `InputDefId`), the common needs no base and has no pieces,
+and the strong label is the address. -/
+theorem res_strong_preempts :
+    let r := linkWith [] [ourC [comm "x" 4 4] ["x"], libc, strongObj "x" 0x403000 8] envRetL
+    errors r = [] ∧ resOf r "x" = some (.regular ⟨2, "x", 0⟩) ∧ commonsOf r = [] ∧
+      addrOf r "x" = some 0x403000 ∧ provOf r "x" = some { name := "x", func := false, size := 8 } := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- A weak definition never wins over a common: common storage, and the
+weak label is erased. -/
+theorem res_weak_loses_to_common :
+    let r := linkWith [("x", 0x405000)] [ourC [comm "x" 4 4] ["x"], libc,
+      fc [{ name := "x", weak := true, func := false, size := 8 }] [opaquePiece .data 0x403000 8 [("x", 0)]]] envRetL
+    errors r = [] ∧ resOf r "x" = some (.commonStorage 4 4) ∧ addrOf r "x" = some 0x405000 := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- **The exact winning row**: a component with two weak rows for `x`,
+sizes 1 then 4, at its one label: the first row wins (`nth = 0`), with
+its own size. -/
+theorem res_first_weak_row :
+    let r := linkWith [] [ourC [] ["x"], libc,
+      fc [{ name := "x", weak := true, func := false, size := 1 }, { name := "x", weak := true, func := false, size := 4 }]
+        [opaquePiece .data 0x403000 4 [("x", 0)]]] envRetL
+    errors r = [] ∧ resOf r "x" = some (.regular ⟨2, "x", 0⟩) ∧ (provOf r "x").map (·.size) = some 1 := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- A weak then a strong row of `x` in one component, at its one label:
+the strong row wins (`nth = 1`), and the shared label survives. -/
+theorem res_weak_then_strong_row :
+    let r := linkWith [] [ourC [] ["x"], libc,
+      fc [{ name := "x", weak := true, func := false, size := 1 }, { name := "x", func := false, size := 4 }]
+        [opaquePiece .data 0x403000 4 [("x", 0)]]] envRetL
+    errors r = [] ∧ resOf r "x" = some (.regular ⟨2, "x", 1⟩) ∧
+      provOf r "x" = some { name := "x", func := false, size := 4 } ∧ addrOf r "x" = some 0x403000 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- `nth` counts the definitions of the name, not the component's whole
+list: a definition of `g` before `x` does not change `x`'s identity. -/
+theorem res_identity_by_name :
+    resOf (linkWith [] [ourC [] ["x"], libc, strongObj "x" 0x403000 4] envRetL) "x" = some (.regular ⟨2, "x", 0⟩) ∧
+      resOf (linkWith [] [ourC [] ["x"], libc, fc [{ name := "g", func := false, size := 4 }, { name := "x", func := false, size := 4 }]
+        [opaquePiece .data 0x403000 8 [("g", 4), ("x", 0)]]] envRetL) "x" = some (.regular ⟨2, "x", 0⟩) := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- Erasure per component and name: with a losing weak `x` elsewhere, the
+winning component keeps its one label of `x` whether its weak row comes
+before or after its strong one; the loser's label is blanked. -/
+theorem erase_weak_either_side :
+    (addrOf (linkWith [] [ourC [] ["x"], libc,
+      fc [{ name := "x", weak := true, func := false, size := 4 }] [opaquePiece .data 0x403100 4 [("x", 0)]],
+      fc [{ name := "x", weak := true, func := false, size := 4 }, { name := "x", func := false, size := 4 }]
+        [opaquePiece .data 0x403000 4 [("x", 0)]]] envRetL) "x" = some 0x403000) ∧
+    (addrOf (linkWith [] [ourC [] ["x"], libc,
+      fc [{ name := "x", weak := true, func := false, size := 4 }] [opaquePiece .data 0x403100 4 [("x", 0)]],
+      fc [{ name := "x", func := false, size := 4 }, { name := "x", weak := true, func := false, size := 4 }]
+        [opaquePiece .data 0x403000 4 [("x", 0)]]] envRetL) "x" = some 0x403000) := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- No definition: no resolution, and our reference is `undefinedRef`. -/
+theorem res_none_undefined :
+    resOf (linkWith [] [ourC [] [], libc] envRetL) "x" = none ∧
+      errors (linkWith [] [ourC [] ["x"], libc] envRetL) = [.undefinedRef 0 "x"] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- Our reference to a name with two labelled strong definitions:
+`multiplyDefined`, not `undefinedRef`. -/
+theorem res_conflict_multiply :
+    errors (linkWith [] [ourC [] ["x"], libc, strongObj "x" 0x403000 4, strongObj "x" 0x403100 4] envRetL) =
+      [.multiplyDefined "x"] := by
+  decide +kernel
+
+/-! #### `badCommon`: one otherwise valid common per guard -/
+
+/-- Each guard refuses an otherwise valid common of ours: weak; a
+function; zero size (with a valid alignment); zero alignment; an
+alignment that is not a power of two. -/
+theorem bad_common_guards :
+    [{ comm "x" 4 4 with weak := true }, { comm "x" 4 4 with func := true }, comm "x" 0 4, comm "x" 4 0,
+        comm "x" 4 12].map (fun d => errors (linkWith [("x", 0x405000)] [ourC [d] ["x"], libc] envRetL)) =
+      [[.badCommon "x"], [.badCommon "x"], [.badCommon "x"], [.badCommon "x"], [.badCommon "x"]] ∧
+      errors (linkWith [("x", 0x405000)] [ourC [comm "x" 4 4] ["x"], libc] envRetL) = [] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- A common backed by a same-name label of its component is refused
+(foreign: a common names no label). -/
+theorem bad_common_label :
+    errors (linkWith [("x", 0x405000)] [ourC [] ["x"], libc, fc [comm "x" 4 4] [opaquePiece .data 0x403000 4 [("x", 0)]]]
+      envRetL) = [.badCommon "x"] := by
+  decide +kernel
+
+/-- A shadowed malformed common is validated though a strong definition
+preempts it. -/
+theorem bad_common_shadowed :
+    errors (linkWith [] [ourC [] ["x"], libc, strongObj "x" 0x403000 4, fc [comm "x" 4 3]] envRetL) =
+      [.badCommon "x"] := by
+  decide +kernel
+
+/-- Validation comes first: a malformed request with a missing base gives
+`badCommon` alone. -/
+theorem bad_common_first :
+    errors (linkWith [] [ourC [comm "x" 4 3] ["x"], libc] envRetL) = [.badCommon "x"] := by
+  decide +kernel
+
+/-! #### `commonBase` -/
+
+/-- Each cause: a missing base, a duplicate, a misaligned one, a base for
+a regular winner, and a base for a name no component mentions. -/
+theorem common_base_causes :
+    errors (linkWith [] [ourC [comm "x" 4 4] ["x"], libc] envRetL) = [.commonBase "x"] ∧
+    errors (linkWith [("x", 0x405000), ("x", 0x405000)] [ourC [comm "x" 4 4] ["x"], libc] envRetL) = [.commonBase "x"] ∧
+    errors (linkWith [("x", 0x405002)] [ourC [comm "x" 4 4] ["x"], libc] envRetL) = [.commonBase "x"] ∧
+    errors (linkWith [("x", 0x405000)] [ourC [comm "x" 4 4] ["x"], libc, strongObj "x" 0x403000 4] envRetL) =
+      [.commonBase "x"] ∧
+    errors (linkWith [("x", 0x405000), ("y", 0x406000)] [ourC [comm "x" 4 4] ["x"], libc] envRetL) =
+      [.commonBase "y"] := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- Two allocations that overlap, and two at one base, fail the layout. -/
+theorem common_overlap :
+    errors (linkWith [("x", 0x405000), ("y", 0x405008)] [ourC [comm "x" 16 8, comm "y" 8 8] ["x", "y"], libc] envRetL) =
+      [.layout 0x405008] ∧
+    errors (linkWith [("x", 0x405000), ("y", 0x405000)] [ourC [comm "x" 8 8, comm "y" 8 8] ["x", "y"], libc] envRetL) =
+      [.layout 0x405000] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- An 8-byte allocation at `2 ^ 47 − 4`, alignment 4 (a valid base), ends
+past `2 ^ 47`: `tooHigh`. At `2 ^ 47 − 8` it ends at `2 ^ 47` and links. -/
+theorem common_high :
+    errors (linkWith [("x", 2 ^ 47 - 4)] [ourC [comm "x" 8 4] ["x"], libc] envRetL) = [.tooHigh] ∧
+      errors (linkWith [("x", 2 ^ 47 - 8)] [ourC [comm "x" 8 8] ["x"], libc] envRetL) = [] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-! #### Arity on the combined winner -/
+
+/-- A foreign function `f` whose text piece holds its label. -/
+def fnF (b : Nat) (ar : Option Nat) : Component :=
+  fc [{ name := "f", size := 4, arity := ar }] [opaquePiece .text b 4 [("f", 0)]]
+
+/-- `unitA` calling `f` (its `call helper` retargeted). -/
+def callF : Component :=
+  { unitA with pieces := unitA.pieces.map fun p => { p with dirs := p.dirs.map fun d => match d.directive with
+      | .instr (.regular .W64 .W64 (.call _ false) false) =>
+        ⟨.instr (.regular .W64 .W64 (.call (.rel (.sub (.label "f") .after_current_instruction)) false) false), 5⟩
+      | _ => d } }
+
+/-- `unitA` with a data word `&f` in a `.data` piece of its own. -/
+def addrF : Component :=
+  { unitA with
+    pieces := unitA.pieces ++ [{ foreign := false, kind := .data, base := 0x403800,
+                                 dirs := [⟨.label "fptr", 0⟩, ⟨.word 8 (.label "f"), 8⟩] }] }
+
+/-- An earlier foreign common of `f` does not hide the strong function
+that wins: arity 7 is `arity`; with no metadata, our call of it is
+`noArity`, and so is a reference only by address. `link`, which reads
+the common as a regular strong definition, reports two strong
+definitions and a definition with no label instead. -/
+theorem arity_combined_winner :
+    errors (linkWith [] [unitA, libc, fc [comm "f" 8 8], fnF 0x401030 (some 7)] envRetL) = [.arity "f"] ∧
+    errors (linkWith [] [callF, libc, fc [comm "f" 8 8], fnF 0x401030 none] envRetL) = [.noArity "f"] ∧
+    errors (linkWith [] [addrF, libc, fc [comm "f" 8 8], fnF 0x401030 none] envRetL) = [.noArity "f"] ∧
+    errors (link [unitA, libc, fc [comm "f" 8 8], fnF 0x401030 (some 7)] envRetL) =
+      [.multiplyDefined "f", .defNotLabel 2 "f"] := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+/-! #### Labels before erasure -/
+
+/-- One foreign component with a weak `x` and a strong `x` at different
+labels: refused (same-name rows share one label). -/
+theorem two_labels_refused :
+    errors (linkWith [] [ourC [] ["x"], libc,
+      fc [{ name := "x", weak := true, func := false, size := 4 }, { name := "x", func := false, size := 4 }]
+        [opaquePiece .data 0x403000 8 [("x", 0), ("x", 4)]]] envRetL) = [.duplicateLabel "x", .duplicateLabel "x"] := by
+  decide +kernel
+
+/-- **The label premise of the transfer**: a losing foreign component with
+two `x` labels, both erased. `link` accepts it (`wfErrors` sees no
+duplicate after erasure); `linkWith []` refuses it before erasure. The
+acceptance case: several rows sharing the one label. -/
+theorem two_erased_labels :
+    errors (link [ourC [] ["x"], libc, strongObj "x" 0x403000 4,
+      fc [{ name := "x", weak := true, func := false, size := 4 }] [opaquePiece .data 0x403100 8 [("x", 0), ("x", 4)]]] envRetL) = [] ∧
+    errors (linkWith [] [ourC [] ["x"], libc, strongObj "x" 0x403000 4,
+      fc [{ name := "x", weak := true, func := false, size := 4 }] [opaquePiece .data 0x403100 8 [("x", 0), ("x", 4)]]] envRetL) =
+      [.duplicateLabel "x"] ∧
+    errors (linkWith [] [ourC [] ["x"], libc, strongObj "x" 0x403000 4,
+      fc [{ name := "x", weak := true, func := false, size := 4 }, { name := "x", weak := true, func := false, size := 8 }]
+        [opaquePiece .data 0x403100 8 [("x", 0)]]] envRetL) = [] := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
+/-! #### `link` unchanged, and the transfer -/
+
+/-- `link`'s full error list, with two labelled strong definitions among
+the errors, is as before; `linkWith []` on the same input reports the
+same errors (no common-form definition, labels once per foreign
+component). -/
+theorem link_compat_errors :
+    errors (link [ourC [] ["x", "y"], libc, strongObj "x" 0x403000 4, strongObj "x" 0x403100 4] envRetL) =
+      [.multiplyDefined "x", .undefinedRef 0 "y"] ∧
+    errors (linkWith [] [ourC [] ["x", "y"], libc, strongObj "x" 0x403000 4, strongObj "x" 0x403100 4] envRetL) =
+      [.multiplyDefined "x", .undefinedRef 0 "y"] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- `link` reads every form as `regular`: a foreign common-form
+definition with a matching label links as the corresponding
+regular-form input does (same pieces, addresses, boundary, symbols but
+for the recorded form), while `linkWith` refuses it (`badCommon`). -/
+theorem link_reads_regular :
+    let cs (fm : SymDef.Form) := [ourC [] ["x"], libc,
+      fc [{ name := "x", func := false, size := 4, form := fm }] [opaquePiece .data 0x403000 4 [("x", 0)]]]
+    errors (link (cs (.common 4)) envRetL) = [] ∧
+      (match link (cs (.common 4)) envRetL, link (cs .regular) envRetL with
+        | .ok L, .ok L' => L.pieces.map shape == L'.pieces.map shape && L.externs == L'.externs &&
+            L.exported == L'.exported && L.addr "x" == L'.addr "x" &&
+            L.symbols.map (fun d => { d with form := .regular }) == L'.symbols && L.relro == L'.relro
+        | _, _ => false) = true ∧
+      errors (linkWith [] (cs (.common 4)) envRetL) = [.badCommon "x"] := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- The transfer on the first fixture: `linkWith []` links it with
+`link`'s pieces, boundary and symbols, each piece owned by its
+component. -/
+theorem fixture_linkWith :
+    (match link [unitA, libc] envRetL, linkWith [] [unitA, libc] envRetL with
+      | .ok L, .ok L' => L.pieces.map shape == L'.pieces.map shape && L.externs == L'.externs &&
+          L.exported == L'.exported && L.symbols == L'.symbols && L'.owners == [some 0, some 1, some 0, some 0, some 0]
+      | _, _ => false) = true := by
+  decide +kernel
+
+/-! #### RELRO candidates (settled items 13, 14) -/
+
+/-- Our unit contributes the commons `x` and `y` (`int *const`), which
+our code never references; each is strongly defined in a different GCC
+object (`= &z`, `= &w`), with one `PT_GNU_RELRO` range over both.
+`linkWith` keeps the range (the other foreign component's piece does
+not drop it); `link`, of the same input without our commons, drops it. -/
+def twoGcc (relro : List (Nat × Nat)) (ours : List SymDef := [comm "x" 8 8, comm "y" 8 8]) : List Component :=
+  [ourC ours [], libc,
+    fc [{ name := "x", func := false, size := 8 }, { name := "z", func := false, size := 4 }]
+      [opaquePiece .data 0x403000 8 [("x", 0)], opaquePiece .data 0x403400 4 [("z", 0)]] relro,
+    fc [{ name := "y", func := false, size := 8 }, { name := "w", func := false, size := 4 }]
+      [opaquePiece .data 0x403008 8 [("y", 0)], opaquePiece .data 0x403404 4 [("w", 0)]]]
+
+theorem relro_two_gcc_kept :
+    errors (linkWith [] (twoGcc [(0x403000, 0x403010)]) envRetL) = [] ∧
+      relroOf (linkWith [] (twoGcc [(0x403000, 0x403010)]) envRetL) = [(0x403000, 0x403010)] ∧
+      relroOf (link (twoGcc [(0x403000, 0x403010)] []) envRetL) = [] := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- An unreferenced `const` common of ours (no `writable` row) under a
+foreign range: the nonforeign common piece drops the range. -/
+theorem relro_const_common_dropped :
+    errors (linkWith [("x", 0x403800)] [ourC [comm "x" 8 8] [], libc, fc [] [] [(0x403800, 0x403c00)]] envRetL) = [] ∧
+      relroOf (linkWith [("x", 0x403800)] [ourC [comm "x" 8 8] [], libc, fc [] [] [(0x403800, 0x403c00)]] envRetL) = [] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- A foreign component's input piece whose raw `foreign` flag is false
+is classified by its component: another foreign owner's candidate over
+it survives `linkWith`'s first filter (and `link` drops it). -/
+theorem relro_placed_owner :
+    let cs := [unitA, libcD, fc [{ name := "mark", func := false, size := 4 }]
+      [{ opaquePiece .data 0x403900 4 [("mark", 0)] with foreign := false }]]
+    relroOf (linkWith [] cs envRetL) = [(0x403800, 0x403c00)] ∧ relroOf (link cs envRetL) = [] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- Another foreign component's piece does not drop a range under
+`linkWith` (it does under `link`, `relro_other_foreign_dropped`); our
+`.data` still does. -/
+theorem relro_with_other_foreign_kept :
+    relroOf (linkWith [] [unitA, libcD, { libc with
+      pieces := [opaquePiece .data 0x403900 4 [("mark", 0)]], defs := [{ name := "mark", func := false, size := 4 }] }] envRetL) =
+      [(0x403800, 0x403c00)] ∧
+    relroOf (linkWith [] [unitA, { libc with relro := [(0x403000, 0x404000)] }] envRetL) = [] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+end Commons
+
 end VerifiedCC.Target.LinkTests

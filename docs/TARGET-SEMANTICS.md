@@ -665,7 +665,11 @@ kind (`SecKind`: `.text`, `.rodata`, `.data`, `.bss`), its load address
 object, with its pieces and its global and weak symbol definitions
 (`SymDef`: name, weak, function or object, size, and for a foreign
 function our units may call its number of integer arguments, from its
-contract). Our units' pieces are their Kraken directives. A foreign
+contract, and its form: `regular`, with storage or code in the
+component's sections, or `common align`, a common request (`.comm`,
+`SHN_COMMON`) whose storage the linker allocates; `Link.link` reads
+every definition as regular, `Link.linkWith` resolves common requests,
+docs/design/COMMONS.md). Our units' pieces are their Kraken directives. A foreign
 piece is opaque (`opaquePiece`): the labels of its symbols, and between
 them `blank n`, an empty `byteArray` claiming `n` bytes, which Kraken runs
 as a no-op and `Fetch` refuses (no instruction): foreign code is the
@@ -1635,9 +1639,14 @@ part (b)*, with `m4vb-vol-entry`, is historical).
   (`Open.argWindow`); an internal call creates no pending call and no
   such permission. `AbiMatch` covers stack arguments, but no aggregate
   arguments or results.
-- Linked programs: the model has no GOT, TLS, common symbols, undefined
-  weak references, and no PLT or RELRO as
-  section kinds (milestones 6 and 9; hooks in `Linked.model` and
+- Linked programs: the model has no GOT, TLS or undefined weak
+  references, and `Link.link`, the link the theorems read, has no common
+  symbols (it reads every definition as regular). `Link.linkWith`, the
+  link with commons (docs/design/COMMONS.md), lifts that restriction:
+  it resolves common requests as GNU ld does and places their storage
+  at the allocation it is given (no theorem reads it yet, and our
+  compiler emits no common). The model has no PLT or RELRO as section
+  kinds (milestones 6 and 9; hooks in `Linked.model` and
   `Linked.exe`). The image check still accepts what the loader makes of
   them in an eagerly bound executable or shared object (a shared
   object's `R_X86_64_JUMP_SLOT` fields on the pages `PT_GNU_RELRO` protects, docs/TRUST.md,

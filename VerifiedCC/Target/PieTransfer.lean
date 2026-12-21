@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Target.PieTransfer.Link
 import VerifiedCC.Target.PieTransfer.Data
 import VerifiedCC.Target.PieTransfer.Code
+import VerifiedCC.Target.PieTransfer.Commons
 
 /-!
 # The linked-image check of a PIE or a shared object, at every load bias (milestone 6)
@@ -115,7 +116,7 @@ theorem biasAlign_units {f : Elf.File} {units : List CompiledUnit} {iface : Opti
     ∀ u ∈ units, ∀ p ∈ u.pieces, p.align ∣ f.biasAlign := by
   simp only [biasAlignProblems, List.append_eq_nil_iff] at h
   intro u hu p hp
-  have h1 := List.flatMap_eq_nil_iff.mp h.1 u hu
+  have h1 := List.flatMap_eq_nil_iff.mp h.1.1 u hu
   have := filterMap_nil h1 p hp
   simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at this
   exact Nat.dvd_of_mod_eq_zero this.2
@@ -125,7 +126,7 @@ theorem biasAlign_iface {f : Elf.File} {units : List CompiledUnit} {F : Open.Ifa
     (h : biasAlignProblems f units (some F) = []) :
     (∀ x ∈ F.objs, x.2.2 ∣ f.biasAlign) ∧ ∀ x ∈ F.objAligns, x.2.1 ∣ f.biasAlign := by
   simp only [biasAlignProblems, List.append_eq_nil_iff] at h
-  have h2 := h.2
+  have h2 := h.1.2
   have key : ∀ x ∈ F.objs.map (fun (x : Label × Nat × Nat) => (x.1, x.2.2)) ++
       F.objAligns.map (fun (x : Label × Nat × Nat) => (x.1, x.2.1)), x.2 ∣ f.biasAlign := by
     intro x hx
@@ -134,6 +135,16 @@ theorem biasAlign_iface {f : Elf.File} {units : List CompiledUnit} {F : Open.Ifa
     exact Nat.dvd_of_mod_eq_zero this.2
   exact ⟨fun x hx => key (x.1, x.2.2) (List.mem_append_left _ (List.mem_map.mpr ⟨x, hx, rfl⟩)),
     fun x hx => key (x.1, x.2.1) (List.mem_append_right _ (List.mem_map.mpr ⟨x, hx, rfl⟩))⟩
+
+/-- Rule 3, for the winning common alignments of a link with commons. -/
+theorem biasAlign_commons {f : Elf.File} {units : List CompiledUnit} {iface : Option Open.Iface}
+    {ca : List (Label × Nat)} (h : biasAlignProblems f units iface ca = []) :
+    ∀ x ∈ ca, x.2 ∣ f.biasAlign := by
+  simp only [biasAlignProblems, List.append_eq_nil_iff] at h
+  intro x hx
+  have := filterMap_nil h.2 x hx
+  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at this
+  exact Nat.dvd_of_mod_eq_zero this.2
 
 /-- The bias is a multiple of `biasAlign`, so of every alignment rule 3 admits. -/
 theorem dvd_bias {f : Elf.File} {β al : Nat} (hβ : β % f.biasAlign = 0) (h : al ∣ f.biasAlign) : al ∣ β :=

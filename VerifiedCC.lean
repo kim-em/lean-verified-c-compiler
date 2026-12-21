@@ -78,6 +78,7 @@ import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Target.StackProbed
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.LinkLowTests
+import VerifiedCC.Target.LinkWithFacts
 import VerifiedCC.Target.AbiTests
 import VerifiedCC.Target.AccessBytes
 import VerifiedCC.Target.AbiClassify
@@ -90,6 +91,7 @@ import VerifiedCC.Target.LibLink
 import VerifiedCC.Target.ImageUnits
 import VerifiedCC.Target.ImageTests
 import VerifiedCC.Target.ElfTests
+import VerifiedCC.Target.PieCommonsTests
 import VerifiedCC.Spike.LinkedSingle
 import VerifiedCC.IR.Types
 import VerifiedCC.IR.Expr
