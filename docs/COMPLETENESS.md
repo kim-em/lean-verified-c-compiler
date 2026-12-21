@@ -553,27 +553,6 @@ above; lifting the position restrictions also needs the frontend to
 agree with GCC on which entity an attribute applies to (a type-position
 one to none).
 
-**Temporarily refused: `__builtin_constant_p` with several C names of one
-symbol.** Until lean-c-frontend#382 is fixed, the driver refuses a unit in which `__asm__` labels give one
-symbol several C names (`Program.sharedGlobals` or
-`Program.sharedFunctions` non-empty, system headers' declarations
-included) and whose preprocessed tokens include `__builtin_constant_p`
-(`driver.asm-shared-fold`, `Driver/Frontend.lean`, PR #887). The pinned
-frontend takes such names for different objects, and can fold
-`__builtin_constant_p` of an expression comparing their addresses to 1,
-discarding its nonconstant operands (`(&a == &b) ? (double)x : 1.0`; the
-bare `__builtin_constant_p(&a == &b)` is 0), where GCC gives 0
-(lean-c-frontend#382), and the fold drops the references that
-`slice.asm-shared` refuses. In the static initialisers of
-`tests/intake/driver-accept` it folds the comparison itself to unequal,
-GCC 14's value; `_Static_assert`, `__builtin_choose_expr`, case labels,
-array sizes, enumerators and bit-field widths refuse it. A static
-initialiser that applies a GNU bit or overflow builtin to such a
-comparison (`__builtin_bswap16((&a == &b) ? 256 : 1)`, `__builtin_ctz`,
-`__builtin_add_overflow_p`) is accepted, where GCC 14 refuses it as not
-constant: a difference of acceptance, not of value. TODO: lifted with
-the pin of the frontend's fix.
-
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
 frontend keeps such a body as a shared-name entry
@@ -590,6 +569,13 @@ until literal expressions joined the slice; it is now kept and
 compiled.) Lifting them means
 pruning a shared-name body no call can reach, with its dependencies,
 while keeping the unit well typed (#368).
+
+**Refused for missing capabilities** (PR #978): a frozen AST document
+that does not declare every capability of the pinned encoding
+(`sizeof-erased-vm`, `used-externals`), as one from an older frontend
+pin, is refused before the round trip and before anything is written
+(`Driver/Main.lean`, `tests/driver/frozen-ast.sh`); regenerating it with
+the pinned frontend lifts it.
 
 **Refused by the AST record's round trip** (#480, #483): a record
 names its program by the canonical encoding, so `Frozen.roundTrip`
@@ -647,6 +633,21 @@ the `ld -r` object at the checked link, and in the image at
 `--check-image`.
 
 ## Refusals kept for agreement with GCC
+
+* **Temporarily refused: GNU `__alignof__` of an expression with a
+  comma** (`driver.alignof-comma`, `Driver/AlignofComma.lean`, PR #978).
+  The pinned frontend (`a467f1b8`) folds the alignment of a comma
+  expression from its right operand only:
+  `__alignof__(*(char *)(tick(), p))` with `long *p` is 8, where GCC 11
+  and 14 and the frontend pin before give 1
+  (`tests/intake/driver-reject/alignof-comma.c`; the control without a
+  comma, `tests/intake/driver-accept/alignof-no-comma.c`, is 8 in both).
+  The driver refuses every `__alignof__` or `__alignof` token whose
+  operand has a `,` inside parentheses, brackets or braces, in the whole
+  preprocessed unit: a guard broader than the defect (a call's
+  arguments, a function type's parameters, GCC's own `(0, p)`). Not on
+  `--compile-frozen`, whose AST holds only the folded constant. TODO:
+  lifted with the pin of the frontend's fix.
 
 * **Designated initialisers out of layout order** (`slice.init-order`,
   `Slice.checkInitOrder`). Since lean-c-frontend 63fa194
