@@ -717,8 +717,11 @@ only where its own conditions make it so for the value that execution
 reads (`1u / (x & 1u)` is undefined in an execution whose `x` is even,
 6.5.5p5, and defined in the others). No refusal keeps it out, for scalars or, since the aggregates
 unblocker's PR A, for the members of a structure without an initialiser
-(below), or, since the nauty union lift, for the never-stored members of a union
-without an initialiser every member of which covers all of it
+(below), or, since the nauty union lift, for the members, partly written or
+never stored, of a union without an initialiser every member of which
+covers all of it (partly written through a character view, a
+`__builtin_memcpy` of determinate bytes, or the environment's
+`EnvOps.write`, as the scalar example below is)
 (`Slice.unionFull`: `union { unsigned u; float f; } b; g(&b); return b.u + 1u;`, `g` storing nothing,
 reads `mixed`; coordinator ruling on the nauty aggregates plan, under
 155:b): with `int main(void) { return (int)f(); }`, lean-cc
