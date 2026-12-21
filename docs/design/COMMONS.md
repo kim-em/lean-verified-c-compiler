@@ -92,8 +92,8 @@ end of each translation unit, after C17 6.9.2.
     ordinary `STB_GLOBAL`
     definition in `.rodata`, `.data` or `.bss` (`globalKind`).
   * So is a tentative definition whose resolved `GlobalVar.common` is
-    false (under `-fno-common` without the `common` attribute, or with
-    `nocommon`; GCC emits `.comm` for `int x __attribute__((common));`
+    false (under `-fno-common` without the `common` attribute, or when
+    an effective `nocommon` clears it; GCC emits `.comm` for `int x __attribute__((common));`
     even under `-fno-common`).
   * A declaration (`extern int x;`) contributes no storage.
   * An object of internal linkage stays a local definition of its unit.
@@ -175,8 +175,10 @@ def need (units : List (Opts × Ast.Program)) (n : Label) : Option Need
 name it defines, and which of that component's definitions of the name it
 is (`nth`, from 0, in `Component.defs` order). A foreign component may
 carry several rows for one name (two weak ones, or a weak then a strong),
-so the row is part of the identity; a unit of ours defines each name at
-most once, so its `nth` is 0 and the order of its object's definitions
+so the row is part of the identity. Those rows all name the
+component's one label of the name (a premise, section 6), so they share
+one location and differ only in form and size; a unit of ours defines
+each name at most once, so its `nth` is 0 and the order of its object's definitions
 does not matter. How `linkWith` finds the row (the resolver): #1075. -/
 structure InputDefId where
   comp : Nat
@@ -326,8 +328,10 @@ Notes on the statement:
     fails `RealizesStorageOrCode`, and so does an undersized foreign
     provider or common. Two interface objects whose need extents overlap
     fail `ObjectsApart` (a foreign label inside a foreign object's
-    larger extent, apart from the source's extents, does not). With the need, this closes #255 for interface
-    objects.
+    larger extent, apart from the source's extents, does not). With the need, this closes the extent part of
+    #255 for interface objects (that the source-sized bytes exist at the
+    address); that they hold the C initialiser is the loader premise's,
+    as today.
   * `expectedResolution` is over the units' contributions and the
     *selected* foreign inputs (section 7). The theorem quantifies over the
     foreign components the link takes, whatever selected them.
@@ -388,7 +392,7 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
 -- RefinesAt, for example:
   LinkedFrom compile units bases commons foreign envRet L prof → (srcAt T units foreign).WF →
   Open.LinkLoaded L st (Open.ifaceOf (srcAt T units foreign) tags) s₀ prof → …
-  ∃ c₀, ImageStart (srcAt T units foreign) L s₀ c₀ ∧
+  ∃ c₀, ImageStart T units (srcAt T units foreign) L s₀ c₀ ∧
     RefinesBy (abiRel …) (Open.lts (Open.image L st F)) (Open.init s₀) (C.openLTS (srcAt T units foreign) E) c₀
 ```
 
@@ -420,13 +424,15 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
   well-formedness of the source they read, not of `srcOf` or `srcJ`. No
   preservation lemma is claimed: the premise is checked. The rewrite
   does not always preserve `WF`: if any unit retains a
-  *used* hidden declaration of an overridden name (the common itself
-  hidden, or another unit's `extern int x
+  *used* explicitly hidden declaration of an overridden name (the common
+  itself declared with `visibility("hidden")`, or another unit's `extern int x
   __attribute__((visibility("hidden")));`), no unit defines it after the
   rewrite, and `WF.visDef` refuses it. Those links are outside the
   statements; the image check refuses them (a completeness limit,
-  section 6; the checker's gate: #1076). The totality statement needs no
-  such premise.
+  section 6; the checker's gate: #1076). A common hidden only by
+  `-fvisibility=hidden` is not in `C.Linked` (a code-generation option);
+  its output visibility is the ELF visibility check's (section 6). The
+  totality statement needs no such premise.
 * **The startup reading of the intermediate program.** The linked IR
   applies the same rewrites as `srcAt`, and PR 4 proves that lowering
   commutes with them (settled item 11; spec: #1077).
@@ -455,6 +461,13 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
   `declsFit` finds it in a foreign piece, as for any environment object.
 * **The attribute semantics** (`LinkAttrs`, `ResolveOK.envStrong`) is
   unchanged: it is not the refinement statements' source.
+* **Unit tags stay with the units.** `ImageStart`, `ImageMem`, their
+  pins and `SafeAt`'s premise and initial states take the original
+  `units` beside the linked source they read (`srcAt …`): `imageLabel`
+  names a unit's local and anonymous statics by that unit's tag (two
+  units' `static int y` are `u1.y` and `u2.y`), and `C.Linked` carries
+  no tags. The rewrites keep each unit's index, so `units[u]` is the
+  tag of `srcAt`'s unit `u`.
 * `ImageMem` and `ImageStart` read `imageLabel`'s address from `L.addr`,
   which a successful `linkWith` resolution and layout make the resolved
   one, for any `LinkedFrom` witness. (`SymbolValue` records the same fact
@@ -542,9 +555,11 @@ Tests (`ObjModelsTests`, the fixture repairs and the mutant): #1075.
   component it came from (`none` for the linker's common pieces), in the
   model's link order: our units first, then the foreign components. The
   realiser reads a regular provider's piece through it. Units-first
-  order gives the real link's weak resolution, because our units have no
-  weak definition (the intake refuses `weak`), and the foreign
-  components keep their relative order.
+  order gives the real link's weak resolution for source units, because
+  they have no weak definition (the intake refuses `weak`), and the
+  foreign components keep their relative order. A registered fixture
+  with a weak definition (`weakCall`) is checked by the existing
+  `weakTies` rule, as today.
 * **RELRO ranges across foreign owners.** `linkWith`'s
   `relroCandidates` drops a candidate range only when it meets a
   *nonforeign* piece of another component, or a nonforeign common piece
@@ -557,11 +572,11 @@ Tests (`ObjModelsTests`, the fixture repairs and the mutant): #1075.
 * **`Linked.symbols`** gets, for each common allocation, the output
   symbol `{ name := n, weak := false, func := false, size := s }`.
   `LinkCheck`'s symbol comparison, the object-fit checks and
-  `Open.footprint` read it like any other symbol. A sized regular winner
+  `Open.footprint` read it like any other symbol. A sized strong regular winner
   that preempts common requests has its input size as its output row; an
   unsized strong regular winner over a common of ours is refused by the
   image check (section 6; `linkWith` itself does not refuse it); weak definitions are never assumed
-  to behave like regular ones; GNU ld's actual rows are pinned by PR 2's
+  to behave like strong regular ones; GNU ld's actual rows are pinned by PR 2's
   probes, which refuse any case resolved differently (settled items 14,
   16; spec: #1068). The provider's input definition `L.providerDef n` is
   kept separately from the output row. `providerFits` is one pre-link
@@ -639,8 +654,9 @@ refuses one that fails it. The resolution and
     code, extent, alignment, writability). The extent is the input
     definition's own `SymDef.size` and the room its piece has past the
     label, not the output symbol's `st_size`. For a sized regular input
-    definition, the final symbol takes its size from it, so the two
-    agree; the premise is stated on the input so a client can discharge
+    definition, the model's output row takes its size from it, and an
+    accepted evidenced link has GNU ld's row agree (section 4); the
+    premise is stated on the input so a client can discharge
     it before linking. A regular input definition of size zero (no
     `.size`) has no known extent and fits no storage need: GNU ld may
     give the output symbol the overridden common's size, which is not
@@ -679,6 +695,14 @@ refuses one that fails it. The resolution and
   `defLabels` is the exception: every regular input definition, losers
   included, names a label of its component, and commons name none (the
   timing against erasure: #1076).
+  * **Same-name rows share one label.** A foreign component has at most
+    one label of each name, before erasure, so its several regular rows
+    for one name (two weak ones, or a weak then a strong) all describe
+    the object at that label; `linkWith` refuses a component with two
+    labels of one name. The winning row's size is then checked at the
+    one label, and erasure keeps or drops that label with the component.
+    Inputs that need separate locations for one name in one component
+    are refused (a completeness limit).
   * A foreign strong `x` that wins over our common keeps its label.
   * The common pieces' labels are distinct from every surviving foreign
     label and, for an `.exe` link (where `envRet` is used, as the
@@ -717,6 +741,8 @@ refuses one that fails it. The resolution and
   HIDDEN` in each case, and
   `visProblems` keeps deriving the expected visibility from our units;
 * a zero-size common (section 4);
+* a foreign component with two labels of one name (same-name rows share
+  one label, above);
 * a common contributed by one of our objects in an image check that
   includes a registered `--unit` (no source to replay; section 8);
 * two commons of one name in our units with a volatile part, surviving
@@ -772,12 +798,13 @@ units (the replay), not from the reconstruction, so the reconstruction
 cannot empty it.
 
 **What the check establishes.** Every accepted full verdict whose units
-are all replayed from source (each `--c-unit`, or each unit record the
-image carries) is a `linkWith` verdict (`LinkedFrom`), the opaque path
-included. A verdict that includes a registered `--unit` (a compiled
-fixture, with no source; a mix skips the source interface and C link
-checks, as today) is a model-link verdict over the supplied components
-and establishes no source statement. Since `ourCommonNames` and `srcAt`
+are all replayed from C or a frozen AST (each `--c-unit`, each
+`--ast-record`, or each unit record the image carries) is a `linkWith`
+verdict (`LinkedFrom`), the opaque path included. A verdict that
+includes a registered `--unit` (a compiled fixture, with no source; a
+mix skips the source interface and C link checks, as today) still uses
+`linkWith`, and establishes the model link over its supplied components
+and no source statement. Since `ourCommonNames` and `srcAt`
 are source-relative, such an invocation is refused when any of our
 objects contributes a common (section 6). When
 `ourCommonNames units` is nonempty it also establishes, for each such
@@ -792,9 +819,11 @@ the input witness and its model-to-input association, the replay
 checkability and partial-discard rules, and the tests are PR 2's spec
 (#1068); the source-relative part is PR 3's (#1076).
 
-**Attack claim: the opaque reconstruction is sound for names our units
-only declare.** Reviewers should try to break this. A name `n` our units
-only declare and use (no unit defines it, strongly or as a common, so
+**Attack claim: the opaque reconstruction is sound for objects our units
+only declare.** Reviewers should try to break this. (A function our
+units only declare is checked as today: `declsFit` requires code, so a
+foreign `.comm f` is refused.) An object name `n` our units only declare
+and use (no unit defines it, strongly or as a common, so
 `n ∉ ourCommonNames units` and it is not unit-owned) needs no
 provenance. (A name some unit defines strongly, when no unit
 contributes a common request to it, is also outside `ourCommonNames`,
@@ -804,10 +833,13 @@ it: a `.comm`, a regular `.bss` or `.data` object, or a merge of several.
 The argument has three parts.
 1. **Every witness serves.** The refinement statements hold for every
    `LinkedFrom compile units bases commons foreign envRet L prof`
-   witness. They do not ask that `foreign` be the inputs the real link
+   witness whose resolved source, loader and environment premises hold
+   (`(srcAt …).WF`, `Open.LinkLoaded`, the safety premise). They do not ask that `foreign` be the inputs the real link
    read, only that the model link of `foreign` be the image. A witness
    that is opaque for `n` (a reconstructed regular definition of `n` at
-   the image's address and of the image's `st_size`) serves, while the
+   the image's address and of the reader's modelled size, the final
+   `st_size` except where the reader models one, as for `__dso_handle`)
+   serves, while the
    evidence for `ourCommonNames` is retained in the same witness: a link
    with our split common `x` and a declare-only `y` reconstructs `y`
    opaquely and keeps `x`'s contributions.
@@ -824,7 +856,7 @@ The argument has three parts.
    request.** The source's need for `n` (its declared size and
    alignment, and writability) is checked against what the image itself
    shows, by the loader: `objsFit` lower-bounds the final symbol's
-   `st_size` by the declared size; `declsFit` places the *source extent*
+   modelled size (the reader's) by the declared size; `declsFit` places the *source extent*
    `[addr, addr + sz)` in a foreign piece and checks alignment (by
    divisibility), kind and separation (it admits read-only data pieces);
    and, for a writable declaration, `readOnlyObject` (a static-link
@@ -894,8 +926,9 @@ PR 2.
     route. The loader's own relocation writes (a foreign `int *const x =
     &z;` relocated before `main`) are part of that modelled initial
     image, not such writes.
-  * No `R_X86_64_COPY` relocation may name such a name, or overlap a
-    common allocation. GNU ld 2.41 emits `R_X86_64_COPY x` for our
+  * No `R_X86_64_COPY` relocation may name such a name, or overlap one
+    of the model's common allocations (`L.commonPieces`; a declare-only
+    foreign allocation is opaque, section 8). GNU ld 2.41 emits `R_X86_64_COPY x` for our
     default-visible `.comm x,4,4` with an instruction reference
     (`movl x(%rip), %eax`) when a shared object defines `x`, with no
     `COMMON` allocation, so a check keyed only to a common piece would
@@ -967,8 +1000,9 @@ foreign definition's C type is not checked: our `int x;` against a GCC
 size, alignment, writability), and its compatibility is the foreign
 code's obligation, as for any foreign object today.
 
-The emission PR also updates the prose that would contradict the new
-behaviour:
+The implementation PRs also update the prose that would contradict the
+new behaviour, each entry with the PR named (the emission PR where none
+is):
 * the intake;
 * the `envStrong` refusal table (C-SEMANTICS.md, *Linkage attributes*),
   qualified to say which source entry point each row describes: the
@@ -990,7 +1024,8 @@ behaviour:
   contribution evidence with no compiled bytes, and the common bases
   enter `LinkedFrom` (with PR 2 and PR 3);
 * TRACKER.md's `common` unblocker row and summary, which point to the
-  `driver.option` refusal of `-fcommon` (with PR 5);
+  `driver.option` refusal of `-fcommon`, and tests/MANIFEST's WinQuake
+  entry, which names that refusal as the blocker (with PR 5);
 * C-SEMANTICS.md's placement-attribute paragraph that says the intake
   refuses the resulting commons, and its visibility discussion that
   says the intake refuses commons and points to `LinkEnv.overrides`
