@@ -59,7 +59,8 @@ the rules this file tests, all of them `Cfg`'s own:
   another function, the trace the five events, and `FreshDynAllocs`'s
   conclusion at the site again);
 * calls: `call_internal_silent`, `call_external_event` (`CallStep`),
-  `extRet_sets_dst` (`Step.extRet`, `Act.setDst`);
+  `extRet_sets_dst` (`Step.extRet`, `Act.setDst`), `call_va_enters`
+  (`CallStep.internal` into a variadic definition: `VaEntry.va`);
 * symbols: `syms_shared_and_static` (`syms`, `resolve`);
 * the environment: `idle_needs_contract` (`Step.envIdle`), `idle_forbidden_envBad`
   (`Step.envIdle`: no finite violation);
@@ -301,14 +302,92 @@ theorem call_internal_silent (E : EnvSpec) :
     Step R [unitG] E [] (.run [.op (.call none (.direct ⟨"g", false⟩) voidSig [])] (.ret none) callerG [] memGH) none
       (.run [] (.ret none) (Act.start 0 gFn (fun _ => none) []) [.internal none [] (.ret none) callerG] memGH) := by
   refine .call (.internal (p := .blk 1 0) (b := 1) (vs := []) (u := 0) (sym := "g") (fn := gFn)
-    (eb := blkRet none) (σ := fun _ => none) (bs := []) (m' := memGH) ?_ rfl rfl rfl rfl rfl rfl rfl
-    (by simp) .nil rfl)
+    (eb := blkRet none) (σ := fun _ => none) (bs := []) (m' := memGH) ?_ rfl rfl rfl rfl rfl rfl (by simp [SigFits, gFn])
+    (by simp) .nil .plain rfl)
   decide
+
+/-- `g`, now variadic with no named parameter: its entry frame starts
+at `gp_offset` 0, `fp_offset` 48 and overflow offset 0. -/
+def gVa : Func := { gFn with va := some (0, C.vaGpEnd, 0) }
+
+def unitGVa : Unit := { unitG with funcs := [gVa] }
+
+/-- The layout of `g(5)`'s variadic argument. -/
+def layG : List C.VaSlot :=
+  match C.vaLayout LeanCFrontend.Target.x86_64_linux 0 C.vaGpEnd 0 (C.vaArgsOf 0 [.int .int] [.int 5]) with
+  | some (l, _) => l
+  | none => []
+
+/-- A memory with no constraints, all of whose blocks are below `N ≤ 1024`,
+small, aligned to a divisor of 256 and unplaced, is placed by putting
+block `b` at `256 * (b + 1)`. -/
+theorem consistent_fin (m : Mem) (N : Nat) (hN : N ≤ 1024) (hc : m.constraints = [])
+    (hout : ∀ b, N ≤ b → m.blocks b = none)
+    (hin : ∀ b blk, m.blocks b = some blk → blk.size ≤ 256 ∧ blk.align ∣ 256 ∧ blk.addr = none) :
+    m.Consistent (fun b => 256 * (b + 1)) := by
+  have key : ∀ b blk, m.blocks b = some blk → b < N ∧ blk.size ≤ 256 ∧ blk.align ∣ 256 ∧ blk.addr = none := by
+    intro b blk hb
+    refine ⟨?_, hin b blk hb⟩
+    by_cases h : N ≤ b
+    · rw [hout b h] at hb; cases hb
+    · exact Nat.lt_of_not_le h
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [hc]⟩
+  · obtain ⟨h₁, h₂, h₃, h₄⟩ := key b blk hb
+    have h0 := Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 256 (b + 1)))
+    have hpos := (fun x : Nat => show 0 < 256 * (x + 1) by omega) b
+    refine ⟨h0, hpos, C.Block.fits_of_le h0 hpos ?_ (by simp [h₄]), by simp [h₄]⟩
+    exact (fun (x s : Nat) (_ : x < N) (_ : s ≤ 256) => show 256 * (x + 1) + s ≤ Mem.addrBound from
+      Nat.le_trans (by omega : 256 * (x + 1) + s ≤ 2 ^ 20) (by decide)) b _ h₁ h₂
+  · obtain ⟨-, h₂, -⟩ := key b blk hb
+    obtain ⟨-, h₂', -⟩ := key b' blk' hb'
+    have : ∀ x y s s' : Nat, x ≠ y → s ≤ 256 → s' ≤ 256 →
+        256 * (x + 1) + s ≤ 256 * (y + 1) ∨ 256 * (y + 1) + s' ≤ 256 * (x + 1) := by intros; omega
+    exact this b b' _ _ hne h₂ h₂'
+
+/-- `memGH` with `g`'s variadic frame allocated (blocks 2 and 3) is
+placed. -/
+theorem vaAlloc_consistent : ∃ pl, Mem.Consistent (vaAlloc memGH 0).1 pl := by
+  refine ⟨_, consistent_fin _ 4 (by decide) rfl (fun b hb => ?_) (fun b blk hb => ?_)⟩
+  · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
+    have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
+    have h₂ : b ≠ 2 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 2 by omega) b hb
+    have h₃ : b ≠ 3 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 3 by omega) b hb
+    simp [vaAlloc, memGH, Mem.alloc, Mem.update, Mem.empty, h₀, h₁, h₂, h₃]
+  · by_cases h₀ : b = 0
+    · subst h₀; simp [vaAlloc, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    by_cases h₁ : b = 1
+    · subst h₁; simp [vaAlloc, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    by_cases h₂ : b = 2
+    · subst h₂; simp [vaAlloc, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    by_cases h₃ : b = 3
+    · subst h₃; simp [vaAlloc, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    simp [vaAlloc, memGH, Mem.alloc, Mem.update, Mem.empty, h₀, h₁, h₂, h₃] at hb
+
+/-- **A variadic definition is entered with its frame** (`VaEntry.va`):
+`g(5)`, `g` variadic with no named parameter, starts with the register
+save area and the overflow area (blocks 2 and 3) as its last live
+blocks, and the frame `⟨2, 3, 0, 48, 0⟩` (the offsets past the named
+parameters, here none), with the `int` 5 at offset 0 of the register
+save area. -/
+theorem call_va_enters (E : EnvSpec) :
+    ∃ m'', Step R [unitGVa] E []
+      (.run [.op (.call none (.direct ⟨"g", false⟩) { voidSig with vaTys := [.int .int] }
+        [⟨.cint, .const 5⟩])] (.ret none) callerG [] memGH) none
+      (.run [] (.ret none) { Act.start 0 gVa (fun _ => none) [2, 3] with va := some ⟨2, 3, 0, C.vaGpEnd, 0⟩ }
+        [.internal none [] (.ret none) callerG] m'') ∧
+      (m''.blocks 2).map (Mem.getBytes · 0 4) = some (([5, 0, 0, 0] : List (BitVec 8)).map .int) := by
+  have hlay : C.vaLayout LeanCFrontend.Target.x86_64_linux 0 C.vaGpEnd 0
+      (C.vaArgsOf 0 [.int .int] [.int 5]) = some (layG, 0) := rfl
+  refine ⟨_, .call (.internal (p := .blk 1 0) (b := 1) (vs := [.int 5]) (u := 0) (sym := "g") (fn := gVa)
+    (eb := blkRet none) (σ := fun _ => none) (bs := []) (m' := memGH) ?_ rfl rfl rfl rfl rfl rfl
+    (by simp [SigFits, gVa, gFn, voidSig]) (by simp [Val.Indet]) .nil (.va hlay vaAlloc_consistent) rfl), ?_⟩
+  · decide
+  · decide
 
 /-- A call to a function of the environment is an `extCall` event. -/
 theorem call_external_event :
     Step R [unitG] EnvSpec.any [] (.run [.op (.call none (.direct ⟨"h", false⟩) voidSig [])] (.ret none) callerG [] memGH)
-      (some (.extCall "h" [] 0)) (.wait [.pending "h" [] [] none none [] (.ret none) callerG] memGH) := by
+      (some (.extCall "h" [] 0)) (.wait [.pending "h" [] [] none none [] (.ret none) callerG] memGH.pushView) := by
   refine .call (.external (p := .blk 0 0) (b := 0) (vs := []) ?_ rfl rfl rfl rfl rfl (by intro ds hds d hd; simp [unitG] at hds; subst hds; simp at hd; subst hd; intro; rfl) .nil rfl memGH_closed)
   decide
 
@@ -332,7 +411,7 @@ theorem ext_sig_mismatch (log : List Event) (a : Act) (dst : Option ATemp) (f : 
 goes to `x0`, the caller continues with `x0 = 5`. -/
 theorem extRet_sets_dst (m : Mem) :
     ∃ a', Step R [unitG] EnvSpec.any [] (.wait [.pending "h" [] [] (some ⟨.cint, false⟩) (some ⟨_, x0⟩) [] (.ret none) callerG] m)
-      (some (.extRet (some (.mk 32 5)) [])) (.run [] (.ret none) a' [] m) ∧ a'.temps ⟨_, x0⟩ = .int 5 :=
+      (some (.extRet (some (.mk 32 5)) [])) (.run [] (.ret none) a' [] m.popView) ∧ a'.temps ⟨_, x0⟩ = .int 5 :=
   ⟨_, .extRet .nil (.val (.int (s := true) (w := .b32) (v := 5))) (C.RetBreach.nil _), by simp [Act.setDst, Temps.set]; rfl⟩
 
 /-! ### Symbols -/
@@ -804,7 +883,7 @@ def blkX : C.Block :=
 
 def memOut : Mem :=
   { blocks := fun b => if b = 0 then some blkG else if b = 1 then some blkV else if b = 2 then some blkX else none,
-    next := 3, clock := 3, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 3, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A pointer-returning function with the dynamic slot 3. -/
 def ptrDynFn : Func := { ptrFn with dyns := [⟨3⟩] }
@@ -1106,11 +1185,11 @@ theorem dynAlloc_fresh_across_call :
       Step R [unitLoop] EnvSpec.any [] (.run loopBody (.jump ⟨0, []⟩) actLoop [] memGH) none
         (.run (loopBody.drop 1) (.jump ⟨0, []⟩) a₁ [] memL1) ∧
       Step R [unitLoop] EnvSpec.any [] (.run (loopBody.drop 1) (.jump ⟨0, []⟩) a₁ [] memL1) (some (.extCall "h" [] 0))
-        (.wait [.pending "h" [] [] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1) ∧
-      Step R [unitLoop] EnvSpec.any [] (.wait [.pending "h" [] [] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1)
-        (some (.envStep [])) (.wait [.pending "h" [] [.envStep []] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1) ∧
-      Step R [unitLoop] EnvSpec.any [] (.wait [.pending "h" [] [.envStep []] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1)
-        (some (.extRet none [])) (.run [.free [3]] (.jump ⟨0, []⟩) a₁ [] memL1) ∧
+        (.wait [.pending "h" [] [] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1.pushView) ∧
+      Step R [unitLoop] EnvSpec.any [] (.wait [.pending "h" [] [] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1.pushView)
+        (some (.envStep [])) (.wait [.pending "h" [] [.envStep []] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1.pushView) ∧
+      Step R [unitLoop] EnvSpec.any [] (.wait [.pending "h" [] [.envStep []] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1.pushView)
+        (some (.extRet none [])) (.run [.free [3]] (.jump ⟨0, []⟩) a₁ [] memL1.pushView.popView) ∧
       Step R [unitLoop] EnvSpec.any [] (.run [.free [3]] (.jump ⟨0, []⟩) a₁ [] memL1) none (.run [] (.jump ⟨0, []⟩) a₂ [] m₂) ∧
       Step R [unitLoop] EnvSpec.any [] (.run [] (.jump ⟨0, []⟩) a₂ [] m₂) none (.run loopBody (.jump ⟨0, []⟩) a₃ [] m₂) ∧
       Step R [unitLoop] EnvSpec.any [] (.run loopBody (.jump ⟨0, []⟩) a₃ [] m₂) none
@@ -1226,7 +1305,7 @@ theorem callIn_stale :
     Step R [unitStale] EnvSpec.any [] (.wait [] memS) (some cinG)
       (.run staleBody (.ret none) (Act.start 0 staleG (fun _ => none) []) [] memS) :=
   .callIn (u := 0) (fn := staleG) (m₁ := memS) (m₂ := memS) (vs := []) (σ := fun _ => none) (bs := []) (by trivial)
-    ⟨1, _, "g", rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil .nil rfl (not_meets_empty _)
+    ⟨1, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil .nil rfl (not_meets_empty _)
 
 /-- **The stale-binding sequence from startup**: the environment calls
 `g` (`callIn`), whose entry block runs `alloc [0]` (block 3), `dynAlloc
@@ -1278,27 +1357,39 @@ def retH : Event := .extRet none []
 /-- `memS` with `g`'s VLA (block 3). -/
 def memL : Mem := (allocDyn memS 4 (.object true)).1
 
+/-- The blocks of `memL`: exposed ones are shared, each has at most 4
+bytes, and no object is shared. -/
+theorem memL_blocks (b : BlockId) (blk : C.Block) (hb : memL.blocks b = some blk) :
+    (blk.exposed = true → blk.shared = true) ∧ blk.size ≤ 4 ∧ (blk.isObject = true → blk.shared = false) := by
+  by_cases h0 : b = 0
+  · subst h0; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+  · by_cases h1 : b = 1
+    · subst h1; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    · by_cases h2 : b = 2
+      · subst h2; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+      · by_cases h3 : b = 3
+        · subst h3; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+        · simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty, h0, h1, h2, h3] at hb
+
 /-- No object block of `memL` is shared or exposed, and the shared
 blocks (the functions) are too small to hold a pointer: what the
 environment can reach is shared already. -/
 theorem memL_closed (vs : List Val) (hv : ∀ v ∈ vs, ∀ b, ¬ Mem.ValReach memL v b) : Mem.ExposeClosure vs memL memL := by
-  have hs : ∀ b blk, memL.blocks b = some blk → (blk.exposed = true → blk.shared = true) ∧ blk.size ≤ 4 ∧
-      (blk.isObject = true → blk.shared = false) := by
-    intro b blk hb
-    by_cases h0 : b = 0
-    · subst h0; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
-    · by_cases h1 : b = 1
-      · subst h1; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
-      · by_cases h2 : b = 2
-        · subst h2; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
-        · by_cases h3 : b = 3
-          · subst h3; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
-          · simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty, h0, h1, h2, h3] at hb
   refine .done fun b blk hr hb => ?_
   obtain ⟨-, ⟨blk', hb', he⟩ | ⟨v, hv', hr'⟩ | ⟨b', blk', i, hb', -, -, hi, -⟩⟩ := hr
-  · rw [hb] at hb'; cases hb'; exact (hs b _ hb).1 he
+  · rw [hb] at hb'; cases hb'; exact (memL_blocks b _ hb).1 he
   · exact absurd hr' (hv v hv' b)
-  · have := (hs b' blk' hb').2.1; omega
+  · have := (memL_blocks b' blk' hb').2.1; omega
+
+/-- `memL_closed`, with `memL`'s shared view pushed (a pending external
+call's memory). -/
+theorem memL_closed_pushView (vs : List Val) (hv : ∀ v ∈ vs, ∀ b, ¬ Mem.ValReach memL.pushView v b) :
+    Mem.ExposeClosure vs memL.pushView memL.pushView := by
+  refine .done fun b blk hr hb => ?_
+  obtain ⟨-, ⟨blk', hb', he⟩ | ⟨v, hv', hr'⟩ | ⟨b', blk', i, hb', -, -, hi, -⟩⟩ := hr
+  · rw [hb] at hb'; cases hb'; exact (memL_blocks b _ hb).1 he
+  · exact absurd hr' (hv v hv' b)
+  · have := (memL_blocks b' blk' hb').2.1; omega
 
 theorem memL_snap : memL.SnapOK fun _ => none := by
   rintro a b blk base ⟨hb, -, ho, hsh, -⟩
@@ -1333,14 +1424,14 @@ theorem callback_steps :
       Step R [unitLoopK] EnvSpec.any [cinG] (.run loopBody (.jump ⟨0, []⟩) actG0 [] memS) none
         (.run (loopBody.drop 1) (.jump ⟨0, []⟩) a₁ [] memL) ∧
       Step R [unitLoopK] EnvSpec.any [cinG] (.run (loopBody.drop 1) (.jump ⟨0, []⟩) a₁ [] memL) (some callH)
-        (.wait [pendH a₁ []] memL) ∧
-      Step R [unitLoopK] EnvSpec.any [cinG, callH] (.wait [pendH a₁ []] memL) (some cinK)
-        (.run [] (.ret none) actK0 [pendH a₁ [cinK]] memL) ∧
-      Step R [unitLoopK] EnvSpec.any [cinG, callH, cinK] (.run [] (.ret none) actK0 [pendH a₁ [cinK]] memL) (some retK)
-        (.wait [pendH a₁ [cinK, retKRec]] memL.recordRet) ∧
-      Step R [unitLoopK] EnvSpec.any [cinG, callH, cinK, retK] (.wait [pendH a₁ [cinK, retKRec]] memL.recordRet) (some retH)
-        (.run [.free [3]] (.jump ⟨0, []⟩) a₁ [] memL.recordRet) ∧
-      Step R [unitLoopK] EnvSpec.any [cinG, callH, cinK, retK, retH] (.run [.free [3]] (.jump ⟨0, []⟩) a₁ [] memL.recordRet)
+        (.wait [pendH a₁ []] memL.pushView) ∧
+      Step R [unitLoopK] EnvSpec.any [cinG, callH] (.wait [pendH a₁ []] memL.pushView) (some cinK)
+        (.run [] (.ret none) actK0 [pendH a₁ [cinK]] memL.pushView) ∧
+      Step R [unitLoopK] EnvSpec.any [cinG, callH, cinK] (.run [] (.ret none) actK0 [pendH a₁ [cinK]] memL.pushView)
+        (some retK) (.wait [pendH a₁ [cinK, retKRec]] memL.pushView.recordRet) ∧
+      Step R [unitLoopK] EnvSpec.any [cinG, callH, cinK, retK] (.wait [pendH a₁ [cinK, retKRec]] memL.pushView.recordRet)
+        (some retH) (.run [.free [3]] (.jump ⟨0, []⟩) a₁ [] memL.pushView.recordRet.popView) ∧
+      Step R [unitLoopK] EnvSpec.any [cinG, callH, cinK, retK, retH] (.run [.free [3]] (.jump ⟨0, []⟩) a₁ [] memL.pushView.recordRet.popView)
         none (.run [] (.jump ⟨0, []⟩) a₂ [] m₂) ∧
       Step R [unitLoopK] EnvSpec.any [cinG, callH, cinK, retK, retH] (.run [] (.jump ⟨0, []⟩) a₂ [] m₂) none
         (.run loopBody (.jump ⟨0, []⟩) a₃ [] m₂) ∧
@@ -1351,17 +1442,19 @@ theorem callback_steps :
   have hL : SpreadA memL := memS_spread.allocDyn (by decide) _
   refine ⟨_, _, _, _, _, _,
     .callIn (u := 0) (fn := loopG) (m₁ := memS) (m₂ := memS) (vs := []) (σ := fun _ => none) (bs := []) (by trivial)
-      ⟨1, _, "g", rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil .nil rfl (not_meets_empty _),
+      ⟨1, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil .nil rfl (not_meets_empty _),
     .dynAlloc (sz := 4) (d := ⟨3⟩) rfl rfl ⟨_, consistent_spreadA hL⟩,
     .call (.external (p := .blk 0 0) (b := 0) (vs := []) ?_ rfl rfl rfl rfl rfl
       (by intro ds hds d hd; simp [unitLoopK, unitG] at hds; subst hds; simp at hd; subst hd; intro; rfl) .nil rfl
       (memL_closed [] (by simp))),
-    .callIn (u := 0) (fn := kFn) (m₁ := memL) (m₂ := memL) (vs := []) (σ := fun _ => none) (bs := []) (by trivial)
-      ⟨2, _, "k", rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil .nil rfl (not_meets_empty _),
-    .retOut (fun _ _ _ _ _ h => by cases h) rfl .void (memL_closed [.void] (by simp [Mem.ValReach])) memL_snap,
+    .callIn (u := 0) (fn := kFn) (m₁ := memL.pushView) (m₂ := memL.pushView) (vs := []) (σ := fun _ => none) (bs := []) (by trivial)
+      ⟨2, _, "k", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil .nil rfl (not_meets_empty _),
+    .retOut (m₃ := memL.pushView) (fun _ _ _ _ _ h => by cases h) rfl .void (memL_closed_pushView [.void] (by simp [Mem.ValReach]))
+      memL_snap,
     .extRet .nil .void ?_, .free, .jump (blk := loopBlk) ⟨rfl, [], rfl, rfl, rfl⟩,
     .dynAlloc (sz := 4) (d := ⟨3⟩) rfl rfl
-      ⟨_, consistent_spreadA ((hL.recordRet.freeAll _).allocDyn (by decide) _)⟩, ?_⟩
+      ⟨_, consistent_spreadA (((show SpreadA memL.pushView.recordRet.popView from hL.recordRet).freeAll _).allocDyn
+        (by decide) _)⟩, ?_⟩
   · decide
   · simp only [C.RetBreach, C.activeCalls, List.foldl, C.ActiveCall.next, cinG, cinK, callH, retK, List.tail]
     exact not_meets_empty _

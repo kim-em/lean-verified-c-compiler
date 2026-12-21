@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Cfg
+import VerifiedCC.IR.VaEntry
 import VerifiedCCSpec.C.Step
 
 /-!
@@ -324,9 +325,12 @@ structure Act where
   slots : SlotId → Option BlockId
   /-- The slot instances still allocated: the most recently allocated
   scope first, each scope's instances in allocation order, the
-  parameters last (as the C semantics' `Cont.scopes`). -/
+  parameters last (as the C semantics' `Cont.scopes`), a variadic
+  activation's areas after them (`IR.VaEntry`). -/
   live : List BlockId
   temps : Temps
+  /-- A variadic activation's areas and initial offsets (`Lc.Act.va`). -/
+  va : Option C.VaFrame := none
 
 def Act.ctx (gs : List Unit) (a : Act) : Ctx := { sym := resolve gs a.unit, slot := a.slots }
 
@@ -375,12 +379,13 @@ def recordEv : List Frame → Event → List Frame
 
 /-- The response `ev` is allowed, after the trace `log`, by the
 top-level caller's contract when no call is pending, seeing the shared
-view of `m` and the trace projected by `m`'s masks and erased (as
+view of `m`, the view at the last handoff (`C.Mem.lastView`, #699, kept
+as in C and `Lc`) and the trace projected by `m`'s masks and erased (as
 `Lc.ContractOK`:
 the library clauses of the external functions' contracts, which the C
 semantics reads at the calling unit's edition, are not checked). -/
 def ContractOK (E : EnvSpec) (log : List Event) (m : C.Mem) : List Frame → Event → Prop
-  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.sharedView ev.erase
+  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.lastView m.sharedView ev.erase
   | _, _ => True
 
 /-! ### Allocation -/
@@ -453,13 +458,15 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
   asks for identical types), no argument indeterminate (the C
   semantics' explicit restriction), the parameters allocated and
   assigned; the callee starts at its entry block. -/
-  | internal {p vs b blk u sym fn σ m' bs eb} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
+  | internal {p vs b blk u sym fn σ m' bs eb va bva m''} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
       evalList R (a.ctx gs) a.temps args = some vs →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
-      funcIn gs u sym = some fn → fn.sig = sig → (∀ v ∈ vs, ¬ v.Indet) →
-      BindParams fn u (fun _ => none) m fn.params vs σ m' bs → fn.block fn.entry = some eb →
+      funcIn gs u sym = some fn → SigFits fn.va fn.sig sig → (∀ v ∈ vs, ¬ v.Indet) →
+      BindParams fn u (fun _ => none) m fn.params (namedArgs fn.va fn.params.length vs) σ m' bs →
+      VaEntry LeanCFrontend.Target.x86_64_linux a.unit fn.va sig.vaTys (vs.drop fn.params.length) m' bs va bva m'' →
+      fn.block fn.entry = some eb →
       CallStep log a dst f sig args body term stk m none
-        (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term a :: stk) m')
+        (.run eb.body eb.term { Act.start u fn σ bva with va } (.internal dst body term a :: stk) m'')
   /-- A call to a function of the environment: the arguments become ABI
   values at their types (exposing the blocks of pointers), everything
   reachable from them is shared, and the environment has control. As in
@@ -475,14 +482,17 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
       ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
       CallStep log a dst f sig args body term stk m (some (.extCall sym abis w))
-        (.wait (.pending sym abis [] sig.abiRet dst body term a :: stk) m₂)
+        (.wait (.pending sym abis [] sig.abiRet dst body term a :: stk) m₂.pushView)
 
 /-- The function at address `fa` the environment may call: a live
 function block of the units revealed at `fa`, shared with the
-environment (as `C.CallInTarget`). -/
+environment, of a function that is not variadic (as `C.CallInTarget`). -/
 def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (fn : Func) : Prop :=
   ∃ b blk f, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.addr = some fa ∧
-    blk.kind = .function (some u) f ∧ funcIn gs u f = some fn
+    blk.kind = .function (some u) f ∧ funcIn gs u f = some fn ∧ fn.va = none
+
+theorem CallInTarget.va {m : Mem} {fa u : Nat} {fn : Func} (h : CallInTarget gs m fa u fn) : fn.va = none :=
+  let ⟨_, _, _, _, _, _, _, _, _, h⟩ := h; h
 
 /-- The shape rule for a return (`C.RetShape`): with a pending call, its
 result type's (`RetFits`); with none, any result but an `unread` one. -/
@@ -684,7 +694,7 @@ inductive Step : State → Option Event → State → Prop
   | extRet {f args hist rt dst body term a stk m r ops m₁ m₂ v} :
       m.EnvOps (E.area log) ops m₁ → OfAbiRet m₁ rt r m₂ v → ¬ RetBreach log m₁ →
       Step (.wait (.pending f args hist rt dst body term a :: stk) m) (some (.extRet r ops))
-        (.run body term (a.setDst dst v) stk m₂)
+        (.run body term (a.setDst dst v) stk m₂.popView)
   /-- The environment calls a function shared with it, at the top level
   or as a callback during an external call. -/
   | callIn {stk m f args ops lo w u fn m₁ m₂ vs σ m₃ bs eb} : ContractOK E log m₁ stk (.callIn f args ops lo w) →

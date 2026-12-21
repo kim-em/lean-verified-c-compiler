@@ -142,7 +142,7 @@ def base : Mem :=
   { blocks := fun b =>
       if b = 0 then some (blkOf vaListTy 24 8 16) else if b = 1 then some (blkOf .untyped 176 16 128) else
       if b = 2 then some (blkOf .untyped 32 16 512) else if b = 3 then some (blkOf vaListTy 24 8 48) else none,
-    next := 4, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 4, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def sPtr : Ptr := .blk 3 0
 
@@ -1887,7 +1887,7 @@ def fBlk : Block :=
   { size := 1, align := 1, contents := undefs, alive := true, addr := none, exposed := false, born := 0,
     died := none, kind := .function (some 0) "f", owner := .unit, ty := .untyped }
 
-def mF : Mem := { blocks := fun b => if b = 0 then some fBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mF : Mem := { blocks := fun b => if b = 0 then some fBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The blocks below `N` are small, aligned to a divisor of 256 and
 unplaced. -/
@@ -2003,7 +2003,7 @@ theorem call_va_long_double_out :
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []] :=
   ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
-    let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inl fun _ _ _ _ => rfl)⟩
+    let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inr (.inl (by decide)))⟩
 
 /-- **No undefined behaviour at a variadic call outside the domain**
 (the negative of `callUB_notVa`): an expression whose redexes are all
@@ -2198,6 +2198,60 @@ theorem call_va_missing_not_out :
   cases hk
   exact (hv .void (by simp)).2 rfl
 
+/-- **Ordinary trailing arguments are not outside the domain**
+(`VaCallOut`): `f(1, 5, 2.0, &x)` passes an `int`, a `double` and a
+pointer, each with a class and a chunk (`vaClass`, `chunkOf`), to `int
+f(int n, ...)`, whose named parameter has its registers (`vaFixed`), on
+System V's `va_list`; the clause names types only, so it does not hold
+whatever the values. -/
+theorem call_va_scalars_not_out :
+    ¬ VaCallOut LV 0 mF #[exI (.intConst 1), exI (.intConst 5), .mk (.intConst 0) dblTy .rvalue default,
+        .mk (.intConst 0) (.mk (.pointer intTy) {} none) .rvalue default] fV
+      [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) [], .val (.f64 0x4000000000000000) [],
+        .val (.ptr (.blk 0 0)) []] := by
+  rintro ⟨_, vs, _, _, _, _, _, d, body, hk, -, hn, hb, -, -, hkd, hd, -, -, -, -, hor⟩
+  cases hk
+  simp [mF, Mem.norm] at hn hb
+  obtain ⟨rfl, rfl⟩ := hb
+  simp [fBlk] at hkd
+  obtain ⟨rfl, rfl⟩ := hkd
+  have hf : LV.funDefIn 0 "f" = some (fdV, bodyV) := rfl
+  rw [hf] at hd
+  cases hd
+  rcases hor with ⟨c, hc⟩ | hl | ht | hv
+  · cases hc
+  · cases hl
+  · revert ht; decide
+  · exact hv rfl
+
+/-- **A trailing value that does not encode at its type's chunk is not
+outside the domain** (`VaCallOut`, decision 72, #1170): `f(1, 5)` whose
+trailing `int` argument holds a `double`'s value (`.f64`, a state no
+well-typed program reaches) has no layout (`Mem.encode` fails), but the
+clause names types only, so the call is `Step.callUB`, not out of the
+domain. -/
+theorem call_va_value_mismatch_not_out :
+    ¬ VaCallOut LV 0 mF #[exI (.intConst 1), exI (.intConst 5)] fV
+      [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []] := by
+  rintro ⟨_, vs, _, _, _, _, _, d, body, hk, -, hn, hb, -, -, hkd, hd, -, -, -, -, hor⟩
+  cases hk
+  simp [mF, Mem.norm] at hn hb
+  obtain ⟨rfl, rfl⟩ := hb
+  simp [fBlk] at hkd
+  obtain ⟨rfl, rfl⟩ := hkd
+  have hf : LV.funDefIn 0 "f" = some (fdV, bodyV) := rfl
+  rw [hf] at hd
+  cases hd
+  rcases hor with ⟨c, hc⟩ | hl | ht | hv
+  · cases hc
+  · cases hl
+  · revert ht; decide
+  · exact hv rfl
+
+/-- The layout of that call does fail: the trailing `int` holds no
+integer (`Mem.encode` of `.f64` at an `int`'s chunk). -/
+example : vaLayout LV.target 8 48 0 (vaArgsOf 0 [.int .int] [.f64 0x4000000000000000]) = none := by decide
+
 /-! ### The target
 
 The rules lay out System V's `va_list`, so they apply only on a target
@@ -2272,7 +2326,7 @@ theorem call_va_nullptr_out :
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 0) []] :=
   ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
-    let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inl fun _ _ _ _ => rfl)⟩
+    let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inr (.inl (by decide)))⟩
 
 
 /-! ### `va_arg` of a pointer to a variable length array
@@ -2800,5 +2854,54 @@ theorem va_arg_double_of_long_ovf_no_step (r' : RExpr) (m' : Mem) :
     rw [hsl] at hs
     cases hs
     exact not_ok_long_double v hok
+
+/-! ### The environment reads the overflow area (varargs-defs, PR 1a)
+
+The compiled code keeps a variadic activation's overflow area `O` where
+the psABI puts the stack arguments: in the caller's frame, at the
+caller's stack pointer of the call (docs/C-SEMANTICS.md, *Variadic
+functions*; the flat bridge's `TA(O)`). The C semantics judges the
+environment's accesses by sharing alone (`Mem.SharedAt`, `Mem.ReadOK`),
+never by whose frame a block is in, so passing `ap` to `vsprintf` lets
+the library read the stack arguments as the psABI says. -/
+
+/-- `mVa` once `ap` has been passed to an external function: the call's
+sharing closure has shared `ap`, both areas and the string `s` that a
+register slot points to (`va_list_shares_areas`), here all four
+blocks. -/
+def mVaShared : Mem :=
+  { mVa with blocks := fun b => (mVa.blocks b).map fun blk => { blk with shared := true } }
+
+theorem mVaShared_closed : Mem.ExposeClosure [] mVaShared mVaShared :=
+  .done fun b blk _ hb => by
+    simp only [mVaShared, Option.map_eq_some_iff] at hb
+    obtain ⟨_, _, rfl⟩ := hb
+    rfl
+
+/-- **The environment's read of a stack argument of a variadic call is
+permitted, and is no contract violation**: during the pending call of
+`vsprintf` that `ap` was passed to (`Frame.pending`), the library reads
+the first byte of the overflow area `O` (block 2, at 512), the `int` 11
+the caller passed on the stack (`install_bytes`), and gets 11
+(`Mem.EnvOps`). Neither memory arm of `EnvViolation` applies (no
+`EnvBadOps`), and with no contract (`EnvSpec.any`) neither does any
+other: the event is not an environment violation, wherever the compiled
+code keeps `O`. -/
+theorem env_reads_overflow_area (log : List Event) (args : List AbiVal) (ret : QualType) (e : RExpr)
+    (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) :
+    Mem.EnvOps (EnvSpec.any.area log) mVaShared [.read 512 11] mVaShared ∧
+      ¬ EnvViolation L EnvSpec.any log (.pending "vsprintf" args [] ret e c k a :: stk) mVaShared
+        (.envStep [.read 512 11]) := by
+  have hsh : Mem.SharedAt mVaShared 512 2 _ 512 := ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩
+  have hok : Mem.ReadOK mVaShared 512 11 mVaShared :=
+    ⟨2, _, 512, mVaShared, hsh, noFrags _ _ (by decide), .inl (by decide), mVaShared_closed⟩
+  have hops : ∀ A, Mem.EnvOps A mVaShared [.read 512 11] mVaShared := fun _ => .read hok .nil
+  refine ⟨hops _, ?_⟩
+  rintro (hb | ⟨m₁, -, hnp | hc⟩)
+  · cases hb with
+    | readBad h => exact h _ _ _ hsh
+    | read _ h => cases h
+  · exact hnp _ _ _ _ _ _ _ _ _ rfl
+  · exact hc trivial
 
 end VerifiedCC.C.SemTestsVarargs

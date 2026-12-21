@@ -963,7 +963,7 @@ def copyF : Cfg.Func :=
       (0, { params := [],
             body := [.op (.load pt (.slot 0) 8 .plain), .op (.load (⟨8⟩ : Temp .ptr) (.slot 1) 8 .plain),
               .op (.set (ti 2) (.bin .add (.temp (ti 0)) (.const 2))),
-              .op (.copy (.temp pt) (.temp ⟨8⟩) 13), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
+              .op (.copy (.temp pt) (.temp ⟨8⟩) 13 []), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
             term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
 
 #guard (scratchDefs (selFunc [] copyF)).length = 8
@@ -983,6 +983,25 @@ open Lean in
     let code := toString (format d)
     unless has code impl && !has code spec do
       throwError "the compiled {caller} does not call {impl}only:\n{code}"
+
+/-- A structure assignment's copy with padding offsets 1 and 12: after
+the pieces, byte stores of 0 at those offsets from the register that
+holds the destination (the last piece's base), and no further scratch;
+the destination temporary stays live past it. -/
+def copyPadF : Cfg.Func :=
+  { copyF with
+    blocks := [
+      (0, { params := [],
+            body := [.op (.load pt (.slot 0) 8 .plain), .op (.load (⟨8⟩ : Temp .ptr) (.slot 1) 8 .plain),
+              .op (.copy (.temp pt) (.temp ⟨8⟩) 13 [1, 12]), .op (.load (ti 1) (.temp pt) 4 .plain)],
+            term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
+
+#guard (scratchDefs (selFunc [] copyPadF)).Nodup
+#guard (scratchDefs (selFunc [] copyPadF)).length = (scratchDefs (selFunc [] copyF)).length - 2
+#guard match (selInstr [] (.copy (.temp pt) (.temp ⟨8⟩) 13 [1, 12]) 0).1.reverse with
+  | .store .b8 a2 (.imm 0) :: .store .b8 a1 (.imm 0) :: .store .b8 a0 (.reg _) :: _ =>
+    a2.disp == 12 && a1.disp == 1 && a2.base == a0.base && a1.base == a0.base && a2.index.isNone && a1.index.isNone
+  | _ => false
 
 /-- The new entry block's label is above all of `allF`'s. -/
 theorem all_entry : (selFunc [] allF).entry = 4 := by decide +kernel

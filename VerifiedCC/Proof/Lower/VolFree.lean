@@ -115,7 +115,7 @@ theorem noVolTy_good {cs : Array Composite} {t : QualType} (h : Good cs t) : TyN
 
 open Frontend Frontend.Slice
 open SliceCheck (rej_append isEmpty_append reject_ne foldl_empty foldl_empty' check_functionAt
-  checkFunction_factsAt)
+  checkFunction_paramsAt)
 
 /-- An object type `checkObjTy` admits, at either flag, whose structures
 and unions `checkCompObj` admits, is `Good`. -/
@@ -137,6 +137,9 @@ theorem good_of_checks {fl : Bool} {cs : Array Composite} {loc loc' : SrcPos} {w
       · simp [reject_ne] at h2
     | none =>
       rw [hco] at h1
+      simp only at h1
+      split at h1
+      · simp [reject_ne] at h1
       cases fl with
       | false => simp [reject_ne] at h1
       | true =>
@@ -318,7 +321,7 @@ theorem check_compsAt {fl : Bool} {p : Program} (h : InSliceAt fl p) :
     (checkComps p (fun s => (defsOf fl p).refs.toList.contains s) fl).rejections.isEmpty = true := by
   unfold InSliceAt checkAt at h
   simp only [isEmpty_append] at h
-  exact h.1.1.2
+  exact h.1.1.1.2
 
 /-- `WellTyped.global_checked` at the flag `fl`: an object the unit
 defines, or declares and uses, passes `checkGlobal` and `compGlobal`. -/
@@ -345,8 +348,11 @@ theorem global_checkedAt {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : Glo
       rw [ite_eq_left_of_eq_true _ _ (eq_true (by simp [hdecl, hm]))] at this
       exact this
     · unfold defsOf at hd
-      rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hd
-      have hgs := hd.1.1
+      rw [rej_append, isEmpty_append] at hd
+      have hd := hd.1
+      unfold defs₀Of at hd
+      rw [rej_append, isEmpty_append] at hd
+      have hgs := hd.1
       have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal g fl).rejections)
         (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
       simpa [hdecl] using this
@@ -382,7 +388,7 @@ theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : Funct
     (hd : d ∈ P.functions.toList) (hb : d.body = some b) :
     ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, Good P.composites v.type := by
   have hcf := check_functionAt hc hd (by simp [hb])
-  have hps := (checkFunction_factsAt hb hcf).2
+  have hps := checkFunction_paramsAt hb hcf
   have hls : ∀ v ∈ b.locals.toList, (checkLocal d.name v fl).rejections.isEmpty = true := by
     simp only [checkFunction, hb, rej_append, isEmpty_append] at hcf
     obtain ⟨-, ⟨⟨⟨⟨-, -⟩, hls⟩, -⟩, -⟩⟩ := hcf

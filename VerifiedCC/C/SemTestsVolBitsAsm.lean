@@ -30,7 +30,7 @@ def xDecl (t : QualType) : DeclTy :=
 /-- `x` (block 0, at 16) of the declared type `t`. -/
 def xMem (t : QualType) : Mem :=
   { blocks := fun b => if b = 0 then some (SemTestsAsm.blkAt 16 (SemTestsAsm.intBytes 7) (ty := xDecl t)) else none,
-    next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem x_resolve (t : QualType) : (xMem t).Resolve (.blk 0 0) 4 4 0 0 :=
   .blk rfl rfl rfl (Nat.le_refl _) (SemTestsAsm.aligned rfl rfl (by decide))

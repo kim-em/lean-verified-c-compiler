@@ -47,7 +47,7 @@ theorem step_wait (hok : ∀ U ∈ us, OkD U) {stk : List Cfg.Frame} {stk' : Lis
       | pending hck hds hk hLR hax hsuf => exact Goal.step (rel_resume hck hds hk hLR hax hsuf hs') (.extRet h2 h3 h4)
   | @callIn _ _ f args ops lo top u fn m₁ m₂ vs σ m₃ bs eb h1 h2 h3 h4 h5 h6 h7 =>
     obtain ⟨lf, rfl, h2'⟩ := callInTarget_iff.1 h2
-    obtain ⟨b, blk, f', h2a, h2b, h2c, h2d, h2e, hfi⟩ := h2'
+    obtain ⟨b, blk, f', h2a, h2b, h2c, h2d, h2e, hfi, hva⟩ := h2'
     have hlf := check_of_funcIn (fun U hU => (hok U hU).1) hfi
     have hdl := dynScoped_of_funcIn hok hfi
     obtain ⟨-, -, hentry, hbuilt⟩ := lineariseFunc_spec hlf
@@ -64,7 +64,7 @@ theorem step_wait (hok : ∀ U ∈ us, OkD U) {stk : List Cfg.Frame} {stk' : Lis
     have hc : cact { Lc.Act.start u lf with slots := σ } bs = Cfg.Act.start u (lineariseFunc lf) σ bs := by
       simp [cact, Cfg.Act.start, Lc.Act.start]
     rw [hc] at hr
-    exact Goal.step hr (.callIn ((contractOK_iff hs).1 h1) ⟨b, blk, f', h2a, h2b, h2c, h2d, h2e, hfi⟩ h3 h4
+    exact Goal.step hr (.callIn ((contractOK_iff hs).1 h1) ⟨b, blk, f', h2a, h2b, h2c, h2d, h2e, hfi, hva⟩ h3 h4
       hbp h7)
   | callInUB h1 h2 h3 h4 h5 h6 =>
     obtain ⟨lf, rfl, h2'⟩ := callInTarget_iff.1 h2
@@ -96,7 +96,7 @@ theorem wait_back (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
       | pending => exact ⟨_, .extRet h2 h3 h4⟩
   | callIn h1 h2 h3 h4 h5 h6 =>
     have h2' := h2
-    obtain ⟨b, blk, f', -, -, -, -, -, hfi⟩ := h2'
+    obtain ⟨b, blk, f', -, -, -, -, -, hfi, -⟩ := h2'
     obtain ⟨-, -, hentry, -⟩ := lineariseFunc_spec (check_of_funcIn hok hfi)
     exact ⟨_, .callIn ((contractOK_iff hs).2 h1) (callInTarget_iff.2 ⟨_, rfl, h2⟩) h3 h4 (bindParams_iff.2 h5) hentry h6⟩
   | callInUB h1 h2 h3 h4 h5 h6 =>

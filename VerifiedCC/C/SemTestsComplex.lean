@@ -1432,7 +1432,7 @@ theorem union_cplx_members_defined :
 start of block 1) whose choice is not made yet. -/
 def ambMem : Mem :=
   { blocks := fun b => if b = 0 ∨ b = 1 then some (blk0 (fixTy cdTy) 16 8 (.object true) .unit none false) else none,
-    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `__real__ *p` with `p` ambiguous commits it to the object after it,
 the only one that holds a whole `double _Complex` from `p`: later
@@ -2557,7 +2557,7 @@ def actC : Act := Act.start 0 cidFd cidBody
 
 def mF : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "cid") .unit none false) else none,
-    next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def callC : ExprNode :=
   .call (ex (.var (.global "cid")) (.mk (.function cdFnTy) {} none)) #[ex (.var (.local "w")) cdTy] cdFnTy false
@@ -2679,7 +2679,7 @@ theorem cplx_va_arg_out :
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.c64 one64 two64) []] :=
   ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
-    let ⟨a', bs, h⟩ := bind_n; ⟨a', SemTestsVarargs.mN, bs, h⟩, .inr (.inl fun _ _ _ _ => rfl)⟩
+    let ⟨a', bs, h⟩ := bind_n; ⟨a', SemTestsVarargs.mN, bs, h⟩, .inr (.inr (.inl (by decide)))⟩
 
 end VaCplx
 

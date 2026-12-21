@@ -127,9 +127,10 @@ class Config:
         return [o]
 
     def lexical_allow(self):
-        """The lexical fallback checks the first slice, as the real check
-        does: an opt-in future-slice feature (fnptr) is generated but never
-        allowed into it; the integer types (ints), the byte swaps and
+        """The lexical fallback checks the first slice: an opt-in feature
+        (fnptr) is generated but never allowed into it, though the real
+        intake admits local function pointers since fn-ptr F3a (not a
+        function-pointer parameter, which waits for F3b); the integer types (ints), the byte swaps and
         bit counts (bits), __builtin_memcpy (memcpy), the qualifiers
         const and restrict (const), void * (voidptr) and char and
         unsigned char arrays initialised from string literals, with
@@ -448,51 +449,9 @@ def crash_in(text):
 # the column (gcc's -fno-show-column, which --cc may pass); never a
 # warning's text, nor a source excerpt (tool_lines).
 CUT_DIAG = re.compile(r"^" + TOOL_HEADER + FIRST_LOC + r"(fatal )?error: ")
-# lean-cc's refusal, as `-c` only prints it, of a hidden library name
-# (Driver/CUnit.lean's hiddenLibraryRefusal, for the input PATH and the
-# name N): `lean-cc: PATH: N` HIDDEN_LIB_BEFORE `outside the verified
-# subset` HIDDEN_LIB_AFTER ` [driver.hidden-library]` (harness_test.py
-# checks the texts against the driver's).
-HIDDEN_LIB_BEFORE = " would be hidden (by -fvisibility=hidden or a visibility attribute), which is "
-HIDDEN_LIB_AFTER = (
-    ": it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins "
-    "call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set "
-    "that contains the names GCC may emit calls of on its own (memset, say), whose undefined symbol GCC 11 makes "
-    "default, so the linked visibility would depend on GCC's code (issue #245, docs/COMPLETENESS.md); rename it, "
-    "or make its effective visibility default: replace an explicit visibility(\"hidden\") with "
-    "visibility(\"default\"), and under -fvisibility=hidden give a definition without an attribute "
-    "visibility(\"default\")")
-
-
-# The frontend's refusal (Driver/Frontend.lean, hiddenCallTarget) of an
-# explicit visibility("hidden") on such a name: `lean-cc: PATH: `
-# FE_HIDDEN_BEFORE `N is outside the verified subset` FE_HIDDEN_AFTER
-# ` [driver.hidden-library]`.
-FE_HIDDEN_BEFORE = 'the visibility("hidden") of '
-FE_HIDDEN_AFTER = (
-    ": it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins "
-    "call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set "
-    "that contains the names GCC may emit calls of on its own (it can lower a loop to a call of memset or memcpy and "
-    "discard a call the source writes, and it calls libgcc's helpers), and GCC 11 gives the undefined symbol of such "
-    "a call default visibility whatever the declaration's attribute, so the object's visibility of such a name could "
-    "depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute or replace it with "
-    "visibility(\"default\") (under -fvisibility=hidden, a definition without an attribute is hidden too: give it "
-    "visibility(\"default\"))")
-
-
-def hidden_lib_refusal(line, src):
-    """Is LINE, in full, lean-cc's hidden-library refusal of SRC (the
-    object's, CUnit's, or the frontend's of an explicit attribute)?"""
-    head = f"lean-cc: {src}: "
-    ident = r"[A-Za-z_][A-Za-z0-9_]*"
-    tail = HIDDEN_LIB_BEFORE + "outside the verified subset" + HIDDEN_LIB_AFTER + " [driver.hidden-library]"
-    fe_tail = " is outside the verified subset" + FE_HIDDEN_AFTER + " [driver.hidden-library]"
-    if not (src and line.startswith(head)):
-        return False
-    if line.endswith(tail) and re.fullmatch(ident, line[len(head):-len(tail)]):
-        return True
-    return (line.startswith(head + FE_HIDDEN_BEFORE) and line.endswith(fe_tail)
-            and re.fullmatch(ident, line[len(head) + len(FE_HIDDEN_BEFORE):-len(fe_tail)]) is not None)
+# lean-cc's hidden-library refusals (harness.hidden_lib_refusal).
+HIDDEN_LIB_BEFORE, HIDDEN_LIB_AFTER = harness.HIDDEN_LIB_BEFORE, harness.HIDDEN_LIB_AFTER
+FE_HIDDEN_BEFORE, FE_HIDDEN_AFTER = harness.FE_HIDDEN_BEFORE, harness.FE_HIDDEN_AFTER
 
 
 def compile_refusal(st, text, src):
@@ -503,18 +462,12 @@ def compile_refusal(st, text, src):
     lines = [l for l in text.split("\n") if l.strip()]
     if lines and harness.DRIVER_REFUSED.match(lines[-1]):
         lines = lines[:-1]
-    if len(lines) >= 4 and VERBOSE_BANNER.match(lines[0]) and lines[1:3] == VERBOSE_NEXT:
-        # (-v's banner, with the host's version line, and its steps.)
-        lines = [l for l in lines[4:] if not VERBOSE_STEP.match(l)]
+    # (-v's banner, with the host's version line, and its steps.)
+    lines = harness.strip_verbose(lines)
     return (st == 1 and bool(lines) and nonfatal_only(lines[:-1])
-            and (bool(harness.subset_reason(lines[-1], src)) or hidden_lib_refusal(lines[-1], src)))
+            and bool(harness.subset_reason(lines[-1], src)))
 
 
-# lean-cc -v's preamble (Driver/Build.lean's verboseBanner) and its
-# steps (showStep, a space and the command).
-VERBOSE_BANNER = re.compile(r"^lean-cc version \S+ \(lean-verified-c-compiler\)$")
-VERBOSE_NEXT = ["Target: x86_64-pc-linux-gnu", "Host toolchain (preprocessing, assembly and linking):"]
-VERBOSE_STEP = re.compile(r"^ \S")
 UNLOCATED_NONFATAL = re.compile(r"^lean-cfront: (warning|note): ")
 ID_END = re.compile(r" \[[a-z0-9.-]+\]$")
 
@@ -995,7 +948,7 @@ def resolve_slice(a, scratch):
     argv = harness.slice_argv(a.slice_check)
     st, why = harness.probe_slice(argv, scratch)
     if st == "ready":
-        print(f"difftest: slice check: {' '.join(argv)} -fsyntax-only")
+        print(f"difftest: slice check: {' '.join(argv)} -fsyntax-only FILE {' '.join(harness.CODE_MODEL_CC)}")
         return argv
     if a.slice == "on" or st == "broken" and (a.slice_check or os.environ.get("SLICE_CHECK")):
         print(f"difftest: --slice on, but the slice check is {st}: {why}", file=sys.stderr)

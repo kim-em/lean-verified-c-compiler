@@ -52,13 +52,13 @@ elab "apply_case_ctor " ns:ident : tactic => do
 section
 
 variable {L : Linked} {c : String → Contract} {a : AsmInfo → AsmContract} {i : Nat → Prop}
-  {tl tl' : List Event → SharedView → Event → Prop}
+  {tl tl' : List Event → SharedView → SharedView → Event → Prop}
 
 /-- The environment with the external functions' contracts `c`, the
 `asm` blocks' contracts `a`, the image area `i` and the top-level
 caller's contract `tl`. -/
 abbrev envWith (c : String → Contract) (a : AsmInfo → AsmContract) (i : Nat → Prop)
-    (tl : List Event → SharedView → Event → Prop) : EnvSpec :=
+    (tl : List Event → SharedView → SharedView → Event → Prop) : EnvSpec :=
   { contract := c, asm := a, imageArea := i, topLevel := tl }
 
 /-- `CallStep` does not read the top-level caller's contract. -/
@@ -77,11 +77,11 @@ theorem contractOK_tl_of_ne {log : List Event} {m : Mem} {stk : List Frame} {ev 
 /-- `ContractOK` carries from the stricter top-level caller's contract
 `tl'` to the more permissive `tl` (`ht`); at a nonempty stack the two
 are the same check. -/
-theorem contractOK_of_tl (ht : ∀ log V ev, tl' log V ev → tl log V ev) {log : List Event} {m : Mem}
+theorem contractOK_of_tl (ht : ∀ log V₀ V ev, tl' log V₀ V ev → tl log V₀ V ev) {log : List Event} {m : Mem}
     {stk : List Frame} {ev : Event} (h : ContractOK L (envWith c a i tl') log m stk ev) :
     ContractOK L (envWith c a i tl) log m stk ev := by
   match stk with
-  | [] => exact ht _ _ _ h
+  | [] => exact ht _ _ _ _ h
   | f :: _ => cases f <;> exact h
 
 /-- At a nonempty stack, `EnvViolation` does not read the top-level
@@ -92,7 +92,7 @@ theorem envViolation_tl_of_ne {log : List Event} {stk : List Frame} {m : Mem} {e
   | f :: _, _ => cases f <;> exact h
 
 /-- **A step in `E'` is a step in `E`, or a violation in `E'`.** -/
-theorem step_of_tl (ht : ∀ log V ev, tl' log V ev → tl log V ev) {log : List Event} {s : State}
+theorem step_of_tl (ht : ∀ log V₀ V ev, tl' log V₀ V ev → tl log V₀ V ev) {log : List Event} {s : State}
     {l : Option Event} {s' : State} (h : Step L (envWith c a i tl') log s l s') :
     Step L (envWith c a i tl) log s l s' ∨ s' = .envWrong := by
   cases h
@@ -126,7 +126,7 @@ theorem no_step_envWrong {E : EnvSpec} {log : List Event} {l : Option Event} {s'
 
 /-- **An execution in `E'` that does not end in `.envWrong` is one in
 `E`.** -/
-theorem star_of_tl (ht : ∀ log V ev, tl' log V ev → tl log V ev) {x y : State × List Event} {t : List Event}
+theorem star_of_tl (ht : ∀ log V₀ V ev, tl' log V₀ V ev → tl log V₀ V ev) {x y : State × List Event} {t : List Event}
     (h : Star (openLTS L (envWith c a i tl')) x t y) (hy : y.1 ≠ .envWrong) :
     Star (openLTS L (envWith c a i tl)) x t y := by
   induction h with
@@ -145,7 +145,7 @@ theorem star_of_tl (ht : ∀ log V ev, tl' log V ev → tl log V ev) {x y : Stat
 
 /-- **An infinite execution in `E'` is one in `E`**, with the same states
 and labels: none reaches `.envWrong`, which has no step. -/
-def InfExec.ofTl (ht : ∀ log V ev, tl' log V ev → tl log V ev) {x₀ : State × List Event}
+def InfExec.ofTl (ht : ∀ log V₀ V ev, tl' log V₀ V ev → tl log V₀ V ev) {x₀ : State × List Event}
     (x : InfExec (openLTS L (envWith c a i tl')) x₀) : InfExec (openLTS L (envWith c a i tl)) x₀ where
   st := x.st
   lbl := x.lbl
@@ -192,7 +192,7 @@ spec`. -/
 theorem _root_.VerifiedCC.C.CImplementsFrom.topLevel_mono {L : Linked} {E E' : EnvSpec} {Inv : Mem → Prop}
     {sym : Sym} {spec : CallSpec} (h : CImplementsFrom L E Inv sym spec) (hc : E'.contract = E.contract)
     (ha : E'.asm = E.asm) (hi : E'.imageArea = E.imageArea)
-    (ht : ∀ log V ev, E'.topLevel log V ev → E.topLevel log V ev) : CImplementsFrom L E' Inv sym spec := by
+    (ht : ∀ log V₀ V ev, E'.topLevel log V₀ V ev → E.topLevel log V₀ V ev) : CImplementsFrom L E' Inv sym spec := by
   obtain ⟨c, a, i, tl⟩ := E
   obtain ⟨c', a', i', tl'⟩ := E'
   simp only at hc ha hi ht

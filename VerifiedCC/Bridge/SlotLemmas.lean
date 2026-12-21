@@ -317,6 +317,18 @@ theorem copyBytes_isSome {R W : Nat → Bool} {d s : BitVec 64} {n : Nat} {f f' 
   obtain ⟨f₁, h₁, h₂⟩ := h
   exact copyPieces_isSome _ _ h₂ (copyPieces_isSome _ _ h₁ hx)
 
+theorem zeroBytes_isSome {R W : Nat → Bool} {d : BitVec 64} :
+    ∀ {pad : List Nat} {f f' : FMem}, zeroBytes R W d pad f = some f' →
+      ∀ {x : Nat}, (f x).isSome → (f' x).isSome
+  | [], _, _, h, _, hx => by cases h; exact hx
+  | _ :: _, _, _, h, _, hx => by
+    simp only [zeroBytes, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨f₁, hst, h⟩ := h
+    unfold storeBytes at hst
+    split at hst
+    · cases hst
+    · exact zeroBytes_isSome h (writeBytes_isSome hst hx)
+
 theorem StackMapped.instr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f' : FMem} {i : Instr}
     {temps : FTemps} (hm : StackMapped FL f) (h : a.instr FL R W f i = some (temps, f')) : StackMapped FL f' := by
   intro x h1 h2
@@ -342,8 +354,8 @@ theorem StackMapped.instr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f
   case copy =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨_, -, _, -, f₁, hc, -, rfl⟩ := h
-    exact copyBytes_isSome hc hx
+    obtain ⟨_, -, _, -, f₁, hc, f₂, hz, -, rfl⟩ := h
+    exact zeroBytes_isSome hz (copyBytes_isSome hc hx)
   all_goals
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h

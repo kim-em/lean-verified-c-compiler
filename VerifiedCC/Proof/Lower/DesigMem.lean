@@ -207,6 +207,17 @@ theorem setAt (m : C.Mem) (b : C.BlockId) (off : Nat) (bs : List C.AByte) : TyKe
   · next blk hb => exact setBytes hb _ _
   · exact refl _
 
+/-- Installing a variadic layout (`Mem.vaInstall`) writes contents only. -/
+theorem vaInstall (R O : C.BlockId) (lay : List C.VaSlot) : ∀ m : C.Mem, TyKeep m (m.vaInstall R O lay) := by
+  induction lay with
+  | nil => exact refl
+  | cons x r ih =>
+    intro m
+    obtain ⟨pl, bs, arg, gp, fp, ovf⟩ := x
+    cases pl with
+    | reg off => exact ((setAt m R off bs).trans (of_blocks rfl)).trans (ih _)
+    | ovf off => exact ((setAt m O off bs).trans (of_blocks rfl)).trans (ih _)
+
 theorem conv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : C.Mem} {k s d v v'}
     (h : Conv T P m k s d v m' v') : TyKeep m m' := by
   cases h <;> first | exact refl _ | exact of_blocks rfl | (rename_i h; exact ptrToInt h)
@@ -520,30 +531,30 @@ theorem allocLocals_grow {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {xs bs} (h
 volatile bit. -/
 theorem bindParams_grow {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {ps : List Param} {vs bs}
     (h : BindParams L a m ps vs a' m' bs) (hv : ∀ p ∈ ps, TyNoVol (L.comps a.unit) p.var.type) (hw : MInv m) :
-    TyGrow m m' ∧ NVBack m m' ∧ LocalNoVolAt m' bs := by
+    TyGrow m m' ∧ NVBack m m' ∧ LocalNoVolAt m' bs ∧ MInv m' := by
   induction h with
-  | nil => exact ⟨.refl _, .refl _, fun _ h => by cases h⟩
+  | nil => exact ⟨.refl _, .refl _, (fun _ h => by cases h), hw⟩
   | @cons a m p ps v vs n c al m₂ a' m' bs _ _ hc hin _ ih
   | @consFlt a m p ps v vs n c al m₂ a' m' bs _ _ _ _ _ _ _ hc _ _ _ _ _ _ hin _ ih =>
     have hw₁ := (alloc_pres hc hw).1
     have hk := TyKeep.initialise hin
-    obtain ⟨h₁, h₂, h₃⟩ := ih (fun p hp' => hv p (by simp [hp'])) (initialise_pres hin hw₁).1
+    obtain ⟨h₁, h₂, h₃, h₄⟩ := ih (fun p hp' => hv p (by simp [hp'])) (initialise_pres hin hw₁).1
     have hn : IR.NoVolTy (L.declTy a.unit p.var.type) := hv p (by simp) _ _ _
     exact ⟨((tyGrow_alloc hw _ _ _ _ _ _).trans hk.grow).trans h₁,
       ((nvBack_alloc _ _ _ _ hn).trans hk.nvBack).trans h₂, fun b hb => by
       rcases List.mem_cons.1 hb with rfl | hb
       · exact ((localNoVol_alloc _ _ _ _ hn).back hk.nvBack).back h₂
-      · exact h₃ b hb⟩
+      · exact h₃ b hb, h₄⟩
   | @consAgg a m p ps c bs ws vs n m₂ a' m' bs' _ _ _ _ hc _ hin _ ih =>
     have hw₁ := (alloc_pres hc hw).1
     have hk := TyKeep.initAgg hin
-    obtain ⟨h₁, h₂, h₃⟩ := ih (fun p hp' => hv p (by simp [hp'])) (initAgg_pres hin hw₁).1
+    obtain ⟨h₁, h₂, h₃, h₄⟩ := ih (fun p hp' => hv p (by simp [hp'])) (initAgg_pres hin hw₁).1
     have hn : IR.NoVolTy (L.declTy a.unit p.var.type) := hv p (by simp) _ _ _
     exact ⟨((tyGrow_alloc hw _ _ _ _ _ _).trans hk.grow).trans h₁,
       ((nvBack_alloc _ _ _ _ hn).trans hk.nvBack).trans h₂, fun b hb => by
       rcases List.mem_cons.1 hb with rfl | hb
       · exact ((localNoVol_alloc _ _ _ _ hn).back hk.nvBack).back h₂
-      · exact h₃ b hb⟩
+      · exact h₃ b hb, h₄⟩
 
 theorem allocLocals_act {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs) :
     a'.body = a.body ∧ a'.unit = a.unit := by

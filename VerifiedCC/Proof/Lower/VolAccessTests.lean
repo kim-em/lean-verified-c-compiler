@@ -372,17 +372,39 @@ def aCopy (d s : Ptr) (rp : List ConvKind := []) : RExpr :=
     [.loc d [], .op (.conv .lvalue aLv false false rp) aTy [.loc s []]]
 
 /-- The lowered copy of 8 bytes from temporary 2's `q` into temporary
-1's `p`, one of them block 0's, is stuck. -/
-theorem lc_aCopy_stuck {p q : Ptr} (hpq : p = .blk 1 0 ∧ q = .blk 0 0 ∨ p = .blk 0 0 ∧ q = .blk 1 0) :
-    ¬ ∃ ρ' m', InstrStep G (ρpq p q) (.copy (.temp ⟨1⟩) (.temp ⟨2⟩) 8) aMem ρ' m' := by
+1's `p`, one of them block 0's, is stuck, whatever its padding offsets. -/
+theorem lc_aCopy_stuck {p q : Ptr} {pad : List Nat} (hpq : p = .blk 1 0 ∧ q = .blk 0 0 ∨ p = .blk 0 0 ∧ q = .blk 1 0) :
+    ¬ ∃ ρ' m', InstrStep G (ρpq p q) (.copy (.temp ⟨1⟩) (.temp ⟨2⟩) 8 pad) aMem ρ' m' := by
   rintro ⟨_, _, h⟩
   cases h with
-  | copy _ hd hs hRd hRs _ _ _ _ hnd hns =>
+  | copy _ _ hd hs hRd hRs _ _ _ _ hnd hns =>
     rcases hpq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · have hq : (Expr.temp (t := .ptr) ⟨2⟩).eval G (ρpq (.blk 1 0) (.blk 0 0)) = some (.ptr (.blk 0 0)) := by decide
       rw [hq] at hs; cases hs; cases hRs; exact aMem_hit0 hns
     · have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval G (ρpq (.blk 0 0) (.blk 1 0)) = some (.ptr (.blk 0 0)) := by decide
       rw [hq] at hd; cases hd; cases hRd; exact aMem_hit0 hnd
+
+/-- A lowering context of `SemTestsStructAbi.P`, for `copy_aggLocs`'s
+padding offsets. -/
+def aX : ECtx := { T := La.target, P := SemTestsStructAbi.P, slotOf := fun _ => none }
+
+/-- `struct a` has no byte `padB` takes for padding. -/
+theorem a_padB (o : Nat) : Compile.padB La.target cs2 (cs2.size + 1) (.composite 7) o = false := by
+  have hd' : cs2[7]? = some aComp := rfl
+  have hl : layoutSize La.target cs2 SemTests.intTy.ty = some 4 := rfl
+  have hp : ∀ f o, Compile.padB La.target cs2 f SemTests.intTy.ty o = false := fun f o => by
+    unfold Compile.padB; rfl
+  rw [Compile.padB, hd']
+  simp [aComp, Compile.memberCoversB, hl, hp]
+  intro h₁ h₂; exact ⟨h₂, of_decide_eq_true h₁⟩
+
+/-- The lowered copy of `struct a` zeroes no padding byte, as it has
+none (`a_padB`, `a_nopad`): `copy_aggLocs`'s padding premise. -/
+theorem a_aggPad (o : Nat) :
+    o ∈ Compile.aggPad aX.T aX.P.composites 7 8 ↔ o < 8 ∧ PadAt La.target (La.comps aa.unit) aLv.ty.ty o := by
+  rw [Compile.mem_aggPad]
+  exact ⟨fun ⟨_, h⟩ => absurd h (by rw [show aX.T = La.target from rfl, show aX.P.composites = cs2 from rfl, a_padB o]; decide),
+    fun ⟨_, h⟩ => absurd h (a_nopad o)⟩
 
 theorem aggOK_assign {rp : List ConvKind} :
     Progress.AggOK La.target (La.comps aa.unit) (.assign aLv (.mk (.conv .lvalue aLv false false rp) aTy .rvalue default)) aTy :=
@@ -455,14 +477,14 @@ source's `RedUB` branch; its conversion with a replaced conversion path
 (`rp`, here `[.usualArith]`), which `copy_aggLocs` keeps. -/
 example (hva : VolAccAt La aa (aCopy (.blk 1 0) (.blk 0 0) [.usualArith]) aMem) :
     Wrongs La aa (aCopy (.blk 1 0) (.blk 0 0) [.usualArith]) aMem :=
-  (copy_aggLocs (G := G) (ρ := ρpq (.blk 1 0) (.blk 0 0)) (pa := .temp ⟨1⟩) (pb := .temp ⟨2⟩) (by decide) (by decide)
-    rfl rfl rfl (by decide) a_nopad aggOK_assign aggOK_read hva).2 (lc_aCopy_stuck (.inl ⟨rfl, rfl⟩))
+  (copy_aggLocs (X := aX) (G := G) (ρ := ρpq (.blk 1 0) (.blk 0 0)) (pa := .temp ⟨1⟩) (pb := .temp ⟨2⟩) (by decide) (by decide)
+    rfl rfl rfl (by decide) a_aggPad aggOK_assign aggOK_read hva).2 (lc_aCopy_stuck (.inl ⟨rfl, rfl⟩))
 
 /-- **A copy into the volatile structure goes wrong**, through the
 destination's `RedUB` branch. -/
 example (hva : VolAccAt La aa (aCopy (.blk 0 0) (.blk 1 0)) aMem) : Wrongs La aa (aCopy (.blk 0 0) (.blk 1 0)) aMem :=
-  (copy_aggLocs (G := G) (ρ := ρpq (.blk 0 0) (.blk 1 0)) (pa := .temp ⟨1⟩) (pb := .temp ⟨2⟩) (by decide) (by decide)
-    rfl rfl rfl (by decide) a_nopad aggOK_assign aggOK_read hva).2 (lc_aCopy_stuck (.inr ⟨rfl, rfl⟩))
+  (copy_aggLocs (X := aX) (G := G) (ρ := ρpq (.blk 0 0) (.blk 1 0)) (pa := .temp ⟨1⟩) (pb := .temp ⟨2⟩) (by decide) (by decide)
+    rfl rfl rfl (by decide) a_aggPad aggOK_assign aggOK_read hva).2 (lc_aCopy_stuck (.inr ⟨rfl, rfl⟩))
 
 end
 
@@ -478,10 +500,10 @@ theorem copyLen4 : (BitVec.ofInt 64 4).toNat = 4 := by decide
 /-- The lowered copy of 4 bytes from temporary 2's `q` into temporary
 1's `p`, one of them at block 0's volatile bytes, is stuck. -/
 theorem lc_copy_stuck {p q : Ptr} (hpq : p = .blk 0 4 ∧ q = .blk 1 4 ∨ p = .blk 1 4 ∧ q = .blk 0 4) :
-    ¬ ∃ ρ' m', InstrStep G (ρpq p q) (.copy (.temp ⟨1⟩) (.temp ⟨2⟩) 4) mem2 ρ' m' := by
+    ¬ ∃ ρ' m', InstrStep G (ρpq p q) (.copy (.temp ⟨1⟩) (.temp ⟨2⟩) 4 []) mem2 ρ' m' := by
   rintro ⟨_, _, h⟩
   cases h with
-  | copy _ hd hs hRd hRs _ _ _ _ hnd hns =>
+  | copy _ _ hd hs hRd hRs _ _ _ _ hnd hns =>
     rcases hpq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval G (ρpq (.blk 0 4) (.blk 1 4)) = some (.ptr (.blk 0 4)) := by decide
       rw [hq] at hd; cases hd; cases hRd; exact mem2_hit0 hnd
@@ -528,7 +550,7 @@ zero-length `copy` (`InstrStep.copyZero`) checks the source as a
 zero-length argument (`ZeroArg`) and the destination's writability
 (`ZeroDst`), no `NoVolHit`. -/
 theorem lc_copy_zero_volatile :
-    InstrStep G (ρpq (.blk 0 4) (.blk 0 4)) (.copy (.temp ⟨1⟩) (.temp ⟨2⟩) 0) mem2 (ρpq (.blk 0 4) (.blk 0 4)) mem2 :=
+    InstrStep G (ρpq (.blk 0 4) (.blk 0 4)) (.copy (.temp ⟨1⟩) (.temp ⟨2⟩) 0 []) mem2 (ρpq (.blk 0 4) (.blk 0 4)) mem2 :=
   .copyZero (pd := .blk 0 4) (ps := .blk 0 4) (by decide) (by decide) (.blk ⟨.blk rfl rfl rfl (by decide), _, rfl, by zero_dst⟩) (.blk (.blk rfl rfl rfl (by decide)))
 
 
