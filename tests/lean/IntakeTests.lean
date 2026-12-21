@@ -2459,7 +2459,7 @@ theorem sizeof_alignof_erased_vm_rejected :
 value and the type `void`. -/
 private def seV : Expr := ex (.stmtExpr #[] #[] none) voidQ
 /-- `(void)e`, its conversion marked `fenvAccess` or not. -/
-private def toVoidF (e : Expr) (fe : Bool) : Expr := ex (.conv .toVoid e true fe) voidQ
+private def toVoidF (e : Expr) (fe : Bool) : Expr := ex (.conv .toVoid e true fe []) voidQ
 /-- glibc's assert shape `((void)l, ({}))`. -/
 private def seComma (l : Expr) : Expr := ex (.comma (toVoidF l false) seV) voidQ
 

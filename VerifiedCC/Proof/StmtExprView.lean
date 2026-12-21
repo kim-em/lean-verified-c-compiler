@@ -30,10 +30,10 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.C
 /-- The three forms of the view (`Frontend.Stmt.voidStmtExpr?`). -/
 theorem view_shape {E : Ast.Expr} {body : Array Stmt} (h : Stmt.voidStmtExpr? (.expr E) = some body) :
     (∃ ty cat loc, E = .mk (.stmtExpr #[] body none) ty cat loc) ∨
-    (∃ sty scat sloc cst fe ty cat loc,
-      E = .mk (.conv .toVoid (.mk (.stmtExpr #[] body none) sty scat sloc) cst fe) ty cat loc) ∨
-    (∃ t v zty zc zl cst fe lty lc ll sty scat sloc ty cat loc,
-      E = .mk (.comma (.mk (.conv .toVoid (.mk (.sizeofType t v false) zty zc zl) cst fe) lty lc ll)
+    (∃ sty scat sloc cst fe rp ty cat loc,
+      E = .mk (.conv .toVoid (.mk (.stmtExpr #[] body none) sty scat sloc) cst fe rp) ty cat loc) ∨
+    (∃ t v zty zc zl cst fe rp lty lc ll sty scat sloc ty cat loc,
+      E = .mk (.comma (.mk (.conv .toVoid (.mk (.sizeofType t v false) zty zc zl) cst fe rp) lty lc ll)
         (.mk (.stmtExpr #[] body none) sty scat sloc)) ty cat loc) := by
   have hb : ∀ {S : Ast.Expr}, Expr.voidStmtExprBody? S = some body →
       ∃ sty scat sloc, S = .mk (.stmtExpr #[] body none) sty scat sloc := by
@@ -60,14 +60,14 @@ theorem view_shape {E : Ast.Expr} {body : Array Stmt} (h : Stmt.voidStmtExpr? (.
       cases he
       simp only [Stmt.expr.injEq] at *
       subst_vars
-      exact .inr (.inl ⟨_, _, _, _, _, _, _, _, rfl⟩)
+      exact .inr (.inl ⟨_, _, _, _, _, _, _, _, _, rfl⟩)
     · cases h
   · split at h
     · obtain ⟨_, _, _, he⟩ := hb h
       cases he
       simp only [Stmt.expr.injEq] at *
       subst_vars
-      exact .inr (.inr ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩)
+      exact .inr (.inr ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩)
     · cases h
   · cases h
 
@@ -75,19 +75,19 @@ theorem view_shape {E : Ast.Expr} {body : Array Stmt} (h : Stmt.voidStmtExpr? (.
 its statements do. -/
 theorem view_refs {e : Expr} {body : Array Stmt} (hv : Stmt.voidStmtExpr? (.expr e) = some body) :
     C.exprRefs e = C.stmtArrRefs body := by
-  rcases view_shape hv with ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, _, rfl⟩ |
-    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ <;>
+  rcases view_shape hv with ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, _, _, rfl⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ <;>
   simp [C.exprRefs, C.nodeRefs, C.optRefs]
 
 /-- The statements of a well-typed statement expression at statement
 position are well typed, in the environment it enters. -/
 theorem view_wt {Γ : Check.Env} {e : Expr} {body : Array Stmt} (he : Check.ExprWT Γ e)
     (hv : Stmt.voidStmtExpr? (.expr e) = some body) : Check.StmtsWT (Γ.enterStmtExpr #[] body) body.toList := by
-  rcases view_shape hv with ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, _, rfl⟩ |
-    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+  rcases view_shape hv with ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, _, _, rfl⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
   · cases he; assumption
   · cases he with
-    | conv _ _ _ _ hx => cases hx; assumption
+    | conv _ _ _ _ _ hx => cases hx; assumption
   · cases he with
     | comma _ _ _ hr => cases hr; assumption
 
@@ -125,7 +125,7 @@ inductive SEOk : RExpr → Prop
   | src {X} : SEOk (.src X)
   | val {v fp} : SEOk (.val v fp)
   | hole {fp} : SEOk (.hole fp)
-  | conv {Z cst fe ty x} : SEOk x → SEOk (.op (.conv .toVoid Z cst fe) ty [x])
+  | conv {Z cst fe rp ty x} : SEOk x → SEOk (.op (.conv .toVoid Z cst fe rp) ty [x])
   | comma {a b ty x} : SEOk x → SEOk (.op (.comma a b) ty [x])
   | seqd {a b ty fp x} : SEOk x → SEOk (.seqd (.comma a b) ty fp x)
 

@@ -34,8 +34,8 @@ matches lowered expression code. -/
 theorem not_MR_sePre {E : Ast.Expr} {body : Array Stmt} {e fl n code r n'} (hp : SEPre E e)
     (hv : Frontend.Stmt.voidStmtExpr? (.expr E) = some body) : ¬ MRAt X G ρ m fl e n code r n' := by
   intro hm
-  rcases view_shape hv with ⟨ty, cat, loc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, ty, cat, loc, rfl⟩ |
-    ⟨t, v, zty, zc, zl, cst, fe, lty, lc, ll, sty, scat, sloc, ty, cat, loc, rfl⟩ <;>
+  rcases view_shape hv with ⟨ty, cat, loc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, rp, ty, cat, loc, rfl⟩ |
+    ⟨t, v, zty, zc, zl, cst, fe, rp, lty, lc, ll, sty, scat, sloc, ty, cat, loc, rfl⟩ <;>
   cases hp <;> cases hm
   all_goals first
     | exact not_lowR_stmtExpr ‹_›

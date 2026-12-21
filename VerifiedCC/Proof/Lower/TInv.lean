@@ -132,8 +132,8 @@ theorem not_srcT_stmtExpr {fl : Bool} {Y : Typed.Ctx} {xs b v ty c l} :
     ¬ SrcTAt Y fl (.mk (.stmtExpr xs b v) ty c l) := by
   cases fl <;> simp [SrcTAt, AggSrcT, Typed.expr, Typed.lvalue, Typed.callee, Typed.node', Typed.fltNode, Typed.nodeF]
 
-theorem not_srcT_convSE {fl : Bool} {Y : Typed.Ctx} {xs b v ty c l sty sc sl cst fe} :
-    ¬ SrcTAt Y fl (.mk (.conv .toVoid (.mk (.stmtExpr xs b v) sty sc sl) cst fe) ty c l) := by
+theorem not_srcT_convSE {fl : Bool} {Y : Typed.Ctx} {xs b v ty c l sty sc sl cst fe rp} :
+    ¬ SrcTAt Y fl (.mk (.conv .toVoid (.mk (.stmtExpr xs b v) sty sc sl) cst fe rp) ty c l) := by
   cases fl <;> simp [SrcTAt, AggSrcT, Typed.expr, Typed.lvalue, Typed.callee, Typed.node', Typed.fltNode, Typed.nodeF]
 
 theorem not_srcT_commaSE {fl : Bool} {Y : Typed.Ctx} {xs b v ty c l sty sc sl a} :
@@ -144,8 +144,8 @@ theorem not_srcT_commaSE {fl : Bool} {Y : Typed.Ctx} {xs b v ty c l sty sc sl a}
 before its statements is not typed as an expression. -/
 theorem not_TR_sePre {fl : Bool} {Y : Typed.Ctx} {E : Ast.Expr} {body : Array Stmt} {e : C.RExpr}
     (hp : Progress.SEPre E e) (hv : Stmt.voidStmtExpr? (.expr E) = some body) (ht : TRAt Y fl e) : False := by
-  rcases view_shape hv with ⟨ty, cat, loc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, ty, cat, loc, rfl⟩ |
-    ⟨t, v, zty, zc, zl, cst, fe, lty, lc, ll, sty, scat, sloc, ty, cat, loc, rfl⟩
+  rcases view_shape hv with ⟨ty, cat, loc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, rp, ty, cat, loc, rfl⟩ |
+    ⟨t, v, zty, zc, zl, cst, fe, rp, lty, lc, ll, sty, scat, sloc, ty, cat, loc, rfl⟩
   all_goals cases hp
   all_goals cases ht
   all_goals first

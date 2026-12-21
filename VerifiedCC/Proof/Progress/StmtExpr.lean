@@ -49,8 +49,8 @@ theorem red_src_stmtExpr {xs body v ty cat loc} (h : Red X (.src (.mk (.stmtExpr
     False := by
   cases h <;> simp_all [kidsOf, vmKids]
 
-theorem red_src_conv {S cst fe ty cat loc} (h : Red X (.src (.mk (.conv .toVoid S cst fe) ty cat loc)) m r' m') :
-    r' = .op (.conv .toVoid S cst fe) ty [.src S] ∧ m' = m := by
+theorem red_src_conv {S cst fe rp ty cat loc} (h : Red X (.src (.mk (.conv .toVoid S cst fe rp) ty cat loc)) m r' m') :
+    r' = .op (.conv .toVoid S cst fe rp) ty [.src S] ∧ m' = m := by
   cases h <;> simp_all [kidsOf, vmKids]
 
 theorem red_src_comma {a b ty cat loc} (h : Red X (.src (.mk (.comma a b) ty cat loc)) m r' m') :
@@ -64,9 +64,9 @@ theorem red_src_sizeof {t v ev ty cat loc} (h : Red X (.src (.mk (.sizeofType t 
 theorem red_val {v fp} (h : Red X (.val v fp) m r' m') : False := by
   cases h
 
-theorem red_op_src {n ty S} (hn : (∃ Z cst fe, n = .conv .toVoid Z cst fe) ∨ ∃ a b, n = .comma a b)
+theorem red_op_src {n ty S} (hn : (∃ Z cst fe rp, n = .conv .toVoid Z cst fe rp) ∨ ∃ a b, n = .comma a b)
     (h : Red X (.op n ty [.src S]) m r' m') : False := by
-  rcases hn with ⟨Z, cst, fe, rfl⟩ | ⟨a, b, rfl⟩ <;> cases h <;> simp_all [RExpr.done]
+  rcases hn with ⟨Z, cst, fe, rp, rfl⟩ | ⟨a, b, rfl⟩ <;> cases h <;> simp_all [RExpr.done]
 
 theorem red_comma_op {a b ty x} (hx : ∀ v fp, x ≠ .val v fp) (hx' : ∀ p fp, x ≠ .loc p fp)
     (hx'' : ∀ st k, x ≠ .pend st k) (h : Red X (.op (.comma a b) ty [x]) m r' m') : False := by
@@ -76,7 +76,7 @@ theorem red_comma_void {a b ty} (h : Red X (.op (.comma a b) ty [.val .void []])
     r' = .seqd (.comma a b) ty [] (.src b) ∧ m' = m := by
   cases h <;> simp_all [RExpr.done, Footprint.settle]
 
-theorem red_conv_int {Z cst fe ty v} (h : Red X (.op (.conv .toVoid Z cst fe) ty [.val (.int v) []]) m r' m') :
+theorem red_conv_int {Z cst fe rp ty v} (h : Red X (.op (.conv .toVoid Z cst fe rp) ty [.val (.int v) []]) m r' m') :
     r' = .val .void [] ∧ m' = m := by
   cases h with
   | conv hc => cases hc <;> simp_all
@@ -141,8 +141,8 @@ theorem sePre_step {E₀ : Ast.Expr} {body : Array Stmt} {e : RExpr} {k : Cont} 
     have hp := hok.plugRed hp
     right; left
     refine ⟨rfl, ?_⟩
-    rcases view_shape hv with ⟨sty, scat, sloc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, ty, cat, loc, rfl⟩ |
-      ⟨t, v, zty, zcat, zloc, cst, fe, lty, lcat, lloc, sty, scat, sloc, ty, cat, loc, rfl⟩
+    rcases view_shape hv with ⟨sty, scat, sloc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, rp, ty, cat, loc, rfl⟩ |
+      ⟨t, v, zty, zcat, zloc, cst, fe, rp, lty, lcat, lloc, sty, scat, sloc, ty, cat, loc, rfl⟩
     · -- `({ ... });`
       cases hs with
       | src =>
@@ -156,7 +156,7 @@ theorem sePre_step {E₀ : Ast.Expr} {body : Array Stmt} {e : RExpr} {k : Cont} 
         exact ⟨_, rfl, .conv⟩
       | conv =>
         rcases plug_op1_inv hp with ⟨rfl, rfl⟩ | ⟨x', hp₁, rfl⟩
-        · exact (red_op_src (.inl ⟨_, _, _, rfl⟩) hred).elim
+        · exact (red_op_src (.inl ⟨_, _, _, _, rfl⟩) hred).elim
         · obtain ⟨rfl, rfl⟩ := plug_src_inv hp₁
           exact (red_src_stmtExpr hred).elim
     · -- glibc's `assert`
@@ -175,7 +175,7 @@ theorem sePre_step {E₀ : Ast.Expr} {body : Array Stmt} {e : RExpr} {k : Cont} 
         rcases plug_op1_inv hp with ⟨rfl, rfl⟩ | ⟨x', hp₁, rfl⟩
         · exact (red_comma_op (by simp) (by simp) (by simp) hred).elim
         · rcases plug_op1_inv hp₁ with ⟨rfl, rfl⟩ | ⟨x'', hp₂, rfl⟩
-          · exact (red_op_src (.inl ⟨_, _, _, rfl⟩) hred).elim
+          · exact (red_op_src (.inl ⟨_, _, _, _, rfl⟩) hred).elim
           · obtain ⟨rfl, rfl⟩ := plug_src_inv hp₂
             obtain ⟨rfl, rfl⟩ := red_src_sizeof hred
             exact ⟨_, rfl, .comma2⟩
@@ -202,8 +202,8 @@ theorem sePre_step {E₀ : Ast.Expr} {body : Array Stmt} {e : RExpr} {k : Cont} 
     rename_i _ hp _ hal
     right; right
     refine ⟨rfl, ?_⟩
-    rcases view_shape hv with ⟨sty, scat, sloc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, ty, cat, loc, rfl⟩ |
-      ⟨t, v, zty, zcat, zloc, cst, fe, lty, lcat, lloc, sty, scat, sloc, ty, cat, loc, rfl⟩
+    rcases view_shape hv with ⟨sty, scat, sloc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, rp, ty, cat, loc, rfl⟩ |
+      ⟨t, v, zty, zcat, zloc, cst, fe, rp, lty, lcat, lloc, sty, scat, sloc, ty, cat, loc, rfl⟩
     · cases hs with
       | src =>
         obtain ⟨h₁, rfl⟩ := plug_src_inv hp
@@ -394,8 +394,8 @@ theorem sePre_progress {E₀ : Ast.Expr} {body : Array Stmt} {e : RExpr} {k : Co
     {m : Mem} {log : List Event} (hs : SEPre E₀ e) (hv : Stmt.voidStmtExpr? (.expr E₀) = some body) :
     ∃ l s', Step L E log (.expr e .discard k a stk m) l s' := by
   have hnc := hs.ok.noConflict
-  rcases view_shape hv with ⟨sty, scat, sloc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, ty, cat, loc, rfl⟩ |
-      ⟨t, v, zty, zcat, zloc, cst, fe, lty, lcat, lloc, sty, scat, sloc, ty, cat, loc, rfl⟩
+  rcases view_shape hv with ⟨sty, scat, sloc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, rp, ty, cat, loc, rfl⟩ |
+      ⟨t, v, zty, zcat, zloc, cst, fe, rp, lty, lcat, lloc, sty, scat, sloc, ty, cat, loc, rfl⟩
   · cases hs with
     | src => exact ⟨_, _, .stmtExprS hnc .here .nil rfl⟩
   · cases hs with

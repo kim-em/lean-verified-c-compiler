@@ -29,7 +29,7 @@ open VerifiedCC.Proof.Progress (SEPre SEHole)
 after its statements, its `.void` value in the hole (`SEHole`), under the
 conversion to `void` or as glibc's comma's right operand. -/
 inductive SEPost : RExpr → Prop
-  | conv {S cst fe ty} : SEPost (.op (.conv .toVoid S cst fe) ty [.val .void []])
+  | conv {S cst fe rp ty} : SEPost (.op (.conv .toVoid S cst fe rp) ty [.val .void []])
   | comma {Lc S ty} : SEPost (.seqd (.comma Lc S) ty [] (.val .void []))
 
 /-- The redexes of the full expression before the statements. -/
@@ -76,8 +76,8 @@ them, nearer to them. -/
 theorem sePre_red {X : C.Ctx} {E : Ast.Expr} {body : Array Stmt} {e r r' e' : RExpr} {m m' : Mem}
     (hp : SEPre E e) (hv : Stmt.voidStmtExpr? (.expr E) = some body) (hpl : Plug e r r' e')
     (hr : Red X r m r' m') : m' = m ∧ SEPre E e' ∧ seRank e' < seRank e := by
-  rcases view_shape hv with ⟨ty, cat, loc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, ty, cat, loc, rfl⟩ |
-    ⟨t, v, zty, zc, zl, cst, fe, lty, lc, ll, sty, scat, sloc, ty, cat, loc, rfl⟩
+  rcases view_shape hv with ⟨ty, cat, loc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, rp, ty, cat, loc, rfl⟩ |
+    ⟨t, v, zty, zc, zl, cst, fe, rp, lty, lc, ll, sty, scat, sloc, ty, cat, loc, rfl⟩
   all_goals
     cases hp
   all_goals try (first | (obtain ⟨rfl, rfl⟩ := plug_src_inv hpl) | (obtain ⟨rfl, rfl⟩ := plug_val_inv hpl) | (rcases plug_op1_inv hpl with ⟨rfl, rfl⟩ | ⟨_, h', rfl⟩ <;> try (clear hpl; have hpl := h'; clear h')) | (rcases plug_seqd_inv hpl with ⟨rfl, rfl⟩ | ⟨_, h', rfl⟩ <;> try (clear hpl; have hpl := h'; clear h')))
@@ -135,8 +135,8 @@ theorem sePre_enter {E : Ast.Expr} {body : Array Stmt} {e e' : RExpr} {xs b v ty
     (hp : SEPre E e) (hv : Stmt.voidStmtExpr? (.expr E) = some body)
     (hpl : Plug e (.src (.mk (.stmtExpr xs b v) ty cat loc)) (.hole []) e') :
     xs = #[] ∧ b = body ∧ v = none ∧ SEHole e' := by
-  rcases view_shape hv with ⟨ty, cat, loc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, ty, cat, loc, rfl⟩ |
-    ⟨t, v, zty, zc, zl, cst, fe, lty, lc, ll, sty, scat, sloc, ty, cat, loc, rfl⟩
+  rcases view_shape hv with ⟨ty, cat, loc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, rp, ty, cat, loc, rfl⟩ |
+    ⟨t, v, zty, zc, zl, cst, fe, rp, lty, lc, ll, sty, scat, sloc, ty, cat, loc, rfl⟩
   all_goals cases hp
   all_goals try (first | (obtain ⟨h₁, rfl⟩ := plug_src_inv hpl) | (obtain ⟨h₁, rfl⟩ := plug_val_inv hpl) | (rcases plug_op1_inv hpl with ⟨h₁, rfl⟩ | ⟨_, h', rfl⟩ <;> try (clear hpl; have hpl := h'; clear h')) | (rcases plug_seqd_inv hpl with ⟨h₁, rfl⟩ | ⟨_, h', rfl⟩ <;> try (clear hpl; have hpl := h'; clear h')))
   all_goals try (first | (obtain ⟨h₁, rfl⟩ := plug_src_inv hpl) | (obtain ⟨h₁, rfl⟩ := plug_val_inv hpl) | (rcases plug_op1_inv hpl with ⟨h₁, rfl⟩ | ⟨_, h', rfl⟩ <;> try (clear hpl; have hpl := h'; clear h')))

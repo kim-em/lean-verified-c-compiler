@@ -26,8 +26,8 @@ theorem not_lowR_stmtExpr {fl xs body v ty cat loc n code r n'} :
     ¬ LowRAt X fl (.mk (.stmtExpr xs body v) ty cat loc) n code r n' := by
   intro h; cases h; simp_all [Frontend.Slice.memcpyLen?]
 
-theorem not_lowR_convSE {fl xs body v sty scat sloc cst fe ty cat loc n code r n'} :
-    ¬ LowRAt X fl (.mk (.conv .toVoid (.mk (.stmtExpr xs body v) sty scat sloc) cst fe) ty cat loc) n code r n' := by
+theorem not_lowR_convSE {fl xs body v sty scat sloc cst fe rp ty cat loc n code r n'} :
+    ¬ LowRAt X fl (.mk (.conv .toVoid (.mk (.stmtExpr xs body v) sty scat sloc) cst fe rp) ty cat loc) n code r n' := by
   intro h
   cases h
   all_goals first | exact not_lowR_stmtExpr ‹_› | simp_all [Frontend.Slice.memcpyLen?]
@@ -46,8 +46,8 @@ theorem lowR_view_none {fl e n code r n'} (h : LowRAt X fl e n code r n') :
   | none => rfl
   | some body =>
     exfalso
-    rcases view_shape hv with ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, _, rfl⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+    rcases view_shape hv with ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, _, _, rfl⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
     · exact not_lowR_stmtExpr h
     · exact not_lowR_convSE h
     · exact not_lowR_commaSE h

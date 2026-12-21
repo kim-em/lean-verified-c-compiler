@@ -170,17 +170,17 @@ evaluated to `.void` (`Red.sizeofType`, `Red.conv`), and the comma's
 right operand started (`Red.commaL`). -/
 inductive SEPre : Ast.Expr → RExpr → Prop
   | src {E} : SEPre E (.src E)
-  | conv {S cst fe ty cat loc} :
-      SEPre (.mk (.conv .toVoid S cst fe) ty cat loc) (.op (.conv .toVoid S cst fe) ty [.src S])
-  | comma0 {Z cst fe lty lcat lloc S ty cat loc} :
-      SEPre (.mk (.comma (.mk (.conv .toVoid Z cst fe) lty lcat lloc) S) ty cat loc)
-        (.op (.comma (.mk (.conv .toVoid Z cst fe) lty lcat lloc) S) ty [.src (.mk (.conv .toVoid Z cst fe) lty lcat lloc)])
-  | comma1 {Z cst fe lty lcat lloc S ty cat loc} :
-      SEPre (.mk (.comma (.mk (.conv .toVoid Z cst fe) lty lcat lloc) S) ty cat loc)
-        (.op (.comma (.mk (.conv .toVoid Z cst fe) lty lcat lloc) S) ty [.op (.conv .toVoid Z cst fe) lty [.src Z]])
-  | comma2 {Z cst fe lty lcat lloc S ty cat loc v} :
-      SEPre (.mk (.comma (.mk (.conv .toVoid Z cst fe) lty lcat lloc) S) ty cat loc)
-        (.op (.comma (.mk (.conv .toVoid Z cst fe) lty lcat lloc) S) ty [.op (.conv .toVoid Z cst fe) lty [.val (.int v) []]])
+  | conv {S cst fe rp ty cat loc} :
+      SEPre (.mk (.conv .toVoid S cst fe rp) ty cat loc) (.op (.conv .toVoid S cst fe rp) ty [.src S])
+  | comma0 {Z cst fe rp lty lcat lloc S ty cat loc} :
+      SEPre (.mk (.comma (.mk (.conv .toVoid Z cst fe rp) lty lcat lloc) S) ty cat loc)
+        (.op (.comma (.mk (.conv .toVoid Z cst fe rp) lty lcat lloc) S) ty [.src (.mk (.conv .toVoid Z cst fe rp) lty lcat lloc)])
+  | comma1 {Z cst fe rp lty lcat lloc S ty cat loc} :
+      SEPre (.mk (.comma (.mk (.conv .toVoid Z cst fe rp) lty lcat lloc) S) ty cat loc)
+        (.op (.comma (.mk (.conv .toVoid Z cst fe rp) lty lcat lloc) S) ty [.op (.conv .toVoid Z cst fe rp) lty [.src Z]])
+  | comma2 {Z cst fe rp lty lcat lloc S ty cat loc v} :
+      SEPre (.mk (.comma (.mk (.conv .toVoid Z cst fe rp) lty lcat lloc) S) ty cat loc)
+        (.op (.comma (.mk (.conv .toVoid Z cst fe rp) lty lcat lloc) S) ty [.op (.conv .toVoid Z cst fe rp) lty [.val (.int v) []]])
   | comma3 {Lc S ty cat loc} : SEPre (.mk (.comma Lc S) ty cat loc) (.op (.comma Lc S) ty [.val .void []])
   | comma4 {Lc S ty cat loc} : SEPre (.mk (.comma Lc S) ty cat loc) (.seqd (.comma Lc S) ty [] (.src S))
 
@@ -202,7 +202,7 @@ fills (`Step.stmtExprVoid`): the hole itself, under the conversion to
 `void`, or as glibc's comma's right operand. -/
 inductive SEHole : RExpr → Prop
   | bare : SEHole (.hole [])
-  | conv {S cst fe ty} : SEHole (.op (.conv .toVoid S cst fe) ty [.hole []])
+  | conv {S cst fe rp ty} : SEHole (.op (.conv .toVoid S cst fe rp) ty [.hole []])
   | comma {Lc S ty} : SEHole (.seqd (.comma Lc S) ty [] (.hole []))
 
 /-- The typing context of `Typed` for the activation's function in
