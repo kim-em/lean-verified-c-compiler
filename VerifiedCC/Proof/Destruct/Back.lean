@@ -100,7 +100,16 @@ theorem sr_enter {u : Nat} {fn : Func} {fr : Bridge.FrameLayout} {B o : Nat} {ρ
     SR FL (idx fn b.term) (.run (enter u (func fn) fr B o ρ h) (dB fn fn.entry b).body (dB fn fn.entry b).term stk' m)
       (.run (enter u fn fr B o ρ h) b.body b.term stk m) :=
   .run (RunRel.body (a' := enter u (func fn) fr B o ρ h) (a := enter u fn fr B o ρ h)
-    (same_ofFn rfl rfl rfl rfl rfl rfl) rfl hok (agree_refl _ _) (Pos.start hb)) hstk
+    (same_ofFn rfl rfl rfl rfl rfl rfl rfl) rfl hok (agree_refl _ _) (Pos.start hb)) hstk
+
+/-- `sr_enter`, at equal frame bases and heaps. -/
+theorem sr_enter' {u : Nat} {fn : Func} {fr : Bridge.FrameLayout} {B' B o : Nat} {ρ : Regs} {h' h : Bridge.Flat.Heap}
+    (hB : B' = B) (hh : h' = h)
+    {b : Block} (hok : fn.Ok) (hb : fn.block fn.entry = some b) {stk' stk : List Frame} {m : FMem}
+    (hstk : StkRel stk' stk) :
+    SR FL (idx fn b.term) (.run (enter u (func fn) fr B' o ρ h') (dB fn fn.entry b).body (dB fn fn.entry b).term stk' m)
+      (.run (enter u fn fr B o ρ h) b.body b.term stk m) := by
+  subst hB hh; exact sr_enter FL hok hb hstk
 
 /-- The suspended caller after a call. -/
 theorem susp_call {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term} {l : IR.Label} {b : Block}
@@ -133,7 +142,7 @@ theorem sr_resume {c' c : Act} {ret' ret : Option (Bits × Bool × Option VReg)}
     ∃ n, SR FL n (.run { c' with regs := ρ', heap := h' } is' t' stk' m) (.run { c with regs := ρ, heap := h } is t stk m) := by
   obtain ⟨l, b, hpos, rfl, rfl⟩ := hs.pos
   exact ⟨_, .run (RunRel.body (a' := { c' with regs := ρ', heap := h' }) (a := { c with regs := ρ, heap := h }) ⟨hs.same.unit, hs.same.base, hs.same.frame, hs.same.outSP, hh, hs.same.slots,
-    hs.same.sig⟩ hs.fn hs.ok hr hpos) hstk⟩
+    hs.same.sig, hs.same.va, hs.same.vaOut⟩ hs.fn hs.ok hr hpos) hstk⟩
 
 theorem retVal_agree {f : Func} {v : Option (Bits × VReg)} {l : IR.Label} {b : Block}
     (hpos : Pos f [] (.ret v) l b) {ρ' ρ : Regs} (hr : Agree f ρ' ρ) (fl : Bool) :
@@ -202,22 +211,22 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
     | wrong => exact ⟨_, _, Step.volWrong hsrc, .wrong⟩
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
-  | @callInt _ f args ret _ _ _ _ u fn' fr b' ρ' h1 h2 h3 h4 h5 h6 =>
+  | @callInt _ f args ret _ _ _ _ u fn' fr b' ρ' m₁ h1 h2 h3 h4 h4' h4'' h5 h6 =>
     have habi := call_args hpos hrg
     rw [hs.unit] at h1
     obtain ⟨fn, hfd, rfl⟩ := findDirect_back P h1
     have hfok := fn_ok P hP (findDef_mem P hfd)
     obtain ⟨b0, hb0, rfl⟩ := entry_back hfok h5
-    rw [habi] at h3 h6
-    rw [hs.sp] at h4
-    refine ⟨idx fn b0.term, _, Step.callInt hfd h2 h3 h4 hb0 h6, ?_⟩
-    rw [hs.sp, hs.heap]
-    exact sr_enter FL hfok hb0 (.cons (.internal (susp_call hs hfn hok hrg hpos ret)) hstk)
+    rw [habi] at h3 h4' h4'' h6 ⊢
+    rw [hs.sp] at h4 h4''
+    refine ⟨idx fn b0.term, _, Step.callInt hfd h2 h3 h4 h4' h4'' hb0 h6, ?_⟩
+    exact sr_enter' FL (by rw [hs.sp]) hs.heap hfok hb0
+      (.cons (.internal ((susp_call hs hfn hok hrg hpos ret).withVa _)) hstk)
   | callFault h1 h2 h3 h4 =>
     have habi := call_args hpos hrg
     rw [hs.unit] at h1
     obtain ⟨fn, hfd, rfl⟩ := findDirect_back P h1
-    rw [habi] at h3
+    rw [habi] at h3 h4
     rw [hs.sp] at h4
     exact ⟨_, _, Step.callFault hfd h2 h3 h4, .fault⟩
   | callBad h1 h3 =>
@@ -233,22 +242,22 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     · rw [hs.sp]; exact Step.callExt h0 h1
     rw [hs.sp, hs.heap]
     exact .wait (.cons (.pending (susp_call hs hfn hok hrg hpos ret)) hstk)
-  | @callIndInt _ g args ret _ _ _ _ sym u fn' fr b' ρ' h0 h1 h2 h3 h4 h5 h6 =>
+  | @callIndInt _ g args ret _ _ _ _ sym u fn' fr b' ρ' m₁ h0 h1 h2 h3 h4 h4' h4'' h5 h6 =>
     have habi := callInd_args hpos hrg
     rw [symAt_unit, callInd_target hpos hrg] at h0
     obtain ⟨fn, hfd, rfl⟩ := findDef_back P h1
     have hfok := fn_ok P hP (findDef_mem P hfd)
     obtain ⟨b0, hb0, rfl⟩ := entry_back hfok h5
-    rw [habi] at h3 h6
-    rw [hs.sp] at h4
-    refine ⟨idx fn b0.term, _, Step.callIndInt h0 hfd h2 h3 h4 hb0 h6, ?_⟩
-    rw [hs.sp, hs.heap]
-    exact sr_enter FL hfok hb0 (.cons (.internal (susp_call hs hfn hok hrg hpos ret)) hstk)
+    rw [habi] at h3 h4' h4'' h6 ⊢
+    rw [hs.sp] at h4 h4''
+    refine ⟨idx fn b0.term, _, Step.callIndInt h0 hfd h2 h3 h4 h4' h4'' hb0 h6, ?_⟩
+    exact sr_enter' FL (by rw [hs.sp]) hs.heap hfok hb0
+      (.cons (.internal ((susp_call hs hfn hok hrg hpos ret).withVa _)) hstk)
   | callIndFault h0 h1 h2 h3 h4 =>
     have habi := callInd_args hpos hrg
     rw [symAt_unit, callInd_target hpos hrg] at h0
     obtain ⟨fn, hfd, rfl⟩ := findDef_back P h1
-    rw [habi] at h3
+    rw [habi] at h3 h4
     rw [hs.sp] at h4
     exact ⟨_, _, Step.callIndFault h0 hfd h2 h3 h4, .fault⟩
   | callIndBad h0 h1 h3 =>
@@ -359,7 +368,7 @@ theorem back_term {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {stk' st
         | internal hsus =>
           rw [hsus.eret] at h2
           obtain ⟨ρ, hρ, hag⟩ := resultIn_agree hsus.regs h2
-          obtain ⟨n, hr⟩ := sr_resume FL hsus hag _ _ hs.heap hstk' m'
+          obtain ⟨n, hr⟩ := sr_resume FL (hsus.withVa 0) hag _ _ hs.heap hstk' m'
           exact ⟨n, _, hr, .inl (plus_one P FL (Step.retInt h1 hρ))⟩
     | retOut h0 h1 h2 h3 =>
       rw [retVal_agree hpos hrg, show a'.fn.rflt = a.fn.rflt by simp [Mx.Func.rflt, hs.sig], hs.outSP, hs.heap]
@@ -398,18 +407,18 @@ theorem back_wait {stk' stk : List Frame} {m : FMem} {sp : Nat} {h : Bridge.Flat
         obtain ⟨ρ, hρ, hag⟩ := resultIn_agree hs.regs h3
         obtain ⟨n, hr⟩ := sr_resume FL hs hag _ _ (congrArg (fun T => Bridge.Flat.heapDrop FL.stackLo T _) (chainBase_rel hstk' hs.same.base)) hstk' _
         exact ⟨n, _, Step.extRet h1 h2 hρ, hr⟩
-  | callIn h1 h2 h3 h4 h5 h6 h7 h8 =>
+  | callIn h1 h2 hv h3 h4 h5 h6 h7 h8 =>
     rw [envResp_rel FL P hstk] at h1
     rw [EnvSP_rel FL hstk] at h5
     obtain ⟨fn, hfd, rfl⟩ := findByAddr_back P FL h2
     have hfok := fn_ok P hP (findByAddr_mem P FL hfd)
     obtain ⟨b, hbe, rfl⟩ := entry_back hfok h7
-    exact ⟨_, _, Step.callIn h1 hfd h3 h4 h5 h6 hbe h8, sr_enter FL hfok hbe hstk⟩
-  | callInFault h1 h2 h3 h4 h5 h6 =>
+    exact ⟨_, _, Step.callIn h1 hfd hv h3 h4 h5 h6 hbe h8, sr_enter FL hfok hbe hstk⟩
+  | callInFault h1 h2 hv h3 h4 h5 h6 =>
     rw [envResp_rel FL P hstk] at h1
     rw [EnvSP_rel FL hstk] at h5
     obtain ⟨fn, hfd, rfl⟩ := findByAddr_back P FL h2
-    exact ⟨_, _, Step.callInFault h1 hfd h3 h4 h5 h6, .fault⟩
+    exact ⟨_, _, Step.callInFault h1 hfd hv h3 h4 h5 h6, .fault⟩
   | exit h1 =>
     rw [envResp_rel FL P hstk] at h1
     exact ⟨_, _, Step.exit h1, .halted⟩
