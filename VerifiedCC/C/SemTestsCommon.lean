@@ -84,7 +84,7 @@ theorem common_wf : LC2.WF := by
   all_goals first | decide | trivial |
     exact ⟨⟨⟨trivial, Linked.compatTy_none (by decide)⟩, trivial, Linked.compatTy_none (by decide)⟩,
       ⟨trivial, Linked.compatTy_none (by decide)⟩, trivial, Linked.compatTy_none (by decide)⟩ |
-    exact ⟨fun _ => .inl (by decide), fun _ => .inl (by decide)⟩ |
+    exact ⟨fun _ => (by unfold DeclTypeOK; decide), fun _ => (by unfold DeclTypeOK; decide)⟩ |
     (intro n hn; simp [gc, gv] at hn) |
     (intro n hn; exact ⟨_, rfl, by simp⟩) |
     exact ⟨⟨fun n n' h h' => by injection h.symm.trans h', fun n n' h h' => by injection h.symm.trans h'⟩,

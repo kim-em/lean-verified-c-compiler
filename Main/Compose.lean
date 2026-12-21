@@ -27,6 +27,7 @@ import VerifiedCC.Proof.Opt.Middle
 import VerifiedCC.Proof.Opt.Post
 import VerifiedCC.Proof.Opt.Slots
 import VerifiedCC.Proof.Opt.X64
+import VerifiedCC.Proof.Prune.Sim
 
 /-!
 # How the main theorems compose from the per-pass lemmas
@@ -35,8 +36,9 @@ docs/design/COMPILER-ARCH.md, section 4, *How they compose*, and
 docs/design/OPT.md, section 2.1, *How a pass joins the chain*. With
 `lcs` the lowered units, `os = units.map (·.1)` their options,
 `ls = lcs.map linearise`, the middle end's units
-`gs = lcs.map middle = ls.map ssa`, the units after the passes of each
-unit's level `gs₁ = middles os lcs` (`middleAt`, `Opt.run`),
+`gs = lcs.map middle = (ls.map prune).map ssa`, the passes' outputs `rs`
+(`Opt.run` at each unit's level) and the units after them
+`gs₁ = rs.map prune = middles os lcs` (`middleAt`),
 `ms = Select.selUnits (rulesOf os) gs₁` (unit `u` selected with the
 optional rules of its options, `rulesOf`), the allocated, destructed
 units `as = ms.map prepare`, the objects `objs` and the layout `FL`
@@ -53,8 +55,10 @@ Cfg.flatLTS gs₁ FL       ⊑  Cfg.lts gs₁ E        Bridge.correct    (lane C
                                                  m₀ = pin .x86_64_linux units L m, m from piece 1
                                                  (StartMemPiece); InitRel of m₀ from Bridge.init
                                                  (bridgeInit_of_pieces)
-Cfg.lts gs₁ E            ⊑  Cfg.lts gs E         Opt.run_refines   (its Sem.Refines conjunct)
-Cfg.lts gs E             ⊑  Cfg.lts ls E         Ssa.correct
+Cfg.lts gs₁ E            ⊑  Cfg.lts rs E         Prune.prune_refines
+Cfg.lts rs E             ⊑  Cfg.lts gs E         Opt.run_refines   (its Sem.Refines conjunct)
+Cfg.lts gs E             ⊑  Cfg.lts (ls.map prune) E  Ssa.correct
+Cfg.lts (ls.map prune) E ⊑  Cfg.lts ls E         Prune.prune_refines
 Cfg.lts ls E             ⊑  Lc.lts lcs E         Linearise.correct (lane B)
 Lc.lts lcs E             ⊑  C.openLTS (srcOf .x86_64_linux units) E  Lower.correct (lane A)
 ```
@@ -83,8 +87,10 @@ The compiler's checks between passes (`Compile.checkLowered`,
 `Lc.Ok` of each lowered unit (`Linearise.correct`, `Linearise.ok`),
 `ShapeExtra` and `progExtra` of each unit after the passes
 (`shapeExtra_of_pipeline`, `progOk_of_pipeline`).
-SSA construction's (`Ssa.correct`) are `Cfg.Ok` of each linearised unit
-and its blocks' distinct parameters (`Linearise.noParams`). The passes'
+SSA construction's (`Ssa.correct`) are `Cfg.Ok` of each pruned
+linearised unit and its blocks' distinct parameters (`Linearise.noParams`,
+`Prune.prune_ok`, `Opt.noParams_prune`); the prunes' refinement has no
+premise. The passes'
 (`Opt.run_refines`) are `Opt.Pre` of each of the middle end's units
 (`pre_passInputs`: `Proof.Opt.pre_middle` from `Lc.Ok` and `progExtra`'s
 slot sizes through the headers), `Cfg.SsaInt` of each of them
@@ -151,7 +157,8 @@ def Pipeline (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (objs : L
   units.mapM (fun u => lower u.2) = .ok lcs ∧
     (units.zip lcs).mapM (fun p => X64.emit p.1.1 (X64.prepare (X64.selectFor p.1.1 (middleAt p.1.1 p.2))) X64.place) = .ok objs ∧
     units.length = lcs.length ∧
-    (∀ u ∈ units, Frontend.Typed u.2 ∧ Proof.Progress.Scoped u.2) ∧ (∀ U ∈ lcs, Lc.Ok U) ∧
+    (∀ u ∈ units, Frontend.Typed u.2 ∧ Proof.Progress.Scoped u.2) ∧
+    (∀ U ∈ lcs, Lc.Ok U ∧ U.DynScoped) ∧
     ∀ g ∈ middles (units.map (·.1)) lcs, X64.Select.ShapeExtra g ∧ progExtra g = true
 
 /-- The optional rules unit `u` of a link with options `os` is selected
@@ -170,12 +177,13 @@ theorem zip_selUnits (us : List (Opts × Ast.Program)) (ls : List Lc.Unit) :
     simp [X64.Select.selUnits, rulesOf, Proof.Emit.optsOf, X64.selectFor, middles, optsAt,
       List.getElem?_eq_getElem hn]
 
-theorem map_middle (lcs : List Lc.Unit) : lcs.map middle = (lcs.map linearise).map ssa := by
+theorem map_middle (lcs : List Lc.Unit) : lcs.map middle = ((lcs.map linearise).map Cfg.prune).map ssa := by
   simp [middle, List.map_map, Function.comp_def]
 
 theorem funcIn_middle (lcs : List Lc.Unit) (u : Nat) (sym : String) :
     Cfg.funcIn (lcs.map middle) u sym = (Lc.funcIn lcs u sym).map middleFunc := by
-  rw [map_middle, Proof.Ssa.funcIn_ssa, Linearise.funcIn_linearise, Option.map_map]; rfl
+  rw [map_middle, Proof.Ssa.funcIn_ssa, Proof.Prune.funcIn_prune, Linearise.funcIn_linearise, Option.map_map,
+    Option.map_map]; rfl
 
 theorem pipeline_of_compile :
     ∀ {units : List (Opts × Ast.Program)} {objs : List X64.Obj},
@@ -204,7 +212,7 @@ theorem pipeline_of_compile :
           · exact h₄ v hv
         · intro V hV
           rcases List.mem_cons.mp hV with rfl | hV
-          · exact hok
+          · exact ⟨hok, Proof.Lower.lower_dynScoped hlc⟩
           · exact h₅ V hV
         · intro V hV
           rw [List.map_cons, middles_cons] at hV
@@ -276,19 +284,22 @@ theorem shapeExtra_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List 
 /-- **`Pre` of the passes' input** (`Proof.Opt.pre_middle`): `Lc.Ok` of the
 lowered unit, and positive slot sizes, which the check after the passes
 (`progExtra`) gives through the headers the passes keep. -/
-theorem pre_middle_of_checks {o : Opts} {U : Lc.Unit} (hok : Lc.Ok U) (hx : progExtra (middleAt o U) = true) :
-    Proof.Opt.Pre (middle U) := by
+theorem pre_middle_of_checks {o : Opts} {U : Lc.Unit} (hok : Lc.Ok U)
+    (hx : progExtra (middleAt o U) = true) : Proof.Opt.Pre (middle U) := by
   refine Proof.Opt.pre_middle hok fun fn hfn d hd => ?_
   rw [middle_eq] at hfn
   obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hfn
   simp only [progExtra, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hx
-  exact ((hx _ (mem_middleAt_of hf)).1 d (by rw [postFunc_slots]; simpa using hd)).1
+  rw [middleFunc_slots] at hd
+  exact ((hx _ (mem_middleAt_of hf)).1 d (by rw [postFunc_slots]; exact hd)).1
 
 /-- `Pre` of the passes' input of a pipeline's unit (`pre_middle_of_checks`). -/
 theorem pre_middle_of {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) {u : Nat} {U : Lc.Unit} (hU : lcs[u]? = some U) : Proof.Opt.Pre (middle U) :=
-  pre_middle_of_checks (hp.2.2.2.2.1 U (List.mem_of_getElem? hU))
-    (hp.2.2.2.2.2 _ (List.mem_of_getElem? (middles_get (os := units.map (·.1)) hU))).2
+  by
+    have hm := List.mem_of_getElem? (middles_get (os := units.map (·.1)) hU)
+    have hx := (hp.2.2.2.2.2 _ hm).2
+    exact pre_middle_of_checks (hp.2.2.2.2.1 U (List.mem_of_getElem? hU)).1 hx
 
 /-- `Pre` of the passes' inputs of a pipeline (`passInputs`). -/
 theorem pre_passInputs {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
@@ -302,7 +313,7 @@ theorem ssaInt_passInputs {units : List (Opts × Ast.Program)} {lcs : List Lc.Un
     (hp : Pipeline units lcs objs) : ∀ p ∈ passInputs (units.map (·.1)) lcs, Cfg.SsaInt p.2 := by
   intro p hp'
   obtain ⟨u, U, hU, rfl⟩ := mem_passInputs hp'
-  exact Proof.Opt.ssaInt_middle (hp.2.2.2.2.1 U (List.mem_of_getElem? hU))
+  exact Proof.Opt.ssaInt_middle (hp.2.2.2.2.1 U (List.mem_of_getElem? hU)).1
 
 /-- `Pre` of the units after the passes (`Proof.Opt.pre_middleAt`). -/
 theorem pre_middles {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
@@ -311,22 +322,24 @@ theorem pre_middles {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {o
   obtain ⟨u, U, hU, rfl⟩ := mem_middles hg
   exact Proof.Opt.pre_middleAt _ (pre_middle_of hp hU)
 
-/-- A function of a unit with `ShapeExtra` has no dynamic form of
-milestone 9 (`Bridge.ProgOk.static`): `FuncExtra.dyns`, and `instExtra`
-and `termExtra` refuse the dynamic instructions and a nonempty `first`. -/
+/-- A function of a unit with `ShapeExtra` has no dynamic allocation
+form of milestone 9 (`Bridge.ProgOk.static`): `FuncExtra.dyns`, and
+`instExtra` and `termExtra` refuse the allocations and a nonempty
+`first`. -/
 theorem static_of_funcExtra {fn : Cfg.Func} (h : X64.Select.FuncExtra fn) : Bridge.StaticFn fn := by
   refine ⟨h.dyns, fun l blk hb => ⟨fun i hi => ?_, ?_⟩⟩
   · have hx := h.insts (l, blk) hb i hi
     cases i with
     | op i =>
       simp only [X64.Select.instExtra, Bool.and_eq_true] at hx
-      exact ⟨X64.Select.isDyn_of_scaleOkB hx.1, X64.Select.isAtomic_of_scaleOkB hx.1⟩
+      exact X64.Select.isAtomic_of_scaleOkB hx.1
     | alloc | free => trivial
     | dynAlloc | alloca => simp [X64.Select.instExtra] at hx
   · have hx := h.terms (l, blk) hb
     cases ht : blk.term <;> simp_all [X64.Select.termExtra, Bridge.StaticTerm]
 
-/-- Units with `ShapeExtra` have no dynamic form (`static_of_funcExtra`). -/
+/-- Units with `ShapeExtra` have no dynamic allocation form
+(`static_of_funcExtra`). -/
 theorem staticProg_of_shapeExtra {gs : List Cfg.Unit} (hs : ∀ g ∈ gs, X64.Select.ShapeExtra g) :
     Bridge.StaticProg gs := by
   intro u fn hf
@@ -334,7 +347,7 @@ theorem staticProg_of_shapeExtra {gs : List Cfg.Unit} (hs : ∀ g ∈ gs, X64.Se
   exact static_of_funcExtra ((hs g hg).funcs fn hfn)
 
 /-- **`Bridge.ProgOk` of checked units**: `Cfg.Ok`, `progExtra`, and no
-dynamic form (`Bridge.StaticProg`, milestone 9's interim). -/
+dynamic allocation form (`Bridge.StaticProg`, milestone 9's interim). -/
 theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true)
     (hs : Bridge.StaticProg gs) :
     Bridge.ProgOk gs := by
@@ -354,7 +367,7 @@ theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx
 
 /-- **`prog_ok`**: the units of a pipeline after the passes are
 `Bridge.ProgOk` (`Cfg.Ok` is `Pre.ok`; call and return typing and slot
-sizes the pipeline's `progExtra`; no dynamic form, `ProgOk.static`, its
+sizes the pipeline's `progExtra`; no dynamic allocation form, `ProgOk.static`, its
 `ShapeExtra`, `staticProg_of_shapeExtra`). -/
 theorem progOk_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) : Bridge.ProgOk (middles (units.map (·.1)) lcs) :=
@@ -398,7 +411,8 @@ theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {bases : List 
     (G : Proof.Emit.LayoutGaps (units.map (·.1)) (middles (units.map (·.1)) lcs) objs L st F) :
     (X64.Emit.layout L objs st F).WF (middles (units.map (·.1)) lcs) :=
   Proof.Emit.layout_wf_of_gaps (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hb hbs hL hld
-    (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2) G
+    (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2)
+    (fun u f hf => (staticProg_of_shapeExtra (shapeExtra_of_pipeline hp) u f hf).headerSize) G
 
 /-- The bytes `Bridge.ImageAreaOK` asks the image's area to cover lie in
 the loaded image's footprint, for either profile: the bytes the flat
@@ -527,7 +541,7 @@ fixed: `Lc.lts` (lane A), `Cfg.lts` (lane B), `Cfg.flatLTS` (lane C) and
 `Mx.lts` (lane D), each started from the startup memory with the empty
 trace; and each lane's top-level lemma is a theorem, used in
 `Chain.refines`: `Proof.Lower.correct`, `Linearise.correct`,
-`Linearise.ok`, `Ssa.correct`, `Ssa.ssa_ok`, `Opt.run_refines`, `Opt.freshAllocs_of_slotDisc`, `Bridge.correct`,
+`Linearise.ok`, `Prune.prune_refines`, `Ssa.correct`, `Ssa.ssa_ok`, `Opt.run_refines`, `Opt.freshAllocs_of_slotDisc`, `Bridge.correct`,
 `InitRel.stackMapped`, `Select.correct_units`, `Select.ok_of_cfgOk`,
 `Proof.Destruct.prepare_correct` (`Proof.Alloc.correct` and
 `Proof.Destruct.correct`), `Proof.Destruct.prepare_ok`, `Proof.Emit.emitCorrect`
@@ -738,30 +752,42 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
     have hE := Proof.Emit.emitCorrect prof _ _ _ objs bases foreign envRet L st (ifaceOf .x86_64_linux units) s₀ (emit_of_pipeline hp).1 hmx
       (fun _ _ f _ => X64.place_valid f) (emit_of_pipeline hp).2 hb hbs hf hl hld hI
       (fun x h1 h2 => hWF.volB_stack (Nat.le_trans (Nat.sub_le _ _) h1) h2)
-    have hlok : ∀ g ∈ lcs.map linearise, Cfg.Ok g := fun g hg => by
-      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.ok (hp.2.2.2.2.1 q hq)
-    have hlnd : ∀ g ∈ lcs.map linearise, ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup := fun g hg => by
-      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.noParams (hp.2.2.2.2.1 q hq)
+    have hlok : ∀ g ∈ (lcs.map linearise).map Cfg.prune, Cfg.Ok g := fun g hg => by
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hg
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
+      exact Proof.Prune.prune_ok (Linearise.ok (hp.2.2.2.2.1 q hq).1)
+    have hlnd : ∀ g ∈ (lcs.map linearise).map Cfg.prune, ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup :=
+        fun g hg => by
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hg
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
+      exact Proof.Opt.noParams_prune (Linearise.noParams (hp.2.2.2.2.1 q hq).1)
     -- The bridge's `FreshAllocs'`, from the slot discipline of every unit
     -- after the passes (`Pre.slots`).
     have hfresh : Bridge.FreshAllocs' (middles (units.map (·.1)) lcs) E (pin .x86_64_linux units L m₀) :=
-      Proof.Opt.freshAllocs_of_slotDisc (fun g hg => (pre_middles hp g hg).slots) E _
+      Proof.Opt.freshAllocs_of_slotDisc (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (pre_middles hp g hg).slots) E _
     -- The passes' link (`Opt.run_refines`, its `Sem.Refines` conjunct), for
     -- each unit at its own level.
     have hst : Proof.Opt.Start ((passInputs (units.map (·.1)) lcs).map (·.2)) (pin .x86_64_linux units L m₀) := by
       rw [passInputs_snd]; exact start_of_initRel hrel (fun b hb => hm₀.noOther b hb)
     have hrun := (Proof.Opt.run_refines (passInputs (units.map (·.1)) lcs) E (pin .x86_64_linux units L m₀)
       (pre_passInputs hp) (ssaInt_passInputs hp) hst).2.1
-    rw [passInputs_run, passInputs_snd] at hrun
-    have hssa := Proof.Ssa.correct (lcs.map linearise) E hlok hlnd (pin .x86_64_linux units L m₀)
+    rw [passInputs_snd] at hrun
+    -- The prunes' links (`Prune.prune_refines`), after the passes and
+    -- after linearisation.
+    have hpr₂ := Proof.Prune.prune_refines (gs := (passInputs (units.map (·.1)) lcs).map (fun p => (Opt.run p.1 p.2).1))
+      E (pin .x86_64_linux units L m₀)
+    rw [passInputs_run] at hpr₂
+    have hssa := Proof.Ssa.correct ((lcs.map linearise).map Cfg.prune) E hlok hlnd (pin .x86_64_linux units L m₀)
     rw [← map_middle] at hssa
+    have hpr₁ := Proof.Prune.prune_refines (gs := lcs.map linearise) E (pin .x86_64_linux units L m₀)
     refine ⟨_, hinit, .inr ⟨_, hup, rfl⟩, ?_⟩
     exact hE.trans_refines <| (Proof.Destruct.prepare_correct hms _ _).trans <|
       (X64.Select.correct_units _ hsel hWF (Bridge.InitRel.stackMapped hrel)).trans <|
       (Bridge.correct _ _ _ hWF hrel
         (imageAreaOK_of_footprint hA (Proof.Emit.symsInFootprint_of he hlen hb hbs hf hl hld hI)) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
-        hfresh).trans <| hrun.trans <| hssa.trans <|
-      (Linearise.correct lcs E hp.2.2.2.2.1 _).trans
+        hfresh).trans <| hpr₂.trans <| hrun.trans <| hssa.trans <| hpr₁.trans <|
+      (Linearise.correct lcs E (fun U hU => (hp.2.2.2.2.1 U hU).1)
+        (fun U hU => (hp.2.2.2.2.1 U hU).2) _).trans
         (lower_correct_proved units lcs E _ hp.1 hp.2.2.2.1 hwf hup)
   · exact ⟨_, hinit, .inl rfl, refinesBy_of_ub (S := C.openLTS (srcOf .x86_64_linux units) E) trivial⟩
 
@@ -850,8 +876,8 @@ theorem safe_of_refines {compile : Compiler} (h : RefinesStatement compile) : Sa
 /-- **`Cfg.Ok` after the passes** of any level, for an `Lc.Ok` unit
 whose check after the passes (`progExtra`) passes: `Pre.ok` of
 `Opt.pre_middleAt` (`Opt.run_pre`) of `pre_middle_of_checks`. -/
-theorem middleAt_cfgOk {o : Opts} {q : Lc.Unit} (hok : Lc.Ok q) (hx : progExtra (middleAt o q) = true) :
-    Cfg.Ok (middleAt o q) :=
+theorem middleAt_cfgOk {o : Opts} {q : Lc.Unit} (hok : Lc.Ok q)
+    (hx : progExtra (middleAt o q) = true) : Cfg.Ok (middleAt o q) :=
   (Proof.Opt.pre_middleAt o (pre_middle_of_checks hok hx)).ok
 
 /-- **Theorem 1's first conjunct (every unit compiles) from the lanes'
@@ -921,6 +947,7 @@ theorem lin_checks_of_slice {Accepted : Ast.Program → Prop} (h : ∀ p, Accept
     ∀ o p q, Accepted p → lower p = .ok q →
       X64.Select.ShapeExtra (middleAt o q) ∧ progExtra (middleAt o q) = true :=
   fun o p _ hp hq => let h := Proof.Lower.lin_checks_of_lower (h p hp) hq
-    Proof.Opt.middleAt_x64 o (Proof.Ssa.ssa_shapeExtra h.1) (Proof.Ssa.ssa_progExtra h.2)
+    Proof.Opt.middleAt_x64 o (Proof.Ssa.ssa_shapeExtra (Proof.Opt.shapeExtra_prune h.1))
+      (Proof.Ssa.ssa_progExtra (Proof.Opt.progExtra_prune h.1 h.2))
 
 end VerifiedCC.Main

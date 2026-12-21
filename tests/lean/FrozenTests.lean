@@ -362,8 +362,8 @@ def compileScp (src : String) (scp : Bool) : Except String Frozen.Output :=
 frozen record check, the checked link and `CheckImage.replaySidecar`
 share): the flag-off compile's record replays; the same record naming the
 setting on is refused by the gate, before any note comparison. -/
-def sharedVlaReplay (scp : Bool) : Except String String :=
-  match compileScp sharedVlaSrc false with
+def sharedVlaReplay (scp : Bool) (src : String := sharedVlaSrc) : Except String String :=
+  match compileScp src false with
   | .ok o =>
     let src : AstRecord.FrozenSource := { version := "v", executableSha256 := String.ofList (List.replicate 64 (Char.ofNat 48)), object := .empty, out := o }
     -- The record's Boolean edited in its text (the writer takes it from
@@ -380,6 +380,23 @@ def sharedVlaReplay (scp : Bool) : Except String String :=
   | .error e => .error e
 #guard (sharedVlaReplay false).toOption == some "replayed"
 #guard match sharedVlaReplay true with
+  | .error e => e.startsWith "lean-cc: the record's unit: a dynamic allocation" && (e.splitOn "under -fstack-clash-protection").length == 2
+  | .ok _ => false
+/-- The same route with a plain `alloca` (the frontend's native node,
+`Builtin.alloca none none`) in the retained inline definition: the
+intake does not check that body either, so the unit keeps the node,
+`hasDynAlloc` counts it, and the gate and the replay's gate treat it as
+the VLA: accepted without the flag, refused with it. -/
+def sharedAllocaSrc : String :=
+  "int g(int n) __asm__(\"f\");\nint g(int n) { return n; }\ninline int f(int n) { void *p = __builtin_alloca(n); return p != 0; }\n"
+#guard (compileScp sharedAllocaSrc false).toOption.map (fun o =>
+    (VerifiedCC.C.hasDynAlloc o.unit, o.unit.sharedFunctions.size,
+      o.unit.sharedFunctions.any fun f => (reprStr f).contains "Builtin.alloca none none")) == some (true, 1, true)
+#guard match compileScp sharedAllocaSrc true with
+  | .error e => e.startsWith "lean-cc: src/m.c (frozen): a dynamic allocation" && (e.splitOn "under -fstack-clash-protection").length == 2
+  | .ok _ => false
+#guard (sharedVlaReplay false sharedAllocaSrc).toOption == some "replayed"
+#guard match sharedVlaReplay true sharedAllocaSrc with
   | .error e => e.startsWith "lean-cc: the record's unit: a dynamic allocation" && (e.splitOn "under -fstack-clash-protection").length == 2
   | .ok _ => false
 -- The writer takes the record's Boolean from the note, so a hand-built
@@ -560,14 +577,14 @@ def mathProgram : Option Ast.Program :=
     | .error m => (m.splitOn "the frontend's checker rejects the program").length == 2
     | .ok _ => false
   | .error _ => false
--- The checker runs after the pruning too: a unit it rejects once an
--- system-header object is pruned: a `_Bool` initialised from its address
--- refers to it in the typed initializer, which the flattened reference
--- scan the pruning reads does not show, #503)
--- is refused by the second diagnostic.
+-- A system-header object that only a typed initialiser names (a `_Bool`
+-- initialised from its address, whose flattened form is the byte 1) is
+-- kept by the pruning, whose reference scan reads the typed initialisers
+-- too (`Slice.globalRefs`, #922; before, it was pruned and the checker's
+-- second run refused the unit, #503).
 #guard match compileSrc "c17" "#line 1 \"<cfrontend-include>/h.h\"\nstatic int hidden;\n#line 3 \"src/m.c\"\n_Bool b = &hidden;\n" (events := sysEvents) with
-  | .error e => (e.splitOn "after pruning its system-header definitions the reference scan found unused").length == 2
-  | .ok _ => false
+  | .error _ => false
+  | .ok o => o.unit.globals.map (fun (g : Ast.GlobalVar) => g.name) == #["hidden", "b"]
 -- A manifest built in memory whose text does not read back as itself (the
 -- profile's list out of order) is refused before any record could embed
 -- it.

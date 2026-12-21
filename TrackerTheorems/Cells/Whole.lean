@@ -271,7 +271,7 @@ theorem linked_wf : (linked o).WF where
   objTypes := by
     intro s hs d hd _
     obtain ⟨rfl, rfl⟩ := objDecls_cases o hs hd
-    exact .inl (by rw [objSize_pool o]; rfl)
+    exact (by unfold VerifiedCC.C.DeclTypeOK; rw [objSize_pool o]; rfl)
   defTypes := by
     intro s hs d hd
     obtain ⟨rfl, rfl⟩ := objDefs_cases o hs hd
