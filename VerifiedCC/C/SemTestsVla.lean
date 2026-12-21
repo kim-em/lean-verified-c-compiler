@@ -603,7 +603,7 @@ theorem vla_alloc_const_2d (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List
 
 /-- The memory after `const int c[n]`'s allocation, the bound holding 3
 (`vla_alloc_const_readonly`): `c`'s block is block 1. -/
-def mCV : Mem := (m0.alloc 12 16 (vTy LV actV m0 lvC) [] (.object true) .unit false).1
+def mCV : Mem := (m0.alloc 12 16 (vTy LV actV m0 lvC) (.object true) .unit false).1
 
 /-- `*(int *)c = 1`, its operands evaluated: the cast removes `const`
 from the pointer, so the lvalue is an `int` (not `const`), designating
