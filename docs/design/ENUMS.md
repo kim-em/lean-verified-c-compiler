@@ -3,6 +3,7 @@
 Status: **design note, before any Lean** (ledger 188, block D, option a:
 native enums). Written 21 Dec 2026 against origin/main `41d45639e` and
 the pinned lean-c-frontend `d4fe3bf7`. Nothing here is implemented yet.
+The coordinator's rulings on its three questions are in section 11.
 
 Inputs: `.decisions/resolved/188-guarantee-digest-185-revised.md` (block
 D), the block-D review of digest 185, issues #987 and #416 (with its two
@@ -125,8 +126,8 @@ PR first (E1a)**, with `es` threaded and **no `.enum` arm**. The behaviour
 is unchanged and the token diff is mechanical. The arms then come in small
 semantic PRs. The open TRUSTED PRs that touch Step.lean and Expr.lean
 (#782, #1141, #1043, #1030, #1201, #1190 today) rebase over E1a with the
-same mechanical edit. E1a should be scheduled with their owners so that
-it lands between their rounds.
+same mechanical edit. E1a is prepared now and lands right after #782
+and #1141 merge (section 11, ruling 3).
 
 ### 3.2 The alternative not taken: the kind inside the type
 
@@ -238,8 +239,9 @@ by `tyCompatIn`.
   GCC allows them): `bfSubobject`/`BFRead` with the compatible kind's
   signedness. They stay stuck and refused until then, as now
   (`bf_enum_not_redex`).
-- GNU enumerators outside `int` (`constantsHaveEnumType` without a fixed
-  underlying type, #844 item 5): see question 2 in section 11.
+- Not deferred: GNU enumerators outside `int` (`constantsHaveEnumType`
+  without a fixed underlying type, #844 item 5) are admitted in E3 with
+  GCC 14's typing (section 11, ruling 2).
 
 ## 4. `Typed` and `Slice`
 
@@ -347,6 +349,10 @@ the `lean-c-frontend-e1` session through the coordinator.
   as the frontend's `EnumInfo.compatible`). `c17-168` is retired in E1b.
   `c17-3` and `c17-147` already cover enum lvalues (section 3.4), and
   their scope text says so after E2a.
+- GNU enumerators outside `int` violate the constraint of 6.7.2.2p2. E3
+  records GCC 14's typing of them (section 11, ruling 2) in a
+  C-SEMANTICS sentence beside ledger 191's GCC 14 choice and a TRUST.md
+  line, with tests against gcc 14.
 - The *Enumerated types and the floating types* section becomes part
   of *Conversions*. The "outside the semantics" sentences about enums
   (*Restrictions*, *Small constructs*, *Bit-fields*, the varargs and
@@ -377,12 +383,15 @@ the `lean-c-frontend-e1` session through the coordinator.
 | **E2a** | yes | `chunkOf`/`accessOf` arms; loads and stores; the one-byte case (3.4) with its predicate audit; `incDec` and the other `= .int k` sites; site table and SemTests | E1b |
 | **E2b** | yes | `Conv` and `ConvInSlice` through `intKindIn`; delete EnumFloat.lean and `convEnumFlt`/`RedUB.enumFlt`; SemTests | E1a (parallel with E2a) |
 | **E2c** | yes | `BindParams` for enumerated parameters; delete `EnumParams`/`IntEnumCall` | E2a |
-| **E3** | partly (Slice, Typed) | `CType.slice? es`; `styOf? T es`; the lowering; the transport lemmas and proof; intake admits scalar enums, arrays of them, parameters and results; frontend-boundary tests; `lights` in; tracker rules | E2a–c |
+| **E3** | partly (Slice, Typed) | `CType.slice? es`; `styOf? T es`; the lowering; the transport lemmas and proof; intake admits scalar enums, arrays of them, parameters and results; frontend-boundary tests; GNU enumerators outside `int` with GCC 14's typing and its C-SEMANTICS/TRUST lines and gcc 14 tests; `lights` in; tracker rules | E2a–c |
 | **E4** | partly | enumerated members: `layoutSize`/`LaidOut`/`PadStore` with `es`, `memberOk`, `checkLinkReach`, `CLinkCheck.enumOK` removed; aggregate copies with enum members; Quake's member sites | E3 |
 | **E5** | yes, each | `va_arg` of an enum (with variadic definitions), `_Atomic enum`, enum bit-fields; each with its own refusal until then | E3; the owning milestone |
 
-E1a is the collision risk and should land quickly in one go. E1b and
-E2b can run in parallel after it. Each trusted PR's token diff goes to
+E1a is the collision risk. It is prepared now and lands in one go
+right after #782 and #1141 merge: rebased then, with the coordinator told
+before the push, so that the other trusted PRs touching Step.lean and
+Expr.lean are held for that window. E1b and E2b can run in parallel
+after it. Each trusted PR's token diff goes to
 Kim through the coordinator before its push. None of E1–E5 touches
 Correctness.lean's statement text. `Intake`, `srcOf` and `WF` are named
 there and their definitions change, but their text does not. If one
@@ -391,17 +400,26 @@ does need a change, I stop and ask.
 Estimate (proof-time guesses, unverified): E1a one day, E1b one day,
 E2a–c two days, E3 three to four days, E4 two days.
 
-## 11. Questions
+## 11. Rulings
 
-1. **The threading (3.1 against 3.2).** Thread `es` through our
-   functions (recommended), or ask the frontend to carry the compatible
-   kind in `CType.enum`?
-2. **GNU enumerators outside `int`** (#844 item 5; the review's P2 4).
-   With native enums, such a unit's constants have the enum type
-   (GCC 13 and later). GCC 11 types them differently, so `sizeof LOW`
-   differs between GCC 11 and lean-cc. TRUST records that lean-cc
-   follows GCC 14. Should E3 refuse units with such an enum
-   (`constantsHaveEnumType` and no fixed underlying type) until a
-   versioned extension row exists, or admit them as TRUST says?
-3. **E1a's timing.** It rebases every open TRUSTED PR on Step.lean and
-   Expr.lean. Should it go now, or after #782 and #1141 merge?
+The coordinator's rulings on this note's three questions (22 Dec 2026):
+
+1. **The threading.** We thread the enum table through our own
+   functions (section 3.1). No frontend change to `CType.enum` is asked
+   for (section 3.2 stays as the alternative not taken).
+2. **GNU enumerators outside `int`** (#844 item 5). Admitted with
+   GCC 14's typing, as acknowledged ledger 191 ruling 1 has GNU extension
+   values follow GCC 14, not GCC 11.5. Such a unit's constants have the
+   enumerated type (`constantsHaveEnumType`), so `sizeof LOW` for `enum {
+   LOW = 0, HIGH = 1ULL << 40 }` is 8, as GCC 14 gives (GCC 11.5 gives
+   4). E3 adds a docs/C-SEMANTICS.md line and a TRUST.md line recording
+   the choice, and tests whose expected values are checked against
+   gcc 14 (`sizeof` of a constant, its type through `_Generic`, and a
+   conversion of a wide constant). No refusal is added.
+3. **E1a's timing.** E1a is prepared now and lands right after #782 and
+   #1141 merge. It is rebased at that point, and the coordinator is told
+   before the push, to hold the other trusted PRs that touch Step.lean
+   and Expr.lean for that window.
+
+Each semantic PR (E1b, E2a–c, E3, E4, E5) carries the affected-rules
+table and tests that fail on the old rules (section 6).
