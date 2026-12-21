@@ -1283,6 +1283,12 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    reviewed with full rounds against real GNU ld output; establishing the
    evidence of section 8 over the checker's placed units and `linkWith`,
    refusing whenever it cannot; the refusals of section 9.
+   **Named obligation (settled E of PR 1):** PR 1's callers pass `[]` to
+   `biasAlignProblems`; PR 2 passes the foreign common alignments it
+   learns from the inputs, so section 5's `biasAlign % a = 0` check
+   covers foreign requests. This is safe in between because no theorem
+   reads `linkWith` until PR 3 and the compiler emits no common until
+   PR 4.
    The reader and parsing can be developed beside PR 1; integration
    merges after it. Test obligations: #1068.
 3. **Statement** (Kim reviews the text; needs PRs 1 and 2; #1076). The
@@ -1302,7 +1308,8 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    for links without our commons; the source-relative part of the image
    check; TRUST.md's totality and *Known weakness* text; the goldens.
    Test obligations (over ASTs and premises): #1076.
-4. **Emission and the J.5.11 source rule** (needs PRs 1, 2 and 3;
+4. **Emission and the J.5.11 source rule** (needs PRs 1, 2 and 3, and
+   must not merge before PR 2;
    #1077). `.comm` for common entries, kept beside another unit's
    strong definition (closes #1038); the linked IR's rewrites and the
    commuting proof; `const` writability from the type; the C-SEMANTICS
