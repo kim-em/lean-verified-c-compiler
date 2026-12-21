@@ -264,7 +264,7 @@ strong definition overrides, satisfies it. The image check fails when a
 checked unit emits it (a reference counts, which a call makes) and no
 checked unit has a strong hidden definition. So with a checked weak
 definition and a selected foreign strong one, both `visDef`s pass and the
-image check refuses; MUSL-6's case for it asserts the two verdicts
+image check refuses; MUSL-6's case for it asserts the three verdicts
 separately. A hidden declaration a unit only includes fails neither. The ones checked units call: `__clone`, `__set_thread_area`,
 `__unmapself` (hidden by its declaration in `pthread_impl.h`; the `.s`
 file has no `.hidden`), `__syscall_cp_asm`, `__fesetround` and others.
