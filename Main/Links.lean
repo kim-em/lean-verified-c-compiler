@@ -1449,6 +1449,163 @@ theorem Setting.funcs_iff (hS : Setting units lcs objs bases) (n : String) :
     refine ⟨_, mem_placedComps hA.hobj hA.base, d, hd, hdf, ?_⟩
     rw [hdn, (funcA_post (opt := rulesFor o) o U fn).1, hname]; simp only [Lower.refOf]; exact hsn
 
+/-! ### Contributions -/
+
+theorem comp_contribution {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} {obj : Obj} {b : List Nat}
+    (h : emit o m al = .ok obj) {d : Link.SymDef} (hd : d ∈ (obj.toObject.component b).defs) :
+    d.contribution = { name := d.name, form := .strong, func := d.func } ∧ d.form = .regular := by
+  rw [comp_defs h] at hd
+  simp only [List.mem_append, List.mem_map] at hd
+  rcases hd with ⟨x, -, rfl⟩ | ⟨y, -, rfl⟩ <;> exact ⟨rfl, rfl⟩
+
+theorem comp_def_obj' {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} {obj : Obj} {b : List Nat}
+    (h : emit o m al = .ok obj) {y : DTriple} (hy : y ∈ uDefined m) (hi : y.1.name.internal = false) :
+    ∃ d ∈ (obj.toObject.component b).defs, d.name = y.1.name.name ∧ d.func = false := by
+  rw [comp_defs h]
+  exact ⟨_, List.mem_append_right _ (List.mem_map_of_mem (List.mem_filter.mpr ⟨hy, by simp [hi]⟩)), rfl, rfl⟩
+
+theorem filter_name_le_one {α : Type} {f : α → String} (n : String) :
+    ∀ {l : List α}, (l.map f).Nodup → (l.filter (f · == n)).length ≤ 1
+  | [], _ => by simp
+  | x :: l, h => by
+    rw [List.map_cons, List.nodup_cons] at h
+    rw [List.filter_cons]
+    split
+    · rename_i hx
+      have : l.filter (f · == n) = [] := List.filter_eq_nil_iff.mpr fun y hy hyn => by
+        simp only [beq_iff_eq] at hx hyn
+        exact h.1 (List.mem_map.mpr ⟨y, hy, hyn.trans hx.symm⟩)
+      simp [this]
+    · exact filter_name_le_one n h.2
+
+theorem filter_eq_of_perm {α : Type} {f : α → String} {l₁ l₂ : List α} (hp : l₁.Perm l₂) (hn : (l₁.map f).Nodup)
+    (n : String) : l₁.filter (f · == n) = l₂.filter (f · == n) := by
+  have hp' := hp.filter (f · == n)
+  have hle := filter_name_le_one (f := f) n hn
+  generalize l₁.filter (f · == n) = k at hp' hle
+  match k, hle with
+  | [], _ => exact (List.Perm.nil_eq hp')
+  | [a], _ => exact (List.singleton_perm.mp hp')
+
+theorem linkage_beq {l : Ast.Linkage} : (l == .external) = true ↔ l = .external := by cases l <;> decide
+theorem status_bne {s : Ast.DefStatus} : (s != .declaration) = true ↔ s ≠ .declaration := by cases s <;> decide
+
+theorem nodup_of_map {α β : Type} (f : α → β) {l : List α} (h : (l.map f).Nodup) : l.Nodup :=
+  List.Pairwise.of_map (S := fun x y : β => x ≠ y) f (fun _ _ h e => h (congrArg f e)) h
+
+/-- The source contributions of unit `i`, which has no common definition. -/
+theorem mem_sourceContributions (hS : Setting units lcs objs bases) {i o P U obj b}
+    (hA : At units lcs objs bases i o P U obj b) {x : Link.Contribution} :
+    x ∈ sourceContributions units i ↔
+      (∃ g ∈ P.globals.toList, g.linkage = .external ∧ g.status ≠ .declaration ∧
+        x = { name := g.symbol, form := .strong, func := false }) ∨
+      (∃ f ∈ P.functions.toList, f.linkage = .external ∧ f.body.isSome ∧
+        x = { name := f.symbol, form := .strong, func := true }) := by
+  unfold sourceContributions
+  rw [hA.unit]
+  simp only [List.mem_append, List.mem_map, List.mem_filter]
+  refine or_congr ⟨?_, ?_⟩ ⟨?_, ?_⟩
+  · rintro ⟨g, ⟨hg, hb⟩, rfl⟩
+    rw [Bool.and_eq_true] at hb
+    have hl : g.linkage = .external := linkage_beq.mp hb.1
+    have hs : g.status ≠ .declaration := status_bne.mp hb.2
+    have hc : g.common = false := noCommon_of_lower hA.low hg hs
+    exact ⟨g, hg, hl, hs, by simp [Ast.GlobalVar.isCommonDef, hc]⟩
+  · rintro ⟨g, hg, hl, hs, rfl⟩
+    have hc : g.common = false := noCommon_of_lower hA.low hg hs
+    exact ⟨g, ⟨hg, Bool.and_eq_true _ _ ▸ ⟨linkage_beq.mpr hl, status_bne.mpr hs⟩⟩, by simp [Ast.GlobalVar.isCommonDef, hc]⟩
+  · rintro ⟨f, ⟨hf, hb⟩, rfl⟩
+    rw [Bool.and_eq_true] at hb
+    have hl : f.linkage = .external := linkage_beq.mp hb.1
+    have hb' : f.body.isSome := hb.2
+    exact ⟨f, hf, hl, hb', rfl⟩
+  · rintro ⟨f, hf, hl, hb, rfl⟩; exact ⟨f, ⟨hf, Bool.and_eq_true _ _ ▸ ⟨linkage_beq.mpr hl, hb⟩⟩, rfl⟩
+
+theorem Setting.src_nodup {i o P U obj b} (hA : At units lcs objs bases i o P U obj b) :
+    ((sourceContributions units i).map (·.name)).Nodup := by
+  have hnd : (Frontend.Names.allSyms P).Nodup := Proof.Lower.lowerAt_allSyms (fl := true) hA.low
+  unfold sourceContributions
+  rw [hA.unit]
+  simp only [List.map_append, List.map_map]
+  refine List.Nodup.sublist (List.Sublist.append ?_ ?_) hnd
+  · exact (List.filter_sublist).map _
+  · exact (List.filter_sublist).map _
+
+theorem comp_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
+    {d : Link.SymDef} (hd : d ∈ (obj.toObject.component b).defs) : d.contribution ∈ sourceContributions units i := by
+  rw [(comp_contribution hA.emit hd).1, mem_sourceContributions hS hA]
+  have hd' := hd
+  rw [comp_defs hA.emit] at hd'
+  simp only [List.mem_append, List.mem_map, List.mem_filter, Bool.not_eq_true'] at hd'
+  rcases hd' with ⟨x, ⟨hx, hi⟩, rfl⟩ | ⟨y, ⟨hy, hi⟩, rfl⟩
+  · obtain ⟨q, hq, rfl⟩ := hx
+    have hf := mem_zipIdx_fst hq
+    rw [mOf_funcs] at hf
+    obtain ⟨fn, hfn, hfe⟩ := List.mem_map.mp hf
+    obtain ⟨fd, hfd, bd, hb, hfb⟩ := funcsOf_mem_right (Proof.Lower.unit_funcs hA.lowU) fn hfn
+    have hname : fn.name = Lower.refOf fd.symbol fd.linkage := Proof.Lower.func_name hfb
+    have hqn : q.1.name = Lower.refOf fd.symbol fd.linkage := by
+      rw [← hfe, (funcA_post (opt := rulesFor o) o U fn).1, hname]
+    have hext := refOf_internal.mp (hqn ▸ hi)
+    refine .inr ⟨fd, hfd, hext, by simp [hb], ?_⟩
+    simp only [hqn, Lower.refOf]
+  · obtain ⟨hy1, hyi, -, -⟩ := uDefined_mem hy
+    rcases global_of_mem hA.lowU (mOf_globals o U ▸ hy1) with ⟨g, hg, hk, hgy⟩ | ⟨s, -, hs⟩
+    · obtain ⟨hn, -, -, hst⟩ := global_ok hgy
+      have hst' : g.status ≠ .declaration := hst.mp (by rw [hyi]; rfl)
+      have hext := refOf_internal.mp (hn ▸ hi)
+      exact .inl ⟨g, hg, hext, hst', by simp only [hn, Lower.refOf]⟩
+    · rw [hs] at hi; cases hi
+
+theorem src_comp (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
+    {x : Link.Contribution} (hx : x ∈ sourceContributions units i) :
+    ∃ d ∈ (obj.toObject.component b).defs, d.contribution = x := by
+  rcases (mem_sourceContributions hS hA).mp hx with ⟨g, hg, hl, hs, rfl⟩ | ⟨f, hf, hl, hb, rfl⟩
+  · obtain ⟨y, hy, hgy⟩ := mem_of_global hA.lowU hg (kept_of_def hs)
+    obtain ⟨hyn, -, -, hyi⟩ := global_ok hgy
+    obtain ⟨items, hitems⟩ := Option.isSome_iff_exists.mp (hyi.mpr hs)
+    have hint : y.name.internal = false := by rw [hyn]; exact refOf_internal.mpr hl
+    obtain ⟨d, hd, hdn, hdf⟩ := comp_def_obj' (b := b) hA.emit
+      (mem_uDefined (m := mOf o U) (by rw [mOf_globals]; exact hy) hitems) hint
+    refine ⟨d, hd, ?_⟩
+    rw [(comp_contribution hA.emit hd).1, hdn, hdf]
+    simp only [hyn, Lower.refOf]
+  · obtain ⟨bd, hbd⟩ := Option.isSome_iff_exists.mp hb
+    obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (Proof.Lower.unit_funcs hA.lowU) f hf bd hbd
+    have hname : fn.name = Lower.refOf f.symbol f.linkage := Proof.Lower.func_name hffn
+    have hm : prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn)) ∈ (mOf o U).funcs := by
+      rw [mOf_funcs]; exact List.mem_map_of_mem hfn
+    have hi : (prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn))).name.internal = false := by
+      rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; exact refOf_internal.mpr hl
+    obtain ⟨d, hd, hdf, hdn⟩ := comp_def_func' (b := b) hA.emit hm hi
+    refine ⟨d, hd, ?_⟩
+    rw [(comp_contribution hA.emit hd).1, hdn, hdf, (funcA_post (opt := rulesFor o) o U fn).1, hname]
+    simp only [Lower.refOf]
+
+/-- **A compiled unit contributes what its source does**, as a multiset. -/
+theorem Setting.contribs_perm (hS : Setting units lcs objs bases) {i o P U obj b}
+    (hA : At units lcs objs bases i o P U obj b) :
+    ((obj.toObject.component b).defs.map Link.SymDef.contribution).Perm (sourceContributions units i) := by
+  have hn1 : ((obj.toObject.component b).defs.map Link.SymDef.contribution).Nodup := by
+    refine nodup_of_map Link.Contribution.name ?_
+    rw [List.map_map]
+    exact comp_defs_nodup hA.emit hA.names.toNamesOk
+  have hn2 : (sourceContributions units i).Nodup :=
+    nodup_of_map Link.Contribution.name (Setting.src_nodup hA)
+  refine (List.perm_ext_iff_of_nodup hn1 hn2).mpr fun x => ⟨fun hx => ?_, fun hx => ?_⟩
+  · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hx
+    exact comp_src hS hA hd
+  · obtain ⟨d, hd, rfl⟩ := src_comp hS hA hx
+    exact List.mem_map_of_mem hd
+
+theorem Setting.unit_contribs (hS : Setting units lcs objs bases) {i : Nat} {c : Link.Component}
+    (hc : (placedComps (objs.map Obj.toObject) bases)[i]? = some c) (n : String) :
+    (c.defs.map Link.SymDef.contribution).filter (·.name == n) = (sourceContributions units i).filter (·.name == n) := by
+  obtain ⟨o, P, U, obj, b, hA, rfl⟩ := hS.at_of_get hc
+  refine filter_eq_of_perm (f := Link.Contribution.name) (hS.contribs_perm hA) ?_ n
+  rw [List.map_map]
+  exact comp_defs_nodup hA.emit hA.names.toNamesOk
+
 /-- **The compiled units satisfy what the link asks of our components.** -/
 theorem Setting.oursOk (hS : Setting units lcs objs bases) :
     LinkOk.OursOk units (placedComps (objs.map Obj.toObject) bases) where
@@ -1508,13 +1665,20 @@ theorem Setting.oursOk (hS : Setting units lcs objs bases) :
     exact comp_labelSize hA.emit hA.ok hA.names.toNamesOk hp hd hl
   writable c hc x hx := hS.writable_ok hc hx
   funcs := hS.funcs_iff
+  len := by
+    simp only [placedComps, List.length_map, List.length_zip, hS.blen, Nat.min_self]
+    rw [hS.objs_len, ← hS.pipe.2.2.1]
+  regular c hc d hd := by
+    obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc; exact (comp_contribution hA.emit hd).2
+  unitContribs i c hc n := hS.unit_contribs hc n
 
 end setting
 
 /-! ## Theorem 1's link conjunct -/
 
 section total
-open LeanCFrontend
+open LeanCFrontend VerifiedCC.Proof.Iface
+open VerifiedCC.IR hiding Label
 
 theorem mapM_ok_of {α β ε : Type} {f : α → Except ε β} :
     ∀ {l : List α}, (∀ a ∈ l, ∃ b, f a = .ok b) → ∃ bs, l.mapM f = .ok bs
@@ -1524,98 +1688,94 @@ theorem mapM_ok_of {α β ε : Type} {f : α → Except ε β} :
     obtain ⟨bs, hbs⟩ := mapM_ok_of (l := l) fun a ha => h a (List.mem_cons_of_mem _ ha)
     exact ⟨b :: bs, by simp [List.mapM_cons, hb, hbs, bind, Except.bind, pure, Except.pure]⟩
 
-/-- **The compiled objects link**: units compiled under tags satisfying `Opts.TagOk`, distinct, that link as C units (`C.Linked.WF`), compile
-to objects that link with any foreign components fit for the
-units (`ForeignFor`), at any placement satisfying `Placed` (`VerifiedCCSpec/Correctness.lean`: a base for each
-section, every two pieces `Apart`, each ending at most at `2 ^ 47`). Proved for any
-schedule whose passes meet the contract: the units' compiling gives the
-checks after the passes (full totality, whose first conjunct must
-establish that, also takes x86-64's `Opt.X64Keeps`: docs/design/OPT.md,
-section 2.4). -/
-theorem link_of_compile {units : List (Opts × Ast.Program)} {objs : List Object}
-    (hc : units.mapM (fun u => compileObj u.1 u.2) = .ok objs) (htag : ∀ u ∈ units, u.1.TagOk)
-    (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF) {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} (hP : Placed objs bases foreign)
-    (hF : ForeignFor units foreign envRet prof) : ∃ L, Link.link (placedComps objs bases ++ foreign) envRet prof = .ok L ∧
-      ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units := by
-  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileBare u.1 u.2)
-    (g := Obj.toObject) (mapM_compileObj units ▸ hc)
-  obtain ⟨lcs, hp⟩ := pipeline_of_compile hcO
-  obtain ⟨hbl, hbs, hhi, hap⟩ := hP
+theorem noCommonDef_of_lower {P : Ast.Program} {U : Lc.Unit} (h : lower P = .ok U) :
+    ∀ g ∈ P.globals.toList, g.isCommonDef = false := by
+  intro g hg
+  by_cases hs : g.status = .declaration
+  · have he : (Ast.DefStatus.declaration == Ast.DefStatus.tentative) = false := by decide
+    simp [Ast.GlobalVar.isCommonDef, hs, he]
+  · simp [Ast.GlobalVar.isCommonDef, noCommon_of_lower h hg hs]
+
+/-- The units of compiled objects have no common definition, so the
+statement's linked units are `srcOf`'s. -/
+theorem srcJ_eq {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List Obj}
+    (hp : Pipeline units lcs objs) : srcJ LeanCFrontend.Target.x86_64_linux units = srcOf LeanCFrontend.Target.x86_64_linux units := by
+  have hlow : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
+  refine (srcAt_eq_srcOf [] fun u hu g hg => ?_).1
+  obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hu
+  have hj' : (units.map (·.2))[j]? = some u.2 := by simp [List.getElem?_map, hj]
+  rcases Proof.Iface.lower_get hlow (u := j) with ⟨h1, -⟩ | ⟨P, U, h1, -, h3⟩
+  · rw [hj'] at h1; cases h1
+  · rw [hj', Option.some.injEq] at h1; subst h1
+    exact noCommonDef_of_lower h3 g hg
+
+/-- **The compiled objects link**: units compiled under tags satisfying
+`Opts.TagOk`, distinct, that link as C units, compile to objects that
+link with any foreign components fit for the units (`ForeignFor`), at
+any placement satisfying `Placed`, by `Link.linkWith`, exporting the
+functions the units define, with the interface names' storage apart and
+each realised as the combined resolution has it. -/
+theorem link_of_compile {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objsO : List Obj}
+    (hp : Pipeline units lcs objsO) (htag : ∀ u ∈ units, u.1.TagOk)
+    (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF)
+    {bases : List (List Nat)} {commons : List (_root_.Label × Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} (hP : Placed (objsO.map Obj.toObject) bases commons foreign)
+    (hF : ForeignFor units foreign commons envRet prof) :
+    ∃ L, Link.linkWith commons (placedComps (objsO.map Obj.toObject) bases ++ foreign) envRet prof = .ok L ∧
+      (∀ n, n ∈ L.exported ↔ n ∈ definedFuns units) ∧
+      ObjectsApart L (need units) (interfaceNames units) ∧
+      ∀ n ∈ interfaceNames units, ∃ k r a,
+        need units n = some k ∧
+        Link.expectedResolution (inputContributions units foreign) n = some r ∧
+        L.resolution n = some r ∧ RealizesStorageOrCode L n k r a ∧ SymbolValue L n a := by
+  obtain ⟨hbl, hbs, hcb, hco, hhi, hap⟩ := hP
   have hS : Setting units lcs objsO bases :=
     { pipe := hp, tags := htag, nodup := hnd, wf := hwf, blen := by rw [hbl, List.length_map]
-      bs := fun i o b ho hb => hbs i o.toObject b (by simp [List.getElem?_map, ho]) hb }
-  exact LinkOk.link_ok hS.oursOk hF hhi hap
-
-/-- **The objects define every name the units define**, strongly and
-with its kind. -/
-theorem defs_of_compile {units : List (Opts × Ast.Program)} {objs : List Object}
-    (hc : units.mapM (fun u => compileObj u.1 u.2) = .ok objs) (htag : ∀ u ∈ units, u.1.TagOk)
-    (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF) :
-    ∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ d.weak = false ∧
-      (d.func = true ↔ n ∈ definedFuns units) := by
-  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileBare u.1 u.2)
-    (g := Obj.toObject) (mapM_compileObj units ▸ hc)
-  obtain ⟨lcs, hp⟩ := pipeline_of_compile hcO
-  let bases := objsO.map fun o : Obj => o.sections.map fun _ => (0 : Nat)
-  have hS : Setting units lcs objsO bases :=
-    { pipe := hp, tags := htag, nodup := hnd, wf := hwf, blen := by simp [bases]
-      bs := fun i o b ho hb => by
-        simp only [bases, List.getElem?_map, ho, Option.map_some, Option.some.injEq] at hb
-        subst hb; simp }
+      bs := fun i o b ho hb => (hbs i o.toObject b (by simp [List.getElem?_map, ho]) hb).1 }
   have hO := hS.oursOk
-  intro n hn
-  obtain ⟨c, hc, d, hd, hdn, hfn⟩ : ∃ c ∈ placedComps (objsO.map Obj.toObject) bases, ∃ d ∈ c.defs, d.name = n ∧
-      (d.func = true ↔ n ∈ definedFuns units) := by
-    by_cases hf : n ∈ definedFuns units
-    · obtain ⟨c, hc, d, hd, hfn, hdn⟩ := (hO.funcs n).mpr hf
-      exact ⟨c, hc, d, hd, hdn, ⟨fun _ => hf, fun _ => hfn⟩⟩
-    · obtain ⟨c, hc, d, hd, hdn⟩ := hO.definedHas n hn
-      refine ⟨c, hc, d, hd, hdn, ⟨fun h => (hO.funcs n).mp ⟨c, hc, d, hd, h, hdn⟩, fun h => absurd h hf⟩⟩
-  have hw := hO.strong c hc d hd
-  unfold placedComps at hc
-  obtain ⟨⟨o, b⟩, hm, rfl⟩ := List.mem_map.mp hc
-  exact ⟨o, (List.of_mem_zip hm).1, d, hd, hdn, hw, hfn⟩
-
-/-- **The objects define no other name.** -/
-theorem defs_only_of_compile {units : List (Opts × Ast.Program)} {objs : List Object}
-    (hc : units.mapM (fun u => compileObj u.1 u.2) = .ok objs) (htag : ∀ u ∈ units, u.1.TagOk)
-    (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF) :
-    ∀ o ∈ objs, ∀ d ∈ o.defs, d.name ∈ definedNames units := by
-  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileBare u.1 u.2)
-    (g := Obj.toObject) (mapM_compileObj units ▸ hc)
-  obtain ⟨lcs, hp⟩ := pipeline_of_compile hcO
-  let bases := objsO.map fun o : Obj => o.sections.map fun _ => (0 : Nat)
-  have hS : Setting units lcs objsO bases :=
-    { pipe := hp, tags := htag, nodup := hnd, wf := hwf, blen := by simp [bases]
-      bs := fun i o b ho hb => by
-        simp only [bases, List.getElem?_map, ho, Option.map_some, Option.some.injEq] at hb
-        subst hb; simp }
-  intro o ho d hd
-  obtain ⟨o', ho', rfl⟩ := List.mem_map.mp ho
-  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp ho'
-  have hb : bases[i]? = some (o'.sections.map fun _ => 0) := by simp [bases, List.getElem?_map, hi]
-  exact hS.oursOk.defDefined _ (mem_placedComps hi hb) d hd
+  have hfit := hS.oursFit hbs
+  have hPW : LinkOk.PlacedW commons (placedComps (objsO.map Obj.toObject) bases ++ foreign) := ⟨hcb, hco, hhi, hap⟩
+  refine ⟨_, LinkOk.link_ok hO hF hPW, LinkOk.exported_iff hO hF, LinkOk.objects_apart hO hfit hF hPW,
+    fun n hn => ?_⟩
+  obtain ⟨k, r, a, h1, h2, h3, h4, h5, -⟩ := LinkOk.realise hO hfit hF hPW hn
+  exact ⟨k, r, a, h1, h2, h3, h4, h5⟩
 
 /-- **Theorem 1 from its first conjunct**: units that each compile
 (every accepted unit under options satisfying `Opts.TagOk`),
 with distinct tags satisfying `Opts.TagOk`, that link as C units, compile to objects
-that link with any foreign components fit for them (`ForeignFor`), at
-any placement satisfying `Placed` (`VerifiedCCSpec/Correctness.lean`: a base for each
-section, every two pieces `Apart`, each ending at most at `2 ^ 47`).
-Proved for any schedule whose passes meet the contract, from the first
-conjunct as a premise (`Main.total_intake` establishes it for the
-intake using x86-64's `Opt.X64Keeps` too: docs/design/OPT.md, section
-2.4). -/
+that contribute what their units do and that link with any foreign
+components fit for them (`ForeignFor`), at any placement satisfying
+`Placed` (`VerifiedCCSpec/Correctness.lean`). Proved for any schedule
+whose passes meet the contract, from the first conjunct as a premise
+(`Main.total_intake` establishes it for the intake using x86-64's
+`Opt.X64Keeps` too: docs/design/OPT.md, section 2.4). -/
 theorem total_of_compiles {Accepted : Ast.Program → Prop}
     (h : ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compileObj o p = .ok obj) :
     TotalStatement compileObj Accepted := by
-  refine ⟨h, fun units hu hnd hwf => ?_⟩
+  refine ⟨h, fun units hu hnd hwfJ => ?_⟩
   obtain ⟨objs, hobjs⟩ := mapM_ok_of (f := fun u : Opts × Ast.Program => compileObj u.1 u.2)
     fun u hu' => h u.1 u.2 (hu u hu').1 (hu u hu').2
-  exact ⟨objs, hobjs, defs_of_compile hobjs (fun u hu' => (hu u hu').1) hnd hwf,
-    defs_only_of_compile hobjs (fun u hu' => (hu u hu').1) hnd hwf,
-    fun _ _ _ _ hP hF => link_of_compile hobjs (fun u hu' => (hu u hu').1) hnd hwf hP hF⟩
+  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileBare u.1 u.2)
+    (g := Obj.toObject) (mapM_compileObj units ▸ hobjs)
+  obtain ⟨lcs, hp⟩ := pipeline_of_compile hcO
+  have hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF := srcJ_eq hp ▸ hwfJ
+  have htag : ∀ u ∈ units, u.1.TagOk := fun u hu' => (hu u hu').1
+  refine ⟨_, hobjs, fun i o ho => ?_, fun prof bases commons foreign envRet hP hF =>
+    link_of_compile hp htag hnd hwf hP hF⟩
+  let bases := objsO.map fun o : Obj => o.sections.map fun _ => (0 : Nat)
+  have hS : Setting units lcs objsO bases :=
+    { pipe := hp, tags := htag, nodup := hnd, wf := hwf, blen := by simp [bases]
+      bs := fun i o b ho hb => by
+        simp only [bases, List.getElem?_map, ho, Option.map_some, Option.some.injEq] at hb
+        subst hb; simp }
+  rw [List.getElem?_map, Option.map_eq_some_iff] at ho
+  obtain ⟨obj, hobj, rfl⟩ := ho
+  have hi : i < objsO.length := (List.getElem?_eq_some_iff.mp hobj).1
+  obtain ⟨o', P, U, obj', b, hA⟩ := hS.at_of_lt hi
+  have := hA.hobj.symm.trans hobj
+  rw [Option.some.injEq] at this
+  subst this
+  exact hS.contribs_perm hA
 
 /-- Totality for a premise holds for any stronger one. -/
 theorem TotalStatement.mono {compile : Compiler} {A A' : Ast.Program → Prop} (hA : ∀ p, A' p → A p)
