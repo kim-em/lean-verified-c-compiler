@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.C.Libc
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.C.AbiDomain
+import VerifiedCCSpec.C.LinkAttrs
 import VerifiedCCSpec.Sem.Behaviour
 import TrackerTheorems.Text
 
@@ -132,15 +133,19 @@ def envOf (W : World) (S : C.Linked) (syms : String → Nat) (A : Nat → Prop) 
   imageArea := A
 
 /-- **`main` is defined as the hosted start `.main` calls it**: exactly
-one unit `u` defines a function named `main`, with external linkage,
+one unit `u` defines a function of symbol `main`, with external linkage,
 not variadic, inside the ABI relation's domain (`DefCovered`), with no
 parameters and an `int` result (`int main(void)`, or `int main()`, C17
-5.1.2.2.1p1), and `main` is a symbol of the link. -/
+5.1.2.2.1p1; a qualifier on the result is dropped, 6.7.6.3p5), and
+`main` is a symbol of the link; and no unit declares `main` `inline` or
+`_Noreturn` (6.7.4p4) or gives the symbol `main` to a function of
+another C name (`int entry(void) __asm__("main")`): `Linked.noInlineMain`,
+the closed semantics' own condition for a start. -/
 def MainFits (S : C.Linked) : Prop :=
   ∃ u d body, (List.range S.units.length).filter (fun u => (S.funDefIn u "main").isSome) = [u] ∧
     S.funDefIn u "main" = some (d, body) ∧ d.linkage = .external ∧ (⟨none, "main"⟩ : Sym) ∈ S.syms ∧
     d.type.variadic = false ∧ DefCovered S.target (S.comps u) (S.enums u) d.type body = true ∧
-    d.type.ret.ty.nonAtomic = .int .int ∧ body.params.toList = []
+    d.type.ret.ty.nonAtomic = .int .int ∧ body.params.toList = [] ∧ S.noInlineMain = true
 
 /-- The stride of the startup layout `StartupClass` admits: every static
 object fits in it and is aligned to it. -/

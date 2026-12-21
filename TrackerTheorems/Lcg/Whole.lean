@@ -133,7 +133,7 @@ external, in the ABI relation's domain. -/
 theorem worldFits : Common.WorldFits (linked o) {} := by
   have h : Top.startupCheck ⟨Target.x86_64_linux, [program], fun _ => C.Profile.base⟩ = true := by decide
   refine ⟨by simp, rfl, Top.startupClass_of_check h, 0, mainDecl, mainBody, by rfl, funDefIn_main o, by rfl,
-    by rw [linked_syms]; simp, by rfl, by rfl, by rfl, mainBody_params⟩
+    by rw [linked_syms]; simp, by rfl, by rfl, by rfl, mainBody_params, by rfl⟩
 
 theorem mem_syms {s : Sym} (h : s ∈ (linked o).syms) :
     s = ⟨some 0, "next.0"⟩ ∨ s = ⟨none, "putchar"⟩ ∨ s = ⟨some 0, "rand_seeded"⟩ ∨ s = ⟨some 0, "print_uint"⟩ ∨

@@ -148,7 +148,7 @@ theorem main_sig : F.mainDecl.type.ret.ty.nonAtomic = .int .int ∧ F.mainBody.p
     F.mainDecl.linkage = .external ∧ F.mainDecl.type.variadic = false ∧
     DefCovered (linkOf units os).target ((linkOf units os).comps F.mainUnit) ((linkOf units os).enums F.mainUnit)
       F.mainDecl.type F.mainBody = true := by
-  obtain ⟨u, d, body, hfil, hdef, hlk, -, hvar, hcov, hret, hpar⟩ := mainFits F ho
+  obtain ⟨u, d, body, hfil, hdef, hlk, -, hvar, hcov, hret, hpar, -⟩ := mainFits F ho
   have hd := F.mainDef os ho
   have hlt : F.mainUnit < (linkOf units os).units.length := by
     unfold Linked.funDefIn at hd
