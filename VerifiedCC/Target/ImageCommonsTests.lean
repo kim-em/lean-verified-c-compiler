@@ -148,8 +148,15 @@ theorem dynamic_refusals : True := by
   run_tac (expectEq (tags (run (f := { cF with header := { cF.header with type := 3 } }))) ["commonShared"])
   trivial
 
+/-- A `--just-symbols` input with a common `x` row: no map row of its own,
+but a common-table row naming it (case 16, P18). -/
+def jsObj : InputObj := { aObj with occ := 3, name := "js.o", notes := [] }
+def jsWit : InputWitness :=
+  { cWit with inputs := cWit.inputs ++ [jsObj], allocs := cWit.allocs ++ [{ name := "x", size := 4, file := "js.o" }] }
+
 /-- Intake: an owner outside the inputs; a duplicate spelling; an LTO
-input; a `--just-symbols` input (a row of our name, no section row). -/
+input; a `--just-symbols` input (a row of our name, no section row),
+also with a common row named by the common table. -/
 theorem intake_refusals : True := by
   run_tac (expectEq (tags (run { cWit with rows := cWit.rows ++ [{ name := ".text", owner := "zz.o", out := some ".text", addr := 0x401020, size := 0, stmt := textStmt }] }))
       ["commonInputUnknown"])
@@ -158,6 +165,7 @@ theorem intake_refusals : True := by
       ["commonInputUnknown"])
   run_tac (expectEq (tags (run { cWit with inputs := cWit.inputs ++ [{ bObj with occ := 3, name := "js.o" }] })) ["commonInputUnknown"])
   run_tac (expectEq (tags (run { cWit with inputs := [aObj, bObj, { sObj with occ := 1 }] })) ["commonInputUnknown"])
+  run_tac (expectEq (tags (run jsWit)) ["commonInputUnknown"])
   trivial
 
 def sorted : List MapRow :=
