@@ -48,9 +48,9 @@ integer one only in its floating part:
   return with a nonempty `first`), is refused by selection's premise
   (milestone 9, until PR 5), and all but the pointer operations are not
   `Bridge.ProgOk` (until PR 4b);
-* `ptrDiff_select_floor`: the inexact negative distance at the selection
-  boundary, floor division (flat and selection's code) against x86's
-  truncating signed division;
+* `ptrDiff_select_floor`: the inexact negative distance, the selected
+  static `ptrDiff` code run on `Mx` and the flat `ptrDiffDyn` both
+  rounding down (`-1`), against x86's truncating signed division (`0`);
 * `mx_flt_instr_accepted`: `long f(long)` with an integer `mov` in a
   second block passes `unitChecks` and `emit`, and so does every form of
   every floating instruction there instead (each format, operator,
@@ -247,23 +247,52 @@ theorem dyn_forms_not_progOk :
     simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, dynAllocOnly, allocaOnly,
       ptrAddDynOnly, ptrDiffDynOnly, retFirstOnly, fn1, ret7]
 
-/-- The selection boundary's inexact negative distance (docs/design/VLA.md
-section 10, PR 4a): with `p = 0x1000`, `q = 0x1001` and stride 4 the
-flat rule's floor division gives `-1`, and so does selection's `ptrDiff`
-code (`Rules.ptrDiffCode`, by `ptrDiff_math`, for every positive stride
-below `2^64`), while x86's signed division, which truncates, gives 0.
-`Select.correct_units` quantifies over flat executions with no
-block-side exactness, so selection must emit the floor division. The
-same at the stride `2^64 - 1`. -/
+/-! ### The selection boundary's inexact negative distance
+
+docs/design/VLA.md section 10, PR 4a: `p = 0x1000`, `q = 0x1001`, stride
+4. The flat `ptrDiffDyn` rounds down (`-1`); `Select.correct_units`
+quantifies over flat executions with no block-side exactness, so the
+selected code must compute the same. Until PR 5 selection has no
+`ptrDiffDyn` tile, so the fixture runs the static `ptrDiff` tile at
+scale 4 (`Rules.ptrDiffCode`), which PR 5's dynamic tile extends; the
+stride `2^64 - 1` (where signed division sees `-1 / -1 = 1`) waits for
+that tile. -/
+
+def selFn : Mx.Func :=
+  { name := ⟨"f", false⟩, sig := intSig, slots := [], params := [], entry := 0, blocks := [] }
+
+def selFL : Bridge.FlatLayout :=
+  { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0x10000, top := 0x20000, vols := [] }
+
+/-- Registers with temporaries 1 and 2 holding `p` and `q`. -/
+def selRegs (p q : BitVec 64) : Mx.Regs := fun r =>
+  if r = tempReg (⟨1⟩ : Temp .ptr) then p else if r = tempReg (⟨2⟩ : Temp .ptr) then q else 0
+
+def selAct (p q : BitVec 64) : Mx.Act :=
+  { unit := 0, fn := selFn, base := 0x20000, frame := { size := 16, slotOff := fun _ => none }, outSP := 0x20000,
+    regs := selRegs p q, heap := [] }
+
+/-- The selected code of `t3 := (t1 - t2) / 4` (`selInstr`), run on the
+`Mx` machine; its result read from `t3`'s register. -/
+def selDiff (p q : BitVec 64) : Option (BitVec 64) :=
+  match Mx.execs [] selFL (fun _ => false) (selAct p q) (fun _ => some 0)
+      (selInstr [] (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) 4) 10).1 with
+  | .ok (ρ, _) => some (ρ (tempReg (⟨3⟩ : Temp .offset)))
+  | _ => none
+
+/-- The flat `t3 := (t1 - t2) / t4` (`ptrDiffDyn`), with `t4 = 4`. -/
+def flatDiff (p q : BitVec 64) : Option (BitVec 64) :=
+  let fa : Cfg.FAct := ⟨0, fn1 [] ret7, { size := 16, slotOff := fun _ => none }, 0x20000, 0x20000,
+    ((FTemps.zero.set (⟨1⟩ : Temp .ptr) p).set (⟨2⟩ : Temp .ptr) q).set (⟨4⟩ : Temp .size) 4, []⟩
+  (fa.instr selFL (fun _ => false) (fun _ => false) (fun _ => some 0)
+    (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.temp ⟨4⟩))).map fun r => r.1.get (⟨3⟩ : Temp .offset)
+
+/-- The selected code and the flat rule agree at `-1`, where x86's
+truncating signed division would give 0. -/
 theorem ptrDiff_select_floor :
-    BitVec.ofInt 64 ((((0x1000 : BitVec 64).toNat : Int) - (0x1001 : BitVec 64).toNat) / 4) = -1 ∧
-      ((0x1000 - 0x1001 : BitVec 64) ^^^ -(if (0x1000 : BitVec 64).ult 0x1001 then (1 : BitVec 64) else 0)).udiv
-          (BitVec.ofNat 64 4) ^^^ -(if (0x1000 : BitVec 64).ult 0x1001 then (1 : BitVec 64) else 0) = -1 ∧
-      (0x1000 - 0x1001 : BitVec 64).sdiv 4 = 0 ∧
-      BitVec.ofInt 64 ((((0x1000 : BitVec 64).toNat : Int) - (0x1001 : BitVec 64).toNat) / (2 ^ 64 - 1)) = -1 ∧
-      (0x1000 - 0x1001 : BitVec 64).sdiv (BitVec.ofNat 64 (2 ^ 64 - 1)) = 1 := by
-  refine ⟨by decide, ?_, by decide, by decide, by decide⟩
-  rw [← VerifiedCC.Backend.X64.Rules.ptrDiff_math _ _ 4 (by decide) (by decide)]; decide
+    selDiff 0x1000 0x1001 = some (-1) ∧ flatDiff 0x1000 0x1001 = some (-1) ∧
+      (0x1000 - 0x1001 : BitVec 64).sdiv 4 = 0 := by
+  refine ⟨by decide +kernel, by decide, by decide⟩
 
 /-! ### Atomic operations (interim, docs/design/ATOMICS.md)
 

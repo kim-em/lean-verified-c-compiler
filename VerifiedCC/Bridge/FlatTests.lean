@@ -103,7 +103,10 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   exact where the stride divides (`ptrDiffDyn_exact`), rounds down
   otherwise (`ptrDiffDyn_floor`: `0x1000 - 0x1001` over 4 is `-1`), and
   is undefined at a zero stride (`ptrDiffDyn_zero_stride`,
-  `dyn_ptr_zero_stride`);
+  `dyn_ptr_zero_stride`); the stride is an evaluated operand
+  (`dyn_stride_temp`, `dyn_stride_wrapped`), a failing operand is
+  undefined whatever the stride (`dyn_operand_fails`), and the signed
+  minimum index is read before it is negated (`ptrAddDyn_sub_int_min`);
 * the snapshot at a return to the environment (`SnapAt`) agrees with
   the memory outside the free stack `[stackLo, sp)` and the reserved
   bytes: `snapAt_rejects_sp`, `snapAt_rejects_below_lo`; inside them
@@ -1437,6 +1440,59 @@ theorem dyn_ptr_zero_stride (gs : List Cfg.Unit) (b : List Inst) (t : Term) :
         (.const 0)) :: b) t [] m1) none
       (.run { dynAct 0x1000 0 with temps := (dynAct 0x1000 0).temps.set (⟨3⟩ : Temp .ptr) 0x1000 } b t [] m1) :=
   ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instr rfl⟩
+
+/-- `dynAct p q` with the stride temporary `t4 = st`. -/
+def dynActS (p q st : BitVec 64) : FAct :=
+  { dynAct p q with temps := (dynAct p q).temps.set (⟨4⟩ : Temp .size) st }
+
+/-- One instruction on `dynActS p q st`, read back from `t3`. -/
+def runDyn {t : Sty} (p q st : BitVec 64) (i : Instr) : Option (BitVec t.width) :=
+  ((dynActS p q st).instr FL1 (fun _ => false) (fun _ => false) m1 i).map (fun r => r.1.get (⟨3⟩ : Temp t))
+
+/-- The stride is an evaluated operand: one instruction reading the stride
+temporary `t4`, run with 4 and with 8. -/
+theorem dyn_stride_temp :
+    runDyn (t := .ptr) 0x1000 0 4 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 1) false (.temp ⟨4⟩)) =
+        some 0x1004 ∧
+      runDyn (t := .ptr) 0x1000 0 8 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 1) false (.temp ⟨4⟩)) =
+        some 0x1008 ∧
+      runDyn (t := .offset) 0x1008 0x1000 4 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.temp ⟨4⟩)) = some 2 ∧
+      runDyn (t := .offset) 0x1008 0x1000 8 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.temp ⟨4⟩)) = some 1 := by
+  decide
+
+/-- A computed stride that wraps to zero (`2^63 * 2` at `size_t`): the
+addition keeps `p`, the difference is undefined. -/
+theorem dyn_stride_wrapped :
+    runDyn (t := .ptr) 0x1000 0 0 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 3) false
+        (.bin .mul (.const 0x8000000000000000) (.const 2))) = some 0x1000 ∧
+      runDyn (t := .offset) 0x1008 0x1000 0 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩)
+        (.bin .mul (.const 0x8000000000000000) (.const 2))) = none := by
+  decide
+
+/-- An operand that fails to evaluate makes the instruction undefined,
+whatever the stride: a zero-stride addition with the index `1 / 0` or
+with a slot the frame does not have, a difference with either pointer
+operand such a slot, and a difference whose stride is `1 / 0`. The null
+pointer is the evaluable control. -/
+theorem dyn_operand_fails :
+    runDyn (t := .ptr) 0x1000 0 0 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩)
+        (.bin (w := .b32) (s := true) .div (.const 1) (.const 0)) false (.const 0)) = none ∧
+      runDyn (t := .ptr) 0x1000 0 0 (.ptrAddDyn ⟨3⟩ (.slot 9) (.const (s := true) (w := .b32) 1) false (.const 0)) =
+        none ∧
+      runDyn (t := .ptr) 0x1000 0 0 (.ptrAddDyn ⟨3⟩ .null (.const (s := true) (w := .b32) 1) false (.const 0)) =
+        some 0 ∧
+      runDyn (t := .offset) 0x1000 0 0 (.ptrDiffDyn ⟨3⟩ (.slot 9) (.temp ⟨2⟩) (.const 4)) = none ∧
+      runDyn (t := .offset) 0x1000 0 0 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.slot 9) (.const 4)) = none ∧
+      runDyn (t := .offset) 0x1000 0 0 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) .null (.const 4)) = some 0x400 ∧
+      runDyn (t := .offset) 0x1008 0x1000 0 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩)
+        (.bin .div (.const 1) (.const 0))) = none := by
+  decide
+
+/-- The signed 32-bit minimum index, subtracted: the index is read as
+`-2^31` before the negation, so `0x1000 - (-2^31) * 1` is `0x80001000`
+(not `0xFFFFFFFF80001000`, which a 32-bit negation would give). -/
+theorem ptrAddDyn_sub_int_min :
+    addDyn (w := .b32) true 0x1000 0x80000000 true 1 = some 0x80001000 := by decide
 
 /-! ### Atomic operations (interim, docs/design/ATOMICS.md)
 
