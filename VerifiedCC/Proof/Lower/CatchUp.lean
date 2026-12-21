@@ -98,13 +98,14 @@ theorem not_srcT_vlaBound {fl : Bool} {Y : Typed.Ctx} {x s r ty c l} :
     ¬ SrcTAt Y fl (.mk (.vlaBoundExpr x s r) ty c l) := by
   cases fl <;> simp [SrcTAt, AggSrcT, Typed.expr, Typed.node', Typed.nodeF, Typed.lvalue, Typed.callee]
 
-/-- No embedder builtin is typed (`__builtin_alloca` is outside the slice,
-`Red.allocaUnfold`). -/
-theorem not_srcT_embedder {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l} :
-    ¬ SrcTAt Y fl (.mk (.builtin .embedder args nm fe) ty c l) := by
+/-- `__builtin_alloca` (`IsAlloca`, `Red.allocaUnfold`) is not typed:
+`Typed` has no case for it until milestone 9 admits it. -/
+theorem not_srcT_alloca {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l} :
+    ¬ SrcTAt Y fl (.mk (.builtin (.alloca none none) args nm fe) ty c l) := by
   rcases args with ⟨_ | ⟨e, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩⟩ <;> cases fl <;>
     simp [SrcTAt, AggSrcT, Typed.expr, Typed.nodeF, Typed.node', Typed.lvalue, Typed.callee, Typed.bitBuiltinOk,
-      show (Builtin.embedder == Builtin.unreachable) = false from rfl, show (Builtin.embedder == Builtin.trap) = false from rfl]
+      show (Builtin.alloca none none == Builtin.unreachable) = false from rfl,
+      show (Builtin.alloca none none == Builtin.trap) = false from rfl]
 
 /-- The operands of a node with the typing facts of the slice are typed. -/
 theorem node'_kids {fl : Bool} {Y : Typed.Ctx} {n ty es} (h : Typed.node' Y ty n fl = true)

@@ -127,6 +127,8 @@ import VerifiedCC.Proof.Opt.MapSsa
 import VerifiedCC.Proof.Opt.Fold
 import VerifiedCC.Proof.Opt.Schedule
 import VerifiedCC.Proof.Opt.Slots
+import VerifiedCC.Proof.Opt.SlotsDyn
+import VerifiedCC.Proof.Opt.DynOkKeep
 import VerifiedCC.Proof.Opt.SlotsSsa
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Opt.Middle
@@ -207,6 +209,7 @@ import VerifiedCC.Proof.WellTyped.Program
 import VerifiedCC.Proof.WellTyped.Expr
 import VerifiedCC.Proof.WellTyped.Func
 import VerifiedCC.Proof.WellTyped.Scoped
+import VerifiedCC.Proof.WellTyped.VmSlice
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.RvalueAt
@@ -320,6 +323,7 @@ import VerifiedCC.Proof.Linearise.Catchup
 import VerifiedCC.Proof.Linearise.Sim
 import VerifiedCC.Proof.Linearise.Correct
 import VerifiedCC.Proof.Linearise.Fresh
+import VerifiedCC.Proof.Linearise.LA
 import VerifiedCC.Proof.Ssa.Rename
 import VerifiedCC.Proof.Ssa.Consistent
 import VerifiedCC.Proof.Ssa.Rel

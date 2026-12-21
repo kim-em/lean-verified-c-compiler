@@ -656,8 +656,8 @@ def heldRead (n : ExprNode) : List RExpr → Bool
 mutual
 /-- What remains of the evaluation of `e` evaluates no builtin, and makes
 no call unless `calls` (`exprEarlyOk`): no call in progress (`hole`), no
-unevaluated operand with one, no node that is one but a call (if
-`calls`). A sequenced operator whose first operand is still running is
+unevaluated operand with one, no node that is one but a call or
+`__builtin_alloca` (if `calls`). A sequenced operator whose first operand is still running is
 checked on that operand as it is now and on its later operands
 (`seqRestEarlyOk`). A compound literal under initialisation is checked on
 its status (the store being evaluated, as it is now) and on the stores
@@ -674,6 +674,8 @@ def RExpr.earlyOk (calls : Bool) : RExpr → Bool
   | .val .. | .loc .. => true
   | .hole _ => false
   | .op (.call ..) _ kids => calls && earlyOkList calls kids
+  -- `__builtin_alloca` (`IsAlloca`) is a call (`nodeEarlyOk`).
+  | .op (.builtin (.alloca none none) ..) _ kids => calls && earlyOkList calls kids
   | .op (.compoundLit _ ⟨steps⟩) _ (k :: hs) => k.earlyOk calls && litSlotsEarlyOk calls steps hs
   | .op (.compoundLit _ _) _ [] => true
   | .op n _ kids => (liftThrough n || (vmKids n).isSome || (liftSeqd n && seqRestEarlyOk calls n)) &&
@@ -824,13 +826,17 @@ inductive Plug : RExpr → RExpr → RExpr → RExpr → Prop
   | pend {st e r r' e'} : Plug e r r' e' → Plug (.pend st e) r r' (.pend st e')
 
 -- Evaluation order (docs/C-SEMANTICS.md, *Deferred stores and early reads*).
-/-- A call ready to be made in `r`: a call node with its operands
-evaluated, at an evaluable position (`Plug`). A compound assignment's
-early read is given up when its right operand has one
-(`Red.compoundDrop`), and made only when it has none
-(`Red.compoundRead`). -/
+/-- A call ready to be made in `r`: a call node, or a call of
+`__builtin_alloca` (`IsAlloca`: a function call in GCC's manual,
+sequenced as one, `Step.alloca`), with its operands evaluated, at an
+evaluable position (`Plug`). A compound assignment's early read is given
+up when its right operand has one (`Red.compoundDrop`), and made only
+when it has none (`Red.compoundRead`): the read is sequenced after the
+call (C17 6.5.16.2p3, 6.5.2.2p10). -/
 def CallReadyIn (r : RExpr) : Prop :=
-  ∃ f args fty gen ty kids x e', Plug r (.op (.call f args fty gen) ty kids) x e' ∧ ∀ k ∈ kids, k.done.isSome
+  (∃ f args fty gen ty kids x e', Plug r (.op (.call f args fty gen) ty kids) x e' ∧ ∀ k ∈ kids, k.done.isSome) ∨
+    ∃ b args nm fe ty kids x e', IsAlloca b ∧ Plug r (.op (.builtin b args nm fe) ty kids) x e' ∧
+      ∀ k ∈ kids, k.done.isSome
 
 -- Returning from a call (docs/C-SEMANTICS.md, *Unsequenced accesses*).
 /-- `PlugRet e r r' e'`: `Plug` for the value of a returning call (and
@@ -2720,12 +2726,12 @@ has a volatile member. -/
   (`frontend_vla_lit_shape`). -/
   | vlaBoundR {x size rest ty fp v fp' m g} : TmpFp (X.L.comps X.act.unit) ty.ty g →
       Red X (.seqd (.vlaBoundExpr x size rest) ty fp (.val v fp')) m (.val v (fp ++ fp' ++ g)) m
-  /-- Start evaluating a call of `__builtin_alloca` in a unit elaborated
-  with its declaration (`IsAlloca`): its argument, the size, is
-  evaluated; the allocation is `Step.alloca`. -/
-  | allocaUnfold {args nm fe ty cat loc m P} : X.L.units[X.act.unit]? = some P → IsAlloca P nm →
-      Red X (.src (.mk (.builtin .embedder args nm fe) ty cat loc)) m
-        (.op (.builtin .embedder args nm fe) ty (args.toList.map .src)) m
+  /-- Start evaluating a call of `__builtin_alloca` (`IsAlloca`,
+  lean-c-frontend#365's node): its argument, the size, is evaluated; the
+  allocation is `Step.alloca`. -/
+  | allocaUnfold {b args nm fe ty cat loc m} : IsAlloca b →
+      Red X (.src (.mk (.builtin b args nm fe) ty cat loc)) m
+        (.op (.builtin b args nm fe) ty (args.toList.map .src)) m
   /-- `sizeof` of a variable length array type (C11 6.5.3.4p2: the operand
   is evaluated and the result is not an integer constant): the value of
   the frontend's canonical size expression, which reads the saved bounds

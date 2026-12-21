@@ -225,8 +225,9 @@ preprocessing pass predefines the same (`profileCppArgs`).
 
 Also refused by the profile, for now:
 * `alloca` (lean-c-frontend#365): `__builtin_alloca`, its variants and
-  GCC's `alloca` spelling of it, which the semantics has no rule for
-  until milestone 9. With the class selected, the frontend's preprocessor
+  GCC's `alloca` spelling of it, which the compiler does not admit
+  until milestone 9 (the semantics has rules for the plain node since
+  its 7c-1, none for the aligned variants). With the class selected, the frontend's preprocessor
   gives `__has_builtin` 0 for the three builtins, so a program's
   `#if __has_builtin(__builtin_alloca)` fallback is taken; the slice
   refuses the node too (`slice.builtin`);

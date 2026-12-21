@@ -828,21 +828,22 @@ theorem callReadyIn_cast {cn : ExprNode} {tyc : QualType} {rg : VarRef} {tg : Qu
     {pTg : QualType} {lfg : SrcPos} {es : Array Ast.Expr} {ftyg : FunType} {geng : Bool} {tyg : QualType}
     {bg : BlockId} {kas : List RExpr} {vs : List Val} (hav : ArgVals kas vs) :
     CallReadyIn (.op cn tyc [readyN rg tg lvg pTg lfg es ftyg geng tyg bg kas]) := by
-  refine ⟨_, _, _, _, _, _, .hole [], _, .kid (i := 0) rfl .here, fun kd hkd => ?_⟩
+  refine .inl ⟨_, _, _, _, _, _, .hole [], _, .kid (i := 0) rfl .here, fun kd hkd => ?_⟩
   simp at hkd; rcases hkd with rfl | hkd
   · simp [RExpr.done]
   · exact hav.done kd hkd
 
 theorem CastV.notReady {cn : ExprNode} {tyc : QualType} {w w' : Int} {k : RExpr} (hn : ∀ f a t g, cn ≠ .call f a t g)
-    (h : CastV cn tyc w w' k) : ¬ CallReadyIn k := by
-  rintro ⟨_, _, _, _, _, _, _, _, hp, -⟩
-  exact h.not_plug_call hn hp
+    (hb : ∀ b a s f, cn ≠ .builtin b a s f) (h : CastV cn tyc w w' k) : ¬ CallReadyIn k := by
+  rintro (⟨_, _, _, _, _, _, _, _, hp, -⟩ | ⟨_, _, _, _, _, _, _, _, -, hp, -⟩)
+  · exact h.not_plug_call hn hp
+  · exact h.not_plug_builtin hb hp
 
 theorem CastV.rv {cn : ExprNode} {tyc : QualType} {w w' : Int} {k : RExpr} (hn : ∀ f a t g, cn ≠ .call f a t g)
-    (h : CastV cn tyc w w' k) : RV k w' where
+    (hb : ∀ b a s f, cn ≠ .builtin b a s f) (h : CastV cn tyc w w' k) : RV k w' where
   done _ hd := h.done hd
   notPend := h.not_pend
-  notReady := h.notReady hn
+  notReady := h.notReady hn hb
 
 /-! ### The whole evaluation -/
 
@@ -877,6 +878,7 @@ theorem exec_cpdCastR {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} 
   have hvar := hcpd.var
   obtain ⟨rr, t, l, rfl, hb, hit, hdv, ha, htk⟩ := hvar
   have hcn : ∀ f a t g, castCN rg tg lvg pTg lfg es ftyg geng tyg catg lg fe' ≠ .call f a t g := by intros; simp
+  have hcb : ∀ b a s f, castCN rg tg lvg pTg lfg es ftyg geng tyg catg lg fe' ≠ .builtin b a s f := by intros; simp
   refine exec_calls_stop (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
     (fun M' k' => (M' = m₀ ∧ CCPre ⟨L, a⟩ m₀ (.compoundAssign o k (.mk (.var rr) t .lvalue l)
         (castCE rg tg lvg pTg lfg es ftyg geng tyg catg lg fe' tyc catc lc) ct tc fc fe) (.mk (.var rr) t .lvalue l) ty
@@ -935,7 +937,7 @@ theorem exec_cpdCastR {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} 
         have hc' := hcpdM hR
         have hrd : Redexes L a M' (.op (.compoundAssign o k (.mk (.var rr) t .lvalue l)
             (castCE rg tg lvg pTg lfg es ftyg geng tyg catg lg fe' tyc catc lc) ct tc fc fe) ty [kl', kr]) :=
-          .op (.inl (hc'.inert_node hl (hr.rv hcn))) fun k₀ hk₀ => by
+          .op (.inl (hc'.inert_node hl (hr.rv hcn hcb))) fun k₀ hk₀ => by
             simp at hk₀; rcases hk₀ with rfl | rfl
             · exact .pe hl
             · exact hr.redexes (e := callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg) htg htc
@@ -951,7 +953,7 @@ theorem exec_cpdCastR {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} 
         have hrd : Redexes L a M' (.op (.compoundAssign o k (.mk (.var rr) t .lvalue l)
             (castCE rg tg lvg pTg lfg es ftyg geng tyg catg lg fe' tyc catc lc) ct tc fc fe) ty
             [.loc (.blk b 0) [], kr, .val (.agg (Mem.getBytes blk 0 n)) []]) :=
-          .op (.inl (hc'.inert_held (hr.rv hcn) hblk)) fun k₀ hk₀ => by
+          .op (.inl (hc'.inert_held (hr.rv hcn hcb) hblk)) fun k₀ hk₀ => by
             simp at hk₀; rcases hk₀ with rfl | rfl | rfl
             · exact .pe hc'.lhs_PE
             · exact hr.redexes (e := callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg) htg htc
@@ -1021,7 +1023,7 @@ theorem exec_cpdCastR {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} 
             exact step_of_red hnc hb' (.kid (i := 1) rfl hp) hred
           | some _ =>
             obtain ⟨_, _, _, hred⟩ := hc'.red_exists (fe := fe) (ty := ty) (rhs := castCE rg tg lvg pTg lfg es ftyg geng
-              tyg catg lg fe' tyc catc lc) hl (hr.rv hcn) (by simp [hdl]) (by simp [hdr]) hc'.cell
+              tyg catg lg fe' tyc catc lc) hl (hr.rv hcn hcb) (by simp [hdl]) (by simp [hdr]) hc'.cell
             exact step_of_red hnc rfl .here hred
       | @held kr blk hr hblk =>
         have hc' := hcpdM hR
@@ -1038,7 +1040,7 @@ theorem exec_cpdCastR {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} 
           obtain ⟨blk₀, ints, hb₀, hok', hi, hx⟩ := cellVal_some hc'.cell
           rw [hblk] at hb₀; cases hb₀
           obtain ⟨_, _, hred⟩ := hc'.red_exists_held (fe := fe) (ty := ty) (rhs := castCE rg tg lvg pTg lfg es ftyg
-            geng tyg catg lg fe' tyc catc lc) (bs := Mem.getBytes blk 0 n) (hr.rv hcn) (by simp [hdr])
+            geng tyg catg lg fe' tyc catc lc) (bs := Mem.getBytes blk 0 n) (hr.rv hcn hcb) (by simp [hdr])
             (by simp [Mem.getBytes]) (by simp [hi, hx]) ⟨_, hblk, hok'⟩
           exact step_of_red hnc rfl .here hred
       | pend =>
@@ -1101,31 +1103,31 @@ theorem exec_cpdCastR {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} 
         · have h1 := (μcc_node (nd := .compoundAssign o k (.mk (.var rr) t .lvalue l)
             (castCE rg tg lvg pTg lfg es ftyg geng tyg catg lg fe' tyc catc lc) ct tc fc fe) (ty := ty) (kl := kl')
             (kr := kr)).1
-          rcases hc'.red_node hl (hr.rv hcn) hred with ⟨fp, rfl, rfl⟩ | ⟨fp, rfl, rfl⟩ | ⟨blk, hblk, rfl, rfl⟩
+          rcases hc'.red_node hl (hr.rv hcn hcb) hred with ⟨fp, rfl, rfl⟩ | ⟨fp, rfl, rfl⟩ | ⟨blk, hblk, rfl, rfl⟩
           · exact ⟨.inr ⟨_, hR, hok, .done⟩, by simp [μcc] <;> omega⟩
           · exact ⟨.inr ⟨_, hR, hok, .pend⟩, by simp [μcc] <;> omega⟩
           · refine ⟨.inr ⟨_, hR, hok, .held hr hblk⟩, ?_⟩
-            rw [μcc_node_notReady (hr.notReady hcn), μcc_held_notReady (hr.notReady hcn)]; omega
+            rw [μcc_node_notReady (hr.notReady hcn hcb), μcc_held_notReady (hr.notReady hcn hcb)]; omega
         · obtain ⟨rfl, hl', hlt⟩ := pe_plug_red hl hp' hred
           refine ⟨.inr ⟨_, hR, hok, .node hl' hr⟩, ?_⟩
-          rw [μcc_node_notReady (hr.notReady hcn), μcc_node_notReady (hr.notReady hcn)]; omega
+          rw [μcc_node_notReady (hr.notReady hcn hcb), μcc_node_notReady (hr.notReady hcn hcb)]; omega
         · obtain ⟨rfl, hr', hlt⟩ := hr.step (X := ⟨L, a⟩) (e := callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg)
             htg htc rfl hp' hred
           refine ⟨.inr ⟨_, hR, hok, .node hl hr'⟩, ?_⟩
-          rw [μcc_node_notReady (hr.notReady hcn), μcc_node_notReady (hr'.notReady hcn)]; omega
+          rw [μcc_node_notReady (hr.notReady hcn hcb), μcc_node_notReady (hr'.notReady hcn hcb)]; omega
       | @held kr blk hr hblk =>
         rcases plug_triple hp₀ with ⟨rfl, rfl⟩ | ⟨_, hp', rfl⟩ | ⟨kr', hp', rfl⟩ | ⟨_, hp', rfl⟩
         · have h1 := (μcc_held (nd := .compoundAssign o k (.mk (.var rr) t .lvalue l)
             (castCE rg tg lvg pTg lfg es ftyg geng tyg catg lg fe' tyc catc lc) ct tc fc fe) (ty := ty)
             (k₀ := .loc (.blk b 0) []) (kr := kr) (k₂ := .val (.agg (Mem.getBytes blk 0 n)) [])).1
-          rcases hc'.red_held (hr.rv hcn) hblk hred with ⟨fp, rfl, rfl⟩ | ⟨fp, rfl, rfl⟩
+          rcases hc'.red_held (hr.rv hcn hcb) hblk hred with ⟨fp, rfl, rfl⟩ | ⟨fp, rfl, rfl⟩
           · exact ⟨.inr ⟨_, hR, hok, .done⟩, by simp [μcc] <;> omega⟩
           · exact ⟨.inr ⟨_, hR, hok, .pend⟩, by simp [μcc] <;> omega⟩
         · obtain ⟨rfl, -⟩ := plug_loc hp'; cases hred
         · obtain ⟨rfl, hr', hlt⟩ := hr.step (X := ⟨L, a⟩) (e := callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg)
             htg htc rfl hp' hred
           refine ⟨.inr ⟨_, hR, hok, .held hr' hblk⟩, ?_⟩
-          rw [μcc_held_notReady (hr.notReady hcn), μcc_held_notReady (hr'.notReady hcn)]; omega
+          rw [μcc_held_notReady (hr.notReady hcn hcb), μcc_held_notReady (hr'.notReady hcn hcb)]; omega
         · obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
       | @pend fp =>
         cases hp₀ with

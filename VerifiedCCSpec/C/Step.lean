@@ -1886,31 +1886,33 @@ inductive Step : State → Option Event → State → Prop
   one: nothing happens at run time (its bounds were set before it). -/
   | vmDeclS {x k a stk m} : Step (.stmt (.vmDecl x) k a stk m) none (.stmt .null k a stk m)
   | vmStaticS {g t k a stk m} : Step (.stmt (.vmStatic g t) k a stk m) none (.stmt .null k a stk m)
-  /-- `__builtin_alloca(n)` (GCC manual, *Other Builtins*), in a unit
-  elaborated with its declaration (`IsAlloca`, `allocaDecl`): a new object
+  /-- `__builtin_alloca(n)` (GCC manual, *Other Builtins*;
+  lean-c-frontend#365's node, `IsAlloca`): a new object
   of `n` bytes, indeterminate, with no declared type and so no volatile
   bytes, aligned to `allocaAlign`, whose lifetime
   ends when the activation returns (`Cont.addBase`); the value is a
   pointer to its first byte. `n = 0` gives a block of one byte
   (`vlaBytes`): a pointer of its own, not null. A
   function call in GCC's manual, it is sequenced as one: its operand's
-  accesses are settled, by the call (C11 6.5.2.2p10,
+  accesses are settled, by the call (C17 6.5.2.2p10,
   `Footprint.settleCall`, as in `Step.retInternal`), and so are the
   evaluated first operands of the sequenced operators around it
-  (`PlugRet`: `x += (x = 3, __builtin_alloca(1) != 0)` is defined). -/
-  | alloca {e args nm fe ty n fp e' c k a stk m P} : ¬ ExprConflict e → L.units[a.unit]? = some P →
-      IsAlloca P nm →
-      PlugRet e (.op (.builtin .embedder args nm fe) ty [.val (.int n) fp])
+  (`PlugRet`: `x += (x = 3, __builtin_alloca(1) != 0)` is defined); and,
+  as `Step.call`, it does not start while a read-modify-write has made
+  its read and not its store (`RExpr.rmwOpen`; C17 6.5.2.4p2,
+  6.5.16.2p3). -/
+  | alloca {e b args nm fe ty n fp e' c k a stk m} : ¬ ExprConflict e → IsAlloca b → e.rmwOpen = false →
+      PlugRet e (.op (.builtin b args nm fe) ty [.val (.int n) fp])
         (.val (.ptr (.blk (m.alloc (vlaBytes n) allocaAlign .untyped [] (.object true) .unit false).2 0)) fp.settleCall) e' →
       (∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign .untyped [] (.object true) .unit false).1 pl) →
       Step (.expr e c k a stk m) none (.expr e' c (k.addBase (m.alloc (vlaBytes n) allocaAlign .untyped [] (.object true) .unit false).2) a stk
         (m.alloc (vlaBytes n) allocaAlign .untyped [] (.object true) .unit false).1)
   /-- An undefined `alloca` (see the premises; explicit restriction, as
-  `vlaAllocUB`). -/
-  | allocaUB {e args nm fe ty kids r' e' c k a stk m P} : L.units[a.unit]? = some P → IsAlloca P nm →
-      Plug e (.op (.builtin .embedder args nm fe) ty kids) r' e' → (∀ k ∈ kids, k.done.isSome) →
+  `vlaAllocUB`), once it could start (`RExpr.rmwOpen`, as `Step.alloca`). -/
+  | allocaUB {e b args nm fe ty kids r' e' c k a stk m} : IsAlloca b →
+      Plug e (.op (.builtin b args nm fe) ty kids) r' e' → (∀ k ∈ kids, k.done.isSome) →
       (¬ ∃ n fp, kids = [.val (.int n) fp] ∧ ∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign .untyped [] (.object true) .unit false).1 pl) →
-      Step (.expr e c k a stk m) none .wrong
+      e.rmwOpen = false → Step (.expr e c k a stk m) none .wrong
   -- Expressions.
   /-- One redex step, at any evaluable position; a builtin's value fills
   its position as a returning call's does (`PlugRed`). -/
