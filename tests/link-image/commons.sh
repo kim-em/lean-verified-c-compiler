@@ -99,7 +99,7 @@ if python3 -I "$src/commons-patch.py" r2 r2w x bind 2 && cp r2.map r2w.map; then
   ck "2. the winner's final row made STB_WEAK: refused" 1 "the image's symbol row" $(ev r2w --unit=$A)
 else fail "2. patching the winner's binding"; fi
 if python3 -I "$src/commons-patch.py" r2 r2s x size 4 && cp r2.map r2s.map; then
-  ck "2. the winner's final row's st_size changed: refused" 1 "common x" $(ev r2s --unit=$A)
+  ck "2. the winner's final row's st_size changed: refused" 1 "its st_size is 4, not 8" $(ev r2s --unit=$A)
 else fail "2. patching the winner's st_size"; fi
 
 # --- 3. All-common, with a GCC -fcommon int x[8]: both orders.
@@ -260,6 +260,17 @@ printf 'PROVIDE (x = 0x500000);\n' > as2.ld
 lnk r12b start.o mainx.o a.o as2.ld
 grep -q '\[!provide\]' r12b.map && pass "12. the PROVIDE is printed [!provide]" || fail "12. no [!provide] row"
 ck "12. an inactive [!provide] of x: accepted" 0 "accepted" $(ev r12b --unit=$A)
+# The same at a regular winner's address: s8.o's x, where GNU ld places
+# it, assigned by a script: refused (commonAssigned).
+lnk r12c start.o mainx.o a.o s8.o
+xa=$(readelf -sW r12c | awk '$8 == "x" { print "0x" $2 }')
+if [ -n "$xa" ]; then
+  printf 'x = %s;\n' "$xa" > as3.ld
+  if lnk r12d start.o mainx.o a.o s8.o as3.ld && [ "$(readelf -sW r12d | awk '$8 == "x" { print "0x" $2 }')" = "$xa" ]; then
+    ck "12. a script assignment of x at the regular winner's address ($xa): refused (commonAssigned)" 1 \
+      "a script assignment of the link sets it" $(ev r12d --unit=$A)
+  else fail "12. the assignment at the winner's address: $(head -2 r12d.ld.log)"; fi
+else fail "12. s8.o's x has no address in r12c"; fi
 
 # --- 13. --sort-common, our x before another allocation in its own
 #     COMMON row: axy.o's requests x (16, aligned 16) and y (4), in one
@@ -386,7 +397,7 @@ for ord in "a.o nt4.o" "nt4.o a.o"; do
   ck "26. an untyped sized winner ($ord): accepted, regular" 0 "Resolution.regular" $(ev r26 --unit=$A --print-resolution=x)
 done
 if python3 -I "$src/commons-patch.py" r26 r26n x type 0 && cp r26.map r26n.map; then
-  ck "26. its final row patched to STT_NOTYPE: refused (commonRow)" 1 "common x" $(ev r26n --unit=$A)
+  ck "26. its final row patched to STT_NOTYPE: refused (commonRow)" 1 "its type is 0" $(ev r26n --unit=$A)
 else fail "26. the STT_NOTYPE patch of r26"; fi
 
 # --- 27. The dynamic refusals before map and replay intake (section 6):
@@ -505,6 +516,22 @@ rm -f drv/libfc.a; ar rcs drv/libfc.a drv/fc.o || fail "ar libfc.a"
 printf 'extern int x;\nint g(void) { return x; }\n' > drv/nx.c && gcc -c drv/nx.c -o drv/nx.o || fail "gcc nx.c"
 unck "a stale f.o, and fc.o (its record, a common) in an archive the link takes nothing from" note drv/u.o drv/f.o drv/libfc.a
 unck "fc.o (a stale record, a common) taken from an archive" "an object carrying its record has a common symbol" drv/u.o drv/nx.o drv/libfc.a
+# A thin archive's member, which GNU ld spells by its path (P17; #1115's
+# seventh review, P2-1): taken, refused, to a file and to /dev/null; not
+# taken, the note.
+rm -f drv/thinfc.a; ar rcT drv/thinfc.a drv/fc.o || fail "ar rcT thinfc.a"
+unck "fc.o (a stale record, a common) taken from a thin archive" "an object carrying its record has a common symbol" drv/u.o drv/f.o drv/nx.o drv/thinfc.a
+UO=/dev/null unck "a link to /dev/null, fc.o taken from a thin archive" "an object carrying its record has a common symbol" drv/u.o drv/f.o drv/nx.o drv/thinfc.a
+unck "a stale f.o, and fc.o in a thin archive the link takes nothing from" note drv/u.o drv/f.o drv/thinfc.a
+UO=/dev/null unck "a link to /dev/null, a stale f.o, and fc.o in a thin archive the link takes nothing from" note drv/u.o drv/f.o drv/thinfc.a
+# A member without records the link takes does not mark the archive's
+# others (P2-2): libmix.a = {h.o, taken for helper; fc.o, not taken},
+# beside the stale f.o, the note, as on main; fc.o taken too, refused.
+printf 'int helper(void) { return 1; }\n' > drv/h.c && gcc -c drv/h.c -o drv/h.o || fail "gcc h.c"
+printf 'int helper(void);\nint k(void) { return helper(); }\n' > drv/nh.c && gcc -c drv/nh.c -o drv/nh.o || fail "gcc nh.c"
+rm -f drv/libmix.a; ar rcs drv/libmix.a drv/h.o drv/fc.o || fail "ar libmix.a"
+unck "a stale f.o, and libmix.a's recordless h.o taken, its fc.o (a common) not" note drv/u.o drv/f.o drv/nh.o drv/libmix.a
+unck "libmix.a's h.o and fc.o (a stale record, a common) both taken" "an object carrying its record has a common symbol" drv/u.o drv/f.o drv/nh.o drv/nx.o drv/libmix.a
 # Without a map the driver can read (-Map=-: on standard output), every
 # member counts as possibly included, and the refusal says why.
 unck "-Map=-, a stale f.o, and fc.o in an archive the link takes nothing from" "so every archive member carrying its record counts as possibly included" drv/u.o drv/f.o drv/libfc.a -Wl,-Map=-

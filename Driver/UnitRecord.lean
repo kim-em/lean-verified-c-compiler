@@ -860,17 +860,25 @@ def scanCommons (path : String) (walk : ByteArray → Option Bool) : IO (List Ow
 of the pre-scan's `rows`, by the names of the files its map lists
 (`mapOwners`, kept and discarded input sections; `none` when the link
 has no map that can be read): an object on the command line, or
-assembly this link assembles, always; an archive's member when the map
-names it, as `ARCHIVE(MEMBER)` with `ARCHIVE` the same file (its real
-path) and `MEMBER` its name. Without a map, every member counts as
-possibly included; and so does every member of an archive the map names
-with a member that is none of its members by name, where which one ld
-meant cannot be told. Both fail closed: a member counted so is judged as
-an included one. -/
+assembly this link assembles, always. An archive's member when the map
+names it as GNU ld spells it: a regular archive's as `ARCHIVE(MEMBER)`,
+with `ARCHIVE` the same file (its real path) and `MEMBER` its name, at
+any `(` of the name; a thin archive's by its file's path (P17;
+`memberFile`, compared as `CommonEvidence.memberCandidates` does, and by
+real path). Without a map, every member counts as possibly included;
+and so does a member that cannot be told from the map's names: a thin
+archive's member that names another archive's member, a member of an
+archive that cannot be read, and every member of an archive the map
+names with a member it does not have (#1115's seventh review: against
+all its members, so that a member without records the link took does
+not mark the others). Each fails closed: a member counted so is judged
+as an included one. -/
 def selectedOwners (rows : List OwnerRow) (owners : Option (Array String)) : IO (List OwnerRow) := do
   let some owners := owners | return rows
   let real (p : String) : IO String := do
     try pure (← IO.FS.realPath p).toString catch _ => pure p
+  let norm (p : String) : String :=
+    (if p.startsWith "/" then "/" else "") ++ "/".intercalate ((p.splitOn "/").filter fun c => c != "." && c != "")
   -- Each `ARCHIVE(MEMBER)` reading of the map's names, by the archive's
   -- real path (every `(` that leaves an existing file before it).
   let mut named : List (String × String) := []
@@ -882,15 +890,35 @@ def selectedOwners (rows : List OwnerRow) (owners : Option (Array String)) : IO 
       let ar := "(".intercalate (parts.take i)
       if (← System.FilePath.pathExists ar) && !(← System.FilePath.isDir ar) then
         named := named ++ [(← real ar, ("(".intercalate (parts.drop i)).dropEnd 1 |>.toString)]
+  -- The map's names as paths: a thin member's spelling.
+  let mut paths : List String := []
+  for n in owners do
+    paths := paths ++ [norm n, ← real n]
+  -- Each archive's members, read once (`none`: it cannot be read).
+  let mut cache : Std.HashMap String (Option (List Member)) := {}
   let mut out : List OwnerRow := []
   for row in rows do
     match row.member with
     | none => out := out ++ [row]
     | some (ar, m) =>
+      let ms ← match cache.get? ar with
+        | some ms => pure ms
+        | none => do
+          let ms ← try pure ((members (← IO.FS.readBinFile ar)).toOption) catch _ => pure none
+          cache := cache.insert ar ms
+          pure ms
+      let some ms := ms | out := out ++ [row]; continue
       let ra ← real ar
       let ofAr := named.filter (·.1 == ra)
-      let names := rows.filterMap fun r => r.member.bind fun (a, n) => if a == ar then some n else none
-      if ofAr.any (·.2 == m) || ofAr.any (fun (_, n) => !names.contains n) then out := out ++ [row]
+      let unresolved := ofAr.any fun (_, n) => !ms.any (·.name == n)
+      let mine := ms.filter (·.name == m)
+      let taken ← mine.anyM fun mem => do
+        match memberFile ar mem with
+        | none => pure (ofAr.any (·.2 == m))
+        | some f =>
+          if mem.nested.isSome then pure true
+          else pure (paths.contains (norm f) || paths.contains (← real f))
+      if mine.isEmpty || taken || unresolved then out := out ++ [row]
   return out
 
 /-- The descriptors of the notes `noteAsm` wrote into the assembly `text`
