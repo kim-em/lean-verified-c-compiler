@@ -4729,6 +4729,17 @@ theorem null_nonconst :
       (["slice.conv"], [], [], []) := by
   decide +kernel
 
+/-- `nullVoidConst` takes the frontend's `(void *)0`, a `nullToPointer` of
+`0` to `void *`, and not the identity cast of it that `(void *)(void *)0`
+is, nor a null pointer to another type. -/
+theorem null_void_const :
+    (nullVoidConst (ex (.conv .nullToPointer (ex (.intConst 0) intQ) false false []) vpQ),
+      nullVoidConst (ex (.conv .cast (ex (.conv .nullToPointer (ex (.intConst 0) intQ) false false []) vpQ)
+        false false []) vpQ),
+      nullVoidConst (ex (.conv .nullToPointer (ex (.intConst 0) intQ) false false []) ipQ)) =
+      (true, false, false) := by
+  decide +kernel
+
 /-! `(void *)(void *)0`, which the pinned frontend converts by
 `nullToPointer` and takes for a null pointer constant (#1121), is refused
 where it is converted: initialised, assigned, as a conditional's arm (in
@@ -4742,3 +4753,48 @@ and a conditional with `(void *)0` stay admitted. -/
 #guard ["int *p = (void *)0;", "int *p = 0;", "int *p = (void *)(char *)0;", "int *p = &x; int *q = c ? p : (void *)0;",
     "if (&x == (void *)0) return 1;", "void *v = (void *)(void *)0;"].all
   fun b => nnMsgs? s!"int x; int a[4]; int g(int c) \{ {b} return 0; }" == some []
+-- Through a typedef of `void *`, at an argument and a return, with an
+-- integer constant expression other than `0`, and at file scope. (A
+-- comma's result is no null pointer constant, `(c, (void *)0)` either, so
+-- the frontend converts it as a pointer, and admitted.)
+#guard ["VP v = 0; int *p = (VP)(VP)0;", "int *p = (void *)(void *)(1 - 1);", "h((void *)(void *)0);",
+    "int *p = (int *)(VP)(VP)0 + 0, *q = c ? &x : (VP)(VP)0;"].all
+  fun b => (nnMsgs? s!"typedef void *VP; int x; void h(int *q) \{ (void)q; } int g(int c) \{ {b} return 0; }").map
+    (fun ms => ms.any (nnHolds · "of a null pointer that is no null pointer constant")) == some true
+#guard (nnMsgs? "int *r(void) { return (void *)(void *)0; }").map
+  (fun ms => ms.any (nnHolds · "of a null pointer that is no null pointer constant")) == some true
+#guard (nnMsgs? "int x; static int *p = (void *)(void *)0; int main(void) { return p != 0; }").map
+  (fun ms => ms.any (nnHolds · "of a null pointer that is no null pointer constant")) == some true
+#guard ["int *p = (VP)0;", "int *p = (void *)(1 - 1);", "h((void *)0);",
+    "int *p = (c, (void *)0);", "int *p = (c, (void *)(void *)0);", "int *p = c ? &x : (VP)0;"].all
+  fun b => nnMsgs? s!"typedef void *VP; int x; void h(int *q) \{ (void)q; } int g(int c) \{ {b} return 0; }" == some []
+#guard nnMsgs? "int x; static int *p = (void *)0; int main(void) { return p != 0; }" == some []
+
+/-- `condBase` takes a conditional, through pointer conversions, casts and
+`&*`, and not another pointer: `checkStaticInit` refuses pointer arithmetic on
+it, since the frontend folds a static initialiser's conditional and its
+`(void *)(void *)0` arm with it (#1121). -/
+theorem null_nonconst_static :
+    let k := ex (.cond (ex (.intConst 1) intQ) (ex (.var (.global "a")) ipQ) (ex (.var (.global "b")) ipQ)) ipQ
+    (condBase k, condBase (ex (.conv .cast (ex (.conv .pointerToPointer k false false []) vpQ) false false []) ipQ),
+      condBase (ex (.addrOf (.mk (.deref k false) intQ .lvalue (at_ "t.c"))) ipQ),
+      condBase (ex (.var (.global "a")) ipQ)) = (true, true, true, false) := by
+  decide +kernel
+
+/-! A static initialiser's pointer arithmetic on a conditional is refused,
+in each of its forms, through casts and in a nested list and at a
+`static` local; the conditional alone, and arithmetic on another
+pointer, stay admitted. -/
+#guard ["static char *r = (char *)((1 ? a : (void *)(void *)0) + 1);",
+    "static char *r = (char *)(1 + (1 ? a : (void *)(void *)0));",
+    "static char *r = (char *)((1 ? a + 2 : (void *)(void *)0) - 1);",
+    "static char *r = (char *)&(1 ? a : (void *)(void *)0)[1];",
+    "static char *r = (char *)(int *)(char *)((1 ? a : (void *)(void *)0) + 1);",
+    "static char *r = (char *)(&*(1 ? a : (void *)(void *)0) + 1);",
+    "struct s { int k; char *r; }; static struct s t[1] = { { 0, (char *)((1 ? a : (void *)(void *)0) + 1) } };",
+    "int g(void) { static char *r = (char *)((1 ? a : (void *)(void *)0) + 1); return r != 0; }"].all
+  fun b => (nnMsgs? s!"int a[4]; {b}").map
+    (fun ms => ms.any (nnHolds · "pointer arithmetic on a conditional in a static initializer")) == some true
+#guard ["static int *p = 1 ? a : 0;", "static int *p = a + 1;", "static char *r = (char *)&a[1];"].all
+  fun b => nnMsgs? s!"int a[4]; {b}" == some []
+

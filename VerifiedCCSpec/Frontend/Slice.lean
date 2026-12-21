@@ -974,11 +974,16 @@ def ExprNode.fenvAccess : ExprNode → Bool
   | .atomicRMW (.arith _ _ _ _ _ f) .. => f
   | _ => false
 
-/-- Whether `e` is the null pointer constant `(void *)0` (C17 6.3.2.3p3:
-an integer constant expression of value 0 cast to `void *`, unqualified),
-as the frontend gives it: a `nullToPointer` conversion to `void *`. -/
+/-- Whether `e` has the shape the frontend gives the null pointer
+constant `(void *)0` (C17 6.3.2.3p3: an integer constant expression of
+value 0 cast to `void *`): a `nullToPointer` conversion to an unqualified
+pointer to unqualified `void`. A shape check: it relies on the frontend
+building that conversion only of an integer constant expression of value
+0 (its `isNullPointerConstant`). The pointee's qualifiers are C's alone
+(`Quals.isNone`), as the frontend's check has them, so a pointer to a
+`void` typedef with a GNU `aligned` attribute is one too. -/
 def nullVoidConst : Expr → Bool
-  | .mk (.conv .nullToPointer _ _ _ _) (.mk (.pointer (.mk .void pq _)) q _) _ _ => plainQuals q && plainQuals pq
+  | .mk (.conv .nullToPointer _ _ _ _) (.mk (.pointer (.mk .void pq _)) q _) _ _ => plainQuals q && pq.isNone
   | _ => false
 
 /-- The conversions of the slice, to type `dst`: lvalue conversion, null
@@ -1402,6 +1407,16 @@ def startsCls (m : ReprMode) (dst : QualType) : Expr → List Bool
 def mixed : List Bool → Bool
   | b :: bs => !bs.all (· == b)
   | [] => false
+
+/-- Whether `q`, through pointer conversions, casts and `&*`, is a
+conditional (for `checkStaticInit`, #1121). -/
+def condBase : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _ _) .. => condBase x
+  | .mk (.conv .cast x _ _ _) .. => condBase x
+  | .mk (.addrOf (.mk (.deref x _) ..)) .. => condBase x
+  | .mk (.cond ..) .. => true
+  | _ => false
+termination_by structural q => q
 
 /-- Whether the pointer `q`, as the classifiers walk it (`mixedConv`), goes
 through a pointer conversion between different slice types
@@ -3002,6 +3017,16 @@ def checkStaticInit (loc : SrcPos) : StaticInit → (floats : Bool := false) →
     r ++ (if r.rejections.isEmpty && Expr.anyNode (fun | .conv .pointerToInt .. => true | _ => false) e then
       reject "slice.init" e.loc
         "a pointer-to-integer conversion retained in a static initializer is outside the slice, conservatively: the semantics' startup memory does not keep the exposure it may make (see Slice.checkStaticInit)"
+    else ok) ++
+    -- Pointer arithmetic on a conditional (`condBase`, #1121): the pinned
+    -- frontend folds a static initialiser's conditional, its arm not
+    -- selected replaced by a null pointer, so a `(void *)(void *)0` arm
+    -- (`checkConv`'s refusal) leaves no trace but the conditional's type,
+    -- which it takes for the other arm's (C17 6.5.15p6 gives `void *`),
+    -- and which scales the arithmetic.
+    (if Expr.anyNode (fun | .ptrAdd q _ _ _ => condBase q | _ => false) e then
+      reject "slice.init" e.loc
+        "pointer arithmetic on a conditional in a static initializer is outside the slice, conservatively: the frontend folds the conditional, and the type it gives it may be wrong for a null pointer that is no null pointer constant ('(void *)(void *)0', C17 6.3.2.3p3, 6.5.15p6, #1121)"
     else ok)
   | .array ⟨is⟩, fl | .struct ⟨is⟩, fl => checkStaticInits loc is fl
   | .union _ i, fl => checkStaticInit loc i fl

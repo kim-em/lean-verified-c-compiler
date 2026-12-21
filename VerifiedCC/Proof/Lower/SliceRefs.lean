@@ -383,7 +383,7 @@ theorem dataItem_rc (d : DataItem) : RC (DataItem.refs d) (addrRefs d) := by
 mutual
 /-- The slice's check of a typed static initialiser refers to its names. -/
 theorem staticInit_rc (loc : SrcPos) {fl : Bool} : ∀ i : StaticInit, RC (checkStaticInit loc i fl) (C.staticInitRefs i)
-  | .scalar e => by unfold checkStaticInit C.staticInitRefs; exact RC.skipR (expr_rc e)
+  | .scalar e => by unfold checkStaticInit C.staticInitRefs; exact RC.skipR (RC.skipR (expr_rc e))
   | .array ⟨is⟩ => by
     unfold checkStaticInit C.staticInitRefs C.staticArrRefs; exact staticInits_rc loc is
   | .struct ⟨is⟩ => by

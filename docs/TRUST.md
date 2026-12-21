@@ -265,18 +265,30 @@ than as `void *` (6.5.15p6). `1 ? &x : (void *)(void *)0` has type
 evaluated, the elaborated program shows it: the operand is converted by
 `nullToPointer`, which the slice refuses of any pointer but `(void *)0`
 (`Slice.checkConv`, `slice.conv`; tests/intake/reject/null-nonconst-cond.c,
-where GCC's `+ 1` adds one byte and the frontend's four). Where only
-its type is used, the expression leaves no trace in the elaborated
+where GCC's `+ 1` adds one byte and the frontend's four). A static
+initialiser is the exception: the frontend folds its conditional of
+constant condition, the arm not selected replaced by a null pointer, so
+a `(void *)(void *)0` arm leaves no trace but the conditional's type, and
+the slice refuses pointer arithmetic on a conditional there, whatever
+its operands, `(1 ? a : (void *)0) + 1` too (`Slice.checkStaticInit`, `slice.init`;
+tests/intake/reject/null-nonconst-static-*.c); the static initialiser
+of an integer object that the fold would reduce to a constant
+(`(char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a`) is refused by
+the driver already, as one that could form a pointer (`Driver/BoolInit.lean`).
+Where only its type is used, the expression leaves no trace in the elaborated
 program, and nothing refuses it: the arm `_Generic` selects, the size
 `sizeof` gives (`sizeof(*(1 ? &x : (void *)(void *)0))` is 4, GCC's 1),
 the type that `typeof`/`__typeof__` names, the value of
-`__builtin_types_compatible_p`, and the alignment that `_Alignof` or
-`__alignof__` of an expression gives. Those units are compiled
+`__builtin_types_compatible_p`, and the alignment that `__alignof__`, or
+`_Alignof` as a GNU extension (C17 6.5.3.4p1 takes only a type name), of
+an expression gives. Those units are compiled
 as the frontend elaborates them. No token scan refuses them: recognising
 the pattern precisely needs the typedefs (`(V)(V)0`) and the integer
 constant expressions (`(void *)(void *)(1 - 1)`) a token scan does not
 have, and refusing every conditional in those operands would also refuse
-correct code. The fix in the frontend lifts both.
+correct code. It is fixed upstream in lean-c-frontend d4fe3bf7, and pin
+bump 4, which pins it, retires both refusals' reason and this paragraph's
+units.
 
 The earlier miscompiles of #837, #829 and #844 (items 1 to 4, v1, v2,
 v4, v11 and v12) are fixed in the frontend pinned by #887, and #899's
