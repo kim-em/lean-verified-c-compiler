@@ -24,7 +24,7 @@ piece:
 * alignment: a 4-byte provider at an odd address is refused
   (`align_odd`), and the aligned control fits (`align_ok`);
 * writability: `.rodata` fits a read-only need (`rodata_ro`) and not a
-  writable one (`rodata_rw`); `.bss` fits both (`bss_rw`);
+  writable one (`rodata_rw`); `.bss` fits both (`bss_rw`, `bss_ro`);
 * the exclusive code boundary: a function at `p.hi` is refused
   (`code_at_hi`), one at `p.hi - 1` fits (`code_before_hi`).
 -/
@@ -73,6 +73,8 @@ theorem rodata_ro : ProviderFits (.storage 4 4 false) (obj 4) (piece .rodata 8) 
 theorem rodata_rw : ¬ ProviderFits (.storage 4 4 true) (obj 4) (piece .rodata 8) 0x1000 := by
   simp [ProviderFits, obj, piece]
 theorem bss_rw : ProviderFits (.storage 4 4 true) (obj 4) (piece .bss 8) 0x1000 := by
+  simp [ProviderFits, obj, piece, Link.Piece.hi, Link.Piece.size, Link.blank]
+theorem bss_ro : ProviderFits (.storage 4 4 false) (obj 4) (piece .bss 8) 0x1000 := by
   simp [ProviderFits, obj, piece, Link.Piece.hi, Link.Piece.size, Link.blank]
 
 theorem code_at_hi : ¬ ProviderFits .code fn (piece .text 8) 0x1008 := by
