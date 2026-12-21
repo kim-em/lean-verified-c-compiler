@@ -21,8 +21,9 @@ definitions as part of their statements.
   calls `main` once (C17 5.1.2.2.1) and the `exit` that returning from it
   is (5.1.2.2.3, 7.22.4.4).
 * `hostedTopAt fm`, the same caller with the entry's address fixed to
-  `fm`, the address of `main` (5.1.2.2.1p1: the function called at
-  program startup is named `main`).
+  `fm`, which is a parameter: a statement that installs it ties `fm` to
+  `main`'s block (5.1.2.2.1p1: the function called at program startup is
+  named `main`).
 -/
 
 namespace VerifiedCC.C.Libc
@@ -246,16 +247,21 @@ def hostedTop (log : List Event) (_ : SharedView) : Event → Prop
   | _ => False
 
 /-- **The top-level caller of a hosted program, entering at `fm`**:
-`hostedTop`, with the call in's address fixed to `fm`. A sample theorem
-takes `fm` to be the address of `main`'s block (C17 5.1.2.2.1p1: the
-function called at startup is `main`), so the startup calls `main` and
-no other function, even one with the same parameter shape that the
-units export or whose address escaped (a `static int helper(void)`
-reached through an exported pointer). A call in at any other address
-is refused, like any response `hostedTop` refuses: the environment's
-violation when its operations are admissible (`EnvViolation`). Everything else is `hostedTop`'s: one call in, with
-no arguments and no reads, then only `.exit` with the bits of the
-returned 32-bit value, and the same premises. -/
+`hostedTop`, with the call in's address fixed to `fm`. The definition
+does not say what `fm` is; a statement that installs it (the tracker's
+sample theorems, docs/design/TRACKER-THEOREMS.md section 3.1) ties `fm`
+to `main`'s block (C17 5.1.2.2.1p1: the function called at startup is
+`main`), so that the startup calls `main` and no other function, even
+one of the same parameter shape that the units export or whose address
+escaped (a `static int helper(void)` reached through an exported
+pointer). A call in at another address is refused, like any response
+`hostedTop` refuses; it is then the environment's violation when its
+arguments have the shapes the target's definition reads
+(`CallInShape`) and its operations are admissible (`EnvViolation`).
+Otherwise the responses are `hostedTop`'s: at the first wait, one call
+in with no arguments and no reads; after the return of a 32-bit value,
+only `.exit` with its bits and no reads; and the environment may stop at
+either wait. -/
 def hostedTopAt (fm : Nat) (log : List Event) (V : SharedView) : Event → Prop
   | .callIn fa args ops lo top => fa = fm ∧ hostedTop log V (.callIn fa args ops lo top)
   | ev => hostedTop log V ev

@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.C.SemTestsR5
+import VerifiedCC.C.SemTests
 import VerifiedCCSpec.C.Libc
 
 /-!
@@ -24,15 +24,16 @@ top-level caller is `Libc.hostedTopAt 64`:
   the address is what refuses it;
 * the call in at `main`'s address is permitted (`at_main_ok`), a second
   call in at `main` is not (`at_main_twice`), and the `.exit` after
-  `main`'s return is `hostedTop`'s (`at_exit_ok`, `at_exit_wrong`).
+  `main`'s return is `hostedTop`'s (`at_exit_ok`, `at_exit_wrong`);
+* the address is the parameter's, not a constant: `hostedTopAt 96`
+  admits 96 and refuses both 64 and 80, an address below it
+  (`at_other_entry`).
 -/
 
 namespace VerifiedCC.C.SemTestsHostedTopAt
 
 open LeanCFrontend LeanCFrontend.Ast
-open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
-
-variable (log : List Event)
+open VerifiedCC.C.SemTests
 
 /-- `int (void)`. -/
 def vTy : FunType := .mk intTy [] false true
@@ -118,5 +119,12 @@ theorem at_exit_wrong (sn : Snapshot) :
   rintro ⟨⟨pre, sn', h⟩, -⟩
   have h2 := congrArg List.getLast? h
   simp at h2
+
+/-- **The address is `fm`'s**: entering at 96, the call in at 96 is
+allowed, and those at 64 and 80, below it, are not. -/
+theorem at_other_entry (V : SharedView) :
+    Libc.hostedTopAt 96 [] V (.callIn 96 [] [] 0 0) ∧ ¬ Libc.hostedTopAt 96 [] V (.callIn 64 [] [] 0 0) ∧
+      ¬ Libc.hostedTopAt 96 [] V (.callIn 80 [] [] 0 0) := by
+  simp [Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
 
 end VerifiedCC.C.SemTestsHostedTopAt
