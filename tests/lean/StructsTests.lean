@@ -693,6 +693,9 @@ hand-made expressions over the table `cs` (entry 11 the union
   some ["slice.union-unseq"]
 #guard ids? "union U { int i; unsigned u; } g; int h(int, unsigned);
   int f(void) { return h(g.i = 1, g.u); }" == some ["slice.union-unseq"]
+-- With a call that may run between them, both refusals.
+#guard ids? "union U { int i; unsigned u; } g; int h(int, unsigned); int f0(void);
+  int f(void) { return h(g.i = 1, (f0(), g.u)); }" == some ["slice.union-unseq", "slice.call-order"]
 -- A pointer the environment may compute from `&g` (Codex round 1 of
 -- PR #279): a union member access, a dereference and a write.
 #guard ids? "union u { unsigned i; unsigned char c; } g; unsigned char *member(union u *);
@@ -1321,6 +1324,16 @@ theorem d72_call_order_sep : True := by
   run_tac expectEq (ids? "int x; int f(void); int g(int k) { return (k ? ((x = 1) + x) : 0) + f(); }") (some ["slice.call-order"])
   -- admitted: the root store and a write whose only call is in the other arm
   run_tac expectEq (ids? "char *p, *q; char f(void); void g(int k) { *p = k ? (*q = 1) : f(); }") (some [])
+  -- admitted: a pair before a comma, the call after it (6.5.17p2)
+  run_tac expectEq (ids? "int x; int f(void); int g(void) { return ((x = 1) + x, f()); }") (some [])
+  -- refused: a call in a third argument may run between the other two
+  run_tac expectEq (ids? "int x; int f(void); int h(int, int, int); int g(void) { return h(f(), x = 1, x); }") (some ["slice.call-order"])
+  -- admitted: the two accesses in opposite arms, no pair (6.5.15p4)
+  run_tac expectEq (ids? "int x; int f(void); int g(int k) { return (k ? (x = 1) : x) + f(); }") (some [])
+  -- refused: a root increment and a write in its operand beside a call
+  run_tac expectEq (ids? "int a[2]; int f(void); void g(void) { a[(a[0] = 1) + f()]++; }") (some ["slice.call-order"])
+  -- admitted: a root increment and a write every call precedes
+  run_tac expectEq (ids? "int a[2]; int f(void); void g(void) { a[(f(), a[0] = 1)]++; }") (some [])
   -- admitted on main, with no call: two stores through pointers that the
   -- environment may make to same-size members of one union (settled
   -- ruling 7 of #1042 rests on this; docs/C-SEMANTICS.md, *Pointers the

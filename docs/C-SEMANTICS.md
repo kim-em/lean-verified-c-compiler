@@ -14376,10 +14376,11 @@ profile refusal):
   is admitted (the builtin's node, which it would refuse, is gone), and
   `a[__builtin_expect(i, (hint = 1, 0L))] = a[0]` loses the store to
   `hint` in the same way.
-  The pairwise `slice.call-order` check (issue #319) reaches this entry
+  The pairwise `slice.call-order` check (issue #786) reaches this entry
   too: it reads the lowered expression, so the erased boundary is no
-  call that may separate a pair, and an expression whose only other
-  call cannot separate the pair is admitted. With `long x = 1` and side
+  call that may separate a pair, and a pair whose only other call
+  cannot separate it passes the pairwise check (the full expression may
+  still meet the cap or another refusal). With `long x = 1` and side
   effect free `id` and `noop`, `id(x = __builtin_expect(x++, 1L))`, `x
   = (noop(), __builtin_expect(x++, 1L))`, `id(x += (x = 1,
   __builtin_expect(2L, 2L)))`, `x += (noop(), x = 1,

@@ -3942,8 +3942,10 @@ when either is in the other arm of a conditional from it. Fields:
 The tracking is conservative: it may pair a write with an access the
 two are sequenced by (in `(x = (x = 1, f())) + 1` the outer store is
 paired with the inner one), and a refusal is always sound.
-A pair stays `pending` until an operand not sequenced with both, with a
-call, joins them (`NestedWrite.join`): that call may run between them.
+`pending` records that a pair was formed with no call known to separate
+it; when an operand not sequenced with both, with a call, joins them
+(`NestedWrite.join`), that call may run between them, and the pair is
+also `bad` (`pending` stays set; `bad` decides).
 Then whether it is sequenced before the root's store (`beforeRoot`: it
 is before a sequence point, or `byCall`), and whether a call's return
 settles it in the semantics (`byCall`: it is in a call's designator or
@@ -4271,7 +4273,8 @@ initialiser's value).
   an execution where the two touch one scalar object is undefined in
   both (6.5p2). So `B->b[B->n++] = c` after `(B->n < B->size ||
   grow(B))` and a comma (Lua's `luaL_addchar`), `s->a = t->c = f()`
-  (the call precedes both stores), and `h(x = 1, x)` (both precede
+  with `s` and `t` parameters (the call precedes both stores; with `s` a
+  global its load is paired with the store to `t->c`, conservatively), and `h(x = 1, x)` (both precede
   `h`'s body) stay in. The check is conservative (it may pair accesses
   that are sequenced), and it reads the program as lowered: a call the
   frontend lowers away, as `__builtin_expect` (issue #358), is no call

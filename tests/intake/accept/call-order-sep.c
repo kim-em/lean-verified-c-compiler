@@ -11,7 +11,8 @@ struct out { unsigned long a; };
 struct sum { unsigned long c; };
 static char store[8];
 static int grows;
-static int grow(struct buf *B) { grows++; B->size = sizeof store; return 1; }
+static unsigned long seen = 99;
+static int grow(struct buf *B) { grows++; seen = B->n; B->size = sizeof store; return 1; }
 static void add(struct buf *B, char c) {
   ((void)(B->n < B->size || grow(B)), (B->b[B->n++] = c));
 }
@@ -24,7 +25,7 @@ int main(void) {
   add(&B, 'a');
   add(&B, 'b');
   both(&s, &t);
-  if (B.n != 2 || store[0] != 'a' || store[1] != 'b' || grows != 1)
+  if (B.n != 2 || store[0] != 'a' || store[1] != 'b' || grows != 1 || seen != 0)
     return 1;
   if (s.a != 7 || t.c != 7)
     return 2;
