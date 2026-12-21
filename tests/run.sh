@@ -4447,81 +4447,121 @@ else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-
 if [ "$r" -eq 0 ]; then pass "logic-imports: VerifiedCCLogic imports only the specification, nothing trusted imports it, and the checks fail on planted imports"
 else fail "logic-imports: exit $r: $(grep -m3 -E 'FAIL|logic-imports:' "$out/logic-imports.log")"; fi
 # --- statement-deps.sh keeps its self-test's probe module in its own
-#     scratch directory (#1186): it writes nothing under VerifiedCC/ or
-#     .lake/build, so a file of the user's at the old probe path
-#     VerifiedCC/StatementDepsProbe.lean keeps its inode and bytes, and it
-#     removes the scratch directory when it ends, normally or on TERM. A copy
-#     of the script and its theorem lists runs in a scratch tree (absolute,
-#     under $TMPDIR, or /var/tmp when it is unset or empty) under a deadline,
-#     with a fake `lake` (`build` succeeds, `env` runs its command) and a fake
-#     `lean` that records, for each probe command, the first LEAN_PATH entry
-#     and its arguments, and writes no listing (so the run ends with exit 1).
-#     A TMPDIR with a ':', which LEAN_PATH would split, is refused.
-sd_case() {  # run the copy: its exit status in sdr, its output in $sd/out
-  : > "$sd/lean.log" || return 1
-  env -u mt_list -u mt_stmt LC_ALL=C TMPDIR="${sdt:-$sd/tmp}" LEAN_PATH=/lake-path PATH="$sd/bin:$PATH" \
+#     scratch directory (#1186). A copy of the script and its theorem lists
+#     runs in a scratch tree (absolute, under $TMPDIR, or /var/tmp when it is
+#     unset or empty) under a deadline, with a fake `lake` (it logs each
+#     command; `build` succeeds; `env` puts /fake-lake ahead of LEAN_PATH and
+#     runs its command) and a fake `lean`, which records each command's
+#     LEAN_PATH and arguments (NUL-separated), creates the `-o` file of a
+#     compile (noting one already there), and writes no listing, so the run
+#     ends with exit 1. The checks of the records
+#     (sd_calls): each probe command has the run's probe directory, a
+#     `probe` directory in a directory of its own directly under the given
+#     TMPDIR, first on LEAN_PATH, ahead of Lake's entry and the inherited
+#     path; a compile is `-R DIR -o DIR/StatementDepsProbe.olean
+#     DIR/StatementDepsProbe.lean`, and is listed before the next; a listing
+#     writes and reads only under the run's directory. A planted
+#     VerifiedCC/StatementDepsProbe.lean, and planted old build outputs,
+#     keep their inode, size and mtime, as does every entry of VerifiedCC/
+#     and .lake/build; TMPDIR is left empty after a normal end and after a
+#     TERM (exit 143). A TMPDIR with a ':', which LEAN_PATH would split, is
+#     refused before any Lake command.
+sd_case() {  # TMPDIR: run the copy; its exit status in sdr (255: the logs could not be reset), its output in $sd/out
+  sdr=255
+  rm -rf -- "$sd/calls" "$sd/stale" && mkdir -- "$sd/calls" && echo 0 > "$sd/count" && : > "$sd/lake.log" || return 0
+  env -u mt_list -u mt_stmt LC_ALL=C TMPDIR="$1" LEAN_PATH=/lake-path PATH="$sd/bin:$PATH" \
     timeout -k 10 120 bash "$sd/scripts/statement-deps.sh" > "$sd/out" 2>&1; sdr=$?
 }
-sd_tree() { (cd "$sd" && find VerifiedCC .lake -printf '%p %y %i %s\n' | LC_ALL=C sort); }
-sd_tmpempty() { local l; [ -d "$sd/tmp" ] && [ ! -L "$sd/tmp" ] && l=$(ls -A -- "$sd/tmp") && [ -z "$l" ]; }
-# sd_probes: every probe command had a directory of this run's TMPDIR first
-# on LEAN_PATH, then the inherited path, and named only files under it; it
-# prints how many compiles (`-o`) ran.
-sd_probes() {
-  awk -F'|' -v t="$sd/tmp/" '
-    { n++; d = $1; sub(/:\/lake-path$/, "", d)
-      if (index(d, t) != 1 || d !~ /\/probe$/ || $1 != d ":/lake-path") bad = 1
-      k = split($2, a, " "); for (i = 1; i <= k; i++) if (a[i] ~ /StatementDepsProbe\./ && index(a[i], d "/") != 1) bad = 1
-      if ($2 ~ /(^| )-o /) c++ }
-    END { if (bad || !n) exit 1; print c + 0 }' "$sd/lean.log"
+sd_tree() { (cd "$sd" && find VerifiedCC .lake -printf '%p %y %i %s %T@\n' | LC_ALL=C sort); }
+sd_tmpempty() { local l; [ -d "$1" ] && [ ! -L "$1" ] && l=$(ls -A -- "$1") && [ -z "$l" ]; }
+# sd_calls TMPDIR [partial]: check the fake lean's records (above); print
+# "COMPILES LISTINGS". With `partial`, the last compile may be unlisted.
+sd_calls() {
+  python3 -I -c '
+import os, sys
+t, cdir, partial = sys.argv[1], sys.argv[2], len(sys.argv) > 3
+D = None; comp = lst = 0; prev = None; err = []
+for f in sorted(os.listdir(cdir)):
+    r = [x.decode("utf-8", "surrogateescape") for x in open(os.path.join(cdir, f), "rb").read().split(b"\0")[:-1]]
+    lp, a = r[0], r[1:]
+    run = a[:2] == ["--run", "scripts/StatementDeps.lean"]
+    if a[:1] == ["-R"]: kind = "compile"
+    elif run and len(a) >= 4 and a[3] == "StatementDepsProbe": kind = "list"
+    elif run: kind = "main"
+    else: err.append("an unexpected lean command %r" % a); continue
+    if kind == "main":
+        if lp != "/fake-lake:/lake-path": err.append("the main listing had LEAN_PATH %r" % lp)
+        continue
+    if D is None: D = lp.split(":")[0]
+    S = os.path.dirname(D)
+    if lp != D + ":/fake-lake:/lake-path" or os.path.basename(D) != "probe" or os.path.dirname(S) != t:
+        err.append("a probe command had LEAN_PATH %r" % lp)
+    if kind == "compile":
+        if a != ["-R", D, "-o", D + "/StatementDepsProbe.olean", D + "/StatementDepsProbe.lean"]: err.append("a compile was %r" % a)
+        if prev == "compile": err.append("a compile was not listed")
+        comp += 1
+    else:
+        if prev is None: err.append("a listing came before any compile")
+        for i, x in enumerate([a[2]] + a[4:]):
+            p = x[len("--elide="):] if x.startswith("--elide=") else (x if i == 0 else None)
+            if p is not None and not p.startswith(S + "/"): err.append("a listing named %r" % x)
+            if p is None and "/" in x: err.append("a listing named the path %r" % x)
+        lst += 1
+    prev = kind
+if prev == "compile" and not partial: err.append("the last compile was not listed")
+if err or not comp: sys.exit("; ".join(err[:3]) or "no probe command")
+print(comp, lst)' "$1" "$sd/calls" "${@:2}"
 }
 sd=; sdp=; sd_ok=0
 if IFS= read -r -d '' sdp < <(realpath -ez -- "${TMPDIR:-/var/tmp}") && [ -d "$sdp" ] \
    && sd=$(mktemp -d "$sdp/vcc-sdeps.XXXXXX") && [ -d "$sd" ]; then
   sd_ok=1
-  mkdir -p "$sd/scripts" "$sd/VerifiedCC" "$sd/.lake/build/lib/lean/VerifiedCC" "$sd/.lake/build/ir/VerifiedCC" "$sd/bin" "$sd/tmp" \
+  ob="$sd/.lake/build/lib/lean/VerifiedCC/StatementDepsProbe.olean"; oi="$sd/.lake/build/ir/VerifiedCC/StatementDepsProbe.c"
+  mkdir -p "$sd/scripts" "$sd/VerifiedCC" "${ob%/*}" "${oi%/*}" "$sd/bin" "$sd/tmp" \
     && cp "$root"/scripts/statement-deps.sh "$root"/scripts/main-theorems.sh \
       "$root"/scripts/main-theorems.txt "$root"/scripts/main-statements.txt "$sd/scripts/" \
-    && printf '#!/usr/bin/env bash\ncase "$1" in build) exit 0 ;; env) shift; exec "$@" ;; esac\nexit 1\n' > "$sd/bin/lake" \
-    && printf '#!/usr/bin/env bash\ncase " $* " in *StatementDepsProbe*) printf "%%s|%%s\\n" "$LEAN_PATH" "$*" >> %s\n  if [ -e %s ]; then kill -TERM "$PPID"; fi ;; esac\nexit 0\n' \
-      "$(sq "$sd/lean.log")" "$(sq "$sd/lean.term")" > "$sd/bin/lean" \
+    && printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> %s\ncase "$1" in build) exit 0 ;; env) shift; LEAN_PATH="/fake-lake${LEAN_PATH:+:$LEAN_PATH}"; export LEAN_PATH; exec "$@" ;; esac\nexit 1\n' \
+      "$(sq "$sd/lake.log")" > "$sd/bin/lake" \
+    && printf '#!/usr/bin/env bash\nc=$(( $(cat %s) + 1 )) && echo "$c" > %s && printf "%%s\\0" "$LEAN_PATH" "$@" > %s/"$(printf %%04d "$c")" || exit 99\nif [ "${1-}" = -R ] && [ "${3-}" = -o ]; then if [ -e "$4" ]; then : > %s; fi; : > "$4"; fi\nif [ -e %s ] && { [ "${1-}" = -R ] || [ "${4-}" = StatementDepsProbe ]; }; then kill -TERM "$PPID"; fi\nexit 0\n' \
+      "$(sq "$sd/count")" "$(sq "$sd/count")" "$(sq "$sd/calls")" "$(sq "$sd/stale")" "$(sq "$sd/lean.term")" > "$sd/bin/lean" \
     && chmod +x "$sd/bin/lake" "$sd/bin/lean" \
     && printf 'theorem mine : True := trivial\n' > "$sd/VerifiedCC/StatementDepsProbe.lean" \
+    && printf 'old olean\n' > "$ob" && printf 'old ir\n' > "$oi" \
     && cp "$sd/VerifiedCC/StatementDepsProbe.lean" "$sd/mine.lean" && ln "$sd/VerifiedCC/StatementDepsProbe.lean" "$sd/hold" \
     || { sd_ok=2; fail "#1186: setup of the statement-deps probe tests"; }
 else sd=; fail "#1186: no scratch directory for the statement-deps probe tests"; fi
-if [ "$sd_ok" = 1 ]; then
+if [ "$sd_ok" = 1 ] && before=$(sd_tree) && [ -n "$before" ]; then
   sp="$sd/VerifiedCC/StatementDepsProbe.lean"
-  sd_mine() { [ -f "$sp" ] && [ ! -L "$sp" ] && cmp -s "$sp" "$sd/mine.lean" && [ "$(stat -c %d:%i -- "$sp")" = "$(stat -c %d:%i -- "$sd/hold")" ]; }
-  before=$(sd_tree)
-  if sd_case; then :; fi
-  if [ "$sdr" -eq 1 ] && nc=$(sd_probes) && [ "$nc" -gt 0 ]; then
-    pass "#1186: statement-deps.sh compiles and lists its probe ($nc compiles) in its own directory, first on LEAN_PATH"
-    sd_mine && pass "#1186: statement-deps.sh leaves a file at VerifiedCC/StatementDepsProbe.lean as it is (the same inode, the same bytes)" \
-      || fail "#1186: statement-deps.sh changed the file at VerifiedCC/StatementDepsProbe.lean"
-    [ "$(sd_tree)" = "$before" ] && pass "#1186: statement-deps.sh writes nothing under VerifiedCC/ or .lake/build" \
-      || fail "#1186: statement-deps.sh changed VerifiedCC/ or .lake/build: $(diff <(echo "$before") <(sd_tree) | head -3 | tr '\n' ' ')"
-    sd_tmpempty && pass "#1186: statement-deps.sh removes its scratch directory when it ends" \
-      || fail "#1186: statement-deps.sh left $(ls -A -- "$sd/tmp" | head -3 | tr '\n' ' ') in its TMPDIR"
-  else fail "#1186: statement-deps.sh with fake lake and lean: exit $sdr: $(head -2 "$sd/out" | tr '\n' ' '); lean saw $(head -2 "$sd/lean.log" | tr '\n' ' ')"; fi
-  # TERM during the first probe command (the fake `lean` signals the script).
+  sd_mine() { local a b; a=$(stat -c %d:%i -- "$sp") && b=$(stat -c %d:%i -- "$sd/hold") && [ "$a" = "$b" ] \
+    && [ -f "$sp" ] && [ ! -L "$sp" ] && cmp -s "$sp" "$sd/mine.lean"; }
+  sd_same() { local now; now=$(sd_tree) && [ "$now" = "$before" ]; }
+  sd_case "$sd/tmp"
+  if [ "$sdr" -eq 1 ] && nc=$(sd_calls "$sd/tmp") && [ ! -e "$sd/stale" ]; then
+    pass "#1186: statement-deps.sh compiles and lists its probe (compiles, listings: $nc) in its own directory, first on LEAN_PATH ahead of Lake's, each compile without an older .olean"
+  else fail "#1186: statement-deps.sh with fake lake and lean: exit $sdr$( [ -e "$sd/stale" ] && echo ", a compile found an older .olean"): $(sd_calls "$sd/tmp" 2>&1 | head -2 | tr '\n' ' ') $(head -2 "$sd/out" | tr '\n' ' ')"; fi
+  sd_mine && pass "#1186: statement-deps.sh leaves a file at VerifiedCC/StatementDepsProbe.lean as it is (the same inode, the same bytes)" \
+    || fail "#1186: statement-deps.sh changed the file at VerifiedCC/StatementDepsProbe.lean"
+  sd_same && pass "#1186: statement-deps.sh leaves VerifiedCC/ and .lake/build (old probe outputs included) as they were" \
+    || fail "#1186: statement-deps.sh changed VerifiedCC/ or .lake/build"
+  sd_tmpempty "$sd/tmp" && pass "#1186: statement-deps.sh removes its scratch directory when it ends" \
+    || fail "#1186: statement-deps.sh left $(ls -A -- "$sd/tmp" | head -3 | tr '\n' ' ') in its TMPDIR"
+  # TERM at the first probe command (the fake `lean` signals the script).
   if : > "$sd/lean.term"; then
-    sd_case
-    if [ "$sdr" -eq 143 ] && [ "$(wc -l < "$sd/lean.log")" -eq 1 ] && sd_tmpempty && sd_mine && [ "$(sd_tree)" = "$before" ]; then
-      pass "#1186: statement-deps.sh sent TERM during its self-test exits 143 and removes its scratch directory"
-    else fail "#1186: statement-deps.sh sent TERM: exit $sdr, $(wc -l < "$sd/lean.log") probe commands, TMPDIR: $(ls -A -- "$sd/tmp" | head -3 | tr '\n' ' ')"; fi
+    sd_case "$sd/tmp"
+    if [ "$sdr" -eq 143 ] && [ "$(sd_calls "$sd/tmp" partial)" = "1 0" ] && sd_tmpempty "$sd/tmp" && sd_mine && sd_same; then
+      pass "#1186: statement-deps.sh sent TERM during its self-test exits 143, removes its scratch directory and leaves the checkout as it was"
+    else fail "#1186: statement-deps.sh sent TERM: exit $sdr, $(sd_calls "$sd/tmp" partial 2>&1 | head -1), TMPDIR: $(ls -A -- "$sd/tmp" | head -3 | tr '\n' ' ')"; fi
+    rm -f "$sd/lean.term"
   else fail "#1186: setup: the signalling lean"; fi
-  rm -f "$sd/lean.term"
-  # A TMPDIR with a ':' (LEAN_PATH's separator): refused before any build.
-  if sdt="$sd/tmp:x" && mkdir "$sdt"; then
-    sd_case
-    l=$(ls -A -- "$sdt")
-    if [ "$sdr" -eq 2 ] && has -F "which LEAN_PATH cannot carry" < "$sd/out" && [ ! -s "$sd/lean.log" ] && [ -z "$l" ]; then
-      pass "#1186: statement-deps.sh refuses a scratch directory with a ':' in its path (LEAN_PATH's separator), and removes it"
-    else fail "#1186: statement-deps.sh with a ':' in TMPDIR: exit $sdr: $(head -2 "$sd/out" | tr '\n' ' ')"; fi
+  # A TMPDIR with a ':' (LEAN_PATH's separator): refused before any Lake command.
+  if mkdir -- "$sd/tmp:x"; then
+    sd_case "$sd/tmp:x"
+    if [ "$sdr" -eq 2 ] && has -F "which LEAN_PATH cannot carry" < "$sd/out" && [ -f "$sd/lake.log" ] && [ ! -s "$sd/lake.log" ] \
+       && sd_tmpempty "$sd/tmp:x"; then
+      pass "#1186: statement-deps.sh refuses a scratch directory with a ':' in its path (LEAN_PATH's separator) before any Lake command, and removes it"
+    else fail "#1186: statement-deps.sh with a ':' in TMPDIR: exit $sdr, lake ran '$(head -2 "$sd/lake.log" | tr '\n' ' ')': $(head -2 "$sd/out" | tr '\n' ' ')"; fi
   else fail "#1186: setup: a TMPDIR with a ':'"; fi
-  sdt=
-fi
+elif [ "$sd_ok" = 1 ]; then fail "#1186: setup: the snapshot of the scratch tree"; fi
 # Only the scratch directory made above is removed.
 if [ "$sd_ok" != 0 ]; then rm -rf "$sd" && [ ! -e "$sd" ] || fail "#1186: the probe tests' scratch $sd could not be removed"; fi
 sd=

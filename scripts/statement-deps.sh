@@ -28,15 +28,16 @@ for m in "${th_mods[@]}"; do case " ${mt_mods[*]} " in *" $m "*) ;; *) mt_mods+=
 mt_names=("${th_names[@]}" "${mt_names[@]}")
 mt_modules=$(IFS=,; echo "${mt_mods[*]}")
 scratch=$(mktemp -d) || { echo "statement-deps: mktemp -d failed" >&2; exit 2; }
-trap 'rm -rf "$scratch"' EXIT
+case $scratch in /*) ;; *) scratch=$PWD/$scratch ;; esac
+trap 'rm -rf -- "$scratch"' EXIT
 # The self-test's probe module lives in this run's own directory, as the
-# top-level module StatementDepsProbe, so no file of the checkout is
-# written, replaced or removed (#1186): it is compiled with `lean -o` (it
-# imports nothing) and found through LEAN_PATH, with its directory ahead
-# of Lake's.
+# top-level module StatementDepsProbe, so the self-test writes, replaces
+# or removes nothing under VerifiedCC/ or .lake/build (#1186). It needs no
+# import beyond Lean's implicit Init, so it is compiled with `lean -o`, not
+# by Lake, and found through LEAN_PATH, with its directory ahead of Lake's.
 pdir=$scratch/probe
 case $pdir in *:*) echo "statement-deps: the scratch directory $scratch has a ':', which LEAN_PATH cannot carry; set TMPDIR to a path without one" >&2; exit 2 ;; esac
-mkdir "$pdir" || { echo "statement-deps: cannot create $pdir" >&2; exit 2; }
+mkdir -- "$pdir" || { echo "statement-deps: cannot create $pdir" >&2; exit 2; }
 probe=$pdir/StatementDepsProbe.lean
 # probe_lean ARG...: lean, in Lake's environment, with $pdir first on LEAN_PATH.
 probe_lean() {
