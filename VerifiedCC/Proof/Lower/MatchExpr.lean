@@ -513,13 +513,13 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MCalleeAt fl kf n cc callee n₁ → MArgsAt fl ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
       sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → sig.ret = none → ArgsTy fl args.toList vs →
       CalleeOf X fn callee →
-      MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n (cc ++ ca ++ [.instr (.call none callee sig vs)]) none n₂
+      MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n (cc ++ ca ++ [.instr (.call none callee { sig with vaTys := vaTysOf fty args } vs)]) none n₂
   | callVal {fl fn args fty gen ty kf ks n cc callee n₁ ca vs n₂ sig t} :
       MCalleeAt fl kf n cc callee n₁ → MArgsAt fl ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
       sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → sig.ret = some t → ArgsTy fl args.toList vs →
       CalleeOf X fn callee →
       MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n
-        (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee sig vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
+        (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee { sig with vaTys := vaTysOf fty args } vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
 
 /-- A runtime designator, against the lowered code still to run for its
 address `a`. -/

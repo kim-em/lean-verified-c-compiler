@@ -1,0 +1,6 @@
+/* Outside the slice until fn-ptr F3b (original work, Apache-2.0): a call
+   through a structure member of type pointer to a function, the member
+   reached through a pointer.
+   expect: slice.member */
+struct ops { int (*f)(int); };
+int run(struct ops *p) { return p->f(1); }

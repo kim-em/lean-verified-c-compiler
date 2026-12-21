@@ -437,7 +437,8 @@ theorem framesAt_recordEv {gs : List Cfg.Unit} : ∀ {stk : List Frame} {ps : Li
 /-- A started activation is at its entry, where no equation is in scope. -/
 theorem actAt_start {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {u : Nat} {sym : String} {fn : Func}
     (hf : funcIn gs u sym = some fn) {eb : Block} (heb : fn.block fn.entry = some eb) (σ : SlotId → Option C.BlockId)
-    (bs : List C.BlockId) : ActAt gs (Act.start u fn σ bs) eb.body eb.term (fn.entry, 0) := by
+    (bs : List C.BlockId) (va : Option C.VaFrame) :
+    ActAt gs { Act.start u fn σ bs with va } eb.body eb.term (fn.entry, 0) := by
   obtain ⟨g, hg, hfn⟩ := funcIn_mem hf
   exact ⟨hgs g hg fn hfn, eb, heb, Nat.zero_le _, rfl, rfl, holds_entry _ _ _⟩
 
@@ -516,9 +517,9 @@ theorem at_step {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {E : C.EnvSp
     obtain ⟨l, i, ps, rfl⟩ := run_pts hi
     obtain ⟨ha, hstk⟩ := hi
     cases hc with
-    | internal _ _ _ _ _ _ hf _ _ _ heb =>
+    | internal _ _ _ _ _ _ hf _ _ _ _ heb =>
       simp only [adv, List.length_cons, Nat.succ_ne_self, ite_false]
-      exact ⟨actAt_start hgs hf heb _ _, .cons (callerAt_of ha) hstk⟩
+      exact ⟨actAt_start hgs hf heb _ _ _, .cons (callerAt_of ha) hstk⟩
     | external => exact FramesAt.cons (callerAt_of ha) hstk
   | alloc _ =>
     obtain ⟨l, i, ps, rfl⟩ := run_pts hi
@@ -576,7 +577,7 @@ theorem at_step {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {E : C.EnvSp
   | callIn _ ht _ _ _ heb =>
     obtain ⟨_, _, _, _, _, _, _, hf⟩ := ht
     simp only [adv, length_recordEv, ite_true]
-    exact ⟨actAt_start hgs hf.2 heb _ _, framesAt_recordEv _ hi⟩
+    exact ⟨actAt_start hgs hf.2.1 heb _ _ none, framesAt_recordEv _ hi⟩
   | envIdle => exact hi
   | envStep =>
     cases hi with
