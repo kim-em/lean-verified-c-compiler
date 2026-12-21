@@ -4024,6 +4024,8 @@ try:
                '[ -n "$obj" ] || exit 0\n'
                'n=$(cat "' + work + '/nob-n" 2>/dev/null || echo 0); echo $((n + 1)) > "' + work + '/nob-n"\n'
                '[ "${OBJMODE:-}" = none ] && exit 0\n'
+               'if [ "${OBJMODE:-}" = noisy ]; then i=0; while [ $i -lt 40 ]; do echo "a note $i" >&2; i=$((i + 1)); done;'
+               ' exit 0; fi\n'
                '[ "${OBJMODE:-}" = once ] && [ "$n" -ge 1 ] && exit 0\n'
                '[ "${OBJMODE:-}" = first ] && [ "$n" -eq 0 ] && exit 0\n'
                'echo obj > "$obj"\n')
@@ -4032,7 +4034,7 @@ try:
         f.write('[[program]]\nname = "nob"\ntitle = "T"\nkind = "classic"\nrecord = "repo"\n'
                 'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\n')
 
-    def run_nob(out, objmode=None, reps="1"):
+    def run_nob(out, objmode=None, reps="1", progs=None):
         stand_in("lean-cc", nob_cc_)
         stand_in("gcc", f'exec {host_gcc} "$@"\n')
         for x_ in ("nob-n", out):
@@ -4043,7 +4045,7 @@ try:
         os.chdir(work)
         try:
             collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
-                          "--reps", reps, "--programs", nob_prog_, "--out", out])
+                          "--reps", reps, "--programs", progs or nob_prog_, "--out", out])
         finally:
             os.chdir(cwd)
             os.environ.pop("OBJMODE", None)
@@ -4056,6 +4058,24 @@ try:
           [x_["results"]["lean-cc"]["-O1"]["status"] for x_ in (nob1_, nob2_, nob3_, nob4_)]
           == ["error", "error", "ok", "error"]
           and "the compile exited 0 but wrote no object" in json.dumps(nob1_.get("other_errors")))
+    # Forty ordinary lines before it do not crowd the collector's own
+    # reason out of the capped list; a program with two units of one
+    # displayed name is refused before it is compiled.
+    nob5_ = run_nob("nob5.json", "noisy")
+    nobd_ = os.path.join(work, "nob-dup-programs.toml")
+    with open(nobd_, "w") as f:
+        f.write('[[program]]\nname = "nob"\ntitle = "T"\nkind = "classic"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrcs = ["wc.c", "wc.c"]\n')
+    try:
+        run_nob("nob6.json", None, "1", nobd_)
+        nobd_err_ = None
+    except SystemExit as e:
+        nobd_err_ = str(e)
+    check("collect: the no-object reason is kept ahead of forty ordinary lines; two units shown under one name are"
+          " refused",
+          nob5_["results"]["lean-cc"]["-O1"]["status"] == "error"
+          and any("wrote no object" in x_ for x_ in nob5_.get("other_errors", []))
+          and nobd_err_ is not None and "two of its units are shown as" in nobd_err_)
     # theorem-ast.py's committed path: the record is accepted only from a
     # compile that wrote its object, and a unit whose preprocessing read a
     # fetched record's file is refused, though that file gives no system

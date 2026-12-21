@@ -1087,6 +1087,12 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
     attempt and the link)."""
     res = dict(units={}, compile_seconds=0.0)
     objs, diags, other, ok = [], [], [], True
+    # Each unit's result is kept under its displayed name: two units of one
+    # name (the same source twice, say) would overwrite each other's.
+    shown = [display_path(src, prog.roots) for src in prog.srcs]
+    dup = next((u for i, u in enumerate(shown) if u in shown[:i]), None)
+    if dup is not None:
+        raise SystemExit(f"collect: {prog.name}: two of its units are shown as {dup!r}")
     for k, src in enumerate(prog.srcs):
         obj = os.path.join(bdir, f"{k:02d}-{os.path.basename(src)}.o")
         unit = display_path(src, prog.roots)
@@ -1154,8 +1160,6 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
             if opt:
                 d.append(dict(code=OPTION_CODE, message=publish_option_refusal(opt[0], cmd, prog.roots)))
             o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
-        if no_object:
-            o = o + ["the compile exited 0 but wrote no object"]
         res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)
         if no_object:
             res["units"][unit]["object"] = False
@@ -1180,6 +1184,10 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
             # With each line's failure flag, from the line as lean-cc
             # wrote it: a unit's displayed name may hold `: ` itself.
             other += [(failure_line(line), f"{unit}: {sanitise(line, prog.roots)}") for line in o]
+            # The collector's own reason for an objectless compile, marked a
+            # failure, so the cap on other errors cannot drop it.
+            if no_object:
+                other.append((True, f"{unit}: the compile exited 0 but wrote no object"))
         objs.append(obj)
     res["compile_seconds"] = round(res["compile_seconds"], 4)
     units = list(res["units"].values())
