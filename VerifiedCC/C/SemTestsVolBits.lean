@@ -56,6 +56,8 @@ def uintT : QualType := .mk (.int .uint) {} none
 def vuintT : QualType := .mk (.int .uint) { volatile := true } none
 def floatT : QualType := .mk (.float .float) {} none
 def charT : QualType := .mk (.int .char) {} none
+def vlongT : QualType := .mk (.int .long) { volatile := true } none
+def doubleT : QualType := .mk (.float .double) {} none
 
 def compT (c : Nat) (v : Bool := false) : QualType := .mk (.composite c) { volatile := v } none
 
@@ -72,7 +74,10 @@ def bfG : BitFieldLayout := { unitOffset := 0, unitSize := 4, bitPos := 3, width
 5. `struct K { float f; }`;
 6. `union W { volatile struct I a; struct I b; char pad[8]; }`;
 7. `union W2 { volatile struct I a; struct K b; char pad[8]; }`;
-8. `union UB { volatile unsigned v : 3; unsigned w : 3; }`. -/
+8. `union UB { volatile unsigned v : 3; unsigned w : 3; }`;
+9. `union UL { volatile long v; int i; }`;
+10. `struct fv { double d; char c; volatile unsigned char tail[]; }`, 16
+   bytes, `tail` at 9. -/
 def comps : Array Composite :=
   #[{ tag := some "U1", isUnion := true, size := 4, align := 4, complete := true, hasFlexibleArray := false,
       packed := false,
@@ -107,7 +112,17 @@ def comps : Array Composite :=
     { tag := some "UB", isUnion := true, size := 4, align := 4, complete := true, hasFlexibleArray := false,
       packed := false,
       members := #[{ name := some "v", type := vuintT, offset := 0, bitField := some bfF, align := 4 },
-        { name := some "w", type := uintT, offset := 0, bitField := some bfF, align := 4 }] }]
+        { name := some "w", type := uintT, offset := 0, bitField := some bfF, align := 4 }] },
+    { tag := some "UL", isUnion := true, size := 8, align := 8, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "v", type := vlongT, offset := 0, align := 8 },
+        { name := some "i", type := intT, offset := 0, align := 4 }] },
+    { tag := some "fv", isUnion := false, size := 16, align := 8, complete := true, hasFlexibleArray := true,
+      packed := false,
+      members := #[{ name := some "d", type := doubleT, offset := 0, align := 8 },
+        { name := some "c", type := charT, offset := 8, align := 1 },
+        { name := some "tail", type := .mk (.array (.mk (.int .uchar) { volatile := true } none) .incomplete) {} none,
+          offset := 9, align := 1 }] }]
 
 def prog : Program where
   target := "x86_64-linux"
@@ -179,6 +194,57 @@ theorem bf_union_shared_ptr_defined : ¬ BFTouch X (starP (compT 8)) 8 0 (vb 4 (
 /-- **In a `volatile` union of them it touches one.** -/
 theorem bf_union_volatile_ptr_ub : BFTouch X (starP (compT 8)) 8 0 (vb 4 (compT 8 true)) bfF 0 :=
   Block.volBits_of_volAtB 0 0 (by decide) (by decide) (by decide) (by decide +kernel)
+
+/-- **`bfMask` gives no bits before the field's first byte**: for `g` of
+a structure at offset 4, byte 3 (`4 + bfCoverOff bfG - 1`). -/
+theorem bfMask_before_cover : bfMask bfG 4 (4 + bfCoverOff bfG - 1) = 0 := by decide
+
+/-! ### Bits a non-volatile leaf also holds -/
+
+/-- **A character access through a pointer to byte 4 of `v` in `union
+UL { volatile long v; int i; } u` touches no volatile bit**: `i` holds
+no byte there, but its alternative makes the byte a union
+representation byte (`Leaf.unionRepr`), not volatile (more defined than
+C17, which has the access refer to `v`; docs/C-SEMANTICS.md,
+`c17-1048-5`). -/
+theorem union_longer_member_ptr_defined : ¬ VolTouch X (some (starP charT)) (vb 8 (compT 9)) 4 1 (fun _ => 255) := by
+  show ¬ VolFacts.Bits (vb 8 (compT 9)) 4 1 (fun _ => 255)
+  rintro ⟨j, k, h1, h2, hm, hv⟩
+  have hj : j = 4 := by omega
+  subst hj
+  have hk := BitVec.lt_of_getLsbD hm
+  obtain ⟨-, hv⟩ := hv
+  have hn : ∀ k < 8, ¬ VolFacts.memberHasBitB { target := T, unit := 0, comps, enums := #[], type := compT 9 }
+      { name := some "i", type := intT, offset := 0, align := 4 } 4 k = true := by decide
+  exact VolFacts.not_volatileAt_of_leaf
+    (Leaf.unionRepr (mb := { name := some "i", type := intT, offset := 0, align := 4 }) Sub.self rfl rfl
+      (Nat.zero_le _) (by decide) hk (Array.mem_toList_iff.1 (List.Mem.tail _ (List.Mem.head _))) (Or.inl rfl)
+      (fun h => hn k hk (VolFacts.memberHasBit_iff.1 h))) rfl hv
+
+/-- **In a `volatile` such union it touches one.** -/
+theorem union_longer_member_vol_ptr_ub : VolTouch X (some (starP charT)) (vb 8 (compT 9 true)) 4 1 (fun _ => 255) :=
+  Block.volBits_255 4 (by decide) (by decide) (by decide +kernel)
+
+/-- **A character access through a pointer to `tail[0]` of `struct fv
+{ double d; char c; volatile unsigned char tail[]; }`, in a block of the
+structure's 16 bytes, touches no volatile bit**: byte 9 is `tail[0]`'s
+(`Sub.famElem`) and also the structure's padding (`Leaf.pad`, no member
+holds it in the type's own layout), which is not volatile (more defined
+than C17, which has the access refer to `tail[0]`; docs/C-SEMANTICS.md,
+`c17-1048-6`). -/
+theorem fam_pad_ptr_defined : ¬ VolTouch X (some (starP charT)) (vb 16 (compT 10)) 9 1 (fun _ => 255) := by
+  show ¬ VolFacts.Bits (vb 16 (compT 10)) 9 1 (fun _ => 255)
+  rintro ⟨j, k, h1, h2, hm, hv⟩
+  have hj : j = 9 := by omega
+  subst hj
+  have hk := BitVec.lt_of_getLsbD hm
+  obtain ⟨-, hv⟩ := hv
+  have hn : ∀ k < 8, ∀ mb ∈ (comps[10]!).members.toList,
+      ¬ VolFacts.memberHasBitB { target := T, unit := 0, comps, enums := #[], type := compT 10 } mb 9 k = true := by
+    decide
+  exact VolFacts.not_volatileAt_of_leaf
+    (Leaf.pad Sub.self rfl rfl (Nat.zero_le _) (by decide) hk
+      (fun mb hmb h => hn k hk mb (Array.mem_toList_iff.2 hmb) (VolFacts.memberHasBit_iff.1 h))) rfl hv
 
 /-! ### Aggregates by their candidate referents -/
 

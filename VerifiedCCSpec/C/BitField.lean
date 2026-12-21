@@ -154,9 +154,9 @@ end Mem
 
 /-- The bits the field `bf` of the structure or union at offset `o`
 occupies in each byte `j` of a block (`bfByteMask`, from the first byte
-that holds them, `bfCoverOff`). -/
+that holds them, `bfCoverOff`); none in a byte before that one. -/
 def bfMask (bf : BitFieldLayout) (o : Nat) : Nat → BitVec 8 :=
-  fun j => BitVec.ofNat 8 (bfByteMask bf (j - (o + bfCoverOff bf)))
+  fun j => if j < o + bfCoverOff bf then 0 else BitVec.ofNat 8 (bfByteMask bf (j - (o + bfCoverOff bf)))
 
 /-- The field `bf` of the structure or union at offset `o` of the block
 may be modified (C17 6.7.3p6): the bits it occupies, of the bytes that
