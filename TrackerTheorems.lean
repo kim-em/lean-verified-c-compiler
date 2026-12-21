@@ -285,9 +285,8 @@ import TrackerTheorems.Gcdkr.Theorem
 import TrackerTheorems.Gcdkr.Machine
 import TrackerTheorems.Heapsort.Program
 import TrackerTheorems.Heapsort.Spec
-import TrackerTheorems.Heapsort.Output
-import TrackerTheorems.Heapsort.Text
-import TrackerTheorems.Heapsort.Heap
+import TrackerTheorems.Heapsort.Model
+import TrackerTheorems.Heapsort.Math
 import TrackerTheorems.Heapsort.PrintBody
 import TrackerTheorems.Heapsort.PrintFacts
 import TrackerTheorems.Heapsort.Print

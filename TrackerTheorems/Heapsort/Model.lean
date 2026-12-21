@@ -2,13 +2,14 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.Decimal
+import TrackerTheorems.Math.Decimal
 
 /-!
-# heapsort: the output the program is meant to write
+# heapsort: the model
 
-The specification of `heapsort.c` in Lean, with no reference to how the
-C code computes it. A record is a pair `(key, serial)` of natural
+The output `heapsort.c` is meant to write, in Lean, with no reference to
+how the C code computes it and no C semantics
+(docs/design/TRACKER-THEOREMS.md, section 10.1). A record is a pair `(key, serial)` of natural
 numbers (`Rec`), and an array of records a function `Arr := Nat → Rec`,
 of which only the indices below the array's length matter.
 
@@ -36,8 +37,9 @@ of `sorted` at `0, 500, ..., 4500` in decimal (`Common.decimal`, what
 the fingerprint of its keys (`fingerprint`: from 0, `s * 31 + key`
 modulo `2 ^ 32` for each key in turn), and a newline. The keys and the
 fingerprint are named here, not computed: the facts the statements use
-are proved from general properties of `heapsortL` (`Heap.lean`,
-`Text.lean`), not by evaluating the 5000 records.
+are proved from general properties of `heapsortL` (`Math.lean`), not by
+evaluating the 5000 records. `outputS` is `output` as a string, the form
+the statements' full description takes.
 -/
 
 namespace TrackerTheorems.Heapsort
@@ -165,5 +167,11 @@ def output : List Char := line0 ++ line1
 
 theorem pieces_succ (k : Nat) : pieces (k + 1) = pieces k ++ piece k := by
   simp [pieces, List.range_succ]
+
+/-- `output` as a string, the form `Top.Facts` takes. -/
+def outputS : String := String.ofList output
+
+/-- `outputS`'s characters are `output`'s. -/
+theorem outputS_toList : outputS.toList = output := String.toList_ofList
 
 end TrackerTheorems.Heapsort

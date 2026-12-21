@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Heapsort.Start
 import TrackerTheorems.Heapsort.MainSpec
 import TrackerTheorems.Top.Startup
+import TrackerTheorems.Top.StartMem
 import TrackerTheorems.Says
 import TrackerTheorems.Logic.Compat
 import VerifiedCCLogic.InitAgg
@@ -16,9 +17,9 @@ The facts of the linked unit (`linked o`) the proofs of the functions
 assume (`SiftLink`, `PLink`, `MainLink`), computed: its symbols are
 `heap` (block 0, the unit's private writable array of records,
 `Start.lean`), `putchar`, `sift`, `print_uint` and `main` (blocks 1 to
-4), it has no string literals, and `main` is its only definition with no
-parameters, the only one the environment can call in with none
-(`funDefIn_main`). The source link is well formed (`linked_wf`), and
+4), it has no string literals, and `main` is defined in unit 0
+(`funDefIn_main`). The world `{}` fits it (`worldFits`, its startup
+class decided by `Top.startupCheck`). The source link is well formed (`linked_wf`), and
 its startup is defined (`startupOK`: `heap`'s initialiser, it has none,
 holds no address and no scalar). A startup memory is one the proofs
 start from (`memOK_start`, by the generic `Logic.memOK_initMem`), and
@@ -38,9 +39,6 @@ namespace TrackerTheorems.Heapsort
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Main VerifiedCC.Logic LeanCFrontend
   LeanCFrontend.Ast
-
-/-- `main` is the first function of `program` named `main`. -/
-theorem find_main : program.functions.toList.find? (·.symbol == "main") = some mainDecl := by rfl
 
 /-- `putchar`'s declaration (`<stdio.h>`). -/
 def pcDecl : FunctionDecl := (program.functions.toList.find? (·.symbol == "putchar")).get!
@@ -155,34 +153,8 @@ theorem link_main (A : Nat → Prop) : MainLink (linked o) (Common.env A) 0 3 1 
   sift := link_sift o
   dis := by decide
 
-/-- **The only definition with no parameters is `main`'s.** -/
-theorem funDefIn_main {u : Nat} {f : String} {d : FunctionDecl} {body : FunctionBody}
-    (h : (linked o).funDefIn u f = some (d, body)) (hp : body.params.toList = []) :
-    u = 0 ∧ d = mainDecl ∧ body = mainBody := by
-  have hall : program.functions.toList.all (fun x => match x.body with
-      | some b => b.params.size != 0 || x.symbol == "main" | none => true) = true := by rfl
-  unfold Linked.funDefIn at h
-  rw [linked_units] at h
-  cases u with
-  | succ u => simp at h
-  | zero =>
-    simp only [List.getElem?_cons_zero] at h
-    cases hx : program.functions.toList.find? (·.symbol == f) with
-    | none => rw [hx] at h; cases h
-    | some x =>
-      rw [hx] at h
-      obtain ⟨b, hb, e⟩ := Option.map_eq_some_iff.1 h
-      cases e
-      have hmem := List.mem_of_find?_eq_some hx
-      have hsym := List.find?_some hx
-      have := List.all_eq_true.1 hall _ hmem
-      rw [hb] at this
-      have hsz : body.params.size = 0 := by rw [← Array.length_toList, hp]; rfl
-      simp only [hsz, bne_self_eq_false, Bool.false_or, beq_iff_eq] at this
-      simp only [beq_iff_eq] at hsym
-      rw [← hsym, this, find_main] at hx
-      cases hx
-      exact ⟨rfl, rfl, by rw [mainDecl_body] at hb; cases hb; rfl⟩
+/-- `main`'s definition, in unit 0. -/
+theorem funDefIn_main : (linked o).funDefIn 0 "main" = some (mainDecl, mainBody) := by rfl
 
 theorem mem_syms {s : Sym} (h : s ∈ (linked o).syms) :
     s = ⟨some 0, "heap"⟩ ∨ s = ⟨none, "putchar"⟩ ∨ s = ⟨some 0, "sift"⟩ ∨ s = ⟨some 0, "print_uint"⟩ ∨
@@ -345,6 +317,15 @@ end
 
 section
 variable {o : Compile.Opts} {m : Mem}
+
+/-- **The world `{}` fits the link**: `putchar` only, no `stdin`, the
+startup class (`Top.startupCheck`, decided on the link of the unit with
+any profile, which it does not read), and `int main(void)` defined once,
+external, in the ABI relation's domain. -/
+theorem worldFits : Common.WorldFits (linked o) {} := by
+  have h : Top.startupCheck ⟨Target.x86_64_linux, [program], fun _ => C.Profile.base⟩ = true := by decide
+  refine ⟨by simp, rfl, Top.startupClass_of_check h, 0, mainDecl, mainBody, by rfl, funDefIn_main o, by rfl,
+    by rw [linked_syms]; simp, by rfl, by rfl, by rfl, mainBody_params⟩
 
 /-- **A startup memory is one the proofs start from**, with recorded
 comparisons `cs` that name only the startup blocks of the unit's symbols
