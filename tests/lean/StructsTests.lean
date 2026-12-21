@@ -1056,6 +1056,8 @@ theorem d72_union_addr_confined : True := by
   run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); int h2(unsigned long); static unsigned f(const unsigned char *p) { return *p + (unsigned)h2(g.n = 2); } unsigned m(void) { return f(g.b); }") (some ["slice.union-unseq", "slice.call-order", "slice.union-addr"])
   run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p, int n) { return n ? f(p, n - 1) : *p; } unsigned m(void) { return f(g.b, 1); }") (some ["slice.union-addr"])
   run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(unsigned char *p) { return *p; } unsigned m(void) { return f((unsigned char *)(void *)g.b); }") (some [])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); struct t2 { unsigned a; unsigned b; }; static unsigned f(const unsigned char *p) { struct t2 s = { 0, 0 }; s.a = *p; return s.a; } unsigned m(void) { return f(g.b); }") (some [])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); struct t2 { unsigned a; unsigned b; }; static unsigned f(const unsigned char *p) { struct t2 s = { 0, 0 }; unsigned *q = &s.b; s.a = *p; return s.a + *q; } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
   trivial
 
 def qL : Expr := .mk (.var (.local "q")) cpTy .lvalue pos0

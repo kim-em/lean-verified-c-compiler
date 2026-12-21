@@ -13579,9 +13579,9 @@ over-approximation, and refuses more than the programs it is for:
   pointer arithmetic (`p[k]`, `*(p + 1)`, `p->m`: not stored, returned,
   passed on, compared, converted, incremented, or used to take an
   address, `&p[1]`, `&p->b`, or an array member's decay, `p->a[0]`), in full expressions that, where they dereference
-  it, write only plain automatic variables of the callee, named
-  directly, whose address it never takes (a member write `s.x = *p` is
-  refused), with no builtin, atomic store, exchange, read-modify-write or
+  it, write only automatic objects of the callee no pointer reaches (a
+  variable, or a member of one, whose address, or any
+  part's, it never takes: `s.x = *p` for such a structure `s`), with no builtin, atomic store, exchange, read-modify-write or
   compare-exchange, or `va_arg` (atomic loads and fences are refused on
   their own, `slice.atomic`; and no `asm` statement names it). The
   callee is then read-only through the parameter: an access through it

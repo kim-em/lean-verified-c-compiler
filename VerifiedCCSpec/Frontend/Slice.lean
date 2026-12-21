@@ -4276,9 +4276,10 @@ whose parameter is confined
 (`confinedParam`): its value is used only as the pointer of
 dereferences (`p[k]`, `*(p + k)`, `p->m`), so no pointer derived from it
 outlives the call or reaches other code, and every full expression that
-dereferences it writes only plain automatic variables of the callee,
-named directly, whose address it never takes (`Access.unreached`; a
-member write `s.x = *p` is refused even for such a structure), with no builtin, atomic store,
+dereferences it writes only automatic objects of the callee that no
+pointer reaches: a variable, or a member of one (`Expr.baseName?`; an
+element of an array counts its decay as taking the address), whose address, or any part's, it
+never takes (`Access.unreached`), with no builtin, atomic store,
 exchange, read-modify-write or compare-exchange, or `va_arg`
 (`ExprNode.writesReached`; atomic loads and fences are refused on their
 own, `slice.atomic`). The inventory of automatic objects whose address is
@@ -4388,8 +4389,8 @@ def ExprNode.writesReached (addr : List String) : ExprNode → Bool
 
 /-- A full expression of the callee keeps parameter `x` confined: it is
 not `x`'s value itself, carries it nowhere (`ExprNode.leaksParam`), and,
-if it dereferences it, writes only plain automatic variables, named
-directly, that no pointer reaches (`ExprNode.writesReached`). -/
+if it dereferences it, writes only automatic objects no pointer reaches
+(`Access.unreached`, `ExprNode.writesReached`). -/
 def Expr.confines (x : String) (addr : List String) (e : Expr) : Bool :=
   !Expr.paramChain x e && !Expr.anyNode (ExprNode.leaksParam x) e &&
     (!Expr.anyNode (ExprNode.derefsParam x) e || !Expr.anyNode (ExprNode.writesReached addr) e)
