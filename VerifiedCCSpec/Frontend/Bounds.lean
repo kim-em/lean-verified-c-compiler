@@ -33,7 +33,8 @@ stores its stack arguments in its 128-byte outgoing argument area
 INTEGER arguments, and eight SSE ones, the bounds of a variadic call's arguments too
 (`Slice.maxCallArgs`, `Slice.checkVaArgs`, `Typed.callArity`). The bound
 on parameters is the same, so that every call of a function of the units
-can pass all of them. It is a limit of this verified subset, not one of
+can pass all of them, directly or through a pointer to a function (whose
+call type `Bounds.checkNode` bounds too). It is a limit of this verified subset, not one of
 C17's translation limits: C17 5.2.4.1p1 asks that an implementation
 translate and execute at least one program with 127 parameters in one
 function definition and 127 arguments in one call, among its other

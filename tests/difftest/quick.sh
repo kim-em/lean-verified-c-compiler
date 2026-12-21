@@ -209,7 +209,7 @@ if py "$here/check_slice.py" "$out"/slice/*.c > "$out/slice.log"; then pass "120
 else fail "generated programs leave the first slice: $(head -3 "$out/slice.log")"; fi
 py "$here/gen_slice.py" --seed 3 --features +fnptr > "$out/fnptr.c"
 if ! py "$here/check_slice.py" "$out/fnptr.c" >/dev/null && py "$here/check_slice.py" --allow fnptr "$out/fnptr.c" >/dev/null
-then pass "slice checker rejects function pointers (opt-in feature fnptr, outside the slice)"; else fail "slice checker on function pointers"; fi
+then pass "slice checker rejects function pointers (opt-in feature fnptr, outside the lexical first slice)"; else fail "slice checker on function pointers"; fi
 py "$here/gen_slice.py" --seed 3 --features +bits --size large > "$out/bits.c"
 if grep -q '__builtin_' "$out/bits.c" && ! py "$here/check_slice.py" "$out/bits.c" >/dev/null \
    && py "$here/check_slice.py" --allow bits "$out/bits.c" >/dev/null
@@ -354,10 +354,40 @@ if [ "$real_slice" -eq 1 ]; then
   else fail "generated programs fail the real slice check: $(grep -h -E '^(FAIL|difftest)' "$out"/real-slice-*.log | head -3)"; fi
   # A rejection, not any failure: exit 1, and the program counted as
   # outside the slice with no checker error.
+  # The cause checked too: a [slice.type] rejection located at dt_apply's
+  # declaration or call (its function-pointer parameter, F3b's), by the
+  # diagnostic's location and code, not its prose, which a configured
+  # checker may word differently (docs/TESTING.md). Seed 81 below is the
+  # positive control: function pointers themselves are admitted.
   dt slice --seeds 3:4 --features +fnptr > "$out/real-slice-fnptr.log" 2>&1; rc=$?
-  if [ "$rc" -eq 1 ] && grep -q "1 outside the slice, 0 slice checker errors" "$out/real-slice-fnptr.log"
-  then pass "the real slice check rejects the opt-in function pointers"
+  py "$here/gen_slice.py" --seed 3 --size medium --features +fnptr > "$out/fnptr3.c"
+  # The diagnostic from the checker `dt slice` used (harness.slice_argv:
+  # $SLICE_CHECK, else lean-cc), so the verdict and the cause are one
+  # checker's: the verdict, then the checker's whole standard error, run
+  # as slice_check runs it (slice_check's own text is cut for display).
+  # The second line is that run's own exit status, so the location and
+  # code below are read from a run that itself refused (exit 1).
+  py -c 'import sys; sys.path.insert(0, sys.argv[1]); import harness
+a = harness.slice_argv(); v, _ = harness.slice_check(a, sys.argv[2]); print(v)
+st, _, err = harness.run(a + ["-fsyntax-only", sys.argv[2]] + harness.CODE_MODEL_CC, timeout=120)
+print(st)
+print(err.decode(errors="replace") if isinstance(err, bytes) else err)' "$here" "$out/fnptr3.c" > "$out/fnptr3.err" 2>&1
+  if [ "$rc" -eq 1 ] && grep -q "1 outside the slice, 0 slice checker errors" "$out/real-slice-fnptr.log" \
+     && [ "$(head -n 1 "$out/fnptr3.err")" = out ] && [ "$(sed -n 2p "$out/fnptr3.err")" = 1 ] \
+     && dt_lines=$(grep -n 'dt_apply(' "$out/fnptr3.c" | cut -d: -f1) && [ -n "$dt_lines" ] \
+     && [ "$(for L in $dt_lines; do grep -F "$out/fnptr3.c:$L:" "$out/fnptr3.err" || true; done \
+           | grep -c ': error: .*\[slice\.type\]$')" -ge 1 ]
+  then pass "the real slice check rejects the opt-in function pointers at dt_apply's declaration or call, for its function-pointer parameter (medium seed 3)"
   else fail "the real slice check on function pointers (exit $rc): $(tail -1 "$out/real-slice-fnptr.log")"; fi
+  # ... and admits them as locals, called indirectly, dt_apply uncalled
+  # (fn-ptr F3a; medium seed 81, docs/TESTING.md): the source checked to
+  # have a function-pointer local and a call through one.
+  py "$here/gen_slice.py" --seed 81 --size medium --features +fnptr > "$out/fnptr81.c"
+  if grep -qE 'int \(\*fp[0-9]+\)\(int, int\) = ' "$out/fnptr81.c" && grep -qE '= fp[0-9]+\(' "$out/fnptr81.c" \
+     && [ "$(grep -c 'dt_apply(' "$out/fnptr81.c")" = 1 ] \
+     && dt slice --seeds 81:82 --features +fnptr > "$out/real-slice-fnptr81.log" 2>&1
+  then pass "the real slice check admits the opt-in function pointers as locals called indirectly, dt_apply uncalled (medium seed 81)"
+  else fail "the real slice check on local function pointers (medium seed 81): $(tail -1 "$out/real-slice-fnptr81.log" 2>/dev/null)"; fi
 else skip "real slice check of generated programs (lean-cc has no frontend yet: lexical check only)"; fi
 
 # --- Self-tests against gcc. The first run also validates every program
