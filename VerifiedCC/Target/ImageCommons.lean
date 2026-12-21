@@ -536,7 +536,7 @@ def gather (f : Elf.File) (units : List CompiledUnit) (fnNames : Std.HashSet Lab
   let assoc := associate (uo.filterMap id) evs order
   need (if (order.filterMap fun sp => evs.find? (·.name == sp)).length == evs.length then []
     else [.commonOrderUnknown "the evidence inputs' spellings are not unique in the input order"])
-  need (if w.assoc == assoc then []
+  need (if w.assoc.isEmpty || w.assoc == assoc then []
     else [.commonUnitInput "" s!"the witness's association {w.assoc} is not the one its inputs give, {assoc}"])
   need (assignProblems ns w)
   let hidden : Std.HashSet Label := Std.HashSet.ofList (units.flatMap (·.hidden))
@@ -853,7 +853,7 @@ def checkParsed (f : Elf.File) (R : RawImage) (listing : String) (units : List C
     (contracts : List ForeignFn) (envRet : Label) (start : Option Label) (iface : Option Open.Iface)
     (protos : List ForeignFn) (w : InputWitness) (objs : List UnitObj) : List Problem :=
   match commonStage f R units contracts envRet protos w objs with
-  | .error ps => ps
+  | .error ps => if ps.isEmpty then [.commonInputUnknown "the common check failed without a diagnostic"] else ps
   | .ok (_, M) => postProblems f R M.L (labelMap M.L) listing start iface protos contracts units
       (commonAligns M.L (modelIndex M.L))
 
@@ -1059,9 +1059,11 @@ theorem postProblems_facts {f : Elf.File} {R : RawImage} {L : Linked} {listing :
 the check decides it: the occurrences' identities are distinct; the
 owner and spelling rules hold; every row of our names has an admitted
 form; each unit's input is the one occurrence carrying its note and its
-`UnitIdentity` holds; the association is the one the inputs give (our
-units', then the evidence occurrences in the input order read from one
-`SORT`-free statement: total and injective by construction); and no
+`UnitIdentity` holds; the association the inputs give (our units',
+then the evidence occurrences in the input order read from one
+`SORT`-free statement: total and injective by construction) is the
+witness's, unless the witness leaves it to the check (`[]`, as the
+driver's collection does); and no
 active assignment targets our names. -/
 structure WitnessValid (units : List CompiledUnit) (objs : List UnitObj) (w : InputWitness) : Prop where
   occs : (w.inputs.map (·.occ)).Nodup
@@ -1070,8 +1072,8 @@ structure WitnessValid (units : List CompiledUnit) (objs : List UnitObj) (w : In
   unitInputs : unitProblems w units objs = []
   assoc : ∃ order, orderOf w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
       (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)).map (·.name)) = .ok order ∧
-    w.assoc = associate ((noteOccs w objs).filterMap id)
-      (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)) order
+    (w.assoc = [] ∨ w.assoc = associate ((noteOccs w objs).filterMap id)
+      (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)) order)
   assigns : assignProblems (Std.HashSet.ofList (ourCommonNames units)) w = []
 
 /-- The pre-model phases' success: the dynamic refusals passed, the
@@ -1081,7 +1083,10 @@ theorem gather_ok {f : Elf.File} {units : List CompiledUnit} {fnNames : Std.Hash
     {objs : List UnitObj} {g : Gathered} (hd : (w.inputs.map (·.occ)).Nodup)
     (h : gather f units fnNames w objs = .ok g) :
     dynProblems f (ourCommonNames units) = [] ∧ WitnessValid units objs w ∧
-      g.names = ourCommonNames units ∧ g.assoc = w.assoc := by
+      g.names = ourCommonNames units ∧ ∃ order, orderOf w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
+        (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)).map (·.name)) = .ok order ∧
+      g.assoc = associate ((noteOccs w objs).filterMap id)
+        (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)) order := by
   unfold gather at h
   obtain ⟨h1, h⟩ := need_ok h
   obtain ⟨h2, h⟩ := need_ok h
@@ -1097,12 +1102,13 @@ theorem gather_ok {f : Elf.File} {units : List CompiledUnit} {fnNames : Std.Hash
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
   cases h
-  have hassoc : w.assoc = associate ((noteOccs w objs).filterMap id)
+  have hassoc : w.assoc = [] ∨ w.assoc = associate ((noteOccs w objs).filterMap id)
       (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)) order := by
     revert h6; split
-    · rename_i he; intro _; exact beq_iff_eq.mp he
+    · rename_i he; intro _
+      simp only [Bool.or_eq_true, List.isEmpty_iff, beq_iff_eq] at he; exact he
     · intro h; cases h
-  refine ⟨h1, ⟨hd, h2, h3, h4, ⟨order, mapError_ok ho, hassoc⟩, h7⟩, rfl, hassoc.symm⟩
+  exact ⟨h1, ⟨hd, h2, h3, h4, ⟨order, mapError_ok ho, hassoc⟩, h7⟩, rfl, order, mapError_ok ho, rfl⟩
 
 
 /-- The witness's inputs by occurrence, as phase 4 reads them. -/
@@ -1251,5 +1257,147 @@ theorem phase4Name_nil {f : Elf.File} {R : RawImage} {L : Linked} {units : List 
     · cases h
   · cases h
   · cases h
+
+
+/-- **The evidence of a link with commons** (section 1; COMMONS.md's
+`CommonEvidence`), for the gathered evidence `g` of the witness `w`:
+the association `g.assoc`, the one the inputs give; for each name of ours, `contributions`
+(the model's canonical contributions are the witness's through the
+association), `storage` (`StorageFact`); and, for a foreign regular
+winner, `provider` (the model's provider is the row the witness selects
+by `InputDefId`) and `sized` (that row's `st_size` is positive). -/
+structure CommonEvidence (units : List CompiledUnit) (objs : List UnitObj) (f : Elf.File) (R : RawImage)
+    (w : InputWitness) (g : Gathered) (L : Linked) : Prop where
+  assoc : ∃ order, orderOf w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
+      (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)).map (·.name)) = .ok order ∧
+    g.assoc = associate ((noteOccs w objs).filterMap id)
+      (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)) order
+  contributions : ∀ n ∈ ourCommonNames units, modelCanon L n = witnessCanon g.assoc g.rows n
+  storage : ∀ n ∈ ourCommonNames units, StorageFact f R L units w g n
+  provider : ∀ n ∈ ourCommonNames units, ∀ x, L.resolution n = some (.regular x) → units.length ≤ x.comp →
+    ∃ r, rowOfId g.assoc g.rows x = some r ∧ L.providerDef n = some r.toDef
+  sized : ∀ n ∈ ourCommonNames units, ∀ x, L.resolution n = some (.regular x) → units.length ≤ x.comp →
+    ∃ r, rowOfId g.assoc g.rows x = some r ∧ 0 < r.sym.size
+
+/-- **The dynamic refusals** of section 6 passed for `f` and `L`: `f` is
+not a shared object, no name of ours is in `.dynsym` or named by an
+`R_X86_64_COPY` (`dynProblems`), and no copy relocation's target meets a
+common piece of `L` (`copyIntoProblems`). -/
+structure DynamicFacts (f : Elf.File) (units : List CompiledUnit) (L : Linked) : Prop where
+  notShared : f.isShared = false
+  refusals : dynProblems f (ourCommonNames units) = []
+  copies : copyIntoProblems f L = []
+
+theorem dynProblems_shared {f : Elf.File} {names : List Label} (h : dynProblems f names = []) :
+    f.isShared = false := by
+  unfold dynProblems at h
+  cases hs : f.isShared
+  · rfl
+  · simp [hs] at h
+
+theorem modelCommons_ok {f : Elf.File} {R : RawImage} {units : List CompiledUnit} {contracts : List ForeignFn}
+    {envRet : Label} {w : InputWitness} {g : Gathered} {ps : List Problem} {M : CommonModel}
+    (h : modelCommons f R units contracts envRet w g = .ok (ps, M)) :
+    units.mapM (place f.sections f.definedSymbols) = .ok M.ours ∧ M.commons = g.bases ∧
+      modelLink M.commons M.cs envRet = .ok M.L := by
+  unfold modelCommons at h
+  obtain ⟨ours, ho, h⟩ := bind_ok h
+  replace ho := mapError_ok ho
+  obtain ⟨_, -, h⟩ := bind_ok h
+  dsimp only at h
+  split at h
+  · simp only [pure, bind, Except.pure, Except.bind] at h
+    split at h
+    · rename_i L hL
+      simp only [Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨-, rfl⟩ := h
+      exact ⟨ho, rfl, hL⟩
+    · simp [throw, throwThe, MonadExceptOf.throw, throwThe] at h
+  · simp [throw, throwThe, MonadExceptOf.throw, throwThe, bind, Except.bind] at h
+
+theorem commonStage_ok {f : Elf.File} {R : RawImage} {units : List CompiledUnit} {contracts : List ForeignFn}
+    {envRet : Label} {protos : List ForeignFn} {w : InputWitness} {objs : List UnitObj} {g : Gathered}
+    {M : CommonModel} (h : commonStage f R units contracts envRet protos w objs = .ok (g, M)) :
+    gather f units (Std.HashSet.ofList (contracts.map (·.name) ++ protos.map (·.name))) w objs = .ok g ∧
+      modelCommons f R units contracts envRet w g = .ok ([], M) ∧
+      phase4Problems f R units w g M.L (labelMap M.L) (modelIndex M.L) = [] := by
+  unfold commonStage at h
+  obtain ⟨g', hg, h⟩ := bind_ok h
+  obtain ⟨⟨ps, M'⟩, hm, h⟩ := bind_ok h
+  obtain ⟨hps, h⟩ := need_ok h
+  obtain ⟨h4, h⟩ := need_ok h
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  subst hps
+  exact ⟨hg, hm, h4⟩
+
+theorem canonWitness_nodup {w : InputWitness} (h : occDistinct w = true) :
+    ((canonWitness w).inputs.map (·.occ)).Nodup :=
+  ((List.mergeSort_perm _ _).map _).nodup_iff.mpr (of_decide_eq_true h)
+
+/-- **What an accepted common check establishes** (section 5.7): the
+image parses, `ours` is our units placed on it, the model's link is the
+trusted `Link.linkWith` of the commons and `ours ++ foreign`, with the
+model-stage problems empty (`modelCommons … = .ok ([], M)`); the image
+facts of `checkFile_nil` hold of that link; and, for the witness in
+canonical order (`canonWitness`, a permutation of its inputs), the
+common evidence, the dynamic refusals and the witness's internal
+consistency. -/
+theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List CompiledUnit}
+    {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
+    {protos : List ForeignFn} {w : InputWitness} {objs : List UnitObj}
+    (h : checkFileCommons b listing units contracts envRet start iface protos w objs = []) :
+    ∃ f R ours foreign commons L g M, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧
+      units.mapM (place f.sections f.definedSymbols) = .ok ours ∧
+      Link.linkWith commons (ours ++ foreign) envRet = .ok L ∧
+      gather f units (Std.HashSet.ofList (contracts.map (·.name) ++ protos.map (·.name))) (canonWitness w) objs =
+        .ok g ∧
+      modelCommons f R units contracts envRet (canonWitness w) g = .ok ([], M) ∧
+      M.ours = ours ∧ M.foreign = foreign ∧ M.commons = commons ∧ M.L = L ∧
+      ImageFacts f R L listing start iface protos contracts units ∧
+      CommonEvidence units objs f R (canonWitness w) g L ∧ DynamicFacts f units L ∧
+      WitnessValid units objs (canonWitness w) := by
+  unfold checkFileCommons at h
+  by_cases hd : occDistinct w = true
+  · simp only [hd, Bool.not_true, Bool.false_eq_true, ite_false] at h
+    cases hp : Elf.parse b with
+    | error e => simp [hp, bind, Except.bind] at h
+    | ok f =>
+    cases hr : f.toRawImage with
+    | error e => simp [hp, hr, bind, Except.bind, Except.map] at h
+    | ok R =>
+    simp only [hp, hr, bind, Except.bind, Except.map] at h
+    unfold checkParsed at h
+    split at h
+    · split at h
+      · cases h
+      · rename_i hne; subst h; simp at hne
+    · rename_i g M hst
+      obtain ⟨hg, hm, h4⟩ := commonStage_ok hst
+      obtain ⟨hdyn, hv, hnames, hassoc⟩ := gather_ok (canonWitness_nodup hd) hg
+      obtain ⟨hours, -, hlink⟩ := modelCommons_ok hm
+      have hlink' : Link.linkWith M.commons (M.ours ++ M.foreign) envRet = .ok M.L := by
+        have : M.cs = M.ours ++ M.foreign := by simp [CommonModel.cs, CommonModel.foreign]
+        rw [← this]; exact hlink
+      obtain ⟨hif, hcopy⟩ := postProblems_facts h (linkWith_wf hlink') (fun _ _ _ hr => mem_commonAligns hr)
+      unfold phase4Problems at h4
+      have h4' := List.flatMap_eq_nil_iff.mp h4
+      have hph : ∀ n ∈ ourCommonNames units, modelCanon M.L n = witnessCanon g.assoc g.rows n ∧
+          StorageFact f R M.L units (canonWitness w) g n := fun n hn =>
+        phase4Name_nil (h4' n (hnames ▸ hn))
+      refine ⟨f, R, M.ours, M.foreign, M.commons, M.L, g, M, rfl, hr, hours, hlink', hg, hm, rfl, rfl, rfl, rfl,
+        hif, ⟨hassoc, fun n hn => (hph n hn).1, fun n hn => (hph n hn).2, ?_, ?_⟩,
+        ⟨dynProblems_shared hdyn, hdyn, hcopy⟩, hv⟩
+      · intro n hn x hres hk
+        have := (hph n hn).2
+        unfold StorageFact at this; rw [hres] at this
+        obtain ⟨r, _, _, _, _, _, _, hrow, -, -, -, -, -, -, -, hfor, -⟩ := this
+        exact ⟨r, hrow, (hfor hk).1⟩
+      · intro n hn x hres hk
+        have := (hph n hn).2
+        unfold StorageFact at this; rw [hres] at this
+        obtain ⟨r, _, _, _, _, _, _, hrow, -, -, -, -, -, -, -, hfor, -⟩ := this
+        exact ⟨r, hrow, (hfor hk).2.2⟩
+  · simp [hd] at h
 
 end VerifiedCC.Target.ImageCommons

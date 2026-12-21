@@ -124,6 +124,8 @@ theorem accepted : True := by
   run_tac (expectEq (modelOf.map fun L => (L.resolution "x", L.commonPieces.map fun p => (p.base, p.hi, p.foreign)))
       (some (some (.commonStorage 4 4), [(0x404000, 0x404004, false)])))
   run_tac (expectEq (modelOf.map fun L => commonAligns L (modelIndex L)) (some [("x", 4)]))
+  -- The driver's collection leaves the association to the check.
+  run_tac (expectEq (tags (run { cWit with assoc := [] })) [])
   trivial
 
 /-- Replace the `i`-th element. -/
