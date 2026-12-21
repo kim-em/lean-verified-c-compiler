@@ -52,7 +52,7 @@ namespace TrackerTheorems.Common
 
 open VerifiedCC VerifiedCC.C VerifiedCC.Sem
 
-export TrackerTheorems.Text (Piece Bytes)
+export TrackerTheorems.Text (Piece Word Bytes)
 
 /-! ### The world -/
 
