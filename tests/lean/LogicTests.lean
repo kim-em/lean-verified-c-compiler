@@ -3,6 +3,8 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCLogic
+import TrackerTheorems.Logic.CompoundCall
+import TrackerTheorems.Logic.CallValR
 import LeanCFrontend.Frontend
 
 /-! Tests of `VerifiedCCLogic` (milestone 14, #241): a scalar loop proved
@@ -1868,5 +1870,157 @@ example (hT : L.target = Target.x86_64_linux) {b : BlockId} (hb : a.locals "n" =
   · simp [hv, h4, h7, hs]
 
 end Edges
+
+/-! ### Callees that change the caller's memory (`TrackerTheorems/Logic/CallEff.lean`, `CompoundCall.lean`)
+
+The interface `CalleeSpecR` and its two rules on small forms: `f((unsigned
+long)g(1))` up to the call of `f` (`exec_call1CastR`), and `s += (unsigned
+long)g(1)` for an `unsigned long` local `s` (`exec_cpdCastR`), the
+compound assignment's facts (`CpdV`) built from the cell's, so that a
+change to either rule's premises or to `CpdV` fails here. -/
+
+namespace CallEff
+
+def tUL : QualType := .mk (.int .ulong) {} none
+def tV : QualType := .mk .void {} none
+def gFty : FunType := .mk tInt [tInt] false true
+def fFty : FunType := .mk tV [tUL] false true
+def gArgs : Array Expr := #[lit 1 10]
+/-- `(unsigned long)g(1)`, of designator type `gT` and pointer type `gP`. -/
+def castG (gT gP : QualType) : Expr :=
+  castCE (.global "g" none) gT (pos 1) gP (pos 2) gArgs gFty false tInt .rvalue (pos 3) false tUL .rvalue (pos 4)
+
+variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {I : Mem → Prop} {R : Mem → Mem → Prop}
+  {bf bg : BlockId} {m₀ : Mem} {K : Cont} {stk : List Frame} {w : Int} {fT fP gT gP : QualType}
+
+/-- A callee that keeps the caller's memory meets `CalleeSpecR` for `Keeps`. -/
+example (hs : CalleeSpec L E log a I bg gArgs gFty [.int 1] (.int w)) :
+    CalleeSpecR L E log a I Keeps bg gArgs gFty [.int 1] (.int w) := hs.toR
+
+/-- `f((unsigned long)g(1))`, up to the call of `f`: its argument is `g`'s
+value converted, in a memory `R` relates to the memory of the call. -/
+example [E.PreTrue] (hs : CalleeSpecR L E log a I R bg gArgs gFty [.int 1] (.int w)) (hI : I m₀) (hok : MemOK m₀)
+    (hbf : refBlock ⟨L, a⟩ (.global "f" none) = some bf) (hbg : refBlock ⟨L, a⟩ (.global "g" none) = some bg) :
+    Exec L E log (fun s => ∃ M fpa, R m₀ M ∧ MemOK M ∧ Reads fpa ∧
+        s = .expr (ready1 (.global "f" none) fT (pos 5) fP (pos 6) (castG gT gP) fFty false tV bf
+          (convInt L.target .ulong w) fpa) .discard K a stk M)
+      (.expr (.src (call1E (.global "f" none) fT (pos 5) fP (pos 6) (castG gT gP) fFty false tV .rvalue (pos 7)))
+        .discard K a stk m₀) :=
+  exec_call1CastR notAsm_discard hs hI hok hbf hbg rfl rfl rfl
+
+/-- `s += (unsigned long)g(1)`, `s` an `unsigned long` local of block `b`
+holding 5 and `g` returning 2, a memory `R` relates to the memory of the
+call keeping `s`'s block: `s` ends holding 7, the expression's value. -/
+example [E.PreTrue] (hT : L.target = Target.x86_64_linux) {b : BlockId} (hb : a.locals "s" = some b)
+    (hd : declVol ⟨L, a⟩ (.local "s") = false) (hc : cellVal m₀ b 8 false 8 = some 5)
+    (hs : CalleeSpecR L E log a I R bg gArgs gFty [.int 1] (.int 2)) (hI : I m₀) (hok : MemOK m₀)
+    (hRb : ∀ M, R m₀ M → M.blocks b = m₀.blocks b) (hbg : refBlock ⟨L, a⟩ (.global "g" none) = some bg) :
+    Exec L E log (fun st => ∃ M fp, R m₀ M ∧ MemOK M ∧
+        st = .expr (.val (.int 7) fp) .discard K a stk (storeMem M b 8 7))
+      (.expr (.src (.mk (.compoundAssign .add (.unsigned 64) (.mk (.var (.local "s")) tUL .lvalue (pos 8)) (castG gT gP)
+        tUL .usualArith .assign false) tUL .rvalue (pos 9))) .discard K a stk m₀) := by
+  have hacc : accessOf L.target tUL = some (.int 8 false, 8) := by rw [hT]; rfl
+  have h2 : convInt L.target .ulong 2 = 2 := by rw [hT]; decide
+  have h5 : convInt L.target .ulong 5 = 5 := by rw [hT]; decide
+  have h7 : convInt L.target .ulong 7 = 7 := by rw [hT]; decide
+  have hcpd : CpdV ⟨L, a⟩ m₀ (.mk (.var (.local "s")) tUL .lvalue (pos 8)) .add (.unsigned 64) tUL .usualArith .assign
+      b 8 false 8 5 (convInt L.target .ulong 2) 7 .ulong :=
+    ⟨⟨.local "s", tUL, pos 8, rfl, hb, rfl, hd, hacc, rfl⟩, hc, ⟨rfl, rfl⟩,
+      ⟨.ulong, false, 64, rfl, rfl, by rw [h5, h2]; decide⟩⟩
+  have := exec_cpdCastR (c := .discard) (kk := K) (stk := stk) (ty := tUL) (cat := .rvalue) (loc := pos 9)
+    (fe := false) (lhs := .mk (.var (.local "s")) tUL .lvalue (pos 8)) (rg := .global "g" none) (tg := gT) (lvg := pos 1)
+    (pTg := gP) (lfg := pos 2) (geng := false) (tyg := tInt) (catg := .rvalue) (lg := pos 3) (fe' := false) (tyc := tUL)
+    (catc := .rvalue) (lc := pos 4) notAsm_discard hs hI hok hcpd hRb hbg rfl rfl rfl
+  rwa [h7] at this
+
+end CallEff
+
+/-! ### The rules for `roman`: `I op c`, `*(O + I) = R`, `x = c`, and a
+call changing the caller's memory
+
+Each statement applied as the rules state it, so that a change to a
+rule's premises or conclusion fails here. -/
+
+namespace RomanRules
+
+variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {Q : State → Prop} {K : Cont}
+  {stk : List Frame}
+
+/-- `while (d-- > 0) body`: the test reads `d`'s old value, the store of
+the new one made before the body or the exit. -/
+example {lhs : Expr} {inc : Bool} {kd : ArithKind} {ct : QualType} {b n : Nat} {s : Bool} {al : Nat} {x r : Int}
+    {kl : IntKind} {kc : CmpKind} {o : CmpOp} {fe fe' : Bool} {tyI tyC ty : QualType} {catI catC cat : ValueCat}
+    {locI locC loc : SrcPos} {c : Int} {body : Stmt} (ha : Inc ⟨L, a⟩ m lhs inc kd ct b n s al x r kl)
+    (hk : cmpIsInt kc)
+    (ht : cmpRes o (incVal L.target false kl x r) c ≠ 0 →
+      Exec L E log Q (.stmt body (.loopWhile (.mk (.cmp o kc (.mk (.incDec false inc lhs kd ct fe) tyI catI locI)
+        (.mk (.intConst c) tyC catC locC) fe') ty cat loc) body K) a stk (storeMem m b n (convInt L.target kl r))))
+    (hf : cmpRes o (incVal L.target false kl x r) c = 0 →
+      Exec L E log Q (.stmt .null K a stk (storeMem m b n (convInt L.target kl r)))) :
+    Exec L E log Q (.stmt (.while (.mk (.cmp o kc (.mk (.incDec false inc lhs kd ct fe) tyI catI locI)
+      (.mk (.intConst c) tyC catC locC) fe') ty cat loc) body) K a stk m) :=
+  exec_whileInc ha hk ht hf
+
+/-- `*(O + I) = R;`, `out[len++] = c;`: both stores made. -/
+example {S : IAS} (hS : S.OK L a m)
+    (h : Exec L E log Q (.stmt .null K a stk (setMem (S.mS L.target m) S.bo S.off S.bs))) :
+    Exec L E log Q (.stmt (.expr S.A) K a stk m) :=
+  exec_asgIncStmt hS h
+
+/-- `x = c;`, `c` a condition: the store into a memory the start observes. -/
+example {lhs rhs : Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {b n : Nat} {s : Bool} {al : Nat} {v : Int}
+    (ha : AsgCnd ⟨L, a⟩ m lhs rhs b n s al v)
+    (h : ∀ m', Observed m m' → Exec L E log Q (.stmt .null K a stk (storeMem m' b n v))) :
+    Exec L E log Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) K a stk m) :=
+  exec_assignCStmt ha h
+
+/-- `x = 1 || 0;`, `x` an `int` local in cell `b`: `1` is stored. -/
+example (hT : L.target = Target.x86_64_linux) {b : BlockId} (hb : a.locals "x" = some b)
+    (hd : declVol ⟨L, a⟩ (.local "x") = false) (hc : CellAt m b 4 4)
+    (h : ∀ m', Observed m m' → Exec L E log Q (.stmt .null K a stk (storeMem m' b 4 1))) :
+    Exec L E log Q (.stmt (.expr (.mk (.assign (.mk (.var (.local "x")) tInt .lvalue (pos 1))
+      (.mk (.logOr (lit 1 2) (lit 0 3)) tInt .rvalue (pos 4))) tInt .rvalue (pos 5))) K a stk m) :=
+  exec_assignCStmt (s := true) (al := 4)
+    ⟨⟨.local "x", tInt, pos 1, rfl, by simp [refBlock, hb], rfl, hd, by rw [hT]; rfl⟩, hc, by
+      simp [condVal, pureVal, lit]⟩ h
+
+/-- `x = g(e₁, …, eₙ);`, the callee changing the caller's memory: the
+store into the memory the call returns in, the caller's invariant `P`
+holding there. -/
+example [E.PreTrue] {I P : Mem → Prop} {R : Mem → Mem → Prop} {lhs : Expr} {rg : VarRef} {tg pTg tyg ty : QualType}
+    {lvg lfg lg loc : SrcPos} {es : Array Expr} {ftyg : FunType} {geng : Bool} {catg cat : ValueCat} {bg : BlockId}
+    {b n : Nat} {sg : Bool} {al : Nat} {v : Int} {vs : List Val}
+    (hs : CalleeSpecR L E log a I R bg es ftyg vs (.int v)) (hP₀ : P m)
+    (hPR : ∀ M M₂, P M → MemOK M → R M M₂ → MemOK M₂ → P M₂) (hI : ∀ M, P M → MemOK M → I M) (hok : MemOK m)
+    (hlv : ∀ M, P M → AsgVar ⟨L, a⟩ M lhs b n sg al) (hbg : refBlock ⟨L, a⟩ rg = some bg)
+    (hpv : ∀ M, P M → argVals ⟨L, a⟩ M es.toList = some vs)
+    (h : ∀ M, P M → MemOK M → Exec L E log Q (.stmt .null K a stk (storeMem M b n v))) :
+    Exec L E log Q
+      (.stmt (.expr (.mk (.assign lhs (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg)) ty cat loc)) K a stk m) :=
+  exec_asgCallVRStmt hs hP₀ hPR hI hok hlv hbg hpv h
+
+/-- `x = g(e₁, …, eₙ);` with an invariant after the call: the callee's
+return establishes `P'`, stronger than `P`, and the store is into a
+memory with `P'`. -/
+example [E.PreTrue] {I P P' : Mem → Prop} {R : Mem → Mem → Prop} {lhs : Expr} {rg : VarRef}
+    {tg pTg tyg ty : QualType} {lvg lfg lg loc : SrcPos} {es : Array Expr} {ftyg : FunType} {geng : Bool}
+    {catg cat : ValueCat} {bg : BlockId} {b n : Nat} {sg : Bool} {al : Nat} {v : Int} {vs : List Val}
+    (hs : CalleeSpecR L E log a I R bg es ftyg vs (.int v)) (hP₀ : P m)
+    (hPR : ∀ M M₂, P M → MemOK M → R M M₂ → MemOK M₂ → P' M₂) (hP' : ∀ M, P' M → P M)
+    (hI : ∀ M, P M → MemOK M → I M) (hok : MemOK m)
+    (hlv : ∀ M, P M → AsgVar ⟨L, a⟩ M lhs b n sg al) (hbg : refBlock ⟨L, a⟩ rg = some bg)
+    (hpv : ∀ M, P M → argVals ⟨L, a⟩ M es.toList = some vs)
+    (h : ∀ M, P' M → MemOK M → Exec L E log Q (.stmt .null K a stk (storeMem M b n v))) :
+    Exec L E log Q
+      (.stmt (.expr (.mk (.assign lhs (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg)) ty cat loc)) K a stk m) :=
+  exec_asgCallVRPStmt hs hP₀ hPR hP' hI hok hlv hbg hpv h
+
+/-- An assignment's node does not step while its right operand is
+unevaluated: each rule for the node takes it done. -/
+example {X : Ctx} {l r e : Expr} {ty : QualType} {p : Ptr} {fp : Footprint} {r' : RExpr} {m m' : Mem} :
+    ¬ Red X (.op (.assign l r) ty [.loc p fp, .src e]) m r' m' := fun hred => by
+  simpa [RExpr.done] using red_assign_rdone (fun _ _ h => by cases h) (fun _ _ h => by cases h) hred
+
+end RomanRules
 
 end VerifiedCC.LogicTests
