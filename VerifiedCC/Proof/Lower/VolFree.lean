@@ -517,7 +517,7 @@ theorem inSlice_of_lowers {fl : Bool} {ps : List Program} {us : List Lc.Unit} (h
 
 /-- The structure and union part of `Slice.checkAt fl`. -/
 theorem check_compsAt {fl : Bool} {p : Program} (h : InSliceAt fl p) :
-    (checkComps p (fun s => (defsOf fl p).refs.contains s) fl).rejections.isEmpty = true := by
+    (checkComps p (fun s => (defsOf fl p).refs.toList.contains s) fl).rejections.isEmpty = true := by
   unfold InSliceAt checkAt at h
   simp only [isEmpty_append] at h
   exact h.1.1.2
@@ -528,21 +528,20 @@ theorem global_checkedAt {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : Glo
     (hc : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) :
     (checkGlobal g fl).rejections.isEmpty = true ∧ (compGlobal p.composites p.functions g).rejections.isEmpty = true := by
   obtain ⟨hd, hdc⟩ := check_parts h
-  have hused : (g.status == .declaration) = true → (defsOf fl p).refs.contains g.symbol = true := by
+  have hused : (g.status == .declaration) = true → (defsOf fl p).refs.toList.contains g.symbol = true := by
     intro hdecl
     have hu : g.symbol ∈ C.usedSyms p := by
       simp only [Bool.or_eq_true, List.contains_iff_mem] at hc
       rcases hc with hc | hc
       · simp [bne, hdecl] at hc
       · exact hc
-    exact Array.contains_iff_mem.2 (used_refs h _ hu)
+    exact List.contains_iff_mem.2 (Array.mem_toList_iff.2 (used_refs h _ hu))
   constructor
   · by_cases hdecl : (g.status == .declaration) = true
     · unfold declsOf at hdc
       rw [rej_append, isEmpty_append] at hdc
       have hgs := hdc.1
-      rw [← Array.foldl_toList] at hgs
-      have := (foldl_empty _ (fun g => if g.status == .declaration && (defsOf fl p).refs.contains g.symbol
+      have := (foldl_empty _ (fun g => if g.status == .declaration && (defsOf fl p).refs.toList.contains g.symbol
         then (checkGlobal g fl).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
       have hm : g.symbol ∈ (defsOf fl p).refs := by simpa using hused hdecl
       rw [ite_eq_left_of_eq_true _ _ (eq_true (by simp [hdecl, hm]))] at this
@@ -550,7 +549,6 @@ theorem global_checkedAt {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : Glo
     · unfold defsOf at hd
       rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hd
       have hgs := hd.1.1
-      rw [← Array.foldl_toList] at hgs
       have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal g fl).rejections)
         (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
       simpa [hdecl] using this
@@ -558,10 +556,9 @@ theorem global_checkedAt {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : Glo
     unfold checkComps at hcc
     rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
     have hgs := hcc.1.1
-    rw [← Array.foldl_toList] at hgs
-    have := (foldl_empty _ (fun g => if g.status != .declaration || (defsOf fl p).refs.contains g.symbol
+    have := (foldl_empty _ (fun g => if g.status != .declaration || (defsOf fl p).refs.toList.contains g.symbol
       then (compGlobal p.composites p.functions g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
-    have hc' : (g.status != .declaration || (defsOf fl p).refs.contains g.symbol) = true := by
+    have hc' : (g.status != .declaration || (defsOf fl p).refs.toList.contains g.symbol) = true := by
       by_cases hdecl : (g.status == .declaration) = true
       · have hm : g.symbol ∈ (defsOf fl p).refs := by simpa using hused hdecl
         simp [hm]
@@ -597,7 +594,6 @@ theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : Funct
   unfold checkComps at hcc
   rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
   have hfs := hcc.1.2
-  rw [← Array.foldl_toList] at hfs
   have hcomp := (foldl_empty _ (fun f => (compFunction P.composites P.functions f fl).rejections)
     (fun acc f => rej_append _ _) _ _ hfs).2 d hd
   unfold compFunction at hcomp

@@ -105,7 +105,8 @@ def checkAtArr (floats : Bool) (p : Program) : Array Rejection :=
     (p.functions ++ p.sharedFunctions).foldl (fun acc f => acc ++ checkNoreturn p f) ok
   let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
-    (checkCompsArr p used floats).rejections ++ (strs ++ (checkD72Arr p used).rejections)
+    (checkCompsArr p used floats).rejections ++ (strs ++ (checkD72Arr p used).rejections) ++
+    (checkIncomplete p).rejections
 
 /-- `Slice.prune` over the arrays. -/
 def pruneArr (sys : String → Bool) (p : Program) : Program :=
@@ -152,6 +153,7 @@ theorem checkComps_eq (p : Program) (used : String → Bool) (floats : Bool) :
 theorem checkAt_eq (floats : Bool) (p : Program) : checkAtArr floats p = checkAt floats p := by
   simp only [checkAt, checkAtArr, checkComps_eq, checkD72_eq, fenvPragmas_eq,
     Array.foldl_toList, Array.contains_toList]
+  rw [← Array.toList_append, Array.foldl_toList]
 
 /-- **The intake is the one over the arrays.** -/
 theorem intake_eq (sys : String → Bool) (p : Program) :
