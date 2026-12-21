@@ -127,8 +127,8 @@ roots = ["FrozenTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests
 # the `input_dir` does. A file a test needs and opens or treats by its
 # name (by its exact path: SliceCorpusTests's `profileOnly`) is an
 # `input_file`, whose build fails when it is renamed away; an optional
-# file read by name if present is an `input_dir` filtered on that name
-# (frozen-kernel-binding). The inputs are assumed not to change while
+# file read by its path if present is an `input_dir` filtered on that
+# path (frozen-kernel-binding). The inputs are assumed not to change while
 # Lake builds.
 
 [[input_dir]]
@@ -236,14 +236,14 @@ name = "frozen-kernel"
 path = "tests/lean/frozen-kernel"
 
 # The optional binding file, which `include_c` reads if it is present
-# (`m.local.json`, beside the manifest): the files of that name, none
-# while it is absent, so that a file renamed to it, its bytes kept,
+# (`m.local.json`, beside the manifest): the file at that path, none
+# while it is absent, so that a file moved there, its bytes kept,
 # changes the trace too. (An empty directory of that name, which
 # `include_c` refuses, has no files and is not seen.)
 [[input_dir]]
 name = "frozen-kernel-binding"
 path = "tests/lean/frozen-kernel"
-filter.fileName = ["m.local.json"]
+filter.path.endsWith = "tests/lean/frozen-kernel/m.local.json"
 
 [[input_file]]
 name = "frozen-kernel-m-json"
@@ -276,10 +276,11 @@ name = "IntakeFixtureTests"
 roots = ["VerifiedCC.IR.Lc.SliceCorpusTests"]
 needs = ["intake-accept", "intake-reject", "intake-reject-atomic-lock-free", "intake-reject-atomic-struct"]
 
-# `checkPipeline`, `checkAccept`: tests/intake/accept/**/*.c.
+# `checkPipeline`, `checkAccept`, `PosCorpusTests.checkCorpus`:
+# tests/intake/accept/**/*.c.
 [[lean_lib]]
 name = "AcceptFixtureTests"
-roots = ["VerifiedCC.Compile.PipelineTests", "VerifiedCC.Proof.Progress.ScopeTests"]
+roots = ["VerifiedCC.Compile.PipelineTests", "VerifiedCC.Proof.Progress.ScopeTests", "VerifiedCC.Compile.PosCorpusTests"]
 needs = ["intake-accept"]
 
 # `rwMainLink`: tests/link-image/rw-main.c.

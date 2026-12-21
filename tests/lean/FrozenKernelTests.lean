@@ -25,12 +25,13 @@ which elaborates as `include_c` does, then copying `OUT.record.json` to
 
 The fixture is an input of this module's library (lakefile.toml,
 `FrozenKernelFixtureTests`; issue #1109): the six files `include_c`
-reads, by name; the optional binding `m.local.json`, if present; and the
-bytes of every file of the directory. A change to their bytes, a file
-added, or one renamed to the binding's name, gives the module another
-trace. `fixtureDigests` lists their SHA-256 digests too, and
-tests/driver/frozen-kernel.sh checks the digests and the record against
-a new elaboration: a changed fixture file fails that check until this
+reads, at their paths; the optional binding `frozen-kernel/m.local.json`,
+if a file is at that path; and the bytes of every file of the directory.
+A change to their bytes, a file added, or one moved to the binding's
+path gives the module another trace. Separately, `fixtureDigests` lists
+the six committed files' SHA-256 digests, and tests/driver/frozen-kernel.sh
+checks the directory's files against that list and the record against a
+new elaboration: a changed fixture file fails that check until this
 module changes too. -/
 
 namespace FrozenKernelTests

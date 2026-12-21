@@ -11,7 +11,8 @@
    by tests/lean/IntakeTests.lean on a separate source string, a copy of
    this file's code kept in step by hand, elaborated without the profile:
    exactly one generated call, and exactly that slice.atomic diagnostic. (VerifiedCC/IR/Lc/SliceCorpusTests.lean, checkSlice, asks only
-   that this file's unprofiled tree be refused somehow.)
+   that this file be refused somehow: a frontend error, or the
+   lowering's rejection of its unprofiled tree.)
    expect: profile.atomics (frontend) */
 int x;
 int f(int order) { return __atomic_load_n(&x, order); }
