@@ -221,6 +221,7 @@ decreasing_by unfold shrinkMax at *; omega
 def prologueCfi (c : FCtx) (params : List (Bits × Mx.VReg)) (fl : List Bool) : List (Item X86Asm.x86_64) :=
   growCfi 8 (c.fr.size - 8) ++
   c.fr.saves.flatMap (fun (r, o) => krItems (stRsp (c.fr.rspOff o) r) ++ [.cfi (.offset (dwarfReg r) (-(o : Int)))]) ++
+  krItems (vaSpill c) ++
   krItems ((paramSrcs params fl).flatMap (paramMove c)) ++
   krItems ((stackParams params fl).zipIdx.flatMap fun ((w, v), j) => stackParamMove c w v (c.fr.size + 8 * j))
 

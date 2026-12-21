@@ -253,6 +253,7 @@ theorem emitSim_pfault {E : ECtx} (hP : Placed E) (hGB : GuardBig E) :
         (sized (grow ((Frame.ofFunc f (E.al f)).size - 8)) ++
           sized ((sctxOf (E.opts u) (E.fns u) fi f (E.al f)).fr.saves.flatMap
               (fun (r, o) => stRsp ((sctxOf (E.opts u) (E.fns u) fi f (E.al f)).fr.rspOff o) r) ++
+            vaSpill (sctxOf (E.opts u) (E.fns u) fi f (E.al f)).toFCtx ++
             (paramSrcs f.params f.pflt).flatMap (paramMove (sctxOf (E.opts u) (E.fns u) fi f (E.al f)).toFCtx) ++
             (stackParams f.params f.pflt).zipIdx.flatMap (fun ((w, v), j) =>
               stackParamMove (sctxOf (E.opts u) (E.fns u) fi f (E.al f)).toFCtx w v

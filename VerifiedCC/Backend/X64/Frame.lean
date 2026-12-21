@@ -438,9 +438,29 @@ sixth (an SSE parameter is always in a register, at most eight,
 def stackParams (params : List (Bits × Mx.VReg)) (fl : List Bool) : List (Bits × Mx.VReg) :=
   (intParams params fl).drop argRegs.length
 
+/-- `[rsp + n] := x` (all 128 bits, `movaps`: `rsp + n` must be 16-byte
+aligned). A large `n` goes through `r11`, as `stRsp`. -/
+def stRspX (n : Nat) (x : RegMm) : Code :=
+  if fits32 n then [isse (.movaps (.mem (atReg .rsp n)) (.avx (.xmm x)))]
+  else ldImm storeScratch (BitVec.ofNat 64 n) ++
+        [isse (.movaps (.mem (atRegIdx .rsp storeScratch)) (.avx (.xmm x)))]
+
+/-- A variadic function's register save area spill (varargs-defs 1a-ii,
+psABI §3.5.7): the six INTEGER argument registers to its first 48 bytes,
+then `%xmm0`-`%xmm7`, 16 bytes each (`movaps`; the area is 16-byte
+aligned, `vaEnd`), whatever the caller passed in them (`%al` is not
+read). Nothing for any other function. -/
+def vaSpill (c : FCtx) : Code :=
+  match c.fr.va with
+  | none => []
+  | some r =>
+    (argRegs.zipIdx.flatMap fun (R, i) => stRsp (c.fr.rspOff r + 8 * i) R) ++
+    (xmmRegs.zipIdx.flatMap fun (x, j) => stRspX (c.fr.rspOff r + 48 + 16 * j) x)
+
 /-- The prologue: grow the frame, save the callee-saved registers the
 assignment uses, move the parameters (of the classes `fl`) into their
-homes: first those in registers (`paramSrcs`), then each INTEGER one
+homes (a variadic function first spills its argument registers to its
+register save area, `vaSpill`): first those in registers (`paramSrcs`), then each INTEGER one
 past the sixth from its eightbyte on the stack (psABI §3.2.3), which the
 call left at `[rsp + 8 + 8 j]` on entry, `[rsp + size + 8 j]` once the
 frame is grown, `j` counting the INTEGER stack parameters only
@@ -454,7 +474,7 @@ before the first stack one is read; no vector register is written after
 the SSE ones are read. -/
 def prologue (c : FCtx) (params : List (Bits × Mx.VReg)) (fl : List Bool) : Code :=
   grow (c.fr.size - 8) ++
-  c.fr.saves.flatMap (fun (r, o) => stRsp (c.fr.rspOff o) r) ++
+  c.fr.saves.flatMap (fun (r, o) => stRsp (c.fr.rspOff o) r) ++ vaSpill c ++
   (paramSrcs params fl).flatMap (paramMove c) ++
   (stackParams params fl).zipIdx.flatMap fun ((w, v), j) => stackParamMove c w v (c.fr.size + 8 * j)
 

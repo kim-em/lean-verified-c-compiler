@@ -109,7 +109,7 @@ decreasing_by unfold guardSize at *; omega
 
 theorem prologue_eq (c : FCtx) (params : List (Bits × Mx.VReg)) (fl : List Bool) :
     prologue c params fl = grow (c.fr.size - 8) ++ c.fr.saves.flatMap (fun (r, o) => stRsp (c.fr.rspOff o) r) ++
-      (paramSrcs params fl).flatMap (paramMove c) ++
+      vaSpill c ++ (paramSrcs params fl).flatMap (paramMove c) ++
       (stackParams params fl).zipIdx.flatMap (fun q => stackParamMove c q.1.1 q.1.2 (c.fr.size + 8 * q.2)) := rfl
 
 /-- `rax :=` the 64 bits of a parameter's register (`srcMove`; `movq`

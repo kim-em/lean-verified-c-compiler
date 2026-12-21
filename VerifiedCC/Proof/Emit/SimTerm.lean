@@ -281,6 +281,11 @@ theorem allI_flatMap {α : Type} {l : List α} {f : α → Code} (h : ∀ x ∈ 
   obtain ⟨x, hx, hd⟩ := List.mem_flatMap.mp hd
   exact h x hx d hd
 
+theorem allI_vaSpill (c : FCtx) : AllI (vaSpill c) := by
+  unfold vaSpill; split
+  · exact AllI.nil
+  · exact (allI_flatMap fun _ _ => allI_stRsp _ _).append (allI_flatMap fun _ _ => allI_stRspX _ _)
+
 theorem allI_argExt (a : Mx.Arg) (R : Reg64) : AllI (argExt a R) := by
   unfold argExt; split <;> first | exact AllI.nil | exact AllI.one _ | exact allI_zext _ _
 

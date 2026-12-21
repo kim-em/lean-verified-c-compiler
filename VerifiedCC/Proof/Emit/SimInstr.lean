@@ -588,6 +588,10 @@ theorem allI_stRsp (n : Nat) (R : Reg64) : AllI (stRsp n R) := by
   unfold stRsp; split
   · exact AllI.one _
   · exact (allI_ldImm _ _).append (AllI.one _)
+theorem allI_stRspX (n : Nat) (x : RegMm) : AllI (stRspX n x) := by
+  unfold stRspX; split
+  · exact AllI.sse _
+  · exact (allI_ldImm _ _).append (AllI.sse _)
 theorem allI_leaRsp (R : Reg64) (n : Nat) : AllI (leaRsp R n) := by
   unfold leaRsp; split
   · exact AllI.one _
