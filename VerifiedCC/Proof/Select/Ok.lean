@@ -360,14 +360,18 @@ def isTempArg : AExpr → Bool
 /-- The scale of a `ptrDiff` is positive and below `2 ^ 63` (element
 sizes). Milestone 9's dynamic pointer arithmetic (`ptrAddDyn`,
 `ptrDiffDyn`), whose stride is a run-time value, is refused here until
-milestone 9's PR 5 selects it (interim). -/
+milestone 9's PR 5 selects it (interim); so are the atomic operations,
+until docs/design/ATOMICS.md's PR A4 selects them (interim). -/
 def scaleOkB : IR.Instr → Bool
   | .ptrDiff _ _ _ scale => decide (0 < scale) && decide (scale < 2 ^ 63)
-  | .ptrAddDyn .. | .ptrDiffDyn .. => false
+  | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => false
   | _ => true
 
 theorem isDyn_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isDyn = false := by
   cases i <;> simp_all [scaleOkB, IR.Instr.isDyn]
+
+theorem isAtomic_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isAtomic = false := by
+  cases i <;> simp_all [scaleOkB, IR.Instr.isAtomic]
 
 /-- What selection's correctness needs of an instruction: `ptrDiff`'s
 scale is in range, and a call agrees with its signature (`Instr.sigOk`:

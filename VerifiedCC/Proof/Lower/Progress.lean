@@ -80,7 +80,7 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
     obtain ⟨⟨bs, k'⟩, he⟩ := Option.isSome_iff_exists.1 h
     exact ⟨_, _, .exit he⟩
   | scope ss b =>
-    by_cases h : ∃ σ' m' bs, AllocSlots a.fn.slots a.slots m ss σ' m' bs
+    by_cases h : ∃ σ' m' bs, AllocSlots a.fn.slots (a.fn.tables.declTy a.unit) a.slots m ss σ' m' bs
     · obtain ⟨σ', m', bs, h⟩ := h; exact ⟨_, _, .scope h⟩
     · exact ⟨_, _, .scopeUB (hc (.scope ss b) (kflat K).1 rfl) h⟩
   | ret v =>

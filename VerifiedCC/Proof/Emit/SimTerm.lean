@@ -455,7 +455,7 @@ theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineS
     (fun d hd => ⟨d, hd, rfl⟩)
   rw [← hXdef] at hX
   rw [hX] at hw
-  refine Or.inr (ev_of_seqJump (fun h => ECtx.quiet h) hP.good c0 hi0 rest ⟨jmpR .r11, dirSize (jmpR .r11)⟩ rfl j s hplj hrunj
+  refine Or.inr (ev_of_seqJump (fun h => ECtx.quiet hP.quietVol h) hP.good c0 hi0 rest ⟨jmpR .r11, dirSize (jmpR .r11)⟩ rfl j s hplj hrunj
     (by rw [hpc]; rfl) hw ?_)
   rintro t ⟨d, hd, rfl⟩
   refine ⟨_, hstep, ?_⟩
@@ -608,7 +608,7 @@ theorem simAt_trap_body {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
   cases hst with
   | exec _ _ _ ho => cases hout _ ho.out
   | guard _ _ _ ho hg => cases hout _ ho.out; simp [GuardFault] at hg
-  | trap => exact .inl ⟨[], _, ECtx.quiet (memLabel_quiet ..), hsrc, trivial⟩
+  | trap => exact .inl ⟨[], _, ECtx.quiet hP.quietVol (memLabel_quiet ..), hsrc, trivial⟩
   | hwFault _ _ _ ho _ hne => cases hout _ ho.out; exact absurd rfl hne
   | unimpl _ _ _ ho => cases hout _ ho.out
   | callOut h1 => exact absurd hours h1
@@ -643,7 +643,7 @@ theorem emitSim_br {E : ECtx} (hP : Placed E)
   intro s ctl h a w c x y e₁ e₂ stk m hm
   cases hr : Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m w y with
   | ok v => exact hok s ctl h a w c x y e₁ e₂ stk m v hm hr
-  | wrong => exact simAt_br_wrong (by rw [hP.ord]; exact hr)
+  | wrong => exact simAt_br_wrong (readOp_ord_wrong hr)
   | stuck => exact absurd hr (hnst s ctl h a w c x y e₁ e₂ stk m hm)
 
 end VerifiedCC.Proof.Emit

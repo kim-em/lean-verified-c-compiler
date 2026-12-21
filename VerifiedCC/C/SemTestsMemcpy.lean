@@ -90,10 +90,18 @@ def mcR (d s : Ptr) (n : Int) (fd : Footprint := []) (fs : Footprint := []) (nod
 indeterminate byte, then integers. -/
 def srcBytes (j : Nat) : AByte := if j < 8 then .frag (.blk 2 0) j else if j = 8 then .undef else .int 7
 
-/-- A live object of 16 bytes holding `bytes`, writable or not. -/
-def obj16 (bytes : Nat → AByte) (w : Bool := true) (vol : List (Nat × Nat) := []) : Block :=
+/-- `unsigned char[16]`, `const` unless `w`, `volatile` if `v`: the type
+of a 16-byte buffer below. -/
+def buf16 (w v : Bool) : DeclTy :=
+  fixTy (fxArr (fxQ .uchar { const := !w, volatile := v }) 16)
+
+/-- A live object of 16 bytes holding `bytes`, writable or not, with the
+volatile bytes `vol`, of declared type `ty` (by default the buffer
+`buf16` whose qualifiers match). -/
+def obj16 (bytes : Nat → AByte) (w : Bool := true) (vol : List (Nat × Nat) := [])
+    (ty : DeclTy := buf16 w (vol == [(0, 16)])) : Block :=
   { size := 16, align := 8, contents := bytes, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object w, volatile := vol }
+    died := none, kind := .object w, volatile := vol, owner := .unit, ty }
 
 /-- Block 0 the source, block 1 the destination (zeros), block 2 the
 object the copied pointer points to (writable when `upW`). -/
@@ -731,7 +739,7 @@ theorem memcpy_zero_pick_step (E : EnvSpec) (log : List Event) (c : ExprCont) (k
 function `f`). -/
 def mcFn : Mem :=
   { mcMem with
-    blocks := fun b => if b = 3 then some { obj16 (fun _ => .undef) with size := 1, kind := .function none "f" }
+    blocks := fun b => if b = 3 then some { obj16 (fun _ => .undef) with size := 1, kind := .function none "f", ty := .untyped }
       else mcMem.blocks b,
     next := 4 }
 
@@ -1162,10 +1170,20 @@ theorem memcpy_volatile_zero_amb :
     | volCopy hn => simp at hn
     | picked _ hr => obtain ⟨_, _, _, _, ht, -⟩ := hr; cases ht
 
+/-- `struct { unsigned char a[4]; volatile unsigned char b[12]; }`, entry
+0 of its table: a volatile member after an ordinary one. -/
+def partComp : Composite :=
+  { tag := none, isUnion := false,
+    members := #[{ name := some "a", type := fxArr (fxQ .uchar) 4, offset := 0, align := 1 },
+      { name := some "b", type := fxArr (fxQ .uchar { volatile := true }) 12, offset := 4, align := 1 }],
+    size := 16, align := 1, complete := true, hasFlexibleArray := false, packed := false }
+def partTy : DeclTy :=
+  .declared { target := .x86_64_linux, unit := 0, comps := #[partComp], enums := #[], type := .mk (.composite 0) {} none }
+
 /-- `mcMem` with bytes 4 to 16 of the source volatile (an object with a
 volatile member after an ordinary one). -/
 def mcPartMem : Mem :=
-  { mcMem with blocks := fun b => if b = 0 then some (obj16 srcBytes true [(4, 16)]) else (mcMem).blocks b }
+  { mcMem with blocks := fun b => if b = 0 then some (obj16 srcBytes true [(4, 16)] partTy) else (mcMem).blocks b }
 
 /-- **A copy of the ordinary bytes only is not `RedUB.volCopy`**: 4 bytes
 from offset 0 of the source, none volatile, to the plain destination. -/
