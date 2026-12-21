@@ -118,7 +118,7 @@ def gv (n : String) (l : Linkage) (st : DefStatus) (tl : Bool) (init : Option Gl
 def init3 : GlobalInit := { typed := .scalar (ex (.intConst 3)), flat := #[.int 4 3] }
 
 /-- The value of the global `x`: the lvalue conversion of its designator. -/
-def readG (x : String) : Ast.Expr := ex (.conv .lvalue (ex (.var (.global x))) false false)
+def readG (x : String) : Ast.Expr := ex (.conv .lvalue (ex (.var (.global x))) false false [])
 
 /-- A function `n` returning the value of the global `x`. -/
 def useFd (n x : String) : FunctionDecl :=
@@ -273,7 +273,7 @@ def boolTy : QualType := .mk (.int .bool) {} none
 
 def bRefT : GlobalVar :=
   { gv "b" .external .definition false
-      (some { typed := .scalar (.mk (.conv .toBool (ex (.addrOf (ex (.var (.global "t"))))) false false)
+      (some { typed := .scalar (.mk (.conv .toBool (ex (.addrOf (ex (.var (.global "t"))))) false false [])
                 boolTy .rvalue default),
               flat := #[.int 1 1] })
     with type := boolTy, align := 1 }
@@ -318,7 +318,7 @@ theorem LB_wf_but_noRef
 
 /-- `(_Bool)&t`, a scalar that names the thread-local `t`. -/
 def tRefE : StaticInit :=
-  .scalar (.mk (.conv .toBool (ex (.addrOf (ex (.var (.global "t"))))) false false) boolTy .rvalue default)
+  .scalar (.mk (.conv .toBool (ex (.addrOf (ex (.var (.global "t"))))) false false []) boolTy .rvalue default)
 
 /-- `struct { _Bool a, b; }` (composite 0) and `union { _Bool c; }`
 (composite 1). -/
@@ -1105,7 +1105,7 @@ theorem env_startup_tls_addr_int :
 /-- **A read of `x` sees the main thread's instance**: the lvalue
 conversion of `x`, designating block 0, reads 3. -/
 theorem tls_read_main_instance (a : Act) :
-    Red ⟨LT, a⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) mX
+    Red ⟨LT, a⟩ (.op (.conv .lvalue xVar false false []) intTy [.loc (.blk 0 0) []]) mX
       (.val (.int 3) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mX := by
   refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
     (.other (by simp) (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_)) (by simp [WriteClash])
@@ -1216,7 +1216,7 @@ still gives `3`. -/
 theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option AbiVal) (sn : Snapshot)
     (m : Mem) (h : Step LT E log (.ret (.int 0) (.endBlock [1] .stop) a [] mXL) (some (.retOut r sn)) (.wait [] m)) :
     m.blocks 0 = some xBlk ∧ (∃ blk, m.blocks 1 = some blk ∧ blk.alive = false) ∧
-      Red ⟨LT, a'⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) m
+      Red ⟨LT, a'⟩ (.op (.conv .lvalue xVar false false []) intTy [.loc (.blk 0 0) []]) m
         (.val (.int 3) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) m := by
   have hfree : mXL.freeAll [1] = mXL.free 1 locBlk := rfl
   have hm : m = (mXL.free 1 locBlk).recordRet := by
@@ -1278,7 +1278,7 @@ def assign7 : Ast.Expr := ex (.assign xVar (ex (.intConst 7)))
 
 /-- A function designator, decayed to a pointer (6.3.2.1p4). -/
 def fnPtr (n : String) (ft : FunType) : Ast.Expr :=
-  .mk (.conv .functionDecay (.mk (.var (.global n)) (.mk (.function ft) {} none) .lvalue default) false false)
+  .mk (.conv .functionDecay (.mk (.var (.global n)) (.mk (.function ft) {} none) .lvalue default) false false [])
     (.mk (.pointer (.mk (.function ft) {} none)) {} none) .rvalue default
 
 def atexitCall : Ast.Expr :=
@@ -1400,7 +1400,7 @@ theorem atexit_reads_main_tls :
           (some (.callIn 64 [] [] 0 0))
           (.run (.stmt hBody.body (.endBlock [] .stop) a' (recordEv [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0)) mH7)
             (logH ++ [.extCall "exit" [.mk 32 0] 0] ++ [.callIn 64 [] [] 0 0])) ∧
-        Red ⟨LH, a'⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) mH7
+        Red ⟨LH, a'⟩ (.op (.conv .lvalue xVar false false []) intTy [.loc (.blk 0 0) []]) mH7
           (.val (.int 7) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mH7) ∧
       ¬ ContractOK LH exitE [.extCall "exit" [.mk 32 0] 0] mH7 [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) ∧
       ¬ ContractOK LH exitE [.extCall "atexit" [.mk 64 64] 0, .extRet (some (.mk 32 1)) [], .extCall "exit" [.mk 32 0] 0]
@@ -1884,7 +1884,7 @@ theorem threadStart_exit :
 /-- The read of `x` through a pointer to block `b` (its lvalue
 conversion, the designator evaluated to `.blk b 0`). -/
 def readAt (b : BlockId) : RExpr :=
-  .op (.conv .lvalue (ex (.var (.global "x"))) false false) intTy [.loc (.blk b 0) []]
+  .op (.conv .lvalue (ex (.var (.global "x"))) false false []) intTy [.loc (.blk b 0) []]
 
 theorem mV2_block4 :
     (mV2.blocks 4).map (fun b => (Mem.getBytes b 0 4, b.align, b.size, b.alive, b.kind)) =

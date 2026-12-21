@@ -244,31 +244,38 @@ C source, one trusts:
   conventions (the open semantics' assumptions).
 
 **Known frontend defects.** The frontend's elaboration is trusted
-(above), and these are its known miscompiles of defined programs at the
-pinned lean-c-frontend (docs/TOOLCHAIN.md): units whose elaborated
-program behaves differently from the source. The theorems still hold of
-the elaborated program; what fails is applying them to the source text.
-Each is refused by the driver (`Driver/FrontendDefect.lean`, ledger 173
-F) with a scan of the preprocessed unit's tokens, system headers
-included, more broadly than the defect, until the fix that lifts it is
-pinned. The scan reads source text, so a frozen unit (docs/LVCC-COMPILE.md,
+(above). Its known miscompiles of defined programs at the pinned
+lean-c-frontend (docs/TOOLCHAIN.md), units whose elaborated program
+behaves differently from the source, are those GNU folds the driver
+refuses on the source path for agreement with GCC (#980 and #997,
+above); there are no others. The theorems would still hold of the
+elaborated program; what would fail is applying them to the source
+text. A new one is refused by the driver with a scan of the preprocessed
+unit's tokens until the fix that lifts it is pinned (ledger 173 F); such
+a scan reads source text, so a frozen unit (docs/LVCC-COMPILE.md,
 *Frozen units*), whose intake runs no check that needs tokens
-(`Driver/FrozenIntake.lean`), is not covered: that its program is the
-source's is the inputs' account.
-
-| Issue | Defect | Refusal that guards it | Fix that lifts the refusal |
-|---|---|---|---|
-| #899 (lean-c-frontend#462) | GNU `__alignof__` of an indirection through a pointer cast of a cast pointer offset gives the cast type's alignment, not GCC's (`__alignof__(*(char *)(long *)((char *)p + 8))` with `long *p` is 1, GCC 8; also with `- 8`, `&((char *)p)[8]`, a subscript and a `short *` outer cast) | `driver.alignof-expr`: a GNU `__alignof__` or `__alignof` of an expression whose operand has a cast, a compound literal or another parenthesised type name, a parenthesised group followed by a token that can begin an operand (a cast to a name the scan does not take as a type), a `?`, an assignment operator or a call. Plain names, members, subscripts and `*&a` are admitted. Earlier hooks catch the forms of `driver.alignof-comma` and #980's codes first | lean-c-frontend#462, not yet pinned |
+(`Driver/FrozenIntake.lean`), is not covered by it.
 
 The earlier miscompiles of #837, #829 and #844 (items 1 to 4, v1, v2,
 v4, v11 and v12) are fixed in the frontend pinned by #887, and #899's
 first form (`__alignof__` of an object declared with another alignment,
 `__alignof__(a)` and `__alignof__(*&a)`, #844's v10) by
 lean-c-frontend#356 at the pin of #978, `a467f1b8`
-(tests/intake/accept/alignof-expr-aligned.c); they need no
+(tests/intake/accept/alignof-expr-aligned.c). #899's second form
+(lean-c-frontend#462: GNU `__alignof__` of an indirection through a
+pointer cast of a cast pointer offset gave the cast type's alignment,
+`__alignof__(*(char *)(long *)((char *)p + 8))` with `long *p` 1, GCC 8;
+also with `- 8`, `&((char *)p)[8]`, a subscript and a `short *` outer
+cast), which the driver refused with every expression operand that may
+convert a pointer (`driver.alignof-expr`), is fixed by
+lean-c-frontend#481 at the current pin, which gives GCC 14's value or
+refuses the operand (`unsupported.alignof-expr`;
+tests/intake/accept/alignof-cast-offset.c and alignof-cast.c,
+tests/lean/DriverTests.lean `alignof_cast_gcc`). They need no
 refusal: their reproducers give GCC's values, or are refused by the
 slice (#829's volatile compound literals now reach it, `slice.type`).
-This was checked against GCC 11 on 21 Dec, and again at the pin of #978.
+This was checked against GCC 11 on 21 Dec, again at the pin of #978,
+and against GCC 11 and 14 at the current pin.
 The other differences these issues record are not miscompiles: #829's
 override of a non-volatile literal's member keeps a value C17 allows
 (DR 413), and #844's item 5 (a GNU enumerator wider than `int`) follows

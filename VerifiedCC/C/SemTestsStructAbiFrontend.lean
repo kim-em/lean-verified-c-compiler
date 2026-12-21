@@ -81,10 +81,10 @@ def compOf (p : Ast.Program) (tag : String) : Option (Nat × Composite) :=
 def echoShape (i : Nat) (b : FunctionBody) : Bool :=
   b.params.size == 1 && match b.body with
   | .block _ ss => match ss.toList with
-    | [.ret (some (.mk (.conv .lvalue (.mk (.var (.local "p")) pt .lvalue _) _ _) rt .rvalue _))] =>
+    | [.ret (some (.mk (.conv .lvalue (.mk (.var (.local "p")) pt .lvalue _) _ _ _) rt .rvalue _))] =>
       isComp i pt && isComp i rt
     | _ => false
-  | .ret (some (.mk (.conv .lvalue (.mk (.var (.local "p")) pt .lvalue _) _ _) rt .rvalue _)) =>
+  | .ret (some (.mk (.conv .lvalue (.mk (.var (.local "p")) pt .lvalue _) _ _ _) rt .rvalue _)) =>
     isComp i pt && isComp i rt
   | _ => false
 
@@ -92,7 +92,7 @@ def echoShape (i : Nat) (b : FunctionBody) : Bool :=
 structure type `i`, so that it is evaluated whole (`Red.loadAgg`) before
 the call takes it (`valsOf`). -/
 def argShapeOf (i : Nat) (a : Ast.Expr) : Bool := match a with
-  | .mk (.conv .lvalue (.mk (.var (.local "t")) lt .lvalue _) _ _) at' .rvalue _ => isComp i lt && isComp i at'
+  | .mk (.conv .lvalue (.mk (.var (.local "t")) lt .lvalue _) _ _ _) at' .rvalue _ => isComp i lt && isComp i at'
   | _ => false
 
 /-- One step of `t`'s initialiser as the subobject path of a store

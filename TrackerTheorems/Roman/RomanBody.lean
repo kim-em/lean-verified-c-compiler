@@ -93,7 +93,7 @@ theorem rmBody_params : ∃ p₁ p₂, rmBody.params.toList = [p₁, p₂] ∧ I
 abbrev lvL (x : String) (l : SrcPos) : Expr := .mk (.var (.local x)) tInt .lvalue l
 
 /-- The rvalue of the `int` local `x`. -/
-abbrev rdL (x : String) (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvL x l₁) false false) tInt .rvalue l₂
+abbrev rdL (x : String) (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvL x l₁) false false []) tInt .rvalue l₂
 
 /-- The `int` constant `v`. -/
 abbrev cK (v : Int) (l : SrcPos) : Expr := .mk (.intConst v) tInt .rvalue l
@@ -105,7 +105,7 @@ abbrev placeK (k : Int) (l : List SrcPos) : Expr :=
 /-- `letters[i]`, read: `*(letters + i)`, converted to `char`. -/
 abbrev letE (i : Expr) (l : List SrcPos) : Expr :=
   .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global "letters" none)) tLetters
-    .lvalue l[0]!) false false) tPCC .rvalue l[1]!) i 1 false) tPCC .rvalue l[2]!) true) tCC .lvalue l[3]!) false false)
+    .lvalue l[0]!) false false []) tPCC .rvalue l[1]!) i 1 false) tPCC .rvalue l[2]!) true) tCC .lvalue l[3]!) false false [])
     tChar .rvalue l[4]!
 
 /-- `len++`. -/
@@ -114,7 +114,7 @@ abbrev lenInc (l : List SrcPos) : Expr :=
 
 /-- `out[len++]`: `*(out + len++)`, an lvalue. -/
 abbrev outE (l : List SrcPos) : Expr :=
-  .mk (.deref (.mk (.ptrAdd (.mk (.conv .lvalue (.mk (.var (.local "out")) tPC .lvalue l[0]!) false false) tPC .rvalue
+  .mk (.deref (.mk (.ptrAdd (.mk (.conv .lvalue (.mk (.var (.local "out")) tPC .lvalue l[0]!) false false []) tPC .rvalue
     l[1]!) (lenInc [l[2]!, l[3]!]) 1 false) tPC .rvalue l[4]!) true) tChar .lvalue l[5]!
 
 /-- `out[len++] = letters[i];`. -/

@@ -37,9 +37,9 @@ theorem mainDecl_body : mainDecl.body = some mainBody := by rfl
 abbrev tVoid : QualType := .mk .void {} none
 
 /-- The rvalue of the parameter `v`. -/
-abbrev lvV (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (.mk (.var (.local "v")) tULL .lvalue l₁) false false) tULL .rvalue l₂
+abbrev lvV (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (.mk (.var (.local "v")) tULL .lvalue l₁) false false []) tULL .rvalue l₂
 /-- `10`, converted to `unsigned long long`. -/
-abbrev c10 (l₁ l₂ : SrcPos) : Expr := .mk (.conv .usualArith (.mk (.intConst 10) tInt .rvalue l₁) false false) tULL .rvalue l₂
+abbrev c10 (l₁ l₂ : SrcPos) : Expr := .mk (.conv .usualArith (.mk (.intConst 10) tInt .rvalue l₁) false false []) tULL .rvalue l₂
 /-- `v >= 10`. -/
 abbrev condV (l : List SrcPos) : Expr :=
   .mk (.cmp .ge (.unsigned 64) (lvV l[0]! l[1]!) (c10 l[2]! l[3]!) false) tInt .rvalue l[4]!
@@ -50,7 +50,7 @@ abbrev divV (l : List SrcPos) : Expr :=
 abbrev digitV (l : List SrcPos) : Expr :=
   .mk (.arith .add (.signed 32) (.mk (.intConst 48) tInt .rvalue l[0]!)
     (.mk (.conv .cast (.mk (.arith .rem (.unsigned 64) (lvV l[1]! l[2]!) (c10 l[3]! l[4]!) false) tULL .rvalue l[5]!)
-      true false) tInt .rvalue l[6]!) false) tInt .rvalue l[7]!
+      true false []) tInt .rvalue l[6]!) false) tInt .rvalue l[7]!
 /-- `print_ull`'s type. -/
 abbrev puFty : FunType := .mk tVoid [tULL] false true
 /-- `putchar`'s type. -/
@@ -67,7 +67,7 @@ abbrev hanoiFty : FunType := .mk tVoid [tInt, tInt, tInt, tInt] false true
 
 /-- The rvalue of the static `s`. -/
 abbrev lvS (s : String) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.global s none)) tULL .lvalue l₁) false false) tULL .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.global s none)) tULL .lvalue l₁) false false []) tULL .rvalue l₂
 
 /-- An `int`-typed constant node (the program's are representable `int`s). -/
 abbrev cI (v : Int) (l : SrcPos) : Expr := .mk (.intConst v) tInt .rvalue l
@@ -91,7 +91,7 @@ theorem mainBody_body : ∃ (fnT pT gnT gT hnT hT' inT iT jnT jT : QualType) (l 
 
 /-- The rvalue of `hanoi`'s parameter `x`. -/
 abbrev lvP (x : String) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) tInt .lvalue l₁) false false) tInt .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local x)) tInt .lvalue l₁) false false []) tInt .rvalue l₂
 
 /-- `n == 0`. -/
 abbrev condN (l : List SrcPos) : Expr :=
@@ -110,14 +110,14 @@ abbrev incMoves (l₁ l₂ : SrcPos) : Expr :=
 abbrev moveE (l : List SrcPos) : Expr :=
   .mk (.conv .cast (.mk (.arith .add (.signed 32)
       (.mk (.arith .mul (.signed 32) (lvP "from" l[0]! l[1]!) (cI 3 l[2]!) false) tInt .rvalue l[3]!)
-      (lvP "to" l[4]! l[5]!) false) tInt .rvalue l[6]!) true false) tULL .rvalue l[7]!
+      (lvP "to" l[4]! l[5]!) false) tInt .rvalue l[6]!) true false []) tULL .rvalue l[7]!
 
 /-- `(check * 31 + (unsigned long long)(from * 3 + to)) & 0xffffffffffffffffULL`. -/
 abbrev checkRhs (l lm : List SrcPos) : Expr :=
   .mk (.arith .bitAnd (.unsigned 64)
     (.mk (.arith .add (.unsigned 64)
       (.mk (.arith .mul (.unsigned 64) (lvS "check" l[0]! l[1]!)
-        (.mk (.conv .usualArith (cI 31 l[2]!) false false) tULL .rvalue l[3]!) false) tULL .rvalue l[4]!)
+        (.mk (.conv .usualArith (cI 31 l[2]!) false false []) tULL .rvalue l[3]!) false) tULL .rvalue l[4]!)
       (moveE lm) false) tULL .rvalue l[5]!)
     (.mk (.intConst 18446744073709551615) tULL .rvalue l[6]!) false) tULL .rvalue l[7]!
 
