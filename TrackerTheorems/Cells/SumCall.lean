@@ -61,7 +61,7 @@ theorem sumArgs_fit (hT : L.target = Target.x86_64_linux) (p : Ptr) :
 block. -/
 theorem bindParams_sum (hT : L.target = Target.x86_64_linux) (p : Ptr) {pl : BlockId → Nat} {X : Nat}
     (hs : CallSlot m pl X) :
-    BindParams L (Act.start u sumDecl sumBody) m sumBody.params.toList [.ptr p] (sAct u m.next) (sEntry m p)
+    BindParams L (Act.start u sumDecl sumBody) m sumBody.params.toList [.ptr p] (sAct u m.next) (sEntry L u m p)
       (List.range' m.next 1) := by
   have := bindParams_args (sumArgs_fit hT p) (a := Act.start u sumDecl sumBody) hs
   rwa [sumBody_names] at this
@@ -70,7 +70,7 @@ theorem bindParams_sum (hT : L.target = Target.x86_64_linux) (p : Ptr) {pl : Blo
 theorem bindParams_sum_inv (hT : L.target = Target.x86_64_linux) {p : Ptr} {a' : Act} {m' : Mem}
     {bs' : List BlockId}
     (h : BindParams L (Act.start u sumDecl sumBody) m sumBody.params.toList [.ptr p] a' m' bs') :
-    bs' = List.range' m.next 1 ∧ a' = sAct u m.next ∧ m' = sEntry m p := by
+    bs' = List.range' m.next 1 ∧ a' = sAct u m.next ∧ m' = sEntry L u m p := by
   have := bindParams_args_inv (sumArgs_fit hT p) h
   rwa [sumBody_names] at this
 

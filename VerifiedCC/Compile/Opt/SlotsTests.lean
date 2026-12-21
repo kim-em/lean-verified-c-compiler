@@ -59,7 +59,16 @@ def progSwitch : String :=
 
 /-! ### Hand-built functions -/
 
-def slot (i : Nat) : SlotDecl := { id := i, size := 4, align := 4, volatile := [] }
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
+def slot (i : Nat) : SlotDecl := { id := i, size := 4, align := 4, volatile := [], type := slotTy 4 }
 
 def fn (params : List (SlotId × Sty)) (blocks : List (IR.Label × Block)) : Cfg.Func :=
   { name := { name := "t" }, sig := { params := params.map (·.2), ret := none }, slots := [slot 0, slot 1],

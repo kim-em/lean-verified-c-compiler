@@ -67,8 +67,8 @@ theorem noVolMem_setBytes {m : Mem} (hp : NoVolMem m) {b : BlockId} {blk : Block
     (off : Nat) (bs : List AByte) : NoVolMem (m.update b (setBytes blk off bs)) :=
   noVolMem_update hp (hp b blk hb)
 
-theorem noVolMem_alloc {m : Mem} (hp : NoVolMem m) {n al v k o} {rl : Bool} (hv : v = []) :
-    NoVolMem (m.alloc n al v k o rl).1 := by
+theorem noVolMem_alloc {m : Mem} (hp : NoVolMem m) {n al t v k o} {rl : Bool} (hv : v = []) :
+    NoVolMem (m.alloc n al t v k o rl).1 := by
   intro b blk hb
   rw [alloc_blocks] at hb
   split at hb

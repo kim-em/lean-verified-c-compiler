@@ -123,10 +123,19 @@ def fr : FrameLayout := { size := 24, slotOff := fun s => if s = 0 then some 16 
 /-- The body of `inc`. -/
 def incB : Block := { params := [], body := [.alu .add .b32 (r 1) (r 0) (.imm 1)], term := .ret (some (.b32, r 1)) }
 
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
 /-- `inc(x) = x + 1`, at 32 bits. -/
 def incF : Func :=
   { name := { name := "inc" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 8, align := 8, volatile := [] }], params := [(.b32, r 0)], entry := 0, blocks := [(0, incB)] }
+    slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }], params := [(.b32, r 0)], entry := 0, blocks := [(0, incB)] }
 
 /-- `deep()` calls `inc`; its frame is large. -/
 def deepF : Func :=
@@ -412,7 +421,7 @@ theorem vol_unresolved_wrong :
 /-- A function of the one instruction `i`, with slot 0 declared. -/
 def oneF (i : Instr) : Func :=
   { name := { name := "one" }, sig := { params := [], ret := none },
-    slots := [{ id := 0, size := 8, align := 8, volatile := [] }], params := [], entry := 0,
+    slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }], params := [], entry := 0,
     blocks := [(0, { params := [], body := [i], term := .ret none })] }
 
 /-- A volatile access may name only declared slots (`Instr.slots`): its

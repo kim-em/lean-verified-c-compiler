@@ -33,7 +33,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 /-! ### The entry -/
 
 section
-variable {L : Linked} (hT : L.target = Target.x86_64_linux)
+variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem ckArgs_fit (bd : BlockId) : ArgsFit L.target ckBody.params.toList [.ptr (.blk bd 0), .int 6] := by
@@ -42,16 +42,16 @@ theorem ckArgs_fit (bd : BlockId) : ArgsFit L.target ckBody.params.toList [.ptr 
 
 /-- The facts of the entry memory the proof uses. -/
 theorem ckEntry_facts (m : Mem) (bd : BlockId) :
-    Pushed m (ckEntry m bd) 2 ∧ (ckEntry m bd).next = m.next + 2 ∧
-      ptrCellAt (ckEntry m bd) m.next 0 8 = some (.blk bd 0) ∧
-      cellVal (ckEntry m bd) (m.next + 1) 4 true 4 = some 6 := by
+    Pushed m (ckEntry L u m bd) 2 ∧ (ckEntry L u m bd).next = m.next + 2 ∧
+      ptrCellAt (ckEntry L u m bd) m.next 0 8 = some (.blk bd 0) ∧
+      cellVal (ckEntry L u m bd) (m.next + 1) 4 true 4 = some 6 := by
   have hf := ckArgs_fit hT bd
   refine ⟨pushArgs_pushed hf m, pushArgs_next hf m, ?_, ?_⟩
-  · simpa using (pushArgs_ptr hf m 0 (by simp) rfl).1
+  · simpa using (pushArgs_ptr (dt := L.declTy u) hf m 0 (by simp) rfl).1
   · obtain ⟨p₁, p₂, he, h₁, h₂⟩ := ckBody_params
     have hf' : ArgsFit L.target [p₁, p₂] [.ptr (.blk bd 0), .int 6] := he ▸ hf
     have h₂' : IntParam L.target p₂ 4 true := hT ▸ h₂
-    have := pushArgs_cell hf' m 1 (by simp) (x := 6) rfl (n := 4) (sg := true) h₂'
+    have := pushArgs_cell (dt := L.declTy u) hf' m 1 (by simp) (x := 6) rfl (n := 4) (sg := true) h₂'
     simp only [ckEntry, he]
     simpa using this
 end
@@ -64,38 +64,38 @@ caller's `m`: the two blocks of `s` and `i` pushed onto the entry memory
 after `F` is dead: the loop body's `b` and `r` of earlier passes and
 the frames of the nested calls of `bytes_of`),
 the memory sound, `s` holding `sumTo j` and `i` holding `j`. -/
-structure CkFrame (m : Mem) (bd : BlockId) (j : Nat) (F M : Mem) : Prop where
-  pushed : Pushed (ckEntry m bd) F 2
+structure CkFrame (L : Linked) (u : Nat) (m : Mem) (bd : BlockId) (j : Nat) (F M : Mem) : Prop where
+  pushed : Pushed (ckEntry L u m bd) F 2
   keeps : Keeps F M
   ok : MemOK M
   cs : cellVal F (m.next + 2) 4 false 4 = some (sumTo j : Int)
   ci : cellVal F (m.next + 3) 4 true 4 = some (j : Int)
 
 section
-variable {L : Linked} {m : Mem} {bd : BlockId} {j : Nat} {F M : Mem} (hT : L.target = Target.x86_64_linux)
+variable {L : Linked} {u : Nat} {m : Mem} {bd : BlockId} {j : Nat} {F M : Mem} (hT : L.target = Target.x86_64_linux)
 
 include hT in
-theorem CkFrame.fnext (h : CkFrame m bd j F M) : F.next = m.next + 4 := by
-  rw [h.pushed.next, (ckEntry_facts hT m bd).2.1]
+theorem CkFrame.fnext (h : CkFrame L u m bd j F M) : F.next = m.next + 4 := by
+  rw [h.pushed.next, (ckEntry_facts (u := u) hT m bd).2.1]
 include hT in
-theorem CkFrame.frame (h : CkFrame m bd j F M) {c : BlockId} (hc : c < m.next + 4) : M.blocks c = F.blocks c :=
+theorem CkFrame.frame (h : CkFrame L u m bd j F M) {c : BlockId} (hc : c < m.next + 4) : M.blocks c = F.blocks c :=
   h.keeps.old c (by rw [h.fnext hT]; exact hc)
 include hT in
-theorem CkFrame.entry (h : CkFrame m bd j F M) {c : BlockId} (hc : c < m.next + 2) :
-    M.blocks c = (ckEntry m bd).blocks c := by
-  rw [h.frame hT (c := c) (Nat.lt_of_lt_of_le hc (Nat.add_le_add_left (by decide) _)), h.pushed.old c (by rw [(ckEntry_facts hT m bd).2.1]; exact hc)]
+theorem CkFrame.entry (h : CkFrame L u m bd j F M) {c : BlockId} (hc : c < m.next + 2) :
+    M.blocks c = (ckEntry L u m bd).blocks c := by
+  rw [h.frame hT (c := c) (Nat.lt_of_lt_of_le hc (Nat.add_le_add_left (by decide) _)), h.pushed.old c (by rw [(ckEntry_facts (u := u) hT m bd).2.1]; exact hc)]
 include hT in
-theorem CkFrame.old (h : CkFrame m bd j F M) {c : BlockId} (hc : c < m.next) : M.blocks c = m.blocks c := by
-  rw [h.entry hT (c := c) (Nat.lt_of_lt_of_le hc (Nat.le_add_right _ _)), (ckEntry_facts hT m bd).1.old c hc]
+theorem CkFrame.old (h : CkFrame L u m bd j F M) {c : BlockId} (hc : c < m.next) : M.blocks c = m.blocks c := by
+  rw [h.entry hT (c := c) (Nat.lt_of_lt_of_le hc (Nat.le_add_right _ _)), (ckEntry_facts (u := u) hT m bd).1.old c hc]
 include hT in
-theorem CkFrame.next_le (h : CkFrame m bd j F M) : m.next + 4 ≤ M.next := by
+theorem CkFrame.next_le (h : CkFrame L u m bd j F M) : m.next + 4 ≤ M.next := by
   have := h.keeps.next_le; rw [h.fnext hT] at this; exact this
 include hT in
-theorem CkFrame.priv (h : CkFrame m bd j F M) {c : BlockId} (h1 : m.next + 2 ≤ c) (h2 : c < m.next + 4) :
+theorem CkFrame.priv (h : CkFrame L u m bd j F M) {c : BlockId} (h1 : m.next + 2 ≤ c) (h2 : c < m.next + 4) :
     ∀ blk, M.blocks c = some blk → blk.shared = false := by
   intro blk hb
-  obtain ⟨blk', hb', hs, -⟩ := h.pushed.new c (by rw [(ckEntry_facts hT m bd).2.1]; exact h1)
-    (by rw [(ckEntry_facts hT m bd).2.1]; omega)
+  obtain ⟨blk', hb', hs, -⟩ := h.pushed.new c (by rw [(ckEntry_facts (u := u) hT m bd).2.1]; exact h1)
+    (by rw [(ckEntry_facts (u := u) hT m bd).2.1]; omega)
   rw [h.frame hT h2, hb'] at hb; cases hb; exact hs
 end
 
@@ -127,11 +127,11 @@ continuation `hk` goes on from the memory after 6. -/
 theorem ck_loop (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (hbo : BoBlock u bb m)
     (hD : RecBlock bd m) {stk : List Frame} {K : Cont} {lc li : List SrcPos} {bT bP : QualType}
     {lb lw lx lk lv : List SrcPos} {f₁ f₂ : Bool} {a c : SrcPos}
-    (hk : ∀ A F M, CkA u m.next A → CkFrame m bd 6 F M → Exec L E log Q (.stmt .null K A stk M)) :
-    ∀ n j, j + n = 6 → ∀ A F M, CkA u m.next A → CkFrame m bd j F M →
+    (hk : ∀ A F M, CkA u m.next A → CkFrame L u m bd 6 F M → Exec L E log Q (.stmt .null K A stk M)) :
+    ∀ n j, j + n = 6 → ∀ A F M, CkA u m.next A → CkFrame L u m bd j F M →
       Exec L E log Q (.stmt (ckLoop lc li bT bP lb lw lx lk lv f₁ f₂ a c) K A stk M) := by
   have hT := hL.target
-  obtain ⟨hE, hEn, hEd, hEn6⟩ := ckEntry_facts hT m bd
+  obtain ⟨hE, hEn, hEd, hEn6⟩ := ckEntry_facts (u := u) hT m bd
   have hfr : ∀ {c' blk}, m.blocks c' = some blk → c' < m.next := fun h =>
     Nat.lt_of_not_le fun h' => by rw [hok.fresh _ h'] at h; cases h
   obtain ⟨⟨blkD, hbD, hokD⟩, hwD⟩ := hD
@@ -311,10 +311,10 @@ theorem ckSpec (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (hb
     (hD : RecBlock bd m) {stk : List Frame}
     (hk : ∀ (k : Cont) m₂ (a' : Act), a'.fn = ckDecl → Keeps m (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →
       Exec L E log Q (.ret (.int ((sumTo 6 : Nat) : Int)) k a' stk m₂)) :
-    Exec L E log Q (.stmt ckBody.body (.endBlock (List.range' m.next 2) .stop) (ckAct u m.next) stk (ckEntry m bd)) := by
+    Exec L E log Q (.stmt ckBody.body (.endBlock (List.range' m.next 2) .stop) (ckAct u m.next) stk (ckEntry L u m bd)) := by
   have hT := hL.target
-  obtain ⟨hE, hEn, -, -⟩ := ckEntry_facts hT m bd
-  have hokE : MemOK (ckEntry m bd) := MemOK.pushArgs (ckArgs_fit hT bd) hok
+  obtain ⟨hE, hEn, -, -⟩ := ckEntry_facts (u := u) hT m bd
+  have hokE : MemOK (ckEntry L u m bd) := MemOK.pushArgs (ckArgs_fit hT bd) hok
   obtain ⟨l₀, l₁, lz, lc, li, bT, bP, lb, lw, lx, lk, lv, f₁, f₂, a, c, r₁, r₂, hbody⟩ := ckBody_body
   rw [hbody]
   have hloc : ∀ x ∈ ["s", "i"], ∃ lv n al, (ckAct u m.next).localVar x = some lv ∧
@@ -333,18 +333,18 @@ theorem ckSpec (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (hb
   have hci₁ : CellAt M₁ (m.next + 3) 4 4 := by
     have := hc₁ 1 (by decide) rfl ((ckLV_i_int hT).obj.local _)
     simpa [Nat.add_assoc] using this
-  have hpriv : ∀ {X : Mem}, Pushed (ckEntry m bd) X 2 → ∀ c', m.next + 2 ≤ c' → c' < m.next + 4 →
+  have hpriv : ∀ {X : Mem}, Pushed (ckEntry L u m bd) X 2 → ∀ c', m.next + 2 ≤ c' → c' < m.next + 4 →
       ∀ blk, X.blocks c' = some blk → blk.shared = false := by
     intro X hX c' h1 h2 blk hb
     obtain ⟨blk', hb', hs, -⟩ := hX.new c' (by rw [hEn]; exact h1) (by rw [hEn]; bomega)
     rw [hb'] at hb; cases hb; exact hs
   -- `unsigned s = 0;`
   refine exec_nullSeq (exec_initInt hA.s (hA.lv_eq (by simp)) (ckLV_s_int hT) hcs₁ (pureVal_cvU0 hT l₀ l₁) ?_)
-  have hp₂ : Pushed (ckEntry m bd) (storeMem M₁ (m.next + 2) 4 0) 2 := hp₁.store (by rw [hEn]; bomega) 4 0
+  have hp₂ : Pushed (ckEntry L u m bd) (storeMem M₁ (m.next + 2) 4 0) 2 := hp₁.store (by rw [hEn]; bomega) 4 0
   have hok₂ : MemOK (storeMem M₁ (m.next + 2) 4 0) := hok₁.storeMem (hpriv hp₁ _ (by bomega) (by bomega)) 4 0
   -- `int i;`
   refine exec_nullSeq (exec_initNone (n := 4) hA.i (hA.lv_eq (by simp)) rfl (by rw [hT]; rfl) fun R hR => ?_)
-  have hpR : Pushed (ckEntry m bd) R 2 := hp₂.resetOf (by rw [hEn]; bomega) hR
+  have hpR : Pushed (ckEntry L u m bd) R 2 := hp₂.resetOf (by rw [hEn]; bomega) hR
   have hokR : MemOK R := hok₂.resetOf (hpriv hp₂ _ (by bomega) (by bomega)) hR
   have hciR : CellAt R (m.next + 3) 4 4 := resetOf_cellAt hR (cellAt_storeMem_ne (by bomega) hci₁)
   -- `for (i = 0; ...)`
@@ -353,9 +353,9 @@ theorem ckSpec (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (hb
     ⟨⟨.local "i", tI, lz[0]!, rfl, by simp [refBlock, hA.i], rfl, hA.declVol (by simp), access_tI hT⟩, hciR,
       by simp [pureVal]⟩
   refine exec_assignStmt hasg (exec_nullSeq ?_)
-  have hp₀ : Pushed (ckEntry m bd) (storeMem R (m.next + 3) 4 0) 2 := hpR.store (by rw [hEn]; bomega) 4 0
+  have hp₀ : Pushed (ckEntry L u m bd) (storeMem R (m.next + 3) 4 0) 2 := hpR.store (by rw [hEn]; bomega) 4 0
   have hok₀ : MemOK (storeMem R (m.next + 3) 4 0) := hokR.storeMem (hpriv hpR _ (by bomega) (by bomega)) 4 0
-  have hF₀ : CkFrame m bd 0 (storeMem R (m.next + 3) 4 0) (storeMem R (m.next + 3) 4 0) := by
+  have hF₀ : CkFrame L u m bd 0 (storeMem R (m.next + 3) 4 0) (storeMem R (m.next + 3) 4 0) := by
     refine ⟨hp₀, Keeps.refl hok₀.fresh, hok₀, ?_, ?_⟩
     · rw [cellVal_storeMem_ne (by bomega), resetOf_cellVal_ne hR (by bomega), cellVal_storeMem' hcs₁,
         (ckLV_s_int hT).wrap (by simp [Fits])]
@@ -375,7 +375,7 @@ theorem ckSpec (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (hb
   -- The frame dies.
   have hsc : ∀ M' : Mem, M'.freeAll (Cont.seq [] (.endBlock (List.range' (m.next + 2) ["s", "i"].length)
       (.endBlock (List.range' m.next 2) .stop))).scopes =
-      (M'.freeAll (List.range' (ckEntry m bd).next 2)).freeAll (List.range' m.next 2) := fun M' => by
+      (M'.freeAll (List.range' (ckEntry L u m bd).next 2)).freeAll (List.range' m.next 2) := fun M' => by
     simp only [Cont.scopes, List.append_nil, freeAll_append, hEn, List.length_cons, List.length_nil]
   have hK := Keeps.frame hok.fresh hokE.fresh hE hF.pushed hF.keeps
   obtain ⟨pl, hpl⟩ := hF.ok.minv.consistent
