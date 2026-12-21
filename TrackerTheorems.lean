@@ -33,6 +33,8 @@ import TrackerTheorems.Logic.Cast
 import TrackerTheorems.Logic.CastCall
 import TrackerTheorems.Logic.Compat
 import TrackerTheorems.Logic.CompoundCall
+import TrackerTheorems.Logic.CompoundCallN
+import TrackerTheorems.Logic.CallOp
 import TrackerTheorems.Logic.Cond
 import TrackerTheorems.Logic.FnDecay
 import TrackerTheorems.Logic.InitStatic

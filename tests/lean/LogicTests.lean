@@ -3,7 +3,8 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCLogic
-import TrackerTheorems.Logic.CompoundCall
+import TrackerTheorems.Logic.CompoundCallN
+import TrackerTheorems.Logic.CallOp
 import TrackerTheorems.Logic.CallValR
 import LeanCFrontend.Frontend
 
@@ -1934,6 +1935,43 @@ example [E.PreTrue] (hT : L.target = Target.x86_64_linux) {b : BlockId} (hb : a.
     (pTg := gP) (lfg := pos 2) (geng := false) (tyg := tInt) (catg := .rvalue) (lg := pos 3) (fe' := false) (tyc := tUL)
     (catc := .rvalue) (lc := pos 4) notAsm_discard hs hI hok hcpd hRb hbg rfl rfl rfl
   rwa [h7] at this
+
+/-- `s += g(1)`, the call itself the right operand (`exec_cpdCallR`), `s`
+an `unsigned long` local of block `b` holding 5 and `g` returning 2: `s`
+ends holding 7, the expression's value. -/
+example [E.PreTrue] (hT : L.target = Target.x86_64_linux) {b : BlockId} (hb : a.locals "s" = some b)
+    (hd : declVol ⟨L, a⟩ (.local "s") = false) (hc : cellVal m₀ b 8 false 8 = some 5)
+    (hs : CalleeSpecR L E log a I R bg gArgs gFty [.int 1] (.int 2)) (hI : I m₀) (hok : MemOK m₀)
+    (hRb : ∀ M, R m₀ M → M.blocks b = m₀.blocks b) (hbg : refBlock ⟨L, a⟩ (.global "g" none) = some bg) :
+    Exec L E log (fun st => ∃ M fp, R m₀ M ∧ MemOK M ∧
+        st = .expr (.val (.int 7) fp) .discard K a stk (storeMem M b 8 7))
+      (.expr (.src (.mk (.compoundAssign .add (.unsigned 64) (.mk (.var (.local "s")) tUL .lvalue (pos 8))
+        (callNE (.global "g" none) gT (pos 1) gP (pos 2) gArgs gFty false tUL .rvalue (pos 3))
+        tUL .usualArith .assign false) tUL .rvalue (pos 9))) .discard K a stk m₀) := by
+  have hacc : accessOf L.target tUL = some (.int 8 false, 8) := by rw [hT]; rfl
+  have h5 : convInt L.target .ulong 5 = 5 := by rw [hT]; decide
+  have h7 : convInt L.target .ulong 7 = 7 := by rw [hT]; decide
+  have hcpd : CpdV ⟨L, a⟩ m₀ (.mk (.var (.local "s")) tUL .lvalue (pos 8)) .add (.unsigned 64) tUL .usualArith .assign
+      b 8 false 8 5 2 7 .ulong :=
+    ⟨⟨.local "s", tUL, pos 8, rfl, hb, rfl, hd, hacc, rfl⟩, hc, ⟨rfl, rfl⟩,
+      ⟨.ulong, false, 64, rfl, rfl, by rw [h5]; decide⟩⟩
+  have := exec_cpdCallR (c := .discard) (kk := K) (stk := stk) (ty := tUL) (cat := .rvalue) (loc := pos 9)
+    (fe := false) (rg := .global "g" none) (tg := gT) (lvg := pos 1) (pTg := gP) (lfg := pos 2) (geng := false)
+    (tyg := tUL) (catg := .rvalue) (lg := pos 3) notAsm_discard hs hI hok hcpd hRb hbg rfl
+  rwa [h7] at this
+
+/-- `(10 / g(1)) * 3` as a whole expression (`exec_opCallQ`, the form of
+`lcm`'s `a / gcd(a, b) * b`), `g` returning 2, in `unsigned long`
+arithmetic: it reaches 15, in a sound memory keeping the caller's. -/
+example [E.PreTrue] (hs : CalleeSpec L E log a I bg gArgs gFty [.int 1] (.int 2))
+    (hI : ∀ M, Keeps m₀ M → MemOK M → I M) (hok : MemOK m₀)
+    (hbg : refBlock ⟨L, a⟩ (.global "g" none) = some bg) :
+    Exec L E log (fun s => ∃ M fp, Keeps m₀ M ∧ MemOK M ∧ s = .expr (.val (.int 15) fp) .discard K a stk M)
+      (.expr (.src (opCQE .div (.unsigned 64) (lit 10 4) false tUL .rvalue (pos 5) (.global "g" none) gT (pos 1)
+        gP (pos 2) gArgs gFty false tUL .rvalue (pos 3) .mul (.unsigned 64) (lit 3 6) false tUL .rvalue (pos 7)))
+        .discard K a stk m₀) :=
+  exec_opCallQ (x := 10) (y := 3) (z := 5) notAsm_discard hs hI hok hbg rfl rfl (by simp [lit, pureVal])
+    (by decide) rfl (by simp [lit, pureVal]) (by decide)
 
 end CallEff
 
