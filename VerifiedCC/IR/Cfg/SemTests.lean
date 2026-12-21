@@ -312,6 +312,11 @@ def gVa : Func := { gFn with va := some (0, C.vaGpEnd, 0) }
 
 def unitGVa : Unit := { unitG with funcs := [gVa] }
 
+/-- `g` as `void g(int, ...)`: one named `int` parameter. -/
+def gVaI : Func := { gVa with params := [(0, .cint)], sig := { gVa.sig with params := [.cint] } }
+
+def unitGVaI : Unit := { unitG with funcs := [gVaI] }
+
 /-- The layout of `g(5)`'s variadic argument. -/
 def layG : List C.VaSlot :=
   match C.vaLayout LeanCFrontend.Target.x86_64_linux 0 C.vaGpEnd 0 (C.vaArgsOf 0 [.int .int] [.int 5]) with
@@ -371,7 +376,7 @@ parameters, here none), with the `int` 5 at offset 0 of the register
 save area. -/
 theorem call_va_enters (E : EnvSpec) :
     ∃ m'', Step R [unitGVa] E []
-      (.run [.op (.call none (.direct ⟨"g", false⟩) { voidSig with params := [.cint], vaTys := [.int .int] }
+      (.run [.op (.call none (.direct ⟨"g", false⟩) { voidSig with params := [.cint], vaTys := [.int .int], va := true }
         [⟨.cint, .const 5⟩])] (.ret none) callerG [] memGH) none
       (.run [] (.ret none) { Act.start 0 gVa (fun _ => none) [2, 3] with va := some ⟨2, 3, 0, C.vaGpEnd, 0⟩ }
         [.internal none [] (.ret none) callerG] m'') ∧
@@ -383,7 +388,7 @@ theorem call_va_enters (E : EnvSpec) :
     ⟨by simp [gVa, gFn, voidSig], rfl, rfl, rfl, .cons (fun _ _ hk hch => by
       simp (config := {decide := true}) [C.vaClass, C.vaWords, C.scalarSize, C.chunkOf,
         LeanCFrontend.Target.x86_64_linux] at hk hch
-      subst_vars; exact ⟨rfl, rfl⟩) .nil⟩
+      subst_vars; exact ⟨rfl, rfl⟩) .nil, rfl⟩
     (by simp [Val.Indet]) .nil (.va hlay vaAlloc_consistent) rfl), ?_⟩
   · decide
   · decide
@@ -395,7 +400,7 @@ two trailing parameters (`VaTysFit`), so it has no silent step: the call
 is `callUB`, as in C (C17 6.5.2.2p9 with 6.7.6.3p15). -/
 theorem call_va_named_mismatch (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee) (body : List Inst)
     (term : Term) (stk : List Frame) (m : Mem) (s' : State) :
-    ¬ CallStep R [unitGVa] log a dst f { voidSig with params := [.cint, .cint], vaTys := [.int .int] }
+    ¬ CallStep R [unitGVa] log a dst f { voidSig with params := [.cint, .cint], vaTys := [.int .int], va := true }
       [⟨.cint, .const 5⟩, ⟨.cint, .const 6⟩] body term stk m none s' := by
   intro h
   cases h with
@@ -408,9 +413,32 @@ theorem call_va_named_mismatch (log : List Event) (a : Act) (dst : Option ATemp)
         split at hfn <;> cases hfn; rfl
       · simp at hfn
     cases hfn _ _ _ hf
-    obtain ⟨-, -, -, -, hv⟩ := hs
+    obtain ⟨-, -, -, -, hv, -⟩ := hs
     cases hv with
     | cons _ hv => cases hv
+
+/-- **A call through a type that is not variadic is undefined**
+(varargs-defs 1a-ii, `SigFits`, C17 6.5.2.2p6 and p9): `gVaI` is
+`void g(int, ...)`, and a call through `void g(int)` (`Sig.va` false,
+the lowering's mark of a call through a variadic prototype) passing 5
+has no silent step: the call is `callUB`. -/
+theorem call_va_not_variadic (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee) (body : List Inst)
+    (term : Term) (stk : List Frame) (m : Mem) (s' : State) :
+    ¬ CallStep R [unitGVaI] log a dst f { voidSig with params := [.cint] }
+      [⟨.cint, .const 5⟩] body term stk m none s' := by
+  intro h
+  cases h with
+  | internal _ _ _ _ _ _ hf hs =>
+    have hfn : ∀ u sym fn, funcIn [unitGVaI] u sym = some fn → fn = gVaI := by
+      intro u sym fn hfn
+      unfold funcIn at hfn
+      rcases u with _ | u
+      · simp only [List.getElem?_cons_zero, unitGVaI, List.find?] at hfn
+        split at hfn <;> cases hfn; rfl
+      · simp at hfn
+    cases hfn _ _ _ hf
+    obtain ⟨-, -, -, -, -, hv⟩ := hs
+    cases hv
 
 /-- A call to a function of the environment is an `extCall` event. -/
 theorem call_external_event :

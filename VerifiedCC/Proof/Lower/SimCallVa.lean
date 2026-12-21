@@ -278,10 +278,11 @@ theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
     (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
     (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
     (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [], va := false })
-    (hvt : sig.vaTys = vaTysOf fty cargs)
+    (hvt : sig.vaTys = vaTysOf fty cargs) (hvb : sig.va = vaCallOf fty)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hva : fn.va = some x) :
     SigFits fn.va fn.sig sig := by
   obtain ⟨hfp, hfv, -⟩ := compatTy_fun_variadic hc hdv hdp
+  have hvb' : sig.va = true := by rw [hvb, vaCallOf, hfp, hfv]; rfl
   obtain ⟨-, hfs, -⟩ := func_inv hf
   rw [Frontend.Slice.defType_of_prototyped hdp] at hfs
   obtain ⟨R, -, -, hc'⟩ := hc
@@ -298,7 +299,7 @@ theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
   subst he
   rw [hva]
   simp only [SigFits, Option.isSome_some, ↓reduceIte]
-  refine ⟨hp, hr, hm, hfr, ?_⟩
+  refine ⟨hp, hr, hm, hfr, ?_, hvb'⟩
   have hq : (ps ++ (cargs.toList.drop ps.length).map (·.ty)).mapM (fun q => styOf? Target.x86_64_linux q.ty fl) =
       some sig.params := sigOf?_params hsig
   obtain ⟨zs₁, zs₂, h₁, h₂, he⟩ := mapM_append_split hq

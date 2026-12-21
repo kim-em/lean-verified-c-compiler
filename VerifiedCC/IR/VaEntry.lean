@@ -105,13 +105,16 @@ variadic declaration), and its trailing arguments' C types
 (`Sig.vaTys`) are the trailing parameters', one each, at the IR types
 they are passed at (`VaTysFit`, varargs-defs 1a-ii): so the entry lays
 out the values the call passes, as the flat semantics lays out their
-bits. A call through a prototype with another number of named parameters
-does not fit (C17 6.5.2.2p9 with 6.7.6.3p15 makes it undefined). -/
+bits; and the call is through a variadic prototype (`Sig.va`), so its
+caller keeps the outgoing area the overflow area lies in. A call through
+a prototype with another number of named parameters, or through a type
+that is not variadic, does not fit (C17 6.5.2.2p9 with 6.7.6.3p15 makes
+it undefined). -/
 def SigFits (va : Option (Nat × Nat × Nat)) (fsig sig : Sig) : Prop :=
   if va.isSome then
     fsig.params <+: sig.params ∧ fsig.ret = sig.ret ∧
       fsig.fnParams = sig.fnParams.take fsig.params.length ∧ fsig.fnRet = sig.fnRet ∧
-      VaTysFit sig.vaTys (sig.params.drop fsig.params.length)
+      VaTysFit sig.vaTys (sig.params.drop fsig.params.length) ∧ sig.va = true
   else fsig = sig
 
 @[simp] theorem sigFits_none (fsig sig : Sig) : SigFits none fsig sig ↔ fsig = sig := by
@@ -131,7 +134,13 @@ theorem SigFits.fnRet {va : Option (Nat × Nat × Nat)} {fsig sig : Sig} (h : Si
 /-- A variadic entry's trailing types are the trailing parameters'. -/
 theorem SigFits.vaTys {va : Option (Nat × Nat × Nat)} {fsig sig : Sig} (h : SigFits va fsig sig)
     (hv : va.isSome = true) : VaTysFit sig.vaTys (sig.params.drop fsig.params.length) := by
-  unfold SigFits at h; simp only [hv, ↓reduceIte] at h; exact h.2.2.2.2
+  unfold SigFits at h; simp only [hv, ↓reduceIte] at h; exact h.2.2.2.2.1
+
+/-- A variadic entry is through a variadic prototype (`Sig.va`): its
+caller keeps its outgoing area, where the overflow area lies. -/
+theorem SigFits.va {va : Option (Nat × Nat × Nat)} {fsig sig : Sig} (h : SigFits va fsig sig)
+    (hv : va.isSome = true) : sig.va = true := by
+  unfold SigFits at h; simp only [hv, ↓reduceIte] at h; exact h.2.2.2.2.2
 
 theorem SigFits.params {va : Option (Nat × Nat × Nat)} {fsig sig : Sig} (h : SigFits va fsig sig) :
     fsig.params <+: sig.params := by
