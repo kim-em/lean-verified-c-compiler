@@ -46,7 +46,10 @@ The differential and ABI harnesses always run Python as `python3 -I`.
 
 Both harnesses take the compiler under test from `--cc`, else
 `$CC_UNDER_TEST`, else `.lake/build/bin/lean-cc`. The value is split as a
-shell command line, so it may carry flags (`CC_UNDER_TEST="gcc -O2"`). The
+shell command line, so it may carry flags (`CC_UNDER_TEST="gcc -O2"`).
+A lean-cc from another revision is checked with the harness of that
+revision: the harness recognises the driver's refusals by their exact
+messages, which change as refusals are retired (#1135). The
 harness invokes it in two ways:
 - `CC -c FILE.c -o FILE.o`, the object then linked by gcc with the
   gcc-built runtime;
