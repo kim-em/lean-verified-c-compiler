@@ -410,10 +410,12 @@ theorem _root_.VerifiedCC.Logic.PE.int_of_val {X : Ctx} {e : Ast.Expr} {k : RExp
   · simp_all
 
 theorem _root_.VerifiedCC.Logic.PE.not_loc' {X : Ctx} {e : Ast.Expr} {k : RExpr} (h : PE X m e k) (he : ∀ r t l, e ≠ .mk (.var r) t .lvalue l)
-    (hd : ∀ p sb t l, e ≠ .mk (.deref p sb) t .lvalue l) : ∀ p fp, k ≠ .loc p fp := by
+    (hd : ∀ p sb t l, e ≠ .mk (.deref p sb) t .lvalue l) (hm : ∀ a c i t l, e ≠ .mk (.member a c i) t .lvalue l) :
+    ∀ p fp, k ≠ .loc p fp := by
   rintro p fp rfl; cases h
   · exact he _ _ _ rfl
   · exact hd _ _ _ _ rfl
+  · exact hm _ _ _ _ _ rfl
 
 theorem _root_.VerifiedCC.Logic.PE.val_inv {X : Ctx} {e : Ast.Expr} {v : Val} {fp : Footprint} {x : Int} (h : PE X m e (.val v fp))
     (hv : pureVal X m e = some x) : v = .int x ∧ Reads fp := by
@@ -471,10 +473,10 @@ theorem FibS.redexes {r : RExpr} (h : FibS L u b bf n fnT pT ls₁ ls₂ l m r) 
   | src => exact .src (by intros; simp)
   | cnd hk =>
     refine .op (.inl (inert_cond_op (fun st r he => by subst he; exact hk.not_pend) (hk.int_of_val (by simp [ptrVal]))
-      (hk.not_loc' (by intros; simp) (by intros; simp)))) (fun k hk' => ?_)
+      (hk.not_loc' (by intros; simp) (by intros; simp) (by intros; simp)))) (fun k hk' => ?_)
     simp at hk'; subst hk'; exact .pe hk
   | lo _ hk _ =>
-    exact .seqd (.inl (inert_cond_seqd (fun st r he => by subst he; exact hk.not_pend) (hk.not_loc' (by intros; simp) (by intros; simp))))
+    exact .seqd (.inl (inert_cond_seqd (fun st r he => by subst he; exact hk.not_pend) (hk.not_loc' (by intros; simp) (by intros; simp) (by intros; simp))))
       (.pe hk)
   | hi h2 hk _ => exact .seqd (.inl (inert_cond_seqd hk.not_pend hk.not_loc)) (hk.redexes h2 hn)
   | fin => exact .val

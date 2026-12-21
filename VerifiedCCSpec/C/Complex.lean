@@ -84,14 +84,6 @@ def FFmt.partsOf : (f : FFmt) → Val → Option (f.Bits × f.Bits)
   | .f64, .c64 a b => some (a, b)
   | _, _ => none
 
-/-- The format of the complex type `complex fk`'s parts on the target
-(`none` for `long double _Complex`, which has no values, on every
-target: also where `long double` has the format of a `double`,
-`x86_64_linux_ldbl64`, as `abiFmt` excludes `long double`). -/
-def cplxFmt (T : Target) : FloatKind → Option FFmt
-  | .longDouble => none
-  | fk => fltFmt T fk
-
 /-- The part format of a complex arithmetic kind. -/
 def cplxArithOf (T : Target) : ArithKind → Option FFmt
   | .complexFloat => fltFmt T .float

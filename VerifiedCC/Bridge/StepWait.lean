@@ -422,6 +422,19 @@ theorem avoids_env {ta ta' : TA} {m m' : Mem} {R : Nat → Bool} {sel : BlockKin
     rw [he.ta_eq b (by simp [hb])] at hta
     exact h b blk a i hb (e5 hal) (by rw [← isObject_of_kind e3]; exact ho) (by rw [← e3]; exact hs) hta (e1 ▸ hi)
 
+theorem volAt_env {ta ta' : TA} {m m' : Mem} {V : Nat → Bool} {O : Nat → Prop}
+    (h : VolAt ta m V) (hVO : ∀ x, V x = true → O x) (he : MemExt ta ta' m m') (hp : Persist m m')
+    (hn : NewIn ta' m m' O) : VolAt ta' m' V := by
+  intro b blk' a i hb' hal ho hta hi hv
+  cases hb : m.blocks b with
+  | none => exact absurd (hVO _ hv) ((hn b blk' hb hb').2.2 a hta i hi)
+  | some blk =>
+    obtain ⟨blk₁, h₁, e1, -, e3, -, e5, -⟩ := hp.kept b blk hb
+    rw [hb'] at h₁; cases h₁
+    rw [he.ta_eq b (by simp [hb])] at hta
+    rw [hp.vol b blk blk' hb hb']
+    exact h b blk a i hb (e5 hal) (by rw [← isObject_of_kind e3]; exact ho) hta (e1 ▸ hi) hv
+
 theorem stackOwn_env (hwf : FL.WF gs) {ta ta' : TA} {m m' : Mem} {f' : FMem} {L : List BlockId}
     {C : List ActiveCall} (h : StackOwn FL ta m L C) (hI' : MemInv ta' m' f') (he : MemExt ta ta' m m')
     (hp : Persist m m') (hn : NewIn ta' m m' (fun x => Owned gs FL x ∨ ∃ c ∈ C, c.Holds x)) :
@@ -531,7 +544,8 @@ theorem wResp (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) {ta : TA} {fstk : List
     have hH₂ := hH' gs FL H (fun y h => Or.inl (hA y (.inr h))) hH
     refine .inr ⟨ta', m', hops', memInv_scribble hI' hst' hg hr hown' hH₂ hm₂, hs.ext he, hst',
       ⟨avoids_env hfi.reserved (fun x h => .inr (hheld x (envReserved_held hg.2 hr hni h))) he hp hn,
-        avoids_env hfi.readOnly (fun x h => .inl (readOnly_owned h)) he hp hn, hc'.mono fun _ h => h.2⟩,
+        avoids_env hfi.readOnly (fun x h => .inl (readOnly_owned h)) he hp hn, hc'.mono fun _ h => h.2,
+        volAt_env hfi.vol (fun x h => .inr (.inl (hA x (.inr (hwf.vols x h))))) he hp hn⟩,
       hown', funInv_env hfn he hp (hn.mono fun x h => .inl h), he, hp, hH₂, ?_⟩
     intro j h1 h2
     rw [scribble_stack hm₂ h1 h2, envOps_isSome hops j, scribble_stack hm₁ h1 h2]
@@ -650,32 +664,39 @@ structure Kept (m m' : Mem) : Prop where
   kept : ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size ∧
     blk'.align = blk.align ∧ blk'.alive = blk.alive ∧ blk'.kind = blk.kind ∧ blk'.owner = blk.owner ∧
     (blk'.addr = none → blk.addr = none)
+  /-- Each block keeps its volatile ranges. -/
+  vol : ∀ b blk blk', m.blocks b = some blk → m'.blocks b = some blk' → blk'.volatile = blk.volatile
 
 namespace Kept
 
-theorem refl (m : Mem) : Kept m m := ⟨fun _ blk h => ⟨blk, h, rfl, rfl, rfl, rfl, rfl, id⟩⟩
+theorem refl (m : Mem) : Kept m m :=
+  ⟨fun _ blk h => ⟨blk, h, rfl, rfl, rfl, rfl, rfl, id⟩, fun _ _ _ h h' => by rw [h] at h'; cases h'; rfl⟩
 
 theorem trans {m m₁ m₂ : Mem} (h₁ : Kept m m₁) (h₂ : Kept m₁ m₂) : Kept m m₂ :=
   ⟨fun b blk h => by
     obtain ⟨b₁, h₁', e1, e2, e3, e4, e5, e6⟩ := h₁.kept b blk h
     obtain ⟨b₂, h₂', f1, f2, f3, f4, f5, f6⟩ := h₂.kept b b₁ h₁'
-    exact ⟨b₂, h₂', f1.trans e1, f2.trans e2, f3.trans e3, f4.trans e4, f5.trans e5, fun h => e6 (f6 h)⟩⟩
+    exact ⟨b₂, h₂', f1.trans e1, f2.trans e2, f3.trans e3, f4.trans e4, f5.trans e5, fun h => e6 (f6 h)⟩,
+   fun b blk blk₂ h h₂' => by
+    obtain ⟨blk₁, h₁', -⟩ := h₁.kept b blk h
+    exact (h₂.vol b blk₁ blk₂ h₁' h₂').trans (h₁.vol b blk blk₁ h h₁')⟩
 
 theorem ofKeeps {m m' : Mem} (h : Keeps m m') : Kept m m' :=
   ⟨fun b blk hb => by
     obtain ⟨blk', h', e1, e2, e3, e4, e5, e6⟩ := h.kept b blk hb
-    exact ⟨blk', h', e1, e2, e3, e4, e5, e6⟩⟩
+    exact ⟨blk', h', e1, e2, e3, e4, e5, e6⟩, h.vol⟩
 
 theorem ofBlocks {m m' : Mem} (h : m'.blocks = m.blocks) : Kept m m' := ofKeeps (Keeps.ofBlocks h)
 
-theorem alloc {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (n al : Nat) (vol : List (Nat × Nat)) (kind : BlockKind)
-    (owner : Owner) {rl : Bool} : Kept m (m.alloc n al vol kind owner rl).1 :=
-  ⟨fun b blk hb => ⟨blk, by simp [alloc_blocks, hI.ne_next hb, hb], rfl, rfl, rfl, rfl, rfl, id⟩⟩
+theorem alloc {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (n al : Nat) (ty : DeclTy) (vol : List (Nat × Nat)) (kind : BlockKind)
+    (owner : Owner) {rl : Bool} : Kept m (m.alloc n al ty vol kind owner rl).1 :=
+  ⟨fun b blk hb => ⟨blk, by simp [alloc_blocks, hI.ne_next hb, hb], rfl, rfl, rfl, rfl, rfl, id⟩,
+   fun b blk blk' hb h' => by simp [alloc_blocks, hI.ne_next hb, hb] at h'; subst h'; rfl⟩
 
 theorem persist {m m' : Mem} (h : Kept m m') : Persist m m' :=
   ⟨fun b blk hb => by
     obtain ⟨blk', h', e1, e2, e3, e4, e5, -⟩ := h.kept b blk hb
-    exact ⟨blk', h', e1, e2, e4, e5, fun h => e3 ▸ h, fun _ => e3⟩⟩
+    exact ⟨blk', h', e1, e2, e4, e5, fun h => e3 ▸ h, fun _ => e3⟩, h.vol⟩
 
 theorem actRel {ta ta' : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct} (hk : Kept m m') (h : ActRel FL ta m a fa)
     (he : MemExt ta ta' m m') : ActRel FL ta' m' a fa where
@@ -731,10 +752,10 @@ theorem mod_sub {a b k : Nat} (ha : a % k = 0) (hb : b % k = 0) (_hle : b ≤ a)
 
 /-- **Binding parameters**: the source's allocations and stores of the
 parameters are the flat machine's writes to the frame's slots. -/
-theorem bindParams_sim (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0 < d.size)
+theorem bindParams_sim {u : Nat} (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0 < d.size)
     (hbase : FL.stackLo + fl.size ≤ base) (hb16 : base % 16 = 0) (htop : base ≤ FL.top) (h64 : FL.top ≤ Mem.addrBound)
     (hlo : 16 ≤ FL.stackLo) :
-    ∀ {σ m ps svs σ' m' bs}, BindParams fn σ m ps svs σ' m' bs →
+    ∀ {σ m ps svs σ' m' bs}, BindParams fn u σ m ps svs σ' m' bs →
       ∀ {ta : TA} {f : FMem} {fvs : List FVal} {f' : FMem}, MemInv ta m f → StackMapped FL f →
         (ps.map (·.1)).Nodup →
         (∀ p ∈ ps, ∀ d o, fn.slotDecl p.1 = some d → fl.slotOff p.1 = some o →
@@ -783,15 +804,15 @@ theorem bindParams_sim (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0 < d.size)
         mod_sub (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h16) (Nat.dvd_of_mod_eq_zero hb16)))
           hoal (by omega)
       have hmapx : ∀ i, i < d.size → (f (base - o + i)).isSome := fun i hi => hmap _ (by omega) (by omega)
-      have hI₀ := hI.allocAt (al := d.align) (vol := d.volatile) (kind := .object d.writable) (owner := .unit) (rl := false) hpos hal (by omega)
+      have hI₀ := hI.allocAt (al := d.align) (ty := fn.tables.declTy u d.type) (vol := d.volatile) (kind := .object d.writable) (owner := .unit) (rl := false) hpos hal (by omega)
         (by omega) hclear hmapx
-      have hext₀ := hI.memExt_alloc (base - o) d.size d.align d.volatile (.object d.writable) .unit (rl := false)
-      have hk₀ := Kept.alloc hI d.size d.align d.volatile (.object d.writable) .unit (rl := false)
-      have hblk₀ : (m.alloc d.size d.align d.volatile (.object d.writable)).1.blocks m.next = some (newBlock m d.size d.align d.volatile (.object d.writable) .unit) := by
+      have hext₀ := hI.memExt_alloc (base - o) d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit (rl := false)
+      have hk₀ := Kept.alloc hI d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit (rl := false)
+      have hblk₀ : (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1.blocks m.next = some (newBlock m d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false) := by
         simp [alloc_blocks]
-      have hp : PtrTgt (extTa ta m.next (base - o)) (m.alloc d.size d.align d.volatile (.object d.writable)).1 (.blk m.next 0) (base - o) :=
+      have hp : PtrTgt (extTa ta m.next (base - o)) (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1 (.blk m.next 0) (base - o) :=
         ⟨_, base - o, hblk₀, by simp [extTa], Nat.zero_le _, rfl⟩
-      have hS' : Mem.Initialise (m.alloc d.size d.align d.volatile (.object d.writable)).1 (Cfg.chunkOf t') d.align (.blk m.next 0) v m.next 0 m₂ := by
+      have hS' : Mem.Initialise (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1 (Cfg.chunkOf t') d.align (.blk m.next 0) v m.next 0 m₂ := by
         simpa using hS
       obtain ⟨f₁', hw', hI₂, hext₂⟩ := hI₀.init_n (chunk_ne_bool t') (width_eq t') hp (hv.ext hext₀).1 hS'
       rw [chunk_size] at hw'
@@ -807,7 +828,7 @@ theorem bindParams_sim (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0 < d.size)
         by_cases hbb : b = m.next
         · exact .inl hbb
         · refine .inr ⟨hbb, ?_⟩
-          cases ha : (m.alloc d.size d.align d.volatile (.object d.writable)).1.blocks b with
+          cases ha : (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1.blocks b with
           | none => rw [hkS.gone b ha] at h; cases h
           | some blka =>
             obtain ⟨blk', h', f1, -, f3, -, -, -⟩ := hkS.kept b blka ha
@@ -1457,7 +1478,7 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
   refine ⟨reach_step hI.reach hs, ⟨rfl, rfl, hI₂, hsym₁.ext he₂, ha', hs',
       ⟨reserved_run hwf.stackLo.2 hf' hg.2 hown₃ ha' hs'
         (accReserved_heap (a := { fa with temps, heap := heapDrop FL.stackLo (chainBase fa fstk) (heapAfter H ops) }) hH₂ hf' hg.2 hI.room.1.2),
-        hfi₂.readOnly, hfi₂.covered⟩⟩,
+        hfi₂.readOnly, hfi₂.covered, hfi₂.vol⟩⟩,
     ⟨hf', hg.2⟩, hown₃, funInv_blocks hb₂ hfn₁, ?_, hmap₁, hH₂, ?_, hI.room.1.2⟩
   · have := hI.code
     cases dst <;> exact this
@@ -1487,7 +1508,7 @@ theorem callInFault_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : Live
     Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inr (.inl ⟨u, fn, hct, h⟩))⟩)
   have hbr : ¬ m₁.EnvMeets lo top := fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inr (.inr h))⟩)
   obtain ⟨eb, heb, -⟩ := (funcOk_of hok (callInTarget_spec hmi₁ hfn₁ hct).1).entry
-  by_cases hB : ∃ σ m₃ bs, Cfg.BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs
+  by_cases hB : ∃ σ m₃ bs, Cfg.BindParams fn u (fun _ => none) m₂ fn.params vs σ m₃ bs
   · obtain ⟨σ, m₃, bs, hB⟩ := hB
     exact .inr ⟨_, .inr (.inl rfl), plus1 (.callIn hc hct hops hoal hB heb hbr)⟩
   · exact .inr ⟨_, .inr (.inl rfl), plus1 (.callInUB hc hct hops hoal hB hbr)⟩
@@ -1534,7 +1555,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
   rw [h1, h2] at hct
   obtain ⟨hmem, -⟩ := findByAddr_spec hfind
   obtain ⟨m₂, svs, hoal, hb₂, hI₂, -, hvr⟩ := ofAbiList_sim (ts := fn.abiParams) hI₁ (by rw [Cfg.Func.abiParams_ty]; exact hargs)
-  by_cases hB : ∃ σ m₃ bs, Cfg.BindParams fn (fun _ => none) m₂ fn.params svs σ m₃ bs
+  by_cases hB : ∃ σ m₃ bs, Cfg.BindParams fn u (fun _ => none) m₂ fn.params svs σ m₃ bs
   case neg =>
     refine .inr ⟨_, .inl ?_, plus1 (.callInUB hc hct hops hoal hB hbr)⟩
     exact ⟨_, .refl _, .inl trivial⟩
@@ -1661,7 +1682,8 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
   · -- the frame invariant
     refine ⟨reserved_run hwf.stackLo.2 hf' hg.2 hown' ha' hs'
       (accReserved_heap (a := ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops)⟩) hH₃ hf' hg.2 hI.room.1),
-      fun b blk a i hb hal ho hw hta hi => ?_, fun b blk a hb hal hadd hta i hi => ?_⟩
+      fun b blk a i hb hal ho hw hta hi => ?_, fun b blk a hb hal hadd hta i hi => ?_,
+      fun b blk a i hb hal ho hta hi hv => ?_⟩
     · rcases hcls b blk hb with ⟨blk₁, hb₁, e1, e3, e4, -, -, eta⟩ | ⟨-, s, d, o, -, hd, -, -, hsz, ho, hta'⟩
       · rw [eta] at hta
         exact hfi₁.readOnly b blk₁ a i hb₁ (e3 ▸ hal) (by rw [← isObject_of_kind e4]; exact ho) (by rw [← e4]; exact hw)
@@ -1678,6 +1700,13 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
       · rw [hta'] at hta; cases hta
         obtain ⟨-, -, h1, h2⟩ := hslot s d o hd ho
         exact .inr ⟨by omega, by omega⟩
+    · rcases hcls b blk hb with ⟨blk₁, hb₁, e1, e3, e4, -, -, eta⟩ | ⟨-, s, d, o, -, hd, -, -, hsz, ho, hta'⟩
+      · rw [eta] at hta
+        rw [hk₃.vol b blk₁ blk (by rw [hb₂]; exact hb₁) hb]
+        exact hfi₁.vol b blk₁ a i hb₁ (e3 ▸ hal) (by rw [← isObject_of_kind e4]; exact ho) hta (e1 ▸ hi) hv
+      · rw [hta'] at hta; cases hta
+        obtain ⟨-, -, h1, h2⟩ := hslot s d o hd ho
+        rw [hwf.volB_stack (by omega) (by omega)] at hv; cases hv
   · -- function blocks
     intro b blk uo x hb hk
     rcases hcls b blk hb with ⟨blk₁, hb₁, -, e3, e4, e5, -, eta⟩ | ⟨-, -, d₀, -, -, -, -, hk', -⟩

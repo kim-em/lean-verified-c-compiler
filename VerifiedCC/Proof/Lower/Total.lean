@@ -176,10 +176,11 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
         (decide (16 % v.align = 0) && (C.objSize Target.x86_64_linux P.composites v.type.ty).all (0 < ·))) = true ∧
       (∀ p ∈ b.params.toList, (Slice.QualType.slice? p.var.type).isSome = true ∨
         (fl = true ∧ (Slice.QualType.flt? p.var.type).isSome = true)) ∧
-      b.params.toList.map (fun p => Slice.QualType.slice? p.var.type) = f.type.params.map Slice.QualType.slice? ∧
+      b.params.toList.map (fun p => Slice.QualType.slice? p.var.type) =
+        (Slice.defType f b).params.map Slice.QualType.slice? ∧
       (fl = true → b.params.toList.map (fun p => Slice.QualType.flt? p.var.type) =
-        f.type.params.map Slice.QualType.flt?) ∧
-      Typed.funTypeOk f.type fl = true ∧
+        (Slice.defType f b).params.map Slice.QualType.flt?) ∧
+      Typed.funTypeOk (Slice.defType f b) fl = true ∧
       (b.params.toList.map (·.var.name) ++ Typed.blockVars b.body).Nodup ∧
       Typed.stmt { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
         f.type.ret b.body fl = true ∧
@@ -202,7 +203,8 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
     (k := fun x : LocalVar × Nat => (x.2, C.localAlign Target.x86_64_linux P.composites x.1)) (f := fun (x : LocalVar × Nat) => do
       let size ← liftOpt (toString "the object '" ++ toString x.fst.name ++ toString "' has a type of no size")
           (VerifiedCC.C.objSize Target.x86_64_linux P.composites x.fst.type.ty)
-      pure ({ id := x.snd, size := size, align := C.localAlign Target.x86_64_linux P.composites x.fst, writable := !C.constObj x.fst.type, volatile := C.volRanges Target.x86_64_linux P.composites size x.fst.type, regLike := C.regLikeIn b x.fst } : SlotDecl))
+      pure ({ id := x.snd, size := size, align := C.localAlign Target.x86_64_linux P.composites x.fst, writable := !C.constObj x.fst.type, volatile := C.volRanges Target.x86_64_linux P.composites size x.fst.type, regLike := C.regLikeIn b x.fst,
+               type := x.fst.type } : SlotDecl))
     (l := (List.map (fun x => x.var) b.params.toList ++ b.locals.toList).zipIdx) fun x hx => by
       obtain ⟨sz, hsz'⟩ := Option.isSome_iff_exists.mp (hsz x.1 (fst_mem_of_mem_zipIdx hx)).1.1
       exact ⟨_, by rw [hsz']; rfl, rfl⟩
@@ -230,7 +232,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
     simp only [Typed.Ctx.varTy, Option.isSome_map] at hx
     rw [List.findIdx?_isSome, List.any_eq_true]
     exact List.find?_isSome.mp hx
-  have hr : RetOk fl f.type.ret sig.ret := retOk_sig hsig
+  have hr : RetOk fl f.type.ret sig.ret := Frontend.Slice.defType_ret f b ▸ retOk_sig hsig
   obtain ⟨body, s', hrun, -, hbody⟩ :=
     stmt_succ hr _ b.body false false hc ⟨(fun h => by cases h), (fun h => by cases h)⟩ hst hj
       (labAt_func rfl rfl hnd) (fun x hx => by
@@ -266,7 +268,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
   simp only [Lc.Func.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq,
     binders_setPaths, labels_setPaths, check_setPaths]
   have hlab := hbody.2.2.1
-  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hbody.1 0 (by refine ⟨?_, ?_⟩ <;> intro n h <;> cases h)⟩,
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hbody.1 0 (by refine ⟨?_, ?_⟩ <;> intro n h <;> cases h)⟩,
     by rw [hlab]; exact List.nodup_range'⟩, by simp [hlab, List.mem_range'_1]⟩,
     by simp [hlab, List.mem_range'_1]⟩, setPaths_gotosOk hbnd' hg⟩
   · rw [hids]; exact List.nodup_range'
@@ -302,7 +304,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
     simp only [List.map_map, List.map_id] at h2
     rw [h2]
     have hp := sigOf?_params hsig
-    rw [params_mapM (b.params.toList.map (·.var.type)) f.type.params (by simpa using hps)
+    rw [params_mapM (b.params.toList.map (·.var.type)) (Slice.defType f b).params (by simpa using hps)
       (by rw [List.map_map]; exact hpty) (fun h1 => by rw [List.map_map]; exact hpflt h1)] at hp
     have := Option.some.inj hp
     rw [← this]

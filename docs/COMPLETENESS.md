@@ -545,6 +545,27 @@ above; lifting the position restrictions also needs the frontend to
 agree with GCC on which entity an attribute applies to (a type-position
 one to none).
 
+**Temporarily refused: `__builtin_constant_p` with several C names of one
+symbol.** Until lean-c-frontend#382 is fixed, the driver refuses a unit in which `__asm__` labels give one
+symbol several C names (`Program.sharedGlobals` or
+`Program.sharedFunctions` non-empty, system headers' declarations
+included) and whose preprocessed tokens include `__builtin_constant_p`
+(`driver.asm-shared-fold`, `Driver/Frontend.lean`, PR #887). The pinned
+frontend takes such names for different objects, and can fold
+`__builtin_constant_p` of an expression comparing their addresses to 1,
+discarding its nonconstant operands (`(&a == &b) ? (double)x : 1.0`; the
+bare `__builtin_constant_p(&a == &b)` is 0), where GCC gives 0
+(lean-c-frontend#382), and the fold drops the references that
+`slice.asm-shared` refuses. In the static initialisers of
+`tests/intake/driver-accept` it folds the comparison itself to unequal,
+GCC 14's value; `_Static_assert`, `__builtin_choose_expr`, case labels,
+array sizes, enumerators and bit-field widths refuse it. A static
+initialiser that applies a GNU bit or overflow builtin to such a
+comparison (`__builtin_bswap16((&a == &b) ? 256 : 1)`, `__builtin_ctz`,
+`__builtin_add_overflow_p`) is accepted, where GCC 14 refuses it as not
+constant: a difference of acceptance, not of value. TODO: lifted with
+the pin of the frontend's fix.
+
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
 frontend keeps such a body as a shared-name entry
@@ -585,6 +606,37 @@ fetched bench corpus): 96 of the 132 compile, every one of them also with a reco
 and the largest type tree in any of their ASTs has 9 nodes. Lifting the
 bound needs a comparison linear in the shared types (a memoised
 structural comparison of `Ast.Program`).
+
+**Refused: compressed debug sections in the debug-section read-back**
+(#990; M11 D1b3b-ii, coordinator ruling Q8 (c), 20 Dec). The checked
+link reads the debug sections of its C inputs back, and `--check-image`
+reads the image's. Both compare each C unit's compilation unit and DWARF
+version with its record (`Driver.DebugRead`). Neither decompresses. A
+debug section with `SHF_COMPRESSED` set (`zlib-gabi`; any of the GNU
+debug families: `.debug_*`, `.gnu.linkonce.w*`, `.gnu.debuglto_*`), or
+one named `.zdebug_*` (`zlib-gnu`), gets its own verdict, "its debug sections are
+compressed", in any C input of the checked link and in any image
+`--check-image` checks against source records. A link under
+`-Wl,--compress-debug-sections` still passes, because its inputs are
+uncompressed. `--check-image` of its output is refused when the linker
+compressed a debug section (it leaves one uncompressed that compression
+would not make smaller). The limit is in completeness only. Lifting it
+needs a trusted inflate
+(#990).
+
+**Refused: an `ld -r` object of one lean-cc unit and foreign
+debug information** (M11 D1b3b-ii). The checked link reads the debug
+sections of an input with exactly one unit record as that unit's alone.
+A compilation unit that is not that unit's is therefore refused, and so
+is a `.debug_info` or `.debug_line` section when the unit has none (a
+level-0 unit's `-S` output assembled with `--gdwarf-5`). `ld -r` of such
+a unit with a foreign object that has debug information is refused for
+the same reason. Two or more lean-cc units in the `ld -r` object remove
+that refusal, and so does giving the foreign object to the final link as
+its own input. In either case a foreign compilation unit whose root has a
+form the reader does not read is still refused, wherever it is read: in
+the `ld -r` object at the checked link, and in the image at
+`--check-image`.
 
 ## Refusals kept for agreement with GCC
 

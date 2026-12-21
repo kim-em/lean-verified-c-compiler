@@ -56,7 +56,7 @@ theorem instrUses_renI (u d : ATemp → Nat) (i : IR.Instr) : instrUses (renI u 
   | call dst fc sig args =>
       cases fc <;> simp only [renI, renCallee, instrUses, calleeVars, exprVars_renE, flatMap_renA,
         List.map_append, List.nil_append]
-  | _ => simp only [renI, instrUses, exprVars_renE, List.map_append]
+  | _ => simp only [renI, instrUses, exprVars_renE, List.map_append, List.map_nil]
 
 theorem instrDef_renI (u d : ATemp → Nat) (i : IR.Instr) : instrDef (renI u d i) = (instrDef i).map (rmap d) := by
   cases i with
@@ -68,6 +68,7 @@ theorem uses_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) :
   cases i with
   | op i => simp only [rwInst, Inst.uses, instrUses_renI]; rfl
   | alloc _ | free _ => rfl
+  | dynAlloc _ e | alloca _ e => simp only [rwInst, Inst.uses, exprVars_renE]; rfl
 
 theorem defs_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) :
     (rwInst N σ n i).defs = i.defs.map fun y => verT N y (if y.1.isFlt then 0 else defK n) := by
@@ -77,7 +78,8 @@ theorem defs_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) :
     cases instrDef i with
     | none => rfl
     | some y => simp [rmap, dRen, verT]
-  | alloc _ | free _ => rfl
+  | alloc _ | free _ | dynAlloc _ _ => rfl
+  | alloca x e => rfl
 
 /-- The environment before position `i` of a body. -/
 abbrev envAt (σ : Env) (n : Nat) (is : List Inst) (i : Nat) : Env := envAfter σ n (is.take i)
@@ -164,7 +166,12 @@ theorem get_updEnv_mem {σ : Env} {n : Nat} {i : Inst} {y : ATemp} (h : y ∈ i.
       subst this
       simp only [updEnv, hd]
       rw [get_insert_self, hf]; rfl
-  | alloc _ | free _ => cases h
+  | alloc _ | free _ | dynAlloc _ _ => cases h
+  | alloca x e =>
+    simp only [Inst.defs, List.mem_singleton] at h
+    subst h
+    simp only [updEnv]
+    rw [get_insert_self, hf]; rfl
 
 /-- **The version a body leaves** for a non-floating temporary: the one
 it started with, if the body does not define it, or its definition's at

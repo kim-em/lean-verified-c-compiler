@@ -43,6 +43,9 @@ def ScopesIn (S : List SlotId) : Lc.Stmt → Prop
   | .scope ss b => (∀ s ∈ ss, s ∈ S) ∧ ScopesIn S b
   | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => ScopesIn S b
   | .skip | .instr _ | .exit _ | .ret _ | .trap | .goto _ _ => True
+  -- Milestone 9's dynamic statements: excluded (`Lc.Ok` has none) until
+  -- milestone 9's PR 1d proves their linearisation and removes this.
+  | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => False
 
 /-- Every `goto` of `s` jumps to a label below `N`, through scopes of
 slots in `S`. -/
@@ -50,7 +53,8 @@ def GotosIn (S : List SlotId) (N : Nat) : Lc.Stmt → Prop
   | .seq a b | .ite _ a b => GotosIn S N a ∧ GotosIn S N b
   | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => GotosIn S N b
   | .goto l path => l < N ∧ ∀ ss ∈ path, ∀ s ∈ ss, s ∈ S
-  | .skip | .instr _ | .exit _ | .ret _ | .trap => True
+  | .dynExit _ b => GotosIn S N b
+  | .skip | .instr _ | .exit _ | .ret _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => True
 
 /-- What linearisation needs of an `Lc` function. -/
 structure FuncPre (f : Lc.Func) : Prop where
@@ -72,7 +76,10 @@ def Pre (u : Lc.Unit) : Prop := ∀ f ∈ u.funcs, FuncPre f
 /-- The rest of a block: its edges have no arguments and targets below
 `n`; its slots are in `S`. -/
 def TailOK (S : List SlotId) (n : Nat) (t : Tail) : Prop :=
-  (∀ e ∈ t.2.edges, e.args = [] ∧ e.target < n) ∧ ∀ i ∈ t.1, ∀ s ∈ i.slots, s ∈ S
+  (∀ e ∈ t.2.edges, e.args = [] ∧ e.target < n) ∧ (∀ i ∈ t.1, ∀ s ∈ i.slots, s ∈ S) ∧
+    -- No dynamic allocation (milestone 9, interim: `ScopesIn` excludes
+    -- the dynamic statements until PR 1d).
+    ∀ i ∈ t.1, i.isDyn = false
 
 /-- The enclosing constructs: targets below `n`, scope slots in `S`. -/
 def EnvOK (S : List SlotId) (n : Nat) (env : List Ctl) : Prop :=
@@ -161,6 +168,13 @@ theorem freeOf_slots {S : List SlotId} {acc : List SlotId} (ha : ∀ s ∈ acc, 
   · simp at hi
   · simp only [List.mem_singleton] at hi; subst hi; exact ha s hs
 
+theorem freeOf_static (acc : List SlotId) : ∀ i ∈ freeOf acc, i.isDyn = false := by
+  intro i hi
+  unfold freeOf at hi
+  split at hi
+  · simp at hi
+  · simp only [List.mem_singleton] at hi; subst hi; rfl
+
 theorem exitTail_ok {S n} : ∀ (env : List Ctl) (k : Nat) (acc : List SlotId), EnvOK S n env →
     (∀ s ∈ acc, s ∈ S) → TailOK S n (exitTail env k acc)
   | [], _, acc, _, ha => ⟨by simp [exitTail, Cfg.Term.edges], by simp [exitTail]⟩
@@ -174,7 +188,7 @@ theorem exitTail_ok {S n} : ∀ (env : List Ctl) (k : Nat) (acc : List SlotId), 
     · exact he.2 ss (List.mem_cons_self ..) s hs
   | .target l :: _, 0, acc, he, ha =>
     ⟨by simp only [exitTail, goto, Cfg.Term.edges, List.mem_singleton]; rintro e rfl
-        exact ⟨rfl, he.1 l (List.mem_cons_self ..)⟩, freeOf_slots ha⟩
+        exact ⟨rfl, he.1 l (List.mem_cons_self ..)⟩, freeOf_slots ha, freeOf_static acc⟩
   | .target _ :: env, k + 1, acc, he, ha => by
     simp only [exitTail]
     exact exitTail_ok env k acc ⟨fun l hl => he.1 l (List.mem_cons_of_mem _ hl),
@@ -198,7 +212,10 @@ theorem tail_enter {S n} {sss : List (List SlotId)} {l : Label} (hs : ∀ ss ∈
   ⟨(tail_goto (S := S) hl).1, fun i hi x hx => by
     simp only [enterTail, allocs, List.mem_map] at hi
     obtain ⟨ss, hss, rfl⟩ := hi
-    exact hs ss hss x hx⟩
+    exact hs ss hss x hx, fun i hi => by
+    simp only [enterTail, allocs, List.mem_map] at hi
+    obtain ⟨ss, hss, rfl⟩ := hi
+    rfl⟩
 
 theorem scopeSlots_in {S n env} (he : EnvOK S n env) : ∀ x ∈ scopeSlots env, x ∈ S := by
   induction env with
@@ -279,11 +296,16 @@ theorem go_spec {S : List SlotId} {N : Nat} : ∀ (s : Lc.Stmt) {P : List Label}
     Inv S P (go s env k st).2 ∧ TailOK S (go s env k st).2.next (go s env k st).1 ∧
       st.next ≤ (go s env k st).2.next
   | .skip, _, _, _, _, hi, hk, _, _, _, _ => ⟨hi, hk, Nat.le_refl _⟩
+  | .dynAlloc .., _, _, _, _, _, _, _, hs, _, _ | .dynFree _, _, _, _, _, _, _, _, hs, _, _
+  | .dynExit .., _, _, _, _, _, _, _, hs, _, _ | .alloca .., _, _, _, _, _, _, _, hs, _, _ => hs.elim
   | .instr i, _, _, k, _, hi, hk, _, _, _, _ =>
     ⟨hi, ⟨hk.1, fun i' hi' s hs => by
       rcases List.mem_cons.1 hi' with rfl | hi'
       · simp [Cfg.Inst.slots] at hs
-      · exact hk.2 i' hi' s hs⟩, Nat.le_refl _⟩
+      · exact hk.2.1 i' hi' s hs, fun i' hi' => by
+      rcases List.mem_cons.1 hi' with rfl | hi'
+      · rfl
+      · exact hk.2.2 i' hi'⟩, Nat.le_refl _⟩
   | .seq a b, P, env, k, st, hi, hk, he, hs, hg, hN => by
     have hi' : Inv S (b.labels ++ (a.labels ++ P)) st :=
       hi.perm (by simp only [Lc.Stmt.labels, List.append_assoc]; exact List.perm_append_comm_assoc _ _ _)
@@ -325,7 +347,10 @@ theorem go_spec {S : List SlotId} {N : Nat} : ∀ (s : Lc.Stmt) {P : List Label}
     have hk' : TailOK S st.next (.free ss :: k.1, k.2) := ⟨hk.1, fun i hi' s hs' => by
       rcases List.mem_cons.1 hi' with rfl | hi'
       · exact hs.1 s hs'
-      · exact hk.2 i hi' s hs'⟩
+      · exact hk.2.1 i hi' s hs', fun i hi' => by
+      rcases List.mem_cons.1 hi' with rfl | hi'
+      · rfl
+      · exact hk.2.2 i hi'⟩
     have he' : EnvOK S st.next (.scope ss :: env) := ⟨fun l h => by
         rcases List.mem_cons.1 h with h | h
         · cases h
@@ -335,10 +360,13 @@ theorem go_spec {S : List SlotId} {N : Nat} : ∀ (s : Lc.Stmt) {P : List Label}
         · cases h; exact hs.1
         · exact he.2 ss' h⟩
     obtain ⟨hi₁, hk₁, hn₁⟩ := go_spec body hi hk' he' hs.2 hg hN
-    refine ⟨hi₁, ⟨hk₁.1, fun i hi' s hs' => ?_⟩, hn₁⟩
-    rcases List.mem_cons.1 hi' with rfl | hi'
-    · exact hs.1 s hs'
-    · exact hk₁.2 i hi' s hs'
+    refine ⟨hi₁, ⟨hk₁.1, fun i hi' s hs' => ?_, fun i hi' => ?_⟩, hn₁⟩
+    · rcases List.mem_cons.1 hi' with rfl | hi'
+      · exact hs.1 s hs'
+      · exact hk₁.2.1 i hi' s hs'
+    · rcases List.mem_cons.1 hi' with rfl | hi'
+      · rfl
+      · exact hk₁.2.2 i hi'
   | .ret v, _, _, _, _, hi, _, _, _, _, _ => ⟨hi, ⟨by simp [go, Cfg.Term.edges], by simp [go]⟩, Nat.le_refl _⟩
   | .trap, _, _, _, _, hi, _, _, _, _, _ => ⟨hi, ⟨by simp [go, Cfg.Term.edges], by simp [go]⟩, Nat.le_refl _⟩
   | .label l b, P, env, k, st, hi, hk, he, hs, hg, hN | .case l _ _ b, P, env, k, st, hi, hk, he, hs, hg, hN
@@ -349,12 +377,18 @@ theorem go_spec {S : List SlotId} {N : Nat} : ∀ (s : Lc.Stmt) {P : List Label}
     obtain ⟨hi₁, hk₁, hn₁⟩ := go_spec b hi' hk he hs hg hN
     exact ⟨inv_emit hi₁ hk₁, tail_goto (Nat.lt_of_lt_of_le hl hn₁), hn₁⟩
   | .goto l path, _, env, _, st, hi, _, he, _, hg, hN => by
-    refine ⟨hi, ⟨(tail_goto (S := S) (Nat.lt_of_lt_of_le hg.1 hN)).1, fun i hi' x hx => ?_⟩, Nat.le_refl _⟩
-    rcases List.mem_append.1 hi' with hi' | hi'
-    · exact freeOf_slots (fun y hy => scopeSlots_in he y (List.mem_filter.1 hy).1) i hi' x hx
-    · simp only [allocs, List.mem_map] at hi'
-      obtain ⟨ss, hss, rfl⟩ := hi'
-      exact hg.2 ss (List.mem_of_mem_drop hss) x hx
+    refine ⟨hi, ⟨(tail_goto (S := S) (Nat.lt_of_lt_of_le hg.1 hN)).1, fun i hi' x hx => ?_, fun i hi' => ?_⟩,
+      Nat.le_refl _⟩
+    · rcases List.mem_append.1 hi' with hi' | hi'
+      · exact freeOf_slots (fun y hy => scopeSlots_in he y (List.mem_filter.1 hy).1) i hi' x hx
+      · simp only [allocs, List.mem_map] at hi'
+        obtain ⟨ss, hss, rfl⟩ := hi'
+        exact hg.2 ss (List.mem_of_mem_drop hss) x hx
+    · rcases List.mem_append.1 hi' with hi' | hi'
+      · exact freeOf_static _ i hi'
+      · simp only [allocs, List.mem_map] at hi'
+        obtain ⟨ss, hss, rfl⟩ := hi'
+        rfl
   | .switch e body, P, env, k, st, hi, hk, he, hs, hg, hN => by
     have hlab : ∀ l ∈ body.labels, l < st.next := fun l hl => (hi.pending l (List.mem_append_left _ hl)).1
     obtain ⟨hi₁, hl₁, hn₁⟩ := mat_spec hi hk
@@ -407,6 +441,8 @@ theorem chain_prefix : ∀ (cs : List (Expr .cint × Tail)) (fb : Tail) (st : St
 theorem go_prefix : ∀ (s : Lc.Stmt) (env : List Ctl) (k : Tail) (st : St),
     ∃ new, (go s env k st).2.blocks = st.blocks ++ new
   | .skip, _, _, _ | .instr _, _, _, _ | .exit _, _, _, _ | .ret _, _, _, _ | .trap, _, _, _ => ⟨[], by simp [go]⟩
+  | .dynAlloc .., _, _, _ | .dynFree _, _, _, _ | .alloca .., _, _, _ => ⟨[], by simp [go]⟩
+  | .dynExit _ j, env, k, st => by simpa only [go] using go_prefix j env k st
   | .seq a b, env, k, st => by
     obtain ⟨n₁, h₁⟩ := go_prefix b env k st
     obtain ⟨n₂, h₂⟩ := go_prefix a env (go b env k st).1 (go b env k st).2
@@ -511,7 +547,16 @@ theorem lineariseFunc_ok (f : Lc.Func) (h : FuncPre f) : Cfg.FuncOk (lineariseFu
       rw [(hi.blocks _ hbm).1, ha]; rfl
     · simp at hd
   · intro l blk hlb i hi' s hs
-    exact (hi.blocks _ hlb).2.2 i hi' s hs
+    exact (hi.blocks _ hlb).2.2.1 i hi' s hs
+
+/-- Linearisation makes no dynamic allocation from a function with the
+precondition (milestone 9, interim: `ScopesIn` excludes the dynamic
+statements). -/
+theorem lineariseFunc_static (f : Lc.Func) (h : FuncPre f) :
+    ∀ l blk, (l, blk) ∈ (lineariseFunc f).blocks → ∀ i ∈ blk.body, i.isDyn = false := by
+  obtain ⟨hi, -⟩ := body_spec _ f.body h.scopes h.gotos h.labels h.labelsLt h.labelsAll
+  intro l blk hlb i hi'
+  exact (hi.blocks _ hlb).2.2.2 i hi'
 
 /-- Linearisation produces well-formed `Cfg` (`Cfg.Ok`) from every unit
 satisfying the precondition. -/

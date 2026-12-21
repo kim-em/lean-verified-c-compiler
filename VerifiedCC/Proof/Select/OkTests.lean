@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Select.Ok
 import VerifiedCC.Backend.X64.Emit
+import VerifiedCC.Bridge.Inv
 
 /-!
 # Regression tests of selection's checks on floating code and volatile accesses
@@ -40,6 +41,11 @@ integer one only in its floating part:
   `callArgsOk`), refusing a ninth SSE argument and an SSE one of a width
   no SSE type has, and `emit` itself accepts a unit defining such a
   function;
+* `dyn_shape_refused`, `dyn_forms_refused`, `dyn_forms_not_progOk`: a
+  function with a dynamic slot, its allocation or both, or any one
+  dynamic form alone (`dynAlloc`, `alloca`, `ptrAddDyn`, `ptrDiffDyn`, a
+  return with a nonempty `first`), is refused by selection's premise and
+  is not `Bridge.ProgOk` (milestone 9, until they are lowered);
 * `mx_flt_instr_accepted`: `long f(long)` with an integer `mov` in a
   second block passes `unitChecks` and `emit`, and so does every form of
   every floating instruction there instead (each format, operator,
@@ -67,9 +73,22 @@ def dblSig : Sig := { params := [], ret := some (.flt .f64) }
 
 def ret0 : Cfg.Term := .ret (some ⟨_, .const (s := true) (w := .b32) 0⟩)
 
-/-- A one-block function returning `int`, with one 8-byte slot. -/
-def fn1 (body : List Cfg.Inst) (term : Cfg.Term) : Cfg.Func :=
-  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8, volatile := [] }], params := [],
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
+/-- `double`, the declared type of a slot that holds one. -/
+def dblQT : LeanCFrontend.Ast.QualType := .mk (.float .double) {} none
+
+/-- A one-block function returning `int`, with one 8-byte slot of
+declared type `ty`. -/
+def fn1 (body : List Cfg.Inst) (term : Cfg.Term) (ty : LeanCFrontend.Ast.QualType := slotTy 8) : Cfg.Func :=
+  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8, volatile := [], type := ty }], params := [],
     entry := 0, blocks := [(0, { params := [], body := body, term := term })] }
 
 /-- `g()`, its result kept in temporary 0 of type `t`. -/
@@ -89,7 +108,7 @@ theorem ret_nested_flt_accepted :
 /-- `double d = *p; *p = d;` (slot 0) passes. -/
 theorem flt_load_store_accepted :
     FuncExtra.check (fn1 [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8 .plain),
-      .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0) = true := by decide
+      .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0 dblQT) = true := by decide
 
 /-- `double d = *p; g(d);` with `int g(double)` (slot 0). -/
 def argBody : List Cfg.Inst :=
@@ -97,7 +116,7 @@ def argBody : List Cfg.Inst :=
    .op (.call (some ⟨.cint, ⟨1⟩⟩) (.direct ⟨"g", false⟩) { params := [.flt .f64], ret := some .cint }
      [⟨.flt .f64, .temp ⟨0⟩⟩])]
 
-theorem flt_arg_accepted : FuncExtra.check (fn1 argBody ret0) = true := by decide
+theorem flt_arg_accepted : FuncExtra.check (fn1 argBody ret0 dblQT) = true := by decide
 
 /-- `d = 1.0 + 1.0;` in the body, `return 0;`. -/
 def farithBody : List Cfg.Inst :=
@@ -109,22 +128,30 @@ theorem flt_farith_accepted : FuncExtra.check (fn1 farithBody ret0) = true := by
 abbrev L : Sty := .int .b64 true
 abbrev D : Sty := .flt .f64
 
-/-- `t f(t x) { return x; }`, `x` in slot 0 of `size` bytes, through a
-second block whose parameter of type `t` the entry block's terminator
-`term` passes `x` (loaded into temporary 0) to. -/
-def edgeFnWith (t : Sty) (size : Nat) (term : Cfg.Term) : Cfg.Func :=
+/-- The source type of a parameter of class `t`, and its alignment:
+`long`, `double` and `float` for the tests' classes. -/
+def srcOf : Sty → LeanCFrontend.Ast.QualType × Nat
+  | .flt .f64 => (dblQT, 8)
+  | .flt .f32 => (.mk (.float .float) {} none, 4)
+  | _ => (.mk (.int .long) {} none, 8)
+
+/-- `t f(t x) { return x; }`, `x` in slot 0 of `size` bytes, alignment
+`al` and declared type `ty`, through a second block whose parameter of
+type `t` the entry block's terminator `term` passes `x` (loaded into
+temporary 0) to. -/
+def edgeFnWith (t : Sty) (size : Nat) (term : Cfg.Term) (ty : LeanCFrontend.Ast.QualType) (al : Nat) : Cfg.Func :=
   { name := ⟨"f", false⟩, sig := { params := [t], ret := some t },
-    slots := [{ id := 0, size := size, align := 4, volatile := [] }], params := [(0, t)], entry := 0,
+    slots := [{ id := 0, size := size, align := al, volatile := [], type := ty }], params := [(0, t)], entry := 0,
     blocks := [(0, { params := [], body := [.op (.load (t := t) ⟨0⟩ (.slot 0) (Mx.width t).bytes .plain)],
                      term := term }),
                (1, { params := [⟨t, ⟨1⟩⟩], body := [], term := .ret (some ⟨t, .temp ⟨1⟩⟩) })] }
 
 /-- The jump to block 1 passing temporary 0. -/
-def edgeFn (t : Sty) : Cfg.Func := edgeFnWith t 8 (.jump ⟨1, [⟨t, .temp ⟨0⟩⟩]⟩)
+def edgeFn (t : Sty) : Cfg.Func := edgeFnWith t 8 (.jump ⟨1, [⟨t, .temp ⟨0⟩⟩]⟩) (srcOf t).1 (srcOf t).2
 
 /-- A branch both of whose edges go to block 1 passing `a`. -/
 def branchFn (t : Sty) (a : Expr t) : Cfg.Func :=
-  edgeFnWith t 8 (.branch (.const (s := true) (w := .b32) 1) ⟨1, [⟨t, a⟩]⟩ ⟨1, [⟨t, a⟩]⟩)
+  edgeFnWith t 8 (.branch (.const (s := true) (w := .b32) 1) ⟨1, [⟨t, a⟩]⟩ ⟨1, [⟨t, a⟩]⟩) (srcOf t).1 (srcOf t).2
 
 /-- A `double` parameter, block parameter, edge argument and result pass,
 on a jump and on a branch, as their `long` counterparts do; a branch
@@ -136,10 +163,13 @@ theorem flt_edge_accepted :
       FuncExtra.check (branchFn D (.fconst 0x3FF0000000000000)) = false := by decide
 
 /-- A parameter's slot holds its type's width: 4 bytes are enough for a
-`float` and not for a `double`. -/
+`float` and not for a `double` (the deliberately undersized slot, four
+bytes of `char[4]`, aligned to 4). -/
 theorem flt_param_slot :
-    FuncExtra.check (edgeFnWith (.flt .f32) 4 (.jump ⟨1, [⟨.flt .f32, .temp ⟨0⟩⟩]⟩)) = true ∧
-      FuncExtra.check (edgeFnWith D 4 (.jump ⟨1, [⟨D, .temp ⟨0⟩⟩]⟩)) = false := by decide
+    FuncExtra.check (edgeFnWith (.flt .f32) 4 (.jump ⟨1, [⟨.flt .f32, .temp ⟨0⟩⟩]⟩) (srcOf (.flt .f32)).1
+      (srcOf (.flt .f32)).2) = true ∧
+      FuncExtra.check (edgeFnWith D 4 (.jump ⟨1, [⟨D, .temp ⟨0⟩⟩]⟩) (.mk (.array (.mk (.int .char) {} none) (.fixed 4)) {} none) 4) = false := by
+  decide
 
 /-- A unit defining `f` alone. -/
 def unitOf (f : Cfg.Func) : Cfg.Unit := { target := "x86_64", globals := [], decls := [], funcs := [f] }
@@ -149,13 +179,91 @@ selection's premise check, `ShapeExtra.check`. -/
 theorem flt_shape_accepted :
     ShapeExtra.check (unitOf (fn1 [callG (.flt .f64) dblSig] ret0)) = true ∧
       ShapeExtra.check (unitOf (fn1 [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8 .plain),
-        .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0)) = true ∧
-      ShapeExtra.check (unitOf (fn1 argBody ret0)) = true ∧
+        .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0 dblQT)) = true ∧
+      ShapeExtra.check (unitOf (fn1 argBody ret0 dblQT)) = true ∧
       ShapeExtra.check (unitOf (fn1 farithBody ret0)) = true ∧
       ShapeExtra.check (unitOf (branchFn D (.temp ⟨0⟩))) = true ∧
       ShapeExtra.check (unitOf (fn1 [] (.ret (some ⟨_, .bin .add (.const (s := true) (w := .b32) 0)
         (.ftruth (.fconst (f := .f64) 0x3FF0000000000000))⟩)))) = true ∧
       ShapeExtra.check (unitOf (edgeFn D)) = true := by decide
+
+/-! ### Dynamic slots (milestone 9, interim)
+
+Until selection lowers them (VLA.md's PR 5), its premise refuses every
+dynamic form: a function allocating its declared 16-byte dynamic slot 1,
+freeing it and returning 7 fails `ShapeExtra.check` (so
+`Bridge.ProgOk.static` is never assumed of it), for its declaration
+(`FuncExtra.dyns`) and for its `dynAlloc` (`instExtra`) alike; the same
+function with a static slot instead passes. -/
+
+def ret7 : Cfg.Term := .ret (some ⟨_, .const (s := true) (w := .b32) 7⟩)
+
+def dynBody : List Cfg.Inst := [.dynAlloc 1 (.const 16), .free [1]]
+
+def dynFn16 : Cfg.Func := { fn1 dynBody ret7 with dyns := [⟨1, true⟩] }
+
+theorem dyn_shape_refused :
+    ShapeExtra.check (unitOf dynFn16) = false ∧
+      FuncExtra.check { dynFn16 with dyns := [] } = false ∧
+      FuncExtra.check { fn1 [.free [1]] ret7 with dyns := [⟨1, true⟩] } = false ∧
+      ShapeExtra.check (unitOf (fn1 [.alloc [0], .free [0]] ret7)) = true := by decide
+
+/-- Each dynamic form alone, in an otherwise static function with no
+dynamic declaration: a `dynAlloc`, an `alloca`, a `ptrAddDyn`, a
+`ptrDiffDyn`, and a return with a nonempty `first`. -/
+def dynAllocOnly : Cfg.Func := fn1 [.dynAlloc 1 (.const 16)] ret7
+def allocaOnly : Cfg.Func := fn1 [.alloca ⟨1⟩ (.const 16)] ret7
+def ptrAddDynOnly : Cfg.Func :=
+  fn1 [.op (.ptrAddDyn ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) false (.const 4))] ret7
+def ptrDiffDynOnly : Cfg.Func := fn1 [.op (.ptrDiffDyn ⟨1⟩ (.slot 0) (.slot 0) (.const 4))] ret7
+def retFirstOnly : Cfg.Func := fn1 [] (.ret (some ⟨_, .const (s := true) (w := .b32) 7⟩) [0])
+
+/-- Selection refuses each of them on its own (`instExtra`, `scaleOkB`,
+`termExtra`). -/
+theorem dyn_forms_refused :
+    ShapeExtra.check (unitOf dynAllocOnly) = false ∧ ShapeExtra.check (unitOf allocaOnly) = false ∧
+      ShapeExtra.check (unitOf ptrAddDynOnly) = false ∧ ShapeExtra.check (unitOf ptrDiffDynOnly) = false ∧
+      ShapeExtra.check (unitOf retFirstOnly) = false := by decide
+
+/-- A unit whose function has a dynamic form is not `Bridge.ProgOk`
+(`ProgOk.static`). -/
+theorem not_progOk {f : Cfg.Func} (h : ¬ Bridge.StaticFn f) : ¬ Bridge.ProgOk [unitOf f] :=
+  fun hok => h (hok.static 0 f (by simp [Bridge.funcsOf, unitOf]))
+
+/-- The bridge's premise excludes each form on its own, and the
+declaration alone (`dynFn16` without its `dynAlloc`). -/
+theorem dyn_forms_not_progOk :
+    ¬ Bridge.ProgOk [unitOf dynAllocOnly] ∧ ¬ Bridge.ProgOk [unitOf allocaOnly] ∧
+      ¬ Bridge.ProgOk [unitOf ptrAddDynOnly] ∧ ¬ Bridge.ProgOk [unitOf ptrDiffDynOnly] ∧
+      ¬ Bridge.ProgOk [unitOf retFirstOnly] ∧ ¬ Bridge.ProgOk [unitOf { fn1 [] ret7 with dyns := [⟨1, true⟩] }] := by
+  refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_⟩ <;>
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isDyn, dynAllocOnly, allocaOnly,
+      ptrAddDynOnly, ptrDiffDynOnly, retFirstOnly, fn1]
+
+/-! ### Atomic operations (interim, docs/design/ATOMICS.md)
+
+Until PR A4 selection refuses each atomic operation (`scaleOkB`), and
+until PR A2 the bridge's premise excludes it (`StaticInst`); a plain
+load of the same object is accepted by both. -/
+
+def aloadOnly : Cfg.Func := fn1 [.op (.aload (t := .cint) ⟨1⟩ (.slot 0) 4 .seqCst false)] ret7
+def astoreOnly : Cfg.Func := fn1 [.op (.astore (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst)] ret7
+def armwOnly : Cfg.Func := fn1 [.op (.armw .add ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) 4 .relaxed false)] ret7
+def afenceOnly : Cfg.Func := fn1 [.op (.afence .seqCst)] ret7
+def plainLoadOnly : Cfg.Func := fn1 [.op (.load (t := .cint) ⟨1⟩ (.slot 0) 4 .plain)] ret7
+
+theorem atomic_refused :
+    ShapeExtra.check (unitOf aloadOnly) = false ∧ ShapeExtra.check (unitOf astoreOnly) = false ∧
+      ShapeExtra.check (unitOf armwOnly) = false ∧ ShapeExtra.check (unitOf afenceOnly) = false ∧
+      ShapeExtra.check (unitOf plainLoadOnly) = true := by decide
+
+theorem atomic_not_progOk :
+    ¬ Bridge.ProgOk [unitOf aloadOnly] ∧ ¬ Bridge.ProgOk [unitOf astoreOnly] ∧
+      ¬ Bridge.ProgOk [unitOf armwOnly] ∧ ¬ Bridge.ProgOk [unitOf afenceOnly] ∧
+      Bridge.StaticFn plainLoadOnly := by
+  refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, ?_⟩ <;>
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isDyn, IR.Instr.isAtomic, aloadOnly,
+      astoreOnly, armwOnly, afenceOnly, plainLoadOnly, fn1, ret7]
 
 /-! ### Volatile accesses (volatile part (c))
 
@@ -277,19 +385,19 @@ theorem mx_flt_callInd_checks :
       unitChecks (callIndUnit [] (some (.b16, true, none))) [] = false := by decide
 
 -- `emit` itself: SSE arguments and results are emitted.
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) spillAll).toOption.isSome
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (callIndUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) spillAll).toOption.isSome
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) spillAll).toOption.isSome
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (callIndUnit (List.replicate 9 ⟨.b64, false, ⟨0⟩, true⟩) none) spillAll).toOption.isNone
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (callUnit L L [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) spillAll).toOption.isSome
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (callUnit D L [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) spillAll).toOption.isSome
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (callUnit L D [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) spillAll).toOption.isSome
 
 /-- A function's classes are its signature's, in order (`double h(float,
@@ -302,10 +410,10 @@ theorem mx_flt_classes :
 /-- A unit defining `mxId p r`. -/
 def defUnit (p r : Sty) : Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [mxId p r] }
 
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit L L) spillAll).toOption.isSome
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D L) spillAll).toOption.isSome
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit L D) spillAll).toOption.isSome
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D D) spillAll).toOption.isSome
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit L L) spillAll).toOption.isSome
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D L) spillAll).toOption.isSome
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit L D) spillAll).toOption.isSome
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D D) spillAll).toOption.isSome
 
 /-- `mxId L L` with the instruction `i` in a second block, reached from
 the entry block: integer signatures throughout. -/
@@ -334,7 +442,7 @@ theorem fltInstrs_nodup : fltInstrs.Nodup := by decide
 
 /-- The emitted directives of a unit (`spillAll`), and its SSE instructions. -/
 def emittedDirs (u : Mx.Unit) : List Directive :=
-  (emitUnit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } u spillAll).sections.flatMap
+  (emitUnit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } u spillAll).sections.flatMap
     fun s => s.dirs.map (·.directive)
 
 /-- A legacy SSE instruction of the floating cores (F15). -/
@@ -354,7 +462,7 @@ def isAvxDir : Directive → Bool
 
 /-- `emit` accepts the unit (`spillAll`). -/
 def emitOk (u : Mx.Unit) : Bool :=
-  (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } u spillAll).toOption.isSome
+  (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } u spillAll).toOption.isSome
 
 theorem mx_flt_instr_accepted :
     unitChecks (instrUnit (.mov .b64 ⟨0⟩ (.reg ⟨0⟩))) [] = true ∧
