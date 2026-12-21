@@ -309,4 +309,124 @@ theorem AsgAgg.not_overlap (h : AsgAgg X m lhs src b off b' off' n al bs) {fp : 
 
 end
 
+/-! ### The source's read -/
+
+section
+variable {X : Ctx} {m : Mem} {lhs src : Ast.Expr} {b off b' off' n al : Nat} {bs : List AByte}
+  {cst fe : Bool} {ty : QualType}
+
+/-- **The steps of the source's read**: its bytes, the memory unchanged. -/
+theorem AsgAgg.red_conv (h : AsgAgg X m lhs src b off b' off' n al bs) {ks : RExpr} (hk : PE X m src ks)
+    {r' : RExpr} {m' : Mem} (hred : Red X (.op (.conv .lvalue src cst fe) ty [ks]) m r' m') :
+    ∃ fp, Reads fp ∧ r' = .val (.agg bs) (aggReadFp fp b' off' n) ∧ m' = m := by
+  obtain ⟨c, hc⟩ := h.srcComp
+  cases hred with
+  | load _ hacc => rw [accessOf_composite hc] at hacc; cases hacc
+  | conv => obtain ⟨_, _, hkk⟩ := h.src_done hk (by simp [RExpr.done]); cases hkk
+  | loadAgg _ _ _ hsz hal hld =>
+    obtain ⟨_, hf, hkk⟩ := h.src_done hk (by simp [RExpr.done])
+    cases hkk
+    rw [h.sameTy, h.size] at hsz; cases hsz
+    cases hld with
+    | mk hr hb =>
+      obtain ⟨rfl, rfl⟩ := resolve_at_inv (by simpa [Mem.norm] using hr)
+      have hbs := h.bytes
+      simp only [bytesAt, hb, Option.map_some, Option.some.injEq] at hbs
+      subst hbs
+      exact ⟨_, hf, rfl, rfl⟩
+  | defer hsl => simp [storeLhs] at hsl
+  | pendLift _ hki => have := getElem_singleton_pend hki; subst this; exact hk.not_pend.elim
+  | _ => first
+    | (simp_all [Ast.Expr.ty]; done)
+    | (cases hk; done)
+    | (obtain ⟨_, _, hkk⟩ := h.src_done hk (by simp [RExpr.done]); cases hkk; done)
+    | skip
+
+/-- The source's read has a step in any memory where the source is
+readable. -/
+theorem AsgAgg.red_conv_exists (h : AsgAgg X m lhs src b off b' off' n al bs) {fp : Footprint} (hf : Reads fp)
+    {m₁ : Mem} (hr : ReadAt m₁ b' off' n al) :
+    ∃ r' m', Red X (.op (.conv .lvalue src cst fe) ty [.loc (.blk b' off') fp]) m₁ r' m' := by
+  obtain ⟨c, hc⟩ := h.srcComp
+  obtain ⟨blk, hb, hok⟩ := hr
+  exact ⟨_, _, .loadAgg h.srcNonvol h.srcNoVolIn hc (by rw [h.sameTy]; exact h.size)
+    (by rw [h.sameTy]; exact h.align) (.mk (resolve_at hb hok) hb) (fun t _ => not_writeClash_reads hf t)⟩
+
+theorem not_slice_conv_comp {T : Target} {src : Ast.Expr} {c : CompositeId} (hc : src.ty.ty = .composite c)
+    {kids : List RExpr} : ¬ RedInSlice T (.op (.conv .lvalue src cst fe) ty kids) := by
+  simp [RedInSlice, NodeInSlice, accessOf_composite hc]
+
+theorem not_nullptr_conv_comp {src : Ast.Expr} {c : CompositeId} (hc : src.ty.ty = .composite c)
+    {kids : List RExpr} : ¬ NullptrRedex (.op (.conv .lvalue src cst fe) ty kids) := by
+  match kids with
+  | [] | [.src _] | [.val _ _] | [.op _ _ _] | [.seqd _ _ _ _] | [.pend _ _] | [.hole _] | _ :: _ :: _ =>
+    simp [NullptrRedex]
+  | [.loc _ _] => simp [NullptrRedex, hc]
+
+/-- **The source's read is not undefined.** -/
+theorem AsgAgg.not_redUB_conv (h : AsgAgg X m lhs src b off b' off' n al bs) {ks : RExpr} (hk : PE X m src ks) :
+    ¬ RedUB X (.op (.conv .lvalue src cst fe) ty [ks]) m := by
+  obtain ⟨c, hc⟩ := h.srcComp
+  intro hu
+  cases hu with
+  | placed _ hs _ => exact not_slice_conv_comp hc hs
+  | picked _ _ _ hs _ => exact not_slice_conv_comp hc hs
+  | volObj _ _ _ _ _ _ _ hs =>
+    rcases hs with hs | hs
+    · exact not_slice_conv_comp hc hs
+    · exact not_nullptr_conv_comp hc hs
+  | nullptrAccess hn => exact not_nullptr_conv_comp hc hn
+  | volAgg hacc _ _ _ _ _ hres _ hb _ hvt =>
+    obtain ⟨_, -, hkk⟩ := h.src_done hk (by cases ks <;> simp_all [accessed, RExpr.done])
+    cases hkk
+    simp only [accessed, Option.some.injEq, Prod.mk.injEq] at hacc
+    obtain ⟨rfl, rfl, rfl⟩ := hacc
+    obtain ⟨rfl, rfl⟩ := resolve_at_inv (by simpa [Mem.norm] using hres)
+    obtain ⟨blk', hb', hok⟩ := h.read
+    rw [hb] at hb'; cases hb'
+    exact not_volTouchAgg (by simpa using namedObj_volFree h.srcVol) hok.2.2.2.2.2.2.2 hvt
+  | volCplxLoad hv => simp [h.srcNonvol] at hv
+  | bitField _ hbf _ => cases hbf; cases hk
+  | volBitField _ _ _ _ _ hbf => cases hbf; cases hk
+  | volVa hva => simp [vaAccessed] at hva
+  | _ => first
+    | (simp_all [Ast.Expr.ty]; done)
+    | (cases hk; done)
+    | (obtain ⟨_, _, hkk⟩ := h.src_done hk (by simp [RExpr.done]); cases hkk; done)
+    | skip
+
+end
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {lhs src : Ast.Expr} {b off b' off' n al : Nat} {bs : List AByte}
+  {cst fe : Bool} {ty : QualType}
+
+theorem AsgAgg.inertA_conv (h : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs) {ks : RExpr}
+    (hk : PE ⟨L, a⟩ m src ks) : InertA L a m (.op (.conv .lvalue src cst fe) ty [ks]) := by
+  obtain ⟨c, hc⟩ := h.srcComp
+  exact {
+    notBuiltin := rfl
+    notCall := by intros; simp
+    notVol := by
+      intro _ _ _ _ hv
+      cases hv with
+      | load hvol => simp [h.srcNonvol] at hvol
+    notVolRedex := by cases ks <;> simp [VolRedex, h.srcNonvol]
+    notAtomic := by intro _ _ _ _ _ h; cases h
+    notAtomicVol := by intro _ _ _ _ _ h; cases h
+    notAtomicRedex := by simp [AtomicRedex, AtomicNodeIn]
+    notAtomicUBSome := by intro _ _ h; cases h
+    aggStep := by
+      intro _ _ _ he hall _ m₁ hrm
+      cases he
+      obtain ⟨fp, hf, rfl⟩ := h.src_done hk (hall _ (by simp))
+      exact h.red_conv_exists hf (readAt_revealMore hrm h.read)
+    notStmtExpr := by intros; simp
+    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMWRedex := by cases ks <;> simp [VolRMWRedex]
+    notUB := h.not_redUB_conv hk
+    slice := fun hs => absurd hs (not_slice_conv_comp hc) }
+
+end
+
 end VerifiedCC.Logic
