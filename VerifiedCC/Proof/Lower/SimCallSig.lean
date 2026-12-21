@@ -290,8 +290,8 @@ may be called from another unit through a prototype that unit declares.
 The call lowers at the prototype (`fty`); the definition at the types its
 parameters are declared with (`Slice.defType`). C checks the call against
 the definition: the arguments, converted by the prototype, agree with the
-parameters' passed types (`C.ArgsOK`, C17 6.5.2.2p6, without the
-exceptions, as the call has a prototype), and the results are compatible
+parameters' passed types (`C.ArgsOK`, without the exceptions, as the
+call has a prototype; C17 6.5.2.2p9 and 6.7.6.3p15), and the results are compatible
 (`Linked.CompatTy`, 6.5.2.2p9). So the two signatures agree
 (`call_sig_old`). -/
 
@@ -454,7 +454,8 @@ theorem sigOf?_ret_some {T : Target} {fl : Bool} {f : FunType} {s : Sig} (h : si
 /-- **The lowered signatures agree**, for a prototyped call (`fty`, not
 variadic) of an old-style definition, typically another unit's: C's
 checks of the call (`hc`: compatible results, 6.5.2.2p9; `hargs`: the
-converted arguments agree with the parameters' passed types, 6.5.2.2p6)
+converted arguments agree with the parameters' passed types, 6.5.2.2p9
+and 6.7.6.3p15)
 and the arguments' typing at the prototype (`hal`). -/
 theorem call_sig_old {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {Y : Typed.Ctx} {cargs : List Ast.Expr} {vs : List C.Val}

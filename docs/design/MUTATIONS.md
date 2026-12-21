@@ -8033,7 +8033,7 @@ killed by its named test.
 | `c-envstep-image` | C/Step | Step.envStep: the operations are judged over the image's area only | C/SemTestsStackOwn `alloc_frames_no_step` | not measured |
 | `c-extret-guard` | C/Step | Step.extRet: a return leaving an announcement below the witness still resumes the caller | C/SemTestsStackOwn `ret_leak_only_envWrong` | not measured |
 
-## Functions without a prototype (the `functions` unblocker, PR B)
+## Functions without a prototype (the `functions` unblocker, PR B and its successor)
 
 Registered and run once on the PR (the merge policy runs mutations
 weekly on the hosted runner, never on the merge path).

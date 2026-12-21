@@ -176,8 +176,8 @@ parameter, whose argument C converts at entry (C17 6.9.1p10,
 alone (passed as a `double`; a definition without a prototype is
 admitted at any linkage); and admits a prototyped `float` parameter, and
 a static or external K&R definition with a `double` one, which comes in
-as itself, with a direct call passing it a `float`, promoted to `double`
-(6.5.2.2p6). -/
+as itself (the static one also with a direct call passing it a `float`,
+promoted to `double`, 6.5.2.2p6). -/
 #guard StepAtTests.lowersAt "int f(x) float x; { return 0; }" = some (false, false)
 #guard StepAtTests.rejectsAt "int f(x) float x; { return 0; }" = some #["slice.function"]
 #guard StepAtTests.lowersAt "int f(x) double x; { return 0; }" = some (true, false)

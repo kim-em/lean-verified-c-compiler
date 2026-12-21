@@ -11,6 +11,7 @@ int putchar(int c);
 unsigned long scale(unsigned long v, int *k);
 int zero(void);
 long diff(long a, long b);
+double half(double x);
 
 static void print_ulong(unsigned long v) {
   if (v >= 10) print_ulong(v / 10);
@@ -24,6 +25,9 @@ int main(void) {
   print_ulong(scale(6, &k));
   putchar('\n');
   print_ulong((unsigned long)diff(100, 58));
+  putchar('\n');
+  /* A double argument, in %xmm0 (an SSE parameter of a K&R definition). */
+  print_ulong((unsigned long)half(42.0));
   putchar('\n');
   return zero();
 }

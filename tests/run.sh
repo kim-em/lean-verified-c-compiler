@@ -3565,20 +3565,25 @@ for pr in "fa fb" "ga gb"; do
   set -- $pr
   if "$cc" "$o/$1.c" "$o/$2.c" -o "$o/$1$2" 2>"$o/$1$2.err"; then
     fail "knr-proto link: $1.c with $2.c must not link as C"
-  elif grep -q "the C units do not link" "$o/$1$2.err" && [ ! -e "$o/$1$2" ]; then
+  elif grep -q "the C units do not link: the declarations of '${1%a}' do not agree" "$o/$1$2.err" && [ ! -e "$o/$1$2" ]; then
     pass "knr-proto link: $1.c with $2.c (a prototype that disagrees with an old-style definition) does not link as C"
   else fail "knr-proto link: $1.c with $2.c: $(head -3 "$o/$1$2.err")"; fi
 done
-# A gcc unit calling lean-cc's external K&R definition without a
-# prototype (`unsigned long s();`): the arguments arrive promoted, at the
-# definition's incoming types (C.InArgs), as lean-cc's entry expects.
-printf 'unsigned long s();\nint main(void) { int k = 3; return s(5UL, &k) == 15 ? 0 : 1; }\n' > "$o/sa.c"
-printf 'unsigned long s(v, k) unsigned long v; int *k; { return v * (unsigned long)*k; }\n' > "$o/sb.c"
-if gcc -std=c17 -O0 -c "$o/sa.c" -o "$o/sa.o" && "$cc" -c "$o/sb.c" -o "$o/sb.o" 2>"$o/sb.err" \
-   && gcc "$o/sa.o" "$o/sb.o" -o "$o/sasb"; then
-  if "$o/sasb"; then pass "knr-proto link: a gcc call without a prototype of lean-cc's K&R definition"
-  else fail "knr-proto link: gcc's call without a prototype of lean-cc's K&R definition returned $?"; fi
-else fail "knr-proto link: gcc unit against lean-cc's K&R object: $(head -3 "$o/sb.err")"; fi
+# A gcc unit calling lean-cc's external definitions without a prototype
+# (`T f();`): a K&R one with a pointer, an `unsigned long` and a `double`
+# parameter (an SSE argument, `%al` set by gcc's call), and one with an
+# empty identifier list. The arguments arrive promoted, at the
+# definitions' incoming types (C.InArgs), as lean-cc's entry expects.
+printf 'unsigned long s();\ndouble h();\nint z();\nint main(void) { int k = 3; return s(5UL, &k) == 15 && h(2.5, 4L) == 10.0 ? z() : 1; }\n' > "$o/sa.c"
+printf 'unsigned long s(v, k) unsigned long v; int *k; { return v * (unsigned long)*k; }\ndouble h(x, n) double x; long n; { return x * (double)n; }\nint z() { return 0; }\n' > "$o/sb.c"
+if ! gcc -std=c17 -O0 -c "$o/sa.c" -o "$o/sa.o" 2>"$o/sa.err"; then
+  fail "knr-proto link: gcc -c of the caller without a prototype: $(head -3 "$o/sa.err")"
+elif ! "$cc" -c "$o/sb.c" -o "$o/sb.o" 2>"$o/sb.err"; then
+  fail "knr-proto link: lean-cc -c of the external definitions without a prototype: $(head -3 "$o/sb.err")"
+elif ! gcc "$o/sa.o" "$o/sb.o" -o "$o/sasb" 2>"$o/sasb.err"; then
+  fail "knr-proto link: gcc link of the caller without a prototype: $(head -3 "$o/sasb.err")"
+elif "$o/sasb"; then pass "knr-proto link: gcc calls without a prototype of lean-cc's external K&R and empty-list definitions"
+else fail "knr-proto link: gcc's calls without a prototype of lean-cc's definitions returned $?"; fi
 fi # intake
 
 if area driver; then

@@ -3631,18 +3631,21 @@ theorem unproto_function_checked :
   decide +kernel
 
 /-- **The refusal a call without a prototype gets** (`Slice.checkUnprotoCall`):
-a direct call of a function the unit only declares, and one through
+a direct call of a function the unit does not declare, or only
+declares without a prototype, and one through
 another C name of an `__asm__`-labelled symbol, get the general message;
 a call through a pointer (no named callee) gets the indirect one, which
 the software tracker credits to calls through function pointers. -/
 theorem unproto_call_message :
     ((checkUnprotoCall #[] (at_ "t.c") vaFn unprotoTy #[i0]).rejections.toList.map (·.message),
+      (checkUnprotoCall #[{ knrFn [intQ] (linkage := .external) with body := none, definition := .none }] (at_ "t.c")
+        vaFn unprotoTy #[i0]).rejections.toList.map (·.message),
       (checkUnprotoCall #[] (at_ "t.c")
         (.mk (.conv .functionDecay (.mk (.var (.global "g" (some "h"))) intQ .lvalue (at_ "t.c")) false false [])
           intQ .rvalue (at_ "t.c")) unprotoTy #[i0]).rejections.toList.map (·.message),
       (checkUnprotoCall #[] (at_ "t.c") (.mk (.var (.global "p" none)) intQ .rvalue (at_ "t.c")) unprotoTy
         #[i0]).rejections.toList.map (·.message)) =
-    ([unprotoMsg], [unprotoMsg], [unprotoIndirectMsg]) := by
+    ([unprotoMsg], [unprotoMsg], [unprotoMsg], [unprotoIndirectMsg]) := by
   decide +kernel
 
 /-- `static int g(a) float a; { return 0; }`, `a` passed as a `double`. -/

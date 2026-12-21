@@ -1437,13 +1437,15 @@ parameter). `int main() { ... }` and a K&R `main(argc, argv)` are taken
 Refused, with their C17 status:
 
 * a function without a prototype that the unit uses and does not
-  define, static or external (another unit or the environment defines
-  it, and the slice lowers such a call by a prototype; an unused
-  declaration, `int unused();`, skips this intake prototype check,
-  though it still takes part in the link's compatibility check when its
-  symbol is in the program, C17 6.2.7p2): defined by C17, a slice
-  restriction (`unproto.c`; issue #1153 for calls with no arguments
-  through such a declaration);
+  define: external (another unit or the environment defines it, and the
+  slice lowers such a call by a prototype; an unused declaration,
+  `int unused();`, skips this intake prototype check, though it still
+  takes part in the link's compatibility check when its symbol is in
+  the program, C17 6.2.7p2): defined by C17, a slice restriction
+  (`unproto.c`; issue #1153 for calls through such a declaration);
+  static: not C17 (6.9p3, a constraint: the unit must define an
+  internal-linkage identifier it uses), refused by `checkStaticDecl`
+  too;
 * a call through a type without a prototype of a function whose type
   has one (`int f(); ... f(1) ... int f(int x) { ... }`): defined by C17
   when the promoted arguments are compatible with the parameters

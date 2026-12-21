@@ -1020,12 +1020,13 @@ these restrictions do not apply to it (PR 21's eleventh review). A checked link 
 directory, checked and discarded; one to another existing file that is
 not a regular file (a device, a FIFO, a directory) is refused, as the
 rename would replace it. A freestanding link calls `main` with no
-arguments (`Driver.startupAsm`), so only a `main` of type `int (void)`
-is accepted there: `int main(void) { ... }`, or a definition whose
-merged declaration has that prototype (`int main(void);` before or after
-`int main() { ... }`); a bare `int main() { ... }` alone is refused by
-the intake (`slice.function`, as *Checking separate links* says), and the
-driver admits no C23 dialect, where `int main()` would be a prototype.
+arguments (`Driver.startupAsm`), so only a `main` without parameters
+is accepted there: `int main(void) { ... }`, a definition whose merged
+declaration has that prototype (`int main(void);` before or after
+`int main() { ... }`), or a bare `int main() { ... }`, defined without a
+prototype and with no parameters (`tests/intake/accept/main-empty.c`, as
+*Checking separate links* says); the driver admits no C23 dialect, where
+`int main()` would be a prototype.
 It must be defined, with external
 linkage, by a lean-cc C unit of the link: compiled in this invocation,
 or recompiled from the record of an object compiled earlier

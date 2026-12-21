@@ -18,16 +18,16 @@ Otherwise the declaration is prototyped (`Slice.checkFunction`: a
 function without a prototype is one the unit defines), and so is the
 call (`Slice.unprotoCallOk`), and the definition C enters, in another
 unit, may have a prototype or not (an external old-style definition).
-For a definition of the unit, the call's type is checked against the
-type it is entered at (`Slice.CallDefOK`'s second branch, from
+For a definition of the unit without a prototype, the call's type is
+checked against the type it is entered at (`Slice.CallDefOK`'s second branch, from
 `Slice.unprotoCallOk`); `CallDefOK`'s first branch gives only the two
 prototype flags. For a definition with a prototype, in this unit or
 another, the call's compatibility with it comes from C itself
 (`C.CallStep.internal`'s check, `Linked.CompatTy`, C17 6.5.2.2p9; used
 by `SimCall.call_reach` and `lc_of_c`), not from `CallDefOK`, and so
 does the agreement of a prototyped call with another unit's old-style
-definition (`C.ArgsOK`, 6.5.2.2p6, against its parameters' passed
-types; `SimCall.lc_of_c`). A call
+definition (`C.ArgsOK`, 6.5.2.2p9 and 6.7.6.3p15, against its
+parameters' passed types; `SimCall.lc_of_c`). A call
 reaching the environment is through a prototype: `callTarget` gives
 that an environment block means the declaration has no body, and
 `SimCall.call_reach` combines that with `CallDefOK` to get

@@ -185,7 +185,7 @@ get equal marks (`Proof.Common.map_isFnPtr_compatIn`), so the calls it
 emits through them match. The strictness therefore never makes an
 admitted program less defined: the intake takes prototyped function
 types, and a type without a prototype only for a definition of the
-unit (of any linkage) called directly, at the definition's entry type
+unit (of any linkage), called directly when called without one, at the definition's entry type
 (`Slice.checkFunction`, `Slice.unprotoCallOk`, `Slice.defType`), and for an admitted call the IR's check is
 proved from C's (`Proof.Common.extSigOK_of_extCallOK` for an external
 call; the simulation for an internal one, from C's compatibility check

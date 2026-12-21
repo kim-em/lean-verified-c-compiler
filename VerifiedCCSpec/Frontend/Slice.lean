@@ -62,7 +62,8 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   (`Ty.void`: `void *` and `const void *`, qualified as the others are).
   Function types are prototyped (but for a function the unit
   defines, of any linkage, whose parameters the default argument promotions leave
-  unchanged, called directly: `checkFunction`, `unprotoCallOk`), take
+  unchanged, called directly when called without a prototype:
+  `checkFunction`, `unprotoCallOk`), take
   slice types and return a slice type or `void`; they may be variadic, but a variadic function is only
   declared and called, not defined (`checkFunction`). Nothing else: not `__int128`
   or `unsigned __int128`, no
@@ -3183,7 +3184,8 @@ def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
   -- link check against its promoted parameter types
   -- (`Linked.WF.knrProto`, C17 6.7.6.3p15). One the unit only declares
   -- needs the prototype the slice lowers its calls by: its definition,
-  -- in another unit or the environment, is not checked here.
+  -- in another unit or the environment (an external one), is not
+  -- checked here.
   (if f.type.prototyped || f.body.isSome then ok else
     reject "slice.function" f.loc
       s!"function '{f.name}' has no prototype; the slice needs prototypes, except for functions the unit defines") ++

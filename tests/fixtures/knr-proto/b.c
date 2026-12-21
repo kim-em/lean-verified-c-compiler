@@ -18,4 +18,10 @@ long diff(a, b)
   return a - b;
 }
 
+double half(x)
+  double x;
+{
+  return x / 2.0;
+}
+
 int zero() { return 0; }
