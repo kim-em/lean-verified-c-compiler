@@ -4673,6 +4673,22 @@ try:
           and collect.join_refusals(["lean-cc: a: rejected by lean-c-frontend", "lean-cc: b: rejected by lean-c-frontend"])
           == ["lean-cc: a: rejected by lean-c-frontend", "lean-cc: b: rejected by lean-c-frontend"]
           and collect.join_refusals(["lean-cc: note", "other"]) == ["lean-cc: note", "other"])
+    # A #line name ending like a whole `driver.bool-init` refusal (its
+    # message's last words, RC-1b's) with no located start is a fragment,
+    # joined to the located refusal after it (Claude stand-in for Codex
+    # round 2 on PR #848).
+    check("join_refusals: a #line name ending as a driver.bool-init refusal does is joined",
+          collect.join_refusals(["lean-cc: first", "part as another integer object's) [driver.bool-init]",
+                                 "lean-cc: other.c:1:2: this token of the initialiser x as another integer object's) [driver.bool-init]"])
+          == ["lean-cc: first\npart as another integer object's) [driver.bool-init]\n"
+              "lean-cc: other.c:1:2: this token of the initialiser x as another integer object's) [driver.bool-init]"])
+    # The same with the name's first line a `lean-cc: ` one (TRACKER.md's
+    # form, the `strict` branch; Codex round 10 on PR #848).
+    check("join_refusals: a lean-cc: line ending as a driver.bool-init refusal does, with no location, is joined",
+          collect.join_refusals(["lean-cc: first as another integer object's) [driver.bool-init]",
+                                 "lean-cc: other.c:1:2: this token of the initialiser x as another integer object's) [driver.bool-init]"])
+          == ["lean-cc: first as another integer object's) [driver.bool-init]\n"
+              "lean-cc: other.c:1:2: this token of the initialiser x as another integer object's) [driver.bool-init]"])
     long_ = ["lean-cc: p"] + [f"q{i}" for i in range(60)] + ["r.c:1:2: outside the slice (1 reason above)"]
     check("join_refusals: no limit on the lines a #line name's newlines split a refusal over (62 here)",
           collect.join_refusals(long_) == ["\n".join(long_)])
