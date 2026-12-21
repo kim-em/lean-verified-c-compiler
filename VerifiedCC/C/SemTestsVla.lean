@@ -8,6 +8,7 @@ import VerifiedCC.C.SemTestsJump
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsEvalOrder
 import VerifiedCC.C.SemTestsMemcpy
+import VerifiedCC.C.VolFacts
 
 /-!
 # Regression tests of the C semantics: variable length arrays and `alloca`
@@ -188,8 +189,8 @@ below `2 ^ 20`, and of no revealed address. -/
 def Spread (m : Mem) : Prop :=
   ∀ b blk, m.blocks b = some blk → blk.size ≤ 1048576 ∧ blk.align ∣ 1048576 ∧ b < 1048576 ∧ blk.addr = none
 
-theorem spread_alloc {ty : DeclTy} (m : Mem) (size al : Nat) (vol : List (Nat × Nat)) (kind : BlockKind) (h : Spread m) (hs : size ≤ 1048576)
-    (ha : al ∣ 1048576) (hn : m.next < 1048576) : Spread (m.alloc size al ty vol kind .unit false).1 := by
+theorem spread_alloc {ty : DeclTy} (m : Mem) (size al : Nat) (kind : BlockKind) (h : Spread m) (hs : size ≤ 1048576)
+    (ha : al ∣ 1048576) (hn : m.next < 1048576) : Spread (m.alloc size al ty kind .unit false).1 := by
   intro b blk hb
   simp only [Mem.alloc, Mem.update] at hb
   split at hb
@@ -227,17 +228,17 @@ theorem spread_set (m : Mem) (b : BlockId) (blk : Block) (bs : List AByte) (h : 
   · exact h b' blk' hb'
 
 theorem spread_m00 : Spread m00 :=
-  spread_alloc _ _ _ _ _ (fun _ _ h => by cases h) (by decide) (by decide) (by decide)
+  spread_alloc _ _ _ _ (fun _ _ h => by cases h) (by decide) (by decide) (by decide)
 
 theorem spread_m0 : Spread m0 := spread_set m00 0 _ _ spread_m00 rfl
 
-theorem placeable {ty : DeclTy} (m : Mem) (size al : Nat) (vol : List (Nat × Nat)) (kind : BlockKind) (hc : m.constraints = []) (h : Spread m)
+theorem placeable {ty : DeclTy} (m : Mem) (size al : Nat) (kind : BlockKind) (hc : m.constraints = []) (h : Spread m)
     (hs : size ≤ 1048576) (ha : al ∣ 1048576) (hn : m.next < 1048576) :
-    ∃ pl, Mem.Consistent (m.alloc size al ty vol kind .unit false).1 pl :=
-  ⟨_, consistent_spread _ hc (spread_alloc m size al vol kind h hs ha hn)⟩
+    ∃ pl, Mem.Consistent (m.alloc size al ty kind .unit false).1 pl :=
+  ⟨_, consistent_spread _ hc (spread_alloc m size al kind h hs ha hn)⟩
 
 theorem m1_consistent : ∃ pl, Mem.Consistent m1 pl :=
-  placeable m0 12 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide)
+  placeable m0 12 16 _ rfl spread_m0 (by decide) (by decide) (by decide)
 
 /-! ### Bounds -/
 
@@ -528,19 +529,22 @@ theorem vla_alloc_const_readonly (E : EnvSpec) (fp : Footprint) (k : Cont) (stk 
       (.stmt .null k (actV.bind "c" 1) stk (m0.alloc 12 16 (vTy LV actV m0 lvC) (.object true) .unit false).1) ∧
       ∃ blk, (m0.alloc 12 16 (vTy LV actV m0 lvC) (.object true) .unit false).1.blocks 1 = some blk ∧
         ∀ j k, j < 12 → k < 8 → blk.ConstAt j k :=
-  ⟨.vlaAllocV (lv := lvC) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 12 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide)),
+  ⟨.vlaAllocV (lv := lvC) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 12 16 _ rfl spread_m0 (by decide) (by decide) (by decide)),
     _, rfl, fun j k hj hk => ⟨hj, VerifiedCC.C.constAt_array1 (m := 3) (e := .mk (.int .int) { const := true } none)
       (qa := {}) (w := none) (by decide +kernel) (by intro c h; cases h) (by intro e l h; cases h) (sz := 4)
       (by decide +kernel) rfl (by omega) hk⟩⟩
 
-/-- `volatile int v[n]` is allocated with its bytes volatile (`volRanges`,
-of the computed size, as for any automatic object), so an access through
-a non-volatile lvalue of it is undefined (`RedUB.volObj`). -/
-theorem vla_alloc_volatile_ranges (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
+/-- `volatile int v[n]` is allocated with its bits volatile (by the
+declared type the allocation gives it, of the computed length, as for
+any automatic object), the first and the last included, so an access
+through a non-volatile lvalue of it is undefined (`RedUB.volObj`). -/
+theorem vla_alloc_volatile_bits (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (.val (.int 12) fp) (.vlaAlloc "v" 4) k actV stk m0) none
       (.stmt .null k (actV.bind "v" 1) stk (m0.alloc 12 16 (vTy LV actV m0 lvV) (.object true) .unit false).1) ∧
-      ∃ blk, (m0.alloc 12 16 (vTy LV actV m0 lvV) (.object true) .unit false).1.blocks 1 = some blk ∧ blk.volatile = [(0, 12)] :=
-  ⟨.vlaAllocV (lv := lvV) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 12 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide)), _, rfl, rfl⟩
+      ∃ blk, (m0.alloc 12 16 (vTy LV actV m0 lvV) (.object true) .unit false).1.blocks 1 = some blk ∧
+        blk.VolatileAt 0 0 ∧ blk.VolatileAt 11 7 :=
+  ⟨.vlaAllocV (lv := lvV) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 12 16 _ rfl spread_m0 (by decide) (by decide) (by decide)), _, rfl,
+    Block.volatileAt_of_volAtB (by decide +kernel), Block.volatileAt_of_volAtB (by decide +kernel)⟩
 
 /-- `const int c2[2][n]`: the frontend puts `const` on the innermost
 element type, two dimensions down (C17 6.7.3p9). -/
@@ -560,7 +564,7 @@ theorem vla_alloc_const_2d (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List
       (.stmt .null k (actC2.bind "c2" 1) stk (m0.alloc 24 16 (vTy LV actC2 m0 lvC2) (.object true) .unit false).1) ∧
       ∃ blk, (m0.alloc 24 16 (vTy LV actC2 m0 lvC2) (.object true) .unit false).1.blocks 1 = some blk ∧
         ∀ j k, j < 24 → k < 8 → blk.ConstAt j k :=
-  ⟨.vlaAllocV (lv := lvC2) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 24 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide)),
+  ⟨.vlaAllocV (lv := lvC2) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 24 16 _ rfl spread_m0 (by decide) (by decide) (by decide)),
     _, rfl, fun j k hj hk => ⟨hj, VerifiedCC.C.constAt_array2 (m := 2) (m' := 3)
       (r := .mk (.array (.mk (.int .int) { const := true } none) (.fixed 3)) {} none)
       (e := .mk (.int .int) { const := true } none) (qa := {}) (w := none) (qr := {}) (w' := none)
@@ -570,8 +574,8 @@ theorem vla_alloc_const_2d (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List
 /-- An object of at least `2 ^ 47` bytes cannot be placed (the allocation
 cause of `vla_alloc_unplaceable_ub` and `alloca_huge_ub`; see
 `Block.Fits`). -/
-theorem huge_unplaceable {ty : DeclTy} (m : Mem) (n al : Nat) (vr : List (Nat × Nat)) (k : BlockKind) (hn : 2 ^ 47 ≤ n) :
-    ¬ ∃ pl, Mem.Consistent (m.alloc n al ty vr k .unit false).1 pl := by
+theorem huge_unplaceable {ty : DeclTy} (m : Mem) (n al : Nat) (k : BlockKind) (hn : 2 ^ 47 ≤ n) :
+    ¬ ∃ pl, Mem.Consistent (m.alloc n al ty k .unit false).1 pl := by
   rintro ⟨pl, hc⟩
   have := hc.1 m.next
   simp [Mem.alloc, Mem.update, Mem.addrBound, Block.Fits] at this
@@ -584,7 +588,7 @@ theorem vla_alloc_unplaceable_ub (E : EnvSpec) (fp : Footprint) (k : Cont) (stk 
   refine .vlaAllocUB (lv := lvA) rfl (sizeKnown_of rfl rfl) ?_
   rintro ⟨s, hs, -, h⟩
   cases hs
-  exact huge_unplaceable _ _ _ _ _ (by simp [vlaBytes]) h
+  exact huge_unplaceable _ _ _ _ (by simp [vlaBytes]) h
 
 /-- An array of 0 bytes (of elements of no size, a GNU extension,
 `vla_size_empty`) is defined: a block of its own of one byte
@@ -592,7 +596,7 @@ theorem vla_alloc_unplaceable_ub (E : EnvSpec) (fp : Footprint) (k : Cont) (stk 
 theorem vla_alloc_empty_ok (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (.val (.int 0) fp) (.vlaAlloc "z" 4) k actV stk m0) none
       (.stmt .null k (actV.bind "z" 1) stk (m0.alloc 1 16 (vTy LV actV m0 lvZ) (.object true) .unit false).1) :=
-  .vlaAllocV (lv := lvZ) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 1 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide))
+  .vlaAllocV (lv := lvZ) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 1 16 _ rfl spread_m0 (by decide) (by decide) (by decide))
 
 /-- **The extra byte of a volatile array of no bytes is not volatile**
 (`vlaBytes`, `volRanges` of the exact size): `volatile int y[n][n][0]`
@@ -601,7 +605,7 @@ static size (whose ranges would otherwise cover the whole block). -/
 theorem vla_alloc_empty_volatile_none (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (.val (.int 0) fp) (.vlaAlloc "y" 4) k actV stk m0) none
       (.stmt .null k (actV.bind "y" 1) stk (m0.alloc 1 16 (vTy LV actV m0 lvY) (.object true) .unit false).1) :=
-  .vlaAllocV (lv := lvY) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 1 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide))
+  .vlaAllocV (lv := lvY) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 1 16 _ rfl spread_m0 (by decide) (by decide) (by decide))
 
 /-! ### Lengths behind a pointer: `int (*p[m])[n]`
 
@@ -637,7 +641,7 @@ theorem pv_ty : vTy LV actP mP lvP =
   rfl
 
 theorem spread_mP : Spread mP :=
-  spread_set mP00 1 _ _ (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide)) rfl
+  spread_set mP00 1 _ _ (spread_alloc _ _ _ _ spread_m0 (by decide) (by decide) (by decide)) rfl
 
 /-- **The allocation of `p`**: 24 bytes (the outer length 3 of 8-byte
 pointers), of the declared type `int (*[3])[5]` (`pv_ty`). -/
@@ -648,7 +652,7 @@ theorem vla_alloc_ptr_rows (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List
         blk.size = 24 ∧
         blk.ty = LV.declTy 0 (.mk (.array (.mk (.pointer (.mk (.array intTy (.fixed 5)) {} none)) {} none) (.fixed 3)) {} none) :=
   ⟨.vlaAllocV (lv := lvP) rfl (sizeOk_of rfl rfl rfl (by decide))
-    (placeable mP 24 16 _ _ rfl spread_mP (by decide) (by decide) (by decide)), _, rfl, rfl, pv_ty⟩
+    (placeable mP 24 16 _ rfl spread_mP (by decide) (by decide) (by decide)), _, rfl, rfl, pv_ty⟩
 
 /-! ### Deallocation -/
 
@@ -781,8 +785,8 @@ theorem vla_goto_back_fresh (E : EnvSpec) (stk : List Frame) (k' : Cont) :
         .vlaAlloc "a" sizeV 4, .vlaExit #["a"] (.goto "l"), .vlaFree #["a"]]]) (rest := []) rfl rfl
       ⟨1, by decide, by decide⟩, rfl⟩, rfl, ?_, rfl⟩
   have hs : Spread (m1.freeAll [1]) :=
-    spread_free _ _ _ (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide)) rfl
-  exact .vlaAllocV (lv := lvA) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable _ 12 16 _ _ rfl hs (by decide) (by decide) (by decide))
+    spread_free _ _ _ (spread_alloc _ _ _ _ spread_m0 (by decide) (by decide) (by decide)) rfl
+  exact .vlaAllocV (lv := lvA) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable _ 12 16 _ rfl hs (by decide) (by decide) (by decide))
 
 /-- The memory after the `goto` back, and after the bound is stored
 again, with the value `v`. -/
@@ -830,7 +834,7 @@ theorem vla_goto_back_reevaluates (E : EnvSpec) (stk : List Frame) :
           (.endBlock [0] (.endBlock [] .stop))) ((actG.bind "a" 1).bind "a" 2) stk ((mGotoB 2).alloc 8 16 (vTy LV (actG.bind "a" 1) (mGotoB 2) lvA) (.object true) .unit false).1) ∧
       (∃ blk, ((mGotoB 2).alloc 8 16 (vTy LV (actG.bind "a" 1) (mGotoB 2) lvA) (.object true) .unit false).1.blocks 2 = some blk ∧ blk.size = 8 ∧ blk.alive = true) := by
   have hs : Spread mGoto :=
-    spread_free _ _ _ (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide)) rfl
+    spread_free _ _ _ (spread_alloc _ _ _ _ spread_m0 (by decide) (by decide) (by decide)) rfl
   have hsb : Spread (mGotoB 2) := spread_set _ _ _ _ hs rfl
   refine ⟨.gotoS (fs := [.block [bnd], .seq [.vlaBound bnd sizeV, .vlaAlloc "a" sizeV 4,
       .vlaExit #["a"] (.goto "l"), .vlaFree #["a"]]]) (rest := []) rfl rfl (fun b hb => hb) .nil,
@@ -840,7 +844,7 @@ theorem vla_goto_back_reevaluates (E : EnvSpec) (stk : List Frame) :
       rw [this]
       exact .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl rfl),
     .vlaAllocS,
-    .vlaAllocV (lv := lvA) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable _ 8 16 _ _ rfl hsb (by decide) (by decide) (by decide)),
+    .vlaAllocV (lv := lvA) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable _ 8 16 _ rfl hsb (by decide) (by decide) (by decide)),
     _, rfl, rfl, rfl⟩
 
 /-! #### The bound read again, in one execution
@@ -972,7 +976,7 @@ theorem vla_goto_back_reads_bound (E : EnvSpec) (stk : List Frame) :
           (.int (ints := [2, 0, 0, 0, 0, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [2, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp))),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl .here)) .intConst,
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here) (.arith rfl (noConflict_right_nil _) rfl),
-    .vlaAllocV (lv := lvA) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable _ 8 16 _ _ rfl hsb (by decide) (by decide) (by decide)),
+    .vlaAllocV (lv := lvA) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable _ 8 16 _ rfl hsb (by decide) (by decide) (by decide)),
     _, rfl, rfl, rfl⟩
 
 /-- The declarations of other variably modified objects do nothing. -/
@@ -1896,7 +1900,7 @@ theorem vm_ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
     · cases hv
     · exact absurd hv (by decide)
     have := hal _ (placement_spread _ rfl
-      (spread_alloc _ 48 16 _ _ (fun _ _ h => by cases h) (by decide) (by decide) (by decide)))
+      (spread_alloc _ 48 16 _ (fun _ _ h => by cases h) (by decide) (by decide) (by decide)))
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
   | fltToFlt _ hsrc => cases hsrc
@@ -1970,7 +1974,7 @@ theorem alloca_allocates (E : EnvSpec) (stk : List Frame) (fp : Footprint) (h : 
       ∃ blk, (m1.alloc 16 16 .untyped (.object true) .unit false).1.blocks 2 = some blk ∧ blk.alive = true ∧ blk.size = 16 ∧ blk.align = 16 ∧
         blk.isWritable = true :=
   ⟨.alloca (allocE_noConflict 16 fp h) rfl isAlloca .here
-    (placeable m1 16 16 _ _ rfl (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide))
+    (placeable m1 16 16 _ rfl (spread_alloc _ _ _ _ spread_m0 (by decide) (by decide) (by decide))
       (by decide) (by decide) (by decide)), _, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- The pointer's footprint is the operand's, settled by the call: the
@@ -1993,7 +1997,7 @@ theorem alloca_settles_comma (E : EnvSpec) (stk : List Frame) :
         (.endBlock [0, 2] .stop) actA stk (m1.alloc 1 16 .untyped (.object true) .unit false).1) :=
   .alloca (SemTestsVolatile.noConflict_le1 _ (by simp [wI, RExpr.touched, touchedList])) rfl isAlloca
     (.seqd .here)
-    (placeable m1 1 16 _ _ rfl (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide))
+    (placeable m1 1 16 _ rfl (spread_alloc _ _ _ _ spread_m0 (by decide) (by decide) (by decide))
       (by decide) (by decide) (by decide))
 
 /-- `break` out of the loop the allocation was in frees the loop body's
@@ -2037,7 +2041,7 @@ theorem alloca_after_vla_exit (E : EnvSpec) (c : Ast.Expr) (body : Stmt) (stk : 
       ((m1.alloc 16 16 .untyped (.object true) .unit false).1.freeAll [1]).aliveB 1 = false ∧ ((m1.alloc 16 16 .untyped (.object true) .unit false).1.freeAll [1]).aliveB 2 = true ∧
       (Cont.endBlock [0] (.endBlock [2] .stop)).scopes = [0, 2] :=
   ⟨.alloca (allocE_noConflict 16 fp h) rfl isAlloca .here
-      (placeable m1 16 16 _ _ rfl (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide))
+      (placeable m1 16 16 _ rfl (spread_alloc _ _ _ _ spread_m0 (by decide) (by decide) (by decide))
         (by decide) (by decide) (by decide)),
     .vlaExitS rfl (fun b hb => by simp only [List.mem_singleton] at hb; subst hb; exact ⟨_, rfl, rfl, rfl⟩),
     .breakS rfl, rfl, rfl, rfl⟩
@@ -2052,7 +2056,7 @@ theorem alloca_zero_unique (E : EnvSpec) (stk : List Frame) (fp : Footprint) (h 
       (.expr (.val (.ptr (.blk 2 0)) fp.settleCall) .discard (.endBlock [0, 2] .stop) actA stk (m1.alloc 1 16 .untyped (.object true) .unit false).1) ∧
       (m1.alloc 1 16 .untyped (.object true) .unit false).1.ptrTruth (.blk 2 0) = some true ∧ (m1.alloc 1 16 .untyped (.object true) .unit false).1.blockSize 2 = 1 :=
   ⟨.alloca (allocE_noConflict 0 fp h) rfl isAlloca .here
-    (placeable m1 1 16 _ _ rfl (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide))
+    (placeable m1 1 16 _ rfl (spread_alloc _ _ _ _ spread_m0 (by decide) (by decide) (by decide))
       (by decide) (by decide) (by decide)), rfl, rfl⟩
 
 /-- An allocation that no placement can hold (`2 ^ 47` bytes) is
@@ -2063,14 +2067,14 @@ theorem alloca_huge_ub (E : EnvSpec) (fp : Footprint) (c : ExprCont) (k : Cont) 
   refine .allocaUB rfl isAlloca (.here (r' := .hole [])) (by simp [RExpr.done]) ?_
   rintro ⟨n, fp', hk, h⟩
   cases hk
-  exact huge_unplaceable _ _ _ _ _ (by simp [vlaBytes]) h
+  exact huge_unplaceable _ _ _ _ (by simp [vlaBytes]) h
 
 /-- The placement for `alloca_fits_exactly`: the new block (2) at 16, the
 bound's block and `a` above the bound, apart. -/
 def plExact (b : BlockId) : Nat := if b = 2 then 16 else 2 ^ 47 + 1048576 * (b + 1)
 
 theorem alloca_exact_consistent : Mem.Consistent (m1.alloc (2 ^ 47 - 16) 16 .untyped (.object true) .unit false).1 plExact := by
-  have hs : Spread m1 := spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide)
+  have hs : Spread m1 := spread_alloc _ _ _ _ spread_m0 (by decide) (by decide) (by decide)
   have hn : m1.next = 2 := rfl
   have hd : (1048576 : Nat) ∣ 2 ^ 47 := ⟨2 ^ 27, by decide⟩
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => ?_⟩
@@ -2145,7 +2149,7 @@ theorem alloca_placeable_not_ub (E : EnvSpec) (fp : Footprint) (k : Cont) (stk :
   case allocaUB hp _ hn =>
     cases hp with
     | here =>
-      exact hn ⟨16, fp, rfl, placeable m1 16 16 _ _ rfl (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide)
+      exact hn ⟨16, fp, rfl, placeable m1 16 16 _ rfl (spread_alloc _ _ _ _ spread_m0 (by decide) (by decide)
         (by decide)) (by decide) (by decide) (by decide)⟩
     | kid hi hp =>
       have := List.mem_of_getElem? hi

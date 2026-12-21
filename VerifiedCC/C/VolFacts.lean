@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.CStep.ConstCover
 import VerifiedCC.C.WritableFacts
+import VerifiedCCSpec.C.Expr
 
 /-!
 # Volatile bits of the tests' blocks, by a check
@@ -542,5 +543,202 @@ theorem not_range_volBits {rs : List (Nat × Nat)} {blk : Block} {lo off n : Nat
   rintro ⟨r, hr, hv⟩
   simp only [List.all_eq_true] at h
   exact Block.not_volBits_of_noVolBitsB (h r hr) hv
+
+/-! ### Aggregate candidates (`Block.VolAggAt`)
+
+`Block.VolAggAt` asks of the subobjects at an access (`Sub`): of every
+one, through the walk without paths (`allSubB`, by `sub_lt`), and of
+some one, through the walk with paths (`exSubB`, by `sub_of_plevel`).
+Compatibility (`Linked.CompatTy`) within one unit is shown with the
+relation of each entry to itself (`idRel`, `compatTy_of_check`) and
+refuted, for structures and unions, by their entries (`mayCompat`). -/
+
+/-- Every subobject satisfies `P`, by the walk: level `D` is empty and
+every item of the levels before it satisfies `P`. -/
+def allSubB (P : Item → Bool) (O : ObjType) (n D : Nat) : Bool :=
+  (level O n D).isEmpty && (List.range D).all fun d => (level O n d).all P
+
+theorem sub_of_allSubB {P : Item → Bool} {O : ObjType} {n D : Nat} (h : allSubB P O n D = true)
+    {p : List SubobjectStep} {o : Nat} {t : QualType} {q : Quals} (hs : Sub O n p o t q) : P (o, t, q) = true := by
+  simp only [allSubB, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true, List.mem_range] at h
+  obtain ⟨hD, hall⟩ := h
+  obtain ⟨hlt, hm⟩ := sub_lt hD hs
+  exact hall _ hlt _ hm
+
+/-- Some subobject the walk with paths finds, at depth below `D`,
+satisfies `P`. -/
+def exSubB (P : Item → Bool) (O : ObjType) (D : Nat) : Bool :=
+  (List.range D).any fun d => (plevel O d).any fun it => P it.2
+
+theorem sub_of_exSubB {P : Item → Bool} {O : ObjType} {D : Nat} (n : Nat) (h : exSubB P O D = true) :
+    ∃ p o t q, Sub O n p o t q ∧ P (o, t, q) = true := by
+  simp only [exSubB, List.any_eq_true, List.mem_range] at h
+  obtain ⟨d, -, it, hit, hp⟩ := h
+  exact ⟨_, _, _, _, sub_of_plevel hit, hp⟩
+
+/-- Types that may be compatible: structures or unions only when they
+are the same entry (within one unit, `Linked.CompatBy`). -/
+def mayCompat : CType → CType → Bool
+  | .composite a, .composite b => a == b
+  | .composite _, _ => false
+  | _, .composite _ => false
+  | _, _ => true
+
+theorem mayCompat_of_compatTy {L : Linked} {u : Nat} {t₁ t₂ : CType} (h : L.CompatTy u u t₁ t₂) :
+    mayCompat t₁ t₂ = true := by
+  obtain ⟨R, -, hid, h⟩ := h
+  cases t₁ <;> cases t₂ <;> simp only [mayCompat, tyCompatIn, Bool.false_eq_true] at h ⊢ <;>
+    first | rfl | exact h.elim | exact beq_iff_eq.2 (hid rfl _ _ h)
+
+/-- Each entry of a table of `n` related to itself only. -/
+def idRel (n : Nat) : Nat → Nat → Bool := fun a b => a == b && decide (a < n)
+
+theorem all_zip_self {α : Type} (l : List α) (f : α × α → Bool) : (l.zip l).all f = l.all (fun x => f (x, x)) := by
+  induction l with
+  | nil => rfl
+  | cons x l ih => simp [List.zip_cons_cons, ih]
+
+/-- Every member of every entry of unit `u`'s table matches itself
+under `idRel`. -/
+def selfCompatB (L : Linked) (u : Nat) : Bool :=
+  (L.comps u).toList.all fun c =>
+    c.members.toList.all fun m => memberMatch (idRel (L.comps u).size) (L.enumRel u u) m m
+
+/-- **Compatibility within a unit, by a check**: under the relation of
+each entry to itself. -/
+theorem compatTy_of_check {L : Linked} {u : Nat} {t₁ t₂ : CType} (hc : selfCompatB L u = true)
+    (ht : tyCompatIn (idRel (L.comps u).size) (L.enumRel u u) t₁ t₂ = true) : L.CompatTy u u t₁ t₂ := by
+  refine ⟨idRel (L.comps u).size, fun a b hab => ?_, fun _ a b hab => ?_, ht⟩
+  · simp only [idRel, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hab
+    obtain ⟨rfl, ha⟩ := hab
+    have hm : (L.comps u)[a].members.toList.all
+        (fun m => memberMatch (idRel (L.comps u).size) (L.enumRel u u) m m) = true := by
+      simp only [selfCompatB, List.all_eq_true] at hc
+      exact List.all_eq_true.2 (hc _ (Array.mem_toList_iff.2 (Array.getElem_mem ha)))
+    refine ⟨(L.comps u)[a], (L.comps u)[a], Array.getElem?_eq_getElem ha, Array.getElem?_eq_getElem ha, rfl, rfl,
+      fun _ => ⟨rfl, rfl, ?_⟩⟩
+    split
+    · exact ⟨_, List.Perm.refl _, rfl, by rw [all_zip_self]; exact hm⟩
+    · exact ⟨rfl, by rw [all_zip_self]; exact hm⟩
+  · simp only [idRel, Bool.and_eq_true, beq_iff_eq] at hab; exact hab.1
+
+/-- A subobject at `off` whose type the check finds compatible with `t`
+(`compatTy_of_check`), of volatility `v`. -/
+def exactB (L : Linked) (u : Nat) (off : Nat) (t : QualType) (v : Bool) (it : Item) : Bool :=
+  it.1 == off && tyCompatIn (idRel (L.comps u).size) (L.enumRel u u) it.2.1.ty t.ty && it.2.2.volatile == v
+
+theorem exact_of_exSubB {L : Linked} {u : Nat} {O : ObjType} {n off D : Nat} {t : QualType} {v : Bool}
+    (hu : O.unit = u) (hc : selfCompatB L u = true) (h : exSubB (exactB L u off t v) O D = true) :
+    ∃ p q t', Sub O n p off t' q ∧ L.CompatTy O.unit u t'.ty t.ty ∧ q.volatile = v := by
+  obtain ⟨p, o, t', q, hs, he⟩ := sub_of_exSubB n h
+  simp only [exactB, Bool.and_eq_true, beq_iff_eq] at he
+  obtain ⟨⟨rfl, hct⟩, hv⟩ := he
+  subst hu
+  exact ⟨p, q, t', hs, compatTy_of_check hc hct, hv⟩
+
+/-- Not at `off`, or of a type not compatible with `t`, or volatile. -/
+def notExactOrVolB (off : Nat) (t : QualType) (it : Item) : Bool :=
+  it.1 != off || !mayCompat it.2.1.ty t.ty || it.2.2.volatile
+
+/-- Not at `off`, or of a type not compatible with `t`. -/
+def notExactB (off : Nat) (t : QualType) (it : Item) : Bool :=
+  it.1 != off || !mayCompat it.2.1.ty t.ty
+
+/-- A subobject holding the `n` bytes at `off`, of volatility `v`. -/
+def containsB (O : ObjType) (off n : Nat) (v : Bool) (it : Item) : Bool :=
+  match O.size it.2.1.ty with
+  | some s => decide (it.1 ≤ off) && decide (off + n ≤ it.1 + s) && it.2.2.volatile == v
+  | none => false
+
+/-- Not holding the `n` bytes at `off`, or volatile. -/
+def notContainsOrVolB (O : ObjType) (off n : Nat) (it : Item) : Bool :=
+  match O.size it.2.1.ty with
+  | some s => !(decide (it.1 ≤ off) && decide (off + n ≤ it.1 + s)) || it.2.2.volatile
+  | none => true
+
+private theorem no_exact {L : Linked} {u : Nat} {O : ObjType} {n off D : Nat} {t : QualType} (hu : O.unit = u)
+    (h : allSubB (notExactB off t) O n D = true) : ¬ ∃ p q t', Sub O n p off t' q ∧ L.CompatTy O.unit u t'.ty t.ty := by
+  rintro ⟨p, q, t', hs, hc⟩
+  subst hu
+  have h1 := sub_of_allSubB h hs
+  have h2 := mayCompat_of_compatTy hc
+  simp [notExactB, h2] at h1
+
+/-- **The exact-type candidates are all volatile**, so the access is
+undefined (`Block.VolAggAt`'s first case). -/
+theorem _root_.VerifiedCC.C.Block.volAggAt_exact {L : Linked} {u : Nat} {blk : Block} {O : ObjType} {off n : Nat}
+    {t : QualType} (D : Nat) (hty : blk.ty = .declared O) (hu : O.unit = u) (hc : selfCompatB L u = true)
+    (hex : exSubB (exactB L u off t true) O D = true) (hall : allSubB (notExactOrVolB off t) O blk.size D = true) :
+    blk.VolAggAt L u off n t := by
+  unfold Block.VolAggAt; rw [hty]
+  obtain ⟨p, q, t', hs, hct, -⟩ := exact_of_exSubB (n := blk.size) hu hc hex
+  refine .inl ⟨⟨p, q, t', hs, hct⟩, fun p q t' hs hct => ?_⟩
+  subst hu
+  have h1 := sub_of_allSubB hall hs
+  have h2 := mayCompat_of_compatTy hct
+  simpa [notExactOrVolB, h2] using h1
+
+/-- **No exact-type candidate, and every subobject containing the access
+is volatile** (`Block.VolAggAt`'s second case). -/
+theorem _root_.VerifiedCC.C.Block.volAggAt_contain {L : Linked} {u : Nat} {blk : Block} {O : ObjType} {off n : Nat}
+    {t : QualType} (D : Nat) (hty : blk.ty = .declared O) (hu : O.unit = u)
+    (hno : allSubB (notExactB off t) O blk.size D = true) (hex : exSubB (containsB O off n true) O D = true)
+    (hall : allSubB (notContainsOrVolB O off n) O blk.size D = true) :
+    blk.VolAggAt L u off n t := by
+  unfold Block.VolAggAt; rw [hty]
+  refine .inr ⟨no_exact hu hno, ?_, fun p o q t' s hs hsz h1 h2 => ?_⟩
+  · obtain ⟨p, o, t', q, hs, he⟩ := sub_of_exSubB blk.size hex
+    simp only [containsB] at he
+    split at he
+    · rename_i s hsz
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at he
+      exact ⟨p, o, q, t', s, hs, hsz, he.1.1, he.1.2⟩
+    · cases he
+  · have h := sub_of_allSubB hall hs
+    simp only [notContainsOrVolB, hsz] at h
+    simpa [h1, h2] using h
+
+/-- **An exact-type candidate is not volatile**, so the access is not
+undefined by `Block.VolAggAt`. -/
+theorem _root_.VerifiedCC.C.Block.not_volAggAt_exact {L : Linked} {u : Nat} {blk : Block} {O : ObjType} {off n : Nat}
+    {t : QualType} (D : Nat) (hty : blk.ty = .declared O) (hu : O.unit = u) (hc : selfCompatB L u = true)
+    (hex : exSubB (exactB L u off t false) O D = true) : ¬ blk.VolAggAt L u off n t := by
+  unfold Block.VolAggAt; rw [hty]
+  obtain ⟨p, q, t', hs, hct, hv⟩ := exact_of_exSubB (n := blk.size) hu hc hex
+  rintro (⟨-, hall⟩ | ⟨hno, -⟩)
+  · simp [hall p q t' hs hct] at hv
+  · exact hno ⟨p, q, t', hs, hct⟩
+
+/-- **No exact-type candidate, and a subobject containing the access is
+not volatile**: not undefined by `Block.VolAggAt`. -/
+theorem _root_.VerifiedCC.C.Block.not_volAggAt_contain {L : Linked} {u : Nat} {blk : Block} {O : ObjType}
+    {off n : Nat} {t : QualType} (D : Nat) (hty : blk.ty = .declared O) (hu : O.unit = u)
+    (hno : allSubB (notExactB off t) O blk.size D = true) (hex : exSubB (containsB O off n false) O D = true) :
+    ¬ blk.VolAggAt L u off n t := by
+  unfold Block.VolAggAt; rw [hty]
+  obtain ⟨p, o, t', q, hs, he⟩ := sub_of_exSubB blk.size hex
+  simp only [containsB] at he
+  split at he
+  · rename_i s hsz
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at he
+    rintro (⟨hex', -⟩ | ⟨-, -, hall⟩)
+    · exact no_exact hu hno hex'
+    · simp [hall p o q t' s hs hsz he.1.1 he.1.2] at he
+  · cases he
+
+/-- **A block without a declared type has no candidate referent.** -/
+theorem _root_.VerifiedCC.C.Block.not_volAggAt_of_ty {L : Linked} {u : Nat} {blk : Block} {off n : Nat}
+    {t : QualType} (hty : blk.ty = .untyped ∨ blk.ty = .unknown) : ¬ blk.VolAggAt L u off n t := by
+  unfold Block.VolAggAt
+  rcases hty with h | h <;> rw [h] <;> exact id
+
+/-- `VolTouchAgg` of an lvalue naming no object is `Block.VolAggAt`. -/
+theorem touchAgg_of {X : Ctx} {e : Option Ast.Expr} {blk : Block} {off n : Nat} {t : QualType}
+    (hn : e.bind (namedObj X) = none) (h : blk.VolAggAt X.L X.act.unit off n t) : VolTouchAgg X e blk off n t := by
+  unfold VolTouchAgg; rw [hn]; exact h
+
+theorem not_touchAgg_of {X : Ctx} {e : Option Ast.Expr} {blk : Block} {off n : Nat} {t : QualType}
+    (hn : e.bind (namedObj X) = none) (h : ¬ blk.VolAggAt X.L X.act.unit off n t) : ¬ VolTouchAgg X e blk off n t := by
+  unfold VolTouchAgg; rw [hn]; exact h
 
 end VerifiedCC.C.VolFacts

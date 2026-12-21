@@ -2009,7 +2009,7 @@ theorem deref_array_member_not_touch : ¬ VolTouch XU (some (mem' uaDeref 0 1 in
 
 /-- **An access out of the designated object's bytes is judged by the
 bytes**: `(*ua).i` is `ua[0].i`, bytes 0 to 4; an access at byte 4 is
-outside them, so it is decided by `Block.volatile`. -/
+outside them, so it is decided by the block's volatile bits (`Block.VolBits`). -/
 theorem deref_array_past_first_bytes :
     VolTouch XU (some (mem' uaDeref 0 1 intTy)) (uBT 8 (vBytes 8)) 4 4 (fun _ => 255) :=
   Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel)
