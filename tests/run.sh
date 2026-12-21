@@ -4494,13 +4494,13 @@ else fail "intake: glibc const calls, compiled and linked: $(head -3 "$out/s1.er
 for f in "$root"/tests/intake/reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
-  why="outside the slice"; grep -q "expect: $id (frontend)" "$f" && why="rejected by lean-c-frontend"
+  why="outside the slice"; grep -qE "expect: $id \(frontend(, header)?\)" "$f" && why="rejected by lean-c-frontend"
   # `expect: ID (header)`: the refusal is in a header the fixture
   # includes (a used helper the intake keeps and checks), not in the file:
   # its diagnostic is located at a line and column of a `.h` file. The
   # fixture's own path is matched as a fixed string (it may hold regular
   # expression characters), the header location as a pattern.
-  at="$f:"; hdr=0; grep -q "expect: $id (header)" "$f" && { at='\.h:[0-9]+:[0-9]+: error: '; hdr=1; }
+  at="$f:"; hdr=0; grep -qE "expect: $id \((frontend, )?header\)" "$f" && { at='\.h:[0-9]+:[0-9]+: error: '; hdr=1; }
 
   # Each fixture's stderr is kept: the comparison check below reads the
   # same run.
@@ -4925,11 +4925,13 @@ if [ -f "$e" ] && grep -E -- '\[slice\.init\]$' "$e" > "$out/s2.err" && [ "$(cat
   pass "intake: string-init-volatile.c's slice.init is reported at the declaration's line"
 else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
 # fnptr-qual-call.c's global declaration gives a slice.type of its own;
-# the call `p(1)` (line 9) must give one too, from checkCallee, naming
-# the qualified function type (fn-ptr F3a's seventeenth review).
+# the call `p(1)` (line 9) must give one too, naming the qualified
+# function type (fn-ptr F3a's seventeenth review): since LeanCFrontend
+# 650ee909 the callee is `p`'s read converted to the unqualified type,
+# and the read's own slice.type names it (before, checkCallee's did).
 e="$out/reject-fnptr-qual-call.c.err"
 if [ -f "$e" ] && grep -F -- "$root/tests/intake/reject/fnptr-qual-call.c:9:" "$e" \
-     | grep -E -- ': error: the called pointer .*: it points to a qualified function type, .*\[slice\.type\]$' >/dev/null; then
+     | grep -E -- ': error: the (called pointer|lvalue conversion) .*: it points to a qualified function type, .*\[slice\.type\]$' >/dev/null; then
   pass "intake: fnptr-qual-call.c's call through the pointer is refused at line 9, naming the qualified function type"
 else fail "intake: fnptr-qual-call.c: no slice.type for the called pointer at line 9: $(head -3 "$e" 2>/dev/null)"; fi
 # The same for the use's or the declaration's own diagnostic in more
@@ -4945,25 +4947,21 @@ done <<'PINS'
 fncast-blockstruct.c|13|: error: the called pointer has type .*its parameter 1 has type .*\[slice\.type\]$
 fnptr-variadic.c|8|: error: the called pointer has type .*it points to a variadic function type.*\[slice\.type\]$
 fnptr-memcpy.c|11|: error: a __builtin_memcpy operand converted from a pointer to a function .*pass its address \('&fp'\).*\[slice\.conv\]$
-fnptr-builtin-local.c|6|: error: a declaration of '__builtin_memcpy', a GNU builtin's reserved name .*\[slice\.builtin\]$
-fnptr-builtin-static.c|4|: error: a declaration of '__builtin_putchar', a GNU builtin's reserved name .*\[slice\.builtin\]$
-fnptr-builtin-table.c|4|: error: a declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
-fnptr-builtin-shared.c|9|: error: a declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-shared-objptr.c|6|: error: a declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-name-object.c|6|: error: a declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-name-object-label.c|5|: error: the __asm__ label '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-name-shared-object.c|6|: error: a declaration of '__builtin_xyz', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-name-enum.c|5|: error: a declaration of the enumeration constant '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-name-block.c|11|: error: a declaration of '__builtin_trap', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-name-param.c|6|: error: a declaration of '__builtin_x', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-name-param.c|7|: error: a declaration of '__builtin_constant_p', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-name-typedef.c|7|: error: a declaration of '__builtin_xyz', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-name-typedef.c|8|: error: a declaration of '__builtin_t', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-name-unevaluated.c|11|: error: a declaration of '__builtin_xyz', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-name-unevaluated-label.c|7|: error: the __asm__ label '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-name-attr.c|6|: error: the attribute argument '__builtin_x', a GNU builtin's reserved name .*\[slice\.builtin\]$
+fnptr-builtin-local.c|11|: error: a use of '__builtin_memcpy', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+fnptr-builtin-static.c|9|: error: a use of '__builtin_putchar', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+fnptr-builtin-table.c|10|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+fnptr-builtin-shared.c|14|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+fnptr-builtin-fold.c|13|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+fnptr-builtin-rename.c|9|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+builtin-shared-objptr.c|11|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+builtin-fold-objptr.c|10|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+builtin-rename-call.c|8|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+builtin-name-attr.c|8|: error: a definition of '__builtin_x' with external linkage is not supported .*\[unsupported\.builtin-redeclaration\]$
+builtin-name-constant-p-object.c|7|: error: called object is not a function or function pointer \[expr\.call\]$
+builtin-name-enum-call.c|7|: error: called object is not a function or function pointer \[expr\.call\]$
+builtin-name-param-call.c|7|: error: called object is not a function or function pointer \[expr\.call\]$
 PINS
-# The two fixtures refused in their system header, at the header's line
+# The fixture refused in its system header, at the header's line
 # (fn-ptr F3a's twenty-fifth review): FILE|HEADER:LINE|pattern.
 while IFS='|' read -r fx at pat; do
   e="$out/reject-$fx.err"
@@ -4971,8 +4969,7 @@ while IFS='|' read -r fx at pat; do
     pass "intake: $fx is refused at $at with its own reason"
   else fail "intake: $fx: no diagnostic matching '$pat' at $at: $(head -3 "$e" 2>/dev/null)"; fi
 done <<'HPINS'
-builtin-name-sysheader.c|vendor.h:2|: error: a declaration of '__builtin_bswap32', a GNU builtin's reserved name .*\[slice\.builtin\]$
-builtin-name-shared-sysheader.c|vendor.h:3|: error: a declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-shared-sysheader.c|vendor.h:8|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
 HPINS
 # The string fixtures' refusals end normally: status 1 and the driver's
 # summary last. The designated volatile one is refused by the driver

@@ -1,10 +1,10 @@
-/* Outside the slice (original work, Apache-2.0): fnptr-builtin-shared.c
-   with the symbol's owner an unused internal function of a system header
-   (see builtin-name-sysheader.c): pruning it took the builtin's
-   shared-name declaration with it (fn-ptr F3a's twenty-fourth review).
-   Refused by the driver's check of the syntax tree and the
-   intake's check of the AST (Slice.checkBuiltinNames).
-   expect: slice.builtin (header) */
+/* Refused (original work, Apache-2.0), a regression fixture of #752:
+   fnptr-builtin-shared.c with the symbol's
+   owner an unused internal function of a system header. LeanCFrontend 650ee909 refuses the declaration (lean-c-frontend#477):
+   GCC 14's call is the builtin's or the declared function's, depending on
+   the declaration and the optimisation level. F3a's own builtin-name
+   guard is retired (ruling 887).
+   expect: unsupported.builtin-redeclaration (frontend, header) */
 # 1 "vendor.h" 1 3
 static int owner(int) __asm__("other");
 static int owner(int x) { return x; }

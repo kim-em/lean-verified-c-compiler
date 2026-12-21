@@ -3497,6 +3497,14 @@ theorem fnptr_slice_types :
       QualType.slice? (fnPtrQ (fnTy [dblQ])) = none := by
   decide +kernel
 
+/-- An identity cast of a pointer to a function of the slice stays
+refused (`Slice.identityPtrCast`, #808's, admits object pointers only),
+as an identity cast of an object pointer is not. -/
+theorem identity_cast_fn :
+    (identityPtrCast .cast (fnPtrQ (fnTy [intQ])) (fnPtrQ (fnTy [intQ])), identityPtrCast .cast ipQ ipQ) =
+      (false, true) := by
+  decide +kernel
+
 /-- Every pointer conversion from or to a function pointer is refused
 (`ptrToPtrConv`): between two function types, fn-ptr F3b's to lift; and
 with `void *` either way, which F3b keeps refused (no C17 conversion of
@@ -3627,7 +3635,8 @@ function type is the slice's, refused for another reason (here
 pinned since #1096): an object or a parameter of such a name shadows the
 builtin, as in GCC 14, and the intake judges it as any other. The
 frontend refuses an external redeclaration of a builtin itself
-(tests/intake/reject/builtin-name-*.c). -/
+(tests/intake/reject/fnptr-builtin-*.c, builtin-name-attr.c); the
+accepted forms are tests/intake/accept/builtin-name-*.c. -/
 #guard ids? "static void noop(void) {} int main(void) { void (*__builtin_trap)(void) = noop; __builtin_trap(); return 0; }" == some []
 #guard ids? "static int g(int __builtin_x) { return __builtin_x; } int main(void) { return g(0); }" == some []
 #guard ids? "int main(void) { int __builtin_constant_p = 0; return __builtin_constant_p; }" == some []

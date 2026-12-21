@@ -1,10 +1,10 @@
-/* Outside the slice (original work, Apache-2.0): an explicit declaration
-   of a GNU builtin. GCC binds `__builtin_abs` to `abs`, so the condition
-   is true and `p` is `yes` (C17 6.5.9p6). The frontend folds it as a
-   comparison of two distinct functions, choosing `no`, and leaves the
-   slice nothing of the condition to check (fn-ptr F3a's twenty-second
-   review). The declaration itself is refused.
-   expect: slice.builtin */
+/* Refused (original work, Apache-2.0), a regression fixture of #752:
+   an explicit declaration of a GNU builtin compared
+   with its library function (C17 6.5.9p6). LeanCFrontend 650ee909 refuses the declaration (lean-c-frontend#477):
+   GCC 14's call is the builtin's or the declared function's, depending on
+   the declaration and the optimisation level. F3a's own builtin-name
+   guard is retired (ruling 887).
+   expect: unsupported.builtin-redeclaration (frontend) */
 int abs(int);
 int __builtin_abs(int);
 typedef int (*F)(int);

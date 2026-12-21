@@ -1,7 +1,9 @@
-/* Outside the slice (original work, Apache-2.0): the object-pointer form
-   of fnptr-builtin-fold.c. GCC chooses `&a`; the frontend's fold chooses
-   `&b`. The explicit declaration of the builtin is refused.
-   expect: slice.builtin */
+/* Refused (original work, Apache-2.0), a regression fixture of #752:
+   the object-pointer form of fnptr-builtin-fold.c. LeanCFrontend 650ee909 refuses the declaration (lean-c-frontend#477):
+   GCC 14's call is the builtin's or the declared function's, depending on
+   the declaration and the optimisation level. F3a's own builtin-name
+   guard is retired (ruling 887).
+   expect: unsupported.builtin-redeclaration (frontend) */
 int abs(int);
 int __builtin_abs(int);
 static int a = 1, b = 2;
