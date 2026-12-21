@@ -114,7 +114,7 @@ theorem setBytes_append (blk : Block) (off : Nat) (bs bs' : List AByte) :
   by_cases h1 : off + bs.length ≤ k ∧ k < off + bs.length + bs'.length
   · have h2 : ¬ (off ≤ k ∧ k < off + bs.length) := by omega
     have h3 : off ≤ k ∧ k < off + (bs.length + bs'.length) := by omega
-    simp only [h1, h2, h3, and_self, ↓reduceIte, List.getD_eq_getElem?_getD]
+    simp only [h1, h3, and_self, ↓reduceIte, List.getD_eq_getElem?_getD]
     rw [List.getElem?_append_right (by omega)]
     congr 2; omega
   · by_cases h2 : off ≤ k ∧ k < off + bs.length

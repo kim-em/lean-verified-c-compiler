@@ -132,7 +132,7 @@ theorem pureVal_plus1 {x : String} {bx : BlockId} (hx : x = "i" ∨ x = "n" ∨ 
     pureVal ⟨L, A⟩ M (plus1 (rdI x l₀ l₀') l₁ l₂) = some (v + 1) := by
   rw [pureVal, pureVal_rdI hT hA hx hb hc]
   simp (config := { decide := true }) only [pureVal, intTy, arithIntOf, Ast.Expr.ty, QualType.ty,
-    QualType.quals, ↓reduceIte, Option.bind_some]
+    QualType.quals, ↓reduceIte]
   exact intArith_add_signed (w := 32) ⟨by omega, by omega⟩
 
 /-- `2 * i + 1`, for `0 ≤ i < 5000`. -/
@@ -145,11 +145,11 @@ theorem pureVal_initCE {i : Nat} (hi : cellVal M b 4 true 4 = some (i : Int)) (h
       some (2 * (i : Int)) := by
     rw [pureVal, hr]
     simp (config := { decide := true }) only [pureVal, intTy, arithIntOf, Ast.Expr.ty, QualType.ty,
-      QualType.quals, ↓reduceIte, Option.bind_some]
+      QualType.quals, ↓reduceIte]
     exact intArith_mul_signed (w := 32) ⟨by omega, by omega⟩
   rw [pureVal, hm]
   simp (config := { decide := true }) only [pureVal, intTy, arithIntOf, Ast.Expr.ty, QualType.ty,
-    QualType.quals, ↓reduceIte, Option.bind_some]
+    QualType.quals, ↓reduceIte]
   rw [intArith_add_signed (w := 32) ⟨by omega, by omega⟩]; push_cast; rfl
 
 /-- `c >= n`. -/
@@ -174,7 +174,7 @@ theorem pureVal_geKeys {bc : BlockId} (hbc : A.locals "c" = some bc) {i c : Nat}
   rw [pureVal, pureVal_keyE hX hH (pureVal_rdI hL.target hA (.inl rfl) hA.i hi _ _) hi5 (hF i hi5).1,
     pureVal_keyE hX hH (pureVal_rdI hL.target hA (.inr (.inr rfl)) hbc hc _ _) hc5 (hF c hc5).1]
   simp (config := { decide := true }) only [cmpNum, cmpIsInt, intTy, Ast.Expr.ty, QualType.ty, QualType.quals,
-    Option.bind_some, ↓reduceIte]
+    ↓reduceIte]
   by_cases h : (a c).1 ≤ (a i).1 <;> simp [h] <;> omega
 
 /-- **`c + 1 < n && heap[c + 1].key > heap[c].key`**, for `c < n ≤
@@ -195,9 +195,9 @@ theorem condVal_rightE {bc : BlockId} (hbc : A.locals "c" = some bc) {c n : Nat}
       (rdI "n" l[4]! l[5]!) false) tInt .rvalue l[6]!) = some (if c + 1 < n then 1 else 0) := by
     rw [pureVal, hp1, pureVal_rdI hT hA (.inr (.inl rfl)) hA.n hn]
     simp (config := { decide := true }) only [cmpNum, cmpIsInt, intTy, Ast.Expr.ty, QualType.ty, QualType.quals,
-      Option.bind_some, ↓reduceIte]
+      ↓reduceIte]
     by_cases h : c + 1 < n <;> simp [h] <;> omega
-  simp only [rightE, condVal]
+  simp only [condVal]
   rw [hlt]
   by_cases h : c + 1 < n
   · simp only [h, ↓reduceIte, true_and]
@@ -207,7 +207,7 @@ theorem condVal_rightE {bc : BlockId} (hbc : A.locals "c" = some bc) {c n : Nat}
       rw [pureVal, pureVal_keyE hX hH (hp1 _ _ _ _) (by omega) (hF (c + 1) (by omega)).1,
         pureVal_keyE hX hH (hrc _ _) (by omega) (hF c (by omega)).1]
       simp (config := { decide := true }) only [cmpNum, cmpIsInt, intTy, Ast.Expr.ty, QualType.ty, QualType.quals,
-        Option.bind_some, ↓reduceIte]
+        ↓reduceIte]
       by_cases h' : (a c).1 < (a (c + 1)).1 <;> simp [h'] <;> omega
     rw [hgt]
     by_cases h' : (a c).1 < (a (c + 1)).1 <;> simp [h']
