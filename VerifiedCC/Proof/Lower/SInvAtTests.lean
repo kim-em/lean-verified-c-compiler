@@ -179,13 +179,15 @@ example : ∃ fm, C.fltFmt Target.x86_64_linux .double = some fm ∧
 
 /- The intake at the flag refuses a K&R definition with a `float`
 parameter, whose argument C converts at entry (C17 6.9.1p10,
-`C.BindParams.consFlt`): a static one for that parameter alone (passed
-as a `double`), an external one for its missing prototype too; and
-admits a prototyped `float` parameter, and a static K&R definition with
-a `double` one, which comes in as itself, with a direct call passing it
-a `float`, promoted to `double` (6.5.2.2p6). -/
+`C.BindParams.consFlt`): a static or external one for that parameter
+alone (passed as a `double`; a definition without a prototype is
+admitted at any linkage); and admits a prototyped `float` parameter, and
+a static or external K&R definition with a `double` one, which comes in
+as itself (the static one also with a direct call passing it a `float`,
+promoted to `double`, 6.5.2.2p6). -/
 #guard StepAtTests.lowersAt "int f(x) float x; { return 0; }" = some (false, false)
-#guard StepAtTests.rejectsAt "int f(x) float x; { return 0; }" = some #["slice.function", "slice.function"]
+#guard StepAtTests.rejectsAt "int f(x) float x; { return 0; }" = some #["slice.function"]
+#guard StepAtTests.lowersAt "int f(x) double x; { return 0; }" = some (true, false)
 #guard StepAtTests.lowersAt "static int f(x) float x; { return 0; }" = some (false, false)
 #guard StepAtTests.rejectsAt "static int f(x) float x; { return 0; }" = some #["slice.function"]
 #guard StepAtTests.lowersAt "int f(float x) { return 0; }" = some (true, false)

@@ -18,12 +18,16 @@ The steps of `Lc` at a call instruction, once C has its operands ready
 
 * `cstep_at`: a call C can make from the ready expression is at the
   call's node (`CallReady` says it is the only ready one), into a
-  definition of the units or to the environment;
+  definition of the units that is not variadic (`CInt`), into a
+  variadic one (`CIntVa`), or to the environment (`CExt`);
 * `lc_of_c`: **whenever C can make the call, so can `Lc`**, the same
   way (the converse of the step lemmas): the callee block is the same,
   the definition's lowering `Lc` runs (`funcIn_of_funDefInAt`) has the
-  call's signature (`call_sig` for a prototyped definition,
-  `call_sig_def` through `Slice.CallDefOK` for a static K&R one), the arguments are not indeterminate
+  call's signature, or, for a variadic one, one the call's fits
+  (`IR.SigFits`: `call_sigFits_va`, `sigFits_vaTys`) (`call_sig` for a prototyped definition,
+  `call_sig_def` through `Slice.CallDefOK` for the unit's own one without
+  a prototype, `call_sig_old` for another unit's old-style one called
+  through a prototype), the arguments are not indeterminate
   (C passes them, `Passable`), and the parameters are bound alike
   (`bindParams_c`); a call into a variadic definition binds the named
   arguments alike and lays the trailing ones out in the same two new
@@ -62,8 +66,9 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Frontend
 
 variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
 
-/-- A call into a definition of the units, as C makes it at the call's
-node. -/
+/-- A call into a definition of the units that is not variadic, as C
+makes it at the call's node (`C.CallStep.internal`,
+`C.CallStep.internalVol`). -/
 def CInt (L : C.Linked) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr) (fty : FunType) (vp : C.Val)
     (vs : List C.Val) (fps : List C.Footprint) : Prop :=
   ∃ p b blk u sym d body a'' m'' bs, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
@@ -193,10 +198,11 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
     (hfits : Pw ArgFits (args.map (·.1)) vs)
     (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [] })
     (hvt : sig.vaTys = vaTysOf fty cargs)
-    (hft : Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl = true)
+    (hft : Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl = true) {Y : Typed.Ctx}
+    (hal : Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl = true)
     (hcd : ∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
       blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
-      Frontend.Slice.CallDefOK d fty cargs)
+      Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true))
     (hcx : ∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
       blk.kind = .function none sym → fty.prototyped = true)
     (hua : a'.unit = a.unit) (hsnap : ∀ x ∈ cargs.toList, C.snapLens a m₁ x.ty.ty = x.ty.ty)
@@ -212,7 +218,7 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
     -- as a call's that is not variadic are, and the trailing arguments
     -- laid out alike (`IR.VaEntry.va`).
     obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
-    have hdp := callDefOK_va (hcd _ _ _ _ _ _ _ rfl hn hb hk hdef) hvar
+    have hdp := callTarget_va (hcd _ _ _ _ _ _ _ rfl hn hb hk hdef) htf hvar
     have hT : (srcL ps).target = Target.x86_64_linux := hS.units.target
     rw [hT] at hfix hlay
     have hva := func_va_some hf hvar hfix
@@ -240,8 +246,10 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
       (by rw [hva]; simp only [namedArgs, Option.isSome_some, ↓reduceIte]; rw [hpl]; exact hbl') hent⟩
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
     -- The call's signature is the definition's: through compatible
-    -- prototypes, or at the type the definition is entered at
-    -- (`Slice.CallDefOK`).
+    -- prototypes, at the type the definition is entered at
+    -- (`Slice.CallDefOK`), or, through a prototype, at an old-style
+    -- definition's declared parameter types, which C's check of the
+    -- arguments fixes (`call_sig_old`).
     -- A call into a definition that is not variadic is through a type
     -- that is not a variadic prototype (C17 6.7.6.3p15), so it records no
     -- trailing argument type.
@@ -249,7 +257,7 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
       rw [hvt, vaTysOf_nil fun hp => Proof.Common.compatTy_fun_not_variadic hcomp hvar hp]
     have hsg : fn.sig = sig := by
       refine Eq.trans ?_ (sig_noVa hvt')
-      rcases hcd _ _ _ _ _ _ _ rfl hn hb hk hdef with ⟨hdp, hfp⟩ | ⟨b', hb', hc'⟩
+      rcases hcd _ _ _ _ _ _ _ rfl hn hb hk hdef with (⟨hdp, hfp⟩ | ⟨b', hb', hc'⟩) | ⟨hdp, hfp⟩
       · -- A call into a definition of the units is through a type that is
         -- not variadic (the definition is not), so it passes its
         -- arguments as it.
@@ -259,6 +267,12 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
       · obtain ⟨P', hP'⟩ := Progress.funDefIn_unit hdef
         rw [(Progress.funDefIn_mem hP' hdef).2] at hb'; cases hb'
         exact call_sig_def hf hc' hsig
+      · have hnv := Proof.Common.compatTy_fun_not_variadic hcomp hvar hfp
+        rw [Frontend.Slice.callType_of_not_variadic hnv hfp] at hsig hal
+        have hargs' := hargs
+        rw [hfp, hvar, hok.incoming_nonAtomic] at hargs'
+        exact call_sig_old hf hdp hfp (pw_imp (fun _ _ h => h.1) hok.abi)
+          (fun p hp => SF.isFnPtr_sliceFlt (slice_params htf p hp)) hsig hcomp (by simpa using hargs') hal
     rw [hvar, hok.incoming_nonAtomic] at hargs
     have hpi := incoming_slice hS hdef
     have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) hpi (params_not_bool htf)
@@ -323,17 +337,19 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
   have hfb : FunBlocks (srcL ps) m₁ := hinv₁.funs m₁ rfl
   have hcd : ∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
       blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
-      Frontend.Slice.CallDefOK d fty cargs := by
+      Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true) := by
     intro p b blk u sym d body hvp hn hb hk hdef
     rw [← hvpe] at hvp; cases hvp
     cases hn
-    have ⟨hA', hB'⟩ := (callTarget hS.lower hP hfd hres hfb hb).1 u sym d body hk hdef
-    rcases hcdo with ⟨hdp₀, hfp⟩ | ⟨b₀, hb₀, hc⟩
-    · cases hdp : d.type.prototyped
-      · rw [hB' hdp] at hdp; rw [hdp₀] at hdp; cases hdp
-      · exact .inl ⟨hdp, hfp⟩
+    have hA' := (callTarget hS.lower hP hfd hres hfb hb).1 u sym d body hk hdef
+    rcases hcdo with ⟨-, hfp⟩ | ⟨b₀, hb₀, hc⟩
+    · -- Through a prototype: to a definition with one, or to an
+      -- old-style one, another unit's (`Slice.checkFunction`).
+      cases hdp : d.type.prototyped
+      · exact .inr ⟨rfl, hfp⟩
+      · exact .inl (.inl ⟨hdp, hfp⟩)
     · obtain ⟨rfl, -⟩ := hA' b₀ hb₀
-      exact .inr ⟨b₀, hb₀, hc⟩
+      exact .inl (.inr ⟨b₀, hb₀, hc⟩)
   have hcx : ∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
       blk.kind = .function none sym → fty.prototyped = true := by
     intro p b blk sym hvp hn hb hk
@@ -365,7 +381,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
   | instrUB hc _ _ => simp [Cfg.isCall] at hc
   | vol hv => cases hv
   | volUB hv => cases hv
-  | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hvt hft hcd hcx hA.unit (argList_snap a m₁ hal) hinfo) hno
+  | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hvt hft hal hcd hcx hA.unit (argList_snap a m₁ hal) hinfo) hno
   | call hcall => ?_
   cases hcall with
   | internal hcv' hev' hcb hfi hsg _ hb hva =>
@@ -401,7 +417,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
       rw [hk] at hk'; cases hk'
       obtain ⟨P, fn₀, hP, hfi₀, hf, hok, htf⟩ := def_facts hS hdef
       rw [hfi] at hfi₀; cases hfi₀
-      have hdp := callDefOK_va (hcd _ _ _ _ _ _ _ rfl hn hbk hk hdef) hvar
+      have hdp := callTarget_va (hcd _ _ _ _ _ _ _ rfl hn hbk hk hdef) htf hvar
       have hT : (srcL ps).target = Target.x86_64_linux := hS.units.target
       rw [hT] at hfix
       have hpl := func_va_some hf hvar hfix

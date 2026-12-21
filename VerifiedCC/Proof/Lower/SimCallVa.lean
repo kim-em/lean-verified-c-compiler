@@ -23,7 +23,7 @@ The facts the simulation of `C.CallStep.internalVa` by `Lc`'s
   compatible with a prototyped variadic one is prototyped and variadic,
   with as many parameters (`C.funCompatIn`);
 * `mapM_append_some`, `sigOf?_prefix`, `call_sigFits_va`,
-  `typed_params_length`, `callDefOK_va`, `vaTys_eq`, `func_va_some`,
+  `typed_params_length`, `callDefOK_va`, `callTarget_va`, `vaTys_eq`, `func_va_some`,
   `sigFits_vaTys`: the call's signature fits the definition's lowering
   (`IR.SigFits`), its trailing types are the ones C lays out, and the
   lowering records C's offsets past the named parameters;
@@ -273,6 +273,18 @@ theorem callDefOK_va {d : FunctionDecl} {fty : FunType} {cargs : Array Expr} (h 
   · exact hp
   · have := VerifiedCC.Proof.Common.funCompat_variadic hc (by simp) (by simp)
     simp [hv] at this
+
+/-- **A call into a variadic definition is into one with a prototype**,
+whichever way the call reaches it (`Slice.CallDefOK`, or through a
+prototype into an old-style one): a variadic definition `Typed.func`
+accepts has one (`Typed.func_variadicProto`). -/
+theorem callTarget_va {fl : Bool} {T : Target} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
+    {cargs : Array Expr}
+    (h : Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true))
+    (htf : Typed.func T P d body fl = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
+  rcases h with h | -
+  · exact callDefOK_va h hv
+  · exact Typed.func_variadicProto htf hv
 
 /-- **The trailing argument types** a call into a variadic definition
 records (`Sig.vaTys`, `vaTysOf`) are the ones C lays out: past the
