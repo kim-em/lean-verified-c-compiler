@@ -37,11 +37,6 @@ theorem seedAt_eq (j : Nat) : seedAt j = lcgNext (seedPre j) := by
 
 theorem lcgNext_lt (x : Nat) : lcgNext x < 2 ^ 31 := Nat.mod_lt _ (by decide)
 
-theorem seedPre_lt (j : Nat) : seedPre j < 2 ^ 32 := by
-  cases j with
-  | zero => decide
-  | succ j => have := lcgNext_lt (seedPre j); rw [seedPre, seedAt_eq]; omega
-
 /-- The records after `j` passes: `initL k` below `j`, zeros from `j`
 to 5000 (and `initL k` past it, which no read sees). -/
 def fillA (j : Nat) : Arr := fun k => if k < j then initL k else if k < 5000 then (0, 0) else initL k
@@ -100,7 +95,6 @@ theorem fill_spec (hL : SiftLink L u bs bh) (hA : MA u b A) {sr sm : Nat} {n : O
       (fun h0 => absurd h0 (cmp10_ne (cmpNum_lt_t (show (j : Int) < 5000 by omega))))
     refine exec_block_nil (exec_nullSeq ?_)
     -- `seed = ...;`
-    have hx := seedPre_lt j
     refine exec_assignStmt (v := (lcgNext (seedPre j) : Int))
       ⟨⟨.local "seed", tULong, ls[0]!, rfl, hA.seed, rfl, hA.declVol (by simp), access_ulong hT⟩,
         cellAt_of_cellVal hi.cx, mpv_seedRhs hT hA hi.cx ls⟩ (exec_nullSeq ?_)

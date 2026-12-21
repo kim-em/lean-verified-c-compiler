@@ -43,9 +43,6 @@ def mLV (x : String) : LocalVar := ((Act.start 0 mainDecl mainBody).localVar x).
 /-- `main`'s activation, its locals in the blocks `b`, ..., `b + 4`. -/
 abbrev mA (u : Nat) (b : BlockId) : Act := bindFrom (Act.start u mainDecl mainBody) mNames b
 
-/-- Its context. -/
-abbrev mX (L : Linked) (u : Nat) (b : BlockId) : Ctx := ⟨L, mA u b⟩
-
 /-- **An activation of `main`'s body**: of unit `u`, `main`'s, its locals
 `seed`, ..., `n` in the blocks `b`, ..., `b + 4`. The body's inner
 blocks bind more locals (the sort loop's `t`), so the activation the
@@ -79,8 +76,6 @@ theorem mLV_eq (u : Nat) {x : String} (hx : x ∈ mNames) :
 theorem mA_localVar (u : Nat) (b : BlockId) {x : String} (hx : x ∈ mNames) :
     (mA u b).localVar x = some (mLV x) := mLV_eq u hx
 
-theorem mLV_ul {x : String} (hx : IsUL x) : (mLV x).type = tULong := by
-  rcases hx with rfl | rfl | rfl <;> rfl
 theorem mLV_i {x : String} (hx : IsI x) : (mLV x).type = tInt := by
   rcases hx with rfl | rfl <;> rfl
 
@@ -102,10 +97,6 @@ theorem mA_i (u : Nat) (b : BlockId) : (mA u b).locals "i" = some (b + 3) :=
   bindFrom_locals (xs := mNames) b 3 (by decide) (by decide)
 theorem mA_n (u : Nat) (b : BlockId) : (mA u b).locals "n" = some (b + 4) :=
   bindFrom_locals (xs := mNames) b 4 (by decide) (by decide)
-
-theorem mA_unit (u : Nat) (b : BlockId) : (mA u b).unit = u := rfl
-
-theorem mA_fn (u : Nat) (b : BlockId) : (mA u b).fn = mainDecl := rfl
 
 theorem mA_start : MA u b (mA u b) where
   unit := rfl
@@ -169,10 +160,6 @@ theorem cmp10_eq {op : CmpOp} {x y : Int} (h : cmpNum op x y = false) : (if cmpN
   simp [h]
 theorem cmpNum_lt_t {x y : Int} (h : x < y) : cmpNum .lt x y = true := by simp [cmpNum, h]
 theorem cmpNum_lt_f {x y : Int} (h : ¬ x < y) : cmpNum .lt x y = false := by simp [cmpNum, h]
-theorem cmpNum_gt_t {x y : Int} (h : y < x) : cmpNum .gt x y = true := by simp [cmpNum, h]
-theorem cmpNum_gt_f {x y : Int} (h : ¬ y < x) : cmpNum .gt x y = false := by simp [cmpNum, h]
-theorem cmpNum_ge_t {x y : Int} (h : y ≤ x) : cmpNum .ge x y = true := by simp [cmpNum, h]
-theorem cmpNum_ge_f {x y : Int} (h : ¬ y ≤ x) : cmpNum .ge x y = false := by simp [cmpNum, h]
 
 
 /-- `&` with `2 ^ k - 1`, `unsigned long`, is the remainder modulo

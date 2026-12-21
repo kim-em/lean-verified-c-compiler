@@ -33,9 +33,6 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic LeanCFrontend Lea
 theorem serialsUpTo_lt {j : Nat} (hj : j ≤ 5000) : serialsUpTo sorted j < 2 ^ 64 := by
   have := sorted_serialsUpTo_le j hj; omega
 
-theorem fits_sorted : Fits sorted := fun j hj =>
-  ⟨by have := sorted_key_lt j hj; omega, by have := sorted_serial_lt j hj; omega⟩
-
 section
 variable {L : Linked} {E : EnvSpec} {log : List Event} {u bp bc bs bh : Nat} {b : BlockId} {A : Act}
   {stk : List Frame} {K : Cont} {Q : State → Prop}

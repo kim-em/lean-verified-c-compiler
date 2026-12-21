@@ -23,11 +23,11 @@ A memory whose blocks below `b + 5` other than `heap`'s are as they were,
 with the heap holding records `a'` that fit, sound, with `ExtInv` and a
 `next` no lower, keeps `MInv` with `a'` (`MInv.of_low`). So do: the
 comparisons a condition records (`MInv.observed`); a call that keeps the
-memory but for placement constraints (`MInv.keepsP`), or but for the
-definition of `putchar` (`MInv.keepsE`, `MInv.bindExt`); a call of
-`sift`, whose memory is kept from `heapSet M bh a'` (`MInv.sift`); the
-writes of a key, a serial or a whole record into the heap (`MInv.setKey`,
-`MInv.setSerial`, `MInv.setRec`); and the stores to the locals
+memory but for the definition of `putchar` (`MInv.keepsE`,
+`MInv.bindExt`); a call of `sift`, whose memory is kept but for placement
+constraints from `heapSet M bh a'` (`MInv.sift`); the writes of a key or
+a serial into the heap (`MInv.setKey`, `MInv.setSerial`); and the stores
+to the locals
 (`MInv.storeSeed`, `MInv.storeSerials`, `MInv.storeSum`, `MInv.storeI`,
 `MInv.storeN`).
 -/
@@ -120,19 +120,8 @@ theorem MInv.observed (h : MInv L E u bp bc bs bh b x sr sm i n a M) (ho : Obser
     MInv L E u bp bc bs bh b x sr sm i n a M' := by
   have hok := h.ok.observed ho
   have hhh := h.hh.of_blocks (by rw [ho.blocks])
-  have hnx := ho.next
-  have hbl := ho.blocks
   obtain ⟨cs, rfl, -⟩ := ho
   exact h.of_low (fun _ _ _ => rfl) hhh h.fits (Nat.le_refl _) hok (h.ext.of_ext rfl)
-
-/-- **A call that keeps the memory but for placement constraints**
-(`KeepsP`) keeps `MInv`. -/
-theorem MInv.keepsP (h : MInv L E u bp bc bs bh b x sr sm i n a M) (hk : KeepsP M M') (hok : MemOK M') :
-    MInv L E u bp bc bs bh b x sr sm i n a M' := by
-  have hnx := h.next
-  have hlt := h.lt.2.2.2
-  exact h.of_low (fun c hc _ => hk.old (by bomega)) (h.hh.of_blocks (hk.old (by bomega))) h.fits hk.next_le hok
-    (h.ext.of_ext hk.ext)
 
 /-- **A call that keeps the memory but for the definition of `putchar`**
 (`KeepsE`), with `ExtInv` after it, keeps `MInv`. -/
@@ -142,10 +131,6 @@ theorem MInv.keepsE (h : MInv L E u bp bc bs bh b x sr sm i n a M) (hk : KeepsE 
   have hlt := h.lt.2.2.2
   exact h.of_low (fun c hc _ => hk.old c (by bomega)) (h.hh.of_blocks (hk.old bh (by bomega))) h.fits hk.next_le hok
     hext
-
-theorem MInv.keeps (h : MInv L E u bp bc bs bh b x sr sm i n a M) (hk : Keeps M M') (hok : MemOK M') :
-    MInv L E u bp bc bs bh b x sr sm i n a M' :=
-  h.keepsE (KeepsE.of_keeps hk) hok (h.ext.of_ext hk.ext)
 
 /-- The binding of `putchar`'s definition by a call of it keeps `MInv`. -/
 theorem MInv.bindExt (h : MInv L E u bp bc bs bh b x sr sm i n a M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
@@ -180,15 +165,6 @@ theorem MInv.setSerial (h : MInv L E u bp bc bs bh b x sr sm i n a M) {c : Nat} 
   h.setHeap (h.hh.setSerial hc v) fun j hj => by
     unfold updA; split
     · subst_vars; exact ⟨(h.fits _ hj).1, hv⟩
-    · exact h.fits j hj
-
-/-- **A write of a whole record `r` into record `c`** (`heap[c] = ...`). -/
-theorem MInv.setRec (h : MInv L E u bp bc bs bh b x sr sm i n a M) {c : Nat} (hc : c < 5000) {r : Rec}
-    (hr : r.1 < 2 ^ 32 ∧ r.2 < 2 ^ 32) :
-    MInv L E u bp bc bs bh b x sr sm i n (updA a c r) (setMem M bh (8 * c) (recBytes r)) :=
-  h.setHeap (h.hh.setMem hc r) fun j hj => by
-    unfold updA; split
-    · exact hr
     · exact h.fits j hj
 
 /-- **A call of `sift`**, which leaves a memory kept but for placement
