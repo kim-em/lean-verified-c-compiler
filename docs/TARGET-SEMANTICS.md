@@ -1553,10 +1553,10 @@ undefined (C17 6.7.3p7 (N1570's p6), `C.RedUB.volObj`, `C.VolTouch`), so an
 unmatched target access there, which ends the matched part, is allowed
 for the storage both models track: the objects of our units with static
 storage whose type has a volatile part (here) and whose blocks record
-those bytes (`Block.volatile`). Storage the C semantics records no range
-for (a foreign unit's private static, or an object with no linked symbol
+those bits (`Block.VolatileAt` of the block's declared type). Storage
+the C semantics gives no declared type (a foreign unit's private static, or an object with no linked symbol
 of ours, docs/C-SEMANTICS.md, *Volatile accesses*) is not covered by this
-correspondence; a volatile bit-field, whose bytes the C semantics
+correspondence; a volatile bit-field, whose bits the C semantics
 records, is outside it because the intake refuses every volatile member
 (`Slice.memberOk`), whether or not the program names it. A defined
 program's C code makes the accesses the volatility check covers

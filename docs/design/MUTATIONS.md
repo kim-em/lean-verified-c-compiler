@@ -6732,11 +6732,12 @@ separate run then.
 
 ## Milestone 4, volatile, part (c1): a non-volatile access to a volatile object
 
-Each block records the byte ranges of its volatile-qualified subobjects
-(`Block.volatile`, from `volRanges`, set at every allocation with no
-default), and an access through a non-volatile lvalue that touches an
-object defined `volatile` (`VolTouch`: by designation for a named
-lvalue, by those bytes through a pointer) is undefined (C17 6.7.3p7 (N1570's p6),
+Each block has its declared type (`Block.ty`, set at every allocation
+with no default), whose volatile bits are those volatile at every leaf
+(`Block.VolatileAt`, since PR 3d), and an access through a non-volatile
+lvalue that touches an object defined `volatile` (`VolTouch`: by
+designation for a named lvalue, by those bits through a pointer) is
+undefined (C17 6.7.3p7 (N1570's p6),
 `RedUB.volObj`), as is a
 `__builtin_memcpy` of such bytes (`RedUB.volCopy`). The tests are in
 VerifiedCC/C/SemTestsVolatile.lean and SemTestsMemcpy.lean; each mutant
