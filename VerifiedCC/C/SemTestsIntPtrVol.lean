@@ -1,0 +1,118 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.SemTestsVolCases
+
+/-!
+# An access through an integer is judged by the bytes it touches
+
+`*(int *)((uintptr_t)&x + sizeof x)`, for a non-volatile `int x` whose
+block is followed by a volatile `int v`'s: the integer is both one past
+`x` and `v`'s address (`Mem.IntToPtr.two`, an ambiguous pointer), and
+the access resolves to `v` (`Mem.Resolve.amb`). The lvalue names no
+object (`namedObj`: `ptrObj` stops at the integer-to-pointer
+conversion), so the access is judged by the bits it touches, `v`'s, and
+is undefined (`RedUB.volObj`), not judged by `x`'s designation (c-2a-ii
+settled items 17, 19).
+
+`*(int *)(uintptr_t)&x`, with a volatile `w` just before `x`: the
+integer is one past `w` and `x`'s address, ambiguous too, and the access
+resolves to `x`, whose bits are not volatile, so it touches nothing:
+both sides of `IntToPtr.two` are pinned.
+-/
+
+namespace VerifiedCC.C.SemTestsIntPtrVol
+
+open LeanCFrontend LeanCFrontend.Ast
+open VerifiedCC.C.SemTestsVolatile (T L intTy vintTy zeros ptrTy)
+
+def ulongTy : QualType := .mk (.int .ulong) {} none
+
+/-- `x`, `&x`, `(uintptr_t)&x`, `(uintptr_t)&x + sizeof x`. -/
+def xE : Ast.Expr := .mk (.var (.global "x")) intTy .lvalue default
+def addrX : Ast.Expr := .mk (.addrOf xE) ptrTy .rvalue default
+def intX : Ast.Expr := .mk (.conv .pointerToInt addrX true false []) ulongTy .rvalue default
+def intXEnd : Ast.Expr :=
+  .mk (.arith .add (.unsigned 64) intX (.mk (.intConst 4) ulongTy .rvalue default) false) ulongTy .rvalue default
+
+/-- `*(int *)i`. -/
+def derefInt (i : Ast.Expr) : Ast.Expr :=
+  .mk (.deref (.mk (.conv .intToPointer i true false []) ptrTy .rvalue default) false) intTy .lvalue default
+
+/-- An exposed live object of 4 bytes at address `a`, of declared type `t`. -/
+def oBlk (a : Nat) (t : QualType) : Block :=
+  { size := 4, align := 4, contents := zeros, alive := true, addr := some a, exposed := true, born := 0,
+    died := none, shared := false, kind := .object true, owner := .unit, ty := SemTests.fixTy t }
+
+/-- `volatile int w` at 12, `int x` at 16, `volatile int v` at 20. -/
+def m3 : Mem :=
+  { blocks := fun b => if b = 0 then some (oBlk 12 vintTy) else if b = 1 then some (oBlk 16 intTy)
+      else if b = 2 then some (oBlk 20 vintTy) else none,
+    next := 3, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id,
+    vaLive := fun _ _ => false }
+
+theorem cand0 : Mem.Cand m3 16 0 (oBlk 12 vintTy) 12 := ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
+theorem cand1 {v : Nat} (h1 : 16 ≤ v) (h2 : v ≤ 20) : Mem.Cand m3 v 1 (oBlk 16 intTy) 16 := ⟨rfl, rfl, rfl, rfl, rfl, h1, h2⟩
+theorem cand2 : Mem.Cand m3 20 2 (oBlk 20 vintTy) 20 := ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
+
+/-- **`(uintptr_t)&x + sizeof x` converts to the ambiguous pointer past
+`x` and at `v`**, and `(uintptr_t)&x` to the one past `w` and at `x`
+(`IntToPtr.two`). -/
+theorem int_to_ptr_two :
+    Mem.IntToPtr m3 (20 : BitVec 64) (.amb 1 2 m3.ambNext) ∧ Mem.IntToPtr m3 (16 : BitVec 64) (.amb 0 1 m3.ambNext) :=
+  ⟨.two (by decide) (cand1 (by decide) (by decide)) cand2 rfl rfl,
+    .two (by decide) cand0 (cand1 (by decide) (by decide)) rfl rfl⟩
+
+theorem aligned {b a : Nat} {t : QualType} (hb : m3.blocks b = some (oBlk a t)) (ha : a % 4 = 0) :
+    m3.Aligned (.blk b 0) 4 := fun pl hc => by
+  simp only [Mem.locOf, SemTestsVolatile.placed hb rfl hc.1]; simpa using ha
+
+/-- With no recorded pick and both blocks alive, the access through the
+ambiguous pointer resolves to the upper block, at its start, and only
+there. -/
+theorem resolve_up {b₁ b₂ : BlockId} {t : QualType} {a : Nat} (hn : m3.norm (.amb b₁ b₂ 0) = .amb b₁ b₂ 0)
+    (hb : m3.blocks b₂ = some (oBlk a t)) (ha : a % 4 = 0) :
+    m3.Resolve (m3.norm (.amb b₁ b₂ 0)) 4 4 b₂ 0 ∧
+      ∀ b off, m3.Resolve (m3.norm (.amb b₁ b₂ 0)) 4 4 b off → b = b₂ ∧ off = 0 := by
+  rw [hn]
+  exact ⟨.amb hb rfl rfl (by simp [oBlk]) (aligned hb ha), fun b off h => by cases h; exact ⟨rfl, rfl⟩⟩
+
+theorem resolve_v : m3.Resolve (m3.norm (.amb 1 2 0)) 4 4 2 0 ∧
+    ∀ b off, m3.Resolve (m3.norm (.amb 1 2 0)) 4 4 b off → b = 2 ∧ off = 0 :=
+  resolve_up (t := vintTy) rfl rfl (by decide)
+theorem resolve_x : m3.Resolve (m3.norm (.amb 0 1 0)) 4 4 1 0 ∧
+    ∀ b off, m3.Resolve (m3.norm (.amb 0 1 0)) 4 4 b off → b = 1 ∧ off = 0 :=
+  resolve_up (t := intTy) rfl rfl (by decide)
+
+/-- Neither lvalue names an object: the designation stops at the
+integer-to-pointer conversion. -/
+theorem not_named (X : Ctx) : namedObj X (derefInt intXEnd) = none ∧ namedObj X (derefInt intX) = none := by
+  simp [derefInt, namedObj, ptrObj, intX, intXEnd, addrX, xE, pendAcc, convAcc, samePointee,
+    signPointee, ptrToVoid, ptrToChar, ulongTy, ptrTy, isPtrTy]
+
+
+def loadAt (e : Ast.Expr) (p : Ptr) : RExpr := .op (.conv .lvalue e false false []) intTy [.loc p []]
+
+/-- **`*(int *)((uintptr_t)&x + sizeof x)` reads `v`, and is undefined**
+(`RedUB.volObj`, by the bits of `v`'s block). -/
+theorem past_x_vol_ub (a : Act) : RedUB ⟨L, a⟩ (loadAt (derefInt intXEnd) (.amb 1 2 0)) m3 :=
+  .volObj rfl rfl (fun h => h) rfl resolve_v.1 rfl
+    (by
+      show VolTouch ⟨L, a⟩ (some (derefInt intXEnd)) (oBlk 20 vintTy) 0 4 (fun _ => 255)
+      simp only [VolTouch, Option.bind_some, (not_named ⟨L, a⟩).1]
+      exact Block.volBits_255 0 (Nat.le_refl _) (by decide) (by decide +kernel))
+    (by vslice)
+
+/-- **`*(int *)(uintptr_t)&x` reads `x`, and touches no volatile object**,
+though the integer is also one past the volatile `w`. -/
+theorem at_x_defined (a : Act) :
+    ∀ b off, m3.Resolve (m3.norm (.amb 0 1 0)) 4 4 b off →
+      ∀ blk, m3.blocks b = some blk → ¬ VolTouch ⟨L, a⟩ (some (derefInt intX)) blk off 4 (fun _ => 255) := by
+  intro b off hr blk hb
+  obtain ⟨rfl, rfl⟩ := resolve_x.2 b off hr
+  cases hb
+  simp only [VolTouch, Option.bind_some, (not_named ⟨L, a⟩).2]
+  exact Block.not_volBits_of_noVolBitsB (by decide +kernel)
+
+end VerifiedCC.C.SemTestsIntPtrVol
