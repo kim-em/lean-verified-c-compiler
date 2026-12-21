@@ -112,7 +112,7 @@ theorem Seg.scan_tail {W : World} {h : List Event} {outs : List (List Char)} {ev
   obtain ⟨h₁, h₂, h₃⟩ := hs.scan
   rw [scan_append, h₁, ht]
   by_cases hb : (Common.scan [] evs).2 = true
-  · rw [if_pos hb]; exact ⟨fun h => absurd hb h, h₃⟩
+  · simp only [hb, ite_true]; exact ⟨fun h => absurd trivial h, h₃⟩
   · simp only [hb, Bool.false_eq_true, ite_false, List.append_nil]
     have := h₂ (by simpa using hb)
     exact ⟨fun _ => this, this ▸ List.prefix_refl _⟩
