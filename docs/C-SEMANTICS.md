@@ -708,7 +708,10 @@ F1), of an object
 any of whose bytes is indeterminate gives `mixed` (`Mem.Decode.indet`).
 A use that needs a determinate value (arithmetic, a comparison, a
 branch, a value conversion, passing it or returning it) is then
-undefined; a copy into a non-volatile object of the same type, or
+undefined, and so is a compound assignment, increment or decrement of
+the object, whose own load gives the same `mixed` (`Red.compound`,
+`Red.incDec`, `Red.fcompound`, `Red.fincDec`: `u.i *= 0u`,
+`u.f += 1.0f`); a copy into a non-volatile object of the same type, or
 discarding it, is not. These types have no padding bits and no trap
 representation on this target (every binary32 and binary64 pattern is a
 value, a NaN included), so where 6.3.2.1p2 does not apply C17
@@ -801,7 +804,9 @@ C17. A character member read (a scalar character lvalue load, `Mem.LoadChar`) of
 it has an alignment specifier, so it is not `register`-like), and a
 member of type `_Bool` is outside the slice. An object pointer member's read of
 bytes still holding `.undef` gives `mixed` too (`Mem.Decode.ptrIndet`), which no
-operation that needs a pointer takes: that is the general restriction on
+operation that needs a pointer takes (a compound assignment, increment or
+decrement included, `Red.ptrCompound`, `Red.ptrIncDec`; the same for a
+pointer member of a union every member of which covers all of it, `Slice.unionFull`): that is the general restriction on
 using an indeterminate value (*Not yet kept out*, *Using an
 indeterminate value*), as for a pointer scalar, not this entry. The compiler zeroes the object (`Step.initAgg`'s alternative),
 so its code reads 0 there. This extension lifts with the rest of the

@@ -3751,7 +3751,7 @@ def checkCompInit (cs : Array Composite) (fb : FunctionBody) (inits : List Strin
       let nm := if v.source.isEmpty then v.name else v.source
       if !deepAll cs (fun d => !d.isUnion || unionFull d) c then
         reject "slice.init" v.loc
-          s!"'{nm}' in '{fn}' is, or holds by value, a union some member of which does not cover all of it as a named, non-volatile, non-bit-field member at offset 0 of the union's size and of a standard integer type other than _Bool, a pointer type, float or double (or its layout is not known), and has no initialiser; such an object needs an initialiser in this step"
+          s!"'{nm}' in '{fn}' has no initialiser and is, or holds by value, a union whose layout is not known, complete and nonempty, or some member of which is not a named, non-volatile, non-bit-field member at offset 0, of the union's size and of a standard integer type other than _Bool, a pointer type, float or double; such an object needs an initialiser in this step"
       else if C.regLikeIn fb v then
         reject "slice.init" v.loc
           s!"'{nm}' in '{fn}' is a structure or union (or an array of them) without an initialiser whose address the function never takes, that it never assigns to and that has no alignment specifier (the intake classes it register-like, C17 6.3.2.1p2); such an object needs an initialiser in this step"
