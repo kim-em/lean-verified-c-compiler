@@ -1289,6 +1289,13 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    covers foreign requests. This is safe in between because no theorem
    reads `linkWith` until PR 3 and the compiler emits no common until
    PR 4.
+   **Named obligation (PR 1 P3-9, coordinator-confirmed):** one
+   resolution pass; `linkWith` no worse than O(n log n) in a component's
+   definitions, or measured on the largest corpus link. PR 1's
+   `linkWith` recomputes row identities and contributions inside
+   per-name loops (cubic in a component's distinct definitions); the
+   cost matters once the checker runs `linkWith` on real files. PR 2
+   cannot reach its stop round without it.
    The reader and parsing can be developed beside PR 1; integration
    merges after it. Test obligations: #1068.
 3. **Statement** (Kim reviews the text; needs PRs 1 and 2; #1076). The
