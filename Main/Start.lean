@@ -10,7 +10,7 @@ import Main.Compose
 `Chain.bridge_init` (`Main/Compose.lean`) asks, for a loaded linked image
 of the emitted units, a startup memory `m` of the source (`C.InitMem`)
 matching the image (`ImageMem`) and, if the static initialisers of its
-pinned form `m₀ = pin .x86_64_linux units L m` (the image's placement
+pinned form `m₀ = pin units (srcOf .x86_64_linux units) L m` (the image's placement
 recorded) are defined (`C.StartupOK`), the bridge's startup relation
 between `m₀` and the image's flat memory (`Bridge.InitRel`). `Bridge.init` (`Bridge/Start.lean`) gives the
 relation from a well-formed layout (`layout_wf`), the stack mapped (the
@@ -167,7 +167,7 @@ theorem startMem_pin {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {
     (hp : Pipeline units lcs objs) {L : Link.Linked} {st : Link.Linked.Stack}
     (hWF : (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).WF (middles (units.map (·.1)) lcs)) {m : C.Mem}
     (hm : Bridge.StartMem (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) m) :
-    Bridge.StartMem (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (pin .x86_64_linux units L m) where
+    Bridge.StartMem (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (pin units (srcOf .x86_64_linux units) L m) where
   next := hm.next
   clock := hm.clock
   blocks := hm.blocks
@@ -204,7 +204,7 @@ theorem startMem_pin {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {
 theorem imageMem_of_shape {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) {L : Link.Linked} {st : Link.Linked.Stack} {s₀ : MachineState} {m : C.Mem}
     (hsh : StartShape (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) m) :
-    ImageMem .x86_64_linux units L s₀ m := by
+    ImageMem units (srcOf .x86_64_linux units) L s₀ m := by
   rw [ImageMem]
   refine ⟨hsh.next, fun b s blk a hs hb ha => symAddr_label hp (hsh.revealed b s blk a hs hb ha), ?_⟩
   intro b s blk hs hb ho hob i hi
@@ -220,9 +220,9 @@ theorem bridgeInit_of_pieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : 
       BasesAligned objs bases → (∀ c ∈ foreign, c.foreign = true) →
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
       (srcOf .x86_64_linux units).WF → Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof →
-      ∃ m, C.InitMem (srcOf .x86_64_linux units) m ∧ ImageMem .x86_64_linux units L s₀ m ∧
-        (C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m) →
-          InitRel (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (pin .x86_64_linux units L m) (Proof.Emit.flatOf s₀)) := by
+      ∃ m, C.InitMem (srcOf .x86_64_linux units) m ∧ ImageMem units (srcOf .x86_64_linux units) L s₀ m ∧
+        (C.StartupOK (srcOf .x86_64_linux units) (pin units (srcOf .x86_64_linux units) L m) →
+          InitRel (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (pin units (srcOf .x86_64_linux units) L m) (Proof.Emit.flatOf s₀)) := by
   intro prof units lcs objs bases foreign envRet L st s₀ hp hb hbs hal hf hl hwf hld
   have hP : StartPremises prof units lcs objs bases foreign envRet L st s₀ := ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩
   obtain ⟨m, hm₀, hsh⟩ := h1 prof units lcs objs bases foreign envRet L st s₀ hP

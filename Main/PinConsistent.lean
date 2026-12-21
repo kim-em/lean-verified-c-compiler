@@ -9,7 +9,7 @@ import Main.Theorems
 
 An initial state of `ImageStart` is undefined behaviour from startup
 (`.wrong`, when a static initialiser is undefined, `C.StartupOK`), or
-starts the source at `pin T units L m`: a startup memory `m` that matches
+starts the source at `pin units (srcOf T units) L m`: a startup memory `m` that matches
 the image (`C.InitMem`, `ImageMem`), with the image's placement of its
 blocks recorded (`pins`). A proof of the safety premise of the
 safe-program corollary (`compile_safe`) that reasons about placement
@@ -71,7 +71,7 @@ theorem _root_.VerifiedCC.Bridge.StartMem.consistent {gs : List IR.Cfg.Unit} {FL
 `Compile.compileObj` at x86-64 Linux (`LinkedFrom`, `C.Linked.WF`, the
 loader assumption `Open.LinkLoaded`), every startup memory `m` that
 matches the image (`C.InitMem`, `ImageMem`) has a placement consistent
-with `pin .x86_64_linux units L m`, the memory of `ImageStart`'s
+with `pin units (srcOf .x86_64_linux units) L m`, the memory of `ImageStart`'s
 defined initial states (those with `C.StartupOK`): each block at its
 label's address in the link. This holds for the revealed blocks and for
 the unrevealed ones alike (the internal statics, functions and string
@@ -105,8 +105,8 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
     {s₀ : MachineState} {m : C.Mem}
     (hL : LinkedFrom compileObj units bases foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
     (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
-    (hm : C.InitMem (srcOf .x86_64_linux units) m) (hi : ImageMem .x86_64_linux units L s₀ m) :
-    ∃ pl, C.Mem.Consistent (pin .x86_64_linux units L m) pl := by
+    (hm : C.InitMem (srcOf .x86_64_linux units) m) (hi : ImageMem units (srcOf .x86_64_linux units) L s₀ m) :
+    ∃ pl, C.Mem.Consistent (pin units (srcOf .x86_64_linux units) L m) pl := by
   obtain ⟨objs, hc, hb, hbsa, hf, hl⟩ := linkedFromObj_of hL
   have hbs := fun i o b h1 h2 => (hbsa i o b h1 h2).1
   have hal : BasesAligned objs bases := fun i o b h1 h2 => (hbsa i o b h1 h2).2
@@ -157,7 +157,7 @@ theorem imageStart_consistent {units : List (Opts × Ast.Program)} {bases : List
     {s₀ : MachineState} {c₀ : C.State × List C.Event}
     (hL : LinkedFrom compileObj units bases foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
     (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
-    (hc : ImageStart .x86_64_linux units L s₀ c₀) :
+    (hc : ImageStart units (srcOf .x86_64_linux units) L s₀ c₀) :
     c₀.1 = .wrong ∨ ∃ m, c₀.1 = .wait [] m ∧ ∃ pl, C.Mem.Consistent m pl := by
   obtain ⟨-, -, m, hm, hi, ⟨-, h⟩ | ⟨-, h⟩⟩ := hc
   · exact .inr ⟨_, h, pin_consistent hL hwf hld hm hi⟩
@@ -174,15 +174,15 @@ example (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List
     (hL : LinkedFrom compileObj units bases foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
     (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
     (hA : ∀ x, Open.footprint L st (ifaceOf .x86_64_linux units) x → E.imageArea x)
-    (hsafe : ∀ c₀, ImageStart .x86_64_linux units L s₀ c₀ →
+    (hsafe : ∀ c₀, ImageStart units (srcOf .x86_64_linux units) L s₀ c₀ →
       (c₀.1 = .wrong ∨ ∃ m, c₀.1 = .wait [] m ∧ ∃ pl, C.Mem.Consistent m pl) →
       Safe (C.openLTS (srcOf .x86_64_linux units) E) c₀) :
-    ∃ c₀, ImageStart .x86_64_linux units L s₀ c₀ ∧
+    ∃ c₀, ImageStart units (srcOf .x86_64_linux units) L s₀ c₀ ∧
       ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf .x86_64_linux units))) (Open.init s₀) bt →
         ∃ bs, Behaves (C.openLTS (srcOf .x86_64_linux units) E) c₀ bs ∧
-          (bt.SameBy (abiRel .x86_64_linux units L st) bs ∨
-            (∃ tr, bs = .envBad tr ∧ bt.HasPrefixBy (abiRel .x86_64_linux units L st) tr) ∨
-            ∃ tt tr, bt = .fault tt ∧ Chop (abiRel .x86_64_linux units L st) tt tr ∧ bs.HasPrefix tr) :=
+          (bt.SameBy (abiRel (ifaceOf .x86_64_linux units) L st) bs ∨
+            (∃ tr, bs = .envBad tr ∧ bt.HasPrefixBy (abiRel (ifaceOf .x86_64_linux units) L st) tr) ∨
+            ∃ tt tr, bt = .fault tt ∧ Chop (abiRel (ifaceOf .x86_64_linux units) L st) tt tr ∧ bs.HasPrefix tr) :=
   compile_safe prof E units bases foreign envRet L st s₀ hL hwf hld hA
     fun c₀ hc => hsafe c₀ hc (imageStart_consistent hL hwf hld hc)
 

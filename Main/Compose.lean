@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Correctness
+import Main.Iface
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Proof.Prune.Pipeline
 import VerifiedCC.Bridge.TermLemmas
@@ -50,7 +51,7 @@ Mx.lts as FL             ⊑  Mx.lts ms FL         Destruct.prepare_correct
                                                  (Destruct.correct, then Alloc.correct)
 Mx.lts ms FL             ⊑  Cfg.flatLTS gs₁ FL   Select.correct_units (lane D)
 Cfg.flatLTS gs₁ FL       ⊑  Cfg.lts gs₁ E        Bridge.correct    (lane C), FL.WF from layout_wf,
-                                                 m₀ = pin .x86_64_linux units L m, m from piece 1
+                                                 m₀ = pin units (srcOf .x86_64_linux units) L m, m from piece 1
                                                  (StartMemPiece); InitRel of m₀ from Bridge.init
                                                  (bridgeInit_of_pieces)
 Cfg.lts gs₁ E            ⊑  Cfg.lts gs E         Opt.run_refines   (its Sem.Refines conjunct)
@@ -67,7 +68,7 @@ makes of their output (`ShapeExtra`, `progExtra`), through `Opt.run_refines`,
 
 The source's initial states are `ImageStart`'s
 (`VerifiedCCSpec/Correctness.lean`): `(.wait [] m₀, [])` (the empty
-trace) for `m₀ = pin .x86_64_linux units L m`, a startup memory `m` of
+trace) for `m₀ = pin units (srcOf .x86_64_linux units) L m`, a startup memory `m` of
 the source (`C.InitMem`) that matches the loaded image (`ImageMem`: the
 environment's objects hold the loaded bytes; piece 1, `StartMemPiece`,
 gives one, and `bridgeInit_of_pieces` reads `ImageMem` from its
@@ -445,11 +446,11 @@ theorem openInit_of_initMem {S : C.Linked} {m₀ : C.Mem} (hwf : S.WF) (hm₀ : 
 (`ImageStart`), whose initial state records the image's placement
 (`pin`). -/
 theorem imageStart_of_initMem {units : List (Opts × Ast.Program)} {L : Link.Linked} {s₀ : MachineState}
-    {m₀ : C.Mem} (hwf : (srcOf .x86_64_linux units).WF) (hm₀ : C.InitMem (srcOf .x86_64_linux units) m₀) (hi : ImageMem .x86_64_linux units L s₀ m₀) :
-    (C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀) ∧
-        ImageStart .x86_64_linux units L s₀ (.wait [] (pin .x86_64_linux units L m₀), [])) ∨
-      (¬ C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀) ∧ ImageStart .x86_64_linux units L s₀ (.wrong, [])) := by
-  by_cases h : C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀)
+    {m₀ : C.Mem} (hwf : (srcOf .x86_64_linux units).WF) (hm₀ : C.InitMem (srcOf .x86_64_linux units) m₀) (hi : ImageMem units (srcOf .x86_64_linux units) L s₀ m₀) :
+    (C.StartupOK (srcOf .x86_64_linux units) (pin units (srcOf .x86_64_linux units) L m₀) ∧
+        ImageStart units (srcOf .x86_64_linux units) L s₀ (.wait [] (pin units (srcOf .x86_64_linux units) L m₀), [])) ∨
+      (¬ C.StartupOK (srcOf .x86_64_linux units) (pin units (srcOf .x86_64_linux units) L m₀) ∧ ImageStart units (srcOf .x86_64_linux units) L s₀ (.wrong, [])) := by
+  by_cases h : C.StartupOK (srcOf .x86_64_linux units) (pin units (srcOf .x86_64_linux units) L m₀)
   · exact .inl ⟨h, hwf, rfl, m₀, hm₀, hi, .inl ⟨h, rfl⟩⟩
   · exact .inr ⟨h, hwf, rfl, m₀, hm₀, hi, .inr ⟨h, rfl⟩⟩
 
@@ -465,8 +466,8 @@ def StartState (S : C.Linked) (c : C.State × List C.Event) : Prop :=
 some placement respects them. -/
 theorem initMemUpTo_pin {units : List (Opts × Ast.Program)} {L : Link.Linked} {m₀ : C.Mem}
     (hm₀ : C.InitMem (srcOf .x86_64_linux units) m₀) {pl : C.BlockId → Nat}
-    (hpl : C.Mem.Consistent (pin .x86_64_linux units L m₀) pl) :
-    Proof.Progress.InitMemUpTo (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀) :=
+    (hpl : C.Mem.Consistent (pin units (srcOf .x86_64_linux units) L m₀) pl) :
+    Proof.Progress.InitMemUpTo (srcOf .x86_64_linux units) (pin units (srcOf .x86_64_linux units) L m₀) :=
   ⟨(Proof.Progress.InitMemUpTo.of_initMem hm₀).1, pl, hpl⟩
 
 /-- Each section of each object is placed at a multiple of its alignment
@@ -552,9 +553,9 @@ structure Chain where
     BasesAligned objs bases → (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
     (srcOf .x86_64_linux units).WF → Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof →
-    ∃ m₀, C.InitMem (srcOf .x86_64_linux units) m₀ ∧ ImageMem .x86_64_linux units L s₀ m₀ ∧
-      (C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀) →
-        InitRel (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (pin .x86_64_linux units L m₀) (Proof.Emit.flatOf s₀))
+    ∃ m₀, C.InitMem (srcOf .x86_64_linux units) m₀ ∧ ImageMem units (srcOf .x86_64_linux units) L s₀ m₀ ∧
+      (C.StartupOK (srcOf .x86_64_linux units) (pin units (srcOf .x86_64_linux units) L m₀) →
+        InitRel (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (pin units (srcOf .x86_64_linux units) L m₀) (Proof.Emit.flatOf s₀))
 
 /-- **The interface against the allocated selected units** (lane A22,
 `Proof.Iface.ifaceMx`, no longer a chain field): `Proof.Emit.IfaceMx` of
@@ -662,8 +663,8 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
     LinkedFrom compileObj units bases foreign envRet L prof → (srcOf .x86_64_linux units).WF →
     Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof →
     (∀ x, Open.footprint L st (ifaceOf .x86_64_linux units) x → E.imageArea x) →
-    ∃ c₀, ImageStart .x86_64_linux units L s₀ c₀ ∧ StartState (srcOf .x86_64_linux units) c₀ ∧
-      RefinesBy (abiRel .x86_64_linux units L st) (Open.lts (Open.image L st (ifaceOf .x86_64_linux units))) (Open.init s₀)
+    ∃ c₀, ImageStart units (srcOf .x86_64_linux units) L s₀ c₀ ∧ StartState (srcOf .x86_64_linux units) c₀ ∧
+      RefinesBy (abiRel (ifaceOf .x86_64_linux units) L st) (Open.lts (Open.image L st (ifaceOf .x86_64_linux units))) (Open.init s₀)
         (C.openLTS (srcOf .x86_64_linux units) E) c₀ := by
   intro prof E units bases foreign envRet L st s₀ hL hwf hld hA
   obtain ⟨objs, hc, hb, hbsa, hf, hl⟩ := linkedFromObj_of hL
@@ -678,7 +679,7 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
   · have hrel := hrel' hok
     obtain ⟨ta, hta⟩ := hrel
     have hup := initMemUpTo_pin hm₀ (Bridge.MemInv.consistent hta.mem)
-    have hrel : InitRel (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (pin .x86_64_linux units L m₀)
+    have hrel : InitRel (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (pin units (srcOf .x86_64_linux units) L m₀)
         (Proof.Emit.flatOf s₀) := ⟨ta, hta⟩
     have hWF := layout_wf hp hb hbs hl hld
       (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI)
@@ -702,16 +703,16 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.noParams (hp.2.2.2.2.1 q hq)
     -- The bridge's `FreshAllocs'`, from the slot discipline of every unit
     -- after the passes (`Pre.slots`).
-    have hfresh : Bridge.FreshAllocs' (middles (units.map (·.1)) lcs) E (pin .x86_64_linux units L m₀) :=
+    have hfresh : Bridge.FreshAllocs' (middles (units.map (·.1)) lcs) E (pin units (srcOf .x86_64_linux units) L m₀) :=
       Proof.Opt.freshAllocs_of_slotDisc (fun g hg => (pre_middles hp g hg).slots) E _
     -- The passes' link (`Opt.run_refines`, its `Sem.Refines` conjunct), for
     -- each unit at its own level.
-    have hst : Proof.Opt.Start ((passInputs (units.map (·.1)) lcs).map (·.2)) (pin .x86_64_linux units L m₀) := by
+    have hst : Proof.Opt.Start ((passInputs (units.map (·.1)) lcs).map (·.2)) (pin units (srcOf .x86_64_linux units) L m₀) := by
       rw [passInputs_snd]; exact start_of_initRel hrel (fun b hb => hm₀.noOther b hb)
-    have hrun := (Proof.Opt.run_refines (passInputs (units.map (·.1)) lcs) E (pin .x86_64_linux units L m₀)
+    have hrun := (Proof.Opt.run_refines (passInputs (units.map (·.1)) lcs) E (pin units (srcOf .x86_64_linux units) L m₀)
       (pre_passInputs hp) (ssaInt_passInputs hp) hst).2.1
     rw [passInputs_run, passInputs_snd] at hrun
-    have hssa := Proof.Ssa.correct (lcs.map linearise) E hlok hlnd (pin .x86_64_linux units L m₀)
+    have hssa := Proof.Ssa.correct (lcs.map linearise) E hlok hlnd (pin units (srcOf .x86_64_linux units) L m₀)
     rw [← map_middle] at hssa
     refine ⟨_, hinit, .inr ⟨_, hup, rfl⟩, ?_⟩
     exact hE.trans_refines <| (Proof.Destruct.prepare_correct hms _ _).trans <|
