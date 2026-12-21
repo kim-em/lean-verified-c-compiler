@@ -544,176 +544,77 @@ holds for every selection that satisfies `ForeignFor`, with no claim
 about which one GNU ld makes. The image check (next section) observes
 the selection.
 
-## 8. The image check
+## 8. The image check: the interface it must meet
 
-Today `ImageCheck` reconstructs one opaque foreign component from the
-reader's retained sections and its symbol view, synthetic PLT entries
-included. Our pieces are cut out of it. That reconstruction cannot tell
-which inputs requested a final `.bss` symbol, nor which input provided a
-regular definition.
+The image check's evidence and mechanism (which linker outputs it reads,
+and how it reconstructs the inputs) are PR 2's design, written and
+reviewed with that PR against real GNU ld output (section 11). This
+section fixes only what the statements need from it.
 
-**Where provenance is needed.** For every name to which any selected
-input contributes a common: ours, or a foreign one that a unit of ours
-only declares (a foreign-only common, whose requested alignment the
-final symbol does not record). Every other name is checked as today,
-PLT bindings included.
+**What an accepted verdict establishes.** The refinement statements
+take `LinkedFrom compile units bases commons foreign envRet L prof`: the
+image is the model link of our compiled units at `bases` and the
+selected foreign inputs `foreign`, in link order, with the common bases
+`commons`. Today the check establishes this with `foreign` one opaque
+component reconstructed from the image. When some selected input
+contributes a common to a name, that is not enough, because the
+resolution clause and `srcAt` read *which* inputs contributed what.
+So for an accepted image the check must establish:
 
-**The evidence.** The driver's checked link passes `-Wl,-Map=FILE` and
-`-Wl,-t,-t`, and keeps both. Its record of the link's inputs is already
-used for the unit replay.
+```lean
+/-- The image check's evidence about common symbols, for an accepted
+image. -/
+structure CommonEvidence (units : List (Opts × Ast.Program)) (img : Elf.File)
+    (foreign : List Link.Component) (commons : List (Label × Nat)) (L : Link.Linked) : Prop where
+  /-- The image is the model link, as today's verdict states it. -/
+  linked : LinkedFrom compile units bases commons foreign envRet L prof
+  /-- For each such name, `foreign`'s contributions are exactly the
+  selected inputs' (read from their ELF symbol tables), common requests
+  included, preempted and merged ones too, with the sizes and alignments
+  the inputs give. -/
+  contributions : ∀ n ∈ commonNames units foreign,
+    (inputContributions units foreign).filter (·.name = n)
+      = (Elf.inputContributions (selectedInputs img)).filter (·.name = n)
+  /-- The image's symbol for each such name is the model's: at `L.addr n`;
+  for a `commonStorage s a` resolution, of size `s` in a `.bss` output
+  section; for `regular ⟨i, n⟩`, inside input `i`'s own definition. -/
+  storage : ∀ n ∈ commonNames units foreign, ImageSymbolIs img L n
+```
 
-* **Inputs.** The map's and the trace's lists give the selected inputs
-  in link order: objects, and extracted archive members (`-t -t` names
-  members; one `-t` names only the archive). The checked link also
-  records its working directory, against which the map's relative paths
-  are read.
-* **Placement.** The map gives each input section's output address and
-  the discarded sections (`--gc-sections`, COMDAT groups).
-* **Symbols.** Each selected input's ELF symbol table is read through a
-  new input-object view, `Elf.RelSymbols`:
-  * `ET_REL` headers are accepted;
-  * `st_value` is a section offset for a symbol defined in a section,
-    and the alignment for `SHN_COMMON`. An `SHN_ABS` symbol has no input
-    section to map, so it is never a provider candidate: a name of ours
-    whose only candidate is absolute is refused;
-  * both common encodings are read: `STT_OBJECT`, GNU `as`'s default,
-    and `STT_COMMON` (`--elf-stt-common=yes`, in the driver's assembler
-    options).
+Here:
+* `commonNames units foreign` is every interface name (one our units
+  define or declare) to which any selected input, ours or foreign,
+  contributes a common. A name our units only declare is included when
+  a foreign input contributes a common to it, since the final symbol
+  does not record the requested alignment. A foreign common on a name
+  our units never mention is foreign storage, checked as today.
+* `selectedInputs img` is the link's selected input objects in link
+  order, extracted archive members included, as PR 2's evidence
+  determines them. That this is the real link's selection is the check's
+  premise (below).
 
-  The final-image reader keeps refusing an unallocated common.
+`L.resolution n = expectedResolution … n` then follows from `linked` and
+`contributions` by `Link.linkWith`'s definition; it is not separate
+evidence. Every other name is checked as today.
 
-**From the evidence to `inputContributions`.**
+**Refusal when the evidence is missing.** When `commonNames units
+foreign` is nonempty and the check cannot establish `CommonEvidence`, it
+refuses the image. It never falls back to today's single opaque foreign
+component for such a link. This refuses one link today's check accepts:
+a unit that only declares `x`, beside a foreign `.comm x`, checked
+without the evidence. That is deliberate: the statement's resolution
+clause reads the alignment request the final image has lost. In
+particular, the check refuses:
 
-* The contributions come from the selected inputs' symbol tables, every
-  common request included, preempted and merged ones too. GNU ld 2.41
-  prints one `COMMON` allocation row per name, for one input, even when
-  another input supplied the winning alignment, and none when a regular
-  definition preempts the common. So the absence of a row is not
-  evidence: the resolution is computed from the symbol tables, and the
-  map's allocation then validates the resolved name (its base, size and
-  output section).
-* A regular definition in a section the map lists as discarded is
-  dropped. A common is dropped only when the map lists that input's
-  `COMMON` for the name as discarded.
-* A name of ours whose provider is lost to a discard is refused.
-* **Garbage collection.** The unit classification (kept, partial,
-  discarded) is computed from this evidence before either `discardFlags`
-  call site, so a recorded unit's common and its ordinary pieces are
-  classified by the same rules. `--gc-sections` can drop an anchorless
-  unit's only common; that unit is then discarded, not kept.
+* when it cannot identify the selected inputs and their order, or a
+  name's provider, uniquely;
+* when an input carrying one of our unit notes cannot be shown to be
+  that unit's object (a partial link or LTO output in its place);
+* when the binding of such a name could be dynamic (section 9).
 
-**The checks.**
-
-* **Common storage.** For each name with a common resolution, the image
-  symbol of the name gives the base. The check asks:
-  * that `st_size` equals the largest request;
-  * that the base is a multiple of the largest alignment;
-  * that the map places it in `COMMON` within a `.bss` output section;
-  * that no other piece overlaps it.
-
-  The extent is cut from the foreign reconstruction. This gives the
-  model's `commons`.
-* **A foreign regular provider.** The provider is the selected input
-  whose non-common definition of the name is at the image symbol's
-  address: its input section's mapped address plus the symbol's section
-  offset. If no input matches, or two do, the check refuses. The fit is
-  checked on the input: the definition's own `st_size`, and the room in
-  its input section past the symbol, against the need. The final
-  symbol's `st_size` is not evidence of the provider's extent: GNU ld
-  gives the output `x` the size of the larger common request even when
-  the regular provider's input object is one byte, with the next input's
-  `y` at `x+1`. The final symbol is checked separately, for its address
-  and metadata. The source-relative part of this check (the need) comes
-  with the statement PR; see section 11.
-* **References.** The two existing checks cover a reference to common
-  storage:
-  * `relocProblemsWith` screens the retained relocations against our
-    pieces by kind;
-  * `LinkCheck` compares our instruction and data bytes, the references'
-    encodings among them, with the model's, whose label for the name sits
-    at the common base.
-* **Checkability.** A recorded unit whose only contribution is a common
-  has no piece bytes. `CUnit.hasCheckedBytes` counts live common
-  contributions, as classified above, so such a link is checked, not
-  skipped.
-* **Dynamic binding, by name.** For every name to which a unit of ours
-  contributes a common, the check refuses an `R_X86_64_COPY` at the
-  name's output extent and a dynamic definition or import of the name,
-  whatever the storage was classified as. GNU ld 2.41, given `.comm
-  x,4,4` and a DSO defining `x`, emits a COPY at `x` with no `COMMON`
-  allocation, so a check keyed to a reconstructed common piece would not
-  fire.
-
-**Where the evidence cannot be had, the check refuses** any link in which
-our units contribute a common:
-
-* a standalone `lean-cc --check-image` without `--link-map=FILE`, or
-  with a map of relative paths but no recorded link directory
-  (`--link-dir=DIR`);
-* an input carrying a unit note whose symbol table is not exactly the
-  one its replayed unit's assembly produces. This is the discriminator
-  for a partial link (`ld -r`): the replay gives the direct object's
-  symbol table, and a partial link that adds any symbol, a foreign
-  common merged into ours included, differs from it. A partial link
-  whose output is byte-for-byte the direct object's symbol table is the
-  direct object as far as the check reads, and is checked as one;
-* a GCC LTO link whose `.ltrans.o` inputs are gone.
-
-**What ties the evidence to the image.** The checked link records the map
-and trace it produced. For a standalone check, the map's correspondence
-to the image is a stated premise of the verdict (TRUST.md), the same as
-the replay's premise that the sources are the ones compiled. The map's
-relative paths are read in the recorded link directory.
-
-**Tests** (implementation PRs):
-
-* two contributors with independent maxima: sizes 16 and 4, alignments
-  8 and 64, laid out so that alignment 8 would be wrong; the final size
-  and address are asserted in both orders;
-* a lean-cc common merged with GCC `-fcommon`'s `.comm`, in either order;
-* a GCC strong definition supplying a lean-cc common's storage, with a
-  nonzero initialiser that our code reads;
-* our `int x = 7;` beside our common in another unit, in both orders,
-  read and written through both units;
-* a weak foreign definition beaten by a lean-cc common, in either order;
-* each `providerFits` failure on its own: undersized, misaligned, wrong
-  kind, read-only;
-* archive selection:
-  * an unselected member with a larger common;
-  * a member selected for another name that brings a common;
-  * a strong member pulled for a pending common;
-* a recorded unit with only a common, with a GCC `main`: once live, and
-  once discarded by `--gc-sections`;
-* source eligibility, through the `common` attribute: `.comm`'s binding,
-  index, size and alignment, its symbol type in GNU `as`'s default
-  encoding, and the absence of section bytes for a genuine common.
-  Controls: an initialised definition, an internal `static`, an
-  incomplete array, and `nocommon`. The flag cases (the last of
-  `-fcommon` and `-fno-common` winning) belong to PR 5;
-* wrong provenance with provenance present: two providers whose symbol
-  metadata agrees, with a map whose input-section offsets put the
-  purported provider at the wrong address. The check must refuse. (A map
-  substituting a byte-identical provider at the same address satisfies
-  every checked fact; that case is the standalone map premise, not a
-  refusal.);
-* refusals:
-  * a strong-plus-strong link: once at the host link (the driver's
-    failure path), and once linked with `--allow-multiple-definition`
-    so the checker's conflict diagnostic is exercised;
-  * a standalone check without a map, and with relative paths but no
-    link directory;
-  * a COPY relocation onto a name of ours that is common, with no
-    `COMMON` allocation;
-  * a common in a shared object (section 9);
-  * the PIE-bias alignment: a `.comm x,4,8192` PIE whose `PT_LOAD` has
-    `p_align = 8192` passes, and one with a smaller `biasAlign` fails;
-* a foreign override read only through a pointer: the unit defines the
-  common `x` and reads it only through a foreign `int *p = &x;`; the
-  resolved block for `x` exists and the read sees the foreign initial
-  value;
-* archive paths: a group's second scan selecting an earlier member
-  after a later archive adds a reference, and `--whole-archive`
-  selecting a common with no triggering reference;
+The premises the check's verdict rests on (for a standalone check, that
+its inputs correspond to the image) are TRUST.md premises, stated with
+PR 2.
 
 ## 9. Premises made explicit (TRUST.md)
 
@@ -749,9 +650,10 @@ relative paths are read in the recorded link directory.
   `SHN_COMMON` symbol of section 2. This is the asm library's printer
   plus the assembler, trusted as every other directive is (TRUST.md,
   *Known weakness of the statements*).
-* **The linker's `*(COMMON)` allocation** is checked (section 8), not
+* **The linker's `*(COMMON)` allocation** is checked (section 8, `CommonEvidence.resolved`), not
   trusted.
-* **The standalone check's map** corresponds to the image (section 8).
+* **The image check's evidence** corresponds to the image, for a
+  standalone check (section 8; the exact premise is PR 2's).
 
 ## 10. The C-SEMANTICS row
 
@@ -823,14 +725,12 @@ behaviour:
    compatibility case, a foreign `common` definition with a label, that
    `Link.link` accepts as today.
 2. **Image check** (TRUSTED tooling). This PR covers:
-   * `Elf.RelSymbols`;
-   * the map and trace evidence, and the recorded link directory;
-   * the provenance and the common-storage check;
-   * the ELF part of the provider check: unique provider, input
-     extent, section kind;
-   * the evidence-based GC classification and checkability;
-   * the refusals of sections 8 and 9, and the standalone `--link-map`
-     and `--link-dir`.
+   * its own design section (the evidence, its parsing and the checks),
+     reviewed with full Codex rounds when the PR is implemented against
+     real GNU ld output, and tracked in #1068;
+   * establishing `CommonEvidence` (section 8), and refusing whenever it
+     cannot;
+   * the dynamic-binding refusals of section 9.
 
    The reader and the evidence parsing can be developed beside PR 1. The
    checker integration and its end-to-end fixtures (GCC `-fcommon`
@@ -842,8 +742,8 @@ behaviour:
      combined-resolution label premises, and without `weakOfDefined`;
    * `Placed` and `LinkedFrom` with `commons`;
    * the refinement statements over `srcAt`, with one interface;
-   * the `resolveGlobal` rewrite and the `envStrong` narrowing (section 3,
-     with their tests);
+   * `C.Linked.overrideCommons` and its `WF` preservation (section 3,
+     with its tests);
    * the totality proof of the resolution clause for links in which the
      units contribute no commons yet;
    * the source-relative part of the image check (`providerFits` against
@@ -858,7 +758,8 @@ behaviour:
      #1038);
    * the C-SEMANTICS row and the prose of section 10;
    * the proofs with commons;
-   * the end-to-end tests of section 8, through the `common` attribute.
+   * the end-to-end tests (PR 2's design lists them), through the
+     `common` attribute.
 
    It needs PRs 1, 2 and 3. Carried from #1054:
    * the intake lift (`Slice.checkGlobal`);
