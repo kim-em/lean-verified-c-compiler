@@ -121,7 +121,7 @@ declared paths (section 5.1).
 Three modules, so that no import cycle arises:
 
 - `VerifiedCCSpec/C/Ptr.lean` (trusted, data only): `BlockId`, `Loc`,
-  `Bound`, `Des`, `PtrSub`, `Ptr`, `Ptr.loc`, `AByte`, `PlaceCon`. It
+  `Bound`, `Des`, `Ev`, `PtrSub`, `Ptr`, `Ptr.loc`, `AByte`, `PlaceCon`. It
   imports only the frontend's `QualType` and `SubobjectStep`. `C/Mem.lean`
   imports it and drops `export VerifiedCC.Spike (BlockId Ptr AByte
   PlaceCon)`. The bounds and access checks of the memory relations read only
@@ -200,15 +200,22 @@ structure Des where
   part : Bool
   fresh : Bool
 
-/-- Identity evidence (section 3.5, *Identity evidence*): the bound a
-pointer had just before a conversion widened it, and the pointee type
-it had then, in unit `unit`'s tables, with its evaluated dimension
-vector. A conversion back to a compatible type restores the bound. -/
+/-- Identity evidence (section 3.5, *Identity evidence*): what a
+pointer was just before a conversion widened it: its pointee type `ty`
+(in unit `unit`'s tables, with its evaluated dimension vector `dims`),
+its bound and its designation; and `via`, the pointee type it has had
+since (in unit `viaUnit`'s tables): `void` after a conversion to a
+`void` pointer, otherwise the one intermediate type. A conversion back
+to `ty` restores `bound` and `des` together; a reload keeps the
+evidence only at a type compatible with `via`. -/
 structure Ev where
   unit : Nat
   ty : QualType
   dims : List (Option Nat)
   bound : Bound
+  des : Option Des
+  viaUnit : Nat
+  via : QualType
 
 /-- The subobject part of a pointer's provenance. `bound = none`: the
 bound is the whole block. `des = none`: no designation is known.
@@ -237,12 +244,14 @@ The three combinations the rules produce:
 |---|---|---|---|
 | `none` | `none` | the whole block, nothing designated | an integer round trip or one through integer-valued character bytes (section 3.6), the environment, `malloc`, a static or thread-local initialiser (R5), an array of zero-size elements (section 3.8) |
 | `some r` | `some d` | bounded by, and designating, an array or object | the roots, member selection and decay through a bounded base, a bounded pointer's upward conversion along 6.7.2.1p15, p16, and an exact round trip, by its identity evidence (section 3.5) |
-| `none` | `some d` | widened, designation kept | a conversion to a character type or `void *` (R1), or to another type that is not along the designation (Q1), or upward from a widened pointer or through an array's element 0 (section 3.5); a member selection or decay through a widened base, whether its designation resolves or not, and through a whole base, which makes a fresh root (an *unbounded* designation, `top = none`, section 3; rulings Q-K and ledger 188 G a) |
+| `none` | `some d` | widened, designation kept | a conversion to a character type or `void *` (R1), or to another type that is not along the designation (Q1), or upward from a widened pointer or through an array's element 0, and every case 2 conversion of a widened pointer (section 3.5); a member selection or decay through a widened base whose designation resolves (the resolved designation is kept: ledger 188 G a); a member selection or decay through a whole base, or a widened one whose designation does not resolve, which makes a fresh root (an *unbounded* designation, `top = none`, section 3; ruling Q-K) |
 
 The first two combinations have `ev = none`. A widened pointer has
-identity evidence when a conversion of a bounded pointer widened it and
-nothing but conversions between `void` pointer types and copies of the
-value has happened since (section 3.5).
+identity evidence when an explicit or implicit conversion of a bounded
+object pointer widened it and, since then, only the evidence-keeping
+routes of section 3.5 have moved it (conversions between `void` pointer
+types, case 2 conversions, and copies and reloads at a type compatible
+with `via`).
 
 No rule makes a bound without a designation (`bound = some r` with
 `des = none`). The untrusted invariant `PtrSub.Coherent` constrains only
@@ -453,8 +462,8 @@ case and the qualifier case.
   one-past pointer, `- 1` returns to `&s.a`, and `+ 1` (two past `s.a`)
   is undefined, while the block-only rule accepts the same address, so
   the fixture isolates the restored bound (6.5.6p7, p8); beside it,
-  `(int (*)[2])(long *)(void *)(&s.a + 1)`, through two intermediate
-  types, stays widened and `+ 1` is formed;
+  `(int (*)[2])(unsigned int *)(void *)(&s.a + 1)`, through two
+  intermediate types, stays widened and `+ 1` is formed;
 - for the qualifier checks only (section 5.2), never for bounds or
   `Touch`, and only when no candidate matches exactly, a candidate also
   matches when its type is the signed or unsigned type corresponding to
@@ -583,7 +592,15 @@ instruction fill in alike:
     argument when the definition is old-style and the parameter's
     declared type, with any `_Atomic` removed (the assignment target's
     non-atomic type, 6.9.1p10, 6.5.16.1p2), is a pointer to a character
-    type or to `void`, and passes it unchanged otherwise. S2a pins an
+    type or to `void`, and passes it unchanged otherwise. Since the
+    source type is unknown, this entry conversion never records
+    evidence: it widens a bounded pointer without it, keeps the
+    evidence of a widened pointer whose `ev.via` is compatible with the
+    parameter's pointee type (a `void *` passed to a `void *`
+    parameter), and clears it otherwise (section 3.6's reload rule).
+    S2a pins an evidence-bearing `void *` through the direct and the
+    indirect K&R route and on a constructed IR binder input, converted
+    back in the callee. S2a pins an
     old-style `_Atomic(char *)` parameter's stored metadata in C and on
     constructed IR (section 8.2). No caller type is needed, but the
     route is: a prototyped definition with the same `char *p` parameter
@@ -632,7 +649,13 @@ instruction fill in alike:
     12*). S2a pins the stored parameter's bytes in C and the IR, for
     `void *` and for a character pointer parameter;
   - a conversion inside a linked callee acts in that callee's unit;
-- the unit tables of `u` and of `d.unit`;
+- the unit tables of `u`, of `d.unit`, and, for a pointer with identity
+  evidence, of `e.unit` and `e.viaUnit` (section 3.5), and the
+  compatibility between `u`'s types and theirs, so that a conversion in
+  a third unit compares `T` with a type recorded in another; S2a pins a
+  pointer formed in unit A, widened in unit B and converted back in
+  unit C, with the types at different table indices in each, in C and
+  on constructed IR;
 - `Linked.stepMap` between them (section 3.2) and the rooted
   compatibility relation it is defined from;
 - the block's size;
@@ -672,9 +695,13 @@ instruction fill in alike:
   (member selection or decay through a designation that does not
   resolve) uses the acting unit's. So with the incoming root in a level-3
   unit, a bounded unresolved base selecting a trailing `int a[1]` with
-  room for a second element in the base's bound gets the flexible extent
-  when the acting unit is at level 0 and one element when it is at level
-  3. S2a pins this fresh-root branch in the mixed-profile fixture;
+  room for a second element in the base's bound gets a fresh root whose
+  layout witnesses (`Sub.trailElem`, for `Touch` and the qualifier
+  checks) include the second element when the acting unit is at level 0
+  and not at level 3; its bound is the base's under both levels, since a
+  fresh root narrows nothing (section 3, *Positive witnesses*). S2a pins
+  this fresh-root branch in the mixed-profile fixture, asserting the
+  witnesses and the equal bounds;
 - for a variably modified type, the evaluated dimension vector: every
   run-time length of the type, outermost first, as `Option Nat`. This is
   the vector itself, not the byte extent `vlaExact` computes from it, so
@@ -968,7 +995,13 @@ separately. Both routes are in S2b's obligations and corpus list.
 
   So for `int a[2] = {7, 8}; int (*p)[] = &a;`, `(*(int (*)[3])p)[0]`
   returns 7, as do `int (*q)[3]; (*(q = p))[0]` and `(*(int
-  (*)[3])&a)[0]`, while `[2]` through each is undefined (N2). S2b pins
+  (*)[3])&a)[0]`. The bound on entry to the decay decides `[2]`
+  *(ledger 188 G a)*: through the incomplete intermediary, `p` and `q`
+  keep `&a`'s bound (case 2), and `[2]` through them is undefined (N2);
+  the explicit cast between unequal lengths and the captured run-time
+  view are case 4 conversions that widen (`int[3]` is not compatible
+  with `int[2]`, so no evidence is restored), and `[2]` through them
+  reads past `a` as today, under c17-14's remainder. S2b pins
   the four routes, the resolved case and a zero-byte probe at the end
   of a block holding only `a` (the probe control), beside the
   inner-dimension mismatch that falls to (b) or (c). The N2 comparison
@@ -976,7 +1009,9 @@ separately. Both routes are in S2b's obligations and corpus list.
   instead, so that the run-time route's old probe at `n == 4` (16 bytes)
   fits the block: for each route, the old probe succeeds (asserted), the
   one-past `(*q) + 2` is formed, the old read of `[2]` returns
-  `tail[0]`, and the new read fails at the subobject bound, isolating 6.5.6p8 from the probe and the block check. Case (b) is for a designation with no such
+  `tail[0]`, and for the two bounded routes the new read fails at the
+  subobject bound, isolating 6.5.6p8 from the probe and the block check,
+  while for the two widened routes it still returns `tail[0]`. Case (b) is for a designation with no such
   array;
 - (b) otherwise, if `s.bound = some r`: the pointer must lie in `r`
   (`r.lo ≤ off < r.hi`), and the array must fit
@@ -1226,8 +1261,12 @@ storing `&__imag__ u.z` and loading it back.
 `Mem.PtrAdd` on `.blk b off s` with byte offset `k`: both `off` and
 `off + k` must lie within `[lo, hi]` of `bound s`, one past the end
 included (6.5.6p8). The block checks (alive, an object, within the
-block) stay as a separate premise. `s` is kept, and the
-designated element follows the offset.
+block) stay as a separate premise. `s` is kept, except that `ev` is
+cleared (section 3.5, *Identity evidence*), and the designated element
+follows the offset. `ambZero` clears `sub`'s `ev` the same way. A value
+an operation returns besides the computed pointer, such as the old value
+of an atomic fetch-and-add or exchange, keeps its own metadata. S2a
+makes this transition, so S2b changes no metadata.
 
 An ambiguous pointer `.amb b₁ b₂ i sub`:
 - `ambZero` keeps `sub`;
@@ -1327,25 +1366,37 @@ pointer as the whole control):
    asserting the metadata after each.
 3. **To `void`** (6.3.2.3p1): `⟨none, s.des with part := false, ev'⟩`,
    with `chr` unchanged. `ev'` is the identity evidence below: recorded
-   from a bounded pointer whose pointee is not a character type, kept
-   from a `void` pointer (a conversion between `void` pointer types,
-   6.3.2.3p2), and `none` otherwise.
+   from a bounded object pointer whose pointee is not a character type,
+   kept from a `void` pointer (a conversion between `void` pointer types,
+   6.3.2.3p2), and `none` otherwise, a function pointer source
+   included.
    This is why `memcpy(d, a, sizeof a)` works (section 3.7).
 4. **To another type.** With `R = Des.resolve d off T`, for
    `s.des = some d`, and `B` the object `d` designates at `off`, the
    first of these that applies gives the result:
-   - **an exact round trip**: `s.ev = some e` and `T` is compatible
-     with `e.ty`, qualifiers aside (for a variably modified type, the
-     evaluated dimension vectors equal dimension by dimension, an
-     unevaluated one matching any, as in case 2): `⟨some e.bound,
-     s.des, none⟩`. The bound is the one the pointer had just before the
-     conversion that widened it (N5, 6.3.2.3p1, p7). The designation is
-     the one the pointer has, `part` cleared as every conversion but
-     case 2 leaves it;
+   - **an exact round trip**: the destination is an object pointer
+     type, `s.ev = some e`, `T` is compatible with `e.ty`, qualifiers
+     aside, and `T` specifies no array length that `e.ty` leaves open:
+     each length of `T` equals `e.ty`'s, an incomplete (`[]`), `[*]` or
+     unevaluated length of `T` matching any, but a length `T` states
+     matching only the same stated or evaluated length in `e.ty` (so
+     evidence recorded at `int (*)[]` restores at `int (*)[]` and not
+     at `int (*)[4]`, which 6.7.6.2p6 makes compatible with it but which
+     says nothing about the object's length). The result is `⟨some
+     e.bound, e.des with part := false, none⟩`: the bound and the
+     designation the pointer had just before the conversion that widened
+     it, restored together, so `PtrSub.Coherent` holds as it did then
+     (N5, 6.3.2.3p1, p7), with `part` cleared as every conversion but
+     case 2 leaves it (ruling at the round-11 checkpoint). Case 2 comes
+     first: a widened pointer converted between compatible types keeps
+     its widened `s` and its evidence, and is not restored;
    - **upward along 6.7.2.1p15, p16, from a bounded pointer**:
      `s.bound = some _`, and `R` is an ancestor of `B` reached by steps
      from a member to the structure of which it is the initial member,
-     or to a union of which it is a member, only. The designation is
+     or to a union of which it is a member, only, where `B` is the object
+     the pointer designates at `off` (in elements mode, the element
+     there, so the first step from an element to its array is not one of
+     these). The designation is
      *rebased* to `R`. If `R` is an element of an array, `des'`
      designates that array in elements mode (`path` the array's, `elems
      := true`); otherwise `des'` designates `R` (`path := R.path`, `elems
@@ -1392,13 +1443,22 @@ pointer as the whole control):
      designation is unchanged *(rulings Q1, Q2)*.
 
    `ev'`, the evidence a widening conversion leaves, is recorded when
-   the pointer is bounded (`s.bound = some r`) and its pointee type `S`
-   is not a character type: `ev' = ⟨u, S, dims, r⟩`, with `S`'s
-   evaluated dimension vector. It is `none` when the pointer is widened
-   (evidence it had was for another type: the round trip is not exact)
-   and when the conversion is to or from a function pointer type
-   (6.3.2.3p8 gives no round trip between object and function pointers;
-   the GNU conversion's route is case 4's last branch).
+   the pointer is a bounded object pointer (`s.bound = some r`) whose
+   pointee type `S` is not a character type, and the conversion's
+   source type is known (an explicit conversion, or an implicit one of
+   an assignment, argument, return or initialiser by its prototype or
+   declared type): `ev' = ⟨u, S, dims, r, s.des, u, T⟩`, with `S`'s
+   evaluated dimension vector and `T` the destination pointee type
+   (`void` in case 3). It is `none` when the pointer is widened
+   (evidence it had was for another type: the round trip is not exact).
+
+   **Function pointers come first.** A conversion whose source or
+   destination is a function pointer type (6.3.2.3p8, and the GNU
+   conversion between object and function pointers) neither records nor
+   restores evidence and clears any: it takes case 1 for a character
+   destination and case 3 for `void *` with `ev' = none`, and otherwise
+   case 4's last branch, also when `T` matches some evidence. C17 gives
+   no round trip through a function pointer type.
 
 **Identity evidence** *(ledger 188 G a, item 4; it replaces the earlier
 rule that a conversion back to the designated type restores the
@@ -1418,35 +1478,58 @@ original pointer, converted out and back with nothing else done to it.
   stays widened (c17-5), and a character pointer's bound is never
   restored;
 - it is kept by a conversion between `void` pointer types (case 3 from
-  a `void` pointer), by a case 2 conversion, and by every route that
-  moves the value without converting it: assignment, argument passing
-  and return at a compatible type, a whole-pointer store and its
-  reload (section 3.6), `Red.memcpy`'s fragment copy, and reassembly of
-  fragments that agree on their `PtrSub`;
+  a `void` pointer, `via` staying `void`), by a case 2 conversion, and
+  by every route that moves the value without converting it:
+  assignment, argument passing and return at a compatible type, a
+  whole-pointer store and its reload at a type compatible with `via`
+  (section 3.6), `va_arg` at a compatible recorded type,
+  `Red.memcpy`'s fragment copy, and reassembly of fragments that agree
+  on their whole `PtrSub`, `ev` included;
+- the destination-only conversions, the K&R entry conversion (section
+  3) and a foreign `va_arg` slot's (section 3.6), never record it, and
+  keep it only at a type compatible with `via`;
 - it is used by the first conversion to an object type other than a
   `void` or character type: restored when that type is compatible
   with the recorded one (case 4's first branch), and cleared otherwise;
-- it is cleared by everything else: arithmetic (`+ 0` included),
-  member selection, decay, a conversion to or from a function pointer
-  type, an integer or byte round trip, the environment, a typed reload
-  at another type (section 3.6), and reassembly of fragments that
-  disagree.
+- it is cleared by everything else: arithmetic (`+ 0` included, and
+  `ambZero`; section 3.3), member selection and decay (every case,
+  the fallbacks that return the incoming bound and designation
+  unchanged included, and the raw `.amb` result with its upper
+  interpretation's `PtrSub`), a conversion to or from a function pointer
+  type and a function-pointer decode (`fnWhole`), an integer or byte
+  round trip, the environment, a typed reload at a type not compatible
+  with `via` (section 3.6), and reassembly of fragments that disagree,
+  in `ev` alone included.
 
 So the round trips that restore a bound are exactly `S *` to `void *`
 (any qualifiers, through any number of `void` pointer types) and back,
 and `S *` to one other object pointer type `U *` and back: the two forms
-6.3.2.3p1 and p7 state. A chain through two intermediate types
+6.3.2.3p1 and p7 state. For a part pointer (`&__imag__ z`), the restored
+bound is the complex object's, as before its conversion: the GNU part
+rule read with 6.2.5p13 and 6.5.6p7, p8 (N5). A chain through two intermediate types
 (`(S *)(V *)(U *)p`, or `void *` then `U *`) is not a round trip in
-their sense, and keeps the widened view. N5 rests on reading the value
+their sense, and keeps the widened view. S2b pins, with `unsigned int *`
+as the intermediate so that alignment cannot decide the control: the
+round trip of `&a[1]` for `int a[4]` through `void *` and through
+`unsigned int *` (restored), through `unsigned int *` then `void *` (not
+restored),
+the elements-mode one-past row pointer `int (*q)[3] = (void *)(s.a +
+2)` for `struct { int a[2][3]; int tail[3]; } s` (`q - 2` defined, `q +
+1` not), an evidence-bearing `void *` stored and reloaded at `void *`
+(restored at the cast back) and reloaded at `char *` (not), a
+reassembly of fragments that differ in `ev` alone (not restored)
+beside equal ones (restored), and an atomic exchange whose returned old
+value keeps its evidence while the arithmetic result of a fetch-and-add
+clears it. N5 rests on reading the value
 a round trip gives back as the original pointer itself, not only as an
 equal one. That is the reading under which `((int *)(void *)&s.a[1])[5]`
 indexes `s.a`, and the conversion clauses state the guarantee as an
 equality only. So N5 is listed with that reading (section 4.1), and is
 measured by S2b's corpus gate like every other row. Where the evidence
 is missing, the model adopts neither that reading nor its converse
-("never restore"): it keeps the block's bound, which is defined on
-either reading, and names the case under c17-14's remainder (section
-4.3).
+("never restore"): it keeps the block's bound, so its verdict is the
+defined one, which is more defined than C17 under the original-pointer
+reading, and names the case under c17-14's remainder (section 4.3).
 
 Member selection and decay set `chr := false` in the designation they
 build, and clear `ev`. So a conversion bounds a pointer only on an exact
@@ -1459,7 +1542,7 @@ resolve downward at the access, widened. Consequences:
   elements kept and evidence for `struct S`, and the conversion back is
   an exact round trip, so `r` is bounded by `a` again: `r - 1` is
   defined, `r + 1` (one past) is formed, and `r + 2` is not (N5).
-  `(struct S *)(long *)(int *)&a[1]` keeps the block's bound.
+  `(struct S *)(unsigned int *)(int *)&a[1]` keeps the block's bound.
 - `(union U *)&g.i` rebases to `g`, bounded, and `->c` selects `g.c`.
   `Slice.checkBackCast`'s case is exact (6.7.2.1p16). `(union U *)(void
   *)&g.i` rebases the designation to `g` and stays widened, so `->c`
@@ -1478,7 +1561,7 @@ resolve downward at the access, widened. Consequences:
   the qualifier check starts there (section 5.2).
 - `(int *)(void *)&a[1]` for `int a[4]` is an exact round trip and is
   bounded by `a` (N5), while `(int *)(unsigned char *)&a[1]` (R1) and
-  `(int *)(long *)(void *)&a[1]` (two intermediate types) stay widened.
+  `(int *)(unsigned int *)(void *)&a[1]` (two intermediate types) stay widened.
 - expat's `((const struct normal_encoding *)enc)->type[i]`, with `enc`
   pointing to the initial member of a `struct normal_encoding`, rebases
   upward and designates its `type` array, declared when the object is.
@@ -1506,7 +1589,7 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   `Red.vaArgReg` and `Red.vaArgOvf` return the decoded pointer. A slot
   of the units' areas records the promoted argument type (`vaSlots`).
   When that type is compatible with `T`, `va_arg` performs no
-  conversion and the metadata is kept (`PtrSub.conv` is not run; were it
+  conversion and the metadata is kept, `ev` included (`PtrSub.conv` is not run; were it
   run, case 1 would win): an `unsigned char *` from a non-trailing `unsigned char
   a[2]` member retrieved as `unsigned char *` stays bounded: `p + 2` is formable, one past (6.5.6p8),
   and `p[2]` cannot read the next member (N2). Only the exception converts,
@@ -1515,7 +1598,14 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   record, and its fragments can still be designated (a unit can store
   or copy a designated pointer into environment-owned storage), so its
   result is the decoded pointer converted by case 1 or case 3 when `T`
-  is a character or `void` pointer type, and kept otherwise. S2a pins
+  is a character or `void` pointer type, and kept otherwise. These
+  conversions, and the exception's, know only the destination, so they
+  never record evidence: a bounded pointer is widened without it, and a
+  widened one keeps its evidence when `T` is compatible with `ev.via`
+  (a `void *` with evidence retrieved as `void *`) and loses it
+  otherwise, the rule of a reload (section 3.6). S2a pins the three
+  outcomes, a bounded fragment, an evidence-bearing `void *` and a
+  reinterpreted one, in the register and the overflow areas. S2a pins
   the exact-type control and both directions of the exception in the
   register and the overflow areas, and a foreign-area slot filled by a
   unit's store and by a unit's copy. The `va_list` cursors are decoded
@@ -1561,13 +1651,17 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   and `PtrSub` `s`; for `.amb`, the upper interpretation's) with the
   context `ctx` of section 3 (the acting unit's tables, `stepMap`, and
   `T`'s evaluated dimension vector):
-  - `s` unchanged when `s.des = none`, or when the designated view
-    already has the type, tested first: `B`, the object `d` designates
-    at the pointer's offset (in elements mode, the element there; for a
-    part pointer, the part), is compatible with `T`, qualifiers aside;
-    or the offset is the one-past position of `d`'s object or array and
-    `T` is compatible with its type or element type (the one-past case
-    of `Des.resolve`'s conversion exception, section 3). A same-type
+  - `s` unchanged when `s.des = none`, or when the pointer is bounded
+    and the designated view already has the type, tested first: `B`,
+    the object `d` designates at the pointer's offset (in elements mode,
+    the element there; for a part pointer, the part), is compatible
+    with `T`, qualifiers aside; or the offset is the one-past position
+    of the designation: in object mode, one past `d`'s object, with `T`
+    compatible with that object's type (an `int (*)[2]` one past `s.a`
+    for `int a[2]`); in elements mode, one past the array at `d.path`,
+    with `T` compatible with its element type (an `int *` at `s.a + 2`).
+    This is a reload's own endpoint test; conversions have none
+    (section 3). A same-type
     reload, of a one-past pointer too, keeps the bound: `&s.c + 1` for
     `struct S { unsigned char c, next; } s` stored in an `unsigned char
     *` and reloaded still cannot read `next` (N2), and `p - 1` stays
@@ -1581,9 +1675,13 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
     qualifier-only cast keeps `part`; the initialiser alone would drop
     the qualifier, 6.7.9p11, 6.5.16.1p1): `end - 1` recovers `part`, 3d
     accepts the saved-pointer access, and S4 refuses it;
-  - `s` unchanged, its identity evidence included, when the pointer is
-    widened (`s.bound = none`): a reload never restores a bound, and a
-    later conversion still can (section 3.5);
+  - when the pointer is widened (`s.bound = none`): `s`, with `ev`
+    kept when `T` is compatible with `ev.via`, qualifiers aside, and
+    cleared otherwise. A reload never restores a bound. The evidence
+    survives only a reload at the type the value had since its
+    widening conversion, so a value stored from a `struct H *` and read
+    at `struct K *` loses it, though the two values' metadata are
+    otherwise equal (section 3.5);
   - otherwise `⟨none, s.des with chr := true when T is a character
     type and part := false, none⟩`: the bound widens and the
     designation is kept *(ledger 188 G a)*. Reading the representation
@@ -1623,8 +1721,9 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   instructions. The dispatch is one shared function of the decoded kind
   and the payload type, the same for C's decodes and the IR's `load`,
   `vload`, `aload` and `armw`: a function-pointer decode (`fnWhole`)
-  keeps the reassembled `Ptr` and its metadata unchanged (6.3.2.3p8
-  governs its later use), and an object or `void *` decode takes
+  keeps the reassembled `Ptr` and its bound and designation unchanged
+  and clears `ev` (6.3.2.3p8 governs its later use; it gives no round
+  trip through a function pointer type), and an object or `void *` decode takes
   `PtrSub.reload`. S2a pins, on constructed IR and in C, the raw
   fragments of a bounded `int *` read at a function-pointer type and
   stored in another function-pointer cell, whose stored fragments keep
@@ -1699,8 +1798,11 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
 `a` (`int a[4]`) decays to `⟨[0, 16), ⟨0, 16, u, int[4], [], true, false,
 some [0, 16), false, false⟩, none⟩`. The frontend converts the call's destination to
 `void *` and its source to `const void *` (`Elab/Body.lean`) when they
-are not already of those types, so both are widened to `⟨none, des⟩`
-here; the intrinsic intake also requires a conversion node on each
+are not already of those types, so both are widened to `⟨none, des,
+ev⟩` here, the evidence recording `a`'s bound and type (section 3.5).
+The copy reads the pointee bytes; it neither uses nor changes the
+argument pointers' evidence, which matters only if the program later
+converts the same value back; the intrinsic intake also requires a conversion node on each
 operand. An operand already of the parameter type, such as a saved `const void
 *` source, is not converted again: it keeps the metadata it has, which
 is widened when it came from a conversion to `void *`. S2b pins that
@@ -1743,6 +1845,13 @@ S2b adds end-to-end fixtures, each also checking the converted pointers'
   character-pointer arithmetic, not this copy.
 
 ### 3.8 One past the end, flexible array members, zero-length arrays
+
+Throughout this section, the bound given for a member or an array is
+the one a bounded base with a designation that is not fresh gives.
+Through a widened or fresh base the same layout witnesses
+(`famElem`, `Sub.trailElem`) hold, and the bound is the base's (section
+3, *Positive witnesses*), so bytes past an array's extent can lie inside
+the enforced range there.
 
 - **One past**: for a pointer with a bound, `off = hi` is a valid result
   of arithmetic and of `&a[n]` (6.5.3.2p3). It compares equal to the
@@ -1910,7 +2019,7 @@ pointer derived through a fresh root keeps its base's bound (section 3,
 | N2 | an access at one past, or beyond, a member array, a row or a non-array member, the pointer's formation being defined | `*(s.a + 2)` for `int a[2]` followed by `int b`; `*(a[0] + 3)` with `a[1][0]` initialised (main reads it; the fixture asserts the old value and that the new failure is the bound's, as for every N1-N5 load example, N5's `s.b[4]` included); `(&s.x)[1]` for `struct { int x; int y; } s` with `y` initialised, where the block-only rule reads `y` and `&s.x + 1` stays formable | 6.5.6p8 (no `*` of one past), J.2 | c17-14, c17-17, c17-98, c17-104 | S2b |
 | N3 | member selection, including a bit-field designator (`BFAt`'s composite resolution), through a pointer one past its array, or with the structure overrunning its bound; and, separately, a complex part formed through a one-past pointer to a complex element (`Red.complexPartLoc`'s probe) | `(&arr[3])->m` and `(&arr[3])->f` for `struct S arr[3]` as a member followed by a member at least `sizeof(struct S)` long, so that main's composite probe succeeds for both the ordinary and the bit-field designator (asserted); `&__real__ *(z + 2)` for a member `double _Complex z[2]` followed by a full `double _Complex` | 6.5.2.3p3, p4, 6.5.6p8 for member and bit-field selection one past; for the overrun arm, 6.3.2.1p1 (an lvalue that does not designate an object) with 6.5.3.2p4 and 6.5.2.3p3, p4 for `->`; for the complex part, GNU's `__real__`/`__imag__` extension read with 6.5.6p8 | no anchor today: S2b first adds the case to c17-14's body and summary row (member selection past a member array's bound), then retires it | S2b |
 | N4 | decay of an array designator one past its bounded array, or overrunning its bound | `*(&s.a2[2])`, that is `s.a2[2]` decayed, for a member `int a2[2][3]` followed by enough members that the block has the bytes | 6.5.6p8, 6.5.3.2p4, 6.3.2.1p3 | c17-104 (decay), c17-160 for bounded pointers in N4 | S2b |
-| N5 | an exact round trip gives back the bound the pointer had: a bounded pointer of non-character pointee type converted to `void *` (through any `void` pointer types) or to one other object pointer type, then to a type compatible with its own, with nothing else done to the value between (its identity evidence, section 3.5) | `((int *)(void *)&s.a[1])[5]` for `struct { int a[2]; int b[8]; } s`; `(struct S *)(int *)&t.a[1] - 2` for `struct S { int i, j; }` and `struct { long pad[4]; struct S a[2]; } t`, whose `pad` keeps the old `- 2` within the block (both stay inside the block, so today's rule accepts them); the control `((int *)(long *)(void *)&s.a[1])[5]`, two intermediate types, stays defined | 6.3.2.3p1, p7, read as giving back the original pointer, not only an equal one (section 3.5, *Identity evidence*); 6.5.6p8 | c17-14 (for that pointer) | S2b |
+| N5 | an exact round trip gives back the bound the pointer had: a bounded pointer of non-character pointee type converted to `void *` (through any `void` pointer types) or to one other object pointer type, then to a type compatible with its own, with nothing else done to the value between (its identity evidence, section 3.5) | `((int *)(void *)&s.a[1])[5]` for `struct { int a[2]; int b[8]; } s`; `(struct S *)(int *)&t.a[1] - 2` for `struct S { int i, j; }` and `struct { long pad[4]; struct S a[2]; } t`, whose `pad` keeps the old `- 2` within the block (both stay inside the block, so today's rule accepts them); the control `((int *)(unsigned int *)(void *)&s.a[1])[5]`, two intermediate types, stays defined | 6.3.2.3p1, p7, read as giving back the original pointer, not only an equal one (section 3.5, *Identity evidence*); 6.5.6p8; for a part pointer's round trip, GNU's `__real__`/`__imag__` rule read with 6.2.5p13 and 6.5.6p7, p8 | c17-14 (for that pointer) | S2b |
 | N7 | modifying a `const` member through a designation that keeps it, by an ordinary store (scalar, character or typed aggregate; a builtin copy keeps 3c's result, section 5.2) | `*(int *)&u.x = 1` for `union { const int x; int y; }`; `*(struct S *)&u.c = src` for `union { const struct S c; struct S w; }` (the table in section 5.2 gives each case) | 6.7.3p6 | c17-15 (designated cases); c17-6, a copy's case, stays named; c17-7 not retired *(ruling R3)* | S4 |
 | N8 | an access through a non-volatile lvalue of the program to a volatile object whose designation was kept (ordinary accesses only: every builtin consumer keeps 3d's result, section 5.2) | `int *p = (int *)&u.v; *p` | 6.7.3p6 | the anchor 3d adds for its candidate rule (C17-PROFILE 4.3's "designation lost" case); if 3d adds none, S4 first adds the case to c17-6's body and summary row | S4 |
 | N10 | a known representation byte access unsequenced with a bit-field access whose bits that byte holds, one of them a write *(ruling Q9)* | `(s.f = 1) + *(unsigned char *)&s` | 6.5p2, with the reading of `(x = 1) + *(unsigned char *)&x` | c17-29, c17-34 (its dependent form `((unsigned char *)&s)[s.a++ - 1]`), c17-114; #217's interim rule | S3 |
@@ -1957,7 +2066,7 @@ restores the old premise, and the anchor updates, body and summary row
 | D3 | distinct members of a union with the same size and offset, both with declared designations; and an aggregate access of one alternative against an access of a member of another, of any sizes (a read of a larger `u.a` and a write to `u.b.f`, which today match through the aggregate's bit touches) | 6.2.5p20, 6.5p2 | *Union members of the same size at the same offset*: the syntactic routes are refused by `slice.union-unseq`; other routes reach today's conflict and are fixed by S3 only with declared paths on both touches; S3 adds the aggregate-against-member route of other sizes to that entry's body and summary row | S3 |
 | D7 | a character access through a pointer to a structure or union whose byte lies in a character member that pointer can designate, unsequenced with an access of another member: `((u.i = 1) != 0) + *(unsigned char *)&u` and `(u.f = 1) + *(unsigned char *)&u` for `union U { unsigned i; unsigned char c; unsigned f:1; } u`, by any route to the pointer | 6.7.2.1p15, p16 (the converted pointer points to the member), 6.5p2 under D3's reading. 6.3.2.3p7 also gives a byte of the union's representation, under which the pair could conflict, and which reading applies is open, so S3 names D7 as a more-defined entry, safe under either reading, as D5 is (no optimisation may assume the accepted pair unreachable) | `lvRepr` makes the byte a representation access, which conflicts | S3 |
 | D5 | a representation byte of one union member, unsequenced with an access of another member, both declared and their paths diverging at the union's member step: `(u.a = 1) + *(unsigned char *)&u.b` for `union { unsigned a, b; } u` | 6.2.5p20, 6.5p2, 6.3.2.3p7, under D3's reading that distinct members are distinct objects. Whether a representation byte of `u.b` is the same scalar object as `u.a` is open, so S3 names the case as a more-defined entry in any case, which is safe under either reading *(ruling R3.2)* | `lvRepr` makes the byte a representation access, which conflicts | S3 |
-| D6 | the designated decay of an empty flexible member through a run-time view, incomplete or complete: `*p != 0` for `int (*p)[n] = (void *)&s.r`, `n == 1`, `struct S { long tag; int r[]; } s = {0}`, and for `int (*p)[1][n]` of an empty `rows[][2]` with `n == 2`, as well as the incomplete-rows form that follows. Case (a) matches (the outer length differs or is incomplete) and asks 0 bytes, where #885 asks the run-time size and refuses at the end of `s`; the whole-pointer route is the refused control. The incomplete-rows form: `*p != 0` for `int (*p)[][n] = (void *)&s.rows`, `n == 2`, `struct S { int n; int rows[][2]; } s` with the block ending at `rows`. The address carries an object-mode designation of `s.rows`, its evaluated row type matches, and case (a) asks 0 bytes, where post-#885 `decayExtent` asks one run-time row and refuses at the block end | 6.7.2.1p18, 6.3.2.1p3: the pointer is formed, and no element is accessed | refused by #885's VLA entry | S2b |
+| D6 | the designated decay of an empty flexible member through a run-time view, incomplete or complete: `*p != 0` for `int (*p)[n] = (void *)&s.r`, `n == 1`, `struct S { long tag; int r[]; } s = {0}`, and for `int (*p)[1][n]` of an empty `rows[][2]` with `n == 2`, as well as the incomplete-rows form that follows. Case (a) matches (the outer length differs or is incomplete) and asks 0 bytes, where #885 asks the run-time size and refuses at the end of `s`; the whole-pointer route is the refused control. The request depends on the designation, not on the bound, so it is 0 whether the pointer arrives bounded (an exact round trip) or widened. The incomplete-rows form: `*p != 0` for `int (*p)[][n] = (void *)&s.rows`, `n == 2`, `struct S { int n; int rows[][2]; } s` with the block ending at `rows`. The address carries an object-mode designation of `s.rows`, its evaluated row type matches, and case (a) asks 0 bytes, where post-#885 `decayExtent` asks one run-time row and refuses at the block end | 6.7.2.1p18, 6.3.2.1p3: the pointer is formed, and no element is accessed | refused by #885's VLA entry | S2b |
 
 D4 is not used. It was the decay of an empty flexible member through a
 pointer; #885, which merges before S2b (Q-M), accepts every fixed-row
@@ -1970,11 +2079,14 @@ designated run-time-row route, which S2b newly accepts.
 
 - **More-defined entries kept**, with their scope stated:
   - New entries this design adds take the anchors `c17-1037-4` onward (`c17-1037-3` is the K&R entry below),
-    in the order their PRs add them. This note adds `c17-1037-1`, the
+    in the order their PRs add them. The rows `c17-1037-1`, the
     hypothetical element's accesses (more defined), and `c17-1037-2`,
     its formations at or past the block's end (`&e->x` at the end,
     refused by the composite fit alone, and `&e->y` or `q + 1` past it;
-    less defined, blocking #1061).
+    less defined, blocking #1061), were written here and landed on main
+    separately (#1137, #1218; ledger 188 G a), as did `c17-1062-1`. They
+    name main's behaviour; implementing #1061 and #1062 is separate
+    work. The implementing PRs check main's text for them.
   - the outer-length decay of section 3.2 under a mismatch C17 leaves
     undefined: for `int a[3] = {7}; int n = 4; int (*p)[n] = &a;`, the
     initialisation requires compatible pointee types, which unequal
@@ -2502,7 +2614,10 @@ Then, in this order:
    included, for `const` and `volatile` alike. An anchor's bytes are its
    `sizeof` bytes. Shapes: `[]` in every row; `[0]`, `[1]` and `[N]`
    where the level makes them flexible-like, and otherwise their extra
-   bytes are past the bound. S4 pins every row (struct `F` as above,
+   bytes are past the array's extent: past the bound for a bounded,
+   non-fresh base, and through a widened or fresh base inside the
+   enforced range but outside the anchor, judged as row 9's widened
+   case (section 3, *Positive witnesses*). S4 pins every row (struct `F` as above,
    with `const int a[]` for the scalar rows):
 
    | # | Anchor | Definition | Bytes | Store | Verdict |
@@ -2716,7 +2831,7 @@ What the IR needs (section 7 gives the proofs):
      part, with the static data `PtrSub.member` and `PtrSub.decay` take.
      `plain` is ordinary arithmetic (`a + i`, the scaled update of `++p`
      and `p += i`): the address and the commit by displacement are
-     today's, `s` is kept (section 3.3), and the premise is the shared
+     today's, `s` is kept with `ev` cleared (section 3.3), and the premise is the shared
      `Mem.PtrAdd` with S2b's bound (6.5.6p8). The lowered initialiser
      offset computations and zero-fill loops use `plain` over whole
      synthetic addresses, whose bound is the block's, so their check is
@@ -3548,7 +3663,8 @@ Ruled after review round 2:
   keep it. The rebase gives the ancestor's own bound, which contains the
   pointer's object but can be narrower than the bound the pointer had (a
   flexible-like extent), and restores a bound from a widened view
-  (section 3.5; corrected after round 8, the rule unchanged).
+  (section 3.5; corrected after round 8, the rule unchanged). Historical:
+  superseded by ledger 188 G a (below).
 - R2.2. The designated qualifier checks cover ordinary accesses and the
   builtins the semantics executes. External library calls keep today's
   check, and c17-6 stays named for that route (section 5.2). Narrowed
@@ -3620,7 +3736,9 @@ Ruled after the round-6 pause:
   classification for pairs without declared paths on both touches (N6 is
   dropped; section 5.1).
 - A designation records its root's own bound in `Des.top`, which
-  `Des.boundOf` gives for the root view itself (section 3).
+  `Des.boundOf` gives for the root view itself (section 3). Since ledger
+  188 G a (below), a conversion gives it only by a bounded pointer's
+  upward step along 6.7.2.1p15, p16.
 - R3.5, amended after round 7: the qualifier special case of
   `Des.resolve` matches the corresponding signed or unsigned type only
   when no exact candidate exists (section 3).
@@ -3754,17 +3872,25 @@ Items 3 and 4 amend this design. Where they conflict, they supersede:
   view"): the upward rebase bounds only a bounded pointer, and only
   along 6.7.2.1p15, p16 steps, not through an array's element 0;
 - the round-6 ruling that a conversion back to the root's type restores
-  `Des.top`: a direct conversion of a bounded pointer gives it, and a
-  widened pointer gets only what its evidence gives;
+  `Des.top`: only a bounded pointer's upward step along 6.7.2.1p15, p16
+  gives it, and a widened pointer gets only what its evidence gives;
 - Q-K's confirmation that a widened pointer whose designation resolves
-  stays bounded at member selection (R1, Q5): it is widened, with the
-  designation recorded;
+  stays bounded at member selection (R1, Q5): member selection and
+  decay (case (a)) through it are widened, with the resolved designation
+  recorded;
 - the typed reload's ancestor rebase (section 3.6): a reload at another
   type widens;
 - the bounds of fresh roots: a fresh root's member selections and decays
   (case (b) included) keep the base's bound (`Des.fresh`).
 
-Each superseded rule only made a pointer narrower than the amended rule
-does, so the amendment is more defined than the design it amends, and
-equally or more defined than main. The cases it leaves defined are named
-under c17-14's remainder (section 4.3).
+By route, against the design it amends: every superseded rule made a
+pointer narrower than the amended rules do, except one route the
+evidence newly restores, an exact round trip of a part pointer
+(`(double *)(void *)&__imag__ s.z` back to `double *`), whose designation
+the old type match did not resolve; it is listed in N5 with the GNU
+part rule (section 3.5). Against main, the amendment changes no
+definedness by itself: the rows of section 4.1 (N1 to N5) are the only
+new undefined behaviour, each with its C17 citation, and the cases the
+amendment leaves block-defined are named under c17-14's remainder
+(section 4.3), more defined than C17 under the readings that bound
+them.
