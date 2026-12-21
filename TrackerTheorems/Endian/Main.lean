@@ -214,6 +214,10 @@ theorem main_spec (hL : SbLink L u) (hH : HexLink L E u bc bh) (hC : L.comps u =
       cellVal M (b + 1) 4 false 4 = some (totalTo 1000 : Int)) hL hC hlt hrs (fun M hM' ht' => .done ⟨M, rfl, hM', ht'⟩)
     1000 0 rfl _ hM₂ hi₂ ht₂) hP₁ ?_
   rintro _ ⟨M₃, rfl, hM₃, ht₃⟩
+  -- The total, named: the kernel is never asked to evaluate `totalTo 1000`.
+  obtain ⟨T, hTe⟩ : ∃ T, totalTo 1000 = T := ⟨_, rfl⟩
+  have hout₂ : (line0To 8 ++ ['\n']) ++ hexText (hexShifts 8) T ++ ['\n'] = output := hTe ▸ output_hex
+  rw [hTe] at ht₃
   refine reach_of_rule (fun h => exec_nullSeqEnd (exec_nullEnd (exec_nullSeq h))) hP₁ ?_
   rw [show ∀ X : Mem, X.freeAll [] = X from fun _ => rfl]
   -- `for (k = 28; k >= 0; k -= 4) putchar(hex[(total >> k) & 15u]);`
@@ -221,29 +225,29 @@ theorem main_spec (hL : SbLink L u) (hH : HexLink L E u bc bh) (hC : L.comps u =
   refine reach_of_rule (exec_assignStmt (v := 28) ⟨⟨.local "k", tI, ps 44 8 577, rfl, by simp [refBlock, mA_k], rfl,
     declVol_mA (.inr (.inr (.inr rfl))), access_tI hT⟩, hM₃.ck, rfl⟩) hP₁ (reach_of_rule exec_nullSeq hP₁ ?_)
   let Inv : Nat → Mem → Prop := fun j M => MInv L E u bs bc bh N b M ∧
-    cellVal M (b + 1) 4 false 4 = some ((totalTo 1000 : Nat) : Int) ∧ cellVal M (b + 3) 4 true 4 = some (hexI 8 j)
+    cellVal M (b + 1) 4 false 4 = some ((T : Nat) : Int) ∧ cellVal M (b + 3) 4 true 4 = some (hexI 8 j)
   have hInv₀ : Inv 0 (storeMem M₃ (b + 3) 4 28) := by
     refine ⟨hM₃.storeMem hlt (by bomega) (by bomega) 4 28, ?_, ?_⟩
     · rw [cellVal_storeMem_ne (by bomega)]; exact ht₃
     · rw [cellVal_storeMem' hM₃.ck, (mLV_k_int hT).wrap (by simp [Fits])]; rfl
   obtain ⟨gnT, gT, hfor⟩ := mFor3_eq
   rw [hfor]
-  refine hexLoop_spec hH hW (mA_unit u b) hexVars_mA (n := 8) (v := totalTo 1000) (by decide) Inv
+  refine hexLoop_spec hH hW (mA_unit u b) hexVars_mA (n := 8) (v := T) (by decide) Inv
     (fun j M hi => ⟨hi.1.ok, hi.1.ext, hi.2.2, hi.2.1, hi.1.pc, hi.1.table⟩)
     (fun j M hh t knr y hj hi hx => ⟨(hi.1.bindExt hx).storeMem hlt (by bomega) (by bomega) 4 _,
       by rw [cellVal_storeMem_ne (by bomega)]; exact hi.2.1,
       by rw [cellVal_storeMem' (hi.1.bindExt hx).ck, (mLV_k_int hT).wrap (by simp only [Fits, hexI, ↓reduceIte]; omega)]⟩)
-    log₀ (pre := line0To 8 ++ ['\n']) (rest := ['\n']) (fun p hp => hP p (by rw [← output_hex]; exact hp))
+    log₀ (pre := line0To 8 ++ ['\n']) (rest := ['\n']) (fun p hp => hP p (by rw [← hout₂]; exact hp))
     (fun evs₂ M₄ hw₂ hi₄ => ?_) 8 0 rfl _ evs₁ hInv₀ (by simpa [hexPreN] using hw₁)
   obtain ⟨hM₄, -, -⟩ := hi₄
-  have hP₂ : P (log₀ ++ evs₂) := hP _ (by rw [← output_hex]; exact (WritesPre.done hw₂).append _)
+  have hP₂ : P (log₀ ++ evs₂) := hP _ (by rw [← hout₂]; exact (WritesPre.done hw₂).append _)
   refine reach_of_rule (fun h => exec_nullSeqEnd (exec_nullEnd (exec_nullSeq h))) hP₂ ?_
   rw [show ∀ X : Mem, X.freeAll [] = X from fun _ => rfl]
   -- `putchar('\n');`
-  refine reach_putc hH hW (mA_unit u b) hM₄.ok hM₄.ext hM₄.pc (x := 10) rfl charArg_nl output_hex.symm hP hw₂
+  refine reach_putc hH hW (mA_unit u b) hM₄.ok hM₄.ext hM₄.pc (x := 10) rfl charArg_nl hout₂.symm hP hw₂
     fun evs₃ hh₃ t₃ knr₃ hw₃ hx₃ => ?_
   have hM₅ := hM₄.bindExt hx₃
-  rw [output_hex] at hw₃
+  rw [hout₂] at hw₃
   have hP₃ : P (log₀ ++ evs₃) := hP _ (WritesPre.done hw₃)
   -- `return 0;`
   have hal₅ : ∀ c ∈ List.range' b 4, (M₄.bindExt "putchar" hh₃ t₃ knr₃).isAlive c := by
