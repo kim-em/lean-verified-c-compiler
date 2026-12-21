@@ -1124,6 +1124,71 @@ def checkParsed (f : Elf.File) (R : RawImage) (listing : String) (units : List C
   | .ok (_, M) => postProblems f R M.L (labelMap M.L) listing start iface protos contracts units
       (commonAligns M.L (modelIndex M.L))
 
+/-! ## The relevant inputs (section 4, settled item 16) -/
+
+/-- The notes of the units' replayed objects. -/
+def noteSet (objs : List UnitObj) : Std.HashSet String := Std.HashSet.ofList (objs.map (·.note))
+
+/-- **An input the evidence reads**: one carrying a unit's note, or one
+with an admitted defined row of our names. Every other selected input is
+unassociated: intake checks it (the owner and spelling rules and the
+input forms, `preStage`), and nothing after intake reads it, its
+occurrence identity or its map rows (`focus`). -/
+def relevant (notes : Std.HashSet String) (ns : Std.HashSet Label) (o : InputObj) : Bool :=
+  o.notes.any notes.contains || !(inputRows ns o).isEmpty
+
+/-- The relevant inputs, in the order of their identities. -/
+def relevantInputs (objs : List UnitObj) (ns : Std.HashSet Label) (w : InputWitness) : List InputObj :=
+  canonInputs (w.inputs.filter (relevant (noteSet objs) ns))
+
+/-- The relevant inputs' spellings. -/
+def relevantNames (objs : List UnitObj) (ns : Std.HashSet Label) (w : InputWitness) : Std.HashSet String :=
+  Std.HashSet.ofList ((relevantInputs objs ns w).map (·.name))
+
+/-- The map rows of the relevant inputs, in map order. -/
+def relevantRows (objs : List UnitObj) (ns : Std.HashSet Label) (w : InputWitness) : List MapRow :=
+  w.rows.filter ((relevantNames objs ns w).contains ·.owner)
+
+/-- The symbol rows under the relevant inputs' map rows, each renumbered
+to its row's place among `relevantRows`. -/
+def focusSymRows (objs : List UnitObj) (ns : Std.HashSet Label) (w : InputWitness) : List SymRow :=
+  let names := relevantNames objs ns w
+  let idx : Std.HashMap Nat Nat := ((w.rows.zipIdx.filter fun (r, _) => names.contains r.owner).zipIdx).foldl
+    (fun m ((_, i), j) => m.insert i j) {}
+  w.symRows.filterMap fun y => (idx[y.row]?).map fun j => { y with row := j }
+
+/-- **The witness the evidence reads** (settled item 16): the relevant
+inputs, in the order of their identities, renumbered `0, 1, ...` in that
+order; their map rows and the symbol rows under them; the common table's
+rows and the assignments of our names. The unassociated inputs, their
+identities and their map rows are gone, so where they sit, and what they
+are numbered, cannot reach the verdict after intake
+(`checkFileCommons_unassoc`). -/
+def focus (objs : List UnitObj) (ns : Std.HashSet Label) (w : InputWitness) : InputWitness :=
+  { inputs := (relevantInputs objs ns w).zipIdx.map fun (o, i) => { o with occ := i },
+    rows := relevantRows objs ns w, symRows := focusSymRows objs ns w,
+    assigns := w.assigns.filter (ns.contains ·.target), allocs := w.allocs.filter (ns.contains ·.name),
+    loads := [], needed := [] }
+
+/-- `focus` for the units' names. -/
+def focusOf (units : List CompiledUnit) (objs : List UnitObj) (w : InputWitness) : InputWitness :=
+  focus objs (Std.HashSet.ofList (ourCommonNames units)) w
+
+/-- **Intake on every selected input** (section 3.1, in the order of
+*Which guard reports*): the dynamic refusals, the owner and spelling
+rules, the input order (read from the relevant inputs' rows), and the
+input forms. The pre-model phases then run again on `focus`, where they
+pass. -/
+def preStage (f : Elf.File) (units : List CompiledUnit) (w : InputWitness) (objs : List UnitObj) :
+    Except (List Problem) Unit := do
+  let names := ourCommonNames units
+  let ns : Std.HashSet Label := Std.HashSet.ofList names
+  need (dynProblems f names)
+  need (ownerProblems ns w)
+  let fw := focus objs ns w
+  let _ ← (orderOf fw.rows (fw.inputs.map (·.name))).mapError ([·])
+  need (w.inputs.flatMap (formProblemsOf ns))
+
 /-- **The linked-image check of a link with commons** (see the module
 documentation): every problem found, `[]` when the image is the linked
 program of our units, the evidence components and the opaque foreign
@@ -1132,14 +1197,19 @@ component, with the witness's evidence for each name of
 common-aware discard classification, `commonDiscardProblems`, runs
 first, on every unit), `objs` their replayed objects, in order;
 `contracts` the declared foreign contracts. The witness is read in the
-canonical order of its occurrences (`canonWitness`). -/
+canonical order of its occurrences (`canonWitness`); intake reads every
+input (`preStage`), and the rest only the relevant ones (`focusOf`). -/
 def checkFileCommons (b : ByteArray) (listing : String) (units : List CompiledUnit) (contracts : List ForeignFn)
     (envRet : Label) (start : Option Label) (iface : Option Open.Iface) (protos : List ForeignFn)
     (w : InputWitness) (objs : List UnitObj) : List Problem :=
   if !occDistinct w then [.commonInputUnknown "two selected inputs have one occurrence identity"] else
   match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
   | .error e => [.elf e]
-  | .ok (f, R) => checkParsed f R listing units contracts envRet start iface protos (canonWitness w) objs
+  | .ok (f, R) =>
+    match preStage f units (canonWitness w) objs with
+    | .error ps => if ps.isEmpty then [.commonInputUnknown "the intake failed without a diagnostic"] else ps
+    | .ok () => checkParsed f R listing units contracts envRet start iface protos (focusOf units objs (canonWitness w))
+        objs
 
 end VerifiedCC.Target.ImageCommons
 
@@ -1775,14 +1845,24 @@ theorem canonWitness_nodup {w : InputWitness} (h : occDistinct w = true) :
     ((canonWitness w).inputs.map (·.occ)).Nodup :=
   ((List.mergeSort_perm _ _).map _).nodup_iff.mpr (of_decide_eq_true h)
 
+theorem focus_nodup {units : List CompiledUnit} {objs : List UnitObj} {w : InputWitness} :
+    ((focusOf units objs w).inputs.map (·.occ)).Nodup := by
+  unfold focusOf focus
+  simp only [List.map_map]
+  have : ((fun x : InputObj => x.occ) ∘ fun (p : InputObj × Nat) => { p.1 with occ := p.2 }) = (·.2) := by
+    funext p; rfl
+  rw [this, List.zipIdx_map_snd]
+  exact List.nodup_range' ..
+
 /-- **What an accepted common check establishes** (section 5.7): the
 image parses, `ours` is our units placed on it, the model's link is the
 trusted `Link.linkWith` of the commons and `ours ++ foreign`, with the
 model-stage problems empty (`modelCommons … = .ok ([], M)`); the image
-facts of `checkFile_nil` hold of that link; and, for the witness in
-canonical order (`canonWitness`, a permutation of its inputs), the
-common evidence, the dynamic refusals and the witness's internal
-consistency. -/
+facts of `checkFile_nil` hold of that link; intake passed on every
+selected input (`preStage`); and, for the witness the evidence reads
+(`focusOf`: the relevant inputs, in the order of their identities,
+renumbered from 0), the common evidence, the dynamic refusals and the
+witness's internal consistency. -/
 theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
     {protos : List ForeignFn} {w : InputWitness} {objs : List UnitObj}
@@ -1790,13 +1870,13 @@ theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List Co
     ∃ f R ours foreign commons L g M, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧
       units.mapM (place f.sections f.definedSymbols) = .ok ours ∧
       Link.linkWith commons (ours ++ foreign) envRet = .ok L ∧
-      gather f units (Std.HashSet.ofList (contracts.map (·.name) ++ protos.map (·.name))) (canonWitness w) objs =
+      gather f units (Std.HashSet.ofList (contracts.map (·.name) ++ protos.map (·.name))) (focusOf units objs (canonWitness w)) objs =
         .ok g ∧
-      modelCommons f R units contracts envRet (canonWitness w) g = .ok ([], M) ∧
+      modelCommons f R units contracts envRet (focusOf units objs (canonWitness w)) g = .ok ([], M) ∧
       M.ours = ours ∧ M.foreign = foreign ∧ M.commons = commons ∧ M.L = L ∧
       ImageFacts f R L listing start iface protos contracts units ∧
-      CommonEvidence units objs f R (canonWitness w) g L ∧ DynamicFacts f units L ∧
-      WitnessValid units objs (canonWitness w) := by
+      CommonEvidence units objs f R (focusOf units objs (canonWitness w)) g L ∧ DynamicFacts f units L ∧
+      WitnessValid units objs (focusOf units objs (canonWitness w)) ∧ preStage f units (canonWitness w) objs = .ok () := by
   unfold checkFileCommons at h
   by_cases hd : occDistinct w = true
   · simp only [hd, Bool.not_true, Bool.false_eq_true, ite_false] at h
@@ -1807,6 +1887,11 @@ theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List Co
     | error e => simp [hp, hr, bind, Except.bind, Except.map] at h
     | ok R =>
     simp only [hp, hr, bind, Except.bind, Except.map] at h
+    split at h
+    · split at h
+      · cases h
+      · rename_i hne; subst h; simp at hne
+    rename_i hpre
     unfold checkParsed at h
     split at h
     · split at h
@@ -1814,7 +1899,7 @@ theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List Co
       · rename_i hne; subst h; simp at hne
     · rename_i g M hst
       obtain ⟨hg, hm, h4⟩ := commonStage_ok hst
-      obtain ⟨hdyn, hv, hnames, hassoc⟩ := gather_ok (canonWitness_nodup hd) hg
+      obtain ⟨hdyn, hv, hnames, hassoc⟩ := gather_ok focus_nodup hg
       obtain ⟨hours, -, hlink⟩ := modelCommons_ok hm
       have hlink' : Link.linkWith M.commons (M.ours ++ M.foreign) envRet = .ok M.L := by
         have : M.cs = M.ours ++ M.foreign := by simp [CommonModel.cs, CommonModel.foreign]
@@ -1823,12 +1908,12 @@ theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List Co
       unfold phase4Problems at h4
       have h4' := List.flatMap_eq_nil_iff.mp h4
       have hph : ∀ n ∈ ourCommonNames units, modelCanon M.L n = witnessCanon g.assoc g.rows n ∧
-          StorageFact f R M.L units (canonWitness w) g n := fun n hn =>
+          StorageFact f R M.L units (focusOf units objs (canonWitness w)) g n := fun n hn =>
         phase4Name_nil (h4' n (hnames ▸ hn))
       refine ⟨f, R, M.ours, M.foreign, M.commons, M.L, g, M, rfl, hr, hours, hlink', hg, hm, rfl, rfl, rfl, rfl,
         hif, ⟨hassoc, fun n hn => (hph n hn).1, fun n hn => (hph n hn).2, gather_imageRows hg, ?_, ?_⟩,
         ⟨(dynProblems_facts hdyn).1, (dynProblems_facts hdyn).2.1, (dynProblems_facts hdyn).2.2,
-          copyIntoProblems_facts hcopy, hdyn, hcopy⟩, hv⟩
+          copyIntoProblems_facts hcopy, hdyn, hcopy⟩, hv, hpre⟩
       · intro n hn x hres hk
         have := (hph n hn).2
         unfold StorageFact at this; rw [hres] at this

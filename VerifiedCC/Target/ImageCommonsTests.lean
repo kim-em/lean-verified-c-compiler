@@ -84,17 +84,20 @@ def cWit : InputWitness :=
 
 def aRep : UnitObj := { note := "rec-a", secs := aObj.secs, syms := aObj.syms }
 
-/-- The check of the parsed fixture (`checkParsed`, what `checkFileCommons`
-runs after the parse), with the witness in canonical order. -/
+/-- The check of the parsed fixture: what `checkFileCommons` runs after
+the parse (`preStage` on the witness in canonical order, then
+`checkParsed` on `focusOf` it). -/
 def run (w : InputWitness := cWit) (units : List CompiledUnit := [aUnit]) (objs : List UnitObj := [aRep])
     (f : Elf.File := cFile) (R : RawImage := cRaw) (contracts : List ForeignFn := [])
     (iface : Option Open.Iface := none) : List Problem :=
   if !occDistinct w then [.commonInputUnknown "two selected inputs have one occurrence identity"] else
-  checkParsed f R "" units contracts envRetL none iface [] (canonWitness w) objs
+  match preStage f units (canonWitness w) objs with
+  | .error ps => ps
+  | .ok () => checkParsed f R "" units contracts envRetL none iface [] (focusOf units objs (canonWitness w)) objs
 
 /-- The model of the fixture, when the stages pass. -/
 def modelOf : Option Linked :=
-  match commonStage cFile cRaw [aUnit] [] envRetL [] (canonWitness cWit) [aRep] with
+  match commonStage cFile cRaw [aUnit] [] envRetL [] (focusOf [aUnit] [aRep] (canonWitness cWit)) [aRep] with
   | .ok (_, M) => some M.L
   | .error _ => none
 
@@ -353,7 +356,7 @@ def tailRaw : RawImage := cRaw { name := "x", value := 0x404000, size := 8, func
 def runTail (relocs : List Elf.Reloc := []) : List Problem := run tailWit (f := tailFile relocs) (R := tailRaw)
 
 def tailModel : Option Linked :=
-  match commonStage (tailFile) tailRaw [aUnit] [] envRetL [] (canonWitness tailWit) [aRep] with
+  match commonStage (tailFile) tailRaw [aUnit] [] envRetL [] (focusOf [aUnit] [aRep] (canonWitness tailWit)) [aRep] with
   | .ok (_, M) => some M.L
   | .error _ => none
 
@@ -420,7 +423,7 @@ def crossSymRows : List SymRow := [{ row := 5, addr := 0x404000, text := "x" }]
 def crossWit : InputWitness :=
   { cWit with inputs := crossInputs, rows := crossRows, allocs := crossAllocs, symRows := crossSymRows }
 def crossModel : Option Linked :=
-  match commonStage crossFile crossRaw [aUnit] [] envRetL [] (canonWitness crossWit) [aRep] with
+  match commonStage crossFile crossRaw [aUnit] [] envRetL [] (focusOf [aUnit] [aRep] (canonWitness crossWit)) [aRep] with
   | .ok (_, M) => some M.L
   | .error _ => none
 
