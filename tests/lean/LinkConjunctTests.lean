@@ -584,13 +584,13 @@ the source, with the earlier foreign common request kept; no metadata
 is refused, arity zero fits, arity seven is refused. The premise reads
 the source, so the discarded `(void)&f` counts as a reference. Neither
 unit compiles today: `&f` has a pointer-to-function type, outside the
-slice, so `compileObj` refuses both (`slice.type`), and there is no
-emitted object whose mentions could differ from the source's. The
-refusal's reason ids are checked as listed, multiplicity included: one
-`slice.type` for `(void)&f`, two for the stored `&f`. -/
+slice, so `compileObj` refuses both (a `slice.type` reason, with a
+`slice.expr` one), and there is no emitted object whose mentions could
+differ from the source's. The refusal's reason ids are checked as
+listed, multiplicity included: `slice.expr` then `slice.type` for each. -/
 theorem arity_address_premise : True := by
   run_tac do
-    for (s, ids) in [(srcVoidAddrF, ["slice.type"]), (srcStoreAddrF, ["slice.type", "slice.type"])] do
+    for (s, ids) in [(srcVoidAddrF, ["slice.expr", "slice.type"]), (srcStoreAddrF, ["slice.expr", "slice.type"])] do
       let p ← match IR.Lc.LowerTests.parse s with
         | .ok p => pure p
         | .error e => throw (.error .missing s!"{e}")

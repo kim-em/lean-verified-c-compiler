@@ -270,13 +270,17 @@ def bgR : C.Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 12288, exposed := true, born := 0,
     died := none, shared := true, kind := .function (some 0) "g", owner := .unit, ty := .untyped }
 
-def mR : C.Mem :=
+def mR₀ : C.Mem :=
   { blocks := fun b => match b with
       | 0 => some bxR
       | 1 => some bpR
       | 2 => some bgR
       | _ => none,
-    next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `mR₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def mR : C.Mem := { mR₀ with handoffViews := [mR₀.sharedView] }
 
 theorem mR_cases (b : C.BlockId) (blk : C.Block) (h : mR.blocks b = some blk) :
     (b = 0 ∧ blk = bxR) ∨ (b = 1 ∧ blk = bpR) ∨ (b = 2 ∧ blk = bgR) := by
@@ -296,7 +300,7 @@ environment's. -/
 theorem mR_init : C.InitMem SR mR := by
   refine ⟨by rw [sr_syms, sr_strs]; decide, rfl, fun b s h => ?_, fun i x h => by simp [sr_strs] at h,
     fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, VerifiedCC.C.SemTestsMainArgv.consistent_grid _ mR_grid rfl⟩,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, VerifiedCC.C.SemTestsMainArgv.consistent_grid _ mR_grid rfl⟩,
     fun _ _ => rfl, fun _ _ => rfl, fun b blk hb => ?_, fun b blk hb => ?_⟩
   · rw [sr_syms] at h
     match b, h with
@@ -331,7 +335,7 @@ theorem mR_init : C.InitMem SR mR := by
     | 2, h => cases h; exact ⟨bgR, rfl, .fnUnit rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 3, h => cases h
   · rw [sr_syms, sr_strs] at h₁
-    exact absurd h₂ (by simp [mR]; omega)
+    exact absurd h₂ (by simp [mR, mR₀]; omega)
   · match b, h with
     | _ + 3, _ => rfl
   · intro i hi
@@ -519,7 +523,10 @@ load through it (C17 6.5.3.2p4) gives 7 (`gI_returns_seven`). -/
 /-- `p`, the environment's, holding `&x`'s address as image bytes. -/
 def bpI : C.Block := { bpR with contents := fun i => .int ((C.bytesOfInt 8 4096).getD i 0) }
 
-def mI : C.Mem := { mR with blocks := fun b => if b = 1 then some bpI else mR.blocks b }
+def mI₀ : C.Mem := { mR₀ with blocks := fun b => if b = 1 then some bpI else mR₀.blocks b }
+
+/-- `mI₀` with its own shared view as the one view at a handoff. -/
+def mI : C.Mem := { mI₀ with handoffViews := [mI₀.sharedView] }
 
 theorem mI_cases (b : C.BlockId) (blk : C.Block) (h : mI.blocks b = some blk) :
     (b = 0 ∧ blk = bxR) ∨ (b = 1 ∧ blk = bpI) ∨ (b = 2 ∧ blk = bgR) := by
@@ -538,7 +545,7 @@ theorem mI_grid : VerifiedCC.C.SemTestsMainArgv.Grid mI := by
 theorem mI_init : C.InitMem SR mI := by
   refine ⟨by rw [sr_syms, sr_strs]; decide, rfl, fun b s h => ?_, fun i x h => by simp [sr_strs] at h,
     fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, VerifiedCC.C.SemTestsMainArgv.consistent_grid _ mI_grid rfl⟩,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, VerifiedCC.C.SemTestsMainArgv.consistent_grid _ mI_grid rfl⟩,
     fun _ _ => rfl, fun _ _ => rfl, fun b blk hb => ?_, fun b blk hb => ?_⟩
   · rw [sr_syms] at h
     match b, h with
@@ -573,7 +580,7 @@ theorem mI_init : C.InitMem SR mI := by
     | 2, h => cases h; exact ⟨bgR, rfl, .fnUnit rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 3, h => cases h
   · rw [sr_syms, sr_strs] at h₁
-    exact absurd h₂ (by simp [mI, mR]; omega)
+    exact absurd h₂ (by simp [mI, mI₀, mR₀]; omega)
   · match b, h with
     | _ + 3, _ => rfl
   · intro i hi
