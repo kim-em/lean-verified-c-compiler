@@ -6082,7 +6082,9 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
 mutual
 /-- The globals a designator of an array type of unknown length names
 (`var (.global s _)` of type `T[]`), at any depth of the expression, as
-`C.exprRefs` walks it (#1207, #1234). -/
+`C.exprRefs` walks it (#1207, #1234). Every match of this walker lists
+the `ExprNode`, `Stmt` and `InitStep` constructors explicitly, with no catch-all, so a
+new constructor breaks the build instead of being skipped silently. -/
 def incArrRefs : Expr → List String
   | .mk n ty _ _ =>
     (match n, ty.ty with
@@ -6119,7 +6121,7 @@ def incArrOptRefs : Option Expr → List String
 def incArrStepRefs : List InitStep → List String
   | [] => []
   | .store _ e :: st => incArrRefs e ++ incArrStepRefs st
-  | _ :: st => incArrStepRefs st
+  | .zero _ :: st | .string .. :: st => incArrStepRefs st
 
 def incArrStmtRefs : Stmt → List String
   | .expr e => incArrRefs e

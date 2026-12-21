@@ -4964,6 +4964,16 @@ if "$cc" -fsyntax-only "$o/fwd.c" 2>"$o/fwd.err"; then
 elif grep -q "has no external linkage.*issue #1234).*\[slice.expr\]" "$o/fwd.err"; then
   pass "extern arrays of unknown size: a forward 'static' array of unknown size is refused (#1234)"
 else fail "extern arrays of unknown size: fwd.c: $(head -3 "$o/fwd.err")"; fi
+# A block-scope `extern int a[];` naming a file-scope `static int a[4]`
+# (internal linkage, C17 6.2.2p4) has the composite type `int[4]`
+# (6.2.7p4), so the use is of complete type and checkIncArrLinkage does
+# not refuse it: it runs as gcc's build.
+printf 'static int a[4] = {1, 2, 3, 4};\nint main(void) {\n  extern int a[];\n  return a[3] + a[0] - 5;\n}\n' > "$o/blk.c"
+if gcc "$o/blk.c" -o "$o/gcc-blk" && "$o/gcc-blk"; then
+  if "$cc" "$o/blk.c" -o "$o/blk" 2>"$o/blk.err" && "$o/blk"; then
+    pass "extern arrays of unknown size: a block-scope 'extern int a[];' naming a file-scope static runs as gcc's build"
+  else fail "extern arrays of unknown size: blk.c: lean-cc's build: $? $(head -3 "$o/blk.err")"; fi
+else fail "extern arrays of unknown size: gcc's build of blk.c does not return 0"; fi
 # knr-later-proto.c's refusal names the merged-prototype restriction.
 e="$out/reject-knr-later-proto.c.err"
 if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
