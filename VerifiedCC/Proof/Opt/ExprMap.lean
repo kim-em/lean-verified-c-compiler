@@ -305,7 +305,8 @@ theorem tailOk_map (A : Label → List SlotId) (t : Term) :
   | D, .op _ :: body => by simp only [List.map_cons, mapInst, tailOk]; exact tailOk_map A t D body
   | D, .alloc _ :: body => by simp only [List.map_cons, mapInst, tailOk, tailOk_map A t _ body]
   | D, .free _ :: body => by simp only [List.map_cons, mapInst, tailOk]; exact tailOk_map A t _ body
-  | D, .dynAlloc .. :: body | D, .alloca .. :: body => by simp only [List.map_cons, mapInst, tailOk]
+  | D, .dynAlloc .. :: body | D, .alloca .. :: body => by
+    simp only [List.map_cons, mapInst, tailOk]; exact tailOk_map A t D body
 
 theorem slotFuncOk_map (f : Func) (A : Label → List SlotId) : Compile.Opt.funcOk (mapFunc k f) A = Compile.Opt.funcOk f A := by
   simp only [Compile.Opt.funcOk, mapFunc, List.all_map, Function.comp_def, mapBlock, tailOk_map]

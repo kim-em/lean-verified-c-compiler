@@ -294,6 +294,9 @@ theorem itemsModel_eraseLocs : ∀ (pos : Nat) (its : List (Item X86Asm.x86_64))
     | cfi d =>
       simp only [eraseLocs, isLoc, List.filter_cons, Bool.not_false, ite_true, itemsModel]
       exact itemsModel_eraseLocs pos its
+    | comm l =>
+      simp only [eraseLocs, isLoc, List.filter_cons, Bool.not_false, ite_true, itemsModel]
+      exact itemsModel_eraseLocs pos its
     | _ =>
       simp only [eraseLocs, isLoc, List.filter_cons, Bool.not_false, ite_true]
       simp only [itemsModel]

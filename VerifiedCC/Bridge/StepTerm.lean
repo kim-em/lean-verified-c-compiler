@@ -94,7 +94,7 @@ theorem take_sim {ta : TA} {fa fa' : FAct} {term : Term} {fstk : List FFrame} {f
     exact {
       reach := hreach
       rel := ⟨rfl, rfl, hM, hsr, ⟨ha.unit, ha.fn, ha.frame, hρ, ha.slots, ha.live, ha.liveNodup, ha.slotLive⟩, hst, hfi⟩
-      geo := ⟨⟨hgeo.1.base16, hgeo.1.lo, hgeo.1.caller, hgeo.1.hi⟩, hgeo.2⟩
+      geo := ⟨⟨hgeo.1.sp, hgeo.1.base16, hgeo.1.lo, hgeo.1.caller, hgeo.1.hi⟩, hgeo.2⟩
       own := hown
       fn := hfn
       code := ⟨⟨hcode.1.1, e.target, blk, lookup_mem hblk, List.suffix_refl _, rfl⟩, hcode.2⟩
@@ -400,7 +400,7 @@ theorem retInternal_goal {ta : TA} {fa : FAct} {r : Option AExpr} {c : FAct} {ds
           exact .inr (.inr ⟨ta, {
             reach := reach_step hI.reach hs
             rel := ⟨rfl, rfl, hM', hsr', actRel_setDst hac' hset hres _, hsk'', hfi'⟩
-            geo := ⟨⟨hgc.base16, hgc.lo, hgc.caller, hgc.hi⟩, hgn'⟩
+            geo := ⟨⟨hgc.sp, hgc.base16, hgc.lo, hgc.caller, hgc.hi⟩, hgn'⟩
             own := by show StackOwn _ _ _ ((a'.setDst dst val).live ++ _) _; rw [hl]; exact hown'
             fn := hfn'
             code := by
@@ -510,7 +510,7 @@ theorem ret_sim (hlo : FL.stackLo % 16 = 0) (hok : ProgOk gs) (hdt : RetDstTyped
       rcases ret_rel ha hsr hf hv with ⟨-, h, -⟩ | ⟨t, e, y, -, h, hr⟩
       · exact .inl h
       · exact .inr ⟨t, y, h, hr⟩
-  | @retOutMissing _ t x _ _ f' _ hni hret hfm hsn =>
+  | @retOutMissing _ t x _ _ f' _ _ hni hret hfm hsn =>
     exact retOut_goal (res := some ⟨t, x⟩) hI hni (by simp [hret]) hfm hsn (hvoid _ _)
   | retWrong hw hm =>
     cases hv : retVal instrSem gs a r with
@@ -610,7 +610,13 @@ theorem termSim (hlo : FL.stackLo % 16 = 0) (hok : ProgOk gs) (hdt : RetDstTyped
   | ret r first =>
     cases first with
     | nil => exact ret_sim hlo hok hdt hI hst
-    | cons => cases hst
+    | cons =>
+      -- `StaticTerm`: a running return's `first` is empty.
+      have hr := hI.rel
+      have hc := hI.code
+      cases s <;> try exact hr.elim
+      obtain ⟨rfl, rfl, -⟩ := hr
+      exact absurd (static_of_code hok.static hc.1).2.1 (by simp [StaticTerm])
   | trap => exact trap_sim hI hst
 
 end VerifiedCC.Bridge.TermStep

@@ -36,8 +36,6 @@ selector `Main.StartBuild.envTyDecl` picks the complete declaration of an
 environment object declared as `int a[]` in one unit and `int a[2]` in
 another, in either order of the units, and `Main.StartBuild.envTy` gives its type:
 the type `InitBlock.objEnv` requires (`SemTestsR2.objEnv_complete_either_order`).
-With only the incomplete declaration (`SemTestsR2.LAI`) it falls back to
-that one (`envTy_incomplete_fallback`).
 
 `foreign_start_witness` (PR 21's fourth review): the same unit with a
 full `ImageStart` witness, `y` shared, exposed and revealed at its linked
@@ -536,10 +534,9 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
     match b, h with
     | 0, h =>
       cases h
-      refine ⟨bYr b0, rfl, .objEnv (by rw [hod]; exact List.mem_singleton_self _) hdf ?_ ?_ rfl ?_ rfl rfl
-        (by show 0 < 4; decide) (by rw [hod]; rfl) ⟨_, by rw [hod]; exact List.mem_singleton_self _, rfl, .inl (by decide)⟩, rfl, rfl, rfl⟩
+      refine ⟨bYr b0, rfl, .objEnv (by rw [hod]; exact List.mem_singleton_self _) hdf ?_ rfl ?_ rfl rfl
+        (by show 0 < 4; decide) (by rw [hod]; rfl) ⟨_, by rw [hod]; exact List.mem_singleton_self _, rfl, by decide⟩, rfl, rfl, rfl⟩
       · intro d hd n hn; rw [hod, List.mem_singleton] at hd; subst hd; cases hn; rfl
-      · intro d hd e n he; rw [hod, List.mem_singleton] at hd; subst hd; cases he
       · intro d hd; rw [hod, List.mem_singleton] at hd; subst hd; exact Nat.dvd_refl _
     | 1, h => cases h; exact ⟨bMainY, rfl, .fnUnit hfd rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 2, h => cases h
@@ -649,16 +646,5 @@ theorem envTy_complete_either_order :
   refine ⟨h1, by simp only [Main.StartBuild.envTy, h1], ?_, h2, by simp only [Main.StartBuild.envTy, h2], ?_⟩
   · simp only [Main.StartBuild.envTy, h1]; simp [Linked.declTy, gAI, gAC]
   · simp only [Main.StartBuild.envTy, h2]; simp [Linked.declTy, gAI, gAC]
-
-open VerifiedCC.C.SemTestsR2 in
-/-- **With no complete declaration, the first one's type**: `LAI`'s only
-declaration of `a`, `int a[]`, is selected (the selector's fallback,
-`InitBlock.objEnv`'s second alternative), and the block's declared type
-is its type, not `.unknown`. -/
-theorem envTy_incomplete_fallback :
-    Main.StartBuild.envTyDecl LAI ⟨none, "a"⟩ = some (0, gAI) ∧
-      Main.StartBuild.envTy LAI ⟨none, "a"⟩ = LAI.declTy 0 gAI.type := by
-  have h : Main.StartBuild.envTyDecl LAI ⟨none, "a"⟩ = some (0, gAI) := rfl
-  exact ⟨h, by simp only [Main.StartBuild.envTy, h]⟩
 
 end ImageStartTests

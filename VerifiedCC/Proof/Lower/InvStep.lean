@@ -292,9 +292,9 @@ theorem objPos_step (hO : ObjsPos ps)
   | vlaBoundV | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim
-  | alloca _ _ _ hpl =>
+  | alloca _ hb _ hpl =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact (Progress.not_GR_embedder (Progress.plugRet_GR hpl he).1).elim
+    exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
   | gotoS _ _ _ hen =>
     cases hm'
     exact (Proof.CStep.Enter.allocs (P := fun a m => ActIn (srcL ps) a ∧ ObjPos m)
@@ -409,9 +409,9 @@ theorem noVolMem_step (hV : ObjsNoVol ps)
   | vlaBoundV | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim
-  | alloca _ _ _ hpl =>
+  | alloca _ hb _ hpl =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact (Progress.not_GR_embedder (Progress.plugRet_GR hpl he).1).elim
+    exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
   | gotoS _ _ _ hen =>
     cases hm'
     exact (Proof.CStep.Enter.allocs (P := fun a m => ActIn (srcL ps) a ∧ NoVolMem m)
