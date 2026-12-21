@@ -54,6 +54,7 @@ import TrackerTheorems.Logic.PutcharCall
 import TrackerTheorems.Logic.Shape
 import TrackerTheorems.Logic.Stack
 import TrackerTheorems.Logic.Statics
+import TrackerTheorems.Logic.AsgCond
 import TrackerTheorems.Logic.Top
 import TrackerTheorems.Logic.WrIn
 import TrackerTheorems.Top.Outcome
@@ -291,3 +292,16 @@ import TrackerTheorems.Isqrt.Theorem
 import TrackerTheorems.Isqrt.Machine
 import TrackerTheorems.Crc32.Program
 import TrackerTheorems.Crc32.Spec
+import TrackerTheorems.Crc32.Output
+import TrackerTheorems.Crc32.Start
+import TrackerTheorems.Crc32.Body
+import TrackerTheorems.Crc32.Facts
+import TrackerTheorems.Crc32.Table
+import TrackerTheorems.Crc32.Crc
+import TrackerTheorems.Crc32.Print
+import TrackerTheorems.Crc32.MainFacts
+import TrackerTheorems.Crc32.MainInv
+import TrackerTheorems.Crc32.Main
+import TrackerTheorems.Crc32.Whole
+import TrackerTheorems.Crc32.Theorem
+import TrackerTheorems.Crc32.Machine

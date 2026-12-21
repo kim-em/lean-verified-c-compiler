@@ -6,6 +6,7 @@ import VerifiedCCLogic
 import TrackerTheorems.Logic.CompoundCallN
 import TrackerTheorems.Logic.CallOp
 import TrackerTheorems.Logic.CallValR
+import TrackerTheorems.Logic.AsgCond
 import LeanCFrontend.Frontend
 
 /-! Tests of `VerifiedCCLogic` (milestone 14, #241): a scalar loop proved
@@ -2262,5 +2263,27 @@ example {body : Stmt} {rest rest' : List Stmt} {bi bo : List BlockId}
   exec_break (bs := bi) (by simp [Cont.breakOut]) h
 
 end RevcastRules
+
+namespace Crc32Rules
+
+variable {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {m : Mem} {Q : State → Prop}
+  {k : Cont} {stk : List Frame}
+
+/-- **`sizeof(int)`** (C17 6.5.3.4p2, p5: the size, an integer constant
+of type `size_t`) is the size the frontend recorded, with no read of
+memory. -/
+example {X : Ctx} : pureVal X m (.mk (.sizeofType tInt 4 false) tInt .rvalue (pos 1)) = some 4 := by simp
+
+/-- **`x = c ? t : e;`** (C17 6.5.15p4, 6.5.16.1p2): with the condition
+and the chosen operand's value `z` known (`CondOK`), the statement stores
+`z` in `x`'s cell. -/
+example {lhs c t e : Ast.Expr} {b n al : Nat} {sg bc : Bool} {z : Int}
+    (hl : AsgVar ⟨L, a⟩ m lhs b n sg al) (hok : CondOK ⟨L, a⟩ m c t e tInt bc z)
+    (h : Exec L E log Q (.stmt .null k a stk (storeMem m b n z))) :
+    Exec L E log Q (.stmt (.expr (.mk (.assign lhs (.mk (.cond c t e) tInt .rvalue (pos 2))) tInt .rvalue (pos 1)))
+      k a stk m) :=
+  exec_asgCondStmt hl hok h
+
+end Crc32Rules
 
 end VerifiedCC.LogicTests

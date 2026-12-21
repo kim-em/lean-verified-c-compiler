@@ -412,6 +412,7 @@ variable {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {o
   (hops : Mem.EnvOps A { m with constraints := cs } ops m₁) (hr : Libc.NoReads ops)
 include hm hok hops hr
 
+omit hok in
 /-- **The environment calls in only to `main`**: a definition it can
 call in to is that of a symbol with external linkage
 (`Top.callIn_ext_after`), and `main` is the only one defined. -/
@@ -420,6 +421,7 @@ theorem callIn_main {fa u : Nat} {d : FunctionDecl} {body : FunctionBody}
   obtain ⟨s, hs, hu, h⟩ := Top.callIn_ext_after hm (noInitAddrs_linked o) hops hr ht
   exact funDefIn_ext o hs hu h
 
+omit hm in
 /-- **A writable static at `main`'s entry**: as at startup. -/
 theorem arrBlk_after {b n : Nat} {name : String} {bs : List AByte}
     (hi : ∃ blk, m.blocks b = some blk ∧ InitObj (staticDef name) n bs blk ∧ blk.kind = .object true ∧
@@ -442,7 +444,7 @@ theorem mainPre_start : MPre (linked o) (Common.env A) 0 ids m₁ := by
     Top.defBlock_after hm hok hops hr (b := 5) (by rw [linked_syms]; rfl) (by rfl) (funDefs_mt o),
     hxTable_of (Top.keep_after hok hops hr hbh (.inr hshh) (by rw [hih.owner]; simp)) hih.alive
       (by simp [Block.isObject, hkh]) hih.size hih.vol (fun d _ => hih.contents d),
-    arrBlk_after hm hok hops hr (init_table hm), arrBlk_after hm hok hops hr (init_buf hm), ⟨⟨blkc, hbc₁, hic.alive,
+    arrBlk_after hok hops hr (init_table hm), arrBlk_after hok hops hr (init_buf hm), ⟨⟨blkc, hbc₁, hic.alive,
       hobj, by rw [hic.size, checkBytes_length]; decide⟩, fun k hk => ?_⟩,
     ⟨blkc, hbc₁, hic.alive, hobj, by rw [hic.size]; exact Nat.le_refl _, Nat.one_dvd _⟩, ?_⟩
   · have hk9 : k < 9 := by rw [checkBytes_length] at hk; exact hk
