@@ -25,7 +25,7 @@ area_list=(
   "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py"
   "tracker: tests/tracker_test.py"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
-  "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused"
+  "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
   "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
@@ -7247,6 +7247,7 @@ if area libc; then
 # those the module lists). Then the check is run on a scratch copy of the
 # repository's scripts and sources in which the module's document is one
 # byte off, and must fail: it compares the module, not only its header list.
+# Last, the same copy without a readable library source must say so.
 TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/libc/headers.py" --lean-cc "$cc" --check > "$out/libc-headers.log" 2>&1; lrc=$?
 grep -E '^(PASS|FAIL|SKIP) ' "$out/libc-headers.log"
 passes=$((passes + $(grep -c '^PASS ' "$out/libc-headers.log")))
@@ -7272,6 +7273,26 @@ TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$lscr/scripts/libc/headers.py" --lean-
 if grep -q '^FAIL glibc: VerifiedCCSpec/C/Libc/Glibc/Headers.lean has a document whose digest' "$out/libc-headers-tampered.log"; then
   passes=$((passes+1)); echo "PASS libc: a tampered header module is refused"
 else fail "libc: a tampered header module is not refused: $(tail -3 "$out/libc-headers-tampered.log")"; fi
+# The library's source missing, then a directory in its place (the module
+# itself untouched): the check gives its one verdict, that it cannot read the
+# source, and exits 1, rather than stopping with a traceback (#1203).
+if ! cp "$root/VerifiedCCSpec/C/Libc/Glibc/Headers.lean" "$lscr/VerifiedCCSpec/C/Libc/Glibc/Headers.lean"; then
+  fail "libc: cannot restore the scratch header module"
+elif ! mv "$lscr/scripts/libc/glibc.c" "$lscr/scripts/libc/glibc.c.moved"; then
+  fail "libc: cannot move the scratch library source"
+else
+  for nosrc in missing directory; do
+    if [ "$nosrc" = directory ] && ! mkdir "$lscr/scripts/libc/glibc.c"; then
+      fail "libc: cannot make a directory at the scratch library source"; continue; fi
+    TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$lscr/scripts/libc/headers.py" --lean-cc "$cc" --check > "$out/libc-headers-nosrc-$nosrc.log" 2>&1; nrc=$?
+    if [ "$nrc" -eq 1 ] && [ "$(grep -c -E '^(PASS|FAIL|SKIP) ' "$out/libc-headers-nosrc-$nosrc.log")" -eq 1 ] \
+       && grep -q -F 'FAIL glibc: cannot read scripts/libc/glibc.c: ' "$out/libc-headers-nosrc-$nosrc.log" \
+       && [ "$(grep -c -F 'FAIL glibc: cannot read scripts/libc/glibc.c: ' "$out/libc-headers-nosrc-$nosrc.log")" -eq 1 ] \
+       && ! grep -q '^Traceback' "$out/libc-headers-nosrc-$nosrc.log"; then
+      passes=$((passes+1)); echo "PASS libc: an unreadable library source ($nosrc) is reported, not a traceback"
+    else fail "libc: an unreadable library source ($nosrc) is not reported (exit $nrc): $(tail -3 "$out/libc-headers-nosrc-$nosrc.log")"; fi
+  done
+fi
 rm -r "$lscr"
 fi # libc
 
