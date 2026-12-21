@@ -57,12 +57,12 @@ def unitsE : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ debugLines 
 theorem srcOf_unitsE : Main.srcOf .x86_64_linux unitsE = SemTestsR1.LE := by
   -- The one unit's profile is `Profile.base`, and so is that of an index past it.
   simp only [Main.srcOf, SemTestsR1.LE, C.Linked.mk.injEq, true_and]
-  exact ⟨rfl, funext fun u => by rcases u with _ | _ <;> rfl⟩
+  exact ⟨rfl, funext fun u => by rcases u with _ | _ <;> rfl, trivial⟩
 
 /-- `mE`, with the environment's private block, is a startup memory of
 the source but matches no loaded image. -/
 theorem env_static_not_image (L : Target.Link.Linked) (s₀ : MachineState) :
-    InitMem (Main.srcOf .x86_64_linux unitsE) mE ∧ ¬ Main.ImageMem .x86_64_linux unitsE L s₀ mE := by
+    InitMem (Main.srcOf .x86_64_linux unitsE) mE ∧ ¬ Main.ImageMem unitsE (Main.srcOf .x86_64_linux unitsE) L s₀ mE := by
   refine ⟨srcOf_unitsE ▸ env_static_startup, fun h => ?_⟩
   have h1 := h.1
   have : (Main.srcOf .x86_64_linux unitsE).statics.length = 2 := by decide
@@ -92,7 +92,7 @@ def unitsU : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ debugLines 
 theorem srcOf_unitsU : Main.srcOf .x86_64_linux unitsU = SemTestsR1.LU := by
   -- The one unit's profile is `Profile.base`, and so is that of an index past it.
   simp only [Main.srcOf, SemTestsR1.LU, C.Linked.mk.injEq, true_and]
-  exact ⟨rfl, funext fun u => by rcases u with _ | _ <;> rfl⟩
+  exact ⟨rfl, funext fun u => by rcases u with _ | _ <;> rfl, trivial⟩
 
 /-- `main`'s block, at its link address. -/
 def bMain : Block :=
@@ -149,7 +149,7 @@ theorem mU_init : InitMem (Main.srcOf .x86_64_linux unitsU) mU := by
 theorem addr_main : Target.Open.addrNat Target.LinkTests.fixtureL "main" = some 0x401000 := by
   decide +kernel
 
-theorem mU_image (s₀ : MachineState) : Main.ImageMem .x86_64_linux unitsU Target.LinkTests.fixtureL s₀ mU := by
+theorem mU_image (s₀ : MachineState) : Main.ImageMem unitsU (Main.srcOf .x86_64_linux unitsU) Target.LinkTests.fixtureL s₀ mU := by
   refine ⟨by rw [statics_U]; rfl, fun b s blk a hs hb ha => ?_, fun b s blk hs hb ho _ => ?_⟩
   · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb
     rw [statics_U] at hs; cases hs; cases ha
@@ -165,9 +165,9 @@ theorem mU_startupOK (m : Mem) : StartupOK (Main.srcOf .x86_64_linux unitsU) m :
 
 /-- The statements' initial memory: `mU` with the image's placement of
 its blocks recorded (`Main.pin`). -/
-def mUp : Mem := Main.pin .x86_64_linux unitsU Target.LinkTests.fixtureL mU
+def mUp : Mem := Main.pin unitsU (Main.srcOf .x86_64_linux unitsU) Target.LinkTests.fixtureL mU
 
-theorem pins_U : (Main.pins .x86_64_linux unitsU Target.LinkTests.fixtureL).map (fun c => (c.p, c.q, c.eq)) =
+theorem pins_U : (Main.pins unitsU (Main.srcOf .x86_64_linux unitsU) Target.LinkTests.fixtureL).map (fun c => (c.p, c.q, c.eq)) =
     [(.blk 0 0, .addr 0x401000, true)] := by
   decide +kernel
 
@@ -180,7 +180,7 @@ theorem mUp_consistent : Mem.Consistent mUp (fun _ => 0x401000) := by
   · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb
     obtain ⟨rfl, rfl⟩ := mU_cases b' blk' hb'
     exact absurd rfl hne
-  · have hc' : c ∈ Main.pins .x86_64_linux unitsU Target.LinkTests.fixtureL ++ mU.constraints := hc
+  · have hc' : c ∈ Main.pins unitsU (Main.srcOf .x86_64_linux unitsU) Target.LinkTests.fixtureL ++ mU.constraints := hc
     rw [show mU.constraints = [] from rfl, List.append_nil] at hc'
     have hx := List.mem_map_of_mem (f := fun c : PlaceCon => (c.p, c.q, c.eq)) hc'
     rw [pins_U, List.mem_singleton] at hx
@@ -192,7 +192,7 @@ theorem mUp_consistent : Mem.Consistent mUp (fun _ => 0x401000) := by
 /-- **An initial state of the statements with a defined start and a
 call/return trace.** -/
 theorem image_start_witness (s₀ : MachineState) :
-    Main.ImageStart .x86_64_linux unitsU Target.LinkTests.fixtureL s₀ (.wait [] mUp, []) ∧
+    Main.ImageStart unitsU (Main.srcOf .x86_64_linux unitsU) Target.LinkTests.fixtureL s₀ (.wait [] mUp, []) ∧
       Sem.Behaves (openLTS (Main.srcOf .x86_64_linux unitsU) EnvSpec.any) (.wait [] mUp, [])
         (.term [.callIn 0x401000 [] [] 0 0, .retOut (some (.mk 32 0)) (fun _ => none)]) := by
   refine ⟨⟨srcOf_unitsU ▸ unused_decl_ignored.2, rfl, mU, mU_init, mU_image s₀, .inl ⟨mU_startupOK _, rfl⟩⟩, ?_⟩
@@ -265,7 +265,7 @@ def unitsAB : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ debugLines
 /-- The symbols are `a`, `b` (blocks 0 and 1) and `main`. -/
 theorem syms_AB : (Main.srcOf .x86_64_linux unitsAB).syms = [⟨some 0, "a"⟩, ⟨some 0, "b"⟩, ⟨none, "main"⟩] := by decide
 
-theorem pins_AB : (Main.pins .x86_64_linux unitsAB abL).map (fun c => (c.p, c.q, c.eq)) =
+theorem pins_AB : (Main.pins unitsAB (Main.srcOf .x86_64_linux unitsAB) abL).map (fun c => (c.p, c.q, c.eq)) =
     [(.blk 0 0, .addr 0x405000, true), (.blk 1 0, .addr 0x405004, true), (.blk 2 0, .addr 0x401000, true)] := by
   decide +kernel
 
@@ -316,12 +316,12 @@ theorem unpinned_either : Mem.PlaceWith mAB (.blk 0 4) (.blk 1 0) true ∧ Mem.P
 /-- **With the image's placement, `&a + 1 == &b` is the image's
 outcome**: no placement of the pinned memory (whatever the memory) puts
 `b` anywhere but right after `a`. -/
-theorem pinned_image_placement (m : Mem) : ¬ Mem.PlaceWith (Main.pin .x86_64_linux unitsAB abL m) (.blk 0 4) (.blk 1 0) false := by
+theorem pinned_image_placement (m : Mem) : ¬ Mem.PlaceWith (Main.pin unitsAB (Main.srcOf .x86_64_linux unitsAB) abL m) (.blk 0 4) (.blk 1 0) false := by
   rintro ⟨pl, ⟨⟨_, _, hc⟩, _⟩, h⟩
-  have hp : ∀ c ∈ Main.pins .x86_64_linux unitsAB abL, decide (Mem.locOf pl c.p = Mem.locOf pl c.q) = c.eq := by
+  have hp : ∀ c ∈ Main.pins unitsAB (Main.srcOf .x86_64_linux unitsAB) abL, decide (Mem.locOf pl c.p = Mem.locOf pl c.q) = c.eq := by
     intro c hc'
     exact hc c (List.mem_append_left _ hc')
-  have hm : ∀ x ∈ (Main.pins .x86_64_linux unitsAB abL).map (fun c => (c.p, c.q, c.eq)),
+  have hm : ∀ x ∈ (Main.pins unitsAB (Main.srcOf .x86_64_linux unitsAB) abL).map (fun c => (c.p, c.q, c.eq)),
       decide (Mem.locOf pl x.1 = Mem.locOf pl x.2.1) = x.2.2 := by
     intro x hx
     obtain ⟨c, hc', rfl⟩ := List.mem_map.1 hx
@@ -349,7 +349,7 @@ records the pins (`Main.pin`), so no placement of `m` makes `&a + 1 ==
 a `.wrong` start has no memory). This rules out the other outcome; it
 does not by itself show that a placement giving `true` exists. -/
 theorem image_start_pinned (s₀ : MachineState) (c : State × List Event)
-    (h : Main.ImageStart .x86_64_linux unitsAB abL s₀ c) (m : Mem) (hc : c.1 = .wait [] m) :
+    (h : Main.ImageStart unitsAB (Main.srcOf .x86_64_linux unitsAB) abL s₀ c) (m : Mem) (hc : c.1 = .wait [] m) :
     ¬ Mem.PlaceWith m (.blk 0 4) (.blk 1 0) false := by
   obtain ⟨-, -, m₀, -, -, hs⟩ := h
   rcases hs with ⟨-, h⟩ | ⟨-, h⟩ <;> rw [h] at hc
@@ -363,9 +363,9 @@ of `Main.pin`), not in every placement of the unpinned one (the
 alignment an address constant's conversion asks, C17 6.3.2.3p7, is the
 image address's). -/
 theorem image_start_startup_pinned {units : List (Compile.Opts × LeanCFrontend.Ast.Program)} {L : Target.Link.Linked}
-    (s₀ : MachineState) (c : State × List Event) (h : Main.ImageStart .x86_64_linux units L s₀ c)
+    (s₀ : MachineState) (c : State × List Event) (h : Main.ImageStart units (Main.srcOf .x86_64_linux units) L s₀ c)
     (m : Mem) (hc : c.1 = .wait [] m) :
-    ∃ m₀, m = Main.pin .x86_64_linux units L m₀ ∧ StartupOK (Main.srcOf .x86_64_linux units) m := by
+    ∃ m₀, m = Main.pin units (Main.srcOf .x86_64_linux units) L m₀ ∧ StartupOK (Main.srcOf .x86_64_linux units) m := by
   obtain ⟨-, -, m₀, -, -, hs⟩ := h
   rcases hs with ⟨hok, h⟩ | ⟨-, h⟩ <;> rw [h] at hc
   · injection hc with _ hm; subst hm; exact ⟨m₀, rfl, hok⟩
@@ -402,7 +402,7 @@ theorem statics_Str : (Main.srcOf .x86_64_linux unitsStr).statics = [⟨none, "m
 
 theorem label_Str : Main.imageLabel unitsStr ⟨some 0, ".str.0"⟩ = some "u..str.0" := rfl
 
-theorem pins_Str : (Main.pins .x86_64_linux unitsStr strL).map (fun c => (c.p, c.q, c.eq)) =
+theorem pins_Str : (Main.pins unitsStr (Main.srcOf .x86_64_linux unitsStr) strL).map (fun c => (c.p, c.q, c.eq)) =
     [(.blk 0 0, .addr 0x401000, true), (.blk 1 0, .addr 0x402010, true)] := by
   decide +kernel
 
@@ -410,12 +410,12 @@ theorem pins_Str : (Main.pins .x86_64_linux unitsStr strL).map (fun c => (c.p, c
 `main` and the literal (`m.next = 2`, `ImageMem`'s first clause). That
 those blocks exist is `C.InitMem`'s (`blocks`, `strs`), not this
 theorem's. -/
-theorem str_image_next (s₀ : MachineState) (m : Mem) (h : Main.ImageMem .x86_64_linux unitsStr strL s₀ m) :
+theorem str_image_next (s₀ : MachineState) (m : Mem) (h : Main.ImageMem unitsStr (Main.srcOf .x86_64_linux unitsStr) strL s₀ m) :
     m.next = 2 := by
   rw [h.1, statics_Str]; rfl
 
 /-- A revealed literal block is at its label's address. -/
-theorem str_image_revealed (s₀ : MachineState) (m : Mem) (h : Main.ImageMem .x86_64_linux unitsStr strL s₀ m)
+theorem str_image_revealed (s₀ : MachineState) (m : Mem) (h : Main.ImageMem unitsStr (Main.srcOf .x86_64_linux unitsStr) strL s₀ m)
     (blk : Block) (a : Nat) (hb : m.blocks 1 = some blk) (ha : blk.addr = some a) : a = 0x402010 := by
   obtain ⟨l, hl, hla⟩ := h.2.1 1 ⟨some 0, ".str.0"⟩ blk a (by rw [statics_Str]; rfl) hb ha
   rw [label_Str] at hl; cases hl
@@ -464,8 +464,8 @@ holding them matches the image, the one with byte 0 changed does not. -/
 theorem foreign_bytes_checked (s₀ : MachineState)
     (hb : Target.X64.byte s₀.data.dmem 0x403100 = some 5 ∧ Target.X64.byte s₀.data.dmem 0x403101 = some 0 ∧
       Target.X64.byte s₀.data.dmem 0x403102 = some 0 ∧ Target.X64.byte s₀.data.dmem 0x403103 = some 0) :
-    Main.ImageMem .x86_64_linux unitsY (Target.ImageTests.yL 4 0) s₀ (mY 5) ∧
-      ¬ Main.ImageMem .x86_64_linux unitsY (Target.ImageTests.yL 4 0) s₀ (mY 6) := by
+    Main.ImageMem unitsY (Main.srcOf .x86_64_linux unitsY) (Target.ImageTests.yL 4 0) s₀ (mY 5) ∧
+      ¬ Main.ImageMem unitsY (Main.srcOf .x86_64_linux unitsY) (Target.ImageTests.yL 4 0) s₀ (mY 6) := by
   have hcase : ∀ b0 b blk, (mY b0).blocks b = some blk → b = 0 ∧ blk = bY b0 := fun b0 b blk h => by
     by_cases h0 : b = 0
     · subst h0; exact ⟨rfl, (Option.some.inj h).symm⟩
@@ -587,7 +587,7 @@ theorem mYr_startupOK (m : Mem) : StartupOK (Main.srcOf .x86_64_linux unitsY) m 
 theorem mYr_image (b0 : BitVec 8) (s₀ : MachineState)
     (hb : Target.X64.byte s₀.data.dmem 0x403100 = some b0 ∧ Target.X64.byte s₀.data.dmem 0x403101 = some 0 ∧
       Target.X64.byte s₀.data.dmem 0x403102 = some 0 ∧ Target.X64.byte s₀.data.dmem 0x403103 = some 0) :
-    Main.ImageMem .x86_64_linux unitsY (Target.ImageTests.yL 4 0) s₀ (mYr b0) := by
+    Main.ImageMem unitsY (Main.srcOf .x86_64_linux unitsY) (Target.ImageTests.yL 4 0) s₀ (mYr b0) := by
   refine ⟨by rw [statics_Y]; rfl, fun b s blk a hs hb' ha => ?_, fun b s blk hs hb' ho _ i hi => ?_⟩
   · rw [statics_Y] at hs
     rcases mYr_cases b0 b blk hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
@@ -612,10 +612,10 @@ theorem foreign_start_witness (s₀ s₀' : MachineState)
     (hb : Target.X64.byte s₀.data.dmem 0x403100 = some 5 ∧ Target.X64.byte s₀.data.dmem 0x403101 = some 0 ∧
       Target.X64.byte s₀.data.dmem 0x403102 = some 0 ∧ Target.X64.byte s₀.data.dmem 0x403103 = some 0)
     (hb' : Target.X64.byte s₀'.data.dmem 0x403100 = some 6) :
-    Main.ImageStart .x86_64_linux unitsY (Target.ImageTests.yL 4 0) s₀
-        (.wait [] (Main.pin .x86_64_linux unitsY (Target.ImageTests.yL 4 0) (mYr 5)), []) ∧
-      ¬ Main.ImageStart .x86_64_linux unitsY (Target.ImageTests.yL 4 0) s₀'
-        (.wait [] (Main.pin .x86_64_linux unitsY (Target.ImageTests.yL 4 0) (mYr 5)), []) := by
+    Main.ImageStart unitsY (Main.srcOf .x86_64_linux unitsY) (Target.ImageTests.yL 4 0) s₀
+        (.wait [] (Main.pin unitsY (Main.srcOf .x86_64_linux unitsY) (Target.ImageTests.yL 4 0) (mYr 5)), []) ∧
+      ¬ Main.ImageStart unitsY (Main.srcOf .x86_64_linux unitsY) (Target.ImageTests.yL 4 0) s₀'
+        (.wait [] (Main.pin unitsY (Main.srcOf .x86_64_linux unitsY) (Target.ImageTests.yL 4 0) (mYr 5)), []) := by
   refine ⟨⟨unitsY_wf, rfl, mYr 5, mYr_init 5, mYr_image 5 s₀ hb, .inl ⟨mYr_startupOK _, rfl⟩⟩, ?_⟩
   rintro ⟨_, _, m, _, hm, hc⟩
   have hbl : m.blocks = (mYr 5).blocks := by
