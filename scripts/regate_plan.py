@@ -169,7 +169,8 @@ here); no FIFO, socket or device in the checkout outside .git and
 .lake, every directory there readable, writable and searchable, and no
 default ACL on one; a umask leaving the owner every bit; HOME, TMPDIR
 and LAKE_CACHE_DIR, when set, absolute; and scripts/dep_pins.py
---strict (no ignored file in a dependency checkout but its .lake/, real
+--strict (the packages directory relative, inside the workspace, with
+no .. component; no ignored file in a dependency checkout but its .lake/, real
 directories, no FIFO, socket or device, no directory it cannot list,
 executable bits compared, and, only with --strict, a partial clone only
 with git 2.45 or later (which honours GIT_NO_LAZY_FETCH; checked before
@@ -1295,7 +1296,11 @@ def pins(repo, base, revs):
         out.update(f for f in PIN_FILES if t.get(f) != tb.get(f))
         if t.get("lakefile.toml") != tb.get("lakefile.toml"):
             rb, rr = requires(repo, base), requires(repo, r)
-            if rb != rr or isinstance(rb, tuple):
+            if isinstance(rb, tuple) or isinstance(rr, tuple):
+                # No TOML reader, or not TOML: changed, its requirements not
+                # comparable (settled 6: a full gate all the same).
+                out.add("lakefile.toml (changed; its [[require]] could not be compared)")
+            elif rb != rr:
                 out.add("lakefile.toml ([[require]])")
     return sorted(out), links
 
@@ -2554,6 +2559,11 @@ def selftest_repo(scratch, check):
         m_lk = branch("m-lk", {"lakefile.toml": PLANT_LAKE + '\n[[lean_lib]]\nname = "More"\n'})
         check("plan: lakefile.toml changed on both sides, no [[require]] changed in git's merge: no full gate",
               step(plan(h_lk, m_lk), "full") == "skip")
+    # A lakefile.toml that is not TOML (or no TOML reader): the full gate,
+    # its reason not a [[require]] change.
+    p = plan(branch("h-nt", {"lakefile.toml": PLANT_LAKE + "\n[[[ not toml\n"}), m_code)
+    check("plan: an unreadable lakefile.toml change: the full gate, its requirements reported not compared",
+          step(p, "full") == "need" and "its [[require]] could not be compared" in p["full"] and "([[require]])" not in p["full"])
     # run.sh blocks
     rs = PLANT_RUNSH.split("\n")
 

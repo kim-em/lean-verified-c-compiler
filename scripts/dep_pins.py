@@ -331,12 +331,25 @@ def check(root, strict=False):
         if why:
             problems.append(f"the workspace: {why}")
     if strict:
+        # The packages directory inside the workspace (the store the gate's
+        # freshness check inspects, of this worktree alone): relative, no ..
+        # component, and its physical path under the workspace's.
+        # (A link on the way is reported below, by name.)
+        if os.path.isabs(pkgs_dir) or ".." in pkgs_dir.split("/"):
+            problems.append(f"{pkgs_dir}: the packages directory is not inside the workspace (--strict: the dependency "
+                            "checkouts must be this worktree's own)")
+            return problems, notes
         cur = root
         for part in pkgs_dir.split("/"):
             cur = os.path.join(cur, part)
             if os.path.islink(cur):
                 problems.append(f"{pkgs_dir}: {os.path.relpath(cur, root)} is a symbolic link (--strict: a real directory)")
                 break
+        else:
+            if not os.path.realpath(os.path.join(root, pkgs_dir)).startswith(os.path.realpath(root) + os.sep):
+                problems.append(f"{pkgs_dir}: the packages directory is not inside the workspace (--strict: the dependency "
+                                "checkouts must be this worktree's own)")
+                return problems, notes
     rebuild = ("(save any local work first, then run lake build: moving the checkout to the pin, it stops at a conflicting "
                "tracked edit, and its git clean -xf can delete untracked and ignored files)")
     for p in pkgs:
@@ -700,12 +713,12 @@ def selftest_cases():
         os.remove(tobj)
         os.rename(tobj + ".away", tobj)
         expect_s("the tree back, passes again")
-        g("config", "remote.origin.promisor", "false")
-        expect_s("a promisor setting false is no partial clone")
-        g("config", "remote.origin.promisor", "true")
         real_nlf = no_lazy_fetch
-        globals()["no_lazy_fetch"] = lambda d: False
+        globals()["no_lazy_fetch"] = lambda d: False  # as git older than 2.45
         try:
+            g("config", "remote.origin.promisor", "false")
+            expect_s("a promisor setting false is no partial clone, whatever git's version")
+            g("config", "remote.origin.promisor", "true")
             expect_s("a partial clone fails with --strict and a git older than 2.45 (it may fetch from its promisor)",
                      "Dep: the checkout is a partial clone")
             expect("without --strict, a partial clone passes whatever git's version (CI's 2.43)", root)
@@ -728,6 +741,10 @@ def selftest_cases():
         os.rename(pdir, os.path.join(tmp, "real-packages"))
         os.symlink(os.path.join(tmp, "real-packages"), pdir)
         expect_s("a packages directory that is a link fails with --strict", ".lake/packages: .lake/packages is a symbolic link")
+        for odd in ("../shared-packages", os.path.join(root, ".lake", "packages")):
+            write(pkgs_dir=odd)
+            expect_s(f"packagesDir {odd!r} (outside, or absolute) fails with --strict", f"{odd}: the packages directory is not inside the workspace")
+        write()
         os.remove(pdir)
         os.rename(os.path.join(tmp, "real-packages"), pdir)
         subprocess.run(["rm", "-rf", os.path.join(pkg, ".lake")], check=True)

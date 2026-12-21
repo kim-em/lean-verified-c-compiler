@@ -208,7 +208,7 @@
   ]
  },
  "scripts/dep_pins.py": {
-  "digest": "cce11b733936792650194ef97f81b7a7b5e4246babef479f6964bac450c14d3e",
+  "digest": "eee55bdc752e9568f113a0aef7aa2c208728fbeb1c15e46bc984023f91518d9d",
   "none": [
    "import contextlib",
    "import io",
@@ -317,7 +317,8 @@
    "put(pkg, {\"sub/x.lean\": \"x\"})",
    "sk.bind(os.path.join(pkg, \"scratch.lean\"))",
    "# objects (scripts/mutation_check.py) need them intact.",
-   "other = g(\"rev-parse\", old + \":A.lean\")"
+   "other = g(\"rev-parse\", old + \":A.lean\")",
+   "for odd in (\"../shared-packages\", os.path.join(root, \".lake\", \"packages\")):"
   ]
  },
  "scripts/pipefail-lint.sh": {
