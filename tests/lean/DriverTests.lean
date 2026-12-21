@@ -1857,7 +1857,7 @@ whose last block item is a declaration GCC skips (a typedef, a tag
 declaration, a function's, also through a function typedef or `typeof`,
 one with the storage class of external linkage), after an expression
 statement, in the operand of `sizeof`, an alignof, `typeof` or
-`_Generic`, which the frontend before `650ee909` typed `void`, is no
+`_Generic`, which the frontend at `a467f1b8` typed `void`, is no
 longer refused: the pinned frontend gives it GCC's type (each value
 compared with GCC 11's and 14's, #1135's probe;
 tests/intake/driver-accept/stmt-expr-decl.c runs them). Nor is any of the

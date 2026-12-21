@@ -17,8 +17,8 @@ tokens of the preprocessed unit (system headers included), as
 the frontend fixes its case. The third, `driver.stmt-expr-decl` (a
 statement expression whose last block item is a declaration GCC skips,
 after an expression statement: `sizeof (({ 1L; typedef int T; }))`,
-which that pin typed `void`), is retired (#1135): the current pin gives
-such a statement expression GCC's type.
+which that pin typed `void`), is retired (#1135): the current pin
+`d4fe3bf7` gives such a statement expression GCC's type.
 
 * `driver.alignof-function` (`Scan.alignofFunction`): GNU `__alignof__` (or
   `__alignof`) of an expression that may designate a function declared

@@ -6667,10 +6667,11 @@ the intake and the semantics. Strict C17 rejects it at file scope
   trailing declaration that defines no object (`sizeof (({ 1L; typedef
   int T; }))` is 8, and so with `extern int x;`, a function prototype, a
   tag declaration or definition; `sizeof (({ 1L; int x; }))` is 1), and
-  so does the pinned frontend since `650ee909`: it gives such a
-  statement expression the expression's type and value (`sizeof` 8, also
-  under `__alignof__`, `typeof` and `_Generic`, and as a value), where
-  the pins before it typed it `void`, a difference the driver refused on
+  so does the frontend at the current pin `d4fe3bf7` (probed against gcc
+  14 and 11, #1135): it gives such a statement expression the
+  expression's type and value (`sizeof` 8, also under `__alignof__`,
+  `typeof` and `_Generic`, and as a value), where `a467f1b8` typed it
+  `void`, a difference the driver refused on
   the source path until #1135 (`driver.stmt-expr-decl`, #980). The frontend
   also takes a trailing GNU attribute statement for a null statement
   (`sizeof (({ 1L; __attribute__((fallthrough)); }))` is 8; GCC, which
@@ -15622,7 +15623,8 @@ refusal.
   values, not less-defined cases. A third, a statement expression whose
   body ends in a declaration that defines no object (`sizeof (({ 1L;
   typedef int T; }))` was 1, GCC 8), is folded as GCC does at the
-  current pin, and its refusal (`driver.stmt-expr-decl`) is lifted
+  current pin `d4fe3bf7` (probed against gcc 14 and 11, #1135), and its
+  refusal (`driver.stmt-expr-decl`) is lifted
   (#1135). A fourth, new at the pin `a467f1b8`
   (GNU `__alignof__` of a comma expression folded from its right operand
   only, `__alignof__(*(char *)(tick(), p))` is 8, GCC 1), is refused on

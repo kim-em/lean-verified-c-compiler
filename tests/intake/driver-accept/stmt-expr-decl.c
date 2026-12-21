@@ -3,7 +3,7 @@
    expression whose last block item is a typedef declaration after an
    expression statement. GCC 11 and 14 skip the declaration and give the
    size of the expression's type, 8, and so does the pinned
-   lean-c-frontend (the pins before 650ee909 typed it void, 1). The
+   lean-c-frontend at d4fe3bf7 (a467f1b8 typed it void, 1). The
    neighbours each set a bit of the status when their value is not GCC's:
    other declarations GCC skips (a tag, a prototype, one with external
    linkage, a function through a typedef), the other observing operands

@@ -160,7 +160,8 @@ C source, one trusts:
   GCC gives 8; also for `p += 1` and `p -= i`; `driver.alignof-assign`).
   A third, a statement expression whose body ends in a declaration that
   defines no object (`sizeof (({ 1L; typedef int T; }))`, which the
-  frontend typed `void`), is folded as GCC does since `650ee909`, and its
+  frontend typed `void` at `a467f1b8`), is folded as GCC does at the
+  current pin `d4fe3bf7` (probed against gcc 14 and 11, #1135), and its
   refusal (`driver.stmt-expr-decl`) is lifted (#1135). These scans are guards
   outside the verified specification, not a check the theorems rely on:
   for a unit they admit, this bullet's trust in the frontend's
