@@ -530,23 +530,26 @@ check("reasons: a variadic definition's slice.function and slice.abi refusals ar
       == ["varargs-defs"]
       and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5),) == ["varargs-defs"]
       and vrs_(("slice.function", VF_.format("t"), None, None, None),) == ["varargs-defs"])
-# Codex #690 round 4: a call passing 23 INTEGER arguments and a trailing
-# double has both refusals at the call, at the same position (the Lean test
-# variadic_call_both_refusals), so neither is the program's only blocker.
-check("reasons: a 23-INTEGER-argument call with a trailing double is unclassified and floats",
-      vrs_(("slice.call", "a call of the variadic function 'g' passes 23 arguments of class INTEGER; the slice "
+# Codex #690 round 4: a call passing 23 int arguments and a trailing
+# long double (counted as INTEGER too, Slice.sseTy) has both refusals at the call, at the same position (the Lean
+# test variadic_call_both_refusals; a trailing double is accepted since
+# #868), so neither is the program's only blocker.
+check("reasons: a 23-int call with a trailing long double (24 INTEGER) is unclassified and unsupported",
+      vrs_(("slice.call", "a call of the variadic function 'g' passes 24 arguments of class INTEGER; the slice "
             "passes at most 22",
             "a.c", 4, 10),
-           ("slice.type", "a variadic argument of 'g' has type 'double', outside the slice (only the integer types "
-            "other than __int128, and pointers to slice types, const or not, not volatile)", "a.c", 4, 10))
-      == ["floats", "unclassified"])
-check("classify: a floating trailing argument of a variadic call is floats, a structure one aggregates",
+           ("slice.type", "a variadic argument of 'g' has type 'long double', outside the slice (only the integer "
+            "types other than __int128, double, and pointers to slice types, to void, to structures and unions and "
+            "to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile, "
+            "and double unqualified)", "a.c", 4, 10))
+      == ["unclassified", "unsupported"])
+check("classify: a floating trailing argument of a variadic call is floats (the floats-off message), a structure one aggregates",
       gen.classify("slice.type", "a variadic argument of 'printf' has type 'a structure or union type', outside "
-                   "the slice (only the integer types other than __int128, and pointers to slice types, const or "
-                   "not, not volatile)", rules) == "aggregates"
-      and gen.classify("slice.type", "a variadic argument of 'printf' has type 'double', outside the slice (only "
-                       "the integer types other than __int128, and pointers to slice types, const or not, not "
-                       "volatile)", rules) == "floats")
+                   "the slice (only the integer types other than __int128, double, and poi"
+                   "nters to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile, and double unqualified)", rules) == "aggregates"
+      and gen.classify("slice.type", "a variadic argument of 'printf' has type 'double', outside the slice "
+                       "(only the integer types other than __int128, and pointers to"
+                       " slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile)", rules) == "floats")
 check("classify: a prefix rule (names.*)", gen.classify("names.symbol", "x", rules) == "names")
 check("classify: an unknown frontend code falls to '*'", gen.classify("expr.cast", "x", rules) == "frontend")
 # lean-c-frontend's own refusals, each in its named unblocker with its

@@ -926,13 +926,13 @@ AST (a `const double` object or named parameter is `slice.type`), with their
 arithmetic, comparisons, conversions, truth values, compound assignments
 and increments, and calls passing them, at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart (`Bounds.tooMany`,
-`Slice.checkVaArgs`). Outside it even so: `long double` values and
+`Slice.checkVaArgs`), a variadic call's trailing `double` arguments
+among them since #868 (`Slice.checkVaArgTy`). Outside it even so: `long double` values and
 standalone objects (a member that only occupies storage, used through
 `sizeof`, stays in), qualified floating types (a `const double`
 object, element or pointee), the run-time floating
 builtin nodes (`__builtin_fabs`, `__builtin_sqrt`; the library's `fabs`
-and `sqrt` from `<math.h>` are ordinary external calls), floating
-trailing arguments of a variadic call, and, of a unit the frontend
+and `sqrt` from `<math.h>` are ordinary external calls), and, of a unit the frontend
 elaborates, a file-scope `#pragma STDC FENV_ACCESS` (`slice.fenv`) and
 any pragma in a function body (`slice.pragma`). Inside it: since #869,
 arrays of unqualified `float` and `double`, to any depth, and pointers
