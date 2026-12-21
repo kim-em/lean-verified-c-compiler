@@ -1251,10 +1251,13 @@ def relroRanges (f : Elf.File) : List (Nat × Nat) :=
     (lo, hi)
 
 /-- `model` with the foreign pieces built by `fp` (`foreignPieces`, or
-`foreignPiecesFast`, equal to it). -/
+`foreignPiecesFast`, equal to it), linked by `lk` (`Link.link`; the
+tests also run it with `linkWith []` on the same components, the
+opaque path's transfer, `ImageOpaque.checkFile_nil_linkWith`). -/
 def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Piece) (f : Elf.File) (R : RawImage)
     (units : List CompiledUnit) (foreign : List ForeignFn)
-    (envRet : Label) : Except (List Problem) (List Problem × Linked) := do
+    (envRet : Label) (lk : List Component → Label → Except (List LinkError) Linked := link) :
+    Except (List Problem) (List Problem × Linked) := do
   let syms := f.definedSymbols
   let ours ← (units.mapM (place f.sections syms)).mapError ([·])
   let ourPieces := ours.flatMap (·.pieces)
@@ -1319,7 +1322,7 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
     visProblems syms units (ours ++ [fc]) f.isShared localised f.isDynamic ++
     weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc]) ++
     (alignErrors (placements units ours)).map .image
-  match link (ours ++ [fc]) envRet with
+  match lk (ours ++ [fc]) envRet with
   -- Each nonempty candidate the link dropped (`Linked.relroKept`) is
   -- recorded as `relroDropped`, whatever the foreign symbols' recorded
   -- sizes (`--unit` checks no `Open.objsFit`).

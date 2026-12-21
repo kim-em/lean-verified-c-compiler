@@ -87,9 +87,10 @@ def aRep : UnitObj := { note := "rec-a", secs := aObj.secs, syms := aObj.syms }
 /-- The check of the parsed fixture (`checkParsed`, what `checkFileCommons`
 runs after the parse), with the witness in canonical order. -/
 def run (w : InputWitness := cWit) (units : List CompiledUnit := [aUnit]) (objs : List UnitObj := [aRep])
-    (f : Elf.File := cFile) (R : RawImage := cRaw) (contracts : List ForeignFn := []) : List Problem :=
+    (f : Elf.File := cFile) (R : RawImage := cRaw) (contracts : List ForeignFn := [])
+    (iface : Option Open.Iface := none) : List Problem :=
   if !occDistinct w then [.commonInputUnknown "two selected inputs have one occurrence identity"] else
-  checkParsed f R "" units contracts envRetL none none [] (canonWitness w) objs
+  checkParsed f R "" units contracts envRetL none iface [] (canonWitness w) objs
 
 /-- The model of the fixture, when the stages pass. -/
 def modelOf : Option Linked :=
@@ -111,7 +112,7 @@ def tagOf : Problem → String
   | .commonDiscardedUnit .. => "commonDiscardedUnit" | .commonShared => "commonShared"
   | .commonDynamic .. => "commonDynamic" | .commonCopy .. => "commonCopy" | .commonEntry .. => "commonEntry"
   | .link (.badCommon _) => "badCommon" | .visibility .. => "visibility" | .arity .. => "arity"
-  | .sseArity .. => "sseArity"
+  | .sseArity .. => "sseArity" | .declsFit .. => "declsFit" | .objsFit .. => "objsFit"
   | p => s!"other: {p}"
 
 def tags (ps : List Problem) : List String := ps.map tagOf
@@ -288,6 +289,170 @@ theorem regular_winner : True := by
   run_tac (expectEq (tags (run (strongWit 4 2) (f := strongFile 4 2) (R := strongRaw))) ["commonProviderKind"])
   run_tac (expectEq (tags (run (strongWit) (f := cFile { xSym with value := 0x403004, shndx := 2 }) (R := strongRaw)))
       ["commonProvider"])
+  trivial
+
+/-! ## Our own regular winner -/
+
+/-- Our second unit `c`: a strong `int x = 0` in its `.data`, the label
+`x` anchoring its 4-byte piece. -/
+def cUnit : CompiledUnit :=
+  { name := "c", pieces := [{ kind := .data, dirs := [⟨.label "x", 0⟩, ⟨.byteArray ⟨#[0, 0, 0, 0]⟩, 4⟩] }],
+    defs := [{ name := "x", func := false, size := 4 }] }
+
+def cX : InputSym := { bX with bind := 1 }
+def cObj : InputObj := { occ := 1, name := "c.o", notes := ["rec-c"], secs := [nullSec, iText, iData], syms := [cX] }
+def cRep : UnitObj := { note := "rec-c", secs := cObj.secs, syms := cObj.syms }
+
+def ownRows : List MapRow := (cRows.take 4).map fun r => if r.owner == "b.o" then { r with owner := "c.o" } else r
+
+/-- `a.o`'s request and `c.o`'s strong `x`, both ours: `c.o`'s row wins. -/
+def ownWit (rows : List MapRow := ownRows) : InputWitness :=
+  { cWit with inputs := [aObj, cObj, sObj], allocs := [], symRows := [], rows }
+
+def runOwn (w : InputWitness := ownWit) (f : Elf.File := strongFile) : List Problem :=
+  run w (units := [aUnit, cUnit]) (objs := [aRep, cRep]) (f := f) (R := strongRaw)
+
+/-- **Our own regular winner** (case 10): accepted. A shifted kept map
+row of its section (the ELF, the input table and the placed unit
+unchanged, the row still unique and of the section's size) is refused
+(`commonProvider`); a second map row of the section, and a row of
+another size than `sh_size`, are refused (`commonInputSection`). The
+final row's `st_size` alone changed is refused (`commonRow`). A binding
+other than `STB_GLOBAL` cannot reach the final row here: `place` anchors
+our strong label at an `STB_GLOBAL` row, so the image without one is
+refused before the model (`anchorMissing`). -/
+theorem own_winner : True := by
+  run_tac (expectEq (tags runOwn) [])
+  run_tac (expectEq (tags (runOwn (ownWit (setAt ownRows 3 { (ownRows[3]!) with addr := 0x403004 })))) ["commonProvider"])
+  run_tac (expectEq (tags (runOwn (ownWit (ownRows ++ [{ (ownRows[3]!) with addr := 0x403008 }])))) ["commonInputSection"])
+  run_tac (expectEq (tags (runOwn (ownWit (setAt ownRows 3 { (ownRows[3]!) with size := 8 })))) ["commonInputSection"])
+  run_tac (expectEq (tags (runOwn (f := strongFile 8))) ["commonRow"])
+  run_tac (expectEq (runOwn (f := cFile { xSym with value := 0x403000, shndx := 2, bind := 2 }))
+      [.anchorMissing "c" "x"])
+  trivial
+
+/-! ## A split tail, and copies -/
+
+def bigX : InputSym := { bX with place := .common 8 4 false, bind := 1, size := 8 }
+def tailRows : List MapRow := setAt cRows 4 { (cRows[4]!) with owner := "b.o", size := 8 }
+def tailWit : InputWitness :=
+  { cWit with inputs := [aObj, bObj bigX, sObj], rows := tailRows, allocs := [{ name := "x", size := 8, file := "b.o" }] }
+def tailFile (relocs : List Elf.Reloc := []) : Elf.File :=
+  { cFile { xSym with size := 8 } with
+    dynsyms := [{ index := 1, name := "y", value := 0, size := 4, bind := 1, type := 1, shndx := 0 }]
+    dynRelocs := if relocs.isEmpty then [] else [{ copySec with relocs := relocs }] }
+def tailRaw : RawImage := cRaw { name := "x", value := 0x404000, size := 8, func := false, obj := true }
+def runTail (relocs : List Elf.Reloc := []) : List Problem := run tailWit (f := tailFile relocs) (R := tailRaw)
+
+def tailModel : Option Linked :=
+  match commonStage (tailFile) tailRaw [aUnit] [] envRetL [] (canonWitness tailWit) [aRep] with
+  | .ok (_, M) => some M.L
+  | .error _ => none
+
+/-- **A split tail** (case 11): `b.o`'s 8-byte request beside our 4-byte
+one, the allocation our prefix and a foreign tail. A COPY of another
+name, `y`, into the tail is refused (`commonCopy`); its control, a COPY
+of `y` ending at the allocation's start, is accepted. The interval
+predicate directly: a COPY starting before the allocation and extending
+one byte into it is refused, so a test of `r_offset` alone fails it. -/
+theorem copy_into_allocation : True := by
+  run_tac (expectEq (tags runTail) [])
+  run_tac (expectEq (tailModel.map fun L => (L.commonPieces.map fun p => (p.base, p.hi, p.foreign), L.commonTails))
+      (some ([(0x404000, 0x404004, false), (0x404004, 0x404008, true)], [(0x404004, 0x404008)])))
+  run_tac (expectEq (tags (runTail [{ copyReloc with offset := 0x404004 }])) ["commonCopy"])
+  run_tac (expectEq (tags (runTail [{ copyReloc with offset := 0x403ffc }])) [])
+  run_tac (expectEq (tags (runTail [{ copyReloc with offset := 0x403ffd }])) ["commonCopy"])
+  trivial
+
+/-! ## Split pieces (case 23) -/
+
+def tableSec : InputSec := { iData with name := ".data.x" }
+def b2Obj : InputObj :=
+  { occ := 1, name := "b.o", notes := [], secs := [nullSec, iText, iData, tableSec],
+    syms := [{ bX with place := .section 3 0 }] }
+def tableRow : MapRow :=
+  { name := ".data.x", owner := "b.o", out := some ".data", addr := 0x403004, size := 4, stmt := some (20, " *(.data .data.*)") }
+def splitWit : InputWitness := { cWit with inputs := [aObj, b2Obj, sObj], rows := cRows ++ [tableRow] }
+def tableSym : Elf.Symbol := { index := 3, name := "table", value := 0x403000, size := 8, bind := 1, type := 1, shndx := 2 }
+def splitFile : Elf.File := { cF with symbols := cF.symbols ++ [tableSym] }
+def splitRaw : RawImage :=
+  { (cRaw) with symbols := (cRaw).symbols ++ [{ name := "table", value := 0x403000, size := 8, func := false, obj := true }] }
+def tableIface (n : Nat) : Open.Iface := { extNames := [], objs := [("table", n, 1)], objAligns := [], vols := [] }
+
+/-- **Split pieces** (case 23, section 5.2's admission limit): `b.o`'s
+weak `x` in `.data.x`, after its `.data`, cuts an evidence piece out of
+the foreign `.data`. A declare-only `table` of 8 bytes at `.data`'s
+start then spans two foreign pieces and is refused (`declsFit`); its
+recorded size of 8 with a declared extent of 4, in one piece, passes. -/
+theorem split_pieces : True := by
+  run_tac (expectEq (tags (run splitWit (f := splitFile) (R := splitRaw))) [])
+  run_tac (expectEq (tags (run splitWit (f := splitFile) (R := splitRaw) (iface := some (tableIface 8)))) ["declsFit"])
+  run_tac (expectEq (tags (run splitWit (f := splitFile) (R := splitRaw) (iface := some (tableIface 4)))) [])
+  trivial
+
+/-! ## Crossed foreign requests (case 14, structurally) -/
+
+def bigSecs : List Elf.Section :=
+  (cSecs.take 3) ++ [{ sec0 with index := 3, name := ".bss", type := 8, flags := 3, addr := 0x404000, size := 0x2000 }]
+def crossFile : Elf.File := { cFile { xSym with size := 0x2000 } with sections := bigSecs }
+def crossRaw0 : RawImage := cRaw { name := "x", value := 0x404000, size := 0x2000, func := false, obj := true }
+def crossRaw : RawImage :=
+  { crossRaw0 with
+    sections := ((cRaw).sections.take 2) ++ [{ name := ".bss", addr := 0x404000, size := 0x2000, write := true, nobits := true }] }
+def bWide : InputSym := { bX with place := .common 0x2000 4 false, bind := 1, size := 0x2000 }
+def dObj : InputObj :=
+  { occ := 3, name := "d.o", notes := [], secs := [nullSec, iText],
+    syms := [{ bX with place := .common 4 0x2000 false, bind := 1, size := 4 }] }
+def crossRows : List MapRow :=
+  (cRows.take 3) ++ [{ name := ".text", owner := "d.o", out := some ".text", addr := 0x401020, size := 0, stmt := textStmt }] ++
+    [cRows[3]!, { (cRows[4]!) with owner := "b.o", size := 0x2000 }]
+def crossInputs : List InputObj := [aObj, bObj bWide, sObj, dObj]
+def crossAllocs : List CommonRow := [{ name := "x", size := 0x2000, file := "b.o" }]
+def crossSymRows : List SymRow := [{ row := 5, addr := 0x404000, text := "x" }]
+def crossWit : InputWitness :=
+  { cWit with inputs := crossInputs, rows := crossRows, allocs := crossAllocs, symRows := crossSymRows }
+def crossModel : Option Linked :=
+  match commonStage crossFile crossRaw [aUnit] [] envRetL [] (canonWitness crossWit) [aRep] with
+  | .ok (_, M) => some M.L
+  | .error _ => none
+
+/-- **Crossed foreign requests** (case 14, without the PIE): `(8192
+bytes, alignment 4)` in `b.o` and `(4 bytes, alignment 8192)` in `d.o`,
+beside ours: accepted, the allocation both maxima, and its alignment the
+one obligation (a) passes to the PIE rules (`commonAligns`). The PIE
+twin, refused by `biasAlign`, needs a PIE fixture; the rule itself is
+`ElfTests.pie_bias_align_commons`'s. -/
+theorem crossed_requests : True := by
+  run_tac (expectEq (tags (run crossWit (f := crossFile) (R := crossRaw))) [])
+  run_tac (expectEq (crossModel.map fun L => (L.resolution "x", commonAligns L (modelIndex L)))
+      (some (some (.commonStorage 0x2000 0x2000), [("x", 0x2000)])))
+  trivial
+
+/-! ## The opaque path's `linkWith []` (section 5.1) -/
+
+/-- A piece's placement and contents' layout: foreign, base, end, labels,
+directive sizes. -/
+def pieceShape (L : Linked) : List (Bool × Nat × Nat × List Label × List Nat) :=
+  L.pieces.map fun p => (p.foreign, p.base, p.hi, p.labels, p.dirs.map (·.size))
+
+/-- The opaque model of a file (`model`, `Link.link`) and the same
+components linked by `linkWith []` (`modelWith … (lk := linkWith [])`):
+both model stages empty, and `linkWith []`'s link with the same pieces
+(`pieceShape`),
+symbols and RELRO as `link`'s, and no common pieces. -/
+def opaqueBoth (f : Elf.File) (R : RawImage) (units : List CompiledUnit) : Option (Bool × Bool × Bool × Bool × Bool) :=
+  match model f R units [] envRetL, modelWith foreignPieces f R units [] envRetL (fun cs e => linkWith [] cs e) with
+  | .ok (ps, L), .ok (ps', L') => some (ps.isEmpty && ps'.isEmpty, decide (pieceShape L' = pieceShape L),
+      decide (L'.symbols = L.symbols), decide (L'.relro = L.relro) && !L.relro.isEmpty, L'.commonPieces.isEmpty)
+  | _, _ => none
+
+/-- **On an accepted opaque model, `linkWith []` is `link`**
+(`ImageOpaque.checkFile_nil_linkWith`, evaluated): with no `PT_GNU_RELRO`,
+and with a retained one (the page `0x405000`, apart from our pieces). -/
+theorem opaque_linkWith : True := by
+  run_tac (expectEq (opaqueBoth (relroFile 0x405000 (hdr := false)) alignRaw [auxAligned])
+      (some (true, true, true, false, true)))
+  run_tac (expectEq (opaqueBoth (relroFile 0x405000) alignRaw [auxAligned]) (some (true, true, true, true, true)))
   trivial
 
 /-! ## Unassociated inputs (settled item 16) -/
