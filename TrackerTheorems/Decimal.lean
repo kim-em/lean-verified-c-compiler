@@ -88,4 +88,11 @@ theorem space_not_mem_decimal (n : Nat) : ' ' ∉ decimal n :=
 theorem newline_not_mem_decimal (n : Nat) : '\n' ∉ decimal n :=
   fun h => absurd (isDigit_of_mem_decimal h) (by decide)
 
+/-- Bytes (`Bytes`) appended to bytes are bytes. -/
+theorem Bytes.append {a b : List Char} (ha : Bytes a) (hb : Bytes b) : Bytes (a ++ b) := by
+  intro ch hch
+  rcases List.mem_append.1 hch with h | h
+  · exact ha ch h
+  · exact hb ch h
+
 end TrackerTheorems.Common

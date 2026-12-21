@@ -145,12 +145,6 @@ theorem output_word : Word '\n' 1 ' ' 0 "12497500" output := by
   simp only [List.getElem?_cons_zero, Option.some.injEq]
   decide
 
-theorem bytes_append {a b : List Char} (ha : Bytes a) (hb : Bytes b) : Bytes (a ++ b) := by
-  intro ch hch
-  rcases List.mem_append.1 hch with h | h
-  · exact ha ch h
-  · exact hb ch h
-
 theorem bytes_char {c : Char} (h : c.toNat < 256) : Bytes [c] := by
   intro ch hc; simp only [List.mem_singleton] at hc; subst hc; exact h
 
@@ -162,9 +156,9 @@ theorem output_bytes : Bytes output := by
     | zero => intro ch h; simp [pieces] at h
     | succ k ih =>
       rw [pieces_succ]
-      exact bytes_append ih (bytes_append (decimal_bytes _) (bytes_char (by split <;> decide)))
-  exact bytes_append (hp 10)
-    (bytes_append (bytes_append (bytes_append (decimal_bytes _) (bytes_char (by decide))) (decimal_bytes _))
+      exact Bytes.append ih (Bytes.append (decimal_bytes _) (bytes_char (by split <;> decide)))
+  exact Bytes.append (hp 10)
+    (Bytes.append (Bytes.append (Bytes.append (decimal_bytes _) (bytes_char (by decide))) (decimal_bytes _))
       (bytes_char (by decide)))
 
 end TrackerTheorems.Heapsort
