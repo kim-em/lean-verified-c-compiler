@@ -50,27 +50,33 @@ open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 Verifi
 
 section Runs
 
-variable {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap}
+variable {I : Open.Image} {R : List (Nat × Nat)} {ctl : List Open.Ctl} {h : Open.Heap}
 
-/-- The open process takes a quiet step from the running state `s`, and
-every step is quiet and leads to the permitted fault or to a running
-state with the same boundary satisfying `P`. -/
-def OSteps (I : Open.Image) (ctl : List Open.Ctl) (h : Open.Heap) (P : MachineState → Prop)
-    (s : MachineState) : Prop :=
-  (∀ l t', Open.Step I (.run s ctl h) l t' → Quiet l ∧ (t' = .fault ∨ ∃ s', t' = .run s' ctl h)) ∧
+/-- The open process takes a step from the running state `s`, and every
+step is quiet in the ranges `R` and leads to the permitted fault or to a
+running state with the same boundary satisfying `P`. -/
+def OStepsIn (I : Open.Image) (R : List (Nat × Nat)) (ctl : List Open.Ctl) (h : Open.Heap)
+    (P : MachineState → Prop) (s : MachineState) : Prop :=
+  (∀ l t', Open.Step I (.run s ctl h) l t' → QuietIn R l ∧ (t' = .fault ∨ ∃ s', t' = .run s' ctl h)) ∧
   (∀ l s', Open.Step I (.run s ctl h) l (.run s' ctl h) → P s') ∧
   (∃ l t', Open.Step I (.run s ctl h) l t')
 
-/-- One instruction of the open process, as `OReach.instr`, with its step
-explicit. -/
-theorem OSteps.instr {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {s : MachineState} {F : Fault → Prop}
+/-- The open process takes a quiet step from the running state `s`
+(`OStepsIn` in no range). -/
+abbrev OSteps (I : Open.Image) (ctl : List Open.Ctl) (h : Open.Heap) (P : MachineState → Prop)
+    (s : MachineState) : Prop :=
+  OStepsIn I [] ctl h P s
+
+/-- One instruction of the open process, as `OReachIn.instrA`, with its
+step explicit. -/
+theorem OStepsIn.instrA {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {s : MachineState} {F : Fault → Prop}
     (hG : ExeGood I.base) (hk : OInstrAt I ctl k i) (hpc : s.pc = I.base.exe.addrOf k)
     (hF : ∀ f, F f → GuardFault I.base s.data.dmem f ∧ StackInstr i)
     (hw : letI := I.base.exe.labels; letI := I.base.exe.resolver
-      WpF I.base s.data.dmem F P
+      WpA I.base s.data.dmem (SpanAvoid R) F P
         (Directive.interp (.instr i) s.data ⟨s.pc, I.base.exe.addrOf (k + 1)⟩
           (fun d => .done ⟨d, I.base.exe.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
-    OSteps I ctl h P s := by
+    OStepsIn I R ctl h P s := by
   obtain ⟨c, hc, hi, hz, -⟩ := hk.at_.at_
   have hstep : Executable.step I.base.exe s .done = (letI := I.base.exe.labels; letI := I.base.exe.resolver
       Directive.interp (.instr i) s.data ⟨s.pc, I.base.exe.addrOf (k + 1)⟩
@@ -81,13 +87,13 @@ theorem OSteps.instr {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {s
   have hnr : ¬ Open.InnerRet ctl s.pc := hpc ▸ hk.notRet
   have hst (hs : StackInstr i) : StackAccessAt I.base s.pc := hpc ▸ stackAccess_at hG hk.at_ hs
   refine ⟨fun l t' ht => ?_, fun l s' ht => ?_, ?_⟩
-  · obtain ⟨hl, h'⟩ := open_steps_all hours hnr hw l t' ht
+  · obtain ⟨hl, h'⟩ := open_steps_allA hours hnr hw l t' ht
     refine ⟨hl, ?_⟩
     rcases h' with h' | ⟨f, hf, hn, rfl⟩ | ⟨s', h1, _⟩
     · exact Or.inl h'
     · exact absurd ⟨(hF f hf).1, (hst (hF f hf).2).fault _ _⟩ hn
     · exact Or.inr ⟨s', h1⟩
-  · obtain ⟨-, h'⟩ := open_steps_all (h := h) hours hnr hw l _ ht
+  · obtain ⟨-, h'⟩ := open_steps_allA (h := h) hours hnr hw l _ ht
     rcases h' with h' | ⟨_, _, _, h'⟩ | ⟨s'', h1, h2⟩
     · cases h'
     · cases h'
@@ -95,12 +101,24 @@ theorem OSteps.instr {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {s
   · obtain ⟨o, ho⟩ := Out.exists (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done)
     obtain ⟨accs, ho⟩ := ho.outA
     have hsz : Fetch I.base s.pc := hpc ▸ fetch_at hG hk.at_
-    have := WpF.out hw ho.out
+    have := WpF.out hw.1 ho.out
     match o, this with
     | .next s', _ => exact ⟨_, _, .exec hours hnr hsz ho⟩
     | .fault f, h' =>
       exact ⟨_, _, .guard hours hnr hsz ho (hF f (h'.2.1 f rfl)).1 ((hst (hF f (h'.2.1 f rfl)).2).fault _ _)⟩
     | .unimplemented m, h' => exact absurd rfl (h'.2.2 m)
+
+/-- One instruction of the open process, as `OReach.instr`, with its step
+explicit. -/
+theorem OSteps.instr {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {s : MachineState} {F : Fault → Prop}
+    (hG : ExeGood I.base) (hk : OInstrAt I ctl k i) (hpc : s.pc = I.base.exe.addrOf k)
+    (hF : ∀ f, F f → GuardFault I.base s.data.dmem f ∧ StackInstr i)
+    (hw : letI := I.base.exe.labels; letI := I.base.exe.resolver
+      WpF I.base s.data.dmem F P
+        (Directive.interp (.instr i) s.data ⟨s.pc, I.base.exe.addrOf (k + 1)⟩
+          (fun d => .done ⟨d, I.base.exe.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩))) :
+    OSteps I ctl h P s :=
+  OStepsIn.instrA hG hk hpc hF (WpA.of_wpF spanAvoid_nil hw)
 
 section Ev
 
@@ -109,9 +127,10 @@ variable {σ : Type} {EM : Abi.X64Event → List C.Event → Prop} {S : LTS σ C
 
 /-- An explicit first step, then a run whose end states complete the
 source step: the `Ev` of the start state. -/
-theorem ev_of_osteps (hq : ∀ {l}, Quiet l → LblBy EM l []) {Q : MachineState → Prop} {n : Nat} {t : MachineState}
+theorem ev_of_osteps (hq : ∀ {l}, QuietIn R l → LblBy EM l []) {Q : MachineState → Prop} {n : Nat}
+    {t : MachineState}
     (hQ : ∀ t, Q t → ∃ s', Plus S s₀ [] s' ∧ M (.run t ctl h) s')
-    (hs : OSteps I ctl h (OReach I ctl h Q n) t) : Ev EM (Open.lts I) S M s₀ (n + 1) (.run t ctl h) := by
+    (hs : OStepsIn I R ctl h (OReachIn I R ctl h Q n) t) : Ev EM (Open.lts I) S M s₀ (n + 1) (.run t ctl h) := by
   refine ⟨fun hf => by simp [Open.lts] at hf, fun _ => .inl ?_, fun l t' hst => ?_⟩
   · obtain ⟨l, t', ht'⟩ := hs.2.2; exact ⟨l, t', ht'⟩
   · obtain ⟨hl, ht'⟩ := hs.1 l t' hst
@@ -124,9 +143,13 @@ theorem ev_of_osteps (hq : ∀ {l}, Quiet l → LblBy EM l []) {Q : MachineState
 
 end Ev
 
+theorem OStepsIn.oreach {Q : MachineState → Prop} {n : Nat} {s : MachineState}
+    (hs : OStepsIn I R ctl h (OReachIn I R ctl h Q n) s) : OReachIn I R ctl h Q (n + 1) s :=
+  .step hs.1 hs.2.1 hs.2.2
+
 theorem OSteps.oreach {Q : MachineState → Prop} {n : Nat} {s : MachineState}
     (hs : OSteps I ctl h (OReach I ctl h Q n) s) : OReach I ctl h Q (n + 1) s :=
-  .step hs.1 hs.2.1 hs.2.2
+  OStepsIn.oreach hs
 
 /-- The jump `c` at index `k`, an instruction, of runnable placed code. -/
 theorem jump_at (hG : ExeGood I.base) {j : Nat} {pre : List (Kraken.Sized Directive)} {c : Kraken.Sized Directive}
@@ -455,7 +478,7 @@ theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineS
     (fun d hd => ⟨d, hd, rfl⟩)
   rw [← hXdef] at hX
   rw [hX] at hw
-  refine Or.inr (ev_of_seqJump (fun h => ECtx.quiet hP.quietVol h) hP.good c0 hi0 rest ⟨jmpR .r11, dirSize (jmpR .r11)⟩ rfl j s hplj hrunj
+  refine Or.inr (ev_of_seqJump (fun h => ECtx.quietNil hP.quietVol h) hP.good c0 hi0 rest ⟨jmpR .r11, dirSize (jmpR .r11)⟩ rfl j s hplj hrunj
     (by rw [hpc]; rfl) hw ?_)
   rintro t ⟨d, hd, rfl⟩
   refine ⟨_, hstep, ?_⟩
@@ -608,7 +631,7 @@ theorem simAt_trap_body {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
   cases hst with
   | exec _ _ _ ho => cases hout _ ho.out
   | guard _ _ _ ho hg => cases hout _ ho.out; simp [GuardFault] at hg
-  | trap => exact .inl ⟨[], _, ECtx.quiet hP.quietVol (memLabel_quiet ..), hsrc, trivial⟩
+  | trap => exact .inl ⟨[], _, ECtx.quietNil hP.quietVol (memLabel_quiet ..), hsrc, trivial⟩
   | hwFault _ _ _ ho _ hne => cases hout _ ho.out; exact absurd rfl hne
   | unimpl _ _ _ ho => cases hout _ ho.out
   | callOut h1 => exact absurd hours h1

@@ -66,11 +66,12 @@ theorem gotosIn_of_ok {B : Lc.Stmt} {S : List SlotId} {N : Nat} (hl : ∀ l ∈ 
     · cases h
 
 theorem funcPre_of_check {f : Lc.Func} (h : f.check = true) : Linearise.FuncPre f := by
+  have h' := h
   simp only [Lc.Func.check, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, hids⟩, -⟩, hnd⟩, hbound⟩, hsig⟩, hck⟩, hln⟩, hlt⟩, hall⟩, hgo⟩ := h
   refine ⟨hids, fun p hp => hbound _ (by simp; exact .inl ⟨p.2, hp⟩), ?_, hsig,
     scopesIn_of_binders _ (Lc.Stmt.isStatic_of_check _ hck) fun x hx => hbound _ (by simp [hx]), hln, hlt, fun l hl => hall l (List.mem_range.2 hl),
-    gotosIn_of_ok hlt (fun x hx => hbound _ (by simp [hx])) hgo⟩
+    gotosIn_of_ok hlt (fun x hx => hbound _ (by simp [hx])) hgo, Lc.Func.dyns_of_check h'⟩
   exact (List.nodup_append.mp hnd).1
 
 /-- **`Lc.Ok q → Linearise.Pre q`.** -/
