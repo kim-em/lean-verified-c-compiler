@@ -117,8 +117,8 @@ inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
   value of it (`Red.floatConst`). -/
   | floatConst {n ty cat loc fk f v} : ty.ty = .float fk → fltFmt L.target fk = some f → fltConst f n = some v →
       GE L a (.mk (.floatConst n) ty cat loc)
-  | sizeofType {t v ty cat loc} : GE L a (.mk (.sizeofType t v) ty cat loc)
-  | alignofType {t v ty cat loc} : GE L a (.mk (.alignofType t v) ty cat loc)
+  | sizeofType {t v e ty cat loc} : GE L a (.mk (.sizeofType t v e) ty cat loc)
+  | alignofType {t v e ty cat loc} : GE L a (.mk (.alignofType t v e) ty cat loc)
   | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ es, GE L a e) →
       (∀ e ∈ seqRest n, GE L a e) → GE L a (.mk n ty cat loc)
 

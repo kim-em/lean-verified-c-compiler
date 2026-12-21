@@ -4,6 +4,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Iface.Lower
 import VerifiedCC.Proof.Emit.EmitChecks
+import VerifiedCC.Proof.Lower.SliceRefs
+import VerifiedCC.C.ObjDefs
 
 /-!
 # The interface against the selected units (`IfaceMx`)
@@ -160,15 +162,24 @@ theorem funDefs_inv {x : Nat × FunctionDecl × FunctionBody} {s : C.Sym} (h : x
   obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.1 he
   exact ⟨hm, hb⟩
 
-theorem objDefs_iff {x : Nat × GlobalVar} {s : C.Sym} :
-    x ∈ (srcL ps).objDefs s ↔ x ∈ (srcL ps).objDecls s ∧ x.2.status ≠ .declaration := by
-  obtain ⟨u, g⟩ := x
-  unfold C.Linked.objDefs
-  rw [List.mem_filter]
-  apply and_congr_right
-  intro _
-  dsimp only
-  cases g.status <;> decide
+theorem objDefs_mem {x : Nat × GlobalVar} {s : C.Sym} (h : x ∈ (srcL ps).objDefs s) :
+    x ∈ (srcL ps).objDecls s ∧ x.2.status ≠ .declaration :=
+  C.Linked.mem_objDefs h
+
+/-- An object a lowered unit defines is not a common symbol (the intake
+refuses one, `slice_noCommon`). -/
+theorem noCommon_of_lower {p : Ast.Program} {q : Lc.Unit} (h : lower p = .ok q) {g : GlobalVar}
+    (hg : g ∈ p.globals.toList) (hd : g.status ≠ .declaration) : g.common = false := by
+  obtain ⟨hs, -, -⟩ := lower_ok h
+  unfold sourceRejections at hs
+  rw [Proof.Lower.SliceCheck.isEmpty_append, Proof.Lower.SliceCheck.isEmpty_append] at hs
+  exact Proof.Lower.SliceRefs.slice_noCommon hs.1.1 hg hd
+
+/-- A definition that is not common (`GlobalVar.common`; a lowered unit has
+none, `noCommon_of_lower`) is one `objDefs` keeps. -/
+theorem objDefs_of {x : Nat × GlobalVar} {s : C.Sym} (hd : x ∈ (srcL ps).objDecls s)
+    (hs : x.2.status ≠ .declaration) (hc : x.2.common = false) : x ∈ (srcL ps).objDefs s :=
+  C.Linked.mem_objDefs_of hd hs hc
 
 end
 
@@ -321,7 +332,7 @@ theorem declExt_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     cases hxb
   rw [hfdn, List.length_nil, Nat.add_zero] at hone
   obtain ⟨y, hy⟩ := List.exists_mem_of_length_pos (by omega : 0 < ((srcL ps).objDefs ⟨some u, f.symbol⟩).length)
-  have hy' := (objDefs_iff.1 hy).1
+  have hy' := (objDefs_mem hy).1
   rcases hwf.oneKind _ hs with h | h
   · rw [h] at hy'; cases hy'
   · have := mem_funDecls hP hf
@@ -349,7 +360,7 @@ theorem objDecl_of (hl : ps.mapM lower = .ok lcs) :
   have hnd : (srcL ps).objDefs ⟨none, g.symbol⟩ = [] := by
     apply List.eq_nil_iff_forall_not_mem.2
     intro x hx
-    obtain ⟨hx, hst⟩ := objDefs_iff.1 hx
+    obtain ⟨hx, hst⟩ := objDefs_mem hx
     obtain ⟨u', g'⟩ := x
     obtain ⟨P', hP', hg', hs'⟩ := objDecls_inv hx
     obtain ⟨hlk', hn'⟩ := symOf_none hs'
@@ -397,7 +408,7 @@ theorem objLocalDef_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     · rw [h] at hgd; cases hgd
     · rw [h] at hfd; cases hfd
   obtain ⟨⟨u', g'⟩, hx⟩ := List.exists_mem_of_ne_nil _ hod
-  obtain ⟨hx, hst'⟩ := objDefs_iff.1 hx
+  obtain ⟨hx, hst'⟩ := objDefs_mem hx
   obtain ⟨P', hP', hg', hs'⟩ := objDecls_inv hx
   obtain ⟨hlk', hu', hn'⟩ := symOf_some hs'
   rw [hu', hP] at hP'
@@ -461,7 +472,8 @@ theorem alignDiv_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
   have h1 := mem_objDecls hP hg
   have h2 := mem_objDecls hP' hg'
   rw [← hsym] at h2
-  have hdef : (u', g') ∈ (srcL ps).objDefs (C.symOf u g.symbol g.linkage) := objDefs_iff.2 ⟨h2, hini'.1 hi⟩
+  have hdef : (u', g') ∈ (srcL ps).objDefs (C.symOf u g.symbol g.linkage) :=
+    objDefs_of h2 (hini'.1 hi) (noCommon_of_lower hlow' hg' (hini'.1 hi))
   have hd : g.align ∣ g'.align := hwf.alignDef _ hs _ hdef _ h1
   rw [hal, hal']
   rw [hal'] at hpos
