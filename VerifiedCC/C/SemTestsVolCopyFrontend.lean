@@ -25,9 +25,11 @@ void f(void) {
 and check, from the elaborated calls, what the rule judges them by: the
 destination operand designates `v` and `d` (`addrObj`, through the
 conversion to `void *`), `namedObj` finds `v` declared `volatile` and
-`d` not, and the masks their blocks get from their declarations
-(`AllocLocals`, `volRanges`) are `[(0, 4)]` and `[]`, so the first copy
-touches a volatile byte (`VolHit`) and the second, the control, none.
+`d` not, and the blocks their declarations give them (`AllocLocals`:
+of the declared type `Linked.declTy` of each) have, in their 4 bytes,
+volatile bits for `v` and none for `d` (`Block.VolBits`, checked by
+`Block.volAtB` and `Block.noVolBitsB`), so the first copy touches a
+volatile bit and the second, the control, none.
 `copy_v_wrong` and `copy_d_steps` step the elaborated calls themselves
 (`elab_calls`): the first goes wrong (`RedUB.volCopy`, by the
 designation alone), the second copies (`Red.memcpy`) and is not
@@ -36,8 +38,9 @@ undefined (`copy_d_not_ub`).
 and `copy_ptr_plain` do the same through pointer locals, stepped from the
 assignments through the loads (`p = (int
 *)&v; __builtin_memcpy(p, &s, 4);`, and `q = &d` as the control): the
-operand designates nothing, so the mask the allocation recorded judges
-the copy, which goes wrong to `v` and touches nothing of `d`.
+operand designates nothing, so the volatile bits of the block, from its
+declared type, judge the copy, which goes wrong to `v` and touches
+nothing of `d`.
 The intake refuses the first call (`tests/intake/reject/memcpy-volatile-dst.c`:
 the slice keeps volatile objects out). The checks run in the
 interpreter when the file is elaborated (`run_tac`).
@@ -69,10 +72,21 @@ def memcpyDsts (ss : Array Stmt) : List Ast.Expr :=
     | .expr (.mk (.conv .toVoid (.mk (.builtin .memcpy args _ _) _ _ _) _ _) _ _ _) => args.toList[0]?
     | _ => none
 
+/-- Whether a 4-byte copy at offset 0 meets a volatile bit of a block
+of declared type `L.declTy 0 t`: `some true` when a check finds a
+volatile bit (`Block.volAtB`), `some false` when one finds none
+(`Block.noVolBitsB`), `none` when neither decides. -/
+def hits (L : Linked) (t : QualType) : Option Bool :=
+  let blk : VerifiedCC.C.Block :=
+    { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
+      born := 0, died := none, kind := .object true, owner := .unit, ty := L.declTy 0 t }
+  if (List.range 4).any (blk.volAtB · 0) then some true
+  else if blk.noVolBitsB 0 4 (fun _ => 255) then some false else none
+
 /-- For each copy: the name its destination designates, whether that
 object is declared `volatile`, and whether a 4-byte copy at offset 0
-meets a volatile byte of the mask its declaration gives its block. -/
-def judge : Except String (List (String × Bool × Bool)) := do
+meets a volatile bit of the block its declaration gives it (`hits`). -/
+def judge : Except String (List (String × Bool × Option Bool)) := do
   let p ← match parse src with
     | .ok p => pure p
     | .error ids => throw s!"rejected: {ids}"
@@ -91,16 +105,16 @@ def judge : Except String (List (String × Bool × Bool)) := do
     | some o@(.mk (.var (.local x)) _ _ _) =>
       match namedObj X o, X.act.localVar x with
       | some (_, v, _, _), some lv =>
-        pure (x, v, decide (VolHit (volRanges T p.composites 4 lv.type) 0 4))
+        pure (x, v, hits L lv.type)
       | _, _ => throw s!"'{x}' is not named"
     | _ => throw "the destination designates no local"
 
 /-- **The copy to `v` is judged against `v`, volatile, and meets its
-volatile bytes; the copy to `d`, against `d`, meets none.** -/
+volatile bits; the copy to `d`, against `d`, meets none.** -/
 theorem frontend_memcpy_volatile_dst : True := by
   run_tac do
     match judge with
-    | .ok r => unless r == [("v", true, true), ("d", false, false)] do throwError m!"got {r}"
+    | .ok r => unless r == [("v", true, some true), ("d", false, some false)] do throwError m!"got {r}"
     | .error e => throwError m!"{e}"
   trivial
 
@@ -110,7 +124,7 @@ The two calls as the frontend elaborates them, written out
 (`elab_calls` checks that the elaboration gives exactly these, and the
 declarations of `v`, `d` and `s`), with their operands evaluated: the
 destination to block 1 and `&s` to block 0 of `SemTestsMemcpy.mcMem`,
-whose block 1 has no volatile byte, so that only the designation judges
+whose block 1 has no volatile bit, so that only the designation judges
 the copy to `v`. That copy goes wrong (`RedUB.volCopy`: `(void *)&v`
 designates `v`, declared `volatile`); the copy to `d` takes its step
 (`Red.memcpy`). -/
@@ -267,9 +281,9 @@ def readsLocal : Ast.Expr → Option String
 /-- For each copy of `srcP`: whether its destination designates no
 object (`addrObj`), the pointer local it reads, the local that pointer
 was assigned the address of, and whether a 4-byte copy at offset 0 meets
-a volatile byte of the mask that local's declaration gives its block
-(`AllocLocals`, `volRanges`). -/
-def judgePtr : Except String (List (Bool × String × String × Bool)) := do
+a volatile bit of the block that local's declaration gives it
+(`AllocLocals`, `hits`). -/
+def judgePtr : Except String (List (Bool × String × String × Option Bool)) := do
   let p ← match parse srcP with
     | .ok p => pure p
     | .error ids => throw s!"rejected: {ids}"
@@ -291,28 +305,27 @@ def judgePtr : Except String (List (Bool × String × String × Bool)) := do
     match addrObj r with
     | some (.mk (.var (.local y)) _ _ _) =>
       match X.act.localVar y with
-      | some lv => pure ((addrObj e).isNone, x, y, decide (VolHit (volRanges T p.composites 4 lv.type) 0 4))
+      | some lv => pure ((addrObj e).isNone, x, y, hits X.L lv.type)
       | none => throw s!"'{y}' is not a local"
     | _ => throw s!"'{x}' is assigned no local's address"
 
 /-- **Through a pointer local, only the bytes judge the copy**:
 `p = (int *)&v; __builtin_memcpy(p, &s, 4);` copies to `v`, but the
 operand `p` designates nothing (`addrObj`), so the copy is judged by the
-mask `v`'s declaration gives its block, which it meets; the control
-through `q = &d` meets none of `d`'s. -/
+volatile bits `v`'s declaration gives its block, which it meets; the
+control through `q = &d` meets none of `d`'s. -/
 theorem frontend_memcpy_ptr_local : True := by
   run_tac do
     match judgePtr with
-    | .ok r => unless r == [(true, "p", "v", true), (true, "q", "d", false)] do throwError m!"got {r}"
+    | .ok r => unless r == [(true, "p", "v", some true), (true, "q", "d", some false)] do throwError m!"got {r}"
     | .error e => throwError m!"{e}"
   trivial
 
 /-- A live local of `size` bytes, alignment `align` and declared type
-`ty`, with the volatile bytes `vol`, holding `bytes`. -/
-def locBlk (size align : Nat) (ty : QualType) (vol : List (Nat × Nat) := []) (bytes : Nat → AByte := fun _ => .int 0) :
-    Block :=
+`ty` (so its volatile bits are `ty`'s), holding `bytes`. -/
+def locBlk (size align : Nat) (ty : QualType) (bytes : Nat → AByte := fun _ => .int 0) : Block :=
   { size, align, contents := bytes, alive := true, addr := none, exposed := false, born := 0, died := none,
-    kind := .object true, volatile := vol, owner := .unit, ty := SemTests.fixTy ty }
+    kind := .object true, owner := .unit, ty := SemTests.fixTy ty }
 
 def intPT : QualType := ptrTo intT
 
@@ -320,14 +333,13 @@ def intPT : QualType := ptrTo intT
 def ptrBlk : Block := locBlk 8 8 intPT
 
 /-- `s` (block 0), `v` (block 1), `d` (block 2), `p` (block 3) and `q`
-(block 4), each of its declaration's size and type, `v` and `d` with
-the masks their declarations give their blocks (`AllocLocals`:
-`volRanges` of the declared type; `allocLocals_volatile`). -/
+(block 4), each of its declaration's size and declared type (as
+`AllocLocals` gives them), so `v`'s bits volatile and `d`'s not. -/
 def memP : Mem :=
   { blocks := fun b =>
       if b = 0 then some (locBlk 4 4 intT)
-      else if b = 1 then some (locBlk 4 4 vintT (volRanges T #[] 4 vintT))
-      else if b = 2 then some (locBlk 4 4 intT (volRanges T #[] 4 intT))
+      else if b = 1 then some (locBlk 4 4 vintT)
+      else if b = 2 then some (locBlk 4 4 intT)
       else if b = 3 ∨ b = 4 then some ptrBlk
       else none,
     next := 5, clock := 5, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -386,28 +398,27 @@ def copyP (dst : Ast.Expr) (b : Nat) : RExpr :=
 /-- **The copy through `p` then goes wrong**: whatever its operand, when
 it designates nothing (as `frontend_memcpy_ptr_local` finds of `p`), the
 copy to the block `p` was read as pointing to (`load_ptrs`) meets the
-volatile bytes `v`'s allocation recorded (`RedUB.volCopy`, by the
-bytes). -/
+volatile bits of `v`'s declared type (`RedUB.volCopy`, by the bits). -/
 theorem copy_ptr_wrong (dst : Ast.Expr) (h : addrObj dst = none) (E : EnvSpec) (log : List Event) (c : ExprCont)
     (k : Cont) (stk : List Frame) : Step ctxF.L E log (.expr (copyP dst 1) c k actF stk memPb) none .wrong :=
   .exprUBSome (r' := .hole []) (e' := .hole []) .here
     (.volCopy (q := .blk 1 0) (by decide) (.inl ⟨rfl, rfl⟩)
       (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl
       (by
-        show VolTouch _ ((some dst).bind addrObj) _ _ _
+        show VolTouch _ ((some dst).bind addrObj) _ _ _ _
         rw [Option.bind_some, h]
-        exact (show VolHit (volRanges T #[] 4 vintT) 0 4 by decide)))
+        exact Block.volBits_255 0 (by decide) (by decide) (by decide +kernel)))
 
 /-- **The control through `q` completes**: the copy to `d`'s block takes
-its step (`Red.memcpy`), and touches no volatile byte. -/
+its step (`Red.memcpy`), and touches no volatile bit. -/
 theorem copy_ptr_plain (dst : Ast.Expr) (h : addrObj dst = none) :
     (∃ r' m', Red ctxF (copyP dst 2) memPb r' m') ∧
-    ∀ blk, memPb.blocks 2 = some blk → ¬ VolTouch ctxF ((some dst).bind addrObj) blk 0 4 := by
+    ∀ blk, memPb.blocks 2 = some blk → ¬ VolTouch ctxF ((some dst).bind addrObj) blk 0 4 (fun _ => 255) := by
   refine ⟨⟨_, _, .memcpy SemTestsMemcpy.noConflict_nil3 (by decide)
     (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
     (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))⟩, fun blk hb => ?_⟩
   rw [Option.bind_some, h]
   simp only [memPb, memPa, memP, Mem.update, Mem.commit] at hb; cases hb
-  exact (show ¬ VolHit (volRanges T #[] 4 intT) 0 4 by decide)
+  exact Block.not_volBits_of_volFree (by decide +kernel) _ _ _
 
 end VerifiedCC.C.SemTestsVolCopyFrontend

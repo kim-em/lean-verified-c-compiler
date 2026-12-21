@@ -192,8 +192,8 @@ theorem keeps_grid (m₀ m : Mem) (h : Grid m) (hc : m.constraints = []) : m₀.
     show 4096 * (b + 1) + blk.size ≤ Mem.addrBound
     exact Nat.le_trans (Nat.add_le_add (Nat.mul_le_mul_left 4096 (Nat.succ_le_of_lt h1)) h2) (by decide)⟩
 
-theorem grid_alloc (m : Mem) (n al : Nat) {ty : DeclTy} (v : List (Nat × Nat)) (k : BlockKind) (h : Grid m) (hn : m.next < 1000)
-    (hs : n ≤ 4096) (ha : 4096 % al = 0) : Grid (m.alloc n al ty v k .unit false).1 := by
+theorem grid_alloc (m : Mem) (n al : Nat) {ty : DeclTy} (k : BlockKind) (h : Grid m) (hn : m.next < 1000)
+    (hs : n ≤ 4096) (ha : 4096 % al = 0) : Grid (m.alloc n al ty k .unit false).1 := by
   intro b blk hb
   simp only [Mem.alloc, Mem.update] at hb
   by_cases hb' : b = m.next
@@ -227,11 +227,11 @@ theorem boot_argv (E : EnvSpec) :
     ∃ a m₂, CStep (LAV) E (.start m₀ args2) none (.run (.stmt (avBody).body (.endBlock [4, 5] .stop) a [] m₂) []) ∧
       a.locals "argc" = some 4 ∧ a.locals "argv" = some 5 ∧
       m₂.Load (.int 4 true) 4 (.blk 4 0) 4 0 m₂ (.int 2) ∧ m₂.Load .ptr 8 (.blk 5 0) 5 0 m₂ (.ptr (.blk 3 0)) := by
-  have g1 : Grid (mA.alloc 4 4 (LAV.declTy 0 pArgc.var.type) [] (.object true) .unit false).1 := grid_alloc _ _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
+  have g1 : Grid (mA.alloc 4 4 (LAV.declTy 0 pArgc.var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
   refine ⟨_, _, .boot args2_mem (startupOK_LAV _ _) argv_main_booted
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
-      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
+      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
           (by decide) (by decide) (by decide)) rfl⟩
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
     rfl, rfl, load_int rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4)) (by decide)
@@ -270,11 +270,11 @@ theorem vol_main_def : MainDef (LAV #[pArgc volIntTy, pArgv]) m₀ 0 (avMain #[p
 theorem vol_argc_booted (E : EnvSpec) :
     ∃ a m₂, CStep (LAV #[pArgc volIntTy, pArgv]) E (.start m₀ args2) none
       (.run (.stmt (volEntry (avBody #[pArgc volIntTy, pArgv])) (.endBlock [4, 5] .stop) a [] m₂) []) := by
-  have g1 : Grid (mA.alloc 4 4 ((LAV #[pArgc volIntTy, pArgv]).declTy 0 (pArgc volIntTy).var.type) [(0, 4)] (.object true) .unit false).1 := grid_alloc _ _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
+  have g1 : Grid (mA.alloc 4 4 ((LAV #[pArgc volIntTy, pArgv]).declTy 0 (pArgc volIntTy).var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
   exact ⟨_, _, .boot args2_mem (startupOK_LAV _ _) vol_main_def
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
-      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
+      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
           (by decide) (by decide) (by decide)) rfl⟩
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil))⟩
 
@@ -317,7 +317,7 @@ theorem startup_mem : InitMem (LAV) m₀ := by
   · intro b s h
     rw [hs] at h
     rcases b with _ | b
-    · cases h; exact ⟨_, rfl, .fnUnit rfl rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    · cases h; exact ⟨_, rfl, .fnUnit rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     · simp at h
   · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | b <;> simp [m₀] at h1 h2
   · intro b h; rcases b with _ | b <;> simp [m₀] at h ⊢
@@ -345,12 +345,12 @@ theorem boot_no_args (E : EnvSpec) :
       m₂.Load (.int 4 true) 4 (.blk 2 0) 2 0 m₂ (.int 0) ∧ m₂.Load .ptr 8 (.blk 3 0) 3 0 m₂ (.ptr (.blk 1 0)) ∧
       m₂.Load .ptr 8 (.blk 1 0) 1 0 m₂ (.ptr (.addr 0)) := by
   have hm : ArgsMem m₀ [] mZ 1 := .mk .nil ⟨_, consistent_grid _ mZ_grid rfl⟩ (keeps_grid _ _ mZ_grid rfl)
-  have g1 : Grid (mZ.alloc 4 4 (LAV.declTy 0 pArgc.var.type) [] (.object true) .unit false).1 := grid_alloc _ _ _ _ _ mZ_grid (by decide) (by decide) (by decide)
+  have g1 : Grid (mZ.alloc 4 4 (LAV.declTy 0 pArgc.var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ mZ_grid (by decide) (by decide) (by decide)
   refine ⟨⟨LAV_wf, m₀, [], startup_mem, by unfold ProgArgs.OK; decide, ⟨_, _, hm⟩, rfl⟩, _, _,
     .boot hm (startupOK_LAV _ _) argv_main_booted
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
-      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
+      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
           (by decide) (by decide) (by decide)) rfl⟩
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
     load_int rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4)) (by decide)
@@ -411,8 +411,8 @@ alignment 0 (see `Block.Fits`). -/
 def pArgc0 : Param := ⟨{ name := "argc", type := intTy, align := 0, loc := default }, intTy, false, none⟩
 
 /-- See `Block.Fits`. -/
-theorem align_zero_unplaceable (m : Mem) (n : Nat) {ty : DeclTy} (vr : List (Nat × Nat)) (k : BlockKind) :
-    ¬ ∃ pl, Mem.Consistent (m.alloc n 0 ty vr k .unit false).1 pl := by
+theorem align_zero_unplaceable (m : Mem) (n : Nat) {ty : DeclTy} (k : BlockKind) :
+    ¬ ∃ pl, Mem.Consistent (m.alloc n 0 ty k .unit false).1 pl := by
   rintro ⟨pl, hc⟩
   have := (hc.1 m.next _ (by simp only [Mem.alloc, Mem.update, ↓reduceIte]; rfl)).2.2.1.1
   exact absurd this (by simp)
@@ -424,8 +424,8 @@ theorem params_unfit_ub (E : EnvSpec) : CStep (LAV #[pArgc0, pArgv]) E (.start m
   refine .bootParamsUB args2_mem (startupOK_LAV _ _) hd ?_
   rintro ⟨a, m₂, bs, h⟩
   cases h with
-  | cons _ _ hpl => exact align_zero_unplaceable _ _ _ _ hpl
-  | consFlt _ _ hpl => exact align_zero_unplaceable _ _ _ _ hpl
+  | cons _ _ hpl => exact align_zero_unplaceable _ _ _ hpl
+  | consFlt _ _ hpl => exact align_zero_unplaceable _ _ _ hpl
 
 /-! ### Reads -/
 
@@ -481,11 +481,11 @@ theorem argv_str_survives (E : EnvSpec) :
         (.run (.stmt (avBody).body (.endBlock [4, 5] .stop) a [] m₂) []) ∧
       m₂.Store (.int 1 true) 1 (.blk 2 0) (.int 0x7a) 2 0 m₃ ∧
       (m₃.freeAll [4, 5]).Load (.int 1 true) 1 (.blk 2 0) 2 0 m₄ (.int 0x7a) := by
-  have g1 : Grid (mA.alloc 4 4 (LAV.declTy 0 pArgc.var.type) [] (.object true) .unit false).1 := grid_alloc _ _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
+  have g1 : Grid (mA.alloc 4 4 (LAV.declTy 0 pArgc.var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
   refine ⟨_, _, _, _, .boot args2_mem (startupOK_LAV _ _) argv_main_booted
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
-      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
+      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
           (by decide) (by decide) (by decide)) rfl⟩
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
     (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl),
@@ -635,10 +635,11 @@ theorem long_argc_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : Func
   obtain ⟨rfl, -⟩ := h
   cases hc
 
-/-- **`main`'s argument blocks have no volatile bytes**: `Mem.allocArg`,
-which makes `argv` and each of its strings (`ArgsMem`), gives none. -/
+/-- **`main`'s argument blocks have no volatile bits**: `Mem.allocArg`,
+which makes `argv` and each of its strings (`ArgsMem`), gives them no
+declared type, so no bit is volatile. -/
 theorem allocArg_not_volatile (m : Mem) (size align : Nat) (contents : Nat → AByte) (a : Nat) :
-    ((m.allocArg size align contents a).1.blocks (m.allocArg size align contents a).2).map (·.volatile) = some [] := by
+    ((m.allocArg size align contents a).1.blocks (m.allocArg size align contents a).2).map (·.ty) = some .untyped := by
   simp [Mem.allocArg, Mem.update]
 
 end VerifiedCC.C.SemTestsMainArgv

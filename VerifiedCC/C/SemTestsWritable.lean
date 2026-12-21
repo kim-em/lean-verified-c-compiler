@@ -381,7 +381,7 @@ def callGc : ExprNode := .call (ex (.var (.global "g"))) #[ex (.intConst 1)] gcT
 
 /-- The memory once `p` is bound. -/
 def mGc1 : Mem :=
-  (mGc.alloc 4 4 (LGc.declTy 0 cIntTy) [] (.object true) .unit false).1.update 5
+  (mGc.alloc 4 4 (LGc.declTy 0 cIntTy) (.object true) .unit false).1.update 5
     (Mem.setBytes (SemTestsR1.parBlk 1 (LGc.declTy 0 cIntTy)) 0 ((bytesOfInt 4 1).map .int))
 
 /-- **10. Calling `int g(const int p)` binds `p`** (`CallStep.internal`,
@@ -392,7 +392,7 @@ theorem const_param_binds (E : EnvSpec) (log : List Event) (c : ExprCont) (k : C
       a'.locals "p" = some 5 ∧
       ∀ ch al v b off m₃, 0 < ch.size → ¬ mGc1.Store ch al (.blk 5 0) v b off m₃ := by
   have h₁ := SemTestsR1.small_alloc mGc 4 4 (LGc.declTy 0 cIntTy) mGc_small (by decide) (by decide) (by decide)
-  have hs₁ : Mem.Initialise (mGc.alloc 4 4 (LGc.declTy 0 cIntTy) [] (.object true) .unit false).1 (.int 4 true) 4
+  have hs₁ : Mem.Initialise (mGc.alloc 4 4 (LGc.declTy 0 cIntTy) (.object true) .unit false).1 (.int 4 true) 4
       (.blk 5 0) (.int 1) 5 0 mGc1 :=
     .mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, .call (by first | exact SemTestsR1.noExprConflict_vals _ _ _ (by simp) | trivial)

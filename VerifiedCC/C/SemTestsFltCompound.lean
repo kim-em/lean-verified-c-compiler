@@ -6,6 +6,7 @@ import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsFloat
 import VerifiedCC.C.SemTestsR3
+import VerifiedCC.C.VolChecks
 
 /-!
 # Semantics tests of floating compound assignment and `++`/`--`
@@ -734,7 +735,7 @@ theorem fcompound_back_out_no_ub :
     obtain ⟨-, rfl⟩ := hb
     have h0 : namedObj ctxA (lvx intTy) = none := by rfl
     simp only [VolTouch, Option.bind_some, h0] at ht
-    simp [VolHit, blk0] at ht
+    exact absurd ht (Block.not_volBits_of_volFree (by decide) _ _ _)
   | earlyRead _ _ _ _ hd => simp [RExpr.done] at hd
   | earlyVolObj _ _ _ _ hd => simp [RExpr.done] at hd
 
@@ -866,6 +867,6 @@ theorem fcompound_bool_back_total
     obtain ⟨-, rfl⟩ := hb
     have h0 : namedObj ctxA (lvx bQT) = none := by rfl
     simp only [VolTouch, Option.bind_some, h0] at ht
-    simp [VolHit, blk0] at ht
+    exact absurd ht (Block.not_volBits_of_volFree (by decide) _ _ _)
 
 end VerifiedCC.C.SemTestsFltCompound

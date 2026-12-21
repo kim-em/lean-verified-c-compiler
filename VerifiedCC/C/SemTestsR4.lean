@@ -290,7 +290,7 @@ theorem tentative_const_readonly (blk : Block) (h : InitBlock LTC ⟨none, "x"�
   cases h with
   | fnUnit h => rw [hf] at h; cases h
   | fnEnv hne => exact absurd hfd hne
-  | objUnit hdef hn _ hs _ hk _ _ _ hty =>
+  | objUnit hdef hn _ hs _ hk _ _ hty =>
     rw [hd] at hdef
     simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hdef
     obtain ⟨rfl, rfl⟩ := hdef

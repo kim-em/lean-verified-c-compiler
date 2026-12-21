@@ -7,6 +7,7 @@ import VerifiedCCSpec.C.Step
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsVolatileTactics
 import VerifiedCC.C.InitOrderFacts
+import VerifiedCC.C.VolChecks
 
 /-!
 # Semantics tests of volatile accesses (milestone 4)
@@ -43,11 +44,11 @@ object of `size` bytes that the test names no type for. -/
 def vBytes (size : Nat) : DeclTy := SemTests.fixTy (SemTests.fxArr (SemTests.fxQ .uchar { volatile := true }) size)
 
 /-- A live block of `size` bytes, alignment 4, revealed at 16 (not
-exposed or shared), with the bytes `contents`: a volatile object
-(`Block.volatile`), of declared type `ty` (by default `vBytes size`). -/
+exposed or shared), with the bytes `contents`: a volatile object, of
+declared type `ty` (by default `vBytes size`). -/
 def blk (size : Nat) (contents : Nat → AByte := zeros) (ty : DeclTy := vBytes size) : Block :=
   { size, align := 4, contents, alive := true, addr := some 16, exposed := false, born := 0,
-    died := none, volatile := [(0, size)], shared := false, kind := .object true, owner := .unit, ty }
+    died := none, shared := false, kind := .object true, owner := .unit, ty }
 
 def mem (size : Nat := 8) (contents : Nat → AByte := zeros) (ty : DeclTy := vBytes size) : Mem :=
   { blocks := fun b => if b = 0 then some (blk size contents ty) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -199,7 +200,7 @@ def vptrTy : QualType := .mk (.pointer intTy) { volatile := true } none
 
 def blkP : Block :=
   { size := 8, align := 8, contents := fun i => .frag (.blk 1 0) i, alive := true, addr := some 16,
-    exposed := false, born := 0, died := none, volatile := [(0, 8)], kind := .object true, owner := .unit,
+    exposed := false, born := 0, died := none, kind := .object true, owner := .unit,
     ty := SemTests.fixTy vptrTy }
 
 def blkX : Block :=
@@ -451,26 +452,25 @@ def boolTy : QualType := .mk (.int .bool) {} none
 def vboolTy : QualType := .mk (.int .bool) { volatile := true } none
 
 /-- Block 0: one byte at 16 holding the low byte of a pointer to block 1,
-of declared type `ty` with the volatile bytes `vol` (by default a
-`volatile _Bool`). -/
-def bBlk0 (ty : DeclTy := SemTests.fixTy vboolTy) (vol : List (Nat × Nat) := [(0, 1)]) : Block :=
+of declared type `ty` (by default a `volatile _Bool`). -/
+def bBlk0 (ty : DeclTy := SemTests.fixTy vboolTy) : Block :=
   { size := 1, align := 1, contents := fun _ => .frag (.blk 1 0) 0, alive := true, addr := some 16, exposed := false,
-    born := 0, died := none, volatile := vol, kind := .object true, owner := .unit, ty }
+    born := 0, died := none, kind := .object true, owner := .unit, ty }
 
 def bBlk1 : Block :=
   { size := 1, align := 1, contents := zeros, alive := true, addr := none, exposed := false, born := 0, died := none, kind := .object true, owner := .unit, ty := SemTests.fxChar }
 
-def bmem (ty : DeclTy := SemTests.fixTy vboolTy) (vol : List (Nat × Nat) := [(0, 1)]) : Mem :=
-  { blocks := fun b => if b = 0 then some (bBlk0 ty vol) else if b = 1 then some bBlk1 else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def bmem (ty : DeclTy := SemTests.fixTy vboolTy) : Mem :=
+  { blocks := fun b => if b = 0 then some (bBlk0 ty) else if b = 1 then some bBlk1 else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def vbload : RExpr := .op (.conv .lvalue (lv vboolTy) false false) boolTy [.loc (.blk 0 0) []]
 
 /-- `bmem` with block 1 placed at `a`. -/
-def bmemAt (a : Nat) (ty : DeclTy := SemTests.fixTy vboolTy) (vol : List (Nat × Nat) := [(0, 1)]) : Mem :=
-  (bmem ty vol).update 1 { bBlk1 with addr := some a }
+def bmemAt (a : Nat) (ty : DeclTy := SemTests.fixTy vboolTy) : Mem :=
+  (bmem ty).update 1 { bBlk1 with addr := some a }
 
-theorem bmem_consistent {ty : DeclTy} {vol : List (Nat × Nat)} (a : Nat) (ha : 24 ≤ a) (hb : a < 2 ^ 40) :
-    (bmem ty vol).Consistent (fun b => if b = 1 then a else 16) := by
+theorem bmem_consistent {ty : DeclTy} (a : Nat) (ha : 24 ≤ a) (hb : a < 2 ^ 40) :
+    (bmem ty).Consistent (fun b => if b = 1 then a else 16) := by
   refine consistent2 (fun b bk h => ?_) (by simp; omega) rfl
   simp only [bmem] at h
   split at h
@@ -479,8 +479,8 @@ theorem bmem_consistent {ty : DeclTy} {vol : List (Nat × Nat)} (a : Nat) (ha : 
     · cases h; subst_vars; simp [bBlk1, Mem.addrBound]; omega
     · cases h
 
-theorem bmem_valid {ty : DeclTy} {vol : List (Nat × Nat)} (a : Nat) (ha : 24 ≤ a) (hb : a < 2 ^ 40) :
-    (bmem ty vol).ValidAddr 1 bBlk1 a := by
+theorem bmem_valid {ty : DeclTy} (a : Nat) (ha : 24 ≤ a) (hb : a < 2 ^ 40) :
+    (bmem ty).ValidAddr 1 bBlk1 a := by
   refine ⟨Nat.mod_one _, by omega, by simp [bBlk1, Mem.addrBound]; omega, fun b' bk' a' hne hb' ha' _ => ?_,
     _, Mem.placement_of_bounded (bmem_consistent a ha hb) (fun b bk h => by
       simp only [bmem] at h
@@ -493,13 +493,13 @@ theorem bmem_valid {ty : DeclTy} {vol : List (Nat × Nat)} (a : Nat) (ha : 24 �
   · subst h0; simp [bmem] at hb'; subst hb'; simp [bBlk0] at ha'; subst ha'; right; simp [bBlk0]; omega
   · simp [bmem, h0, hne] at hb'
 
-theorem bmem_reveal {ty : DeclTy} {vol : List (Nat × Nat)} (a : Nat) (ha : 24 ≤ a) (hb : a < 2 ^ 40) :
-    (bmem ty vol).Reveal 1 (bmemAt a ty vol) a :=
+theorem bmem_reveal {ty : DeclTy} (a : Nat) (ha : 24 ≤ a) (hb : a < 2 ^ 40) :
+    (bmem ty).Reveal 1 (bmemAt a ty) a :=
   .fresh rfl rfl rfl (bmem_valid a ha hb)
 
 /-- The byte read, once block 1 is at `a`: the low byte of `a`. -/
-theorem bmem_byte {ty : DeclTy} {vol : List (Nat × Nat)} (a : Nat) (m' : Mem)
-    (h : Mem.ExposeFrags (bmemAt a ty vol) [.frag (.blk 1 0) 0] m') :
+theorem bmem_byte {ty : DeclTy} (a : Nat) (m' : Mem)
+    (h : Mem.ExposeFrags (bmemAt a ty) [.frag (.blk 1 0) 0] m') :
     Mem.intBytes m' [.frag (.blk 1 0) 0] = some [(bytesOfInt 8 a).getD 0 0] := by
   cases h with
   | fragDead hd => exact absurd ⟨_, rfl, rfl⟩ hd
@@ -1122,9 +1122,10 @@ theorem knr_float_bind_of (u : Nat) (d : FunctionDecl) (body : FunctionBody) (a 
   · simp [Mem.alloc, Mem.empty, Mem.update, h0] at h
 
 /-- **A K&R `volatile float` parameter's bytes are volatile**
-(`BindParams.consFlt` allocates with `volRanges` of the declared type, as
-`cons` does): binding `x` of `int g(x) volatile float x; ...` to a
-`double` gives a block whose four bytes are volatile. -/
+(`BindParams.consFlt` allocates with the declared type, as `cons` does,
+whose bits are volatile, `Block.VolatileAt`): binding `x` of `int g(x)
+volatile float x; ...` to a `double` gives a block whose first and last
+bits are volatile. -/
 def pKnrVFlt : Param :=
   { var := { name := "x", type := .mk (.float .float) { volatile := true } none, align := 4, loc := default },
     incoming := dblTy }
@@ -1132,10 +1133,15 @@ def pKnrVFlt : Param :=
 theorem knr_volatile_float_bind (d : FunctionDecl) (body : FunctionBody) (a : BitVec 64) (r : BitVec 32)
     (hr : X86Float.C.Double.ToFloatPermitted (.ofBits a) (.ofBits r)) :
     ∃ a₁ m₁, BindParams L (Act.start 0 d body) Mem.empty [pKnrVFlt] [.f64 a] a₁ m₁ [0] ∧
-      ∀ bk, m₁.blocks 0 = some bk → bk.volatile = [(0, 4)] := by
+      ∀ bk, m₁.blocks 0 = some bk → bk.VolatileAt 0 0 ∧ bk.VolatileAt 3 7 := by
   refine ⟨_, _, .consFlt (fk₁ := .double) (fk₂ := .float) (v' := .f32 r) rfl rfl ⟨pl2, ?c1⟩ rfl rfl
     (by decide) rfl rfl (.f64f32 hr) (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl) .nil,
-    fun bk h => by injection h with h; subst h; rfl⟩
+    fun bk h => by
+      injection h with h; subst h
+      exact ⟨Block.volatileAt_of_ty (blk' := { blk 4 with ty := L.declTy 0 pKnrVFlt.var.type }) rfl rfl
+          (Block.volatileAt_of_volAtB (by decide +kernel)),
+        Block.volatileAt_of_ty (blk' := { blk 4 with ty := L.declTy 0 pKnrVFlt.var.type }) rfl rfl
+          (Block.volatileAt_of_volAtB (by decide +kernel))⟩⟩
   case al1 => intro pl hc; exact (hc.1.1 0 _ rfl).1
   refine consistent2 (fun b bk h => ?_) (by decide) rfl
   by_cases h0 : b = 0
@@ -1374,7 +1380,7 @@ theorem vol_obj_nonvol_read_steps (a : Act) :
 /-- ... and is undefined nevertheless (`RedUB.volObj`), so the program
 goes wrong there (`Step.exprUBSome`). -/
 theorem vol_obj_nonvol_read_ub (a : Act) : RedUB ⟨L, a⟩ nload (mem 8 seven vI2) :=
-  .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+  .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (by vslice)
 
 theorem vol_obj_nonvol_read_wrong (E : EnvSpec) (log : List Event) (a : Act) (c : ExprCont) (k : Cont) (stk : List Frame) :
@@ -1385,9 +1391,9 @@ theorem vol_obj_nonvol_read_wrong (E : EnvSpec) (log : List Event) (a : Act) (c 
 
 The elaborated `*(int *)&v` for a local `v` (block 0, holding 7), read:
 `(int)` lvalue conversion of `*` of the cast of `&v`. With `volatile int
-v`, the block's volatile bytes are those `AllocLocals` gives it
-(`volRanges` of `v`'s type: all 4 bytes), and the evaluation reaches the
-read, which is undefined; with a plain `int v` (no volatile bytes) the
+v`, the block's volatile bits are those of the declared type
+`AllocLocals` gives it (`v`'s: all 32), and the evaluation reaches the
+read, which is undefined; with a plain `int v` (no volatile bit) the
 same evaluation reaches the same read, which reads 7. -/
 
 /-- The local `v`, of type `t`. -/
@@ -1407,14 +1413,15 @@ def castReadR (t : QualType) : RExpr :=
 
 def sevenAt0 : Nat → AByte := fun i => if i = 0 then .int 7 else .int 0
 
-/-- `v`'s block, its volatile bytes those of an object of type `t`. -/
-def vBlk (t : QualType) : Block := { blk 4 sevenAt0 with volatile := volRanges T #[] 4 t, ty := SemTests.fixTy t }
+/-- `v`'s block, of declared type `t` (its volatile bits are `t`'s). -/
+def vBlk (t : QualType) : Block := { blk 4 sevenAt0 with ty := SemTests.fixTy t }
 
 def vMem (t : QualType) : Mem := { blocks := fun b => if b = 0 then some (vBlk t) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def actCV : Act := { unit := 0, fn := default, body := default, locals := fun x => if x = "v" then some 0 else none, va := none }
 
-theorem vBlk_volatile : (vBlk vintTy).volatile = [(0, 4)] ∧ (vBlk intTy).volatile = [] := by decide
+theorem vBlk_volatile : (vBlk vintTy).VolatileAt 0 0 ∧ (vBlk vintTy).VolatileAt 3 7 ∧ (vBlk intTy).volFree = true :=
+  ⟨Block.volatileAt_of_volAtB (by decide +kernel), Block.volatileAt_of_volAtB (by decide +kernel), by decide⟩
 
 /-- The evaluation of `*(int *)&v` up to the read, whatever `v`'s type. -/
 theorem castRead_star (t : QualType) :
@@ -1441,7 +1448,7 @@ theorem castRead_decode : Mem.Decode ((vMem intTy).commit (.blk 0 0) true) (.int
 wrong there. -/
 theorem cast_read_vol_ub : RedUB ⟨L, actCV⟩ (castReadR vintTy) (vMem vintTy) :=
   .volObj rfl rfl (fun h => h) rfl (castRead_resolve _) rfl
-    (show VolHit _ _ _ from ⟨by decide, (0, 4), by decide, by decide, by decide, by decide⟩)
+    (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (by vslice)
 
 theorem cast_read_vol_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
@@ -1455,16 +1462,15 @@ theorem cast_read_plain_steps :
   .load rfl rfl (.ofLoad (.mk (castRead_resolve _) rfl castRead_decode) (by simp)) (by simp [WriteClash])
 
 theorem cast_read_plain_not_volObj {b off : Nat} {blk : Block} (hb : (vMem intTy).blocks b = some blk) :
-    ¬ VolHit blk.volatile off 4 := by
-  rintro ⟨-, r, hr, -⟩
+    ¬ blk.VolBits off 4 (fun _ => 255) := by
   simp only [vMem] at hb
   split at hb
-  · cases hb; simp [vBlk_volatile.2] at hr
+  · cases hb; exact Block.not_volBits_of_volFree vBlk_volatile.2.2 _ _ _
   · cases hb
 
 /-- **A write through a non-volatile lvalue** is undefined too. -/
 theorem vol_obj_nonvol_write_ub (a : Act) : RedUB ⟨L, a⟩ nstore (mem 8 seven vI2) :=
-  .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+  .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (by vslice)
 
 /-- **Through a character type too** (`*(char *)&v`): no type is
@@ -1473,7 +1479,7 @@ def charTy : QualType := .mk (.int .char) {} none
 def cload : RExpr := .op (.conv .lvalue (lv charTy) false false) charTy [.loc (.blk 0 4) []]
 
 theorem vol_obj_char_read_ub (a : Act) : RedUB ⟨L, a⟩ cload (mem 8 seven vI2) :=
-  .volObj (c := .int 1 true) (al := 1) rfl rfl (fun h => h) rfl (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩
+  .volObj (c := .int 1 true) (al := 1) rfl rfl (fun h => h) rfl (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (by vslice)
 
 /-- **The volatile read of the volatile object is not undefined**: its
@@ -1494,8 +1500,8 @@ theorem vol_obj_vol_read_defined (a : Act) : ¬ RedUB ⟨L, a⟩ vload (mem 8 se
 /-- **An ordinary object is unaffected**: with no volatile byte in `v`'s
 block, `RedUB.volObj` has no byte to apply to. -/
 theorem nonvol_obj_not_volatile (b : BlockId) (blk' : Block) (hb : memN.blocks b = some blk') :
-    blk'.volatile = [] := by
-  simp only [memN] at hb; split at hb <;> cases hb; rfl
+    blk'.volFree = true := by
+  simp only [memN] at hb; split at hb <;> cases hb; decide
 
 /-- `volEntry`'s read of `b`'s bound value (`paramRead pVol`), with `b`
 at block 0 (volatile) in `f`'s activation. -/
@@ -1570,11 +1576,10 @@ theorem volRanges_nested : volRanges T #[svComp, nComp] 12 (.mk (.composite 1) {
 theorem volRanges_vol_struct : volRanges T #[svComp] 8 (.mk (.composite 0) { volatile := true } none) = [(0, 8)] := by
   decide
 
-/-- An `x` of type `struct sv` at block 0: `v`'s bytes, 4 to 8, are
-volatile. -/
+/-- An `x` of type `struct sv` at block 0: `v`'s bits, of bytes 4 to 8,
+are volatile (`Block.VolatileAt`). -/
 def svBlk : Block :=
-  { blk 8 seven vI2 with volatile := [(4, 8)],
-                         ty := .declared { target := .x86_64_linux, unit := 0, comps := #[svComp], enums := #[], type := svTy } }
+  { blk 8 seven vI2 with ty := .declared { target := .x86_64_linux, unit := 0, comps := #[svComp], enums := #[], type := svTy } }
 
 def memS : Mem :=
   { blocks := fun b => if b = 0 then some svBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -1583,22 +1588,24 @@ def memS : Mem :=
 `v`'s bytes. -/
 theorem vol_member_nonvol_read_ub (a : Act) : RedUB ⟨L, a⟩ nload memS :=
   .volObj rfl rfl (fun h => h) rfl (.blk rfl rfl rfl (by vdecide) (aligned0 rfl rfl (by vdecide))) rfl
-    ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (by vslice)
 
 /-- **The other member is ordinary**: an access to `x.a` (bytes 0 to 4)
-touches no volatile byte ... -/
-theorem other_member_no_hit : ¬ VolHit [(4, 8)] 0 4 := by
-  rintro ⟨-, r, hr, h1, -, -⟩; simp only [List.mem_singleton] at hr; subst hr; simp at h1
+touches no volatile bit (`Block.VolBits`) ... -/
+theorem other_member_no_hit : ¬ svBlk.VolBits 0 4 (fun _ => 255) :=
+  Block.not_volBits_of_noVolBitsB (by decide +kernel)
 
 /-- ... but one reaching into `v` from `a` (bytes 3 to 5) does. -/
-theorem straddle_hit : VolHit [(4, 8)] 3 2 := ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩
+theorem straddle_hit : svBlk.VolBits 3 2 (fun _ => 255) :=
+  Block.volBits_255 4 (by decide) (by decide) (by decide +kernel)
 
-/-- An access of no bytes touches none, even inside a range. -/
-theorem empty_no_hit : ¬ VolHit [(4, 8)] 5 0 := fun ⟨h, _⟩ => absurd h (by decide)
+/-- An access of no bytes touches none, even inside `v`. -/
+theorem empty_no_hit : ¬ svBlk.VolBits 5 0 (fun _ => 255) := fun ⟨_, _, h1, h2, _⟩ => by omega
 
-/-- An access strictly inside a range touches it. -/
-theorem inside_hit : VolHit [(4, 8)] 5 1 := ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩
+/-- An access strictly inside `v` touches it. -/
+theorem inside_hit : svBlk.VolBits 5 1 (fun _ => 255) :=
+  Block.volBits_255 5 (by decide) (by decide) (by decide +kernel)
 
 /-- `union uv { volatile int v; int i; }`: the members share bytes 0 to
 4, so they are volatile (`volRanges`): `u.i` reads them through a
@@ -1718,7 +1725,7 @@ theorem other_member_read_not_volObj (a : Act) (h : RedUB ⟨L, a⟩ aload memS)
     cases hr
     simp only [memS, ↓reduceIte, Option.some.injEq] at hb
     subst hb
-    exact absurd (show VolHit _ _ _ from hv) other_member_no_hit
+    exact absurd hv other_member_no_hit
 
 /-- **Nor is an access to an ordinary object** (`memN`, no volatile byte). -/
 theorem nonvol_read_not_volObj (a : Act) (h : RedUB ⟨L, a⟩ nload memN) :
@@ -1738,8 +1745,7 @@ theorem nonvol_read_not_volObj (a : Act) (h : RedUB ⟨L, a⟩ nload memN) :
     cases hr
     simp only [memN, ↓reduceIte, Option.some.injEq] at hb
     subst hb
-    obtain ⟨-, _, h, -⟩ := (show VolHit _ _ _ from hv)
-    cases h
+    exact absurd hv (Block.not_volBits_of_volFree (by decide) _ _ _)
 
 /-! ### Named lvalues: by designation (`namedObj`, `VolTouch`)
 
@@ -1851,14 +1857,13 @@ def sDefComp : Composite :=
 def sDefTy : DeclTy :=
   .declared { target := T, unit := 1, comps := #[sDefComp], enums := #[], type := .mk (.composite 0) {} none }
 
-/-- A block of `size` bytes of declared type `ty`, with the legacy
-volatile bytes `vol` given explicitly: these tests judge an access by
-designation, and fall back to `vol` (`VolTouch`'s `VolHit`) where it
-designates nothing. -/
-def uBT (size : Nat) (ty : DeclTy) (vol : List (Nat × Nat)) : Block := { blk size zeros ty with volatile := vol }
+/-- A block of `size` bytes of declared type `ty`: these tests judge an
+access by designation, and fall back to the block's volatile bits
+(`VolTouch`'s `Block.VolBits`) where it designates nothing. -/
+def uBT (size : Nat) (ty : DeclTy) : Block := blk size zeros ty
 
 /-- `uBT` for a declaration `t` of `LU`'s unit. -/
-def uB (size : Nat) (t : QualType) (vol : List (Nat × Nat)) : Block := uBT size (LU.declTy 0 t) vol
+def uB (size : Nat) (t : QualType) : Block := uBT size (LU.declTy 0 t)
 
 def varU (x : String) (t : QualType) : Ast.Expr := .mk (.var (.local x)) t .lvalue default
 def mem' (e : Ast.Expr) (c i : Nat) (t : QualType) : Ast.Expr := .mk (.member e c i) t .lvalue default
@@ -1875,7 +1880,7 @@ theorem volRanges_u_n : volRanges T unitU.composites 4 uTy = [(0, 4)] ∧ volRan
 
 /-- **`u.i` touches no volatile object** (C17 6.5.2.3p3: it designates
 `i`), though its bytes are `v`'s. -/
-theorem union_member_not_touch (blk : Block) : ¬ VolTouch XU (some ui) blk 0 4 := by
+theorem union_member_not_touch (blk : Block) : ¬ VolTouch XU (some ui) blk 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
@@ -1909,34 +1914,49 @@ theorem union_member_write_not_volObj (m : Mem) (h : RedUB XU uiStore m) :
 
 /-- **Nor does `n.s.a`** (in a structure in a union, beside the volatile
 `n.s.v`). -/
-theorem nested_member_not_touch : ¬ VolTouch XU (some nsa) (uB 16 nTy [(0, 16)]) 0 4 := by
+theorem nested_member_not_touch : ¬ VolTouch XU (some nsa) (uB 16 nTy) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **Through a named lvalue, a declared `volatile` object is touched**:
-`w` (a volatile local), `u.v` and `n.s.v` (volatile members), and `n`
-or `n.s` whole (an object with a volatile member), each through a type
+`w` (a volatile local), `u.v` and `n.s.v` (volatile members), and `sa`
+whole (`struct sa { int a[1]; volatile int v; }`, an object with a
+volatile member whose bits no other member shares), each through a type
 without `volatile`. -/
 theorem named_touch :
-    VolTouch XU (some (varU "w" intTy)) (uB 16 vintTy [(0, 16)]) 0 4 ∧
-      VolTouch XU (some (mem' (varU "u" uTy) 0 0 intTy)) (uB 16 uTy [(0, 16)]) 0 4 ∧
-      VolTouch XU (some (mem' ns 1 1 intTy)) (uB 16 nTy [(0, 16)]) 4 4 ∧
-      VolTouch XU (some (varU "n" nTy)) (uB 16 nTy [(0, 16)]) 0 8 ∧
-      VolTouch XU (some ns) (uB 16 nTy [(0, 16)]) 0 8 :=
-  ⟨.inl rfl, .inl rfl, .inl rfl, .inr (by decide), .inr (by decide)⟩
+    VolTouch XU (some (varU "w" intTy)) (uB 16 vintTy) 0 4 (fun _ => 255) ∧
+      VolTouch XU (some (mem' (varU "u" uTy) 0 0 intTy)) (uB 16 uTy) 0 4 (fun _ => 255) ∧
+      VolTouch XU (some (mem' ns 1 1 intTy)) (uB 16 nTy) 4 4 (fun _ => 255) ∧
+      VolTouch XU (some (varU "sa" saQT)) (uB 8 saQT) 0 8 (fun _ => 255) :=
+  ⟨.inl rfl, .inl rfl, .inl rfl, .inr ⟨(4, 8), by decide, Block.volBits_255 4 (by decide) (by decide) (by decide +kernel)⟩⟩
+
+/-- **`n` or `n.s` whole touches no volatile bit** (`Block.VolBits`):
+`n.s.v`'s bytes, 4 to 8, are in `n.s`'s volatile ranges (`volRanges`),
+but `union nu`'s other member `w[1]` covers each of their bits too, so
+none is volatile (`Block.VolatileAt`: volatile at every leaf covering
+it). Before volatility per bit, the ranges alone made these accesses
+undefined. -/
+theorem named_union_whole_not_touch :
+    ¬ VolTouch XU (some (varU "n" nTy)) (uB 16 nTy) 0 8 (fun _ => 255) ∧
+      ¬ VolTouch XU (some ns) (uB 16 nTy) 0 8 (fun _ => 255) := by
+  refine ⟨fun h => ?_, fun h => ?_⟩ <;> rcases h with h | h
+  · cases h
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
+  · cases h
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **`(&u)->i` is `u.i`** (C17 6.5.2.3p4): `*&u` designates `u`. -/
 def arrowUi : Ast.Expr :=
   mem' (.mk (.deref (.mk (.addrOf (varU "u" uTy)) (.mk (.pointer uTy) {} none) .rvalue default) false) uTy .lvalue default)
     0 1 intTy
 
-theorem arrow_member_not_touch : ¬ VolTouch XU (some arrowUi) (uB 16 uTy [(0, 16)]) 0 4 := by
+theorem arrow_member_not_touch : ¬ VolTouch XU (some arrowUi) (uB 16 uTy) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- An index that is not a constant: `k`. -/
 def idxV : Ast.Expr := .mk (.var (.local "k")) intTy .rvalue default
@@ -1952,28 +1972,28 @@ def uaElem : Ast.Expr :=
       (.mk (.pointer uTy) {} none) .rvalue default) idxV 4 false) (.mk (.pointer uTy) {} none) .rvalue default) true)
     uTy .lvalue default
 
-theorem subscript_member_not_touch : ¬ VolTouch XU (some (mem' uaElem 0 1 intTy)) (uB 16 uaQT [(0, 16)]) 0 4 := by
+theorem subscript_member_not_touch : ¬ VolTouch XU (some (mem' uaElem 0 1 intTy)) (uB 16 uaQT) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
-theorem subscript_vol_member_touch : VolTouch XU (some (mem' uaElem 0 0 intTy)) (uB 16 uaQT [(0, 16)]) 0 4 := .inl rfl
+theorem subscript_vol_member_touch : VolTouch XU (some (mem' uaElem 0 0 intTy)) (uB 16 uaQT) 0 4 (fun _ => 255) := .inl rfl
 
 /-- **`ua[1].i` is element 1's `i`**: an access at byte 4, in `ua[1]`,
 through `ua[k].i` touches nothing, through `ua[k].v` it does; an access
-at byte 8, past `ua`'s two elements, is judged by the bytes. -/
-theorem subscript_later_member_not_touch : ¬ VolTouch XU (some (mem' uaElem 0 1 intTy)) (uB 16 uaQT [(0, 16)]) 4 4 := by
+at byte 8, past `ua`'s two elements, is judged by the block's bits (of a block of `volatile unsigned char`s here). -/
+theorem subscript_later_member_not_touch : ¬ VolTouch XU (some (mem' uaElem 0 1 intTy)) (uB 16 uaQT) 4 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
-theorem subscript_later_vol_member_touch : VolTouch XU (some (mem' uaElem 0 0 intTy)) (uB 16 uaQT [(0, 16)]) 4 4 := .inl rfl
+theorem subscript_later_vol_member_touch : VolTouch XU (some (mem' uaElem 0 0 intTy)) (uB 16 uaQT) 4 4 (fun _ => 255) := .inl rfl
 
 theorem subscript_past_array_bytes :
-    VolTouch XU (some (mem' uaElem 0 1 intTy)) (uB 12 uaQT [(8, 12)]) 8 4 :=
-  show VolHit _ _ _ from ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩
+    VolTouch XU (some (mem' uaElem 0 1 intTy)) (uBT 12 (vBytes 12)) 8 4 (fun _ => 255) :=
+  Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel)
 
 /-- **`(*ua).i` and `ua->i` are `ua[0].i`** (C17 6.3.2.1p3): `*` of the
 decayed array designates its first element. -/
@@ -1981,48 +2001,49 @@ def uaDeref : Ast.Expr :=
   .mk (.deref (.mk (.conv .arrayDecay (varU "ua" (.mk (.array uTy (.fixed 2)) {} none)) false false)
     (.mk (.pointer uTy) {} none) .rvalue default) false) uTy .lvalue default
 
-theorem deref_array_member_not_touch : ¬ VolTouch XU (some (mem' uaDeref 0 1 intTy)) (uB 16 uaQT [(0, 16)]) 0 4 := by
+theorem deref_array_member_not_touch : ¬ VolTouch XU (some (mem' uaDeref 0 1 intTy)) (uB 16 uaQT) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **An access out of the designated object's bytes is judged by the
 bytes**: `(*ua).i` is `ua[0].i`, bytes 0 to 4; an access at byte 4 is
-outside them, so it is decided by `Block.volatile`. -/
+outside them, so it is decided by the block's volatile bits (`Block.VolBits`). -/
 theorem deref_array_past_first_bytes :
-    VolTouch XU (some (mem' uaDeref 0 1 intTy)) (uB 8 uaQT [(4, 8)]) 4 4 :=
-  show VolHit _ _ _ from ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩
+    VolTouch XU (some (mem' uaDeref 0 1 intTy)) (uBT 8 (vBytes 8)) 4 4 (fun _ => 255) :=
+  Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel)
 
 /-- **`(&u)[0].i` is `(&u)->i`** (C17 6.5.2.1p2, 6.5.6p7): `u` as an
 array of one element, so it touches nothing; `(&u)[1].i`, out of `u`, is
-judged by the bytes. -/
+judged by the block's bits (of a block of `volatile unsigned char`s
+here). -/
 def addrSub (e : Ast.Expr) (k : Ast.Expr) : Ast.Expr :=
   .mk (.deref (.mk (.ptrAdd (.mk (.addrOf e) (.mk (.pointer uTy) {} none) .rvalue default) k 4 false)
     (.mk (.pointer uTy) {} none) .rvalue default) true) uTy .lvalue default
 
 theorem addr_subscript_not_touch :
-    ¬ VolTouch XU (some (mem' (addrSub (varU "u" uTy) (idxC 0)) 0 1 intTy)) (uB 16 uTy [(0, 16)]) 0 4 := by
+    ¬ VolTouch XU (some (mem' (addrSub (varU "u" uTy) (idxC 0)) 0 1 intTy)) (uB 16 uTy) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 theorem addr_subscript_var_not_touch :
-    ¬ VolTouch XU (some (mem' (addrSub (varU "u" uTy) idxV) 0 1 intTy)) (uB 16 uTy [(0, 16)]) 0 4 := by
+    ¬ VolTouch XU (some (mem' (addrSub (varU "u" uTy) idxV) 0 1 intTy)) (uB 16 uTy) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 theorem addr_subscript_past_bytes :
-    VolTouch XU (some (mem' (addrSub (varU "u" uTy) (idxC 1)) 0 1 intTy)) (uB 8 uTy [(0, 4), (4, 8)]) 4 4 :=
-  show VolHit _ _ _ from ⟨by decide, (4, 8), by simp [uB, uBT], by decide, by decide, by decide⟩
+    VolTouch XU (some (mem' (addrSub (varU "u" uTy) (idxC 1)) 0 1 intTy)) (uBT 8 (vBytes 8)) 4 4 (fun _ => 255) :=
+  Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel)
 
 /-- **Nested subscripts**: for `struct ss { union uv a[1]; int pad; }
 ss[2]`, `ss[1].a[0].i` (constant indices) and `ss[k].a[0].i` touch
 nothing at byte 8; `ss[k].a[j].i` with neither constant may be
-`ss[0].a[2]`, out of `ss[0].a`, so it is judged by the bytes. -/
+`ss[0].a[2]`, out of `ss[0].a`, so it is judged by the block's bits (of a block of `volatile unsigned char`s here). -/
 def ssA (i j : Ast.Expr) : Ast.Expr :=
   let ssTy : QualType := .mk (.composite 4) {} none
   let elem : Ast.Expr :=
@@ -2034,44 +2055,44 @@ def ssA (i j : Ast.Expr) : Ast.Expr :=
     uTy .lvalue default
 
 theorem nested_subscript_const_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA (idxC 1) (idxC 0)) 0 1 intTy)) (uB 16 ssQT [(0, 16)]) 8 4 := by
+    ¬ VolTouch XU (some (mem' (ssA (idxC 1) (idxC 0)) 0 1 intTy)) (uB 16 ssQT) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 theorem nested_subscript_inner_const_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA idxV (idxC 0)) 0 1 intTy)) (uB 16 ssQT [(0, 16)]) 8 4 := by
+    ¬ VolTouch XU (some (mem' (ssA idxV (idxC 0)) 0 1 intTy)) (uB 16 ssQT) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 theorem nested_subscript_bytes :
-    VolTouch XU (some (mem' (ssA idxV idxV) 0 1 intTy)) (uB 16 ssQT [(0, 4), (8, 12)]) 8 4 :=
-  show VolHit _ _ _ from ⟨by decide, (8, 12), by simp [uB, uBT], by decide, by decide, by decide⟩
+    VolTouch XU (some (mem' (ssA idxV idxV) 0 1 intTy)) (uBT 16 (vBytes 16)) 8 4 (fun _ => 255) :=
+  Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel)
 
 /-- **`ss[k].a[1 - 1].i` is `ss[k].a[0].i`**: `1 - 1` is an integer
 constant expression (C17 6.6p6), the frontend's subtraction node. -/
 def oneMinusOne : Ast.Expr := .mk (.arith .sub (.signed 32) (idxC 1) (idxC 1) false) intTy .rvalue default
 
 theorem nested_subscript_const_expr_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA idxV oneMinusOne) 0 1 intTy)) (uB 16 ssQT [(0, 16)]) 8 4 := by
+    ¬ VolTouch XU (some (mem' (ssA idxV oneMinusOne) 0 1 intTy)) (uB 16 ssQT) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **`ss[k].a[1 / 2].i` too**: `/` truncates (C17 6.5.5p6), so `1 / 2`
 is `0`. -/
 def oneHalf : Ast.Expr := .mk (.arith .div (.signed 32) (idxC 1) (idxC 2) false) intTy .rvalue default
 
 theorem nested_subscript_const_div_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA idxV oneHalf) 0 1 intTy)) (uB 16 ssQT [(0, 16)]) 8 4 := by
+    ¬ VolTouch XU (some (mem' (ssA idxV oneHalf) 0 1 intTy)) (uB 16 ssQT) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **`4294967295U + 1U` is `0`** (C17 6.2.5p9: unsigned arithmetic
 wraps), as the semantics evaluates it (`intArith`), so
@@ -2083,11 +2104,11 @@ def uWrap : Ast.Expr :=
     (.mk (.intConst 1) uintTy .rvalue default) false) uintTy .rvalue default
 
 theorem nested_subscript_const_wrap_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA idxV uWrap) 0 1 intTy)) (uB 16 ssQT [(0, 16)]) 8 4 := by
+    ¬ VolTouch XU (some (mem' (ssA idxV uWrap) 0 1 intTy)) (uB 16 ssQT) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 theorem constVal_ops :
     constVal T oneHalf = some 0 ∧
@@ -2129,11 +2150,11 @@ theorem constVal_logic :
 /-- **`ss[k].a[1 == 0].i` is `ss[k].a[0].i`**: `1 == 0` is an integer
 constant expression of value 0. -/
 theorem nested_subscript_const_cmp_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA idxV oneEqZero) 0 1 intTy)) (uB 16 ssQT [(0, 16)]) 8 4 := by
+    ¬ VolTouch XU (some (mem' (ssA idxV oneEqZero) 0 1 intTy)) (uB 16 ssQT) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **`(&ua[0])[1].i` is `ua[1].i`** (C17 6.5.6p8: `&ua[0]` points into
 `ua`, so `+ 1` moves within it), and so are `(&(&ua[0])[0])[1].i` and
@@ -2144,14 +2165,14 @@ def uaAt (k : Ast.Expr) : Ast.Expr :=
     uTy .lvalue default
 
 theorem elem_addr_subscript_not_touch :
-    ¬ VolTouch XU (some (mem' (uaAt (idxC 1)) 0 1 intTy)) (uB 16 uaQT [(0, 16)]) 4 4 ∧
-      ¬ VolTouch XU (some (mem' (addrSub (uaAt (idxC 0)) (idxC 1)) 0 1 intTy)) (uB 16 uaQT [(0, 16)]) 4 4 ∧
-      ¬ VolTouch XU (some (mem' (addrSub (addrSub (uaAt (idxC 0)) (idxC 0)) (idxC 1)) 0 1 intTy)) (uB 16 uaQT [(0, 16)]) 4 4 ∧
-      ¬ VolTouch XU (some (mem' (addrSub (uaAt (idxC 1)) (idxC 0)) 0 1 intTy)) (uB 16 uaQT [(0, 16)]) 4 4 := by
+    ¬ VolTouch XU (some (mem' (uaAt (idxC 1)) 0 1 intTy)) (uB 16 uaQT) 4 4 (fun _ => 255) ∧
+      ¬ VolTouch XU (some (mem' (addrSub (uaAt (idxC 0)) (idxC 1)) 0 1 intTy)) (uB 16 uaQT) 4 4 (fun _ => 255) ∧
+      ¬ VolTouch XU (some (mem' (addrSub (addrSub (uaAt (idxC 0)) (idxC 0)) (idxC 1)) 0 1 intTy)) (uB 16 uaQT) 4 4 (fun _ => 255) ∧
+      ¬ VolTouch XU (some (mem' (addrSub (uaAt (idxC 1)) (idxC 0)) 0 1 intTy)) (uB 16 uaQT) 4 4 (fun _ => 255) := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩ <;>
   · rcases h with h | h
     · cases h
-    · exact absurd h (by decide)
+    · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **A copy from `&u.i` copies `u.i`** (`RedUB.volCopy` by `addrObj`):
 `__builtin_memcpy(d, &u.i, 4)` touches nothing in `u`'s block (bytes 0
@@ -2160,12 +2181,12 @@ def addrArg (e : Ast.Expr) : Ast.Expr :=
   .mk (.conv .pointerToPointer (.mk (.addrOf e) ptrTy .rvalue default) false false) ptrTy .rvalue default
 
 theorem memcpy_member_designation :
-    ¬ VolTouch XU ((some (addrArg (mem' (varU "u" uTy) 0 1 intTy))).bind addrObj) (uB 4 uTy [(0, 4)]) 0 4 ∧
-      VolTouch XU ((some (addrArg (mem' (varU "u" uTy) 0 0 vintTy))).bind addrObj) (uB 4 uTy [(0, 4)]) 0 4 := by
+    ¬ VolTouch XU ((some (addrArg (mem' (varU "u" uTy) 0 1 intTy))).bind addrObj) (uB 4 uTy) 0 4 (fun _ => 255) ∧
+      VolTouch XU ((some (addrArg (mem' (varU "u" uTy) 0 0 vintTy))).bind addrObj) (uB 4 uTy) 0 4 (fun _ => 255) := by
   refine ⟨fun h => ?_, .inl rfl⟩
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- `__builtin_memcpy(d, &u.i, 4)` with `u` at block 0 (bytes 0 to 4
 volatile) and `d` pointing to block 1 (none), operands evaluated. -/
@@ -2197,12 +2218,12 @@ theorem memcpy_member_not_volCopy (h : RedUB XU mcUR mcUMem) :
   | volObj ha => simp [accessed, mcUR] at ha
   | volCopy _ hq hr hb hv =>
     rcases hq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · obtain ⟨-, r, hr', -⟩ := (show VolHit _ _ _ from hv)
-      cases hr; simp [mcUMem] at hb; subst hb; simp at hr'
+    · cases hr; simp [mcUMem] at hb; subst hb
+      exact absurd hv (Block.not_volBits_of_volFree (by decide) _ _ _)
     · cases hr; simp [mcUMem] at hb; subst hb
       rcases hv with h | h
       · cases h
-      · exact absurd h (by decide)
+      · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **A subscript out of its array is judged by the bytes**: `sa.a[1]`
 reaches `sa.v` (bytes 4 to 8), outside `sa.a`'s bytes, so it touches
@@ -2213,24 +2234,24 @@ def saA : Ast.Expr :=
     intTy .lvalue default
 
 theorem subscript_out_of_array_touch :
-    VolTouch XU (some saA) (uB 8 saQT [(4, 8)]) 4 4 ∧
-      ¬ VolTouch XU (some saA) (uB 8 saQT [(4, 8)]) 0 4 := by
-  refine ⟨show VolHit _ _ _ from ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩, fun h => ?_⟩
+    VolTouch XU (some saA) (uB 8 saQT) 4 4 (fun _ => 255) ∧
+      ¬ VolTouch XU (some saA) (uB 8 saQT) 0 4 (fun _ => 255) := by
+  refine ⟨Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel), fun h => ?_⟩
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **A global's member, by its declaration**: `g.i` for a global
 `union uv g` touches nothing, `g.v` through `int` does. -/
 def varG (x : String) (t : QualType) : Ast.Expr := .mk (.var (.global x)) t .lvalue default
 
 theorem global_member_designation :
-    ¬ VolTouch XU (some (mem' (varG "g" uTy) 0 1 intTy)) (uB 16 uTy [(0, 16)]) 0 4 ∧
-      VolTouch XU (some (mem' (varG "g" uTy) 0 0 intTy)) (uB 16 uTy [(0, 16)]) 0 4 := by
+    ¬ VolTouch XU (some (mem' (varG "g" uTy) 0 1 intTy)) (uB 16 uTy) 0 4 (fun _ => 255) ∧
+      VolTouch XU (some (mem' (varG "g" uTy) 0 0 intTy)) (uB 16 uTy) 0 4 (fun _ => 255) := by
   refine ⟨fun h => ?_, .inl rfl⟩
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **A global of a type incomplete in this unit is judged by the
 bytes**: for `struct S s;`, declared here, with `S` incomplete here (another unit
@@ -2238,17 +2259,15 @@ defines `s` with a volatile member, so its block's mask has the member's
 bytes, here 4 to 8), a copy of `s`'s first 8 bytes from `&s` touches
 them (`hasLayout`); one of the first 4 does not. -/
 theorem memcpy_incomplete_global :
-    VolTouch XU ((some (addrArg (varG "s" sIncTy))).bind addrObj) (uBT 8 sDefTy [(4, 8)]) 0 8 ∧
-      ¬ VolTouch XU ((some (addrArg (varG "s" sIncTy))).bind addrObj) (uBT 8 sDefTy [(4, 8)]) 0 4 := by
-  refine ⟨show VolHit _ _ _ from ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩, fun h => ?_⟩
-  exact absurd (show VolHit _ _ _ from h) (by decide)
+    VolTouch XU ((some (addrArg (varG "s" sIncTy))).bind addrObj) (uBT 8 sDefTy) 0 8 (fun _ => 255) ∧
+      ¬ VolTouch XU ((some (addrArg (varG "s" sIncTy))).bind addrObj) (uBT 8 sDefTy) 0 4 (fun _ => 255) := by
+  refine ⟨Block.volBits_255 4 (by decide) (by decide) (by decide +kernel), fun h => ?_⟩
+  exact absurd h (Block.not_volBits_of_noVolBitsB (by decide +kernel))
 
 /-- **A conversion between pointers to the same type keeps the
 designation** (C17 6.5.4, 6.3.2.3p2): `*(int *)&u.i` and
 `*(const int *)&u.i` are `u.i`, so they touch nothing beside the
-volatile `u.v`; `*(int *)&u.v` is `u.v`, and touches it. Through a
-pointer to the union, `*(int *)(union uv *)&u.i`, which may point to any
-member (6.7.2.1p16), it is judged by the bytes. -/
+volatile `u.v`; `*(int *)&u.v` is `u.v`, and touches it. -/
 def vptrIntTy : QualType := .mk (.pointer vintTy) {} none
 def cptrIntTy : QualType := .mk (.pointer (.mk (.int .int) { const := true } none)) {} none
 def uPtrTy : QualType := .mk (.pointer uTy) {} none
@@ -2262,14 +2281,26 @@ def viaUnion : Ast.Expr :=
     uPtrTy .rvalue default) true false) ptrTy .rvalue default
 
 theorem identity_cast_designation :
-    ¬ VolTouch XU (some (castStar .cast ui ptrTy ptrTy)) (uB 16 uTy [(0, 16)]) 0 4 ∧
-      ¬ VolTouch XU (some (castStar .pointerToPointer ui ptrTy cptrIntTy)) (uB 16 uTy [(0, 16)]) 0 4 ∧
-      VolTouch XU (some (castStar .pointerToPointer (mem' (varU "u" uTy) 0 0 vintTy) vptrIntTy ptrTy)) (uB 16 uTy [(0, 16)]) 0 4 ∧
-      VolTouch XU (some (.mk (.deref viaUnion true) intTy .lvalue default)) (uB 16 uTy [(0, 16)]) 0 4 := by
-  refine ⟨fun h => ?_, fun h => ?_, .inl rfl, show VolHit _ _ _ from by decide⟩ <;>
+    ¬ VolTouch XU (some (castStar .cast ui ptrTy ptrTy)) (uB 16 uTy) 0 4 (fun _ => 255) ∧
+      ¬ VolTouch XU (some (castStar .pointerToPointer ui ptrTy cptrIntTy)) (uB 16 uTy) 0 4 (fun _ => 255) ∧
+      VolTouch XU (some (castStar .pointerToPointer (mem' (varU "u" uTy) 0 0 vintTy) vptrIntTy ptrTy)) (uB 16 uTy) 0 4 (fun _ => 255) := by
+  refine ⟨fun h => ?_, fun h => ?_, .inl rfl⟩ <;>
   · rcases h with h | h
     · cases h
-    · exact absurd h (by decide)
+    · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
+
+/-- **Through a pointer to the union, by the block's bits**:
+`*(int *)(union uv *)&u.i`, which may point to any member (6.7.2.1p16),
+keeps no designation, and is judged by the block's volatile bits
+(`Block.VolBits`); `u.i` covers each bit of `u.v` too, so none is
+volatile (`Block.VolatileAt`), and the read is defined, more defined
+than C17 (docs/C-SEMANTICS.md, *Volatile accesses*). Before volatility
+per bit, `u.v`'s bytes made it undefined. A block of `volatile unsigned
+char`s is touched by the same access. -/
+theorem union_ptr_cast_bits :
+    ¬ VolTouch XU (some (.mk (.deref viaUnion true) intTy .lvalue default)) (uB 16 uTy) 0 4 (fun _ => 255) ∧
+      VolTouch XU (some (.mk (.deref viaUnion true) intTy .lvalue default)) (uBT 16 (vBytes 16)) 0 4 (fun _ => 255) :=
+  ⟨Block.not_volBits_of_noVolBitsB (by decide +kernel), Block.volBits_255 0 (by decide) (by decide) (by decide +kernel)⟩
 
 /-- **Through a character pointer and a `void *` round trip**:
 `*(unsigned char *)&u.i` and `((unsigned char *)&u.i)[1]` are bytes of
@@ -2292,16 +2323,16 @@ def ucTripUi : Ast.Expr :=
     ucPtrTy .rvalue default
 
 theorem char_and_void_trip_designation :
-    ¬ VolTouch XU (some (.mk (.deref ucOfUi true) ucharTy .lvalue default)) (uB 16 uTy [(0, 16)]) 0 1 ∧
-      ¬ VolTouch XU (some (.mk (.deref tripUi true) intTy .lvalue default)) (uB 16 uTy [(0, 16)]) 0 4 ∧
+    ¬ VolTouch XU (some (.mk (.deref ucOfUi true) ucharTy .lvalue default)) (uB 16 uTy) 0 1 (fun _ => 255) ∧
+      ¬ VolTouch XU (some (.mk (.deref tripUi true) intTy .lvalue default)) (uB 16 uTy) 0 4 (fun _ => 255) ∧
       ¬ VolTouch XU (some (.mk (.deref (.mk (.ptrAdd ucOfUi (idxC 1) 1 false) ucPtrTy .rvalue default) true) ucharTy
-        .lvalue default)) (uB 16 uTy [(0, 16)]) 1 1 ∧
-      ¬ VolTouch XU (some (.mk (.deref ucTripUi true) ucharTy .lvalue default)) (uB 16 uTy [(0, 16)]) 0 1 ∧
+        .lvalue default)) (uB 16 uTy) 1 1 (fun _ => 255) ∧
+      ¬ VolTouch XU (some (.mk (.deref ucTripUi true) ucharTy .lvalue default)) (uB 16 uTy) 0 1 (fun _ => 255) ∧
       addrObj ucOfUi = some ui ∧ addrObj tripUi = some ui ∧ addrObj ucTripUi = some ui := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_, rfl, rfl, rfl⟩ <;>
   · rcases h with h | h
     · cases h
-    · exact absurd h (by decide)
+    · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **`addrObj` likewise**: a copy from `(void *)&u.i` or `(const int *)&u.i`
 copies `u.i`; one from `(int *)(union uv *)&u.i` names no object. -/
@@ -2437,34 +2468,87 @@ theorem volRanges_elements_join :
 /-- **A wide range swallows every narrow one it covers** (`pushRange`). -/
 theorem merge_wide : mergeRanges 4 [(0, 16)] [(0, 4), (8, 12)] = [(0, 16)] := by decide
 
-/-- **Through a pointer, by the bytes**: `*(int *)&u.v = 1` is undefined
-(`RedUB.volObj`), as is `*(int *)&n.s.v = 1`. -/
+/-- **Through a pointer, by the bits**: `*(int *)&u.v = 1` (an `int *`
+that keeps no designation) is judged by the block's volatile bits
+(`Block.VolBits`), and `u.i` covers each bit of `u.v`, so none is
+volatile (`Block.VolatileAt`): the store touches no volatile object. So
+does `*(int *)&n.s.v = 1`, whose bits `n.w[1]` covers too. Both are more
+defined than C17 (docs/C-SEMANTICS.md, *Volatile accesses*); before
+volatility per bit, `u.v`'s and `n.s.v`'s bytes made them undefined. -/
 def derefLv (t : QualType) : Ast.Expr := .mk (.deref (rv ptrTy) false) t .lvalue default
 
 def memU : Mem :=
   { blocks := fun b =>
-      if b = 0 then some { blk 4 with volatile := [(0, 4)], ty := LU.declTy 0 uTy }
-      else if b = 1 then some { blk 8 with volatile := [(4, 8)], addr := some 32, ty := LU.declTy 0 nTy } else none,
+      if b = 0 then some { blk 4 with ty := LU.declTy 0 uTy }
+      else if b = 1 then some { blk 8 with addr := some 32, ty := LU.declTy 0 nTy } else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def pStore (p : Ptr) : RExpr := .op (.assign (derefLv intTy) (rv intTy)) intTy [.loc p [], .val (.int 1) []]
 
-theorem union_vol_ptr_ub : RedUB XU (pStore (.blk 0 0)) memU :=
-  .volObj (c := .int 4 true) (al := 4) rfl rfl (fun h => h) rfl (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl
-    ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩
-    (by vslice)
+theorem union_vol_ptr_not_touch :
+    ¬ VolTouch XU (some (derefLv intTy)) { blk 4 with ty := LU.declTy 0 uTy } 0 4 (fun _ => 255) ∧
+      ¬ VolTouch XU (some (derefLv intTy)) { blk 8 with addr := some 32, ty := LU.declTy 0 nTy } 4 4 (fun _ => 255) :=
+  ⟨Block.not_volBits_of_noVolBitsB (by decide +kernel), Block.not_volBits_of_noVolBitsB (by decide +kernel)⟩
 
-theorem nested_vol_ptr_ub : RedUB XU (pStore (.blk 1 4)) memU :=
-  .volObj (c := .int 4 true) (al := 4) rfl rfl (fun h => h) rfl
-    (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc.1])) rfl
-    ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩
-    (by vslice)
+/-- So the store at `u` is not `RedUB.volObj`: undefined only if it has
+no step. -/
+theorem union_vol_ptr_defined (h : RedUB XU (pStore (.blk 0 0)) memU) :
+    ∃ m₁, Mem.RevealMore memU m₁ ∧ ¬ ∃ r' m', Red XU (pStore (.blk 0 0)) m₁ r' m' := by
+  cases h with
+  | placed hm _ hn => exact ⟨_, hm, hn⟩
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht
+  | bitField hm _ hn => exact ⟨_, hm, hn⟩
+  | volBitField ha => cases ha
+  | volCplxStore _ hc => exact hc.elim
+  | volVa ha => cases ha
+  | volAgg ha _ _ hc => cases ha <;> cases hc
+  | nullptrAccess _ hm hn => exact ⟨_, hm, hn⟩
+  | earlyRead _ _ _ _ hd => simp [RExpr.done] at hd
+  | earlyVolObj _ _ _ _ hd => simp [RExpr.done] at hd
+  | volObj ha _ _ hc hr hb hv =>
+    simp only [accessed, pStore, Option.some.injEq, Prod.mk.injEq] at ha
+    obtain ⟨rfl, rfl, rfl⟩ := ha
+    change accessOf T intTy = _ at hc
+    rw [show accessOf T intTy = some (.int 4 true, 4) from rfl] at hc
+    cases hc
+    cases hr
+    simp only [memU, ↓reduceIte, Option.some.injEq] at hb
+    subst hb
+    exact absurd hv union_vol_ptr_not_touch.1
 
-/-- **The one case stricter than C17**: `int *p = &u.i; *p = 1;` is
-undefined here, a store through a pointer to bytes that `u.i` shares
-with the volatile `u.v`; the memory keeps no more of the designation
-than the block and offset (docs/C-SEMANTICS.md, *Volatile accesses*). -/
-theorem union_ptr_residual_ub : RedUB XU (pStore (.blk 0 0)) memU := union_vol_ptr_ub
+/-- ... nor the store at `n.s.v`. -/
+theorem nested_vol_ptr_defined (h : RedUB XU (pStore (.blk 1 4)) memU) :
+    ∃ m₁, Mem.RevealMore memU m₁ ∧ ¬ ∃ r' m', Red XU (pStore (.blk 1 4)) m₁ r' m' := by
+  cases h with
+  | placed hm _ hn => exact ⟨_, hm, hn⟩
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht
+  | bitField hm _ hn => exact ⟨_, hm, hn⟩
+  | volBitField ha => cases ha
+  | volCplxStore _ hc => exact hc.elim
+  | volVa ha => cases ha
+  | volAgg ha _ _ hc => cases ha <;> cases hc
+  | nullptrAccess _ hm hn => exact ⟨_, hm, hn⟩
+  | earlyRead _ _ _ _ hd => simp [RExpr.done] at hd
+  | earlyVolObj _ _ _ _ hd => simp [RExpr.done] at hd
+  | volObj ha _ _ hc hr hb hv =>
+    simp only [accessed, pStore, Option.some.injEq, Prod.mk.injEq] at ha
+    obtain ⟨rfl, rfl, rfl⟩ := ha
+    change accessOf T intTy = _ at hc
+    rw [show accessOf T intTy = some (.int 4 true, 4) from rfl] at hc
+    cases hc
+    cases hr
+    simp only [memU, Option.some.injEq, show (1 : Nat) ≠ 0 from by decide, ↓reduceIte] at hb
+    subst hb
+    exact absurd hv union_vol_ptr_not_touch.2
+
+/-- **No longer stricter than C17**: `int *p = &u.i; *p = 1;` was
+undefined, a store through a pointer to bytes that `u.i` shares with
+the volatile `u.v`, since the memory keeps no more of the designation
+than the block and offset; with volatility per bit it touches no
+volatile bit, as C17 has it. -/
+theorem union_ptr_residual_defined (h : RedUB XU (pStore (.blk 0 0)) memU) :
+    ∃ m₁, Mem.RevealMore memU m₁ ∧ ¬ ∃ r' m', Red XU (pStore (.blk 0 0)) m₁ r' m' :=
+  union_vol_ptr_defined h
 
 /-- **A volatile access to an ordinary object is defined**, and is a
 volatile access with its event (6.3.2.3p2): `*(volatile int *)&x` for a
@@ -2485,7 +2569,7 @@ def compR : RExpr :=
 
 theorem vol_obj_compound_ub (a : Act) : RedUB ⟨L, a⟩ compR (mem 8 seven vI2) :=
   .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl
-    ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (by vslice)
 
 /-- `++*(int *)&v`. -/
@@ -2493,7 +2577,7 @@ def incR : RExpr := .op (.incDec true true (lv intTy) (.signed 32) intTy false) 
 
 theorem vol_obj_inc_ub (a : Act) : RedUB ⟨L, a⟩ incR (mem 8 seven vI2) :=
   .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl
-    ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (by vslice)
 
 /-- `int *volatile vp`, 8 bytes, at block 0. -/
@@ -2507,14 +2591,14 @@ theorem resolve0 : (mem 8 seven vP).Resolve (.blk 0 0) 8 8 0 0 :=
 def ptrCompR : RExpr := .op (.ptrCompoundAssign (lv ptrTy) (rv intTy) 4 false) ptrTy [.loc (.blk 0 0) [], .val (.int 1) []]
 
 theorem vol_obj_ptr_compound_ub (a : Act) : RedUB ⟨L, a⟩ ptrCompR (mem 8 seven vP) :=
-  .volObj rfl rfl (fun h => h) rfl resolve0 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+  .volObj rfl rfl (fun h => h) rfl resolve0 rfl (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (by vslice)
 
 /-- `(*(int **)&vp)++`. -/
 def ptrIncR : RExpr := .op (.ptrIncDec false true (lv ptrTy) 4) ptrTy [.loc (.blk 0 0) []]
 
 theorem vol_obj_ptr_inc_ub (a : Act) : RedUB ⟨L, a⟩ ptrIncR (mem 8 seven vP) :=
-  .volObj rfl rfl (fun h => h) rfl resolve0 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+  .volObj rfl rfl (fun h => h) rfl resolve0 rfl (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (by vslice)
 
 /-- `__builtin_add_overflow(1, 2, (int *)&v)`: the store to the result's
@@ -2525,31 +2609,41 @@ def ovfR : RExpr :=
 
 theorem vol_obj_overflow_ub (a : Act) : RedUB ⟨L, a⟩ ovfR (mem 8 seven vI2) :=
   .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl
-    ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel))
     (by vslice)
 
-/-- **A volatile local's block records its volatile bytes**
-(`AllocLocals`, `volRanges`), and a plain local's none. -/
+/-- **A volatile local's block is volatile by its declared type**
+(`AllocLocals`, `Block.VolatileAt`), and a plain local's has no
+volatile bit. -/
 theorem alloc_vol_local (m : Mem) :
-    ((m.alloc 4 4 (SemTests.fixTy vintTy) (volRanges T #[] 4 vintTy) (.object true) .unit false).1.blocks m.next).map (·.volatile) = some [(0, 4)] ∧
-      ((m.alloc 4 4 (SemTests.fixTy intTy) (volRanges T #[] 4 intTy) (.object true) .unit false).1.blocks m.next).map (·.volatile) = some [] := by
-  simp [Mem.alloc, Mem.update, volRanges_scalar.1, volRanges_scalar.2]
+    (∀ blk, (m.alloc 4 4 (SemTests.fixTy vintTy) (.object true) .unit false).1.blocks m.next = some blk →
+      blk.VolatileAt 0 0 ∧ blk.VolatileAt 3 7) ∧
+      ∀ blk, (m.alloc 4 4 (SemTests.fixTy intTy) (.object true) .unit false).1.blocks m.next = some blk →
+        blk.volFree = true := by
+  refine ⟨fun blk h => ?_, fun blk h => ?_⟩ <;> simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at h <;>
+    subst h
+  · exact ⟨Block.volatileAt_of_ty (blk' := { blk 4 with ty := SemTests.fixTy vintTy }) rfl rfl
+      (Block.volatileAt_of_volAtB (by decide +kernel)),
+      Block.volatileAt_of_ty (blk' := { blk 4 with ty := SemTests.fixTy vintTy }) rfl rfl
+      (Block.volatileAt_of_volAtB (by decide +kernel))⟩
+  · rfl
 
-/-- **A startup block's mask is its type's** (`InitBlock`): a unit's
-object has the volatile bytes of its type; a function's block has none. -/
+/-- **A startup block's volatile bits are its type's** (`InitBlock`): a
+unit's object has the declared type of its definition. -/
 theorem initBlock_volatile {L' : Linked} {s : Sym} {b : Block} {u : Nat} {g : GlobalVar} (hd : L'.objDefs s = [(u, g)])
     (h : InitBlock L' s b) (hf : L'.funDefs s = []) (hfd : L'.funDecls s = []) :
-    b.volatile = volRanges L'.target (L'.comps u) b.size g.type := by
+    b.ty = L'.declTy u g.type := by
   cases h with
   | fnUnit h' => rw [hf] at h'; cases h'
   | fnEnv h' => exact absurd hfd h'
-  | objUnit h' _ _ hs _ _ _ _ hv => rw [hd] at h'; cases h'; rw [hs]; exact hv
+  | objUnit h' _ _ _ _ _ _ _ hty => rw [hd] at h'; cases h'; exact hty
   | objEnv _ h' => rw [hd] at h'; cases h'
 
-/-- **Allocating a local records its volatile bytes** (`AllocLocals`). -/
+/-- **Allocating a local gives it its declared type** (`AllocLocals`),
+and with it its volatile bits. -/
 theorem allocLocals_volatile {L' : Linked} {a a' : Act} {m m' : Mem} {x : String} {lv : LocalVar} {bs : List BlockId}
     (hx : a.localVar x = some lv) (h : AllocLocals L' a m [x] a' m' bs) :
-    ∃ blk, m'.blocks m.next = some blk ∧ blk.volatile = volRanges L'.target (L'.comps a.unit) blk.size lv.type := by
+    ∃ blk, m'.blocks m.next = some blk ∧ blk.ty = L'.declTy a.unit lv.type := by
   cases h with
   | cons hlv _ _ h =>
     rw [hx] at hlv; cases hlv
@@ -2559,7 +2653,7 @@ theorem allocLocals_volatile {L' : Linked} {a a' : Act} {m m' : Mem} {x : String
 /-- **So does binding a parameter** (`BindParams`). -/
 theorem bindParams_volatile {L' : Linked} {a a' : Act} {m m' : Mem} {p : Param} {v : Val} {bs : List BlockId}
     (h : BindParams L' a m [p] [v] a' m' bs) :
-    ∃ blk, m'.blocks m.next = some blk ∧ blk.volatile = volRanges L'.target (L'.comps a.unit) blk.size p.var.type := by
+    ∃ blk, m'.blocks m.next = some blk ∧ blk.ty = L'.declTy a.unit p.var.type := by
   cases h with
   | cons _ _ _ hi h =>
     cases h with
@@ -2586,24 +2680,26 @@ theorem bindParams_volatile {L' : Linked} {a a' : Act} {m m' : Mem} {p : Param} 
         subst hb
         simp only [Mem.update, Mem.commit, Mem.alloc, ↓reduceIte]; exact ⟨_, rfl, rfl⟩
 
-/-- **An object no unit defines has the volatile bytes of each
-declaration of it** (`InitBlock.objEnv`). -/
+/-- **An object no unit defines has the declared type of a declaration
+of it** (`InitBlock.objEnv`), and with it that declaration's volatile
+bits. -/
 theorem initBlock_env_volatile {L' : Linked} {s : Sym} {b : Block} (hd : L'.objDefs s = [])
     (hf : L'.funDefs s = []) (hfd : L'.funDecls s = []) (h : InitBlock L' s b) :
-    b.volatile = (L'.objDecls s).flatMap (fun d => volRanges L'.target (L'.comps d.1) b.size d.2.type) := by
+    ∃ d ∈ L'.objDecls s, b.ty = L'.declTy d.1 d.2.type := by
   cases h with
   | fnUnit h' => rw [hf] at h'; cases h'
   | fnEnv h' => exact absurd hfd h'
   | objUnit h' => rw [hd] at h'; cases h'
-  | objEnv _ _ _ _ _ _ _ _ _ hv => exact hv
+  | objEnv _ _ _ _ _ _ _ _ _ hv => obtain ⟨d, hd, hty, -⟩ := hv; exact ⟨d, hd, hty⟩
 
 /-- **The environment's own static storage is not volatile**
-(`EnvStatic`). -/
-theorem envStatic_not_volatile {blk : Block} (h : EnvStatic blk) : blk.volatile = [] := h.2.2.2.2.2.2.1
+(`EnvStatic`: no declared type is known, `DeclTy.unknown`). -/
+theorem envStatic_not_volatile {blk : Block} (h : EnvStatic blk) (j k : Nat) : ¬ blk.VolatileAt j k :=
+  Block.not_volatileAt_of_volFree (by unfold Block.volFree; rw [h.2.2.2.2.2.2]) j k
 
 /-- **Nor is an object the environment allocates** (`EnvOp.alloc`). -/
 theorem envOps_alloc_not_volatile {A : Nat → Prop} {m m' : Mem} {a n : Nat} (h : Mem.EnvOps A m [.alloc a n] m') :
-    ∃ blk, m'.blocks m.next = some blk ∧ blk.volatile = [] := by
+    ∃ blk, m'.blocks m.next = some blk ∧ blk.volFree = true := by
   cases h with
   | alloc _ _ hb _ _ h =>
     cases h with
@@ -2618,24 +2714,24 @@ theorem envOps_alloc_not_volatile {A : Nat → Prop} {m m' : Mem} {a n : Nat} (h
 `__builtin_memcpy(d, &sa, 4)` for `struct sa { int a[1]; volatile int v; }
 sa` copies `sa.a` only, so it touches nothing; one of 8 bytes does. -/
 theorem memcpy_named_partial :
-    ¬ VolTouch XU ((some (addrArg (varU "sa" (.mk (.composite 3) {} none)))).bind addrObj) (uB 16 saQT [(0, 16)]) 0 4 ∧
-      VolTouch XU ((some (addrArg (varU "sa" (.mk (.composite 3) {} none)))).bind addrObj) (uB 16 saQT [(0, 16)]) 0 8 := by
-  refine ⟨fun h => ?_, .inr (by decide)⟩
+    ¬ VolTouch XU ((some (addrArg (varU "sa" (.mk (.composite 3) {} none)))).bind addrObj) (uB 16 saQT) 0 4 (fun _ => 255) ∧
+      VolTouch XU ((some (addrArg (varU "sa" (.mk (.composite 3) {} none)))).bind addrObj) (uB 16 saQT) 0 8 (fun _ => 255) := by
+  refine ⟨fun h => ?_, .inr ⟨(4, 8), by decide, Block.volBits_255 4 (by decide) (by decide) (by decide +kernel)⟩⟩
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **One byte of `volatile int va[1]`** (the array passed, decayed)
 touches it, though it holds no whole element. -/
 def decayArg (e : Ast.Expr) : Ast.Expr := .mk (.conv .arrayDecay e false false) ptrTy .rvalue default
 
 theorem memcpy_named_one_byte :
-    VolTouch XU ((some (decayArg (varU "va" (.mk (.array vintTy (.fixed 1)) {} none)))).bind addrObj) (uB 16 vaQT [(0, 16)]) 0 1 :=
-  .inr (by decide)
+    VolTouch XU ((some (decayArg (varU "va" (.mk (.array vintTy (.fixed 1)) {} none)))).bind addrObj) (uB 16 vaQT) 0 1 (fun _ => 255) :=
+  .inr ⟨(0, 4), by decide, Block.volBits_255 0 (by decide) (by decide) (by decide +kernel)⟩
 
 /-- **No designation through an integer**: `(void *)(unsigned long)&u.i`
 is not `&u.i` to `addrObj` (the conversion back may give another
-object's address), so a copy through it is judged by the bytes. -/
+object's address), so a copy through it is judged by the block's bits (of a block of `volatile unsigned char`s here). -/
 def intCastArg : Ast.Expr :=
   .mk (.conv .intToPointer (.mk (.conv .pointerToInt (.mk (.addrOf (mem' (varU "u" uTy) 0 1 intTy)) ptrTy .rvalue default)
     true false) (.mk (.int .ulong) {} none) .rvalue default) true false) ptrTy .rvalue default
@@ -2651,7 +2747,7 @@ def ovfU (res : Ast.Expr) : RExpr :=
 
 theorem ovf_member_designation :
     (accessed (ovfU (addrArg ui))) = some (.blk 0 0, intTy, some ui) ∧
-      VolTouch XU (some (mem' (varU "u" uTy) 0 0 vintTy)) (uB 16 uTy [(0, 16)]) 0 4 := ⟨rfl, .inl rfl⟩
+      VolTouch XU (some (mem' (varU "u" uTy) 0 0 vintTy)) (uB 16 uTy) 0 4 (fun _ => 255) := ⟨rfl, .inl rfl⟩
 
 theorem ovf_member_not_volObj (m : Mem) (h : RedUB XU (ovfU (addrArg ui)) m) :
     ∃ m₁, Mem.RevealMore m m₁ ∧ ¬ ∃ r' m', Red XU (ovfU (addrArg ui)) m₁ r' m' := by
@@ -2673,14 +2769,21 @@ theorem ovf_member_not_volObj (m : Mem) (h : RedUB XU (ovfU (addrArg ui)) m) :
     exact absurd hv (union_member_not_touch _)
 
 /-- **A copy from a named flexible array of volatile enumerated
-elements touches it**: one byte of `fs.a` (passed decayed), by its
-declaration, though the table gives the elements no size. -/
+elements whose type has no size touches nothing**: one byte of `fs.a`
+(passed decayed) lies in its declaration's volatile ranges
+(`volRanges`), but the enum table gives the elements no size, so the
+block's type has no element there (`Sub.famElem`): the byte is the
+structure's padding, whose bits are not volatile (`Block.VolatileAt`).
+Before volatility per bit, the ranges alone made the copy undefined. -/
 def fsA : Ast.Expr :=
   mem' (varU "fs" (.mk (.composite 5) {} none)) 5 2
     (.mk (.array (.mk (.enum 0) { volatile := true } none) .incomplete) {} none)
 
-theorem memcpy_named_flex_enum : VolTouch XU ((some (decayArg fsA)).bind addrObj) (uB 16 fsQT [(0, 16)]) 12 1 :=
-  .inr (by decide)
+theorem memcpy_named_flex_enum : ¬ VolTouch XU ((some (decayArg fsA)).bind addrObj) (uB 16 fsQT) 12 1 (fun _ => 255) := by
+  intro h
+  rcases h with h | h
+  · cases h
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **A copy from `&uw.a[0]` of `uw.a`'s bytes is a copy of `uw.a`**
 (C17 6.3.2.1p3: `uw.a` decays to `&uw.a[0]`), for `union { int a[2];
@@ -2692,12 +2795,12 @@ def uwA0 : Ast.Expr :=
     ptrTy .rvalue default) true) intTy .lvalue default
 
 theorem memcpy_first_element_array :
-    ¬ VolTouch XU ((some (decayArg uwA)).bind addrObj) (uB 16 uwQT [(0, 16)]) 0 8 ∧
-      ¬ VolTouch XU ((some (addrArg uwA0)).bind addrObj) (uB 16 uwQT [(0, 16)]) 0 8 := by
+    ¬ VolTouch XU ((some (decayArg uwA)).bind addrObj) (uB 16 uwQT) 0 8 (fun _ => 255) ∧
+      ¬ VolTouch XU ((some (addrArg uwA0)).bind addrObj) (uB 16 uwQT) 0 8 (fun _ => 255) := by
   refine ⟨fun h => ?_, fun h => ?_⟩ <;>
   · rcases h with h | h
     · cases h
-    · exact absurd h (by decide)
+    · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **`&(&uw.a[0])[0]` is `uw.a` too** (C17 6.5.6p8, 6.5.3.2p3): `addrObj`
 looks through `&*(p + k)` to what `p` points to, so a copy from it of
@@ -2713,11 +2816,11 @@ def starP : Ast.Expr :=
 
 theorem memcpy_nested_element_array :
     addrObj uwAA0 = some uwA ∧ addrObj (.mk (.addrOf starP) ptrTy .rvalue default) = some starP ∧
-      ¬ VolTouch XU (addrObj uwAA0) (uB 16 uwQT [(0, 16)]) 0 8 := by
+      ¬ VolTouch XU (addrObj uwAA0) (uB 16 uwQT) 0 8 (fun _ => 255) := by
   refine ⟨rfl, rfl, fun h => ?_⟩
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **A copy from `uw.a + 0` is a copy of `uw.a`** (C17 6.5.6p8,
 6.5.3.2p3: `uw.a + 0` is `&uw.a[0]`): it does not touch `uw.v`. -/
@@ -2725,11 +2828,11 @@ def uwPlus0 : Ast.Expr :=
   .mk (.ptrAdd (.mk (.conv .arrayDecay uwA false false) ptrTy .rvalue default) (idxC 0) 4 false) ptrTy .rvalue default
 
 theorem memcpy_ptr_add_array :
-    addrObj uwPlus0 = some uwA ∧ ¬ VolTouch XU (addrObj uwPlus0) (uB 16 uwQT [(0, 16)]) 0 8 := by
+    addrObj uwPlus0 = some uwA ∧ ¬ VolTouch XU (addrObj uwPlus0) (uB 16 uwQT) 0 8 (fun _ => 255) := by
   refine ⟨rfl, fun h => ?_⟩
   rcases h with h | h
   · cases h
-  · exact absurd h (by decide)
+  · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
 
 /-- **`(int)1.5` is 1** (C17 6.6p6: a floating constant cast to an
 integer type is in an integer constant expression; 6.3.1.4p1 truncates),

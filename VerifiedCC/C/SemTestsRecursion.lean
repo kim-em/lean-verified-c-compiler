@@ -128,12 +128,11 @@ theorem cycle (E : EnvSpec) (log : List Event) {m : Mem} {b : BlockId} {stk : Li
   obtain ⟨pb, v, hpb, hpa, hpk, hps, hpal, hpv⟩ := hI.pblk
   obtain ⟨pl, hc⟩ := hI.minv.consistent
   -- the new block
-  let vr := volRanges LF.target (LF.comps (actOf b).unit) 4 uTy
-  let m₁ := (m.alloc 4 4 (LF.declTy (actOf b).unit uTy) vr (.object true) .unit false).1
+  let m₁ := (m.alloc 4 4 (LF.declTy (actOf b).unit uTy) (.object true) .unit false).1
   have h0 : 0 < m.next := hI.minv.lt_next hI.fblk
-  obtain ⟨pl₁, hc₁, -, -⟩ := Proof.CStep.alloc_consistent (size := 4) (align := 4) (vr := vr) (k := .object true)
+  obtain ⟨pl₁, hc₁, -, -⟩ := Proof.CStep.alloc_consistent (size := 4) (align := 4) (k := .object true)
     (o := .unit) hc hI.minv.bounded (by decide) (by decide) (fun c h => by rw [hI.cons] at h; cases h)
-  have hm₁ : m₁.blocks m.next = some (Proof.CStep.newBlock m 4 4 (LF.declTy (actOf b).unit uTy) vr (.object true) .unit false) := by
+  have hm₁ : m₁.blocks m.next = some (Proof.CStep.newBlock m 4 4 (LF.declTy (actOf b).unit uTy) (.object true) .unit false) := by
     simp [m₁, Proof.CStep.alloc_blocks]
   -- the read of `n`
   have hload : Mem.Load m (.int 4 false) 4 (.blk b 0) b 0 m (.int (intOfBytes false (bytesOfInt 4 v))) :=
@@ -144,11 +143,11 @@ theorem cycle (E : EnvSpec) (log : List Event) {m : Mem} {b : BlockId} {stk : Li
   let r := wrapU 32 (x + 1)
   let w := convInt LF.target .uint r
   have hinit : m₁.Initialise (.int 4 false) 4 (.blk m.next 0) (.int w) m.next 0
-      (m₁.update m.next (Mem.setBytes (Proof.CStep.newBlock m 4 4 (LF.declTy (actOf b).unit uTy) vr (.object true) .unit false) 0
+      (m₁.update m.next (Mem.setBytes (Proof.CStep.newBlock m 4 4 (LF.declTy (actOf b).unit uTy) (.object true) .unit false) 0
         ((bytesOfInt 4 w).map .int))) :=
     .mk (.blk hm₁ rfl rfl (by simp [Proof.CStep.newBlock, Chunk.size]) (aligned_blk hm₁)) hm₁ rfl
   let t : Touch := ⟨false, b, 0, (Chunk.int 4 false).size, false, false, lvRepr nLv, touchKind (Chunk.int 4 false) nLv⟩
-  let m' := m₁.update m.next (Mem.setBytes (Proof.CStep.newBlock m 4 4 (LF.declTy (actOf b).unit uTy) vr (.object true) .unit false) 0
+  let m' := m₁.update m.next (Mem.setBytes (Proof.CStep.newBlock m 4 4 (LF.declTy (actOf b).unit uTy) (.object true) .unit false) 0
     ((bytesOfInt 4 w).map .int))
   refine ⟨[[], [] ++ [t] ++ []].flatten, m', ?inv, Plus.step (silent .retSome) ?run⟩
   case run =>
@@ -194,14 +193,14 @@ theorem cycle (E : EnvSpec) (log : List Event) {m : Mem} {b : BlockId} {stk : Li
         split at hb'
         · cases hb'; rfl
         · exact hI.minv.died b' blk' hb' ha
-    have hp := Proof.CStep.pres_update (blk' := Mem.setBytes (Proof.CStep.newBlock m 4 4 (LF.declTy (actOf b).unit uTy) vr (.object true) .unit false) 0
+    have hp := Proof.CStep.pres_update (blk' := Mem.setBytes (Proof.CStep.newBlock m 4 4 (LF.declTy (actOf b).unit uTy) (.object true) .unit false) 0
       ((bytesOfInt 4 w).map .int)) hm₁ ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
     refine ⟨(hp hw₁).1, by simp [m', m₁, Mem.update, Mem.alloc, hI.cons], ?_, ?_⟩
     · rw [Proof.CStep.update_ne _ _ (Nat.ne_of_lt h0)]
       simp only [m₁, Proof.CStep.alloc_blocks, show (0 : Nat) ≠ m.next from Nat.ne_of_lt h0, ↓reduceIte]
       exact hI.fblk
     · refine ⟨_, w, Proof.CStep.update_self _ _ _, rfl, rfl, rfl, rfl, ?_⟩
-      have := getBytes_setBytes (Proof.CStep.newBlock m 4 4 (LF.declTy (actOf b).unit uTy) vr (.object true) .unit false) ((bytesOfInt 4 w).map .int)
+      have := getBytes_setBytes (Proof.CStep.newBlock m 4 4 (LF.declTy (actOf b).unit uTy) (.object true) .unit false) ((bytesOfInt 4 w).map .int)
       simpa [bytesOfInt] using this
 
 /-! ### For ever -/

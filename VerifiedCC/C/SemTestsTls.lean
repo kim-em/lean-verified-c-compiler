@@ -609,7 +609,7 @@ theorem tlsBlockOf_init {L : Linked} {s : Sym} {t : Nat} {blk : Block} (h : L.tl
     split at h
     · rename_i n hn
       obtain ⟨bs, hbs, rfl⟩ := Option.map_eq_some_iff.mp h
-      exact ⟨by simpa using htl, ⟨u, g, hd⟩, .objUnit hd hn hbs rfl rfl rfl rfl (fun _ => rfl) rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
+      exact ⟨by simpa using htl, ⟨u, g, hd⟩, .objUnit hd hn hbs rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl, rfl, rfl⟩
     · cases h
   · cases h
 
@@ -619,11 +619,11 @@ theorem objUnit_eq {L : Linked} {s : Sym} {u : Nat} {g : GlobalVar} {blk : Block
     (hd : L.objDefs s = [(u, g)]) (h : InitBlock L s blk) :
     ∃ n bs, objSize L.target (L.comps u) g.type.ty = some n ∧ initBytes L u g n = some bs ∧ blk.size = n ∧
       blk.align = g.align ∧ blk.kind = .object true ∧ blk.owner = .unit ∧ (∀ i, blk.contents i = bs.getD i .undef) ∧
-      blk.volatile = volRanges L.target (L.comps u) n g.type ∧ blk.ty = L.declTy u g.type := by
+      blk.ty = L.declTy u g.type := by
   have hne : L.objDecls s ≠ [] := fun h0 => by simp [Linked.objDefs, h0] at hd
   have hf : L.funDecls s = [] := (hw.oneKind s hsym).resolve_left hne
   cases h with
-  | objUnit hd' hn hb hs ha hk ho hc hv hty => rw [hd] at hd'; cases hd'; exact ⟨_, _, hn, hb, hs, ha, hk, ho, hc, hv, hty⟩
+  | objUnit hd' hn hb hs ha hk ho hc hty => rw [hd] at hd'; cases hd'; exact ⟨_, _, hn, hb, hs, ha, hk, ho, hc, hty⟩
   | objEnv _ hd' => rw [hd] at hd'; cases hd'
   | fnUnit hd' => simp [Linked.funDefs, hf] at hd'
   | fnEnv hd' => exact absurd hf hd'
@@ -643,13 +643,13 @@ theorem allocTls_instance {L : Linked} {m₀ m m' : Mem} {s : Sym} {b₀ b : Nat
   obtain ⟨htl, ⟨u, g, hd⟩, hi, ha, hborn, hdied, hrl, heff⟩ := tlsBlockOf_init hb
   obtain ⟨blk₀, hb₀, hi₀, -⟩ := hm₀.blocks b₀ s hs
   have hsym : s ∈ L.syms := List.mem_of_getElem? hs
-  obtain ⟨n, bs, hn, hbs, h1, h2, h3, h4, h5, h6, h7⟩ := objUnit_eq hw hsym hd hi
-  obtain ⟨n', bs', hn', hbs', h1', h2', h3', h4', h5', h6', h7'⟩ := objUnit_eq hw hsym hd hi₀
+  obtain ⟨n, bs, hn, hbs, h1, h2, h3, h4, h5, h7⟩ := objUnit_eq hw hsym hd hi
+  obtain ⟨n', bs', hn', hbs', h1', h2', h3', h4', h5', h7'⟩ := objUnit_eq hw hsym hd hi₀
   rw [hn] at hn'; cases hn'; rw [hbs] at hbs'; cases hbs'
   have htls : L.tlsBlock b₀ = true := by simp only [Linked.tlsBlock, hs]; exact htl
   refine ⟨rfl, rfl, rfl, fun b' hb' => by simp [Mem.update, hb'], blk, by simp [Mem.update], htls,
     ⟨blk₀, hb₀, by rw [h1, h1'], by rw [h2, h2'], by rw [h3, h3'], by rw [h4, h4'],
-      funext fun i => by rw [h5, h5'], by rw [h6, h6'], by rw [h7, h7'], by rw [heff, hm₀.noEff b₀ blk₀ hb₀]⟩, ha, hborn, hdied, hrl⟩
+      funext fun i => by rw [h5, h5'], by rw [h7, h7'], by rw [heff, hm₀.noEff b₀ blk₀ hb₀]⟩, ha, hborn, hdied, hrl⟩
 
 /-! #### A startup memory of the valid program `LV` -/
 
@@ -704,16 +704,16 @@ theorem LV_initMem : InitMem LV mV := by
     match b, hs with
     | 0, hs =>
       cases hs
-      exact ⟨_, rfl, .objUnit LV_objDefs_x rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide) rfl, rfl, rfl, rfl⟩
+      exact ⟨_, rfl, .objUnit LV_objDefs_x rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl⟩
     | 1, hs =>
       cases hs
-      exact ⟨_, rfl, .objUnit LV_objDefs_g rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide) rfl, rfl, rfl, rfl⟩
+      exact ⟨_, rfl, .objUnit LV_objDefs_g rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl⟩
     | 2, hs =>
       cases hs
-      exact ⟨_, rfl, .objUnit LV_objDefs_q rfl (by decide) rfl rfl rfl rfl (fun _ => rfl) (by decide) rfl, rfl, rfl, rfl⟩
+      exact ⟨_, rfl, .objUnit LV_objDefs_q rfl (by decide) rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl⟩
     | 3, hs =>
       cases hs
-      exact ⟨_, rfl, .fnUnit LV_funDefs_f rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+      exact ⟨_, rfl, .fnUnit LV_funDefs_f rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
   · intro b h1 h2; rw [LV_syms, hstr] at h1; simp only [mV, List.length_cons, List.length_nil] at h1 h2; omega
   · intro b h
     have : b ≠ 0 ∧ b ≠ 1 ∧ b ≠ 2 ∧ b ≠ 3 := by

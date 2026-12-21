@@ -1286,7 +1286,7 @@ theorem lit_loop_new_object (E : EnvSpec) (log : List Event) (cc : Ast.Expr) (bo
 /-- The memory of the next iteration of `lit_loop_new_object`, after its
 entry into the body places the literal's new object. -/
 def nextMem : Mem :=
-  (((litMem intTy 4).freeAll [0]).alloc 4 8 (LS.declTy (actOf intTy).unit (lvOf intTy).type) [] (.object true)
+  (((litMem intTy 4).freeAll [0]).alloc 4 8 (LS.declTy (actOf intTy).unit (lvOf intTy).type) (.object true)
     .unit false).1
 
 /-- C17 6.5.2.5p16 (EXAMPLE 9) across the iteration boundary: where the
@@ -1402,7 +1402,7 @@ not undefined. -/
 theorem lit_volatile_stuck :
     ¬ RedInSlice T (.op (litN #[st7]) volIntTy [.val .void [], op1 volIntTy]) ∧
       ¬ ∃ r' m', Red (XL volIntTy) (.op (litN #[st7]) volIntTy [.val .void [], op1 volIntTy])
-        (litMem volIntTy 4 (vol := [(0, 4)])) r' m' := by
+        (litMem volIntTy 4) r' m' := by
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
@@ -1474,7 +1474,7 @@ theorem stmt_expr_rmw_blocked (E : EnvSpec) (log : List Event) (c : ExprCont) (k
   | stmtExprS _ _ _ hr | call _ _ hr => simp [RExpr.rmwOpen, rmwOpenList, heldRead, hst] at hr
 
 /-- The memory after the statement expression's `int` object is placed. -/
-def mI (m : Mem) : Mem := (m.alloc 4 4 (LS.declTy (actOf intTy).unit iLv.type) [] (.object true) .unit false).1
+def mI (m : Mem) : Mem := (m.alloc 4 4 (LS.declTy (actOf intTy).unit iLv.type) (.object true) .unit false).1
 
 /-- **Entry with an object**: `({ int i = ...; ...; }) + 1`, here with
 the object `i`. Entering allocates a new block for `i` (`AllocLocals`,
@@ -1700,8 +1700,8 @@ def actBig : Act :=
 /-- An object of `2 ^ 47` bytes cannot be placed (the allocation cause
 of `block_alloc_ub`, `stmt_expr_alloc_ub` and
 `stmt_expr_goto_inside_ub`; see `Block.Fits`). -/
-theorem big_unplaceable (m : Mem) (al : Nat) {ty : DeclTy} (vr : List (Nat × Nat)) (k : BlockKind) :
-    ¬ ∃ pl, Mem.Consistent (m.alloc (2 ^ 47) al ty vr k .unit false).1 pl := by
+theorem big_unplaceable (m : Mem) (al : Nat) {ty : DeclTy} (k : BlockKind) :
+    ¬ ∃ pl, Mem.Consistent (m.alloc (2 ^ 47) al ty k .unit false).1 pl := by
   rintro ⟨pl, hc⟩
   obtain ⟨-, -, ⟨hal, hle, -⟩, -⟩ := hc.1 m.next _ (by simp [Mem.alloc, Mem.update] <;> rfl)
   simp only [Mem.addrBound] at hal hle
@@ -1716,7 +1716,7 @@ theorem big_no_alloc (m : Mem) : ¬ ∃ a' m' bs, AllocLocals LS actBig m ["big"
     rw [e] at hl; cases hl
     have e' : objSize LS.target (LS.comps actBig.unit) bigLv.type.ty = some (2 ^ 47) := rfl
     rw [e'] at hn; cases hn
-    exact big_unplaceable _ _ _ _ hp
+    exact big_unplaceable _ _ _ hp
 
 /-- See `Step.stmtExprUB`. -/
 theorem stmt_expr_alloc_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem) :

@@ -3505,7 +3505,7 @@ theorem mP_init : InitMem LP' mP := by
     rw [hs] at h
     rcases b with _ | b
     · cases h
-      exact ⟨pBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => by simp [pBlk]) (by decide) rfl, rfl, rfl, rfl⟩
+      exact ⟨pBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => by simp [pBlk]) rfl, rfl, rfl, rfl⟩
     · simp at h
   · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | b <;> simp [mP] at h1 h2
   · intro b h; rcases b with _ | b <;> simp [mP] at h ⊢
@@ -3764,7 +3764,7 @@ theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDe
     fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
   · intro b s h
     obtain ⟨u, f, body, hd⟩ := hf s (List.mem_of_getElem? h)
-    exact ⟨symBlk L b s, by simp [startMem, h], .fnUnit hd (by simp [symBlk, hd]) rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    exact ⟨symBlk L b s, by simp [startMem, h], .fnUnit hd (by simp [symBlk, hd]) rfl rfl rfl rfl, rfl, rfl, rfl⟩
   · intro b h1 h2; simp [startMem, hstr] at h1 h2; omega
   · intro b h; simp only [startMem] at h ⊢; simp [List.getElem?_eq_none (by omega : L.syms.length ≤ b)]
   · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h; intro h; cases h

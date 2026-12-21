@@ -337,11 +337,11 @@ theorem va_arg_reg_const_gp_no_step (r' : RExpr) (m' : Mem) :
 
 /-! ### 8 to 11. Initialisations of `const` objects step -/
 
-theorem alloc_self (m : Mem) (size align : Nat) (ty : DeclTy) (vol : List (Nat × Nat)) (kind : BlockKind)
+theorem alloc_self (m : Mem) (size align : Nat) (ty : DeclTy) (kind : BlockKind)
     (owner : Owner) (rl : Bool) :
-    (m.alloc size align ty vol kind owner rl).1.blocks (m.alloc size align ty vol kind owner rl).2 =
+    (m.alloc size align ty kind owner rl).1.blocks (m.alloc size align ty kind owner rl).2 =
       some { size, align, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-               born := m.clock, died := none, kind, owner, ty, eff := fun _ => none, volatile := vol,
+               born := m.clock, died := none, kind, owner, ty, eff := fun _ => none,
                regLike := rl } := by
   simp [Mem.alloc, Mem.update]
 

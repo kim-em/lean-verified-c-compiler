@@ -44,7 +44,7 @@ def dLdbl : LeanCFrontend.Ast.QualType := .mk (.float .longDouble) {} none
 a recursion, each of declared type `int`. -/
 def stack : Nat → Mem
   | 0 => Mem.empty
-  | n + 1 => ((stack n).alloc 4 4 (LDeep.declTy 0 (.mk (.int .int) {} none)) [] (.object true) .unit false).1
+  | n + 1 => ((stack n).alloc 4 4 (LDeep.declTy 0 (.mk (.int .int) {} none)) (.object true) .unit false).1
 
 theorem stack_next : ∀ n, (stack n).next = n
   | 0 => rfl
@@ -69,7 +69,7 @@ theorem deep_places : ∀ n, ∃ pl, Mem.Consistent (stack n) pl
     refine ⟨fun _ => 0, fun _ _ h => ?_, fun _ _ _ _ _ h => ?_, fun _ h => ?_⟩ <;> simp [stack, Mem.empty] at h
   | n + 1 => by
     obtain ⟨pl, hc⟩ := deep_places n
-    obtain ⟨pl', hc', -⟩ := Proof.CStep.alloc_consistent (size := 4) (align := 4) (ty := LDeep.declTy 0 (.mk (.int .int) {} none)) (vr := []) (k := .object true) (o := .unit) (rl := false)
+    obtain ⟨pl', hc', -⟩ := Proof.CStep.alloc_consistent (size := 4) (align := 4) (ty := LDeep.declTy 0 (.mk (.int .int) {} none)) (k := .object true) (o := .unit) (rl := false)
       hc (stack_bounded n) (by decide) (by decide)
       (fun c hc => by rw [stack_constraints n] at hc; cases hc)
     exact ⟨pl', hc'⟩
@@ -87,8 +87,8 @@ placement** (see `mFill` for its blocks), above the bound. It tests that
 premise of `BindParams` only, for one allocation; not a full boot (issue
 #350). -/
 theorem params_place_beyond (s : List (BitVec 8)) (hs : s.length = 2 ^ 47 - 19)
-    (ty : DeclTy) (vr : List (Nat × Nat)) (k : BlockKind) (o : Owner) (rl : Bool) :
-    ∃ pl, Mem.Consistent ((SemTestsMainArgv.mFill s).alloc 4 4 ty vr k o rl).1 pl ∧
+    (ty : DeclTy) (k : BlockKind) (o : Owner) (rl : Bool) :
+    ∃ pl, Mem.Consistent ((SemTestsMainArgv.mFill s).alloc 4 4 ty k o rl).1 pl ∧
       Mem.addrBound ≤ pl (SemTestsMainArgv.mFill s).next := by
   open SemTestsMainArgv in
   have hb : ∀ b, (mFill s).next ≤ b → (mFill s).blocks b = none := fun b hb => by
@@ -99,7 +99,7 @@ theorem params_place_beyond (s : List (BitVec 8)) (hs : s.length = 2 ^ 47 - 19)
     · exact absurd h3 (by decide)
     · simp [mFill, Mem.allocArg, Mem.update, mF0]
   open SemTestsMainArgv in
-  obtain ⟨pl, hc, hx, -⟩ := Proof.CStep.alloc_consistent (o := o) (ty := ty) (vr := vr) (k := k) (rl := rl) (size := 4) (align := 4)
+  obtain ⟨pl, hc, hx, -⟩ := Proof.CStep.alloc_consistent (o := o) (ty := ty) (k := k) (rl := rl) (size := 4) (align := 4)
     (mFill_consistent s hs) hb (by decide) (by decide)
     (fun c hc => by simp [mFill, Mem.allocArg, Mem.update, mF0] at hc)
   refine ⟨pl, hc, ?_⟩
@@ -181,7 +181,7 @@ theorem reveal_full_none : (∃ pl, Mem.Consistent mFullR pl) ∧ ¬ ∃ m' a, m
 
 /-- A live `volatile int`, not revealed. -/
 def vIntBlk : Block :=
-  { oneBlk with size := 4, align := 4, volatile := [(0, 4)], ty := LDeep.declTy 0 (.mk (.int .int) { volatile := true } none) }
+  { oneBlk with size := 4, align := 4, ty := LDeep.declTy 0 (.mk (.int .int) { volatile := true } none) }
 
 /-- A live `volatile int` (block 1, `vIntBlk`), not revealed, beside `fullBlk`. -/
 def mFullV : Mem :=

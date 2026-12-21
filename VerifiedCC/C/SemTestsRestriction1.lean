@@ -97,7 +97,7 @@ def table : List (Name × Class) := [
   (``Step.retNoreturnUB, neither),  -- a return from a `_Noreturn` function
   (``Step.extRetNoreturnUB, neither),  -- a permitted return from a `_Noreturn` function
   (``Step.asmVolUB, neither),  -- after `AllPlaced`; a volatile object touched
-  (``Step.asmRetVolUB, neither),  -- output bytes satisfy `VolHit`
+  (``Step.asmRetVolUB, neither),  -- output bits touch a volatile bit (`Block.VolBits`)
   (``Step.emitCons, neither),  -- reaches no `.wrong` itself
   (``Step.emitNil, neither),  -- passes on the state the classified rule reached
   -- `CStep`

@@ -1053,7 +1053,7 @@ def sadd : RExpr := .op saddN scharTy [.loc (.blk 0 0) [], .val (.int intMax) []
 /-- `c`'s declared type. -/
 def scTy : DeclTy := SemTests.fixTy vscharTy
 
-theorem bmem_resolve {ty vol} (m : Mem) (hb : m.blocks 0 = some (bBlk0 ty vol)) : m.Resolve (.blk 0 0) 1 1 0 0 :=
+theorem bmem_resolve {ty} (m : Mem) (hb : m.blocks 0 = some (bBlk0 ty)) : m.Resolve (.blk 0 0) 1 1 0 0 :=
   .blk hb rfl rfl (by simp [bBlk0]) (fun _ _ => Nat.mod_one _)
 
 /-- **`c += INT_MAX` has a step** in `bmem`: with block 1 placed at 256,

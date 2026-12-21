@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsOverflow
+import VerifiedCC.C.VolChecks
 
 /-!
 # Regression tests of the C semantics: `__builtin_memcpy`
@@ -96,13 +97,12 @@ of a 16-byte buffer below. -/
 def buf16 (w v : Bool) : DeclTy :=
   fixTy (fxArr (fxQ .uchar { const := !w, volatile := v }) 16)
 
-/-- A live object of 16 bytes holding `bytes`, writable or not, with the
-volatile bytes `vol`, of declared type `ty` (by default the buffer
-`buf16` whose qualifiers match). -/
-def obj16 (bytes : Nat → AByte) (w : Bool := true) (vol : List (Nat × Nat) := [])
-    (ty : DeclTy := buf16 w (vol == [(0, 16)])) : Block :=
+/-- A live object of 16 bytes holding `bytes`, writable or not, of
+declared type `ty` (by default the non-volatile buffer `buf16` whose
+`const` matches; its volatile bits are `ty`'s). -/
+def obj16 (bytes : Nat → AByte) (w : Bool := true) (ty : DeclTy := buf16 w false) : Block :=
   { size := 16, align := 8, contents := bytes, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object w, volatile := vol, owner := .unit, ty }
+    died := none, kind := .object w, owner := .unit, ty }
 
 /-- Block 0 the source, block 1 the destination (zeros), block 2 the
 object the copied pointer points to (writable when `upW`). -/
@@ -1035,8 +1035,8 @@ def mcVolN : ExprNode :=
 defined `volatile`. -/
 def mcVolMem (src : Bool) : Mem :=
   { mcMem with blocks := fun b =>
-      if b = 0 then some (obj16 srcBytes true (if src then [(0, 16)] else []))
-      else if b = 1 then some (obj16 (fun _ => .int 0) true (if src then [] else [(0, 16)]))
+      if b = 0 then some (obj16 srcBytes true (buf16 true src))
+      else if b = 1 then some (obj16 (fun _ => .int 0) true (buf16 true !src))
       else mcMem.blocks b }
 
 /-- **A copy to an object defined `volatile` is undefined** (C17 6.7.3p6:
@@ -1052,7 +1052,7 @@ theorem memcpy_volatile_dst_ub :
   ⟨trivial, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
     (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)),
    .volCopy (q := .blk 1 0) (by decide) (.inl ⟨rfl, rfl⟩) (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl
-     (show VolHit _ _ _ from ⟨by decide, (0, 16), List.mem_singleton_self _, by decide, by decide, by decide⟩)⟩
+     (Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel))⟩
 
 /-- The call with its pointer operands evaluated and its count, the
 constant `16`, not yet. -/
@@ -1083,7 +1083,7 @@ theorem memcpy_volatile_dst_wrong (E : EnvSpec) (log : List Event) (c : ExprCont
 /-- **So is a copy from one.** -/
 theorem memcpy_volatile_src_ub : RedUB ctxA (mcR (.blk 1 0) (.blk 0 0) 16) (mcVolMem true) :=
   .volCopy (q := .blk 0 0) (by decide) (.inr ⟨rfl, rfl⟩) (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl
-    (show VolHit _ _ _ from ⟨by decide, (0, 16), List.mem_singleton_self _, by decide, by decide, by decide⟩)
+    (Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel))
 
 /-- **A copy of 0 bytes accesses none**, and is not `RedUB.volCopy`. -/
 theorem memcpy_volatile_zero_ok (h : RedUB ctxA (mcR (.blk 1 0) (.blk 0 0) 0) (mcVolMem false)) :
@@ -1110,7 +1110,7 @@ placed (block `b` at `0x1000 + 16 * b`), so that no refinement of the
 placement changes it (`revealMore_placed`). -/
 def volHiBlocks (b : BlockId) : Option Block :=
   Option.map (fun blk => { blk with addr := some (0x1000 + 16 * b) })
-    (if b = 2 then some (obj16 (fun _ => .int 0) true [(0, 16)]) else mcHi.blocks b)
+    (if b = 2 then some (obj16 (fun _ => .int 0) true (buf16 true true)) else mcHi.blocks b)
 
 def mcVolHi : Mem := { mcHi with blocks := volHiBlocks }
 
@@ -1186,7 +1186,7 @@ def partTy : DeclTy :=
 /-- `mcMem` with bytes 4 to 16 of the source volatile (an object with a
 volatile member after an ordinary one). -/
 def mcPartMem : Mem :=
-  { mcMem with blocks := fun b => if b = 0 then some (obj16 srcBytes true [(4, 16)] partTy) else (mcMem).blocks b }
+  { mcMem with blocks := fun b => if b = 0 then some (obj16 srcBytes true partTy) else (mcMem).blocks b }
 
 /-- **A copy of the ordinary bytes only is not `RedUB.volCopy`**: 4 bytes
 from offset 0 of the source, none volatile, to the plain destination. -/
@@ -1202,14 +1202,14 @@ theorem memcpy_ordinary_part_not_volCopy (h : RedUB ctxA (mcR (.blk 1 0) (.blk 0
   | volAgg ha _ _ hc => cases ha <;> cases hc
   | volObj ha => simp [accessed, mcR] at ha
   | volCopy _ hq hr hb hv =>
-    rcases hq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
-      obtain ⟨-, r, hr', h1, -, -⟩ := (show VolHit _ _ _ from hv) <;> cases hr <;>
-      simp [mcPartMem, mcMem, obj16] at hb <;> subst hb <;> simp_all
+    rcases hq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases hr <;>
+      simp [mcPartMem, mcMem, obj16] at hb <;> subst hb <;>
+      exact absurd hv (Block.not_volBits_of_noVolBitsB (by decide +kernel))
 
 /-- **A copy of the volatile bytes is**: 4 bytes from offset 4 of the
 same source (`RedUB.volCopy` at the offset `Mem.Resolve` gives). -/
 theorem memcpy_volatile_part_ub : RedUB ctxA (mcR (.blk 1 0) (.blk 0 4) 4) mcPartMem :=
   .volCopy (q := .blk 0 4) (by decide) (.inr ⟨rfl, rfl⟩) (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl
-    (show VolHit _ _ _ from ⟨by decide, (4, 16), List.mem_singleton_self _, by decide, by decide, by decide⟩)
+    (Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel))
 
 end VerifiedCC.C.SemTestsMemcpy

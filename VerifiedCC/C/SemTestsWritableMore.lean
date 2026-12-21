@@ -72,7 +72,7 @@ declared type is `const unsigned char[16]`, so `const` at every bit;
 block 2, after it, writable. -/
 def mcC : Mem :=
   { SemTestsMemcpy.mcMem with
-    blocks := fun b => if b = 1 then some (SemTestsMemcpy.obj16 (fun _ => .int 0) true [] (SemTestsMemcpy.buf16 false false))
+    blocks := fun b => if b = 1 then some (SemTestsMemcpy.obj16 (fun _ => .int 0) true (SemTestsMemcpy.buf16 false false))
       else SemTestsMemcpy.mcMem.blocks b }
 
 theorem mcC_lo_bad (p : Ptr) : ¬ Mem.ZeroDst mcC p 1 := by
@@ -167,7 +167,7 @@ its image's are** (`TlsInstance.image`: the same declared type and size). -/
 theorem tlsInstance_constAt {L : Linked} {m₀ : Mem} {b : BlockId} {t : Nat} {blk blk₀ : Block}
     (h : TlsInstance L m₀ b t blk) (hb : m₀.blocks b = some blk₀) (j k : Nat) :
     blk.ConstAt j k ↔ blk₀.ConstAt j k := by
-  obtain ⟨blk₁, hb₁, hs, -, -, -, -, -, hty, -⟩ := h.image
+  obtain ⟨blk₁, hb₁, hs, -, -, -, -, hty, -⟩ := h.image
   rw [hb] at hb₁; cases hb₁
   unfold Block.ConstAt; rw [hty, hs]
 

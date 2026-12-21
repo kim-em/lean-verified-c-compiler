@@ -6,6 +6,7 @@ import VerifiedCC.C.WritableTactics
 import VerifiedCCSpec.C.Step
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsVolRMW
+import VerifiedCC.C.VolChecks
 
 /-!
 # Semantics tests of GNU inline assembly
@@ -66,9 +67,10 @@ def mem (xAlive : Bool := true) (xKind : BlockKind := .object true) : Mem :=
       else if b = 2 then some (blkAt 48 (intBytes 0) true) else none,
     next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
-/-- Revealing addresses keeps every block's volatile bytes. -/
-theorem revealMore_vol {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
-    ∀ {b blk}, m₀.blocks b = some blk → ∃ blk', m.blocks b = some blk' ∧ blk'.volatile = blk.volatile := by
+/-- Revealing addresses keeps every block's declared type, so its
+volatile bits. -/
+theorem revealMore_ty {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
+    ∀ {b blk}, m₀.blocks b = some blk → ∃ blk', m.blocks b = some blk' ∧ blk'.ty = blk.ty := by
   induction h with
   | refl => exact fun hb => ⟨_, hb, rfl⟩
   | @step _ _ _ b' _ hr _ ih =>
@@ -81,17 +83,20 @@ theorem revealMore_vol {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
       · subst hbb; simp only [Mem.update, ↓reduceIte, Option.some.injEq] at h1; subst h1; exact ⟨_, hb', h2⟩
       · exact ⟨blk'', by simpa [Mem.update, hbb] using h1, h2⟩
 
-/-- No block of `mem` holds a volatile byte, and an operand `lv t` names
-no object of `L` (no unit): no access touches, with more addresses revealed, a volatile object
-(`Step.asmVolUB`). -/
+/-- No block of `mem` has a volatile bit (each is a plain `int`), and an
+operand `lv t` names no object of `L` (no unit): no access touches, with
+more addresses revealed, a volatile bit (`Step.asmVolUB`). -/
 theorem lv_no_touch {a : Act} {t : QualType} {x : Bool} {kd : BlockKind} {m₀ : Mem} {b : BlockId} {blk : Block}
     {off n : Nat} (hm : Mem.RevealMore (mem x kd) m₀) (hb : m₀.blocks b = some blk) :
-    ¬ VolTouch ⟨L, a⟩ (some (lv t)) blk off n := by
+    ¬ VolTouch ⟨L, a⟩ (some (lv t)) blk off n (fun _ => 255) := by
   intro hv
-  have hv' : VolHit blk.volatile off n := hv
-  obtain ⟨blk', hb', hvol⟩ := revealMore_vol hm hb
-  have h0 : blk'.volatile = [] := by rcases b with _ | _ | _ | b <;> simp [mem] at hb' <;> (subst hb'; rfl)
-  rw [← hvol, h0] at hv'; obtain ⟨-, r, hr, -⟩ := hv'; simp at hr
+  have hv' : blk.VolBits off n (fun _ => 255) := hv
+  obtain ⟨blk', hb', hty⟩ := revealMore_ty hm hb
+  have h0 : blk'.volFree = true := by
+    rcases b with _ | _ | _ | b <;> simp [mem] at hb' <;> subst hb' <;>
+      first | rfl | (cases kd with | object w => cases w <;> rfl | function => rfl)
+  have h1 : blk.volFree = true := by rw [← h0]; simp only [Block.volFree, hty]
+  exact Block.not_volBits_of_volFree h1 _ _ _ hv'
 
 /-- Constraints and operands. -/
 def cR : AsmConstraint := { places := [.reg .r] }
