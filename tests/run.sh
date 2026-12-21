@@ -4277,14 +4277,30 @@ for f in "$root"/tests/intake/reject/*.c; do
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
 # may-alias-query.c: a feature query on may_alias, which lean-c-frontend's
-# preprocessor answers differently from GCC, is refused with no position
-# (Driver.MayAliasAttr.queryRefused), and nothing else is reported.
+# preprocessor answers differently from GCC, is refused
+# (Driver.MayAliasAttr.queryRefused): exit status 1 and a single error, with
+# no source position. Then each query spelling alone: the three operators,
+# the plain and decorated names, unscoped or under gnu:: or __gnu__::, and
+# one under another namespace, which is not refused.
 f="$root/tests/intake/may-alias-query.c"; e="$out/may-alias-query.err"
-if "$cc" -fsyntax-only "$f" 2>"$e"; then fail "intake: may-alias-query.c is refused (it was accepted)"
-elif [ "$(grep -c -- 'error: ' "$e")" = 1 ] \
-     && has -E -- '^error: the preprocessor query __has_attribute\(may_alias\) is outside the slice: .*\[slice\.may-alias\]$' < "$e"; then
+"$cc" -fsyntax-only "$f" 2>"$e"; st=$?
+if [ "$st" = 1 ] && [ "$(grep -c -- 'error: ' "$e")" = 1 ] \
+   && has -E -- '^error: the preprocessor query __has_attribute\(may_alias\) is outside the slice: .*\[slice\.may-alias\]$' < "$e"; then
   pass "intake: may-alias-query.c's feature query on may_alias is refused (slice.may-alias)"
-else fail "intake: may-alias-query.c: expected the query refusal [slice.may-alias] alone, got: $(head -3 "$e")"; fi
+else fail "intake: may-alias-query.c: expected status 1 and the query refusal [slice.may-alias] alone, got status $st: $(head -3 "$e")"; fi
+maq_bad=
+for q in '__has_attribute(may_alias)' '__has_attribute(__may_alias__)' '__has_attribute(gnu::may_alias)' \
+         '__has_c_attribute(gnu::may_alias)' '__has_c_attribute(__gnu__::__may_alias__)' '__has_cpp_attribute(gnu::may_alias)' \
+         '__has_attribute(clang::may_alias)'; do
+  printf '#if %s\nint a;\n#endif\nint main(void) { return 0; }\n' "$q" > "$out/maq.c"
+  "$cc" -fsyntax-only "$out/maq.c" 2>"$out/maq.err"; st=$?
+  case $q in
+    *clang::*) [ "$st" = 0 ] || maq_bad="$maq_bad $q(refused)" ;;
+    *) [ "$st" = 1 ] && grep -F -- "[slice.may-alias]" "$out/maq.err" | has -F -- "the preprocessor query" || maq_bad="$maq_bad $q(status $st)" ;;
+  esac
+done
+if [ -z "$maq_bad" ]; then pass "intake: every query spelling on may_alias is refused, one under another namespace is not"
+else fail "intake: may_alias queries:$maq_bad"; fi
 # knr-later-proto.c's refusal names the merged-prototype restriction.
 e="$out/reject-knr-later-proto.c.err"
 if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \

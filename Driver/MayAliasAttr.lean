@@ -18,7 +18,9 @@ access naming a variable apart from an access of a type of another
 class because that access would be undefined in C17
 (`Slice.typeMayAlias`), could admit a pair the semantics makes undefined
 where GCC defines it: `(x = 0L, set()) + (flag && *p != 0.0)` with `D *p
-= (D *)&x`. The driver refuses every `may_alias` entry in the
+= (D *)&x`, `flag` 0 initially and `set()` setting it to 1 and returning
+0, so that the read runs only after `set()`'s body, which follows the
+store. The driver refuses every `may_alias` entry in the
 preprocessed unit, in system headers too, when it reads C source (a
 frozen unit's AST, `Driver.FrozenIntake`, is taken as given), until the
 frontend keeps the attribute, so that a type carrying it gets no class
@@ -35,8 +37,13 @@ on the query (GLib's `G_GNUC_MAY_ALIAS`) keeps the attribute under GCC
 and drops it here before the scan. So every recorded feature query on
 `may_alias` (`__has_attribute`, `__has_cpp_attribute` or
 `__has_c_attribute`, in either spelling, unscoped or under `gnu` or
-`__gnu__`, `PlacementAttr.queryParts?`) is refused too, whatever the
-branches contain (`queryRefused`).
+`__gnu__`, `PlacementAttr.queryParts?`) that the built-in preprocessor
+evaluates is refused too, whatever the branches contain
+(`queryRefused`). A branch it skips is not seen, and a guard on GCC's
+own version or predefined macros (`#if __GNUC__ >= 5`; the frontend
+advertises GNU C 4.2.1) can skip one GCC takes: that boundary is the
+placement attributes' (docs/C-SEMANTICS.md, *Refusals kept for agreement with GCC*;
+#340).
 -/
 
 namespace Driver.MayAliasAttr

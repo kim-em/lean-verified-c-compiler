@@ -13769,13 +13769,16 @@ over-approximation, and refuses more than the programs it is for:
   in. GCC's `may_alias` type attribute exempts a type from 6.5p7, and
   the pinned frontend discards it (`attr.ignored`), so the driver
   refuses every `may_alias` in the preprocessed unit, and every
-  feature query on it, since the frontend's preprocessor answers
+  attribute query on it that the built-in preprocessor evaluates, since the frontend's preprocessor answers
   `__has_attribute(may_alias)` with 0 where GCC answers 1, so a guarded
   typedef could keep the attribute under GCC and lose it before the scan
   (`Driver.MayAliasAttr`, `[slice.may-alias]`; a frozen unit's AST is
   taken as given, `Driver.FrozenIntake`; test:
-  tests/intake/reject/may-alias.c, may-alias-paste.c and
-  tests/intake/may-alias-query.c) until lean-c-frontend keeps the
+  tests/intake/reject/may-alias.c, may-alias-paste.c, may-alias-typeof.c
+  and tests/intake/may-alias-query.c; a branch the built-in preprocessor
+  skips is not seen, the placement attributes' boundary in *Refusals
+  kept for agreement with GCC*, #340) until
+  lean-c-frontend keeps the
   attribute, so that a type carrying it gets no class. A member access never counts as naming a variable, since a union
   member's stored bytes may be read through another member (6.5.2.3p3);
   nor is a character access kept apart, which may access any object. `buf[n++] = getc(fp)` (`buf` a pointer), `q += *idp(q++)`, `x +=
