@@ -31,8 +31,8 @@ components:
   (`defsApart_tag_refused`), as it does a regular `.Lvx`
   (`defsApart_lv_refused`); `.comm slot,4,4` passes (`defsApart_ok`).
 
-The inherited-size case (an unsized input definition fits no storage
-need; an explicitly sized one does) is `ProviderFitTests.unsized` and
+The inherited-size case (an unsized input definition fits no positive
+storage need; an explicitly sized one does) is `ProviderFitTests.unsized` and
 `ProviderFitTests.sized`.
 
 `EXT` in these comments stands for the C storage-class specifier that the

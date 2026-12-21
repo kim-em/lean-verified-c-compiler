@@ -179,9 +179,11 @@ theorem cc_compiled : True := by
     expectEq (F.extNames, F.objs, F.objAligns, F.vols) (ccF.extNames, ccF.objs, ccF.objAligns, ccF.vols)
   trivial
 
-/-- C's storage-class keyword for a declaration that is not a definition,
-spelt with an escape: the token itself may not appear in Lean source
-(`scripts/audit.sh`, which looks for Lean's FFI attribute). -/
+/-- C's storage-class keyword for external linkage, spelt with an escape:
+the token itself may not appear in Lean source (`scripts/audit.sh`, which
+looks for Lean's FFI attribute). In `ldSrc` the declaration it begins has
+no initializer, so it is not a definition (C17 6.9.2p1–2); with an
+initializer it would be one. -/
 def kwDecl : String := "\x65xtern"
 
 /-- A unit that uses a declared `long double` object. -/
@@ -296,7 +298,8 @@ open VerifiedCC.Main LeanCFrontend
 open VerifiedCC.Compile (Opts)
 
 /-- **The statements' arguments are the resolved inputs** (code round 1 of
-#1076, P2-10): each of `RefinesAt` and `SafeAt` is, by definition, the
+#1076, P2-10): each of `RefinesAt` and `SafeAt` (and, below,
+`NoStuckStatement`) is, by definition, the
 statement whose startup states, source semantics, interface, footprint,
 image and boundary relation all read the one resolved source
 `srcAt T units foreign` and its interface `Open.ifaceOf (srcAt …) tags`.
@@ -333,6 +336,25 @@ example (T : Target) (compile : Compiler) : SafeAt T compile ↔
               ∃ tt tr, bt = .fault tt ∧
                 Chop (abiRel (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) L st) tt tr ∧
                 bs.HasPrefix tr) := Iff.rfl
+
+/-- `NoStuckStatement` too (code round 4 of #1076, P3-9): its startup
+states, source semantics, interface, footprint, image and boundary
+relation read the same resolved source, at x86-64 Linux. -/
+example (compile : Compiler) : NoStuckStatement compile ↔
+    ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
+      (commons : List (_root_.Label × Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
+      (st : Link.Linked.Stack) (s₀ : MachineState),
+      LinkedFrom compile units bases commons foreign envRet L prof → (srcAt Target.x86_64_linux units foreign).WF →
+      Open.LinkLoaded L st (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))) s₀ prof →
+      (∀ x, Open.footprint L st (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))) x →
+        E.imageArea x) →
+      (∀ u ∈ units, Intake u.2) →
+      ∃ c₀, ImageStart units (srcAt Target.x86_64_linux units foreign) L s₀ c₀ ∧
+        ∀ bt, Behaves (Open.lts (Open.image L st
+            (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))))) (Open.init s₀) bt →
+          ∃ bs, Behaves (C.openLTS (srcAt Target.x86_64_linux units foreign) E) c₀ bs ∧
+            bt.ImprovesBy (abiRel (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag)))
+              L st) bs ∧ ∀ tr, bs ≠ .stuck tr := Iff.rfl
 
 /-- The boundary relation's context is the given interface's: its
 volatile ranges are `Open.volRangesOf` of that interface, unchanged
