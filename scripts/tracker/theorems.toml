@@ -173,3 +173,48 @@ summary = "Heap sort keeps every record: the serials sum to 12497500"
 proofs = ["c_spec", "machine_spec"]
 math = "TrackerTheorems/Heapsort/Math.lean"
 fact = "output_word"
+
+[[theorem]]
+program = "isqrt"
+namespace = "TrackerTheorems.Isqrt"
+ast = "TrackerTheorems/Isqrt/Program.lean"
+file = "TrackerTheorems/Isqrt/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "isqrt(10^7) = 3162"
+proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "crc32"
+namespace = "TrackerTheorems.Crc32"
+ast = "TrackerTheorems/Crc32/Program.lean"
+file = "TrackerTheorems/Crc32/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "The CRC-32 of 123456789 is cbf43926"
+proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "endian"
+namespace = "TrackerTheorems.Endian"
+ast = "TrackerTheorems/Endian/Program.lean"
+file = "TrackerTheorems/Endian/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "x86-64 stores 0x0102030405060708 low byte first"
+proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "bytes"
+namespace = "TrackerTheorems.Bytes"
+ast = "TrackerTheorems/Bytes/Program.lean"
+file = "TrackerTheorems/Bytes/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "FNV-1a of eight zero bytes is 9be17165"
+proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "digits"
+namespace = "TrackerTheorems.Digits"
+ast = "TrackerTheorems/Digits/Program.lean"
+file = "TrackerTheorems/Digits/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "The squares below 100000 sum to 333328333350000"
+proofs = ["c_spec", "machine_spec"]

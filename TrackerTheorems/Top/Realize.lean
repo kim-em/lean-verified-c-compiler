@@ -228,7 +228,7 @@ theorem putW_good {L : Linked} {syms : String → Nat} {A : Nat → Prop} {c : S
   refine ⟨some (.extRet _ _), (_, _), ⟨.extRet (r := some (.mk 32 ((cv.truncate 8).zeroExtend 32))) (ops := [.output 1 (cv.truncate 8)])
     ?_ (.output .nil) hof .here hbr, rfl⟩, by simp, by simp [openLTS], ?_⟩
   · rw [envOf_contract]
-    show Libc.putchar.allowed _ _ _ _ _ _
+    show Libc.putchar.allowed _ _ _ _ _ _ _
     exact ⟨cv, rfl, _, _, rfl, .inl ⟨rfl, rfl⟩⟩
   · refine ⟨trGood_snoc hg.1 (fun r ops he => ?_) (fun _ _ _ he => by cases he), trivial⟩
     simp only [Event.extRet.injEq] at he

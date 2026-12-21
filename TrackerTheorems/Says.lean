@@ -171,6 +171,7 @@ theorem Writes.seg {W : World} (hW : LibFn.putchar ∈ W.libc) {s : List Char} {
     have h1 : ch.toNat < 256 := hb ch List.mem_cons_self
     refine .out (fn := .putchar) hW rfl ?_ (ih (fun c hc => hb c (List.mem_cons_of_mem _ hc)) _)
     obtain ⟨c, hc, r', ops', he, hr⟩ := ha ⟨fun _ => False, fun _ _ => False, fun _ _ => False, fun _ => False⟩
+      ⟨fun _ => False, fun _ _ => False, fun _ _ => False, fun _ => False⟩
     simp only [List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at hc
     subst hc
     simp only [Event.extRet.injEq, Option.some.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and] at he

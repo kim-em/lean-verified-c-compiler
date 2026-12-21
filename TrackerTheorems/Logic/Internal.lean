@@ -30,17 +30,17 @@ variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : 
 /-- **A ready call into the units** steps, silently, to its call steps'
 states. -/
 theorem reach_ready1_internal [E.PreTrue] {P : List Event → Prop} {W Q : State × List Event → Prop}
-    (hc : NotAsm c) (hfa : Reads fpa) (hint : CallsInternal L m (ready1 r t lv pT lf e fty gen ty bf v fpa))
+    (hc : NotAsm c) (_hfa : Reads fpa) (hint : CallsInternal L m (ready1 r t lv pT lf e fty gen ty bf v fpa))
     (hcs : ∃ s, CallStep L E log (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m none s) (hP : P log)
     (hk : ∀ s, CallStep L E log (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m none s →
       Reach (openLTS L E) (fun c => P c.2) W Q (s, log)) :
     Reach (openLTS L E) (fun c => P c.2) W Q (.expr (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m, log) := by
   obtain ⟨s₀, hs₀⟩ := hcs
-  have hst := step_of_ready1 hfa hs₀
+  have hst := step_of_ready1 hs₀
   obtain ⟨h1, h2, h3, h4, h5⟩ := silent_node hst log
   refine .step hP h1 h2 h3 h4 h5 ⟨none, (s₀, log), hst, by simp⟩ fun l s hs => ?_
   obtain ⟨hs, hlog⟩ := hs
-  have hcs' := step_ready1 hc hfa ⟨_, _, hs₀⟩ hs
+  have hcs' := step_ready1 hc ⟨_, _, hs₀⟩ hs
   obtain ⟨rfl, -⟩ := callStep_internal hint hcs'
   rcases s with ⟨s, lg⟩
   simp only [Option.toList_none, List.append_nil] at hlog; subst hlog

@@ -1020,12 +1020,13 @@ these restrictions do not apply to it (PR 21's eleventh review). A checked link 
 directory, checked and discarded; one to another existing file that is
 not a regular file (a device, a FIFO, a directory) is refused, as the
 rename would replace it. A freestanding link calls `main` with no
-arguments (`Driver.startupAsm`), so only a `main` of type `int (void)`
-is accepted there: `int main(void) { ... }`, or a definition whose
-merged declaration has that prototype (`int main(void);` before or after
-`int main() { ... }`); a bare `int main() { ... }` alone is refused by
-the intake (`slice.function`, as *Checking separate links* says), and the
-driver admits no C23 dialect, where `int main()` would be a prototype.
+arguments (`Driver.startupAsm`), so only a `main` without parameters
+is accepted there: `int main(void) { ... }`, a definition whose merged
+declaration has that prototype (`int main(void);` before or after
+`int main() { ... }`), or a bare `int main() { ... }`, defined without a
+prototype and with no parameters (`tests/intake/accept/main-empty.c`, as
+*Checking separate links* says); the driver admits no C23 dialect, where
+`int main()` would be a prototype.
 It must be defined, with external
 linkage, by a lean-cc C unit of the link: compiled in this invocation,
 or recompiled from the record of an object compiled earlier
@@ -1237,7 +1238,13 @@ macros that reflect the host compiler's own code-generation state
 `-mtune=`) are, in the checked translation unit, the frontend's own
 (`__NO_INLINE__` defined, the others not), the macros of what this
 compiler compiles: a known restriction, kept so that common build flags
-stay accepted. The code model's macros are GCC's (milestone 6,
+stay accepted. Since the frontend defines no `__OPTIMIZE__`, glibc's
+fortification (`<features.h>`'s `__USE_FORTIFY_LEVEL`) is reached from the
+command line only by a `-D` of `_FORTIFY_SOURCE` with a `-D` of
+`__OPTIMIZE__`, and that pair is refused with C input
+(`Frontend.fortifyArg?`): glibc's checking functions abort some calls C17
+defines, such as a `%n` through a writable format at level 2
+(docs/design/HARDENING.md, section 3). The code model's macros are GCC's (milestone 6,
 `Frontend.pieMacros`): `__pic__`, `__PIC__`, `__pie__` and `__PIE__`
 are 2 under `-fPIE`, 1 under `-fpie`; under `-fPIC` or `-fpic`,
 `__pic__` and `__PIC__` are 2 or 1 and `__pie__` and `__PIE__`
@@ -2072,9 +2079,11 @@ first `CLinkCheck.mainProblem`, over every unit the link carries: one of
 them must define `main`, with external linkage, returning `int` and
 taking no arguments. The check takes a definition whose empty list
 declares no parameters (C17 6.7.6.3p14). Under `-std=c17` and earlier
-the intake refuses a definition without a prototype unless it is
-static (docs/design/SLICES.md, *Functions without a prototype*), so a
-bare `int main() { ... }`, which has external linkage, is refused there. One with a prototype `int main(void);`
+the intake takes a definition without a prototype at any linkage
+(docs/design/SLICES.md, *Functions without a prototype*), so a bare
+`int main() { ... }` is taken there too (`tests/intake/accept/main-empty.c`,
+also freestanding), and a K&R `main(argc, argv)` with the C library only
+(`tests/intake/accept-libc/main-knr.c`). One with a prototype `int main(void);`
 before it is taken (the definition's declarator then has the composite
 type, with the prototype, 6.2.7p3-4). So is one with the prototype only
 after it. There C17 does not change the definition's type: the

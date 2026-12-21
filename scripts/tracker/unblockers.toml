@@ -125,8 +125,8 @@ title = "Further function forms (unprototyped functions and K&R definitions)"
 order = 22
 plan = "language-scope"
 milestone = "4 (language slices)"
-prs = []
-issues = []
+prs = [1172]
+issues = [1153]
 
 [[unblocker]]
 id = "jumps"
@@ -199,7 +199,7 @@ plan = "the-compiler"
 milestone = "4 (language slices)"
 prs = []
 issues = []
-note = "block-scope statics are in since #711 (name.N, labelled tag.name.N), but for one whose identifier is str or one Names.nameOk refuses; no PR is open for what remains"
+note = "block-scope statics are in since #711 (name.owner.N since lean-c-frontend#405, labelled tag.name.owner.N), but for one whose identifier is str or one Names.nameOk refuses; no PR is open for what remains"
 
 [[unblocker]]
 id = "driver"
@@ -471,11 +471,20 @@ code = "slice.function"
 match = "\\bhas a variadic definition\\b"
 unblocker = "varargs-defs"
 
-# A call without a prototype that is not a direct call of a static
-# definition of the unit, whose merged type has no prototype, with
-# matching parameters (Slice.unprotoCallOk; "a call without a prototype
-# of 'f', whose merged type has one" for the merged-prototype
-# restriction): the functions unblocker's remaining forms.
+# A call without a prototype through a pointer to a function type
+# (Slice.unprotoIndirectMsg): not direct, so refused as a call through a
+# function pointer too (slice.expr, "only direct calls"), and credited
+# there (Quake's net_main.c, `pp->procedure(pp->arg)`).
+[[rule]]
+code = "slice.call"
+match = "\\ba call without a prototype through a pointer to a function type\\b"
+unblocker = "fn-ptr"
+
+# A call without a prototype that is not a direct call of a definition of
+# the unit, whose merged type has no prototype, with matching parameters
+# (Slice.unprotoCallOk; "a call without a prototype of 'f', whose merged
+# type has one" for the merged-prototype restriction): the functions
+# unblocker's remaining forms.
 [[rule]]
 code = "slice.call"
 match = "\\ba call without a prototype\\b"
@@ -507,7 +516,7 @@ unblocker = "functions"
 # String literals are in the slice, as expressions and as addresses in
 # static initialisers: in ordinary source a literal's object is refused
 # only when a declaration has its name as an assembler name
-# (`__asm__(".str.0")`), a naming clash; the catch-all also takes the
+# (`__asm__(".str.main.0")`), a naming clash; the catch-all also takes the
 # other slice.string reasons (a literal of 2 ^ 32 code units or more).
 [[rule]]
 code = "slice.string"
@@ -518,6 +527,15 @@ unblocker = "names"
 [[rule]]
 code = "slice.type"
 type = "\\baligned\\("
+unblocker = "attributes"
+
+# A GNU may_alias type ('may_alias int', lean-c-frontend#480), first, as
+# an aligned one: refused in any type by the slice's qualifiers
+# (Slice.sliceQuals), and with its own code in the unit's declarations
+# and table (Slice.checkMayAlias, below).
+[[rule]]
+code = "slice.type"
+type = "\\bmay_alias\\b"
 unblocker = "attributes"
 
 [[rule]]
@@ -603,6 +621,10 @@ unblocker = "d72-sequencing"
 
 [[rule]]
 code = "slice.pun"
+unblocker = "provenance"
+
+[[rule]]
+code = "slice.pun-unseq"
 unblocker = "provenance"
 
 [[rule]]
@@ -802,6 +824,13 @@ code = "slice.expr"
 match = "statement expression"
 unblocker = "gnu-ext"
 
+# A statement expression at statement position (Stmt.voidStmtExpr?) whose
+# statements have a label, a jump, a declaration or a switch: the rest of
+# the statement-expression extension, after PR 1 (gnu-ext).
+[[rule]]
+code = "slice.stmt-expr"
+unblocker = "gnu-ext"
+
 # A pointer subtraction whose element size is 2^63 bytes or more
 # (Slice.ptrDiffScaleOk): a size bound, as the bounds.* refusals are, not
 # an aggregate. The frontend's declarators refuse such types, so no
@@ -966,6 +995,10 @@ unblocker = "frontend"
 
 [[rule]]
 code = "slice.align"
+unblocker = "attributes"
+
+[[rule]]
+code = "slice.may-alias"
 unblocker = "attributes"
 
 # The builtin nodes of lean-c-frontend f8a2f9da (#230, #195) that the

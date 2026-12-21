@@ -263,15 +263,15 @@ theorem frontend_lit_file_scope : True := by
     match parse "int *p = (int[]){1, 2}; int f(void) { return p[1]; }" with
     | .error ids => throwError m!"rejected: {ids}"
     | .ok p =>
-      match p.globals.toList.find? (·.name == "__compound_literal.0"), p.globals.toList.find? (·.name == "p") with
+      match p.globals.toList.find? (·.name == "__compound_literal.p.0"), p.globals.toList.find? (·.name == "p") with
       | some g, some gp =>
         unless g.linkage == .none && g.status == .definition do
           throwError m!"the literal's global: {repr g.linkage}, {repr g.status}"
         unless (g.init.map (·.flat.toList)) == some [.int 4 1, .int 4 2] do
           throwError m!"the literal's data: {repr (g.init.map (·.flat))}"
-        unless (gp.init.map (·.flat.toList)) == some [.addr "__compound_literal.0" 0] do
+        unless (gp.init.map (·.flat.toList)) == some [.addr "__compound_literal.p.0" 0] do
           throwError m!"p's data: {repr (gp.init.map (·.flat))}"
-        unless g.symbol == "__compound_literal.0" &&
+        unless g.symbol == "__compound_literal.p.0" &&
             ((VerifiedCC.Frontend.Names.check p).map (·.id)).toList == ["names.symbol", "names.symbol"] do
           throwError m!"the literal's symbol {g.symbol} is not refused by Names"
       | _, _ => throwError "no global for the literal or for p"

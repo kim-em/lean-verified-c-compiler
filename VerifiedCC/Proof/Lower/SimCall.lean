@@ -22,7 +22,9 @@ The steps of `Lc` at a call instruction, once C has its operands ready
   way (the converse of the step lemmas): the callee block is the same,
   the definition's lowering `Lc` runs (`funcIn_of_funDefInAt`) has the
   call's signature (`call_sig` for a prototyped definition,
-  `call_sig_def` through `Slice.CallDefOK` for a static K&R one), the arguments are not indeterminate
+  `call_sig_def` through `Slice.CallDefOK` for the unit's own one without
+  a prototype, `call_sig_old` for another unit's old-style one called
+  through a prototype), the arguments are not indeterminate
   (C passes them, `Passable`), and the parameters are bound alike
   (`bindParams_c`); an external call has the same ABI values
   (`toAbiList_c`) and sharing. `Lc` checks no precondition of a library
@@ -165,10 +167,11 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
     (habi : Pw (AbiTyRAt fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)))
     (hfits : Pw ArgFits (args.map (·.1)) vs)
     (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
-    (hft : Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl = true)
+    (hft : Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl = true) {Y : Typed.Ctx}
+    (hal : Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl = true)
     (hcd : ∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
       blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
-      Frontend.Slice.CallDefOK d fty cargs)
+      Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true))
     (hcx : ∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
       blk.kind = .function none sym → fty.prototyped = true)
     (h : CInt (srcL ps) a m₁ cargs fty vp vs fps ∨ CExt (srcL ps) E log a m₁ cargs fty vp vs fps) :
@@ -177,10 +180,12 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
     hbind⟩ | ⟨p, b, blk, sym, hu, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, hext, -, hta, hlen, hx⟩
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
     -- The call's signature is the definition's: through compatible
-    -- prototypes, or at the type the definition is entered at
-    -- (`Slice.CallDefOK`).
+    -- prototypes, at the type the definition is entered at
+    -- (`Slice.CallDefOK`), or, through a prototype, at an old-style
+    -- definition's declared parameter types, which C's check of the
+    -- arguments fixes (`call_sig_old`).
     have hsg : fn.sig = sig := by
-      rcases hcd _ _ _ _ _ _ _ rfl hn hb hk hdef with ⟨hdp, hfp⟩ | ⟨b', hb', hc'⟩
+      rcases hcd _ _ _ _ _ _ _ rfl hn hb hk hdef with (⟨hdp, hfp⟩ | ⟨b', hb', hc'⟩) | ⟨hdp, hfp⟩
       · -- A call into a definition of the units is through a type that is
         -- not variadic (the definition is not), so it passes its
         -- arguments as it.
@@ -190,6 +195,12 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
       · obtain ⟨P', hP'⟩ := Progress.funDefIn_unit hdef
         rw [(Progress.funDefIn_mem hP' hdef).2] at hb'; cases hb'
         exact call_sig_def hf hc' hsig
+      · have hnv := Proof.Common.compatTy_fun_not_variadic hcomp hok.variadic hfp
+        rw [Frontend.Slice.callType_of_not_variadic hnv hfp] at hsig hal
+        have hargs' := hargs
+        rw [hfp, hok.variadic, hok.incoming_nonAtomic] at hargs'
+        exact call_sig_old hf hdp hfp (pw_imp (fun _ _ h => h.1) hok.abi)
+          (fun p hp => SF.isFnPtr_sliceFlt (slice_params htf p hp)) hsig hcomp (by simpa using hargs') hal
     rw [hok.variadic, hok.incoming_nonAtomic] at hargs
     have hpi := incoming_slice hS hdef
     have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) hpi (params_not_bool htf)
@@ -251,17 +262,19 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
   have hfb : FunBlocks (srcL ps) m₁ := hinv₁.funs m₁ rfl
   have hcd : ∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
       blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
-      Frontend.Slice.CallDefOK d fty cargs := by
+      Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true) := by
     intro p b blk u sym d body hvp hn hb hk hdef
     rw [← hvpe] at hvp; cases hvp
     cases hn
-    have ⟨hA', hB'⟩ := (callTarget hS.lower hP hfd hres hfb hb).1 u sym d body hk hdef
-    rcases hcdo with ⟨hdp₀, hfp⟩ | ⟨b₀, hb₀, hc⟩
-    · cases hdp : d.type.prototyped
-      · rw [hB' hdp] at hdp; rw [hdp₀] at hdp; cases hdp
-      · exact .inl ⟨hdp, hfp⟩
+    have hA' := (callTarget hS.lower hP hfd hres hfb hb).1 u sym d body hk hdef
+    rcases hcdo with ⟨-, hfp⟩ | ⟨b₀, hb₀, hc⟩
+    · -- Through a prototype: to a definition with one, or to an
+      -- old-style one, another unit's (`Slice.checkFunction`).
+      cases hdp : d.type.prototyped
+      · exact .inr ⟨rfl, hfp⟩
+      · exact .inl (.inl ⟨hdp, hfp⟩)
     · obtain ⟨rfl, -⟩ := hA' b₀ hb₀
-      exact .inr ⟨b₀, hb₀, hc⟩
+      exact .inl (.inr ⟨b₀, hb₀, hc⟩)
   have hcx : ∀ p b blk sym, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
       blk.kind = .function none sym → fty.prototyped = true := by
     intro p b blk sym hvp hn hb hk
@@ -292,7 +305,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
   | instrUB hc _ _ => simp [Cfg.isCall] at hc
   | vol hv => cases hv
   | volUB hv => cases hv
-  | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hft hcd hcx hinfo) hno
+  | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hft hal hcd hcx hinfo) hno
   | call hcall => ?_
   cases hcall with
   | internal hcv' hev' hcb hfi hsg _ hb =>
@@ -349,6 +362,6 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
         (.cons (by rw [sigOf?_abiRet hsig, Frontend.Slice.callType_ret fty cargs]
                    exact .pending hsusp' (Frontend.Slice.callType_ret fty cargs ▸ retTyR_of_sig hft hsig)) hstk)
         (fun _ => ⟨by rw [Sig.abiRet_ty]; exact hdst, hdc⟩)
-        ((memEq_withExt _ _).bindExt _ _ _ _)⟩
+        (((memEq_withExt _ _).bindExt _ _ _ _).pushView)⟩
 
 end VerifiedCC.Proof.Lower

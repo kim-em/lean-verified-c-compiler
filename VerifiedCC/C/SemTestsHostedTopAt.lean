@@ -103,19 +103,19 @@ theorem at_main_ok : ContractOK LT atSpec [] mT [] (.callIn 64 [] [] 0 0) := by
 
 /-- **No second call in, even at `main`.** -/
 theorem at_main_twice (sn : Snapshot) :
-    ¬ Libc.hostedTopAt 64 [.callIn 64 [] [] 0 0, .retOut (some (.mk 32 0)) sn] mT.sharedView (.callIn 64 [] [] 0 0) := by
+    ¬ Libc.hostedTopAt 64 [.callIn 64 [] [] 0 0, .retOut (some (.mk 32 0)) sn] mT.sharedView mT.sharedView (.callIn 64 [] [] 0 0) := by
   simp [Libc.hostedTopAt, Libc.hostedTop]
 
 /-- **`exit` with `main`'s value after its return** is allowed, as by
 `hostedTop`. -/
 theorem at_exit_ok (sn : Snapshot) :
-    Libc.hostedTopAt 64 [.callIn 64 [] [] 0 0, .retOut (some (.mk 32 0)) sn] mT.sharedView (.exit 0 []) := by
+    Libc.hostedTopAt 64 [.callIn 64 [] [] 0 0, .retOut (some (.mk 32 0)) sn] mT.sharedView mT.sharedView (.exit 0 []) := by
   simp only [Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
   exact ⟨⟨[.callIn 64 [] [] 0 0], sn, rfl⟩, by simp⟩
 
 /-- **`exit` with another value is not.** -/
 theorem at_exit_wrong (sn : Snapshot) :
-    ¬ Libc.hostedTopAt 64 [.callIn 64 [] [] 0 0, .retOut (some (.mk 32 0)) sn] mT.sharedView (.exit 1 []) := by
+    ¬ Libc.hostedTopAt 64 [.callIn 64 [] [] 0 0, .retOut (some (.mk 32 0)) sn] mT.sharedView mT.sharedView (.exit 1 []) := by
   rintro ⟨⟨pre, sn', h⟩, -⟩
   have h2 := congrArg List.getLast? h
   simp at h2
@@ -123,8 +123,8 @@ theorem at_exit_wrong (sn : Snapshot) :
 /-- **The address is `fm`'s**: entering at 96, the call in at 96 is
 allowed, and those at 64 and 80, below it, are not. -/
 theorem at_other_entry (V : SharedView) :
-    Libc.hostedTopAt 96 [] V (.callIn 96 [] [] 0 0) ∧ ¬ Libc.hostedTopAt 96 [] V (.callIn 64 [] [] 0 0) ∧
-      ¬ Libc.hostedTopAt 96 [] V (.callIn 80 [] [] 0 0) := by
+    Libc.hostedTopAt 96 [] V V (.callIn 96 [] [] 0 0) ∧ ¬ Libc.hostedTopAt 96 [] V V (.callIn 64 [] [] 0 0) ∧
+      ¬ Libc.hostedTopAt 96 [] V V (.callIn 80 [] [] 0 0) := by
   simp [Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
 
 end VerifiedCC.C.SemTestsHostedTopAt

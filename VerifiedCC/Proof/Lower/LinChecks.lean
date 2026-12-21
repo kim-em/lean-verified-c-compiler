@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Iface.Lower
+import VerifiedCC.Proof.Lower.SELow
 
 /-!
 # The checks after linearisation pass on a lowered unit
@@ -641,6 +642,10 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
   | _, _, _, _, _, _, .intConst _, _ => by simp [constOf]
   | _, _, _, _, _, _, .sizeofType _, _ => by simp [constOf]
   | _, _, _, _, _, _, .alignofType _, _ => by simp [constOf]
+  | _, _, _, _, _, _, .vload _ _ _ hw _, ht | _, _, _, _, _, _, .vassign _ _ _ _ hw _, ht
+  | _, _, _, _, _, _, .vcompound _ _ _ _ _ _ _ hw, ht | _, _, _, _, _, _, .vptrCompound _ _ _ _ hw _, ht
+  | _, _, _, _, _, _, .vincDec _ _ _ _ _ hw, ht | _, _, _, _, _, _, .vptrIncDec _ _ hw _, ht =>
+    (typed_not_volNode ht hw).elim
   | _, _, _, _, _, _, .load hl _ _, ht => by
     have := lowL_ok hl (by typed_op ht)
     simp_all
@@ -767,7 +772,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     obtain ⟨h₁, h₂, -⟩ := expr_assignAgg ht hk
     have k₁ := lowL_ok hl h₁
     have k₂ := lowL_ok he h₂
-    have hi : ∀ n, IOk N (.copy a b n) := fun n => by
+    have hi : ∀ n pad, IOk N (.copy a b n pad) := fun n pad => by
       refine ⟨rfl, fun s hs => ?_, rfl⟩
       simp only [instrSlots, List.mem_append] at hs
       rcases hs with hs | hs
@@ -775,7 +780,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
       · exact k₂.2 s hs
     refine ⟨?_, by simp [ROk]⟩
     simp only [codeOk_append, codeOk_cons, codeOk_nil, every_instr, List.append_nil]
-    exact ⟨⟨k₁.1, k₂.1⟩, hi _, trivial⟩
+    exact ⟨⟨k₁.1, k₂.1⟩, hi _ _, trivial⟩
   | _, _, _, _, _, _, .compound hl hr _ _ _ _ ha, ht => by
     have h1 := lowL_ok hl (by typed_op ht)
     have h2 := lowR_ok hr (by typed_op ht)
@@ -824,7 +829,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     have k₃ := lowR_ok h₃ ht'.2.2
     have p₁ : SlotsLt N pd := k₁.2 _ rfl
     have p₂ : SlotsLt N ps := k₂.2 _ rfl
-    have hi : ∀ n, IOk N (.copy pd ps n) := fun n => by
+    have hi : ∀ n, IOk N (.copy pd ps n []) := fun n => by
       refine ⟨rfl, fun s hs => ?_, rfl⟩
       simp only [instrSlots, List.mem_append] at hs
       rcases hs with hs | hs
@@ -984,7 +989,7 @@ theorem lowStep_ok {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s �
 
 theorem stmts_toList {X : Typed.Ctx} {ret : QualType} {fl : Bool} (b : Array Ast.Stmt) :
     Typed.stmts X ret b fl = Typed.stmtList X ret b.toList fl := by
-  cases b; rfl
+  cases b; rw [Typed.stmts]
 
 theorem stmt_ret {fl : Bool} {ret e} (h : Typed.stmt Y ret (.ret (some e)) fl = true) : Typed.expr Y e fl = true := by
   cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact h.1.1
@@ -993,8 +998,18 @@ mutual
 theorem lowS_ok {fl : Bool} {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowSAt fl X st n s n' →
     (∀ x s, X.E.slotOf x = some s → s < N) → Typed.stmt Y ret st fl = true → s.Every (IOk N) (COk N) (ROk N)
   | _, _, _, _, _, .expr hl, hN, ht => by
-    have := lowR_ok hN hl (by simpa [Typed.stmt] using ht)
-    exact every_seqList' this.1
+    rw [Typed.stmt] at ht
+    split at ht
+    · next hv => rw [lowR_view_none hl] at hv; cases hv
+    · exact every_seqList' (lowR_ok hN hl ht).1
+  | _, _, _, _, _, .stmtExpr hv _ hl, hN, ht => by
+    rw [Typed.stmt] at ht
+    split at ht
+    · next body' hv' =>
+      rw [hv] at hv'; cases hv'
+      simp only [Bool.and_eq_true, stmts_toList] at ht
+      exact every_seqList' (lowSL_ok hl hN ht.2)
+    · next hn => rw [hv] at hn; cases hn
   | _, _, _, _, _, .init hsl _ his, hN, ht => by
     simp only [Typed.stmt] at ht
     split at ht

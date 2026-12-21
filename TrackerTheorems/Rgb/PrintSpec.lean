@@ -120,12 +120,12 @@ structure PrLink (L : Linked) (E : EnvSpec) (u bp bc bh : Nat) : Prop where
   /-- Every contract's precondition holds (`Step.callPreUB` never applies). -/
   pre : E.PreTrue
 
-/-- **`hex`'s block**: the unit's live, read-only object of 17 bytes,
-aligned to 16, with no volatile bytes, private, holding `hexBytes` (as
-at startup, `init_hex`). -/
+/-- **`hex`'s block**: the unit's live object of 17 bytes (`const` by
+its declared type), aligned to 16, with no volatile bytes, private,
+holding `hexBytes` (as at startup, `init_hex`). -/
 def HexBlock (bh : BlockId) (m : Mem) : Prop :=
   ∃ blk, m.blocks bh = some blk ∧ InitObj (staticDef "hex") 17 hexBytes blk ∧
-    Mem.getBytes blk 0 17 = hexBytes ∧ blk.kind = .object false ∧ blk.align = 16 ∧ blk.shared = false
+    Mem.getBytes blk 0 17 = hexBytes ∧ blk.kind = .object true ∧ blk.align = 16 ∧ blk.shared = false
 
 /-- **The blocks `print_rgb` uses**, alive: its own, `putchar`'s, and
 `hex`'s. -/

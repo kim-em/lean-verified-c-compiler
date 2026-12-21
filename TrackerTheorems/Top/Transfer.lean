@@ -59,7 +59,7 @@ theorem env_eq (A : Nat → Prop) : env A = envWith (env A).contract (env A).asm
 
 section
 variable {L : Linked} {c : String → Contract} {a : LeanCFrontend.Ast.AsmInfo → AsmContract} {i : Nat → Prop}
-  {t₁ t₂ : List Event → SharedView → Event → Prop}
+  {t₁ t₂ : List Event → SharedView → SharedView → Event → Prop}
 
 /-- **A derivation whose waiting states are not at the top level is one
 for every top-level caller.** -/

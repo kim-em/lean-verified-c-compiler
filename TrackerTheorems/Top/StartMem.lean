@@ -32,15 +32,15 @@ shared (and revealed at `a`) as `sh` says. -/
 def objBlock (L : Linked) (u : Nat) (g : GlobalVar) (sh : Bool) (a : Option Nat) : Block :=
   let n := (objSize L.target (L.comps u) g.type.ty).getD 0
   { size := n, align := g.align, contents := fun i => ((initBytes L u g n).getD []).getD i .undef,
-    alive := true, addr := a, exposed := sh, born := 0, died := none, shared := sh, kind := objKind g.type,
-    owner := .unit, volatile := volRanges L.target (L.comps u) n g.type, ty := L.declTy u g.type }
+    alive := true, addr := a, exposed := sh, born := 0, died := none, shared := sh, kind := .object true,
+    owner := .unit, ty := L.declTy u g.type }
 
 /-- The startup block of the function `s`: of the unit that defines it,
 or of the environment. -/
 def fnBlock (L : Linked) (s : Sym) (sh : Bool) (a : Option Nat) : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := a, exposed := sh, born := 0,
     died := none, shared := sh, kind := .function ((L.funDefs s).head?.map (·.1)) s.name,
-    owner := if (L.funDefs s).isEmpty then .env else .unit, volatile := [], ty := .untyped }
+    owner := if (L.funDefs s).isEmpty then .env else .unit, ty := .untyped }
 
 /-- The startup block of the `b`-th symbol `s`. -/
 def symBlock (L : Linked) (b : Nat) (s : Sym) : Block :=
@@ -55,15 +55,18 @@ def strBlk (L : Linked) (x : Nat × StringData) : Block :=
   { size := x.2.units.size * unitSize L.target x.2.elem, align := (L.target.intLayout x.2.elem).align,
     contents := fun i => (unitBytes (unitSize L.target x.2.elem) x.2.units.toList).getD i .undef,
     alive := true, addr := none, exposed := false, born := 0, died := none, shared := false,
-    kind := .object false, owner := .unit, volatile := [], ty := L.declTy x.1 (strTy x.2) }
+    kind := .object false, owner := .unit, ty := L.declTy x.1 (strTy x.2) }
 
-/-- **The startup memory of `L`**: the symbols' blocks, then the string
-literals'. -/
-def startMem (L : Linked) : Mem :=
+/-- The startup memory's blocks and counters, before its one handoff view. -/
+def startMem₀ (L : Linked) : Mem :=
   { blocks := fun b => if b < L.syms.length then (L.syms[b]?).map (symBlock L b)
       else (L.strs[b - L.syms.length]?).map (strBlk L),
     next := L.syms.length + L.strs.length, clock := 1, ambRep := id, vaSlots := fun _ _ => none,
-    vaLive := fun _ _ => false, retMasks := [] }
+    vaLive := fun _ _ => false, retMasks := [], handoffViews := [] }
+
+/-- **The startup memory of `L`**: the symbols' blocks, then the string
+literals', with the one view at a handoff its own (`InitMem.handoffViews`). -/
+def startMem (L : Linked) : Mem := { startMem₀ L with handoffViews := [(startMem₀ L).sharedView] }
 
 /-! ### The layout -/
 
@@ -162,16 +165,15 @@ theorem symBlock_init {b : Nat} {s : Sym} (hs : s ∈ L.syms) : InitBlock L s (s
     have hb : symBlock L b s = objBlock L u g s.unit.isNone (if s.unit.isNone then some (gridAddr b) else none) := by
       simp only [symBlock, hd]
     rw [hb]
-    exact .objUnit hd hn hbs (by simp [objBlock, hn]) rfl rfl rfl (fun i => by simp [objBlock, hn, hbs])
-      (by simp [objBlock, hn]) rfl
+    exact .objUnit hd hn hbs (by simp [objBlock, hn]) rfl rfl rfl (fun i => by simp [objBlock, hn, hbs]) rfl
   · have ho' : ∀ u g, L.objDefs s ≠ [(u, g)] := fun u g h => ho ⟨u, g, h⟩
     obtain ⟨hfd, hdefs, hod⟩ := fn_cases hwf hc hs ho'
     have hb : symBlock L b s = fnBlock L s s.unit.isNone (if s.unit.isNone then some (gridAddr b) else none) := by
       simp only [symBlock, hod]
     rw [hb]
     rcases hdefs with hdefs | ⟨u, f, body, hdefs⟩
-    · exact .fnEnv hfd hdefs (by simp [fnBlock, hdefs]) (by simp [fnBlock, hdefs]) rfl rfl rfl rfl
-    · exact .fnUnit hdefs (by simp [fnBlock, hdefs]) (by simp [fnBlock, hdefs]) rfl rfl rfl rfl
+    · exact .fnEnv hfd hdefs (by simp [fnBlock, hdefs]) (by simp [fnBlock, hdefs]) rfl rfl rfl
+    · exact .fnUnit hdefs (by simp [fnBlock, hdefs]) (by simp [fnBlock, hdefs]) rfl rfl rfl
 
 end
 
@@ -180,21 +182,21 @@ end
 theorem startMem_sym {L : Linked} {b : Nat} {s : Sym} (h : L.syms[b]? = some s) :
     (startMem L).blocks b = some (symBlock L b s) := by
   obtain ⟨hlt, he⟩ := List.getElem?_eq_some_iff.1 h
-  simp [startMem, hlt, he]
+  simp [startMem, startMem₀, hlt, he]
 
 theorem startMem_str {L : Linked} {i : Nat} {x : Nat × StringData} (h : L.strs[i]? = some x) :
     (startMem L).blocks (L.syms.length + i) = some (strBlk L x) := by
-  simp [startMem, h]
+  simp [startMem, startMem₀, h]
 
 /-- Every block of `startMem` is a symbol's or a string literal's. -/
 theorem startMem_cases {L : Linked} {b : Nat} {blk : Block} (h : (startMem L).blocks b = some blk) :
     (∃ s, L.syms[b]? = some s ∧ blk = symBlock L b s) ∨
       ∃ x, b = L.syms.length + (b - L.syms.length) ∧ L.strs[b - L.syms.length]? = some x ∧ blk = strBlk L x := by
   by_cases hlt : b < L.syms.length
-  · simp only [startMem, hlt, ↓reduceIte] at h
+  · simp only [startMem, startMem₀, hlt, ↓reduceIte] at h
     obtain ⟨s, hs, rfl⟩ := Option.map_eq_some_iff.1 h
     exact .inl ⟨s, hs, rfl⟩
-  · simp only [startMem, hlt, ↓reduceIte] at h
+  · simp only [startMem, startMem₀, hlt, ↓reduceIte] at h
     obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 h
     exact .inr ⟨x, by omega, hx, rfl⟩
 
@@ -306,17 +308,17 @@ theorem exportReach_iff {b : Nat} : ExportReach L (startMem L) b ↔ ∃ s, L.sy
 /-- **`startMem L` is a startup memory of `L`.** -/
 theorem startMem_init : InitMem L (startMem L) := by
   have hlen := hc.2.2.2.2
-  refine ⟨Nat.le_refl _, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
+  refine ⟨Nat.le_refl _, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl,
     ⟨_, consistent_stride _ ?_ rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
   · intro b s hs
     obtain ⟨h1, h2, h3, -, -⟩ := symBlock_alive L b s
     exact ⟨_, startMem_sym hs, symBlock_init hwf hc (List.mem_of_getElem? hs), h1, h2, h3⟩
   · intro i x hx
-    exact ⟨_, startMem_str hx, ⟨rfl, rfl, fun _ => rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
+    exact ⟨_, startMem_str hx, ⟨rfl, rfl, fun _ => rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
   · intro (b : Nat) h1 h2; have h2' : b < L.syms.length + L.strs.length := h2; omega
   · intro (b : Nat) hb
     have hb' : L.syms.length + L.strs.length ≤ b := hb
-    simp only [startMem]
+    simp only [startMem, startMem₀]
     have : ¬ b < L.syms.length := by omega
     simp only [this, ↓reduceIte, Option.map_eq_none_iff]
     exact List.getElem?_eq_none (by omega)

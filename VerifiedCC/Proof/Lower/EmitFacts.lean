@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Proof.Lower.SELow
 import VerifiedCC.Proof.Lower.LinChecks
 import VerifiedCC.Proof.Lower.CodeFunc
 import VerifiedCC.Proof.Common.CompatSig
@@ -104,7 +105,7 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
   | .ptrToInt _ p => ESyms G p
   | .intToPtr _ e => ESyms G e
   | .ptrTruth _ p => ESyms G p
-  | .copy d s _ => ESyms G d ∧ ESyms G s
+  | .copy d s _ _ => ESyms G d ∧ ESyms G s
   | .call _ f _ args => (match f with
       | .direct g => G g
       | .indirect p => ESyms G p) ∧ ∀ a ∈ args, ESyms G a.2
@@ -329,6 +330,9 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
   case intConst => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case sizeofType => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case alignofType => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
+  case vload | vassign | vcompound | vptrCompound | vincDec | vptrIncDec =>
+    intros
+    exact (typed_not_volNode ‹Typed.expr Y _ _ = true› (by simp only [VolNode]; assumption)).elim
   case load =>
     intro fl e ty c l n code a n₁ t al _ _ _ hL hs hal ih ht hr
     have := ih (by typed_op ht) hr
@@ -775,7 +779,20 @@ theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} 
   case expr =>
     intro X e n code r n₁ hR hE _ ht hr
     subst hE
-    exact CodeGood.seq (lowR_good hT hY hR (by simpa [Typed.stmt] using ht) hr).1
+    rw [Typed.stmt] at ht
+    split at ht
+    · next hv => rw [lowR_view_none hR] at hv; cases hv
+    · exact CodeGood.seq (lowR_good hT hY hR ht hr).1
+  case stmtExpr =>
+    intro X e body n sts n₁ hv _ _ ih hE hvv ht hr
+    rw [Typed.stmt] at ht
+    split at ht
+    · next body' hv' =>
+      rw [hv] at hv'; cases hv'
+      simp only [Bool.and_eq_true, stmts_toList] at ht
+      exact CodeGood.seq (ih hE hvv ht.2 (by
+        intro x hx; apply hr; rw [C.stmtRefs, view_refs hv, stmtArrRefs_toList]; exact hx))
+    · next hn => rw [hv] at hn; cases hn
   case init =>
     intro X x steps n s lv sts n₁ hs hlv hI hE hv ht hr
     simp only [Typed.stmt] at ht
@@ -844,12 +861,15 @@ theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} 
         ih rfl hv ht.1.2 (fun x hx => hr x (.inr hx))⟩
   case case =>
     intro X lo hi t n b n₁ l hB ih hE hv ht hr
+    rw [Typed.stmt] at ht
     exact ih hE hv ht hr
   case dflt =>
     intro X t n b n₁ l hB ih hE hv ht hr
+    rw [Typed.stmt] at ht
     exact ih hE hv ht hr
   case label =>
     intro X lb t n b n₁ l _ hB ih hE hv ht hr
+    rw [Typed.stmt] at ht
     exact ih hE hv ht hr
   case goto =>
     intros; trivial

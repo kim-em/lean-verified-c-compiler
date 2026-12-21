@@ -133,6 +133,34 @@ theorem nameOk_chars {s : String} (h : Names.nameOk s = true) : ∀ x ∈ s.toLi
     · simp [Names.isIdentChar, hi.1]
     · exact hi.2 x hx
 
+/-- The tail of a generated symbol, as the intake checks it
+(`Slice.ownedTail`). -/
+theorem ownedTail_spec {r : List Char} (h : Slice.ownedTail r = true) : OwnedTail r := by
+  unfold Slice.ownedTail at h
+  split at h
+  · next ds hds =>
+    have hsplit : r = r.takeWhile (· != '.') ++ '.' :: ds := by
+      rw [← hds, List.takeWhile_append_dropWhile]
+    generalize hw : r.takeWhile (· != '.') = w at h hsplit
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true] at h
+    obtain ⟨⟨hwc, hne⟩, hd⟩ := h
+    have hid : ∀ x ∈ w, Names.isIdentChar x = true := by
+      cases w with
+      | nil => cases hwc
+      | cons c0 cs0 =>
+        simp only [Bool.and_eq_true, List.all_eq_true] at hwc
+        intro x hx
+        rcases List.mem_cons.1 hx with rfl | hx
+        · simp only [Names.isIdentChar, Names.isIdentStart, hwc.1, Bool.true_or]
+        · exact hwc.2 x hx
+    have hwn : w ≠ [] := by rintro rfl; cases hwc
+    cases ds with
+    | nil => exact absurd rfl hne
+    | cons c cs =>
+      exact ⟨w, c, cs, hsplit, hwn, fun hm => identChar_ne_dot (hid _ hm) rfl,
+        fun x hx => identChar_plain (hid x hx), hd⟩
+  · cases h
+
 /-- **A block-scope static object** (`Names.blockStatic`) has no linkage,
 is a definition, and its symbol is a `StaticName`. -/
 theorem blockStatic_spec {g : GlobalVar} (h : Names.blockStatic g = true) :
@@ -147,13 +175,12 @@ theorem blockStatic_spec {g : GlobalVar} (h : Names.blockStatic g = true) :
   simp only [Bool.and_eq_true, beq_iff_eq] at hnum
   obtain ⟨ht, hd⟩ := hnum
   split at hd
-  · next ds hds =>
-    simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true] at hd
-    have hsplit : g.symbol.toList = g.name.toList ++ '.' :: ds := by
-      rw [← List.take_append_drop g.name.toList.length g.symbol.toList, ht, hds]
+  · next r hr =>
+    have hsplit : g.symbol.toList = g.name.toList ++ '.' :: r := by
+      rw [← List.take_append_drop g.name.toList.length g.symbol.toList, ht, hr]
     have hc := nameOk_chars hn
-    refine ⟨g.name.toList, ds, hsplit, fun hm => ?_, fun he => hne ?_, fun x hx => identChar_plain (hc x hx),
-      hd.1, hd.2⟩
+    refine ⟨g.name.toList, r, hsplit, fun hm => ?_, fun he => hne ?_, fun x hx => identChar_plain (hc x hx),
+      ownedTail_spec hd⟩
     · exact identChar_ne_dot (hc _ hm) rfl
     · exact String.toList_inj.mp (by rw [he]; rfl)
   · cases hd
@@ -466,12 +493,7 @@ theorem litName_of_stringsOk {p : Ast.Program} (hS : Slice.stringsOk p = true) {
 theorem litName_spec {s : String} (h : Slice.litName s = true) : LitName s := by
   unfold Slice.litName at h
   split at h
-  · next ds hs =>
-    cases ds with
-    | nil => cases h
-    | cons c cs =>
-      simp only [List.isEmpty_cons, Bool.not_false, Bool.true_and, List.all_eq_true] at h
-      exact ⟨c, cs, hs, h⟩
+  · next r hs => exact ⟨r, hs, ownedTail_spec h⟩
   · cases h
 
 /-- **`NamesOk.plain`.** -/
@@ -842,9 +864,9 @@ theorem dataNames_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.
       subst he
       exact .inr (.inl ⟨refInternal_lit hS hu hd, litName_spec (litName_of_stringsOk hS hd)⟩)
 
-/-- A literal's name (`LitName`, `.str.N`) is not the reserved name. -/
+/-- A literal's name (`LitName`, `.str.owner.N`) is not the reserved name. -/
 theorem litName_not_reserved {s : String} (h : LitName s) : s ∉ VerifiedAsm.Check.reservedNames := by
-  obtain ⟨c, cs, hcs, -⟩ := h
+  obtain ⟨r, hcs, -⟩ := h
   intro hm
   simp only [VerifiedAsm.Check.reservedNames, List.mem_cons, List.not_mem_nil, or_false] at hm
   subst hm
@@ -855,7 +877,7 @@ theorem litName_not_reserved {s : String} (h : LitName s) : s ∉ VerifiedAsm.Ch
 /-- A block-scope static's name (`StaticName`) has a `.`, so it is not
 reserved. -/
 theorem staticName_not_reserved {s : String} (h : StaticName s) : s ∉ VerifiedAsm.Check.reservedNames := by
-  obtain ⟨n, ds, hs, -⟩ := h
+  obtain ⟨n, r, hs, -⟩ := h
   intro hm
   simp only [VerifiedAsm.Check.reservedNames, List.mem_singleton] at hm
   subst hm

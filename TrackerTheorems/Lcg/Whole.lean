@@ -13,7 +13,7 @@ import TrackerTheorems.Says
 
 The facts of the linked unit (`linked o`) the proofs of the functions
 assume (`PLink`, `RandLink`, `MainLink`), computed: its symbols are
-`next.0` (block 0, `rand_seeded`'s block-scope static `next`, the
+`next.rand_seeded.0` (block 0, `rand_seeded`'s block-scope static `next`, the
 unit's private writable object, `Start.lean`), `putchar`,
 `rand_seeded`, `print_uint` and `main` (blocks 1 to 4), it has no
 string literals, and `main` is defined in unit 0 (`funDefIn_main`). The
@@ -50,7 +50,7 @@ variable (o : Compile.Opts)
 
 theorem linked_units : (linked o).units = [program] := rfl
 
-theorem objDecls_next : (linked o).objDecls ⟨some 0, "next.0"⟩ = [(0, staticDef "next")] := by rfl
+theorem objDecls_next : (linked o).objDecls ⟨some 0, "next.rand_seeded.0"⟩ = [(0, staticDef "next")] := by rfl
 theorem objDecls_putchar : (linked o).objDecls ⟨none, "putchar"⟩ = [] := by rfl
 theorem objDecls_rand : (linked o).objDecls ⟨some 0, "rand_seeded"⟩ = [] := by rfl
 theorem objDecls_pu : (linked o).objDecls ⟨some 0, "print_uint"⟩ = [] := by rfl
@@ -66,7 +66,7 @@ theorem funDecls_rand : (linked o).funDecls ⟨some 0, "rand_seeded"⟩ = [(0, r
 theorem funDecls_pu : (linked o).funDecls ⟨some 0, "print_uint"⟩ = [(0, puDecl)] := by rfl
 theorem funDecls_main : (linked o).funDecls ⟨none, "main"⟩ = [(0, mainDecl)] := by rfl
 
-theorem funDefs_next : (linked o).funDefs ⟨some 0, "next.0"⟩ = [] := by rfl
+theorem funDefs_next : (linked o).funDefs ⟨some 0, "next.rand_seeded.0"⟩ = [] := by rfl
 theorem funDefs_putchar : (linked o).funDefs ⟨none, "putchar"⟩ = [] := by rfl
 theorem funDefs_rand : (linked o).funDefs ⟨some 0, "rand_seeded"⟩ = [(0, rDecl, rBody)] := by rfl
 theorem funDefs_pu : (linked o).funDefs ⟨some 0, "print_uint"⟩ = [(0, puDecl, puBody)] := by rfl
@@ -136,13 +136,13 @@ theorem worldFits : Common.WorldFits (linked o) {} := by
     by rw [linked_syms]; simp, by rfl, by rfl, by rfl, mainBody_params, by rfl⟩
 
 theorem mem_syms {s : Sym} (h : s ∈ (linked o).syms) :
-    s = ⟨some 0, "next.0"⟩ ∨ s = ⟨none, "putchar"⟩ ∨ s = ⟨some 0, "rand_seeded"⟩ ∨ s = ⟨some 0, "print_uint"⟩ ∨
+    s = ⟨some 0, "next.rand_seeded.0"⟩ ∨ s = ⟨none, "putchar"⟩ ∨ s = ⟨some 0, "rand_seeded"⟩ ∨ s = ⟨some 0, "print_uint"⟩ ∨
       s = ⟨none, "main"⟩ := by
   rw [linked_syms] at h; simpa using h
 
 /-- The objects' definitions: `next`'s, with its declaration. -/
 theorem objDefs_cases {s : Sym} (hs : s ∈ (linked o).syms) {d : Nat × GlobalVar} (hd : d ∈ (linked o).objDefs s) :
-    s = ⟨some 0, "next.0"⟩ ∧ d = (0, staticDef "next") := by
+    s = ⟨some 0, "next.rand_seeded.0"⟩ ∧ d = (0, staticDef "next") := by
   rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl
   · rw [objDefs_next] at hd; simp at hd; exact ⟨rfl, hd⟩
   · rw [objDefs_putchar] at hd; cases hd
@@ -152,7 +152,7 @@ theorem objDefs_cases {s : Sym} (hs : s ∈ (linked o).syms) {d : Nat × GlobalV
 
 /-- The objects' declarations: `next`'s. -/
 theorem objDecls_cases {s : Sym} (hs : s ∈ (linked o).syms) {d : Nat × GlobalVar} (hd : d ∈ (linked o).objDecls s) :
-    s = ⟨some 0, "next.0"⟩ ∧ d = (0, staticDef "next") := by
+    s = ⟨some 0, "next.rand_seeded.0"⟩ ∧ d = (0, staticDef "next") := by
   rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl
   · rw [objDecls_next] at hd; simp at hd; exact ⟨rfl, hd⟩
   · rw [objDecls_putchar] at hd; cases hd
@@ -170,7 +170,7 @@ theorem startupOK (m : Mem) : StartupOK (linked o) m := by
   · obtain ⟨rfl, rfl⟩ := objDefs_cases o hs hd
     exact not_staticExprUB_intConst (List.all_eq_true.1 (staticScalars_next hi) e he)
 
-/-- **The unit links** (`C.Linked.WF`): it defines `next.0`,
+/-- **The unit links** (`C.Linked.WF`): it defines `next.rand_seeded.0`,
 `rand_seeded`, `print_uint` and `main` once each, declares `putchar`,
 and its modeled declarations of `L.syms` carry no symbol attributes but
 a visibility (`noObjAttrs`, `noFunAttrs`; the system headers'
@@ -326,9 +326,9 @@ other premises. -/
 theorem nextCell_after {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {ops : List EnvOp}
     {m₁ : Mem} (hm : InitMem (linked o) m) (hok : MemOK { m with constraints := cs })
     (hops : Mem.EnvOps A { m with constraints := cs } ops m₁) (hr : Libc.NoReads ops) : NextCell 0 m₁ 1 := by
-  obtain ⟨blk, hb, hi, hk, hal, hsh, -⟩ := init_next hm
+  obtain ⟨blk, hb, hi, hk, hal, hsh, -, hcf⟩ := init_next hm
   have hb₁ := Top.keep_after hok hops hr hb (.inr hsh) (by rw [hi.owner]; simp)
-  exact ⟨init_next_cell hi hk hal hb₁, blk, hb₁, hsh⟩
+  exact ⟨init_next_cell hi hk hal hcf hb₁, blk, hb₁, hsh⟩
 
 /-- **The memory at `main`'s entry**: the environment's operations on a
 startup memory before the call in leave `main`'s precondition. -/

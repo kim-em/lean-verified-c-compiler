@@ -270,9 +270,9 @@ edition (`std`). -/
 def Contract.chk (c : Contract) (k : ChkSpec) (ty : Nat × FunType) : Contract where
   type := some ty
   pre std log vs V := k.FiresV vs ∨ c.pre std (chkProjLog log) (k.baseArgs vs) V
-  allowed std log args hist V ev :=
+  allowed std log args hist V₀ V ev :=
     (k.Fires args → ChkAbort ev) ∧
-      (¬ k.Fires args → c.allowed std (chkProjLog log) (k.baseArgs args) (chkProjLog hist) V ev ∨
+      (¬ k.Fires args → c.allowed std (chkProjLog log) (k.baseArgs args) (chkProjLog hist) V₀ V ev ∨
         (k.MayFire args ∧ ChkLate ev))
   diverge std log args hist := ¬ k.Fires args ∧ c.diverge std (chkProjLog log) (k.baseArgs args) (chkProjLog hist)
 
