@@ -544,6 +544,39 @@ theorem frontend_alloca : True := by
       check (ids.contains "slice.builtin") s!"with allocaDecl: intake: {ids}"
   trivial
 
+/-- **A `static` definition named `__builtin_alloca` hides the builtin**
+(lean-c-frontend#482, in the pin since 650ee909): a call of
+`__builtin_alloca` in its scope is an ordinary call of that function, not
+the frontend's `alloca` node, as GCC calls it. So neither the driver's
+profile class `alloca` (`profile.alloca`) nor the intake
+(`slice.builtin`) refuses the unit; `tests/intake/accept/alloca-static-shadow.c`
+runs it. A declaration of `__builtin_alloca` with external linkage is
+not (GCC calls the builtin or the declared function, depending on the
+declaration and the optimisation level): its use is refused,
+`unsupported.builtin-redeclaration`, with or without the profile
+(`tests/intake/reject/alloca-redeclaration.c`). -/
+theorem frontend_alloca_static_shadow : True := by
+  run_tac do
+    let src := "static void *__builtin_alloca(unsigned long n) { (void)n; return 0; }\n" ++
+      "int f(int n) { void *p = __builtin_alloca(n); return p != 0; }"
+    for opts in [({} : LeanCFrontend.Options), { profile := .ofList [.alloca] }] do
+      expectOk do
+        let e ← allocaInit opts src
+        let .call callee args _ _ := e.node | .error s!"not an ordinary call: {repr e.node}"
+        let .mk (.conv .functionDecay (.mk (.var (.global nm _)) _ _ _) _ _ _) _ _ _ := callee
+          | .error s!"callee: {repr callee}"
+        check (nm == "__builtin_alloca" && args.size == 1) s!"callee {nm}, {args.size} operands"
+        let .ok p := parseWith opts src | .error "rejected"
+        check (p.functions.any fun g => g.name == "__builtin_alloca" && g.body.isSome && g.linkage == .internal)
+          "no static definition of __builtin_alloca"
+        let ids := (VerifiedCC.Frontend.Slice.check p).map (·.id)
+        check ids.isEmpty s!"intake: {ids}"
+    let decl := "void *__builtin_alloca(unsigned long);\n" ++
+      "int f(int n) { void *p = __builtin_alloca(n); return p != 0; }"
+    expectRejected {} decl "unsupported.builtin-redeclaration"
+    expectRejected { profile := .ofList [.alloca] } decl "unsupported.builtin-redeclaration"
+  trivial
+
 /-- A caller and a callee with `int a[n][n]` as a parameter. -/
 def paramSrc : String :=
   "int sum(int n, int a[n][n]);\n" ++
