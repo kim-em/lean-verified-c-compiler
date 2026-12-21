@@ -482,6 +482,95 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
   obtain ⟨hI'', he₂, hsh⟩ := va_mem (xr := frameBase fa.sp - r) (B := frameBase fa.sp) hI' (by omega) (by omega)
     hBm (by omega) (by omega) hcR hcO (fun i hi => by rw [hmapeq]; exact hmapped _ (by omega) (by omega))
     (fun i hi => by rw [hmapeq]; exact hmapped _ (by omega) (by omega)) hrl hol hw₁ hw₂ hS
+  refine ⟨extTa (extTa ta' m'.next (frameBase fa.sp - r)) (m'.next + 1) (frameBase fa.sp), ?_⟩
+  -- The old blocks are kept; the areas are new.
+  have hold₂ : Adds m' ((vaAlloc m' osz).1.vaInstall (vaAlloc m' osz).2.1 (vaAlloc m' osz).2.2 lay) := by
+    intro b blk h
+    have h1 := hnx b blk h
+    have e1 : b ≠ m'.next := Nat.ne_of_lt h1
+    have e2 : b ≠ m'.next + 1 := Nat.ne_of_lt (Nat.lt_succ_of_lt h1)
+    refine (vaInstall_other (R := (vaAlloc m' osz).2.1) (O := (vaAlloc m' osz).2.2) e1 e2 lay _).trans ?_
+    simp [vaAlloc, alloc_blocks, e1, e2, h]
+  have hadds : Adds m ((vaAlloc m' osz).1.vaInstall (vaAlloc m' osz).2.1 (vaAlloc m' osz).2.2 lay) :=
+    fun b blk h => hold₂ _ _ (hold b blk h)
+  have hmext := hext.trans he₂
+  obtain ⟨cR, hRb⟩ := hsh m'.next (newBlock m' vaRegSaveSize 16 .untyped (.object true) .unit false)
+    (by simp [vaAlloc, alloc_blocks])
+  obtain ⟨cO, hOb⟩ := hsh (m'.next + 1) (newBlock (m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1
+    (max osz 1) 16 .untyped (.object true) .unit false) (by simp [vaAlloc, alloc_blocks])
+  have hbsN : ∀ b ∈ bs, b < m'.next := by
+    intro b hb
+    obtain ⟨-, -, -, blk, -, -, hblk, -⟩ := hL b hb
+    exact hnx b blk hblk
+  -- The new blocks: the parameters' and the two areas, in the stack.
+  have hNB : ∀ b blk, ((vaAlloc m' osz).1.vaInstall (vaAlloc m' osz).2.1 (vaAlloc m' osz).2.2 lay).blocks b = some blk →
+      m.blocks b = none → b ∈ bs ++ [m'.next, m'.next + 1] ∧ (∃ w, blk.kind = .object w) ∧ blk.owner = .unit ∧
+      ∃ x, extTa (extTa ta' m'.next (frameBase fa.sp - r)) (m'.next + 1) (frameBase fa.sp) b = some x ∧
+        FL.stackLo ≤ x ∧ x + blk.size ≤ FL.top := by
+    intro b blk hb hm
+    by_cases eR : b = m'.next
+    · subst eR
+      rw [hRb] at hb; cases hb
+      refine ⟨by simp, ⟨true, rfl⟩, rfl, frameBase fa.sp - r, by simp [extTa], by omega, ?_⟩
+      simp only [newBlock]; omega
+    by_cases eO : b = m'.next + 1
+    · subst eO
+      rw [hOb] at hb; cases hb
+      refine ⟨by simp, ⟨true, rfl⟩, rfl, frameBase fa.sp, by simp [extTa], by omega, ?_⟩
+      simp only [newBlock]; omega
+    have hb' : m'.blocks b = some blk := by
+      rw [vaInstall_other (R := (vaAlloc m' osz).2.1) (O := (vaAlloc m' osz).2.2) eR eO lay _] at hb
+      simpa [vaAlloc, alloc_blocks, eR, eO] using hb
+    obtain ⟨hbs, hk, how, -, -, x, hx, h1, h2⟩ := hN b blk hb' hm
+    exact ⟨List.mem_append_left _ hbs, hk, how, x, by simp [extTa, eR, eO, hx], by omega, by omega⟩
+  generalize hMd : ((vaAlloc m' osz).1.vaInstall (vaAlloc m' osz).2.1 (vaAlloc m' osz).2.2 lay) = M at *
+  generalize hTd : extTa (extTa ta' m'.next (frameBase fa.sp - r)) (m'.next + 1) (frameBase fa.sp) = ta'' at *
+  have hRta : ta'' m'.next = some (frameBase fa.sp - r) := by rw [← hTd]; simp [extTa]
+  have hOta : ta'' (m'.next + 1) = some (frameBase fa.sp) := by rw [← hTd]; simp [extTa]
+  have hσN : ∀ s b, σ s = some b → b < m'.next := by
+    intro s b h
+    rcases hσo s b h with h | hb
+    · cases h
+    · exact hbsN b hb
+  -- The callee's activation.
+  have hact : ActRel FL ta'' M { Act.start u fn σ (bs ++ [(vaAlloc m' osz).2.1, (vaAlloc m' osz).2.2]) with
+        va := some ⟨(vaAlloc m' osz).2.1, (vaAlloc m' osz).2.2, gp, fp, o⟩ }
+      ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, [], 0⟩ :=
+    { unit := rfl, fn := rfl, frame := ⟨hfr, hflwf⟩,
+      temps := fun t x => ⟨trivial, (fun i h => by simp [Cfg.Act.start, Cfg.Temps.init] at h),
+        (fun p h => by simp [Cfg.Act.start, Cfg.Temps.init] at h), by simp [Cfg.Act.start, Cfg.Temps.init, FltOk]⟩,
+      slots := fun g b h => by
+        simpa [FAct.slotAddr, FAct.isDynSlot, (hok.static u fn hmem).1] using (haddr'.ext he₂) g b h
+      live := fun b hb => by
+        rcases List.mem_append.1 hb with hb | hb
+        · obtain ⟨-, s, d, blk, h1, h2, h3, h4, h5, h6⟩ := hL b hb
+          exact .inl ⟨s, d, blk, h1, h2, hold₂ _ _ h3, h4, h5, h6⟩
+        · refine .inr ⟨_, rfl, ?_⟩
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+          exact hb
+      liveNodup := by
+        refine List.nodup_append.2 ⟨hnd, ?_, ?_⟩
+        · simp only [List.nodup_cons, List.mem_cons, List.not_mem_nil, or_false, List.nodup_nil, and_true]
+          exact ⟨Nat.ne_of_lt (Nat.lt_succ_self _), not_false⟩
+        · intro a ha b hb
+          have := hbsN a ha
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+          rcases hb with rfl | rfl
+          · exact Nat.ne_of_lt this
+          · exact Nat.ne_of_lt (Nat.lt_succ_of_lt this)
+      slotLive := fun s b hsb => by
+        rcases hσo s b hsb with h | hb
+        · cases h
+        · obtain ⟨-, -, -, blk, -, -, hblk, -⟩ := hL b hb
+          exact ⟨blk, hold₂ _ _ hblk, fun _ => List.mem_append_left _ hb⟩
+      va := fun vf h => by
+        cases h
+        refine ⟨r, _, _, by rw [hvo]; rfl, hr, hRb, rfl, rfl, rfl, hRta, hOb, rfl, rfl, ?_, hOta,
+          Nat.ne_of_lt (Nat.lt_succ_self _), List.mem_append_right _ List.mem_cons_self,
+          List.mem_append_right _ (List.mem_cons_of_mem _ List.mem_cons_self), fun s h => ?_, fun s h => ?_⟩
+        · show max osz 1 ≤ argWindow; omega
+        · have := hσN s _ h; exact Nat.lt_irrefl _ this
+        · have := hσN s _ h; exact Nat.lt_irrefl _ (Nat.lt_of_succ_lt this) }
   sorry
 
 end VerifiedCC.Bridge.CallStep
