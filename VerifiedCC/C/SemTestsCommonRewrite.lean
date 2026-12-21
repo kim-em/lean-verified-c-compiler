@@ -44,11 +44,23 @@ def gx : GlobalVar := { gv "x" .external .tentative with common := true }
 /-- `int y;`, a tentative definition that is not common. -/
 def gy : GlobalVar := gv "y" .external .tentative
 
-/-- `int *p = &y;` (its flattened initialiser: the address of `y`). -/
-def gp : GlobalVar := { gv "p" .external .definition with init := some { typed := .zero, flat := #[.addr "y" 0] } }
+/-- `int *`. -/
+def intPtrTy : QualType := .mk (.pointer intTy) {} none
+
+/-- `&y`, as the frontend gives it: the address of the lvalue `y`. -/
+def addrY : Ast.Expr := .mk (.addrOf (.mk (.var (.global "y")) intTy .lvalue default)) intPtrTy .rvalue default
+
+/-- The initialiser of `int *p = &y;`: typed `&y`, flattened the address of `y`. -/
+def pInitY : GlobalInit := { typed := .scalar addrY, flat := #[.addr "y" 0] }
+
+/-- `int *p = &y;`: a pointer, 8-byte aligned, its typed initialiser
+`&y` and its flattened one the address of `y` (C17 6.6p9, 6.7.9p11). -/
+def gp : GlobalVar :=
+  { gv "p" .external .definition with type := intPtrTy, align := 8, init := some pInitY }
 
 /-- `int x = 7;` -/
-def gx7 : GlobalVar := { gv "x" .external .definition with init := some { typed := .zero, flat := #[.int 4 7] } }
+def gx7 : GlobalVar :=
+  { gv "x" .external .definition with init := some { typed := .scalar (ex (.intConst 7)), flat := #[.int 4 7] } }
 
 theorem isCommonDef_yes : gx.isCommonDef = true := by decide +kernel
 theorem isCommonDef_not_common : gy.isCommonDef = false := by decide +kernel
@@ -70,6 +82,13 @@ theorem drop_syms : LAB.dropShadowedCommons.syms = [⟨none, "x"⟩, ⟨none, "y
 theorem drop_statics : LAB.dropShadowedCommons.statics = [⟨none, "x"⟩, ⟨none, "y"⟩, ⟨none, "p"⟩] := by decide +kernel
 
 theorem drop_resolve_y : LAB.dropShadowedCommons.resolve 0 "y" = some 1 := by decide +kernel
+
+/-- `p`'s initialiser is kept by the rewrite, so its address word, the
+address of `y`, names `y`'s block, block 1 (`drop_resolve_y`). -/
+theorem drop_p_init :
+    (LAB.dropShadowedCommons.objDefs ⟨none, "p"⟩).map (fun (u, g) => (u, g.align, g.init.map (·.flat.toList))) =
+      [(0, 8, some [.addr "y" 0])] := by
+  decide +kernel
 
 /-- The control: the same rewrite without the retention moves `x` after
 `p`, and `&y` would name block 0. -/
@@ -114,7 +133,7 @@ theorem override_unretained_syms :
 def LV : Linked := LOf [unitOf #[{ gx with type := .mk (.int .int) { volatile := true } none }] #[]]
 
 /-- **The overridden volatile common keeps its volatile range**
-(`Open.volsOf` reads `Linked.retained`): a foreign `int *p = &x;` read
+(`Open.volsOf` reads `Linked.retained`): a foreign `volatile int *p = &x;` read
 through by our code reaches volatile bytes the interface lists. -/
 theorem override_vols :
     VerifiedCC.Target.Open.volsOf (LV.overrideCommons ["x"]) ["u"] = [("x", 4)] := by decide +kernel
