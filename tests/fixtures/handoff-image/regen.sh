@@ -5,14 +5,21 @@
 # driver prints it (scripts/HandoffImageEmit.lean), assembled by gcc, linked by GNU ld with
 # start.s into a static executable, and objdump's listing of it. The
 # scratch directory is under /var/tmp. Nothing here runs the image.
-# Run from anywhere, after `lake build CompiledLoadedTests`.
+# Run from anywhere.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 here="$root/tests/fixtures/handoff-image"
 work=$(mktemp -d -p /var/tmp handoff-image.XXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 cd "$root"
-HANDOFF_ASM_OUT="$work/u.s" TMPDIR="$work" lake env lean --run scripts/HandoffImageEmit.lean
+# `lake lean` builds (or restores from the artifact cache) the imports
+# before it elaborates, which `lake env lean --run` does not; the scratch
+# copy, outside the repo tree, ends in `#eval main` so the repo's file
+# evaluates nothing when it is built. TMPDIR is a scratch directory
+# because `lake lean` leaves a file there on every call (lean4#17238).
+{ cat scripts/HandoffImageEmit.lean; printf '\n#eval main\n'; } > "$work/emit.lean"
+mkdir "$work/tmp"
+HANDOFF_ASM_OUT="$work/u.s" TMPDIR="$work/tmp" lake lean "$work/emit.lean"
 gcc -c "$work/u.s" -o "$work/u.o"
 gcc -c "$here/start.s" -o "$work/start.o"
 ld -static --emit-relocs -z noseparate-code "$work/start.o" "$work/u.o" -o "$work/image"
