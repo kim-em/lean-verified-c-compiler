@@ -553,6 +553,24 @@ above; lifting the position restrictions also needs the frontend to
 agree with GCC on which entity an attribute applies to (a type-position
 one to none).
 
+**Temporarily refused: three GNU folds the frontend gets wrong (#980).**
+Until lean-c-frontend fixes them, the driver refuses on the source path
+(`--compile-frozen` has no tokens to scan), by a scan of the
+preprocessed tokens (`Driver/GnuFold.lean`, system headers included; its
+docstring gives the exact shapes):
+GNU `__alignof__` of an expression that may designate a function declared
+`aligned` above 1 (`driver.alignof-function`); GNU `__alignof__` of an
+indirection through a cast of an assignment's result
+(`driver.alignof-assign`); and a statement expression whose last block
+item is a declaration GCC skips, after an expression statement, in the
+operand of `sizeof`, an alignof, `typeof` or `_Generic`
+(`driver.stmt-expr-decl`). The pinned frontend folds each to a value
+other than GCC's (docs/TRUST.md). The scans also refuse some neighbours
+whose value is right, which they cannot tell apart without types and
+scopes (`*(F *)g` with a function typedef `F`, `*(long *)(p = q)`,
+`({ (void)1; typedef int T; })`; the module docstring lists them). TODO: lifted with
+the pin of each fix.
+
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
 frontend keeps such a body as a shared-name entry

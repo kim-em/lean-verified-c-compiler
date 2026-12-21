@@ -1033,6 +1033,16 @@ unblocker = "driver"
 code = ["driver.visibility", "driver.hidden-library", "driver.hidden-sysdef"]
 unblocker = "pic"
 
+# GNU constants the pinned frontend folds to values other than GCC's,
+# which the driver refuses (Driver/GnuFold.lean, issue #980): __alignof__
+# of a function declared aligned, __alignof__ of an indirection through a
+# cast of an assignment's result, and a statement expression ending in a
+# declaration GCC skips, in sizeof, an alignof, typeof or _Generic. Each is
+# lifted with the frontend's fix.
+[[rule]]
+code = ["driver.alignof-function", "driver.alignof-assign", "driver.stmt-expr-decl"]
+unblocker = "gnu-ext"
+
 # The driver's refusal of an option it rejects by design (Driver/Flags.lean).
 [[rule]]
 code = "driver.option"
