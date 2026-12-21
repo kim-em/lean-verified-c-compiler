@@ -66,6 +66,28 @@ def pairs? (src : String) : Option (List (List (List Nat × List Nat))) := do
   let (_, es) ← lastBody p
   some (es.map pairs)
 
+/-- Sizes for the floating and complex types, which `Slice.accessSize`
+does not give (a `float` of 4 bytes, a `float _Complex` of 8). -/
+def floatSize (q : QualType) : Option Nat := match q.ty with
+  | .complex _ => some 8
+  | .float _ => some 4
+  | _ => accessSize q
+
+/-- For each pair of each expression `lastBody` selects, with sizes from
+`size`: the kinds and sizes of its two designations, and its class. -/
+def kindsSz? (size : QualType → Option Nat) (src : String) :
+    Option (List (List (Option VerifiedCC.C.TouchKind × Option VerifiedCC.C.TouchKind × Option Nat × Option Nat × PairClass))) := do
+  let p ← elab? src
+  let (body, es) ← lastBody p
+  let addr := Stmt.addrLocals body
+  some (es.map fun e => (pairs e).map fun pq =>
+    let d₁ := occDesig size addr e pq.1
+    let d₂ := occDesig size addr e pq.2
+    (d₁.map Desig.kind, d₂.map Desig.kind, d₁.map Desig.size, d₂.map Desig.size,
+      match d₁, d₂ with
+      | some a, some b => classify p.composites a b
+      | _, _ => .unresolved))
+
 def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : Lean.Elab.Tactic.TacticM Unit :=
   unless a == b do throwError m!"got {repr a}, want {repr b}"
 
@@ -113,6 +135,10 @@ theorem ua_admissible : True := by
     int f(union U *p) { return (p->i = 1) + p->s; }") (some [[.disjoint, .disjoint]]))
   run_tac (expectEq (pairs? "union U { int i; short s; } a[4];
     int f(union U *p) { return (p->i = 1) + p->s; }") (some [[([0], [1, 0]), ([0], [1, 0, 0, 0, 0])]]))
+  -- Adjacent members of a structure in a union: disjoint by their byte
+  -- ranges (6.7.2.1p15), the first ending where the second starts.
+  run_tac (expectEq (classes? "struct S { int a; int b; }; union U { struct S s; short t; } u;
+    int f(void) { return (u.s.a = 1) + u.s.b; }") (some [[.disjoint]]))
   -- A declared character member is no representation access: against a
   -- wider member of the same union, distinct objects.
   run_tac (expectEq (classes? "union u { unsigned i; unsigned char c; } g;
@@ -148,11 +174,25 @@ theorem ua_unresolved : True := by
   -- the address.
   run_tac (expectEq (classes? "union U { int i; short s; } a[4];
     int f(union U *p) { union U **pp = &p; return (p->i = 1) + p->s; }") (some [[.unresolved, .unresolved]]))
-  -- A whole complex access (`C.touchKind` `.whole`) against another member.
-  run_tac (expectEq (classes? "union C { float _Complex z; double d; } g;
-    int f(void) { return (g.z = 1) + g.d; }") (some [[.unresolved]]))
-  run_tac (expectEq (classes? "union C { float _Complex z; float f[2]; } g;
-    int f(void) { return (g.z = 1) + g.f[0]; }") (some [[.unresolved]]))
+  -- A whole complex access (`C.touchKind` `.whole`, 8 bytes) against a
+  -- 4-byte member of the same union. `Slice.accessSize` has no size for
+  -- these types, so the sizes are given (`floatSize`); as `.plain` the
+  -- pair would be `disjoint` (different sizes, one root).
+  run_tac (expectEq (kindsSz? floatSize "union C { float _Complex z; float f; } g;
+    int f(void) { return (g.z = 1) + g.f; }")
+    (some [[(some .whole, some .plain, some 8, some 4, .unresolved)]]))
+  -- Equal touch values from different producers (settled item 13): the
+  -- index's read of `u.a[0]` and the load of `u.b[0]` make the same touch.
+  -- The store against the index read, the witness B2 gives, is `exact`;
+  -- the store against the load is still enumerated, `unresolved`.
+  run_tac (expectEq (pairs? "union U { int a[1]; int b[1]; } u;
+    int f(void) { return (u.a[0] = 1) + u.b[u.a[0] & 0]; }") (some [[([0], [1]), ([0], [1, 0, 0, 1, 0])]]))
+  run_tac (expectEq (classes? "union U { int a[1]; int b[1]; } u;
+    int f(void) { return (u.a[0] = 1) + u.b[u.a[0] & 0]; }") (some [[.unresolved, .exact]]))
+  -- An increment of a pointer writes it (`Expr.writtenLocals`).
+  run_tac (expectEq ((elab? "union U { int i; short s; } a[4];
+    int f(union U *p) { return (p->i = 1) + (p++)->s; }").bind fun p =>
+      (lastBody p).map fun (_, es) => es.map Expr.writtenLocals) (some [["p"]]))
   trivial
 
 /-! ### Node-identical arms of `?:`
@@ -165,27 +205,46 @@ arm changes no verdict. The source cannot spell two such arms (their
 operands' locations differ), so the else arm is replaced by the then arm. -/
 
 /-- `l + (c ? t : e)` with the else arm replaced by the then arm. -/
-def twin : Expr → Expr
+def twin : Expr → Option Expr
   | .mk (.arith o k a (.mk (.cond c t _) ty cat loc) fe) ty' cat' loc' =>
-      .mk (.arith o k a (.mk (.cond c t t) ty cat loc) fe) ty' cat' loc'
-  | e => e
+      some (.mk (.arith o k a (.mk (.cond c t t) ty cat loc) fe) ty' cat' loc')
+  | _ => none
+
+/-- The arms of the `?:` of `l + (c ? t : e)`, as text. -/
+def armsText : Expr → Option (String × String)
+  | .mk (.arith _ _ _ (.mk (.cond _ t e) _ _ _) _) _ _ _ => some (toString (repr t), toString (repr e))
+  | _ => none
+
+/-- Whether the source's arms differ and `twin`'s are the same. -/
+def twinArms? (src : String) : Option Bool := do
+  let p ← elab? src
+  let (_, es) ← lastBody p
+  let e ← es.head?
+  let (t, f) ← armsText e
+  let (t', f') ← armsText (← twin e)
+  some (t != f && t' == f')
 
 /-- The pairs and classes of the first expression `lastBody` selects, its
 `?:` arms made the same (`twin`). -/
 def twinClasses? (src : String) : Option (List ((List Nat × List Nat) × PairClass)) := do
   let p ← elab? src
   let (body, es) ← lastBody p
-  let e := twin (← es.head?)
+  let e ← twin (← es.head?)
   some ((pairs e).map fun pq => (pq, classOf p.composites (Stmt.addrLocals body) e pq))
 
 theorem ua_twin_arms : True := by
-  -- A store against a read in each arm: disjoint at both arm positions.
-  run_tac (expectEq (twinClasses? "union U { int i; short s; } g;
-    int f(int c) { return (g.i = 1) + (c ? g.s : g.s); }")
-    (some [(([0], [1, 0]), .disjoint), (([0], [1, 1, 0]), .disjoint), (([0], [1, 2, 0]), .disjoint)]))
-  -- The same object in each arm: exact at both.
-  run_tac (expectEq (twinClasses? "union U { int i; short s; } g;
-    int f(int c) { return (g.i = 1) + (c ? g.i : g.i); }")
+  -- The source's arms differ (`g.j`, `g.i`: unresolved and exact against
+  -- the store); made the same, the class at both arm positions is the
+  -- then arm's.
+  run_tac (expectEq (twinArms? "union U { int i; int j; } g;
+    int f(int c) { return (g.i = 1) + (c ? g.j : g.i); }") (some true))
+  run_tac (expectEq (classes? "union U { int i; int j; } g;
+    int f(int c) { return (g.i = 1) + (c ? g.j : g.i); }") (some [[.disjoint, .unresolved, .exact]]))
+  run_tac (expectEq (twinClasses? "union U { int i; int j; } g;
+    int f(int c) { return (g.i = 1) + (c ? g.j : g.i); }")
+    (some [(([0], [1, 0]), .disjoint), (([0], [1, 1]), .unresolved), (([0], [1, 2]), .unresolved)]))
+  run_tac (expectEq (twinClasses? "union U { int i; int j; } g;
+    int f(int c) { return (g.i = 1) + (c ? g.i : g.j); }")
     (some [(([0], [1, 0]), .disjoint), (([0], [1, 1]), .exact), (([0], [1, 2]), .exact)]))
   trivial
 

@@ -20,10 +20,13 @@ same size at the same offset*).
 This file has the trusted definitions. The proofs are in
 VerifiedCC/Frontend/UnionAdmitFacts.lean (`classify_sound`) and
 VerifiedCC/Frontend/UnionAdmitB2.lean (`covers_sib`, `covers_own`: for a
-covered full expression, every pair of touches of positive size compared
-by `C.KidsConflict`, `C.NoConflict`, `C.WriteClash` or
-`C.CompoundNoConflict` was made at positions the enumeration pairs,
-`CoversSib` and `CoversOwn`). The intake does not use the classifier yet.
+covered full expression, two touches of positive size, one a write, that
+`C.KidsConflict` or `C.NoConflict` compares were made at positions the
+enumeration pairs, `CoversSib`; and for an operand's write that
+`C.WriteClash` or `C.CompoundNoConflict` compares against a node's own
+access, the write was made at a position the enumeration pairs with that
+node, `CoversOwn`, the own access being named by its node only, as it
+need not be in a footprint yet). The intake does not use the classifier yet.
 
 * A designation (`Desig`) describes an access lvalue syntactically. It
   starts at a root (`DRoot`): a variable, an automatic pointer object
@@ -40,20 +43,19 @@ by `C.KidsConflict`, `C.NoConflict`, `C.WriteClash` or
   C17's identity of the designated object; designations from different
   roots (`a[0]` and `*p`) may designate one object with different
   referents, so the classifier decides those only by distinct blocks. It
-  is `none` when a subscript of a declared array lies outside the array
-  (6.5.6p8).
+  is `none` when a subscript of an array of a known fixed length lies
+  outside the array (6.5.6p8).
 * `classify` places a pair of designations in one of three classes.
   `disjoint`: the semantics cannot take the two for one object, and
   they are not one object. `exact`: the semantics takes them for one
   object exactly when their referents are equal. `unresolved`: anything
   else. The admission rule admits a pair only in the first two classes.
-  Pairs with different roots, other than a named variable against
-  another variable or against an automatic object that no pointer
-  reaches, are `unresolved`. This includes pointers that the
+  Pairs with different roots are `unresolved`, unless both are named
+  variables, or either is an automatic object that no pointer reaches. This includes pointers that the
   environment hands over (#1097).
-* `occs` and `pairs` enumerate a full expression's accesses, by the
-  position of the node that makes each (`ownTouch`), and the pairs of
-  them the semantics may compare. `occDesig` is the designation of the
+* `occs` and `pairs` enumerate the accesses of a full expression that the
+  four footprint checks see, by the position of the node that makes each
+  (`ownTouch`), and the candidate pairs of them those checks may compare. `occDesig` is the designation of the
   access at a position. `ExprReachH`, with its history of which node
   made each touch (`ProducedAt`), and `CoversSib` and `CoversOwn` state
   what the enumeration covers, for a full expression all of whose nodes
@@ -84,7 +86,8 @@ inductive DRoot where
 * `mem c i`: member `i` of composite `c` (`.`, `->`, 6.5.2.3).
 * `elem stride len slot`: an element of an array whose elements are
   `stride` bytes apart (6.5.2.1). `len` is the array's length when it is
-  declared (`some n`), and `none` through a pointer. `slot` names the
+  known and fixed (`some n`), and `none` through a pointer or for an array
+  of unknown length (`extern int a[];`, 6.7.6.2p4). `slot` names the
   subscript's occurrence: the access's position in the full expression,
   and the subscript's place on its path. The valuation gives its value. -/
 inductive DStep where
@@ -138,8 +141,8 @@ inductive RStep where
   deriving DecidableEq, Repr
 
 /-- The resolved path: each subscript replaced by its value. It is `none`
-when a subscript of a declared array lies outside the array (C17
-6.5.6p8, 6.5.2.1p2: no element is designated). -/
+when a subscript of an array of a known fixed length lies outside the
+array (C17 6.5.6p8, 6.5.2.1p2: no element is designated). -/
 def resolve (v : DVal) : List DStep → Option (List RStep)
   | [] => some []
   | .mem c i :: r => (resolve v r).map (RStep.mem c i :: ·)
@@ -169,8 +172,8 @@ def Desig.At (cs : Array Composite) (v : DVal) (d : Desig) (t : C.Touch) : Prop 
     (t.off : Int) = o + k ∧ t.size = d.size ∧ (t.repr = true → d.repr = true) ∧ t.kind = d.kind
 
 /-- The most bytes, counted from its start, that a path ending in an
-access of `size` bytes can reach, when all its subscripts are of declared
-arrays. -/
+access of `size` bytes can reach, when all its subscripts are of arrays
+of known fixed lengths. -/
 def pathExt (cs : Array Composite) (size : Nat) : List DStep → Option Nat
   | [] => some size
   | .mem c i :: r => do
@@ -311,9 +314,12 @@ The semantics compares the accesses of a full expression at these
 points: two unsequenced operands as soon as both have made their
 accesses (`C.KidsConflict`, `C.Step.exprConflictUB`), and finished
 operands in a rule (`C.NoConflict`), and a node's own access against its
-operands' (`C.WriteClash`, `C.CompoundNoConflict`). Every
+operands' (`C.WriteClash`, `C.CompoundNoConflict`). These four compare
+footprints, and the enumeration is of the accesses in them: every such
 access is made by the rule of one node (`ownTouch`), and lands in the
-footprints of the nodes above it. The enumeration names an access by the
+footprints of the nodes above it. Not every access is in a footprint when
+made: a held compound read enters it when the compound completes, and
+`va_arg` advances its cursor outside its operand's footprint. The enumeration names an access by the
 position of that node (`List Nat`: the indices, in `kids`, of the
 operands from the root down). -/
 
@@ -570,7 +576,12 @@ def Older (t₀ t : C.Touch) : Prop :=
     t₀.kind = t.kind ∧ (t₀.settled = true → t.settled = true) ∧ (t₀.byCall = true → t.byCall = true)
 
 /-- The touch `t` is made by the step from the redex `x` to `y`: it is in
-what `y` has touched, and is not one of `x`'s touches, settled or not. -/
+what `y` has touched, and is not one of `x`'s touches, settled or not.
+A touch equal to one the redex already had is not made again, so equal
+touch values from different producers are attributed to the first. That
+is enough: the checks (`C.Touch.Same`) and `Desig.At` read only a touch's
+value, so any node that really made the value is a witness with the same
+verdict, and no check counts how often a value occurs. -/
 def Made (x y : C.RExpr) (t : C.Touch) : Prop :=
   t ∈ y.touched ∧ ¬ ∃ t₀ ∈ x.touched, Older t₀ t
 
@@ -606,8 +617,9 @@ inductive PlugAt (ret : Bool) : Expr → C.RExpr → List Nat → C.RExpr → C.
 /-- The runtime expressions the evaluation of the full expression `e`
 may pass through in its own activation, with context `X`, and which
 nodes made each touch so far (`H p t`: the node at position `p` made `t`,
-`Made`). It over-approximates: it forgets the memory between steps and
-the guards of the call rules.
+`Made`). It over-approximates: it forgets the memory between steps, the
+guards of the call rules, and `C.Step.exprStep`'s requirement that no
+conflict (`C.ExprConflict`) hold before the step.
 * a step of a redex at an evaluable position (`C.Step.exprStep`, by
   `C.PlugRed`), which makes the touches `Made` gives, at each position
   of the redex (`PlugAt`, with `ret` for a builtin; more than one only
@@ -629,8 +641,9 @@ inductive ExprReachH (X : C.Ctx) (e : Expr) : C.RExpr → (List Nat → C.Touch 
   | ret {r fp v r' H} : ExprReachH X e r H → C.PlugRet r (.hole fp) (.val v fp.settleCall) r' →
       ExprReachH X e r' H
 
-/-- The node at position `p` made the touch `t`, or a touch `t` is a
-settled form of (`Older`), by the history `H`. -/
+/-- By the history `H`, the node at position `p` made a touch with the
+data of `t` (`Older`), whose sequencing flags may since have been raised:
+`t` itself, or a settled form of it. -/
 def ProducedAt (H : List Nat → C.Touch → Prop) (p : List Nat) (t : C.Touch) : Prop :=
   ∃ t₀, H p t₀ ∧ Older t₀ t
 

@@ -12,16 +12,18 @@ every state its evaluation may pass through, with the history of which
 node made each touch (`ExprReachH`), and the pairs of touches of
 positive size, one a write, that these checks compare there: the
 touched footprints of two unsequenced operands (`C.KidsConflict`, and
-`C.NoConflict` over finished operands), and an operand's writes against
-the node's own access (`C.WriteClash`, `C.CompoundNoConflict`). Each
-such pair was made (`ProducedAt`) at two positions that the enumeration
-pairs (`pairs`): `covers_sib` (`CoversSib`) and `covers_own`
-(`CoversOwn`). Size-zero touches (`C.tmpMark`) are exempt; other checks
+`C.NoConflict` over finished operands): both were made (`ProducedAt`) at
+two positions that the enumeration pairs (`pairs`), `covers_sib`
+(`CoversSib`). For an operand's write against the node's own access
+(`C.WriteClash`, `C.CompoundNoConflict`), the write was made at a
+position the enumeration pairs with the node, which names the own
+access (it need not be in a footprint yet), `covers_own` (`CoversOwn`). Size-zero touches (`C.tmpMark`) are exempt; other checks
 (`C.AggSrcOverlap`) are not covered here.
 
 The proof keeps an invariant of every state (`St`): each touch in it of
 positive size was made, by the history, at an occurrence (`occs`) below
-the node it stands for, with the sequencing flags of that occurrence.
+the node it stands for, with at least the sequencing flags that
+occurrence requires (`Fits`: a call may settle more).
 -/
 
 namespace VerifiedCC.Frontend.Slice

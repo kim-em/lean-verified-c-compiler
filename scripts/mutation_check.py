@@ -23995,8 +23995,9 @@ MUTATIONS += [
 # (VerifiedCCSpec/Frontend/UnionAdmit.lean). The classifier is proved
 # sound (classify_sound), and the enumeration covers the pairs the
 # unsequenced-access checks compare in a covered full expression
-# (covers_sib, covers_own); these mutate the designation extraction, whose
-# link to the semantics (B1) and to provenance (A3) is still to be proved.
+# (covers_sib, covers_own). Three mutate the designation extraction, whose
+# link to the semantics (B1) and to provenance (A3) is still to be proved;
+# one mutates the coverage guard (coveredNode).
 UNION_ADMIT = "VerifiedCCSpec/Frontend/UnionAdmit.lean"
 UNION_ADMIT_TESTS = "tests/lean/UnionAdmitTests.lean"
 MUTATIONS += [

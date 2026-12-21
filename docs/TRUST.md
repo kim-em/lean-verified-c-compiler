@@ -54,10 +54,11 @@ accesses and their syntactic referents, the candidate pairs of accesses
 the semantics may compare, and `classify`; ledger 188 H), which the
 intake does not use yet. Its soundness (`classify_sound`) and the
 enumeration's coverage are proved in `VerifiedCC/Frontend/`: for a
-covered full expression, the touches of positive size that the
-unsequenced-access checks compare were made at positions the
-enumeration pairs (`CoversSib`, `CoversOwn`, over the history of
-`ExprReachH`). The library imports nothing from the compiler, the proofs, the driver or the tests:
+covered full expression, two touches of positive size, one a write,
+that the unsequenced-operand checks compare were made at positions the
+enumeration pairs (`CoversSib`), and an operand's write that a node's
+own-access check compares was made at a position the enumeration pairs
+with that node (`CoversOwn`), over the history of `ExprReachH`. The library imports nothing from the compiler, the proofs, the driver or the tests:
 `scripts/spec-imports.sh` (run by `scripts/audit.sh` and `tests/run.sh`)
 checks that every module of its elaborated import closure is owned by the specification or by a declared
 dependency (an allowlist: the packages of `lake-manifest.json` and the
