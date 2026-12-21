@@ -286,9 +286,80 @@ structure OursOk (units : List (Opts × LeanCFrontend.Ast.Program)) (ours : List
   len : ours.length = units.length
   /-- Every definition is regular (the compiler emits no common). -/
   regular : ∀ c ∈ ours, ∀ d ∈ c.defs, d.form = .regular
-  /-- Name by name, the components contribute what the units do
-  (`sourceContributions`), with the same input definitions. -/
-  contribs : ∀ n, (Link.linkContributions ours).filter (·.2.name == n) = (srcContribs units).filter (·.2.name == n)
+  /-- Name by name, each component contributes what its unit does
+  (`sourceContributions`). -/
+  unitContribs : ∀ i c, ours[i]? = some c → ∀ n,
+    (c.defs.map Link.SymDef.contribution).filter (·.name == n) = (sourceContributions units i).filter (·.name == n)
+
+/-! ## Contributions with their input definitions -/
+
+/-- `withInputIds` after the contributions `pre`. -/
+def withIdsAfter (i : Nat) (pre cs : List Link.Contribution) : List (Link.InputDefId × Link.Contribution) :=
+  cs.zipIdx.map fun (c, k) => (⟨i, c.name, ((pre ++ cs.take k).filter (·.name == c.name)).length⟩, c)
+
+theorem withIdsAfter_cons (i : Nat) (pre : List Link.Contribution) (c : Link.Contribution) (cs : List Link.Contribution) :
+    withIdsAfter i pre (c :: cs) =
+      (⟨i, c.name, (pre.filter (·.name == c.name)).length⟩, c) :: withIdsAfter i (pre ++ [c]) cs := by
+  unfold withIdsAfter
+  rw [List.zipIdx_cons, List.zipIdx_eq_map_add (i := 1) (l := cs), List.map_cons, List.map_map]
+  congr 1
+  · simp
+  · apply List.map_congr_left
+    rintro ⟨d, k⟩ -
+    simp [Nat.add_comm, List.take_succ_cons, List.append_assoc]
+
+theorem withInputIds_eq (i : Nat) (cs : List Link.Contribution) : withInputIds i cs = withIdsAfter i [] cs := by
+  simp [withInputIds, withIdsAfter]
+
+theorem withIdsAfter_filter (i : Nat) (n : Label) :
+    ∀ (cs pre : List Link.Contribution), (withIdsAfter i pre cs).filter (·.2.name == n) =
+      withIdsAfter i (pre.filter (·.name == n)) (cs.filter (·.name == n))
+  | [], _ => by simp [withIdsAfter]
+  | c :: cs, pre => by
+    rw [withIdsAfter_cons, List.filter_cons]
+    by_cases h : c.name = n
+    · subst h
+      rw [List.filter_cons_of_pos (by simp), withIdsAfter_cons, if_pos (by simp), withIdsAfter_filter i _ cs,
+        List.filter_append, List.filter_filter]
+      simp
+    · rw [if_neg (by simpa using h), List.filter_cons_of_neg (by simpa using h), withIdsAfter_filter i _ cs,
+        List.filter_append]
+      simp [h]
+
+theorem inputDefsFrom_contribs (i : Nat) :
+    ∀ (ds : List Link.SymDef) (seen : List Label) (pre : List Link.Contribution),
+      (∀ x, seen.count x = (pre.filter (·.name == x)).length) →
+      (Link.inputDefsFrom i seen ds).map (fun (x, d) => (x, d.contribution)) =
+        withIdsAfter i pre (ds.map Link.SymDef.contribution)
+  | [], _, _, _ => by simp [Link.inputDefsFrom, withIdsAfter]
+  | d :: ds, seen, pre, h => by
+    rw [Link.inputDefsFrom, List.map_cons, List.map_cons, withIdsAfter_cons,
+      inputDefsFrom_contribs i ds (d.name :: seen) (pre ++ [d.contribution]) fun x => ?_]
+    · simp only [Link.SymDef.contribution, h]
+    · rw [List.count_cons, h, List.filter_append]
+      by_cases hx : d.name = x <;> simp [Link.SymDef.contribution, hx]
+
+theorem zipIdx_flatMap_range' {α β : Type} (f : α × Nat → List β) (g : Nat → List β) :
+    ∀ (l : List α) (s : Nat), (∀ i a, l[i]? = some a → f (a, s + i) = g (s + i)) →
+      (l.zipIdx s).flatMap f = (List.range' s l.length).flatMap g
+  | [], _, _ => rfl
+  | a :: l, s, h => by
+    rw [List.zipIdx_cons, List.length_cons, List.range'_succ, List.flatMap_cons, List.flatMap_cons,
+      show f (a, s) = g s from by simpa using h 0 a rfl,
+      zipIdx_flatMap_range' f g l (s + 1) fun i b hb => by
+        have := h (i + 1) b (by simpa using hb); simpa [Nat.add_assoc, Nat.add_comm 1 i] using this]
+
+/-- **Name by name, the components contribute what the units do**, with
+the same input definitions. -/
+theorem OursOk.contribs {units : List (Opts × LeanCFrontend.Ast.Program)} {ours : List Link.Component}
+    (hO : OursOk units ours) (n : Label) :
+    (Link.linkContributions ours).filter (·.2.name == n) = (srcContribs units).filter (·.2.name == n) := by
+  rw [Link.linkContributions, Link.linkInputs, List.map_flatMap, List.filter_flatMap, srcContribs,
+    List.filter_flatMap, List.range_eq_range', ← hO.len]
+  refine zipIdx_flatMap_range' _ _ ours 0 fun i c hc => ?_
+  simp only [Nat.zero_add, Link.Component.inputDefs]
+  rw [inputDefsFrom_contribs i c.defs [] [] (by simp), withInputIds_eq, withIdsAfter_filter, withIdsAfter_filter,
+    hO.unitContribs i c hc n]
 
 /-! ## List facts -/
 
@@ -1739,8 +1810,10 @@ theorem providerFits_storage {k : Need} {d : Link.SymDef} {p : Link.Piece} {a : 
 piece at a label the link keeps, or a common allocation's piece. -/
 inductive Prov (units : List (Opts × LeanCFrontend.Ast.Program)) (ours foreign : List Link.Component) (n : Label)
     (a : Nat) (P : Link.Piece) : Prop where
-  | ours (c : Link.Component) (hc : c ∈ ours) (hP : P ∈ c.pieces) (hn : n ∈ P.labels)
+  | ours (c : Link.Component) (hc : c ∈ ours) (hP : P ∈ c.pieces) (d : Link.SymDef) (hd : d ∈ c.defs)
+      (hdn : d.name = n) (hla : LabelAt P n a)
   | foreign (h : ForeignAt units foreign n a) (hd : n ∉ definedNames units) (hr : ¬ Reserved units n)
+      (hl : n ∈ P.labels)
   | common (hl : P.labels = [n])
 
 theorem eq_of_label {l : List Link.Piece} (hnd : (l.flatMap Link.Piece.labels).Nodup) {p q : Link.Piece}
@@ -1814,7 +1887,7 @@ theorem realise (hO : OursOk units ours) (hfit : OursFit units ours)
     refine ⟨k, _, a, hnk, (res_eq hO _).symm.trans hr, hres _ hr, ⟨d, hw, idx, _, hpi, by rw [hoi, hx], hla, providerFits_with false hpf⟩,
       symbolValue_of hwf hq hz, addrNat_of hwf hq hz, p,
       List.mem_append_left _ (List.mem_flatMap.mpr ⟨c, List.mem_append_left _ hc, hp⟩), providerFits_storage hpf,
-      .ours c hc hp (labelAt_mem hla)⟩
+      .ours c hc hp d hdc rfl hla⟩
   · have hnd := not_defined_of_foreign hfs
     obtain ⟨c₀, hc₀, d₀, hd₀, hn₀⟩ := hF.defines _ hfs
     obtain ⟨j₀, hj₀⟩ := List.mem_iff_getElem?.mp hc₀
@@ -1854,7 +1927,7 @@ theorem realise (hO : OursOk units ours) (hfit : OursFit units ours)
         ⟨d', hwin, idx, _, hpi, by rw [hoi, hy], hla', hfit''⟩, symbolValue_of hwf hq hz, addrNat_of hwf hq hz, p,
         List.mem_append_left _ (List.mem_flatMap.mpr ⟨fc, List.mem_append_right _ (List.mem_of_getElem? hfc), hp⟩),
         providerFits_storage hfit', .foreign ⟨y, fc, p, (res_eq hO _).symm.trans hr, hyl, by rw [hcj]; exact hfc, hp, hla⟩
-        hnd (hdn ▸ hF.defsApart fc (List.mem_of_getElem? hfc) d' hd)⟩
+        hnd (hdn ▸ hF.defsApart fc (List.mem_of_getElem? hfc) d' hd) (labelAt_mem hla)⟩
     | commonStorage s al =>
       obtain ⟨sz, al', w, hnk, hsz, hal'⟩ := hpf
       obtain ⟨b, -, -, hba, hs, -, hcp⟩ := common_piece hO hF hP hr
@@ -1882,6 +1955,92 @@ theorem realise (hO : OursOk units ours) (hfit : OursFit units ours)
         refine ⟨Nat.le_refl _, ?_⟩
         show b + sz ≤ b + (cpiece n s b).size
         omega
+
+theorem pairwise_pair {α : Type} {R : α → α → Prop} :
+    ∀ {l : List α}, l.Pairwise R → ∀ {x y : α}, x ∈ l → y ∈ l → x ≠ y → R x y ∨ R y x
+  | [], _, _, _, hx, _, _ => absurd hx List.not_mem_nil
+  | z :: l, h, x, y, hx, hy, hne => by
+    rw [List.pairwise_cons] at h
+    rcases List.mem_cons.mp hx with hxz | hx'
+    · rcases List.mem_cons.mp hy with hyz | hy'
+      · exact absurd (hxz.trans hyz.symm) hne
+      · subst hxz; exact .inl (h.1 y hy')
+    · rcases List.mem_cons.mp hy with hyz | hy'
+      · subst hyz; exact .inr (h.1 x hx')
+      · exact pairwise_pair h.2 hx' hy' hne
+
+theorem eq_of_flatMap_nodup {α β : Type} {f : α → List β} :
+    ∀ {l : List α}, (l.flatMap f).Nodup → ∀ {a a' : α} {x : β}, a ∈ l → a' ∈ l → x ∈ f a → x ∈ f a' → a = a'
+  | [], _, _, _, _, ha, _, _, _ => absurd ha List.not_mem_nil
+  | z :: l, h, a, a', x, ha, ha', hx, hx' => by
+    rw [List.flatMap_cons, List.nodup_append] at h
+    rcases List.mem_cons.mp ha with haz | hal
+    · rcases List.mem_cons.mp ha' with ha'z | ha'l
+      · exact haz.trans ha'z.symm
+      · subst haz; exact absurd rfl (h.2.2 x hx x (List.mem_flatMap.mpr ⟨a', ha'l, hx'⟩))
+    · rcases List.mem_cons.mp ha' with ha'z | ha'l
+      · subst ha'z; exact absurd rfl (h.2.2 x hx' x (List.mem_flatMap.mpr ⟨a, hal, hx⟩))
+      · exact eq_of_flatMap_nodup h.2.1 hal ha'l hx hx'
+
+theorem prov_label {n : Label} {a : Nat} {P : Link.Piece} (h : Prov units ours foreign n a P) : n ∈ P.labels := by
+  cases h with
+  | ours _ _ _ _ _ _ hla => exact labelAt_mem hla
+  | foreign _ _ _ hl => exact hl
+  | common hl => rw [hl]; exact List.mem_singleton_self n
+
+theorem prov_common_ne {n m : Label} {a' : Nat} {P : Link.Piece} (hl : P.labels = [n])
+    (h : Prov units ours foreign m a' P) (hne : n ≠ m) : False := by
+  have := prov_label h; rw [hl, List.mem_singleton] at this; exact hne this.symm
+
+theorem prov_ours_foreign (hO : OursOk units ours) {m : Label} {P : Link.Piece} {c : Link.Component}
+    (hc : c ∈ ours) (hP : P ∈ c.pieces) (hd : m ∉ definedNames units) (hr : ¬ Reserved units m)
+    (hl : m ∈ P.labels) : False := by
+  rcases hO.labelsIn c hc m (List.mem_flatMap.mpr ⟨P, hP, hl⟩) with h | h
+  · exact hr h
+  · exact hd h
+
+/-- **The storage of distinct interface names is apart.** -/
+theorem objects_apart (hO : OursOk units ours) (hfit : OursFit units ours)
+    (hF : ForeignFor units foreign commons envRet prof) (hP : PlacedW commons (ours ++ foreign)) :
+    ObjectsApart (linkL commons (ours ++ foreign) envRet prof) (need units) (interfaceNames units) := by
+  intro n hn m hm hne sz al w sz' al' w' a a' hk hk' ha ha'
+  obtain ⟨k, -, a₀, hnk, -, -, -, -, ha₀, P, hPm, hext, hprov⟩ := realise hO hfit hF hP hn
+  obtain ⟨k', -, a₀', hnk', -, -, -, -, ha₀', Q, hQm, hext', hprov'⟩ := realise hO hfit hF hP hm
+  rw [ha, Option.some.injEq] at ha₀
+  rw [ha', Option.some.injEq] at ha₀'
+  subst ha₀ ha₀'
+  rw [hk, Option.some.injEq] at hnk
+  rw [hk', Option.some.injEq] at hnk'
+  subst hnk hnk'
+  obtain ⟨h1, h2⟩ := hext sz al w rfl
+  obtain ⟨h1', h2'⟩ := hext' sz' al' w' rfl
+  by_cases hfor : ForeignAt units foreign n a ∧ ForeignAt units foreign m a'
+  · exact hF.providersApart n hn m hm hne sz al w sz' al' w' a a' hk hk' hfor.1 hfor.2
+  by_cases hPQ : P = Q
+  · subst hPQ
+    cases hprov with
+    | common hl => exact (prov_common_ne hl hprov' hne).elim
+    | foreign hfa hd hr hl =>
+      cases hprov' with
+      | common hl' => exact (prov_common_ne hl' (Prov.foreign (ours := ours) hfa hd hr hl) (Ne.symm hne)).elim
+      | foreign hfa' => exact (hfor ⟨hfa, hfa'⟩).elim
+      | ours c hc hPc => exact (prov_ours_foreign hO hc hPc hd hr hl).elim
+    | ours c hc hPc d hd hdn hla =>
+      cases hprov' with
+      | common hl' => exact (prov_common_ne hl' (Prov.ours (units := units) (foreign := foreign) c hc hPc d hd hdn hla) (Ne.symm hne)).elim
+      | foreign _ hd' hr' hl' => exact (prov_ours_foreign hO hc hPc hd' hr' hl').elim
+      | ours c' hc' hPc' d' hd' hdn' hla' =>
+        have hcc : c = c' := eq_of_flatMap_nodup hO.labelsNodup hc hc'
+          (List.mem_flatMap.mpr ⟨P, hPc, labelAt_mem hla⟩) (List.mem_flatMap.mpr ⟨P, hPc', labelAt_mem hla⟩)
+        subst hcc hdn hdn'
+        exact hfit.apart c hc P hPc d hd d' hd' hne a a' sz al w sz' al' w' hla hla' hk hk'
+  · rcases pairwise_pair hP.apart hPm hQm hPQ with h | h
+    · by_cases hb : P.base ≤ Q.base
+      · have := (h.1 hb).1; omega
+      · have := (h.2 (by omega)).1; omega
+    · by_cases hb : Q.base ≤ P.base
+      · have := (h.1 hb).1; omega
+      · have := (h.2 (by omega)).1; omega
 
 end link
 
