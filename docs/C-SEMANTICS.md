@@ -719,7 +719,7 @@ reads (`1u / (x & 1u)` is undefined in an execution whose `x` is even,
 unblocker's PR A, for the members of a structure without an initialiser
 (below), or, since the nauty union lift, for the never-stored members of a union
 without an initialiser every member of which covers all of it
-(`Slice.unionFull`: `union { unsigned u; float f; } b; return b.u + 1u;`
+(`Slice.unionFull`: `union { unsigned u; float f; } b; g(&b); return b.u + 1u;`, `g` storing nothing,
 reads `mixed`; coordinator ruling on the nauty aggregates plan, under
 155:b): with `int main(void) { return (int)f(); }`, lean-cc
 accepts `unsigned f(void) { unsigned x; unsigned char *p = (unsigned
