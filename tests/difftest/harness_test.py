@@ -97,8 +97,6 @@ def driver_cases():
         ([f"lean-cc: {P}:2: {REM}", SUM], "out", "a refusal at a position with no column is a rejection"),
         *[([f"lean-cc: {P}:3:25: {m}", SUM], "out", "a refusal of a GNU fold (issue #980) is a rejection")
           for m in H.GNU_FOLD_MSGS],
-        ([f"lean-cc: {P}:2:21: {H.NULL_COND_MSG}", SUM], "out",
-         "the refusal of a conditional in a pointer static initialiser (issue #1121) is a rejection"),
         ([f"lean-cc: {P}: {OVER}", SUM], "out", "an overflow refusal located by the input's path is a rejection"),
         ([f"lean-cc: {P}: {OVER_SYS}", SUM], "out", "an overflow refusal with its position is a rejection"),
         ([f"lean-cc: {P}: {INCOMPLETE}", SUM], "out", "an incomplete overflow check is a rejection"),
@@ -328,7 +326,7 @@ def run(d):
     t("slice check: the refusal texts are Driver/Frontend.lean's",
       'lean-cc: {loc}: {before}outside the verified subset{after} [driver.{code.name}]' in refusal_src
       and all(renders(m) for m in (harness.OVERFLOW_MSG, harness.FOLDED_REM_MSG, harness.BOOL_INIT_MSG,
-                                   harness.NULL_COND_MSG, *harness.GNU_FOLD_MSGS,
+                                   *harness.GNU_FOLD_MSGS,
                                    "; the frontend folded it, so it is outside the verified subset (checked in system "
                                    "headers too) [driver.overflow]",
                                    "); outside the verified subset [driver.overflow-check]"))

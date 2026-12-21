@@ -2026,95 +2026,6 @@ theorem alignof_comma_scan : True := by
   run_tac expectEq (alignofCommaCols "int x = _Alignof(int (*)(int, int));") []
   trivial
 
-/-- The positions (line, column) of the conditionals of `src`'s floating
-and pointer static initialisers that `BoolInit.floatCondPtrsIn` refuses. -/
-def floatCondCols (src : String) : Option (List (Nat × Nat)) :=
-  match VerifiedCC.IR.Lc.LowerTests.parse src with
-  | .ok p => some ((BoolInit.floatCondPtrsIn ({} : LeanCFrontend.Options).dialect "test.c" src p).map
-      fun q => (q.line, q.col))
-  | .error _ => none
-
-/-- A floating static initialiser with a `?` and a token that may form a
-pointer, and a pointer one that also has a token that may spell a
-pointer to `void` (`voidSpellTok`), is refused at its `?`
-(`driver.null-cond-float`, #1121): the pinned frontend folds `(char
-*)((1 ? a : (void *)(void *)0) + 1) - (char *)a` to 4, GCC's value is 1,
-and a pointer object's comparison in a condition or address sum loses
-the conditional to the fold. In an object, an array, a structure's
-member (and a nested one), a block-scope static object and a compound
-literal's object; not without a `?`, without a pointer-forming token, in
-an integer member, or in a pointer leaf without a `void` spelling. -/
-theorem null_cond_float_scan : True := by
-  run_tac expectEq (floatCondCols "int a[4];\nstatic double d = (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a;") (some [(2, 31)])
-  run_tac expectEq (floatCondCols "int a[4];\ndouble d = (char *)((1 ? a : (void *)(void *)0) + 1) == (char *)a + 1;") (some [(2, 24)])
-  run_tac expectEq (floatCondCols "int a[4];\nfloat d[2] = { 0, (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a };") (some [(2, 31)])
-  run_tac expectEq (floatCondCols "int a[4];\nstruct S { int k; double x; } s = { 0, (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a };") (some [(2, 52)])
-  run_tac expectEq (floatCondCols "int a[4];\nstruct T { struct { double x; } in; } t = { { (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a } };") (some [(2, 59)])
-  run_tac expectEq (floatCondCols "int a[4];\nint f(void) { static double d = (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a; return (int)d; }") (some [(2, 45)])
-  run_tac expectEq (floatCondCols "enum { E = 1 };\nstatic double d = 1 ? 2.0 : 3.0;\nstatic double e = sizeof(int);\nstatic double f = E ? 1.5 : 2.5;\nstatic double g = 0;") (some [])
-  run_tac expectEq (floatCondCols "int a[4], x;\nstruct S { int k; double y; } s = { 1 ? 2 : 3, 1.0 };") (some [])
-  run_tac expectEq (floatCondCols "int a[4], x;\nstruct S { int *p; int k; double y; } s = { 1 ? &x : 0, 1 ? 2 : 3, 1.0 };") (some [])
-  -- A pointer object's or member's (Codex round 2 on PR #1149, P1-1 and
-  -- P1-2): a comparison in a condition folded to its value, an address
-  -- sum rebuilt from its base.
-  run_tac expectEq (floatCondCols "int a[4];\nstatic int *p = ((1 ? a : (void *)(void *)0) + 1 == a + 1) ? a : 0;") (some [(2, 21)])
-  run_tac expectEq (floatCondCols "int a[8];\nstatic int *p = (int *)((long)a + ((char *)((1 ? a : (void *)(void *)0) + 4) - (char *)a));") (some [(2, 48)])
-  run_tac expectEq (floatCondCols "int a[4], x;\nstruct S { int *p; int k; double y; } s = { 1 ? &x : (void *)0, 1 ? 2 : 3, 1.0 };") (some [(2, 47)])
-  run_tac expectEq (floatCondCols "int a[4];\nint *q[2] = { a, (int *)((long)a + (((1 ? a : (void *)(void *)0) + 1 == a + 1) ? 4 : 0)) };") (some [(2, 41)])
-  run_tac expectEq (floatCondCols "int a[4];\nstatic int *p = a + 1;\nstatic char *s = \"x\";\nstatic int *z = 0;") (some [])
-  -- A pointer leaf with no `void` spelling: admitted (a correct
-  -- conditional, `1 ? a : 0`, `1 ? "a" : "b"`, #887's `&a == &b ? &x : &y`).
-  run_tac expectEq (floatCondCols "int a[4];\nstatic int *s = 1 ? a : 0;\nstatic const char *t = 1 ? \"a\" : \"b\";") (some [])
-  run_tac expectEq (floatCondCols "int a, b, x, y;\nstatic int *p = &a == &b ? &x : &y;") (some [])
-  -- Each `void` spelling (`voidSpellTok`), in a pointer object: `void`
-  -- (above), `__typeof__`, `__typeof`, a typedef name (`(VP)(VP)0`),
-  -- `__typeof__((void *)0)`; `typeof` and `typeof_unqual` (C23) below.
-  run_tac expectEq (floatCondCols "int a[4];\nstatic int *p = ((1 ? a : (__typeof__(a + 0))0) + 1 == a + 1) ? a : 0;") (some [(2, 21)])
-  run_tac expectEq (floatCondCols "int a[4];\nstatic int *p = ((1 ? a : (__typeof(a + 0))0) + 1 == a + 1) ? a : 0;") (some [(2, 21)])
-  run_tac expectEq (floatCondCols "typedef void *VP;\nint a[4];\nstatic int *p = ((1 ? a : (VP)(VP)0) + 1 == a + 1) ? a : 0;") (some [(3, 21)])
-  run_tac expectEq (floatCondCols "int a[4];\nstatic int *p = ((1 ? a : (__typeof__((void *)0))(__typeof__((void *)0))0) + 1 == a + 1) ? a : 0;") (some [(2, 21)])
-  -- In a unit with a scope hazard (an enumeration whose constants have its
-  -- type, `BoolInit.scopeHazard`) no identifier is admitted, an
-  -- enumeration constant neither (round 3 on PR #1149).
-  run_tac expectEq (floatCondCols "enum { BIG = 0x100000000 };\nenum { E = 1 };\nstatic double f = E ? 1.5 : 2.5;") (some [(3, 21)])
-  run_tac expectEq (floatCondCols "enum { E = 1 };\nstatic double f = E ? 1.5 : 2.5;") (some [])
-  -- A typedef name of another type counts too (every typedef name).
-  run_tac expectEq (floatCondCols "typedef int I;\nint a[4];\nstatic int *p = 1 ? a : (I *)0;") (some [(3, 19)])
-  -- A compound literal's object, at its brace-enclosed list, and the pointer
-  -- object holding its address.
-  run_tac expectEq (floatCondCols "int a[4];\nstatic double *pd = &(double){ (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a };") (some [(2, 44), (2, 44)])
-  run_tac expectEq (floatCondCols "int a[4];\nstatic double d = (char *)((1 ? a : (void *)0) + 1) - (char *)a;") (some [(2, 31)])
-  -- A union's member, placed by the typed initialiser: by its own kind
-  -- (round 4 on PR #1149, P3-3).
-  run_tac expectEq (floatCondCols "int a[4];\nunion U { int *p; double x; } u = { 1 ? a : (void *)0 };") (some [(2, 39)])
-  run_tac expectEq (floatCondCols "int a[4];\nunion U { int *p; double x; } u = { 1 ? a : 0 };") (some [])
-  run_tac expectEq (floatCondCols "int a[4];\nunion U { int *p; long k; } u = { 1 ? a : 0 };") (some [])
-  -- Atomic leaves, and an object with thread storage duration.
-  run_tac expectEq (floatCondCols "int a[4];\nstatic int *_Atomic p = ((1 ? a : (void *)(void *)0) + 1 == a + 1) ? a : 0;") (some [(2, 29)])
-  run_tac expectEq (floatCondCols "int a[4];\nstatic _Atomic double d = (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a;") (some [(2, 39)])
-  run_tac expectEq (floatCondCols "int a[4];\n_Thread_local double d = (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a;") (some [(2, 38)])
-  -- An element the typed initialiser places no scalar in (an overridden
-  -- designator): by the floating rule in a structure holding a floating
-  -- member, though it is a pointer member's, else by the pointer rule.
-  run_tac expectEq (floatCondCols "int a[4];\nstruct S { double x; int *p; } s = { .p = 1 ? a : 0, .p = a, .x = 1.0 };") (some [(2, 45)])
-  run_tac expectEq (floatCondCols "int a[4];\nstruct S { long k; int *p; } s = { .p = 1 ? a : 0, .p = a, .k = 1 };") (some [])
-  run_tac expectEq (floatCondCols "int a[4];\nstruct S { long k; int *p; } s = { .p = 1 ? a : (void *)0, .p = a, .k = 1 };") (some [(2, 43)])
-  -- A pointer leaf with a `?` and a `void` spelling but no token that may
-  -- form a pointer: admitted.
-  run_tac expectEq (floatCondCols "static void *p = 1 ? (void *)0 : 0;") (some [])
-  -- Over-refused too: a floating typedef name, as a cast next to a `?`,
-  -- is an identifier `IntNames.ok` does not take.
-  run_tac expectEq (floatCondCols "typedef double real;\nstatic double d = (real)(1 ? 2 : 3);") (some [(2, 28)])
-  trivial
-
--- `voidSpellTok`: each token that may spell a pointer to `void` type,
--- the C23 keywords `typeof` and `typeof_unqual` among them, and no other
--- identifier than a typedef name.
-#guard (LeanCFrontend.Syntax.lex { std := .c23, gnu := true } "t.c"
-    "void typeof typeof_unqual __typeof__ __typeof VP x int").1.toList.filterMap (fun t =>
-      if t.kind == .eof then none else some (BoolInit.voidSpellTok (Std.HashSet.ofList ["VP"]) t.kind))
-    == [true, true, true, true, true, true, false, false]
-
 /-- A static `_Bool`'s initialiser (also an element of a `_Bool` array,
 also a block-scope static) may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces;
@@ -4765,30 +4676,6 @@ none, so it is no substitute, and no form without a `?` keeps one. -/
 theorem typed_only_refs : True := by
   run_tac expectEq (initRefPair (declKw ++ " int a[2];\nstatic int *p = a ? 0 : (int *)0;") "p") (some (["a"], []))
   run_tac expectEq (initRefPair (declKw ++ " int a[2];\nstatic int *p = (int *)(0 && a);") "p") (some ([], []))
-  trivial
-
-/-- The driver's intake of the unit `src`: "ok", "null-cond" for
-`driver.null-cond-float`, or the error. -/
-def nullCondIntake (src : String) : IO String := do
-  let d ← scratchDir "ncond"
-  try
-    IO.FS.writeFile (d ++ "/m.c") src
-    match ← frontendSlice {} (d ++ "/m.c") (fun _ => pure none) with
-    | .ok _ => return "ok"
-    | .error e => return if e.contains "[driver.null-cond-float]" then "null-cond" else s!"other: {e}"
-  finally
-    IO.FS.removeDirAll d
-
-/-- The scan reads the tokens after preprocessing (`floatCondPtrsIn`):
-`NULL`, and another macro that expands to `void`, count as `void`
-spellings; with no `void` spelling the pointer conditional is admitted. -/
-theorem null_cond_macro : True := by
-  run_tac do expectEq (← nullCondIntake
-    "#define NULL ((void *)0)\nstatic const char *s = 1 ? \"a\" : NULL;\nint main(void) { return s == 0; }\n") "null-cond"
-  run_tac do expectEq (← nullCondIntake
-    "#define V void\nint a[4];\nstatic int *p = ((1 ? a : (V *)(V *)0) + 1 == a + 1) ? a : 0;\nint main(void) { return p != 0; }\n") "null-cond"
-  run_tac do expectEq (← nullCondIntake
-    "static const char *s = 1 ? \"a\" : \"b\";\nint main(void) { return s == 0; }\n") "ok"
   trivial
 
 def hfHidden : String := "__attribute__((visibility(\"hidden\"))) int hf(void);\n"

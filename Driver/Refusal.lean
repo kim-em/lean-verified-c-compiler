@@ -63,13 +63,6 @@ inductive RefusalCode where
   value. A temporary guard, broader than the defect, until the frontend
   fix lands. -/
   | alignofComma
-  /-- A floating or pointer object or member with static or thread
-  storage duration whose initialiser has a conditional and a token that
-  may form a pointer, and for a pointer one that may spell a pointer to
-  `void` (`Driver.BoolInit.floatCondPtrs`): the pinned frontend folds the
-  arithmetic around a conditional with `(void *)(void *)0` as an operand,
-  typing it wrongly (issue #1121). Lifted with the frontend's fix. -/
-  | nullCondFloat
   deriving DecidableEq, Repr
 
 /-- The code's name, printed after `driver.` (`[driver.NAME]`). -/
@@ -86,7 +79,6 @@ def RefusalCode.name : RefusalCode → String
   | .stmtExprDecl => "stmt-expr-decl"
   | .stmtExprAttr => "stmt-expr-attr"
   | .alignofComma => "alignof-comma"
-  | .nullCondFloat => "null-cond-float"
 
 /-- The refusal `lean-cc: LOC: BEFOREoutside the verified subsetAFTER
 [driver.CODE]`, for the file or position `loc`. -/

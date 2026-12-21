@@ -576,23 +576,6 @@ statement, in the same operands (`sizeof (({ 1L;
 __attribute__((fallthrough)); }))` is 8 in the pinned frontend, GCC 1;
 `driver.stmt-expr-attr`).
 
-**Temporarily refused: #1121's null pointer that is no null pointer
-constant.** The pinned frontend takes `(void *)(void *)0` for one, so it
-types a conditional with it as an operand by the other operand's type
-(C17 6.5.15p6). The slice refuses its `nullToPointer` conversion
-(`slice.conv`) and pointer arithmetic on a conditional in a static
-initialiser (`slice.init`, `Slice.condBase`), and the driver refuses, by
-a scan of the preprocessed tokens, a floating static initialiser holding
-a `?` and a token that may form a pointer, and a pointer one holding as
-well a `void` keyword, a `typeof` keyword or a typedef name
-(`driver.null-cond-float`, `Driver/BoolInit.lean`), whose arithmetic the
-frontend can fold away. Each also refuses correct neighbours (`(1 ? a :
-(void *)0) + 1` in a static initialiser, `static char *s = 1 ? "a" :
-NULL;`, a floating typedef name beside a `?`, and `(void *)NULL` or
-`(VP)NULL` wherever `NULL` is `(void *)0`);
-docs/TRUST.md has the forms. TODO: lifted with pin bump 4 (#1168, lean-c-frontend d4fe3bf7),
-whose frontend compiles every reproducer as GCC does.
-
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
 frontend keeps such a body as a shared-name entry

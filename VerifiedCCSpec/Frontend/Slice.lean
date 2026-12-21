@@ -1008,18 +1008,6 @@ def ExprNode.fenvAccess : ExprNode → Bool
   | .atomicRMW (.arith _ _ _ _ _ f) .. => f
   | _ => false
 
-/-- Whether `e` has the shape the frontend gives the null pointer
-constant `(void *)0` (C17 6.3.2.3p3: an integer constant expression of
-value 0 cast to `void *`): a `nullToPointer` conversion to an unqualified
-pointer to unqualified `void`. A shape check: it relies on the frontend
-building that conversion only of an integer constant expression of value
-0 (its `isNullPointerConstant`). The pointee's qualifiers are C's alone
-(`Quals.isNone`), as the frontend's check has them, so a pointer to a
-`void` typedef with a GNU `aligned` attribute is one too. -/
-def nullVoidConst : Expr → Bool
-  | .mk (.conv .nullToPointer _ _ _ _) (.mk (.pointer (.mk .void pq _)) q _) _ _ => plainQuals q && pq.isNone
-  | _ => false
-
 /-- The conversions of the slice, to type `dst`: lvalue conversion, null
 pointer constants, casts to `void`, conversions between integer types
 (not to `_Bool`), between pointer types of the slice (`ptrToPtrConv`,
@@ -1027,24 +1015,10 @@ pointer constants, casts to `void`, conversions between integer types
 slice, either way (`ptrToIntConv`, `intToPtrConv`), casts of an object
 pointer of the slice to its own type (`identityPtrCast`, #808), and
 conversions of a scalar to `_Bool`. A function designator decays only as a callee
-(`checkCallee`), so its decay is rejected here. `nullSrc` says the
-operand is the null pointer constant `(void *)0` (`nullVoidConst`): a
-`nullToPointer` conversion of any other pointer is refused. -/
-def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false)
-    (nullSrc : Bool := false) : Result :=
+(`checkCallee`), so its decay is rejected here. -/
+def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false) : Result :=
   match k with
-  | .lvalue | .toVoid => ok
-  | .nullToPointer =>
-    -- The pinned frontend takes `(void *)(void *)0`, a null pointer but
-    -- no null pointer constant (C17 6.3.2.3p3), for one (#1121): it keeps
-    -- the outer cast as an identity `.cast` and converts that to another
-    -- pointer type by `nullToPointer`, and it types a conditional with it
-    -- as an operand wrongly (6.5.15p6). Of a pointer, only `(void *)0`'s
-    -- (`nullSrc`) is the constant's conversion; any other is refused.
-    if (src.ty matches .pointer _) && !nullSrc then
-      reject "slice.conv" loc
-        s!"a conversion from '{QualType.show src}' to '{QualType.show dst}' of a null pointer that is no null pointer constant (C17 6.3.2.3p3: only an integer constant expression of value 0, or one cast to 'void *'), such as '(void *)(void *)0', is outside the slice: the frontend takes it for a null pointer constant, and types a conditional with it as an operand wrongly (6.5.15p6, #1121)"
-    else ok
+  | .lvalue | .nullToPointer | .toVoid => ok
   | .intPromotion | .usualArith | .assign | .cast | .defaultArgPromotion =>
     -- An identity cast of a pointer (`identityPtrCast`, #808) is a no-op.
     if intToIntConv src dst || identityPtrCast k src dst then ok
@@ -1441,16 +1415,6 @@ def startsCls (m : ReprMode) (dst : QualType) : Expr → List Bool
 def mixed : List Bool → Bool
   | b :: bs => !bs.all (· == b)
   | [] => false
-
-/-- Whether `q`, through pointer conversions, casts and `&*`, is a
-conditional (for `checkStaticInit`, #1121). -/
-def condBase : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _ _) .. => condBase x
-  | .mk (.conv .cast x _ _ _) .. => condBase x
-  | .mk (.addrOf (.mk (.deref x _) ..)) .. => condBase x
-  | .mk (.cond ..) .. => true
-  | _ => false
-termination_by structural q => q
 
 /-- Whether the pointer `q`, as the classifiers walk it (`mixedConv`), goes
 through a pointer conversion between different slice types
@@ -1892,7 +1856,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .labelAddr .., _ =>
     reject "slice.label-address" loc "the address of a label ('&&label', a GNU extension) is outside the slice"
   | .conv .toVoid e _ _ _, fl => checkConv loc .toVoid e.ty ty fl ++ checkExpr e (discarded := true) (floats := fl)
-  | .conv k e _ _ _, fl => checkConv loc k e.ty ty fl (nullVoidConst e) ++ checkExpr e (floats := fl)
+  | .conv k e _ _ _, fl => checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
   | .unary _ k e, false =>
     (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
       checkExpr e
@@ -3141,16 +3105,6 @@ def checkStaticInit (loc : SrcPos) : StaticInit → (floats : Bool := false) →
     r ++ (if r.rejections.isEmpty && Expr.anyNode (fun | .conv .pointerToInt .. => true | _ => false) e then
       reject "slice.init" e.loc
         "a pointer-to-integer conversion retained in a static initializer is outside the slice, conservatively: the semantics' startup memory does not keep the exposure it may make (see Slice.checkStaticInit)"
-    else ok) ++
-    -- Pointer arithmetic on a conditional (`condBase`, #1121): the pinned
-    -- frontend folds a static initialiser's conditional, its arm not
-    -- selected replaced by a null pointer, so a `(void *)(void *)0` arm
-    -- (`checkConv`'s refusal) leaves no trace but the conditional's type,
-    -- which it takes for the other arm's (C17 6.5.15p6 gives `void *`),
-    -- and which scales the arithmetic.
-    (if Expr.anyNode (fun | .ptrAdd q _ _ _ => condBase q | _ => false) e then
-      reject "slice.init" e.loc
-        "pointer arithmetic on a conditional in a static initializer is outside the slice, conservatively: the frontend folds the conditional, and the type it gives it may be wrong for a null pointer that is no null pointer constant ('(void *)(void *)0', C17 6.3.2.3p3, 6.5.15p6, #1121)"
     else ok)
   | .array ⟨is⟩, fl | .struct ⟨is⟩, fl => checkStaticInits loc is fl
   | .union _ i, fl => checkStaticInit loc i fl

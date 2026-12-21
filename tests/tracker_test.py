@@ -5532,8 +5532,7 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "alignofAssign"): 1,
          (os.path.join("Driver", "Frontend.lean"), "stmtExprDecl"): 1,
          (os.path.join("Driver", "Frontend.lean"), "stmtExprAttr"): 1,
-         (os.path.join("Driver", "Frontend.lean"), "alignofComma"): 1,
-         (os.path.join("Driver", "Frontend.lean"), "nullCondFloat"): 1}
+         (os.path.join("Driver", "Frontend.lean"), "alignofComma"): 1}
 check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
       + (f" (outside it: {codeless_})" if codeless_ else "")
       + ("" if uses_ == USES_ else f" (uses: {sorted(uses_.items())})"),
@@ -5542,8 +5541,7 @@ check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose
                                         "visibility": "visibility", "hiddenLibrary": "hidden-library",
                                         "hiddenSysdef": "hidden-sysdef", "alignofFunction": "alignof-function",
                                         "alignofAssign": "alignof-assign", "stmtExprDecl": "stmt-expr-decl",
-                                        "stmtExprAttr": "stmt-expr-attr", "alignofComma": "alignof-comma",
-                                        "nullCondFloat": "null-cond-float"}
+                                        "stmtExprAttr": "stmt-expr-attr", "alignofComma": "alignof-comma"}
       and sorted(code_names_.values()) == sorted(collect.DRIVER_REFUSAL_CODES)
       and uses_ == USES_
       and f'{PHRASE_}{{after}} [driver.{{code.name}}]"' in refusal_src_)
@@ -5555,7 +5553,7 @@ DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "dr
              "driver.bool-init": "driver", "driver.visibility": "pic", "driver.hidden-library": "pic",
              "driver.hidden-sysdef": "pic", "driver.alignof-function": "gnu-ext",
              "driver.alignof-assign": "gnu-ext", "driver.stmt-expr-decl": "gnu-ext", "driver.stmt-expr-attr": "gnu-ext",
-             "driver.alignof-comma": "driver", "driver.null-cond-float": "frontend"}
+             "driver.alignof-comma": "driver"}
 
 
 def dcode_rule_ok_(c_):
@@ -5569,15 +5567,14 @@ check("unblockers.toml: each driver code is named by its own rule, under its unb
       + (f" (rules: {sorted(c_ for c_ in dcodes_ if not dcode_rule_ok_(c_))})"
          if not all(dcode_rule_ok_(c_) for c_ in dcodes_) else ""),
       set(DCODE_UB_) == dcodes_ and all(dcode_rule_ok_(c_) for c_ in dcodes_))
-# The located refusals of issues #980, #997 and #1121, composed from Driver/Frontend.lean
+# The located refusals of issues #980 and #997, composed from Driver/Frontend.lean
 # as subsetRefusal prints them, with a `#line` name holding a newline (C17
 # 6.10.4) and one holding `:4:8: `: joined into one record, a refusal under
 # its code, at the position of the presumed name, not the name's colons.
 fe_src_ = open(os.path.join(ROOT, "Driver", "Frontend.lean"), encoding="utf-8").read()
 gf_ok_ = True
 for ctor_, code_ in (("alignofFunction", "alignof-function"), ("alignofAssign", "alignof-assign"),
-                     ("stmtExprDecl", "stmt-expr-decl"), ("stmtExprAttr", "stmt-expr-attr"),
-                     ("nullCondFloat", "null-cond-float")):
+                     ("stmtExprDecl", "stmt-expr-decl"), ("stmtExprAttr", "stmt-expr-attr")):
     m_ = re.search(r'subsetRefusal \.' + ctor_ + r' \(toString pos\) "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)"\)', fe_src_)
     if m_ is None:
         gf_ok_ = False
@@ -5592,8 +5589,8 @@ for ctor_, code_ in (("alignofFunction", "alignof-function"), ("alignofAssign", 
               and r_.get("line") == 30 and r_.get("col") == 10
               and c_.get("file") == "part:4:8: generated.c" and c_.get("line") == 30
               and bool(collect.LOCATED_ONLY_END.search(msg_)))
-check("collect: the GNU-fold refusals (#980, #997) and #1121's, under a #line name with a newline or with ':4:8: ', "
-      "are one located refusal each, under its code", gf_ok_)
+check("collect: the GNU-fold refusals (#980, #997), under a #line name with a newline or with ':4:8: ', are one "
+      "located refusal each, under its code", gf_ok_)
 # The overflow check's refusal quotes a located diagnostic (sysvoid.c in
 # tests/run.sh, at -std=c17): it is the driver's refusal, under its own
 # code, not the quoted diagnostic.

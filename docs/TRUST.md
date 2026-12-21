@@ -248,80 +248,13 @@ C source, one trusts:
 lean-c-frontend (docs/TOOLCHAIN.md), units whose elaborated program
 behaves differently from the source, are those GNU folds the driver
 refuses on the source path for agreement with GCC (#980 and #997,
-above), and #1121's typing of a null pointer that is no null pointer
-constant (below). The theorems would still hold of the
+above); there are no others. The theorems would still hold of the
 elaborated program; what would fail is applying them to the source
 text. A new one is refused by the driver with a scan of the preprocessed
-unit's tokens until the fix that lifts it is pinned (ledger 173 F),
-unless no scan can refuse it precisely, as for #1121's in the
-unevaluated contexts (below; evaluated code the slice refuses, and
-floating and pointer static initialisers a scan); such
+unit's tokens until the fix that lifts it is pinned (ledger 173 F); such
 a scan reads source text, so a frozen unit (docs/LVCC-COMPILE.md,
 *Frozen units*), whose intake runs no check that needs tokens
 (`Driver/FrozenIntake.lean`), is not covered by it.
-
-#1121: the frontend takes a null pointer that is no null pointer
-constant, `(void *)(void *)0` (C17 6.3.2.3p3), for one, so it types a
-conditional with it as an operand by the other operand's type rather
-than as `void *` (6.5.15p6). `1 ? &x : (void *)(void *)0` has type
-`int *` (with `int x`) where GCC's is `void *`. Where the conditional is
-evaluated, the elaborated program shows it: the operand is converted by
-`nullToPointer`, which the slice refuses of any pointer but `(void *)0`
-(`Slice.checkConv`, `slice.conv`; tests/intake/reject/null-nonconst-cond.c,
-where GCC's `+ 1` adds one byte and the frontend's four). A static
-initialiser is the exception: the frontend folds its conditional of
-constant condition, the arm not selected replaced by a null pointer, so
-a `(void *)(void *)0` arm leaves no trace but the conditional's type, and
-the slice refuses pointer arithmetic on a conditional there, whatever
-its operands, `(1 ? a : (void *)0) + 1` too (`Slice.checkStaticInit`, `slice.init`;
-IntakeTests `null_nonconst_static_refused` and guards; through the driver
-these forms are refused first, by the scan below,
-tests/intake/driver-reject/null-nonconst-static-*.c); the static initialiser
-of an integer object that the fold would reduce to a constant
-(`(char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a`) is refused by
-the driver already, as one that could form a pointer (`Driver/BoolInit.lean`).
-A floating object's or member's static initialiser the frontend folds
-whole to a floating constant (`static double d = (char *)((1 ? a : (void
-*)(void *)0) + 1) - (char *)a;` is 4, GCC's 1), and a pointer object's or
-member's can lose the arithmetic to the fold too, a comparison in a
-conditional's condition folded to its value (`static int *p = ((1 ? a :
-(void *)(void *)0) + 1 == a + 1) ? a : 0;` is `a`, GCC's null pointer) or
-an address sum rebuilt from its base (`(int *)((long)a + ((char *)((1 ? a
-: (void *)(void *)0) + 4) - (char *)a))` is `a + 4`, GCC's `a + 1`), so a
-conditional there leaves no trace either: the driver refuses a floating
-static initialiser that has
-both a `?` and a token that may form a pointer, an identifier other than an
-enumeration constant or integer typedef name, a `&` or a string literal,
-and a pointer one that also has a token that may spell a pointer to `void`
-(the `void` keyword, a `typeof` keyword or any typedef name, in the tokens
-after preprocessing, so `NULL` counts), as the frontend's mistaken
-constant must (`driver.null-cond-float`, `Driver/BoolInit.lean`,
-`floatCondPtrs`; tests/intake/driver-reject/null-cond-{float,ptr}-*.c;
-a pointer in a structure or union that also holds a floating member is
-judged as a floating one in any part of the initialiser the scan does
-not place in a known member; the two pointer values that form without
-such a token, an integer cast to a pointer such as `(int *)16` and a
-compound literal's decay, rely on the frontend's refusals: the fold
-refuses arithmetic on the first as not constant, and the second names
-its object once, so no difference or comparison within it can be written),
-correct conditionals too (`static char *s = 1 ? "a" : NULL;`), and a conditional beside a floating typedef name
-(`(real)(1 ? 2 : 3)` with `typedef double real;`), which is no integer
-typedef name.
-Where only its type is used, the expression leaves no trace in the elaborated
-program, and nothing refuses it: the arm `_Generic` selects, the size
-`sizeof` gives (`sizeof(*(1 ? &x : (void *)(void *)0))` is 4, GCC's 1),
-the type that `typeof`/`__typeof__` names, the value of
-`__builtin_types_compatible_p`, and the alignment that `__alignof__`, or
-`_Alignof` as a GNU extension (C17 6.5.3.4p1 takes only a type name), of
-an expression gives. Those units are compiled
-as the frontend elaborates them. No token scan refuses them: recognising
-the pattern precisely needs the typedefs (`(V)(V)0`) and the integer
-constant expressions (`(void *)(void *)(1 - 1)`) a token scan does not
-have, and refusing every conditional in those operands would also refuse
-correct code. It is fixed upstream in lean-c-frontend d4fe3bf7, and pin
-bump 4 (#1168), which pins it and whose frontend compiles the static
-initialisers above as GCC does, retires the refusals' reason, the driver's
-`driver.null-cond-float` included, and this paragraph's units.
 
 The earlier miscompiles of #837, #829 and #844 (items 1 to 4, v1, v2,
 v4, v11 and v12) are fixed in the frontend pinned by #887, and #899's

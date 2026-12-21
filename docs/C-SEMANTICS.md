@@ -233,11 +233,7 @@ no retained reference, and the elaborated-AST check (`slice.static`)
 accepts it (docs/TRUST.md, the units' own linking conditions); the
 driver's source path refuses that unit for another reason, the static
 initialiser's token scan, which admits no such identifier
-(`driver.bool-init`, `Driver.BoolInit`; a floating object's static
-initialiser holding a `?` and a token that may form a pointer, or a
-pointer object's holding a `void` spelling as well, members and compound
-literals' objects included, is
-`driver.null-cond-float`'s, from the same module, for #1121). An unused one (`static int
+(`driver.bool-init`, `Driver.BoolInit`). An unused one (`static int
 unused(void);`) is accepted (PR 21's third review): the lowering keeps a
 body-less declaration only when `C.usedSyms` has it (`Lower.unit`), so it
 takes no part in the program (`tests/intake/accept/static-unused.c`). The check runs on the unit the intake keeps, after an
