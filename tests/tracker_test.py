@@ -2495,6 +2495,28 @@ try:
           " prerequisite",
           cg_[0][0] == 0 and "SKIP rgb: this host's system headers" in cg_[0][1]
           and cg_[1][0] == 1 and "FAIL rgb: a missing prerequisite: this host's system headers" in cg_[1][1])
+    # A row whose program has a generation step is that row's FAIL, and the
+    # other rows are still checked (settled: refused explicitly).
+    gprogs_ = os.path.join(work, "gen-step-programs.toml")
+    with open(tam_.PROGRAMS, encoding="utf-8") as f:
+        ptext_ = f.read()
+    with open(gprogs_, "w", encoding="utf-8") as f:
+        f.write(ptext_.replace('name = "rgb"\n', 'name = "rgb"\ngen = ["scripts/none.sh"]\n', 1))
+    saved_p_ = tam_.PROGRAMS
+    tam_.PROGRAMS = gprogs_
+    # fib's headers said to differ here, so its check is a SKIP with no compile.
+    tam_.sha256_file = lambda p_: ("0" * 64 if p_.startswith("/usr/") else real_sha_(p_))
+    try:
+        gbuf_ = io.StringIO()
+        with contextlib.redirect_stdout(gbuf_):
+            grc_ = tam_.main(["--check", "rgb", "fib"])
+    finally:
+        tam_.PROGRAMS = saved_p_
+        tam_.sha256_file = real_sha_
+    check("theorem-ast: a row whose program has a generation step is its own FAIL, and the other rows are checked",
+          ptext_.count('name = "rgb"\n') == 1 and grc_ == 1
+          and "FAIL rgb: rgb: a generation step (gen, gen_srcs) is not supported" in gbuf_.getvalue()
+          and "SKIP fib: this host's system headers" in gbuf_.getvalue())
     # The module's doc comment shows its metadata escaped: a define or path
     # holding `-/` or `/-` (or a backslash, or a newline) neither closes nor
     # opens a comment, and reads back as given (theorem-ast's header list,

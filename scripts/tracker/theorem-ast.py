@@ -135,6 +135,12 @@ def load_rows():
     out = []
     for r in rows:
         p = progs.get(r["program"])
+        # A generation step (gen, gen_srcs) is not supported for a theorem's
+        # program yet: the row's own FAIL, the other rows still checked.
+        if p is not None and (p.get("gen") or p.get("gen_srcs")):
+            out.append(dict(r, unsupported=f"{r['program']}: a generation step (gen, gen_srcs) is not supported for"
+                                           " a theorem's program yet"))
+            continue
         if p is not None and "bench" not in p:
             out.append(dict(r, src=repo_source(r["program"], p), defs=[]))
             continue
@@ -451,6 +457,10 @@ def main(argv):
     rows = [r for r in rows if not a.programs or r["program"] in a.programs]
     status = 0
     for r in rows:
+        if "unsupported" in r:
+            print(f"FAIL {r['program']}: {r['unsupported']}")
+            status = max(status, 1)
+            continue
         path = os.path.join(REPO, r["ast"])
         if a.check:
             try:
