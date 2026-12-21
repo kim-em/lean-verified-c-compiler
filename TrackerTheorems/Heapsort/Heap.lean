@@ -21,7 +21,7 @@ for every length `n` and array `a`, proved with no evaluation.
   - the sum of any `f : Rec → Nat` over the first `n` records is kept
     (`sumBelow`: `siftL_sumBelow`, ..., `heapsortL_sumBelow`), and so is
     the serial sum (`heapsortL_serialsUpTo` and the like);
-  - the records at `n` and above are untouched (`SwapsBelow.frame`).
+  - the records at `n` and above are untouched (`SwapsBelow.frame`, `siftL_frame`).
 * **It sorts by key** (`heapsortL_sorted`). `HeapFrom a lo n` is the
   max-heap order on the edges from a parent `p ≥ lo` to a child below
   `n`; `HeapBut a lo i n` is the same with the edges from `i` exempt,
@@ -160,6 +160,11 @@ theorem siftL_swaps (a : Arr) (i n : Nat) : SwapsBelow n a (siftL a i n) := by
   | case1 a i h₁ h₂ => exact .refl _
   | case2 a i h₁ h₂ ih => exact .swap _ _ (by omega) (child_lt h₁) ih
   | case3 a i h₁ => exact .refl _
+
+/-- **A sift-down in the heap of `n` records leaves the records at `n`
+and above alone.** -/
+theorem siftL_frame (a : Arr) (i : Nat) {n k : Nat} (hk : n ≤ k) : siftL a i n k = a k :=
+  (siftL_swaps a i n).frame hk
 
 /-- **`buildL n a k` is `a` after exchanges below `n`.** -/
 theorem buildL_swaps (n : Nat) : ∀ (a : Arr) (k : Nat), SwapsBelow n a (buildL n a k)
