@@ -215,13 +215,13 @@ theorem stepListRefs_mem : ∀ {st : List InitStep} {s : InitStep}, s ∈ st →
 
 /-! ### Statement forms -/
 
-theorem typed_stmt_expr_none {X : Typed.Ctx} {ret : QualType} {e : Ast.Expr}
-    (hn : Stmt.voidStmtExpr? (.expr e) = none) : Typed.stmt X ret (.expr e) fl = Typed.expr X e fl := by
+theorem typed_stmt_expr_none {X : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {vo : Bool}
+    (hn : Stmt.voidStmtExpr? (.expr e) = none) : Typed.stmt X ret (.expr e) fl false vo = Typed.expr X e fl false vo := by
   rw [Typed.stmt]; split <;> simp_all
 
-theorem typed_stmt_expr_some {X : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {body : Array Stmt}
+theorem typed_stmt_expr_some {X : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {body : Array Stmt} {vo : Bool}
     (hn : Stmt.voidStmtExpr? (.expr e) = some body) :
-    Typed.stmt X ret (.expr e) fl = (seStmtsOk body && Typed.stmts X ret body fl) := by
+    Typed.stmt X ret (.expr e) fl false vo = (seStmtsOk body && Typed.stmts X ret body fl false vo) := by
   rw [Typed.stmt]; split <;> simp_all
 
 theorem scS_expr_none {B : List String} {e : Ast.Expr} (hn : Stmt.voidStmtExpr? (.expr e) = none) :
@@ -283,24 +283,26 @@ theorem GoodSAt.doWhile {c : Ast.Expr} {b : Stmt} (h : GoodSAt fl false P a B (.
     simp only [Typed.gotoNames] at h₆
     exact ⟨⟨h₁.1.1, h₂.1, fun s hs => h₅ s (.inr hs)⟩, ⟨h₁.2, h₂.2, h₃, h₄, fun s hs => h₅ s (.inl hs), h₆⟩⟩)
 
-theorem typed_stmt_for_false {X : Typed.Ctx} {ret : QualType} {c st : Option Ast.Expr} {b : Stmt} {i : ForInit} :
-    Typed.stmt X ret (.for c st b i) false =
+theorem typed_stmt_for_false {X : Typed.Ctx} {ret : QualType} {c st : Option Ast.Expr} {b : Stmt} {i : ForInit}
+    {vo : Bool} :
+    Typed.stmt X ret (.for c st b i) false false vo =
       ((match c with
-        | some c => Typed.expr X c && Typed.isScalar c
+        | some c => Typed.expr X c false false vo && Typed.isScalar c vo
         | none => true) &&
       (match st with
-        | some e => Typed.expr X e
-        | none => true) && Typed.stmt X ret b) := by
+        | some e => Typed.expr X e false false vo
+        | none => true) && Typed.stmt X ret b false false vo) := by
   cases c <;> cases st <;> simp [Typed.stmt]
 
-theorem typed_stmt_for_true {X : Typed.Ctx} {ret : QualType} {c st : Option Ast.Expr} {b : Stmt} {i : ForInit} :
-    Typed.stmt X ret (.for c st b i) true =
+theorem typed_stmt_for_true {X : Typed.Ctx} {ret : QualType} {c st : Option Ast.Expr} {b : Stmt} {i : ForInit}
+    {vo : Bool} :
+    Typed.stmt X ret (.for c st b i) true false vo =
       ((match c with
-        | some c => Typed.expr X c true && (Typed.isScalar c || Typed.isFlt c)
+        | some c => Typed.expr X c true false vo && (Typed.isScalar c vo || Typed.isFlt c)
         | none => true) &&
       (match st with
-        | some e => Typed.expr X e true
-        | none => true) && Typed.stmt X ret b true) := by
+        | some e => Typed.expr X e true false vo
+        | none => true) && Typed.stmt X ret b true false vo) := by
   cases c <;> cases st <;> simp [Typed.stmt]
 
 theorem scS_for {B : List String} {c st : Option Ast.Expr} {b : Stmt} {i : ForInit} :

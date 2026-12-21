@@ -29,8 +29,8 @@ theorem goodS_null {P : Program} {a : Act} {B : List String} : GoodSAt fl false 
 
 /-- A statement other than the end `.null` of a `.stop` continuation runs
 in a `GoodK` one. -/
-theorem goodK_of {P : Program} {a : Act} {B : List String} {s : Stmt} {k : Cont}
-    (h : GoodKAt fl false P a B k ∨ (k = .stop ∧ s = .null)) (hn : ¬ (k = .stop ∧ s = .null)) : GoodKAt fl false P a B k :=
+theorem goodK_of {vo : Bool} {P : Program} {a : Act} {B : List String} {s : Stmt} {k : Cont}
+    (h : GoodKAt fl vo P a B k ∨ (k = .stop ∧ s = .null)) (hn : ¬ (k = .stop ∧ s = .null)) : GoodKAt fl vo P a B k :=
   h.resolve_right hn
 
 macro "nostop" : tactic => `(tactic| (rintro ⟨h1, h2⟩; first | (cases h1; done) | (cases h2; done)))
@@ -38,8 +38,8 @@ macro "nostop" : tactic => `(tactic| (rintro ⟨h1, h2⟩; first | (cases h1; do
 /-- The statement expressions of a good continuation are at statement
 position, with no label (`seStmtListOk`), so a `goto` finds no label
 inside one (`Cont.seekIn`). -/
-theorem goodK_seekIn {P : Program} {a : Act} {l : String} :
-    ∀ {B : List String} {k : Cont}, GoodKAt fl false P a B k → k.seekIn l = none
+theorem goodK_seekIn {vo : Bool} {P : Program} {a : Act} {l : String} :
+    ∀ {B : List String} {k : Cont}, GoodKAt fl vo P a B k → k.seekIn l = none
   | _, .stop, _ => rfl
   | _, .seq _ k, h => by simp only [Cont.seekIn]; exact goodK_seekIn (k := k) h.2
   | _, .loopWhile _ _ k, h => by simp only [Cont.seekIn]; exact goodK_seekIn (k := k) h.2
