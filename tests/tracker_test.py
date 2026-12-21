@@ -6197,7 +6197,10 @@ check("classify_all: a float or double pointee conversion is floats only; a type
 # operation names the type it is computed in, so one in long double is
 # unsupported's, one in a complex type complex's and one in double
 # floats'; the variadic double stays floats'; and the static fold whose
-# result is not unique (#1036) is floats'.
+# result is not unique (#1036) is floats'. The new wording is that of the
+# four arithmetic refusals of checkNode (unary, arithmetic, compound
+# assignment, '++'/'--'; a _Bool compound assignment has its own); the
+# 'double' arithmetic and 'float' '++' strings are synthetic controls.
 CONV_ = "a {} from '{}' to '{}' is outside the slice (only conversions between integer and floating types, not to _Bool)"
 TOBOOL_ = ("a conversion to _Bool from '{}' to '_Bool' is outside the slice (only from an integer, floating or pointer "
            "type of the slice to _Bool)")

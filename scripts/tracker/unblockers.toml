@@ -662,7 +662,9 @@ unblocker = "gnu-ext"
 # to void', and its 'pointer to pointer to a function type' to 'pointer
 # to void'; a 'pointer to const volatile double' converted to _Bool or to
 # an integer, #1034): the restricted type's unblocker, as the first
-# match, so the catch-all below does not make it unclassified (each `also`
+# match where no earlier type or shape rule wins (an array rule above
+# takes 'pointer to volatile array of double' first, volatile then by
+# `also`), so the catch-all below does not make it unclassified (each `also`
 # rule above that fits only appends its unblocker after the first match's).
 [[rule]]
 code = "slice.conv"
@@ -776,8 +778,8 @@ code = "slice.expr"
 type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
 unblocker = "floats"
 
-# A floating constant outside the floats slice (ExprNode.forbidden?,
-# without the floats flag; mandel's refusal before #692's S3b).
+# A floating constant refused by the integer-only intake (ExprNode.forbidden?,
+# with the floats flag off; mandel's refusal before #692's S3b).
 [[rule]]
 code = "slice.expr"
 match = "^floating constants are outside the slice"
