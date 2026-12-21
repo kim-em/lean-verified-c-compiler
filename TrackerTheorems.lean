@@ -27,6 +27,7 @@ import TrackerTheorems.Logic.CallArg
 import TrackerTheorems.Logic.CallCond
 import TrackerTheorems.Logic.CallDiff
 import TrackerTheorems.Logic.CallEff
+import TrackerTheorems.Logic.CallHeap
 import TrackerTheorems.Logic.CallN
 import TrackerTheorems.Logic.CallOp
 import TrackerTheorems.Logic.CallVal
@@ -38,6 +39,7 @@ import TrackerTheorems.Logic.Compat
 import TrackerTheorems.Logic.CompoundCall
 import TrackerTheorems.Logic.CompoundCallN
 import TrackerTheorems.Logic.Cond
+import TrackerTheorems.Logic.CondPtr
 import TrackerTheorems.Logic.FnDecay
 import TrackerTheorems.Logic.InitStatic
 import TrackerTheorems.Logic.Frame
@@ -46,6 +48,7 @@ import TrackerTheorems.Logic.Internal
 import TrackerTheorems.Logic.Keeps
 import TrackerTheorems.Logic.KeepsPFrame
 import TrackerTheorems.Logic.KeepsScope
+import TrackerTheorems.Logic.ListSeg
 import TrackerTheorems.Logic.Measure
 import TrackerTheorems.Logic.MemOK
 import TrackerTheorems.Logic.Nodes
