@@ -13560,9 +13560,9 @@ MUTATIONS += [
     dict(id="atom-retout-nonatomic",
          what="Step.retOut: an atomic result type is encoded as itself (no ABI value)",
          file=C_STEP,
-         hunks=[("m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →\n"
+         hunks=[("m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →\n"
                  "      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll",
-                 "m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →\n"
+                 "m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →\n"
                  "      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty v m₁ r → (m₁.freeAll")],
          test=(C_TESTS_ATOM, "retOut_atomic")),
     dict(id="atom-isflt-atomic",
@@ -14143,9 +14143,9 @@ MUTATIONS += [
     dict(id="m4sv-retout-unit",
          what="Step.retOut: the result is returned with unit 0's table",
          file=C_STEP,
-         hunks=[("m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →\n"
+         hunks=[("m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →\n"
                  "      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll",
-                 "m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →\n"
+                 "m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →\n"
                  "      ToAbiRet L (L.comps 0) (L.enums 0) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll")],
          test=(C_TESTS_SABI, "retOut_agg_step")),
     dict(id="m4sv-bitfield-bytes",
@@ -19940,10 +19940,10 @@ MUTATIONS += [
     dict(id="snap-retout-late-convert",
          what="Step.retOut: the result is converted after the activation's objects die, not before",
          file=C_STEP,
-         hunks=[("m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →\n"
+         hunks=[("m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →\n"
                  "      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → "
                  "(m₁.freeAll k.scopes).ExposeClosure [v] m₃ →",
-                 "m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →\n"
+                 "m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →\n"
                  "      ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.freeAll k.scopes) a.fn.type.ret.ty.nonAtomic v m₁ r → "
                  "m₁.ExposeClosure [v] m₃ →")],
          test=(SNAP_TESTS, "return_local_addr")),
@@ -22919,8 +22919,8 @@ MUTATIONS += [
     dict(id="q5-retout-nodest",
          what="Step.retOut: a return with a result object may skip the store",
          file=C_STEP,
-         hunks=[("  | retOut {v k a stk m m₁ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →",
-                 "  | retOut {v k a stk m m₁ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → True →")],
+         hunks=[("  | retOut {v k a stk m m₁ r m₃ m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →",
+                 "  | retOut {v k a stk m m₁ r m₃ m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → True →")],
          test=(C_TESTS_RETMEM, "ret_dest_steps")),
     dict(id="q5-gone-wrong",
          what="Step.retOutMemGone: a result object gone by the return is undefined, not the environment's violation",
