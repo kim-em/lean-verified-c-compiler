@@ -26,12 +26,12 @@ open VerifiedCC.C
 /-- An announced 16-byte buffer at `0x7f00`. -/
 def bufBlk : Block :=
   { size := 16, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x7f00, exposed := true,
-    born := 0, died := none, shared := true, owner := .envHeap, volatile := [] }
+    born := 0, died := none, shared := true, owner := .envHeap, volatile := [], kind := .object true, ty := .unknown }
 
 /-- A callable target for the same check: `h` (`SemTestsR2.LH`), shared
 at 64, beside the buffer at `0x7f00`. Here only the buffer stops the
 call, so the verdict cannot come from a missing target. -/
-def hcBlk : Block := SemTests.blk0 1 1 (.function (some 0) "h") .unit (some 64) true
+def hcBlk : Block := SemTests.blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 64) true
 
 def hcMem : Mem :=
   { blocks := fun b => if b = 0 then some hcBlk else if b = 1 then some bufBlk else none, next := 2,
