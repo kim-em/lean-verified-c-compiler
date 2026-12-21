@@ -204,20 +204,20 @@ theorem view_rename : (mem2 privBlk strBlk).sharedView = memS.sharedView := by
   · funext a; apply propext; simp [memS, mem2]
 
 /-- A 16-byte object at `0x1000`, shared or not, whose offset 8 is a
-variadic argument slot (of unit 0, an `int`, at cursor position 8, its
-overflow area at offset 4 of block 0). -/
+variadic argument slot (of unit 0, an `int`, at cursor position
+`gp_offset` 8, `fp_offset` 64, its overflow area at offset 4 of block 0). -/
 def vaMem (sh : Bool) : Mem :=
   { mem1 (blk0 .untyped 16 8 (.object true) .unit (some 0x1000) sh) with
-    vaSlots := fun b o => if b = 0 ∧ o = 8 then some (0, .int .int, 8, 0, 4) else none }
+    vaSlots := fun b o => if b = 0 ∧ o = 8 then some (0, .int .int, 8, 64, 0, 4) else none }
 
 /-- **The `va_list` records of a shared block are in the view, by
 address**: the slot at offset 8 of the shared block at `0x1000` is the
-view's slot at `0x1008`, its overflow area by address; the same slot of
-a private block is not in the view. -/
+view's slot at `0x1008`, with its `fp_offset` 64 and its overflow area
+by address; the same slot of a private block is not in the view. -/
 theorem view_va_slot :
-    (vaMem true).sharedView.vaSlot 0x1008 ⟨0, .int .int, 8, some 0x1004⟩ ∧ ∀ a s, ¬ (vaMem false).sharedView.vaSlot a s := by
-  refine ⟨⟨0, ⟨0x1000, 16, .object true .unit⟩, 8, 0, .int .int, 8, 0, 4, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
-  rintro a s ⟨b, B, -, -, -, -, -, -, hb, -⟩
+    (vaMem true).sharedView.vaSlot 0x1008 ⟨0, .int .int, 8, 64, some 0x1004⟩ ∧ ∀ a s, ¬ (vaMem false).sharedView.vaSlot a s := by
+  refine ⟨⟨0, ⟨0x1000, 16, .object true .unit⟩, 8, 0, .int .int, 8, 64, 0, 4, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
+  rintro a s ⟨b, B, -, -, -, -, -, -, -, hb, -⟩
   obtain ⟨blk, -, hb', -, hsh, -⟩ := shBlock?_eq hb
   obtain ⟨-, rfl⟩ := mem1_blocks (b0 := blk0 .untyped 16 8 (.object true) .unit (some 0x1000) false) hb'
   exact absurd hsh (by decide)
@@ -226,15 +226,15 @@ theorem view_va_slot :
 overflow area is block 1, revealed at `0x2000` but private. -/
 def vaMem2 : Mem :=
   { mem2 (blk0 .untyped 16 8 (.object true) .unit (some 0x1000) true) (blk0 .untyped 16 8 (.object true) .unit (some 0x2000) false) with
-    vaSlots := fun b o => if b = 0 ∧ o = 8 then some (0, .int .int, 8, 1, 4) else none }
+    vaSlots := fun b o => if b = 0 ∧ o = 8 then some (0, .int .int, 8, 48, 1, 4) else none }
 
 /-- **A private overflow area's address is not in the view**: the shared
 slot's record is there, its overflow area unknown. -/
 theorem view_va_private_overflow :
-    vaMem2.sharedView.vaSlot 0x1008 ⟨0, .int .int, 8, none⟩ ∧
-      ∀ u t gp a, ¬ vaMem2.sharedView.vaSlot 0x1008 ⟨u, t, gp, some a⟩ := by
-  refine ⟨⟨0, ⟨0x1000, 16, .object true .unit⟩, 8, 0, .int .int, 8, 1, 4, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
-  rintro u t gp a ⟨b, B, off, u', t', gp', bo, o, hb, -, hs, he, -⟩
+    vaMem2.sharedView.vaSlot 0x1008 ⟨0, .int .int, 8, 48, none⟩ ∧
+      ∀ u t gp fp a, ¬ vaMem2.sharedView.vaSlot 0x1008 ⟨u, t, gp, fp, some a⟩ := by
+  refine ⟨⟨0, ⟨0x1000, 16, .object true .unit⟩, 8, 0, .int .int, 8, 48, 1, 4, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
+  rintro u t gp fp a ⟨b, B, off, u', t', gp', fp', bo, o, hb, -, hs, he, -⟩
   by_cases h0 : b = 0
   · subst h0
     simp only [vaMem2] at hs
@@ -264,7 +264,7 @@ theorem view_frag_private_addr :
 shared object at `0x1000`, one past its end. -/
 def vaMemOut : Mem :=
   { mem1 (blk0 .untyped 16 8 (.object true) .unit (some 0x1000) true) with
-    vaSlots := fun b o => if b = 0 ∧ o = 16 then some (0, .int .int, 8, 0, 4) else none,
+    vaSlots := fun b o => if b = 0 ∧ o = 16 then some (0, .int .int, 8, 48, 0, 4) else none,
     vaLive := fun b o => b = 0 ∧ o = 16 }
 
 /-- **A `va_list` record outside every shared object is not in the
@@ -272,7 +272,7 @@ view** (round 3 of the review): neither the slot nor the live mark one
 past the object's end. -/
 theorem view_va_outside : (∀ s, ¬ vaMemOut.sharedView.vaSlot 0x1010 s) ∧ ¬ vaMemOut.sharedView.vaLive 0x1010 := by
   refine ⟨?_, ?_⟩
-  · rintro s ⟨b, B, off, _, _, _, _, _, hb, ha, hs, -, hlt, -⟩
+  · rintro s ⟨b, B, off, _, _, _, _, _, _, hb, ha, hs, -, hlt, -⟩
     obtain ⟨blk, a, hb', -, -, hra, rfl⟩ := shBlock?_eq hb
     obtain ⟨-, rfl⟩ := mem1_blocks hb'
     simp [blk0] at hra; subst hra; simp [blk0] at ha hlt; omega
