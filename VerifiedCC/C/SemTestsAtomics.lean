@@ -2384,7 +2384,7 @@ theorem callIn_atomic_param (log : List Event) :
     · cases hb; cases hk; cases hd; exact ⟨rfl, rfl⟩
     · cases hb
   refine ⟨⟨_, _, _, .callIn trivial ht (by decide) .nil
-    (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil) rfl
+    (.scalar rfl (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil)) rfl
     (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil) (Mem.not_envMeets_zero _ _), rfl⟩, ?_, ?_, ?_⟩
   · rintro (⟨-, hbad⟩ | ⟨m₁, hops, -, hnc | hnt | ⟨u', d', body', ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩, hnr⟩ | hm⟩)
     · cases hbad
@@ -2394,12 +2394,13 @@ theorem callIn_atomic_param (log : List Event) :
       simp only [mGs] at hb
       split at hb
       · cases hb; cases hk; cases hd
-        exact hnr ⟨_, _, .cons (.int (k := .int) (n := 4) (v := 1) (by decide) rfl rfl) .nil⟩
+        exact hnr ⟨_, _, _, .scalar rfl (.cons (.int (k := .int) (n := 4) (v := 1) (by decide) rfl rfl) .nil)⟩
       · cases hb
     · exact Mem.not_envMeets_zero _ _ hm
   · refine .inr ⟨_, .nil, .inr ⟨0, _, _, ht, by decide, rfl⟩, .inr (.inr (.inl ⟨0, _, _, ht, ?_⟩))⟩
-    rintro ⟨_, _, h⟩
-    cases h with
+    rintro ⟨_, _, _, ⟨-, hl⟩ | ⟨hm⟩⟩
+    rotate_left; · exact absurd hm (by decide)
+    cases hl with
     | cons h _ => cases h
   · intro hv
     have hsh : CallInShape LG mGs 64 [.mk 64 1] := by
@@ -2409,7 +2410,8 @@ theorem callIn_atomic_param (log : List Event) :
     rcases hsh with hn | ⟨u', d', body', h', -, hsh⟩
     · exact hn ⟨_, _, _, ht⟩
     · obtain ⟨rfl, rfl⟩ := hg u' d' body' h'
-      cases hsh
+      simp only [inShapes] at hsh
+      split at hsh <;> cases hsh
 
 /-- `int g(volatile _Atomic int x)`, as `gBody`. -/
 def gvTy : FunType := .mk intTy [vaIntTy] false true
@@ -2447,7 +2449,7 @@ theorem callInVol_atomic_param (log : List Event) :
       ((mGs.alloc 4 4 (LGv.declTy 0 vaIntTy) [(0, 4)] (.object true) .unit false).1.update 5 (Mem.setBytes { parBlk 1 (LGv.declTy 0 vaIntTy) with volatile := [(0, 4)] } 0 ((bytesOfInt 4 1).map .int))) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   exact ⟨_, _, _, .callInVol trivial ht (by decide) .nil
-    (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil) rfl
+    (.scalar rfl (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil)) rfl
     (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil) (Mem.not_envMeets_zero _ _), rfl⟩
 
 /-- `mGs` with a live announced buffer at `0x7f00` (block 4). -/
@@ -2510,7 +2512,7 @@ def actK : Act :=
 
 theorem retOut_atomic (log : List Event) :
     Step LG {} log (.ret (.int 7) .stop actK [] Mem.empty) (some (.retOut (some (.mk 32 7)) (fun _ => none))) (.wait [] Mem.empty.recordRet) :=
-  .retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+  .retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
     fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.freeAll, Mem.empty] at hb
 

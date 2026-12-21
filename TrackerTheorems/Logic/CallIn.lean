@@ -6,6 +6,7 @@ import VerifiedCCLogic
 import VerifiedCC.Proof.CallSpec.EnvClosed
 import VerifiedCC.Proof.CStep.Snap
 import VerifiedCC.Proof.CStep.Alloc
+import VerifiedCC.Proof.CStep.RetMem
 
 /-!
 # The call-in bridge (#729)
@@ -82,7 +83,8 @@ which `Step.retOut` takes; without one the return is
 memory a sharing closure can leave. `retOK_of_envClosed` gives it of a
 closed freed memory, whose only closure shares nothing. -/
 def RetOK (a₀ : Act) (stk : List Frame) (n : Nat) (P : AbiVal → Mem → Prop) (st : State) : Prop :=
-  ∃ (x : Int) (k : Cont) (a : Act) (m : Mem), st = .ret (.int x) k a stk m ∧ a.fn = a₀.fn ∧ MInv (m.freeAll k.scopes) ∧
+  ∃ (x : Int) (k : Cont) (a : Act) (m : Mem), st = .ret (.int x) k a stk m ∧ (a.fn = a₀.fn ∧ a.resDest = a₀.resDest) ∧
+    MInv (m.freeAll k.scopes) ∧
     (∃ m₃, (m.freeAll k.scopes).ExposeClosure [.int x] m₃) ∧
     ∀ m₃, (m.freeAll k.scopes).ExposeClosure [.int x] m₃ → P (abiInt n x) m₃
 
@@ -266,9 +268,9 @@ theorem bindParams_freeAll {a m ps vs a' m' bs} (h : BindParams L a m ps vs a' m
     · rw [freeAll_blocks_not_mem _ _ hbs, hf.other b hbs] at hb; exact hb
 
 theorem bindParams_act {a m ps vs a' m' bs} (h : BindParams L a m ps vs a' m' bs) :
-    a'.fn = a.fn ∧ a'.unit = a.unit := by
+    a'.fn = a.fn ∧ a'.unit = a.unit ∧ a'.resDest = a.resDest := by
   induction h with
-  | nil => exact ⟨rfl, rfl⟩
+  | nil => exact ⟨rfl, rfl, rfl⟩
   | cons _ _ _ _ _ ih | consFlt _ _ _ _ _ _ _ _ _ _ _ ih | consAgg _ _ _ _ _ _ _ _ ih => exact ih
 
 /-! ### Steps -/
@@ -305,17 +307,28 @@ theorem expose_int_done {m : Mem} {x : Int} (hi : m.EnvClosed) : Mem.ExposeClosu
 /-- `RetOK` of a return whose freed memory is closed: its only sharing
 closure shares nothing, so `P` is asked of the freed memory alone. -/
 theorem retOK_of_envClosed {a₀ a : Act} {stk : List Frame} {n : Nat} {P : AbiVal → Mem → Prop} {st : State} {x : Int}
-    {k : Cont} {m : Mem} (he : st = .ret (.int x) k a stk m) (hfn : a.fn = a₀.fn) (hw : MInv (m.freeAll k.scopes))
+    {k : Cont} {m : Mem} (he : st = .ret (.int x) k a stk m) (hfn : a.fn = a₀.fn ∧ a.resDest = a₀.resDest)
+    (hw : MInv (m.freeAll k.scopes))
     (hc : (m.freeAll k.scopes).EnvClosed) (hp : P (abiInt n x) (m.freeAll k.scopes)) : RetOK a₀ stk n P st :=
   ⟨x, k, a, m, he, hfn, hw, ⟨_, expose_int_done hc⟩, fun _ h => by rw [expose_int_eq hc h]; exact hp⟩
 
 /-- The facts about the function that make its return to the
-environment a `retOut` and nothing else. -/
+environment a `retOut` and nothing else (with no result object:
+`Act.resDest`). -/
 def RetFacts (L : Linked) (a : Act) (n : Nat) : Prop :=
-  ¬ L.NoreturnFn a.fn ∧ ∃ rk, a.fn.type.ret.ty.nonAtomic = .int rk ∧ scalarSize L.target (.int rk) = some n
+  a.resDest = none ∧ ¬ L.NoreturnFn a.fn ∧ ∃ rk, a.fn.type.ret.ty.nonAtomic = .int rk ∧ scalarSize L.target (.int rk) = some n
 
-theorem RetFacts.of_fn {a₀ a : Act} {n : Nat} (hfn : a.fn = a₀.fn) (h : RetFacts L a₀ n) : RetFacts L a n := by
-  unfold RetFacts; rw [hfn]; exact h
+theorem RetFacts.of_fn {a₀ a : Act} {n : Nat} (hfn : a.fn = a₀.fn ∧ a.resDest = a₀.resDest) (h : RetFacts L a₀ n) :
+    RetFacts L a n := by
+  unfold RetFacts; rw [hfn.1, hfn.2]; exact h
+
+/-- An integer result is not returned in memory. -/
+theorem RetFacts.retInMem {u : Nat} {d : FunctionDecl} {body : FunctionBody} {n : Nat}
+    (h : RetFacts L (Act.start u d body) n) : retInMem L.target (L.comps u) d.type.ret.ty = false := by
+  obtain ⟨-, -, rk, hret, -⟩ := h
+  refine retInMem_of_notComp fun c hc => ?_
+  simp only [Act.start] at hret
+  rw [hc] at hret; cases hret
 
 /-- The waiting state a return of `r` with the snapshot `sn`, to the
 stack `stk`, leaves, where its sharing closure left `m₃`: the event
@@ -333,7 +346,7 @@ theorem ret_step {log : List Event} {a : Act} {n : Nat} {stk : List Frame} {k : 
     (hx : ∃ m₃, (m.freeAll k.scopes).ExposeClosure [.int x] m₃) (h : Step L E log (.ret (.int x) k a stk m) l s') :
     ∃ sn m₃, l = some (.retOut (some (abiInt n x)) sn) ∧ (m.freeAll k.scopes).ExposeClosure [.int x] m₃ ∧
       m₃.SnapOK sn ∧ s' = retWait stk (abiInt n x) sn m₃ := by
-  obtain ⟨hnr, rk, hret, hsz⟩ := hf
+  obtain ⟨hd, hnr, rk, hret, hsz⟩ := hf
   have hto : ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic (.int x) m (some (abiInt n x)) := by
     rw [hret]; exact .val (.int hsz)
   cases h
@@ -346,17 +359,18 @@ theorem ret_step {log : List Event} {a : Act} {n : Nat} {stk : List Frame} {k : 
   case retOutUB h => exact absurd ⟨_, _, hto⟩ h
   case retOutShareUB h => obtain ⟨m₃, hx⟩ := hx; exact absurd ⟨_, _, m₃, hto, hx⟩ h
   case retNoreturnUB h => exact absurd h hnr
+  all_goals exact nomatch hd.symm.trans ‹a.resDest = some _›
 
 theorem ret_has_step {log : List Event} {a : Act} {n : Nat} {stk : List Frame} {k : Cont} {m : Mem} {x : Int}
     (hs : CallerStack stk) (hf : RetFacts L a n) (hw : MInv (m.freeAll k.scopes))
     (hx : ∃ m₃, (m.freeAll k.scopes).ExposeClosure [.int x] m₃) :
     ∃ l s', Step L E log (.ret (.int x) k a stk m) l s' := by
-  obtain ⟨-, rk, hret, hsz⟩ := hf
+  obtain ⟨hd, -, rk, hret, hsz⟩ := hf
   obtain ⟨m₃, hx⟩ := hx
   have hto : ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic (.int x) m (some (abiInt n x)) := by
     rw [hret]; exact .val (.int hsz)
   have hw₃ := (VerifiedCC.Proof.CStep.exposeClosure_pres hx hw).1
-  refine ⟨_, _, Step.retOut ?_ hto hx (VerifiedCC.Proof.CStep.snapOK_snapOf hw₃)⟩
+  refine ⟨_, _, Step.retOut ?_ hd hto hx (VerifiedCC.Proof.CStep.snapOK_snapOf hw₃)⟩
   intro e c k' a' stk' he; subst he; exact hs
 
 /-- **The entry step** of a call in at `sym`'s address: the environment's
@@ -366,6 +380,7 @@ parameters. -/
 theorem entry_step {log : List Event} {stk : List Frame} {m : Mem} {fa : Nat} {args : List AbiVal} {ops : List EnvOp}
     {lo top : Nat} {s' : State} {sym : Sym} {u : Nat} {d : FunctionDecl} {body : FunctionBody}
     (hdefs : L.funDefs sym = [(u, d, body)]) (hsa : SymAddr L E m ops sym fa) (hvol : hasVolParam body = false)
+    (hr : retInMem L.target (L.comps u) d.type.ret.ty = false)
     (had : CallAdmits L E m fa args ops) (h : Step L E log (.wait stk m) (some (.callIn fa args ops lo top)) s') :
     s' = .envWrong ∨ (s' = .wrong ∧ m.EnvPlaceFail (E.area log) ops ∧ ¬ ∃ m₁, m.EnvOps (E.area log) ops m₁) ∨
       ∃ m₁ m₂ vs a' m₃ bs, m.EnvOps (E.area log) ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops lo top) ∧
@@ -388,7 +403,8 @@ theorem entry_step {log : List Event} {stk : List Frame} {m : Mem} {fa : Nat} {a
     have ht := ‹CallInTarget L _ fa _ _ _›
     have hops := ‹Mem.EnvOps (E.area log) m ops _›
     obtain ⟨rfl, rfl, rfl⟩ := (htgt _ (narrow hops)).2 _ _ _ ht
-    exact .inr (.inr ⟨_, _, _, _, _, _, hops, ‹ContractOK _ _ _ _ _ _›, ht, ‹OfAbiList _ _ _ _ _ _ _ _›,
+    obtain ⟨hd, rfl⟩ := (‹InArgs _ _ _ _ _ _ _ _ _›).scalar_of_retInMem hr
+    exact .inr (.inr ⟨_, _, _, _, _, _, hops, ‹ContractOK _ _ _ _ _ _›, ht, hd,
       ‹BindParams _ _ _ _ _ _ _ _›, rfl⟩)
   case callInVol =>
     have ht := ‹CallInTarget L _ fa _ _ _›
@@ -397,8 +413,8 @@ theorem entry_step {log : List Event} {stk : List Frame} {m : Mem} {fa : Nat} {a
     have hv := ‹hasVolParam _ = true›
     rw [hvol] at hv; cases hv
   case callInUB =>
-    exact absurd (had _ _ _ _ _ _ ‹CallInTarget L _ fa _ _ _› ‹DefCovered _ _ _ _ _ = true›
-      (narrow ‹Mem.EnvOps (E.area log) m ops _›) ‹OfAbiList _ _ _ _ _ _ _ _›) ‹¬ _›
+    exact absurd (had _ _ _ _ _ _ _ ‹CallInTarget L _ fa _ _ _› ‹DefCovered _ _ _ _ _ = true›
+      (narrow ‹Mem.EnvOps (E.area log) m ops _›) ‹InArgs _ _ _ _ _ _ _ _ _›) ‹¬ _›
   all_goals exact .inl rfl
 
 theorem no_step_trapped {log l s'} (h : Step L E log .trapped l s') : False := by cases h
@@ -657,15 +673,15 @@ theorem call_cases {Pre Post : Mem → Prop} {spec : CallSpec} {sym : Sym} {u : 
           Star (openLTS L E) (retWait (recordEv stk (.callIn fa args ops lo top)) (abiInt n x) sn m₃,
             log ++ [.callIn fa args ops lo top] ++ [.retOut (some (abiInt n x)) sn]) t' c) := by
   obtain ⟨s₁, h1, hrest⟩ := wait_first h
-  rcases entry_step hdefs hsa hvol had h1 with he | ⟨he, -⟩ | ⟨m₁, m₂, vs, a', m₃, bs, hops, hcon, ht, hd, hb, he⟩
+  rcases entry_step hdefs hsa hvol hf.retInMem had h1 with he | ⟨he, -⟩ | ⟨m₁, m₂, vs, a', m₃, bs, hops, hcon, ht, hd, hb, he⟩
   · subst he; obtain ⟨rfl, rfl⟩ := dead_star hrest (.inr (.inl rfl)); exact .inl ⟨rfl, .inl rfl⟩
   · subst he; obtain ⟨rfl, rfl⟩ := dead_star hrest (.inr (.inr (.inr rfl))); exact .inl ⟨rfl, .inr rfl⟩
   · subst he
     have hw₁ := (VerifiedCC.Proof.CStep.envOps_pres hops hw).1
     have hE := hB stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw hw₁ (hinv _ hops).1 (hinv _ hops).2 hinv
       (targetIn_of_symAddr hdefs hsa) hops hcon ht hp had hd hb
-    obtain ⟨hfn, hun⟩ := bindParams_act hb
-    have hf' : RetFacts L a' n := by unfold RetFacts; rw [hfn]; exact hf
+    obtain ⟨hfn, -, hrd⟩ := bindParams_act hb
+    have hf' : RetFacts L a' n := hf.of_fn ⟨hfn, hrd⟩
     exact .inr ⟨a', hf', body_cases (callerStack_recordEv hs _) hf' hE hrest⟩
 
 /-- The totality half of the call-in bridge, for `BodyOKWith`. -/
@@ -693,7 +709,7 @@ theorem callInTotal_of_exec {Pre Post : Mem → Prop} {spec : CallSpec} {sym : S
         obtain ⟨rfl, rfl⟩ := ht
         have h1 := hst.1
         rcases wait_silent h rfl rfl with h0 | h0 <;> rw [h0] at h1
-        · rcases entry_step hdefs hsa hvol had h1 with he | ⟨-, hfl, hn⟩ | ⟨_, _, _, _, _, _, -, -, -, -, -, he⟩
+        · rcases entry_step hdefs hsa hvol hf.retInMem had h1 with he | ⟨-, hfl, hn⟩ | ⟨_, _, _, _, _, _, -, -, -, -, -, he⟩
           · rw [hw'] at he; cases he
           · exact ⟨stk, m, _, ops, h0, rfl, rfl, hfl, hn⟩
           · rw [hw'] at he; cases he
@@ -888,7 +904,7 @@ theorem BodyRetOK.bodyOK {spec : CallSpec} {u : Nat} {d : FunctionDecl} {body : 
   obtain ⟨hw₃, hc₃⟩ := bindParams_freeAll hb hw₂ hc₂
   refine (hB stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw₀ hw hc hinv hta hops hcon ht hp had hd hb).mono ?_
   rintro _ ⟨x, k, rfl, hsc, hpost⟩
-  exact retOK_of_envClosed rfl rfl (by rw [hsc]; exact hw₃) (by rw [hsc]; exact hc₃) (by rw [hsc]; exact hpost)
+  exact retOK_of_envClosed rfl ⟨rfl, rfl⟩ (by rw [hsc]; exact hw₃) (by rw [hsc]; exact hc₃) (by rw [hsc]; exact hpost)
 
 /-- **The call-in bridge, for bodies that return in the memory they
 start in** (`BodyRetOK.bodyOK`). -/

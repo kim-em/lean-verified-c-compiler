@@ -118,7 +118,10 @@ theorem retOut_records {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : Act}
     (h : Step L E log (.ret v k a stk m) (some (.retOut r s)) (.wait stk' m')) :
     m'.handoffViews = m'.sharedView :: m.handoffViews.tail := by
   cases h with
-  | retOut _ hta hcl _ => (simp [Mem.recordRet, hv_exposeClosure hcl, hv_toAbiRet hta]) <;> rfl
+  | retOut _ _ hta hcl _ => (simp [Mem.recordRet, hv_exposeClosure hcl, hv_toAbiRet hta]) <;> rfl
+  | retOutMem _ _ _ _ _ _ hst hef hta hcl _ =>
+    (simp [Mem.recordRet, hv_exposeClosure hcl, hv_toAbi hta, hv_exposeFrags hef, hv_storeAgg hst]) <;> rfl
+  | retOutMemMissing _ _ hcl _ => (simp [Mem.recordRet, hv_exposeClosure hcl]) <;> rfl
 
 /-- **The startup memory holds the one top-level view**, the memory's
 own (`InitMem.handoffViews`). -/

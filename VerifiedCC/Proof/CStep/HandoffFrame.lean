@@ -50,7 +50,7 @@ elab "hv_sat" : tactic => withMainContext do
     `VerifiedCC.Proof.CStep.hv_revealMore, `VerifiedCC.Proof.CStep.hv_readOK,
     `VerifiedCC.Proof.CStep.hv_envOps,
     `VerifiedCC.Proof.CStep.hv_aLoad, `VerifiedCC.Proof.CStep.hv_aStore, `VerifiedCC.Proof.CStep.hv_aRmw, `VerifiedCC.Proof.CStep.hv_aCasFail, `VerifiedCC.Proof.CStep.hv_casWriteBack, `VerifiedCC.Proof.CStep.hv_bfRead, `VerifiedCC.Proof.CStep.hv_bfWrite, `VerifiedCC.Proof.CStep.hv_vaPtrField, `VerifiedCC.Proof.CStep.hv_vaListGet, `VerifiedCC.Proof.CStep.hv_conv, `VerifiedCC.Proof.CStep.hv_toAbi, `VerifiedCC.Proof.CStep.hv_volAbi, `VerifiedCC.Proof.CStep.hv_toAbiList, `VerifiedCC.Proof.CStep.hv_ofAbi, `VerifiedCC.Proof.CStep.hv_ofAbiList, `VerifiedCC.Proof.CStep.hvf_allocTls,
-    `VerifiedCC.Proof.CStep.hv_allocLocals, `VerifiedCC.Proof.CStep.hv_enter, `VerifiedCC.Proof.CStep.hv_bindParams, `VerifiedCC.Proof.CStep.hv_toAbiRet, `VerifiedCC.Proof.CStep.hv_ofAbiRet, `VerifiedCC.Proof.CStep.hv_asmShare, `VerifiedCC.Proof.CStep.hv_asmOps, `VerifiedCC.Proof.CStep.hv_asmArgs, `VerifiedCC.Proof.CStep.hv_asmStores,
+    `VerifiedCC.Proof.CStep.hv_allocLocals, `VerifiedCC.Proof.CStep.hv_enter, `VerifiedCC.Proof.CStep.hv_inArgs, `VerifiedCC.Proof.CStep.hv_bindParams, `VerifiedCC.Proof.CStep.hv_toAbiRet, `VerifiedCC.Proof.CStep.hv_ofAbiRet, `VerifiedCC.Proof.CStep.hv_asmShare, `VerifiedCC.Proof.CStep.hv_asmOps, `VerifiedCC.Proof.CStep.hv_asmArgs, `VerifiedCC.Proof.CStep.hv_asmStores,
     `VerifiedCC.Proof.CStep.hv_atomicRMWNew, `VerifiedCC.Proof.CStep.hv_atomicSame, `VerifiedCC.Proof.CStep.hv_atomicStep, `VerifiedCC.Proof.CStep.hv_red, `VerifiedCC.Proof.CStep.hv_revealPick, `VerifiedCC.Proof.CStep.hv_redStar, `VerifiedCC.Proof.CStep.hv_volRMW, `VerifiedCC.Proof.CStep.hv_volStep, `VerifiedCC.Proof.CStep.hv_atomicVolStep,
     `VerifiedCC.Proof.CStep.hv_argStrs, `VerifiedCC.Proof.CStep.hv_argsMem]
   let mut facts : Array (Expr × Expr) := #[]
@@ -207,6 +207,9 @@ theorem hv_allocLocals {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : Alloc
 theorem hv_enter {L : Linked} {a a' : Act} {m m' : Mem} {fs k k'} (h : Enter L a m fs k a' m' k') :
     m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
+theorem hv_inArgs {L : Linked} {m m' : Mem} {u d body args vs dest} (h : InArgs L m u d body args m' vs dest) :
+    m'.handoffViews = m.handoffViews := by
+  cases h <;> hv_sat <;> hv_close
 theorem hv_bindParams {L : Linked} {a a' : Act} {m m' : Mem} {ps vs bs} (h : BindParams L a m ps vs a' m' bs) :
     m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
