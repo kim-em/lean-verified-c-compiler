@@ -288,9 +288,9 @@ and claims no order. The map prints the **effective** selector: with
 SORT_BY_ALIGNMENT(.stub) …)` and lists the sections in sorted order
 (P21). So a sorted statement is never read as an unsorted one, on the
 standalone path as on the driver's: a link whose only covering
-statements are sorted is refused (`commonOrderUnknown`). The driver
-also refuses `--sort-section` itself for a checked link with our
-commons (a confirmed completeness limit, section 8), before linking.
+statements are sorted is refused (`commonOrderUnknown`), a confirmed
+completeness limit (section 8). This is the one mechanism: the driver
+has no separate `--sort-section` check.
 
 The verdict about our names does not depend on the order. For a name
 with a common request the resolution is the unique strong definition,
@@ -1129,7 +1129,7 @@ Each is a `Problem` with its own constructor and diagnostic:
 | `commonMapIncomplete` | a section the evidence reads has no map row |
 | `commonInputUnknown` | an owner outside the selected inputs; an unreadable, LTO, non-`ET_REL` or `--just-symbols` input; an unresolvable or doubly resolvable spelling |
 | `commonInputAmbiguous` | two occurrences of one spelling, where ownership is read |
-| `commonOrderUnknown` | no `SORT`-free statement lists every relevant occurrence once (section 3.1) |
+| `commonOrderUnknown` | no `SORT`-free statement lists every relevant occurrence once (section 3.1); a sorted link's map has none (P21) |
 | `commonInputForm` | a row of our name outside section 3.2's table, or past its section |
 | `commonUnitInput` | a unit's note in no occurrence, in several, beside another note, or in an occurrence whose table is not the replay's |
 | `commonInputSection` | a regular row's section has more than one map row, shares its name with another section of the occurrence, or was resized; same-name rows of one occurrence in two places |
@@ -1149,18 +1149,18 @@ Each is a `Problem` with its own constructor and diagnostic:
 as `link`'s are.
 
 **Completeness limits.** These refuse links GNU ld accepts. Each is
-CONFIRMED by the coordinator (/var/tmp/1068-settled.md item 13), applies
+CONFIRMED by the coordinator (/var/tmp/1068-settled.md items 13 and 15), applies
 only to links with a common of ours, and is listed at implementation
 time in C-SEMANTICS.md and TRUST.md wherever refusals are listed (as a
 refusal, not a decision-72 row):
 
-* **`--sort-section`.** The driver refuses it for a checked link with
-  our commons. A sorted link has no `SORT`-free covering statement in
-  its map (P21: GNU ld prints the effective sort), and COMMONS.md
-  section 8 refuses "when it cannot identify the selected inputs and
-  their order uniquely"; the standalone check refuses such a map
-  (`commonOrderUnknown`), and the driver refuses the option before
-  linking.
+* **Sorted input-section statements → `commonOrderUnknown`.** A link
+  whose only statements covering the relevant occurrences are sorted
+  (by the script's `SORT…` or by `--sort-section`, which GNU ld 2.41
+  prints as the effective `SORT_BY_…` selector, P21) is refused, on the
+  driver's path and the standalone one alike: COMMONS.md section 8
+  refuses "when it cannot identify the selected inputs and their order
+  uniquely".
 * **Split foreign pieces.** Section 5.2's admission limit: a foreign
   declare-only extent across two adjacent evidence pieces is refused
   (`declsFit`).
