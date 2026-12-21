@@ -20,8 +20,10 @@ class because that access would be undefined in C17
 where GCC defines it: `(x = 0L, set()) + (flag && *p != 0.0)` with `D *p
 = (D *)&x`, `flag` 0 initially and `set()` setting it to 1 and returning
 0, so that the read runs only after `set()`'s body, which follows the
-store. The driver refuses every `may_alias` entry in the
-preprocessed unit, in system headers too, when it reads C source (a
+store. The driver reports every `may_alias` entry in the
+preprocessed unit, in system headers too, when its intake of C source
+reaches this scan (an earlier refusal, such as elaboration's, can come
+first; a
 frozen unit's AST, `Driver.FrozenIntake`, is taken as given), until the
 frontend keeps the attribute, so that a type carrying it gets no class
 (`[slice.may-alias]`).

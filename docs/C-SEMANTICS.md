@@ -13755,7 +13755,8 @@ over-approximation, and refuses more than the programs it is for:
   (`Slice.typeMayAlias`; a type with no class is never kept apart,
   `Slice.accessClass`: the integer kinds `short` to `unsigned __int128`
   by size, not the character types, `_Bool`, enumerated types or
-  `IntKind.bits`, a narrower bit-field's kind; all pointer types; `float`; `double`; coarser than
+  `IntKind.bits`, the width-derived kind the frontend uses where no
+  standard kind has a bit-field's width; all pointer types; `float`; `double`; coarser than
   compatibility: two compatible types with classes share one). A variable's effective type is its declared type
   (6.5p6), and an access of a type of another class is none 6.5p7
   allows, so if the two share bytes the execution is undefined in C17
@@ -13766,10 +13767,15 @@ over-approximation, and refuses more than the programs it is for:
   effective types (*Effective types*): SQLite's
   `sqlite3RealSameAsInt(pMem->u.r, (ix = sqlite3RealToI64(pMem->u.r)))`,
   `ix` an `i64` whose address is taken and `pMem->u.r` a `double`, stays
-  in. GCC's `may_alias` type attribute exempts a type from 6.5p7, and
-  the pinned frontend discards it (`attr.ignored`), so the driver
-  refuses every `may_alias` in the preprocessed unit, and every
-  attribute query on it that the built-in preprocessor evaluates, since the frontend's preprocessor answers
+  in. GCC's `may_alias` type attribute lets a dereference of a pointer
+  to the attributed type access an object of any type (an exemption from
+  6.5p7), and the pinned frontend discards it (`attr.ignored`), so the
+  driver refuses, when intake reaches its scan, every `may_alias` entry
+  of an attribute group in the preprocessed unit (a GNU entry, or one
+  under `gnu::` or `__gnu__::`, either spelling, not inside an opaque
+  C23 argument list; an identifier `may_alias` elsewhere stays in), and every
+  attribute query on it, unscoped or under `gnu::` or `__gnu__::` (a
+  `clang::may_alias` query stays in), that the built-in preprocessor evaluates, since the frontend's preprocessor answers
   `__has_attribute(may_alias)` with 0 where GCC answers 1, so a guarded
   typedef could keep the attribute under GCC and lose it before the scan
   (`Driver.MayAliasAttr`, `[slice.may-alias]`; a frozen unit's AST is

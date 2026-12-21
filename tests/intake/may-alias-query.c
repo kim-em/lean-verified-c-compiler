@@ -5,7 +5,7 @@
    bytes after set() is defined, while the driver's scan would see only
    the plain one (Codex round 3 of #1070).
    Checked by tests/run.sh (the query has no source position). */
-#if __has_attribute(may_alias)
+#if __has_attribute(may_alias) && __has_attribute(may_alias)
 typedef double D __attribute__((may_alias));
 #else
 typedef double D;

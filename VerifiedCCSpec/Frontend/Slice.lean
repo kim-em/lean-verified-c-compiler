@@ -3895,9 +3895,10 @@ def sizeMayAlias : Option Nat → Option Nat → Bool
 different classes are never compatible, nor qualified versions, nor
 signed and unsigned versions, of each other: the integer kinds `short`
 to `unsigned __int128` by their size (not the character types, `_Bool`,
-an enumerated type, or `IntKind.bits`, a narrower bit-field's kind; a
-full-width bit-field has its declared kind, and is a member access, so
-never the variable side), all pointer types, `float`,
+an enumerated type, or `IntKind.bits`, a width-derived value type the
+frontend uses where no standard kind has the width; a bit-field lvalue
+has its member's declared type, and is a member access, never a `.var`,
+so never the variable side), all pointer types, `float`,
 `double`. Two compatible types that both have a class have the same one
 (an enumerated type, compatible with an integer type, 6.7.2.2p4, has
 none), and an access with no class is never kept apart by its type
@@ -3923,8 +3924,9 @@ declared type (6.5p6), with which the type of the access naming it (an
 identifier designating the object, 6.5.1p2) is compatible (6.2.7p2; the
 class test needs only that), so an access to
 its stored value of a type of another class, none of the types 6.5p7
-allows (a type compatible with it, a qualified version of one, the
-signed or unsigned type corresponding to either, or a character type;
+allows (a type compatible with the effective type, a qualified version
+of one, the signed or unsigned type corresponding to the effective type
+or to a qualified version of it, or a character type;
 and the aggregate or
 union access types 6.5p7 also allows have no class here), is undefined.
 A member access never names a variable itself: a union's members are

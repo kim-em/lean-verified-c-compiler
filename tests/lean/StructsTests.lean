@@ -1471,6 +1471,10 @@ theorem d72_call_order_type : True := by
 #guard Slice.accessClass (.mk (.float .double) {} none) == some "double"
 #guard Slice.accessClass cintTy == Slice.accessClass intTy
 #guard Slice.accessClass (.mk (.atomic (.int .long) 8 8) {} none) == none
+-- an enumerated type (compatible with an integer type, 6.7.2.2p4) and a
+-- width-derived bit-field kind have none
+#guard Slice.accessClass (.mk (.enum 0) {} none) == none
+#guard Slice.accessClass (.mk (.int (.bits true 16)) {} none) == none
 
 -- Packed members with variable length arrays (docs/C-SEMANTICS.md,
 -- *Variable length arrays and `alloca`*, packed members): the source

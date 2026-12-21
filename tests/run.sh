@@ -4279,9 +4279,10 @@ done
 # may-alias-query.c: a feature query on may_alias, which lean-c-frontend's
 # preprocessor answers differently from GCC, is refused
 # (Driver.MayAliasAttr.queryRefused): exit status 1 and a single error, with
-# no source position. Then each query spelling alone: the three operators,
-# the plain and decorated names, unscoped or under gnu:: or __gnu__::, and
-# one under another namespace, which is not refused.
+# no source position, once for its two occurrences. Then every query
+# spelling alone: the three operators, the plain and decorated names,
+# unscoped or under gnu:: or __gnu__::, all refused, and one under another
+# namespace, which is not.
 f="$root/tests/intake/may-alias-query.c"; e="$out/may-alias-query.err"
 "$cc" -fsyntax-only "$f" 2>"$e"; st=$?
 if [ "$st" = 1 ] && [ "$(grep -c -- 'error: ' "$e")" = 1 ] \
@@ -4289,15 +4290,16 @@ if [ "$st" = 1 ] && [ "$(grep -c -- 'error: ' "$e")" = 1 ] \
   pass "intake: may-alias-query.c's feature query on may_alias is refused (slice.may-alias)"
 else fail "intake: may-alias-query.c: expected status 1 and the query refusal [slice.may-alias] alone, got status $st: $(head -3 "$e")"; fi
 maq_bad=
-for q in '__has_attribute(may_alias)' '__has_attribute(__may_alias__)' '__has_attribute(gnu::may_alias)' \
-         '__has_c_attribute(gnu::may_alias)' '__has_c_attribute(__gnu__::__may_alias__)' '__has_cpp_attribute(gnu::may_alias)' \
-         '__has_attribute(clang::may_alias)'; do
-  printf '#if %s\nint a;\n#endif\nint main(void) { return 0; }\n' "$q" > "$out/maq.c"
-  "$cc" -fsyntax-only "$out/maq.c" 2>"$out/maq.err"; st=$?
-  case $q in
-    *clang::*) [ "$st" = 0 ] || maq_bad="$maq_bad $q(refused)" ;;
-    *) [ "$st" = 1 ] && grep -F -- "[slice.may-alias]" "$out/maq.err" | has -F -- "the preprocessor query" || maq_bad="$maq_bad $q(status $st)" ;;
-  esac
+for op in __has_attribute __has_c_attribute __has_cpp_attribute; do
+  for ns in '' 'gnu::' '__gnu__::' 'clang::'; do
+    for nm in may_alias __may_alias__; do
+      q="$op($ns$nm)"
+      printf '#if %s\nint a;\n#endif\nint main(void) { return 0; }\n' "$q" > "$out/maq.c"
+      "$cc" -fsyntax-only "$out/maq.c" 2>"$out/maq.err"; st=$?
+      if [ "$ns" = 'clang::' ]; then [ "$st" = 0 ] || maq_bad="$maq_bad $q(refused)"
+      else { [ "$st" = 1 ] && grep -F -- "[slice.may-alias]" "$out/maq.err" | has -F -- "the preprocessor query"; } || maq_bad="$maq_bad $q(status $st)"; fi
+    done
+  done
 done
 if [ -z "$maq_bad" ]; then pass "intake: every query spelling on may_alias is refused, one under another namespace is not"
 else fail "intake: may_alias queries:$maq_bad"; fi
