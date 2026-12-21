@@ -696,12 +696,32 @@ from the spike. S0 and S1 land right after 3d, then S2 runs in parallel with PR 
 - **Real programs that rely on struct-hack trailing arrays or cross-row
   indexing.** Q3 and Q4 keep them defined by default. N1 and N2 still
   make `a[0][3]` for `int a[2][3]` undefined, as J.2's own example says.
-  Before Phase 2 starts, the tracker corpus is measured with a
-  prototype or a static estimate. The measurement counts the programs that
-  would newly hit N1 to N5, especially a round trip restoring a member
-  array's bound (Q2), and the count is reported to the coordinator. If
-  real code hits them, a Profile switch is added for that case (ruling Q2).
-  S2b lists every hit again.
+  **The Phase 2 gate estimate (2026-12-21).** Every tracker program
+  was built and run with gcc 11.5 at `-O1` with a trapping
+  `-fsanitize=bounds`, and again with `-fsanitize=bounds-strict`, and the
+  results were compared with plain gcc. The tracker's own runs
+  (`scripts/tracker/collect.py`) and the `bench/run.py` smoke workloads
+  were both covered; the outputs are in /var/tmp/ptrsub-est.
+  - `-fsanitize=bounds` treats trailing arrays as flexible, close to
+    `flexArrays = 0`. It trapped in none of the 73 tracker rows that run,
+    nor in the 16 smoke workloads (coremark, embench, benchmarksgame,
+    sqlite speedtest1, lua).
+  - `-fsanitize=bounds-strict` treats only true flexible members as
+    flexible, close to level 3. It traps in nauty-dreadnaut and in lua
+    (lua-tables, lua-objects). This supports Q3's default.
+  - Limits. The sanitizer checks subscripts whose array bound is known
+    statically: member arrays and rows, the main shape of N1 and N2. It
+    does not see N3 to N5: arithmetic on a decayed pointer passed
+    elsewhere, the round trip restoring a member array's bound (Q2), and
+    member selection or decay one past. The 37 tracker rows that are
+    compiled but not run (expat, zlib, inih, quake, and most crypto
+    libraries) are not covered dynamically.
+
+  **S2b's corpus gate.** Before S2b merges, the corpus is run through
+  the S2a semantics, instrumented to report every execution reaching N1
+  to N5, N5 in particular. Every hit is listed in the PR and reported to
+  the coordinator. If real code hits them, a Profile switch is added for
+  that case (ruling Q2).
 - **A wrong re-designation** (section 3.5) would be a P1: it could make a
   defined access undefined through the wrong declared member. The rule
   is restricted to C17's same-address chains, has a fixture per chain
