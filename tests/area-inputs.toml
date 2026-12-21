@@ -67,8 +67,8 @@
 # to skip any area, and the gate honours a skip, even with no area to
 # run, only when `tests/run.sh --gate --check-env` exits 0 there (in a
 # checkout holding only its commit's files), reusing results only from a
-# run whose check printed the same `state=` line, before the run and after
-# it. Files under HOME (elan, git configuration, the Lake and header
+# run whose check printed the same `state=` line, after the build and
+# before any check, and after every check. Files under HOME (elan, git configuration, the Lake and header
 # caches) are the gate host's. And results are reused only from a run in
 # a fresh worktree (coordinator ruling, round-21 checkpoint): a vcc-newwt
 # worktree made for that head and never used before, whose private git
@@ -76,7 +76,8 @@
 # vcc-fresh-head.used before the build, requiring HEAD to equal it, a
 # status (--porcelain --ignored --untracked-files=normal) of nothing or
 # `!! .lake/`, only `H ` entries in `git ls-files -v`, no sparse checkout,
-# and scripts/dep_pins.py clean; anything else is a full run (the
+# no empty directory outside .git and .lake, and scripts/dep_pins.py
+# clean (after the build, which moves the checkouts to their pins); anything else is a full run (the
 # planner's docstring, "The fresh worktree").
 # Three rules hold whatever an entry says: any change to tests/run.sh
 # counts for every area (its blocks share setup, files and state); a

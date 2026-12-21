@@ -6274,6 +6274,8 @@ g_dep=$gate_repo/.lake/packages/Dep
 echo x >> "$g_dep/lakefile.toml"; g_dd=$(gate_ce "$gate_base"); gate_gitc "$g_dep" checkout -q -- lakefile.toml
 gate_gitc "$g_dep" update-index --assume-unchanged lakefile.toml; g_da=$(gate_ce "$gate_base")
 gate_gitc "$g_dep" update-index --no-assume-unchanged lakefile.toml
+echo '{"version": "1.1.0", "packages": []}' > "$gate_repo/.lake/package-overrides.json"; g_ov=$(gate_ce "$gate_base")
+rm "$gate_repo/.lake/package-overrides.json"
 # PATH not inherited (bash then sets its own, unexported) and PATH
 # inherited with that same value: different states. Bash's own PATH is
 # the host's, so these two run only when it finds no elan (one the
@@ -6299,11 +6301,12 @@ if [[ $g_c0 =~ ^$g_hex$ ]] && [[ $g_lang =~ ^$g_hex$ ]] && [[ $g_c4 =~ ^$g_hex$ 
     && [ "$g_sort" = "run.sh --gate --check-env: the local inputs could not be read, or the state not printed:1" ] \
     && [ "$g_crlf" = "$g_why checkout:bytes-not-its-commit):1" ] \
     && [ "$g_dd" = "$g_why deps:not-the-pinned-checkouts):1" ] && [ "$g_da" = "$g_why deps:not-the-pinned-checkouts):1" ] \
+    && [ "$g_ov" = "$g_why deps:not-the-pinned-checkouts):1" ] \
     && [ "$g_c1" = "$g_why PATH-entry:''):1" ] && [ "$g_c5" = "$g_why checkout:not-its-commit):1" ] \
     && [ "$g_ign" = "$g_why checkout:ignored-local-file:'stray'):1" ] && [ "$g_au" = "$g_why checkout:index-flags):1" ] \
     && [ "$g_c6" = "$g_why checkout:not-its-commit checkout:bytes-not-its-commit):1" ]; then
-  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode, a record replaced by a link to it, an allowlisted value, and PATH inherited rather than bash's own each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, an assume-unchanged entry, bytes git's conversions call clean, a dirty dependency checkout or one with an assume-unchanged entry), running nothing, and no state line when a step of its digest fails; with --only, or without --gate, refused$g_pathnote"
-else fail "run.sh --gate --check-env: in [$g_c0|$g_c0b|$g_c0c] lang [$g_lang] cache [$g_c4] mode [$g_mode] sub-link [$g_sub] link [$g_lnk] out [$g_c1] untracked [$g_c5] ignored [$g_ign] assume [$g_au] crlf [$g_crlf] dep dirty [$g_dd] dep assume [$g_da] no PATH [${g_nopath:-}] default PATH [${g_defpath:-}] sort [$g_sort] modified [$g_c6] with --only [$g_c2] without --gate [$g_c3]"; fi
+  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode, a record replaced by a link to it, an allowlisted value, and PATH inherited rather than bash's own each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, an assume-unchanged entry, bytes git's conversions call clean, a dirty dependency checkout or one with an assume-unchanged entry, a Lake package overrides file beside clean pinned checkouts), running nothing, and no state line when a step of its digest fails; with --only, or without --gate, refused$g_pathnote"
+else fail "run.sh --gate --check-env: in [$g_c0|$g_c0b|$g_c0c] lang [$g_lang] cache [$g_c4] mode [$g_mode] sub-link [$g_sub] link [$g_lnk] out [$g_c1] untracked [$g_c5] ignored [$g_ign] assume [$g_au] crlf [$g_crlf] dep dirty [$g_dd] dep assume [$g_da] overrides [$g_ov] no PATH [${g_nopath:-}] default PATH [${g_defpath:-}] sort [$g_sort] modified [$g_c6] with --only [$g_c2] without --gate [$g_c3]"; fi
 fi
 # The blocks themselves, by the textual convention (lines that are exactly
 # `if area NAME; then` and `fi # NAME`, from column 0; not shell parsing):

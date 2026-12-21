@@ -208,7 +208,7 @@
   ]
  },
  "scripts/dep_pins.py": {
-  "digest": "ada32aa7367aabdc8f0cde9f7b48e3cbf6325829bf9c337c4aa31a6c5cd3e11a",
+  "digest": "ca7d7cf8237e76e9b92507c964b4d764e1a2eda532d95ef5b6bd4cf9201d18e4",
   "none": [
    "import contextlib",
    "import io",
@@ -274,7 +274,6 @@
    "report(\"without tomllib, the requirements are skipped with a printed note naming the configuration, and exit 0\",\nrc == 0 and len(lines) == 2\nand lines[0] == \"dep-pins: note: Dep: its requirements were not checked: reading its configuration lakefile.toml needs Python 3.11 (tomllib)\",\n(rc, lines))",
    "bc = commit({\"lakefile.toml\": bad}, \"a bad config\")",
    "with open(os.path.join(root, \"lake-manifest.json\"), \"w\") as fh:",
-   "\"\"\"dep_pins.py: check that the dependency checkouts are the pinned ones.\n\nThreat model: accidental staleness only, meaning a checkout left at an old\nrevision, an uncommitted edit, or a wrong remote. Nobody is crafting a\nhostile .lake/packages or git config.\n\nUsage: python3 -I scripts/dep_pins.py [--root DIR]      (Python 3.8 or later)\npython3 -I scripts/dep_pins.py --selftest\n\nRun it after `lake build`: Lake moves each checkout of the dependency\ngraph to its pin when it loads the workspace (a manifest entry no package\nrequires any more is not checked out: run lake update). For each package\nof DIR/lake-manifest.json (DIR defaults to .), in the manifest's\npackagesDir (which Lake writes there; this check needs it):\n1. the package directory exists;\n2. `git rev-parse --verify HEAD` there is the manifest's rev;\n3. origin's configured URL (before any insteadOf rewrite) is the\nmanifest's url;\n4. `git status --porcelain` is empty, ignoring the package's .lake/build;\nno index entry is marked assume-unchanged or skip-worktree and the\ncheckout is not sparse (either would hide a file's state from status);\nand each tracked regular file's bytes, as they are (`git hash-object\n--no-filters`), are its blob at HEAD (status compares them after git's\nconversions, such as core.autocrlf, which can make changed bytes read\nas clean);\n5. each requirement of the package's own configuration (the manifest's\nconfigFile) is a package of the manifest. Skipped, with a note, when\nthat configuration is Lean or Python is older than 3.11 (tomllib).\n\nIts inputs are this repository's lake-manifest.json as Lake writes it\nhere, and it runs with a plain git environment: a manifest shape this\nrepository does not use (a subDir, or a configFile that is not a .toml or\n.lean file name) is refused as unreadable rather than modelled.\n\nIt reports one line per problem. It does not decide whether a build used\nstale outputs: only a clean build settles that (README).\n\nExit status: 0 when every check that applies passes (skips are noted), 1\nwhen one fails, 2 for a usage error or a lake-manifest.json that cannot\nbe read.\n\"\"\"",
    "expect(\"a skip-worktree entry fails\", root, \"is marked assume-unchanged or skip-worktree (first: 'A.lean')\")",
    "expect(\"an assume-unchanged entry fails\", root, \"is marked assume-unchanged or skip-worktree (first: 'A.lean')\")",
    "expect(\"bytes git's conversion calls clean fail (status: %r)\" % st, root, \"a tracked file's bytes are not its blob at HEAD (first: 'A.lean')\")",
@@ -282,7 +281,13 @@
    "g(\"update-index\", \"--no-assume-unchanged\", \"A.lean\")",
    "g(\"update-index\", \"--no-skip-worktree\", \"A.lean\")",
    "g(\"update-index\", \"--skip-worktree\", \"A.lean\")",
-   "with open(os.path.join(pkg, \"A.lean\"), \"w\", newline=\"\") as fh:"
+   "with open(os.path.join(pkg, \"A.lean\"), \"w\", newline=\"\") as fh:",
+   "\"\"\"dep_pins.py: check that the dependency checkouts are the pinned ones.\n\nThreat model: accidental staleness only, meaning a checkout left at an old\nrevision, an uncommitted edit, or a wrong remote. Nobody is crafting a\nhostile .lake/packages or git config.\n\nUsage: python3 -I scripts/dep_pins.py [--root DIR]      (Python 3.8 or later)\npython3 -I scripts/dep_pins.py --selftest\n\nRun it after `lake build`: Lake moves each checkout of the dependency\ngraph to its pin when it loads the workspace (a manifest entry no package\nrequires any more is not checked out: run lake update). For each package\nof DIR/lake-manifest.json (DIR defaults to .), in the manifest's\npackagesDir (which Lake writes there; this check needs it):\n1. the package directory exists;\n2. `git rev-parse --verify HEAD` there is the manifest's rev;\n3. origin's configured URL (before any insteadOf rewrite) is the\nmanifest's url;\n4. `git status --porcelain` is empty, ignoring the package's .lake/build;\nno index entry is marked assume-unchanged or skip-worktree and the\ncheckout is not sparse (either would hide a file's state from status);\nand each tracked regular file's bytes, as they are (`git hash-object\n--no-filters`), are its blob at HEAD (status compares them after git's\nconversions, such as core.autocrlf, which can make changed bytes read\nas clean);\n5. each requirement of the package's own configuration (the manifest's\nconfigFile) is a package of the manifest. Skipped, with a note, when\nthat configuration is Lean or Python is older than 3.11 (tomllib).\nAnd the workspace has no Lake package overrides file\n(DIR/.lake/package-overrides.json): Lake gives its entries precedence\nover lake-manifest.json, so it would build another checkout than the one\nchecked here.\n\nIts inputs are this repository's lake-manifest.json as Lake writes it\nhere, and it runs with a plain git environment: a manifest shape this\nrepository does not use (a subDir, or a configFile that is not a .toml or\n.lean file name) is refused as unreadable rather than modelled.\n\nIt reports one line per problem. It does not decide whether a build used\nstale outputs: only a clean build settles that (README).\n\nExit status: 0 when every check that applies passes (skips are noted), 1\nwhen one fails, 2 for a usage error or a lake-manifest.json that cannot\nbe read.\n\"\"\"",
+   "expect(\"a Lake package overrides file in the workspace fails, the pinned checkout clean\", root,\n\".lake/package-overrides.json exists: Lake takes its package entries over lake-manifest.json's\")",
+   "os.remove(os.path.join(root, \".lake\", \"package-overrides.json\"))",
+   "ov = os.path.join(\".lake\", \"package-overrides.json\")",
+   "problems.append(f\"{ov} exists: Lake takes its package entries over lake-manifest.json's, so the checkouts checked \"\n\"here need not be the ones Lake builds (remove it)\")",
+   "put(root, {\".lake/package-overrides.json\": '{\"version\": \"1.1.0\", \"packages\": []}\\n'})"
   ]
  },
  "scripts/pipefail-lint.sh": {
@@ -2045,7 +2050,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "67e16769d49f1fa7f4dbb6fd6cbf4ccab17d1f75e0d39c4c948a01dd625cb9e0",
+  "digest": "4839a4d77c0407242d242f5555ce6a344b985a1a05ad3465238bdb4174f8feef",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",

@@ -136,10 +136,12 @@ private git directory, outside the checkout); the gate renames it to
 `vcc-fresh-head.used` (so a worktree is fresh for one gate), and
 requires HEAD to equal it, `git status --porcelain --ignored
 --untracked-files=normal` to print nothing or exactly `!! .lake/`, `git
-ls-files -v` to show only `H ` entries, and no sparse checkout; failing
-any, genv=1 (`fresh=no: REASON`). tests/run.sh --gate --check-env is
-sampled before the build and after every check, and both must exit 0
-with the same state line; after the run the checkout holds the run's
+ls-files -v` to show only `H ` entries, no sparse checkout, and no empty
+directory outside .git and .lake; failing any, genv=1 (`fresh=no:
+REASON`). tests/run.sh --gate --check-env is sampled after the build,
+before any check (the build moves the dependency checkouts to their
+pins), and again after every check, and both must exit 0 with the same
+state line; after the run the checkout holds the run's
 own tests/out/ and __pycache__/, which that check allows.
 
 What counts as a changed input of an entry:

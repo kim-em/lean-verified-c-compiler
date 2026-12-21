@@ -27,6 +27,10 @@ packagesDir (which Lake writes there; this check needs it):
 5. each requirement of the package's own configuration (the manifest's
    configFile) is a package of the manifest. Skipped, with a note, when
    that configuration is Lean or Python is older than 3.11 (tomllib).
+And the workspace has no Lake package overrides file
+(DIR/.lake/package-overrides.json): Lake gives its entries precedence
+over lake-manifest.json, so it would build another checkout than the one
+checked here.
 
 Its inputs are this repository's lake-manifest.json as Lake writes it
 here, and it runs with a plain git environment: a manifest shape this
@@ -191,6 +195,10 @@ def check(root):
     pkgs, pkgs_dir = load(root)
     known = {plain(p["name"]) for p in pkgs}
     problems, notes = [], []
+    ov = os.path.join(".lake", "package-overrides.json")
+    if os.path.lexists(os.path.join(root, ov)):
+        problems.append(f"{ov} exists: Lake takes its package entries over lake-manifest.json's, so the checkouts checked "
+                        "here need not be the ones Lake builds (remove it)")
     rebuild = ("(save any local work first, then run lake build: moving the checkout to the pin, it stops at a conflicting "
                "tracked edit, and its git clean -xf can delete untracked and ignored files)")
     for p in pkgs:
@@ -444,6 +452,11 @@ def selftest_cases():
         g("config", "--unset", "core.autocrlf")
         g("reset", "-q", "--hard", new)
         expect("the restored checkout passes", root)
+        put(root, {".lake/package-overrides.json": '{"version": "1.1.0", "packages": []}\n'})
+        expect("a Lake package overrides file in the workspace fails, the pinned checkout clean", root,
+               ".lake/package-overrides.json exists: Lake takes its package entries over lake-manifest.json's")
+        os.remove(os.path.join(root, ".lake", "package-overrides.json"))
+        expect("without it, passes again", root)
         # Credentials in a URL are not printed.
         g("config", "--replace-all", "remote.origin.url", "https://u:s3cret@github.com/t/dep")
         got, _ = check(root)
