@@ -153,8 +153,8 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
       refine Exec.reach (exec_call1 notAsm_discard
         (show refBlock (plCtx L u m.next) (.global "putchar" none) = some bc from hL.resolvePc)
         (pureVal_digitL hT hc₂ hn l₄) _ .src) hPb ?_
-      rintro _ ⟨fpa, hfa, rfl⟩
-      refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
+      rintro _ ⟨fpa, -, rfl⟩
+      refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
         (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext₂.callOK hd₀ rfl _) hok₂.envClosed hPb ?_ ?_
       · intro sp
         rw [List.append_assoc, ← charArg_digit hd10]
@@ -180,7 +180,7 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
       rintro _ ⟨fpa, hfa, rfl⟩
       have hx0 : -2 ^ 63 ≤ ((n / 10 : Nat) : Int) := by omega
       have hx1 : ((n / 10 : Nat) : Int) < 2 ^ 63 := by omega
-      refine reach_ready1_internal notAsm_discard hfa (pl_callsInternal hL hblkM)
+      refine reach_ready1_internal notAsm_discard (pl_callsInternal hL hblkM)
         ⟨_, pl_callStep hL rfl hi.ok hblkM rfl hx0 hx1 hfa⟩ hPa fun s hs => ?_
       rw [pl_callStep_inv hL hblkM hx0 hx1 hs]
       have hdg := decimal_ge hge
@@ -218,12 +218,12 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
     obtain ⟨-, blkc, hbc, halc, hkc⟩ := he.blocks hok.fresh hblk
     refine Exec.reach (exec_call1 (v := 45) notAsm_discard
       (show refBlock (plCtx L u m.next) (.global "putchar" none) = some bc from hL.resolvePc) rfl _ .src) hP₀ ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
+    rintro _ ⟨fpa, -, rfl⟩
     have hch : BitVec.ofInt 32 45 = charArg '-' := by decide
     have htext : longText v = ['-'] ++ decimal n := by
       rw [longText, signedDecimal_neg hneg0, hvn]; rfl
     have hPh : ∀ p, WritesPre ['-'] p → P (log ++ p) := fun p hp => hP _ (htext ▸ hp.append _)
-    refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
+    refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
       (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (he.ext.callOK hd₀ rfl _) he.ok.envClosed hP₀ ?_ ?_
     · intro sp
       rw [hch]

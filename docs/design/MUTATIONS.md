@@ -9,7 +9,7 @@ regression tests must catch. `scripts/mutation-check.sh` does this.
 The mutations change trusted code only (`trusted` in
 `scripts/mutation_check.py`): the specification (`VerifiedCCSpec/`: the C
 semantics, the intake's checks, the x86-64 model, linking and the open
-loader assumption), the pinned frontend it includes (`LeanCFrontend`), and the
+loader assumption), the pinned frontend it includes (`LeanCFrontend`), the driver (`Driver/`), and the
 linked-image check (`VerifiedCC/Target/ImageCheck.lean`, `ImageUnits.lean`,
 `LinkCheck.lean`, `Elf.lean`, `Disasm.lean`; docs/TRUST.md, *Trusted tooling outside the
 specification*). For that code the regression tests are the only check
@@ -17,14 +17,20 @@ that the models say what C17 and x86-64 say: no proof can tell a wrong
 definition from a right one, so a test that no bug fails would leave a
 wrong model unnoticed. The compiler (the IRs, the lowering, the backend,
 the bridge) is covered by the proofs against those models, and by its
-regression tests, which stay as ordinary tests. The driver is outside
-the mutation scope: its trusted parts (docs/TRUST.md: its IO, the unit
-records, the staging and publication of outputs, and the adapters that
-choose the image check's input, `CUnit.unitOfObj` and
-`CheckImage.postLink`) are not proved, and are covered by their
-regression tests (tests/lean/DriverTests.lean, `tests/link-image.sh`,
-`tests/run.sh`), not by mutations. The mutations of everything outside
-the scope were removed (1090 mutations before, 712 after).
+regression tests, which stay as ordinary tests. The driver (`Driver/`)
+is in the scope (issue #1171): its trusted parts (docs/TRUST.md: its
+source refusals, its IO, the unit records, the staging and publication
+of outputs, and the adapters that choose the image check's input,
+`CUnit.unitOfObj` and `CheckImage.postLink`) are mostly not proved, so,
+as for the models, a regression test that no bug fails would leave a
+wrong refusal unnoticed. The mutations registered so far are of its
+source scans, in *The driver's refusals*; the rest of the driver keeps
+its existing checks (its proofs, such as `CLinkCheck`'s soundness and
+`CUnit`'s equations, and its regression tests:
+tests/lean/DriverTests.lean, `tests/link-image.sh`, `tests/run.sh`).
+The mutations of everything outside the scope were removed (1090
+mutations before, 712 after), the driver's among them, before the
+driver was added to it.
 `scripts/mutation_trim.py` removes any mutation of another file, with its
 rows and sections here, and `tests/mutation_check_test.py` fails if one is
 listed.
@@ -8479,3 +8485,43 @@ guard (`noLocalCommon`) that replaced `noCommon`, and the mutations of
 | `m53-obj-common-align` | Target/X64/Obj | SymDef.FormModels: a common's alignment need not be the definition's | Target/ObjModelsTests `common_align_rejected` | not measured |
 | `m53-obj-common-size` | Target/X64/Obj | SymDef.Models: a common's size need not be the definition's | Target/ObjModelsTests `common_size_rejected` | not measured |
 | `m53-obj-form-mixed` | Target/X64/Obj | SymDef.FormModels: a regular definition may model a common symbol | Target/ObjModelsTests `form_regular_vs_comm` | not measured |
+
+## The driver's refusals (issue #1171)
+
+The driver refuses, before lowering, units its source scans find
+outside what lean-cc supports (docs/TRUST.md, the driver's refusals):
+constructs the pinned frontend translates differently from GCC or folds
+without checking, or once did and the driver still refuses
+conservatively (`CaseRange`, `AlignofComma`); attributes GCC honours
+and the frontend discards (`PlacementAttr`, `NoreturnAttr`, `VisAttr`);
+a second elaboration that fails closed when it cannot be completed
+(`Overflow`); and function addresses that the code model or the link
+cannot give their C meaning (`FnAddr`). Each mutation in the table
+changes one scan so that a construct it refused gets through, except
+`drv-folded-rem-compound`, `drv-fnaddr-direct-callee`,
+`drv-fnaddr-static`, `drv-fnaddr-declared-only` and
+`drv-fnaddr-link-defined`, which refuse what the scan accepted. Each is
+killed by the scan's case in tests/lean/DriverTests.lean. The
+function-address scans were tested through the driver's entry points
+(tests/run.sh, tests/driver/frozen-ast.sh, the differential harness),
+but no Lean declaration tested them directly, so `fn_addr_scans` was
+added for their mutations. The scans of `Driver/GnuFold.lean` get their mutations once the
+change in flight there has landed. Registered and run once on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `drv-case-range-ellipsis` | Driver/CaseRange | CaseRange.isRange: a `...` at depth 0 does not make a case label a GNU range | tests/lean/DriverTests `case_ranges` | not measured |
+| `drv-bool-init-ident` | Driver/BoolInit | BoolInit.boolOk: an identifier is on the `_Bool` initialiser allowlist | tests/lean/DriverTests `bool_init_ptrs` | not measured |
+| `drv-folded-rem-compound` | Driver/FoldedRem | FoldedRem.exprRems: a kept `%=` node is not recorded, so its token is refused as folded | tests/lean/DriverTests `folded_rems` | not measured |
+| `drv-alignof-comma-group` | Driver/AlignofComma | AlignofComma.group: a comma inside the operand's parentheses is not found | tests/lean/DriverTests `alignof_comma_scan` | not measured |
+| `drv-overflow-incomplete` | Driver/Overflow | Overflow.overflowIn: when the second pass reports no `const.overflow`, an error the first pass did not report counts as clean, not incomplete | tests/lean/DriverTests `overflow_fail_closed` | not measured |
+| `drv-vol-designator-comma` | Driver/VolInit | VolInit.designatorAt: a designator after a `,` is not found, only one after a `{` | tests/lean/DriverTests `vol_designators` | not measured |
+| `drv-placement-noinit` | Driver/PlacementAttr | PlacementAttr.refused?: a written `noinit` attribute is not refused (the table, and so the query refusal, unchanged) | tests/lean/DriverTests `placement_attrs` | not measured |
+| `drv-noreturn-conflict-pure` | Driver/NoreturnAttr | NoreturnAttr.scan: a written `pure` attribute is not taken to conflict with `noreturn` (`conflicting`, and so the feature-query answers, unchanged) | tests/lean/DriverTests `noreturn_attrs` | not measured |
+| `drv-noreturn-builtins` | Driver/NoreturnAttr | NoreturnAttr.builtinRefusals: a noreturn function named as a GCC built-in with a conflicting attribute is not refused | tests/lean/DriverTests `noreturn_builtins` | not measured |
+| `drv-vis-gnu-spelling` | Driver/VisAttr | VisAttr.visEntry: the `__visibility__` spelling is not a visibility attribute | tests/lean/DriverTests `visibility_attr_guard` | not measured |
+| `drv-fnaddr-direct-callee` | Driver/FnAddr | FnAddr.nodeAddrs: the callee of a direct call counts as an address taken | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-static` | Driver/FnAddr | FnAddr.externalFns: a static function counts as one with external linkage | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-declared-only` | Driver/FnAddr | FnAddr.externalFns: a function with external linkage that the unit defines counts as one it only declares | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-data` | Driver/FnAddr | FnAddr.addrSites: the address items of a defined global's flattened initialiser are not found (an automatic object's are, by the body walk) | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-link-defined` | Driver/FnAddr | FnAddr.linkNoPieRefusal: a function another unit of the link defines is still refused | tests/lean/DriverTests `fn_addr_scans` | not measured |
