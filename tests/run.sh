@@ -4817,19 +4817,24 @@ if [ -f "$e" ] \
 else fail "intake: label-address-static.c: expected the owner and item refusals at line 10, got: $(grep -F -- '[slice.label-address]' "$e" 2>/dev/null | head -3)"; fi
 # Calls of variadic functions (issue #687): each refusal is the variadic
 # call's own (Slice.checkVaArgs), at the call, beside whatever else the
-# unit gives, and a definition's message is not a call's. From the loop's
-# run.
+# unit gives. variadic.c's definition is in the slice (varargs-defs PR
+# 1a): it is refused at its va_start, line 9, and not at the definition,
+# line 7. From the loop's run.
 for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has type 'long double', outside the slice" \
          "variadic-sse-nine:7:slice.call:a call of the variadic function 'printf' passes 9 arguments of class SSE; the slice passes at most 8, all in registers" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
          "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes at most 22" \
-         "variadic:6:slice.function:the function 'first' has a variadic definition; variadic definitions are a later slice"; do
+         "variadic:9:slice.expr:the varargs builtins are outside the slice"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+f="$root/tests/intake/reject/variadic.c"; e="$out/reject-variadic.c.err"
+if [ -f "$e" ] && ! has -F -- "$f:7:" < "$e"; then
+  pass "intake: variadic.c's variadic definition (line 7) is not refused"
+else fail "intake: variadic.c: a refusal at the definition, line 7: $(grep -F -- "$f:7:" "$e" 2>/dev/null | head -3)"; fi
 # Fixtures with two refusals of one ID, each its own witness (#908's
 # '&*' of a call, Slice.derefCallCheck; a parameter of a pointer to a
 # variadic function type, Slice.checkFunType and the parameter object's
@@ -5407,9 +5412,10 @@ if "$cc" -std=gnu17 -c "$out/crange3.c" -o "$out/crange3.o" 2>"$out/s1.err"; the
 else grep -q "^$out/crange3.c:4:3: .*\[slice.case-range\]" "$out/s1.err" && [ ! -e "$out/crange3.o" ] \
   && pass "intake: a GNU case range is refused before the frontend's elaboration diagnostics" || fail "intake: crange3.c: $(head -3 "$out/s1.err")"; fi
 printf 'int g(int, ...);\nint a[4] = {[0 ... 3] = 1};\nint main(void) { switch (a[0]) { case 1 ? 1 : 2: return g(0, 1) - 7; default: return 3; } }\nint g(int n, ...) { return n + 7; }\n' > "$out/crange2.c"
-"$cc" -std=gnu17 -fsyntax-only "$out/crange2.c" 2>"$out/s1.err"
-grep -q "slice.function" "$out/s1.err" && ! grep -q "slice.case-range" "$out/s1.err" \
-  && pass "intake: a variadic prototype, a range designator and a ?: in a case label are no case ranges" || fail "intake: crange2.c: $(head -3 "$out/s1.err")"
+# Its variadic definition is in the slice since varargs-defs PR 1a, so
+# the unit is accepted, with no diagnostic.
+"$cc" -std=gnu17 -fsyntax-only "$out/crange2.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] \
+  && pass "intake: a variadic prototype, a range designator and a ?: in a case label are no case ranges (accepted)" || fail "intake: crange2.c: $(head -3 "$out/s1.err")"
 # The placement attributes the frontend discards (noinit, persistent,
 # retain; Driver/PlacementAttr.lean) are refused (a C23 [[gnu::...]] unit
 # meets the dialect refusal first; DriverTests covers the C23 scan), in a system header (where the frontend gives no warning), on
