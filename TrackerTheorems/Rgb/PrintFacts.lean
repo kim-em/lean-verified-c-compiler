@@ -46,14 +46,14 @@ theorem prBodyAct_v (u : Nat) (b : BlockId) : (prBodyAct u b).locals "v" = some 
 
 /-- `i`'s block, allocated in `M`. -/
 abbrev iAlloc (L : Linked) (u : Nat) (M : Mem) : Mem × BlockId :=
-  M.alloc 4 (localAlign L.target (L.comps u) prLV) (L.declTy u prLV.type) (volRanges L.target (L.comps u) 4 prLV.type)
-    (localKind prLV.type) .unit (regLikeIn prBody prLV)
+  M.alloc 4 (localAlign L.target (L.comps u) prLV) (L.declTy u prLV.type)
+    (.object true) .unit (regLikeIn prBody prLV)
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem iAlloc_eq (M : Mem) : iAlloc L u M = M.alloc 4 4 (L.declTy u prLV.type) [] (.object true) .unit (regLikeIn prBody prLV) := by
+theorem iAlloc_eq (M : Mem) : iAlloc L u M = M.alloc 4 4 (L.declTy u prLV.type) (.object true) .unit (regLikeIn prBody prLV) := by
   simp only [iAlloc, prLV_type]
   rw [hT]; rfl
 
@@ -66,7 +66,7 @@ theorem allocLocals_pr {b : BlockId} {M : Mem} (hpl : ∃ pl, Consistent (iAlloc
   rwa [e] at h
 
 theorem iAlloc_cellAt (M : Mem) : CellAt (iAlloc L u M).1 M.next 4 4 := by
-  rw [iAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+  rw [iAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
 
 theorem access_tI : accessOf L.target tI = some (.int 4 true, 4) := by rw [hT]; rfl
 theorem access_tU : accessOf L.target tU = some (.int 4 false, 4) := by rw [hT]; rfl
@@ -146,7 +146,7 @@ theorem hexBytes_digit : ∀ d, d < 16 →
 
 /-- `hex`'s block, as `HexBlock` gives it, passes the decay's check. -/
 theorem HexBlock.decayOK {bh : BlockId} {M : Mem} (h : HexBlock bh M) :
-    ∃ blk, M.blocks bh = some blk ∧ DecayOK blk 17 1 ∧ blk.volatile = [] ∧
+    ∃ blk, M.blocks bh = some blk ∧ DecayOK blk 17 1 ∧ VerifiedCC.Logic.blockVolFree blk = true ∧
       ∀ d, d < 16 → blk.contents d = .int (BitVec.ofNat 8 (hexDigit d).toNat) := by
   obtain ⟨blk, hb, hi, -, hk, ha, -⟩ := h
   refine ⟨blk, hb, ⟨hi.alive, by simp [Block.isObject, hk], by rw [hi.size]; exact Nat.le_refl _, by simp⟩, hi.vol,
@@ -154,7 +154,7 @@ theorem HexBlock.decayOK {bh : BlockId} {M : Mem} (h : HexBlock bh M) :
   rw [hi.contents]; exact (hexBytes_digit d hd).1
 
 theorem decayExtent_hex {L : Linked} (hT : L.target = Target.x86_64_linux) (a : Act) (M : Mem) (l : SrcPos) :
-    decayExtent L a M (.mk (.var (.global "hex" none)) tHex .lvalue l) = (17, 1) := by
+    decayExtent L a M (.mk (.var (.global "hex" none)) tHex .lvalue l) = (0, 1) := by
   rw [decayExtent_arrayVar rfl]
   have e := arrayExtent_int (T := L.target) (P := L.prog a.unit) (k := .char) (q := { const := true }) (an := none)
     (n := 17) (sz := 1) (al := 1) (by rw [hT]; rfl) (by rw [hT]; rfl)
@@ -175,7 +175,7 @@ theorem pureVal_digitR {L : Linked} {u : Nat} {b bh : BlockId} {M : Mem} (hT : L
   have hrd := pureVal_globalElem (X := prCtx L u b) (m := M) (sz := 1) (sb := true) (el := tCC) (t := tHex)
     (pt := tPCC) (pt' := tPCC) (ty := tC) (cat := .rvalue) (f₁ := false) (f₂ := false) (f₃ := false) (f₄ := false) (rp := []) (rp₂ := [])
     (l := l[0]!) (l₁ := l[1]!) (l₂ := l[2]!) (l₃ := l[3]!) (l₄ := l[4]!)
-    hu find_hex hexG_type rfl rfl rfl hres hb (by rw [decayExtent_hex hT]; exact hok)
+    hu find_hex hexG_type rfl rfl rfl hres hb (by rw [decayExtent_hex hT]; exact ⟨hok.1, hok.2.1, Nat.zero_le _, hok.2.2.2⟩)
     (pureVal_idxR hT hv hi hi32 (l.drop 6)) (by omega) (by omega) rfl (access_tCC hT)
   have hcell := cellValAt_oneByte (s := true) hb hok.1 hok.2.1 (k := (v >>> i) &&& 15) (by omega) hvol (hc _ hd)
   have e : ((((v >>> i) &&& 15 : Nat) : Int) * (1 : Nat)).toNat = (v >>> i) &&& 15 := by omega

@@ -5055,7 +5055,7 @@ def timingOutcomes : IO Bool := do
           simp at this }
   let badAlign : VerifiedCC.Compile.Opt.Pass :=
     { name := "badAlign", prep := fun g => { unit := g }, needsSsa := false, levels := [.O1]
-      run := fun _ f => .changed { f with slots := f.slots ++ [{ id := 998, size := 4, align := 3, volatile := [], type := slotTy 4 }] }
+      run := fun _ f => .changed { f with slots := f.slots ++ [{ id := 998, size := 4, align := 3, type := slotTy 4 }] }
         fun e => by
           have := congrArg (fun f : VerifiedCC.IR.Cfg.Func => f.slots.length) e
           simp at this }

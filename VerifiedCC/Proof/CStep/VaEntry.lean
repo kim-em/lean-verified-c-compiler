@@ -27,7 +27,7 @@ open VerifiedCC.C VerifiedCC.C.Mem
 two areas allocated, of `osz` bytes for the overflow area, and the
 layout installed. -/
 def vaEntryMem (m : Mem) (osz : Nat) (lay : List VaSlot) : Mem :=
-  ((m.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit
+  ((m.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16 .untyped (.object true) .unit
     false).1.vaInstall m.next (m.next + 1) lay
 
 /-- **Installing a layout keeps the invariant and every block.** -/
@@ -97,10 +97,10 @@ theorem vaInstall_next (R O : BlockId) (lay : List VaSlot) : ∀ m : Mem, (m.vaI
 
 /-- A placement of a memory with a block allocated places the memory
 before it, which has no block at the new one's identifier. -/
-theorem consistent_alloc_back {m : Mem} {n al : Nat} {ty : DeclTy} {v : List (Nat × Nat)} {k : BlockKind}
+theorem consistent_alloc_back {m : Mem} {n al : Nat} {ty : DeclTy} {k : BlockKind}
     {o : Owner} {rl : Bool} {pl : BlockId → Nat} (hn : m.blocks m.next = none)
-    (hc : Consistent (m.alloc n al ty v k o rl).1 pl) : Consistent m pl := by
-  have hblk : ∀ b blk, m.blocks b = some blk → (m.alloc n al ty v k o rl).1.blocks b = some blk := by
+    (hc : Consistent (m.alloc n al ty k o rl).1 pl) : Consistent m pl := by
+  have hblk : ∀ b blk, m.blocks b = some blk → (m.alloc n al ty k o rl).1.blocks b = some blk := by
     intro b blk hb
     have hne : b ≠ m.next := fun h => by rw [h, hn] at hb; cases hb
     simp only [alloc_blocks, hne, ↓reduceIte]; exact hb
@@ -112,24 +112,24 @@ theorem consistent_alloc_back {m : Mem} {n al : Nat} {ty : DeclTy} {v : List (Na
 memory with both areas allocated is placed (`CallStep.internalVa`'s
 premise). -/
 theorem vaEntry_pres {m : Mem} {osz : Nat} {lay : List VaSlot} (hw : MInv m)
-    (hc : ∃ pl, Consistent ((m.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16
-      .untyped [] (.object true) .unit false).1 pl) : Pres m (vaEntryMem m osz lay) := by
+    (hc : ∃ pl, Consistent ((m.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16
+      .untyped (.object true) .unit false).1 pl) : Pres m (vaEntryMem m osz lay) := by
   obtain ⟨pl, hpl⟩ := hc
-  have hn₁ : (m.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.blocks (m.next + 1) = none := by
+  have hn₁ : (m.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.blocks (m.next + 1) = none := by
     simp only [alloc_blocks, Nat.succ_ne_self, ↓reduceIte]; exact hw.bounded _ (Nat.le_succ _)
-  have h₁ := alloc_pres (m := m) (n := vaRegSaveSize) (al := 16) (ty := .untyped) (v := []) (k := .object true)
+  have h₁ := alloc_pres (m := m) (n := vaRegSaveSize) (al := 16) (ty := .untyped) (k := .object true)
     (o := .unit) (rl := false) ⟨pl, consistent_alloc_back hn₁ hpl⟩
   exact (h₁.trans (alloc_pres ⟨pl, hpl⟩)).trans (vaInstall_pres _ _ _ _)
 
 /-- The register save area is a new live block of the units. -/
 theorem vaEntry_reg {m : Mem} {osz : Nat} {lay : List VaSlot} (hw : MInv m)
-    (hc : ∃ pl, Consistent ((m.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16
-      .untyped [] (.object true) .unit false).1 pl) :
+    (hc : ∃ pl, Consistent ((m.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16
+      .untyped (.object true) .unit false).1 pl) :
     ∃ blk, (vaEntryMem m osz lay).blocks m.next = some blk ∧ blk.alive = true ∧ blk.owner = .unit := by
   obtain ⟨pl, hpl⟩ := hc
-  have hn₁ : (m.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.blocks (m.next + 1) = none := by
+  have hn₁ : (m.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.blocks (m.next + 1) = none := by
     simp only [alloc_blocks, Nat.succ_ne_self, ↓reduceIte]; exact hw.bounded _ (Nat.le_succ _)
-  have h₁ := alloc_pres (m := m) (n := vaRegSaveSize) (al := 16) (ty := .untyped) (v := []) (k := .object true)
+  have h₁ := alloc_pres (m := m) (n := vaRegSaveSize) (al := 16) (ty := .untyped) (k := .object true)
     (o := .unit) (rl := false) ⟨pl, consistent_alloc_back hn₁ hpl⟩ hw
   have h₂ := alloc_pres ⟨pl, hpl⟩ h₁.1
   have h₃ := vaInstall_pres m.next (m.next + 1) lay _ h₂.1
@@ -137,13 +137,13 @@ theorem vaEntry_reg {m : Mem} {osz : Nat} {lay : List VaSlot} (hw : MInv m)
 
 /-- So is the overflow area. -/
 theorem vaEntry_ovf {m : Mem} {osz : Nat} {lay : List VaSlot} (hw : MInv m)
-    (hc : ∃ pl, Consistent ((m.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16
-      .untyped [] (.object true) .unit false).1 pl) :
+    (hc : ∃ pl, Consistent ((m.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16
+      .untyped (.object true) .unit false).1 pl) :
     ∃ blk, (vaEntryMem m osz lay).blocks (m.next + 1) = some blk ∧ blk.alive = true ∧ blk.owner = .unit := by
   obtain ⟨pl, hpl⟩ := hc
-  have hn₁ : (m.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.blocks (m.next + 1) = none := by
+  have hn₁ : (m.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.blocks (m.next + 1) = none := by
     simp only [alloc_blocks, Nat.succ_ne_self, ↓reduceIte]; exact hw.bounded _ (Nat.le_succ _)
-  have h₁ := alloc_pres (m := m) (n := vaRegSaveSize) (al := 16) (ty := .untyped) (v := []) (k := .object true)
+  have h₁ := alloc_pres (m := m) (n := vaRegSaveSize) (al := 16) (ty := .untyped) (k := .object true)
     (o := .unit) (rl := false) ⟨pl, consistent_alloc_back hn₁ hpl⟩ hw
   have h₂ := alloc_pres ⟨pl, hpl⟩ h₁.1
   have h₃ := vaInstall_pres m.next (m.next + 1) lay _ h₂.1
