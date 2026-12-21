@@ -131,7 +131,7 @@ theorem boBody_param : ∃ p₁, boBody.params.toList = [p₁] ∧ PtrParam Targ
 
 /-- The rvalue of the local `x` of type `t`. -/
 abbrev rdV (x : String) (t : QualType) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false) t .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false []) t .rvalue l₂
 
 /-- The local `x` of type `t`, an lvalue. -/
 abbrev lvV (x : String) (t : QualType) (l : SrcPos) : Expr := .mk (.var (.local x)) t .lvalue l
@@ -159,7 +159,7 @@ abbrev callBo (bT bP : QualType) (l : List SrcPos) : Expr :=
 
 /-- `(const struct rec *)b`. -/
 abbrev castB (l : List SrcPos) (f₁ f₂ : Bool) : Expr :=
-  .mk (.conv .pointerToPointer (rdV "b" tPcUC l[0]! l[1]!) f₁ f₂) tPcR .rvalue l[2]!
+  .mk (.conv .pointerToPointer (rdV "b" tPcUC l[0]! l[1]!) f₁ f₂ []) tPcR .rvalue l[2]!
 
 /-- An `unsigned` operation. -/
 abbrev opU (o : ArithOp) (a b : Expr) (l : SrcPos) : Expr := .mk (.arith o (.unsigned 32) a b false) tU .rvalue l
@@ -175,7 +175,7 @@ abbrev cU (v : Int) (l : SrcPos) : Expr := .mk (.intConst v) tU .rvalue l
 /-- `r->j`, member `j` of `*r`, read. -/
 abbrev rMem (j : Nat) (l : List SrcPos) : Expr :=
   .mk (.conv .lvalue (.mk (.member (.mk (.deref (rdV "r" tPcR l[0]! l[1]!) false) tcR .lvalue l[2]!) 10 j) tcU
-    .lvalue l[3]!) false false) tU .rvalue l[4]!
+    .lvalue l[3]!) false false []) tU .rvalue l[4]!
 
 /-- `(s << 7 | s >> 25) ^ (r->key * 31u + r->val)`. -/
 abbrev stepE (l lk lv : List SrcPos) : Expr :=
@@ -199,7 +199,7 @@ return of `s`. -/
 theorem ckBody_body : ∃ (l₀ l₁ : SrcPos) (lz lc li : List SrcPos) (bT bP : QualType) (lb lw lx lk lv : List SrcPos)
     (f₁ f₂ : Bool) (a c r₁ r₂ : SrcPos),
     ckBody.body = .block #["s", "i"] #[
-      .init "s" #[.store #[] (.mk (.conv .assign (cI 0 l₀) false false) tU .rvalue l₁)],
+      .init "s" #[.store #[] (.mk (.conv .assign (cI 0 l₀) false false []) tU .rvalue l₁)],
       .init "i" #[],
       .block #[] #[setI 0 lz, ckLoop lc li bT bP lb lw lx lk lv f₁ f₂ a c],
       .ret (some (rdV "s" tU r₁ r₂))] :=
@@ -219,7 +219,7 @@ theorem ckBody_incoming : ckBody.params.toList.map (·.incoming.ty.nonAtomic) = 
 
 /-- `recs[i]`: the frontend's `*(recs + i)`, `recs` decayed. -/
 abbrev elemR (l : List SrcPos) : Expr :=
-  .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (lvV "recs" tRecs l[0]!) false false) tPR .rvalue l[1]!)
+  .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (lvV "recs" tRecs l[0]!) false false []) tPR .rvalue l[1]!)
     (rdV "i" tI l[2]! l[3]!) 8 false) tPR .rvalue l[4]!) true) tR .lvalue l[5]!
 
 /-- `recs[i].j`, an lvalue. -/
@@ -229,11 +229,11 @@ abbrev elemM (j : Nat) (l : List SrcPos) : Expr := .mk (.member (elemR l) 10 j) 
 abbrev keyE (l : List SrcPos) : Expr :=
   opU .mul (cU 2654435769 l[0]!)
     (.mk (.conv .cast (.mk (.arith .add (.signed 32) (rdV "i" tI l[1]! l[2]!) (cI 1 l[3]!) false) tI .rvalue l[4]!)
-      true false) tU .rvalue l[5]!) l[6]!
+      true false []) tU .rvalue l[5]!) l[6]!
 
 /-- `0x85ebca6bu ^ (unsigned)i`. -/
 abbrev valE (l : List SrcPos) : Expr :=
-  opU .bitXor (cU 2246822507 l[0]!) (.mk (.conv .cast (rdV "i" tI l[1]! l[2]!) true false) tU .rvalue l[3]!) l[4]!
+  opU .bitXor (cU 2246822507 l[0]!) (.mk (.conv .cast (rdV "i" tI l[1]! l[2]!) true false []) tU .rvalue l[3]!) l[4]!
 
 /-- `recs[i].j = e;`. -/
 abbrev setM (j : Nat) (e : Expr) (l : List SrcPos) (c : SrcPos) : Stmt :=
@@ -250,15 +250,15 @@ abbrev fillLoop (lc li lk lke lv lve : List SrcPos) (c₁ c₂ : SrcPos) : Stmt 
 /-- `recs`, decayed and converted to `const struct rec *`: `checksum`'s
 first argument. -/
 abbrev recsArg (l : List SrcPos) : Expr :=
-  .mk (.conv .pointerToPointer (.mk (.conv .arrayDecay (lvV "recs" tRecs l[0]!) false false) tPR .rvalue l[1]!)
-    false false) tPcR .rvalue l[2]!
+  .mk (.conv .pointerToPointer (.mk (.conv .arrayDecay (lvV "recs" tRecs l[0]!) false false []) tPR .rvalue l[1]!)
+    false false []) tPcR .rvalue l[2]!
 
 /-- `checksum(recs, 6)`. -/
 abbrev callCk (cT cP : QualType) (l : List SrcPos) : Expr :=
   callNE (.global "checksum" none) cT l[3]! cP l[4]! #[recsArg l, cI 6 l[5]!] ckFty false tU .rvalue l[6]!
 
 /-- `0` converted to `unsigned` by assignment. -/
-abbrev zeroU (l₀ l₁ : SrcPos) : Expr := .mk (.conv .assign (cI 0 l₀) false false) tU .rvalue l₁
+abbrev zeroU (l₀ l₁ : SrcPos) : Expr := .mk (.conv .assign (cI 0 l₀) false false []) tU .rvalue l₁
 
 /-- `recs`'s initialisation steps, `= {0}`: a store of `0` into
 `recs[0].key`, zero steps for `recs[0].val` and `recs[1]` to `recs[5]`. -/

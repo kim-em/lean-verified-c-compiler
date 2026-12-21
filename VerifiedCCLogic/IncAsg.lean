@@ -200,9 +200,9 @@ theorem valsAgree_refl {X : Ctx} {m : Mem} (e : Ast.Expr) : ValsAgree X m m e :=
 
 theorem LoadsAvoid.agree {X : Ctx} {m' m : Mem} {bx : BlockId} {e : Ast.Expr} (h : LoadsAvoid X m bx e)
     (hag : ∀ e₀, Sub e₀ e → ValsAgree X m' m e₀) : LoadsAvoid X m' bx e := by
-  intro s cst fe ty cat loc hs p hp
+  intro s cst fe rp ty cat loc hs p hp
   rw [(hag s (Sub.trans (.kid .refl .conv) hs)).2.2] at hp
-  exact h s cst fe ty cat loc hs p hp
+  exact h s cst fe rp ty cat loc hs p hp
 
 theorem TAvoid.src {bx : BlockId} {e : Ast.Expr} : TAvoid bx (.src e) := fun _ h => by cases h
 

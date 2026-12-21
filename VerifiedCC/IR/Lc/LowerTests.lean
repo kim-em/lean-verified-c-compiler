@@ -495,7 +495,7 @@ def setConst (v : Int) : Ast.Expr → Ast.Expr
 /-- An "integer" conversion (here an assignment conversion) applied to
 the returned value, of the same type. -/
 def wrapAssign : Ast.Expr → Ast.Expr
-  | e@(.mk _ ty c l) => .mk (.conv .assign e false false) ty c l
+  | e@(.mk _ ty c l) => .mk (.conv .assign e false false []) ty c l
 
 -- Integer conversions convert integers only, not pointers.
 #guard typedAfter "int f(int x) { return x; }" (onBody (onRet wrapAssign)) = some true
@@ -510,7 +510,7 @@ def innerLocal : Ast.Stmt → Option String
 def retInner (p : Ast.Program) : Ast.Program :=
   onBody (fun s => match innerLocal s with
     | some x => onRet (fun
-        | .mk (.conv k (.mk (.var (.local _)) t c l) false false) ty c' l' => .mk (.conv k (.mk (.var (.local x)) t c l) false false) ty c' l'
+        | .mk (.conv k (.mk (.var (.local _)) t c l) false false _) ty c' l' => .mk (.conv k (.mk (.var (.local x)) t c l) false false []) ty c' l'
         | e => e) s
     | none => s) p
 
@@ -597,13 +597,13 @@ def pos0 : SrcPos := ⟨"t.c", 0, 0, 0⟩
 
 /-- The local pointer `p` (slot 0), read. -/
 def readP : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "p")) intPtrTy .lvalue pos0) false false) intPtrTy .rvalue pos0
+  .mk (.conv .lvalue (.mk (.var (.local "p")) intPtrTy .lvalue pos0) false false []) intPtrTy .rvalue pos0
 
 def ctxP : Lower.ECtx := { T := Target.x86_64_linux, P := default, slotOf := fun x => if x = "p" then some 0 else none }
 
 /-- The value of `nullToPointer` of an expression, as the lowering gives it. -/
 def nullOf (e : Ast.Expr) : Option String :=
-  match ((Lower.rvalue ctxP (.mk (.conv .nullToPointer e false false) intPtrTy .rvalue pos0)).run {}) with
+  match ((Lower.rvalue ctxP (.mk (.conv .nullToPointer e false false []) intPtrTy .rvalue pos0)).run {}) with
   | .ok (some ⟨.ptr, .null⟩, _) => some "null"
   | .ok (some ⟨.ptr, .temp x⟩, _) => some s!"temp {x.idx}"
   | _ => none
@@ -631,11 +631,11 @@ def ctxPv : Frontend.Typed.Ctx :=
   { P := default, vars := [{ name := "p", type := intPtrTy, align := 8, loc := pos0 }] }
 
 /-- `(void)p`. -/
-def voidP : Ast.Expr := .mk (.conv .toVoid readP false false) voidTy .rvalue pos0
+def voidP : Ast.Expr := .mk (.conv .toVoid readP false false []) voidTy .rvalue pos0
 
 def condV (a b : Ast.Expr) : Ast.Expr := .mk (.cond readP a b) voidTy .rvalue pos0
 def commaV (b : Ast.Expr) : Ast.Expr := .mk (.comma readP b) voidTy .rvalue pos0
-def nullP (e : Ast.Expr) : Ast.Expr := .mk (.conv .nullToPointer e false false) intPtrTy .rvalue pos0
+def nullP (e : Ast.Expr) : Ast.Expr := .mk (.conv .nullToPointer e false false []) intPtrTy .rvalue pos0
 
 def typed (e : Ast.Expr) : Bool := Frontend.Typed.expr ctxPv e
 
@@ -716,7 +716,7 @@ def ctxXY : Frontend.Typed.Ctx :=
 and `c₂` (back). -/
 def compoundXY (op : Ast.ArithOp) (c₁ c₂ : Ast.ConvKind) : Ast.Expr :=
   .mk (.compoundAssign op (.signed 32) (.mk (.var (.local "x")) intTy .lvalue pos0)
-    (.mk (.conv .lvalue (.mk (.var (.local "y")) intTy .lvalue pos0) false false) intTy .rvalue pos0) intTy c₁ c₂ false)
+    (.mk (.conv .lvalue (.mk (.var (.local "y")) intTy .lvalue pos0) false false []) intTy .rvalue pos0) intTy c₁ c₂ false)
     intTy .rvalue pos0
 
 def compoundTyped (op : Ast.ArithOp) (c₁ c₂ : Ast.ConvKind) : Bool :=
@@ -934,7 +934,7 @@ def ctxOvf : Frontend.Typed.Ctx :=
 
 /-- The value of the pointer `x` of type `t`. -/
 def readQ (x : String) (t : Ast.QualType) : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue pos0) false false) t .rvalue pos0
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue pos0) false false []) t .rvalue pos0
 
 -- The object of an overflow-checking builtin is of an unqualified
 -- integer type of the slice other than `_Bool`: `int *` is `Typed`, but
@@ -1440,7 +1440,7 @@ prototype of a static K&R definition lowers at its call type
 /-- The callee `g`, decayed, in `int g(void);`'s unit. -/
 def calleeG : Ast.Expr :=
   .mk (.conv .functionDecay (.mk (.var (.global "g")) (.mk (.function (.mk intTy [] false true)) {} none)
-    .lvalue pos0) false false) (.mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none) .rvalue pos0
+    .lvalue pos0) false false []) (.mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none) .rvalue pos0
 
 def ctxG : Frontend.Typed.Ctx := { P := { declsProg with functions := #[protoFn "g"] }, vars := [] }
 
@@ -1789,7 +1789,7 @@ comma is refused. -/
 theorem typed_flt_nodes :
     (Frontend.Typed.expr ctxPv (.mk (.comma readP oneD) dblTy .rvalue pos0) true = true ∧
       Frontend.Typed.expr ctxPv (.mk (.comma readP oneD) dblTy .rvalue pos0) = false) ∧
-    Frontend.Typed.expr ctxPv (.mk (.conv .toVoid oneD false false) voidTy .rvalue pos0) true = true := by
+    Frontend.Typed.expr ctxPv (.mk (.conv .toVoid oneD false false []) voidTy .rvalue pos0) true = true := by
   decide
 
 /-- `double f(void) { return 1.0; }`, alone in a unit. -/
