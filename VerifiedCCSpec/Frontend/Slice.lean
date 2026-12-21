@@ -3850,7 +3850,8 @@ def Expr.derefBase : Expr → Bool
 
 /-- The lvalue may share bytes with an object distinct from it: it is
 reached through a union member (`Expr.unionPath`) or a dereference
-(`Expr.derefBase`). A named object, or a member of one with no union on
+(`Expr.derefBase`, which an element of a named array also is,
+conservatively). A named object, or a member of one with no union on
 the way, does not. -/
 def Expr.mayOverlap (cs : Array Composite) (e : Expr) : Bool :=
   Expr.unionPath cs e || Expr.derefBase e
@@ -4293,10 +4294,15 @@ initialiser's value).
   representation access (`C.lvRepr`; *A byte member reached through a
   pointer*). Without a character access, such an expression conflates
   two members only where a pointer the environment hands over, or one
-  the program converts (6.7.2.1p16), designates a member other than the
+  the program converts, or obtains by reinterpreting or copying the
+  representation of a pointer to the union (6.7.2.1p16 and p15,
+  6.3.2.3p1, p5 and p6, 6.5.2.3p3), designates a member other than the
   one the expression names: the documented gaps *Pointers the
   environment hands over* and a member reached through a converted
-  pointer (#455), not kept out here.
+  pointer (#455), not kept out here. `_Bool` accesses, which `Touch.Same`
+  also treats as byte accesses, need no clause: the slice has no `_Bool`
+  member at any depth (`Slice.memberOk`), and a `_Bool` access through a
+  pointer into another type's member is undefined in C17 (6.5p7).
 * `[slice.call-order]`: a write other than at the root with another
   access unsequenced with it that may be to the same object
   (`mayMeet`), and a call (or a builtin) whose body may run between
@@ -4341,7 +4347,8 @@ initialiser's value).
   here. Two caveats, gaps this rule does not keep out, as they are not
   kept out without a call: where the semantics takes two distinct
   objects for one (`Touch.Same`, union members of the same size at the
-  same offset reached through pointers the environment hands over), a
+  same offset reached through pointers the environment hands over or,
+  beside a member the expression names, converted pointers, #455), a
   pair is undefined here only (docs/C-SEMANTICS.md, *Pointers the
   environment hands over*); and `__builtin_expect`'s erased call
   boundary (*`__builtin_expect`'s erased call boundary and dropped
@@ -4359,9 +4366,12 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
   -- The call-order counts only when the expression has a call (`track`).
   let f0 := Expr.facts cs addr false e (root := true)
   let f := if f0.call then Expr.facts cs addr true e (root := true) else f0
-  (if 2 ≤ f.unionSel.length && f.unionWrite || !f.unionSel.isEmpty && f.deref && f.riskyWrite && f.reprAcc then
+  (if 2 ≤ f.unionSel.length && f.unionWrite then
     reject "slice.union-unseq" e.loc
-      "an expression with a write, not at its root, through a union member or a pointer, and a union member access that may overlap it, the two possibly unsequenced: the semantics takes two members with the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a write, not at its root, through a union member, and an access to a distinct member of a union that may overlap it, the two possibly unsequenced: the semantics takes two members with the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)"
+  else if !f.unionSel.isEmpty && f.deref && f.riskyWrite && f.reprAcc then
+    reject "slice.union-unseq" e.loc
+      "an expression with a union member access, a write, not at its root, through a union member or a pointer, and a character access through a union member or a pointer that may be to the bytes of another member, the two possibly unsequenced: the semantics may take it for an access to that member's representation, where C17 has distinct objects (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.builtin && f.rmw.any (fun | some x => addr.contains x | none => true) then
     reject "slice.builtin-rmw" e.loc

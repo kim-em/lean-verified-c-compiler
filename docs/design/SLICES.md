@@ -362,9 +362,10 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   conditional's arms, `*(flag ? &g.c : &g.c)`) (`slice.union-addr`; under pointer arithmetic,
   only an array's elements are exempt, also through `&*`, so
   `*(&g.c + (1 - 1))` is refused), and, in a full expression with a
-  write not at its root, two union member accesses with the write
-  through a union member, or a union member access and a dereference
-  with the write through either (`slice.union-unseq`);
+  write not at its root, union member accesses selecting two distinct
+  members with the write through a union member, or a union member
+  access, a dereference and a character access through a union member
+  or a dereference with the write through either (`slice.union-unseq`);
 * `sizeof`, `_Alignof` and `offsetof` (the frontend folds them);
 * initialisers: the frontend's store and zero steps at any path of
   elements and members (`C.subobject`, recursive, `Typed.fits`), and

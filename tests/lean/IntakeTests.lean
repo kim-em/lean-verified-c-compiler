@@ -2290,11 +2290,17 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "struct A { long x; }; struct B { long long y; }; static union U { struct A a; struct B b; } u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)&p->x; return (*(long *)n = 1) + (q->y = 2); }" == some []
 #guard ids? "union U { int i; unsigned u; } g; int f(void) { return ((union U *)(unsigned long)&g)->i + (g.u = 1); }" == some ["slice.union-unseq"]
 -- A member reached through a converted pointer to the union (6.7.2.1p16)
--- beside a store to another member, with no character access: the
--- recorded gap (#455; docs/C-SEMANTICS.md, *Union members of the same
--- size at the same offset*), inline and through a variable.
-#guard ids? "union U { int i; unsigned u; } g; int f(void) { return *(int *)(unsigned long)&g + (g.u = 1); }" == some []
-#guard ids? "union U { int i; unsigned u; } g; int f(void) { int *p = (int *)&g; return *p + (g.u = 1); }" == some []
+-- beside a store to another member of a type 6.5p7 does not let it
+-- alias, with no character access: the recorded gap (#455;
+-- docs/C-SEMANTICS.md, *Union members of the same size at the same
+-- offset*), inline (through an integer, 6.3.2.3p5 and p6) and through a
+-- variable.
+#guard ids? "union U { long l; long long ll; } g; long f(void) { return *(long *)(unsigned long)&g + (g.ll = 1); }" == some []
+#guard ids? "union U { long l; long long ll; } g; long f(void) { long *p = (long *)&g; return *p + (g.ll = 1); }" == some []
+-- The same pointer obtained by reinterpreting the representation of a
+-- pointer to the union through another union's member (6.5.2.3p3): the
+-- same gap (#455, ruling on #1086 round 1).
+#guard ids? "union U { long l; long long ll; } g; union P { union U *pu; long *pl; } x; long f(void) { x.pu = &g; long *p = x.pl; return *p + (g.ll = 1); }" == some []
 #guard ids? "struct S { int a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some []
 #guard ids? "struct S { unsigned char a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some ["slice.pun"]
 -- docs/C-SEMANTICS.md `c17-144` (ledger 104 a): a read wider than a byte

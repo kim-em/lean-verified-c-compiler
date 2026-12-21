@@ -673,9 +673,13 @@ d72_msgs = [
     ("slice.union-addr", "the address of a member of a union, or of a subobject of one: the semantics cannot tell "
      "an access through it from one to the representation of the union's other members, where C17 has distinct "
      "objects (docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
-    ("slice.union-unseq", "an expression with a write, not at its root, through a union member or a pointer, and a "
-     "union member access that may overlap it, the two possibly unsequenced: the semantics takes two members with "
-     "the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
+    ("slice.union-unseq", "an expression with a write, not at its root, through a union member, and an access to a "
+     "distinct member of a union that may overlap it, the two possibly unsequenced: the semantics takes two members "
+     "with the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
+    ("slice.union-unseq", "an expression with a union member access, a write, not at its root, through a union "
+     "member or a pointer, and a character access through a union member or a pointer that may be to the bytes of "
+     "another member, the two possibly unsequenced: the semantics may take it for an access to that member's "
+     "representation, where C17 has distinct objects (docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
     ("slice.builtin-rmw", "an expression with both __builtin_memcpy or an overflow builtin and a '++', '--' or "
      "compound assignment inside it: the semantics lets the builtin run between the read and the store of the "
      "read-modify-write, an outcome C17 excludes (docs/C-SEMANTICS.md, decision 72)", "d72-sequencing"),
