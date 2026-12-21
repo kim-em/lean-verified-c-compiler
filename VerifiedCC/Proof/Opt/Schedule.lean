@@ -39,10 +39,15 @@ every fact of emission's that holds of each reference of the input
 theorem run_refs (o : Opts) {g : Cfg.Unit} {k : RefKey} (h : Refs (Opt.run o g).1 k) : Refs g k := by
   rw [run_eq_runOn] at h; exact runOn_refs schedule schedule_correct o h
 
+/-- **`Opt.run_ssaInt`**: the schedule keeps SSA of the non-floating
+temporaries. -/
+theorem run_ssaInt (o : Opts) {g : Cfg.Unit} (hp : Pre g) (h : Cfg.SsaInt g) : Cfg.SsaInt (Opt.run o g).1 := by
+  rw [run_eq_runOn]; exact runOn_ssaInt schedule schedule_correct o hp h
+
 /-- **`Opt.run_refines`**: the schedule, each unit at its own level
 (`Opt.run`), refines its input. -/
 theorem run_refines (us : List (Opts × Cfg.Unit)) (E : C.EnvSpec) (m₀ : C.Mem)
-    (hpre : ∀ p ∈ us, Pre p.2) (hst : Start (us.map (·.2)) m₀) :
+    (hpre : ∀ p ∈ us, Pre p.2) (hssa : ∀ p ∈ us, Cfg.SsaInt p.2) (hst : Start (us.map (·.2)) m₀) :
     (∀ p ∈ us, Pre (Opt.run p.1 p.2).1) ∧
       Sem.Refines (Cfg.lts (us.map fun p => (Opt.run p.1 p.2).1) E) (.wait [] m₀, [])
         (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, []) ∧
@@ -50,6 +55,6 @@ theorem run_refines (us : List (Opts × Cfg.Unit)) (E : C.EnvSpec) (m₀ : C.Mem
         Opt.Refines (ModelOnly (us.map (·.2))) (Cfg.lts (us.map fun p => (Opt.run p.1 p.2).1) E) (.wait [] m₀, [])
           (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, [])) := by
   simp only [run_eq_runOn]
-  exact runOn_refines schedule schedule_correct us E m₀ hpre hst
+  exact runOn_refines schedule schedule_correct us E m₀ hpre hssa hst
 
 end VerifiedCC.Proof.Opt

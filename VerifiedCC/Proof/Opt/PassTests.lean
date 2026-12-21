@@ -20,7 +20,11 @@ tests are `Proof/Opt/FoldTests.lean`).
   that order; `passesAt` keeps the passes of a level, in order.
 * Both test passes meet the contract (`refusing_correct`,
   `idle_correct`): a pass that keeps its input does, so the contract is
-  satisfiable as stated.
+  satisfiable as stated; so does `seesSsa`, which keeps its input and
+  sets `needsSsa` (M2), and the schedule's guarantee holds of it, on
+  units in SSA of their non-floating temporaries (`Cfg.SsaInt`); a
+  transformed unit in `Pass.Some` carries that premise only for such a
+  pass.
 * At `O0` the middle end is `middle`, and a unit carries no counts; at
   every other level it carries one row, constant folding's, counting
   each function once.
@@ -45,6 +49,14 @@ def idle : Pass where
   run _ _ := .noChange
   needsSsa := false
   levels := [.O2]
+
+/-- Finds nothing to do, and needs SSA of the non-floating temporaries. -/
+def seesSsa : Pass where
+  name := "seesSsa"
+  prep g := { unit := g }
+  run _ _ := .noChange
+  needsSsa := true
+  levels := [.O1]
 
 /-- A unit of three functions, through the middle end. -/
 def unit3 : Cfg.Unit :=
@@ -269,28 +281,40 @@ theorem some_of_keeps {P : Pass} (h : ∀ g f, P.func g f = f) {gs gs' : List Cf
   induction hs with
   | nil => rfl
   | keep _ ih => rw [ih]
-  | apply _ ih => rw [ih, unit_of_keeps h]
+  | apply _ _ ih => rw [ih, unit_of_keeps h]
 
 /-- **A pass that keeps its input meets the contract.** -/
-theorem correct_of_keeps {P : Pass} (h : ∀ g f, P.func g f = f) (hs : P.needsSsa = false) : P.Correct where
+theorem correct_of_keeps {P : Pass} (h : ∀ g f, P.func g f = f) : P.Correct where
   header g f := by rw [h]
   pre g hg := by rw [unit_of_keeps h]; exact hg
   refs g k hk := by rw [unit_of_keeps h] at hk; exact hk
   imports g k hk := by rw [unit_of_keeps h]; exact hk
-  noSsa := hs
+  keepsSsa g _ hg := by rw [unit_of_keeps h]; exact hg
   correct gs gs' E m₀ _ _ hsome := by
     rw [some_of_keeps h hsome]
     exact Opt.Refines.refl _ _ _
 
-theorem refusing_correct : refusing.Correct := correct_of_keeps (fun _ _ => rfl) rfl
-theorem idle_correct : idle.Correct := correct_of_keeps (fun _ _ => rfl) rfl
+theorem refusing_correct : refusing.Correct := correct_of_keeps (fun _ _ => rfl)
+theorem idle_correct : idle.Correct := correct_of_keeps (fun _ _ => rfl)
+theorem seesSsa_correct : seesSsa.Correct := correct_of_keeps (fun _ _ => rfl)
+
+/-- `seesSsa` transforms a unit in `Pass.Some` given `Cfg.SsaInt` of
+it; `refusing`, which does not need it, without. -/
+example {g : Cfg.Unit} {gs gs' : List Cfg.Unit} (h : seesSsa.Some gs gs') (hs : Cfg.SsaInt g) :
+    seesSsa.Some (g :: gs) (seesSsa.unit g :: gs') :=
+  .apply h fun _ => hs
+
+example {g : Cfg.Unit} {gs gs' : List Cfg.Unit} (h : refusing.Some gs gs') :
+    refusing.Some (g :: gs) (refusing.unit g :: gs') :=
+  .apply h fun hn => nomatch hn
 
 /-- The schedule's guarantee holds of the test passes. -/
 example (us : List (Opts × Cfg.Unit)) (E : C.EnvSpec) (m₀ : C.Mem)
-    (hpre : ∀ p ∈ us, Pre p.2) (hst : Start (us.map (·.2)) m₀) :
-    Sem.Refines (Cfg.lts (us.map fun p => runOn [refusing, idle] p.1 p.2) E) (.wait [] m₀, [])
+    (hpre : ∀ p ∈ us, Pre p.2) (hssa : ∀ p ∈ us, Cfg.SsaInt p.2) (hst : Start (us.map (·.2)) m₀) :
+    Sem.Refines (Cfg.lts (us.map fun p => runOn [refusing, seesSsa, idle] p.1 p.2) E) (.wait [] m₀, [])
       (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, []) :=
-  (runOn_refines [refusing, idle] (by simp [refusing_correct, idle_correct]) us E m₀ hpre hst).2.1
+  (runOn_refines [refusing, seesSsa, idle] (by simp [refusing_correct, seesSsa_correct, idle_correct]) us E m₀
+    hpre hssa hst).2.1
 
 /-- At `O0` the middle end is `middle`. -/
 example (o : Opts) (lc : Lc.Unit) (h : o.optLevel = .O0) : middleAt o lc = middle lc := by

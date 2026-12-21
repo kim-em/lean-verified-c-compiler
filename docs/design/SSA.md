@@ -713,6 +713,12 @@ f)` for one `Cfg.FuncOk` function with distinct block parameters, and
 `func_ok` (`Proof/Ssa/Preserve.lean`), and distinct block parameters
 are `rwBlock_params_nodup`.
 
+Without `FloatSsa`, the same proof gives SSA of the non-floating
+temporaries (`Cfg.SsaInt`, M2): `func_ssaInt` and `construct_ssaInt`,
+whose dominance clause is `dom_nf` (the non-floating case `dom_func`
+also uses). This is the form the middle end's passes take
+(docs/design/OPT.md, section 2.3).
+
 * **The certificate's new conditions.** `CertOk` (the invariant of the
   construction, `Proof/Ssa/Construct.lean`) gains three fields, with
   the statement of `cert_consistent` unchanged: every non-floating

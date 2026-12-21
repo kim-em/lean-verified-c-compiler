@@ -117,6 +117,7 @@ import VerifiedCC.Proof.Opt.TEq
 import VerifiedCC.Proof.Opt.Plan
 import VerifiedCC.Proof.Opt.Pass
 import VerifiedCC.Proof.Opt.ExprMap
+import VerifiedCC.Proof.Opt.MapSsa
 import VerifiedCC.Proof.Opt.Fold
 import VerifiedCC.Proof.Opt.Schedule
 import VerifiedCC.Proof.Opt.Slots
@@ -324,6 +325,8 @@ import VerifiedCC.Proof.Ssa.Correct
 import VerifiedCC.Proof.Ssa.Preserve
 import VerifiedCC.Proof.Ssa.Fresh
 import VerifiedCC.Proof.Ssa.Form
+import VerifiedCC.Proof.Ssa.Value
+import VerifiedCC.Proof.Ssa.ValueTests
 import VerifiedCC.IR.Cfg.LtsTests
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.SymsUnique

@@ -395,10 +395,13 @@ exact forms:
   linker restriction of LINKING.md, not this path).
   `foreignCallB` decides the `call` kind (`foreignCallB_iff`). A witness of the plan (`Opt.Witness`) names the
   key it witnesses and its site;
-* `noSsa : P.needsSsa = false`: `Cfg.SsaInt` is M2's, and until M2 adds
-  it to `Some`, no pass may set `needsSsa`;
+* `keepsSsa : ∀ g, Pre g → Cfg.SsaInt g → Cfg.SsaInt (P.unit g)`, since
+  M2 (it replaced `noSsa : P.needsSsa = false`): every pass keeps SSA of
+  the non-floating temporaries, including one that does not set
+  `needsSsa`;
 * `correct`, for every link's units `gs` with `Pre` of each, `Start gs m₀`
-  and `Some gs gs'` (an inductive with `keep` and `apply` for each unit),
+  and `Some gs gs'` (an inductive with `keep` and `apply` for each unit;
+  `apply` takes `P.needsSsa = true → Cfg.SsaInt g` of the unit, since M2),
   with the conclusion
   `Opt.Refines (ModelOnly gs) (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])`
   (`ModelOnly gs`, the classification below, since PR 1b-ii-b).
@@ -1073,6 +1076,38 @@ definitions and dominance at each reachable use (within a block,
 definition before use) likewise, where its input has them; M2's PR states those facts and their exact
 hypotheses.
 
+*As implemented (M2, #1024).* `Cfg.SsaInt g` (`IR/Cfg/Ssa.lean`) is, for
+each function, `Cfg.Ssa`'s conditions with the one-definition and
+dominance clauses restricted to the temporaries with `x.1.isFlt =
+false`. SSA construction gives it from `Cfg.Ok` and distinct block
+parameters, with no `FloatSsa` premise (`Proof.Ssa.construct_ssaInt`),
+so the middle end's output has it (`Proof.Opt.ssaInt_middle`, from
+`Lc.Ok`). `runOn_refines` and `Opt.run_refines` take it of every input
+unit, and `runOn_ssaInt` carries it through the passes a unit runs
+(each pass's `keepsSsa`, given `Pre`), which discharges `Some`'s premise
+at each pass; `Main/Compose.lean` supplies it (`ssaInt_passInputs`).
+Constant folding keeps it: a rewrite of a function's expressions
+(`mapFunc k`) keeps its labels, block parameters, destinations and edge
+targets, so its definition sites, paths and dominance, and a rewriter
+that reads no temporary its input did not (`VarsSub`, `exprVars_foldE`)
+adds no use (`Proof/Opt/MapSsa.lean`, `ssaIntF_map`).
+
+The SSA value lemma (`Proof.Ssa.ssa_value`, `Proof/Ssa/Value.lean`):
+for units all in `Cfg.SsaInt`, in every state reachable from
+`(.wait [] m₀, [])` that runs an activation `a`, the activation is at
+the point before position `i` of a reachable block `l` of `a.fn`, its
+remaining instructions and terminator those of that block, and every
+equation `Eqn a.fn x e l' j` (the instruction at position `j` of block
+`l'` is `set x e`, `x` non-floating, every temporary of `e`
+non-floating, and no `.slot` in `e`, `noSlot`) whose definition
+strictly precedes the point (`Scope`: `l' = l ∧ j < i`, or `l' ≠ l` and
+`l'` dominates `l`) holds there:
+`e.eval (a.ctx gs) a.temps = some (a.temps ⟨t, x⟩)`. A slot address is
+excluded because `Step.dynAlloc` changes a dynamic slot's instance
+within an activation; floating temporaries because construction does
+not rename them. The proof is an invariant of the reachable states
+(`ValInv`), which also holds at every suspended caller, at its call.
+
 ### 2.4 Totality
 
 Every pass terminates, and a refused candidate returns the input (F6);
@@ -1489,10 +1524,10 @@ M9's header and slot-reference generalisation (F7, section 2.1).
 * **B3**: one target step against two source steps; no substitution
   into edge arguments; before B2 it is emitted with the present `cmov`
   sequence.
-* **M2**: the SSA value lemma's exact hypotheses (non-floating
-  destination and operands, no `.slot`, strictly after the definition),
-  and `SsaInt` preserved by every pass once M2 lands, including passes
-  that never consume it.
+* **M2** (done, #1024; section 2.3, *As implemented*): the SSA value
+  lemma's exact hypotheses (non-floating destination and operands, no
+  `.slot`, strictly after the definition), and `SsaInt` preserved by
+  every pass (`keepsSsa`), including passes that never consume it.
 * **M3**: writable slots only; parameter slots loaded once in a
   predecessor-free prologue; effect-free promoted loads; write-backs at
   calls and frees reproducing the source's bytes; the temporary related
