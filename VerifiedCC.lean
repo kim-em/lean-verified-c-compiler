@@ -416,6 +416,7 @@ import VerifiedCC.Proof.Lower.InvStep
 import VerifiedCC.Proof.Lower.TInvStep
 import VerifiedCC.Proof.Lower.LowRTy
 import VerifiedCC.Proof.Lower.VolTyped
+import VerifiedCC.Proof.Lower.VolSim
 import VerifiedCC.Proof.Lower.RetTy
 import VerifiedCC.Proof.Lower.ExprMatch
 import VerifiedCC.Proof.Lower.Assemble
