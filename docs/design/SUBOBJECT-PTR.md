@@ -2698,6 +2698,30 @@ with the same functions from the same pointer.
 S2a's constructor equalities need no later strengthening (section 8.1:
 S2a lands the policy machinery the constructors read).
 
+**The obligations, by changed rule** *(consolidation at the round-31
+checkpoint; no new scope)*. Every rule S2a-S4 change has its bridge
+obligation here; the paragraphs above and sections 3.6, 6 and 8.2 give
+the detail. "Equal" is the per-instruction simulation above (equal
+result, location and `PtrSub`, equal memory updates, `Undef` where C's
+`RedUB` applies); "`SilentBad`" is a listed asymmetry.
+
+| Rule (PR) | IR instruction or route | Obligation |
+|---|---|---|
+| roots, VLA allocation (S2a) | `root`, `Inst.dynAlloc` | equal; `Block.ty` equal for `MemEq` |
+| member, bit-field designator, complex part (S2a; bounds S2b) | `ptrAdd` with `Narrow` | equal; bit-field and complex part on constructed IR |
+| decay (S2a; cases S2b; commit S2c) | `Narrow`'s decay | metadata and commit equal; probe and structural fit `SilentBad` |
+| plain arithmetic (S2b bound) | `ptrAdd .plain` | equal, the commit by displacement included; initialiser offsets and zero-fill loops over whole addresses keep today's check |
+| conversions (S2a) | `ptrConv` with `ConvSub` | equal, alignment policy included; `.addr` operands as today |
+| typed decode, reload, `fnWhole` (S2a) | `load`, `vload`, `aload`, `armw` with the pointee payload | equal, by the shared dispatch; `va_arg`, CAS, `memberVal`, asm with their lowering PRs (section 8.2) |
+| K&R entry conversion (S2a) | the binder, `oldStyle` | equal stored parameter, direct and indirect |
+| environment, contract and asm boundary (S2a) | external call, its result and its memory writes | the contract inputs are erased equally (`envView`, `Val.erase`); values the environment delivers are `PtrSub.whole` on both sides |
+| static typed initialisers, `Ctx.static` (S2b) | none: typed initialisers are not lowered | none; the relocations are unchanged (R5) |
+| access bounds N2, N3 (S2b) | loads, stores, copies, eventful paths | equal decision |
+| newly accepted decays (D6, S2c's acceptance change, the outer-length entry of section 4.3) | `Narrow`'s decay, which already succeeds | the decay's `SilentBad` uses in the lowering proofs are audited, and the successful simulation is proved for these runs |
+| unsequenced checks (S3) | none (no `Touch`) | `SilentBad` for N10, N12; the audit above for D1-D3, D5, D7 |
+| qualifier checks N7, N8 (S4) | loads, stores, copies, atomics, with the selector and origin tag | equal decision for case 1's added refusals; 3d's recovery `SilentBad` |
+| intake-refused routes | section 8.2 | its three pins |
+
 **The bridge (`Cfg` blocks → flat).** `sub` is erased in the target:
 - `PtrTgt ta m (.blk b off s) t` does not mention `s`, and `ByteRel
   (.frag p j)` goes through `PtrTgt`, so `MemInv` is unchanged in
