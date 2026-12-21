@@ -179,6 +179,7 @@ import VerifiedCC.IR.Lc.SemTestsEnvMem
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.CopyFacts
+import VerifiedCC.Frontend.IdentityCastFacts
 import VerifiedCC.Frontend.IntKindFacts
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCC.Proof.Lower.Expr
@@ -431,6 +432,7 @@ import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Proof.Progress.Stmt
 import VerifiedCC.Proof.CStep.Alloc
 import VerifiedCC.Proof.CStep.Size
+import VerifiedCC.Proof.CStep.Sub
 import VerifiedCC.Proof.Progress.Frames
 import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Progress.Step
@@ -489,6 +491,7 @@ import VerifiedCC.C.SemTestsConvAlign
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitFoot
 import VerifiedCC.C.SemTestsBitfields
+import VerifiedCC.C.SemTestsTyped
 import VerifiedCC.C.SemTestsVla
 import VerifiedCC.C.SemTestsVlaFrontend
 import VerifiedCC.C.SemTestsEnumAbi
