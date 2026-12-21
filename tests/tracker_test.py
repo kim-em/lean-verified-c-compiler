@@ -2505,8 +2505,12 @@ try:
           gen.statement_span(nb_src_, "S", "x") == (1, 2, 1) and gen.statement_span(nb2_src_, "S", "x") == (1, 2, 1)
           and amb_ok_)
     thf_ = {"fib": dict(bench=["fib"], src="f.c", src_sha="a" * 64, defs=["-DN=1"])}
-    okp_ = dict(name="fib", bench=["fib"], units=["f.c"], unit_sha256=["a" * 64], defs=["-DN=1"])
-    check("theorem_of: a result built from the row's workloads, recorded source, source digest and defines has its theorem; another program named alike, another source or digest, other defines, or none recorded, has none",
+    okp_ = dict(name="fib", bench=["fib"], units=["f.c"], unit_sha256=["a" * 64], defs=["-DN=1"],
+                build=dict(sources=[dict(repo="f.c", unit="f.c")], incs=[], defs=["-DN=1"], flags_str=False, libs=[],
+                           gen=[], driver=[], driver_calls=None))
+    check("theorem_of: a result built from the row's workloads, recorded source, source digest and defines, by the"
+          " plain recipe, has its theorem; another program named alike, another source or digest, other defines,"
+          " none recorded, no recorded build, or one with an include directory or FLAGS_STR, has none",
           gen.theorem_of(thf_, okp_) is not None
           and gen.theorem_of(thf_, dict(okp_, bench=[])) is None
           and gen.theorem_of(thf_, dict(okp_, units=["g.c"])) is None
@@ -2514,7 +2518,10 @@ try:
           and gen.theorem_of(thf_, dict(okp_, units=["./f.c"])) is not None
           and gen.theorem_of(thf_, dict(okp_, unit_sha256=["b" * 64])) is None
           and gen.theorem_of(thf_, dict(okp_, defs=["-DN=2"])) is None
-          and gen.theorem_of(thf_, {k: v for k, v in okp_.items() if k != "defs"}) is None)
+          and gen.theorem_of(thf_, {k: v for k, v in okp_.items() if k != "defs"}) is None
+          and gen.theorem_of(thf_, {k: v for k, v in okp_.items() if k != "build"}) is None
+          and gen.theorem_of(thf_, dict(okp_, build=dict(okp_["build"], incs=[{"repo": "i"}]))) is None
+          and gen.theorem_of(thf_, dict(okp_, build=dict(okp_["build"], flags_str=True))) is None)
     # Every registered row attaches to its program's result as collect.py
     # records it (its real recipe, sources and digests, and the committed
     # module's metadata), not only the representative rows below.

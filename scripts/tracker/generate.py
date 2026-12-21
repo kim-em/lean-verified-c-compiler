@@ -2020,9 +2020,13 @@ def theorem_of(thms, p):
     units = p.get("units")
     # A row whose program is no workload (theorem-ast.py's repository-source
     # classic) matches a result built from this repository's files with no
-    # workload; a workload row only a result of its workloads.
+    # workload; a workload row only a result of its workloads. Either way
+    # the result's recorded build is the plain one-unit recipe (repo_recipe:
+    # no include directories, FLAGS_STR, libraries, generation step or
+    # driver), so a result of an older workload definition with, say, an
+    # extra -I has none.
     b = p.get("build")
-    built = t is not None and ((t.get("bench") and p.get("bench") == t["bench"])
+    built = t is not None and ((t.get("bench") and p.get("bench") == t["bench"] and repo_recipe(b, t))
                                or (not t.get("bench") and p.get("bench") == [] and p.get("record") == "repo"
                                    and p.get("kind") == "classic" and repo_recipe(b, t)))
     ok = (built and t.get("src")
