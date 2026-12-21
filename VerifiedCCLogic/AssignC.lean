@@ -91,7 +91,7 @@ theorem AsgCnd.red_val (h : AsgCnd X m lhs rhs b n s al v) {ty : QualType} {kl k
   obtain ⟨rfl, rfl⟩ := hacc
   obtain ⟨b'', hb'', hkl⟩ := hl.var_done (by simp [RExpr.done])
   rw [hb] at hb''; cases hb''; cases hkl
-  obtain ⟨x, f₂, hx, hf, hkr⟩ := hr.done_val (by simp [RExpr.done])
+  obtain ⟨x, f₂, hx, hf, hkr⟩ := hr.done_val (by simp [RExpr.done]) (by simp [hv])
   cases hkr
   rw [hv] at hx; cases hx
   obtain ⟨rfl, rfl, rfl⟩ := store_cell_inv hcell hst
@@ -147,7 +147,7 @@ theorem AsgCnd.red_exists (h : AsgCnd X m lhs rhs b n s al v) {ty : QualType} {k
   obtain ⟨ik, htk, hkb, htv⟩ := intTy_ty hit
   obtain ⟨b', hb', rfl⟩ := hl.var_done hdl
   rw [hb] at hb'; cases hb'
-  obtain ⟨x, f₂, hx, hf, rfl⟩ := hr.done_val hdr
+  obtain ⟨x, f₂, hx, hf, rfl⟩ := hr.done_val hdr (by simp [h.val])
   exact ⟨_, _, .assign (by simpa [Ast.Expr.ty] using htv) (by simpa [Ast.Expr.ty] using ha)
     (noConflict_reads (by simp [reads_nil, hf])) (store_cell hc x) (not_writeClash_reads (by simpa using hf) _)⟩
 

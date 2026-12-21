@@ -159,3 +159,21 @@ file = "TrackerTheorems/Crc32/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "The CRC-32 of 123456789 is cbf43926"
 proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "endian"
+namespace = "TrackerTheorems.Endian"
+ast = "TrackerTheorems/Endian/Program.lean"
+file = "TrackerTheorems/Endian/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "x86-64 stores 0x0102030405060708 low byte first"
+proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "bytes"
+namespace = "TrackerTheorems.Bytes"
+ast = "TrackerTheorems/Bytes/Program.lean"
+file = "TrackerTheorems/Bytes/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "FNV-1a of eight zero bytes is 9be17165"
+proofs = ["c_spec", "machine_spec"]

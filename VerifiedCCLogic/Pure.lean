@@ -38,10 +38,11 @@ by.
   `ptrCellAt`, `readPtr`) or of an object or `void` pointer member
   (`ptrCellAt` at the member's location; there is no pointer-valued read
   of `*p` or of a function pointer member), the
-  decay of a named array of fixed length (`decayPtr`), pointer
+  decay of a named array of fixed length, or of a member array at
+  offset 0 of a named variable (`decayPtr`), pointer
   arithmetic within its block, one past the end included (`addPtr`),
-  `&e` when `locVal` computes `e`'s designator (not `&s.a[0]`, whose
-  subscript needs the decay of a member array), and a conversion between object pointer types, to and
+  `&e` when `locVal` computes `e`'s designator (not `&s.a[0]` for a
+  member array at a nonzero offset), and a conversion between object pointer types, to and
   from `void *` included (C17 6.3.2.3p1), that the frontend elaborates
   as `.conv .pointerToPointer` (`castPtr`, in its supported subset); an
   identity cast, such as `(unsigned *)p` for `unsigned *p`, which the
@@ -199,22 +200,6 @@ def DecayOK (blk : Block) (n al : Nat) : Prop :=
 
 instance (blk : Block) (n al : Nat) : Decidable (DecayOK blk n al) := by unfold DecayOK; infer_instance
 
-/-- **The pointer an array variable decays to** (`Red.arrayDecay`): the
-start of the variable's block, if the decay's check (`decayExtent`)
-accepts it. Only a named array variable (`.var`), not a member array
-such as `s.a` in `&s.a[0]` (C17 6.3.2.1p3 decays it too), and only an
-array of a size known at compile time (`runtimeArray`): the extent of a
-variable length array is read from memory. (Sketch; the definition is normative.) -/
-def decayPtr (X : Ctx) (m : Mem) : Ast.Expr → Option Ptr
-  | .mk (.var r) t .lvalue l =>
-    if runtimeArray t.ty then none else
-    match refBlock X r, decayExtent X.L X.act m (.mk (.var r) t .lvalue l) with
-    | some b, (n, al) => match m.blocks b with
-      | some blk => if DecayOK blk n al then some (.blk b 0) else none
-      | none => none
-    | none, _ => none
-  | _ => none
-
 /-- **Pointer arithmetic within an object** (`Mem.PtrAdd`): the pointer
 `k` bytes on from offset `off` of block `b`, within the object or one
 past its end. -/
@@ -276,6 +261,32 @@ def memberPtr (X : Ctx) (m : Mem) (c : CompositeId) (i : Nat) : Ptr → Option P
     | some mb, some sz =>
       if mb.offset ≤ sz ∧ (addPtr m (.blk b off) sz).isSome then some (.blk b (off + mb.offset)) else none
     | _, _ => none
+  | _ => none
+
+/-- **The pointer an array variable decays to** (`Red.arrayDecay`): the
+start of the variable's block, if the decay's check (`decayExtent`)
+accepts it: a named array variable (`.var`), or a member array at
+offset 0 of a named variable, such as `w.b` for a union `w` (C17
+6.3.2.1p3), the start of the variable's block; not a member array at
+another offset or of another designator; and only an
+array of a size known at compile time (`runtimeArray`): the extent of a
+variable length array is read from memory. (Sketch; the definition is normative.) -/
+def decayPtr (X : Ctx) (m : Mem) : Ast.Expr → Option Ptr
+  | .mk (.var r) t .lvalue l =>
+    if runtimeArray t.ty then none else
+    match refBlock X r, decayExtent X.L X.act m (.mk (.var r) t .lvalue l) with
+    | some b, (n, al) => match m.blocks b with
+      | some blk => if DecayOK blk n al then some (.blk b 0) else none
+      | none => none
+    | none, _ => none
+  | .mk (.member (.mk (.var r) tv .lvalue lv) c i) t .lvalue l =>
+    if runtimeArray t.ty then none else
+    match refBlock X r, decayExtent X.L X.act m (.mk (.member (.mk (.var r) tv .lvalue lv) c i) t .lvalue l) with
+    | some b, (n, al) => match m.blocks b with
+      | some blk =>
+        if memberPtr X m c i (.blk b 0) = some (.blk b 0) ∧ DecayOK blk n al then some (.blk b 0) else none
+      | none => none
+    | none, _ => none
   | _ => none
 
 /-- **A conversion between pointer types** (`Conv.ptrToPtr`, C17
@@ -890,9 +901,13 @@ theorem ptrVal_pload_inv {X : Ctx} {m : Mem} {r : VarRef} {t : QualType} {l : Sr
   simpa [ptrVal] using h
 
 theorem decayPtr_some {X : Ctx} {m : Mem} {a : Ast.Expr} {p : Ptr} (h : decayPtr X m a = some p) :
-    ∃ r t l b blk, a = .mk (.var r) t .lvalue l ∧ runtimeArray t.ty = false ∧ refBlock X r = some b ∧
+    (∃ r t l b blk, a = .mk (.var r) t .lvalue l ∧ runtimeArray t.ty = false ∧ refBlock X r = some b ∧
       m.blocks b = some blk ∧ DecayOK blk (decayExtent X.L X.act m a).1 (decayExtent X.L X.act m a).2 ∧
-      p = .blk b 0 := by
+      p = .blk b 0) ∨
+    (∃ r tv lv c i t l b blk, a = .mk (.member (.mk (.var r) tv .lvalue lv) c i) t .lvalue l ∧
+      runtimeArray t.ty = false ∧ refBlock X r = some b ∧ memberPtr X m c i (.blk b 0) = some (.blk b 0) ∧
+      m.blocks b = some blk ∧ DecayOK blk (decayExtent X.L X.act m a).1 (decayExtent X.L X.act m a).2 ∧
+      p = .blk b 0) := by
   unfold decayPtr at h
   split at h
   · rename_i r t l
@@ -906,7 +921,23 @@ theorem decayPtr_some {X : Ctx} {m : Mem} {a : Ast.Expr} {p : Ptr} (h : decayPtr
           split at h
           · rename_i hok
             cases h
-            exact ⟨r, t, l, b, blk, rfl, by simpa using hrt, hb, hblk, by rw [hx]; exact hok, rfl⟩
+            exact .inl ⟨r, t, l, b, blk, rfl, by simpa using hrt, hb, hblk, by rw [hx]; exact hok, rfl⟩
+          · cases h
+        · cases h
+      · cases h
+  · rename_i r tv lv c i t l
+    split at h
+    · cases h
+    · rename_i hrt
+      split at h
+      · rename_i b n al hb hx
+        split at h
+        · rename_i blk hblk
+          split at h
+          · rename_i hok
+            cases h
+            exact .inr ⟨r, tv, lv, c, i, t, l, b, blk, rfl, by simpa using hrt, hb, hok.1, hblk,
+              by rw [hx]; exact hok.2, rfl⟩
           · cases h
         · cases h
       · cases h
@@ -1241,10 +1272,15 @@ theorem red_src {X : Ctx} {m : Mem} {e : Ast.Expr} (hg : Good X m e) {r' : RExpr
       ⟨a, c, i, t, l, cst, fe, _, ty, cat, loc, b, off, al, rfl, -, -, hlv, -⟩ |
       ⟨a, cst, fe, _, ty, cat, loc, q', rfl, hq', -⟩ | ⟨a, ty, cat, loc, rfl, hlv⟩ |
       ⟨a, cst, fe, _, ty, cat, loc, rfl, hq', -⟩
-    · obtain ⟨r, t, l, b, blk, rfl, -, hb, -⟩ := decayPtr_some hd
-      cases hr <;> simp_all [kidsOf, vmKids]
-      rename_i es h; subst h
-      exact ⟨.decay (by simp [hq]) (.src (.inr (.inl ⟨_, _, _, rfl, by simp [hb]⟩))), by simp [W, Wl, ew]⟩
+    · rcases decayPtr_some hd with ⟨r, t, l, b, blk, rfl, -, hb, -⟩ | ⟨r, tv, lv, c, i, t, l, b, blk, rfl, -, hb, hmp, -⟩
+      · cases hr <;> simp_all [kidsOf, vmKids]
+        rename_i es h; subst h
+        exact ⟨.decay (by simp [hq]) (.src (.inr (.inl ⟨_, _, _, rfl, by simp [hb]⟩))), by simp [W, Wl, ew]⟩
+      · have hlv : locVal X m (.mk (.member (.mk (.var r) tv .lvalue lv) c i) t .lvalue l) = some (.blk b 0) := by
+          simp [locVal, hb, hmp]
+        cases hr <;> simp_all [kidsOf, vmKids]
+        rename_i es h; subst h
+        exact ⟨.decay (by simp [hq]) (.src (good_of_locVal hlv)), by simp [W, Wl, ew]⟩
     · cases hr <;> simp_all [kidsOf, vmKids]
       rename_i es h; subst h
       exact ⟨.ptrAdd (by simp [hq]) (.src (good_of_ptrVal hq')) (.src (good_of_pureVal hn)), by simp [W, Wl, ew]⟩
@@ -1323,6 +1359,18 @@ theorem ptrAdd_blk_inv {m : Mem} {b off : Nat} {k : Int} {p : Ptr} (h : m.PtrAdd
     p = .blk b ((off : Int) + k).toNat := by
   cases h; rfl
 
+/-- The designator operand of a member access. -/
+theorem PE.member_cases {X : Ctx} {m : Mem} {a : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} {l : SrcPos}
+    {k : RExpr} (h : PE X m (.mk (.member a c i) t .lvalue l) k) :
+    k = .src (.mk (.member a c i) t .lvalue l) ∨ (∃ ka, k = .op (.member a c i) t [ka] ∧ PE X m a ka) ∨
+      ∃ q fp, locVal X m (.mk (.member a c i) t .lvalue l) = some q ∧ Reads fp ∧ k = .loc q fp := by
+  cases h with
+  | src => exact .inl rfl
+  | val hv => simp [pureVal] at hv
+  | ptr hp => simp [ptrVal] at hp
+  | mloc hq hf => exact .inr (.inr ⟨_, _, hq, hf, rfl⟩)
+  | member _ hk => exact .inr (.inl ⟨_, rfl, hk⟩)
+
 /-- The steps of an array variable's decay. -/
 theorem red_decay {X : Ctx} {m : Mem} {a : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     {k : RExpr} (hv : (ptrVal X m (.mk (.conv .arrayDecay a cst fe rp) ty cat loc)).isSome) (hk : PE X m a k)
@@ -1330,15 +1378,27 @@ theorem red_decay {X : Ctx} {m : Mem} {a : Ast.Expr} {cst fe : Bool} {rp} {ty : 
     m' = m ∧ PE X m (.mk (.conv .arrayDecay a cst fe rp) ty cat loc) r' ∧ W r' < W (.op (.conv .arrayDecay a cst fe rp) ty [k]) := by
   obtain ⟨p, hp⟩ := isSome_iff'.mp hv
   have hd : decayPtr X m a = some p := by simpa [ptrVal] using hp
-  obtain ⟨r, t, l, b, blk, rfl, -, hb, -, -, rfl⟩ := decayPtr_some hd
-  rcases hk.var_cases with rfl | ⟨b', hb', rfl⟩
-  · cases hr <;> simp_all [liftThrough]
-    rename_i h; cases (getElem_singleton_pend h)
-  · rw [hb] at hb'; cases hb'
-    cases hr
-    case arrayDecay => exact ⟨rfl, .ptr hp reads_nil, by simp [W]⟩
-    all_goals simp_all [storeLhs, liftThrough]
-    all_goals (rename_i h; cases (getElem_singleton_pend h))
+  rcases decayPtr_some hd with ⟨r, t, l, b, blk, rfl, -, hb, -, -, rfl⟩ |
+    ⟨r, tv, lv, c, i, t, l, b, blk, rfl, -, hb, hmp, -, -, rfl⟩
+  · rcases hk.var_cases with rfl | ⟨b', hb', rfl⟩
+    · cases hr <;> simp_all [liftThrough]
+      rename_i h; cases (getElem_singleton_pend h)
+    · rw [hb] at hb'; cases hb'
+      cases hr
+      case arrayDecay => exact ⟨rfl, .ptr hp reads_nil, by simp [W]⟩
+      all_goals simp_all [storeLhs, liftThrough]
+      all_goals (rename_i h; cases (getElem_singleton_pend h))
+  · rcases hk.member_cases with rfl | ⟨ka, rfl, -⟩ | ⟨q, fp, hq, hfp, rfl⟩
+    · cases hr <;> simp_all [liftThrough]
+      rename_i h; cases (getElem_singleton_pend h)
+    · cases hr <;> simp_all [liftThrough]
+      rename_i h; cases (getElem_singleton_pend h)
+    · have hq' : q = .blk b 0 := by simp [locVal, hb, hmp] at hq; exact hq.symm
+      subst hq'
+      cases hr
+      case arrayDecay => exact ⟨rfl, .ptr hp hfp, by simp [W]⟩
+      all_goals simp_all [storeLhs, liftThrough]
+      all_goals (rename_i h; cases (getElem_singleton_pend h))
 
 /-- The steps of pointer arithmetic. -/
 theorem red_ptrAdd {X : Ctx} {m : Mem} {a i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType} {cat : ValueCat}
@@ -1399,18 +1459,6 @@ theorem red_dload {X : Ctx} {m : Mem} {p : Ast.Expr} {sb : Bool} {t : QualType} 
       intro t ht; simp at ht; subst ht; rfl
     all_goals simp_all [storeLhs, liftThrough, Ast.Expr.ty]
     all_goals (rename_i h; cases (getElem_singleton_pend h))
-
-/-- The designator operand of a member access. -/
-theorem PE.member_cases {X : Ctx} {m : Mem} {a : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} {l : SrcPos}
-    {k : RExpr} (h : PE X m (.mk (.member a c i) t .lvalue l) k) :
-    k = .src (.mk (.member a c i) t .lvalue l) ∨ (∃ ka, k = .op (.member a c i) t [ka] ∧ PE X m a ka) ∨
-      ∃ q fp, locVal X m (.mk (.member a c i) t .lvalue l) = some q ∧ Reads fp ∧ k = .loc q fp := by
-  cases h with
-  | src => exact .inl rfl
-  | val hv => simp [pureVal] at hv
-  | ptr hp => simp [ptrVal] at hp
-  | mloc hq hf => exact .inr (.inr ⟨_, _, hq, hf, rfl⟩)
-  | member _ hk => exact .inr (.inl ⟨_, rfl, hk⟩)
 
 /-- An lvalue has no value: neither an integer nor a pointer. -/
 theorem locVal_vals {X : Ctx} {m : Mem} {e : Ast.Expr} {q : Ptr} (h : locVal X m e = some q) :
@@ -1902,6 +1950,34 @@ theorem decayExtent_var (L : Linked) (a : Act) (m₁ m : Mem) {r : VarRef} {t : 
     decayExtent L a m₁ (.mk (.var r) t .lvalue l) = decayExtent L a m (.mk (.var r) t .lvalue l) := by
   simp [decayExtent, Ast.Expr.ty, ht]
 
+theorem addPtr_congr {m₁ m : Mem} {b : BlockId} (h : shapeOf m₁ b = shapeOf m b) (off : Nat) (k : Int) :
+    addPtr m₁ (.blk b off) k = addPtr m (.blk b off) k := by
+  rcases shapeOf_eq h with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, e1, e2, e3, e4, -, -⟩
+  · simp [addPtr, h₁, h₂]
+  · have hd : (blk₁.alive = true ∧ blk₁.isObject = true ∧ off ≤ blk₁.size ∧ 0 ≤ (off : Int) + k ∧
+        (off : Int) + k ≤ blk₁.size) = (blk.alive = true ∧ blk.isObject = true ∧ off ≤ blk.size ∧
+        0 ≤ (off : Int) + k ∧ (off : Int) + k ≤ blk.size) := by simp [Block.isObject, e1, e3, e4]
+    simp only [addPtr, h₁, h₂, hd]
+
+theorem addPtr_liveAlike {m₁ m : Mem} (h : LiveAlike m₁ m) (q : Ptr) (k : Int) : addPtr m₁ q k = addPtr m q k := by
+  cases q with
+  | blk b off =>
+    by_cases hd : DeadIn m₁ b ∧ DeadIn m b
+    · rw [addPtr_dead hd.1, addPtr_dead hd.2]
+    · exact addPtr_congr (h b hd) off k
+  | _ => simp [addPtr]
+
+theorem memberPtr_liveAlike {X : Ctx} {m₁ m : Mem} (h : LiveAlike m₁ m) (c : CompositeId) (i : Nat) (q : Ptr) :
+    memberPtr X m₁ c i q = memberPtr X m c i q := by
+  cases q <;> simp [memberPtr, addPtr_liveAlike h]
+
+/-- The decay of a member of an array type of a size known at compile
+time does not read memory. -/
+theorem decayExtent_member (L : Linked) (a : Act) (m₁ m : Mem) {e : Ast.Expr} {c : CompositeId} {i : Nat}
+    {t : QualType} {l : SrcPos} (ht : runtimeArray t.ty = false) :
+    decayExtent L a m₁ (.mk (.member e c i) t .lvalue l) = decayExtent L a m (.mk (.member e c i) t .lvalue l) := by
+  simp [decayExtent, Ast.Expr.ty, ht]
+
 theorem decayPtr_liveAlike {X : Ctx} {m₁ m : Mem} (h : LiveAlike m₁ m) (a : Ast.Expr) :
     decayPtr X m₁ a = decayPtr X m a := by
   unfold decayPtr
@@ -1924,24 +2000,26 @@ theorem decayPtr_liveAlike {X : Ctx} {m₁ m : Mem} (h : LiveAlike m₁ m) (a : 
         · have hd : DecayOK blk₁ n al = DecayOK blk n al := by simp [DecayOK, Block.isObject, e1, e2, e3, e4]
           simp only [h₁, h₂, hd]
       · rfl
+  · rename_i r tv lv c i t l
+    split
+    · rfl
+    · rename_i ht
+      rw [decayExtent_member X.L X.act m₁ m (by simpa using ht)]
+      simp only [memberPtr_liveAlike h]
+      split
+      · rename_i b n al hb _
+        by_cases hd : DeadIn m₁ b ∧ DeadIn m b
+        · have e₁ : ∀ blk, m₁.blocks b = some blk → ¬ DecayOK blk n al := fun blk hb h' => by
+            simp [DecayOK, hd.1 blk hb] at h'
+          have e₂ : ∀ blk, m.blocks b = some blk → ¬ DecayOK blk n al := fun blk hb h' => by
+            simp [DecayOK, hd.2 blk hb] at h'
+          cases h₁ : m₁.blocks b <;> cases h₂ : m.blocks b <;> simp_all
+        rcases shapeOf_eq (h b hd) with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, e1, e2, e3, e4, -, -⟩
+        · simp [h₁, h₂]
+        · have hd : DecayOK blk₁ n al = DecayOK blk n al := by simp [DecayOK, Block.isObject, e1, e2, e3, e4]
+          simp only [h₁, h₂, hd]
+      · rfl
   · rfl
-
-theorem addPtr_congr {m₁ m : Mem} {b : BlockId} (h : shapeOf m₁ b = shapeOf m b) (off : Nat) (k : Int) :
-    addPtr m₁ (.blk b off) k = addPtr m (.blk b off) k := by
-  rcases shapeOf_eq h with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, e1, e2, e3, e4, -, -⟩
-  · simp [addPtr, h₁, h₂]
-  · have hd : (blk₁.alive = true ∧ blk₁.isObject = true ∧ off ≤ blk₁.size ∧ 0 ≤ (off : Int) + k ∧
-        (off : Int) + k ≤ blk₁.size) = (blk.alive = true ∧ blk.isObject = true ∧ off ≤ blk.size ∧
-        0 ≤ (off : Int) + k ∧ (off : Int) + k ≤ blk.size) := by simp [Block.isObject, e1, e3, e4]
-    simp only [addPtr, h₁, h₂, hd]
-
-theorem addPtr_liveAlike {m₁ m : Mem} (h : LiveAlike m₁ m) (q : Ptr) (k : Int) : addPtr m₁ q k = addPtr m q k := by
-  cases q with
-  | blk b off =>
-    by_cases hd : DeadIn m₁ b ∧ DeadIn m b
-    · rw [addPtr_dead hd.1, addPtr_dead hd.2]
-    · exact addPtr_congr (h b hd) off k
-  | _ => simp [addPtr]
 
 theorem liveObjB_liveAlike {m₁ m : Mem} (h : LiveAlike m₁ m) (b : BlockId) : liveObjB m₁ b = liveObjB m b := by
   by_cases hd : DeadIn m₁ b ∧ DeadIn m b
@@ -1957,10 +2035,6 @@ theorem liveObjB_liveAlike {m₁ m : Mem} (h : LiveAlike m₁ m) (b : BlockId) :
 theorem ptrDiffVal_liveAlike {m₁ m : Mem} (h : LiveAlike m₁ m) (T : Target) (k : IntKind) (sz : Nat) (p q : Ptr) :
     ptrDiffVal T m₁ k sz p q = ptrDiffVal T m k sz p q := by
   cases p <;> cases q <;> simp [ptrDiffVal, liveObjB_liveAlike h]
-
-theorem memberPtr_liveAlike {X : Ctx} {m₁ m : Mem} (h : LiveAlike m₁ m) (c : CompositeId) (i : Nat) (q : Ptr) :
-    memberPtr X m₁ c i q = memberPtr X m c i q := by
-  cases q <;> simp [memberPtr, addPtr_liveAlike h]
 
 theorem castPtr_liveAlike {X : Ctx} {m₁ m : Mem} (h : LiveAlike m₁ m) (src dst : CType) (p : Ptr) :
     castPtr X m₁ src dst p = castPtr X m src dst p := by
@@ -2194,12 +2268,22 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.
   | @decay a cst fe rp ty cat loc k hv hk =>
     obtain ⟨p, hp⟩ := isSome_iff'.mp hv
     have hd : decayPtr X m a = some p := by simpa [ptrVal] using hp
-    obtain ⟨r, t, l, b, blk, rfl, hrt, hb, hblk, hok, rfl⟩ := decayPtr_some hd
-    obtain ⟨b', hb', rfl⟩ := hk.var_done (hs.1 _ (by simp))
-    rw [hb] at hb'; cases hb'
-    rw [decayExtent_var X.L X.act m m₁ hrt] at hok
-    exact ⟨_, _, .arrayDecay (n := (decayExtent X.L X.act m₁ _).1) (al := (decayExtent X.L X.act m₁ _).2) rfl
-      (resolve_decay (hce b) hblk hok)⟩
+    rcases decayPtr_some hd with ⟨r, t, l, b, blk, rfl, hrt, hb, hblk, hok, rfl⟩ |
+      ⟨r, tv, lv, c, i, t, l, b, blk, rfl, hrt, hb, hmp, hblk, hok, rfl⟩
+    · obtain ⟨b', hb', rfl⟩ := hk.var_done (hs.1 _ (by simp))
+      rw [hb] at hb'; cases hb'
+      rw [decayExtent_var X.L X.act m m₁ hrt] at hok
+      exact ⟨_, _, .arrayDecay (n := (decayExtent X.L X.act m₁ _).1) (al := (decayExtent X.L X.act m₁ _).2) rfl
+        (resolve_decay (hce b) hblk hok)⟩
+    · have hd' := hs.1 k (by simp)
+      rcases hk.member_cases with rfl | ⟨ka, rfl, -⟩ | ⟨q, fp, hq, -, rfl⟩
+      · simp [RExpr.done] at hd'
+      · simp [RExpr.done] at hd'
+      · have hq' : q = .blk b 0 := by simp [locVal, hb, hmp] at hq; exact hq.symm
+        subst hq'
+        rw [decayExtent_member X.L X.act m m₁ hrt] at hok
+        exact ⟨_, _, .arrayDecay (n := (decayExtent X.L X.act m₁ _).1) (al := (decayExtent X.L X.act m₁ _).2) rfl
+          (resolve_decay (hce b) hblk hok)⟩
   | @ptrAdd a i sz sub ty cat loc ka ki hv ha hi =>
     obtain ⟨p, hp⟩ := isSome_iff'.mp hv
     obtain ⟨q, n, hq, hn, hadd⟩ := ptrVal_add_inv hp
