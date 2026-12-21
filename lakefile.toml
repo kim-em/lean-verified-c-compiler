@@ -97,4 +97,4 @@ root = "LineRows"
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["DriverTests", "FrozenTests", "FrozenKernelTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "LogicTests", "CallInTests", "LvalueTests", "TrackerCommonTests"]
+roots = ["DriverTests", "FrozenTests", "FrozenKernelTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "LogicTests", "CallInTests", "LvalueTests", "TrackerCommonTests", "HeapTests", "VolsTests"]
