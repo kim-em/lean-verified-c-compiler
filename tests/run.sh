@@ -5647,8 +5647,11 @@ for half in env arg; do
 done
 # The blocks themselves: every top-level `if area NAME; then` names a
 # listed area and is closed by its own `fi # NAME` before the next block
-# opens, and every listed area has one; and every other `area` guard
-# (indented, or `area A || area B`) names listed areas only.
+# opens, and every listed area has one; and every other `area` command
+# (after if, elif, while, until, then, do, `&&`, `||`, `;`, `(`, `!`, `{`
+# or `$(`, its operand quoted or not, comments dropped) names a listed
+# area. Other spellings are not read here; the runner's own guard stops a
+# run that reaches one naming an unlisted area.
 IFS= read -r -d '' blocks_py <<'PY' || true
 import re, sys
 open_, bad, seen, others = None, [], set(), set()
@@ -5661,16 +5664,19 @@ for n, l in enumerate(open(sys.argv[1]), 1):
     if m:
         if m[1] != open_: bad.append(f"{n}: fi # {m[1]} closes {open_}")
         open_ = None
-    for g in re.finditer(r"\barea ([a-z-]+)", l):
-        if not re.match(r"if area ([a-z-]+); then$", l) and re.match(r"\s*(?:el)?if area |.*(?:&&|\|\||;|\$\()\s*area ", l):
-            others.add(g[1])
+    if not re.match(r"if area ([a-z-]+); then$", l):
+        code = re.sub(r"(?:^|\s)#.*$", "", l)
+        for g in re.finditer(r"(?:^|[;&|(!{]|\$\(|\b(?:then|if|elif|while|until|do)\b)\s*area\s+(\"[^\"]*\"|'[^']*'|[^\s;&|)]+)", code):
+            w = g[1].strip("\"'")
+            if re.fullmatch(r"[a-z][a-z0-9-]*", w):  # a literal name (not an expansion or a pattern)
+                others.add(w)
 if open_: bad.append(f"{open_} is not closed")
 print(" ".join(sorted(seen)), "|", "; ".join(bad))
-print(" ".join(sorted(others)))
+print("others:", " ".join(sorted(others)))
 PY
 blocks_all=$(python3 -I -c "$blocks_py" "$root/tests/run.sh")
-blocks=${blocks_all%%$'\n'*}
-other_guards=${blocks_all#*$'\n'}
+blocks=$(sed -n 1p <<< "$blocks_all")
+other_guards=$(sed -n 's/^others: *//p' <<< "$blocks_all")
 want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | sort | paste -sd' ' -) | "
 if [ "$blocks" = "$want_blocks" ]; then
   pass "run.sh: every top-level \`if area NAME; then\` block is a listed area, closed by its own fi, and every listed area has one"
@@ -5680,8 +5686,21 @@ for a in $other_guards; do
   case " ${want_blocks% | } " in *" $a "*) ;; *) unknown_guards="$unknown_guards $a" ;; esac
 done
 if [ -z "$unknown_guards" ]; then
-  pass "run.sh: every other area guard (indented, compound or in a substitution) names a listed area"
+  pass "run.sh: every other \`area\` command in a command position it recognises (quoted or not) names a listed area"
 else fail "run.sh: other area guards: [${other_guards}] unknown [${unknown_guards# }]"; fi
+# Its controls: a comment after a guard names no area; a quoted, an
+# indented and a parenthesised guard are read; a runner with no other
+# guard gives an empty list (not the first record again).
+# (Spelt AREA here, so that this block's own text holds no guard.)
+printf '%s\n' 'if AREA a; then' 'fi # a' 'x=$(AREA b && echo) # choose AREA names' \
+  '  if AREA "c"; then :; fi' 'if (AREA d); then :; fi' | sed 's/AREA/area/g' > "$out/guards-probe.sh"
+printf '%s\n' 'if AREA a; then' 'fi # a' | sed 's/AREA/area/g' > "$out/guards-plain.sh"
+g_probe=$(python3 -I -c "$blocks_py" "$out/guards-probe.sh" | sed -n 's/^others: *//p')
+g_plain=$(python3 -I -c "$blocks_py" "$out/guards-plain.sh")
+if [ "$g_probe" = "b c d" ] && [ "$(sed -n 1p <<< "$g_plain")" = "a | " ] \
+    && [ -z "$(sed -n 's/^others: *//p' <<< "$g_plain")" ]; then
+  pass "run.sh: the guard scan's controls (a comment, quoted, indented and parenthesised guards, no other guard)"
+else fail "run.sh: the guard scan's controls: [$g_probe] [$g_plain]"; fi
 
 # --- The completeness census (docs/COMPLETENESS.md) of emission's error
 #     branches (#717: row 5 named a check emit does not make and a theorem

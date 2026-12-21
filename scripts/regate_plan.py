@@ -742,10 +742,10 @@ LINES = "tests/area-lines.json"
 # .ilean name, import, LEAN_PATH, and a script name built by an expansion
 # or a glob ("$t.sh", bench/*-helper.py), and the harnesses' documented
 # overrides that name a program to run (CC_UNDER_TEST, SLICE_CHECK,
-# INTERP_UNDER_TEST, docs/TESTING.md): a line reading one says `all`, as
+# INTERP_UNDER_TEST, ACTIONLINT, SHELLCHECK; docs/TESTING.md): a line reading one says `all`, as
 # its meaning is the caller's environment.
 TRIGGER = re.compile(r"(?<![A-Za-z0-9-])(?:lake|LAKE|lean|lakefile)(?![A-Za-z0-9-])|\.[io]?lean\b|\bimport\b|LEAN_PATH"
-                     r"|\b(?:CC_UNDER_TEST|SLICE_CHECK|INTERP_UNDER_TEST)\b"
+                     r"|\b(?:CC_UNDER_TEST|SLICE_CHECK|INTERP_UNDER_TEST|ACTIONLINT|SHELLCHECK)\b"
                      r"|(?:[*?\]}]|\$\{?\w+\}?)[\w.-]*\.(?:sh|py)\b")
 EDGE = re.compile(r"(none|all|default)|(target|module|lean|script):(\S+)")
 AREA_IF = re.compile(r"^[ \t]*if (area [a-z-]+(?: \|\| area [a-z-]+)*); then[ \t]*(?:#[^\n]*)?$", re.M)
@@ -862,7 +862,11 @@ def inventory(repo, r):
     point), whatever its suffix. Returns their basenames' pattern."""
     tree = repo.tree(r)
     ent = [(p, o) for p, (mode, o) in tree.items() if not p.endswith(".lean") and mode != "160000"]
-    texts = dict(zip([p for p, _ in ent], repo.blobs([o for _, o in ent])))
+    return inventory_of(dict(zip([p for p, _ in ent], repo.blobs([o for _, o in ent]))))
+
+
+def inventory_of(texts):
+    """inventory's pattern for TEXTS ({path: text})."""
     inv = {p for p, t in texts.items() if TRIGGER.search(t)}
     while True:
         rx = name_tokens({posixpath.basename(p) for p in inv})
@@ -975,12 +979,11 @@ def auto_roots(repo, graph, area, trace=None):
                 t = runsh_for(t, area, bodies)
             mine = listed.get(p, {})
             for n, key in units(p, t):
-                if not (TRIGGER.search(key) or (names is not None and names.search(key))):
-                    continue
-                es = mine.get(key)
+                es = mine.get(key)  # a listed unit's edges apply whether or not it holds a trigger word now
                 if es is None:
-                    unlisted.append((r, p, n, key))
-                    roots |= mods
+                    if TRIGGER.search(key) or (names is not None and names.search(key)):
+                        unlisted.append((r, p, n, key))
+                        roots |= mods
                     continue
                 for e in es:
                     m = EDGE.fullmatch(e)
@@ -1239,8 +1242,9 @@ def cmd_refresh(repo, files, out=sys.stdout):
     """refresh-lines FILE...: set each FILE's digest in the working tree's
     tests/area-lines.json to the working-tree file's, after the reviewer has
     checked its listed lines. Prints, per file, its trigger lines that are
-    not listed and its listed lines it no longer has (names from HEAD's
-    inventory); exits 1 if there are any, 0 if none. Never run by a gate."""
+    not listed and its listed lines it no longer has (names from the
+    working tree's inventory: its tracked and untracked files, as they are
+    on disk); exits 1 if there are any, 0 if none. Never run by a gate."""
     top = repo.path
     lp = os.path.join(top, LINES)
     if os.path.islink(lp):
@@ -1249,10 +1253,7 @@ def cmd_refresh(repo, files, out=sys.stdout):
         raw = f.read()
     listed, _ = load_lines(raw, LINES)
     d = json.loads(raw)
-    try:
-        names = inventory(repo, repo.rev("HEAD"))
-    except PlanError:
-        names = None
+    names = inventory_of(worktree_texts(top))
     bad = 0
     for f_ in files:
         rel = posixpath.normpath(os.path.relpath(os.path.abspath(f_), top).replace(os.sep, "/"))
@@ -1283,9 +1284,41 @@ def cmd_refresh(repo, files, out=sys.stdout):
             print(f"  not listed: {k!r}", file=out)
         for k in gone:
             print(f"  gone: {k!r}", file=out)
-    with open(lp, "w", encoding="utf-8") as f:
-        f.write(json.dumps(d, indent=1) + "\n")
+    fd, tmp = tempfile.mkstemp(prefix=".area-lines-", dir=os.path.dirname(lp))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(d, indent=1) + "\n")
+        os.chmod(tmp, os.stat(lp).st_mode & 0o7777)
+        os.replace(tmp, lp)  # the old file stays whole until the new one is complete
+    except BaseException as e:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        if isinstance(e, OSError):
+            raise PlanError(f"{LINES}: not written: {e}")
+        raise
     return 1 if bad else 0
+
+
+def worktree_texts(top):
+    """{path: text} of the working tree's files (tracked and untracked, not
+    ignored, but .lean files, links and submodules), as they are on disk."""
+    out = text(git(top, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "-s").stdout)
+    texts = {}
+    for ent in out.split("\0"):
+        if not ent:
+            continue
+        if "\t" in ent:
+            meta, p = ent.split("\t", 1)
+            if meta.split()[0] in ("160000", "120000"):
+                continue
+        else:
+            p = ent
+        fp = os.path.join(top, p)
+        if p.endswith(".lean") or p in texts or os.path.islink(fp) or not os.path.isfile(fp):
+            continue
+        with open(fp, "rb") as f:
+            texts[p] = text(f.read())
+    return texts
 
 
 def short(fs, k=3):
@@ -1339,7 +1372,7 @@ def py_imports(x):
     except (SyntaxError, ValueError):
         return []
     out = []
-    for n in nodes:
+    for n in (x for nd in nodes for x in ast.walk(nd)):
         if isinstance(n, ast.Import):
             out += [a.name.split(".")[0] for a in n.names]
         elif isinstance(n, ast.ImportFrom):
@@ -1598,7 +1631,7 @@ def reviewed(entries, run=True, files=None):
     """The planted tests/area-lines.json: ENTRIES, and run.sh's RUN_LINE
     unless not RUN, each file with the digest of its text in FILES (or in
     the planted base)."""
-    d = {RUNSH: {"script:tests/tool.sh": [RUN_LINE]}} if run else {}
+    d = {RUNSH: {"script:tests/tool.sh": [RUN_LINE]}, "tests/tool.sh": {}} if run else {}
     for p, grp in entries.items():
         d.setdefault(p, {}).update(grp)
     have = dict({RUNSH: PLANT_RUNSH, "tests/tool.sh": "echo\n"}, **(files or {}))
@@ -1866,6 +1899,27 @@ def selftest_repo(scratch, check):
     check("plan: closure_auto: a line reading CC_UNDER_TEST, SLICE_CHECK or INTERP_UNDER_TEST is a trigger line (round 10 F05-F07)",
           at(m_ov)[0] and at(m_ov)[3] == ['spec = os.environ.get("CC_UNDER_TEST")']
           and all(TRIGGER.search(x) for x in ("${SLICE_CHECK:-x}", 'os.environ.get("INTERP_UNDER_TEST")')))
+    # A listed unit's edges apply even when it no longer holds a trigger word (round 11 F01).
+    cal = {"tests/tool.sh": 'bash "$root/tests/help.sh"\n', "tests/help.sh": "lake build Xtra\n"}
+    cal_ent = {"tests/tool.sh": {"script:tests/help.sh": ['bash "$root/tests/help.sh"']},
+               "tests/help.sh": {"target:Xtra": ["lake build Xtra"]}}
+    m_cal = auto("m-cal", cal, cal_ent)
+    g("checkout", "-q", "-B", "m-cal2", m_cal)
+    m_cal2 = commit({"tests/help.sh": "gcc --version\n"}, "no trigger")
+    g("checkout", "-q", "-B", "m-cal3", m_cal)
+    m_cal3 = commit({"tests/help.sh": None}, "gone")
+    pcheck("plan: closure_auto: a caller whose only trigger is its callee's name keeps the callee's edges", not at(m_cal)[0])
+    check("plan: closure_auto: the callee losing its last trigger word still widens (its digest), and so does its deletion "
+          "(a script edge to a missing file) (round 11 F01)",
+          at(m_cal2)[0] and at(m_cal2)[4] == ["tests/help.sh"] and at(m_cal3)[0])
+    m_ifi = auto("m-ifi", {"tests/tool.sh": 'python3 "$root/tests/tool.py"\n', "tests/tool.py": "if on: import sib\n",
+                           "tests/sib.py": "x = 1\n"},
+                 {"tests/tool.sh": {"script:tests/tool.py": ['python3 "$root/tests/tool.py"']},
+                  "tests/tool.py": {"none": ["if on: import sib"]}})
+    check("reviewed lines: an import inside an inline conditional, listed with no edge, is reported (round 11 F07)",
+          reviewed_problems(repo, m_ifi)[1] == ["tests/tool.py: 'if on: import sib' (tests/sib)"])
+    check("trigger words: the workflow checker's program overrides (ACTIONLINT, SHELLCHECK) count (round 11 F05, F06)",
+          bool(TRIGGER.search('al = os.environ.get("ACTIONLINT")')) and bool(TRIGGER.search("sc=$SHELLCHECK")))
     m_st = auto("m-st", *tool("lake build Xtra\n", "target:Xtra"))
     g("checkout", "-q", "-B", "m-st2", m_st)
     m_st2 = commit({LINES: reviewed(dict(tool("lake build Xtra\n", "target:Xtra")[1],
@@ -1894,6 +1948,29 @@ def selftest_repo(scratch, check):
     g("checkout", "-q", "--", ".")
     check("refresh-lines: a trigger line not listed and a listed line gone are printed, exit 1",
           rrc4 == 1 and "listed:" in " ".join(rout4) and "gone:" in " ".join(rout4))
+    # The inventory is the working tree's: a new untracked helper's name makes its caller's line a trigger line (F02).
+    g("checkout", "-q", "-B", "m-dg5", m_dg3)
+    write({"tests/tool.sh": wk.replace("work=$(mktemp -d)", "work=$(mktemp -d); work=$root/Tool") + "./plain-tool\n",
+           "tests/plain-tool": "lake build Xtra\n"})
+    rrc5, rout5 = cli("refresh-lines", os.path.join(repo_dir, "tests/tool.sh"))
+    lj_before = open(os.path.join(repo_dir, LINES), "rb").read()
+    saved_replace = os.replace
+
+    def failing_replace(a, b):
+        raise OSError("injected")
+    os.replace = failing_replace
+    try:
+        failed = raises(lambda: cmd_refresh(repo, [os.path.join(repo_dir, "tests/tool.sh")], out=Buf()))
+    finally:
+        os.replace = saved_replace
+    survived = open(os.path.join(repo_dir, LINES), "rb").read() == lj_before
+    leftovers = [f for f in os.listdir(os.path.join(repo_dir, "tests")) if f.startswith(".area-lines-")]
+    g("checkout", "-q", "--", ".")
+    g("clean", "-q", "-f", "--", "tests")
+    check("refresh-lines: an untracked helper in the working tree counts in the inventory (round 11 F02)",
+          rrc5 == 1 and "'./plain-tool'" in " ".join(rout5))
+    check("refresh-lines: a failed write leaves tests/area-lines.json as it was, and no scratch file (round 11 F04)",
+          failed and survived and not leftovers)
     for k, (label, ed) in enumerate((("all", "all"), ("a target the revision lacks", "target:Nope"),
                                      ("a module the revision lacks", "module:No.Such"),
                                      ("a .lean file the revision lacks", "lean:No/Such.lean"),

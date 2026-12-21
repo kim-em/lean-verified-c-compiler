@@ -1949,7 +1949,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "89140fc8cefb1893e85ef3ef90feb1dac734a23861923cb24cd2375a4b5ec8d6",
+  "digest": "e3562acf829ffe6a7fed20475b638f269aff3c5495a410996fbd35b8688de203",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2427,7 +2427,13 @@
    "fail \"lake: a program cannot run from the scratch directory under ${TMPDIR:-/var/tmp} (a noexec mount?); the area needs one that can\"",
    "else lake_area \"$lake_dir\"; fi",
    "lake_clean",
-   "fi # lake"
+   "fi # lake",
+   "else fail \"workflows: SHELLCHECK: exit $wc_rc, $(tr '\\n' ' ' < \"$out/al.args\" 2>&1)\"; fi",
+   "else fail \"workflows: a SHELLCHECK directory: exit $wc_rc\"; fi",
+   "else fail \"workflows: a relative SHELLCHECK: exit $wc_rc, $(tr '\\n' ' ' < \"$out/al.args\" 2>&1)\"; fi",
+   "if [ \"$wc_rc\" -eq 1 ] && [ ! -e \"$out/al.args\" ]; then pass \"workflows: a SHELLCHECK that is a directory is refused\"",
+   "then pass \"workflows: SHELLCHECK is the shellcheck actionlint runs\"",
+   "then pass \"workflows: a relative SHELLCHECK is passed to actionlint as an absolute path\""
   ],
   "script:scripts/dep_pins.py": [
    "pins=$(cd \"$root\" && python3 -I scripts/dep_pins.py 2>&1); r=$?"
@@ -2526,7 +2532,14 @@
    "\"\"\"Check GitHub workflow files for expressions in contexts GitHub rejects.\n\nGitHub refuses a workflow, starting none of its jobs, if workflow-level or\njob-level `env:` uses a context that is not available there (for example\n`runner`, which exists only once a job is on a runner). This is a\ndependency-free check of that rule, with each scope's own allowlist;\n`actionlint` ($ACTIONLINT, else on PATH) is run as well, with\n.github/actionlint.yaml. With --require-actionlint (or\nREQUIRE_ACTIONLINT=1, which CI sets, with the release pinned in\ntests/MANIFEST [actionlint]) a missing actionlint is an error.\n\nactionlint checks each `run:` script with shellcheck when it can find one,\nso its verdict used to depend on whether the host had shellcheck: the\nhosted runner has it, a dev host may not, and the same workflow passed\nlocally and failed in CI. Shellcheck is therefore passed explicitly\n($SHELLCHECK, else on PATH): when it is found it is used, when it is not,\nthe integration is turned off and that is said on stderr, and in the\nrequired mode a missing shellcheck is an error like a missing actionlint.\nactionlint's pyflakes integration (for `shell: python` steps, which no\nworkflow here has) is always off, so nothing else depends on the host.\n\nUsage: workflow_check.py [--no-actionlint | --require-actionlint] FILE.yml...\"\"\"",
    "import os, re, shutil, subprocess, sys",
    "cfg = os.path.join(root, \".github\", \"actionlint.yaml\")",
-   "print(\"workflow_check: actionlint is required (REQUIRE_ACTIONLINT=1) but not found: \"\n\"run bench/fetch.sh actionlint and set ACTIONLINT\", file=sys.stderr)"
+   "print(\"workflow_check: actionlint is required (REQUIRE_ACTIONLINT=1) but not found: \"\n\"run bench/fetch.sh actionlint and set ACTIONLINT\", file=sys.stderr)",
+   "print(\"workflow_check: shellcheck is required with actionlint (REQUIRE_ACTIONLINT=1) but not found: \"\n\"install it or set SHELLCHECK\", file=sys.stderr)",
+   "print(f\"workflow_check: ACTIONLINT={al} is not executable\", file=sys.stderr)",
+   "print(f\"workflow_check: SHELLCHECK={sc} is not an executable file\", file=sys.stderr)"
+  ],
+  "all": [
+   "al = os.environ.get(\"ACTIONLINT\") or shutil.which(\"actionlint\")",
+   "sc = os.environ.get(\"SHELLCHECK\") or shutil.which(\"shellcheck\")"
   ]
  }
 }
