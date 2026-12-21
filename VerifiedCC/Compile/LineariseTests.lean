@@ -220,7 +220,8 @@ def dynFn (body : Lc.Stmt) : Lc.Func := { fnOf body with dyns := [⟨8, true⟩,
 once (refused by `Stmt.dyn` itself, not only by `Func.OneDynSite`); a `goto` into the region of an allocation (its label's stack has
 the instance, the `goto`'s has not); a `switch` dispatch into such a
 region; a second `dynFree` of an ended instance; a `dynExit` of one; a
-`ret` in the region without a `dynExit`; and the controls `dynAlloc 9;
+`ret` in the region without a `dynExit` (`dynAlloc 9; ret; dynFree [9]`,
+which ends with the empty stack, so only the `ret` refuses it); and the controls `dynAlloc 9;
 dynFree [9]; ret`, the `goto` and `switch` targets before the
 allocation, and `dynExit [9] ret` in the region. A jump's fall-through
 (unreachable) keeps the stack it starts with, so the region's closing
@@ -236,7 +237,7 @@ theorem dynScoped_cases :
       (dynFn (.switch (.temp x0) (.case 0 0 0 (.seq (.dynAlloc 9 n4) (.dynFree [9]))))).DynScoped ∧
       ¬ (dynFn (.seq (.dynAlloc 9 n4) (.seq (.dynFree [9]) (.seq (.dynFree [9]) (.ret none))))).DynScoped ∧
       ¬ (dynFn (.seq (.dynAlloc 9 n4) (.seq (.dynFree [9]) (.dynExit [9] (.ret none))))).DynScoped ∧
-      ¬ (dynFn (.seq (.dynAlloc 9 n4) (.ret none))).DynScoped ∧
+      ¬ (dynFn (.seq (.dynAlloc 9 n4) (.seq (.ret none) (.dynFree [9])))).DynScoped ∧
       (dynFn (.seq (.dynAlloc 9 n4) (.seq (.dynExit [9] (.ret none)) (.dynFree [9])))).DynScoped := by
   decide
 
@@ -335,7 +336,8 @@ theorem dynScoped_second_default :
 /-- `Lc.Func.check` (`Lc.Ok`) admits the dynamic statements with their
 declaration facts, each refusal beside its control:
 * a `dynAlloc`, a `dynExit`, and a `dynFree` of the undeclared slot 7,
-  each the only undeclared operand;
+  each the only undeclared operand, also second in a list (`[9, 7]`
+  beside `[9, 8]`);
 * a dynamic slot whose identifier is a static slot's;
 * the same dynamic slot declared twice;
 * a scope binding a dynamic slot, and a parameter bound to one;
@@ -347,6 +349,10 @@ theorem lc_dyn_checked :
       (dynFn (.dynExit [7] (.ret none))).check = false ∧
       (dynFn (.seq (.dynFree [9]) (.ret none))).check = true ∧
       (dynFn (.seq (.dynFree [7]) (.ret none))).check = false ∧
+      (dynFn (.seq (.dynFree [9, 8]) (.ret none))).check = true ∧
+      (dynFn (.seq (.dynFree [9, 7]) (.ret none))).check = false ∧
+      (dynFn (.dynExit [9, 8] (.ret none))).check = true ∧
+      (dynFn (.dynExit [9, 7] (.ret none))).check = false ∧
       ({ fnOf (.seq (.dynAlloc 3 n4) (.dynExit [3] (.ret none))) with dyns := [⟨3, true⟩] } : Lc.Func).check = false ∧
       ({ fnOf (.seq A (.dynExit [9] (.ret none))) with dyns := [⟨9, true⟩, ⟨9, true⟩] } : Lc.Func).check = false ∧
       (dynFn (.scope [0] (.ret none))).check = true ∧
@@ -398,6 +404,29 @@ theorem dynScoped_first_default :
       (dynFn (.switch (.temp x0) (.seq (.case 0 0 0 (.seq A F)) (.dflt 1 .skip)))).DynScoped := by
   decide
 
+/-- An `exit`'s target is the construct at its depth, each pair flipped
+by the depth or the `dynExit` alone: `block { A; block { dynExit [9]
+(exit 1) }; F }` leaves the outer `block` (stack `[]`), while `exit 0`
+leaves the inner one (stack `[9]`); a `switch` is an exit target (`case
+0: A; dynExit [9] (exit 0); F`, not bare `exit 0`); a static `scope` is
+not one (`block { A; scope { dynExit [9] (exit 0) }; F }`, not bare). -/
+theorem dynScoped_exit_depth :
+    (dynFn (.block (.seq A (.seq (.block (.dynExit [9] (.exit 1))) F)))).DynScoped ∧
+      ¬ (dynFn (.block (.seq A (.seq (.block (.dynExit [9] (.exit 0))) F)))).DynScoped ∧
+      (dynFn (.switch (.temp x0) (.case 0 0 0 (.seq A (.seq (.dynExit [9] (.exit 0)) F))))).DynScoped ∧
+      ¬ (dynFn (.switch (.temp x0) (.case 0 0 0 (.seq A (.seq (.exit 0) F))))).DynScoped ∧
+      (dynFn (.block (.seq A (.seq (.scope [0] (.dynExit [9] (.exit 0))) F)))).DynScoped ∧
+      ¬ (dynFn (.block (.seq A (.seq (.scope [0] (.exit 0)) F)))).DynScoped := by
+  decide
+
+/-- `switch c { case 0: A; switch c { case 0: ; case 1: ; } F }`: the
+inner `case`s (stack `[9]`) are the inner `switch`'s dispatch targets,
+not the outer's (stack `[]`); accepted. -/
+theorem dynScoped_nested_switch :
+    (dynFn (.switch (.temp x0) (.case 0 0 0 (.seq A (.seq
+      (.switch (.temp x0) (.seq (.case 1 0 0 .skip) (.case 2 1 1 .skip))) F))))).DynScoped := by
+  decide
+
 /-- `switch c { case 0: skip; A; case 0: F }`: the second `case 0` is
 shadowed on dispatch, yet `DynScoped` checks its dispatch stack `[]`
 against the fallthrough's `[9]` and refuses the function. The refusal is
@@ -433,12 +462,23 @@ theorem lin_dynExit_merged :
       [(0, blk [] (.ret none [])), (1, blk [.alloc [0], .dynAlloc 9 n4, .free [9, 0]] (.jump ⟨0, []⟩))] :=
   ⟨rfl, rfl⟩
 
+/-- `A; dynExit [9] (goto L); F; { slot 0: L: return }`: the jump frees
+only 9, in a new `free` before entering slot 0's scope. -/
+def enterFn : Lc.Func :=
+  dynFn (.seq A (.seq (.dynExit [9] (.goto 0 [[0]])) (.seq F (.scope [0] (.label 0 (.ret none))))))
+
+theorem lin_dynExit_enter :
+    (lineariseFunc enterFn).blocks =
+      [(0, blk [] (.ret none [])), (1, blk [.dynAlloc 9 n4, .free [9], .alloc [0]] (.jump ⟨0, []⟩))] ∧
+      enterFn.DynScoped :=
+  ⟨rfl, by decide⟩
+
 /-- A wrapped return's `first` is `[9]`. -/
 theorem lin_dynExit_ret : (lineariseFunc retFn).blocks = [(0, blk [.dynAlloc 9 n4] (.ret (some ⟨_, .temp x0⟩) [9]))] :=
   rfl
 
--- The four are checked `Lc` functions, and `Cfg.checkFunc` accepts
+-- The five are checked `Lc` functions, and `Cfg.checkFunc` accepts
 -- their linearisations.
-#guard [insFn, exitFn, gotoFn, retFn].all fun f => f.check && Cfg.checkFunc (lineariseFunc f)
+#guard [insFn, exitFn, gotoFn, enterFn, retFn].all fun f => f.check && Cfg.checkFunc (lineariseFunc f)
 
 end VerifiedCC.Compile.LineariseTests
