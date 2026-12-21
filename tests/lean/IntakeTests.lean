@@ -3497,6 +3497,19 @@ theorem fnptr_slice_types :
       QualType.slice? (fnPtrQ (fnTy [dblQ])) = none := by
   decide +kernel
 
+/-- A `nullToPointer` conversion to a pointer to a function of an operand
+of pointer type is refused unless the operand is `(void *)0` (`nullSrc`):
+the pinned frontend gives `(void *)(void *)0`, a null pointer but no null
+pointer constant (C17 6.3.2.3p3), as one. Of an integer constant, or of
+`(void *)0`, it is admitted, and to an object pointer it is not judged. -/
+theorem null_nonconst_fn :
+    (idsOf (checkConv (at_ "t.c") .nullToPointer vpQ (fnPtrQ (fnTy [intQ]))).rejections,
+      idsOf (checkConv (at_ "t.c") .nullToPointer vpQ (fnPtrQ (fnTy [intQ])) (nullSrc := true)).rejections,
+      idsOf (checkConv (at_ "t.c") .nullToPointer intQ (fnPtrQ (fnTy [intQ]))).rejections,
+      idsOf (checkConv (at_ "t.c") .nullToPointer vpQ ipQ).rejections) =
+      (["slice.conv"], [], [], []) := by
+  decide +kernel
+
 /-- An identity cast of a pointer to a function of the slice stays
 refused (`Slice.identityPtrCast`, #808's, admits object pointers only),
 as an identity cast of an object pointer is not. -/
@@ -3642,6 +3655,33 @@ accepted forms are tests/intake/accept/builtin-name-*.c. -/
 #guard ids? "int main(void) { int __builtin_constant_p = 0; return __builtin_constant_p; }" == some []
 #guard ids? "int main(void) { enum { __builtin_popcount = 0 }; return __builtin_popcount; }" == some []
 #guard ids? "typedef int __builtin_xyz; int main(void) { __builtin_xyz v = 0; return v; }" == some []
+
+/-- The lines and messages of `check`, or `none` if elaboration failed. -/
+private def lineMsgs? (src : String) : Option (List (Nat × String)) :=
+  (elab? src).map fun p => (check p).toList.map fun r => (r.loc.map (·.line) |>.getD 0, r.message)
+
+/-! A null pointer that is no null pointer constant (`(void *)(void *)0`,
+C17 6.3.2.3p3), which the pinned frontend also converts by
+`nullToPointer`, is refused converted to a pointer to a function, as a
+conversion between a pointer to a function and one to `void` (J.5.7):
+initialised, assigned, compared, as a conditional's arm (also as a
+callee) and cast; `(void *)0` and `0` stay admitted. -/
+#guard ["F p = (void *)(void *)0;", "F p; p = (void *)(void *)0;", "F p = f; if (p == (void *)(void *)0) return 1;",
+    "F p = c ? f : (void *)(void *)0;", "F p = (F)(void *)(void *)0;", "return (c ? f : (void *)(void *)0)(0);"].all
+  fun b => (msgs? s!"typedef int (*F)(int); static int f(int x) \{ return x; } int g(int c) \{ {b} return 0; }").map
+    (fun ms => ms.any (holds · "of a null pointer that is no null pointer constant") && ms.any (holds · "J.5.7")) == some true
+#guard ["F p = (void *)0;", "F p = 0;", "F p = f; if (p == (void *)0) return 1;", "F p = c ? f : (void *)0;",
+    "F p = (F)(void *)0;"].all
+  fun b => msgs? s!"typedef int (*F)(int); static int f(int x) \{ return x; } int g(int c) \{ {b} return 0; }" == some []
+
+/-! A K&R definition's parameter holding a pointer to a function, and an
+argument holding one in a call without a prototype, are each refused at
+their own line (`checkFunction`'s `checkSigTy`, `checkUnprotoArgs`); the
+same argument passed as a `void *` is admitted. -/
+#guard (lineMsgs? "typedef int (*F)(int);\nstatic int g(p) F *p; { return (*p)(0); }\nstatic int h(int x) { return x; }\nint main(void) { F q = h; return g(&q); }").map
+  (fun ms => ms.any (fun (l, m) => l == 2 && holds m "a parameter of 'g'") &&
+    ms.any (fun (l, m) => l == 4 && holds m "called without a prototype")) == some true
+#guard ids? "typedef int (*F)(int);\nstatic int g(p) void *p; { return (*(F *)p)(0); }\nstatic int h(int x) { return x; }\nint main(void) { F q = h; return g((void *)&q); }" == some []
 
 /-! ### Functions without a prototype (the `functions` unblocker, PR B) -/
 

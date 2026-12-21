@@ -1074,7 +1074,18 @@ slice (`Ty.fn`, fn-ptr F3a), as a callee (`checkCallee`) or as a value.
 def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false)
     (nullSrc : Bool := false) : Result :=
   match k with
-  | .lvalue | .nullToPointer | .toVoid => ok
+  | .lvalue | .toVoid => ok
+  | .nullToPointer =>
+    -- The pinned frontend also gives a pointer cast of the null pointer
+    -- constant, `(void *)(void *)0`, which is a null pointer but no null
+    -- pointer constant (C17 6.3.2.3p3), as a `nullToPointer` conversion:
+    -- to a pointer to a function, only an integer constant's or
+    -- `(void *)0`'s (`nullSrc`) is the constant's conversion, and any
+    -- other is refused as `.pointerToPointer`'s is (J.5.7).
+    if CType.isFnPtr dst.ty && (src.ty matches .pointer _) && !nullSrc then
+      reject "slice.conv" loc
+        s!"a conversion from '{QualType.show src}' to '{QualType.show dst}' of a null pointer that is no null pointer constant (C17 6.3.2.3p3: only an integer constant expression of value 0, or one cast to 'void *'), between a pointer to a function and a pointer to an object or to void (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; an implicit one violates a constraint whatever the value, of assignment, 6.5.16.1p1, equality, 6.5.9p2, or a conditional's operands, 6.5.15p3; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice"
+    else ok
   | .intPromotion | .usualArith | .assign | .cast | .defaultArgPromotion =>
     -- An identity cast of a pointer (`identityPtrCast`, #808) is a no-op.
     if intToIntConv src dst || identityPtrCast k src dst then ok
