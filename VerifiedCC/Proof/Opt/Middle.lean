@@ -7,6 +7,7 @@ import VerifiedCC.Proof.Opt.SlotsSsa
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Lower.LinChecks
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Proof.Ssa.Form
 
 /-!
 # The passes' input: `Pre` of the middle end's output
@@ -28,6 +29,10 @@ headers the passes keep):
   construction (`ssa_progBody`);
 * the slot discipline: `linearise_slotDisc`, kept by SSA construction
   (`ssa_slotDisc`).
+
+The schedule also takes SSA of the non-floating temporaries
+(`Cfg.SsaInt`) of each unit (`ssaInt_middle`): SSA construction's
+(`Ssa.construct_ssaInt`), from `Linearise.ok` and `Linearise.noParams`.
 -/
 
 namespace VerifiedCC.Compile.Linearise
@@ -156,5 +161,10 @@ theorem pre_middle {lc : Lc.Unit} (hok : Lc.Ok lc) (hpos : ∀ fn ∈ (middle lc
     exact callTyped_of ((hb fn hfn (l, blk) hl).1 i hi)
   · intro fn hfn l blk hl
     exact retTyped_of (hb fn hfn (l, blk) hl).2
+
+/-- **SSA of the non-floating temporaries of the middle end's output**
+for an `Lc.Ok` unit. -/
+theorem ssaInt_middle {lc : Lc.Unit} (hok : Lc.Ok lc) : Cfg.SsaInt (middle lc) :=
+  Proof.Ssa.construct_ssaInt (Linearise.ok hok) (Linearise.noParams hok)
 
 end VerifiedCC.Proof.Opt

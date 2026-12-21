@@ -3817,9 +3817,12 @@ still refuses both. The bit-field rules of literals (`Red.litPickBF` to
 
 One mutation per new rule of docs/C-SEMANTICS.md, *Variadic functions*
 (and for the `variadic = false` premise the rule adds to
-`CallStep.internal` and `internalVol`). `va_arg_reads_slot` is the test
-that every `va_arg` step reads a slot holding an argument of an agreeing
-type; the tests of the undefined cases (`va_arg_past_last_no_step`,
+`CallStep.internal` and `internalVol`). `va_arg_reads_slot` is the test,
+on the fixtures' shape (`ap` at block 0, the areas at blocks 1 and 2,
+whole pointers), that every INTEGER `va_arg` step from an area the units own reads a
+slot holding an argument of an agreeing type, and
+`va_arg_sse_reads_slot` its SSE counterpart (an environment-owned area
+is read as bytes, `VaEnvArea`); the tests of the undefined cases (`va_arg_past_last_no_step`,
 `va_arg_int_as_long_no_step`, ...) are built on it. `va-inexact-union`, `va-inexact-atomic`, `va-inexact-complex`
 and `va-inexact-vla` were retired by #183, which makes `tyCompatIn`
 compare unions, atomic, complex and variable length array types as C17
@@ -3858,13 +3861,24 @@ the flexible-array flag (*The last gaps of type compatibility*):
 | `va-arg-ovf-slot` | C/Expr | Red.vaArgOvf: an overflow slot holding no argument may be read | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
 | `va-arg-ovf-round` | C/Expr | Red.vaArgOvf: a 16-byte read is not rounded up to 16 | C/SemTestsVarargs `va_arg_overflow_int128` | not measured |
 | `va-arg-ovf-advance` | C/Expr | Red.vaArgOvf: `overflow_arg_area` does not advance | C/SemTestsVarargs `va_arg_overflow` | not measured |
+| `va-next-sse-bank` | C/Varargs | vaNext: an SSE argument in a vector register takes a general-purpose register too | C/SemTestsVarargs `layout_double_reg` | not measured |
+| `va-next-sse-ovf` | C/Varargs | vaNext: an SSE argument in the overflow area takes 16 bytes, not 8 | C/SemTestsVarargs `layout_double_stack` | not measured |
+| `va-class-double` | C/Varargs | vaClass: a floating type has no class, so a `double` has no layout | C/SemTestsVarargs `layout_double_reg` | not measured |
+| `va-entry-fp` | C/Step | CallStep.internalVa: `fp_offset` starts at 0, not past the general-purpose registers | C/SemTestsVarargs `call_va_frame` | not measured |
+| `va-arg-sse-advance` | C/Expr | Red.vaArgSse: `fp_offset` advances by 8, not 16 | C/SemTestsVarargs `va_arg_double_reg` | not measured |
+| `va-arg-sse-needs-gp` | C/Expr | Red.vaArgSse: the list must also read as `VaListGet`, so an indeterminate `gp_offset` blocks an SSE read | C/SemTestsVarargs `va_arg_double_no_gp` | not measured |
+| `va-get-fp-field` | C/Varargs | VaListGetFp: decodes `gp_offset` in place of `fp_offset` | C/SemTestsVarargs `getFp_fields` | not measured |
+| `va-arg-sse-cursor` | C/Expr | Red.vaArgSse: the register slot's record is not matched on `overflow_arg_area` | C/SemTestsVarargs `va_arg_sse_reads_slot` | not measured |
+| `va-arg-sse-type` | C/Expr | Red.vaArgSse: no type check against the slot's argument | C/SemTestsVarargs `va_arg_sse_reads_slot` | not measured |
+| `va-arg-sse-ovf-type` | C/Expr | Red.vaArgSseOvf: no type check against the slot's argument | C/SemTestsVarargs `va_arg_sse_reads_slot` | not measured |
+| `va-arg-sse-ovf-advance` | C/Expr | Red.vaArgSseOvf: `overflow_arg_area` advances by 16 past a `double`, not 8 | C/SemTestsVarargs `va_arg_double_ovf` | not measured |
 | `va-inslice` | C/Expr | NodeInSlice: `va_arg` is not of the slice (stuck, not undefined) | C/SemTestsVarargs `va_inSlice` | not measured |
 | `va-internal-variadic` | C/Step | CallStep.internal: may enter a variadic definition, without its frame | C/SemTestsVarargs `call_va_frame` | not measured |
 | `va-internalvol-variadic` | C/Step | CallStep.internalVol: the same | C/SemTestsVarargs `call_va_frame` | not measured |
 | `va-entry-gp` | C/Step | CallStep.internalVa: `gp_offset` ignores the named parameters | C/SemTestsVarargs `call_va_frame` | not measured |
 | `va-arg-order` | C/Expr | Red.vaArgReg: the slot read need not be the next argument | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
 | `va-start-ovfoff` | C/Varargs | vaListBytes: `overflow_arg_area` ignores the named stack parameters | C/SemTestsVarargs `vaListBytes_frame` | not measured |
-| `va-callub-out` | C/Step | Step.callUB: a variadic call with a floating argument is undefined | C/SemTestsVarargs `callUB_notVa` | not measured |
+| `va-callub-out` | C/Step | Step.callUB: a variadic call outside the domain (`VaCallOut`, such as one passing a `long double`) is undefined | C/SemTestsVarargs `vaCallOut_no_ub` | not measured |
 | `va-entry-areas` | C/Step | CallStep.internalVa: the areas do not end when the function returns | C/SemTestsVarargs `call_va_frame` | not measured |
 | `va-cursor-amb` | C/Varargs | VaCursor: an ambiguous overflow pointer is not read as one past the overflow area's end | C/SemTestsVarargs `va_arg_after_ambiguous_ovf` | not measured |
 | `va-callout-void` | C/Step | VaCallOut: a missing value of floating type puts the call outside the domain | C/SemTestsVarargs `call_va_missing_not_out` | not measured |
@@ -5261,7 +5275,7 @@ each batch was run once on its own.
 | `atom-noreturn-nonatomic` | C/Step | Step.extRetNoreturnUB: atomic result type to OfAbiRet | C/SemTestsAtomics `noreturn_atomic_ext_ret_ub` | not measured |
 | `atom-va-argsok-nonatomic` | C/Step | CallStep.internalVa: ArgsOK of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_param` | not measured |
 | `atom-va-fixed-nonatomic` | C/Step | CallStep.internalVa: vaFixed of the atomic parameter type | C/SemTestsVarargs `call_va_frame` | not measured |
-| `atom-vacallout-argsok-nonatomic` | C/Step | VaCallOut: ArgsOK of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_double_out` | not measured |
+| `atom-vacallout-argsok-nonatomic` | C/Step | VaCallOut: ArgsOK of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_long_double_out` | not measured |
 | `atom-vacallout-fixed-nonatomic` | C/Step | VaCallOut: vaFixed of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_not_out` | not measured |
 | `atom-volstore-mem` | C/Step | AtomicVolStep.store: the memory before the write kept | C/SemTestsAtomics `atomic_vol_store` | not measured |
 | `atom-va-ret-nonatomic` | C/Step | CallStep.internalVa: an atomic structure result entered | C/SemTestsVarargs `call_va_no_struct_ret` | not measured |
@@ -6140,9 +6154,16 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 | `m72-builtin-rmw-memcpy` | Frontend/Slice | Slice.ExprNode.facts: __builtin_memcpy does not count as a callee-like builtin for slice.builtin-rmw | tests/lean/StructsTests `d72_builtin_rmw` | not measured |
 | `m72-call-order` | Frontend/Slice | Slice.fullChecks: a call, with a write and another access that may meet it, is not refused (slice.call-order) | tests/lean/StructsTests `d72_call_order` | tests/run.sh (not measured) |
 | `m72-call-order-local` | Frontend/Slice | Slice.Access.of: an automatic object whose address is never taken is not flagged unreached, so it counts as reachable through a pointer (Access.unreached unchanged) | tests/lean/StructsTests `d72_call_order` | not measured |
-| `m72-call-order-inner` | Frontend/Slice | Slice.ExprNode.facts: a simple assignment's own operands' value computations count as unsequenced with its store (compound assignments and increments unchanged) | tests/lean/StructsTests `d72_call_order` | not measured |
-| `m72-call-order-seq` | Frontend/Slice | Slice.NestedWrite.seq: accesses across a sequence point from a write count as unsequenced with it | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-inner` | Frontend/Slice | Slice.ExprNode.facts: a simple assignment's store, when its operands hold a call, is paired with its own operands' accesses, as if not sequenced after their value computations (6.5.16p3) | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-seq` | Frontend/Slice | Slice.FullFacts.seq: a write before a sequence point is paired with the accesses after it, as if not sequenced with them (NestedWrite.join in place of NestedWrite.seq, which also drops its beforeRoot, byCall and condCalls updates) | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-call-order-before` | Frontend/Slice | Slice.FullFacts.callee: a write in a call's arguments counts as unsequenced with the root's store | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-sib` | Frontend/Slice | Slice.FullFacts.sib: two operands not sequenced with each other are combined without pairing a write of one with the other's accesses | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-promote` | Frontend/Slice | Slice.NestedWrite.join: a call beside both members of a pending pair does not make it separable | tests/lean/StructsTests `d72_call_order_sep` | not measured |
+| `m72-call-order-reach` | Frontend/Slice | Slice.NestedWrite.join: a call of the write's own operand (one it follows) does not separate it from an access beside it | tests/lean/StructsTests `d72_call_order_sep` | not measured |
+| `m72-call-order-args` | Frontend/Slice | Slice.FullFacts.callee: an access in a call's arguments keeps counting as one no call may run with, so a write beside the call is not separated from it | tests/lean/StructsTests `d72_call_order_sep` | not measured |
+| `m72-call-order-access` | Frontend/Slice | Slice.NestedWrite.pairAccess: a write in an operand, which a call there may follow, is not separated from the operator's access | tests/lean/StructsTests `d72_call_order_sep` | not measured |
+| `m72-call-order-arms` | Frontend/Slice | Slice.ExprNode.facts: a call in one arm of a conditional counts as one that may run with the accesses of the other | tests/lean/StructsTests `d72_call_order_sep` | not measured |
+| `m72-call-order-root-precede` | Frontend/Slice | Slice.fullChecks: a write that every call precedes still pairs with the root's store and read | tests/lean/StructsTests `d72_call_order_sep` | not measured |
 | `m72-call-order-sure` | Frontend/Slice | Slice.FullFacts.seq: a call in an operand that may be skipped counts as settling the writes before it | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-call-order-many` | Frontend/Slice | Slice.fullChecks: an expression past the cap (64 accesses or 64 nested writes, counted before merging) passes the call-order check | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-call-order-base` | Frontend/Slice | Slice.Expr.ptrBase?: a pointer whose syntax shows no variable (a loaded pointer) is taken as into one variable, so its dereference meets no other variable | tests/lean/StructsTests `d72_call_order_base` | not measured |
@@ -6157,6 +6178,12 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 | `m72-call-order-type-char` | Frontend/Slice | Slice.accessClass: unsigned char has a class, so an unsigned char access no longer meets a variable of another class | tests/lean/StructsTests `d72_call_order_type` | not measured |
 | `m72-call-order-type-sign` | Frontend/Slice | Slice.accessClass: the classified integer kinds are split by kind, so a variable no longer meets an access of its corresponding signed or unsigned kind (long and unsigned long) | tests/lean/StructsTests `d72_call_order_type` | not measured |
 | `m72-union-addr-decay` | Frontend/Slice | Slice.d72Node: a union member array's decay is not checked (`slice.union-addr`) | tests/lean/StructsTests `d72_union_addr` | not measured |
+| `m72-union-addr-confined-linkage` | Frontend/Slice | Slice.confinedParam: the internal-linkage requirement is removed, so a function with external linkage counts as a confined callee | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
+| `m72-union-addr-confined-leak` | Frontend/Slice | Slice.ExprNode.leaksParam: an operand carrying the parameter or its value (an assignment, a call's argument, a comparison, a conversion, ++) is not a leak | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
+| `m72-union-addr-confined-addr` | Frontend/Slice | Slice.ExprNode.leaksParam: the address of an lvalue reached through the parameter (&p[1], p->arr) is not a leak | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
+| `m72-union-addr-confined-root` | Frontend/Slice | Slice.Expr.confines: a full expression that is the parameter's value itself (return p, an initialiser q = p) is not a leak | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
+| `m72-union-addr-confined-write` | Frontend/Slice | Slice.Expr.confines: a full expression dereferencing the parameter may write anything (through it, a global) | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
+| `m72-union-addr-confined-addrlocals` | Frontend/Slice | Slice.confinedParam: every automatic object of the callee counts as unreached, its address taken or not | tests/lean/StructsTests `d72_union_addr_confined` | not measured |
 | `m72-check-hooked` | Frontend/Slice | Slice.checkAt: the decision-72 refusals are not part of the intake | tests/lean/StructsTests `d72_checked` | tests/run.sh (not measured) |
 
 ## Aggregates PR A: automatic structures without an initialiser
@@ -6310,7 +6337,6 @@ test is the one it is listed with, to be confirmed by the weekly run).
 | `m440b-inttoptr-src` | Frontend/Slice | Slice.intToPtrConv: any operand type converts to a pointer | tests/lean/IntakeTests `conv_ptr_int_edges` | not measured |
 | `m440b-tcin-inttoptr` | Frontend/Slice | Slice.tcIn: a conversion from an integer is not type-changing, so a member access through it passes slice.pun | tests/lean/IntakeTests `intToPtr_pun` | not measured |
 | `m440b-punbase-inttoptr` | Frontend/Slice | Slice.punBase: a conversion from an integer is not a base, so an element access through it is refused | tests/lean/IntakeTests `intToPtr_pun` | not measured |
-| `m440b-directbase-wide` | Frontend/Slice | Slice.directBase: a conversion from an integer is a direct base, so checkBackCast admits (struct S *)(int *)n | tests/lean/IntakeTests `intToPtr_pun` | not measured |
 | `m440b-pure-conv` | Frontend/Slice | Expr.readsNothing: a conversion between a pointer and an integer is pure, so an out-of-order initialiser or a GNU range may reorder or replicate it | tests/lean/IntakeTests `ptr_int_conv_impure` | not measured |
 | `m440b-inttoptr-sibling` | Frontend/Slice | Slice.intToPtrSiblingAt?: an integer-to-pointer conversion with another impure value of the same initialiser is admitted | tests/lean/IntakeTests `intToPtr_sibling` | not measured |
 | `m440b-static-ptrtoint` | Frontend/Slice | Slice.checkStaticInit: a pointer-to-integer conversion in a static initializer is admitted | tests/lean/IntakeTests `static_ptrToInt_rejected` | not measured |
@@ -6346,15 +6372,9 @@ conversions between pointer types of the slice pass the type check
 | `vp-condarms-mixedaddrderef` | Frontend/Slice | mixedStarts: `&*q` taken for a start | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-convin` | Frontend/Slice | mixedConv: a conditional above every conversion is never judged (`*(k ? (char *)(void *)&g.c : q)` loses its `slice.expr`, keeping `slice.union-addr`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-convin-identity` | Frontend/Slice | convIn: a qualifier-only `pointerToPointer` node counts | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-backcast-off` | Frontend/Slice | checkBackCast: the composite-destination branch disabled (`slice.pun` may still refuse an access) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-backcast-direct` | Frontend/Slice | checkBackCast: a pointer read from an object or returned by a call not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-backcast-roundtrip` | Frontend/Slice | checkBackCast: a round trip not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-backcast-null` | Frontend/Slice | checkBackCast: a null pointer constant not recognised (`p == (void *)0` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-nullstart-chain` | Frontend/Slice | nullStart: a chain of pointer conversions not followed | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-align-restored` | Frontend/Slice | checkBackCast: the scalar size refusal restored (before #755 PR 2: `(int *)(unsigned char *)p` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-align-restored` | Frontend/Slice | checkNode (its `.conv` arm): the scalar size refusal restored (before #755 PR 2: `(int *)(unsigned char *)p` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-direct-lvalue` | Frontend/Slice | directBase: a pointer read from an object not a recognised base | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-direct-call` | Frontend/Slice | directBase: a call's result not a recognised base | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-direct-chain` | Frontend/Slice | directBase: a chain of conversions not followed (`(struct s *)(void *)p` refused) | tests/lean/VoidPtrTests `voidptr_conversions` | not measured |
 | `vp-starttc-identity` | Frontend/Slice | startsTC: every start changes the type | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-starttc-chain` | Frontend/Slice | startsTC: a chain not followed past a conversion | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-pun-off` | Frontend/Slice | checkCondArms: the `slice.pun` check removed (the mixed-arm rejection stays, so a mixed conditional cast is still refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
@@ -6923,7 +6943,7 @@ was run once and killed by its named test.
 | `m4vc1-asm-vol-items` | C/Step | Step.asmVolUB: a block whose operands have no meaning (`AsmItemsOK`) is undefined, not a refusal | C/SemTestsVolCases `asm_vol_mixed_not_ub` | not measured |
 | `m4vc1-volobj-slice` | C/Expr | RedUB.volObj: a node outside the slice (GNU `v += &g`) is undefined, not a refusal | C/SemTestsVolCases `vol_fnptr_add_not_ub` | not measured |
 | `m4vc1-volobj-nullptr` | C/Expr | RedUB.volObj: a `nullptr_t` access, outside `NodeInSlice`, is not judged | C/SemTestsVolCases `nullptr_vol_read_ub` | not measured |
-| `m4vc1-volva-slice` | C/Expr | RedUB.volVa: `va_arg` of a `double`, outside the slice, is undefined, not a refusal | C/SemTestsVolCases `va_vol_double_not_ub` | not measured |
+| `m4vc1-volva-slice` | C/Expr | RedUB.volVa: `va_arg` of a `long double`, outside the slice, is undefined, not a refusal | C/SemTestsVolCases `va_vol_long_double_not_ub` | not measured |
 | `m4vc1-volranges-unnamed` | C/Volatile | compRanges: an unnamed volatile bit-field, padding, has volatile bytes | C/SemTestsVolCases `volRanges_unnamed_bitfield` | not measured |
 | `m4vc1-volagg-flex` | C/Expr | RedUB.volAgg: a whole read or assignment is judged at all its bytes, a flexible array member's too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
 | `m4vc1-aggcopy-flex` | C/Volatile | aggCopyRanges: a structure's copy accesses its flexible array member's bytes too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
@@ -7197,7 +7217,7 @@ keeps the representative idempotent.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `c440-char-read-exposes` | C/Mem | Decode.int: an integer read of a pointer's fragment reveals its object without exposing it, so, for an object not yet exposed, v[7] = v[7] loses *p | C/SemTestsPtrBytes `char_read_exposes` | not measured |
-| `c440-expose-skip` | C/Mem | ExposeFrags.fragDead: a live pointer's fragment may be skipped, so a character read of it need not expose its object | C/SemTestsPtrBytes `expose_known` | not measured |
+| `c440-expose-skip` | C/Mem | ExposeFrags.fragDead: a live pointer's fragment may be skipped (no reveal of a dead block either), so a character read of it need not expose its object | C/SemTestsPtrBytes `expose_known` | not measured |
 | `c440-cand-unexposed` | C/Mem | Cand: an unexposed object is a candidate, so v[7] = 0 with no read, of an object not yet exposed, keeps *p | C/SemTestsPtrBytes `no_cand` | not measured |
 | `c440-inttoptr-none-any` | C/Mem | IntToPtr.none: an address with a candidate may still convert to empty provenance, so a reload after v[7] = v[7] may lose *p | C/SemTestsPtrBytes `charcopy_reload_every` | not measured |
 | `c440-inttoptr-two-upper` | C/Mem | IntToPtr.two: an address at the boundary of two exposed objects converts to the upper one, not an ambiguity | C/SemTestsPtrBytes `boundary_load` | not measured |
@@ -7256,7 +7276,8 @@ declaration reached again, `Step.initIndet`)
 of an object that is not `register`-like picks the byte and writes it
 back (`Mem.LoadChar.pick`); a `register`-like object's byte stored as `.undef`
 (`Block.regLike`, set at `AllocLocals` from `regLikeIn`, C17 6.3.2.1p2)
-and a dead pointer's fragment still read as `.undef`. `RedUB.picked`
+and, at C1 (before C2a, section *A dead pointer's fragment reads as its address byte* below),
+a dead pointer's fragment still read as `.undef`. `RedUB.picked`
 makes a redex undefined when some pick of the byte it reads as a
 character (`RedReadsChar`, `readTarget`) leaves it no step.
 
@@ -7275,7 +7296,7 @@ they follow the move and were not rerun.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `ix-pick-reglike` | C/Mem | LoadChar.pick: a register-like object's never-written byte is picked too | C/SemTestsIndet `regLike_read_only` | not measured |
-| `ix-pick-written` | C/Mem | LoadChar.pick: any byte read as indeterminate is picked, a dead pointer's fragment included | C/SemTestsIndet `frag_read_only` | not measured |
+| `ix-pick-written` | C/Mem | LoadChar.pick: any byte of a block whose regLike is false read as indeterminate may also be picked, a fragment of a pointer into a missing block included | C/SemTestsIndet `frag_read_only` | not measured |
 | `ix-pick-writeback` | C/Mem | LoadChar.pick: the picked byte is not written back, so a later read may differ | C/SemTestsIndet `pick_read` | not measured |
 | `ix-reglike-any` | C/Mem | LoadChar.regLike: any object's never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
 | `ix-undef-any` | C/Mem | LoadChar.undef: a never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
@@ -8164,3 +8185,50 @@ on the PR.
 | `fl869-object-double` | Frontend/Slice | QualType.object?: an array of `double` is no object type | tests/lean/IntakeTests `flt_array_object` | the floating-array `#guard`s |
 | `fl869-object-count` | Frontend/Slice | QualType.object?: an array of `float` counts one element | tests/lean/IntakeTests `flt_array_object` | not measured |
 | `fl869-size` | Frontend/Slice | Ty.size: a floating element has size 1, so `checkAlign` refuses its type's alignment | tests/lean/IntakeTests `flt_array_align` | the floating-array `#guard`s |
+
+## Qualified floating types (#870)
+
+`QualType.flt?`, `elem?` and `object?` take the slice's qualifiers
+(`sliceQuals`) for `float` and `double` (docs/design/FLOATS.md, section
+18). The mutations revert one arm each to `plainQuals` (so a `const`
+form is refused), weaken one to the alignment check alone (so a
+`volatile` form is admitted), or weaken one to the volatile check alone
+(the `-align` mutations, so a form with an aligned typedef's alignment is
+admitted). Registered on #1016; not yet run.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fl870-flt-plain` | Frontend/Slice | QualType.flt?: a `const double` is no floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | the qualified-floating `#guard`s |
+| `fl870-flt-vol` | Frontend/Slice | QualType.flt?: a `volatile float` is a floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | the `volatile` floating `#guard`s |
+| `fl870-elem-vol` | Frontend/Slice | QualType.elem?: a `volatile float` is an element, so a pointer to `volatile float` is admitted | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-object-vol` | Frontend/Slice | QualType.object?: an array of `volatile double` is an object type | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-elem-plain` | Frontend/Slice | QualType.elem?: a `const double` is no element, so a pointer to `const double` is refused | tests/lean/IntakeTests `flt_quals_slice` | the qualified-pointee `#guard`s |
+| `fl870-object-plain` | Frontend/Slice | QualType.object?: an array of `const float` is no object type | tests/lean/IntakeTests `flt_quals_slice` | the qualified-array `#guard`s |
+| `fl870-flt-float-plain` | Frontend/Slice | QualType.flt?: a `const float` is no floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-elem-float-plain` | Frontend/Slice | QualType.elem?: a `const float` is no element, so a pointer to `const float` is refused | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-object-double-plain` | Frontend/Slice | QualType.object?: an array of `const double` is no object type | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-flt-double-vol` | Frontend/Slice | QualType.flt?: a `volatile double` is a floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-elem-double-vol` | Frontend/Slice | QualType.elem?: a `volatile double` is an element, so a pointer to `volatile double` is admitted | tests/lean/IntakeTests `flt_ptr_slice` | not measured |
+| `fl870-object-float-vol` | Frontend/Slice | QualType.object?: an array of `volatile float` is an object type | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-flt-d-align` | Frontend/Slice | QualType.flt?: an aligned `double` is a floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-flt-f-align` | Frontend/Slice | QualType.flt?: a `const` aligned `float` is a floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-elem-d-align` | Frontend/Slice | QualType.elem?: an aligned `double` is an element, so a pointer to one is admitted | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-elem-f-align` | Frontend/Slice | QualType.elem?: an aligned `float` is an element, so a pointer to one is admitted | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-object-d-align` | Frontend/Slice | QualType.object?: an array of aligned `double` is an object type | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-object-f-align` | Frontend/Slice | QualType.object?: an array of aligned `float` is an object type | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+
+
+## A dead pointer's fragment reads as its address byte (C2a of #267's indeterminate-read fix)
+
+The rules are `Mem.intByte`, `Mem.fragAddr`, `Mem.RevealDead`,
+`Mem.DeadAddr`, `Mem.ExposeFrags` and `Mem.AllPlaced`; each mutation in
+the table weakens one of them, as its Change column says.
+Registered and run once on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c2a-fragaddr-live` | C/Mem | Mem.fragAddr: a dead block's fragment has no address, so a copied pointer byte is lost when its pointee dies | C/SemTestsLostFrag `decode_dead_mk` | not measured |
+| `c2a-deadaddr-any` | C/Mem | Mem.DeadAddr: any positive, aligned, bounded address, also one over an object alive with the dead block | C/SemTestsLostFrag `deadAddr_avoids_live` | not measured |
+| `c2a-revealdead-unrecorded` | C/Mem | Mem.RevealDead.fresh: the revealed address is not recorded, so intByte stays none (a character read gives undef) | C/SemTestsLostFrag `own_unplaced_reads` | not measured |
+| `c2a-expose-noreveal` | C/Mem | ExposeFrags.fragDead: a dead block with no address is not revealed, so intByte stays none (a character read gives undef) | C/SemTestsLostFrag `ownU_expose` | not measured |
+| `c2a-allplaced-live` | C/Asm | Mem.AllPlaced: only the live blocks need an address, so an asm entry can leave a dead block unplaced | C/SemTestsAsm `asm_entry_places_dead` | not measured |

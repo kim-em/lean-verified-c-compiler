@@ -81,7 +81,7 @@ theorem esz_eq_ew_all (X : Ctx) (m : Mem) :
     | (obtain ⟨q, hq⟩ := isSome_iff'.mp hv
        rcases ptrVal_cases hq with ⟨a, cst, fe, ty, cat, loc, h, hd⟩ | ⟨a, i, sz, sub, ty, cat, loc, q, n, h, hq, hn, -⟩ |
          ⟨_, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, h, hpt, hvf, hl, -⟩ |
-         ⟨_, _, _, _, _, _, _, h, hq, -⟩ | ⟨_, _, _, _, h, hl⟩ <;>
+         ⟨_, _, _, _, _, _, _, h, hq, -⟩ | ⟨_, _, _, _, h, hl⟩ | ⟨_, _, _, _, _, _, h, hq, -⟩ <;>
          cases h <;>
          first
            | (obtain ⟨r, t, l, b, blk, rfl, -⟩ := decayPtr_some ‹decayPtr _ _ _ = _›; simp [esz, ew])
@@ -129,6 +129,7 @@ theorem PE.μ_eq {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r)
   | mpload _ _ ih => simp [μ, μl, W, Wl, ih]
   | addrOf _ _ ih => simp [μ, μl, W, Wl, ih]
   | pconv _ _ ih => simp [μ, μl, W, Wl, ih]
+  | pcast _ _ ih => simp [μ, μl, W, Wl, ih]
 
 theorem μl_set {kids : List RExpr} {i : Nat} {k k' : RExpr} (hk : kids[i]? = some k) (h : μ k' < μ k) :
     μl (kids.set i k') < μl kids := by
