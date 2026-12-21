@@ -242,4 +242,65 @@ theorem exec_sortPass [E.PreTrue] (hL : SiftLink L u bs bh) (hs : SiftSpec L E u
   exact hk _ (hi.sift hKs hokF (hfa.siftL 0 (by omega)))
 end
 
+/-! ### The sort loop -/
+
+section
+variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {u bp bc bs bh : Nat} {b : BlockId}
+  {x sr sm : Nat} {i : Int} {stk : List Frame} {K : Cont}
+
+/-- **The sort loop**, from `n` holding `m < N`, the heap `a'` with
+`downL a' m` the sort-down of `a` from `N - 1`: it ends in the
+continuation (`hk`) with `n` holding `0` and the heap `downL a (N - 1)`. -/
+theorem sort_loop [E.PreTrue] (hL : SiftLink L u bs bh) (hs : SiftSpec L E u bh) (a : Arr)
+    {sT sP : QualType} {lc : List SrcPos} {l₁ l₂ : SrcPos} {lt la lh₁ lb lh₂ lh₃ ld lh₄ ls ls' : List SrcPos}
+    (hk : ∀ A M, MA u b A → MInv L E u bp bc bs bh b x sr sm i (some 0) (downL a 4999) M →
+      Exec L E log Q (.stmt .null K A stk M)) :
+    ∀ m : Nat, m < 5000 → ∀ A a' M, MA u b A → MInv L E u bp bc bs bh b x sr sm i (some (m : Int)) a' M →
+      downL a' m = downL a 4999 →
+      Exec L E log Q (.stmt (sortFor sT sP lc l₁ l₂ lt la lh₁ lb lh₂ lh₃ ld lh₄ ls ls') K A stk M) := by
+  have hT := hL.target
+  intro m
+  induction m with
+  | zero =>
+    intro _ A a' M hA hi he
+    rw [downL.eq_1] at he
+    rw [he] at hi
+    refine exec_for (mpv_cmpI hT hA .gt (.inr rfl) hA.n hi.cnv 0 lc) (fun h => by simp [cmpNum] at h) fun _ => ?_
+    exact hk A M hA hi
+  | succ m ih =>
+    intro hm A a' M hA hi he
+    refine exec_for (mpv_cmpI hT hA .gt (.inr rfl) hA.n hi.cnv 0 lc) (fun _ => ?_) fun h => by
+      simp [cmpNum] at h
+    refine exec_sortPass hL hs hA (by omega) hm hi fun M' hi' => ?_
+    -- `n--`
+    have hA' := hA.bindT M.next
+    refine exec_nullForIncDec (inc_decI hT hA' (.inr rfl) hA'.n hi'.cnv (by omega) (by omega) l₁) ?_
+    rw [convInt_int' hT (by omega) (by omega)]
+    have hi₂ := hi'.storeN (n' := ((m + 1 : Nat) : Int) - 1) (by omega) (by omega)
+    rw [show ((m + 1 : Nat) : Int) - 1 = (m : Int) by push_cast; omega] at hi₂ ⊢
+    exact ih (by omega) _ _ _ hA' hi₂ (by rw [← he]; rfl)
+
+/-- **The sort loop's block**: `n = N - 1`, then the loop (`sort_loop`,
+from `N - 1`); the continuation (`hk`) after the block has `n` holding
+`0` and the heap `downL a (N - 1)`. -/
+theorem sort_block [E.PreTrue] (hL : SiftLink L u bs bh) (hs : SiftSpec L E u bh) {A : Act} (hA : MA u b A)
+    {n : Option Int} {a : Arr} {M : Mem} (hi : MInv L E u bp bc bs bh b x sr sm i n a M)
+    {sT sP : QualType} {s₀ lc : List SrcPos} {l₁ l₂ : SrcPos} {lt la lh₁ lb lh₂ lh₃ ld lh₄ ls ls' : List SrcPos}
+    (hk : ∀ A M, MA u b A → MInv L E u bp bc bs bh b x sr sm i (some 0) (downL a 4999) M →
+      Exec L E log Q (.stmt .null K A stk M)) :
+    Exec L E log Q (.stmt (.block #[] #[.expr (sortInit s₀),
+      sortFor sT sP lc l₁ l₂ lt la lh₁ lb lh₂ lh₃ ld lh₄ ls ls']) K A stk M) := by
+  have hT := hL.target
+  refine exec_block_nil (exec_nullSeq ?_)
+  have hv : pureVal ⟨L, A⟩ M (arC .sub 5000 1 s₀[1]! s₀[2]! s₀[3]!) = some 4999 := by
+    simp (config := { decide := true }) [pureVal, intTy, arithIntOf, Ast.Expr.ty, QualType.ty, QualType.quals,
+      intArith, checkS]
+  refine exec_assignStmt ⟨⟨.local "n", tInt, s₀[0]!, rfl, hA.n, rfl, hA.declVol (by simp), access_int hT⟩,
+    hi.cn, hv⟩ ?_
+  refine exec_nullSeq ?_
+  refine sort_loop hL hs a (fun A' M' hA' hi' => exec_nullSeqEnd (exec_nullEnd (hk A' M' hA' hi'))) 4999
+    (by decide) A a _ hA ?_ rfl
+  exact hi.storeN (n' := 4999) (by decide) (by decide)
+end
+
 end TrackerTheorems.Heapsort

@@ -28,8 +28,11 @@ read, `pureVal_rdLocal_sameBut`).
   of the heap as the structure assignment reads and writes it.
 * `asgAgg_tHeap`, `asgAgg_heapHeap`, `asgAgg_heapT`: the premises of
   the three assignments.
-* `swapMem_heapHolds`, `swapMem_blocks`, `swapMem_next`,
-  `MemOK.swapMem`, `SameBut.swapMem`: what the exchange leaves.
+* `swapMem_heapHolds`, `swapMem_sameBut`, `swapMem_next`,
+  `swapMem_bytesAt_t`, `swapMem_slotAt_t`, `MemOK.swapMem`: what the
+  exchange leaves.
+* `exec_initT`: the declaration `struct rec t = { 0, 0 };` before the
+  exchange (both functions declare `t` so), leaving `t`'s bytes zero.
 -/
 
 namespace TrackerTheorems.Heapsort
