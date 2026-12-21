@@ -182,14 +182,11 @@ theorem MInv.sift (h : MInv L E u bp bc bs bh b x sr sm i n a M) (hk : KeepsP (h
 
 /-! ### Stores to the locals -/
 
-/-- A store to a local's block `c`, `b ≤ c < b + 5`: the blocks other
-than `c` are kept, and the soundness and `ExtInv`. -/
-theorem MInv.store_facts (h : MInv L E u bp bc bs bh b x sr sm i n a M) {c : BlockId} (h1 : b ≤ c) (h2 : c < b + 5)
-    (nb : Nat) (v : Int) :
-    (∀ c', c' ≠ c → (storeMem M c nb v).blocks c' = M.blocks c') ∧ MemOK (storeMem M c nb v) ∧
-      ExtInv L E u pcFty (storeMem M c nb v) ∧
-      (∀ c', b ≤ c' → c' < b + 5 → ∀ blk, (storeMem M c nb v).blocks c' = some blk → blk.shared = false) := by
-  refine ⟨fun c' e => storeMem_blocks_ne e, h.ok.storeMem (h.priv c h1 h2) _ _, h.ext.of_ext storeMem_extDefs', ?_⟩
+/-- **A store keeps the locals' blocks private**: a store changes no
+block's `shared` flag (`storeMem_flags`). -/
+theorem priv_storeMem {b : BlockId} {M : Mem}
+    (hp : ∀ c', b ≤ c' → c' < b + 5 → ∀ blk, M.blocks c' = some blk → blk.shared = false) (c : BlockId) (nb : Nat)
+    (v : Int) : ∀ c', b ≤ c' → c' < b + 5 → ∀ blk, (storeMem M c nb v).blocks c' = some blk → blk.shared = false := by
   intro c' h1' h2' blk hb'
   by_cases e : c' = c
   · subst e
@@ -197,8 +194,18 @@ theorem MInv.store_facts (h : MInv L E u bp bc bs bh b x sr sm i n a M) {c : Blo
     | none => simp [storeMem, hb₀] at hb'
     | some blk₀ =>
       obtain ⟨blk'', hb'', -, hs⟩ := storeMem_flags hb₀ nb v
-      rw [hb'] at hb''; cases hb''; rw [hs]; exact h.priv _ h1' h2' blk₀ hb₀
-  · exact h.priv c' h1' h2' blk (by rw [← storeMem_blocks_ne e]; exact hb')
+      rw [hb'] at hb''; cases hb''; rw [hs]; exact hp _ h1' h2' blk₀ hb₀
+  · exact hp c' h1' h2' blk (by rw [← storeMem_blocks_ne e]; exact hb')
+
+/-- A store to a local's block `c`, `b ≤ c < b + 5`: the blocks other
+than `c` are kept, and the soundness and `ExtInv`. -/
+theorem MInv.store_facts (h : MInv L E u bp bc bs bh b x sr sm i n a M) {c : BlockId} (h1 : b ≤ c) (h2 : c < b + 5)
+    (nb : Nat) (v : Int) :
+    (∀ c', c' ≠ c → (storeMem M c nb v).blocks c' = M.blocks c') ∧ MemOK (storeMem M c nb v) ∧
+      ExtInv L E u pcFty (storeMem M c nb v) ∧
+      (∀ c', b ≤ c' → c' < b + 5 → ∀ blk, (storeMem M c nb v).blocks c' = some blk → blk.shared = false) :=
+  ⟨fun _ e => storeMem_blocks_ne e, h.ok.storeMem (h.priv c h1 h2) _ _, h.ext.of_ext storeMem_extDefs',
+    priv_storeMem h.priv c nb v⟩
 
 theorem MInv.store_low (_h : MInv L E u bp bc bs bh b x sr sm i n a M) {c : BlockId} (h1 : b ≤ c) (nb : Nat) (v : Int)
     {c' : BlockId} (hc' : c' < b) : (storeMem M c nb v).blocks c' = M.blocks c' := storeMem_blocks_ne (by bomega)

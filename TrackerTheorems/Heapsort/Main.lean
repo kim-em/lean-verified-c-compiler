@@ -65,15 +65,7 @@ theorem Base.store (h : Base m₀ b M) {c : BlockId} (h1 : b ≤ c) (h2 : c < b 
   ok := h.ok.storeMem (h.priv c h1 h2) _ _
   ext := by rw [storeMem_extDefs']; exact h.ext
   next := by rw [storeMem_next]; exact h.next
-  priv c' h1' h2' blk hb' := by
-    by_cases e : c' = c
-    · subst e
-      cases hb₀ : M.blocks c' with
-      | none => simp [storeMem, hb₀] at hb'
-      | some blk₀ =>
-        obtain ⟨blk'', hb'', -, hs⟩ := storeMem_flags hb₀ nb v
-        rw [hb'] at hb''; cases hb''; rw [hs]; exact h.priv _ h1' h2' blk₀ hb₀
-    · exact h.priv c' h1' h2' blk (by rw [← storeMem_blocks_ne e]; exact hb')
+  priv := priv_storeMem h.priv c nb v
   c0 := by rw [storeMem_eq_setMem]; exact cellAt_setMem h.c0
   c1 := by rw [storeMem_eq_setMem]; exact cellAt_setMem h.c1
   c2 := by rw [storeMem_eq_setMem]; exact cellAt_setMem h.c2
