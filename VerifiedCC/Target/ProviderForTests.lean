@@ -1,0 +1,140 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.SemTestsLinkAttrs
+import VerifiedCCSpec.Correctness
+
+/-!
+# The provider of an interface name against the source's need (issue #1076)
+
+Tests of `Main.ProviderFor` (docs/design/COMMONS.md, section 6), the
+premise `ForeignFor.providerFits` asks of each interface name, over
+source units (ASTs) and foreign components:
+
+* **the exact winning row of a component**: one foreign component
+  defines `y` twice, a weak row then a strong row. The strong row wins
+  (`InputDefId` with `nth = 1`, `res_strong_row`, `winner_strong_row`),
+  so against `extern int y;` (a four-byte need, `need_y`) a weak
+  four-byte row before a strong two-byte one does not fit
+  (`fit_strong_short`), and the swapped sizes do (`fit_strong_ok`).
+  Choosing the first row of the component by name would accept the
+  first case and refuse the second;
+* **the common-storage branch**: against `extern int a[2];` (an
+  eight-byte, four-aligned need, `need_a`), foreign-only common requests
+  merged to too few bytes (`common_short`) or too small an alignment
+  (`common_underaligned`) do not fit; a declared function does not fit
+  common storage of enough bytes (`common_for_code`); the exact-size,
+  aligned control does (`common_exact`).
+-/
+
+namespace VerifiedCC.Main.ProviderForTests
+
+open VerifiedCC.Target LeanCFrontend LeanCFrontend.Ast
+open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsLinkAttrs
+
+/-- The options of each test unit. -/
+def o : Compile.Opts :=
+  { debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base,
+    codeModel := .nonPic }
+
+/-! ## The exact winning row -/
+
+/-- `extern int y;` -/
+def uY : List (Compile.Opts × Ast.Program) := [(o, unitOf #[gv "y" .external .declaration] #[])]
+
+/-- A foreign component defining `y` by a weak row of size `a`, then a
+strong row of size `b`, at one label in `.data`. -/
+def fY (a b : Nat) : Link.Component where
+  relro := []
+  foreign := true
+  pieces := [Link.opaquePiece .data 0x2000 8 [("y", 0)]]
+  defs := [{ name := "y", func := false, size := a, weak := true }, { name := "y", func := false, size := b }]
+
+theorem need_y : need uY "y" = some (.storage 4 4 true) := by decide +kernel
+
+theorem res_strong_row :
+    Link.expectedResolution (inputContributions uY [fY 4 2]) "y" = some (.regular ⟨1, "y", 1⟩) := by decide +kernel
+
+theorem winner_strong_row :
+    foreignWinner uY [fY 4 2] "y" = some (⟨1, "y", 1⟩, { name := "y", func := false, size := 2 }) := by
+  decide +kernel
+
+/-- The strong row has two bytes: no fit for a four-byte need, though
+the weak row before it has four. -/
+theorem fit_strong_short : ¬ ProviderFor uY [fY 4 2] "y" := by
+  have hr : Link.expectedResolution (inputContributions uY [fY 4 2]) "y" = some (.regular ⟨1, "y", 1⟩) := by
+    decide +kernel
+  have hw : foreignWinner uY [fY 4 2] "y" = some (⟨1, "y", 1⟩, { name := "y", func := false, size := 2 }) := by
+    decide +kernel
+  unfold ProviderFor
+  rw [hr]
+  intro h
+  obtain ⟨k, d, c, p, a, hk, hd, hc, hp, hl, hf⟩ := h (by decide)
+  rw [need_y, Option.some.injEq] at hk
+  rw [hw, Option.some.injEq, Prod.mk.injEq] at hd
+  obtain ⟨-, rfl⟩ := hd
+  subst hk
+  simp [ProviderFits] at hf
+
+/-- The control: a weak two-byte row, then a strong four-byte one. -/
+theorem fit_strong_ok : ProviderFor uY [fY 2 4] "y" := by
+  have hr : Link.expectedResolution (inputContributions uY [fY 2 4]) "y" = some (.regular ⟨1, "y", 1⟩) := by
+    decide +kernel
+  have hw : foreignWinner uY [fY 2 4] "y" = some (⟨1, "y", 1⟩, { name := "y", func := false, size := 4 }) := by
+    decide +kernel
+  unfold ProviderFor
+  rw [hr]
+  intro _
+  refine ⟨_, _, fY 2 4, Link.opaquePiece .data 0x2000 8 [("y", 0)], 0x2000, need_y, hw, rfl,
+    List.mem_singleton_self _, ⟨0, by simp [Link.Piece.withAddrs, Link.opaquePiece]⟩, ?_⟩
+  simp [ProviderFits, Link.opaquePiece, Link.Piece.hi, Link.Piece.size, Link.blank]
+
+/-! ## The common-storage branch -/
+
+/-- `extern int a[2];` -/
+def uA : List (Compile.Opts × Ast.Program) :=
+  [(o, unitOf #[{ gv "a" .external .declaration with type := fxArr intTy 2 }] #[])]
+
+/-- A function `a` declared. -/
+def uAf : List (Compile.Opts × Ast.Program) := [(o, unitOf #[] #[fd "a" .external .none none])]
+
+/-- A foreign component with one common request of `a`. -/
+def fA (s al : Nat) : Link.Component where
+  relro := []
+  foreign := true
+  pieces := []
+  defs := [{ name := "a", func := false, size := s, form := .common al }]
+
+theorem need_a : need uA "a" = some (.storage 8 4 true) := by decide +kernel
+
+theorem common_short : ¬ ProviderFor uA [fA 4 4] "a" := by
+  have hr : Link.expectedResolution (inputContributions uA [fA 4 4]) "a" = some (.commonStorage 4 4) := by
+    decide +kernel
+  unfold ProviderFor
+  rw [hr, need_a]
+  simp
+
+theorem common_underaligned : ¬ ProviderFor uA [fA 8 2] "a" := by
+  have hr : Link.expectedResolution (inputContributions uA [fA 8 2]) "a" = some (.commonStorage 8 2) := by
+    decide +kernel
+  unfold ProviderFor
+  rw [hr, need_a]
+  simp
+
+theorem common_for_code : ¬ ProviderFor uAf [fA 16 4] "a" := by
+  have hr : Link.expectedResolution (inputContributions uAf [fA 16 4]) "a" = some (.commonStorage 16 4) := by
+    decide +kernel
+  have hn : need uAf "a" = some .code := by decide +kernel
+  unfold ProviderFor
+  rw [hr, hn]
+  simp
+
+theorem common_exact : ProviderFor uA [fA 8 4] "a" := by
+  have hr : Link.expectedResolution (inputContributions uA [fA 8 4]) "a" = some (.commonStorage 8 4) := by
+    decide +kernel
+  unfold ProviderFor
+  rw [hr]
+  exact ⟨8, 4, true, need_a, by decide, by decide⟩
+
+end VerifiedCC.Main.ProviderForTests

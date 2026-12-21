@@ -94,6 +94,7 @@ import VerifiedCC.Target.ImageUnits
 import VerifiedCC.Target.ImageTests
 import VerifiedCC.Target.ElfTests
 import VerifiedCC.Target.PieCommonsTests
+import VerifiedCC.Target.ProviderForTests
 import VerifiedCC.Spike.LinkedSingle
 import VerifiedCC.IR.Types
 import VerifiedCC.IR.Expr
