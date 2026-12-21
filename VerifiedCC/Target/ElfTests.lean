@@ -1718,6 +1718,33 @@ theorem shared_locals : True := by
   run_tac expectEq ((((localsF localsSyms).rawSymbols).toOption).map (·.map (·.name))) (some ["g", "hid", "obj", "dyn", "meta", "ldyn", "sect"])
   trivial
 
+/-- A global `STT_COMMON` (`gc`) and `STT_NOTYPE` (`gn`) in `.text`, a
+local `STT_COMMON` (`lc`) and, in `commonDyn`, a dynamic `STT_COMMON`
+(`dc`) and `STT_NOTYPE` (`dn`). -/
+def commonSyms : List Elf.Symbol :=
+  [{ index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
+   locSym 1 "gc" 1 4 (type := 5), locSym 2 "gn" 1 4 (type := 0), locSym 3 "lc" 0 4 (type := 5)]
+
+def commonDyn : List Elf.Symbol :=
+  [{ index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
+   { index := 1, name := "dc", value := 0x1040, size := 4, bind := 1, type := 5, shndx := 1 },
+   { index := 2, name := "dn", value := 0x1048, size := 4, bind := 1, type := 0, shndx := 1 }]
+
+/-- **An allocated `STT_COMMON` is an object on every path of the
+reader** (#1068; the ELF gABI's *Symbol Table*: an allocated common
+symbol keeps its type): the global, localised and dynamic common rows
+are objects (`obj`) and not of no type, even in an executable section,
+so no contract makes them functions (`ImageCheck.modelWith`); only the
+`STT_NOTYPE` rows are `notype`. -/
+theorem common_is_object : True := by
+  run_tac (expectEq ((localsF commonSyms (dyn := commonDyn)).rawSymbols).toOption
+    (some [{ name := "gc", value := 0x1008, size := 4, func := false, obj := true },
+           { name := "gn", value := 0x1010, size := 4, func := false, obj := false, notype := true },
+           { name := "lc", value := 0x1018, size := 4, func := false, obj := true },
+           { name := "dc", value := 0x1040, size := 4, func := false, obj := true },
+           { name := "dn", value := 0x1048, size := 4, func := false, obj := false, notype := true }]))
+  trivial
+
 /-- `localsSyms` with `hid` moved down by one byte, its extent still in
 `.text` (`tests/link-image.sh`'s `hidemoved.so`). -/
 def movedSyms : List Elf.Symbol :=

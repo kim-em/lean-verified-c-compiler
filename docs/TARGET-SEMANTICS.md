@@ -1284,13 +1284,15 @@ is syntactic) must have an address too; the image check's contract rule
 already refuses an image without one, so this missing-address
 strengthening makes the driver accept no fewer images (an external
 always has one). The image check models a foreign function with a
-contract as a function unless the ELF type of the symbol the reader
-selected is an object's: a function's (`STT_FUNC`), none (`STT_NOTYPE`:
-an assembly label may have no type), or the rare section-backed
-`STT_COMMON`, which a gate on the kind's value would refuse (#552); an
-`STT_OBJECT` stays an object, whether
+contract as a function only when the ELF type of the symbol the reader
+selected is a function's (`STT_FUNC`) or none (`STT_NOTYPE`, `RawSym.notype`:
+an assembly label may have no type). An object stays an object: an
+`STT_OBJECT`, or an allocated `STT_COMMON`, which keeps its object type
+(the ELF gABI's *Symbol Table*; GNU as writes one under
+`--elf-stt-common=yes`), even in an executable section (#1068), whether
 global, weak, or a shared object's localised definition the reader keeps
-(`RawSym.obj`), and its contract is refused ("declared foreign function
+(`RawSym.obj`); so does a symbol of any other type, which is not made a
+function either. Its contract is refused ("declared foreign function
 get is not a function defined outside our units", tests/link-image.sh
 `get-obj.s`, statically and in a shared object). That object-kind rule
 is a refusal the driver did not make before C2c (C17 6.2.7p2). The ELF

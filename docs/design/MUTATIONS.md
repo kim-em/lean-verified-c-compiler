@@ -1559,6 +1559,7 @@ and `bssOk_spec`) rejects their mutants.
 | `img-anchor-weak` | ImageCheck | place: a weak symbol of the unit may be an anchor | ImageTests `place_weak_anchor` | none |
 | `img-anchor-binding` | ImageCheck | place: a local anchor may match a global symbol of its name | ImageTests `place_local` | none |
 | `img-symtype-object` | ImageCheck | symTypeProblems: an object of ours may have any ELF type (STT_NOTYPE) | ImageTests `symtype_object` | none |
+| `img-contract-any-kind` | ImageCheck | modelWith: a contract makes a foreign symbol of any ELF type but a function's a function (#1068) | ImageTests `contract_kind_by_type` | not measured |
 | `dis-objdump-section` | Disasm | disasmErrors: objdump's rows of every section at the address are read, not the image's section's | ImageTests `disasm_other_section` | none |
 | `dis-objdump-bytes` | Disasm | disasmErrors: objdump's bytes are not compared with the image's | ImageTests `disasm_wrong_bytes` | none |
 
@@ -4825,6 +4826,10 @@ tell it from a walk per export; it is not tested.
 | `so-align-exec` | Target/Elf | sharedLayoutErrors: an executable's p_align must be a positive multiple of the page too | Target/ElfTests `shared_layout` | |
 | `so-locals-size` | Target/Elf | localCandidate: a shared object's local symbols of size 0 are in its loader view | Target/ElfTests `shared_locals` | |
 | `so-locals-type` | Target/Elf | localCandidate: a shared object's local labels of no type are in its loader view | Target/ElfTests `shared_locals` | |
+| `common-not-object` | Target/Elf | objType: an allocated STT_COMMON is not an object (#1068) | Target/ElfTests `common_is_object` | not measured |
+| `common-local-dropped` | Target/Elf | localCandidate: a local STT_COMMON is not in a shared object's loader view (#1068) | Target/ElfTests `common_is_object` | not measured |
+| `notype-static-lost` | Target/Elf | rawSymbols: a symbol-table row of no type is not marked notype (#1068) | Target/ElfTests `common_is_object` | not measured |
+| `notype-dyn-lost` | Target/Elf | dynDefSymbols: a dynamic row of no type is not marked notype (#1068) | Target/ElfTests `common_is_object` | not measured |
 | `so-locals-section` | Target/Elf | localCandidate: a local may run past the end of the section its index names | Target/ElfTests `shared_locals` | |
 | `so-locals-lower` | Target/Elf | localCandidate: a local may start before the section its index names | Target/ElfTests `shared_locals` | |
 | `so-locals-alloc` | Target/Elf | localCandidate: a local may lie in a section that is not allocated | Target/ElfTests `shared_local_sections` | |

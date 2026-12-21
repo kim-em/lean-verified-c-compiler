@@ -1021,6 +1021,41 @@ theorem foreign_localised_unbound : True := by
   run_tac expectEq (yLinks 0, yLinks 1, yUndefined) (false, true, true)
   trivial
 
+/-! ### A contract makes only an `STT_NOTYPE` label a function (#1068) -/
+
+/-- `alignFile 0x403010` with a foreign global `f` of ELF type `t`, 4
+bytes at `0x401080`: in `.text`, an executable section, apart from our
+pieces. -/
+def kindFile (t : Nat) : Elf.File :=
+  let f := alignFile 0x403010
+  { f with symbols := f.symbols ++ [{ symAt "f" 0x401080 with size := 4, type := t }] }
+
+/-- `kindFile t`'s loader view, as the reader gives it. -/
+def kindRaw (t : Nat) : RawImage :=
+  { alignRaw with symbols := ((kindFile t).rawSymbols).toOption.getD [] }
+
+/-- With a contract for `int f(void)` (arity 0): whether `model`
+refuses `f` as no foreign function (`Problem.foreignMissing`), and the
+kind (`SymDef.func`) of the model's `f` when it builds one. -/
+def kindModel (t : Nat) : Bool × Option Bool :=
+  let missing (ps : List Problem) := ps.any (· == .foreignMissing "f")
+  match model (kindFile t) (kindRaw t) [auxAligned] [{ name := "f", arity := 0 }] envRetL with
+  | .ok (ps, L) => (missing ps, (L.symbols.find? (·.name == "f")).map (·.func))
+  | .error ps => (missing ps, none)
+
+/-- **Only a label of no type is made a function by its contract**
+(#1068): with the placement (executable `.text`) and the contract
+fixed, an `STT_NOTYPE` `f` is modelled as a function, as before, while an
+`STT_OBJECT` or an allocated `STT_COMMON` `f` (which keeps its object
+type, ELF gABI *Symbol Table*; GNU as `--elf-stt-common=yes`) stays an
+object and its contract is refused; an `STT_FUNC` `f` is a function. -/
+theorem contract_kind_by_type : True := by
+  run_tac expectEq (kindModel Elf.STT_NOTYPE) (false, some true)
+  run_tac expectEq (kindModel Elf.STT_FUNC) (false, some true)
+  run_tac expectEq (kindModel Elf.STT_OBJECT) (true, some false)
+  run_tac expectEq (kindModel Elf.STT_COMMON) (true, some false)
+  trivial
+
 /-! ### RELRO in the model (docs/design/CODE-MODELS.md, D5) -/
 
 /-- `alignFile 0x403010` with, by default, a program interpreter and a
