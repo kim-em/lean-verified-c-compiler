@@ -24,8 +24,9 @@ encoding differs from a GNU common in ways the link can observe:
   initialiser included. A real global common beats a weak definition in
   either order: a global symbol, common or not, takes precedence over a
   weak one (gABI).
-* Two retained weak definitions reserve storage twice, and the model (as
-  GNU ld) takes the first in link order.
+* In #1054's encoding (weak `.bss` objects in separate objects), two
+  retained weak definitions reserve storage twice, and the model (as GNU
+  ld) takes the first in link order.
   When common storage wins (no strong definition), the commons get one
   allocation, at the maximum requested size and the maximum requested
   alignment, which may come from different inputs. A strong winner
@@ -120,9 +121,10 @@ end of each translation unit, after C17 6.9.2.
   does. Its read-only-ness is the source's, not the image's: assigning
   to `x` directly violates the modifiable-lvalue constraint (C17
   6.5.16p2), and writing it through an unqualified lvalue after a cast
-  is undefined (6.7.3p7). When common storage wins, it is writable
+  is undefined (6.7.3p6). When common storage wins, it is writable
   `.bss` at run time; a strong `const int x = 7;` winner supplies
-  `.rodata` instead. The object's writability metadata
+  its own storage instead, ordinarily `.rodata` (a read-only need also
+  admits `.data` or `.bss`, section 3). The object's writability metadata
   (`Component.writable`, which the RELRO and `readOnlyObject` checks
   read) and the lowered global's `Lc.Global.readOnly` are derived from
   the C type, not from the `.bss` placement (IR detail: #1077). So a
@@ -426,10 +428,13 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
     RefinesBy (abiRel …) (Open.lts (Open.image L st F)) (Open.init s₀) (C.openLTS (srcAt T units foreign) E) c₀
 ```
 
-* **One interface.** The interface `F` is built from `srcAt`, not from
-  the raw units, in `Open.LinkLoaded` (`objsFit`, `declsFit`,
-  `volsFit`), in `ImageStart`'s placement pins (`pin`), in `abiRel`'s ranges and in the
-  checker's calls alike. A common that a foreign strong definition
+* **One interface.** Both computations use `srcAt`, not the raw
+  units. The interface `F = Open.ifaceOf (srcAt …) tags` feeds
+  `Open.LinkLoaded` (`objsFit`, `declsFit`, `volsFit`), `abiRel`'s
+  ranges and the checker's calls alike. `ImageStart`'s placement pins
+  (`pin`) enumerate `srcAt`'s statics (a unit-local `static int y`
+  included, which has no `F.objs` entry), name them with the original
+  units' tags and look their addresses up in `L`. A common that a foreign strong definition
   provides is then an object of the environment in `F.objs`, with the
   source's size; its alignment comes from `F.objs` and `F.objAligns`
   together (an unused aligned `extern int a[];` contributes only to the
@@ -701,7 +706,7 @@ tail coordinates from the rebased ones: #1075, #1076.)
 | Our units' commons of one name with different effective alignments, or a declaration whose effective alignment does not divide the definition's | the source (model restrictions on effective alignment, checked by divisibility; C17 6.7.5p8 governs the alignment specifiers, and lets a declaration omit one the definition has) | over `srcJ` (totality): `WF.commons` over the commons that survive its rewrite, and `alignDef` over every declaration against the definition (a strong definition aligned for both requests admits two differently aligned commons it shadows); over `srcAt` (refinement): after a foreign override both commons are declarations, and the loader checks the winning address against every source declaration's alignment (`declsFit`); as today |
 | Two common definitions of one name in our units with a volatile part | the driver's link check, on the common entries that survive the rewrites (today's slice refuses volatile globals in any case) | `CLinkCheck.commonsOKB`, a completeness limit (#979), as today |
 | An invalid foreign common definition, shadowed or not | the totality premise | `ForeignFor` form validity (new), the same predicate as `badCommon`'s |
-| A foreign provider of the wrong kind (an allocated `STT_COMMON` row is an object, section 8), too small, misaligned, or read-only where the units may write | the totality premise; for refinement, the loader premise's `objsFit` (declared size against the symbol) and `declsFit` (source extent, alignment, kind, disjointness), the static link's `readOnlyObject` (a writable source extent meeting the `.rodata` hull; the piece-kind requirement is `providerFits`' and `declsFit`'s) and the image check's RELRO rules, and, for an evidenced foreign override of one of our commons, the check of the need against the witnessed input extent (section 8) | `ForeignFor.providerFits` (new) |
+| A foreign provider of the wrong kind (an allocated `STT_COMMON` row is an object, section 8), too small, misaligned, or read-only where the units may write | the totality premise; for refinement, the loader premise's `objsFit` (declared size against the symbol) and `declsFit` (source extent, alignment, kind, disjointness; it admits a `.rodata` piece), the static link's `readOnlyObject` (writability: a writable source extent meeting the `.rodata` hull) and the image check's RELRO rules, and, for an evidenced foreign override of one of our commons, the check of the need against the witnessed input extent (section 8) | `ForeignFor.providerFits` (new) |
 | Two foreign providers whose need extents overlap | the totality premise; for refinement, `declsFit`'s disjointness | `ForeignFor.providersApart` (new) |
 | A foreign override that leaves a used hidden declaration of ours with no definition | the refinement premise `(srcAt …).WF`; the image check's `wfCheck` on `srcAt` (section 8) | `WF.visDef`, as today (a completeness limit) |
 | A foreign common whose name is in the compiler's label namespace (`u1.slot`) | the totality premise | `Reserved` (`Correctness.lean`), applied to every foreign definition's name, commons included |
@@ -890,7 +895,9 @@ verdict witnesses the checker's own replay compiler, and the theorem
 applies under the compiler and pin correspondence of IMAGE-CHECK.md's
 handoff.) Every accepted full verdict whose units are all replayed from C or a frozen AST (each `--c-unit`, each
 `--ast-record`, or each unit record the image carries) is a `linkWith`
-verdict (`LinkedFrom`), the opaque path included. A verdict that
+verdict (`LinkedFrom`), the opaque path included, and has passed
+`wfCheck` on `srcAt` (the premise `(srcAt …).WF`), whether or not
+`ourCommonNames units` is empty. A verdict that
 includes a registered `--unit` (a compiled fixture, with no source; a
 mix skips the source interface and C link checks, as today) still uses
 `linkWith`, and establishes the model link over its supplied components
@@ -942,7 +949,8 @@ indexed by the raw source alone does not discharge the premise for a
 link that overrides one of its commons. The identity is beside, not
 instead of, the existing image-specific premises: two foreign winners
 initialised to `0` and `-1` give the same overridden names and
-different startup safety, so a safety or startup proof also discharges
+different safety outcomes for execution from their (valid) initial
+states, so a safety or startup proof also discharges
 its premises for the verdict's `L`, loaded bytes and environment where
 the statement uses them (PR 3; the paired regression,
 identical frozen units under different resolutions: #1076). The evidence structure,
@@ -1191,7 +1199,10 @@ is):
   lifted for `linkWith`, with PR 1), and its loader-premise description,
   for the new tail-disjointness rule (an interface symbol whose recorded
   size reaches a split tail is refused even if its source-sized range
-  fits; with PR 3);
+  fits; with PR 3); and its symbol-kind paragraph, which says a
+  section-backed `STT_COMMON` row can be made a function by a contract:
+  contract-based inference is then limited to `STT_NOTYPE` (with PR
+  2);
 * IMAGE-CHECK.md's handoff section, which says a successful check always
   compares compiled bytes: a common-only replay passes through
   contribution evidence with no compiled bytes, and the common bases
@@ -1213,6 +1224,9 @@ is):
   (which then describes the attribute semantics only);
 * CODE-MODELS.md's D5 discussion and TRUST.md's loader description of
   RELRO ranges: the `linkWith` rule beside `Link.link`'s (with PR 1);
+* `Driver/PlacementAttr.lean`'s introductory claim that `[slice.global]`
+  refuses a resulting common (with PR 4, which admits `int x
+  __attribute__((common));`);
 * `Driver/PlacementAttr.lean`'s description of `-fno-common` as the only
   accepted mode, and its explanation of why a dropped pointer-declarator
   `nocommon` matters, extended to default commons under `-fcommon`
