@@ -435,12 +435,25 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
       let v ← a.eval FL p
       pure (a.temps.set x (fconvBits f f' v), m)
   | .vload .. | .vstore .. => none
-  /- Milestone 9's dynamic pointer arithmetic: refused until milestone
-  9's PR 4a, so it steps to `.wrong` (`FStep.instrWrong`; the dynamic
-  allocations and a return with a nonempty `first`, which have no rule,
-  are stuck instead). `Bridge.ProgOk.static` excludes both, until PR 4a
-  narrows it and PR 4b discharges it. -/
-  | .ptrAddDyn .. | .ptrDiffDyn .. => none
+  /- Milestone 9's dynamic pointer arithmetic (docs/design/VLA.md
+  section 4.4). Addition: the index at its own signedness, negated for
+  `sub`, times the stride's unsigned value, added modulo 2^64 (a zero
+  stride gives `p` back). Difference: the exact byte distance divided by
+  the stride's unsigned value, rounding toward negative infinity as
+  `ptrDiff` does (the block rule asks exact division, so the rounding is
+  seen only where the source is undefined); a zero stride is undefined,
+  as the block rule's positive divisor. -/
+  | @Instr.ptrAddDyn x p _ s k sub st => do
+      let v ← a.eval FL p
+      let n ← a.eval FL k
+      let z ← a.eval FL st
+      pure (a.temps.set x (v + BitVec.ofInt 64 ((if sub then -ival s n else ival s n) * z.toNat)), m)
+  | .ptrDiffDyn x p q st => do
+      let v ← a.eval FL p
+      let w ← a.eval FL q
+      let z ← a.eval FL st
+      if z.toNat = 0 then none else
+        pure (a.temps.set x (BitVec.ofInt 64 (((v.toNat : Int) - w.toNat) / z.toNat)), m)
   /- Milestone 9's atomic operations (docs/design/ATOMICS.md): refused
   until PR A2, so they step to `.wrong` (`FStep.instrWrong`).
   `Bridge.ProgOk.static` excludes them until then. -/

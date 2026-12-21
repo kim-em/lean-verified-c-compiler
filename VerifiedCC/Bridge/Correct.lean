@@ -98,8 +98,7 @@ theorem frameMem_refl (lo hi : Nat) (m : FMem) : FrameMem lo hi m m := fun _ => 
 
 /-- A running flat state has a step, unless it is at a dynamic
 allocation of milestone 9 (a `dynAlloc` or `alloca`) or a return with a
-nonempty `first`, which are stuck (interim). A dynamic pointer operation
-has a step, to `.wrong` (`FStep.instrWrong`). -/
+nonempty `first`, which are stuck (interim, until milestone 9's PR 4b). -/
 theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFrame) (f : FMem)
     (hret : ∀ v first, body = [] → term = .ret v first → first = [])
     (hins : ∀ i rest, body = i :: rest → i.isDyn = false) :

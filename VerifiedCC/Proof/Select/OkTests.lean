@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Select.Ok
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Bridge.Inv
+import VerifiedCC.Proof.Select.Sound
 
 /-!
 # Regression tests of selection's checks on floating code and volatile accesses
@@ -44,8 +45,12 @@ integer one only in its floating part:
 * `dyn_shape_refused`, `dyn_forms_refused`, `dyn_forms_not_progOk`: a
   function with a dynamic slot, its allocation or both, or any one
   dynamic form alone (`dynAlloc`, `alloca`, `ptrAddDyn`, `ptrDiffDyn`, a
-  return with a nonempty `first`), is refused by selection's premise and
-  is not `Bridge.ProgOk` (milestone 9, until they are lowered);
+  return with a nonempty `first`), is refused by selection's premise
+  (milestone 9, until PR 5), and all but the pointer operations are not
+  `Bridge.ProgOk` (until PR 4b);
+* `ptrDiff_select_floor`: the inexact negative distance at the selection
+  boundary, floor division (flat and selection's code) against x86's
+  truncating signed division;
 * `mx_flt_instr_accepted`: `long f(long)` with an integer `mov` in a
   second block passes `unitChecks` and `emit`, and so does every form of
   every floating instruction there instead (each format, operator,
@@ -230,15 +235,35 @@ theorem dyn_forms_refused :
 theorem not_progOk {f : Cfg.Func} (h : ¬ Bridge.StaticFn f) : ¬ Bridge.ProgOk [unitOf f] :=
   fun hok => h (hok.static 0 f (by simp [Bridge.funcsOf, unitOf]))
 
-/-- The bridge's premise excludes each form on its own, and the
-declaration alone (`dynFn16` without its `dynAlloc`). -/
+/-- The bridge's premise excludes each allocation form on its own, the
+nonempty-`first` return, and the declaration alone (`dynFn16` without
+its `dynAlloc`), until milestone 9's PR 4b; it admits the dynamic
+pointer operations (PR 4a), which selection still refuses. -/
 theorem dyn_forms_not_progOk :
     ¬ Bridge.ProgOk [unitOf dynAllocOnly] ∧ ¬ Bridge.ProgOk [unitOf allocaOnly] ∧
-      ¬ Bridge.ProgOk [unitOf ptrAddDynOnly] ∧ ¬ Bridge.ProgOk [unitOf ptrDiffDynOnly] ∧
-      ¬ Bridge.ProgOk [unitOf retFirstOnly] ∧ ¬ Bridge.ProgOk [unitOf { fn1 [] ret7 with dyns := [⟨1, true⟩] }] := by
-  refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_⟩ <;>
-    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isDyn, dynAllocOnly, allocaOnly,
-      ptrAddDynOnly, ptrDiffDynOnly, retFirstOnly, fn1]
+      ¬ Bridge.ProgOk [unitOf retFirstOnly] ∧ ¬ Bridge.ProgOk [unitOf { fn1 [] ret7 with dyns := [⟨1, true⟩] }] ∧
+      Bridge.StaticFn ptrAddDynOnly ∧ Bridge.StaticFn ptrDiffDynOnly := by
+  refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, ?_, ?_⟩ <;>
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, dynAllocOnly, allocaOnly,
+      ptrAddDynOnly, ptrDiffDynOnly, retFirstOnly, fn1, ret7]
+
+/-- The selection boundary's inexact negative distance (docs/design/VLA.md
+section 10, PR 4a): with `p = 0x1000`, `q = 0x1001` and stride 4 the
+flat rule's floor division gives `-1`, and so does selection's `ptrDiff`
+code (`Rules.ptrDiffCode`, by `ptrDiff_math`, for every positive stride
+below `2^64`), while x86's signed division, which truncates, gives 0.
+`Select.correct_units` quantifies over flat executions with no
+block-side exactness, so selection must emit the floor division. The
+same at the stride `2^64 - 1`. -/
+theorem ptrDiff_select_floor :
+    BitVec.ofInt 64 ((((0x1000 : BitVec 64).toNat : Int) - (0x1001 : BitVec 64).toNat) / 4) = -1 ∧
+      ((0x1000 - 0x1001 : BitVec 64) ^^^ -(if (0x1000 : BitVec 64).ult 0x1001 then (1 : BitVec 64) else 0)).udiv
+          (BitVec.ofNat 64 4) ^^^ -(if (0x1000 : BitVec 64).ult 0x1001 then (1 : BitVec 64) else 0) = -1 ∧
+      (0x1000 - 0x1001 : BitVec 64).sdiv 4 = 0 ∧
+      BitVec.ofInt 64 ((((0x1000 : BitVec 64).toNat : Int) - (0x1001 : BitVec 64).toNat) / (2 ^ 64 - 1)) = -1 ∧
+      (0x1000 - 0x1001 : BitVec 64).sdiv (BitVec.ofNat 64 (2 ^ 64 - 1)) = 1 := by
+  refine ⟨by decide, ?_, by decide, by decide, by decide⟩
+  rw [← VerifiedCC.Backend.X64.Rules.ptrDiff_math _ _ 4 (by decide) (by decide)]; decide
 
 /-! ### Atomic operations (interim, docs/design/ATOMICS.md)
 

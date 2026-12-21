@@ -94,9 +94,16 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
 * pointer subtraction is the distance from the second operand to the
   first (`ptrDiff_dist`);
 * milestone 9's dynamic allocations and a return with a nonempty `first`
-  have no flat step (`dyn_alloc_stuck`, `ret_first_stuck`), and its
-  dynamic pointer operations step to `.wrong` (`dyn_ptr_wrong`), until
-  milestone 9's PR 4a;
+  have no flat step (`dyn_alloc_stuck`, `ret_first_stuck`), until
+  milestone 9's PR 4b; its dynamic pointer operations promote the index
+  at its signedness (`ptrAddDyn_signed_index`, `ptrAddDyn_unsigned_index`),
+  go both ways (`ptrAddDyn_sub`), keep `p` at a zero stride
+  (`ptrAddDyn_zero_stride`) and take a high-bit stride as unsigned
+  (`ptrAddDyn_high_stride`, `ptrDiffDyn_high_stride`); the difference is
+  exact where the stride divides (`ptrDiffDyn_exact`), rounds down
+  otherwise (`ptrDiffDyn_floor`: `0x1000 - 0x1001` over 4 is `-1`), and
+  is undefined at a zero stride (`ptrDiffDyn_zero_stride`,
+  `dyn_ptr_zero_stride`);
 * the snapshot at a return to the environment (`SnapAt`) agrees with
   the memory outside the free stack `[stackLo, sp)` and the reserved
   bytes: `snapAt_rejects_sp`, `snapAt_rejects_below_lo`; inside them
@@ -1339,12 +1346,11 @@ theorem snapAt_reserved_any (FL : FlatLayout) (stk : List FFrame) (sp x₀ : Nat
   · subst h; simp [hx, hw] at hr
   · simp [h]
 
-/-! ### Milestone 9's dynamic forms (interim)
+/-! ### Milestone 9's dynamic forms
 
-Until milestone 9's PR 4a, the flat machine has no step at a dynamic
-allocation (`dynAlloc`, `alloca`) or at a return with a nonempty
-`first`: those states are stuck. A dynamic pointer operation has a step,
-to `.wrong` (`FAct.instr` gives it none). -/
+The dynamic allocations and a return with a nonempty `first` have no
+flat step yet (stuck; `Bridge.ProgOk.static` excludes them until PR 4b).
+The dynamic pointer operations step (docs/design/VLA.md section 4.4). -/
 
 theorem dyn_alloc_stuck (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (s : SlotId) (n : Expr .size)
     (x : Temp .ptr) (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) (l : Option C.Event) (t' : FState) :
@@ -1355,11 +1361,82 @@ theorem ret_first_stuck (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (v : O
     (first : List SlotId) (stk : List FFrame) (m : FMem) (l : Option C.Event) (t' : FState) :
     ¬ FStep gs FL (.run a [] (.ret v (s :: first)) stk m) l t' := fun h => by cases h
 
-theorem dyn_ptr_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p q : Expr .ptr) (k : Expr .cint)
-    (st : Expr .size) (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) :
-    FStep gs FL (.run a (.op (.ptrAddDyn ⟨0⟩ p k false st) :: b) t stk m) none .wrong ∧
-      FStep gs FL (.run a (.op (.ptrDiffDyn ⟨0⟩ p q st) :: b) t stk m) none .wrong :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl⟩
+/-- `g`'s activation with pointer temporaries `t1 = p` and `t2 = q`. -/
+def dynAct (p q : BitVec 64) : FAct :=
+  { gAct with temps := (gAct.temps.set (⟨1⟩ : Temp .ptr) p).set (⟨2⟩ : Temp .ptr) q }
+
+/-- `t3 := t1 ± k * stride` (`ptrAddDyn`) with `t1 = p`, the index `k`
+of type `.int w s`, read back from `t3`. -/
+def addDyn {w : Bits} (s : Bool) (p : BitVec 64) (k : BitVec w.n) (sub : Bool) (st : BitVec 64) : Option (BitVec 64) :=
+  ((dynAct p 0).instr FL1 (fun _ => false) (fun _ => false) m1
+    (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := s) k) sub (.const st))).map (fun r => r.1.get (⟨3⟩ : Temp .ptr))
+
+/-- `t3 := (t1 - t2) / stride` (`ptrDiffDyn`) with `t1 = p`, `t2 = q`,
+read back from `t3`. -/
+def diffDyn (p q st : BitVec 64) : Option (BitVec 64) :=
+  ((dynAct p q).instr FL1 (fun _ => false) (fun _ => false) m1
+    (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.const st))).map (fun r => r.1.get (⟨3⟩ : Temp .offset))
+
+/-- The index is promoted at its own signedness (C17 6.5.6p8): the 32
+bits `0xFFFFFFFF` are `-1` signed and `2^32 - 1` unsigned. -/
+theorem ptrAddDyn_signed_index : addDyn (w := .b32) true 0x1000 0xFFFFFFFF false 4 = some 0xFFC := by decide
+theorem ptrAddDyn_unsigned_index :
+    addDyn (w := .b32) false 0x1000 0xFFFFFFFF false 4 = some 0x400000FFC := by decide
+
+/-- Both directions: `p - 1` and `p - (-1)` (`sub`), signed and
+unsigned. -/
+theorem ptrAddDyn_sub :
+    addDyn (w := .b32) true 0x1000 1 true 4 = some 0xFFC ∧ addDyn (w := .b32) false 0x1000 1 true 4 = some 0xFFC ∧
+      addDyn (w := .b32) true 0x1000 0xFFFFFFFF true 4 = some 0x1004 ∧
+      addDyn (w := .b64) false 0x1000 3 true 8 = some 0xFE8 := by decide
+
+/-- A zero stride (one that wrapped, such as `2^63 * 2`) is defined for
+addition and gives `p` back, in both directions, whatever the index. -/
+theorem ptrAddDyn_zero_stride :
+    addDyn (w := .b32) true 0x1000 5 false 0 = some 0x1000 ∧ addDyn (w := .b32) true 0x1000 1 true 0 = some 0x1000 ∧
+      addDyn (w := .b64) false 0x1000 0xFFFFFFFFFFFFFFFF false 0 = some 0x1000 := by decide
+
+/-- A high-bit stride is the unsigned `size_t` value, multiplied exactly
+and added modulo `2^64`. -/
+theorem ptrAddDyn_high_stride :
+    addDyn (w := .b32) true 0x1000 1 false 0x8000000000000000 = some 0x8000000000001000 ∧
+      addDyn (w := .b32) true 0x1000 2 false 0x8000000000000000 = some 0x1000 ∧
+      addDyn (w := .b32) true 0x1000 0xFFFFFFFF false 0x8000000000000000 = some 0x8000000000001000 ∧
+      addDyn (w := .b32) true 0x1000 1 false 0xFFFFFFFFFFFFFFFF = some 0xFFF := by decide
+
+/-- The difference is the exact byte distance divided by the stride:
+`(0x1008 - 0x1000) / 4 = 2`, and reversed `-2`. -/
+theorem ptrDiffDyn_exact :
+    diffDyn 0x1008 0x1000 4 = some 2 ∧ diffDyn 0x1000 0x1008 4 = some (-2) := by decide
+
+/-- An inexact distance rounds toward negative infinity, as the flat
+`ptrDiff` does (and as selection's code computes, `ptrDiff_math`):
+`p = 0x1000`, `q = 0x1001`, stride 4 gives `-1` (x86's signed division
+would give 0); `-8 / 3` is `-3` and `8 / 3` is `2`. -/
+theorem ptrDiffDyn_floor :
+    diffDyn 0x1000 0x1001 4 = some (-1) ∧ diffDyn 0x1000 0x1008 3 = some (-3) ∧
+      diffDyn 0x1008 0x1000 3 = some 2 := by decide
+
+/-- A high-bit stride divides the exact distance as an unsigned value. -/
+theorem ptrDiffDyn_high_stride :
+    diffDyn 0x8000000000000000 0 0x8000000000000000 = some 1 ∧
+      diffDyn 0x1000 0x1001 0x8000000000000000 = some (-1) ∧
+      diffDyn 0x1005 0x1000 0xFFFFFFFFFFFFFFFF = some 0 ∧
+      diffDyn 0x1000 0x1001 0xFFFFFFFFFFFFFFFF = some (-1) := by decide
+
+/-- A zero stride is undefined for the difference (`FAct.instr`'s zero
+guard, the block rule's positive divisor), even on equal pointers. -/
+theorem ptrDiffDyn_zero_stride : diffDyn 0x1000 0x1000 0 = none ∧ diffDyn 0x1008 0x1000 0 = none := by decide
+
+/-- At the state level, a zero-stride difference steps to `.wrong`,
+while a zero-stride addition steps on. -/
+theorem dyn_ptr_zero_stride (gs : List Cfg.Unit) (b : List Inst) (t : Term) :
+    FStep gs FL1 (.run (dynAct 0x1000 0x1000) (.op (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.const 0)) :: b) t [] m1)
+      none .wrong ∧
+    FStep gs FL1 (.run (dynAct 0x1000 0) (.op (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 1) true
+        (.const 0)) :: b) t [] m1) none
+      (.run { dynAct 0x1000 0 with temps := (dynAct 0x1000 0).temps.set (⟨3⟩ : Temp .ptr) 0x1000 } b t [] m1) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instr rfl⟩
 
 /-! ### Atomic operations (interim, docs/design/ATOMICS.md)
 

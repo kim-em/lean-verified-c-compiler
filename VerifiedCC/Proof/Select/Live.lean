@@ -204,7 +204,26 @@ theorem instr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S f
     refine ⟨e₂, ?_, hA⟩
     simp only [FAct.instr, ev d (fun u hu => by simp [instrUses, hu]), ev s (fun u hu => by simp [instrUses, hu]),
       hv, hw, Option.bind_eq_bind, Option.bind_some, hm]; rfl
-  | call | vload | vstore | ptrAddDyn | ptrDiffDyn | aload | astore | armw | afence => simp [FAct.instr] at h
+  | ptrAddDyn x p n sub st =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, hv, c, hc, z, hz, rfl, rfl⟩ := h
+    refine ⟨_, ?_, hA.set_self x _⟩
+    simp only [FAct.instr, ev p (fun u hu => by simp [instrUses, hu]), ev n (fun u hu => by simp [instrUses, hu]),
+      ev st (fun u hu => by simp [instrUses, hu]), hv, hc, hz, Option.bind_eq_bind, Option.bind_some]; rfl
+  | ptrDiffDyn x p q st =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h
+    obtain ⟨v, hv, w, hw, z, hz, h⟩ := h
+    split at h
+    · cases h
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      rename_i h0
+      refine ⟨_, ?_, hA.set_self x _⟩
+      simp only [FAct.instr, ev p (fun u hu => by simp [instrUses, hu]), ev q (fun u hu => by simp [instrUses, hu]),
+        ev st (fun u hu => by simp [instrUses, hu]), hv, hw, hz, Option.bind_eq_bind, Option.bind_some, h0,
+        ↓reduceIte]; rfl
+  | call | vload | vstore | aload | astore | armw | afence => simp [FAct.instr] at h
   | farith x op p q =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h
