@@ -1054,4 +1054,202 @@ theorem postProblems_facts {f : Elf.File} {R : RawImage} {L : Linked} {listing :
     arityProblems_nil har, fun F hF => ifaceProblems_nil (addrOfMap_labelMap L) (by subst hF; exact hif),
     by rwa [labelMap_get] at hsh, fun hp n s a hr => hpie0.2 hp _ (hca n s a hr)⟩, hcopy⟩
 
+
+/-- **The witness's internal consistency** (section 5.7, `w.valid`), as
+the check decides it: the occurrences' identities are distinct; the
+owner and spelling rules hold; every row of our names has an admitted
+form; each unit's input is the one occurrence carrying its note and its
+`UnitIdentity` holds; the association is the one the inputs give (our
+units', then the evidence occurrences in the input order read from one
+`SORT`-free statement: total and injective by construction); and no
+active assignment targets our names. -/
+structure WitnessValid (units : List CompiledUnit) (objs : List UnitObj) (w : InputWitness) : Prop where
+  occs : (w.inputs.map (·.occ)).Nodup
+  owners : ownerProblems (Std.HashSet.ofList (ourCommonNames units)) w = []
+  forms : w.inputs.flatMap (formProblemsOf (Std.HashSet.ofList (ourCommonNames units))) = []
+  unitInputs : unitProblems w units objs = []
+  assoc : ∃ order, orderOf w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
+      (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)).map (·.name)) = .ok order ∧
+    w.assoc = associate ((noteOccs w objs).filterMap id)
+      (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)) order
+  assigns : assignProblems (Std.HashSet.ofList (ourCommonNames units)) w = []
+
+/-- The pre-model phases' success: the dynamic refusals passed, the
+witness is valid, and the evidence gathered is about our names and the
+witness's association. -/
+theorem gather_ok {f : Elf.File} {units : List CompiledUnit} {fnNames : Std.HashSet Label} {w : InputWitness}
+    {objs : List UnitObj} {g : Gathered} (hd : (w.inputs.map (·.occ)).Nodup)
+    (h : gather f units fnNames w objs = .ok g) :
+    dynProblems f (ourCommonNames units) = [] ∧ WitnessValid units objs w ∧
+      g.names = ourCommonNames units ∧ g.assoc = w.assoc := by
+  unfold gather at h
+  obtain ⟨h1, h⟩ := need_ok h
+  obtain ⟨h2, h⟩ := need_ok h
+  obtain ⟨order, ho, h⟩ := bind_ok h
+  obtain ⟨h3, h⟩ := need_ok h
+  obtain ⟨h4, h⟩ := need_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨h6, h⟩ := need_ok h
+  obtain ⟨h7, h⟩ := need_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  cases h
+  have hassoc : w.assoc = associate ((noteOccs w objs).filterMap id)
+      (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)) order := by
+    revert h6; split
+    · rename_i he; intro _; exact beq_iff_eq.mp he
+    · intro h; cases h
+  refine ⟨h1, ⟨hd, h2, h3, h4, ⟨order, mapError_ok ho, hassoc⟩, h7⟩, rfl, hassoc.symm⟩
+
+
+/-- The witness's inputs by occurrence, as phase 4 reads them. -/
+def byOccOf (w : InputWitness) : Std.HashMap Nat InputObj := w.inputs.foldl (fun m o => m.insert o.occ o) {}
+
+theorem foldr_insert_get {α : Type} (key : α → String) (n : String) :
+    ∀ xs : List α, (xs.foldr (fun d s => s.insert (key d) d) ({} : Std.HashMap String α))[n]? =
+      xs.find? (key · == n)
+  | [] => by simp
+  | x :: xs => by
+    simp only [List.foldr_cons, Std.HashMap.getElem?_insert, List.find?_cons, foldr_insert_get key n xs]
+    cases h : key x == n <;> simp [h]
+
+/-- **The final row** of `n` (section 5.3): the image row `sym` is at
+the model's address, of size `size`, which is also the size of the
+model's symbol of `n`, against which the loader-view row passes
+`LinkCheck.symOk`; it is `STB_GLOBAL`, or `STB_LOCAL` for a hidden name
+of ours, of type `type`. -/
+structure FinalRow (L : Linked) (R : RawImage) (units : List CompiledUnit) (n : Label) (sym : Elf.Symbol)
+    (sz ty : Nat) : Prop where
+  addr : (L.addr n).map (·.toBitVec.toNat) = some sym.value
+  size : sym.size = sz
+  model : ∃ d, L.symbols.find? (·.name == n) = some d ∧ d.size = sz ∧ symOk L R d = true
+  bind : sym.bind = Elf.STB_GLOBAL ∨ (sym.bind = Elf.STB_LOCAL ∧ n ∈ units.flatMap (·.hidden))
+  type : sym.type = ty
+
+theorem finalRowProblems_nil {L : Linked} {R : RawImage} {units : List CompiledUnit} {n : Label}
+    {sym : Elf.Symbol} {size type : Nat}
+    (h : finalRowProblems (labelMap L) L (L.symbols.foldr (fun d s => s.insert d.name d) {})
+      (R.symbols.foldr (fun d s => s.insert d.name d) {}) (Std.HashSet.ofList (units.flatMap (·.hidden)))
+      n sym size type = []) : FinalRow L R units n sym size type := by
+  have hm : ∀ l, (labelMap L)[l]? = L.addr l := fun l => congrFun (labelMap_get L) l
+  have hs := foldr_insert_get SymDef.name n L.symbols
+  have hr : ∀ x, (R.symbols.foldr (fun d s => s.insert d.name d) ({} : Std.HashMap String RawSym))[x]? =
+      R.symbols.find? (·.name == x) := fun x => foldr_insert_get RawSym.name x R.symbols
+  unfold finalRowProblems at h
+  simp only [hm, hs, hr] at h
+  split at h
+  · cases h
+  rename_i h1
+  split at h
+  · cases h
+  rename_i h2
+  split at h
+  · cases h
+  rename_i h3
+  split at h
+  · cases h
+  rename_i h4
+  split at h
+  · cases h
+  rename_i h5
+  simp only [bne_iff_ne, ne_eq, Decidable.not_not] at h1 h2 h3 h5
+  simp only [Bool.not_eq_true', Bool.not_eq_false, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq,
+    Std.HashSet.contains_ofList, List.contains_iff_mem] at h4
+  split at h
+  · rename_i d hd
+    split at h
+    · rename_i hok
+      refine ⟨h1, h2, ⟨d, hd, ?_, hok⟩, h4, h5⟩
+      rw [hd] at h3; simpa using h3
+    · cases h
+  · cases h
+
+/-- **The storage fact** of `n` (section 5.3, phase 4), keyed by its
+resolution in `L`: for common storage, the image's row of `n` is the
+final row of the allocation's size; for a regular winner, the row the
+witness selects by `InputDefId` is in a section of its input, placed at
+`a` in the output section `out`, and the image's row of `n` is at the
+placed `a + value`, in the image section `out` holding the placed
+section; for our own winner the placed label is there too; for a foreign
+one the model's provider is the row, a piece of its component is at
+`a`, and the row is sized; and the image's row is the final row of the
+selected row's size and type. No resolution is never accepted. -/
+def StorageFact (f : Elf.File) (R : RawImage) (L : Linked) (units : List CompiledUnit) (w : InputWitness)
+    (g : Gathered) (n : Label) : Prop :=
+  match L.resolution n with
+  | some (.commonStorage s _) => ∃ sym, g.imageRows[n]? = some sym ∧ FinalRow L R units n sym s Elf.STT_OBJECT
+  | some (.regular x) => ∃ r sym sk v isec a out, rowOfId g.assoc g.rows x = some r ∧ g.imageRows[n]? = some sym ∧
+      r.sym.place = .section sk v ∧ ((byOccOf w)[r.occ]?).bind (·.secs[secIndexOf r.sym.place]?) = some isec ∧
+      g.placed[(r.occ, sk)]? = some (a, out) ∧ sym.value = a + v ∧
+      (∃ sec, f.sections[sym.shndx]? = some sec ∧ sec.name = out ∧ sec.addr ≤ a ∧
+        a + isec.size ≤ sec.addr + sec.size) ∧
+      (x.comp < units.length → (L.addr n).map (·.toBitVec.toNat) = some (a + v)) ∧
+      (units.length ≤ x.comp → L.providerDef n = some r.toDef ∧
+        ((L.pieces.zip L.owners).any fun (p, o) => o == some x.comp && p.base == a) = true ∧ 0 < r.sym.size) ∧
+      FinalRow L R units n sym r.sym.size r.sym.type
+  | none => False
+
+theorem phase4Name_nil {f : Elf.File} {R : RawImage} {L : Linked} {units : List CompiledUnit}
+    {w : InputWitness} {g : Gathered} {n : Label}
+    (h : phase4Name f (labelMap L) L (modelIndex L) (L.symbols.foldr (fun d s => s.insert d.name d) {})
+      (R.symbols.foldr (fun d s => s.insert d.name d) {}) (Std.HashSet.ofList (units.flatMap (·.hidden)))
+      (byOccOf w) g units.length n = []) :
+    modelCanon L n = witnessCanon g.assoc g.rows n ∧ StorageFact f R L units w g n := by
+  have hm : ∀ l, (labelMap L)[l]? = L.addr l := fun l => congrFun (labelMap_get L) l
+  unfold phase4Name at h
+  rw [indexCanon_eq, indexResolution_eq] at h
+  split at h
+  · cases h
+  rename_i hc
+  refine ⟨by simpa using hc, ?_⟩
+  unfold StorageFact
+  split at h
+  · rename_i s _ sym hr hi
+    rw [hr]; exact ⟨sym, hi, finalRowProblems_nil h⟩
+  · rename_i x sym hr hi
+    rw [hr]
+    split at h
+    · cases h
+    rename_i r hrow
+    split at h
+    · rename_i sk v isec hpl hsec
+      split at h
+      · rename_i a out hp
+        split at h
+        · cases h
+        rename_i h1
+        cases hsec' : f.sections[sym.shndx]? with
+        | none => simp [hsec'] at h
+        | some sec =>
+        simp only [hsec'] at h
+        split at h
+        · cases h
+        rename_i h2
+        split at h
+        · cases h
+        rename_i h3
+        split at h
+        · cases h
+        rename_i h4
+        split at h
+        · cases h
+        rename_i h5
+        split at h
+        · cases h
+        rename_i h6
+        simp only [bne_iff_ne, ne_eq, Decidable.not_not] at h1
+        simp only [Bool.not_eq_true', Bool.not_eq_false, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h2
+        simp only [hm, Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq, not_and,
+          Decidable.not_not, Bool.not_eq_true', beq_iff_eq, Bool.not_eq_false] at h3 h4 h5 h6
+        refine ⟨r, sym, sk, v, isec, a, out, hrow, hi, hpl, hsec, hp, h1, ⟨sec, hsec', h2.1.1, h2.1.2, h2.2⟩, h3,
+          fun hk => ⟨h4 hk, h5 hk, ?_⟩, finalRowProblems_nil h⟩
+        have := h6 hk; omega
+      · cases h
+    · cases h
+  · cases h
+  · cases h
+
 end VerifiedCC.Target.ImageCommons
