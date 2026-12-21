@@ -6218,7 +6218,7 @@ def src(p): return open(f"{root}/{p}").read()
 t = src("tests/run.sh")
 O = '"$out/'
 blocks = {
-  "the driver loop": ['for t in flags tooltables probes ast-record frozen-ast image-ast; do'],
+  "the driver loop": ['for t in flags tooltables probes ast-record frozen-ast image-ast frozen-kernel; do'],
   "the driver launches": [
     '    if [ "$fixture_built" != yes ]; then',
     '      fail "tests/driver/$t.sh: lake build vcc-frozen-fixture failed: $(tail -3 {O}driver-frozen-fixture-build.log")"; continue; fi',
