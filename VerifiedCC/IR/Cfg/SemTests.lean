@@ -1105,11 +1105,11 @@ theorem dynAlloc_fresh_across_call :
       Step R [unitLoop] EnvSpec.any [] (.run loopBody (.jump ⟨0, []⟩) actLoop [] memGH) none
         (.run (loopBody.drop 1) (.jump ⟨0, []⟩) a₁ [] memL1) ∧
       Step R [unitLoop] EnvSpec.any [] (.run (loopBody.drop 1) (.jump ⟨0, []⟩) a₁ [] memL1) (some (.extCall "h" [] 0))
-        (.wait [.pending "h" [] [] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1) ∧
-      Step R [unitLoop] EnvSpec.any [] (.wait [.pending "h" [] [] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1)
-        (some (.envStep [])) (.wait [.pending "h" [] [.envStep []] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1) ∧
-      Step R [unitLoop] EnvSpec.any [] (.wait [.pending "h" [] [.envStep []] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1)
-        (some (.extRet none [])) (.run [.free [3]] (.jump ⟨0, []⟩) a₁ [] memL1) ∧
+        (.wait [.pending "h" [] [] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1.pushView) ∧
+      Step R [unitLoop] EnvSpec.any [] (.wait [.pending "h" [] [] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1.pushView)
+        (some (.envStep [])) (.wait [.pending "h" [] [.envStep []] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1.pushView) ∧
+      Step R [unitLoop] EnvSpec.any [] (.wait [.pending "h" [] [.envStep []] none none [.free [3]] (.jump ⟨0, []⟩) a₁] memL1.pushView)
+        (some (.extRet none [])) (.run [.free [3]] (.jump ⟨0, []⟩) a₁ [] memL1.pushView.popView) ∧
       Step R [unitLoop] EnvSpec.any [] (.run [.free [3]] (.jump ⟨0, []⟩) a₁ [] memL1) none (.run [] (.jump ⟨0, []⟩) a₂ [] m₂) ∧
       Step R [unitLoop] EnvSpec.any [] (.run [] (.jump ⟨0, []⟩) a₂ [] m₂) none (.run loopBody (.jump ⟨0, []⟩) a₃ [] m₂) ∧
       Step R [unitLoop] EnvSpec.any [] (.run loopBody (.jump ⟨0, []⟩) a₃ [] m₂) none
@@ -1277,27 +1277,39 @@ def retH : Event := .extRet none []
 /-- `memS` with `g`'s VLA (block 3). -/
 def memL : Mem := (allocDyn memS 4 (.object true)).1
 
+/-- The blocks of `memL`: exposed ones are shared, each has at most 4
+bytes, and no object is shared. -/
+theorem memL_blocks (b : BlockId) (blk : C.Block) (hb : memL.blocks b = some blk) :
+    (blk.exposed = true → blk.shared = true) ∧ blk.size ≤ 4 ∧ (blk.isObject = true → blk.shared = false) := by
+  by_cases h0 : b = 0
+  · subst h0; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+  · by_cases h1 : b = 1
+    · subst h1; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    · by_cases h2 : b = 2
+      · subst h2; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+      · by_cases h3 : b = 3
+        · subst h3; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+        · simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty, h0, h1, h2, h3] at hb
+
 /-- No object block of `memL` is shared or exposed, and the shared
 blocks (the functions) are too small to hold a pointer: what the
 environment can reach is shared already. -/
 theorem memL_closed (vs : List Val) (hv : ∀ v ∈ vs, ∀ b, ¬ Mem.ValReach memL v b) : Mem.ExposeClosure vs memL memL := by
-  have hs : ∀ b blk, memL.blocks b = some blk → (blk.exposed = true → blk.shared = true) ∧ blk.size ≤ 4 ∧
-      (blk.isObject = true → blk.shared = false) := by
-    intro b blk hb
-    by_cases h0 : b = 0
-    · subst h0; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
-    · by_cases h1 : b = 1
-      · subst h1; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
-      · by_cases h2 : b = 2
-        · subst h2; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
-        · by_cases h3 : b = 3
-          · subst h3; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
-          · simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty, h0, h1, h2, h3] at hb
   refine .done fun b blk hr hb => ?_
   obtain ⟨-, ⟨blk', hb', he⟩ | ⟨v, hv', hr'⟩ | ⟨b', blk', i, hb', -, -, hi, -⟩⟩ := hr
-  · rw [hb] at hb'; cases hb'; exact (hs b _ hb).1 he
+  · rw [hb] at hb'; cases hb'; exact (memL_blocks b _ hb).1 he
   · exact absurd hr' (hv v hv' b)
-  · have := (hs b' blk' hb').2.1; omega
+  · have := (memL_blocks b' blk' hb').2.1; omega
+
+/-- `memL_closed`, with `memL`'s shared view pushed (a pending external
+call's memory). -/
+theorem memL_closed_pushView (vs : List Val) (hv : ∀ v ∈ vs, ∀ b, ¬ Mem.ValReach memL.pushView v b) :
+    Mem.ExposeClosure vs memL.pushView memL.pushView := by
+  refine .done fun b blk hr hb => ?_
+  obtain ⟨-, ⟨blk', hb', he⟩ | ⟨v, hv', hr'⟩ | ⟨b', blk', i, hb', -, -, hi, -⟩⟩ := hr
+  · rw [hb] at hb'; cases hb'; exact (memL_blocks b _ hb).1 he
+  · exact absurd hr' (hv v hv' b)
+  · have := (memL_blocks b' blk' hb').2.1; omega
 
 theorem memL_snap : memL.SnapOK fun _ => none := by
   rintro a b blk base ⟨hb, -, ho, hsh, -⟩
@@ -1332,14 +1344,14 @@ theorem callback_steps :
       Step R [unitLoopK] EnvSpec.any [cinG] (.run loopBody (.jump ⟨0, []⟩) actG0 [] memS) none
         (.run (loopBody.drop 1) (.jump ⟨0, []⟩) a₁ [] memL) ∧
       Step R [unitLoopK] EnvSpec.any [cinG] (.run (loopBody.drop 1) (.jump ⟨0, []⟩) a₁ [] memL) (some callH)
-        (.wait [pendH a₁ []] memL) ∧
-      Step R [unitLoopK] EnvSpec.any [cinG, callH] (.wait [pendH a₁ []] memL) (some cinK)
-        (.run [] (.ret none) actK0 [pendH a₁ [cinK]] memL) ∧
-      Step R [unitLoopK] EnvSpec.any [cinG, callH, cinK] (.run [] (.ret none) actK0 [pendH a₁ [cinK]] memL) (some retK)
-        (.wait [pendH a₁ [cinK, retKRec]] memL.recordRet) ∧
-      Step R [unitLoopK] EnvSpec.any [cinG, callH, cinK, retK] (.wait [pendH a₁ [cinK, retKRec]] memL.recordRet) (some retH)
-        (.run [.free [3]] (.jump ⟨0, []⟩) a₁ [] memL.recordRet) ∧
-      Step R [unitLoopK] EnvSpec.any [cinG, callH, cinK, retK, retH] (.run [.free [3]] (.jump ⟨0, []⟩) a₁ [] memL.recordRet)
+        (.wait [pendH a₁ []] memL.pushView) ∧
+      Step R [unitLoopK] EnvSpec.any [cinG, callH] (.wait [pendH a₁ []] memL.pushView) (some cinK)
+        (.run [] (.ret none) actK0 [pendH a₁ [cinK]] memL.pushView) ∧
+      Step R [unitLoopK] EnvSpec.any [cinG, callH, cinK] (.run [] (.ret none) actK0 [pendH a₁ [cinK]] memL.pushView)
+        (some retK) (.wait [pendH a₁ [cinK, retKRec]] memL.pushView.recordRet) ∧
+      Step R [unitLoopK] EnvSpec.any [cinG, callH, cinK, retK] (.wait [pendH a₁ [cinK, retKRec]] memL.pushView.recordRet)
+        (some retH) (.run [.free [3]] (.jump ⟨0, []⟩) a₁ [] memL.pushView.recordRet.popView) ∧
+      Step R [unitLoopK] EnvSpec.any [cinG, callH, cinK, retK, retH] (.run [.free [3]] (.jump ⟨0, []⟩) a₁ [] memL.pushView.recordRet.popView)
         none (.run [] (.jump ⟨0, []⟩) a₂ [] m₂) ∧
       Step R [unitLoopK] EnvSpec.any [cinG, callH, cinK, retK, retH] (.run [] (.jump ⟨0, []⟩) a₂ [] m₂) none
         (.run loopBody (.jump ⟨0, []⟩) a₃ [] m₂) ∧
@@ -1355,12 +1367,14 @@ theorem callback_steps :
     .call (.external (p := .blk 0 0) (b := 0) (vs := []) ?_ rfl rfl rfl rfl rfl
       (by intro ds hds d hd; simp [unitLoopK, unitG] at hds; subst hds; simp at hd; subst hd; intro; rfl) .nil rfl
       (memL_closed [] (by simp))),
-    .callIn (u := 0) (fn := kFn) (m₁ := memL) (m₂ := memL) (vs := []) (σ := fun _ => none) (bs := []) (by trivial)
+    .callIn (u := 0) (fn := kFn) (m₁ := memL.pushView) (m₂ := memL.pushView) (vs := []) (σ := fun _ => none) (bs := []) (by trivial)
       ⟨2, _, "k", rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil .nil rfl (not_meets_empty _),
-    .retOut (fun _ _ _ _ _ h => by cases h) rfl .void (memL_closed [.void] (by simp [Mem.ValReach])) memL_snap,
+    .retOut (m₃ := memL.pushView) (fun _ _ _ _ _ h => by cases h) rfl .void (memL_closed_pushView [.void] (by simp [Mem.ValReach]))
+      memL_snap,
     .extRet .nil .void ?_, .free, .jump (blk := loopBlk) ⟨rfl, [], rfl, rfl, rfl⟩,
     .dynAlloc (sz := 4) (d := ⟨3, true⟩) rfl rfl
-      ⟨_, consistent_spreadA ((hL.recordRet.freeAll _).allocDyn (by decide) _)⟩, ?_⟩
+      ⟨_, consistent_spreadA (((show SpreadA memL.pushView.recordRet.popView from hL.recordRet).freeAll _).allocDyn
+        (by decide) _)⟩, ?_⟩
   · decide
   · simp only [C.RetBreach, C.activeCalls, List.foldl, C.ActiveCall.next, cinG, cinK, callH, retK, List.tail]
     exact not_meets_empty _
