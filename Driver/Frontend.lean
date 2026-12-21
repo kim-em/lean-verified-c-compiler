@@ -971,6 +971,21 @@ def hiddenCallTarget (P : Ast.Program) : Option String :=
     P.globals.foldl (fun h g => if g.linkage != .external then h.insert g.symbol else h) h
   (explicitHidden P).toList.find? fun n => !internal.contains n && VerifiedCC.Target.ImageCheck.libraryName n
 
+/-- The refusal of the unit `p` named `loc` whose pruned unit is `q`
+(`Slice.prune`) by `prunedHiddenRef` or `prunedEmittedRef`, if either
+finds a reference: the checks of the definitions the pruning removes,
+which read the AST only, so the source path (`frontendSliceFull`) and
+the frozen intake (`FrozenIntake.intake`, issue #1133) run them alike. -/
+def prunedRefRefusal? (loc : String) (p q : Ast.Program) : Option String :=
+  if let some n := prunedHiddenRef p q then
+    some (subsetRefusal .hiddenSysdef loc s!"an unused definition of a system header refers to {n}, which this unit declares visibility(\"hidden\") and does not define: lean-cc leaves the definition out (Slice.prune), where GCC at -O0 may emit it (it does for a static function that is not inline, or a static object), and with it a hidden undefined symbol that makes the linked definition of {n} hidden, so the visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); " s!", conservatively: include a header without the definition, or remove its reference to {n} (if the definition is static inline, no declaration of it follows the definition in its file, and no definition GCC emits reaches it, removing the declaration's attribute also works; otherwise the reference is refused too)")
+  else match prunedEmittedRef p q with
+    | some (.inr fn) =>
+      some (subsetRefusal .hiddenSysdef loc s!"an unused definition of a system header that GCC at -O0 emits ({fn}, a static function that is not inline or one an emitted definition reaches) has assembly (an asm statement): lean-cc leaves the definition out (Slice.prune), and the assembly GCC emits for it can refer to a symbol (a call through R_X86_64_PLT32, which in a position-independent executable makes GNU ld localise a hidden definition) or change its binding (.weak), so the linked symbol could differ from GCC's (issue #245, docs/COMPLETENESS.md); " s!", conservatively: remove the assembly, or include a header without the definition, or, if {fn} is reached from an emitted definition, remove that path (if nothing emitted refers to {fn}, declaring it static inline at its definition, with any later declaration of it moved before the definition or removed, also works)")
+    | some (.inl n) =>
+      some (subsetRefusal .hiddenSysdef loc s!"an unused definition of a system header that GCC at -O0 emits (a static function that is not inline, or a static object) refers to {n}, a name with external linkage: lean-cc leaves the definition out (Slice.prune), and GCC's code for it can call {n} (through R_X86_64_PLT32, which in a position-independent executable makes GNU ld localise a hidden definition of {n}, in this unit or another) or a name of GCC's choosing, so the linked visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); " ", conservatively: include a header without the definition, or remove the path from the emitted definition (a static function that is not inline, a static object) to the reference, or the reference (a function that is not inline and that nothing emitted refers to can instead be declared static inline, with any later declaration of it moved before the definition or removed)")
+    | none => none
+
 /-- The refusal of a unit `path` that defines `n`, a name of
 `C.ldAssigned` (issue #984; `ldDefinedName?`, `CUnit.ldAssignedSymbol`). -/
 def ldAssignedRefusal (path n : String) : String :=
@@ -1131,6 +1146,13 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- `lean-cfront` runs on every output): a failure is a bug in the
   -- elaborator, so the program is refused rather than trusted.
   if let .error e := Check.checkWellTyped fo.target p then
+    -- A program the intake refuses anyway is refused for the intake's
+    -- reasons, which need no trust in the elaboration: the frontend's
+    -- checker rejects some forms the slice refuses on its own, as a
+    -- call through a pointer to a qualified function type
+    -- (`const FT *p; p(1)`, C17 6.7.3p9; fn-ptr F3a's ninth review).
+    if let .error (.rejected rs) := VerifiedCC.Compile.sourceCheck (VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p) then
+      if !rs.isEmpty then return .error (intakeMessage path (.rejected rs))
     let at_ := match e.loc with
       | some l => toString l ++ ": "
       | none => ""
@@ -1210,13 +1232,8 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   let q := VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p
   if let some n := hiddenCallTarget p then
     return .error (subsetRefusal .hiddenLibrary path s!"the visibility(\"hidden\") of {n} is " ": it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set that contains the names GCC may emit calls of on its own (it can lower a loop to a call of memset or memcpy and discard a call the source writes, and it calls libgcc's helpers), and GCC 11 gives the undefined symbol of such a call default visibility whatever the declaration's attribute, so the object's visibility of such a name could depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute or replace it with visibility(\"default\") (under -fvisibility=hidden, a definition without an attribute is hidden too: give it visibility(\"default\"))")
-  if let some n := prunedHiddenRef p q then
-    return .error (subsetRefusal .hiddenSysdef path s!"an unused definition of a system header refers to {n}, which this unit declares visibility(\"hidden\") and does not define: lean-cc leaves the definition out (Slice.prune), where GCC at -O0 may emit it (it does for a static function that is not inline, or a static object), and with it a hidden undefined symbol that makes the linked definition of {n} hidden, so the visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); " s!", conservatively: include a header without the definition, or remove its reference to {n} (if the definition is static inline, no declaration of it follows the definition in its file, and no definition GCC emits reaches it, removing the declaration's attribute also works; otherwise the reference is refused too)")
-  let emittedRef := prunedEmittedRef p q
-  if let some (.inr fn) := emittedRef then
-    return .error (subsetRefusal .hiddenSysdef path s!"an unused definition of a system header that GCC at -O0 emits ({fn}, a static function that is not inline or one an emitted definition reaches) has assembly (an asm statement): lean-cc leaves the definition out (Slice.prune), and the assembly GCC emits for it can refer to a symbol (a call through R_X86_64_PLT32, which in a position-independent executable makes GNU ld localise a hidden definition) or change its binding (.weak), so the linked symbol could differ from GCC's (issue #245, docs/COMPLETENESS.md); " s!", conservatively: remove the assembly, or include a header without the definition, or, if {fn} is reached from an emitted definition, remove that path (if nothing emitted refers to {fn}, declaring it static inline at its definition, with any later declaration of it moved before the definition or removed, also works)")
-  if let some (.inl n) := emittedRef then
-    return .error (subsetRefusal .hiddenSysdef path s!"an unused definition of a system header that GCC at -O0 emits (a static function that is not inline, or a static object) refers to {n}, a name with external linkage: lean-cc leaves the definition out (Slice.prune), and GCC's code for it can call {n} (through R_X86_64_PLT32, which in a position-independent executable makes GNU ld localise a hidden definition of {n}, in this unit or another) or a name of GCC's choosing, so the linked visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); " ", conservatively: include a header without the definition, or remove the path from the emitted definition (a static function that is not inline, a static object) to the reference, or the reference (a function that is not inline and that nothing emitted refers to can instead be declared static inline, with any later declaration of it moved before the definition or removed)")
+  if let some e := prunedRefRefusal? path p q then
+    return .error e
   -- A designator in the initialiser of an automatic object with a volatile
   -- part: a restriction (decision 43; `Driver.VolInit`). Checked of the pruned unit's function
   -- bodies, so that a definition the pruning removes (an unused `static

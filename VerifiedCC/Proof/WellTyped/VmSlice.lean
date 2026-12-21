@@ -45,9 +45,11 @@ theorem cvmSlice_eq : ∀ t : CType, (CType.vmSlice? t).filter (fun x => !x.hasV
   | .pointer (.mk (.array e n) q a) => by
     show ((QualType.vmElem? (.mk (.array e n) q a)).map Ty.ptr).filter _ = (QualType.elem? (.mk (.array e n) q a)).map Ty.ptr
     rw [filter_map_noVla (f := Ty.ptr) (fun _ => rfl), vmElem_eq]
-  | .pointer (.mk (.function f) q a) => by
-    show ((QualType.vmElem? (.mk (.function f) q a)).map Ty.ptr).filter _ = (QualType.elem? (.mk (.function f) q a)).map Ty.ptr
-    rw [filter_map_noVla (f := Ty.ptr) (fun _ => rfl), vmElem_eq]
+  | .pointer (.mk (.function (.mk r ps v p)) q a) => by
+    simp only [CType.vmSlice?, CType.slice?]
+    split
+    · split <;> simp [Option.filter, Ty.hasVla]
+    · rfl
   | .pointer (.mk .nullptr q a) => by
     show ((QualType.vmElem? (.mk .nullptr q a)).map Ty.ptr).filter _ = (QualType.elem? (.mk .nullptr q a)).map Ty.ptr
     rw [filter_map_noVla (f := Ty.ptr) (fun _ => rfl), vmElem_eq]

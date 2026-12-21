@@ -626,7 +626,11 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log :
   | call _ hc =>
     cases hc with
     | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv => rw [tinv_noVolParam hT hdef] at hv; cases hv
-    | internalVa _ _ _ _ _ _ _ hdef hv => rw [tinv_noVariadic hT hdef] at hv; cases hv
+    | internalVa hp _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+      have hsame := bindParams_same hb
+      simp only [tinv_noVolParam hT hdef, Bool.false_eq_true, ↓reduceIte]
+      refine ⟨ActT.congr (tinv_entry hT hdef rfl rfl rfl _) hsame, typedF_cons ?_ hs.2⟩
+      exact ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
     | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       have hsame := bindParams_same hb
       refine ⟨ActT.congr (tinv_entry hT hdef rfl rfl rfl _) hsame, typedF_cons ?_ hs.2⟩

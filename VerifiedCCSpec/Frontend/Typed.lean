@@ -38,7 +38,9 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   them (see it), the left operand's type for an assignment's right operand
   and result, the function type's parameter types for a call's arguments
   and its result type for the call, whose function type is compatible
-  with the callee's declaration in the unit (`calleeCompat`); a compound assignment converts by
+  with the callee's declaration in the unit for a named callee, and is
+  the pointee's, of at most `Slice.maxCallArgs` parameters, for a call
+  through a function pointer (`calleeCompat`); a compound assignment converts by
   the conversions C17 6.5.16.2p3 makes (`compoundConv`);
 * `__builtin_memcpy`'s pointers are pointers of the slice converted to
   `void *` and `const void *`, and its size a constant from 0 to 4096
@@ -53,7 +55,7 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   another pointer type has the node but not the type;
 * an lvalue conversion, `&`, an assignment or an increment is applied to
   a designator (see `lvalue`); a call
-  is to a named function;
+  is to a named function or through a pointer to a function (fn-ptr F3a);
 * an expression used for its value has a value (a slice type, not
   `void`), including the operand of a null pointer constant; a `void`
   expression has no value: a `void` `?:` has `void` operands, a `void`
@@ -103,12 +105,22 @@ def tyOf (e : Expr) : Option Ty := QualType.slice? e.ty
 /-- `e` has the slice type `int`. -/
 def isInt (e : Expr) : Bool := tyOf e == some (.int .int)
 
-/-- `e` has a slice pointer type (to a slice type, or to a structure or
-union). -/
+/-- `e` has a slice pointer type to an object (to a slice type, or to a
+structure or union) or to `void`, not to a function (C17 6.3.2.3p1 keeps
+the two apart): pointer arithmetic, relational comparisons, and the
+pointer-to-pointer and pointer/integer conversions are of object pointers
+only (fn-ptr F3a). A null pointer constant converted to a function
+pointer, and a function pointer converted to `_Bool`, have their own
+rules (C17 6.3.2.3p3, 6.3.1.2p1). -/
 def isPtr (e : Expr) : Bool :=
   match tyOf e with
+  | some (.ptr (.fn _ _)) => false
   | some (.ptr _) => true
   | _ => false
+
+/-- `e` has a slice pointer type to a function (`Slice.Ty.fn`, fn-ptr
+F3a). -/
+def isFnPtrE (e : Expr) : Bool := (tyOf e).any Slice.Ty.isFnPtr
 
 /-- `e` has a slice type (it has a value that is a scalar). -/
 def isScalar (e : Expr) : Bool := (tyOf e).isSome
@@ -117,8 +129,12 @@ def qIsInt (q : QualType) : Bool := QualType.slice? q == some (.int .int)
 
 def qIsPtr (q : QualType) : Bool :=
   match QualType.slice? q with
+  | some (.ptr (.fn _ _)) => false
   | some (.ptr _) => true
   | _ => false
+
+/-- `q` is a slice pointer type to a function (fn-ptr F3a). -/
+def qIsFnPtr (q : QualType) : Bool := (QualType.slice? q).any Slice.Ty.isFnPtr
 
 /-- `q` is an integer type of the slice. -/
 def qIsIntTy (q : QualType) : Bool :=
@@ -191,6 +207,11 @@ conversion: the lowering converts both by `convTo`. -/
 def compoundConv (toCompute fromCompute : ConvKind) : Bool :=
   (toCompute == .usualArith || toCompute == .intPromotion) && fromCompute == .assign
 
+/-- A parameter or result type of a function the slice has: a slice
+type holding no pointer to a function (`Slice.checkSigTy`; those are
+fn-ptr F3b's). -/
+def sigTyOk (q : QualType) : Bool := (QualType.slice? q).isSome && !Slice.CType.fnPtrHeld q.ty
+
 /-- A function type of `Typed`: not variadic and prototyped, its
 parameters and result slice types (or `void`; floating ones too with
 `floats`). A call is typed at `Slice.callType` (for a variadic type, its
@@ -219,12 +240,11 @@ call's and whose result is the call's
 definitions have a semantics (`CallStep.internalVa`) that the progress
 proofs do not cover yet. -/
 def funTypeOk (f : FunType) : (floats : Bool := false) → Bool
-  | false => !f.variadic && f.prototyped && f.params.all (fun q => (QualType.slice? q).isSome) &&
-    ((QualType.slice? f.ret).isSome || isVoidTy f.ret)
+  | false => !f.variadic && f.prototyped && f.params.all sigTyOk && (sigTyOk f.ret || isVoidTy f.ret)
   -- With `floats`, also floating parameters and results (`flt?`).
   | true => !f.variadic && f.prototyped &&
-    f.params.all (fun q => (QualType.slice? q).isSome || (QualType.flt? q).isSome) &&
-    ((QualType.slice? f.ret).isSome || (QualType.flt? f.ret).isSome || isVoidTy f.ret)
+    f.params.all (fun q => sigTyOk q || (QualType.flt? q).isSome) &&
+    (sigTyOk f.ret || (QualType.flt? f.ret).isSome || isVoidTy f.ret)
 
 /-- A call passes as many arguments as the type it passes them as has
 parameters (`Slice.callType`: for a variadic type, at least its named
@@ -244,6 +264,13 @@ def retMatches (f : FunType) (ty : QualType) : (floats : Bool := false) → Bool
   | false => QualType.slice? f.ret == QualType.slice? ty && isVoidTy f.ret == isVoidTy ty
   | true => QualType.slice? f.ret == QualType.slice? ty && QualType.flt? f.ret == QualType.flt? ty &&
       isVoidTy f.ret == isVoidTy ty
+
+/-- The slice type of a pointer to the function type `fty`, if it is a
+pointer to a function of the slice (`Slice.Ty.fn`). -/
+def fnPtrTo (fty : FunType) : Option Slice.Ty :=
+  match Slice.CType.slice? (.pointer (.mk (.function fty) {} none)) with
+  | some (.ptr (.fn r ps)) => some (.ptr (.fn r ps))
+  | _ => none
 
 /-- The function type a call is made through is compatible with the
 callee's declaration in the unit (C17 6.5.2.2p2: the arguments agree
@@ -265,7 +292,18 @@ def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
     match X.P.functions.toList.find? (·.symbol == f) with
     | some d => C.funCompat d.type fty
     | none => false
-  | _ => false
+  -- A call through a pointer to a function (fn-ptr F3a): the call's type
+  -- is the pointee's (`fnPtrTo`), which the frontend calls through, with
+  -- at most `Slice.maxCallArgs` (22) parameters, the slice's bound on a
+  -- call's arguments; `Bounds` caps every call's type at the same 22
+  -- INTEGER parameters (`Bounds.maxParams`). The equality is of the slice types
+  -- (`Slice.Ty`), which drop qualifiers (`QualType.slice?` forgets the
+  -- slice's: `F` and `F const` project alike, as do `int (*)(const int
+  -- *)` and `int (*)(int *)`); the exact pointee signature, up to the
+  -- frontend's type erasure, is the frontend judgement's (its `CallOK`,
+  -- C17 6.5.2.2p9, 6.7.3p10, 6.7.6.3p15), which `WellTyped` gives.
+  | fn => (fnPtrTo fty).isSome && QualType.slice? fn.ty == fnPtrTo fty &&
+      decide (fty.params.length ≤ Slice.maxCallArgs)
 
 /-- The member `i` of the structure or union `c` of the unit exists, at
 an offset below `2 ^ 62` (the lowering adds it to the address of the
@@ -490,11 +528,17 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- The decay of a variable length array, to a pointer to its first
   -- element, a fixed row or a run-time one (C17 6.3.2.1p3).
   | .conv .arrayDecay e _ _ _, fl, true => lvalue X e fl true && qIsVPtr ty
+  -- A function designator's decay (C17 6.3.2.1p4; fn-ptr F3a): a
+  -- function the unit declares, or `*p` of a pointer to a function, to a
+  -- pointer to its type, a pointer to a function of the slice. (Not with
+  -- `vla` until the VLA lift.)
+  | .conv .functionDecay e _ _ _, fl, false => lvalue X e fl && fnDesignator e &&
+      qIsFnPtr ty && QualType.slice? ty == Slice.CType.slice? (.pointer e.ty)
   | .conv .toVoid e _ _ _, fl, vl => expr X e fl vl && isVoidTy ty
   -- A null pointer constant is an integer constant expression or such an
   -- expression cast to `void *` (C17 6.3.2.3p3), never a `void`
   -- expression, whose nonexistent value shall not be used (6.3.2.2p1).
-  | .conv .nullToPointer e _ _ _, fl, false => expr X e fl && isScalar e && qIsPtr ty
+  | .conv .nullToPointer e _ _ _, fl, false => expr X e fl && isScalar e && (qIsPtr ty || qIsFnPtr ty)
   | .conv .nullToPointer e _ _ _, fl, true => expr X e fl true && isScalar e && qIsVPtr ty
   -- To a pointer of the slice (`void *` and `const void *` included,
   -- `qIsPtr`), or to an unqualified pointer to `void` of any qualifiers
@@ -522,7 +566,10 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .logNot e, fl, vl => expr X e fl vl && isScalar e && qIsInt ty
   | .arith op k a b _, fl, vl => arithOk k (tyOf a) && expr X a fl vl && expr X b fl vl && isIntTy a && rightOk op a b &&
       QualType.slice? ty == tyOf a
-  | .cmp _ .pointer a b _, fl, false => expr X a fl && expr X b fl && isPtr a && isPtr b && qIsInt ty
+  -- Pointers to functions compare for equality only (C17 6.5.9p2;
+  -- 6.5.8p2 asks object types for the relational operators).
+  | .cmp op .pointer a b _, fl, false => expr X a fl && expr X b fl &&
+      (isPtr a && isPtr b || (op == .eq || op == .ne) && isFnPtrE a && isFnPtrE b) && qIsInt ty
   | .cmp _ .pointer a b _, fl, true => expr X a fl true && expr X b fl true && isVPtr a && isVPtr b && qIsInt ty
   | .cmp _ k a b _, fl, false => cmpOk k (tyOf a) && expr X a fl && expr X b fl &&
       isIntTy a && tyOf b == tyOf a && qIsInt ty
@@ -567,7 +614,8 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- arguments as (`callType`: the trailing ones at their own types); so is
   -- a call without a prototype (all of them), whose callee's definition
   -- takes those types (`Slice.unprotoCallOk`).
-  | .call fn args fty _, fl, false => callee X fn && funTypeOk (callType fty args) fl && retMatches fty ty fl &&
+  | .call fn args fty _, fl, false => (callee X fn || (expr X fn fl && isFnPtrE fn)) &&
+      funTypeOk (callType fty args) fl && retMatches fty ty fl &&
       callArity fty args && argList X args.toList (callType fty args).params fl &&
       (calleeCompat X fty fn && Slice.unprotoCallOk X.P.functions fn fty args)
   -- With `vla`, a call through a type with variably modified parameters
@@ -618,6 +666,13 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
       qIsSizeT X.T sz.ty && Slice.QualType.vmSlice? ty == vtyOf l
   | _, _, _ => false
 
+/-- A function designator (C17 6.5.1p2, 6.5.3.2p4): a name, or a
+dereference. Which name, and the dereferenced pointer's type, `lvalue`
+and `node'` check. -/
+def fnDesignator : Expr → Bool
+  | .mk (.var (.global _ none)) _ _ _ | .mk (.deref _ _) _ _ _ => true
+  | _ => false
+
 /-- A structure assignment `l = r` (`C.Red.loadAgg` of `r`, then
 `C.Red.assignAgg`), as the slice has it (`Slice.aggAssignShape`,
 `Slice.copyOk`): `l`, the assignment and `r` are of one structure type
@@ -641,7 +696,9 @@ def lvalue (X : Ctx) : Expr → (floats : Bool := false) → (vla : Bool := fals
   -- A string literal of the unit (`C.Red.stringLit`), whose symbol no
   -- declaration of the unit takes (`C.Linked.resolve`).
   | .mk (.stringLit s) _ _ _, _, _ => (C.declLinkage X.P s).isNone && X.P.strings.any (·.symbol == s)
-  | .mk (.deref e _) _ _ _, fl, false => expr X e fl && isPtr e
+  -- A pointer to a function designates the function (C17 6.5.3.2p4),
+  -- which only decays again (`fnDesignator`).
+  | .mk (.deref e _) _ _ _, fl, false => expr X e fl && (isPtr e || isFnPtrE e)
   -- With `vla`, also through a pointer to a variable length array (`*p`
   -- for `int (*p)[n]`: a row of the array, `isVPtr`).
   | .mk (.deref e _) _ _ _, fl, true => expr X e fl true && isVPtr e
@@ -1113,9 +1170,9 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
 result slice types (or `void`), so that the lowering gives it a signature
 (`Lower.sigOf?`). (`funTypeOk` also asks a prototype.) -/
 def sliceSig (f : FunType) : (floats : Bool := false) → Bool
-  | false => f.params.all (fun q => (QualType.slice? q).isSome) && ((QualType.slice? f.ret).isSome || isVoidTy f.ret)
-  | true => f.params.all (fun q => (QualType.slice? q).isSome || (QualType.flt? q).isSome) &&
-      ((QualType.slice? f.ret).isSome || (QualType.flt? f.ret).isSome || isVoidTy f.ret)
+  | false => f.params.all sigTyOk && (sigTyOk f.ret || isVoidTy f.ret)
+  | true => f.params.all (fun q => sigTyOk q || (QualType.flt? q).isSome) &&
+      (sigTyOk f.ret || (QualType.flt? f.ret).isSome || isVoidTy f.ret)
 
 /-- Every function declaration the unit uses (`C.usedSyms`, as
 `Lower.unit` keeps it in the lowered unit's `decls`) and does not define

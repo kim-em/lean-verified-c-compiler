@@ -2275,7 +2275,7 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int x; union U { unsigned long n; } u = { (unsigned long)&x };" == some ["slice.init"]
 #guard ids? "static int x; static struct S { unsigned long n; } s = { (unsigned long)&x };" == some ["slice.init"]
 #guard ids? "int x; int a[3] = { [1] = 4, [0] = 3, [2] = 1 }; int f(void) { int b[3] = { [1] = 4, [0] = 3, [2] = ((long)&x != 0) }; return b[0]; }" == some ["slice.init-order"]
-#guard ids? "void g(void); long t = (long)&g;" == some ["slice.conv", "slice.type"]
+#guard ids? "void g(void); long t = (long)&g;" == some ["slice.conv", "slice.expr", "slice.type"]
 #guard ids? "unsigned char n = (unsigned char)(void *)256;" == some []
 -- Where a conversion between a pointer and an integer is evaluated
 -- matters (exposure), so it is not pure (`Expr.readsNothing`): in the
@@ -2344,11 +2344,12 @@ private def withGen : ExprNode → Bool → ExprNode
 -- is in since P2 of #361 (`checkBackCast` removed): no access follows it.
 #guard ids? "struct S { int a; }; struct S *f(unsigned long n) { return (struct S *)(int *)n; }" == some []
 -- A conversion to `_Bool` stays `toBool`'s, and function pointers stay
--- out, both ways.
+-- out, both ways (`slice.conv`, fn-ptr F5; the parameter and the result
+-- are fn-ptr F3b's, `slice.type`).
 #guard ids? "_Bool f(int *p) { return (_Bool)p; }" == some []
-#guard ids? "void g(void); long f(void) { return (long)g; }" == some ["slice.conv", "slice.type"]
-#guard ids? "long f(void (*fp)(void)) { return (long)fp; }" == some ["slice.type", "slice.type", "slice.conv", "slice.type"]
-#guard ids? "typedef void F(void); F *f(long n) { return (F *)n; }" == some ["slice.type", "slice.type"]
+#guard ids? "void g(void); long f(void) { return (long)g; }" == some ["slice.conv"]
+#guard ids? "long f(void (*fp)(void)) { return (long)fp; }" == some ["slice.type", "slice.conv"]
+#guard ids? "typedef void F(void); F *f(long n) { return (F *)n; }" == some ["slice.type", "slice.conv"]
 -- A member access through an inline integer-to-pointer conversion is
 -- refused (`slice.pun`, `Slice.tcIn`), as one through a type-changing
 -- pointer conversion is: the semantics classifies it as a possible
@@ -3651,6 +3652,294 @@ theorem variadic_definition_refused :
     (["slice.function", "slice.abi"], [], true) := by
   decide +kernel
 
+/-! ### Function pointers (fn-ptr F3a; docs/design/SLICES.md, *Function pointers*) -/
+
+private def fnTy (ps : List QualType) : FunType := .mk intQ ps false true
+private def fnPtrQ (f : FunType) : QualType := .mk (.pointer (.mk (.function f) {} none)) {} none
+private def fnPtrE (f : FunType) : Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) (fnPtrQ f) .lvalue (at_ "t.c")) false false []) (fnPtrQ f) .rvalue (at_ "t.c")
+
+/-- A pointer to a prototyped, non-variadic function of the slice's
+parameters and result is a slice type (`Ty.fn`); a variadic, an
+unprototyped one, and one taking a function pointer (or a pointer to an
+array of them) are not; one taking a pointer to an array of `int` is.
+A floating scalar alone, as the result (`double (*)(int)`) or as a
+parameter (`int (*)(double)`), is refused too (`Ty.fnSigOk`). -/
+theorem fnptr_slice_types :
+    QualType.slice? (fnPtrQ (fnTy [intQ])) = some (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) ∧
+      QualType.slice? (fnPtrQ (.mk intQ [intQ] true true)) = none ∧
+      QualType.slice? (fnPtrQ (.mk intQ [] false false)) = none ∧
+      QualType.slice? (fnPtrQ (fnTy [fnPtrQ (fnTy [intQ])])) = none ∧
+      QualType.slice? (fnPtrQ (fnTy [.mk (.pointer (.mk (.array intQ (.fixed 3)) {} none)) {} none])) =
+        some (.ptr (.fn (.int .int) (.cons (.ptr (.arr (.int .int) 3)) .nil))) ∧
+      QualType.slice? (fnPtrQ (fnTy [.mk (.pointer (.mk (.array (fnPtrQ (fnTy [intQ])) (.fixed 3)) {} none)) {} none])) =
+        none ∧
+      QualType.slice? (fnPtrQ (.mk dblQ [intQ] false true)) = none ∧
+      QualType.slice? (fnPtrQ (fnTy [dblQ])) = none := by
+  decide +kernel
+
+/-- A member access whose type holds a pointer to a function (a pointer to
+a function, or an array of or pointer to one, `CType.fnPtrHeld`) is
+fn-ptr F3b's (`checkExpr`, `.member`); one of another type, a structure
+holding such a member included, is not refused for it. -/
+theorem fnptr_member_node :
+    let sQ : QualType := .mk (.composite 0) {} none
+    let s := Expr.mk (.var (.global "s" none)) sQ .lvalue (at_ "t.c")
+    let mem (q : QualType) := Expr.mk (.member s 0 0) q .lvalue (at_ "t.c")
+    (idsOf (checkExpr (mem (fnPtrQ (fnTy [intQ])))).rejections,
+      idsOf (checkExpr (mem (.mk (.array (fnPtrQ (fnTy [intQ])) (.fixed 2)) {} none))).rejections,
+      idsOf (checkExpr (mem (.mk (.pointer (fnPtrQ (fnTy [intQ]))) {} none))).rejections,
+      idsOf (checkExpr (mem intQ)).rejections,
+      idsOf (checkExpr (mem (.mk (.composite 1) {} none))).rejections) =
+      (["slice.member"], ["slice.member"], ["slice.member"], [], []) := by
+  decide +kernel
+
+/-- An initialisation step storing a pointer to a function into a member
+(a path through a member) is fn-ptr F3b's unless the value is a null
+pointer constant (`nullConstE`); into an element of a table, or a null
+pointer, it is not refused for it (`checkInitStep`). -/
+theorem fnptr_member_init :
+    let f := Expr.mk (.conv .functionDecay (.mk (.var (.global "inc" none)) (.mk (.function (fnTy [intQ])) {} none)
+      .lvalue (at_ "t.c")) false false []) (fnPtrQ (fnTy [intQ])) .rvalue (at_ "t.c")
+    let n := ex (.conv .nullToPointer (ex (.intConst 0) intQ) false false []) (fnPtrQ (fnTy [intQ]))
+    -- `(long)0`: an integer constant expression other than a literal.
+    let nl := ex (.conv .nullToPointer (ex (.conv .usualArith (ex (.intConst 0) intQ) false false [])
+      (.mk (.int .long) {} none)) false false []) (fnPtrQ (fnTy [intQ]))
+    let vz := ex (.conv .nullToPointer (ex (.intConst 0) intQ) false false []) vpQ
+    -- `(void *)0`, and `(void *)(void *)0` (#1121), no null pointer constant.
+    let nv := ex (.conv .nullToPointer vz false false []) (fnPtrQ (fnTy [intQ]))
+    let nvv := ex (.conv .nullToPointer (ex (.conv .cast vz false false []) vpQ) false false []) (fnPtrQ (fnTy [intQ]))
+    -- `(void *)(void *)0` into a member of type `F *`, which `checkConv`
+    -- does not judge (an object pointer): the member guard alone refuses it.
+    let fpQ : QualType := .mk (.pointer (fnPtrQ (fnTy [intQ]))) {} none
+    let nvvP := ex (.conv .nullToPointer (ex (.conv .cast vz false false []) vpQ) false false []) fpQ
+    -- A floating operand, which no well-typed unit has: not taken.
+    let nf := ex (.conv .nullToPointer (ex (.floatConst (.binary64 0)) dblQ) false false []) (fnPtrQ (fnTy [intQ]))
+    -- `1 ? (F)0 : (F)0`: a null pointer, but no direct conversion of a
+    -- null pointer constant.
+    let nc := ex (.cond (ex (.intConst 1) intQ) n n) (fnPtrQ (fnTy [intQ]))
+    idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] f)).rejections = ["slice.init"] ∧
+      idsOf (checkInitStep (at_ "t.c") (.store #[.element 1, .member 0 0] f)).rejections = ["slice.init"] ∧
+      idsOf (checkInitStep (at_ "t.c") (.store #[.element 1] f)).rejections = [] ∧
+      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0, .element 0] f)).rejections = ["slice.init"] ∧
+      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] nc)).rejections = ["slice.init"] ∧
+      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] n)).rejections = [] ∧
+      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] nl)).rejections = [] ∧
+      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] nv)).rejections = [] ∧
+      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] nvvP)).rejections = ["slice.init"] ∧
+      (nullConstE nl, nullConstE nv, nullConstE nvv, nullConstE nf) = (true, true, false, false) := by
+  decide +kernel
+
+/-- A static initialiser storing a pointer to a function into a member of
+a structure or union, at any depth (`StaticInit.fnMember`), but not into
+a table's element or as a null pointer constant. -/
+theorem fnptr_member_static :
+    let f := Expr.mk (.conv .functionDecay (.mk (.var (.global "inc" none)) (.mk (.function (fnTy [intQ])) {} none)
+      .lvalue (at_ "t.c")) false false []) (fnPtrQ (fnTy [intQ])) .rvalue (at_ "t.c")
+    let n := ex (.conv .nullToPointer (ex (.intConst 0) intQ) false false []) (fnPtrQ (fnTy [intQ]))
+    -- `(long)0` and `(void *)0`, retained, and `(void *)(void *)0` into a
+    -- member of type `F *`.
+    let nl := ex (.conv .nullToPointer (ex (.conv .usualArith (ex (.intConst 0) intQ) false false [])
+      (.mk (.int .long) {} none)) false false []) (fnPtrQ (fnTy [intQ]))
+    let vz := ex (.conv .nullToPointer (ex (.intConst 0) intQ) false false []) vpQ
+    let nv := ex (.conv .nullToPointer vz false false []) (fnPtrQ (fnTy [intQ]))
+    let nvvP := ex (.conv .nullToPointer (ex (.conv .cast vz false false []) vpQ) false false [])
+      (.mk (.pointer (fnPtrQ (fnTy [intQ]))) {} none)
+    let nc := ex (.cond (ex (.intConst 1) intQ) n n) (fnPtrQ (fnTy [intQ]))
+    (StaticInit.fnMember false (.struct #[.scalar f]), StaticInit.fnMember false (.union 0 (.scalar f)),
+      StaticInit.fnMember false (.array #[.struct #[.array #[.scalar f]]]),
+      StaticInit.fnMember false (.array #[.scalar f])) = (true, true, true, false) ∧
+      (StaticInit.fnMember false (.struct #[.scalar n]), StaticInit.fnMember false (.struct #[.scalar nl]),
+      StaticInit.fnMember false (.struct #[.scalar nv]), StaticInit.fnMember false (.struct #[.scalar nvvP])) =
+      (false, false, false, true) ∧
+      (StaticInit.fnMember false (.struct #[.scalar nc]), StaticInit.fnMember false (.struct #[.array #[.scalar f]])) =
+      (true, true) := by
+  decide +kernel
+
+/-- An identity cast of a pointer to a function of the slice stays
+refused (`Slice.identityPtrCast`, #808's, admits object pointers only),
+as an identity cast of an object pointer is not. -/
+theorem identity_cast_fn :
+    (identityPtrCast .cast (fnPtrQ (fnTy [intQ])) (fnPtrQ (fnTy [intQ])), identityPtrCast .cast ipQ ipQ) =
+      (false, true) := by
+  decide +kernel
+
+/-- Every pointer conversion from or to a function pointer is refused
+(`ptrToPtrConv`): between two function types, fn-ptr F3b's to lift; and
+with `void *` either way, which F3b keeps refused (no C17 conversion of
+a non-null value, 6.3.2.3p1, p4, p8; J.5.7's extension). The null
+pointer constant `(void *)0` does not meet it: since #887's pin the
+frontend converts it by `nullToPointer`, which the slice admits. -/
+theorem fnptr_conv_refused :
+    ptrToPtrConv (fnPtrQ (fnTy [intQ])) (fnPtrQ (fnTy [])) = false ∧
+      ptrToPtrConv (fnPtrQ (fnTy [intQ])) (.mk (.pointer (.mk .void {} none)) {} none) = false ∧
+      ptrToPtrConv (.mk (.pointer (.mk .void {} none)) {} none) (fnPtrQ (fnTy [intQ])) = false := by
+  decide +kernel
+
+/-- A parameter or result holding a function pointer is refused
+(`checkSigTy`, fn-ptr F3b), an `int` one is not. -/
+theorem fnptr_sig_refused :
+    (idsOf (checkSigTy (at_ "t.c") "p" (fnPtrQ (fnTy [intQ]))).rejections,
+      idsOf (checkSigTy (at_ "t.c") "p" intQ).rejections) = (["slice.type"], []) := by
+  decide +kernel
+
+/-- A call through a function pointer of the slice is accepted, at most
+`maxCallArgs` parameters: one with more is `slice.call`. -/
+theorem fnptr_callee_checked :
+    (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy [intQ])) (fnTy [intQ]) #[i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 22 intQ))) (fnTy (List.replicate 22 intQ))
+        (Array.replicate 22 i0)).rejections,
+      idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 23 intQ))) (fnTy (List.replicate 23 intQ))
+        (Array.replicate 23 i0)).rejections) = ([], [], ["slice.call"]) := by
+  decide +kernel
+
+/-- The bounds of a call through a function pointer agree: `Bounds`
+(`Bounds.maxParams`: `Bounds.checkNode` checks every call node's
+function type) and the slice's own (`maxCallArgs`) are both 22 since
+#776 (six in registers, the rest on the stack), so a seven-parameter
+call is admitted by both and a 23-parameter one refused by both. -/
+theorem fnptr_call_bounds :
+    (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 7 intQ))) (fnTy (List.replicate 7 intQ))
+        (Array.replicate 7 i0)).rejections,
+      idsOf (VerifiedCC.Frontend.Bounds.checkNode (at_ "t.c")
+        (.call (fnPtrE (fnTy (List.replicate 7 intQ))) (Array.replicate 7 i0) (fnTy (List.replicate 7 intQ)) false)),
+      idsOf (VerifiedCC.Frontend.Bounds.checkNode (at_ "t.c")
+        (.call (fnPtrE (fnTy (List.replicate 22 intQ))) (Array.replicate 22 i0) (fnTy (List.replicate 22 intQ)) false)),
+      idsOf (VerifiedCC.Frontend.Bounds.checkNode (at_ "t.c")
+        (.call (fnPtrE (fnTy (List.replicate 23 intQ))) (Array.replicate 23 i0) (fnTy (List.replicate 23 intQ)) false))) =
+    ([], [], [], ["bounds.params"]) := by
+  decide +kernel
+
+/-- The messages of `check`, or `none` if elaboration failed. -/
+private def msgs? (src : String) : Option (List String) :=
+  (elab? src).map fun p => (check p).toList.map (·.message)
+
+private def holds (m s : String) : Bool := (m.splitOn s).length > 1
+
+/-! The messages of fn-ptr F3a's refusals name the unblocker that lifts
+them (scripts/tracker/unblockers.toml routes by them): a conversion
+between a pointer to a function and one to an object or `void`, and a
+`__builtin_memcpy` operand so converted, give J.5.7's extension and not
+F3b. `(void *)0` against a function pointer, or cast to one, is in since
+the lean-c-frontend pin of #887, which converts it as a null pointer
+constant (`nullToPointer`, C17 6.3.2.3p3). -/
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { void *v = (void *)fp; return v != 0; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { int *v = (int *)fp; return v != 0; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+#guard msgs? "typedef int (*F)(int); F fp; int main(void) { return fp == (void *)0; }" == some []
+#guard msgs? "typedef int (*F)(int); F fp; int main(void) { F q = (F)(void *)0; return q != 0; }" == some []
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { unsigned char b[8]; __builtin_memcpy(b, fp, 8); return b[0]; }").map
+  (fun ms => ms.any (fun m => holds m "('&fp')" && holds m "J.5.7") && !ms.any (holds · "F3b")) == some true
+#guard msgs? "typedef int (*F)(int); F fp; int main(void) { return (void *)0 == fp; }" == some []
+#guard msgs? "typedef int (*F)(int); F fp; int main(void) { return (void *)0 != fp; }" == some []
+-- Implicit conversions of a function pointer to `void *` other than in
+-- `(void *)0 == p` (constraint violations GCC accepts) are J.5.7's.
+#guard (msgs? "int f(int x) { return x; } int main(void) { void *v = f; return v != 0; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; void *vp; int main(void) { return vp == fp; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { return ((const void *)0) == fp; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+-- An identity cast of a refused function pointer type keeps its reason.
+#guard (msgs? "typedef int (*V)(int, ...); V p; void g(void) { (void)(V)p; }").map
+  (fun ms => ms.any (holds · "identity cast of a pointer to a function")) == some true
+-- An identity cast of a slice function pointer type, which #808 left
+-- refused, as fn-ptr F3b-i (#782) does: its message names the later
+-- stage of F3b that admits it (#712).
+#guard (msgs? "typedef int (*F)(int); static int f(int x) { return x; } F p; int main(void) { p = (F)f; return p(0); }").map
+  (fun ms => ms.any (holds · "identity cast of a pointer to a function) is outside the slice (#808 admits the identity casts of object pointers only) until a later stage of fn-ptr F3b (#712)")) == some true
+-- Up to typedef spelling (C17 6.7.8p3), as the frontend classifies it.
+#guard (msgs? "typedef int T; typedef int (*V)(T, ...); typedef int (*W)(int, ...); V p; void g(void) { (void)(W)p; }").map
+  (fun ms => ms.any (holds · "identity cast of a pointer to a function")) == some true
+-- A pointer to a qualified function type says so (C17 6.7.3p9), not
+-- that its function type is the slice's.
+#guard (msgs? "typedef int FT(int); int main(void) { const FT *p = 0; return p != 0; }").map
+  (fun ms => ms.any (holds · "points to a qualified function type") && !ms.any (holds · "is the slice's")) == some true
+#guard (msgs? "typedef int (*F)(int); int main(void) { F q = (F)(const void *)0; return q != 0; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+#guard (msgs? "typedef int (*F)(int); int main(void) { F q = (F)(void *)(int *)0; return q != 0; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+/-! A refused type does not hide its operation's reason (`refusedOpWhy`,
+`checkNoVoidArith` on the raw type), and every signature type at fault is
+named (`fnPtrTyMsg`). -/
+#guard (msgs? "int (*p)(int, ...); int main(void) { (void)(p + 1); p++; return 0; }").map
+  (fun ms => (ms.filter (holds · "arithmetic on a pointer to a function (a GNU extension)")).length == 2) == some true
+-- And on a pointer of an admitted function-pointer type (`Ty.fn`), each
+-- form refused alone (C17 6.5.6p2-3, 6.5.16.2p1 ask an object pointer;
+-- fn-ptr F3a's twenty-sixth review): `+` either way round, `-` of an
+-- integer and of two pointers, `++`, `--`, `+=` and `-=`.
+#guard ["p = p + 1;", "p = 1 + p;", "p = p - 1;", "(void)(p - q);", "p++;", "--p;", "p += 1;", "p -= 1;"].all fun e =>
+  (msgs? s!"typedef int (*F)(int); int f(int x) \{ return x; } int g(void) \{ F p = f, q = f; {e} return p(0); }").map
+    (fun ms => !ms.isEmpty && ms.all (holds · "arithmetic on a pointer to a function (a GNU extension)")) == some true
+#guard (msgs? "typedef int (*F)(int); F p; int main(void) { __int128 c = (__int128)p; return 0; }").map
+  (fun ms => ms.any (holds · "until fn-ptr F5")) == some true
+#guard (msgs? "int f(int x, ...); typedef int (*V)(int, ...); int main(void) { V e = &f; return 0; }").map
+  (fun ms => ms.any (holds · "('&f')")) == some true
+#guard (msgs? "double (*p)(__int128, ...); int main(void) { return 0; }").map
+  (fun ms => ms.any fun m => holds m "variadic" && holds m "its result has type 'double'" &&
+    holds m "its parameter 1 has type '__int128'") == some true
+
+/-! A call through a pointer to a function type outside `Ty.fn` reports
+the pointer's type (`slice.type`, `fnPtrTyMsg`), not the generic callee
+message: unprototyped (the functions entry's alone). A pointer whose
+function type is the slice's, refused for another reason (here
+`volatile`, at its declaration), says so. -/
+#guard (msgs? "int (*p)(); int main(void) { return p(1); }").map
+  (fun ms => ms.any fun m => m.startsWith "the called pointer has type" && holds m "without a prototype") == some true
+#guard (msgs? "int (* volatile p)(int); int main(void) { return p(1); }").map
+  (fun ms => ms.any (holds · "though its function type is the slice's")) == some true
+
+/-! Names of GNU builtins the unit declares (lean-c-frontend #477,
+pinned since #1096): an object or a parameter of such a name shadows the
+builtin, as in GCC 14, and the intake judges it as any other. The
+frontend refuses an external redeclaration of a builtin itself
+(tests/intake/reject/fnptr-builtin-*.c, builtin-name-attr.c); the
+accepted forms are tests/intake/accept/builtin-name-*.c. -/
+#guard ids? "static void noop(void) {} int main(void) { void (*__builtin_trap)(void) = noop; __builtin_trap(); return 0; }" == some []
+#guard ids? "static int g(int __builtin_x) { return __builtin_x; } int main(void) { return g(0); }" == some []
+#guard ids? "int main(void) { int __builtin_constant_p = 0; return __builtin_constant_p; }" == some []
+#guard ids? "int main(void) { enum { __builtin_popcount = 0 }; return __builtin_popcount; }" == some []
+#guard ids? "typedef int __builtin_xyz; int main(void) { __builtin_xyz v = 0; return v; }" == some []
+
+/-- The lines and messages of `check`, or `none` if elaboration failed. -/
+private def lineMsgs? (src : String) : Option (List (Nat × String)) :=
+  (elab? src).map fun p => (check p).toList.map fun r => (r.loc.map (·.line) |>.getD 0, r.message)
+
+/-! A null pointer that is no null pointer constant (`(void *)(void *)0`,
+C17 6.3.2.3p3), which the frontend converts by `pointerToPointer` since
+pin bump 4 (#1121, #1168), is refused converted to a pointer to a
+function, as a conversion between a pointer to a function and one to
+`void` (J.5.7):
+initialised, assigned, compared, as a conditional's arm and cast;
+`(void *)0` and `0` stay admitted. -/
+#guard ["F p = (void *)(void *)0;", "F p; p = (void *)(void *)0;", "F p = f; if (p == (void *)(void *)0) return 1;",
+    "F p = f; if ((void *)(void *)0 == p) return 1;",
+    "F p = c ? f : (void *)(void *)0;", "F p = (F)(void *)(void *)0;"].all
+  fun b => (msgs? s!"typedef int (*F)(int); static int f(int x) \{ return x; } int g(int c) \{ {b} return 0; }").map
+    (fun ms => ms.any (fun m => holds m "between a pointer to a function and a pointer to an object or to void" && holds m "J.5.7")) == some true
+-- Such a conditional has type `void *`, so a call through it is the
+-- frontend's refusal (`expr.call`).
+#guard msgs? "typedef int (*F)(int); static int f(int x) { return x; } int g(int c) { return (c ? f : (void *)(void *)0)(0); }" == none
+-- At file scope, and to a function pointer type refused for another
+-- reason (`refusedOpWhy`), the same diagnostic.
+#guard ["typedef int (*F)(int); static F p = (void *)(void *)0; int main(void) { return p != 0; }",
+    "typedef int (*V)(int, ...); int main(void) { V p = (void *)(void *)0; return p != 0; }"].all
+  fun src => (msgs? src).map
+    (fun ms => ms.any (fun m => holds m "between a pointer to a function and a pointer to an object or to void" && holds m "J.5.7")) == some true
+#guard ["F p = (void *)0;", "F p = 0;", "F p = f; if (p == (void *)0) return 1;", "F p = c ? f : (void *)0;",
+    "F p = (F)(void *)0;"].all
+  fun b => msgs? s!"typedef int (*F)(int); static int f(int x) \{ return x; } int g(int c) \{ {b} return 0; }" == some []
+
+/-! A K&R definition's parameter holding a pointer to a function, and an
+argument holding one in a call without a prototype, are each refused at
+their own line (`checkFunction`'s `checkSigTy`, `checkUnprotoArgs`); the
+same argument passed as a `void *` is admitted. -/
+#guard (lineMsgs? "typedef int (*F)(int);\nstatic int g(p) F *p; { return (*p)(0); }\nstatic int h(int x) { return x; }\nint main(void) { F q = h; return g(&q); }").map
+  (fun ms => ms.any (fun (l, m) => l == 2 && holds m "a parameter of 'g'") &&
+    ms.any (fun (l, m) => l == 4 && holds m "called without a prototype")) == some true
+#guard ids? "typedef int (*F)(int);\nstatic int g(p) void *p; { return (*(F *)p)(0); }\nstatic int h(int x) { return x; }\nint main(void) { F q = h; return g((void *)&q); }" == some []
+
 /-! ### Functions without a prototype (the `functions` unblocker, PR B) -/
 
 private def uintQ : QualType := .mk (.int .uint) {} none
@@ -3755,19 +4044,19 @@ the control elaborates, is still refused (`slice.vla`), and lacks the
 diagnostic, each separately. -/
 
 /-- The rejections of `check`, with their messages. -/
-private def msgs? (src : String) : Option (List (String × String)) :=
+private def idMsgs? (src : String) : Option (List (String × String)) :=
   (elab? src).map fun p => (check p).toList.map fun r => (r.id, r.message)
 
 /-- `check` reports `slice.vla`, and a rejection `id` whose message
 contains `frag`. -/
 private def vlaAnd (id frag : String) (src : String) : Bool :=
-  match msgs? src with
+  match idMsgs? src with
   | some rs => rs.any (fun r => r.1 == id && (r.2.splitOn frag).length > 1) && rs.any (·.1 == "slice.vla")
   | none => false
 
 /-- `check` reports a rejection `id` whose message contains `frag`. -/
 private def hasMsg (id frag : String) (src : String) : Bool :=
-  match msgs? src with
+  match idMsgs? src with
   | some rs => rs.any fun r => r.1 == id && (r.2.splitOn frag).length > 1
   | none => false
 
