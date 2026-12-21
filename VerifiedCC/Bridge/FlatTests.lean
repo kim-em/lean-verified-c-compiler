@@ -21,7 +21,8 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   and a floating value crosses the ABI as SSE bits of its width
   (`flt_abi_bits`), also through a call in, its parameter slot and its
   return (`flt_param_roundtrip`), and through an outbound call with mixed
-  INTEGER and SSE arguments and an SSE result (`flt_ext_call_roundtrip`);
+  INTEGER and SSE arguments and an SSE result (`flt_ext_call_roundtrip`),
+  which resumes the caller with its own frame (`flt_ext_call_resume`);
 * integer operators keep the C semantics' undefined cases
   (`feval_add_overflow`, `feval_div_zero`, `feval_shift_wide`) and its
   defined results (`feval_unsigned_wrap`, `feval_conv_sign`);
@@ -32,7 +33,8 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   (`store_retaddr_wrong`), and so is a load from unmapped memory
   (`load_unmapped_wrong`);
 * a call in with too little stack faults (`callIn_low_faults`), one with
-  enough does not (`callIn_low_ok_not_fault`);
+  exactly enough does not, and runs with the stack pointer at the stack's
+  bottom (`callIn_low_ok_not_fault`);
 * the environment may not read a reserved byte (`env_read_reserved_bad`),
   nor allocate over the 16 bytes below the stack (`env_alloc_stack_bad`);
   it may allocate over mapped memory the units do not own
@@ -46,7 +48,8 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   operations make it no step (`callIn_unknown_impossible`);
 * during a pending external call the environment may make operations
   and keep control (`envStep_output`, `envStep_alloc_heap`), an
-  impermissible one breaks its contract (`envStep_read_reserved_bad`),
+  impermissible one breaks its contract (`envStep_read_reserved_bad`;
+  the argument window's end, `envStep_window_end`),
   and there is no `envStep` without a pending call
   (`envStep_needs_pending`);
 * the environment may change its private bytes without listing it
@@ -54,7 +57,8 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   (`env_scribble_alloc_kept`), which its operations record and end
   (`heap_records`);
 * an internal call puts the callee's frame at `frameBase` of the caller's
-  stack pointer (`internal_call_base`), and an external call is an event
+  stack pointer (`internal_call_base`), its return resumes the caller
+  with the caller's stack pointer (`internal_return_sp`), and an external call is an event
   carrying the arguments' bits (`ext_call_event`);
 * a program store writes only bytes known to be writable (`writableB`):
   `store_global_ok`, `store_declared_ok`, `store_stack_ok`,
@@ -377,6 +381,23 @@ theorem flt_ext_call_roundtrip : ∃ m, Star (flatLTS [unitC] FLC) (flatInit FLC
   exact Star.event (.retOut (r := some ⟨.flt .f64, 0x7FF8000000000042⟩) notInternal_nil rfl rfl
     (frameMem_refl _ _ _) (fun _ _ _ => rfl)) (.refl _)
 
+/-- The external call's return resumes `c` with its own frame: base
+`0x20000` and stack pointer `0x1FFF0`. -/
+theorem flt_ext_call_resume : ∃ a m, Star (flatLTS [unitC] FLC) (flatInit FLC m1)
+    [.callIn 0x1000 [] [] 0x10000 0x20000, .extCall "e2" [.mk 64 5, .sse 64 0x7FF4000000000001] 0x20000,
+      .extRet (some (.sse 64 0x7FF8000000000042)) []]
+    (.run a [] cBlock.term [] m) ∧ a.base = 0x20000 ∧ a.sp = 0x1FFF0 := by
+  apply Exists.intro; apply Exists.intro
+  refine ⟨?_, ?_, ?_⟩
+  · refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl
+      ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩
+      rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
+    refine Star.event (.call (.external (s := ⟨none, "e2"⟩)
+      (vs := [⟨.int .b64 true, 5⟩, ⟨.flt .f64, 0x7FF4000000000001⟩]) rfl rfl rfl
+      (by intro ds hds d hd _; simp [unitC] at hds; subst hds; simp at hd; subst hd; rfl) rfl)) ?_
+    exact Star.event (.extRet ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩ rfl rfl) (.refl _)
+  all_goals rfl
+
 /-- The activation of `g` at frame base `0x20000`. -/
 def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 16⟩
 
@@ -440,6 +461,16 @@ cannot hold `f`'s 32-byte frame: the probe faults. -/
 theorem callIn_low_faults : (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [] 0x10000 0x10010)) .fault :=
   .callInFault (sp' := 0x10010) notInternal_nil rfl (envResp_nil _ _ _ _) rfl
     ⟨by decide, by decide, by decide⟩ rfl (by decide)
+
+/-- A call in that leaves exactly `f`'s 32-byte frame above the stack's
+bottom does not fault: `f` runs at frame base `0x10020` with stack
+pointer `0x10000`, and returns to the environment's bound `0x20000`. -/
+theorem callIn_low_ok_not_fault : ∃ m', (flatLTS [unit1] FL1).step (flatInit FL1 m1)
+    (some (.callIn 0x1000 [] [] 0x10000 0x10020))
+    (.run ⟨0, fFun, frame32, 0x10020, 0x20000, FTemps.zero, [], 0x10000⟩ fBody fTerm [] m') :=
+  ⟨_, .callIn (sp' := 0x10020) (sp := 0x20000) (h := []) (u := 0) (fn := fFun) (fl := frame32)
+    notInternal_nil rfl (envResp_nil _ _ _ _)
+    rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl⟩
 
 /-- At a wait state during a call from `g`, the environment reads `g`'s
 return address: a contract violation. -/
@@ -566,6 +597,15 @@ theorem envStep_read_reserved_bad :
     (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read (0x20000 - 8) 0])) .envWrong :=
   .envWrong ⟨_, _, _, _, _, _, _, rfl, ⟨m1, scribble_refl _ _ _, .readBad (by decide)⟩⟩
 
+/-- The pending call's argument window ends at `0x1FFE8`: the environment
+may read its last byte `0x1FFE7`, and not the frame byte `0x1FFE8`. -/
+theorem envStep_window_end :
+    (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read 0x1FFE7 0]))
+        (.wait gPend m1 gActP.sp []) ∧
+      (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read 0x1FFE8 0])) .envWrong :=
+  ⟨.envStep ⟨m1, m1, scribble_refl _ _ _, .read (by decide) rfl .nil, scribble_refl _ _ _⟩,
+    .envWrong ⟨_, _, _, _, _, _, _, rfl, ⟨m1, scribble_refl _ _ _, .readBad (by decide)⟩⟩⟩
+
 /-- ... and without a pending external call there is no `envStep`. -/
 theorem envStep_needs_pending (s : FState) : ¬ (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.envStep [])) s := by
   intro h
@@ -587,6 +627,21 @@ theorem internal_call_base : ∃ m', (flatLTS [unit1] FL1).step (.run hAct hBody
       [.internal hAct (some ⟨.cint, ti 0⟩) [hCallE] hTerm] m') :=
   ⟨_, .call (.internal (gs := [unit1]) (FL := FL1) (a := hAct) (s := fSym) (fl := frame32) rfl rfl rfl rfl rfl
     (by decide) rfl rfl)⟩
+
+/-- `f` returns into `h`, which resumes with its own stack pointer
+`0x1FFF0`, not `f`'s. -/
+theorem internal_return_sp : ∃ a m, Star (flatLTS [unit1] FL1) (.run hAct hBody hTerm [] m1) []
+    (.run a [hCallE] hTerm [] m) ∧ a.sp = 0x1FFF0 ∧ a.base = 0x20000 := by
+  apply Exists.intro; apply Exists.intro
+  refine ⟨?_, ?_, ?_⟩
+  · refine Star.silent (.call (.internal (gs := [unit1]) (FL := FL1) (a := hAct) (s := fSym) (fl := frame32) rfl rfl
+      rfl rfl rfl (by decide) rfl rfl)) ?_
+    refine Star.silent .alloc ?_
+    refine Star.silent (.instr rfl) ?_
+    refine Star.silent (.instr rfl) ?_
+    refine Star.silent .free ?_
+    exact Star.silent (.retInternal (r := some ⟨.cint, 42⟩) rfl rfl (frameMem_refl _ _ _) rfl) (.refl _)
+  all_goals rfl
 
 /-- `h`'s call of the external `e` with argument 7 is the event
 `extCall "e" [7 as 32 bits]`, and the environment then has control at
@@ -784,10 +839,16 @@ theorem vload4_slot_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vload4It 0x1fff
 an activation below it (frame base `0x1ff00`), the same span reaches
 `g`'s reserved `0x1fff8`. -/
 def vstWS (i : Inst) (x : BitVec 64) : FState :=
-  .run { wAct x [] with base := 0x1ff00 } [i] (.ret none) [.internal gAct none [] (.ret none)] m3
+  .run { wAct x [] with base := 0x1ff00, sp := 0x1ff00 - frame16.size, callerSp := gAct.sp } [i] (.ret none)
+    [.internal gAct none [] (.ret none)] m3
 theorem vload4_caller_reserved_wrong : (flatLTS [unitW] FLW).step (vstWS vload4It 0x1fff6) none .wrong :=
   .volWrong rfl rfl
 theorem vstore4_caller_reserved_wrong : (flatLTS [unitW] FLW).step (vstWS vstore4It 0x1fff6) none .wrong :=
+  .volWrong rfl rfl
+
+/-- The running activation's own frame floor `0x1fef0` stays reserved
+below the suspended caller. -/
+theorem vload4_running_floor_wrong : (flatLTS [unitW] FLW).step (vstWS vload4It 0x1fef0) none .wrong :=
   .volWrong rfl rfl
 
 /-- A wide load reads its bytes little-endian into its destination. -/
@@ -1256,7 +1317,21 @@ theorem ret_missing_any :
 
 /-- `h` called in at `0x18000` under the environment's free-stack bound
 `0x20000`. -/
-def hAct18 : FAct := { hAct with base := 0x18000 }
+def hAct18 : FAct := { hAct with base := 0x18000, sp := 0x18000 - hAct.fl.size }
+
+/-- `m1` with the frame byte `0x17FFF` of `hAct18` changed. -/
+def m17 : FMem := fun x => if x = 0x17FFF then some 5 else m1 x
+
+/-- The frame `[0x17FF0, 0x18000)` of `h` called in at `0x18000` may hold
+anything after its return: the return may change its byte `0x17FFF`. -/
+theorem ret_frame_changes :
+    (flatLTS [unit1] FL1).step (.run hAct18 [] (.ret none) [] m1) (some (.retOut (some (.mk 32 7)) m17))
+      (.wait [] m17 0x20000 []) := by
+  refine FStep.retOutMissing (a := hAct18) (t := .cint) (x := 7) notInternal_nil rfl ?_ (fun _ _ _ => rfl)
+  intro x
+  by_cases hx : x = 0x17FFF
+  · subst hx; exact ⟨fun _ => rfl, fun h => absurd ⟨by decide, by decide⟩ h⟩
+  · exact ⟨fun _ => by simp [m17, hx], fun _ => by simp [m17, hx]⟩
 
 /-- `m1` with another byte at `0x19000`: free stack under the bound,
 though above the call in's frame. -/
@@ -1387,6 +1462,14 @@ theorem ptrAddDyn_signed_index : addDyn (w := .b32) true 0x1000 0xFFFFFFFF false
 theorem ptrAddDyn_unsigned_index :
     addDyn (w := .b32) false 0x1000 0xFFFFFFFF false 4 = some 0x400000FFC := by decide
 
+/-- The narrow widths too: the 8 bits `0xFF` are `-1` signed and `255`
+unsigned, the 16 bits `0xFFFF` are `-1` signed and `65535` unsigned. -/
+theorem ptrAddDyn_narrow_index :
+    addDyn (w := .b8) true 0x1000 0xFF false 4 = some 0xFFC ∧
+      addDyn (w := .b8) false 0x1000 0xFF false 4 = some 0x13FC ∧
+      addDyn (w := .b16) true 0x1000 0xFFFF false 4 = some 0xFFC ∧
+      addDyn (w := .b16) false 0x1000 0xFFFF false 4 = some 0x40FFC := by decide
+
 /-- Both directions: `p - 1` and `p - (-1)` (`sub`), signed and
 unsigned. -/
 theorem ptrAddDyn_sub :
@@ -1412,6 +1495,19 @@ theorem ptrAddDyn_high_stride :
 `(0x1008 - 0x1000) / 4 = 2`, and reversed `-2`. -/
 theorem ptrDiffDyn_exact :
     diffDyn 0x1008 0x1000 4 = some 2 ∧ diffDyn 0x1000 0x1008 4 = some (-2) := by decide
+
+/-- Equal pointers at a nonzero stride are defined: the difference is 0,
+overwriting a nonzero destination (`t3` starts as `0x55`). -/
+theorem ptrDiffDyn_equal :
+    (({ dynAct 0x1000 0x1000 with temps := (dynAct 0x1000 0x1000).temps.set (⟨3⟩ : Temp .offset) 0x55 } : FAct).instr
+        FL1 (fun _ => false) (fun _ => false) m1 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.const 4))).map
+      (fun r => r.1.get (⟨3⟩ : Temp .offset)) = some 0 := by decide
+
+/-- The flat quotient is the bit-vector result, with no `ptrdiff_t`
+range guard: at stride 1, `UINT64_MAX - 0` gives the all-ones word, and
+`0 - UINT64_MAX` gives 1. -/
+theorem ptrDiffDyn_wrap :
+    diffDyn 0xFFFFFFFFFFFFFFFF 0 1 = some 0xFFFFFFFFFFFFFFFF ∧ diffDyn 0 0xFFFFFFFFFFFFFFFF 1 = some 1 := by decide
 
 /-- An inexact distance rounds toward negative infinity, as the flat
 `ptrDiff` does (and as selection's code computes, `ptrDiff_math`):
@@ -1442,6 +1538,23 @@ theorem dyn_ptr_zero_stride (gs : List Cfg.Unit) (b : List Inst) (t : Term) :
       (.run { dynAct 0x1000 0 with temps := (dynAct 0x1000 0).temps.set (⟨3⟩ : Temp .ptr) 0x1000 } b t [] m1) :=
   ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instr rfl⟩
 
+/-- At the state level, nonzero-stride steps leave memory as it was
+(`m1` before and after): the addition `0x1000 + 1 * 4`, the exact
+difference `(0x1008 - 0x1000) / 4 = 2`, and the inexact negative one
+`(0x1000 - 0x1001) / 4 = -1`. -/
+theorem dyn_ptr_keeps_mem (gs : List Cfg.Unit) (b : List Inst) (t : Term) :
+    FStep gs FL1 (.run (dynAct 0x1000 0) (.op (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 1) false
+        (.const 4)) :: b) t [] m1) none
+      (.run { dynAct 0x1000 0 with temps := (dynAct 0x1000 0).temps.set (⟨3⟩ : Temp .ptr) 0x1004 } b t [] m1) ∧
+    FStep gs FL1 (.run (dynAct 0x1008 0x1000) (.op (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.const 4)) :: b) t [] m1)
+      none
+      (.run { dynAct 0x1008 0x1000 with temps := (dynAct 0x1008 0x1000).temps.set (⟨3⟩ : Temp .offset) 2 } b t [] m1) ∧
+    FStep gs FL1 (.run (dynAct 0x1000 0x1001) (.op (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.const 4)) :: b) t [] m1)
+      none
+      (.run { dynAct 0x1000 0x1001 with temps := (dynAct 0x1000 0x1001).temps.set (⟨3⟩ : Temp .offset) (-1) } b t []
+        m1) :=
+  ⟨.instr rfl, .instr rfl, .instr rfl⟩
+
 /-- `dynAct p q` with the stride temporary `t4 = st`. -/
 def dynActS (p q st : BitVec 64) : FAct :=
   { dynAct p q with temps := (dynAct p q).temps.set (⟨4⟩ : Temp .size) st }
@@ -1462,18 +1575,30 @@ theorem dyn_stride_temp :
   decide
 
 /-- A computed stride that wraps to zero (`2^63 * 2` at `size_t`): the
-addition keeps `p`, the difference is undefined. -/
+addition keeps `p`, the difference is undefined. The stride temporary
+`t4` holds 7, which neither instruction reads. -/
 theorem dyn_stride_wrapped :
-    runDyn (t := .ptr) 0x1000 0 0 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 3) false
+    runDyn (t := .ptr) 0x1000 0 7 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 3) false
         (.bin .mul (.const 0x8000000000000000) (.const 2))) = some 0x1000 ∧
-      runDyn (t := .offset) 0x1008 0x1000 0 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩)
+      runDyn (t := .offset) 0x1008 0x1000 7 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩)
         (.bin .mul (.const 0x8000000000000000) (.const 2))) = none := by
+  decide
+
+/-- A computed stride that wraps to a nonzero value (`(2^63 + 3) * 2` is
+6 at `size_t`), with `t4 = 7` unread: `0x1000 + 1 * 6` and
+`(0x100C - 0x1000) / 6 = 2`. -/
+theorem dyn_stride_computed :
+    runDyn (t := .ptr) 0x1000 0 7 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 1) false
+        (.bin .mul (.const 0x8000000000000003) (.const 2))) = some 0x1006 ∧
+      runDyn (t := .offset) 0x100C 0x1000 7 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩)
+        (.bin .mul (.const 0x8000000000000003) (.const 2))) = some 2 := by
   decide
 
 /-- An operand that fails to evaluate makes the instruction undefined,
 whatever the stride: a zero-stride addition with the index `1 / 0` or
 with a slot the frame does not have, a difference with either pointer
-operand such a slot, and a difference whose stride is `1 / 0`. The null
+operand such a slot, and an addition (at index 0, so that any evaluated
+stride would give `p`) or a difference whose stride is `1 / 0`. The null
 pointer is the evaluable control. -/
 theorem dyn_operand_fails :
     runDyn (t := .ptr) 0x1000 0 0 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩)
@@ -1485,6 +1610,8 @@ theorem dyn_operand_fails :
       runDyn (t := .offset) 0x1000 0 0 (.ptrDiffDyn ⟨3⟩ (.slot 9) (.temp ⟨2⟩) (.const 4)) = none ∧
       runDyn (t := .offset) 0x1000 0 0 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.slot 9) (.const 4)) = none ∧
       runDyn (t := .offset) 0x1000 0 0 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) .null (.const 4)) = some 0x400 ∧
+      runDyn (t := .ptr) 0x1000 0 0 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 0) false
+        (.bin .div (.const 1) (.const 0))) = none ∧
       runDyn (t := .offset) 0x1008 0x1000 0 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩)
         (.bin .div (.const 1) (.const 0))) = none := by
   decide

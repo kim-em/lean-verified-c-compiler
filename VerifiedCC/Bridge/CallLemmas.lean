@@ -109,7 +109,7 @@ theorem stackRes_bounds : ∀ {fstk : List FFrame}, Nested FL fstk → ∀ y, st
     have htop := stkSp_le_top hn
     have hfb := frameBase_le (fframeAct fr).sp
     have hfm := frameBase_mono hsp
-    have hc := hf.caller; have := hf.sp_eq; have hh := hf.hi
+    have hc := hf.caller; have hh := hf.hi
     rw [stkSp_cons]
     cases fr with
     | internal a dst rest' term =>
@@ -136,7 +136,7 @@ theorem stk_avoid : ∀ {stk : List Cfg.Frame} {fstk : List FFrame}, StackRel FL
     replace hf : Fits FL fa (stkSp FL fstk) := hf
     have ih := stk_avoid hs hn
     have hsp := fits_sp_le hf
-    have hc := hf.caller; have := hf.sp_eq; have hh := hf.hi; have hlo := hf.lo; have := hf.sp_eq
+    have hc := hf.caller; have := hf.sp_eq; have hh := hf.hi; have hlo := hf.lo
     have hres := stackRes_bounds hn
     simp only [stkLive, frameAct, List.flatMap_cons, List.mem_append] at hb
     rw [stkSp_cons]; simp only [fframeAct]
@@ -158,7 +158,7 @@ theorem stk_avoid : ∀ {stk : List Cfg.Frame} {fstk : List FFrame}, StackRel FL
     replace hf : Fits FL fa (stkSp FL fstk) := hf
     have ih := stk_avoid hs hn
     have hsp := fits_sp_le hf
-    have hc := hf.caller; have := hf.sp_eq; have hh := hf.hi; have hlo := hf.lo; have := hf.sp_eq
+    have hc := hf.caller; have := hf.sp_eq; have hh := hf.hi; have hlo := hf.lo
     have hres := stackRes_bounds hn
     simp only [stkLive, frameAct, List.flatMap_cons, List.mem_append] at hb
     rw [stkSp_cons]; simp only [fframeAct]
@@ -188,7 +188,7 @@ theorem run_avoids (h16 : FL.stackLo % 16 = 0) {ca : Cfg.Act} {fa : FAct} {stk :
     Avoids ta m (accReserved FL fa fstk) fun _ => true := by
   intro b blk x i hblk hal _ _ hx hi
   have hres := stackRes_bounds hn
-  have hc := hf.caller; have := hf.sp_eq; have hh := hf.hi; have hlo := hf.lo; have := hf.sp_eq
+  have hc := hf.caller; have := hf.sp_eq; have hh := hf.hi; have hlo := hf.lo
   have htop := stkSp_le_top hn
   have hfb := le_frameBase hf.base16 (Nat.le_trans hc hh)
   have hsl := stackLo_le_frameBase h16 (fits_stackLo hf)
@@ -249,7 +249,7 @@ theorem run_above {ca : Cfg.Act} {fa : FAct} {stk : List Cfg.Frame} {fstk : List
     (hC : ∀ y, FL.stackLo ≤ y → y < fa.base → ∃ c ∈ C, c.Holds y) :
     ∀ b blk x, m.blocks b = some blk → blk.alive = true → ta b = some x → OutStack FL x blk.size ∨ fa.sp ≤ x := by
   intro b blk x hb hal hx
-  have hc := hf.caller; have := hf.sp_eq; have hh := hf.hi; have hlo := hf.lo; have := hf.sp_eq
+  have hc := hf.caller; have := hf.sp_eq; have hh := hf.hi; have hlo := hf.lo
   rcases hown b blk x hb hal hx with hout | hb' | ⟨-, hlo', hpos, hnh⟩
   · exact .inl hout
   rotate_right

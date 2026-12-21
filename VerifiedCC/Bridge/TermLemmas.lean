@@ -290,7 +290,7 @@ theorem live_not_stk {FL : FlatLayout} {ta : TA} {m : Mem} {f : FMem} {a : Cfg.A
   obtain ⟨x, blk, hta, hblk, -, h2⟩ := live_in ha hf hb
   obtain ⟨y, hta', hy⟩ := stk_above hs hn b hb'
   rw [hta] at hta'; cases hta'
-  have := hI.pos b blk hblk; have := hf.caller; have := hf.hi; have := hf.sp_eq
+  have := hI.pos b blk hblk; have := hf.caller; have := hf.hi
   omega
 
 theorem ActRel.unchanged {FL : FlatLayout} {ta : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct}
@@ -352,7 +352,7 @@ theorem ret_free {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {f f
   · intro b blk x i hb hal' _ hta hi
     obtain ⟨hnot, hb₀⟩ := freeAll_alive hb hal'
     apply (hfm (x + i)).2
-    have hlo := hf.lo; have := hf.sp_eq; have := hf.caller; have := hf.hi; have := hf.sp_eq; have htop := stkSp_le_top hn
+    have hlo := hf.lo; have := hf.sp_eq; have := hf.caller; have := hf.hi; have htop := stkSp_le_top hn
     rcases hown b blk x hb₀ hal' hta with ho' | hin | ⟨-, -, -, hnh⟩
     · unfold OutStack at ho'; omega
     · rcases List.mem_append.1 hin with h | h

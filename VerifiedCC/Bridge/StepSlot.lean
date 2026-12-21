@@ -33,7 +33,7 @@ theorem ActRel.slot_writable {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {hi :
   obtain ⟨y, blk', hy, hb', h1, h2⟩ := ha.live_bounds hf (hl hal)
   rw [hta] at hy; cases hy
   rw [hb] at hb'; cases hb'
-  have := hf.sp_lo; have := hf.caller; have := hf.hi; have := hf.sp_eq
+  have := hf.sp_lo; have := hf.caller; have := hf.hi
   have : fa.base ≤ fa.callerSp := hf.caller
   simp only [writableB_stack (gs := gs) (H := H) (by omega : FL.stackLo ≤ x + i) (by omega : x + i < FL.top),
     Bool.not_true]
