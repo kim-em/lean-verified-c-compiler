@@ -621,6 +621,50 @@ theorem vaLayout_isSome {T : Target} :
       fun y hy => h y (List.mem_cons_of_mem _ hy)
     exact ⟨_, by simp [vaLayout, hk, hc, he, hn, hr]; rfl⟩
 
+/-- **C's snapshot of a type keeps its class** (`snapLens` replaces
+variable lengths only, below the top constructor): `VaCallOut`'s
+type-only clause reads the argument types, `internalVa` lays out their
+snapshots, and the two agree on `vaClass`. -/
+theorem vaClass_snapLens (T : Target) (a : Act) (m : Mem) (t : CType) : vaClass T (snapLens a m t) = vaClass T t := by
+  cases t with
+  | pointer q => obtain ⟨t', q', w⟩ := q; rfl
+  | array e l => obtain ⟨t', q', w⟩ := e; rfl
+  | atomic b sz al => rfl
+  | function f => obtain ⟨⟨r, q, w⟩, ps, v, pr⟩ := f; rfl
+  | _ => rfl
+
+/-- And its chunk (`chunkOf`). -/
+theorem chunkOf_snapLens (T : Target) (a : Act) (m : Mem) (t : CType) : chunkOf T (snapLens a m t) = chunkOf T t := by
+  have hp : ∀ (t' : CType) q' w, chunkOf T (.pointer (.mk (snapLens a m t') q' w)) = chunkOf T (.pointer (.mk t' q' w)) := by
+    intro t' q' w
+    cases t' with
+    | function f => obtain ⟨⟨r, q, w⟩, ps, v, pr⟩ := f; rfl
+    | pointer q₂ => obtain ⟨_, _, _⟩ := q₂; rfl
+    | array e l => obtain ⟨_, _, _⟩ := e; rfl
+    | atomic _ _ _ => rfl
+    | _ => rfl
+  have hap : ∀ (t' : CType) q' w sz al, chunkOf T (.atomic (.pointer (.mk (snapLens a m t') q' w)) sz al) =
+      chunkOf T (.atomic (.pointer (.mk t' q' w)) sz al) := by
+    intro t' q' w sz al
+    cases t' with
+    | function f => obtain ⟨⟨r, q, w⟩, ps, v, pr⟩ := f; rfl
+    | pointer q₂ => obtain ⟨_, _, _⟩ := q₂; rfl
+    | array e l => obtain ⟨_, _, _⟩ := e; rfl
+    | atomic _ _ _ => rfl
+    | _ => rfl
+  cases t with
+  | pointer q => obtain ⟨t', q', w⟩ := q; exact hp t' q' w
+  | array e l => obtain ⟨_, _, _⟩ := e; rfl
+  | atomic b sz al =>
+    cases b with
+    | pointer q => obtain ⟨t', q', w⟩ := q; exact hap t' q' w sz al
+    | array e l => obtain ⟨_, _, _⟩ := e; rfl
+    | atomic _ _ _ => rfl
+    | function f => obtain ⟨⟨r, q, w⟩, ps, v, pr⟩ := f; rfl
+    | _ => rfl
+  | function f => obtain ⟨⟨r, q, w⟩, ps, v, pr⟩ := f; rfl
+  | _ => rfl
+
 /-- Arguments of no structure or union type have no padding layout to
 check (`AggsLaidOut`). -/
 theorem varAggs_args {n : Nat} {args : Array Ast.Expr}

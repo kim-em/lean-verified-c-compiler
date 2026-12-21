@@ -347,8 +347,8 @@ theorem GoodSlotAt.congr {a' : Act} {ty : QualType} {sl : InitSlot} (hb : a'.bod
     GoodSlotAt fl P a' B ty sl := by
   cases sl <;> exact GoodStepAt.congr hb h
 
-/-- `GoodK` depends on the activation only through its function and the
-bindings of the names in scope. -/
+/-- `GoodK` depends on the activation only through its function, its
+variadic areas (`Act.va`) and the bindings of the names in scope. -/
 theorem GoodKAt.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) (hv : a'.va = a.va) :
     ∀ {B : List String} {k : Cont}, (∀ x ∈ B, a'.locals x = a.locals x) → GoodKAt fl P a B k → GoodKAt fl P a' B k
   | _, .stop, _, h => h

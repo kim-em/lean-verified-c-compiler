@@ -248,7 +248,7 @@ theorem defSlice {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.ma
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   obtain ⟨hsrc, ht, -⟩ := lowerAt_ok hU
   have hc : (Slice.checkAt fl P).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
-  obtain ⟨-, hps⟩ := checkFunction_factsAt hb (check_functionAt hc hd (by simp [hb]))
+  have hps := checkFunction_paramsAt hb (check_functionAt hc hd (by simp [hb]))
   have htf : Typed.func Target.x86_64_linux P d body fl = true := by
     have := ht.funcs d hd; rw [hb] at this; exact this
   obtain ⟨hnb, hnames, hsz, hpsl⟩ := typedFunc_facts htf
@@ -295,7 +295,7 @@ theorem defIncomingFlAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl 
   obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
   have hc : (Slice.checkAt fl ps[u]).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
   intro q hq
-  have := (checkFunction_factsAt hb (check_functionAt hc hd (by simp [hb]))).2 q hq
+  have := checkFunction_paramsAt hb (check_functionAt hc hd (by simp [hb])) q hq
   exact ⟨this.2.1, this.2.2⟩
 
 /-- A definition of a unit that lowers, at either flag, is in the ABI

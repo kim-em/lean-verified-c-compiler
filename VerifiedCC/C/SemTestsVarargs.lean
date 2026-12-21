@@ -2223,6 +2223,34 @@ theorem call_va_scalars_not_out :
   · revert ht; decide
   · exact hv rfl
 
+/-- **A trailing value that does not encode at its type's chunk is not
+outside the domain** (`VaCallOut`, decision 72, #1170): `f(1, 5)` whose
+trailing `int` argument holds a `double`'s value (`.f64`, a state no
+well-typed program reaches) has no layout (`Mem.encode` fails), but the
+clause names types only, so the call is `Step.callUB`, not out of the
+domain. -/
+theorem call_va_value_mismatch_not_out :
+    ¬ VaCallOut LV 0 mF #[exI (.intConst 1), exI (.intConst 5)] fV
+      [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []] := by
+  rintro ⟨_, vs, _, _, _, _, _, d, body, hk, -, hn, hb, -, -, hkd, hd, -, -, -, -, hor⟩
+  cases hk
+  simp [mF, Mem.norm] at hn hb
+  obtain ⟨rfl, rfl⟩ := hb
+  simp [fBlk] at hkd
+  obtain ⟨rfl, rfl⟩ := hkd
+  have hf : LV.funDefIn 0 "f" = some (fdV, bodyV) := rfl
+  rw [hf] at hd
+  cases hd
+  rcases hor with ⟨c, hc⟩ | hl | ht | hv
+  · cases hc
+  · cases hl
+  · revert ht; decide
+  · exact hv rfl
+
+/-- The layout of that call does fail: the trailing `int` holds no
+integer (`Mem.encode` of `.f64` at an `int`'s chunk). -/
+example : vaLayout LV.target 8 48 0 (vaArgsOf 0 [.int .int] [.f64 0x4000000000000000]) = none := by decide
+
 /-! ### The target
 
 The rules lay out System V's `va_list`, so they apply only on a target
