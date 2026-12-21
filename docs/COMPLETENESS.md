@@ -737,11 +737,9 @@ parameters and results.
 **Refused while fn-ptr F3b-ii is open: function types mentioning a
 structure or union** (fn-ptr F3b-i). A function-pointer type whose
 parameters or result hold a pointer to a structure or union, at any
-depth (`int (*)(struct S *)`), is `slice.type` (`Slice.Ty.fnSigOk`), and a
-member of that type keeps its structure out (`Slice.fnPtrMemberOk`:
-`slice.member` at a member access, `slice.type` at an object of the
-structure, `Slice.checkCompObj`), as before F3b-i every
-function-pointer member did. Not new: F3a refused them as well. F3b-ii admits them with the
+depth (`int (*)(struct S *)`), is `slice.type` (`Slice.Ty.fnSigOk`),
+also at every node using a member of that type (its structure is in the
+slice, as F3a has it). Not new: F3a refused them as well. F3b-ii admits them with the
 twin-structure refusal (decision-72 case 2, `slice.fnptr-twin`).
 
 **Refused for missing capabilities** (PR #978): a frozen AST document

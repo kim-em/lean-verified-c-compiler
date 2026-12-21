@@ -3709,84 +3709,6 @@ theorem fnptr_slice_types :
 #guard ((fnSigWhy 4 (fnTy [.mk (.pointer (.mk (.array intQ (.fixed 2)) { align := 32 } none)) {} none])).splitOn "whose element type").length == 1
 #guard (QualType.slice? (fnPtrQ (fnTy [.mk (.pointer (.mk (.array intQ (.fixed 2)) {} none)) {} none]))).isSome
 
-/-- A member access whose type holds a pointer to a function (a pointer to
-a function, or an array of or pointer to one, `CType.fnPtrHeld`) is
-fn-ptr F3b's (`checkExpr`, `.member`); one of another type, a structure
-holding such a member included, is not refused for it. -/
-theorem fnptr_member_node :
-    let sQ : QualType := .mk (.composite 0) {} none
-    let s := Expr.mk (.var (.global "s" none)) sQ .lvalue (at_ "t.c")
-    let mem (q : QualType) := Expr.mk (.member s 0 0) q .lvalue (at_ "t.c")
-    (idsOf (checkExpr (mem (fnPtrQ (fnTy [intQ])))).rejections,
-      idsOf (checkExpr (mem (.mk (.array (fnPtrQ (fnTy [intQ])) (.fixed 2)) {} none))).rejections,
-      idsOf (checkExpr (mem (.mk (.pointer (fnPtrQ (fnTy [intQ]))) {} none))).rejections,
-      idsOf (checkExpr (mem intQ)).rejections,
-      idsOf (checkExpr (mem (.mk (.composite 1) {} none))).rejections) =
-      (["slice.member"], ["slice.member"], ["slice.member"], [], []) := by
-  decide +kernel
-
-/-- An initialisation step storing a pointer to a function into a member
-(a path through a member) is fn-ptr F3b's unless the value is a null
-pointer constant (`nullConstE`); into an element of a table, or a null
-pointer, it is not refused for it (`checkInitStep`). -/
-theorem fnptr_member_init :
-    let f := Expr.mk (.conv .functionDecay (.mk (.var (.global "inc" none)) (.mk (.function (fnTy [intQ])) {} none)
-      .lvalue (at_ "t.c")) false false []) (fnPtrQ (fnTy [intQ])) .rvalue (at_ "t.c")
-    let n := ex (.conv .nullToPointer (ex (.intConst 0) intQ) false false []) (fnPtrQ (fnTy [intQ]))
-    -- `(long)0`: an integer constant expression other than a literal.
-    let nl := ex (.conv .nullToPointer (ex (.conv .usualArith (ex (.intConst 0) intQ) false false [])
-      (.mk (.int .long) {} none)) false false []) (fnPtrQ (fnTy [intQ]))
-    let vz := ex (.conv .nullToPointer (ex (.intConst 0) intQ) false false []) vpQ
-    -- `(void *)0`, and `(void *)(void *)0` (#1121), no null pointer constant.
-    let nv := ex (.conv .nullToPointer vz false false []) (fnPtrQ (fnTy [intQ]))
-    let nvv := ex (.conv .nullToPointer (ex (.conv .cast vz false false []) vpQ) false false []) (fnPtrQ (fnTy [intQ]))
-    -- `(void *)(void *)0` into a member of type `F *`, which `checkConv`
-    -- does not judge (an object pointer): the member guard alone refuses it.
-    let fpQ : QualType := .mk (.pointer (fnPtrQ (fnTy [intQ]))) {} none
-    let nvvP := ex (.conv .nullToPointer (ex (.conv .cast vz false false []) vpQ) false false []) fpQ
-    -- A floating operand, which no well-typed unit has: not taken.
-    let nf := ex (.conv .nullToPointer (ex (.floatConst (.binary64 0)) dblQ) false false []) (fnPtrQ (fnTy [intQ]))
-    -- `1 ? (F)0 : (F)0`: a null pointer, but no direct conversion of a
-    -- null pointer constant.
-    let nc := ex (.cond (ex (.intConst 1) intQ) n n) (fnPtrQ (fnTy [intQ]))
-    idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] f)).rejections = ["slice.init"] ∧
-      idsOf (checkInitStep (at_ "t.c") (.store #[.element 1, .member 0 0] f)).rejections = ["slice.init"] ∧
-      idsOf (checkInitStep (at_ "t.c") (.store #[.element 1] f)).rejections = [] ∧
-      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0, .element 0] f)).rejections = ["slice.init"] ∧
-      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] nc)).rejections = ["slice.init"] ∧
-      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] n)).rejections = [] ∧
-      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] nl)).rejections = [] ∧
-      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] nv)).rejections = [] ∧
-      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] nvvP)).rejections = ["slice.init"] ∧
-      (nullConstE nl, nullConstE nv, nullConstE nvv, nullConstE nf) = (true, true, false, false) := by
-  decide +kernel
-
-/-- A static initialiser storing a pointer to a function into a member of
-a structure or union, at any depth (`StaticInit.fnMember`), but not into
-a table's element or as a null pointer constant. -/
-theorem fnptr_member_static :
-    let f := Expr.mk (.conv .functionDecay (.mk (.var (.global "inc" none)) (.mk (.function (fnTy [intQ])) {} none)
-      .lvalue (at_ "t.c")) false false []) (fnPtrQ (fnTy [intQ])) .rvalue (at_ "t.c")
-    let n := ex (.conv .nullToPointer (ex (.intConst 0) intQ) false false []) (fnPtrQ (fnTy [intQ]))
-    -- `(long)0` and `(void *)0`, retained, and `(void *)(void *)0` into a
-    -- member of type `F *`.
-    let nl := ex (.conv .nullToPointer (ex (.conv .usualArith (ex (.intConst 0) intQ) false false [])
-      (.mk (.int .long) {} none)) false false []) (fnPtrQ (fnTy [intQ]))
-    let vz := ex (.conv .nullToPointer (ex (.intConst 0) intQ) false false []) vpQ
-    let nv := ex (.conv .nullToPointer vz false false []) (fnPtrQ (fnTy [intQ]))
-    let nvvP := ex (.conv .nullToPointer (ex (.conv .cast vz false false []) vpQ) false false [])
-      (.mk (.pointer (fnPtrQ (fnTy [intQ]))) {} none)
-    let nc := ex (.cond (ex (.intConst 1) intQ) n n) (fnPtrQ (fnTy [intQ]))
-    (StaticInit.fnMember false (.struct #[.scalar f]), StaticInit.fnMember false (.union 0 (.scalar f)),
-      StaticInit.fnMember false (.array #[.struct #[.array #[.scalar f]]]),
-      StaticInit.fnMember false (.array #[.scalar f])) = (true, true, true, false) ∧
-      (StaticInit.fnMember false (.struct #[.scalar n]), StaticInit.fnMember false (.struct #[.scalar nl]),
-      StaticInit.fnMember false (.struct #[.scalar nv]), StaticInit.fnMember false (.struct #[.scalar nvvP])) =
-      (false, false, false, true) ∧
-      (StaticInit.fnMember false (.struct #[.scalar nc]), StaticInit.fnMember false (.struct #[.array #[.scalar f]])) =
-      (true, true) := by
-  decide +kernel
-
 /-- An identity cast of a pointer to a function of the slice stays
 refused (`Slice.identityPtrCast`, #808's, admits object pointers only),
 as an identity cast of an object pointer is not. -/
@@ -3844,12 +3766,13 @@ theorem fnptr_call_bounds :
   decide +kernel
 -- fn-ptr F3b-i: `&f` (also in a static initialiser, and of a member),
 -- `&*fp`, a function-pointer member, and a conversion between two
--- function pointer types; a member of a function pointer type outside
--- the slice keeps its structure out (`Slice.fnPtrMemberOk`).
+-- function pointer types; a structure with a member of a function
+-- pointer type outside the slice is in the slice, as F3a has it, the
+-- member's uses refused by type (below).
 #guard ids? "static int f(int x) { return x; } int (*p)(int) = &f;" == some []
 #guard ids? "struct S { int (*f)(int); }; static int g(int x) { return x; } struct S s = { &g }; int h(void) { return s.f(1); }" == some []
-#guard ids? "struct S { int (*f)(const char *, ...); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
-#guard ids? "struct T { int a; }; struct S { int (*f)(struct T *); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
+#guard ids? "struct S { int (*f)(const char *, ...); int n; }; int h(struct S *s) { return s->n; }" == some []
+#guard ids? "struct T { int a; }; struct S { int (*f)(struct T *); int n; }; int h(struct S *s) { return s->n; }" == some []
 #guard ids? "int (*g(int (*f)(int)))(int) { return &*f; }" == some []
 -- `&*` of a call, or of a comma or conditional whose value may be
 -- one's, is refused whatever the pointer type (c17-162, #908): returning
@@ -3890,64 +3813,34 @@ theorem fnptr_addr_type :
     ([], ["slice.expr"]) := by
   decide +kernel
 
-/-- A member holding a pointer to a function of the slice is admitted;
-one of a pointer to a variadic function is not (`Slice.fnPtrMemberOk`). -/
-theorem fnptr_member_ok :
-    (fnPtrMemberOk (fnPtrQ (fnTy [intQ])), fnPtrMemberOk (fnPtrQ (.mk intQ [intQ] true true)), fnPtrMemberOk intQ) =
-      (true, false, true) := by
-  decide +kernel
-
--- The object shape alone (Codex round 15 on #782): a pointer to an
--- array of unknown length of a function pointer of the slice is refused
--- as a member (`QualType.object?`), and so is a structure holding one, at
--- its member access.
-theorem fnptr_member_shape :
-    (fnPtrMemberOk (.mk (.pointer (.mk (.array (fnPtrQ (fnTy [intQ])) .incomplete) {} none)) {} none),
-     fnPtrMemberOk (.mk (.pointer (.mk (.array (fnPtrQ (fnTy [intQ])) (.fixed 2)) {} none)) {} none)) =
-      (false, true) := by
-  decide +kernel
-
 /-- Whether some message of `check` contains `pat`, or `none` if
 elaboration failed. -/
 private def anyMsg? (src pat : String) : Option Bool :=
   (elab? src).map fun p => (check p).toList.any fun r => (r.message.splitOn pat).length > 1
 
--- The function-pointer member messages name a function type outside the
--- slice only when there is one (`CType.fnTyOut`): a volatile pointer to a
--- function of the slice is refused for its volatile qualifier alone; a
--- structure with a const member and a member of a function type outside
--- the slice names both blockers (`Slice.compWhy`).
-#guard anyMsg? "struct S { int (*volatile f)(int); int n; }; int h(struct S *s) { return s->n; }"
-  "with a member holding a pointer to a function type outside the slice" == some false
-#guard anyMsg? "struct S { int (*volatile f)(int); int n; }; int h(struct S *s) { return s->n; }"
-  "a second blocker" == some false
+-- A volatile pointer to a function of the slice as a member is refused
+-- for its volatile qualifier (`memberOk`); a pointer to an array of
+-- unknown length of them is a member type outside the slice's object
+-- types, in the slice while it is not used.
 #guard ids? "struct S { int (*volatile f)(int); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
-#guard ids? "struct S { int (*(*row)[])(int); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
+#guard ids? "struct S { int (*(*row)[])(int); int n; }; int h(struct S *s) { return s->n; }" == some []
 #guard ids? "struct S { int (*(*row)[2])(int); int n; }; int h(struct S *s) { return s->n; }" == some []
 #guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "a pointer to a function type:" == some false
 #guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "'volatile pointer to a function type'" == some true
 #guard ids? "int (*volatile p)(int); int h(void) { return 0; }" == some ["slice.type"]
 #guard anyMsg? "int (*p)(int, ...); int h(void) { return 0; }" "points to a variadic function type" == some true
-#guard anyMsg? "struct T; struct S { int (*f)(struct T *); const int n; }; int h(struct S *s) { return s->n; }"
-  "a pointer to a function type outside the slice, a second blocker" == some true
-#guard anyMsg? "struct T; struct S { int (*f)(struct T *); int n; }; int h(struct S *s) { return s->n; }"
-  "with a member holding a pointer to a function type outside the slice" == some true
+#guard ids? "struct T; struct S { int (*f)(struct T *); const int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
+#guard ids? "struct T; struct S { int (*f)(struct T *); int n; }; int h(struct S *s) { return s->n; }" == some []
 -- A conversion between two function pointer types one of which is outside
 -- the slice is defined by C17 (6.3.2.3p8): its message says so, not "no
 -- C17 conversion".
 #guard anyMsg? "int f(int, ...); int (*g(void))(int) { return (int (*)(int))f; }"
   "between two pointers to function types, one of them a function type outside the slice" == some true
 #guard anyMsg? "int f(int, ...); int (*g(void))(int) { return (int (*)(int))f; }" "no C17 conversion" == some false
--- The diagnostic check of a structure's other members keeps the shape of
--- a member holding a pointer to a function type of the slice
--- (`CType.eraseFn`): a pointer to an array of them of unknown length is a
--- second reason; a two-dimensional array of them is none (`Ty.arr`).
-#guard anyMsg? "struct T; struct S { int (*v)(struct T *); int (*(*u)[])(int); int n; }; int h(struct S *s) { return s->n; }"
-  "a pointer to a function type outside the slice, a second blocker" == some true
-#guard anyMsg? "struct T; struct S { int (*v)(struct T *); int (*(*u)[])(int); int n; }; int h(struct S *s) { return s->n; }"
-  "with a member holding a pointer to a function type outside the slice" == some false
-#guard anyMsg? "struct T; struct S { int (*v)(struct T *); int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->n; }"
-  "a second blocker" == some false
+-- Members of function pointer types outside the slice, of either kind,
+-- beside one of a two-dimensional array of them of the slice (`Ty.arr`).
+#guard ids? "struct T; struct S { int (*v)(struct T *); int (*(*u)[])(int); int n; }; int h(struct S *s) { return s->n; }" == some []
+#guard ids? "struct T; struct S { int (*v)(struct T *); int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->n; }" == some []
 #guard ids? "struct S { int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->u[1][0](s->n); }" == some []
 -- The address of a function-pointer member, and a call through it.
 #guard ids? "typedef int (*F)(int); struct S { F f; }; int g(int x) { return x; } int h(void) { struct S s = {0}; s.f = g; F *p = &s.f; return (*p)(1); }" == some []
@@ -3970,15 +3863,10 @@ private def anyMsg? (src pat : String) : Option Bool :=
 -- A nested signature's message names its leaf reason (`Slice.fnSigWhy`).
 #guard anyMsg? "struct S; int (*p)(int (*)(struct S *)); int h(void) { return 0; }" "until fn-ptr F3b-ii" == some true
 #guard anyMsg? "struct S; int (*(*p)(void))(struct S *); int h(void) { return 0; }" "until fn-ptr F3b-ii" == some true
--- A member holding a pointer to a function type outside the slice in a
--- structure held by value is named (`compFnMemberGo`), at an object, an
--- access and pointer arithmetic.
-#guard anyMsg? "struct I { int (*p)(); }; struct O { struct I i; int n; }; struct O o; int h(void) { return 0; }"
-  "(a member of a structure or union it holds has type 'pointer to a function type', a pointer to a function type: it points to a function type without a prototype" == some true
-#guard anyMsg? "struct I { int (*p)(); }; struct O { struct I i; int n; }; int h(struct O *o) { return o->n; }"
-  "a member of a structure or union it holds has type" == some true
-#guard anyMsg? "struct I { int (*p)(); }; struct O { struct I i; int n; }; int h(struct O *o) { return (o + 1) == o; }"
-  "a member of a structure or union it holds has type" == some true
+-- A structure holding by value one with a member of a function pointer
+-- type outside the slice: its objects, other members' accesses and
+-- pointer arithmetic are in the slice.
+#guard ids? "struct I { int (*p)(); }; struct O { struct I i; int n; }; struct O o; int h(struct O *q) { return q->n + ((q + 1) == q) + o.n; }" == some []
 -- A member access holding a function pointer in a unit with no object of
 -- the structure type (the object can come from another unit), and a
 -- `const` function-pointer member, refused by `memberOk`'s other rules.
@@ -3988,8 +3876,9 @@ private def anyMsg? (src pat : String) : Option Bool :=
 -- conversion's endpoint and a structure's member (`Slice.fnHeldWhy`).
 #guard anyMsg? "typedef int FT(int); typedef int (*F)(int); void h(F f) { (void)(const FT *)f; }"
   "(the target type: it points to a qualified function type" == some true
-#guard anyMsg? "typedef int FT(int); struct S { const FT *p; int n; }; int h(struct S *s) { return s->n; }"
-  "(that member has type 'pointer to const a function type', a pointer to a function type: it points to a qualified function type" == some true
+#guard ids? "typedef int FT(int); struct S { const FT *p; int n; }; int h(struct S *s) { return s->n; }" == some []
+#guard anyMsg? "typedef int FT(int); struct S { const FT *p; int n; }; int h(struct S *s) { return s->p == 0; }"
+  "it points to a qualified function type" == some true
 -- Nested in a signature, a qualified function type keeps its reason; with
 -- a variadic one, both are named (`Slice.fnQualWhy`).
 #guard anyMsg? "typedef int FT(int); int (*p)(const FT *); int h(void) { return 0; }"
@@ -4005,17 +3894,46 @@ private def anyMsg? (src pat : String) : Option Bool :=
 -- A pointer to an array of function pointers as a member is in the slice
 -- (`Ty.arr`), and an array of them is said to hold one.
 #guard ids? "struct S { int (*(*p)[2])(int); int n; }; int h(struct S *s) { return (s + 1) == s; }" == some []
-#guard anyMsg? "struct S { int (*p[2])(int, ...); int n; }; int h(struct S *s) { return s->n; }"
-  "'array of pointer to a function type', which holds a pointer to a function type: the pointer it holds points to a variadic" == some true
+#guard ids? "struct S { int (*p[2])(int, ...); int n; }; int h(struct S *s) { return s->n; }" == some []
+#guard anyMsg? "struct S { int (*p[2])(int, ...); int n; }; int h(struct S *s) { (void)&s->p; return s->n; }"
+  "'&' has type 'pointer to array of pointer to a function type', which holds a pointer to a function type: the pointer it holds points to a variadic" == some true
 #guard anyMsg? "int (*p)(int (*)()); int h(void) { return 0; }" "points to a function type without a prototype" == some true
 #guard anyMsg? "int (*p)(int (*)(float)); int h(void) { return 0; }" "has type 'float'" == some true
 -- Every parameter outside the slice is named, in either order.
 #guard anyMsg? "struct S; int (*p)(int (*)(), struct S *); int h(void) { return 0; }" "until fn-ptr F3b-ii" == some true
 #guard anyMsg? "struct S; int (*p)(int (*)(), struct S *); int h(void) { return 0; }" "without a prototype" == some true
 #guard anyMsg? "struct S; int (*p)(struct S *, int (*)()); int h(void) { return 0; }" "without a prototype" == some true
--- A structure's message names its member's reason (`Slice.compFnWhy`).
-#guard anyMsg? "struct S { int (*f)(); int n; }; int h(struct S *s) { return s->n; }" "without a prototype" == some true
-#guard anyMsg? "struct S { int (*f)(); int n; }; struct S s;" "without a prototype" == some true
+-- A structure with a member of an unprototyped function pointer type is
+-- in the slice; a use of the member names that reason.
+#guard ids? "struct S { int (*f)(); int n; }; int h(struct S *s) { return s->n; }" == some []
+#guard ids? "struct S { int (*f)(); int n; }; struct S s;" == some []
+#guard anyMsg? "struct S { int (*f)(); int n; }; int h(struct S *s) { return s->f == 0; }" "without a prototype" == some true
+-- Each use of a member of a function pointer type outside the slice (a
+-- pointer to a variadic function) is refused by type, at the node using
+-- it (C17 6.7.2.1; F3b-i's settled item 21): a read (the lvalue
+-- conversion), a call (the called pointer), an assignment, `&s->f`, an
+-- automatic initialiser and both static initialisers (the function
+-- decay); the structure itself, assigned whole and used by pointer, is in
+-- the slice.
+#guard ids? "typedef int (*V)(int, ...); struct S { V f; int n; }; int h(struct S *s) { (void)s->f; return s->n; }" == some ["slice.type"]
+#guard anyMsg? "typedef int (*V)(int, ...); struct S { V f; int n; }; int h(struct S *s) { (void)s->f; return s->n; }"
+  "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: it points to a variadic function type" == some true
+#guard ids? "typedef int (*V)(int, ...); struct S { V f; int n; }; int h(struct S *s) { return s->f(1, 2); }" == some ["slice.type", "slice.type"]
+#guard anyMsg? "typedef int (*V)(int, ...); struct S { V f; int n; }; int h(struct S *s) { return s->f(1, 2); }"
+  "the called pointer has type 'pointer to a function type', a pointer to a function type: it points to a variadic function type" == some true
+#guard ids? "typedef int (*V)(int, ...); struct S { V f; int n; }; void h(struct S *s) { s->f = 0; }" == some ["slice.type"]
+#guard anyMsg? "typedef int (*V)(int, ...); struct S { V f; int n; }; void h(struct S *s) { s->f = 0; }"
+  "an assignment has type 'pointer to a function type', a pointer to a function type: it points to a variadic function type" == some true
+#guard anyMsg? "typedef int (*V)(int, ...); struct S { V f; int n; }; int h(struct S *s) { return &s->f == 0; }"
+  "'&' has type 'pointer to pointer to a function type', which holds a pointer to a function type: the pointer it holds points to a variadic function type" == some true
+#guard ids? "typedef int (*V)(int, ...); int vinc(int, ...); struct S { V f; int n; }; int h(void) { struct S s = { vinc, 1 }; return s.n; }" == some ["slice.type", "slice.init"]
+#guard anyMsg? "typedef int (*V)(int, ...); int vinc(int, ...); struct S { V f; int n; }; int h(void) { struct S s = { vinc, 1 }; return s.n; }"
+  "the function-to-pointer decay has type 'pointer to a function type', a pointer to a function type: it points to a variadic function type" == some true
+#guard ids? "typedef int (*V)(int, ...); int vinc(int, ...); struct S { V f; int n; }; struct S g = { vinc, 1 }; int h(void) { return g.n; }" == some ["slice.type"]
+#guard anyMsg? "typedef int (*V)(int, ...); int vinc(int, ...); struct S { V f; int n; }; struct S g = { vinc, 1 }; int h(void) { return g.n; }"
+  "the function-to-pointer decay has type 'pointer to a function type', a pointer to a function type: it points to a variadic function type" == some true
+#guard ids? "typedef int (*V)(int, ...); int vinc(int, ...); struct S { V f[2]; int n; }; struct S g = { { vinc, vinc }, 1 }; int h(void) { return g.n; }" == some ["slice.type", "slice.type"]
+#guard ids? "typedef int (*V)(int, ...); struct S { V f; int n; }; struct S g; int h(struct S *s) { *s = g; return s->n + (s + 1 == s); }" == some []
 -- A type holding a pointer to a function of the slice, refused for
 -- another reason, says its function type is the slice's.
 #guard anyMsg? "int (*(*p)[])(int); int h(void) { return 0; }" "though its function type is the slice's" == some true

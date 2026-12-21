@@ -7918,18 +7918,11 @@ mutations weekly on the hosted runner, never on the merge path).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `fnptr-member-node` | Frontend/Slice | checkExpr (.member): a member access of a type holding a pointer to a function outside the slice's object types is admitted | tests/lean/IntakeTests `fnptr_member_node` | not measured |
-| `fnptr-member-init` | Frontend/Slice | checkInitStep: an initialiser storing a pointer to a function outside the slice's object types into a member is admitted | tests/lean/IntakeTests `fnptr_member_init` | not measured |
-| `fnptr-member-init-null` | Frontend/Slice | nullConstE: an integer constant expression other than a literal (`(long)0`) is not recognised, so a member initialised to it is refused | tests/lean/IntakeTests `fnptr_member_init` | not measured |
-| `fnptr-member-init-void-null` | Frontend/Slice | nullConstE: `(void *)0` is not recognised, so a member initialised to it is refused | tests/lean/IntakeTests `fnptr_member_init` | not measured |
-| `fnptr-member-init-any-ptr` | Frontend/Slice | nullConstE: any nullToPointer conversion is taken, `(void *)(void *)0` (#1121) included | tests/lean/IntakeTests `fnptr_member_init` | not measured |
-| `fnptr-member-static` | Frontend/Slice | StaticInit.fnMember: a structure's members are not taken as members, so a static initialiser storing a pointer to a function outside the slice's object types into one is admitted | tests/lean/IntakeTests `fnptr_member_static` | not measured |
 | `fnptr-sig-ok` | Frontend/Slice | Ty.fnSigOk: a function type may take a pointer to a structure (fn-ptr F3b-ii's) | tests/lean/IntakeTests `fnptr_slice_types` | not measured |
 | `fnptr-param-plain` | Frontend/Slice | QualType.sliceParams?: a function type of the slice may have a qualified parameter | tests/lean/IntakeTests `fnptr_slice_types` | not measured |
 | `fnptr-ptr-conv` | Frontend/Slice | ptrToPtrConv: a conversion between two function pointers is refused | tests/lean/IntakeTests `fnptr_conv` | not measured |
 | `fnptr-ptr-conv-mixed` | Frontend/Slice | ptrToPtrConv: a conversion between a function pointer and void * is admitted | tests/lean/IntakeTests `fnptr_conv` | not measured |
 | `fnptr-addr-type` | Frontend/Slice | checkNode: &f may be at a pointer to another function type | tests/lean/IntakeTests `fnptr_addr_type` | not measured |
-| `fnptr-member-ok` | Frontend/Slice | fnPtrMemberOk: a member holding a pointer to a function type outside the slice may be accessed and initialised | tests/lean/IntakeTests `fnptr_member_ok` | not measured |
 | `fnptr-callee-bound` | Frontend/Slice | checkCallee: a call through a function pointer may have any number of parameters | tests/lean/IntakeTests `fnptr_callee_checked` | not measured |
 | `typed-fnptr-callee` | Frontend/Typed | calleeCompat: a call through a function pointer may be through another function type | IR/Lc/LowerTests `typed_fnptr_callee` | not measured |
 | `typed-fnptr-callee-bound` | Frontend/Typed | calleeCompat: a call through a function pointer may have any number of parameters | IR/Lc/LowerTests `typed_fnptr_callee_bound` | not measured |

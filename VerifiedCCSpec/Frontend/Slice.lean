@@ -919,37 +919,6 @@ is). -/
 def fnOkNote (q : QualType) : String :=
   if CType.fnPtrHeld q.ty then ", though its function type is the slice's" else ""
 
-/-- A member type holding a pointer to a function (`CType.fnPtrHeld`)
-is an object type of the slice (`QualType.object?`: a pointer of the
-slice, to a function of the slice, to such a pointer or to an array of
-them of fixed, positive lengths, at any depth, or an array of one of
-fixed, positive lengths in every dimension, C17 6.7.6.2p1; fn-ptr F3b-i),
-so that its accesses are the slice's. One holding a pointer to a
-function type outside the slice (such as a variadic one, or one taking a
-pointer to a structure, fn-ptr F3b-ii's) is not, nor a pointer to an
-array of them of unknown length. -/
-def fnPtrMemberOk (q : QualType) : Bool := !CType.fnPtrHeld q.ty || (QualType.object? q).isSome
-
-/-- An expression whose value may be a function call's result: a call,
-or a comma or conditional with such an operand giving the value. -/
-def Expr.callValued : Expr → Bool
-  | .mk (.call ..) _ _ _ => true
-  | .mk (.comma _ b) _ _ _ => Expr.callValued b
-  | .mk (.cond _ a b) _ _ _ => Expr.callValued a || Expr.callValued b
-  | _ => false
-
-/-- The operand of `&` is not `*E` for a call `E` (`Expr.callValued`), of
-any pointer type: the model evaluates the `*` that C17 6.5.3.2p3
-cancels, so a call reaching its closing brace, defined when its value is
-discarded (6.9.1p12), leaves the `*` no value (c17-162, #908). -/
-def derefCallCheck (loc : SrcPos) (e : Expr) : Result :=
-  match e.node with
-  | .deref p _ =>
-    if Expr.callValued p then
-      reject "slice.expr" loc s!"'&*' of a function call's result, {if CType.isFnPtr p.ty.ty then "a pointer to a function" else "a pointer"}, is outside the slice until the semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no value to dereference, defined when the value is discarded, 6.9.1p12; #908)"
-    else ok
-  | _ => ok
-
 /-- An expression whose value may be a function call's result, in the
 elaborated tree: a call, a comma whose right operand is one, or a
 conditional with an arm that is one. It stops at any other node, a
@@ -2396,18 +2365,11 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     | _ => derefCallCheck loc e ++ checkExpr e (floats := fl)
   -- The operand designates a structure or union (`Typed.lvalue`); the
   -- member exists, and its structure or union is in the slice
-  -- (`checkComps`). A member holding a pointer to a function (a pointer
-  -- to a function, or an array of or pointer to one, `CType.fnPtrHeld`;
-  -- a structure or union holding one is not) is accessed when its type
-  -- is an object type of the slice (`fnPtrMemberOk`, fn-ptr F3b-i); one
-  -- of another type (a pointer to a variadic function type, say) is not
-  -- read, assigned, called through or addressed. Its structure or union
-  -- is in the slice either way, its objects copied and initialised to
-  -- null.
+  -- (`checkComps`). A member of a type outside the slice (a pointer to
+  -- a variadic function type, say) is refused by type where it is used:
+  -- every node using it has a type outside the slice (an lvalue
+  -- conversion, `&`, a decay), refused before its operands are reached.
   | .member e _ _, fl =>
-    (if fnPtrMemberOk ty then ok else
-      reject "slice.member" loc s!"{fnPtrTyMsg "a member" ty}; such a member is not read, assigned, called through or addressed")
-    ++
     checkMemberCondArms loc ty e ++ checkExpr e (floats := fl)
   | .compoundAssign _ k a b ct c₁ c₂ _, false =>
     (if intKind k && isIntTy ct && compoundConvOk c₁ c₂ then ok else
@@ -2630,21 +2592,6 @@ end
 
 /-! ## Statements -/
 
-/-- A null pointer value converted from a null pointer constant (C17
-6.3.2.3p3), as the frontend gives it: a `nullToPointer` conversion of an
-operand of integer type (an integer constant expression of value 0, which
-the frontend alone converts so: `0`, `1 - 1`, `(long)0`, `(F)0`), or of
-`(void *)0` (`nullVoidConst`). Not of another pointer (`(void *)(void
-*)0`, #1121). Its value is a null pointer whatever the integer operand:
-the semantics converts an integer by `nullToPointer` only by `Conv.nullInt`
-(VerifiedCCSpec/C/Value.lean), of 0 to the null pointer, and has no
-conversion of another integer; a static initialiser's bytes are the
-frontend's, whose fold takes every `nullToPointer` to 0 (its
-`StaticInit.ptrEval`). -/
-def nullConstE : Expr → Bool
-  | .mk (.conv .nullToPointer x _ _ _) .. => isIntTy x.ty || nullVoidConst x
-  | _ => false
-
 /-- The subobjects the slice initialises: the whole object, an element
 of an array, or a member of a structure or union, and their subobjects
 in turn (which exist, and are no bit-fields: `checkComps`). -/
@@ -2657,15 +2604,7 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
   | .store path v, fl =>
     (if pathOk path then ok else
       reject "slice.init" v.loc "an initialiser of this subobject is outside the slice") ++
-      checkExpr v (floats := fl) ++
-    -- A member holding a pointer to a function of a type outside the
-    -- slice's object types (`fnPtrMemberOk`) initialised to a value other
-    -- than a null pointer converted from a null pointer constant
-    -- (`nullConstE`), as its member accesses are (`checkExpr`, `.member`).
-    (if path.any (· matches .member ..) && !fnPtrMemberOk v.ty && !nullConstE v then
-      reject "slice.init" v.loc
-        s!"an initialiser storing a value into a member of a structure or union, or into a subobject of one, other than as the direct conversion of a null pointer constant ('0', '(void *)0' or another integer constant expression of value 0), is outside the slice when {fnPtrTyMsg "the value" v.ty}"
-    else ok)
+      checkExpr v (floats := fl)
   | .zero path, _ =>
     if pathOk path then ok else
       reject "slice.init" loc "an initialiser of this subobject is outside the slice"
@@ -3616,25 +3555,6 @@ def DataItem.inSlice : DataItem → (floats : Bool := false) → Bool
   | .float32 _, fl | .float64 _, fl => fl
   | .float80 _, _ | .float128 _, _ => false
 
-mutual
-/-- Whether a static initialiser stores into a member of a structure or
-union (`m`: the subobject is one, or is inside one) a value of a type
-holding a pointer to a function outside the slice's object types
-(`fnPtrMemberOk`) other than a null pointer converted from a null
-pointer constant (`nullConstE`), as its member accesses are
-(`checkGlobal`). -/
-def StaticInit.fnMember : Bool → StaticInit → Bool
-  | m, .scalar e => m && !fnPtrMemberOk e.ty && !nullConstE e
-  | m, .array ⟨is⟩ => StaticInit.fnMembers m is
-  | _, .struct ⟨is⟩ => StaticInit.fnMembers true is
-  | _, .union _ i => StaticInit.fnMember true i
-  | _, .zero | _, .string _ => false
-
-def StaticInit.fnMembers : Bool → List StaticInit → Bool
-  | _, [] => false
-  | m, i :: is => StaticInit.fnMember m i || StaticInit.fnMembers m is
-end
-
 def DataItem.refs : DataItem → Result
   | .addr s _ => refer s
   | _ => ok
@@ -3715,13 +3635,6 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
     | some i =>
       let typed := checkStaticInit g.loc i.typed floats
       typed ++
-      -- A member holding a pointer to a function outside the slice's
-      -- object types initialised to one (`StaticInit.fnMember`), as its
-      -- accesses are.
-      (if StaticInit.fnMember false i.typed then
-        reject "slice.init" g.loc
-          s!"the initialiser of '{g.name}' stores a value of a type holding a pointer to a function, through any number of pointer and array layers, into a member of a structure or union, or into a subobject of one, other than as the direct conversion of a null pointer constant ('0', '(void *)0' or another integer constant expression of value 0), where that type is not an object type of the slice (such as a pointer to a variadic or unprototyped function type), outside the slice"
-      else ok) ++
       -- A folded floating operation whose result C does not fix.
       (match i.freeFloat with
         | some pos => reject "slice.init" pos
@@ -5189,8 +5102,11 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   -- `&*E`, of an object or a function pointer: `&` and `*` cancel (C17
   -- 6.5.3.2p3), so it reads no object through the pointer; only `E`'s own
   -- accesses (its subscript arithmetic, say) count (fn-ptr F3b-i; a
-  -- call-valued `E` is refused apart, `derefCallCheck`).
-  | .addrOf (.mk (.deref e _) _ _ _), _ => Expr.facts cs addr track e
+  -- call-valued `E` is refused apart, `derefCallCheck`). The model
+  -- evaluates the `*`, so a converted aggregate `*E` keeps its `pun2`
+  -- fact (#599 C2's conservative `slice.pun-unseq`), as `Expr.facts`
+  -- gives the `*` node.
+  | .addrOf (.mk (.deref e _) dty _ _), _ => { pun2 := pun2 .elem dty e } ++ Expr.facts cs addr track e
   | .deref e _, _ => { deref := true } ++ Expr.facts cs addr track e
   | .conv .lvalue e _ _ _, _ =>
     let fe := Expr.facts cs addr track e

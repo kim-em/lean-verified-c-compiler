@@ -406,9 +406,8 @@ alone = true
 
 # A pointer to a function type without a prototype, as the only reason
 # (Slice.fnSigWhy names every parameter or result outside the slice, and
-# Slice.fnPtrTyMsg a member's, accessed or initialised): the functions
-# entry's alone, in a type, a member access or a member initialiser,
-# ahead of fn-ptr's rules. With another reason (F3b-ii's, a second blocker), the
+# Slice.fnPtrTyMsg the type of a node using a member of such a type): the
+# functions entry's alone, ahead of fn-ptr's rules. With another reason (F3b-ii's, a second blocker), the
 # rules below credit it first and functions is added as well.
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
@@ -466,21 +465,10 @@ unblocker = "fn-ptr"
 # signature): a variadic one, and one whose signature holds a type
 # outside the slice, are fn-ptr's (that type's own unblocker, a float
 # say, is added by its quoted-type rule); an unprototyped one is
-# functions' (the rules at the top of this table). Also in a member
-# access or a member initialiser of such a type (Slice.checkExpr's
-# .member, checkInitStep), where the structure or union itself is in the
-# slice.
+# functions' (the rules at the top of this table).
 [[rule]]
-code = ["slice.type", "slice.member", "slice.init"]
+code = "slice.type"
 match = "points to a variadic function type|the function's signature holds a type outside the slice|outside the slice until fn-ptr F3b-ii"
-unblocker = "fn-ptr"
-
-# A static initialiser storing a pointer to a function type outside the
-# slice's object types into a member (Slice.StaticInit.fnMember), whose
-# message names no type: fn-ptr's.
-[[rule]]
-code = "slice.init"
-match = "where that type is not an object type of the slice"
 unblocker = "fn-ptr"
 
 # Arithmetic on a pointer to a function: GCC's extension (C17 6.5.6p2
@@ -513,9 +501,7 @@ unblocker = "fn-ptr"
 # The restricted features a quoted type can name, each an unblocker of its
 # own whatever the first match: a diagnostic of the intake whose quoted
 # type names one needs its unblocker too. Only the codes whose
-# messages quote types (QualType.show in Slice.lean; slice.member's
-# through the signature reasons of a member holding a pointer to a
-# function, Slice.compFnWhy) take these rules, and
+# messages quote types (QualType.show in Slice.lean) take these rules, and
 # they read only the types those messages quote (`type`), not the names
 # (a local 'x́__int128' or 'cache$__int128') or pragma text they also
 # quote. long double _Complex is unsupported,

@@ -4809,7 +4809,7 @@ done
 # two at line 9, by its own message fragment (the signature check's and
 # the parameter object's), so that dropping either one fails. From the
 # loop's run.
-dc="'&*' of a function call's result"
+dc="'&*' of an operand that may be a function call's result"
 for t in "addr-deref-call-arm:14:slice.expr:$dc" "addr-deref-call-arm:15:slice.expr:$dc" \
          "addr-deref-call-callee:12:slice.expr:$dc" "addr-deref-call-callee:13:slice.expr:$dc" \
          "addr-deref-call-fnptrptr:13:slice.expr:$dc" "addr-deref-call-fnptrptr:14:slice.expr:$dc" \
@@ -4822,31 +4822,21 @@ for t in "addr-deref-call-arm:14:slice.expr:$dc" "addr-deref-call-arm:15:slice.e
     pass "intake: $n.c is refused at line $ln: $msg ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
-# The member refusals of a type outside the slice's object types (a
-# pointer to a variadic function type; Slice.fnPtrMemberOk) carry the
-# reason the tracker routes to fn-ptr (scripts/tracker/unblockers.toml)
-# in the text they emit, so a lost reason fails here and not only in
-# tracker_test's samples (#752 round 32). From the loop's run.
-vr="points to a variadic function type"; sr="where that type is not an object type of the slice"
-for t in "fnptr-member-init-auto:slice.init:$vr" "fnptr-member-init-nested:slice.init:$sr" "fnptr-member-arr:slice.init:$sr" \
-         "fnptr-member:slice.member:$vr" "fnptr-member-addr:slice.member:$vr"; do
-  n=${t%%:*}; r=${t#*:}; id=${r%%:*}; msg=${r#*:}; e="$out/reject-$n.c.err"
-  if [ -f "$e" ] && grep -F -- "[$id]" "$e" | has -F -- "$msg"; then
-    pass "intake: $n.c's $id refusal reads: $msg"
-  else fail "intake: $n.c: expected a $id refusal reading '$msg'; got: $(head -3 "$e" 2>/dev/null)"; fi
-done
-# Their wording (#752 round 33): a store into an element of an array
-# member is one into a subobject of a member; a block-scope static is
-# named by its name, not as a global; a value of type `V (*)[1]` holds a
-# function pointer through pointer and array layers.
-printf 'typedef int (*V)(int, ...);\nstruct S { V a[1]; };\nint main(void) { V z = 0; struct S s = {{z}}; (void)s; return 0; }\n' > "$out/fm-sub.c"
-printf 'typedef int (*V)(int, ...);\nstatic V table[1];\nstruct T { V (*pt)[1]; };\nint main(void) { static struct T t = { &table }; (void)t; return 0; }\n' > "$out/fm-deep.c"
-for t in "fm-sub:3:or into a subobject of one, other than as the direct conversion of a null pointer constant" \
-         "fm-deep:4:the initialiser of 't' stores a value of a type holding a pointer to a function, through any number of pointer and array layers, into a member of a structure or union, or into a subobject of one"; do
-  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; msg=${r#*:}
-  if ! "$cc" -fsyntax-only "$out/$n.c" 2>"$out/$n.err" && grep -F -- "$out/$n.c:$ln:" "$out/$n.err" | grep -F -- "[slice.init]" | has -F -- "$msg"; then
-    pass "intake: $n.c's slice.init refusal reads: $msg"
-  else fail "intake: $n.c: expected at line $ln: $msg [slice.init]; got: $(head -3 "$out/$n.err")"; fi
+# A use of a member of a function pointer type outside the slice (a
+# pointer to a variadic function type) is refused by type at the node
+# using it (F3b-i settled item 21), with the reason the tracker routes to
+# fn-ptr (scripts/tracker/unblockers.toml): each fixture's node and
+# line. From the loop's run.
+vr="a pointer to a function type: it points to a variadic function type"
+for t in "fnptr-member:12:the lvalue conversion has type" "fnptr-member-addr:11:'&' has type" \
+         "fnptr-member-assign:8:an assignment has type" "fnptr-member-call:9:the called pointer has type" \
+         "fnptr-member-init-auto:11:the lvalue conversion has type" "fnptr-member-init-nested:10:the function-to-pointer decay has type" \
+         "fnptr-member-arr:12:the function-to-pointer decay has type"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; msg=${r#*:}; e="$out/reject-$n.c.err"
+  f="$root/tests/intake/reject/$n.c"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "[slice.type]" | grep -F -- "$msg" | has -F -- "points to a variadic function type"; then
+    pass "intake: $n.c is refused by type at line $ln: $msg ... (slice.type)"
+  else fail "intake: $n.c: expected at line $ln: $msg ... points to a variadic function type [slice.type]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
 # The va_copy of an environment's list (docs/C-SEMANTICS.md, c17-167) is
 # refused at the va_copy itself, line 11, not only at the va_end that

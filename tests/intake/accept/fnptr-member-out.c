@@ -1,6 +1,6 @@
 /* In the slice (original work, Apache-2.0): a structure with a member of
-   type pointer to a variadic function, a function type outside the slice
-   (Slice.fnPtrMemberOk), used whole and never through that member: its
+   type pointer to a variadic function, a function type outside the slice,
+   used whole and never through that member: its
    objects zero-initialised, assigned (`b = a`, `*pc = *pb`), passed and
    returned by value, and its bytes copied by `__builtin_memcpy`, the
    member's null pointer carried along. Accessing the member, or storing

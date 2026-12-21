@@ -1464,12 +1464,15 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   (`Slice.checkFunType`, `Typed.sigTyOk`; qsort's comparator, `void
   (*signal(int, void (*)(int)))(int)`), passed and returned across the
   ABI boundary marked (`Sig.fnParams`, `Sig.fnRet`); a variadic
-  argument holding one (`Slice.checkVaArgs`, passed as any pointer); an
-  access of a structure or union member holding one, and an initialiser
-  storing one into a member (`Slice.fnPtrMemberOk`: the member's type is
-  an object type of the slice, so a structure or union can hold a
-  callback or an array of them, read, assigned, called through and
-  initialised, subject to the other member checks; a
+  argument holding one (`Slice.checkVaArgs`, passed as any pointer); a
+  structure or union member holding one, read, assigned, called
+  through, addressed and initialised (so a structure or union can hold a
+  callback or an array of them, subject to the other member checks; a
+  member of a type outside the slice, such as a pointer to a variadic
+  function, leaves its structure or union in the slice, as F3a has it,
+  and is refused by type wherever it is used, at the node using it: the
+  lvalue conversion of a read, the called pointer, the assignment, the
+  `&`, an initialiser's value, `slice.type`; a
   structure holding one is assigned whole, `*d = *s` (C17 6.5.16.1p2),
   under the structure-assignment rule, `Slice.copyOk`, which assigns no
   union and no structure holding one, callback or not; it
@@ -1511,13 +1514,11 @@ union among its parameters or result, at any depth (a named function
 taking or returning a pointer to a structure or union directly, `int
 run(struct S *p)`, is declared, defined and called directly as before;
 one taking a function pointer, `int run(int (*cb)(struct S *))`, needs
-that parameter's type to pass these rules too, so it is refused), and an
-access of a member holding a pointer to such a function type, or an
-initialiser storing one into a member other than a null pointer constant
-(`slice.type`, `slice.member`, `slice.init`; the structure or union
-itself is in the slice, as for a member holding a pointer to a variadic
-or unprototyped function type, which is refused in the same places):
-fn-ptr F3b-ii,
+that parameter's type to pass these rules too, so it is refused), and a
+use of a member holding a pointer to such a function type (`slice.type`,
+at the node using it; the structure or union itself is in the slice, as
+for a member holding a pointer to a variadic or unprototyped function
+type): fn-ptr F3b-ii,
 which keeps out the units whose twin structure types a call through a
 converted pointer could confuse (decision-72 case 2, `slice.fnptr-twin`).
 In the strict C17 slice, a conversion between a function pointer and an

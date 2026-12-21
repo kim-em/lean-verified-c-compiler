@@ -708,9 +708,13 @@ check("classify: fn-ptr's refusals (F3b-ii, F5, a member of a type outside the s
       and ca_("slice.type", "parameter 1 has type 'pointer to a function type', a pointer to a function type: its "
               "parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside "
               "the slice") == ["fn-ptr"]
-      and ca_("slice.member", "MEMBER_MSG") == ["fn-ptr"]
-      and ca_("slice.init", "INIT_MSG") == ["fn-ptr"]
-      and ca_("slice.init", "STATIC_MSG") == ["fn-ptr"])
+      and ca_("slice.type", "the lvalue conversion has type 'pointer to a function type', "
+              "a pointer to a function type: it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr"]
+      and ca_("slice.type", "'&' has type 'pointer to pointer to a function type', which holds a pointer to a "
+              "function type: the pointer it holds points to a variadic function type, outside the slice (a call "
+              "through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr"]
+      and ca_("slice.type", "the function-to-pointer decay has type 'pointer to a function type', "
+              "a pointer to a function type: it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr"])
 check("classify: a conversion between a function pointer and an object pointer (J.5.7), and a memcpy "
       "operand so converted, are gnu-ext",
       ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to a function type' to 'pointer to void', "
@@ -778,7 +782,8 @@ check("classify: an unprototyped function pointer is functions alone; a fn-ptr w
                               "(int) returning int', a pointer to a function type: outside the slice, though its "
                               "function type is the slice's"))
 check("classify: '&*' of a call returning a function pointer (#908, c17-162) is fn-ptr's alone",
-      ca_("slice.expr", "'&*' of a function call's result, a pointer to a function, is outside the slice until the "
+      ca_("slice.expr", "'&*' of an operand that may be a function call's result, a pointer to a function "
+          "(a call, unconverted, as the operand, a comma's right operand or a conditional's arm, whether or not that arm is evaluated), is outside the slice until the "
           "semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no "
           "value to dereference, defined when the value is discarded, 6.9.1p12; #908)") == ["fn-ptr"])
 check("classify: a conversion between two function pointer types, one outside the slice, is fn-ptr's, not void-ptr's",
@@ -815,7 +820,7 @@ _r12_ = [
     ('slice.member', "a member of a structure or union with a member holding a pointer to a function type outside the slice (a member of a structure or union it holds has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)) is outside the slice", ["aggregates"]),
     ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of volatile int', an array, or a pointer to one, whose element type is outside the slice", ["volatile", "aggregates"]),
     ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension); and its parameter 2 has type 'pointer to a structure or union type', which holds a pointer to a structure or union: outside the slice until fn-ptr F3b-ii", ["fn-ptr", "aggregates"]),
-    ('slice.expr', "'&*' of a function call's result, a pointer, is outside the slice until the semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no value to dereference, defined when the value is discarded, 6.9.1p12; #908)", ["fn-ptr"]),
+    ('slice.expr', "'&*' of an operand that may be a function call's result, a pointer (a call, unconverted, as the operand, a comma's right operand or a conditional's arm, whether or not that arm is evaluated), is outside the slice until the semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no value to dereference, defined when the value is discarded, 6.9.1p12; #908)", ["fn-ptr"]),
 ]
 check("classify: round 12's array-shape, element-type, nested, member and '&*' diagnostics credit their own owners",
       all(ca_(c_, m_) == e_ for c_, m_, e_ in _r12_))
