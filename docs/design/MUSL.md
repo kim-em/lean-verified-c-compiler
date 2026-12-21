@@ -221,23 +221,35 @@ and they test different things:
 * the source link's premise `C.Linked.WF.visDef`
   (`VerifiedCCSpec/C/LinkAttrs.lean`, decided by `CLinkCheck.visDefB`)
   requires that a hidden declaration a checked unit *uses* is defined by
-  a checked unit;
+  a checked unit. It checks that such a definition exists, weak ones
+  included, not which definition the link selects, so a foreign strong
+  definition that wins over a checked weak one passes it and only the
+  image check sees the winner;
 * the image check (`ImageCheck.visProblems`) reads the hidden symbols a
   checked unit *emits* (its object's nonlocal hidden symbols,
   `CUnit.unitOfObj`), definitions and references alike, not its
   declarations. For each, in order: a library name is refused
-  (`hiddenCallTarget`, which the implementation role lifts); a missing
-  or non-global winner in the image is refused (`hiddenUndefined`); and
-  a name with no strong hidden definition in a checked unit is refused
-  (`hiddenByReference`).
+  (`hiddenCallTarget`, which the implementation role lifts). Then, if
+  the image has a global definition of it, a weak winner is refused
+  (`hiddenUndefined`), and so is a name with no strong hidden definition
+  in a checked unit (`hiddenByReference`). If it has only a local one,
+  that must be the localised candidate of a strong checked hidden
+  definition (else `hiddenByReference`, or `hiddenLocalUnwitnessed` in
+  an executable, `hiddenLocalized` in a shared object). If it has none,
+  `hiddenUndefined`. GNU ld keeps a hidden definition global in the
+  static non-PIE links measured (the comment on `visProblems`), so the
+  profile's link takes the global branch; MUSL-6's cases confirm that
+  for the profile's link rather than assume it.
 
 So a hidden symbol that a foreign object defines fails `visDef` when a
 checked unit uses it, and the image check when a checked unit emits it
 (a reference counts), which a call does. A hidden declaration a unit
 only includes fails neither. The ones checked units call: `__clone`, `__set_thread_area`,
 `__unmapself` (hidden by its declaration in `pthread_impl.h`; the `.s`
-file has no `.hidden`), `__syscall_cp_asm`, `__restore_rt`,
-`__fesetround` and others. A foreign reference to a checked strong
+file has no `.hidden`), `__syscall_cp_asm`, `__fesetround` and others.
+`__restore_rt` is not called but referred to: `sigaction.c` takes its
+address and gives it to the kernel as the restorer, so it is an address
+reference followed by a kernel transfer, and is in O1 too. A foreign reference to a checked strong
 hidden definition fails neither (`vfork.s` jumping to `__syscall_ret`,
 `syscall_cp.s` to `__cancel`): foreign references are not among the
 checked units' hidden names. A checked *weak* hidden winner fails the
@@ -291,9 +303,16 @@ admits (K4).
   still validates each selected definition. So (a)
   also needs one of:
   * (a1) a recorded patch to musl that drops hidden visibility, at
-    every site O1 finds, for the symbols O1 finds crossing the
-    boundary, so they are default-visibility symbols on both sides. In
-    a static executable this changes nothing at run time;
+    every site O1 finds, for the O1 entries whose disposition is the
+    visibility change, so they are default-visibility symbols on both
+    sides. Each O1 entry has one disposition: the patch (a checked
+    reference to a foreign hidden definition, `__clone`); nothing (a
+    foreign reference to a checked strong definition, `vfork.s` to
+    `__syscall_ret`); or K5 (a checked weak winner, `dlsym.s` to
+    `__dlsym`, whose stock hidden visibility stays). MUSL-3 checks the
+    original sites against O1 and, separately, each entry's visibility
+    after the patch against its disposition. In a static executable
+    this changes nothing at run time;
   * (a2) a change to `visDef` and to the image check that admits a
     hidden definition from a recorded foreign object. That changes a
     trusted premise, so it is a TRUSTED PR and its statement waits for
@@ -337,7 +356,9 @@ Four things follow, and the implementing PRs must settle each.
 1. **Builtins and the library function.** The frontend gives
    `__builtin_memcpy` a node of its own (`Builtin.memcpy`, rule
    `Red.memcpy`). An admitted one, whose size is a supported literal
-   or `sizeof` form between 0 and 4096 and whose value is discarded (the intake refuses the others,
+   or `sizeof` form between 0 and 4096, whose value is discarded and
+   whose pointer operands meet the slice's operand condition (a bare
+   `void *` destination does not) (the intake refuses the others,
    `docs/C-SEMANTICS.md`), is lowered inline as a `copy` of that size
    (`VerifiedCC/Compile/Lower.lean`), never as a call. The other string and memory builtins
    (`Ast.libcBuiltinNames`) elaborate as ordinary calls of the library
@@ -413,9 +434,10 @@ alone and one for the extracted strong member.
 **An alias of a static target.** The merged semantics admits an alias
 only of a target with external linkage when the alias is kept (`Linked.AliasOK`; a dropped weak alias, such as `_init` when `crti.o` wins, is not checked against it). musl aliases
 static functions and objects. Every program's startup and exit take
-some of them: startup's `__init_tls`, `__libc_start_init` and `_init`
-(`__init_tls.c`, `__libc_start_main.c`), and exit's `__stdio_exit` and
-`_fini`. Others depend on which archive members are selected:
+some of them: startup's `__init_tls` and `__libc_start_init`
+(`__init_tls.c`, `__libc_start_main.c`) and exit's `__stdio_exit`. The
+units also declare weak aliases `_init` and `_fini`, which the profile's
+`crti.o` overrides with strong definitions, so a link drops them. Others depend on which archive members are selected:
 `__syscall_cp_c`, an alias of the static `sccp`, the static `dlopen`
 and `__dlsym` stubs, and `fork.c`'s objects. So the `attributes` unblocker, as merged, does not cover them.
 The options:
@@ -477,15 +499,39 @@ libc-test's stdio and conversion tests. The options:
   type-generic call (`sqrt(x)`, `pow(x, y)`), real and complex. That arm is not evaluated for
   a `double` (6.5.15p4), but the intake checks it, so without the patch
   every unit that classifies a `float` or `double`, in musl
-  (`vfprintf.c`'s `fmt_fp`) or in a test, is refused. The patch makes
-  the last arm the `double` one. Ordinary `float` and `double` tests of
-  these macros stay in the acceptance set, among them `isinf`, an
-  ordered comparison, and real and complex type-generic calls. The
+  (`vfprintf.c`'s `fmt_fp`) or in a test, is refused. In `math.h`
+  the patch makes the last arm the `double` one. In `tgmath.h` the
+  `long double` call sits in the middle arms, real and complex, and
+  `__RETCAST_REAL` names `long double` in its result-type machinery, so
+  the patch removes the `long double`-only selection and type machinery
+  instead, keeping C17 7.25p4 to p6's dispatch and result types for the
+  `float` and `double` real and complex types. Ordinary `float` and
+  `double` tests of these macros stay in the acceptance set, among them
+  `isinf`, an ordered comparison, and real and complex type-generic
+  calls, each checking both the function selected and the type of the
+  result. The
   patch also covers `vfwprintf.c`, which builds an `L` format for its
   internal `fprintf` call even when the argument was a `double`, and
   `vfwscanf.c`'s bridge to the narrow scanner. MUSL-7 checks
   `swprintf(buf, n, L"%a", 1.25)` and a wide scan (C17 7.29.2.1,
-  7.29.2.2);
+  7.29.2.2). The `double` port also restates `fmt_fp`'s `%a` rounding
+  cutoff, which is `LDBL_MANT_DIG/4-1` (15) in the source: with
+  binary64 that expression gives 12, while a `double` can need 13
+  hexadecimal fraction digits, so the port uses binary64's digit count
+  and rounds to the precision given (7.21.6.1p8). MUSL-7 checks
+  `snprintf(buf, n, "%.12a", 0x1.0000000000009p0)` and its wide
+  counterpart;
+* Under every option, the retained stdio units fetch arguments by a
+  type other than the one passed: `vfscanf.c` (and its positional
+  path, and `vfwscanf.c` with its narrow bridge) fetches every
+  destination as `void *` where `sscanf(s, "%a", &f)` passes a
+  `float *` (7.21.6.2p12), and `vfprintf.c` and `vfwprintf.c` do the
+  same for `%n` and `%ls`. The model's `VaArgOK` refuses that
+  (C17 7.16.1.1p2, `docs/C-SEMANTICS.md`). MUSL-3 settles it, by a
+  recorded patch that fetches each conversion's own pointer type or by
+  recording these units as foreign at an ABI boundary, and MUSL-7 tests
+  a checked caller with a typed destination. O2's walk does not find
+  this; it is inventory O8;
 * (L3) admit `long double` in the intake, which is outside milestone
   12's scope and needs a PLAN.md change.
 
@@ -566,9 +612,10 @@ substitutes have cases of their own:
   load are omitted. That is an omission by capability, not by source,
   so each such test is listed in the record and the list goes to Kim
   (through PLAN.md if it is not covered by the three exclusions).
-  The `dlopen` failure path is C and runs as an ordinary test. `dlsym`
-  goes through the foreign `dlsym.s` first, so its tests are
-  foreign-backed.
+  The `dlopen` failure path is C, and `dlsym`'s goes through the
+  foreign `dlsym.s` first. The suite has no standalone test of either
+  failure path (its API probe checks declarations only), so MUSL-6
+  adds a fixture for each, `dlsym`'s foreign-backed (Q5).
 
 **Inline assembly in headers and units.** It is not an assembly source,
 and substitution does not remove it. `syscall_arch.h` carries every
@@ -593,7 +640,11 @@ milestone 9, issue #23). The options:
   retained unit has a nonempty assembly template. `Linked.plain`
   rules out weak and alias resolution, symbol attributes (a live hidden
   declaration among them), common symbols and inline-only definitions.
-  So a musl unit with a `syscall` template and a hidden declaration
+  `__get_tp`'s template reads `%fs:0`, the descriptor's self-word,
+  with no memory operand and no `"memory"` clobber, which
+  `VerifiedCCSpec/C/Asm.lean`'s `AsmAccess` gives no permission for;
+  every `errno` reaches it through `__errno_location`. A2 needs a
+  sequential rule for that read (K20). So a musl unit with a `syscall` template and a hidden declaration
   fails it even with no weak winner, and `__syscall_cp.c` has a weak
   alias besides. The change is defined against `Linked.plain` and keeps
   the guard against templates that name symbols or linker boundaries
@@ -665,7 +716,16 @@ Either way, the boundary has three things to settle:
   fetched as `long` (C17 7.16.1.1p2). A checked dispatch would need an
   ABI-aware entry that consumes only the supplied arguments before the
   kernel contract applies; until one exists, every call of it is
-  recorded as outside the evidence.
+  recorded as outside the evidence. The same holds for the wrappers
+  whose arguments depend on the request: `fcntl` fetches an
+  `unsigned long` whether the caller passed none (`F_GETFD`, as in
+  `functional/socket`), an integer or a `struct flock *`; `ioctl`
+  fetches a `void *` for `tcflow`'s integer as well as for
+  `tcgetattr`'s pointer; `prctl` fetches four `unsigned long`s, and
+  `ptrace` a fixed list. Each needs a recorded disposition per
+  supported request form (a patch that fetches by the request's type,
+  or outside the evidence), with an argument-free, an integer and a
+  pointer case checked against 7.16.1.1p2. This is inventory O8 too.
 * **Atomics.** Each atomic definition's contract gives its width,
   alignment and value effect. `a_barrier` is a compiler barrier, which
   an opaque external call already is for `lean-cc`. In a
@@ -684,7 +744,15 @@ changes musl's sources.
 
 * (a) A static archive, `libc.a`, with the test programs linked
   statically. The executable's link is the checked link (3.7). The build
-  is configured with `--disable-shared` and builds only `crt1.o`,
+  is configured with `--disable-shared`, with the compile pinned to
+  non-PIC code before configure runs: configure probes `__PIC__` with
+  the compiler's defaults, and on a host whose compiler defaults to
+  PIE it sets `AOBJS = $(LOBJS)`, so every archive object is built with
+  `-fPIC` and `stdio_impl.h` then declares `__overflow` and `__uflow`
+  protected, which `driver.visibility` refuses before any hidden-name
+  exemption. A final `-no-pie` does not undo that. MUSL-6 checks the
+  configured `config.mak` (no `AOBJS` override), the macros a unit sees
+  and the archive's object list. It builds only `crt1.o`,
   `crti.o` and `crtn.o` of the startup objects (musl's default list also
   has `rcrt1.o`, which includes `ldso/dlstart.c`, and `Scrt1.o`, which
   is `crt1.c` built with `-fPIC`; neither belongs in a static non-PIE
@@ -730,7 +798,12 @@ option therefore has two roles, recorded in each unit's `lean-cc` note:
   installed `include` directory is the only system header root (3.1
   (a)'s isolation). The suite's own source and generated include roots
   (`-Isrc/common` and its generated `options.h` directory) stay, since
-  `test.h` and `options.h` come from them. The checking builtins are
+  `test.h` and `options.h` come from them. The stock recipe generates
+  `options.h` by `$(CC) -E -` without `$(CFLAGS)`, so it reads the
+  host's `<unistd.h>` (glibc's sets `POSIX_THREAD_PRIO_INHERIT` and
+  `XOPEN_REALTIME` where musl's does not). The record's build runs the
+  generator with musl's search and feature settings, and O7 checks the
+  generated header's provenance. The checking builtins are
   refused (3.3).
 
 The note also records the freestanding setting and the ordered search,
@@ -823,8 +896,10 @@ cancellation one (section 7):
   `__init_array_start`/`__init_array_end` and the `__fini_array_*`
   pair (`exit.c`) can coincide or be one past their storage, and
   `__init_tls.c`'s weak `_DYNAMIC` can be absent (K11).
-* The `__cp_*` labels are code addresses that `pthread_cancel.c`
-  compares as data (K12, MUSL-4).
+* The `__cp_*` labels are code addresses declared as one-byte arrays:
+  `pthread_cancel.c` compares the integer addresses of `__cp_begin` and
+  `__cp_end` with the saved PC and stores `__cp_cancel`'s address into
+  it (K12, MUSL-4).
 
 C17 5.1.2.2.1 and 5.1.2.2.3 are the hosted startup and termination this
 replaces.
@@ -860,11 +935,11 @@ independent fields:
 1. whether its image was checked (it must be, in the profile's link);
 2. which foreign objects its image contains other than those that only
    startup and termination use (`crt1.o`; `crti.o` and `crtn.o`,
-   whose `_init` and `_fini` run again through `exit`; and
+   whose `_init` startup calls and whose `_fini` `exit` calls; and
    `__set_thread_area.o`, whose only caller in a static image is
    startup's `__init_tp`, reached from `static_init_tls`, and which
    leaves `%fs` holding the initial thread pointer that checked code
-   then reads through `__get_tp`, a state K17 owns). The link map
+   then reads through `__get_tp`; see K20 for that read). The link map
    shows which objects are in the image, not which ones later code
    calls, so "only startup and termination use" holds only for an
    object on a fixed list whose reachability is established
@@ -889,8 +964,10 @@ independent fields:
 A pass is evidence for `lean-cc` when field 1 holds, field 2 is empty
 and field 3 is determined to be not set. A pass with field 2 or field 3 set is recorded
 as foreign-backed or outside the evidence, and both may apply at once.
-Under (A3) nearly every test is foreign-backed through the syscall
-object, which is why 3.5 prefers (A2). The record lists every test of
+Under (A3) every test is foreign-backed through the syscall object:
+even `int main(void) { return 0; }` selects it, since startup's
+`__init_tp` calls `set_tid_address` through it, and MUSL-6 records it
+in the minimal A3 link. That is why 3.5 prefers (A2). The record lists every test of
 the pinned suite, run or not, and gives the exclusion or omission that
 covers each test that did not run (3.5). A reference run of the pinned
 suite against a gcc-built musl 1.2.5 comes first. Its failures, for
@@ -910,8 +987,12 @@ They lack coverage for three separate reasons:
   library code under a non-default mode, and the hardware premise is
   about the mode at each transfer into checked code
   (`docs/PROFILE.md`'s premise keeps such an entry out of the
-  theorem). A foreign test can restore the default mode before its next
-  transfer, and then that transfer is ordinary. Separately, a C region
+  theorem). With a checked `fesetround`, the first such transfer is
+  the return from the foreign `__fesetround(FE_UPWARD)` into the
+  checked wrapper, before the test reaches `strtod` or `sqrt`: the
+  hardware mode is then not the default the compiler assumed. A
+  foreign test can restore the default mode before its next transfer,
+  and then that transfer is ordinary. Separately, a C region
   translated with `FENV_ACCESS` off that sets a mode is undefined
   (7.6.1p2). `fesetround(FE_TONEAREST)` sets a
   mode even though the bits stay at their default, while
@@ -940,6 +1021,7 @@ with gcc is Q7.
 | `weak` and `alias` intake and checked linking, with the static archive's rules and aliases of static targets (3.4) | the `attributes` unblocker, milestone 4, widened by Q6 |
 | checked calls out to foreign callees of seven or eight INTEGER arguments (`__syscall6`'s outlined form, `__syscall_cp_asm`, 3.5) | RC-8 (`docs/design/REAL-CODE.md`, section 6; decision 50's C3) |
 | the outbound variadic call of the foreign `__clone` (seven arguments, the seventh on the stack, a callback into checked code), from `pthread_create.c` and the public `clone.c` | an ABI slice for outbound variadic calls with stack arguments (the signature passes `SigCovered .outbound`; what is missing is the call layout and ABI path for the actual variadic arguments) and `fn-ptr` for the callback's entry, with a fixture that tells the seventh argument apart; `varargs-defs` for `clone.c`'s own definition (K8) |
+| a variadic aggregate argument: `semctl` reads `va_arg(ap, union semun)`, which `functional/ipc_sem` passes for `IPC_STAT` | an explicit variadic-aggregate slice (call and extraction), beyond RC-13's integer, pointer and floating `va_arg` and the fixed-parameter `aggregates` work; until then `semctl.c` is foreign and its tests foreign-backed. The test checks the union received and the `IPC_STAT` data |
 | the other lanes musl's units reach: `aggregates`, `volatile`, `fn-ptr`, `enums-abi`, `abi-domain`, `varargs-defs` (`printf`'s family), `functions` (the unprototyped `__syscall_cp_c()` call on the cancellation path), `floats` (the math substitutes), `provenance`, `jumps`, `complex`, `vla`, `d72-unions`, `d72-sequencing`, `driver`, and the pointer-conversion checks of issue #361 | their unblockers (`docs/design/REAL-CODE.md`, 3.6 and 5.1). The survey records only each unit's first refusal, so MUSL-3's manifest is re-surveyed against the selected and patched units once these lift. A decision-72 guard that is narrowed gets REAL-CODE.md's defined-case and remaining-refusal tests |
 | the register-variable collision in `Driver.VisAttr.asmLabels` (3.2) | K4, in the PR that admits the units (MUSL-5 or milestone 9's slice) |
 | `-ffreestanding`, `-nostdinc` | a lean-c-frontend request (3.1 (a)) |
@@ -977,7 +1059,7 @@ Each is about a day's review or less. None is opened by this document.
    `-E`, the compile and a separate link's replay.
 3. **MUSL-3: the excluded-sources manifest.** A checked-in list of
    musl 1.2.5's omitted, substituted, patched and foreign sources (3.5),
-   with inventories O1 to O6 (section 7), each with its completeness
+   with inventories O1 to O6 and O8 (section 7), each with its completeness
    test. Its own test compares the effective x86-64 static build
    inputs, after musl's override selection, with the manifest's
    dispositions. It includes a case where removing an override would
@@ -1035,8 +1117,10 @@ Each is about a day's review or less. None is opened by this document.
    * a positive test that links a small program against a
      `lean-cc`-built subset of musl and shows that the expected archive
      member was selected and the image check ran;
-   * a stock archive with colliding member names, refused, and the
-     profile's archive, accepted;
+   * a stock archive with colliding member names and a program that
+     forces extraction of one of them (`clone.o`), refused with
+     `memberRecords`' ambiguity diagnostic, and the profile's archive,
+     accepted;
    * a negative test that forces extraction of an unlisted archive
      member, another that substitutes a same-named host `crt1.o`, and a
      positive control that has the unlisted member unreferenced. A
@@ -1056,10 +1140,19 @@ Each is about a day's review or less. None is opened by this document.
    * `functional/argv`, a `main(void)` program, a `getenv` after
      startup, a run that follows `AT_PHDR`, and a constructor that
      changes a checked global before `main`, as separate acceptance
-     cases (K10, K15, K19), and a test whose `main` comes from a
+     cases (K10, K15, K19): the K10 case asserts, in the source link
+     or the model, which entry form is called (a `main(void)` that
+     returns zero passes on x86-64 even through the stock
+     three-argument call), and the `AT_PHDR` case asserts a consequence
+     of a selected header (a stack size from `PT_GNU_STACK`); and a test whose `main` comes from a
      recorded gcc-built object (Q7), checking that startup reaches it
      and that the image verdict and evidence class are as expected;
    * empty and non-empty init and fini arrays, in order (K11);
+   * a minimal `int main(void) { return 0; }` whose field 2 is recorded:
+     empty under (A2) if the startup list is confirmed, the syscall
+     object under (A3);
+   * `dlopen` and `dlsym` failure fixtures against the static stubs
+     (Q5);
    * 3.5's memory-function cases, including K6's.
 7. **MUSL-7: libc-test under the profile.** The pinned commit, recorded
    in `tests/MANIFEST` with the archive's checksum, which is verified
@@ -1105,15 +1198,17 @@ substituted. They are gcc-built foreign objects (Q7).
 
 **Q2. Hidden symbols across the foreign boundary (3.2).** The set is
 inventory O1: for example `__clone`, `__set_thread_area`,
-`__unmapself`, `__syscall_cp_asm`, `__restore_rt` and `__fesetround`,
-defined in musl's assembly and called by `lean-cc` units.
+`__unmapself`, `__syscall_cp_asm` and `__fesetround`, defined in
+musl's assembly and called by `lean-cc` units, and `__restore_rt`,
+whose address `sigaction.c` passes to the kernel.
 `C.Linked.WF.visDef` refuses a checked use of them, and the image check
 refuses the hidden references the calls emit. (A
 foreign reference to a checked strong hidden definition, such as
 `__syscall_ret`, needs nothing. The checked weak winners, such as
 `__dlsym`, are K5's, not this question's.)
 * (a1) A recorded patch to musl that drops their hidden visibility at
-  every site O1 finds. There is no run-time effect in a static
+  every site O1 finds, for the entries whose disposition is the patch
+  (not `__syscall_ret`'s or `__dlsym`'s, 3.2). There is no run-time effect in a static
   executable. Tests lost: none.
 * (a2) A TRUSTED change to `visDef` and the image check that admits a
   hidden symbol across a recorded foreign object's boundary. Tests
@@ -1157,8 +1252,9 @@ needed whichever option is chosen.
 * (A2) Wait for milestone 9's inline-assembly slice. Tests lost: none,
   but the musl build waits for it.
 * (A3) A recorded patch that outlines them into one foreign object
-  built by the host toolchain (MUSL-4, after RC-8). Tests lost: none, but nearly every test is then
-  foreign-backed through the syscall object (3.7).
+  built by the host toolchain (MUSL-4, after RC-8). Tests lost: none, but every test is then
+  foreign-backed through the syscall object, which startup itself
+  calls (3.7).
 * (A1) Exclude the units that reach it. Tests lost: every test, since the
   mandatory startup reaches inline assembly too, unless a replacement
   startup is written. With one, nearly all, since `__pthread_self` and
@@ -1172,8 +1268,13 @@ library form builds no dynamic linker.
 * (a) Omit these tests, listed in the record, and treat the omission as
   covered by "assembly sources". Only part of the dynamic linker is
   assembly (`dlsym.s`, `tlsdesc.s`). The top-level `ldso/` is C, which
-  is why this needs a ruling of its own. Tests lost: the `dlopen` tests
-  that load a library. The static-failure tests still run.
+  is why this needs a ruling of its own. Tests lost: the dynamic variants
+  (`functional/tls_align.exe`, which links `tls_align_dso.so`; its
+  `-static` variant, which uses the `.o`, is kept) and the run-time
+  loading tests (`dlopen`, `tls_align_dlopen`, `tls_init_dlopen`,
+  `tls_get_new-dtv`), recorded as two separate lists. The suite has no
+  standalone test of the static stubs' failure paths, so MUSL-6 adds
+  `dlopen` and `dlsym` failure fixtures.
 * (b) The same omission, through a PLAN.md change that names it.
 * (c) Build the shared `libc.so` (3.6 (b)) first. Tests lost: none, but
   it waits for the shared-object design.
@@ -1244,7 +1345,7 @@ musl and the profile's configuration.
 | | Problem | Source site | Owner |
 |---|---|---|---|
 | K1 | aliases of static targets | `src/env/__init_tls.c`, `src/env/__libc_start_main.c`, `src/exit/exit.c`, `src/thread/__syscall_cp.c`, `src/process/fork.c` (O5) | Q6, then the `attributes` unblocker |
-| K2 | hidden symbols across the foreign boundary | O1 | Q2, MUSL-5 |
+| K2 | hidden symbols across the foreign boundary | O1 | Q2; the (a1) patch in MUSL-3, the (a2) TRUSTED change in its own PR, the final-link acceptance in MUSL-6, the compile-side exemption and replay in MUSL-5 |
 | K3 | `long double` inside ordinary units and test objects | O2, O7 | Q3, MUSL-3, MUSL-7 |
 | K4 | `VisAttr.asmLabels` counts a register variable as an assembler label | `Driver/VisAttr.lean`, `arch/x86_64/syscall_arch.h` | MUSL-5 or milestone 9's slice |
 | K5 | the image check demands a strong hidden definition, while musl's selected winners can be weak | `VerifiedCC/Target/ImageCheck.lean` (`visProblems`); `src/env/__init_tls.c`, `src/env/__libc_start_main.c`, `src/ldso/__dlsym.c`; `src/thread/__syscall_cp.c` (the weak `__syscall_cp_c`, the winner unless `pthread_cancel.o` is extracted) and `src/thread/pthread_cancel.c` (the strong one) | MUSL-6 (the end-to-end cases), on MUSL-5's rule |
@@ -1254,7 +1355,7 @@ musl and the profile's configuration.
 | K9 | mapping changes beyond a fresh read-write `mmap` and a whole `munmap` | `src/mman/mmap.c`, `src/thread/pthread_create.c` (the `PROT_NONE` guard), `src/malloc/mallocng/malloc.c` (`mprotect`), `src/malloc/mallocng/realloc.c` (`mremap`), `VerifiedCCSpec/C/Env.lean` | MUSL-4 (O6) |
 | K10 | `main` called through an incompatible type | `src/env/__libc_start_main.c` | MUSL-6 |
 | K11 | the address semantics of the init, fini and `_DYNAMIC` boundary symbols | `src/env/__libc_start_main.c`, `src/exit/exit.c`, `src/env/__init_tls.c`, `VerifiedCCSpec/Target/X64/Open.lean` (`declsFit`), and the trusted source-link gate `Linked.ResolveOK.ldRefs` (`ldRefOK`, `VerifiedCCSpec/C/LinkAttrs.lean`), which rejects `_DYNAMIC` and init and fini bounds without a qualifying definition; the stock static link, where `_DYNAMIC` is absent, is a test | MUSL-6 (both the source rule and target placement) |
-| K12 | the `__cp_*` code labels compared as one-byte data objects | `src/thread/pthread_cancel.c`, `src/thread/x86_64/syscall_cp.s` | MUSL-4 |
+| K12 | the `__cp_*` code labels declared as one-byte data objects: `__cp_begin` and `__cp_end` compared as integers, `__cp_cancel`'s address stored into the saved PC | `src/thread/pthread_cancel.c`, `src/thread/x86_64/syscall_cp.s` | MUSL-4 |
 | K13 | the suite's baseline failures against a gcc-built musl | the reference run | MUSL-7, Kim for each failure |
 | K14 | `C.Linked.ResolveOK.asmPlain` requires `Linked.plain` for a unit with a nonempty assembly template | `VerifiedCCSpec/C/LinkAttrs.lean`, `src/thread/__syscall_cp.c` | milestone 9's slice (TRUSTED), under (A2) |
 | K15 | the handoff of the kernel's initial stack (arguments, environment, auxiliary vector) and of the storage reached through it (`AT_PHDR`'s program headers) to checked code | `crt/crt1.c`, `src/env/__libc_start_main.c`, `src/env/__init_tls.c`, `VerifiedCCSpec/C/Env.lean` (`EnvSpec.imageArea`), `VerifiedCC/Target/Elf.lean` | MUSL-6 |
@@ -1262,13 +1363,15 @@ musl and the profile's configuration.
 | K17 | musl's own thread and TLS runtime under the concurrent theorem | `src/thread/x86_64/__set_thread_area.s`, `src/thread/pthread_create.c`, `src/env/__init_tls.c` | a follow-on design after milestone 10 |
 | K18 | duplicate member names in the stock `libc.a` (`clone.o`, `free.o`, `realloc.o`) | `Makefile` (the archive rule), `Driver/UnitRecord.lean` (`memberRecords`) | MUSL-6 |
 | K19 | startup's writes before `main` (`__init_libc`, init-array callbacks) and the initial source state | `src/env/__libc_start_main.c`, `docs/TRUST.md` (the initial-memory premise) | MUSL-6 |
+| K20 | `__get_tp`'s read of `%fs:0` (the descriptor's self-word, with no memory operand or `"memory"` clobber) in sequential code under (A2), which every `errno` reaches through `__errno_location` | `arch/x86_64/pthread_arch.h`, `src/env/__init_tls.c` (the state startup leaves), `VerifiedCCSpec/C/Asm.lean` (`AsmAccess`) | milestone 9's slice under (A2): a read rule and the handoff from startup, or a patch that gives the access a memory operand, or runs that reach it classed outside the evidence; a post-startup `errno` access is the test |
 
 | | Inventory | Computed from | Fails on |
 |---|---|---|---|
 | O1 | every hidden symbol defined or referred to across a foreign object's boundary, with each site that gives it its visibility | two sides, compared separately. The source side is the checked units' retained references and hidden declarations, as `CLinkCheck.visDefB` computes them from the elaborated units. The image side is computed per supported final link and patch variant: each actual link's selected definitions and the relocations of its selected members (the link map and `readelf -W -rs`, `STV_HIDDEN`, so names are not truncated), not the archive's symbol tables, which list possible definitions only. One link shows only its own winners (a startup-only link never selects `fesetround.o`), so a coverage census over the selectable members and caller-dependent weak winners (`__dlsym`, `__syscall_cp_c`) checks that the links examined select each at least once. The gcc reference is compared with the profile's actual links where compiler output can differ. The visibility sites come from the preprocessed declarations and directives, so macro-generated sites are included | a crossing symbol or a site missing from the manifest, a manifest entry that crosses nothing, or a source-side reference with no emitted counterpart without its own disposition, or a selectable member or winner no examined link selects |
-| O2 | every selected musl unit with a retained unsupported type or operation (`long double` and the like) | a pre-admission AST census of each selected unit (a census mode MUSL-3 adds, with the profile's preprocessing and retention rules, since `-fvcc-ast-record=` writes only after a successful compile, so a unit refused for `long double` would leave none), walked for retained `long double` types, conversions and constants (so `1.0L` counts and a header declaration the unit never uses does not), before and after the patches | a unit missing from the census (elaboration failures are recorded separately, each with a disposition), a hit with no disposition (omitted or patched), or a patched unit with a hit |
-| O3 | every selected unit that reaches inline assembly | candidates from a lexical scan of the preprocessed units for `asm`, `__asm` and `__asm__`, then confirmed against the unit as the intake retains it, file-scope assembly included (the template `crt1.c` inherits from `crt_arch.h`), each hit classed as an assembler label, a register declaration or an assembly statement. musl's include roots are passed with `-I`, so the frontend treats them as user headers, and `Slice.prune` prunes unused definitions only from system headers: `syscall_ret.c` therefore counts, since it retains the inline `__syscallN` bodies it never calls, and a direct-call reachability filter would lose such hits. Any change to header classification or pruning is MUSL-1's to state | a confirmed hit with no disposition (foreign, patched, or awaiting milestone 9) |
+| O2 | every selected musl unit with a retained `long double` type, conversion or constant (other unsupported operations, such as `csqrt.c`'s retained `double complex` arithmetic, are reconciled by comparing the census with the intake's retained refusals, each with a disposition) | a pre-admission AST census of each selected unit (a census mode MUSL-3 adds, with the profile's preprocessing and retention rules, since `-fvcc-ast-record=` writes only after a successful compile, so a unit refused for `long double` would leave none), walked for retained `long double` types, conversions and constants (so `1.0L` counts and a header declaration the unit never uses does not), before and after the patches | a unit missing from the census (elaboration failures are recorded separately, each with a disposition), a hit with no disposition (omitted or patched), or a patched unit with a hit |
+| O3 | every selected unit that reaches inline assembly | candidates from a lexical scan of the preprocessed units for `asm`, `__asm` and `__asm__`, then confirmed against the unit as the intake retains it, file-scope assembly included (the template `crt1.c` inherits from `crt_arch.h`), each hit classed as an assembler label, a register declaration or an assembly statement. musl's include roots are passed with `-I`, so the frontend treats them as user headers, and `Slice.prune` prunes unused definitions only from system headers: `syscall_ret.c` therefore counts, since it retains the inline `__syscallN` bodies it never calls, and a direct-call reachability filter would lose such hits. Any change to header classification or pruning is MUSL-1's to state | a confirmed hit before the patch with no disposition (foreign, patched, or awaiting milestone 9), or a hit after the patch not covered by the selected route, with a control that leaves one retained asm body in an otherwise patched unit |
 | O4 | every selected unit under `#pragma STDC FENV_ACCESS ON` | the same preprocessed units (the pragma survives preprocessing) | a unit with the pragma that has no disposition |
 | O5 | every alias whose target has internal linkage | the `alias` attributes in each selected unit's elaborated declarations, with the target's linkage in that unit, then checked against the reference build's ELF placement (same section and value) | an alias of an internal target missing from Q6's list, or one whose ELF placement disagrees |
 | O6 | the effects of every system call a selected unit or assembly source makes | each concrete caller's system-call number, followed through the selected forwarding path (`sccp` forwards `nr`; `__syscall_cp_asm` takes it in `%rsi`; the socket dispatcher forwards `sys`; socket wrappers form it by `SYS_##nm`), the assembly sources' `syscall` instructions with the number they load, and the runtime-number entry points (`syscall()`, outside the evidence, 3.5), against `arch/x86_64/bits/syscall.h.in` | a call whose recorded effects disagree with an independent, reviewed per-operation effects specification (reads, writes, I/O, machine state, thread or process creation, process replacement, no return, control transfer, each with the arguments it depends on, nested buffers such as `readv`'s `iovec` destinations and argument-dependent modes included; the syscall-number header gives numbers, not effects), with a regression that deletes one required effect from an otherwise populated entry, or a point where the number stays dynamic with no disposition (a checked dispatch or outside the evidence) |
-| O7 | every libc-test compile target and link input, and its disposition | the suite's planned targets (`make -n` from a fresh tree at the pin, or the full runner's forced target plan, so up-to-date targets are not omitted) compared with its build log, both ways, including common objects, compile-only probes and helper executables; then, for each executable, its final link map's resolved inputs and omissions (not the direct undefined names, which miss what a selected member pulls in and include weak references that select nothing), and O2's census walk of each test unit, refused and gcc-assigned ones included; the gcc and `lean-cc` results of the API probes kept apart | a target or input missing from the record, a record entry with no target, or a resolved input or hit with no disposition |
+| O7 | every libc-test compile target and link input, and its disposition | first an unfiltered census of the pinned suite's targets and dependencies (`make -n` of every target from a fresh tree at the pin, before the profile's omissions, with run-time prerequisites such as `dlopen_dso.so` on a test's `.err` target, which no link map shows), then the profile's plan reconciled with it and with explicit omissions, build and run statuses, compared with its build log, both ways, including common objects, compile-only probes and helper executables; then, for each executable, its final link map's resolved inputs and omissions (not the direct undefined names, which miss what a selected member pulls in and include weak references that select nothing), and O2's census walk of each test unit, refused and gcc-assigned ones included; the gcc and `lean-cc` results of the API probes kept apart | a target or input missing from the record, a record entry with no target, or a resolved input or hit with no disposition |
+| O8 | every `va_arg` in a selected unit whose fetched type can differ from the type a supported call passes (the scanners' and printers' pointer conversions, `fcntl`, `ioctl`, `prctl`, `ptrace`, `syscall()`) | each selected unit's `va_arg` sites, with the conversion or request forms that reach each, from the source and C17's specification of the interface | a site with no disposition (a typed patch, a foreign ABI boundary, or outside the evidence), or a supported form whose passed type differs from the fetched one under a typed patch |
