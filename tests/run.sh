@@ -5156,7 +5156,7 @@ for t in 'fd-alignof|int f(void) { long a __attribute__((aligned(4))); (void)a; 
   else grep -q "^lean-cc: $out/$n.c:$at: .* is outside the verified subset: .*Known frontend defects.* \\[driver\\.$code\\]$" "$out/s1.err" \
     && pass "intake: $n.c refused at $at (driver.$code)" || fail "intake: $n.c: $(head -3 "$out/s1.err")"; fi
 done
-for t in 'fd-ok-alignof|typedef long T;\nint f(void) { long a __attribute__((aligned(4))); (void)a; return __alignof__(long) + __alignof__(T); }'; do
+for t in 'fd-ok-alignof|typedef long T;\nint f(void) { long a = 0; return (int)a + __alignof__(long) + __alignof__(T); }'; do
   n=${t%%|*}; body=${t#*|}
   printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
   "$cc" -c "$out/$n.c" -o "$out/$n.o" 2>"$out/s1.err" && pass "intake: $n.c, a near miss of a refused frontend defect, compiles" \
