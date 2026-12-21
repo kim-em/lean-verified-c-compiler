@@ -554,11 +554,24 @@ def QualType.liftedObject? : QualType → Option (Ty × Nat)
     if sliceQuals q && n > 0 then (QualType.liftedSlice? e).map (·, n) else none
   | t => (QualType.liftedSlice? t).map (·, 1)
 
+/-- A fixed, positive array, at any depth, of values of `vmSlice?` with a
+run-time length (`int (*p[2])[n]`; the erased `int (*[2])[*][*]` of
+`static int (*p[2])[n][n];`): an object of a variably modified type
+that is not a variable length array (C17 6.7.6p3). Not an array of
+pointers to incomplete arrays, which only a marker makes a lifted view
+(`liftedObject?`). -/
+def QualType.vmArrHeld : QualType → Bool
+  | .mk (.array e (.fixed n)) q _ =>
+    sliceQuals q && n > 0 && ((QualType.vmSlice? e).any Ty.hasVla || QualType.vmArrHeld e)
+  | _ => false
+
 /-- The holdback of the VLA recognisers (pre-7b-4b): a variably modified
-type the views above admit, which the intake refuses until the VLA lift
-(docs/design/VLA.md, section 3.1). -/
+type of a value (`vmSlice?`), of a variable length array object
+(`vlaObject?`) or of a fixed array of such values (`vmArrHeld`), which
+the intake refuses until the VLA lift (docs/design/VLA.md, section
+3.1). -/
 def QualType.vmHeld (q : QualType) : Bool :=
-  (QualType.vmSlice? q).any Ty.hasVla || (QualType.vlaObject? q).isSome
+  (QualType.vmSlice? q).any Ty.hasVla || (QualType.vlaObject? q).isSome || QualType.vmArrHeld q
 
 /-! ### The floats slice behind its flag
 

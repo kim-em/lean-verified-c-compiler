@@ -4087,12 +4087,20 @@ private def scopedBody (body : Stmt) : Bool :=
 -- size reads `x` after `x`'s block has ended is out of scope, inside it is
 -- not; so is a bound object no block declares; an array freed before its
 -- allocation is out of scope, after it is not.
-#guard !scopedBody (.block #["b"] #[.block #["x"] #[.expr i0], .expr (ex (.vlaBoundExpr "b" (rd "x") i0) intQ)])
-#guard scopedBody (.block #["b"] #[.block #["x"] #[.expr (ex (.vlaBoundExpr "b" (rd "x") i0) intQ)]])
-#guard !scopedBody (.block #[] #[.expr (ex (.vlaBoundExpr "b" i0 i0) intQ)])
-#guard !scopedBody (.block #["b"] #[.vlaFree #["a"], .vlaAlloc "a" (rd "b" ulQ) 4])
-#guard scopedBody (.block #["b"] #[.vlaBound "b" i0, .vlaAlloc "a" (rd "b" ulQ) 4, .vlaFree #["a"]])
-#guard !scopedBody (.block #[] #[.vlaBound "b" i0])
+/-- Both scope walkers, `Scoped.check` and `Typed.stmtScoped` with `vla`,
+of `int f(void) { s }`. -/
+private def bothScoped (s : Stmt) : Bool × Bool :=
+  (scopedBody s, VerifiedCC.Frontend.Typed.stmtScoped [] s true)
+
+#guard bothScoped (.block #["b"] #[.block #["x"] #[.expr i0], .expr (ex (.vlaBoundExpr "b" (rd "x") i0) intQ)]) ==
+  (false, false)
+#guard bothScoped (.block #["b"] #[.block #["x"] #[.expr (ex (.vlaBoundExpr "b" (rd "x") i0) intQ)]]) == (true, true)
+#guard bothScoped (.block #[] #[.expr (ex (.vlaBoundExpr "b" i0 i0) intQ)]) == (false, false)
+#guard bothScoped (.block #["b"] #[.expr (ex (.vlaBoundExpr "b" i0 i0) intQ)]) == (true, true)
+#guard bothScoped (.block #["b"] #[.vlaFree #["a"], .vlaAlloc "a" (rd "b" ulQ) 4]) == (false, false)
+#guard bothScoped (.block #["b"] #[.vlaBound "b" i0, .vlaAlloc "a" (rd "b" ulQ) 4, .vlaFree #["a"]]) == (true, true)
+#guard bothScoped (.block #[] #[.vlaBound "b" i0]) == (false, false)
+#guard bothScoped (.block #["b"] #[.vlaBound "b" i0]) == (true, true)
 
 -- The holdback changes only the identifier of a type's refusal: a type
 -- the VLA recognisers admit is `slice.vla` (`typeReject`), in `checkTy`
@@ -4242,7 +4250,8 @@ private def afterAlloc : Array Stmt → Array Stmt := fun ss =>
     | _ => acc.push s) #[]
 #guard (elab? "int f(int n) { int a[n]; return 0; }").map (fun p => (vmOk p, vmOk (mapTop afterAlloc p))) ==
   some ((true, true), (false, false))
-#guard hasNode "int f(int n) { int (*p)[n] = 0; return p == 0; }" "conv" &&
+#guard (elab? "int f(int n) { int (*p)[n] = 0; return p == 0; }").any (fun p =>
+    (toString (repr p.functions)).contains "Stmt.vmDecl \"p\"") &&
   vlaTyped? "int f(int n) { int (*p)[n] = 0; return p == 0; }" == some (false, true, true, true)
 
 -- Typed negatives, each beside its accepted control: a declarator's
@@ -4273,11 +4282,6 @@ private def sigRow (k : Nat) : Program → Program := fun p =>
 private def exitA (j : Stmt) : Array Stmt := #[.vlaAlloc "a" (ulc 4) 4, .vlaExit #["a"] j, .vlaFree #["a"]]
 #guard vmOk (vmFn #[{ lv "a" vlaN with align := 4 }] #[] (exitA (.ret (some i0)))) == (true, true)
 #guard vmOk (vmFn #[{ lv "a" vlaN with align := 4 }] #[] (exitA (.expr i0))) == (false, false)
-
-/-- Both scope walkers, `Scoped.check` and `Typed.stmtScoped` with `vla`,
-of `int f(void) { s }`. -/
-private def bothScoped (s : Stmt) : Bool × Bool :=
-  (scopedBody s, VerifiedCC.Frontend.Typed.stmtScoped [] s true)
 
 /-- `e` reading `x` after `x`'s block has ended, and inside it. -/
 private def outIn (e : Expr) : (Bool × Bool) × (Bool × Bool) :=
@@ -4311,3 +4315,99 @@ private def outInS (s : Array Stmt) : (Bool × Bool) × (Bool × Bool) :=
   ((false, false), (true, true))
 #guard bothScoped (.block #[] #[.vlaExit #["a"] (.ret (some i0))]) == (false, false)
 #guard bothScoped (.block #[] #[.vlaAlloc "a" i0 4, .vlaExit #["a"] (.ret (some i0)), .vlaFree #["a"]]) == (true, true)
+
+/-! #### Round 2 of the review (#1100) -/
+
+-- The holdback covers a fixed array of VM pointers (C17 6.7.6p3), at any
+-- depth: the local `int (*p[1])[n]` and the lifted global of `static int
+-- (*p[2])[n][n]` (`[*][*]` rows) are `slice.vla`, each on its own
+-- refusal; a fixed array of pointers to incomplete rows is not
+-- (`int (*[2])[]`, `slice.type`: only a marker makes it a lifted view).
+#guard [false, true].all fun fl =>
+  idsWith? fl "int f(int n) { int (*p[1])[n]; return 0; }" "'p' in 'f'" == some ["slice.vla"] &&
+  idsWith? fl "int f(int n) { static int (*p[2])[n][n]; return 0; }" "the global 'p'" == some ["slice.vla"]
+#guard QualType.vmHeld (arrOf (ptrTo vlaN) 2) && QualType.vmHeld (arrOf (arrOf (ptrTo vlaStar) 2) 3) &&
+  !QualType.vmHeld (arrOf (ptrTo (incomplete intQ)) 2) && !QualType.vmHeld (arrOf (ptrTo vlaN) 0) &&
+  !QualType.vmHeld (arrOf iptrQ 2)
+#guard [false, true].all fun fl => idsOf (checkObjTy (at_ "t.c") "x" (arrOf (ptrTo vlaN) 2) fl).rejections == ["slice.vla"] &&
+  idsOf (checkObjTy (at_ "t.c") "x" (arrOf aupQ 2) fl).rejections == ["slice.type"]
+-- An ordinary pointer is not held back.
+#guard !QualType.vmHeld (ptrTo intQ)
+
+-- The qualifiers at each branch of the projections: a fixed outer
+-- dimension of `vmElem?` and `vlaArr?`, the pointer and the incomplete
+-- array of `liftedSlice?`, and `liftedObject?`'s fixed array; each
+-- `volatile` or aligned, beside its unqualified control.
+#guard [volQ, alQ].all fun q =>
+  QualType.vmSlice? (ptrTo (arrOf vlaN 2 q)) == none &&
+  QualType.vlaObject? (arrOf vlaN 2 q) == none &&
+  QualType.liftedSlice? (.mk (.pointer (incomplete intQ)) q none) == none &&
+  QualType.liftedSlice? (ptrTo (.mk (.array intQ .incomplete) q none)) == none &&
+  QualType.liftedObject? (arrOf aupQ 2 q) == none
+#guard QualType.vmSlice? (ptrTo (arrOf vlaN 2)) == some (.ptr (.arr (.vla (.int .int)) 2)) &&
+  QualType.vlaObject? (arrOf vlaN 2) == some (.arr (.vla (.int .int)) 2) &&
+  QualType.liftedSlice? aupQ == some (.ptr (.vla (.int .int))) &&
+  QualType.liftedObject? (arrOf aupQ 2) == some (.ptr (.vla (.int .int)), 2)
+
+-- The marker's backing global (`vmBacks`): its type is the marker's,
+-- constructor by constructor, the variable dimensions erased, and it is
+-- a definition. From `static int (*p)[n];` (the global `int (*)[]`):
+-- a scalar marker against a one-element array, the reverse, a `const`
+-- element in the backing type only, and a declaration with no
+-- initialiser are each refused, in both float modes; the original, and
+-- the `Row *`, `[*][*]` and `int (*p[2])[n]` forms, are accepted.
+private def ptrStatic : String := "int f(int n) { static int (*p)[n]; return 0; }"
+private def mapMarker (h : QualType → QualType) : Array Stmt → Array Stmt :=
+  Array.map fun
+    | .vmStatic g t => .vmStatic g (h t)
+    | s => s
+private def mapGlobal (h : GlobalVar → GlobalVar) (p : Program) : Program :=
+  { p with globals := p.globals.map h }
+private def cIntQ : QualType := .mk (.int .int) { const := true } none
+#guard (elab? ptrStatic).map (fun p => (p.globals.map (·.type), vmOk p)) == some (#[aupQ], true, true)
+#guard (elab? ptrStatic).map (fun p => vmOk (mapGlobal (fun v => { v with type := arrOf v.type 1 }) p)) ==
+  some (false, false)
+#guard (elab? ptrStatic).map (fun p => vmOk (mapTop (mapMarker (arrOf · 1)) p)) == some (false, false)
+#guard (elab? ptrStatic).map (fun p => vmOk (mapTop (mapMarker (arrOf · 1))
+  (mapGlobal (fun v => { v with type := arrOf v.type 1 }) p))) == some (true, true)
+#guard (elab? ptrStatic).map (fun p => vmOk (mapGlobal ({ · with type := ptrTo (incomplete cIntQ) }) p)) ==
+  some (false, false)
+#guard (elab? ptrStatic).map (fun p => vmOk (mapGlobal ({ · with status := .declaration, init := none }) p)) ==
+  some (false, false)
+#guard [rowStatic, "int f(int n) { static int (*p)[n][n]; return 0; }",
+  "int f(int n) { static int (*p[2])[n]; return 0; }"].all fun src =>
+  (elab? src).map (fun p => (hasMarker p, vmOk p)) == some (true, true, true)
+-- The marker's symbol selects the global: retargeted to `f`, with the
+-- backing global kept, it is refused.
+#guard (elab? rowStatic).map (fun p => vmOk (mapTop (setMarker (some "f") none) p)) == some (false, false)
+-- A marker declares a variably modified object: an ordinary pointer
+-- marker with a matching ordinary backing global is refused, and so is a
+-- `vmDecl` of an ordinary local; a VM pointer's is accepted.
+#guard (elab? rowStatic).map (fun p =>
+  vmOk (mapGlobal ({ · with type := iptrQ }) (mapTop (setMarker none (some iptrQ)) p))) == some (false, false)
+#guard vmOk (vmFn #[lv "x"] #["x"] #[.vmDecl "x"]) == (false, false)
+#guard vmOk (vmFn #[lv "p" (ptrTo vlaN)] #["p"] #[.vmDecl "p"]) == (true, true)
+
+-- Each `size_t` and promotion check, refusing the one type changed in an
+-- accepted control: the binder of `vlaBound` and of `vlaBoundExpr`
+-- (`int`, not `size_t`), `vlaBoundExpr`'s bound (`char`, unpromoted),
+-- `vlaSizeof`'s size and its type, an allocation's size, and the strides
+-- of `vmPtrDiff`, `vmPtrCompoundAssign` and `vmPtrIncDec` (`int`).
+private def vpq : QualType := ptrTo vlaN
+private def pL : Expr := .mk (.var (.local "p")) vpq .lvalue (at_ "t.c")
+private def withP' (e : Expr) : Program := vmFn #[lv "p" vpq] #["p"] #[.expr e]
+#guard vmOk (vmFn #[lv "b" ulQ] #["b"] #[.vlaBound "b" i0]) == (true, true)
+#guard vmOk (vmFn #[lv "b" intQ] #["b"] #[.vlaBound "b" i0]) == (false, false)
+#guard vmOk (vmFn #[lv "b" ulQ] #["b"] #[.expr (ex (.vlaBoundExpr "b" i0 i0) intQ)]) == (true, true)
+#guard vmOk (vmFn #[lv "b" intQ] #["b"] #[.expr (ex (.vlaBoundExpr "b" i0 i0) intQ)]) == (false, false)
+#guard vmOk (vmFn #[lv "b" ulQ] #["b"] #[.expr (ex (.vlaBoundExpr "b" c0 i0) intQ)]) == (false, false)
+#guard vmOk (vmFn #[] #[] #[.expr (ex (.vlaSizeof intQ (ulc 4)) ulQ)]) == (true, true)
+#guard vmOk (vmFn #[] #[] #[.expr (ex (.vlaSizeof intQ i0) ulQ)]) == (false, false)
+#guard vmOk (vmFn #[] #[] #[.expr (ex (.vlaSizeof intQ (ulc 4)) intQ)]) == (false, false)
+#guard vmOk (vmFn #[{ lv "a" vlaN with align := 4 }] #[] #[.vlaAlloc "a" i0 4, .vlaFree #["a"]]) == (false, false)
+#guard vmOk (withP' (ex (.vmPtrDiff (rd "p" vpq) (rd "p" vpq) (ulc 4)) longQ)) == (true, true)
+#guard vmOk (withP' (ex (.vmPtrDiff (rd "p" vpq) (rd "p" vpq) i0) longQ)) == (false, false)
+#guard vmOk (withP' (ex (.vmPtrCompoundAssign pL i0 (ulc 4) false) vpq)) == (true, true)
+#guard vmOk (withP' (ex (.vmPtrCompoundAssign pL i0 i0 false) vpq)) == (false, false)
+#guard vmOk (withP' (ex (.vmPtrIncDec false true pL (ulc 4)) vpq)) == (true, true)
+#guard vmOk (withP' (ex (.vmPtrIncDec false true pL i0) vpq)) == (false, false)

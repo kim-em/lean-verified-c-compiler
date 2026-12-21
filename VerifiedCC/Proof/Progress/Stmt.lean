@@ -148,6 +148,17 @@ theorem scSL_mem {X : Typed.Ctx} {ret : QualType} :
     · exact h.1
     · exact scSL_mem ht.2 h.2 x hx
 
+/-- The general form of `scSL_mem`: a statement of a list is scoped in
+the scope the list accumulates over the statements before it (each
+one's variable length arrays, `Typed.vlaAllocs`). -/
+theorem scSL_mem_prefix : ∀ {B : List String} {l₁ : List Stmt} {s : Stmt} {l₂ : List Stmt},
+    scSL B (l₁ ++ s :: l₂) = true → scS (l₁.foldl (fun B s => Typed.vlaAllocs s ++ B) B) s = true
+  | _, [], _, _, h => by
+    simp only [List.nil_append, scSL, Bool.and_eq_true] at h; exact h.1
+  | B, x :: l₁, s, l₂, h => by
+    simp only [List.cons_append, scSL, Bool.and_eq_true] at h
+    exact scSL_mem_prefix (B := Typed.vlaAllocs x ++ B) (l₁ := l₁) (s := s) (l₂ := l₂) h.2
+
 theorem blockVarsList_mem : ∀ {ss : List Stmt} {s : Stmt}, s ∈ ss →
     ∃ l₁ l₂, Typed.blockVarsList ss = l₁ ++ Typed.blockVars s ++ l₂
   | [], _, hs => by cases hs

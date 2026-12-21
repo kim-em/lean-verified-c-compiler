@@ -1081,6 +1081,21 @@ theorem typed_loop_parts :
       (false, false, false, false) := by
   decide
 
+/-- `stmtOk` with `floats`, the arms `Typed.check` uses. -/
+def stmtOkF (s : Ast.Stmt) : Bool := Frontend.Typed.stmt ctxPv intTy s true
+
+theorem typed_loop_conds_flt :
+    (stmtOkF (.doWhile .null readP), stmtOkF (.doWhile .null voidP)) = (true, false) ∧
+    (stmtOkF (.for (some readP) (some voidP) .null .none), stmtOkF (.for (some voidP) none .null .none),
+      stmtOkF (.for none none .null .none)) = (true, false, true) := by
+  decide
+
+theorem typed_loop_parts_flt :
+    (stmtOkF (.doWhile (.expr (nullP voidP)) readP), stmtOkF (.doWhile .null (nullP voidP)),
+      stmtOkF (.for none (some (nullP voidP)) .null .none), stmtOkF (.for none none (.expr (nullP voidP)) .none)) =
+      (false, false, false, false) := by
+  decide
+
 theorem typed_jumps :
     (Frontend.Typed.jumps false false .break, Frontend.Typed.jumps false false .continue,
       Frontend.Typed.jumps false false (.block #[] #[.null, .break]),

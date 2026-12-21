@@ -743,6 +743,18 @@ modified: a run-time length at some depth. Not a variable length array
 (`isVlaObj`), whose allocation declares it. -/
 def isVmObj (q : QualType) : Bool := (vmObjView? q).any (·.1.hasVla)
 
+/-- The backing global's type `b` of a `vmStatic` marker's type `m`: the
+same type, constructor by constructor, array lengths, qualifiers and
+alignments included, except that where `m` has a variable dimension `b`
+has `[*]` or an incomplete one, the type the frontend erases the bound
+from (C17 6.7.6.2p2, p4, p6). Typedef spellings are not compared. -/
+def vmBacks : QualType → QualType → Bool
+  | .mk (.array e (.variable _)) q _, .mk (.array e' .unspecified) q' _
+  | .mk (.array e (.variable _)) q _, .mk (.array e' .incomplete) q' _ => q == q' && vmBacks e e'
+  | .mk (.array e n) q _, .mk (.array e' n') q' _ => n == n' && q == q' && vmBacks e e'
+  | .mk (.pointer t) q _, .mk (.pointer t') q' _ => q == q' && vmBacks t t'
+  | .mk t q _, .mk t' q' _ => t == t' && q == q'
+
 /-- A jump statement (C17 6.8.6): what a `vlaExit` wraps. -/
 def isJump : Stmt → Bool
   | .goto _ | .break | .continue | .ret _ => true
@@ -806,8 +818,8 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → (vla
   -- `continue` or `return` (`isJump`); and the markers of a variably
   -- modified declaration that is not of a variable length array
   -- (`isVmObj`): an object of the function, and a global of no linkage,
-  -- lifted from the block, whose erased type
-  -- (`Slice.QualType.liftedObject?`) is the marker's view (`vmObjView?`).
+  -- lifted from the block and defined, whose type is the marker's with
+  -- its variable dimensions erased (`vmBacks`).
   | .vlaBound b sz, fl, true => (X.varTy b).any (qIsSizeT X.T) && expr X sz fl true && qIsPromoted sz.ty
   | .vlaAlloc a sz al, fl, true => (X.vars.find? (·.name == a)).any (fun v =>
       (Slice.QualType.vlaObject? v.type).isSome && v.align == al) && expr X sz fl true && qIsSizeT X.T sz.ty
@@ -815,7 +827,7 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → (vla
   | .vlaExit xs j, fl, true => xs.toList.all (isVlaObj X) && isJump j && stmt X ret j fl true
   | .vmDecl x, _, true => (X.varTy x).any isVmObj
   | .vmStatic g ty, _, true => isVmObj ty && (X.P.globals.toList.find? (·.symbol == g)).any fun v =>
-      v.linkage == .none && Slice.QualType.liftedObject? v.type == vmObjView? ty
+      v.linkage == .none && v.status != .declaration && vmBacks ty v.type
   | .vlaBound .., _, _ | .vlaAlloc .., _, _ | .vlaFree _, _, _ | .vlaExit .., _, _ | .vmDecl _, _, _
   | .vmStatic .., _, _ | .asm .., _, _ | .pragma _, _, _ | .computedGoto _, _, _ => false
 
