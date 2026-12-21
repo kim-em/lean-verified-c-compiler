@@ -9,7 +9,7 @@ import TrackerTheorems.Logic.Putchar
 # Writing with `putchar`
 
 A write of `s` is the calls of `putchar` for the characters of `s`,
-each answered as the contract allows (`Common.Writes`: the character
+each answered as the contract allows (`Writes`: the character
 written, or `EOF`), so an attempt, not a guarantee that each character
 went out. Writes compose (`Writes.append`), a call answered as the
 contract allows is a write of its character (`Writes.single`), and
@@ -22,6 +22,24 @@ progress (`WritesPre.prepend`).
 namespace TrackerTheorems.Common
 
 open VerifiedCC VerifiedCC.C VerifiedCC.Logic
+
+/-- The `int` argument of `putchar` for the character `ch` (an ASCII
+character: the programs pass digits, spaces and newlines). -/
+def charArg (ch : Char) : BitVec 32 := BitVec.ofNat 32 ch.toNat
+
+/-- **The events of the calls `putchar(c)` for each character of `s`**,
+in order, each answered as `putchar`'s contract allows (it wrote the
+byte and returned it, or returned `EOF`, having written it or not): the
+calls attempt `s`. The byte a call writes is its argument converted to
+`unsigned char` (C17 7.21.7.3p2), so the character itself for one below
+256. A proof device of the programs' derivations: the statements' full
+description is `Common.Outcome`, whose segment (`Common.Seg`) a write
+gives (`Writes.seg`). -/
+inductive Writes : List Char → List Event → Prop
+  | nil : Writes [] []
+  | cons {ch s r ops evs sp} :
+      (∀ sv, Libc.putchar.allowed .c17 [] [.mk 32 (charArg ch)] [] sv (.extRet (some (.mk 32 r)) ops)) → Writes s evs →
+      Writes (ch :: s) (.extCall "putchar" [.mk 32 (charArg ch)] sp :: .extRet (some (.mk 32 r)) ops :: evs)
 
 theorem Writes.append {cs₁ cs₂ : List Char} {e₁ e₂ : List Event} (h₁ : Writes cs₁ e₁) (h₂ : Writes cs₂ e₂) :
     Writes (cs₁ ++ cs₂) (e₁ ++ e₂) := by
