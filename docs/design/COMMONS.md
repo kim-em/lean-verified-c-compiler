@@ -974,6 +974,12 @@ behaviour:
      units and `linkWith`, which PR 1 provides, and refusing whenever it
      cannot. It does not use PR 3's `LinkedFrom`;
    * the dynamic-binding refusals of section 9.
+   * a test pinning, against real GNU ld output, that a common beats a
+     weak definition: our `.comm x,4,4` with a foreign
+     `__attribute__((weak)) int x = 7;`, linked in both orders, gives
+     the common allocation (`x` reads 0), and the check's resolution
+     agrees. The C-SEMANTICS row (section 10) rests on this, not on the
+     gABI reading alone.
 
    The reader and the evidence parsing can be developed beside PR 1. The
    checker integration and its end-to-end fixtures (GCC `-fcommon`
