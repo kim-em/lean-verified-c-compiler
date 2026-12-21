@@ -194,6 +194,10 @@ structure InvAt (fl : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Pr
   the activations' locals have no volatile bit (`StateLocals`,
   `DesigMem.lean`). -/
   locals : StateLocals s
+  /-- D2: the full expression being evaluated and the suspended ones of
+  the call stack keep their named operands at their roots' blocks
+  (`StateDesig`, `Desig.lean`; kept by `stateDesig_step`). -/
+  desig : StateDesig (srcL ps) s
 
 /-- `InvAt` without the floats slice. -/
 abbrev Inv := InvAt false

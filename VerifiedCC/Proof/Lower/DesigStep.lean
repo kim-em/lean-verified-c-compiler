@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Rel
+import VerifiedCC.Proof.Lower.DesigState
 
 /-!
 # The designation invariant's memory facts along every C step

@@ -184,6 +184,23 @@ where
   | [] => True
   | k :: ks => DesigOK L a k ∧ DesigOKs L a ks
 
+/-- D2 of a call-stack frame: its suspended full expression, in its
+activation. -/
+def FrameDesig (L : C.Linked) : C.Frame → Prop
+  | .internal e _ _ a | .pending _ _ _ _ e _ _ a => DesigOK L a e
+  | .asm .. => True
+
+/-- **D2 of a state**: its full expression being evaluated, and the
+suspended ones of its call stack (`InvAt.desig`). The enclosing
+expression a statement expression's continuation holds is not tracked:
+it is filled only with `void` (`Step.stmtExprVoid`, the slice's
+`SEHole`), which is at every root. -/
+def StateDesig (L : C.Linked) : C.State → Prop
+  | .stmt _ _ _ stk _ | .ret _ _ _ stk _ | .wait stk _ => ∀ f ∈ stk, FrameDesig L f
+  | .expr e _ _ a stk _ => DesigOK L a e ∧ ∀ f ∈ stk, FrameDesig L f
+  | .emit _ s => StateDesig L s
+  | _ => True
+
 /-! ### The symbols' blocks -/
 
 /-- **Each symbol's block keeps the declared type the startup memory gave

@@ -552,6 +552,8 @@ import VerifiedCC.Proof.Lower.Admit
 import VerifiedCC.Proof.Lower.Desig
 import VerifiedCC.Proof.Lower.DesigRoot
 import VerifiedCC.Proof.Lower.DesigMem
+import VerifiedCC.Proof.Lower.DesigRed
+import VerifiedCC.Proof.Lower.DesigState
 import VerifiedCC.Proof.Lower.DesigStep
 import VerifiedCC.Proof.Emit.CallVolTests
 import VerifiedCC.Proof.Alloc.Lookup
