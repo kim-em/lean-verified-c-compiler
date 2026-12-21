@@ -370,6 +370,18 @@ if python3 -I "$src/commons-patch.py" r26 r26n x type 0 && cp r26.map r26n.map; 
   ck "26. its final row patched to STT_NOTYPE: refused (commonRow)" 1 "common x" $(ev r26n --unit=$A)
 else fail "26. the STT_NOTYPE patch of r26"; fi
 
+# --- 27. The dynamic refusals before map and replay intake (section 6):
+#     a -shared link whose map names a missing object, and a COPY link
+#     whose unit's replay cannot be assembled, each still report the
+#     dynamic refusal, not commonInputUnknown or commonUnitInput.
+sed 's#\ba\.o\b#missing27.o#g' r11s.map > r27s.map
+grep -q 'missing27\.o' r27s.map && pass "27. the -shared link's map names a missing object" || fail "27. r27s.map does not name missing27.o"
+ck "27. a -shared link, its map naming a missing object: commonShared" 1 "shared object (lib) check with our common" \
+  --image=r11s.so --map=r27s.map --start= --env-ret=x --unit=$A
+printf '\tnot an instruction\n' > bad27.s
+cp r11-no-pie r27c && cp r11-no-pie.map r27c.map
+ck "27. a COPY link whose replay cannot be assembled: commonCopy" 1 "R_X86_64_COPY" $(ev r27c --unit=amh+main=x+common=x/4/4@bad27.s)
+
 # --- Another link's genuine map: the allocation's address differs.
 lnk r26 start.o mainx.o a.o c16.o
 lnk r26o -Tbss=0x700000 start.o mainx.o a.o c16.o

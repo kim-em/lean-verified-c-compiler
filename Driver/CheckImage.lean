@@ -330,6 +330,9 @@ image's bytes `b`, the text of the link's map (`mapText`; `none`: no
 `--link-map`) and the directory the link ran in (`linkDir`). In order:
 a registered unit (`commonRegistered`, one per such unit: it has no
 source; this precedes the map's absence); no map (`commonNoMap`); the
+image's parse and its dynamic refusals (`ImageCommons.dynProblems`:
+`commonShared`, `commonDynamic`, `commonCopy`, before any map row or
+replay is read); the
 witness (`CommonEvidence.collectWitness`; a map line it cannot read is
 `commonMapUnreadable`, an input it cannot read or identify
 `commonInputUnknown`); then each unit's replayed object
@@ -345,6 +348,11 @@ def commonInputs (units : List (CompiledUnit × ReplaySrc)) (b : ByteArray) (map
   let f ← match VerifiedCC.Target.Elf.parse b with
     | .ok f => pure f
     | .error e => return .error [.elf e]
+  -- The parsed image's dynamic refusals (section 6), before the map and
+  -- the replays are read: a map or replay error does not mask them.
+  let dyn := VerifiedCC.Target.ImageCommons.dynProblems f
+    (VerifiedCC.Target.ImageCommons.ourCommonNames (units.map (·.1)))
+  unless dyn.isEmpty do return .error dyn
   let w ← match ← Driver.CommonEvidence.collectWitness text linkDir f with
     | .ok w => pure w
     | .error (.map m) => return .error [.commonMapUnreadable m]
