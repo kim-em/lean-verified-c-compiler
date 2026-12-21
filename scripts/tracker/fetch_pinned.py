@@ -122,6 +122,15 @@ def expected_key(name):
     return comp, f"-O{lvl}", bool(size)
 
 
+def utf8(v, n):
+    """ValueError unless decoded JSON V (file N) is text the page can be
+    written in: no lone surrogate (an escape such as "\\ud800")."""
+    try:
+        json.dumps(v, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError as e:
+        raise ValueError(f"{n}: text that is not UTF-8 ({e.reason})")
+
+
 def _finite(v):
     """A finite number a float holds: an int or a finite float, of
     magnitude under 10^12 (compared exactly, so a huge int does not
@@ -187,6 +196,7 @@ def check_artifact(files, run_url=None):
     of its set (see the module's docstring) by workflow run RUN_URL (when
     given); else ValueError."""
     prov = json.loads(files["pinned.json"])
+    utf8(prov, "pinned.json")
     if not isinstance(prov, dict) or prov.get("schema") != PINNED_SCHEMA:
         raise ValueError(f"pinned.json is not {PINNED_SCHEMA}")
     st = prov.get("set")
@@ -216,6 +226,7 @@ def check_artifact(files, run_url=None):
         raise ValueError(f"results files {names} are not the set's")
     for n in names:
         b = json.loads(files[n])
+        utf8(b, n)
         if not isinstance(b, dict) or b.get("schema") != generate.BENCH_SCHEMA:
             raise ValueError(f"{n} is not a {generate.BENCH_SCHEMA} file")
         if not (isinstance(b.get("protocol"), dict) and isinstance(b.get("host"), dict)
@@ -271,7 +282,10 @@ def candidates(repo, get, per_page=30, pages=4, log=lambda m: None):
     for page in range(1, pages + 1):
         q = urllib.parse.urlencode({"branch": "main", "per_page": str(per_page), "page": str(page)})
         try:
-            got = get(f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs?{q}").get("workflow_runs") or []
+            resp = get(f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs?{q}")
+            got = resp.get("workflow_runs") if isinstance(resp, dict) else None
+            if not isinstance(got, list):
+                raise ValueError("a runs page without a list of runs")
         except TRANSPORT as e:
             if page == 1:
                 raise
@@ -326,7 +340,16 @@ def fetch(repo, out, get=http_get, log=lambda m: print(m, file=sys.stderr)):
     """Writes the chosen runs' files under OUT; returns the results files'
     paths, the full set's first."""
     chosen = []
-    if os.path.islink(out.rstrip(os.sep) or out):
+    # The directory OUT names, not one it leads to: trailing separators and
+    # "." components removed (not "..", which names another directory).
+    last = out
+    while True:
+        t = last.rstrip(os.sep)
+        t = t[:-2] if t.endswith(os.sep + ".") else t
+        if t == last or not t:
+            break
+        last = t
+    if os.path.islink(last or out):
         raise ValueError(f"{out} is a symlink")
     for rid, aid in candidates(repo, get, log=log):
         try:

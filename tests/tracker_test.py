@@ -2692,7 +2692,7 @@ try:
           and all(len(v) == 5 for v in rows2.values())
           # (runtime ratios from the committed files are marked †: they
           # predate the record of GCC's search-path variables removed)
-          and rows2["gcc runtime"][1] == "1.00×†" and rows2["gcc size"][1] == "1.00×"
+          and rows2["gcc runtime"][1] == "1.00×†" and rows2["gcc size"][1] == "1.00×†"
           and rows2["gcc size"][0] == "" and rows2["gcc size"][4] != "")
     for d_ in (outdir, out2):
         for page in sorted(glob.glob(os.path.join(d_, "**", "*.html"), recursive=True)):
@@ -2950,6 +2950,19 @@ try:
                 json.dump(d_, g_)
             paths_.append(q_)
         return gen.load_bench(paths_)
+    with open(benchfiles[0]) as g_:
+        sur_ = json.load(g_)
+    sur_["host"]["os"] = "Linux \ud800"
+    sur_p_ = os.path.join(work, "surrogate-" + os.path.basename(benchfiles[0]))
+    with open(sur_p_, "w") as g_:
+        json.dump(sur_, g_)
+    try:
+        gen.load_bench([sur_p_])
+        sur_ok_ = False
+    except gen.DataError as e_:
+        sur_ok_ = "not UTF-8" in str(e_)
+    check("generate: a results file with text that is not UTF-8 (a lone surrogate) is a data error, not a crash "
+          "while the page is written", sur_ok_)
     rt_md5_ = lambda r_, b_: rt_section_(gen.program_html(r_["programs"][7], r_, b_, ubs, {}, gen.REPO_URL),
                                          "bench-measured")
     rt_same_ = rt_md5_(rt_res_, rt_bench_with_manifest_(rt_res_["inputs"]["manifest_sha256"]))
@@ -5496,6 +5509,31 @@ try:
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], protocol=dict(unset_env=5),
                                  cc_version="clang version 18.1.8", cflags=["--no-default-config", "-O2"],
                                  ldflags=[])) is None)
+    # The Lua startup rule follows the workload's recipe, not a file's label.
+    nosuite_ = json.loads(json.dumps(g1))
+    for w_ in nosuite_["workloads"].values():
+        w_.pop("suite", None)
+    bb = bset_of(dict(nosuite_, cc="lean-cc", cc_version="lean-cc 0.1.0"))
+    check("pair_problem: a Lua workload needs Lua's startup variables recorded removed whatever the file's suite label",
+          gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
+          == "Lua's startup code (LUA_INIT) not recorded as removed")
+    # Malformed noise evidence of another workload, and a spread no float
+    # holds: an explicit reason, not a crash.
+    badrt_ = json.loads(json.dumps(g1))
+    badrt_["workloads"]["hanoi"]["runtime"] = [1]
+    hugesp_ = json.loads(json.dumps(g1))
+    hugesp_["workloads"]["hanoi"]["runtime"]["rel_spread"] = 10**400
+    for t_, f_ in (("runtime [1]", badrt_), ("spread 10**400", hugesp_)):
+        bb = bset_of(dict(f_, cc="lean-cc", cc_version="lean-cc 0.1.0"))
+        rg_ = gen.ratio_grade(bb, lean_key, base_key, "fib", True)
+        check(f"ratio_grade: another workload's malformed noise evidence ({t_}) is a reason, not a crash",
+              "lean-cc -O1: no spread recorded for hanoi" in rg_)
+    # Sizes: the search-path record counts; host load and noise do not.
+    bb = bset_of(variant(host=dict(loadavg_start=[3.0, 3.0, 3.0])))
+    rg_size_ = gen.ratio_grade(bb, lean_key, base_key, "fib", False)
+    check("ratio_grade: a size ratio is marked for the search-path record alone (not host load or noise)",
+          rg_size_ == ["lean-cc -O1: compiler search-path environment not recorded as removed",
+                       "gcc -O1: compiler search-path environment not recorded as removed"])
     bb = bset_of(variant(protocol={k: v for k, v in g1["protocol"].items() if k != "inputs"}))
     check("pair_problem: a file without input fingerprints says so",
           gen.pair_problem(bb, lean_key, base_key, "coremark", True) == "inputs not recorded")
@@ -7348,6 +7386,9 @@ fp_bad_ = {
     "a Clang of another major": dict(fp_good_, **{"clang-O1.json": fp_top_(
         "clang-O1", cc_version="clang version 19.1.7")}),
     "another metric": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", metric="cpu time")}),
+    "text that is not UTF-8 (a lone surrogate)": dict(fp_good_, **{"gcc-O1.json": fp_top_(
+        "gcc-O1", host=dict(json.loads(fp_res_("gcc-O1", "g"))["host"], os="Linux \ud800"))}),
+    "pinned.json with text that is not UTF-8": fp_files_("index", "g", lean_cc_run="\ud800"),
     "another statistic": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", statistic="mean")}),
     "a median too large for a float": dict(fp_good_, **{"gcc-O1.json": fp_rt_("gcc-O1", median=10**400)}),
     "a sample too large for a float": dict(fp_good_, **{"gcc-O1.json": fp_rt_(
@@ -7492,6 +7533,10 @@ check("fetch_pinned: an output directory that is a symlink is refused",
       raises(lambda: fp.fetch("o/r", os.path.join(fp_work_, "out-link"),
                               get=fp_api_([fp_run_(11, "a")], {11: fp_ok_}, {11: fp_art_(11, 110)},
                                           {110: fp_zip_(fp_files_("full", "full"))}), log=fp_log_.append), ValueError)
+      and raises(lambda: fp.fetch("o/r", os.path.join(fp_work_, "out-link") + os.sep + ".",
+                                  get=fp_api_([fp_run_(11, "a")], {11: fp_ok_}, {11: fp_art_(11, 110)},
+                                              {110: fp_zip_(fp_files_("full", "full"))}), log=fp_log_.append),
+                 ValueError)
       and raises(lambda: fp.fetch("o/r", os.path.join(fp_work_, "out-link") + os.sep,
                                   get=fp_api_([fp_run_(11, "a")], {11: fp_ok_}, {11: fp_art_(11, 110)},
                                               {110: fp_zip_(fp_files_("full", "full"))}), log=fp_log_.append),
@@ -7515,6 +7560,26 @@ check("fetch_pinned: a runs page after the first that cannot be read keeps the r
       and any("page 2 could not be read" in l_ for l_ in fp_pglog_)
       and raises(lambda: list(fp.candidates("o/r", lambda p_, raw=False: (_ for _ in ()).throw(urllib.error.URLError("down")),
                                             log=fp_pglog_.append)), urllib.error.URLError))
+
+
+# Runs pages that are not a list of runs: the first is an error, a later
+# one keeps the runs already listed.
+def fp_badpage_(first_, later_):
+    def get_(path_, raw=False):
+        if "/actions/workflows/nightly.yml/runs?" in path_:
+            if re.search(r"[?&]page=1(&|$)", path_):
+                return first_ if first_ is not None else fp_pg_base_(path_, raw)
+            return later_
+        return fp_pg_base_(path_, raw)
+    return get_
+
+
+check("fetch_pinned: a runs page that is not a list of runs is an error on the first page, and keeps the runs "
+      "already listed on a later one",
+      all(raises(lambda b_=b_: list(fp.candidates("o/r", fp_badpage_(b_, None), log=fp_pglog_.append)), ValueError)
+          for b_ in ([], {"workflow_runs": 42}, "x"))
+      and all(list(fp.candidates("o/r", fp_badpage_(None, b_), per_page=1, log=fp_pglog_.append)) == [(11, 110)]
+              for b_ in ([], {"workflow_runs": 42})))
 # Runs 14 (of 18 December) and 13 (of 17 December), whose pinned job
 # re-ran on 19 December (RERUN_) or whose hosted job alone re-ran on 21
 # December (its artefact of 17 December).

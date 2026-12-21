@@ -153,8 +153,10 @@ def pick(repo, get, per_page=50, pages=4, log=lambda m: print(m, file=sys.stderr
         q = urllib.parse.urlencode({"branch": "main", "status": "success",
                                     "per_page": str(per_page), "page": str(page)})
         try:
-            got = retrying(get, f"/repos/{repo}/actions/workflows/{CI_WORKFLOW}/runs?{q}",
-                           sleep=sleep).get("workflow_runs") or []
+            resp = retrying(get, f"/repos/{repo}/actions/workflows/{CI_WORKFLOW}/runs?{q}", sleep=sleep)
+            got = resp.get("workflow_runs") if isinstance(resp, dict) else None
+            if not isinstance(got, list):
+                raise ValueError("a runs page without a list of runs")
         except API_ERRORS as e:
             if page == 1:
                 raise
@@ -163,16 +165,21 @@ def pick(repo, get, per_page=50, pages=4, log=lambda m: print(m, file=sys.stderr
         runs += got
         if len(got) < per_page:
             break
-    for r in sorted((r for r in runs if isinstance(r, dict)), key=lambda r: r.get("created_at") or "", reverse=True):
+    stamp_of = lambda r: r.get("created_at") if isinstance(r.get("created_at"), str) else ""
+    for r in sorted((r for r in runs if isinstance(r, dict)), key=stamp_of, reverse=True):
         sha, rid = r.get("head_sha"), r.get("id")
         if (r.get("head_branch") != "main" or r.get("event") not in PICK_EVENTS or r.get("conclusion") != "success"
                 or not isinstance(sha, str)
                 or not SHA.fullmatch(sha) or not isinstance(rid, int)
+                or not isinstance(r.get("repository", {}), dict)
                 or (r.get("repository") or {}).get("full_name", repo) != repo):
             continue
         try:
             arts = retrying(get, f"/repos/{repo}/actions/runs/{rid}/artifacts?per_page=100",
                             sleep=sleep).get("artifacts") or []
+            if not isinstance(arts, list):
+                raise ValueError("an artefacts list that is not a list")
+            arts = [a for a in arts if isinstance(a, dict)]
         except (API_ERRORS + (AttributeError,)) as e:
             log(f"pinned: CI run {rid}: skipped (its artefacts could not be read: {e})")
             continue

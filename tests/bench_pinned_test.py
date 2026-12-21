@@ -139,6 +139,39 @@ check("pinned pick: a later page that cannot be read keeps the pages already rea
       and raises_any(lambda: pinned.pick(REPO, page1_err, per_page=1, pages=3, sleep=lambda s: None)))
 
 
+
+def bad_pages(first, later, arts):
+    def get(path):
+        if "/actions/workflows/ci.yml/runs?" in path:
+            return first if re.search(r"[?&]page=1(&|$)", path) else later
+        m = re.search(r"/actions/runs/(\d+)/artifacts", path)
+        if m:
+            return {"artifacts": arts.get(int(m.group(1)), [])}
+        return {"status": "ahead"}
+    return get
+
+
+def raises_value(f):
+    try:
+        f()
+    except ValueError:
+        return True
+    return False
+
+
+# Entries no picker should trip on: a created_at that is not text, a
+# repository that is not an object, artefacts entries that are not objects.
+odd = [run_(97, A, 5), run_(96, B, "2026-12-20T09:00:00Z", repository="o/r"), run_(95, C, "2026-12-20T08:00:00Z")]
+check("pinned pick: a runs page that is not a list of runs is an error on the first page and ends the listing on a "
+      "later one; malformed runs and artefacts entries are passed over",
+      all(raises_value(lambda b=b: pinned.pick(REPO, bad_pages(b, None, {}), sleep=lambda s: None))
+          for b in ([], {"workflow_runs": 42}, "x"))
+      and all(pinned.pick(REPO, bad_pages({"workflow_runs": [run_(98, A, "x")]}, b, {98: art}), per_page=1, pages=3,
+                          log=lambda m: None, sleep=lambda s: None) == (A, 98) for b in ([], {"workflow_runs": 42}))
+      and pinned.pick(REPO, bad_pages({"workflow_runs": odd}, None, {97: art, 96: art, 95: [7, "x"] + art}),
+                      log=lambda m: None, sleep=lambda s: None) == (C, 95))
+
+
 def flaky(fail_paths, code=502, times=99):
     """fake_api's GET over runs 2 (B, newer) and 1 (A), where each path
     matching FAIL_PATHS fails with CODE its first TIMES times."""
@@ -461,6 +494,10 @@ qs_dir = raises_failure(lambda: run.check_repo_include_dirs(qs))
 os.rmdir(os.path.join(qs, "bench", "libs", "sub"))
 open(os.path.join(qs, "scripts", "tracker", "classics", "x.h"), "w").close()
 qs_cls = raises_failure(lambda: run.check_repo_include_dirs(qs))
+os.remove(os.path.join(qs, "scripts", "tracker", "classics", "x.h"))
+open(os.path.join(qs, "bench", "libs", "utf8.h.gch"), "w").close()
+qs_gch = raises_failure(lambda: run.check_repo_include_dirs(qs))
+os.remove(os.path.join(qs, "bench", "libs", "utf8.h.gch"))
 # Quoted includes: resolved beside the including file, each must be an
 # input the workload is compared on.
 def qi(text):
@@ -477,7 +514,7 @@ with open(os.path.join(qs, "bench", "libs", "bcon-aes.c"), "w") as f:
     f.write("")
 check("run.py: a header or directory beside a repository source that is not fingerprinted is refused (a quoted "
       "#include searches there first); other files there are not",
-      qs_ok and qs_ok2 and qs_hdr and qs_dir and qs_cls)
+      qs_ok and qs_ok2 and qs_hdr and qs_dir and qs_cls and qs_gch)
 out_ok = "kat: ok (3 checks)\npasses 3000 result 00ff buffer 0123abcd\n"
 # Each library workload's registered check (Bench.check with its own
 # spec), against an expected digest of OUT_OK.

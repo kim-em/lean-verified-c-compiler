@@ -376,8 +376,9 @@ recorded load averages break the protocol's idle rule (docs/BENCHMARKS.md,
 ratio it gives, on the index and on the program page, is marked †, as is
 every runtime ratio from a file with a noisy workload (a spread over 5%;
 a protocol-grade result has none, docs/BENCHMARKS.md, *Variance*), the
-noisy workloads named in the mark's title, and every runtime ratio from a
-file that does not record GCC's search-path variables removed
+noisy workloads named in the mark's title (a workload whose spread is not
+recorded is named too), and every runtime or size ratio from a file that
+does not record GCC's search-path variables removed
 (`protocol.unset_env`, docs/BENCHMARKS.md; the committed sample predates
 that record). These are the only conditions of the protocol the tracker
 checks (`bench/compare.py --targets` checks the rest); a file given to

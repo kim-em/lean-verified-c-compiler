@@ -351,6 +351,12 @@ def load_bench(paths):
     for path in paths:
         with open(path, encoding="utf-8") as f:
             b = json.load(f)
+        try:
+            # Text the page cannot be written in (a lone surrogate, from an
+            # escape): a defined error, not one when the page is written.
+            json.dumps(b, ensure_ascii=False).encode("utf-8")
+        except UnicodeEncodeError as e:
+            raise DataError(f"{path}: text that is not UTF-8 ({e.reason})")
         if not isinstance(b, dict) or b.get("schema") != BENCH_SCHEMA:
             raise DataError(f"{path}: not a {BENCH_SCHEMA} file")
         key = bench_key(b)
@@ -431,6 +437,12 @@ def repo_inputs():
     if _REPO_INPUTS is None:
         _REPO_INPUTS = list(bench_run().REPO_INPUTS)
     return _REPO_INPUTS
+
+
+def workload_suite(workload):
+    """WORKLOAD's suite in bench/run.py's table (the recipe's, not a results
+    file's label), or None."""
+    return next((w["suite"] for w in bench_run().WORKLOADS if w["name"] == workload), None)
 
 
 def workload_repo_inputs(workload):
@@ -527,7 +539,7 @@ def pair_problem(bench, new_key, base_key, workload, timed):
         return "different builds or arguments"
     if timed and (not isinstance(wa.get("args"), list) or wa.get("args") != wb.get("args")):
         return "different builds or arguments"
-    if timed and wa.get("suite") == "Lua" and not all(
+    if timed and workload_suite(workload) == "Lua" and not all(
             isinstance(x.get("protocol", {}).get("unset_env"), list)
             and set(bench_run().RUN_UNSET_ENV) <= {v for v in x["protocol"]["unset_env"] if isinstance(v, str)}
             for x in (a, b)):
@@ -574,20 +586,18 @@ PROGRAM_FILES_ID = "results-files"
 
 def ratio_grade(bench, new_key, base_key, workload, timed):
     """Why the ratio of WORKLOAD's measurements under NEW_KEY and BASE_KEY
-    is not protocol-grade: for a runtime, a file whose host was not quiet
-    (grade_problem), with a noisy runtime of any workload (a
-    protocol-grade result has none: docs/BENCHMARKS.md, Variance), or
-    that does not record GCC's search-path variables removed
-    (bench/run.py SEARCH_UNSET_ENV); [] if it is (a size does not depend
-    on the host's load)."""
-    if not timed:
-        return []
+    is not protocol-grade: a file that does not record GCC's search-path
+    variables removed (bench/run.py SEARCH_UNSET_ENV: they change the
+    headers and libraries a build reads); and, for a runtime, a file whose
+    host was not quiet (grade_problem) or with a noisy runtime of any
+    workload (a protocol-grade result has none: docs/BENCHMARKS.md,
+    Variance; a size does not depend on the host's load); [] if none."""
     out = []
     for k in (new_key, base_key):
-        f = bench_file(bench, k, "runtime", workload)
+        f = bench_file(bench, k, "runtime" if timed else "size", workload)
         if f is None:
             continue
-        g = grade_problem(f)
+        g = grade_problem(f) if timed else None
         if g:
             out.append(f"{' '.join(k)}: {g}")
         ue = (f.get("protocol") or {}).get("unset_env") if isinstance(f.get("protocol"), dict) else None
@@ -595,9 +605,17 @@ def ratio_grade(bench, new_key, base_key, workload, timed):
             # (a file of an older bench/run.py: its builds may have read
             # headers or libraries through CPATH and the like)
             out.append(f"{' '.join(k)}: compiler search-path environment not recorded as removed")
+        if not timed:
+            continue
         for wn in sorted(f.get("workloads") or {}, key=lambda n: (n != workload, n)):
-            sp = ((measured(f, wn) or {}).get("runtime") or {}).get("rel_spread")
-            if isinstance(sp, (int, float)) and not isinstance(sp, bool) and sp > NOISY_SPREAD:
+            m = measured(f, wn)
+            if m is None:
+                continue
+            rt = m.get("runtime")
+            sp = as_float(rt.get("rel_spread")) if isinstance(rt, dict) else None
+            if sp is None:
+                out.append(f"{' '.join(k)}: no spread recorded for {wn}")
+            elif sp > NOISY_SPREAD:
                 out.append(f"{' '.join(k)}: noisy {'' if wn == workload else wn + ' '}"
                            f"(spread {sp:.1%}, limit {NOISY_SPREAD:.0%})")
     return out
@@ -611,16 +629,22 @@ def grade_mark(reasons, anchor):
     return f'<sup title="not protocol-grade: {esc("; ".join(reasons))}"><a href="#{anchor}">†</a></sup>'
 
 
-def loadavg_text(x):
-    """A recorded load average, to two places; "?" for anything else (a
-    huge integer included, which a float cannot hold)."""
+def as_float(x):
+    """X as a finite float, if it is a number one holds (not a bool, NaN, an
+    infinity, or an integer too large: no overflow); else None."""
     if isinstance(x, bool) or not isinstance(x, (int, float)):
-        return "?"
+        return None
     try:
         v = float(x)
     except OverflowError:
-        return "?"
-    return f"{v:.2f}" if math.isfinite(v) else "?"
+        return None
+    return v if math.isfinite(v) else None
+
+
+def loadavg_text(x):
+    """A recorded load average, to two places; "?" for anything else."""
+    v = as_float(x)
+    return "?" if v is None else f"{v:.2f}"
 
 
 def grade_problem(b):
@@ -2490,8 +2514,8 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
                         offered = ((comp, lv), timed) in offered_pairs()
                         r = bench_ratio(bench, ("lean-cc", "-O1"), (comp, lv), wl, timed) if offered else None
                         txt = fmt_ratio(r) if offered else ""
-                        if timed and r is not None:
-                            txt = a_href(f"#{BENCH_ID}-{wl}", txt) + grade_mark(
+                        if r is not None:
+                            txt = (a_href(f"#{BENCH_ID}-{wl}", txt) if timed else txt) + grade_mark(
                                 ratio_grade(bench, ("lean-cc", "-O1"), (comp, lv), wl, timed), PROGRAM_FILES_ID)
                         cells.append(f'<td class="num">{txt}</td>')
                     out.append(f"<tr><td>{esc(label)}</td>{''.join(cells)}</tr>")
@@ -2507,8 +2531,9 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
                                     f"<code>{esc(b.get('_file'))}</code>{esc(state)}, {esc(provenance(b))}, "
                                     f"{origin_html(b, repo)}</li>")
         if prov:
-            out.append(f'<p class="small" id="{PROGRAM_FILES_ID}">Results files read (a runtime ratio from a file '
-                       "that is not protocol-grade, or of a noisy runtime, is marked †):</p>"
+            out.append(f'<p class="small" id="{PROGRAM_FILES_ID}">Results files read (a ratio from a file that does '
+                       "not record GCC's search-path variables removed is marked †, and a runtime ratio from a file "
+                       "whose host was not quiet or with a noisy runtime):</p>"
                        '<ul class="small">' + "".join(prov) + "</ul>")
         out.append(bench_measured_html(p, bench, results, ctx))
         if any(k[0] == "lean-cc" for k in bench):

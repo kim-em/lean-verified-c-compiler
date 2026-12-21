@@ -541,8 +541,9 @@ def check_repo_include_dirs(repo=None):
     """The repository directories a quoted #include can search hold only
     fingerprinted files (REPO_INPUTS): an explicit -I directory exactly its
     REPO_INPUTS, and the directory of a repository source (searched first
-    for "...", C17 6.10.2p3 as GCC and Clang implement it) no header (.h)
-    and no subdirectory that is not one. Else Failure."""
+    for "...", C17 6.10.2p3 as GCC and Clang implement it) no header (.h),
+    precompiled header (.gch, which GCC reads in place of its .h) or
+    subdirectory that is not one. Else Failure."""
     repo = repo or REPO
     for w in WORKLOADS:
         for root, d in w.get("incs", []):
@@ -556,7 +557,7 @@ def check_repo_include_dirs(repo=None):
     for d in sorted({os.path.dirname(p) for w in WORKLOADS for r, p in w["srcs"] if r == "repo"}):
         bad = sorted(e for e in os.listdir(os.path.join(repo, d))
                      if f"{d}/{e}" not in REPO_INPUTS
-                     and (e.endswith(".h") or os.path.isdir(os.path.join(repo, d, e))))
+                     and (e.endswith((".h", ".gch")) or os.path.isdir(os.path.join(repo, d, e))))
         if bad:
             raise Failure(f"source directory {d} holds headers or directories a quoted #include could read "
                           f"that are not fingerprinted (bench/run.py REPO_INPUTS): {bad}")
