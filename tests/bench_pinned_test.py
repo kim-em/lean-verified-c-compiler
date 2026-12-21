@@ -384,6 +384,7 @@ check("pinned measure: pinned.json names the set, its configurations, the commit
       rc == 0 and prov["set"] == "full" and prov["configs"] == pinned.FULL and prov["commit"] == A
       and prov["lean_cc_run"] == "7" and prov["lean_cc_sha256"] == pinned.sha256_file(exe) and prov["missing"] == []
       and prov["schema"] == "lvcc-bench-pinned/1" and prov["idle_wait"] == idle
+      and prov["workloads"] == [w["name"] for w in run.WORKLOADS]
       and seen_idle == [{"idle_wait": idle}])
 
 # --- The library workloads: each a driver of ours, fingerprinted, with an

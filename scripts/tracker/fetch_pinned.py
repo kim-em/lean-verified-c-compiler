@@ -33,6 +33,7 @@ import http.client
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import sys
@@ -121,37 +122,56 @@ def expected_key(name):
     return comp, f"-O{lvl}", bool(size)
 
 
-def _num(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+def _pos(v):
+    """A finite number above 0."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0
 
 
-def check_outcomes(n, b, size):
-    """ValueError unless results file N's (B's) workload entries and
-    failures are what generate.py reads: each entry a dict, with its
-    runtime (unless SIZE, sizes only) or sizes, of numbers."""
-    for wn, w in b["workloads"].items():
-        if not isinstance(w, dict):
-            raise ValueError(f"{n}: workload {wn!r} is not a record")
-        rt = w.get("runtime")
-        if not size and not (isinstance(rt, dict) and _num(rt.get("median"))
-                             and all(_num(rt[k]) for k in ("min", "max", "rel_spread") if k in rt)
-                             and isinstance(rt.get("samples", []), list)
-                             and all(_num(x) for x in rt.get("samples", []))):
-            raise ValueError(f"{n}: workload {wn!r} has no well-formed runtime")
-        sz = w.get("size")
-        if sz is not None and not (isinstance(sz, dict) and all(
-                isinstance(part, dict) and all(isinstance(x, int) and not isinstance(x, bool) for x in part.values())
-                for part in sz.values())):
-            raise ValueError(f"{n}: workload {wn!r} has malformed sizes")
-        if size and sz is None:
-            raise ValueError(f"{n}: workload {wn!r} has no sizes")
-    fails = b.get("failures", {})
-    if not b["workloads"] and not fails:
-        raise ValueError(f"{n} records no outcome")
+def _size(sz):
+    """Sizes as bench/run.py records them: the executable's (load_memsz
+    among them) and the objects', each a map of nonnegative integers."""
+    return (isinstance(sz, dict) and set(sz) == {"exe", "obj"}
+            and all(isinstance(p, dict) and p and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0
+                                                       for x in p.values()) for p in sz.values())
+            and _pos(sz["exe"].get("load_memsz")))
+
+
+def check_outcomes(n, b, size, comp, roster, reps):
+    """ValueError unless results file N's (B's) outcomes are those of the
+    nightly's run.sh: one per workload of ROSTER (pinned.json's), each a
+    result or (lean-cc's only) a recorded failure, and, unless SIZE (sizes
+    only), the compile-time experiment's; each result with its build's
+    arguments, its sizes, a passed output check and, unless SIZE, REPS
+    timed samples, finite and positive, with their median and spread."""
+    wl, fails = b["workloads"], b.get("failures", {})
     if not all(isinstance(v, str) for v in fails.values()):
         raise ValueError(f"{n}: its failures are malformed")
-    if set(b["workloads"]) & set(fails):
-        raise ValueError(f"{n}: {sorted(set(b['workloads']) & set(fails))} both measured and failed")
+    if set(wl) & set(fails):
+        raise ValueError(f"{n}: {sorted(set(wl) & set(fails))} both measured and failed")
+    if set(wl) | (set(fails) - {"compile-time"}) != set(roster):
+        raise ValueError(f"{n}: its outcomes are not one per workload of the run "
+                         f"(missing {sorted(set(roster) - set(wl) - set(fails))}, "
+                         f"extra {sorted((set(wl) | set(fails)) - set(roster) - {'compile-time'})})")
+    if comp != "lean-cc" and fails:
+        raise ValueError(f"{n}: a baseline with failures ({sorted(fails)})")
+    if not size and not (isinstance(b.get("compile_time"), dict) and b["compile_time"]) and "compile-time" not in fails:
+        raise ValueError(f"{n}: no outcome of the compile-time experiment")
+    for wn, w in wl.items():
+        if not (isinstance(w, dict) and isinstance(w.get("args"), list) and isinstance(w.get("build_id"), str)):
+            raise ValueError(f"{n}: workload {wn!r} is not a record of a build")
+        if w.get("check") != ("not run (--size-only)" if size else "ok"):
+            raise ValueError(f"{n}: workload {wn!r}'s output check is {w.get('check')!r}")
+        if not _size(w.get("size")):
+            raise ValueError(f"{n}: workload {wn!r} has no well-formed sizes")
+        if size:
+            continue
+        rt = w.get("runtime")
+        sp = rt.get("rel_spread") if isinstance(rt, dict) else None
+        if not (isinstance(rt, dict) and all(_pos(rt.get(k)) for k in ("median", "min", "max"))
+                and isinstance(sp, (int, float)) and not isinstance(sp, bool) and math.isfinite(sp) and sp >= 0
+                and isinstance(rt.get("samples"), list) and len(rt["samples"]) == reps
+                and all(_pos(x) for x in rt["samples"])):
+            raise ValueError(f"{n}: workload {wn!r} has no well-formed runtime of {reps} samples")
 
 
 def check_artifact(files, run_url=None):
@@ -176,6 +196,10 @@ def check_artifact(files, run_url=None):
     idle = prov.get("idle_wait")
     if not (isinstance(idle, dict) and isinstance(idle.get("reached"), bool)):
         raise ValueError("pinned.json records no idle-wait verdict")
+    roster = prov.get("workloads")
+    if not (isinstance(roster, list) and roster and all(isinstance(x, str) for x in roster)
+            and len(set(roster)) == len(roster)):
+        raise ValueError("pinned.json lists no workloads")
     names = sorted(n for n in files if n != "pinned.json")
     if names != sorted(c + ".json" for c in SETS[st]):
         raise ValueError(f"results files {names} are not the set's")
@@ -190,12 +214,22 @@ def check_artifact(files, run_url=None):
         comp, lvl, size = expected_key(n)
         if generate.bench_key(b) != (comp, lvl) or bool((b.get("protocol") or {}).get("size_only")) != size:
             raise ValueError(f"{n} is not a results file of {comp} {lvl}{' (sizes only)' if size else ''}")
-        want = dict(PINNED.NIGHTLY_PROTOCOL)
+        want = dict(PINNED.NIGHTLY_PROTOCOL, version=generate.bench_run().PROTOCOL_VERSION)
         got = {k: b["protocol"].get(k) for k in want}
         flags = [f for f in PINNED.config(n[:-len(".json")], "lean-cc")[1] if f != "--size-only"]
-        if got != want or b.get("cflags") != flags or b.get("ldflags") != []:
-            raise ValueError(f"{n} is not by the nightly recipe ({got}, cflags {b.get('cflags')!r}, "
-                             f"ldflags {b.get('ldflags')!r})")
+        cc = {"gcc": [PINNED.GCC], "clang": [PINNED.CLANG]}.get(comp)
+        argv = b.get("cc_argv")
+        if (got != want or b.get("cflags") != flags or b.get("ldflags") != []
+                or not (isinstance(argv, list) and len(argv) == 1 and isinstance(argv[0], str))
+                or (cc is not None and argv != cc) or b["host"].get("pinned_cpu") != PINNED.CPU):
+            raise ValueError(f"{n} is not by the nightly recipe ({got}, cc_argv {argv!r}, cflags {b.get('cflags')!r}, "
+                             f"ldflags {b.get('ldflags')!r}, CPU {b['host'].get('pinned_cpu')!r})")
+        inputs = b["protocol"].get("inputs")
+        hexes = lambda d: isinstance(d, dict) and d and all(isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v)
+                                                            for v in d.values())
+        if not (isinstance(inputs, dict) and isinstance(inputs.get("manifest_sha256"), str)
+                and re.fullmatch(r"[0-9a-f]{64}", inputs["manifest_sha256"]) and hexes(inputs.get("repo"))):
+            raise ValueError(f"{n} has no input fingerprints")
         src = b.get("source")
         if not isinstance(src, dict) or src.get("commit") != commit:
             raise ValueError(f"{n} was not measured at pinned.json's commit")
@@ -205,7 +239,7 @@ def check_artifact(files, run_url=None):
             raise ValueError(f"{n} is not dated")
         if b.get("pinned_idle_wait") != idle:
             raise ValueError(f"{n}'s idle-wait verdict is not pinned.json's")
-        check_outcomes(n, b, size)
+        check_outcomes(n, b, size, comp, roster, want["reps"])
     return prov
 
 
@@ -227,13 +261,17 @@ def candidates(repo, get, per_page=30, pages=4, log=lambda m: None):
         runs += got
         if len(got) < per_page:
             break
-    # Newest measurement first, by the artefact's upload. A run's artefact
-    # was uploaded before the run was last updated, so the runs are read in
-    # that order, and a run's artefact is yielded once no run not yet read
-    # can have a newer one.
+    # Newest measurement first, by the artefact's upload. A completed run's
+    # artefact was uploaded before the run was last updated, so the runs
+    # are read in that order (one still running first), and a run's
+    # artefact is yielded once no run not yet read can have a newer one.
     def updated(r):
+        # A run not completed when listed may upload after its updated_at:
+        # no bound (read before any yield).
+        if r.get("status") != "completed":
+            return "~"
         v = r.get("updated_at")
-        return v if isinstance(v, str) else ""
+        return v if isinstance(v, str) else "~"
 
     ready = []  # (upload time, run id, artefact id)
     for r in sorted(runs, key=updated, reverse=True):

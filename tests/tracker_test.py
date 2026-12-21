@@ -5453,6 +5453,13 @@ try:
           and gen.pair_problem(bb, lean_key, base_key, "lua-tables", True) is None
           and gen.pair_problem(bset_of(variant(protocol=lua_ue_)), lean_key, base_key, "lua-tables", False) is None
           and gen.pair_problem(bset_of(variant(protocol=lua_ue_)), lean_key, base_key, "coremark", True) is None)
+    check("pair_problem: a file whose flags add an include or library search path is not compared (the files "
+          "those select are not recorded)",
+          all(gen.pair_problem(bset_of(variant(cflags=["-O1", fl_])), lean_key, base_key, "coremark", True)
+              == "include or library search flags (the files they select are not recorded)"
+              for fl_ in ("-Ibench/libs", "-L/x", "-lfoo"))
+          and gen.pair_problem(bset_of(variant(ldflags=["-L/x"])), lean_key, base_key, "coremark", True)
+          == "include or library search flags (the files they select are not recorded)")
     bb = bset_of(variant(protocol={k: v for k, v in g1["protocol"].items() if k != "inputs"}))
     check("pair_problem: a file without input fingerprints says so",
           gen.pair_problem(bb, lean_key, base_key, "coremark", True) == "inputs not recorded")
@@ -7071,7 +7078,7 @@ def fp_api_(runs_, jobs_, arts_, blobs_):
 
 
 def fp_run_(i_, at_, **kw_):
-    return dict(dict(id=i_, head_branch="main", created_at=at_, updated_at=at_), **kw_)
+    return dict(dict(id=i_, head_branch="main", created_at=at_, updated_at=at_, status="completed"), **kw_)
 
 
 # A pinned job of any attempt's time.
@@ -7095,9 +7102,16 @@ def fp_res_(name_, tag_, commit_=FP_C_, like_=None):
 FP_IDLE_ = {"reached": True, "waited_s": 0.0, "max_wait_s": 1200, "loadavg": [0.5, 0.5, 0.5]}
 
 
+def fp_roster_():
+    """The committed results' workloads (those of the run that made them)."""
+    b_ = json.loads(fp_res_("gcc-O1", "r"))
+    return sorted(b_["workloads"])
+
+
 def fp_files_(set_, tag_, **prov_):
     f_ = {"pinned.json": json.dumps(dict(dict(schema="lvcc-bench-pinned/1", set=set_, configs=fp.SETS[set_],
-                                              missing=[], commit=FP_C_, run=FP_RUN_, idle_wait=FP_IDLE_), **prov_))}
+                                              missing=[], commit=FP_C_, run=FP_RUN_, idle_wait=FP_IDLE_,
+                                              workloads=fp_roster_()), **prov_))}
     f_.update({c_ + ".json": fp_res_(c_, tag_) for c_ in fp.SETS[set_]})
     return f_
 
@@ -7164,6 +7178,19 @@ def fp_top_(name_, **top_):
     return json.dumps(dict(json.loads(fp_res_(name_, "g")), **top_))
 
 
+def fp_rt_(name_, **rt_):
+    """Configuration NAME_'s valid results file with only these fields of
+    its first workload's runtime changed (None: removed)."""
+    b_ = json.loads(fp_res_(name_, "g"))
+    rt0_ = b_["workloads"][next(iter(b_["workloads"]))]["runtime"]
+    for k_, v_ in rt_.items():
+        if v_ is None:
+            rt0_.pop(k_, None)
+        else:
+            rt0_[k_] = v_
+    return json.dumps(b_)
+
+
 def fp_wl_(name_, **wl_):
     """Configuration NAME_'s valid results file with only these fields of
     its first workload's entry changed."""
@@ -7212,6 +7239,29 @@ fp_bad_ = {
     "a results file whose idle verdict is not pinned.json's": dict(fp_good_, **{"pinned.json": json.dumps(dict(
         json.loads(fp_good_["pinned.json"]), idle_wait=dict(FP_IDLE_, reached=False)))}),
     "pinned.json without its run": fp_files_("index", "g", run=None),
+    "pinned.json without its workloads": fp_files_("index", "g", workloads=None),
+    "a workload missing from one file": dict(fp_good_, **{"clang-O1.json": fp_top_("clang-O1", workloads={
+        k_: v_ for k_, v_ in json.loads(fp_res_("clang-O1", "g"))["workloads"].items() if k_ != "fib"})}),
+    "a workload more than the run's": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", workloads=dict(
+        json.loads(fp_res_("gcc-O1", "g"))["workloads"], extra=json.loads(fp_res_("gcc-O1", "g"))["workloads"]["fib"]))}),
+    "a baseline with a failure": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", workloads={
+        k_: v_ for k_, v_ in json.loads(fp_res_("gcc-O1", "g"))["workloads"].items() if k_ != "hanoi"},
+        failures={"hanoi": "run failed (1)"})}),
+    "a timed file without the compile-time outcome": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1",
+                                                                                              compile_time=None)}),
+    "an infinite median": dict(fp_good_, **{"gcc-O1.json": fp_rt_("gcc-O1", median=float("inf"))}),
+    "no spread": dict(fp_good_, **{"gcc-O1.json": fp_rt_("gcc-O1", rel_spread=None)}),
+    "four samples of five": dict(fp_good_, **{"gcc-O1.json": fp_rt_("gcc-O1", samples=[1.0] * 4)}),
+    "a timed file's sizes null": dict(fp_good_, **{"gcc-O1.json": fp_wl_("gcc-O1", size=None)}),
+    "a sizes file's sizes empty": dict(fp_good_, **{"gcc-Os-size.json": fp_wl_("gcc-Os-size", size={})}),
+    "an output check that was recorded, not checked": dict(fp_good_, **{"gcc-O1.json": fp_wl_("gcc-O1",
+                                                                                              check="recorded")}),
+    "a result without its arguments": dict(fp_good_, **{"gcc-O1.json": fp_wl_("gcc-O1", args=None)}),
+    "another protocol version": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", version=4)}),
+    "another GCC command": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", cc_argv=["gcc"])}),
+    "another CPU": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", host=dict(
+        json.loads(fp_res_("gcc-O1", "g"))["host"], pinned_cpu=7))}),
+    "no input fingerprints": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", inputs=None)}),
     "pinned.json without the idle verdict": fp_files_("index", "g", idle_wait=None),
     "a results file of another commit": dict(fp_good_, **{"lean-cc-O1.json": fp_res_("lean-cc-O1", "g", "d" * 40)}),
     "a configuration missing": {k_: v_ for k_, v_ in fp_good_.items() if k_ != "clang-O1.json"},
@@ -7381,6 +7431,13 @@ check("fetch_pinned: runs are ordered by their artefacts' upload: a re-run pinne
       "measurement; a re-run of a hosted job alone is not",
       {os.path.basename(os.path.dirname(x_)) for x_ in fp_rr_} == {"13"}
       and {os.path.basename(os.path.dirname(x_)) for x_ in fp_hr_} == {"14"})
+# Run 15 was still running when listed (an old updated_at), and has since
+# uploaded: it is read, and yielded, before the completed run 14.
+fp_inprog_ = list(fp.candidates("o/r", fp_api_(
+    [fp_run_(14, "2026-12-18T03:39:00Z"), fp_run_(15, "2026-12-18T03:00:00Z", status="in_progress")],
+    {14: fp_ok_, 15: fp_ok_}, {14: fp_art_(14, 140), 15: fp_art_(15, 150, created_at="2026-12-18T03:55:00Z")}, {})))
+check("fetch_pinned: a run still running when listed is read first (its upload may be newer than its updated_at)",
+      fp_inprog_ == [(15, 150), (14, 140)])
 # Attempt 1's pinned job succeeded; attempt 2's replaced the artefact and
 # is still running, or failed: the artefact is not counted.
 fp_att2_ = [{"name": "pinned", "conclusion": "success", "started_at": "2026-12-17T00:00:00Z",
@@ -7411,6 +7468,13 @@ og_busy_ = gen.origin_html(dict(og_b_, host={"loadavg_start": [1.2] * 3, "loadav
 og_none_ = gen.origin_html({"date": "d"}, "R")
 og_late_ = gen.origin_html(dict(og_b_, pinned_idle_wait={"reached": False, "loadavg": [1.5, 1.2, 1.1]}), "R")
 og_quiet_ = gen.origin_html(dict(og_b_, pinned_idle_wait={"reached": True, "loadavg": [0.5, 0.5, 0.5]}), "R")
+og_unread_ = gen.grade_problem(dict(og_b_, pinned_idle_wait={"reached": False,
+                                                             "note": "the wait's record could not be read"}))
+og_junk_ = gen.grade_problem(dict(og_b_, pinned_idle_wait={"reached": False}))
+check("generate: an idle wait without a measured verdict (its record unreadable or malformed) is not protocol-grade, "
+      "and says so, not that the wait timed out",
+      og_unread_ == "the nightly run's idle wait has no verdict (the wait's record could not be read)"
+      and og_junk_ == "the nightly run's idle wait has no verdict (its record is malformed)")
 check("generate: a nightly run whose wait for a quiet host timed out is not protocol-grade, even with quiet "
       "recorded load averages; one whose wait succeeded is",
       "not protocol-grade" in og_late_ and "wait for a quiet host timed out (load averages 1.50, 1.20, 1.10)" in og_late_

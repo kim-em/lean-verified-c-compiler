@@ -482,6 +482,11 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     pa, pb = a.get("protocol", {}), b.get("protocol", {})
     if pa.get("version") is None or pa.get("version") != pb.get("version"):
         return "different protocol versions"
+    if any(isinstance(f, str) and (INCLUDE_OPTS.match(f) or re.match(r"-[Ll]|-Wl,", f))
+           for x in (a, b) for k in ("cflags", "ldflags") if isinstance(x.get(k), list) for f in x[k]):
+        # The files such a flag selects are not recorded, so whether both
+        # builds read the same ones cannot be established (C17 6.10.2).
+        return "include or library search flags (the files they select are not recorded)"
     ia, ib = pa.get("inputs"), pb.get("inputs")
     if not isinstance(ia, dict) or not isinstance(ib, dict) \
             or not isinstance(ia.get("repo"), dict) or not isinstance(ib.get("repo"), dict):
@@ -604,7 +609,12 @@ def grade_problem(b):
     w = b.get("pinned_idle_wait")
     if w is not None and not (isinstance(w, dict) and w.get("reached") is True):
         late = "the nightly run's wait for a quiet host timed out"
-        if isinstance(w, dict) and isinstance(w.get("loadavg"), list):
+        if not isinstance(w, dict) or "loadavg" not in w:
+            # No measured verdict: the record could not be read (pinned.py
+            # measure's note), or is malformed.
+            note = w.get("note") if isinstance(w, dict) and isinstance(w.get("note"), str) else None
+            late = f"the nightly run's idle wait has no verdict ({note or 'its record is malformed'})"
+        elif isinstance(w.get("loadavg"), list):
             late += " (load averages " + ", ".join(f"{x:.2f}" if isinstance(x, (int, float)) else "?"
                                                    for x in w["loadavg"]) + ")"
         why = f"{why}; {late}" if why else late

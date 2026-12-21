@@ -49,8 +49,9 @@ Protocol changes:
   files on the repository inputs that workload reads (its own sources,
   arguments and headers): both files must fingerprint each of them, and
   the fingerprints must agree; the fingerprints of other repository
-  inputs are not compared (all are, when a file's flags add an include
-  directory or file). What a workload reads is taken from the current
+  inputs are not compared, and a file whose flags add an include or
+  library search path (`-I`, `-L`, `-l`, ...) is not compared at all,
+  as the files those select are not recorded. What a workload reads is taken from the current
   `bench/run.py` table and its `REPO_INPUTS` (a Lua script's siblings
   included, which it may load); a repository file that neither names is
   not fingerprinted at all, and `run.sh` refuses to run when a header
@@ -884,10 +885,15 @@ same `tests/MANIFEST` and repository inputs). Its steps are
 The tracker reads the newest run's artefact, by upload time, whose
 uploading `pinned` job (that attempt's) succeeded and which is a complete
 measurement of its set by the current recipe (every configuration's
-results file, each of its configuration, `NIGHTLY_PROTOCOL` and flags,
-measured at `pinned.json`'s commit in that workflow run, dated, with
-`pinned.json`'s idle verdict, and with well-formed outcomes; an
-artefact of an older recipe is skipped), and the newest full set's if
+results file, each of its configuration, the protocol version,
+`NIGHTLY_PROTOCOL`, compiler, CPU and flags, measured at `pinned.json`'s
+commit in that workflow run, dated, with input fingerprints and
+`pinned.json`'s idle verdict, and with one outcome per workload
+`pinned.json` lists: a result with its sizes, a passed output check and,
+unless sizes only, five finite timed samples and their spread, or, for
+`lean-cc` only, a recorded failure, and the compile-time experiment's
+outcome unless sizes only; an artefact of an older recipe is skipped;
+a run still running when listed is read before older ones), and the newest full set's if
 that run measured only the index set (`scripts/tracker/fetch_pinned.py`), after the
 committed sample set, and
 shows where and when each file it compares was measured

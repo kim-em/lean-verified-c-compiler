@@ -73,6 +73,7 @@ FULL = ([f"gcc-O{n}" for n in "0123"] + [f"clang-O{n}" for n in "0123"] + ["gcc-
 # The protocol fields of every nightly results file: run.sh's defaults
 # (measure passes no option but the configuration's).
 NIGHTLY_PROTOCOL = dict(mode="target", workloads="all", reps=5, warmup=1, compile_reps=3, compile_input=None)
+CPU = 8  # run.sh's default --cpu, which the nightly measures on (host.pinned_cpu)
 # The full set runs on Sundays (UTC) and when a dispatch asks for it.
 FULL_WEEKDAY = 6  # datetime.weekday(): Monday 0 ... Sunday 6
 
@@ -412,6 +413,10 @@ def main(argv=None):
                     commit=a.commit or git_head(), run=run, lean_cc_run=a.lean_cc_run,
                     lean_cc_sha256=sha256_file(a.lean_cc) if os.path.isfile(a.lean_cc) else None,
                     idle_wait=idle_wait,
+                    # The workloads each results file has an outcome of (run.sh's, or
+                    # a --workloads subset's): fetch_pinned.py checks each file has them.
+                    workloads=(extra[extra.index("--workloads") + 1].split(",") if "--workloads" in extra
+                               else [w["name"] for w in bench_run.WORKLOADS]),
                     start=start, end=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         with open(os.path.join(a.out, "pinned.json"), "w", encoding="utf-8") as f:
             json.dump(prov, f, indent=1)

@@ -331,9 +331,9 @@ digits; a placeholder such as `unknown` is no fingerprint), with a
 fingerprint of every repository input the workload reads (its repository
 sources and arguments, the inputs in its repository include directories
 and the headers beside its repository sources; every input
-`bench/run.py` lists for a workload it does not have, and every
-repository input when a file's flags add an include directory or file;
-else "inputs not recorded"), with the same manifest and the same
+`bench/run.py` lists for a workload it does not have; else "inputs not
+recorded"; a file whose flags add an include or library search path is
+not compared at all), with the same manifest and the same
 fingerprints of those inputs (the page names those that differ); the
 fingerprints of repository inputs the workload does not read are not
 compared. So any change
