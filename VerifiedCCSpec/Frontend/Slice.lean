@@ -4245,8 +4245,13 @@ function of the unit with internal linkage whose parameter is confined
 dereferences (`p[k]`, `*(p + k)`, `p->m`), so no pointer derived from it
 outlives the call or reaches other code, and every full expression that
 dereferences it writes only automatic objects of the callee that no
-pointer reaches (`Access.unreached`), with no builtin, atomic operation
-or `va_arg`. The refusal keeps out a character access through a pointer
+pointer reaches (`Access.unreached`), with no builtin, atomic store,
+exchange, read-modify-write or compare-exchange, or `va_arg`
+(`ExprNode.writesReached`; atomic loads and fences are refused on their
+own, `slice.atomic`). The inventory of automatic objects whose address is
+taken (`Stmt.addrLocals`) does not look inside `asm` operands, VLA
+bounds, computed gotos, statement expressions or compound literals, which
+the intake refuses on their own. The refusal keeps out a character access through a pointer
 to a byte member (a representation access, `C.lvRepr`) in conflict with
 an unsequenced access to an overlapping member, and two pointers to
 members with the same bytes meeting `Touch.Same`'s one-object reading,
@@ -4254,7 +4259,11 @@ where C17 has distinct objects (*Known imprecisions*). Through a confined
 parameter neither can happen: no access through it is unsequenced with a
 write that may touch the union, and the accesses of a call's body are
 not in the caller's footprints (`Conflict` relates the caller's own
-operands), so they meet no access of the caller's full expression. -/
+operands), so they meet no access of the caller's full expression.
+The exemption concerns sequencing only: the values the callee's reads
+through the parameter give are those the caller's own reads of the
+member's elements (`g.b[k]`, not refused) give, with the same documented
+byte-value imprecisions (docs/C-SEMANTICS.md, `slice.union-addr`). -/
 
 /-- The function a call designates directly, by the symbol's own name
 (`f(...)`). -/

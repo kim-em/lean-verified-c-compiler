@@ -13573,17 +13573,29 @@ over-approximation, and refuses more than the programs it is for:
   passed on, compared, converted, incremented, or used to take an
   address, `&p[1]`, `&p->b`, or an array member's decay, `p->a[0]`), in full expressions that, where they dereference
   it, write only automatic objects of the callee whose address it never
-  takes, with no builtin, atomic operation or `va_arg` (and no `asm`
-  statement names it). The callee is then read-only through the
-  parameter: an access through it is a read, and every write in a full
-  expression that reads through it is to an automatic object no pointer
-  reaches, so no write of the callee touches the union's bytes while
-  the parameter is in use, and two confined members of one union, read
-  only, cannot conflict. No access through the parameter is then
-  unsequenced with a write that may touch the union, and no pointer
-  derived from it outlives the call; the accesses of the call's body are
-  not in the caller's footprints, so they meet no access of the caller's
-  full expression. Tests: tests/intake/reject/union-addr.c,
+  takes, with no builtin, atomic store, exchange, read-modify-write or
+  compare-exchange, or `va_arg` (atomic loads and fences are refused on
+  their own, `slice.atomic`; and no `asm` statement names it). The
+  callee is then read-only through the parameter: an access through it
+  is a read, and every write in a full expression that reads through it
+  is to an automatic object no pointer reaches, so no write unsequenced
+  with a read through the parameter touches the union's bytes (6.5p2),
+  and two confined members of one union, read only, cannot conflict. A
+  write of the union in another full expression of the callee
+  (`g.n = 42; return *p;`, 6.8p4) or in the body of a call beside the read
+  (`return *p + set();`, indeterminately sequenced, 6.5.2.2p10) is
+  sequenced with it, as C17 has it. No pointer derived from the
+  parameter outlives the call; the accesses of the call's body are not
+  in the caller's footprints, so they meet no access of the caller's
+  full expression. The exemption concerns sequencing only: a read
+  through the parameter gives what the caller's own read of the same
+  element (`g.b[k]`, not refused) gives, with the same documented
+  imprecisions, reachable by that spelling and others without a union:
+  a pointer conversion's alignment check (`c17-129`, as for
+  `(int *)buf`), a pointer fragment copied into or still held by the
+  union's bytes (`c17-143`, `c17-144`), an indeterminate byte under a
+  wider read (`c17-147`) and a copied `.undef` byte picked twice
+  (`c17-149`). Tests: tests/intake/reject/union-addr.c,
   tests/intake/accept/union-addr-confined.c, tests/lean/StructsTests.lean
   `d72_union_addr_confined`.
 * `[slice.union-unseq]`: a full expression with two or more member

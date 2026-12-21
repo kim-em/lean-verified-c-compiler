@@ -17950,7 +17950,7 @@ MUTATIONS += [
          hunks=[("  | .conv .arrayDecay e _ _ => unionAddr cs loc e ++ d72Expr cs conf e", "  | .conv .arrayDecay e _ _ => d72Expr cs conf e")],
          test=(STRUCTS_TESTS, "d72_union_addr")),
     dict(id="m72-union-addr-confined-linkage",
-         what="Slice.confinedParam: a function with external linkage (which another definition may replace at link time) counts as a confined callee",
+         what="Slice.confinedParam: the internal-linkage requirement is removed, so a function with external linkage counts as a confined callee",
          file=SLICE,
          hunks=[("    f.symbol == s && f.linkage == .internal &&", "    f.symbol == s &&")],
          test=(STRUCTS_TESTS, "d72_union_addr_confined")),
