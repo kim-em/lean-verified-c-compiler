@@ -178,7 +178,10 @@ pointer was converted to a character type since it was last bounded, so
 no later conversion bounds it again (ruling R1). `top`: the bound of the
 root view itself, which a conversion back to the root's type restores
 (section 3); `none` is the whole block. `part`: the pointer was formed
-by `__real__` or `__imag__` (`Red.complexPartLoc`, section 3.2). -/
+by `__real__` or `__imag__` (`Red.complexPartLoc`, section 3.2).
+`origin`: the path of the object the pointer designated before an
+upward rebase (section 3.5, case 4), read only by S3's character
+classification (section 5.1). -/
 structure Des where
   at : Nat
   lim : Nat
@@ -189,6 +192,7 @@ structure Des where
   chr : Bool
   top : Option Bound
   part : Bool
+  origin : Option (List SubobjectStep) := none
 
 /-- The subobject part of a pointer's provenance. `bound = none`: the
 bound is the whole block. `des = none`: no designation is known. -/
@@ -480,14 +484,20 @@ declared type is the definition's only for a block a unit defines
 declarations, and the foreign definition may have `[]` where every
 declaration has `[1]` (6.2.7p1, 6.7.6.2p6). So for such a block the
 declared view makes flexible-like, at every level, every array that a
-compatible type could make a flexible member: the last member of a
-structure on the root view's path, at any depth, whose end is the
-structure's end. Its extent is then the block's, as for any flexible-like
-array, and no foreign execution of a compatible definition is refused.
+compatible type could make a flexible member: the last member of the
+root's structure, or of a structure reached from the root through union
+members only, whatever trailing padding follows it (6.7.2.1p17, p18:
+the padded `data` below ends at byte 10 of 16). No array under an
+`.element` step or a structure-member step qualifies, since 6.7.2.1p3
+makes such a structure, or a union containing one, neither an array
+element nor a structure member. Its extent is then the block's, as for
+any flexible-like array, and no foreign execution of a compatible
+definition is refused. For `extern struct S { int n; int a[1]; } g[2]`
+at level 3, `g[0].a[1]` stays undefined; S2b pins that control.
 At level 3, with `struct F { long n; char tag; char data[1]; }` declared
 for an environment object whose block is 16 bytes, `g.data + 2` is
 formed and `g.data[2]` read; S2b pins this for both startup choices of
-`objEnv`, beside the control where a unit defines `g` with `data[1]`,
+`objEnv`, the `[1]` choice separately, beside the control where a unit defines `g` with `data[1]`,
 in which `g.data + 2` is undefined (N1).
 
 **The context of a rule.** Every constructor of `C/PtrSub.lean` takes
@@ -532,7 +542,11 @@ instruction fill in alike:
     member, passed unconverted to a K&R `void *p` parameter, whose entry
     applies case 3 and widens it. The intake refuses that mismatched
     call (`unprotoCallOk`), so it is pinned in C and on a constructed IR
-    binder input carrying the same pointer (6.5.2.2p6, 6.9.1p10). A pointer entering through the ABI is whole
+    binder input carrying the same pointer (6.5.2.2p6, 6.9.1p10). The
+    indirect route's selection of `oldStyle` is pinned by a bounded,
+    exact-type `char *` passed through a compatible prototyped function
+    pointer to a K&R and to a prototyped definition of `char *p`: only
+    the K&R call stores widened metadata, in C and the IR. A pointer entering through the ABI is whole
     already. So `f(&s.c)` for `int f();` and a K&R `int f(p) void *p; {
     … }` stores a widened pointer with `s.c`'s designation. An
     exact-type pointer to a character type passed to a K&R parameter of
@@ -615,7 +629,7 @@ and dimension operands, unevaluated ones included (section 6).
 | a string literal (`Red.stringLit`) | the same, with its array type |
 | a function designator | `PtrSub.whole`: a function block is not an object |
 | `__builtin_alloca` (`Step.alloca`), `malloc` and the other allocations | `PtrSub.whole`: untyped storage, with no declaration to snapshot (S2a pins `alloca` beside a VLA root) |
-| a static or thread-local initialiser's address constant (`initItemBytes`, the TLS template) | `PtrSub.whole` *(ruling R5)*: the relocation records only a block and an offset, and `&s.a[1]` and `&s.b[0]` may coincide. More defined than C17 (named in S2b; #1041) |
+| a static or thread-local initialiser's address constant (`initItemBytes`, the TLS template), and the typed evaluation of the same initialiser (`InitExprsOK` through `staticCtx`) | `PtrSub.whole` *(ruling R5)*. The typed evaluation runs the shared `Red` rules, so `staticCtx` sets a flag, `Ctx.static`, under which every root of this table gives `PtrSub.whole`. Then every constructor sees whole bases, no N1-N5 premise can fail at startup, and the startup verdicts are today's (the legacy, block-only checks). S2b pins them: `int *q = &a[2][0];` for `int a[2][3]` (#885's `static_row_one_past_decays`) beside its same-relocation contrast `&a[2]`, `(s.a + 3) - 2`, `&s.arr[2].m` with a full trailing structure, and `(int *)(void *)&s.a[1] + 2` with trailing storage. The gate (section 10.3) maps the typed initialiser nodes to the startup boundary (`InitExprsOK`). The relocation, likewise: the relocation records only a block and an offset, and `&s.a[1]` and `&s.b[0]` may coincide. More defined than C17 (named in S2b; #1041) |
 
 A global defined in another unit gets a root in the accessing unit's
 indices. `Des.declPath` translates its paths. An environment object whose block has
@@ -1211,7 +1225,15 @@ beside a named function pointer as the whole control):
      int larger[8]; } u` under the default `flexArrays = 0`, `&u.s.a`
      ranges through the union's storage (section 3.8), while `(struct S
      *)&u.s.a` is bounded by `sizeof(struct S)`; member selection of `a`
-     through it recovers the extent. S2b pins both;
+     through it recovers the extent. S2b pins both. The rebase records
+     the object it left: `origin := some q`, with `q` the existing
+     `d.origin` if set, otherwise `B`'s path. The same holds in the `chr`
+     branch above. Every designation a constructor builds anew (member
+     selection, decay, a root, a fresh root) has `origin = none`. Where
+     `s.des` is kept as it is (conversions, arithmetic), `origin` is kept
+     with it. Only S3 reads it (section 5.1). Bounds, resolution and S4's
+     anchors ignore it. `PtrSub.conv` computes it in C and in `ConvSub`
+     alike;
    - otherwise (a downward match, no match, or no designation): `⟨none,
      s.des⟩`, the bounds widen and the designation is unchanged *(rulings
      Q1, Q2)*.
@@ -1524,10 +1546,19 @@ S2b adds end-to-end fixtures, each also checking the converted pointers'
   keeps its own fit condition, unchanged. This form of the union extent
   was accepted after round 4.
 
-  `Des.boundOf` and the designated qualifier check (S4) pass the policy
-  computed for the designation: the root unit's level, together with the
-  defining declaration's flexible members through `stepMap` (section 3).
-  Every other consumer, the 3c and 3d fallbacks included, passes the
+  Every designation query passes the policy computed for the
+  designation: the root unit's level, together with the defining
+  declaration's flexible members through `stepMap` (section 3). These
+  are `Des.boundOf`, `Des.extentOf`, `Des.resolve`, `Des.holder`,
+  `Des.flexEnd`, `Des.declPath`, member selection, decay and S4's
+  designated check, which queries `Block.ty`'s view with the same policy
+  translated into the block's unit. So for `union U { struct F { int n;
+  struct E { unsigned f : 1; } a[1]; } s; unsigned cap[8]; } u` at level
+  0, `p = &u.s.a[1]` is both bounded and witnessed through
+  `Sub.trailElem`, and S3 translates both the owner and the field path
+  of `(p->f = 1) + *(unsigned char *)p`, which conflicts (N10). S3 pins
+  that pair. Only the legacy fallback queries, the 3c and 3d fallbacks
+  included, pass the
   empty policy. Since `famElem` and `famElemIn` are not changed, every
   fallback witness set is exactly today's. S2a proves the lemma that,
   under the empty policy, the new `Sub` and `Leaf` coincide with the old
@@ -1681,6 +1712,14 @@ designated run-time-row route, which S2b newly accepts.
     its formations at or past the block's end (`&e->x` at the end,
     refused by the composite fit alone, and `&e->y` or `q + 1` past it;
     less defined, blocking #1061).
+  - the outer-length decay of section 3.2 under a mismatch C17 leaves
+    undefined: for `int a[3] = {7}; int n = 4; int (*p)[n] = &a;`, the
+    initialisation requires compatible pointee types, which unequal
+    evaluated lengths are not (6.7.6.2p6), and post-#885 the decay of
+    `*p` asks 16 bytes of a 12-byte block. Case (a) uses `a`'s extent and
+    a zero-byte probe, so `(*p)[0]` returns 7. S2b names it (with the
+    next anchor, `c17-1037-4` onward) and pins this initialisation and
+    the matching assignment;
   - c17-5: a character pointer derived from an element or a member
     ranges over the whole block, including after a round trip through a
     character pointer *(ruling R1)*;
@@ -1787,6 +1826,19 @@ shared by ordinary accesses and the asm items' accesses:
    `T`'s type (for a character `T`, only `B` itself is a candidate,
    section 3): `decl path₀`, with `path₀ = Des.declPath blk d R.path`,
    if `Des.Decl blk d` holds, otherwise `named`.
+   For a character `T` with `d.origin = some q` and the access inside
+   the object at `q` in `d`'s root view, cases 1 and 2 use `{d with
+   path := q, elems := false}` in place of `d`. This is the pointer's
+   original object after an upward rebase. So for `union U { unsigned
+   i; unsigned char c; } u`, `*(unsigned char *)(union U *)&u.c` is
+   `decl u.c`, as today's `ptrConvQualOnly` chain makes it a member
+   read. It does not conflict with `u.i = 1` (paths diverging at the
+   union's step), nor with `u.f = 1` for a bit-field `f` in place of
+   `i` (N10's owner test sees no `repr`), in either the read or the
+   write direction. `*(unsigned char *)&u` has no `origin` and stays
+   `repr (some u)`, which conflicts. S3 pins the four member pairs
+   beside that representation read, as semantics fixtures, since the
+   intake refuses the member-address routes.
 2. `T` is a character type, `s.des = some d`, case 1 does not apply, and
    `Des.holder d off`, the character-containment query, gives an object
    (in object mode, the object at `path` when `off` lies anywhere in it;
@@ -1837,6 +1889,12 @@ exception below applies to it:
   the union's member step;
 - `(u.b = 1.0) + *p` conflicts: the same complex object, its whole and
   its part (N12).
+
+The path `c` is `Des.declPath` of the complex object's path, in the
+block's unit. S3 pins both pairs cross-unit: `&__imag__ u.b` formed in a
+unit whose declaration of the union lists its members in another order,
+saved, and loaded in the defining unit, conflicting with a write to
+`u.b` and not with a write to `u.a`.
 
 This extends `isPartLv`'s syntax to stored pointers (`double *p =
 &__imag__ u.z; *p`) and to array elements (`&__imag__ a[0]`), under
