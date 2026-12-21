@@ -1059,29 +1059,41 @@ arguments, stdin, build mode); its one reader checks each field's type
 and each digest line's form (`theoremunits.py`;
 docs/design/TRACKER-THEOREMS.md section 3.6). The area runs
 `theorem-ast.py --replay`, which compares a row with the committed
-manifest and never rewrites it: first the build and the fields no host
-changes (the units' modules in order, namespaces, sources and commands,
-and the sources' digests now); then whether this host can replay it (a
-fetched record must be in `$BENCH_CACHE`, reached through the
-repository's `.cache/bench`, which the replay links there if absent, and
-pass `bench/fetch.sh --verify-only`; the system headers must be those
-the manifest lists); then it compiles each unit and compares its
-document, read files and system headers (the source sampled before and
-after the compile, the read files after it; a change undone in between
-is not seen).
+manifest and never rewrites it, in this order: first what no host
+changes (the build; the units' modules in order, namespaces, sources and
+commands; the digests now of its sources and of the files of this
+repository its units read; a source of this repository whose unit reads a
+fetched record's file is refused); then, for a row with a fetched unit,
+the record (it must be in `$BENCH_CACHE`, an empty value meaning unset,
+reached through the repository's `.cache/bench`, which the replay links
+there if absent, and pass `bench/fetch.sh --verify-only`) and the digests
+of the fetched files; then whether this host's files are those the
+manifest lists (the system headers, and every read file named by an
+absolute path, such as a header that only defines macros); and last it
+compiles each unit twice, a discovery compile and a recording whose read
+files, system headers and their digests are sampled before and after it,
+and compares its document, read files and system headers with the
+manifest's.
 A mismatch, a source of this repository that is absent, a record that
 does not verify, or a row with a generation step (`gen`, `gen_srcs`; not
-replayed yet) is a FAIL; a record not fetched, or other system headers,
-is a SKIP, and with `--gate` (which the area passes under the merge
+replayed yet) is a FAIL; a record not fetched, or other files of this
+host, is a SKIP, and with `--gate` (which the area passes under the merge
 gate, `VCC_GATE_ENV=1`, or with `TRACKER_THEOREM_GATE=1`) a FAIL
 reported as a missing prerequisite, and the manifest must be the one
-committed at `HEAD`. It writes exactly the modules of the rows that
-passed, from the documents it validated, and removes those of a row
-that did not; the area then builds `TrackerTheoremsGen` and audits the
-generated modules with it (`scripts/audit.sh` lists tracked files
-only), before the proofs are checked. `--check` is the same
-comparison, writing nothing. The area
-also checks that each statement is a definition of a proposition in the
+committed at `HEAD`; a committed row whose system headers differ here is
+likewise a SKIP, and with `--gate` a FAIL. It writes exactly the modules
+of the rows that passed, from the documents it validated, and lists those
+rows and modules (`--replayed-out`); every other row's modules are
+removed, an unreadable or non-`HEAD` manifest included, but only a file
+that is the row's own generated module (its generator's title line and
+namespace) is removed or overwritten. The area then builds the listed
+modules (and the `TrackerTheoremsGen` root only when every generated row
+passed), checks the proofs with only the listed rows' modules present
+(any other generated row is a SKIP, or with `--gate` a FAIL), and, if
+those pass, audits the listed modules: each step runs only when the one
+before it passed. `--check` is the same comparison, writing nothing, and
+cannot be combined with `--replay`. The area
+also checks also checks that each statement is a definition of a proposition in the
 row's `file` whose value is, as written, the generic statement of its
 place applied to the row's units, its world and a fact, the same for both
 (`Common.CSpecOf [M₁.program, …] W FACT`, then `Common.MachineSpecOf …`
@@ -1096,12 +1108,15 @@ a non-empty S; a proved row names its `math` module, whose import
 closure has none of the semantics, and its `fact`, a theorem declared
 there that both proofs use, as written (`RUN.mono (Common.says_of_outcome
 _ fact)`); and each proof a theorem whose declared type is that
-statement, with the standard axioms only (`theorem-proofs.py`, checked
-for a row with no proofs named too, as are the world's parts `WorldFits`
-decides without the units: `putchar` the only function of its `libc`, and
-no `stdin`; whether the units define a fitting `main` is left to the
-proof; a row's own fields, `math` and `fact` and its programs.toml row,
-are checked before its generated modules' absence can make it a SKIP).
+statement, with the standard axioms only (`theorem-proofs.py`). A row with no proofs named yet
+(a draft) has every check but the proofs' own: its statements, its math
+module's closure and fact, and the world's parts `WorldFits` decides
+without the units (`putchar` the only function of its `libc`, and no
+`stdin`); whether the units define a fitting `main` is left to the proof.
+What needs no Lean (that a row with proofs names `math` and `fact`, that
+its programs.toml row is linked and run, and its `libc`) is checked
+before its generated modules' absence can make it a SKIP; the math
+module's closure and the statement and proof checks run after.
 The area also runs it on tables broken one rule at a time (a proof of
 the other statement, another module's program, the statements swapped,
 no math module, a fact not declared in the named math module, a fact the
@@ -1112,7 +1127,12 @@ FAIL); a Lean-dependent case takes only the rows whose modules are
 present. No case yet breaks only the units' order, the agreement of the
 C and machine facts, or a transitive import of the frontend's
 interpreter. The audit (`scripts/audit.sh`) covers the committed library
-as it covers every tracked Lean file. When lean-cc's unit for a program
+as it covers every tracked Lean file, its textual check all of them; its
+semantic check leaves out a tracked module whose imports reach a
+generated module absent here (audited instead by the area, on the host
+that replays it). `scripts/Audit.lean` audits every `TrackerTheorems`
+module the named roots import, so a generated row's helper module is
+audited though only its program modules are named. When lean-cc's unit for a program
 changes, regenerate its module with `theorem-ast.py` and fix the proofs.
 
 The page attaches a generated row's theorem to a collected program only
@@ -1127,9 +1147,14 @@ naming a file outside the repository, the bench cache, the frontend's
 headers and `/usr` gives no evidence), and its command's SHA-256 is the
 manifest command's; its object is every timed attempt's (each attempt
 writing its own); a second recording after the attempts gives the same
-evidence; every input it sampled kept its digest (each compiler's
-inventory learnt before each attempt and after the last, the stdin
-file sampled around every launch, timed ones included); a runnable row's
+evidence; every input it sampled kept its digest, and
+every inventory of a compiler's inputs is the one learnt first (each
+learnt before each attempt and after the last: gcc's and clang's from
+`-M` with the timed compile's arguments, lean-cc's at -O1 from the
+recording and at another level from a recording compile at that level,
+made as its timed compiles are; the stdin file sampled around every
+launch, timed ones included); a compile that exits 0 without writing its
+object is an error; a runnable row's
 lean-cc -O1 run was launched (not "not started"); and its units,
 defines, arguments, link arguments, stdin and build mode are the
 manifest's.
