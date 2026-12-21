@@ -79,7 +79,7 @@ def cRows : List MapRow :=
 
 def cWit : InputWitness :=
   { inputs := [aObj, bObj, sObj], rows := cRows, symRows := [{ row := 4, addr := 0x404000, text := "x" }],
-    assigns := [], allocs := [{ name := "x", size := 4, file := "a.o" }], assoc := [(0, 0), (1, 1)],
+    assigns := [], allocs := [{ name := "x", size := 4, file := "a.o" }],
     loads := [], needed := [] }
 
 def aRep : UnitObj := { note := "rec-a", secs := aObj.secs, syms := aObj.syms }
@@ -124,8 +124,6 @@ theorem accepted : True := by
   run_tac (expectEq (modelOf.map fun L => (L.resolution "x", L.commonPieces.map fun p => (p.base, p.hi, p.foreign)))
       (some (some (.commonStorage 4 4), [(0x404000, 0x404004, false)])))
   run_tac (expectEq (modelOf.map fun L => commonAligns L (modelIndex L)) (some [("x", 4)]))
-  -- The driver's collection leaves the association to the check.
-  run_tac (expectEq (tags (run { cWit with assoc := [] })) [])
   trivial
 
 /-- Replace the `i`-th element. -/
@@ -204,7 +202,6 @@ theorem unit_input_refusals : True := by
   run_tac (expectEq (tags (run { cWit with inputs := [{ aObj with secs := aObj.secs ++ [{ iData with name := ".foo", flags := 2 }] }, bObj, sObj] }))
       ["commonUnitInput"])
   run_tac (expectEq (tags (run (objs := [{ aRep with note := "rec-z" }]))) ["commonUnitInput"])
-  run_tac (expectEq (tags (run { cWit with assoc := [(0, 0)] })) ["commonUnitInput"])
   trivial
 
 /-- An active assignment to our name; an inactive `[!provide]` is no
