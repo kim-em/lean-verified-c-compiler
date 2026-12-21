@@ -77,7 +77,7 @@ theorem locals_node {Γ : Env} (hvm : NoVLA Γ) : ∀ (n : ExprNode) (ty : QualT
   | .alignofType .., _, _, _, _, _, hx | .atomicFence _, _, _, _, _, _, hx
   | .atomicSignalFence _, _, _, _, _, _, hx | .compoundLit .., _, _, _, _, _, hx
   | .stmtExpr .., _, _, _, _, _, hx => by simp [Typed.nodeLocals] at hx
-  | .conv k e _ _, _, _, _, hw, x, hx => by
+  | .conv k e _ _ _, _, _, _, hw, x, hx => by
     have ih := locals_expr hvm e
     simp only [Typed.nodeLocals] at hx
     cases k
