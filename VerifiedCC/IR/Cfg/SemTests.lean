@@ -93,9 +93,16 @@ def temps2 (a b : Val) : Temps := (Temps.init.set ⟨_, x0⟩ a).set ⟨_, x1⟩
 def intSig : Sig := { params := [], ret := some .cint }
 def voidSig : Sig := { params := [], ret := none }
 
-/-- A function with slots 0 and 1 (4 bytes each) and the given blocks. -/
+/-- `int` and `char[n]`, the slots' declared types. -/
+def intQ : LeanCFrontend.Ast.QualType := .mk (.int .int) {} none
+def charsQ (n : Nat) : LeanCFrontend.Ast.QualType := .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
+/-- A function with slots 0 and 1 (an `int` each), slot 2 (a `char[2 ^ 64]`)
+and the given blocks. -/
 def fn (sig : Sig) (blocks : List (Label × Block)) : Func :=
-  { name := ⟨"f", false⟩, sig, slots := [⟨0, 4, 4, true, [], false⟩, ⟨1, 4, 4, true, [], false⟩, ⟨2, 2 ^ 64, 1, true, [], false⟩], params := [], entry := 0, blocks }
+  { name := ⟨"f", false⟩, sig,
+    slots := [⟨0, 4, 4, true, [], false, intQ⟩, ⟨1, 4, 4, true, [], false, intQ⟩, ⟨2, 2 ^ 64, 1, true, [], false, charsQ (2 ^ 64)⟩],
+    params := [], entry := 0, blocks }
 
 def blkRet (v : Option AExpr) : Block := { params := [], body := [], term := .ret v }
 
@@ -140,8 +147,8 @@ theorem edge_simultaneous (E : EnvSpec) (m : Mem) :
 
 /-! ### Slots -/
 
-/-- The memory with one 4-byte object, block 0. -/
-def mem1 : Mem := (Mem.empty.alloc 4 4 []).1
+/-- The memory with one `int` object, block 0. -/
+def mem1 : Mem := (Mem.empty.alloc 4 4 (({} : ObjTables).declTy 0 intQ) [] (.object true) .unit false).1
 
 theorem mem1_consistent : Mem.Consistent mem1 (fun _ => 16) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [mem1, Mem.alloc, Mem.update, Mem.empty] at hc⟩
@@ -208,10 +215,15 @@ theorem ret_none_nonvoid_defined (E : EnvSpec) (m : Mem) (x : BitVec 32) :
     ToAbiRet m (some .cint) .void m (some (.mk 32 x)) :=
   ⟨.retInternal rfl (by simp [Val.Indet]), .missing (t := .cint) rfl⟩
 
+/-- Block 0 of `mem1`, as `Mem.alloc` makes it (`mem1_blocks_0`). -/
+def obj0 : C.Block :=
+  { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
+    died := none, volatile := [], kind := .object true, owner := .unit, ty := ({} : ObjTables).declTy 0 intQ }
+
+theorem mem1_blocks_0 : mem1.blocks 0 = some obj0 := rfl
+
 /-- Block 0 of `mem1`, revealed at 16 and exposed. -/
-def blkE : C.Block :=
-  { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := some 16, exposed := true, born := 0,
-    died := none, volatile := [] }
+def blkE : C.Block := { obj0 with addr := some 16, exposed := true }
 
 def exposedObj : Mem := mem1.update 0 blkE
 
@@ -251,7 +263,7 @@ def unitG : Unit := { target := "x86_64-linux", syms := [⟨"h", false⟩, ⟨"g
 
 /-- The memory with `h` (block 0, the environment's) and `g` (block 1,
 unit 0's), as in the startup state. -/
-def memGH : Mem := ((Mem.empty.alloc 1 1 [] (.function none "h") .env).1.alloc 1 1 [] (.function (some 0) "g")).1
+def memGH : Mem := ((Mem.empty.alloc 1 1 .untyped [] (.function none "h") .env false).1.alloc 1 1 .untyped [] (.function (some 0) "g") .unit false).1
 
 theorem syms_GH : syms [unitG] = [⟨none, "h"⟩, ⟨none, "g"⟩] := by decide
 
@@ -636,7 +648,7 @@ allocated first (block 0), `x`, slot 0, after it (block 1), so `x`'s
 instance is first in the live list; the return leaves `a`'s scope, so
 its `first` is `[3]` (docs/design/VLA.md section 4.2), and it frees `a`
 then `x`, as the C semantics does (`a` dies at clock 2, `x` at 3). -/
-def memAX : Mem := ((allocDyn Mem.empty 4 (.object true)).1.alloc 4 4 []).1
+def memAX : Mem := ((allocDyn Mem.empty 4 (.object true)).1.alloc 4 4 (({} : ObjTables).declTy 0 intQ) [] (.object true) .unit false).1
 
 def actAX : Act := act dynFn Temps.init (fun s => if s = 3 then some 0 else if s = 0 then some 1 else none) [1, 0]
 
@@ -662,7 +674,8 @@ def Spread (m : Mem) : Prop :=
 theorem spread_empty : Spread Mem.empty := ⟨rfl, fun _ _ h => by simp [Mem.empty] at h⟩
 
 theorem Spread.alloc {m : Mem} (h : Spread m) {n al : Nat} (hn : n ≤ 16) (ha : 0 < al) (hal : 16 % al = 0)
-    (vol : List (Nat × Nat)) (k : C.BlockKind) : Spread (m.alloc n al vol k).1 := by
+    (ty : C.DeclTy) (vol : List (Nat × Nat)) (k : C.BlockKind) (o : C.Owner) (rl : Bool) :
+    Spread (m.alloc n al ty vol k o rl).1 := by
   refine ⟨h.1, fun b blk hb => ?_⟩
   simp only [Mem.alloc, Mem.update] at hb
   split at hb
@@ -670,7 +683,7 @@ theorem Spread.alloc {m : Mem} (h : Spread m) {n al : Nat} (hn : n ≤ 16) (ha :
   · exact h.2 b blk hb
 
 theorem Spread.allocDyn {m : Mem} (h : Spread m) {n : Int} (hn : C.vlaBytes n ≤ 16) (k : C.BlockKind) :
-    Spread (allocDyn m n k).1 := h.alloc hn (by decide) (by decide) _ _
+    Spread (allocDyn m n k).1 := h.alloc hn (by decide) (by decide) _ _ _ _ _
 
 theorem consistent_spread {m : Mem} (h : Spread m) : Mem.Consistent m (fun b => 16 * (b + 1)) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by rw [h.1] at hc; cases hc⟩
@@ -730,7 +743,7 @@ theorem free_two_dynamic (E : EnvSpec) :
   ⟨_, _, .free, .free, by decide, by decide, by decide, by decide⟩
 
 /-- `x` (slot 0, block 2) allocated after the dynamic slots 3 and 4. -/
-def mD3 : Mem := (mD2.alloc 4 4 []).1
+def mD3 : Mem := (mD2.alloc 4 4 (({} : ObjTables).declTy 0 intQ) [] (.object true) .unit false).1
 
 def aD3 : Act :=
   act dynFn Temps.init (fun s => if s = 3 then some 0 else if s = 4 then some 1 else if s = 0 then some 2 else none) [2, 1, 0]
@@ -780,13 +793,14 @@ clock 1), then `x` (block 2, born at 2), each at the front of the live
 list, which is `[2, 1]`. -/
 def blkG : C.Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := some 64, exposed := true,
-    shared := true, born := 0, died := none, volatile := [] }
+    shared := true, born := 0, died := none, kind := .object true, owner := .unit, volatile := [],
+    ty := ({} : ObjTables).declTy 0 intQ }
 def blkV : C.Block :=
   { size := 4, align := DynDecl.align, contents := fun _ => .undef, alive := true, addr := some 32, exposed := true,
-    shared := true, born := 1, died := none, kind := .object true, volatile := [] }
+    shared := true, born := 1, died := none, kind := .object true, owner := .unit, volatile := [], ty := .untyped }
 def blkX : C.Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 2,
-    died := none, volatile := [] }
+    died := none, kind := .object true, owner := .unit, volatile := [], ty := ({} : ObjTables).declTy 0 intQ }
 
 def memOut : Mem :=
   { blocks := fun b => if b = 0 then some blkG else if b = 1 then some blkV else if b = 2 then some blkX else none,
@@ -952,7 +966,7 @@ it. -/
 def mZ1 : Mem := (allocDyn mem1 0 (.object true)).1
 def mZ2 : Mem := (allocDyn mZ1 0 (.object true)).1
 
-theorem spread_mem1 : Spread mem1 := spread_empty.alloc (by decide) (by decide) (by decide) _ _
+theorem spread_mem1 : Spread mem1 := spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _ _
 
 /-- Two zero-byte `alloca`s after a live instance of slot 0: each is a
 distinct live block of one byte (`C.vlaBytes`), appended after slot 0's;

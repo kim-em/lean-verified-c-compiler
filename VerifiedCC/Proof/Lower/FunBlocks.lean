@@ -87,8 +87,8 @@ theorem funBlocks_setBytes {m : Mem} (hp : FunBlocks L m) {b : BlockId} {blk : B
     (off : Nat) (bs : List AByte) : FunBlocks L (m.update b (setBytes blk off bs)) :=
   funBlocks_update hp fun uo x hk => hp b blk hb uo x hk
 
-theorem funBlocks_alloc {m : Mem} (hp : FunBlocks L m) {n al v k o} {rl : Bool} (hk : NotFn k) :
-    FunBlocks L (m.alloc n al v k o rl).1 := by
+theorem funBlocks_alloc {m : Mem} (hp : FunBlocks L m) {n al ty v k o} {rl : Bool} (hk : NotFn k) :
+    FunBlocks L (m.alloc n al ty v k o rl).1 := by
   intro b blk hb uo x hk'
   rw [alloc_blocks] at hb
   split at hb

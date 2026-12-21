@@ -200,6 +200,24 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
     | fconv ha hr => exact ⟨_, .fconv (by rw [← eval_ren hu]; exact ha) hr, _, rfl, rfl⟩
   | vload => cases h
   | vstore => cases h
+  | aload x p al o fn =>
+    cases h with
+    | aload hp hl hnv => exact ⟨_, .aload (by rw [← eval_ren hu]; exact hp) hl hnv, _, rfl, rfl⟩
+  | astore p v al o =>
+    simp only [instrUses, List.mem_append] at hu
+    cases h with
+    | astore hp hv hs hnv =>
+      exact ⟨_, .astore (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hnv, rfl, rfl⟩
+  | armw op x p v al o fn =>
+    simp only [instrUses, List.mem_append] at hu
+    cases h with
+    | armw hp hv hl ha hs hnv =>
+      exact ⟨_, .armw (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hv) hl ha hs hnv, _, rfl, rfl⟩
+  | afence o =>
+    cases h with
+    | afence => exact ⟨_, .afence, rfl, rfl⟩
 
 /-- **A step of the original instruction is a step of the renamed one.** -/
 theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u x) = ρs x)
@@ -257,6 +275,16 @@ theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap 
     exact ⟨_, .farith (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact ha)
       (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hb) hr, _, rfl, rfl⟩
   | fconv ha hr => exact ⟨_, .fconv (by rw [eval_ren hu]; exact ha) hr, _, rfl, rfl⟩
+  | aload hp hl hnv => exact ⟨_, .aload (by rw [eval_ren hu]; exact hp) hl hnv, _, rfl, rfl⟩
+  | astore hp hv hs hnv =>
+    simp only [instrUses, List.mem_append] at hu
+    exact ⟨_, .astore (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hnv, rfl, rfl⟩
+  | armw hp hv hl ha hs hnv =>
+    simp only [instrUses, List.mem_append] at hu
+    exact ⟨_, .armw (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hl ha hs hnv, _, rfl, rfl⟩
+  | afence => exact ⟨_, .afence, rfl, rfl⟩
 
 /-- **A volatile access of the renamed instruction is one of the
 original**, with the same event. -/

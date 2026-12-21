@@ -85,8 +85,21 @@ structure Block where
   died : Option Nat
   /-- Shared with the environment (as in the spike, `Spike.Block.shared`). -/
   shared : Bool := false
-  kind : BlockKind := .object true
-  owner : Owner := .unit
+  kind : BlockKind
+  owner : Owner
+  /-- The declared type of the object (C17 6.5p6), `untyped` for storage
+  with no declared type and for a function, `unknown` where it is not
+  available (`DeclTy`; docs/design/C17-PROFILE.md, section 4.5, for
+  each allocation site). The per-bit attributes (`Block.ConstAt`,
+  `Block.VolatileAt`, `Block.AtomicAt`, `Block.MemLoc`) are read from
+  it. Set at every allocation, with no default. -/
+  ty : DeclTy
+  /-- The effective type of each byte of storage with no declared type
+  (C17 6.5p6): a type, an offset in it, and the object occurrence the
+  tag belongs to (docs/design/C17-PROFILE.md, section 4.2).
+  Representation only: every allocation sets `fun _ => none`, and no
+  rule reads or sets it until the rule that enforces 6.5p7. -/
+  eff : Nat → Option (ObjType × Nat × Nat) := fun _ => none
   /-- The bytes of the volatile-qualified subobjects of the object, as
   ranges `[lo, hi)` (`C.volRanges` of the type it is defined with;
   milestone 4, volatile). They judge an access through a non-volatile
@@ -117,6 +130,37 @@ def Block.isObject (blk : Block) : Bool :=
   match blk.kind with
   | .object _ => true
   | .function _ _ => false
+
+/-- Bit `k` of byte `j` of the block is `const` (`C.ConstAt` of its
+declared type), for a byte of the block (a declared type larger than its
+block, as an environment object's can be, says nothing past the block);
+never in storage with no declared type, nor where the type is unknown. -/
+def Block.ConstAt (blk : Block) (j k : Nat) : Prop :=
+  match blk.ty with
+  | .declared O => j < blk.size ∧ C.ConstAt O blk.size j k
+  | .untyped | .unknown => False
+
+/-- Bit `k` of byte `j` of the block is volatile (`C.VolatileAt` of its
+declared type), for a byte of the block; never without a declared type. -/
+def Block.VolatileAt (blk : Block) (j k : Nat) : Prop :=
+  match blk.ty with
+  | .declared O => j < blk.size ∧ C.VolatileAt O blk.size j k
+  | .untyped | .unknown => False
+
+/-- Byte `j` of the block lies in an atomic object (`C.AtomicAt` of its
+declared type), for a byte of the block; never without a declared type. -/
+def Block.AtomicAt (blk : Block) (j : Nat) : Prop :=
+  match blk.ty with
+  | .declared O => j < blk.size ∧ C.AtomicAt O blk.size j
+  | .untyped | .unknown => False
+
+/-- Bit `k` of byte `j` of the block lies in the memory location
+designated by `path` (`C.MemLoc` of its declared type), for a byte of
+the block; none is known without a declared type. -/
+def Block.MemLoc (blk : Block) (path : List LeanCFrontend.Ast.SubobjectStep) (j k : Nat) : Prop :=
+  match blk.ty with
+  | .declared O => j < blk.size ∧ C.MemLoc O blk.size path j k
+  | .untyped | .unknown => False
 
 /-- The block is a writable object. -/
 def Block.isWritable (blk : Block) : Bool :=
@@ -295,13 +339,15 @@ def empty : Mem :=
 def update (m : Mem) (b : BlockId) (blk : Block) : Mem :=
   { m with blocks := fun b' => if b' = b then some blk else m.blocks b' }
 
-/-- Allocate a fresh block of `size` bytes, alignment `align`, with
-indeterminate contents; `volatile` is the bytes of its volatile-qualified
-subobjects (`Block.volatile`). -/
-def alloc (m : Mem) (size align : Nat) (volatile : List (Nat × Nat)) (kind : BlockKind := .object true)
-    (owner : Owner := .unit) (regLike : Bool := false) : Mem × BlockId :=
+/-- Allocate a fresh block of `size` bytes, alignment `align`, declared
+type `ty` (`Block.ty`), with indeterminate contents and no stored
+effective-type tag (`Block.eff`); `volatile` is the bytes of its volatile-qualified subobjects
+(`Block.volatile`). Every argument is given at each allocation site. -/
+def alloc (m : Mem) (size align : Nat) (ty : DeclTy) (volatile : List (Nat × Nat)) (kind : BlockKind)
+    (owner : Owner) (regLike : Bool) : Mem × BlockId :=
   let blk : Block := { size, align, contents := fun _ => .undef, alive := true, addr := none,
-                       exposed := false, born := m.clock, died := none, kind, owner, volatile, regLike }
+                       exposed := false, born := m.clock, died := none, kind, owner, ty,
+                       eff := fun _ => none, volatile, regLike }
   ({ (m.update m.next blk) with next := m.next + 1, clock := m.clock + 1 }, m.next)
 
 /-- End the lifetime of a block. -/

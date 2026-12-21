@@ -52,8 +52,8 @@ invariant tracks (the slots' current instances and the live list, which
 it bounds below `next`). Absence from the memory's block table is not
 claimed here, and the invariant does not give it; the other slots keep
 their instances. -/
-theorem allocSlots_fresh {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId}
-    {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.AllocSlots f σ m ss σ' m' bs) :
+theorem allocSlots_fresh {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId}
+    {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.AllocSlots f u σ m ss σ' m' bs) :
     (∀ b ∈ bs, m.next ≤ b) ∧ bs.Nodup ∧ ∀ x, x ∉ ss → σ' x = σ x := by
   induction h with
   | nil => exact ⟨fun _ h => (by cases h), List.nodup_nil, fun _ _ => rfl⟩
@@ -68,9 +68,9 @@ theorem allocSlots_fresh {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {
       rw [hsl x hx.2, Bridge.WaitStep.setSlot_ne hx.1]
 
 /-- `BindParams`: as `allocSlots_fresh`, for the parameter slots. -/
-theorem bindParams_fresh {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)}
+theorem bindParams_fresh {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)}
     {vs : List Val} {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
-    (h : Cfg.BindParams f σ m ps vs σ' m' bs) :
+    (h : Cfg.BindParams f u σ m ps vs σ' m' bs) :
     (∀ b ∈ bs, m.next ≤ b) ∧ bs.Nodup ∧ ∀ x, x ∉ ps.map (·.1) → σ' x = σ x := by
   induction h with
   | nil => exact ⟨fun _ h => (by cases h), List.nodup_nil, fun _ _ => rfl⟩
@@ -85,8 +85,8 @@ theorem bindParams_fresh {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {
     · simp only [List.map_cons, List.mem_cons, not_or] at hx
       rw [hsl x hx.2, Bridge.WaitStep.setSlot_ne hx.1]
 
-theorem allocSlots_bound {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId}
-    {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.AllocSlots f σ m ss σ' m' bs) :
+theorem allocSlots_bound {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId}
+    {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.AllocSlots f u σ m ss σ' m' bs) :
     (∀ x b, σ x = some b → b < m.next) → ∀ x b, σ' x = some b → b < m'.next := by
   induction h with
   | nil => exact id
@@ -193,8 +193,8 @@ theorem ActDisc.take {n : Nat} {a : Act} {term : Term} {e : Edge} (h : ActDisc n
 
 /-- A fresh activation of a function with a slot discipline, its
 parameters bound, at its entry block. -/
-theorem start_disc {fn : Func} (hfn : FuncDisc fn) {m : Mem} {vs : List Val} {σ : SlotId → Option BlockId}
-    {m' : Mem} {bs : List BlockId} (hbp : Cfg.BindParams fn (fun _ => none) m fn.params vs σ m' bs)
+theorem start_disc {fn : Func} (hfn : FuncDisc fn) {u₀ : Nat} {m : Mem} {vs : List Val} {σ : SlotId → Option BlockId}
+    {m' : Mem} {bs : List BlockId} (hbp : Cfg.BindParams fn u₀ (fun _ => none) m fn.params vs σ m' bs)
     {eb : Block} (heb : fn.block fn.entry = some eb) (u : Nat) :
     ActDisc m'.next (Act.start u fn σ bs) eb.body eb.term := by
   obtain ⟨A, hA⟩ := hfn

@@ -379,7 +379,7 @@ theorem red_blk_struct_conv_ub : RedWrong ctxCA (castB 1) intObj := by
 address `a`: a cast of a pointer to its start to `struct S *` is judged
 by the revealed address, not the declared alignment. At 4096 it steps,
 at 4097 it has none (C17 6.3.2.3p7). -/
-def revMem (a : Nat) : Mem := SemTests.mem1 (blk0 8 1 (.object true) .unit (some a) true)
+def revMem (a : Nat) : Mem := SemTests.mem1 (blk0 (SemTests.fxBytes 8) 8 1 (.object true) .unit (some a) true)
 
 theorem red_revealed_conv_step :
     Red ctxCA (castB 0) (revMem 4096) (.val (.ptr (.blk 0 0)) []) (revMem 4096) :=
@@ -420,7 +420,7 @@ theorem revealed_keep {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
 which block 0 is revealed there, whatever other blocks, revealed or not,
 it has: it steps, and it steps in every memory that reveals more
 addresses (`RedUB.placed`), as block 0 stays at 4096. -/
-theorem red_revealed_conv_defined (m : Mem) (hm : m.blocks 0 = some (blk0 8 1 (.object true) .unit (some 4096) true)) :
+theorem red_revealed_conv_defined (m : Mem) (hm : m.blocks 0 = some (blk0 (SemTests.fxBytes 8) 8 1 (.object true) .unit (some 4096) true)) :
     ¬ RedWrong ctxCA (castB 0) m := by
   have hstep : ∀ m₁, Mem.RevealMore m m₁ → ∃ r' m', Red ctxCA (castB 0) m₁ r' m' := fun m₁ hm₁ =>
     ⟨_, _, .conv (.ptrToPtr rfl (.inr (.inr (by

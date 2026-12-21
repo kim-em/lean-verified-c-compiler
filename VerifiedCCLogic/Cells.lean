@@ -715,27 +715,27 @@ theorem initialise_cell_inv {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : N
 
 /-! ### Allocation -/
 
-theorem cellAt_alloc {m : Mem} {size align : Nat} {owner : Owner} {rl : Bool} {n al : Nat} (hn : 0 < n)
+theorem cellAt_alloc {m : Mem} {size align : Nat} {ty : DeclTy} {owner : Owner} {rl : Bool} {n al : Nat} (hn : 0 < n)
     (hsz : n ≤ size) (hal : al ∣ align) (hal0 : 0 < al) :
-    CellAt (m.alloc size align [] (.object true) owner rl).1 m.next n al :=
+    CellAt (m.alloc size align ty [] (.object true) owner rl).1 m.next n al :=
   ⟨{ size, align, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := m.clock,
-      died := none, kind := .object true, owner, volatile := [], regLike := rl },
+      died := none, kind := .object true, owner, volatile := [], regLike := rl, ty },
     by simp [Mem.alloc, Mem.update], hn, rfl, rfl, hsz, hal, hal0, rfl⟩
 
-theorem alloc_blocks_ne {m : Mem} {size align : Nat} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
-    {rl : Bool} {b : BlockId} (hb : b ≠ m.next) : (m.alloc size align vol kind owner rl).1.blocks b = m.blocks b := by
+theorem alloc_blocks_ne {m : Mem} {size align : Nat} {ty : DeclTy} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
+    {rl : Bool} {b : BlockId} (hb : b ≠ m.next) : (m.alloc size align ty vol kind owner rl).1.blocks b = m.blocks b := by
   simp [Mem.alloc, Mem.update, hb]
 
-theorem cellVal_alloc_ne {m : Mem} {size align : Nat} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
+theorem cellVal_alloc_ne {m : Mem} {size align : Nat} {ty : DeclTy} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
     {rl : Bool} {b : BlockId} (hb : b ≠ m.next) (n : Nat) (s : Bool) (al : Nat) :
-    cellVal (m.alloc size align vol kind owner rl).1 b n s al = cellVal m b n s al := by
+    cellVal (m.alloc size align ty vol kind owner rl).1 b n s al = cellVal m b n s al := by
   simp only [cellVal, alloc_blocks_ne hb]
 
-theorem alloc_next {m : Mem} {size align : Nat} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
-    {rl : Bool} : (m.alloc size align vol kind owner rl).1.next = m.next + 1 := rfl
+theorem alloc_next {m : Mem} {size align : Nat} {ty : DeclTy} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
+    {rl : Bool} : (m.alloc size align ty vol kind owner rl).1.next = m.next + 1 := rfl
 
-theorem alloc_id {m : Mem} {size align : Nat} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
-    {rl : Bool} : (m.alloc size align vol kind owner rl).2 = m.next := rfl
+theorem alloc_id {m : Mem} {size align : Nat} {ty : DeclTy} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
+    {rl : Bool} : (m.alloc size align ty vol kind owner rl).2 = m.next := rfl
 
 theorem storeMem_next {m : Mem} {b : BlockId} {n : Nat} {v : Int} : (storeMem m b n v).next = m.next := by
   unfold storeMem; split <;> rfl

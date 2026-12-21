@@ -73,13 +73,13 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
     | alloc ha =>
       rw [h.cbody]
       have ha' := allocSlots_congr (func_slotDecl _).symm ha
-      rw [← h.same.fn, ← h.same.slots] at ha'
+      rw [← h.same.fn, ← h.same.slots, ← h.same.unit] at ha'
       exact ⟨_, .alloc ha'⟩
     | allocUB hsome hno =>
       rw [h.cbody]
       refine ⟨_, .allocUB (fun s hs' => by rw [h.same.fn]; exact hsome s hs') ?_⟩
       rintro ⟨σ, m', bs, ha⟩
-      rw [h.same.fn, h.same.slots] at ha
+      rw [h.same.fn, h.same.slots, h.same.unit] at ha
       exact hno ⟨σ, m', bs, allocSlots_congr (func_slotDecl _) ha⟩
     | free =>
       rw [h.cbody]; exact ⟨_, .free⟩

@@ -690,7 +690,8 @@ def check(text, allow=()):
                         # Any operand but a standalone integer literal other
                         # than 0 (under parentheses and signs, the operand
                         # ending at it): an integer-to-pointer conversion,
-                        # outside the intake. A lexical check cannot type
+                        # which this lexical check refuses (the intake takes
+                        # some since #440). A lexical check cannot type
                         # other operands (`(void *)(1 + &a[0])` is pointer
                         # arithmetic).
                         k = j + 1

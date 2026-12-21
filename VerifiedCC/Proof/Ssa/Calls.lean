@@ -19,19 +19,19 @@ namespace VerifiedCC.Proof.Ssa
 open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Compile.Ssa
 open VerifiedCC.Compile (ssa)
 
-/-! ### Slot allocation and parameters depend on the slot declarations only -/
+/-! ### Slot allocation and parameters depend on the slot declarations and the object tables only -/
 
-theorem allocSlots_congr {f g : Func} (h : f.slotDecl = g.slotDecl) {σ m ss σ' m' bs}
-    (ha : AllocSlots f σ m ss σ' m' bs) : AllocSlots g σ m ss σ' m' bs := by
+theorem allocSlots_congr {f g : Func} (h : f.slotDecl = g.slotDecl) {u σ m ss σ' m' bs}
+    (ha : AllocSlots f u σ m ss σ' m' bs) (ht : f.tables = g.tables := by rfl) : AllocSlots g u σ m ss σ' m' bs := by
   induction ha with
   | nil => exact .nil
-  | cons hd hp _ ih => exact .cons (h ▸ hd) hp ih
+  | cons hd hp _ ih => exact .cons (h ▸ hd) (by rw [← ht]; exact hp) (by rw [← ht]; exact ih)
 
-theorem bindParams_congr {f g : Func} (h : f.slotDecl = g.slotDecl) {σ m ps vs σ' m' bs}
-    (ha : BindParams f σ m ps vs σ' m' bs) : BindParams g σ m ps vs σ' m' bs := by
+theorem bindParams_congr {f g : Func} (h : f.slotDecl = g.slotDecl) {u σ m ps vs σ' m' bs}
+    (ha : BindParams f u σ m ps vs σ' m' bs) (ht : f.tables = g.tables := by rfl) : BindParams g u σ m ps vs σ' m' bs := by
   induction ha with
   | nil => exact .nil
-  | cons hd hp hi _ ih => exact .cons (h ▸ hd) hp hi ih
+  | cons hd hp hi _ ih => exact .cons (h ▸ hd) (by rw [← ht]; exact hp) (by rw [← ht]; exact hi) (by rw [← ht]; exact ih)
 
 theorem isCall_renI (u d : ATemp → Nat) (i : Instr) : isCall (renI u d i) = isCall i := by
   cases i <;> rfl

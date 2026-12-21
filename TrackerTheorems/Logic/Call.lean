@@ -187,7 +187,7 @@ theorem callStep_internal {L : Linked} {E : EnvSpec} {log : List Event} {r : REx
     rw [hk] at hk'; cases hk'
 /-- The block a parameter `p` gets, allocated in `m`. -/
 abbrev paramAlloc (L : Linked) (a : Act) (m : Mem) (p : Param) (n : Nat) : Mem × BlockId :=
-  m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)
+  m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false
 
 /-- **Binding one integer parameter**: a fresh block, holding the
 argument converted to the parameter's type. -/

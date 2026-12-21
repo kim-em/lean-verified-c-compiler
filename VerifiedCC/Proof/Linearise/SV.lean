@@ -51,8 +51,8 @@ theorem slotsOK_set {σ : Slots} {n : Nat} (h1 : ∀ x b, σ x = some b → b < 
     · cases hy; exact absurd (h1 x _ hx) (Nat.lt_irrefl _)
     · exact h2 x y b hx hy
 
-theorem allocSlots_ok {f : Cfg.Func} {σ : Slots} {m : Mem} {ss : List SlotId} {σ' : Slots} {m' : Mem}
-    {bs : List BlockId} (h : Cfg.AllocSlots f σ m ss σ' m' bs) :
+theorem allocSlots_ok {f : Cfg.Func} {u : Nat} {σ : Slots} {m : Mem} {ss : List SlotId} {σ' : Slots} {m' : Mem}
+    {bs : List BlockId} (h : Cfg.AllocSlots f u σ m ss σ' m' bs) :
     (∀ x b, σ x = some b → b < m.next) → SlotsInj σ → (∀ x b, σ' x = some b → b < m'.next) ∧ SlotsInj σ' := by
   induction h with
   | nil => exact fun h1 h2 => ⟨h1, h2⟩
@@ -61,8 +61,8 @@ theorem allocSlots_ok {f : Cfg.Func} {σ : Slots} {m : Mem} {ss : List SlotId} {
     have := slotsOK_set h1 h2 s
     exact ih this.1 this.2
 
-theorem bindParams_ok {f : Cfg.Func} {σ : Slots} {m : Mem} {ps : List (SlotId × Sty)} {vs : List Val}
-    {σ' : Slots} {m' : Mem} {bs : List BlockId} (h : Cfg.BindParams f σ m ps vs σ' m' bs) :
+theorem bindParams_ok {f : Cfg.Func} {u : Nat} {σ : Slots} {m : Mem} {ps : List (SlotId × Sty)} {vs : List Val}
+    {σ' : Slots} {m' : Mem} {bs : List BlockId} (h : Cfg.BindParams f u σ m ps vs σ' m' bs) :
     (∀ x b, σ x = some b → b < m.next) → SlotsInj σ → (∀ x b, σ' x = some b → b < m'.next) ∧ SlotsInj σ' := by
   induction h with
   | nil => exact fun h1 h2 => ⟨h1, h2⟩
@@ -72,8 +72,8 @@ theorem bindParams_ok {f : Cfg.Func} {σ : Slots} {m : Mem} {ps : List (SlotId �
     have hn := (Bridge.LiveOwner.OwnK.initialise hS).next
     exact ih (fun x b hx => Nat.lt_of_lt_of_le (this.1 x b hx) hn) this.2
 
-theorem start_ok {f : Cfg.Func} {m : Mem} {ps : List (SlotId × Sty)} {vs : List Val}
-    {σ' : Slots} {m' : Mem} {bs : List BlockId} (h : Cfg.BindParams f (fun _ => none) m ps vs σ' m' bs)
+theorem start_ok {f : Cfg.Func} {u₀ : Nat} {m : Mem} {ps : List (SlotId × Sty)} {vs : List Val}
+    {σ' : Slots} {m' : Mem} {bs : List BlockId} (h : Cfg.BindParams f u₀ (fun _ => none) m ps vs σ' m' bs)
     (u : Nat) (fn : Cfg.Func) : ActOK m'.next (Cfg.Act.start u fn σ' bs) :=
   bindParams_ok h (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)
 
@@ -150,11 +150,11 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
     have hn := (OwnK.freeAll m (a.instances ss)).next
     exact ⟨h.1.mono hn, stk_mono h.2 hn⟩
   | @dynAlloc s n body term a stk m sz d _ _ _ =>
-    have hn := (OwnK.alloc m (C.vlaBytes sz) DynDecl.align [] (.object d.writable) .unit (rl := false)).next
+    have hn := (OwnK.alloc m (C.vlaBytes sz) DynDecl.align .untyped [] (.object d.writable) .unit (rl := false)).next
     exact ⟨slotsOK_set h.1.1 h.1.2 s, stk_mono h.2 hn⟩
   | dynAllocUB => trivial
   | @alloca x n body term a stk m sz _ _ =>
-    have hn := (OwnK.alloc m (C.vlaBytes sz) DynDecl.align [] (.object true) .unit (rl := false)).next
+    have hn := (OwnK.alloc m (C.vlaBytes sz) DynDecl.align .untyped [] (.object true) .unit (rl := false)).next
     exact ⟨actOK_slots (h.1.mono hn) rfl, stk_mono h.2 hn⟩
   | allocaUB => trivial
   | jump ht =>

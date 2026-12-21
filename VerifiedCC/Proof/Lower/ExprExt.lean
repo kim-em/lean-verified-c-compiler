@@ -150,6 +150,10 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
   | fconv h1 h2 => exact .fconv h1 h2
   | ptrAddDyn h1 h2 h3 h4 => rw [commitAdd_ext]; exact .ptrAddDyn h1 h2 h3 (h4.ext d)
   | ptrDiffDyn h1 h2 h3 h4 h5 h6 h7 => exact .ptrDiffDyn h1 h2 h3 (h4.ext d) h5 h6 h7
+  | aload h1 h2 h3 => exact .aload h1 (h2.ext d) h3
+  | astore h1 h2 h3 h4 => exact .astore h1 h2 (h3.ext d) h4
+  | armw h1 h2 h3 h4 h5 h6 => exact .armw h1 h2 (h3.ext d) h4 (h5.ext d) h6
+  | afence => exact .afence
 
 /-- The lowered memory's instruction step, from the C memory equal to it
 but for `extDefs`. -/

@@ -204,14 +204,20 @@ theorem head_convInt {fl cf fe : Bool} {ck e ty k n w s v n₁ w' s'} (hT : X.T 
     obtain ⟨fk, hfk⟩ := Option.isSome_iff_exists.mp hfe
     have hw := conv_flt_wrongs hck hn (flt?_ty hfk) hk₂ hcu
     exact ⟨fun _ _ _ _ => .inl hw, fun _ => hw⟩
-  have hnb : k₂ ≠ .bool := by
+  -- An identity pointer cast's result is a pointer, not an integer.
+  have hnid : ∀ k' q, Slice.identityPtrCast k' q ty ≠ true := fun k' q hid => by
+    obtain ⟨-, ⟨τ, hτ⟩, hd, -⟩ := identityPtrCast_spec hid
+    obtain ⟨t, qs, w₀, hq, -, ht⟩ := slice_ty (hd.trans hτ)
+    rw [hq] at hk₂
+    rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, rfl, -⟩
+    · cases h'
+    · cases hk₂
+  have hA : Typed.isIntTy e = true ∧ Typed.qIsIntTy ty = true ∧ Typed.qIsBool ty = false := by
     rcases hck with rfl | rfl | rfl | rfl | rfl <;>
-    · simp only [Typed.node', Typed.intConv, Bool.and_eq_true, Bool.not_eq_true'] at hty
-      exact ne_bool_of hty.2.1 hty.2.2 hk₂
-  have he : ∃ k₁, e.ty.ty = .int k₁ := by
-    rcases hck with rfl | rfl | rfl | rfl | rfl <;>
-    · simp only [Typed.node', Typed.intConv, Bool.and_eq_true, Bool.not_eq_true'] at hty
-      exact intTy_ty hty.1.2
+    · simp only [Typed.node', Typed.intConv, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hty
+      exact hty.2.resolve_right (hnid _ _)
+  have hnb : k₂ ≠ .bool := ne_bool_of hA.2.1 hA.2.2 hk₂
+  have he : ∃ k₁, e.ty.ty = .int k₁ := intTy_ty hA.1
   exact HeadOKAt.instr rfl (fun ρ' m' hi => by
       obtain ⟨rfl, h'⟩ := step_convInt hT.symm hck hn he hk₂ hs hnb hcu (hb.2.2 _ rfl) hi; exact CUm.of_cu h')
     (rb_temp (by omega)) (by omega) (step_convInt_stuck hck hn he hk₂ hcu)

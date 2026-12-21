@@ -150,10 +150,10 @@ theorem storeMem (h : MemOK m) {b : BlockId} (hb : ∀ blk, m.blocks b = some bl
     (v : Int) : MemOK (VerifiedCC.Logic.storeMem m b n v) := h.setMem hb _ _
 
 /-- **An allocation of a block not shared** (as the units' are). -/
-theorem alloc (h : MemOK m) {size align : Nat} {vr : List (Nat × Nat)} {kd : BlockKind} {o : Owner} {rl : Bool}
-    (hal : 0 < align) (hfit : align + size ≤ addrBound) : MemOK (m.alloc size align vr kd o rl).1 := by
+theorem alloc (h : MemOK m) {size align : Nat} {ty : DeclTy} {vr : List (Nat × Nat)} {kd : BlockKind} {o : Owner} {rl : Bool}
+    (hal : 0 < align) (hfit : align + size ≤ addrBound) : MemOK (m.alloc size align ty vr kd o rl).1 := by
   obtain ⟨pl, hc⟩ := h.minv.consistent
-  obtain ⟨pl', hc', -⟩ := VerifiedCC.Proof.CStep.alloc_consistent (vr := vr) (k := kd) (o := o) (rl := rl) hc
+  obtain ⟨pl', hc', -⟩ := VerifiedCC.Proof.CStep.alloc_consistent (ty := ty) (vr := vr) (k := kd) (o := o) (rl := rl) hc
     h.fresh hal hfit (fun c hc _ => ⟨locOf_upd (h.cons c hc).1 (Nat.le_refl _), locOf_upd (h.cons c hc).2 (Nat.le_refl _)⟩)
   refine h.of_flags ((VerifiedCC.Proof.CStep.alloc_pres ⟨pl', hc'⟩) h.minv).1 (clocked_alloc h.clocked)
     ((consBelow_alloc h.cons).mono (by simp [Mem.alloc])) (fun b blk' hb => ?_) (fun b blk hb hs => ?_)
@@ -281,10 +281,10 @@ theorem envOps_aux {A : Nat → Prop} {ops : List EnvOp} (he : Mem.EnvOps A m op
     intro hfr hcl hcons hex hwd hfg
     have hcont : blk.contents = fun _ => .undef := by simp [Mem.alloc, Mem.update] at hb; rw [← hb]
     have hdied : blk.died = none := by simp [Mem.alloc, Mem.update] at hb; rw [← hb]
-    have hold : ∀ b', b' ≠ m₀.next → ((m₀.alloc n 1 [] (.object true) .envHeap).1.update m₀.next
+    have hold : ∀ b', b' ≠ m₀.next → ((m₀.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m₀.next
         { blk with addr := some a, exposed := true, shared := true }).blocks b' = m₀.blocks b' := by
       intro b' hne; simp [Mem.alloc, Mem.update, hne]
-    have hnew : ((m₀.alloc n 1 [] (.object true) .envHeap).1.update m₀.next
+    have hnew : ((m₀.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m₀.next
         { blk with addr := some a, exposed := true, shared := true }).blocks m₀.next =
         some { blk with addr := some a, exposed := true, shared := true } := by simp [Mem.update]
     have hlt : ∀ b' blk', m₀.blocks b' = some blk' → b' ≠ m₀.next := fun b' blk' h e => by
@@ -406,7 +406,7 @@ theorem resetOf_extDefs {m m' : Mem} {b : BlockId} {n : Nat} (hr : ResetOf m b n
 theorem storeMem_extDefs (m : Mem) (b : BlockId) (n : Nat) (v : Int) : (storeMem m b n v).extDefs = m.extDefs := by
   unfold storeMem; split <;> rfl
 
-theorem alloc_extDefs (m : Mem) {size align vr kd o rl} : (m.alloc size align vr kd o rl).1.extDefs = m.extDefs := rfl
+theorem alloc_extDefs (m : Mem) {size align ty vr kd o rl} : (m.alloc size align ty vr kd o rl).1.extDefs = m.extDefs := rfl
 
 /-- A block's flags, alive and not shared, survive a store to it. -/
 theorem storeMem_flags {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (n : Nat) (v : Int) :

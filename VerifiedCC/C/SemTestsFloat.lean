@@ -913,9 +913,9 @@ theorem bindParams_knr_float (L : Linked) (hT : L.target = T) {a m q a' m' bs} (
     (hv : q.var.type.ty = .float .float) (hi : q.incoming.ty = .float .double)
     (h : BindParams L a m [q] [.f64 x] a' m' bs) :
     ∃ r al m₁, X86Float.C.Double.ToFloatPermitted (.ofBits x) (IEEEFloat.F32.ofBits r) ∧
-      (m.alloc 4 q.var.align (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type)).1.Initialise (.flt .f32) al
-        (.blk (m.alloc 4 q.var.align (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type)).2 0) (.f32 r)
-        (m.alloc 4 q.var.align (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type)).2 0 m₁ := by
+      (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type) .unit false).1.Initialise (.flt .f32) al
+        (.blk (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type) .unit false).2 0) (.f32 r)
+        (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type) .unit false).2 0 m₁ := by
   cases h with
   | cons _ hacc _ hin _ =>
     simp only [hv, hi, entryVal] at hin

@@ -31,8 +31,8 @@ private theorem noSharedObj_update {m : Mem} {b : BlockId} {blk : Block} (h : No
 private theorem commit_blocks (m : Mem) (p : Ptr) (s : Bool) : (m.commit p s).blocks = m.blocks := by
   cases p <;> simp only [Mem.commit] <;> split <;> rfl
 
-private theorem noSharedObj_alloc {m : Mem} (h : NoSharedObj m) (n al : Nat) (vr : List (Nat × Nat)) (k : BlockKind) :
-    NoSharedObj (m.alloc n al vr k).1 :=
+private theorem noSharedObj_alloc {m : Mem} (h : NoSharedObj m) (n al : Nat) (ty : DeclTy) (vr : List (Nat × Nat))
+    (k : BlockKind) (o : Owner) (rl : Bool) : NoSharedObj (m.alloc n al ty vr k o rl).1 :=
   noSharedObj_update (m := m) h (fun h => nomatch h)
 
 private theorem noSharedObj_write {m : Mem} (h : NoSharedObj m) (p : Ptr) {b : BlockId} {blk : Block}
@@ -45,11 +45,11 @@ private theorem noSharedObj_bind {L : Linked} {a m ps vs a' m' bs} (hb : BindPar
   induction hb with
   | nil => exact h
   | cons _ _ _ hi _ ih =>
-    cases hi with | mk _ hb _ => exact ih (noSharedObj_write (noSharedObj_alloc h _ _ _ _) _ hb _ _)
+    cases hi with | mk _ hb _ => exact ih (noSharedObj_write (noSharedObj_alloc h _ _ _ _ _ _ _) _ hb _ _)
   | consFlt _ _ _ _ _ _ _ _ _ hi _ ih =>
-    cases hi with | mk _ hb _ => exact ih (noSharedObj_write (noSharedObj_alloc h _ _ _ _) _ hb _ _)
+    cases hi with | mk _ hb _ => exact ih (noSharedObj_write (noSharedObj_alloc h _ _ _ _ _ _ _) _ hb _ _)
   | consAgg _ _ _ _ _ _ hi _ ih =>
-    cases hi with | mk _ hb _ => exact ih (noSharedObj_write (noSharedObj_alloc h _ _ _ _) _ hb _ _)
+    cases hi with | mk _ hb _ => exact ih (noSharedObj_write (noSharedObj_alloc h _ _ _ _ _ _ _) _ hb _ _)
 
 private theorem noSharedObj_freeAll {m : Mem} (bs : List BlockId) (h : NoSharedObj m) : NoSharedObj (m.freeAll bs) := by
   induction bs generalizing m with
@@ -206,14 +206,14 @@ theorem xor_body (f : String) (b : Nat) (us : List Program) (pr : Nat → Verifi
     cases hsz
     cases hacc
     cases hrest
-    have hc : CellAt (m₁.alloc 8 8 [] (.object true)).1 m₁.next 8 8 :=
+    have hc : CellAt (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) [] (.object true) .unit false).1 m₁.next 8 8 :=
       cellAt_alloc (by decide) (by decide) (by decide) (by decide)
-    have hs' : (m₁.alloc 8 8 [] (.object true)).1.Initialise (.int 8 false) 8 (.blk m₁.next 0)
+    have hs' : (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) [] (.object true) .unit false).1.Initialise (.int 8 false) 8 (.blk m₁.next 0)
         (.int (convInt Target.x86_64_linux .ulong (w.toNat : Int))) m₁.next 0 m₃ := hs
     have hm := initialise_cell_inv hc hs'
     subst hm
     -- The memory and the activation after binding.
-    generalize hM : storeMem (m₁.alloc 8 8 [] (.object true)).1 m₁.next 8
+    generalize hM : storeMem (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) [] (.object true) .unit false).1 m₁.next 8
       (convInt Target.x86_64_linux .ulong (w.toNat : Int)) = M
     have hcv : cellVal M m₁.next 8 false 8 = some (w.toNat : Int) := by
       have e1 : Target.x86_64_linux.isSigned .ulong = false := rfl
@@ -334,7 +334,7 @@ theorem decode_unique {m₂ vs} (h : OfAbiList LX.target (LX.comps 0) (LX.enums 
 
 /-- `x`'s cell (block 1, 8 bytes) can be placed at 128. -/
 theorem consistent :
-    Mem.Consistent (m0.alloc 8 8 [] (.object true)).1 (fun b => if b = 0 then 64 else 128) := by
+    Mem.Consistent (m0.alloc 8 8 (LX.declTy 0 u64) [] (.object true) .unit false).1 (fun b => if b = 0 then 64 else 128) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [Mem.alloc, Mem.update, fnMem, mem1]⟩
   · by_cases h0 : b = 0
     · subst h0; simp [Mem.alloc, Mem.update, fnMem, mem1] at hb; subst hb; simp [blk0, Block.Fits, Mem.addrBound]

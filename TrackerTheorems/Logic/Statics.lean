@@ -111,8 +111,8 @@ theorem storeMem_comm (m : Mem) {b b' : BlockId} (hne : b ≠ b') (n n' : Nat) (
 
 /-- **A store into an old block commutes with an allocation.** -/
 theorem storeMem_alloc (m : Mem) {b : BlockId} (hb : b < m.next) (n : Nat) (v : Int) (size align : Nat)
-    (vr : List (Nat × Nat)) (kd : BlockKind) (o : Owner) (rl : Bool) :
-    ((storeMem m b n v).alloc size align vr kd o rl).1 = storeMem (m.alloc size align vr kd o rl).1 b n v := by
+    (ty : DeclTy) (vr : List (Nat × Nat)) (kd : BlockKind) (o : Owner) (rl : Bool) :
+    ((storeMem m b n v).alloc size align ty vr kd o rl).1 = storeMem (m.alloc size align ty vr kd o rl).1 b n v := by
   have hne : b ≠ m.next := by bomega
   rw [storeMem_def, storeMem_def]
   cases m
@@ -123,8 +123,8 @@ theorem storeMem_alloc (m : Mem) {b : BlockId} (hb : b < m.next) (n : Nat) (v : 
   · simp [h1]
 
 theorem storeMem_alloc_next (m : Mem) (b : BlockId) (n : Nat) (v : Int) (size align : Nat)
-    (vr : List (Nat × Nat)) (kd : BlockKind) (o : Owner) (rl : Bool) :
-    ((storeMem m b n v).alloc size align vr kd o rl).2 = (m.alloc size align vr kd o rl).2 := by
+    (ty : DeclTy) (vr : List (Nat × Nat)) (kd : BlockKind) (o : Owner) (rl : Bool) :
+    ((storeMem m b n v).alloc size align ty vr kd o rl).2 = (m.alloc size align ty vr kd o rl).2 := by
   simp [Mem.alloc, storeMem_next]
 
 /-- **A frame survives a write made on both sides** into a block of the
@@ -186,9 +186,9 @@ theorem refl (m : Mem) : Pushed m m 0 where
 /-- One more block: allocated at the next block, then any bytes set in
 it (`setMem`, at any offset; the parameter-binding lemmas give which
 bytes a parameter's cell holds). -/
-theorem pushBytes {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) (vr : List (Nat × Nat))
-    (kd : BlockKind) (off : Nat) (bs : List AByte) :
-    Pushed m (VerifiedCC.Logic.setMem (m'.alloc size align vr kd).1 m'.next off bs) (k + 1) where
+theorem pushBytes {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) (ty : DeclTy)
+    (vr : List (Nat × Nat)) (kd : BlockKind) (off : Nat) (bs : List AByte) :
+    Pushed m (VerifiedCC.Logic.setMem (m'.alloc size align ty vr kd .unit false).1 m'.next off bs) (k + 1) where
   next := by rw [setMem_next, alloc_next, h.next]; bomega
   clock := by rw [setMem_clock]; simp only [Mem.alloc, Mem.update, h.clock]; bomega
   old b hb := by
@@ -212,10 +212,10 @@ theorem pushBytes {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) 
 
 /-- One more parameter: a block allocated at the next block and
 initialised. -/
-theorem push {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) (vr : List (Nat × Nat)) (kd : BlockKind)
-    (n : Nat) (x : Int) :
-    Pushed m (VerifiedCC.Logic.storeMem (m'.alloc size align vr kd).1 m'.next n x) (k + 1) :=
-  h.pushBytes size align vr kd 0 _
+theorem push {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) (ty : DeclTy) (vr : List (Nat × Nat))
+    (kd : BlockKind) (n : Nat) (x : Int) :
+    Pushed m (VerifiedCC.Logic.storeMem (m'.alloc size align ty vr kd .unit false).1 m'.next n x) (k + 1) :=
+  h.pushBytes size align ty vr kd 0 _
 
 end Pushed
 
