@@ -34,7 +34,7 @@ static int sum_to(int n) {
 
 int main(void) {
   int x = 1;
-  ({ x++; ; });
+  ({ { x++; } });
   line(x);
   (void)({ if (x == 2) x = 10; else x = 20; });
   line(x);
@@ -42,7 +42,7 @@ int main(void) {
   ((void) sizeof ((x == 11) ? 1 : 0), __extension__ ({ if (x == 11) ; else fail(2); }));
   ((void) sizeof ((++calls == 1) ? 1 : 0), __extension__ ({ if (++calls == 1) ; else fail(3); }));
   line(calls);
-  ({ ({ x++; ; }); { x *= 2; } line(x); for (; x < 25; ) x++; ; });
+  ({ ({ { x++; } }); { x *= 2; } line(x); for (; x < 25; ) x++; });
   line(x);
   ({});
   ({ do { ++x; } while (0); });

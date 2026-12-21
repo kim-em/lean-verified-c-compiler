@@ -2011,14 +2011,16 @@ private def has (id : String) (src : String) : Bool :=
 with no objects and no value is admitted: as the whole expression
 statement, under a conversion to `void`, or as glibc's `assert` makes it,
 the comma after a `(void) sizeof` constant. Its statements are checked as
-statements, another such statement expression among them. -/
+statements, another such statement expression among them. Each ends in a
+statement that is not an expression statement (here a compound
+statement), so the frontend gives it no value. -/
 theorem stmt_expr_stmt_admitted : True := by
   run_tac do
-    let r := ["int f(int x) { ({ x++; ; }); return x; }",
+    let r := ["int f(int x) { ({ { x++; } }); return x; }",
       "int f(int x) { (void)({ if (x) x = 1; }); return x; }",
       ("void abort(void); int f(int x) { ((void) sizeof ((x) ? 1 : 0), " ++ "__extension__ ({ if (x) ; else abort(); })); return x; }"),
       "int f(int x) { ({ while (x) { x--; } }); return x; }",
-      "int f(int x) { ({ ({ x++; ; }); ; }); return x; }",
+      "int f(int x) { ({ x++; { ({ { x++; } }); } }); return x; }",
       "int f(int x) { ({}); ({ do { ++x; } while (0); }); return x; }"].map ids?
     unless r.all (· == some []) do throwError m!"got {repr r}"
   trivial
@@ -2030,33 +2032,37 @@ declaration in a block inside it, or a `switch` in them is
 at statement position, is the node `slice.expr` refuses. -/
 theorem stmt_expr_stmt_refused : True := by
   run_tac do
-    let r := [("int f(int x) { ({ x = ({ x; }); ; }); return x; }", "slice.expr"),
-      ("int f(int x) { ({ if (x) goto out; ; }); out: return x; }", "slice.stmt-expr"),
-      ("int f(int x) { for (;;) { ({ break; ; }); } return x; }", "slice.stmt-expr"),
-      ("int f(int x) { for (;;) { ({ continue; ; }); } return x; }", "slice.stmt-expr"),
-      ("int f(int x) { for (;;) { ({ for (;;) break; ; }); } return x; }", "slice.stmt-expr"),
-      ("int f(int x) { ({ if (x) return 1; ; }); return x; }", "slice.stmt-expr"),
-      ("int f(int x) { ({ { int t = 1; x = t; } ; }); return x; }", "slice.stmt-expr"),
-      ("int f(int x) { ({ switch (x) { default: ; } ; }); return x; }", "slice.stmt-expr"),
-      ("int f(int x) { ({ l: x++; ; }); return x; }", "slice.stmt-expr"),
-      ("int f(int x) { ({ int t = 1; x = t; ; }); return x; }", "slice.expr"),
-      ("int f(int x) { ({ x; }); return x; }", "slice.expr"),
-      ("int f(int x) { ({ (void)({ x++; ; }); }); return x; }", "slice.expr"),
-      ("int f(int x) { ((void)0, ({ x++; ; })); return x; }", "slice.expr"),
+    let r := [("int f(int x) { ({ { x = ({ 1; }); } }); return x; }", "slice.expr"),
+      ("int f(int x) { ({ if (x) goto out; }); out: return x; }", "slice.stmt-expr"),
+      ("int f(int x) { for (;;) { ({ { break; } }); } return x; }", "slice.stmt-expr"),
+      ("int f(int x) { for (;;) { ({ { continue; } }); } return x; }", "slice.stmt-expr"),
+      ("int f(int x) { for (;;) { ({ for (;;) break; }); } return x; }", "slice.stmt-expr"),
+      ("int f(int x) { ({ if (x) return 1; }); return x; }", "slice.stmt-expr"),
+      ("int f(int x) { ({ { int t = 1; x = t; } }); return x; }", "slice.stmt-expr"),
+      ("int f(int x) { ({ switch (x) { default: ; } }); return x; }", "slice.stmt-expr"),
+      ("int f(int x) { ({ l: { x++; } }); return x; }", "slice.stmt-expr"),
+      -- Objects of its own, no value.
+      ("int f(int x) { ({ int t = 1; { x = t; } }); return x; }", "slice.expr"),
+      -- A value.
+      ("int f(int x) { ({ 1; }); return x; }", "slice.expr"),
+      ("int f(int x) { ({ (void)({ { x++; } }); }); return x; }", "slice.expr"),
+      -- Another comma left operand, or one with a side effect.
+      ("int f(int x) { ((void)0, ({ { x++; } })); return x; }", "slice.expr"),
+      ("int f(int x) { ((void)x++, ({ if (1) x++; })); return x; }", "slice.expr"),
+      -- Not at statement position.
       ("int f(int x) { int y = ({ x++; x; }); return y; }", "slice.expr"),
-      ("int f(int x) { return ({ x++; ; }), x; }", "slice.expr"),
+      ("int f(int x) { return ({ { x++; } }), x; }", "slice.expr"),
       -- A forbidden statement inside a statement expression inside one.
-      ("void f(void) { ({ for (;;) { ({ break; ; }); } }); }", "slice.stmt-expr"),
-      -- A comma whose left operand has a side effect.
-      ("int f(int x) { ((void)x++, ({ if (1) x++; })); return x; }", "slice.expr")]
+      ("void f(void) { ({ for (;;) { ({ { break; } }); } }); }", "slice.stmt-expr")]
     for (src, id) in r do
       unless ids? src == some [id] do throwError m!"{src}: got {repr (ids? src)}"
-    -- An `asm` statement among them: refused for that too, and the message
-    -- names it.
-    for src in ["void f(void) { ({ __asm__(\"\"); ; }); }"] do
-      let ms := (elab? src).map fun p => (check p).toList.map (·.message)
-      unless ms.map (fun ms => ms.any fun m => (m.splitOn "an asm statement or a pragma").length > 1) == some true do
-        throwError m!"{src}: got {repr ms}"
+    -- An `asm` statement among them: refused for the statement expression
+    -- (whose message names it) and for itself.
+    let src := "void f(void) { ({ __asm__(\"\"); }); }"
+    unless ids? src == some ["slice.stmt-expr", "slice.asm"] do throwError m!"{src}: got {repr (ids? src)}"
+    let ms := (elab? src).map fun p => (check p).toList.map (·.message)
+    unless ms.map (fun ms => ms.any fun m => (m.splitOn "an asm statement").length > 1) == some true do
+      throwError m!"{src}: got {repr ms}"
   trivial
 
 -- A `goto` out of a statement expression in an `asm` operand, from a VLA's
