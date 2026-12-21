@@ -245,7 +245,7 @@ inductive RowClass where
   deriving DecidableEq, Repr
 
 /-- **Section 3.2's table** for a non-local row `s` of input `o`. -/
-def classify (o : InputObj) (s : InputSym) : RowClass :=
+def classify (secs : Array InputSec) (s : InputSym) : RowClass :=
   if s.bind != Elf.STB_GLOBAL && s.bind != Elf.STB_WEAK then .bad s!"binding {s.bind} (STB_GNU_UNIQUE, or another)"
   else if s.type == Elf.STT_TLS || s.type == Elf.STT_GNU_IFUNC then .bad s!"type {s.type} (STT_TLS or STT_GNU_IFUNC)"
   else match s.place with
@@ -258,7 +258,7 @@ def classify (o : InputObj) (s : InputSym) : RowClass :=
     else .bad s!"a common of type {s.type}"
   | .section k v =>
     if ![Elf.STT_OBJECT, Elf.STT_NOTYPE, Elf.STT_FUNC].contains s.type then .bad s!"a defined row of type {s.type}"
-    else match o.secs[k]? with
+    else match secs[k]? with
     | none => .bad s!"section index {k}, which the input does not have"
     | some sec =>
       if sec.flags &&& Elf.SHF_ALLOC == 0 then .bad s!"in the section {sec.name}, which is not allocated"
@@ -274,22 +274,24 @@ def ourSyms (ns : Std.HashSet Label) (o : InputObj) : List InputSym :=
   o.syms.filter fun s => s.bind != Elf.STB_LOCAL && ns.contains s.name
 
 /-- The admitted defined rows of `o` among `syms`, numbered per name
-(`counts`: the earlier definitions of each name). -/
-def rowsFrom (o : InputObj) : Std.HashMap Label Nat → List InputSym → List WRow
+(`counts`: the earlier definitions of each name); `secs`, `o`'s
+sections as an array, made once per input. -/
+def rowsFrom (o : InputObj) (secs : Array InputSec) : Std.HashMap Label Nat → List InputSym → List WRow
   | _, [] => []
   | counts, s :: ss =>
-    match classify o s with
+    match classify secs s with
     | .defined form func =>
       let k := counts.getD s.name 0
-      { occ := o.occ, input := o.name, nth := k, sym := s, form, func } :: rowsFrom o (counts.insert s.name (k + 1)) ss
-    | _ => rowsFrom o counts ss
+      { occ := o.occ, input := o.name, nth := k, sym := s, form, func } :: rowsFrom o secs (counts.insert s.name (k + 1)) ss
+    | _ => rowsFrom o secs counts ss
 
 /-- **The admitted defined rows of one input** of the names `ns`. -/
-def inputRows (ns : Std.HashSet Label) (o : InputObj) : List WRow := rowsFrom o {} (ourSyms ns o)
+def inputRows (ns : Std.HashSet Label) (o : InputObj) : List WRow := rowsFrom o o.secs.toArray {} (ourSyms ns o)
 
 /-- The refused rows of one input (`commonInputForm`). -/
 def formProblemsOf (ns : Std.HashSet Label) (o : InputObj) : List Problem :=
-  (ourSyms ns o).filterMap fun s => match classify o s with
+  let secs := o.secs.toArray
+  (ourSyms ns o).filterMap fun s => match classify secs s with
     | .bad why => some (.commonInputForm o.name s.name why)
     | _ => none
 
@@ -314,7 +316,7 @@ def secIndexOf : InputPlace → Nat
   | .section k _ => k
   | _ => 0
 
-def placeProj (secs : List InputSec) : InputPlace → PlaceProj
+def placeProj (secs : Array InputSec) : InputPlace → PlaceProj
   | .undef => .undef
   | .common s a l => .common s a l
   | .section k v => match secs[k]? with
@@ -323,7 +325,7 @@ def placeProj (secs : List InputSec) : InputPlace → PlaceProj
   | .other i v => .other i v
 
 /-- A row's projection, for `UnitIdentity`. -/
-def symProj (secs : List InputSec) (s : InputSym) : String × Nat × Nat × Nat × PlaceProj × Nat :=
+def symProj (secs : Array InputSec) (s : InputSym) : String × Nat × Nat × Nat × PlaceProj × Nat :=
   (s.name, s.bind, s.type, s.vis, placeProj secs s.place, s.size)
 
 /-- The two lists are equal as multisets, in one pass over each: of
@@ -343,7 +345,7 @@ def unitIdentity (u : UnitObj) (o : InputObj) : Option String :=
   else if !bagEq ((o.secs.filter (·.flags &&& Elf.SHF_ALLOC != 0)).map secProj)
       ((u.secs.filter (·.flags &&& Elf.SHF_ALLOC != 0)).map secProj) then
     some s!"its input {o.name}'s allocated sections are not the replayed object's"
-  else if !bagEq (o.syms.map (symProj o.secs)) (u.syms.map (symProj u.secs)) then
+  else if !bagEq (o.syms.map (symProj o.secs.toArray)) (u.syms.map (symProj u.secs.toArray)) then
     some s!"its input {o.name}'s symbol table is not the replayed object's"
   else none
 
