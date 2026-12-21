@@ -6,8 +6,10 @@ import Driver.Args
 import Driver.Refusal
 import Driver.FoldedRem
 import Driver.BoolInit
+import Driver.GnuFold
 import Driver.VisAttr
 import Driver.VolInit
+import Driver.AlignofComma
 import Driver.CaseRange
 import Driver.PlacementAttr
 import Driver.NoreturnAttr
@@ -1105,27 +1107,27 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- A pointer converted to `_Bool` in a static initialiser is folded
   -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
-    return .error (subsetRefusal .boolInit (toString pos) "this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8), the overflow of its index or that the names it uses are defined (6.9p5), so it could hide undefined behaviour; " " (a _Bool's static initialiser may have only integer and character constants and operators; another integer object's, outside the operand of sizeof or an alignof, no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof), no identifier but an enumeration constant not spelled as a builtin (__builtin_...) or a file-scope typedef name of an integer type other than _Bool or an enumerated type, neither declared by the unit as an object, function, parameter or automatic object of a function definition or other typedef name nor named, from the typedef keyword on, in a block-scope typedef declaration or one that may name _Bool, no declarator name (a prototype's parameter), no ( after a type name, tag or declarator * (a function or parenthesised declarator), no __attribute__, a tag or an offsetof member with no index and no sizeof, alignof, _Generic or nested offsetof in its type name, and no abstract pointer declarator but as a generic association's type, string literal but a whole element or a comma operand, compound literal, statement expression, nullptr, -> or label address (&&); in a unit with a tag defined inside parentheses or brackets, a struct, union or enum keyword or a statement expression inside a _Generic or __builtin_constant_p, a tag defined after an attribute or _Alignas argument naming an identifier, or an enumeration whose constants have its type, no identifier and no offsetof at all, the operands of sizeof and alignof included, as the frontend can bind such a unit's names out of source order and give a defined expression another value; a structure or union's none of those keywords and no typedef name of _Bool)")
-  -- Two C names of one symbol (`__asm__` labels): the pinned frontend
-  -- takes them for different objects, and can fold `__builtin_constant_p`
-  -- of an expression that compares their addresses to 1, discarding its
-  -- nonconstant operands (`(&a == &b) ? (double)x : 1.0`), where GCC
-  -- gives 0 (lean-c-frontend#382, #887 review round 3). The folding drops
-  -- the references, so the slice's `slice.asm-shared` never sees them.
-  -- Until the frontend's fix, a unit with such names (system headers'
-  -- included: glibc's `<signal.h>` has one in the ISO dialects) and a
-  -- `__builtin_constant_p` token anywhere in the preprocessed unit is
-  -- refused: a temporary guard for #382, broader than the defect, lifted
-  -- with its pin. (Folding the comparison itself to unequal, in a static
-  -- initialiser say, is GCC 14's behaviour.)
-  let shared := p.sharedGlobals.toList.map (·.name) ++ p.sharedFunctions.toList.map (·.name)
-  if let some n := shared.head? then
-    let constantP := (Syntax.lex fo'.dialect (displayName path) (text?.getD "")).1.any fun t =>
-      match t.kind with
-      | .ident "__builtin_constant_p" => true
-      | _ => false
-    if constantP then
-      return .error (subsetRefusal .asmSharedFold path s!"a unit that uses __builtin_constant_p and in which __asm__ labels give one symbol several C names ('{n}' is one) is " ": the pinned frontend can fold __builtin_constant_p of an expression comparing two such names' addresses to 1 where GCC gives 0 (lean-c-frontend#382); this temporary guard, broader than the defect, is lifted with the frontend's fix")
+    return .error (subsetRefusal .boolInit (toString pos) "this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8), the overflow of its index or that the names it uses are defined (6.9p5), so it could hide undefined behaviour; " " (a _Bool's static initialiser may have only integer and character constants and operators; another integer object's, outside the operand of sizeof or an alignof as far as a lexical skip finds it, no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof), no identifier but an enumeration constant not spelled as a builtin (__builtin_...) or a file-scope typedef name of an integer type other than _Bool or an enumerated type, neither declared by the unit as an object, function, parameter or automatic object of a function definition or other typedef name nor named, from the typedef keyword on, in a block-scope typedef declaration or one that may name _Bool, no declarator name (a prototype's parameter), no ( after a type name, tag or declarator * (a function or parenthesised declarator), no __attribute__, a tag or an offsetof member with no index and no sizeof, alignof, _Generic or nested offsetof in its type name, and no abstract pointer declarator but as a generic association's type, string literal but a whole element or a comma operand, compound literal, statement expression, nullptr, -> or label address (&&); in a unit with a tag defined inside parentheses or brackets, a struct, union or enum keyword or a statement expression inside a _Generic or __builtin_constant_p, a tag defined after an attribute or _Alignas argument naming an identifier, or an enumeration whose constants have its type, no identifier and no offsetof at all, the operands of sizeof and alignof included, as the frontend can bind such a unit's names out of source order and give a defined expression another value; a structure or union's, in summary (the exact rule is in Driver/BoolInit.lean's docstrings): no _Bool or typeof keyword (any spelling above), no identifier spelled as one the typedef scan collects from a typedef declaration with one of them or with a name it collected (member designators and tags too), no compound literal as the whole initialiser or a whole list element, and each array designator's index in its own lists and each surviving initialiser of a member of an integer type other than _Bool as another integer object's)")
+  -- GNU `__alignof__` of an expression with a comma (`Driver.AlignofComma`):
+  -- the pinned frontend folds a comma's alignment from its right operand
+  -- only (`__alignof__(*(char *)(tick(), p))` is 8, GCC's 1; PR #978,
+  -- review round 3). A temporary guard, broader than the defect, lifted
+  -- with the frontend's fix.
+  if let some pos := (AlignofComma.alignofCommasIn fo'.dialect (displayName path) (text?.getD "")).head? then
+    return .error (subsetRefusal .alignofComma (toString pos) "a GNU __alignof__ whose operand has a comma is " ": the pinned frontend folds the alignment of a comma expression from its right operand only, where GCC gives another value (__alignof__(*(char *)(f(), p)) with long *p is 1 in GCC); this temporary guard, broader than the defect, is lifted with the frontend's fix")
+  -- GNU constants the pinned frontend folds to values other than GCC's
+  -- (`Driver.GnuFold`, issues #980 and #997), refused until its fixes are
+  -- pinned.
+  match GnuFold.defectIn fo'.dialect (displayName path) (text?.getD "") p with
+  | some (.alignofFunction, pos) =>
+    return .error (subsetRefusal .alignofFunction (toString pos) "this __alignof__ of an expression that may designate a function declared with an aligned attribute is " ": the pinned frontend folds __alignof__ of a function declared aligned (__alignof__(g), also through *&g) to 1, where GCC gives the function's alignment, and the scan cannot rule that out here (issue #980; refused until lean-c-frontend fixes it)")
+  | some (.alignofAssign, pos) =>
+    return .error (subsetRefusal .alignofAssign (toString pos) "this __alignof__ of an indirection through a cast of an assignment's result is " ": the pinned frontend may fold it to a value other than GCC's (it takes what an assignment's result points to as aligned to 1: __alignof__(*(char *)(p = q)) with long *p, *q is 1, where GCC gives 8), and the scan cannot rule that out here (issue #980; refused until lean-c-frontend fixes it)")
+  | some (.stmtExprDecl, pos) =>
+    return .error (subsetRefusal .stmtExprDecl (toString pos) "this statement expression, whose last block item, past null statements, static assertions, pragmas and attribute statements (which GCC skips when it ignores the attribute), may be a declaration that GCC skips (a typedef, one with the storage class of external linkage, one with no declarator or one of functions only) after an expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is " ": the pinned frontend gives such a statement expression the type void, where GCC gives it the type of that expression, and the scan cannot rule that out here (issue #980; refused until lean-c-frontend fixes it)")
+  | some (.stmtExprAttr, pos) =>
+    return .error (subsetRefusal .stmtExprAttr (toString pos) "this statement expression, whose last block item, past null statements, static assertions and pragmas, is an attribute statement (__attribute__((fallthrough)); or another) after what may be an expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is " ": the pinned frontend may take the attribute statement for a null statement and give the statement expression the type of that expression, where GCC 14 gives it the type void after a fallthrough or assume attribute statement, and the scan cannot rule that out here (issue #997; refused until lean-c-frontend fixes it)")
+  | none => pure ()
   -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
   -- refused with the slice's reasons. Every path below that returns a
   -- unit returns `pa`'s rejections instead when there are any.

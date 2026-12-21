@@ -83,7 +83,7 @@ evaluation. -/
 def a0L : Ast.Expr := .mk (.var (.local "a0")) dQT .lvalue default
 
 /-- The lvalue conversion of `a[0]`, its designator evaluated. -/
-def loadA0 : RExpr := .op (.conv .lvalue a0L false false) dQT [.loc (.blk 0 0) []]
+def loadA0 : RExpr := .op (.conv .lvalue a0L false false []) dQT [.loc (.blk 0 0) []]
 
 /-- The touch of the read. -/
 def a0Touch : Touch := ⟨false, 0, 0, 8, false, false, lvRepr a0L, touchKind (.flt .f64) a0L⟩
@@ -189,7 +189,7 @@ of type `float`, its evaluation taken as done. -/
 def b0L : Ast.Expr := .mk (.var (.local "b0")) fQT .lvalue default
 
 /-- The lvalue conversion of `b[0]`, its designator evaluated. -/
-def loadB0 : RExpr := .op (.conv .lvalue b0L false false) fQT [.loc (.blk 0 0) []]
+def loadB0 : RExpr := .op (.conv .lvalue b0L false false []) fQT [.loc (.blk 0 0) []]
 
 /-- The touch of the read. -/
 def b0Touch : Touch := ⟨false, 0, 0, 4, false, false, lvRepr b0L, touchKind (.flt .f32) b0L⟩

@@ -77,7 +77,7 @@ theorem pureVal_digitV (hT : L.target = Target.x86_64_linux) (hc : cellVal m b 8
     rw [pureVal, pureVal_c10 hT, pureVal_lvV hT hc]
     simp [intTy_tULong, arithIntOf, Ast.Expr.ty, intArith_rem_unsigned]
   have hcast : pureVal (puCtx L u b) m (.mk (.conv .cast (.mk (.arith .rem (.unsigned 64) (lvV l[1]! l[2]!)
-      (c10 l[3]! l[4]!) false) tULong .rvalue l[5]!) true false) tInt .rvalue l[6]!) = some ((v % 10 : Nat) : Int) := by
+      (c10 l[3]! l[4]!) false) tULong .rvalue l[5]!) true false []) tInt .rvalue l[6]!) = some ((v % 10 : Nat) : Int) := by
     rw [pureVal]
     · rw [hrem]
       simp only [intConvKind, intTy_tULong, Ast.Expr.ty, Bool.and_self, ↓reduceIte, Option.map_some]

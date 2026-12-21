@@ -2333,7 +2333,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         `lean_alloc_ctor_memory` under the pinned mimalloc profile and
         EmitC's `UInt16`, `UInt32` and `UInt64` constructor-field
         accessors reach; the fixture exercises the unchanged allocation
-        helper;
+        helper; *Dated note, 21 Dec 2026:* `Slice.checkBackCast` is
+        removed (#361's P2), so it refuses none of these conversions; an
+        access through the converted pointer is still judged by
+        `slice.pun`;
       - AbiMatch (decision 50:b): more than six arguments, stack
         arguments, and callbacks through environment function pointers
         are its cases; outbound calls through an address the environment

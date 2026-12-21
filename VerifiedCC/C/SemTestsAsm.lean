@@ -82,6 +82,15 @@ theorem revealMore_ty {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
       by_cases hbb : b = b'
       · subst hbb; simp only [Mem.update, ↓reduceIte, Option.some.injEq] at h1; subst h1; exact ⟨_, hb', h2⟩
       · exact ⟨blk'', by simpa [Mem.update, hbb] using h1, h2⟩
+  | dead hr _ ih =>
+    intro b blk hb
+    obtain ⟨blk'', h1, h2⟩ := ih hb
+    cases hr with
+    | @fresh b' _ _ _ hb' =>
+      by_cases hbb : b = b'
+      · subst hbb; simp only [Mem.update, ↓reduceIte, Option.some.injEq] at h1; subst h1; exact ⟨_, hb', h2⟩
+      · exact ⟨blk'', by simpa [Mem.update, hbb] using h1, h2⟩
+    | _ => exact ⟨_, h1, h2⟩
 
 /-- No block of `mem` has a volatile bit (each is a plain `int`), and an
 operand `lv t` names no object of `L` (no unit): no access touches, with
@@ -131,7 +140,7 @@ theorem resolveY : (mem).Resolve (.blk 1 0) 4 4 1 0 := .blk rfl rfl rfl (by deci
 
 /-- Every block of `mem` is placed. -/
 theorem mem_placed (x : Bool) (kd : BlockKind) : (mem x kd).AllPlaced := by
-  intro b blk hb _
+  intro b blk hb
   rcases b with _ | _ | _ | b <;> simp [mem] at hb <;> (subst hb; rfl)
 
 theorem bytesX : Mem.getBytes (blkAt 16 (intBytes 7)) 0 (Chunk.int 4 true).size =
@@ -204,6 +213,16 @@ theorem revealMore_keep {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
       split
       · subst_vars; rw [hb] at hb'; cases hb'; simp [hn] at ha
       · exact hb
+  | dead hr _ ih =>
+    intro b blk hb ha
+    apply ih _ ha
+    cases hr with
+    | fresh hb' _ hn _ =>
+      simp only [Mem.update]
+      split
+      · subst_vars; rw [hb] at hb'; cases hb'; simp [hn] at ha
+      · exact hb
+    | _ => exact hb
 
 /-- Two outputs at different positions make two outputs. -/
 theorem two_outputs : ∀ (items : List AsmItem) (i j : Nat) (it jt : AsmItem), i ≠ j → items[i]? = some it →
@@ -583,7 +602,7 @@ that return's mask would be `mem`'s shared bytes, 48 to 51. -/
 def memM : Mem := { mem with retMasks := [fun a => a = 96] }
 
 theorem memM_placed : memM.AllPlaced := by
-  intro b blk hb _
+  intro b blk hb
   rcases b with _ | _ | _ | b <;> simp [memM, mem] at hb <;> (subst hb; rfl)
 
 /-- A trace whose past return's snapshot holds 0 at the shared address 96
@@ -1303,7 +1322,7 @@ theorem pmem_valid2 : pmem.ValidAddr 0 { blkAt 0 (intBytes 0) with addr := none 
 
 /-- Once `z` is placed, every block of `pmem` is placed. -/
 theorem pmem_placed (a : Nat) : (pmem.update 0 { blkAt 0 (intBytes 0) with addr := some a }).AllPlaced := by
-  intro b blk hb _
+  intro b blk hb
   simp only [Mem.update, pmem] at hb
   by_cases h0 : b = 0
   · simp only [h0, ↓reduceIte, Option.some.injEq] at hb; subst hb; rfl
@@ -1346,7 +1365,7 @@ theorem asm_s0_needs_placement (log : List Event) (k : Cont) (a : Act) :
   cases h with
   | asmS0 _ _ hpl hsh _ =>
     rw [h0] at hsh; cases hsh
-    exact absurd (hpl 0 _ rfl rfl) (by decide)
+    exact absurd (hpl 0 _ rfl) (by decide)
 
 /-- A block whose contract asks `z` to be at `0x1008`. -/
 def atSpec : EnvSpec :=
@@ -1433,7 +1452,7 @@ def cmem : Mem :=
     next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem cmem_placed : cmem.AllPlaced := by
-  intro b blk hb _
+  intro b blk hb
   simp only [cmem] at hb
   split at hb
   · cases hb; rfl
@@ -1529,8 +1548,19 @@ theorem asm_unplaced_not_ub (log : List Event) (k : Cont) (a : Act) :
   cases h with
   | asmS0PlaceUB _ hn => exact hn pmem_reveal
   | asmS0UB _ _ hpl hn =>
-    exact hn ⟨_, share_none h0, fun blk hb hal => by
-      obtain ⟨blk₀, hb₀, rfl⟩ := envView_blocks hb; exact hpl 0 blk₀ hb₀ hal⟩
+    exact hn ⟨_, share_none h0, fun blk hb _ => by
+      obtain ⟨blk₀, hb₀, rfl⟩ := envView_blocks hb; exact hpl 0 blk₀ hb₀⟩
+
+/-- A memory whose one block, `z`, is dead and died with no address
+(allocated at clock 0, freed at clock 1). -/
+def dmem : Mem :=
+  { blocks := fun b => if b = 0 then
+        some { blkAt 0 (intBytes 0) (alive := false) with addr := none, born := 0, died := some 1 } else none,
+    next := 1, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- A block whose contract asks that `z` have no recorded address. -/
+def unrecSpec : EnvSpec :=
+  { asm := fun _ => { pre := fun _ _ m => ∀ blk, m.blocks 0 = some blk → blk.addr = none } }
 
 /-- Revealing more addresses keeps every block, and whether it is alive. -/
 theorem revealMore_alive {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
@@ -1547,6 +1577,33 @@ theorem revealMore_alive {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
         have h1 := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
         exact h1
       · exact ih (by simp [Mem.update, hbb, hb])
+  | dead hr _ ih =>
+    intro b blk hb
+    cases hr with
+    | @fresh b' _ _ _ hb' =>
+      by_cases hbb : b = b'
+      · subst hbb; rw [hb] at hb'; cases hb'
+        have h1 := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
+        exact h1
+      · exact ih (by simp [Mem.update, hbb, hb])
+    | _ => exact ih hb
+
+/-- **An operand-free `asm` entry fixes a dead block's address too**
+(`Step.asmS0`, `Mem.AllPlaced`): `z` died with no address, and the
+precondition asks that it have none, so no entry satisfies it. Were
+`AllPlaced` to ask only the live blocks, `dmem` itself would be placed
+and the block would start. -/
+theorem asm_entry_places_dead (log : List Event) (k : Cont) (a : Act) (s' : State) :
+    ¬ Step L unrecSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a [] dmem) (some (.asm (mkInfo #[] #[]) [])) s' := by
+  have h0 : asmMemory (mkInfo #[] #[]) = false := by simp [asmMemory, mkInfo]
+  intro h
+  cases h with
+  | asmS0 _ hrm hpl hsh hpre =>
+    rw [h0] at hsh; cases hsh
+    obtain ⟨blk, hb, -⟩ := revealMore_alive hrm (b := 0) rfl
+    have h1 := hpl 0 blk hb
+    have h2 : blk.addr = none := hpre { blk with kind := blk.viewKind, ty := .unknown, eff := fun _ => none } (by simp [Mem.envView, hb])
+    simp [h2] at h1
 
 /-- Killing dead bytes keeps every block, and whether it is alive. -/
 theorem kill_blocks {m : Mem} {b : BlockId} {blk : Block} (rs : List AsmRegion) (h : m.blocks b = some blk) :
@@ -1556,11 +1613,11 @@ theorem kill_blocks {m : Mem} {b : BlockId} {blk : Block} (rs : List AsmRegion) 
 
 /-- Killing dead bytes keeps every address. -/
 theorem allPlaced_kill {m : Mem} (rs : List AsmRegion) (h : m.AllPlaced) : (asmKill rs m).AllPlaced := by
-  intro b blk hb hal
+  intro b blk hb
   simp only [asmKill] at hb
   cases hm : m.blocks b with
   | none => simp [hm] at hb
-  | some blk' => simp only [hm, Option.map_some, Option.some.injEq] at hb; subst hb; exact h b blk' hm hal
+  | some blk' => simp only [hm, Option.map_some, Option.some.injEq] at hb; subst hb; exact h b blk' hm
 
 /-- An `asm` block with one register input (`iR`) naming no object. -/
 def immInfo : AsmInfo := mkInfo #[] #[iR]
@@ -1600,7 +1657,7 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
     obtain rfl := hrs1 hrs
     exact hn ⟨_, _, _, _, _, _, _, _, _, .inVal rfl rfl (.int rfl) .nil,
       (nc_reads (by simp [asmFootprints, asmItems, immInfo, mkInfo, RExpr.touched])), share_none h0,
-      fun blk hb hal => by obtain ⟨blk₀, hb₀, rfl⟩ := envView_blocks hb; exact allPlaced_kill [] hpl 0 blk₀ hb₀ hal⟩
+      fun blk hb _ => by obtain ⟨blk₀, hb₀, rfl⟩ := envView_blocks hb; exact allPlaced_kill [] hpl 0 blk₀ hb₀⟩
 
 /-- A block whose contract asks that `z` have no address. -/
 def unplacedSpec : EnvSpec :=
@@ -1624,9 +1681,9 @@ theorem asm_operand_entry_places (log : List Event) (k : Cont) (a : Act) (ev : E
     cases ha with
     | inVal _ _ hta hrest =>
       cases hrest; cases hta
-      obtain ⟨blk, hb, hal⟩ := revealMore_alive hrm (b := 0) rfl
-      obtain ⟨blk', hk, hal'⟩ := kill_blocks [] hb
-      have := allPlaced_kill [] hpl 0 _ hk (by rw [hal', hal]; rfl)
+      obtain ⟨blk, hb, -⟩ := revealMore_alive hrm (b := 0) rfl
+      obtain ⟨blk', hk, -⟩ := kill_blocks [] hb
+      have := allPlaced_kill [] hpl 0 _ hk
       have hz : blk'.addr = none :=
         hpre { blk' with kind := blk'.viewKind, ty := .unknown, eff := fun _ => none } (by simp [Mem.envView, hk])
       rw [hz] at this; cases this
@@ -1657,7 +1714,7 @@ theorem asm_callback_return {E : EnvSpec} {log : List Event} {v k' a' ins hist r
     ∃ m' : Mem, s' = .wait (.asm addMemInfo ins (hist ++ [.retOut r (Snapshot.restrict sn m'.sharedMask)]) rs ds k a :: stk)
       m'.recordRet := by
   cases h with
-  | retOut => exact ⟨_, rfl⟩
+  | retOut | retOutMem | retOutMemMissing => exact ⟨_, rfl⟩
 
 /-- **A callback into a linked function**: two units each define a
 `static void f(void)`, escaped at 64 and 128; a `"memory"` block that
@@ -1669,7 +1726,7 @@ theorem asm_callback_linked (log : List Event) (ins : List (Option AbiVal)) (rs 
       (.stmt SemTestsR1.mainRet0.body (.endBlock [] .stop) (Act.start 0 SemTestsR4.sF SemTestsR1.mainRet0)
         [.asm addMemInfo ins [.callIn 64 [] [] 0 0] rs ds k a] SemTestsR4.mS) :=
   .callIn ⟨trivial, by simp [asmMemory, addMemInfo, mkInfo], nofun⟩ ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-    (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _)
+    (by decide) .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _)
 
 /-- **A block may trap** (`asm volatile ("ud2")`): the process ends
 abnormally, as at `__builtin_trap()`, when the contract allows it
@@ -1723,7 +1780,7 @@ def amem : Mem :=
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem amem_placed : amem.AllPlaced := by
-  intro b blk hb _
+  intro b blk hb
   rcases b with _ | _ | b <;> simp [amem] at hb <;> (subst hb; rfl)
 
 /-- The operand designates `y`: a 4-byte access cannot be one past `x`. -/
@@ -1796,7 +1853,7 @@ def kmem : Mem :=
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem kmem_placed : kmem.AllPlaced := by
-  intro b blk hb _
+  intro b blk hb
   rcases b with _ | _ | b <;> simp [kmem] at hb <;> (subst hb; rfl)
 
 def ptrTy : QualType := .mk (.pointer intTy) {} none
@@ -1950,7 +2007,7 @@ def smem : Mem :=
     next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem smem_placed : smem.AllPlaced := by
-  intro b blk hb _
+  intro b blk hb
   rcases b with _ | b <;> simp [smem] at hb; subst hb; rfl
 
 /-- **A structure memory operand gets its unit's layout**: in a function
@@ -1960,9 +2017,9 @@ gives (`Linked.comps`). -/
 theorem asm_struct_mem_in (log : List Event) (k : Cont) (fn : FunctionDecl) (body : FunctionBody)
     (locals : String → Option BlockId) :
     ∃ m', Step LP .any log (.expr (.loc (.blk 0 0) []) (.asmOp (mkInfo #[] #[iM]) #[] #[lv pTy] [none] 0) k
-        ⟨0, fn, body, locals, none⟩ [] smem)
+        ⟨0, fn, body, locals, none, none⟩ [] smem)
       (some (.asm (mkInfo #[] #[iM]) [some (.mk 64 16)]))
-      (.wait [.asm (mkInfo #[] #[iM]) [some (.mk 64 16)] [] [⟨0, 0, 8, false, false⟩] [] k ⟨0, fn, body, locals, none⟩] m') :=
+      (.wait [.asm (mkInfo #[] #[iM]) [some (.mk 64 16)] [] [⟨0, 0, 8, false, false⟩] [] k ⟨0, fn, body, locals, none, none⟩] m') :=
   ⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) (ws := []) rfl rfl
     (fun it hit => by
       simp [asmItems, mkInfo] at hit; subst hit

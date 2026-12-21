@@ -1030,7 +1030,7 @@ def vintPtrTy : QualType := .mk (.pointer vintTy) {} none
 call shape of a copy to an object defined `volatile`, through an explicit
 cast to the builtin's `void *`. -/
 def mcVolN : ExprNode :=
-  .builtin .memcpy ⟨[.mk (.conv .pointerToPointer (ptrArg "v" vintPtrTy) true false) voidPtrTy .rvalue default,
+  .builtin .memcpy ⟨[.mk (.conv .pointerToPointer (ptrArg "v" vintPtrTy) true false []) voidPtrTy .rvalue default,
     ptrArg "s" cvoidPtrTy, ex (.intConst 16)]⟩ "__builtin_memcpy" false
 
 /-- `mcMem` with block 0 (the source) or block 1 (the destination)
@@ -1109,7 +1109,7 @@ def ctxV : Ctx :=
 /-- `(void *)&v`. -/
 def addrV : Ast.Expr :=
   .mk (.conv .pointerToPointer (.mk (.addrOf (.mk (.var (.local "v")) vintTy .lvalue default)) vintPtrTy .rvalue default)
-    true false) voidPtrTy .rvalue default
+    true false []) voidPtrTy .rvalue default
 
 /-- `__builtin_memcpy((void *)&v, s, 0)` and `__builtin_memcpy(d, (void *)&v, 0)`. -/
 def mcZVDst : ExprNode :=
@@ -1167,6 +1167,10 @@ theorem revealMore_placed {m m₁ : Mem} (hp : ∀ b blk, m.blocks b = some blk 
     cases hr with
     | known => exact ih hp
     | fresh hb _ ha => exact absurd ha (hp _ _ hb)
+  | dead hr _ ih =>
+    cases hr with
+    | fresh hb _ ha _ => exact absurd ha (hp _ _ hb)
+    | _ => exact ih hp
 
 theorem mcVolHi_placed : ∀ b blk, mcVolHi.blocks b = some blk → blk.addr ≠ none := by
   intro b blk h

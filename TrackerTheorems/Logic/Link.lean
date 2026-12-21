@@ -360,24 +360,24 @@ macro "agree_cases" : tactic => `(tactic| (
 
 set_option hygiene false in
 /-- The `va_arg` cases: the slot read names a unit below `B` (`NB`). -/
-macro "agree_va_reg" : tactic => `(tactic| (
+macro "agree_va_reg" r:ident : tactic => `(tactic| (
   rcases ‹(VaCursor _ _ _ _ ∧ _ ∧ _) ∨ VaEnvArea _ _› with ⟨h1, h2, h3⟩ | h1
   · have hu := NB.slot hN (by va_close) h2
-    apply Red.vaArgReg
+    apply $r
     all_goals (try simp only [hT])
     all_goals first | assumption | exact .inl ⟨h1, h2, (hA.va _ hu _ _ _).2 h3⟩
-  · apply Red.vaArgReg
+  · apply $r
     all_goals (try simp only [hT])
     all_goals first | assumption | exact .inr h1))
 
 set_option hygiene false in
-macro "agree_va_ovf" : tactic => `(tactic| (
+macro "agree_va_ovf" r:ident : tactic => `(tactic| (
   rcases ‹(Mem.vaSlots _ _ _ = _ ∧ _) ∨ VaEnvArea _ _› with ⟨h2, h3⟩ | h1
   · have hu := NB.slot hN (by va_close) h2
-    apply Red.vaArgOvf
+    apply $r
     all_goals (try simp only [hT])
     all_goals first | assumption | exact .inl ⟨h2, (hA.va _ hu _ _ _).2 h3⟩
-  · apply Red.vaArgOvf
+  · apply $r
     all_goals (try simp only [hT])
     all_goals first | assumption | exact .inr h1))
 
@@ -392,8 +392,10 @@ theorem red_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit
   have hFwd : ∀ {r m r' m'}, NB B m → Red ⟨L', a⟩ r m r' m' → Red ⟨L', a⟩ r m r' m' := fun _ h => h
   revert hN
   induction h <;> intro hN
-  case vaArgReg => agree_va_reg
-  case vaArgOvf => agree_va_ovf
+  case vaArgReg => agree_va_reg Red.vaArgReg
+  case vaArgOvf => agree_va_ovf Red.vaArgOvf
+  case vaArgSse => agree_va_reg Red.vaArgSse
+  case vaArgSseOvf => agree_va_ovf Red.vaArgSseOvf
   all_goals agree_cases
 
 set_option maxHeartbeats 8000000 in

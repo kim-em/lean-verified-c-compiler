@@ -334,6 +334,8 @@ theorem va_arg_reg_const_gp_no_step (r' : RExpr) (m' : Mem) :
   | vaArgOvf hw hc hg hlt =>
     obtain ⟨-, -, -, rfl, -⟩ := hg8 hg
     cases hw; exact absurd hlt (by decide)
+  | vaArgSse hk => cases hk
+  | vaArgSseOvf hk => cases hk
 
 /-! ### 8 to 11. Initialisations of `const` objects step -/
 

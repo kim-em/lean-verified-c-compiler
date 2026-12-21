@@ -246,7 +246,11 @@ asks that the input's floating temporaries already be in SSA form
 (3.4). A pass whose input is not known to satisfy that runs `Ssa.check`
 and, if the check fails, takes its explicit "no change" decision
 (PLAN.md, *Verified optimisation*). That is a decision of the pass, not
-a malformed certificate.
+a malformed certificate. Since M2 a pass that needs only the
+non-floating temporaries in SSA form sets `needsSsa` and assumes
+`Cfg.SsaInt` (docs/design/OPT.md, section 2.3), which the pipeline
+proves, with no check; the full check is for a pass that needs
+`Cfg.Ssa`.
 
 ## 3. Construction
 
@@ -712,6 +716,13 @@ f)` for one `Cfg.FuncOk` function with distinct block parameters, and
 `construct_ssa` maps it over the unit. `FuncOk` of the output is
 `func_ok` (`Proof/Ssa/Preserve.lean`), and distinct block parameters
 are `rwBlock_params_nodup`.
+
+Without `FloatSsa`, the same proof gives SSA of the non-floating
+temporaries (`Cfg.SsaInt`, M2): `func_ssaInt` and `construct_ssaInt`,
+whose dominance clause is `dom_nf` (the non-floating case `dom_func`
+also uses). The schedule's proof takes it of every input unit, and a
+pass that sets `needsSsa` may assume it of each unit it transforms
+(`Pass.Some.apply`; docs/design/OPT.md, section 2.3).
 
 * **The certificate's new conditions.** `CertOk` (the invariant of the
   construction, `Proof/Ssa/Construct.lean`) gains three fields, with
@@ -2040,9 +2051,10 @@ def compileWithPasses (ps : List Opt.Pass) (B : Backend) (o : Opts) (p : Ast.Pro
     Except CompileError B.Obj := do
   let lc ← lower p
   checkLowered p lc
-  let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (linearise lc))  -- the level's passes
-  checkLinearised B r.1          -- B.ready, then progExtra (milestone 13's R1), after the passes
-  let obj ← B.emit o (B.select o r.1)  -- x64.emit = emit o (destruct (alloc m)) place; select o = selectFor o
+  let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (IR.Cfg.prune (linearise lc)))  -- the level's passes
+  let g := IR.Cfg.prune r.1      -- milestone 9's prunes (VLA.md 4.3): identity on static units
+  checkLinearised B g            -- B.ready, then progExtra (milestone 13's R1), then Cfg.DynOk, after the passes
+  let obj ← B.emit o (B.select o g)  -- x64.emit = emit o (destruct (alloc m)) place; select o = selectFor o
   pure (B.report obj r.2)
 -- compileWith B o p := compileWithPasses Opt.schedule B o p
 ```

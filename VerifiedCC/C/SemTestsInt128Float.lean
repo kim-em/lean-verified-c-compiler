@@ -290,7 +290,7 @@ def retConv (src : String) : Except String (ConvKind × CType × CType) :=
     | some { body := some { body := .block _ ss, .. }, .. } =>
       match ss.toList.findSome? (fun | .ret (some e) => some e | _ => none : Ast.Stmt → Option Ast.Expr) with
       | some e => match e.node with
-        | .conv k x _ _ => .ok (k, x.ty.ty, e.ty.ty)
+        | .conv k x _ _ _ => .ok (k, x.ty.ty, e.ty.ty)
         | _ => .error "no conversion returned"
       | none => .error "no return"
     | _ => .error "no function f with a block body"

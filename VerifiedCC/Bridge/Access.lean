@@ -110,6 +110,23 @@ theorem addrByte_eq {t j : Nat} {w : BitVec 8} (h : addrByte t j = some w) :
   unfold addrByte at h
   rw [h]; rfl
 
+/-- A fragment's address (`Mem.fragAddr`, the block's recorded address,
+alive or dead) is the target address. -/
+theorem fragAddr_eq (hI : MemInv ta m f) {p : Ptr} {t x : Nat} (hp : PtrTgt ta m p t)
+    (hx : m.fragAddr p = some x) : x = t := by
+  cases p with
+  | blk b off =>
+    obtain ⟨blk, a, hb, hta, -, rfl⟩ := hp
+    simp only [Mem.fragAddr, hb] at hx
+    cases hadd : blk.addr with
+    | none => rw [hadd] at hx; cases hx
+    | some a' =>
+      rw [hadd] at hx; simp at hx
+      have := hI.revealed b blk a' hb hadd
+      rw [hta] at this; cases this; omega
+  | addr => exact hI.ptrAddr_eq hp hx
+  | amb => exact hI.ptrAddr_eq hp hx
+
 theorem intByte_eq (hI : MemInv ta m f) {x : AByte} {w v : BitVec 8} (hr : ByteRel ta m x w)
     (h : Mem.intByte m x = some v) : v = w := by
   cases x with
@@ -118,11 +135,11 @@ theorem intByte_eq (hI : MemInv ta m f) {x : AByte} {w v : BitVec 8} (hr : ByteR
   | frag p j =>
     obtain ⟨hj, t, ht, hw⟩ := hr
     unfold Mem.intByte at h
-    cases hpa : m.ptrAddr (m.norm p) with
+    cases hpa : m.fragAddr (m.norm p) with
     | none => simp [hpa] at h
     | some a =>
       simp [hpa] at h
-      rw [← h, hI.ptrAddr_eq ht.norm hpa]
+      rw [← h, hI.fragAddr_eq ht.norm hpa]
       exact addrByte_eq hw
 
 /-- A byte read as an integer byte stays related. -/

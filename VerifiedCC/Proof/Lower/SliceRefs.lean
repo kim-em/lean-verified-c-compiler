@@ -127,7 +127,7 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl
 /-- The size of `__builtin_memcpy` names no symbol. -/
 theorem memcpyLen_refs {k : Expr} {v : Int} (h : memcpyLen? k = some v) : C.exprRefs k = [] := by
   obtain ⟨nd, ty, c, l⟩ := k
-  rcases (memcpyLen_shape h).2 with rfl | ⟨t, n, rfl, -⟩ | ⟨k, ity, ic, il, cf, fe, rfl, -⟩ <;>
+  rcases (memcpyLen_shape h).2 with rfl | ⟨t, n, e, rfl, -⟩ | ⟨k, ity, ic, il, cf, fe, rp, rfl, -⟩ <;>
     simp [C.exprRefs, C.nodeRefs]
 
 theorem memcpy_rc {nm : String} {fe fl : Bool} {loc : SrcPos} {ty : QualType} {a b k : Expr}
@@ -135,14 +135,17 @@ theorem memcpy_rc {nm : String} {fe fl : Bool} {loc : SrcPos} {ty : QualType} {a
     RC (checkNode loc ty (.builtin .memcpy ⟨[a, b, k]⟩ nm fe) fl) (C.nodeRefs (.builtin .memcpy ⟨[a, b, k]⟩ nm fe)) := by
   simp only [checkNode, C.nodeRefs, C.exprArrRefs, C.exprListRefs, List.append_nil]
   have hl : RC (if (memcpyLen? k).isSome = true then ok else
-      reject "slice.expr" loc
+      if (match k.node with | .sizeofType _ _ true | .alignofType _ _ true => true | _ => false) then
+        reject "slice.vla" k.loc
+          "a sizeof or alignof whose operand, which the frontend drops, had a variable length array declarator's size expression or a variably modified typeof operand (erasedVM) is outside the slice"
+      else reject "slice.expr" loc
         "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an integer type of the slice, not volatile (not an enumerated one); other constant expressions, such as 1 + 1, are refused")
       (C.exprRefs k) := by
     split
     · rename_i hk
       obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hk
       rw [memcpyLen_refs hv]; exact RC.nil _
-    · exact RC.reject _
+    · split <;> (simp only [Bool.false_eq_true, ↓reduceIte]; exact RC.reject _)
   refine RC.sub (((RC.skip ha).app hb).app hl) ?_
   intro s h; simpa [List.append_assoc] using h
 
@@ -158,7 +161,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .intConst _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.nil _
   | .floatConst _, _, _, _, _, _ => RC.nil _
   | .stringLit _, _, _, _, _, _ => RC.nil _
-  | .conv k e _ _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => by
+  | .conv k e _ _ _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => by
     cases k <;> simp only [checkNode] <;> exact RC.skip (expr_rc e)
   | .unary _ k e, _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
     cases fl <;> exact RC.skip (expr_rc e)
@@ -177,7 +180,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
     split
     · split
       · split
-        · rename_i e _ _ _ _ _ _ _
+        · rename_i e _ _ _ _ _ _ _ _
           simpa [C.exprRefs, C.nodeRefs] using RC.app (expr_rc a) (expr_rc e)
         · exact RC.reject _
       · exact RC.reject _
@@ -515,5 +518,26 @@ theorem linkage_defined {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : Func
       exfalso; apply hc
       simp only [hb, Option.isNone_none, Bool.and_true, List.contains_iff_mem.2 hu]
       revert hl; cases f.linkage <;> decide
+
+open VerifiedCC.Proof.Lower.SliceCheck (foldl_empty) in
+/-- **The slice has no common symbol**: an object a unit in the slice
+defines is not common (`Slice.checkGlobal` refuses one, `slice.global`). -/
+theorem slice_noCommon {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
+    (hd : g.status ≠ .declaration) : g.common = false := by
+  have hdf := (check_parts h).1
+  unfold defsOf at hdf
+  rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hdf
+  have hgs := hdf.1.1
+  rw [← Array.foldl_toList] at hgs
+  have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal g fl).rejections)
+    (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+  have hd' : (g.status == .declaration) = false := by
+    revert hd; cases g.status <;> decide
+  simp only [hd', Bool.false_eq_true, ite_false] at this
+  unfold checkGlobal at this
+  simp only [rej_append, isEmpty_append] at this
+  cases hc : g.common
+  · rfl
+  · simp [hc, reject] at this
 
 end VerifiedCC.Proof.Lower.SliceRefs

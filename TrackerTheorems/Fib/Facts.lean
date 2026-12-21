@@ -30,7 +30,7 @@ theorem fibParam_align : fibParam.var.align = 4 := by rfl
 theorem fibE_shape' : ∃ (fnT pT : QualType) (l : List SrcPos) (l₁ l₂ : List SrcPos),
     fibE = .mk (.cond
       (.mk (.cmp .lt (.signed 32) (lvN l[0]! l[1]!) (.mk (.intConst 2) tInt .rvalue l[2]!) false) tInt .rvalue l[3]!)
-      (.mk (.conv .usualArith (lvN l[4]! l[5]!) false false) tLong .rvalue l[6]!)
+      (.mk (.conv .usualArith (lvN l[4]! l[5]!) false false []) tLong .rvalue l[6]!)
       (.mk (.arith .add (.signed 64) (callFib fnT pT fibDecl.type 1 l₁) (callFib fnT pT fibDecl.type 2 l₂) false)
         tLong .rvalue l[7]!))
       tLong .rvalue l[8]! :=

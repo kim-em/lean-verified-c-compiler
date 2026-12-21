@@ -82,7 +82,7 @@ def incNode : ExprNode := .incDec false true gI kInt intTy false
 def incR : RExpr := .op incNode intTy [.loc (.blk 0 0) []]
 
 /-- `g.b[_]`'s load, with the designator's footprint `fp`. -/
-def loadB (fp : Footprint) : RExpr := .op (.conv .lvalue gB1 false false) intTy [.loc (.blk 0 0) fp]
+def loadB (fp : Footprint) : RExpr := .op (.conv .lvalue gB1 false false []) intTy [.loc (.blk 0 0) fp]
 
 /-- Integer bytes, decoded. -/
 theorem decode_ints {m : Mem} {n : Nat} {bs : List AByte} (l : List (BitVec 8)) (h : bs = l.map .int) :
@@ -171,13 +171,13 @@ theorem order_postfix_new :
 load of `g.b[g.i++]` with its designator's store pending waits (its
 operand is no `.loc`), and the store is lifted out of it. -/
 theorem pend_lift_load :
-    Red X (.op (.conv .lvalue gB1 false false) intTy [.pend st1 (.loc (.blk 0 0) [rI, wI])]) deferMem
+    Red X (.op (.conv .lvalue gB1 false false []) intTy [.pend st1 (.loc (.blk 0 0) [rI, wI])]) deferMem
       (.pend st1 (loadB [rI, wI])) deferMem :=
   .pendLift (i := 0) rfl rfl
 
 /-- No conflict in an expression whose nodes have one operand each. -/
 theorem noConflict_load_pend (st : PendStore) (fp : Footprint) :
-    ¬ ExprConflict (.op (.conv .lvalue gB1 false false) intTy [.pend st (.loc (.blk 0 0) fp)]) ∧
+    ¬ ExprConflict (.op (.conv .lvalue gB1 false false []) intTy [.pend st (.loc (.blk 0 0) fp)]) ∧
       ¬ ExprConflict (.pend st (loadB fp)) ∧ ¬ ExprConflict (.pend st (.val (.int 0) (fp ++ [rB]))) := by
   refine ⟨?_, ?_, ?_⟩ <;> rintro ⟨_, _, _, _, _, hp, i, j, _, _, hij, hi, hj, -⟩
   · cases hp with
@@ -198,7 +198,7 @@ theorem noConflict_load_pend (st : PendStore) (fp : Footprint) :
 (`pend_lift_load`), reads `g.b[0]` as 0 under it (`Plug.pend`), and
 then makes the store (`Red.pendFire`). -/
 theorem order_postfix_old_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
-    Step X.L E log (.expr (.op (.conv .lvalue gB1 false false) intTy [.pend st1 (.loc (.blk 0 0) [rI, wI])]) c k
+    Step X.L E log (.expr (.op (.conv .lvalue gB1 false false []) intTy [.pend st1 (.loc (.blk 0 0) [rI, wI])]) c k
         X.act stk deferMem) none (.expr (.pend st1 (loadB [rI, wI])) c k X.act stk deferMem) ∧
       Step X.L E log (.expr (.pend st1 (loadB [rI, wI])) c k X.act stk deferMem) none
         (.expr (.pend st1 (.val (.int 0) [rI, wI, rB])) c k X.act stk (deferMem.commit (.blk 0 0) true)) ∧

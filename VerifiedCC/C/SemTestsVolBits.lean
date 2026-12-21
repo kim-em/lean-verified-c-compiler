@@ -184,7 +184,7 @@ def vb (size : Nat) (t : QualType) : Block :=
 /-- `*p`, for a pointer local `p` to `t`: it designates nothing. -/
 def starP (t : QualType) : Ast.Expr :=
   let pt : QualType := .mk (.pointer t) {} none
-  .mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) pt .lvalue default) false false) pt .rvalue default) false)
+  .mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) pt .lvalue default) false false []) pt .rvalue default) false)
     t .lvalue default
 
 /-! ### A union's overlapping members -/

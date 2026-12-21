@@ -756,9 +756,10 @@ inductive AbiVal where
   | sse (w : Nat) (v : BitVec w)
   /-- A structure or union argument or result: its bytes, in memory
   order (the object representation, C11 6.2.6.1p4). Where the System V
-  ABI puts them (registers, the stack, the hidden result pointer) is the
-  target's business (docs/TARGET-SEMANTICS.md); the class of each
-  eightbyte follows from the type, which both sides agree on. -/
+  ABI puts them is the target's business (docs/TARGET-SEMANTICS.md). A
+  call in's result returned in memory is no `agg` (`InArgs.mem`,
+  `Step.retOutMem`); a call out's result is `agg` even where the psABI
+  returns it in memory, which the ABI relation does not yet match. -/
   | agg (bytes : List (BitVec 8))
   /-- **An argument the environment did not pass** (decision 50,
   docs/design/ABI-MATCH.md, section 4): the environment called one of
@@ -813,8 +814,7 @@ was (so a padding byte `0xA5` may become `0`, `toAbi_agg_pad_any`). C17
 calls an unspecified value indeterminate too (3.19.2); this semantics
 chooses a concrete integer byte for it, which later reads use, so
 reading it through a character type is defined whatever happens later
-(a pointer fragment kept there would be uninitialised once its object
-dies). -/
+(C17 6.2.6.1p6 leaves the padding unspecified, so the choice is free). -/
 def PadStore (T : Target) (cs : Array Composite) (t : CType) (bs bs' : List AByte) : Prop :=
   LaidOut T cs t ∧ bs'.length = bs.length ∧ ∀ i b b', bs[i]? = some b → bs'[i]? = some b' →
     (b' = b ∧ (PadAt T cs t i → ∃ v, b = .int v)) ∨ (PadAt T cs t i ∧ ∃ v, b' = .int v)
@@ -857,10 +857,17 @@ inductive ToAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : M
   parameter or result object the value initialises, so its padding bytes
   take unspecified values (`PadStore`, C11 6.2.6.1p6, 6.5.2.2p4): a
   padding byte written through a character type need not reach the
-  environment. An indeterminate byte (an uninitialised member, a
-  fragment of a pointer to a dead object) is any byte: passing the
-  value is defined (6.2.6.1p6), and what the environment sees there is
-  unspecified. -/
+  environment. An indeterminate byte (an uninitialised member) is any
+  byte: passing the value is defined (6.2.6.1p6), and what the
+  environment sees there is unspecified. A pointer fragment's byte is
+  `Mem.intByte`'s after `Mem.ExposeFrags` (#555). Where C17 keeps the byte's value, that is the value it keeps: a
+  byte copied from a pointer while its pointee lived, outside any pointer
+  subobject, or a byte of a pointer subobject that in C17 still
+  represents a live pointer (one of its bytes overwritten by an equal
+  byte of another pointer; 6.2.6.1p4, 7.24.2.1p2, 6.5.2.2p4). Where the
+  pointer the subobject represents is itself to the dead object, so that
+  its value is indeterminate (6.2.4p2), it is one of the bytes C17
+  allows. -/
   | agg {c bs bs' m' vs} : objSize T cs (.composite c) = some vs.length →
       PadStore T cs (.composite c) bs bs' → Mem.ExposeFrags m bs' m' → AbiBytes m' bs' vs →
       ToAbi T cs es m (.composite c) (.agg bs) m' (.agg vs)

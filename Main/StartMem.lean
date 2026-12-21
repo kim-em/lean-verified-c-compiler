@@ -860,7 +860,7 @@ theorem startMemPiece_of
 /-! ### The alignments and the mapping, from the link -/
 
 open Proof.Lower (lower_ok srcL)
-open Proof.Iface (lower_get_left mem_of_global global_ok cfg_symOfRef_refOf objDecls_inv objDefs_iff kept_of_def)
+open Proof.Iface (lower_get_left mem_of_global global_ok cfg_symOfRef_refOf objDecls_inv objDefs_mem kept_of_def)
 
 /-- An object no unit defines is of external linkage (`Linked.WF.localDef`). -/
 theorem env_external {S : Linked} (hwf : S.WF) {s : Sym} (hs : s ∈ S.syms) (hdefs : S.objDefs s = [])
@@ -942,7 +942,7 @@ theorem startAlign_of {ps : List Ast.Program} [Proof.Lower.Profiles ps] {lcs : L
   | fnEnv _ _ _ _ _ hal => rw [hal]; exact Nat.mod_one a
   | objUnit hd _ _ _ hal _ _ _ =>
     rw [hal]
-    obtain ⟨hdecl, hst⟩ := objDefs_iff.1 (hd ▸ List.mem_singleton_self _)
+    obtain ⟨hdecl, hst⟩ := objDefs_mem (hd ▸ List.mem_singleton_self _)
     obtain ⟨P, hP, hg, rfl⟩ := objDecls_inv hdecl
     obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
     obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg (kept_of_def hst)

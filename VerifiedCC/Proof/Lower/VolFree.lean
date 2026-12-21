@@ -6,6 +6,7 @@ import VerifiedCC.Proof.WellTyped.Func
 import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.IR.Instr.Sem
 import VerifiedCC.Proof.Lower.NoVol
+import VerifiedCC.C.ObjDefs
 
 /-!
 # No volatile bytes in the objects of units that lower
@@ -525,7 +526,7 @@ theorem novol_init_of {fl : Bool} {ps : List Program} [Profiles ps] {us : List L
     | @objUnit u g n bs _ hd _ _ _ _ _ _ _ hty =>
       rw [hty]
       have hmem : (u, g) ∈ (srcL ps).objDefs (srcL ps).syms[b] := by rw [hd]; exact List.mem_singleton_self _
-      obtain ⟨hdecl, hdef⟩ := List.mem_filter.1 hmem
+      obtain ⟨hdecl, hdef⟩ := List.mem_filter.1 (VerifiedCC.C.mem_keepFirstCommon hmem)
       obtain ⟨P, hP, hg⟩ := objDecls_mem hdecl
       have hgood : WellTyped.Good ((srcL ps).comps u) g.type := by
         rw [CStep.comps_of_unit hP]

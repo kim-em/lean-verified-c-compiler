@@ -761,7 +761,7 @@ theorem CodeAt.slotDecl {gs : List Cfg.Unit} (hok : ProgOk gs) {u : Nat} {fn : F
   intro s hs
   obtain ⟨hu, l, blk, hl, hsuf, -⟩ := h
   have hi : i ∈ blk.body := hsuf.subset (List.mem_cons_self ..)
-  have := (funcsOf_ok hok hu).slots l blk hl i hi s hs
+  have := (funcsOf_ok hok hu).slots_static (hok.static u fn hu).1 hl hi hs
   unfold Func.slotIds at this
   obtain ⟨d, hd, rfl⟩ := List.mem_map.1 this
   have : (fn.slots.find? (·.id == d.id)).isSome := List.find?_isSome.2 ⟨d, hd, by simp⟩

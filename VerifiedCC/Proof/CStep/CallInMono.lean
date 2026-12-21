@@ -72,11 +72,20 @@ theorem funKeep_ptrToInt {m m' : Mem} {p : Ptr} {v : BitVec 64} (h : PtrToInt m 
   | addr => exact FunKeep.refl m
   | amb he => exact funKeep_expose he
 
+theorem funKeep_revealDead {m m' : Mem} {p : Ptr} (h : RevealDead m p m') : FunKeep m m' := by
+  cases h with
+  | @fresh b _ blk _ hb _ hn _ =>
+    intro b' blk' hb' _ hal hsh hr
+    by_cases hbb : b' = b
+    · subst hbb; rw [hb] at hb'; cases hb'; obtain ⟨_, ha⟩ := hr; rw [hn] at ha; cases ha
+    · exact ⟨blk', by rw [update_ne _ _ hbb]; exact hb', hal, hsh, rfl, rfl, rfl⟩
+  | _ => exact FunKeep.refl m
+
 theorem funKeep_exposeFrags {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m') : FunKeep m m' := by
   induction h with
   | nil => exact FunKeep.refl _
   | fragLive _ hp _ ih => exact (funKeep_ptrToInt hp).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih => exact (funKeep_revealDead hd).trans ih
   | other _ _ ih => exact ih
 
 theorem funKeep_exposeClosure {roots : List Val} {m m' : Mem} (h : ExposeClosure roots m m') :

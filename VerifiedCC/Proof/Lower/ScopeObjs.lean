@@ -140,18 +140,23 @@ theorem funBack_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') : FunBac
   | addr => exact .refl _
   | amb hr => exact funBack_reveal hr
 
+theorem funBack_revealDead {m m' : Mem} {p} (h : RevealDead m p m') : FunBack m m' := by
+  cases h with
+  | fresh hb => exact funBack_update_of hb (by rfl)
+  | _ => exact .refl _
+
 theorem funBack_exposeFrags {m m' : Mem} {bs} (h : ExposeFrags m bs m') : FunBack m m' := by
   induction h with
   | nil => exact .refl _
   | fragLive _ h _ ih => exact (funBack_ptrToInt h).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ h _ ih => exact (funBack_revealDead h).trans ih
   | other _ _ ih => exact ih
 
 theorem funBack_revealFrags {m m' : Mem} {bs} (h : RevealFrags m bs m') : FunBack m m' := by
   induction h with
   | nil => exact .refl _
   | fragLive _ h _ ih => exact (funBack_revealPtr h).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ h _ ih => exact (funBack_revealDead h).trans ih
   | other _ _ ih => exact ih
 
 theorem funBack_exposeClosure {roots} {m m' : Mem} (h : ExposeClosure roots m m') : FunBack m m' := by
@@ -244,6 +249,12 @@ theorem funBack_vaListGet {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {o
   | mk _ _ h₁ h₂ h₃ =>
     exact (funBack_commit _ _ _).trans ((funBack_decode h₁).trans ((funBack_vaPtrField h₂).trans (funBack_vaPtrField h₃)))
 
+theorem funBack_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat} {ovf reg : Ptr}
+    (h : VaListGetFp m p b off m' fo ovf reg) : FunBack m m' := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ =>
+    exact (funBack_commit _ _ _).trans ((funBack_decode h₁).trans ((funBack_vaPtrField h₂).trans (funBack_vaPtrField h₃)))
+
 theorem funBack_vaInstall (R O : BlockId) :
     ∀ (lay : List VaSlot) (m : Mem), FunBack m (m.vaInstall R O lay)
   | [], m => .refl m
@@ -293,6 +304,10 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
     exact (funBack_vaListGet hg).trans ((funBack_commitAdd _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
   | vaArgOvf _ _ hg _ _ _ _ _ hl =>
     exact (funBack_vaListGet hg).trans ((funBack_commit _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
+  | vaArgSse _ _ hg _ _ hl =>
+    exact (funBack_vaListGetFp hg).trans ((funBack_commitAdd _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
+  | vaArgSseOvf _ _ hg _ _ hl =>
+    exact (funBack_vaListGetFp hg).trans ((funBack_commit _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact (funBack_loadV hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
   | fincDec _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)
@@ -424,6 +439,12 @@ theorem funBack_ofAbiList {T : Target} {cs es} {m m' : Mem} {ts as vs} (h : OfAb
   | nil => exact .refl _
   | cons h _ ih => exact (funBack_ofAbi h).trans ih
 
+theorem funBack_inArgs {L : Linked} {m m' : Mem} {u d body args vs dest} (h : InArgs L m u d body args m' vs dest) :
+    FunBack m m' := by
+  cases h with
+  | scalar _ h => exact funBack_ofAbiList h
+  | mem _ ha _ _ _ _ _ _ h => exact (funBack_ofAbi ha).trans (funBack_ofAbiList h)
+
 theorem funBack_ofAbiRet {L : Linked} {cs es} {m m' : Mem} {t r v} (h : OfAbiRet L cs es m t r m' v) : FunBack m m' := by
   cases h with
   | void => exact .refl _
@@ -459,6 +480,7 @@ theorem funBack_revealMore {m m' : Mem} (h : RevealMore m m') : FunBack m m' := 
   induction h with
   | refl => exact .refl _
   | step hr _ ih => exact (funBack_reveal hr).trans ih
+  | dead hr _ ih => exact (funBack_revealDead hr).trans ih
 
 theorem funBack_asmKill (rs : List AsmRegion) (m : Mem) : FunBack m (asmKill rs m) := by
   intro b blk' hb hf
@@ -711,15 +733,22 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | retInternal =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact hs.leave _
-  | retOut _ hr hx =>
+  | retOut _ _ hr hx =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
     exact (ScopeObjs.back hs (funBack_toAbiRet hr)).leave _ |>.back (funBack_exposeClosure hx) |>.back (FunBack.refl _)
+  | retOutMem _ _ _ _ _ _ hst hf hr hx =>
+    simp only [StateObjs, recordEv_scopes] at hs ⊢
+    exact (ScopeObjs.back hs (((funBack_storeAgg hst).trans (funBack_exposeFrags hf)).trans (funBack_toAbi hr))).leave _
+      |>.back (funBack_exposeClosure hx) |>.back (FunBack.refl _)
+  | retOutMemMissing _ _ hx =>
+    simp only [StateObjs, recordEv_scopes] at hs ⊢
+    exact (hs.leave _).back (funBack_exposeClosure hx) |>.back (FunBack.refl _)
   | extRet _ hops hv _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact ScopeObjs.back hs ((funBack_envOps hops).trans (funBack_ofAbiRet hv))
   | callIn _ _ _ hops hv _ hb | callInVol _ _ _ hops hv _ hb =>
     obtain ⟨hk, hn⟩ := bindParams_objs hb
-    have := hn.append (ScopeObjs.back hs (((funBack_envOps hops).trans (funBack_ofAbiList hv)).trans hk))
+    have := hn.append (ScopeObjs.back hs (((funBack_envOps hops).trans (funBack_inArgs hv)).trans hk))
     simpa [StateObjs, Cont.scopes, recordEv_scopes] using this
   | envStep _ hops =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢

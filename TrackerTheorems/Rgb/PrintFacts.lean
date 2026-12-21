@@ -173,7 +173,7 @@ theorem pureVal_digitR {L : Linked} {u : Nat} {b bh : BlockId} {M : Mem} (hT : L
   obtain ⟨-, hint, hlt, -⟩ := hexBytes_digit _ hd
   have hsz := hok.2.2.1
   have hrd := pureVal_globalElem (X := prCtx L u b) (m := M) (sz := 1) (sb := true) (el := tCC) (t := tHex)
-    (pt := tPCC) (pt' := tPCC) (ty := tC) (cat := .rvalue) (f₁ := false) (f₂ := false) (f₃ := false) (f₄ := false)
+    (pt := tPCC) (pt' := tPCC) (ty := tC) (cat := .rvalue) (f₁ := false) (f₂ := false) (f₃ := false) (f₄ := false) (rp := []) (rp₂ := [])
     (l := l[0]!) (l₁ := l[1]!) (l₂ := l[2]!) (l₃ := l[3]!) (l₄ := l[4]!)
     hu find_hex hexG_type rfl rfl rfl hres hb (by rw [decayExtent_hex hT]; exact hok)
     (pureVal_idxR hT hv hi hi32 (l.drop 6)) (by omega) (by omega) rfl (access_tCC hT)

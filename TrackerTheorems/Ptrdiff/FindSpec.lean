@@ -85,11 +85,11 @@ abbrev fdAct (u : Nat) (b : BlockId) : Act := bindFrom (Act.start u fdDecl fdBod
 
 /-- The rvalue of the pointer parameter `x` (`p` or `end`). -/
 abbrev rdP (x : String) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) tP .lvalue l₁) false false) tP .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local x)) tP .lvalue l₁) false false []) tP .rvalue l₂
 
 /-- The rvalue of the `int` parameter `v`. -/
 abbrev rdV (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "v")) tI .lvalue l₁) false false) tI .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local "v")) tI .lvalue l₁) false false []) tI .rvalue l₂
 
 /-- `p != end`. -/
 abbrev neEnd (l : List SrcPos) : Expr :=
@@ -97,7 +97,7 @@ abbrev neEnd (l : List SrcPos) : Expr :=
 
 /-- `*p`, read. -/
 abbrev rdStar (l : List SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.deref (rdP "p" l[0]! l[1]!) false) tI .lvalue l[2]!) false false) tI .rvalue l[3]!
+  .mk (.conv .lvalue (.mk (.deref (rdP "p" l[0]! l[1]!) false) tI .lvalue l[2]!) false false []) tI .rvalue l[3]!
 
 /-- `*p != v`. -/
 abbrev neV (l : List SrcPos) : Expr :=

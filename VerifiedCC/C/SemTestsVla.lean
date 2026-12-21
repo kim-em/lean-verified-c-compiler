@@ -181,7 +181,7 @@ write clashes with. -/
 theorem loadE {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {p : Spike.Ptr} {m : Mem} {c : Chunk}
     {al : Nat} {b : BlockId} {off : Nat} {m' : Mem} {v : Val} (h₁ : e.ty.quals.volatile = false)
     (h₂ : accessOf X.L.target e.ty = some (c, al)) (h₃ : m.LoadV c al p b off m' v) :
-    Red X (.op (.conv .lvalue e cst fe) ty [.loc p []]) m (.val v ([] ++ [⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩])) m' :=
+    Red X (.op (.conv .lvalue e cst fe []) ty [.loc p []]) m (.val v ([] ++ [⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩])) m' :=
   .load h₁ h₂ h₃ (by simp [WriteClash])
 
 /-- Every block is small, of an alignment dividing `2 ^ 20`, numbered
@@ -715,7 +715,7 @@ def blkA7 : Block :=
     exposed := false, born := 1, died := none, kind := .object true, owner := .unit, ty := (LV.declTy 0 (.mk (.array intTy (.fixed 3)) {} none)) }
 def mR : Mem := { blocks := fun b => if b = 1 then some blkA7 else none, next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 def aElem : Ast.Expr := .mk (.var (.local "a")) intTy .lvalue default
-def aRead : Ast.Expr := .mk (.conv .lvalue aElem false false) intTy .rvalue default
+def aRead : Ast.Expr := .mk (.conv .lvalue aElem false false []) intTy .rvalue default
 def kBody : Cont := .endBlock [0] .stop
 def kRet : Cont := .endBlock [1] kBody
 def tA : Touch := ⟨false, 1, 0, 4, false, false, false, .plain⟩
@@ -727,12 +727,12 @@ theorem vla_return_reads_then_frees (E : EnvSpec) (e e' : RExpr) (c : ExprCont) 
     Step LV E log (.stmt (.ret (some aRead)) kRet actA (.internal e c k' a' :: stk) mR) none
       (.expr (.src aRead) .ret kRet actA (.internal e c k' a' :: stk) mR) ∧
     Step LV E log (.expr (.src aRead) .ret kRet actA (.internal e c k' a' :: stk) mR) none
-      (.expr (.op (.conv .lvalue aElem false false) intTy [.src aElem]) .ret kRet actA (.internal e c k' a' :: stk) mR) ∧
-    Step LV E log (.expr (.op (.conv .lvalue aElem false false) intTy [.src aElem]) .ret kRet actA
+      (.expr (.op (.conv .lvalue aElem false false []) intTy [.src aElem]) .ret kRet actA (.internal e c k' a' :: stk) mR) ∧
+    Step LV E log (.expr (.op (.conv .lvalue aElem false false []) intTy [.src aElem]) .ret kRet actA
         (.internal e c k' a' :: stk) mR) none
-      (.expr (.op (.conv .lvalue aElem false false) intTy [.loc (.blk 1 0) []]) .ret kRet actA
+      (.expr (.op (.conv .lvalue aElem false false []) intTy [.loc (.blk 1 0) []]) .ret kRet actA
         (.internal e c k' a' :: stk) mR) ∧
-    Step LV E log (.expr (.op (.conv .lvalue aElem false false) intTy [.loc (.blk 1 0) []]) .ret kRet actA
+    Step LV E log (.expr (.op (.conv .lvalue aElem false false []) intTy [.loc (.blk 1 0) []]) .ret kRet actA
         (.internal e c k' a' :: stk) mR) none
       (.expr (.val (.int 7) [tA]) .ret kRet actA (.internal e c k' a' :: stk) mR) ∧
     Step LV E log (.expr (.val (.int 7) [tA]) .ret kRet actA (.internal e c k' a' :: stk) mR) none
@@ -744,7 +744,7 @@ theorem vla_return_reads_then_frees (E : EnvSpec) (e e' : RExpr) (c : ExprCont) 
       simp only [List.mem_singleton] at hb; subst hb; exact ⟨_, rfl, rfl, rfl⟩,
     .retSome,
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
-      (.unfold (n := .conv .lvalue aElem false false) (ty := intTy) (cat := .rvalue) (loc := default)
+      (.unfold (n := .conv .lvalue aElem false false []) (ty := intTy) (cat := .rvalue) (loc := default)
         (es := [aElem]) rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here))
       (.localVar rfl),
@@ -861,9 +861,9 @@ size expression reads the bound (`__vla_bound.0 * 4`), so the new array
 has 8 bytes. -/
 
 def lvN : LocalVar := { name := "n", type := intTy, align := 4, loc := default }
-def nE : Ast.Expr := .mk (.conv .lvalue (.mk (.var (.local "n")) intTy .lvalue default) false false) intTy .rvalue default
+def nE : Ast.Expr := .mk (.conv .lvalue (.mk (.var (.local "n")) intTy .lvalue default) false false []) intTy .rvalue default
 def cB : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false) ulongTy .rvalue default
+  .mk (.conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false []) ulongTy .rvalue default
 def fourE : Ast.Expr := .mk (.intConst 4) ulongTy .rvalue default
 def szE : Ast.Expr := .mk (.arith .mul (.unsigned 64) cB fourE false) ulongTy .rvalue default
 def gn : FunctionBody :=
@@ -914,13 +914,13 @@ theorem vla_goto_back_reads_bound (E : EnvSpec) (stk : List Frame) :
     -- the bound's declaration: `n` is read (2) and stored in the bound
     Step LV E log (.stmt (.vlaBound bnd nE) kB actN stk mN) none (.expr (.src nE) (.vlaBound 1 ulongTy) kB actN stk mN) ∧
     Step LV E log (.expr (.src nE) (.vlaBound 1 ulongTy) kB actN stk mN) none
-      (.expr (.op (.conv .lvalue (.mk (.var (.local "n")) intTy .lvalue default) false false) intTy
+      (.expr (.op (.conv .lvalue (.mk (.var (.local "n")) intTy .lvalue default) false false []) intTy
         [.src (.mk (.var (.local "n")) intTy .lvalue default)]) (.vlaBound 1 ulongTy) kB actN stk mN) ∧
-    Step LV E log (.expr (.op (.conv .lvalue (.mk (.var (.local "n")) intTy .lvalue default) false false) intTy
+    Step LV E log (.expr (.op (.conv .lvalue (.mk (.var (.local "n")) intTy .lvalue default) false false []) intTy
         [.src (.mk (.var (.local "n")) intTy .lvalue default)]) (.vlaBound 1 ulongTy) kB actN stk mN) none
-      (.expr (.op (.conv .lvalue (.mk (.var (.local "n")) intTy .lvalue default) false false) intTy
+      (.expr (.op (.conv .lvalue (.mk (.var (.local "n")) intTy .lvalue default) false false []) intTy
         [.loc (.blk 0 0) []]) (.vlaBound 1 ulongTy) kB actN stk mN) ∧
-    Step LV E log (.expr (.op (.conv .lvalue (.mk (.var (.local "n")) intTy .lvalue default) false false) intTy
+    Step LV E log (.expr (.op (.conv .lvalue (.mk (.var (.local "n")) intTy .lvalue default) false false []) intTy
         [.loc (.blk 0 0) []]) (.vlaBound 1 ulongTy) kB actN stk mN) none
       (.expr (.val (.int 2) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) (.vlaBound 1 ulongTy) kB actN stk mN) ∧
     Step LV E log (.expr (.val (.int 2) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) (.vlaBound 1 ulongTy) kB actN stk mN) none
@@ -932,16 +932,16 @@ theorem vla_goto_back_reads_bound (E : EnvSpec) (stk : List Frame) :
       (.expr (.op (.arith .mul (.unsigned 64) cB fourE false) ulongTy [.src cB, .src fourE]) (.vlaAlloc "a" 4) kA actN stk mNB) ∧
     Step LV E log (.expr (.op (.arith .mul (.unsigned 64) cB fourE false) ulongTy [.src cB, .src fourE]) (.vlaAlloc "a" 4) kA actN stk mNB) none
       (.expr (.op (.arith .mul (.unsigned 64) cB fourE false) ulongTy
-        [.op (.conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false) ulongTy
+        [.op (.conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false []) ulongTy
           [.src (.mk (.var (.local bnd)) ulongTy .lvalue default)], .src fourE]) (.vlaAlloc "a" 4) kA actN stk mNB) ∧
     Step LV E log (.expr (.op (.arith .mul (.unsigned 64) cB fourE false) ulongTy
-        [.op (.conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false) ulongTy
+        [.op (.conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false []) ulongTy
           [.src (.mk (.var (.local bnd)) ulongTy .lvalue default)], .src fourE]) (.vlaAlloc "a" 4) kA actN stk mNB) none
       (.expr (.op (.arith .mul (.unsigned 64) cB fourE false) ulongTy
-        [.op (.conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false) ulongTy
+        [.op (.conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false []) ulongTy
           [.loc (.blk 1 0) []], .src fourE]) (.vlaAlloc "a" 4) kA actN stk mNB) ∧
     Step LV E log (.expr (.op (.arith .mul (.unsigned 64) cB fourE false) ulongTy
-        [.op (.conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false) ulongTy
+        [.op (.conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false []) ulongTy
           [.loc (.blk 1 0) []], .src fourE]) (.vlaAlloc "a" 4) kA actN stk mNB) none
       (.expr (.op (.arith .mul (.unsigned 64) cB fourE false) ulongTy
         [.val (.int 2) [⟨false, 1, 0, 8, false, false, false, .plain⟩], .src fourE]) (.vlaAlloc "a" 4) kA actN stk mNB) ∧
@@ -959,7 +959,7 @@ theorem vla_goto_back_reads_bound (E : EnvSpec) (stk : List Frame) :
   refine ⟨.gotoS (fs := [.block ["n", bnd], .seq [.vlaBound bnd nE, .vlaAlloc "a" szE 4,
       .vlaExit #["a"] (.goto "l"), .vlaFree #["a"]]]) (rest := []) rfl rfl (fun b hb => hb) .nil,
     .labelS, .nullSeq, .vlaBoundS (lv := lvBnd) rfl rfl,
-    .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here) (.unfold (n := .conv .lvalue (.mk (.var (.local "n")) intTy .lvalue default) false false) (ty := intTy)
+    .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here) (.unfold (n := .conv .lvalue (.mk (.var (.local "n")) intTy .lvalue default) false false []) (ty := intTy)
       (cat := .rvalue) (loc := default) (es := [.mk (.var (.local "n")) intTy .lvalue default]) rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
@@ -972,7 +972,7 @@ theorem vla_goto_back_reads_bound (E : EnvSpec) (stk : List Frame) :
       exact .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl rfl),
     .nullSeq, .vlaAllocS,
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here) (.unfold (n := .arith .mul (.unsigned 64) cB fourE false) (ty := ulongTy) (cat := .rvalue) (loc := default) (es := [cB, fourE]) rfl),
-    .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.unfold (n := .conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false) (ty := ulongTy)
+    .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.unfold (n := .conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false []) (ty := ulongTy)
       (cat := .rvalue) (loc := default) (es := [.mk (.var (.local bnd)) ulongTy .lvalue default]) rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here))) (.localVar rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here))
@@ -1028,7 +1028,7 @@ def soE : Ast.Expr := .mk (.vlaSizeof vlaTy szE) ulongTy .rvalue default
 def soOp (k : RExpr) : RExpr := .op (.vlaSizeof vlaTy szE) ulongTy [k]
 def mulOp (a b : RExpr) : RExpr := .op (.arith .mul (.unsigned 64) cB fourE false) ulongTy [a, b]
 def bOp (k : RExpr) : RExpr :=
-  .op (.conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false) ulongTy [k]
+  .op (.conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false []) ulongTy [k]
 
 theorem vla_sizeof_saved_bound (E : EnvSpec) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (.src soE) .discard k actN stk mS) none (.expr (soOp (.src szE)) .discard k actN stk mS) ∧
@@ -1051,7 +1051,7 @@ theorem vla_sizeof_saved_bound (E : EnvSpec) (k : Cont) (stk : List Frame) :
       (.unfold (n := .arith .mul (.unsigned 64) cB fourE false) (ty := ulongTy) (cat := .rvalue) (loc := default)
         (es := [cB, fourE]) rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
-      (.unfold (n := .conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false) (ty := ulongTy)
+      (.unfold (n := .conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false []) (ty := ulongTy)
         (cat := .rvalue) (loc := default) (es := [.mk (.var (.local bnd)) ulongTy .lvalue default]) rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide))
       (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))) (.localVar rfl),
@@ -1271,7 +1271,7 @@ theorem vla_std_example :
         (.val (.int 99) ([] ++ [] ++ [⟨true, 1, 20, 4, false, false, lvRepr a12E, touchKind (.int 4 true) a12E⟩])) mEx ∧
       Red ctxV (.op (.vmPtrDiff rowPE rowPE sizeE) longTy [.val (.ptr (.blk 1 12)) [], .val (.ptr (.blk 1 0)) [],
         .val (.int 12) []]) mEx (.val (.int 1) []) mEx ∧
-      Red ctxV (.op (.conv .lvalue a12E false false) intTy [.loc (.blk 1 20) []]) mEx
+      Red ctxV (.op (.conv .lvalue a12E false false []) intTy [.loc (.blk 1 20) []]) mEx
         (.val (.int 99) ([] ++ [⟨false, 1, 20, 4, false, false, lvRepr a12E, touchKind (.int 4 true) a12E⟩])) mEx :=
   ⟨.vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide)),
    .assign (f₁ := []) (f₂ := []) (c := .int 4 true) (al := 4) rfl rfl (noConflict_empty _ (by simp))
@@ -1291,12 +1291,12 @@ exact size from the saved bound (12 bytes, `vlaExact`) to a pointer to
 its first element at offset 12, and `+ 2` (element size 4) gives offset
 20, `a[1][2]`, where the store above writes. -/
 def starP : Ast.Expr := .mk (.deref rowPE false) vlaTy .lvalue default
-def elemPE : Ast.Expr := .mk (.conv .arrayDecay starP false false) (.mk (.pointer intTy) {} none) .rvalue default
+def elemPE : Ast.Expr := .mk (.conv .arrayDecay starP false false []) (.mk (.pointer intTy) {} none) .rvalue default
 
 theorem vla_std_example_row :
     Red ctxV (.op (.deref rowPE false) vlaTy [.val (.ptr (.blk 1 12)) []]) mRowsB (.loc (.blk 1 12) []) mRowsB ∧
       decayExtent ctxV.L ctxV.act mRowsB starP = (12, 4) ∧
-      Red ctxV (.op (.conv .arrayDecay starP false false) (.mk (.pointer intTy) {} none) [.loc (.blk 1 12) []])
+      Red ctxV (.op (.conv .arrayDecay starP false false []) (.mk (.pointer intTy) {} none) [.loc (.blk 1 12) []])
         mRowsB (.val (.ptr (.blk 1 12)) []) mRowsB ∧
       Red ctxV (.op (.ptrAdd elemPE idxE 4 false) (.mk (.pointer intTy) {} none)
           [.val (.ptr (.blk 1 12)) [], .val (.int 2) []]) mRowsB
@@ -1322,7 +1322,7 @@ theorem vla_std_example_writeback :
         (.val (.ptr (.blk 1 12)) []) mRowsP ∧
       Red ctxV (.op (.assign pLE rowPE) pTy [.loc (.blk 2 0) [], .val (.ptr (.blk 1 12)) []]) mRowsP
         (.val (.ptr (.blk 1 12)) ([] ++ [] ++ [⟨true, 2, 0, 8, false, false, lvRepr pLE, touchKind .ptr pLE⟩])) m₁ ∧
-      Red ctxV (.op (.conv .lvalue pLE false false) pTy [.loc (.blk 2 0) []]) m₁ (.val (.ptr (.blk 1 12)) fs) m₂ ∧
+      Red ctxV (.op (.conv .lvalue pLE false false []) pTy [.loc (.blk 2 0) []]) m₁ (.val (.ptr (.blk 1 12)) fs) m₂ ∧
       Red ctxV (.op (.vmPtrDiff rowPE rowPE sizeE) longTy [.val (.ptr (.blk 1 12)) [], .val (.ptr (.blk 1 0)) [],
         .val (.int 12) []]) m₂ (.val (.int 1) []) m₂ :=
   ⟨_, _, _,
@@ -1502,9 +1502,9 @@ caller's evaluated lengths (`snapLens`): the rule's layout premise is
 stated here with it, so a rule that recorded the types as written would
 not typecheck against this restatement (`vla_snap_lens` gives the
 recorded type, `int (*)[3]` for `&a` with `int a[m]`, `m == 3`). -/
-theorem internalVa_records_snapped (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m fn args fty gen ty kids e' p vs fps b blk u sym d body a' m' bs gp o lay osz}
+theorem internalVa_records_snapped (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m fn args fty gen ty kids e' p vs fps b blk u sym d body a' m' bs gp fo o lay osz}
     (h0 : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e') (h1 : valsOf kids = some (.ptr p :: vs, fps)) (h2 : NoConflict fps) (h3 : m.norm p = .blk b 0) (h4 : m.blocks b = some blk) (h5 : blk.alive) (h6 : blk.kind = .function (some u) sym) (h7 : L.funDefIn u sym = some (d, body)) (h8 : d.type.variadic = true) (h9 : (∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)) (h10 : L.CompatTy u a.unit (.function d.type) (.function fty)) (h11 : ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
-        (body.params.toList.map (·.incoming.ty.nonAtomic)) vs) (h12 : (∀ v ∈ vs, Passable m v)) (h13 : BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs) (h14 : vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some (gp, o)) (h15 : vaLayout L.target gp o
+        (body.params.toList.map (·.incoming.ty.nonAtomic)) vs) (h12 : (∀ v ∈ vs, Passable m v)) (h13 : BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs) (h14 : vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some (gp, fo, o)) (h15 : vaLayout L.target gp fo o
         (vaArgsOf a.unit ((args.toList.map (snapLens a m ·.ty.ty)).drop body.params.size)
           (vs.drop body.params.size)) =
         some (lay, osz)) (h16 : (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc (max osz 1) 16 .untyped (.object true) .unit false).1 pl)) (h17 : L.target.vaList = .sysvX86_64) :
@@ -1512,7 +1512,7 @@ theorem internalVa_records_snapped (L : Linked) (E : EnvSpec) (log : List Event)
         (.stmt (if hasVolParam body then volEntry body else body.body)
           (.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).2, ((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc (max osz 1) 16 .untyped (.object true) .unit false).2]) .stop)
           { a' with va := some ⟨(m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).2, ((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc (max osz 1) 16 .untyped (.object true) .unit false).2, gp,
-              vaGpEnd, o⟩ }
+              fo, o⟩ }
           (.internal e' c k a :: stk)
           (((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc (max osz 1) 16 .untyped (.object true) .unit false).1.vaInstall (m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).2
             ((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc (max osz 1) 16 .untyped (.object true) .unit false).2 lay)) :=
@@ -1722,7 +1722,7 @@ theorem vla_ld_rows_extent :
       = (32, 16) := rfl
 
 theorem vla_rows_one_past_no_step (fp : Footprint) (ty : QualType) (r : RExpr) (m' : Mem) :
-    ¬ Red ctxV (.op (.conv .arrayDecay (.mk (.intConst 0) rowsTy .lvalue default) false false) ty
+    ¬ Red ctxV (.op (.conv .arrayDecay (.mk (.intConst 0) rowsTy .lvalue default) false false []) ty
         [.loc (.blk 0 48) fp]) mRows r m' := by
   intro h
   cases h with
@@ -1763,13 +1763,13 @@ theorem vla_decay_exact_extent : decayExtent LV actA mAp (dz vlaTy) = (8, 4) := 
 /-- The same `Row` designator at offset 0 of the 8-byte block 1 decays,
 to a pointer to its first element at the array's address (6.3.2.1p3). -/
 theorem vla_decay_ok (fp : Footprint) (ty : QualType) :
-    Red ctxV (.op (.conv .arrayDecay (.mk (.intConst 0) vlaTy .lvalue default) false false) ty
+    Red ctxV (.op (.conv .arrayDecay (.mk (.intConst 0) vlaTy .lvalue default) false false []) ty
         [.loc (.blk 1 0) fp]) mAp (.val (.ptr (.blk 1 0)) fp) mAp :=
   .arrayDecay (n := 8) (al := 4) rfl
     (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (Nat.dvd_zero _)))
 
 theorem vla_decay_short_no_step (fp : Footprint) (ty : QualType) (r : RExpr) (m' : Mem) :
-    ¬ Red ctxV (.op (.conv .arrayDecay (.mk (.intConst 0) vlaTy .lvalue default) false false) ty
+    ¬ Red ctxV (.op (.conv .arrayDecay (.mk (.intConst 0) vlaTy .lvalue default) false false []) ty
         [.loc (.blk 1 4) fp]) mAp r m' := by
   intro h
   cases h with
@@ -1885,7 +1885,7 @@ def LVp : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base
 def rowPtrR : QualType := .mk (.pointer rowR) {} none
 def sR : Ast.Expr := .mk (.member (dz (.mk (.composite 0) {} none)) 0 2) rowsR .lvalue default
 def sR0 : Ast.Expr :=
-  .mk (.deref (.mk (.conv .arrayDecay sR false false) rowPtrR .rvalue default) true) rowR .lvalue default
+  .mk (.deref (.mk (.conv .arrayDecay sR false false []) rowPtrR .rvalue default) true) rowR .lvalue default
 
 theorem packed_member_decay_natural :
     decayExtent LVp actA mAp (.mk (.member (dz (.mk (.composite 0) {} none)) 0 1)

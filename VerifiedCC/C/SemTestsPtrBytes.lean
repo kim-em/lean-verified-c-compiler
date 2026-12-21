@@ -225,8 +225,8 @@ theorem read_every {M : Mem} {c : Nat → AByte} (hB : M.blocks 1 = some (pBlk c
   | indet _ _ hE hi => exact ⟨rfl, rfl, hE, fun ints h => by rw [hi] at h; cases h⟩
 
 /-- Reading the fragment of `&x`, for `x` live and revealed, exposes it,
-and changes nothing else, in every execution (`Mem.ExposeFrags`; a dead
-block's fragment would be skipped, `fragDead`). -/
+and changes nothing else, in every execution (`Mem.ExposeFrags.fragLive`;
+a dead block's fragment takes `Mem.ExposeFrags.fragDead` instead). -/
 theorem expose_known {M m' : Mem} {X : Block} {a : Nat} (hX : M.blocks 0 = some X) (hl : X.alive = true)
     {o : Nat} (ha : X.addr = some a) (h : Mem.ExposeFrags M [.frag (.blk 0 o) 7] m') :
     m' = M.update 0 { X with exposed := true } := by
@@ -315,7 +315,17 @@ theorem revealFrags_id {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags m bs 
         | fresh hb' _ ha' => rw [hb] at hb'; cases hb'; rw [ha] at ha'; cases ha'
     subst h1
     exact ih (fun p' i' hm => hk p' i' (by simp [hm]))
-  | fragDead _ _ ih => exact ih (fun p' i' hm => hk p' i' (by simp [hm]))
+  | @fragDead m m₁ m₂ p i bs _ hr _ ih =>
+    obtain ⟨b, o, blk, a, hn, hb, ha⟩ := hk p i (by simp)
+    rw [hn] at hr
+    have h1 : m₁ = m := by
+      cases hr with
+      | known => rfl
+      | fresh hb' _ ha' => rw [hb] at hb'; cases hb'; rw [ha] at ha'; cases ha'
+      | none hb' => simp [hb] at hb'
+      | other hne => exact absurd rfl (hne _ _)
+    subst h1
+    exact ih (fun p' i' hm => hk p' i' (by simp [hm]))
   | other _ _ ih => exact ih (fun p' i' hm => hk p' i' (by simp [hm]))
 
 /-- Every fragment of `pStored` is of a pointer that normalises to a
@@ -715,6 +725,16 @@ theorem revealPtr_exposed {m m' : Mem} {q : Ptr} (h : Mem.RevealPtr m q m') (b :
       · rfl
   | addr => rfl
 
+/-- `RevealDead` exposes nothing. -/
+theorem revealDead_exposed {m m' : Mem} {q : Ptr} (h : Mem.RevealDead m q m') (b : BlockId) :
+    (m'.blocks b).map (·.exposed) = (m.blocks b).map (·.exposed) := by
+  cases h with
+  | fresh hb =>
+    simp only [Mem.update]; split
+    · subst_vars; rw [hb]; rfl
+    · rfl
+  | _ => rfl
+
 /-- `RevealFrags` exposes nothing. -/
 theorem revealFrags_exposed {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags m bs m') (b : BlockId) :
     (m'.blocks b).map (·.exposed) = (m.blocks b).map (·.exposed) := by
@@ -722,7 +742,7 @@ theorem revealFrags_exposed {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags 
   | nil => rfl
   | fragLive _ hr _ ih =>
     rw [ih]; exact revealPtr_exposed hr b
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hr _ ih => rw [ih]; exact revealDead_exposed hr b
   | other _ _ ih => exact ih
 
 /-- **Every** pointer the reload gives, with `x` unrevealed and `v[7] = 0`
@@ -846,6 +866,12 @@ theorem revealPtr_ambNext {m m' : Mem} {q : Ptr} (h : Mem.RevealPtr m q m') : m'
   | blk hv | amb hv => cases hv <;> rfl
   | addr => rfl
 
+/-- `RevealDead` keeps the ambiguity counter, every class and every
+recorded choice. -/
+theorem revealDead_amb {m m' : Mem} {q : Ptr} (h : Mem.RevealDead m q m') :
+    m'.ambNext = m.ambNext ∧ m'.ambRep = m.ambRep ∧ m'.ambChoice = m.ambChoice := by
+  cases h <;> exact ⟨rfl, rfl, rfl⟩
+
 /-- `RevealFrags` keeps the ambiguity counter. -/
 theorem revealFrags_ambNext {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags m bs m') :
     m'.ambNext = m.ambNext := by
@@ -853,7 +879,7 @@ theorem revealFrags_ambNext {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags 
   | nil => rfl
   | fragLive _ hr _ ih =>
     rw [ih]; exact revealPtr_ambNext hr
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hr _ ih => rw [ih]; exact (revealDead_amb hr).1
   | other _ _ ih => exact ih
 
 /-- A decode by `Mem.Decode.ptrInts` (bytes that are not one pointer's
@@ -892,7 +918,9 @@ theorem revealFrags_choices {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags 
   | fragLive _ hr _ ih =>
     obtain ⟨h₁, h₂⟩ := revealPtr_choices hr
     exact ⟨ih.1.trans h₁, ih.2.trans h₂⟩
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hr _ ih =>
+    obtain ⟨-, h₁, h₂⟩ := revealDead_amb hr
+    exact ⟨ih.1.trans h₁, ih.2.trans h₂⟩
   | other _ _ ih => exact ih
 
 /-- **A reconstructing decode keeps earlier links and choices**: a decode
