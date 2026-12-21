@@ -2069,6 +2069,23 @@ theorem compileProgram_sourceCheck {path tag : String} {prof : VerifiedCC.C.Prof
     simp [VerifiedCC.Compile.compileUnit, VerifiedCC.Compile.compileWith, VerifiedCC.Compile.compileWithPasses,
       VerifiedCC.Compile.lower, hs, bind, Except.bind, Except.mapError] at h
 
+/-- The tags of the entries `CLinkCheck.fnNamed` finds in a unit, sorted. -/
+def fnNamedTags? (src : String) : Option (List String) :=
+  (elabUnit? src).map fun p =>
+    ((CLinkCheck.fnNamed p).filterMap fun c => (p.composites[c]?).bind (·.tag)).mergeSort (· ≤ ·)
+
+/-- **`CLinkCheck.fnNamed` finds every entry a site names**, one per
+round: three entries named by function types (two in one signature, one
+in a local's type) and none of an entry no function type names (`D`, an
+object pointer), nor of a member's function type (`E`'s, the walk not
+entering members); a unit naming none gives none. -/
+theorem fn_named_all : True := by
+  run_tac expectEq (fnNamedTags? ("struct A { int a; }; struct B { int b; }; struct C { int c; }; struct D { int d; }; " ++
+    "struct E { void (*m)(struct D *); }; struct D *pd; void (*p)(struct A *, struct B *); " ++
+    "int h(void) { int (*q)(struct C *) = 0; return q == 0; }")) (some ["A", "B", "C"])
+  run_tac expectEq (fnNamedTags? "struct A { int a; }; struct A *pa; int h(void) { return pa == 0; }") (some [])
+  trivial
+
 /-- **Twins across units** (fn-ptr F3b-ii, `CLinkCheck.twinUnitsOK`,
 `slice.fnptr-twin`): `struct S` of tests/link-units/twin-get.c and
 twin-call.c, each unit without a twin of its own, the first naming its
