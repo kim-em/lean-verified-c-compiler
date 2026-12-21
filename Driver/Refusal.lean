@@ -39,6 +39,19 @@ inductive RefusalCode where
   a name this unit declares hidden and does not define, or that GCC at -O0 may
   emit with assembly or a reference to a name with external linkage. -/
   | hiddenSysdef
+  /-- GNU `__alignof__` of an expression that may designate a function
+  declared `aligned` above 1, which the pinned frontend folds to 1 when it
+  does (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
+  | alignofFunction
+  /-- GNU `__alignof__` of an indirection through a cast of an assignment's
+  result, which the pinned frontend may fold to a value other than GCC's
+  (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
+  | alignofAssign
+  /-- A statement expression whose last block item may be a declaration
+  GCC skips, in an operand whose type is observed (`sizeof`, an alignof,
+  `typeof`, `_Generic`), which the pinned frontend types `void`
+  (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
+  | stmtExprDecl
   /-- A GNU `__alignof__` or `__alignof` whose operand has a comma
   (`Driver.AlignofComma`): the pinned frontend folds the alignment of a
   comma expression from its right operand only, where GCC gives another
@@ -56,6 +69,9 @@ def RefusalCode.name : RefusalCode → String
   | .visibility => "visibility"
   | .hiddenLibrary => "hidden-library"
   | .hiddenSysdef => "hidden-sysdef"
+  | .alignofFunction => "alignof-function"
+  | .alignofAssign => "alignof-assign"
+  | .stmtExprDecl => "stmt-expr-decl"
   | .alignofComma => "alignof-comma"
 
 /-- The refusal `lean-cc: LOC: BEFOREoutside the verified subsetAFTER

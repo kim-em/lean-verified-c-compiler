@@ -300,6 +300,28 @@ BOOL_INIT_MSG = (
     "such a unit's names out of source order and give a defined expression another value; a "
     "structure or union's none of those keywords and no typedef name of _Bool) "
     "[driver.bool-init]")
+# Issue #980's refusals of GNU folds the pinned frontend gets wrong
+# (Driver/GnuFold.lean), located like the two above.
+ALIGNOF_FUNCTION_MSG = (
+    "this __alignof__ of an expression that may designate a function declared with an aligned "
+    "attribute is outside the verified subset: the pinned frontend folds __alignof__ of a "
+    "function declared aligned (__alignof__(g), also through *&g) to 1, where GCC gives the "
+    "function's alignment, and the scan cannot rule that out here (issue #980; refused until "
+    "lean-c-frontend fixes it) [driver.alignof-function]")
+ALIGNOF_ASSIGN_MSG = (
+    "this __alignof__ of an indirection through a cast of an assignment's result is outside the "
+    "verified subset: the pinned frontend may fold it to a value other than GCC's (it takes what "
+    "an assignment's result points to as aligned to 1: __alignof__(*(char *)(p = q)) with long "
+    "*p, *q is 1, where GCC gives 8), and the scan cannot rule that out here (issue #980; "
+    "refused until lean-c-frontend fixes it) [driver.alignof-assign]")
+STMT_EXPR_DECL_MSG = (
+    "this statement expression, whose last block item may be a declaration that GCC skips (a "
+    "typedef, an extern declaration, one with no declarator or one of functions only) after an "
+    "expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is outside "
+    "the verified subset: the pinned frontend gives such a statement expression the type void, "
+    "where GCC gives it the type of that expression, and the scan cannot rule that out here "
+    "(issue #980; refused until lean-c-frontend fixes it) [driver.stmt-expr-decl]")
+GNU_FOLD_MSGS = (ALIGNOF_FUNCTION_MSG, ALIGNOF_ASSIGN_MSG, STMT_EXPR_DECL_MSG)
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.
@@ -333,8 +355,9 @@ def subset_reason(line, path):
     """Is LINE, in full, one of lean-cc's subset refusals of the input
     PATH? `lean-cc: PATH: ` and one of the overflow messages or the
     <threads.h> refusal of a C99 unit (`THREADS_C99`), or
-    `lean-cc: FILE:L[:C]: ` (FILE holding no ": ") and the folded-'%'
-    or _Bool-initialiser message, to the end of the line."""
+    `lean-cc: FILE:L[:C]: ` (FILE holding no ": ") and the folded-'%',
+    _Bool-initialiser or one of issue #980's GNU-fold messages
+    (`GNU_FOLD_MSGS`), to the end of the line."""
     if not line.startswith("lean-cc: "):
         return False
     rest = line[len("lean-cc: "):]
@@ -346,7 +369,7 @@ def subset_reason(line, path):
     # FILE may be a #line name, but one holding ": " fails closed: every
     # other driver message starts `lean-cc: X: `, so its own text, with
     # a #line name it quotes, could otherwise pass for FILE.
-    for m in (FOLDED_REM_MSG, BOOL_INIT_MSG):
+    for m in (FOLDED_REM_MSG, BOOL_INIT_MSG) + GNU_FOLD_MSGS:
         loc = rest[:-len(m) - 2]
         if rest.endswith(": " + m) and ": " not in loc and POSITION.fullmatch(loc):
             return True
