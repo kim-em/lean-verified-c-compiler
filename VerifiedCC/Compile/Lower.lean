@@ -38,6 +38,16 @@ parentheses, `docs/C-SEMANTICS.md`):
   temporary, a constant, a slot or symbol address, or null. Nodes with no
   value of their own (decays, `&`, `*`, conversions between identical
   pointer types, casts to `void`) produce no instruction.
+* **Volatile accesses.** An access through a volatile-qualified lvalue
+  is a volatile access, whatever object the lvalue designates
+  (`C.VolStep`, `C.VolRMW`; `loadI`, `storeI`): `vload` for its lvalue
+  conversion (a discarded `v;` too), `vstore` for a simple assignment,
+  and for a compound assignment or `++`/`--` a `vload` and a `vstore`, in
+  decision 26's order (the right operand, the read, the computation, the
+  write). Only of an integer or a pointer to an object (`volOk`): a
+  volatile floating, structure or function-pointer access, or a floating
+  compound assignment to a volatile lvalue, is an internal error. The
+  source predicates refuse every volatile lvalue for now (`Typed`).
 * **Conversions** between integer types are `Expr.conv` (`C.convInt`),
   even between identical types, so that the lowered value is the C
   value exactly.
@@ -236,6 +246,41 @@ def alignOfQ (T : Target) (q : QualType) : LM Nat :=
   match C.alignOf T q.ty with
   | some a => pure a
   | none => fail "an access of a type with no alignment"
+
+-- Volatile part (c), c-2a-iii: an access through a volatile-qualified
+-- lvalue is a volatile access, whatever object it designates (C17
+-- 5.1.2.3p6, 6.7.3p7; `C.VolStep` keys on the lvalue's type).
+
+/-- Whether a volatile access of IR type `t`, read as `k`, is one the
+lowering makes: an integer or a pointer to an object. A floating one is
+refused (#1004 is undecided), and so is one of a pointer to a function
+(its chunk, `C.Chunk.fnPtr`, is not the IR type's). -/
+def volOk : Sty → LoadKind → Bool
+  | .flt _, _ => false
+  | _, .fnPtr => false
+  | _, _ => true
+
+/-- The read `x := *a`, read as `k`: `vload` through a volatile lvalue
+(`vol`; `C.VolStep.load`), else `load`. -/
+def ldInstr {t : Sty} (x : Temp t) (a : Expr .ptr) (al : Nat) (k : LoadKind) (vol : Bool) : Instr :=
+  if vol then .vload x a al k else .load x a al k
+
+/-- The store `*a := v`: `vstore` through a volatile lvalue (`vol`;
+`C.VolStep.store`), else `store`. -/
+def stInstr {t : Sty} (a : Expr .ptr) (v : Expr t) (al : Nat) (vol : Bool) : Instr :=
+  if vol then .vstore a v al else .store a v al
+
+/-- The read `x := *a` through an lvalue of type `q`, read as `k`
+(`ldInstr`), refused if volatile outside `volOk`. -/
+def loadI {t : Sty} (x : Temp t) (a : Expr .ptr) (al : Nat) (k : LoadKind) (q : QualType) : LM Unit :=
+  if q.quals.volatile && !volOk t k then fail "a volatile access outside the lowering's scalar types"
+  else emitI (ldInstr x a al k q.quals.volatile)
+
+/-- The store `*a := v` through an lvalue of type `q` (`stInstr`),
+refused if volatile outside `volOk`. -/
+def storeI {t : Sty} (T : Target) (a : Expr .ptr) (v : Expr t) (al : Nat) (q : QualType) : LM Unit :=
+  if q.quals.volatile && !volOk t (readKind T q) then fail "a volatile access outside the lowering's scalar types"
+  else emitI (stInstr a v al q.quals.volatile)
 
 /-- An expression of type `t`. -/
 def asTy (t : Sty) (e : AExpr) : LM (Expr t) :=
@@ -459,7 +504,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let t ← styOf X.T ty fl
     let al ← alignOfQ X.T e.ty
     let x ← fresh t
-    emitI (.load x a al (readKind X.T e.ty))
+    loadI x a al (readKind X.T e.ty) e.ty
     pure (some ⟨t, .temp x⟩)
   | .conv .arrayDecay e _ _ _, fl | .conv .functionDecay e _ _ _, fl => do
     pure (some ⟨.ptr, ← lvalue X e fl⟩)
@@ -644,6 +689,9 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
         -- which the intake checks too), so the store keeps them as they
         -- are (`PadStore`). No value: the slice admits it only where its
         -- value is discarded.
+        -- Not of a volatile structure (a volatile access of an
+        -- aggregate is outside the lowering).
+        if l.ty.quals.volatile || e.ty.quals.volatile then fail "a volatile structure assignment" else
         if Frontend.Slice.copyOk X.P.composites k then do
           let a ← lvalue X l fl
           let b ← lvalue X e fl
@@ -658,7 +706,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       let a ← lvalue X l fl
       let t ← styOf X.T l.ty fl
       let v ← asTy t (← needVal (← rvalue X r fl))
-      emitI (.store a v (← alignOfQ X.T l.ty))
+      storeI X.T a v (← alignOfQ X.T l.ty) l.ty
       pure (some ⟨t, v⟩)
   | .compoundAssign op k l r ct _ _ _, false => do
     let a ← lvalue X l
@@ -667,12 +715,12 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al (readKind X.T l.ty))
+    loadI x a al (readKind X.T l.ty) l.ty
     let y ← convFresh tc ⟨tl, .temp x⟩
     checkKind X.T k tc
     let z ← setFresh (← arithExpr op y vr)
     let z' ← convFresh tl z
-    emitI (.store a z'.2 al)
+    storeI X.T a z'.2 al l.ty
     pure (some z')
   | .compoundAssign op k l r ct _ _ _, true => do
     let a ← lvalue X l true
@@ -681,12 +729,15 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct true
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al (readKind X.T l.ty))
+    loadI x a al (readKind X.T l.ty) l.ty
     match tc with
     -- Computed in a floating type (`Red.fcompound`): `l`'s value to the
     -- computation type, `farith`, and back to `l`'s type, never `_Bool`
     -- (the intake keeps it out; its conversion back would be `toBool`).
     | .flt f =>
+      -- Not of a volatile lvalue: `C.VolRMW` has no floating form
+      -- (`Red.fcompound` takes a non-volatile lvalue only; #1004).
+      if l.ty.quals.volatile then fail "a volatile compound assignment in a floating type" else
       match l.ty.ty with
       | .int .bool => fail "a floating compound assignment to a _Bool"
       | _ =>
@@ -699,7 +750,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
           let z ← fresh (.flt f)
           emitI (.farith z o ey er)
           let z' ← fltConvFresh tl ⟨.flt f, .temp z⟩
-          emitI (.store a z'.2 al)
+          storeI X.T a z'.2 al l.ty
           pure (some z')
         | none => fail "a floating compound assignment other than + - * /"
     | _ =>
@@ -707,16 +758,16 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       checkKind X.T k tc
       let z ← setFresh (← arithExpr op y vr)
       let z' ← convFresh tl z
-      emitI (.store a z'.2 al)
+      storeI X.T a z'.2 al l.ty
       pure (some z')
   | .ptrCompoundAssign l i sz sub, fl => do
     let a ← lvalue X l fl
     let vi ← needVal (← rvalue X i fl)
     let al ← alignOfQ X.T l.ty
     let q ← fresh .ptr
-    emitI (.load q a al .plain)
+    loadI q a al .plain l.ty
     let q' ← ptrAddFresh (.temp q) vi sz sub
-    emitI (.store a q' al)
+    storeI X.T a q' al l.ty
     pure (some ⟨.ptr, q'⟩)
   | .incDec pre inc l k ct _, false => do
     let a ← lvalue X l
@@ -724,13 +775,13 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al (readKind X.T l.ty))
+    loadI x a al (readKind X.T l.ty) l.ty
     let y ← convFresh tc ⟨tl, .temp x⟩
     checkKind X.T k tc
     let ⟨w, s, ey⟩ ← asInt y
     let r ← setFresh ⟨.int w s, .bin (if inc then .add else .sub) ey (constOf w s 1)⟩
     let r' ← convFresh tl r
-    emitI (.store a r'.2 al)
+    storeI X.T a r'.2 al l.ty
     pure (some (if pre then r' else ⟨tl, .temp x⟩))
   | .incDec pre inc l k ct _, true => do
     let a ← lvalue X l true
@@ -738,7 +789,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct true
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al (readKind X.T l.ty))
+    loadI x a al (readKind X.T l.ty) l.ty
     match tl with
     -- On a floating object (`Red.fincDec`): `x ± 1.0` in its format,
     -- stored; the value is the new or the old one.
@@ -748,7 +799,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
         let ex ← asTy (.flt f) ⟨tl, .temp x⟩
         let r ← fresh (.flt f)
         emitI (.farith r (if inc then .add else .sub) ex (fltOneE f))
-        emitI (.store a (.temp r) al)
+        storeI X.T a (.temp r) al l.ty
         pure (some (if pre then ⟨.flt f, .temp r⟩ else ⟨.flt f, ex⟩))
       else fail "'++' or '--' of a floating object in another type"
     | _ =>
@@ -757,16 +808,16 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       let ⟨w, s, ey⟩ ← asInt y
       let r ← setFresh ⟨.int w s, .bin (if inc then .add else .sub) ey (constOf w s 1)⟩
       let r' ← convFresh tl r
-      emitI (.store a r'.2 al)
+      storeI X.T a r'.2 al l.ty
       pure (some (if pre then r' else ⟨tl, .temp x⟩))
   | .ptrIncDec pre inc l sz, fl => do
     let a ← lvalue X l fl
     let al ← alignOfQ X.T l.ty
     let q ← fresh .ptr
-    emitI (.load q a al .plain)
+    loadI q a al .plain l.ty
     let q' ← fresh .ptr
     emitI (.ptrAdd q' (.temp q) (constOf .b64 true (if inc then 1 else -1)) sz none)
-    emitI (.store a (.temp q') al)
+    storeI X.T a (.temp q') al l.ty
     pure (some ⟨.ptr, .temp (if pre then q' else q)⟩)
   | .call fn args fty _, fl => do
     let callee ← match fn with

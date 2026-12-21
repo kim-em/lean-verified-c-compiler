@@ -183,6 +183,16 @@ theorem succ_emit (st : IR.Lc.Stmt) (h : StOk st) : Succ (emit st) (fun _ => Tru
 theorem succ_emitI (i : IR.Instr) (h : i.sigOk = true := by rfl) : Succ (emitI i) (fun _ => True) :=
   succ_emit _ ⟨fun _ _ => h, rfl, rfl⟩
 
+/-- A read through a non-volatile lvalue is a `load` (`loadI`). -/
+theorem succ_loadI {t : IR.Sty} (x : IR.Temp t) (a : IR.Expr .ptr) (al : Nat) (k : IR.LoadKind) {q : LeanCFrontend.Ast.QualType}
+    (hv : q.quals.volatile = false) : Succ (loadI x a al k q) (fun _ => True) := by
+  unfold loadI ldInstr; simp only [hv, Bool.false_and, Bool.false_eq_true, ↓reduceIte]; exact succ_emitI _
+
+/-- A store through a non-volatile lvalue is a `store` (`storeI`). -/
+theorem succ_storeI {t : IR.Sty} (T : LeanCFrontend.Target) (a : IR.Expr .ptr) (v : IR.Expr t) (al : Nat) {q : LeanCFrontend.Ast.QualType}
+    (hv : q.quals.volatile = false) : Succ (storeI T a v al q) (fun _ => True) := by
+  unfold storeI stInstr; simp only [hv, Bool.false_and, Bool.false_eq_true, ↓reduceIte]; exact succ_emitI _
+
 theorem succ_emitList : ∀ {sts : List IR.Lc.Stmt}, (∀ st ∈ sts, StOk st) → Succ (emitList sts) (fun _ => True)
   | [], _ => Succ.pure trivial
   | st :: sts, h => Succ.bind (succ_emit st (h st (by simp)))

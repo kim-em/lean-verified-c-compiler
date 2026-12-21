@@ -131,10 +131,13 @@ theorem inv_load {cf fe : Bool} {rp} {e ty c l} (ih : LInvAt X fl e) : RInvAt X 
   obtain ⟨x, s₄, h₄, k₄⟩ := run_bind k₃
   obtain ⟨rfl, hn₄, ho₄⟩ := run_fresh h₄
   obtain ⟨u, s₅, h₅, k₅⟩ := run_bind k₄
-  obtain ⟨hn₅, ho₅⟩ := run_emitI h₅
+  obtain ⟨hn₅, ho₅, hok⟩ := run_loadI h₅
   obtain ⟨rfl, rfl⟩ := run_pure k₅
   refine ⟨_, hem.trans (Em.push (by rw [ho₅, ho₄])), ?_⟩
-  rw [hn₅, hn₄]; exact .load hl ht hal
+  rw [hn₅, hn₄]
+  cases hv : e.ty.quals.volatile
+  · simp only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte]; exact .load hl ht hal
+  · simp only [ldInstr, stInstr, hv, ↓reduceIte]; exact .vload hl ht hal hv (hok hv)
 
 theorem inv_arrayDecay {cf fe : Bool} {rp} {e ty c l} (ih : LInvAt X fl e) : RInvAt X fl (.mk (.conv .arrayDecay e cf fe rp) ty c l) := by
   intro s r s' h
@@ -693,6 +696,8 @@ theorem inv_assign {lv rv ty c l} (ihl : LInvAt X fl lv) (ihr : RInvAt X fl rv)
     split at h
     · rename_i e cf fe rp rty c' l'
       split at h
+      · exact (run_fail h).elim
+      split at h
       · rename_i hok
         obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
         obtain ⟨ce, b, s₂, heme, hle, k₂⟩ := bindL (ihe e cf fe rp rty c' l' rfl) k₁
@@ -716,10 +721,13 @@ theorem inv_assign {lv rv ty c l} (ihl : LInvAt X fl lv) (ihr : RInvAt X fl rv)
   obtain ⟨al, s₅, h₅, k₅⟩ := run_bind k₄
   obtain ⟨hal, rfl⟩ := run_alignOfQ h₅
   obtain ⟨u, s₆, h₆, k₆⟩ := run_bind k₅
-  obtain ⟨hn₆, ho₆⟩ := run_emitI h₆
+  obtain ⟨hn₆, ho₆, hok⟩ := run_storeI h₆
   obtain ⟨rfl, rfl⟩ := run_pure k₆
   refine ⟨_, (heml.trans hemr).trans (Em.push ho₆), ?_⟩
-  rw [hn₆]; exact .assign hll ht hlr hal
+  rw [hn₆]
+  cases hv : lv.ty.quals.volatile
+  · simp only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte]; exact .assign hll ht hlr hal
+  · simp only [ldInstr, stInstr, hv, ↓reduceIte]; exact .vassign hll ht hlr hal hv (hok hv)
 
 theorem ArithR.int_res {op : ArithOp} {w s} {e : Expr (.int w s)} {b r} (h : ArithR op ⟨.int w s, e⟩ b r) :
     ∃ er : Expr (.int w s), r = ⟨.int w s, er⟩ := by
@@ -741,7 +749,7 @@ theorem inv_compound {fe1 : Bool} {op k lv rv ct tc fc ty c l} (ihl : LInvAt X f
     obtain ⟨x, s₆, h₆, k₆⟩ := run_bind k₅
     obtain ⟨rfl, hn₆, ho₆⟩ := run_fresh h₆
     obtain ⟨u, s₇, h₇, k₇⟩ := run_bind k₆
-    obtain ⟨hn₇, ho₇⟩ := run_emitI h₇
+    obtain ⟨hn₇, ho₇, hokl⟩ := run_loadI h₇
     obtain ⟨y, s₈, h₈, k₈⟩ := run_bind k₇
     obtain ⟨w, sg, e, wc, sc, hy, rfl, rfl, hn₈, hem₈⟩ := run_convFresh h₈
     cases hy
@@ -756,14 +764,18 @@ theorem inv_compound {fe1 : Bool} {op k lv rv ct tc fc ty c l} (ihl : LInvAt X f
     obtain ⟨w₂, sg₂, e₂, w₃, sg₃, hz, ht₃, rfl, hn₁₂, hem₁₂⟩ := run_convFresh h₁₂
     cases hz; cases ht₃
     obtain ⟨u'', s₁₃, h₁₃, k₁₃⟩ := run_bind k₁₂
-    obtain ⟨hn₁₃, ho₁₃⟩ := run_emitI h₁₃
+    obtain ⟨hn₁₃, ho₁₃, hoks⟩ := run_storeI h₁₃
     obtain ⟨rfl, rfl⟩ := run_pure k₁₃
     refine ⟨_, (((((heml.trans hemr).trans (Em.push (by rw [ho₇, ho₆]))).trans hem₈).trans hem₁₁).trans
       hem₁₂).trans (Em.push ho₁₃), ?_⟩
     rw [hn₇, hn₆] at har
-    have := LowRAt.compound (fe := fe1) (tc := tc) (fc := fc) (ty := ty) (c := c) (l := l) hll hlr htl htc hal hkr har
-    simpa only [hn₁₃, hn₁₂, hn₁₁, hn₈, hn₇, hn₆, List.append_assoc, List.cons_append, List.nil_append,
-      Nat.add_assoc, Nat.reduceAdd] using this
+    cases hv : lv.ty.quals.volatile
+    · have := LowRAt.compound (fe := fe1) (tc := tc) (fc := fc) (ty := ty) (c := c) (l := l) hll hlr htl htc hal hkr har
+      simpa only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte, hn₁₃, hn₁₂, hn₁₁, hn₈, hn₇, hn₆, List.append_assoc,
+        List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd] using this
+    · have := LowRAt.vcompound (fe := fe1) (tc := tc) (fc := fc) (ty := ty) (c := c) (l := l) hll hlr htl htc hal hkr har hv
+      simpa only [ldInstr, stInstr, hv, ↓reduceIte, hn₁₃, hn₁₂, hn₁₁, hn₈, hn₇, hn₆, List.append_assoc,
+        List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd] using this
   · rw [rvalue, rvalueNode] at h
     obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
     obtain ⟨cr, vr, s₂, hemr, hlr, k₂⟩ := bindRV ihr k₁
@@ -776,9 +788,13 @@ theorem inv_compound {fe1 : Bool} {op k lv rv ct tc fc ty c l} (ihl : LInvAt X f
     obtain ⟨x, s₆, h₆, k₆⟩ := run_bind k₅
     obtain ⟨rfl, hn₆, ho₆⟩ := run_fresh h₆
     obtain ⟨u, s₇, h₇, k₇⟩ := run_bind k₆
-    obtain ⟨hn₇, ho₇⟩ := run_emitI h₇
+    obtain ⟨hn₇, ho₇, hokl⟩ := run_loadI h₇
     split at k₇
     next f =>
+      split at k₇
+      · exact (run_fail k₇).elim
+      rename_i hnv
+      simp only [Bool.not_eq_true] at hnv
       split at k₇
       · exact (run_fail k₇).elim
       · rename_i hb
@@ -801,7 +817,7 @@ theorem inv_compound {fe1 : Bool} {op k lv rv ct tc fc ty c l} (ihl : LInvAt X f
           obtain ⟨z', s₁₄, h₁₄, k₁₄⟩ := run_bind k₁₃
           obtain ⟨stz, hz, rfl, hn₁₄, hem₁₄⟩ := run_fltConvFresh h₁₄
           obtain ⟨u₃, s₁₅, h₁₅, k₁₅⟩ := run_bind k₁₄
-          obtain ⟨hn₁₅, ho₁₅⟩ := run_emitI h₁₅
+          obtain ⟨hn₁₅, ho₁₅, hoks⟩ := run_storeI h₁₅
           obtain ⟨rfl, rfl⟩ := run_pure k₁₅
           refine ⟨_, ((((((heml.trans hemr).trans (Em.push (by rw [ho₇, ho₆]))).trans hem₈).trans
             (Em.push (by rw [ho₁₃, ho₁₂]))).trans hem₁₄).trans (Em.push ho₁₅)), ?_⟩
@@ -809,8 +825,8 @@ theorem inv_compound {fe1 : Bool} {op k lv rv ct tc fc ty c l} (ihl : LInvAt X f
           rw [hn₁₃, hn₁₂, hn₈, hn₇, hn₆] at hz
           have := LowRAt.fcompound (fe := fe1) (tc := tc) (fc := fc) (ty := ty) (c := c) (l := l) hll hlr htl htc
             (fun e => hb e) hal hkf ho hy hz
-          simpa only [hn₁₅, hn₁₄, hn₁₃, hn₁₂, hn₈, hn₇, hn₆, List.append_assoc, List.cons_append, List.nil_append,
-            Nat.add_assoc, Nat.reduceAdd] using this
+          simpa only [ldInstr, stInstr, hnv, Bool.false_eq_true, ↓reduceIte, hn₁₅, hn₁₄, hn₁₃, hn₁₂, hn₈, hn₇, hn₆,
+            List.append_assoc, List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd] using this
         · exact (run_fail k₁₁).elim
     next =>
       obtain ⟨y, s₈, h₈, k₈⟩ := run_bind k₇
@@ -827,14 +843,18 @@ theorem inv_compound {fe1 : Bool} {op k lv rv ct tc fc ty c l} (ihl : LInvAt X f
       obtain ⟨w₂, sg₂, e₂, w₃, sg₃, hz, ht₃, rfl, hn₁₂, hem₁₂⟩ := run_convFresh h₁₂
       cases hz; cases ht₃
       obtain ⟨u'', s₁₃, h₁₃, k₁₃⟩ := run_bind k₁₂
-      obtain ⟨hn₁₃, ho₁₃⟩ := run_emitI h₁₃
+      obtain ⟨hn₁₃, ho₁₃, hoks⟩ := run_storeI h₁₃
       obtain ⟨rfl, rfl⟩ := run_pure k₁₃
       refine ⟨_, (((((heml.trans hemr).trans (Em.push (by rw [ho₇, ho₆]))).trans hem₈).trans hem₁₁).trans
         hem₁₂).trans (Em.push ho₁₃), ?_⟩
       rw [hn₇, hn₆] at har
-      have := LowRAt.compound (fe := fe1) (tc := tc) (fc := fc) (ty := ty) (c := c) (l := l) hll hlr htl htc hal hkr har
-      simpa only [hn₁₃, hn₁₂, hn₁₁, hn₈, hn₇, hn₆, List.append_assoc, List.cons_append, List.nil_append,
-        Nat.add_assoc, Nat.reduceAdd] using this
+      cases hv : lv.ty.quals.volatile
+      · have := LowRAt.compound (fe := fe1) (tc := tc) (fc := fc) (ty := ty) (c := c) (l := l) hll hlr htl htc hal hkr har
+        simpa only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte, hn₁₃, hn₁₂, hn₁₁, hn₈, hn₇, hn₆, List.append_assoc,
+          List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd] using this
+      · have := LowRAt.vcompound (fe := fe1) (tc := tc) (fc := fc) (ty := ty) (c := c) (l := l) hll hlr htl htc hal hkr har hv
+        simpa only [ldInstr, stInstr, hv, ↓reduceIte, hn₁₃, hn₁₂, hn₁₁, hn₈, hn₇, hn₆, List.append_assoc,
+          List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd] using this
 
 theorem inv_ptrCompound {lv i sz sb ty c l} (ihl : LInvAt X fl lv) (ihi : RInvAt X fl i) :
     RInvAt X fl (.mk (.ptrCompoundAssign lv i sz sb) ty c l) := by
@@ -847,15 +867,17 @@ theorem inv_ptrCompound {lv i sz sb ty c l} (ihl : LInvAt X fl lv) (ihi : RInvAt
   obtain ⟨q, s₄, h₄, k₄⟩ := run_bind k₃
   obtain ⟨rfl, hn₄, ho₄⟩ := run_fresh h₄
   obtain ⟨u, s₅, h₅, k₅⟩ := run_bind k₄
-  obtain ⟨hn₅, ho₅⟩ := run_emitI h₅
+  obtain ⟨hn₅, ho₅, hokl⟩ := run_loadI h₅
   obtain ⟨q', s₆, h₆, k₆⟩ := run_bind k₅
   obtain ⟨cx, hemx, hx⟩ := run_ptrAddFresh h₆
   obtain ⟨u', s₇, h₇, k₇⟩ := run_bind k₆
-  obtain ⟨hn₇, ho₇⟩ := run_emitI h₇
+  obtain ⟨hn₇, ho₇, hoks⟩ := run_storeI h₇
   obtain ⟨rfl, rfl⟩ := run_pure k₇
   refine ⟨_, (((heml.trans hemi).trans (Em.push (by rw [ho₅, ho₄]))).trans hemx).trans (Em.push ho₇), ?_⟩
   rw [hn₇]; rw [hn₅, hn₄] at hx
-  exact .ptrCompound hll hli hal hx
+  cases hv : lv.ty.quals.volatile
+  · simp only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte]; exact .ptrCompound hll hli hal hx
+  · simp only [ldInstr, stInstr, hv, ↓reduceIte]; exact .vptrCompound hll hli hal hx hv (hoks hv)
 
 theorem inv_incDec {fe1 : Bool} {pre inc lv k ct ty c l} (ihl : LInvAt X fl lv) :
     RInvAt X fl (.mk (.incDec pre inc lv k ct fe1) ty c l) := by
@@ -872,7 +894,7 @@ theorem inv_incDec {fe1 : Bool} {pre inc lv k ct ty c l} (ihl : LInvAt X fl lv) 
     obtain ⟨x, s₆, h₆, k₆⟩ := run_bind k₅
     obtain ⟨rfl, hn₆, ho₆⟩ := run_fresh h₆
     obtain ⟨u, s₇, h₇, k₇⟩ := run_bind k₆
-    obtain ⟨hn₇, ho₇⟩ := run_emitI h₇
+    obtain ⟨hn₇, ho₇, hokl⟩ := run_loadI h₇
     obtain ⟨y, s₈, h₈, k₈⟩ := run_bind k₇
     obtain ⟨w, sg, e, wc, sc, hy, rfl, rfl, hn₈, hem₈⟩ := run_convFresh h₈
     cases hy
@@ -889,13 +911,17 @@ theorem inv_incDec {fe1 : Bool} {pre inc lv k ct ty c l} (ihl : LInvAt X fl lv) 
     obtain ⟨w₂, sg₂, e₂, w₃, sg₃, hz, ht₃, rfl, hn₁₂, hem₁₂⟩ := run_convFresh h₁₂
     cases hz; cases ht₃
     obtain ⟨u'', s₁₃, h₁₃, k₁₃⟩ := run_bind k₁₂
-    obtain ⟨hn₁₃, ho₁₃⟩ := run_emitI h₁₃
+    obtain ⟨hn₁₃, ho₁₃, hoks⟩ := run_storeI h₁₃
     obtain ⟨rfl, rfl⟩ := run_pure k₁₃
     refine ⟨_, (((((heml.trans (Em.push (by rw [ho₇, ho₆]))).trans hem₈).trans hem₁₁).trans
       hem₁₂).trans (Em.push ho₁₃)), ?_⟩
-    have := LowRAt.incDec (fe := fe1) (pre := pre) (inc := inc) (ty := ty) (c := c) (l := l) hll htl htc hal hkr
-    simpa only [hn₁₃, hn₁₂, hn₁₁, hn₈, hn₇, hn₆, List.append_assoc, List.cons_append, List.nil_append,
-      Nat.add_assoc, Nat.reduceAdd] using this
+    cases hv : lv.ty.quals.volatile
+    · have := LowRAt.incDec (fe := fe1) (pre := pre) (inc := inc) (ty := ty) (c := c) (l := l) hll htl htc hal hkr
+      simpa only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte, hn₁₃, hn₁₂, hn₁₁, hn₈, hn₇, hn₆, List.append_assoc,
+        List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd] using this
+    · have := LowRAt.vincDec (fe := fe1) (pre := pre) (inc := inc) (ty := ty) (c := c) (l := l) hll htl htc hal hkr hv
+      simpa only [ldInstr, stInstr, hv, ↓reduceIte, hn₁₃, hn₁₂, hn₁₁, hn₈, hn₇, hn₆, List.append_assoc,
+        List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd] using this
   · rw [rvalue, rvalueNode] at h
     obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
     obtain ⟨tl, s₃, h₃, k₃⟩ := run_bind k₁
@@ -907,7 +933,7 @@ theorem inv_incDec {fe1 : Bool} {pre inc lv k ct ty c l} (ihl : LInvAt X fl lv) 
     obtain ⟨x, s₆, h₆, k₆⟩ := run_bind k₅
     obtain ⟨rfl, hn₆, ho₆⟩ := run_fresh h₆
     obtain ⟨u, s₇, h₇, k₇⟩ := run_bind k₆
-    obtain ⟨hn₇, ho₇⟩ := run_emitI h₇
+    obtain ⟨hn₇, ho₇, hokl⟩ := run_loadI h₇
     split at k₇
     next f =>
       split at k₇
@@ -923,13 +949,17 @@ theorem inv_incDec {fe1 : Bool} {pre inc lv k ct ty c l} (ihl : LInvAt X fl lv) 
         obtain ⟨u₂, s₁₁, h₁₁, k₁₁⟩ := run_bind k₁₀
         obtain ⟨hn₁₁, ho₁₁⟩ := run_emitI h₁₁
         obtain ⟨u₃, s₁₂, h₁₂, k₁₂⟩ := run_bind k₁₁
-        obtain ⟨hn₁₂, ho₁₂⟩ := run_emitI h₁₂
+        obtain ⟨hn₁₂, ho₁₂, hoks⟩ := run_storeI h₁₂
         obtain ⟨rfl, rfl⟩ := run_pure k₁₂
         refine ⟨_, ((heml.trans (Em.push (by rw [ho₇, ho₆]))).trans (Em.push (by rw [ho₁₁, ho₁₀]))).trans
           (Em.push ho₁₂), ?_⟩
+        have hv : lv.ty.quals.volatile = false := by
+          cases hv : lv.ty.quals.volatile
+          · rfl
+          · simpa [volOk] using hokl hv
         have := LowRAt.fincDec (fe := fe1) (pre := pre) (inc := inc) (ty := ty) (c := c) (l := l) hll htl htc hal hkf
-        simpa only [hn₁₂, hn₁₁, hn₁₀, hn₇, hn₆, List.append_assoc, List.cons_append, List.nil_append,
-          Nat.add_assoc, Nat.reduceAdd] using this
+        simpa only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte, hn₁₂, hn₁₁, hn₁₀, hn₇, hn₆, List.append_assoc,
+          List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd] using this
       · exact (run_fail k₇).elim
     next =>
       obtain ⟨y, s₈, h₈, k₈⟩ := run_bind k₇
@@ -948,13 +978,17 @@ theorem inv_incDec {fe1 : Bool} {pre inc lv k ct ty c l} (ihl : LInvAt X fl lv) 
       obtain ⟨w₂, sg₂, e₂, w₃, sg₃, hz, ht₃, rfl, hn₁₂, hem₁₂⟩ := run_convFresh h₁₂
       cases hz; cases ht₃
       obtain ⟨u'', s₁₃, h₁₃, k₁₃⟩ := run_bind k₁₂
-      obtain ⟨hn₁₃, ho₁₃⟩ := run_emitI h₁₃
+      obtain ⟨hn₁₃, ho₁₃, hoks⟩ := run_storeI h₁₃
       obtain ⟨rfl, rfl⟩ := run_pure k₁₃
       refine ⟨_, (((((heml.trans (Em.push (by rw [ho₇, ho₆]))).trans hem₈).trans hem₁₁).trans
         hem₁₂).trans (Em.push ho₁₃)), ?_⟩
-      have := LowRAt.incDec (fe := fe1) (pre := pre) (inc := inc) (ty := ty) (c := c) (l := l) hll htl htc hal hkr
-      simpa only [hn₁₃, hn₁₂, hn₁₁, hn₈, hn₇, hn₆, List.append_assoc, List.cons_append, List.nil_append,
-        Nat.add_assoc, Nat.reduceAdd] using this
+      cases hv : lv.ty.quals.volatile
+      · have := LowRAt.incDec (fe := fe1) (pre := pre) (inc := inc) (ty := ty) (c := c) (l := l) hll htl htc hal hkr
+        simpa only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte, hn₁₃, hn₁₂, hn₁₁, hn₈, hn₇, hn₆, List.append_assoc,
+          List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd] using this
+      · have := LowRAt.vincDec (fe := fe1) (pre := pre) (inc := inc) (ty := ty) (c := c) (l := l) hll htl htc hal hkr hv
+        simpa only [ldInstr, stInstr, hv, ↓reduceIte, hn₁₃, hn₁₂, hn₁₁, hn₈, hn₇, hn₆, List.append_assoc,
+          List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd] using this
 
 theorem inv_ptrIncDec {pre inc lv sz ty c l} (ihl : LInvAt X fl lv) :
     RInvAt X fl (.mk (.ptrIncDec pre inc lv sz) ty c l) := by
@@ -966,22 +1000,27 @@ theorem inv_ptrIncDec {pre inc lv sz ty c l} (ihl : LInvAt X fl lv) :
   obtain ⟨q, s₄, h₄, k₄⟩ := run_bind k₃
   obtain ⟨rfl, hn₄, ho₄⟩ := run_fresh h₄
   obtain ⟨u, s₅, h₅, k₅⟩ := run_bind k₄
-  obtain ⟨hn₅, ho₅⟩ := run_emitI h₅
+  obtain ⟨hn₅, ho₅, hokl⟩ := run_loadI h₅
   obtain ⟨q', s₆, h₆, k₆⟩ := run_bind k₅
   obtain ⟨rfl, hn₆, ho₆⟩ := run_fresh h₆
   obtain ⟨u', s₇, h₇, k₇⟩ := run_bind k₆
   obtain ⟨hn₇, ho₇⟩ := run_emitI h₇
   obtain ⟨u'', s₈, h₈, k₈⟩ := run_bind k₇
-  obtain ⟨hn₈, ho₈⟩ := run_emitI h₈
+  obtain ⟨hn₈, ho₈, hoks⟩ := run_storeI h₈
   obtain ⟨rfl, rfl⟩ := run_pure k₈
   refine ⟨_, (heml.trans (Em.push (by rw [ho₅, ho₄]))).trans
     ((Em.push (by rw [ho₇, ho₆])).trans (Em.push ho₈)), ?_⟩
-  have := LowRAt.ptrIncDec (pre := pre) (inc := inc) (sz := sz) (ty := ty) (c := c) (l := l) hll hal
   have e : (if pre then (⟨s₃.next + 1⟩ : Temp .ptr) else ⟨s₃.next⟩) = if pre then ⟨s₅.next⟩ else ⟨s₃.next⟩ := by
     rw [hn₅, hn₄]
-  rw [e] at this
-  simpa only [hn₈, hn₇, hn₆, hn₅, hn₄, List.append_assoc, List.cons_append, List.nil_append,
-    Nat.add_assoc, Nat.reduceAdd] using this
+  cases hv : lv.ty.quals.volatile
+  · have := LowRAt.ptrIncDec (pre := pre) (inc := inc) (sz := sz) (ty := ty) (c := c) (l := l) hll hal
+    rw [e] at this
+    simpa only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte, hn₈, hn₇, hn₆, hn₅, hn₄, List.append_assoc,
+      List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd] using this
+  · have := LowRAt.vptrIncDec (pre := pre) (inc := inc) (sz := sz) (ty := ty) (c := c) (l := l) hll hal hv (hoks hv)
+    rw [e] at this
+    simpa only [ldInstr, stInstr, hv, ↓reduceIte, hn₈, hn₇, hn₆, hn₅, hn₄, List.append_assoc,
+      List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd] using this
 
 theorem rvalueArgs_eq (X : ECtx) (args : Array Ast.Expr) {fl : Bool} :
     rvalueArgs X args fl = rvalueList X args.toList fl := by

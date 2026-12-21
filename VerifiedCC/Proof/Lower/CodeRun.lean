@@ -73,6 +73,32 @@ theorem run_emit {st : St} {s u s'} (h : (emit st).run s = .ok (u, s')) :
 theorem run_emitI {i : Instr} {s u s'} (h : (emitI i).run s = .ok (u, s')) :
     s'.next = s.next ∧ s'.out = s.out.push (.instr i) := run_emit h
 
+/-- A read through an lvalue of type `q` emits `ldInstr` at `q`'s
+volatility, a volatile one only in `volOk`. -/
+theorem run_loadI {t : Sty} {x : Temp t} {a : Expr .ptr} {al : Nat} {k : LoadKind} {q : QualType} {s u s'}
+    (h : (loadI x a al k q).run s = .ok (u, s')) :
+    s'.next = s.next ∧ s'.out = s.out.push (.instr (ldInstr x a al k q.quals.volatile)) ∧
+      (q.quals.volatile = true → volOk t k = true) := by
+  unfold loadI at h; split at h
+  · cases h
+  · rename_i hc
+    obtain ⟨h₁, h₂⟩ := run_emitI h
+    refine ⟨h₁, h₂, fun hv => ?_⟩
+    simpa [hv] using hc
+
+/-- A store through an lvalue of type `q` emits `stInstr` at `q`'s
+volatility, a volatile one only in `volOk`. -/
+theorem run_storeI {T : Target} {t : Sty} {a : Expr .ptr} {v : Expr t} {al : Nat} {q : QualType} {s u s'}
+    (h : (storeI T a v al q).run s = .ok (u, s')) :
+    s'.next = s.next ∧ s'.out = s.out.push (.instr (stInstr a v al q.quals.volatile)) ∧
+      (q.quals.volatile = true → volOk t (readKind T q) = true) := by
+  unfold storeI at h; split at h
+  · cases h
+  · rename_i hc
+    obtain ⟨h₁, h₂⟩ := run_emitI h
+    refine ⟨h₁, h₂, fun hv => ?_⟩
+    simpa [hv] using hc
+
 theorem run_emitList : ∀ {sts : List St} {s u s'}, (emitList sts).run s = .ok (u, s') →
     s'.next = s.next ∧ Em s s' sts
   | [], s, u, s', h => by

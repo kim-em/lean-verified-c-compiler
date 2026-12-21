@@ -731,6 +731,9 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, _, .assign .., hc, _, _ | _, _, _, _, _, _, .compound .., hc, _, _
   | _, _, _, _, _, _, .ptrCompound .., hc, _, _ | _, _, _, _, _, _, .incDec .., hc, _, _
   | _, _, _, _, _, _, .ptrIncDec .., hc, _, _ | _, _, _, _, _, _, .callVoid .., hc, _, _
+  | _, _, _, _, _, _, .vload .., hc, _, _ | _, _, _, _, _, _, .vassign .., hc, _, _
+  | _, _, _, _, _, _, .vcompound .., hc, _, _ | _, _, _, _, _, _, .vptrCompound .., hc, _, _
+  | _, _, _, _, _, _, .vincDec .., hc, _, _ | _, _, _, _, _, _, .vptrIncDec .., hc, _, _
   | _, _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, _, .trap, hc, _, _
   | _, _, _, _, _, _, .assignAgg .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .ptrAdd _ _ hx, hc, _, _ => by cases hx <;> simp at hc

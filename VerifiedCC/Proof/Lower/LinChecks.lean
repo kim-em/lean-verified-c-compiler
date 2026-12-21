@@ -553,6 +553,10 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
   | _, _, _, _, _, _, .intConst _, _ => by simp [constOf]
   | _, _, _, _, _, _, .sizeofType _, _ => by simp [constOf]
   | _, _, _, _, _, _, .alignofType _, _ => by simp [constOf]
+  | _, _, _, _, _, _, .vload _ _ _ hw _, ht | _, _, _, _, _, _, .vassign _ _ _ _ hw _, ht
+  | _, _, _, _, _, _, .vcompound _ _ _ _ _ _ _ hw, ht | _, _, _, _, _, _, .vptrCompound _ _ _ _ hw _, ht
+  | _, _, _, _, _, _, .vincDec _ _ _ _ _ hw, ht | _, _, _, _, _, _, .vptrIncDec _ _ hw _, ht =>
+    (typed_not_volNode ht hw).elim
   | _, _, _, _, _, _, .load hl _ _, ht => by
     have := lowL_ok hl (by typed_op ht)
     simp_all

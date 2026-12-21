@@ -104,6 +104,10 @@ lowered result.** -/
 theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
     ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.expr Y e fl = true → e.ty.ty = .void → r = none
   | _, _, _, _, _, _, .toVoid _, _, _ => rfl
+  | _, _, _, _, _, _, .vload _ _ _ hw _, ht, _ | _, _, _, _, _, _, .vassign _ _ _ _ hw _, ht, _
+  | _, _, _, _, _, _, .vcompound _ _ _ _ _ _ _ hw, ht, _ | _, _, _, _, _, _, .vptrCompound _ _ _ _ hw _, ht, _
+  | _, _, _, _, _, _, .vincDec _ _ _ _ _ hw, ht, _ | _, _, _, _, _, _, .vptrIncDec _ _ hw _, ht, _ =>
+    (typed_not_volNode ht hw).elim
   | _, _, _, _, _, _, .condVal hvt .., _, hv => absurd hv hvt
   | _, _, _, _, _, _, .fconst32 hs, _, hv | _, _, _, _, _, _, .fconst64 hs, _, hv => by
     simp only [Ast.Expr.ty] at hv; rw [hv] at hs; simp [styOf?] at hs

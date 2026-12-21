@@ -53,6 +53,18 @@ theorem slice_ty {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ
     exact ⟨t, qs, w, rfl, hq.1, h⟩
   · cases h
 
+/-- A slice type is not volatile (`Slice.sliceQuals`). -/
+theorem slice_nonvol {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) : q.quals.volatile = false := by
+  obtain ⟨t, qs, w, rfl, hv, -⟩ := slice_ty h; exact hv
+
+/-- The operands of a structure assignment the slice admits are not
+volatile (`Slice.aggAssignShape`). -/
+theorem aggAssignShape_nonvol {ty rty : QualType} {l e : Ast.Expr} (h : Slice.aggAssignShape ty l e rty = true) :
+    l.ty.quals.volatile = false ∧ e.ty.quals.volatile = false := by
+  unfold Slice.aggAssignShape at h; split at h
+  · simp only [Bool.and_eq_true, Bool.not_eq_true'] at h; exact ⟨h.1.2, h.2⟩
+  · cases h
+
 theorem ctype_slice {t : CType} {τ : Ty} (h : Slice.CType.slice? t = some τ) :
     (∃ k, Slice.intKindOk k = true ∧ t = .int k ∧ τ = .int k) ∨ ∃ q τ', t = .pointer q ∧ τ = .ptr τ' := by
   unfold Slice.CType.slice? at h
@@ -383,7 +395,7 @@ theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool
       let a ← lvalue X l fl
       let t ← styOf X.T l.ty fl
       let v ← asTy t (← needVal (← rvalue X r fl))
-      emitI (.store a v (← alignOfQ X.T l.ty))
+      storeI X.T a v (← alignOfQ X.T l.ty) l.ty
       pure (some ⟨t, v⟩)) := by
   rw [rvalueNode.eq_def]; dsimp only; split
   · rename_i hc; exact absurd hc (h _)
@@ -393,7 +405,8 @@ theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool
 conversion): the two addresses, then the `copy` of the structure's size. -/
 theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c : ValueCat}
     {lc : LeanCFrontend.SrcPos} {fl : Bool} {k : Nat} (h : l.ty.ty = .composite k)
-    (hok : Frontend.Slice.copyOk X.P.composites k = true) :
+    (hok : Frontend.Slice.copyOk X.P.composites k = true) (hlv : l.ty.quals.volatile = false)
+    (hev : e.ty.quals.volatile = false) :
     rvalueNode X ty (.assign l (.mk (.conv .lvalue e cf fe rp) rty c lc)) fl = (do
       let a ← lvalue X l fl
       let b ← lvalue X e fl
@@ -403,7 +416,7 @@ theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe 
         pure none
       | none => fail "a structure assignment of unknown size") := by
   rw [rvalueNode]; split
-  · rename_i hk'; rw [h] at hk'; cases hk'; simp only [hok, if_true]; rfl
+  · rename_i hk'; rw [h] at hk'; cases hk'; simp only [hlv, hev, Bool.or_false, Bool.false_eq_true, hok, if_true, if_false]; rfl
   · rename_i hc; exact absurd h (hc k)
 
 /-- The left operand of a structure assignment has no lowered scalar type. -/
