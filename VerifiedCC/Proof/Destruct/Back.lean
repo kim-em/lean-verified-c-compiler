@@ -211,7 +211,7 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
     | wrong => exact ⟨_, _, Step.volWrong hsrc, .wrong⟩
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
-  | @callInt _ f args ret _ _ _ _ u fn' fr b' ρ' m₁ h1 h2 h3 h4 h4' h4'' h5 h6 =>
+  | @callInt _ f args ret _ _ _ _ u fn' fr b' ρ' m₁ h1 h2 h3 h4 h4' h4'' h5 h6 h7 =>
     have habi := call_args hpos hrg
     rw [hs.unit] at h1
     obtain ⟨fn, hfd, rfl⟩ := findDirect_back P h1
@@ -219,7 +219,8 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     obtain ⟨b0, hb0, rfl⟩ := entry_back hfok h5
     rw [habi] at h3 h4' h4'' h6 ⊢
     rw [hs.sp] at h4 h4''
-    refine ⟨idx fn b0.term, _, Step.callInt hfd h2 h3 h4 h4' h4'' hb0 h6, ?_⟩
+    refine ⟨idx fn b0.term, _, Step.callInt hfd h2 h3 h4 h4' h4'' hb0 h6
+      (fun hv => by have := h7 hv; rw [hfn] at this; exact this), ?_⟩
     exact sr_enter' FL (by rw [hs.sp]) hs.heap hfok hb0
       (.cons (.internal ((susp_call hs hfn hok hrg hpos ret).withVa _)) hstk)
   | callFault h1 h2 h3 h4 =>

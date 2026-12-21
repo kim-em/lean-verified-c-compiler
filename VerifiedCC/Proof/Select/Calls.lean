@@ -492,7 +492,11 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
           rw [← abi_vaSize (opt := O u) hab] at hwin
           rw [← abi_vaEntry (opt := O u) hab, ← hsp] at hent
           rw [← hsp] at hlo
-          exact ⟨_, _, Step.callInt (hfdir.trans hfd) hfr hfit hlo hwin hent (selEntry fn) hin⟩
+          have hcv : (selFunc (O u) fn).va.isSome = true → ({ a with regs := ρs } : Act).fn.callsVa = true :=
+            fun hv => by
+              rw [show ({ a with regs := ρs } : Act).fn = a.fn from rfl, hB.act.fn]
+              exact Cfg.Func.callsVa_of_call hlb hib ((hsigs _ _ hfd').va hv)
+          exact ⟨_, _, Step.callInt (hfdir.trans hfd) hfr hfit hlo hwin hent (selEntry fn) hin hcv⟩
         · rw [← abi_vaSize (opt := O u) hab, ← hsp] at hlt
           exact ⟨_, _, Step.callFault (hfdir.trans hfd) hfr hfit hlt⟩
     · intro l' t' hs
@@ -501,7 +505,7 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       | execWrong h => rw [exec_call_stuck] at h; cases h
       | vol h => simp [vexec] at h
       | volWrong h => simp [vexec] at h
-      | callInt hfd hfr hfit hlo hwin hent hblk hin =>
+      | callInt hfd hfr hfit hlo hwin hent hblk hin _ =>
         exact hInt _ _ _ _ _ (hfdir.symm.trans hfd) hfr hlo hwin hent _ hblk hin
       | callFault hfd hfr hfit hlt => exact hFault _ _ _ (hfdir.symm.trans hfd) hfr hlt
       | callBad hfd hfit => exact (hBad _ _ (hfdir.symm.trans hfd) hfit).elim

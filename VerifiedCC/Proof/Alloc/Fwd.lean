@@ -94,12 +94,13 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
         rw [vexec_renU, accReserved_rel hrun.same hstk, ordReserved_rel hrun.same hstk]; exact ht
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
-    | callInt h1 h2 h3 h4 h4' h4'' h5 h6 =>
+    | callInt h1 h2 h3 h4 h4' h4'' h5 h6 h7 =>
       have habi := regs_args hrun
       obtain ⟨ρ', h6'⟩ := argsIn_fwd hS h6
       refine ⟨_, Step.callInt (findDirect_fwd P (by rw [hrun.same.unit]; exact h1)) h2
         (by rw [argsFit_renF, renF_va, renF_plen, habi]; exact h3) (by rw [hrun.same.sp]; exact h4) (by rw [renF_va, renF_plen, habi]; exact h4')
-        (by rw [renF_va, renF_plen, habi]; rw [hrun.same.sp]; exact h4'') (entry_fwd h5) (by rw [renF_va, renF_plen, habi]; exact h6')⟩
+        (by rw [renF_va, renF_plen, habi]; rw [hrun.same.sp]; exact h4'') (entry_fwd h5) (by rw [renF_va, renF_plen, habi]; exact h6')
+        (fun hv => by rw [hrun.fn]; exact h7 hv)⟩
     | callFault h1 h2 h3 h4 =>
       have habi := regs_args hrun
       exact ⟨_, Step.callFault (findDirect_fwd P (by rw [hrun.same.unit]; exact h1)) h2

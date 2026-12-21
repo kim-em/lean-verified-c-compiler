@@ -737,13 +737,20 @@ inductive Step : State → Option C.Event → State → Prop
       Step (.run a (i :: is) t stk m) none .wrong
   /-- A call to a function of the units: the callee's frame below the
   aligned stack pointer, its parameters holding the arguments, its
-  other registers anything. -/
+  other registers anything. For a variadic callee, its named parameters
+  hold the named arguments and its variadic entry (`Cfg.AVaEntry`) writes
+  the trailing ones in its register save area and its overflow area at
+  the aligned stack pointer, which the caller records (`Act.vaOut`); the
+  caller is one that keeps its outgoing area for such a call
+  (`Func.callsVa`, which selection sets from the calls through a variadic
+  prototype, `Cfg.Func.callsVa`), so the overflow area lies in it. -/
   | callInt {a f args ret is t stk m u fn fr b ρ m'} :
       findDirect P a.unit f = some (u, fn) → FL.frame (Cfg.symOfRef u fn.name) = some fr →
       argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (abiArgs a.regs args)) = true → FL.stackLo + fr.size ≤ frameBase a.sp →
       Cfg.avaSize fn.va ((abiArgs a.regs args).drop fn.params.length) ≤ Flat.argWindow →
       Cfg.AVaEntry fr (frameBase a.sp) fn.va ((abiArgs a.regs args).drop fn.params.length) m m' →
       fn.block fn.entry = some b → ArgsIn fn.params (namedArgs fn.va fn.params.length (abiArgs a.regs args)) ρ →
+      (fn.va.isSome = true → a.fn.callsVa = true) →
       Step (.run a (.call f args ret :: is) t stk m) none
         (.run (enter u fn fr (frameBase a.sp) 0 ρ a.heap) b.body b.term
           (.internal { a with vaOut := Cfg.avaSize fn.va ((abiArgs a.regs args).drop fn.params.length) } ret is t :: stk) m')

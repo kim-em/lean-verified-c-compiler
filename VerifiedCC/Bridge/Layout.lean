@@ -171,6 +171,16 @@ def _root_.VerifiedCC.IR.Cfg.Func.callsVa (f : Cfg.Func) : Bool :=
     | .op (.call _ (.direct _) sig _) => sig.va
     | _ => false
 
+/-- **A caller of a variadic function records it**: a function with a
+direct call through a variadic prototype has `callsVa` (the machine
+semantics' premise of such a call, `Mx.Step.callInt`, which selection
+discharges from it). -/
+theorem _root_.VerifiedCC.IR.Cfg.Func.callsVa_of_call {f : Cfg.Func} {l : IR.Label} {b : Cfg.Block}
+    (hb : (l, b) ∈ f.blocks) {dst : Option ATemp} {g : SymRef} {sig : Sig} {args : List AExpr}
+    (hi : Cfg.Inst.op (.call dst (.direct g) sig args) ∈ b.body) (hv : sig.va = true) : f.callsVa = true := by
+  unfold Cfg.Func.callsVa
+  exact List.any_eq_true.2 ⟨(l, b), hb, List.any_eq_true.2 ⟨_, hi, hv⟩⟩
+
 /-- The function needs the outgoing argument area, by the back end's
 rule (`Frame.callsOut`): it may call out of the units (an indirect call,
 or a direct call of a symbol of external linkage other than itself; a
