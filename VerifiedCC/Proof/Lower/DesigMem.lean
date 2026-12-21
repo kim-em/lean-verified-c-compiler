@@ -3,46 +3,79 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Desig
+import VerifiedCC.Proof.CStep.Alloc
 
 /-!
 # The designation invariant's blocks along the memory operations
 
-`TyKeep m m'`: every block of `m'` is a block of `m` with the same
-declared type and size, so the facts of a block that depend only on
+`TyKeep m m'`: the blocks of `m'` are those of `m`, with the same
+declared types and sizes, so the facts of a block that depend only on
 those (its volatile bits, `Block.VolatileAt`, and D1, `VolDeclOK`) carry
-over (`VolDeclOK.keep`). The lemmas follow `VolKeep`'s
-(VolAccess.lean), operation by operation; allocation adds a block
-(`VolDeclOK.alloc`).
+over (`VolDeclOK.keep`). The lemmas follow `NoVol.lean`'s `noVolMem_*`,
+operation by operation, to the redex steps (`TyKeep.red`, `TyKeep.rstar`).
+
+An allocation adds a block. For it, `TyGrow` (every block of `m` is one
+of `m'`, of its declared type and size; the allocated identifier is
+fresh by `MInv`) and `NVBack` (every block of `m'` with a volatile bit is
+one of `m`, of its declared type and size) carry D1 (`VolDeclOK.back`)
+and a block's lack of volatile bits (`LocalNoVol.back`): the
+environment's operations allocate blocks of no declared type
+(`envOps_grow`), and the objects of a definition have none
+(`allocLocals_grow`, `bindParams_grow`, `enter_grow`, given `TyNoVol`).
 -/
 
 namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
-/-- Every block of `m'` is one of `m` with the same declared type and size. -/
-def TyKeep (m m' : C.Mem) : Prop :=
-  ∀ b blk', m'.blocks b = some blk' → ∃ blk, m.blocks b = some blk ∧ blk'.ty = blk.ty ∧ blk'.size = blk.size
+/-- A block's declared type and size, which its volatile bits
+(`Block.VolatileAt`) depend on. -/
+def tySize (blk : C.Block) : C.DeclTy × Nat := (blk.ty, blk.size)
+
+/-- The blocks of `m'` are those of `m`, with the same declared types and sizes. -/
+def TyKeep (m m' : C.Mem) : Prop := ∀ b, (m'.blocks b).map tySize = (m.blocks b).map tySize
 
 namespace TyKeep
 
-theorem refl (m : C.Mem) : TyKeep m m := fun _ blk h => ⟨blk, h, rfl, rfl⟩
+theorem refl (m : C.Mem) : TyKeep m m := fun _ => rfl
 
-theorem trans {m₁ m₂ m₃ : C.Mem} (h₁ : TyKeep m₁ m₂) (h₂ : TyKeep m₂ m₃) : TyKeep m₁ m₃ := fun b blk h => by
-  obtain ⟨blk₂, hb₂, ht₂, hs₂⟩ := h₂ b blk h
-  obtain ⟨blk₁, hb₁, ht₁, hs₁⟩ := h₁ b blk₂ hb₂
-  exact ⟨blk₁, hb₁, ht₂.trans ht₁, hs₂.trans hs₁⟩
+theorem trans {m₁ m₂ m₃ : C.Mem} (h₁ : TyKeep m₁ m₂) (h₂ : TyKeep m₂ m₃) : TyKeep m₁ m₃ := fun b =>
+  (h₂ b).trans (h₁ b)
 
-theorem of_blocks {m m' : C.Mem} (h : m'.blocks = m.blocks) : TyKeep m m' :=
-  fun _ blk hb => ⟨blk, h ▸ hb, rfl, rfl⟩
+theorem of_blocks {m m' : C.Mem} (h : m'.blocks = m.blocks) : TyKeep m m' := fun b => by rw [h]
+
+/-- A block of `m'` is one of `m`, of its declared type and size. -/
+theorem blk {m m' : C.Mem} (h : TyKeep m m') {b : C.BlockId} {blk' : C.Block} (hb : m'.blocks b = some blk') :
+    ∃ blk, m.blocks b = some blk ∧ blk'.ty = blk.ty ∧ blk'.size = blk.size := by
+  have := h b
+  rw [hb] at this
+  cases hm : m.blocks b with
+  | none => rw [hm] at this; cases this
+  | some blk =>
+    rw [hm] at this
+    simp only [Option.map_some, Option.some.injEq, tySize, Prod.mk.injEq] at this
+    exact ⟨blk, rfl, this⟩
+
+/-- A block of `m` is one of `m'`, of its declared type and size. -/
+theorem fwd {m m' : C.Mem} (h : TyKeep m m') {b : C.BlockId} {blk : C.Block} (hb : m.blocks b = some blk) :
+    ∃ blk', m'.blocks b = some blk' ∧ blk'.ty = blk.ty ∧ blk'.size = blk.size := by
+  have := h b
+  rw [hb] at this
+  cases hm : m'.blocks b with
+  | none => rw [hm] at this; cases this
+  | some blk' =>
+    rw [hm] at this
+    simp only [Option.map_some, Option.some.injEq, tySize, Prod.mk.injEq] at this
+    exact ⟨blk', rfl, this⟩
 
 /-- Replacing a block by one of its declared type and size. -/
 theorem update {m : C.Mem} {b : C.BlockId} {blk blk' : C.Block} (hb : m.blocks b = some blk)
     (ht : blk'.ty = blk.ty) (hs : blk'.size = blk.size) : TyKeep m (m.update b blk') := by
-  intro b' blk'' hb''
-  rw [update_blocks] at hb''
-  split at hb''
-  · next he => cases hb''; subst he; exact ⟨blk, hb, ht, hs⟩
-  · exact ⟨blk'', hb'', rfl, rfl⟩
+  intro b'
+  rw [update_blocks]
+  split
+  · next he => subst he; rw [hb]; simp [tySize, ht, hs]
+  · rfl
 
 theorem setBytes {m : C.Mem} {b : C.BlockId} {blk : C.Block} (hb : m.blocks b = some blk) (o : Nat)
     (bs : List C.AByte) : TyKeep m (m.update b (C.Mem.setBytes blk o bs)) :=
@@ -121,11 +154,11 @@ theorem loadV {m m' : C.Mem} {c al p b off v} (h : m.LoadV c al p b off m' v) : 
     exact (load hl).trans (setBytes hb₀ _ _)
 
 theorem free {m : C.Mem} {b : C.BlockId} {blk : C.Block} (hb : m.blocks b = some blk) : TyKeep m (m.free b blk) := by
-  intro b' blk' hb'
-  rw [free_blocks] at hb'
-  split at hb'
-  · next he => cases hb'; subst he; exact ⟨blk, hb, rfl, rfl⟩
-  · exact ⟨blk', hb', rfl, rfl⟩
+  intro b'
+  rw [free_blocks]
+  split
+  · next he => subst he; rw [hb]; rfl
+  · rfl
 
 theorem freeAll : ∀ (bs : List Spike.BlockId) (m : C.Mem), TyKeep m (m.freeAll bs)
   | [], m => refl m
@@ -136,12 +169,198 @@ theorem freeAll : ∀ (bs : List Spike.BlockId) (m : C.Mem), TyKeep m (m.freeAll
       exact (free hb).trans (freeAll bs _)
     · exact freeAll bs m
 
+theorem setBytes' {m : C.Mem} {b : C.BlockId} {blk : C.Block} {p : C.Ptr} {s : Bool} (hb : m.blocks b = some blk)
+    (o : Nat) (bs : List C.AByte) : TyKeep m ((m.commit p s).update b (C.Mem.setBytes blk o bs)) :=
+  (commit m p s).trans (setBytes (by rw [commit_blocks]; exact hb) o bs)
+
+theorem store {m m' : C.Mem} {c al p v b off} (h : m.Store c al p v b off m') : TyKeep m m' := by
+  cases h with
+  | mk _ hb _ _ => exact setBytes' hb _ _
+
+theorem storeAgg {m m' : C.Mem} {n al p bs b off} (h : m.StoreAgg n al p bs b off m') : TyKeep m m' := by
+  cases h with
+  | mk _ hb _ _ => exact setBytes' hb _ _
+
+theorem initialise {m m' : C.Mem} {c al p v b off} (h : m.Initialise c al p v b off m') : TyKeep m m' := by
+  cases h with
+  | mk _ hb _ => exact setBytes' hb _ _
+
+theorem initAgg {m m' : C.Mem} {n al p bs b off} (h : m.InitAgg n al p bs b off m') : TyKeep m m' := by
+  cases h with
+  | mk _ hb _ => exact setBytes' hb _ _
+
+theorem loadAgg {m m' : C.Mem} {n al p b off bs} (h : m.LoadAgg n al p b off m' bs) : TyKeep m m' := by
+  cases h with
+  | mk _ _ => exact commit _ _ _
+
+theorem bfRead {m m' : C.Mem} {bf b o v} (h : m.BFRead bf b o m' v) : TyKeep m m' := by
+  cases h with
+  | mk _ he => exact exposeFrags he
+
+theorem bfWrite {m m' : C.Mem} {bf b o x} (h : m.BFWrite bf b o x m') : TyKeep m m' := by
+  cases h with
+  | mk _ he hb₁ _ => exact (exposeFrags he).trans (setBytes hb₁ _ _)
+
+theorem setAt (m : C.Mem) (b : C.BlockId) (off : Nat) (bs : List C.AByte) : TyKeep m (m.setAt b off bs) := by
+  unfold C.Mem.setAt
+  split
+  · next blk hb => exact setBytes hb _ _
+  · exact refl _
+
+theorem conv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : C.Mem} {k s d v v'}
+    (h : Conv T P m k s d v m' v') : TyKeep m m' := by
+  cases h <;> first | exact refl _ | exact of_blocks rfl | (rename_i h; exact ptrToInt h)
+
+theorem sameObj {m m' : C.Mem} {p q bk o₁ o₂} (h : m.SameObj p q m' bk o₁ o₂) : TyKeep m m' := by
+  cases h <;> first | exact refl _ | exact commit _ _ _ | exact (commit _ _ _).trans (commit _ _ _) |
+    exact of_blocks rfl
+
+theorem share {m m' : C.Mem} {b a} (h : Share m b m' a) : TyKeep m m' := by
+  cases h with
+  | @mk m₁ blk _ hr hb => exact (reveal hr).trans (update hb rfl rfl)
+
+theorem exposeClosure {roots} {m m' : C.Mem} (h : ExposeClosure roots m m') : TyKeep m m' := by
+  induction h with
+  | done => exact refl _
+  | step h _ ih =>
+    cases h with
+    | mk _ _ _ h => exact (share h).trans ih
+
+theorem readOK {m m' : C.Mem} {a v} (h : ReadOK m a v m') : TyKeep m m' := by
+  obtain ⟨_, _, _, _, _, h2, _, h4⟩ := h
+  exact (exposeFrags h2).trans (exposeClosure h4)
+
+theorem vaPtrField {m m' : C.Mem} {bs : List C.AByte} {q : C.Ptr} (h : VaPtrField m bs m' q) : TyKeep m m' := by
+  cases h with
+  | dec h => exact decode h
+  | none _ => exact refl _
+
+theorem vaListGet {m m' : C.Mem} {p : C.Ptr} {b : C.BlockId} {off gp : Nat} {ovf reg : C.Ptr}
+    (h : VaListGet m p b off m' gp ovf reg) : TyKeep m m' := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ => exact ((commit _ _ _).trans (decode h₁)).trans ((vaPtrField h₂).trans (vaPtrField h₃))
+
+theorem vaListGetFp {m m' : C.Mem} {p : C.Ptr} {b : C.BlockId} {off fo : Nat} {ovf reg : C.Ptr}
+    (h : VaListGetFp m p b off m' fo ovf reg) : TyKeep m m' := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ => exact ((commit _ _ _).trans (decode h₁)).trans ((vaPtrField h₂).trans (vaPtrField h₃))
+
+theorem ofAbi {T : Target} {cs es} {m m' : C.Mem} {t a v} (h : OfAbi T cs es m t a m' v) : TyKeep m m' := by
+  induction h with
+  | enum _ _ _ ih => exact ih
+  | _ => first | exact refl _ | exact of_blocks rfl
+
+theorem ofAbiList {T : Target} {cs es} {m m' : C.Mem} {ts as vs} (h : OfAbiList T cs es m ts as m' vs) :
+    TyKeep m m' := by
+  induction h with
+  | nil => exact refl _
+  | cons h _ ih => exact (ofAbi h).trans ih
+
+theorem inArgs {L : C.Linked} {m m' : C.Mem} {u d body args vs dest} (h : InArgs L m u d body args m' vs dest) :
+    TyKeep m m' := by
+  cases h with
+  | scalar _ h => exact ofAbiList h
+  | mem _ ha _ _ _ _ _ _ h => exact (ofAbi ha).trans (ofAbiList h)
+
+theorem ofAbiRet {L : C.Linked} {cs es} {m m' : C.Mem} {t r v} (h : OfAbiRet L cs es m t r m' v) : TyKeep m m' := by
+  cases h with
+  | void => exact refl _
+  | val h => exact ofAbi h
+
+theorem toAbi {T : Target} {cs es} {m m' : C.Mem} {t v a} (h : C.ToAbi T cs es m t v m' a) : TyKeep m m' := by
+  induction h with
+  | int | f32 | f64 => exact refl _
+  | ptr _ h => exact ptrToInt h
+  | agg _ _ h _ => exact exposeFrags h
+  | enum _ _ _ ih => exact ih
+
+theorem toAbiRet {L : C.Linked} {cs es} {m m' : C.Mem} {t v r} (h : C.ToAbiRet L cs es m t v m' r) : TyKeep m m' := by
+  cases h with
+  | val h => exact toAbi h
+  | _ => exact refl _
+
+theorem toAbiList {T : Target} {cs es} {m m' : C.Mem} {vs as} (h : ToAbiList T cs es m vs m' as) : TyKeep m m' := by
+  induction h with
+  | nil => exact refl _
+  | cons h _ ih => exact (toAbi h).trans ih
+
+/-- **The redex steps** keep every block's declared type and size. -/
+theorem red {X : Ctx} {r r' : RExpr} {m m' : C.Mem} (h : Red X r m r' m') : TyKeep m m' := by
+  induction h with
+  | defer _ _ _ _ _ _ hb₂ _ ih => exact ih.trans (setBytes hb₂ _ _)
+  | pendFire hb _ => exact setBytes hb _ _
+  | compoundHeld _ _ _ hb _ ih => exact (setBytes hb _ _).trans ih
+  | vmCompoundHeld _ _ hb _ ih => exact (setBytes hb _ _).trans ih
+  | load _ _ hl => exact loadV hl
+  | conv hc => exact conv hc
+  | convEnumFlt _ _ hc => exact conv hc
+  | ptrRel _ _ hs => exact sameObj hs
+  | ptrAdd => exact commitAdd _ _ _
+  | member => exact commitAdd _ _ _
+  | complexPartLoc => exact commitAdd _ _ _
+  | ptrDiff _ hs => exact sameObj hs
+  | assign _ _ _ hs _ => exact store hs
+  | vmPtrAdd => exact commitAdd _ _ _
+  | vmPtrDiff _ hs => exact sameObj hs
+  | overflow _ _ _ _ hs => exact store hs
+  | memcpy _ _ _ _ hb =>
+    exact ((commit _ _ _).trans (commit _ _ _)).trans (setBytes (by rw [commit_blocks, commit_blocks]; exact hb) _ _)
+  | compound _ _ _ hl hc₁ _ _ hc₂ hs _ => exact (loadV hl).trans ((conv hc₁).trans ((conv hc₂).trans (store hs)))
+  | ptrCompound _ _ _ hl _ hs _ => exact (load hl).trans ((commitAdd _ _ _).trans (store hs))
+  | incDec _ _ _ _ _ hl _ hs _ => exact (loadV hl).trans (store hs)
+  | ptrIncDec _ _ hl _ hs _ => exact (load hl).trans ((commitAdd _ _ _).trans (store hs))
+  | vmPtrCompound _ _ _ hl _ hs _ => exact (load hl).trans ((commitAdd _ _ _).trans (store hs))
+  | vmPtrIncDec _ _ hl _ hs _ => exact (load hl).trans ((commitAdd _ _ _).trans (store hs))
+  | vlaBoundL _ _ _ _ _ _ hi => exact initialise hi
+  | litStartAgg _ _ _ _ _ _ hb => exact setBytes hb _ _
+  | litZero _ _ _ _ _ _ hb => exact setBytes hb _ _
+  | litZeroAgg _ _ _ _ _ _ hb => exact setBytes hb _ _
+  | litString _ _ _ _ _ _ _ _ _ hb => exact setBytes hb _ _
+  | litStore _ _ _ _ _ _ hi => exact initialise hi
+  | litStoreBF _ _ _ _ _ _ hw => exact bfWrite hw
+  | litBFIndet _ _ _ _ _ _ _ hw => exact bfWrite hw
+  | litZeroBF _ _ _ _ _ hw => exact bfWrite hw
+  | vaStart => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (of_blocks rfl))
+  | vaEnd => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (of_blocks rfl))
+  | vaCopy _ hg => exact (vaListGet hg).trans ((commit _ _ _).trans ((setAt _ _ _ _).trans (of_blocks rfl)))
+  | vaArgReg _ _ hg _ _ hl => exact (vaListGet hg).trans ((commitAdd _ _ _).trans ((load hl).trans (setAt _ _ _ _)))
+  | vaArgOvf _ _ hg _ _ _ _ _ hl => exact (vaListGet hg).trans ((commit _ _ _).trans ((load hl).trans (setAt _ _ _ _)))
+  | vaArgSse _ _ hg _ _ hl => exact (vaListGetFp hg).trans ((commitAdd _ _ _).trans ((load hl).trans (setAt _ _ _ _)))
+  | vaArgSseOvf _ _ hg _ _ hl => exact (vaListGetFp hg).trans ((commit _ _ _).trans ((load hl).trans (setAt _ _ _ _)))
+  | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ => exact (loadV hl).trans ((conv hc₁).trans ((conv hc₂).trans (store hs)))
+  | fincDec _ _ _ hl _ hs _ => exact (load hl).trans (store hs)
+  | intPtrAdd _ _ _ hl _ hc hs _ => exact (loadV hl).trans ((commitAdd _ _ _).trans ((conv hc).trans (store hs)))
+  | loadNullptr _ _ hl => exact load hl
+  | assignNullptr _ _ _ _ hs _ => exact store hs
+  | bfLoad _ _ _ hr => exact (commit _ _ _).trans (bfRead hr)
+  | bfAssign _ _ _ _ _ _ hw _ => exact (commit _ _ _).trans (bfWrite hw)
+  | bfAssignIndet _ _ _ _ _ _ _ hw _ => exact (commit _ _ _).trans (bfWrite hw)
+  | bfCompound _ _ _ _ _ hr hc₁ _ _ hc₂ hw _ =>
+    exact (commit _ _ _).trans ((bfRead hr).trans ((conv hc₁).trans ((conv hc₂).trans (bfWrite hw))))
+  | bfIncDec _ _ _ _ _ _ _ hr _ hw _ => exact (commit _ _ _).trans ((bfRead hr).trans (bfWrite hw))
+  | bfFCompound _ _ _ _ _ hr hc₁ _ _ hc₂ _ hw _ =>
+    exact (commit _ _ _).trans ((bfRead hr).trans ((conv hc₁).trans ((conv hc₂).trans (bfWrite hw))))
+  | loadAgg _ _ _ _ _ hl => exact loadAgg hl
+  | assignAgg _ _ _ _ _ _ _ hs _ _ => exact storeAgg hs
+  | memberVal _ _ _ _ hd => exact decode hd
+  | memcpyZero _ _ hZd hZs => exact of_blocks (hZs.blocks.trans hZd.blocks)
+  | _ => exact refl _
+
+/-- Redex steps keep every block's declared type and size. -/
+theorem rstar {L : C.Linked} {a : C.Act} {x x' : C.RExpr} {m m' : C.Mem} (h : CStep.RStar L a x m x' m') :
+    TyKeep m m' := by
+  induction h with
+  | refl => exact refl _
+  | step hs _ ih =>
+    obtain ⟨_, _, _, _, hr⟩ := hs
+    exact (red hr).trans ih
+
 end TyKeep
 
 /-- D1 carries over to a memory whose blocks keep their declared types and sizes. -/
 theorem VolDeclOK.keep {m m' : C.Mem} (h : VolDeclOK m) (hk : TyKeep m m') : VolDeclOK m' := by
   intro b blk' O hb ht
-  obtain ⟨blk, hb₀, hty, hsz⟩ := hk b blk' hb
+  obtain ⟨blk, hb₀, hty, hsz⟩ := hk.blk hb
   rcases h b blk O hb₀ (hty ▸ ht) with h₁ | h₁
   · refine .inl fun j k hv => h₁ j k ?_
     unfold C.Block.VolatileAt at hv ⊢
@@ -165,5 +384,191 @@ theorem VolDeclOK.alloc {m : C.Mem} (h : VolDeclOK m) {n al t k o} {rl : Bool}
       exact h₁ j k hv.2
     · exact .inr h₁
   · exact h b blk O hb hty
+
+/-! ### Allocation: growing the memory
+
+An allocation adds a block. Two facts survive it: every block of `m` is
+one of `m'` of its declared type and size (`TyGrow`, given the
+allocated identifier is fresh, `MInv`), and every block of `m'` with a
+volatile bit is one of `m`, of its declared type and size (`NVBack`,
+given the new block's declared type has no volatile bit). -/
+
+theorem volatileAt_congr {blk blk' : C.Block} (h : tySize blk' = tySize blk) (j k : Nat) :
+    blk'.VolatileAt j k ↔ blk.VolatileAt j k := by
+  simp only [tySize, Prod.mk.injEq] at h
+  unfold C.Block.VolatileAt
+  rw [h.1, h.2]
+
+/-- Every block of `m` is one of `m'`, of its declared type and size. -/
+def TyGrow (m m' : C.Mem) : Prop :=
+  ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ tySize blk' = tySize blk
+
+/-- Every block of `m'` has no volatile bit or is one of `m`, of its
+declared type and size. -/
+def NVBack (m m' : C.Mem) : Prop :=
+  ∀ b blk', m'.blocks b = some blk' → (∀ j k, ¬ blk'.VolatileAt j k) ∨
+    ∃ blk, m.blocks b = some blk ∧ tySize blk' = tySize blk
+
+theorem TyGrow.refl (m : C.Mem) : TyGrow m m := fun _ blk h => ⟨blk, h, rfl⟩
+
+theorem TyGrow.trans {m₁ m₂ m₃ : C.Mem} (h₁ : TyGrow m₁ m₂) (h₂ : TyGrow m₂ m₃) : TyGrow m₁ m₃ := fun b blk h => by
+  obtain ⟨blk₂, hb₂, he₂⟩ := h₁ b blk h
+  obtain ⟨blk₃, hb₃, he₃⟩ := h₂ b blk₂ hb₂
+  exact ⟨blk₃, hb₃, he₃.trans he₂⟩
+
+theorem NVBack.refl (m : C.Mem) : NVBack m m := fun _ blk h => .inr ⟨blk, h, rfl⟩
+
+theorem NVBack.trans {m₁ m₂ m₃ : C.Mem} (h₁ : NVBack m₁ m₂) (h₂ : NVBack m₂ m₃) : NVBack m₁ m₃ := fun b blk h => by
+  rcases h₂ b blk h with h | ⟨blk₂, hb₂, he₂⟩
+  · exact .inl h
+  · rcases h₁ b blk₂ hb₂ with h' | ⟨blk₁, hb₁, he₁⟩
+    · exact .inl fun j k hv => h' j k ((volatileAt_congr he₂ j k).1 hv)
+    · exact .inr ⟨blk₁, hb₁, he₂.trans he₁⟩
+
+theorem TyKeep.grow {m m' : C.Mem} (h : TyKeep m m') : TyGrow m m' := fun _ _ hb => by
+  obtain ⟨blk', hb', ht, hs⟩ := h.fwd hb
+  exact ⟨blk', hb', by simp [tySize, ht, hs]⟩
+
+theorem TyKeep.nvBack {m m' : C.Mem} (h : TyKeep m m') : NVBack m m' := fun _ _ hb => by
+  obtain ⟨blk, hb₀, ht, hs⟩ := h.blk hb
+  exact .inr ⟨blk, hb₀, by simp [tySize, ht, hs]⟩
+
+/-- D1 carries back. -/
+theorem VolDeclOK.back {m m' : C.Mem} (h : VolDeclOK m) (hk : NVBack m m') : VolDeclOK m' := by
+  intro b blk' O hb ht
+  rcases hk b blk' hb with h₁ | ⟨blk, hb₀, he⟩
+  · exact .inl h₁
+  · have hty : blk.ty = .declared O := by simp only [tySize, Prod.mk.injEq] at he; rw [← he.1, ht]
+    rcases h b blk O hb₀ hty with h₁ | h₁
+    · exact .inl fun j k hv => h₁ j k ((volatileAt_congr he j k).1 hv)
+    · exact .inr h₁
+
+/-- A block with no volatile bit keeps none. -/
+theorem LocalNoVol.back {m m' : C.Mem} {b : C.BlockId} (h : LocalNoVol m b) (hk : NVBack m m') : LocalNoVol m' b := by
+  intro blk' hb j k hv
+  rcases hk b blk' hb with h₁ | ⟨blk, hb₀, he⟩
+  · exact h₁ j k hv
+  · exact h blk hb₀ j k ((volatileAt_congr he j k).1 hv)
+
+theorem LocalNoVolAt.back {m m' : C.Mem} {bs : List C.BlockId} (h : LocalNoVolAt m bs) (hk : NVBack m m') :
+    LocalNoVolAt m' bs := fun b hb => (h b hb).back hk
+
+theorem tyGrow_alloc {m : C.Mem} (hw : MInv m) (n al : Nat) (t : C.DeclTy) (k : C.BlockKind) (o : C.Owner) (rl : Bool) :
+    TyGrow m (m.alloc n al t k o rl).1 := fun b blk hb =>
+  ⟨blk, by rw [alloc_blocks]; simp only [Nat.ne_of_lt (hw.lt_next hb), ↓reduceIte]; exact hb, rfl⟩
+
+theorem nvBack_alloc (m : C.Mem) {n al : Nat} {t : C.DeclTy} (k : C.BlockKind) (o : C.Owner) (rl : Bool)
+    (hv : IR.NoVolTy t) : NVBack m (m.alloc n al t k o rl).1 := by
+  intro b blk hb
+  rw [alloc_blocks] at hb
+  split at hb
+  · cases hb; exact .inl (IR.NoVolTy.block (by simpa [newBlock] using hv))
+  · exact .inr ⟨blk, hb, rfl⟩
+
+/-- The allocated block has no volatile bit. -/
+theorem localNoVol_alloc (m : C.Mem) {n al : Nat} {t : C.DeclTy} (k : C.BlockKind) (o : C.Owner) (rl : Bool)
+    (hv : IR.NoVolTy t) : LocalNoVol (m.alloc n al t k o rl).1 (m.alloc n al t k o rl).2 := by
+  intro blk hb
+  rw [alloc_snd, alloc_new] at hb; cases hb
+  exact IR.NoVolTy.block (by simpa [newBlock] using hv)
+
+/-- **The environment's operations** grow the memory by blocks with no
+declared type. -/
+theorem envOps_grow {A} {m m' : C.Mem} {ops} (h : EnvOps A m ops m') (hw : MInv m) : TyGrow m m' ∧ NVBack m m' := by
+  induction h with
+  | nil => exact ⟨.refl _, .refl _⟩
+  | read h _ ih =>
+    have := (TyKeep.readOK h)
+    obtain ⟨h₁, h₂⟩ := ih (readOK_pres h hw).1
+    exact ⟨this.grow.trans h₁, this.nvBack.trans h₂⟩
+  | @write m _ a v _ b blk base h1 h2 hops ih =>
+    have := TyKeep.setBytes h1.1 (a - base) [.int v]
+    obtain ⟨h₁, h₂⟩ := ih (envOps_pres (A := A) (.write h1 h2 .nil) hw).1
+    exact ⟨this.grow.trans h₁, this.nvBack.trans h₂⟩
+  | @alloc m _ a n _ blk h0 h1 hb hv hkb hops ih =>
+    obtain ⟨h₁, h₂⟩ := ih (envOps_pres (A := A) (.alloc h0 h1 hb hv hkb .nil) hw).1
+    have hb' := hb
+    rw [alloc_blocks] at hb'; simp only [↓reduceIte, Option.some.injEq] at hb'
+    have hu : TyKeep (m.alloc n 1 .unknown (.object true) .envHeap false).1
+        ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
+          { blk with addr := some a, exposed := true, shared := true }) := TyKeep.update hb rfl rfl
+    exact ⟨((tyGrow_alloc hw _ _ _ _ _ _).trans hu.grow).trans h₁,
+      ((nvBack_alloc m (t := .unknown) _ _ _ trivial).trans hu.nvBack).trans h₂⟩
+  | @free m _ _ _ b blk hb h1 h2 h3 hops ih =>
+    have := TyKeep.free hb
+    obtain ⟨h₁, h₂⟩ := ih (envOps_pres (A := A) (.free hb h1 h2 h3 .nil) hw).1
+    exact ⟨this.grow.trans h₁, this.nvBack.trans h₂⟩
+  | output _ ih => exact ih hw
+  | input _ ih => exact ih hw
+
+/-- **Allocating objects with no volatile part**: their blocks have no
+volatile bit. -/
+theorem allocLocals_grow {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs)
+    (hv : ∀ x lv, a.localVar x = some lv → TyNoVol (L.comps a.unit) lv.type) (hw : MInv m) :
+    TyGrow m m' ∧ NVBack m m' ∧ LocalNoVolAt m' bs ∧ MInv m' := by
+  induction h with
+  | nil => exact ⟨.refl _, .refl _, (fun _ h => by cases h), hw⟩
+  | @cons a m x xs lv n a' m' bs hlv _ hc _ ih =>
+    obtain ⟨h₁, h₂, h₃, h₄⟩ := ih hv (alloc_pres hc hw).1
+    have hn : IR.NoVolTy (L.declTy a.unit lv.type) := hv _ _ hlv _ _ _
+    exact ⟨(tyGrow_alloc hw _ _ _ _ _ _).trans h₁, (nvBack_alloc _ _ _ _ hn).trans h₂, fun b hb => by
+      rcases List.mem_cons.1 hb with rfl | hb
+      · exact (localNoVol_alloc _ _ _ _ hn).back h₂
+      · exact h₃ b hb, h₄⟩
+
+/-- **Binding parameters with no volatile part**: their blocks have no
+volatile bit. -/
+theorem bindParams_grow {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {ps : List Param} {vs bs}
+    (h : BindParams L a m ps vs a' m' bs) (hv : ∀ p ∈ ps, TyNoVol (L.comps a.unit) p.var.type) (hw : MInv m) :
+    TyGrow m m' ∧ NVBack m m' ∧ LocalNoVolAt m' bs := by
+  induction h with
+  | nil => exact ⟨.refl _, .refl _, fun _ h => by cases h⟩
+  | @cons a m p ps v vs n c al m₂ a' m' bs _ _ hc hin _ ih
+  | @consFlt a m p ps v vs n c al m₂ a' m' bs _ _ _ _ _ _ _ hc _ _ _ _ _ _ hin _ ih =>
+    have hw₁ := (alloc_pres hc hw).1
+    have hk := TyKeep.initialise hin
+    obtain ⟨h₁, h₂, h₃⟩ := ih (fun p hp' => hv p (by simp [hp'])) (initialise_pres hin hw₁).1
+    have hn : IR.NoVolTy (L.declTy a.unit p.var.type) := hv p (by simp) _ _ _
+    exact ⟨((tyGrow_alloc hw _ _ _ _ _ _).trans hk.grow).trans h₁,
+      ((nvBack_alloc _ _ _ _ hn).trans hk.nvBack).trans h₂, fun b hb => by
+      rcases List.mem_cons.1 hb with rfl | hb
+      · exact ((localNoVol_alloc _ _ _ _ hn).back hk.nvBack).back h₂
+      · exact h₃ b hb⟩
+  | @consAgg a m p ps c bs ws vs n m₂ a' m' bs' _ _ _ _ hc _ hin _ ih =>
+    have hw₁ := (alloc_pres hc hw).1
+    have hk := TyKeep.initAgg hin
+    obtain ⟨h₁, h₂, h₃⟩ := ih (fun p hp' => hv p (by simp [hp'])) (initAgg_pres hin hw₁).1
+    have hn : IR.NoVolTy (L.declTy a.unit p.var.type) := hv p (by simp) _ _ _
+    exact ⟨((tyGrow_alloc hw _ _ _ _ _ _).trans hk.grow).trans h₁,
+      ((nvBack_alloc _ _ _ _ hn).trans hk.nvBack).trans h₂, fun b hb => by
+      rcases List.mem_cons.1 hb with rfl | hb
+      · exact ((localNoVol_alloc _ _ _ _ hn).back hk.nvBack).back h₂
+      · exact h₃ b hb⟩
+
+theorem allocLocals_act {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs) :
+    a'.body = a.body ∧ a'.unit = a.unit := by
+  induction h with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons _ _ _ _ ih => exact ih
+
+/-- **Entering blocks by a jump**: their blocks have no volatile bit, on
+top of the scopes the jump starts from. -/
+theorem enter_grow {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {fs : List PathFrame} {k k' : C.Cont}
+    (h : Enter L a m fs k a' m' k') (hv : ∀ x lv, a.localVar x = some lv → TyNoVol (L.comps a.unit) lv.type)
+    (hw : MInv m) : TyGrow m m' ∧ NVBack m m' ∧ ∃ new, k'.scopes = new ++ k.scopes ∧ LocalNoVolAt m' new := by
+  induction h with
+  | nil => exact ⟨.refl _, .refl _, [], rfl, fun _ h => by cases h⟩
+  | seq _ ih | loopWhile _ ih | loopDo _ ih | loopFor _ ih | endSwitch _ ih =>
+    obtain ⟨h₁, h₂, new, h, hn⟩ := ih hv hw; exact ⟨h₁, h₂, new, by simpa [C.Cont.scopes] using h, hn⟩
+  | @block a m xs _ _ a₁ m₁ bs _ _ _ hal _ ih =>
+    obtain ⟨g₁, n₁, ho, hw₁⟩ := allocLocals_grow hal hv hw
+    have ha := allocLocals_act hal
+    obtain ⟨h₁, h₂, new, h, hn⟩ := ih (fun x lv h => by
+      have : a₁.localVar x = a.localVar x := by simp [C.Act.localVar, ha.1]
+      rw [this] at h; rw [ha.2]; exact hv x lv h) hw₁
+    exact ⟨g₁.trans h₁, n₁.trans h₂, new ++ bs, by simp [h, C.Cont.scopes], fun b hb => by
+      rcases List.mem_append.1 hb with hb | hb
+      · exact hn b hb
+      · exact (ho b hb).back h₂⟩
 
 end VerifiedCC.Proof.Lower
