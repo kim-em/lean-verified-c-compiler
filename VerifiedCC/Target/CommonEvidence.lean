@@ -66,7 +66,8 @@ structure InputSec where
 structure InputObj where
   /-- The occurrence's identity: distinct across `InputWitness.inputs`
   (else the check refuses), and independent of the input's position
-  there (the collector numbers the occurrences in map order; the check
+  there (the collector numbers the archive table's members first, then
+the `LOAD` rows' objects, each in map order; the check
   reads the inputs in the order of their identities,
   `ImageCommons.canonWitness`). -/
   occ : Nat

@@ -2519,9 +2519,10 @@ distinct occurrence identities, such that:
   are equal (`h5`), and so are the common table's rows and the
   assignments of our names (`h6`, `h7`).
 
-Then the two checks read the same witness after intake (`focusOf`), and
-one accepts exactly when the other does; when intake passes, they
-return the same problems. -/
+Then the two checks read the same witness after intake (`focusOf`),
+intake passes for one exactly when it passes for the other (`preStage`),
+and one accepts exactly when the other does. The problems of two
+refusals are not stated equal. -/
 theorem checkFileCommons_unassoc {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
     {protos : List ForeignFn} {objs : List UnitObj} {w w' : InputWitness}

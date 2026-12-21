@@ -4329,7 +4329,11 @@ source semantics (decision 72, PLAN.md, is about those):
   (probe P21), is refused, on the driver's path and the standalone one
   alike; so is one whose covering statement has a row of a relevant
   input's `SHF_LINK_ORDER` section, which GNU ld orders by its linked
-  section, not the input order (P22);
+  section, not the input order (P22), lists a relevant input twice (an
+  evidence object built with `-ffunction-sections`, its `.text` and
+  `.text.f` under one statement), has a relevant row none of its
+  patterns names (an orphan GNU ld appends after an output section's
+  last statement, P24), or is not a plain `*(…)` selector;
 * **split foreign pieces** (`declsFit`): an evidence piece is cut out of
   the opaque foreign piece that holds it, so a foreign declare-only
   object whose declared source extent (the size its declaration gives,

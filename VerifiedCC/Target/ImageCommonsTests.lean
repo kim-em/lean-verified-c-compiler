@@ -14,7 +14,9 @@ common-only unit `a.o` (`.comm x,4,4`), a foreign `b.o` with a weak `x`
 in its `.data` (case 1, *common beats weak*), and a foreign startup
 object. The fixture is accepted, and each refusal of section 8 that the
 checker owns is reached by a minimal mutation of it, every earlier guard
-still satisfied. The tests are evaluated when the file is elaborated
+still satisfied. `commonMapUnreadable` is the collector's (the map
+parser, `Driver.CommonEvidence.parseLinkMap`), and is tested there
+(`CommonEvidenceTests`), not here. The tests are evaluated when the file is elaborated
 (`run_tac expectEq`).
 -/
 
