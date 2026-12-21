@@ -5086,6 +5086,58 @@ for t in "addr-deref-call-arm:14:slice.expr:$dc" "addr-deref-call-arm:15:slice.e
     pass "intake: $n.c is refused at line $ln: $msg ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# The twin refusal (fn-ptr F3b-ii, slice.fnptr-twin; decision 72), each
+# fixture at the expression or object its type refuses. From the loop's
+# run.
+tw="whose function type names"
+for t in "fncast-blockstruct:12:slice.fnptr-twin:$tw" "fnptr-twin-tag:16:slice.fnptr-twin:$tw" \
+         "fnptr-twin-untagged:15:slice.fnptr-twin:$tw" "fnptr-twin-union:16:slice.fnptr-twin:$tw" \
+         "fnptr-twin-flex:18:slice.fnptr-twin:$tw" "fnptr-twin-flex:19:slice.fnptr-twin:$tw" \
+         "fnptr-twin-bytes:10:slice.fnptr-twin:'fa' in 'use' has type" \
+         "fnptr-twin-bytes:11:slice.fnptr-twin:'fb' in 'use' has type" \
+         "fnptr-twin-member:10:slice.fnptr-twin:an expression has type"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
+    pass "intake: $n.c is refused at line $ln: $msg ($id)"
+  else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
+# fnptr-twin-tag.c's call is defined in C17: linked by GCC with its
+# foreign unit (f taking a pointer to an incomplete struct S, compatible
+# with both of the unit's struct S), the program prints "ok" and exits 0.
+# lean-cc refuses the unit (above) rather than give the call the
+# semantics' undefined meaning.
+tt="$out/fnptr-twin-tag"; mkdir -p "$tt"
+if gcc -std=c17 -w "$root/tests/intake/reject/fnptr-twin-tag.c" "$root/tests/intake/reject-env/fnptr-twin-tag.c" -o "$tt/gcc-run" 2>"$tt/err" \
+   && got=$("$tt/gcc-run") && [ "$got" = ok ]; then
+  pass "intake: fnptr-twin-tag.c's call through the cast, linked by GCC with its foreign unit, prints ok and exits 0"
+else fail "intake: fnptr-twin-tag.c with its foreign unit: $(head -3 "$tt/err")"; fi
+# Twins in two units (fn-ptr F3b-ii; Driver.CLinkCheck.twinUnitsOK):
+# tests/link-units/twin-get.c's `struct S` and twin-call.c's, with a
+# foreign `f` taking an incomplete `struct S` (twin-foreign.c), and
+# twin-flex-get.c's and twin-flex-call.c's untagged structures of sizes 4
+# and 12. Each pair is refused by the link check at the conversion in its
+# first unit; GCC's build of each prints 41 and exits 0. The control,
+# twin-plain-a.c and twin-plain-b.c, has the tagged twins and no function
+# type naming them, and links.
+lu="$root/tests/link-units"; tx="$out/twin-link"; mkdir -p "$tx"
+gcc -fPIE -c "$lu/twin-foreign.c" -o "$tx/foreign.o"
+for t in "twin-get twin-call foreign.o:twin-get.c:10:" "twin-flex-get twin-flex-call :twin-flex-get.c:10:"; do
+  read -r ua ub uf <<< "${t%%:*}"; pos=${t#*:}
+  extra=(); gsrc=("$lu/$ua.c" "$lu/$ub.c")
+  if [ -n "$uf" ]; then extra=("$tx/$uf"); gsrc+=("$lu/twin-foreign.c"); fi
+  if "$cc" -fPIE -pie "$lu/$ua.c" "$lu/$ub.c" "${extra[@]}" -o "$tx/$ua" 2>"$tx/$ua.err"; then
+    fail "link check: $ua.c with $ub.c must be refused (slice.fnptr-twin)"
+  elif grep -F "the C units do not link: $lu/$pos" "$tx/$ua.err" | grep -F "whose function type names" | has -F "[slice.fnptr-twin]"; then
+    pass "link check: $ua.c with $ub.c is refused at $pos (slice.fnptr-twin)"
+  else fail "link check: $ua.c with $ub.c: $(head -3 "$tx/$ua.err")"; fi
+  if gcc -std=c17 -w "${gsrc[@]}" -o "$tx/$ua-gcc" 2>"$tx/$ua-gcc.err" && got=$("$tx/$ua-gcc") && [ "$got" = 41 ]; then
+    pass "link check: $ua.c with $ub.c, built by GCC, prints 41 and exits 0"
+  else fail "link check: GCC's $ua.c with $ub.c: $(head -3 "$tx/$ua-gcc.err")"; fi
+done
+if "$cc" "$lu/twin-plain-a.c" "$lu/twin-plain-b.c" -o "$tx/plain" 2>"$tx/plain.err" && got=$("$tx/plain") && [ "$got" = 3 ]; then
+  pass "link check: twins no function type names link (twin-plain-a.c, twin-plain-b.c print 3)"
+else fail "link check: twin-plain-a.c with twin-plain-b.c: $(head -3 "$tx/plain.err")"; fi
 # A use of a member of a function pointer type outside the slice (a
 # pointer to a variadic function type) is refused by type at the node
 # using it (F3b-i settled item 21), with the reason the tracker routes to
@@ -5404,7 +5456,7 @@ while IFS='|' read -r fx ln pat; do
     pass "intake: $fx is refused at line $ln with its own reason"
   else fail "intake: $fx: no diagnostic matching '$pat' at line $ln: $(head -3 "$e" 2>/dev/null)"; fi
 done <<'PINS'
-fncast-blockstruct.c|14|: error: the called pointer has type .*its parameter 1 has type .*\[slice\.type\]$
+fncast-blockstruct.c|12|: error: an expression has type .*whose function type names .*\[slice\.fnptr-twin\]$
 fnptr-variadic.c|8|: error: the called pointer has type .*it points to a variadic function type.*\[slice\.type\]$
 fnptr-memcpy.c|11|: error: a __builtin_memcpy operand converted from a pointer to a function .*pass its address \('&fp'\).*\[slice\.conv\]$
 fnptr-memcpy.c|12|: error: a __builtin_memcpy operand converted from a pointer to a function to 'pointer to void' .*pass its address \('&fp'\).*\[slice\.conv\]$
