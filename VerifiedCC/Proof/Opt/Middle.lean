@@ -41,8 +41,9 @@ open VerifiedCC.IR
 
 /-- The blocks of a linearised `Lc.Ok` unit have distinct parameters
 (SSA construction's premise): they have none (`Linearise.every_blocks`
-gives the empty list, from which this follows). -/
-theorem noParams {q : Lc.Unit} (hok : Lc.Ok q) :
+gives the empty list, from which this follows). Milestone 9's interim:
+for a static unit. -/
+theorem noParams {q : Lc.Unit} (hok : Lc.Ok q) (hst : StaticU q) :
     ∀ f ∈ (linearise q).funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup := by
   intro f hf lb hlb
   simp only [linearise, List.mem_map] at hf
@@ -52,7 +53,7 @@ theorem noParams {q : Lc.Unit} (hok : Lc.Ok q) :
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
   rw [(every_blocks (PR := fun v => ∀ e, v = some e → some e.1 = fn.sig.ret)
-    (fun _ h => nomatch h) (Lc.Stmt.Every.of_check _ h2) lb hlb).1]
+    (fun _ h => nomatch h) (Lc.Stmt.Every.of_check _ h2 (hst fn hfn)) lb hlb).1]
   exact List.nodup_nil
 
 end VerifiedCC.Compile.Linearise
@@ -88,7 +89,8 @@ every returned value is of the result type. -/
 def progBody (g : Cfg.Unit) : Bool :=
   g.funcs.all fun fn => fn.blocks.all fun lb => lb.2.body.all callTypedB && retTypedB fn lb.2.term
 
-theorem progBody_linearise {q : Lc.Unit} (hok : Lc.Ok q) : progBody (linearise q) = true := by
+theorem progBody_linearise {q : Lc.Unit} (hok : Lc.Ok q) (hst : Linearise.StaticU q) :
+    progBody (linearise q) = true := by
   simp only [progBody, List.all_eq_true, Bool.and_eq_true]
   intro f hf lb hlb
   simp only [linearise, List.mem_map] at hf
@@ -98,7 +100,7 @@ theorem progBody_linearise {q : Lc.Unit} (hok : Lc.Ok q) : progBody (linearise q
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
   have hb := Linearise.every_blocks (PR := fun v => ∀ e, v = some e → some e.1 = fn.sig.ret)
-    (fun _ h => nomatch h) (Lc.Stmt.Every.of_check _ h2) lb hlb
+    (fun _ h => nomatch h) (Lc.Stmt.Every.of_check _ h2 (hst fn hfn)) lb hlb
   refine ⟨fun i hi => ?_, ?_⟩
   · have := hb.2.1 i hi
     cases i with
@@ -150,21 +152,22 @@ theorem ssa_nodup {g : Cfg.Unit} (h : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb
     exact Proof.Ssa.rwBlock_params_nodup hk hb
 
 /-- **`Pre` of the middle end's output** for an `Lc.Ok` unit whose slots
-have positive sizes. -/
-theorem pre_middle {lc : Lc.Unit} (hok : Lc.Ok lc) (hpos : ∀ fn ∈ (middle lc).funcs, ∀ d ∈ fn.slots, 0 < d.size) :
+have positive sizes (milestone 9's interim: and static). -/
+theorem pre_middle {lc : Lc.Unit} (hok : Lc.Ok lc) (hst : Linearise.StaticU lc) (hpos : ∀ fn ∈ (middle lc).funcs, ∀ d ∈ fn.slots, 0 < d.size) :
     Pre (middle lc) := by
-  have hb := ssa_progBody (progBody_linearise hok)
+  have hb := ssa_progBody (progBody_linearise hok hst)
   simp only [progBody, List.all_eq_true, Bool.and_eq_true] at hb
-  refine ⟨Proof.Ssa.ssa_ok (Linearise.ok hok), ssa_nodup (Linearise.noParams hok), ⟨hpos, ?_, ?_⟩,
-    ssa_slotDisc (Linearise.ok hok) (linearise_slotDisc hok)⟩
+  refine ⟨Proof.Ssa.ssa_ok (Linearise.ok hok), ssa_nodup (Linearise.noParams hok hst), ⟨hpos, ?_, ?_⟩,
+    ssa_slotDisc (Linearise.ok hok) (linearise_slotDisc hok hst)⟩
   · intro fn hfn l blk hl i hi
     exact callTyped_of ((hb fn hfn (l, blk) hl).1 i hi)
   · intro fn hfn l blk hl
     exact retTyped_of (hb fn hfn (l, blk) hl).2
 
 /-- **SSA of the non-floating temporaries of the middle end's output**
-for an `Lc.Ok` unit. -/
-theorem ssaInt_middle {lc : Lc.Unit} (hok : Lc.Ok lc) : Cfg.SsaInt (middle lc) :=
-  Proof.Ssa.construct_ssaInt (Linearise.ok hok) (Linearise.noParams hok)
+for an `Lc.Ok` unit with no dynamic slots (`Linearise.StaticU`). -/
+theorem ssaInt_middle {lc : Lc.Unit} (hok : Lc.Ok lc) (hst : Linearise.StaticU lc) :
+    Cfg.SsaInt (middle lc) :=
+  Proof.Ssa.construct_ssaInt (Linearise.ok hok) (Linearise.noParams hok hst)
 
 end VerifiedCC.Proof.Opt

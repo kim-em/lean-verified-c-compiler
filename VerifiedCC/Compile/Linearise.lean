@@ -181,7 +181,7 @@ def dynExitTail (ss : List SlotId) : Tail → Tail
 statements (milestone 9) are compiled as docs/design/VLA.md section 4.2
 says: `dynAlloc` and `alloca` to their instructions, `dynFree` to a
 `free`, `dynExit` by `dynExitTail`; `Linearise.correct` does not cover
-them yet (`Lc.Ok` excludes them until milestone 9's PR 1d). -/
+them yet (its interim premise `StaticU`). -/
 def go : Lc.Stmt → List Ctl → Tail → St → Tail × St
   | .skip, _, k, s => (k, s)
   | .instr i, _, k, s => ((.op i :: k.1, k.2), s)

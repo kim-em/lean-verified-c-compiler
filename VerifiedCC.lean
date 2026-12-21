@@ -6,6 +6,7 @@ import VerifiedCC.C.SemTestsR2
 import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
+import VerifiedCC.C.SemTestsHostedTopAt
 import VerifiedCC.C.SemTestsEnvMem
 import VerifiedCC.C.SemTestsStackOwn
 import VerifiedCC.C.SemTestsStackOwnCall
@@ -206,6 +207,7 @@ import VerifiedCC.Proof.WellTyped.Program
 import VerifiedCC.Proof.WellTyped.Expr
 import VerifiedCC.Proof.WellTyped.Func
 import VerifiedCC.Proof.WellTyped.Scoped
+import VerifiedCC.Proof.WellTyped.VmSlice
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.RvalueAt

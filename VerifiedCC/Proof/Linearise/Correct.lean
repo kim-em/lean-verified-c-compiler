@@ -35,7 +35,7 @@ open VerifiedCC.IR VerifiedCC.C VerifiedCC.Sem
 variable {us : List Lc.Unit} {E : EnvSpec} {B : Lc.Stmt}
 
 /-- A step of the environment is matched. -/
-theorem step_wait (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : List Lc.Frame} {m : Mem}
+theorem step_wait (hok : ∀ U ∈ us, OkS U) {stk : List Cfg.Frame} {stk' : List Lc.Frame} {m : Mem}
     (hs : StackR stk stk') {lg l c} (h : Cfg.Step instrSem (us.map linearise) E lg (.wait stk m) l c) :
     Goal us E 0 (.wait stk' m) lg l c := by
   cases h with
@@ -47,12 +47,13 @@ theorem step_wait (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
   | @callIn _ _ f args ops lo top u fn m₁ m₂ vs σ m₃ bs eb h1 h2 h3 h4 h5 h6 h7 =>
     obtain ⟨lf, rfl, h2'⟩ := callInTarget_iff.1 h2
     obtain ⟨b, blk, f', h2a, h2b, h2c, h2d, h2e, hfi⟩ := h2'
-    have hlf := check_of_funcIn hok hfi
+    have hlf := check_of_funcIn (fun U hU => (hok U hU).1) hfi
     obtain ⟨-, -, hentry, hbuilt⟩ := lineariseFunc_spec hlf
     rw [hentry] at h6; cases h6
     have hr := Rel.run (us := us) (t := (go lf.body [] ([], .ret none []) ⟨firstLabel lf.body, []⟩).1) (s := lf.body) (k := .scope bs .stop)
       (a := { Lc.Act.start u lf with slots := σ }) (m := m₃) (env := []) hlf
-      ⟨_, _, .top (bindParams_slots (bindParams_iff.1 h5) (params_nodup hlf)), stmtOK_body hlf, hbuilt, rfl⟩
+      ⟨_, _, .top (bindParams_slots (bindParams_iff.1 h5) (params_nodup hlf)) (static_of_funcIn hok hfi),
+        stmtOK_body hlf (static_of_funcIn hok hfi), hbuilt, rfl⟩
       (Suffix.blk hentry) (recordEv_rel (ev := .callIn f args ops lo top) hs)
     have hc : cact { Lc.Act.start u lf with slots := σ } (Lc.Cont.scope bs .stop).scopes =
         Cfg.Act.start u (lineariseFunc lf) σ bs := by simp [cact, Cfg.Act.start, Lc.Act.start, Lc.Cont.scopes]
@@ -167,13 +168,21 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
         exact List.find?_isSome.2 ⟨d, hd, by simp⟩ |> Option.isSome_iff_exists.1
     | free ss => exact ⟨none, _, .free⟩
     | dynAlloc s n =>
-      have := lineariseFunc_static a.fn (Proof.Lower.funcPre_of_check hck) lb blk (lookup_mem hb) (.dynAlloc s n)
-        (by rw [hbody]; simp)
-      simp [Cfg.Inst.isDyn] at this
+      have hs := hF.dynAllocs lb blk (lookup_mem hb) (.dynAlloc s n) (by rw [hbody]; simp) s
+        (by simp [Cfg.Inst.dynSlots])
+      obtain ⟨d, hd⟩ : ∃ d, (cact a live).fn.dynDecl s = some d := by
+        simp only [Cfg.Func.dynIds, List.mem_map] at hs
+        obtain ⟨d, hd, rfl⟩ := hs
+        exact Option.isSome_iff_exists.1 (List.find?_isSome.2 ⟨d, hd, by simp⟩)
+      by_cases h : ∃ sz, instrSem.eval ((cact a live).ctx (us.map linearise)) (cact a live).temps n = some (.int sz) ∧
+          ∃ pl, Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl
+      · obtain ⟨sz, h1, h2⟩ := h; exact ⟨none, _, .dynAlloc h1 hd h2⟩
+      · exact ⟨none, _, .dynAllocUB hd h⟩
     | alloca x n =>
-      have := lineariseFunc_static a.fn (Proof.Lower.funcPre_of_check hck) lb blk (lookup_mem hb) (.alloca x n)
-        (by rw [hbody]; simp)
-      simp [Cfg.Inst.isDyn] at this
+      by_cases h : ∃ sz, instrSem.eval ((cact a live).ctx (us.map linearise)) (cact a live).temps n = some (.int sz) ∧
+          ∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl
+      · obtain ⟨sz, h1, h2⟩ := h; exact ⟨none, _, .alloca h1 h2⟩
+      · exact ⟨none, _, .allocaUB h⟩
   | nil =>
     cases term with
     | jump e =>
@@ -269,7 +278,7 @@ theorem Goal.rel {i : Nat} {s : Lc.State} {lg l c} (g : Goal us E i s lg l c) : 
   · exact ⟨0, _, .envWrong⟩
   · exact ⟨i', s', hr⟩
 
-theorem step_goal (hok : ∀ U ∈ us, Lc.Ok U) {i t s lg l t'} (h : Rel us i t s) (hsv : SV t)
+theorem step_goal (hok : ∀ U ∈ us, OkS U) {i t s lg l t'} (h : Rel us i t s) (hsv : SV t)
     (hs : Cfg.Step instrSem (us.map linearise) E lg t l t') : Goal us E i s lg l t' := by
   cases h with
   | run hck hsi hsuf hstk => exact step_run hok _ (Nat.lt_succ_self _) hck hsv.1.2 hsi hsuf hstk hs
@@ -285,7 +294,7 @@ theorem step_goal (hok : ∀ U ∈ us, Lc.Ok U) {i t s lg l t'} (h : Rel us i t 
 
 /-- **Every reachable state of the linearised units is related** to an
 `Lc` state. -/
-theorem reach (hok : ∀ U ∈ us, Lc.Ok U) {t t' : Cfg.State × List Event} {tr : List Event}
+theorem reach (hok : ∀ U ∈ us, OkS U) {t t' : Cfg.State × List Event} {tr : List Event}
     (h : Sem.Star (Cfg.lts (us.map linearise) E) t tr t') :
     ∀ {i s}, Rel us i t.1 s → SV t.1 → ∃ i' s', Rel us i' t'.1 s' := by
   induction h with
@@ -297,7 +306,7 @@ theorem reach (hok : ∀ U ∈ us, Lc.Ok U) {t t' : Cfg.State × List Event} {tr
 
 /-- **The backward simulation** from the linearised units to the `Lc`
 units. -/
-def sim (hok : ∀ U ∈ us, Lc.Ok U) : BSim (Cfg.lts (us.map linearise) E) (Lc.lts us E) where
+def sim (hok : ∀ U ∈ us, OkS U) : BSim (Cfg.lts (us.map linearise) E) (Lc.lts us E) where
   R := PRel (us := us)
   final := by
     rintro i ⟨t, lg⟩ ⟨s, lg'⟩ ⟨h, h2, -⟩ hf
@@ -358,7 +367,7 @@ def sim (hok : ∀ U ∈ us, Lc.Ok U) : BSim (Cfg.lts (us.map linearise) E) (Lc.
           exact .inr (.inr (.inr (.inr ⟨l, (c, lg ++ l.toList), hc, rfl⟩)))
         · refine .inr (.inl ⟨_, .refl _, by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts],
             fun l s' h => ?_⟩)
-          obtain ⟨c, hc'⟩ := wait_back hok (.cons hf hs') h.1
+          obtain ⟨c, hc'⟩ := wait_back (fun U hU => (hok U hU).1) (.cons hf hs') h.1
           exact hc ⟨l, c, hc'⟩
     | halted => exact absurd trivial hnf
     | trapped => exact .inr (.inr (.inr (.inl trivial)))
@@ -373,10 +382,11 @@ def sim (hok : ∀ U ∈ us, Lc.Ok U) : BSim (Cfg.lts (us.map linearise) E) (Lc.
 
 /-- **`Linearise.correct`**: the linearised units refine the `Lc` units,
 from every startup memory, in every environment, if every unit is well
-formed. -/
-theorem correct (us : List Lc.Unit) (E : EnvSpec) (hok : ∀ U ∈ us, Lc.Ok U) (m₀ : Mem) :
+formed and (milestone 9's interim) static. -/
+theorem correct (us : List Lc.Unit) (E : EnvSpec) (hok : ∀ U ∈ us, Lc.Ok U) (hst : ∀ U ∈ us, StaticU U)
+    (m₀ : Mem) :
     Refines (Cfg.lts (us.map linearise) E) (.wait [] m₀, []) (Lc.lts us E) (.wait [] m₀, []) :=
-  (sim hok).refines (i := 0) (show PRel (us := us) 0 (.wait [] m₀, []) (.wait [] m₀, []) from
+  (sim fun U hU => ⟨hok U hU, hst U hU⟩).refines (i := 0) (show PRel (us := us) 0 (.wait [] m₀, []) (.wait [] m₀, []) from
     ⟨Rel.wait .nil, rfl, fun _ h => by cases h⟩)
 
 end VerifiedCC.Compile.Linearise

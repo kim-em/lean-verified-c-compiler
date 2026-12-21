@@ -70,11 +70,16 @@ structure StmtOK (B : Lc.Stmt) (F : Cfg.Func) (env : List Ctl) (s : Lc.Stmt) : P
   /-- No scope binds a parameter. -/
   par : ∀ x ∈ s.binders, x ∉ F.params.map (·.1)
   gotos : Lc.Stmt.gotosOk B (scopeSlots env) s = true
+  /-- Milestone 9's interim: the simulation covers static statements
+  only (`Linearise.correct`'s premise `Lc.Unit.Static`). -/
+  static : s.isStatic = true
 
 /-- The code `kt` implements the continuation `k`. -/
 inductive KI (B : Lc.Stmt) (F : Cfg.Func) (σ : Slots) : List Ctl → Lc.Cont → Tail → Prop
-  /-- The end of the function body (the parameters' scope). -/
-  | top {bs} : (F.params.map (·.1)).map σ = bs.map some → KI B F σ [] (.scope bs .stop) ([], .ret none [])
+  /-- The end of the function body (the parameters' scope); the body is
+  static (milestone 9's interim, `StaticU`). -/
+  | top {bs} : (F.params.map (·.1)).map σ = bs.map some → B.isStatic = true →
+      KI B F σ [] (.scope bs .stop) ([], .ret none [])
   | seq {env s k kt st} : KI B F σ env k kt → StmtOK B F env s → Built F (go s env kt st).2 →
       KI B F σ env (.seq s k) (go s env kt st).1
   | block {env k kt l} : KI B F σ env k kt → Runs F l kt → KI B F σ (.target l :: env) (.block k) ([], goto l)
@@ -86,6 +91,13 @@ inductive KI (B : Lc.Stmt) (F : Cfg.Func) (σ : Slots) : List Ctl → Lc.Cont �
       (∀ x ∈ ss, x ∉ scopeSlots env ++ F.params.map (·.1)) → KI B F σ (.scope ss :: env) (.scope bs k) (.free ss :: kt.1, kt.2)
   /-- A jump to the block of `kt`. -/
   | jump {env k kt l} : KI B F σ env k kt → F.block l = some (blkOf kt) → jidx kt = 0 → KI B F σ env k ([], goto l)
+
+/-- The function body under a continuation is static (milestone 9's
+interim). -/
+theorem KI.static {F σ env k kt} (h : KI B F σ env k kt) : B.isStatic = true := by
+  induction h with
+  | top _ hB => exact hB
+  | _ => assumption
 
 /-- The code `t` implements the statement `s` followed by `k`. -/
 def SI (B : Lc.Stmt) (F : Cfg.Func) (σ : Slots) (env : List Ctl) (s : Lc.Stmt) (k : Lc.Cont) (t : Tail) : Prop :=
@@ -138,7 +150,7 @@ theorem KI.of_runs {F σ env k kt l} (h : KI B F σ env k kt) (hr : Runs F l kt)
 theorem KI.slots {F σ σ' env k kt} (h : KI B F σ env k kt) (hs : ∀ x ∈ scopeSlots env, σ' x = σ x)
     (hp : ∀ x ∈ F.params.map (·.1), σ' x = σ x) : KI B F σ' env k kt := by
   induction h with
-  | top hm => exact .top ((List.map_congr_left hp).trans hm)
+  | top hm hB => exact .top ((List.map_congr_left hp).trans hm) hB
   | seq _ hs' hb ih => exact .seq (ih hs) hs' hb
   | block _ hr ih => exact .block (ih hs) hr
   | loop _ hr hs' hb hh ih => exact .loop (ih hs) hr hs' hb hh
@@ -152,44 +164,47 @@ theorem KI.slots {F σ σ' env k kt} (h : KI B F σ env k kt) (hs : ∀ x ∈ sc
 
 theorem StmtOK.seq {F env a b} (h : StmtOK B F env (.seq a b)) : StmtOK B F env a ∧ StmtOK B F env b := by
   have hc := h.check; have hn := h.nodup; have hd := h.disj; have hp := h.par; have hg := h.gotos
-  simp only [Lc.Stmt.check, Lc.Stmt.gotosOk, Bool.and_eq_true, Lc.Stmt.binders, List.nodup_append,
-    List.mem_append] at hc hn hd hp hg
-  exact ⟨⟨hc.1, hn.1, fun x hx => hd x (.inl hx), fun x hx => hp x (.inl hx), hg.1⟩,
-    ⟨hc.2, hn.2.1, fun x hx => hd x (.inr hx), fun x hx => hp x (.inr hx), hg.2⟩⟩
+  have hs := h.static
+  simp only [Lc.Stmt.check, Lc.Stmt.gotosOk, Lc.Stmt.isStatic, Bool.and_eq_true, Lc.Stmt.binders, List.nodup_append,
+    List.mem_append] at hc hn hd hp hg hs
+  exact ⟨⟨hc.1, hn.1, fun x hx => hd x (.inl hx), fun x hx => hp x (.inl hx), hg.1, hs.1⟩,
+    ⟨hc.2, hn.2.1, fun x hx => hd x (.inr hx), fun x hx => hp x (.inr hx), hg.2, hs.2⟩⟩
 
 theorem StmtOK.ite {F env w s} {c : Expr (.int w s)} {a b} (h : StmtOK B F env (.ite c a b)) :
     StmtOK B F env a ∧ StmtOK B F env b := by
   have hc := h.check; have hn := h.nodup; have hd := h.disj; have hp := h.par; have hg := h.gotos
-  simp only [Lc.Stmt.check, Lc.Stmt.gotosOk, Bool.and_eq_true, Lc.Stmt.binders, List.nodup_append,
-    List.mem_append] at hc hn hd hp hg
-  exact ⟨⟨hc.1, hn.1, fun x hx => hd x (.inl hx), fun x hx => hp x (.inl hx), hg.1⟩,
-    ⟨hc.2, hn.2.1, fun x hx => hd x (.inr hx), fun x hx => hp x (.inr hx), hg.2⟩⟩
+  have hs := h.static
+  simp only [Lc.Stmt.check, Lc.Stmt.gotosOk, Lc.Stmt.isStatic, Bool.and_eq_true, Lc.Stmt.binders, List.nodup_append,
+    List.mem_append] at hc hn hd hp hg hs
+  exact ⟨⟨hc.1, hn.1, fun x hx => hd x (.inl hx), fun x hx => hp x (.inl hx), hg.1, hs.1⟩,
+    ⟨hc.2, hn.2.1, fun x hx => hd x (.inr hx), fun x hx => hp x (.inr hx), hg.2, hs.2⟩⟩
 
 theorem StmtOK.block {F env b} (l : Label) (h : StmtOK B F env (.block b)) : StmtOK B F (.target l :: env) b :=
-  ⟨h.check, h.nodup, h.disj, h.par, h.gotos⟩
+  ⟨h.check, h.nodup, h.disj, h.par, h.gotos, h.static⟩
 
 theorem StmtOK.loop {F env b} (l : Label) (h : StmtOK B F env (.loop b)) : StmtOK B F (.target l :: env) b :=
-  ⟨h.check, h.nodup, h.disj, h.par, h.gotos⟩
+  ⟨h.check, h.nodup, h.disj, h.par, h.gotos, h.static⟩
 
 theorem StmtOK.switch {F env w s} {e : Expr (.int w s)} {b} (l : Label) (h : StmtOK B F env (.switch e b)) :
     StmtOK B F (.target l :: env) b := by
   have hc := h.check; simp only [Lc.Stmt.check, Bool.and_eq_true] at hc
-  exact ⟨hc.1, h.nodup, h.disj, h.par, h.gotos⟩
+  exact ⟨hc.1, h.nodup, h.disj, h.par, h.gotos, h.static⟩
 
 theorem StmtOK.label {F env l b} (h : StmtOK B F env (.label l b)) : StmtOK B F env b :=
-  ⟨h.check, h.nodup, h.disj, h.par, h.gotos⟩
+  ⟨h.check, h.nodup, h.disj, h.par, h.gotos, h.static⟩
 
 theorem StmtOK.case {F env l lo hi b} (h : StmtOK B F env (.case l lo hi b)) : StmtOK B F env b :=
-  ⟨h.check, h.nodup, h.disj, h.par, h.gotos⟩
+  ⟨h.check, h.nodup, h.disj, h.par, h.gotos, h.static⟩
 
 theorem StmtOK.dflt {F env l b} (h : StmtOK B F env (.dflt l b)) : StmtOK B F env b :=
-  ⟨h.check, h.nodup, h.disj, h.par, h.gotos⟩
+  ⟨h.check, h.nodup, h.disj, h.par, h.gotos, h.static⟩
 
 theorem StmtOK.scope {F env ss b} (h : StmtOK B F env (.scope ss b)) :
     ss.Nodup ∧ (∀ x ∈ ss, x ∉ scopeSlots env) ∧ StmtOK B F (.scope ss :: env) b := by
   have hc := h.check; have hn := h.nodup; have hd := h.disj; have hp := h.par; have hg := h.gotos
   simp only [Lc.Stmt.check, Lc.Stmt.binders, List.nodup_append, List.mem_append] at hc hn hd hp
-  refine ⟨hn.1, fun x hx => hd x (.inl hx), ⟨hc, hn.2.1, fun x hx hx' => ?_, fun x hx => hp x (.inr hx), hg⟩⟩
+  refine ⟨hn.1, fun x hx => hd x (.inl hx), ⟨hc, hn.2.1, fun x hx hx' => ?_, fun x hx => hp x (.inr hx), hg,
+    h.static⟩⟩
   simp only [scopeSlots, List.mem_append] at hx'
   rcases hx' with hx' | hx'
   · exact hn.2.2 x hx' x hx rfl
@@ -199,7 +214,7 @@ theorem StmtOK.exit {F env n} (h : StmtOK B F env (.exit n)) : n < depth env := 
   have := h.check; simpa [Lc.Stmt.check] using this
 
 theorem stmtOK_skip {F env} : StmtOK B F env .skip :=
-  ⟨rfl, List.nodup_nil, by simp [Lc.Stmt.binders], by simp [Lc.Stmt.binders], rfl⟩
+  ⟨rfl, List.nodup_nil, by simp [Lc.Stmt.binders], by simp [Lc.Stmt.binders], rfl, rfl⟩
 
 /-! ### Exits -/
 
@@ -255,7 +270,7 @@ theorem exit_spec {F σ} : ∀ {env : List Ctl} {k : Lc.Cont} {kt : Tail}, KI B 
     ∀ {n : Nat}, n < depth env → ∀ acc : List SlotId,
     ∃ SS X k' env' kt' l, k.exitOut n = some (X, k') ∧ exitTail env n acc = (freeOf (acc ++ SS), goto l) ∧
       SS.map σ = X.map some ∧ KI B F σ env' k' kt' ∧ Runs F l kt'
-  | _, _, _, .top _, n, hn, _ => by simp [depth] at hn
+  | _, _, _, .top _ _, n, hn, _ => by simp [depth] at hn
   | _, _, _, .seq hk _ _, n, hn, acc => by
     obtain ⟨SS, X, k', env', kt', l, h1, h2, h3, h4, h5⟩ := exit_spec hk hn acc
     exact ⟨SS, X, k', env', kt', l, by simpa [Lc.Cont.exitOut] using h1, h2, h3, h4, h5⟩
