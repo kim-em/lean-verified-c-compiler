@@ -1620,6 +1620,62 @@ def boolInitCols (src : String) : Option (List (Nat × Nat)) :=
       fun q => (q.line, q.col))
   | .error _ => none
 
+/-- The folded value of the global `n` of `src`, if the frontend
+elaborates it to an integer constant. -/
+def nValue (src : String) : Option Int :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => p.globals.toList.findSome? fun g =>
+      if g.name != "n" then none else
+      match g.init.map (·.typed) with
+      | some (LeanCFrontend.Ast.StaticInit.scalar (LeanCFrontend.Ast.Expr.mk (.intConst v) _ _ _)) => some v
+      | _ => none
+  | .error _ => none
+
+/-- The scalar leaves of the typed initialiser of the global `name` of
+`src`, in order: `some v` for an integer constant `v`, `none` for any
+other scalar. `.zero` and `.string` nodes are left out, but scalar
+leaves the frontend synthesises are not: a string partly overridden
+(`.a = "ab", .a[2] = 'x'`) becomes scalars, `97, 98, 120`. -/
+partial def typedLeaves (src name : String) : Option (List (Option Int)) :=
+  let rec go : LeanCFrontend.Ast.StaticInit → List (Option Int)
+    | .scalar (LeanCFrontend.Ast.Expr.mk (.intConst v) _ _ _) => [some v]
+    | .scalar _ => [none]
+    | .array es | .struct es => es.toList.flatMap go
+    | .union _ v => go v
+    | _ => []
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => p.globals.toList.findSome? fun g =>
+      if g.name != name then none else g.init.map fun i => go i.typed
+  | .error _ => none
+
+/-- The frontend's error for `src` (empty if it elaborates). -/
+def parseError (src : String) : String :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok _ => ""
+  | .error e => e
+
+/-- The identifiers of every diagnostic the frontend gives `src`,
+warnings included (`LowerTests.parse` lets warnings through: Codex round
+9 on PR #848). -/
+def frontendDiags (src : String) (d : LeanCFrontend.Dialect := ({} : LeanCFrontend.Options).dialect) : List String :=
+  let opts : LeanCFrontend.Options := { dialect := d }
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull opts.dialect "test.c" src
+  let (_, ds') := LeanCFrontend.Elab.elaborate opts sys tu
+  (ds ++ ds').toList.map (·.id)
+
+/-- The names the typed initialiser of the global `n` of `src` refers
+to, if it is a scalar pointer-to-integer conversion (`.conv
+.pointerToInt`) the frontend kept. -/
+def nPtrToIntRefs (src : String) : Option (List String) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => p.globals.toList.findSome? fun g =>
+      if g.name != "n" then none else
+      match g.init.map (·.typed) with
+      | some (LeanCFrontend.Ast.StaticInit.scalar e@(LeanCFrontend.Ast.Expr.mk (.conv .pointerToInt _ _ _) _ _ _)) =>
+        some (VerifiedCC.C.exprRefs e)
+      | _ => none
+  | .error _ => none
+
 /-- `boolInitCols` in the dialect `d`: `none` if the frontend rejects
 `src` there. -/
 def boolInitColsIn (d : LeanCFrontend.Dialect) (src : String) : Option (List (Nat × Nat)) :=
@@ -1947,7 +2003,7 @@ and 2). Pointer objects are not checked. -/
 theorem bool_init_ptrs : True := by
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = a + 100;\n_Bool g = 7, h = -1;\nint *p = a + 1;") (some [(2, 11)])
   run_tac expectEq (boolInitCols "_Bool f = (int *)0 + 1;\n_Bool g[3] = { 1, 0, 2 * 3 };\n_Bool k = { 3 };") (some [(1, 12)])
-  run_tac expectEq (boolInitCols "_Bool g[2] = { 1, (_Bool)\"x\" };\n_Bool c = (int[]){1};") (some [(1, 20), (2, 12), (2, 11)])
+  run_tac expectEq (boolInitCols "_Bool g[2] = { 1, (_Bool)\"x\" };\n_Bool c = (int[]){1};") (some [(1, 20), (2, 11), (2, 12)])
   run_tac expectEq (boolInitCols "int f(void) { static _Bool s = (char **)8; return s; }") (some [(1, 33)])
   -- An address outside `a` in a conditional's arm is the frontend's
   -- refusal since lean-c-frontend#357; one inside it is still this check's.
@@ -1960,6 +2016,79 @@ theorem bool_init_ptrs : True := by
   -- identifier in it, or one: the unit has no scope hazard); outside one
   -- it is scanned.
   run_tac expectEq (boolInitCols "int g[2];\nunsigned long n = sizeof _Generic(0, int: g) + sizeof _Generic(0, int: g)[1];\nunsigned long m = sizeof _Generic(0, int: (_Bool)1);\nint q = _Generic(0, int: (_Bool)g);") (some [(4, 27)])
+  trivial
+
+/-- The names `src`'s defined globals' typed static initialisers refer
+to (`C.staticInitRefs`) that `C.usedSyms` does not take from `src`'s one
+elaborated unit. Such a name gets no startup block when no linked unit
+defines it (a definition, a tentative one included, C17 6.9.2p2, gives
+one) or uses it otherwise (`Linked.resolve`), and then `InitExprsOK`
+holds vacuously for it (issue #922). `none` if the
+frontend rejects `src`. -/
+def typedOnlyRefs (src : String) : Option (List String) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => some (p.globals.toList.flatMap fun g =>
+      if g.status = .declaration then [] else match g.init with
+      | some i => (VerifiedCC.C.staticInitRefs i.typed).filter fun s => !(VerifiedCC.C.usedSyms p).contains s
+      | none => [])
+  | .error _ => none
+
+/-- The names the typed initialiser of the global `name` of `src`
+refers to (`C.staticInitRefs`), and the symbols its flat initialiser
+holds addresses of: both representations, separately. -/
+def initRefs (src name : String) : Option (List String × List String) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => p.globals.toList.findSome? fun g =>
+      if g.name != name then none else
+      g.init.map fun i => (VerifiedCC.C.staticInitRefs i.typed,
+        i.flat.toList.filterMap fun | .addr s _ => some s | _ => none)
+  | .error _ => none
+
+/-- Issue #922: `BoolInit` is one of the source path's guards against a
+static initialiser that names a symbol only its typed form keeps (the
+slice check is another: `__builtin_add_overflow_p(0, 0, x)` in a pointer
+member keeps `x` only there and is refused as `slice.builtin`, `ri-922-slice`
+in tests/run.sh; Codex round 10 on PR #848). A `_Bool`'s `a + 100`, whose
+flat form is the byte 1, is such a unit and is refused by `BoolInit` (here
+`a` is a tentative definition, which gets a block anyway as the unit
+defines it, but `usedSyms` still misses it; `ri-922` in tests/run.sh is
+#922's declaration-only form). These shapes, which RC-1b's structure and
+union scan admits or refuses, keep no such name: a pointer member's
+address is in the flat form (`{ a + 1 }`); an overridden member is
+dropped from the typed form (6.7.9p19, c17-848-1), and in an object
+holding only integers it is scanned and refused anyway. One does: a
+pointer member's or pointer object's pointer condition stays in the
+typed initialiser since the pin includes lean-c-frontend#367
+(`foldPtrConds` keeps it), so `(a + 1) ? &b : 0` keeps `a` there only.
+`BoolInit` admits it in a pointer member as main's driver admits it in
+a pointer object (neither is scanned beyond the aggregate-wide checks):
+#922's case, for its `usedSyms` fix. -/
+theorem bool_init_typed_only_refs : True := by
+  run_tac expectEq (typedOnlyRefs "int a[2];\n_Bool f = a + 100;") (some ["a"])
+  -- A declaration-only symbol (Lean sources may not spell the storage
+  -- class `ri-922` uses, so a function's declaration stands in): its
+  -- typed-only reference, and the refusal (Codex round 14 on PR #848).
+  run_tac expectEq (typedOnlyRefs "int a(void);\n_Bool f = a;") (some ["a"])
+  run_tac expectEq (boolInitCols "int a(void);\n_Bool f = a;") (some [(2, 11)])
+  run_tac expectEq (boolInitCols "int a[2];\n_Bool f = a + 100;") (some [(2, 11)])
+  run_tac expectEq (typedOnlyRefs "int a[2];\nstruct { int *p; } s = { a + 1 };") (some [])
+  run_tac expectEq (boolInitCols "int a[2];\nstruct { int *p; } s = { a + 1 };") (some [])
+  run_tac expectEq (typedOnlyRefs "int a[2];\nint b;\nstruct { int *p; } s = { (a + 1) ? &b : 0 };") (some ["a"])
+  run_tac expectEq (boolInitCols "int a[2];\nint b;\nstruct { int *p; } s = { (a + 1) ? &b : 0 };") (some [])
+  run_tac expectEq (typedOnlyRefs "int a[2];\nint b;\nint *p = (a + 1) ? &b : 0;") (some ["a"])
+  -- Each representation on its own (Codex round 11 on PR #848): the
+  -- address is in both; the condition's `a` is in the typed form only,
+  -- the selected `b` in both.
+  run_tac expectEq (initRefs "int a[2];\nstruct { int *p; } s = { a + 1 };" "s") (some (["a"], ["a"]))
+  run_tac expectEq (initRefs "int a[2];\nint b;\nstruct { int *p; } s = { (a + 1) ? &b : 0 };" "s") (some (["a", "b"], ["b"]))
+  run_tac expectEq (initRefs "int a[2];\nint b;\nint *p = (a + 1) ? &b : 0;" "p") (some (["a", "b"], ["b"]))
+  run_tac expectEq (typedOnlyRefs "int a[2];\nstruct { int *p; int x; } s = { .x = a + 100 != 0, .x = 1 };") (some [])
+  run_tac expectEq (boolInitCols "int a[2];\nstruct { int *p; int x; } s = { .x = a + 100 != 0, .x = 1 };") (some [])
+  run_tac expectEq (typedOnlyRefs "int a[2];\nstruct { int x, y; } s = { .x = a + 100 != 0, .x = 1 };") (some [])
+  run_tac expectEq (boolInitCols "int a[2];\nstruct { int x, y; } s = { .x = a + 100 != 0, .x = 1 };") (some [(2, 33)])
+  -- A pointer member's operand the slice refuses, not `BoolInit`.
+  run_tac expectEq (typedOnlyRefs "int x;\nstruct { int *p; } s = { __builtin_add_overflow_p(0, 0, x) };") (some ["x"])
+  run_tac expectEq (boolInitCols "int x;\nstruct { int *p; } s = { __builtin_add_overflow_p(0, 0, x) };") (some [])
   trivial
 
 /-- PR #53, review 3: block-scope statics without an initialiser (the
@@ -2036,16 +2165,23 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "typedef char *P;\nint f(void) { return sizeof(enum { P = 3 }); }\nint y = (int)((P)0 + 0);") (some [(3, 16)])
   -- The typedef scan's depth: a `;` inside a structure the declaration
   -- declares does not end it, for a structure object's initialiser
-  -- (`compInitBad`, where `boolTypedefs` is the only guard) and for a
-  -- block-scope typedef name declared after such a structure.
+  -- (`compInitBad`; the integer member's scan refuses `B` too, so the
+  -- pointer member's case below is the one that isolates
+  -- `boolTypedefs`) and for a block-scope typedef name declared after
+  -- such a structure.
   run_tac expectEq (boolInitCols "typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 1) };") (some [(3, 26)])
+  -- The same in a pointer member, which only the keyword check covers
+  -- (the integer member's scan would refuse `B` without it: Codex round
+  -- 1 on PR #848).
+  run_tac expectEq (boolInitCols "typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int *p; } s = { (B)(a + 1) ? (int *)0 : &a[0] };") (some [(3, 27)])
   run_tac expectEq (boolInitCols "typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 0); return x; }") (some [(2, 70)])
   -- A typedef name of `_Bool`, directly, through another typedef name,
   -- or declared in a block (shadowing a file-scope typedef of `int`), is
   -- refused; so is one declared with `typeof` after `typedef` (here of
   -- `int`: the scan does not look inside `typeof`), a restriction.
-  -- Written before `typedef` (`__typeof__(1) typedef I;`) the name is
-  -- `p.typedefs`' `int` and passes.
+  -- Written before `typedef` (`__typeof__(1) typedef I;`) it is refused
+  -- the same way (the specifiers before the keyword count: RC-1b, PR
+  -- #848).
   run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nint x = (B)(a + 1);") (some [(3, 10)])
   run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = (C)(a + 1);") (some [(4, 10)])
   -- Nested inside an ordinary integer initialiser too (C17 6.5.6p8: the
@@ -2054,7 +2190,7 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 1);") (some [(4, 14)])
   run_tac expectEq (boolInitCols "typedef int T;\nint a[2];\nint f(void) { typedef _Bool T; static int x = (T)(a + 1); return x; }") (some [(3, 48)])
   run_tac expectEq (boolInitCols "typedef __typeof__(1) I;\nint x = (I)1;") (some [(2, 10)])
-  run_tac expectEq (boolInitCols "__typeof__(1) typedef I;\nint x = (I)1;") (some [])
+  run_tac expectEq (boolInitCols "__typeof__(1) typedef I;\nint x = (I)1;") (some [(2, 10)])
   -- A typedef name of an enumerated type is refused (a restriction).
   run_tac expectEq (boolInitCols "enum E { X };\ntypedef enum E Et;\nint x = (Et)1;") (some [(3, 10)])
   -- Every identifier of a typedef declaration that may name `_Bool` is
@@ -2180,9 +2316,18 @@ theorem bool_init_idents : True := by
 /-- Rebased onto PR #53: a static structure or union's initialiser is
 folded member by member as an integer object's is, so a cast to `_Bool`
 in it (written, through a typedef name, or by `typeof`) is refused
-(`BoolInit.compInitBad`); one naming objects (`&g`, a decayed array) is
-not. -/
+(`BoolInit.compInitBad`). Milestone 12's RC-1b (issue #807): each member
+of integer type is scanned as an integer object's initialiser, the
+element found by the position the typed initialiser gives it, through
+designators, nested braces and brace elision; a pointer member naming
+objects (`&g`, a decayed array) gets no integer allowlist scan, and
+neither does a wholly overridden element of an object holding a pointer
+(both still get the aggregate-wide checks: `{ .p = (_Bool)0, .p = 0 }`
+is refused at `_Bool`). -/
 theorem bool_init_comp : True := by
+  -- (`missing` is a static object in these cases, so defined: they are
+  -- token-scan regressions; tests/run.sh's ri-agg-and has the undefined
+  -- name.)
   -- An address outside `a` in a member is the frontend's refusal since
   -- lean-c-frontend#357.
   run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { (_Bool)(a + 100), a };") none
@@ -2192,6 +2337,295 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "int a[2];\n_Bool b;\nunion u { int x; } g = { (__typeof__(b))(a + 1) };") (some [(3, 27)])
   run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { 7 % 3, &a[1] };\nstruct s h = { sizeof(int), a };") (some [])
   run_tac expectEq (boolInitCols "int f(void) { static struct s { int x; } v = { (_Bool)f }; return v.x; }") (some [(1, 49)])
+  -- Issue #807's cases, each refused in an integer member.
+  -- (With a nonzero offset, or an address outside `a`, these are the
+  -- frontend's own refusals since lean-c-frontend#357.)
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "struct {int x;} s = {(int)((char *)0 + 5)};") ["init.not-constant"]
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "int a[2]; struct { int m; } s = { (_Bool)(a + 100) };") ["init.not-constant"]
+  run_tac expectEq (boolInitCols "struct {int x;} s = {(int)((char *)0 + 0)};") (some [(1, 35)])
+  run_tac expectEq (boolInitCols "static int missing; struct {int x;} s = {0 && &missing};") (some [(1, 48)])
+  run_tac expectEq (boolInitCols "_Bool typedef B; int a[2]; struct { int m; } s = { (B)(a + 1) };") (some [(1, 53)])
+  -- Through designators, nested braces, arrays of structures and brace
+  -- elision, and in a union's member.
+  run_tac expectEq (boolInitCols "int a[2]; struct { int m[2]; } s[2] = { [1] = { .m[1] = (int)((char *)0 + 0) } };") (some [(1, 70)])
+  run_tac expectEq (boolInitCols "static int missing; union { long n; int *p; } u = { .n = 1 ? 7 : !&missing };") (some [(1, 68)])
+  run_tac expectEq (boolInitCols "int x; struct { int *p; unsigned long n; } s = { &x, (unsigned long)&x };") (some [(1, 70)])
+  -- Admitted: enumeration constants, integer typedef casts, sizeof and
+  -- offsetof in integer members; objects, strings and null pointers in
+  -- pointer members; strings in character-array members.
+  run_tac expectEq (boolInitCols "enum { A = 3, B }; typedef unsigned long u64; int a[2]; struct { int m; int *p; const char *n; char s[4]; } t[] = { { A, &a[1], \"x\", \"abc\" }, { .m = (int)(u64)1 << 3, .p = a + 1, .n = 0 }, [3] = { sizeof(a), 0, \"y\" } };") (some [])
+  run_tac expectEq (boolInitCols "struct S { int k; struct { unsigned b : 3; long l; } in; } s = { 1, { 2, 3L } }, t = { .in.l = __builtin_offsetof(struct S, in) };") (some [])
+  -- A string literal's code units, kept as constants where a later
+  -- designator overrides part of the array (tests/intake/accept/string-init.c).
+  run_tac expectEq (boolInitCols "struct S4 { char a[4]; };\nstruct S4 gso = { .a = \"ab\", .a[2] = 'x' };") (some [])
+  -- A GNU range designator: the element is scanned once (its verdict;
+  -- the once-per-element visit is by construction, one scan per element
+  -- of `leafRanges`).
+  run_tac expectEq (boolInitCols "enum { A = 4 }; struct { int x; } s[3] = { [0 ... 2] = { A } };") (some [])
+  run_tac expectEq (boolInitCols "struct { int x; } s[3] = { [0 ... 2] = { (int)((char *)0 + 0) } };") (some [(1, 55)])
+  -- A pointer member is not scanned (issue #807; docs/C-SEMANTICS.md,
+  -- c17-848-1). `missing` is defined here, a tentative definition, and the
+  -- `?:` does not evaluate it: a pointer-member skip test.
+  run_tac expectEq (boolInitCols "static int missing; struct { int *q; } s = { 0 ? &missing : 0 };") (some [])
+  -- Codex round 1 on PR #848: Overridden: the erased initialiser is still scanned (C17 6.7.9p19).
+  run_tac expectEq (boolInitCols "static int missing; struct { int x; } s = { .x = 0 && &missing, .x = 7 };") (some [(1, 56)])
+  -- A `_Bool` typedef with its specifiers before the `typedef` keyword
+  -- (C17 6.7.1), written, through `__typeof__` (also around a statement
+  -- expression's `;` and braces), or in a block; one after a `;` is not
+  -- (Claude stand-in for Codex rounds 7 and 8 on PR #795). Pointer
+  -- members, which only the keyword check covers (Codex round 3 on PR
+  -- #848: an integer member's scan refused `B` without it).
+  run_tac expectEq (boolInitCols "_Bool typedef B;\nint a[2];\nstruct S { int *p; } s = { (B)(a + 1) ? (int *)0 : &a[0] };") (some [(3, 29)])
+  run_tac expectEq (boolInitCols "__typeof__((_Bool)0) typedef B;\nint a[2];\nstruct S { int *p; } s = { (B)(a + 1) ? (int *)0 : &a[0] };") (some [(3, 29)])
+  run_tac expectEq (boolInitCols "int a[2];\nint f(void) { __typeof__(({ _Bool v = 0; v; })) typedef B; static struct { int *p; } s = { (B)(a + 1) ? (int *)0 : &a[0] }; return 0; }") (some [(2, 93)])
+  run_tac expectEq (boolInitCols "int a[2];\nint f(void) { _Bool typedef B; static struct { int *p; } s = { (B)(a + 1) ? (int *)0 : &a[0] }; return 0; }") (some [(2, 65)])
+  run_tac expectEq (boolInitCols "_Bool b; typedef int T;\nstruct { int m; } s = { (T)1 };") (some [])
+  -- Codex round 3 on PR #848: a compound literal as an element is
+  -- refused at its `(`, whatever its first member (a pointer first hid an
+  -- integer member), tag- or typedef-spelled; a parenthesised string
+  -- initialises a character array, in any aggregate; an array
+  -- designator's index is scanned in a pointer-only aggregate too; a
+  -- `_Bool` typedef's spelling as a member designator is refused (a
+  -- spelling check); a GNU range's upper end, and its copies in a
+  -- mixed aggregate.
+  run_tac expectEq (boolInitCols "int g; struct T { int *p; int n; };\nstruct { struct T t; } s = { (struct T){ &g, (int)((char *)0 + 0) } };") (some [(2, 30)])
+  run_tac expectEq (boolInitCols "typedef struct { int n; } T;\nstruct { T t; } s = { (T){7} };") (some [(2, 23)])
+  -- The pinned frontend's GNU expansion of an unknown-bound array
+  -- literal compares element types with qualifiers dropped, so
+  -- `(const int[]){7}` initialises an `int a[2]` member (its typed
+  -- member holds 7); the driver refuses the literal at its `(` (Codex
+  -- round 16 on PR #848).
+  run_tac expectEq (typedLeaves "struct { int a[2]; } s = { .a = (const int[]){7} };" "s") (some [some 7])
+  run_tac expectEq (boolInitCols "struct { int a[2]; } s = { .a = (const int[]){7} };") (some [(1, 33)])
+  run_tac expectEq (boolInitCols "struct S { char a[4]; } s = { (\"abc\") };") (some [])
+  run_tac expectEq (boolInitCols "struct S { char a[4]; int *p; } s = { (\"abc\"), 0 };") (some [])
+  run_tac expectEq (boolInitCols "struct S { int *p; } a[2] = { [__builtin_constant_p(1)] = { 0 } };") (some [(1, 32)])
+  run_tac expectEq (boolInitCols "_Bool typedef B;\nstruct { int B; } s = { .B = 1 };") (some [(2, 26)])
+  run_tac expectEq (boolInitCols "static int missing; struct { int a[3]; } s = { .a[0 ... _Generic(&missing, int *: 1)] = 7 };") (some [(1, 67)])
+  run_tac expectEq (boolInitCols "struct S { int x; int *p; } a[3] = { [0 ... 2] = { (int)((char *)0 + 0), 0 }, [0].x = 0 };") (some [(1, 65)])
+  run_tac expectEq (boolInitCols "struct { int x; } s = { (int)((2147483647 + 1) ? (void *)1 : (void *)2) };") (some [(1, 57)])
+  -- Codex round 4 on PR #848: a compound literal in parentheses is
+  -- refused at its own `(`, as an element (either member order) or as the
+  -- whole initialiser; one that is only a prefix of the element (a
+  -- subscript of it) is the element's scan's. A `_Bool` in an enumerator
+  -- list before `typedef` is in the declaration's specifiers, as after it;
+  -- one in a function body before a later typedef is not.
+  run_tac expectEq (boolInitCols "int g; struct T { int *p; int n; };\nstruct { struct T t; } s = { ((struct T){ &g, 7 }) };") (some [(2, 31)])
+  run_tac expectEq (boolInitCols "int g; struct T { int n; int *p; };\nstruct { struct T t; } s = { ((struct T){ 7, &g }) };") (some [(2, 31)])
+  run_tac expectEq (boolInitCols "struct T { int n; };\nstruct { struct T t; } s = { ((struct T){7}) };") (some [(2, 31)])
+  run_tac expectEq (boolInitCols "struct T { int n; };\nstruct T s = ((struct T){7});") (some [(2, 15)])
+  run_tac expectEq (boolInitCols "struct { int **p; } s = { (int *[2][1]){{0},{0}}[0] };") (some [])
+  run_tac expectEq (boolInitCols "enum E { K = sizeof(_Bool) } typedef T;\nstruct { int T; } s = { .T = 7 };") (some [(2, 26)])
+  run_tac expectEq (boolInitCols "typedef enum E { K = sizeof(_Bool) } T;\nstruct { int T; } s = { .T = 7 };") (some [(2, 26)])
+  run_tac expectEq (boolInitCols "int f(void) { _Bool b = 0; return b; }\ntypedef int T;\nstruct { int T; } s = { .T = 7 };") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { return sizeof(({ _Bool dummy = 0; typedef int T; static struct { int T; } s = { .T = 7 }; (void)s; 0; })); }") (some [])
+  -- Codex round 5 on PR #848: an integer array member is an integer
+  -- member, so an overridden element beside it, or in an enclosing
+  -- structure, is scanned; a function's parameters or an `if` condition
+  -- end before the next declaration, as does a parenthesised function
+  -- declarator after a tag; a compound literal's list inside an
+  -- enumerator's value is in the specifiers, either keyword order.
+  run_tac expectEq (boolInitCols "static int missing; struct { int a[1]; } s = { .a[0] = 0 && &missing, .a[0] = 1 };") (some [(1, 62)])
+  run_tac expectEq (boolInitCols "static int missing; struct { char c[4]; int x; } s = { \"ab\", .x = 0 && &missing, .x = 1 };") (some [(1, 73)])
+  run_tac expectEq (boolInitCols "static int missing; struct I { int a[1]; }; struct { struct I i; int x; } s = { .x = 0 && &missing, .x = 1 };") (some [(1, 92)])
+  run_tac expectEq (boolInitCols "int f(int a[sizeof(_Bool)]) { return a[0]; }\ntypedef int T;\nstruct { int T; } s = { .T = 7 };") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { if (sizeof(_Bool)) {} typedef int T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [])
+  run_tac expectEq (boolInitCols "struct S { int n; };\nstruct S (f)(void) { _Static_assert(sizeof(_Bool), \"\"); struct S v = {0}; return v; }\ntypedef int T;\nstruct { int T; } s = { .T = 7 };") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { enum E { K = sizeof (int){(_Bool)0} } typedef T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 96)])
+  run_tac expectEq (boolInitCols "int f(void) { typedef enum E { K = sizeof (int){(_Bool)0} } T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 96)])
+  -- Codex round 6 on PR #848: a compound literal's object is not
+  -- searched for a `=` (an assignment to the literal's member is no
+  -- declarator's); an empty one passes; a nested typedef has its own
+  -- names and its keywords count for what encloses it, either order;
+  -- `offsetof` boundaries in a skipped `sizeof` operand: a terminal
+  -- one-past subscript passes, a negative one is the frontend's refusal
+  -- (and since lean-c-frontend#341 so are the other out-of-bounds ones,
+  -- below).
+  run_tac expectEq (boolInitCols "int g; struct S { int x; };\nstruct { int *p; } s = { 0 ? (struct S){ .x=1 }.x = 7, &g : &g };") (some [(2, 30)])
+  run_tac expectEq (boolInitCols "int g; struct { int *p; } s = { 0 ? (int){1}=7, &g : &g };") (some [(1, 37)])
+  run_tac expectEq (boolInitCols "struct S { int x; }; struct { struct S *p; } s = { &(struct S){} };") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { typedef __typeof__(({ typedef int I; (_Bool)0; })) B; static struct { int I; } s = { .I = 7 }; return s.I; }") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { __typeof__(({ typedef int I; (_Bool)0; })) typedef B; static struct { int I; } s = { .I = 7 }; return s.I; }") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { enum E { K = sizeof(({ typedef _Bool B; 0; })) } typedef T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 107)])
+  run_tac expectEq (boolInitCols "int f(void) { typedef enum E { K = sizeof(({ typedef _Bool B; 0; })) } T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 107)])
+  run_tac expectEq (boolInitCols "struct S { int x; };\nstruct S s = (struct S){1};") (some [(2, 14)])
+  run_tac expectEq (boolInitCols "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[2])]);") (some [])
+  run_tac expectEq (boolInitCols "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[-1])]);") none
+  -- A flexible array member, or a GNU trailing zero-length one, gets no
+  -- array-length bound, so the fold keeps erasing such a subscript, and
+  -- in a skipped `sizeof` operand the scan passes it (c17-848-1; Codex
+  -- round 18 on PR #848).
+  run_tac expectEq (nValue "struct F { int n; int a[]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct F, a[300])]);") (some 1205)
+  run_tac expectEq (boolInitCols "struct F { int n; int a[]; }; struct { unsigned long n; } s = { sizeof(char[1 + __builtin_offsetof(struct F, a[300])]) };") (some [])
+  run_tac expectEq (nValue "struct G { int n; int a[0]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct G, a[300])]);") (some 1205)
+  -- Codex round 7 on PR #848: a nested typedef's own specifiers before
+  -- its keyword; a compound statement inside a statement expression keeps
+  -- its evidence for an enclosing declaration, either order;
+  -- `__extension__` before a compound literal element; the folded
+  -- `offsetof` value of a terminal one-past-the-end subscript (4-byte
+  -- `int`), and the frontend's refusal of the others, the negative
+  -- offset's included, since the pin includes lean-c-frontend#341.
+  run_tac expectEq (boolInitCols "int f(void) { typedef __typeof__(({ _Bool typedef B; 0; })) T; static struct { int B; } s = { .B = 7 }; return s.B; }") (some [(1, 96)])
+  run_tac expectEq (boolInitCols "int f(void) { enum E { K = sizeof(({ { _Bool b = 0; } 0; })) } typedef T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 107)])
+  run_tac expectEq (boolInitCols "int f(void) { typedef enum E { K = sizeof(({ { _Bool b = 0; } 0; })) } T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 107)])
+  run_tac expectEq (boolInitCols "struct { int **p; } s = { (__extension__ (int *[1]){0}) };") (some [(1, 42)])
+  run_tac expectEq (nValue "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[2])]);") (some 9)
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "struct A { int a[2][2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[2][0])]);") ["expr.offsetof-bounds"]
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "struct A { int x; }; struct B { struct A a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct B, a[2].x)]);") ["expr.offsetof-bounds"]
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[3])]);") ["expr.offsetof-bounds"]
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "struct A { int h; int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[-1])]);") ["expr.offsetof-bounds"]
+  run_tac do
+    let e := parseError "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[-1])]);"
+    if !((e.splitOn "expr.offsetof").length > 1 && (e.splitOn "negative").length > 1) then
+      throwError s!"the negative-offset offsetof is not rejected by expr.offsetof: {e}"
+  -- Codex round 8 on PR #848: a nested typedef's specifiers before its
+  -- keyword, inside a statement expression or an enumerator list of the
+  -- enclosing typedef's (the `.B` use outside it); the positions in
+  -- source order (a compound literal's object before a later member's
+  -- token); a typedef's referenced identifier is one of its spellings;
+  -- an overridden `_Bool` member in an all-integer aggregate gets the
+  -- integer scan; an ISO compound literal as a whole element; a nested
+  -- non-integer member makes the outer aggregate's override unscanned.
+  run_tac expectEq (boolInitCols "int f(void) { typedef __typeof__(({ __typeof__(({ _Bool b = 0; b; })) typedef B; 0; })) T; return 0; }\nstruct { int B; } s = { .B = 1 };") (some [(2, 26)])
+  run_tac expectEq (boolInitCols "int f(void) { typedef __typeof__(({ enum E { K = sizeof(_Bool) } typedef B; 0; })) T; return 0; }\nstruct { int B; } s = { .B = 1 };") (some [(2, 26)])
+  run_tac expectEq (boolInitCols "struct S {int x;};\nstruct {struct S *p; int a;} s = { &(struct S){1}, (int)((int *)0) };") (some [(2, 37), (2, 64)])
+  run_tac expectEq (boolInitCols "int plain; typedef __typeof__(plain) T;\nstruct { int plain; } s = { .plain = 1 };") (some [(2, 30)])
+  -- A typedef nested in a later declarator sees the names of the earlier
+  -- ones (C17 6.2.1p7; Codex round 10 on PR #848: `C` was not marked):
+  -- as a member designator, and as a pointer member's cast.
+  run_tac expectEq (boolInitCols "int f(void) {\n  typedef _Bool B, A[sizeof(({ typedef B C; 0; }))];\n  static struct { int C; } s = { .C = 1 };\n  return s.C;\n}") (some [(3, 35)])
+  run_tac expectEq (boolInitCols "int a[2];\nint f(void) {\n  typedef _Bool B, A[sizeof(({ typedef B C; static struct { int *p; } s = { (C)(a + 1) ? a : 0 }; 0; }))];\n  return 0;\n}") (some [(3, 78)])
+  run_tac expectEq (boolInitCols "enum { E = 1 }; struct { _Bool b; } s = { .b = E, .b = 1 };") (some [])
+  -- Its rejecting companion: the overridden element is scanned, not
+  -- skipped as a non-integer's (Codex round 9 on PR #848).
+  run_tac expectEq (boolInitCols "static int v; struct { _Bool b; } s = { .b = 0 && &v, .b = 1 };") (some [(1, 52)])
+  -- A floating member makes the override unscanned, as a pointer does
+  -- (a non-integer leaf, not only a pointer); a wide string initialises
+  -- an `int` array (6.7.9p15).
+  run_tac expectEq (boolInitCols "int v; struct { int n; double f; } s = { .n = 0 && &v, .n = 1 };") (some [])
+  run_tac expectEq (boolInitCols "struct { int a[2]; } s = { (L\"a\") };") (some [])
+  run_tac expectEq (boolInitCols "struct {int **p;} s = { (int *[1]){0} };") (some [(1, 25)])
+  run_tac expectEq (boolInitCols "int x; struct I { int *p; }; struct O { struct I in[1]; int n; } s = { .in[0].p = &x, .in[0].p = 0, .n = 4 };") (some [])
+  -- The pinned frontend's folds the c17-848-1 entries describe, directly: an
+  -- overflow in a pointer's integer operand (folded, and reported as
+  -- `const.overflow` since the pin of #887, which the driver refuses:
+  -- c17-86's), a misaligned
+  -- conversion, a retained pointer-to-integer conversion (no constant),
+  -- and a missing internal definition in an operand it does not
+  -- evaluate, with no diagnostic (6.9p3).
+  run_tac expectEq (nValue "int n = (int)(void *)(2147483647 + 1);") (some (-2147483648))
+  run_tac expectEq (nValue "int n = (int)(unsigned *)(int *)17;") (some 17)
+  run_tac expectEq (nValue "static int missing; int n = _Generic(&missing, int *: 7);") (some 7)
+  run_tac expectEq (nValue "static int missing; int n = 1 || &missing;") (some 1)
+  run_tac expectEq (nValue "int x; unsigned long n = (unsigned long)&x;") none
+  run_tac expectEq (nPtrToIntRefs "int x; unsigned long n = (unsigned long)&x;") (some ["x"])
+  run_tac expectEq (parseError "int x; unsigned long n = (unsigned long)&x;") ""
+  run_tac expectEq (nValue "static int missing(void); int n = 1 ? 0 : missing();") (some 0)
+  run_tac expectEq (parseError "static int missing(void); int n = 1 ? 0 : missing();") ""
+  run_tac expectEq (frontendDiags "static int missing(void); int n = 1 ? 0 : missing();") []
+  run_tac expectEq (frontendDiags "int n = (int)(void *)(2147483647 + 1);") ["const.overflow"]
+  -- (An integer object's own overflow is reported: c17-86's.)
+  run_tac expectEq (frontendDiags "int n = 2147483647 + 1;") ["const.overflow"]
+  -- An overflowing integer condition selecting between pointers: the
+  -- first arm, reported as `const.overflow` since the pin of #887.
+  run_tac expectEq (nValue "int n = (int)((2147483647 + 1) ? (void *)1 : (void *)2);") (some 1)
+  run_tac expectEq (frontendDiags "int n = (int)((2147483647 + 1) ? (void *)1 : (void *)2);") ["const.overflow"]
+  -- An overflow the fold does not report: the null pointer constant's
+  -- operand is dropped, so `(int)(void *)((2147483647 + 1) ? 0 : 0)` in
+  -- a member folds to 0 with no diagnostic, and BoolInit refuses it (at
+  -- the abstract declarator's `)`); its reported companion is refused as
+  -- `driver.overflow` first (tests/run.sh's `ri-agg-ovf`; Codex round 17
+  -- on PR #848).
+  run_tac expectEq (typedLeaves "struct { int x; } s = { (int)(void *)((2147483647 + 1) ? 0 : 0) };" "s") (some [some 0])
+  run_tac expectEq (frontendDiags "struct { int x; } s = { (int)(void *)((2147483647 + 1) ? 0 : 0) };") []
+  run_tac expectEq (boolInitCols "struct { int x; } s = { (int)(void *)((2147483647 + 1) ? 0 : 0) };") (some [(1, 37)])
+  -- In an object holding a pointer, an overridden element's member is
+  -- not known, and is not scanned: a pointer's default overridden, a
+  -- defined idiom, passes (Claude stand-in for Codex round 2 on PR #848),
+  -- and so does an overridden integer member there (c17-848-1).
+  run_tac expectEq (boolInitCols "static int buf0[4], buf1[4];\nstruct cfg { int *buf; int n; };\nstatic struct cfg c = { .buf = buf0, .n = 4, .buf = buf1 };") (some [])
+  run_tac expectEq (boolInitCols "int x; struct { int *p; } s = { .p = &x, .p = 0 };") (some [])
+  run_tac expectEq (boolInitCols "static int missing; union { int x; int *p; } u = { .x = 0 && &missing, .p = 0 };") (some [])
+  -- The keyword check's failure before a later element's; nested
+  -- brackets in a designator's index; a compound literal as a member's
+  -- initialiser, refused at its opening parenthesis.
+  run_tac expectEq (boolInitCols "static int missing;\nstruct { unsigned long n; int y; } s = { sizeof((_Bool)1), 0 && &missing };") (some [(2, 50)])
+  run_tac expectEq (boolInitCols "struct { int a[2]; } s = { .a[sizeof(int[2]) - 8] = 7 };") (some [])
+  run_tac expectEq (boolInitCols "struct T { int n; };\nstruct { struct T t; int k; } s = { (struct T){7}, 1 };") (some [(2, 37)])
+  run_tac expectEq (boolInitCols "static int missing; struct { int x; } s[3] = { [0 ... 1] = { 0 && &missing }, [0 ... 1] = { 1 } };") (some [(1, 68)])
+  -- An array designator's index expression is scanned.
+  -- But only in the aggregate's own lists: one in a compound literal's
+  -- list inside a grouped `sizeof` operand is that operand's, which
+  -- BoolInit skips (the frontend's elaboration still checks the index,
+  -- C17 6.7.9p6: an index 2 there is `init.designator`); and a call
+  -- converting its argument to `_Bool` there is skipped too (Codex
+  -- round 15 on PR #848: both unevaluated, C17 6.5.3.4p2). The skip is
+  -- lexical: with no parentheses round the literal it skips `(int[2])`
+  -- only and scans the list, refusing the defined program (Codex round
+  -- 16 on PR #848).
+  run_tac expectEq (boolInitColsIn { std := .c17, gnu := false } "int a; int f(void) { static struct { int n; } s = { sizeof((int[2]){ [_Generic(&a, int *: 0)] = 1 }) }; return s.n; }") (some [])
+  run_tac expectEq (frontendErrors { std := .c17, gnu := false } "int a; int f(void) { static struct { int n; } s = { sizeof((int[2]){ [_Generic(&a, int *: 2)] = 1 }) }; return s.n; }") ["init.designator"]
+  run_tac expectEq (boolInitColsIn { std := .c17, gnu := false } "int a;\nint f(void) {\n  static struct { int n; } s = { sizeof (int[2]){ [_Generic(&a, int *: 0)] = 1 } };\n  return s.n;\n}") (some [(3, 62)])
+  run_tac expectEq (boolInitCols "int call(_Bool); int obj; struct { int n; } s = { sizeof call(&obj) };") (some [])
+  run_tac expectEq (boolInitCols "static int missing; struct { int a[2]; } s = { .a[_Generic(&missing, int *: 0)] = 7 };") (some [(1, 61)])
+  run_tac expectEq (boolInitCols "static int missing; struct { int a[2]; } s = { .a[_Generic(&missing, int *: 0) ... 1] = 7 };") (some [(1, 61)])
+  -- The earliest failing token in source order, across designated elements and the keyword check.
+  run_tac expectEq (boolInitCols "int a[2]; struct {int x; int y;} s = {.y=0 && &a, .x=(int)((char *)0+0)};") (some [(1, 48)])
+  run_tac expectEq (boolInitCols "int a[2]; struct {int x; int y;} s = {0 && &a, (_Bool)(a+1)};") (some [(1, 45)])
+  -- Overflow in a pointer's integer operand (its refusal position; the
+  -- fold is asserted above); an elided fourth subobject.
+  run_tac expectEq (boolInitCols "struct {int x;} s = {(int)(void *)(2147483647 + 1)};") (some [(1, 34)])
+  run_tac expectEq (boolInitCols "static int missing; struct { int x, y; } s[] = { 1, 2, 3, 0 && &missing };") (some [(1, 65)])
+  -- The same in mixed aggregates, where the typed scalars place the
+  -- elements (the pointer values pass, the integer one fails: Codex
+  -- round 11 on PR #848), by brace elision and by a nested designator;
+  -- and an overridden pointer member still gets the aggregate-wide
+  -- keyword check.
+  run_tac expectEq (boolInitCols "int a[2]; struct { int *p; int x; } s[2] = { a, 7, a+1, 0 && &a };") (some [(1, 63)])
+  run_tac expectEq (boolInitCols "int a[2]; struct I { int *p; int x; }; struct { struct I in; } s = { .in.p = a, .in.x = 0 && &a };") (some [(1, 95)])
+  run_tac expectEq (boolInitCols "struct S { int *p; } s = { .p = (_Bool)0, .p = 0 };") (some [(1, 34)])
+  -- A block-scope ISO compound literal (automatic, C17 6.5.2.5p5) that a
+  -- later designator overrides: elaborated with no diagnostic in strict
+  -- C17, and refused by the whole-element check (Codex round 13 on PR
+  -- #848).
+  run_tac expectEq (boolInitColsIn { std := .c17, gnu := false } "int f(void) { static struct { int x; } s = { .x = (int){7}, .x = 1 }; return s.x; }") (some [(1, 51)])
+  run_tac expectEq (frontendDiags "int f(void) { static struct { int x; } s = { .x = (int){7}, .x = 1 }; return s.x; }" { std := .c17, gnu := false }) []
+  -- An element a later positional initialiser overrides (C17 6.7.9p17
+  -- to p19: `.a = 1` sets the position, the final `0` overrides `.p`;
+  -- Codex round 12 on PR #848), as a designated override is treated.
+  run_tac expectEq (boolInitCols "int x; struct S { int a; int *p; } s = { .p = &x, .a = 1, 0 };") (some [])
+  run_tac expectEq (boolInitCols "static int v; struct S { int a; int b; } s = { .b = 0 && &v, .a = 1, 0 };") (some [(1, 59)])
+  -- A string's code units are skipped, but a designated replacement is scanned.
+  run_tac expectEq (boolInitCols "static int missing; struct S4 { char a[4]; } gso = { .a = \"ab\", .a[2] = 0 && &missing };") (some [(1, 79)])
+  -- A string matched to a `_Bool` member is scanned with that
+  -- allowlist (it decays and converts, C17 6.3.2.1p3, 6.3.1.2p1), not
+  -- skipped as a character array's code units (Codex round 16 on PR #848).
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { \"x\" };") (some [(1, 27)])
+  -- A `_Bool` member's scalar braces are kept for its allowlist (one
+  -- outer pair, as `_Bool b = {{1}};` is refused at its second `{`,
+  -- C17 6.7.9p11; Codex round 17 on PR #848): `scalarBraces`.
+  run_tac expectEq (boolInitCols "_Bool b = {{1}};") (some [(1, 12)])
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {{1}} };") (some [(1, 28)])
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {1} };") (some [])
+  run_tac expectEq (boolInitCols "struct { int n; _Bool b; } s = { 1, {1} };") (some [])
+  -- Trailing commas too (Codex round 18 on PR #848); an empty list and
+  -- a `_Bool` array member's per-element pairs are not counted (the
+  -- slice refuses every `_Bool` member, `slice.type`: `scalarBraces`).
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {{1,}} };") (some [(1, 28)])
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {{1},} };") (some [(1, 28)])
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {{}} };") (some [])
+  run_tac expectEq (boolInitCols "struct { _Bool b[2]; } s = { {{1}, {0}} };") (some [])
+  -- Several of c17-848-1's mechanisms in a member: a generic selection's controlling expression, a misaligned conversion, `||`; and an overflow in a condition selecting between pointers (refusal positions; the pinned frontend's folds are asserted with `nValue` and `frontendDiags` above). The in-bounds `offsetof` index `a[1]` isolates the driver's index spelling rule (an out-of-bounds one is the frontend's refusal since lean-c-frontend#341).
+  run_tac expectEq (boolInitCols "static int missing; struct { int x; } s = { _Generic(&missing, int *: 7) };") (some [(1, 55)])
+  run_tac expectEq (boolInitCols "struct A { int a[2]; }; struct { unsigned long n; } s = { __builtin_offsetof(struct A, a[1]) };") (some [(1, 89)])
+  run_tac expectEq (boolInitCols "struct { int x; } s = { (int)(unsigned *)(int *)17 };") (some [(1, 41)])
+  run_tac expectEq (boolInitCols "static int missing; struct { int x; } s = { 1 || &missing };") (some [(1, 51)])
+  -- Isolating the aggregate-wide keyword check: a pointer member's typedef cast, and `_Bool` in a `sizeof` operand.
+  run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nstruct { int *p; } s = { (B)(a + 1) ? (int *)0 : &a[0] };") (some [(3, 27)])
+  run_tac expectEq (boolInitCols "struct { unsigned long n; } s = { sizeof((_Bool)1) };") (some [(1, 43)])
+  -- A unit with a scope hazard: a member admits no identifier either
+  -- (Astra round 5 on PR #795).
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) {\n  enum { K = sizeof(char[sizeof(enum { N = 2 })][N]) };\n  static struct { int m; } s = { K };\n  return s.m;\n}") (some [(4, 34)])
   trivial
 
 /-- Rebased onto PR #53: a `%` in a static structure's initialiser is
@@ -2205,6 +2639,41 @@ theorem folded_rems_comp : True := by
 /-- The tokens of `src` (lexed as the driver does). -/
 def lexToks (src : String) : List LeanCFrontend.Syntax.Token :=
   (LeanCFrontend.Syntax.lex ({} : LeanCFrontend.Options).dialect "t.c" src).1.toList
+
+/-- `compInitBad`'s guard for an integer scalar matched to no element
+reports the earliest in source order, not in layout order (Codex rounds
+9 and 15 on PR #848): for `{ .y = 2, .x = 1 }` with `x` laid out first,
+synthetic scalars placed on the designators' names (outside both
+expression ranges) give `y`'s position, (1, 4), not `x`'s, (1, 13). -/
+theorem comp_init_lost_order : True := by
+  run_tac do
+    let toks := (lexToks "{ .y = 2, .x = 1 };").toArray
+    let idx : Std.HashMap LeanCFrontend.SrcPos Nat :=
+      (toks.foldl (init := (({} : Std.HashMap LeanCFrontend.SrcPos Nat), 0)) fun (m, i) t =>
+        (m.insertIfNew t.pos i, i + 1)).1
+    let posAt (i : Nat) : LeanCFrontend.SrcPos := match toks[i]? with | some t => t.pos | none => default
+    let q := LeanCFrontend.Ast.QualType.ofType (.int .int)
+    let sc (v : Int) (i : Nat) : LeanCFrontend.Ast.StaticInit :=
+      .scalar (LeanCFrontend.Ast.Expr.mk (.intConst v) q .rvalue (posAt i))
+    -- Layout order: `x` (the token at index 7), then `y` (index 2).
+    let si : LeanCFrontend.Ast.StaticInit := .struct #[sc 1 7, sc 2 2]
+    let r := (BoolInit.compInitBad {} {} idx false toks 0 11 si).map fun p => (p.line, p.col)
+    if r != some (1, 4) then throwError s!"the unmatched-scalar guard gave {r}, not y's (1, 4)"
+  trivial
+
+/-- A typedef whose `__typeof__` operand is a statement expression (its
+`;` and braces) is still recorded (Codex round 3 on PR #848), and one
+nested in it is recorded by its own specifiers (round 4). -/
+theorem bool_typedef_stmt_expr : True := by
+  run_tac do
+    if !(BoolInit.boolTypedefs (lexToks "_Bool typedef B; int f(void) { __typeof__(({ _Bool v = 0; v; })) typedef C; return 0; }").toArray).contains "C" then
+      throwError "boolTypedefs loses a typedef whose typeof operand has a statement expression"
+    -- Codex round 4: a typedef nested in the operand neither takes nor
+    -- clears the outer declaration's specifiers.
+    let bt := BoolInit.boolTypedefs (lexToks "int f(void) { __typeof__(({ typedef int I; (_Bool)0; })) typedef B; return 0; }").toArray
+    if !bt.contains "B" || bt.contains "I" then
+      throwError "boolTypedefs: a typedef nested in a typeof operand's statement expression"
+  trivial
 
 /-- `intInitBad` is `intInitBadBy` with no counting (issue #125), so the
 steps counted below are the driver's scan's. -/

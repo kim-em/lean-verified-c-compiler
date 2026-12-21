@@ -55,14 +55,14 @@ VIS_MSG = (re.sub(r"\\(.)", r"\1", _vis_.group(1)) + "outside the verified subse
 # The only-blocker demos (docs/TRACKER.md, Unblockers): each row, its source
 # and its witness, the one unblocker it is written to be refused for.
 DEMOS = {
-    "dnorm": ("dnorm.c", "floats"),
+    "dfold": ("dfold.c", "floats"),
     "ticks": ("ticks.c", "volatile"),
     "vfilter": ("vfilter.c", "abi-domain"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
-        ("bytes", "provenance"), ("trace", "varargs-defs"), ("inssort", "aggregates"),
+        ("bytetype", "provenance"), ("trace", "varargs-defs"), ("inssort", "aggregates"),
         ("rpn", "fn-ptr"), ("powkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
-        ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
+        ("utoa", "names"), ("states", "driver"), ("wordbytes", "d72-unions"),
         ("cursor", "d72-sequencing"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
         ("pascal", "vla"), ("tlscount", "tls"), ("crc32", "hardening-debug"), ("refcount", "atomics"),
         ("barrier", "asm"), ("gauss", "complex"), ("tentative", "common"), ("fact128", "unsupported"),
@@ -75,11 +75,14 @@ DEMOS = {
 # words: a byte pointer back to a word pointer, #755 PR 2; records: a byte
 # pointer back to a structure pointer, #755 PR 3; mandel: double scalars,
 # #692's S3b; gcdkr: static K&R definitions, the functions unblocker's PR B;
-# dsum: arrays of double and pointers to them, #869; heapsort: structure
-# assignment, #771; revcast: identity pointer casts, #808, which retired
-# void-ptr; digits: an element of a named array and another variable
-# around a call, d72-sequencing S1).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "gcdkr", "dsum", "heapsort", "revcast", "digits"]
+# dsum: arrays of double and pointers to them, #869; dnorm: qualified
+# floating types, #870; heapsort: structure assignment, #771; revcast:
+# identity pointer casts, #808, which retired void-ptr; digits: an element
+# of a named array and another variable around a call, d72-sequencing S1;
+# endian: a union member's address passed to a parameter the callee only
+# dereferences, d72-unions U2; dprint: a trailing double of a variadic
+# call, #868; bytes: a byte view of an integer variable, #361 P1).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "gcdkr", "dsum", "dnorm", "heapsort", "revcast", "digits", "endian", "dprint", "bytes"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -320,14 +323,11 @@ check("classify: a qualified type is refused for what is not const",
       == "unclassified"
       and gen.classify("slice.type", "'x' in 'f' has type 'const volatile int', outside", rules) == "volatile"
       and gen.classify("slice.type", "'x' in 'f' has type 'const double', outside", rules) == "floats")
-# The #221 interim refusals are provenance work (decision 52); GNU
-# arithmetic on 'void *' is a GNU extension.
+# The #221 interim refusals are provenance work (decision 52; its back-cast
+# refusal, a slice.conv, went in #361's P2); GNU arithmetic on 'void *' is
+# a GNU extension.
 check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic and the size refusal (unclassified)",
-      gen.classify("slice.conv", "a conversion to 'pointer to a structure or union type' of a pointer that is "
-                   "neither of that type nor a pointer read from an object or returned by a call (an address, "
-                   "pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance",
-                   rules) == "provenance"
-      and gen.classify("slice.pun", "a type-changing pointer conversion used inline for an access", rules)
+      gen.classify("slice.pun", "a type-changing pointer conversion used inline for an access", rules)
       == "provenance"
       and gen.classify("slice.expr", "a pointer conversion of a conditional whose arms the semantics classifies "
                        "differently (one a member access, the other a possible representation access) is "
@@ -450,16 +450,30 @@ check("classify_all: a quoted type naming two restricted features needs both unb
       and ca_("bounds.volatile", "x 'volatile int'") == [gen.classify("bounds.volatile", "x 'volatile int'", rules)]
       and ca_(None, "x") == ["unclassified"])
 # Codex #642 round 3, the messages lean-cc gives (checked by hand at the
-# pinned compiler): an array shape, a floating type or a function type
-# beside another restricted feature counts too; pragma text and names
-# (quoted, but not types) add nothing.
+# pinned compiler): an array shape or a function type beside another
+# restricted feature counts too; a floating type (in the slice, qualified
+# or not, since #870), pragma text and names (quoted, but not types) add
+# nothing.
 check("classify_all: array shapes, floating and function types beside another feature; not pragma text or names",
       ca_("slice.type", ty_.format("array of array of an enumerated type")) == ["enums-abi", "aggregates"]
       and ca_("slice.type", ty_.format("pointer to array of __int128")) == ["unsupported", "aggregates"]
       and ca_("slice.type", ty_.format("array of array of long double")) == ["unsupported", "aggregates"]
       and ca_("slice.type", ty_.format("pointer to const array of int")) == ["aggregates"]
       and ca_("slice.type", ty_.format("array of int")) == ["aggregates"]
-      and ca_("slice.type", ty_.format("aligned(16) float")) == ["attributes", "floats"]
+      and ca_("slice.type", ty_.format("aligned(16) float")) == ["attributes"]
+      # Codex #1016 round 3: a qualifier the slice refuses, not the floating type
+      and ca_("slice.type", ty_.format("const volatile double")) == ["volatile"]
+      and ca_("slice.type", ty_.format("const aligned(16) double")) == ["attributes"]
+      # Codex #1016 round 4: an admitted floating operand of a refused
+      # conversion or decay adds nothing (no `also` floats rule since #870)
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to const aligned(16) double' "
+              "to 'pointer to const double' is outside the slice (only between pointer types of the slice, "
+              "'void *' included)") == ["attributes"]
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to unsigned __int128' "
+              "to 'pointer to const double' is outside the slice (only between pointer types of the slice, "
+              "'void *' included)") == ["unsupported"]
+      and ca_("slice.conv", "an array-to-pointer decay of 'array of const double' is outside the slice")
+      == ["aggregates"]
       and ca_("slice.type", ty_.format("aligned(16) pointer to a function type")) == ["attributes", "fn-ptr"]
       and ca_("slice.type", ty_.format("pointer to long double")) == ["unsupported"]
       # Codex #653 round 1: a row of a two-dimensional array passed to
@@ -1424,8 +1438,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; dsum, #869; revcast, #808; digits, d72-sequencing S1) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("dsum", "dsum.c"), ("revcast", "revcast.c"), ("digits", "digits.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868; bytes, #361 P1) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1434,7 +1448,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr, dsum, revcast and digits classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr, dsum, dnorm, revcast, digits, endian and dprint classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1569,7 +1583,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "gcdkr", "dsum", "mandel", "revcast", "digits"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "gcdkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True
@@ -4672,6 +4686,22 @@ try:
           and collect.join_refusals(["lean-cc: a: rejected by lean-c-frontend", "lean-cc: b: rejected by lean-c-frontend"])
           == ["lean-cc: a: rejected by lean-c-frontend", "lean-cc: b: rejected by lean-c-frontend"]
           and collect.join_refusals(["lean-cc: note", "other"]) == ["lean-cc: note", "other"])
+    # A #line name ending like a whole `driver.bool-init` refusal (its
+    # message's last words, RC-1b's) with no located start is a fragment,
+    # joined to the located refusal after it (Claude stand-in for Codex
+    # round 2 on PR #848).
+    check("join_refusals: a #line name ending as a driver.bool-init refusal does is joined",
+          collect.join_refusals(["lean-cc: first", "part as another integer object's) [driver.bool-init]",
+                                 "lean-cc: other.c:1:2: this token of the initialiser x as another integer object's) [driver.bool-init]"])
+          == ["lean-cc: first\npart as another integer object's) [driver.bool-init]\n"
+              "lean-cc: other.c:1:2: this token of the initialiser x as another integer object's) [driver.bool-init]"])
+    # The same with the name's first line a `lean-cc: ` one (TRACKER.md's
+    # form, the `strict` branch; Codex round 10 on PR #848).
+    check("join_refusals: a lean-cc: line ending as a driver.bool-init refusal does, with no location, is joined",
+          collect.join_refusals(["lean-cc: first as another integer object's) [driver.bool-init]",
+                                 "lean-cc: other.c:1:2: this token of the initialiser x as another integer object's) [driver.bool-init]"])
+          == ["lean-cc: first as another integer object's) [driver.bool-init]\n"
+              "lean-cc: other.c:1:2: this token of the initialiser x as another integer object's) [driver.bool-init]"])
     long_ = ["lean-cc: p"] + [f"q{i}" for i in range(60)] + ["r.c:1:2: outside the slice (1 reason above)"]
     check("join_refusals: no limit on the lines a #line name's newlines split a refusal over (62 here)",
           collect.join_refusals(long_) == ["\n".join(long_)])
@@ -6240,6 +6270,30 @@ check("programs.toml: nauty-dreadnaut is the release's dreadnaut (the eleven uni
       and dre_cmds_ == ["As c -a -m V=0 M=200"] + DRE_MODE_("sparse nauty") + ["At c -a -m V=0 M=200"]
       + DRE_MODE_("Traces") + ["q"]
       and "| `nauty-dreadnaut` | `[nauty]` |" in rdoc_)
+# nauty's dense graph isomorphism: the same build, run on its own committed
+# script, which is its generator's output: in dense mode (An), each family's
+# first graph saved and its relabelled copy and its other graph (same
+# parameters, not isomorphic) compared with it.
+dred_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty", "dreadnaut-dense.dre")
+dred_gen_ = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(dred_), "dreadnaut-dense.py")],
+                           capture_output=True)
+with open(dred_, "rb") as f:
+    dred_text_ = f.read()
+# (Each graph starts a line; the titles' "(121)" stays.)
+dred_cmds_ = [l_ for l_ in re.sub(r"(?m)^\([^)]*\)", "", dred_text_.decode()).split("\n") if l_ and not l_.startswith("!")]
+DRED_GRAPHS_ = [("the Paley graph on GF(121)", "@"), ("the Paley graph, relabelled", "#"),
+                ("the Peisert graph on GF(121)", "#"), ("the 4 x 4 rook's graph", "@"),
+                ("the 4 x 4 rook's graph, relabelled", "#"), ("the Shrikhande graph", "#")]
+check("programs.toml: nauty-dreadnaut-dense is nauty-dreadnaut's build, linked and run on its own committed script,"
+      " which its generator writes, testing dense isomorphism in dense mode (An) only",
+      {k_: v_ for k_, v_ in prow_["nauty-dreadnaut-dense"].items() if k_ not in ("name", "title", "stdin")}
+      == {k_: v_ for k_, v_ in prow_["nauty-dreadnaut"].items() if k_ not in ("name", "title", "stdin")}
+      and prow_["nauty-dreadnaut-dense"]["stdin"] == "scripts/tracker/packages/nauty/dreadnaut-dense.dre"
+      and dred_gen_.returncode == 0 and dred_gen_.stdout == dred_text_
+      and dred_cmds_ == ["An c -a -m M=400"] + [l_ for t_, w_ in DRED_GRAPHS_
+                                                for l_ in (f'"dense nauty, {t_}:\\n"', "> /dev/null x ->", f"o z {w_}")]
+      + ["q"]
+      and "| `nauty-dreadnaut-dense` | `[nauty]` |" in rdoc_)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
               "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c", "d_vars.c", "d_zpoint.c", "draw.c",
@@ -6258,7 +6312,7 @@ check("programs.toml: each package row uses the record docs/TRACKER.md gives it"
       and manifest_.get("sqlite", {}).get("kind") == "bench")
 # Every repository file a package row names exists (its own sources,
 # include directories, generation script and input).
-prepo_ = [(n_, f_) for n_ in ("nauty-geng", "nauty-dreadnaut", "quake", "glibc-libm", "sqlite3-shell", "linux-lib",
+prepo_ = [(n_, f_) for n_ in ("nauty-geng", "nauty-dreadnaut", "nauty-dreadnaut-dense", "quake", "glibc-libm", "sqlite3-shell", "linux-lib",
                               *LEAN_ROWS)
           for f_ in (prow_[n_].get("repo_srcs", []) + prow_[n_].get("repo_incs", [])
                      + prow_[n_].get("gen", [])[:1] + ([prow_[n_]["stdin"]] if prow_[n_].get("stdin") else []))]

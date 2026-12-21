@@ -655,6 +655,12 @@ theorem homeAv_of_body {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Act
     (hin : FrameIn E a) {v : Mx.VReg} (hv : v ∈ a.fn.vregs) : HomeAv (fctx E a) (SpanAvoid E.X.volRanges) s.data v :=
   homeAv_at hP hbody.2.2.2.frameOK hin hbody.2.1 hv
 
+/-- Every access of `n` bytes from `lo`, all in the stack, avoids the
+volatile ranges. -/
+theorem natAv_stack {E : ECtx} (hP : Placed E) {lo n : Nat} (hlo : E.I.base.stackLo ≤ lo)
+    (hhi : lo + n ≤ E.I.base.top) : NatAv (SpanAvoid E.X.volRanges) lo n :=
+  fun _ h1 h2 => hP.spanAvoid_stack (by omega) (by omega)
+
 /-- **A straight-line instruction writing one register, at a body
 position**: if the source's step sets `dst` to `X` (memory unchanged) and
 the instruction's code, wherever it is placed, ends in `InstrPost` of `X`,

@@ -289,7 +289,7 @@ OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the v
 # other.c`), not a
 # whole refusal.
 LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded \[driver\.folded-rem\]"
-                              r"|no typedef name of _Bool\) \[driver\.bool-init\]"
+                              r"|as another integer object's\) \[driver\.bool-init\]"
                               r"|\(issue #980; refused until lean-c-frontend fixes it\) "
                               r"\[driver\.(?:alignof-function|alignof-assign|stmt-expr-decl)\]"
                               r"|\(issue #997; refused until lean-c-frontend fixes it\) \[driver\.stmt-expr-attr\])$")
