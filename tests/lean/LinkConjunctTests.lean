@@ -32,16 +32,31 @@ import Driver.CLinkCheck
   common bases) of the link conjunct for no units, and so link
   (`Link.linkWith`); the weak `helper` takes seven arguments, which
   `ForeignFor.arity` ignores, as it loses the combined resolution.
+* `arity_combined_premise` (issue #1076): an earlier foreign common `f`
+  loses to a foreign function `f`, whose metadata `ForeignFor` reads
+  (`ForeignFor.arity`, `ForeignFor.hasArity`): arity seven is refused,
+  arity zero fits; with no metadata, an unreferenced `f` fits and one a
+  unit calls is refused.
+* `loser_labels_premise` (issue #1076): `ForeignFor.defLabels` reads the
+  regular rows before erasure: a losing weak `x` with no label of its own
+  is refused beside a labelled strong winner, and fits with its label.
 * `two_units` (PR #234's fourth review): two compiled units, the first
   calling `h`, which the second defines, and storing to `w`, which
-  foreign code defines in `.data`. The units link as C units
-  (`Driver.CLinkCheck.wfCore`, sound by `wfCore_sound`), and
+  foreign code defines in `.data`. The units under the common rule link
+  as C units (`Driver.CLinkCheck.wfCore` of `srcJ`, sound by
+  `wfCore_sound`), and
   `ForeignFor` and `Placed` are decided
   of the compiled objects (by decision procedures proved equivalent to
   them below, so they track the statement), and the objects link. The
   objects' symbol tables are exactly the units' external definitions,
   strong and of their kinds: an unreferenced `int counter;` is one, and
-  a used `static int s` is not.
+  a used `static int s` is not. With `w` in `.rodata` the writable
+  condition alone fails.
+* `foreign_common_unit` (issue #1076): a compiled unit reads `c`, of
+  which foreign code has only a common request. With `c`'s common base,
+  both premises hold, the objects link, `c` resolves to the common
+  storage at its base, and the link realises it as one foreign `.bss`
+  piece labelled `c`.
 -/
 
 namespace VerifiedCC.Tests.LinkConjunct
@@ -475,6 +490,70 @@ theorem pair_links : ∃ L, Link.linkWith [] (placedComps [] [] ++ pair) "__vcc_
     by simp [none_defined], by simp, by simp, by simp, by simp, by simp, by simp, by simp,
     fun n => by simp [none_funs], rfl, by simp, fun i c h => by simp at h⟩ pair_fit⟩
 
+/-! ### A foreign common losing to a foreign function (issue #1076) -/
+
+/-- The environment's return label, in foreign `.text`. -/
+def envC : Link.Component :=
+  { relro := [], foreign := true, pieces := [Link.opaquePiece .text 0x3000 16 [("__vcc_env_ret", 0)]],
+    defs := [{ name := "__vcc_env_ret" }] }
+
+/-- A foreign common request of `f`, 8 bytes aligned to 8, before a
+foreign function `f` with arity metadata `ar`. -/
+def commonThenFn (ar : Option Nat) : List Link.Component :=
+  [{ relro := [], foreign := true, pieces := [], defs := [{ name := "f", func := false, size := 8, form := .common 8 }] },
+   { relro := [], foreign := true, pieces := [Link.opaquePiece .text 0x2000 4 [("f", 0)]],
+     defs := [{ name := "f", size := 4, arity := ar }] },
+   envC]
+
+/- The function wins the combined resolution: it is `foreignWinner`. -/
+#guard ((foreignWinner [] (commonThenFn (some 7)) "f").map fun y => (y.1.comp, y.2.func, y.2.arity)) ==
+  some (1, true, some 7)
+
+/- `ForeignFor.arity` reads the winner: arity seven is refused, zero fits. -/
+#guard decide (ForeignFor [] (commonThenFn (some 7)) [] "__vcc_env_ret") == false
+#guard decide (ForeignFor [] (commonThenFn (some 0)) [] "__vcc_env_ret") == true
+/- With no metadata, an `f` no unit references fits (`hasArity` asks
+only of the units' foreign symbols). -/
+#guard decide (ForeignFor [] (commonThenFn none) [] "__vcc_env_ret") == true
+
+/-- A unit that calls `f`, which it does not define. -/
+def srcCallF : String := "void f(void);\nint g(void) { f(); return 0; }\n"
+
+open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
+/-- **The winner's metadata, for a referenced function**: with `f`
+called by a unit, no metadata is refused (`ForeignFor.hasArity`), and
+arity zero fits. -/
+theorem arity_combined_premise : True := by
+  run_tac do
+    let p ← match IR.Lc.LowerTests.parse srcCallF with
+      | .ok p => pure p
+      | .error e => throw (.error .missing s!"{e}")
+    let units : List (Opts × LeanCFrontend.Ast.Program) := [(opts, p)]
+    expectEq (foreignSyms units) ["f"]
+    expectEq (decide (ForeignFor units (commonThenFn none) [] "__vcc_env_ret")) false
+    expectEq (decide (ForeignFor units (commonThenFn (some 7)) [] "__vcc_env_ret")) false
+    expectEq (decide (ForeignFor units (commonThenFn (some 0)) [] "__vcc_env_ret")) true
+  trivial
+
+/-! ### A losing regular row, before erasure (issue #1076) -/
+
+/-- A strong foreign `x` in `.data`, then a weak foreign `x` with the
+pieces `ps`. -/
+def strongThenWeak (ps : List Link.Piece) : List Link.Component :=
+  [{ relro := [], foreign := true, pieces := [Link.opaquePiece .data 0x4000 4 [("x", 0)]],
+     defs := [{ name := "x", func := false, size := 4 }] },
+   { relro := [], foreign := true, pieces := ps, defs := [{ name := "x", weak := true, func := false, size := 4 }] },
+   envC]
+
+/-- **`ForeignFor.defLabels` reads the losing row**: the weak `x` with
+no label of its own is refused; with its label (erased, as it loses) it
+fits. -/
+theorem loser_labels_premise :
+    decide (ForeignFor [] (strongThenWeak []) [] "__vcc_env_ret") = false ∧
+      decide (ForeignFor [] (strongThenWeak [Link.opaquePiece .data 0x5000 4 [("x", 0)]]) [] "__vcc_env_ret") = true ∧
+      keptLabels [] (strongThenWeak [Link.opaquePiece .data 0x5000 4 [("x", 0)]]) = ["x", "__vcc_env_ret"] := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
 /-! ### Two compiled units -/
 
 /-- The declaration keyword, split (the audit refuses the token in Lean source). -/
@@ -502,8 +581,9 @@ theorem two_units : True := by
     let units : List (Opts × LeanCFrontend.Ast.Program) := [({ debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, p1), ({ debugLines := false, debugPrefixMap := [], unitTag := "u2", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, p2)]
     expectEq (definedNames units, foreignSyms units, writableNames units) (["h", "f", "counter"], ["w"], ["w"])
     expectEq (definedFuns units) ["h", "f"]
-    -- The source premise: the units link as C units (`wfCore_sound`).
-    expectEq (Driver.CLinkCheck.wfCore (srcOf LeanCFrontend.Target.x86_64_linux units)) true
+    -- The source premise, the totality conjunct's: the units under the common rule (`srcJ`) link as
+    -- C units (`wfCore_sound`).
+    expectEq (Driver.CLinkCheck.wfCore (srcJ LeanCFrontend.Target.x86_64_linux units)) true
     match units.mapM fun u => compileObj u.1 u.2 with
     | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
     | .ok objs =>
@@ -520,10 +600,53 @@ theorem two_units : True := by
       let roW : Link.Component :=
         ⟨true, [Link.opaquePiece .rodata 0x580000 4 [("w", 0)]], [{ name := "w", func := false, size := 4 }], [], [], []⟩
       expectEq (decide (ForeignFor units (roW :: env2.drop 1) [] "__vcc_env_ret")) false
+      -- The writable condition alone (`ForeignFor.writable`, as `ForeignForB` bounds it): refused for the
+      -- `.rodata` `w`, met by the `.data` one.
+      let writableOK (fs : List Link.Component) : Bool :=
+        decide (∀ x ∈ fs.zipIdx, ∀ p ∈ x.1.pieces, ∀ l ∈ p.labels, keepsLabel units fs x.2 x.1 l = true →
+          l ∈ writableNames units → p.kind = .data ∨ p.kind = .bss)
+      expectEq (writableOK (roW :: env2.drop 1), writableOK env2) (false, true)
       expectEq (decide (Placed objs bases [] env2)) true
       match Link.linkWith [] (placedComps objs bases ++ env2) "__vcc_env_ret" with
       | .error e => throw (.error .missing s!"the objects do not link: {reprStr e}")
       | .ok L => expectEq L.exported ["f", "h"]
+  trivial
+
+/-- A unit reading `c`, which it declares. -/
+def srcReadC : String := declKw ++ " int c;\nint f(void) { return c; }\n"
+
+/-- Foreign code's common request of `c`, 8 bytes aligned to 8, and the
+return label. -/
+def envC8 : List Link.Component :=
+  [{ relro := [], foreign := true, pieces := [], defs := [{ name := "c", func := false, size := 8, form := .common 8 }] },
+   envC]
+
+open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
+/-- **A compiled unit with a nonempty `commons`**: `c`'s common base
+`0x700000` meets both premises, and the objects link, `c` resolving to
+the common storage, at the base, realised as one foreign `.bss` piece
+labelled `c`. Without the base, `Placed` fails. -/
+theorem foreign_common_unit : True := by
+  run_tac do
+    let p ← match IR.Lc.LowerTests.parse srcReadC with
+      | .ok p => pure p
+      | .error e => throw (.error .missing s!"{e}")
+    let units : List (Opts × LeanCFrontend.Ast.Program) := [(opts, p)]
+    let commons : List (Label × Nat) := [("c", 0x700000)]
+    expectEq (foreignSyms units, interfaceNames units) (["c"], ["c", "f"])
+    match compileObj opts p with
+    | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
+    | .ok o =>
+      expectEq (decide (ForeignFor units envC8 commons "__vcc_env_ret")) true
+      expectEq (decide (Placed [o] (basesFor [o]) commons envC8)) true
+      expectEq (decide (Placed [o] (basesFor [o]) [] envC8)) false
+      match Link.linkWith commons (placedComps [o] (basesFor [o]) ++ envC8) "__vcc_env_ret" with
+      | .error e => throw (.error .missing s!"the object does not link: {reprStr e}")
+      | .ok L =>
+        expectEq (L.resolution "c") (some (.commonStorage 8 8))
+        expectEq (Open.addrNat L "c") (some 0x700000)
+        expectEq ((L.pieces.filter (·.labels.contains "c")).map fun q => (q.foreign, q.kind, q.base, q.hi, q.labels))
+          [(true, .bss, 0x700000, 0x700008, ["c"])]
   trivial
 
 /-- The preemption fixture (`preempted_by_unit`) meets both premises,
