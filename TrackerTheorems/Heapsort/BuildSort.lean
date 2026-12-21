@@ -189,7 +189,7 @@ theorem exec_sortPass [E.PreTrue] (hL : SiftLink L u bs bh) (hs : SiftSpec L E u
     rw [cellVal_eqB (hold₂ (b + 4) hnx)]; exact hi.cnv
   have hn₂ : ∀ M', SameBut M.next bh (zeroMem m₁ M.next 8) M' → ∀ l₁ l₂,
       pureVal ⟨L, A.bind "t" M.next⟩ M' (rdI "n" l₁ l₂) = some (m : Int) := fun M' hS l₁ l₂ =>
-    (pureVal_rdLocal_sameBut hS hA'.n (by bomega) (by bomega) _ _ _ _ _ _ _).trans
+    (pureVal_rdLocal_sameBut hS hA'.n (by bomega) (by bomega) _ _ _ _ _ _ _ _).trans
       (mpv_rdI hT hA' (.inr rfl) hA'.n hcn₂ l₁ l₂)
   -- `t = heap[0]; heap[0] = heap[n]; heap[n] = t;`
   refine exec_nullSeq (exec_swapRecs hX' hH₂ htb htv hbt hts₂ (i := 0) (c := m) (by decide) hm (by omega)
