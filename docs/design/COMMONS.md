@@ -708,6 +708,9 @@ refuses one that fails it. The resolution and
 * a shared-object (`lib`) link with `ourCommonNames units` nonempty,
   and, in every profile, such a name in the dynamic symbol table
   (section 9);
+* a direct reference of ours to a const provider of one of our common
+  names inside a RELRO range (`*x + *y` in the RELRO regression of
+  section 4), refused by the existing `dynamicProblemsWith` rule;
 * a zero-size common (section 4);
 * two commons of one name in our units with a volatile part, surviving
   the rewrites (#979).
@@ -993,208 +996,111 @@ behaviour:
 
 ## 11. Implementation PRs, and #1054 and #1055
 
-1. **Link and object model** (TRUSTED; no statement text). This PR
-   covers:
-   * `SymDef.form` and `LinkError.badCommon`;
-   * `Component.contributions`;
-   * `Linked.resolution`, `commonPieces`, the common output symbols and
-     `LinkError.commonBase`;
-   * the exact `Object.Models` correspondence;
-   * the common-aware `Link.linkWith commons`, beside `Link.link`, which
-     keeps today's meaning on today's domain (section 4,
-     *Compatibility*), so the statement texts are unchanged;
-   * the PIE transfer of common bases, tested with a nonforeign request
-     and a larger foreign request (so a split tail exists) whose
-     alignment divides the PIE's `loadAlign`: after a nonzero bias the
-     common base and the symbol value both shift, and both common pieces
-     are at the shifted ranges with their ownership, through the biased
-     `linkWith` equation; and one whose alignment exceeds it (refused);
-   * TRUST.md's `Object.Models` description;
-   * the retargeting of the `m53-obj-nocommon` mutant
-     (`scripts/mutation_check.py`), whose `noCommon` field this PR
-     replaces, to the new local-common guard.
+Each PR's detailed test list is in its tracking issue: PR 1 #1075, PR 2
+#1068, PR 3 #1076, PR 4 #1077, PR 5 #1055. Below, one line per test
+obligation.
 
-   **Trusted-change summary.** The TRUSTED changes, each with its test:
-   * `SymDef.form`, `commonValid` and `badCommon` (the per-guard
-     `badCommon` cases below);
-   * `Linked.resolution` and `expectedResolution` (each resolution
-     case; the two-maxima merge);
-   * `linkWith`'s common bases, split pieces and output symbols (each
-     `commonBase` cause; the boundary cases);
-   * the exact `Object.Models` correspondence (section 4's tests);
-   * `Link.link`'s compatibility (the full-error-list comparison);
-   * **`linkWith`'s RELRO filter** (settled item 13): a candidate is
-     dropped only when it meets another component's nonforeign piece or
-     a nonforeign common piece; `relroKept` and `Link.link` unchanged.
-     Tests: the two-GCC-object PIE regression (section 4), whose range
-     `L.relro` keeps, and the unreferenced `const` common whose range is
-     dropped;
-   * the PIE transfer (the tests above).
+1. **Link and object model** (TRUSTED; no statement text; #1075). It
+   covers `SymDef.form`, `commonValid` and `badCommon`;
+   `Component.contributions`; `Linked.resolution`, `commonPieces`, the
+   output symbols and `commonBase`; the exact `Object.Models`
+   correspondence; `Link.linkWith` beside an unchanged `Link.link`
+   (section 4, *Compatibility*), so the statement texts are unchanged;
+   the PIE transfer; TRUST.md's `Object.Models` and RELRO descriptions.
+   Existing theorems' statements are preserved; proofs that unfold
+   `Link.link` or the old `Object.Models` (`Main/LinkOk.lean` among
+   them) are adapted, and the statement-dependency goldens change.
 
-   The compiler still emits no common, so every existing theorem's
-   statement is preserved; proofs that unfold `Link.link` or use the old
-   `Object.Models` shape (`Main/LinkOk.lean` among them) are adapted. The statement-dependency goldens change here, because the
-   statements depend on `Link.link` and `SymDef`. Tests: `ObjModelsTests`
-   (section 4), and `LinkTests` for each resolution case and each branch
-   of each new error: a shadowed malformed common (validated though
-   preempted); zero and non-power-of-two alignments; each `commonBase`
-   cause (missing, duplicate, misaligned, a base for a regular winner);
-   two allocations that overlap, and one straddling `2 ^ 47`; and a
-   compatibility case: a foreign common-form definition with a matching
-   label, for which `Link.link` gives the same result as today's link of
-   the corresponding regular-form input. Also: a `commons` entry for a
-   name no component mentions (asserting `commonBase` and the name); a
-   zero-size request with valid alignment; and the high-boundary case
-   with a valid base alignment (an 8-byte allocation at `2 ^ 47 − 4`,
-   alignment 4), so it reaches `tooHigh`. A base divisible by 4 but not
-   by 64 for the `(16, 4)` and `(8, 64)` merge gives `commonBase` for
-   that name, in both input orders. The inclusive high endpoint: an
-   aligned 8-byte allocation at `2 ^ 47 − 8` links, ending at `2 ^ 47`.
-   A malformed request together with a missing base gives `badCommon`
-   (validation before resolution and base checking). `badCommon` gets one
-   otherwise valid common-form input per guard (weak; marked a function;
-   backed by a same-name label), each asserting `badCommon` and the
-   name. The merge takes the two maxima from different requests: `(16,
-   4)` and `(8, 64)` give `.commonStorage 16 64`, in both orders. The
-   arity cases: a foreign common before a strong function `f` of arity 7
-   (`arity`), and before one with no arity metadata that our code calls
-   (`hasArity`), and the same winner referenced only by address (`&f`,
-   or a data word) for `noArity`.
-2. **Image check** (TRUSTED tooling). This PR covers:
-   * its own design section (the evidence, its parsing and the checks),
-     reviewed with full Codex rounds when the PR is implemented against
-     real GNU ld output, and tracked in #1068;
-   * establishing `CommonEvidence` (section 8) over the checker's placed
-     units and `linkWith`, which PR 1 provides, and refusing whenever it
-     cannot. It does not use PR 3's `LinkedFrom`;
-   * the dynamic-binding refusals of section 9.
-   * a test pinning, against real GNU ld output, that a common beats a
-     weak definition: our `.comm x,4,4` with a foreign
-     `__attribute__((weak)) int x = 7;`, linked in both orders, gives
-     the common allocation (`x` reads 0), and the check's resolution
-     agrees. The C-SEMANTICS row (section 10) rests on this, not on the
-     gABI reading alone.
-
-   The reader and the evidence parsing can be developed beside PR 1. The
-   checker integration and its end-to-end fixtures (GCC `-fcommon`
-   objects, hand-written `.comm` units in `ImageUnits`) need PR 1 and
-   merge after it.
-3. **Statement** (Kim reviews the text). This PR covers:
-   * the new `TotalStatement` (section 3);
-   * `ForeignFor` with `providerFits`, `arity` and `hasArity` on the
-     combined winner, the widened `oneStrong` and the
-     combined-resolution label premises, and without `weakOfDefined`;
-   * `Placed` and `LinkedFrom` with `commons`;
-   * the refinement statements over `srcAt`, with one interface;
-   * `C.Linked.dropShadowedCommons`, `srcJ` and `C.Linked.overrideCommons`
-     (section 3, with their tests: the block-numbering fixture below,
-     and an AST case asserting that `x` survives in `srcAt.syms` and
-     `F.objs`);
-   * the refinement premise `(srcAt …).WF`, with no preservation lemma,
-     tested by `wfCheck` directly on the rewritten AST: another unit's
-     used hidden declaration makes it fail, and a default-visibility
-     control passes (the checked C verdict is PR 4's);
-   * a semantic block-numbering fixture over ASTs: unit A has an
-     unreferenced common `x`, then `y` and `int *p = &y;`; unit B has
-     `int x = 7;`. It asserts `srcJ`'s `syms` and `statics` order and
-     the source block named by `&y` (the lowered half is PR 4's);
-   * provider-fit tests at the premise level: kind in both directions
-     (a foreign `.comm f` for a used function, a foreign text definition
-     for a common object, otherwise valid); a provider of size 8 with
-     only 4 bytes left in its input piece, refused, against an 8-byte
-     control, for a 4-byte need; an odd-address 4-byte provider of the
-     right kind and size, refused, against an aligned control; and two
-     labels in one foreign piece at `a` and `a + 4`, accepted for two
-     4-byte needs and refused (`providersApart`) for an 8-byte need at
-     `a`;
-   * `ForeignFor`'s `commonValid`, `providersApart` and the
-     `Reserved` premise over every foreign definition's name;
-   * the connection of PR 2's `CommonEvidence` over the checker's placed
-     units to `LinkedFrom`, by the replay;
-   * the totality proof of the resolution clause for links in which the
-     units contribute no commons yet;
-   * the source-relative part of the image check (`providerFits` against
-     the need), with premise-level tests of the inherited-size case (an
-     unsized input definition fits no storage need, an explicitly sized
-     one does); its checked C arms are PR 4's;
-   * TRUST.md's totality contract and *Known weakness* text;
-   * the goldens.
-
-   It needs PRs 1 and 2. Its source-rewrite tests are over ASTs (the
-   intake still refuses commons until PR 4), among them the retained
-   entity with no direct use: the unit defines the common `x` and never
-   names it; foreign code has `int x = 7;` and `int *p = &x;`; our code
-   reads `*p`. `x` survives in `srcAt.syms` and in `F.objs`, and the read
-   gives 7 (C17 6.6p9, 6.5.3.2p4). The checked C-replay version of this
-   fixture is PR 4's.
-4. **Emission and the J.5.11 source rule.** This PR covers:
-   * `.comm` for common entries;
-   * each unit's common definition emitted as `.comm` even when another
-     unit defines the name strongly, the link preempting it, and the
-     source read as `srcJ` (closes #1038);
-   * the linked IR's rewrites and the proof that lowering commutes with
-     them (section 3, *The startup reading*);
-   * the writability metadata of a `const` common derived from its type
-     (section 2), with both strong-provider cases tested: a `const int x
-     = 7;` in another unit of ours, and in foreign code;
-   * the C-SEMANTICS row and the prose of section 10;
-   * the proofs with commons;
-   * the end-to-end tests (PR 2's design lists them), through the
-     `common` attribute, among them the mixed pair through both the
-     driver's checked link and the standalone C replay (so neither raw
-     `CLinkCheck.problem` gate refuses it), a mixed pair with an
-     intervening symbol and a static initialiser taking its address
-     (block identities), and the checked C-replay version of PR 3's
-     retained-entity fixture;
-   * the statement-dependency goldens, which change with the intake
-     lift;
-   * the lowered half of PR 3's block-numbering fixture: the startup
-     block of `&y` in the linked IR, which fails if the IR drops `x`
-     from its position;
-   * the checked C verdict for the hidden-override `wfCheck` refusal,
-     with its default-visibility control;
-   * the checked C arms of the inherited-size case: our common `int x`
-     against a foreign regular `x` with four bytes in its section and no
-     `.size`, whose output `st_size` GNU ld makes 4, refused on the
-     provider size (the verdict asserted); with an explicit `.size x,4`,
-     accepted;
-   * a mixed pair with a `nocommon` tentative definition as the strong
-     provider: its regular contribution and provider identity asserted
-     (both values zero, C17 6.9.2p2, 6.7.9p10);
-
-   It needs PRs 1, 2 and 3. Carried from #1054:
-   * the intake lift (`Slice.checkGlobal`);
-   * `Lc.Global.common`;
-   * the retirement of `common_rejected` (`IntakeTests.lean`) and of
-     the `cfr-slice-common` mutant (`scripts/mutation_check.py`), which
-     pin the refusal this PR lifts, replaced by an admitted common whose
-     object has a `.comm` of the expected size and alignment;
-   * the C-side tests. `common_strong_refused` (`SemTestsCommon.lean`)
-     asserts the raw `WF.oneDef` refusal of the mixed pair; it stays, as
-     the guard that `srcOf` and `objDefs` are unchanged. Beside it, a
-     positive test establishes `srcJ.WF` for the pair and reads the
-     strong definition's initial value, in both unit orders; the
-     two-regular-definitions refusal stays.
-
-   A const common keeps its behaviour: it is emitted as `.comm`, so
-   when common storage wins it is writable `.bss` at run time, as GCC's
-   is (a strong `const` winner supplies `.rodata`). #1054's
-   const-common `globalKind` rule placed it in writable `.bss` in the
-   input object, which `.comm` bypasses, so it is not carried.
-
-   Not carried:
-   * the weak-`.bss` emission;
-   * `SymDef.common`;
-   * `commonForeign`;
-   * the option (a) commit 7b7a23d51.
-5. **Driver** (#1055, restacked onto PR 4). Its flags are unchanged
-   (`-fcommon` and `-fno-common` as frontend options in `cppArgs`,
-   refused when forwarded), and so is its tracker change (the `common`
-   unblocker retired). Its link-image test, which expects `w O .bss` and
-   checks without a map, is rewritten for `.comm` and the checked link's
-   evidence. It takes the flag tests: the last of `-fcommon` and
-   `-fno-common` winning, and the source-eligibility cases through the
-   flags.
+   **Trusted-change summary.** The TRUSTED changes, each with its tests:
+   * `SymDef.form`, `commonValid`, `badCommon`: one otherwise valid
+     common per guard (weak; a function; a same-name label; zero size;
+     zero and non-power-of-two alignment), each asserting `badCommon` and
+     the name; a shadowed malformed common; a malformed common with a
+     missing base (validation first).
+   * `Linked.resolution` and `expectedResolution`: each resolution case;
+     the maxima from different requests, `(16, 4)` and `(8, 64)` giving
+     `.commonStorage 16 64`, in both orders.
+   * `linkWith`'s bases, split pieces and output symbols: each
+     `commonBase` cause (missing, duplicate, misaligned, a base for a
+     regular winner, for an unmentioned name, divisible by 4 but not 64
+     for the merge); overlapping allocations; `2 ^ 47 − 4` (alignment 4)
+     reaching `tooHigh`; `2 ^ 47 − 8` linking (inclusive end).
+   * The arity premises on the combined winner: a foreign common before
+     a strong `f` of arity 7; before one without metadata that we call;
+     and referenced only by address.
+   * `Object.Models`: the tests of section 4, the six neighbouring
+     fixtures repaired, and the `m53-obj-nocommon` mutant retargeted to
+     the local-common guard.
+   * `Link.link`'s compatibility: the full error list compared, two
+     labelled strong definitions among the cases.
+   * **`linkWith`'s RELRO filter** (settled items 13, 14): a candidate
+     is dropped only when it meets another component's nonforeign piece
+     or a nonforeign common piece; `relroKept` and `Link.link`
+     unchanged. Tests: the two-GCC-object PIE regression (section 4),
+     whose range `L.relro` keeps, and an unreferenced `const` common
+     under a foreign range, whose range is dropped.
+   * The PIE transfer: a nonforeign request with a larger foreign one
+     whose alignment divides `loadAlign` (bases, symbol values and both
+     common pieces shift, with ownership), and one exceeding it
+     (refused).
+2. **Image check** (TRUSTED tooling; #1068). Its own design section,
+   reviewed with full rounds against real GNU ld output; establishing
+   `CommonEvidence` (section 8) over the checker's placed units and
+   `linkWith`, refusing whenever it cannot; the refusals of section 9.
+   The reader and parsing can be developed beside PR 1; integration
+   merges after it. Test obligations:
+   * a common beats a weak definition, in both orders, against real
+     GNU ld output (the section 10 row rests on it);
+   * the output row of a regular winner preempting commons (input size,
+     else the largest request), against GNU ld 2.41 output;
+   * each evidence field and each refusal of sections 8 and 9.
+3. **Statement** (Kim reviews the text; needs PRs 1 and 2; #1076). The
+   new `TotalStatement`; `ForeignFor` (`providerFits`, `providersApart`,
+   `commonValid`, `Reserved` over every foreign name, `arity` and
+   `hasArity` on the combined winner, the widened `oneStrong`, the
+   combined-resolution label premises, no `weakOfDefined`); `Placed`
+   and `LinkedFrom` with `commons`; `srcJ`, `srcAt`, and the refinement
+   statements over `srcAt` with the premise `(srcAt …).WF`; the
+   connection of `CommonEvidence` to `LinkedFrom`; the totality proof
+   for links without our commons; the source-relative part of the image
+   check; TRUST.md's totality and *Known weakness* text; the goldens.
+   Test obligations (over ASTs and premises; the intake still refuses
+   commons):
+   * `wfCheck` on the rewritten AST: a used hidden declaration fails, a
+     default-visibility control passes;
+   * block numbering: `srcJ`'s `syms`/`statics` order and the block of
+     `&y`;
+   * retention without a direct use, under a real foreign override;
+   * provider fit: kind both ways, input extent, alignment, need-extent
+     disjointness, and the inherited-size case.
+4. **Emission and the J.5.11 source rule** (needs PRs 1, 2 and 3;
+   #1077). `.comm` for common entries, kept beside another unit's
+   strong definition (closes #1038); the linked IR's rewrites and the
+   commuting proof; `const` writability from the type; the C-SEMANTICS
+   row and the prose of section 10; the proofs with commons; the goldens
+   with the intake lift. Carried from #1054: the intake lift,
+   `Lc.Global.common`, the C-side tests (`common_strong_refused` stays
+   as the raw-entry guard). A `const` common is `.comm`, writable `.bss`
+   when common storage wins. Not carried: the weak-`.bss` emission,
+   `SymDef.common`, `commonForeign`, the #1054 `globalKind` rule, the
+   option (a) commit 7b7a23d51. Test obligations:
+   * the end-to-end tests of PR 2's design, through the `common`
+     attribute;
+   * the mixed pair through both the driver and the standalone replay,
+     and with a `nocommon` strong provider;
+   * the lowered half of block numbering;
+   * the checked C halves of PR 3's `wfCheck`, retention and
+     inherited-size cases;
+   * both `const` strong-provider cases;
+   * `common_rejected` and `cfr-slice-common` retired and replaced;
+   * the frontend's common decision against GCC 11.5 on declaration
+     orders.
+5. **Driver** (#1055, restacked onto PR 4). The flags as frontend
+   options in `cppArgs`, refused when forwarded; the `common` unblocker
+   retired. Test obligations: the flag order (the last of `-fcommon` and
+   `-fno-common` wins); source eligibility through the flags; the
+   link-image test rewritten for `.comm` and the checked link's
+   evidence.
 
 **#1054** is closed as superseded once PR 4 opens; its branch is kept
 until then. **#1055** stays a draft until PR 4 exists.
