@@ -551,6 +551,71 @@ def QualType.elem? : QualType → Option Ty
   | .mk t q _ => if sliceQuals q then CType.slice? t else none
 end
 
+/-! ### Volatile lvalues (`vol`; volatile part (c), c-2a-iii)
+
+The qualifiers of the slice with the flag `vol`: also `volatile`
+(`sliceQualsAt true`), never an alignment or a GNU `may_alias`. With them, `CType.sliceV?`,
+`QualType.sliceV?` and `QualType.elemV?` are `CType.slice?`,
+`QualType.slice?` and `QualType.elem?` with `volatile` admitted at every
+level (a volatile object, a pointer to one, an array of them), the
+floating types (`QualType.flt?`) excepted. `sliceAt? vol` and
+`elemAt? vol` take the one the flag asks: at `vol := false`, `slice?`
+and `elem?` themselves (by `rfl`), so that `Slice.check` and the
+language the compiler accepts (`Typed.check`, at `vol := false`) are
+unchanged. -/
+
+/-- The slice's qualifiers, with `volatile` too when `vol`. -/
+def sliceQualsAt (vol : Bool) (q : Quals) : Bool := (vol || !q.volatile) && q.align == 0 && !q.mayAlias
+
+example : sliceQuals = sliceQualsAt false := rfl
+
+mutual
+/-- `CType.slice?`, with `volatile` admitted (`sliceQualsAt true`). -/
+def CType.sliceV? : CType → Option Ty
+  | .int k => if intKindOk k then some (.int k) else none
+  | .pointer (.mk (.composite c) q _) => if sliceQualsAt true q then some (.ptr (.comp c)) else none
+  | .pointer (.mk .void q _) => if sliceQualsAt true q then some (.ptr .void) else none
+  -- A pointer to a function (fn-ptr F3a), as `CType.slice?` has it: a
+  -- function type has no `volatile` (C17 6.7.3p9), and its signature is
+  -- the strict one.
+  | t@(.pointer (.mk (.function _) _ _)) => CType.slice? t
+  | .pointer q => (QualType.elemV? q).map .ptr
+  | _ => none
+
+/-- `QualType.slice?`, with `volatile` admitted (`sliceQualsAt true`). -/
+def QualType.sliceV? : QualType → Option Ty
+  | .mk t q _ => if sliceQualsAt true q then CType.sliceV? t else none
+
+/-- `QualType.elem?`, with `volatile` admitted (`sliceQualsAt true`),
+except on `float` and `double` (`QualType.flt?`'s qualifiers, #1004). -/
+def QualType.elemV? : QualType → Option Ty
+  | .mk (.array e (.fixed n)) q _ =>
+    if sliceQualsAt true q && n > 0 then (QualType.elemV? e).map (.arr · n) else none
+  | .mk (.float .float) q _ => if sliceQuals q then some (.flt .float) else none
+  | .mk (.float .double) q _ => if sliceQuals q then some (.flt .double) else none
+  | .mk t q _ => if sliceQualsAt true q then CType.sliceV? t else none
+end
+
+/-- The slice type of a qualified type at the flag `vol`: `slice?`, or
+with `volatile` admitted, `sliceV?`. -/
+abbrev QualType.sliceAt? (vol : Bool) (q : QualType) : Option Ty :=
+  match vol with
+  | false => QualType.slice? q
+  | true => QualType.sliceV? q
+
+/-- The element type of `QualType.elem?` at the flag `vol`. -/
+abbrev QualType.elemAt? (vol : Bool) (q : QualType) : Option Ty :=
+  match vol with
+  | false => QualType.elem? q
+  | true => QualType.elemV? q
+
+example : QualType.slice? = QualType.sliceAt? false := rfl
+example : QualType.elem? = QualType.elemAt? false := rfl
+
+@[simp] theorem QualType.sliceAt?_false (q : QualType) : QualType.sliceAt? false q = QualType.slice? q := rfl
+@[simp] theorem QualType.sliceAt?_true (q : QualType) : QualType.sliceAt? true q = QualType.sliceV? q := rfl
+@[simp] theorem QualType.elemAt?_false (q : QualType) : QualType.elemAt? false q = QualType.elem? q := rfl
+
 /-! ### Variably modified types (pre-7b-4b)
 
 The views of the variably modified types (C17 6.7.6p3) that the VLA lift
@@ -1122,8 +1187,9 @@ def isIntTy (q : QualType) : Bool :=
   | some (.int _) => true
   | _ => false
 
-/-- Not `_Bool`. -/
-def notBoolTy (q : QualType) : Bool := QualType.slice? q != some (.int .bool)
+/-- Not `_Bool`, volatile or not (`sliceV?`): a refusal of `_Bool` reads a
+`volatile _Bool` as `_Bool` too. -/
+def notBoolTy (q : QualType) : Bool := QualType.sliceV? q != some (.int .bool)
 
 /-- The conversions of a compound assignment `E1 op= E2` on an integer
 (computed in a promoted integer type): an allowlist of conversion tags,
