@@ -2672,6 +2672,8 @@ try:
           " they cannot close or open, and read back as given",
           "-/" not in ebody_ and "/-" not in ebody_
           and not any(c_ in etext_ for c_ in "\r\u2028\u2029") and len(ecmd_.splitlines()) == 1
+          and gen.encoded(ecmd_) and gen.encoded(esrc_)
+          and not gen.encoded('lean-cc -DTEXT="a\\b" x.c') and not gen.encoded("a-/b")
           and tam_.listed_headers(etext_) == [("1" * 64, "/usr/include/x-/y.h")]
           and gen.uncomment(esrc_) == "scripts/a-/b.c"
           and [x_ for x_ in shlex.split(gen.uncomment(ecmd_)) if x_.startswith("-D")] == erow_["defs"])

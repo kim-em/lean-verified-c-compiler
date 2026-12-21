@@ -1927,6 +1927,17 @@ def uncomment(text):
                   lambda m: chr(int(m.group(1)[1:], 16)) if len(m.group(1)) == 5 else m.group(1), text)
 
 
+# Metadata as theorem-ast.py writes it: every backslash starts one of its
+# escapes, and no comment delimiter is left bare.
+ENCODED = re.compile(r"(?:[^\\]|\\[\\/-]|\\u(?:000a|000d|000b|000c|001c|001d|001e|0085|2028|2029))*")
+
+
+def encoded(text):
+    """Whether `text` is metadata in theorem-ast.py's escaping (an older
+    generator's, with a bare backslash, say, would be misread)."""
+    return bool(ENCODED.fullmatch(text)) and "-/" not in text and "/-" not in text
+
+
 def load_theorems(path=THEOREMS, root=REPO):
     """{program: {"file", "ast", "statements": [(name, first, last)],
     "summary", "fact", "proofs", "rev", "bench"}} of theorems.toml (docs/TRACKER.md,
@@ -1973,10 +1984,14 @@ def load_theorems(path=THEOREMS, root=REPO):
         # path all of the rest of the line), normalized as collect.py's
         # display_path normalizes a repository source.
         srcm = re.search(r"^Source: ([0-9a-f]{64})  (.+)$", ast_text, re.M) if ast_text is not None else None
+        cmdm = re.search(r"^    (lean-cc .*)$", ast_text, re.M) if ast_text is not None else None
+        legacy = [m.group(i) for m, i in ((srcm, 2), (cmdm, 1)) if m and not encoded(m.group(i))]
+        if legacy:
+            raise DataError(f"{ast}: its metadata ({legacy[0]!r}) is not in theorem-ast.py's escaping (an older"
+                            " generator's?); regenerate it with scripts/tracker/theorem-ast.py")
         src = os.path.normpath(uncomment(srcm.group(2))) if srcm else None
         src_sha = srcm.group(1) if srcm else None
         # The defines of the command it records (`    lean-cc ARGS`).
-        cmdm = re.search(r"^    (lean-cc .*)$", ast_text, re.M) if ast_text is not None else None
         try:
             defs = [x for x in shlex.split(uncomment(cmdm.group(1))) if x.startswith(("-D", "-U"))] if cmdm else None
         except ValueError:
