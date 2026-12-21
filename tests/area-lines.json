@@ -325,7 +325,9 @@
    "print(\"FAIL s3: check 7 of caller.c: v's call's %al is not from 1 to 8 (psABI 3.5.7)\")",
    "v.add_argument(\"--cc\", help=\"compiler of caller.c (default $CC_UNDER_TEST, else lean-cc)\")",
    "s3.add_argument(\"--cc\", help=\"compiler of caller.c (default $CC_UNDER_TEST, else lean-cc)\")",
-   "n.add_argument(\"--cc\", help=\"compiler of narrow.c (default $CC_UNDER_TEST, else lean-cc)\")"
+   "n.add_argument(\"--cc\", help=\"compiler of narrow.c (default $CC_UNDER_TEST, else lean-cc)\")",
+   "r.add_argument(\"--cc\", help=\"compiler under test (default $CC_UNDER_TEST, else lean-cc)\")",
+   "r.add_argument(\"--slice-check\", help=\"slice checker command (default $SLICE_CHECK, else lean-cc)\")"
   ],
   "script:tests/abi/gen_abi.py": [
    "import gen_abi  # noqa: E402"
@@ -382,7 +384,8 @@
    "gcc -O0 -fno-pie -c \"$nd/narrow.c\" -o \"$no/san-narrow.o\" \\\n&& clang -O0 -fno-pie -no-pie -w -fsanitize=shift,undefined -fno-sanitize-recover=all \"$nd/probe.c\" \"$no/san-narrow.o\" \\\n\"$nd/dirty.S\" \"$nd/ext.S\" \"$root/tests/abi/abi_asm.S\" -o \"$no/san\" 2> \"$no/san.err\" \\\n&& \"$no/san\" > \"$no/san.out\" 2>&1 && grep -q \"^narrow abi ok$\" \"$no/san.out\" \\\n&& pass \"narrow integers: the probe runs clean under the shift and undefined-behaviour sanitizers\" \\\n|| fail \"narrow integers: sanitized probe: $(head -3 \"$no/san.err\" \"$no/san.out\")\"",
    "# Varargs calls (issue #687, ABI-MATCH.md 9): caller.c, compiled by the",
    "# trailing arguments with va_arg (tests/abi/varargs, `abi.py varargs`).",
-   "# `abi.py s3`): caller.c, compiled by the compiler under test, calls the"
+   "# `abi.py s3`): caller.c, compiled by the compiler under test, calls the",
+   "#   - the compiler under test ($CC_UNDER_TEST, else lean-cc) passes the"
   ],
   "script:tests/abi/abi.py": [
    "abi() { py \"$here/abi.py\" \"$@\"; }"
@@ -405,9 +408,12 @@
    "fcc=\"python3 -I $root/tests/difftest/fault_cc.py\""
   ],
   "target:lean-cc": [
-   "cut=${CC_UNDER_TEST:-$root/.lake/build/bin/lean-cc}",
-   "' \"${SLICE_CHECK:-$root/.lake/build/bin/lean-cc}\" > \"$out/rejcc/slice\"",
    "lc=\"$root/.lake/build/bin/lean-cc\""
+  ],
+  "all": [
+   "if [ \"$lrc\" -eq 0 ] || [ \"$lrc\" -eq 4 ] || [ -n \"${SLICE_CHECK:-}\" ]; then SL=\"--slice on\"; real_slice=1",
+   "cut=${CC_UNDER_TEST:-$root/.lake/build/bin/lean-cc}",
+   "' \"${SLICE_CHECK:-$root/.lake/build/bin/lean-cc}\" > \"$out/rejcc/slice\""
   ]
  },
  "tests/bench-smoke.sh": {
@@ -736,8 +742,10 @@
   ],
   "target:lean-cc": [
    "cc=\"$root/.lake/build/bin/lean-cc\"",
-   "bench/run.sh --cc .lake/build/bin/lean-cc -O1 --compile-time-only --compile-reps 2 --cpu -1 \\\n--compile-input=tests/fixtures/two-unit/a.c --out \"$rel/perpass.json\" > \"$t/perpass.log\" 2>&1",
    "if ! (cd \"$rc_/tests\" && \"$root/.lake/build/bin/lean-cc\" -c rej.c -o \"$rc_/rej.o\") 2> \"$rc_/rej.err\" \\\n&& grep -q '^rej.c:.*\\[bounds\\.params\\]$' \"$rc_/rej.err\"; then rejok=0; fi"
+  ],
+  "target:lean-cc script:bench/run.sh": [
+   "bench/run.sh --cc .lake/build/bin/lean-cc -O1 --compile-time-only --compile-reps 2 --cpu -1 \\\n--compile-input=tests/fixtures/two-unit/a.c --out \"$rel/perpass.json\" > \"$t/perpass.log\" 2>&1"
   ]
  },
  "tests/build-systems/lean-cc-wrap.sh": {
@@ -1083,7 +1091,9 @@
    "print(f\"difftest: corpus: excluded by tests/MANIFEST: {os.path.relpath(p, harness.REPO)}: {why[:200]}\")",
    "summary = {\"harness\": \"difftest-corpus\", \"corpora\": by_corpus, \"not_in_slice\": not_in,\n\"counts\": counts, \"failures\": nfail,\n\"three_way\": three, \"interp_coverage\": interp_coverage(cfg, counts, three),\n\"slice_check\": \"frontend\" if sl else \"lexical\", \"config\": cfg.to_json(),\n\"seconds\": round(time.time() - t0, 1), \"init_guard\": guard,\n\"excluded\": {os.path.relpath(p, harness.REPO): w for p, w in excluded.items()},\n# Every selected file with its origin and its exit statuses\n# (`redact`'s), as tests/MANIFEST requires.\n\"selected\": [{**{k: r.get(k) for k in (\"corpus\", \"path\", \"sha256\", \"origin\", \"class\")},\n\"statuses\": r[\"statuses\"]}\nfor _, r, _ in selected]}",
    "print(f\"difftest: corpus: {per}; {len(selected)} tested, {nfail} failing \"\nf\"({counts.get('agree', 0)} agree, {counts.get('compile-only', 0)} compile-only, \"\nf\"{counts.get('reference-rejects', 0)} rejected by the reference compiler, \"\nf\"{counts.get('uninit-dependent', 0)} reading uninitialised storage, {len(excluded)} excluded by tests/MANIFEST; \"\nf\"interpreter: {summary['interp_coverage']}) in {summary['seconds']}s\")",
-   "k.add_argument(\"--c-testsuite\", action=\"store_true\", help=\"c-testsuite single-exec (bench/fetch.sh c-testsuite)\")"
+   "k.add_argument(\"--c-testsuite\", action=\"store_true\", help=\"c-testsuite single-exec (bench/fetch.sh c-testsuite)\")",
+   "r.add_argument(\"--cc\", help=\"compiler under test (default $CC_UNDER_TEST, else lean-cc)\")",
+   "r.add_argument(\"--slice-check\", help=\"slice checker command (default $SLICE_CHECK, else lean-cc)\")"
   ],
   "script:bench/fetch.sh": [
    "st, out, err = harness.run([os.path.join(harness.REPO, \"bench\", \"fetch.sh\"), \"--verify-only\", \"--kind=tool\",\n\"c-testsuite\"], timeout=600, env=env)"
@@ -1099,6 +1109,10 @@
   ],
   "script:tests/difftest/reduce.py": [
    "import reduce as reducer  # noqa: E402"
+  ],
+  "all": [
+   "if a.slice == \"on\" or st == \"broken\" and (a.slice_check or os.environ.get(\"SLICE_CHECK\")):",
+   "r.add_argument(\"--interp\", default=os.environ.get(\"INTERP_UNDER_TEST\"),\nhelp=\"interpreter hook command (default $INTERP_UNDER_TEST)\")"
   ]
  },
  "tests/difftest/fake_interp.py": {
@@ -1189,10 +1203,16 @@
    "# by their fixed start or end (Driver/Frontend.lean; harness_test.py",
    "FAILURE_ENDS = (\"; this is a bug in lean-c-frontend\", \"; this is a bug in lean-cc's intake\",\n\" (a bug in lean-cc: this error branch is unreachable for units in the slice, \"\n\"docs/COMPLETENESS.md)\")",
    "# The messages, verbatim (harness_test.py checks that Driver/Frontend.lean",
-   "# Driver/Frontend.lean, `threadsRefusal`): a subset refusal."
+   "# Driver/Frontend.lean, `threadsRefusal`): a subset refusal.",
+   "\"\"\"The compiler under test: --cc, else $CC_UNDER_TEST, else lean-cc.\nA string is split as a shell command line, so it may carry flags.\"\"\"",
+   "\"\"\"The slice checker: --slice-check, else $SLICE_CHECK, else lean-cc.\"\"\""
   ],
   "target:lean-cc": [
    "LEAN_CC = os.path.join(REPO, \".lake\", \"build\", \"bin\", \"lean-cc\")"
+  ],
+  "all": [
+   "spec = arg or os.environ.get(\"CC_UNDER_TEST\") or LEAN_CC",
+   "spec = arg or os.environ.get(\"SLICE_CHECK\") or LEAN_CC"
   ]
  },
  "tests/difftest/harness_test.py": {
@@ -1307,7 +1327,11 @@
    "sed 's/^\\(file: \\)d40d691b/\\1e40d691b/' \"$root/tests/MANIFEST\" > \"$out/MANIFEST-fe-bad\"",
    "fail \"corpus --frontend accepts a file whose checksum differs from tests/MANIFEST\"",
    "elif grep -q \"tests/MANIFEST records\" \"$out/fe-bad.log\"; then pass \"corpus --frontend verifies the pin and the recorded checksums\"",
-   "if dtc run --seeds \"$SEEDS\" --features +strinit,+loops,+switch --cc \"$cut\" --out \"$d\" --reduce --reduce-max 1 $SL > \"$d.log\" 2>&1 \\\n&& agr=$(py -c 'import json, sys"
+   "if dtc run --seeds \"$SEEDS\" --features +strinit,+loops,+switch --cc \"$cut\" --out \"$d\" --reduce --reduce-max 1 $SL > \"$d.log\" 2>&1 \\\n&& agr=$(py -c 'import json, sys",
+   "#   - the compiler under test ($CC_UNDER_TEST, else lean-cc) passes the",
+   "# interpreter), so a configured $INTERP_UNDER_TEST is kept out of them; it",
+   "else fail \"a configured \\$INTERP_UNDER_TEST leaks into the self-tests\"; fi",
+   "pass \"a configured \\$INTERP_UNDER_TEST stays out of the two-way self-tests\""
   ],
   "script:bench/fetch.sh": [
    "elif BENCH_CACHE=\"$1\" \"$root/bench/fetch.sh\" --verify-only c-testsuite > /dev/null 2>&1; then echo ok"
@@ -1334,7 +1358,8 @@
   ],
   "script:tests/difftest/difftest.py": [
    "dt() { env -u INTERP_UNDER_TEST python3 -I \"$here/difftest.py\" \"$@\"; }",
-   "dtc() { py \"$here/difftest.py\" \"$@\"; }"
+   "dtc() { py \"$here/difftest.py\" \"$@\"; }",
+   "if INTERP_UNDER_TEST=\"$icc --mode=wrong-unique\" dt run --seeds 0:3 --size small --cc gcc --out \"$d\" --sanitize off > \"$d.log\" 2>&1 \\\n&& summary \"$d\" \"d['interp_coverage'] == 'pending'\"; then"
   ],
   "script:tests/difftest/fake_interp.py": [
    "icc=\"python3 -I $here/fake_interp.py\""
@@ -1368,8 +1393,11 @@
    "py \"$here/harness_test.py\" > \"$out/unit.log\" 2>&1; urc=$?"
   ],
   "target:lean-cc": [
-   "cut=${CC_UNDER_TEST:-$root/.lake/build/bin/lean-cc}",
    "lean_probe=$(dt probe --cc \"$root/.lake/build/bin/lean-cc\" 2>&1); lrc=$?"
+  ],
+  "all": [
+   "if [ \"$lrc\" -eq 0 ] || [ \"$lrc\" -eq 4 ] || [ -n \"${SLICE_CHECK:-}\" ]; then SL=\"--slice on\"; real_slice=1",
+   "cut=${CC_UNDER_TEST:-$root/.lake/build/bin/lean-cc}"
   ]
  },
  "tests/difftest/reduce.py": {
@@ -1921,7 +1949,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "63e601013a2a8eced31594c3b25a055da26f449f52957e21f0e91c27b83dd22d",
+  "digest": "89140fc8cefb1893e85ef3ef90feb1dac734a23861923cb24cd2375a4b5ec8d6",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",

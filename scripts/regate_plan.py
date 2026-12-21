@@ -669,6 +669,7 @@ class Graph:
         self.reviewed = {}  # auto_roots': per revision, tests/area-lines.json, the inventory, run.sh's area blocks
         self.imports = {}  # blob to imports_of
         self.lake = []
+        self.mods_at = []  # per revision, the modules it has
         self.wide = False  # a link Lean or Lake may follow: every module counts
         for r in revs:
             s = repo.show(r, "lakefile.toml")
@@ -686,6 +687,7 @@ class Graph:
             if lf is None and s is not None and any(k in s for k in PREREQ_KEYS):
                 self.wide = True
             ent = [(p, o) for p, (mode, o) in tree.items() if p.endswith(".lean")]
+            self.mods_at.append({m for p, _ in ent for m in modules_of(p, dirs)})
             texts = repo.blobs([o for _, o in ent])
             for (p, o), t in zip(ent, texts):
                 if o not in self.imports:
@@ -738,10 +740,14 @@ LINES = "tests/area-lines.json"
 # LAKE_BIN, lean_prefix count; a hyphen does not: lean-cc is the
 # compiler, whose root every closure_auto area takes), a .lean, .olean or
 # .ilean name, import, LEAN_PATH, and a script name built by an expansion
-# or a glob ("$t.sh", bench/*-helper.py).
+# or a glob ("$t.sh", bench/*-helper.py), and the harnesses' documented
+# overrides that name a program to run (CC_UNDER_TEST, SLICE_CHECK,
+# INTERP_UNDER_TEST, docs/TESTING.md): a line reading one says `all`, as
+# its meaning is the caller's environment.
 TRIGGER = re.compile(r"(?<![A-Za-z0-9-])(?:lake|LAKE|lean|lakefile)(?![A-Za-z0-9-])|\.[io]?lean\b|\bimport\b|LEAN_PATH"
+                     r"|\b(?:CC_UNDER_TEST|SLICE_CHECK|INTERP_UNDER_TEST)\b"
                      r"|(?:[*?\]}]|\$\{?\w+\}?)[\w.-]*\.(?:sh|py)\b")
-EDGE = re.compile(r"(none|all|default)|(target|module|lean|script):(\S+)\Z")
+EDGE = re.compile(r"(none|all|default)|(target|module|lean|script):(\S+)")
 AREA_IF = re.compile(r"^[ \t]*if (area [a-z-]+(?: \|\| area [a-z-]+)*); then[ \t]*(?:#[^\n]*)?$", re.M)
 
 
@@ -755,8 +761,13 @@ def load_lines(s, label):
     script:P (a tracked file it runs, sources or reads as code: followed).
     A line is its text with each physical line stripped of the blanks
     around it (units)."""
+    def pairs(kv):
+        keys = [k for k, _ in kv]
+        if len(set(keys)) != len(keys):
+            raise ValueError("a key given twice: " + ", ".join(sorted({k for k in keys if keys.count(k) > 1})))
+        return dict(kv)
     try:
-        d = json.loads(s)
+        d = json.loads(s, object_pairs_hook=pairs)
     except ValueError as e:
         raise PlanError(f"{label}: {e}")
     out, digests = {}, {}
@@ -773,7 +784,8 @@ def load_lines(s, label):
                 digests[p] = lines
                 continue
             es = edges.split()
-            if not es or not all(EDGE.match(e) for e in es) or not isinstance(lines, list) \
+            if not es or not all(EDGE.fullmatch(e) for e in es) or len(set(es)) != len(es) \
+                    or (len(es) > 1 and ({"none", "all"} & set(es))) or not isinstance(lines, list) \
                     or not all(isinstance(x, str) for x in lines):
                 raise PlanError(f"{label}: {p}: bad entry {edges!r}")
             for x in lines:
@@ -863,16 +875,21 @@ def inventory(repo, r):
 def area_bodies(t, check_body=None):
     """[(areas, first line, last line)] of each `if area A [|| area B]; then`
     block of tests/run.sh's text T (1-based, the if and fi lines
-    included). Its end is the first line starting `fi` after which the
-    body alone is a complete command list for bash (bash -n): where bash
-    closes that if, whatever the indentation. A block with no such line is
-    not found (its lines then count for every area)."""
+    included). The text before the if line must be a complete command
+    list for bash (so the if starts a command: not a here-document's or a
+    string's text). Its end is the first line starting `fi` after which
+    the body alone is a complete command list (bash -n, with no warning):
+    where bash closes that if, whatever the indentation. A block that
+    fails either test is not found (its lines then count for every
+    area)."""
     check_body = check_body or bash_complete
     lines = t.split("\n")
     out = []
     for m in AREA_IF.finditer(t):
         a = t.count("\n", 0, m.start())
         names = set(re.findall(r"area ([a-z-]+)", m.group(1)))
+        if not check_body("\n".join(lines[:a])):
+            continue  # the if is not where a command starts (a here-document's text, say): not a block
         for b in range(a + 1, len(lines)):
             if re.match(r"[ \t]*fi(?:[ \t]*(?:#.*)?)?\Z", lines[b]) and check_body("\n".join(lines[a + 1:b])):
                 out.append((names, a + 1, b + 1))
@@ -881,10 +898,11 @@ def area_bodies(t, check_body=None):
 
 
 def bash_complete(body):
-    """Whether BODY is a complete command list for bash (bash -n)."""
-    r = subprocess.run(["bash", "-n"], input=("{\n" + body + "\n}\n").encode(), stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL)
-    return r.returncode == 0
+    """Whether BODY is a complete command list for bash: bash -n accepts it
+    with no diagnostic (an unterminated here-document is only a warning)."""
+    r = subprocess.run(["bash", "-n"], input=("{\n:\n" + body + "\n}\n").encode(), stdout=subprocess.DEVNULL,
+                       stderr=subprocess.PIPE)
+    return r.returncode == 0 and not r.stderr
 
 
 def runsh_for(t, area, bodies):
@@ -912,7 +930,7 @@ def auto_roots(repo, graph, area, trace=None):
     roots, named = set(), set()
     mods = set(graph.files)
     unlisted = [] if trace is None else trace.setdefault("unlisted", [])
-    for r, lf in zip(graph.revs, graph.lake):
+    for r, lf, here in zip(graph.revs, graph.lake, graph.mods_at):
         tree = repo.tree(r)
         targets = target_roots(lf)
         globbed = {target_name(t.get("name")) for t in targets_of(lf, "lean_lib") if "globs" in t}
@@ -920,7 +938,7 @@ def auto_roots(repo, graph, area, trace=None):
         if isinstance(defaults, list) and all(isinstance(d, str) for d in defaults):
             bare = set()
             for d in map(target_name, defaults):
-                if d in globbed or (d not in targets and d not in mods):
+                if d in globbed or (d not in targets and d not in here):
                     bare = set(mods)
                     break
                 bare.update(targets.get(d, [d]))
@@ -965,7 +983,7 @@ def auto_roots(repo, graph, area, trace=None):
                     roots |= mods
                     continue
                 for e in es:
-                    m = EDGE.match(e)
+                    m = EDGE.fullmatch(e)
                     kind, x = m.group(2), m.group(3)
                     if m.group(1) == "all":
                         roots |= mods
@@ -976,7 +994,7 @@ def auto_roots(repo, graph, area, trace=None):
                         roots |= mods if x in globbed or x not in targets else set(targets[x])
                     elif kind == "module":
                         x = target_name(x)
-                        roots |= {x} if x in mods else mods
+                        roots |= {x} if x in here else mods
                     elif kind == "lean":
                         if x in tree:
                             named.add(x)
@@ -1303,14 +1321,30 @@ def reviewed_problems(repo, r):
         for x, es in ls.items():
             if x not in have:
                 stale.append(f"{p}: {x!r}")
-            m = re.match(r"(?:from\s+(\.?[\w.]+)\s+import|import\s+([\w., ]+?)(?:\s+as\s+\w+)?\s*(?:#.*)?$)", x)
-            if es == ["none"] and is_python(p, t or "") and m:
+            if es == ["none"] and is_python(p, t or ""):
                 d = posixpath.dirname(p)
-                for mod in re.split(r"\s*,\s*", m.group(1) or m.group(2)):
-                    top = mod.strip().lstrip(".").split(" ")[0].split(".")[0]
-                    if top and (posixpath.join(d, top + ".py") in tree or posixpath.join(d, top, "__init__.py") in tree):
+                for top in py_imports(x):
+                    if posixpath.join(d, top + ".py") in tree or posixpath.join(d, top, "__init__.py") in tree:
                         unnamed.append(f"{p}: {x!r} ({posixpath.join(d, top)})")
     return stale, unnamed
+
+
+def py_imports(x):
+    """The first components of the modules a Python import statement X
+    imports, relative ones (`from . import a`, `from .b import c`) by the
+    name they take beside the file; [] if X is not an import statement."""
+    import ast
+    try:
+        nodes = ast.parse(x).body
+    except (SyntaxError, ValueError):
+        return []
+    out = []
+    for n in nodes:
+        if isinstance(n, ast.Import):
+            out += [a.name.split(".")[0] for a in n.names]
+        elif isinstance(n, ast.ImportFrom):
+            out += [n.module.split(".")[0]] if n.module else [a.name for a in n.names]
+    return out
 
 
 def check_reviewed(repo, r, check, label):
@@ -1322,13 +1356,16 @@ def check_reviewed(repo, r, check, label):
           + (": " + "; ".join(unnamed[:8]) if unnamed else ""), not unnamed)
     man = load_manifest(repo.show(r, MANIFEST) or "", MANIFEST)
     gr = Graph(repo, [r])
-    counts = []
+    counts, narrow = [], []
     for a in sorted(a for a, e in man["area"].items() if e.get("closure_auto")):
         tr = {}
-        auto_roots(repo, gr, a, tr)
-        counts.append(f"{a} {len(tr.get('unlisted', []))}")
-    check(f"{LINES} ({label}): unlisted trigger lines per closure_auto area, each widening it to every module: "
-          + ", ".join(counts), True)
+        roots, _ = auto_roots(repo, gr, a, tr)
+        n = len(tr.get("unlisted", []))
+        counts.append(f"{a} {n}")
+        if n and not roots >= set(gr.files):
+            narrow.append(a)
+    check(f"{LINES} ({label}): unlisted trigger lines (or files whose digest differs) per closure_auto area, and each "
+          "area with one takes every module: " + ", ".join(counts) + (f"; not widened: {narrow}" if narrow else ""), not narrow)
 
 def selftest():
     results, fails = [], []
@@ -1808,6 +1845,27 @@ def selftest_repo(scratch, check):
     check("reviewed lines: a Python import listed with no edge that names a module beside its file is reported (F11)",
           reviewed_problems(repo, m_sibn)[1] == ["tests/tool.py: 'import sib' (tests/sib)"]
           and reviewed_problems(repo, m_sib) == ([], []))
+    rel = {"tests/tool.sh": 'python3 "$root/tests/pkg/tool.py"\n', "tests/pkg/tool.py": "from . import sib\nfrom .sib import go\n",
+           "tests/pkg/sib.py": 'import subprocess\nsubprocess.run(["lake", "build", "Xtra"])\n'}
+    m_rel = auto("m-rel", rel, {"tests/tool.sh": {"script:tests/pkg/tool.py": ['python3 "$root/tests/pkg/tool.py"']},
+                                "tests/pkg/tool.py": {"none": ["from . import sib", "from .sib import go"]}})
+    check("reviewed lines: a relative Python import of a sibling listed with no edge is reported (round 10 F09)",
+          reviewed_problems(repo, m_rel)[1] == ["tests/pkg/tool.py: 'from . import sib' (tests/pkg/sib)",
+                                                "tests/pkg/tool.py: 'from .sib import go' (tests/pkg/sib)"])
+    m_nm = branch("m-nm", {"Tool/New.lean": "def n := 1\n"})
+    h_nm = auto("h-nm", *tool("lake build +Tool.New\n", "module:Tool.New"))
+    g2 = Graph(repo, [h_nm, m_nm])
+    check("plan: closure_auto: a module edge naming a module only another revision has widens (round 10 F03)",
+          auto_roots(repo, g2, "driver")[0] >= set(g2.files))
+    hd_rs = PLANT_RUNSH.replace("shared=1", "cat <<EOF\nif area lint; then\n$(lake build Xtra)\nfi\nEOF")
+    m_hd = auto("m-hd", {RUNSH: hd_rs}, {RUNSH: {"script:tests/tool.sh": [RUN_LINE]}})
+    check("area blocks: `if area` inside a here-document is not a block, so its text is not blanked (round 10 F04)",
+          not any(n == {"lint"} and a < 12 for n, a, _ in area_bodies(hd_rs)) and at(m_hd, "driver")[3] == ["$(lake build Xtra)"])
+    ov = {"tests/tool.py": 'spec = os.environ.get("CC_UNDER_TEST")\n', "tests/tool.sh": 'python3 "$root/tests/tool.py"\n'}
+    m_ov = auto("m-ov", ov, {"tests/tool.sh": {"script:tests/tool.py": ['python3 "$root/tests/tool.py"']}})
+    check("plan: closure_auto: a line reading CC_UNDER_TEST, SLICE_CHECK or INTERP_UNDER_TEST is a trigger line (round 10 F05-F07)",
+          at(m_ov)[0] and at(m_ov)[3] == ['spec = os.environ.get("CC_UNDER_TEST")']
+          and all(TRIGGER.search(x) for x in ("${SLICE_CHECK:-x}", 'os.environ.get("INTERP_UNDER_TEST")')))
     m_st = auto("m-st", *tool("lake build Xtra\n", "target:Xtra"))
     g("checkout", "-q", "-B", "m-st2", m_st)
     m_st2 = commit({LINES: reviewed(dict(tool("lake build Xtra\n", "target:Xtra")[1],
@@ -1909,6 +1967,10 @@ def selftest_repo(scratch, check):
           raises(lambda: load_lines('{"a": {"bogus": ["x"]}}', "t")) and raises(lambda: load_lines('{"a": {"none": ["x"], "all": ["x"]}}', "t"))
           and raises(lambda: load_lines('{"a": {"none": "x"}}', "t")) and raises(lambda: load_lines("[]", "t"))
           and raises(lambda: load_lines('{"a": {"digest": "x"}}', "t"))
+          and all(raises(lambda e=e: load_lines('{"a": {"%s": ["x"]}}' % e, "t"))
+                  for e in ("nonee", "alll", "defaulted", "none none", "none target:T", "all module:M", "target:T target:T"))
+          and raises(lambda: load_lines('{"a": {"all": ["x"]}, "a": {"none": ["x"]}}', "t"))
+          and raises(lambda: load_lines('{"a": {"all": ["x"], "all": ["y"]}}', "t"))
           and load_lines('{"a": {"digest": "' + "0" * 64 + '", "target:T module:M": ["x"]}}', "t")
           == ({"a": {"x": ["target:T", "module:M"]}}, {"a": "0" * 64}))
     m_thm = branch("m-thm", {"thms.txt": "Spec.Stmt Spec.Stmt.s\nAlias\n", "golden/s.txt": "t\n"})

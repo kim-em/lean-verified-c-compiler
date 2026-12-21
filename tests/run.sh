@@ -5645,12 +5645,13 @@ for half in env arg; do
     pass "run.sh: the self-test mode's $half half alone is refused"
   else fail "run.sh: the self-test mode's $half half alone: exit $r, $(head -1 "$out/selector.err")"; fi
 done
-# The blocks themselves: every `if area NAME; then` names a listed area
-# and is closed by its own `fi # NAME` before the next block opens, and
-# every listed area has a block, or is one of the guarded harness loop.
+# The blocks themselves: every top-level `if area NAME; then` names a
+# listed area and is closed by its own `fi # NAME` before the next block
+# opens, and every listed area has one; and every other `area` guard
+# (indented, or `area A || area B`) names listed areas only.
 IFS= read -r -d '' blocks_py <<'PY' || true
 import re, sys
-open_, bad, seen = None, [], set()
+open_, bad, seen, others = None, [], set(), set()
 for n, l in enumerate(open(sys.argv[1]), 1):
     m = re.match(r"if area ([a-z-]+); then$", l)
     if m:
@@ -5660,14 +5661,27 @@ for n, l in enumerate(open(sys.argv[1]), 1):
     if m:
         if m[1] != open_: bad.append(f"{n}: fi # {m[1]} closes {open_}")
         open_ = None
+    for g in re.finditer(r"\barea ([a-z-]+)", l):
+        if not re.match(r"if area ([a-z-]+); then$", l) and re.match(r"\s*(?:el)?if area |.*(?:&&|\|\||;|\$\()\s*area ", l):
+            others.add(g[1])
 if open_: bad.append(f"{open_} is not closed")
 print(" ".join(sorted(seen)), "|", "; ".join(bad))
+print(" ".join(sorted(others)))
 PY
-blocks=$(python3 -I -c "$blocks_py" "$root/tests/run.sh")
+blocks_all=$(python3 -I -c "$blocks_py" "$root/tests/run.sh")
+blocks=${blocks_all%%$'\n'*}
+other_guards=${blocks_all#*$'\n'}
 want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | sort | paste -sd' ' -) | "
 if [ "$blocks" = "$want_blocks" ]; then
-  pass "run.sh: every area block is a listed area, closed by its own fi, and every listed area has one"
+  pass "run.sh: every top-level \`if area NAME; then\` block is a listed area, closed by its own fi, and every listed area has one"
 else fail "run.sh: area blocks: $blocks (want $want_blocks)"; fi
+unknown_guards=
+for a in $other_guards; do
+  case " ${want_blocks% | } " in *" $a "*) ;; *) unknown_guards="$unknown_guards $a" ;; esac
+done
+if [ -z "$unknown_guards" ]; then
+  pass "run.sh: every other area guard (indented, compound or in a substitution) names a listed area"
+else fail "run.sh: other area guards: [${other_guards}] unknown [${unknown_guards# }]"; fi
 
 # --- The completeness census (docs/COMPLETENESS.md) of emission's error
 #     branches (#717: row 5 named a check emit does not make and a theorem
