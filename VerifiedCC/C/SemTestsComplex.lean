@@ -1612,6 +1612,18 @@ theorem revealMore_one {blk : Block} {m₁ : Mem} (h : Mem.RevealMore (mem1 blk)
           simp only [mem1, Mem.update, Mem.mk.injEq, and_true]; funext b'; split <;> simp_all)
         exact ⟨o, rfl⟩
       · simp [mem1, h0] at hb
+  | dead hr _ ih =>
+    subst hm
+    cases hr with
+    | @fresh b _ _ a hb _ _ _ =>
+      by_cases h0 : b = 0
+      · subst h0
+        simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+        obtain ⟨o, rfl⟩ := ih (blk := { blk with addr := some a }) (by
+          simp only [mem1, Mem.update, Mem.mk.injEq, and_true]; funext b'; split <;> simp_all)
+        exact ⟨o, rfl⟩
+      · simp [mem1, h0] at hb
+    | _ => exact ih rfl
 
 /-- In every such memory, the 16 bytes of block 0 (zero bytes, an
 8-aligned writable object) can be loaded and stored as a `double
