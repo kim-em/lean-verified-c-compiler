@@ -397,8 +397,8 @@ def check(root, strict=False):
                               *(["--ignored"] if strict else []), "--", ".", ":(exclude).lake/build")
         if rc == 0 and strict and err:  # a warning (a directory it could not open): the listing is partial
             rc = 1
-        if rc == 0 and strict:  # its own .lake (Lake's outputs) only
-            status = "\n".join(x for x in status.splitlines() if x not in ("!! .lake/", "!! .lake/build/"))
+        if rc == 0 and strict:  # ignored entries under its own .lake/ (Lake's outputs) only; tracked or untracked ones still count
+            status = "\n".join(x for x in status.splitlines() if not x.startswith("!! .lake/"))
             sp = special_entries(d)
             if sp is not None:
                 problems.append(f"{name}: {sp!r} is not a regular file, directory or link (--strict)")
@@ -739,6 +739,11 @@ def selftest_cases():
         g("config", "--unset", "remote.origin.promisor")
         put(pkg, {".lake/build/A.olean": "x"})
         expect_s("with --strict, the checkout's own .lake passes")
+        with open(os.path.join(pkg, ".git", "info", "exclude"), "a") as fh:
+            fh.write(".lake/\n")
+        put(pkg, {".lake/build.log": "x"})
+        expect_s("with --strict, an ignored file under its .lake/ outside .lake/build passes")
+        os.remove(os.path.join(pkg, ".lake", "build.log"))
         real = os.path.join(tmp, "real-dep")
         os.rename(pkg, real)
         os.symlink(real, pkg)

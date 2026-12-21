@@ -208,7 +208,7 @@
   ]
  },
  "scripts/dep_pins.py": {
-  "digest": "8124300eca3c77a3835d78bd40ee144aacfbe3bdbec6c7bb50ae3f47cc5f0dec",
+  "digest": "07dec8696763a79941722f7e875e6ad08bdf3ef321d3afdb7b5c560cde967d3c",
   "none": [
    "import contextlib",
    "import io",
@@ -291,13 +291,11 @@
    "expect_s(\"a checkout that is a link fails with --strict\", \"Dep: .lake/packages/Dep is a symbolic link\")",
    "expect_s(\"with --strict, the checkout's own .lake passes\")",
    "g(\"add\", \"run.sh\")",
-   "if rc == 0 and strict:  # its own .lake (Lake's outputs) only",
    "os.chmod(os.path.join(pkg, \"run.sh\"), 0o644)",
    "os.chmod(os.path.join(pkg, \"run.sh\"), 0o755)",
    "print(\"usage: dep_pins.py [--strict] [--root DIR] | dep_pins.py --selftest\", file=sys.stderr)",
    "put(pkg, {\".lake/build/A.olean\": \"x\"})",
    "rc, status, err = git(d, \"-c\", \"core.fileMode=true\", \"status\", \"--porcelain\", \"--untracked-files=all\",\n*([\"--ignored\"] if strict else []), \"--\", \".\", \":(exclude).lake/build\")",
-   "status = \"\\n\".join(x for x in status.splitlines() if x not in (\"!! .lake/\", \"!! .lake/build/\"))",
    "subprocess.run([\"rm\", \"-rf\", os.path.join(pkg, \".lake\")], check=True)",
    "blob = g(\"rev-parse\", \"HEAD:A.lean\")",
    "dirs[:] = [x for x in dirs if x not in (\".git\", \".lake\")]",
@@ -318,7 +316,13 @@
    "# objects (scripts/mutation_check.py) need them intact.",
    "other = g(\"rev-parse\", old + \":A.lean\")",
    "for odd in (\"../shared-packages\", os.path.join(root, \".lake\", \"packages\")):",
-   "sk.bind(\"scratch.lean\")"
+   "sk.bind(\"scratch.lean\")",
+   "expect_s(\"with --strict, an ignored file under its .lake/ outside .lake/build passes\")",
+   "fh.write(\".lake/\\n\")",
+   "if rc == 0 and strict:  # ignored entries under its own .lake/ (Lake's outputs) only; tracked or untracked ones still count",
+   "os.remove(os.path.join(pkg, \".lake\", \"build.log\"))",
+   "put(pkg, {\".lake/build.log\": \"x\"})",
+   "status = \"\\n\".join(x for x in status.splitlines() if not x.startswith(\"!! .lake/\"))"
   ]
  },
  "scripts/pipefail-lint.sh": {
@@ -2134,7 +2138,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "f5349bdfd6aee59079db49e09e59da5d27cef3b3c58b9453fe1147ce4c1b5168",
+  "digest": "58e9cb2b727587caa59527a1b72a022bcb74b2a5369095d5ecea13b012f5cd21",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",

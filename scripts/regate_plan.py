@@ -150,15 +150,16 @@ the worktree it is run in; requires `git rev-parse --show-toplevel` to
 equal the worktree's `pwd -P` (else exit 2); and refuses (exit 2) a
 FIFO, socket or device anywhere outside .git, .lake included (the build
 reads fixture directories before the first sample). It reads HEAD once
-(head=); base=, the merge base and `changed mct` use head=, not HEAD,
+(head=); base= and the merge base use head=, not HEAD,
 and whether the planner's contract applies at all is decided from head=
 itself (`git cat-file -e <head>:scripts/regate_plan.py`), never from the
 files on disk later. In every tree, with the planner or not, HEAD is
 compared with head= before the checks start and again before any
 verdict is printed, and each sample compares it before and after; a
 mismatch gives genv=1 (`head-moved: HEAD is not <sha> before the
-checks|after the checks`). The mct skip, the empty-plan skip and the
---only subset all require an unmoved HEAD. A caller reads genv:
+checks|after the checks`). The empty-plan skip and the --only subset
+both require an unmoved HEAD; mct always runs (gate.sh does not call
+`changed mct`). A caller reads genv:
 anything but 0 or n/a means every check and area is re-run, even when
 areas=skip. One gate runs per worktree at a time (a lock in the
 worktree's private git directory) and per log directory (a lock there);

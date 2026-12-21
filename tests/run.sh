@@ -4527,9 +4527,14 @@ elif [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on each kind of checko
 else fail "dep-pins selftest: exit $r: $(grep -m3 '^FAIL' "$out/dep-pins-selftest.log" || tail -n 3 "$out/dep-pins-selftest.log")"; fi
 # Round 28: the self-test under a TMPDIR of 100 bytes or more (agent shells
 # here run with long ones; its socket probe must not pass the path limit).
-dpl=$(mktemp -d "${TMPDIR:-/var/tmp}/dep-pins-long.XXXXXX") && dplong=$dpl/$(printf 'd%.0s' $(seq 100)) && mkdir "$dplong"
-if [ "${#dplong}" -ge 100 ] && TMPDIR=$dplong python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest-long.log" 2>&1; then
+# The setup must succeed, and Python must take that directory (tempfile
+# falls back to another one it can write).
+dpl= dplong= dpok=0
+if dpl=$(mktemp -d "${TMPDIR:-/var/tmp}/dep-pins-long.XXXXXX") && dplong=$dpl/$(printf 'd%.0s' $(seq 100)) && mkdir "$dplong" \
+    && [ "$(TMPDIR=$dplong python3 -I -c 'import tempfile; print(tempfile.gettempdir())')" = "$dplong" ]; then dpok=1; fi
+if [ "$dpok" = 1 ] && [ "${#dplong}" -ge 100 ] && TMPDIR=$dplong python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest-long.log" 2>&1; then
   pass "dep-pins: its self-test passes under a TMPDIR of ${#dplong} bytes"
+elif [ "$dpok" != 1 ]; then fail "dep-pins selftest under a long TMPDIR: its scratch directory ${dplong:-?} could not be made or is not the one Python takes"
 else fail "dep-pins selftest under a TMPDIR of ${#dplong} bytes: $(grep -m3 '^FAIL' "$out/dep-pins-selftest-long.log" || tail -n 3 "$out/dep-pins-selftest-long.log")"; fi
 [ -z "$dpl" ] || rm -r "$dpl"
 # --- The goldens' merge driver merges per constant, falls back to git's
@@ -6572,9 +6577,16 @@ mkfifo "$g_dep/scratch.lean"; g_dfifo=$(gate_ce "$gate_base"); rm "$g_dep/scratc
 # Round 29: the run's own outputs (tests/out/) hold a FIFO and a default
 # ACL after a full run (separate-link's and ast-record's probes): allowed,
 # the state that of the checkout without them.
-mkdir -p "$gate_repo/tests/out/r5" "$gate_repo/tests/out/acl" && mkfifo "$gate_repo/tests/out/r5/fifo"
-command -v setfacl > /dev/null 2>&1 && setfacl -d -m u::r-x "$gate_repo/tests/out/acl" 2> /dev/null
+# Each fixture verified made (a FIFO; a default ACL, where the filesystem
+# takes one, else the ACL half reported skipped).
+g_ownok=0 g_ownacl=" (the default-ACL half skipped: no ACL here)"
+mkdir -p "$gate_repo/tests/out/r5" "$gate_repo/tests/out/acl" && mkfifo "$gate_repo/tests/out/r5/fifo" && [ -p "$gate_repo/tests/out/r5/fifo" ] && g_ownok=1
+if command -v setfacl > /dev/null 2>&1 && setfacl -d -m u::r-x "$gate_repo/tests/out/acl" 2> /dev/null \
+    && python3 -I -c 'import os, sys; sys.exit(0 if "system.posix_acl_default" in os.listxattr(sys.argv[1]) else 1)' "$gate_repo/tests/out/acl" 2> /dev/null; then
+  g_ownacl=
+fi
 g_own=$(gate_ce "$gate_base"); rm -r "$gate_repo/tests/out"
+[ "$g_ownok" = 1 ] || g_own="(the FIFO fixture under tests/out/ could not be made) $g_own"
 g_ro=skip; chmod a-w "$gate_repo/tests"
 if [ ! -w "$gate_repo/tests" ]; then g_ro=$(gate_ce "$gate_base"); fi  # the mode binds (not root)
 chmod u+w "$gate_repo/tests"
@@ -6608,7 +6620,7 @@ if [[ $g_c0 =~ ^$g_hex$ ]] && [[ $g_lang =~ ^$g_hex$ ]] && [[ $g_c4 =~ ^$g_hex$ 
     && [ "$g_home" = "$g_why HOME:not-absolute):1" ] && [ "$g_um" = "$g_why umask:owner-bits):1" ] \
     && { [ "$g_acl" = skip ] || [ "$g_acl" = "$g_why checkout:default-acl):1" ]; } \
     && [ "$g_c6" = "$g_why checkout:not-its-commit):1" ]; then
-  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode, a record replaced by a link to it, an allowlisted value, and PATH inherited rather than bash's own each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, an assume-unchanged entry, bytes git's conversions call clean, a dirty dependency checkout or one with an assume-unchanged entry, a Lake package overrides file beside clean pinned checkouts, an ignored file in a dependency checkout, replacement refs in either, PYTHONDONTWRITEBYTECODE absent, empty or not 1 (also when a newline in another value spells it), a checkout path with a blank, a FIFO in the checkout (also reached through a link to it; not in the run's own tests/out/, which may hold a FIFO and a default ACL) or a dependency checkout, a directory the run cannot write, a relative HOME, a umask taking the owner's bits, a default ACL on a directory), running nothing, and no state line when a step of its digest fails; with --only, or without --gate, refused$g_pathnote"
+  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode, a record replaced by a link to it, an allowlisted value, and PATH inherited rather than bash's own each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, an assume-unchanged entry, bytes git's conversions call clean, a dirty dependency checkout or one with an assume-unchanged entry, a Lake package overrides file beside clean pinned checkouts, an ignored file in a dependency checkout, replacement refs in either, PYTHONDONTWRITEBYTECODE absent, empty or not 1 (also when a newline in another value spells it), a checkout path with a blank, a FIFO in the checkout (also reached through a link to it; not in the run's own tests/out/, which may hold a FIFO and a default ACL) or a dependency checkout, a directory the run cannot write, a relative HOME, a umask taking the owner's bits, a default ACL on a directory), running nothing, and no state line when a step of its digest fails; with --only, or without --gate, refused$g_pathnote$g_ownacl"
 else fail "run.sh --gate --check-env: in [$g_c0|$g_c0b|$g_c0c] lang [$g_lang] cache [$g_c4] mode [$g_mode] sub-link [$g_sub] link [$g_lnk] out [$g_c1] untracked [$g_c5] ignored [$g_ign] assume [$g_au] crlf [$g_crlf] dep dirty [$g_dd] dep assume [$g_da] overrides [$g_ov] dep ignored [$g_dign] dep replace [$g_drepl] replace [$g_repl] no bytecode setting [$g_nob|$g_nob0|$g_nob1] blank path [$g_sp] no PATH [${g_nopath:-}] default PATH [${g_defpath:-}] sort [$g_sort] fifo [$g_fifo|$g_afifo|$g_dfifo] own outputs [$g_own] read-only [$g_ro] newline [$g_nl] home [$g_home] umask [$g_um] acl [$g_acl] modified [$g_c6] with --only [$g_c2] without --gate [$g_c3]"; fi
 fi
 # The blocks themselves, by the textual convention (lines that are exactly
