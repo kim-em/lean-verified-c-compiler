@@ -1378,17 +1378,14 @@ theorem iface_tail_named : True := by
   run_tac expectEq (ifaceProblems (OpenTests.tailAt 0 0x14) (OpenTests.declsF [("y", 0, 4)])) [.declsFit ["y"] [] []]
   trivial
 
-/-- **The rendered refusal of (f) states its rules** (code round 2 of
-#1076, P2-1): the endpoint rule for a declared extent or recorded range
-(the empty range strictly inside the tail, and `x`'s recorded size of
-24), and the placement rule for a size-free declaration (the size-free
-`x` at `0x2000`, whose recorded range `[0x2000, 0x2010)` ends where the
-tail starts). -/
+/-- The rule text of a refusal by (f) (code rounds 2 and 3 of #1076):
+the endpoint rule for a declared extent or recorded range, and the
+placement rule for a label with an alignment and no sized entry. -/
 def tailRule : String :=
   "or, when the link has a split common tail [s, e) (the foreign suffix of a common allocation), meeting it: " ++
-    "a declared extent or recorded symbol range [lo, hi) with neither hi <= s nor e <= lo, or a size-free " ++
-    "declaration (an alignment and no size) at an address below e, as a size-free declaration must be placed " ++
-    "at or past the end of every split common tail;"
+    "a declared extent or recorded symbol range [lo, hi) with neither hi <= s nor e <= lo, or a declaration whose " ++
+    "label has an alignment and no sized entry that has no address or an address below e, as such a label must be " ++
+    "placed at or past the end of every split common tail;"
 
 /-- The whole rendered refusal of the size-free `x` before the tail. -/
 def tailRenderedX : List String :=
@@ -1402,12 +1399,29 @@ def tailFreeX : Open.Iface := { OpenTests.declsF [] with objAligns := [("x", 4)]
 
 def renderProblems (ps : List Problem) : List String := ps.map toString
 
+/-- Exactly one problem is rendered, and it names the objects `[lbl]`
+and states the rule of (f). -/
+def renderedOne (ps : List Problem) (lbl : String) : Bool :=
+  match renderProblems ps with
+  | [t] => (t.splitOn tailRule).length == 2 && (t.splitOn s!"(objects [{lbl}]:").length == 2
+  | _ => false
+
+/-- The tail fixture with `x`'s recorded size raised to 24. -/
+def tailL24 : Linked := { OpenTests.tailL 16 with symbols := (OpenTests.tailL 16).symbols.map fun d =>
+  if d.name == "x" then { d with size := 24 } else d }
+
+/-- **The rendered refusal of (f) states its rules**, one refusal per
+fixture: `x` with recorded size 24, whose recorded range reaches into
+the tail though its source extent ends at it; the zero-size `y`
+strictly inside the tail, at `0x2014`; and the size-free `x` at
+`0x2000`, whose recorded range `[0x2000, 0x2010)` ends where the tail
+starts but whose address is before the tail's end. The last is also
+checked word for word. -/
 theorem iface_tail_rendered : True := by
-  run_tac expectEq ((renderProblems (ifaceProblems (OpenTests.tailL 16)
-      { OpenTests.declsF [] with objAligns := [("x", 4)] })).all fun t => (t.splitOn tailRule).length == 2) true
-  run_tac expectEq ((renderProblems (ifaceProblems (OpenTests.tailAt 0 0x14)
-      (OpenTests.declsF [("y", 0, 4)]))).all fun t => (t.splitOn tailRule).length == 2) true
-  run_tac expectEq (renderProblems (ifaceProblems (OpenTests.tailL 16) (tailFreeX))) tailRenderedX
+  run_tac expectEq (renderedOne (ifaceProblems tailL24 (OpenTests.declsF [("x", 16, 8)])) "x") true
+  run_tac expectEq (renderedOne (ifaceProblems (OpenTests.tailAt 0 0x14) (OpenTests.declsF [("y", 0, 4)])) "y") true
+  run_tac expectEq (renderedOne (ifaceProblems (OpenTests.tailL 16) tailFreeX) "x") true
+  run_tac expectEq (renderProblems (ifaceProblems (OpenTests.tailL 16) tailFreeX)) tailRenderedX
   trivial
 
 /-- The zero-size case agrees with the decision. -/

@@ -601,8 +601,8 @@ instance : ToString Problem where
       s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say (objects {os}: " ++
         "misaligned, outside one foreign data piece, not an object, or overlapping; or, when the link has a split common tail " ++
         "[s, e) (the foreign suffix of a common allocation), meeting it: a declared extent or recorded symbol range [lo, hi) " ++
-        "with neither hi <= s nor e <= lo, or a size-free declaration (an alignment and no size) at an address below e, " ++
-        "as a size-free declaration must be placed at or past the end of every split common tail; functions " ++
+        "with neither hi <= s nor e <= lo, or a declaration whose label has an alignment and no sized entry that has no " ++
+        "address or an address below e, as such a label must be placed at or past the end of every split common tail; functions " ++
         s!"{fs}: with no address, outside a foreign .text piece that labels them, or not a function symbol; labels our pieces " ++
         s!"mention with no address: {us})"
     | .pieceAtZero f hi =>
@@ -2812,8 +2812,10 @@ def ifaceProblems (L : Linked) (F : Open.Iface) (addr : Label → Option Nat := 
       match addr x.1 with
       | some a => decide (a % x.2 = 0)
       | none => false)
-    -- (f): the interface extents and recorded object ranges that meet a
-    -- split common tail, computed only when the link has one.
+    -- (f), computed only when the link has a split common tail: the
+    -- declared extents (`F.objs`) and the recorded symbol ranges that meet
+    -- a tail, and the labels with an alignment and no sized entry that have
+    -- no address or an address before some tail's end.
     let meetsTail (lo hi : Nat) : Bool :=
       !(L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo))
     let tailBad : List Label := if L.commonTails.isEmpty then [] else
