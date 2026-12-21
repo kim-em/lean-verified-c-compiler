@@ -22,14 +22,19 @@ object's tables (`UnitObj`). It runs, in this order (section 5.3,
 
 1. the occurrences' identities (`InputObj.occ`) are distinct; the
    witness is then read in the order of those identities only
-   (`canonWitness`), so the verdict does not depend on where the
-   inputs sit in `InputWitness.inputs` (`checkFileCommons_unassoc_perm`);
-2. the dynamic refusals of section 6 (`dynProblems`);
-3. intake: the owners and spellings (`ownerProblems`), the input order
-   (`orderOf`), the input forms of section 3.2 (`formProblemsOf`), each
-   unit's input and `UnitIdentity` (`unitProblems`), and the association
-   (`associate`; a witness's own association, when it gives one, must
-   be it);
+   (`canonWitness`);
+2. over every selected input (`preStage`): the dynamic refusals of
+   section 6 (`dynProblems`), the owners and spellings
+   (`ownerProblems`), the input order (`orderOf`, over the relevant
+   inputs' rows), and the input forms of section 3.2 (`formProblemsOf`);
+3. from here on only the relevant inputs are read (`focusOf`: those
+   with a unit's note or an admitted defined row of our names,
+   renumbered in order, with their rows and our names' table rows), so
+   the verdict does not depend on where the other inputs sit, what
+   they are numbered, or where their map rows are
+   (`checkFileCommons_unassoc`, settled item 16): intake again on them,
+   each unit's input and `UnitIdentity` (`unitProblems`), and the
+   association (`associate`);
 4. the active assignments (`assignProblems`);
 5. the image row of each name (`imageRowOf`) and the interim
    `STT_COMMON` guard;
@@ -1253,13 +1258,11 @@ theorem canonInputs_perm {xs ys : List InputObj} (hp : xs.Perm ys) (hn : (ys.map
   · exact List.pairwise_mergeSort trans total ys
   · exact hpx.trans hpy.symm
 
-/-- **`checkFileCommons_unassoc_perm`**: the verdict is invariant under
-any permutation of the witness's inputs, the rest of the witness
-unchanged. In particular under permuting or interleaving the
-occurrences the association does not name, the associated ones keeping
-their relative order, records and rows (settled item 16): the check
-reads the inputs only in the order of their identities
-(`canonWitness`), never in their list order. -/
+/-- **`checkFileCommons_unassoc_perm`**: the result is equal under any
+permutation of the witness's inputs, the rest of the witness unchanged:
+the check reads the inputs only in the order of their identities
+(`canonWitness`), never in their list order. Renumbering, and moving
+the other inputs' map rows, is `checkFileCommons_unassoc`. -/
 theorem checkFileCommons_unassoc_perm {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
     {protos : List ForeignFn} {objs : List UnitObj} {w w' : InputWitness}
@@ -1925,5 +1928,229 @@ theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List Co
         obtain ⟨r, _, _, _, _, _, _, hrow, -, -, -, -, -, -, -, hfor, -⟩ := this
         exact ⟨r, hrow, (hfor hk).2.2⟩
   · simp [hd] at h
+
+
+/-! ## The verdict does not read the unassociated inputs (settled item 16) -/
+
+/-- An input less its occurrence identity. -/
+def eraseOcc (o : InputObj) : InputObj := { o with occ := 0 }
+
+theorem relevantInputs_canon {objs : List UnitObj} {ns : Std.HashSet Label} {w : InputWitness}
+    (hn : (w.inputs.map (·.occ)).Nodup) : relevantInputs objs ns (canonWitness w) = relevantInputs objs ns w := by
+  unfold relevantInputs canonWitness
+  apply canonInputs_perm ((List.mergeSort_perm _ _).filter _)
+  exact hn.sublist ((List.filter_sublist).map _)
+
+theorem focus_canon {objs : List UnitObj} {ns : Std.HashSet Label} {w : InputWitness}
+    (hn : (w.inputs.map (·.occ)).Nodup) : focus objs ns (canonWitness w) = focus objs ns w := by
+  unfold focus relevantRows focusSymRows relevantNames
+  rw [relevantInputs_canon hn]
+  rfl
+
+theorem zipIdx_setOcc : ∀ (xs ys : List InputObj) (k : Nat), xs.map eraseOcc = ys.map eraseOcc →
+    (xs.zipIdx k).map (fun (o, i) => { o with occ := i }) = (ys.zipIdx k).map (fun (o, i) => { o with occ := i })
+  | [], [], _, _ => rfl
+  | x :: xs, y :: ys, k, h => by
+    simp only [List.map_cons, List.cons.injEq] at h
+    simp only [List.zipIdx_cons, List.map_cons, List.cons.injEq]
+    refine ⟨?_, zipIdx_setOcc xs ys (k + 1) h.2⟩
+    have := congrArg (fun o : InputObj => { o with occ := k }) h.1
+    cases x; cases y
+    exact this
+  | [], _ :: _, _, h => by simp at h
+  | _ :: _, [], _, h => by simp at h
+
+/-- The owner and spelling rules as a statement about the inputs and the
+map rows (`ownerProblems_nil_iff`). -/
+def OwnOK (ns : Std.HashSet Label) (xs : List InputObj) (rows : List MapRow) : Prop :=
+  (∀ r ∈ rows, r.owner ∈ xs.map (·.name)) ∧
+  (∀ o ∈ xs, ¬(o.secs.any fun x => x.name.startsWith ".gnu.lto_") = true) ∧
+  (∀ o ∈ xs, ¬((ourSyms ns o).length != 0 && !(rows.map (·.owner)).contains o.name) = true) ∧
+  (∀ o ∈ xs, ¬(decide (1 < (xs.map (·.name)).count o.name) &&
+    ((ourSyms ns o).length != 0 || (rows.map (·.owner)).contains o.name)) = true)
+
+theorem foldl_count (xs : List InputObj) (k : String) : ∀ m : Std.HashMap String Nat,
+    (xs.foldl (fun m o => m.insert o.name (m.getD o.name 0 + 1)) m).getD k 0 = m.getD k 0 + (xs.map (·.name)).count k := by
+  induction xs with
+  | nil => intro m; simp
+  | cons x xs ih =>
+    intro m
+    rw [List.foldl_cons, ih, Std.HashMap.getD_insert, List.map_cons, List.count_cons]
+    by_cases hx : x.name = k
+    · subst hx; simp; omega
+    · simp [hx]
+
+theorem ownerProblems_nil_iff (ns : Std.HashSet Label) (w : InputWitness) :
+    ownerProblems ns w = [] ↔ OwnOK ns w.inputs w.rows := by
+  unfold ownerProblems OwnOK
+  simp only [List.append_eq_nil_iff, List.map_eq_nil_iff, List.filter_eq_nil_iff, Std.HashSet.contains_ofList,
+    List.contains_iff_mem, Bool.not_eq_true', Bool.not_eq_false, foldl_count, Std.HashMap.getD_empty, Nat.zero_add]
+  have hd : ∀ l : List String, dedup l = [] ↔ l = [] := fun l => by
+    constructor
+    · intro h; apply List.eq_nil_iff_forall_not_mem.mpr; intro x hx
+      have := mem_dedup.mpr hx; rw [h] at this; cases this
+    · intro h; subst h; rfl
+  rw [hd, List.map_eq_nil_iff, List.filter_eq_nil_iff]
+  constructor
+  · rintro ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩; exact ⟨h1, h2, h3, h4⟩
+  · rintro ⟨h1, h2, h3, h4⟩; exact ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩
+
+theorem ourSyms_erase {ns : Std.HashSet Label} {o : InputObj} : ourSyms ns (eraseOcc o) = ourSyms ns o := rfl
+
+theorem formProblemsOf_erase {ns : Std.HashSet Label} {o : InputObj} :
+    formProblemsOf ns (eraseOcc o) = formProblemsOf ns o := rfl
+
+theorem map_name_erase (xs : List InputObj) : (xs.map eraseOcc).map (·.name) = xs.map (·.name) := by
+  rw [List.map_map]; rfl
+
+theorem OwnOK_erase {ns : Std.HashSet Label} {xs : List InputObj} {rows : List MapRow} :
+    OwnOK ns xs rows ↔ OwnOK ns (xs.map eraseOcc) rows := by
+  simp only [OwnOK, map_name_erase, List.forall_mem_map]
+  exact Iff.rfl
+
+theorem OwnOK_perm {ns : Std.HashSet Label} {xs xs' : List InputObj} {rows rows' : List MapRow}
+    (hx : xs.Perm xs') (hr : rows.Perm rows') (h : OwnOK ns xs rows) : OwnOK ns xs' rows' := by
+  have hc : ∀ n, (rows.map (·.owner)).contains n = (rows'.map (·.owner)).contains n := fun n => by
+    rw [Bool.eq_iff_iff, List.contains_iff_mem, List.contains_iff_mem]; exact (hr.map _).mem_iff
+  obtain ⟨h1, h2, h3, h4⟩ := h
+  refine ⟨fun r hr' => (hx.map _).mem_iff.mp (h1 r (hr.mem_iff.mpr hr')), fun o ho => h2 o (hx.mem_iff.mpr ho),
+    fun o ho => by rw [← hc]; exact h3 o (hx.mem_iff.mpr ho), fun o ho => ?_⟩
+  rw [← hc, ← (hx.map (·.name)).count_eq]
+  exact h4 o (hx.mem_iff.mpr ho)
+
+theorem forms_perm {ns : Std.HashSet Label} {xs xs' : List InputObj} (hx : (xs.map eraseOcc).Perm (xs'.map eraseOcc))
+    (h : xs.flatMap (formProblemsOf ns) = []) : xs'.flatMap (formProblemsOf ns) = [] := by
+  rw [List.flatMap_eq_nil_iff] at h ⊢
+  intro o ho
+  have : eraseOcc o ∈ xs.map eraseOcc := hx.mem_iff.mpr (List.mem_map_of_mem ho)
+  obtain ⟨o', ho', he⟩ := List.mem_map.mp this
+  rw [← formProblemsOf_erase, ← he, formProblemsOf_erase]
+  exact h o' ho'
+
+theorem need_eq_ok {ps : List Problem} (h : need ps = .ok ()) : ps = [] := by
+  unfold need at h
+  by_cases he : ps.isEmpty
+  · exact List.isEmpty_iff.mp he
+  · simp [he] at h
+
+/-- `preStage` passes exactly when its four checks do. -/
+theorem preStage_ok_iff {f : Elf.File} {units : List CompiledUnit} {w : InputWitness} {objs : List UnitObj} :
+    preStage f units w objs = .ok () ↔
+      dynProblems f (ourCommonNames units) = [] ∧ ownerProblems (Std.HashSet.ofList (ourCommonNames units)) w = [] ∧
+      (∃ o, orderOf (focusOf units objs w).rows ((focusOf units objs w).inputs.map (·.name)) = .ok o) ∧
+      w.inputs.flatMap (formProblemsOf (Std.HashSet.ofList (ourCommonNames units))) = [] := by
+  constructor
+  · intro h
+    unfold preStage at h
+    obtain ⟨h1, h⟩ := need_ok h
+    obtain ⟨h2, h⟩ := need_ok h
+    obtain ⟨o, ho, h⟩ := bind_ok h
+    exact ⟨h1, h2, ⟨o, mapError_ok ho⟩, need_eq_ok h⟩
+  · rintro ⟨h1, h2, ⟨o, ho⟩, h4⟩
+    unfold focusOf at ho
+    unfold preStage
+    simp only [h1, h2, h4, ho, need, List.isEmpty_nil, ite_true, bind, Except.bind, Except.mapError]
+
+/-- **`checkFileCommons_unassoc`** (settled item 16): the verdict does not
+depend on where the unassociated inputs sit, what they are numbered, or
+where their map rows are. Take two witnesses `w` and `w'`, each with
+distinct occurrence identities, such that:
+
+* their relevant inputs (`relevant`: those carrying a unit's note or
+  with an admitted defined row of our names), in the order of their
+  identities, are equal up to those identities (`h1`): an injective
+  relabelling that keeps their relative order;
+* their other inputs are a permutation of each other up to their
+  identities (`h2`): they may be numbered anyhow, and interleaved
+  anyhow among the relevant ones;
+* the relevant inputs' map rows are equal, in map order (`h3`), and the
+  map rows are a permutation of each other (`h4`): the other inputs'
+  rows may sit anywhere;
+* the symbol rows under the relevant inputs' rows, renumbered to them,
+  are equal (`h5`), and so are the common table's rows and the
+  assignments of our names (`h6`, `h7`).
+
+Then the two checks read the same witness after intake (`focusOf`), and
+one accepts exactly when the other does; when intake passes, they
+return the same problems. -/
+theorem checkFileCommons_unassoc {b : ByteArray} {listing : String} {units : List CompiledUnit}
+    {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
+    {protos : List ForeignFn} {objs : List UnitObj} {w w' : InputWitness}
+    (hd : occDistinct w = true) (hd' : occDistinct w' = true)
+    (h1 : (relevantInputs objs (Std.HashSet.ofList (ourCommonNames units)) w).map eraseOcc =
+      (relevantInputs objs (Std.HashSet.ofList (ourCommonNames units)) w').map eraseOcc)
+    (h2 : ((w.inputs.filter fun o => !relevant (noteSet objs) (Std.HashSet.ofList (ourCommonNames units)) o).map
+      eraseOcc).Perm
+      ((w'.inputs.filter fun o => !relevant (noteSet objs) (Std.HashSet.ofList (ourCommonNames units)) o).map eraseOcc))
+    (h3 : relevantRows objs (Std.HashSet.ofList (ourCommonNames units)) w =
+      relevantRows objs (Std.HashSet.ofList (ourCommonNames units)) w')
+    (h4 : w.rows.Perm w'.rows)
+    (h5 : focusSymRows objs (Std.HashSet.ofList (ourCommonNames units)) w =
+      focusSymRows objs (Std.HashSet.ofList (ourCommonNames units)) w')
+    (h6 : w.allocs.filter (fun c => (Std.HashSet.ofList (ourCommonNames units)).contains c.name) =
+      w'.allocs.filter (fun c => (Std.HashSet.ofList (ourCommonNames units)).contains c.name))
+    (h7 : w.assigns.filter (fun a => (Std.HashSet.ofList (ourCommonNames units)).contains a.target) =
+      w'.assigns.filter (fun a => (Std.HashSet.ofList (ourCommonNames units)).contains a.target)) :
+    focusOf units objs (canonWitness w) = focusOf units objs (canonWitness w') ∧
+      (∀ f, preStage f units (canonWitness w) objs = .ok () ↔ preStage f units (canonWitness w') objs = .ok ()) ∧
+      (checkFileCommons b listing units contracts envRet start iface protos w objs = [] ↔
+        checkFileCommons b listing units contracts envRet start iface protos w' objs = []) := by
+  have hn := of_decide_eq_true hd
+  have hn' := of_decide_eq_true hd'
+  -- The focused witnesses are equal.
+  have hfoc : focusOf units objs (canonWitness w) = focusOf units objs (canonWitness w') := by
+    unfold focusOf
+    rw [focus_canon hn, focus_canon hn']
+    unfold focus
+    rw [zipIdx_setOcc _ _ 0 h1, h3, h5, h6, h7]
+  -- The inputs, less their identities, are a permutation of each other.
+  have hall : ((canonWitness w).inputs.map eraseOcc).Perm ((canonWitness w').inputs.map eraseOcc) := by
+    have split : ∀ v : InputWitness, ((canonWitness v).inputs.map eraseOcc).Perm
+        ((relevantInputs objs (Std.HashSet.ofList (ourCommonNames units)) v).map eraseOcc ++
+          (v.inputs.filter fun o => !relevant (noteSet objs) (Std.HashSet.ofList (ourCommonNames units)) o).map
+            eraseOcc) := fun v => by
+      rw [← List.map_append]
+      apply List.Perm.map
+      unfold canonWitness relevantInputs
+      exact ((List.mergeSort_perm _ _).trans (List.filter_append_perm _ _).symm).trans
+        (((List.mergeSort_perm _ _).symm).append_right _)
+    have sw := split w
+    rw [h1] at sw
+    exact sw.trans (((List.Perm.refl _).append h2).trans (split w').symm)
+  have hrows : (canonWitness w).rows.Perm (canonWitness w').rows := h4
+  have hpre : ∀ f, preStage f units (canonWitness w) objs = .ok () ↔ preStage f units (canonWitness w') objs = .ok () := by
+    intro f
+    rw [preStage_ok_iff, preStage_ok_iff, ownerProblems_nil_iff, ownerProblems_nil_iff, hfoc]
+    have ho : ∀ {v v' : InputWitness}, ((canonWitness v).inputs.map eraseOcc).Perm ((canonWitness v').inputs.map eraseOcc) →
+        (canonWitness v).rows.Perm (canonWitness v').rows →
+        OwnOK (Std.HashSet.ofList (ourCommonNames units)) (canonWitness v).inputs (canonWitness v).rows →
+        OwnOK (Std.HashSet.ofList (ourCommonNames units)) (canonWitness v').inputs (canonWitness v').rows :=
+      fun hp hr h => OwnOK_erase.mpr (OwnOK_perm hp hr (OwnOK_erase.mp h))
+    exact ⟨fun ⟨a, b, c, d⟩ => ⟨a, ho hall hrows b, c, forms_perm hall d⟩,
+      fun ⟨a, b, c, d⟩ => ⟨a, ho hall.symm hrows.symm b, c, forms_perm hall.symm d⟩⟩
+  refine ⟨hfoc, hpre, ?_⟩
+  unfold checkFileCommons
+  simp only [hd, hd', Bool.not_true, Bool.false_eq_true, ite_false]
+  cases hp : (Elf.parse b >>= fun f => f.toRawImage.map (f, ·)) with
+  | error e => exact Iff.rfl
+  | ok fR =>
+    obtain ⟨f, R⟩ := fR
+    simp only
+    have hne : ∀ ps : List Problem,
+        (if ps.isEmpty then [Problem.commonInputUnknown "the intake failed without a diagnostic"] else ps) ≠ [] := by
+      intro ps; split
+      · simp
+      · rename_i h; intro he; subst he; simp at h
+    cases ha : preStage f units (canonWitness w) objs with
+    | error ps =>
+      cases hb : preStage f units (canonWitness w') objs with
+      | error ps' => simp only; exact ⟨fun h => absurd h (hne ps), fun h => absurd h (hne ps')⟩
+      | ok u => cases u; exact absurd ((hpre f).mpr hb) (by rw [ha]; simp)
+    | ok u =>
+      cases u
+      have hb := (hpre f).mp ha
+      rw [hb]
+      simp only
+      rw [hfoc]
 
 end VerifiedCC.Target.ImageCommons

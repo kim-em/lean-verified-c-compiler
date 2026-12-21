@@ -479,6 +479,42 @@ theorem unassoc_moved : True := by
       (tags (run { cWit with assigns := [{ addr := 0, target := "x" }] })))
   trivial
 
+/-- An archive member for an unrelated helper, under another selector:
+no unit's note, none of our names. -/
+def hObj : InputObj :=
+  { occ := 3, name := "libh.a(h.o)", notes := [], secs := [nullSec, iText],
+    syms := [{ index := 1, name := "helper", bind := 1, type := 2, vis := 0, place := .section 1 0, size := 0 }] }
+
+def hRow : MapRow :=
+  { name := ".text", owner := "libh.a(h.o)", out := some ".text", addr := 0x401020, size := 0,
+    stmt := some (12, " *(.text.unlikely .text.*_unlikely)") }
+
+/-- The fixture with the helper last, its row last. -/
+def hWit : InputWitness := { cWit with inputs := [aObj, bObj, sObj, hObj], rows := cRows ++ [hRow] }
+
+/-- The helper first, every input renumbered (the relevant `a.o` and
+`b.o` keep their relative order), the helper's row first; the symbol
+row's index follows the moved `COMMON` row. -/
+def hWit' : InputWitness :=
+  { cWit with
+    inputs := [{ hObj with occ := 0 }, { sObj with occ := 1 }, { aObj with occ := 4 }, { bObj with occ := 6 }]
+    rows := hRow :: cRows
+    symRows := [{ row := 5, addr := 0x404000, text := "x" }] }
+
+/-- **Settled item 16, evaluated** (`checkFileCommons_unassoc` proves it
+in general): the helper moved, renumbered and interleaved, with its map
+row elsewhere, leaves the focused witness and the verdict unchanged,
+accepted and refused alike. -/
+theorem unassoc_helper : True := by
+  run_tac (expectEq (tags (run hWit)) [])
+  run_tac (expectEq (tags (run hWit')) [])
+  run_tac (expectEq (focusOf [aUnit] [aRep] (canonWitness hWit) == focusOf [aUnit] [aRep] (canonWitness hWit'))
+      true)
+  run_tac (expectEq (tags (run { hWit' with assigns := [{ addr := 0, target := "x" }] }))
+      (tags (run { hWit with assigns := [{ addr := 0, target := "x" }] })))
+  run_tac (expectEq (tags (run { hWit' with assigns := [{ addr := 0, target := "x" }] })) ["commonAssigned"])
+  trivial
+
 /-! ## The legacy gate (section 5.1) -/
 
 /-- `checkFile` reports `commonEntry` for a unit with a common-form
