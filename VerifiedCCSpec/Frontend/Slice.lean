@@ -1620,6 +1620,32 @@ def goodPun : ReprMode → Expr → Bool
   | .base, _ => false
   | _, q => punBase q || varView q
 
+/-- Since #599's C2 (ledger 182:a): the accesses through a type-changing
+conversion whose member path the semantics recognises, by its own
+functions: `*q` with `C.addrPath q` (the element of a member array a
+path names, `((const struct normal_encoding *)enc)->type[i]`) and a
+member of `*q` with `C.ptrRoot q` (`((union u *)&g.i)->c`; the operand
+`*q` itself, of a structure or union type, is checked as `.elem` too,
+and its own aggregate touches are flagged whatever its classification,
+`C.aggTouches`). The
+semantics clears the flag of such an access where the block's declared
+layout holds its path (`C.MemberRepr`). Where it keeps it, the access is
+either undefined in C17 or one of `C.MemberRepr`'s completeness limits,
+which can conflict spuriously only with an unsequenced write that may
+share its bytes, which `slice.pun-unseq` refuses (`fullChecks`;
+docs/C-SEMANTICS.md, *`slice.pun` and member chains*). -/
+def memberPun : ReprMode → QualType → Expr → Bool
+  | .elem, ty, q => (C.addrPath q).isSome || ((ty.ty matches .composite _) && C.ptrRoot q)
+  | .base, _, q => C.ptrRoot q
+  | .arr, _, _ => false
+
+/-- An access of type `ty` through `q` that `slice.pun` admits only by
+`memberPun`: a byte, or an aggregate (a structure, union or array, which
+has no chunk), such as the `struct T` operand of `.c` in
+`((struct S *)&g)->t.c`, whose own member is not checked again. -/
+def pun2 (m : ReprMode) (ty : QualType) (q : Expr) : Bool :=
+  tcIn q && !goodPun m q && !wideChunk ty && memberPun m ty q
+
 /-- Interim refusal (#221, Codex rounds 5 to 8): an access through the
 pointer `q` (`*q`: `ReprMode.elem`; a member of `*q`: `ReprMode.base`)
 that goes through a pointer conversion whose starts, through the arms of
@@ -1651,7 +1677,9 @@ directly to a pointer read from an object, returned by a call or (since
 offsets anywhere in the chain, `((unsigned char *)p + 8)[1]`), or since
 #361 P1 applied to the address of a variable of a scalar type
 (`varView`: `*(unsigned char *)&x`); never a member access through such
-a chain. Nor is an access refused, since #361 P1, whose type has a chunk
+a chain, except, since #599's C2, one whose member path the semantics
+recognises (`memberPun`; docs/C-SEMANTICS.md, *`slice.pun` and member
+chains*, with `slice.pun-unseq` beside it). Nor is an access refused, since #361 P1, whose type has a chunk
 other than one byte (`wideChunk`: `*(long *)&g.i`, `((struct s *)v)->a`
 for an `int a`, `&((struct s *)v)->a`): the semantics reads the
 classification only for a byte access (`Touch.Same`), so it cannot be
@@ -1677,7 +1705,7 @@ def checkCondArms (m : ReprMode) (loc : SrcPos) (ty : QualType) (q : Expr) : Res
   if mixedConv false m q then
     reject "slice.expr" loc
       "a pointer conversion of a conditional whose arms the semantics classifies differently (one a member access, the other a possible representation access) is outside the slice"
-  else if tcIn q && !goodPun m q && !wideChunk ty then
+  else if tcIn q && !goodPun m q && !wideChunk ty && !memberPun m ty q then
     reject "slice.pun" loc
       "a type-changing pointer conversion used inline for an access is outside the slice until subobject provenance (see Slice.checkCondArms)"
   else ok
@@ -2844,10 +2872,13 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   -- Lifting this refusal: keep the dedicated refusals of the VLA cases
   -- the semantics makes more undefined than C17 (docs/C-SEMANTICS.md,
   -- *Intake refusals for VLAs*: `vlaExitRetStmtExpr`, `vmPtrDiffFixed`,
-  -- and `compShallowOk`'s). The expressions the VLA statements reach (a
-  -- bound, a canonical size, the jump a `vlaExit` wraps) are checked
-  -- beside the refusal, as ordinary ones (docs/design/VLA.md, section
-  -- 3.1, *The ordinary traversal*).
+  -- and `compShallowOk`'s), fix or refuse the cases with none (its
+  -- *Lifting `slice.vla`* list: a VLA pointer from foreign code at an
+  -- empty flexible array member, case 6, needs no structure in the
+  -- unit, so `compShallowOk` does not cover it). The expressions the
+  -- VLA statements reach (a bound, a canonical size, the jump a
+  -- `vlaExit` wraps) are checked beside the refusal, as ordinary ones
+  -- (docs/design/VLA.md, section 3.1, *The ordinary traversal*).
   | st@(.vlaExit _ j), fl =>
     (if vlaExitRetStmtExpr st then
       reject "slice.vla" loc "a return whose value has a statement expression, in the scope of a variable length array, is outside the slice: a jump out of the statement expression would free the arrays though it stays in their scope"
@@ -3902,6 +3933,26 @@ def stmtListInits : List Stmt → List String
   | st :: ss => stmtInits st ++ stmtListInits ss
 end
 
+/-- Of a union entry `d` (`checkCompInit` asks it of the entries with
+`isUnion`): every member covers all of it. `d` is complete and nonempty,
+and its members are all named, at offset 0, neither bit-fields nor
+volatile, each of a standard integer type other than `_Bool` (`char` to
+`unsigned long long`: not `__int128`, nor a GNU bit-field-width type), a
+pointer type, `float` or `double`, whose size (`C.scalarSize`) is the
+union's. An ordinary scalar store to any member (`C.Mem.Store`) then
+writes every byte of the union, so no byte corresponds to another member
+but not to the one stored (C17 6.2.6.1p7), and none is padding (p6). -/
+def unionFull (d : Composite) : Bool :=
+  d.complete && !d.members.isEmpty &&
+    d.members.all (fun mb => mb.name.isSome && mb.bitField.isNone && mb.offset == 0 &&
+      !mb.type.quals.volatile &&
+      (match mb.type.ty with
+       | .int .char | .int .schar | .int .uchar | .int .short | .int .ushort | .int .int | .int .uint
+       | .int .long | .int .ulong | .int .llong | .int .ullong
+       | .pointer _ | .float .float | .float .double => true
+       | _ => false) &&
+      VerifiedCC.C.scalarSize Target.x86_64_linux mb.type.ty == some d.size)
+
 /-- An automatic object of a structure or union type, or of an array of
 them, declared without an initialiser (`.init x #[]`). Reaching the
 declaration either zeroes it (`C.Step.initAgg`, which the compiler
@@ -3925,9 +3976,12 @@ While a byte still holds `.undef`:
   decodes them to `mixed`, a
   one-byte `_Bool` one to `undef` (a character one picks,
   `C.Mem.LoadChar`): an object that holds a union by value, at any depth
-  (`deepAll`), is refused here, and so is one for which the table lacks
-  a by-value entry (`deepAll` fails too; completeness is
-  `checkCompObj`'s);
+  (`deepAll`), is refused here, unless every member of the union covers
+  all of it (`unionFull`: then every member store writes every byte, so
+  no such bytes exist, and a member read before any store is the
+  never-stored case below, docs/C-SEMANTICS.md, `c17-147`), and so is one
+  for which the table lacks a by-value entry (`deepAll` fails too;
+  completeness is `checkCompObj`'s);
 * a plain multi-byte integer read (`C.Chunk.int n s` with `n > 1`: not
   a character, `_Bool` or enumerated type), or a floating read
   (`C.Chunk.flt`, since #692's S3b, of a floating member or, since #869,
@@ -3966,12 +4020,12 @@ def checkCompInit (cs : Array Composite) (fb : FunctionBody) (inits : List Strin
   match QualType.heldComp? v.type with
   | some c => if inits.contains v.name || isRangeTemp v then ok else
       let nm := if v.source.isEmpty then v.name else v.source
-      if !deepAll cs (fun d => !d.isUnion) c then
+      if !deepAll cs (fun d => !d.isUnion || unionFull d) c then
         reject "slice.init" v.loc
-          s!"'{nm}' in '{fn}' is a union, or a structure or array that holds one (or whose layout is not known to hold none), without an initialiser; such an object needs an initialiser in this step"
+          s!"'{nm}' in '{fn}' has no initialiser and is, or holds by value, a union whose layout is not known, complete and nonempty, or some member of which is not a named, non-volatile, non-bit-field member at offset 0, of the union's size and of a standard integer type other than _Bool, a pointer type, float or double; such an object needs an initialiser in this step"
       else if C.regLikeIn fb v then
         reject "slice.init" v.loc
-          s!"'{nm}' in '{fn}' is a structure (or an array of them) without an initialiser whose address the function never takes, that it never assigns to and that has no alignment specifier (the intake classes it register-like, C17 6.3.2.1p2); such an object needs an initialiser in this step"
+          s!"'{nm}' in '{fn}' is a structure or union (or an array of them) without an initialiser whose address the function never takes, that it never assigns to and that has no alignment specifier (the intake classes it register-like, C17 6.3.2.1p2); such an object needs an initialiser in this step"
       else ok
   | none => ok
 
@@ -4336,6 +4390,7 @@ structure FullFacts where
   unionWrite : Bool := false
   deref : Bool := false
   riskyWrite : Bool := false
+  pun2 : Bool := false
   builtin : Bool := false
   rmw : List (Option String) := []
   call : Bool := false
@@ -4352,6 +4407,7 @@ structure FullFacts where
 def FullFacts.join (a b : FullFacts) : FullFacts :=
   { unionAcc := a.unionAcc + b.unionAcc, unionWrite := a.unionWrite || b.unionWrite,
     deref := a.deref || b.deref, riskyWrite := a.riskyWrite || b.riskyWrite,
+    pun2 := a.pun2 || b.pun2,
     builtin := a.builtin || b.builtin, rmw := a.rmw ++ b.rmw,
     call := a.call || b.call, sureCall := a.sureCall || b.sureCall,
     calls := a.calls + b.calls, accs := if a.manyAccs || b.manyAccs || 64 < a.accs.length + b.accs.length then [] else AccSet.union a.accs b.accs,
@@ -4399,7 +4455,11 @@ mutual
 /-- The facts of an expression; `root` says that it is the root of its
 full expression, whose own write is exempt from `unionWrite`. -/
 def Expr.facts (cs : Array Composite) (addr : List String) (track : Bool) : Expr → (root : Bool := false) → FullFacts
-  | .mk n _ _ _, root => ExprNode.facts cs addr track n root
+  | .mk n ty _ _, root =>
+    { pun2 := match n with
+        | .deref q _ => pun2 .elem ty q
+        | .member (.mk (.deref q _) ..) _ _ => pun2 .base ty q
+        | _ => false } ++ ExprNode.facts cs addr track n root
   termination_by structural x => x
 
 def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : ExprNode → (root : Bool := false) → FullFacts
@@ -4601,6 +4661,10 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
   (if f.unionAcc ≥ 2 && f.unionWrite || f.unionAcc ≥ 1 && f.deref && f.riskyWrite then
     reject "slice.union-unseq" e.loc
       "an expression with a write, not at its root, through a union member or a pointer, and a union member access that may overlap it, the two possibly unsequenced: the semantics takes two members with the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)"
+  else ok) ++
+  (if f.pun2 && f.riskyWrite then
+    reject "slice.pun-unseq" e.loc
+      "an expression with a designation through a type-changing pointer conversion, of a member path or of an aggregate through `*`, of a byte or an aggregate, and a write through a union member or a pointer that is not the root of the elaborated full expression (an implicit conversion, such as of a returned value, is a root above it): the semantics may keep the representation flag of the designated bytes where C17 has a distinct member, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.builtin && f.rmw.any (fun | some x => addr.contains x | none => true) then
     reject "slice.builtin-rmw" e.loc

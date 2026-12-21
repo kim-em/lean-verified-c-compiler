@@ -7,6 +7,7 @@ import TrackerTheorems.Logic.CompoundCallN
 import TrackerTheorems.Logic.CallOp
 import TrackerTheorems.Logic.CallValR
 import TrackerTheorems.Logic.KeepsPFrame
+import TrackerTheorems.Logic.AsgCond
 import LeanCFrontend.Frontend
 import VerifiedCC.C.WritableTactics
 
@@ -421,22 +422,24 @@ def a2Body? : Option Stmt :=
 #guard a2Body? == some (.block #[] #[.ret (some a2E)])
 
 /-- `a[2]` reads the integer at offset 8 of `a`'s block: the hypotheses
-are the unit's declaration of `a` (for `volFree`), its block, which
-decays (`DecayOK`, at `int[3]`'s 12 bytes and alignment 4), and the
-integer there. -/
+are the unit's declaration of `a` (for `volFree`), its block, live and
+aligned to 4 with `int[3]`'s 12 bytes (`DecayOK`; the decay itself asks
+no bytes, its read of `a[2]` the 4 at offset 8), and the integer
+there. -/
 theorem a2_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {P : Program}
     {g : GlobalVar} {b : BlockId} {blk : Block} (hu : L.units[a.unit]? = some P)
     (hg : P.globals.toList.find? (·.symbol == "a") = some g) (hgt : g.type = tArr3)
     (hres : L.resolve a.unit "a" = some b) (hb : m.blocks b = some blk) (hok : DecayOK blk 12 4)
     {v : Int} (hc : cellValAt m b 8 4 true 4 = some v) :
     pureVal ⟨L, a⟩ m a2E = some v := by
-  have hx : decayExtent L a m aV = (12, 4) := by
-    simp [decayExtent, aV, derefAddr, tArr3, tInt, QualType.ty, QualType.quals, Ast.Expr.ty, Ast.Expr.node,
+  have hx : decayExtent L a m aV = (0, 4) := by
+    simp [decayExtent, aV, tArr3, tInt, QualType.ty, QualType.quals, Ast.Expr.ty,
       runtimeArray, lenRuntime, arrayExtent, rowSize, objSize, scalarSize, rowAlign, hT]
-    exact ⟨rfl, rfl⟩
+    rfl
   simp only [aV] at hx
+  have hok0 : DecayOK blk 0 4 := ⟨hok.1, hok.2.1, Nat.zero_le _, hok.2.2.2⟩
   have hd : ptrVal ⟨L, a⟩ m (.mk (.conv .arrayDecay aV false false []) tPInt .rvalue (posA 44)) = some (.blk b 0) := by
-    simp [ptrVal, decayPtr, aV, refBlock, hres, hx, hb, hok]
+    simp [ptrVal, decayPtr, aV, refBlock, hres, hx, hb, hok0]
     rfl
   have hp : ptrVal ⟨L, a⟩ m (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false []) tPInt .rvalue (posA 44))
       (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) = some (.blk b 8) := by
@@ -2631,5 +2634,80 @@ example {m m₁ m₂ m₃ : Mem} (h : Keeps m m₁) (h' : Keeps m₁ m₂) (ho :
   KeepsP.of_keeps_trans h ((KeepsP.of_keeps h').of_observed ho)
 
 end KeepsPFrames
+
+namespace Crc32Rules
+
+variable {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {m : Mem} {Q : State → Prop}
+  {k : Cont} {stk : List Frame}
+
+/-- `sizeof(int)`, of type `size_t` (`unsigned long` here, C17 6.5.3.4p5). -/
+def sizeofInt : Expr := .mk (.sizeofType tInt 4 false) tUL .rvalue (pos 1)
+
+/-- **`sizeof(int)`** (C17 6.5.3.4p2, p5: the size, an integer constant
+of type `size_t`) is the size the frontend recorded. -/
+example {X : Ctx} : pureVal X m sizeofInt = some 4 := by simp [sizeofInt]
+
+/-- Its evaluation reads nothing that changes the memory: it ends in the
+value 4, with a footprint of reads only, in the memory `m` it started in
+(`exec_pure`'s `ValOut`). -/
+example {c : ExprCont} (hc : NotAsm c) :
+    Exec L E log (fun s => ∃ fp, Reads fp ∧ s = .expr (.val (.int 4) fp) c k a stk m)
+      (.expr (.src sizeofInt) c k a stk m) :=
+  (exec_pure hc (by simp [sizeofInt])).mono fun _ ⟨v, fp, hv, hr, hs⟩ => by
+    simp [sizeofInt] at hv; subst hv; exact ⟨fp, hr, hs⟩
+
+/-- **`x = c ? t : e;`** (C17 6.5.15p4, 6.5.16.1p2): with the condition
+and the chosen operand's value `z` known (`CondOK`), the statement stores
+`z` in `x`'s cell. -/
+example {lhs c t e : Ast.Expr} {b n al : Nat} {sg bc : Bool} {z : Int}
+    (hl : AsgVar ⟨L, a⟩ m lhs b n sg al) (hok : CondOK ⟨L, a⟩ m c t e tInt bc z)
+    (h : Exec L E log Q (.stmt .null k a stk (storeMem m b n z))) :
+    Exec L E log Q (.stmt (.expr (.mk (.assign lhs (.mk (.cond c t e) tInt .rvalue (pos 2))) tInt .rvalue (pos 1)))
+      k a stk m) :=
+  exec_asgCondStmt hl hok h
+
+/-- **The skipped operand is not evaluated** (C17 6.5.15p4): in
+`x = 0 ? 1 / 0 : 7;`, `CondOK` holds from the condition and the picked
+operand alone, though `1 / 0` has no value, and the statement stores 7. -/
+example {lhs : Ast.Expr} {b n al : Nat} {sg : Bool}
+    (hl : AsgVar ⟨L, a⟩ m lhs b n sg al)
+    (h : Exec L E log Q (.stmt .null k a stk (storeMem m b n 7))) :
+    Exec L E log Q (.stmt (.expr (.mk (.assign lhs (.mk (.cond (lit 0 2) divZ (lit 7 3)) tInt .rvalue (pos 2)))
+      tInt .rvalue (pos 1))) k a stk m) := by
+  have : pureVal ⟨L, a⟩ m divZ = none := by simp [divZ, lit, pureVal, Ast.Expr.ty, arithIntOf, intArith]
+  exact exec_asgCondStmt hl ⟨⟨0, by simp [lit, pureVal], rfl⟩, by simp [lit, pureVal], ⟨_, rfl⟩⟩ h
+
+end Crc32Rules
+/-! ### The decay of a member array
+
+`decayPtr`'s member case: `w.b`, the array member `i` of the
+structure or union of entry `c` in the local variable `w`, decays to
+the start of `w`'s block when the member is at offset 0 of it
+(`memberPtr` keeps the pointer) and the block passes the decay's check
+(`member_decay_zero`), and to no pointer when the member is at a
+nonzero offset (`member_decay_nonzero`), which `decayPtr` leaves to
+other rules. -/
+
+section MemberDecay
+
+def tUC8 : QualType := .mk (.array (.mk (.int .uchar) {} none) (.fixed 8)) {} none
+def tUCP : QualType := .mk (.pointer (.mk (.int .uchar) {} none)) {} none
+def wV (c : CompositeId) : Expr := .mk (.var (.local "w")) (.mk (.composite c) {} none) .lvalue (posA 1)
+def wMem (c : CompositeId) (i : Nat) : Expr := .mk (.member (wV c) c i) tUC8 .lvalue (posA 2)
+
+theorem member_decay_zero {X : Ctx} {m : Mem} {c : CompositeId} {i : Nat} {b : BlockId} {blk : Block} {n al : Nat}
+    (hr : refBlock X (.local "w") = some b) (hx : decayExtent X.L X.act m (wMem c i) = (n, al))
+    (hb : m.blocks b = some blk) (hm : memberPtr X m c i (.blk b 0) = some (.blk b 0)) (hok : DecayOK blk n al) :
+    ptrVal X m (.mk (.conv .arrayDecay (wMem c i) false false []) tUCP .rvalue (posA 2)) = some (.blk b 0) := by
+  simp only [wMem, wV, tUC8] at hx
+  simp [ptrVal, decayPtr, wMem, wV, hr, hx, hb, hm, hok, runtimeArray, tUC8, QualType.ty, lenRuntime]
+
+theorem member_decay_nonzero {X : Ctx} {m : Mem} {c : CompositeId} {i : Nat} {b : BlockId} {blk : Block} {o : Nat}
+    (ho : o ≠ 0) (hr : refBlock X (.local "w") = some b) (hb : m.blocks b = some blk)
+    (hm : memberPtr X m c i (.blk b 0) = some (.blk b o)) :
+    ptrVal X m (.mk (.conv .arrayDecay (wMem c i) false false []) tUCP .rvalue (posA 2)) = none := by
+  simp [ptrVal, decayPtr, wMem, wV, hr, hb, hm, ho, runtimeArray, tUC8, QualType.ty, lenRuntime]
+
+end MemberDecay
 
 end VerifiedCC.LogicTests

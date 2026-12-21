@@ -1983,6 +1983,14 @@ private def has (id : String) (src : String) : Bool :=
 #guard has "slice.vla" "int f(int n, int (*p)[n]) { p -= 1; return 0; }"
 #guard has "slice.vla" "int f(int n, int (*p)[n]) { ++p; return 0; }"
 #guard has "slice.vla" "int f(int n, int (*p)[n]) { p--; return 0; }"
+-- The decay of a VLA pointer from foreign code at an empty flexible array
+-- member's as-if element, which the semantics leaves undefined where C17
+-- 6.7.2.1p18 defines it (docs/C-SEMANTICS.md, *Lifting `slice.vla`*, case
+-- 6): no dedicated refusal keeps it out, as the unit names no structure;
+-- today `slice.vla` and the generic checks of variably modified types and
+-- their conversions do, and this pins the whole set.
+#guard ids? "void *row(void); int f(int n) { typedef int Row[n]; Row *p = row(); return *p != 0; }" ==
+  some ["slice.vla", "slice.vla", "slice.vla", "slice.vla", "slice.conv", "slice.vla", "slice.vla"]
 -- A reference through another name of a symbol that `__asm__` labels
 -- share (`VarRef.global s (some n)`, lean-c-frontend a66caf2): refused
 -- under `slice.asm-shared`, as an object and as a callee
@@ -4681,8 +4689,18 @@ private def puns : String := "struct S { char c; int i; }; struct S s; "
 #guard (ids? (puns ++ "int f(void) { return ((const volatile struct S *)&s)->c; }")).map
     (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
 #guard ids? (puns ++ "int f(void) { return ((const struct S *)&s)->c; }") == some []
-#guard ids? (puns ++ "struct T { char d; int j; }; int f(void) { return ((struct T *)&s)->d; }") ==
-  some ["slice.pun", "slice.pun"]
+-- (Since #599's C2 a member path the semantics recognises is in,
+-- `Slice.memberPun`, so these use a call's result, which it does not.)
+#guard ids? (puns ++ "struct S *h(void); struct T { char d; int j; }; int f(void) { return ((struct T *)h())->d; }") ==
+  some ["slice.pun"]
+-- The original forms: `((struct T *)&s)->d` is in (the read steps and keeps
+-- its flag, `SemTestsMemberRepr.pun1034_load_steps`, `pun1034_repr`); the
+-- two volatile ones are refused by the type checks alone.
+#guard ids? (puns ++ "struct T { char d; int j; }; int f(void) { return ((struct T *)&s)->d; }") == some []
+#guard (ids? (puns ++ "struct T { char d; int j; }; struct T t; int f(void) { return ((volatile struct S *)&t)->c; }")).map
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
+#guard (ids? (puns ++ "int f(void) { return ((const volatile struct S *)(char *)&s)->c; }")).map
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
 #guard (ids? "int f(void) { double x = 1; return *(const volatile double *)&x > 0.0; }").map
     (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
 #guard (ids? "int f(void) { double x = 1; return ((const volatile double *)&x)[0] > 0.0; }").map
@@ -4756,7 +4774,7 @@ private def dpQ (q : Quals := {}) : QualType := .mk (.pointer (dQ q)) {} none
 
 -- A genuinely type-changing conversion with an endpoint outside the slice
 -- is still `slice.pun`, beside the type checks' refusals.
-#guard (ids? (puns ++ "struct T { char d; int j; }; struct T t; int f(void) { return ((volatile struct S *)&t)->c; }")).map
+#guard (ids? (puns ++ "struct T { char d; int j; }; struct T *h(void); int f(void) { return ((volatile struct S *)h())->c; }")).map
     (fun l => (l.contains "slice.pun", l.contains "slice.type")) == some (true, true)
 
 -- The array shapes the tracker credits to aggregates (#1034), with the
@@ -4781,7 +4799,7 @@ private def dpQ (q : Quals := {}) : QualType := .mk (.pointer (dQ q)) {} none
 -- both units are refused by the type checks.
 #guard (ids? (puns ++ "int f(void) { return ((const volatile struct S *)(void *)&s)->c; }")).map
     (fun l => (l.contains "slice.pun", l.contains "slice.type")) == some (false, true)
-#guard (ids? (puns ++ "int f(void) { return ((const volatile struct S *)(char *)&s)->c; }")).map
+#guard (ids? (puns ++ "struct S *h(void); int f(void) { return ((const volatile struct S *)(char *)h())->c; }")).map
     (fun l => (l.contains "slice.pun", l.contains "slice.type")) == some (true, true)
 
 -- Below the pointer and array layers `CType.same` decides: qualifiers

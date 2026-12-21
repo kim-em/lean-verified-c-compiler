@@ -17,8 +17,9 @@ the object, and the lvalue designates no `volatile` object (`volFree`).
 The parts, each generic:
 
 * `decayExtent_arrayVar`, `arrayExtent_int`: the extent the decay of a
-  variable of array type checks, for an array of integers its length
-  times the element's size, at the element's alignment;
+  variable of array type checks, no bytes at the array's alignment, and
+  for an array of integers its length times the element's size, at the
+  element's alignment;
 * `ptrVal_decay`, `ptrVal_ptrAdd`: the decayed pointer, and the pointer
   `k` elements on;
 * `pureVal_derefInt`: the read through the pointer;
@@ -33,15 +34,14 @@ namespace VerifiedCC.Logic
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
-/-- **The extent the decay of a variable of array type checks**: the
-array's extent (`arrayExtent`), at least as aligned as its declared
-alignment, for an array of a size known at compile time. -/
+/-- **The extent the decay of a variable of array type checks**: no
+bytes, at least as aligned as its declared alignment and the array's
+(`arrayExtent`), for an array of a size known at compile time. -/
 theorem decayExtent_arrayVar {L : Linked} {a : Act} {m : Mem} {r : VarRef} {t : QualType} {l : SrcPos}
     (hrt : runtimeArray t.ty = false) :
     decayExtent L a m (.mk (.var r) t .lvalue l) =
-      ((arrayExtent L.target (L.prog a.unit) t.ty).1,
-        max t.quals.align (arrayExtent L.target (L.prog a.unit) t.ty).2) := by
-  simp [decayExtent, derefAddr, Ast.Expr.ty, Ast.Expr.node, hrt]
+      (0, max t.quals.align (arrayExtent L.target (L.prog a.unit) t.ty).2) := by
+  simp [decayExtent, Ast.Expr.ty, hrt]
 
 /-- **The extent of an array of `n` integers** of size `sz` and
 alignment `al`. -/

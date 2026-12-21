@@ -84,6 +84,55 @@ theorem envOps_keep {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : m.E
   | output _ ih => exact ih (fun op hop => hr op (by simp [hop])) hw
   | input _ ih => exact ih (fun op hop => hr op (by simp [hop])) hw
 
+/-- **A function's block after the environment's operations that read
+nothing** was there before, of the same kind and sharing: the operations
+write only writable blocks (objects), allocate objects, and free a block
+keeping its kind and sharing. -/
+theorem envOps_fnBlock {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : m.EnvOps A ops m')
+    (hr : Libc.NoReads ops) :
+    ∀ b blk', m'.blocks b = some blk' → blk'.isObject = false →
+      ∃ blk, m.blocks b = some blk ∧ blk.kind = blk'.kind ∧ blk.shared = blk'.shared := by
+  induction he with
+  | nil => intro b blk' hb _; exact ⟨blk', hb, rfl, rfl⟩
+  | read => exact absurd rfl (hr _ List.mem_cons_self _ _)
+  | @write m₀ _ a v ops b blk base hs hwr hrest ih =>
+    intro b' blk' hb' hf
+    obtain ⟨blk₁, hb₁, hk, hsh⟩ := ih (fun op hop => hr op (by simp [hop])) b' blk' hb' hf
+    by_cases e : b' = b
+    · subst e
+      simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hb₁
+      subst hb₁
+      exfalso
+      have hk' : blk.kind = blk'.kind := by simpa [Mem.setBytes] using hk
+      have hw : blk.isWritable = true := hwr.1
+      revert hw hf
+      simp only [Block.isWritable, Block.isObject, hk']
+      split <;> simp
+    · exact ⟨blk₁, by simpa [Mem.update, e] using hb₁, hk, hsh⟩
+  | @alloc m₀ _ a n ops blk hn ha hb hv hkb hrest ih =>
+    intro b' blk' hb' hf
+    obtain ⟨blk₁, hb₁, hk, hsh⟩ := ih (fun op hop => hr op (by simp [hop])) b' blk' hb' hf
+    by_cases e : b' = m₀.next
+    · subst e
+      simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hb₁
+      subst hb₁
+      simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hb
+      subst hb
+      exfalso
+      revert hf; simp [Block.isObject, ← hk]
+    · exact ⟨blk₁, by simpa [Mem.alloc, Mem.update, e] using hb₁, hk, hsh⟩
+  | @free m₀ _ a ops b blk hb hal hown ha hrest ih =>
+    intro b' blk' hb' hf
+    obtain ⟨blk₁, hb₁, hk, hsh⟩ := ih (fun op hop => hr op (by simp [hop])) b' blk' hb' hf
+    by_cases e : b' = b
+    · subst e
+      simp only [Mem.free, Mem.update, ↓reduceIte, Option.some.injEq] at hb₁
+      subst hb₁
+      exact ⟨blk, hb, hk, hsh⟩
+    · exact ⟨blk₁, by simpa [Mem.free, Mem.update, e] using hb₁, hk, hsh⟩
+  | output _ ih => exact ih (fun op hop => hr op (by simp [hop]))
+  | input _ ih => exact ih (fun op hop => hr op (by simp [hop]))
+
 section
 variable {L : Linked} {E : EnvSpec}
 
