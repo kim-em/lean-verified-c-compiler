@@ -1455,7 +1455,7 @@ def boolInitPtrsIn (d : Dialect) (file text : String) (p : Program) : List SrcPo
   -- tokens the parser does (Codex round 4 on PR #795: `*_Pragma("x"))`).
   boolInitPtrs (Syntax.liftPragmas (Syntax.lex d file text).1).1 p
 
-/-! ### Conditionals in floating static initialisers (#1121)
+/-! ### Conditionals in floating and pointer static initialisers (#1121)
 
 The pinned frontend takes `(void *)(void *)0`, a null pointer but no null
 pointer constant (C17 6.3.2.3p3), for one, so it types a conditional
@@ -1467,15 +1467,26 @@ floating object's or member's initialiser it then folds the whole
 expression to a floating constant (`static double d = (char *)((1 ? a :
 (void *)(void *)0) + 1) - (char *)a;` is 4, GCC's 1), which leaves
 nothing for the slice to refuse (`Slice.checkStaticInit` refuses the
-arithmetic where it is kept). Integer objects and members already get
-the scans above, which refuse any such initialiser; this check refuses
-a floating one's (`float`, `double`, `long double`, complex or atomic
-ones too) that has both a `?` and a token that may form a pointer
-value (`ptrFormTok`: an identifier other than an admitted name of
+arithmetic where it is kept), and in a pointer object's or member's it
+can fold the arithmetic away as well (`ptrLeaf`). Integer objects and
+members already get the scans above, which refuse any such initialiser.
+
+This check refuses, at its first `?`, the initialiser of a floating
+object or member (`float`, `double`, `long double`, complex or atomic
+ones too) that has both a `?` and a token that may form a pointer value
+(`ptrFormTok`: an identifier other than an admitted name of
 `IntNames.ok`, an enumeration constant or integer typedef name, a `&`,
-or a string literal), at its first `?`: conservative, as it refuses
-correct conditionals of pointers (`(1 ? a : (void *)0)`) too. The fix
-in lean-c-frontend (d4fe3bf7) lifts it with pin bump 4. -/
+or a string literal), and that of a pointer object or member that also
+has a token that may spell a pointer to `void` (`voidSpellTok`: the
+`void` keyword, a `typeof` keyword in any of its spellings, or a typedef
+name of the unit). The frontend's mistaken constant is `(void *)0` under
+further identity casts to a pointer to `void`, whose type a source can
+spell only so. The tokens are the unit's after preprocessing, as the
+frontend lexes them (`floatCondPtrsIn`), as for every scan of this
+module, so a `NULL` or another macro that expands to `void` counts. It
+is conservative: it refuses correct conditionals (`(1 ? a : (void *)0)`
+in a floating initialiser, `static char *s = X ? "a" : NULL;`) too. The
+fix in lean-c-frontend (d4fe3bf7) lifts it with pin bump 4 (#1168). -/
 
 /-- A floating leaf: a real or complex floating type, atomic or not. -/
 def floatLeaf : CType → Bool
@@ -1483,16 +1494,28 @@ def floatLeaf : CType → Bool
   | .atomic b _ _ => floatLeaf b
   | _ => false
 
-/-- The type holds floating objects: a floating type (`floatLeaf`), or
-an array of one. -/
-def cHasFloat : CType → Bool
-  | .array (.mk t _ _) _ => cHasFloat t
-  | t => floatLeaf t
+/-- A pointer leaf, atomic or not. A pointer object's or member's
+initialiser loses the conditional's arithmetic to the fold as well: a
+comparison in a conditional's condition is folded to its value (`static
+int *p = ((1 ? a : (void *)(void *)0) + 1 == a + 1) ? a : 0;` is `a`,
+GCC's null pointer), and an address sum is rebuilt from its base
+(`(int *)((long)a + ((char *)((1 ? a : (void *)(void *)0) + 4) - (char
+*)a))` is `a + 4`, GCC's `a + 1`). -/
+def ptrLeaf : CType → Bool
+  | .atomic b _ _ => ptrLeaf b
+  | t => t matches .pointer _
 
-/-- The composites of `comps` (by index) holding, at any depth, a
-floating leaf (`floatLeaf`): `nonIntComps`'s worklist, with
-`floatLeaf` for its leaf test. -/
-def floatComps (comps : Array Composite) : Std.HashSet Nat := Id.run do
+/-- A leaf this check scans: a floating or a pointer one. -/
+def condLeaf (t : CType) : Bool := floatLeaf t || ptrLeaf t
+
+/-- The type holds leaves of `leaf`: one, or an array of one. -/
+def cHasLeaf (leaf : CType → Bool) : CType → Bool
+  | .array (.mk t _ _) _ => cHasLeaf leaf t
+  | t => leaf t
+
+/-- The composites of `comps` (by index) holding, at any depth, a leaf
+of `leaf`: `nonIntComps`'s worklist, with `leaf` for its leaf test. -/
+def leafComps (leaf : CType → Bool) (comps : Array Composite) : Std.HashSet Nat := Id.run do
   let mut parents : Std.HashMap Nat (List Nat) := {}
   let mut work : List Nat := []
   let mut n := 0
@@ -1502,7 +1525,7 @@ def floatComps (comps : Array Composite) : Std.HashSet Nat := Id.run do
       n := n + 1
       match directComp m.type.ty with
       | some d => parents := parents.insert d (i :: parents.getD d [])
-      | none => if floatLeaf (elemTy m.type.ty) then work := i :: work
+      | none => if leaf (elemTy m.type.ty) then work := i :: work
     i := i + 1
   let mut s : Std.HashSet Nat := {}
   for _ in [0:n + 1] do
@@ -1515,12 +1538,12 @@ def floatComps (comps : Array Composite) : Std.HashSet Nat := Id.run do
         work := parents.getD c [] ++ work
   return s
 
-/-- The type holds a floating leaf, given `s`, the composites that hold
-one (`floatComps`). -/
-def holdsFloat (s : Std.HashSet Nat) : CType → Bool
-  | .array (.mk t _ _) _ => holdsFloat s t
+/-- The type holds a leaf of `leaf`, given `s`, the composites that hold
+one (`leafComps leaf`). -/
+def holdsLeaf (leaf : CType → Bool) (s : Std.HashSet Nat) : CType → Bool
+  | .array (.mk t _ _) _ => holdsLeaf leaf s t
   | .composite id => s.contains id
-  | t => floatLeaf t
+  | t => leaf t
 
 /-- A token that may form a pointer value: an identifier not in `ok`
 (`IntNames.ok`: the admitted enumeration constants and integer typedef
@@ -1530,20 +1553,33 @@ def ptrFormTok (ok : Std.HashSet String) : TokKind → Bool
   | .punct .amp | .str _ => true
   | _ => false
 
-/-- The first `?` of `ts`, if `ts` also has a token of `ptrFormTok`. -/
-def floatCondBad (ok : Std.HashSet String) (ts : List Token) : Option SrcPos :=
-  if ts.any (fun t => ptrFormTok ok t.kind) then (ts.find? (·.kind == .punct .question)).map (·.pos) else none
+/-- A token that may spell a pointer to `void` type: the `void`
+keyword, a `typeof` keyword (`typeof`, `typeof_unqual`, `__typeof__`,
+`__typeof`), or a name in `tds`, the unit's typedef names. -/
+def voidSpellTok (tds : Std.HashSet String) : TokKind → Bool
+  | .kw .void | .kw .typeof | .kw .typeofStd | .kw .typeofUnqual => true
+  | .ident n => tds.contains n
+  | _ => false
+
+/-- The first `?` of `ts`, if `ts` also has a token of `ptrFormTok`
+and, for a pointer leaf (`ptr`), one of `voidSpellTok`. -/
+def condBad (ok tds : Std.HashSet String) (ptr : Bool) (ts : List Token) : Option SrcPos :=
+  if ts.any (fun t => ptrFormTok ok t.kind) && (!ptr || ts.any (fun t => voidSpellTok tds t.kind)) then
+    (ts.find? (·.kind == .punct .question)).map (·.pos)
+  else none
 
 /-- The first `?` of the initialiser `[j, e)` of `toks` of a structure or
-union object (or an array of them) that fails `floatCondBad` in an
-element (`leafRanges`) whose scalar in the typed initialiser `si`
-(`scalars`, placed by position, `idx`) is floating, or, when the object
-holds a floating leaf (`hf`), in one no scalar is placed in (its member is
-not known). A whole initialiser that is not a list, or one `leafRanges`
-does not take, is checked whole. -/
-def floatCondAgg (ok : Std.HashSet String) (idx : Std.HashMap SrcPos Nat) (hf : Bool)
+union object (or an array of them) that fails `condBad` in an element
+(`leafRanges`) whose scalar in the typed initialiser `si` (`scalars`,
+placed by position, `idx`) is a floating or a pointer leaf (`condBad`
+for the leaf's kind), or, in one no scalar is placed in (its member is
+not known), when the object holds a floating leaf (`hf`, the floating
+rule) or else a pointer one (`hp`, the pointer rule). A whole
+initialiser that is not a list, or one `leafRanges` does not take, is
+checked whole, by the floating rule when `hf`. -/
+def condAgg (ok tds : Std.HashSet String) (idx : Std.HashMap SrcPos Nat) (hf hp : Bool)
     (toks : Array Token) (j e : Nat) (si : StaticInit) : Option SrcPos :=
-  let whole := floatCondBad ok (toks.extract j e).toList
+  let whole := condBad ok tds (!hf) (toks.extract j e).toList
   if (toks[j]?.map (·.kind)) != some (.punct .lbrace) then whole else
   match leafRanges toks (j + 1) 1 true #[] with
   | none => whole
@@ -1559,8 +1595,11 @@ def floatCondAgg (ok : Std.HashSet String) (idx : Std.HashMap SrcPos Nat) (hf : 
       if d then none else
       let ts := (toks.extract a b).toList
       match ty[a]? with
-      | some (.mk t _ _) => if floatLeaf (elemTy t) then floatCondBad ok ts else none
-      | none => if hf then floatCondBad ok ts else none
+      | some (.mk t _ _) =>
+        if floatLeaf (elemTy t) then condBad ok tds false ts
+        else if ptrLeaf (elemTy t) then condBad ok tds true ts
+        else none
+      | none => if hf then condBad ok tds false ts else if hp then condBad ok tds true ts else none
 
 /-- The index just past the bracket closing the one at index `i` of
 `toks` (at depth `d`, 1 just after it), or the end. -/
@@ -1575,10 +1614,12 @@ def closeAfter (toks : Array Token) (i d : Nat) : Nat :=
 termination_by toks.size - i
 
 /-- For each object of `p` with static or thread storage duration holding
-a floating leaf (a floating object, an array of them, or a structure or
-union holding one at any depth) and with an initialiser, the first `?`
-of its initialiser that fails `floatCondBad` (`floatCondAgg` for a
-structure or union), in source order. The initialiser is found as
+a floating or pointer leaf (`condLeaf`: a floating or pointer object, an
+array of them, or a structure or union holding one at any depth) and
+with an initialiser, the first `?` of its initialiser that fails
+`condBad` (`condAgg` for a structure or union), in source order. The
+typedef names are the unit's (`p.typedefs`) and those the typedef scan
+finds in blocks (`TdSt.block`, `TdSt.bool`). The initialiser is found as
 `boolInitPtrs` finds it; a compound literal's object (at its `(`) is
 checked over its brace-enclosed list (from the `{` after its type name's
 `)`); an object whose initialiser is not found, and is not a zero one,
@@ -1590,7 +1631,10 @@ def floatCondPtrs (toks : Array Token) (p : Program) : List SrcPos :=
       (m.insertIfNew t.pos i, i + 1)).1
   let td := typedefScan toks
   let ok : Std.HashSet String := if scopeHazard toks p then {} else (intNames p td).ok
-  let fc := if p.globals.any (fun g => !zeroInit g.init && cHasComp g.type.ty) then floatComps p.composites else {}
+  let tds : Std.HashSet String := p.typedefs.foldl (init := td.block.union td.bool) fun a (n, _) => a.insert n
+  let anyComp := p.globals.any (fun g => !zeroInit g.init && cHasComp g.type.ty)
+  let fc := if anyComp then leafComps floatLeaf p.composites else {}
+  let pc := if anyComp then leafComps ptrLeaf p.composites else {}
   let posIx (q : SrcPos) : Nat := (idx[q]?).getD toks.size
   let inOrder (rs : List SrcPos) : List SrcPos :=
     let b := rs.foldl (init := Array.replicate (toks.size + 1) ([] : List SrcPos)) fun b q =>
@@ -1598,10 +1642,12 @@ def floatCondPtrs (toks : Array Token) (p : Program) : List SrcPos :=
     b.foldr (fun l acc => l.reverseAux acc) []
   let check (g : GlobalVar) (j e : Nat) : Option SrcPos :=
     if cHasComp g.type.ty then
-      floatCondAgg ok idx (holdsFloat fc g.type.ty) toks j e ((g.init.map (·.typed)).getD .zero)
-    else floatCondBad ok (toks.extract j e).toList
+      condAgg ok tds idx (holdsLeaf floatLeaf fc g.type.ty) (holdsLeaf ptrLeaf pc g.type.ty) toks j e
+        ((g.init.map (·.typed)).getD .zero)
+    else condBad ok tds (!cHasLeaf floatLeaf g.type.ty) (toks.extract j e).toList
   inOrder <| p.globals.toList.filterMap fun g =>
-    if zeroInit g.init || !(cHasFloat g.type.ty || holdsFloat fc g.type.ty) then none else
+    if zeroInit g.init || !(cHasLeaf condLeaf g.type.ty || holdsLeaf floatLeaf fc g.type.ty
+        || holdsLeaf ptrLeaf pc g.type.ty) then none else
     match idx[g.loc]? with
     | none => some g.loc
     | some i =>

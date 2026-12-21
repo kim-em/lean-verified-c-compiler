@@ -338,6 +338,15 @@ STMT_EXPR_ATTR_MSG = (
     "it the type void after a fallthrough or assume attribute statement, and the scan cannot rule "
     "that out here (issue #997; refused until lean-c-frontend fixes it) [driver.stmt-expr-attr]")
 GNU_FOLD_MSGS = (ALIGNOF_FUNCTION_MSG, ALIGNOF_ASSIGN_MSG, STMT_EXPR_DECL_MSG, STMT_EXPR_ATTR_MSG)
+# The refusal of a conditional in a floating or pointer static initialiser
+# (issue #1121; Driver/BoolInit.lean, floatCondPtrs).
+NULL_COND_MSG = (
+    "this conditional in the initialiser of a floating or pointer object or member with static or "
+    "thread storage duration, whose initialiser may also form a pointer (an identifier other than "
+    "an enumeration constant or integer typedef name, a & or a string literal), is outside the "
+    "verified subset: the frontend folds a conditional in a floating or pointer static "
+    "initialiser, whose type may be wrong for a null pointer that is no null pointer constant "
+    "('(void *)(void *)0', C17 6.3.2.3p3, 6.5.15p6, #1121) [driver.null-cond-float]")
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.
@@ -372,8 +381,9 @@ def subset_reason(line, path):
     PATH? `lean-cc: PATH: ` and one of the overflow messages or the
     <threads.h> refusal of a C99 unit (`THREADS_C99`), or
     `lean-cc: FILE:L[:C]: ` (FILE holding no ": ") and the folded-'%',
-    _Bool-initialiser or one of issue #980's GNU-fold messages
-    (`GNU_FOLD_MSGS`), to the end of the line."""
+    _Bool-initialiser, issue #1121's conditional (`NULL_COND_MSG`) or one
+    of issue #980's GNU-fold messages (`GNU_FOLD_MSGS`), to the end of
+    the line."""
     if not line.startswith("lean-cc: "):
         return False
     rest = line[len("lean-cc: "):]
@@ -385,7 +395,7 @@ def subset_reason(line, path):
     # FILE may be a #line name, but one holding ": " fails closed: every
     # other driver message starts `lean-cc: X: `, so its own text, with
     # a #line name it quotes, could otherwise pass for FILE.
-    for m in (FOLDED_REM_MSG, BOOL_INIT_MSG) + GNU_FOLD_MSGS:
+    for m in (FOLDED_REM_MSG, BOOL_INIT_MSG, NULL_COND_MSG) + GNU_FOLD_MSGS:
         loc = rest[:-len(m) - 2]
         if rest.endswith(": " + m) and ": " not in loc and POSITION.fullmatch(loc):
             return True

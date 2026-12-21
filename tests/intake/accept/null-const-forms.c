@@ -5,7 +5,8 @@
    to the refusal of `(void *)(void *)0`'s conversion (Slice.checkConv).
    A static initialiser's conditional without pointer arithmetic on it,
    `1 ? a : 0`, stays admitted next to the refusal of that arithmetic
-   (Slice.checkStaticInit). */
+   (Slice.checkStaticInit), and next to the driver's of a pointer
+   conditional with a `void` spelling (driver.null-cond-float). */
 int a[4];
 int argc = 1;
 static int *s = 1 ? a : 0;

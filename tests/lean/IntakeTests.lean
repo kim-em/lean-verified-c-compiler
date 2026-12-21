@@ -4781,10 +4781,20 @@ theorem null_nonconst_static :
       condBase (ex (.var (.global "a")) ipQ)) = (true, true, true, false) := by
   decide +kernel
 
+/-- `checkStaticInit` refuses pointer arithmetic on a conditional
+(`slice.init`, #1121), and not on another pointer. -/
+theorem null_nonconst_static_refused :
+    let k := ex (.cond (ex (.intConst 1) intQ) (ex (.var (.global "a")) ipQ) (ex (.var (.global "b")) ipQ)) ipQ
+    let one := ex (.intConst 1) intQ
+    (idsOf (checkStaticInit (at_ "t.c") (.scalar (ex (.ptrAdd k one 4 false) ipQ))).rejections,
+      idsOf (checkStaticInit (at_ "t.c") (.scalar (ex (.ptrAdd (ex (.var (.global "a")) ipQ) one 4 false) ipQ))).rejections) =
+      (["slice.init"], []) := by
+  decide +kernel
+
 /-! A static initialiser's pointer arithmetic on a conditional is refused,
 in each of its forms, through casts and in a nested list and at a
-`static` local; the conditional alone, and arithmetic on another
-pointer, stay admitted. -/
+`static` local, with a correct `(void *)0` arm too; the conditional
+alone, and arithmetic on another pointer, stay admitted. -/
 #guard ["static char *r = (char *)((1 ? a : (void *)(void *)0) + 1);",
     "static char *r = (char *)(1 + (1 ? a : (void *)(void *)0));",
     "static char *r = (char *)((1 ? a + 2 : (void *)(void *)0) - 1);",
@@ -4792,7 +4802,9 @@ pointer, stay admitted. -/
     "static char *r = (char *)(int *)(char *)((1 ? a : (void *)(void *)0) + 1);",
     "static char *r = (char *)(&*(1 ? a : (void *)(void *)0) + 1);",
     "struct s { int k; char *r; }; static struct s t[1] = { { 0, (char *)((1 ? a : (void *)(void *)0) + 1) } };",
-    "int g(void) { static char *r = (char *)((1 ? a : (void *)(void *)0) + 1); return r != 0; }"].all
+    "int g(void) { static char *r = (char *)((1 ? a : (void *)(void *)0) + 1); return r != 0; }",
+    -- Over-refused: a correct `(void *)0` arm (docs/TRUST.md).
+    "static char *r = (char *)((1 ? a : (void *)0) + 1);"].all
   fun b => (nnMsgs? s!"int a[4]; {b}").map
     (fun ms => ms.any (nnHolds · "pointer arithmetic on a conditional in a static initializer")) == some true
 #guard ["static int *p = 1 ? a : 0;", "static int *p = a + 1;", "static char *r = (char *)&a[1];"].all

@@ -1962,7 +1962,7 @@ theorem alignof_comma_scan : True := by
   trivial
 
 /-- The positions (line, column) of the conditionals of `src`'s floating
-static initialisers that `BoolInit.floatCondPtrsIn` refuses. -/
+and pointer static initialisers that `BoolInit.floatCondPtrsIn` refuses. -/
 def floatCondCols (src : String) : Option (List (Nat × Nat)) :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
   | .ok p => some ((BoolInit.floatCondPtrsIn ({} : LeanCFrontend.Options).dialect "test.c" src p).map
@@ -1970,12 +1970,15 @@ def floatCondCols (src : String) : Option (List (Nat × Nat)) :=
   | .error _ => none
 
 /-- A floating static initialiser with a `?` and a token that may form a
-pointer is refused at its `?` (`driver.null-cond-float`, #1121): the
-pinned frontend folds `(char *)((1 ? a : (void *)(void *)0) + 1) - (char
-*)a` to 4, GCC's value is 1. In an object, an array, a structure's
+pointer, and a pointer one that also has a token that may spell a
+pointer to `void` (`voidSpellTok`), is refused at its `?`
+(`driver.null-cond-float`, #1121): the pinned frontend folds `(char
+*)((1 ? a : (void *)(void *)0) + 1) - (char *)a` to 4, GCC's value is 1,
+and a pointer object's comparison in a condition or address sum loses
+the conditional to the fold. In an object, an array, a structure's
 member (and a nested one), a block-scope static object and a compound
-literal's object; not without a `?`, without a pointer-forming token, or
-in an integer or pointer member. -/
+literal's object; not without a `?`, without a pointer-forming token, in
+an integer member, or in a pointer leaf without a `void` spelling. -/
 theorem null_cond_float_scan : True := by
   run_tac expectEq (floatCondCols "int a[4];\nstatic double d = (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a;") (some [(2, 31)])
   run_tac expectEq (floatCondCols "int a[4];\ndouble d = (char *)((1 ? a : (void *)(void *)0) + 1) == (char *)a + 1;") (some [(2, 24)])
@@ -1984,12 +1987,45 @@ theorem null_cond_float_scan : True := by
   run_tac expectEq (floatCondCols "int a[4];\nstruct T { struct { double x; } in; } t = { { (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a } };") (some [(2, 59)])
   run_tac expectEq (floatCondCols "int a[4];\nint f(void) { static double d = (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a; return (int)d; }") (some [(2, 45)])
   run_tac expectEq (floatCondCols "enum { E = 1 };\nstatic double d = 1 ? 2.0 : 3.0;\nstatic double e = sizeof(int);\nstatic double f = E ? 1.5 : 2.5;\nstatic double g = 0;") (some [])
+  run_tac expectEq (floatCondCols "int a[4], x;\nstruct S { int k; double y; } s = { 1 ? 2 : 3, 1.0 };") (some [])
   run_tac expectEq (floatCondCols "int a[4], x;\nstruct S { int *p; int k; double y; } s = { 1 ? &x : 0, 1 ? 2 : 3, 1.0 };") (some [])
+  -- A pointer object's or member's (Codex round 2 on PR #1149, P1-1 and
+  -- P1-2): a comparison in a condition folded to its value, an address
+  -- sum rebuilt from its base.
+  run_tac expectEq (floatCondCols "int a[4];\nstatic int *p = ((1 ? a : (void *)(void *)0) + 1 == a + 1) ? a : 0;") (some [(2, 21)])
+  run_tac expectEq (floatCondCols "int a[8];\nstatic int *p = (int *)((long)a + ((char *)((1 ? a : (void *)(void *)0) + 4) - (char *)a));") (some [(2, 48)])
+  run_tac expectEq (floatCondCols "int a[4], x;\nstruct S { int *p; int k; double y; } s = { 1 ? &x : (void *)0, 1 ? 2 : 3, 1.0 };") (some [(2, 47)])
+  run_tac expectEq (floatCondCols "int a[4];\nint *q[2] = { a, (int *)((long)a + (((1 ? a : (void *)(void *)0) + 1 == a + 1) ? 4 : 0)) };") (some [(2, 41)])
+  run_tac expectEq (floatCondCols "int a[4];\nstatic int *p = a + 1;\nstatic char *s = \"x\";\nstatic int *z = 0;") (some [])
+  -- A pointer leaf with no `void` spelling: admitted (a correct
+  -- conditional, `1 ? a : 0`, `1 ? "a" : "b"`, #887's `&a == &b ? &x : &y`).
+  run_tac expectEq (floatCondCols "int a[4];\nstatic int *s = 1 ? a : 0;\nstatic const char *t = 1 ? \"a\" : \"b\";") (some [])
+  run_tac expectEq (floatCondCols "int a, b, x, y;\nstatic int *p = &a == &b ? &x : &y;") (some [])
+  -- Each `void` spelling (`voidSpellTok`), in a pointer object: `void`
+  -- (above), `__typeof__`, `__typeof`, a typedef name (`(VP)(VP)0`),
+  -- `__typeof__((void *)0)`; `typeof` and `typeof_unqual` (C23) below.
+  run_tac expectEq (floatCondCols "int a[4];\nstatic int *p = ((1 ? a : (__typeof__(a + 0))0) + 1 == a + 1) ? a : 0;") (some [(2, 21)])
+  run_tac expectEq (floatCondCols "int a[4];\nstatic int *p = ((1 ? a : (__typeof(a + 0))0) + 1 == a + 1) ? a : 0;") (some [(2, 21)])
+  run_tac expectEq (floatCondCols "typedef void *VP;\nint a[4];\nstatic int *p = ((1 ? a : (VP)(VP)0) + 1 == a + 1) ? a : 0;") (some [(3, 21)])
+  run_tac expectEq (floatCondCols "int a[4];\nstatic int *p = ((1 ? a : (__typeof__((void *)0))(__typeof__((void *)0))0) + 1 == a + 1) ? a : 0;") (some [(2, 21)])
+  -- A typedef name of another type counts too (every typedef name).
+  run_tac expectEq (floatCondCols "typedef int I;\nint a[4];\nstatic int *p = 1 ? a : (I *)0;") (some [(3, 19)])
+  -- A compound literal's object, at its brace-enclosed list, and the pointer
+  -- object holding its address.
+  run_tac expectEq (floatCondCols "int a[4];\nstatic double *pd = &(double){ (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a };") (some [(2, 44), (2, 44)])
   run_tac expectEq (floatCondCols "int a[4];\nstatic double d = (char *)((1 ? a : (void *)0) + 1) - (char *)a;") (some [(2, 31)])
   -- Over-refused too: a floating typedef name, as a cast next to a `?`,
   -- is an identifier `IntNames.ok` does not take.
   run_tac expectEq (floatCondCols "typedef double real;\nstatic double d = (real)(1 ? 2 : 3);") (some [(2, 28)])
   trivial
+
+-- `voidSpellTok`: each token that may spell a pointer to `void` type,
+-- the C23 keywords `typeof` and `typeof_unqual` among them, and no other
+-- identifier than a typedef name.
+#guard (LeanCFrontend.Syntax.lex { std := .c23, gnu := true } "t.c"
+    "void typeof typeof_unqual __typeof__ __typeof VP x int").1.toList.filterMap (fun t =>
+      if t.kind == .eof then none else some (BoolInit.voidSpellTok (Std.HashSet.ofList ["VP"]) t.kind))
+    == [true, true, true, true, true, true, false, false]
 
 /-- A static `_Bool`'s initialiser (also an element of a `_Bool` array,
 also a block-scope static) may have only integer and character
@@ -4615,6 +4651,48 @@ def hiddenHeaderIntake (hdr ret : String) : IO String := do
   finally
     IO.FS.removeDirAll d
 
+/-- The references of the static initialiser of `sym` in `src`: its typed
+initialiser's (`exprRefs` of its scalars) and the ones GCC emits
+(`Driver.emittedObjRefs`). -/
+def initRefPair (src sym : String) : Option (List String × List String) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => (p.globals.find? (·.symbol == sym)).map fun g =>
+      (((g.init.map (·.typed)).map fun t => (VerifiedCC.C.staticScalars t).flatMap VerifiedCC.C.exprRefs).getD [],
+        emittedObjRefs g)
+  | .error _ => none
+
+/-- The #922 cases below keep a name in the typed initialiser alone
+(`a ? 0 : (int *)0`): the input the check needs. `(int *)(0 && a)` keeps
+none, so it is no substitute, and no form without a `?` keeps one. -/
+theorem typed_only_refs : True := by
+  run_tac expectEq (initRefPair (declKw ++ " int a[2];\nstatic int *p = a ? 0 : (int *)0;") "p") (some (["a"], []))
+  run_tac expectEq (initRefPair (declKw ++ " int a[2];\nstatic int *p = (int *)(0 && a);") "p") (some ([], []))
+  trivial
+
+/-- The driver's intake of the unit `src`: "ok", "null-cond" for
+`driver.null-cond-float`, or the error. -/
+def nullCondIntake (src : String) : IO String := do
+  let d ← scratchDir "ncond"
+  try
+    IO.FS.writeFile (d ++ "/m.c") src
+    match ← frontendSlice {} (d ++ "/m.c") (fun _ => pure none) with
+    | .ok _ => return "ok"
+    | .error e => return if e.contains "[driver.null-cond-float]" then "null-cond" else s!"other: {e}"
+  finally
+    IO.FS.removeDirAll d
+
+/-- The scan reads the tokens after preprocessing (`floatCondPtrsIn`):
+`NULL`, and another macro that expands to `void`, count as `void`
+spellings; with no `void` spelling the pointer conditional is admitted. -/
+theorem null_cond_macro : True := by
+  run_tac do expectEq (← nullCondIntake
+    "#define NULL ((void *)0)\nstatic const char *s = 1 ? \"a\" : NULL;\nint main(void) { return s == 0; }\n") "null-cond"
+  run_tac do expectEq (← nullCondIntake
+    "#define V void\nint a[4];\nstatic int *p = ((1 ? a : (V *)(V *)0) + 1 == a + 1) ? a : 0;\nint main(void) { return p != 0; }\n") "null-cond"
+  run_tac do expectEq (← nullCondIntake
+    "static const char *s = 1 ? \"a\" : \"b\";\nint main(void) { return s == 0; }\n") "ok"
+  trivial
+
 def hfHidden : String := "__attribute__((visibility(\"hidden\"))) int hf(void);\n"
 
 /-- **Hidden references and the pruning** (#245, round 9 of PR #469): a
@@ -4677,6 +4755,7 @@ theorem visibility_pruned_ref : True := by
   -- #922: a removed object's typed-only reference is no reference of
   -- what GCC emits (`Driver.emittedObjRefs`): `p` is eight zero bytes,
   -- with no reference to `a`, nor a body for `f`.
+  -- (`typed_only_refs` pins that these keep a typed-only reference.)
   run_tac do expectEq (← hiddenHeaderIntake
     ("__attribute__((visibility(\"hidden\"))) " ++ declKw ++ " int a[2];\nstatic int *p = a ? 0 : (int *)0;") "0") "ok"
   run_tac do expectEq (← hiddenHeaderIntake (declKw ++ " int a[2];\nstatic int *p = a ? 0 : (int *)0;") "0") "ok"

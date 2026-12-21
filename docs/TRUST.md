@@ -253,7 +253,7 @@ elaborated program; what would fail is applying them to the source
 text. A new one is refused by the driver with a scan of the preprocessed
 unit's tokens until the fix that lifts it is pinned (ledger 173 F),
 unless no scan can refuse it precisely, as for #1121's outside
-floating static initialisers (below); such
+floating and pointer static initialisers (below); such
 a scan reads source text, so a frozen unit (docs/LVCC-COMPILE.md,
 *Frozen units*), whose intake runs no check that needs tokens
 (`Driver/FrozenIntake.lean`), is not covered by it.
@@ -272,19 +272,30 @@ constant condition, the arm not selected replaced by a null pointer, so
 a `(void *)(void *)0` arm leaves no trace but the conditional's type, and
 the slice refuses pointer arithmetic on a conditional there, whatever
 its operands, `(1 ? a : (void *)0) + 1` too (`Slice.checkStaticInit`, `slice.init`;
-tests/intake/reject/null-nonconst-static-*.c); the static initialiser
+IntakeTests `null_nonconst_static_refused` and guards; through the driver
+these forms are refused first, by the scan below,
+tests/intake/driver-reject/null-nonconst-static-*.c); the static initialiser
 of an integer object that the fold would reduce to a constant
 (`(char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a`) is refused by
 the driver already, as one that could form a pointer (`Driver/BoolInit.lean`).
 A floating object's or member's static initialiser the frontend folds
-whole to a floating constant, so a conditional there leaves no trace either
-(`static double d = (char *)((1 ? a : (void *)(void *)0) + 1) - (char *)a;`
-is 4, GCC's 1): the driver refuses a floating static initialiser that has
+whole to a floating constant (`static double d = (char *)((1 ? a : (void
+*)(void *)0) + 1) - (char *)a;` is 4, GCC's 1), and a pointer object's or
+member's can lose the arithmetic to the fold too, a comparison in a
+conditional's condition folded to its value (`static int *p = ((1 ? a :
+(void *)(void *)0) + 1 == a + 1) ? a : 0;` is `a`, GCC's null pointer) or
+an address sum rebuilt from its base (`(int *)((long)a + ((char *)((1 ? a
+: (void *)(void *)0) + 4) - (char *)a))` is `a + 4`, GCC's `a + 1`), so a
+conditional there leaves no trace either: the driver refuses a floating
+static initialiser that has
 both a `?` and a token that may form a pointer, an identifier other than an
-enumeration constant or integer typedef name, a `&` or a string literal
-(`driver.null-cond-float`, `Driver/BoolInit.lean`, `floatCondPtrs`;
-tests/intake/driver-reject/null-cond-float-*.c), correct pointer
-conditionals too, and a conditional beside a floating typedef name
+enumeration constant or integer typedef name, a `&` or a string literal,
+and a pointer one that also has a token that may spell a pointer to `void`
+(the `void` keyword, a `typeof` keyword or any typedef name, in the tokens
+after preprocessing, so `NULL` counts), as the frontend's mistaken
+constant must (`driver.null-cond-float`, `Driver/BoolInit.lean`,
+`floatCondPtrs`; tests/intake/driver-reject/null-cond-{float,ptr}-*.c),
+correct conditionals too (`static char *s = 1 ? "a" : NULL;`), and a conditional beside a floating typedef name
 (`(real)(1 ? 2 : 3)` with `typedef double real;`), which is no integer
 typedef name.
 Where only its type is used, the expression leaves no trace in the elaborated
@@ -299,7 +310,8 @@ the pattern precisely needs the typedefs (`(V)(V)0`) and the integer
 constant expressions (`(void *)(void *)(1 - 1)`) a token scan does not
 have, and refusing every conditional in those operands would also refuse
 correct code. It is fixed upstream in lean-c-frontend d4fe3bf7, and pin
-bump 4, which pins it, retires the refusals' reason, the driver's
+bump 4 (#1168), which pins it and whose frontend compiles the static
+initialisers above as GCC does, retires the refusals' reason, the driver's
 `driver.null-cond-float` included, and this paragraph's units.
 
 The earlier miscompiles of #837, #829 and #844 (items 1 to 4, v1, v2,

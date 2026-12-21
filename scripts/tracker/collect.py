@@ -283,7 +283,8 @@ OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the v
 
 
 # The endings only the driver's located refusals have (the folded '%',
-# the _Bool initialiser and the GNU folds of issues #980 and #997, Driver/Frontend.lean): a line with one but no
+# the _Bool initialiser, the GNU folds of issues #980 and #997 and the
+# conditional of issue #1121, Driver/Frontend.lean): a line with one but no
 # located start before it is a fragment of a `#line` name
 # (`part (as of sizeof), which is discarded [driver.folded-rem]\nlean-cc:
 # other.c`), not a
@@ -292,7 +293,8 @@ LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded \[driver\.
                               r"|as another integer object's\) \[driver\.bool-init\]"
                               r"|\(issue #980; refused until lean-c-frontend fixes it\) "
                               r"\[driver\.(?:alignof-function|alignof-assign|stmt-expr-decl)\]"
-                              r"|\(issue #997; refused until lean-c-frontend fixes it\) \[driver\.stmt-expr-attr\])$")
+                              r"|\(issue #997; refused until lean-c-frontend fixes it\) \[driver\.stmt-expr-attr\]"
+                              r"|6\.5\.15p6, #1121\) \[driver\.null-cond-float\])$")
 
 
 # The known start of the driver's located refusals (DRIVER_LOCATED), after
@@ -300,7 +302,8 @@ LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded \[driver\.
 # their message holds no newline.
 LOCATED_REFUSAL_TAIL = re.compile(r":\d+:\d+: (?:a '%' \(or '%='\) that the program|this token of the initialiser "
                                   r"|this __alignof__ of an (?:expression that may|indirection through)"
-                                  r"|this statement expression, whose last block item[ ,])")
+                                  r"|this statement expression, whose last block item[ ,]"
+                                  r"|this conditional in the initialiser of a floating or pointer object)")
 
 
 def join_refusals(lines, src=None):
@@ -565,7 +568,8 @@ DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>.*?):(?P<line>\d+):(?P<col>\d+): (
 DRIVER_LOCATED = re.compile(r"^lean-cc: (?P<file>.*):(?P<line>\d+):(?P<col>\d+): "
                             r"(?P<msg>(?:a '%' \(or '%='\) that the program|this token of the initialiser "
                             r"|this __alignof__ of an (?:expression that may|indirection through)"
-                            r"|this statement expression, whose last block item[ ,]).*)$", re.S)
+                            r"|this statement expression, whose last block item[ ,]"
+                            r"|this conditional in the initialiser of a floating or pointer object).*)$", re.S)
 DRIVER_FILE_LINE = re.compile(r"^lean-cc: (?P<file>.+?): (?P<msg>.*)$", re.S)
 
 
