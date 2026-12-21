@@ -4659,6 +4659,24 @@ def hiddenHeaderIntake (hdr ret : String) : IO String := do
   finally
     IO.FS.removeDirAll d
 
+/-- The references of the static initialiser of `sym` in `src`: its typed
+initialiser's (`exprRefs` of its scalars) and the ones GCC emits
+(`Driver.emittedObjRefs`). -/
+def initRefPair (src sym : String) : Option (List String × List String) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => (p.globals.find? (·.symbol == sym)).map fun g =>
+      (((g.init.map (·.typed)).map fun t => (VerifiedCC.C.staticScalars t).flatMap VerifiedCC.C.exprRefs).getD [],
+        emittedObjRefs g)
+  | .error _ => none
+
+/-- The #922 cases below keep a name in the typed initialiser alone
+(`a ? 0 : (int *)0`): the input the check needs. `(int *)(0 && a)` keeps
+none, so it is no substitute, and no form without a `?` keeps one. -/
+theorem typed_only_refs : True := by
+  run_tac expectEq (initRefPair (declKw ++ " int a[2];\nstatic int *p = a ? 0 : (int *)0;") "p") (some (["a"], []))
+  run_tac expectEq (initRefPair (declKw ++ " int a[2];\nstatic int *p = (int *)(0 && a);") "p") (some ([], []))
+  trivial
+
 def hfHidden : String := "__attribute__((visibility(\"hidden\"))) int hf(void);\n"
 
 /-- **Hidden references and the pruning** (#245, round 9 of PR #469): a
@@ -4721,6 +4739,7 @@ theorem visibility_pruned_ref : True := by
   -- #922: a removed object's typed-only reference is no reference of
   -- what GCC emits (`Driver.emittedObjRefs`): `p` is eight zero bytes,
   -- with no reference to `a`, nor a body for `f`.
+  -- (`typed_only_refs` pins that these keep a typed-only reference.)
   run_tac do expectEq (← hiddenHeaderIntake
     ("__attribute__((visibility(\"hidden\"))) " ++ declKw ++ " int a[2];\nstatic int *p = a ? 0 : (int *)0;") "0") "ok"
   run_tac do expectEq (← hiddenHeaderIntake (declKw ++ " int a[2];\nstatic int *p = a ? 0 : (int *)0;") "0") "ok"
