@@ -2387,9 +2387,65 @@ example {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} :
   exec_assignAggStmt asgTS_pre (.done ⟨rfl, bytesAt_setMem_self (by decide),
     (bytesAt_setMem_ne (by decide)).trans asgTS_pre.bytes⟩)
 
-/-- An inexact overlap is excluded: `t`'s bytes at offset 4 of `s`'s
-block would overlap `s`'s. -/
-example : ¬ ((0 = 0 ∧ 4 = 0) ∨ (0 : Nat) ≠ 0 ∨ 4 + 8 ≤ 0 ∨ 0 + 8 ≤ 4) := by decide
+/-! An inexact overlap: in `union u { struct rec r; struct pr { unsigned pad;
+struct rec r2; } s; } w;`, `w.s.r2 = w.r;` copies the eight bytes at
+offset 0 of `w`'s block onto those at offset 4, which C17 6.5.16.1p3
+makes undefined. Every premise of `AsgAgg` but `overlap` holds for it
+(`asgOv_iff`'s right-to-left direction builds the rest), so the copy is
+excluded by `overlap` alone (`asgOv_excluded`). -/
+
+def prComp : Composite :=
+  { tag := some "pr", isUnion := false,
+    members := #[{ name := some "pad", type := tU, offset := 0, align := 4 },
+      { name := some "r2", type := tRec, offset := 4, align := 4 }],
+    size := 12, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def tPr : QualType := .mk (.composite 1) {} none
+def uComp : Composite :=
+  { tag := some "u", isUnion := true,
+    members := #[{ name := some "r", type := tRec, offset := 0, align := 4 },
+      { name := some "s", type := tPr, offset := 0, align := 4 }],
+    size := 12, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def progU : Program :=
+  { target := "x86_64-linux", composites := #[recComp, prComp, uComp], enums := #[], globals := #[],
+    functions := #[], strings := #[] }
+def LU : Linked := { target := .x86_64_linux, units := [progU], profile := fun _ => Profile.base }
+def tU' : QualType := .mk (.composite 2) {} none
+def lvW : LocalVar := { name := "w", source := "w", type := tU', align := 4, loc := pos 1 }
+def aU : Act := { unit := 0, fn := default, body := { params := #[], locals := #[lvW], body := .null },
+                  locals := fun x => if x = "w" then some 0 else none, va := none }
+def wL : Expr := .mk (.var (.local "w")) tU' .lvalue (pos 2)
+/-- `w.r`, at offset 0. -/
+def wr : Expr := .mk (.member wL 2 0) tRec .lvalue (pos 3)
+/-- `w.s.r2`, at offset 4. -/
+def wsr2 : Expr := .mk (.member (.mk (.member wL 2 1) tPr .lvalue (pos 4)) 1 1) tRec .lvalue (pos 5)
+def mU : Mem := setMem (Mem.empty.alloc 12 4 (LU.declTy 0 tU') [] (.object true) .unit false).1 0 0 sBytes
+
+theorem asgOv_iff :
+    AsgAgg ⟨LU, aU⟩ mU wsr2 wr 0 4 0 0 8 4 sBytes ↔
+      ((0 = 0 ∧ 4 = 0) ∨ (0 : Nat) ≠ 0 ∨ 4 + 8 ≤ 0 ∨ 0 + 8 ≤ 4) :=
+  ⟨fun h => h.overlap, fun h =>
+    { loc := rfl
+      srcLoc := rfl
+      vol := by decide
+      srcVol := by decide
+      nonvol := rfl
+      srcNonvol := rfl
+      sameTy := rfl
+      comp := ⟨0, rfl⟩
+      noVolIn := noVolIn_ints (d := recComp) rfl (by decide) rfl rfl
+      size := rfl
+      align := rfl
+      laid := laidOut_ints (d := recComp) rfl (by decide)
+      noPad := fun i _ => noPad_ints (d := recComp) rfl (by decide) i
+      read := ⟨_, rfl, by decide⟩
+      bytes := by decide
+      slot := ⟨_, rfl, by decide, by decide⟩
+      overlap := h }⟩
+
+/-- **`w.s.r2 = w.r;` is excluded**: its bytes at offset 4 of `w`'s
+block overlap the source's at offset 0 inexactly. -/
+theorem asgOv_excluded : ¬ AsgAgg ⟨LU, aU⟩ mU wsr2 wr 0 4 0 0 8 4 sBytes :=
+  fun h => absurd (asgOv_iff.mp h) (by decide)
 
 end AggRules
 
