@@ -18,7 +18,10 @@ are distinct objects in C17 (docs/C-SEMANTICS.md, *Union members of the
 same size at the same offset*).
 
 This file has the trusted definitions. The proofs are in
-VerifiedCC/Frontend/UnionAdmitFacts.lean.
+VerifiedCC/Frontend/UnionAdmitFacts.lean (`classify_sound`) and
+VerifiedCC/Frontend/UnionAdmitB2.lean (`covers_sib`, `covers_own`: the
+enumeration lists every pair the semantics compares). The intake does not
+use the classifier yet.
 
 * A designation (`Desig`) describes an access lvalue syntactically. It
   starts at a root (`DRoot`): a variable, an automatic pointer object
@@ -42,6 +45,12 @@ VerifiedCC/Frontend/UnionAdmitFacts.lean.
   another variable or against an automatic object that no pointer
   reaches, are `unresolved`. This includes pointers that the
   environment hands over (#1097).
+* `occs` and `pairs` enumerate a full expression's accesses, by the
+  position of the node that makes each (`ownTouch`), and the pairs of
+  them the semantics may compare. `occDesig` is the designation of the
+  access at a position. `ExprReach` and `Covers` state what the
+  enumeration covers, for a full expression all of whose nodes the rule
+  handles (`Expr.covered`).
 -/
 
 namespace VerifiedCC.Frontend.Slice
@@ -481,6 +490,30 @@ def nodeAt : Expr → List Nat → Option Expr
   | .mk n _ _ _, i :: pos => match (kids n)[i]? with
     | some k => nodeAt k pos
     | none => none
+
+/-- The automatic objects the full expression `e` writes by name: the
+left operands `x` of its assignments, increments and decrements (for
+`Expr.ptrDesig`'s `ws`). -/
+def Expr.writtenLocals : Expr → List String
+  | .mk n ty cat loc =>
+    (match ownTouch n, accessLv? n with
+      | some true, some (.mk (.var (.local x)) _ _ _) => [x]
+      | _, _ => []) ++
+    ((kids n).attach.flatMap fun ⟨k, hk⟩ =>
+      have := sizeOf_kids_lt (ty := ty) (cat := cat) (loc := loc) hk
+      Expr.writtenLocals k)
+  termination_by e => sizeOf e
+  decreasing_by exact this
+
+/-- The designation of the access made at position `p` of the full
+expression `e` (`accessLv?`, `Expr.desig?`, with the access sizes `size`
+gives, `Slice.accessSize`), where `addr` lists the automatic objects
+whose address the function takes. -/
+def occDesig (size : QualType → Option Nat) (addr : List String) (e : Expr) (p : List Nat) :
+    Option Desig :=
+  match nodeAt e p with
+  | some (.mk n _ _ _) => (accessLv? n).bind (Expr.desig? size addr (Expr.writtenLocals e) p)
+  | none => none
 
 /-- Whether the rule check covers the node: not a compound literal, a
 statement expression, a node of a variable length array, a builtin or an

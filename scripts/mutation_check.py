@@ -23937,6 +23937,33 @@ MUTATIONS += [
 ]
 
 
+# --- Ledger 188 H a, part A1: the pair classifier for slice.union-unseq
+# (VerifiedCCSpec/Frontend/UnionAdmit.lean). The classifier, the
+# occurrences and the pairs are proved (classify_sound, covers_sib,
+# covers_own); these mutate the designation extraction, whose link to the
+# semantics (B1) and to provenance (A3) is still to be proved.
+UNION_ADMIT = "VerifiedCCSpec/Frontend/UnionAdmit.lean"
+UNION_ADMIT_TESTS = "tests/lean/UnionAdmitTests.lean"
+MUTATIONS += [
+    dict(id="ua-ptr-root-ws",
+         what="ptrRootOk: an automatic pointer the full expression writes is a ptr root",
+         file=UNION_ADMIT,
+         hunks=[("  !addr.contains x && !ws.contains x", "  !addr.contains x")],
+         test=(UNION_ADMIT_TESTS, "ua_unresolved")),
+    dict(id="ua-named-unreached",
+         what="Expr.desigPath: an automatic object whose address is taken is unreached",
+         file=UNION_ADMIT,
+         hunks=[("  | .mk (.var (.local x)) _ _ _ => some (.named (!addr.contains x) true x, [])",
+                 "  | .mk (.var (.local x)) _ _ _ => some (.named true true x, [])")],
+         test=(UNION_ADMIT_TESTS, "ua_unresolved")),
+    dict(id="ua-written-locals",
+         what="Expr.writtenLocals: an increment or assignment of a named automatic object is not a write of it",
+         file=UNION_ADMIT,
+         hunks=[("      | some true, some (.mk (.var (.local x)) _ _ _) => [x]\n",
+                 "      | some true, some (.mk (.var (.local x)) _ _ _) => []\n")],
+         test=(UNION_ADMIT_TESTS, "ua_unresolved")),
+]
+
 if __name__ == "__main__":
     install_stop_handlers()
     sys.exit(exit_status(main, sys.argv[1:]))
