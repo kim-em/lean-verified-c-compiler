@@ -2388,19 +2388,23 @@ theorem vload1_running_floor :
       ∃ s, (flatLTS [unitW] FLW).step (vstWS vloadIt 0x1feef) (some (.vol false 0x1feef (.mk 8 0))) s :=
   ⟨.volWrong rfl rfl, _, .vol rfl rfl⟩
 
-/-- A structure assignment's copy with padding offsets (`Cfg.zeroBytes`
-after `Cfg.copyBytes`): from 16 bytes of 0x5a at 0 to 16 bytes of 0xa5 at
-16, with padding at 1 to 3 and 12 to 15, the destination's padding reads
-0 whatever the source's (C17 6.2.6.1p6, the store `PadStore` allows),
-its member bytes the source's; and `s = s` (the same range) keeps the
-member bytes and zeroes the padding. -/
-def padMem : FMem := fun a => if a < 16 then some 0x5a else if a < 32 then some 0xa5 else none
-def padRun (d s : BitVec 64) : Option FMem :=
-  Cfg.copyBytes (fun _ => false) (fun _ => false) d s 16 padMem >>=
-    Cfg.zeroBytes (fun _ => false) (fun _ => false) d [1, 2, 3, 12, 13, 14, 15]
-#guard (padRun 16 0).map (fun m => (List.range 16).map (fun i => m (16 + i))) =
-  some ([0x5a, 0, 0, 0, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0, 0, 0, 0].map some)
-#guard (padRun 0 0).map (fun m => (List.range 16).map (fun i => m i)) =
-  some ([0x5a, 0, 0, 0, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0, 0, 0, 0].map some)
+/-- A structure assignment's copy with padding offsets, run by
+`FAct.instr` on `Instr.copy`: in `mC` each byte of `[0x9030, 0x9060)`
+is its address's low byte; 16 bytes from `v` (0x9030) to `z` (0x9040),
+padding at 1 to 3 and 12 to 15. The destination's padding reads 0 (the
+store `PadStore` allows, C17 6.2.6.1p6), not the source's nonzero
+bytes, its member bytes the source's, and the source is unchanged; and
+`v = v` (the same range) keeps the member bytes and zeroes the padding. -/
+def padRun (d s : Expr .ptr) : Option FMem :=
+  (Cfg.FAct.instr FLV0 (wAct 0 []) (fun _ => false) (fun _ => false) mC
+    (.copy d s 16 [1, 2, 3, 12, 13, 14, 15])).map (·.2)
+def padExp : List (Option (BitVec 8)) :=
+  (List.range 16).map fun i => some (if i ∈ [1, 2, 3, 12, 13, 14, 15] then 0 else BitVec.ofNat 8 (0x30 + i))
+#guard (padRun (Expr.sym ⟨"z", false⟩) (Expr.sym ⟨"v", false⟩)).map (fun m => (List.range 16).map (fun i => m (0x9040 + i))) =
+  some padExp
+#guard (padRun (Expr.sym ⟨"z", false⟩) (Expr.sym ⟨"v", false⟩)).map (fun m => (List.range 16).map (fun i => m (0x9030 + i))) =
+  some ((List.range 16).map fun i => some (BitVec.ofNat 8 (0x30 + i)))
+#guard (padRun (Expr.sym ⟨"v", false⟩) (Expr.sym ⟨"v", false⟩)).map (fun m => (List.range 16).map (fun i => m (0x9030 + i))) =
+  some padExp
 
 end VerifiedCC.Bridge.FlatTests

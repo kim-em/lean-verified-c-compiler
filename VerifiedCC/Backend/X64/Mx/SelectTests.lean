@@ -985,7 +985,7 @@ def copyPadF : Cfg.Func :=
 #guard (scratchDefs (selFunc [] copyPadF)).length = (scratchDefs (selFunc [] copyF)).length - 2
 #guard match (selInstr [] (.copy (.temp pt) (.temp ⟨8⟩) 13 [1, 12]) 0).1.reverse with
   | .store .b8 a2 (.imm 0) :: .store .b8 a1 (.imm 0) :: .store .b8 a0 (.reg _) :: _ =>
-    a2.disp == 12 && a1.disp == 1 && a2.base == a0.base && a1.base == a0.base
+    a2.disp == 12 && a1.disp == 1 && a2.base == a0.base && a1.base == a0.base && a2.index.isNone && a1.index.isNone
   | _ => false
 
 /- The compiled code runs the tail-recursive `selBody` and `selBlocks`

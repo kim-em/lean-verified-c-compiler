@@ -71,7 +71,16 @@ int main(void) {
   hex((unsigned long)(df.d == 2.5 && df.x == 0.75f));
 
   dt = dt;
+  hex((unsigned long)dt.h);
+  hex((unsigned long)dt.in.c);
+  hex((unsigned long)dt.in.a);
+  hex((unsigned long)dt.l);
+  hex((unsigned long)dt.z);
   self(&dt, &dt);
-  hex((unsigned long)dt.h + (unsigned long)dt.in.c + (unsigned long)dt.in.a + (unsigned long)dt.l + (unsigned long)dt.z);
+  hex((unsigned long)dt.h);
+  hex((unsigned long)dt.in.c);
+  hex((unsigned long)dt.in.a);
+  hex((unsigned long)dt.l);
+  hex((unsigned long)dt.z);
   return 0;
 }

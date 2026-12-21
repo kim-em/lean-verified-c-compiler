@@ -857,6 +857,15 @@ are rejected. -/
 #guard (bodyTags "void f(char *p, char *q) { for (__builtin_memcpy(p, q, 5); 0;) ; }" "f").filter
   (·.startsWith "copy") = ["copy 5"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, -1); }" = ["slice.expr"]
+-- A structure assignment's copy carries the structure's padding offsets
+-- (`Compile.aggPad`), which the copy zeroes; `__builtin_memcpy`'s none.
+#guard (bodyTags "struct s { char c; int a; } x, y; void f(void) { x = y; }" "f").filter
+  (·.startsWith "copy") = ["copy 8 pad [1, 2, 3]"]
+#guard (bodyTags "struct s { char c; int a; }; void f(struct s *p) { *p = *p; }" "f").filter
+  (·.startsWith "copy") = ["copy 8 pad [1, 2, 3]"]
+#guard (bodyTags "struct s { double d; unsigned char a[4081]; } x, y; void f(void) { x = y; }" "f").filter
+  (·.startsWith "copy") = ["copy 4096 pad [4089, 4090, 4091, 4092, 4093, 4094, 4095]"]
+#guard rejections "struct s { double d; unsigned char a[4081]; } x, y; void f(void) { x = y; }" = []
 #guard (rejections "void f(void *p, char *q) { __builtin_memcpy(p, q, 1); }").contains "slice.expr"
 -- A `void *` source is converted to `const void *`, and accepted.
 #guard (bodyTags "void f(char *p, void *q) { __builtin_memcpy(p, q, 1); }" "f").filter
