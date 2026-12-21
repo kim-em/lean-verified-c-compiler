@@ -174,14 +174,8 @@ theorem print_loop (hLp : PLink L E u bp bc) (hL : SiftLink L u bs bh) (hA : MA 
       have := hPl _ (hpiece ▸ WritesPre.done (hw₁.append hw₂))
       simpa only [List.append_assoc] using this
     -- `i++`
-    have hinc : Inc ⟨L, A⟩ M₂ (.mk (.var (.local "i")) tInt .lvalue l₁) true (.signed 32) tInt (b + 3) 4 true 4
-        (j : Int) ((j : Int) + 1) .int :=
-      ⟨⟨.local "i", tInt, l₁, rfl, hA.i, rfl, hA.declVol (by simp), access_int hT, rfl⟩, hi₂.ci,
-        ⟨.int, true, 32, rfl, rfl, by
-          rw [convInt_int hT (by omega) (by omega)]; exact intArith_add_signed ⟨by simp; omega, by simp; omega⟩⟩⟩
+    obtain ⟨hinc, hc1⟩ := hi₂.incI hT hA (by omega) l₁
     refine reach_of_rule (fun h => exec_nullSeqEnd (exec_nullEnd (exec_nullForIncDec hinc h))) hPb ?_
-    have hc1 : convInt L.target .int ((j : Int) + 1) = ((j + 1 : Nat) : Int) := by
-      rw [convInt_int hT (by omega) (by omega)]; push_cast; rfl
     rw [hc1]
     have := ih (j + 1) (by omega) _ _ (hi₂.storeI (i' := ((j + 1 : Nat) : Int)) (by omega) (by omega)) hw'
     simp only [List.append_assoc] at this ⊢; exact this

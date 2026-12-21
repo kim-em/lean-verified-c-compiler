@@ -61,7 +61,7 @@ structure MInv (L : Linked) (E : EnvSpec) (u bp bc bs bh : Nat) (b : BlockId) (x
 def Low (b : BlockId) (bh : Nat) (M M' : Mem) : Prop := ∀ c, c < b + 5 → c ≠ bh → M'.blocks c = M.blocks c
 
 section
-variable {L : Linked} {E : EnvSpec} {u bp bc bs bh : Nat} {b : BlockId} {x sr sm : Nat} {i : Int}
+variable {L : Linked} {E : EnvSpec} {u bp bc bs bh : Nat} {b : BlockId} {x sr sm : Nat} {i : Int} {j : Nat}
   {n : Option Int} {a a' : Arr} {M M' : Mem}
 
 /-- **New cells, the same functions**: a memory whose blocks below `b`
@@ -292,6 +292,19 @@ theorem MInv.alive (h : MInv L E u bp bc bs bh b x sr sm i n a M) {k : Nat} (hk 
     · exact ⟨_, _, h.cn⟩
   obtain ⟨_, _, blk, hb, hok⟩ := hc
   exact ⟨blk, hb, hok.2.1⟩
+
+/-- **`i++` in `main`'s loops**, `i` holding `j < 5000`: the increment of
+the `int` in `i`'s cell (C17 6.5.2.4p2, no overflow), and its value
+converted back to `int` is `j + 1`. -/
+theorem MInv.incI (h : MInv L E u bp bc bs bh b x sr sm (j : Int) n a M) (hT : L.target = Target.x86_64_linux)
+    {A : Act} (hA : MA u b A) (hj : j < 5000) (l₁ : SrcPos) :
+    Inc ⟨L, A⟩ M (.mk (.var (.local "i")) tInt .lvalue l₁) true (.signed 32) tInt (b + 3) 4 true 4
+      (j : Int) ((j : Int) + 1) .int ∧
+    convInt L.target .int ((j : Int) + 1) = ((j + 1 : Nat) : Int) :=
+  ⟨⟨⟨.local "i", tInt, l₁, rfl, hA.i, rfl, hA.declVol (by simp), access_int hT, rfl⟩, h.ci,
+      ⟨.int, true, 32, rfl, rfl, by
+        rw [convInt_int hT (by omega) (by omega)]; exact intArith_add_signed ⟨by simp; omega, by simp; omega⟩⟩⟩,
+    by rw [convInt_int hT (by omega) (by omega)]; push_cast; rfl⟩
 end
 
 end TrackerTheorems.Heapsort

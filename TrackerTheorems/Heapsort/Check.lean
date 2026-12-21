@@ -89,14 +89,8 @@ theorem check_spec (hL : SiftLink L u bs bh) (hA : MA u b A) {x : Nat} {n : Opti
         cellAt_of_cellVal hi₂.csm, by rw [hfp]; exact mpv_sumRhs hL hA hi₂.hh hi₂.fits hi₂.csm hi₂.ci hj' lm lh₄⟩ ?_
     have hi₃ := hi₂.storeSum (sm' := fpUpTo sorted (j + 1)) (by have := fpUpTo_lt sorted (j + 1); omega)
     -- `i++`
-    have hinc : Inc ⟨L, A⟩ _ (.mk (.var (.local "i")) tInt .lvalue l₁) true (.signed 32) tInt (b + 3) 4 true 4
-        (j : Int) ((j : Int) + 1) .int :=
-      ⟨⟨.local "i", tInt, l₁, rfl, hA.i, rfl, hA.declVol (by simp), access_int hT, rfl⟩, hi₃.ci,
-        ⟨.int, true, 32, rfl, rfl, by
-          rw [convInt_int hT (by omega) (by omega)]; exact intArith_add_signed ⟨by simp; omega, by simp; omega⟩⟩⟩
+    obtain ⟨hinc, hc1⟩ := hi₃.incI hT hA (by omega) l₁
     refine exec_nullSeqEnd (exec_nullEnd (exec_nullForIncDec hinc ?_))
-    have hc1 : convInt L.target .int ((j : Int) + 1) = ((j + 1 : Nat) : Int) := by
-      rw [convInt_int hT (by omega) (by omega)]; push_cast; rfl
     rw [hc1]
     exact ih (j + 1) (by omega) _ (hi₃.storeI (i' := ((j + 1 : Nat) : Int)) (by omega) (by omega))
 end
