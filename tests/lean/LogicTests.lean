@@ -2322,4 +2322,74 @@ theorem t_init {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m
 
 end InitZeros
 
+/-! ### Structure assignment
+
+`t = s;` for two `struct rec { unsigned key; unsigned serial; }` locals
+(`s` block 0 holding `{3, 5}`, `t` block 1, its bytes not yet set), by
+`exec_assignAggStmt`, its premises met concretely: afterwards `t` holds
+`s`'s eight bytes and `s` is unchanged. -/
+
+namespace AggRules
+
+def tU : QualType := .mk (.int .uint) {} none
+def recComp : Composite :=
+  { tag := some "rec", isUnion := false,
+    members := #[{ name := some "key", type := tU, offset := 0, align := 4 },
+      { name := some "serial", type := tU, offset := 4, align := 4 }],
+    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def progR : Program :=
+  { target := "x86_64-linux", composites := #[recComp], enums := #[], globals := #[], functions := #[], strings := #[] }
+def LR : Linked := { target := .x86_64_linux, units := [progR], profile := fun _ => Profile.base }
+def tRec : QualType := .mk (.composite 0) {} none
+def lvRs : LocalVar := { name := "s", source := "s", type := tRec, align := 4, loc := pos 1 }
+def lvRt : LocalVar := { name := "t", source := "t", type := tRec, align := 4, loc := pos 2 }
+def aR : Act := { unit := 0, fn := default, body := { params := #[], locals := #[lvRs, lvRt], body := .null },
+                  locals := fun x => if x = "s" then some 0 else if x = "t" then some 1 else none, va := none }
+def sL : Expr := .mk (.var (.local "s")) tRec .lvalue (pos 7)
+def tL : Expr := .mk (.var (.local "t")) tRec .lvalue (pos 3)
+/-- `t = s;`, as the frontend elaborates it: the right operand `s`'s
+lvalue conversion. -/
+def asgTS : Stmt := .expr (.mk (.assign tL (.mk (.conv .lvalue sL false false) tRec .rvalue (pos 7))) tRec .rvalue (pos 5))
+
+/-- `{3, 5}`'s bytes. -/
+def sBytes : List AByte := ((bytesOfInt 4 3) ++ (bytesOfInt 4 5)).map VerifiedCC.Spike.AByte.int
+def mR₀ : Mem :=
+  ((Mem.empty.alloc 8 4 (LR.declTy 0 tRec) [] (.object true) .unit false).1.alloc 8 4 (LR.declTy 0 tRec) []
+    (.object true) .unit false).1
+def mR : Mem := setMem mR₀ 0 0 sBytes
+
+theorem asgTS_pre : AsgAgg ⟨LR, aR⟩ mR tL sL 1 0 0 0 8 4 sBytes where
+  loc := rfl
+  srcLoc := rfl
+  vol := by decide
+  srcVol := by decide
+  nonvol := rfl
+  srcNonvol := rfl
+  sameTy := rfl
+  comp := ⟨0, rfl⟩
+  noVolIn := noVolIn_ints (d := recComp) rfl (by decide) rfl rfl
+  size := rfl
+  align := rfl
+  laid := laidOut_ints (d := recComp) rfl (by decide)
+  noPad := fun i _ => noPad_ints (d := recComp) rfl (by decide) i
+  read := ⟨_, rfl, by decide⟩
+  bytes := by decide
+  slot := ⟨_, rfl, by decide, by decide⟩
+  overlap := .inr (.inl (by decide))
+
+/-- **`t = s;`** copies `s`'s bytes into `t`. -/
+example {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} :
+    Exec LR E log (fun st => st = .stmt .null k aR stk (setMem mR 1 0 sBytes) ∧
+        bytesAt (setMem mR 1 0 sBytes) 1 0 8 = some sBytes ∧
+        bytesAt (setMem mR 1 0 sBytes) 0 0 8 = some sBytes)
+      (.stmt asgTS k aR stk mR) :=
+  exec_assignAggStmt asgTS_pre (.done ⟨rfl, bytesAt_setMem_self (by decide),
+    (bytesAt_setMem_ne (by decide)).trans asgTS_pre.bytes⟩)
+
+/-- An inexact overlap is excluded: `t`'s bytes at offset 4 of `s`'s
+block would overlap `s`'s. -/
+example : ¬ ((0 = 0 ∧ 4 = 0) ∨ (0 : Nat) ≠ 0 ∨ 4 + 8 ≤ 0 ∨ 0 + 8 ≤ 4) := by decide
+
+end AggRules
+
 end VerifiedCC.LogicTests
