@@ -156,8 +156,12 @@ anything but 0 or n/a means every check and area is re-run, even when
 areas=skip. One gate runs per worktree at a time (a lock in the
 worktree's private git directory) and per log directory (a lock there);
 a second exits 2. An empty plan (no area to run) is a skip only with
-genv=0, and then reads `areas=skip (plan: none)`; otherwise every area
-runs. tests/run.sh --gate --check-env adds its own
+genv=0, and then reads `areas=skip (plan: none)`; otherwise (genv=n/a
+too) every area runs. Nothing but the gate writes the worktree during
+the run; a change made and undone between the samples is outside the
+contract (coordinator ruling, round-26 checkpoint: the threat model is
+accidental staleness from normal workflows, not deliberate local
+tampering). tests/run.sh --gate --check-env adds its own
 conditions: PYTHONDONTWRITEBYTECODE=1 exactly; a checkout path of
 letters, digits and . _ / + - only (the harnesses split tool paths on
 blanks); no replacement refs (git runs without replacement objects, as

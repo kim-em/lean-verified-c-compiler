@@ -90,7 +90,9 @@
 # inherited GIT_* variable, the worktree its own git top level, no FIFO
 # before the build (.lake included), HEAD read once and compared at each
 # sample, a lock per worktree and per log directory; a genv other than 0
-# or n/a means everything re-runs, even with areas=skip).
+# or n/a means everything re-runs, even with areas=skip). Nothing but the
+# gate writes the worktree during the run; a change made and undone
+# between the samples is outside the contract.
 # Three rules hold whatever an entry says: any change to tests/run.sh
 # counts for every area (its blocks share setup, files and state); a
 # .gitattributes change counts for every entry (it decides a checkout's
