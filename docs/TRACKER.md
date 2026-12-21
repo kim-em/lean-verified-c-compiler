@@ -879,7 +879,9 @@ same defines, and records no include directories, `FLAGS_STR`,
 generation step, driver or extra link arguments, so a row given any of
 these shows no theorem), its one source path,
 that source's SHA-256 and the defines (`collect.py` records each
-program's `defs` and `unit_sha256`; a result without them shows none).
+program's `defs` and `unit_sha256`; a result without them shows none,
+and so does one whose defines were redacted for publication, a host path
+in one: `defs_redacted`).
 The digest is the source's before the program's first build, and is
 recorded only if the source has it again immediately before and after
 every compiler invocation (each compile, each repetition of one, and
@@ -1072,7 +1074,8 @@ a path written `\uXXXX`, and lean-cc's output goes to stderr).
 Each row's program is one unit of
 this repository, its module committed; a program built from a bench
 workload has defines only (`-DNAME`, `-DNAME=VALUE`, `-UNAME`, joined
-to the operand: no level, no dialect), the one rule the replay and the
+to the operand: no level, no dialect) and no include directories,
+`FLAGS_STR` or libraries, the one rule the replay and the
 proof checker apply (`theoremrows.workload_recipe`), and programs.toml
 has one row of each name; rows of several units or of a
 fetched record's sources, whose modules are generated, come in a later
@@ -1099,9 +1102,12 @@ form, the unit, the world, the agreement of the C and machine facts,
 and the fact's module) fails both verdicts, checked before either
 proof's own check; Lean's exit status counts: only its ordinary
 rejection status, 1, with every error it reports a check's own
-rejection, leaves one proof's PASS beside the other's FAIL; any other
-nonzero status (a signal, say) fails both. The proof stage starts only
-once the replay gave exactly one verdict per row. A row with no proofs named yet
+rejection (an error whose text starts with the tag of a command that
+ran, each giving its own FAIL), leaves one proof's PASS beside the
+other's FAIL; any other nonzero status (a signal, say) fails both. The
+proof stage starts only once the replay gave exactly one verdict per
+row, none a FAIL, and its log must hold exactly the verdict owed to each
+(program, statement), a PASS or a SKIP. A row with no proofs named yet
 (a draft) has every check but the proofs' own: its statements, its math
 module's closure and fact, and the world's parts `WorldFits` decides
 without the unit (`putchar` the only function of its `libc`, and no

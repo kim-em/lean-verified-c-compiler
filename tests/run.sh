@@ -7014,22 +7014,42 @@ for tn in theorem-ast theorem-proofs; do
     targs=()
     if [ "$ast_rc" -ne 0 ]; then
       fail "theorems: theorem-proofs.py not run, since theorem-ast.py --check did not pass"; continue; fi
-    # A row whose module check was a SKIP on this host (its listed headers
-    # absent) has its statements reported as a SKIP too, not checked
-    # against a module this host could not confirm; the list read with
-    # its status checked (a partial list would check a SKIP row's proofs).
-    # First, exactly one replay verdict for each row of the table (none
-    # missing, none twice), so no row's proofs are checked without one.
-    if ! want_rows=$(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import tomlsubset
-print("\n".join(sorted(r["program"] for r in tomlsubset.load(sys.argv[2]).get("theorem", []))))' \
-          "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml") \
-       || ! got_rows=$(sed -nE 's/^(PASS|FAIL|SKIP) ([^:]+): .*/\2/p' "$out/theorem-ast.log" | LC_ALL=C sort); then
-      fail "theorems: theorem-proofs.py not run, since the replay's verdicts could not be read"; continue; fi
-    if [ "$got_rows" != "$(LC_ALL=C sort <<< "$want_rows")" ]; then
-      fail "theorems: theorem-proofs.py not run, since theorem-ast.py did not give exactly one verdict per row"
-      continue; fi
-    if ! sks=$(sed -nE 's/^SKIP ([^:]+): .*/\1/p' "$out/theorem-ast.log"); then
-      fail "theorems: theorem-proofs.py not run, since theorem-ast.py's SKIP rows could not be read"; continue; fi
+    # The replay's verdicts, parsed once: exactly one for each row of the
+    # table (none missing, none twice) and none a FAIL, or no proof is
+    # checked. A row whose module check was a SKIP on this host (its listed
+    # headers absent) has its statements reported as a SKIP too, not
+    # checked against a module this host could not confirm: the SKIP set is
+    # taken from the same records. The verdicts the proof stage then owes,
+    # one per (program, statement), are written beside them.
+    if ! sks=$(python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorem-ast.log" \
+                 "$out/theorem-proofs.expect" 2> "$out/theorem-roster.err" <<'PY'
+import re, sys
+sys.path.insert(0, sys.argv[1])
+import tomlsubset
+rows = tomlsubset.load(sys.argv[2]).get("theorem", [])
+with open(sys.argv[3], encoding="utf-8") as f:
+    recs = [m.groups() for m in (re.match(r"(PASS|FAIL|SKIP) ([^:]+): ", x) for x in f) if m]
+if sorted(p for _, p in recs) != sorted(r["program"] for r in rows):
+    sys.exit("theorem-ast.py did not give exactly one verdict per row")
+failed = [p for k, p in recs if k == "FAIL"]
+if failed:
+    sys.exit(f"theorem-ast.py failed {', '.join(failed)}")
+skipped = {p for k, p in recs if k == "SKIP"}
+with open(sys.argv[4], "w", encoding="utf-8") as f:
+    for r in rows:
+        prog, ns = r["program"], r["namespace"]
+        for i, st in enumerate(r["statements"]):
+            if prog in skipped:
+                f.write(f"SKIP {prog}: the statement {ns}.{st} is not checked here: its program module's check"
+                        " (theorem-ast.py) was a SKIP on this host\n")
+            elif r.get("proofs"):
+                f.write(f"PASS {prog}: {ns}.{r['proofs'][i]} proves {ns}.{st}, with the standard axioms only\n")
+            else:
+                f.write(f"SKIP {prog}: the statement {ns}.{st} checks; no proof named yet\n")
+print("\n".join(sorted(skipped)))
+PY
+); then
+      fail "theorems: theorem-proofs.py not run: $(tail -1 "$out/theorem-roster.err")"; continue; fi
     while IFS= read -r sk; do [ -z "$sk" ] || targs+=(--skip "$sk"); done <<< "$sks"
     proofs_ran=1
   fi
@@ -7040,6 +7060,14 @@ print("\n".join(sorted(r["program"] for r in tomlsubset.load(sys.argv[2]).get("t
   if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/$tn.log"; then
     fail "$tn.py exited $trc: $(tail -3 "$out/$tn.log")"; fi
   if [ "$tn" = theorem-ast ]; then ast_rc=$trc; fi
+  # Each (program, statement) its own verdict, as owed: the same lines,
+  # not only as many.
+  if [ "$tn" = theorem-proofs ]; then
+    if [ "$(grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log" | LC_ALL=C sort)" \
+         = "$(LC_ALL=C sort "$out/theorem-proofs.expect")" ]; then
+      pass "theorems: theorem-proofs.py gave each (program, statement) the verdict it owes"
+    else fail "theorems: theorem-proofs.py did not give each (program, statement) the verdict it owes"; fi
+  fi
 done
 # The negative rows (docs/design/TRACKER-THEOREMS.md section 3.6): from the
 # table's rows, independent tables, one per rule of theorem-proofs.py

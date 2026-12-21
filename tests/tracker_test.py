@@ -4332,8 +4332,9 @@ try:
         tam_.transcript("PASS q: not a verdict\nsecond")
     check("theorem-ast: a verdict with a line break in a path is one line; the compiler's transcript is indented, on"
           " stderr",
-          sy_buf_.getvalue().count("\n") == 1 and sy_buf_.getvalue().startswith("SKIP p: ")
-          and "\\u000a" in sy_buf_.getvalue()
+          sy_buf_.getvalue().count("\n") == 1 and len(sy_buf_.getvalue().splitlines()) == 1
+          and sy_buf_.getvalue().startswith("SKIP p: ")
+          and "\\u000a" in sy_buf_.getvalue() and "\\u2028" in sy_buf_.getvalue()
           and sy_err_.getvalue() == "  | PASS q: not a verdict\n  | second\n")
     # An empty object is no object.
     el_empty_ = el_(["/usr/include/stdio.h"], noobj="empty")
