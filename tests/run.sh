@@ -22,7 +22,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py"
+  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py"
   "tracker: tests/tracker_test.py"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
   "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported"
@@ -4834,6 +4834,242 @@ else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-
 (cd "$root" && scripts/logic-imports.sh) > "$out/logic-imports.log" 2>&1; r=$?
 if [ "$r" -eq 0 ]; then pass "logic-imports: VerifiedCCLogic imports only the specification, nothing trusted imports it, and the checks fail on planted imports"
 else fail "logic-imports: exit $r: $(grep -m3 -E 'FAIL|logic-imports:' "$out/logic-imports.log")"; fi
+# --- statement-deps.sh keeps its self-test's probe module in its own
+#     scratch directory (#1186). A copy of the script, its lister, its
+#     theorem lists and its golden files (the checkout, $sd/co) runs from
+#     that copy, in a scratch tree (absolute,
+#     under $TMPDIR, or /var/tmp when it is unset or empty), under a
+#     deadline, with the main build stubbed: a fake `lake` logs each
+#     command's arguments, `build` succeeds, and `env` puts /fake-lake ahead
+#     of LEAN_PATH and runs its command; a fake `mktemp` logs the directory
+#     the real one made. A fake `lean` records each command's LEAN_PATH, the
+#     resolved first LEAN_PATH entry, a listing's resolved output directory
+#     and output files, a probe listing's resolved .olean and any other probe
+#     file beside it, and its arguments (NUL-separated). For a
+#     compile it requires the source, notes an `-o` file already there, and
+#     creates it, except that the second compile fails and creates nothing;
+#     for a probe listing it notes a missing .olean in the first LEAN_PATH
+#     entry. It writes no listing, so the run ends with exit 1.
+#     sd_calls checks the logs: Lake ran one `build` (not of the probe) and
+#     then only `env lean --run scripts/StatementDeps.lean` and `env sh -c`;
+#     lean ran the main listing (into the run's directory, the one mktemp
+#     made under the given TMPDIR, also when resolved, loading only the
+#     theorem lists' modules) and --selftest first, then only probe
+#     commands, each with that directory's `probe` subdirectory (also when
+#     resolved) first on LEAN_PATH, ahead of Lake's entry and the inherited
+#     path; each compile is `-R DIR -o DIR/StatementDepsProbe.olean
+#     DIR/StatementDepsProbe.lean` and is followed by exactly one listing,
+#     except the failed one, which is followed by none (in the normal run;
+#     the TERM run stops at its first probe command); a listing's output
+#     directory and files (also resolved) and elision paths are under the
+#     run's directory, the probe files it finds resolve into the probe
+#     directory, and it
+#     names at least one declaration; the last listing is the self-test's
+#     last case (P, which names probeNone). Every entry of the copied
+#     checkout keeps its inode, size and mtime, and files planted at the old
+#     probe path and at the build outputs of either module stem listed in
+#     `planted`, in .lake/build and at the checkout root, keep their inode
+#     and bytes. The TMPDIR given (relative in the normal case)
+#     keeps its inode and its sentinel's contents, and is otherwise empty,
+#     after a normal end and after a TERM (exit 143). A TMPDIR with a ':',
+#     which LEAN_PATH would split, is refused before any Lake or Lean
+#     command, with the checkout unchanged.
+sd_case() {  # TMPDIR: run the copy; its exit status in sdr (255: the logs could not be reset), its output in $sd/log/out
+  sdr=255
+  rm -rf -- "$sd/log" && mkdir -p -- "$sd/log/calls" && echo 0 > "$sd/log/count" && echo 0 > "$sd/log/ccount" \
+    && : > "$sd/log/lake.log" && : > "$sd/log/mktemp.log" && echo 2 > "$sd/log/failat" || return 0
+  (cd "$sd/co" && env -u mt_list -u mt_stmt LC_ALL=C TMPDIR="$1" LEAN_PATH=/lake-path PATH="$sd/bin:$PATH" \
+    timeout -k 10 120 bash scripts/statement-deps.sh) > "$sd/log/out" 2>&1; sdr=$?
+}
+sd_tree() { (cd "$sd/co" && find . -printf '%p %y %i %s %T@\n' | LC_ALL=C sort); }
+# sd_tmpclean DIR INODE: DIR is still the directory with that inode, its
+# sentinel's contents unchanged, and nothing else in it.
+sd_tmpclean() { local i l; [ -d "$1" ] && [ ! -L "$1" ] && i=$(stat -c %i -- "$1") && [ "$i" = "$2" ] \
+  && cmp -s "$1/.keep" "$sd/ref/keep" && l=$(find "$1" -mindepth 1 -maxdepth 1 ! -name .keep -printf x) && [ -z "$l" ]; }
+# sd_calls TMPDIR [partial]: check the logs (above); print "COMPILES
+# LISTINGS". With `partial` (the TERM case) the end-of-run checks are
+# skipped: the last compile may be unlisted, and case P need not be reached.
+sd_calls() {
+  python3 -I -c '
+import os, sys
+t, log, co, partial = sys.argv[1], sys.argv[2], sys.argv[3], len(sys.argv) > 4
+n = lambda p: os.path.normpath(os.path.join(co, p))
+err = []
+lake = open(os.path.join(log, "lake.log"), encoding="utf-8", errors="surrogateescape").read().splitlines()
+if not lake or not lake[0].startswith("build ") or "StatementDepsProbe" in lake[0]: err.append("the first Lake command was %r" % lake[:1])
+for l in lake[1:]:
+    if not (l.startswith("env lean --run scripts/StatementDeps.lean ") or l.startswith("env sh -c ")): err.append("Lake ran %r" % l)
+mk = open(os.path.join(log, "mktemp.log"), encoding="utf-8", errors="surrogateescape").read().splitlines()
+if len(mk) != 1: sys.exit("mktemp made %r" % mk)
+S = n(mk[0]); D = S + "/probe"
+if os.path.dirname(S) != os.path.normpath(t): err.append("the run directory %r is not directly under TMPDIR" % S)
+failat = int(open(os.path.join(log, "failat")).read())
+mods = set()
+for lst_file in ("main-theorems.txt", "main-statements.txt"):
+    for l in open(os.path.join(co, "scripts", lst_file), encoding="utf-8"):
+        w = l.split()
+        if w and not w[0].startswith("#"): mods.add(w[0])
+def under(p):
+    q = n(p)
+    return os.path.isabs(p) and q != S and os.path.commonpath([q, S]) == S
+comp = lst = 0; prev = None; mains = []; last = []
+cdir = os.path.join(log, "calls")
+def side(f, ext):
+    p = os.path.join(cdir, f + ext)
+    return [x.decode("utf-8", "surrogateescape") for x in open(p, "rb").read().split(b"\0")[:-1]] if os.path.exists(p) else []
+for f in sorted(x for x in os.listdir(cdir) if "." not in x):
+    r = [x.decode("utf-8", "surrogateescape") for x in open(os.path.join(cdir, f), "rb").read().split(b"\0")[:-1]]
+    lp, real, out, ol, a = r[0], r[1], r[2], r[3], r[4:]
+    run = a[:2] == ["--run", "scripts/StatementDeps.lean"]
+    if prev is None and len(mains) < 2 and run and len(a) >= 3 and (a[2:] == ["--selftest"] if mains else len(a) >= 4):
+        if lp != "/fake-lake:/lake-path": err.append("a main listing had LEAN_PATH %r" % lp)
+        if not mains:
+            if n(a[2]) != S + "/now" or out != S + "/now": err.append("the main listing wrote to %r (resolved %r)" % (a[2], out))
+            if not a[3] or any(m not in mods for m in a[3].split(",")): err.append("the main listing loaded %r" % a[3])
+            if any(not x.startswith(S + "/now/") for x in side(f, ".names")): err.append("the main listing wrote a file outside its directory")
+        mains.append(f); continue
+    if a[:1] == ["-R"]: kind = "compile"
+    elif run and len(a) >= 4 and a[3] == "StatementDepsProbe": kind = "list"
+    else: err.append("an unexpected lean command %r" % a); continue
+    if len(mains) < 2: err.append("a probe command came before the main listing and --selftest")
+    d = lp.split(":")[0]
+    if n(d) != D or real != D or lp != d + ":/fake-lake:/lake-path": err.append("a probe command had LEAN_PATH %r (resolved %r)" % (lp, real))
+    if kind == "compile":
+        if a != ["-R", d, "-o", d + "/StatementDepsProbe.olean", d + "/StatementDepsProbe.lean"]: err.append("a compile was %r" % a)
+        if prev == "compile": err.append("a compile was not listed")
+        comp += 1
+        if comp == failat: kind = "failed"
+    else:
+        if prev != "compile": err.append("a listing did not follow a compile it could use")
+        if a[2].startswith("-") or not under(a[2]) or not under(out): err.append("a listing wrote to %r (resolved %r)" % (a[2], out))
+        if ol != D + "/StatementDepsProbe.olean": err.append("a listing loaded %r" % ol)
+        if any(not x.startswith(S + "/") for x in side(f, ".names")): err.append("a listing wrote a file outside the run directory")
+        if any(not x.startswith(D + "/") for x in side(f, ".aux")): err.append("a listing found a probe file outside the probe directory")
+        names = []
+        for x in a[4:]:
+            if x.startswith("--elide="):
+                if not under(x[len("--elide="):]): err.append("a listing read %r" % x)
+            elif x and "/" not in x and not x.startswith("-"): names.append(x)
+            else: err.append("a listing had the operand %r" % x)
+        if not names: err.append("a listing named no declaration")
+        last = names; lst += 1
+    prev = kind
+if len(mains) != 2: err.append("the main listing and --selftest were not both run first")
+if not partial:
+    if prev == "compile": err.append("the last compile was not listed")
+    if "probeNone" not in last: err.append("the self-test did not reach its last case")
+    if comp < failat: err.append("the failing compile was not reached")
+if err or not comp: sys.exit("; ".join(err[:3]) or "no probe command")
+print(comp, lst)' "$1" "$sd/log" "$sd/co" "${@:2}"
+}
+# sd_fakes: write the fake lake, mktemp and lean (above) into $sd/bin.
+sd_fakes() {
+  local mk; mk=$(command -v mktemp) || return 1
+  { printf '#!/usr/bin/env bash\nL=%s\n' "$(sq "$sd/log")" && cat <<'LAKE'; } > "$sd/bin/lake" &&
+printf '%s\n' "$*" >> "$L/lake.log" || exit 99
+case "$1" in build) exit 0 ;; env) shift; LEAN_PATH="/fake-lake${LEAN_PATH:+:$LEAN_PATH}"; export LEAN_PATH; exec "$@" ;; esac
+exit 1
+LAKE
+  { printf '#!/usr/bin/env bash\nL=%s\nM=%s\n' "$(sq "$sd/log")" "$(sq "$mk")" && cat <<'MKTEMP'; } > "$sd/bin/mktemp" &&
+out=$("$M" "$@") || exit $?
+printf '%s\n' "$out" >> "$L/mktemp.log" || exit 99
+printf '%s\n' "$out"
+MKTEMP
+  { printf '#!/usr/bin/env bash\nL=%s\n' "$(sq "$sd/log")" && cat <<'LEAN'; } > "$sd/bin/lean"
+c=$(( $(cat "$L/count") + 1 )) && echo "$c" > "$L/count" || exit 99
+real=$(realpath -e -- "${LEAN_PATH%%:*}" 2>/dev/null) || real=
+out=; ol=
+if [ "${1-}" = --run ] && [ -n "${3-}" ]; then out=$(realpath -m -- "$3" 2>/dev/null) || out=; fi
+if [ "${4-}" = StatementDepsProbe ]; then ol=$(realpath -e -- "${LEAN_PATH%%:*}/StatementDepsProbe.olean" 2>/dev/null) || ol=; fi
+f="$L/calls/$(printf %04d "$c")"
+printf '%s\0' "$LEAN_PATH" "$real" "$out" "$ol" "$@" > "$f" || exit 99
+if [ "${1-}" = --run ] && [ $# -ge 4 ]; then
+  for x in "${@:5}"; do case $x in -*) ;; *) printf '%s\0' "$(realpath -m -- "$3/$x.txt")" >> "$f.names" || exit 99 ;; esac; done
+fi
+if [ "${4-}" = StatementDepsProbe ]; then
+  for x in ilean ir ir.sig olean.private olean.server; do
+    if [ -e "${LEAN_PATH%%:*}/StatementDepsProbe.$x" ] || [ -L "${LEAN_PATH%%:*}/StatementDepsProbe.$x" ]; then
+      printf '%s\0' "$(realpath -m -- "${LEAN_PATH%%:*}/StatementDepsProbe.$x")" >> "$f.aux" || exit 99
+    fi
+  done
+fi
+if [ "${1-}" = -R ] && [ "${3-}" = -o ]; then
+  k=$(( $(cat "$L/ccount") + 1 )) && echo "$k" > "$L/ccount" || exit 99
+  [ -f "${5-}" ] || exit 1
+  if [ -e "$4" ]; then : > "$L/stale"; fi
+  [ "$k" != "$(cat "$L/failat")" ] || exit 1
+  : > "$4" || exit 1
+elif [ "${4-}" = StatementDepsProbe ] && [ ! -f "${LEAN_PATH%%:*}/StatementDepsProbe.olean" ]; then
+  : > "$L/nolean"
+fi
+if [ -e "$L/../lean.term" ] && { [ "${1-}" = -R ] || [ "${4-}" = StatementDepsProbe ]; }; then kill -TERM "$PPID"; fi
+exit 0
+LEAN
+}
+sd=; sdp=; sd_ok=0
+if IFS= read -r -d '' sdp < <(realpath -ez -- "${TMPDIR:-/var/tmp}") && [ -d "$sdp" ] \
+   && sd=$(mktemp -d "$sdp/vcc-sdeps.XXXXXX") && [ -d "$sd" ]; then
+  sd_ok=1
+  co="$sd/co"
+  # Planted: the old probe path, its build outputs, and the top-level module's.
+  planted=(VerifiedCC/StatementDepsProbe.lean StatementDepsProbe.lean)
+  for st in VerifiedCC/StatementDepsProbe StatementDepsProbe; do
+    for ext in olean ilean trace hash olean.hash ilean.hash olean.server olean.private ir ir.sig; do
+      planted+=(".lake/build/lib/lean/$st.$ext" "$st.$ext")
+    done
+    for ext in c c.hash setup.json ir.trace; do planted+=(".lake/build/ir/$st.$ext" "$st.$ext"); done
+  done
+  mkdir -p "$co/scripts" "$co/VerifiedCC" "$co/.lake/build/lib/lean/VerifiedCC" "$co/.lake/build/ir/VerifiedCC" \
+      "$sd/bin" "$sd/ref" "$sd/tmp" "$sd/tmp:x" \
+    && cp "$root"/scripts/statement-deps.sh "$root"/scripts/main-theorems.sh "$root"/scripts/StatementDeps.lean \
+      "$root"/scripts/main-theorems.txt "$root"/scripts/main-statements.txt "$co/scripts/" \
+    && mkdir -p "$co/tests" && cp -R "$root"/tests/statement-deps "$co/tests/" \
+    && sd_fakes && chmod +x "$sd/bin/lake" "$sd/bin/mktemp" "$sd/bin/lean" \
+    && printf 'keep\n' > "$sd/ref/keep" && cp "$sd/ref/keep" "$sd/tmp/.keep" && cp "$sd/ref/keep" "$sd/tmp:x/.keep" \
+    || { sd_ok=2; fail "#1186: setup of the statement-deps probe tests"; }
+  if [ "$sd_ok" = 1 ]; then
+    i=0
+    for f in "${planted[@]}"; do
+      i=$((i+1))
+      printf 'planted %s\n' "$f" > "$co/$f" && cp "$co/$f" "$sd/ref/$i" && ln "$co/$f" "$sd/ref/$i.hold" \
+        || { sd_ok=2; fail "#1186: setup: the planted $f"; break; }
+    done
+  fi
+else sd=; fail "#1186: no scratch directory for the statement-deps probe tests"; fi
+if [ "$sd_ok" = 1 ] && before=$(sd_tree) && [ -n "$before" ] && ti=$(stat -c %i -- "$sd/tmp") && txi=$(stat -c %i -- "$sd/tmp:x"); then
+  sd_mine() { local f i=0 a b; for f in "${planted[@]}"; do i=$((i+1))
+      a=$(stat -c %d:%i -- "$co/$f") && b=$(stat -c %d:%i -- "$sd/ref/$i.hold") && [ "$a" = "$b" ] \
+        && [ -f "$co/$f" ] && [ ! -L "$co/$f" ] && cmp -s "$co/$f" "$sd/ref/$i" || return 1; done; }
+  sd_same() { local now; now=$(sd_tree) && [ "$now" = "$before" ]; }
+  sd_case ../tmp
+  if [ "$sdr" -eq 1 ] && nc=$(sd_calls "$sd/tmp") && [ ! -e "$sd/log/stale" ] && [ ! -e "$sd/log/nolean" ]; then
+    pass "#1186: statement-deps.sh compiles and lists its probe (compiles, listings: $nc) only in the directory it made, first on LEAN_PATH ahead of Lake's; no compile finds an older .olean, and a failed compile is not listed"
+  else fail "#1186: statement-deps.sh with fake lake and lean: exit $sdr$( [ -e "$sd/log/stale" ] && echo ", a compile found an older .olean")$( [ -e "$sd/log/nolean" ] && echo ", a listing found no .olean"): $(sd_calls "$sd/tmp" 2>&1 | head -2 | tr '\n' ' ') $(head -2 "$sd/log/out" | tr '\n' ' ')"; fi
+  sd_mine && pass "#1186: statement-deps.sh leaves files at the old probe path and at its build outputs (old and top-level module stems) as they are (the same inode, the same bytes)" \
+    || fail "#1186: statement-deps.sh changed a planted file at the old probe path or its build outputs"
+  sd_same && pass "#1186: statement-deps.sh, its main build stubbed, leaves the checkout as it was" \
+    || fail "#1186: statement-deps.sh changed the checkout: $(diff <(echo "$before") <(sd_tree) | head -3 | tr '\n' ' ')"
+  sd_tmpclean "$sd/tmp" "$ti" && pass "#1186: statement-deps.sh (with a relative TMPDIR) removes its scratch directory when it ends, and leaves TMPDIR as it was" \
+    || fail "#1186: statement-deps.sh left TMPDIR changed: $(ls -A -- "$sd/tmp" | head -3 | tr '\n' ' ')"
+  # TERM at the first probe command (the fake `lean` signals the script).
+  if : > "$sd/lean.term"; then
+    sd_case "$sd/tmp"
+    if [ "$sdr" -eq 143 ] && [ "$(sd_calls "$sd/tmp" partial)" = "1 0" ] && sd_tmpclean "$sd/tmp" "$ti" && sd_mine && sd_same; then
+      pass "#1186: statement-deps.sh sent TERM during its self-test exits 143, removes its scratch directory, and leaves the checkout as it was"
+    else fail "#1186: statement-deps.sh sent TERM: exit $sdr, $(sd_calls "$sd/tmp" partial 2>&1 | head -1), TMPDIR: $(ls -A -- "$sd/tmp" | head -3 | tr '\n' ' ')"; fi
+    rm -f "$sd/lean.term"
+  else fail "#1186: setup: the signalling lean"; fi
+  # A TMPDIR with a ':' (LEAN_PATH's separator): refused before any Lake or Lean command.
+  sd_case "$sd/tmp:x"
+  l=$(ls -A -- "$sd/log/calls") || l=x
+  if [ "$sdr" -eq 2 ] && has -F "which LEAN_PATH cannot carry" < "$sd/log/out" && [ -f "$sd/log/lake.log" ] && [ ! -s "$sd/log/lake.log" ] \
+     && [ -z "$l" ] && sd_tmpclean "$sd/tmp:x" "$txi" && sd_mine && sd_same; then
+    pass "#1186: statement-deps.sh refuses a scratch directory with a ':' in its path (LEAN_PATH's separator) before any Lake or Lean command, removes it, and leaves the checkout as it was"
+  else fail "#1186: statement-deps.sh with a ':' in TMPDIR: exit $sdr, lake ran '$(head -2 "$sd/log/lake.log" | tr '\n' ' ')': $(head -2 "$sd/log/out" | tr '\n' ' ')"; fi
+elif [ "$sd_ok" = 1 ]; then fail "#1186: setup: the snapshot of the scratch tree"; fi
+# Only the scratch directory made above is removed.
+if [ "$sd_ok" != 0 ]; then rm -rf "$sd" && [ ! -e "$sd" ] || fail "#1186: the probe tests' scratch $sd could not be removed"; fi
+sd=
 # --- The dependency-pin check fails on each kind of drift (its self-test).
 python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log" 2>&1; r=$?
 if [ "$r" -eq 0 ] && has -m1 '^SKIP' < "$out/dep-pins-selftest.log"; then pass "dep-pins: the check fails on each kind of checkout drift it covers ($(grep -m1 '^SKIP' "$out/dep-pins-selftest.log"))"
@@ -5197,6 +5433,58 @@ for t in "addr-deref-call-arm:14:slice.expr:$dc" "addr-deref-call-arm:15:slice.e
     pass "intake: $n.c is refused at line $ln: $msg ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# The twin refusal (fn-ptr F3b-ii, slice.fnptr-twin; decision 72), each
+# fixture at the expression or object its type refuses. From the loop's
+# run.
+tw="whose function type names"
+for t in "fncast-blockstruct:12:slice.fnptr-twin:$tw" "fnptr-twin-tag:16:slice.fnptr-twin:$tw" \
+         "fnptr-twin-untagged:15:slice.fnptr-twin:$tw" "fnptr-twin-union:16:slice.fnptr-twin:$tw" \
+         "fnptr-twin-flex:18:slice.fnptr-twin:$tw" "fnptr-twin-flex:19:slice.fnptr-twin:$tw" \
+         "fnptr-twin-bytes:10:slice.fnptr-twin:'fa' in 'use' has type" \
+         "fnptr-twin-bytes:11:slice.fnptr-twin:'fb' in 'use' has type" \
+         "fnptr-twin-member:10:slice.fnptr-twin:an expression has type"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
+    pass "intake: $n.c is refused at line $ln: $msg ($id)"
+  else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
+# fnptr-twin-tag.c's call is defined in C17: linked by GCC with its
+# foreign unit (f taking a pointer to an incomplete struct S, compatible
+# with both of the unit's struct S), the program prints "ok" and exits 0.
+# lean-cc refuses the unit (above) rather than give the call the
+# semantics' undefined meaning.
+tt="$out/fnptr-twin-tag"; mkdir -p "$tt"
+if gcc -std=c17 -w "$root/tests/intake/reject/fnptr-twin-tag.c" "$root/tests/intake/reject-env/fnptr-twin-tag.c" -o "$tt/gcc-run" 2>"$tt/err" \
+   && got=$("$tt/gcc-run") && [ "$got" = ok ]; then
+  pass "intake: fnptr-twin-tag.c's call through the cast, linked by GCC with its foreign unit, prints ok and exits 0"
+else fail "intake: fnptr-twin-tag.c with its foreign unit: $(head -3 "$tt/err")"; fi
+# Twins in two units (fn-ptr F3b-ii; Driver.CLinkCheck.twinUnitsOK):
+# tests/link-units/twin-get.c's `struct S` and twin-call.c's, with a
+# foreign `f` taking an incomplete `struct S` (twin-foreign.c), and
+# twin-flex-get.c's and twin-flex-call.c's untagged structures of sizes 4
+# and 12. Each pair is refused by the link check at the conversion in its
+# first unit; GCC's build of each prints 41 and exits 0. The control,
+# twin-plain-a.c and twin-plain-b.c, has the tagged twins and no function
+# type naming them, and links.
+lu="$root/tests/link-units"; tx="$out/twin-link"; mkdir -p "$tx"
+gcc -fPIE -c "$lu/twin-foreign.c" -o "$tx/foreign.o"
+for t in "twin-get twin-call foreign.o:twin-get.c:10:" "twin-flex-get twin-flex-call :twin-flex-get.c:10:"; do
+  read -r ua ub uf <<< "${t%%:*}"; pos=${t#*:}
+  extra=(); gsrc=("$lu/$ua.c" "$lu/$ub.c")
+  if [ -n "$uf" ]; then extra=("$tx/$uf"); gsrc+=("$lu/twin-foreign.c"); fi
+  if "$cc" -fPIE -pie "$lu/$ua.c" "$lu/$ub.c" "${extra[@]}" -o "$tx/$ua" 2>"$tx/$ua.err"; then
+    fail "link check: $ua.c with $ub.c must be refused (slice.fnptr-twin)"
+  elif grep -F "the C units do not link: $lu/$pos" "$tx/$ua.err" | grep -F "whose function type names" | has -F "[slice.fnptr-twin]"; then
+    pass "link check: $ua.c with $ub.c is refused at $pos (slice.fnptr-twin)"
+  else fail "link check: $ua.c with $ub.c: $(head -3 "$tx/$ua.err")"; fi
+  if gcc -std=c17 -w "${gsrc[@]}" -o "$tx/$ua-gcc" 2>"$tx/$ua-gcc.err" && got=$("$tx/$ua-gcc") && [ "$got" = 41 ]; then
+    pass "link check: $ua.c with $ub.c, built by GCC, prints 41 and exits 0"
+  else fail "link check: GCC's $ua.c with $ub.c: $(head -3 "$tx/$ua-gcc.err")"; fi
+done
+if "$cc" "$lu/twin-plain-a.c" "$lu/twin-plain-b.c" -o "$tx/plain" 2>"$tx/plain.err" && got=$("$tx/plain") && [ "$got" = 3 ]; then
+  pass "link check: twins no function type names link (twin-plain-a.c, twin-plain-b.c print 3)"
+else fail "link check: twin-plain-a.c with twin-plain-b.c: $(head -3 "$tx/plain.err")"; fi
 # A use of a member of a function pointer type outside the slice (a
 # pointer to a variadic function type) is refused by type at the node
 # using it (F3b-i settled item 21), with the reason the tracker routes to
@@ -5515,7 +5803,7 @@ while IFS='|' read -r fx ln pat; do
     pass "intake: $fx is refused at line $ln with its own reason"
   else fail "intake: $fx: no diagnostic matching '$pat' at line $ln: $(head -3 "$e" 2>/dev/null)"; fi
 done <<'PINS'
-fncast-blockstruct.c|14|: error: the called pointer has type .*its parameter 1 has type .*\[slice\.type\]$
+fncast-blockstruct.c|12|: error: an expression has type .*whose function type names .*\[slice\.fnptr-twin\]$
 fnptr-variadic.c|8|: error: the called pointer has type .*it points to a variadic function type.*\[slice\.type\]$
 fnptr-memcpy.c|11|: error: a __builtin_memcpy operand converted from a pointer to a function .*pass its address \('&fp'\).*\[slice\.conv\]$
 fnptr-memcpy.c|12|: error: a __builtin_memcpy operand converted from a pointer to a function to 'pointer to void' .*pass its address \('&fp'\).*\[slice\.conv\]$
