@@ -1112,7 +1112,7 @@ theorem IAS.OK.rhs_done (hS : S.OK L a m) {kr : RExpr} (hk : PE ⟨L, a⟩ m S.R
 theorem IAS.OK.red_asgVal (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA)
     {w : Val} (hw : S.w = w) {f₁ f₂ : Footprint} {v' : Val} {fp' : Footprint} {M' : Mem}
     (hred : Red ⟨L, a⟩ (.op (.assign S.Lx S.R) S.ty [.loc S.q f₁, .val w f₂]) M (.val v' fp') M') :
-    v' = w ∧ M' = setMem M S.bo S.off S.bs ∧ fp'.getLast? = some (asgLTouch S.Lx S.bo S.off S.c) := by
+    v' = w ∧ M' = setMem M S.bo S.off S.bs ∧ fp'.getLast? = some (asgLTouch M S.Lx S.bo S.off S.c) := by
   obtain ⟨htv, hty⟩ := hS.ty
   have ha := hS.acc
   cases hred

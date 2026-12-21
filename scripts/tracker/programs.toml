@@ -922,6 +922,16 @@ witness = "pic"
 
 [[program]]
 name = "isqrt"
+title = "Integer square roots by Newton's method"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["isqrt.c"]
+link = true
+run = true
+
+[[program]]
+name = "isqrt-fp"
 title = "Integer square roots (-fno-omit-frame-pointer)"
 kind = "classic"
 record = "repo"
@@ -956,6 +966,16 @@ witness = "tls"
 
 [[program]]
 name = "crc32"
+title = "CRC-32, table-driven"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["crc32.c"]
+link = true
+run = true
+
+[[program]]
+name = "crc32-g3"
 title = "CRC-32 (-g3)"
 kind = "classic"
 record = "repo"
