@@ -5,10 +5,11 @@
  * through a union of an integer and its bytes, with a checksum (software
  * tracker, docs/TRACKER.md).
  *
- * The d72-unions demo: its only construct outside lean-cc's intake is the
- * address of a union member, the byte array that decays when it is passed
- * to sum_bytes (slice.union-addr), so it needs no other unblocker. It
- * prints with putchar. It assumes the little-endian layout of x86-64.
+ * It was the d72-unions demo (the address of a union member, the byte
+ * array that decays when it is passed to sum_bytes, slice.union-addr)
+ * until d72-unions U2 exempted a member address passed to a parameter
+ * the callee only dereferences; lean-cc now compiles it. It prints with
+ * putchar. It assumes the little-endian layout of x86-64.
  */
 #include <stdio.h>
 

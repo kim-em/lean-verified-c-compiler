@@ -242,7 +242,11 @@ semantics does not yet track `const` per member (docs/C-SEMANTICS.md,
 defined there, though C17 6.7.3p6 makes it undefined. A semantics PR
 for per-member `const` lifts the refusal. Also `volatile` at any level
 (`tests/intake/reject/volatile.c`; `volatile void *` and `const volatile
-void *`: VoidPtrTests `voidptr_qualified`) and qualified floating types.
+void *`: VoidPtrTests `voidptr_qualified`), `volatile` floating types
+among them (#1004). Since #870 `const` and `restrict` floating types are
+in, as the integer ones are (`Slice.QualType.flt?`, `elem?` and
+`object?` take `sliceQuals`); a `const` floating member is refused as
+every `const` member is.
 
 Tests: `tests/intake/accept/const.c` (replacing the rejection fixture
 `const.c`; with calls through prototypes whose parameters' qualifiers
@@ -326,8 +330,8 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   the zeroing (a byte copy from an uninitialised object, later or from
   one of the initialiser's own expressions, or a scalar store of an
   indeterminate value, can bring `.undef` bytes into it,
-  docs/C-SEMANTICS.md `c17-149`, and a character load of a copied
-  pointer fragment gives `undef` once its pointee dies, `c17-143`); one without an initialiser,
+  docs/C-SEMANTICS.md `c17-149`; a copied pointer fragment reads as
+  the byte of its pointer's address, `c17-143`); one without an initialiser,
   meeting the conditions above and the slice's other type and layout
   checks (`memberOk`: no const, volatile, enumerated, `_Bool`, atomic or complex member), is admitted unless it holds a union by
   value at any depth or is `register`-like
@@ -759,9 +763,9 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   granularity (`Mem.SameObj.ambLink`, `ambUpLow`, `ambLowUp`); a full expression with the copy and a `++`,
   `--` or compound assignment not at its root that the copy may reach is
   refused (`slice.builtin-rmw`); and the copy counts as a call for
-  `slice.call-order`, which refuses a call with a write not at the root
-  and another access unsequenced with it that may be to the same object
-  (a pair across the operands of a sequenced operator is exempt
+  `slice.call-order`, which refuses a write not at the root and another
+  access unsequenced with it that may be to the same object when a call
+  may run between them (conservatively, `Slice.NestedWrite`; a pair across the operands of a sequenced operator is exempt
   anywhere, so `return (x = 1, x) + h(1);` stays in; a pair a call
   orders, a write in its arguments against the update around it, is
   exempt only for the root's store and read, so a nested `x +=
@@ -1097,7 +1101,9 @@ chain of conversions with at most one pointer offset outside it, as in
 `*(k ? p : (unsigned char *)n)` stays refused; any access wider than a byte is admitted since #361 P1, `Slice.wideChunk`), and since #361's P2
 (`Slice.checkBackCast` removed) `(struct S *)(int *)n` is in too. A
 pointer-to-integer conversion the frontend retains in a static
-initializer is refused (`slice.init`, `Slice.checkStaticInit`; a numeric
+initializer is refused (`slice.init`, `Slice.checkStaticInit`, when
+`checkExpr` finds no reason in the whole scalar, else every reason it
+finds, such as `slice.conv`; a numeric
 value it folds is an integer constant), and neither conversion is pure
 for an automatic object's initialiser checks (`Expr.readsNothing`).
 Three cases follow. Retained stores out of layout order, with a
@@ -1112,10 +1118,9 @@ value with a conversion is `slice.range`'s. A static object's
 initializer is checked as its values (`checkStaticInit`). Through lean-cc, the driver's
 `Driver.BoolInit` refuses a scalar or integer-array static `unsigned
 long t = (unsigned long)&x;` (an object's name) and `long t = (long)(int
-*)0;` (a pointer declarator) before the slice check, while a structure
-or union member reaches it if the aggregate's token check passes and
-the conversion is retained, as `struct { unsigned long n; } s = {
-(unsigned long)&x };` does (issue #807) (docs/C-SEMANTICS.md, *Restrictions
+*)0;` (a pointer declarator) before the slice check, and a structure or
+union's member initialisers by the rule of `Driver.BoolInit.compInitBad`'s
+docstring (RC-1b, issue #807) (docs/C-SEMANTICS.md, *Restrictions
 of the supported domain*). The
 semantics and what the lift reaches are in docs/C-SEMANTICS.md, *Lifted
 by #440 PR 3b*. Tests: tests/intake/accept/ptr-int.c and the #440 PR 3b

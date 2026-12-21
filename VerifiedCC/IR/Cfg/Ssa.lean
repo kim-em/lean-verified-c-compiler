@@ -83,6 +83,32 @@ structure Ssa (f : Func) : Prop where
 /-- A unit in SSA form: every function is. -/
 def Unit.Ssa (g : Unit) : Prop := ∀ f ∈ g.funcs, Cfg.Ssa f
 
+/-- **SSA form of the non-floating temporaries** (docs/design/OPT.md,
+section 2.3; M2): `Ssa`'s conditions, with at most one definition site,
+which dominates every reachable use if it exists, asked of the
+temporaries of non-floating type only. SSA
+construction renames only those (docs/design/SSA.md, section 3.4), so
+its output has this form, for an input with `Cfg.Ok` and distinct block
+parameters, whatever its floating temporaries do
+(`Proof.Ssa.construct_ssaInt`); every middle-end pass keeps it
+(`Opt.Pass.Correct.keepsSsa`, of an input with `Opt.Pre`). -/
+structure SsaIntF (f : Func) : Prop where
+  ok : FuncOk f
+  params : ∀ l b, f.block l = some b → b.params.Nodup
+  oneDef : ∀ x l pos l' pos', x.1.isFlt = false → DefAt f x l pos → DefAt f x l' pos' → l = l' ∧ pos = pos'
+  dom : ∀ x l i l' pos, x.1.isFlt = false → Reachable f l → UseAt f x l i → DefAt f x l' pos →
+    (l' = l ∧ Before pos i) ∨ (l' ≠ l ∧ Dominates f l' l)
+
+/-- A unit in SSA form of its non-floating temporaries: every function
+is. -/
+def SsaInt (g : Unit) : Prop := ∀ f ∈ g.funcs, SsaIntF f
+
+/-- SSA form gives SSA form of the non-floating temporaries. -/
+theorem Ssa.int {f : Func} (h : Cfg.Ssa f) : SsaIntF f :=
+  ⟨h.ok, h.params, fun x l pos l' pos' _ => h.oneDef x l pos l' pos', fun x l i l' pos _ => h.dom x l i l' pos⟩
+
+theorem Unit.Ssa.int {g : Unit} (h : g.Ssa) : SsaInt g := fun f hf => (h f hf).int
+
 namespace Ssa
 
 /-! ### The checker -/

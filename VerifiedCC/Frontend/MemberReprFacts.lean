@@ -96,12 +96,22 @@ theorem reveal_ty {m m' : Mem} {b : BlockId} {a : Nat} (h : m.Reveal b m' a) (b'
   | known => rfl
   | fresh hb _ _ _ => refine (update_ty hb ?_ b').symm; rfl
 
+/-- Revealing a dead block's address keeps every block's declared type and size. -/
+theorem revealDead_ty {m m' : Mem} {p : Ptr} (h : m.RevealDead p m') (b' : BlockId) :
+    (m.blocks b').map tyz = (m'.blocks b').map tyz := by
+  cases h with
+  | known => rfl
+  | fresh hb _ _ _ => refine (update_ty hb ?_ b').symm; rfl
+  | none => rfl
+  | other => rfl
+
 /-- Revealing more addresses keeps every block's declared type and size. -/
 theorem revealMore_ty {m m' : Mem} (h : m.RevealMore m') (b' : BlockId) :
     (m.blocks b').map tyz = (m'.blocks b').map tyz := by
   induction h with
   | refl => rfl
   | step hr _ ih => exact (reveal_ty hr b').trans ih
+  | dead hr _ ih => exact (revealDead_ty hr b').trans ih
 
 /-- Picking an indeterminate byte keeps every block's declared type and size. -/
 theorem pickAt_ty {m m' : Mem} {b off : Nat} {x : BitVec 8} (h : Mem.PickAt m b off x m') (b' : BlockId) :

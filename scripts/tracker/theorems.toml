@@ -96,3 +96,39 @@ file = "TrackerTheorems/Records/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "Record checksum is a0ac0164"
 proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "lcg"
+namespace = "TrackerTheorems.Lcg"
+ast = "TrackerTheorems/Lcg/Program.lean"
+file = "TrackerTheorems/Lcg/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "The C standard's rand() first returns 16838"
+proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "roman"
+namespace = "TrackerTheorems.Roman"
+ast = "TrackerTheorems/Roman/Program.lean"
+file = "TrackerTheorems/Roman/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "3999 is MMMCMXCIX"
+proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "revcast"
+namespace = "TrackerTheorems.Revcast"
+ast = "TrackerTheorems/Revcast/Program.lean"
+file = "TrackerTheorems/Revcast/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "Reversing stressed gives desserts"
+proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "gcdkr"
+namespace = "TrackerTheorems.Gcdkr"
+ast = "TrackerTheorems/Gcdkr/Program.lean"
+file = "TrackerTheorems/Gcdkr/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "lcm(1..40) is 5342931457063200"
+proofs = ["c_spec", "machine_spec"]

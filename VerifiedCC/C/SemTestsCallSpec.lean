@@ -2090,7 +2090,7 @@ theorem o_inv_not_every :
     ¬ ∀ m₁, (oMemOf oBlk [] fun _ => none).EnvOps EnvSpec.any.imageArea [.read 128 68] m₁ → AtSixtyEight m₁ := by
   intro hinv
   have h := hinv _ (.read (o_read (o_valid (by decide) (by decide) (.inr (by decide)) (by simp))
-      (by simp [Mem.intByte, Mem.norm, Mem.ptrAddr, Mem.update, oBuf, oMemOf, oBlk, blk0]; decide)) .nil)
+      (by simp [Mem.intByte, Mem.norm, Mem.fragAddr, Mem.update, oBuf, oMemOf, oBlk, blk0]; decide)) .nil)
     { oBlk with addr := some 324, exposed := true, shared := true } rfl
   simp at h
 
@@ -2101,11 +2101,11 @@ def e68 : EnvSpec := { topLevel := fun _ V _ => V.blocks ⟨68, 1, .object true 
 
 theorem o_read68 : Mem.ReadOK (oMemOf oBlk [] fun _ => none) 128 68 (oAt [] (fun _ => none) 68) :=
   o_read (o_valid (by decide) (by decide) (.inl (by decide)) (by simp))
-    (by simp [Mem.intByte, Mem.norm, Mem.ptrAddr, Mem.update, oBuf, oMemOf, oBlk, blk0]; decide)
+    (by simp [Mem.intByte, Mem.norm, Mem.fragAddr, Mem.update, oBuf, oMemOf, oBlk, blk0]; decide)
 
 theorem o_read324 : Mem.ReadOK (oMemOf oBlk [] fun _ => none) 128 68 (oAt [] (fun _ => none) 324) :=
   o_read (o_valid (by decide) (by decide) (.inr (by decide)) (by simp))
-    (by simp [Mem.intByte, Mem.norm, Mem.ptrAddr, Mem.update, oBuf, oMemOf, oBlk, blk0]; decide)
+    (by simp [Mem.intByte, Mem.norm, Mem.fragAddr, Mem.update, oBuf, oMemOf, oBlk, blk0]; decide)
 
 /-- **`CImplementsFrom`'s permission premise is per outcome** (#237):
 `e68` permits the call in after the outcome at 68 (on the shared view of
@@ -2398,7 +2398,7 @@ theorem x_to_block :
   have h2 : (openLTS LX EnvSpec.any).step
       (.stmt xBody.body (.endBlock [] .stop) (Act.start 0 xF xBody) [] (fnMem "x"), [hCall]) (some (.asm xInfo []))
       (xWait, [hCall, .asm xInfo []]) := by
-    refine ⟨Step.asmS0 rfl .refl (fun b blk hb _ => ?_) ?_ trivial, rfl⟩
+    refine ⟨Step.asmS0 rfl .refl (fun b blk hb => ?_) ?_ trivial, rfl⟩
     · obtain ⟨rfl, rfl⟩ := fnMem_block hb; rfl
     · have : asmMemory xInfo = false := by decide
       exact this ▸ .none
@@ -2540,7 +2540,7 @@ theorem y_runs :
       (.stmt yBody.body (.endBlock [] .stop) (Act.start 0 yF yBody) [] yMem, [hCall]) (some (.asm nopInfo []))
       (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared,
         [hCall, .asm nopInfo []]) := by
-    refine ⟨Step.asmS0 rfl .refl (fun b blk hb _ => ?_) ?_ trivial, rfl⟩
+    refine ⟨Step.asmS0 rfl .refl (fun b blk hb => ?_) ?_ trivial, rfl⟩
     · rcases yMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
     · have : asmMemory nopInfo = true := by decide
       exact this ▸ .memory expose_y
