@@ -117,18 +117,22 @@ else
 fi
 # The second unit's (#1112): the frontend's own <math.h>, whose
 # #include_next finds the stub sys/math.h.
-# A failure of the tool, a difference and a failed comparison each have
-# their own message.
-frc=0; "$fx" "$dir/m.json" fm.c "$out/fm" > "$out/fixture-fm.log" 2>&1 || frc=$?
-if [ "$frc" != 0 ]; then
-  fail "frozen-kernel: the elaboration of fm.c failed (exit $frc): $(tail -2 "$out/fixture-fm.log" | tr '\n' ' ')"
+# A failed setup (the log cannot be created), a failure of the tool, a
+# difference and a failed comparison each have their own message.
+if ! : > "$out/fixture-fm.log"; then
+  fail "frozen-kernel: setup: cannot create $out/fixture-fm.log, so fm.c's record is not checked"
 else
-  crc=0; cmp -s "$out/fm.record.json" "$dir/m.records/fm.c.json" || crc=$?
-  case $crc in
-    0) pass "frozen-kernel: the expected record of fm.c is a new elaboration's" ;;
-    1) fail "frozen-kernel: the expected record of fm.c differs from a new elaboration's ($(diff "$dir/m.records/fm.c.json" "$out/fm.record.json" | head -4 | tr '\n' ' '))" ;;
-    *) fail "frozen-kernel: the expected record of fm.c cannot be compared with a new elaboration's (cmp exit $crc)" ;;
-  esac
+  frc=0; "$fx" "$dir/m.json" fm.c "$out/fm" >> "$out/fixture-fm.log" 2>&1 || frc=$?
+  if [ "$frc" != 0 ]; then
+    fail "frozen-kernel: the elaboration of fm.c failed (exit $frc): $(tail -2 "$out/fixture-fm.log" | tr '\n' ' ')"
+  else
+    crc=0; cmp -s "$out/fm.record.json" "$dir/m.records/fm.c.json" || crc=$?
+    case $crc in
+      0) pass "frozen-kernel: the expected record of fm.c is a new elaboration's" ;;
+      1) fail "frozen-kernel: the expected record of fm.c differs from a new elaboration's ($(diff "$dir/m.records/fm.c.json" "$out/fm.record.json" | head -4 | tr '\n' ' '))" ;;
+      *) fail "frozen-kernel: the expected record of fm.c cannot be compared with a new elaboration's (cmp exit $crc)" ;;
+    esac
+  fi
 fi
 
 # vcc-frozen-fixture --system-files (scripts/intake-lean-h.py's): the
@@ -142,18 +146,29 @@ else
   fail "frozen-kernel: --system-files does not print sys/inner.h and sys/sh.h: $(head -3 "$out/sysfiles.txt" "$out/sysfiles.err" | tr '\n' ' ')"
 fi
 # The frontend's header by its presumed name (#1111), not its lookup path:
-# exactly the two lines, in order.
-printf '<cfrontend-include>/math.h\nsys/math.h\n' > "$out/sysfiles-fm.expected"
-src=0; "$fx" --system-files "$dir/m.json" "$dir/m.records/fm.c.json" > "$out/sysfiles-fm.txt" 2> "$out/sysfiles-fm.err" || src=$?
-if [ "$src" != 0 ]; then
-  fail "frozen-kernel: --system-files failed on fm.c's record (exit $src): $(head -2 "$out/sysfiles-fm.err" | tr '\n' ' ')"
+# exactly the two lines, in order. The expected file, written first, must
+# hold them (so that two empty files cannot match), and both capture
+# files must be created before the tool runs. A mismatch shows both sides
+# with `sed -n l`, which escapes every byte and ends each line with `$`.
+expect_fm='<cfrontend-include>/math.h
+sys/math.h'
+if ! printf '%s\n' "$expect_fm" > "$out/sysfiles-fm.expected" \
+   || [ "$(cat "$out/sysfiles-fm.expected")" != "$expect_fm" ]; then
+  fail "frozen-kernel: setup: cannot write $out/sysfiles-fm.expected, so fm.c's system files are not checked"
+elif ! : > "$out/sysfiles-fm.txt" || ! : > "$out/sysfiles-fm.err"; then
+  fail "frozen-kernel: setup: cannot create the capture files of --system-files on fm.c's record"
 else
-  crc=0; cmp -s "$out/sysfiles-fm.expected" "$out/sysfiles-fm.txt" || crc=$?
-  case $crc in
-    0) pass "frozen-kernel: --system-files names the frontend's header of fm.c's record by its presumed name" ;;
-    1) fail "frozen-kernel: --system-files on fm.c's record prints $(tr '\n' '|' < "$out/sysfiles-fm.txt"), not <cfrontend-include>/math.h|sys/math.h|" ;;
-    *) fail "frozen-kernel: --system-files' output on fm.c's record cannot be compared (cmp exit $crc)" ;;
-  esac
+  src=0; "$fx" --system-files "$dir/m.json" "$dir/m.records/fm.c.json" >> "$out/sysfiles-fm.txt" 2>> "$out/sysfiles-fm.err" || src=$?
+  if [ "$src" != 0 ]; then
+    fail "frozen-kernel: --system-files failed on fm.c's record (exit $src): $(head -2 "$out/sysfiles-fm.err" | tr '\n' ' ')"
+  else
+    crc=0; cmp -s "$out/sysfiles-fm.expected" "$out/sysfiles-fm.txt" || crc=$?
+    case $crc in
+      0) pass "frozen-kernel: --system-files names the frontend's header of fm.c's record by its presumed name" ;;
+      1) fail "frozen-kernel: --system-files on fm.c's record prints $(sed -n l "$out/sysfiles-fm.txt" | tr '\n' ' ')instead of $(sed -n l "$out/sysfiles-fm.expected" | tr '\n' ' ')" ;;
+      *) fail "frozen-kernel: --system-files' output on fm.c's record cannot be compared (cmp exit $crc)" ;;
+    esac
+  fi
 fi
 sed 's/"dialect":"c17"/"dialect":"c99"/' "$dir/m.json" > "$out/other-m.json"
 # The refusal is exit 1 (not a crash or an abort after its message).
