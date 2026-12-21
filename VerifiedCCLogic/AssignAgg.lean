@@ -35,9 +35,12 @@ revealing of addresses (`InertA.aggStep`), and `step_inertA` is
 * `bytesAt_setMem_self`, `bytesAt_setMem_disjoint`, `bytesAt_setMem_ne`:
   what the bytes of the destination and of disjoint objects are after the
   copy;
-* `readAt_revealMore`, `commit_blk`: revealing addresses keeps a
-  readable object readable, and committing a block pointer changes
-  nothing.
+* `readAt_revealMore`, `readAt_setMem`, `commit_blk`: revealing
+  addresses or writing bytes keeps a readable object readable (as
+  `slotAt_revealMore`, `slotAt_setMem` do a slot), and committing a block
+  pointer changes nothing;
+* `noVolIn_ints`, `laidOut_ints`, `noPad_ints`: the layout premises for a
+  structure of non-volatile integer members, by evaluation.
 -/
 
 namespace VerifiedCC.Logic
@@ -155,6 +158,16 @@ theorem readAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} {
   · rw [hb] at h₂; cases h₂
   · rw [hb] at h₂; cases h₂
     exact ⟨blk₁, h₁, by simpa [ReadOK, Block.isObject, e1, e2, e3, e4, e5] using hok⟩
+
+/-- A readable object stays readable after a byte write (to any block):
+a write changes contents only. -/
+theorem readAt_setMem {m : Mem} {b b' : BlockId} {off off' n al : Nat} {bs : List AByte}
+    (h : ReadAt m b' off' n al) : ReadAt (setMem m b off bs) b' off' n al := by
+  obtain ⟨blk, hb, hok⟩ := h
+  by_cases e : b' = b
+  · subst e
+    exact ⟨_, setMem_blocks_self hb, by simpa [ReadOK, Block.isObject, Mem.setBytes] using hok⟩
+  · exact ⟨blk, by rw [setMem_blocks_ne e, hb], hok⟩
 
 theorem getBytes_length (blk : Block) (off n : Nat) : (Mem.getBytes blk off n).length = n := by
   simp [Mem.getBytes]
