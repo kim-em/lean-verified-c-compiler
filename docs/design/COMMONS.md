@@ -66,9 +66,14 @@ end of each translation unit, after C17 6.9.2.
   zero initialiser) whose frontend entry is common is emitted as
   `.comm name, size, align`.
   * "Common" means the frontend's resolved decision, `GlobalVar.common`,
-    which applies GCC's flag and attribute rules, `nocommon` included,
-    in declaration order. The admitted slice already excludes weak, TLS
-    and named-section definitions.
+    which applies GCC's flag and attribute rules, `nocommon` included.
+    The placement follows the unit's tentative definitions; an `extern`
+    declaration does not change it, and GCC 11.5 emits a common for
+    `int x __attribute__((nocommon)); int x;` under `-fcommon`
+    (conflicting-attribute diagnostics are a separate matter). PR 4 tests
+    the frontend's decision against GCC 11.5 on these orders. The
+    admitted slice already excludes weak, TLS and named-section
+    definitions.
   * The symbol is `STB_GLOBAL` and, in GNU `as`'s default encoding,
     `STT_OBJECT` (`--elf-stt-common=yes` gives `STT_COMMON`), with `st_shndx =
     SHN_COMMON` (a reserved index: no input section holds it),
@@ -86,7 +91,7 @@ end of each translation unit, after C17 6.9.2.
 * **`size` and `align`.** These are the object's size and alignment as
   the frontend's layout gives them (`GlobalVar.align`). The alignment is
   a power of two (C17 6.2.8); the size is positive but need not be one
-  (lean-cc emits `.comm x,12,4` for `int x[3]`, its frontend layout;
+  (lean-cc will emit `.comm x,12,4` for `int x[3]`, its frontend layout;
   GCC 11.5 emits `.comm x,12,8`, a stronger alignment it chooses). An incomplete array type completed by 6.9.2p2 has
   one element. C has no zero-sized object, so `size > 0`.
 * **A `const` common.** GNU ld's default script allocates `*(COMMON)`
@@ -416,7 +421,18 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
   environment may change it without listing the change (`Private`,
   `Scribble`), as any foreign storage outside the interface. That is
   sound, because the source's object ends at the source's size: a C
-  access past it is undefined, so no source behaviour reads the tail.
+  access past it is undefined, so no source behaviour reads the tail
+  through `x`. It needs one more premise: no other interface object
+  occupies the tail. Otherwise a foreign empty `.bss` piece labelled `y`
+  at the tail's start would let `declsFit` place our `extern int y;` in
+  the tail, and an unlisted environment write to it would be followed by
+  a defined C read of `y` (C17 6.2.2p2, 6.5.3.2p4). So the refinement
+  loader premise (`Open.LinkLoaded`, `declsFit`) requires every
+  interface extent, a source extent or a visible range from another
+  symbol's recorded size, to be disjoint from every common tail
+  (`L.commonPieces` that are foreign), and the image check enforces it
+  for `ourCommonNames` (section 8). `providerFits` gives the same for
+  totality.
 * **A foreign-only common** (our units only declare the name) is an
   environment object, and its whole allocation is a foreign piece. So
   `declsFit` finds it in a foreign piece, as for any environment object.
@@ -532,22 +548,35 @@ cases:
   components keep their relative order.
 * **RELRO ranges across foreign owners.** `linkWith`'s
   `relroCandidates` drops a candidate range only when it meets a
-  *nonforeign* piece of another component; pieces of other foreign
-  components do not drop it. Provenance splits the foreign side into one
+  *nonforeign* piece of another component, or a nonforeign common piece
+  of the link (`L.commonPieces`, `owner = none`; an unreferenced `const`
+  common has no `Component.writable` row, so `relroKept` alone would not
+  protect it); pieces of other foreign components do not drop it. Provenance splits the foreign side into one
   component per selected input (section 8), and GNU ld puts several
   inputs' `.data.rel.ro` contributions in one `PT_GNU_RELRO` range; all
   of them are the environment's storage, so a range over them protects
   nothing of ours that it should not. The protections for our pieces and
   our writable extents (`relroKept`) are unchanged. `Link.link` keeps
   today's filter. Regression: a PIE where our units contribute commons
-  `int *const x` and `int *const y`, each strongly defined in a
-  different GCC object (`= &z`, `= &w`), with one `PT_GNU_RELRO` range
-  over both.
+  `int *const x` and `int *const y`, never referenced by our code, each
+  strongly defined in a different GCC object (`= &z`, `= &w`), with one
+  `PT_GNU_RELRO` range over both; it asserts that `L.relro` keeps the
+  range. It covers range retention only. A direct reference of ours to
+  such a const provider inside RELRO (`*x + *y`) stays refused by the
+  existing `dynamicProblemsWith` rule (a mentioned object whose extent
+  meets RELRO), a completeness limit this design does not change.
+  Second regression: an unreferenced `const` common of ours under a
+  foreign range, whose range is dropped.
 * **`Linked.symbols`** gets, for each common allocation, the output
   symbol `{ name := n, weak := false, func := false, size := s }`.
   `LinkCheck`'s symbol comparison, the object-fit checks and
-  `Open.footprint` read it like any other symbol. The other winners'
-  entries are as today.
+  `Open.footprint` read it like any other symbol. A regular winner that
+  preempts common requests gets the output row GNU ld gives it: its
+  input size if nonzero, else the largest preempted request (GNU ld
+  2.41 inherits it; PR 2 pins this against real output). The provider's
+  own input extent stays in its `SymDef.size`, which `providerFits` and
+  `CommonEvidence.provider` read, separately from the output row that
+  `LinkCheck` compares. The other winners' entries are as today.
 * **`InitMem`.** Our common piece is nonforeign `.bss`, so
   `InitMem.zero` makes its bytes zero with no change. The tail's bytes
   are foreign and opaque.
@@ -589,7 +618,7 @@ refuses one that fails it. The resolution and
 | A reference of ours with no definition of the name in any input | static resolution | `LinkError.undefinedRef` (nonforeign components' references, as today) |
 | An invalid common definition | static resolution | `LinkError.badCommon` (new) |
 | A missing, duplicate or misaligned common base, or a base for a name with no common resolution (a regular winner, or no winner) | static resolution | `LinkError.commonBase` (new) |
-| Incompatible C types of one name's declarations in our units | the source | `C.Linked.WF.sameObjType` (6.2.7p2), as today |
+| Incompatible C types of one name's declarations in our units | the source | `WF.sameObjType` (two object declarations), `WF.oneKind` (an object against a function), `WF.sameFunType` with `knrProto` (two function declarations); C17 6.2.7p2, 6.7.6.3p15; as today |
 | Our units' declarations of one name with different byte sizes, compatible types included | the source (a model restriction, a completeness limit under decision 72) | `WF.sameSize`, as today |
 | Our units' commons of one name with different effective alignments, or a declaration whose effective alignment does not divide the definition's | the source (model restrictions on effective alignment, checked by divisibility; C17 6.7.5p8 governs the alignment specifiers, and lets a declaration omit one the definition has) | `WF.commons` over the commons that survive `srcJ`'s rewrite, and `alignDef` over every declaration against the definition (a strong definition aligned for both requests admits two differently aligned commons it shadows), as today |
 | Two common definitions of one name in our units with a volatile part | the driver's link check, on the common entries that survive the rewrites (today's slice refuses volatile globals in any case) | `CLinkCheck.commonsOKB`, a completeness limit (#979), as today |
@@ -659,7 +688,8 @@ refuses one that fails it. The resolution and
   `labelsNodup`, `labelsApart` and `envRetLabel`.
   * A foreign strong `x` that wins over our common keeps its label.
   * The common pieces' labels are distinct from every surviving foreign
-    label and from `envRet`.
+    label and, for an `.exe` link (where `envRet` is used, as the
+    current premise has it), from `envRet`.
 * **The C side.** `C.Linked.WF.oneDef` refuses a strong definition plus
   a common one of a name in our units today (#950; a completeness limit
   under decision 72, #1038). Under the row of section 10, the strong
@@ -698,7 +728,9 @@ undefined at that point. The GNU ld 2.41 probes show:
 * An undefined weak reference alone pulls nothing.
 * `--whole-archive` includes members regardless, and a group search can
   revisit archives.
-* A member pulled for any name contributes all its symbols.
+* A member pulled for any name contributes every global definition it
+  supplies to resolution (its local symbols do not enter it), less any
+  evidenced discard.
 
 The statements do not model this search. They quantify over the selected
 inputs, `foreign`: whatever the search chose, in link order. The theorem
@@ -802,12 +834,13 @@ The argument has three parts.
 3. **The need is checked against the image, not against the lost
    request.** The source's need for `n` (its declared size and
    alignment, and writability) is checked against what the image itself
-   shows, by the loader: `objsFit` (size), `declsFit` (address,
-   alignment, placement, kind, disjointness; it admits read-only data
-   pieces) and, for a writable declaration, `readOnlyObject` and RELRO,
-   all against the symbol's address
-   (alignment by divisibility) and its `st_size`, in a foreign piece of
-   the right kind. The foreign common's requested alignment, which the
+   shows, by the loader: `objsFit` lower-bounds the final symbol's
+   `st_size` by the declared size; `declsFit` places the *source extent*
+   `[addr, addr + sz)` in a foreign piece and checks alignment (by
+   divisibility), kind and separation (it admits read-only data pieces);
+   and, for a writable declaration, `readOnlyObject` and RELRO. A symbol
+   row larger than the piece can pass both for a smaller declaration;
+   what the source reads is its own extent, which `declsFit` places. The foreign common's requested alignment, which the
    final image does not record, is never needed: the source reads `n` at
    its address, and the address's own alignment is what is checked.
 
@@ -858,8 +891,10 @@ PR 2.
     a definition or an import. This excludes a shared object binding
     to `x` directly. A shared object's constructor can still write `x`
     through a pointer it gets otherwise (a foreign exported `int *p =
-    &x;`), so the existing startup premise, that nothing writes our
-    storage before the observed start by any route, stays.
+    &x;`), so the existing closed-start premise stays: nothing writes
+    any byte our units can see (our storage, and visible foreign
+    objects, a common turned environment object included) before `main`
+    is entered, by any route.
   * No `R_X86_64_COPY` relocation may name such a name, or overlap a
     common allocation. GNU ld 2.41 emits `R_X86_64_COPY x` for our
     `.comm x,4,4` with a direct reference to `x` when a shared object
@@ -947,7 +982,11 @@ behaviour:
   PR 3);
 * TARGET-SEMANTICS.md's object-model description;
 * C-SEMANTICS.md's placement-attribute paragraph that says the intake
-  refuses the resulting commons;
+  refuses the resulting commons, and its visibility discussion that
+  says the intake refuses commons and points to `LinkEnv.overrides`
+  (which then describes the attribute semantics only);
+* CODE-MODELS.md's D5 discussion and TRUST.md's loader description of
+  RELRO ranges: the `linkWith` rule beside `Link.link`'s (with PR 1);
 * DRIVER.md's "only `-fno-common`" text, and C-SEMANTICS.md's *Common
   attribute* entry pointing to that driver restriction (both with PR
   5).
@@ -964,13 +1003,33 @@ behaviour:
    * the common-aware `Link.linkWith commons`, beside `Link.link`, which
      keeps today's meaning on today's domain (section 4,
      *Compatibility*), so the statement texts are unchanged;
-   * the PIE transfer of common bases, tested with a merged foreign
-     common whose alignment divides the PIE's `loadAlign` (the common
-     base and the symbol value both shift, and the rebased link's
-     common pieces, split tail included, are at the shifted ranges with
-     their ownership, through the biased `linkWith` equation) and one
-     whose alignment exceeds it (refused);
-   * TRUST.md's `Object.Models` description.
+   * the PIE transfer of common bases, tested with a nonforeign request
+     and a larger foreign request (so a split tail exists) whose
+     alignment divides the PIE's `loadAlign`: after a nonzero bias the
+     common base and the symbol value both shift, and both common pieces
+     are at the shifted ranges with their ownership, through the biased
+     `linkWith` equation; and one whose alignment exceeds it (refused);
+   * TRUST.md's `Object.Models` description;
+   * the retargeting of the `m53-obj-nocommon` mutant
+     (`scripts/mutation_check.py`), whose `noCommon` field this PR
+     replaces, to the new local-common guard.
+
+   **Trusted-change summary.** The TRUSTED changes, each with its test:
+   * `SymDef.form`, `commonValid` and `badCommon` (the per-guard
+     `badCommon` cases below);
+   * `Linked.resolution` and `expectedResolution` (each resolution
+     case; the two-maxima merge);
+   * `linkWith`'s common bases, split pieces and output symbols (each
+     `commonBase` cause; the boundary cases);
+   * the exact `Object.Models` correspondence (section 4's tests);
+   * `Link.link`'s compatibility (the full-error-list comparison);
+   * **`linkWith`'s RELRO filter** (settled item 13): a candidate is
+     dropped only when it meets another component's nonforeign piece or
+     a nonforeign common piece; `relroKept` and `Link.link` unchanged.
+     Tests: the two-GCC-object PIE regression (section 4), whose range
+     `L.relro` keeps, and the unreferenced `const` common whose range is
+     dropped;
+   * the PIE transfer (the tests above).
 
    The compiler still emits no common, so every existing theorem's
    statement is preserved; proofs that unfold `Link.link` or use the old
@@ -989,14 +1048,18 @@ behaviour:
    with a valid base alignment (an 8-byte allocation at `2 ^ 47 − 4`,
    alignment 4), so it reaches `tooHigh`. A base divisible by 4 but not
    by 64 for the `(16, 4)` and `(8, 64)` merge gives `commonBase` for
-   that name, in both input orders. `badCommon` gets one
+   that name, in both input orders. The inclusive high endpoint: an
+   aligned 8-byte allocation at `2 ^ 47 − 8` links, ending at `2 ^ 47`.
+   A malformed request together with a missing base gives `badCommon`
+   (validation before resolution and base checking). `badCommon` gets one
    otherwise valid common-form input per guard (weak; marked a function;
    backed by a same-name label), each asserting `badCommon` and the
    name. The merge takes the two maxima from different requests: `(16,
    4)` and `(8, 64)` give `.commonStorage 16 64`, in both orders. The
    arity cases: a foreign common before a strong function `f` of arity 7
    (`arity`), and before one with no arity metadata that our code calls
-   (`hasArity`).
+   (`hasArity`), and the same winner referenced only by address (`&f`,
+   or a data word) for `noArity`.
 2. **Image check** (TRUSTED tooling). This PR covers:
    * its own design section (the evidence, its parsing and the checks),
      reviewed with full Codex rounds when the PR is implemented against
@@ -1028,13 +1091,22 @@ behaviour:
      and an AST case asserting that `x` survives in `srcAt.syms` and
      `F.objs`);
    * the refinement premise `(srcAt …).WF`, with no preservation lemma,
-     tested by a fixture in which another unit's used hidden declaration
-     makes it fail and the image check's `wfCheck` refuses;
-   * a semantic block-numbering fixture: unit A has an unreferenced
-     common `x`, then `y` and `int *p = &y;`; unit B has `int x = 7;`.
-     It asserts `srcJ`'s `syms` and `statics` order and the lowered
-     startup block of `&y`, which an end-to-end run cannot see (the
-     objects and the relocation are the same either way);
+     tested by `wfCheck` directly on the rewritten AST: another unit's
+     used hidden declaration makes it fail, and a default-visibility
+     control passes (the checked C verdict is PR 4's);
+   * a semantic block-numbering fixture over ASTs: unit A has an
+     unreferenced common `x`, then `y` and `int *p = &y;`; unit B has
+     `int x = 7;`. It asserts `srcJ`'s `syms` and `statics` order and
+     the source block named by `&y` (the lowered half is PR 4's);
+   * provider-fit tests at the premise level: kind in both directions
+     (a foreign `.comm f` for a used function, a foreign text definition
+     for a common object, otherwise valid); a provider of size 8 with
+     only 4 bytes left in its input piece, refused, against an 8-byte
+     control, for a 4-byte need; an odd-address 4-byte provider of the
+     right kind and size, refused, against an aligned control; and two
+     labels in one foreign piece at `a` and `a + 4`, accepted for two
+     4-byte needs and refused (`providersApart`) for an 8-byte need at
+     `a`;
    * `ForeignFor`'s `commonValid`, `providersApart` and the
      `Reserved` premise over every foreign definition's name;
    * the connection of PR 2's `CommonEvidence` over the checker's placed
@@ -1042,11 +1114,9 @@ behaviour:
    * the totality proof of the resolution clause for links in which the
      units contribute no commons yet;
    * the source-relative part of the image check (`providerFits` against
-     the need) and its C fixtures, among them the inherited-size case:
-     our common `int x` against a foreign regular `x` with four bytes in
-     its section and no `.size`, whose output `st_size` GNU ld makes 4,
-     is refused on the provider size (the verdict asserted); with an
-     explicit `.size x,4` it is accepted;
+     the need), with premise-level tests of the inherited-size case (an
+     unsized input definition fits no storage need, an explicitly sized
+     one does); its checked C arms are PR 4's;
    * TRUST.md's totality contract and *Known weakness* text;
    * the goldens.
 
@@ -1077,7 +1147,20 @@ behaviour:
      (block identities), and the checked C-replay version of PR 3's
      retained-entity fixture;
    * the statement-dependency goldens, which change with the intake
-     lift.
+     lift;
+   * the lowered half of PR 3's block-numbering fixture: the startup
+     block of `&y` in the linked IR, which fails if the IR drops `x`
+     from its position;
+   * the checked C verdict for the hidden-override `wfCheck` refusal,
+     with its default-visibility control;
+   * the checked C arms of the inherited-size case: our common `int x`
+     against a foreign regular `x` with four bytes in its section and no
+     `.size`, whose output `st_size` GNU ld makes 4, refused on the
+     provider size (the verdict asserted); with an explicit `.size x,4`,
+     accepted;
+   * a mixed pair with a `nocommon` tentative definition as the strong
+     provider: its regular contribution and provider identity asserted
+     (both values zero, C17 6.9.2p2, 6.7.9p10);
 
    It needs PRs 1, 2 and 3. Carried from #1054:
    * the intake lift (`Slice.checkGlobal`);
