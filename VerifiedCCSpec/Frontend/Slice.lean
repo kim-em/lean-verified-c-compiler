@@ -224,7 +224,8 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
     not at the root, that it may reach;
   - `slice.call-order`: a write not at the root with another access
     unsequenced with it that may be to the same object, and a call or
-    builtin whose body may run between them; also any call with a write not at the root once two
+    builtin whose body may run between them (conservatively: some
+    sequenced pairs are counted too); also any call with a write not at the root once two
     summaries being merged (at every merge: a nested operator's operands
     and its own access, a call's arguments joined in turn; the root's
     store and read are kept apart and do not count) have more than 64
@@ -3927,19 +3928,29 @@ when either is in the other arm of a conditional from it. Fields:
 * `precede`: some call's body may run after the write: the write is
   sequenced before it, or indeterminately sequenced with it
   (6.5.2.2p10), and not in the other arm from it (the root's
-  store and read follow every call, so only such a call can separate the
+  store and read follow every call: the store its operands' value
+  computations, 6.5.16p3, and the read of a compound assignment,
+  increment or decrement is part of a single evaluation with it,
+  6.5.16.2p3, 6.5.2.4p2, 6.5.3.1p2; so only such a call can separate the
   write from them);
-* `pending`: when it was formed, a pair of the write with an access that
-  may meet it (`mayMeet`), not sequenced with it, had no call that could
-  run between them (`bad` takes precedence once one joins);
-* `bad`: such an access is not sequenced with it, and a call can run
-  between them: the pair the check refuses.
+* `pending`: some pair of the write with an access that may meet it
+  (`mayMeet`), not sequenced with it, had, when it was formed, no call
+  that could run between them;
+* `bad`: for some such pair a call can run between them: the pair the
+  check refuses. Both accumulate over the write's pairs (and `bad`
+  suffices for refusal whatever `pending` says).
+The tracking is conservative: it may pair a write with an access the
+two are sequenced by (in `(x = (x = 1, f())) + 1` the outer store is
+paired with the inner one), and a refusal is always sound.
 A pair stays `pending` until an operand not sequenced with both, with a
 call, joins them (`NestedWrite.join`): that call may run between them.
 Then whether it is sequenced before the root's store (`beforeRoot`: it
-is before a sequence point, or `byCall`), and whether it is in a call's
-designator or arguments (`byCall`), which the semantics also orders
-before the read of a root compound assignment (`CompoundNoConflict`);
+is before a sequence point, or `byCall`), and whether a call's return
+settles it in the semantics (`byCall`: it is in a call's designator or
+arguments, or before a sequence point before a call evaluated whenever
+it is, `PlugRet`), which then also orders it before the read of a root
+compound assignment (`CompoundNoConflict`, 6.5.16.2p3: the compound
+assignment is a single evaluation with respect to the call);
 `condCalls`, if not zero, counts the calls of an operand after a
 sequence point from it that may be skipped, which settle it when they
 run: when they are all the calls of the full expression, a run that
@@ -4258,15 +4269,20 @@ initialiser's value).
   settled by a call (`NestedWrite.byCall`). Nor are pairs no call can
   separate: such a pair is unsequenced in C17 as in the semantics, so
   an execution where the two touch one scalar object is undefined in
-  both (6.5p2). Where the semantics takes two distinct objects for one
-  (`Touch.Same`, union members of the same size at the same offset
-  reached through pointers the environment hands over), it is
-  undefined here only, a documented imprecision this rule does not
-  keep out, as it is not kept out without a call (docs/C-SEMANTICS.md,
-  *Pointers the environment hands over*):
-  `B->b[B->n++] = c` after `(B->n < B->size || grow(B))` and a comma
-  (Lua's `luaL_addchar`), `s->a = t->c = f()` (the call precedes both
-  stores), and `h(x = 1, x)` (both precede `h`'s body).
+  both (6.5p2). So `B->b[B->n++] = c` after `(B->n < B->size ||
+  grow(B))` and a comma (Lua's `luaL_addchar`), `s->a = t->c = f()`
+  (the call precedes both stores), and `h(x = 1, x)` (both precede
+  `h`'s body) stay in. The check is conservative (it may pair accesses
+  that are sequenced), and it reads the program as lowered: a call the
+  frontend lowers away, as `__builtin_expect` (issue #358), is no call
+  here. Two caveats, gaps this rule does not keep out, as they are not
+  kept out without a call: where the semantics takes two distinct
+  objects for one (`Touch.Same`, union members of the same size at the
+  same offset reached through pointers the environment hands over), a
+  pair is undefined here only (docs/C-SEMANTICS.md, *Pointers the
+  environment hands over*); and `__builtin_expect`'s erased call
+  boundary (*`__builtin_expect`'s erased call boundary and dropped
+  hint*).
 * `[slice.builtin-rmw]`: `__builtin_memcpy` or an overflow builtin, and
   a `++`, `--` or compound assignment other than at the root, of an
   lvalue the builtin may reach: any but an automatic object whose address

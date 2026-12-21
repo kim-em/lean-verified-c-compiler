@@ -1257,7 +1257,11 @@ it may run before one and after the other (6.5.2.2p10). Not when both
 are in its arguments, both after it across a sequence point, both
 after it as an operator's access and a write in its operands, or when
 it is in the other arm of a conditional from one of them; such a pair,
-if the two touch one scalar object, is undefined in C17 too (6.5p2). -/
+if the two touch one scalar object, is undefined in C17 too (6.5p2).
+The check reads the lowered expression: a call the frontend lowers
+away (`__builtin_expect`, issue #358) is no call here, a documented gap
+(docs/C-SEMANTICS.md, *`__builtin_expect`'s erased call boundary and
+dropped hint*). -/
 theorem d72_call_order_sep : True := by
   -- admitted: Lua's `luaL_addchar`, the call before a comma, both accesses after it
   run_tac expectEq (ids? "struct B { char *b; unsigned long n, size; }; int grow(struct B *); void add(struct B *B, char c) { ((void)(B->n < B->size || grow(B)), (B->b[B->n++] = c)); }") (some [])
@@ -1301,6 +1305,22 @@ theorem d72_call_order_sep : True := by
   run_tac expectEq (ids? "int x; int peek(void); int g(int k) { return (x = 1) + (k ? (peek() && x) : x); }") (some ["slice.call-order"])
   -- admitted: the root compound read and a write every call precedes
   run_tac expectEq (ids? "int x; int f(void); void g(void) { x += (f(), x = 1, 1); }") (some [])
+  -- refused: a nested assignment's store and a write in its operand beside a call
+  run_tac expectEq (ids? "int x; int f(void); int g(void) { return (x = (x = 1) + f()) + 1; }") (some ["slice.call-order"])
+  -- refused: a nested compound assignment's access and a write in its operand beside a call
+  run_tac expectEq (ids? "int x; int f(void); int g(void) { return (x += (x = 1) + f()) + 1; }") (some ["slice.call-order"])
+  -- refused: a nested increment's access and a write in its operand beside a call
+  run_tac expectEq (ids? "int a[2]; int f(void); int g(void) { return a[(a[0] = 1) + f()]++ + 1; }") (some ["slice.call-order"])
+  -- refused: a nested pointer compound assignment and a write in its operand before a call
+  run_tac expectEq (ids? "char *p, *q; int f(void); int g(void) { return (p += (p = q, f())) != 0; }") (some ["slice.call-order"])
+  -- admitted: a builtin's arguments, both before its body
+  run_tac expectEq (ids? "int x, out; void g(void) { __builtin_add_overflow(x = 1, x, &out); }") (some [])
+  -- refused: a retained builtin beside both
+  run_tac expectEq (ids? "int x; int g(unsigned k) { return ((x = 1) + x) + __builtin_popcount(k); }") (some ["slice.call-order"])
+  -- refused: a pair in an arm, a call beside the conditional
+  run_tac expectEq (ids? "int x; int f(void); int g(int k) { return (k ? ((x = 1) + x) : 0) + f(); }") (some ["slice.call-order"])
+  -- admitted: the root store and a write whose only call is in the other arm
+  run_tac expectEq (ids? "char *p, *q; char f(void); void g(int k) { *p = k ? (*q = 1) : f(); }") (some [])
   -- admitted on main, with no call: two stores through pointers that the
   -- environment may make to same-size members of one union (settled
   -- ruling 7 of #1042 rests on this; docs/C-SEMANTICS.md, *Pointers the

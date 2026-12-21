@@ -758,9 +758,9 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   granularity (`Mem.SameObj.ambLink`, `ambUpLow`, `ambLowUp`); a full expression with the copy and a `++`,
   `--` or compound assignment not at its root that the copy may reach is
   refused (`slice.builtin-rmw`); and the copy counts as a call for
-  `slice.call-order`, which refuses a call with a write not at the root
-  and another access unsequenced with it that may be to the same object
-  (a pair across the operands of a sequenced operator is exempt
+  `slice.call-order`, which refuses a write not at the root and another
+  access unsequenced with it that may be to the same object when a call
+  may run between them (conservatively, `Slice.NestedWrite`; a pair across the operands of a sequenced operator is exempt
   anywhere, so `return (x = 1, x) + h(1);` stays in; a pair a call
   orders, a write in its arguments against the update around it, is
   exempt only for the root's store and read, so a nested `x +=
