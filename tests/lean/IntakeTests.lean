@@ -5202,3 +5202,47 @@ private def cipQ' : QualType := .mk (.pointer (.mk (.int .int) { const := true }
     (fun l => (l.contains ("slice.expr", "a compound assignment computed in type 'unsigned 40-bit integer (of a bit-field)', outside integer arithmetic and floating + - * /"),
       l.contains ("slice.expr", "'++' or '--' computed in type 'unsigned 40-bit integer (of a bit-field)', outside integer and floating arithmetic"))) ==
   some (true, true)
+
+/-! ### A null pointer that is no null pointer constant (#1121)
+
+`(void *)(void *)0` is a null pointer but no null pointer constant (C17
+6.3.2.3p3). Since pin bump 4 (#1168) the frontend types a conditional
+with it as an operand as `void *` (6.5.15p6), where the earlier pin took
+the other operand's type and so miscompiled pointer arithmetic on it.
+Converted, it is admitted (a null pointer of the target type); pointer
+arithmetic on such a conditional is arithmetic on a `void *`, a GNU
+extension the slice refuses (`slice.expr`), in a function and in a
+static initialiser alike. -/
+
+/-- The messages of `check`, or `none` if elaboration failed. -/
+private def nnMsgs? (src : String) : Option (List String) :=
+  (elab? src).map fun p => (check p).toList.map (·.message)
+
+private def nnHolds (m s : String) : Bool := (m.splitOn s).length > 1
+
+-- Converted: initialised, assigned, as a conditional's arm, compared,
+-- through a typedef of `void *`, of another integer constant expression,
+-- as an argument and returned.
+#guard ["int *p = (void *)(void *)0;", "int *p; p = (void *)(void *)0;",
+    "int *p = c ? &x : (void *)(void *)0;", "if (&x == (void *)(void *)0) return 1;",
+    "int *p = (VP)(VP)0;", "int *p = (void *)(void *)(1 - 1);", "h((void *)(void *)0);",
+    "int *p = (int *)(VP)(VP)0 + 0;", "int *q = c ? &x : (VP)(VP)0;", "void *v = (void *)(void *)0;"].all
+  fun b => nnMsgs? s!"typedef void *VP; int x; int a[4]; void h(int *q) \{ (void)q; } int g(int c) \{ {b} return 0; }" == some []
+#guard nnMsgs? "int *r(void) { return (void *)(void *)0; }" == some []
+-- Arithmetic on the conditional, which has type `void *`.
+#guard (nnMsgs? "int a[4]; int g(int c) { char *r = (char *)((c ? a : (void *)(void *)0) + 1); return r != 0; }").map
+  (fun ms => ms.any (nnHolds · "arithmetic on a 'void *'")) == some true
+-- In a static initialiser, which the frontend folds: in each form of the
+-- arithmetic, in a nested list and at a `static` local, refused alike.
+#guard ["static char *r = (char *)((1 ? a : (void *)(void *)0) + 1);",
+    "static char *r = (char *)(1 + (1 ? a : (void *)(void *)0));",
+    "static char *r = (char *)((1 ? a + 2 : (void *)(void *)0) - 1);",
+    "struct s { int k; char *r; }; static struct s t[1] = { { 0, (char *)((1 ? a : (void *)(void *)0) + 1) } };",
+    "int g(void) { static char *r = (char *)((1 ? a : (void *)(void *)0) + 1); return r != 0; }"].all
+  fun b => (nnMsgs? s!"int a[4]; {b}").map (fun ms => ms.any (nnHolds · "arithmetic on a 'void *'")) == some true
+-- With a null pointer constant arm the conditional has the other
+-- operand's type, and arithmetic on it, on a conditional of two pointers
+-- and the conditional alone stay admitted.
+#guard ["static char *r = (char *)((1 ? a : (void *)0) + 1);", "static int *p = (1 ? a : a) + 1;",
+    "static int *p = 1 ? a : 0;", "static int *p = (void *)(void *)0;", "static int *p = 1 ? a : (void *)(void *)0;"].all
+  fun b => nnMsgs? s!"int a[4]; {b}" == some []
