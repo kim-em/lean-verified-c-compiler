@@ -971,11 +971,115 @@ at fault once this fails. -/
 def enumUnitsOK (L : Linked) : Bool :=
   Id.run (enumUnitsOKBy (fun cs roots => pure (enumWalk cs roots)) L)
 
+/-! ### Twins across units (fn-ptr F3b-ii, `slice.fnptr-twin`)
+
+The intake refuses a function type naming an entry with a twin in its
+own unit (`Slice.checkTwins`). Two units can hold the twins instead:
+`struct S { int a; }` in one, `struct S { long b; }` in another, and a
+foreign definition of `int f(struct S *)` with `struct S` incomplete,
+compatible with both (C17 6.2.7p1). A pointer to `f` that one unit
+converts to `int (*)(void)` and the other converts back and calls is
+called as C17 defines it (6.3.2.3p8, 6.5.2.2p9), but neither unit is a
+home whose tables make the definition's type compatible with both units'
+(docs/C-SEMANTICS.md, the home of an external definition), so the
+semantics leaves the call undefined. Untagged structures of the same
+member data whose sizes differ (`struct { int n; char d[]; }`,
+`struct { int n; char d[8]; }`), compatible in C17 and not under
+`C.CompMatch`, are another such pair. Here an entry counts as twinned
+also when another unit of the link has a twin of it (`Slice.compTwin`)
+that `compatTyB` does not find compatible with it, and the intake's sites
+(`Slice.twinHits`, with the unit's `used` recomputed by `Slice.defsCheck`)
+are checked again with it: the refusal is the intake's at the same
+sites, with the twinned set widened. Only the entries some site names
+(`fnNamed`) are compared across units, and the used declarations are
+recomputed only for a unit with such an entry. A link whose units' twins
+are all found compatible is not checked further: the definition's home
+can then be any unit naming one of them. -/
+
+/-- The entries of a unit's table that a function type names at a site
+of the twin refusal (`Slice.twinHits`), over the sites of every
+declaration (`used` taken to hold of every symbol: a superset of the
+intake's sites), found one at a time: each round's walk excludes the
+entries found already, so it finds a new one or none. Every entry
+named at a site is found within `size + 1` rounds (each round but the
+last finds a new entry of the table); should a round find an index
+outside the table, or the rounds run out, every entry of the table is
+returned, so that no named entry is missed. Only these entries can
+make a site refuse (`crossTwinHit`), so only they are compared with the
+other units' (`crossTwins`). -/
+def fnNamed (P : Program) : List Nat :=
+  let n := P.composites.size
+  let rec go : Nat → List Nat → List Nat
+    | 0, _ => List.range n
+    | k + 1, seen =>
+      match (VerifiedCC.Frontend.Slice.twinHits (fun c => !seen.contains c) P (fun _ => true))[0]? with
+      | none => seen
+      | some h => if h.comp < n then go k (h.comp :: seen) else List.range n
+  go (n + 1) []
+
+/-- The pairs (an entry of unit `u₁` among `cs`, an entry of unit `u₂`)
+that are twins (`Slice.compTwin`). -/
+def crossTwinPairs (L : Linked) (u₁ u₂ : Nat) (cs : List Nat) : List (Nat × Nat) :=
+  let cs₂ := (L.comps u₂).toList.zipIdx
+  cs.flatMap fun i => match (L.comps u₁)[i]? with
+    | some a => cs₂.filterMap fun (b, j) => if VerifiedCC.Frontend.Slice.compTwin a b then some (i, j) else none
+    | none => []
+
+/-- For each unit, its entries named at its sites (`fnNamed`) that have
+a twin in another unit that `compatTyB` does not find compatible with
+them, each with one such twin (the unit and the entry). The twins of
+two units are first tried together (one `compatB`), and one by one only
+if that fails. -/
+def crossTwins (KC : Array UnitKeys) (L : Linked) : Array (List (Nat × Nat × Nat)) :=
+  let n := L.units.length
+  (Array.range n).map fun u =>
+    let cs := fnNamed (L.prog u)
+    if cs.isEmpty then [] else
+    (List.range n).foldl (fun acc v =>
+      if u == v then acc else
+      let ps := crossTwinPairs L u v cs
+      if ps.isEmpty || compatB KC L u v ps (fun R => ps.all fun (a, b) =>
+          tyCompatIn R (L.enumRel u v) (.composite a) (.composite b)) then acc
+      else acc ++ ps.filterMap fun (a, b) =>
+        if compatTyB KC L u v (.composite a) (.composite b) then none else some (a, v, b)) []
+
+/-- The first site of a unit (`Slice.twinHits`) whose type holds a
+function type naming an entry twinned in its unit or across units
+(`crossTwins`), with the unit, the entry's cross-unit twin if it has one,
+and the site. -/
+def crossTwinHit (L : Linked) : Option (Nat × Option (Nat × Nat) × VerifiedCC.Frontend.Slice.TwinHit) :=
+  let X := crossTwins (keyCache L) L
+  (List.range L.units.length).findSome? fun u =>
+    let xs := X.getD u []
+    if xs.isEmpty then none else
+    let P := L.prog u
+    let tw := VerifiedCC.Frontend.Slice.twinned P.composites
+    let defs := VerifiedCC.Frontend.Slice.defsCheck true P
+    let bad (c : Nat) : Bool := tw.getD c false || xs.any (·.1 == c)
+    (VerifiedCC.Frontend.Slice.twinHits bad P (defs.refs.contains ·))[0]?.map fun h =>
+      (u, (xs.find? (·.1 == h.comp)).map (·.2), h)
+
+/-- No unit of the link has a site whose type holds a function type
+naming an entry with an incompatible twin in another unit
+(`crossTwinHit`). -/
+def twinUnitsOK (L : Linked) : Bool := (crossTwinHit L).isNone
+
+/-- Why `twinUnitsOK` fails: the first site, with its entry and the
+other unit's twin. -/
+def twinProblem (L : Linked) : String :=
+  match crossTwinHit L with
+  | some (u, x, h) =>
+    let twin := match x with
+      | some (v, b) => s!"another C unit of the link has {VerifiedCC.Frontend.Slice.compDesc (L.comps v) b}"
+      | none => "the unit has another entry"
+    s!"{h.loc}: {h.what} has type '{VerifiedCC.Frontend.Slice.QualType.show h.type}', whose function type names {VerifiedCC.Frontend.Slice.compDesc (L.comps u) h.comp}, and {twin}, of the same tag and kind or, untagged, of the same member names, offsets and bit-field layouts, that the link check does not find compatible with it: a type of a third unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two may be defined in C17 where the semantics, which compares the function's type with both through the tables of one home unit, leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition) [slice.fnptr-twin]"
+  | none => "the link check fails"
+
 /-- `wfCheck` given `wfCore`'s result: the one place that combines it
 with the member-type guard (`enumUnitsOK`), so that `problem`, which has computed
 `wfCore` already, runs neither test twice (issue #111). -/
 def wfCheckWith (core : Bool) (L : Linked) : Bool :=
-  core && enumUnitsOK L
+  core && enumUnitsOK L && twinUnitsOK L
 
 /-- **The link check** of units elaborated by the frontend, for any
 caller (the driver's post-link gate through `problem`, `--check-image`
@@ -1016,7 +1120,7 @@ def wfCheck (L : Linked) : Bool :=
 /-- **Soundness**: a set of units `wfCheck` accepts links (`C.Linked.WF`). -/
 theorem wfCheck_sound {L : Linked} (h : wfCheck L = true) : L.WF := by
   simp only [wfCheck, wfCheckWith, Bool.and_eq_true] at h
-  exact wfCore_sound h.1
+  exact wfCore_sound h.1.1
 
 /-- Why units that pass `wfCore` fail `enumUnitsOK`: the first symbol a
 declaration of which reaches a member whose type is or mentions an
@@ -1102,7 +1206,7 @@ def problem (progs : List Program) : Option String :=
   let U := useSets L
   let core := wfCoreWith U L
   if wfCheckWith core L then none
-  else if core then some (enumProblem L)
+  else if core then some (if enumUnitsOK L then twinProblem L else enumProblem L)
   else coreProblemWith U L
 
 theorem coreProblemWith_ne_none (U : Array (Thunk (Std.HashSet String))) (L : Linked) :

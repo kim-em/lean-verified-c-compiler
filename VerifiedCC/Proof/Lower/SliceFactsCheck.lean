@@ -138,7 +138,7 @@ theorem checkFunction_facts {f : FunctionDecl} {b : FunctionBody} (hb : f.body =
 theorem check_functionAt' {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
     (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :
     (checkFunction f fl).rejections.isEmpty = true ∧ (checkCovered p f).rejections.isEmpty = true := by
-  simp only [checkAt, rej_append, isEmpty_append] at h
+  simp only [checkAt, defsCheck, rej_append, isEmpty_append] at h
   obtain ⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩ := h
   rw [← Array.foldl_toList] at hfs
   have h₁ := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then

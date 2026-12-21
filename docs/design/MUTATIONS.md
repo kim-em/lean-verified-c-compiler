@@ -7742,7 +7742,7 @@ follows the declaration conjunct, which lost its `!f.type.variadic`.
 | `va-calltype-drop` | Frontend/Slice | callType: the first trailing argument is dropped | tests/lean/IntakeTests `variadic_callType` | not measured |
 | `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass 23 arguments | IR/Lc/LowerTests `typed_callArity` | not measured |
 
-## Function pointers in the intake (fn-ptr F3a, F3b-i)
+## Function pointers in the intake (fn-ptr F3a, F3b-i, F3b-ii)
 
 Registered, run once locally before the merge (the merge policy runs
 mutations weekly on the hosted runner, never on the merge path).
@@ -7750,8 +7750,10 @@ mutations weekly on the hosted runner, never on the merge path).
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `fnptr-twin-tag` | Frontend/Slice | compTwin: two entries of one tag are twins only with the same member data | tests/lean/IntakeTests `fnptr_twin_comp` | not measured |
-| `fnptr-twin-untagged` | Frontend/Slice | compTwin: two untagged entries are never twins | tests/lean/IntakeTests `fnptr_twin_comp` | not measured |
+| `fnptr-twin-untagged` | Frontend/Slice | compTwin: two untagged entries are never twins, complete or not | tests/lean/IntakeTests `fnptr_twin_comp` | not measured |
 | `fnptr-twin-site` | Frontend/Slice | CType.fnTwin?: an entry a function type names counts only outside a function type | tests/lean/IntakeTests `fnptr_twin_site` | not measured |
+| `fnptr-twin-size` | Frontend/Slice | compTwin: two complete untagged entries are twins only of one size | tests/lean/IntakeTests `fnptr_twin_comp` | not measured |
+| `fnptr-twin-link` | Driver/CLinkCheck | crossTwins: twins in two units are never checked | tests/lean/DriverTests `link_twins` | not measured |
 | `fnptr-param-plain` | Frontend/Slice | QualType.sliceParams?: a function type of the slice may have a qualified parameter | tests/lean/IntakeTests `fnptr_slice_types` | not measured |
 | `fnptr-ptr-conv` | Frontend/Slice | ptrToPtrConv: a conversion between two function pointers is refused | tests/lean/IntakeTests `fnptr_conv` | not measured |
 | `fnptr-ptr-conv-mixed` | Frontend/Slice | ptrToPtrConv: a conversion between a function pointer and void * is admitted | tests/lean/IntakeTests `fnptr_conv` | not measured |

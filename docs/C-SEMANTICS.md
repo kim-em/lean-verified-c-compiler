@@ -10646,7 +10646,10 @@ same with `char c[1]` are compatible (`compat_flexible`). `CompMatch`
 still asks for the same size, offsets and alignment, a requirement of
 the model rather than of 6.2.7p1, so `struct S { char tag; char data[];
 }` and the same with `char data[1]`, of sizes 1 and 2, are not
-(`compat_flexible_layout`). The alignment of an aligned typedef
+(`compat_flexible_layout`); where no declaration links the two but a
+call through a pointer converted between function types naming them
+would, in one unit or across two, `slice.fnptr-twin` refuses the
+function types (*The decision-72 refusals*). The alignment of an aligned typedef
 (`typedef int AI __attribute__((aligned(8)))`, which the frontend
 records with the qualifiers, `Quals.align`) is no qualifier and takes no
 part (`qtCompatIn` and `Linked.WF.sameObjType` compare `Quals.cvr`): `AI
@@ -12878,7 +12881,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
-| [The decision-72 refusals](#the-decision-72-refusals) (a call through a pointer converted between function types naming twin structures or unions; *Known imprecisions*, the home of an external definition) | 6.2.7p1, 6.3.2.3p8, 6.5.2.2p9 | `slice.fnptr-twin` (tests/intake/reject/fncast-blockstruct.c, fnptr-twin-tag.c, fnptr-twin-untagged.c, fnptr-twin-union.c, fnptr-twin-bytes.c, fnptr-twin-member.c; tests/lean/IntakeTests.lean, twins) |
+| [The decision-72 refusals](#the-decision-72-refusals) (a call through a pointer converted between function types naming twin structures or unions; *Known imprecisions*, the home of an external definition) | 6.2.7p1, 6.3.2.3p8, 6.5.2.2p9 | `slice.fnptr-twin`, in a unit (`Slice.checkTwins`) and across the units of a link (`CLinkCheck.twinUnitsOK`) (tests/intake/reject/fncast-blockstruct.c, fnptr-twin-tag.c, fnptr-twin-untagged.c, fnptr-twin-union.c, fnptr-twin-bytes.c, fnptr-twin-member.c, fnptr-twin-flex.c; tests/link-units/twin-get.c, twin-flex-get.c; tests/lean/IntakeTests.lean, twins; DriverTests `link_twins`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
 | [Bytes and the uninitialised-read rule](#c17-146) (a character member read of an uninitialised `register`-like structure or union, on the path where its byte stays `.undef` (not `Step.initAgg`'s zero), loads `.undef`, with no pick, and a volatile member's read goes `wrong` for its event (`VolAbi`, 5.1.2.3p6); a use that needs its value is then undefined, where C17 gives an unspecified value, though copying or discarding it is not where no read or write in the operation needs a determinate value: a volatile member's read, or a copy into a volatile object, does, for its event, as under `c17-2`) | 6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1 | `slice.init` (`Slice.checkCompInit`, for a `register`-like object; tests/intake/reject/struct-uninit-reglike.c, `comp_init`'s `sRegLv` conjunct); `SemTestsIndet.regLike_member_read_only` pins today's `undef` |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet; since #755 PR 2 also the direct `(T *)q` between two pointer types of the slice, `q`'s pointee not `void` and `T` an integer or pointer type of a larger `Ty.size`, which `Slice.checkBackCast`'s scalar size check refused, since #869 `T` a floating type too (`(double *)buf`), and since #755 PR 3 the direct conversion to a structure or union pointer from a less aligned pointee, which `Slice.checkCompCast` refused, each with no step where some permitted placement misaligns the value) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism) and [#925](https://github.com/kim-em/lean-verified-c-compiler/issues/925) (choice-oracle alignment), the fix, the compiler's instance (`σ_gcc`) |
@@ -13602,39 +13605,65 @@ over-approximation, and refuses more than the programs it is for:
   = 1, a0 + ... + a62 + h())` stays in); past either cap, a full expression with a
   call and a write not at its root is refused. Test:
   tests/intake/reject/call-order.c.
-* `[slice.fnptr-twin]` (fn-ptr F3b-ii, `Slice.checkTwins`): a type
-  holding a function type that names, at any depth of its signature
-  (through pointers, arrays and nested function types), a structure or
-  union entry of the unit that has a **twin**: another entry that a
-  single structure or union type of another translation unit may be
-  compatible with as well (6.2.7p1). The semantics compares a unit's
-  entries by identity (`Linked.CompatTy`) and borrows a unit's tables
-  for an external definition's type (*Known imprecisions*, the home of
-  an external definition), so a call through a pointer converted from
-  one twin's function type to the other's is undefined (`Step.callUB`,
-  6.5.2.2p9) where C17 may define it. Twins (`Slice.compTwin`) are two
-  structures or two unions with one tag, whatever their members (another
-  unit's incomplete entry of that tag is compatible with both: 6.2.7p1
-  compares members only of types completed in both units), or two
-  untagged ones of one size and alignment and the same member names,
-  offsets and bit-field layouts (in order for structures, in any order
-  for unions), which an entry compatible with both forces on them. The
-  member types are not compared, so `ldiv_t`- and `lldiv_t`-shaped
-  entries are twins, conservatively. The refusal is by type, so casts,
-  unions of two such pointers and byte copies between objects of the two
-  types are all refused: the type of every expression of the function
-  bodies and static initialisers (but a direct call's callee, `f(&t)`,
-  whose type is the declaration's), and of every global, function
-  result and parameter, parameter object and local the unit defines, or
-  declares and uses. The walk does not enter the members of a structure
-  or union: within a unit only the entries a signature names are
-  compared, and a call through a member (`w->m(t)`, a member of type
-  `void (*)(struct T *)` in an untwinned `struct W`) is an expression of
-  the member's type, refused there. Tests: tests/intake/reject/fncast-blockstruct.c,
+* `[slice.fnptr-twin]` (fn-ptr F3b-ii, `Slice.checkTwins`, and the
+  link check's `CLinkCheck.twinUnitsOK`): a type holding a function type
+  that names, at any depth of its signature (through pointers, arrays
+  and nested function types), a structure or union entry that has a
+  **twin**: another entry, of the unit or of another unit of the link,
+  that a single structure or union type of a further translation unit
+  may be compatible with as well (6.2.7p1). The semantics borrows one
+  home unit's tables for an external definition's type (*Known
+  imprecisions*, the home of an external definition), compares that
+  unit's entries by identity (`Linked.CompatTy`), and compares completed
+  entries across units with `C.CompMatch`, which asks for one size,
+  alignment and offsets. So a call through a pointer converted from one
+  twin's function type to the other's can be undefined (`Step.callUB`,
+  6.5.2.2p9) where C17 defines it: when the home's entry is not related
+  to the caller's. Twins (`Slice.compTwin`) are two structures or two
+  unions with one tag, whatever their members (another unit's incomplete
+  entry of that tag is compatible with both: 6.2.7p1 compares members
+  only of types completed in both units), or two untagged ones with the
+  same member names, offsets and bit-field layouts (in order for
+  structures, in any order for unions), which a completed entry that
+  `C.CompMatch` relates to both forces on them. Neither sizes nor
+  alignments nor member types are compared, so `struct { int n; char
+  d[]; }` and `struct { int n; char d[8]; }` (sizes 4 and 12, compatible
+  by 6.7.6.2p6, not under `C.CompMatch`) are twins, and so,
+  conservatively, are `ldiv_t`- and `lldiv_t`-shaped entries, though no
+  type is compatible with both. The test is conservative: it refuses a
+  possible mismatch, whichever unit is the home. Within a unit, twins
+  are two of its entries; the intake refuses each site naming one. Across
+  units, an entry is twinned also when another unit of the link has a
+  twin of it that the link check does not find compatible with it
+  (`compatTyB`), and the link check refuses the same sites with that
+  wider set (`Slice.twinHits`, with the unit's used declarations
+  recomputed by `Slice.defsCheck`): `struct S { int a; }` in one unit,
+  `struct S { long b; }` in another, a pointer to a function taking the
+  first passed to the second through `int (*)(void)` and called there,
+  with a foreign definition taking an incomplete `struct S`. Twins of
+  two units that it finds compatible are not refused: the home can then
+  be any unit naming one. The sites are the types of every expression of
+  the function bodies and static initialisers (but a direct call's
+  callee, `f(&t)`, whose type is the declaration's), and of every
+  global, function result and parameter, parameter object and local the
+  unit defines, or declares and uses; a cast, a union member access and
+  a byte copy's objects are each such an expression or object, so the
+  routes between the two types are refused where they are typed. A
+  union type holding both pointer types is not itself refused, as the
+  walk does not enter the members of a structure or union: within a unit
+  only the entries a signature names are compared, and an access or a
+  call through a member (`w->m(t)`, a member of type `void (*)(struct T
+  *)` in an untwinned `struct W`) is an expression of the member's type,
+  refused there. Tests: tests/intake/reject/fncast-blockstruct.c,
   fnptr-twin-tag.c (with its foreign unit tests/intake/reject-env/fnptr-twin-tag.c,
   which tests/run.sh links with GCC: the call is defined in C17),
-  fnptr-twin-untagged.c, fnptr-twin-union.c, fnptr-twin-bytes.c and
-  fnptr-twin-member.c, and tests/lean/IntakeTests.lean's twin guards.
+  fnptr-twin-untagged.c, fnptr-twin-union.c, fnptr-twin-bytes.c,
+  fnptr-twin-member.c and fnptr-twin-flex.c; across units,
+  tests/link-units/twin-get.c with twin-call.c (and the foreign
+  twin-foreign.c) and twin-flex-get.c with twin-flex-call.c, refused by
+  tests/run.sh's links, twin-plain-a.c with twin-plain-b.c linking
+  (DriverTests `link_twins`); and tests/lean/IntakeTests.lean's twin
+  guards.
 
 The regression tests are in tests/lean/StructsTests.lean (the
 decision-72 section), and the mutations `m72-*` of
@@ -16007,9 +16036,9 @@ refusal.
   S`, a call through a cast to a pointer to a function taking a
   block-scope `struct S` with the same tag and members is undefined,
   where a definition in another translation unit may be compatible with
-  both (6.2.7p1). The same holds for two untagged structures of one
-  layout, and for a union or a byte copy that carries the pointer from
-  one function type to the other without a cast. *Less defined than C17 (6.2.7p1, 6.3.2.3p8, 6.5.2.2p9): kept out by* `slice.function` for the `int f();` case (tests/intake/reject/unproto.c), and for the calls through a pointer by `slice.fnptr-twin` (since fn-ptr F3b-ii; *The decision-72 refusals*): no expression of an admitted unit, and no object, parameter or signature it defines or uses, has a type holding a function type that names a structure or union with a twin in the unit (tests/intake/reject/fncast-blockstruct.c, passing a block-scope `struct S` object's address through the cast; fnptr-twin-tag.c, whose foreign unit tests/intake/reject-env/fnptr-twin-tag.c defines `f` with a pointer to an incomplete `struct S`, so that GCC's program runs the call C17 defines; fnptr-twin-untagged.c, fnptr-twin-union.c, fnptr-twin-bytes.c and fnptr-twin-member.c).
+  both (6.2.7p1). The same holds for two untagged structures with the
+  same member names, offsets and bit-field layouts, and for a union or a byte copy that carries the pointer from
+  one function type to the other without a cast. *Less defined than C17 (6.2.7p1, 6.3.2.3p8, 6.5.2.2p9): kept out by* `slice.function` for the `int f();` case (tests/intake/reject/unproto.c), and for the calls through a pointer by `slice.fnptr-twin` (since fn-ptr F3b-ii; *The decision-72 refusals*): no expression of an admitted unit but a direct call's callee, and no object, parameter or signature it defines or uses, has a type holding a function type that names a structure or union with a twin in the unit, or with a twin in another unit of the link that the link check does not find compatible with it (tests/intake/reject/fncast-blockstruct.c, passing a block-scope `struct S` object's address through the cast; fnptr-twin-tag.c, whose foreign unit tests/intake/reject-env/fnptr-twin-tag.c defines `f` with a pointer to an incomplete `struct S`, so that GCC's program runs the call C17 defines; fnptr-twin-untagged.c, fnptr-twin-union.c, fnptr-twin-bytes.c, fnptr-twin-member.c and fnptr-twin-flex.c; across units, tests/link-units/twin-get.c with twin-call.c and twin-flex-get.c with twin-flex-call.c). Twins are untagged structures with the same member names, offsets and bit-field layouts, sizes aside, or tagged ones of one tag (*The decision-72 refusals*). The same holds for two untagged structures of the same member data but different sizes, one ending in a flexible array member (`C.CompMatch` asks for one size where 6.2.7p1 and 6.7.6.2p6 do not), in one unit or in two.
 * Initialisation does not give a subobject its object's qualifiers: in
   `volatile struct o { struct a s; int n; } x = { .s = v, .n = 1 };`,
   the member `n` has volatile type (6.5.2.3p3), but `Step.initStore`

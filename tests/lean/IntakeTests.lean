@@ -3422,17 +3422,25 @@ private def tComp (tag : Option String) (ms : List (String × Nat)) (sz : Nat) (
   { tag, isUnion := u, members := (ms.map fun (n, o) => ({ name := some n, type := intQ, offset := o } : Member)).toArray,
     size := sz, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
+/-- `tComp none [("a", 0)] 4` with `a` a bit-field of width 3. -/
+private def tCompBits : Composite :=
+  let bf : BitFieldLayout := { unitOffset := 0, unitSize := 4, bitPos := 0, width := 3, signed := true }
+  let m : Member := { name := some "a", type := intQ, offset := 0, bitField := some bf }
+  { tComp none [("a", 0)] 4 with members := #[m] }
+
 /-- Twins (`compTwin`): one tag and kind whatever the members; untagged
-of one layout and member names, member types aside (an `ldiv_t`- and
-`lldiv_t`-shaped pair), not of other names or offsets. -/
+of the same member names, offsets and bit-field layouts, member types aside (an `ldiv_t`- and
+`lldiv_t`-shaped pair) and sizes aside (a flexible array member against
+`char d[8]`), not of other names or offsets. -/
 theorem fnptr_twin_comp :
     (compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("b", 0), ("c", 4)] 8),
       compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("a", 0)] 4 true),
       compTwin (tComp none [("quot", 0), ("rem", 8)] 16) (tComp none [("quot", 0), ("rem", 8)] 16),
       compTwin (tComp none [("a", 0)] 4) (tComp none [("b", 0)] 4),
       compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("b", 0), ("a", 4)] 8),
-      compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("b", 0), ("a", 0)] 4 true)) =
-      (true, false, true, false, false, true) := by
+      compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("b", 0), ("a", 0)] 4 true),
+      compTwin (tComp none [("n", 0), ("d", 4)] 4) (tComp none [("n", 0), ("d", 4)] 12)) =
+      (true, false, true, false, false, true, true) := by
   decide +kernel
 
 private def twinUnit (cs : Array Composite) : Program :=
@@ -3456,7 +3464,7 @@ theorem fnptr_twin_site :
 #guard compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("b", 0), ("c", 4)] 8)
 #guard !compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("a", 0)] 4 true)
 #guard !compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "T") [("a", 0)] 4)
--- Untagged: one layout and member names; the member types are not
+-- Untagged: the same member names, offsets and bit-field layouts; the member types are not
 -- compared, so `ldiv_t`- and `lldiv_t`-shaped entries are twins; other
 -- names or offsets are not; a union's members in any order.
 #guard compTwin (tComp none [("a", 0)] 4) (tComp none [("a", 0)] 4)
@@ -3464,6 +3472,14 @@ theorem fnptr_twin_site :
 #guard !compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("b", 0), ("a", 4)] 8)
 #guard compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("b", 0), ("a", 0)] 4 true)
 #guard !compTwin (tComp none [("a", 0)] 4) (tComp (some "A") [("a", 0)] 4)
+-- Each checked key alone: one name and order, another offset; one
+-- member, one with a bit-field layout; and what is not compared: the size
+-- (`struct { int n; char d[]; }` against `char d[8]`, compatible in C17
+-- though `C.CompMatch` asks for one size) and the alignment.
+#guard !compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("a", 0), ("b", 8)] 12)
+#guard !compTwin (tComp none [("a", 0)] 4) tCompBits
+#guard compTwin (tComp none [("n", 0), ("d", 4)] 4) (tComp none [("n", 0), ("d", 4)] 12)
+#guard compTwin (tComp none [("a", 0)] 4) { tComp none [("a", 0)] 4 with align := 8 }
 #guard ids? "typedef struct { long quot; long rem; } L; typedef struct { long long quot; long long rem; } LL; int (*p)(L *); int h(void) { return 0; }" == some ["slice.fnptr-twin"]
 -- A cast to a function type naming a block-scope twin (fncast-blockstruct.c),
 -- with other members too.
@@ -3474,6 +3490,17 @@ theorem fnptr_twin_site :
 -- A parameter of a declared, used function and a result.
 #guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; void reg(void (*cb)(A *)); int use(B *b) { reg(0); return 0; }" == some ["slice.fnptr-twin", "slice.fnptr-twin"]
 #guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; int (*pick(void))(A *); int use(B *b) { return pick() == 0; }" == some ["slice.fnptr-twin", "slice.fnptr-twin"]
+-- Found behind a nested signature, a nested result and an array in a
+-- signature, the only route to the entry in each; with untagged entries
+-- of other member names, not.
+#guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; void (*p)(void (*)(A *)); int h(B *b) { return b != 0; }" == some ["slice.fnptr-twin"]
+#guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; int (*(*p)(void))(A *); int h(B *b) { return b != 0; }" == some ["slice.fnptr-twin"]
+#guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; void (*p)(A *(*)[2]); int h(B *b) { return b != 0; }" == some ["slice.fnptr-twin"]
+#guard ids? "typedef struct { int a; } A; typedef struct { int b; } B; void (*p)(void (*)(A *)); int h(B *b) { return b != 0; }" == some []
+#guard ids? "typedef struct { int a; } A; typedef struct { int b; } B; int (*(*p)(void))(A *); int h(B *b) { return b != 0; }" == some []
+#guard ids? "typedef struct { int a; } A; typedef struct { int b; } B; void (*p)(A *(*)[2]); int h(B *b) { return b != 0; }" == some []
+-- A flexible array member against an array of fixed length: twins.
+#guard ids? "typedef struct { int n; char d[]; } A; typedef struct { int n; char d[8]; } B; int (*p)(A *); int h(B *b) { return b != 0; }" == some ["slice.fnptr-twin"]
 -- A call through a member of an untwinned structure whose member type
 -- names a twin is refused at the member expression; the structure's
 -- declaration alone is not.

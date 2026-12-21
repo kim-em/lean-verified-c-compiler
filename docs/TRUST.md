@@ -3845,7 +3845,14 @@ which admits no members of these types, the gate refuses any
 declaration of a linked symbol, used or not, whose type reaches a
 structure or union with such a member (`Driver.CLinkCheck.enumUnitsOK`,
 one walk of each unit's table; `enumOK` names the symbol at fault; the
-intake refuses those of the symbols a unit defines or uses). Of an object's alignment, `C.Linked.WF`
+intake refuses those of the symbols a unit defines or uses). As a
+restriction of the slice too (decision 72, `slice.fnptr-twin`), the gate
+refuses a link in which a unit has a site of the intake's twin refusal
+(`Slice.twinHits`) whose type holds a function type naming a structure
+or union with a twin in another unit (`Slice.compTwin`) that the gate
+does not find compatible with it (`Driver.CLinkCheck.twinUnitsOK`, the
+units' used declarations recomputed by `Slice.defsCheck`; docs/C-SEMANTICS.md,
+*The decision-72 refusals*). Of an object's alignment, `C.Linked.WF`
 and the gate ask only that each declaration's divide the definition's,
 which is what the program needs. They do not check C17 6.7.5p8, that
 the `_Alignas` specifiers of an object's declarations are equivalent

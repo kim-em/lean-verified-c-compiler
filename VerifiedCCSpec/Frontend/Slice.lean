@@ -4784,51 +4784,61 @@ end
 The semantics borrows a unit's tables for the type of an external
 definition (docs/C-SEMANTICS.md, *Known imprecisions*, the home of an
 external definition), and within one unit compares structure and union
-entries by identity (`Linked.CompatTy`). Two distinct entries that
-another translation unit's single type is compatible with (C17 6.2.7p1)
-are then incompatible here, so a call through a converted pointer whose
-function type names one, to a function declared or defined with the
-other, is undefined (`Step.callUB`, 6.5.2.2p9) where C17 may define it:
-a block-scope redeclaration of a file-scope tag
+entries by identity (`Linked.CompatTy`). When that unit is the home, two
+distinct entries that another translation unit's single type is
+compatible with (C17 6.2.7p1) are incompatible here, so a call through a
+converted pointer whose function type names one, to a function declared
+or defined with the other, can be undefined (`Step.callUB`, 6.5.2.2p9)
+where C17 defines it: a block-scope redeclaration of a file-scope tag
 (tests/intake/reject/fncast-blockstruct.c), two untagged twins, or a
 union or byte copy carrying the pointer between the two types. The
-refusal is by type, so every route to such a call is covered: no
-expression, and no object, parameter or signature the unit defines or
-uses, has a type holding a function type that names a twinned entry
-(`slice.fnptr-twin`). -/
+refusal is by type, at the sites this checks (`twinHits`): no expression
+but a direct call's callee (`calleeDirect`), and no object, parameter or
+signature the unit defines or uses, has a type holding a function type
+that names a twinned entry (`slice.fnptr-twin`). The same sites, with
+the entries that have a twin in another unit of the link and are not
+compatible with it, are checked by the link check (`Driver.CLinkCheck`,
+`twinUnitsOK`), for two units whose entries one foreign type is
+compatible with. -/
 
-/-- The member data of an entry that a compatible structure or union of
-another unit shares with it (`C.memberMatch`): names, offsets and
-bit-field layouts, not types. -/
+/-- The member data of an entry that a completed compatible structure or
+union of another unit shares with it under `C.CompMatch`
+(`C.memberMatch`): names, offsets and bit-field layouts, not types. An
+incomplete entry matches without sharing them. -/
 def compKeys (d : Composite) : List (Option String × Nat × Option BitFieldLayout) :=
   d.members.toList.map fun m => (m.name, m.offset, m.bitField)
 
-/-- **Twins** (`slice.fnptr-twin`): two entries of one unit's table that a
-single structure or union type of another unit may be compatible with
-(C17 6.2.7p1, `C.CompMatch`), over-approximated. Both are structures or
-both unions, and
+/-- **Twins** (`slice.fnptr-twin`): two entries that a single structure
+or union type of another unit may be compatible with (C17 6.2.7p1),
+over-approximated. Both are structures or both unions, and
 * both have one tag, whatever their members: an incomplete entry of
   that tag elsewhere is compatible with each (p1 asks for corresponding
   members only of types completed in both units); or
-* both are untagged, and either is incomplete (C17 has no incomplete
-  untagged type: kept for safety), or they have one size and
-  alignment and the same member names, offsets and bit-field layouts
-  (`compKeys`), in order for structures and in any order for unions,
-  which a third entry compatible with both forces on them (`memberMatch`,
-  `MembersCorrespond`). The member types are not compared, so
-  `struct { long quot; long rem; }` and `struct { long long quot; long
-  long rem; }` are twins. -/
+* both are untagged, and either is incomplete, or they have the same
+  member names, offsets and bit-field layouts (`compKeys`), in order for
+  structures and in any order for unions, which a completed third entry
+  that `C.CompMatch` relates to both forces on them (`memberMatch`,
+  `MembersCorrespond`). An untagged structure or union type is
+  declared only by its member list and is complete after it (C17
+  6.7.2.1p8), so an incomplete untagged entry, a bridge that would match
+  both without sharing their keys, is no type of C17 source: the first
+  case is kept for safety. Sizes and alignments
+  are not compared: `struct { int n; char d[]; }` and `struct { int n;
+  char d[8]; }`, of sizes 4 and 12, are compatible (6.7.6.2p6), which
+  `C.CompMatch`, asking for one size, does not see. The member types are
+  not compared, so `struct { long quot; long rem; }` and `struct { long
+  long quot; long long rem; }` are twins though no type is compatible
+  with both. -/
 def compTwin (a b : Composite) : Bool :=
   a.isUnion == b.isUnion &&
     match a.tag, b.tag with
     | some t, some t' => t == t'
     | none, none =>
       !a.complete || !b.complete ||
-        (a.size == b.size && a.align == b.align &&
-          let ka := compKeys a
-          let kb := compKeys b
-          if a.isUnion then ka.length == kb.length && ka.all fun k => ka.count k == kb.count k
-          else ka == kb)
+        (let ka := compKeys a
+         let kb := compKeys b
+         if a.isUnion then ka.length == kb.length && ka.all fun k => ka.count k == kb.count k
+         else ka == kb)
     | _, _ => false
 
 /-- For each entry of the table, whether another entry is its twin
@@ -4837,31 +4847,32 @@ def twinned (cs : Array Composite) : Array Bool :=
   cs.mapIdx fun i a => cs.toList.zipIdx.any fun (b, j) => j != i && compTwin a b
 
 mutual
-/-- A twinned entry (`twinned`) that a function type inside the type
-names, at any depth: through pointers, arrays, atomic types and nested
-signatures, not through structure or union members (entries are compared
-by identity within a unit, so only the entries a signature names matter;
-a call through a member is an expression of the member's type, checked
-there). `inFn`: inside a function type. -/
-def CType.fnTwin? (tw : Array Bool) (inFn : Bool) : CType → Option Nat
-  | .composite c => if inFn && tw.getD c false then some c else none
-  | .pointer q | .array q _ => QualType.fnTwin? tw inFn q
-  | .atomic b _ _ => CType.fnTwin? tw inFn b
-  | .function f => FunType.fnTwin? tw f
+/-- An entry satisfying `bad` (a twinned one, `twinned`) that a function
+type inside the type names, at any depth: through pointers, arrays,
+atomic types and nested signatures, not through structure or union
+members (entries are compared by identity within a unit, so only the
+entries a signature names matter; a call through a member is an
+expression of the member's type, checked there). `inFn`: inside a
+function type. -/
+def CType.fnTwin? (bad : Nat → Bool) (inFn : Bool) : CType → Option Nat
+  | .composite c => if inFn && bad c then some c else none
+  | .pointer q | .array q _ => QualType.fnTwin? bad inFn q
+  | .atomic b _ _ => CType.fnTwin? bad inFn b
+  | .function f => FunType.fnTwin? bad f
   | _ => none
   termination_by structural t => t
 
-def QualType.fnTwin? (tw : Array Bool) (inFn : Bool) : QualType → Option Nat
-  | .mk t _ _ => CType.fnTwin? tw inFn t
+def QualType.fnTwin? (bad : Nat → Bool) (inFn : Bool) : QualType → Option Nat
+  | .mk t _ _ => CType.fnTwin? bad inFn t
   termination_by structural q => q
 
-def FunType.fnTwin? (tw : Array Bool) : FunType → Option Nat
-  | .mk r ps _ _ => QualType.fnTwin? tw true r <|> paramsFnTwin? tw ps
+def FunType.fnTwin? (bad : Nat → Bool) : FunType → Option Nat
+  | .mk r ps _ _ => QualType.fnTwin? bad true r <|> paramsFnTwin? bad ps
   termination_by structural f => f
 
-def paramsFnTwin? (tw : Array Bool) : List QualType → Option Nat
+def paramsFnTwin? (bad : Nat → Bool) : List QualType → Option Nat
   | [] => none
-  | q :: qs => QualType.fnTwin? tw true q <|> paramsFnTwin? tw qs
+  | q :: qs => QualType.fnTwin? bad true q <|> paramsFnTwin? bad qs
   termination_by structural qs => qs
 end
 
@@ -4879,117 +4890,141 @@ def compDesc (cs : Array Composite) (c : Nat) : String :=
     name ++ at_
   | none => "a structure or union"
 
-/-- The refusal of a type `q` of `what` holding a function type that
-names a twinned entry (`QualType.fnTwin?`). -/
-def twinCheck (cs : Array Composite) (tw : Array Bool) (loc : SrcPos) (what : String) (q : QualType) : Result :=
-  match QualType.fnTwin? tw false q with
-  | some c =>
-    let other := match (cs.toList.zipIdx.find? fun (b, j) => j != c && (cs[c]?.map (compTwin · b)).getD false) with
-      | some (_, j) => compDesc cs j
-      | none => "another entry"
-    reject "slice.fnptr-twin" loc
-      s!"{what} has type '{QualType.show q}', whose function type names {compDesc cs c}, and the unit has another structure or union, {other}, that a type of another translation unit may be compatible with as well (C17 6.2.7p1): a call through a pointer converted between the two would be undefined in the semantics, which compares them as distinct types, where C17 may define it (decision 72; docs/C-SEMANTICS.md, the home of an external definition)"
-  | none => ok
-
 mutual
-/-- The first subexpression whose type holds a function type naming a
-twinned entry (`QualType.fnTwin?`), with its position and type; not a
-direct call's callee (`calleeDirect`), whose type is the declaration's.
-Compound literals and statement expressions are refused by `checkExpr`. -/
-def Expr.twin? (tw : Array Bool) : Expr → Option (SrcPos × QualType)
+/-- The first subexpression whose type holds a function type naming an
+entry satisfying `bad` (`QualType.fnTwin?`), with its position and type;
+not a direct call's callee (`calleeDirect`), whose type is the
+declaration's. Compound literals and statement expressions are refused
+by `checkExpr`. -/
+def Expr.twin? (bad : Nat → Bool) : Expr → Option (SrcPos × QualType)
   | .mk n ty _ loc =>
-    ((QualType.fnTwin? tw false ty).map fun _ => (loc, ty)) <|> ExprNode.twin? tw n
+    ((QualType.fnTwin? bad false ty).map fun _ => (loc, ty)) <|> ExprNode.twin? bad n
   termination_by structural x => x
 
-def ExprNode.twin? (tw : Array Bool) : ExprNode → Option (SrcPos × QualType)
-  | .call f args _ _ => (if calleeDirect f then none else Expr.twin? tw f) <|> Expr.listTwin? tw args.toList
-  | .builtin _ args _ _ => Expr.listTwin? tw args.toList
+def ExprNode.twin? (bad : Nat → Bool) : ExprNode → Option (SrcPos × QualType)
+  | .call f args _ _ => (if calleeDirect f then none else Expr.twin? bad f) <|> Expr.listTwin? bad args.toList
+  | .builtin _ args _ _ => Expr.listTwin? bad args.toList
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ _ => Expr.twin? tw e
+  | .atomicLoad e _ _ => Expr.twin? bad e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
   | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
   | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
-    Expr.twin? tw a <|> Expr.twin? tw b
+    Expr.twin? bad a <|> Expr.twin? bad b
   | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
   | .vmPtrCompoundAssign c t e _ =>
-    Expr.twin? tw c <|> Expr.twin? tw t <|> Expr.twin? tw e
+    Expr.twin? bad c <|> Expr.twin? bad t <|> Expr.twin? bad e
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .compoundLit _ _ | .stmtExpr _ _ _
   | .labelAddr .. => none
   termination_by structural x => x
 
-def Expr.listTwin? (tw : Array Bool) : List Expr → Option (SrcPos × QualType)
+def Expr.listTwin? (bad : Nat → Bool) : List Expr → Option (SrcPos × QualType)
   | [] => none
-  | e :: es => Expr.twin? tw e <|> Expr.listTwin? tw es
+  | e :: es => Expr.twin? bad e <|> Expr.listTwin? bad es
   termination_by structural x => x
 end
 
-/-- The twin refusal of a full expression (`Expr.twin?`). -/
-def twinFull (cs : Array Composite) (tw : Array Bool) (e : Expr) : Result :=
-  match Expr.twin? tw e with
-  | some (loc, q) => twinCheck cs tw loc "an expression" q
-  | none => ok
+/-- A site of the twin refusal whose type holds a function type naming
+an entry satisfying `bad`: its position, what it is, its type and the
+entry (`QualType.fnTwin?`). -/
+structure TwinHit where
+  loc : SrcPos
+  what : String
+  type : QualType
+  comp : Nat
+
+/-- The hit of a site of type `q`, if its type names such an entry. -/
+def siteHit (bad : Nat → Bool) (loc : SrcPos) (what : String) (q : QualType) : Array TwinHit :=
+  match QualType.fnTwin? bad false q with
+  | some c => #[{ loc, what, type := q, comp := c }]
+  | none => #[]
+
+/-- The hit of a full expression (`Expr.twin?`): its first such
+subexpression. -/
+def twinFull (bad : Nat → Bool) (e : Expr) : Array TwinHit :=
+  match Expr.twin? bad e with
+  | some (loc, q) => siteHit bad loc "an expression" q
+  | none => #[]
 
 mutual
-/-- The twin refusals of the full expressions of a statement, as
-`d72Stmt` visits them. -/
-def twinStmt (cs : Array Composite) (tw : Array Bool) : Stmt → Result
-  | .expr e => twinFull cs tw e
+/-- The hits of the full expressions of a statement, as `d72Stmt`
+visits them. -/
+def twinStmt (bad : Nat → Bool) : Stmt → Array TwinHit
+  | .expr e => twinFull bad e
   | .init _ steps => steps.foldl (fun acc st => match st with
-      | .store _ v => acc ++ twinFull cs tw v
-      | _ => acc) ok
-  | .block _ body => twinStmtList cs tw body.toList
-  | .ite c t e => twinFull cs tw c ++ twinStmt cs tw t ++ twinStmt cs tw e
-  | .while c b | .switch c b => twinFull cs tw c ++ twinStmt cs tw b
-  | .doWhile b c => twinStmt cs tw b ++ twinFull cs tw c
+      | .store _ v => acc ++ twinFull bad v
+      | _ => acc) #[]
+  | .block _ body => twinStmtList bad body.toList
+  | .ite c t e => twinFull bad c ++ twinStmt bad t ++ twinStmt bad e
+  | .while c b | .switch c b => twinFull bad c ++ twinStmt bad b
+  | .doWhile b c => twinStmt bad b ++ twinFull bad c
   | .for c st b _ =>
     (match c with
-      | some c => twinFull cs tw c
-      | none => ok) ++
+      | some c => twinFull bad c
+      | none => #[]) ++
     (match st with
-      | some e => twinFull cs tw e
-      | none => ok) ++ twinStmt cs tw b
-  | .case _ _ b | .default b | .label _ b => twinStmt cs tw b
-  | .ret (some e) => twinFull cs tw e
-  | _ => ok
+      | some e => twinFull bad e
+      | none => #[]) ++ twinStmt bad b
+  | .case _ _ b | .default b | .label _ b => twinStmt bad b
+  | .ret (some e) => twinFull bad e
+  | _ => #[]
   termination_by structural x => x
 
-def twinStmtList (cs : Array Composite) (tw : Array Bool) : List Stmt → Result
-  | [] => ok
-  | st :: ss => twinStmt cs tw st ++ twinStmtList cs tw ss
+def twinStmtList (bad : Nat → Bool) : List Stmt → Array TwinHit
+  | [] => #[]
+  | st :: ss => twinStmt bad st ++ twinStmtList bad ss
   termination_by structural x => x
 end
 
+/-- **The sites of the twin refusal** of a unit, with the entries `bad`
+picks: the types of the globals and functions it defines, or declares
+and uses (`used`; a function's parameters and result, not its own
+function type, so that a direct call keeps its admission), of each
+definition's parameters and locals, and of every expression of the
+bodies and of the static initialisers (`twinFull`). The intake refuses
+each hit with the unit's own twins (`checkTwins`); the link check, with
+the entries that have an incompatible twin in another unit
+(`Driver.CLinkCheck.twinUnitsOK`), so that the two refuse at the same
+sites. -/
+def twinHits (bad : Nat → Bool) (p : Program) (used : String → Bool) : Array TwinHit :=
+  p.globals.foldl (fun acc g =>
+    if g.status != .declaration || used g.symbol then
+      acc ++ siteHit bad g.loc s!"the global '{g.name}'" g.type ++
+      match g.init with
+      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ twinFull bad e) #[]
+      | none => #[]
+    else acc) #[] ++
+  p.functions.foldl (fun acc f =>
+    if f.body.isSome || f.definition != .none || used f.symbol then
+      acc ++ siteHit bad f.loc s!"the result of '{f.name}'" f.type.ret ++
+      f.type.params.foldl (fun acc q => acc ++ siteHit bad f.loc s!"a parameter of '{f.name}'" q) #[] ++
+      match f.body with
+      | some b =>
+        (b.params.toList.map (·.var) ++ b.locals.toList).foldl
+          (fun acc v => acc ++ siteHit bad v.loc s!"'{v.name}' in '{f.name}'" v.type) #[] ++
+        twinStmt bad b.body
+      | none => #[]
+    else acc) #[]
+
+/-- The refusal of a hit (`twinHits`) of a unit whose table `cs` has
+the entry's twin. -/
+def twinReject (cs : Array Composite) (h : TwinHit) : Result :=
+  let other := match (cs.toList.zipIdx.find? fun (b, j) => j != h.comp && (cs[h.comp]?.map (compTwin · b)).getD false) with
+    | some (_, j) => compDesc cs j
+    | none => "another entry"
+  reject "slice.fnptr-twin" h.loc
+    s!"{h.what} has type '{QualType.show h.type}', whose function type names {compDesc cs h.comp}, and the unit has another structure or union, {other}, of the same tag and kind or, untagged, of the same member names, offsets and bit-field layouts: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two may be defined in C17 where the semantics, which compares them as distinct types when this unit is the home of the function's definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition)"
+
 /-- **The twin refusal of a unit** (`slice.fnptr-twin`, in `checkD72`):
-the types of the globals and functions it defines, or declares and uses
-(a function's parameters and result, not its own function type, so that
-a direct call keeps its admission), of each definition's parameters and
-locals, and of every expression of the bodies and of the static
-initialisers (`twinFull`). Computed only when some entry has a twin. -/
+each site naming a twinned entry (`twinHits`, `twinned`), refused.
+Computed only when some entry has a twin. -/
 def checkTwins (p : Program) (used : String → Bool) : Result :=
   let cs := p.composites
   let tw := twinned cs
   if !tw.any id then ok else
-  p.globals.foldl (fun acc g =>
-    if g.status != .declaration || used g.symbol then
-      acc ++ twinCheck cs tw g.loc s!"the global '{g.name}'" g.type ++
-      match g.init with
-      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ twinFull cs tw e) ok
-      | none => ok
-    else acc) ok ++
-  p.functions.foldl (fun acc f =>
-    if f.body.isSome || f.definition != .none || used f.symbol then
-      acc ++ twinCheck cs tw f.loc s!"the result of '{f.name}'" f.type.ret ++
-      f.type.params.foldl (fun acc q => acc ++ twinCheck cs tw f.loc s!"a parameter of '{f.name}'" q) ok ++
-      match f.body with
-      | some b =>
-        (b.params.toList.map (·.var) ++ b.locals.toList).foldl
-          (fun acc v => acc ++ twinCheck cs tw v.loc s!"'{v.name}' in '{f.name}'" v.type) ok ++
-        twinStmt cs tw b.body
-      | none => ok
-    else acc) ok
+  (twinHits (tw.getD · false) p used).foldl (fun acc h => acc ++ twinReject cs h) ok
 
 /-- **The decision-72 refusals** of a unit (`checkD72` in `check`): those
 of the function definitions' bodies (`d72Stmt`), and of the address
@@ -5086,20 +5121,13 @@ def checkCovered (p : Program) (f : FunctionDecl) : Result :=
           s!"the function '{f.name}' has a parameter or result outside the ABI relation's domain (such as a va_list parameter), outside the slice")
   | none => ok
 
-/-- Every reason the translation unit is outside the slice, in the
-order of the unit's globals and functions. Definitions are checked whole;
-a declaration only when the unit refers to it, and a function with
-internal linkage that the unit uses (`C.usedSyms`, or a reference the
-slice records, as of a retained static initialiser) must be defined
-(`checkStaticDecl`).
-With `floats`, the floats slice (`float` and `double` and their
-operations, *The floats slice behind its flag*), which is the language
-the compiler accepts since #692's S3b (`check := checkAt true`). -/
-def checkAt (floats : Bool) (p : Program) : Array Rejection :=
-  let tgtMsg := s!"the program was elaborated for '{p.target}', not '{targetName}'"
-  -- The target, and with `floats` the floating environment's pragmas.
-  let tgt : Result := if p.target == targetName then fenvPragmas floats p else
-    { rejections := #[{ id := "slice.target", message := tgtMsg }] }
+/-- The checks of the definitions of a unit (`checkGlobal`,
+`checkFunction`, `checkCovered`), and of the declarations of functions
+with internal linkage that it uses (`C.usedSyms`, or a reference the
+slice records, as of a retained static initialiser), which must be
+defined (`checkStaticDecl`). Its `refs` are the symbols the unit refers
+to (`checkAt`'s `used`). -/
+def defsCheck (floats : Bool) (p : Program) : Result :=
   let defs₀ : Result :=
     p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g floats) ok ++
     p.functions.foldl (fun acc f =>
@@ -5110,8 +5138,23 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- initialiser evaluates though the flattened one drops it (`static F p
   -- = missing ? impl : 0;`, C17 6.9p3, fn-ptr F3a's seventeenth review).
   let usedAll := C.usedSyms p ++ defs₀.refs.toList
-  let defs : Result := defs₀ ++
-    p.functions.foldl (fun acc f => acc ++ checkStaticDecl usedAll f) ok
+  defs₀ ++ p.functions.foldl (fun acc f => acc ++ checkStaticDecl usedAll f) ok
+
+/-- Every reason the translation unit is outside the slice, in the
+order of the unit's globals and functions. Definitions are checked whole
+(`defsCheck`); a declaration only when the unit refers to it (`refs` of
+`defsCheck`, the `used` of `checkD72`, which the link check's twin test
+recomputes, `Driver.CLinkCheck.twinUnitsOK`), and a function with
+internal linkage that the unit uses must be defined.
+With `floats`, the floats slice (`float` and `double` and their
+operations, *The floats slice behind its flag*), which is the language
+the compiler accepts since #692's S3b (`check := checkAt true`). -/
+def checkAt (floats : Bool) (p : Program) : Array Rejection :=
+  let tgtMsg := s!"the program was elaborated for '{p.target}', not '{targetName}'"
+  -- The target, and with `floats` the floating environment's pragmas.
+  let tgt : Result := if p.target == targetName then fenvPragmas floats p else
+    { rejections := #[{ id := "slice.target", message := tgtMsg }] }
+  let defs : Result := defsCheck floats p
   let used (s : String) : Bool := defs.refs.contains s
   let decls : Result :=
     p.globals.foldl (fun acc g =>

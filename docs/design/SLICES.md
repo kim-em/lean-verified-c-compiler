@@ -1378,8 +1378,7 @@ arrays among them (`int (*)[3]`; `Slice.plainQuals`; the frontend removes a para
 qualifiers from its function type, C17 6.7.6.3p15), a pointer to such a
 function type included (since F3b-i), and pointers to structures and
 unions at any depth (since F3b-ii: `void (*)(struct point *)`), the
-entries a call through a converted pointer could confuse kept out by the
-twin refusal below.
+function types naming an entry with a twin refused below.
 A `float` or `double` scalar is not of that family, even with the floats
 slice: a function-pointer type with a floating parameter or result, at
 any nesting level, is refused (`slice.type`; `double (*p)(double) = f;`),
@@ -1467,18 +1466,24 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   fabricated `&f` at `int *`, which the slice check and the typing
   refuse on the shipped path).
 
-Refused since fn-ptr F3b-ii (decision-72 case 2, `slice.fnptr-twin`,
-`Slice.checkTwins`): a type holding a function type that names a
-structure or union with a twin in the unit, another entry of one tag and
-kind, or, untagged, of one layout and member names (`Slice.compTwin`),
-which another unit's single type may be compatible with as well
-(docs/C-SEMANTICS.md, *The decision-72 refusals*). It is checked at the
-type of every expression (but a direct call's callee) and of every
-object, parameter and signature the unit defines or uses, so casts,
-unions and byte copies between the two function types are covered. A
-unit without twins admits every function-pointer type naming its
-structures and unions; a named function taking a twinned entry's
-pointer is still declared, defined and called directly.
+Refused since fn-ptr F3b-ii (decision-72 case 2, `slice.fnptr-twin`):
+a type holding a function type that names a structure or union with a
+twin (`Slice.compTwin`): another entry of one tag and kind, or, untagged,
+of the same member names, offsets and bit-field layouts, sizes and
+member types aside, which another unit's single type may be compatible
+with as well (docs/C-SEMANTICS.md, *The decision-72 refusals*). The
+intake refuses twins of one unit (`Slice.checkTwins`); the link check,
+an entry with a twin in another unit of the link that it does not find
+compatible (`CLinkCheck.twinUnitsOK`), at the same sites
+(`Slice.twinHits`). The sites are the types of every expression but a
+direct call's callee and of every object, parameter and signature the
+unit defines or uses, so a cast, a union member access and the objects
+of a byte copy between the two function types are each refused where
+they are typed; a union type holding both is not, by itself. A unit
+without twins admits the function-pointer types naming its structures
+and unions that the signature rules above admit; a named function taking
+a twinned entry's pointer is still declared, defined and called
+directly.
 In the strict C17 slice, a conversion between a function pointer and an
 object pointer or `void *`, whatever the value (`slice.conv`: C17
 defines a cast of a null pointer value alone, 6.3.2.3p4, 6.5.4, as of

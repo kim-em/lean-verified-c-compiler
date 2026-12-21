@@ -728,13 +728,19 @@ parameters and results.
 or unions** (decision-72 case 2). F3b-ii admits function-pointer types
 whose signatures hold pointers to structures and unions, at any depth
 (`int (*)(struct S *)`; F3a and F3b-i refused them all). It refuses
-such a type (`slice.fnptr-twin`, `Slice.checkTwins`) only when an entry
-it names has a twin in the unit (`Slice.compTwin`): another structure
-or union of one tag and kind, whatever its members, or, untagged, one of
-one layout and member names, member types not compared. That is a
-coarse over-approximation of the pairs another unit's single type may
-be compatible with (C17 6.2.7p1): `ldiv_t`- and `lldiv_t`-shaped
-untagged pairs are refused though no type is compatible with both.
+such a type (`slice.fnptr-twin`) only when an entry it names has a twin
+(`Slice.compTwin`) in the unit (`Slice.checkTwins`), or in another unit
+of the link that the link check does not find compatible with it
+(`CLinkCheck.twinUnitsOK`): another structure or union of one tag and
+kind, whatever its members, or, untagged, one with the same member
+names, offsets and bit-field layouts, sizes and member types not
+compared (`C.CompMatch` asks for one size where C17 6.2.7p1 does not:
+a flexible array member against `char d[8]`). That is a coarse
+over-approximation of the pairs another unit's single type may be
+compatible with: `ldiv_t`- and `lldiv_t`-shaped untagged pairs are refused
+though no type is compatible with both, and two units' differing
+`struct S`, both named in function types, though no third unit declares
+`struct S` incomplete.
 
 **Refused by the AST record's round trip** (#480, #483): a record
 names its program by the canonical encoding, so `Frozen.roundTrip`
