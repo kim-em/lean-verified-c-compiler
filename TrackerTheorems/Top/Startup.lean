@@ -125,7 +125,7 @@ theorem callIn_ext_after (hm : InitMem L m) (hna : noInitAddrs L = true)
         rw [this] at hsh'; cases hsh'
     | fnEnv _ _ hkd => rw [hk] at hkd; cases hkd
     | objUnit _ _ _ _ _ hkd => rw [hk] at hkd; cases hkd
-    | objEnv _ _ _ _ _ _ hkd => rw [hk] at hkd; cases hkd
+    | objEnv _ _ _ _ _ hkd => rw [hk] at hkd; cases hkd
   · exfalso
     by_cases h2 : b < L.syms.length + L.strs.length
     · obtain ⟨blk₀, hb₀, hsb, -⟩ := hm.strs (b - L.syms.length) _ (List.getElem?_eq_getElem (by bomega))

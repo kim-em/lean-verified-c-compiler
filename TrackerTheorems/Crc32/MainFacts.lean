@@ -131,7 +131,7 @@ theorem pv_fillCond {j : Nat} (hc : cellVal M b 8 false 8 = some (j : Int)) (lc 
 theorem pv_fillVal {j : Nat} (hc : cellVal M b 8 false 8 = some (j : Int)) (lf : List SrcPos)
     (f₁ f₂ : Bool) :
     pureVal ⟨L, mA u b⟩ M (.mk (.conv .cast (opUL .add (opUL .mul (rdV "i" tUL lf[6]! lf[7]!) (cUA tUL 7 lf[8]! lf[9]!)
-      lf[10]!) (opUL .shr (rdV "i" tUL lf[11]! lf[12]!) (cI 8 lf[13]!) lf[14]!) lf[15]!) f₁ f₂) tUC .rvalue lf[16]!) =
+      lf[10]!) (opUL .shr (rdV "i" tUL lf[11]! lf[12]!) (cI 8 lf[13]!) lf[14]!) lf[15]!) f₁ f₂ []) tUC .rvalue lf[16]!) =
       some (bufByte j : Int) := by
   have hi := pv_mI (u := u) hT hc
   have h7 := pv_cUAUL (X := ⟨L, mA u b⟩) (M := M) hT (v := 7) (by decide) (by decide) lf[8]! lf[9]!
@@ -157,7 +157,7 @@ theorem asgL_buf (hu : L.units[u]? = some program) {bb : BlockId} (hres : L.reso
       (.mk (.deref (.mk (.ptrAdd (decayG "buf" tBuf tPUC lf[0]! lf[1]!) (rdV "i" tUL lf[2]! lf[3]!) 1 false) tPUC
         .rvalue lf[4]!) true) tUC .lvalue lf[5]!)
       (.mk (.conv .cast (opUL .add (opUL .mul (rdV "i" tUL lf[6]! lf[7]!) (cUA tUL 7 lf[8]! lf[9]!) lf[10]!)
-        (opUL .shr (rdV "i" tUL lf[11]! lf[12]!) (cI 8 lf[13]!) lf[14]!) lf[15]!) f₁ f₂) tUC .rvalue lf[16]!)
+        (opUL .shr (rdV "i" tUL lf[11]! lf[12]!) (cI 8 lf[13]!) lf[14]!) lf[15]!) f₁ f₂ []) tUC .rvalue lf[16]!)
       bb j (.int 1 false) 1 (.int (bufByte j : Int)) ((bytesOfInt 1 (bufByte j : Int)).map VerifiedCC.Spike.AByte.int) := by
   refine asgL_int ?_ (volFree_globalElem (g := staticDef "buf") hu rfl rfl rfl rfl) rfl (access_tUC hT)
     (hA.slot (by decide) (by omega) (Nat.one_dvd _) (Nat.one_dvd _) (by decide)) (pv_fillVal hT hc lf f₁ f₂)

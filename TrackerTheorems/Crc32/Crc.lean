@@ -117,7 +117,7 @@ arithmetic conversions, a cast) of an integer operand. -/
 theorem pv_conv {X : Ctx} {M : Mem} {k : ConvKind} {e : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos}
     {f₁ f₂ : Bool} {k₂ : IntKind} {x : Int} (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .cast)
     (he : intTy e.ty = true) (hty : ty.ty = .int k₂) (hx : pureVal X M e = some x) :
-    pureVal X M (.mk (.conv k e f₁ f₂) ty cat l) = some (convInt X.L.target k₂ x) := by
+    pureVal X M (.mk (.conv k e f₁ f₂ []) ty cat l) = some (convInt X.L.target k₂ x) := by
   rcases hk with rfl | rfl | rfl <;>
   · rw [pureVal]
     · simp [intConvKind, he, hty, hx]
@@ -153,7 +153,7 @@ theorem pv_byteE {bp : BlockId} {bs : List Nat} (hD : Bytes1 bp bs M) (hp : ptrC
   have hpa := ptrVal_ptrAdd (sz := 1) (pt := tPcUC) (cat := .rvalue) (l := lb[4]!) hpp (pv_crI hT hi lb[2]! lb[3]!) hb
     hal hobj (Nat.zero_le _) (by omega) (by omega)
   have hd : pureVal ⟨L, crcA u b⟩ M (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (rdV "p" tPcUC lb[0]! lb[1]!)
-      (rdV "i" tUL lb[2]! lb[3]!) 1 false) tPcUC .rvalue lb[4]!) true) tcUC .lvalue lb[5]!) false false) tUC .rvalue
+      (rdV "i" tUL lb[2]! lb[3]!) 1 false) tPcUC .rvalue lb[4]!) true) tcUC .lvalue lb[5]!) false false []) tUC .rvalue
       lb[6]!) = some (bs[j] : Int) := by
     rw [pureVal_derefInt rfl (by simp [volFree, namedObj, ptrObj]) hpa (access_tcUC hT)]
     rw [show ((0 : Nat) + (j : Int) * (1 : Nat)).toNat = j by omega]; exact hcj
@@ -185,7 +185,7 @@ theorem pv_crcStep (hu : L.units[u]? = some program) {bt : BlockId} (hres : L.re
   have ht := pureVal_globalElem (X := ⟨L, crcA u b⟩) (m := M) (g := staticDef "table") (s := "table") (t := tTbl)
     (el := tU) (len := .fixed 256) (q := {}) (an := none) (pt := tPU) (pt' := tPU) (ty := tU) (cat := .rvalue)
     (l := lt[0]!) (l₁ := lt[1]!) (l₂ := lt[2]!) (l₃ := lt[3]!) (l₄ := lt[4]!) (f₁ := false) (f₂ := false)
-    (f₃ := false) (f₄ := false) (sb := true) (sz := 4) hu rfl rfl rfl rfl rfl hres hbk
+    (f₃ := false) (f₄ := false) (rp := []) (rp₂ := []) (sb := true) (sz := 4) hu rfl rfl rfl rfl rfl hres hbk
     (by rw [decayExtent_tbl hT]; exact hok) hidx (by omega) (by rw [hsz]; omega) rfl (access_tU hT)
   rw [show (((c ^^^ bs[j]) &&& 255 : Nat) * (4 : Nat) : Int).toNat = 4 * ((c ^^^ bs[j]) &&& 255) by omega,
     htb _ hlt] at ht

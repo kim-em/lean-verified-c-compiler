@@ -156,7 +156,7 @@ abbrev lvV (x : String) (t : QualType) (l : SrcPos) : Expr := .mk (.var (.local 
 
 /-- The rvalue of the local `x` of type `t`. -/
 abbrev rdV (x : String) (t : QualType) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (lvV x t l₁) false false) t .rvalue l₂
+  .mk (.conv .lvalue (lvV x t l₁) false false []) t .rvalue l₂
 
 /-- The `int` constant `v`. -/
 abbrev cI (v : Int) (l : SrcPos) : Expr := .mk (.intConst v) tI .rvalue l
@@ -166,12 +166,12 @@ abbrev cU (v : Int) (l : SrcPos) : Expr := .mk (.intConst v) tU .rvalue l
 
 /-- The `int` constant `v`, converted to `t` as if by assignment. -/
 abbrev cAs (t : QualType) (v : Int) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .assign (cI v l₁) false false) t .rvalue l₂
+  .mk (.conv .assign (cI v l₁) false false []) t .rvalue l₂
 
 /-- The `int` constant `v`, converted to `t` by the usual arithmetic
 conversions. -/
 abbrev cUA (t : QualType) (v : Int) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .usualArith (cI v l₁) false false) t .rvalue l₂
+  .mk (.conv .usualArith (cI v l₁) false false []) t .rvalue l₂
 
 /-- An `unsigned` operation. -/
 abbrev opU (o : ArithOp) (a b : Expr) (l : SrcPos) : Expr := .mk (.arith o (.unsigned 32) a b false) tU .rvalue l
@@ -193,7 +193,7 @@ abbrev incS (x : String) (t : QualType) (w : Nat) (l : List SrcPos) : Expr :=
 
 /-- The global array `a` of type `t`, decayed to a pointer of type `pt`. -/
 abbrev decayG (a : String) (t pt : QualType) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .arrayDecay (.mk (.var (.global a none)) t .lvalue l₁) false false) pt .rvalue l₂
+  .mk (.conv .arrayDecay (.mk (.var (.global a none)) t .lvalue l₁) false false []) pt .rvalue l₂
 
 /-- `table[e]`, the lvalue. -/
 abbrev tblAt (e : Expr) (l : List SrcPos) : Expr :=
@@ -252,7 +252,7 @@ theorem mtBody_params : mtBody.params.toList = [] := by rfl
 abbrev byteE (l : List SrcPos) : Expr :=
   .mk (.conv .usualArith (.mk (.conv .intPromotion (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd
     (rdV "p" tPcUC l[0]! l[1]!) (rdV "i" tUL l[2]! l[3]!) 1 false) tPcUC .rvalue l[4]!) true) tcUC .lvalue l[5]!)
-    false false) tUC .rvalue l[6]!) false false) tI .rvalue l[7]!) false false) tU .rvalue l[8]!
+    false false []) tUC .rvalue l[6]!) false false []) tI .rvalue l[7]!) false false []) tU .rvalue l[8]!
 
 /-- `(c ^ p[i]) & 0xffu`. -/
 abbrev idxE (l lb : List SrcPos) : Expr :=
@@ -260,7 +260,7 @@ abbrev idxE (l lb : List SrcPos) : Expr :=
 
 /-- `table[(c ^ p[i]) & 0xffu] ^ (c >> 8)`. -/
 abbrev crcStepE (lt li lb ls : List SrcPos) : Expr :=
-  opU .bitXor (.mk (.conv .lvalue (tblAt (idxE li lb) lt) false false) tU .rvalue lt[4]!)
+  opU .bitXor (.mk (.conv .lvalue (tblAt (idxE li lb) lt) false false []) tU .rvalue lt[4]!)
     (opU .shr (rdV "c" tU ls[0]! ls[1]!) (cI 8 ls[2]!) ls[3]!) ls[4]!
 
 /-- `crc32`'s loop. -/
@@ -315,11 +315,11 @@ theorem phParam_int {L : Linked} (hT : L.target = Target.x86_64_linux) : IntPara
 
 /-- `(const unsigned char *)check`. -/
 abbrev ckArg (l : List SrcPos) (f₁ f₂ : Bool) : Expr :=
-  .mk (.conv .pointerToPointer (decayG "check" tChk tPCC l[0]! l[1]!) f₁ f₂) tPcUC .rvalue l[2]!
+  .mk (.conv .pointerToPointer (decayG "check" tChk tPCC l[0]! l[1]!) f₁ f₂ []) tPcUC .rvalue l[2]!
 
 /-- `buf`, converted to `const unsigned char *`. -/
 abbrev bufArg (l : List SrcPos) (f₁ f₂ : Bool) : Expr :=
-  .mk (.conv .pointerToPointer (decayG "buf" tBuf tPUC l[0]! l[1]!) f₁ f₂) tPcUC .rvalue l[2]!
+  .mk (.conv .pointerToPointer (decayG "buf" tBuf tPUC l[0]! l[1]!) f₁ f₂ []) tPcUC .rvalue l[2]!
 
 /-- `sizeof buf`, folded. -/
 abbrev sizeBuf (vm : Bool) (l : SrcPos) : Expr := .mk (.sizeofType tBuf 65536 vm) tUL .rvalue l
@@ -338,7 +338,7 @@ abbrev fillS (l : List SrcPos) (f₁ f₂ : Bool) : Stmt :=
     (.mk (.deref (.mk (.ptrAdd (decayG "buf" tBuf tPUC l[0]! l[1]!) (rdV "i" tUL l[2]! l[3]!) 1 false) tPUC .rvalue
       l[4]!) true) tUC .lvalue l[5]!)
     (.mk (.conv .cast (opUL .add (opUL .mul (rdV "i" tUL l[6]! l[7]!) (cUA tUL 7 l[8]! l[9]!) l[10]!)
-      (opUL .shr (rdV "i" tUL l[11]! l[12]!) (cI 8 l[13]!) l[14]!) l[15]!) f₁ f₂) tUC .rvalue l[16]!)) tUC .rvalue
+      (opUL .shr (rdV "i" tUL l[11]! l[12]!) (cI 8 l[13]!) l[14]!) l[15]!) f₁ f₂ []) tUC .rvalue l[16]!)) tUC .rvalue
     l[17]!)
 
 /-- The fill loop. -/

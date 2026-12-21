@@ -280,7 +280,7 @@ theorem linked_wf : (linked o).WF where
     intro s hs d hd _
     obtain ⟨name, hn, rfl, rfl⟩ := objDecls_cases o hs hd
     obtain ⟨n, hsz, -⟩ := objSize_statics o hn
-    exact .inl (by rw [hsz]; rfl)
+    unfold VerifiedCC.C.DeclTypeOK; rw [hsz]; rfl
   defTypes := by
     intro s hs d hd
     obtain ⟨name, hn, rfl, rfl⟩ := objDefs_cases o hs hd

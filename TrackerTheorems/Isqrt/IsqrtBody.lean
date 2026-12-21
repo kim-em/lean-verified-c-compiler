@@ -65,11 +65,11 @@ theorem iBody_params : ∃ p, iBody.params.toList = [p] ∧ IntParam Target.x86_
 /-- The `unsigned long` variable `x`, an lvalue. -/
 abbrev lvU (x : String) (l : SrcPos) : Expr := .mk (.var (.local x)) tULong .lvalue l
 /-- The rvalue of the `unsigned long` variable `x`. -/
-abbrev rdU (x : String) (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvU x l₁) false false) tULong .rvalue l₂
+abbrev rdU (x : String) (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvU x l₁) false false []) tULong .rvalue l₂
 /-- The `int` constant `k`, converted to `unsigned long` by the usual
 arithmetic conversions. -/
 abbrev cUA (k : Int) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .usualArith (.mk (.intConst k) tInt .rvalue l₁) false false) tULong .rvalue l₂
+  .mk (.conv .usualArith (.mk (.intConst k) tInt .rvalue l₁) false false []) tULong .rvalue l₂
 
 /-- `(n + 1) / 2`. -/
 abbrev y0E (l : List SrcPos) : Expr :=

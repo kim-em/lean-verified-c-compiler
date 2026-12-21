@@ -56,7 +56,7 @@ abbrev cTop (l : SrcPos) : Expr := .mk (.intConst 1000000000000) tULong .rvalue 
 
 /-- `x = k;`, the `int` constant `k` converted to `unsigned long`. -/
 abbrev setS (x : String) (k : Int) (l : List SrcPos) : Stmt :=
-  .expr (.mk (.assign (lvU x l[0]!) (.mk (.conv .assign (cI k l[1]!) false false) tULong .rvalue l[2]!)) tULong
+  .expr (.mk (.assign (lvU x l[0]!) (.mk (.conv .assign (cI k l[1]!) false false []) tULong .rvalue l[2]!)) tULong
     .rvalue l[3]!)
 
 /-- `n <= 1000000000000UL`. -/
@@ -117,7 +117,7 @@ clause, the calls after them, and the two `return 0`s. -/
 theorem mainBody_body : ∃ (puT puP pcT pcP iT iP : QualType) (P : List (List SrcPos)),
     mainBody.body = .block #["n", "sum"] #[
       .init "n" #[],
-      .init "sum" #[.store #[] (.mk (.conv .assign (cI 0 P[0]![0]!) false false) tULong .rvalue P[0]![1]!)],
+      .init "sum" #[.store #[] (.mk (.conv .assign (cI 0 P[0]![0]!) false false []) tULong .rvalue P[0]![1]!)],
       .block #[] #[setS "n" 1 P[1]!, for1 puT puP pcT pcP iT iP P[2]! P[3]! P[4]! P[5]! P[6]! P[7]!],
       .block #[] #[setS "n" 0 P[8]!, for2 iT iP P[9]! P[10]! P[11]! P[12]!],
       .expr (puCall puT puP P[13]! (rdU "sum" P[14]![0]! P[14]![1]!)),
