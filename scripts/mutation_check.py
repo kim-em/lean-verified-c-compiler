@@ -7066,18 +7066,19 @@ SCRATCH_DEFAULT = "/var/tmp"  # on disk; /tmp can be RAM (tmpfs), and a run's co
 
 
 def scratch_root():
-    """Where scratch directories go: tempfile's choice when TMPDIR, TEMP or
-    TMP is set (non-empty), otherwise SCRATCH_DEFAULT if it is a directory
-    (tempfile would fall back to /tmp), else tempfile's choice (None)."""
+    """Where scratch directories go: None (left to tempfile) when TMPDIR,
+    TEMP or TMP is set and non-empty; otherwise SCRATCH_DEFAULT if it is a
+    directory (tempfile would usually pick /tmp on Linux), else None."""
     if any(os.environ.get(v) for v in ("TMPDIR", "TEMP", "TMP")):
         return None
     return SCRATCH_DEFAULT if os.path.isdir(SCRATCH_DEFAULT) else None
 
 
 def scratch_dir(prefix, keep=False):
-    """A new scratch directory (tempfile.mkdtemp, under scratch_root),
-    removed by remove_scratch or, if a stop skips that (a signal at the
-    entry to its `finally`), at exit; unless KEEP (`--keep`)."""
+    """A new scratch directory (tempfile.mkdtemp, under scratch_root). Unless
+    KEEP (`--keep`) it is registered, and remove_scratch removes it or, if a
+    stop skips that (a signal at the entry to its `finally`), the exit
+    sweep of registered directories does."""
     d = tempfile.mkdtemp(prefix=prefix, dir=scratch_root())
     if not keep:
         _SCRATCH.append(d)

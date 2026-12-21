@@ -695,25 +695,41 @@ try:
         finally:
             mc.tempfile.mkdtemp = saved_mk
         check("env_report: no scratch directory is an EnvError (r10's P2-7)", ok)
+        # Where scratch goes. tempfile's own default is a directory of work's
+        # (tempfile.tempdir, its cache), and SCRATCH_DEFAULT another, so a
+        # scratch_dir that ignored scratch_root would land in the wrong one.
         saved_env = {v: os.environ.pop(v) for v in ("TMPDIR", "TEMP", "TMP") if v in os.environ}
-        saved_td = tempfile.tempdir
-        try:
-            unset = mc.scratch_root()
-            d = mc.scratch_dir("vcc-mutation-root-test-")
-            under = os.path.dirname(d) == mc.SCRATCH_DEFAULT
-            mc.remove_scratch(d)
-            os.environ["TMPDIR"] = work
-            tempfile.tempdir = None  # tempfile caches its choice
+        saved_td, saved_def = tempfile.tempdir, mc.SCRATCH_DEFAULT
+        tf_default, disk = os.path.join(work, "tempfile-default"), os.path.join(work, "disk")
+        os.makedirs(tf_default)
+        os.makedirs(disk)
+
+        def lands(env, default):
+            """(scratch_root(), the parent of a new scratch dir, which is then
+            removed) with ENV set and SCRATCH_DEFAULT = DEFAULT."""
+            for v in ("TMPDIR", "TEMP", "TMP"):
+                os.environ.pop(v, None)
+            os.environ.update(env)
+            mc.SCRATCH_DEFAULT = default
+            tempfile.tempdir = tf_default
             root = mc.scratch_root()
-            d2 = mc.scratch_dir("vcc-mutation-root-test-")
-            given = root is None and os.path.dirname(d2) == work
-            mc.remove_scratch(d2)
+            d = mc.scratch_dir("vcc-mutation-root-test-")
+            mc.remove_scratch(d)
+            return root, os.path.dirname(d), os.path.exists(d)
+        try:
+            cases = [("unset", {}, disk, (disk, disk, False)),
+                     ("all empty", {"TMPDIR": "", "TEMP": "", "TMP": ""}, disk, (disk, disk, False)),
+                     ("unset, the default missing", {}, os.path.join(work, "none"), (None, tf_default, False))]
+            cases += [(v + " set", {v: tf_default}, disk, (None, tf_default, False)) for v in ("TMPDIR", "TEMP", "TMP")]
+            bad = [label for label, env, default, want in cases if lands(env, default) != want]
         finally:
-            os.environ.pop("TMPDIR", None)
+            for v in ("TMPDIR", "TEMP", "TMP"):
+                os.environ.pop(v, None)
             os.environ.update(saved_env)
-            tempfile.tempdir = saved_td
-        check("scratch_dir: with TMPDIR, TEMP and TMP unset, scratch goes to /var/tmp, not tempfile's /tmp; "
-              "with TMPDIR set, there", unset == "/var/tmp" and under and given and not os.path.exists(d))
+            tempfile.tempdir, mc.SCRATCH_DEFAULT = saved_td, saved_def
+        check("scratch_dir: with TMPDIR, TEMP and TMP unset or empty, scratch goes to SCRATCH_DEFAULT (/var/tmp), "
+              "or to tempfile's choice if that is missing; with any of them set, to tempfile's"
+              + (": wrong for " + ", ".join(bad) if bad else ""), not bad and mc.SCRATCH_DEFAULT == "/var/tmp")
         per = {"A": {"modules": {"A": rec(["I"]), "I": rec([]), "N": rec([])}},
                "B": {"modules": {"B": rec(["I"]), "I": rec([])}}}
         asked = []
