@@ -13613,14 +13613,14 @@ over-approximation, and refuses more than the programs it is for:
   are value computations sequenced before its store (6.5.16p3), and a
   comma sequences it with its other operand (6.5.17p2). Test:
   tests/lean/StructsTests.lean `agg_assign_placed`.
-* `[slice.call-order]`: a full expression with a call or a builtin, and
-  a write other than at its root with another access unsequenced with it
-  that may be to the same object. A call's body is indeterminately
+* `[slice.call-order]`: a full expression with a write other than at
+  its root, another access unsequenced with it that may be to the same
+  object, and a call or a builtin whose body may run between the two. A
+  call's body is indeterminately
   sequenced with every evaluation of the full expression not otherwise
   sequenced with it (6.5.2.2p10: in `h(x = 1)` the argument precedes the
   body), so it can order two of them when one precedes the body and the
-  other follows it (two of its own arguments both precede it; the guard
-  still counts such a pair, conservatively), and what the program
+  other follows it, and what the program
   then does can depend on the order it took: with `x = y = flag = 0`,
   `*pick() += (x = 1, 1)` (`pick` returning `x ? &x : &y`), `(x = 1) +
   (peek() && x)`, `((x = 1) + mark()) + (flag && x)` (`mark` doing `flag
@@ -13646,7 +13646,24 @@ over-approximation, and refuses more than the programs it is for:
   to settle it is still paired with the root's read, so `(*((x = 1),
   &x)) += h()` (`h` with no side effect) is refused, conservatively,
   where `*idp((x = 1, &x)) += 1`, the write in a call's argument, stays
-  in. Two
+  in. Nor are pairs no call can separate (`Slice.NestedWrite`): a
+  call's body cannot run between two accesses both in its designator and
+  arguments, both before a sequence point before it or both after one
+  after it, both in the operands of an operator whose own access
+  follows it (an access follows its operands' value computations, 6.5p1,
+  6.5.16p3, and so their calls), or when one is in the other arm of a
+  conditional from it; the root's store and read follow every call, so a
+  write every call precedes is not paired with them. Such a pair, if
+  the two meet, is unsequenced in C17 as here, and undefined in both
+  (6.5p2): `B->b[B->n++] = c` after `(B->n < B->size || grow(B))` and a
+  comma (Lua's `luaL_addchar`), `s->a = t->c = f()` with `s` and `t`
+  parameters (zlib's `strm->adler = state->check = adler32(...)`), the
+  store and increment of Expat's `poolAppendChar` in the arm after a
+  call in the condition, and `h(x = 1, x)` stay in; `((x = 1) + x) +
+  f()`, `(x = 1) + (f(), x)`, `(x = f()) + x` and `(x = 1) + h(x)` do
+  not, nor does `s->a = t->c = f()` with `s` a global, whose read may
+  follow `f`'s body where the store to `t->c`, if `t` points to `s`,
+  precedes it. Two
   accesses may be to one object (`Slice.mayMeet`) unless they are parts
   of two different variables (`Slice.Expr.baseName?`: the variable, a
   member of such a part, or a dereference of the address of one, taken

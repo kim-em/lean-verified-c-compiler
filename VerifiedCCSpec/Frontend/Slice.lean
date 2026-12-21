@@ -222,9 +222,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
     through a union member or a dereference;
   - `slice.builtin-rmw`: a callee-like builtin with a read-modify-write,
     not at the root, that it may reach;
-  - `slice.call-order`: a call or builtin, and a write not at the root
-    with another access unsequenced with it that may be to the same
-    object; also any call with a write not at the root once two
+  - `slice.call-order`: a write not at the root with another access
+    unsequenced with it that may be to the same object, and a call or
+    builtin whose body may run between them; also any call with a write not at the root once two
     summaries being merged (at every merge: a nested operator's operands
     and its own access, a call's arguments joined in turn; the root's
     store and read are kept apart and do not count) have more than 64
@@ -3910,41 +3910,98 @@ def AccSet.union (s t : AccSet) : AccSet := t.foldl (fun r (k, n) => r.add k n) 
 def AccSet.meet (w : Access) (s : AccSet) : Nat :=
   s.foldl (fun n (k, m) => if mayMeet w k then n + m else n) 0
 
-/-- A write other than at the root of its full expression: its access,
-how many accesses that may meet it (`mayMeet`) are not to be paired
-with it (`ordered`: itself, every access of its own operands, and those
-across a sequence point from it, or in the other arm of a conditional).
-Its store follows only its operands' value computations (6.5.16p3), so
-counting their side effects too over-counts: an unsequenced pair among
-them, as in `x = (x = 1)`, is caught from the inner write's own count
-instead. Then whether it is sequenced
-before the root's store (`beforeRoot`: it is before a sequence point, or
-`byCall`), and whether it is in a call's designator or arguments
-(`byCall`), which the semantics also orders before the read of a root
-compound assignment (`CompoundNoConflict`); `condCalls`, if not zero,
-counts the calls of an operand after a sequence point from it that may be
-skipped, which settle it when they run: when they are all the calls of
-the full expression, a run that skips them has no call to order the
-write, and is undefined in C17 too. -/
+/-- A write other than at the root of its full expression, for
+`slice.call-order`: its access, and what the calls of the part of the
+expression summarised so far can do to it. A call can order two
+accesses that are otherwise unsequenced only when its body can run
+between them: the body is indeterminately sequenced with every
+evaluation not otherwise sequenced with it (6.5.2.2p10), but follows the
+evaluations of its designator and arguments and those before a sequence
+point from it, and precedes those after one and every operator's access
+whose operand holds the call (an access follows its operands' value
+computations, 6.5p1, 6.5.16p3, and a call's value follows its body). So
+a call cannot separate two accesses both before it or both after it, or
+when either is in the other arm of a conditional from it. Fields:
+* `reach`: some call is not in the other arm of a conditional from the
+  write (it may run when the write does);
+* `precede`: some call may run after the write, the write being before
+  it or not sequenced with it, and not in the other arm from it (the root's
+  store and read follow every call, so only such a call can separate the
+  write from them);
+* `pending`: an access that may meet it (`mayMeet`) is not sequenced
+  with it, and no call yet can run between them;
+* `bad`: such an access is not sequenced with it, and a call can run
+  between them: the pair the check refuses.
+A pair stays `pending` until an operand not sequenced with both, with a
+call, joins them (`NestedWrite.join`): that call may run between them.
+Then whether it is sequenced before the root's store (`beforeRoot`: it
+is before a sequence point, or `byCall`), and whether it is in a call's
+designator or arguments (`byCall`), which the semantics also orders
+before the read of a root compound assignment (`CompoundNoConflict`);
+`condCalls`, if not zero, counts the calls of an operand after a
+sequence point from it that may be skipped, which settle it when they
+run: when they are all the calls of the full expression, a run that
+skips them has no call to order the write, and is undefined in C17
+too. -/
 structure NestedWrite where
   access : Access
-  ordered : Nat
-  beforeRoot : Bool
-  byCall : Bool
+  reach : Bool := false
+  precede : Bool := false
+  pending : Bool := false
+  bad : Bool := false
+  beforeRoot : Bool := false
+  byCall : Bool := false
   condCalls : Nat := 0
 
-/-- The writes, now also sequenced with `others` (across a sequence
-point), and, when `before`, before the root's store; when `call`, a call
-that is evaluated whenever they are follows them across the sequence
-point, whose return the semantics marks them settled by (`PlugRet`), as
+/-- The writes `ws` of one of two operands not sequenced with each other,
+the other operand having `n` calls and the accesses `others`, of which
+`othersN` are those no call of it may run with (each call there in the
+other arm of a conditional from them: `FullFacts.accsN`). Each call of
+the other operand is not sequenced with the writes, so it may run
+before or after each, and between a write and an access of its own
+operand still `pending` with it. A new pair, a write with an access of
+the other operand that may meet it, can be separated by a call of the
+write's operand that may run when it does (`reach`), or by a call of the
+other operand that may run when the access does; otherwise it is
+`pending`. -/
+def NestedWrite.join (track : Bool) (ws : List NestedWrite) (n : Nat) (others othersN : AccSet) :
+    List NestedWrite :=
+  if !track then ws else
+  ws.map fun w =>
+    let m := AccSet.meet w.access others
+    let mN := AccSet.meet w.access othersN
+    { w with reach := w.reach || 0 < n, precede := w.precede || 0 < n,
+             bad := w.bad || 0 < n && w.pending || (if w.reach then 0 < m else mN < m),
+             pending := w.pending || !w.reach && 0 < mN }
+
+/-- The writes of an operand of a sequenced operator, the other operand
+having `n` calls, all after them when `before` (and before them
+otherwise): those calls run when the writes do, but cannot separate a
+pair within the operand; when `before`, each may run after the writes.
+Each write is also sequenced with the other operand's accesses, and,
+when `before`, before the root's store; when `call`, a call that is
+evaluated whenever they are follows them across the sequence point,
+whose return the semantics marks them settled by (`PlugRet`), as
 `byCall`. -/
-def NestedWrite.seq (track : Bool) (ws : List NestedWrite) (others : AccSet)
+def NestedWrite.seq (track : Bool) (ws : List NestedWrite) (n : Nat)
     (before : Bool) (call : Bool := false) (condCalls : Nat := 0) : List NestedWrite :=
   if !track then ws else
   ws.map fun w =>
-    { w with ordered := w.ordered + AccSet.meet w.access others,
+    { w with reach := w.reach || 0 < n, precede := w.precede || before && 0 < n,
              beforeRoot := w.beforeRoot || before, byCall := w.byCall || call,
              condCalls := max w.condCalls condCalls }
+
+/-- The writes `ws` of the operands of an operator whose own access `s`
+(a read, a store or a read-modify-write's store) follows their value
+computations, and so their calls, but not their side effects: each that
+may meet `s` is paired with it, `bad` when a call may run after the
+write (`precede`), and so between it and `s`, `pending` otherwise. -/
+def NestedWrite.pairAccess (track : Bool) (ws : List NestedWrite) (s : Access) : List NestedWrite :=
+  if !track then ws else
+  ws.map fun w =>
+    if mayMeet w.access s then
+      if w.precede then { w with bad := true } else { w with pending := true }
+    else w
 
 /-- The automatic object the lvalue names, if it is one (`x`). -/
 def Expr.localName? : Expr → Option String
@@ -3982,9 +4039,11 @@ the check refuses for a full expression with a call and a nested write
 (the root's store and compound read are kept apart, `rootWrite` and
 `rootRead`, and do not count toward the cap); the cap is tested on the two summaries'
 sets before they are merged, so it is conservative: two operands with
-the same 40 accesses set it too), the root's store and, for a
-read-modify-write, read (`rootWrite`, `rootRead`), and its writes other
-than at its root (`nestedWrites`). -/
+the same 40 accesses set it too), those of its accesses no call of it may
+run with (`accsN`: each call in the other arm of a conditional from
+them; every access is there when it has no call), the root's store and,
+for a read-modify-write, read (`rootWrite`, `rootRead`), and its writes
+other than at its root (`nestedWrites`). -/
 structure FullFacts where
   unionAcc : Nat := 0
   unionWrite : Bool := false
@@ -3996,6 +4055,7 @@ structure FullFacts where
   sureCall : Bool := false
   calls : Nat := 0
   accs : AccSet := []
+  accsN : AccSet := []
   manyAccs : Bool := false
   nWrites : Nat := 0
   rootWrite : Option Access := none
@@ -4008,10 +4068,21 @@ def FullFacts.join (a b : FullFacts) : FullFacts :=
     builtin := a.builtin || b.builtin, rmw := a.rmw ++ b.rmw,
     call := a.call || b.call, sureCall := a.sureCall || b.sureCall,
     calls := a.calls + b.calls, accs := if a.manyAccs || b.manyAccs || 64 < a.accs.length + b.accs.length then [] else AccSet.union a.accs b.accs,
+    accsN := if a.manyAccs || b.manyAccs || 64 < a.accs.length + b.accs.length then [] else
+      AccSet.union (if 0 < b.calls then [] else a.accsN) (if 0 < a.calls then [] else b.accsN),
     manyAccs := a.manyAccs || b.manyAccs || 64 < a.accs.length + b.accs.length || 64 < a.nWrites + b.nWrites, rootWrite := a.rootWrite <|> b.rootWrite,
     rootRead := a.rootRead <|> b.rootRead,
     nWrites := a.nWrites + b.nWrites,
     nestedWrites := if 64 < a.nWrites + b.nWrites then [] else a.nestedWrites ++ b.nestedWrites }
+
+/-- The facts of two operands not sequenced with each other (of an
+operator, or a call's designator and arguments): each write of one is
+paired with the other's accesses that may meet it (`NestedWrite.join`). -/
+def FullFacts.sib (track : Bool) (a b : FullFacts) : FullFacts :=
+  { FullFacts.join a b with
+    nestedWrites := if 64 < a.nWrites + b.nWrites then [] else
+      NestedWrite.join track a.nestedWrites b.calls b.accs b.accsN ++
+        NestedWrite.join track b.nestedWrites a.calls a.accs a.accsN }
 
 /-- The facts of the two operands of a sequenced operator (`,`, `&&`,
 `||`, and `?:` with its arms together): each write is sequenced with the
@@ -4023,14 +4094,17 @@ def FullFacts.seq (track : Bool) (a b : FullFacts) (runs : Bool) : FullFacts :=
   { FullFacts.join a b with
     sureCall := a.sureCall || sure,
     nestedWrites := if 64 < a.nWrites + b.nWrites then [] else
-      NestedWrite.seq track a.nestedWrites b.accs true sure (if sure then 0 else b.calls) ++
-        NestedWrite.seq track b.nestedWrites a.accs false }
+      NestedWrite.seq track a.nestedWrites b.calls true sure (if sure then 0 else b.calls) ++
+        NestedWrite.seq track b.nestedWrites a.calls false }
 
-/-- The facts of a call's designator and arguments, `a`: its writes are
-sequenced before the root's store. -/
+/-- The facts of a call's designator and arguments, `a`: they precede
+the call's body (6.5.2.2p10), so the call may run after each, but
+cannot separate two of them; its writes are sequenced before the root's
+store. -/
 def FullFacts.callee (a : FullFacts) : FullFacts :=
-  let ws := a.nestedWrites.map fun w => { w with beforeRoot := true, byCall := true }
-  { a with call := true, sureCall := true, calls := a.calls + 1, nestedWrites := ws }
+  let ws := a.nestedWrites.map fun w =>
+    { w with reach := true, precede := true, beforeRoot := true, byCall := true }
+  { a with call := true, sureCall := true, calls := a.calls + 1, accsN := [], nestedWrites := ws }
 
 instance : Append FullFacts := ⟨FullFacts.join⟩
 
@@ -4045,47 +4119,61 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   | .member e c _, _ => { unionAcc := if compIsUnion cs c then 1 else 0 } ++ Expr.facts cs addr track e
   | .conv .toVoid e _ _, root => Expr.facts cs addr track e root
   | .assign a b, root =>
-    let fa := Expr.facts cs addr track a
-    let fb := Expr.facts cs addr track b
+    let ops := FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b)
     let w : Access := if track then Access.of addr a else (none, none)
+    let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
-      accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,
-      nWrites := if root || !track then 0 else 1,
-      nestedWrites := if root || !track then [] else [⟨w, if track then AccSet.meet w ((fa.accs.union fb.accs).add w 1) else 0, false, false, 0⟩] } ++ fa ++ fb
+      accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
+      rootWrite := if root then some w else none,
+      nWrites := if nested then 1 else 0,
+      nestedWrites := if nested then [{ access := w, reach := 0 < ops.calls }] else [] } ++
+      (if nested then { ops with nestedWrites := NestedWrite.pairAccess track ops.nestedWrites w } else ops)
   | .compoundAssign _ _ a b _ _ _ _, root | .ptrCompoundAssign a b _ _, root =>
-    let fa := Expr.facts cs addr track a
-    let fb := Expr.facts cs addr track b
+    let ops := FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b)
     let w : Access := if track then Access.of addr a else (none, none)
+    let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       rmw := if root then [] else [Expr.localName? a],
-      accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,
+      accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
+      rootWrite := if root then some w else none,
       rootRead := if root then some w else none,
-      nWrites := if root || !track then 0 else 1,
-      nestedWrites := if root || !track then [] else [⟨w, if track then AccSet.meet w ((fa.accs.union fb.accs).add w 1) else 0, false, false, 0⟩] } ++ fa ++ fb
+      nWrites := if nested then 1 else 0,
+      nestedWrites := if nested then [{ access := w, reach := 0 < ops.calls }] else [] } ++
+      (if nested then { ops with nestedWrites := NestedWrite.pairAccess track ops.nestedWrites w } else ops)
   | .incDec _ _ a _ _ _, root | .ptrIncDec _ _ a _, root =>
     let fa := Expr.facts cs addr track a
     let w : Access := if track then Access.of addr a else (none, none)
+    let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       rmw := if root then [] else [Expr.localName? a],
-      accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,
+      accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
+      rootWrite := if root then some w else none,
       rootRead := if root then some w else none,
-      nWrites := if root || !track then 0 else 1,
-      nestedWrites := if root || !track then [] else [⟨w, if track then AccSet.meet w (fa.accs.add w 1) else 0, false, false, 0⟩] } ++ fa
+      nWrites := if nested then 1 else 0,
+      nestedWrites := if nested then [{ access := w, reach := 0 < fa.calls }] else [] } ++
+      (if nested then { fa with nestedWrites := NestedWrite.pairAccess track fa.nestedWrites w } else fa)
   | .builtin b args _ _, _ =>
     { builtin := match b with | .memcpy | .overflow _ => true | _ => false } ++
       (Expr.argsFacts cs addr track args).callee
-  | .call f args _ _, _ => (Expr.facts cs addr track f ++ Expr.argsFacts cs addr track args).callee
+  | .call f args _ _, _ =>
+    (FullFacts.sib track (Expr.facts cs addr track f) (Expr.argsFacts cs addr track args)).callee
   | .deref e _, _ => { deref := true } ++ Expr.facts cs addr track e
-  | .conv .lvalue e _ _, _ => { accs := if track then [(Access.of addr e, 1)] else [] } ++ Expr.facts cs addr track e
+  | .conv .lvalue e _ _, _ =>
+    let fe := Expr.facts cs addr track e
+    let r := Access.of addr e
+    { accs := if track then [(r, 1)] else [], accsN := if track then [(r, 1)] else [] } ++
+      { fe with nestedWrites := NestedWrite.pairAccess track fe.nestedWrites r }
   | .logAnd a b, _ | .logOr a b, _ => FullFacts.seq track (Expr.facts cs addr track a) (Expr.facts cs addr track b) false
   | .comma a b, _ => FullFacts.seq track (Expr.facts cs addr track a) (Expr.facts cs addr track b) true
   | .cond c t e, _ =>
     let ft := Expr.facts cs addr track t
     let fe := Expr.facts cs addr track e
+    -- The arms never both run: their accesses are not paired, and no call
+    -- of one arm runs with an access of the other.
     let arms := { ft ++ fe with
       sureCall := ft.sureCall && fe.sureCall,
-      nestedWrites := if 64 < ft.nWrites + fe.nWrites then [] else
-        NestedWrite.seq track ft.nestedWrites fe.accs false ++ NestedWrite.seq track fe.nestedWrites ft.accs false }
+      accsN := if ft.manyAccs || fe.manyAccs || 64 < ft.accs.length + fe.accs.length then [] else
+        AccSet.union ft.accsN fe.accsN }
     FullFacts.seq track (Expr.facts cs addr track c) arms true
   | .vlaSizeof _ e, _ | .conv _ e _ _, _ | .unary _ _ e, _ | .logNot e, _ | .addrOf e, _
   | .bitField e _ _, _ | .complexPart _ e, _ | .vaArg e, _ | .atomicLoad e _ _, _ => Expr.facts cs addr track e
@@ -4096,10 +4184,12 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   -- `vla_nodes_forbidden`, mutants `s1-vla-bound-expr`, `s1-vla-ptr-rmw`);
   -- their own writes are not counted here, and lifting that refusal must
   -- count them.
-  | .vlaBoundExpr _ a b, _ | .vmPtrIncDec _ _ a b, _ => Expr.facts cs addr track a ++ Expr.facts cs addr track b
+  | .vlaBoundExpr _ a b, _ | .vmPtrIncDec _ _ a b, _ =>
+    FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b)
   | .vmPtrAdd c t e _, _ | .vmPtrDiff c t e, _ | .atomicCompareExchange c t e _ _ _ _ _, _
   | .vmPtrCompoundAssign c t e _, _ =>
-    Expr.facts cs addr track c ++ Expr.facts cs addr track t ++ Expr.facts cs addr track e
+    FullFacts.sib track (FullFacts.sib track (Expr.facts cs addr track c) (Expr.facts cs addr track t))
+      (Expr.facts cs addr track e)
   | .var _, _ | .intConst _, _ | .floatConst _, _ | .complexConst .., _ | .stringLit _, _
   | .sizeofType .., _ | .alignofType .., _ | .atomicFence _, _ | .atomicSignalFence _, _
   | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .labelAddr .., _ => {}
@@ -4111,7 +4201,7 @@ def Expr.argsFacts (cs : Array Composite) (addr : List String) (track : Bool) : 
 
 def Expr.listFacts (cs : Array Composite) (addr : List String) (track : Bool) : List Expr → FullFacts
   | [] => {}
-  | e :: es => Expr.facts cs addr track e ++ Expr.listFacts cs addr track es
+  | e :: es => FullFacts.sib track (Expr.facts cs addr track e) (Expr.listFacts cs addr track es)
   termination_by structural x => x
 end
 
@@ -4132,15 +4222,18 @@ initialiser's value).
   computed by the environment from `&g`, and a character access through
   it is a representation access (`C.lvRepr`; *A byte member reached
   through a pointer*).
-* `[slice.call-order]`: a call (or a builtin), and a write other than
-  at the root with another access unsequenced with it that may be to the
-  same object (`mayMeet`). The body of a call is indeterminately
+* `[slice.call-order]`: a write other than at the root with another
+  access unsequenced with it that may be to the same object
+  (`mayMeet`), and a call (or a builtin) whose body may run between
+  them (`NestedWrite`). The body of a call is indeterminately
   sequenced with every evaluation of the expression not otherwise
   sequenced with it (6.5.2.2p10: its arguments and designator precede
   it),
   so it can order two of them when one precedes the body and the other
-  follows it (two of its own arguments both precede it; such a pair is
-  still counted, conservatively), and the program can depend on which
+  follows it (it cannot when both are in its arguments, both before a
+  sequence point before it or after one after it, both in operands of
+  an operator whose access follows it, or when one is in the other arm of
+  a conditional from it), and the program can depend on which
   order it took: with `x = y = flag = 0`, `*pick() += (x = 1, 1)` (`pick`
   returning `x ? &x : &y`), `(x = 1) + (peek() && x)`, `((x = 1) +
   mark()) + (flag && x)` (`mark` doing `flag = x` and returning 0), `(x =
@@ -4159,7 +4252,12 @@ initialiser's value).
   across a sequence point from it (`NestedWrite.seq`), the root's store
   after a write before a sequence point or in a call's arguments, and the
   root compound assignment's read after a write the semantics marks
-  settled by a call (`NestedWrite.byCall`).
+  settled by a call (`NestedWrite.byCall`). Nor are pairs no call can
+  separate: such a pair is unsequenced in C17 as in the semantics, so
+  an execution where the two meet is undefined in both (6.5p2):
+  `B->b[B->n++] = c` after `(B->n < B->size || grow(B))` and a comma
+  (Lua's `luaL_addchar`), `s->a = t->c = f()` (the call precedes both
+  stores), and `h(x = 1, x)` (both precede `h`'s body).
 * `[slice.builtin-rmw]`: `__builtin_memcpy` or an overflow builtin, and
   a `++`, `--` or compound assignment other than at the root, of an
   lvalue the builtin may reach: any but an automatic object whose address
@@ -4182,10 +4280,9 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
       "an expression with both __builtin_memcpy or an overflow builtin and a '++', '--' or compound assignment inside it: the semantics lets the builtin run between the read and the store of the read-modify-write, an outcome C17 excludes (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.call && (f.manyAccs && 0 < f.nWrites || f.nestedWrites.any (fun w =>
-       decide (w.ordered <
-         AccSet.meet w.access f.accs +
-           (if w.beforeRoot then 0 else (f.rootWrite.filter (mayMeet w.access)).toList.length) +
-           (if w.byCall || 0 < w.condCalls && w.condCalls == f.calls then 0 else (f.rootRead.filter (mayMeet w.access)).toList.length)))) then
+       w.bad || w.precede &&
+         (!w.beforeRoot && (f.rootWrite.any (mayMeet w.access)) ||
+          !(w.byCall || 0 < w.condCalls && w.condCalls == f.calls) && (f.rootRead.any (mayMeet w.access))))) then
     reject "slice.call-order" e.loc
       "an expression with a call, and a write inside it with another access that may be to the same object (or, past the check's cap of 64 accesses or 64 writes at any merge of two summaries, a nested operator's own access included and the root's not, counted conservatively, any write inside it): the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
   else ok)

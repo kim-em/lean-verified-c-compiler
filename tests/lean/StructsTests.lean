@@ -692,7 +692,7 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "union U { int i; unsigned u; } g; int f(void) { return g.i = (g.u++ != 0); }" ==
   some ["slice.union-unseq"]
 #guard ids? "union U { int i; unsigned u; } g; int h(int, unsigned);
-  int f(void) { return h(g.i = 1, g.u); }" == some ["slice.union-unseq", "slice.call-order"]
+  int f(void) { return h(g.i = 1, g.u); }" == some ["slice.union-unseq"]
 -- A pointer the environment may compute from `&g` (Codex round 1 of
 -- PR #279): a union member access, a dereference and a write.
 #guard ids? "union u { unsigned i; unsigned char c; } g; unsigned char *member(union u *);
@@ -1250,6 +1250,50 @@ theorem d72_call_order_base :
       rejIds (Slice.fullChecks cs [] (addI (manyArr 63) (asg xG (callOf one)))) = [] ∧
       rejIds (Slice.fullChecks cs [] (addI (manyArr 64) (asg xG (callOf one)))) = ["slice.call-order"] := by
   decide +kernel
+
+/-- Which calls can separate a pair (`Slice.NestedWrite`): a call's body
+can run between a write and an access not sequenced with it only when
+it may run before one and after the other (6.5.2.2p10). Not when both
+are in its arguments, both after it across a sequence point, both in
+operands of an operator whose access follows it, or when it is in the
+other arm of a conditional from one of them; such a pair, if the two
+meet, is undefined in C17 too (6.5p2). -/
+theorem d72_call_order_sep : True := by
+  -- admitted: Lua's `luaL_addchar`, the call before a comma, both accesses after it
+  run_tac expectEq (ids? "struct B { char *b; unsigned long n, size; }; int grow(struct B *); void add(struct B *B, char c) { ((void)(B->n < B->size || grow(B)), (B->b[B->n++] = c)); }") (some [])
+  -- admitted: zlib's `strm->adler = state->check = adler32(...)`, the call before both stores
+  run_tac expectEq (ids? "struct S { unsigned long a; }; struct T { unsigned long c; }; unsigned long f(void); void g(struct S *s, struct T *t) { s->a = t->c = f(); }") (some [])
+  -- refused: the same with `s` global, whose read may follow the call's body where the store `t->c` (to `s`, if `t` points there) precedes it
+  run_tac expectEq (ids? "struct S { unsigned long a; } *s; struct T { unsigned long c; } *t; unsigned long f(void); void g(void) { s->a = t->c = f(); }") (some ["slice.call-order"])
+  -- admitted: Expat's `poolAppendChar`, the call in the condition, the accesses in an arm
+  run_tac expectEq (ids? "struct P { char *ptr, *end; } *pool; int grow(struct P *); int app(char c) { return (pool->ptr == pool->end && !grow(pool)) ? 0 : ((*(pool->ptr)++ = c), 1); }") (some [])
+  -- admitted: both in the arguments of the one call
+  run_tac expectEq (ids? "int x; int h(int, int); int g(void) { return h(x = 1, x); }") (some [])
+  -- admitted: the only call in the other arm from the read
+  run_tac expectEq (ids? "int x; int f(void); int g(int k) { return (x = 1) + (k ? x : f()); }") (some [])
+  -- admitted: a read through a pointer stored after the call, both following it
+  run_tac expectEq (ids? "char *p; char *q(void); int g(void) { return *(p = q()); }") (some [])
+  -- admitted: the root's store and a write after a comma after the call
+  run_tac expectEq (ids? "char *p; int f(void); void g(void) { *(f(), p++) = 1; }") (some [])
+  -- refused: a call beside both
+  run_tac expectEq (ids? "int x; int f(void); int g(void) { return ((x = 1) + x) + f(); }") (some ["slice.call-order"])
+  -- refused: the read after the call, the write not sequenced with it
+  run_tac expectEq (ids? "int x; int f(void); int g(void) { return (x = 1) + (f(), x); }") (some ["slice.call-order"])
+  -- refused: both in one call's arguments, another call beside it
+  run_tac expectEq (ids? "int x; int f(void); int h(int, int); int g(void) { return h(x = 1, x) + f(); }") (some ["slice.call-order"])
+  -- refused: a call in an arm of an operand beside both
+  run_tac expectEq (ids? "int x; int f(void); int g(int k) { return ((x = 1) + x) + (k ? f() : 0); }") (some ["slice.call-order"])
+  -- refused: a call beside a read through a pointer stored after another
+  run_tac expectEq (ids? "char *p; char *q(void); int f(void); int g(void) { return *(p = q()) + f(); }") (some ["slice.call-order"])
+  -- refused: the root's store and a write before the call, not sequenced with it
+  run_tac expectEq (ids? "char *p; char f(void); void g(void) { *p++ = f(); }") (some ["slice.call-order"])
+  -- refused: a write after a call, beside a read the call may follow
+  run_tac expectEq (ids? "int x; int f(void); int g(void) { return (x = f()) + x; }") (some ["slice.call-order"])
+  -- refused: a read in a call's arguments, beside a write
+  run_tac expectEq (ids? "int x; int h(int); int g(void) { return (x = 1) + h(x); }") (some ["slice.call-order"])
+  -- refused: a read through a pointer stored beside a call
+  run_tac expectEq (ids? "char *p, *q; int f(void); int g(void) { return *((p = q) + f()); }") (some ["slice.call-order"])
+  trivial
 
 -- Packed members with variable length arrays (docs/C-SEMANTICS.md,
 -- *Variable length arrays and `alloca`*, packed members): the source
