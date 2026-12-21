@@ -323,15 +323,7 @@ ALIGNOF_ASSIGN_MSG = (
     "an assignment's result points to as aligned to 1: __alignof__(*(char *)(p = q)) with long "
     "*p, *q is 1, where GCC gives 8), and the scan cannot rule that out here (issue #980; "
     "refused until lean-c-frontend fixes it) [driver.alignof-assign]")
-STMT_EXPR_ATTR_MSG = (
-    "this statement expression, whose last block item, past null statements, static assertions "
-    "and pragmas, is an attribute statement (__attribute__((fallthrough)); or another) after what "
-    "may be an expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is "
-    "outside the verified subset: the pinned frontend may take the attribute statement for a null "
-    "statement and give the statement expression the type of that expression, where GCC 14 gives "
-    "it the type void after a fallthrough or assume attribute statement, and the scan cannot rule "
-    "that out here (issue #997; refused until lean-c-frontend fixes it) [driver.stmt-expr-attr]")
-GNU_FOLD_MSGS = (ALIGNOF_FUNCTION_MSG, ALIGNOF_ASSIGN_MSG, STMT_EXPR_ATTR_MSG)
+GNU_FOLD_MSGS = (ALIGNOF_FUNCTION_MSG, ALIGNOF_ASSIGN_MSG)
 # The driver's refusals, after the frontend, of a function's address by
 # code model (Driver/FnAddr.lean, picRefusal and noPieRefusal), located
 # at FILE:L or FILE:L:C, of the function N: FN_ADDR_PIC_BEFORE N

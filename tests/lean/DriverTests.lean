@@ -1739,8 +1739,7 @@ def gnuFoldAt (pre e : String) : Option (Option (String × Nat × Nat)) :=
   some ((GnuFold.defectIn d "test.c" src p).map fun (c, q) =>
     ((match c with
       | .alignofFunction => "alignof-function"
-      | .alignofAssign => "alignof-assign"
-      | .stmtExprAttr => "stmt-expr-attr"), q.line, q.col))
+      | .alignofAssign => "alignof-assign"), q.line, q.col))
 
 /-- `gnuFoldAt`'s code for each operand of `es`. -/
 def gnuFolds (pre : String) (es : List String) : List (Option (Option String)) :=
@@ -1846,12 +1845,6 @@ theorem gnu_fold_alignof_assign : True := by
   run_tac expectEq (gnuFoldAt gfPre2 "__alignof__(*(char *)(p = q))") (some (some ("alignof-assign", 5, 25)))
   trivial
 
--- `GnuFold.Scan.linkageKw` takes the keyword token `extKw` lexes to,
--- and not the other storage classes.
-#guard (LeanCFrontend.Syntax.lex ({} : LeanCFrontend.Options).dialect "t.c"
-    (extKw ++ " static typedef int")).1.toList.filterMap (fun t => match t.kind with
-      | .kw k => some (GnuFold.Scan.linkageKw k) | _ => none) == [true, false, false, false]
-
 /-- Issue #1135, `driver.stmt-expr-decl` retired: a statement expression
 whose last block item is a declaration GCC skips (a typedef, a tag
 declaration, a function's, also through a function typedef or `typeof`,
@@ -1862,8 +1855,7 @@ longer refused: the pinned frontend gives it GCC's type (each value
 compared with GCC 11's and 14's, #1135's probe;
 tests/intake/driver-accept/stmt-expr-decl.c runs them). Nor is any of the
 shapes the scan admitted before, nor one ending in an attribute
-statement after such a declaration (`void` for both; not
-`driver.stmt-expr-attr`'s). -/
+statement after such a declaration (`void` for both). -/
 theorem gnu_fold_stmt_expr_decl : True := by
   run_tac expectEq (gnuFoldAll "typedef long L;\ntypedef int F(void);" ["sizeof (({ 1L; typedef int T; }))",
     "sizeof ({ 1L; typedef int T; })", "sizeof (({ 1L; struct S; }))", "sizeof (({ 1L; int g(void); }))",
@@ -1897,23 +1889,20 @@ theorem gnu_fold_stmt_expr_decl : True := by
     "sizeof (({ 1L; F *g; }))", "sizeof (({ 1L; L y; }))", "sizeof (({ 1L; _Atomic L y; }))",
     "sizeof (({ 1L; _Atomic(L) y; }))"] none) true
   run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; typedef int T; }))") (some none)
-  -- A declaration-only operand before an attribute witness: the scan
-  -- still reaches the second, under `driver.stmt-expr-attr`.
+  -- A declaration-only operand before a trailing attribute statement:
+  -- neither is refused since `driver.stmt-expr-attr`'s retirement.
   run_tac expectEq (gnuFoldAt "" ("sizeof (({ 1L; typedef int T; })) + " ++
-    "sizeof (({ 1L; __attribute__((fallthrough)); }))")) (some (some ("stmt-expr-attr", 2, 69)))
+    "sizeof (({ 1L; __attribute__((fallthrough)); }))")) (some none)
   trivial
 
-/-- Issue #997, `driver.stmt-expr-attr`: a statement expression that ends
-in a GNU attribute statement (past null statements, static assertions
-and further attribute statements), after an expression statement, in the
-operand of `sizeof`, an alignof, `typeof` or `_Generic` (GCC 14: `void`;
-the pinned frontend: the expression's type) is refused; with the
-attribute statement first, with no attribute statement, or with a
-declaration or a compound statement before the attribute statement (both
-`void`), it is not. Each value was compared with GCC 14's. An ignored attribute
-(`unused`, or an empty `__attribute__(())`), a `char` expression, a
-labelled attribute statement and one nested in an enclosing statement
-expression's discarded item are right but refused. -/
+/-- Issue #1135, `driver.stmt-expr-attr` (#997) retired: a statement
+expression that ends in a GNU attribute statement (past null statements,
+static assertions and further attribute statements), after an expression
+statement, in the operand of `sizeof`, an alignof, `typeof` or
+`_Generic`, which the frontend at `a467f1b8` typed as the expression, is
+no longer refused: the pinned frontend types it `void`, as GCC 14 does
+(#1135's probe; tests/intake/driver-accept/stmt-expr-attr.c runs the
+values). Nor is any of the shapes the scan admitted before. -/
 theorem gnu_fold_stmt_expr_attr : True := by
   run_tac expectEq (gnuFoldAll "" ["sizeof (({ 1L; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; __attribute__((__fallthrough__)); }))", "sizeof (({ 1L; __attribute__((assume(1))); }))",
@@ -1928,7 +1917,7 @@ theorem gnu_fold_stmt_expr_attr : True := by
     "sizeof (__extension__ ({ 1L; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; __attribute__(()); }))",
     "sizeof (({ 1L; __attribute__((fallthrough));\n#pragma GCC diagnostic push\n}))",
-    "sizeof (({ ({ 1L; __attribute__((fallthrough)); }); 2; }))"] (some "stmt-expr-attr")) true
+    "sizeof (({ ({ 1L; __attribute__((fallthrough)); }); 2; }))"] none) true
   -- The frontend rejects an attribute statement after `__extension__`.
   run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; __extension__ __attribute__((fallthrough)); }))") none
   -- A compound literal in an unbraced control body does not end the
@@ -1940,11 +1929,11 @@ theorem gnu_fold_stmt_expr_attr : True := by
     "sizeof (({ 1L; switch (p) (struct S){1}.x; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; if (p) ((struct S){1}).x; __attribute__((fallthrough)); }))"] none) true
   run_tac expectEq (gnuFoldAll "int p;" ["sizeof (({ 1L; if (p) L: { } 1L; __attribute__((fallthrough)); }))",
-    "sizeof (({ 1L; if (p) { } 1L; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
+    "sizeof (({ 1L; if (p) { } 1L; __attribute__((fallthrough)); }))"] none) true
   -- Through unary prefix operators; and a last item that may be a
   -- declaration through a typedef name (right, but refused).
   run_tac expectEq (gnuFoldAll "long x;\ntypedef long T;" [
-    "sizeof (({ 1L; T *p; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
+    "sizeof (({ 1L; T *p; __attribute__((fallthrough)); }))"] none) true
   -- A statement expression ending in an attribute statement has type
   -- `void` in the pinned frontend (lean-c-frontend#457), as in GCC, so its
   -- indirection is refused before the scan.
@@ -1957,7 +1946,7 @@ theorem gnu_fold_stmt_expr_attr : True := by
   -- `void` in the pinned frontend (lean-c-frontend#457), as in GCC, so the
   -- product is refused before the scan.
   run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "long x;\nint main(void) { return sizeof x * ({ 1L; __attribute__((fallthrough)); }); }\n") ["expr.type"]
-  run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; __attribute__((fallthrough)); }))") (some (some ("stmt-expr-attr", 2, 33)))
+  run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; __attribute__((fallthrough)); }))") (some none)
   trivial
 
 /-- Issue #62: in C23 a cast to `typeof(true)` (and `typeof_unqual`, and

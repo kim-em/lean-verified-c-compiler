@@ -194,12 +194,14 @@ C source, one trusts:
   frontend's fix is pinned. A fourth, new at `a467f1b8`,
   GNU `__alignof__` of a comma expression folded from its right operand
   only (`__alignof__(*(char *)(tick(), p))` is 8, GCC gives 1), is
-  refused on the source path (`driver.alignof-comma`). A fifth, at both
-  pins, issue #997: a statement expression that ends in a GNU attribute
-  statement after an expression statement has the expression's type,
-  where GCC gives `void` (`sizeof (({ 1L; __attribute__((fallthrough));
-  }))` is 8, GCC gives 1), refused on the source path
-  (`driver.stmt-expr-attr`, `Driver/GnuFold.lean`). And on
+  refused on the source path (`driver.alignof-comma`). A fifth, issue
+  #997, a statement expression that ends in a GNU attribute statement
+  after an expression statement, which `a467f1b8` typed as the
+  expression (`sizeof (({ 1L; __attribute__((fallthrough)); }))` was 8,
+  GCC 14 gives 1), is typed `void` as GCC 14 does at the current pin
+  `d4fe3bf7` (probed against gcc 14 and 11, #1135; for `assume(1)` gcc 11,
+  which ignores the attribute, gives 8), and its refusal
+  (`driver.stmt-expr-attr`) is lifted. And on
   `--compile-frozen` only, from a producer that runs the pinned frontend
   without its VLA refusal: a statement expression the frontend folds
   away drops a marked (`erasedVM`) `sizeof` or alignof in it, so the
@@ -268,8 +270,8 @@ C source, one trusts:
 (above). Its known miscompiles of defined programs at the pinned
 lean-c-frontend (docs/TOOLCHAIN.md), units whose elaborated program
 behaves differently from the source, are those GNU folds the driver
-refuses on the source path for agreement with GCC (#980 and #997,
-above); there are no others. The theorems would still hold of the
+refuses on the source path for agreement with GCC (#980, above); there
+are no others. The theorems would still hold of the
 elaborated program; what would fail is applying them to the source
 text. A new one is refused by the driver with a scan of the preprocessed
 unit's tokens until the fix that lifts it is pinned (ledger 173 F); such

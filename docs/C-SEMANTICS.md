@@ -6693,11 +6693,14 @@ the intake and the semantics. Strict C17 rejects it at file scope
   it is an attribute statement, not skipped, so a trailing one makes the
   statement expression `void` (`sizeof (({ 1L; typedef int T;
   __attribute__((assume(1))); }))` is 1), where GCC 11, which ignores
-  the attribute, gives 8 (#1135). The frontend
-  also takes a trailing GNU attribute statement for a null statement
-  (`sizeof (({ 1L; __attribute__((fallthrough)); }))` is 8; GCC, which
-  does not skip it, gives `void`, 1): refused by the driver on the
-  source path, #997 (`driver.stmt-expr-attr`).
+  the attribute, gives 8 (#1135). So does any trailing GNU attribute
+  statement after an expression statement, in GCC 14 and in the
+  frontend at `d4fe3bf7` (probed against gcc 14 and 11, #1135):
+  `sizeof (({ 1L; __attribute__((fallthrough)); }))` is 1; an attribute
+  GCC ignores (`__attribute__((unused));`) leaves a null statement (8
+  for both). `a467f1b8` took every attribute statement for a null
+  statement, a difference the driver refused until #1135
+  (`driver.stmt-expr-attr`, #997).
   GCC also takes the value of a last expression statement under a label
   (`({ goto L; L: 42; })` is 42), and so does the frontend since
   lean-c-frontend 9a423d8
@@ -16301,10 +16304,12 @@ refusal.
   only, `__alignof__(*(char *)(tick(), p))` is 8, GCC 1), is refused on
   the source path by the driver (`driver.alignof-comma`,
   docs/COMPLETENESS.md, *Refusals kept for agreement with GCC*). A
-  fifth, issue #997: a statement expression ending in a GNU attribute
-  statement after an expression statement has the expression's type
-  (`sizeof (({ 1L; __attribute__((fallthrough)); }))` is 8, GCC 1),
-  refused on the source path (`driver.stmt-expr-attr`). A sixth, older
+  fifth, issue #997, a statement expression ending in a GNU attribute
+  statement after an expression statement, which `a467f1b8` typed as the
+  expression (`sizeof (({ 1L; __attribute__((fallthrough)); }))` was 8,
+  GCC 14 1), is typed `void` as GCC 14 does at the current pin
+  `d4fe3bf7` (probed against gcc 14 and 11, #1135), and its refusal
+  (`driver.stmt-expr-attr`) is lifted (#1135). A sixth, older
   than the pin `a467f1b8` (lean-c-frontend#462, issue #899): GNU
   `__alignof__` of an indirection through a pointer cast of a cast
   pointer offset (`__alignof__(*(char *)(long *)((char *)p + 8))` with

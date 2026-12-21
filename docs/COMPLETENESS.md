@@ -670,12 +670,10 @@ scopes (`*(F *)g` with a function typedef `F`, `*(long *)(p = q)`; the
 module docstring lists them). TODO: lifted with the pin of each fix. A
 third, a statement expression whose last block item is a declaration
 GCC skips after an expression statement (`driver.stmt-expr-decl`), is
-admitted since the pin folds it as GCC does (#1135). Also refused so,
-from issue #997: a statement expression that ends in a GNU attribute
-statement after an expression statement, in the operand of `sizeof`, an
-alignof, `typeof` or `_Generic` (`sizeof (({ 1L;
-__attribute__((fallthrough)); }))` is 8 in the pinned frontend, GCC 1;
-`driver.stmt-expr-attr`).
+admitted since the pin folds it as GCC does (#1135), and so is issue
+#997's statement expression that ends in a GNU attribute statement
+after an expression statement (`driver.stmt-expr-attr`; `sizeof (({ 1L;
+__attribute__((fallthrough)); }))` is 1, as in GCC 14).
 
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
