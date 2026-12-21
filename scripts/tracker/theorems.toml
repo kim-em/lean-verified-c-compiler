@@ -132,3 +132,11 @@ file = "TrackerTheorems/Gcdkr/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "lcm(1..40) is 5342931457063200"
 proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "heapsort"
+namespace = "TrackerTheorems.Heapsort"
+ast = "TrackerTheorems/Heapsort/Program.lean"
+file = "TrackerTheorems/Heapsort/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "Heap sort keeps every record: the serials sum to 12497500"

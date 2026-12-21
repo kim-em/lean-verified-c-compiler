@@ -269,3 +269,5 @@ import TrackerTheorems.Gcdkr.Main
 import TrackerTheorems.Gcdkr.Whole
 import TrackerTheorems.Gcdkr.Theorem
 import TrackerTheorems.Gcdkr.Machine
+import TrackerTheorems.Heapsort.Program
+import TrackerTheorems.Heapsort.Spec
