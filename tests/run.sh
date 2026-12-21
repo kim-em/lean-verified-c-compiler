@@ -4447,15 +4447,17 @@ else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-
 if [ "$r" -eq 0 ]; then pass "logic-imports: VerifiedCCLogic imports only the specification, nothing trusted imports it, and the checks fail on planted imports"
 else fail "logic-imports: exit $r: $(grep -m3 -E 'FAIL|logic-imports:' "$out/logic-imports.log")"; fi
 # --- statement-deps.sh keeps its self-test's probe module in its own
-#     scratch directory (#1186). A copy of the script and its theorem lists
-#     (the checkout, $sd/co) runs from that copy, in a scratch tree (absolute,
+#     scratch directory (#1186). A copy of the script, its lister, its
+#     theorem lists and its golden files (the checkout, $sd/co) runs from
+#     that copy, in a scratch tree (absolute,
 #     under $TMPDIR, or /var/tmp when it is unset or empty), under a
 #     deadline, with the main build stubbed: a fake `lake` logs each
 #     command's arguments, `build` succeeds, and `env` puts /fake-lake ahead
 #     of LEAN_PATH and runs its command; a fake `mktemp` logs the directory
 #     the real one made. A fake `lean` records each command's LEAN_PATH, the
-#     resolved first LEAN_PATH entry, a listing's resolved output directory,
-#     a probe listing's resolved .olean, and its arguments (NUL-separated). For a
+#     resolved first LEAN_PATH entry, a listing's resolved output directory
+#     and output files, a probe listing's resolved .olean and any other probe
+#     file beside it, and its arguments (NUL-separated). For a
 #     compile it requires the source, notes an `-o` file already there, and
 #     creates it, except that the second compile fails and creates nothing;
 #     for a probe listing it notes a missing .olean in the first LEAN_PATH
@@ -4471,13 +4473,15 @@ else fail "logic-imports: exit $r: $(grep -m3 -E 'FAIL|logic-imports:' "$out/log
 #     DIR/StatementDepsProbe.lean` and is followed by exactly one listing,
 #     except the failed one, which is followed by none (in the normal run;
 #     the TERM run stops at its first probe command); a listing's output
-#     (also resolved) and elision paths are under the run's directory, the
-#     .olean it finds resolves into the probe directory, and it
+#     directory and files (also resolved) and elision paths are under the
+#     run's directory, the probe files it finds resolve into the probe
+#     directory, and it
 #     names at least one declaration; the last listing is the self-test's
 #     last case (P, which names probeNone). Every entry of the copied
-#     checkout keeps its inode, size and mtime, and planted files at the old
-#     probe path and at the build outputs of either module stem, in
-#     .lake/build and at the checkout root, keep their inode and bytes. The TMPDIR given (relative in the normal case)
+#     checkout keeps its inode, size and mtime, and files planted at the old
+#     probe path and at the build outputs of either module stem listed in
+#     `planted`, in .lake/build and at the checkout root, keep their inode
+#     and bytes. The TMPDIR given (relative in the normal case)
 #     keeps its inode and its sentinel's contents, and is otherwise empty,
 #     after a normal end and after a TERM (exit 143). A TMPDIR with a ':',
 #     which LEAN_PATH would split, is refused before any Lake or Lean
@@ -4495,8 +4499,8 @@ sd_tree() { (cd "$sd/co" && find . -printf '%p %y %i %s %T@\n' | LC_ALL=C sort);
 sd_tmpclean() { local i l; [ -d "$1" ] && [ ! -L "$1" ] && i=$(stat -c %i -- "$1") && [ "$i" = "$2" ] \
   && cmp -s "$1/.keep" "$sd/ref/keep" && l=$(find "$1" -mindepth 1 -maxdepth 1 ! -name .keep -printf x) && [ -z "$l" ]; }
 # sd_calls TMPDIR [partial]: check the logs (above); print "COMPILES
-# LISTINGS". With `partial` (the TERM case) the records may stop anywhere,
-# even after an unlisted compile.
+# LISTINGS". With `partial` (the TERM case) the end-of-run checks are
+# skipped: the last compile may be unlisted, and case P need not be reached.
 sd_calls() {
   python3 -I -c '
 import os, sys
@@ -4522,7 +4526,10 @@ def under(p):
     return os.path.isabs(p) and q != S and os.path.commonpath([q, S]) == S
 comp = lst = 0; prev = None; mains = []; last = []
 cdir = os.path.join(log, "calls")
-for f in sorted(os.listdir(cdir)):
+def side(f, ext):
+    p = os.path.join(cdir, f + ext)
+    return [x.decode("utf-8", "surrogateescape") for x in open(p, "rb").read().split(b"\0")[:-1]] if os.path.exists(p) else []
+for f in sorted(x for x in os.listdir(cdir) if "." not in x):
     r = [x.decode("utf-8", "surrogateescape") for x in open(os.path.join(cdir, f), "rb").read().split(b"\0")[:-1]]
     lp, real, out, ol, a = r[0], r[1], r[2], r[3], r[4:]
     run = a[:2] == ["--run", "scripts/StatementDeps.lean"]
@@ -4531,6 +4538,7 @@ for f in sorted(os.listdir(cdir)):
         if not mains:
             if n(a[2]) != S + "/now" or out != S + "/now": err.append("the main listing wrote to %r (resolved %r)" % (a[2], out))
             if not a[3] or any(m not in mods for m in a[3].split(",")): err.append("the main listing loaded %r" % a[3])
+            if any(not x.startswith(S + "/now/") for x in side(f, ".names")): err.append("the main listing wrote a file outside its directory")
         mains.append(f); continue
     if a[:1] == ["-R"]: kind = "compile"
     elif run and len(a) >= 4 and a[3] == "StatementDepsProbe": kind = "list"
@@ -4547,6 +4555,8 @@ for f in sorted(os.listdir(cdir)):
         if prev != "compile": err.append("a listing did not follow a compile it could use")
         if a[2].startswith("-") or not under(a[2]) or not under(out): err.append("a listing wrote to %r (resolved %r)" % (a[2], out))
         if ol != D + "/StatementDepsProbe.olean": err.append("a listing loaded %r" % ol)
+        if any(not x.startswith(S + "/") for x in side(f, ".names")): err.append("a listing wrote a file outside the run directory")
+        if any(not x.startswith(D + "/") for x in side(f, ".aux")): err.append("a listing found a probe file outside the probe directory")
         names = []
         for x in a[4:]:
             if x.startswith("--elide="):
@@ -4583,7 +4593,18 @@ real=$(realpath -e -- "${LEAN_PATH%%:*}" 2>/dev/null) || real=
 out=; ol=
 if [ "${1-}" = --run ] && [ -n "${3-}" ]; then out=$(realpath -m -- "$3" 2>/dev/null) || out=; fi
 if [ "${4-}" = StatementDepsProbe ]; then ol=$(realpath -e -- "${LEAN_PATH%%:*}/StatementDepsProbe.olean" 2>/dev/null) || ol=; fi
-printf '%s\0' "$LEAN_PATH" "$real" "$out" "$ol" "$@" > "$L/calls/$(printf %04d "$c")" || exit 99
+f="$L/calls/$(printf %04d "$c")"
+printf '%s\0' "$LEAN_PATH" "$real" "$out" "$ol" "$@" > "$f" || exit 99
+if [ "${1-}" = --run ] && [ $# -ge 4 ]; then
+  for x in "${@:5}"; do case $x in -*) ;; *) printf '%s\0' "$(realpath -m -- "$3/$x.txt")" >> "$f.names" || exit 99 ;; esac; done
+fi
+if [ "${4-}" = StatementDepsProbe ]; then
+  for x in ilean ir ir.sig olean.private olean.server; do
+    if [ -e "${LEAN_PATH%%:*}/StatementDepsProbe.$x" ] || [ -L "${LEAN_PATH%%:*}/StatementDepsProbe.$x" ]; then
+      printf '%s\0' "$(realpath -m -- "${LEAN_PATH%%:*}/StatementDepsProbe.$x")" >> "$f.aux" || exit 99
+    fi
+  done
+fi
 if [ "${1-}" = -R ] && [ "${3-}" = -o ]; then
   k=$(( $(cat "$L/ccount") + 1 )) && echo "$k" > "$L/ccount" || exit 99
   [ -f "${5-}" ] || exit 1
@@ -4605,15 +4626,16 @@ if IFS= read -r -d '' sdp < <(realpath -ez -- "${TMPDIR:-/var/tmp}") && [ -d "$s
   # Planted: the old probe path, its build outputs, and the top-level module's.
   planted=(VerifiedCC/StatementDepsProbe.lean StatementDepsProbe.lean)
   for st in VerifiedCC/StatementDepsProbe StatementDepsProbe; do
-    for ext in olean ilean trace olean.server olean.private ir ir.sig setup.json hash; do
+    for ext in olean ilean trace hash olean.hash ilean.hash olean.server olean.private ir ir.sig; do
       planted+=(".lake/build/lib/lean/$st.$ext" "$st.$ext")
     done
-    planted+=(".lake/build/ir/$st.c" ".lake/build/ir/$st.c.hash")
+    for ext in c c.hash setup.json ir.trace; do planted+=(".lake/build/ir/$st.$ext" "$st.$ext"); done
   done
   mkdir -p "$co/scripts" "$co/VerifiedCC" "$co/.lake/build/lib/lean/VerifiedCC" "$co/.lake/build/ir/VerifiedCC" \
       "$sd/bin" "$sd/ref" "$sd/tmp" "$sd/tmp:x" \
-    && cp "$root"/scripts/statement-deps.sh "$root"/scripts/main-theorems.sh \
+    && cp "$root"/scripts/statement-deps.sh "$root"/scripts/main-theorems.sh "$root"/scripts/StatementDeps.lean \
       "$root"/scripts/main-theorems.txt "$root"/scripts/main-statements.txt "$co/scripts/" \
+    && mkdir -p "$co/tests" && cp -R "$root"/tests/statement-deps "$co/tests/" \
     && sd_fakes && chmod +x "$sd/bin/lake" "$sd/bin/mktemp" "$sd/bin/lean" \
     && printf 'keep\n' > "$sd/ref/keep" && cp "$sd/ref/keep" "$sd/tmp/.keep" && cp "$sd/ref/keep" "$sd/tmp:x/.keep" \
     || { sd_ok=2; fail "#1186: setup of the statement-deps probe tests"; }

@@ -37,7 +37,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 # import beyond Lean's implicit Init, so it is compiled with `lean -o`, not
 # by Lake, and found through LEAN_PATH, with its directory ahead of Lake's.
 pdir=$scratch/probe
-case $pdir in *:*) echo "statement-deps: the scratch directory $scratch has a ':', which LEAN_PATH cannot carry; set TMPDIR to a path without one" >&2; exit 2 ;; esac
+case $pdir in *:*) echo "statement-deps: the scratch directory $scratch has a ':', which LEAN_PATH cannot carry; set TMPDIR to an absolute path without one" >&2; exit 2 ;; esac
 mkdir -- "$pdir" || { echo "statement-deps: cannot create $pdir" >&2; exit 2; }
 probe=$pdir/StatementDepsProbe.lean
 # probe_lean ARG...: lean, in Lake's environment, with $pdir first on LEAN_PATH.
