@@ -959,7 +959,9 @@ size. A retained declaration (`C.Linked.retained`) is a common that a
 rewrite of the source made a declaration, of one of two origins: the
 statements' `srcAt` makes it a declaration of an object foreign code
 provides (`C.Linked.overrideCommons`), and its object, which no unit
-then defines, is in `objs` (the intake sizes a common); `srcJ` makes it a declaration of an object
+then defines, is in `objs` when `C.objSize` gives the declaration's
+type a size and has its alignment in `objAligns` when it gives none
+(`Open.objsOf`, `Open.objAlignsOf`); `srcJ` makes it a declaration of an object
 another unit defines strongly (`C.Linked.dropShadowedCommons`), and its
 object, which that unit defines, is in neither list; `vols`: the objects with a volatile part (*Volatile accesses*
 below). The open process `image L st F` records our code (`ourText`:
@@ -1523,8 +1525,9 @@ at their labels (the symbol for external linkage, `localLabel` of the
 unit's tag otherwise), with their sizes (`C.objSize`: a definition and
 a used declaration have one, `C.Linked.WF`; the semantics has no object
 of incomplete array type, #1107; a retained declaration keeps the type
-of the common it was rewritten from, which the intake sizes, and in a
-raw `C.Linked` a selected declaration of no size has no entry). The selection
+of the common it was rewritten from, and, like every selected
+declaration, has an entry only when `C.objSize` gives that type a size,
+`Open.volsOf`). The selection
 does not look at storage duration; these are objects of static storage
 duration because the slice refuses `_Thread_local`. The boundary
 relation's volatile ranges (`Ctx.volRanges`, `volRangesOf` of the

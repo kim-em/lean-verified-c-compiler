@@ -11145,8 +11145,11 @@ too (`ArgsOK`).
 **Tentative definitions.** The frontend merges the tentative definitions
 of one unit into one definition (6.9.2p2). Two units that each have a
 non-common definition of the same symbol do not link (6.9p5: undefined
-in ISO C; GCC's default `-fno-common` rejects it too), so they have no
-semantics (`Linked.WF.oneDef`). Common definitions of a symbol count as
+in ISO C), so they have no semantics (`Linked.WF.oneDef`). Under
+`-fno-common`, GCC's default since GCC 10 and so of the pinned GCC 11
+(docs/TOOLCHAIN.md), GCC makes two units' tentative `int n;` ordinary
+definitions in their objects (6.9.2p2), and GNU ld refuses the
+duplicate definition when it links them. Common definitions of a symbol count as
 one definition there (`objDefs`): two units with compatible common
 `int n;` satisfy the raw `Linked.WF` and describe one object. This is
 the GNU common extension (C17 J.5.11), not ISO C, for which 6.9p5 and

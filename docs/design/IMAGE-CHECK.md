@@ -191,8 +191,10 @@ full lift, of which `toImage` needs only the snapshot part.
   units foreign` (VerifiedCCSpec/Correctness.lean; docs/design/COMMONS.md,
   section 3; with no common of ours it is `srcOf`). The delivered
   handoff is the opaque path: `Main.Handoff.linkedFrom_of_check` takes a
-  passing `checkFile` to a `Link.linkWith []` witness `L'`, with no
-  common bases (`ImageOpaque.checkFile_nil_linkWith`, PR 2, #1068). The
+  passing `checkFile` to a `Link.linkWith []` witness `L'` at the default
+  `.exe` profile, for a checked shared object too (so it does not
+  discharge a premise at the `.lib` profile; `docs/TRUST.md`, *Shared
+  objects*), with no common bases (`ImageOpaque.checkFile_nil_linkWith`, PR 2, #1068). The
   bridge from a commons-aware verdict (`checkFileCommons`, its replay)
   to `LinkedFrom` with common bases is follow-up work (COMMONS.md,
   section 8);
@@ -211,10 +213,15 @@ full lift, of which `toImage` needs only the snapshot part.
   The driver's entry points check the raw source (`srcOf`) at link time
   by a decision procedure proved sound (`Driver.CLinkCheck.wfCheck`,
   `wfCheck_sound`; `docs/TRUST.md`), and `linkedFrom_of_check` does not
-  return a source `WF`. For units the compiler accepts today the premise
-  follows by a proof transport: `LinkedFrom compileObj` gives
-  `srcAt T units foreign = srcOf T units` (`Main.srcAt_of_linkedFrom`),
-  so the raw verdict is the resolved one. A resolved-source verdict for
+  return a source `WF`. The driver checks the `C.Linked` of the raw
+  units with `C.Profile.base` for every unit (`CLinkCheck.problem_eq_none`),
+  while `srcOf` gives each unit its recorded profile. For units the
+  compiler accepts today the premise follows by two transports: the
+  first, from the checked link to `srcOf T units`, holds because
+  `C.Linked.WF` reads no unit's profile (only the step relation does,
+  for a contract's standard); the second, `LinkedFrom compileObj` gives
+  `srcAt T units foreign = srcOf T units` (`Main.srcAt_of_linkedFrom`).
+  So the raw verdict is the resolved one. A resolved-source verdict for
   the commons path is pending with the bridge above;
 - `Open.LinkLoaded`, the loader assumption, which stays trusted.
 
@@ -744,8 +751,9 @@ replayed objects, and to the bases and foreign components of the model
 it built. The consumer's `LinkedFrom` is for a link determined by that
 model, not for one the consumer chooses: on the opaque path the checker's
 model `L` is a `Link.link` result, and the `LinkedFrom` witness is `L'`,
-the `Link.linkWith []` link of the same components, with `L`'s pieces,
-boundary, symbols, volatile table and image facts transported to it
+the `Link.linkWith []` link of the same components at the default
+`.exe` profile (as `L` is, for a checked shared object too), with `L`'s
+pieces, boundary, symbols, volatile table and image facts transported to it
 (`ImageOpaque.checkFile_nil_linkWith`, `Main.Handoff.linkedFrom_of_check`). `docs/TRUST.md`'s loader assumption still applies
 (*The loader assumption*: the image the check reads is the one the OS
 loads). The certificate reader and the AST codec are trusted too. The
