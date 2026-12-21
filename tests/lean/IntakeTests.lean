@@ -4595,6 +4595,14 @@ private def puns : String := "struct S { char c; int i; }; struct S s; "
 -- `Slice.memberPun`, so these use a call's result, which it does not.)
 #guard ids? (puns ++ "struct S *h(void); struct T { char d; int j; }; int f(void) { return ((struct T *)h())->d; }") ==
   some ["slice.pun"]
+-- The original forms: `((struct T *)&s)->d` is in (the read steps and keeps
+-- its flag, `SemTestsMemberRepr.pun1034_load_steps`, `pun1034_repr`); the
+-- two volatile ones are refused by the type checks alone.
+#guard ids? (puns ++ "struct T { char d; int j; }; int f(void) { return ((struct T *)&s)->d; }") == some []
+#guard (ids? (puns ++ "struct T { char d; int j; }; struct T t; int f(void) { return ((volatile struct S *)&t)->c; }")).map
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
+#guard (ids? (puns ++ "int f(void) { return ((const volatile struct S *)(char *)&s)->c; }")).map
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
 #guard (ids? "int f(void) { double x = 1; return *(const volatile double *)&x > 0.0; }").map
     (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
 #guard (ids? "int f(void) { double x = 1; return ((const volatile double *)&x)[0] > 0.0; }").map
