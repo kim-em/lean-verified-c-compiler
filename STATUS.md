@@ -119,8 +119,9 @@ after #1030.
 - #1196 (`6be74db26`, draft): tracker theorems PR 2b, generated rows;
   stacked on #1165.
 - #1187 and #1186: follow-ups from the tracker theorems (the unused
-  `Reads` premise; `statement-deps.sh`'s probe file). Starting; no PR on
-  origin.
+  `Reads` premise; `statement-deps.sh`'s probe file). PRs #1211 and #1210
+  opened just after the snapshot, off `748882979`; gates and Codex round 1
+  running.
 - #238 contract libraries: PR 3a has no PR on origin.
 
 **Benchmarks and infrastructure.**
