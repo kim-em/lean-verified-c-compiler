@@ -977,7 +977,7 @@ theorem ev_call_pushFault {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hGB : 
   have hnone : byte t.data.dmem (sp - 8) = none := hshape.1 _ (by omega) (by omega)
   refine ev_jumpAt (k := 0) (F := fun f => f = .noWrite (accSpan (t.data.regs.get64 .rsp - 8) 8)) hP.good hk hc hi hpc
     ?_ (hw _ (by rw [hA]; exact mapM_none_of (k := 0) (by omega) (by simpa using hnone)) hshape.2.2 rfl)
-    (fun h => ECtx.quiet hP.quietVol h) (fun _ h => h.elim)
+    (fun h => ECtx.quietNil hP.quietVol h) (fun _ h => h.elim)
   rintro f rfl
   have hl : (accSpan (t.data.regs.get64 .rsp - 8) 8).lower.val = sp - 8 := by rw [accSpan_lower, hA]
   have hu : (accSpan (t.data.regs.get64 .rsp - 8) 8).upper.val = sp := by
@@ -1203,7 +1203,7 @@ theorem simAt_seqCall {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List 
     rcases hk0 with ⟨i', hi', hk⟩ | hz
     · rw [hi1] at hi'; cases hi'; exact hk
     · have := hP.good.instrSized _ (List.mem_of_getElem? hc) i1 hi1; omega
-  exact .inr ⟨_, ev_of_oreach' (k := 2) (fun h => ECtx.quiet hP.quietVol h) (fun t ht => hfin t hk hc ht.1 ht.2)
+  exact .inr ⟨_, ev_of_oreach' (k := 2) (fun h => ECtx.quietNil hP.quietVol h) (fun t ht => hfin t hk hc ht.1 ht.2)
     (oreach_of_seqWp hP.good _ j s hpl.append.1 hrun.append.1 hpc hw)⟩
 
 theorem rsp_sub8_toNat {r : BitVec 64} {sp : Nat} (h : r.toNat = sp) (h8 : 8 ≤ sp) : (r - 8).toNat = sp - 8 := by
@@ -1482,7 +1482,7 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     dsimp only at e
     rw [← e, hRAd] at hw0
     refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk0 hc0 rfl hpc (fun _ h => h.elim) hw0
-      (fun h => ECtx.quiet hP.quietVol h) ?_
+      (fun h => ECtx.quietNil hP.quietVol h) ?_
     rintro t' rfl
     have hrsp' : ((pushed t.data RA).regs.get64 .rsp).toNat = a.sp - 8 := pushed_rsp _ _ hsp8
     obtain ⟨hlenI, hlenS, hwd⟩ := callIn_args hP hcall
@@ -1508,7 +1508,7 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     · exact pend_match hP.valid hC.stackLo hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA (hco hint hfd)
   · -- internal
     refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk hc rfl hpc (fun _ h => h.elim)
-      (hw (fun t' => t' = ⟨pushed t.data RA, @Kraken.label! E.I.base.exe.labels L⟩) rfl) (fun h => ECtx.quiet hP.quietVol h) ?_
+      (hw (fun t' => t' = ⟨pushed t.data RA, @Kraken.label! E.I.base.exe.labels L⟩) rfl) (fun h => ECtx.quietNil hP.quietVol h) ?_
     rintro t' rfl
     have hargs := hfit u fn hfd
     obtain ⟨un, hu, hfn, hlab⟩ := hC.direct _ _ _ _ hfd
@@ -1918,7 +1918,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
       JumpWp E.I.base (fun _ => False) (E.I.base.exe.addrOf jc) ⟨callReg .r10, dirSize (callReg .r10)⟩ J t.data := by
     intro J hJ; rw [← hRAd, ← hr10] at hJ; exact jumpWp_callReg hex hold hW hJ
   refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk hc rfl hpc (fun _ h => h.elim)
-    (hw (fun t' => t' = ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩) rfl) (fun h => ECtx.quiet hP.quietVol h) ?_
+    (hw (fun t' => t' = ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩) rfl) (fun h => ECtx.quietNil hP.quietVol h) ?_
   rintro t' rfl
   rcases hsrc with ⟨sym, u, fn, hsym, hfd, hargs⟩ | ⟨sym, hsym, hfd, hun, hdf⟩
   · -- internal
