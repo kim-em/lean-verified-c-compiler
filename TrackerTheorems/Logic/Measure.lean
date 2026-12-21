@@ -23,7 +23,7 @@ open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
 
 /-- The work left in a source expression. -/
 def esz : Ast.Expr → Nat
-  | .mk (.conv _ e _ _) _ _ _ => esz e + 2
+  | .mk (.conv _ e _ _ _) _ _ _ => esz e + 2
   | .mk (.arith _ _ a b _) _ _ _ => esz a + esz b + 2
   | .mk (.cmp _ _ a b _) _ _ _ => esz a + esz b + 2
   | .mk (.ptrAdd a i _ _) _ _ _ => esz a + esz i + 2
@@ -61,14 +61,14 @@ theorem esz_eq_ew_all (X : Ctx) (m : Mem) :
   all_goals rename_i hv
   all_goals first
     | (obtain ⟨v, hv⟩ := isSome_iff.mp hv
-       rcases pureVal_cases hv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
+       rcases pureVal_cases hv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, _, h, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, hta, htb, hk, hx, hy, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, _, h, hk, hta, htb, hx, hy, -⟩ |
-         ⟨_, _, _, _, _, _, _, _, _, h, hk, hte, htk, hx, -⟩ |
-         ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ |
+         ⟨_, _, _, _, _, _, _, _, _, _, h, hk, hte, htk, hx, -⟩ |
+         ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, h, hta, hk, hx, -⟩ | ⟨_, _, _, _, _, h, hta, hx, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, h, htk, hp, hq, -⟩ |
-         ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ | ⟨_, _, _, _, _, _, h, -⟩ <;> cases h <;>
+         ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ | ⟨_, _, _, _, _, _, h, -⟩ <;> cases h <;>
          first | (exfalso; solve_by_elim) | simp_all [esz, ew, intConvKind])
     | (obtain ⟨q, hq⟩ := isSome_iff'.mp hv
        rcases locVal_cases hq with ⟨_, _, _, _, h, -⟩ | ⟨_, _, _, _, h, hp⟩ | ⟨_, _, _, _, _, h⟩ <;> cases h <;>
@@ -79,9 +79,9 @@ theorem esz_eq_ew_all (X : Ctx) (m : Mem) :
            | (simp only [hp, Option.isSome_some, forall_const] at *; simp_all [esz, ew]; done)
            | (simp_all [esz, ew]; done))
     | (obtain ⟨q, hq⟩ := isSome_iff'.mp hv
-       rcases ptrVal_cases hq with ⟨a, cst, fe, ty, cat, loc, h, hd⟩ | ⟨a, i, sz, sub, ty, cat, loc, q, n, h, hq, hn, -⟩ |
-         ⟨_, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, h, hpt, hvf, hl, -⟩ |
-         ⟨_, _, _, _, _, _, _, h, hq, -⟩ | ⟨_, _, _, _, h, hl⟩ | ⟨_, _, _, _, _, _, h, hq, -⟩ <;>
+       rcases ptrVal_cases hq with ⟨a, cst, fe, _, ty, cat, loc, h, hd⟩ | ⟨a, i, sz, sub, ty, cat, loc, q, n, h, hq, hn, -⟩ |
+         ⟨_, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hpt, hvf, hl, -⟩ |
+         ⟨_, _, _, _, _, _, _, _, h, hq, -⟩ | ⟨_, _, _, _, h, hl⟩ | ⟨_, _, _, _, _, _, _, h, hq, -⟩ <;>
          cases h <;>
          first
            | (obtain ⟨r, t, l, b, blk, rfl, -⟩ := decayPtr_some ‹decayPtr _ _ _ = _›; simp [esz, ew])

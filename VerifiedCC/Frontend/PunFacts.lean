@@ -95,10 +95,10 @@ and offsets, so admitting it adds no access classified otherwise. -/
 theorem punBase_repr (q : Expr) (h : punBase q = true) :
     C.elemRepr q = true ∧ C.elemReprBase q = true ∧ C.arrRepr q = true ∧ C.arrReprBase q = true := by
   induction q using punBase.induct with
-  | case1 x _ _ _ _ _ ih =>
+  | case1 x _ _ _ _ _ _ ih =>
     obtain ⟨_, h2, _, h4⟩ := ih (by simpa [punBase] using h)
     simp [C.elemRepr, C.elemReprBase, C.arrRepr, C.arrReprBase, h2, h4]
-  | case2 x _ _ _ _ _ ih =>
+  | case2 x _ _ _ _ _ _ ih =>
     obtain ⟨h1, h2, h3, h4⟩ := ih (by simpa [punBase] using h)
     simp [C.elemRepr, C.elemReprBase, C.arrRepr, C.arrReprBase, h1, h2, h3, h4]
   | case3 => simp [C.elemRepr, C.elemReprBase, C.arrRepr, C.arrReprBase]
@@ -119,10 +119,10 @@ theorem punBase_repr (q : Expr) (h : punBase q = true) :
       all_goals assumption
     rcases q with ⟨node, ty, cat, loc⟩
     cases node
-    case conv k e fc fa =>
+    case conv k e fc fa rp =>
       cases k
-      case pointerToPointer => exact (n1 _ _ _ _ _ _ rfl).elim
-      case cast => exact (n2 _ _ _ _ _ _ rfl).elim
+      case pointerToPointer => exact (n1 _ _ _ _ _ _ _ rfl).elim
+      case cast => exact (n2 _ _ _ _ _ _ _ rfl).elim
       all_goals first
         | (simp [C.elemRepr, C.elemReprBase, C.arrRepr, C.arrReprBase]; done)
         | simp [directBase] at hd

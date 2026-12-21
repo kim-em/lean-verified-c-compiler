@@ -6,6 +6,7 @@ import VerifiedCCLogic
 import TrackerTheorems.Logic.CompoundCallN
 import TrackerTheorems.Logic.CallOp
 import TrackerTheorems.Logic.CallValR
+import TrackerTheorems.Logic.KeepsPFrame
 import TrackerTheorems.Logic.AsgCond
 import LeanCFrontend.Frontend
 
@@ -24,7 +25,7 @@ def twiceSrc : String :=
 def tInt : QualType := .mk (.int .int) {} none
 def pos (c : Nat) : SrcPos := { file := "twice.c", line := 1, col := c, offset := c - 1 }
 def var (x : String) (c : Nat) : Expr := .mk (.var (.local x)) tInt .lvalue (pos c)
-def rd (x : String) (c : Nat) : Expr := .mk (.conv .lvalue (var x c) false false) tInt .rvalue (pos c)
+def rd (x : String) (c : Nat) : Expr := .mk (.conv .lvalue (var x c) false false []) tInt .rvalue (pos c)
 def lit (v : Int) (c : Nat) : Expr := .mk (.intConst v) tInt .rvalue (pos c)
 
 def cond : Expr := .mk (.cmp .gt (.signed 32) (rd "n" 44) (lit 0 48) false) tInt .rvalue (pos 46)
@@ -353,10 +354,10 @@ def tUL : QualType := .mk (.int .ulong) {} none
 def digitE : Expr :=
   .mk (.conv .cast
     (.mk (.arith .rem (.unsigned 64)
-      (.mk (.conv .cast (.mk (.conv .lvalue (.mk (.var (.local "n")) tInt .lvalue (posD 44)) false false) tInt .rvalue
-        (posD 44)) true false) tUL .rvalue (posD 44))
-      (.mk (.conv .usualArith (.mk (.intConst 10) tInt .rvalue (posD 48)) false false) tUL .rvalue (posD 48)) false)
-      tUL .rvalue (posD 46)) true false) tInt .rvalue (posD 46)
+      (.mk (.conv .cast (.mk (.conv .lvalue (.mk (.var (.local "n")) tInt .lvalue (posD 44)) false false []) tInt .rvalue
+        (posD 44)) true false []) tUL .rvalue (posD 44))
+      (.mk (.conv .usualArith (.mk (.intConst 10) tInt .rvalue (posD 48)) false false []) tUL .rvalue (posD 48)) false)
+      tUL .rvalue (posD 46)) true false []) tInt .rvalue (posD 46)
 
 def digitBody? : Option Stmt :=
   match parse' "d.c" "int d(int n) { return (int)((unsigned long)n % 10); }" with
@@ -407,10 +408,10 @@ def a2E : Expr :=
   .mk (.conv .lvalue
     (.mk (.deref
       (.mk (.ptrAdd
-        (.mk (.conv .arrayDecay aV false false) tPInt .rvalue
+        (.mk (.conv .arrayDecay aV false false []) tPInt .rvalue
           (posA 44))
         (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) true) tInt .lvalue (posA 45))
-    false false) tInt .rvalue (posA 45)
+    false false []) tInt .rvalue (posA 45)
 
 def a2Body? : Option Stmt :=
   match parse' "a.c" "int a[3] = {1, 2, 3}; int f(void) { return a[2]; }" with
@@ -434,15 +435,15 @@ theorem a2_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_l
       runtimeArray, lenRuntime, arrayExtent, rowSize, objSize, scalarSize, rowAlign, hT]
     exact ⟨rfl, rfl⟩
   simp only [aV] at hx
-  have hd : ptrVal ⟨L, a⟩ m (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44)) = some (.blk b 0) := by
+  have hd : ptrVal ⟨L, a⟩ m (.mk (.conv .arrayDecay aV false false []) tPInt .rvalue (posA 44)) = some (.blk b 0) := by
     simp [ptrVal, decayPtr, aV, refBlock, hres, hx, hb, hok]
     rfl
-  have hp : ptrVal ⟨L, a⟩ m (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44))
+  have hp : ptrVal ⟨L, a⟩ m (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false []) tPInt .rvalue (posA 44))
       (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) = some (.blk b 8) := by
     have := hok.2.2.1
     simp [ptrVal.eq_5, hd, pureVal, addPtr, hb, hok.1, hok.2.1]
     omega
-  have hv : volFree ⟨L, a⟩ (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44))
+  have hv : volFree ⟨L, a⟩ (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false []) tPInt .rvalue (posA 44))
       (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) true) tInt .lvalue (posA 45)) = true := by
     simp [volFree, namedObj, ptrObj, constOff, aV, hu, hg, hgt, pendAcc, constVal, subscriptObj, natIdx, tArr3,
       QualType.quals]
@@ -486,7 +487,7 @@ overflows (`n` is `INT_MIN`). -/
 def posU (c : Nat) : SrcPos := { file := "u.c", line := 1, col := c, offset := c - 1 }
 def tUInt : QualType := .mk (.int .uint) {} none
 def rdU (x : String) (t : QualType) (c : Nat) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue (posU c)) false false) t .rvalue (posU c)
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue (posU c)) false false []) t .rvalue (posU c)
 def negE : Expr := .mk (.unary .neg (.signed 32) (rdU "n" tInt 24)) tInt .rvalue (posU 23)
 def notE : Expr := .mk (.logNot (rdU "n" tInt 24)) tInt .rvalue (posU 23)
 def complE : Expr := .mk (.unary .bitNot (.unsigned 32) (rdU "n" tUInt 34)) tUInt .rvalue (posU 33)
@@ -568,8 +569,8 @@ the pointer variable `p` (`readPtr`: its cell's whole pointer,
 `ptrCellAt`), then an integer read where it points (`pureVal`'s `*p`
 case, `cellValAt`), in any live object. -/
 
-def rdP : Expr := .mk (.conv .lvalue (.mk (.var (.local "p")) tPInt .lvalue (posU 25)) false false) tPInt .rvalue (posU 25)
-def derefPE : Expr := .mk (.conv .lvalue (.mk (.deref rdP false) tInt .lvalue (posU 24)) false false) tInt .rvalue (posU 24)
+def rdP : Expr := .mk (.conv .lvalue (.mk (.var (.local "p")) tPInt .lvalue (posU 25)) false false []) tPInt .rvalue (posU 25)
+def derefPE : Expr := .mk (.conv .lvalue (.mk (.deref rdP false) tInt .lvalue (posU 24)) false false []) tInt .rvalue (posU 24)
 
 #guard bodyU? "int f(int *p) { return *p; }" == some (.block #[] #[.ret (some derefPE)])
 
@@ -616,7 +617,7 @@ is evaluated only if `p != e`. -/
 def ptrRd (x : String) (c : Nat) : Expr := rdU x tPInt c
 def neE : Expr := .mk (.cmp .ne .pointer (ptrRd "p" 39) (ptrRd "e" 44) false) tInt .rvalue (posU 41)
 def starP : Expr :=
-  .mk (.conv .lvalue (.mk (.deref (ptrRd "p" 50) false) tInt .lvalue (posU 49)) false false) tInt .rvalue (posU 49)
+  .mk (.conv .lvalue (.mk (.deref (ptrRd "p" 50) false) tInt .lvalue (posU 49)) false false []) tInt .rvalue (posU 49)
 def neV : Expr := .mk (.cmp .ne (.signed 32) starP (rdU "v" tInt 55) false) tInt .rvalue (posU 52)
 def findC : Expr := .mk (.logAnd neE neV) tInt .rvalue (posU 46)
 def incP : Stmt := .expr (.mk (.ptrIncDec false true (.mk (.var (.local "p")) tPInt .lvalue (posU 58)) 4) tPInt .rvalue (posU 59))
@@ -873,7 +874,7 @@ as the frontend gives it, proved with the `for` rules. -/
 
 def posF (c : Nat) : SrcPos := { file := "tf.c", line := 1, col := c, offset := c - 1 }
 def varF (x : String) (c : Nat) : Expr := .mk (.var (.local x)) tInt .lvalue (posF c)
-def rdF (x : String) (c : Nat) : Expr := .mk (.conv .lvalue (varF x c) false false) tInt .rvalue (posF c)
+def rdF (x : String) (c : Nat) : Expr := .mk (.conv .lvalue (varF x c) false false []) tInt .rvalue (posF c)
 def litF (v : Int) (c : Nat) : Expr := .mk (.intConst v) tInt .rvalue (posF c)
 def condF : Expr := .mk (.cmp .gt (.signed 32) (rdF "n" 35) (litF 0 39) false) tInt .rvalue (posF 37)
 def subF : Expr := .mk (.arith .sub (.signed 32) (rdF "n" 46) (litF 1 50) false) tInt .rvalue (posF 48)
@@ -1033,7 +1034,7 @@ step and a prefix increment as the body. -/
 
 def posC (c : Nat) : SrcPos := { file := "tc.c", line := 1, col := c, offset := c - 1 }
 def varC (x : String) (c : Nat) : Expr := .mk (.var (.local x)) tInt .lvalue (posC c)
-def rdC (x : String) (c : Nat) : Expr := .mk (.conv .lvalue (varC x c) false false) tInt .rvalue (posC c)
+def rdC (x : String) (c : Nat) : Expr := .mk (.conv .lvalue (varC x c) false false []) tInt .rvalue (posC c)
 def litC (v : Int) (c : Nat) : Expr := .mk (.intConst v) tInt .rvalue (posC c)
 def condC : Expr := .mk (.cmp .gt (.signed 32) (rdC "n" 35) (litC 0 39) false) tInt .rvalue (posC 37)
 def stepC : Expr := .mk (.incDec false false (varC "n" 42) (.signed 32) tInt false) tInt .rvalue (posC 43)
@@ -1265,8 +1266,8 @@ variable. -/
 def tVla : QualType := .mk (.array tInt (.variable "n")) {} none
 def vla0E : Expr :=
   .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
-      (.mk (.var (.local "v")) tVla .lvalue (pos 1)) false false) tPInt .rvalue (pos 1))
-      (lit 0 1) 4 false) tPInt .rvalue (pos 1)) true) tInt .lvalue (pos 1)) false false) tInt .rvalue (pos 1)
+      (.mk (.var (.local "v")) tVla .lvalue (pos 1)) false false []) tPInt .rvalue (pos 1))
+      (lit 0 1) 4 false) tPInt .rvalue (pos 1)) true) tInt .lvalue (pos 1)) false false []) tInt .rvalue (pos 1)
 example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some vla0E)) k a stk m)) :
     Exec L E log Q (.stmt (.ret (some vla0E)) k a stk m) := by
   c_exec
@@ -1277,9 +1278,9 @@ def tPArr3 : QualType := .mk (.pointer tArr3) {} none
 def a01E : Expr :=
   .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
       (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global "a" none)) tArr23 .lvalue (pos 1))
-        false false) tPArr3 .rvalue (pos 1)) (lit 0 1) 12 false) tPArr3 .rvalue (pos 1)) true) tArr3 .lvalue (pos 1))
-      false false) tPInt .rvalue (pos 1))
-      (lit 1 1) 4 false) tPInt .rvalue (pos 1)) true) tInt .lvalue (pos 1)) false false) tInt .rvalue (pos 1)
+        false false []) tPArr3 .rvalue (pos 1)) (lit 0 1) 12 false) tPArr3 .rvalue (pos 1)) true) tArr3 .lvalue (pos 1))
+      false false []) tPInt .rvalue (pos 1))
+      (lit 1 1) 4 false) tPInt .rvalue (pos 1)) true) tInt .lvalue (pos 1)) false false []) tInt .rvalue (pos 1)
 example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some a01E)) k a stk m)) :
     Exec L E log Q (.stmt (.ret (some a01E)) k a stk m) := by
   c_exec
@@ -1298,9 +1299,9 @@ screening of the kind; the operand's type `tp` is unknown, so no side
 condition would be decided false). -/
 example {Q : State → Prop} {tp : QualType}
     (h : Exec L E log Q (.stmt (.ret (some (.mk (.unary .neg .double (.mk (.conv .lvalue
-      (.mk (.var (.local "x")) tp .lvalue (pos 1)) false false) tp .rvalue (pos 1))) tp .rvalue (pos 1)))) k a stk m)) :
+      (.mk (.var (.local "x")) tp .lvalue (pos 1)) false false []) tp .rvalue (pos 1))) tp .rvalue (pos 1)))) k a stk m)) :
     Exec L E log Q (.stmt (.ret (some (.mk (.unary .neg .double (.mk (.conv .lvalue
-      (.mk (.var (.local "x")) tp .lvalue (pos 1)) false false) tp .rvalue (pos 1))) tp .rvalue (pos 1)))) k a stk m) := by
+      (.mk (.var (.local "x")) tp .lvalue (pos 1)) false false []) tp .rvalue (pos 1))) tp .rvalue (pos 1)))) k a stk m) := by
   c_exec
   exact h
 
@@ -1310,12 +1311,12 @@ goal as it is (`ptrTyShape`; the pointee type `tq` is unknown, so no side
 condition would be decided false). -/
 example {Q : State → Prop} {tq : QualType}
     (h : Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.deref (.mk (.conv .lvalue
-      (.mk (.var (.local "p")) (.mk (.pointer tq) { volatile := true } none) .lvalue (pos 1)) false false)
-      (.mk (.pointer tq) { volatile := true } none) .rvalue (pos 1)) false) tq .lvalue (pos 1)) false false)
+      (.mk (.var (.local "p")) (.mk (.pointer tq) { volatile := true } none) .lvalue (pos 1)) false false [])
+      (.mk (.pointer tq) { volatile := true } none) .rvalue (pos 1)) false) tq .lvalue (pos 1)) false false [])
       tq .rvalue (pos 1)))) k a stk m)) :
     Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.deref (.mk (.conv .lvalue
-      (.mk (.var (.local "p")) (.mk (.pointer tq) { volatile := true } none) .lvalue (pos 1)) false false)
-      (.mk (.pointer tq) { volatile := true } none) .rvalue (pos 1)) false) tq .lvalue (pos 1)) false false)
+      (.mk (.var (.local "p")) (.mk (.pointer tq) { volatile := true } none) .lvalue (pos 1)) false false [])
+      (.mk (.pointer tq) { volatile := true } none) .rvalue (pos 1)) false) tq .lvalue (pos 1)) false false [])
       tq .rvalue (pos 1)))) k a stk m) := by
   c_exec
   exact h
@@ -1340,10 +1341,10 @@ leaves the `while` as it is (`condShape`; `p`'s cell is unknown, so the
 side condition would not be decided false). -/
 example {Q : State → Prop} {body : Stmt}
     (h : Exec L E log Q (.stmt (.while (.mk (.cmp .ne .pointer (ptrRd "p" 1)
-      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1))
+      (.mk (.conv .nullToPointer (lit 0 2) false false []) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1))
       body) k a stk m)) :
     Exec L E log Q (.stmt (.while (.mk (.cmp .ne .pointer (ptrRd "p" 1)
-      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1))
+      (.mk (.conv .nullToPointer (lit 0 2) false false []) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1))
       body) k a stk m) := by
   c_exec
   exact h
@@ -1354,9 +1355,9 @@ constant, `nullToPointer`) is no pure expression: `c_exec` leaves the
 condition would not be decided false). -/
 example {Q : State → Prop}
     (h : Exec L E log Q (.stmt (.ret (some (.mk (.ptrDiff (ptrRd "p" 1)
-      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) 4) tLong .rvalue (pos 1)))) k a stk m)) :
+      (.mk (.conv .nullToPointer (lit 0 2) false false []) tPInt .rvalue (pos 2)) 4) tLong .rvalue (pos 1)))) k a stk m)) :
     Exec L E log Q (.stmt (.ret (some (.mk (.ptrDiff (ptrRd "p" 1)
-      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) 4) tLong .rvalue (pos 1)))) k a stk m) := by
+      (.mk (.conv .nullToPointer (lit 0 2) false false []) tPInt .rvalue (pos 2)) 4) tLong .rvalue (pos 1)))) k a stk m) := by
   c_exec
   exact h
 
@@ -1372,19 +1373,19 @@ run_elab do
   let ok ← shape VerifiedCC.Logic.CExec.condShape
     (← `(.mk (.cmp .ne .pointer (ptrRd "p" 1) (ptrRd "q" 2) false) tInt .rvalue (pos 1)))
   let l ← shape VerifiedCC.Logic.CExec.condShape
-    (← `(.mk (.cmp .ne .pointer (.mk (.conv .nullToPointer (lit 0 1) false false) tPInt .rvalue (pos 1))
+    (← `(.mk (.cmp .ne .pointer (.mk (.conv .nullToPointer (lit 0 1) false false []) tPInt .rvalue (pos 1))
       (ptrRd "p" 2) false) tInt .rvalue (pos 1)))
   let r ← shape VerifiedCC.Logic.CExec.condShape
     (← `(.mk (.cmp .ne .pointer (ptrRd "p" 1)
-      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1)))
+      (.mk (.conv .nullToPointer (lit 0 2) false false []) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1)))
   unless ok && !l && !r do throwError "condShape: pointer comparison operands ({ok}, {l}, {r})"
   let ok ← shape VerifiedCC.Logic.CExec.pureShape
     (← `(.mk (.ptrDiff (ptrRd "p" 1) (ptrRd "q" 2) 4) tLong .rvalue (pos 1)))
   let l ← shape VerifiedCC.Logic.CExec.pureShape
-    (← `(.mk (.ptrDiff (.mk (.conv .nullToPointer (lit 0 1) false false) tPInt .rvalue (pos 1)) (ptrRd "p" 2) 4)
+    (← `(.mk (.ptrDiff (.mk (.conv .nullToPointer (lit 0 1) false false []) tPInt .rvalue (pos 1)) (ptrRd "p" 2) 4)
       tLong .rvalue (pos 1)))
   let r ← shape VerifiedCC.Logic.CExec.pureShape
-    (← `(.mk (.ptrDiff (ptrRd "p" 1) (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) 4)
+    (← `(.mk (.ptrDiff (ptrRd "p" 1) (.mk (.conv .nullToPointer (lit 0 2) false false []) tPInt .rvalue (pos 2)) 4)
       tLong .rvalue (pos 1)))
   unless ok && !l && !r do throwError "pureShape: pointer difference operands ({ok}, {l}, {r})"
   -- The operand of `!` and the left operand of `&&` and `||` are
@@ -1690,7 +1691,7 @@ def tShort : QualType := .mk (.int .short) {} none
 
 /-- The integer promotion of a `short` (C17 6.3.1.1p2) is in `pureVal`. -/
 example (hT : L.target = Target.x86_64_linux) :
-    pureVal ⟨L, a⟩ m (.mk (.conv .intPromotion (.mk (.intConst 5) tShort .rvalue (pos 1)) false false) tInt .rvalue
+    pureVal ⟨L, a⟩ m (.mk (.conv .intPromotion (.mk (.intConst 5) tShort .rvalue (pos 1)) false false []) tInt .rvalue
       (pos 1)) = some 5 := by
   have wi : Target.x86_64_linux.intWidth .int = 32 := by decide
   have h5 : convInt L.target .int 5 = 5 := by
@@ -1703,20 +1704,20 @@ example (hT : L.target = Target.x86_64_linux) :
 `c_exec` leaves the goal as it is. -/
 example {Q : State → Prop} {tp : QualType}
     (h : Exec L E log Q (.stmt (.expr (.mk (.assign (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) tp
-      .lvalue (pos 1)) false false) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (lit 2 1)) tInt .rvalue (pos 1)))
+      .lvalue (pos 1)) false false []) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (lit 2 1)) tInt .rvalue (pos 1)))
       k a stk m)) :
     Exec L E log Q (.stmt (.expr (.mk (.assign (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) tp
-      .lvalue (pos 1)) false false) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (lit 2 1)) tInt .rvalue (pos 1)))
+      .lvalue (pos 1)) false false []) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (lit 2 1)) tInt .rvalue (pos 1)))
       k a stk m) := by
   c_exec
   exact h
 
 example {Q : State → Prop} {tp : QualType}
     (h : Exec L E log Q (.stmt (.expr (.mk (.incDec true true (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p"))
-      tp .lvalue (pos 1)) false false) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (.signed 32) tInt false) tInt
+      tp .lvalue (pos 1)) false false []) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (.signed 32) tInt false) tInt
       .rvalue (pos 1))) k a stk m)) :
     Exec L E log Q (.stmt (.expr (.mk (.incDec true true (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p"))
-      tp .lvalue (pos 1)) false false) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (.signed 32) tInt false) tInt
+      tp .lvalue (pos 1)) false false []) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (.signed 32) tInt false) tInt
       .rvalue (pos 1))) k a stk m) := by
   c_exec
   exact h
@@ -1737,8 +1738,8 @@ def tVolInt : QualType := .mk (.int .int) { volatile := true } none
 /-- `return (double)1;` converts to a floating type, outside `pureVal`:
 the goal is left. -/
 example {Q : State → Prop}
-    (h : Exec L E log Q (.stmt (.ret (some (.mk (.conv .cast (lit 1 1) false false) tDouble .rvalue (pos 1)))) k a stk m)) :
-    Exec L E log Q (.stmt (.ret (some (.mk (.conv .cast (lit 1 1) false false) tDouble .rvalue (pos 1)))) k a stk m) := by
+    (h : Exec L E log Q (.stmt (.ret (some (.mk (.conv .cast (lit 1 1) false false []) tDouble .rvalue (pos 1)))) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some (.mk (.conv .cast (lit 1 1) false false []) tDouble .rvalue (pos 1)))) k a stk m) := by
   c_exec
   exact h
 
@@ -1746,9 +1747,9 @@ example {Q : State → Prop}
 to one outside `exec_assign`: the goals are left. -/
 example {Q : State → Prop}
     (h : Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local "x")) tVolInt .lvalue (pos 1)) false
-      false) tInt .rvalue (pos 1)))) k a stk m)) :
+      false []) tInt .rvalue (pos 1)))) k a stk m)) :
     Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local "x")) tVolInt .lvalue (pos 1)) false
-      false) tInt .rvalue (pos 1)))) k a stk m) := by
+      false []) tInt .rvalue (pos 1)))) k a stk m) := by
   c_exec
   exact h
 
@@ -2107,9 +2108,9 @@ def tPCh : QualType := .mk (.pointer tCh) {} none
 /-- `lo < hi`, two `char *` locals. -/
 def ltE : Expr := .mk (.cmp .lt .pointer (rdU "lo" tPCh 1) (rdU "hi" tPCh 2) false) tInt .rvalue (posU 1)
 /-- `(char *)s`, `s` a `char *` local. -/
-def castE : Expr := .mk (.conv .cast (rdU "s" tPCh 2) true false) tPCh .rvalue (posU 1)
+def castE : Expr := .mk (.conv .cast (rdU "s" tPCh 2) true false []) tPCh .rvalue (posU 1)
 /-- `(char *)p` tagged `.cast`, `p` an `int *` local: no identity cast. -/
-def castBadE : Expr := .mk (.conv .cast (rdU "p" tPInt 2) true false) tPCh .rvalue (posU 1)
+def castBadE : Expr := .mk (.conv .cast (rdU "p" tPInt 2) true false []) tPCh .rvalue (posU 1)
 
 /-- A `char *` local read whole. -/
 theorem chRd_val (hT : L.target = Target.x86_64_linux) {x : String} {c : Nat} {bp : BlockId} {q : Ptr}
@@ -2263,6 +2264,304 @@ example {body : Stmt} {rest rest' : List Stmt} {bi bo : List BlockId}
   exec_break (bs := bi) (by simp [Cont.breakOut]) h
 
 end RevcastRules
+
+/-! ### A structure initialised by explicit zeros
+
+`void f(void) { struct rec t = { 0, 0 }; }`, as the frontend gives it:
+`t`'s steps are a store of `0` into each member (`exec_initZeros`, which
+`exec_initZeroAgg` does not cover: it wants zero steps after the first
+store). Every byte is zero after, on every order of the two values'
+evaluations: here each value is converted to `unsigned` as if by
+assignment (`convAtWrite`), so it is evaluated in its store's turn
+(`Step.initStore`) or early only as the head step (`Step.initEarly`);
+`{ 0u, 0u }` below also takes `Step.initSlotsEarly`. The composite table
+the proofs use is the frontend's entry for `struct rec`, guarded member
+by member. -/
+
+namespace InitZeros
+
+def izSrc : String := "struct rec { unsigned key; unsigned serial; }; void f(void) { struct rec t = { 0, 0 }; }"
+
+def izBody? : Option FunctionBody := match parse' "s.c" izSrc with
+  | .ok p => (p.functions.toList.find? (·.name == "f")).bind (·.body)
+  | .error _ => none
+
+def izPos (c : Nat) : SrcPos := { file := "s.c", line := 1, col := c, offset := c - 1 }
+def izInt : QualType := .mk (.int .int) {} none
+def izUInt : QualType := .mk (.int .uint) {} none
+def izRec : QualType := .mk (.composite 1) {} none
+def izZero (c : Nat) : Expr :=
+  .mk (.conv .assign (.mk (.intConst 0) izInt .rvalue (izPos c)) false false []) izUInt .rvalue (izPos c)
+def izSteps : Array InitStep := #[.store #[.member 1 0] (izZero 80), .store #[.member 1 1] (izZero 83)]
+def izLv : LocalVar := { name := "t", source := "t", type := izRec, align := 4, loc := izPos 74 }
+def izFBody : FunctionBody := { params := #[], locals := #[izLv], body := .block #["t"] #[.init "t" izSteps] }
+
+#guard izBody? == some izFBody
+
+def izComp : Composite :=
+  { tag := some "rec", isUnion := false,
+    members := #[{ name := some "key", type := izUInt, offset := 0, align := 4 },
+      { name := some "serial", type := izUInt, offset := 4, align := 4 }],
+    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def izP : Ast.Program :=
+  { target := "x86_64-linux", composites := #[default, izComp], enums := #[], globals := #[], functions := #[],
+    strings := #[] }
+def izL : Linked := { target := .x86_64_linux, units := [izP], profile := fun _ => Profile.base }
+
+/-- The layout facts of a composite the proofs read: its kind, size,
+alignment and flags, and each member's name, type, offset, bit-field
+width and alignment. -/
+def layoutOf (c : Composite) :=
+  (c.isUnion, c.size, c.align, c.complete, c.hasFlexibleArray, c.packed,
+    c.members.toList.map fun mb => (mb.name, mb.type, mb.offset, mb.bitField, mb.align))
+
+-- The frontend's `struct rec` (entry 1) is laid out as `izComp`.
+#guard (match parse' "s.c" izSrc with
+  | .ok p => p.composites[1]?.map layoutOf
+  | .error _ => none) == some (layoutOf izComp)
+def izA : Act :=
+  { unit := 0, fn := default, body := izFBody, locals := (fun x => if x = "t" then some 0 else none), va := none }
+
+/-- **`t`'s members are `unsigned` destinations** (`IntDestOK`): member
+`j` of `struct rec` at offset `4 j`, readable as 4 bytes aligned to 4 in
+a block of at least 8 bytes readable so at offset 0. -/
+theorem iz_dest {a : Act} (ha : a.unit = 0) {blk : Block} (hok : ReadOK blk 0 4 4) (hsz : 8 ≤ blk.size) (j : Nat)
+    (hj : j < 2) :
+    IntDestOK izL a blk izRec 8 #[.member 1 j] := by
+  obtain ⟨-, hal, hobj, -, hdv, -, -, hvol⟩ := hok
+  have hok' : ∀ off, 4 ∣ off → off + 4 ≤ 8 → ReadOK blk off 4 4 := fun off h4 hle =>
+    ⟨by decide, hal, hobj, by omega, hdv, h4, by decide, hvol⟩
+  unfold IntDestOK; rw [ha]
+  match j, hj with
+  | 0, _ => exact ⟨0, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 0 (by decide) (by decide), by decide⟩
+  | 1, _ => exact ⟨4, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 4 (by decide) (by decide), by decide⟩
+
+/-- **`struct rec t = { 0, 0 };`** leaves `t`'s 8 bytes zero, in a live
+object block of at least 8 bytes, recorded alignment a multiple of 4,
+with no volatile range (`ReadOK` at each member). -/
+theorem t_init {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m : Mem} {blk : Block}
+    (hblk : m.blocks 0 = some blk) (hok : ReadOK blk 0 4 4) (hsz : 8 ≤ blk.size) :
+    Exec izL E log (fun st => st = .stmt .null k izA stk (zeroMem m 0 8)) (.stmt (.init "t" izSteps) k izA stk m) := by
+  refine exec_initZeros (lv := izLv) rfl rfl rfl (by simp [izSteps]) rfl rfl hblk hok.2.1 hsz ?_ (.done rfl)
+  intro s hs
+  simp only [izSteps, List.mem_cons, List.not_mem_nil, or_false] at hs
+  rcases hs with rfl | rfl
+  · exact .inr ⟨_, _, rfl, iz_dest rfl hok hsz 0 (by decide), rfl⟩
+  · exact .inr ⟨_, _, rfl, iz_dest rfl hok hsz 1 (by decide), rfl⟩
+
+/-! `struct rec t = { 0u, 0u };`: the values already have the members'
+type, so the frontend adds no conversion (`convAtWrite` is false) and the
+second value may be evaluated while the first is held, before the first
+write (`Step.initSlotsEarly`, C17 6.7.9p23), an order the converted
+values above cannot take. Its shape is guarded, the step witnessed from
+the first value's `Step.initEarly`, and `exec_initZeros` covers it too. -/
+
+def iuSrc : String := "struct rec { unsigned key; unsigned serial; }; void f(void) { struct rec t = { 0u, 0u }; }"
+
+def iuBody? : Option FunctionBody := match parse' "s.c" iuSrc with
+  | .ok p => (p.functions.toList.find? (·.name == "f")).bind (·.body)
+  | .error _ => none
+
+def iuZero (c : Nat) : Expr := .mk (.intConst 0) izUInt .rvalue (izPos c)
+def iuSteps : Array InitStep := #[.store #[.member 1 0] (iuZero 80), .store #[.member 1 1] (iuZero 84)]
+def iuFBody : FunctionBody := { params := #[], locals := #[izLv], body := .block #["t"] #[.init "t" iuSteps] }
+
+#guard iuBody? == some iuFBody
+
+-- The `{ 0u, 0u }` unit's `struct rec` is laid out as `izComp` too.
+#guard (match parse' "s.c" iuSrc with
+  | .ok p => p.composites[1]?.map layoutOf
+  | .error _ => none) == some (layoutOf izComp)
+
+/-- The first value is evaluated early, its write held back
+(`Step.initEarly`). -/
+example {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m : Mem} :
+    Step izL E log (.stmt .null (.initRest 0 izRec iuSteps.toList k) izA stk m) none
+      (.expr (.src (iuZero 80)) (.initHold 0 izRec [] #[.member 1 0] (iuZero 80)
+        [.step (.store #[.member 1 1] (iuZero 84))]) k izA stk m) :=
+  .initEarly (pre := []) rfl (.inl ⟨0, izUInt, rfl⟩) (fun ⟨i, _, _, _, _, _, _, _, _, _, h, _⟩ => by
+    match i, h with
+    | 0, h => cases h
+    | 1, h => cases h) (fun _ => rfl)
+
+/-- **With the first value held, the second is evaluated** before the
+first write (`Step.initSlotsEarly`). -/
+example {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m : Mem} {v : Val} {fp : Footprint} :
+    Step izL E log (.stmt .null (.initSlots 0 izRec
+        [.held #[.member 1 0] (iuZero 80) v fp, .step (.store #[.member 1 1] (iuZero 84))] k) izA stk m) none
+      (.expr (.src (iuZero 84)) (.initHold 0 izRec [.held #[.member 1 0] (iuZero 80) v fp] #[.member 1 1]
+        (iuZero 84) []) k izA stk m) :=
+  .initSlotsEarly (pre := [.held #[.member 1 0] (iuZero 80) v fp]) (post := []) rfl (.inl ⟨4, izUInt, rfl⟩)
+    (fun ⟨i, _, _, _, _, _, _, _, _, _, h, _⟩ => by
+      match i, h with
+      | 0, h => cases h)
+    (fun h => by cases h)
+
+def izAu : Act := { izA with body := iuFBody }
+
+/-- **`struct rec t = { 0u, 0u };`** leaves `t`'s 8 bytes zero, on every
+order of its values' evaluations, `Step.initSlotsEarly`'s included. -/
+theorem t_initU {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m : Mem} {blk : Block}
+    (hblk : m.blocks 0 = some blk) (hok : ReadOK blk 0 4 4) (hsz : 8 ≤ blk.size) :
+    Exec izL E log (fun st => st = .stmt .null k izAu stk (zeroMem m 0 8)) (.stmt (.init "t" iuSteps) k izAu stk m) := by
+  refine exec_initZeros (lv := izLv) rfl rfl rfl (by simp [iuSteps]) rfl rfl hblk hok.2.1 hsz ?_ (.done rfl)
+  intro s hs
+  simp only [iuSteps, List.mem_cons, List.not_mem_nil, or_false] at hs
+  rcases hs with rfl | rfl
+  · exact .inr ⟨_, _, rfl, iz_dest rfl hok hsz 0 (by decide), rfl⟩
+  · exact .inr ⟨_, _, rfl, iz_dest rfl hok hsz 1 (by decide), rfl⟩
+
+end InitZeros
+
+/-! ### Structure assignment
+
+`t = s;` for two `struct rec { unsigned key; unsigned serial; }` locals
+(`s` block 0 holding `{3, 5}`, `t` block 1, its bytes not yet set), by
+`exec_assignAggStmt`, its premises met concretely: afterwards `t` holds
+`s`'s eight bytes and `s` is unchanged. -/
+
+namespace AggRules
+
+def tU : QualType := .mk (.int .uint) {} none
+def recComp : Composite :=
+  { tag := some "rec", isUnion := false,
+    members := #[{ name := some "key", type := tU, offset := 0, align := 4 },
+      { name := some "serial", type := tU, offset := 4, align := 4 }],
+    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def progR : Program :=
+  { target := "x86_64-linux", composites := #[recComp], enums := #[], globals := #[], functions := #[], strings := #[] }
+def LR : Linked := { target := .x86_64_linux, units := [progR], profile := fun _ => Profile.base }
+def tRec : QualType := .mk (.composite 0) {} none
+def lvRs : LocalVar := { name := "s", source := "s", type := tRec, align := 4, loc := pos 1 }
+def lvRt : LocalVar := { name := "t", source := "t", type := tRec, align := 4, loc := pos 2 }
+def aR : Act := { unit := 0, fn := default, body := { params := #[], locals := #[lvRs, lvRt], body := .null },
+                  locals := fun x => if x = "s" then some 0 else if x = "t" then some 1 else none, va := none }
+def sL : Expr := .mk (.var (.local "s")) tRec .lvalue (pos 7)
+def tL : Expr := .mk (.var (.local "t")) tRec .lvalue (pos 3)
+/-- `t = s;`, as the frontend elaborates it: the right operand `s`'s
+lvalue conversion. -/
+def asgTS : Stmt := .expr (.mk (.assign tL (.mk (.conv .lvalue sL false false []) tRec .rvalue (pos 7))) tRec .rvalue (pos 5))
+
+/-- `{3, 5}`'s bytes. -/
+def sBytes : List AByte := ((bytesOfInt 4 3) ++ (bytesOfInt 4 5)).map VerifiedCC.Spike.AByte.int
+def mR₀ : Mem :=
+  ((Mem.empty.alloc 8 4 (LR.declTy 0 tRec) [] (.object true) .unit false).1.alloc 8 4 (LR.declTy 0 tRec) []
+    (.object true) .unit false).1
+def mR : Mem := setMem mR₀ 0 0 sBytes
+
+theorem asgTS_pre : AsgAgg ⟨LR, aR⟩ mR tL sL 1 0 0 0 8 4 sBytes where
+  loc := rfl
+  srcLoc := rfl
+  vol := by decide
+  srcVol := by decide
+  nonvol := rfl
+  srcNonvol := rfl
+  sameTy := rfl
+  comp := ⟨0, rfl⟩
+  noVolIn := noVolIn_ints (d := recComp) rfl (by decide) rfl rfl
+  size := rfl
+  align := rfl
+  laid := laidOut_ints (d := recComp) rfl (by decide)
+  noPad := fun i _ => noPad_ints (d := recComp) rfl (by decide) i
+  read := ⟨_, rfl, by decide⟩
+  bytes := by decide
+  slot := ⟨_, rfl, by decide, by decide⟩
+  overlap := .inr (.inl (by decide))
+
+/-- **`t = s;`** copies `s`'s bytes into `t`. -/
+example {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} :
+    Exec LR E log (fun st => st = .stmt .null k aR stk (setMem mR 1 0 sBytes) ∧
+        bytesAt (setMem mR 1 0 sBytes) 1 0 8 = some sBytes ∧
+        bytesAt (setMem mR 1 0 sBytes) 0 0 8 = some sBytes)
+      (.stmt asgTS k aR stk mR) :=
+  exec_assignAggStmt asgTS_pre (.done ⟨rfl, bytesAt_setMem_self (by decide),
+    (bytesAt_setMem_ne (by decide)).trans asgTS_pre.bytes⟩)
+
+/-! An inexact overlap: in `union u { struct rec r; struct pr { unsigned pad;
+struct rec r2; } s; } w;`, `w.s.r2 = w.r;` copies the eight bytes at
+offset 0 of `w`'s block onto those at offset 4, which C17 6.5.16.1p3
+makes undefined. Every premise of `AsgAgg` but `overlap` holds for it
+(`asgOv_iff`'s right-to-left direction builds the rest), so the copy is
+excluded by `overlap` alone (`asgOv_excluded`). -/
+
+def prComp : Composite :=
+  { tag := some "pr", isUnion := false,
+    members := #[{ name := some "pad", type := tU, offset := 0, align := 4 },
+      { name := some "r2", type := tRec, offset := 4, align := 4 }],
+    size := 12, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def tPr : QualType := .mk (.composite 1) {} none
+def uComp : Composite :=
+  { tag := some "u", isUnion := true,
+    members := #[{ name := some "r", type := tRec, offset := 0, align := 4 },
+      { name := some "s", type := tPr, offset := 0, align := 4 }],
+    size := 12, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def progU : Program :=
+  { target := "x86_64-linux", composites := #[recComp, prComp, uComp], enums := #[], globals := #[],
+    functions := #[], strings := #[] }
+def LU : Linked := { target := .x86_64_linux, units := [progU], profile := fun _ => Profile.base }
+def tU' : QualType := .mk (.composite 2) {} none
+def lvW : LocalVar := { name := "w", source := "w", type := tU', align := 4, loc := pos 1 }
+def aU : Act := { unit := 0, fn := default, body := { params := #[], locals := #[lvW], body := .null },
+                  locals := fun x => if x = "w" then some 0 else none, va := none }
+def wL : Expr := .mk (.var (.local "w")) tU' .lvalue (pos 2)
+/-- `w.r`, at offset 0. -/
+def wr : Expr := .mk (.member wL 2 0) tRec .lvalue (pos 3)
+/-- `w.s.r2`, at offset 4. -/
+def wsr2 : Expr := .mk (.member (.mk (.member wL 2 1) tPr .lvalue (pos 4)) 1 1) tRec .lvalue (pos 5)
+def mU : Mem := setMem (Mem.empty.alloc 12 4 (LU.declTy 0 tU') [] (.object true) .unit false).1 0 0 sBytes
+
+theorem asgOv_iff :
+    AsgAgg ⟨LU, aU⟩ mU wsr2 wr 0 4 0 0 8 4 sBytes ↔
+      ((0 = 0 ∧ 4 = 0) ∨ (0 : Nat) ≠ 0 ∨ 4 + 8 ≤ 0 ∨ 0 + 8 ≤ 4) :=
+  ⟨fun h => h.overlap, fun h =>
+    { loc := rfl
+      srcLoc := rfl
+      vol := by decide
+      srcVol := by decide
+      nonvol := rfl
+      srcNonvol := rfl
+      sameTy := rfl
+      comp := ⟨0, rfl⟩
+      noVolIn := noVolIn_ints (d := recComp) rfl (by decide) rfl rfl
+      size := rfl
+      align := rfl
+      laid := laidOut_ints (d := recComp) rfl (by decide)
+      noPad := fun i _ => noPad_ints (d := recComp) rfl (by decide) i
+      read := ⟨_, rfl, by decide⟩
+      bytes := by decide
+      slot := ⟨_, rfl, by decide, by decide⟩
+      overlap := h }⟩
+
+/-- **`w.s.r2 = w.r;` is excluded**: its bytes at offset 4 of `w`'s
+block overlap the source's at offset 0 inexactly. -/
+theorem asgOv_excluded : ¬ AsgAgg ⟨LU, aU⟩ mU wsr2 wr 0 4 0 0 8 4 sBytes :=
+  fun h => absurd (asgOv_iff.mp h) (by decide)
+
+end AggRules
+
+/-! ### Frames kept but for placement constraints
+
+A callee's frame of two blocks pushed onto `m`, kept but for constraints
+(`KeepsP`, as after a condition that records placement constraints), a
+write into an old block made on both sides (`KeepsP.setMem`,
+`Pushed.setMem`), then the frame's blocks freed (`KeepsP.callN`): what is
+left keeps `m` with the write, but for constraints. -/
+
+namespace KeepsPFrames
+
+example {m m' m₂ : Mem} (hf : Mem.Fresh m) (hp : Pushed m m' 2) (h : KeepsP m' m₂) {b : BlockId}
+    (hb : b < m.next) (bs : List AByte) :
+    KeepsP (setMem m b 0 bs) ((setMem m₂ b 0 bs).freeAll (List.range' m.next 2)) := by
+  have := KeepsP.callN (fresh_setMem hf b 0 bs) (hp.setMem hb 0 bs) (h.setMem (by rw [hp.next]; bomega) 0 bs)
+  rwa [setMem_next] at this
+
+/-- Recorded constraints are forgotten: a frame kept (`h`), then a call's
+frame kept and observed after (`h'`, `ho`), compose to one kept but for
+constraints (`KeepsP.of_keeps_trans`). -/
+example {m m₁ m₂ m₃ : Mem} (h : Keeps m m₁) (h' : Keeps m₁ m₂) (ho : Observed m₂ m₃) : KeepsP m m₃ :=
+  KeepsP.of_keeps_trans h ((KeepsP.of_keeps h').of_observed ho)
+
+end KeepsPFrames
 
 namespace Crc32Rules
 

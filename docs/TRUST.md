@@ -244,31 +244,38 @@ C source, one trusts:
   conventions (the open semantics' assumptions).
 
 **Known frontend defects.** The frontend's elaboration is trusted
-(above), and these are its known miscompiles of defined programs at the
-pinned lean-c-frontend (docs/TOOLCHAIN.md): units whose elaborated
-program behaves differently from the source. The theorems still hold of
-the elaborated program; what fails is applying them to the source text.
-Each is refused by the driver (`Driver/FrontendDefect.lean`, ledger 173
-F) with a scan of the preprocessed unit's tokens, system headers
-included, more broadly than the defect, until the fix that lifts it is
-pinned. The scan reads source text, so a frozen unit (docs/LVCC-COMPILE.md,
+(above). Its known miscompiles of defined programs at the pinned
+lean-c-frontend (docs/TOOLCHAIN.md), units whose elaborated program
+behaves differently from the source, are those GNU folds the driver
+refuses on the source path for agreement with GCC (#980 and #997,
+above); there are no others. The theorems would still hold of the
+elaborated program; what would fail is applying them to the source
+text. A new one is refused by the driver with a scan of the preprocessed
+unit's tokens until the fix that lifts it is pinned (ledger 173 F); such
+a scan reads source text, so a frozen unit (docs/LVCC-COMPILE.md,
 *Frozen units*), whose intake runs no check that needs tokens
-(`Driver/FrozenIntake.lean`), is not covered: that its program is the
-source's is the inputs' account.
-
-| Issue | Defect | Refusal that guards it | Fix that lifts the refusal |
-|---|---|---|---|
-| #899 (lean-c-frontend#462) | GNU `__alignof__` of an indirection through a pointer cast of a cast pointer offset gives the cast type's alignment, not GCC's (`__alignof__(*(char *)(long *)((char *)p + 8))` with `long *p` is 1, GCC 8; also with `- 8`, `&((char *)p)[8]`, a subscript and a `short *` outer cast) | `driver.alignof-expr`: a GNU `__alignof__` or `__alignof` of an expression whose operand has a cast, a compound literal or another parenthesised type name, a parenthesised group followed by a token that can begin an operand (a cast to a name the scan does not take as a type), a `?`, an assignment operator or a call. Plain names, members, subscripts and `*&a` are admitted. Earlier hooks catch the forms of `driver.alignof-comma` and #980's codes first | lean-c-frontend#462, not yet pinned |
+(`Driver/FrozenIntake.lean`), is not covered by it.
 
 The earlier miscompiles of #837, #829 and #844 (items 1 to 4, v1, v2,
 v4, v11 and v12) are fixed in the frontend pinned by #887, and #899's
 first form (`__alignof__` of an object declared with another alignment,
 `__alignof__(a)` and `__alignof__(*&a)`, #844's v10) by
 lean-c-frontend#356 at the pin of #978, `a467f1b8`
-(tests/intake/accept/alignof-expr-aligned.c); they need no
+(tests/intake/accept/alignof-expr-aligned.c). #899's second form
+(lean-c-frontend#462: GNU `__alignof__` of an indirection through a
+pointer cast of a cast pointer offset gave the cast type's alignment,
+`__alignof__(*(char *)(long *)((char *)p + 8))` with `long *p` 1, GCC 8;
+also with `- 8`, `&((char *)p)[8]`, a subscript and a `short *` outer
+cast), which the driver refused with every expression operand that may
+convert a pointer (`driver.alignof-expr`), is fixed by
+lean-c-frontend#481 at the current pin, which gives GCC 14's value or
+refuses the operand (`unsupported.alignof-expr`;
+tests/intake/accept/alignof-cast-offset.c and alignof-cast.c,
+tests/lean/DriverTests.lean `alignof_cast_gcc`). They need no
 refusal: their reproducers give GCC's values, or are refused by the
 slice (#829's volatile compound literals now reach it, `slice.type`).
-This was checked against GCC 11 on 21 Dec, and again at the pin of #978.
+This was checked against GCC 11 on 21 Dec, again at the pin of #978,
+and against GCC 11 and 14 at the current pin.
 The other differences these issues record are not miscompiles: #829's
 override of a non-volatile literal's member keeps a value C17 allows
 (DR 413), and #844's item 5 (a GNU enumerator wider than `int`) follows
@@ -467,7 +474,11 @@ of the computed list, which tests/lean/FrozenTests.lean checks.
 Its inputs are lean-c-frontend's pinned records, so
 `LeanCFrontend.Pinned.Manifest`, `Root`, `Record`, `Event` and
 `InternalCpp.FileQuery` are frontend types the specification now depends
-on, and it uses the frontend's `InternalCpp.joinPath`. `Manifest`, `Root`,
+on, and it uses the frontend's `InternalCpp.joinPath`, `Pinned.frontendRoot`
+and `Headers.presumedDir` (`presumedName`: a pinned run's locations name
+a frontend header found under `frontend/` in `<cfrontend-include>/`,
+#290, and the classification names the system files as locations do).
+`Manifest`, `Root`,
 `Record` and `Event` are defined in `LeanCFrontend.Pinned`, the only
 module that defines them. `FileQuery` is a type that `Event` refers to,
 defined in `LeanCFrontend.Preprocess.Internal.State`. The module imports
@@ -497,9 +508,10 @@ The classification decides only which definitions are prunable.
 attribute that its reference scan finds no kept definition referring to.
 So a file wrongly taken as system loses unused internal definitions, and
 the unit compiled, the one the theorems are about, is the pruned one. The
-scan can miss a reference that only a typed static initializer keeps
-(#503). The driver's intake then refuses the pruned unit, because it runs
-the frontend's checker on it again (`FrozenIntake.checkPruned`).
+scan reads typed static initializers too (`Slice.globalRefs`, #922; it
+missed a reference only one keeps, #503). Should it miss one, the
+driver's intake refuses the pruned unit, because it runs the frontend's
+checker on it again (`FrozenIntake.checkPruned`).
 `SystemFiles.intake` is the slice intake alone, without that check, so a
 consumer that needs the pruned unit to be well typed checks it. The driver
 shares only the classification and the pruning with it. The driver's
@@ -560,14 +572,25 @@ is gone: *Totality's link conjunct*, below):
   and symbols (`Object.Models`, `VerifiedCCSpec/Target/X64/Obj.lean`,
   decision 53):
   - the program names each section once (the assembler would
-    concatenate two of one name) and has no common symbols (`.comm`,
-    which the model's sections do not hold);
+    concatenate two of one name), and each of its common symbols
+    (`.comm`, which the model's sections do not hold: the linker
+    allocates their storage) is global and names no label in a section
+    (`noCommonLabel`); a common symbol's model definition is a common
+    request of its size and alignment (`SymDef.form = .common align`,
+    an object, not weak; `SymDef.FormModels`), and a symbol defined at a
+    label corresponds to a regular one (docs/design/COMMONS.md, section
+    4). A `.comm` item placed in a section occupies no bytes there
+    (`itemsModel` passes over it). A local common is
+    refused by `noLocalCommon`, and a weak one because its definition
+    would have to be both weak (`SymDef.Models.binding`) and not
+    (`ObjModelsTests.weakCommon_rejected`). Our compiler emits no common
+    symbol, so its objects meet these vacuously;
   - each model section is the program section of the same index and
     kind, opened by its start label, which is a defined local symbol
     (so the assembler keeps it), and its alignment is the largest of its
     alignment items;
-  - each item other than a CFI directive or a `.loc` line entry has its
-    model directive, in order: a Kraken directive is itself, in
+  - each item other than a CFI directive, a `.loc` line entry or a
+    `.comm` item has its model directive, in order: a Kraken directive is itself, in
     its size (`dirSize?`: an instruction's is the asm library's
     encoder's, `X86Asm.Encode.encode`, near form, the encoding the
     linked-image check compares with), and zero fill and alignment
@@ -1881,13 +1904,10 @@ assumes of the other code in the process:
   static object whose label the link places, revealed or not, to that
   address (`Main.pin`, `Main.pins`), so the source cannot place an
   unshared `static volatile` object at another such object's linked
-  address, and a target accessing the wrong object does not match. For an object of no C size (an array of unknown length that no
-  declaration completes) the range is its symbol's extent
-  (`volRangesOf`, `volsFit`), which need not be its block's size (the
-  environment's choice, `C.InitBlock.objEnv`): the per-object
-  guarantee covers the bytes of the range inside the pinned block, and
-  the bytes of the range past it are matched by address only (the
-  source may place another object there).
+  address, and a target accessing the wrong object does not match. Each
+  range is its object's C size (`volRangesOf`): the semantics has no
+  object of incomplete array type (`C.DeclTypeOK`, #1107), so every
+  volatile object the units define, or declare and use, has one.
   (Before #29, `Main.ImageMem` fixed only the revealed blocks, and the
   guarantee for an unshared static volatile object was per address, not
   per object: the coordinator's ruling Q1:a during PR C2's planning.)
@@ -2005,8 +2025,7 @@ assumes of the other code in the process:
   least as large (`objsFit`), at an address that is a multiple of the
   declarations' alignment, with its declared extent inside one foreign
   non-`.text` piece, disjoint from the declared extents of the other
-  `F.objs` objects (an `F.objAligns`-only symbol's extent is compared
-  only by `volsFit`, below, when volatile ranges are selected). `F.objAligns`
+  `F.objs` objects. `F.objAligns`
   has an entry for each unit whose merged declaration of such a used,
   undefined symbol (its `GlobalVar`: `extern int a[]; extern int a[4];`
   in one unit is one sized declaration) has no size there (`C.objSize`
@@ -2014,18 +2033,20 @@ assumes of the other code in the process:
   structure or union type incomplete in that unit, C17 6.2.5p22, or a
   complete type the model gives no size, such as an enumerated type), whether or not that unit uses it and
   whether or not another unit's declaration gives the symbol a size,
-  and `declsFit` (d) checks each one's alignment; an object
-  our units declare and use only without a size (`extern
-  int a[];` with no complete declaration, in `F.objAligns` alone) is checked
-  by `declsFit` and `objsFit` only for an address that is a multiple of
-  its declarations' alignment (`declsFit` (d)), so its block's size
-  (`C.InitBlock.objEnv`) is not tied to the symbol's extent; whenever
-  volatile ranges are selected, `volsFit`, below, also checks such a
-  symbol's extent (nonzero, a multiple of its element's size where the
-  element is a scalar, else of 1, and apart
-  from the selected volatile ranges of other labels, whether or not the object is
-  volatile; for one with a volatile part that extent is its volatile
-  range), still not the block's size; every
+  and `declsFit` (d) checks each one's alignment. Such an entry's
+  declaration is unused in its unit: a used declaration has a size
+  (`C.Linked.WF.objTypes`, `C.DeclTypeOK`), so every object our units
+  declare and use is in `F.objs`, and its block's size
+  (`C.InitBlock.objEnv`) is that size. **The semantics has no object of
+  incomplete array type** (#1107): the environment's block of an
+  `extern int a[];` that no declaration completes would have no bound,
+  since `Main.ImageMem` ties a block's bytes and address to the image
+  but not its size, and a startup memory with a block shorter than the
+  foreign definition would be an `ImageStart` the statements may choose,
+  from which a defined `a[1]` is undefined. Admitting such objects first
+  requires tying that block's size to the image's symbol size in
+  `ImageMem`, a change to VerifiedCCSpec/Correctness.lean, with the
+  matching fit in `Open.LinkLoaded`. Every
   declared foreign function (`F.extNames`) and every external has an
   address inside a foreign `.text` piece whose labels include it, and its
   link symbol is marked as a function (`declsFit`). An `F.extNames`
@@ -2033,10 +2054,16 @@ assumes of the other code in the process:
   check's contract rule already refuses an image without one, so this
   missing-address strengthening makes the driver accept no fewer images.
   (The image check's object-kind rule does add a refusal: a declared
-  foreign function whose selected ELF symbol is an `STT_OBJECT`, global,
-  weak or a shared object's localised definition, `RawSym.obj`, is not
-  made a function by its contract; one of any other kind the reader keeps
-  is, `STT_FUNC` and `STT_NOTYPE` among them.)
+  foreign function whose selected ELF symbol is not an `STT_FUNC` is
+  made a function by its contract only if it is an `STT_NOTYPE`
+  (`RawSym.notype`); an `STT_OBJECT` or an allocated `STT_COMMON` (the
+  ELF gABI's *Symbol Table* has it keep the type `STT_COMMON`, which the
+  reader classifies as an object; #1068), global, weak
+  or a shared object's localised definition, `RawSym.obj`, is not, even
+  in an executable section, nor is a symbol of any other type. An
+  `STT_GNU_IFUNC` symbol never reaches this rule: the reader refuses a
+  file with a selected global or weak `.symtab` definition of one or any
+  `.dynsym` entry of one, and keeps no local one.)
   That makes its
   address a foreign function symbol's, which `ForeignRet` excludes as a
   return address: a call in's return address can equal the start of a
@@ -2047,11 +2074,8 @@ assumes of the other code in the process:
   the link placed, so a section `--gc-sections` discarded is not one.
   Both are
   decidable checks of the linked program (as is `LinkLoaded.volsFit`,
-  milestone 4, `Open.volsFit`: the symbol table must give each
-  volatile object of no C size an extent, sized as the recorded `k` of
-  `Open.VolExtent.elems` asks and, at an address, in one foreign data
-  piece, and each volatile object's extent must keep apart from the
-  other declared objects' extents that `volsFit` lists; it
+  milestone 4, `Open.volsFit`: each volatile object's extent must keep
+  apart from the declared extents of the objects of `F.objs`; it
   holds when the units have no volatile object, as every unit the
   compiler accepts until volatile part (c), and the linked-image check
   does not check it). Rejecting an image that fails these checks is
@@ -2076,10 +2100,9 @@ assumes of the other code in the process:
   that places a compatible object elsewhere (a read-only object in an
   executable section by a linker script, say) is rejected though its C
   is defined, which is sound but incomplete (Codex's seventh review of
-  PR #142). Neither
-  `objsFit` nor `volsFit` distinguishes a symbol whose size is missing
+  PR #142). `objsFit` does not distinguish a symbol whose size is missing
   (an ELF symbol with no recorded size, as for a hand-written
-  definition) from one that is too small, so a failure of either is a
+  definition) from one that is too small, so a failure of it is a
   failure to establish an object's extent from the symbol table, not
   evidence of undefined C: the loader rejects such an image, which is
   sound but incomplete (Codex's sixth review of PR #142). The
@@ -2227,7 +2250,16 @@ assumes of the other code in the process:
   only if it meets no other component's piece and no object our units
   may modify (`Linked.relroKept`): no kept range holds a byte of another
   component's piece or of a nonempty extent of an object our units may
-  modify. Our units' components carry no ranges (`relro := []`), so
+  modify. The link with commons (`Link.linkWith`, docs/design/COMMONS.md;
+  the main correctness statements still use `Link.link`) filters the
+  candidates first by the placed owner (`Linked.relroCandidatesWith`): a
+  nonempty candidate is dropped when it meets a nonempty piece of
+  another component that is not foreign, or a nonforeign common piece
+  (our part of a common allocation); a range meeting only other foreign
+  components' pieces or the foreign tail of a common allocation survives
+  the candidate filter; `relroKept` then drops, as for `Link.link`, a
+  range that meets an object our units may modify, even when every piece
+  it meets is foreign. Our units' components carry no ranges (`relro := []`), so
   every range is a foreign component's, and no range makes our data
   read-only, whatever the foreign components Theorem 1 quantifies over. Third, the linked-image check refuses every image whose
   model dropped a range: `ImageCheck.modelWith` compares the file's

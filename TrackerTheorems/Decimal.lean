@@ -23,7 +23,9 @@ behaviour, C17 6.5p5, after the call `putchar('-')`),
 and the facts their proofs recur on: a number below 10 is its one digit
 (`decimal_lt`), a larger one the digits of `n / 10` then that of
 `n % 10` (`decimal_ge`), and the `int` argument `'0' + d` of the call
-for a digit `d` is the digit's `charArg` (`charArg_digit`).
+for a digit `d` is the digit's `charArg` (`charArg_digit`). Every
+character of `decimal n` is a digit (`isDigit_of_mem_decimal`), so it has
+no space or newline (`space_not_mem_decimal`, `newline_not_mem_decimal`).
 -/
 
 namespace TrackerTheorems.Common
@@ -72,6 +74,19 @@ theorem decimal_bytes (n : Nat) : ∀ ch ∈ decimal n, ch.toNat < 256 := by
       · exact ih (n / 10) (by omega) ch hc
       · simp only [List.mem_singleton] at hc
         subst hc; rw [Nat.toNat_digitChar_of_lt_ten (Nat.mod_lt _ (by decide))]; omega
+
+/-- **The characters of a decimal text are digits** (`'0'` to `'9'`). -/
+theorem isDigit_of_mem_decimal {n : Nat} {ch : Char} (h : ch ∈ decimal n) : ch.isDigit = true := by
+  rw [decimal_eq] at h
+  exact Nat.isDigit_of_mem_toDigits (by decide) (by decide) h
+
+/-- A decimal text has no space. -/
+theorem space_not_mem_decimal (n : Nat) : ' ' ∉ decimal n :=
+  fun h => absurd (isDigit_of_mem_decimal h) (by decide)
+
+/-- A decimal text has no newline. -/
+theorem newline_not_mem_decimal (n : Nat) : '\n' ∉ decimal n :=
+  fun h => absurd (isDigit_of_mem_decimal h) (by decide)
 
 /-- Bytes (`Bytes`) appended to bytes are bytes. -/
 theorem Bytes.append {a b : List Char} (ha : Bytes a) (hb : Bytes b) : Bytes (a ++ b) := by

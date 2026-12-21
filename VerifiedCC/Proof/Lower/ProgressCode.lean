@@ -36,8 +36,10 @@ def StOK (fn : Lc.Func) (B : Lc.Cont) : St → Prop
   | .switch _ b => ∀ n fs t, Lc.selectCase n b = some (fs, t) →
       ∀ ss, Lc.PathFrame.scope ss ∈ fs → ∀ s ∈ ss, (slotDecl fn.slots s).isSome
   | .dynAlloc s _ => (dynDecl fn.dyns s).isSome
-  -- Milestone 9's PR 1b: the lowering makes no `dynFree` or `dynExit`,
-  -- whose steps ask for the slots' current instances, yet (PR 3).
+  -- Milestone 9's interim: the lowering makes no `dynFree` or `dynExit`
+  -- until PR 3. Their steps need every slot bound (and, for `dynExit`,
+  -- live), with no undefined step otherwise, so their progress needs
+  -- facts of the state that the lowering's relation does not carry yet.
   | .dynFree _ | .dynExit .. => False
   | _ => True
 

@@ -69,14 +69,14 @@ def intPtrTy : QualType := .mk (.pointer (.mk (.int .int) {} none)) {} none
 
 /-- The local pointer `p` (slot 0), read. -/
 def readP : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "p")) intPtrTy .lvalue pos0) false false) intPtrTy .rvalue pos0
+  .mk (.conv .lvalue (.mk (.var (.local "p")) intPtrTy .lvalue pos0) false false []) intPtrTy .rvalue pos0
 
 def ctxP : Lower.ECtx := { T := Target.x86_64_linux, P := default, slotOf := fun x => if x = "p" then some 0 else none }
 
 def qt (k : IntKind) : QualType := .mk (.int k) {} none
 def boolTy : QualType := qt .bool
 def cst (z : Int) (k : IntKind := .int) : Ast.Expr := .mk (.intConst z) (qt k) .rvalue pos0
-def toBoolOf (e : Ast.Expr) : Ast.Expr := .mk (.conv .toBool e false false) boolTy .rvalue pos0
+def toBoolOf (e : Ast.Expr) : Ast.Expr := .mk (.conv .toBool e false false []) boolTy .rvalue pos0
 
 /-- Run the lowered code of `e` (its `set`s; anything else fails) and
 read its result, with `p` (slot 0) holding the address of block 5 and a
@@ -132,8 +132,8 @@ def tyY : Typed.Ctx := { P := default, vars := [] }
 
 theorem bool_typed : True := by
   run_tac expectEq (Typed.expr tyY (toBoolOf (cst 3))) true
-  run_tac expectEq (Typed.expr tyY (.mk (.conv .toBool (cst 3) false false) (qt .int) .rvalue pos0)) false
-  run_tac expectEq (Typed.expr tyY (.mk (.conv .assign (cst 3) false false) boolTy .rvalue pos0)) false
+  run_tac expectEq (Typed.expr tyY (.mk (.conv .toBool (cst 3) false false []) (qt .int) .rvalue pos0)) false
+  run_tac expectEq (Typed.expr tyY (.mk (.conv .assign (cst 3) false false []) boolTy .rvalue pos0)) false
   run_tac expectEq (Typed.arithOk (Typed.kindOf .bool) (some (.int .bool))) false
   run_tac expectEq (Typed.arithOk (Typed.kindOf .uchar) (some (.int .uchar))) true
   trivial

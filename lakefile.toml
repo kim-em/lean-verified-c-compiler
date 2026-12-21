@@ -10,15 +10,16 @@ rev = "ced3a53db983040c1c1d5966c343cbd983cd133a"
 [[require]]
 name = "LeanCFrontend"
 git = "https://github.com/kim-em/lean-c-frontend"
-rev = "a467f1b8b6975fa0af8ac5bdd4c585b0e120cc56"
+rev = "650ee9098637b396d621997fdb5c7d81a4559bd0"
 
 # The floating-point model: the C view (C11 Annex F) of binary32 and
 # binary64 that the C semantics uses (docs/C-SEMANTICS.md, *Floating
-# point*). Kraken requires it too; the revision is Kraken's.
+# point*). Kraken requires it too, at `cc7213ac`; this requirement,
+# its release `v4.38.0-rc2-patch1` (same API), is the one Lake takes.
 [[require]]
 name = "hardwarefloat"
 git = "https://github.com/kim-em/lean-hardware-float"
-rev = "cc7213acfc97b9856cadf2565183914a0026baf9"
+rev = "c992de6c0d284a4b2f92db44bb7b18af6cf3260b"
 
 [[require]]
 name = "lean-verified-asm"
@@ -67,8 +68,10 @@ root = "Driver.Main"
 name = "Driver"
 
 # The frozen-AST inputs (a pinned elaboration's program and record) for
-# tests/driver/frozen-ast.sh: a test tool, standing in for `include_c`.
-# Not a default target: tests/run.sh builds it for the driver area.
+# tests/driver/frozen-ast.sh and image-ast.sh, and the frozen intake's
+# system files for scripts/intake-lean-h.py: a test tool, standing in for
+# `include_c`. Not a default target: tests/run.sh builds it for the driver
+# area, and scripts/intake-lean-h.py for itself.
 [[lean_exe]]
 name = "vcc-frozen-fixture"
 srcDir = "tests/lean"
@@ -94,4 +97,4 @@ root = "LineRows"
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["DriverTests", "FrozenTests", "FrozenKernelTests", "SystemFilesTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "LogicTests", "CallInTests", "LvalueTests"]
+roots = ["DriverTests", "FrozenTests", "FrozenKernelTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "LogicTests", "CallInTests", "LvalueTests", "TrackerCommonTests"]

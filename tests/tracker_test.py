@@ -5485,7 +5485,6 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "alignofAssign"): 1,
          (os.path.join("Driver", "Frontend.lean"), "stmtExprDecl"): 1,
          (os.path.join("Driver", "Frontend.lean"), "stmtExprAttr"): 1,
-         (os.path.join("Driver", "Frontend.lean"), "alignofExpr"): 1,
          (os.path.join("Driver", "Frontend.lean"), "alignofComma"): 1}
 check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
       + (f" (outside it: {codeless_})" if codeless_ else "")
@@ -5495,8 +5494,7 @@ check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose
                                         "visibility": "visibility", "hiddenLibrary": "hidden-library",
                                         "hiddenSysdef": "hidden-sysdef", "alignofFunction": "alignof-function",
                                         "alignofAssign": "alignof-assign", "stmtExprDecl": "stmt-expr-decl",
-                                        "stmtExprAttr": "stmt-expr-attr", "alignofExpr": "alignof-expr",
-                                        "alignofComma": "alignof-comma"}
+                                        "stmtExprAttr": "stmt-expr-attr", "alignofComma": "alignof-comma"}
       and sorted(code_names_.values()) == sorted(collect.DRIVER_REFUSAL_CODES)
       and uses_ == USES_
       and f'{PHRASE_}{{after}} [driver.{{code.name}}]"' in refusal_src_)
@@ -5508,7 +5506,6 @@ DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "dr
              "driver.bool-init": "driver", "driver.visibility": "pic", "driver.hidden-library": "pic",
              "driver.hidden-sysdef": "pic", "driver.alignof-function": "gnu-ext",
              "driver.alignof-assign": "gnu-ext", "driver.stmt-expr-decl": "gnu-ext", "driver.stmt-expr-attr": "gnu-ext",
-             "driver.alignof-expr": "frontend",
              "driver.alignof-comma": "driver"}
 
 
@@ -6167,12 +6164,12 @@ check("classify: a pointer conversion no typed rule claims is unclassified",
                    "is outside the slice", rules) == "unclassified")
 # A conversion between pointer types with a float or double pointee
 # counts under floats, not also the pointer fallback's unclassified (the
-# messages lean-cc gives for Lua, glibc-libm and sqlite3-shell; the check
-# takes pointer conversions of slice types, 'void *' included), and an
+# messages lean-cc gave for Lua, glibc-libm and sqlite3-shell before #869
+# and #870 admitted those pointers: historical inputs), and an
 # initialiser of a subobject of a type refused for its own reason under
 # that type's unblocker, not also the catch-all's aggregates (linux-lib's
 # lib/sort.c:296). Each single-feature type gets its own unblocker alone;
-# a type naming two features keeps both (volatile double); a pointer
+# a volatile double pointee is volatile's alone (#1034); a pointer
 # conversion with no typed cause is still the pointer fallback's,
 # unclassified since void-ptr was retired (linux-lib's identity cast,
 # before #808), and a structure subobject still aggregates.
@@ -6184,7 +6181,7 @@ check("classify_all: a float or double pointee conversion is floats only; a type
       and ca_("slice.conv", PCONV_.format("pointer to double", "pointer to const void")) == ["floats"]
       and ca_("slice.conv", PCONV_.format("pointer to float", "pointer to char")) == ["floats"]
       and ca_("slice.conv", PCONV_.format("pointer to double", "pointer to char")) == ["floats"]
-      and ca_("slice.conv", PCONV_.format("pointer to volatile double", "pointer to void")) == ["floats", "volatile"]
+      and ca_("slice.conv", PCONV_.format("pointer to volatile double", "pointer to void")) == ["volatile"]
       and ca_("slice.conv", PCONV_.format("pointer to long double", "pointer to void")) == ["unsupported"]
       and ca_("slice.conv", PCONV_.format("pointer to double _Complex", "pointer to void")) == ["complex"]
       and ca_("slice.conv", "a cast of 'pointer to char' to its own type (an identity pointer cast) is outside "
@@ -6194,12 +6191,98 @@ check("classify_all: a float or double pointee conversion is floats only; a type
       and ca_("slice.init", SUBINIT_.format("long double")) == ["unsupported"]
       and ca_("slice.init", SUBINIT_.format("unsigned __int128")) == ["unsupported"]
       and ca_("slice.init", SUBINIT_.format("long double _Complex")) == ["unsupported"]
-      and ca_("slice.init", SUBINIT_.format("volatile double")) == ["floats", "volatile"]
+      and ca_("slice.init", SUBINIT_.format("volatile double")) == ["volatile"]
       and ca_("slice.init", SUBINIT_.format("float _Complex")) == ["complex"]
       and ca_("slice.init", SUBINIT_.format("an enumerated type")) == ["enums-abi"]
       and ca_("slice.init", SUBINIT_.format("volatile int")) == ["volatile"]
       and ca_("slice.init", SUBINIT_.format("_Atomic int")) == ["atomics"]
       and ca_("slice.init", SUBINIT_.format("a structure or union type")) == ["aggregates"])
+# #1034 (Codex #1016 round 4): floats is credited for a refused floating
+# type, not for a float or double beside a volatile pointee, an array
+# shape, or the words listing what the slice takes. Some messages are
+# lean-cc's at this revision, from source (marked "source"); the others
+# are classifier inputs in the intake's templates, synthetic or from the
+# floats-off path (the variadic double). A pointer with a volatile pointee
+# converted to _Bool or an integer, one with an atomic pointee converted
+# to _Bool or another pointer, and a subobject initialiser of a pointer to
+# a volatile type, are volatile's (atomics') alone; a bit-field's integer
+# converted to double, or computed in, is aggregates'; an incomplete or
+# zero-length array of float or double, or of pointers to them, is
+# aggregates' (one of positive fixed length in every dimension, of slice
+# elements, is in); a refused
+# operation names the type it is computed in, so one in long double is
+# unsupported's, one in a complex type complex's and one in double
+# floats'; the variadic double stays floats'; and the static fold whose
+# result is not unique (#1036) is floats'. The new wording is that of the
+# four arithmetic refusals of checkNode (unary, arithmetic, compound
+# assignment, '++'/'--'; a _Bool compound assignment has its own); the
+# 'double' arithmetic and 'float' '++' strings are synthetic controls.
+CONV_ = "a {} from '{}' to '{}' is outside the slice (only conversions between integer and floating types, not to _Bool)"
+TOBOOL_ = ("a conversion to _Bool from '{}' to '_Bool' is outside the slice (only from an integer, floating or pointer "
+           "type of the slice to _Bool)")
+OP_ = "{} computed in type '{}', outside integer arithmetic and floating + - * /"
+check("classify_all: #1034, floats only for a refused floating type",
+      # source: _Bool g(const volatile double *p) { return p; }
+      ca_("slice.conv", TOBOOL_.format("pointer to const volatile double")) == ["volatile"]
+      and ca_("slice.conv", CONV_.format("cast", "pointer to const volatile double",
+                                         "pointer to const volatile double")) == ["volatile"]
+      # source: unsigned long f(const volatile double *p) { return (unsigned long)p; }
+      and ca_("slice.conv", "a pointer-to-integer conversion from 'pointer to const volatile double' to 'unsigned long' "
+              "is outside the slice (only from a pointer to an object type of the slice to an integer type of the slice "
+              "other than _Bool)") == ["volatile"]
+      and ca_("slice.conv", CONV_.format("cast", "a structure or union type", "int")) == ["aggregates"]
+      and ca_("slice.conv", CONV_.format("conversion as if by assignment", "long double", "double")) == ["unsupported"]
+      and ca_("slice.init", SUBINIT_.format("pointer to const volatile double")) == ["volatile"]
+      and ca_("slice.init", SUBINIT_.format("_Atomic double")) == ["atomics"]
+      # source: static const double x = 0.0 / 0.0;
+      and ca_("slice.init", "the initialiser of the global 'x' folds a floating-point operation whose result is "
+              "not unique, outside the slice") == ["floats"]
+      # source: extern double *a[]; double **f(void) { return a; }
+      and ca_("slice.type", ty_.format("array of pointer to double")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("array of const pointer to float")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("pointer to array of pointer to pointer to double")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("array of pointer to volatile double")) == ["volatile"]
+      and ca_("slice.type", ty_.format("array of pointer to a function type")) == ["fn-ptr"]
+      # source: int f(void) { struct S { double (*p)[]; } s = {0}; return s.p == 0; }
+      and ca_("slice.init", SUBINIT_.format("pointer to array of double")) == ["aggregates"]
+      and ca_("slice.init", SUBINIT_.format("pointer to array of pointer to float")) == ["aggregates"]
+      # source: double *f(void (*p)(void)) { return (double *)p; }
+      and ca_("slice.conv", PCONV_.format("pointer to a function type", "pointer to double")) == ["fn-ptr"]
+      # source: int f(void) { struct S { int v; } floating; return 0; } (a name, not a floating type)
+      and ca_("slice.init", "'floating' in 'f' is a structure (or an array of them) without an initialiser whose "
+              "address the function never takes, that it never assigns to and that has no alignment specifier (the "
+              "intake classes it register-like, C17 6.3.2.1p2); such an object needs an initialiser in this step")
+      == ["aggregates"]
+      and ca_("slice.conv", TOBOOL_.format("pointer to _Atomic double")) == ["atomics"]
+      # source: double f(double x) { struct S { unsigned long b:40; } s = {1}; return s.b + x; } (and x * s.b, signed)
+      and ca_("slice.conv", CONV_.format("usual arithmetic conversion", "unsigned 40-bit integer (of a bit-field)",
+                                         "double")) == ["aggregates"]
+      and ca_("slice.conv", CONV_.format("usual arithmetic conversion", "40-bit integer (of a bit-field)",
+                                         "double")) == ["aggregates"]
+      # source: struct S { unsigned long b:40; } s = {1}; s.b += 1; s.b++;
+      and ca_("slice.expr", OP_.format("a compound assignment", "unsigned 40-bit integer (of a bit-field)")) == ["aggregates"]
+      and ca_("slice.expr", "'++' or '--' computed in type 'unsigned 40-bit integer (of a bit-field)', outside integer "
+              "and floating arithmetic") == ["aggregates"]
+      and ca_("slice.conv", PCONV_.format("pointer to _Atomic double", "pointer to double")) == ["atomics"]
+      # source: int f(void) { double _Complex z = 1.0; int x = 1; return x += z; }
+      and ca_("slice.expr", OP_.format("a compound assignment", "double _Complex")) == ["complex"]
+      and ca_("slice.type", ty_.format("array of const double")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("array of float")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("array of array of const double")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("array of volatile double")) == ["volatile"]
+      # abbreviated (the floats-off variadic message)
+      and ca_("slice.type", "a variadic argument of 'printf' has type 'double', outside the slice (only the integer "
+              "types other than __int128, and pointers to slice types)") == ["floats"]
+      and ca_("slice.expr", OP_.format("a compound assignment", "long double")) == ["unsupported"]
+      and ca_("slice.expr", OP_.format("an arithmetic operator", "long double")) == ["unsupported"]
+      and ca_("slice.expr", OP_.format("an arithmetic operator", "double _Complex")) == ["complex"]
+      and ca_("slice.expr", OP_.format("an arithmetic operator", "double")) == ["floats"]
+      and ca_("slice.expr", "a unary operator computed in type 'long double', outside integer arithmetic and "
+              "floating negation") == ["unsupported"]
+      and ca_("slice.expr", "'++' or '--' computed in type 'long double', outside integer and floating "
+              "arithmetic") == ["unsupported"]
+      and ca_("slice.expr", "'++' or '--' computed in type 'float', outside integer and floating "
+              "arithmetic") == ["floats"])
 # The real programs and their backlog (docs/TRACKER.md, Packages, *Real
 # programs*): each record a tool record with its licence and evidence,
 # used by a row and named in the docs; the rows with a driver are linked

@@ -107,19 +107,19 @@ theorem mainBody_vol : hasVolParam mainBody = false := by rfl
 /-- The `int` local `x`, an lvalue. -/
 abbrev lvL (x : String) (l : SrcPos) : Expr := .mk (.var (.local x)) tInt .lvalue l
 /-- The rvalue of the `int` local `x`. -/
-abbrev rdL (x : String) (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvL x l₁) false false) tInt .rvalue l₂
+abbrev rdL (x : String) (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvL x l₁) false false []) tInt .rvalue l₂
 /-- The `int` constant `v`. -/
 abbrev cK (v : Int) (l : SrcPos) : Expr := .mk (.intConst v) tInt .rvalue l
 /-- The `char *` local `x`, an lvalue. -/
 abbrev lvP (x : String) (l : SrcPos) : Expr := .mk (.var (.local x)) tPC .lvalue l
 /-- The rvalue of the `char *` local `x`. -/
-abbrev rdP (x : String) (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvP x l₁) false false) tPC .rvalue l₂
+abbrev rdP (x : String) (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvP x l₁) false false []) tPC .rvalue l₂
 
 /-- `len < 2`. -/
 abbrev lenLt2 (l : List SrcPos) : Expr :=
   .mk (.cmp .lt (.signed 32) (rdL "len" l[0]! l[1]!) (cK 2 l[2]!) false) tInt .rvalue l[3]!
 /-- `(char *)s`. -/
-abbrev castS (l : List SrcPos) : Expr := .mk (.conv .cast (rdP "s" l[0]! l[1]!) true false) tPC .rvalue l[2]!
+abbrev castS (l : List SrcPos) : Expr := .mk (.conv .cast (rdP "s" l[0]! l[1]!) true false []) tPC .rvalue l[2]!
 /-- `(char *)s + len - 1`. -/
 abbrev hiE (lc ll : List SrcPos) (a c d : SrcPos) : Expr :=
   .mk (.ptrAdd (.mk (.ptrAdd (castS lc) (rdL "len" ll[0]! ll[1]!) 1 false) tPC .rvalue a) (cK 1 c) 1 true) tPC .rvalue d
@@ -130,10 +130,10 @@ abbrev loLtHi (l : List SrcPos) : Expr :=
 abbrev starLv (x : String) (l : List SrcPos) : Expr := .mk (.deref (rdP x l[0]! l[1]!) false) tChar .lvalue l[2]!
 /-- `*x`, read. -/
 abbrev starRd (x : String) (l : List SrcPos) : Expr :=
-  .mk (.conv .lvalue (starLv x [l[0]!, l[1]!, l[2]!]) false false) tChar .rvalue l[3]!
+  .mk (.conv .lvalue (starLv x [l[0]!, l[1]!, l[2]!]) false false []) tChar .rvalue l[3]!
 /-- The rvalue of the `char` local `t`. -/
 abbrev rdT (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "t")) tChar .lvalue l₁) false false) tChar .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local "t")) tChar .lvalue l₁) false false []) tChar .rvalue l₂
 /-- `x++` (`inc`) or `x--`, `x` a `char *` local. -/
 abbrev ptrStep (inc : Bool) (x : String) (l₁ l₂ : SrcPos) : Stmt :=
   .expr (.mk (.ptrIncDec false inc (lvP x l₁) 1) tPC .rvalue l₂)
@@ -158,17 +158,17 @@ theorem rvBody_body : ∃ (l2 lc₁ lc₂ ll : List SrcPos) (a c d : SrcPos) (lw
 
 /-- `text`, decayed. -/
 abbrev txDecay (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .arrayDecay (.mk (.var (.global "text" none)) tText .lvalue l₁) false false) tPC .rvalue l₂
+  .mk (.conv .arrayDecay (.mk (.var (.global "text" none)) tText .lvalue l₁) false false []) tPC .rvalue l₂
 /-- `text + x`, `x` an `int` local. -/
 abbrev txAdd (x : String) (l : List SrcPos) : Expr :=
   .mk (.ptrAdd (txDecay l[0]! l[1]!) (rdL x l[2]! l[3]!) 1 false) tPC .rvalue l[4]!
 /-- `text[i]`, read: `*(text + i)`, a `char`. -/
 abbrev txAt (l : List SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.deref (txAdd "i" [l[0]!, l[1]!, l[2]!, l[3]!, l[4]!]) true) tChar .lvalue l[5]!) false false)
+  .mk (.conv .lvalue (.mk (.deref (txAdd "i" [l[0]!, l[1]!, l[2]!, l[3]!, l[4]!]) true) tChar .lvalue l[5]!) false false [])
     tChar .rvalue l[6]!
 /-- `text[i] op c`, `text[i]` promoted to `int`. -/
 abbrev txCmp (o : CmpOp) (c : Int) (l : List SrcPos) : Expr :=
-  .mk (.cmp o (.signed 32) (.mk (.conv .intPromotion (txAt [l[0]!, l[1]!, l[2]!, l[3]!, l[4]!, l[5]!, l[6]!]) false false)
+  .mk (.cmp o (.signed 32) (.mk (.conv .intPromotion (txAt [l[0]!, l[1]!, l[2]!, l[3]!, l[4]!, l[5]!, l[6]!]) false false [])
     tInt .rvalue l[7]!) (cK c l[8]!) false) tInt .rvalue l[9]!
 /-- `x++`, `x` an `int` local. -/
 abbrev incL (x : String) (l₁ l₂ : SrcPos) : Expr :=
@@ -193,7 +193,7 @@ abbrev scanS (lw₁ lw₂ : List SrcPos) (lo : SrcPos) (rT rP : QualType) (r₁ 
 
 /-- `putchar(text[i]);`. -/
 abbrev putS (gT gP : QualType) (lp lt : List SrcPos) : Stmt :=
-  .expr (call1E (.global "putchar" none) gT lp[0]! gP lp[1]! (.mk (.conv .assign (txAt lt) false false) tInt .rvalue lp[2]!)
+  .expr (call1E (.global "putchar" none) gT lp[0]! gP lp[1]! (.mk (.conv .assign (txAt lt) false false []) tInt .rvalue lp[2]!)
     pcFty false tInt .rvalue lp[3]!)
 
 /-- **`main`'s body**: a block declaring `i` and `start`, their

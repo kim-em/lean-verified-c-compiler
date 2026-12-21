@@ -805,7 +805,7 @@ theorem init_early_needs_rule (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (
 
 /-- A value with the frontend's implicit conversion as if by assignment
 (6.7.9p11, 6.5.16.1p2) to `int`, of `x`. -/
-def cv (x : Ast.Expr) : Ast.Expr := .mk (.conv .assign x false false) intTy .rvalue default
+def cv (x : Ast.Expr) : Ast.Expr := .mk (.conv .assign x false false []) intTy .rvalue default
 
 /-- The store of `cv x` to `a[1]`. -/
 def stc (x : Ast.Expr) : InitStep := .store #[.element 1] (cv x)
@@ -902,7 +902,7 @@ def intPtrTy : QualType := .mk (.pointer intTy) {} none
 def ptrTableTy : QualType := .mk (.array intPtrTy (.fixed 2)) {} none
 
 /-- An explicit conversion, `(int *)n`, written as a cast. -/
-def castE (x : Ast.Expr) : Ast.Expr := .mk (.conv .intToPointer x true false) intPtrTy .rvalue default
+def castE (x : Ast.Expr) : Ast.Expr := .mk (.conv .intToPointer x true false []) intPtrTy .rvalue default
 
 /-- **An explicit cast is the value's own** (6.5.4, not the
 initialisation's conversion): in `int *a[2] = {0, (int *)n}` (the first value's
@@ -1113,10 +1113,9 @@ theorem env_static_startup : InitMem LE mE := by
     match b, h with
     | 0, h =>
       cases h
-      refine ⟨bp, rfl, .objEnv (u := 0) (g := gEP) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_
-        (fun d hd' e n he _ => by rw [hd, List.mem_singleton] at hd'; subst hd'; cases he) rfl
+      refine ⟨bp, rfl, .objEnv (u := 0) (g := gEP) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_ rfl
         (fun d hd' => by rw [hd, List.mem_singleton] at hd'; subst hd'; exact Nat.dvd_refl _) rfl rfl
-        (by decide) (by rw [hd]; rfl) ⟨_, by rw [hd]; exact List.mem_singleton_self _, rfl, .inl (by decide)⟩, rfl, rfl, rfl⟩
+        (by decide) (by rw [hd]; rfl) ⟨_, by rw [hd]; exact List.mem_singleton_self _, rfl, by decide⟩, rfl, rfl, rfl⟩
       intro d hd' n hn
       rw [hd, List.mem_singleton] at hd'
       subst hd'
