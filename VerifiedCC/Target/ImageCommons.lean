@@ -875,3 +875,72 @@ def checkFileCommons (b : ByteArray) (listing : String) (units : List CompiledUn
   | .ok (f, R) => checkParsed f R listing units contracts envRet start iface protos (canonWitness w) objs
 
 end VerifiedCC.Target.ImageCommons
+
+namespace VerifiedCC.Target.ImageCommons
+
+open VerifiedCC.Target.X64 VerifiedCC.Target.Link VerifiedCC.Target.LinkCheck VerifiedCC.Target.ImageCheck
+open VerifiedCC.Target.CommonEvidence
+
+/-! ## The verdict does not read where the inputs sit (section 3.1, settled item 16) -/
+
+theorem occ_inj_of_nodup {xs : List InputObj} (h : (xs.map (·.occ)).Nodup) :
+    ∀ {a b : InputObj}, a ∈ xs → b ∈ xs → a.occ = b.occ → a = b := by
+  induction xs with
+  | nil => intro a b ha; cases ha
+  | cons x xs ih =>
+    intro a b ha hb he
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at h
+    obtain ⟨hx, hn⟩ := h
+    rcases List.mem_cons.mp ha with ha' | ha' <;> rcases List.mem_cons.mp hb with hb' | hb'
+    · rw [ha', hb']
+    · subst ha'; exact absurd ⟨b, hb', he.symm⟩ hx
+    · subst hb'; exact absurd ⟨a, ha', he⟩ hx
+    · exact ih hn ha' hb' he
+
+/-- Two permutations of one list of inputs with distinct identities have
+one canonical order. -/
+theorem canonInputs_perm {xs ys : List InputObj} (hp : xs.Perm ys) (hn : (ys.map (·.occ)).Nodup) :
+    canonInputs xs = canonInputs ys := by
+  have trans : ∀ a b c : InputObj, decide (a.occ ≤ b.occ) = true → decide (b.occ ≤ c.occ) = true →
+      decide (a.occ ≤ c.occ) = true := by
+    intro a b c h1 h2; simp only [decide_eq_true_eq] at *; omega
+  have total : ∀ a b : InputObj, (decide (a.occ ≤ b.occ) || decide (b.occ ≤ a.occ)) = true := by
+    intro a b; simp only [Bool.or_eq_true, decide_eq_true_eq]; omega
+  have hpx : (canonInputs xs).Perm ys := (List.mergeSort_perm xs _).trans hp
+  have hpy : (canonInputs ys).Perm ys := List.mergeSort_perm ys _
+  apply List.Perm.eq_of_pairwise (le := fun a b => decide (a.occ ≤ b.occ) = true)
+  · intro a b ha hb h1 h2
+    simp only [decide_eq_true_eq] at h1 h2
+    exact occ_inj_of_nodup hn (hpx.subset ha) (hpy.subset hb) (by omega)
+  · exact List.pairwise_mergeSort trans total xs
+  · exact List.pairwise_mergeSort trans total ys
+  · exact hpx.trans hpy.symm
+
+/-- **`checkFileCommons_unassoc_perm`**: the verdict is invariant under
+any permutation of the witness's inputs, the rest of the witness
+unchanged. In particular under permuting or interleaving the
+occurrences the association does not name, the associated ones keeping
+their relative order, records and rows (settled item 16): the check
+reads the inputs only in the order of their identities
+(`canonWitness`), never in their list order. -/
+theorem checkFileCommons_unassoc_perm {b : ByteArray} {listing : String} {units : List CompiledUnit}
+    {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
+    {protos : List ForeignFn} {objs : List UnitObj} {w w' : InputWitness}
+    (hperm : w'.inputs.Perm w.inputs) (hrest : { w' with inputs := w.inputs } = w) :
+    checkFileCommons b listing units contracts envRet start iface protos w' objs =
+      checkFileCommons b listing units contracts envRet start iface protos w objs := by
+  have hd : occDistinct w' = occDistinct w := by
+    unfold occDistinct
+    exact decide_eq_decide.mpr (hperm.map _).nodup_iff
+  have hc : (w.inputs.map (·.occ)).Nodup → canonWitness w' = canonWitness w := by
+    intro hn
+    unfold canonWitness
+    rw [canonInputs_perm hperm hn, ← hrest]
+  unfold checkFileCommons
+  rw [hd]
+  by_cases hn : (w.inputs.map (·.occ)).Nodup
+  · rw [hc hn]
+  · have : occDistinct w = false := by simp [occDistinct, hn]
+    simp [this]
+
+end VerifiedCC.Target.ImageCommons
