@@ -696,6 +696,81 @@ inductive FVaEntry (fl : FrameLayout) (B : Nat) : Option (Nat × Nat × Nat) →
       writeBytes m (B - r) rb = some m₁ → writeBytes m₁ B ob = some m₂ →
       FVaEntry fl B (some (gp, fp, o)) vs m m₂
 
+/-- The psABI class of an ABI value as a trailing argument of a variadic
+call (as `IR.vaClassOfSty` of its type): SSE for a value of class SSE,
+one INTEGER eightbyte otherwise (the machine's arguments are of the
+first two shapes, `Backend.X64.Mx.abiArgs`). -/
+def abiVaClass : C.AbiVal → C.VaClass
+  | .sse .. => .sse
+  | _ => .int 1
+
+/-- The bytes of an ABI value as a trailing argument: its width's
+`w / 8` little-endian bytes (none for the shapes no machine argument
+has). -/
+def abiVaBytes : C.AbiVal → List (BitVec 8)
+  | .mk w v => bytesOf v (w / 8)
+  | .sse w v => bytesOf v (w / 8)
+  | _ => []
+
+/-- `fvaLayout` over ABI values (the machine semantics' variadic entry,
+`Backend.X64.Mx`): the same places and bytes as the flat values'
+(`avaLayout_abi`). -/
+def avaLayout : Nat → Nat → Nat → List C.AbiVal → List (C.VaPlace × List (BitVec 8)) × Nat
+  | _, _, o, [] => ([], o)
+  | gp, fp, o, v :: vs =>
+    let (pl, gp', fp', o') := C.vaNext gp fp o (abiVaClass v)
+    let (r, n) := avaLayout gp' fp' o' vs
+    ((pl, abiVaBytes v) :: r, n)
+
+/-- `fvaSize` over ABI values. -/
+def avaSize : Option (Nat × Nat × Nat) → List C.AbiVal → Nat
+  | some (gp, fp, o), vs => max (avaLayout gp fp o vs).2 1
+  | none, _ => 0
+
+theorem avaLayout_abi (gp fp o : Nat) (vs : List FVal) :
+    avaLayout gp fp o (vs.map FVal.abi) = fvaLayout gp fp o vs := by
+  induction vs generalizing gp fp o with
+  | nil => rfl
+  | cons v vs ih =>
+    obtain ⟨t, x⟩ := v
+    have hc : abiVaClass (FVal.abi ⟨t, x⟩) = vaClassOfSty t ∧
+        abiVaBytes (FVal.abi ⟨t, x⟩) = bytesOf x (t.width / 8) := by
+      cases t <;> exact ⟨rfl, rfl⟩
+    simp only [List.map_cons, avaLayout, fvaLayout, hc.1, hc.2, ih]
+
+theorem avaSize_abi (va : Option (Nat × Nat × Nat)) (vs : List FVal) :
+    avaSize va (vs.map FVal.abi) = fvaSize va vs := by
+  rcases va with _ | ⟨gp, fp, o⟩
+  · rfl
+  · simp only [avaSize, fvaSize, avaLayout_abi]
+
+/-- `FVaEntry` over ABI values (the machine semantics' variadic entry):
+`FVaEntry` of the flat values whose ABI values they are
+(`aVaEntry_abi`). -/
+inductive AVaEntry (fl : FrameLayout) (B : Nat) : Option (Nat × Nat × Nat) → List C.AbiVal → FMem → FMem → Prop
+  | plain {vs m} : AVaEntry fl B none vs m m
+  | va {gp fp o vs m r rb ob m₁ m₂} : fl.vaOff = some r → rb.length = C.vaRegSaveSize →
+      ob.length = avaSize (some (gp, fp, o)) vs →
+      (∀ x ∈ (avaLayout gp fp o vs).1, FVaSlotIn rb ob x.1 x.2) →
+      writeBytes m (B - r) rb = some m₁ → writeBytes m₁ B ob = some m₂ →
+      AVaEntry fl B (some (gp, fp, o)) vs m m₂
+
+theorem aVaEntry_abi {fl : FrameLayout} {B : Nat} {va : Option (Nat × Nat × Nat)} {vs : List FVal} {m m' : FMem} :
+    AVaEntry fl B va (vs.map FVal.abi) m m' ↔ FVaEntry fl B va vs m m' := by
+  constructor
+  · intro h
+    cases h with
+    | plain => exact .plain
+    | va h1 h2 h3 h4 h5 h6 =>
+      rw [avaSize_abi] at h3; rw [avaLayout_abi] at h4
+      exact .va h1 h2 h3 h4 h5 h6
+  · intro h
+    cases h with
+    | plain => exact .plain
+    | va h1 h2 h3 h4 h5 h6 =>
+      rw [← avaSize_abi] at h3; rw [← avaLayout_abi] at h4
+      exact .va h1 h2 h3 h4 h5 h6
+
 /-- A call instruction whose operands are evaluated: into a function the
 units define (its frame below the aligned stack pointer), a fault if
 that frame would reach the guard, or an external call (whose signature

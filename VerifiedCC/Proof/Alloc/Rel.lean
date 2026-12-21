@@ -77,11 +77,11 @@ inductive SR : State → State → Prop
 variable {S}
 
 theorem Same.with {a' a : Act} (h : Same a' a) (ρ' ρ : Regs) : Same { a' with regs := ρ' } { a with regs := ρ } :=
-  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig⟩
+  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, h.vaOut⟩
 
 theorem Same.ofFn {a' a : Act} (hfn : a'.fn = renF S a.fn) (hu : a'.unit = a.unit) (hb : a'.base = a.base)
-    (hf : a'.frame = a.frame) (ho : a'.outSP = a.outSP) (hh : a'.heap = a.heap) : Same a' a :=
-  ⟨hu, hb, hf, ho, hh, by rw [hfn]; rfl, by rw [hfn]; rfl⟩
+    (hf : a'.frame = a.frame) (ho : a'.outSP = a.outSP) (hh : a'.heap = a.heap) (hv : a'.vaOut = a.vaOut) : Same a' a :=
+  ⟨hu, hb, hf, ho, hh, by rw [hfn]; rfl, by rw [hfn]; rfl, by rw [hfn]; rfl, hv⟩
 
 theorem stkReserved_rel {stk' stk : List Frame} (h : StkRel S stk' stk) : stkReserved stk' = stkReserved stk := by
   induction h with
@@ -196,17 +196,24 @@ theorem envWrong_rel {stk' stk : List Frame} (h : StkRel S stk' stk) (m : FMem) 
         rw [renF, Func.rename_params, argsShape_rename]; rfl
       simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq, reduceCtorEq, and_false, exists_false,
         false_or]
+      have hv : (renF S fn).va = fn.va := rfl
       refine and_congr ?_ ?_
       · constructor
-        · rintro ⟨u', fn', ⟨rfl, rfl⟩, h2⟩; exact ⟨_, _, ⟨rfl, rfl⟩, hs.1 h2⟩
-        · rintro ⟨u', fn', ⟨rfl, rfl⟩, h2⟩; exact ⟨_, _, ⟨rfl, rfl⟩, hs.2 h2⟩
+        · rintro (⟨u', fn', ⟨rfl, rfl⟩, h2⟩ | ⟨u', fn', ⟨rfl, rfl⟩, h1, h2⟩)
+          · exact .inl ⟨_, _, ⟨rfl, rfl⟩, hv ▸ h2⟩
+          · exact .inr ⟨_, _, ⟨rfl, rfl⟩, hv ▸ h1, hs.1 h2⟩
+        · rintro (⟨u', fn', ⟨rfl, rfl⟩, h2⟩ | ⟨u', fn', ⟨rfl, rfl⟩, h1, h2⟩)
+          · exact .inl ⟨_, _, ⟨rfl, rfl⟩, hv.symm ▸ h2⟩
+          · exact .inr ⟨_, _, ⟨rfl, rfl⟩, hv.symm ▸ h1, hs.2 h2⟩
       constructor
-      · rintro (h1 | ⟨u', fn', m', ⟨rfl, rfl⟩, hr, hb⟩)
+      · rintro (h1 | ⟨u', fn', m', ⟨rfl, rfl⟩, hr, hb⟩ | ⟨u', fn', m', ⟨rfl, rfl⟩, hr, hb⟩)
         · exact .inl h1
-        · exact .inr ⟨u, fn, m', ⟨rfl, rfl⟩, hr, hf ▸ hb⟩
-      · rintro (h1 | ⟨u', fn', m', ⟨rfl, rfl⟩, hr, hb⟩)
+        · exact .inr (.inl ⟨u, fn, m', ⟨rfl, rfl⟩, hr, hv ▸ hb⟩)
+        · exact .inr (.inr ⟨u, fn, m', ⟨rfl, rfl⟩, hr, hf ▸ hb⟩)
+      · rintro (h1 | ⟨u', fn', m', ⟨rfl, rfl⟩, hr, hb⟩ | ⟨u', fn', m', ⟨rfl, rfl⟩, hr, hb⟩)
         · exact .inl h1
-        · exact .inr ⟨u, renF S fn, m', ⟨rfl, rfl⟩, hr, hf ▸ hb⟩
+        · exact .inr (.inl ⟨u, renF S fn, m', ⟨rfl, rfl⟩, hr, hv.symm ▸ hb⟩)
+        · exact .inr (.inr ⟨u, renF S fn, m', ⟨rfl, rfl⟩, hr, hf ▸ hb⟩)
   | exit s ops => simp only [EnvWrong]; rw [envRespBad_rel P FL h]
   | abort ops => simp only [EnvWrong]; rw [envRespBad_rel P FL h]
   | envStep ops =>
