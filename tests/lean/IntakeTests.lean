@@ -3458,6 +3458,19 @@ theorem fnptr_twin_site :
       (["slice.fnptr-twin"], [], []) := by
   decide +kernel
 
+/-- A call through a local function pointer whose type names entry 0. -/
+private def twinCall : Expr :=
+  .mk (.call (.mk (.var (.local "p")) (fnPtrQ (fnTy [sPtrQ])) .rvalue (at_ "t.c")) #[] (fnTy [sPtrQ]) false)
+    intQ .rvalue (at_ "t.c")
+
+/-- The twin walk of an expression and of a statement (`Expr.twin?`,
+`twinStmt`): an indirect call's callee is walked (its type names entry
+0); with entry 0 not twinned, nothing is found. -/
+theorem fnptr_twin_expr :
+    ((Expr.twin? (fun c => c == 0) twinCall).isSome, (twinStmt (fun c => c == 0) (.expr twinCall)).size,
+      (Expr.twin? (fun c => c == 1) twinCall).isSome) = (true, 1, false) := by
+  decide +kernel
+
 -- One tag and kind: twins whatever the members (a third unit's
 -- incomplete entry is compatible with both); a structure and a union of
 -- one tag are not.
@@ -3473,6 +3486,8 @@ theorem fnptr_twin_site :
 #guard compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("b", 0), ("a", 0)] 4 true)
 #guard !compTwin (tComp none [("a", 0)] 4) (tComp (some "A") [("a", 0)] 4)
 #guard !compTwin (tComp none [("a", 0)] 4) (tComp none [("a", 0)] 4 true)
+-- Unions of as many members, of other names: not twins.
+#guard !compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("a", 0), ("c", 0)] 4 true)
 -- Each checked key alone: one name and order, another offset; one
 -- member, one with a bit-field layout; and what is not compared: the size
 -- (`struct { int n; char d[]; }` against `char d[8]`, compatible in C17

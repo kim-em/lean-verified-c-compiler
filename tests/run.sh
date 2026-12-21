@@ -4620,7 +4620,7 @@ else fail "intake: fnptr-twin-tag.c with its foreign unit: $(head -3 "$tt/err")"
 # twin-plain-a.c and twin-plain-b.c, has the tagged twins and no function
 # type naming them, and links.
 lu="$root/tests/link-units"; tx="$out/twin-link"; mkdir -p "$tx"
-gcc -c "$lu/twin-foreign.c" -o "$tx/foreign.o"
+gcc -fPIE -c "$lu/twin-foreign.c" -o "$tx/foreign.o"
 for t in "twin-get twin-call foreign.o:twin-get.c:10:" "twin-flex-get twin-flex-call :twin-flex-get.c:10:"; do
   read -r ua ub uf <<< "${t%%:*}"; pos=${t#*:}
   extra=(); gsrc=("$lu/$ua.c" "$lu/$ub.c")

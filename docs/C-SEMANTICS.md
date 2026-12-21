@@ -13644,7 +13644,9 @@ over-approximation, and refuses more than the programs it is for:
   two units that it finds compatible are not refused: the home can then
   be any unit naming one. The sites are the types of every expression of
   the function bodies and static initialisers (but a direct call's
-  callee, `f(&t)`, whose type is the declaration's), and of every
+  callee, `f(&t)`, whose type is the declaration's; `(*f)(&t)` is no
+  direct call by `Slice.calleeDirect` and is checked, an over-refusal),
+  and of every
   global, function result and parameter, parameter object and local the
   unit defines, or declares and uses; a cast, a union member access and
   a byte copy's objects are each such an expression or object, so the

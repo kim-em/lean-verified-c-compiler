@@ -2052,7 +2052,8 @@ def linkUnit (n : String) : IO String := IO.FS.readFile s!"tests/link-units/{n}.
 /-- **The link check judges the programs the intake accepted** (fn-ptr
 F3b-ii, for `CLinkCheck.twinUnitsOK`): every unit the driver hands to
 `CLinkCheck.problem` is a program `p` it compiled with
-`CUnit.compileProgram` (a unit compiled in the invocation, `compileCSrc`;
+`CUnit.compileProgram` (a unit compiled in the invocation, `compileToAsm`
+through `CUnit.emitText`, or `compileCSrc` for a `--c-unit` replay;
 one replayed from its record, `compileRecorded`, refused when stale; a
 frozen one, compiled from its AST record's `unit`), and a program
 `compileProgram` compiles passes the intake's check (`Compile.sourceCheck`,
@@ -2108,6 +2109,19 @@ theorem link_twins : True := by
     "struct S { int a; }; int (*get_f(void))(void); int g(struct S *s) { return ((int (*)(struct S *))get_f())(s); }"]) (some true)
   run_tac expectEq (links? ["typedef struct { int n; char d[]; } A; A *pa; int ga(void) { return pa != 0; }",
     "typedef struct { int n; char d[8]; } B; B b = { 1 }; int ga(void); int gb(void) { return b.n + ga(); }"]) (some true)
+  -- Untagged twins of other member types (`ldiv_t`- and `lldiv_t`-shaped);
+  -- unions, permuted (compatible: links) and of other member names
+  -- (refused); two pairs of which one is compatible, so that the joint
+  -- comparison fails and the pairwise one finds the incompatible one.
+  run_tac expectEq (links? ["typedef struct { long quot; long rem; } L; int f(L *); int (*g(void))(void) { return (int (*)(void))f; }",
+    "typedef struct { long long quot; long long rem; } LL; LL x = { 1, 2 };"]) (some false)
+  run_tac expectEq (links? ["union U { int a; long b; }; int f(union U *); int (*g(void))(void) { return (int (*)(void))f; }",
+    "union U { long b; int a; }; union U x = { 1 };"]) (some true)
+  run_tac expectEq (links? ["union U { int a; long b; }; int f(union U *); int (*g(void))(void) { return (int (*)(void))f; }",
+    "union U { int a; long c; }; union U x = { 1 };"]) (some false)
+  run_tac expectEq ((["struct S { int a; }; struct T { int t; }; void (*p)(struct S *, struct T *);",
+    "struct S { long b; }; struct T { int t; }; struct S s = { 1 }; struct T t = { 2 };"].mapM elabUnit?).bind CLinkCheck.problem |>.map
+      fun m => (decide ((m.splitOn "names 'struct S'").length > 1), decide ((m.splitOn "names 'struct T'").length > 1))) (some (true, false))
   -- The refusal names the site and the other unit's twin.
   run_tac do expectEq (((([← linkUnit "twin-get", ← linkUnit "twin-call"]).mapM elabUnit?).bind CLinkCheck.problem).map
     fun m => (m.splitOn "whose function type names 'struct S'").length > 1 &&
