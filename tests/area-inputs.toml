@@ -68,7 +68,8 @@
 # run, only when `tests/run.sh --gate --check-env` exits 0 there (in a
 # checkout holding only its commit's files), reusing results only from a
 # run whose check printed the same `state=` line, after the build and
-# before any check, and after every check. Files under HOME (elan, git configuration, the Lake and header
+# before any check, and once more after all
+# the checks have finished. Files under HOME (elan, git configuration, the Lake and header
 # caches) are the gate host's. And results are reused only from a run in
 # a fresh worktree (coordinator ruling, round-21 checkpoint): a vcc-newwt
 # worktree made for that head and never used before, whose private git

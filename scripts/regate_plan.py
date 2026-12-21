@@ -141,14 +141,20 @@ directory outside .git and .lake, and .lake to hold only packages/ with
 no .lake/packages/*/.lake (vcc-newwt seeds the dependency checkouts
 alone, without their .lake: no build outputs, which the build takes from
 the artifact cache, and no package overrides file); failing any, genv=1
-(`fresh=no: REASON`). So no __pycache__ exists before the run, and an
+(`fresh=no: REASON`). tests/run.sh --gate --check-env adds its own
+conditions: PYTHONDONTWRITEBYTECODE=1 exactly; a checkout path of
+letters, digits and . _ / + - only (the harnesses split tool paths on
+blanks); no replacement refs (git runs without replacement objects, as
+here); and scripts/dep_pins.py --strict (no ignored file in a dependency
+checkout but its .lake/, real directories, executable bits compared). So
+no __pycache__ exists before the run, and an
 interpreter has no earlier bytecode to read; the areas run with
 PYTHONDONTWRITEBYTECODE=1 and no bytecode prefix. The build, the
 planner and every check run in the fixed environment too (only git
 keeps the caller's); when the first sample below fails, every area
 runs. tests/run.sh --gate --check-env is sampled after the build,
 before any check (the build moves the dependency checkouts to their
-pins), and again after every check, and both must exit 0 with the same
+pins), and once more after all the checks have finished, and both must exit 0 with the same
 state line; after the run the checkout holds the run's
 own tests/out/ and __pycache__/, which that check allows.
 

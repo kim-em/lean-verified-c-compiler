@@ -196,6 +196,14 @@ if [ "$gate" = 1 ]; then
       gate_extra+=" elan:not-this-checkout's-lean-toolchain"
     fi
   fi
+  # PYTHONDONTWRITEBYTECODE=1, exactly (the fixed environment's); and a
+  # checkout path of plain characters only (letters, digits, . _ / + -):
+  # the harnesses pass tool paths as strings split on blanks, and write
+  # them unquoted into generated scripts.
+  case $'\n'"$gate_rec" in *$'\n'PYTHONDONTWRITEBYTECODE=1$'\n'*) ;; *) gate_extra+=" PYTHONDONTWRITEBYTECODE:not-1" ;; esac
+  for p in "$root" "$root_p"; do
+    case $p in *[!A-Za-z0-9._/+-]*) gate_extra+=" checkout:path-characters"; break ;; esac
+  done
   # The checkout itself: its commit's files and no others. No untracked
   # or modified file (executable bits compared whatever core.fileMode
   # says); no ignored entry but the build outputs, scratch and caches
@@ -205,10 +213,15 @@ if [ "$gate" = 1 ]; then
   # are (git hash-object --no-filters), are its blob's at HEAD: git's
   # status compares them after its conversions (core.autocrlf, eol,
   # filters), which can make a changed file read as clean.
-  if ! gate_st=$(git -C "$root" -c core.fileMode=true -c core.sparseCheckout=false status --porcelain=v1 \
+  # Git without replacement objects (as the planner and
+  # scripts/dep_pins.py run it): each commit and tree the original one;
+  # and a repository with replacement refs is refused, since other users
+  # of git would see the replacement.
+  if ! gate_st=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" -c core.fileMode=true -c core.sparseCheckout=false status --porcelain=v1 \
         --untracked-files=normal --ignored 2> /dev/null) \
-      || ! gate_flags=$(git -C "$root" ls-files -v 2> /dev/null) \
-      || ! gate_sparse=$(git -C "$root" config --bool core.sparseCheckout 2> /dev/null; [ $? -le 1 ]); then
+      || ! gate_flags=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" ls-files -v 2> /dev/null) \
+      || ! gate_repl=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" for-each-ref --format='%(refname)' refs/replace/ 2> /dev/null) \
+      || ! gate_sparse=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" config --bool core.sparseCheckout 2> /dev/null; [ $? -le 1 ]); then
     gate_extra+=" checkout:status-unknown"
   else
     while IFS= read -r l; do
@@ -221,10 +234,11 @@ if [ "$gate" = 1 ]; then
     done <<< "$gate_st"
     case $'\n'"$gate_flags" in *$'\n'[a-zS]' '*) gate_extra+=" checkout:index-flags" ;; esac
     [ "$gate_sparse" = true ] && gate_extra+=" checkout:sparse"
+    [ -z "$gate_repl" ] || gate_extra+=" checkout:replace-refs"
     # HEAD's blobs (regular files: a link's target, compared by status,
     # has no conversion), one per line, a quoted name (a newline, tab,
     # quote or backslash in it) refused; then the files' own bytes.
-    if ! gate_tree=$(git -C "$root" -c core.quotePath=false ls-tree -r --full-tree HEAD 2> /dev/null); then
+    if ! gate_tree=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" -c core.quotePath=false ls-tree -r --full-tree HEAD 2> /dev/null); then
       gate_extra+=" checkout:status-unknown"
     else
       gate_blobs= gate_paths=
@@ -237,7 +251,7 @@ if [ "$gate" = 1 ]; then
             gate_paths+="$m"$'\n' ;;
         esac
       done <<< "$gate_tree"
-      if ! gate_raw=$(cd "$root" && printf '%s' "$gate_paths" | git hash-object --no-filters --stdin-paths 2> /dev/null); then
+      if ! gate_raw=$(cd "$root" && printf '%s' "$gate_paths" | GIT_NO_REPLACE_OBJECTS=1 git hash-object --no-filters --stdin-paths 2> /dev/null); then
         gate_extra+=" checkout:status-unknown"
       elif [ "$gate_raw"$'\n' != "$gate_blobs" ] && [ -n "$gate_paths$gate_raw" ]; then
         gate_extra+=" checkout:bytes-not-its-commit"
@@ -250,7 +264,7 @@ if [ "$gate" = 1 ]; then
   # index entry marked, no sparse checkout, and their files' bytes their
   # blobs; .lake/ is otherwise outside the state.
   if [ "$check_env" = 1 ]; then
-    (cd "$root" && python3 -I scripts/dep_pins.py > /dev/null 2>&1) || gate_extra+=" deps:not-the-pinned-checkouts"
+    (cd "$root" && python3 -I scripts/dep_pins.py --strict > /dev/null 2>&1) || gate_extra+=" deps:not-the-pinned-checkouts"
   fi
   if [ "${VCC_GATE_ENV:-}" != 1 ] || [ -n "$gate_extra" ]; then
     gate_why="not the gate's environment (VCC_GATE_ENV=${VCC_GATE_ENV:-unset}; reasons:${gate_extra:- none})"
@@ -6204,25 +6218,26 @@ if ! gate_set; then
   fail "run.sh --gate: the probes' scratch setup failed (under $gate_tmp)"
 else
 gate_base="$gate_dir/good:/usr/bin:/bin"
+g_benv=(PYTHONDONTWRITEBYTECODE=1)  # the fixed environment's, in every probe but those of it
 # gate_probe PATH ARG... -- VAR=VALUE...: the areas the copy's run.sh --selftest-areas --gate ARG...
 # selects under env -i with that PATH, the baseline HOME and the VARs,
 # comma-separated, then ":" and its exit status.
 gate_probe() { local pa=$1 r; shift; local args=(); while [ "$1" != -- ]; do args+=("$1"); shift; done; shift
-  r=$(env -i PATH="$pa" HOME="$gate_dir/home" "$@" VCC_RUN_SH_SELFTEST=1 timeout 60 bash "$gate_repo/tests/run.sh" \
+  r=$(env -i PATH="$pa" HOME="$gate_dir/home" "${g_benv[@]}" "$@" VCC_RUN_SH_SELFTEST=1 timeout 60 bash "$gate_repo/tests/run.sh" \
     --selftest-areas --gate "${args[@]}" 2>/dev/null | paste -sd, -; exit "${PIPESTATUS[0]}")
   echo "$r:$?"; }
 gate_run() { local o=$1; shift; gate_probe "$gate_base" --only="$o" -- "$@"; }
 all_areas=$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | paste -sd, -)
-g_in=$(gate_run scripts VCC_GATE_ENV=1); g_py=$(gate_run scripts VCC_GATE_ENV=1 PYTHONDONTWRITEBYTECODE=1); g_pfx=$(gate_run scripts VCC_GATE_ENV=1 PYTHONPYCACHEPREFIX=/var/tmp/x); g_nomark=$(gate_run scripts); g_extra=$(gate_run scripts VCC_GATE_ENV=1 CC_UNDER_TEST=x)
+g_in=$(gate_run scripts VCC_GATE_ENV=1); g_benv=(); g_py=$(gate_run scripts VCC_GATE_ENV=1); g_benv=(PYTHONDONTWRITEBYTECODE=1); g_pfx=$(gate_run scripts VCC_GATE_ENV=1 PYTHONPYCACHEPREFIX=/var/tmp/x); g_nomark=$(gate_run scripts); g_extra=$(gate_run scripts VCC_GATE_ENV=1 CC_UNDER_TEST=x)
 g_fn=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_gcc%%=() {  command gcc "$@"; }')
 g_sed=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_sed%%=() {  return 1; }')
 g_decl=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_declare%%=() {  return 0; }')
 g_odd=$(gate_run scripts VCC_GATE_ENV=1 'foo-bar=visible')
 g_stale=$(gate_run not-an-area); g_bad=$(gate_run not-an-area VCC_GATE_ENV=1)
 g_all="$all_areas:0"
-if [ "$g_in" = scripts:0 ] && [ "$g_py" = scripts:0 ] && [ "$g_pfx" = "$g_all" ] && [ "$g_nomark" = "$g_all" ] && [ "$g_extra" = "$g_all" ] && [ "$g_fn" = "$g_all" ] \
+if [ "$g_in" = scripts:0 ] && [ "$g_py" = "$g_all" ] && [ "$g_pfx" = "$g_all" ] && [ "$g_nomark" = "$g_all" ] && [ "$g_extra" = "$g_all" ] && [ "$g_fn" = "$g_all" ] \
     && [ "$g_sed" = "$g_all" ] && [ "$g_decl" = "$g_all" ] && [ "$g_odd" = "$g_all" ] && [ "$g_stale" = "$g_all" ] && [ "$g_bad" = ":2" ]; then
-  pass "run.sh --gate: --only holds in the gate's environment (with PYTHONDONTWRITEBYTECODE too, not a bytecode prefix); without VCC_GATE_ENV=1, with another variable (one bash does not list too) or an exported function (one shadowing declare or sed too), every area runs (an --only list is then not read); in it, an unknown area is refused"
+  pass "run.sh --gate: --only holds in the gate's environment (PYTHONDONTWRITEBYTECODE=1 in it; without it, or with a bytecode prefix, every area runs); without VCC_GATE_ENV=1, with another variable (one bash does not list too) or an exported function (one shadowing declare or sed too), every area runs (an --only list is then not read); in it, an unknown area is refused"
 else fail "run.sh --gate: in [$g_in] python [$g_py] prefix [$g_pfx] no marker [$g_nomark] extra [$g_extra] function [$g_fn] sed [$g_sed] declare [$g_decl] odd name [$g_odd] stale [$g_stale] bad [$g_bad]"; fi
 # Round 14 F04, F05, rounds 15-18: PATH entries, and elan (one that
 # reports another toolchain, one that reports this one but fails).
@@ -6249,8 +6264,8 @@ else fail "run.sh --gate: PATH entries and elan: got [$g_p]"; fi
 # each change it, and the same cache reached through a link from
 # .cache/bench is read as it is (its state the same, not an absent
 # cache's); nothing else changes it.
-gate_ce() { local r pa=$1; shift; r=$(env -i PATH="$pa" HOME="$gate_dir/home" VCC_GATE_ENV=1 "$@" VCC_RUN_SH_SELFTEST=1 timeout 60 \
-  bash "$gate_repo/tests/run.sh" --selftest-areas --gate --check-env 2>&1); echo "$r:$?"; }
+gate_ce() { local r pa=$1; shift; r=$(env -i PATH="$pa" HOME="$gate_dir/home" VCC_GATE_ENV=1 "${g_benv[@]}" "$@" VCC_RUN_SH_SELFTEST=1 \
+  timeout 60 bash "${g_run:-$gate_repo/tests/run.sh}" --selftest-areas --gate --check-env 2>&1); echo "$r:$?"; }
 g_hex='state=[0-9a-f]{64}:0'
 g_why="run.sh --gate --check-env: not the gate's environment (VCC_GATE_ENV=1; reasons:"
 g_c0=$(gate_ce "$gate_base"); g_c0b=$(gate_ce "$gate_base"); g_c1=$(gate_ce "$gate_base:")
@@ -6277,6 +6292,20 @@ gate_gitc "$g_dep" update-index --assume-unchanged lakefile.toml; g_da=$(gate_ce
 gate_gitc "$g_dep" update-index --no-assume-unchanged lakefile.toml
 echo '{"version": "1.1.0", "packages": []}' > "$gate_repo/.lake/package-overrides.json"; g_ov=$(gate_ce "$gate_base")
 rm "$gate_repo/.lake/package-overrides.json"
+# An ignored file in the dependency checkout (scripts/dep_pins.py --strict).
+echo 'scratch.lean' >> "$g_dep/.git/info/exclude"; echo x > "$g_dep/scratch.lean"; g_dign=$(gate_ce "$gate_base")
+rm "$g_dep/scratch.lean"
+# Replacement refs, in the checkout and in the dependency: a commit with
+# the same tree standing in for HEAD.
+g_alt=$(gate_gitc "$gate_repo" commit-tree -m alt 'HEAD^{tree}'); gate_git replace HEAD "$g_alt"; g_repl=$(gate_ce "$gate_base")
+gate_git replace -d HEAD
+g_alt=$(gate_gitc "$g_dep" commit-tree -m alt 'HEAD^{tree}'); gate_gitc "$g_dep" replace HEAD "$g_alt" > /dev/null
+g_drepl=$(gate_ce "$gate_base"); gate_gitc "$g_dep" replace -d HEAD > /dev/null
+# PYTHONDONTWRITEBYTECODE absent, empty or another value.
+g_benv=(); g_nob=$(gate_ce "$gate_base"); g_nob0=$(gate_ce "$gate_base" PYTHONDONTWRITEBYTECODE=); g_nob1=$(gate_ce "$gate_base" PYTHONDONTWRITEBYTECODE=0)
+g_benv=(PYTHONDONTWRITEBYTECODE=1)
+# The checkout reached through a path with a blank.
+ln -s "$gate_dir" "$gate_dir/sp ace"; g_sp=$(g_run="$gate_dir/sp ace/repo/tests/run.sh" gate_ce "$gate_base"); rm "$gate_dir/sp ace"
 # PATH not inherited (bash then sets its own, unexported) and PATH
 # inherited with that same value: different states. Bash's own PATH is
 # the host's, so these two run only when it finds no elan (one the
@@ -6286,7 +6315,7 @@ g_pathok=1 g_pathnote=
 if [ -n "$(env -i PATH="$g_dpath" /bin/bash --norc --noprofile -c 'command -v elan')" ]; then
   g_pathnote=" (the PATH-presence pair skipped: bash's default PATH finds an elan)"
 else
-  g_nopath=$(r=$(env -i HOME="$gate_dir/home" VCC_GATE_ENV=1 VCC_RUN_SH_SELFTEST=1 "$g_tmo" 60 /bin/bash "$gate_repo/tests/run.sh" \
+  g_nopath=$(r=$(env -i HOME="$gate_dir/home" VCC_GATE_ENV=1 "${g_benv[@]}" VCC_RUN_SH_SELFTEST=1 "$g_tmo" 60 /bin/bash "$gate_repo/tests/run.sh" \
     --selftest-areas --gate --check-env 2>&1); echo "$r:$?")
   g_defpath=$(gate_ce "$g_dpath")
   [[ $g_nopath =~ ^$g_hex$ ]] && [[ $g_defpath =~ ^$g_hex$ ]] && [ "$g_nopath" != "$g_defpath" ] || g_pathok=0
@@ -6302,12 +6331,14 @@ if [[ $g_c0 =~ ^$g_hex$ ]] && [[ $g_lang =~ ^$g_hex$ ]] && [[ $g_c4 =~ ^$g_hex$ 
     && [ "$g_sort" = "run.sh --gate --check-env: the local inputs could not be read, or the state not printed:1" ] \
     && [ "$g_crlf" = "$g_why checkout:bytes-not-its-commit):1" ] \
     && [ "$g_dd" = "$g_why deps:not-the-pinned-checkouts):1" ] && [ "$g_da" = "$g_why deps:not-the-pinned-checkouts):1" ] \
-    && [ "$g_ov" = "$g_why deps:not-the-pinned-checkouts):1" ] \
+    && [ "$g_ov" = "$g_why deps:not-the-pinned-checkouts):1" ] && [ "$g_dign" = "$g_ov" ] && [ "$g_drepl" = "$g_ov" ] \
+    && [ "$g_repl" = "$g_why checkout:replace-refs deps:not-the-pinned-checkouts):1" ] && [ "$g_sp" = "$g_why checkout:path-characters):1" ] \
+    && [ "$g_nob" = "$g_why PYTHONDONTWRITEBYTECODE:not-1):1" ] && [ "$g_nob0" = "$g_nob" ] && [ "$g_nob1" = "$g_nob" ] \
     && [ "$g_c1" = "$g_why PATH-entry:''):1" ] && [ "$g_c5" = "$g_why checkout:not-its-commit):1" ] \
     && [ "$g_ign" = "$g_why checkout:ignored-local-file:'stray'):1" ] && [ "$g_au" = "$g_why checkout:index-flags):1" ] \
     && [ "$g_c6" = "$g_why checkout:not-its-commit checkout:bytes-not-its-commit):1" ]; then
-  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode, a record replaced by a link to it, an allowlisted value, and PATH inherited rather than bash's own each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, an assume-unchanged entry, bytes git's conversions call clean, a dirty dependency checkout or one with an assume-unchanged entry, a Lake package overrides file beside clean pinned checkouts), running nothing, and no state line when a step of its digest fails; with --only, or without --gate, refused$g_pathnote"
-else fail "run.sh --gate --check-env: in [$g_c0|$g_c0b|$g_c0c] lang [$g_lang] cache [$g_c4] mode [$g_mode] sub-link [$g_sub] link [$g_lnk] out [$g_c1] untracked [$g_c5] ignored [$g_ign] assume [$g_au] crlf [$g_crlf] dep dirty [$g_dd] dep assume [$g_da] overrides [$g_ov] no PATH [${g_nopath:-}] default PATH [${g_defpath:-}] sort [$g_sort] modified [$g_c6] with --only [$g_c2] without --gate [$g_c3]"; fi
+  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode, a record replaced by a link to it, an allowlisted value, and PATH inherited rather than bash's own each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, an assume-unchanged entry, bytes git's conversions call clean, a dirty dependency checkout or one with an assume-unchanged entry, a Lake package overrides file beside clean pinned checkouts, an ignored file in a dependency checkout, replacement refs in either, PYTHONDONTWRITEBYTECODE absent, empty or not 1, a checkout path with a blank), running nothing, and no state line when a step of its digest fails; with --only, or without --gate, refused$g_pathnote"
+else fail "run.sh --gate --check-env: in [$g_c0|$g_c0b|$g_c0c] lang [$g_lang] cache [$g_c4] mode [$g_mode] sub-link [$g_sub] link [$g_lnk] out [$g_c1] untracked [$g_c5] ignored [$g_ign] assume [$g_au] crlf [$g_crlf] dep dirty [$g_dd] dep assume [$g_da] overrides [$g_ov] dep ignored [$g_dign] dep replace [$g_drepl] replace [$g_repl] no bytecode setting [$g_nob|$g_nob0|$g_nob1] blank path [$g_sp] no PATH [${g_nopath:-}] default PATH [${g_defpath:-}] sort [$g_sort] modified [$g_c6] with --only [$g_c2] without --gate [$g_c3]"; fi
 fi
 # The blocks themselves, by the textual convention (lines that are exactly
 # `if area NAME; then` and `fi # NAME`, from column 0; not shell parsing):

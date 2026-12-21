@@ -5,7 +5,7 @@ Threat model: accidental staleness only, meaning a checkout left at an old
 revision, an uncommitted edit, or a wrong remote. Nobody is crafting a
 hostile .lake/packages or git config.
 
-Usage: python3 -I scripts/dep_pins.py [--root DIR]      (Python 3.8 or later)
+Usage: python3 -I scripts/dep_pins.py [--strict] [--root DIR]      (Python 3.8 or later)
        python3 -I scripts/dep_pins.py --selftest
 
 Run it after `lake build`: Lake moves each checkout of the dependency
@@ -27,6 +27,14 @@ packagesDir (which Lake writes there; this check needs it):
 5. each requirement of the package's own configuration (the manifest's
    configFile) is a package of the manifest. Skipped, with a note, when
    that configuration is Lean or Python is older than 3.11 (tomllib).
+Git runs without replacement objects (GIT_NO_REPLACE_OBJECTS), so each
+commit and tree is the original one, and a checkout or the workspace's
+repository with replacement refs (refs/replace/) fails: Lake and git's
+other users would see the replacement. Executable bits are compared
+whatever the checkout's core.fileMode says.
+With --strict (the merge gate's check, tests/run.sh --gate --check-env),
+also: no ignored file in a checkout but its .lake/, and the packages
+directory and each checkout a real directory, not a symbolic link.
 And the workspace has no Lake package overrides file
 (DIR/.lake/package-overrides.json): Lake gives its entries precedence
 over lake-manifest.json, so it would build another checkout than the one
@@ -72,6 +80,7 @@ def git(path, *args):
     only the record terminator removed from stdout (paths keep their
     bytes, as surrogate escapes)."""
     env = {k: v for k, v in os.environ.items() if k not in DROPPED and not re.match(r"GIT_CONFIG_(KEY|VALUE)_", k)}
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
     try:
         r = subprocess.run(["git", "-C", path, *args], capture_output=True, env=env)
     except (OSError, ValueError) as e:  # no git to run, or a path git cannot take (a NUL)
@@ -175,6 +184,7 @@ def hidden_state(d):
             paths.append(path)
     if paths:
         env = {k: v for k, v in os.environ.items() if k not in DROPPED and not re.match(r"GIT_CONFIG_(KEY|VALUE)_", k)}
+        env["GIT_NO_REPLACE_OBJECTS"] = "1"
         try:
             r = subprocess.run(["git", "-C", d, "hash-object", "--no-filters", "--stdin-paths"], capture_output=True, env=env,
                                input=os.fsencode("\n".join(paths) + "\n"))
@@ -190,7 +200,18 @@ def hidden_state(d):
     return out
 
 
-def check(root):
+def replace_refs(d):
+    """A problem string if the repository at D has replacement refs, else None."""
+    rc, refs, err = git(d, "for-each-ref", "--format=%(refname)", "refs/replace/")
+    if rc != 0:
+        return f"git for-each-ref failed ({err})"
+    if refs:
+        return (f"the repository has replacement refs (first: {refs.splitlines()[0]!r}): git's other users see "
+                "the replacement, not the commit checked here")
+    return None
+
+
+def check(root, strict=False):
     """(problems, notes) for the workspace ROOT."""
     pkgs, pkgs_dir = load(root)
     known = {plain(p["name"]) for p in pkgs}
@@ -199,6 +220,17 @@ def check(root):
     if os.path.lexists(os.path.join(root, ov)):
         problems.append(f"{ov} exists: Lake takes its package entries over lake-manifest.json's, so the checkouts checked "
                         "here need not be the ones Lake builds (remove it)")
+    if os.path.isdir(os.path.join(root, ".git")) or os.path.isfile(os.path.join(root, ".git")):
+        why = replace_refs(root)
+        if why:
+            problems.append(f"the workspace: {why}")
+    if strict:
+        cur = root
+        for part in pkgs_dir.split("/"):
+            cur = os.path.join(cur, part)
+            if os.path.islink(cur):
+                problems.append(f"{pkgs_dir}: {os.path.relpath(cur, root)} is a symbolic link (--strict: a real directory)")
+                break
     rebuild = ("(save any local work first, then run lake build: moving the checkout to the pin, it stops at a conflicting "
                "tracked edit, and its git clean -xf can delete untracked and ignored files)")
     for p in pkgs:
@@ -210,6 +242,9 @@ def check(root):
             continue
         if not os.path.isdir(d):
             problems.append(f"{name}: {rel} is not a directory")
+            continue
+        if strict and os.path.islink(d):
+            problems.append(f"{name}: {rel} is a symbolic link (--strict: a real directory)")
             continue
         rc, top, err = git(d, "rev-parse", "--show-toplevel")
         if rc != 0:
@@ -232,7 +267,10 @@ def check(root):
             problems.append(f"{name}: the checkout has no origin remote" + (f" ({err})" if err else ""))
         elif urls[0] != p["url"]:
             problems.append(f"{name}: the checkout's origin is configured as {redact(urls[0])}, lake-manifest.json's url is {redact(p['url'])}")
-        rc, status, err = git(d, "status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).lake/build")
+        rc, status, err = git(d, "-c", "core.fileMode=true", "status", "--porcelain", "--untracked-files=all",
+                              *(["--ignored"] if strict else []), "--", ".", ":(exclude).lake/build")
+        if rc == 0 and strict:  # its own .lake (Lake's outputs) only
+            status = "\n".join(x for x in status.splitlines() if x not in ("!! .lake/", "!! .lake/build/"))
         if rc != 0:
             problems.append(f"{name}: git status failed in the checkout ({err})")
         elif status:
@@ -240,6 +278,9 @@ def check(root):
                             "save any work, then remove the directory and run lake build")
         elif head_rc == 0:  # clean by status, at a commit: what status cannot see
             problems.extend(f"{name}: {x}" for x in hidden_state(d))
+            why = replace_refs(d)
+            if why:
+                problems.append(f"{name}: {why}")
         reqs, why = requirements(d, p["configFile"])
         if why and why.startswith("!"):
             problems.append(f"{name}: {why[1:]}")
@@ -255,8 +296,11 @@ def check(root):
 def main(argv):
     if argv == ["--selftest"]:
         return selftest()
+    strict = bool(argv) and argv[0] == "--strict"
+    if strict:
+        argv = argv[1:]
     if argv and not (len(argv) == 2 and argv[0] == "--root" and argv[1]):
-        print("usage: dep_pins.py [--root DIR] | dep_pins.py --selftest", file=sys.stderr)
+        print("usage: dep_pins.py [--strict] [--root DIR] | dep_pins.py --selftest", file=sys.stderr)
         return 2
     root = argv[1] if argv else "."
     # Characters the output's encoding lacks are escaped, not fatal.
@@ -264,7 +308,7 @@ def main(argv):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
     try:
-        problems, notes = check(root)
+        problems, notes = check(root, strict) if strict else check(root)
     except Unreadable as e:
         print(f"dep-pins: {one_line(str(e))}", file=sys.stderr)
         return 2
@@ -457,6 +501,43 @@ def selftest_cases():
                ".lake/package-overrides.json exists: Lake takes its package entries over lake-manifest.json's")
         os.remove(os.path.join(root, ".lake", "package-overrides.json"))
         expect("without it, passes again", root)
+        # Replacement refs: the pinned commit replaced by another.
+        g("replace", new, old)
+        expect("a replacement ref in a checkout fails", root, "Dep: the repository has replacement refs (first: 'refs/replace/")
+        g("replace", "-d", new)
+        # An executable bit changed under core.fileMode=false.
+        commit({"run.sh": "#!/bin/sh\n"}, "a script")
+        os.chmod(os.path.join(pkg, "run.sh"), 0o755)
+        g("add", "run.sh")
+        g("commit", "-qm", "executable")
+        exe = g("rev-parse", "HEAD")
+        write(rev=exe)
+        expect("the pinned checkout with an executable passes", root)
+        g("config", "core.fileMode", "false")
+        os.chmod(os.path.join(pkg, "run.sh"), 0o644)
+        expect("a lost executable bit fails, whatever core.fileMode says", root, "has local changes or untracked files (first: ' M run.sh')")
+        os.chmod(os.path.join(pkg, "run.sh"), 0o755)
+        g("config", "--unset", "core.fileMode")
+        # --strict: ignored files, and links.
+        put(pkg, {"x.tmp": "scratch"})
+        got, _ = check(root)
+        report("an ignored file passes without --strict", got == [], got)
+        expect_s = lambda desc, *want: report(desc, (lambda got: len(got) == len(want) and all(w in x for w, x in zip(want, got)))(check(root, True)[0]), check(root, True)[0])
+        expect_s("an ignored file fails with --strict", "(first: '!! x.tmp')")
+        os.remove(os.path.join(pkg, "x.tmp"))
+        put(pkg, {".lake/build/A.olean": "x"})
+        expect_s("with --strict, the checkout's own .lake passes")
+        real = os.path.join(tmp, "real-dep")
+        os.rename(pkg, real)
+        os.symlink(real, pkg)
+        got, _ = check(root)
+        report("a checkout that is a link passes without --strict", got == [], got)
+        expect_s("a checkout that is a link fails with --strict", "Dep: .lake/packages/Dep is a symbolic link")
+        os.remove(pkg)
+        os.rename(real, pkg)
+        subprocess.run(["rm", "-rf", os.path.join(pkg, ".lake")], check=True)
+        g("reset", "-q", "--hard", new)
+        write()
         # Credentials in a URL are not printed.
         g("config", "--replace-all", "remote.origin.url", "https://u:s3cret@github.com/t/dep")
         got, _ = check(root)
