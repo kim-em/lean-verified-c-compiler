@@ -1094,6 +1094,39 @@ theorem fortify_refused : True := by
     | .ok _ => false) (some true)
   trivial
 
+/-- The replay of a unit record (`CUnit.compileRecorded`) skips the
+intake's #984 check (`frontendSliceFull`'s `fresh`), soundly: a record
+the replay finds current (its hash, of the printed assembly, matching)
+recompiles to the assembly its object was emitted with, and when the
+source defines `_edata` that assembly is one the compile's object gate
+(`CUnit.ldAssignedSymbol`, #984) refuses, so lean-cc never emitted an
+object carrying such a record; one whose hash does not match is refused
+as stale (`staleMessage`). A fresh compile of the source is refused by
+the intake. -/
+def replayLdAssigned : IO (List Bool) := do
+  let d ← scratchDir "replay-ld"
+  try
+    let path := d ++ "/e.c"
+    IO.FS.writeFile path "int _edata = 5;\nint main(void) { return _edata != 5; }\n"
+    let some o := ok [path] | return [false]
+    let fresh := match ← frontendSlice (frontendOptions o).toOption.get! path (IO.getEnv ·) with
+      | .error e => (e.splitOn "a name lean-cc reserves because GNU ld may assign it").length == 2
+      | .ok _ => false
+    let r ← CUnit.recordOf path o .O0 "e" ""
+    let .ok (_, ob, stale) ← CUnit.compileRecorded mkTempDir r | return [fresh, false]
+    let r' := { r with hash := UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) }
+    let .ok (_, ob', same) ← CUnit.compileRecorded mkTempDir r' | return [fresh, false]
+    let gated := match CUnit.ldAssignedGate path ob' with
+      | .error e => (e.splitOn "a name lean-cc reserves because GNU ld may assign it").length == 2
+      | .ok _ => false
+    return [fresh, !stale, same, CUnit.ldAssignedSymbol ob' == some "_edata", gated]
+  finally
+    IO.FS.removeDirAll d
+
+theorem replay_ld_assigned : True := by
+  run_tac do expectEq (← replayLdAssigned) [true, true, true, true, true]
+  trivial
+
 /-- The code model's macros (`pieMacros`), as GCC's: `__pic__`, `__PIC__`,
 `__pie__` and `__PIE__` are 2 under `-fPIE`, 1 under `-fpie`; under
 `-fPIC` or `-fpic` `__pic__` and `__PIC__` alone are 2 or 1; all four
