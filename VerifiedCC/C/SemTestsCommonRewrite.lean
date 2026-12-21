@@ -30,7 +30,11 @@ Tests of `GlobalVar.isCommonDef`, `Linked.dropShadowedCommons` and
   declaration, so `x` is still a symbol (`override_syms`), has no
   definition (`override_objDefs`), and is an object of the environment
   in the interface (`override_objsOf`), and a volatile one keeps its
-  volatile range (`override_vols`, with the unretained control).
+  volatile range (`override_vols`); the unretained controls drop both
+  (`override_unretained_syms`, `override_unretained_objsOf`,
+  `override_unretained_vols`). The retained list is the declaring
+  unit's: another unit's unused volatile `z` (`override_vols_second`)
+  or same-named `x` (`override_vols_same_name`) adds no row.
 -/
 
 namespace VerifiedCC.C.SemTestsCommonRewrite
@@ -129,6 +133,10 @@ of the interface. -/
 theorem override_unretained_syms :
     ({ LX.overrideCommons ["x"] with retained := fun _ => [] } : Linked).syms = [] := by decide +kernel
 
+theorem override_unretained_objsOf :
+    VerifiedCC.Target.Open.objsOf ({ LX.overrideCommons ["x"] with retained := fun _ => [] } : Linked) = [] := by
+  decide +kernel
+
 /-- `volatile int x;`, a common definition, never named. -/
 def LV : Linked := LOf [unitOf #[{ gx with type := .mk (.int .int) { volatile := true } none }] #[]]
 
@@ -144,7 +152,7 @@ theorem override_unretained_vols :
     VerifiedCC.Target.Open.volsOf ({ LV.overrideCommons ["x"] with retained := fun _ => [] } : Linked) ["u"] = [] := by
   decide +kernel
 
-/-- Two units: the first has an unrelated unused `extern volatile int z;`,
+/-- Two units: the first has an unrelated unused declaration (no definition) of `volatile int z`,
 the second the volatile common `x`, never named. -/
 def LV2 : Linked :=
   LOf [unitOf #[{ gv "z" .external .declaration with type := .mk (.int .int) { volatile := true } none }] #[],
@@ -161,5 +169,17 @@ theorem override_unretained_vols_second :
     VerifiedCC.Target.Open.volsOf ({ LV2.overrideCommons ["x"] with retained := fun _ => [] } : Linked) ["u", "v"] =
       [] := by
   decide +kernel
+
+/-- Two units: the first has an unused declaration (no definition) of `volatile int x`, of the
+same name, the second the volatile common `x`, never named. -/
+def LV3 : Linked :=
+  LOf [unitOf #[{ gv "x" .external .declaration with type := .mk (.int .int) { volatile := true } none }] #[],
+    unitOf #[{ gx with type := .mk (.int .int) { volatile := true } none }] #[]]
+
+/-- **The same-name control**: only the second unit retains `x`, so
+there is one volatile row for `x`, not one per unit that declares it
+(a union of all units' retained names would give two). -/
+theorem override_vols_same_name :
+    VerifiedCC.Target.Open.volsOf (LV3.overrideCommons ["x"]) ["u", "v"] = [("x", 4)] := by decide +kernel
 
 end VerifiedCC.C.SemTestsCommonRewrite
