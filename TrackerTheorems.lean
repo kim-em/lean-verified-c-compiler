@@ -127,7 +127,8 @@ import TrackerTheorems.Rgb.Model
 import TrackerTheorems.Rgb.Math
 import TrackerTheorems.Ptrdiff.Program
 import TrackerTheorems.Ptrdiff.Spec
-import TrackerTheorems.Ptrdiff.Output
+import TrackerTheorems.Ptrdiff.Model
+import TrackerTheorems.Ptrdiff.Math
 import TrackerTheorems.Ptrdiff.PrintSpec
 import TrackerTheorems.Ptrdiff.PrintBody
 import TrackerTheorems.Ptrdiff.PrintCall

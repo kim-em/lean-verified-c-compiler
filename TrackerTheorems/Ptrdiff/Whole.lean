@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Ptrdiff.MainSpec
 import TrackerTheorems.Top.Startup
+import TrackerTheorems.Top.StartMem
 import TrackerTheorems.Says
 
 /-!
@@ -13,11 +14,11 @@ The facts of the linked unit (`linked o`) the proofs of the functions
 assume (`FdLink`, `PlLink`, `MainLink`), computed: its symbols are
 `table` (block 0, the unit's private writable table, `Start.lean`),
 `putchar`, `find`, `print_long` and `main` (blocks 1 to 4), it has no
-string literals, and `main` is its only definition with no parameters,
-the only one the environment can call in with none (`funDefIn_main`).
-The source link is well formed (`linked_wf`), and its startup is
-defined (`startupOK`: `table`'s initialiser holds no address, and its
-scalars are integer constants, whose evaluation is defined). A startup
+string literals, and `main` is defined in unit 0 (`funDefIn_main`).
+The source link is well formed (`linked_wf`), its startup is defined
+(`startupOK`: `table`'s initialiser holds no address, and its scalars
+are integer constants, whose evaluation is defined), and the world `{}`
+fits it (`worldFits`, its startup class decided by `Top.startupCheck`). A startup
 memory is one the proofs start from (`memOK_start`, by the generic
 `Logic.memOK_initMem`), and the environment's operations before the
 call in, which read nothing, leave `main`'s precondition (`MainPre`,
@@ -129,34 +130,8 @@ theorem link_main (A : Nat → Prop) : MainLink (linked o) (Common.env A) 0 0 2 
   resolveTable := resolve_table o
   globals := fun _ _ h => resolve_lt o h
 
-/-- **The only definition with no parameters is `main`'s.** -/
-theorem funDefIn_main {u : Nat} {f : String} {d : FunctionDecl} {body : FunctionBody}
-    (h : (linked o).funDefIn u f = some (d, body)) (hp : body.params.toList = []) :
-    u = 0 ∧ d = mainDecl ∧ body = mainBody := by
-  have hall : program.functions.toList.all (fun x => match x.body with
-      | some b => b.params.size != 0 || x.symbol == "main" | none => true) = true := by rfl
-  unfold Linked.funDefIn at h
-  rw [linked_units] at h
-  cases u with
-  | succ u => simp at h
-  | zero =>
-    simp only [List.getElem?_cons_zero] at h
-    cases hx : program.functions.toList.find? (·.symbol == f) with
-    | none => rw [hx] at h; cases h
-    | some x =>
-      rw [hx] at h
-      obtain ⟨b, hb, e⟩ := Option.map_eq_some_iff.1 h
-      cases e
-      have hmem := List.mem_of_find?_eq_some hx
-      have hsym := List.find?_some hx
-      have := List.all_eq_true.1 hall _ hmem
-      rw [hb] at this
-      have hsz : body.params.size = 0 := by rw [← Array.length_toList, hp]; rfl
-      simp only [hsz, bne_self_eq_false, Bool.false_or, beq_iff_eq] at this
-      simp only [beq_iff_eq] at hsym
-      rw [← hsym, this, find_main] at hx
-      cases hx
-      exact ⟨rfl, rfl, by rw [mainDecl_body] at hb; cases hb; rfl⟩
+/-- `main`'s definition, in unit 0. -/
+theorem funDefIn_main : (linked o).funDefIn 0 "main" = some (mainDecl, mainBody) := by rfl
 
 theorem mem_syms {s : Sym} (h : s ∈ (linked o).syms) :
     s = ⟨some 0, "table"⟩ ∨ s = ⟨none, "putchar"⟩ ∨ s = ⟨some 0, "find"⟩ ∨ s = ⟨some 0, "print_long"⟩ ∨
@@ -310,6 +285,15 @@ theorem linked_wf : (linked o).WF where
   noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
 
 theorem blocks_eq : (linked o).syms.length + (linked o).strs.length = 5 := by rw [linked_syms, linked_strs]; rfl
+
+/-- **The world `{}` fits the link**: `putchar` only, no `stdin`, the
+startup class (`Top.startupCheck`, decided on the link of the unit with
+any profile, which it does not read), and `int main(void)` defined once,
+external, in the ABI relation's domain. -/
+theorem worldFits : Common.WorldFits (linked o) {} := by
+  have h : Top.startupCheck ⟨Target.x86_64_linux, [program], fun _ => C.Profile.base⟩ = true := by decide
+  refine ⟨by simp, rfl, Top.startupClass_of_check h, 0, mainDecl, mainBody, by rfl, funDefIn_main o, by rfl,
+    by rw [linked_syms]; simp, by rfl, by rfl, by rfl, mainBody_params⟩
 
 end
 
