@@ -57,9 +57,32 @@ def ApartOf (units : List (Compile.Opts × Ast.Program)) (foreign : List Link.Co
 example {units foreign commons envRet prof} (h : ForeignFor units foreign commons envRet prof) :
     ApartOf units foreign := h.providersApart
 
-/-- A function `name` that reads the global `v`. -/
-def reader (name v : String) : FunctionDecl :=
-  { fd name .external .external (some { mainRet0 with body := .expr (ex (.var (.global v))) }) with type := mainTy }
+/-- `int *`. -/
+def intPtr : QualType := .mk (.pointer intTy) {} none
+
+/-- `return v;` for the `int` `v`, as the frontend gives it: the load of
+the lvalue `v` (lvalue conversion, C17 6.3.2.1p2). -/
+def retScalar (v : String) : Stmt :=
+  .ret (some (.mk (.conv .lvalue (.mk (.var (.global v)) intTy .lvalue default) false false []) intTy .rvalue default))
+
+/-- `return v[0];` for the `int[2]` `v`, as the frontend gives it: the
+array's decay to a pointer to its first element (C17 6.3.2.1p3), plus
+`0` (scaled by 4), the subscript's indirection and its load (6.5.2.1p2). -/
+def retElem0 (v : String) : Stmt :=
+  let decay : Ast.Expr :=
+    .mk (.conv .arrayDecay (.mk (.var (.global v)) (fxArr intTy 2) .lvalue default) false false []) intPtr .rvalue default
+  let add : Ast.Expr := .mk (.ptrAdd decay (.mk (.intConst 0) intTy .rvalue default) 4 false) intPtr .rvalue default
+  .ret (some (.mk (.conv .lvalue (.mk (.deref add true) intTy .lvalue default) false false []) intTy .rvalue default))
+
+/-- `int name(void) { body }`. -/
+def fnOf (name : String) (body : Stmt) : FunctionDecl :=
+  { fd name .external .external (some { mainRet0 with body := body }) with type := mainTy }
+
+/-- `int name(void) { return v; }`: a function that reads the `int` `v`. -/
+def reader (name v : String) : FunctionDecl := fnOf name (retScalar v)
+
+/-- `int name(void) { return v[0]; }`: a function that reads the array `v`. -/
+def readerElem (name v : String) : FunctionDecl := fnOf name (retElem0 v)
 
 /-- `extern int x; extern int y;`, both read. -/
 def uInts : List (Compile.Opts × Ast.Program) :=
@@ -68,7 +91,7 @@ def uInts : List (Compile.Opts × Ast.Program) :=
 /-- `extern int x[2]; extern int y;`, both read. -/
 def uEight : List (Compile.Opts × Ast.Program) :=
   [(o, unitOf #[{ gv "x" .external .declaration with type := fxArr intTy 2 }, gv "y" .external .declaration]
-    #[reader "g" "x", reader "h" "y"])]
+    #[readerElem "g" "x", reader "h" "y"])]
 
 /-- One foreign `.data` piece of 8 bytes at `0x2000`, labelling `x` at
 `0x2000` and `y` at `0x2004`, each a strong four-byte object. -/
