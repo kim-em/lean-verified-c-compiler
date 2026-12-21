@@ -360,9 +360,14 @@ theorem voidptr_outside : True := by
   -- through a pointer read from an object (`.member` of `*q`), through a
   -- member of a structure operand (`->t.c`, `Slice.pun2` of an
   -- aggregate), and not beside a write to a variable.
-  run_tac expectEq (rejections "struct ne { int k; unsigned char type[4]; }; union U { int i; struct ne s; }; union U g; void *p = &g; int *q = (int *)&g; int f(void) { return (*q = 1) + ((struct ne *)p)->type[0]; }") ["slice.pun-unseq"]
+  run_tac expectEq (rejections "struct ne { unsigned char type[4]; int k; }; union U { int i; struct ne s; }; union U g; void *p = &g; int *q = (int *)&g; int f(void) { return (*q = 1) + ((struct ne *)p)->type[0]; }") ["slice.pun-unseq"]
   run_tac expectEq (rejections "struct T { unsigned char c; }; struct S { struct T t; }; union U { int i; struct S s; }; union U g; int *q = (int *)&g; int f(void) { return (*q = 1) + ((struct S *)&g)->t.c; }") ["slice.pun-unseq"]
-  run_tac expectEq (rejections "struct B { int k; unsigned char c; }; union U { int i; struct B b; }; union U g; void *p = &g; int *q = (int *)&g; int f(void) { return (*q = 1) + ((struct B *)p)->c; }") ["slice.pun-unseq"]
+  run_tac expectEq (rejections "struct B { unsigned char c; int k; }; union U { int i; struct B b; }; union U g; void *p = &g; int *q = (int *)&g; int f(void) { return (*q = 1) + ((struct B *)p)->c; }") ["slice.pun-unseq"]
+  -- The root's own store is sequenced after its operands (C17 6.5.16p3),
+  -- so it does not count; a nested store of the access itself is refused
+  -- even alone (conservative; docs/C-SEMANTICS.md, step 2).
+  run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; unsigned *q = (unsigned *)&g; void f(void) { *q = 1u + ((struct S *)&g)->c; }") []
+  run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; int x; void f(void) { x = (((struct S *)&g)->c = 1); }") ["slice.pun-unseq"]
   run_tac expectEq (rejections "struct ne { int k; unsigned char type[4]; }; void *p; int x; int f(void) { return (x = 1) + ((struct ne *)p)->type[0]; }") []
   -- In since #599's C2 (`Slice.memberPun`, `C.ptrRoot`: a pointer read from an object).
   run_tac expectEq (rejections "struct s { char a; }; char f(void *v) { return ((struct s *)v)->a; }") []

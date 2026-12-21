@@ -330,6 +330,8 @@ check("classify: a qualified type is refused for what is not const",
 check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic and the size refusal (unclassified)",
       gen.classify("slice.pun", "a type-changing pointer conversion used inline for an access", rules)
       == "provenance"
+      and gen.classify("slice.pun-unseq", "an expression with a designation through a type-changing pointer conversion", rules)
+      == "provenance"
       and gen.classify("slice.expr", "a pointer conversion of a conditional whose arms the semantics classifies "
                        "differently (one a member access, the other a possible representation access) is "
                        "outside the slice", rules) == "provenance"

@@ -14,6 +14,7 @@ int x;
 int main(void) {
   int r = (x = 1) + ((struct ne *)p)->type[0];
   putchar('0' + r);
+  putchar('0' + x);
   putchar('\n');
   return 0;
 }

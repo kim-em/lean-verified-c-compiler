@@ -4,7 +4,7 @@
    evaluations are unsequenced (C17 6.5.2.2p10, 6.5p2), so
    slice.pun-unseq refuses them as for operands of an operator.
    expect: slice.pun-unseq */
-struct ne { int kind; unsigned char type[4]; };
+struct ne { unsigned char type[4]; int kind; };
 union U { int i; struct ne s; };
 union U g;
 void *p = &g;

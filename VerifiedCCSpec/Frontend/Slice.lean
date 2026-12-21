@@ -4190,10 +4190,11 @@ mutual
 full expression, whose own write is exempt from `unionWrite`. -/
 def Expr.facts (cs : Array Composite) (addr : List String) (track : Bool) : Expr → (root : Bool := false) → FullFacts
   | .mk n ty _ _, root =>
-    { pun2 := match n with
+    let f := ExprNode.facts cs addr track n root
+    if (match n with
         | .deref q _ => pun2 .elem ty q
         | .member (.mk (.deref q _) ..) _ _ => pun2 .base ty q
-        | _ => false } ++ ExprNode.facts cs addr track n root
+        | _ => false) then { f with pun2 := true } else f
   termination_by structural x => x
 
 def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : ExprNode → (root : Bool := false) → FullFacts
@@ -4371,7 +4372,7 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
   else ok) ++
   (if f.pun2 && f.riskyWrite then
     reject "slice.pun-unseq" e.loc
-      "an expression with an access of a byte or an aggregate through a type-changing pointer conversion to a member path and a write, not at its root, through a union member or a pointer: the semantics may keep the access's representation flag where C17 has a distinct member, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a designation through a type-changing pointer conversion of a member path, of a byte or an aggregate, and a write, not at its root, through a union member or a pointer: the semantics may keep the access's representation flag where C17 has a distinct member, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.builtin && f.rmw.any (fun | some x => addr.contains x | none => true) then
     reject "slice.builtin-rmw" e.loc

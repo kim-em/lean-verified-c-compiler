@@ -4,7 +4,7 @@
    the flag and the unsequenced store through q would be a spurious
    conflict.
    expect: slice.pun-unseq */
-struct ne { int kind; unsigned char type[4]; };
+struct ne { unsigned char type[4]; int kind; };
 union U { int i; struct ne s; };
 union U g;
 int *q = (int *)&g;

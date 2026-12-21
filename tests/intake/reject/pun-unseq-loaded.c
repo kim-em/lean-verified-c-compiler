@@ -7,7 +7,7 @@
    report a spurious conflict with the store. No member of a union is
    selected, so slice.union-unseq does not apply.
    expect: slice.pun-unseq */
-struct ne { int kind; unsigned char type[4]; };
+struct ne { unsigned char type[4]; int kind; };
 union U { int i; struct ne s; };
 union U g;
 void *p = &g;
