@@ -355,7 +355,7 @@ theorem mSh_no_closure (roots : List Val) : ¬ ∃ m₃, mSh.ExposeClosure roots
 return of the `int` 0 from `mSh`. -/
 theorem ret_out_share_ub (E : EnvSpec) (log : List Event) :
     Step SemTests.L2 E log (.ret (.int 0) .stop SemTests.actA [] mSh) none .wrong :=
-  .retOutShareUB (fun _ _ _ _ _ h => by cases h) rfl ⟨_, _, .val (.int rfl)⟩ fun ⟨m₁, r, m₃, hto, hcl⟩ => by
+  .retOutShareUB (fun _ _ _ _ _ h => by cases h) rfl rfl ⟨_, _, .val (.int rfl)⟩ fun ⟨m₁, r, m₃, hto, hcl⟩ => by
     cases hto with
     | val h =>
       cases h with
@@ -1163,14 +1163,15 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
     simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec
   have hw₃ := (VerifiedCC.Proof.CStep.exposeClosure_pres hcl') ((VerifiedCC.Proof.CStep.toAbiRet_pres hr8) hw).1
   refine ⟨⟨_, _, ch_toAbi 12 (hv 12 (.inr rfl)), fun ⟨m₃, hc⟩ => chBad_no_closure ?_ hc⟩, fun h => ?_,
-    _, _, _, .retOut (fun _ _ _ _ _ h => nomatch h) hr8 hcl' (VerifiedCC.Proof.CStep.snapOK_snapOf hw₃.1)⟩
+    _, _, _, .retOut (fun _ _ _ _ _ h => nomatch h) rfl hr8 hcl' (VerifiedCC.Proof.CStep.snapOK_snapOf hw₃.1)⟩
   · exact ⟨rfl, rfl, ⟨true, false, rfl⟩, rfl, rfl, fun b hb => by
       simp [Mem.freeAll, Cont.scopes, chExposed, Mem.update, mCh, show b ≠ 0 by omega, show b ≠ 1 by omega,
         show b ≠ 2 by omega, show b ≠ 3 by omega, show b ≠ 4 by omega]⟩
   have hnr : ¬ SemTests.L2.NoreturnFn actP.fn := by unfold Linked.NoreturnFn; decide
   cases h with
-  | retOutUB _ _ _ hno => exact hno ⟨_, _, hr8⟩
+  | retOutUB _ _ _ _ hno => exact hno ⟨_, _, hr8⟩
   | retNoreturnUB hn => exact hnr hn
-  | retOutShareUB _ _ _ hno => exact hno ⟨_, _, _, hr8, by simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec⟩
+  | retOutShareUB _ _ _ _ hno => exact hno ⟨_, _, _, hr8, by simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec⟩
+  | retOutMemShareUB _ hd => cases hd
 
 end VerifiedCC.C.SemTestsDeep

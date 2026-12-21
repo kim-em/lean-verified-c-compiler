@@ -178,6 +178,14 @@ theorem noVolMem_ofAbiList {T : Target} {cs es} {m m' : Mem} {ts as vs} (h : OfA
   | nil => exact hp
   | cons h _ ih => exact ih (noVolMem_ofAbi h hp)
 
+/-- A call in's arguments (`InArgs`) keep `NoVolMem`: the result
+object's address, if any, then the parameters'. -/
+theorem noVolMem_inArgs {L : Linked} {m m' : Mem} {u d body args vs dest} (h : InArgs L m u d body args m' vs dest)
+    (hp : NoVolMem m) : NoVolMem m' := by
+  cases h with
+  | scalar _ h => exact noVolMem_ofAbiList h hp
+  | mem _ ha _ _ _ _ _ _ h => exact noVolMem_ofAbiList h (noVolMem_ofAbi ha hp)
+
 theorem noVolMem_ofAbiRet {L : Linked} {cs es} {m m' : Mem} {t r v} (h : OfAbiRet L cs es m t r m' v)
     (hp : NoVolMem m) : NoVolMem m' := by
   cases h with

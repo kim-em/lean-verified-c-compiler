@@ -398,7 +398,8 @@ theorem return_addr_snapshot (L : Linked) (E : EnvSpec) (log : List Event) (a : 
     (sn : Snapshot) (s' : State)
     (h : Step L E log (.ret (.ptr (.blk 0 0)) .stop a [] mP) (some (.retOut r sn)) s') : sn 16 = some 7 := by
   cases h with
-  | retOut _ hr hc hsn =>
+  | retOutMem _ _ hv => cases hv
+  | retOut _ _ hr hc hsn =>
     obtain ⟨blk, hb, hcont, ha, hal, ho, hs, hsh⟩ := closure_keeps hc (toAbiRet_keeps hr keeps_mP)
     obtain ⟨v, hv, hw⟩ := hsn 16 0 blk 16 ⟨hb, hal, ho, hsh, ha, Nat.le_refl _, by rw [hs]; decide⟩
     rw [hv, hw 7 (by rw [hcont]; rfl)]
@@ -429,7 +430,7 @@ theorem snapOK_mP2 : mP2.SnapOK snapP := by
 type, the return gives the environment `16`, `x`'s address, and the
 snapshot `snapP` of `x`'s bytes, and leaves `x` shared. -/
 theorem return_addr_step (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) {q : LeanCFrontend.Ast.QualType}
-    (ha : a.fn.type.ret.ty.nonAtomic = .pointer q) :
+    (ha : a.fn.type.ret.ty.nonAtomic = .pointer q) (hd : a.resDest = none) :
     Step L E log (.ret (.ptr (.blk 0 0)) .stop a [] mP) (some (.retOut (some (.mk 64 (BitVec.ofNat 64 (16 + 0)))) snapP))
       (.wait [] mP2.recordRet) := by
   have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mP a.fn.type.ret.ty.nonAtomic (.ptr (.blk 0 0)) mP1
@@ -444,7 +445,7 @@ theorem return_addr_step (L : Linked) (E : EnvSpec) (log : List Event) (a : Act)
         by_cases hb0 : b = 0
         · subst hb0; simp only [Mem.update, ite_true, Option.some.injEq] at hb; subst hb; rfl
         · simp [mP1, mP, Mem.update, hb0, Cont.scopes, Mem.freeAll] at hb)
-  exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mP2
+  exact .retOut (fun _ _ _ _ _ h => by cases h) hd hT hE snapOK_mP2
 
 /-! ## The snapshot is taken after the activation's objects die
 
@@ -524,7 +525,7 @@ frees `x`, then takes the snapshot, which need not hold `x`'s byte,
 while it holds `g`'s, and gives the dangling fragment the byte of `x`'s
 recorded address (`snapOK_mL_freed_other`). -/
 theorem return_after_free (L : Linked) (E : EnvSpec) (log : List Event) (a : Act)
-    (ha : a.fn.type.ret.ty.nonAtomic = .void) :
+    (ha : a.fn.type.ret.ty.nonAtomic = .void) (hd : a.resDest = none) :
     Step L E log (.ret .void (.endBlock [1] .stop) a [] mL) (some (.retOut none snapL))
       (.wait [] (mL.free 1 xLBlk).recordRet) := by
   have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL a.fn.type.ret.ty.nonAtomic .void mL none := by
@@ -533,7 +534,7 @@ theorem return_after_free (L : Linked) (E : EnvSpec) (log : List Event) (a : Act
   have hE : (mL.freeAll (Cont.endBlock [1] .stop).scopes).ExposeClosure [.void] (mL.free 1 xLBlk) := by
     rw [hfree]
     exact .done fun b blk _ hb => mL_free_shared hb
-  exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mL_freed
+  exact .retOut (fun _ _ _ _ _ h => by cases h) hd hT hE snapOK_mL_freed
 
 /-- The memory after converting `&x` (already exposed) to an address: the
 same as `mL`. -/
@@ -553,7 +554,7 @@ state over `mL`. The ABI result is `x`'s old address `32` (C17
 dead, and the snapshot `snapL` omits `x`'s old byte (6.2.4p2: the
 pointer's value is then indeterminate). -/
 theorem return_local_addr (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) {q : LeanCFrontend.Ast.QualType}
-    (ha : a.fn.type.ret.ty.nonAtomic = .pointer q) :
+    (ha : a.fn.type.ret.ty.nonAtomic = .pointer q) (hd : a.resDest = none) :
     Step L E log (.ret (.ptr (.blk 1 0)) (.endBlock [1] .stop) a [] mL)
       (some (.retOut (some (.mk 64 (BitVec.ofNat 64 (32 + 0)))) snapL)) (.wait [] (mL.free 1 xLBlk).recordRet) ∧
       (mL.free 1 xLBlk).blocks 1 = some { xLBlk with alive := false, died := some mL.clock } := by
@@ -568,7 +569,7 @@ theorem return_local_addr (L : Linked) (E : EnvSpec) (log : List Event) (a : Act
   have hE : (mL.freeAll (Cont.endBlock [1] .stop).scopes).ExposeClosure [.ptr (.blk 1 0)] (mL.free 1 xLBlk) := by
     rw [hfree]
     exact .done fun b blk _ hb => mL_free_shared hb
-  exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mL_freed
+  exact .retOut (fun _ _ _ _ _ h => by cases h) hd hT hE snapOK_mL_freed
 
 /-- **A return into an internal caller is never a return to the
 environment**, whatever is below it: a callback's helper returning into
@@ -578,7 +579,7 @@ theorem no_retOut_into_internal (L : Linked) (E : EnvSpec) (log : List Event) {v
     ¬ Step L E log (.ret v k a (.internal e c k' a' :: stk) m) (some (.retOut r sn)) s' := by
   intro h
   cases h with
-  | retOut hn => exact hn _ _ _ _ _ rfl
+  | retOut hn | retOutMem hn | retOutMemMissing hn => exact hn _ _ _ _ _ rfl
 
 /-- **The same return, as a callback, keeps its caller's objects**:
 read block 0 as an automatic `unsigned char y = 3` of a C caller that
@@ -587,7 +588,7 @@ pending, `y`'s activation is suspended and `y` is alive (C17 6.2.4p6),
 so `f`'s return to `g` takes the snapshot after `x` dies and with `y`'s
 byte, and the return is recorded in `g`'s history. -/
 theorem callback_return_after_free (L : Linked) (E : EnvSpec) (log : List Event) (a : Act)
-    (ha : a.fn.type.ret.ty.nonAtomic = .void) (g : String) (args : List AbiVal) (hist : List Event)
+    (ha : a.fn.type.ret.ty.nonAtomic = .void) (hd : a.resDest = none) (g : String) (args : List AbiVal) (hist : List Event)
     (rt : LeanCFrontend.Ast.QualType) (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) (stk : List Frame) :
     Step L E log (.ret .void (.endBlock [1] .stop) a (.pending g args hist rt e c k' a' :: stk) mL)
       (some (.retOut none snapL))
@@ -598,7 +599,7 @@ theorem callback_return_after_free (L : Linked) (E : EnvSpec) (log : List Event)
   have hE : (mL.freeAll (Cont.endBlock [1] .stop).scopes).ExposeClosure [.void] (mL.free 1 xLBlk) := by
     rw [hfree]
     exact .done fun b blk _ hb => mL_free_shared hb
-  exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mL_freed
+  exact .retOut (fun _ _ _ _ _ h => by cases h) hd hT hE snapOK_mL_freed
 
 /-- ... and a snapshot without the caller's `y` is none: it may omit the
 dead `x`, not `y`'s byte at 16. -/
@@ -652,7 +653,8 @@ theorem int_return_reveals_nothing (L : Linked) (E : EnvSpec) (log : List Event)
     (r : Option AbiVal) (sn : Snapshot) (s' : State)
     (h : Step L E log (.ret (.int z) .stop a [] mS) (some (.retOut r sn)) s') : s' = .wait [] mS.recordRet := by
   cases h with
-  | retOut _ hr hc _ =>
+  | retOutMem _ _ hv => cases hv
+  | retOut _ _ hr hc _ =>
     have hm₁ : ∀ cs es t m₁ r', ToAbiRet L cs es mS t (.int z) m₁ r' → m₁ = mS := by
       intro cs es t m₁ r' h'
       cases h' with
@@ -679,7 +681,7 @@ theorem callback_snapshot_in_hist (L : Linked) (E : EnvSpec) (log : List Event) 
     (h : Step L E log (.ret v k a (.pending f args hist rt e c k' a' :: stk) m) (some (.retOut r sn)) s') :
     ∃ m' : Mem, s' = .wait (.pending f args (hist ++ [.retOut r (Snapshot.restrict sn m'.sharedMask)]) rt e c k' a' :: stk) m'.recordRet ∧ m'.SnapOK sn := by
   cases h with
-  | retOut _ _ _ hsn => exact ⟨_, rfl, hsn⟩
+  | retOut _ _ _ _ hsn | retOutMem _ _ _ _ _ _ _ _ _ _ hsn | retOutMemMissing _ _ _ hsn => exact ⟨_, rfl, hsn⟩
 
 /-- **A callback's return while a nested external call is pending is
 recorded for that call only**: a callback of the outer call `g`, through
@@ -718,8 +720,16 @@ theorem closed_callback_retOut_any (L : Linked) (E : EnvSpec) (log : List Event)
     (h : Step L E log (.ret v k a (fr :: stk) m) (some (.retOut r sn)) s') :
     CStep L E (.run (.ret v k a (fr :: stk) m) log) (some (.retOut r sn)) (.run s' (log ++ [.retOut r sn])) := by
   cases h with
-  | retOut hn hT hE hsn =>
-    exact .step (.retOut hn hT hE hsn) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
+  | retOut hn hd hT hE hsn =>
+    exact .step (.retOut hn hd hT hE hsn) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
+      (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
+      (fun _ _ _ _ h' => by cases fr <;> simp [recordEv] at h')
+  | retOutMem hn h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ =>
+    exact .step (.retOutMem hn h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
+      (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
+      (fun _ _ _ _ h' => by cases fr <;> simp [recordEv] at h')
+  | retOutMemMissing hn h₁ h₂ h₃ =>
+    exact .step (.retOutMemMissing hn h₁ h₂ h₃) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ h' => by cases fr <;> simp [recordEv] at h')
 
@@ -733,7 +743,7 @@ theorem closed_main_no_retOut (L : Linked) (E : EnvSpec) (log : List Event) {v k
   cases h with
   | step hs _ _ _ hf =>
     cases hs with
-    | retOut => exact hf _ _ _ rfl rfl
+    | retOut | retOutMem | retOutMemMissing => exact hf _ _ _ rfl rfl
 
 /-! ## The projected history (#699)
 
