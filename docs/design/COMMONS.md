@@ -70,8 +70,11 @@ end of each translation unit, after C17 6.9.2.
   * "Common" means the frontend's resolved decision, `GlobalVar.common`,
     which applies GCC's flag and attribute rules, `nocommon` included.
     The placement follows the unit's tentative definitions; an `extern`
-    declaration does not change the common-selection flag, though it can
-    change the composite type and so the request's size (`int x[];
+    declaration does not select the form directly, though its attributes
+    can affect a later tentative definition through GCC's conflict
+    handling (`extern int x __attribute__((nocommon)); int x
+    __attribute__((common));` under `-fno-common` gives GCC 11.5 a
+    regular definition), and it can change the composite type and so the request's size (`int x[];
     extern int x[3];` gives GCC 11.5's `.comm x,12,8`; C17 6.2.7p3-4,
     6.9.2p2), and GCC 11.5 emits a common for
     `int x __attribute__((nocommon)); int x;` under `-fcommon`
@@ -168,46 +171,52 @@ inductive Need
 
 def need (units : List (Opts × Ast.Program)) (n : Label) : Option Need
 
-/-- An input definition: the component, by its index in link order, and
-the name it defines. Which row of that component's `Component.defs` wins
-is link-internal: `linkWith` records it as `L.providerDef n` (the
-resolver: #1075). -/
+/-- An input definition: the component, by its index in link order, the
+name it defines, and which of that component's definitions of the name it
+is (`nth`, from 0, in `Component.defs` order). A foreign component may
+carry several rows for one name (two weak ones, or a weak then a strong),
+so the row is part of the identity; a unit of ours defines each name at
+most once, so its `nth` is 0 and the order of its object's definitions
+does not matter. How `linkWith` finds the row (the resolver): #1075. -/
 structure InputDefId where
   comp : Nat
   name : Label
+  nth : Nat
 
 inductive Resolution
   /-- The definition `provider` (the unique strong one, or the first weak
   one) supplies the storage or code. -/
   | regular (provider : InputDefId)
   /-- The linker allocates one object for the commons of the name, of
-  the largest size and the largest alignment requested; the ELF
-  allocation is zero-filled (`SHT_NOBITS`). Which of its bytes the
+  the largest size and the largest alignment requested; the design
+  admits only a zero-filled writable `SHT_NOBITS` allocation (`.bss`,
+  where the default script puts `*(COMMON)`). Which of its bytes the
   model's loader premise constrains is separate: `InitMem.zero` covers
   our nonforeign prefix, and a foreign tail's bytes are opaque
   (section 4). -/
   | commonStorage (size align : Nat)
 
 /-- The resolution static linking gives `n` among the contributions `cs`,
-each with its component index, in link order: the unique strong
+each with its input definition, in link order: the unique strong
 definition, else the commons' storage, else the first weak definition.
 `none` means either that no input defines `n`, or that two strong
 definitions conflict. -/
-def expectedResolution (cs : List (Nat × Contribution)) (n : Label) : Option Resolution :=
+def expectedResolution (cs : List (InputDefId × Contribution)) (n : Label) : Option Resolution :=
   let ds := cs.filter (·.2.name == n)
   match ds.filter (·.2.form == .strong) with
-  | [(i, _)] => some (.regular ⟨i, n⟩)
+  | [(d, _)] => some (.regular d)
   | _ :: _ :: _ => none
   | [] =>
     match ds.filterMap fun (_, c) => match c.form with | .common s a => some (s, a) | _ => none with
-    | [] => ds.head?.map fun (i, _) => .regular ⟨i, n⟩
+    | [] => ds.head?.map fun (d, _) => .regular d
     | rs => some (.commonStorage (rs.foldl (fun m x => max m x.1) 0) (rs.foldl (fun m x => max m x.2) 0))
 
 /-- The contributions of the link's inputs: the source units' first, in
 order (`sourceContributions`), then each foreign component's
-(`Link.Component.contributions`, from its definitions' forms). -/
+(`Link.Component.contributions`, one per row of `Component.defs`, in
+order, from its definitions' forms), each with its `InputDefId`. -/
 def inputContributions (units : List (Opts × Ast.Program)) (foreign : List Link.Component) :
-    List (Nat × Contribution)
+    List (InputDefId × Contribution)
 
 /-- The interface names: every symbol of external linkage of the linked
 units (`C.Linked.syms` with no unit), data included: a name some unit
@@ -216,10 +225,11 @@ header is not one. -/
 def interfaceNames (units : List (Opts × Ast.Program)) : List Label
 
 /-- `L` realises resolution `r` of `n`, meeting need `k`, at address `a`.
-* Under `regular ⟨j, n⟩`, the definition of `n` of component `j` is the
-  label of `n` in one of component `j`'s pieces of `L`, at `a`. Its
-  input definition is `L.providerDef n`, whose size the output symbol
-  row does not determine. The need is met there:
+* Under `regular ⟨j, n, k⟩`, `L.providerDef n` is component `j`'s
+  `k`-th definition of `n` (the exact row `expectedResolution` names),
+  and it is the label of `n` in one of component `j`'s pieces of `L`, at
+  `a`. The realiser reads that input definition's size, which the
+  output symbol row does not determine. The need is met there:
   * for `code`, the piece is `.text` and `p.base ≤ a < p.hi`;
   * for `storage sz al w`, `a % al = 0`; the provider's own object, of
     the input definition's size `m` (`(L.providerDef n).size`), has `sz ≤ m` and
@@ -240,8 +250,9 @@ def RealizesStorageOrCode (L : Link.Linked) (n : Label) (k : Need) (r : Resoluti
 
 /-- The objects of distinct interface names do not overlap: their need
 extents `[L.addr n, L.addr n + sz)`, `sz` the size of `need n` (functions
-excluded), are pairwise disjoint. So no two objects of the source share
-storage. The extent is the source's, not the provider's: a foreign `x`
+excluded), are pairwise disjoint. So no two interface objects of the source share
+storage (a unit-local object is apart from them by the layout, section
+6). The extent is the source's, not the provider's: a foreign `x`
 of input size 8 with `y` four bytes in is apart from `y` for two `int`
 declarations, and C reads no further; for an 8-byte `x` declaration it
 is not. -/
@@ -548,7 +559,8 @@ Tests (`ObjModelsTests`, the fixture repairs and the mutant): #1075.
   `LinkCheck`'s symbol comparison, the object-fit checks and
   `Open.footprint` read it like any other symbol. A sized regular winner
   that preempts common requests has its input size as its output row; an
-  unsized one is refused (section 6); weak definitions are never assumed
+  unsized strong regular winner over a common of ours is refused by the
+  image check (section 6; `linkWith` itself does not refuse it); weak definitions are never assumed
   to behave like regular ones; GNU ld's actual rows are pinned by PR 2's
   probes, which refuse any case resolved differently (settled items 14,
   16; spec: #1068). The provider's input definition `L.providerDef n` is
@@ -616,11 +628,11 @@ refuses one that fails it. The resolution and
   included. Our compiled components' commons satisfy it by construction
   (section 4), so `badCommon` is outside the theorem's domain only
   through a foreign premise.
-* **`providerFits`** is the only premise limited to interface names;
-  other names still get every other premise (form validity, `arity`, a
+* **`providerFits`** and `providersApart` are the premises limited to
+  interface names; other names still get every other premise (form validity, `arity`, a
   valid base and the layout for a foreign `.comm scratch,8,8`). For each interface name `n` whose
-  expected resolution is `regular ⟨j, n⟩` with `j` foreign, the winning
-  component's definition must:
+  expected resolution is `regular ⟨j, n, k⟩` with `j` foreign, that
+  input definition (component `j`'s `k`-th of `n`) must:
   * be a function exactly when `need units n` is `code`;
   * have a surviving label of `n` in one of its pieces, which meets the
     need as `RealizesStorageOrCode` reads it (kind, interior address for
@@ -644,8 +656,10 @@ refuses one that fails it. The resolution and
   form validity, the namespace premise and the layout, and no fit.
 * **`providersApart`.** The need extents (`[a, a + sz)`, section 3) of
   distinct interface names with foreign regular providers are disjoint.
-  `ObjectsApart` needs it for foreign providers; our own objects and the
-  common allocations are apart by the layout.
+  `ObjectsApart` needs it for foreign providers. Our own objects are
+  apart by the compiler's layout within each section and the link's
+  separation of pieces; the common allocations by the link's separation
+  of pieces.
 * **The compiler's label namespace.** The existing `Reserved` premise,
   that foreign labels avoid our units' synthetic names (`u1.slot` for a `static` of
   unit `u1`) is extended to every foreign definition's name, commons
@@ -690,17 +704,21 @@ refuses one that fails it. The resolution and
 * a direct reference of ours to a const provider of one of our common
   names inside a RELRO range (`*x + *y` in the RELRO regression of
   section 4), refused by the existing `dynamicProblemsWith` rule;
-* an unsized regular definition preempting a common of ours (section 4;
+* an unsized strong regular definition preempting a common of ours (section 4;
   GNU ld accepts it with an order-dependent inherited size);
 * a retained unit whose common allocation the map lists as discarded
   (its replay still contributes the name; accepting it would need a
   partial-unit `LinkedFrom`);
 * a link in which the output visibility of one of our common names
   differs from the visibility our units give it, because a foreign
-  definition (a losing hidden weak `x`, or a hidden strong override)
-  supplies it: GNU ld 2.41 emits `GLOBAL HIDDEN` in either order, and
+  symbol of the name is more restrictive (a losing hidden weak `x`, a
+  hidden strong override, or only a hidden undefined reference; the gABI
+  takes the most constraining visibility): GNU ld 2.41 emits `GLOBAL
+  HIDDEN` in each case, and
   `visProblems` keeps deriving the expected visibility from our units;
 * a zero-size common (section 4);
+* a common contributed by one of our objects in an image check that
+  includes a registered `--unit` (no source to replay; section 8);
 * two commons of one name in our units with a volatile part, surviving
   the rewrites (#979).
 
@@ -753,8 +771,15 @@ contributes a common, `ourCommonNames units`. That set comes from the
 units (the replay), not from the reconstruction, so the reconstruction
 cannot empty it.
 
-**What the check establishes.** Every accepted full verdict is a
-`linkWith` verdict (`LinkedFrom`), the opaque path included. When
+**What the check establishes.** Every accepted full verdict whose units
+are all replayed from source (each `--c-unit`, or each unit record the
+image carries) is a `linkWith` verdict (`LinkedFrom`), the opaque path
+included. A verdict that includes a registered `--unit` (a compiled
+fixture, with no source; a mix skips the source interface and C link
+checks, as today) is a model-link verdict over the supplied components
+and establishes no source statement. Since `ourCommonNames` and `srcAt`
+are source-relative, such an invocation is refused when any of our
+objects contributes a common (section 6). When
 `ourCommonNames units` is nonempty it also establishes, for each such
 name, from one witnessed input selection: the model's contributions
 are the link's effective static ones (preempted and merged requests
@@ -899,9 +924,9 @@ PR 2.
 
 docs/C-SEMANTICS.md, *Common symbols* and the c17-164 row, are updated
 in the emission PR. The row is *More defined than C17 (6.9p5, J.2;
-J.5.11 describes the extension)*. It forbids treating as undefined a
-program in which one external object has two or more external
-definitions, at least one of them common and at most one strong
+J.5.11 describes the extension)*. It forbids treating a program as undefined on
+account of the definition count under 6.9p5 when one external object has
+two or more external definitions, at least one of them common and at most one strong
 regular:
 
 * the common ones: compatible tentative definitions whose resolved
@@ -1001,10 +1026,13 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    in #1075):
    * `SymDef.form`, `commonValid`, `badCommon`;
    * `Linked.resolution` and `expectedResolution`, with the winning-row
-     resolver (`L.providerDef`);
+     resolver (`L.providerDef`, which is the row `expectedResolution`
+     names);
    * `linkWith`'s common bases, split pieces, `commonTails` and output
      symbols, and its error computation (absence versus conflict);
-   * `linkWith`'s arity and label guards on the combined winner;
+   * `linkWith`'s arity guards and surviving-label checks on the combined
+     winner, and its definition-label guard on every regular input
+     definition, losers included;
    * the exact `Object.Models` correspondence;
    * `Link.link` unchanged, and the `linkWith []` transfer from it;
    * **`linkWith`'s RELRO filter** (settled items 13, 14): a candidate
@@ -1043,8 +1071,11 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    `SymDef.common`, `commonForeign`, the #1054 `globalKind` rule, the
    option (a) commit 7b7a23d51. Test obligations: #1077.
 5. **Driver** (#1055, restacked onto PR 4). The flags as frontend
-   options in `cppArgs`, refused when forwarded; the `common` unblocker
-   retired. Test obligations: #1055.
+   options in `cppArgs`, refused when forwarded, and accepted by the two
+   explicit replay entry points, which filter options before
+   `Driver.parse` (`--check-image … --c-unit`, through `frontendArg`, and
+   `--emit-c-unit`), so a unit compiled with `-fcommon` is replayed with
+   the same definition form; the `common` unblocker retired. Test obligations: #1055.
 
 **#1054** is closed as superseded once PR 4 opens; its branch is kept
 until then. **#1055** stays a draft until PR 4 exists.
