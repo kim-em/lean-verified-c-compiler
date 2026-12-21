@@ -7018,6 +7018,16 @@ for tn in theorem-ast theorem-proofs; do
     # absent) has its statements reported as a SKIP too, not checked
     # against a module this host could not confirm; the list read with
     # its status checked (a partial list would check a SKIP row's proofs).
+    # First, exactly one replay verdict for each row of the table (none
+    # missing, none twice), so no row's proofs are checked without one.
+    if ! want_rows=$(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import tomlsubset
+print("\n".join(sorted(r["program"] for r in tomlsubset.load(sys.argv[2]).get("theorem", []))))' \
+          "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml") \
+       || ! got_rows=$(sed -nE 's/^(PASS|FAIL|SKIP) ([^:]+): .*/\2/p' "$out/theorem-ast.log" | LC_ALL=C sort); then
+      fail "theorems: theorem-proofs.py not run, since the replay's verdicts could not be read"; continue; fi
+    if [ "$got_rows" != "$(LC_ALL=C sort <<< "$want_rows")" ]; then
+      fail "theorems: theorem-proofs.py not run, since theorem-ast.py did not give exactly one verdict per row"
+      continue; fi
     if ! sks=$(sed -nE 's/^SKIP ([^:]+): .*/\1/p' "$out/theorem-ast.log"); then
       fail "theorems: theorem-proofs.py not run, since theorem-ast.py's SKIP rows could not be read"; continue; fi
     while IFS= read -r sk; do [ -z "$sk" ] || targs+=(--skip "$sk"); done <<< "$sks"

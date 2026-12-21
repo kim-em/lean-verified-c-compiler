@@ -872,9 +872,9 @@ sums to 63042", for words, "Word checksum is 45442d69", and for records,
 "Record checksum is a0ac0164". The Theorem row of the program's own page
 also shows the C statement's text, links each statement, and names the
 proofs `theorems.toml` lists, or says "no proof named yet". A row's theorem is shown only for a result built from what its
-program module records: the program's workloads (or, for a classic that
-is no workload, a build from this repository's files with none, by the
-plain recipe: its recorded build names that one repository file and the
+program module records: the program's workloads, or, for a classic that
+is no workload, a build from this repository's files with none; either
+way by the plain recipe (its recorded build names that one repository file and the
 same defines, and records no include directories, `FLAGS_STR`,
 generation step, driver or extra link arguments, so a row given any of
 these shows no theorem), its one source path,
@@ -1058,12 +1058,17 @@ reported as a missing prerequisite; a program with a generation step is
 that row's FAIL before anything else is checked, and, when the recording
 compile runs (the listed headers match this host's, or there are none,
 so a host-header SKIP stops the check before it), a compile that writes
-no object, a source that resolves outside the repository or into a
+no object or an empty one, a source that resolves outside the repository or into a
 fetched record's files, and a unit whose preprocessing read a fetched
 record's file (`source.reads` under `.cache/bench` or `$BENCH_CACHE`)
-are that row's FAIL; a name is a fetched record's if, walked a component
-at a time, one inside a bench cache is a symbolic link, as
-`bench/run.py` refuses such a name, or if it resolves into a cache).
+are that row's FAIL; a name is a fetched record's if, among the names
+the kernel passes through to open it (each component, and each
+component of a symbolic link's target in turn, `bench/run.py`'s
+`kernel_names`), one inside a bench cache is a symbolic link, as
+`bench/run.py` refuses such a name, or if it resolves into a cache; a
+source spelled with a `..` component is refused, since the kernel applies
+it after the links before it; each verdict is one line, a line break in
+a path written `\uXXXX`, and lean-cc's output goes to stderr).
 Each row's program is one unit of
 this repository, its module committed; a program built from a bench
 workload has defines only (`-DNAME`, `-DNAME=VALUE`, `-UNAME`, joined
@@ -1092,9 +1097,11 @@ when no module check failed; a row whose module check was a SKIP has its
 statements a SKIP too). What both statements share (each statement's
 form, the unit, the world, the agreement of the C and machine facts,
 and the fact's module) fails both verdicts, checked before either
-proof's own check; Lean's exit status counts, a nonzero one accepted only
-when every error it reports is a check's own rejection (one proof's
-FAIL leaves the other's PASS). A row with no proofs named yet
+proof's own check; Lean's exit status counts: only its ordinary
+rejection status, 1, with every error it reports a check's own
+rejection, leaves one proof's PASS beside the other's FAIL; any other
+nonzero status (a signal, say) fails both. The proof stage starts only
+once the replay gave exactly one verdict per row. A row with no proofs named yet
 (a draft) has every check but the proofs' own: its statements, its math
 module's closure and fact, and the world's parts `WorldFits` decides
 without the unit (`putchar` the only function of its `libc`, and no
