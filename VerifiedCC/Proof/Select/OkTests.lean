@@ -556,4 +556,34 @@ def infixOf (a b : List Directive) : Bool :=
       else (emittedDirs (instrUnit i)).any isSseDir
   | _ => (emittedDirs (instrUnit i)).any isSseDir
 
+/-! ### The outgoing area's call facts -/
+
+/-- A call of `g` with `n` arguments of type `t` (each `e`), no result. -/
+def callN (g : SymRef) (n : Nat) (t : Sty) (e : Expr t) : Cfg.Inst :=
+  .op (.call none (.direct g) { params := List.replicate n t, ret := none } (List.replicate n ⟨t, e⟩))
+
+def one32 : Expr .cint := .const (s := true) (w := .b32) 1
+
+/-- The function's call facts (`Cfg.Func.callsOut`) and the selected
+function's outgoing area (`outAreaOf`, `frameOf`'s `outArea`) for a sole
+call: to an internal-linkage helper or to the function itself, with six
+`int` arguments (no area) and seven (the area: the seventh goes on the
+stack), or seven `double`s (counted too); to an external-linkage
+function of the same unit, with none; and through a pointer, with
+none. -/
+def outCases : List (Cfg.Func × Bool) :=
+  [(fn1 [callN ⟨"h", true⟩ 6 .cint one32] ret7, false), (fn1 [callN ⟨"h", true⟩ 7 .cint one32] ret7, true),
+   (fn1 [callN ⟨"f", false⟩ 6 .cint one32] ret7, false), (fn1 [callN ⟨"f", false⟩ 7 .cint one32] ret7, true),
+   (fn1 [callN ⟨"h", true⟩ 7 (.flt .f64) (.fconst (f := .f64) 0)] ret7, true),
+   (fn1 [callN ⟨"g", false⟩ 0 .cint one32] ret7, true),
+   (fn1 [.op (.call none (.indirect (.temp ⟨5⟩)) { params := [], ret := none } [])] ret7, true)]
+
+theorem out_call_facts : outCases.all (fun (f, c) => f.callsOut == c) = true := by decide
+
+-- The selected functions' areas (`selFunc` does not reduce in the kernel).
+#guard outCases.all fun (f, c) => outAreaOf (selFunc [] f) == Bridge.outAreaFor c
+
+theorem out_call_facts_nontrivial : outCases.map (fun p => Bridge.outAreaFor p.2) = [0, 128, 0, 128, 128, 128, 128] := by
+  decide
+
 end VerifiedCC.Proof.Select.OkTests

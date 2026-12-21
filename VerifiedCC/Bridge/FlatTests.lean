@@ -37,7 +37,9 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   `slot_on_saved_rbp_bad`, `slot_on_saved_rbp_static_ok`), and its
   outgoing area has 0 or 128 bytes, 128 if the function calls out, below
   the header (`out_area_ok`, `out_area_over_header_bad`,
-  `out_area_missing_bad`, `out_area_odd_bad`);
+  `out_area_missing_bad`, `out_area_odd_bad`), above which every static
+  slot lies (`slot_above_area`), the header read from every block
+  (`header_later_block`);
 * a call in with too little stack faults (`callIn_low_faults`), one with
   exactly enough does not, and runs with the stack pointer at the stack's
   bottom (`callIn_low_ok_not_fault`);
@@ -1893,6 +1895,61 @@ theorem out_area_missing_bad : ¬ (flH 144 0).WF hFun := fun h =>
 
 theorem out_area_odd_bad : ¬ (flG 16 1).WF gFun := fun h => by
   rcases h.outSize with e | e <;> exact absurd e (by decide)
+
+/-- A 144-byte frame with slot 0 at offset `o` and a 128-byte outgoing
+area. -/
+def flS (o : Nat) : FrameLayout := { size := 144, outArea := 128, slotOff := fun s => if s = 0 then some o else none }
+
+/-- `g` with a call out (`e`): a caller. -/
+def gCall : Func := { gFun with blocks := [(0, { params := [], body := [hCallE], term := .ret none })] }
+
+theorem gCall_calls : gCall.callsOut = true ∧ gCall.headerSize = 8 := by decide
+
+theorem flS_wf {f : Func} (hs : f.slots = [slot0]) (hh : f.headerSize = 8) {o : Nat} (h1 : 12 ≤ o) (h2 : o + 128 ≤ 144)
+    (h3 : o % 4 = 0) : (flS o).WF f where
+  size16 := by show 144 % 16 = 0; decide
+  slot d hd := by
+    rw [hs, List.mem_singleton] at hd; subst hd
+    exact ⟨o, rfl, by rw [hh]; exact h1, by show o ≤ 144; omega, by decide, by decide, h3⟩
+  disjoint d hd d' hd' hne := by
+    rw [hs, List.mem_singleton] at hd hd'; subst hd hd'; exact absurd rfl hne
+  outSize := .inr rfl
+  outCalls _ := rfl
+  outHeader := by show 128 + f.headerSize ≤ 144; rw [hh]; decide
+  outSlots d hd o' ho := by
+    rw [hs, List.mem_singleton] at hd; subst hd; cases ho; exact h2
+
+/-- **A static slot lies above the outgoing area**: with a 128-byte area
+in a 144-byte frame, a 4-byte slot at offset 16, just above the area, is
+accepted and one at offset 20, reaching into it, refused, in a caller and
+in a leaf (which may have the area too). -/
+theorem slot_above_area :
+    (flS 16).WF gCall ∧ (flS 16).WF gFun ∧ ¬ (flS 20).WF gCall ∧ ¬ (flS 20).WF gFun := by
+  have hb : ∀ f : Func, ¬ (flS 20).WF f ∨ f.slots ≠ [slot0] := fun f => by
+    by_cases hs : f.slots = [slot0]
+    · refine .inl fun h => ?_
+      have := h.outSlots slot0 (by rw [hs]; exact List.mem_cons_self) 20 rfl
+      exact absurd this (by decide)
+    · exact .inr hs
+  refine ⟨flS_wf rfl gCall_calls.2 (by decide) (by decide) (by decide),
+    flS_wf rfl header_sizes.2.1 (by decide) (by decide) (by decide), ?_, ?_⟩
+  · exact (hb gCall).resolve_right (by decide)
+  · exact (hb gFun).resolve_right (by decide)
+
+/-- `g` with a dynamic slot whose sole `dynAlloc` is in a successor
+block of the entry. -/
+def gDynB : Func :=
+  { gFun with dyns := [⟨1, true⟩],
+              blocks := [(0, { params := [], body := [], term := .jump ⟨1, []⟩ }),
+                (1, { params := [], body := [.dynAlloc 1 (.temp ⟨3⟩)], term := .ret none [1] })] }
+
+/-- The header is read from every block: `gDynB`'s is 16 bytes, and its
+slot on the saved `%rbp` is refused. -/
+theorem header_later_block : gDynB.headerSize = 16 ∧ ¬ (flG 16 0).WF gDynB := by
+  have hh : gDynB.headerSize = 16 := by decide
+  refine ⟨hh, fun h => ?_⟩
+  obtain ⟨o, ho, h1, -⟩ := h.slot slot0 List.mem_cons_self
+  cases ho; rw [hh] at h1; exact absurd h1 (by decide)
 
 /-! ### Stored stack pointers
 
