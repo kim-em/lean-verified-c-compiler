@@ -1360,7 +1360,18 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   is a character or `void` pointer type, and kept otherwise. S2a pins
   the exact-type control and both directions of the exception in the
   register and the overflow areas, and a foreign-area slot filled by a
-  unit's store and by a unit's copy. These fixtures are C-only: the
+  unit's store and by a unit's copy. The `va_list` cursors are decoded
+  too, before the argument: `VaListGet`'s `reg_save_area` and
+  `overflow_arg_area`, through `VaPtrField`, are decodes at their field
+  type `void *` and take `PtrSub.reload` at `void *` (case 3: widened,
+  the designation kept), so a cursor holding a bounded character
+  pointer's fragments keeps today's verdict. The overflow route's
+  pointer, which it builds from the block and offset it extracts for
+  the load and for the write-back, is `PtrSub.whole`, as today. S2a pins
+  the cursor fragments separately from the returned argument's: a
+  register cursor holding the fragments of a bounded pointer to the
+  first eight bytes of an area with an initialised slot at offset 8 and
+  `gp_offset == 8`, and the overflow cursor's write-back. These fixtures are C-only: the
   lowering refuses `va_arg` today (`SliceRefs`), and no PR of this design
   lowers it. The PR that does carries the obligation that the IR's
   `va_arg` decides as C does, which needs the slot's recorded promoted
@@ -1402,9 +1413,14 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
     *` and reloaded still cannot read `next` (N2), and `p - 1` stays
     defined. A stored part pointer keeps `part` (N12), at its one-past
     endpoint too: for a part pointer, `T` compatible with the part type
-    at the part's end (`&__imag__ z + 1`) keeps `s`. S3 and S4 pin
-    `double *end = &__imag__ z + 1`, saved, reloaded and stepped back by
-    `end - 1`, for the N12 conflict and the N8 part anchor;
+    at the part's end (`&__imag__ z + 1`) keeps `s`. S3 pins `double
+    *end = &__imag__ z + 1`, saved, reloaded and stepped back by `end -
+    1`, for the N12 conflict. S4 pins the N8 part anchor with `double
+    *end = (double *)(&__imag__ u.z + 1)` for a `volatile double _Complex
+    z` member of a union with an overlapping plain alternative (the
+    qualifier-only cast keeps `part`; the initialiser alone would drop
+    the qualifier, 6.7.9p11, 6.5.16.1p1): `end - 1` recovers `part`, 3d
+    accepts the saved-pointer access, and S4 refuses it;
   - otherwise `PtrSub.conv` to `T *` by its cases 1, 3 and 4 (section
     3.5), the source pointee type being unknown: a character or `void`
     `T` widens, an ancestor of `B` (the enclosing `struct S`) rebases
@@ -1425,7 +1441,11 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   own rule above, and the qualifier checks are unchanged. S2a pins a
   pointer atomic RMW (`cell += 0` on `_Atomic(struct S *) cell`, seeded
   with the fragments of an initial-member `struct H *` so the reload
-  rebases; the value used and written is asserted) in C,
+  rebases; the value used and written is asserted) in C, and, from
+  the same saved bounded pointer, an ordinary `cell += k` crossing the
+  subobject bound inside the block, refused by `Mem.PtrAdd` (6.5.6p8),
+  beside `atomic_fetch_add` by the same displacement, which keeps its
+  address arithmetic (7.17.7.5p3),
   the returned old pointer of a constructed IR `armw.xchg` (the IR has
   no pointer arithmetic RMW; its parity passes to the PR that lowers
   it), and both write-back routes. In the IR, `load` and
@@ -1785,9 +1805,14 @@ designated run-time-row route, which S2b newly accepts.
     initialisation requires compatible pointee types, which unequal
     evaluated lengths are not (6.7.6.2p6), and post-#885 the decay of
     `*p` asks 16 bytes of a 12-byte block. Case (a) uses `a`'s extent and
-    a zero-byte probe, so `(*p)[0]` returns 7. S2b names it (with the
-    next anchor, `c17-1037-4` onward) and pins this initialisation and
-    the matching assignment;
+    a zero-byte probe, so `(*p)[0]` returns 7. The same holds for the
+    explicit cast `int (*p)[n] = (int (*)[n])&a;`, which 6.3.2.3p7
+    permits; the decay of `*p` then forms an lvalue of type `int[4]`
+    where no such object exists (6.3.2.1p1, p3), which C17 does not
+    define, and the entry covers it too. S2b names it (with the next
+    anchor, `c17-1037-4` onward) and pins this initialisation, the
+    matching assignment and the explicit cast, each with its old refusal
+    and its new acceptance in a 12-byte block;
   - c17-5: a character pointer derived from an element or a member
     ranges over the whole block, including after a round trip through a
     character pointer *(ruling R1)*;
@@ -2266,7 +2291,19 @@ Then, in this order:
    *)&s.a[0] = 0`, anchored at the element, is undefined (N7, 6.7.3p6),
    and so is a write of the byte holding the `const` bit-field `a[0].b`
    through `(unsigned char *)&s.a[0]` for `struct E { const unsigned
-   b:1; } a[]`. S4 pins the four. A typed aggregate access is judged by the
+   b:1; } a[]`. S4 pins the four. For an `objEnv` block, whose
+   definition is unknown, a byte of an array that the foreign-definition
+   rule of section 2.2 makes flexible-like, the declared array's own
+   bytes and its extra elements, may be padding of the actual
+   definition (`const char data[]` where the accessing unit declares
+   `data[1]`), so case 1 adds no refusal there for an access anchored at
+   an enclosing structure; such a byte keeps 3c's result. So
+   `((unsigned char *)&g.s)[9] = 0` for a foreign `union U { struct F {
+   long n; char tag; const char data[1]; } s; unsigned char bytes[16];
+   } g` is defined under both startup views, while the element-anchored
+   `*(unsigned char *)&g.s.data[0] = 0` is refused, and so is the
+   structure-anchored write when a unit defines `g` with the fixed `[1]`.
+   S4 pins these as well. A typed aggregate access is judged by the
    anchor's `Sub` test above, not per byte. A one-byte write through
    `(unsigned char *)&u.x` for `union { const int x; int y; } u` is
    therefore undefined (N7), though the touch is `repr`.
