@@ -79,6 +79,7 @@ import VerifiedCC.Target.StackProbed
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.LinkLowTests
 import VerifiedCC.Target.LinkWithFacts
+import VerifiedCC.Target.CommonEvidence
 import VerifiedCC.Target.AbiTests
 import VerifiedCC.Target.AccessBytes
 import VerifiedCC.Target.AbiClassify
