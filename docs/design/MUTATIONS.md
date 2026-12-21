@@ -7884,7 +7884,9 @@ mutations weekly on the hosted runner, never on the merge path).
 |---|---|---|---|---|
 | `fnptr-member-node` | Frontend/Slice | checkExpr (.member): a member access of a type holding a pointer to a function is admitted (fn-ptr F3b's) | tests/lean/IntakeTests `fnptr_member_node` | not measured |
 | `fnptr-member-init` | Frontend/Slice | checkInitStep: an initialiser storing a pointer to a function into a member is admitted | tests/lean/IntakeTests `fnptr_member_init` | not measured |
-| `fnptr-member-init-null` | Frontend/Slice | nullConstE: a null pointer constant is not recognised, so a member initialised to one is refused | tests/lean/IntakeTests `fnptr_member_init` | not measured |
+| `fnptr-member-init-null` | Frontend/Slice | nullConstE: an integer constant expression other than a literal (`(long)0`) is not recognised, so a member initialised to it is refused | tests/lean/IntakeTests `fnptr_member_init` | not measured |
+| `fnptr-member-init-void-null` | Frontend/Slice | nullConstE: `(void *)0` is not recognised, so a member initialised to it is refused | tests/lean/IntakeTests `fnptr_member_init` | not measured |
+| `fnptr-member-init-any-ptr` | Frontend/Slice | nullConstE: any nullToPointer conversion is taken, `(void *)(void *)0` (#1121) included | tests/lean/IntakeTests `fnptr_member_init` | not measured |
 | `fnptr-member-static` | Frontend/Slice | StaticInit.fnMember: a structure's members are not taken as members, so a static initialiser storing a pointer to a function into one is admitted | tests/lean/IntakeTests `fnptr_member_static` | not measured |
 | `fnptr-sig-ok` | Frontend/Slice | Ty.fnSigOk: a function type may take a pointer to a function (fn-ptr F3b's) | tests/lean/IntakeTests `fnptr_slice_types` | not measured |
 | `fnptr-ptr-conv` | Frontend/Slice | ptrToPtrConv: a conversion from or to a function pointer is admitted | tests/lean/IntakeTests `fnptr_conv_refused` | not measured |

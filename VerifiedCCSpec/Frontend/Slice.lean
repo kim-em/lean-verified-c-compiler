@@ -2447,12 +2447,19 @@ end
 
 /-! ## Statements -/
 
-/-- The frontend's null pointer constant converted to a pointer type: a
-`nullToPointer` of an integer constant, or of `(void *)0` (a
-`nullToPointer` of an integer constant to `void *`). -/
+/-- A null pointer value converted from a null pointer constant (C17
+6.3.2.3p3), as the frontend gives it: a `nullToPointer` conversion of an
+operand of integer type (an integer constant expression of value 0, which
+the frontend alone converts so: `0`, `1 - 1`, `(long)0`, `(F)0`), or of
+`(void *)0` (`nullVoidConst`). Not of another pointer (`(void *)(void
+*)0`, #1121). Its value is a null pointer whatever the integer operand:
+the semantics converts an integer by `nullToPointer` only by `Conv.nullInt`
+(VerifiedCCSpec/C/Value.lean), of 0 to the null pointer, and has no
+conversion of another integer; a static initialiser's bytes are the
+frontend's, whose fold takes every `nullToPointer` to 0 (its
+`StaticInit.ptrEval`). -/
 def nullConstE : Expr → Bool
-  | .mk (.conv .nullToPointer (.mk (.intConst _) ..) _ _ _) .. => true
-  | .mk (.conv .nullToPointer (.mk (.conv .nullToPointer (.mk (.intConst _) ..) _ _ _) ..) _ _ _) .. => true
+  | .mk (.conv .nullToPointer x _ _ _) .. => !(x.ty.ty matches .pointer _) || nullVoidConst x
   | _ => false
 
 /-- The subobjects the slice initialises: the whole object, an element
@@ -2468,12 +2475,13 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
     (if pathOk path then ok else
       reject "slice.init" v.loc "an initialiser of this subobject is outside the slice") ++
       checkExpr v (floats := fl) ++
-    -- A member holding a pointer to a function initialised to one other
-    -- than a null pointer constant (`nullConstE`): fn-ptr F3b's, as its
-    -- accesses are (`checkExpr`, `.member`).
+    -- A member holding a pointer to a function initialised to a value
+    -- other than a null pointer converted from a null pointer constant
+    -- (`nullConstE`): fn-ptr F3b's, as its member accesses are
+    -- (`checkExpr`, `.member`).
     (if path.any (· matches .member ..) && CType.fnPtrHeld v.ty.ty && !nullConstE v then
       reject "slice.init" v.loc
-        "an initialiser storing a pointer to a function, other than a null pointer constant, into a member of a structure or union is outside the slice until fn-ptr F3b"
+        s!"an initialiser storing a value of type '{QualType.show v.ty}', which holds a pointer to a function, other than a null pointer, into a member of a structure or union is outside the slice until fn-ptr F3b"
     else ok)
   | .zero path, _ =>
     if pathOk path then ok else
@@ -3373,7 +3381,8 @@ mutual
 /-- Whether a static initialiser stores into a member of a structure or
 union (`m`: the subobject is one, or is inside one) a value of a type
 holding a pointer to a function (`CType.fnPtrHeld`) other than a null
-pointer constant (`nullConstE`): fn-ptr F3b's (`checkGlobal`). -/
+pointer converted from a null pointer constant (`nullConstE`): fn-ptr
+F3b's (`checkGlobal`). -/
 def StaticInit.fnMember : Bool → StaticInit → Bool
   | m, .scalar e => m && CType.fnPtrHeld e.ty.ty && !nullConstE e
   | m, .array ⟨is⟩ => StaticInit.fnMembers m is
@@ -3470,7 +3479,7 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
       -- (`StaticInit.fnMember`): fn-ptr F3b's, as its accesses are.
       (if StaticInit.fnMember false i.typed then
         reject "slice.init" g.loc
-          s!"the initialiser of {what} stores a pointer to a function, other than a null pointer constant, into a member of a structure or union, outside the slice until fn-ptr F3b"
+          s!"the initialiser of {what} stores a value of a type holding a pointer to a function (a pointer to a function, or an array of or pointer to one), other than a null pointer, into a member of a structure or union, outside the slice until fn-ptr F3b"
       else ok) ++
       -- A folded floating operation whose result C does not fix.
       (match i.freeFloat with
