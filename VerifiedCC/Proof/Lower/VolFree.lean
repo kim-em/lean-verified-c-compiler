@@ -580,7 +580,7 @@ theorem global_good {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVa
   simp only [rej_append, isEmpty_append] at h1
   unfold compGlobal at h2
   rw [rej_append, isEmpty_append] at h2
-  exact good_of_checks h1.1.1.1.1.1.1.1 h2.1
+  exact good_of_checks h1.1.1.1.1.1.1 h2.1
 
 /-- **The parameters and locals of a definition of a unit in the slice
 have `Good` types** (`checkLocal`, and `compFunction`'s `checkCompObj`). -/

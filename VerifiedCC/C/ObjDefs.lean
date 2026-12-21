@@ -154,4 +154,25 @@ theorem Linked.alignDef_of_def {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L
     rw [(hal x hx hc).1]
     exact h1
 
+/-- In a well-formed program, every definition of a name with a common
+definition is common (`WF.oneDef`: a common definition and another one
+are two definitions). -/
+theorem Linked.common_of_common {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms)
+    {x : Nat × GlobalVar} (hx : x ∈ L.objDecls s) (hst : x.2.status ≠ .declaration) (hc : x.2.common = true)
+    {x' : Nat × GlobalVar} (hx' : x' ∈ L.objDecls s) (hst' : x'.2.status ≠ .declaration) : x'.2.common = true := by
+  cases hc' : x'.2.common
+  · exfalso
+    obtain ⟨y, hy, hyc⟩ := Linked.objDefs_common hx hst hc
+    have h1 := Linked.mem_objDefs_of hx' hst' hc'
+    have hle : (L.objDefs s).length ≤ 1 := by have := hwf.oneDef s hs; omega
+    revert hy h1 hle
+    generalize L.objDefs s = l
+    intro hy h1 hle
+    rcases l with _ | ⟨a, _ | ⟨b, l⟩⟩
+    · cases hy
+    · rw [List.mem_singleton] at hy h1
+      rw [hy, ← h1, hc'] at hyc; cases hyc
+    · simp at hle
+  · rfl
+
 end VerifiedCC.C

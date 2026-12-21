@@ -118,6 +118,15 @@ theorem global_ok {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Gl
   refine ⟨rfl, liftOpt_ok hsz, rfl, ?_⟩
   cases g.status <;> simp <;> decide
 
+/-- A lowered object is common when the C object is a common definition. -/
+theorem global_common {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs g = .ok y) : y.common = (g.common && g.status != .declaration) := by
+  unfold Lower.global at h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨sz, -, h⟩ := bind_ok h
+  cases h
+  rfl
+
 /-- A lowered object has no volatile part (milestone 4: `Lower.global`
 refuses one until volatile part (c)). -/
 theorem global_noVol {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}

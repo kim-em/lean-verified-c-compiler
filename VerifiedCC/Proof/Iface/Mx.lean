@@ -467,6 +467,33 @@ theorem alignDiv_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
   rw [hal'] at hpos
   exact ⟨Nat.pos_of_dvd_of_pos hd hpos, hd⟩
 
+theorem commonAgree_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
+    ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un →
+      ((Select.selUnits O (middles os lcs)).map prepare)[u']? = some un' → y ∈ un.globals → y' ∈ un'.globals →
+      Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y.init.isSome → y'.init.isSome → y.common = true →
+      y'.common = true := by
+  intro u u' un un' y y' hu hu' hy hy' hsym hi hi' hc
+  obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
+  obtain ⟨P', U', hP', hU', hlow', rfl⟩ := unit_of hl hu'
+  rcases global_of_mem (lower_ok hlow).2.2 (mem_globals_ms hy) with ⟨g, hg, hk, hgy⟩ | ⟨d, hd, rfl⟩ <;>
+    rcases global_of_mem (lower_ok hlow').2.2 (mem_globals_ms hy') with ⟨g', hg', -, hgy'⟩ | ⟨d', hd', rfl⟩
+  rotate_left
+  · rw [(global_ok hgy).1, cfg_symOfRef_refOf, lit_symOfRef] at hsym
+    exact absurd hsym.symm (lit_ne_symOf hP' hP hlow' hd' (.inl ⟨g, hg, rfl⟩))
+  · cases hc
+  · cases hc
+  obtain ⟨hn, -, -, hini⟩ := global_ok hgy
+  obtain ⟨hn', -, -, hini'⟩ := global_ok hgy'
+  rw [hn, hn', cfg_symOfRef_refOf, cfg_symOfRef_refOf] at hsym
+  have hs := mem_syms hP (global_unitSyms (u := u) hg hk)
+  have h1 := mem_objDecls hP hg
+  have h2 := mem_objDecls hP' hg'
+  rw [← hsym] at h2
+  rw [global_common hgy, Bool.and_eq_true] at hc
+  rw [global_common hgy', C.Linked.common_of_common hwf hs h1 (hini.1 hi) hc.1 h2 (hini'.1 hi'), Bool.true_and]
+  have := hini'.1 hi'
+  revert this; cases g'.status <;> decide
+
 theorem oneKind_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un →
       ((Select.selUnits O (middles os lcs)).map prepare)[u']? = some un' → y ∈ un.globals →
@@ -536,5 +563,6 @@ theorem ifaceMx (hl : ps.mapM lower = .ok lcs)
   sameSize := sameSize_of hl hwf
   alignDiv := alignDiv_of hl hwf he hlen
   oneKind := oneKind_of hl hwf
+  commonAgree := commonAgree_of hl hwf
 
 end VerifiedCC.Proof.Iface

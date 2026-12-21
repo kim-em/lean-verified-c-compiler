@@ -609,8 +609,8 @@ theorem slice_align_le {g : GlobalVar} {fl : Bool} (h : (Slice.checkGlobal g fl)
     g.align ≤ 16 := by
   unfold Slice.checkGlobal at h
   simp only [rej_append, isEmpty_append] at h
-  have h1 := h.1.1.1.1.1.1.1
-  have h2 := h.1.1.1.1.1.1.2
+  have h1 := h.1.1.1.1.1.1
+  have h2 := h.1.1.1.1.1.2
   unfold Slice.checkObjTy at h1
   unfold Slice.checkAlign at h2
   cases ho : Slice.QualType.object? g.type with
