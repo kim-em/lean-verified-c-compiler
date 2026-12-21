@@ -404,9 +404,9 @@ theorem hexLoop_spec (hL : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a 
     have hdig := pureVal_hxDigit hT hx hu hg hgt hL.resolveHex hf.table hf.cv hci (by omega) ld
     refine Exec.reach (exec_call1 notAsm_discard (show refBlock ⟨L, a⟩ (.global "putchar" none) = some bc
       from hL.resolvePc) hdig _ .src) hP₀ ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
+    rintro _ ⟨fpa, -, rfl⟩
     have hch := (hxBytes_digit ((v >>> (4 * (n - 1 - j))) &&& 15) (Nat.lt_succ_of_le Nat.and_le_right)).2.2.2
-    refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl
+    refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
       (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hf.ext.callOK hd₀ rfl _) hf.ok.envClosed hP₀ ?_ ?_
     · intro sp
       rw [hch]

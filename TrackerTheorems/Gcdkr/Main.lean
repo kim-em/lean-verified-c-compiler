@@ -162,8 +162,8 @@ theorem main_spec (hL : MLink L E u bp bc bg bl N) (hW : ∀ c, PutW c → W c) 
   -- `putchar('\n');`
   refine only_exprS.reach hPd ?_
   refine Exec.reach (exec_call1 notAsm_discard (refBlock_global_m hLp.resolvePc) (v := 10) rfl _ .src) hPd ?_
-  rintro _ ⟨fpa', hfa', rfl⟩
-  refine reach_pcReady hLp hW hi₇ rfl charArg_nl hfa' (pre_seg hP h₃' hw₂₃ hl₃) fun evs₄ M₈ hw₄ hi₈ => ?_
+  rintro _ ⟨fpa', -, rfl⟩
+  refine reach_pcReady hLp hW hi₇ rfl charArg_nl (pre_seg hP h₃' hw₂₃ hl₃) fun evs₄ M₈ hw₄ hi₈ => ?_
   have hw₂₄ : Writes (table 12 ++ decimal (lcmTo 40) ++ ['\n']) (evs₂ ++ evs₃ ++ evs₄) := hw₂₃.append hw₄
   have hl₄ : log₀ ++ evs₂ ++ evs₃ ++ evs₄ = log₀ ++ (evs₂ ++ evs₃ ++ evs₄) := by simp only [List.append_assoc]
   have hPe := pre_nil hP h₄' hw₂₄ hl₄
@@ -182,8 +182,8 @@ theorem main_spec (hL : MLink L E u bp bc bg bl N) (hW : ∀ c, PutW c → W c) 
   -- `putchar('\n');`
   refine only_exprS.reach hPf ?_
   refine Exec.reach (exec_call1 notAsm_discard (refBlock_global_m hLp.resolvePc) (v := 10) rfl _ .src) hPf ?_
-  rintro _ ⟨fpa₃, hfa₃, rfl⟩
-  refine reach_pcReady hLp hW hi₉ rfl charArg_nl hfa₃ (pre_seg hP h₅' hw₂₅ hl₅) fun evs₆ M₁₀ hw₆ hi₁₀ => ?_
+  rintro _ ⟨fpa₃, -, rfl⟩
+  refine reach_pcReady hLp hW hi₉ rfl charArg_nl (pre_seg hP h₅' hw₂₅ hl₅) fun evs₆ M₁₀ hw₆ hi₁₀ => ?_
   have hw : Writes output (evs₂ ++ evs₃ ++ evs₄ ++ evs₅ ++ evs₆) := by
     rw [hout]; have := hw₂₅.append hw₆; simpa only [List.append_assoc] using this
   have hPg := hP _ (WritesPre.done hw)

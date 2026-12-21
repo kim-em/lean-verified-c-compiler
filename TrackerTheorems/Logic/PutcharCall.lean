@@ -43,7 +43,7 @@ variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : 
 /-- **A call of `putchar`** (module documentation), its argument's
 footprint any: an argument with a side effect, settled at the call
 (`putchar(buf[--len])`). -/
-theorem reach_putcharW [E.PreTrue] {P : List Event → Prop} {W Q : State × List Event → Prop} (hW : ∀ c, PutW c → W c)
+theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List Event → Prop} (hW : ∀ c, PutW c → W c)
     (hE : E.contract "putchar" = Libc.putchar)
     (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, "putchar"⟩, d.2.noreturn = true)
     (hc : NotAsm c)
@@ -135,25 +135,6 @@ theorem reach_putcharW [E.PreTrue] {P : List Event → Prop} {W Q : State × Lis
     obtain ⟨rfl, rfl⟩ := ofAbiRet_int hsg hof
     simpa using hk sp h t' knr rv ops hx hr
 
-/-- **A call of `putchar`** whose argument only read (`reach_putcharW`). -/
-theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List Event → Prop} (hW : ∀ c, PutW c → W c)
-    (hE : E.contract "putchar" = Libc.putchar)
-    (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, "putchar"⟩, d.2.noreturn = true)
-    (hc : NotAsm c) (_hfa : Reads fpa)
-    (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function none "putchar")
-    (hety : e.ty.ty = .int .int) (hsz : scalarSize L.target (.int .int) = some 4)
-    (hsg : L.target.isSigned .int = true)
-    (hrt : fty.ret.ty.nonAtomic = .int .int) (hna : noAbiTy L.target fty.ret.ty = false)
-    (hok : ∃ h t' knr, ExtCallOK L E m a.unit "putchar" fty [e.ty.ty] [.int v] h t' knr)
-    (hcl : m.EnvClosed)
-    (hP : P log) (hP₁ : ∀ sp, P (log ++ [.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)] sp]))
-    (hk : ∀ sp h t' knr rv ops, ExtCallOK L E m a.unit "putchar" fty [e.ty.ty] [.int v] h t' knr →
-      PutcharRet (BitVec.ofInt 32 v) rv ops →
-      Reach (openLTS L E) (fun c => P c.2) W Q
-        (.expr (.val (.int rv.toInt) fpa.settleCall) c kk a stk (m.bindExt "putchar" h t' knr),
-          log ++ [.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)] sp, .extRet (some (.mk 32 rv)) ops])) :
-    Reach (openLTS L E) (fun c => P c.2) W Q (.expr (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m, log) :=
-  reach_putcharW hW hE hnr hc hblk hety hsz hsg hrt hna hok hcl hP hP₁ hk
 end
 
 /-! ### The definition of `putchar` the calls fix -/

@@ -159,9 +159,9 @@ theorem loop_spec (hL : PrLink L E u bp bc bh) (hW : ∀ c, PutW c → W c) {m :
     have hdig := pureVal_digitR (u := u) (b := m.next) hT hL.unit hL.resolveHex hhex (hi.cv he) hci (by omega) ld
     refine Exec.reach (exec_call1 notAsm_discard (show refBlock (prCtx L u m.next) (.global "putchar" none) = some bc
       from hL.resolvePc) hdig _ .src) hP₀ ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
+    rintro _ ⟨fpa, -, rfl⟩
     have hch := (hexBytes_digit ((v >>> (20 - 4 * j)) &&& 15) (Nat.lt_succ_of_le Nat.and_le_right)).2.2.2
-    refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl
+    refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
       (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi.ext.callOK hd₀ rfl _) hi.ok.envClosed hP₀ ?_ ?_
     · intro sp
       rw [hch]
@@ -258,12 +258,12 @@ theorem printSpec (hL : PrLink L E u bp bc bh) : PrintSpec L E u bp bc bh := by
   obtain ⟨-, ⟨blkc, hbc, halc, hkc⟩, -⟩ := hblks₂
   refine Exec.reach (exec_call1 (v := 35) notAsm_discard
     (show refBlock (prCtx L u m.next) (.global "putchar" none) = some bc from hL.resolvePc) rfl _ .src) hP₀ ?_
-  rintro _ ⟨fpa, hfa, rfl⟩
+  rintro _ ⟨fpa, -, rfl⟩
   have hch : BitVec.ofInt 32 35 = charArg '#' := by decide
   have hPh : ∀ p, WritesPre ['#'] p → P (log ++ p) := fun p hp => by
     refine hP _ ?_
     rw [rgbText, ← List.singleton_append]; exact hp.append _
-  refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl
+  refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
     (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext₂.callOK hd₀ rfl _) hok₂.envClosed hP₀ ?_ ?_
   · intro sp
     rw [hch]

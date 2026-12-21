@@ -267,8 +267,8 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
     obtain ⟨-, blkc, hbc, halc, hkc⟩ := hblk'
     refine Exec.reach (exec_call1 notAsm_discard (refBlock_global hL.resolvePc)
       (pureVal_digitV hT hc' l₃) _ .src) hPa ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
-    refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
+    rintro _ ⟨fpa, -, rfl⟩
+    refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
       (signed_int hT) rfl (by rw [hT]; rfl) (hext'.callOK hd₀ rfl _) hok'.envClosed hPa ?_ ?_
     · intro sp
       rw [List.append_assoc, ← charArg_digit hd10]
@@ -296,7 +296,7 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
     rintro _ ⟨fpa, hfa, rfl⟩
     have hv0 : (0 : Int) ≤ ((v / 10 : Nat) : Int) := by omega
     have hv1 : ((v / 10 : Nat) : Int) < 2 ^ 64 := by omega
-    refine reach_ready1_internal notAsm_discard hfa (pu_callsInternal hL hblk₁)
+    refine reach_ready1_internal notAsm_discard (pu_callsInternal hL hblk₁)
       ⟨_, pu_callStep hL rfl hok₁ hblk₁ rfl hv0 hv1 hfa⟩ hP₀ fun s hs => ?_
     rw [pu_callStep_inv hL hblk₁ hv0 hv1 hs]
     have hdg := digits_ge hge
