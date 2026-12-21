@@ -1057,7 +1057,10 @@ guards. Whether the two source types are compatible is C's question,
 separately (C17 6.2.7p2, 6.5.2.2p9). Aggregates, `_Complex`, `long
 double` and a result of class MEMORY have no case, so no event with one
 matches: such calls are outside the domain (`C.SigCovered`,
-`C.DefCovered`). `long double` is excluded as a type, whatever the
+`C.DefCovered`), but a call in whose result `C.retInMem` puts in memory
+(since Quake Q5 PR C1a-i) matches as one of scalars: the C side passes
+the hidden address as an INTEGER argument and returns an INTEGER result
+(`C.InArgs.mem`, `C.Step.retOutMem`, `C.Step.retOutMemMissing`). `long double` is excluded as a type, whatever the
 profile (class X87 on the default target): under `-mlong-double-64` it has `double`'s format and GCC 11.5
 passes and returns it in `%xmm0` (a bare `ret` for `long double id(long
 double x) { return x; }`), and it is still a distinct type (C17

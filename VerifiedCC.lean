@@ -103,7 +103,13 @@ import VerifiedCC.Compile.LowerPos
 import VerifiedCC.Compile.Linearise
 import VerifiedCC.IR.Cfg.Live
 import VerifiedCC.IR.Cfg.Ssa
+import VerifiedCC.IR.Cfg.DynOk
+import VerifiedCC.IR.Cfg.DynOkTests
 import VerifiedCC.Compile.Ssa
+import VerifiedCC.Compile.Prune
+import VerifiedCC.Proof.Prune.Basic
+import VerifiedCC.Proof.Prune.Sim
+import VerifiedCC.Proof.Prune.Pipeline
 import VerifiedCC.Compile.Opt.Fold
 import VerifiedCC.Compile.Opt.Pass
 import VerifiedCC.Compile.Opt.Plan
@@ -419,8 +425,10 @@ import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.AbiEvents
 import VerifiedCC.Proof.CStep.CallInMono
 import VerifiedCC.Proof.CStep.RetAligned
+import VerifiedCC.Proof.CStep.RetMem
 import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsCallInVis
+import VerifiedCC.C.SemTestsRetMem
 import VerifiedCC.Proof.CStep.Plug
 import VerifiedCC.Proof.CStep.Jump
 import VerifiedCC.Proof.CallSpec.EnvClosed
@@ -505,6 +513,9 @@ import VerifiedCC.C.SemTestsSnap
 import VerifiedCC.Sem.MatchTests
 -- Linkage attributes and inline-only definitions (semantics first).
 import VerifiedCC.C.SemTestsLinkAttrs
+import VerifiedCC.C.SemTestsCommon
+import VerifiedCC.C.SemTestsCommonAgree
+import VerifiedCC.C.ObjDefs
 import VerifiedCC.C.SemTestsLinkAttrsFrontend
 import VerifiedCC.C.VisErase
 import VerifiedCC.Target.ImageFast
