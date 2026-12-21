@@ -69,8 +69,8 @@ structure AsgL (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (b off : Nat) (c : Chunk
   val : AsgVal X m lhs rhs c w
 
 /-- The write of the assignment. -/
-def asgLTouch (lhs : Ast.Expr) (b off : Nat) (c : Chunk) : Touch :=
-  ⟨true, b, off, c.size, false, false, lvRepr lhs, touchKind c lhs⟩
+def asgLTouch (m : Mem) (lhs : Ast.Expr) (b off : Nat) (c : Chunk) : Touch :=
+  ⟨true, b, off, c.size, false, false, MemberRepr m b off lhs, touchKind c lhs⟩
 
 /-- The pending store of the assignment (`Red.defer`). -/
 def asgLPend (b off : Nat) (bs : List AByte) : PendStore := ⟨b, off, bs, false⟩
@@ -228,7 +228,7 @@ value: the store. -/
 theorem AsgL.red_val (h : AsgL X m lhs rhs b off c al w bs) {ty : QualType} {kl kr : RExpr}
     (hl : PE X m lhs kl) (hr : PE X m rhs kr) {v' : Val} {fp' : Footprint} {m' : Mem}
     (hred : Red X (.op (.assign lhs rhs) ty [kl, kr]) m (.val v' fp') m') :
-    v' = w ∧ m' = setMem m b off bs ∧ fp'.getLast? = some (asgLTouch lhs b off c) ∧ Reads fp'.dropLast := by
+    v' = w ∧ m' = setMem m b off bs ∧ fp'.getLast? = some (asgLTouch m lhs b off c) ∧ Reads fp'.dropLast := by
   obtain ⟨htv, hty⟩ := h.ty
   have ha := h.acc
   cases hred

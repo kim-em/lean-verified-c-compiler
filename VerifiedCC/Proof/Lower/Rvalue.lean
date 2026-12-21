@@ -405,7 +405,7 @@ theorem node_unreachable {nm : String} {fe : Bool} {ty : QualType} {b}
   all_goals rw [rvalueNode]
   all_goals first
     | exact Succ.pure (valOk_none (slice_void hv))
-    | exact Succ.bind (succ_emit _ ⟨fun _ _ => rfl, rfl, rfl⟩) fun _ _ => Succ.pure (valOk_none (slice_void hv))
+    | exact Succ.bind (succ_emit _ ⟨fun _ _ => rfl, rfl, rfl, rfl⟩) fun _ _ => Succ.pure (valOk_none (slice_void hv))
 
 theorem node_logNot {ty : QualType} {e} (ih : IH X Y e fl)
     (h : Typed.node' Y ty (.logNot e) fl = true) : Succ (rvalueNode X ty (.logNot e) fl) (ValOk ty) := by

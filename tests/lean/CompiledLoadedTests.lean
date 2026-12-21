@@ -93,7 +93,7 @@ def ccLink : Except (List LinkError) Linked := link [ccComp, ccEnv] envRetL
 
 def ccL : Linked := match ccLink with
   | .ok L => L
-  | .error _ => ⟨[], [], [], "", [], [], [], .exe⟩
+  | .error _ => ⟨[], [], [], "", [], [], [], .exe, [], [], [], []⟩
 
 /-- The interface: our unit calls the foreign `g`. -/
 def ccF : Open.Iface := { extNames := ["g"], objs := [], objAligns := [], vols := [] }
@@ -142,7 +142,8 @@ def ccL' : Linked :=
   ⟨[{ foreign := false, kind := .text, base := 0x401000, dirs := ccDirs },
       opaquePiece .text 0x401030 16 [("g", 0), (envRetL, 8)]],
     [("g", 0)], ["f"], envRetL,
-    [{ name := "f", size := 46 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], [], [], .exe⟩
+    [{ name := "f", size := 46 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], [], [], .exe,
+    [], [], [], []⟩
 
 theorem ccL_eq : ccL = ccL' := by rfl
 
@@ -218,7 +219,7 @@ theorem iface_reads_target : True := by
     expectEq (p.target, p'.target) (LeanCFrontend.Target.x86_64_linux.name, LeanCFrontend.Target.x86_64_linux_ldbl64.name)
     let F := Main.ifaceOf .x86_64_linux [(opts, p)]
     let F' := Main.ifaceOf .x86_64_linux_ldbl64 [(opts, p')]
-    expectEq (F.objs, F.objAligns) ([], [("ld", 16, 1)])
+    expectEq (F.objs, F.objAligns) ([], [("ld", 16)])
     expectEq (F'.objs, F'.objAligns) ([("ld", 8, 8)], [])
     -- The statements' `(srcOf T units).WF` (by the link check,
     -- `Driver.CLinkCheck.wfCheck_sound`): the unit elaborated for ldbl64

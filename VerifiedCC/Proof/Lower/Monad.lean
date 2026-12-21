@@ -21,8 +21,9 @@ open VerifiedCC.Compile VerifiedCC.Compile.Lower
 /-- A statement the lowering of an expression may emit: it passes
 `Stmt.check` at every result type and depth (it has no `exit` or
 `return`, and its calls agree with their signatures), and it has no
-`scope`, and no jump or label. -/
-def StOk (st : IR.Lc.Stmt) : Prop := (∀ r d, st.check r d = true) ∧ st.binders = [] ∧ st.jumpFree = true
+`scope`, no jump or label, and no dynamic statement. -/
+def StOk (st : IR.Lc.Stmt) : Prop :=
+  (∀ r d, st.check r d = true) ∧ st.binders = [] ∧ st.jumpFree = true ∧ st.isStatic = true
 
 theorem jumpFree_labels : ∀ {st : IR.Lc.Stmt}, st.jumpFree = true → st.labels = []
   | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ | .dynAlloc .., _ | .dynFree _, _ | .alloca .., _
@@ -181,7 +182,7 @@ theorem succ_emit (st : IR.Lc.Stmt) (h : StOk st) : Succ (emit st) (fun _ => Tru
     · exact h, trivial⟩
 
 theorem succ_emitI (i : IR.Instr) (h : i.sigOk = true := by rfl) : Succ (emitI i) (fun _ => True) :=
-  succ_emit _ ⟨fun _ _ => h, rfl, rfl⟩
+  succ_emit _ ⟨fun _ _ => h, rfl, rfl, rfl⟩
 
 /-- A read through a non-volatile lvalue is a `load` (`loadI`). -/
 theorem succ_loadI {t : IR.Sty} (x : IR.Temp t) (a : IR.Expr .ptr) (al : Nat) (k : IR.LoadKind) {q : LeanCFrontend.Ast.QualType}
@@ -200,25 +201,28 @@ theorem succ_emitList : ∀ {sts : List IR.Lc.Stmt}, (∀ st ∈ sts, StOk st) �
       fun _ _ => succ_emitList fun st' h' => h st' (List.mem_cons_of_mem _ h')
 
 theorem stOk_seqList : ∀ {l : List IR.Lc.Stmt}, (∀ st ∈ l, StOk st) → StOk (seqList l)
-  | [], _ => ⟨fun _ _ => rfl, rfl, rfl⟩
+  | [], _ => ⟨fun _ _ => rfl, rfl, rfl, rfl⟩
   | [st], h => h st (by simp)
   | st :: st' :: l, h => by
     have h1 := h st (by simp)
     have h2 := stOk_seqList (l := st' :: l) fun x hx => h x (List.mem_cons_of_mem _ hx)
-    refine ⟨fun r d => ?_, ?_, ?_⟩
+    refine ⟨fun r d => ?_, ?_, ?_, ?_⟩
     · show (st.check r d && (seqList (st' :: l)).check r d) = true
       rw [h1.1, h2.1]; rfl
     · show st.binders ++ (seqList (st' :: l)).binders = []
       rw [h1.2.1, h2.2.1]; rfl
     · show (st.jumpFree && (seqList (st' :: l)).jumpFree) = true
-      rw [h1.2.2, h2.2.2]; rfl
+      rw [h1.2.2.1, h2.2.2.1]; rfl
+    · show (st.isStatic && (seqList (st' :: l)).isStatic) = true
+      rw [h1.2.2.2, h2.2.2.2]; rfl
 
-theorem stOk_instr {i : IR.Instr} (h : i.sigOk = true := by rfl) : StOk (.instr i) := ⟨fun _ _ => h, rfl, rfl⟩
+theorem stOk_instr {i : IR.Instr} (h : i.sigOk = true := by rfl) : StOk (.instr i) := ⟨fun _ _ => h, rfl, rfl, rfl⟩
 
 theorem stOk_ite {w s} {c : IR.Expr (.int w s)} {a b : IR.Lc.Stmt} (ha : StOk a) (hb : StOk b) : StOk (.ite c a b) :=
   ⟨fun r d => by show (a.check r d && b.check r d) = true; rw [ha.1, hb.1]; rfl,
    by show a.binders ++ b.binders = []; rw [ha.2.1, hb.2.1]; rfl,
-   by show (a.jumpFree && b.jumpFree) = true; rw [ha.2.2, hb.2.2]; rfl⟩
+   by show (a.jumpFree && b.jumpFree) = true; rw [ha.2.2.1, hb.2.2.1]; rfl,
+   by show (a.isStatic && b.isStatic) = true; rw [ha.2.2.2, hb.2.2.2]; rfl⟩
 
 /-- `sub x` succeeds if `x` does, and what `x` emits is `StOk`. -/
 theorem succ_sub' {x : LM α} {P : α → Prop} (h : Succ x P) : Succ (sub x) (fun r => P r.2 ∧ StOk r.1) := by
