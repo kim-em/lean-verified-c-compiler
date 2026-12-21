@@ -4915,7 +4915,15 @@ their start designates (the first two; conservative: it may refuse other
 round trips, #361); it refuses the character view written inline
 (`slice.pun`, docs/design/SLICES.md, *`void *`*), as it refuses every
 byte access the classification flags only because of such a conversion.
-Since #599's C1, the scalar access rules (`Red`, `VolStep`, `VolRMW`;
+A conversion whose start and destination types differ only in qualifiers
+or a GNU alignment, one of them outside the slice
+(`((const volatile struct S *)&s)->c`), is not taken as type-changing
+for this check (`Slice.sameButQuals`, #1034): the type checks refuse the
+out-of-slice type anyway, so the unit stays refused, now without the
+spurious `slice.pun`; between two types of the slice `identityConv`
+alone decides, as before, and an intermediate conversion of the chain
+(`(char *)` in `((const volatile struct S *)(char *)&s)->c`) is still
+judged on its own. Since #599's C1, the scalar access rules (`Red`, `VolStep`, `VolRMW`;
 inline assembly keeps `lvRepr`) record `C.MemberRepr` in place of
 `lvRepr` (decision 52's class C, ledger 182 (a), #599). It clears the flag
 of a member path flagged only because of such a conversion (`C.memberPath`:
