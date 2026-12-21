@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mutation checks of the trusted code's regression tests (PLAN.md,
-# *Testing*, item 10): the specification (VerifiedCCSpec/), the driver
-# (Driver/) and the linked-image check. For each mutation, copies the repository to a scratch directory
+# *Testing*, item 10): the specification (VerifiedCCSpec/), the pinned
+# frontend (LeanCFrontend), the driver (Driver/) and the linked-image check. For each mutation, copies the repository to a scratch directory
 # (reflinked where the filesystem allows), applies the mutation there,
 # builds the named regression test's module and expects it to fail in
 # that test. The working tree is never modified. Not part of tests/run.sh

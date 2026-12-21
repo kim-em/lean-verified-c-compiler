@@ -21,11 +21,13 @@ regression tests, which stay as ordinary tests. The driver (`Driver/`)
 is in the scope (issue #1171): its trusted parts (docs/TRUST.md: its
 source refusals, its IO, the unit records, the staging and publication
 of outputs, and the adapters that choose the image check's input,
-`CUnit.unitOfObj` and `CheckImage.postLink`) are not proved, so, as for
-the models, a regression test that no bug fails would leave a wrong
-refusal unnoticed. Its mutations are in *The driver's refusals*; the
-other parts are still covered only by their regression tests
-(tests/lean/DriverTests.lean, `tests/link-image.sh`, `tests/run.sh`).
+`CUnit.unitOfObj` and `CheckImage.postLink`) are mostly not proved, so,
+as for the models, a regression test that no bug fails would leave a
+wrong refusal unnoticed. The mutations registered so far are of its
+source scans, in *The driver's refusals*; the rest of the driver keeps
+its existing checks (its proofs, such as `CLinkCheck`'s soundness and
+`CUnit`'s equations, and its regression tests:
+tests/lean/DriverTests.lean, `tests/link-image.sh`, `tests/run.sh`).
 The mutations of everything outside the scope were removed (1090
 mutations before, 712 after), the driver's among them, before the
 driver was added to it.
@@ -8484,16 +8486,24 @@ guard (`noLocalCommon`) that replaced `noCommon`, and the mutations of
 
 ## The driver's refusals (issue #1171)
 
-The driver refuses, before lowering, source constructs that the pinned
-frontend would translate differently from GCC or fold without checking
-(docs/TRUST.md, the driver's refusals). Each mutation in the table
-weakens one source scan, so that a construct it refused gets through,
-except `drv-folded-rem-compound`, `drv-fnaddr-direct-callee`,
-`drv-fnaddr-declared-only` and `drv-fnaddr-link-defined`, which refuse
-what the scan accepted. Each is killed by the scan's case in tests/lean/DriverTests.lean.
-The function-address scans (`Driver/FnAddr.lean`) had only
-tests/run.sh's end-to-end cases, so `fn_addr_scans` was added for their
-mutations. The scans of `Driver/GnuFold.lean` get their mutations once the
+The driver refuses, before lowering, units its source scans find
+outside what lean-cc supports (docs/TRUST.md, the driver's refusals):
+constructs the pinned frontend translates differently from GCC or folds
+without checking, or once did and the driver still refuses
+conservatively (`CaseRange`, `AlignofComma`); attributes GCC honours
+and the frontend discards (`PlacementAttr`, `NoreturnAttr`, `VisAttr`);
+a second elaboration that fails closed when it cannot be completed
+(`Overflow`); and function addresses that the code model or the link
+cannot give their C meaning (`FnAddr`). Each mutation in the table
+changes one scan so that a construct it refused gets through, except
+`drv-folded-rem-compound`, `drv-fnaddr-direct-callee`,
+`drv-fnaddr-static`, `drv-fnaddr-declared-only` and
+`drv-fnaddr-link-defined`, which refuse what the scan accepted. Each is
+killed by the scan's case in tests/lean/DriverTests.lean. The
+function-address scans were tested through the driver's entry points
+(tests/run.sh, tests/driver/frozen-ast.sh, the differential harness),
+but no Lean declaration tested them directly, so `fn_addr_scans` was
+added for their mutations. The scans of `Driver/GnuFold.lean` get their mutations once the
 change in flight there has landed. Registered and run once on the PR.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -8504,12 +8514,12 @@ change in flight there has landed. Registered and run once on the PR.
 | `drv-alignof-comma-group` | Driver/AlignofComma | AlignofComma.group: a comma inside the operand's parentheses is not found | tests/lean/DriverTests `alignof_comma_scan` | not measured |
 | `drv-overflow-incomplete` | Driver/Overflow | Overflow.overflowIn: an error the first pass did not report counts as clean, not incomplete | tests/lean/DriverTests `overflow_fail_closed` | not measured |
 | `drv-vol-designator-comma` | Driver/VolInit | VolInit.designatorAt: a designator after a `,` is not found, only one after a `{` | tests/lean/DriverTests `vol_designators` | not measured |
-| `drv-placement-noinit` | Driver/PlacementAttr | PlacementAttr.placementAttrs: `noinit` is not refused | tests/lean/DriverTests `placement_attrs` | not measured |
-| `drv-noreturn-conflict-pure` | Driver/NoreturnAttr | NoreturnAttr.conflicting: `pure` does not conflict with `noreturn` | tests/lean/DriverTests `noreturn_attrs` | not measured |
+| `drv-placement-noinit` | Driver/PlacementAttr | PlacementAttr.refused?: a written `noinit` attribute is not refused (the table, and so the query refusal, unchanged) | tests/lean/DriverTests `placement_attrs` | not measured |
+| `drv-noreturn-conflict-pure` | Driver/NoreturnAttr | NoreturnAttr.scan: a written `pure` attribute is not taken to conflict with `noreturn` (`conflicting`, and so the feature-query answers, unchanged) | tests/lean/DriverTests `noreturn_attrs` | not measured |
 | `drv-noreturn-builtins` | Driver/NoreturnAttr | NoreturnAttr.builtinRefusals: a noreturn function named as a GCC built-in with a conflicting attribute is not refused | tests/lean/DriverTests `noreturn_builtins` | not measured |
 | `drv-vis-gnu-spelling` | Driver/VisAttr | VisAttr.visEntry: the `__visibility__` spelling is not a visibility attribute | tests/lean/DriverTests `visibility_attr_guard` | not measured |
 | `drv-fnaddr-direct-callee` | Driver/FnAddr | FnAddr.nodeAddrs: the callee of a direct call counts as an address taken | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-static` | Driver/FnAddr | FnAddr.externalFns: a static function counts as one with external linkage | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-declared-only` | Driver/FnAddr | FnAddr.externalFns: a function the unit defines counts as one it only declares | tests/lean/DriverTests `fn_addr_scans` | not measured |
-| `drv-fnaddr-data` | Driver/FnAddr | FnAddr.addrSites: an address in an object's initialiser is not found | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-data` | Driver/FnAddr | FnAddr.addrSites: the address items of a defined global's flattened initialiser are not found (an automatic object's are, by the body walk) | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-link-defined` | Driver/FnAddr | FnAddr.linkNoPieRefusal: a function another unit of the link defines is still refused | tests/lean/DriverTests `fn_addr_scans` | not measured |

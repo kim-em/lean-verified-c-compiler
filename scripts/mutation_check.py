@@ -23835,9 +23835,10 @@ MUTATIONS += [
 ]
 
 # --- The driver's source refusals (issue #1171): the driver is trusted
-# (docs/TRUST.md), so each scan that refuses a construct the frontend
-# would mistranslate has a mutation weakening it, killed by the scan's
-# DriverTests case (docs/design/MUTATIONS.md, *The driver's refusals*).
+# (docs/TRUST.md). Each mutation changes one of its source scans, so that
+# it lets through what it refused or refuses what it let through, and is
+# killed by the scan's DriverTests case (docs/design/MUTATIONS.md, *The
+# driver's refusals*).
 DRV_TESTS = "tests/lean/DriverTests.lean"
 DRV_CASERANGE = "Driver/CaseRange.lean"
 DRV_BOOLINIT = "Driver/BoolInit.lean"
@@ -23884,14 +23885,16 @@ MUTATIONS += [
                  "    let start := prev == .punct .lbrace")],
          test=(DRV_TESTS, "vol_designators")),
     dict(id="drv-placement-noinit",
-         what="PlacementAttr.placementAttrs: `noinit` is not refused",
+         what="PlacementAttr.refused?: a written `noinit` attribute is not refused (the table, and so the refusal of a `__has_attribute(noinit)` query, unchanged)",
          file=DRV_PLACEMENT,
-         hunks=[('[("noinit", "GCC can put', '[("xnoinit", "GCC can put')],
+         hunks=[("  match placementAttrs.lookup n with",
+                 '  match (if n == "noinit" then none else placementAttrs.lookup n) with')],
          test=(DRV_TESTS, "placement_attrs")),
     dict(id="drv-noreturn-conflict-pure",
-         what="NoreturnAttr.conflicting: `pure` does not conflict with `noreturn`",
+         what="NoreturnAttr.scan: a written `pure` attribute is not taken to conflict with `noreturn` (`conflicting`, and so the answers to feature queries, unchanged)",
          file=DRV_NORETURN,
-         hunks=[('["pure", "const", ', '["const", ')],
+         hunks=[("        if conflicting.contains n then",
+                 '        if conflicting.contains n && n != "pure" then')],
          test=(DRV_TESTS, "noreturn_attrs")),
     dict(id="drv-noreturn-builtins",
          what="NoreturnAttr.builtinRefusals: a noreturn function named as a GCC built-in with a conflicting attribute is not refused",
@@ -23922,7 +23925,7 @@ MUTATIONS += [
                  "    if f.linkage == .external && (!declaredOnly || true) then acc.insert f.symbol else acc")],
          test=(DRV_TESTS, "fn_addr_scans")),
     dict(id="drv-fnaddr-data",
-         what="FnAddr.addrSites: an address in an object's initialiser is not found",
+         what="FnAddr.addrSites: the address items of a defined global's flattened initialiser are not found (an automatic object's initialiser is still found, by the body walk)",
          file=DRV_FNADDR,
          hunks=[("  inBodies ++ inData", "  inBodies")],
          test=(DRV_TESTS, "fn_addr_scans")),

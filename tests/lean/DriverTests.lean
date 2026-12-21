@@ -6401,24 +6401,35 @@ def fnAddrAt : Option (String × LeanCFrontend.SrcPos) → Option (String × Nat
   | some (s, p) => some (s, p.line)
   | none => none
 
-/-- A direct call forms no address; a function pointer's initialiser and
-a returned function designator do, in data at the object's line and in a
-body at the designator's. A function the unit only declares is found by
-`firstDeclaredAddr`, one it defines only by `firstExternalAddr`, and a
-`static` one by neither. A link refuses a declared-only address unless a
-unit of the link defines the function with external linkage; only a PIC
-compile refuses an external function's address. -/
+/-- The scans find a function designator wherever it is converted to an
+address (C17 6.3.2.1p4), except as the plain callee of a direct call,
+which lowering emits as a direct call: in a call's argument, at the
+designator's line; in an automatic object's initialiser, at the
+designator's line; and in a defined global's initialiser, at the
+object's line. `firstDeclaredAddr` finds a function the unit only
+declares, `firstExternalAddr` any with external linkage, and neither a
+`static` one. A PIC compile refuses any such address, and a non-PIE
+compile one of a declared-only function; with neither, nothing is
+refused. A link into a non-PIE executable refuses a declared-only
+address unless a unit of the link defines the function with external
+linkage (a `static` definition of the name is another function, C17
+6.2.2p2-3); a shared object's units refuse any such address. -/
 theorem fn_addr_scans : True := by
   run_tac do
     let some call := fnAddrUnit "int g(void);\nint f(void) { return g(); }" | throwError "call"
-    let some decl := fnAddrUnit "int g(void);\nint (*p)(void) = g;" | throwError "decl"
-    let some stat := fnAddrUnit "static int h(void) { return 0; }\nint (*q)(void) = h;" | throwError "stat"
-    let some defn := fnAddrUnit "int g(void) { return 0; }\nint (*f(void))(void) {\n  return g;\n}" | throwError "defn"
+    let some arg := fnAddrUnit "int g(void);\nint apply(int (*h)(void));\nint f(void) { return g() + apply(\n  g); }" | throwError "arg"
+    let some decl := fnAddrUnit "int g(void);\nint (*p)(void) =\n  g;" | throwError "decl"
+    let some stat := fnAddrUnit "static int h(void) { return 0; }\nint (*q)(void) =\n  h;" | throwError "stat"
+    let some defn := fnAddrUnit "int g(void) { return 0; }\nint f(void) {\n  int (*p)(void) =\n    g;\n  return p();\n}" | throwError "defn"
+    let some statDef := fnAddrUnit "static int g(void) { return 0; }\nint h(void) { return g(); }" | throwError "statDef"
     expectEq (fnAddrAt (FnAddr.firstDeclaredAddr call), fnAddrAt (FnAddr.firstExternalAddr call)) (none, none)
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr arg), fnAddrAt (FnAddr.firstExternalAddr arg)) (some ("g", 4), some ("g", 4))
     expectEq (fnAddrAt (FnAddr.firstDeclaredAddr decl), fnAddrAt (FnAddr.firstExternalAddr decl)) (some ("g", 2), some ("g", 2))
     expectEq (fnAddrAt (FnAddr.firstDeclaredAddr stat), fnAddrAt (FnAddr.firstExternalAddr stat)) (none, none)
-    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr defn), fnAddrAt (FnAddr.firstExternalAddr defn)) (none, some ("g", 3))
-    expectEq ((FnAddr.linkNoPieRefusal [decl]).isSome, (FnAddr.linkNoPieRefusal [decl, defn]).isSome) (true, false)
-    expectEq ((FnAddr.picRefusal false defn).isSome, (FnAddr.picRefusal true defn).isSome) (false, true)
-    expectEq ((FnAddr.noPieRefusal true defn).isSome, (FnAddr.noPieRefusal true decl).isSome) (false, true)
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr defn), fnAddrAt (FnAddr.firstExternalAddr defn)) (none, some ("g", 4))
+    expectEq ((FnAddr.linkNoPieRefusal [decl]).isSome, (FnAddr.linkNoPieRefusal [decl, defn]).isSome,
+      (FnAddr.linkNoPieRefusal [decl, statDef]).isSome) (true, false, true)
+    expectEq ((FnAddr.picRefusal false defn).isSome, (FnAddr.picRefusal true defn).isSome, (FnAddr.picRefusal true stat).isSome) (false, true, false)
+    expectEq ((FnAddr.noPieRefusal true defn).isSome, (FnAddr.noPieRefusal true decl).isSome, (FnAddr.noPieRefusal false decl).isSome) (false, true, false)
+    expectEq ((FnAddr.sharedRefusal [defn]).isSome, (FnAddr.sharedRefusal [stat, statDef]).isSome) (true, false)
   trivial

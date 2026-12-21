@@ -1714,7 +1714,7 @@ try:
           mc.trusted("VerifiedCC/Target/ImageCheck.lean")
           and not mc.trusted("VerifiedCC/Target/ImageCheckTests.lean")
           and not mc.trusted("VerifiedCC/Target/ImageFast.lean")
-          and mc.trusted("VerifiedCCSpec/C/Step.lean") and mc.trusted("Driver/Build.lean")
+          and mc.trusted("VerifiedCCSpec/C/Step.lean") and mc.trusted("Driver/Build.lean") and not mc.trusted("Driver.lean")
           and not mc.trusted("VerifiedCC/IR/Lc/Lower.lean") and not mc.trusted("tests/lean/DriverTests.lean"))
     # --- scripts/mutation_trim.py: the document's rows and sections.
     import mutation_trim as mt  # noqa: E402
