@@ -423,7 +423,8 @@ theorem Linked.compatTy_none {L : Linked} {u₁ u₂ : Nat} {t₁ t₂ : CType}
 /-- A type an object may be declared with: one of the slice, with a
 size (`objSize`, structures and unions of its unit's table `cs`
 included). The semantics has no object of incomplete array type (C11
-6.7.6.2p4): a used declaration of `extern int a[];` is outside it.
+6.7.6.2p4): a used declaration `int a[];`, declared and not defined,
+is outside it.
 Admitting one needs its environment block's size tied to the image
 (`Main.ImageMem`, with the loader assumption's matching fit), since
 nothing else bounds the block of an object no declaration sizes (#1107). -/
