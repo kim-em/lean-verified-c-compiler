@@ -30,13 +30,13 @@ another module is recorded but not followed.
 * `emitCorrect`: neither refusal lemma, and it uses
   `Placed.spanAvoid_stack`.
 * `QuietInTests.stack_ends`: it uses `Placed.spanAvoid_stack`.
-* Negative controls (`rejects`, which fails unless the check refuses its
-  constant for the expected reason): a theorem that uses `vols_of`
-  directly, and one that reaches it only through an `opaque` body, are
-  each refused, against `refusal` and against `vols_of` alone; a
-  theorem that uses `global_noVol` but not `vols_of` is refused for
-  `global_noVol` and passes against `vols_of` alone, so each forbidden
-  name is checked on its own; a theorem that does not use
+* Negative controls (`rejects`, which fails unless `checkDeps` throws
+  the expected message): a theorem that uses `vols_of` directly, and one
+  that reaches it only through an `opaque` body, are each refused,
+  against `refusal` and against `volsOnly` (`refusal` without
+  `global_noVol`); a theorem that uses `global_noVol` but not `vols_of`
+  is refused against `refusal` and passes against `volsOnly`, so each
+  name of `refusal` is checked on its own; a theorem that does not use
   `Placed.spanAvoid_stack` fails the `need` check.
 -/
 
@@ -80,15 +80,19 @@ def fault (n : Name) (avoid : List Name) (need : List Name := []) : CoreM (Optio
 def checkDeps (n : Name) (avoid : List Name) (need : List Name := []) : CommandElabM Unit := liftCoreM do
   if let some e ← fault n avoid need then throwError e
 
-/-- Fail unless `n` fails the check, for the reason `why`. -/
-def rejects (n : Name) (avoid : List Name) (need : List Name) (why : String) : CommandElabM Unit := liftCoreM do
-  match ← fault n avoid need with
+/-- Fail unless `checkDeps n avoid need` throws, with the message `why`. -/
+def rejects (n : Name) (avoid : List Name) (need : List Name) (why : String) : CommandElabM Unit := do
+  let thrown ← try checkDeps n avoid need; pure none catch e => pure (some (← e.toMessageData.toString))
+  match thrown with
   | some e => unless e = why do throwError "{n} is refused, but not as expected: {e}"
   | none => throwError "{n} is accepted, but should be refused: {why}"
 
 /-- The lowering's refusal of volatile objects of static storage
 duration, and the emptiness of the ranges it gives. -/
 def refusal : List Name := [``Proof.Iface.global_noVol, ``Proof.Iface.vols_of]
+
+/-- `refusal` without `global_noVol`. -/
+def volsOnly : List Name := refusal.filter (· != ``Proof.Iface.global_noVol)
 
 /-! ### Negative controls -/
 
@@ -116,13 +120,13 @@ run_cmd do
     "VerifiedCC.Proof.Emit.QuietVolDepsTests.usesRefusal depends on VerifiedCC.Proof.Iface.global_noVol"
   rejects ``viaOpaque refusal []
     "VerifiedCC.Proof.Emit.QuietVolDepsTests.viaOpaque depends on VerifiedCC.Proof.Iface.global_noVol"
-  rejects ``usesRefusal [``Proof.Iface.vols_of] []
+  rejects ``usesRefusal volsOnly []
     "VerifiedCC.Proof.Emit.QuietVolDepsTests.usesRefusal depends on VerifiedCC.Proof.Iface.vols_of"
-  rejects ``viaOpaque [``Proof.Iface.vols_of] []
+  rejects ``viaOpaque volsOnly []
     "VerifiedCC.Proof.Emit.QuietVolDepsTests.viaOpaque depends on VerifiedCC.Proof.Iface.vols_of"
-  rejects ``usesNoVol [``Proof.Iface.vols_of, ``Proof.Iface.global_noVol] []
+  rejects ``usesNoVol refusal []
     "VerifiedCC.Proof.Emit.QuietVolDepsTests.usesNoVol depends on VerifiedCC.Proof.Iface.global_noVol"
-  checkDeps ``usesNoVol [``Proof.Iface.vols_of]
+  checkDeps ``usesNoVol volsOnly
   rejects ``usesNothing [] [``Placed.spanAvoid_stack]
     "VerifiedCC.Proof.Emit.QuietVolDepsTests.usesNothing does not use VerifiedCC.Proof.Emit.Placed.spanAvoid_stack"
 

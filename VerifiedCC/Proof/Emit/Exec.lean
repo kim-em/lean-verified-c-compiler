@@ -183,13 +183,11 @@ structure ExeGood (I : Image) : Prop where
   instrSized : ∀ c ∈ I.exe.program, ∀ i, c.directive = .instr i → 0 < c.size
 
 /-- The `k`-th directive of the executable is the instruction `i`, sized,
-inside the code (its extent computed on natural numbers), executable, and
-its address is not intercepted by the boundary. -/
+inside the code (its extent computed on natural numbers), and executable. -/
 structure InstrAt (I : Image) (k : Nat) (i : Instr) : Prop where
   at_ : ∃ c, I.exe.program[k]? = some c ∧ c.directive = .instr i ∧ 0 < c.size ∧
     I.codeLo ≤ (I.exe.addrOf k).toBitVec.toNat ∧ (I.exe.addrOf k).toBitVec.toNat + c.size ≤ I.codeHi
   exec : I.canExec ⟨I.exe.addrOf k, I.exe.addrOf (k + 1)⟩
-  plain : ¬ Intercepted I (I.exe.addrOf k)
 
 variable {I : Image}
 

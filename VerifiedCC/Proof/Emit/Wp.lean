@@ -7,11 +7,15 @@ import VerifiedCCSpec.Target.X64.Machine
 /-!
 # Emission proof toolkit: a weakest precondition for Kraken effect trees
 
-A copy of the spike's `CodegenProof/Wp.lean` (unchanged there).
+Adapted from the spike's `CodegenProof/Wp.lean`.
 
-`Wp I m Q e`: every outcome of the effect tree `e` under the image's
-permissions for memory `m` is a successor state satisfying `Q` or a guard fault, and no
-outcome is unimplemented.
+* `WpF I m F Q e`: every outcome of the effect tree `e` under the
+  image's permissions for memory `m` is a successor state satisfying `Q`
+  or a fault satisfying `F`, and no outcome is unimplemented (`WpF.out`).
+* `AccA P A e`: every data access the effect tree is granted on the way
+  to an outcome satisfies `A` (refused accesses contribute nothing,
+  `AccA.out`).
+* `WpA I m A F Q e`: both, `WpF` and `AccA` (`WpA.out`).
 -/
 
 namespace VerifiedCC.Proof.Emit
@@ -31,9 +35,6 @@ def WpF (I : Image) (m : DataMem) (F : Fault → Prop) (Q : MachineState → Pro
   | .nonmem_load m' addr bits _ => F (.unmappedLoad m' addr bits)
   | @Kraken.Effects.nonmem_store _ m' addr bits _ _ => F (.unmappedStore m' addr bits)
   | _ => False
-
-/-- Every outcome of the effect tree is a state in `Q` or a guard fault. -/
-abbrev Wp (I : Image) (m : DataMem) (Q : MachineState → Prop) : Effects → Prop := WpF I m (GuardFault I m) Q
 
 theorem WpF.out {I : Image} {m : DataMem} {F : Fault → Prop} {Q : MachineState → Prop} {e : Effects}
     {o : Outcome MachineData} (hw : WpF I m F Q e) (ho : Out (I.perms m) e o) :

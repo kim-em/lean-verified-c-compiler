@@ -360,23 +360,19 @@ theorem cc_good : ExeGood ccI where
     rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
       rfl | rfl | rfl <;> first | decide | cases hi
 
-/-- The instruction `i` is the `k`-th directive, inside the code, not
-intercepted (`InstrAt`), from a computed check. -/
+/-- The instruction `i` is the `k`-th directive, inside the code
+(`InstrAt`), from a computed check. -/
 theorem cc_instrAt {k n : Nat} {i : Instr} (hc : ccI.exe.program[k]? = some ⟨.instr i, n⟩)
     (hb : decide (0 < n ∧ 0x401000 ≤ (ccI.exe.addrOf k).toBitVec.toNat ∧
       (ccI.exe.addrOf k).toBitVec.toNat + n ≤ 0x401040 ∧
       (ccI.exe.addrOf k).toBitVec.toNat ≤ (ccI.exe.addrOf (k + 1)).toBitVec.toNat ∧
-      (ccI.exe.addrOf (k + 1)).toBitVec.toNat ≤ 0x401040 ∧
-      ccI.exe.addrOf k ≠ Int64.ofNat 0x401038 ∧ ccI.exe.addrOf k ≠ Int64.ofNat 0x401030) = true) :
+      (ccI.exe.addrOf (k + 1)).toBitVec.toNat ≤ 0x401040) = true) :
     InstrAt ccI k i := by
   have hb := of_decide_eq_true hb
-  refine ⟨⟨_, hc, rfl, hb.1, ?_, ?_⟩, ?_, fun h => ?_⟩
+  refine ⟨⟨_, hc, rfl, hb.1, ?_, ?_⟩, ?_⟩
   · rw [cc_code.1]; exact hb.2.1
   · rw [cc_code.2.1]; exact hb.2.2.1
-  · unfold Image.canExec; rw [cc_code.1, cc_code.2.1]; exact ⟨hb.2.1, hb.2.2.2.1, hb.2.2.2.2.1⟩
-  · rcases cc_intercepted h with h | h
-    · exact hb.2.2.2.2.2.1 h
-    · exact hb.2.2.2.2.2.2 h
+  · unfold Image.canExec; rw [cc_code.1, cc_code.2.1]; exact ⟨hb.2.1, hb.2.2.2.1, hb.2.2.2.2⟩
 
 theorem cc_at2 : InstrAt ccI 2 subRspFr := cc_instrAt (n := 7) rfl (by decide +kernel)
 
@@ -566,12 +562,11 @@ theorem cc_oat {k n : Nat} {i : Instr} (hc : ccI.exe.program[k]? = some ⟨.inst
       (ccI.exe.addrOf k).toBitVec.toNat + n ≤ 0x401040 ∧
       (ccI.exe.addrOf k).toBitVec.toNat ≤ (ccI.exe.addrOf (k + 1)).toBitVec.toNat ∧
       (ccI.exe.addrOf (k + 1)).toBitVec.toNat ≤ 0x401040 ∧
-      ccI.exe.addrOf k ≠ Int64.ofNat 0x401038 ∧ ccI.exe.addrOf k ≠ Int64.ofNat 0x401030 ∧
       (ccI.exe.addrOf k).toBitVec ≠ 0) = true) (ho : Open.OurCode TI (ccI.exe.addrOf k)) :
     OInstrAt TI ctl0 k i := by
   have hb' := of_decide_eq_true hb
-  exact ⟨cc_instrAt hc (decide_eq_true ⟨hb'.1, hb'.2.1, hb'.2.2.1, hb'.2.2.2.1, hb'.2.2.2.2.1, hb'.2.2.2.2.2.1,
-    hb'.2.2.2.2.2.2.1⟩), ho, ti_notRet hb'.2.2.2.2.2.2.2⟩
+  exact ⟨cc_instrAt hc (decide_eq_true ⟨hb'.1, hb'.2.1, hb'.2.2.1, hb'.2.2.2.1, hb'.2.2.2.2.1⟩), ho,
+    ti_notRet hb'.2.2.2.2.2⟩
 
 theorem oat2 : OInstrAt TI ctl0 2 subRspFr := cc_oat (n := 7) rfl (by decide +kernel) (by unfold Open.OurCode Open.InRanges; decide +kernel)
 

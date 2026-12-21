@@ -1026,11 +1026,6 @@ theorem exeGood {L : Link.Linked}
 theorem toNat_ofNat_lt {a : Nat} (h : a < 2 ^ 64) : (Int64.ofNat a).toBitVec.toNat = a := by
   simp [Nat.mod_eq_of_lt h]
 
-theorem instr_in_dirsAt {I : Image} (hG : ExeGood I) {k : Nat} {c : Link.SDir} (hc : I.exe.program[k]? = some c)
-    (hz : 0 < c.size) : c ∈ I.exe.directivesAtAddress (I.exe.addrOf k) := by
-  obtain ⟨pre, hpre, -⟩ := dirsAt_addrOf hG.ov hc hz
-  rw [hpre]; simp
-
 /-- **`Placed.plain`**, for the link's placement. -/
 theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
@@ -1059,10 +1054,7 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
   have hat : (Int64.ofNat a).toBitVec.toNat = a := toNat_ofNat_lt (by omega)
   have hat' : (Int64.ofNat (a + c.size)).toBitVec.toNat = a + c.size := toNat_ofNat_lt (by omega)
   have hk' : (L.toImage st).exe.program[entryOf L os ms al u fi + m]? = some c := hk
-  have hdir := instr_in_dirsAt hG hk' hz
-  have hnoint : ∀ (P : Prop), (∀ d ∈ (L.toImage st).exe.directivesAtAddress ((L.toImage st).exe.addrOf (entryOf L os ms al u fi + m)),
-      ∀ i, d.directive ≠ .instr i) → P := fun P hno => absurd hi (hno c hdir i)
-  refine ⟨⟨⟨c, hk', hi, hz, ?_, ?_⟩, ?_, ?_⟩, ?_, ?_⟩
+  refine ⟨⟨⟨c, hk', hi, hz, ?_, ?_⟩, ?_⟩, ?_, ?_⟩
   · show (L.hull .text).1 ≤ (L.exe.addrOf _).toBitVec.toNat
     rw [ha, hat]; omega
   · show (L.exe.addrOf _).toBitVec.toNat + c.size ≤ (L.hull .text).2
@@ -1070,8 +1062,6 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
   · show (L.hull .text).1 ≤ (L.exe.addrOf _).toBitVec.toNat ∧ (L.exe.addrOf _).toBitVec.toNat ≤
       (L.exe.addrOf _).toBitVec.toNat ∧ (L.exe.addrOf _).toBitVec.toNat ≤ (L.hull .text).2
     rw [ha, ha', hat, hat']; omega
-  · intro hint
-    exact hnoint _ (hld.link.loaded.boundary.stub _ hint)
   · refine ⟨(p.base, p.hi), ?_, ?_, ?_⟩
     · simp only [E, ctxOf, Open.image, Open.ourTextOf, List.mem_map, List.mem_filter, Bool.and_eq_true,
         Bool.not_eq_true', beq_iff_eq]
