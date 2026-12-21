@@ -1920,9 +1920,11 @@ def statement_body(text, defline, last):
 
 def uncomment(text):
     """A program module's doc-comment metadata read back: theorem-ast.py
-    escapes a backslash before `\\`, `/`, `-` and `n` (a newline), so that
-    the text cannot close or open the comment."""
-    return re.sub(r"\\(.)", lambda m: "\n" if m.group(1) == "n" else m.group(1), text)
+    escapes a backslash before `\\`, `/` and `-`, and each line break as
+    `\\uXXXX`, so that the text cannot close or open the comment, nor
+    break its line."""
+    return re.sub(r"\\(u[0-9a-f]{4}|.)",
+                  lambda m: chr(int(m.group(1)[1:], 16)) if len(m.group(1)) == 5 else m.group(1), text)
 
 
 def load_theorems(path=THEOREMS, root=REPO):

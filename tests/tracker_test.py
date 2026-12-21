@@ -2557,10 +2557,12 @@ try:
           and "FAIL rgb: rgb: a generation step (gen, gen_srcs) is not supported" in gbuf_.getvalue()
           and "SKIP fib: this host's system headers" in gbuf_.getvalue())
     # The module's doc comment shows its metadata escaped: a define or path
-    # holding `-/` or `/-` (or a backslash, or a newline) neither closes nor
-    # opens a comment, and reads back as given (theorem-ast's header list,
-    # generate.py's source and defines).
-    erow_ = dict(program="x", namespace="TrackerTheorems.X", src="scripts/a-/b.c", defs=['-DTEXT="a-/b\\c"'])
+    # holding `-/` or `/-` (or a backslash, or a line break: a newline, a
+    # carriage return, U+2028 or U+2029) neither closes nor opens a comment,
+    # nor breaks its line, and reads back as given (theorem-ast's header
+    # list, generate.py's source and defines).
+    erow_ = dict(program="x", namespace="TrackerTheorems.X", src="scripts/a-/b.c",
+                 defs=['-DTEXT="a-/b\\c"', '-DOPEN="/-x\ny\rz\u2028w\u2029\\u0041"'])
     etext_ = tam_.module_text(erow_, "d", [("1" * 64, "/usr/include/x-/y.h")], tam_.command_of(erow_), "0" * 64)
     ebody_ = etext_.split("/-!", 1)[1].split("\n-/\n", 1)[0]
     ecmd_ = re.search(r"^    (lean-cc .*)$", etext_, re.M).group(1)
@@ -2568,6 +2570,7 @@ try:
     check("theorem-ast: a program module's command, source and header paths are escaped in its doc comment, which"
           " they cannot close or open, and read back as given",
           "-/" not in ebody_ and "/-" not in ebody_
+          and not any(c_ in etext_ for c_ in "\r\u2028\u2029") and len(ecmd_.splitlines()) == 1
           and tam_.listed_headers(etext_) == [("1" * 64, "/usr/include/x-/y.h")]
           and gen.uncomment(esrc_) == "scripts/a-/b.c"
           and [x_ for x_ in shlex.split(gen.uncomment(ecmd_)) if x_.startswith("-D")] == erow_["defs"])
@@ -3968,7 +3971,7 @@ try:
     el_cache_ = os.path.join(work, "el-cache")
     os.makedirs(os.path.join(el_cache_, "r"), exist_ok=True)
 
-    def el_(reads, noobj=False, cache=None):
+    def el_(reads, noobj=False, cache=None, src="scripts/tracker/classics/wc.c"):
         doc_ = "unit document"
         rec_ = os.path.join(work, "el-rec.json")
         with open(rec_, "w") as f:
@@ -3982,7 +3985,7 @@ try:
         if cache:
             os.environ["BENCH_CACHE"] = cache
         try:
-            tam_.elaborate(dict(program="x", namespace="N", src="scripts/tracker/classics/wc.c", defs=[]), el_bin_)
+            tam_.elaborate(dict(program="x", namespace="N", src=src, defs=[]), el_bin_)
             return None
         except RuntimeError as e:
             return str(e)
@@ -3997,6 +4000,15 @@ try:
     el_rel_ = el_([".cache/bench/r/x.h"])
     el_abs_ = el_([os.path.join(el_cache_, "r", "x.h")], cache=el_cache_)
     el_none_ = el_(None)
+    # A sibling of the cache whose name merely starts with the cache's is
+    # no fetched record's; a primary source linked into the cache is.
+    el_sib_ = el_([el_cache_ + "2/x.h"], cache=el_cache_)
+    with open(os.path.join(el_cache_, "r", "x.c"), "w") as f:
+        f.write("int main(void) { return 0; }\n")
+    el_link_ = os.path.join(work, "el-link.c")
+    if not os.path.lexists(el_link_):
+        os.symlink(os.path.join(el_cache_, "r", "x.c"), el_link_)
+    el_src_ = el_(["/usr/include/stdio.h"], cache=el_cache_, src=el_link_)
     check("theorem-ast: a committed row's record is refused from a compile that wrote no object, or with no read"
           " list; a unit that read a fetched record's file (under .cache/bench, or the configured cache"
           " elsewhere) is refused though the file gives no system file",
@@ -4004,6 +4016,9 @@ try:
           and el_rel_ is not None and "includes a fetched record's file (.cache/bench/r/x.h)" in el_rel_
           and el_abs_ is not None and "includes a fetched record's file" in el_abs_
           and el_none_ is not None and "source.reads" in el_none_)
+    check("theorem-ast: a read under a sibling of the bench cache whose name starts with the cache's is no"
+          " fetched file; a primary source that resolves (by a symbolic link) into the cache is refused",
+          el_sib_ is None and el_src_ is not None and "resolves to a fetched record's file" in el_src_)
     # Its published build: the step's link arguments, redacted, in order;
     # its page's Source row names the external and generated units as such.
     clb_ = cl_["programs"][0]["build"]

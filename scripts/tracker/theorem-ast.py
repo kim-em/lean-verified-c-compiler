@@ -213,7 +213,12 @@ def elaborate(row, lean_cc):
     """(document, [(sha256, header)], command, source sha256) of the row's
     program. The source is hashed before and after the compile, and a
     change between the two is refused: the digest is of the bytes the
-    compile read."""
+    compile read. A source that resolves to a fetched record's file (a
+    symbolic link into the bench cache, say) is refused: it is no
+    source of this repository."""
+    if fetched(row["src"]):
+        raise RuntimeError(f"{row['src']}: the source resolves to a fetched record's file (under the bench cache),"
+                           " which is no source of this repository")
     src_sha = sha256_file(os.path.join(REPO, row["src"]))
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
         rec = os.path.join(d, "unit.rec.json")
@@ -238,10 +243,10 @@ def elaborate(row, lean_cc):
     doc = r["unit"]["document"]
     if hashlib.sha256(doc.encode("utf-8")).hexdigest() != r["unit"]["sha256"]:
         raise RuntimeError("the record's unit document does not have the record's digest")
-    fetched = fetched_reads(r)
-    if fetched:
+    from_cache = fetched_reads(r)
+    if from_cache:
         raise RuntimeError(f"{row['src']}: a source of this repository that includes a fetched record's file"
-                           f" ({', '.join(fetched)}) is not supported for a theorem's program yet")
+                           f" ({', '.join(from_cache)}) is not supported for a theorem's program yet")
     inputs = r["intakeInputs"]
     if inputs.get("kind") != "system-files":
         raise RuntimeError(f"unexpected intake inputs: {inputs.get('kind')}")
@@ -261,10 +266,12 @@ def elaborate(row, lean_cc):
 # The metadata a module's doc comment shows (the command, the source's and
 # the headers' paths) may hold anything a path or a define may: escaped so
 # that it can neither close nor open a Lean block comment, nor break a
-# line (a backslash before `\\`, `/`, `-` or `n`), and read back by
+# line (a backslash before `\\`, `/` or `-`, and each character Python's
+# str.splitlines breaks a line at as `\\uXXXX`), and read back by
 # uncomment (generate.py has its own reader of the same escapes).
-COMMENT_ESC = {"\\": "\\\\", "\n": "\\n"}
-COMMENT_UNESC = re.compile(r"\\(.)")
+LINE_BREAKS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
+COMMENT_ESC = {"\\": "\\\\", **{c: f"\\u{ord(c):04x}" for c in LINE_BREAKS}}
+COMMENT_UNESC = re.compile(r"\\(u[0-9a-f]{4}|.)")
 
 
 def comment(text):
@@ -273,7 +280,7 @@ def comment(text):
 
 
 def uncomment(text):
-    return COMMENT_UNESC.sub(lambda m: "\n" if m.group(1) == "n" else m.group(1), text)
+    return COMMENT_UNESC.sub(lambda m: chr(int(m.group(1)[1:], 16)) if len(m.group(1)) == 5 else m.group(1), text)
 
 
 def fetched_reads(r):
@@ -288,14 +295,18 @@ def fetched_reads(r):
     reads = (r.get("source") or {}).get("reads")
     if not (isinstance(reads, list) and all(isinstance(x, str) for x in reads)):
         raise RuntimeError("the record has no list of the files its preprocessing read (source.reads)")
+    return sorted({x for x in reads if fetched(x)})
+
+
+def fetched(path):
+    """Whether `path` (a relative one from the repository's root) resolves,
+    symbolic links followed, to the repository's `.cache/bench` or the
+    configured bench cache ($BENCH_CACHE, an empty value meaning unset),
+    or to a file under one: a fetched record's file."""
+    real = os.path.realpath(os.path.join(REPO, path))
     caches = {os.path.realpath(os.path.join(REPO, ".cache", "bench")),
               os.path.realpath(os.environ.get("BENCH_CACHE") or os.path.join(REPO, ".cache", "bench"))}
-    out = []
-    for x in reads:
-        real = os.path.realpath(os.path.join(REPO, x))
-        if any(real == c or real.startswith(c + os.sep) for c in caches):
-            out.append(x)
-    return sorted(set(out))
+    return any(os.path.commonpath([real, c]) == c for c in caches)
 
 
 def module_text(row, doc, headers, command, src_sha):
