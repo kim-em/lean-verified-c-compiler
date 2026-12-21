@@ -89,6 +89,18 @@ static void bench_poison(void *p, size_t n, int byte)
   memset(p, byte, n);
 }
 
+/* Sets each of the N bytes at P to the complement of the byte HEX spells
+ * there, so that a check against HEX of an output the call did not wholly
+ * write fails, whichever byte it missed. */
+static void bench_poison_unlike(void *p, const char *hex, size_t n)
+{
+  unsigned char *q = p;
+  size_t i;
+  bench_unhex(hex, q, n);
+  for (i = 0; i < n; i++)
+    q[i] = (unsigned char)~q[i];
+}
+
 /* Stops the driver (exit 1) if a library call WHAT reported failure. */
 static void bench_must(const char *what, int ok)
 {

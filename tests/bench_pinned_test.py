@@ -41,6 +41,15 @@ check("pinned: the index set on a weekday, the full set on a scheduled Sunday, a
       and pinned.choose_set("workflow_dispatch", "auto", sun) == "index"
       and pinned.choose_set("workflow_dispatch", "yes", mon) == "full"
       and pinned.choose_set("schedule", "no", sun) == "index")
+# A Sunday run re-run on Monday: its creation (not its attempt's start)
+# decides.
+rerun = {"id": 7, "created_at": "2026-12-20T03:17:00Z", "run_started_at": "2026-12-21T09:00:00Z"}
+check("pinned: the set's day is the workflow run's creation (the same in a re-run); a run whose creation cannot be "
+      "read is an error",
+      pinned.choose_set("schedule", "auto", pinned.run_created("o/r", 7, lambda p: rerun, sleep=lambda s: None))
+      == "full"
+      and all(raises(lambda b=b: pinned.run_created("o/r", 7, lambda p: b, sleep=lambda s: None))
+              for b in ({"id": 7}, {"created_at": 5}, {"created_at": "Sunday"}, [], None)))
 check("pinned: the index set is what the index compares and the -Os sizes; the full set adds every level",
       pinned.INDEX == ["gcc-O1", "clang-O1", "gcc-Os-size", "lean-cc-O1"]
       and pinned.FULL == ["gcc-O0", "gcc-O1", "gcc-O2", "gcc-O3", "clang-O0", "clang-O1", "clang-O2", "clang-O3",
@@ -86,11 +95,16 @@ runs = [run_(1, A, "2026-12-20T01:00:00Z"), run_(0, E, "2026-12-20T00:30:00Z"), 
         run_(3, C, "2026-12-20T03:00:00Z", head_branch="other"), run_(4, C, "2026-12-20T04:00:00Z", event="schedule"),
         run_(5, D, "2026-12-20T05:00:00Z"), run_(6, C, "2026-12-20T06:00:00Z", conclusion="failure")]
 get, calls = fake_api(runs, {0: art, 1: art, 2: [{"name": "lean-cc", "expired": True}], 3: art, 4: art, 5: art, 6: art},
-                      {A: "ahead", E: "ahead", C: "identical", D: "diverged"})
+                      {A: "ahead", B: "ahead", E: "ahead", C: "identical", D: "diverged"})
 check("pinned pick: the newest successful run on main (a push or a dispatch) whose lean-cc artefact is there and whose commit "
       "is on main (not a failed run, another branch, another event, an expired artefact or a commit off main)",
       pinned.pick(REPO, get) == (A, 1)
       and any("branch=main" in c and "status=success" in c for c in calls))
+# The same runs, run 2's artefact not expired: run 2 (on main) is picked,
+# so the expiry alone passed it over above.
+check("pinned pick: an expired artefact alone passes a run over",
+      pinned.pick(REPO, fake_api(runs, {0: art, 1: art, 2: art, 3: art, 4: art, 5: art, 6: art},
+                                 {A: "ahead", B: "ahead", E: "ahead", C: "identical", D: "diverged"})[0]) == (B, 2))
 import urllib.error  # noqa: E402
 # A second page is read when the first is full.
 p2 = {"n": 0}

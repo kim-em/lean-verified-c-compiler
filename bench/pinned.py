@@ -116,6 +116,22 @@ def choose_set(event, full, now):
     return "full" if event == "schedule" and now.weekday() == FULL_WEEKDAY else "index"
 
 
+def run_created(repo, run_id, get, sleep=time.sleep):
+    """When workflow run RUN_ID was created (UTC): the same in every
+    attempt of the run, so that a re-run chooses the set its first attempt
+    did (a Sunday run re-run on Monday still measures the full set, and
+    does not replace its full artefact with an index one). SystemExit if
+    it cannot be read."""
+    try:
+        r = retrying(get, f"/repos/{repo}/actions/runs/{run_id}", sleep=sleep)
+        at = r.get("created_at") if isinstance(r, dict) else None
+        if not (isinstance(at, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", at)):
+            raise ValueError(f"no creation time ({at!r})")
+        return datetime.datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    except API_ERRORS as e:
+        raise SystemExit(f"pinned: workflow run {run_id}'s creation time could not be read: {e}")
+
+
 # The events of a CI run on main whose artefact may be measured: a push,
 # or a dispatch on main (which refreshes the artefact when no push has
 # come for longer than it is kept).
@@ -386,6 +402,8 @@ def main(argv=None):
     p.add_argument("--repo", required=True)
     p.add_argument("--event", default="schedule")
     p.add_argument("--full", choices=["auto", "yes", "no"], default="auto")
+    p.add_argument("--run-id", type=int, help="this workflow run: the set is chosen by its creation date "
+                   "(the same in a re-run); default: now")
     v = sub.add_parser("verify")
     v.add_argument("dir")
     w = sub.add_parser("wait-idle")
@@ -407,7 +425,8 @@ def main(argv=None):
         stamp(a.dir)
     elif a.cmd == "pick":
         sha, rid = pick(a.repo, api_get)
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = (run_created(a.repo, a.run_id, api_get) if a.run_id is not None
+               else datetime.datetime.now(datetime.timezone.utc))
         print(f"sha={sha}\nrun_id={rid}\nset={choose_set(a.event, a.full, now)}")
     elif a.cmd == "verify":
         print(f"pinned: lean-cc {verify(a.dir)} is of this checkout's commit {git_head()}")

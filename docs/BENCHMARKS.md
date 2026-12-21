@@ -858,7 +858,9 @@ same `tests/MANIFEST` and repository inputs). Its steps are
    index compares with `lean-cc -O1`; the `gcc -Os` sizes, which the
    program pages compare; and `lean-cc -O1`) every night, and the **full set** (also `-O0`, `-O2` and `-O3` of both
    baselines, which the program pages compare) on Sundays (UTC) or when
-   a manual dispatch sets `full`.
+   a manual dispatch sets `full`. The day is the workflow run's creation
+   date (`--run-id`), which a re-run keeps: a Sunday run re-run on Monday
+   measures the full set again rather than replacing it with the index set.
 2. `pinned` checks out that commit, downloads the artefact, and before
    measuring anything checks that the artefact's commit is the checkout's
    and its binary's sha256 the stamped one (`verify`); then
@@ -897,7 +899,10 @@ unless sizes only, five finite timed samples and their spread, or, for
 outcome unless sizes only; an artefact of an older recipe is skipped;
 a run still running when listed is read before older ones), and the newest full set's if
 that run measured only the index set (`scripts/tracker/fetch_pinned.py`), after the
-committed sample set, and
+committed sample set; the artefacts it reads are given to the generator in
+upload order, so a run re-run while the tracker read the runs cannot put an
+older measurement after a newer one, and none older than the full set it
+reads is given; and
 shows where and when each file it compares was measured
 (docs/TRACKER.md). Measured on a shared host with the pinned machine's
 CPU model, the index set takes about 18 minutes of the machine (about

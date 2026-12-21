@@ -5,8 +5,9 @@
  * wjcrypt-aes-modes (docs/BENCHMARKS.md, Libraries;
  * bench/libs/bench_lib.h). Known answers: NIST SP 800-38A's AES-128 CBC
  * (F.2.1) and OFB (F.4.1) examples' first block, each decrypted back
- * (AesCbcDecrypt; OFB is its own inverse), and AES-CTR's output for one
- * call over 64 bytes agreeing with four 16-byte calls and inverting itself.
+ * (AesCbcDecrypt; OFB is its own inverse), and AES-CTR's output over 64
+ * bytes, in one call and in four 16-byte calls, each the known ciphertext
+ * (each output prefilled unlike it), and inverting itself.
  * Then BENCH_PASSES times, with a 128-bit key taken from the buffer: the
  * whole buffer encrypted with AesCbcEncrypt, that ciphertext with AesOfbXor,
  * and that with AesCtrXor, the last block folded into the buffer.
@@ -17,6 +18,12 @@
 #include "WjCryptLib_AesOfb.h"
 
 static uint8_t a[BENCH_BUF], b[BENCH_BUF];
+/* Bytes 0 to 63 under AES-128 CTR with the key above and the counter
+ * block of WjCryptLib's layout: the IV's first 8 bytes, then a big-endian
+ * 64-bit block index from 0 (openssl enc -aes-128-ctr with IV
+ * 00010203040506070000000000000000). */
+static const char CTR64[] = "720e9ce07f16a1cfb1879f565abdfd1cb4200130171bd632e12e964baf8338c3"
+                            "fb28945b6c4c3c4533849bf042e52e8ffe944e1e32193c0629a4970f346a9a44";
 
 int main(void)
 {
@@ -50,13 +57,14 @@ int main(void)
   for (i = 0; i < 64; i++)
     pt[i] = (uint8_t)i;
   AesCtrInitialise(&ctr, &aes, iv);
-  bench_poison(out, sizeof out, 0xa5);
+  bench_poison_unlike(out, CTR64, sizeof out);
   AesCtrXor(&ctr, pt, out, 64);
+  bench_check("ctr", out, CTR64, sizeof out);
   AesCtrInitialise(&ctr, &aes, iv);
-  bench_poison(piece, sizeof piece, 0x5a);
+  bench_poison_unlike(piece, CTR64, sizeof piece);
   for (i = 0; i < 64; i += 16)
     AesCtrXor(&ctr, pt + i, piece + i, 16);
-  bench_require("ctr pieces", memcmp(out, piece, 64) == 0);
+  bench_check("ctr pieces", piece, CTR64, sizeof piece);
   AesCtrInitialise(&ctr, &aes, iv);
   bench_poison(back, sizeof back, 0xa5);
   AesCtrXor(&ctr, out, back, 64);

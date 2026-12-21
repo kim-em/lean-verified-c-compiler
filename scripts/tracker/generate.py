@@ -613,8 +613,11 @@ def ratio_grade(bench, new_key, base_key, workload, timed):
                 continue
             rt = m.get("runtime")
             sp = as_float(rt.get("rel_spread")) if isinstance(rt, dict) else None
-            if sp is None:
-                out.append(f"{' '.join(k)}: no spread recorded for {wn}")
+            if sp is None or sp < 0:
+                # ((max - min) / median is never negative: a negative one
+                # is no evidence of a quiet run.)
+                out.append(f"{' '.join(k)}: no spread recorded for {wn}" if sp is None
+                           else f"{' '.join(k)}: an invalid spread recorded for {wn} ({sp:g})")
             elif sp > NOISY_SPREAD:
                 out.append(f"{' '.join(k)}: noisy {'' if wn == workload else wn + ' '}"
                            f"(spread {sp:.1%}, limit {NOISY_SPREAD:.0%})")
@@ -656,7 +659,7 @@ def grade_problem(b):
     w = b.get("pinned_idle_wait")
     if w is not None and not (isinstance(w, dict) and w.get("reached") is True):
         late = "the nightly run's wait for a quiet host timed out"
-        if not isinstance(w, dict) or "loadavg" not in w:
+        if not isinstance(w, dict) or "loadavg" not in w or not isinstance(w.get("reached"), bool):
             # No measured verdict: the record could not be read (pinned.py
             # measure's note), or is malformed.
             note = w.get("note") if isinstance(w, dict) and isinstance(w.get("note"), str) else None
@@ -1421,22 +1424,22 @@ LIB_CALLS = {
                     "key from the buffer and 4096 <code>AesEncryptInPlace</code> calls (CBC mode, the chaining the "
                     "driver's)"),
     "wjcrypt-aes-modes": ("NIST SP 800-38A's AES-128 CBC and OFB examples' first block (<code>AesCbcEncrypt</code>, "
-                          "<code>AesCbcDecrypt</code>, <code>AesOfbXor</code>) and AES-CTR's agreement between one "
+                          "<code>AesCbcDecrypt</code>, <code>AesOfbXor</code>) and AES-CTR's known output for one "
                           "64-byte and four 16-byte <code>AesCtrXor</code> calls", "<code>AesInitialise</code> with a "
                           "128-bit key from the buffer, then one <code>AesCbcEncrypt</code>, one <code>AesOfbXor</code> "
                           "and one <code>AesCtrXor</code> of 65 536 bytes, each of the previous one's output"),
     "wjcrypt-md5": ("the MD5 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 one-byte "
-                    "<code>Md5Update</code> calls agreeing with <code>Md5Calculate</code>", "<code>Md5Initialise</code>, "
+                    "<code>Md5Update</code> calls and through <code>Md5Calculate</code>", "<code>Md5Initialise</code>, "
                     "one <code>Md5Update</code> of the buffer and <code>Md5Finalise</code>"),
     "wjcrypt-rc4": ("three published RC4 examples (keys \"Key\", \"Wiki\" and \"Secret\") through "
                     "<code>Rc4XorWithKey</code>", "<code>Rc4Initialise</code> with a 128-bit key from the buffer and "
                     "one <code>Rc4Xor</code> of the buffer"),
     "wjcrypt-sha256": ("the SHA-256 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 "
-                       "one-byte <code>Sha256Update</code> calls agreeing with <code>Sha256Calculate</code>",
+                       "one-byte <code>Sha256Update</code> calls and through <code>Sha256Calculate</code>",
                        "<code>Sha256Initialise</code>, one <code>Sha256Update</code> of the buffer and "
                        "<code>Sha256Finalise</code>"),
     "wjcrypt-sha512": ("the SHA-512 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 "
-                       "one-byte <code>Sha512Update</code> calls agreeing with <code>Sha512Calculate</code>",
+                       "one-byte <code>Sha512Update</code> calls and through <code>Sha512Calculate</code>",
                        "<code>Sha512Initialise</code>, one <code>Sha512Update</code> of the buffer and "
                        "<code>Sha512Finalise</code>"),
     "tiny-aes": ("FIPS-197 appendix C.1 through <code>AES_ECB_encrypt</code> and <code>AES_ECB_decrypt</code>, and NIST "
@@ -1444,7 +1447,7 @@ LIB_CALLS = {
                  "from the buffer, one <code>AES_CBC_encrypt_buffer</code> and, after <code>AES_ctx_set_iv</code>, one "
                  "<code>AES_CTR_xcrypt_buffer</code> of 65 536 bytes"),
     "amosnier-sha256": ("the SHA-256 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' written in "
-                        "1000 one-byte <code>sha_256_write</code> calls agreeing with <code>calc_sha_256</code>",
+                        "1000 one-byte <code>sha_256_write</code> calls and through <code>calc_sha_256</code>",
                         "one <code>calc_sha_256</code> of the buffer"),
     "branchless-utf8": ("<code>utf8_decode</code> of one character of each length and of an overlong encoding and a "
                         "surrogate half (each valid one returning the address after its character)",
@@ -1465,7 +1468,7 @@ LIB_FEED = {
 }
 HARNESS_CALLS.update({
     f"bench/libs/{name}.c": f"<code>main</code> is our driver <code>bench/libs/{esc(name)}.c</code>, which, in one run, "
-    f"checks {checks} (exiting 1 if a result differs, and stopping if a library call reports failure), then, "
+    f"checks {checks} (exiting 1 if a result differs from the expected one, a library call's report of an error included), then, "
     "<code>BENCH_PASSES</code> times (a define of the build), calls "
     f"{each}, {LIB_FEED.get(name, 'folding the pass' + chr(39) + 's result into the buffer the next pass reads')}."
     for name, (checks, each) in LIB_CALLS.items()})
@@ -1849,8 +1852,9 @@ def index_bench_files_html(progs, bench, repo):
     if not items:
         return ""
     return (f'<p id="{BENCH_FILES_ID}">For each workload, the runtime columns compare the last results file of '
-            "each configuration that attempted it: the newest nightly pinned run's, else the newest nightly full "
-            "set's, else the committed sample set's. A ratio is marked † when a file it comes from had a host that "
+            "each configuration that attempted it, in the order the files are given to the generator (the "
+            "tracker workflow gives the committed sample set, then the newest nightly full set, then the newest "
+            "nightly pinned run). A ratio is marked † when a file it comes from had a host that "
             "was not quiet (its recorded load averages, or a nightly run's wait for a quiet host), a noisy runtime "
             f"of any workload (spread over {NOISY_SPREAD:.0%}), or does not record GCC's search-path variables "
             "removed; the tracker checks no other condition of the protocol (bench/compare.py --targets does). "

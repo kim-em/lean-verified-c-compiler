@@ -5673,6 +5673,20 @@ try:
         rg_ = gen.ratio_grade(bb, lean_key, base_key, "fib", True)
         check(f"ratio_grade: another workload's malformed noise evidence ({t_}) is a reason, not a crash",
               "lean-cc -O1: no spread recorded for hanoi" in rg_)
+    # A negative spread ((max - min) / median never is), of the compared
+    # workload or another, on the new or the base side: no evidence of quiet.
+    for wn_ in ("fib", "hanoi"):
+        neg_ = json.loads(json.dumps(g1))
+        neg_["workloads"][wn_]["runtime"]["rel_spread"] = -0.2
+        quiet_ok_ = gen.ratio_grade(bset_of(dict(g1, cc="lean-cc", cc_version="lean-cc 0.1.0")),
+                                    lean_key, base_key, "fib", True)
+        rg_new_ = gen.ratio_grade(bset_of(dict(neg_, cc="lean-cc", cc_version="lean-cc 0.1.0")),
+                                  lean_key, base_key, "fib", True)
+        rg_base_ = gen.ratio_grade(bset_of(neg_), lean_key, base_key, "fib", True)
+        check(f"ratio_grade: a negative spread of {wn_} is invalid evidence, on either side",
+              f"lean-cc -O1: an invalid spread recorded for {wn_} (-0.2)" in rg_new_
+              and f"gcc -O1: an invalid spread recorded for {wn_} (-0.2)" in rg_base_
+              and not any("invalid spread" in r_ for r_ in quiet_ok_))
     # Sizes: the search-path record counts; host load and noise do not.
     bb = bset_of(variant(host=dict(loadavg_start=[3.0, 3.0, 3.0])))
     rg_size_ = gen.ratio_grade(bb, lean_key, base_key, "fib", False)
@@ -7363,7 +7377,10 @@ fp_get_ = fp_api_(fp_runs_,
                   {10: fp_art_(10, 100), 11: fp_art_(11, 110), 12: fp_art_(12, 120, expired=True), 13: fp_art_(13, 130),
                    14: fp_art_(14, 140), 15: fp_art_(15, 150), 16: fp_art_(16, 160), 17: fp_art_(17, 170)},
                   {100: fp_zip_(fp_files_("full", "old full")), 110: fp_zip_(fp_files_("full", "full")),
-                   130: fp_zip_(fp_files_("index", "failed job")), 140: fp_zip_(fp_files_("index", "newest")),
+                   # Expired run 12 and failed-job run 13 hold full sets newer
+                   # than run 11's: either one read would displace it.
+                   120: fp_zip_(fp_files_("full", "expired full")), 130: fp_zip_(fp_files_("full", "failed job")),
+                   140: fp_zip_(fp_files_("index", "newest")),
                    150: fp_zip_(fp_files_("index", "other branch")),
                    # Claims the full set but is not one: it neither counts as
                    # the full set nor stops the search for one.
@@ -7577,16 +7594,36 @@ fp_badres_ = {w_: raises(lambda f_=f_: fp.check_artifact(fp.unpack(fp_zip_(f_)))
               for w_, f_ in fp_bad_.items()}
 # The newest artefact is one the generator could not read (a byte-order
 # mark, UTF-16): the older valid one is used.
-fp_enc_paths_ = {}
-for t_, d_ in (("bom", "\ufeff" + fp_res_("gcc-O1", "n")), ("utf16", fp_res_("gcc-O1", "n").encode("utf-16"))):
+fp_enc_paths_, fp_enc_log_ = {}, []
+fp_r12_ = fp_res_("gcc-O1", "n").replace(FP_RUN_, "https://github.com/o/r/actions/runs/12")
+for t_, d_ in (("bom", "\ufeff" + fp_r12_), ("utf16", fp_r12_.encode("utf-16"))):
     fp_enc_ = dict(fp_files_("index", "n"), **{"gcc-O1.json": d_})
     fp_enc_paths_[t_] = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch-enc-" + t_), get=fp_api_(
         [fp_run_(12, "2026-12-16"), fp_run_(11, "2026-12-15")], {11: fp_ok_, 12: fp_ok_},
         {11: fp_art_(11, 110), 12: fp_art_(12, 120)},
-        {110: fp_zip_(fp_files_("index", "o")), 120: fp_zip_(fp_enc_)}), log=fp_log_.append)
+        {110: fp_zip_(fp_files_("index", "o")), 120: fp_zip_(fp_enc_)}), log=fp_enc_log_.append)
 check("fetch_pinned: a newest artefact with a results file the generator cannot read (a byte-order mark, UTF-16) "
       "gives way to the older valid one",
-      all({os.path.basename(os.path.dirname(x_)) for x_ in v_} == {"11"} for v_ in fp_enc_paths_.values()))
+      all({os.path.basename(os.path.dirname(x_)) for x_ in v_} == {"11"} for v_ in fp_enc_paths_.values())
+      and any("run 12: skipped (gcc-O1.json: begins with a byte-order mark)" in l_ for l_ in fp_enc_log_)
+      and any("run 12: skipped (gcc-O1.json: not UTF-8" in l_ for l_ in fp_enc_log_))
+# A run re-run while the runs were being read: its newer full set is
+# yielded after an older index set. The full set's files are the newest
+# measurement; the older index set is not read after it.
+fp_dc_ = fp.dated_candidates
+fp.dated_candidates = lambda *a_, **k_: iter([(11, 110, "2026-12-15T05:00:00Z"), (12, 120, "2026-12-16T05:00:00Z")])
+try:
+    fp_race_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch-race"), get=fp_api_(
+        [fp_run_(12, "2026-12-16"), fp_run_(11, "2026-12-15")], {11: fp_ok_, 12: fp_ok_},
+        {11: fp_art_(11, 110), 12: fp_art_(12, 120)},
+        {110: fp_zip_(fp_files_("index", "older index")), 120: fp_zip_(fp_files_("full", "newer full"))}),
+        log=fp_log_.append)
+finally:
+    fp.dated_candidates = fp_dc_
+check("fetch_pinned: artefacts are read in upload order whatever order they were found in: an older index set found "
+      "before a newer full set is not read after it",
+      {os.path.basename(os.path.dirname(x_)) for x_ in fp_race_} == {"12"}
+      and len(fp_race_) == len(fp.SETS["full"]))
 fp_allref_ = json.loads(fp_res_("lean-cc-O1", "g"))
 fp_allref_["failures"] = dict(fp_allref_["failures"], **{k_: "compile failed (1)" for k_ in fp_allref_["workloads"]})
 fp_allref_["workloads"] = {}
@@ -7817,13 +7854,17 @@ og_quiet_ = gen.origin_html(dict(og_b_, pinned_idle_wait={"reached": True, "load
 og_unread_ = gen.grade_problem(dict(og_b_, pinned_idle_wait={"reached": False,
                                                              "note": "the wait's record could not be read"}))
 og_junk_ = gen.grade_problem(dict(og_b_, pinned_idle_wait={"reached": False}))
+og_noverdict_ = [gen.grade_problem(dict(og_b_, pinned_idle_wait=w_))
+                 for w_ in ({"loadavg": [0.5, 0.5, 0.5]}, {"reached": "yes", "loadavg": [0.5, 0.5, 0.5]})]
 og_huge_ = gen.grade_problem(dict(og_b_, pinned_idle_wait={"reached": False, "loadavg": [10**400, 1.5, float("nan")]}))
 check("generate: idle readings a float cannot hold (a huge integer, NaN) are shown as ?, not a crash",
       og_huge_ == "the nightly run's wait for a quiet host timed out (load averages ?, 1.50, ?)")
 check("generate: an idle wait without a measured verdict (its record unreadable or malformed) is not protocol-grade, "
       "and says so, not that the wait timed out",
       og_unread_ == "the nightly run's idle wait has no verdict (the wait's record could not be read)"
-      and og_junk_ == "the nightly run's idle wait has no verdict (its record is malformed)")
+      and og_junk_ == "the nightly run's idle wait has no verdict (its record is malformed)"
+      and all(g_ is not None and g_.endswith("the nightly run's idle wait has no verdict (its record is malformed)")
+              for g_ in og_noverdict_))
 check("generate: a nightly run whose wait for a quiet host timed out is not protocol-grade, even with quiet "
       "recorded load averages; one whose wait succeeded is",
       "not protocol-grade" in og_late_ and "wait for a quiet host timed out (load averages 1.50, 1.20, 1.10)" in og_late_

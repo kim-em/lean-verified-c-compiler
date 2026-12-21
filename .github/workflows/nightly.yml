@@ -417,8 +417,8 @@ jobs:
   # runner, picks the newest main commit whose CI run left its lean-cc
   # artefact (bench/pinned.py pick), and tonight's set: the index set
   # (gcc -O1, clang -O1, gcc -Os sizes, lean-cc -O1) every night, the
-  # full set (also -O0, -O2 and -O3) on Sundays (UTC) or when a dispatch
-  # asks for it. The tracker reads the uploaded results
+  # full set (also -O0, -O2 and -O3) on Sundays (UTC, by the run's
+  # creation, so a re-run keeps its set) or when a dispatch asks for it. The tracker reads the uploaded results
   # (scripts/tracker/fetch_pinned.py).
   pinned-pick:
     if: github.repository == 'kim-em/lean-verified-c-compiler' && github.ref == 'refs/heads/main'
@@ -440,7 +440,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           FULL: ${{ inputs.full && 'yes' || 'auto' }}
-        run: python3 -I bench/pinned.py pick --repo "$GITHUB_REPOSITORY" --event "$GITHUB_EVENT_NAME" --full "$FULL" >> "$GITHUB_OUTPUT"
+        run: python3 -I bench/pinned.py pick --repo "$GITHUB_REPOSITORY" --event "$GITHUB_EVENT_NAME" --full "$FULL" --run-id "$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
 
   pinned:
     needs: pinned-pick

@@ -291,6 +291,12 @@ def candidates(repo, get, per_page=30, pages=4, log=lambda m: None):
     attempt (the run itself may still be running its other jobs), newest
     first: (run id, artefact id). A run whose jobs or artefacts cannot be
     read is skipped (LOG says so)."""
+    for rid, aid, _ in dated_candidates(repo, get, per_page, pages, log):
+        yield rid, aid
+
+
+def dated_candidates(repo, get, per_page=30, pages=4, log=lambda m: None):
+    """candidates', each with its artefact's upload time."""
     runs = []
     for page in range(1, pages + 1):
         q = urllib.parse.urlencode({"branch": "main", "per_page": str(per_page), "page": str(page)})
@@ -322,7 +328,8 @@ def candidates(repo, get, per_page=30, pages=4, log=lambda m: None):
     ready = []  # (upload time, run id, artefact id)
     for r in sorted((r for r in runs if isinstance(r, dict)), key=updated, reverse=True):
         while ready and ready[-1][0] >= updated(r):
-            yield ready.pop()[1:]
+            t, rid_, aid_ = ready.pop()
+            yield rid_, aid_, t
         rid = r.get("id")
         if r.get("head_branch") != "main" or not isinstance(rid, int):
             continue
@@ -346,7 +353,8 @@ def candidates(repo, get, per_page=30, pages=4, log=lambda m: None):
             ready.append((art[0]["created_at"], rid, art[0]["id"]))
             ready.sort()
     while ready:
-        yield ready.pop()[1:]
+        t, rid_, aid_ = ready.pop()
+        yield rid_, aid_, t
 
 
 def fetch(repo, out, get=http_get, log=lambda m: print(m, file=sys.stderr)):
@@ -364,7 +372,7 @@ def fetch(repo, out, get=http_get, log=lambda m: print(m, file=sys.stderr)):
         last = t
     if os.path.islink(last or out):
         raise ValueError(f"{out} is a symlink")
-    for rid, aid in candidates(repo, get, log=log):
+    for rid, aid, at in dated_candidates(repo, get, log=log):
         try:
             files = unpack(get(f"/repos/{repo}/actions/artifacts/{aid}/zip", raw=True))
             prov = check_artifact(files, f"{SERVER}/{repo}/actions/runs/{rid}")
@@ -376,12 +384,19 @@ def fetch(repo, out, get=http_get, log=lambda m: print(m, file=sys.stderr)):
             continue
         if chosen and prov["set"] != "full":
             continue
-        chosen.append((rid, prov["set"], files))
+        chosen.append((at, rid, prov["set"], files))
         if prov["set"] == "full":
             break
+    # Oldest upload first, so that the newest measurement's files come last
+    # (generate.py reads a workload from the last file that has it): a run
+    # re-run while it was being read may have uploaded after one yielded
+    # before it. Nothing older than the full set is read.
+    chosen.sort(key=lambda c: c[0])
+    full = [i for i, c in enumerate(chosen) if c[2] == "full"]
+    chosen = chosen[full[-1]:] if full else chosen
     paths = []
     os.makedirs(out, exist_ok=True)
-    for rid, _, files in reversed(chosen):
+    for _, rid, _, files in chosen:
         # A new directory and new files: nothing already there (a symlink
         # included) is written through.
         d = os.path.join(out, str(rid))
