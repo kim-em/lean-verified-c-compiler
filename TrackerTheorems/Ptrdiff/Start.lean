@@ -55,7 +55,7 @@ theorem objSize_table : objSize (linked o).target ((linked o).comps 0) (staticDe
 
 theorem initBytes_table : initBytes (linked o) 0 (staticDef "table") 48 = some tableBytes := by rfl
 
-theorem volRanges_table : volRanges (linked o).target ((linked o).comps 0) 48 (staticDef "table").type = [] := by rfl
+theorem volFreeIn_table : volFreeIn ((linked o).comps 0) (staticDef "table").type = true := by rfl
 
 end
 
@@ -69,7 +69,7 @@ theorem init_table {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
       blk.align = 16 ∧ blk.shared = false ∧ blk.exposed = false := by
   have hs : (linked o).syms[0]? = some ⟨some 0, "table"⟩ := by rw [linked_syms]; rfl
   obtain ⟨blk, hb, hi⟩ := init_obj hm hs (objDefs_table o) (funDecls_table o) (objSize_table o)
-    (initBytes_table o) (volRanges_table o)
+    (initBytes_table o) (volFreeIn_table o)
   obtain ⟨hsh, hex, -⟩ := init_private hm (noInitAddrs_linked o) hs rfl hb hi.owner
   exact ⟨blk, hb, hi, hi.kind, by rw [hi.align, staticDef_table_align], hsh, hex⟩
 

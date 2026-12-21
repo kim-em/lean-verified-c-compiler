@@ -375,7 +375,7 @@ theorem abiOfs_unmarked : ∀ {cs : List CType} {ts : List Sty}, (∀ c ∈ cs, 
 theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSliceAt fl d body)
     (hcov : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true)
     (hf : func Target.x86_64_linux P d body fl = .ok fn)
-    (hnv : ∀ p ∈ body.params.toList, TyNoVol P.composites p.var.type) :
+    (hnv : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type) :
     DefOKAt fl P d body fn := by
   have hlen := params_length hf
   refine ⟨hs.variadic, ?_, ⟨?_, ?_⟩, ?_, hcov, ?_, hnv⟩

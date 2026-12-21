@@ -212,7 +212,7 @@ theorem pushBytes {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) 
 
 /-- One more parameter: a block allocated at the next block and
 initialised. -/
-theorem push {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) (ty : DeclTy) (vr : List (Nat × Nat))
+theorem push {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) (ty : DeclTy)
     (kd : BlockKind) (n : Nat) (x : Int) :
     Pushed m (VerifiedCC.Logic.storeMem (m'.alloc size align ty kd .unit false).1 m'.next n x) (k + 1) :=
   h.pushBytes size align ty kd 0 _

@@ -104,7 +104,7 @@ theorem consistent_free {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl) 
 def plAt (m : Mem) (pl : BlockId → Nat) (X : Nat) : BlockId → Nat := fun b => if b = m.next then X else pl b
 
 /-- **An allocation at `X`**, above the live blocks. -/
-theorem consistent_allocAt {m : Mem} {pl : BlockId → Nat} {X N : Nat} {size align : Nat} {ty : DeclTy} {vr : List (Nat × Nat)}
+theorem consistent_allocAt {m : Mem} {pl : BlockId → Nat} {X N : Nat} {size align : Nat} {ty : DeclTy}
     {k : BlockKind} {o : Owner} {rl : Bool} (hc : Consistent m pl) (hf : Mem.Fresh m) (hcl : Clocked m)
     (hbl : Below m pl X) (hcons : ConsBelow m N) (hN : N ≤ m.next) (hX : X % align = 0) (hX0 : 0 < X)
     (hfit : align + size ≤ addrBound) :

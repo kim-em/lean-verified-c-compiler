@@ -66,7 +66,7 @@ theorem allocLocals_pr {b : BlockId} {M : Mem} (hpl : ∃ pl, Consistent (iAlloc
   rwa [e] at h
 
 theorem iAlloc_cellAt (M : Mem) : CellAt (iAlloc L u M).1 M.next 4 4 := by
-  rw [iAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
+  rw [iAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
 
 theorem access_tI : accessOf L.target tI = some (.int 4 true, 4) := by rw [hT]; rfl
 theorem access_tU : accessOf L.target tU = some (.int 4 false, 4) := by rw [hT]; rfl

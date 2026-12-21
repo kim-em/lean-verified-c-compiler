@@ -51,9 +51,6 @@ theorem initBytes_static (name : String) (h : name = "moves" ∨ name = "check")
 theorem staticDef_align (name : String) (h : name = "moves" ∨ name = "check") : (staticDef name).align = 8 := by
   rcases h with rfl | rfl <;> rfl
 
-theorem volRanges_static (name : String) (h : name = "moves" ∨ name = "check") :
-    volRanges (linked o).target ((linked o).comps 0) 8 (staticDef name).type = [] := by
-  rcases h with rfl | rfl <;> rfl
 
 end
 
@@ -102,13 +99,14 @@ theorem init_static (hm : InitMem (linked o) m) {b : Nat} (hb : b < 2) :
   cases hi with
   | fnUnit hf => rw [hf0] at hf; cases hf
   | fnEnv hf => exact absurd hfd hf
-  | objUnit hd' hsz hbs hsz' hal' hk ho hc hv hty =>
+  | objUnit hd' hsz hbs hsz' hal' hk ho hc hty =>
     rw [hd] at hd'; cases hd'
     rw [objSize_static o _ hn] at hsz; cases hsz
     rw [initBytes_static o _ hn] at hbs; cases hbs
     have hcf : blockConstFree blk = true := by unfold blockConstFree; rw [hty]; split <;> rfl
-    refine ⟨hsz', by rw [hal', staticDef_align _ hn], hk, ho, ?_,
-      by rw [hv, volRanges_static o _ hn], hal, hdied, hcf⟩
+    have hvf : VerifiedCC.Logic.blockVolFree blk = true := by
+      unfold VerifiedCC.Logic.blockVolFree; rw [hty]; split <;> rfl
+    refine ⟨hsz', by rw [hal', staticDef_align _ hn], hk, ho, ?_, hvf, hal, hdied, hcf⟩
     intro i
     rw [hc i]
     rw [List.getD_eq_getElem?_getD, List.getElem?_replicate]

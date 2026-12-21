@@ -312,14 +312,14 @@ theorem objPos_step (hO : ObjsPos ps)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
 theorem ObjsNoVol.locals {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {a : C.Act} (ha : ActIn (srcL ps) a) :
-    ∀ x lv, a.localVar x = some lv → TyNoVol ((srcL ps).comps a.unit) lv.type := by
+    ∀ x lv, a.localVar x = some lv → C.TyNoVol ((srcL ps).comps a.unit) lv.type := by
   intro x lv hlv
   obtain ⟨sym, hd⟩ := ha
   exact h _ _ _ _ hd lv (List.mem_of_find?_eq_some hlv)
 
 theorem ObjsNoVol.params {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {u sym d body}
     (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∀ p ∈ body.params.toList, TyNoVol ((srcL ps).comps u) p.var.type :=
+    ∀ p ∈ body.params.toList, C.TyNoVol ((srcL ps).comps u) p.var.type :=
   fun p hp => h _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
 
 /-- **Every step of the C semantics keeps every block free of volatile

@@ -206,7 +206,7 @@ structure DefOKAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionB
   marks : fn.abiParams = abiOfs (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2))
   /-- Its parameters have no volatile bit (`objsNoVol_of_lower`), so binding
   them keeps `InvAt.novol` (`noVolMem_bindParams`). -/
-  novol : ∀ p ∈ body.params.toList, TyNoVol P.composites p.var.type
+  novol : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type
 
 /-- `DefOKAt` without the floats slice. -/
 abbrev DefOK := DefOKAt false
@@ -489,8 +489,8 @@ theorem retBreach_withExt (log : List C.Event) (m : C.Mem) (d) : C.RetBreach log
   unfold C.RetBreach; split <;> exact Iff.rfl
 
 /-- The invariants after a C step, given the positive sizes of its
-memory's live objects and that every block's volatile range list is
-empty (`NoVolMem`). -/
+memory's live objects and that no block has a volatile bit
+(`NoVolMem`). -/
 theorem InvAt.step (hU : Progress.UnitsAt fl (srcL ps)) {s s' : C.State} {l} (hst : C.Step (srcL ps) E log s l s')
     (hinv : InvAt fl ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) (hnv : ∀ m, memOf s' = some m → NoVolMem m) :
     InvAt fl ps s' :=

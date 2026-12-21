@@ -234,7 +234,7 @@ theorem printSpec (hL : PrLink L E u bp bc bh) : PrintSpec L E u bp bc bh := by
     (by rw [prLV_type]; rfl) (by rw [prLV_type, hT]; rfl)) hP₀ ?_
   rintro _ ⟨M₂, hr, rfl⟩
   have hpe₁ : PushedE (prEntry L u m v) (iAlloc L u (prEntry L u m v)).1 1 := by
-    rw [iAlloc_eq hT]; exact PushedE.of_pushed ((Pushed.refl _).alloc _ _ _ _ _ _ _)
+    rw [iAlloc_eq hT]; exact PushedE.of_pushed ((Pushed.refl _).alloc _ _ _ _ _ _)
   have hpe₂ : PushedE (prEntry L u m v) M₂ 1 := hpe₁.resetOf (by rw [hnE]; exact Nat.le_refl _) hr
   have hblk₁ : ∃ blk, (iAlloc L u (prEntry L u m v)).1.blocks (m.next + 1) = some blk ∧ blk.alive = true ∧
       blk.shared = false := by

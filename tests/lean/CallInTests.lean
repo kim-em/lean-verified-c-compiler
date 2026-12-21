@@ -158,7 +158,7 @@ theorem xor_body (f : String) (b : Nat) (us : List Program) (pr : Nat → Verifi
     cases hacc
     cases hrest
     have hc : CellAt (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) (.object true) .unit false).1 m₁.next 8 8 :=
-      cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
+      cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
     have hs' : (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) (.object true) .unit false).1.Initialise (.int 8 false) 8 (.blk m₁.next 0)
         (.int (convInt Target.x86_64_linux .ulong (w.toNat : Int))) m₁.next 0 m₃ := hs
     have hm := initialise_cell_inv hc hs'

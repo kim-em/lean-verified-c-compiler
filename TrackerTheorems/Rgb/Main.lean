@@ -112,12 +112,12 @@ theorem main_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Print
   have hcellA : CellAt (lAlloc L u "sum" (lAlloc L u "a" m₀).1).1 m₀.next 4 4 := by
     rw [lAlloc_eq hT (.inr rfl)]
     obtain ⟨blk, hblk, hrest⟩ : CellAt (lAlloc L u "a" m₀).1 m₀.next 4 4 := by
-      rw [lAlloc_eq hT (.inl rfl)]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
+      rw [lAlloc_eq hT (.inl rfl)]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
     exact ⟨blk, by rw [alloc_blocks_ne (by simp [Mem.alloc]), hblk], hrest⟩
   have hcellS : CellAt (lAlloc L u "sum" (lAlloc L u "a" m₀).1).1 (m₀.next + 1) 4 4 := by
     rw [lAlloc_eq hT (.inr rfl)]
     have : (lAlloc L u "a" m₀).1.next = m₀.next + 1 := by simp [Mem.alloc]
-    rw [← this]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
+    rw [← this]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
   have hold₂ : ∀ c, c < m₀.next → (lAlloc L u "sum" (lAlloc L u "a" m₀).1).1.blocks c = m₀.blocks c := fun c hc => by
     rw [lAlloc_eq hT (.inr rfl), alloc_blocks_ne (by simp [Mem.alloc]; bomega), lAlloc_eq hT (.inl rfl),
       alloc_blocks_ne (by bomega)]

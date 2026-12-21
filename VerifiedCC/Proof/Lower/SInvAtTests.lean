@@ -394,7 +394,7 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
       intro p hp
       simp only [gBody, List.mem_singleton] at hp
       subst hp
-      exact VolFree.noVolTy_nil (fun _ => False) (fun _ _ h => h.elim) rfl
+      exact C.VolFree.noVolTy_nil (fun _ => False) (fun _ _ h => h.elim) rfl
         (by simp [xParam, param, dblTy, C.topComps])
 
 /-! ### A call with a floating argument and result -/

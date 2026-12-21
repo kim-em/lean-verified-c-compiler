@@ -52,19 +52,20 @@ theorem access_ulong : accessOf L.target tULong = some (.int 8 false, 8) := by r
 theorem size_ulong : C.sizeOf L.target (.int .ulong) = some 8 := by rw [hT]; rfl
 theorem signed_ulong : L.target.isSigned .ulong = false := by rw [hT]; rfl
 theorem width_ulong : L.target.intWidth .ulong = 64 := by rw [hT]; rfl
-theorem volRanges_ulong (cs : Array Composite) : volRanges L.target cs 8 tULong = [] := by rw [hT]; rfl
 theorem scalar_int : scalarSize L.target (.int .int) = some 4 := by rw [hT]; rfl
 
 theorem convInt_ulong {x : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ 64) : convInt L.target .ulong x = x :=
   convInt_unsigned (by decide) (signed_ulong hT) h0 (by rw [width_ulong hT]; exact h1)
 
+omit hT in
 theorem pu_cellAt : CellAt (paramAlloc L (Act.start u puDecl puBody) m puParam 8).1 m.next 8 8 := by
-  simp only [paramAlloc, puParam_type, puParam_align, volRanges_ulong hT]
-  exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
+  simp only [paramAlloc, puParam_type, puParam_align]
+  exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
 
+omit hT in
 theorem pu_cell {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64) :
     cellVal (puEntry L u m v) m.next 8 false 8 = some v := by
-  rw [puEntry, cellVal_storeMem' (pu_cellAt hT)]
+  rw [puEntry, cellVal_storeMem' pu_cellAt]
   simp [wrapInt]
   omega
 
@@ -80,7 +81,7 @@ theorem bindParams_pu {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64)
       [m.next] := by
   rw [puBody_params]
   have := bindParams_one_exists (by rw [puParam_type]; exact size_ulong hT) (by rw [puParam_type]; exact access_ulong hT)
-    (pu_entryVal hT h0 h1) (pu_cellAt hT) hpl
+    (pu_entryVal hT h0 h1) pu_cellAt hpl
   rwa [puParam_name] at this
 
 theorem bindParams_pu_inv {v : Int} {a' : Act} {m'' : Mem} {bs : List BlockId} (h0 : 0 ≤ v)
@@ -88,7 +89,7 @@ theorem bindParams_pu_inv {v : Int} {a' : Act} {m'' : Mem} {bs : List BlockId} (
     bs = [m.next] ∧ a' = puAct u m.next ∧ m'' = puEntry L u m v := by
   rw [puBody_params] at h
   obtain ⟨rfl, rfl, rfl⟩ := bindParams_one h (by rw [puParam_type]; exact size_ulong hT)
-    (by rw [puParam_type]; exact access_ulong hT) (pu_entryVal hT h0 h1) (pu_cellAt hT)
+    (by rw [puParam_type]; exact access_ulong hT) (pu_entryVal hT h0 h1) pu_cellAt
   exact ⟨rfl, by rw [puParam_name], rfl⟩
 end
 

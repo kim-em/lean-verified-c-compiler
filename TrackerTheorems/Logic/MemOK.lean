@@ -126,7 +126,7 @@ theorem storeMem (h : MemOK m) {b : BlockId} (hb : ∀ blk, m.blocks b = some bl
 theorem alloc (h : MemOK m) {size align : Nat} {ty : DeclTy} {kd : BlockKind} {o : Owner} {rl : Bool}
     (hal : 0 < align) (hfit : align + size ≤ addrBound) : MemOK (m.alloc size align ty kd o rl).1 := by
   obtain ⟨pl, hc⟩ := h.minv.consistent
-  obtain ⟨pl', hc', -⟩ := VerifiedCC.Proof.CStep.alloc_consistent (ty := ty) (vr := vr) (k := kd) (o := o) (rl := rl) hc
+  obtain ⟨pl', hc', -⟩ := VerifiedCC.Proof.CStep.alloc_consistent (ty := ty) (k := kd) (o := o) (rl := rl) hc
     h.fresh hal hfit (fun c hc _ => ⟨locOf_upd (h.cons c hc).1 (Nat.le_refl _), locOf_upd (h.cons c hc).2 (Nat.le_refl _)⟩)
   refine h.of_flags ((VerifiedCC.Proof.CStep.alloc_pres ⟨pl', hc'⟩) h.minv).1 (clocked_alloc h.clocked)
     ((consBelow_alloc h.cons).mono (by simp [Mem.alloc])) (fun b blk' hb => ?_) (fun b blk hb hs => ?_)

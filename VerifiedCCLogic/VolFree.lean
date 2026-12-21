@@ -58,6 +58,21 @@ theorem tyVolFree_declared {T : Target} {u : Nat} {cs : Array Composite} {es : A
     tyVolFree (.declared { target := T, unit := u, comps := cs, enums := es, type := t }) = true := by
   simp [tyVolFree, objVolFree, h1, qtComp_eq_none h2, compNoVol]
 
+/-- `t` has no `volatile` bit in the composite table `cs` by a check:
+`objVolFree` of any object type of `t` with the table `cs`. -/
+def volFreeIn (cs : Array Composite) (t : QualType) : Bool :=
+  qtNoVol t && compNoVol cs (cs.size + 1) (qtComp t)
+
+/-- A type with no `volatile` at any array depth and no structure or
+union is `volatile`-free in any unit. -/
+theorem volFreeIn_of_noComp {cs : Array Composite} {t : QualType} (h1 : qtNoVol t = true)
+    (h2 : qtReachesComp t = false) : volFreeIn cs t = true := by
+  simp [volFreeIn, h1, qtComp_eq_none h2, compNoVol]
+
+theorem tyVolFree_of_volFreeIn {T : Target} {u : Nat} {cs : Array Composite} {es : Array EnumInfo}
+    {t : QualType} (h : volFreeIn cs t = true) :
+    tyVolFree (.declared { target := T, unit := u, comps := cs, enums := es, type := t }) = true := h
+
 /-- The block has no volatile bit by a check (`tyVolFree` of its
 declared type). -/
 def blockVolFree (blk : Block) : Bool := tyVolFree blk.ty

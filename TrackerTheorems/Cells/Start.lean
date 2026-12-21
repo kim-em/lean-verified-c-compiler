@@ -54,8 +54,9 @@ theorem objSize_pool : objSize (linked o).target ((linked o).comps 0) (staticDef
 
 theorem initBytes_pool : initBytes (linked o) 0 (staticDef "pool") 1024 = some poolBytes := by rfl
 
-theorem volRanges_pool : volRanges (linked o).target ((linked o).comps 0) 1024 (staticDef "pool").type = [] := by
-  rfl
+theorem volFreeIn_pool : volFreeIn ((linked o).comps 0) (staticDef "pool").type = true := by
+  have hc : (linked o).comps 0 = (linked default).comps 0 := rfl
+  rw [hc]; decide +kernel
 
 end
 
@@ -69,7 +70,7 @@ theorem init_pool {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
       blk.align = 16 ∧ blk.shared = false ∧ blk.exposed = false ∧ blockConstFree blk = true := by
   have hs : (linked o).syms[0]? = some ⟨some 0, "pool"⟩ := by rw [linked_syms]; rfl
   obtain ⟨blk, hb, hi⟩ := init_obj hm hs (objDefs_pool o) (funDecls_pool o) (objSize_pool o)
-    (initBytes_pool o) (volRanges_pool o)
+    (initBytes_pool o) (volFreeIn_pool o)
   obtain ⟨hsh, hex, -⟩ := init_private hm (noInitAddrs_linked o) hs rfl hb hi.owner
   have hty := init_obj_ty hm hs (objDefs_pool o) (funDecls_pool o) hb
   exact ⟨blk, hb, hi, hi.kind, by rw [hi.align, staticDef_pool_align], hsh, hex,

@@ -141,18 +141,19 @@ function of it. -/
 theorem init_obj (hm : InitMem L m) {b : Nat} {s : Sym} {u : Nat} {g : GlobalVar} {n : Nat} {bs : List AByte}
     (hs : L.syms[b]? = some s) (hd : L.objDefs s = [(u, g)]) (hf : L.funDecls s = [])
     (hn : objSize L.target (L.comps u) g.type.ty = some n) (hbs : initBytes L u g n = some bs)
-    (hv : volRanges L.target (L.comps u) n g.type = []) :
+    (hv : VerifiedCC.Logic.volFreeIn (L.comps u) g.type = true) :
     ∃ blk, m.blocks b = some blk ∧ InitObj g n bs blk := by
   obtain ⟨blk, hblk, hi, hal, -, hdied⟩ := hm.blocks b s hs
   refine ⟨blk, hblk, ?_⟩
   cases hi with
   | fnUnit hf' => simp [Linked.funDefs, hf] at hf'
   | fnEnv hf' => exact absurd hf hf'
-  | objUnit hd' hsz hbs' hsz' hal' hk ho hc hvol =>
+  | objUnit hd' hsz hbs' hsz' hal' hk ho hc hty =>
     rw [hd] at hd'; cases hd'
     rw [hn] at hsz; cases hsz
     rw [hbs] at hbs'; cases hbs'
-    exact ⟨hsz', hal', hk, ho, hc, by rw [hvol, hv], hal, hdied⟩
+    exact ⟨hsz', hal', hk, ho, hc, by unfold VerifiedCC.Logic.blockVolFree; rw [hty]; exact VerifiedCC.Logic.tyVolFree_of_volFreeIn hv,
+      hal, hdied⟩
   | objEnv _ hd' => rw [hd] at hd'; cases hd'
 
 /-- **The declared type of a unit's object's startup block** (as
@@ -165,7 +166,7 @@ theorem init_obj_ty (hm : InitMem L m) {b : Nat} {s : Sym} {u : Nat} {g : Global
   cases hi with
   | fnUnit hf' => simp [Linked.funDefs, hf] at hf'
   | fnEnv hf' => exact absurd hf hf'
-  | objUnit hd' _ _ _ _ _ _ _ _ hty => rw [hd] at hd'; cases hd'; exact hty
+  | objUnit hd' _ _ _ _ _ _ _ hty => rw [hd] at hd'; cases hd'; exact hty
   | objEnv _ hd' => rw [hd] at hd'; cases hd'
 
 /-- The first byte of a pointer stored whole. -/

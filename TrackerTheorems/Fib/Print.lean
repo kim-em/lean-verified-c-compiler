@@ -248,7 +248,7 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
   rw [hbody]
   have h0 : (0 : Int) ≤ v := by omega
   have h1 : (v : Int) < 2 ^ 64 := by exact_mod_cast hv
-  have hc₁ := pu_cell (u := u) (m := m) hT h0 h1
+  have hc₁ := pu_cell (L := L) (u := u) (m := m) h0 h1
   have hok₁ := memOK_puEntry (L := L) (u := u) hok v
   have hext₁ : ExtInv L E u pcFty (puEntry L u m v) := hext.of_ext (pu_entry_extDefs _)
   have hblk₁ := hblk.entry (L := L) hok.fresh v

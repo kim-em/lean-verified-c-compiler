@@ -93,7 +93,7 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (m : C.Mem
   pos : ObjPos m
   /-- The unit's table of structures and unions is the lowering's. -/
   comps : L.comps a.unit = X.P.composites
-  /-- Every block's volatile range list is empty (`InvAt.novol`), for `Lc`'s accesses (`NoVolHit`). -/
+  /-- No block has a volatile bit (`InvAt.novol`), for `Lc`'s accesses (`NoVolHit`). -/
   novol : NoVolMem m
 
 /-- **The steps of a node's own code**, for the node shapes `H`: every

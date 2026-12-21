@@ -67,7 +67,7 @@ parameters and automatic objects of every definition (`TyNoVol`), so that alloca
 (`noVolMem_allocLocals`, `noVolMem_bindParams`). -/
 def ObjsNoVol (ps : List Program) [Profiles ps] : Prop :=
   ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
-    ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, TyNoVol ((srcL ps).comps u) v.type
+    ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, C.TyNoVol ((srcL ps).comps u) v.type
 
 /-- The setting of `Lower.correct`, at the flag `fl` of the lowering:
 the units `ps` lower to `us` (`lowerAt fl`), are of the first slice with
