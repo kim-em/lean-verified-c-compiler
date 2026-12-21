@@ -4330,18 +4330,13 @@ else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # (a known wrong value of the pinned frontend), and its NEIGHBOUR branch,
 # the closest program the frontend gets right, is accept/NAME-neighbour.c,
 # which includes it and is compared with gcc's program by the accept loop
-# above, or, while driver.alignof-expr (#899, lean-c-frontend#462) refuses
-# that neighbour too, driver-reject/NAME-neighbour.c, which includes it
-# the same way and is refused for driver.alignof-expr at a line of the
-# included file. Another names its control in its comment.
+# above. Another names its control in its comment.
 for f in "$root"/tests/intake/driver-reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
   case $id in driver.alignof-function|driver.alignof-assign|driver.stmt-expr-decl|driver.stmt-expr-attr) strict=1 ;; *) strict=0 ;; esac
   if [ "$strict" = 0 ]; then
-    # A neighbour's refusal is located in the file it includes.
-    loc=$f; inc=$(sed -n 's/^#include "\([a-z0-9-]*\.c\)"$/\1/p' "$f")
-    [ -n "$inc" ] && loc=${f%/*}/$inc
+    loc=$f
     if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
     elif grep -F -- "[$id]" "$out/dr.err" | grep -F -- "$loc:" | has -F -- "outside the verified subset"; then
       pass "intake: the driver refuses $n ($id)"
@@ -4359,15 +4354,11 @@ for f in "$root"/tests/intake/driver-reject/*.c; do
   if gcc -w "$f" -o "$out/dr-gcc" 2>"$out/dr-gcc.err" && "$out/dr-gcc"; then
     pass "intake: $n as gcc's program exits 0 (its trigger has GCC's value)"
   else fail "intake: $n as gcc's program does not exit 0: $(head -3 "$out/dr-gcc.err")"; fi
-  b=${f##*/}; nb="$root/tests/intake/accept/${b%.c}-neighbour.c"; ninc="../driver-reject/$b"; nd=accept
-  if ! [ -f "$nb" ]; then
-    nb="$root/tests/intake/driver-reject/${b%.c}-neighbour.c"; ninc=$b; nd=driver-reject
-    if ! has -F 'expect: driver.alignof-expr' < "$nb" 2>/dev/null; then nb=; fi
-  fi
-  if [ -n "$nb" ] && [ -f "$nb" ] && has -xF "#include \"$ninc\"" < "$nb" && has -x '#define NEIGHBOUR 1' < "$nb" \
+  b=${f##*/}; nb="$root/tests/intake/accept/${b%.c}-neighbour.c"; ninc="../driver-reject/$b"
+  if [ -f "$nb" ] && has -xF "#include \"$ninc\"" < "$nb" && has -x '#define NEIGHBOUR 1' < "$nb" \
      && gcc -w "$nb" -o "$out/dr-nb-gcc" && "$out/dr-nb-gcc"; then
-    pass "intake: $n has its neighbour, $nd/${b%.c}-neighbour.c, which as gcc's program exits 0"
-  else fail "intake: $n has no accept/${b%.c}-neighbour.c (or driver-reject/ one refused as driver.alignof-expr) including it with NEIGHBOUR defined"; fi
+    pass "intake: $n has its neighbour, accept/${b%.c}-neighbour.c, which as gcc's program exits 0"
+  else fail "intake: $n has no accept/${b%.c}-neighbour.c including it with NEIGHBOUR defined"; fi
 done
 # Every file in driver-accept/ compiles and its program exits with the
 # status its `expect-exit:` line names, recorded rather than computed:
@@ -5295,27 +5286,6 @@ else P="lean-cc: $out/ri-agg-rem.c:1:46: a '%' (or '%=') that the program does n
     'index($0, ENVIRON["P"]) == 1 && / \[driver\.folded-rem\]$/ { f = 1 } END { exit !f }' "$out/s1.err" \
   && ! grep -q 'driver\.bool-init' "$out/s1.err" \
   && pass "intake: ri-agg-rem.c refused at 1:46 as driver.folded-rem, before BoolInit" || fail "intake: ri-agg-rem.c: $(head -3 "$out/s1.err")"; fi
-# The pattern the pinned frontend miscompiles (Driver/FrontendDefect.lean,
-# ledger 173 F; docs/TRUST.md, Known frontend defects), refused at its
-# token with its code: #899's GNU __alignof__ of an expression with a
-# cast (lean-c-frontend#462), also with the cast in a macro (the scan
-# reads the preprocessed unit). The near miss, __alignof__ of a type
-# keyword, a file-scope typedef name and expressions with no conversion,
-# compiles with -c.
-for t in 'fd-alignof|long *p;\nint f(void) { return __alignof__(*(char *)(long *)((char *)p + 8)); }|2:22|alignof-expr' \
-         'fd-alignof-macro|long *p;\n#define P ((char *)(long *)((char *)p + 8))\nint f(void) { return __alignof__(*P); }|3:22|alignof-expr'; do
-  n=${t%%|*}; r=${t#*|}; body=${r%%|*}; r=${r#*|}; at=${r%%|*}; code=${r#*|}
-  printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
-  if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then fail "intake: $n.c must be refused (driver.$code)"
-  else grep -q "^lean-cc: $out/$n.c:$at: .* is outside the verified subset: .*Known frontend defects.* \\[driver\\.$code\\]$" "$out/s1.err" \
-    && pass "intake: $n.c refused at $at (driver.$code)" || fail "intake: $n.c: $(head -3 "$out/s1.err")"; fi
-done
-for t in 'fd-ok-alignof|typedef long T;\nlong arr[4], *p = arr;\nint f(void) { long a = 0; return (int)a + __alignof__(long) + __alignof__(T) + __alignof__(*p) + __alignof__(p[1]) + __alignof__(arr) - 1; }'; do
-  n=${t%%|*}; body=${t#*|}
-  printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
-  "$cc" -c "$out/$n.c" -o "$out/$n.o" 2>"$out/s1.err" && pass "intake: $n.c, a near miss of a refused frontend defect, compiles" \
-    || fail "intake: $n.c must compile: $(head -3 "$out/s1.err")"
-done
 # The edition (docs/DRIVER.md, *Dialect*): C23 is refused with C input by
 # -c, -E, -M, -MM and -fsyntax-only, given directly, with -Wp, and with
 # -Xpreprocessor (the separate-link replay is tested at the helper

@@ -141,7 +141,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `04bd13ea` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `650ee909` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -15142,12 +15142,14 @@ refusal.
   statement after an expression statement has the expression's type
   (`sizeof (({ 1L; __attribute__((fallthrough)); }))` is 8, GCC 1),
   refused on the source path (`driver.stmt-expr-attr`). A sixth, older
-  than the pin (lean-c-frontend#462): GNU `__alignof__` of an
-  indirection through a pointer cast of a cast pointer offset
-  (`__alignof__(*(char *)(long *)((char *)p + 8))` with `long *p` is 1,
-  GCC 8) is refused by the driver, with every expression operand that
-  has a cast or another possible pointer conversion
-  (`driver.alignof-expr`, #899; docs/TRUST.md, *Known frontend defects*).
+  than the pin `a467f1b8` (lean-c-frontend#462, issue #899): GNU
+  `__alignof__` of an indirection through a pointer cast of a cast
+  pointer offset (`__alignof__(*(char *)(long *)((char *)p + 8))` with
+  `long *p` was 1, GCC 8), is fixed at the current pin by
+  lean-c-frontend#481, which gives GCC 14's value or refuses the operand
+  (`unsupported.alignof-expr`); the driver's refusal of such operands
+  (`driver.alignof-expr`) is gone (docs/TRUST.md, *Known frontend
+  defects*).
 
 * **Block-scope `const` compound literals stay distinct** (6.5.2.5p7,
   which lets literals with `const`-qualified types share storage). The
