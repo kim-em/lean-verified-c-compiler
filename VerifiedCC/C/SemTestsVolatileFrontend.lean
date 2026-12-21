@@ -62,7 +62,7 @@ def operands : ExprNode → List Ast.Expr
 /-- The number of lvalue conversions of volatile lvalues in `e`. -/
 partial def volReads (e : Ast.Expr) : Nat :=
   let here := match e.node with
-    | .conv .lvalue x false false => if x.ty.quals.volatile then 1 else 0
+    | .conv .lvalue x false false _ => if x.ty.quals.volatile then 1 else 0
     | _ => 0
   here + ((operands e.node).map volReads).sum
 
