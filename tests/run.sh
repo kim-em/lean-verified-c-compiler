@@ -3774,7 +3774,8 @@ assert c(a[ua]) == [("fold", 1, 0, 0)] and c(b[ub]) == [("fold", 1, 1, 0)], (a, 
   python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert r["compilations"] == 2, r' "$out/time.jsonl" \
   && pass "time report: a stale replay recorded before its refusal" || fail "time report: stale replay: $(tail -1 "$out/tls.err")"
 rm -f "$out/time.jsonl"
-# The stage-by-stage timer runs the compiler's stages: its assembly is
+# The stage-by-stage timer runs the compiler's stages, the two prunes
+# at their places included: its assembly is
 # `compileUnit`'s, at each level, with the schedule's counts (at -O1,
 # constant folding's, timed as its own stage, with a.c's counts in its
 # own lean-cc report; none at -O0).
@@ -3788,7 +3789,7 @@ if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -
 rs = [json.loads(l) for l in open(sys.argv[1])]
 own = [{k: o[k] for k in ("pass", "changed", "noChange", "fallback")} for o in json.loads(open(sys.argv[3]).readline())["outcomes"]]
 mid = ["pass:fold"] if sys.argv[2] != "O0" else []
-want = ["lower","checkLowered","linearise","ssa"] + mid + ["checkLinearised","select","prepare","place","emit"]
+want = ["lower","checkLowered","linearise","prune:linearised","ssa"] + mid + ["prune:middle","checkLinearised","select","prepare","place","emit"]
 assert own == ([{"pass": "fold", "changed": 1, "noChange": 1, "fallback": 0}] if mid else []), own
 assert len(rs)==2 and all(r["agrees"] is True and r["outcomes"]==own and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==want and all(type(t["ns"]) is int and t["ns"] >= 0 for t in r["stages"]) for r in rs), rs' \
       "$out/opt-timer.jsonl" "${lvl#-}" "$out/ta.jsonl" && pass "opt-timer $lvl: the compiler's stages, timed, with lean-cc's counts" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
