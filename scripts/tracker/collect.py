@@ -257,7 +257,8 @@ def failure_in(lines):
 # each built by Driver.subsetRefusal, Driver/Refusal.lean, whose codes
 # tests/tracker_test.py checks are these).
 DRIVER_REFUSAL_CODES = ("overflow", "overflow-check", "folded-rem", "bool-init", "visibility",
-                        "hidden-library", "hidden-sysdef", "asm-shared-fold")
+                        "hidden-library", "hidden-sysdef", "alignof-function", "alignof-assign",
+                        "stmt-expr-decl", "stmt-expr-attr", "alignof-comma")
 DRIVER_CODED = r" \[(?P<dcode>driver\.(?:" + "|".join(DRIVER_REFUSAL_CODES) + r"))\]"
 DRIVER_CODED_LINE = re.compile(r"^lean-cc: .*" + DRIVER_CODED + r"$", re.S)
 REJECTED = re.compile(
@@ -280,20 +281,25 @@ OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the v
                               r"\(checked in system headers too\) \[driver\.overflow\]$")
 
 
-# The endings only the driver's located refusals have (the folded '%' and
-# the _Bool initialiser, Driver/Frontend.lean): a line with one but no
+# The endings only the driver's located refusals have (the folded '%',
+# the _Bool initialiser and the GNU folds of issues #980 and #997, Driver/Frontend.lean): a line with one but no
 # located start before it is a fragment of a `#line` name
 # (`part (as of sizeof), which is discarded [driver.folded-rem]\nlean-cc:
 # other.c`), not a
 # whole refusal.
 LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded \[driver\.folded-rem\]"
-                              r"|as another integer object's\) \[driver\.bool-init\])$")
+                              r"|as another integer object's\) \[driver\.bool-init\]"
+                              r"|\(issue #980; refused until lean-c-frontend fixes it\) "
+                              r"\[driver\.(?:alignof-function|alignof-assign|stmt-expr-decl)\]"
+                              r"|\(issue #997; refused until lean-c-frontend fixes it\) \[driver\.stmt-expr-attr\])$")
 
 
 # The known start of the driver's located refusals (DRIVER_LOCATED), after
 # the presumed name and its position: on the record's last line, since
 # their message holds no newline.
-LOCATED_REFUSAL_TAIL = re.compile(r":\d+:\d+: (?:a '%' \(or '%='\) that the program|this token of the initialiser )")
+LOCATED_REFUSAL_TAIL = re.compile(r":\d+:\d+: (?:a '%' \(or '%='\) that the program|this token of the initialiser "
+                                  r"|this __alignof__ of an (?:expression that may|indirection through)"
+                                  r"|this statement expression, whose last block item[ ,])")
 
 
 def join_refusals(lines, src=None):
@@ -556,7 +562,9 @@ DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>.*?):(?P<line>\d+):(?P<col>\d+): (
 # against the known start of their message, so that the file (a `#line`
 # name may hold `:12:3: ` itself) is everything before the last location.
 DRIVER_LOCATED = re.compile(r"^lean-cc: (?P<file>.*):(?P<line>\d+):(?P<col>\d+): "
-                            r"(?P<msg>(?:a '%' \(or '%='\) that the program|this token of the initialiser ).*)$", re.S)
+                            r"(?P<msg>(?:a '%' \(or '%='\) that the program|this token of the initialiser "
+                            r"|this __alignof__ of an (?:expression that may|indirection through)"
+                            r"|this statement expression, whose last block item[ ,]).*)$", re.S)
 DRIVER_FILE_LINE = re.compile(r"^lean-cc: (?P<file>.+?): (?P<msg>.*)$", re.S)
 
 

@@ -468,7 +468,7 @@ def ordStep (c : IntNames) (t : Token) (s : ScanSt) : SrcPos ⊕ ScanSt :=
       else if tagKw s.pk && !c.strict then .inr { next with tg := true }
       else if c.ok.contains n then .inr next
       else .inl t.pos
-    | .kw .bool | .kw .typeof | .kw .typeofUnqual | .kw .nullptr | .punct .arrow => .inl t.pos
+    | .kw .bool | .kw .typeof | .kw .typeofStd | .kw .typeofUnqual | .kw .nullptr | .punct .arrow => .inl t.pos
     -- An attribute, which can carry a declarator's name after it
     -- (`int __attribute__(()) A[]`: Codex round 7 on PR #795).
     | .kw .attribute => .inl t.pos
@@ -769,7 +769,7 @@ def typedefStep (a : TdSt) (t : Token) : TdSt :=
       { a with top := { prop := false }, outer := { f with pre := false, tag := 0 } :: a.outer }
   | .punct .rparen | .punct .rbracket => close a
   | .punct .rbrace => close { a with depth := a.depth - 1 }
-  | .kw .bool | .kw .typeof | .kw .typeofUnqual =>
+  | .kw .bool | .kw .typeof | .kw .typeofStd | .kw .typeofUnqual =>
     mark { a with top := { f with pre := true, any := true, tag := 0 } }
   | .kw .struct | .kw .union | .kw .enum => { a with top := { f with tag := 1 } }
   | .kw .attribute => a
@@ -1003,7 +1003,7 @@ non-integer) to
 c17-848-1 (and c17-87 for erased pointer arithmetic). -/
 def compKwBad (bt : Std.HashSet String) (ts : List Token) : Option SrcPos :=
   (ts.find? fun t => match t.kind with
-    | .kw .bool | .kw .typeof | .kw .typeofUnqual => true
+    | .kw .bool | .kw .typeof | .kw .typeofStd | .kw .typeofUnqual => true
     | .ident n => bt.contains n
     | _ => false).map (·.pos)
 
