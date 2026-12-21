@@ -2219,7 +2219,8 @@ inductive Step : State → Option Event → State → Prop
   trace (`Mem.histView`); the trace keeps the full snapshot. The
   snapshot is taken after the shared bytes' dead fragments are resolved
   (`Mem.RevealShared`, from `m₃` to `m₄`, the memory the environment
-  then has; where none can be, `Step.retOutRefused`). -/
+  then has; where no resolution of all the shared dead fragments
+  exists, `Step.retOutRefused`). -/
   | retOut {v k a stk m m₁ r m₃ m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →
       ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
       m₃.RevealShared m₄ → m₄.SnapOK s →
@@ -2255,8 +2256,8 @@ inductive Step : State → Option Event → State → Prop
   the snapshot of a stored pointer fragment whose pointee has died, see
   docs/C-SEMANTICS.md, `c17-143` and `c17-144`; as for `retOut`, the
   snapshot is taken after the shared bytes' dead fragments are resolved
-  (`Mem.RevealShared`, from `m₃` to `m₄`; where none can be,
-  `Step.retOutMemRefused`). -/
+  (`Mem.RevealShared`, from `m₃` to `m₄`; where no resolution of all
+  the shared dead fragments exists, `Step.retOutMemRefused`). -/
   | retOutMem {v k a stk m p bs bs' n al b off m₁ m₁' m₂ r m₃ m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v = .agg bs →
       objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →
