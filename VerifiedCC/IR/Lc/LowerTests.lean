@@ -89,6 +89,10 @@ def Instr.tag : Instr → String
   | .vstore (t := t) .. => s!"vstore {reprStr t}"
   | .ptrAddDyn _ _ _ sub _ => s!"ptrAddDyn {sub}"
   | .ptrDiffDyn .. => "ptrDiffDyn"
+  | .aload (t := t) .. => s!"aload {reprStr t}"
+  | .astore (t := t) .. => s!"astore {reprStr t}"
+  | .armw (t := t) op .. => s!"armw {reprStr op} {reprStr t}"
+  | .afence o => s!"afence {reprStr o}"
 
 def tags : Lc.Stmt → List String
   | .skip => []
@@ -491,7 +495,7 @@ def setConst (v : Int) : Ast.Expr → Ast.Expr
 /-- An "integer" conversion (here an assignment conversion) applied to
 the returned value, of the same type. -/
 def wrapAssign : Ast.Expr → Ast.Expr
-  | e@(.mk _ ty c l) => .mk (.conv .assign e false false) ty c l
+  | e@(.mk _ ty c l) => .mk (.conv .assign e false false []) ty c l
 
 -- Integer conversions convert integers only, not pointers.
 #guard typedAfter "int f(int x) { return x; }" (onBody (onRet wrapAssign)) = some true
@@ -506,7 +510,7 @@ def innerLocal : Ast.Stmt → Option String
 def retInner (p : Ast.Program) : Ast.Program :=
   onBody (fun s => match innerLocal s with
     | some x => onRet (fun
-        | .mk (.conv k (.mk (.var (.local _)) t c l) false false) ty c' l' => .mk (.conv k (.mk (.var (.local x)) t c l) false false) ty c' l'
+        | .mk (.conv k (.mk (.var (.local _)) t c l) false false _) ty c' l' => .mk (.conv k (.mk (.var (.local x)) t c l) false false []) ty c' l'
         | e => e) s
     | none => s) p
 
@@ -552,10 +556,6 @@ def checkSlice : IO PUnit := do
       -- intake's (`Driver/CaseRange.lean`: the frontend drops the label,
       -- so the elaborated program is in the slice).
       if !accept && (src.splitOn "expect: slice.case-range").length > 1 then continue
-      -- Nor one the driver makes on the syntax tree of a declared GNU
-      -- builtin's name the elaborated program loses, an unevaluated
-      -- operand's (`Driver/BuiltinNames.lean`).
-      if !accept && (src.splitOn "(Driver.BuiltinNames)").length > 1 then continue
       -- Nor one the driver makes from the source tokens, of an attribute
       -- that the frontend discards (`Driver/PlacementAttr.lean`): the
       -- elaborated program no longer shows it, so lowering cannot check
@@ -597,13 +597,13 @@ def pos0 : SrcPos := ⟨"t.c", 0, 0, 0⟩
 
 /-- The local pointer `p` (slot 0), read. -/
 def readP : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "p")) intPtrTy .lvalue pos0) false false) intPtrTy .rvalue pos0
+  .mk (.conv .lvalue (.mk (.var (.local "p")) intPtrTy .lvalue pos0) false false []) intPtrTy .rvalue pos0
 
 def ctxP : Lower.ECtx := { T := Target.x86_64_linux, P := default, slotOf := fun x => if x = "p" then some 0 else none }
 
 /-- The value of `nullToPointer` of an expression, as the lowering gives it. -/
 def nullOf (e : Ast.Expr) : Option String :=
-  match ((Lower.rvalue ctxP (.mk (.conv .nullToPointer e false false) intPtrTy .rvalue pos0)).run {}) with
+  match ((Lower.rvalue ctxP (.mk (.conv .nullToPointer e false false []) intPtrTy .rvalue pos0)).run {}) with
   | .ok (some ⟨.ptr, .null⟩, _) => some "null"
   | .ok (some ⟨.ptr, .temp x⟩, _) => some s!"temp {x.idx}"
   | _ => none
@@ -631,11 +631,11 @@ def ctxPv : Frontend.Typed.Ctx :=
   { P := default, vars := [{ name := "p", type := intPtrTy, align := 8, loc := pos0 }] }
 
 /-- `(void)p`. -/
-def voidP : Ast.Expr := .mk (.conv .toVoid readP false false) voidTy .rvalue pos0
+def voidP : Ast.Expr := .mk (.conv .toVoid readP false false []) voidTy .rvalue pos0
 
 def condV (a b : Ast.Expr) : Ast.Expr := .mk (.cond readP a b) voidTy .rvalue pos0
 def commaV (b : Ast.Expr) : Ast.Expr := .mk (.comma readP b) voidTy .rvalue pos0
-def nullP (e : Ast.Expr) : Ast.Expr := .mk (.conv .nullToPointer e false false) intPtrTy .rvalue pos0
+def nullP (e : Ast.Expr) : Ast.Expr := .mk (.conv .nullToPointer e false false []) intPtrTy .rvalue pos0
 
 def typed (e : Ast.Expr) : Bool := Frontend.Typed.expr ctxPv e
 
@@ -716,7 +716,7 @@ def ctxXY : Frontend.Typed.Ctx :=
 and `c₂` (back). -/
 def compoundXY (op : Ast.ArithOp) (c₁ c₂ : Ast.ConvKind) : Ast.Expr :=
   .mk (.compoundAssign op (.signed 32) (.mk (.var (.local "x")) intTy .lvalue pos0)
-    (.mk (.conv .lvalue (.mk (.var (.local "y")) intTy .lvalue pos0) false false) intTy .rvalue pos0) intTy c₁ c₂ false)
+    (.mk (.conv .lvalue (.mk (.var (.local "y")) intTy .lvalue pos0) false false []) intTy .rvalue pos0) intTy c₁ c₂ false)
     intTy .rvalue pos0
 
 def compoundTyped (op : Ast.ArithOp) (c₁ c₂ : Ast.ConvKind) : Bool :=
@@ -934,7 +934,7 @@ def ctxOvf : Frontend.Typed.Ctx :=
 
 /-- The value of the pointer `x` of type `t`. -/
 def readQ (x : String) (t : Ast.QualType) : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue pos0) false false) t .rvalue pos0
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue pos0) false false []) t .rvalue pos0
 
 -- The object of an overflow-checking builtin is of an unqualified
 -- integer type of the slice other than `_Bool`: `int *` is `Typed`, but
@@ -1327,10 +1327,12 @@ theorem align3_rejected_not_internal :
 -- The frontend's units have power-of-two alignments.
 #guard typedAfter "_Alignas(16) int a[1]; int f(void) { return a[0]; }" id = some true
 
-/-! Integration J: a used declaration, and a call's type, are prototyped
-(`Typed.check`, `Typed.funTypeOk`), for `Proof.Lower.decls_proto` and
-`Proof.Common.extSigOK_of_extCallOK`. The frontend's units are
-prototyped; dropping the prototype by hand makes them not `Typed`. -/
+/-! Integration J: a used foreign declaration, and a call's type of a
+foreign function, are prototyped (`Typed.check`, `Typed.funTypeOk`), for
+`Proof.Lower.decls_proto` and `Proof.Common.extSigOK_of_extCallOK`. The
+frontend's units are prototyped there; dropping the prototype by hand
+makes them not `Typed`. (A direct call without a prototype of a static
+K&R definition of the unit is `Typed`, through `Slice.unprotoCallOk`.) -/
 
 def unproto : Ast.FunType → Ast.FunType
   | .mk r ps v _ => .mk r ps v false
@@ -1369,7 +1371,10 @@ theorem typed_decl_variadic :
 
 /-- `Typed.callArity`: a call through `int g(int, ...)` passes at least
 its named argument and at most `Slice.maxCallArgs` in all; a call
-through a non-variadic type passes exactly its parameters. -/
+through a non-variadic prototyped type passes exactly its parameters
+(without a prototype, the call type `Slice.callType` has the arguments'
+types as its parameters, and agreement with the definition is
+`Slice.defType`'s). -/
 theorem typed_callArity :
     let i0 : Ast.Expr := .mk (.intConst 0) intTy .rvalue { file := "t.c", line := 1, col := 1 }
     let va : Ast.FunType := .mk intTy [intTy] true true
@@ -1403,7 +1408,8 @@ theorem typed_funType_proto :
 #guard typedAfter "int g(int); int f(void) { return g(1); }" id = some true
 #guard typedAfter "int g(int); int f(void) { return g(1); }" unprotoDecls = some false
 #guard typedAfter "int g(int); int f(void) { return 1; }" unprotoDecls = some true
--- A call through a type without a prototype is not `Typed`.
+-- A call through a type without a prototype of a foreign function is not
+-- `Typed`.
 #guard typedAfter "int g(int); int f(void) { return g(1); }" (onBody (onRet unprotoCallE)) = some false
 
 /-! StartBlocksPiece: a used declaration has a function type of the slice
@@ -1426,12 +1432,15 @@ theorem typed_usedDecl_slice :
 declaration in the unit (`Typed.calleeCompat`, C17 6.5.2.2p2, p9;
 6.7.6.3p15), so that the lowered direct call has its declaration's
 signature, or, for a variadic declaration, extends its parameters with
-the same result (`Emit.callDeclared`). -/
+the same result (`Emit.callDeclared`); a direct call without a
+prototype of a static K&R definition lowers at its call type
+(`Slice.callType`), compatible with the definition's entry type
+(`Slice.defType`). -/
 
 /-- The callee `g`, decayed, in `int g(void);`'s unit. -/
 def calleeG : Ast.Expr :=
   .mk (.conv .functionDecay (.mk (.var (.global "g")) (.mk (.function (.mk intTy [] false true)) {} none)
-    .lvalue pos0) false false) (.mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none) .rvalue pos0
+    .lvalue pos0) false false []) (.mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none) .rvalue pos0
 
 def ctxG : Frontend.Typed.Ctx := { P := { declsProg with functions := #[protoFn "g"] }, vars := [] }
 
@@ -1446,7 +1455,7 @@ theorem typed_callee_compat :
 /-- A function pointer `fp` of type `int (*)(int)` (fn-ptr F3a), as a value. -/
 def fnPtrTyI : LeanCFrontend.Ast.QualType := .mk (.pointer (.mk (.function (.mk intTy [intTy] false true)) {} none)) {} none
 def calleeFp : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "fp")) fnPtrTyI .lvalue pos0) false false) fnPtrTyI .rvalue
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) fnPtrTyI .lvalue pos0) false false []) fnPtrTyI .rvalue
     pos0
 
 /-- A call through a function pointer (fn-ptr F3a) is through its
@@ -1475,7 +1484,7 @@ value. -/
 def fnPtrTyN (n : Nat) : LeanCFrontend.Ast.QualType :=
   .mk (.pointer (.mk (.function (.mk intTy (List.replicate n intTy) false true)) {} none)) {} none
 def calleeFpN (n : Nat) : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "fp")) (fnPtrTyN n) .lvalue pos0) false false) (fnPtrTyN n) .rvalue
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) (fnPtrTyN n) .lvalue pos0) false false []) (fnPtrTyN n) .rvalue
     pos0
 
 /-- `Typed`'s own bound on a call through a function pointer
@@ -1823,7 +1832,7 @@ comma is refused. -/
 theorem typed_flt_nodes :
     (Frontend.Typed.expr ctxPv (.mk (.comma readP oneD) dblTy .rvalue pos0) true = true ∧
       Frontend.Typed.expr ctxPv (.mk (.comma readP oneD) dblTy .rvalue pos0) = false) ∧
-    Frontend.Typed.expr ctxPv (.mk (.conv .toVoid oneD false false) voidTy .rvalue pos0) true = true := by
+    Frontend.Typed.expr ctxPv (.mk (.conv .toVoid oneD false false []) voidTy .rvalue pos0) true = true := by
   decide
 
 /-- `double f(void) { return 1.0; }`, alone in a unit. -/

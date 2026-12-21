@@ -55,7 +55,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F13 | Classifier | the trusted boundary (`Abi.AbiMatch`) uses `lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`); emission computes its own placement (`Frame.intArgs`, `sseArgs`, `argSrcs`, `stackArgs`, `stackParams`), and the emission proof relates the two (`Target/AbiClassify.lean`), so an ABI extension changes both. When this was written the trusted lifting had its own small rule, proved to agree with it; since decision 50's PR C2c the trusted boundary relation (`Abi.AbiMatch`) uses the classifier itself, which is trusted with it, and the agreement proof (`ClassifyAgree`) is gone. The complex slice extends the classifier |
 | F14 | IR | `Sty.flt FFmt`. Arithmetic and demotion are *instructions* with a relational step, since they can produce a NaN. Comparisons and integer→float conversions are pure `Expr`s, and float→integer conversion is an `Expr` with an undefined case |
 | F15 | Selection | baseline SSE2, legacy encodings only: no AVX/VEX, no FMA, no x87, no packed memory operands, no constant pool |
-| F16 | Slice bounds | landed (S2b2b): parameters at most 22 INTEGER (6 in registers, up to 16 on the stack, since #755) and 8 SSE (all in registers), counted per bank (`Bounds.tooMany`, emission's `regsFit`); a call at most 6 INTEGER arguments in registers plus up to 16 INTEGER ones on the stack (the outgoing area, since call-stack-args), and at most 8 SSE arguments, all in registers, with no SSE argument on the stack (`Slice.checkVaArgs`, `Typed.callArity`, emission's `callArgsOk`; only a variadic call passes more than its parameters). An SSE argument or result is 32 or 64 bits (`Emit.sseWidthOk`). The linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list of the scalar types `Abi.abiTy` supports that the classifier places (an aggregate the classifier could place has no `Abi.abiTy`), though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552. Incoming INTEGER stack parameters are compiled since #755, the stack slot indexed by INTEGER position (`Frame.stackParams`); SSE arguments and parameters on the stack are not planned for this slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected; every call sets `%al` to its number of SSE arguments (`Frame.alSet`, since S2b2b; decision 50's PR C2b cleared it). Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
+| F16 | Slice bounds | landed (S2b2b): parameters at most 22 INTEGER (6 in registers, up to 16 on the stack, since #755) and 8 SSE (all in registers), counted per bank (`Bounds.tooMany`, emission's `regsFit`); a call at most 6 INTEGER arguments in registers plus up to 16 INTEGER ones on the stack (the outgoing area, since call-stack-args), and at most 8 SSE arguments, all in registers, with no SSE argument on the stack (`Slice.checkVaArgs` and `Typed.callArity`'s per-bank cap for a variadic call, `Bounds.checkNode` for the others, emission's `callArgsOk`; only a variadic call passes more arguments than the callee's parameter count; a call without a prototype, whose source type lists no parameters, is bounded by `Bounds.checkNode` at its arguments (`Slice.callType`), whose number and types `Slice.unprotoCallOk` asks to match the definition's parameters). An SSE argument or result is 32 or 64 bits (`Emit.sseWidthOk`). The linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list of the scalar types `Abi.abiTy` supports that the classifier places (an aggregate the classifier could place has no `Abi.abiTy`), though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552. Incoming INTEGER stack parameters are compiled since #755, the stack slot indexed by INTEGER position (`Frame.stackParams`); SSE arguments and parameters on the stack are not planned for this slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected, but for direct calls of a static definition of the unit without one (the `functions` unblocker's PR B; a `double` parameter admitted, a `float` one, converted at entry, refused); every call sets `%al` to its number of SSE arguments (`Frame.alSet`, since S2b2b; decision 50's PR C2b cleared it). Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
 
 ## 1. Where the dependencies stand
 
@@ -691,24 +691,42 @@ that disagree on the register class cannot produce equal traces. This
 matters for calls through mismatched declarations, where an `int` and
 a `float` of the same width travel in different registers.
 
-**Calls without a prototype stay out of this slice.** psABI §3.2.3 asks
+**Calls without a prototype stay out of this slice**, but for a direct
+call of a static definition of the unit without one (below). psABI §3.2.3 asks
 a caller of a function without a prototype to pass `%al` as for a
 variadic call: for `double f(); … f(1.0)`, an upper bound on the vector
 registers used, between 1 and 8. `X86Asm.Call.classify` fills
 `CallLayout.al` only when `sig.variadic` is true. The core sets `%al`
 before every call to the number of its SSE arguments (`Frame.alSet`,
 since S2b2b; decision 50's PR C2b cleared it), an exact and so valid
-bound for a prototyped call, but unprototyped calls are not admitted. So
-`Slice`'s existing rejection of unprototyped function types ("the
-slice needs prototypes") is kept for every function type, float-free
-ones and K&R definitions included. Admitting unprototyped calls belongs
-with the varargs slice. Computing `%al` from the SSE count of the
+bound for a prototyped call, and for a call without a prototype too.
+`Slice`'s rejection of function types without a prototype ("the slice
+needs prototypes") was kept here for every function type; the
+`functions` unblocker's PR B lifted it for a static definition of the
+unit, called directly at its parameters' types (docs/design/SLICES.md,
+*Functions without a prototype*), and keeps it
+for every other function the intake checks (a definition, or a
+declaration the unit uses; an unused declaration is not checked,
+docs/design/SLICES.md). Computing `%al` from the SSE count of the
 actual arguments, an exact and therefore valid upper bound, is done:
-emission sets it on every call (`alSet`, since S2b2b). What stays pending
-is the compiler's intake and lowering of unprototyped calls; the C
-semantics already has them (`C.CallStep.internal` through `ArgsOK` and
-`BindParams`, which apply the default argument promotions and the
-exceptions of C17 6.5.2.2p6 for a K&R definition, C-SEMANTICS.md).
+emission sets it on every call (`alSet`, since S2b2b). For a call without a
+prototype the three stages are separate: the frontend applies the
+default argument promotions to the arguments (C17 6.5.2.2p6, a `float`
+argument passed as `double`); the C semantics' `ArgsOK` checks the
+promoted argument types against the types the parameters come in at
+(`Param.incoming`, the promoted parameter types for a K&R definition,
+`double` for a `float` one; with the exceptions of 6.5.2.2p6 only for
+a call without a prototype of a K&R definition: the C semantics' call
+check enables them by `!fty.prototyped && knr` (the definition's
+old-style flag; `ArgsOK`'s exceptions flag, `VerifiedCCSpec/C/Step.lean`),
+while 6.5.2.2p6 gives them when the definition's type does not include
+a prototype; the two differ for a K&R definition with a prototype
+visible at it, whose composite type has one (6.2.7p3–p4), which the
+slice refuses (`knr-proto.c`)), the
+6.5.2.2p6 compatibility check; and `BindParams` converts each value
+to its parameter's declared type on entry (6.9.1p10, `double` to a
+declared `float`, `C.BindParams.consFlt`; C-SEMANTICS.md,
+`C.CallStep.internal`).
 
 **The lifting** (`Target/X64/Open.lean`, trusted), as planned and built
 by floats PR 2. Decision 50's PR C2c removed it again: the target has no
@@ -812,9 +830,10 @@ where the classifier does (docs/design/ABI-MATCH.md):
   parameters would be refused by the foreign arity gate either way); and
   a call out through a foreign variadic prototype that satisfies that
   gate, `int v(double, ...)`, with the `double` named first and 22
-  trailing INTEGER arguments (23 in all; a trailing `double` would be
-  refused as a trailing floating argument, and the fixed parameter's
-  conversion is not the trailing promotion, C17 6.5.2.2p7), which tests
+  trailing INTEGER arguments (23 in all; the fixed parameter's
+  conversion is not the trailing promotion, C17 6.5.2.2p7; when this
+  case was written a trailing `double` was refused, and since #868 it
+  fits both counts too), which tests
   the outgoing-call check alone, since the prototype's fixed signature
   passes a total count too. All are compiled through the intake before
   their ABI is checked. A mutation that reverts either check to the
@@ -963,14 +982,22 @@ The design:
   and the register save area (`X86Asm.Call.Varargs`) for SSE arguments.
   Since S2b2b the emitter sets `%al` before every call to the number of
   its SSE arguments (`Frame.alSet`: `xor eax, eax` for none), an exact
-  and so valid bound (psABI 3.5.7, `AlOk`). The shipped slice's calls of
-  variadic functions pass integer and pointer arguments only (floating
-  types are refused, `Slice.checkFunType`, and trailing floating
-  arguments whatever the flag, `Slice.checkVaArgs`). Under the internal
-  floats flag the intake admits a variadic call with a floating named
-  argument (`int g(double, ...)` called as `g(0.25, 1)`), whose `%al`
-  counts that named SSE argument.
-  Variadic definitions stay rejected (`Slice.checkFunction`).
+  and so valid bound (psABI 3.5.7, `AlOk`). With the floats flag, which
+  the shipped intake pins on since S3b, a variadic call may pass a
+  floating named argument (`int g(double, ...)` called as `g(0.25, 1)`)
+  and, since #868, `double` trailing arguments (`printf("%f", x)`; a
+  `float` one reaches the call promoted to `double`,
+  `Slice.checkVaArgTy`), at most eight SSE ones in all, and its `%al`
+  counts both.
+  Variadic definitions stay rejected (`Slice.checkFunction`). The C
+  semantics lays out variadic SSE arguments in a variadic definition's
+  register save area, and past the eight vector registers in its
+  overflow area (named SSE parameters only set the initial cursors:
+  register-passed ones advance `fp_offset` by 16 each, stack-passed ones
+  `overflow_arg_area` by 8 each, `vaFixed`),
+  since Quake Q4-1 (`vaClass`, `fp_offset`, `Red.vaArgSse`,
+  `Red.vaArgSseOvf`;
+  docs/C-SEMANTICS.md, *Variadic functions*), ahead of the compiler.
 
 ## 9. The compiler
 
@@ -1328,7 +1355,8 @@ landed; the pin flip is open:
   takes no flag: a floating parameter has the floating kind the caller
   passes, so not a K&R `float` passed as a `double`, which C converts at
   entry (`C.BindParams.consFlt`); the intake at the flag refuses a K&R
-  definition with a floating parameter (`slice.function`), so this
+  definition with a `float` parameter, passed as a `double`
+  (`slice.function`; one with a `double` parameter, static, is in), so this
   refuses no unit it admits. `DefsOKAt true` stays a hypothesis of
   `SettingAt true`, satisfiable (`SInvAtTests.dblUnit_defsOKAt`, of
   `double f(void) { return 1.0; }` and its lowering at `true`). When
@@ -1915,7 +1943,9 @@ New trusted content, each item in a TRUSTED commit with its reason:
   - the IEEE 754 rules adopted as dialect rules, with the statement
     that the dialect does not claim Annex F (section 3);
   - *Restrictions*: F8; the `__int128` rejections (conversions with
-    floats, and in signatures); unprototyped calls; and, with section
+    floats, and in signatures); unprototyped calls, but for direct calls
+    of a static definition of the unit whose merged type has no
+    prototype (a K&R `float` parameter refused); and, with section
     3's `<fenv.h>` proposal (not implemented), its `[floats.fenv]`
     rejection, its UB rule, and its restrictions;
   - a note that default control modes at every entry into compiled
@@ -1950,7 +1980,7 @@ excludes.
 | the lifting reads what the classifier assigns | `classify_scalar_agrees` (landed; gone since decision 50's PR C2c, whose `AbiMatch` uses the classifier itself) | `X86Asm.Call.Properties` |
 | no MXCSR or x87 control write | by construction | the subset (section 9). Kraken has no such instruction |
 | the main theorems | statements change, as of S2b2b, through the per-class counts of `Bounds.tooMany`, `Slice.checkVaArgs` and `Typed.callArity` (`Slice.intCount`, `Slice.sseCount`), not `AbiVal`/`AbiSlot` | statement-deps goldens updated in the TRUSTED commit |
-| totality | `lower` rejects only by the intake predicates, all of them named and decidable: today `Intake ∧ Bounds ∧ Names` on the unit, with `Opts.TagOk` on the compile options for emission (the shipped checks, F16's included: per-bank arity, landed in S2b2b; single-eightbyte signatures, prototypes, no `__int128` conversions; the pragma check `slice.fenv`), and, once implemented, the proposed `[floats.fenv]` function-reference check; `select` and `emit` total on every unit that passes them (proved for the shipped `lower`, at the floats flag since #692's S3b) | the subset is encodable (`lean-verified-asm` M3: every SSE operation over every `%xmm` and memory form) |
+| totality | `lower` rejects only by the intake predicates, all of them named and decidable: today `Intake ∧ Bounds ∧ Names` on the unit, with `Opts.TagOk` on the compile options for emission (the shipped checks, F16's included: per-bank arity, landed in S2b2b; single-eightbyte signatures, prototypes but for direct calls of a unit's static definition without one, no `__int128` conversions; the pragma check `slice.fenv`), and, once implemented, the proposed `[floats.fenv]` function-reference check; `select` and `emit` total on every unit that passes them (proved for the shipped `lower`, at the floats flag since #692's S3b) | the subset is encodable (`lean-verified-asm` M3: every SSE operation over every `%xmm` and memory form) |
 
 ## 12. Test plan
 
@@ -2697,8 +2727,10 @@ it to be closed.
    refused for every element type, `Slice.rowsOnPath`, `slice.init`),
    pointers to floating types, qualified floating types, the run-time
    floating builtin nodes (`__builtin_fabs`, `__builtin_sqrt`; `<math.h>`'s
-   `fabs` and `sqrt` are ordinary external calls), floating trailing
-   arguments of a variadic call (`Slice.checkVaArgs`), and, in a unit
+   `fabs` and `sqrt` are ordinary external calls), at S3b floating
+   trailing arguments of a variadic call (`Slice.checkVaArgs`; since
+   #868 a `double` one, a promoted `float` included, is admitted, section
+   8), and, in a unit
    the frontend elaborates, a file-scope `#pragma STDC FENV_ACCESS` (C17
    7.6.1; `slice.fenv`) and any `#pragma` in a function body
    (`slice.pragma`, as `<math.h>`'s `FENV_ROUND FE_DYNAMIC`). A
@@ -2959,3 +2991,59 @@ test.
   those conversions.
   *Ruling: widen the text*, with no refusal. `c17-143`'s sentence on
   pointers to floating types is updated too.
+
+## 18. Qualified floating types (#870): as built
+
+Status: **as built**, 2026-12-21, against `main` at `cd3ad8e84`.
+
+**The trusted change (`VerifiedCCSpec/Frontend/Slice.lean` only).** A
+floating scalar (`QualType.flt?`), element or pointee (`QualType.elem?`)
+and an array's floating element (`QualType.object?`) take the slice's
+qualifiers, `sliceQuals` (`const` and `restrict`, not `volatile`, no
+alignment of an aligned typedef), in place of `plainQuals`. This is how
+the integer types already take them: `const double` has `double`'s kind,
+as `const int` has `int`'s slice type. C17 6.2.5p26 gives the qualified
+and unqualified versions the same representation and alignment. The
+diagnostics of `checkTy` and `checkObjTy` lose their "unqualified" clause,
+and the doc comments change with them. No other trusted text changes:
+`Typed.lean` reads floating types only through `flt?`, the C semantics
+reads `const` from the declared type (`C.objKind`, `C.localKind`: a
+modification is undefined, 6.7.3p6), and `Correctness.lean` is
+unchanged. The statement-deps goldens of the statements whose closures
+hold `flt?` move.
+
+**Still refused:**
+- `volatile` floating types (#1004, with the volatile series);
+- a `const` member of any type, a floating one included (`Slice.memberOk`,
+  docs/design/SLICES.md, *Writability*);
+- `long double`.
+
+**Decision-72 audit.** No admitted case is less defined than C17:
+- a store to a `const` object is undefined in both. The frontend refuses
+  a store through a `const` lvalue (6.5.16p2), and a store through a cast
+  pointer to an object defined `const` has no step in the semantics
+  (`objKind`);
+- a read of an automatic `const double` without an initialiser is
+  `c17-147`'s class, as for an unqualified one;
+- the qualification conversions of pointers to floating types, which add
+  `const` implicitly or remove it by a cast, are the integer pointees'
+  (`ptrToPtrConv`, docs/design/SLICES.md).
+
+**Untrusted.** `Proof/WellTyped/Types.lean`'s `flt_parts` and `flt_quals`
+conclude `sliceQuals` of the qualifiers in place of `q.quals = {}`, and
+`good_float`, `good_of_flt`, `flt_notVolatile` and their callers follow.
+Nothing in the lowering, selection or emission changed. The backend
+already lowered a `const double` (`styOf?` is by `CType`).
+
+**Tests.**
+- `IntakeTests`: the #870 guards flip, with positive neighbours (a
+  `const double *restrict` read, `const` locals, parameters and static
+  tables) and negative ones (`volatile`, `const volatile`, an aligned
+  floating typedef, a `const double` member). `flt_quals_slice` pins the
+  four functions, and the mutation blocks `fl870-*` are killed by it.
+- `tests/intake/accept/float-quals.c`, with its gcc-built component in
+  `accept-env` and a fixed `float-quals.stdout`, is run at the default
+  level and at `-O1`.
+- The tracker's `floats` demo is now `dprint.c`, refused for a `double`
+  passed as a trailing argument of `printf` (#868, PR #946). `dnorm.c`
+  compiles, and is in `LEAN_OK`.

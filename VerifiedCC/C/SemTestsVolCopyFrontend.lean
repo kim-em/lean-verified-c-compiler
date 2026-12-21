@@ -65,7 +65,7 @@ def src : String :=
 def memcpyDsts (ss : Array Stmt) : List Ast.Expr :=
   ss.toList.filterMap fun
     | .expr (.mk (.builtin .memcpy args _ _) _ _ _) => args.toList[0]?
-    | .expr (.mk (.conv .toVoid (.mk (.builtin .memcpy args _ _) _ _ _) _ _) _ _ _) => args.toList[0]?
+    | .expr (.mk (.conv .toVoid (.mk (.builtin .memcpy args _ _) _ _ _) _ _ _) _ _ _) => args.toList[0]?
     | _ => none
 
 /-- For each copy: the name its destination designates, whether that
@@ -124,11 +124,11 @@ def cvoidPT : QualType := ptrTo (.mk .void { const := true } none)
 /-- `&x` converted to `dst` (explicitly when `cast`), `&` at column `c`. -/
 def addrArg (x : String) (t dst : QualType) (c : Nat) (cast : Bool) : Ast.Expr :=
   .mk (.conv .pointerToPointer (.mk (.addrOf (.mk (.var (.local x)) t .lvalue (pos (c + 1)))) (ptrTo t) .rvalue (pos c))
-    cast false) dst .rvalue (pos c)
+    cast false []) dst .rvalue (pos c)
 
 /-- The count `4`, converted to `size_t`, at column `c`. -/
 def countArg (c : Nat) : Ast.Expr :=
-  .mk (.conv .assign (.mk (.intConst 4) intT .rvalue (pos c)) false false) (.mk (.int .ulong) {} none) .rvalue (pos c)
+  .mk (.conv .assign (.mk (.intConst 4) intT .rvalue (pos c)) false false []) (.mk (.int .ulong) {} none) .rvalue (pos c)
 
 def nodeV : ExprNode :=
   .builtin .memcpy #[addrArg "v" vintT voidPT 75 true, addrArg "s" intT cvoidPT 79 false, countArg 83]
@@ -207,6 +207,16 @@ theorem revealMore_same {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
         obtain ⟨blk', h1, h2⟩ := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
         exact ⟨blk', h1, by simpa using congrArg (fun x : Block => { x with addr := blk.addr }) h2⟩
       · exact ih (by simp [Mem.update, hbb, hb])
+  | dead hr _ ih =>
+    intro b blk hb
+    cases hr with
+    | @fresh b' _ _ _ hb' =>
+      by_cases hbb : b = b'
+      · subst hbb; rw [hb] at hb'; cases hb'
+        obtain ⟨blk', h1, h2⟩ := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
+        exact ⟨blk', h1, by simpa using congrArg (fun x : Block => { x with addr := blk.addr }) h2⟩
+      · exact ih (by simp [Mem.update, hbb, hb])
+    | _ => exact ih hb
 
 /-- The copy steps in every memory with more addresses revealed. -/
 theorem copy_d_steps_revealed {m₁ : Mem} (hm : Mem.RevealMore SemTestsMemcpy.mcMem m₁) :
@@ -256,8 +266,8 @@ def srcP : String :=
 
 /-- The pointer local an operand reads, through conversions. -/
 def readsLocal : Ast.Expr → Option String
-  | .mk (.conv .lvalue (.mk (.var (.local x)) _ _ _) _ _) _ _ _ => some x
-  | .mk (.conv _ e _ _) _ _ _ => readsLocal e
+  | .mk (.conv .lvalue (.mk (.var (.local x)) _ _ _) _ _ _) _ _ _ => some x
+  | .mk (.conv _ e _ _ _) _ _ _ => readsLocal e
   | _ => none
 
 /-- For each copy of `srcP`: whether its destination designates no
@@ -303,32 +313,41 @@ theorem frontend_memcpy_ptr_local : True := by
     | .error e => throwError m!"{e}"
   trivial
 
+/-- A live local of `size` bytes, alignment `align` and declared type
+`ty`, with the volatile bytes `vol`, holding `bytes`. -/
+def locBlk (size align : Nat) (ty : QualType) (vol : List (Nat × Nat) := []) (bytes : Nat → AByte := fun _ => .int 0) :
+    Block :=
+  { size, align, contents := bytes, alive := true, addr := none, exposed := false, born := 0, died := none,
+    kind := .object true, volatile := vol, owner := .unit, ty := SemTests.fixTy ty }
+
+def intPT : QualType := ptrTo intT
+
+/-- The blocks of `int *p` and `int *q`: 8 bytes, 8-aligned. -/
+def ptrBlk : Block := locBlk 8 8 intPT
+
 /-- `s` (block 0), `v` (block 1), `d` (block 2), `p` (block 3) and `q`
-(block 4), `v` and `d` with the masks their declarations give their
-blocks (`AllocLocals`: `volRanges` of the declared type;
-`allocLocals_volatile`). -/
+(block 4), each of its declaration's size and type, `v` and `d` with
+the masks their declarations give their blocks (`AllocLocals`:
+`volRanges` of the declared type; `allocLocals_volatile`). -/
 def memP : Mem :=
   { blocks := fun b =>
-      if b = 0 then some (SemTestsMemcpy.obj16 SemTestsMemcpy.srcBytes)
-      else if b = 1 then some { SemTestsMemcpy.obj16 (fun _ => .int 0) with volatile := volRanges T #[] 4 vintT }
-      else if b = 2 then some { SemTestsMemcpy.obj16 (fun _ => .int 0) with volatile := volRanges T #[] 4 intT }
-      else if b = 3 ∨ b = 4 then some (SemTestsMemcpy.obj16 (fun _ => .int 0))
+      if b = 0 then some (locBlk 4 4 intT)
+      else if b = 1 then some (locBlk 4 4 vintT (volRanges T #[] 4 vintT))
+      else if b = 2 then some (locBlk 4 4 intT (volRanges T #[] 4 intT))
+      else if b = 3 ∨ b = 4 then some ptrBlk
       else none,
     next := 5, clock := 5, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
-def intPT : QualType := ptrTo intT
 def pLv (x : String) : Ast.Expr := .mk (.var (.local x)) intPT .lvalue default
 
 /-- The bytes of the pointer `q`, stored whole. -/
 def ptrBytes (q : Ptr) : List AByte := (List.range 8).map fun i => .frag q i
 
-/-- After `p = (int *)&v`. -/
-def memPa : Mem := (memP.commit (.blk 3 0) true).update 3 (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .int 0)) 0
-  (ptrBytes (.blk 1 0)))
+/-- After `p = (int *)&v`: `p`'s block, its bytes written. -/
+def memPa : Mem := (memP.commit (.blk 3 0) true).update 3 (Mem.setBytes ptrBlk 0 (ptrBytes (.blk 1 0)))
 
 /-- After `q = &d` too. -/
-def memPb : Mem := (memPa.commit (.blk 4 0) true).update 4 (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .int 0)) 0
-  (ptrBytes (.blk 2 0)))
+def memPb : Mem := (memPa.commit (.blk 4 0) true).update 4 (Mem.setBytes ptrBlk 0 (ptrBytes (.blk 2 0)))
 
 theorem noConflict_nil2 : NoConflict [[], []] := by
   rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
@@ -351,9 +370,9 @@ theorem assign_ptrs (rp rq : Ast.Expr) :
 /-- **Reading `p` and `q` gives back the pointers to `v` and `d`**, with
 their provenance (`Decode.ptrWhole`). -/
 theorem load_ptrs :
-    (∃ fp, Red ctxF (.op (.conv .lvalue (pLv "p") false false) intPT [.loc (.blk 3 0) []]) memPb
+    (∃ fp, Red ctxF (.op (.conv .lvalue (pLv "p") false false []) intPT [.loc (.blk 3 0) []]) memPb
       (.val (.ptr (.blk 1 0)) fp) memPb) ∧
-    ∃ fp, Red ctxF (.op (.conv .lvalue (pLv "q") false false) intPT [.loc (.blk 4 0) []]) memPb
+    ∃ fp, Red ctxF (.op (.conv .lvalue (pLv "q") false false []) intPT [.loc (.blk 4 0) []]) memPb
       (.val (.ptr (.blk 2 0)) fp) memPb :=
   ⟨⟨_, .load rfl rfl
       (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPb 3 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))

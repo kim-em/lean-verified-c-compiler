@@ -142,10 +142,10 @@ class Config:
         check, or None. Under voidptr the lexical check admits a cast to
         `int *` or `void *` of any operand but a standalone nonzero integer
         literal:
-        it cannot tell an identity pointer cast from the permitted
-        conversions, so a reducer could
-        turn `*(int *)(void *)&x` into `*(int *)&x`, an identity cast the
-        intake refuses, and keep a cut-compile-fail for the wrong reason:
+        it does not know the operand's type, so it passes casts the
+        intake refuses, such as `*(int *)(void *)(k ? &x : p)` with `int
+        *p`, whose arms the intake classifies differently (`slice.expr`),
+        and a reducer could keep a cut-compile-fail for the wrong reason:
         a +voidptr case is reduced under the real slice check only. So is
         a +strinit case: the strinit allowance admits its forms in
         contexts the intake refuses (see `check_slice.strinit_ok`; a
@@ -175,13 +175,25 @@ def text(b):
 def defines_main(obj):
     """(whether the object file defines `main`, None), or (None, why) if
     nm fails, why with its status and diagnostic. (nm, not the linker's
-    messages: a link can mention main for an unresolved call inside it.)"""
+    messages: a link can mention main for an unresolved call inside it.)
+    A message from a linker plugin is a failure too, whatever nm's
+    status: nm loads every plugin in bfd-plugins, and LLVMgold 18's
+    (which Ubuntu's clang brings, there) claims a file it cannot parse, a
+    truncated ELF object say, with its error as a `bfd plugin: ` line on
+    nm's standard output (bfd/plugin.c's message, for any severity), and
+    nm then exits 0 with no symbols. (A plugin's other messages, which
+    the reference's object, gcc's without LTO, gives no cause for, are
+    failures as well; so would be a symbol named `bfd plugin:...`, which
+    `nm -P` prints so too and which no reference defines.)"""
     st, out, err = harness.run(["nm", "-P", "--defined-only", obj], timeout=60, env=dict(os.environ, LC_ALL="C"))
-    # (Its status only: nm also writes "no symbols" for an object that
-    # defines none; a corrupt symbol table is then readelf's to report.)
-    if st != 0:
-        return None, f"nm failed (status {st}): " + harness.decode(err, 600)
-    return any(ln.split()[:1] == ["main"] for ln in out.decode(errors="replace").splitlines()), None
+    lines = out.decode(errors="replace").splitlines()
+    plugin = [ln for ln in lines if ln.startswith("bfd plugin: ")]
+    # (Its status only, and a plugin's claim: nm also writes "no symbols"
+    # for an object that defines none; a corrupt symbol table is then
+    # readelf's to report.)
+    if st != 0 or plugin:
+        return None, f"nm failed (status {st}): " + (plugin[0][:300] + "; " if plugin else "") + harness.decode(err, 600)
+    return any(ln.split()[:1] == ["main"] for ln in lines), None
 
 
 # A row of `readelf -S -W`'s section headers: name (empty, or with spaces,
@@ -190,6 +202,15 @@ def defines_main(obj):
 # or letters), link, info, alignment.
 SECTION_ROW = re.compile(r"^\s*\[\s*\d+\]\s(.*?)\s*(\S+)\s+[0-9a-f]{16}\s+[0-9a-f]+\s+([0-9a-f]+)\s+([0-9a-f]+)\s"
                          r"(?:\s*[A-Za-z]+)?\s+\d+\s+(\d+)\s+\d+\s*$")
+
+
+# The words for a symbol's type, binding and visibility, each one column
+# of readelf's listing (binutils 2.41 and 2.42), that this harness
+# accepts (readelf also prints RELC and SRELC, which gcc's C objects do
+# not have).
+SYM_TYPES = ("NOTYPE", "OBJECT", "FUNC", "SECTION", "FILE", "COMMON", "TLS", "IFUNC")
+SYM_BINDS = ("LOCAL", "GLOBAL", "WEAK", "UNIQUE")
+SYM_VIS = ("DEFAULT", "INTERNAL", "HIDDEN", "PROTECTED")
 
 
 def global_defs(obj):
@@ -214,7 +235,15 @@ def global_defs(obj):
     whose sh_info (its first non-local symbol) does not divide its locals
     from the rest; a symbol whose name readelf could not read
     (`<corrupt>`, for a name past the string table), a defined external
-    symbol with no name, or one in a section readelf calls a bad index.
+    symbol with no name, or one whose section index is neither a section
+    of the object nor UND, ABS, COM or LARGE_COM (by the index readelf
+    prints, not its words for a bad one, which differ between releases:
+    `bad section index[1024]` in 2.41, `BAD[0x400]` in 2.42; 2.42 also
+    prints there the name of a section whose shown name starts with `<`,
+    an escaped first byte say, which is then a failure too: the pinned
+    gcc names none so), or one
+    whose type, binding or visibility readelf prints otherwise than as
+    one of SYM_TYPES, SYM_BINDS and SYM_VIS.
     (The reference's object, the pinned gcc's, is trusted not to be
     damaged on purpose; these checks are for the compiler under test's.)"""
     st, out, err = harness.run(["readelf", "-S", "-s", "-W", obj], timeout=60, env=dict(os.environ, LC_ALL="C"))
@@ -248,6 +277,8 @@ def global_defs(obj):
         return None, f"readelf found an empty symbol table, which has no null entry: {tab.group(0)}"
     if not 1 <= info <= int(tab.group(1)):
         return None, f"the .symtab's sh_info ({info}, its first non-local symbol) is outside its {tab.group(1)} entries"
+    # (The section headers' rows, [N] first, as SECTION_ROW's.)
+    nsec = len(re.findall(r"(?m)^\s*\[\s*\d+\]", text))
     defs = {}
     # (The rows of .symtab's listing only, up to the next heading.)
     for ln in text[tab.start():].split("\n")[1:]:
@@ -257,12 +288,17 @@ def global_defs(obj):
         if not (len(f) >= 7 and f[0].endswith(":") and f[0][:-1].isdigit()):
             continue
         num = int(f[0][:-1])
+        # (A type, binding or visibility readelf prints in more than one
+        # word, `<OS specific>: 11` say, or with extra st_other bits in
+        # brackets, would shift the columns read below: a failure.)
+        if f[3] not in SYM_TYPES or f[4] not in SYM_BINDS or f[5] not in SYM_VIS:
+            return None, f"readelf listed a symbol whose type, binding or visibility this check cannot read: {ln.strip()}"
         # (Entry 0 is the null symbol; the locals are those below sh_info.)
         if num == 0 and f[1:] != ["0" * 16, "0", "NOTYPE", "LOCAL", "DEFAULT", "UND"]:
             return None, f"readelf found a symbol table whose entry 0 is not the null symbol: {ln.strip()}"
         if (num < info) != (f[4] == "LOCAL"):
             return None, f"readelf found a symbol on the wrong side of the .symtab's sh_info ({info}): {ln.strip()}"
-        if "bad section index" in ln:
+        if not (f[6] in ("UND", "ABS", "COM", "LARGE_COM") or f[6].isdigit() and 0 < int(f[6]) < nsec):
             return None, f"readelf found a symbol in a bad section: {ln.strip()}"
         if len(f) >= 8 and f[7] == "<corrupt>":
             return None, f"readelf could not read a symbol's name: {ln.strip()}"

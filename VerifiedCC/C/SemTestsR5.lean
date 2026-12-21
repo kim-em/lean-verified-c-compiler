@@ -35,7 +35,7 @@ def fTy : FunType := .mk intTy [intTy] false true
 
 /-- `1 / x`. -/
 def divNode : ExprNode :=
-  .arith .div (.signed 32) (ex (.intConst 1)) (ex (.conv .lvalue (.mk (.var (.local "x")) intTy .lvalue default) false false)) false
+  .arith .div (.signed 32) (ex (.intConst 1)) (ex (.conv .lvalue (.mk (.var (.local "x")) intTy .lvalue default) false false [])) false
 
 def divBody : FunctionBody := { params := #[param "x"], locals := #[], body := .ret (some (ex divNode)) }
 
@@ -52,7 +52,7 @@ def unitDiv : Program where
 def LD : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitDiv] }
 
 /-- `f`'s block, shared with the environment, at 64. -/
-def mD : Mem := mem1 (blk0 1 1 (.function (some 0) "f") .unit (some 64) true)
+def mD : Mem := mem1 (blk0 .untyped 1 1 (.function (some 0) "f") .unit (some 64) true)
 
 /-- The environment's top-level caller never passes `0`. -/
 def divSpec : EnvSpec := { topLevel := fun _ _ ev => ∀ fa args ops lo top, ev = .callIn fa args ops lo top → args ≠ [.mk 32 0] }

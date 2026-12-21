@@ -78,7 +78,7 @@ theorem sigs_complete_instr (i : IR.Instr) : sigOf i ∈ Sigs.all := by
   | @vload t _ _ _ _ | @vstore t _ _ _ =>
     rcases t with ⟨w, s⟩ | _ | f <;> (try cases w) <;> (try cases s) <;> (try cases f) <;> simp only [sigOf] <;>
       exact mem_fixed (by decide)
-  | ptrAddDyn | ptrDiffDyn => (try simp only [sigOf]); exact mem_fixed (by decide)
+  | ptrAddDyn | ptrDiffDyn | aload | astore | armw | afence => (try simp only [sigOf]); exact mem_fixed (by decide)
   | _ => exact mem_table (table_complete _)
 
 theorem sigs_complete_inst (i : Cfg.Inst) : sigOf i ∈ Sigs.all := by
@@ -154,7 +154,7 @@ def dummyF : Mx.Func :=
   { name := { name := "d" }, sig := { params := [], ret := none }, slots := [], params := [], entry := 0, blocks := [] }
 
 /-- The stack is `[0x100, 0x200)`: the bytes there are writable. -/
-def memFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0x100, top := 0x200 }
+def memFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0x100, top := 0x200, vols := [] }
 
 def dummyAct (ρ : Regs) : Act :=
   { unit := 0, fn := dummyF, base := 0, frame := { size := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
@@ -527,9 +527,18 @@ parameters in slots 0 and 1, `x` loaded into temporary 1. -/
 def fltB : Cfg.Block :=
   { params := [], body := [.op (.load (fs 1) (.slot 0) 4 .plain)], term := .ret (some ⟨.flt .f32, .temp (fs 1)⟩) }
 
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
 def fltF : Cfg.Func :=
   { name := { name := "h" }, sig := { params := [.flt .f32, .cint], ret := some (.flt .f32) },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [] }, { id := 1, size := 4, align := 4, volatile := [] }],
+    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }, { id := 1, size := 4, align := 4, volatile := [], type := slotTy 4 }],
     params := [(0, .flt .f32), (1, .cint)], entry := 0, blocks := [(0, fltB)] }
 
 -- The selected function passes `Mx.Func.check` (evaluated: its entry

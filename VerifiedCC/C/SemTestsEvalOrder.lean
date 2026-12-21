@@ -81,7 +81,7 @@ def incNode : ExprNode := .incDec false true gI kInt intTy false
 def incR : RExpr := .op incNode intTy [.loc (.blk 0 0) []]
 
 /-- `g.b[_]`'s load, with the designator's footprint `fp`. -/
-def loadB (fp : Footprint) : RExpr := .op (.conv .lvalue gB1 false false) intTy [.loc (.blk 0 0) fp]
+def loadB (fp : Footprint) : RExpr := .op (.conv .lvalue gB1 false false []) intTy [.loc (.blk 0 0) fp]
 
 /-- Integer bytes, decoded. -/
 theorem decode_ints {m : Mem} {n : Nat} {bs : List AByte} (l : List (BitVec 8)) (h : bs = l.map .int) :
@@ -170,13 +170,13 @@ theorem order_postfix_new :
 load of `g.b[g.i++]` with its designator's store pending waits (its
 operand is no `.loc`), and the store is lifted out of it. -/
 theorem pend_lift_load :
-    Red X (.op (.conv .lvalue gB1 false false) intTy [.pend st1 (.loc (.blk 0 0) [rI, wI])]) deferMem
+    Red X (.op (.conv .lvalue gB1 false false []) intTy [.pend st1 (.loc (.blk 0 0) [rI, wI])]) deferMem
       (.pend st1 (loadB [rI, wI])) deferMem :=
   .pendLift (i := 0) rfl rfl
 
 /-- No conflict in an expression whose nodes have one operand each. -/
 theorem noConflict_load_pend (st : PendStore) (fp : Footprint) :
-    ¬ ExprConflict (.op (.conv .lvalue gB1 false false) intTy [.pend st (.loc (.blk 0 0) fp)]) ∧
+    ¬ ExprConflict (.op (.conv .lvalue gB1 false false []) intTy [.pend st (.loc (.blk 0 0) fp)]) ∧
       ¬ ExprConflict (.pend st (loadB fp)) ∧ ¬ ExprConflict (.pend st (.val (.int 0) (fp ++ [rB]))) := by
   refine ⟨?_, ?_, ?_⟩ <;> rintro ⟨_, _, _, _, _, hp, i, j, _, _, hij, hi, hj, -⟩
   · cases hp with
@@ -197,7 +197,7 @@ theorem noConflict_load_pend (st : PendStore) (fp : Footprint) :
 (`pend_lift_load`), reads `g.b[0]` as 0 under it (`Plug.pend`), and
 then makes the store (`Red.pendFire`). -/
 theorem order_postfix_old_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
-    Step X.L E log (.expr (.op (.conv .lvalue gB1 false false) intTy [.pend st1 (.loc (.blk 0 0) [rI, wI])]) c k
+    Step X.L E log (.expr (.op (.conv .lvalue gB1 false false []) intTy [.pend st1 (.loc (.blk 0 0) [rI, wI])]) c k
         X.act stk deferMem) none (.expr (.pend st1 (loadB [rI, wI])) c k X.act stk deferMem) ∧
       Step X.L E log (.expr (.pend st1 (loadB [rI, wI])) c k X.act stk deferMem) none
         (.expr (.pend st1 (.val (.int 0) [rI, wI, rB])) c k X.act stk (deferMem.commit (.blk 0 0) true)) ∧
@@ -388,7 +388,7 @@ theorem compound_read_cond_call :
 /-- `int *p` at block 0, its bytes integer zeros (`p`'s value an
 integer converted, not a pointer copied whole), and `p += _`. -/
 def ptrTy : QualType := .mk (.pointer intTy) {} none
-def pMem : Mem := SemTests.mem1 (SemTests.blk0 8 8 (.object true) .unit none false)
+def pMem : Mem := SemTests.mem1 (SemTests.blk0 (SemTests.fixTy ptrTy) 8 8 (.object true) .unit none false)
 def pN : ExprNode := .ptrCompoundAssign (ex (.var (.global "p")) ptrTy) (rv (.intConst 1) intTy) 4 false
 
 /-- **A pointer whose bytes are an integer's is not read early**
@@ -518,7 +518,11 @@ volatile. -/
 def cNq : ExprNode :=
   .compoundAssign .add kInt (ex (.deref (rv (.var (.global "q")) (.mk (.pointer charTy) {} none)) true) charTy)
     (rv (.intConst 1) intTy) intTy .intPromotion .assign false
-def volU : Mem := (uMem 0).update 0 { uBlk 0 with volatile := [(0, 4)] }
+/-- `volatile union u g;`'s declared type (`SemTestsCharMember.guTy`, qualified). -/
+def vguTy : DeclTy :=
+  .declared { target := .x86_64_linux, unit := 0, comps := #[SemTestsCharMember.guComp], enums := #[],
+              type := .mk (.composite 0) { volatile := true } none }
+def volU : Mem := (uMem 0).update 0 { uBlk 0 with volatile := [(0, 4)], ty := vguTy }
 
 /-- **An early read through a non-volatile lvalue of a volatile object is
 undefined** (`RedUB.earlyVolObj`, C17 6.7.3p6): `*(char *)q += (g.i =
@@ -526,15 +530,16 @@ undefined** (`RedUB.earlyVolObj`, C17 6.7.3p6): `*(char *)q += (g.i =
 the right operand's evaluation, so the order with the early read is
 undefined before any of its events. -/
 theorem early_read_vol_ub : RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src rhsE]) volU :=
-  .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with volatile := [(0, 4)] }) rfl rfl rfl
+  .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with volatile := [(0, 4)], ty := vguTy }) rfl rfl rfl
     (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
     (.mk (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) rfl rfl
     (show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩)
 
 /-- `SemTestsR3`'s `x`, whose low byte is a fragment of a pointer to the
-unexposed block 1, with its bytes volatile, and both blocks placed. -/
-def vfragBlk : Block := { SemTestsR3.fragBlk with volatile := [(0, 4)], addr := some 16 }
+unexposed block 1, declared `volatile int`, and both blocks placed. -/
+def vfragBlk : Block :=
+  { SemTestsR3.fragBlk with volatile := [(0, 4)], addr := some 16, ty := SemTests.fixTy (SemTests.fxQ .int { volatile := true }) }
 def vtgtBlk : Block := { SemTestsR3.tgtBlk with addr := some 0x7FFFFFFC }
 def vfragMem : Mem := (SemTestsR3.fragMem.update 0 vfragBlk).update 1 vtgtBlk
 
@@ -593,7 +598,7 @@ theorem early_read_vol_expose_not_ub :
       | indet _ _ hx _ => exact vfrag_expose_changes _ hx rfl
 
 /-- A never-written volatile byte, not `register`-like, placed. -/
-def vcBlk : Block := { SemTests.blk0 1 1 (.object true) .unit (some 16) false .undef with volatile := [(0, 1)] }
+def vcBlk : Block := { SemTests.blk0 (SemTests.fixTy (.mk (.int .char) { volatile := true } none)) 1 1 (.object true) .unit (some 16) false .undef with volatile := [(0, 1)] }
 def vcMem : Mem := SemTests.mem1 vcBlk
 
 /-- **The early volatility judgement where the early read would pick**
@@ -618,7 +623,7 @@ def cNp : ExprNode :=
 
 /-- An uninitialised `int *volatile p`: eight indeterminate bytes, all
 volatile, placed. -/
-def vuBlk : Block := { SemTests.blk0 8 8 (.object true) .unit (some 16) false .undef with volatile := [(0, 8)] }
+def vuBlk : Block := { SemTests.blk0 (SemTests.fixTy (.mk (.pointer intTy) { volatile := true } none)) 8 8 (.object true) .unit (some 16) false .undef with volatile := [(0, 8)] }
 def vuMem : Mem := SemTests.mem1 vuBlk
 
 theorem revealFrags_undef (m : Mem) : ∀ n, Mem.RevealFrags m (List.replicate n .undef) m
@@ -687,7 +692,7 @@ judged** (`RedUB.earlyVolObj`): `*(char *)q += 1`, the conditional's
 result, with `g` volatile is undefined before that arm's evaluation. -/
 theorem early_read_vol_after_arm_ub :
     RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src (rv (.intConst 1) intTy)]) volU :=
-  .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with volatile := [(0, 4)] }) rfl rfl rfl
+  .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with volatile := [(0, 4)], ty := vguTy }) rfl rfl rfl
     (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
     (.mk (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) rfl rfl
@@ -790,7 +795,7 @@ variable (log : List Event)
 /-- `x`, the `int` at block 0 (`SemTestsCompoundCall.memI`'s object)
 holding `v`, and `add` at block 2. -/
 def xB (v : BitVec 8) : Block :=
-  { blk0 8 4 (.object true) .unit none false with contents := fun i => if i = 0 then .int v else .int 0 }
+  { blk0 (SemTests.fxInts 2) 8 4 (.object true) .unit none false with contents := fun i => if i = 0 then .int v else .int 0 }
 def mXA (xb : Block) : Mem :=
   { blocks := fun b => if b = 0 then some xb else if b = 2 then some addFn else none, next := 5, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -809,9 +814,9 @@ theorem mXA_update (xb xb' : Block) : (mXA xb).update 0 xb' = mXA xb' := by
 
 /-- After allocating and assigning `add`'s parameters. -/
 def m1X (xb : Block) : Mem :=
-  ((mXA xb).alloc 4 4 []).1.update 5 (Mem.setBytes (parBlk 1) 0 ((bytesOfInt 4 (convInt T .int 40)).map .int))
+  ((mXA xb).alloc 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "a").var.type) [] (.object true) .unit false).1.update 5 (Mem.setBytes (parBlk 1 (L2.declTy 1 (VerifiedCC.C.SemTests.param "a").var.type)) 0 ((bytesOfInt 4 (convInt T .int 40)).map .int))
 def m2X (xb : Block) : Mem :=
-  ((m1X xb).alloc 4 4 []).1.update 6 (Mem.setBytes (parBlk 2) 0 ((bytesOfInt 4 (convInt T .int 2)).map .int))
+  ((m1X xb).alloc 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "b").var.type) [] (.object true) .unit false).1.update 6 (Mem.setBytes (parBlk 2 (L2.declTy 1 (VerifiedCC.C.SemTests.param "b").var.type)) 0 ((bytesOfInt 4 (convInt T .int 2)).map .int))
 
 /-- `add(40, 2)` with its operands evaluated. -/
 def callE : RExpr := .op callNodeI intTy [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) []]
@@ -850,13 +855,13 @@ theorem enter_add (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (xb
     ∃ a' m' bs, Step L2 E log (.expr (.op plusNode intTy [k₀, callE]) c k actA stk (mXA xb)) none
       (.stmt addBody.body (.endBlock bs .stop) a'
         (.internal (.op plusNode intTy [k₀, .hole []]) c k actA :: stk) m') ∧ m'.blocks 0 = some xb := by
-  have h₁ := small_alloc (mXA xb) 4 4 (mXA_small hx) (by show 5 < 8; decide) (by decide) (by decide)
-  have hs₁ : Mem.Initialise ((mXA xb).alloc 4 4 []).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0
+  have h₁ := small_alloc (mXA xb) 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "a").var.type) (mXA_small hx) (by show 5 < 8; decide) (by decide) (by decide)
+  have hs₁ : Mem.Initialise ((mXA xb).alloc 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "a").var.type) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0
       (m1X xb) :=
     .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
-  have h₂ := small_alloc (m1X xb) 4 4 (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by show 6 < 8; decide) (by decide)
+  have h₂ := small_alloc (m1X xb) 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "b").var.type) (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by show 6 < 8; decide) (by decide)
     (by decide)
-  have hs₂ : Mem.Initialise ((m1X xb).alloc 4 4 []).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0
+  have hs₂ : Mem.Initialise ((m1X xb).alloc 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "b").var.type) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0
       (m2X xb) :=
     .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, m2X xb, _, .call (plus_call_no_conflict k₀ hk₀) (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add")
@@ -882,13 +887,13 @@ theorem enter_add_pend (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame
     ∃ a' m' bs, Step L2 E log (.expr (.pend st (.op plusNode intTy [k₀, callE])) c k actA stk (mXA xb)) none
       (.stmt addBody.body (.endBlock bs .stop) a'
         (.internal (.pend st (.op plusNode intTy [k₀, .hole []])) c k actA :: stk) m') ∧ m'.blocks 0 = some xb := by
-  have h₁ := small_alloc (mXA xb) 4 4 (mXA_small hx) (by show 5 < 8; decide) (by decide) (by decide)
-  have hs₁ : Mem.Initialise ((mXA xb).alloc 4 4 []).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0
+  have h₁ := small_alloc (mXA xb) 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "a").var.type) (mXA_small hx) (by show 5 < 8; decide) (by decide) (by decide)
+  have hs₁ : Mem.Initialise ((mXA xb).alloc 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "a").var.type) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0
       (m1X xb) :=
     .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
-  have h₂ := small_alloc (m1X xb) 4 4 (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by show 6 < 8; decide) (by decide)
+  have h₂ := small_alloc (m1X xb) 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "b").var.type) (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by show 6 < 8; decide) (by decide)
     (by decide)
-  have hs₂ : Mem.Initialise ((m1X xb).alloc 4 4 []).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0
+  have hs₂ : Mem.Initialise ((m1X xb).alloc 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "b").var.type) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0
       (m2X xb) :=
     .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, m2X xb, _, .call (fun ⟨_, _, _, _, _, hp, hc⟩ => by
@@ -1142,8 +1147,8 @@ theorem rmw_builtin_outcomes (fp : Footprint) :
       Red SemTests.ctxA (SemTestsOverflow.ovfR .add 5 0 (.blk 0 0)) m₁ (.val (.int 0) []) m₂ ∧ m₂.blocks 0 = some blk ∧
       Mem.getBytes blk 0 4 = (bytesOfInt 4 5).map .int) := by
   refine ⟨rfl, ⟨_, _, _, ovf5_step _ rfl rfl rfl rfl, .pendFire rfl rfl, rfl, by decide⟩, ?_⟩
-  have h₁ : (SemTests.intObj.update 0 (Mem.setBytes (SemTests.blk0 8 4 (.object true) .unit none false) 0 stI.bytes)) =
-      SemTests.mem1 (Mem.setBytes (SemTests.blk0 8 4 (.object true) .unit none false) 0 stI.bytes) := by
+  have h₁ : (SemTests.intObj.update 0 (Mem.setBytes (SemTests.blk0 (SemTests.fxInts 2) 8 4 (.object true) .unit none false) 0 stI.bytes)) =
+      SemTests.mem1 (Mem.setBytes (SemTests.blk0 (SemTests.fxInts 2) 8 4 (.object true) .unit none false) 0 stI.bytes) := by
     unfold SemTests.intObj SemTests.mem1 Mem.update; congr 1; funext b; by_cases h : b = 0 <;> simp [h]
   refine ⟨_, _, _, .pendFire rfl rfl, h₁ ▸ ovf5_step _ rfl rfl rfl rfl, rfl, by decide⟩
 

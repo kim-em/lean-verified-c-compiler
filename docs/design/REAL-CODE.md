@@ -201,10 +201,12 @@ function-pointer casts (`(ini_reader)fgets`, and the same-type
 `.cast` of `ini_reader_string`), which are fn-ptr F3a (#752) and F3b,
 and one uninitialised automatic structure, aggregates PR A (#718). F3b
 keeps the refusal of the identity cast `(ini_reader)ini_reader_string`
-(C17 6.5.4p5 gives it no effect): that is issue #808, which every
-identity pointer cast the intake sees waits for (one in an unevaluated
-`sizeof` operand is accepted already), so `ini.c` (which compiles
-`ini_parse_string` whatever the tests run) needs #808 too.
+(C17 6.5.4p5 gives it no effect): #808 admitted the identity casts of
+object pointers (`Slice.identityPtrCast`) but not of function pointers,
+which `Slice.Ty` has no type for, so `ini.c` (which compiles
+`ini_parse_string` whatever the tests run) still needs that cast
+admitted by a later function-pointer PR: F3b-i (#782) leaves it refused,
+and the rest of F3b (plan #712) is where it belongs.
 PLAN.md (milestone 5) lists these, and ordinary string-literal intake
 and lowering, which have landed since (`docs/C-SEMANTICS.md`, *String
 literals*). The Meson harness today
@@ -227,7 +229,8 @@ coverage qualification carries over: inih's file-based tests call
 `FILE *`, a call through an incompatible function type (C17 6.3.2.3p8,
 6.5.2.2p9), so passing them does not claim theorem coverage of that
 call. **inih is the first real project expected to compile**, once
-F3a, F3b, aggregates PR A and #808 land; nothing in this plan is needed
+F3a, F3b-i, the later F3b PR that admits the function-pointer identity
+cast (plan #712) and aggregates PR A land; nothing in this plan is needed
 for it beyond that work.
 
 ### 3.1 zlib
@@ -247,9 +250,9 @@ enumerated values), abi-domain (`gzvprintf`'s `va_list` parameter) and
 one variadic definition (`gzprintf`, varargs-defs). The two test
 programs also call `exit`, which C17 makes `_Noreturn` (7.22.4.4p1) and
 glibc's `<stdlib.h>` declares with GNU `__noreturn__`, a declaration the
-frontend records as `noreturn` and the intake refuses (`slice.function`)
-until the declaration-only admission of `noreturn` functions (the
-`functions` row, 5.1) lands.
+frontend records as `noreturn`, which the intake refused (`slice.function`)
+until the admission of `noreturn` functions (the `functions` row, 5.1;
+docs/design/SLICES.md, *`_Noreturn` functions*).
 
 `make test` is more than those units: it runs `teststatic` and
 `testshared` (the same programs linked against the shared library,
@@ -355,8 +358,9 @@ jumps work. The gnu-ext statement expressions are glibc's expansion of its `asse
 `Tcl_ExitThread`, declared with GNU `__noreturn__` (glibc) and
 `noreturn` (Tcl's `TCL_NORETURN`), which the frontend records as
 `noreturn` (C17 7.22.4.1p1, 7.22.4.4p1 and 6.7.4p8 for the standard
-forms), refused (`slice.function`) until the declaration-only
-admission of `noreturn` functions lands (the `functions` row, 5.1), whether or
+forms), refused (`slice.function`) until the
+admission of `noreturn` functions (the `functions` row, 5.1;
+docs/design/SLICES.md, *`_Noreturn` functions*), whether or
 not a run takes those paths. The testfixture is 90 units:
 `sqlite3.c` again and 89 test and extension units (`test1.c`,
 `tclsqlite-ex.c`, `fts5_tcl.c` and so on). Its Makefile builds the
@@ -407,12 +411,13 @@ driver admits only `default` and `hidden`. The others need fn-ptr (the
 `~(utfint)0`). Lua raises errors with `_setjmp`/`_longjmp` (`LUAI_THROW`
 on POSIX), which PLAN.md compiles as external calls outside the theorem
 (*Language scope*, *Not supported*), so its test suite runs through
-calls the theorem does not cover; that is an exclusion to record. It
-is also an intake gap: the host glibc declares `_longjmp` with GNU's
-`__noreturn__` attribute, which the frontend records and the intake
-refuses on a retained declaration (`Slice.checkFunction`, under
-`functions`), so a unit calling it needs that admitted, as a
-declaration attribute. `_longjmp` is POSIX's interface, not C17's;
+calls the theorem does not cover; that is an exclusion to record. In
+the survey build it was also an intake gap: the host glibc declares
+`_longjmp` with GNU's `__noreturn__` attribute, which the frontend
+records and the intake refused on a retained declaration
+(`Slice.checkFunction`, under `functions`); the admission of `noreturn`
+functions (docs/design/SLICES.md, *`_Noreturn` functions*) has cleared
+that, and the exclusion of the nonlocal transfer itself stays. `_longjmp` is POSIX's interface, not C17's;
 C17 7.13.2.1 specifies the analogous `longjmp`.
 
 ### 3.4 curl
@@ -458,9 +463,10 @@ are host tools, and which tests the TLS-disabled configuration skips.
 
 Built with `MALLOC=libc` (no jemalloc) and without TLS. 108 of the 146
 units (the Makefile's deleted `<stdatomic.h>` probe, `foo.c`, is left out) are compiled with `-g` (`DEBUG=-g -ggdb` in `src/Makefile`), and
-98 with `-Werror=deprecated-declarations` (`WARN`); `lean-cc` refuses
-both (`-g` until milestone 11; `-Werror=NAME` with C input until
-lean-c-frontend can make a warning an error). The bundled hiredis's
+98 with `-Werror=deprecated-declarations` (`WARN`); at the run
+`lean-cc` refused both (`-g` until milestone 11, accepted since its
+D1b3a; `-Werror=NAME` with C input until lean-c-frontend can make a
+warning an error). The bundled hiredis's
 seven compiles also pass a bare `-Werror` from its own `WARNINGS`
 (`deps/hiredis/Makefile`), which `WARN=` does not remove, and are
 compiled with `-fPIC` although Redis builds hiredis's `static` target
@@ -570,7 +576,8 @@ recorded `-std=c11 -Wall -Wextra`, as the limited-API modules do), two SIMD unit
 types and their builtins) and `_ctypes_test.c` (`#pragma pack`,
 unsupported attributes). Its build also passes `-fno-strict-overflow`
 (refused by design: it implies `-fwrapv` and `-fwrapv-pointer`), `-g`
-and `-fno-omit-frame-pointer` (refused until the backend has them), and
+and `-fno-omit-frame-pointer` (refused at the run until the backend has
+them; `-g` accepted since milestone 11's D1b3a), and
 a few units ask for `-msse3`, `-msse4.1`, `-msse4.2` or `-mavx2`
 (beyond the baseline target); a `lean-cc` configure would have to drop
 or not select each. Third, behind the atomics: `Python/pystate.c` defines `_Py_tss_tstate`,
@@ -619,7 +626,7 @@ literals*). The bootstrap is last.
 
 | Option | Who passes it | `lean-cc` today | Where it is fixed |
 |---|---|---|---|
-| `-g` | Redis (`DEBUG`), SQLite's `configure` (default `CFLAGS`), CPython (`OPT`); Meson's default build type | refused: no debug information (milestone 11) | milestone 11. Until then, by D1 (a), each build turns it off with its own control: Meson `-Ddebug=false` (as `tests/build-systems` does), Redis `make DEBUG=`, SQLite `CFLAGS` given explicitly, CPython `OPT` in `configure`'s environment |
+| `-g` | Redis (`DEBUG`), SQLite's `configure` (default `CFLAGS`), CPython (`OPT`); Meson's default build type | accepted since M11 D1b3a: levels 1 and 2 give line tables (no variable locations yet; `-g3` refused) | milestone 11 (D1b3a, line tables; D2, variable locations). Before D1b3a, by D1 (a), each build turned it off with its own control: Meson `-Ddebug=false` (as `tests/build-systems` does), Redis `make DEBUG=`, SQLite `CFLAGS` given explicitly, CPython `OPT` in `configure`'s environment |
 | `-Werror=NAME` | Redis (`WARN`), CPython, a gcc-configured musl | refused with C input (the frontend cannot make warnings errors) | D2 (a): a lean-c-frontend request |
 | `-ffreestanding`, `-nostdinc` | a gcc-configured musl | refused with C input | the musl profile (D3) |
 | `-frounding-math` | a gcc-configured musl | refused by design: the floating profile fixes the rounding mode (the default MXCSR control bits) and does not implement `#pragma STDC FENV_ACCESS` (`docs/PROFILE.md`, *Floating point*) | not planned; see below |
@@ -831,12 +838,12 @@ the table's last two rows are the option-only lanes (`-g`,
 | bounds | — | PR #776 merged (846ab347b: `Bounds.maxParams` 22, the incoming stack loads, an accept fixture in which GCC-compiled code calls its definitions of 14 and 22 parameters, and the 23-parameter refusal); the link model's arity gate of six fixed INTEGER parameters on a checked foreign callee stays (`LinkError.arity`, decision 50's C3); issue #361 for the alignment conversions | the survey's `bounds.params` refusals (SQLite, zlib, curl, Redis, CPython) are cleared by #776 (3); what stays: the two pointer-conversion checks, to a pointee taken as larger and to a stricter-aligned structure or union (musl, Redis, SQLite's `sqlite3.c`, `shell.c` and testfixture, zlib, CPython; counts in 3), the testfixture's calls to the foreign Tcl `Tcl_GetIndexFromObjStruct` (seven parameters) and host zlib `deflateInit2_` (eight, from `zipfile.c`) for RC-8, and musl's volatile globals | RC-8: checked calls out to GCC definitions of more than six INTEGER parameters, past the arity gate, which needs decision 50's C3 (and #552 for the legacy boundary premise); the alignment conversions (C17 6.3.2.3p7) stay with #361, outside RC-8 |
 | varargs-defs | 4 (varargs) | source semantics merged (#161: variadic definitions, `va_start`, `va_arg`, `va_copy`) | SQLite, zlib, curl, Redis, Lua, musl | RC-13 |
 | volatile | 4 (volatile) | semantics merged (#162; `docs/C-SEMANTICS.md`, *Volatile accesses*) | SQLite, musl | RC-14 |
-| void-ptr | 4 | issue #808 (identity pointer casts); `void *` and #440's conversions merged | inih (its identity cast), SQLite (57 identity casts, 32 other conversions), zlib, Redis, musl, CPython | #808 for the identity casts; no PR here for the rest (section 6, *After these*) |
+| void-ptr | 4 | retired: #808 admitted the identity pointer casts of object pointers, its last refusals in the collected programs; `void *` and #440's conversions merged | none (historically inih, SQLite, zlib, Redis, musl, CPython) | none; inih's function-pointer identity cast is fn-ptr work after F3b-i (#782; plan #712) |
 | jumps | 4 (`goto`) | issue #72 | SQLite, Redis, curl, musl | |
 | provenance | — | issue #361 | Redis (63), musl, CPython, SQLite, Expat | |
 | d72-unions | — | issues #435 (member addresses), #455 (member-aware access tracking) | SQLite (159 `slice.union-addr`, 11 `slice.union-unseq`), Redis, curl, musl, Lua | D4 |
 | d72-sequencing | — | issue #319 (`slice.builtin-rmw`), issue #786 (`slice.call-order`) | Lua, Redis, SQLite (13, all `slice.call-order`), zlib, curl, musl | the survey met `slice.call-order` (#786, C17 6.5.2.2p10), which #319 does not cover |
-| functions | 4 | semantics merged for a call without a prototype, checked against the definition (`docs/C-SEMANTICS.md`), and for a return from a function declared `_Noreturn` (#176); the intake work remains | Autoconf (4.3), Redis (44 units), musl, CPython, Lua (the `__noreturn__` `_longjmp`, 3.3), zlib's test programs and SQLite's `speedtest1.c` and testfixture (`exit`, `abort`, `Tcl_ExitThread`, 3.1, 3.2) | RC-7 for unprototyped calls; the declaration-only admission of `_Noreturn` (C17 6.7.4p8) has no PR here, and is separate from the exclusion of the nonlocal transfer itself (7.13.2.1) |
+| functions | 4 | semantics merged for a call without a prototype, checked against the definition (`docs/C-SEMANTICS.md`), and for a return from a function declared `_Noreturn` (#176); the intake admits `_Noreturn` functions (docs/design/SLICES.md, *`_Noreturn` functions*) and static functions without a prototype the unit defines, called directly (PR B, `gcdkr.c`; docs/design/SLICES.md, *Functions without a prototype*); external ones and the rest of the intake work for calls without a prototype remain | Autoconf (4.3), Redis (44 units), musl and CPython; in the survey also Lua (the `__noreturn__` `_longjmp`, 3.3), zlib's test programs and SQLite's `speedtest1.c` and testfixture (`exit`, `abort`, `Tcl_ExitThread`, 3.1, 3.2), for `_Noreturn` alone, which the admission of `_Noreturn` functions has cleared | RC-7 for unprototyped calls, and the intake work for external K&R definitions and for a K&R definition after a prototype (`int f(int); int f(x) int x; { return x; }`); the admission of `_Noreturn` (C17 6.7.4p8) is separate from the exclusion of the nonlocal transfer itself (7.13.2.1) |
 | gnu-ext | 4 | statement-expression semantics merged (#174; the survey does not say what share of the 104 that construct is) | SQLite's shell (104 diagnostics) and `speedtest1.c` (2: glibc's `assert` expansion), Redis (9), curl (2) | no PR here yet |
 | attributes | 4 | linkage-attribute semantics merged (#171); intake and checked linking remain | musl (166: `weak`, `alias`), Redis (1) | D3 for musl |
 | pragma | 4 | the no-op step of a retained function-body pragma merged (#176, `Step.pragmaS`); no `FENV_ACCESS` semantics | Redis (7: `#pragma` in a function body; 7: floating operations under `FENV_ACCESS ON`), musl | `FENV_ACCESS` is not implemented: those refusals stay (4.1) |
@@ -847,14 +854,14 @@ the table's last two rows are the option-only lanes (`-g`,
 | tls, vla, complex | 9 (TLS: 9 for lowering, 10 for admission) | semantics merged for TLS (#156), VLAs and `alloca` (#157) and complex (#167), lowering and admission remaining; vla issue #26 | musl (complex 46, vla 10), Redis (vla 4), CPython, Expat's configure (4.3) | |
 | unsupported | — (the tracker's category: `long double`, `__int128`, `_BitInt`, other targets) | the source model's wide-integer conversions, `unsigned __int128` to `double` among them (#176), merged; the intake refuses the types | musl (270, `long double`), SQLite (13, `__int128`), Redis (5, `long double`) | PLAN.md excludes musl's `long double` code only; SQLite's `__int128` is a current intake restriction, avoided by building with `-DSQLITE_DISABLE_INTRINSIC` (recorded as the configuration); Redis's `llroundl` needs a PLAN.md exclusion or a patch (4.4) |
 | frontend | — | lean-c-frontend | CPython (351: 336 the pyatomic `#error`, 15 others, 3.7), musl (11: x87 asm constraints, an incomplete tentative definition) | the pyatomic units go with atomics; the 15 others and musl's 11 need routing (`conv.incompatible-pointer` is a constraint violation, refusing it is allowed) |
-| hardening-debug | 11 | stack-clash S1a merged (#792, `StackProbed`) and S1b1 (#834, the register classifier and how `%rsp` moves); `-g` none | `-g` (4.1) | |
+| hardening-debug | 11 | stack-clash S1a merged (#792, `StackProbed`) and S1b1 (#834, the register classifier and how `%rsp` moves); `-g` line tables (D1b3a; variable locations D2) | `-g` (4.1) | |
 | codegen-settings | — | none | CPython (`-fno-omit-frame-pointer`) | |
 
 ### 5.2 By milestone
 
 * **Milestone 4** (language slices): fn-ptr F3a (#752) and F3b; aggregates A to C,
   then bit-fields and member forms; enums; varargs definitions;
-  volatile; the rest of void-ptr; unprototyped calls; `goto`. These are
+  volatile; unprototyped calls; `goto` (void-ptr was retired by #808). These are
   most of every project's list.
 * **Milestone 5** (driver for real builds): configuring under
   `CC=lean-cc` (4.3, RC-6), narrowing `BoolInit` (RC-1) and the other two pre-passes (RC-2), and the
@@ -898,7 +905,7 @@ the table's last two rows are the option-only lanes (`-g`,
   one, `docs/design/CONCURRENCY.md`). (3) The concurrent image guarantee,
   which PLAN.md gives its own follow-up after milestone 10. Each
   project's record says which of these its run has.
-* **Milestone 11**: `-g` (4.1), and the hardening options. Of the
+* **Milestone 11**: `-g` (4.1; line tables since D1b3a), and the hardening options. Of the
   surveyed builds only the bootstrap passes one by default
   (`-fstack-clash-protection`, accepted today under decision 62:b's
   dated exception).
@@ -959,7 +966,7 @@ exact scope, the plan cites where that scope is written, and the PR
 works from the citation.
 
 **Toward the first M12 project compiling (SQLite).** inih comes first,
-from owned work and #808 (3.0). The first project milestone 12 names that
+from owned work (3.0). The first project milestone 12 names that
 can compile is SQLite. RC-15 and RC-1 are the routes for the refusals
 observed at its first two stages (RC-1's effect on them is that PR's
 result; RC-2 concerns Redis, musl and CPython); RC-7 to RC-11, RC-13
@@ -1133,10 +1140,10 @@ After these, `sqlite3.c`, `shell.c` and `speedtest1.c` are expected to
 stop at what this list leaves: the part of the 3,907 aggregate
 diagnostics (aggregates or members outside the slice; 3.2) that no PR
 here addresses, d72-unions (D4), provenance and the alignment
-conversions (#361), jumps (#72), the identity pointer casts (#808) and
-the other void-ptr conversions, `slice.call-order` (#786), the abi-domain cases
+conversions (#361), jumps (#72) (the identity pointer casts were
+admitted by #808, which retired void-ptr), `slice.call-order` (#786), the abi-domain cases
 the PRs above leave, the gnu-ext of `shell.c` (104) and `speedtest1.c`
-(2), the declaration-only admission of `_Noreturn` (`exit`), and
+(2), and
 `__int128` unless
 built with `-DSQLITE_DISABLE_INTRINSIC`. Then come the backend, the
 links and the image checks, the shell's tests, `speedtest1`'s run with

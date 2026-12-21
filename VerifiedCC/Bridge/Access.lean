@@ -110,6 +110,23 @@ theorem addrByte_eq {t j : Nat} {w : BitVec 8} (h : addrByte t j = some w) :
   unfold addrByte at h
   rw [h]; rfl
 
+/-- A fragment's address (`Mem.fragAddr`, the block's recorded address,
+alive or dead) is the target address. -/
+theorem fragAddr_eq (hI : MemInv ta m f) {p : Ptr} {t x : Nat} (hp : PtrTgt ta m p t)
+    (hx : m.fragAddr p = some x) : x = t := by
+  cases p with
+  | blk b off =>
+    obtain ⟨blk, a, hb, hta, -, rfl⟩ := hp
+    simp only [Mem.fragAddr, hb] at hx
+    cases hadd : blk.addr with
+    | none => rw [hadd] at hx; cases hx
+    | some a' =>
+      rw [hadd] at hx; simp at hx
+      have := hI.revealed b blk a' hb hadd
+      rw [hta] at this; cases this; omega
+  | addr => exact hI.ptrAddr_eq hp hx
+  | amb => exact hI.ptrAddr_eq hp hx
+
 theorem intByte_eq (hI : MemInv ta m f) {x : AByte} {w v : BitVec 8} (hr : ByteRel ta m x w)
     (h : Mem.intByte m x = some v) : v = w := by
   cases x with
@@ -118,11 +135,11 @@ theorem intByte_eq (hI : MemInv ta m f) {x : AByte} {w v : BitVec 8} (hr : ByteR
   | frag p j =>
     obtain ⟨hj, t, ht, hw⟩ := hr
     unfold Mem.intByte at h
-    cases hpa : m.ptrAddr (m.norm p) with
+    cases hpa : m.fragAddr (m.norm p) with
     | none => simp [hpa] at h
     | some a =>
       simp [hpa] at h
-      rw [← h, hI.ptrAddr_eq ht.norm hpa]
+      rw [← h, hI.fragAddr_eq ht.norm hpa]
       exact addrByte_eq hw
 
 /-- A byte read as an integer byte stays related. -/
@@ -588,11 +605,11 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
       · exact Or.inr ⟨ta', m', .write he hwr haw, hI', (memExt_update (x := Mem.setBytes blk (a - base) [.int v]) he.1 rfl id).trans hle, hc'⟩
     · exact Or.inl (.writeBad fun b blk base h hw => hex ⟨b, blk, base, h, hw⟩)
   | @alloc f₀ f₁ x n ops hfree _ ih =>
-    let m₀ := (m.alloc n 1 [] (.object true) .envHeap).1
-    have hblk₀ : m₀.blocks m.next = some (newBlock m n 1 [] (.object true) .envHeap) := by
+    let m₀ := (m.alloc n 1 .unknown [] (.object true) .envHeap false).1
+    have hblk₀ : m₀.blocks m.next = some (newBlock m n 1 .unknown [] (.object true) .envHeap false) := by
       simp [m₀, alloc_blocks]
     by_cases hok : 0 < n ∧ (∀ i, i < n → ¬ A (x + i)) ∧
-        Mem.ValidAddr m₀ m.next (newBlock m n 1 [] (.object true) .envHeap) x
+        Mem.ValidAddr m₀ m.next (newBlock m n 1 .unknown [] (.object true) .envHeap false) x
     · obtain ⟨hn, hnA, hva⟩ := hok
       obtain ⟨-, hpos, hlt, hdis, -⟩ := id hva
       -- No live block meets the new one.
@@ -620,8 +637,8 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
         hI.allocAt (n := n) (al := 1) (kind := .object true) (owner := .envHeap) hn (Nat.mod_one _) hpos hlt
           hclear fun i hi => (hfree i hi).2
       have hI₁ := hI₀.expose (b := m.next) (a := x) (sh := true) hblk₀ (by simp [extTa]) (fun _ => rfl)
-      have hext₀ := hI.memExt_alloc x n 1 [] (.object true) .envHeap (rl := false)
-      have hc₁ : Covered (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 [] (.object true) .envHeap) x true) O := by
+      have hext₀ := hI.memExt_alloc x n 1 .unknown [] (.object true) .envHeap (rl := false)
+      have hc₁ : Covered (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 .unknown [] (.object true) .envHeap false) x true) O := by
         intro b blk a h hal hadd hta i hi
         by_cases hbb : b = m.next
         · subst hbb; simp [exposeM] at h; subst h; simp at hadd
@@ -631,7 +648,7 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
       rcases ih hI₁ hc₁ with h | ⟨ta', m', haw, hI', hle, hc'⟩
       · exact Or.inl (.alloc hn hnA hblk₀ hva hI₁.keepsBound h)
       · refine Or.inr ⟨ta', m', .alloc hn hnA hblk₀ hva hI₁.keepsBound haw, hI', ?_, hc'⟩
-        exact (hext₀.trans (memExt_update (x := (newBlock m n 1 [] (.object true) .envHeap).flags (some x) true true)
+        exact (hext₀.trans (memExt_update (x := (newBlock m n 1 .unknown [] (.object true) .envHeap false).flags (some x) true true)
           hblk₀ rfl (by simp [newBlock]))).trans hle
     · refine Or.inl (.allocBad ?_)
       by_cases hn : n = 0

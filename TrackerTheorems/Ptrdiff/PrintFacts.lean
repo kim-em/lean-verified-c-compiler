@@ -115,7 +115,7 @@ theorem pureVal_remL (l : List SrcPos) : pureVal (plCtx L u b) M (remL l) = some
 `v = n ≥ 0`: the code of `n`'s last digit. -/
 theorem pureVal_digitL (l : List SrcPos) :
     pureVal (plCtx L u b) M (digitL l) = some (48 + ((n % 10 : Nat) : Int)) := by
-  have hcast : pureVal (plCtx L u b) M (.mk (.conv .cast (remL (l.drop 1)) true false) tI .rvalue l[6]!) =
+  have hcast : pureVal (plCtx L u b) M (.mk (.conv .cast (remL (l.drop 1)) true false []) tI .rvalue l[6]!) =
       some ((n % 10 : Nat) : Int) := by
     rw [pureVal]
     · rw [pureVal_remL hT hc hn]
@@ -124,6 +124,7 @@ theorem pureVal_digitL (l : List SrcPos) :
       rw [Option.map_some, convInt_int hT (by omega) (by omega)]
     · intro _ _ _ h; cases h
     · intro _ _ _ _ h; cases h
+    · intro _ _ _ _ _ h; cases h
   rw [pureVal, hcast]
   simp (config := { decide := true }) [intTy, arithIntOf, Ast.Expr.ty, pureVal, QualType.ty, QualType.quals]
   exact intArith_add_signed ⟨by omega, by omega⟩

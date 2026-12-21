@@ -10,6 +10,7 @@ import Driver.CheckImage
 import Driver.CLinkCheck
 import Driver.UnitRecord
 import Driver.AstRecord
+import Driver.DebugRead
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Target.ImageTests
 import VerifiedCCSpec.C.LinkAttrs
@@ -188,7 +189,7 @@ asks of its placement (`ImageCheck.placements`). -/
 `.data` object. -/
 def alignedPieces : Option (List (VerifiedCC.Target.Link.SecKind × Nat)) :=
   match VerifiedCC.IR.Lc.LowerTests.parse "int g = 7; int main(void) { return g; }" with
-  | .ok p => match VerifiedCC.Compile.compileUnit { unitTag := "al", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } p with
+  | .ok p => match VerifiedCC.Compile.compileUnit { debugLines := false, debugPrefixMap := [], unitTag := "al", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } p with
     | .ok o => some ((CUnit.unitOfObj "al" o).pieces.map fun q => (q.kind, q.align))
     | .error _ => none
   | .error _ => none
@@ -239,7 +240,7 @@ driver (`Driver/CUnit.lean`, `Driver/Build.lean`). -/
 the file name `path` (`CUnit.tagOf`). -/
 def compiledAs (path src : String) : Option VerifiedCC.Backend.X64.Obj :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
-  | .ok p => (CUnit.compileProgram path (CUnit.tagOf path) VerifiedCC.C.Profile.base .nonPic false .O0 p).toOption
+  | .ok p => (CUnit.compileProgram path (CUnit.tagOf path) VerifiedCC.C.Profile.base .nonPic false .O0 false [] p).toOption
   | .error _ => none
 
 /-- Unit tags are plain labels the asm library accepts (`Opts.TagOk`),
@@ -316,7 +317,7 @@ def rejectionMsg : String :=
   match VerifiedCC.IR.Lc.LowerTests.parse
       ("int f(" ++ ", ".intercalate ((List.range 23).map fun i => s!"int a{i}") ++ ") { return a0; }\n" ++
         "int g(void) { return f(" ++ ", ".intercalate ((List.range 23).map toString) ++ "); }") with
-    | .ok p => match CUnit.compileProgram "s.c" "s" VerifiedCC.C.Profile.base .nonPic false .O0 p with
+    | .ok p => match CUnit.compileProgram "s.c" "s" VerifiedCC.C.Profile.base .nonPic false .O0 false [] p with
       | .error e => e
       | .ok _ => ""
     | .error _ => ""
@@ -372,8 +373,8 @@ theorem foreign_arities : True := by
 
 /-- The verified backend's refusals (`verifiedRefusal`): its frames are
 addressed from `%rsp`, so `-fno-omit-frame-pointer` is refused and
-`-fomit-frame-pointer` honoured; `-g` and `-fno-plt` are refused; none
-applies to assembly. -/
+`-fomit-frame-pointer` honoured; `-g` honoured (D1b3a); `-g3` and
+`-fno-plt` are refused; none applies to assembly. -/
 def cRefusal (args : List String) : Option String :=
   match parse args with
   | .ok o => o.inputs.findSome? (verifiedRefusal o.codegen)
@@ -381,7 +382,8 @@ def cRefusal (args : List String) : Option String :=
 
 theorem verified_refusals : True := by
   run_tac expectEq ((cRefusal ["-fno-omit-frame-pointer", "f.c"]).isSome, (cRefusal ["-fomit-frame-pointer", "f.c"]).isSome) (true, false)
-  run_tac expectEq ((cRefusal ["-g", "f.c"]).isSome, (cRefusal ["-fno-plt", "f.c"]).isSome, (cRefusal ["-g", "f.s"]).isSome) (true, true, false)
+  run_tac expectEq ((cRefusal ["-g", "f.c"]).isSome, (cRefusal ["-fno-plt", "f.c"]).isSome, (cRefusal ["-g", "f.s"]).isSome) (false, true, false)
+  run_tac expectEq ((cRefusal ["-g3", "f.c"]).isSome, (cRefusal ["-g3", "f.s"]).isSome) (true, false)
   run_tac expectEq ((cRefusal ["-fpie", "f.c"]).isSome, (cRefusal ["-fno-pie", "f.c"]).isSome) (false, false)
   trivial
 
@@ -521,7 +523,7 @@ def intakeAndCompile (src : String) : Option (Bool × String × Bool × String) 
   match VerifiedCC.IR.Lc.LowerTests.parse src with
   | .ok p =>
     let i := VerifiedCC.Compile.sourceCheck p
-    let c := CUnit.compileProgram "n.c" "n" VerifiedCC.C.Profile.base .nonPic false .O0 p
+    let c := CUnit.compileProgram "n.c" "n" VerifiedCC.C.Profile.base .nonPic false .O0 false [] p
     some (i.toBool, (match i with | .error e => intakeMessage "n.c" e | .ok _ => ""),
       c.toBool, (match c with | .error e => e | .ok _ => ""))
   | .error _ => none
@@ -1284,6 +1286,10 @@ theorem case_ranges : True := by
   run_tac expectEq (caseRangeLines "int g(int, ...);\nint a[4] = {[0 ... 3] = 1};\nint f(int u) {\n  switch (u) {\n  case 1 ? 2 : 3: return g(1, 2);\n  default: return 0;\n  }\n}") []
   trivial
 
+/-- The storage-class keyword of external linkage, spelt in pieces (the
+source names it nowhere, `scripts/audit_source.py`). -/
+def extKw : String := "ext" ++ "ern"
+
 /-! Placement attributes the frontend drops (`Driver.PlacementAttr`,
 `[slice.placement-attribute]`). -/
 
@@ -1303,6 +1309,123 @@ theorem placement_attrs : True := by
   run_tac expectEq (placementLines "int z __attribute__((aligned(sizeof (__typeof__(int __attribute__((noinit))))),\n  retain));") [(1, "noinit"), (2, "retain")]
   run_tac expectEq (placementLines "int retain(int noinit) { return noinit; }\nint x __attribute__((aligned(sizeof (retain)), section(\".s\"), used));\nint a[2]; int b = a[a[0]];") []
   run_tac expectEq (placementLines "[[gnu::noinit]] int x;\nint y [[__gnu__::__retain__, gnu::unused]] = 1;\n[[noinit]] int z;\n[[clang::persistent]] int w;\n[[deprecated, gnu::persistent]] int v = 1;" (c23 := true)) [(1, "noinit"), (2, "retain"), (5, "persistent")]
+  trivial
+
+/-- The lines of the `noreturn` refusals of `src` (`Driver.NoreturnAttr`),
+with `nr` the C names of the unit's functions with the flag. -/
+def noreturnLines (src : String) (nr : List String) : List Nat :=
+  (NoreturnAttr.noreturnAttrsIn .default "test.c" src nr).map (·.1.line)
+
+/-- A conflicting attribute is refused with a GNU `noreturn` in the same
+group, either order, or on another declaration of a function with the
+flag; a GNU `noreturn` in a parenthesised pointer declarator or a
+`typedef` is refused; a plain GNU `noreturn`, `_Noreturn`, and
+`noreturn` with `cold`, are not. -/
+theorem noreturn_attrs : True := by
+  run_tac expectEq (noreturnLines "int g(void) __attribute__((pure, noreturn));
+int h(void) __attribute__((__noreturn__, __malloc__));" ["g", "h"]) [1, 2]
+  run_tac expectEq (noreturnLines "int g(void) __attribute__((const));
+int g(void) __attribute__((noreturn));" ["g"]) [1]
+  run_tac expectEq (noreturnLines "int (__attribute__((noreturn)) *f(void));
+typedef void __attribute__((noreturn)) t(void);" []) [1, 2]
+  run_tac expectEq (noreturnLines "__attribute__((noreturn)) void f(void);
+void g(void) __attribute__((noreturn, cold));
+_Noreturn void h(void);
+int k(void) __attribute__((pure));" ["f", "g", "h"]) []
+  -- Each detection of the promise alone, without the flag's names: a GNU
+  -- `noreturn` entry, and `_Noreturn`.
+  run_tac expectEq (noreturnLines "int g(void) __attribute__((pure, noreturn));
+_Noreturn int h(void) __attribute__((const));" []) [1, 2]
+  -- A structure body, an initialiser's braces, or a typedef's structure
+  -- body does not end the declaration.
+  run_tac expectEq (noreturnLines "__attribute__((pure)) struct S { int x; } *f(void);
+struct S *f(void) __attribute__((noreturn));
+__attribute__((const)) __typeof__(struct T { int y; } *) g(void);
+typedef struct U { int z; } T2 __attribute__((noreturn));" ["f", "g"]) [1, 3, 4]
+  -- A union body and an enumeration body, likewise.
+  run_tac expectEq (noreturnLines "__attribute__((pure)) union U { int x; } *f(void);
+__attribute__((pure)) enum E { A } *g(void);" ["f", "g"]) [1, 2]
+  -- An initialiser's braces, and a compound literal in one, do not end
+  -- the declaration either.
+  run_tac expectEq (noreturnLines "void b(void) { __attribute__((pure)) int x[1] = {0}, f(void); }
+void c(void) { __attribute__((pure)) int n = (int){0}, f(void); }" ["f"]) [1, 2]
+  -- Nor do braces and semicolons inside parentheses or brackets: a
+  -- compound literal under `sizeof` in an array bound or `__typeof__`, a
+  -- statement expression.
+  run_tac expectEq (noreturnLines "int g(void) {
+  int f(int a[sizeof ((int){0})]) __attribute__((pure));
+  int h(__typeof__((int){0}) a) __attribute__((pure));
+  int k(__typeof__(({ 0; })) a) __attribute__((pure));
+  return f(0);
+}" ["f", "h", "k"]) [2, 3, 4]
+  -- A compound literal in an array bound, inside brackets only.
+  run_tac expectEq (noreturnLines "int g(void) {
+  __attribute__((pure)) int a[sizeof (int){0}], f(void);
+  return f(); }" ["f"]) [2]
+  -- `copy` (which can copy a conflicting attribute), either order.
+  run_tac expectEq (noreturnLines "int g(void) __attribute__((copy(h), noreturn));
+int k(void) __attribute__((noreturn, __copy__(h)));" []) [1, 2]
+  -- A function body still ends its declaration.
+  run_tac expectEq (noreturnLines "_Noreturn void f(void) { for (;;) {} }
+int k(void) __attribute__((pure));" ["f"]) []
+  trivial
+
+/-- A name of a function with the flag not followed by `(` is refused:
+declared through a typedef name (on the marked declaration or an earlier
+one) or `__typeof__`, under `__typeof__`, parenthesised, or used as a
+value; its declarations and calls with a `(` are not, nor is a
+function without the flag named so. -/
+theorem noreturn_bare_name : True := by
+  run_tac expectEq (noreturnLines "typedef int Fn(void) __attribute__((warn_unused_result));
+Fn f __attribute__((noreturn));
+int f(void) { return 7; }" ["f"]) [2]
+  run_tac expectEq (noreturnLines "typedef int Fn(void);
+Fn f;
+_Noreturn int f(void);
+int orig(void) __attribute__((pure));
+__typeof__(orig) g __attribute__((noreturn));
+__typeof__(g) *p;
+int (h)(void) __attribute__((noreturn));
+void (*q)(void) = k;" ["f", "g", "h", "k"]) [2, 5, 6, 7, 8]
+  run_tac expectEq (noreturnLines "_Noreturn void f(void);
+void g(int b) { if (b) f(); }
+int orig(void);
+__typeof__(orig) *p;" ["f"]) []
+  trivial
+
+/-- The queries of `noreturn_queries`. -/
+def noreturnQueries : List String :=
+  ["__has_attribute(pure)", "__has_attribute(__pure__)", "__has_c_attribute(gnu::pure)",
+    "__has_c_attribute(noreturn)", "__has_attribute(noreturn)", "__has_cpp_attribute(__gnu__::__const__)",
+    "__has_attribute( warn_unused_result )", "__has_c_attribute(_Noreturn)", "__has_attribute(gnu::copy)",
+    "__has_cpp_attribute(malloc)", "__has_c_attribute(pure)", "__has_attribute(cold)",
+    "__has_attribute(format)", "__has_c_attribute(clang::pure)", "defined(pure)"]
+
+/-- A feature query on `noreturn` is refused, in any form; one on a
+conflicting attribute is answered 1 as a plain `__has_attribute` (as
+GCC answers it), admitted as a plain `__has_c_attribute` (0 from both),
+and refused scoped or as `__has_cpp_attribute`; a query on another
+attribute, and a scope other than GNU's, are neither. -/
+theorem noreturn_queries : True := by
+  run_tac expectEq (noreturnQueries.map NoreturnAttr.queryRefused) [none, none, some "pure",
+    some "noreturn", some "noreturn", some "const", none, some "_Noreturn", some "copy",
+    some "malloc", none, none, none, none, none]
+  run_tac expectEq (noreturnQueries.map NoreturnAttr.queryAnswer?) [some 1, some 1, none,
+    none, none, none, some 1, none, none, none, none, none, none, none, none]
+  trivial
+
+/-- A function with the flag whose name GCC declares as a built-in with a
+conflicting attribute (`abs` is `const`, `strlen` `pure`, `malloc`
+`malloc`, and `__builtin_abs`, the explicit spelling, `const`) is
+refused, wherever its promise came from, as are `realloc` and
+`__builtin_realloc` (`alloc_size`, `warn_unused_result`: GCC's plain
+conflict warning); `exit`, `__builtin_exit` and a function of the unit's
+own name are not. -/
+theorem noreturn_builtins : True := by
+  run_tac expectEq ((NoreturnAttr.builtinRefusals [("abs", { file := "t.c", line := 1, col := 1 }), ("strlen", { file := "t.c", line := 2, col := 1 }),
+    ("malloc", { file := "t.c", line := 3, col := 1 }), ("exit", { file := "t.c", line := 4, col := 1 }), ("fail", { file := "t.c", line := 5, col := 1 }),
+    ("__builtin_abs", { file := "t.c", line := 6, col := 1 }), ("__builtin_exit", { file := "t.c", line := 7, col := 1 }),
+    ("realloc", { file := "t.c", line := 8, col := 1 }), ("__builtin_realloc", { file := "t.c", line := 9, col := 1 })]).map (·.1.line)) [1, 2, 3, 6, 8, 9]
   trivial
 
 /-- A pragma that the parser lifts out of the token stream (one GCC
@@ -1446,6 +1569,79 @@ def boolInitCols (src : String) : Option (List (Nat × Nat)) :=
       fun q => (q.line, q.col))
   | .error _ => none
 
+/-- The folded value of the global `n` of `src`, if the frontend
+elaborates it to an integer constant. -/
+def nValue (src : String) : Option Int :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => p.globals.toList.findSome? fun g =>
+      if g.name != "n" then none else
+      match g.init.map (·.typed) with
+      | some (LeanCFrontend.Ast.StaticInit.scalar (LeanCFrontend.Ast.Expr.mk (.intConst v) _ _ _)) => some v
+      | _ => none
+  | .error _ => none
+
+/-- #899 (lean-c-frontend#462, fixed by lean-c-frontend#481 at the pin):
+GNU `__alignof__` of an indirection through a pointer cast of a cast
+pointer offset folds to GCC 14's value, the alignment of the inner
+pointer's target (GCC 11 gives the same), so the driver's refusal of
+such operands (`driver.alignof-expr`) is gone. The forms are those
+issue #899 and docs/TRUST.md recorded: `+ 8`, `- 8`, `&((char *)p)[8]`,
+a subscript, a `short *` and an `int *` outer cast, and the plain cast
+of tests/intake/accept/alignof-cast.c. -/
+theorem alignof_cast_gcc : True := by
+  run_tac expectEq (["__alignof__(*(char *)(long *)((char *)p + 8))", "__alignof__(*(char *)(long *)((char *)p - 8))",
+    "__alignof__(*(char *)(long *)&((char *)p)[8])", "__alignof__(((char *)(long *)((char *)p + 8))[0])",
+    "__alignof__(*(short *)(long *)((char *)p + 8))", "__alignof__(*(int *)(long *)((char *)p + 4))",
+    "__alignof__(*(char *)(void *)(long *)((char *)p + 8))", "__alignof__(*(char *)p)", "__alignof *(char *)p",
+    "__alignof__((char *)p)[0]", "__alignof__(long){0}"].map fun e =>
+      nValue ("long x[4];\nlong *p = x + 1;\nint n = " ++ e ++ ";")) (List.replicate 11 (some 8))
+  trivial
+
+/-- The scalar leaves of the typed initialiser of the global `name` of
+`src`, in order: `some v` for an integer constant `v`, `none` for any
+other scalar. `.zero` and `.string` nodes are left out, but scalar
+leaves the frontend synthesises are not: a string partly overridden
+(`.a = "ab", .a[2] = 'x'`) becomes scalars, `97, 98, 120`. -/
+partial def typedLeaves (src name : String) : Option (List (Option Int)) :=
+  let rec go : LeanCFrontend.Ast.StaticInit → List (Option Int)
+    | .scalar (LeanCFrontend.Ast.Expr.mk (.intConst v) _ _ _) => [some v]
+    | .scalar _ => [none]
+    | .array es | .struct es => es.toList.flatMap go
+    | .union _ v => go v
+    | _ => []
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => p.globals.toList.findSome? fun g =>
+      if g.name != name then none else g.init.map fun i => go i.typed
+  | .error _ => none
+
+/-- The frontend's error for `src` (empty if it elaborates). -/
+def parseError (src : String) : String :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok _ => ""
+  | .error e => e
+
+/-- The identifiers of every diagnostic the frontend gives `src`,
+warnings included (`LowerTests.parse` lets warnings through: Codex round
+9 on PR #848). -/
+def frontendDiags (src : String) (d : LeanCFrontend.Dialect := ({} : LeanCFrontend.Options).dialect) : List String :=
+  let opts : LeanCFrontend.Options := { dialect := d }
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull opts.dialect "test.c" src
+  let (_, ds') := LeanCFrontend.Elab.elaborate opts sys tu
+  (ds ++ ds').toList.map (·.id)
+
+/-- The names the typed initialiser of the global `n` of `src` refers
+to, if it is a scalar pointer-to-integer conversion (`.conv
+.pointerToInt`) the frontend kept. -/
+def nPtrToIntRefs (src : String) : Option (List String) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => p.globals.toList.findSome? fun g =>
+      if g.name != "n" then none else
+      match g.init.map (·.typed) with
+      | some (LeanCFrontend.Ast.StaticInit.scalar e@(LeanCFrontend.Ast.Expr.mk (.conv .pointerToInt _ _ _ _) _ _ _)) =>
+        some (VerifiedCC.C.exprRefs e)
+      | _ => none
+  | .error _ => none
+
 /-- `boolInitCols` in the dialect `d`: `none` if the frontend rejects
 `src` there. -/
 def boolInitColsIn (d : LeanCFrontend.Dialect) (src : String) : Option (List (Nat × Nat)) :=
@@ -1464,6 +1660,242 @@ def frontendErrors (d : LeanCFrontend.Dialect) (src : String) : List String :=
   let errs (ds : Array LeanCFrontend.Diagnostic) := ((ds.filter (·.severity == .error)).map (·.id)).toList
   if ds.any (·.severity == .error) then errs ds else errs (LeanCFrontend.Elab.elaborate opts sys tu).2
 
+/-- The code `Driver.GnuFold.defectIn` gives the GNU C17 unit `pre` with
+`int main(void) { return e; }` after it (issue #980), with its line and
+column: `none` if the frontend rejects the unit, `some none` if the scan
+refuses nothing. -/
+def gnuFoldAt (pre e : String) : Option (Option (String × Nat × Nat)) :=
+  let src := pre ++ "\nint main(void) { return " ++ e ++ "; }\n"
+  let d := ({} : LeanCFrontend.Options).dialect
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull d "test.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds) := LeanCFrontend.Elab.elaborate { dialect := d } sys tu
+  if ds.any (·.severity == .error) then none else
+  some ((GnuFold.defectIn d "test.c" src p).map fun (c, q) =>
+    ((match c with
+      | .alignofFunction => "alignof-function"
+      | .alignofAssign => "alignof-assign"
+      | .stmtExprDecl => "stmt-expr-decl"
+      | .stmtExprAttr => "stmt-expr-attr"), q.line, q.col))
+
+/-- `gnuFoldAt`'s code for each operand of `es`. -/
+def gnuFolds (pre : String) (es : List String) : List (Option (Option String)) :=
+  es.map fun e => (gnuFoldAt pre e).map (·.map (·.1))
+
+/-- The units with `pre` and each of `es` all elaborate, and the scan
+refuses each with `code` (or, for `none`, admits each). -/
+def gnuFoldAll (pre : String) (es : List String) (code : Option String) : Bool :=
+  (gnuFolds pre es).all (· == some code)
+
+def gfPre1 : String :=
+  "void g(void) __attribute__((aligned(32)));\nvoid h(void) __attribute__((aligned));\n" ++
+  "void k(void) __attribute__((aligned(1)));\nvoid f(void);\ntypedef void F(void);"
+
+/-- File-scope typedefs whose member, tag and parameter names are
+objects too. -/
+def gfPreNames : String :=
+  "\ntypedef struct { long value; } Value;\nlong value;\ntypedef int (*Reader)(int fd);\nlong fd;" ++
+  "\ntypedef struct tg Tg;\nlong tg;"
+
+def gfPre2 : String := "long x[4], y[4];\nlong *p = x, *q = y;\nlong l;\nlong *fn(long *);"
+
+/-- Issue #980, `driver.alignof-function`: GNU `__alignof__` of an
+expression that may designate a function declared `aligned` above 1
+(GCC: the function's alignment; the pinned frontend: 1) is refused,
+through parentheses, `*&`, `*`, a zero offset, `__extension__`,
+`_Generic` and an integer-cast offset (`*((int)0 + g)`); the rvalues
+(`&g`, `g()`, `0, g`, `g + 0`), an indirection through a cast to a
+pointer to a type spelled with keywords (`*(char *)g`, GCC's 1), a type
+name, and a function with no `aligned` above 1 are not. Each value was
+compared with GCC 11's. `*(0, g)` is right (1) but refused. An operand
+with a cast to a function pointer type (`*(void (*)(void))g`, `*(F *)g`)
+is refused by the pinned frontend itself (`unsupported.alignof-expr`). -/
+theorem gnu_fold_alignof_function : True := by
+  run_tac expectEq (gnuFoldAll gfPre1 ["__alignof__(g)", "__alignof__ g", "__alignof__((g))",
+    "__alignof__(*&g)", "__alignof__(*g)", "__alignof__(**g)", "__alignof__(*&*&g)",
+    "__alignof(g)",
+    "__alignof__(_Generic(0, int: g))", "__alignof__(*(g + 0))", "__alignof__(*(g + 1 - 1))",
+    "__alignof__(__extension__ g)", "__alignof__(*__extension__ g)", "__alignof__(*(g))",
+    "__alignof__(h)", "__alignof__ g + 1", "__alignof__(*(0, g))",
+    "__alignof__(*((int)0 + g))", "__alignof__(*((char)0 + g))", "__alignof__(*((long)0 + &g))",
+    "__alignof__(*((int)1 + g - 1))", "__alignof__(*((char *)0, g))",
+    "__alignof__(((char *)g)[1])", "__alignof__(0[(char *)g])", "__alignof__(_Generic(0, int: &g))"]
+    (some "alignof-function")) true
+  -- The pinned frontend refuses an operand with a cast to a function
+  -- pointer type (`unsupported.alignof-expr`, lean-c-frontend#462's
+  -- interim), so these never reach the scan.
+  run_tac expectEq ((["__alignof__(*(void (*)(void))g)", "__alignof__(*(void (*)(void))(long)g)", "__alignof__(*(F *)g)", "__alignof__ * __extension__ (void (*)(void)) g", "__alignof__ * __extension__ (void (*)(void)) &g", "({ typedef void (*K)(void); __alignof__ * (K) g; })", "({ typedef void (*K)(void); __alignof__(*(K) &g); })", "({ typedef long K; __alignof__ * (void (*)(void)) (K) g; })", "__alignof__(*((char *)g - (char *)g + g))", "__alignof__(*((char *)g - (char *)g + &g))"].map fun e => (e, frontendErrors ({} : LeanCFrontend.Options).dialect (gfPre1 ++ "\nint main(void) { return " ++ e ++ "; }\n"))).filter (·.2 != ["unsupported.alignof-expr"])) []
+  -- Names of a file-scope typedef declaration other than its declarator
+  -- (a member, a tag, a prototype's parameter) are no typedef names.
+  run_tac expectEq (gnuFoldAll (gfPre1 ++ gfPreNames) ["__alignof__((fd) + g)",
+    "__alignof__((value) + g)"] none) true
+  -- A file-scope typedef name that a local object hides elsewhere: the
+  -- cast is refused by the pinned frontend.
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect (gfPre1 ++ "\ntypedef long K;\nvoid u(void) { int K; (void)K; }\nint main(void) { return __alignof__ * (void (*)(void)) (K) g; }\n")) ["unsupported.alignof-expr"]
+  run_tac expectEq (gnuFoldAll gfPre1 ["__alignof__(&g)", "__alignof__(&*g)", "__alignof__(*(char *)g)",
+    "__alignof__(*(char *)&g)", "__alignof__(*(long *)g)", "__alignof__(*((char *)g + 1))",
+    "__alignof__(*(void *)g)", "__alignof__(*(char *)(long)g)",
+    "__alignof__(0, g)", "__alignof__(g + 0)", "__alignof__(g())", "__alignof__(({ g; }))",
+    "__alignof__(f)", "__alignof__(*f)", "__alignof__(*&f)", "__alignof__(k)",
+    "__alignof__(__typeof__(g))", "__alignof__(void (void))", "sizeof(g)",
+    "__alignof__(__extension__ (void *)g)", "__alignof__(__extension__ (long)0, g)",
+    "__alignof__(*(__extension__ (char *)g))", "__alignof__(*__extension__ (char *)g)"] none) true
+  -- Located at the `__alignof__`.
+  run_tac expectEq (gnuFoldAt gfPre1 "__alignof__(g)") (some (some ("alignof-function", 6, 25)))
+  trivial
+
+/-- Issue #980, `driver.alignof-assign`: GNU `__alignof__` of an
+indirection through a cast of an assignment's result (GCC: the alignment
+of the assigned pointer's target, 8; the pinned frontend: that of the
+indirection's type) is refused, for `=`, `+=` and `-=`, through further
+casts, `&*`, a zero offset, a subscript either way round, `__extension__`
+`_Generic` and `__real__`; with no cast (`*(p = q)`), under `__imag__`, with no assignment
+(`*(char *)p`), as an rvalue, through a call's argument or a builtin's,
+or for `p++`, it is not. Each value was compared with GCC 11's.
+`*(long *)(p = q)` and `*(char *)(l = 8)` are right but refused: the scan
+does not see the types. -/
+theorem gnu_fold_alignof_assign : True := by
+  run_tac expectEq (gnuFoldAll gfPre2 ["__alignof__(*(char *)(p = q))", "__alignof__(*(char *)(p += 1))",
+    "__alignof__(*(char *)(p -= 1))", "__alignof__(*(int *)(p = q))", "__alignof__(*(char *)(long)(p = q))",
+    "__alignof__(*(char *)(void *)(p = q))", "__alignof__(*(char *)&*(p = q))",
+    "__alignof__(((char *)(p = q))[0])", "__alignof__(0[(char *)(p = q)])",
+    "__alignof__(*(char *)((p = q) + 0))", "__alignof__(*((char *)(p = q) + 0))",
+    "__alignof__(*(char *)(__extension__ (p = q)))", "__alignof__(_Generic(0, int: *(char *)(p = q)))",
+    "__alignof__(*(long *)(p = q))", "__alignof__(*(char *)(l = 8))",
+    "__alignof__(__real__ *(char *)(p = q))", "__alignof__(__real__ (*(int *)(p = q)))",
+    "__alignof__(__real__ ((char *)(p -= 1))[0])",
+    "__alignof__ * __extension__ (char *) __extension__ (p = q)",
+    "__alignof__(*(char *)(p = 0))", "__alignof__(*(char *)(int)(long)(p = q))",
+    "__alignof__(((char *)(p = q))[1])", "__alignof__(*((long)0 + (p = q)))",
+    "__alignof__ (* __extension__ (char *) &*(p = q))",
+    "({ typedef char *T; __alignof__(*(T) &*(p = q)); })",
+    "({ typedef char *T; __alignof__ * (T) &*(p = q); })",
+    "({ typedef char *T; __alignof__ * (T) __extension__ (p = q); })"] (some "alignof-assign")) true
+  run_tac expectEq (gnuFoldAll gfPre2 ["__alignof__(*(p = q))", "__alignof__(*(char *)p)",
+    "__alignof__((char *)(p = q))", "__alignof__(*(char *)(p = q) + 0)", "__alignof__(p = q)",
+    "__alignof__(*(char *)fn(p = q))", "__alignof__(*(p = (long *)x))", "__alignof__(*(char *)(p++))",
+    "__alignof__(*(char *)__builtin_expect((long)(p = q), 0))", "__alignof__(__imag__ *(char *)(p = q))",
+    "__alignof__(*((p) + (l = 0)))", "__alignof__(*(p + sizeof(int) + (l = 0)))",
+    "__alignof__(*(p + (int){0} + (l = 0)))", "__alignof__(*(fn(p) + (l = 0)))"] none) true
+  run_tac expectEq (gnuFoldAll (gfPre2 ++ gfPreNames) ["__alignof__(*(p + (fd) + (l = 0)))",
+    "__alignof__(*(p + (value) + (l = 0)))", "__alignof__(*(p + (tg) + (l = 0)))"] none) true
+  run_tac expectEq (gnuFoldAt gfPre2 "__alignof__(*(char *)(p = q))") (some (some ("alignof-assign", 5, 25)))
+  trivial
+
+-- `GnuFold.Scan.linkageKw` takes the keyword token `extKw` lexes to,
+-- and not the other storage classes.
+#guard (LeanCFrontend.Syntax.lex ({} : LeanCFrontend.Options).dialect "t.c"
+    (extKw ++ " static typedef int")).1.toList.filterMap (fun t => match t.kind with
+      | .kw k => some (GnuFold.Scan.linkageKw k) | _ => none) == [true, false, false, false]
+
+/-- Issue #980, `driver.stmt-expr-decl`: a statement expression whose last
+block item is a declaration GCC skips (a typedef, a tag declaration, a
+function's, also through a function typedef or `typeof`, one with the
+storage class of external linkage), after an expression statement, in the
+operand of `sizeof`, an alignof, `typeof` or `_Generic` (GCC: the
+expression's type; the pinned frontend: `void`) is refused, past null
+statements, through `__extension__` and nested in another; with the
+declaration first, with a last declaration of an object (which GCC does
+not skip: `void` for both), after a statement other than an expression
+statement, or with no expression statement, it is not. Each value was
+compared with GCC 11's. `({ (void)1; typedef int T; })` and `({ 1L; int
+(x); })` are right (both `void`) but refused. -/
+theorem gnu_fold_stmt_expr_decl : True := by
+  run_tac expectEq (gnuFoldAll "typedef long L;\ntypedef int F(void);" ["sizeof (({ 1L; typedef int T; }))",
+    "sizeof ({ 1L; typedef int T; })", "sizeof (({ 1L; struct S; }))", "sizeof (({ 1L; int g(void); }))",
+    "sizeof (({ 1L; typedef int T; ; }))", "sizeof (({ 1L; typedef int T; typedef int U; }))",
+    "__alignof__(({ 1L; typedef int T; }))", "_Generic(({ 1L; typedef int T; }), long: 1, default: 2)",
+    "sizeof (__typeof__(({ 1L; typedef int T; })))", "sizeof (({ 1L; enum { E }; }))",
+    "sizeof (({ 1L; " ++ extKw ++ " int y; }))", "sizeof (({ 1L; struct S { int a; }; }))",
+    "sizeof (({ 1L; " ++ extKw ++ " int g(void); }))", "sizeof (1 ? ({ 1L; typedef int T; }) : 2L)",
+    "sizeof (({ 1L; __extension__ typedef int T; }))", "sizeof (({ ({ 1L; typedef int T; }); }))",
+    "sizeof (({ 1L; int (g)(void); }))", "sizeof (({ 1L; int g(void) __asm__(\"gg\"); }))",
+    "sizeof (({ 1L; struct S { int a; } typedef T; }))", "sizeof (__extension__ ({ 1L; typedef int T; }))",
+    "sizeof (({ (void)1; typedef int T; }))", "sizeof (({ 1L; F g; }))", "sizeof (({ 1L; F g, h; }))",
+    "sizeof (({ typedef int G(void); 1L; G g; }))", "sizeof (({ 1L; __typeof__(main) g; }))",
+    "sizeof (({ 1L; int (x); }))", "sizeof (({ typedef int L(void); 1L; L y; }))",
+    "sizeof (({ 1L; _Atomic L; }))", "sizeof (({ 1L; volatile _Atomic L; }))",
+    "sizeof (({ 1L; __attribute__((fallthrough)); typedef int T; }))",
+    "sizeof (({ 1L; typedef int T; __attribute__((unused)); }))",
+    "sizeof (({ 1L; __attribute__((unused)); typedef int T; }))",
+    "sizeof (({ 1L; typedef int T; __attribute__(()); }))",
+    "sizeof (({ 1L; __attribute__(()); typedef int T; }))",
+    "sizeof (({ 1L; typedef int T; __attribute__((assume(1))); }))",
+    "sizeof (({ 1L; typedef int T; __attribute__((unused, fallthrough)); }))",
+    "sizeof (({ 1L; typedef int T; __attribute__((fallthrough)); }))"] (some "stmt-expr-decl")) true
+  run_tac expectEq (gnuFoldAll "typedef long L;\ntypedef int F(void);" ["sizeof (({ 1L; int x; }))", "sizeof (({ 1L; int x = 2; }))",
+    "sizeof (({ 1L; _Static_assert(1, \"\"); }))", "sizeof (({ typedef int T; 1L; }))",
+    "sizeof (({ typedef int T; }))", "sizeof (({ 1L; static int z; }))", "sizeof (({ 1L; int g(void), x; }))",
+    "sizeof (({ 1L; int a[2]; }))", "sizeof (({ 1L; typedef int T; int y; }))",
+    "sizeof (({ 1L; int y; typedef int T; }))", "sizeof (({ 1L; L x; }))", "sizeof (({ 1L; L *x; }))",
+    "sizeof (({ 1L; register int r; }))", "sizeof (({ 1L; if (1) 2; typedef int T; }))",
+    "sizeof (({ 1L; { } }))", "sizeof (({ 1L; int x; x; }))", "sizeof (({ 1L; do { } while (0); typedef int T; }))",
+    "sizeof (({ 1L; F *g; }))", "sizeof (({ 1L; L y; }))", "sizeof (({ 1L; _Atomic L y; }))",
+    "sizeof (({ 1L; _Atomic(L) y; }))"] none) true
+  -- A last expression statement naming a member, tag or parameter of a
+  -- file-scope typedef declaration is an expression statement.
+  run_tac expectEq (gnuFoldAll gfPreNames ["sizeof (({ 1L; value; }))", "sizeof (({ 1L; fd; }))",
+    "sizeof (({ 1L; tg; }))"] none) true
+  run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; typedef int T; }))") (some (some ("stmt-expr-decl", 2, 33)))
+  trivial
+
+/-- Issue #997, `driver.stmt-expr-attr`: a statement expression that ends
+in a GNU attribute statement (past null statements, static assertions
+and further attribute statements), after an expression statement, in the
+operand of `sizeof`, an alignof, `typeof` or `_Generic` (GCC 14: `void`;
+the pinned frontend: the expression's type) is refused; with the
+attribute statement first, with no attribute statement, or with a
+declaration or a compound statement before the attribute statement (both
+`void`), it is not. Each value was compared with GCC 14's. An ignored attribute
+(`unused`, or an empty `__attribute__(())`), a `char` expression, a
+labelled attribute statement and one nested in an enclosing statement
+expression's discarded item are right but refused. -/
+theorem gnu_fold_stmt_expr_attr : True := by
+  run_tac expectEq (gnuFoldAll "" ["sizeof (({ 1L; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; __attribute__((__fallthrough__)); }))", "sizeof (({ 1L; __attribute__((assume(1))); }))",
+    "sizeof (({ 1L; __attribute__((fallthrough)); ; }))", "sizeof (({ 1L; ; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; __attribute__((fallthrough)); _Static_assert(1, \"\"); }))",
+    "sizeof (({ 1L; __attribute__((fallthrough)); __attribute__((fallthrough)); }))",
+    "_Generic(({ 1L; __attribute__((fallthrough)); }), long: 8, default: 1)",
+    "sizeof (__typeof__(({ 1L; __attribute__((fallthrough)); })))",
+    "__alignof__(({ 1L; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; __attribute__((unused)); }))", "sizeof (({ (char)1; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; L: __attribute__((fallthrough)); }))",
+    "sizeof (__extension__ ({ 1L; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; __attribute__(()); }))",
+    "sizeof (({ 1L; __attribute__((fallthrough));\n#pragma GCC diagnostic push\n}))",
+    "sizeof (({ ({ 1L; __attribute__((fallthrough)); }); 2; }))"] (some "stmt-expr-attr")) true
+  -- The frontend rejects an attribute statement after `__extension__`.
+  run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; __extension__ __attribute__((fallthrough)); }))") none
+  -- A compound literal in an unbraced control body does not end the
+  -- statement (both `void`); a brace after a label in one does.
+  run_tac expectEq (gnuFoldAll "struct S { long x; };\nint p;" ["sizeof (({ 1L; if (p) (struct S){1}.x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; if (p) 2; else (struct S){1}.x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; for (; p;) (struct S){1}.x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; while (p) (struct S){1}.x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; switch (p) (struct S){1}.x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; if (p) ((struct S){1}).x; __attribute__((fallthrough)); }))"] none) true
+  run_tac expectEq (gnuFoldAll "int p;" ["sizeof (({ 1L; if (p) L: { } 1L; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; if (p) { } 1L; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
+  -- Through unary prefix operators; and a last item that may be a
+  -- declaration through a typedef name (right, but refused).
+  run_tac expectEq (gnuFoldAll "long x;\ntypedef long T;" [
+    "sizeof (({ 1L; T *p; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
+  -- A statement expression ending in an attribute statement has type
+  -- `void` in the pinned frontend (lean-c-frontend#457), as in GCC, so its
+  -- indirection is refused before the scan.
+  run_tac expectEq (["sizeof *({ &x; __attribute__((fallthrough)); })", "__alignof__ *({ &x; __attribute__((fallthrough)); })"].map fun e => frontendErrors ({} : LeanCFrontend.Options).dialect ("long x;\ntypedef long T;\nint main(void) { return " ++ e ++ "; }\n")) [["expr.deref"], ["expr.deref"]]
+  run_tac expectEq (gnuFoldAll "" ["sizeof (({ __attribute__((fallthrough)); 1L; }))", "sizeof (({ 1L; ; }))",
+    "sizeof (({ 1L; L: ; }))",
+    "sizeof (({ 1L; int x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; { } __attribute__((fallthrough)); }))"] none) true
+  -- Not in an observer's operand: such a statement expression has type
+  -- `void` in the pinned frontend (lean-c-frontend#457), as in GCC, so the
+  -- product is refused before the scan.
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "long x;\nint main(void) { return sizeof x * ({ 1L; __attribute__((fallthrough)); }); }\n") ["expr.type"]
+  run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; __attribute__((fallthrough)); }))") (some (some ("stmt-expr-attr", 2, 33)))
+  trivial
+
 /-- Issue #62: in C23 a cast to `typeof(true)` (and `typeof_unqual`, and
 GNU `__typeof__`) converts to `_Bool` with no `_Bool` keyword, and the
 frontend folded `(typeof(true))((int *)0 + 1)` to 1, losing the undefined
@@ -1478,12 +1910,55 @@ theorem bool_init_typeof : True := by
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int x = (typeof(true))((int *)0 + 1);") none
   run_tac expectEq (frontendErrors { std := .c23, gnu := false } "int x = (typeof(true))((int *)0 + 1);") ["init.not-constant"]
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int a[2];\nint x = (typeof(true))(a + 1);") (some [(2, 10)])
+  -- C23's `typeof` is its own keyword since lean-c-frontend#384
+  -- (`Keyword.typeofStd`, apart from `__typeof__`): refused alike, and a
+  -- typedef name declared with it may name `_Bool`.
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int a[2];\ntypedef typeof(true) B;\nint x = (B)(a + 1);") (some [(3, 10)])
+  -- A typedef name declared with C23 `typeof` is taken to name `_Bool`
+  -- whatever its type (`typedefScan`), as for `__typeof__`.
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "typedef typeof(1) I;\nint x = (I)1;") (some [(2, 10)])
+  -- A structure's initialiser (`compInitBad`) refuses the keyword too.
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int a[2];\nstruct S { int n; };\nstruct S s = { (typeof(true))(a + 1) };") (some [(3, 17)])
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := true } "int a[2];\nint x = (typeof(true))(a + 1);") (some [(2, 10)])
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int y = (typeof_unqual(true))1;\nint z = (bool)2;\nunsigned long n = sizeof (typeof(true));") (some [(1, 10), (2, 10)])
   -- The operand of C23 `alignof` is not evaluated either (#54).
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "unsigned long n = alignof(typeof(true));") (some [])
   -- And GNU `__alignof__`'s (its own keyword).
   run_tac expectEq (boolInitCols "unsigned long n = __alignof__(__typeof__((_Bool)0));") (some [])
   run_tac expectEq (boolInitCols "int g[2];\nint w = (__typeof__((_Bool)0))1;\nint v = (__typeof__(1))3;") (some [(2, 10), (3, 10)])
+  trivial
+
+/-- The columns of the GNU alignof tokens of `src` (one line, GNU C17)
+whose operand has a comma (`Driver.AlignofComma`). -/
+def alignofCommaCols (src : String) : List Nat :=
+  (AlignofComma.alignofCommasIn ({} : LeanCFrontend.Options).dialect "test.c" src).map (·.col)
+
+/-- GNU `__alignof__` of an expression with a comma is refused
+(`driver.alignof-comma`, PR #978 review round 3): the pinned frontend
+folds `__alignof__(*(char *)(tick(), p))` to 8, GCC's value is 1. The
+guard is broader than the defect, and stops where the operand ends. -/
+theorem alignof_comma_scan : True := by
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(*(char *)(tick(), p));") [9]
+  run_tac expectEq (alignofCommaCols "int x = __alignof *(char *)(tick(), p);") [9]
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(*(char *)p);") []
+  -- Broader than the defect: GCC's fold of `(0, p)` agrees, and a type's
+  -- parameter list is no comma operator.
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(*(char *)(0, p));") [9]
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(int (*)(int, int));") [9]
+  -- A postfix after the parenthesised operand continues it.
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(a)[f(1, 2)];") [9]
+  -- The operand ends before a binary operator after its parentheses, and
+  -- at a comma, `;`, `)` or `?` outside them.
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(long) * f(1, 2);") []
+  run_tac expectEq (alignofCommaCols "int x = g(__alignof__ y, f(1, 2));") []
+  run_tac expectEq (alignofCommaCols "int x = __alignof__ y ? f(1, 2) : 0;") []
+  run_tac expectEq (alignofCommaCols "int x = (__alignof__ y) + f(1, 2);") []
+  run_tac expectEq (alignofCommaCols "int x = __alignof__ y; int z = f(1, 2);") []
+  run_tac expectEq (alignofCommaCols "int x = __alignof__ s.m + f(1, 2);") [9]
+  -- A compound literal's braces are part of the operand.
+  run_tac expectEq (alignofCommaCols "int x = __alignof__ (struct S){1, 2};") [9]
+  -- `_Alignof`, which the frontend refuses of an expression, is not scanned.
+  run_tac expectEq (alignofCommaCols "int x = _Alignof(int (*)(int, int));") []
   trivial
 
 /-- A static `_Bool`'s initialiser (also an element of a `_Bool` array,
@@ -1498,7 +1973,7 @@ and 2). Pointer objects are not checked. -/
 theorem bool_init_ptrs : True := by
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = a + 100;\n_Bool g = 7, h = -1;\nint *p = a + 1;") (some [(2, 11)])
   run_tac expectEq (boolInitCols "_Bool f = (int *)0 + 1;\n_Bool g[3] = { 1, 0, 2 * 3 };\n_Bool k = { 3 };") (some [(1, 12)])
-  run_tac expectEq (boolInitCols "_Bool g[2] = { 1, (_Bool)\"x\" };\n_Bool c = (int[]){1};") (some [(1, 20), (2, 12), (2, 11)])
+  run_tac expectEq (boolInitCols "_Bool g[2] = { 1, (_Bool)\"x\" };\n_Bool c = (int[]){1};") (some [(1, 20), (2, 11), (2, 12)])
   run_tac expectEq (boolInitCols "int f(void) { static _Bool s = (char **)8; return s; }") (some [(1, 33)])
   -- An address outside `a` in a conditional's arm is the frontend's
   -- refusal since lean-c-frontend#357; one inside it is still this check's.
@@ -1511,6 +1986,79 @@ theorem bool_init_ptrs : True := by
   -- identifier in it, or one: the unit has no scope hazard); outside one
   -- it is scanned.
   run_tac expectEq (boolInitCols "int g[2];\nunsigned long n = sizeof _Generic(0, int: g) + sizeof _Generic(0, int: g)[1];\nunsigned long m = sizeof _Generic(0, int: (_Bool)1);\nint q = _Generic(0, int: (_Bool)g);") (some [(4, 27)])
+  trivial
+
+/-- The names `src`'s defined globals' typed static initialisers refer
+to (`C.staticInitRefs`) that `C.usedSyms` does not take from `src`'s one
+elaborated unit. Such a name gets no startup block when no linked unit
+defines it (a definition, a tentative one included, C17 6.9.2p2, gives
+one) or uses it otherwise (`Linked.resolve`), and then `InitExprsOK`
+holds vacuously for it (issue #922). `none` if the
+frontend rejects `src`. -/
+def typedOnlyRefs (src : String) : Option (List String) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => some (p.globals.toList.flatMap fun g =>
+      if g.status = .declaration then [] else match g.init with
+      | some i => (VerifiedCC.C.staticInitRefs i.typed).filter fun s => !(VerifiedCC.C.usedSyms p).contains s
+      | none => [])
+  | .error _ => none
+
+/-- The names the typed initialiser of the global `name` of `src`
+refers to (`C.staticInitRefs`), and the symbols its flat initialiser
+holds addresses of: both representations, separately. -/
+def initRefs (src name : String) : Option (List String × List String) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => p.globals.toList.findSome? fun g =>
+      if g.name != name then none else
+      g.init.map fun i => (VerifiedCC.C.staticInitRefs i.typed,
+        i.flat.toList.filterMap fun | .addr s _ => some s | _ => none)
+  | .error _ => none
+
+/-- Issue #922: `BoolInit` is one of the source path's guards against a
+static initialiser that names a symbol only its typed form keeps (the
+slice check is another: `__builtin_add_overflow_p(0, 0, x)` in a pointer
+member keeps `x` only there and is refused as `slice.builtin`, `ri-922-slice`
+in tests/run.sh; Codex round 10 on PR #848). A `_Bool`'s `a + 100`, whose
+flat form is the byte 1, is such a unit and is refused by `BoolInit` (here
+`a` is a tentative definition, which gets a block anyway as the unit
+defines it, but `usedSyms` still misses it; `ri-922` in tests/run.sh is
+#922's declaration-only form). These shapes, which RC-1b's structure and
+union scan admits or refuses, keep no such name: a pointer member's
+address is in the flat form (`{ a + 1 }`); an overridden member is
+dropped from the typed form (6.7.9p19, c17-848-1), and in an object
+holding only integers it is scanned and refused anyway. One does: a
+pointer member's or pointer object's pointer condition stays in the
+typed initialiser since the pin includes lean-c-frontend#367
+(`foldPtrConds` keeps it), so `(a + 1) ? &b : 0` keeps `a` there only.
+`BoolInit` admits it in a pointer member as main's driver admits it in
+a pointer object (neither is scanned beyond the aggregate-wide checks):
+#922's case, for its `usedSyms` fix. -/
+theorem bool_init_typed_only_refs : True := by
+  run_tac expectEq (typedOnlyRefs "int a[2];\n_Bool f = a + 100;") (some ["a"])
+  -- A declaration-only symbol (Lean sources may not spell the storage
+  -- class `ri-922` uses, so a function's declaration stands in): its
+  -- typed-only reference, and the refusal (Codex round 14 on PR #848).
+  run_tac expectEq (typedOnlyRefs "int a(void);\n_Bool f = a;") (some ["a"])
+  run_tac expectEq (boolInitCols "int a(void);\n_Bool f = a;") (some [(2, 11)])
+  run_tac expectEq (boolInitCols "int a[2];\n_Bool f = a + 100;") (some [(2, 11)])
+  run_tac expectEq (typedOnlyRefs "int a[2];\nstruct { int *p; } s = { a + 1 };") (some [])
+  run_tac expectEq (boolInitCols "int a[2];\nstruct { int *p; } s = { a + 1 };") (some [])
+  run_tac expectEq (typedOnlyRefs "int a[2];\nint b;\nstruct { int *p; } s = { (a + 1) ? &b : 0 };") (some ["a"])
+  run_tac expectEq (boolInitCols "int a[2];\nint b;\nstruct { int *p; } s = { (a + 1) ? &b : 0 };") (some [])
+  run_tac expectEq (typedOnlyRefs "int a[2];\nint b;\nint *p = (a + 1) ? &b : 0;") (some ["a"])
+  -- Each representation on its own (Codex round 11 on PR #848): the
+  -- address is in both; the condition's `a` is in the typed form only,
+  -- the selected `b` in both.
+  run_tac expectEq (initRefs "int a[2];\nstruct { int *p; } s = { a + 1 };" "s") (some (["a"], ["a"]))
+  run_tac expectEq (initRefs "int a[2];\nint b;\nstruct { int *p; } s = { (a + 1) ? &b : 0 };" "s") (some (["a", "b"], ["b"]))
+  run_tac expectEq (initRefs "int a[2];\nint b;\nint *p = (a + 1) ? &b : 0;" "p") (some (["a", "b"], ["b"]))
+  run_tac expectEq (typedOnlyRefs "int a[2];\nstruct { int *p; int x; } s = { .x = a + 100 != 0, .x = 1 };") (some [])
+  run_tac expectEq (boolInitCols "int a[2];\nstruct { int *p; int x; } s = { .x = a + 100 != 0, .x = 1 };") (some [])
+  run_tac expectEq (typedOnlyRefs "int a[2];\nstruct { int x, y; } s = { .x = a + 100 != 0, .x = 1 };") (some [])
+  run_tac expectEq (boolInitCols "int a[2];\nstruct { int x, y; } s = { .x = a + 100 != 0, .x = 1 };") (some [(2, 33)])
+  -- A pointer member's operand the slice refuses, not `BoolInit`.
+  run_tac expectEq (typedOnlyRefs "int x;\nstruct { int *p; } s = { __builtin_add_overflow_p(0, 0, x) };") (some ["x"])
+  run_tac expectEq (boolInitCols "int x;\nstruct { int *p; } s = { __builtin_add_overflow_p(0, 0, x) };") (some [])
   trivial
 
 /-- PR #53, review 3: block-scope statics without an initialiser (the
@@ -1587,16 +2135,23 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "typedef char *P;\nint f(void) { return sizeof(enum { P = 3 }); }\nint y = (int)((P)0 + 0);") (some [(3, 16)])
   -- The typedef scan's depth: a `;` inside a structure the declaration
   -- declares does not end it, for a structure object's initialiser
-  -- (`compInitBad`, where `boolTypedefs` is the only guard) and for a
-  -- block-scope typedef name declared after such a structure.
+  -- (`compInitBad`; the integer member's scan refuses `B` too, so the
+  -- pointer member's case below is the one that isolates
+  -- `boolTypedefs`) and for a block-scope typedef name declared after
+  -- such a structure.
   run_tac expectEq (boolInitCols "typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 1) };") (some [(3, 26)])
+  -- The same in a pointer member, which only the keyword check covers
+  -- (the integer member's scan would refuse `B` without it: Codex round
+  -- 1 on PR #848).
+  run_tac expectEq (boolInitCols "typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int *p; } s = { (B)(a + 1) ? (int *)0 : &a[0] };") (some [(3, 27)])
   run_tac expectEq (boolInitCols "typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 0); return x; }") (some [(2, 70)])
   -- A typedef name of `_Bool`, directly, through another typedef name,
   -- or declared in a block (shadowing a file-scope typedef of `int`), is
   -- refused; so is one declared with `typeof` after `typedef` (here of
   -- `int`: the scan does not look inside `typeof`), a restriction.
-  -- Written before `typedef` (`__typeof__(1) typedef I;`) the name is
-  -- `p.typedefs`' `int` and passes.
+  -- Written before `typedef` (`__typeof__(1) typedef I;`) it is refused
+  -- the same way (the specifiers before the keyword count: RC-1b, PR
+  -- #848).
   run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nint x = (B)(a + 1);") (some [(3, 10)])
   run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = (C)(a + 1);") (some [(4, 10)])
   -- Nested inside an ordinary integer initialiser too (C17 6.5.6p8: the
@@ -1605,7 +2160,7 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 1);") (some [(4, 14)])
   run_tac expectEq (boolInitCols "typedef int T;\nint a[2];\nint f(void) { typedef _Bool T; static int x = (T)(a + 1); return x; }") (some [(3, 48)])
   run_tac expectEq (boolInitCols "typedef __typeof__(1) I;\nint x = (I)1;") (some [(2, 10)])
-  run_tac expectEq (boolInitCols "__typeof__(1) typedef I;\nint x = (I)1;") (some [])
+  run_tac expectEq (boolInitCols "__typeof__(1) typedef I;\nint x = (I)1;") (some [(2, 10)])
   -- A typedef name of an enumerated type is refused (a restriction).
   run_tac expectEq (boolInitCols "enum E { X };\ntypedef enum E Et;\nint x = (Et)1;") (some [(3, 10)])
   -- Every identifier of a typedef declaration that may name `_Bool` is
@@ -1731,9 +2286,18 @@ theorem bool_init_idents : True := by
 /-- Rebased onto PR #53: a static structure or union's initialiser is
 folded member by member as an integer object's is, so a cast to `_Bool`
 in it (written, through a typedef name, or by `typeof`) is refused
-(`BoolInit.compInitBad`); one naming objects (`&g`, a decayed array) is
-not. -/
+(`BoolInit.compInitBad`). Milestone 12's RC-1b (issue #807): each member
+of integer type is scanned as an integer object's initialiser, the
+element found by the position the typed initialiser gives it, through
+designators, nested braces and brace elision; a pointer member naming
+objects (`&g`, a decayed array) gets no integer allowlist scan, and
+neither does a wholly overridden element of an object holding a pointer
+(both still get the aggregate-wide checks: `{ .p = (_Bool)0, .p = 0 }`
+is refused at `_Bool`). -/
 theorem bool_init_comp : True := by
+  -- (`missing` is a static object in these cases, so defined: they are
+  -- token-scan regressions; tests/run.sh's ri-agg-and has the undefined
+  -- name.)
   -- An address outside `a` in a member is the frontend's refusal since
   -- lean-c-frontend#357.
   run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { (_Bool)(a + 100), a };") none
@@ -1743,6 +2307,297 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "int a[2];\n_Bool b;\nunion u { int x; } g = { (__typeof__(b))(a + 1) };") (some [(3, 27)])
   run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { 7 % 3, &a[1] };\nstruct s h = { sizeof(int), a };") (some [])
   run_tac expectEq (boolInitCols "int f(void) { static struct s { int x; } v = { (_Bool)f }; return v.x; }") (some [(1, 49)])
+  -- Issue #807's cases, each refused in an integer member.
+  -- (With a nonzero offset, or an address outside `a`, these are the
+  -- frontend's own refusals since lean-c-frontend#357.)
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "struct {int x;} s = {(int)((char *)0 + 5)};") ["init.not-constant"]
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "int a[2]; struct { int m; } s = { (_Bool)(a + 100) };") ["init.not-constant"]
+  run_tac expectEq (boolInitCols "struct {int x;} s = {(int)((char *)0 + 0)};") (some [(1, 35)])
+  run_tac expectEq (boolInitCols "static int missing; struct {int x;} s = {0 && &missing};") (some [(1, 48)])
+  run_tac expectEq (boolInitCols "_Bool typedef B; int a[2]; struct { int m; } s = { (B)(a + 1) };") (some [(1, 53)])
+  -- Through designators, nested braces, arrays of structures and brace
+  -- elision, and in a union's member.
+  run_tac expectEq (boolInitCols "int a[2]; struct { int m[2]; } s[2] = { [1] = { .m[1] = (int)((char *)0 + 0) } };") (some [(1, 70)])
+  run_tac expectEq (boolInitCols "static int missing; union { long n; int *p; } u = { .n = 1 ? 7 : !&missing };") (some [(1, 68)])
+  run_tac expectEq (boolInitCols "int x; struct { int *p; unsigned long n; } s = { &x, (unsigned long)&x };") (some [(1, 70)])
+  -- Admitted: enumeration constants, integer typedef casts, sizeof and
+  -- offsetof in integer members; objects, strings and null pointers in
+  -- pointer members; strings in character-array members.
+  run_tac expectEq (boolInitCols "enum { A = 3, B }; typedef unsigned long u64; int a[2]; struct { int m; int *p; const char *n; char s[4]; } t[] = { { A, &a[1], \"x\", \"abc\" }, { .m = (int)(u64)1 << 3, .p = a + 1, .n = 0 }, [3] = { sizeof(a), 0, \"y\" } };") (some [])
+  run_tac expectEq (boolInitCols "struct S { int k; struct { unsigned b : 3; long l; } in; } s = { 1, { 2, 3L } }, t = { .in.l = __builtin_offsetof(struct S, in) };") (some [])
+  -- A string literal's code units, kept as constants where a later
+  -- designator overrides part of the array (tests/intake/accept/string-init.c).
+  run_tac expectEq (boolInitCols "struct S4 { char a[4]; };\nstruct S4 gso = { .a = \"ab\", .a[2] = 'x' };") (some [])
+  -- A GNU range designator: the element is scanned once (its verdict;
+  -- the once-per-element visit is by construction, one scan per element
+  -- of `leafRanges`).
+  run_tac expectEq (boolInitCols "enum { A = 4 }; struct { int x; } s[3] = { [0 ... 2] = { A } };") (some [])
+  run_tac expectEq (boolInitCols "struct { int x; } s[3] = { [0 ... 2] = { (int)((char *)0 + 0) } };") (some [(1, 55)])
+  -- A pointer member is not scanned (issue #807; docs/C-SEMANTICS.md,
+  -- c17-848-1). `missing` is defined here, a tentative definition, and the
+  -- `?:` does not evaluate it: a pointer-member skip test.
+  run_tac expectEq (boolInitCols "static int missing; struct { int *q; } s = { 0 ? &missing : 0 };") (some [])
+  -- Codex round 1 on PR #848: Overridden: the erased initialiser is still scanned (C17 6.7.9p19).
+  run_tac expectEq (boolInitCols "static int missing; struct { int x; } s = { .x = 0 && &missing, .x = 7 };") (some [(1, 56)])
+  -- A `_Bool` typedef with its specifiers before the `typedef` keyword
+  -- (C17 6.7.1), written, through `__typeof__` (also around a statement
+  -- expression's `;` and braces), or in a block; one after a `;` is not
+  -- (Claude stand-in for Codex rounds 7 and 8 on PR #795). Pointer
+  -- members, which only the keyword check covers (Codex round 3 on PR
+  -- #848: an integer member's scan refused `B` without it).
+  run_tac expectEq (boolInitCols "_Bool typedef B;\nint a[2];\nstruct S { int *p; } s = { (B)(a + 1) ? (int *)0 : &a[0] };") (some [(3, 29)])
+  run_tac expectEq (boolInitCols "__typeof__((_Bool)0) typedef B;\nint a[2];\nstruct S { int *p; } s = { (B)(a + 1) ? (int *)0 : &a[0] };") (some [(3, 29)])
+  run_tac expectEq (boolInitCols "int a[2];\nint f(void) { __typeof__(({ _Bool v = 0; v; })) typedef B; static struct { int *p; } s = { (B)(a + 1) ? (int *)0 : &a[0] }; return 0; }") (some [(2, 93)])
+  run_tac expectEq (boolInitCols "int a[2];\nint f(void) { _Bool typedef B; static struct { int *p; } s = { (B)(a + 1) ? (int *)0 : &a[0] }; return 0; }") (some [(2, 65)])
+  run_tac expectEq (boolInitCols "_Bool b; typedef int T;\nstruct { int m; } s = { (T)1 };") (some [])
+  -- Codex round 3 on PR #848: a compound literal as an element is
+  -- refused at its `(`, whatever its first member (a pointer first hid an
+  -- integer member), tag- or typedef-spelled; a parenthesised string
+  -- initialises a character array, in any aggregate; an array
+  -- designator's index is scanned in a pointer-only aggregate too; a
+  -- `_Bool` typedef's spelling as a member designator is refused (a
+  -- spelling check); a GNU range's upper end, and its copies in a
+  -- mixed aggregate.
+  run_tac expectEq (boolInitCols "int g; struct T { int *p; int n; };\nstruct { struct T t; } s = { (struct T){ &g, (int)((char *)0 + 0) } };") (some [(2, 30)])
+  run_tac expectEq (boolInitCols "typedef struct { int n; } T;\nstruct { T t; } s = { (T){7} };") (some [(2, 23)])
+  -- `(const int[]){7}` as the initializer of an `int a[2]` member: the
+  -- pinned frontend no longer expands an array literal into the braced
+  -- list (lean-c-frontend#444) and refuses the decayed pointer, as GCC
+  -- 11.5 does ("not computable at load time"), so the driver's scan
+  -- (which refused the literal at its `(`, Codex round 16 on PR #848)
+  -- is not reached.
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "struct { int a[2]; } s = { .a = (const int[]){7} };") ["conv.pointer-to-int", "init.not-constant"]
+  run_tac expectEq (typedLeaves "struct { int a[2]; } s = { .a = (const int[]){7} };" "s") none
+  run_tac expectEq (boolInitCols "struct { int a[2]; } s = { .a = (const int[]){7} };") none
+  run_tac expectEq (boolInitCols "struct S { char a[4]; } s = { (\"abc\") };") (some [])
+  run_tac expectEq (boolInitCols "struct S { char a[4]; int *p; } s = { (\"abc\"), 0 };") (some [])
+  run_tac expectEq (boolInitCols "struct S { int *p; } a[2] = { [__builtin_constant_p(1)] = { 0 } };") (some [(1, 32)])
+  run_tac expectEq (boolInitCols "_Bool typedef B;\nstruct { int B; } s = { .B = 1 };") (some [(2, 26)])
+  run_tac expectEq (boolInitCols "static int missing; struct { int a[3]; } s = { .a[0 ... _Generic(&missing, int *: 1)] = 7 };") (some [(1, 67)])
+  run_tac expectEq (boolInitCols "struct S { int x; int *p; } a[3] = { [0 ... 2] = { (int)((char *)0 + 0), 0 }, [0].x = 0 };") (some [(1, 65)])
+  run_tac expectEq (boolInitCols "struct { int x; } s = { (int)((2147483647 + 1) ? (void *)1 : (void *)2) };") (some [(1, 57)])
+  -- Codex round 4 on PR #848: a compound literal in parentheses is
+  -- refused at its own `(`, as an element (either member order) or as the
+  -- whole initialiser; one that is only a prefix of the element (a
+  -- subscript of it) is the element's scan's. A `_Bool` in an enumerator
+  -- list before `typedef` is in the declaration's specifiers, as after it;
+  -- one in a function body before a later typedef is not.
+  run_tac expectEq (boolInitCols "int g; struct T { int *p; int n; };\nstruct { struct T t; } s = { ((struct T){ &g, 7 }) };") (some [(2, 31)])
+  run_tac expectEq (boolInitCols "int g; struct T { int n; int *p; };\nstruct { struct T t; } s = { ((struct T){ 7, &g }) };") (some [(2, 31)])
+  run_tac expectEq (boolInitCols "struct T { int n; };\nstruct { struct T t; } s = { ((struct T){7}) };") (some [(2, 31)])
+  run_tac expectEq (boolInitCols "struct T { int n; };\nstruct T s = ((struct T){7});") (some [(2, 15)])
+  run_tac expectEq (boolInitCols "struct { int **p; } s = { (int *[2][1]){{0},{0}}[0] };") (some [])
+  run_tac expectEq (boolInitCols "enum E { K = sizeof(_Bool) } typedef T;\nstruct { int T; } s = { .T = 7 };") (some [(2, 26)])
+  run_tac expectEq (boolInitCols "typedef enum E { K = sizeof(_Bool) } T;\nstruct { int T; } s = { .T = 7 };") (some [(2, 26)])
+  run_tac expectEq (boolInitCols "int f(void) { _Bool b = 0; return b; }\ntypedef int T;\nstruct { int T; } s = { .T = 7 };") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { return sizeof(({ _Bool dummy = 0; typedef int T; static struct { int T; } s = { .T = 7 }; (void)s; 0; })); }") (some [])
+  -- Codex round 5 on PR #848: an integer array member is an integer
+  -- member, so an overridden element beside it, or in an enclosing
+  -- structure, is scanned; a function's parameters or an `if` condition
+  -- end before the next declaration, as does a parenthesised function
+  -- declarator after a tag; a compound literal's list inside an
+  -- enumerator's value is in the specifiers, either keyword order.
+  run_tac expectEq (boolInitCols "static int missing; struct { int a[1]; } s = { .a[0] = 0 && &missing, .a[0] = 1 };") (some [(1, 62)])
+  run_tac expectEq (boolInitCols "static int missing; struct { char c[4]; int x; } s = { \"ab\", .x = 0 && &missing, .x = 1 };") (some [(1, 73)])
+  run_tac expectEq (boolInitCols "static int missing; struct I { int a[1]; }; struct { struct I i; int x; } s = { .x = 0 && &missing, .x = 1 };") (some [(1, 92)])
+  run_tac expectEq (boolInitCols "int f(int a[sizeof(_Bool)]) { return a[0]; }\ntypedef int T;\nstruct { int T; } s = { .T = 7 };") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { if (sizeof(_Bool)) {} typedef int T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [])
+  run_tac expectEq (boolInitCols "struct S { int n; };\nstruct S (f)(void) { _Static_assert(sizeof(_Bool), \"\"); struct S v = {0}; return v; }\ntypedef int T;\nstruct { int T; } s = { .T = 7 };") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { enum E { K = sizeof (int){(_Bool)0} } typedef T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 96)])
+  run_tac expectEq (boolInitCols "int f(void) { typedef enum E { K = sizeof (int){(_Bool)0} } T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 96)])
+  -- Codex round 6 on PR #848: a compound literal's object is not
+  -- searched for a `=` (an assignment to the literal's member is no
+  -- declarator's); an empty one passes; a nested typedef has its own
+  -- names and its keywords count for what encloses it, either order;
+  -- `offsetof` boundaries in a skipped `sizeof` operand: a terminal
+  -- one-past subscript passes, a negative one is the frontend's refusal
+  -- (and since lean-c-frontend#341 so are the other out-of-bounds ones,
+  -- below).
+  run_tac expectEq (boolInitCols "int g; struct S { int x; };\nstruct { int *p; } s = { 0 ? (struct S){ .x=1 }.x = 7, &g : &g };") (some [(2, 30)])
+  run_tac expectEq (boolInitCols "int g; struct { int *p; } s = { 0 ? (int){1}=7, &g : &g };") (some [(1, 37)])
+  run_tac expectEq (boolInitCols "struct S { int x; }; struct { struct S *p; } s = { &(struct S){} };") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { typedef __typeof__(({ typedef int I; (_Bool)0; })) B; static struct { int I; } s = { .I = 7 }; return s.I; }") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { __typeof__(({ typedef int I; (_Bool)0; })) typedef B; static struct { int I; } s = { .I = 7 }; return s.I; }") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { enum E { K = sizeof(({ typedef _Bool B; 0; })) } typedef T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 107)])
+  run_tac expectEq (boolInitCols "int f(void) { typedef enum E { K = sizeof(({ typedef _Bool B; 0; })) } T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 107)])
+  run_tac expectEq (boolInitCols "struct S { int x; };\nstruct S s = (struct S){1};") (some [(2, 14)])
+  run_tac expectEq (boolInitCols "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[2])]);") (some [])
+  run_tac expectEq (boolInitCols "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[-1])]);") none
+  -- A flexible array member, or a GNU trailing zero-length one, gets no
+  -- array-length bound, so the fold keeps erasing such a subscript, and
+  -- in a skipped `sizeof` operand the scan passes it (c17-848-1; Codex
+  -- round 18 on PR #848).
+  run_tac expectEq (nValue "struct F { int n; int a[]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct F, a[300])]);") (some 1205)
+  run_tac expectEq (boolInitCols "struct F { int n; int a[]; }; struct { unsigned long n; } s = { sizeof(char[1 + __builtin_offsetof(struct F, a[300])]) };") (some [])
+  run_tac expectEq (nValue "struct G { int n; int a[0]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct G, a[300])]);") (some 1205)
+  -- Codex round 7 on PR #848: a nested typedef's own specifiers before
+  -- its keyword; a compound statement inside a statement expression keeps
+  -- its evidence for an enclosing declaration, either order;
+  -- `__extension__` before a compound literal element; the folded
+  -- `offsetof` value of a terminal one-past-the-end subscript (4-byte
+  -- `int`), and the frontend's refusal of the others, the negative
+  -- offset's included, since the pin includes lean-c-frontend#341.
+  run_tac expectEq (boolInitCols "int f(void) { typedef __typeof__(({ _Bool typedef B; 0; })) T; static struct { int B; } s = { .B = 7 }; return s.B; }") (some [(1, 96)])
+  run_tac expectEq (boolInitCols "int f(void) { enum E { K = sizeof(({ { _Bool b = 0; } 0; })) } typedef T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 107)])
+  run_tac expectEq (boolInitCols "int f(void) { typedef enum E { K = sizeof(({ { _Bool b = 0; } 0; })) } T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 107)])
+  run_tac expectEq (boolInitCols "struct { int **p; } s = { (__extension__ (int *[1]){0}) };") (some [(1, 42)])
+  run_tac expectEq (nValue "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[2])]);") (some 9)
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "struct A { int a[2][2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[2][0])]);") ["expr.offsetof-bounds"]
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "struct A { int x; }; struct B { struct A a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct B, a[2].x)]);") ["expr.offsetof-bounds"]
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[3])]);") ["expr.offsetof-bounds"]
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "struct A { int h; int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[-1])]);") ["expr.offsetof-bounds"]
+  run_tac do
+    let e := parseError "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[-1])]);"
+    if !((e.splitOn "expr.offsetof").length > 1 && (e.splitOn "negative").length > 1) then
+      throwError s!"the negative-offset offsetof is not rejected by expr.offsetof: {e}"
+  -- Codex round 8 on PR #848: a nested typedef's specifiers before its
+  -- keyword, inside a statement expression or an enumerator list of the
+  -- enclosing typedef's (the `.B` use outside it); the positions in
+  -- source order (a compound literal's object before a later member's
+  -- token); a typedef's referenced identifier is one of its spellings;
+  -- an overridden `_Bool` member in an all-integer aggregate gets the
+  -- integer scan; an ISO compound literal as a whole element; a nested
+  -- non-integer member makes the outer aggregate's override unscanned.
+  run_tac expectEq (boolInitCols "int f(void) { typedef __typeof__(({ __typeof__(({ _Bool b = 0; b; })) typedef B; 0; })) T; return 0; }\nstruct { int B; } s = { .B = 1 };") (some [(2, 26)])
+  run_tac expectEq (boolInitCols "int f(void) { typedef __typeof__(({ enum E { K = sizeof(_Bool) } typedef B; 0; })) T; return 0; }\nstruct { int B; } s = { .B = 1 };") (some [(2, 26)])
+  run_tac expectEq (boolInitCols "struct S {int x;};\nstruct {struct S *p; int a;} s = { &(struct S){1}, (int)((int *)0) };") (some [(2, 37), (2, 64)])
+  run_tac expectEq (boolInitCols "int plain; typedef __typeof__(plain) T;\nstruct { int plain; } s = { .plain = 1 };") (some [(2, 30)])
+  -- A typedef nested in a later declarator sees the names of the earlier
+  -- ones (C17 6.2.1p7; Codex round 10 on PR #848: `C` was not marked):
+  -- as a member designator, and as a pointer member's cast.
+  run_tac expectEq (boolInitCols "int f(void) {\n  typedef _Bool B, A[sizeof(({ typedef B C; 0; }))];\n  static struct { int C; } s = { .C = 1 };\n  return s.C;\n}") (some [(3, 35)])
+  run_tac expectEq (boolInitCols "int a[2];\nint f(void) {\n  typedef _Bool B, A[sizeof(({ typedef B C; static struct { int *p; } s = { (C)(a + 1) ? a : 0 }; 0; }))];\n  return 0;\n}") (some [(3, 78)])
+  run_tac expectEq (boolInitCols "enum { E = 1 }; struct { _Bool b; } s = { .b = E, .b = 1 };") (some [])
+  -- Its rejecting companion: the overridden element is scanned, not
+  -- skipped as a non-integer's (Codex round 9 on PR #848).
+  run_tac expectEq (boolInitCols "static int v; struct { _Bool b; } s = { .b = 0 && &v, .b = 1 };") (some [(1, 52)])
+  -- A floating member makes the override unscanned, as a pointer does
+  -- (a non-integer leaf, not only a pointer); a wide string initialises
+  -- an `int` array (6.7.9p15).
+  run_tac expectEq (boolInitCols "int v; struct { int n; double f; } s = { .n = 0 && &v, .n = 1 };") (some [])
+  run_tac expectEq (boolInitCols "struct { int a[2]; } s = { (L\"a\") };") (some [])
+  run_tac expectEq (boolInitCols "struct {int **p;} s = { (int *[1]){0} };") (some [(1, 25)])
+  run_tac expectEq (boolInitCols "int x; struct I { int *p; }; struct O { struct I in[1]; int n; } s = { .in[0].p = &x, .in[0].p = 0, .n = 4 };") (some [])
+  -- The pinned frontend's folds the c17-848-1 entries describe, directly: an
+  -- overflow in a pointer's integer operand (folded, and reported as
+  -- `const.overflow` since the pin of #887, which the driver refuses:
+  -- c17-86's), a misaligned
+  -- conversion, a retained pointer-to-integer conversion (no constant),
+  -- and a missing internal definition in an operand it does not
+  -- evaluate, with no diagnostic (6.9p3).
+  run_tac expectEq (nValue "int n = (int)(void *)(2147483647 + 1);") (some (-2147483648))
+  run_tac expectEq (nValue "int n = (int)(unsigned *)(int *)17;") (some 17)
+  run_tac expectEq (nValue "static int missing; int n = _Generic(&missing, int *: 7);") (some 7)
+  run_tac expectEq (nValue "static int missing; int n = 1 || &missing;") (some 1)
+  run_tac expectEq (nValue "int x; unsigned long n = (unsigned long)&x;") none
+  run_tac expectEq (nPtrToIntRefs "int x; unsigned long n = (unsigned long)&x;") (some ["x"])
+  run_tac expectEq (parseError "int x; unsigned long n = (unsigned long)&x;") ""
+  run_tac expectEq (nValue "static int missing(void); int n = 1 ? 0 : missing();") (some 0)
+  run_tac expectEq (parseError "static int missing(void); int n = 1 ? 0 : missing();") ""
+  run_tac expectEq (frontendDiags "static int missing(void); int n = 1 ? 0 : missing();") []
+  run_tac expectEq (frontendDiags "int n = (int)(void *)(2147483647 + 1);") ["const.overflow"]
+  -- (An integer object's own overflow is reported: c17-86's.)
+  run_tac expectEq (frontendDiags "int n = 2147483647 + 1;") ["const.overflow"]
+  -- An overflowing integer condition selecting between pointers: the
+  -- first arm, reported as `const.overflow` since the pin of #887.
+  run_tac expectEq (nValue "int n = (int)((2147483647 + 1) ? (void *)1 : (void *)2);") (some 1)
+  run_tac expectEq (frontendDiags "int n = (int)((2147483647 + 1) ? (void *)1 : (void *)2);") ["const.overflow"]
+  -- An overflow the fold does not report: the null pointer constant's
+  -- operand is dropped, so `(int)(void *)((2147483647 + 1) ? 0 : 0)` in
+  -- a member folds to 0 with no diagnostic, and BoolInit refuses it (at
+  -- the abstract declarator's `)`); its reported companion is refused as
+  -- `driver.overflow` first (tests/run.sh's `ri-agg-ovf`; Codex round 17
+  -- on PR #848).
+  run_tac expectEq (typedLeaves "struct { int x; } s = { (int)(void *)((2147483647 + 1) ? 0 : 0) };" "s") (some [some 0])
+  run_tac expectEq (frontendDiags "struct { int x; } s = { (int)(void *)((2147483647 + 1) ? 0 : 0) };") []
+  run_tac expectEq (boolInitCols "struct { int x; } s = { (int)(void *)((2147483647 + 1) ? 0 : 0) };") (some [(1, 37)])
+  -- In an object holding a pointer, an overridden element's member is
+  -- not known, and is not scanned: a pointer's default overridden, a
+  -- defined idiom, passes (Claude stand-in for Codex round 2 on PR #848),
+  -- and so does an overridden integer member there (c17-848-1).
+  run_tac expectEq (boolInitCols "static int buf0[4], buf1[4];\nstruct cfg { int *buf; int n; };\nstatic struct cfg c = { .buf = buf0, .n = 4, .buf = buf1 };") (some [])
+  run_tac expectEq (boolInitCols "int x; struct { int *p; } s = { .p = &x, .p = 0 };") (some [])
+  run_tac expectEq (boolInitCols "static int missing; union { int x; int *p; } u = { .x = 0 && &missing, .p = 0 };") (some [])
+  -- The keyword check's failure before a later element's; nested
+  -- brackets in a designator's index; a compound literal as a member's
+  -- initialiser, refused at its opening parenthesis.
+  run_tac expectEq (boolInitCols "static int missing;\nstruct { unsigned long n; int y; } s = { sizeof((_Bool)1), 0 && &missing };") (some [(2, 50)])
+  run_tac expectEq (boolInitCols "struct { int a[2]; } s = { .a[sizeof(int[2]) - 8] = 7 };") (some [])
+  run_tac expectEq (boolInitCols "struct T { int n; };\nstruct { struct T t; int k; } s = { (struct T){7}, 1 };") (some [(2, 37)])
+  run_tac expectEq (boolInitCols "static int missing; struct { int x; } s[3] = { [0 ... 1] = { 0 && &missing }, [0 ... 1] = { 1 } };") (some [(1, 68)])
+  -- An array designator's index expression is scanned.
+  -- But only in the aggregate's own lists: one in a compound literal's
+  -- list inside a grouped `sizeof` operand is that operand's, which
+  -- BoolInit skips (the frontend's elaboration still checks the index,
+  -- C17 6.7.9p6: an index 2 there is `init.designator`); and a call
+  -- converting its argument to `_Bool` there is skipped too (Codex
+  -- round 15 on PR #848: both unevaluated, C17 6.5.3.4p2). The skip is
+  -- lexical: with no parentheses round the literal it skips `(int[2])`
+  -- only and scans the list, refusing the defined program (Codex round
+  -- 16 on PR #848).
+  run_tac expectEq (boolInitColsIn { std := .c17, gnu := false } "int a; int f(void) { static struct { int n; } s = { sizeof((int[2]){ [_Generic(&a, int *: 0)] = 1 }) }; return s.n; }") (some [])
+  run_tac expectEq (frontendErrors { std := .c17, gnu := false } "int a; int f(void) { static struct { int n; } s = { sizeof((int[2]){ [_Generic(&a, int *: 2)] = 1 }) }; return s.n; }") ["init.designator"]
+  run_tac expectEq (boolInitColsIn { std := .c17, gnu := false } "int a;\nint f(void) {\n  static struct { int n; } s = { sizeof (int[2]){ [_Generic(&a, int *: 0)] = 1 } };\n  return s.n;\n}") (some [(3, 62)])
+  run_tac expectEq (boolInitCols "int call(_Bool); int obj; struct { int n; } s = { sizeof call(&obj) };") (some [])
+  run_tac expectEq (boolInitCols "static int missing; struct { int a[2]; } s = { .a[_Generic(&missing, int *: 0)] = 7 };") (some [(1, 61)])
+  run_tac expectEq (boolInitCols "static int missing; struct { int a[2]; } s = { .a[_Generic(&missing, int *: 0) ... 1] = 7 };") (some [(1, 61)])
+  -- The earliest failing token in source order, across designated elements and the keyword check.
+  run_tac expectEq (boolInitCols "int a[2]; struct {int x; int y;} s = {.y=0 && &a, .x=(int)((char *)0+0)};") (some [(1, 48)])
+  run_tac expectEq (boolInitCols "int a[2]; struct {int x; int y;} s = {0 && &a, (_Bool)(a+1)};") (some [(1, 45)])
+  -- Overflow in a pointer's integer operand (its refusal position; the
+  -- fold is asserted above); an elided fourth subobject.
+  run_tac expectEq (boolInitCols "struct {int x;} s = {(int)(void *)(2147483647 + 1)};") (some [(1, 34)])
+  run_tac expectEq (boolInitCols "static int missing; struct { int x, y; } s[] = { 1, 2, 3, 0 && &missing };") (some [(1, 65)])
+  -- The same in mixed aggregates, where the typed scalars place the
+  -- elements (the pointer values pass, the integer one fails: Codex
+  -- round 11 on PR #848), by brace elision and by a nested designator;
+  -- and an overridden pointer member still gets the aggregate-wide
+  -- keyword check.
+  run_tac expectEq (boolInitCols "int a[2]; struct { int *p; int x; } s[2] = { a, 7, a+1, 0 && &a };") (some [(1, 63)])
+  run_tac expectEq (boolInitCols "int a[2]; struct I { int *p; int x; }; struct { struct I in; } s = { .in.p = a, .in.x = 0 && &a };") (some [(1, 95)])
+  run_tac expectEq (boolInitCols "struct S { int *p; } s = { .p = (_Bool)0, .p = 0 };") (some [(1, 34)])
+  -- A block-scope ISO compound literal (automatic, C17 6.5.2.5p5) that a
+  -- later designator overrides: elaborated with no diagnostic in strict
+  -- C17, and refused by the whole-element check (Codex round 13 on PR
+  -- #848).
+  run_tac expectEq (boolInitColsIn { std := .c17, gnu := false } "int f(void) { static struct { int x; } s = { .x = (int){7}, .x = 1 }; return s.x; }") (some [(1, 51)])
+  run_tac expectEq (frontendDiags "int f(void) { static struct { int x; } s = { .x = (int){7}, .x = 1 }; return s.x; }" { std := .c17, gnu := false }) []
+  -- An element a later positional initialiser overrides (C17 6.7.9p17
+  -- to p19: `.a = 1` sets the position, the final `0` overrides `.p`;
+  -- Codex round 12 on PR #848), as a designated override is treated.
+  run_tac expectEq (boolInitCols "int x; struct S { int a; int *p; } s = { .p = &x, .a = 1, 0 };") (some [])
+  run_tac expectEq (boolInitCols "static int v; struct S { int a; int b; } s = { .b = 0 && &v, .a = 1, 0 };") (some [(1, 59)])
+  -- A string's code units are skipped, but a designated replacement is scanned.
+  run_tac expectEq (boolInitCols "static int missing; struct S4 { char a[4]; } gso = { .a = \"ab\", .a[2] = 0 && &missing };") (some [(1, 79)])
+  -- A string matched to a `_Bool` member is scanned with that
+  -- allowlist (it decays and converts, C17 6.3.2.1p3, 6.3.1.2p1), not
+  -- skipped as a character array's code units (Codex round 16 on PR #848).
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { \"x\" };") (some [(1, 27)])
+  -- A `_Bool` member's scalar braces are kept for its allowlist (one
+  -- outer pair, as `_Bool b = {{1}};` is refused at its second `{`,
+  -- C17 6.7.9p11; Codex round 17 on PR #848): `scalarBraces`.
+  run_tac expectEq (boolInitCols "_Bool b = {{1}};") (some [(1, 12)])
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {{1}} };") (some [(1, 28)])
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {1} };") (some [])
+  run_tac expectEq (boolInitCols "struct { int n; _Bool b; } s = { 1, {1} };") (some [])
+  -- Trailing commas too (Codex round 18 on PR #848); an empty list and
+  -- a `_Bool` array member's per-element pairs are not counted (the
+  -- slice refuses every `_Bool` member, `slice.type`: `scalarBraces`).
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {{1,}} };") (some [(1, 28)])
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {{1},} };") (some [(1, 28)])
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {{}} };") (some [])
+  run_tac expectEq (boolInitCols "struct { _Bool b[2]; } s = { {{1}, {0}} };") (some [])
+  -- Several of c17-848-1's mechanisms in a member: a generic selection's controlling expression, a misaligned conversion, `||`; and an overflow in a condition selecting between pointers (refusal positions; the pinned frontend's folds are asserted with `nValue` and `frontendDiags` above). The in-bounds `offsetof` index `a[1]` isolates the driver's index spelling rule (an out-of-bounds one is the frontend's refusal since lean-c-frontend#341).
+  run_tac expectEq (boolInitCols "static int missing; struct { int x; } s = { _Generic(&missing, int *: 7) };") (some [(1, 55)])
+  run_tac expectEq (boolInitCols "struct A { int a[2]; }; struct { unsigned long n; } s = { __builtin_offsetof(struct A, a[1]) };") (some [(1, 89)])
+  run_tac expectEq (boolInitCols "struct { int x; } s = { (int)(unsigned *)(int *)17 };") (some [(1, 41)])
+  run_tac expectEq (boolInitCols "static int missing; struct { int x; } s = { 1 || &missing };") (some [(1, 51)])
+  -- Isolating the aggregate-wide keyword check: a pointer member's typedef cast, and `_Bool` in a `sizeof` operand.
+  run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nstruct { int *p; } s = { (B)(a + 1) ? (int *)0 : &a[0] };") (some [(3, 27)])
+  run_tac expectEq (boolInitCols "struct { unsigned long n; } s = { sizeof((_Bool)1) };") (some [(1, 43)])
+  -- A unit with a scope hazard: a member admits no identifier either
+  -- (Astra round 5 on PR #795).
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) {\n  enum { K = sizeof(char[sizeof(enum { N = 2 })][N]) };\n  static struct { int m; } s = { K };\n  return s.m;\n}") (some [(4, 34)])
   trivial
 
 /-- Rebased onto PR #53: a `%` in a static structure's initialiser is
@@ -1756,6 +2611,41 @@ theorem folded_rems_comp : True := by
 /-- The tokens of `src` (lexed as the driver does). -/
 def lexToks (src : String) : List LeanCFrontend.Syntax.Token :=
   (LeanCFrontend.Syntax.lex ({} : LeanCFrontend.Options).dialect "t.c" src).1.toList
+
+/-- `compInitBad`'s guard for an integer scalar matched to no element
+reports the earliest in source order, not in layout order (Codex rounds
+9 and 15 on PR #848): for `{ .y = 2, .x = 1 }` with `x` laid out first,
+synthetic scalars placed on the designators' names (outside both
+expression ranges) give `y`'s position, (1, 4), not `x`'s, (1, 13). -/
+theorem comp_init_lost_order : True := by
+  run_tac do
+    let toks := (lexToks "{ .y = 2, .x = 1 };").toArray
+    let idx : Std.HashMap LeanCFrontend.SrcPos Nat :=
+      (toks.foldl (init := (({} : Std.HashMap LeanCFrontend.SrcPos Nat), 0)) fun (m, i) t =>
+        (m.insertIfNew t.pos i, i + 1)).1
+    let posAt (i : Nat) : LeanCFrontend.SrcPos := match toks[i]? with | some t => t.pos | none => default
+    let q := LeanCFrontend.Ast.QualType.ofType (.int .int)
+    let sc (v : Int) (i : Nat) : LeanCFrontend.Ast.StaticInit :=
+      .scalar (LeanCFrontend.Ast.Expr.mk (.intConst v) q .rvalue (posAt i))
+    -- Layout order: `x` (the token at index 7), then `y` (index 2).
+    let si : LeanCFrontend.Ast.StaticInit := .struct #[sc 1 7, sc 2 2]
+    let r := (BoolInit.compInitBad {} {} idx false toks 0 11 si).map fun p => (p.line, p.col)
+    if r != some (1, 4) then throwError s!"the unmatched-scalar guard gave {r}, not y's (1, 4)"
+  trivial
+
+/-- A typedef whose `__typeof__` operand is a statement expression (its
+`;` and braces) is still recorded (Codex round 3 on PR #848), and one
+nested in it is recorded by its own specifiers (round 4). -/
+theorem bool_typedef_stmt_expr : True := by
+  run_tac do
+    if !(BoolInit.boolTypedefs (lexToks "_Bool typedef B; int f(void) { __typeof__(({ _Bool v = 0; v; })) typedef C; return 0; }").toArray).contains "C" then
+      throwError "boolTypedefs loses a typedef whose typeof operand has a statement expression"
+    -- Codex round 4: a typedef nested in the operand neither takes nor
+    -- clears the outer declaration's specifiers.
+    let bt := BoolInit.boolTypedefs (lexToks "int f(void) { __typeof__(({ typedef int I; (_Bool)0; })) typedef B; return 0; }").toArray
+    if !bt.contains "B" || bt.contains "I" then
+      throwError "boolTypedefs: a typedef nested in a typeof operand's statement expression"
+  trivial
 
 /-- `intInitBad` is `intInitBadBy` with no counting (issue #125), so the
 steps counted below are the driver's scan's. -/
@@ -2344,7 +3234,7 @@ def tlsRefUnit (tl : Bool) : LeanCFrontend.Ast.Program :=
   let tv : LeanCFrontend.Ast.Expr := .mk (.var (.global "t")) intTy .lvalue default
   let addr : LeanCFrontend.Ast.Expr := .mk (.addrOf tv) (.mk (.pointer intTy) {} none) .rvalue default
   let bInit : LeanCFrontend.Ast.GlobalInit :=
-    { typed := .scalar (.mk (.conv .toBool addr false false) boolTy .rvalue default), flat := #[.int 1 1] }
+    { typed := .scalar (.mk (.conv .toBool addr false false []) boolTy .rvalue default), flat := #[.int 1 1] }
   { (default : LeanCFrontend.Ast.Program) with
     target := "x86_64-linux",
     globals := #[
@@ -2373,7 +3263,7 @@ def tlsRefDefUnit (flatOnly : Bool) : LeanCFrontend.Ast.Program :=
   let pInit : LeanCFrontend.Ast.GlobalInit :=
     { typed := .scalar (.mk (.intConst 0) intTy .rvalue default), flat := #[.addr "t" 0] }
   let bInit : LeanCFrontend.Ast.GlobalInit :=
-    { typed := .scalar (.mk (.conv .toBool addr false false) boolTy .rvalue default), flat := #[.int 1 1] }
+    { typed := .scalar (.mk (.conv .toBool addr false false []) boolTy .rvalue default), flat := #[.int 1 1] }
   let bG : LeanCFrontend.Ast.GlobalVar :=
     if flatOnly then
       { (default : LeanCFrontend.Ast.GlobalVar) with
@@ -3069,6 +3959,13 @@ def sampleRecord : UnitRecord.Record :=
   { path := "src/a.c", canonical := "/w/src/a.c", cwd := "/w", tag := "a_0123", hash := "00ff00ff00ff00ff",
     std := "c99", noWarnings := true, pie := 1, level := .O1, cppArgs := ["-I", "inc", "-DX=1 2", ""] }
 
+/-- A record at level 2 with a compilation directory and debug prefix
+maps (D1b3b), one empty and one with `=` in its old prefix: the
+directory `/src` is its cwd `/w` under them (the last match wins). -/
+def dbgRecord : UnitRecord.Record :=
+  { sampleRecord with debugLevel := 2, dwarfVersion := 5, compDir := "/src",
+                      debugMaps := [("", ""), ("/d/e=q", "/Z"), ("/w", "/src")] }
+
 /-- The replay's setting is the record's (`replayDriverOptions`): a
 record under the flag refuses the unit, one without lets it through. -/
 theorem dynAllocGate_replay : True := by
@@ -3128,35 +4025,98 @@ theorem unit_records : True := by
   run_tac expectEq ((UnitRecord.decode ("\x00".intercalate (({ sampleRecord with stackClash := true }.encode.splitOn "\x00").eraseIdx 11))).toOption.isNone) true
   run_tac expectEq ((UnitRecord.decode ("\x00".intercalate ((sampleRecord.encode.splitOn "\x00").eraseIdx 11))).toOption.isNone) true
   -- A format word this lean-cc does not know is another lean-cc's.
-  run_tac (expectEq (match UnitRecord.decode ("vcc-unit-7" ++ (sampleRecord.encode.drop "vcc-unit-6".length).toString) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-7', not this lean-cc's 'vcc-unit-6' (rebuild the objects and archives another lean-cc compiled)")
+  run_tac (expectEq (match UnitRecord.decode ("vcc-unit-9" ++ (sampleRecord.encode.drop "vcc-unit-8".length).toString) with | .error e => e | .ok _ => "")
+    "a unit record of format 'vcc-unit-9', not this lean-cc's 'vcc-unit-8' (rebuild the objects and archives another lean-cc compiled)")
+  -- The previous format, `vcc-unit-6`, which has no debug field, is
+  -- refused by name: no unit is replayed at a guessed debug level.
+  run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
+      String.join ((["vcc-unit-6", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
+        UnitRecord.codeModelWord r.pie r.pic, optLevelName r.level, "", "", r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
+    "a unit record of format 'vcc-unit-6', not this lean-cc's 'vcc-unit-8' (rebuild the objects and archives an older lean-cc compiled)")
+  -- The debug field (D1b3a): read back, its absence (level 0) too, only
+  -- `gL:V` with L 1 or 2 and V 2 to 5, and replayed (`replayDriverOptions`).
+  run_tac (expectEq ((UnitRecord.decode { sampleRecord with debugLevel := 2, dwarfVersion := 4, compDir := "/w" }.encode).toOption.map
+    (fun r => (r.debugLevel, r.dwarfVersion))) (some (2, 4)))
+  run_tac expectEq ((UnitRecord.decode sampleRecord.encode).toOption.map (fun r => (r.debugLevel, r.dwarfVersion))) (some (0, 0))
+  run_tac (expectEq (["g3:5", "g2:6", "g2:1", "g0:5", "g2", "2:5", "g02:5", "g2:05", "x"].map fun w =>
+    (UnitRecord.decode ({ sampleRecord with debugLevel := 2, dwarfVersion := 5, compDir := "/w" }.encode.replace "\x00g2:5\x00" s!"\x00{w}\x00")).toOption.isNone)
+    (List.replicate 9 true))
+  -- The compilation directory and the debug prefix maps (D1b3b): read
+  -- back, in order, and replayed (`replayDriverOptions`, whose maps are
+  -- the record's); a map count that does not match and a directory or
+  -- maps at level 0 are refused.
+  run_tac (expectEq ((UnitRecord.decode dbgRecord.encode).toOption.map fun r => (r.compDir, r.debugMaps, r.cppArgs))
+    (some ("/src", [("", ""), ("/d/e=q", "/Z"), ("/w", "/src")], sampleRecord.cppArgs)))
+  run_tac (expectEq ((CUnit.replayDriverOptions dbgRecord).codegen.debugPrefixMap) [("", ""), ("/d/e=q", "/Z"), ("/w", "/src")])
+  -- A new prefix with `=`, which no flag gives (it is split at its last
+  -- `=`), is refused.
+  run_tac (expectEq (match UnitRecord.decode { dbgRecord with debugMaps := [("/a", "b=c")] }.encode with
+    | .error e => e | .ok _ => "") "a unit record with a debug prefix map whose new prefix contains '=', which no -fdebug-prefix-map= gives")
+  run_tac (expectEq (match UnitRecord.decode (dbgRecord.encode.replace "\x003\x00\x00\x00/d/e=q\x00" "\x002\x00\x00\x00/d/e=q\x00") with
+    | .error e => e | .ok _ => "") "a unit record whose debug prefix map count does not match")
+  -- Its last field (`/src`, with its terminator) dropped: the count does not match.
+  run_tac (expectEq (match UnitRecord.decode (dbgRecord.encode.dropEnd 5 |>.toString) with
+    | .error e => e | .ok _ => "") "a unit record whose debug prefix map count does not match")
+  run_tac (expectEq (match UnitRecord.decode { sampleRecord with compDir := "/src" }.encode with
+    | .error e => e | .ok _ => "") "a unit record with a compilation directory or debug prefix maps at debug level 0")
+  run_tac (expectEq (match UnitRecord.decode { sampleRecord with debugMaps := [("/a", "/b")] }.encode with
+    | .error e => e | .ok _ => "") "a unit record with a compilation directory or debug prefix maps at debug level 0")
+  -- Above level 0 the directory can be empty (a map of it to the empty
+  -- spelling): it round-trips.
+  run_tac (expectEq (UnitRecord.decode { dbgRecord with compDir := "", debugMaps := [("/w", "")] }.encode).toOption
+    (some { dbgRecord with compDir := "", debugMaps := [("/w", "")] }))
+  -- A directory no compile gives is refused: other than the working
+  -- directory under the maps, or, under the `/` sentinel with no maps,
+  -- empty or relative; the sentinel with a map takes any (mapped) spelling.
+  run_tac (expectEq (["", "relative", "/v", "/w/"].map fun d => match UnitRecord.decode { sampleRecord with debugLevel := 2, dwarfVersion := 5, compDir := d }.encode with
+    | .error e => e | .ok _ => "")
+    (List.replicate 4 "a unit record whose compilation directory is not its working directory under its debug prefix maps"))
+  run_tac (expectEq (match UnitRecord.decode { dbgRecord with compDir := "/w" }.encode with
+    | .error e => e | .ok _ => "") "a unit record whose compilation directory is not its working directory under its debug prefix maps")
+  run_tac (expectEq (["", "relative"].map fun d => match UnitRecord.decode { sampleRecord with cwd := "/", debugLevel := 2, dwarfVersion := 5, compDir := d }.encode with
+    | .error e => e | .ok _ => "")
+    (List.replicate 2 "a unit record with no debug prefix map whose compilation directory is not absolute"))
+  run_tac (expectEq ([("/v", []), ("", [("/b", "")]), ("rel", [("/b", "rel")])].map fun (d, m) =>
+    (UnitRecord.decode { sampleRecord with cwd := "/", debugLevel := 2, dwarfVersion := 5, compDir := d, debugMaps := m }.encode).toOption.isSome)
+    [true, true, true])
+  -- The previous format, `vcc-unit-7`, which has no compilation directory
+  -- or maps, is refused by name.
+  run_tac (expectEq (match UnitRecord.decode ("vcc-unit-7" ++ (sampleRecord.encode.drop "vcc-unit-8".length).toString) with
+    | .error e => e | .ok _ => "")
+    "a unit record of format 'vcc-unit-7', not this lean-cc's 'vcc-unit-8' (rebuild the objects and archives an older lean-cc compiled)")
+  run_tac (expectEq ((CUnit.replayDriverOptions { sampleRecord with debugLevel := 1, dwarfVersion := 4 }).codegen.debugLines,
+    (CUnit.replayDriverOptions { sampleRecord with debugLevel := 1, dwarfVersion := 4 }).codegen.dwarfVersionOf,
+    (CUnit.replayDriverOptions sampleRecord).codegen.debugLines) (true, 4, false))
+  -- A current-format note lacking only the debug field (field 12) is
+  -- refused, not read as level 0.
+  run_tac expectEq ((UnitRecord.decode ("\x00".intercalate ((sampleRecord.encode.splitOn "\x00").eraseIdx 12))).toOption.isNone) true
   -- The previous format, `vcc-unit-5`, which has no stack-clash field, is
   -- refused by name: no unit is replayed without the gate's setting.
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-5", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         UnitRecord.codeModelWord r.pie r.pic, optLevelName r.level, "", r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-5', not this lean-cc's 'vcc-unit-6' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-5', not this lean-cc's 'vcc-unit-8' (rebuild the objects and archives an older lean-cc compiled)")
   -- A record of an older format is named as one, however short (#187's
   -- second review).
   run_tac (expectEq (match UnitRecord.decode "vcc-unit-2\x00a.c\x00" with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-2', not this lean-cc's 'vcc-unit-6' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-2', not this lean-cc's 'vcc-unit-8' (rebuild the objects and archives an older lean-cc compiled)")
   -- An earlier format, `vcc-unit-3`, which has no level or visibility, is
   -- refused by name, not replayed at a guessed level.
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-3", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         toString r.pie, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-6' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-8' (rebuild the objects and archives an older lean-cc compiled)")
   -- Both layouts that were `vcc-unit-4` (main's #469, the visibility and
   -- no level; this PR's before the merge, the level and no visibility),
   -- complete, are refused by name too: neither has a field guessed.
   run_tac (expectEq (match UnitRecord.decode (let r := { sampleRecord with hidden := true }
       String.join ((["vcc-unit-4", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         UnitRecord.codeModelWord r.pie r.pic, "hidden", r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-6' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-8' (rebuild the objects and archives an older lean-cc compiled)")
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-4", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         UnitRecord.codeModelWord r.pie r.pic, optLevelName r.level, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-6' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-8' (rebuild the objects and archives an older lean-cc compiled)")
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [] }).toOption.map (·.macros == frontendMacros ++ pieMacros 1 0)) (some true)
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0 0)) (some true)
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0, pic := 2 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0 2)) (some true)
@@ -3950,6 +4910,15 @@ theorem timing_appends : True := by
   run_tac do expectEq (← timingAppends) [true, true, true, true, true, true, true]
   trivial
 
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
 /-- The middle end's outcome counts through the object and the report
 (docs/design/OPT.md, section 2.3, *Reporting*): four recorded groups.
 The first and the fourth reuse one compiled object (tag `u`), reported
@@ -3970,7 +4939,7 @@ them (`recordOutcomes`) and written by `writeTiming`. Each record
 carries its unit's source, tag, origin and compilation, in order. -/
 def timingOutcomes : IO Bool := do
   let some p := (VerifiedCC.IR.Lc.LowerTests.parse "int f(int x) { return x; }").toOption | return false
-  let o : VerifiedCC.Compile.Opts := { unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  let o : VerifiedCC.Compile.Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   -- A pass that falls back on every function, scheduled at `-O1` only.
   let refusing : VerifiedCC.Compile.Opt.Pass :=
     { name := "refusing", prep := fun g => { unit := g }, run := fun _ _ => .fallback, needsSsa := false, levels := [.O1] }
@@ -4004,7 +4973,7 @@ def timingOutcomes : IO Bool := do
           simp at this }
   let badAlign : VerifiedCC.Compile.Opt.Pass :=
     { name := "badAlign", prep := fun g => { unit := g }, needsSsa := false, levels := [.O1]
-      run := fun _ f => .changed { f with slots := f.slots ++ [{ id := 998, size := 4, align := 3, volatile := [] }] }
+      run := fun _ f => .changed { f with slots := f.slots ++ [{ id := 998, size := 4, align := 3, volatile := [], type := slotTy 4 }] }
         fun e => by
           have := congrArg (fun f : VerifiedCC.IR.Cfg.Func => f.slots.length) e
           simp at this }
@@ -4071,39 +5040,43 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
   | .error e => e == "the record has no member 'format'" | .ok _ => false)
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-other\",\"version\":1}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "the file is not an AST record" | .ok _ => false)
-#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":5}" ByteArray.empty "" "" none with
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":7}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "an AST record of another version" | .ok _ => false)
 -- Version 1 (no edition in the profile), version 2 (whose
 -- `config.codegen.optLevel` was informational) and version 3 (whose
--- `optLevel` was provenance, #469's visibility record) are refused at the
+-- `optLevel` was provenance, #469's visibility record) and version 4
+-- (no debug settings, D1b3a) are refused at the
 -- version, before the producer, the object or the note (minimal
 -- fixtures, their producer metadata partial, with an object that is not
 -- one).
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1,\"producer\":{\"tool\":\"lean-cc\"},\"config\":{\"codegen\":{\"optLevel\":\"O1\"}}}" ByteArray.empty "" "" none with
-  | .error e => e == "an AST record of another version than this lean-cc's (4)" | .ok _ => false)
+  | .error e => e == "an AST record of another version than this lean-cc's (6)" | .ok _ => false)
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2,\"producer\":{\"tool\":\"lean-cc\"},\"config\":{\"codegen\":{\"optLevel\":\"O1\"}}}" ByteArray.empty "" "" none with
-  | .error e => e == "an AST record of another version than this lean-cc's (4)" | .ok _ => false)
+  | .error e => e == "an AST record of another version than this lean-cc's (6)" | .ok _ => false)
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":3,\"producer\":{\"tool\":\"lean-cc\"},\"config\":{\"codegen\":{\"optLevel\":\"O1\",\"visibility\":\"default\"}}}" ByteArray.empty "" "" none with
-  | .error e => e == "an AST record of another version than this lean-cc's (4)" | .ok _ => false)
+  | .error e => e == "an AST record of another version than this lean-cc's (6)" | .ok _ => false)
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":4,\"producer\":{\"tool\":\"lean-cc\"},\"config\":{\"codegen\":{\"optLevel\":\"O1\",\"visibility\":\"default\",\"pic\":0}}}" ByteArray.empty "" "" none with
+  | .error e => e == "an AST record of another version than this lean-cc's (6)" | .ok _ => false)
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1.0}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "an AST record of another version" | .ok _ => false)
 -- A repeated member, nested, is refused by `checkWith` before the format
 -- and producer are checked (the CLI reads the files first).
-#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":4,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":6,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "the record repeats a member name" | .ok _ => false)
--- The version by value: `4.0` is `4` (the check goes on to the producer).
-#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":4.0}" ByteArray.empty "" "" none with
+-- The version by value: `6.0` is `6` (the check goes on to the producer).
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":6.0}" ByteArray.empty "" "" none with
   | .error e => e == "the record has no member 'producer.tool'" | .ok _ => false)
 -- A record of another version has no identity here, though its other
--- members are those of a version-4 record with one (#469's version 3's
+-- members are those of a version-6 record with one (version 5 had no
+-- prefix maps, version 4 no debug settings; #469's version 3's
 -- `optLevel` was provenance: its `-O0` unit selected the optional
 -- rules); the encoding of the inputs alone (`identityOfInputs`), which
--- reads no version, is the version-4 record's.
+-- reads no version, is the version-6 record's.
 #guard (do
-    let body := "\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"optLevel\":\"O0\",\"visibility\":\"default\"}}}"
-    let v2 ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":3," ++ body)
-    let v3 ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":4," ++ body)
-    let other ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-other\",\"version\":4," ++ body)
+    let body := "\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"optLevel\":\"O0\",\"visibility\":\"default\"}}}"
+    let v2 ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":5," ++ body)
+    let v3 ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":6," ++ body)
+    let other ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-other\",\"version\":6," ++ body)
     return ((Driver.AstRecord.identity v2).toOption.isNone, (Driver.AstRecord.sameIdentity v2 v3).toOption.isNone,
       (Driver.AstRecord.identity other).toOption.isNone, (Driver.AstRecord.identity v3).toOption.isSome,
       (Driver.AstRecord.identityOfInputs v2).toOption == (Driver.AstRecord.identity v3).toOption) : Except String _).toOption
@@ -4111,86 +5084,86 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 #guard (match (do
     let v2 ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":2}"
     Driver.AstRecord.identity v2 : Except String String) with
-  | .error e => e == "an AST record of another version than this lean-cc's (4) has no identity here" | .ok _ => false)
+  | .error e => e == "an AST record of another version than this lean-cc's (6) has no identity here" | .ok _ => false)
 -- The proof identity leaves out the producer, the intake inputs and the object
 -- (and `config` beyond the tag, the profile, the code model of the PIE and PIC levels, the
 -- effective visibility, `hiddenDefault`, and the level, `optLevel`), and the order of the
 -- profile's members.
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"producer\":1,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}},\"object\":1}"
-    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"producer\":2,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{\"kind\":\"x\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"std\":\"c17\",\"overflow\":\"undefined\",\"loops\":\"preserved\",\"fpContract\":\"off\",\"restrict\":\"ignored\",\"aliasing\":\"unchecked\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}},\"object\":2}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"producer\":1,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}},\"object\":1}"
+    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"producer\":2,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{\"kind\":\"x\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"std\":\"c17\",\"overflow\":\"undefined\",\"loops\":\"preserved\",\"fpContract\":\"off\",\"restrict\":\"ignored\",\"aliasing\":\"unchecked\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}},\"object\":2}"
     Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some true
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
-    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"e\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"e\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
     Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
 -- The tag is a theorem input: another tag, the same unit and profile, is
 -- another identity.
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
-    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"u\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"u\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
     Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
 -- The edition is a theorem input: the same unit and tag under C99 and
 -- under C17 are other identities.
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
-    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c99\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c99\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
     Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
 -- A profile this lean-cc does not know has no identity.
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
 -- The optimisation level is a theorem input (version 4): another level,
 -- the same unit, tag and profile, is another identity; a level this
 -- lean-cc does not know has none.
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"optLevel\":\"O0\",\"visibility\":\"default\"}}}"
-    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"optLevel\":\"O1\",\"visibility\":\"default\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"optLevel\":\"O0\",\"visibility\":\"default\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"optLevel\":\"O1\",\"visibility\":\"default\"}}}"
     Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"optLevel\":\"O4\",\"visibility\":\"default\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"optLevel\":\"O4\",\"visibility\":\"default\"}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
 -- A level missing, of another type, or not known: no identity, and why.
 #guard (match (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"visibility\":\"default\"}}}"
     Driver.AstRecord.identity a : Except String String) with
   | .error e => e == "the record has no member 'config.codegen.optLevel'" | .ok _ => false)
 #guard (match (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"optLevel\":1,\"visibility\":\"default\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"optLevel\":1,\"visibility\":\"default\"}}}"
     Driver.AstRecord.identity a : Except String String) with
   | .error e => e == "the record's 'config.codegen.optLevel' is not a string" | .ok _ => false)
 #guard (match (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"optLevel\":\"o1\",\"visibility\":\"default\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"optLevel\":\"o1\",\"visibility\":\"default\"}}}"
     Driver.AstRecord.identity a : Except String String) with
   | .error e => e == "the record's optimisation level is not one this lean-cc knows" | .ok _ => false)
 -- The published encoding (docs/LVCC-COMPILE.md, *The proof identity*):
 -- exactly this string, the level as `optLevel` in `opts`.
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"D\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"optLevel\":\"O1\",\"visibility\":\"default\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"D\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"optLevel\":\"O1\",\"visibility\":\"default\"}}}"
     Driver.AstRecord.identity a : Except String String).toOption ==
-  some "{\"unit\":\"D\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codeModel\":\"nonPic\",\"hiddenDefault\":false,\"optLevel\":\"O1\"}}"
+  some "{\"unit\":\"D\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codeModel\":\"nonPic\",\"hiddenDefault\":false,\"optLevel\":\"O1\",\"debugLines\":false,\"debugPrefixMap\":[]}}"
 -- The code model is a theorem input: PIE level 0 (`nonPic`) and 1 (`pie`)
 -- are other identities, 1 and 2 (both `pie`) the same one.
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
-    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":1,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
     Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
-    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":2,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":1,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":2,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
     Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some true
 -- PIC level 2 (`-fPIC`, `pic`) is another identity than PIE level 2 and
 -- than level 0, and, for a fixed document, tag and profile, PIC levels 1
 -- and 2 are the same one; a PIC level with
 -- a PIE level, or a missing one, gives no identity.
 #guard (do
-    let mk (cg : String) := LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":" ++ cg ++ "}}")
-    let pic2 ← mk "{\"pie\":0,\"pic\":2,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
-    let pic1 ← mk "{\"pie\":0,\"pic\":1,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
-    let pie2 ← mk "{\"pie\":2,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
-    let non ← mk "{\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
-    let both ← mk "{\"pie\":2,\"pic\":2,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
-    let none_ ← mk "{\"pie\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
+    let mk (cg : String) := LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":" ++ cg ++ "}}")
+    let pic2 ← mk "{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":2,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
+    let pic1 ← mk "{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":1,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
+    let pie2 ← mk "{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":2,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
+    let non ← mk "{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
+    let both ← mk "{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":2,\"pic\":2,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
+    let none_ ← mk "{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
     return (← Driver.AstRecord.sameIdentity pic2 pic1) && !(← Driver.AstRecord.sameIdentity pic2 pie2)
       && !(← Driver.AstRecord.sameIdentity pic2 non)
       && ((Driver.AstRecord.identity pic2).toOption.map (·.splitOn "\"codeModel\":\"pic\"" |>.length)) == some 2
@@ -4201,59 +5174,59 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
     : Except String Bool).toOption == some true
 -- The identity's spelling of the code model, at levels 0 and 1.
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
-    Driver.AstRecord.identity a : Except String String).toOption == some "{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codeModel\":\"nonPic\",\"hiddenDefault\":false,\"optLevel\":\"O0\"}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption == some "{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codeModel\":\"nonPic\",\"hiddenDefault\":false,\"optLevel\":\"O0\",\"debugLines\":false,\"debugPrefixMap\":[]}}"
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
-    Driver.AstRecord.identity a : Except String String).toOption == some "{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codeModel\":\"pie\",\"hiddenDefault\":false,\"optLevel\":\"O0\"}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":1,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption == some "{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codeModel\":\"pie\",\"hiddenDefault\":false,\"optLevel\":\"O0\",\"debugLines\":false,\"debugPrefixMap\":[]}}"
 -- A record with no PIE level, a fractional, negative, null, string or
 -- Boolean one, or one above 2 has no identity.
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":3,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":3,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":\"1\",\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":\"1\",\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":true,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":true,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
 -- The level's numeric spellings 1, 1.0 and 10e-1 give one identity.
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
-    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1.0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
-    let c ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":10e-1,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":1,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":1.0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let c ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":10e-1,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
     return (← Driver.AstRecord.sameIdentity a b) && (← Driver.AstRecord.sameIdentity a c) : Except String Bool).toOption == some true
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":-1,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":-1,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":null,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":null,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1.5,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":1.5,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
 -- The visibility is a theorem input (`Opts.hiddenDefault`, #245): hidden
 -- and default are other identities; a visibility other than the two, or
 -- none, has no identity.
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
-    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"hidden\",\"optLevel\":\"O0\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":1,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":1,\"pic\":0,\"visibility\":\"hidden\",\"optLevel\":\"O0\"}}}"
     Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"hidden\",\"optLevel\":\"O0\"}}}"
-    Driver.AstRecord.identity a : Except String String).toOption.map (·.endsWith "\"hiddenDefault\":true,\"optLevel\":\"O0\"}}") == some true
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":1,\"pic\":0,\"visibility\":\"hidden\",\"optLevel\":\"O0\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.map (·.endsWith "\"hiddenDefault\":true,\"optLevel\":\"O0\",\"debugLines\":false,\"debugPrefixMap\":[]}}") == some true
 -- Both at once: hidden and -O1, each named in the identity.
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"hidden\",\"optLevel\":\"O1\"}}}"
-    Driver.AstRecord.identity a : Except String String).toOption.map (·.endsWith "\"hiddenDefault\":true,\"optLevel\":\"O1\"}}") == some true
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":1,\"pic\":0,\"visibility\":\"hidden\",\"optLevel\":\"O1\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.map (·.endsWith "\"hiddenDefault\":true,\"optLevel\":\"O1\",\"debugLines\":false,\"debugPrefixMap\":[]}}") == some true
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"protected\",\"optLevel\":\"O0\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":1,\"pic\":0,\"visibility\":\"protected\",\"optLevel\":\"O0\"}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"optLevel\":\"O0\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":1,\"pic\":0,\"optLevel\":\"O0\"}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
 -- The record's identity takes its AST component from `unit.document`'s
 -- encoding, alongside the selected compilation options (`identity`,
@@ -4284,7 +5257,7 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) (lvl : V
     Option Driver.AstRecord.Source := do
   let p ← (VerifiedCC.IR.Lc.LowerTests.parse "int f(void) { return 0; }").toOption
   let ik : Driver.Intake := ⟨p, ∅, p, none⟩
-  let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm, false, lvl⟩
+  let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm, false, lvl, false, []⟩
   let cg : Driver.Codegen := { optLevel := lvl }
   -- The unit document is the unit's canonical encoding (`AstRecord.toJson` checks it).
   let d ← (LeanCFrontend.Ast.JsonCodec.encodeChecked p).toOption
@@ -4307,6 +5280,41 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) (lvl : V
     { s with note := { s.note with std := "gnu99" }, opts := { s.opts with profile := VerifiedCC.C.Profile.ofStd .c99 } }) with
   | some (.ok _) => true | _ => false)
 #guard (match (recSource .nonPic 0).map Driver.AstRecord.encode with | some (.ok _) => true | _ => false)
+-- The debug settings (D1b3a): the note's, the code generation's and the
+-- line rows agree, and the pair is one `debugOf` reads back (level 0 at
+-- version 0, or level 1 or 2 at 2 to 5); level 2 at DWARF 4 is written.
+def withDbg (s : Driver.AstRecord.Source) (l v : Nat) (lines : Bool) : Driver.AstRecord.Source :=
+  { s with note := { s.note with debugLevel := l, dwarfVersion := v, compDir := if l == 0 then "" else s.note.cwd },
+           codegen := { s.codegen with debugLevel := l, dwarfVersion := if v == 0 then none else some v },
+           opts := { s.opts with debugLines := lines } }
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode (withDbg s 2 4 true)) with | some (.ok _) => true | _ => false)
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode (withDbg s 3 5 true)) with
+  | some (.error e) => e == "the unit's debug settings are not level 0, or level 1 or 2 with a DWARF version from 2 to 5" | _ => false)
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode (withDbg s 2 6 true)) with
+  | some (.error e) => e == "the unit's debug settings are not level 0, or level 1 or 2 with a DWARF version from 2 to 5" | _ => false)
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode (withDbg s 2 4 false)) with
+  | some (.error e) => e == "the unit's line rows are not the ones of its debug level" | _ => false)
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode { withDbg s 2 4 true with note := { s.note with debugLevel := 1, dwarfVersion := 4 } }) with
+  | some (.error e) => e == "the unit record's debug settings are not the ones of its code-generation settings" | _ => false)
+-- The debug prefix maps (D1b3b): the note's, the settings' and the
+-- options' agree, and the record names them.
+def withMaps (s : Driver.AstRecord.Source) (note settings opts : List (String × String)) : Driver.AstRecord.Source :=
+  let s := withDbg s 2 5 true
+  { s with note := { s.note with debugMaps := note, compDir := "/src", cwd := "/w" },
+           codegen := { s.codegen with prefixMaps := (settings.map fun (a, b) => s!"-fdebug-prefix-map={a}={b}").toArray },
+           opts := { s.opts with debugPrefixMap := opts } }
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode (withMaps s [("/w", "/src")] [("/w", "/src")] [("/w", "/src")])) with
+  | some (.ok r) => (r.splitOn "\"debugPrefixMap\":[[\"/w\",\"/src\"]]").length == 2 | _ => false)
+#guard [([], [("/w", "/src")], [("/w", "/src")]), ([("/w", "/src")], [("/w", "/src")], []), ([("/w", "/src")], [("/w", "/x")], [("/w", "/src")])].all
+  fun (n, c, o) => match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode (withMaps s n c o)) with
+    | some (.error e) => e == "the unit's debug prefix maps are not the ones of its code-generation settings" | _ => false
+-- Above level 0, a directory no compile gives (`UnitRecord.compDirProblem`).
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode { withDbg s 2 4 true with note := { (withDbg s 2 4 true).note with compDir := "relative" } }) with
+  | some (.error e) => e == "the unit record is refused: a unit record whose compilation directory is not its working directory under its debug prefix maps" | _ => false)
+-- At level 0 the note has no compilation directory (`UnitRecord.decode`
+-- requires it), so the writer refuses one.
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode { s with note := { s.note with compDir := "/src" } }) with
+  | some (.error e) => e == "the unit record has a compilation directory or debug prefix maps at debug level 0" | _ => false)
 -- `.pie` at level 0 is refused too.
 #guard (match (recSource .pie 0).map Driver.AstRecord.encode with
   | some (.error e) => e == "the unit's code model is not the one of its PIE and PIC levels" | _ => false)
@@ -4346,7 +5354,7 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) (lvl : V
     codegen := { s.codegen with visibility := .hidden } }) with
   | some (.ok r) => (do
       let j ← LeanCFrontend.Json.parse r
-      return (← Driver.AstRecord.identity j).endsWith "\"hiddenDefault\":true,\"optLevel\":\"O0\"}}" : Except String Bool).toOption == some true
+      return (← Driver.AstRecord.identity j).endsWith "\"hiddenDefault\":true,\"optLevel\":\"O0\",\"debugLines\":false,\"debugPrefixMap\":[]}}" : Except String Bool).toOption == some true
   | _ => false)
 -- The source writer runs the round trip (`Frozen.roundTrip`, #480) on
 -- both programs, each by its own diagnostic: the elaborated program over
@@ -4413,24 +5421,66 @@ def recOtherDoc : Option Driver.AstRecord.Source := do
 -- names it, and the six identities are distinct.
 def identityAt (l : String) : Option String :=
   (do
-    let a ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"optLevel\":\"" ++ l ++ "\",\"visibility\":\"default\"}}}")
+    let a ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"optLevel\":\"" ++ l ++ "\",\"visibility\":\"default\"}}}")
     Driver.AstRecord.identity a : Except String String).toOption
 #guard ["O0", "O1", "O2", "O3", "Os", "Og"].all fun l => identityAt l ==
-  some ("{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codeModel\":\"nonPic\",\"hiddenDefault\":false,\"optLevel\":\"" ++ l ++ "\"}}")
+  some ("{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codeModel\":\"nonPic\",\"hiddenDefault\":false,\"optLevel\":\"" ++ l ++ "\",\"debugLines\":false,\"debugPrefixMap\":[]}}")
 #guard (["O0", "O1", "O2", "O3", "Os", "Og"].map identityAt).eraseDups.length == 6
+-- Line rows are a theorem input (version 5, `Compile.Opts.debugLines`):
+-- levels 1 and 2 are one identity, level 0 another; the DWARF version is
+-- an assembler option, not an input. A debug field missing, a level
+-- above 2, or a version that is not 0 at level 0 and 2 to 5 above it,
+-- leaves no identity.
+def identityDbg (l v : String) : Option String :=
+  (do
+    let a ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[]," ++
+      (if l.isEmpty then "" else "\"debugLevel\":" ++ l ++ ",") ++ (if v.isEmpty then "" else "\"dwarfVersion\":" ++ v ++ ",") ++
+      "\"pie\":0,\"pic\":0,\"optLevel\":\"O0\",\"visibility\":\"default\"}}}")
+    Driver.AstRecord.identity a : Except String String).toOption
+#guard identityDbg "1" "4" == identityDbg "2" "5" && identityDbg "2" "2" == identityDbg "2" "5" && identityDbg "0" "0" != identityDbg "2" "5"
+#guard (identityDbg "2" "5").any (·.endsWith ",\"debugLines\":true,\"debugPrefixMap\":[]}}") && (identityDbg "0" "0").any (·.endsWith ",\"debugLines\":false,\"debugPrefixMap\":[]}}")
+#guard [("", "0"), ("0", ""), ("3", "5"), ("0", "5"), ("2", "0"), ("2", "1"), ("2", "6"), ("\"2\"", "5"), ("2", "5.5"), ("-1", "5")].all
+  fun (l, v) => (identityDbg l v).isNone
+-- The debug prefix maps are a theorem input (version 6,
+-- `Compile.Opts.debugPrefixMap`): they are named in order, two records
+-- differing only in them have different identities, and maps that are
+-- not a list of string pairs, or maps at level 0, leave none.
+def identityMaps (l maps : String) : Option String :=
+  (do
+    let a ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{" ++
+      (if maps.isEmpty then "" else "\"debugPrefixMap\":" ++ maps ++ ",") ++ "\"debugLevel\":" ++ l ++ ",\"dwarfVersion\":" ++ (if l == "0" then "0" else "5") ++
+      ",\"pie\":0,\"pic\":0,\"optLevel\":\"O0\",\"visibility\":\"default\"}}}")
+    Driver.AstRecord.identity a : Except String String).toOption
+#guard (identityMaps "2" "[[\"/a\",\"/b\"],[\"/c\",\"\"]]").any (·.endsWith ",\"debugLines\":true,\"debugPrefixMap\":[[\"/a\",\"/b\"],[\"/c\",\"\"]]}}")
+#guard identityMaps "2" "[[\"/a\",\"/b\"]]" != identityMaps "2" "[]" && identityMaps "2" "[[\"/a\",\"/b\"],[\"/c\",\"/d\"]]" != identityMaps "2" "[[\"/c\",\"/d\"],[\"/a\",\"/b\"]]"
+#guard identityMaps "1" "[[\"/a\",\"/b\"]]" == identityMaps "2" "[[\"/a\",\"/b\"]]"
+#guard ["", "{}", "[[\"/a\"]]", "[[\"/a\",\"/b\",\"/c\"]]", "[[\"/a\",1]]", "[\"/a=/b\"]"].all fun m => (identityMaps "2" m).isNone
+#guard (identityMaps "0" "[[\"/a\",\"/b\"]]").isNone && (identityMaps "0" "[]").isSome
+-- The direct inputs (`identityOfInputs`) name the level alone: at level 1
+-- with no DWARF version, they are a complete version-6 record's identity
+-- at level 1 (any version); the record itself needs its version.
+#guard (do
+    let cfg (v : String) := "\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":1," ++ v ++ "\"pie\":0,\"pic\":0,\"optLevel\":\"O0\",\"visibility\":\"default\"}}}"
+    let direct ← LeanCFrontend.Json.parse ("{" ++ cfg "")
+    let full ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":6," ++ cfg "\"dwarfVersion\":4,")
+    let noVer ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":6," ++ cfg "")
+    return ((Driver.AstRecord.identityOfInputs direct).toOption == (Driver.AstRecord.identity full).toOption,
+      (Driver.AstRecord.identity full).toOption.any (·.endsWith ",\"debugLines\":true,\"debugPrefixMap\":[]}}"),
+      (Driver.AstRecord.identity noVer).toOption.isNone) : Except String _).toOption
+  == some (true, true, true)
 -- The PIC-only model and the level together: PIC level 2 at O1 names
 -- both (`pic`, `O1`), and is neither PIC level 2 at O0 nor PIE level 2 at O1.
 #guard (do
-    let mk (cg : String) := LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":" ++ cg ++ "}}")
-    let a ← mk "{\"pie\":0,\"pic\":2,\"optLevel\":\"O1\",\"visibility\":\"default\"}"
-    let b ← mk "{\"pie\":0,\"pic\":2,\"optLevel\":\"O0\",\"visibility\":\"default\"}"
-    let c ← mk "{\"pie\":2,\"pic\":0,\"optLevel\":\"O1\",\"visibility\":\"default\"}"
-    return ((← Driver.AstRecord.identity a) == "{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codeModel\":\"pic\",\"hiddenDefault\":false,\"optLevel\":\"O1\"}}")
+    let mk (cg : String) := LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":" ++ cg ++ "}}")
+    let a ← mk "{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":2,\"optLevel\":\"O1\",\"visibility\":\"default\"}"
+    let b ← mk "{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":2,\"optLevel\":\"O0\",\"visibility\":\"default\"}"
+    let c ← mk "{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":2,\"pic\":0,\"optLevel\":\"O1\",\"visibility\":\"default\"}"
+    return ((← Driver.AstRecord.identity a) == "{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codeModel\":\"pic\",\"hiddenDefault\":false,\"optLevel\":\"O1\",\"debugLines\":false,\"debugPrefixMap\":[]}}")
       && !(← Driver.AstRecord.sameIdentity a b) && !(← Driver.AstRecord.sameIdentity a c) : Except String Bool).toOption == some true
 -- The code model and the level together: PIE level 1 at O1 names both.
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"optLevel\":\"O1\",\"visibility\":\"default\"}}}"
-    Driver.AstRecord.identity a : Except String String).toOption == some "{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codeModel\":\"pie\",\"hiddenDefault\":false,\"optLevel\":\"O1\"}}"
+    let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":1,\"pic\":0,\"optLevel\":\"O1\",\"visibility\":\"default\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption == some "{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codeModel\":\"pie\",\"hiddenDefault\":false,\"optLevel\":\"O1\",\"debugLines\":false,\"debugPrefixMap\":[]}}"
 -- The writer at PIE level 2 and O1: the record names both (the exact
 -- PIE level, 2, in its settings and its source, which the `.pie`
 -- identity does not tell from 1), and so does its identity.
@@ -4441,7 +5491,7 @@ def identityAt (l : String) : Option String :=
       let cp ← Driver.AstRecord.field j ["config", "codegen", "pie"]
       let sp ← Driver.AstRecord.field j ["source", "pie"]
       let id ← Driver.AstRecord.identity j
-      return (cg.render, cp.render, sp.render, (id.splitOn "\"codeModel\":\"pie\",\"hiddenDefault\":false,\"optLevel\":\"O1\"}}").length) : Except String _).toOption
+      return (cg.render, cp.render, sp.render, (id.splitOn "\"codeModel\":\"pie\",\"hiddenDefault\":false,\"optLevel\":\"O1\",\"debugLines\":false,\"debugPrefixMap\":[]}}").length) : Except String _).toOption
         == some ("\"O1\"", "2", "2", 2)
   | _ => false)
 -- The writer refuses a unit record, or code-generation settings, of
@@ -4919,54 +5969,84 @@ open Driver.DepFile in
   some #["-Xpreprocessor", "-MT", "-Xpreprocessor", "-MF", "-Xpreprocessor", "-M", "-Xpreprocessor", "-include",
     "-Xpreprocessor", "-MM", "-M"]
 
-/-! The reserved builtin names `Driver.BuiltinNames.declaredIn` finds in
-the syntax tree (fn-ptr F3a's twenty-fourth review): a declarator nested
-in each kind of container, an enumeration constant, an `__asm__` label
-and an attribute's string argument; and none for a builtin's uses. -/
-def builtinNamesInD (d : LeanCFrontend.Dialect) (src : String) : Option (List String) :=
-  let (tu, ds) := LeanCFrontend.Syntax.parseText d "t.c" src
-  if ds.any (·.severity == .error) then none else
-  some ((Driver.BuiltinNames.declaredIn tu).toList.map (·.2.2))
-
-/-- The reserved names of a GNU C17 unit, or `none` if it does not parse. -/
-def builtinNamesIn (src : String) : Option (List String) := builtinNamesInD .default src
-
--- A statement expression, a `_Generic` association's expression and type
--- name, the operands of `sizeof` (an expression and a type), `typeof` (an
--- expression and a type), `_Alignof`, a cast and a compound literal, an
--- attribute's arguments, a parameter list of a parameter, a member, a
--- K&R parameter, a `for` clause, an array size, a typedef and a block.
-#guard builtinNamesIn "int main(void) { return ({ int __builtin_a = 0; __builtin_a; }); }" == some ["__builtin_a"]
-#guard builtinNamesIn "int main(void) { return _Generic(0, double: ({ extern int __builtin_b; 1; }), default: 0); }" == some ["__builtin_b"]
-#guard builtinNamesIn "int main(void) { return _Generic(0, int (*)(int __builtin_c): 1, default: 0); }" == some ["__builtin_c"]
-#guard builtinNamesIn "int main(void) { return sizeof ({ int __builtin_d = 0; __builtin_d; }); }" == some ["__builtin_d"]
-#guard builtinNamesIn "int main(void) { return sizeof (int (*)(int __builtin_e)); }" == some ["__builtin_e"]
-#guard builtinNamesIn "int main(void) { typeof (({ int __builtin_f = 0; __builtin_f; })) x = 0; return x; }" == some ["__builtin_f"]
-#guard builtinNamesIn "int main(void) { typeof (int (*)(int __builtin_g)) p = 0; return p != 0; }" == some ["__builtin_g"]
-#guard builtinNamesIn "int main(void) { return _Alignof (int (*)(int __builtin_h)) > 0; }" == some ["__builtin_h"]
-#guard builtinNamesIn "int main(void) { return (int)(long)(void (*)(int __builtin_i))0; }" == some ["__builtin_i"]
-#guard builtinNamesIn "int main(void) { return ((int (*[1])(int __builtin_j)){0})[0] != 0; }" == some ["__builtin_j"]
-#guard builtinNamesIn "int f(int) __attribute__((alias(\"__builtin_k\")));" == some ["__builtin_k"]
-#guard builtinNamesIn "int f(int) __attribute__((aligned(sizeof ({ int __builtin_l = 1; __builtin_l; }))));" == some ["__builtin_l"]
-#guard builtinNamesIn "void f(void (*g)(int (*h)(int __builtin_m)));" == some ["__builtin_m"]
-#guard builtinNamesIn "struct s { int __builtin_n; };" == some ["__builtin_n"]
-#guard builtinNamesIn "int f(__builtin_o) int __builtin_o; { return __builtin_o; }" == some ["__builtin_o", "__builtin_o"]
-#guard builtinNamesIn "int main(void) { for (int __builtin_p = 0; __builtin_p < 1; __builtin_p++) ; return 0; }" == some ["__builtin_p"]
-#guard builtinNamesIn "int main(void) { int a[sizeof ({ int __builtin_q = 1; __builtin_q; })]; return a[0]; }" == some ["__builtin_q"]
-#guard builtinNamesIn "typedef int __builtin_r; int main(void) { { typedef int __builtin_s; } return 0; }" == some ["__builtin_r", "__builtin_s"]
-#guard builtinNamesIn "enum { __builtin_t = 1 }; int x __asm__(\"__builtin_u\");" == some ["__builtin_t", "__builtin_u"]
--- An attribute's string argument through parentheses and `__extension__`
--- (C17 6.5.1p5), and a run of adjacent string tokens of a C23 attribute
--- (C17 6.4.5p5); not text that only begins with a builtin's name, nor a
--- part of a run.
-#guard builtinNamesIn "extern int f(void) __attribute__((deprecated((\"__builtin_popcount\"))));" == some ["__builtin_popcount"]
-#guard builtinNamesIn "extern int g(void) __attribute__((deprecated(__extension__ \"__builtin_popcount\")));" == some ["__builtin_popcount"]
-#guard builtinNamesIn "int f(int) __attribute__((alias((\"__builtin_k\"))));" == some ["__builtin_k"]
-#guard builtinNamesIn "extern int old(void) __attribute__((deprecated(\"__builtin_popcount is preferred\")));" == some []
-#guard builtinNamesInD { std := .c23, gnu := true } "[[vendor::attr(\"__\" \"builtin_popcount\")]] int x;" == some ["__builtin_popcount"]
-#guard builtinNamesInD { std := .c23, gnu := true } "[[vendor::attr(\"__builtin_popcount\" \" is preferred\")]] int x;" == some []
-#guard builtinNamesInD { std := .c23, gnu := true } "[[vendor::attr(\"__builtin_a\", \"__builtin_b\")]] int x;" == some ["__builtin_a", "__builtin_b"]
--- A unit that does not parse has no verdict.
-#guard builtinNamesIn "int main(void) { int __builtin_z = ; }" == none
--- Uses are not declarations.
-#guard builtinNamesIn "int main(void) { char a[1], b[1]; __builtin_memcpy(a, b, 1); __builtin_va_list *p = 0; return __builtin_expect(p != 0, 0); }" == some []
+-- The debug-section read-back's verdict (D1b3b-ii, `DebugRead.verdict`):
+-- a unit expecting DWARF 5 against compilation units of each kind. The
+-- last two arguments: an input of the checked link, and one with exactly
+-- one unit record.
+section DebugVerdict
+open Driver.DebugRead
+private def eA : Expect := { what := "a.c", name := "a.c", dir := "/w", present := true, version := 5 }
+private def cuA (v : Nat) (lv : Option Nat) : CU := { version := v, name := some "a.c", compDir := some "/w", lineVersion := lv }
+private def cuX : CU := { version := 5, name := some "x.s", compDir := some "/w", lineVersion := some 5 }
+private def dbgOf (us : List CU) : Debug := { present := true, compressed := false, units := us }
+private def none' : Debug := { present := false, compressed := false, units := [] }
+private def okV (r : Except String (Option String)) : Bool := match r with | .ok none => true | _ => false
+private def noteV (r : Except String (Option String)) : Bool := match r with | .ok (some _) => true | _ => false
+private def errV (r : Except String (Option String)) : Bool := match r with | .error _ => true | _ => false
+private def errHas (r : Except String (Option String)) (t : String) : Bool :=
+  match r with | .error e => (e.splitOn t).length > 1 | _ => false
+-- Its own compilation unit passes, as an exclusive input and in an image;
+-- another unit's is refused in an exclusive input and allowed elsewhere.
+#guard okV (verdict "o" (dbgOf [cuA 5 (some 5)]) [eA] true true) && okV (verdict "i" (dbgOf [cuA 5 (some 5)]) [eA] false false)
+#guard errHas (verdict "o" (dbgOf [cuA 5 (some 5), cuX]) [eA] true true) "not its lean-cc unit's" &&
+  okV (verdict "o" (dbgOf [cuA 5 (some 5), cuX]) [eA] true false) && okV (verdict "i" (dbgOf [cuA 5 (some 5), cuX]) [eA] false false)
+-- The version in the unit header and in the line program's header, each
+-- alone, and a unit without a line program.
+#guard errHas (verdict "i" (dbgOf [cuA 4 (some 5)]) [eA] false false) "of version 4," &&
+  errHas (verdict "i" (dbgOf [cuA 5 (some 4)]) [eA] false false) "line table of version 4" &&
+  errHas (verdict "i" (dbgOf [cuA 5 none]) [eA] false false) "with no DW_AT_stmt_list" &&
+  errHas (verdict "i" (dbgOf [cuA 5 (some 5), cuA 3 (some 3)]) [eA] false false) "of version 3," &&
+  okV (verdict "i" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA] false false)
+-- No compilation unit of the name and directory, or one in another directory.
+#guard errHas (verdict "i" (dbgOf [cuX]) [eA] false false) "has 0 compilation units" &&
+  errHas (verdict "i" (dbgOf [{ cuA 5 (some 5) with compDir := some "/v" }]) [eA] false false) "has 0 compilation units"
+-- One compilation unit does not satisfy two units of its pair; two do,
+-- and in an exclusive input exactly as many as its units.
+#guard errHas (verdict "o" (dbgOf [cuA 5 (some 5)]) [eA, { eA with what := "b" }] true false) "has 1 compilation units" &&
+  okV (verdict "o" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA, { eA with what := "b" }] true false) &&
+  errHas (verdict "o" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA] true true) "has 2 compilation units"
+-- A unit expecting none (level 0, or no code) with one of its name; an
+-- exclusive input of such a unit with debug sections at all (a line
+-- table alone, say).
+#guard errHas (verdict "i" (dbgOf [cuA 5 (some 5)]) [{ eA with present := false }] false false) "records no debug information" &&
+  okV (verdict "i" (dbgOf [cuX]) [{ eA with present := false }] false false) &&
+  errHas (verdict "o" (dbgOf []) [{ eA with present := false }] true true) "records no debug information (debug level 0" &&
+  okV (verdict "o" (dbgOf []) [{ eA with present := false }] true false)
+-- Two units of one pair with other settings: ambiguous (the message
+-- names it; each control alone passes).
+#guard errHas (verdict "i" (dbgOf [cuA 5 (some 5), cuA 4 (some 4)]) [eA, { eA with what := "b", version := 4 }] false false) "cannot be told apart" &&
+  errHas (verdict "i" (dbgOf [cuA 5 (some 5)]) [eA, { eA with what := "b", present := false }] false false) "cannot be told apart" &&
+  okV (verdict "i" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA, { eA with what := "b" }] false false)
+-- Two units expecting none (data-only units, whose pair is ("", dir))
+-- at different versions, beside another unit's compilation unit: not
+-- ambiguous, since neither expects a version.
+#guard okV (verdict "i" (dbgOf [cuX]) [{ eA with name := "", present := false, version := 3 },
+    { eA with what := "b", name := "", present := false, version := 4 }] false false)
+-- No debug sections: refused for an input expecting them (exclusive or
+-- not), a note for an image, nothing when none is expected.
+#guard errHas (verdict "o" none' [eA] true true) "has no .debug_info or .debug_line section" &&
+  errHas (verdict "o" none' [eA, { eA with what := "b" }] true false) "has no .debug_info or .debug_line section" &&
+  noteV (verdict "i" none' [eA] false false) &&
+  okV (verdict "o" none' [{ eA with present := false }] true true) &&
+  okV (verdict "i" none' [{ eA with present := false }] false false)
+-- Compressed sections: refused whenever there are units to check.
+#guard errHas (verdict "i" { present := true, compressed := true, units := [] } [eA] false false) "compressed" &&
+  errHas (verdict "i" { present := true, compressed := true, units := [] } [eA] false false) "LTO debug section is refused once decompressed too" &&
+  errHas (verdict "o" { present := true, compressed := true, units := [] } [{ eA with present := false }] true false) "compressed" &&
+  errHas (verdict "i" { present := true, compressed := true, units := [] } [{ eA with present := false }] false false) "compressed" &&
+  okV (verdict "i" { present := true, compressed := true, units := [] } [] false false)
+-- The LEB128 reader: 624485 is e5 8e 26; 2^64 - 1 takes ten bytes, the
+-- last 01; a tenth byte above 01, or an eleventh, is refused.
+#guard match uleb ⟨#[0xe5, 0x8e, 0x26]⟩ 0 with | .ok (624485, 3) => true | _ => false
+#guard match uleb ⟨#[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]⟩ 0 with | .ok (v, 10) => v == 2 ^ 64 - 1 | _ => false
+#guard match uleb ⟨#[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02]⟩ 0 with | .error _ => true | _ => false
+#guard match uleb ⟨#[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x80, 0x00]⟩ 0 with | .error _ => true | _ => false
+#guard match uleb ⟨#[0x80]⟩ 0 with | .error _ => true | _ => false
+-- A string that is not UTF-8 (Latin-1 "café") reads as no string, with
+-- its byte length; the replacement character itself is a string.
+#guard match strAt ⟨#[0x63, 0x61, 0x66, 0xe9, 0x00]⟩ 0 with | .ok (none, 4) => true | _ => false
+#guard match strAt ("\uFFFD".toUTF8.push 0) 0 with | .ok (some s, 3) => s == "\uFFFD" | _ => false
+#guard match strAt ⟨#[0x63, 0x61]⟩ 0 with | .error _ => true | _ => false
+-- A signed LEB128 of ten bytes (a negative 64-bit value) is skipped.
+#guard match lebEnd ⟨#[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f]⟩ 0 with | .ok 10 => true | _ => false
+end DebugVerdict

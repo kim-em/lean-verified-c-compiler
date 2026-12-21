@@ -7,6 +7,8 @@ import VerifiedCC.C.SemTestsR1
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.ImageTests
 import Driver.CLinkCheck
+import Main.StartMem
+import VerifiedCC.C.SemTestsR2
 
 /-!
 # The statements' initial states match the loaded image (PR 21's second review)
@@ -29,6 +31,14 @@ does not (the clause `blk.contents i = .int w` of `ImageMem`). That
 memory, `mY`, is an `ImageMem` fixture, not a startup memory (it has no
 block for `main`); `foreign_start_witness` is the full startup witness.
 
+`envTy_complete_either_order` (c17-profile PR 3b): the startup
+selector `Main.StartBuild.envTyDecl` picks the complete declaration of an
+environment object declared as `int a[]` in one unit and `int a[2]` in
+another, in either order of the units, and `Main.StartBuild.envTy` gives its type:
+the type `InitBlock.objEnv` requires (`SemTestsR2.objEnv_complete_either_order`).
+With only the incomplete declaration (`SemTestsR2.LAI`) it falls back to
+that one (`envTy_incomplete_fallback`).
+
 `foreign_start_witness` (PR 21's fourth review): the same unit with a
 full `ImageStart` witness, `y` shared, exposed and revealed at its linked
 address `0x403100` and `main` at `0x401000` (as `C.InitMem.sharedIff` and
@@ -42,7 +52,7 @@ namespace ImageStartTests
 open VerifiedCC VerifiedCC.C VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTests
 
 /-- The unit of `SemTestsR1.LE`, with a tag. -/
-def unitsE : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitE)]
+def unitsE : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ debugLines := false, debugPrefixMap := [], unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitE)]
 
 theorem srcOf_unitsE : Main.srcOf .x86_64_linux unitsE = SemTestsR1.LE := by
   -- The one unit's profile is `Profile.base`, and so is that of an index past it.
@@ -77,7 +87,7 @@ states are not accidentally empty. (A compiled unit cannot be the
 fixture here: the kernel does not evaluate `compileUnit`,
 `Compile/LinkPipelineTests.lean`.) -/
 
-def unitsU : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitU)]
+def unitsU : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ debugLines := false, debugPrefixMap := [], unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitU)]
 
 theorem srcOf_unitsU : Main.srcOf .x86_64_linux unitsU = SemTestsR1.LU := by
   -- The one unit's profile is `Profile.base`, and so is that of an index past it.
@@ -87,7 +97,7 @@ theorem srcOf_unitsU : Main.srcOf .x86_64_linux unitsU = SemTestsR1.LU := by
 /-- `main`'s block, at its link address. -/
 def bMain : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x401000, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit }
+    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
 
 def mU : Mem := { blocks := fun b => if b = 0 then some bMain else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -110,10 +120,13 @@ theorem mU_init : InitMem (Main.srcOf .x86_64_linux unitsU) mU := by
     ⟨fun _ => 0x401000, ?_, ?_, by simp [mU]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mU]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    fun b blk hb => by
+    revert hb; simp only [mU]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [syms_U] at h
     match b, h with
-    | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [syms_U, hst] at h₁
     have : mU.next = 1 := rfl
@@ -187,7 +200,7 @@ theorem image_start_witness (s₀ : MachineState) :
     ⟨0, bMain, "main", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have h1 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [] (.wait [] mUp) (some (.callIn 0x401000 [] [] 0 0))
       (.stmt mainRet0.body (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) :=
-    .callIn trivial hct rfl .nil .nil rfl .nil (Mem.not_envMeets_zero _ _)
+    .callIn trivial hct rfl .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _)
   have h2 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] [] 0 0]
       (.stmt mainRet0.body (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) none
       (.expr (.src (ex (.intConst 0))) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) :=
@@ -203,7 +216,7 @@ theorem image_start_witness (s₀ : MachineState) :
   have h5 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] [] 0 0]
       (.ret (.int 0) (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp)
       (some (.retOut (some (.mk 32 0)) (fun _ => none))) (.wait [] mUp.recordRet) :=
-    .retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+    .retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
       (.done fun b blk _ hb => by obtain ⟨rfl, rfl⟩ := mU_cases b blk (by simpa [mUp, Main.pin, Cont.scopes, Mem.freeAll] using hb); rfl)
       (fun _ b blk _ ⟨hb, _, hobj, _⟩ => by obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; cases hobj)
   let S := openLTS (Main.srcOf .x86_64_linux unitsU) EnvSpec.any
@@ -247,7 +260,7 @@ def abL : Target.Link.Linked :=
 
 def unitAB : LeanCFrontend.Ast.Program := { unitU with globals := #[gv "a" .internal .definition, gv "b" .internal .definition] }
 
-def unitsAB : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitAB)]
+def unitsAB : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ debugLines := false, debugPrefixMap := [], unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitAB)]
 
 /-- The symbols are `a`, `b` (blocks 0 and 1) and `main`. -/
 theorem syms_AB : (Main.srcOf .x86_64_linux unitsAB).syms = [⟨some 0, "a"⟩, ⟨some 0, "b"⟩, ⟨none, "main"⟩] := by decide
@@ -259,7 +272,8 @@ theorem pins_AB : (Main.pins .x86_64_linux unitsAB abL).map (fun c => (c.p, c.q,
 /-- An unrevealed `int` block, the one `mAB` gives `a` and `b`. -/
 def blkI : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [] }
+    born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    ty := .declared { target := .x86_64_linux, unit := 0, comps := unitAB.composites, enums := unitAB.enums, type := intTy } }
 
 /-- Two unrevealed `int` blocks, `a`'s and `b`'s (both `blkI`). `mAB`
 has these two only, no block for `main`: it is a placement fixture, not
@@ -370,7 +384,7 @@ def strData : LeanCFrontend.Ast.StringData := { symbol := ".str.0", elem := .cha
 
 def unitStr : LeanCFrontend.Ast.Program := { unitU with strings := #[strData] }
 
-def unitsStr : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitStr)]
+def unitsStr : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ debugLines := false, debugPrefixMap := [], unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitStr)]
 
 def strPiece : Target.Link.Piece :=
   { foreign := false, kind := .rodata, base := 0x402010,
@@ -417,7 +431,7 @@ hold those bytes as integers: with `5` it matches, with `6` it does not. -/
 
 /-- `y`, read. -/
 def yRead : LeanCFrontend.Ast.Expr :=
-  ex (.conv .lvalue (.mk (.var (.global "y")) intTy .lvalue default) false false)
+  ex (.conv .lvalue (.mk (.var (.global "y")) intTy .lvalue default) false false [])
 
 def unitY : LeanCFrontend.Ast.Program where
   target := "x86_64-linux"
@@ -427,7 +441,7 @@ def unitY : LeanCFrontend.Ast.Program where
   globals := #[gv "y" .external .declaration]
   functions := #[mainFd { params := #[], locals := #[], body := .ret (some yRead) }]
 
-def unitsY : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitY)]
+def unitsY : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ debugLines := false, debugPrefixMap := [], unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitY)]
 
 theorem syms_Y : (Main.srcOf .x86_64_linux unitsY).syms = [⟨none, "y"⟩, ⟨none, "main"⟩] := by decide
 
@@ -438,7 +452,7 @@ theorem statics_Y : (Main.srcOf .x86_64_linux unitsY).statics = [⟨none, "y"⟩
 memory. -/
 def bY (b0 : BitVec 8) : Block :=
   { size := 4, align := 4, contents := fun i => if i = 0 then .int b0 else .int 0, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .env }
+    exposed := false, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .env, ty := (Main.srcOf LeanCFrontend.Target.x86_64_linux unitsY).declTy 0 (gv "y" .external .declaration).type }
 
 def mY (b0 : BitVec 8) : Mem := { blocks := fun b => if b = 0 then some (bY b0) else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -481,7 +495,7 @@ def bYr (b0 : BitVec 8) : Block := { bY b0 with addr := some 0x403100, exposed :
 /-- `main`'s block, at its link address in `yL`. -/
 def bMainY : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x401000, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit }
+    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
 
 def mYr (b0 : BitVec 8) : Mem :=
   { blocks := fun b => if b = 0 then some (bYr b0) else if b = 1 then some bMainY else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -512,17 +526,20 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
     ⟨fun b => if b = 0 then 0x403100 else 0x401000, ?_, ?_, by simp [mYr]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mYr]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    fun b blk hb => by
+    revert hb; simp only [mYr]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [syms_Y] at h
     match b, h with
     | 0, h =>
       cases h
       refine ⟨bYr b0, rfl, .objEnv (by rw [hod]; exact List.mem_singleton_self _) hdf ?_ ?_ rfl ?_ rfl rfl
-        (by show 0 < 4; decide) (by rw [hod]; rfl), rfl, rfl, rfl⟩
+        (by show 0 < 4; decide) (by rw [hod]; rfl) ⟨_, by rw [hod]; exact List.mem_singleton_self _, rfl, .inl (by decide)⟩, rfl, rfl, rfl⟩
       · intro d hd n hn; rw [hod, List.mem_singleton] at hd; subst hd; cases hn; rfl
       · intro d hd e n he; rw [hod, List.mem_singleton] at hd; subst hd; cases he
       · intro d hd; rw [hod, List.mem_singleton] at hd; subst hd; exact Nat.dvd_refl _
-    | 1, h => cases h; exact ⟨bMainY, rfl, .fnUnit hfd rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 1, h => cases h; exact ⟨bMainY, rfl, .fnUnit hfd rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 2, h => cases h
   · rw [syms_Y, hst] at h₁
     have : (mYr b0).next = 2 := rfl
@@ -611,5 +628,35 @@ theorem foreign_start_witness (s₀ s₀' : MachineState)
   rw [addr_y] at ha; cases ha
   rw [hb'] at hw; cases hw
   simp [bYr, bY] at hc
+
+/-! ### The startup selector, with two declarations of `a` -/
+
+open VerifiedCC.C.SemTestsR2 in
+/-- **The startup block takes the complete declaration's type, in
+either order**: with an external declaration `int a[]` in one unit and
+`int a[2]` in the other, `Main.StartBuild.envTyDecl` selects the second unit's in
+`LIC` and the first's in `LCI`, and `Main.StartBuild.envTy` is that declaration's
+type in that unit's tables, not the incomplete one's. -/
+theorem envTy_complete_either_order :
+    Main.StartBuild.envTyDecl LIC ⟨none, "a"⟩ = some (1, gAC) ∧ Main.StartBuild.envTy LIC ⟨none, "a"⟩ = LIC.declTy 1 gAC.type ∧
+      Main.StartBuild.envTy LIC ⟨none, "a"⟩ ≠ LIC.declTy 0 gAI.type ∧
+      Main.StartBuild.envTyDecl LCI ⟨none, "a"⟩ = some (0, gAC) ∧ Main.StartBuild.envTy LCI ⟨none, "a"⟩ = LCI.declTy 0 gAC.type ∧
+      Main.StartBuild.envTy LCI ⟨none, "a"⟩ ≠ LCI.declTy 1 gAI.type := by
+  have h1 : Main.StartBuild.envTyDecl LIC ⟨none, "a"⟩ = some (1, gAC) := rfl
+  have h2 : Main.StartBuild.envTyDecl LCI ⟨none, "a"⟩ = some (0, gAC) := rfl
+  refine ⟨h1, by simp only [Main.StartBuild.envTy, h1], ?_, h2, by simp only [Main.StartBuild.envTy, h2], ?_⟩
+  · simp only [Main.StartBuild.envTy, h1]; simp [Linked.declTy, gAI, gAC]
+  · simp only [Main.StartBuild.envTy, h2]; simp [Linked.declTy, gAI, gAC]
+
+open VerifiedCC.C.SemTestsR2 in
+/-- **With no complete declaration, the first one's type**: `LAI`'s only
+declaration of `a`, `int a[]`, is selected (the selector's fallback,
+`InitBlock.objEnv`'s second alternative), and the block's declared type
+is its type, not `.unknown`. -/
+theorem envTy_incomplete_fallback :
+    Main.StartBuild.envTyDecl LAI ⟨none, "a"⟩ = some (0, gAI) ∧
+      Main.StartBuild.envTy LAI ⟨none, "a"⟩ = LAI.declTy 0 gAI.type := by
+  have h : Main.StartBuild.envTyDecl LAI ⟨none, "a"⟩ = some (0, gAI) := rfl
+  exact ⟨h, by simp only [Main.StartBuild.envTy, h]⟩
 
 end ImageStartTests

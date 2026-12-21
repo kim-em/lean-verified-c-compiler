@@ -10,9 +10,10 @@ import VerifiedCCSpec.Frontend.Typed
 `C.progress` (`VerifiedCC/Proof/Progress/Main.lean`) holds of the
 units in the first slice with the typing facts of `Typed` and these two
 decidable facts about the AST, which the frontend's output has when
-it is `WellTyped` and `InSlice` (`WellTyped.scoped_of_wt`; the slice
-refuses the one frontend output that would break the second, below). `Typed` now states both too (its scoping check
-`Typed.stmtScoped`, and integer conversions of integer operands only),
+it is `WellTyped` and `InSlice` (`WellTyped.scoped_of_wt`). `Typed` now states both too (its scoping check
+`Typed.stmtScoped`, and integer conversion kinds of integer operands
+only, or a `cast` of a pointer to its own type, `Slice.identityPtrCast`,
+#808),
 so `Scoped p` follows from `Typed p` and `InSlice p`
 (`WellTyped.scoped_of_typed`, `VerifiedCC/Proof/WellTyped/Scoped.lean`);
 the points below give each fact's reason:
@@ -27,13 +28,13 @@ the points below give each fact's reason:
   `locals`, would be stuck. The frontend resolves names lexically
   (`LocalVar.name`: "shadowing is resolved"), so its output never does
   this.
-* **No integer conversion of a pointer.** An integer conversion kind
-  (`intPromotion`, `usualArith`, `defaultArgPromotion`, `assign`,
-  `cast`) is not applied to a pointer operand of the slice (see
-  `convOk`). An AST may
+* **No integer conversion of a pointer, other than a cast.** An integer
+  conversion kind other than `cast` (`intPromotion`, `usualArith`,
+  `defaultArgPromotion`, `assign`) is not applied to a pointer operand
+  of the slice (see `convOk`). An AST may
   have one between two identical pointer types, which the lowering would
   treat as a no-op. For `cast` the C semantics has a rule
-  (`Conv.castPtr`), but for the other kinds it has none (`Conv.int` is
+  (`Conv.castPtr`, #808), but for the other kinds it has none (`Conv.int` is
   for integers) and does not count it as undefined, so
   `int x, *p, *q = &x; p = (conv assign q);` would be stuck.
   The frontend emits one only for a cast of a pointer to its own type
@@ -41,9 +42,8 @@ the points below give each fact's reason:
   lean-c-frontend `docs/AST.md`, *Conversions*); it leaves an implicit
   conversion between identical pointer types out, and uses
   `pointerToPointer` between different ones (`Elab/Expr.lean`,
-  `convertAssign`, and `Elab/Body.lean`, `castConv`). The slice refuses
-  the identity cast (`Slice.checkConv`), so this never refuses a unit in
-  the slice.
+  `convertAssign`, and `Elab/Body.lean`, `castConv`), so this never
+  refuses a unit in the slice.
 
 The first is a gap between an AST and the frontend's output, not between
 the C semantics and C: a C program never has that form.
@@ -56,18 +56,18 @@ namespace VerifiedCC.Proof.Progress
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
 
 /-- A conversion that `Scoped` admits: not an integer conversion kind
-applied to a pointer. -/
-def convOk (k : ConvKind) (e : Expr) : Bool := !(Typed.intConv k && Typed.isPtr e)
+other than `cast` applied to a pointer. -/
+def convOk (k : ConvKind) (e : Expr) : Bool := !(Typed.intConv k && k != .cast && Typed.isPtr e)
 
 mutual
-/-- Every local `e` names is in `B`, and no integer conversion kind is
-applied to a pointer in it. -/
+/-- Every local `e` names is in `B`, and no integer conversion kind other
+than `cast` is applied to a pointer in it (`convOk`). -/
 def scE (B : List String) : Expr → Bool
   | .mk n _ _ _ => scN B n
 
 def scN (B : List String) : ExprNode → Bool
   | .var (.local x) => decide (x ∈ B)
-  | .conv k e _ _ => convOk k e && scE B e
+  | .conv k e _ _ _ => convOk k e && scE B e
   | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ | .incDec _ _ e _ _ _
   | .ptrIncDec _ _ e _ => scE B e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b | .comma a b | .assign a b

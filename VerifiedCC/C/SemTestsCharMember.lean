@@ -66,7 +66,7 @@ partial def accs (e : Ast.Expr) : List String :=
   let kids := ((kidsOf e.node).getD []).flatMap accs
   let mark (x : Ast.Expr) := if lvRepr x then "*" else ""
   match e.node with
-  | .conv .lvalue x _ _ => kids ++ [s!"r{mark x}"]
+  | .conv .lvalue x _ _ _ => kids ++ [s!"r{mark x}"]
   | .assign l _ => kids ++ [s!"w{mark l}"]
   | _ => kids
 
@@ -418,14 +418,14 @@ def derefQ : Ast.Expr := ex (.deref (.mk (.var (.local "q")) (.mk (.pointer char
 /-- Reading `g.c` (after `g.i = 0x01020304`) records a read of the byte
 at offset 0 that is a member access. -/
 theorem load_member_touch :
-    Red X (.op (.conv .lvalue gMemberC false false) intTy [.loc (.blk 0 0) []]) unionObj
+    Red X (.op (.conv .lvalue gMemberC false false []) intTy [.loc (.blk 0 0) []]) unionObj
       (.val (.int 4) [⟨false, 0, 0, 1, false, false, false, .plain⟩]) unionObj :=
   .load rfl rfl (.ofLoad union_pun_low_byte (by simp)) (by simp [WriteClash])
 
 /-- Reading `*q` at the same place records one that may be of a
 representation. -/
 theorem load_deref_touch :
-    Red X (.op (.conv .lvalue derefQ false false) intTy [.loc (.blk 0 0) []]) unionObj
+    Red X (.op (.conv .lvalue derefQ false false []) intTy [.loc (.blk 0 0) []]) unionObj
       (.val (.int 4) [⟨false, 0, 0, 1, false, false, true, .plain⟩]) unionObj :=
   .load rfl rfl (.ofLoad union_pun_low_byte (by simp)) (by simp [WriteClash])
 
@@ -437,11 +437,11 @@ def derefRoundTrip : Ast.Expr :=
   let pc : QualType := .mk (.pointer charTy) {} none
   let pv : QualType := .mk (.pointer (.mk .void {} none)) {} none
   ex (.deref (.mk (.conv .pointerToPointer (.mk (.conv .pointerToPointer
-    (.mk (.addrOf gMemberC) pc .rvalue default) true false) pv .rvalue default) true false)
+    (.mk (.addrOf gMemberC) pc .rvalue default) true false []) pv .rvalue default) true false [])
     pc .rvalue default) false) charTy
 
 theorem load_roundtrip_touch :
-    Red X (.op (.conv .lvalue derefRoundTrip false false) charTy [.loc (.blk 0 0) []]) unionObj
+    Red X (.op (.conv .lvalue derefRoundTrip false false []) charTy [.loc (.blk 0 0) []]) unionObj
       (.val (.int 4) [⟨false, 0, 0, 1, false, false, false, .plain⟩]) unionObj :=
   .load rfl rfl (.ofLoad union_pun_low_byte (by simp)) (by simp [WriteClash])
 
@@ -454,20 +454,20 @@ as a member access. Evaluating the subscript itself is not exercised. -/
 def gB1 : Ast.Expr :=
   let pc : QualType := .mk (.pointer charTy) {} none
   ex (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (ex (.member (ex (.var (.global "g")) uTy) 3 1)
-    (.mk (.array charTy (.fixed 4)) {} none)) false false) pc .rvalue default)
+    (.mk (.array charTy (.fixed 4)) {} none)) false false []) pc .rvalue default)
     (.mk (.intConst 1) intTy .rvalue default) 1 false) pc .rvalue default) true) charTy
 
 theorem load_index_byte : Mem.Load unionObj (.int 1 true) 1 (.blk 0 1) 0 1 unionObj (.int 3) := by
-  refine .mk (blk := Mem.setBytes (SemTests.blk0 4 4 (.object true) .unit none false .undef) 0
+  refine .mk (blk := Mem.setBytes (SemTests.blk0 SemTestsStructs.uDecl 4 4 (.object true) .unit none false .undef) 0
     ((bytesOfInt 4 0x01020304).map .int)) (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl ?_
-  have hb : Mem.getBytes (Mem.setBytes (SemTests.blk0 4 4 (.object true) .unit none false .undef) 0
+  have hb : Mem.getBytes (Mem.setBytes (SemTests.blk0 SemTestsStructs.uDecl 4 4 (.object true) .unit none false .undef) 0
       ((bytesOfInt 4 0x01020304).map .int)) 1 (Chunk.int 1 true).size = [.int 3] := by decide
   have hv : (Val.int 3) = .int (intOfBytes true [3]) := by decide
   rw [hb, hv]
   exact .int (.other (fun _ _ h => nomatch h) .nil) rfl
 
 theorem load_index_touch :
-    Red X (.op (.conv .lvalue gB1 false false) intTy [.loc (.blk 0 1) []]) unionObj
+    Red X (.op (.conv .lvalue gB1 false false []) intTy [.loc (.blk 0 1) []]) unionObj
       (.val (.int 3) [⟨false, 0, 1, 1, false, false, false, .plain⟩]) unionObj :=
   .load rfl rfl (.ofLoad load_index_byte (by simp)) (by simp [WriteClash])
 
@@ -479,7 +479,7 @@ committed to 1 or still 0, see `SemTestsEvalOrder.order_postfix_new`
 and `SemTestsEvalOrder.order_postfix_old`.) Through
 `((unsigned char *)&x)[x++]` it would not (`SemTestsLoadClash.load_byte_clash_ub`). -/
 theorem load_member_pending_wide_ok :
-    Red X (.op (.conv .lvalue gB1 false false) intTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩]])
+    Red X (.op (.conv .lvalue gB1 false false []) intTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩]])
       unionObj (.val (.int 4) [⟨true, 0, 0, 4, false, false, false, .plain⟩, ⟨false, 0, 0, 1, false, false, false, .plain⟩]) unionObj :=
   .load rfl rfl (.ofLoad union_pun_low_byte (by simp)) (by unfold WriteClash Touch.Same; decide)
 
@@ -639,7 +639,7 @@ def rv (n : ExprNode) (ty : QualType) : Ast.Expr := .mk n ty .rvalue default
 def ptrTo (t : QualType) : QualType := .mk (.pointer t) {} none
 /-- `*(T *)&g.c`, the conversion from `char *` to `T *`. -/
 def castMember (t : QualType) : Ast.Expr :=
-  ex (.deref (rv (.conv .pointerToPointer (rv (.addrOf gMemberC) (ptrTo charTy)) true false) (ptrTo t)) false) t
+  ex (.deref (rv (.conv .pointerToPointer (rv (.addrOf gMemberC) (ptrTo charTy)) true false []) (ptrTo t)) false) t
 
 /-- The classification reduces in the kernel: `*(const char *)&g.c`
 changes only qualifiers, a member access; `*(const unsigned char *)&g.c`
@@ -671,12 +671,12 @@ theorem compound_deref_touch : ∃ m', Red X (.op (.compoundAssign .add kInt der
 
 /-- A volatile `char` read through `q` at offset 4 of the volatile
 tests' object (holding 7). -/
-def vqLoad : RExpr := .op (.conv .lvalue derefQv false false) intTy [.loc (.blk 0 4) []]
+def vqLoad : RExpr := .op (.conv .lvalue derefQv false false []) intTy [.loc (.blk 0 4) []]
 def vqStore : RExpr := .op (.assign derefQv (rv (.intConst 5) vcharTy)) vcharTy [.loc (.blk 0 4) [], .val (.int 5) []]
 
 /-- The volatile read `*q` records a read that may be of a
 representation. -/
-theorem vol_deref_load_touch : ∃ ev m', VolStep SemTestsVolatile.L vqLoad (SemTestsVolatile.mem 8 SemTestsVolatile.seven) ev
+theorem vol_deref_load_touch : ∃ ev m', VolStep SemTestsVolatile.L vqLoad (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) ev
     (.val (.int 7) [⟨false, 0, 4, 1, false, false, true, .plain⟩]) m' :=
   ⟨_, _, .load (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
@@ -685,7 +685,7 @@ theorem vol_deref_load_touch : ∃ ev m', VolStep SemTestsVolatile.L vqLoad (Sem
 
 /-- The volatile store `*q = 5` records a store that may be to a
 representation. -/
-theorem vol_deref_store_touch : ∃ ev m', VolStep SemTestsVolatile.L vqStore (SemTestsVolatile.mem 8 SemTestsVolatile.seven) ev
+theorem vol_deref_store_touch : ∃ ev m', VolStep SemTestsVolatile.L vqStore (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) ev
     (.val (.int 5) [⟨true, 0, 4, 1, false, false, true, .plain⟩]) m' :=
   ⟨_, _, .store (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl (noConflict_nil_left _)
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl) (by simp [WriteClash])
@@ -697,7 +697,7 @@ write are both recorded as accesses that may be to a representation
 unsequenced wider access. -/
 theorem vol_compound_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
     (.op (.compoundAssign .add kInt derefQv (rv (.intConst 1) intTy) intTy .intPromotion .assign false) vcharTy
-      [.loc (.blk 0 4) [], .val (.int 1) []]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs
+      [.loc (.blk 0 4) [], .val (.int 1) []]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) evs
     (.val (.int 8) [⟨false, 0, 4, 1, false, false, true, .plain⟩, ⟨true, 0, 4, 1, false, false, true, .plain⟩]) m' :=
   ⟨_, _, .compound (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) (s := true) (w := 32) rfl rfl
     ⟨noConflict_nil_left _, by simp [Conflict]⟩
@@ -711,11 +711,11 @@ theorem vol_compound_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target 
 representation of a wider object whose store is pending (4 bytes at the
 same place), clashes with it: no step (`VolStep`'s `WriteClash`). -/
 theorem vol_deref_clash_ub :
-    (¬ ∃ ev r' m', VolStep SemTestsVolatile.L (.op (.conv .lvalue derefQv false false) intTy
-      [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩]]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven) ev r' m') ∧
+    (¬ ∃ ev r' m', VolStep SemTestsVolatile.L (.op (.conv .lvalue derefQv false false []) intTy
+      [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩]]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) ev r' m') ∧
     (¬ ∃ ev r' m', VolStep SemTestsVolatile.L (.op (.assign derefQv (rv (.intConst 5) vcharTy)) vcharTy
       [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩], .val (.int 5) []])
-      (SemTestsVolatile.mem 8 SemTestsVolatile.seven) ev r' m') := by
+      (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) ev r' m') := by
   refine ⟨?_, ?_⟩ <;> rintro ⟨ev, r', m', h⟩
   · cases h with
     | load _ hacc hl hc =>
@@ -737,7 +737,7 @@ representation (`VolRMW.incDec`), so they conflict with a read of a
 wider object at the same place (`(*q)++ + g.i`, C17 6.5p2). -/
 theorem vol_incdec_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
     (.op (.incDec false true derefQv kInt intTy false) vcharTy [.loc (.blk 0 4) []])
-    (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs
+    (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) evs
     (.val (.int 7) [⟨false, 0, 4, 1, false, false, true, .plain⟩, ⟨true, 0, 4, 1, false, false, true, .plain⟩]) m' ∧
     Conflict [⟨false, 0, 4, 1, false, false, true, .plain⟩, ⟨true, 0, 4, 1, false, false, true, .plain⟩]
       [⟨false, 0, 4, 4, false, false, false, .plain⟩] :=
@@ -757,12 +757,12 @@ wider member at the same place: a distinct member, so no clash, and the
 access takes its step (`VolStep`'s `WriteClash`; through `q`,
 `vol_deref_clash_ub`). -/
 theorem vol_member_pending_wide_ok :
-    (∃ ev m', VolStep SemTestsVolatile.L (.op (.conv .lvalue gMemberV false false) intTy
-      [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩]]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven) ev
+    (∃ ev m', VolStep SemTestsVolatile.L (.op (.conv .lvalue gMemberV false false []) intTy
+      [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩]]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) ev
       (.val (.int 7) [⟨true, 0, 4, 4, false, false, false, .plain⟩, ⟨false, 0, 4, 1, false, false, false, .plain⟩]) m') ∧
     (∃ ev m', VolStep SemTestsVolatile.L (.op (.assign gMemberV (rv (.intConst 5) vcharTy)) vcharTy
       [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩], .val (.int 5) []])
-      (SemTestsVolatile.mem 8 SemTestsVolatile.seven) ev
+      (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) ev
       (.val (.int 5) [⟨true, 0, 4, 4, false, false, false, .plain⟩, ⟨true, 0, 4, 1, false, false, false, .plain⟩]) m') :=
   ⟨⟨_, _, .load (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
       (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
@@ -784,7 +784,7 @@ store to `g.i` pending in its designator: the update clashes with it,
 no step (`VolRMW.incDec`'s `WriteClash`). -/
 theorem vol_incdec_repr_pending_wide_ub : ¬ ∃ evs r' m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
     (.op (.incDec true true derefQv kInt intTy false) vcharTy [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩]])
-    (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs r' m' := by
+    (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) evs r' m' := by
   rintro ⟨evs, r', m', h⟩
   cases h with
   | incDec _ hacc _ _ _ _ _ _ _ hs hc =>
@@ -812,12 +812,12 @@ theorem vol_member_update_pending_wide_ok :
     (∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
       (.op (.compoundAssign .add kInt gMemberV (rv (.intConst 1) intTy) intTy .intPromotion .assign false) vcharTy
         [.loc (.blk 0 4) [], .val (.int 1) [⟨true, 0, 4, 4, true, false, false, .plain⟩]])
-      (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs
+      (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) evs
       (.val (.int 8) [⟨true, 0, 4, 4, true, false, false, .plain⟩, ⟨false, 0, 4, 1, false, false, false, .plain⟩,
         ⟨true, 0, 4, 1, false, false, false, .plain⟩]) m') ∧
     (∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
       (.op (.incDec true true gMemberV kInt intTy false) vcharTy [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩]])
-      (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs
+      (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2) evs
       (.val (.int 8) [⟨true, 0, 4, 4, false, false, false, .plain⟩, ⟨false, 0, 4, 1, false, false, false, .plain⟩,
         ⟨true, 0, 4, 1, false, false, false, .plain⟩]) m') :=
   ⟨⟨_, _, .compound (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) (s := true) (w := 32) rfl rfl
@@ -902,10 +902,21 @@ theorem compound_member_over_wide_step : ∃ m', Red X (.op (.compoundAssign .ad
 The memories of `SemTestsEvalOrder`'s tests of the evaluation orders of
 `g.b[g.i++]` and `g.c += (g.i = 2, 1)`. -/
 
+/-- `union u { unsigned i; unsigned char b[4]; char c; }`, entry 0 of
+its table, and the declared type of `g`. -/
+def guComp : Composite :=
+  { tag := some "u", isUnion := true,
+    members := #[{ name := some "i", type := .mk (.int .uint) {} none, offset := 0, align := 4 },
+      { name := some "b", type := .mk (.array (.mk (.int .uchar) {} none) (.fixed 4)) {} none, offset := 0, align := 1 },
+      { name := some "c", type := .mk (.int .char) {} none, offset := 0, align := 1 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def guTy : DeclTy :=
+  .declared { target := .x86_64_linux, unit := 0, comps := #[guComp], enums := #[], type := .mk (.composite 0) {} none }
+
 /-- `union u g;` holding `n` in `g.i`. -/
 def uBlk (n : Int) : Block :=
-  Mem.setBytes (SemTests.blk0 4 4 (.object true) .unit none false .undef) 0 ((bytesOfInt 4 n).map .int)
-def uMem (n : Int) : Mem := (SemTests.mem1 (SemTests.blk0 4 4 (.object true) .unit none false .undef)).update 0 (uBlk n)
+  Mem.setBytes (SemTests.blk0 guTy 4 4 (.object true) .unit none false .undef) 0 ((bytesOfInt 4 n).map .int)
+def uMem (n : Int) : Mem := (SemTests.mem1 (SemTests.blk0 guTy 4 4 (.object true) .unit none false .undef)).update 0 (uBlk n)
 
 theorem uMem_low_byte (n : Int) (k : Int) (hb : Mem.getBytes (uBlk n) 0 (Chunk.int 1 true).size = [.int (BitVec.ofInt 8 k)])
     (hk : intOfBytes true [BitVec.ofInt 8 k] = k) :
@@ -1039,11 +1050,11 @@ def vlaB (e : Ast.Expr) : Ast.Expr := rv (.vlaBoundExpr "__vla.0" (rv (.intConst
 
 /-- `&g.c` and `(unsigned char *)&g.c`. -/
 def addrGc : Ast.Expr := rv (.addrOf gMemberC) (ptrTo charTy)
-def castGc : Ast.Expr := rv (.conv .pointerToPointer addrGc true false) (ptrTo ucCharTy)
+def castGc : Ast.Expr := rv (.conv .pointerToPointer addrGc true false []) (ptrTo ucCharTy)
 /-- The decay of `g.b`. -/
 def decayGb : Ast.Expr :=
   rv (.conv .arrayDecay (ex (.member (ex (.var (.global "g")) uTy) 3 1) (.mk (.array charTy (.fixed 4)) {} none))
-    false false) (ptrTo charTy)
+    false false []) (ptrTo charTy)
 
 /-- Through the bound: a pointer conversion is seen (`ptrCast`), `*&g.c`
 is a member access (`elemRepr`), a pointer into `g.b` points into the

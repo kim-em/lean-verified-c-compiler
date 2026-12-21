@@ -41,6 +41,7 @@ structure AllocFacts (L : Linked) (a : Act) (m : Mem) (names : List String) (a' 
   unit : a'.unit = a.unit
   fn : a'.fn = a.fn
   body : a'.body = a.body
+  resDest : a'.resDest = a.resDest
   other : ∀ x, x ∉ names → a'.locals x = a.locals x
   bound : ∀ x ∈ names, ∃ b ∈ bs, a'.locals x = some b
   nodup : bs.Nodup
@@ -67,6 +68,7 @@ theorem AllocFacts.nil {L : Linked} {a : Act} {m : Mem} (hw : MInv m) : AllocFac
   unit := rfl
   fn := rfl
   body := rfl
+  resDest := rfl
   other _ _ := rfl
   bound _ h := by cases h
   nodup := List.nodup_nil
@@ -83,9 +85,9 @@ theorem next_of_pres {m m' : Mem} (h : Keep m m') (hw : MInv m') : ∀ b blk, m.
 /-- One allocation, of a block of `n` bytes for `x`, then whatever `m₁`
 does to it (a store, for a parameter), then the rest. -/
 theorem AllocFacts.cons {L : Linked} {a : Act} {m : Mem} {x : String} {xs : List String} {n al : Nat}
-    {vol : List (Nat × Nat)} {kd : BlockKind} {rl : Bool} {a' : Act} {m₁ m' : Mem} {bs : List BlockId} (hw : MInv m)
-    (hc : ∃ pl, Consistent (m.alloc n al vol kd .unit rl).1 pl) (hm₁ : Pres (m.alloc n al vol kd .unit rl).1 m₁)
-    (hn₁ : m₁.next = (m.alloc n al vol kd .unit rl).1.next)
+    {ty : DeclTy} {vol : List (Nat × Nat)} {kd : BlockKind} {rl : Bool} {a' : Act} {m₁ m' : Mem} {bs : List BlockId} (hw : MInv m)
+    (hc : ∃ pl, Consistent (m.alloc n al ty vol kd .unit rl).1 pl) (hm₁ : Pres (m.alloc n al ty vol kd .unit rl).1 m₁)
+    (hn₁ : m₁.next = (m.alloc n al ty vol kd .unit rl).1.next)
     (hlv : ∃ lv, a.localVar x = some lv ∧ objSize L.target (L.comps a.unit) lv.type.ty = some n)
     (ih : MInv m₁ → AllocFacts L (a.bind x m.next) m₁ xs a' m' bs) :
     AllocFacts L a m (x :: xs) a' m' (m.next :: bs) := by
@@ -97,7 +99,7 @@ theorem AllocFacts.cons {L : Linked} {a : Act} {m : Mem} {x : String} {xs : List
   have hnew : ∃ blk, m₁.blocks m.next = some blk ∧ blk.alive = true ∧ blk.owner = .unit ∧ blk.size = n := by
     obtain ⟨blk', hb', hs, ho, ha⟩ := hk₁ m.next _ (alloc_new m n al _ _)
     exact ⟨blk', hb', ha rfl (by simp [newBlock]), by simpa [newBlock] using ho, by simpa [newBlock] using hs⟩
-  refine ⟨ih.minv, hk, ih.unit, ih.fn, ih.body, fun y hy => ?_, fun y hy => ?_, ?_, fun b hb => ?_, ?_,
+  refine ⟨ih.minv, hk, ih.unit, ih.fn, ih.body, ih.resDest, fun y hy => ?_, fun y hy => ?_, ?_, fun b hb => ?_, ?_,
     fun b hb => ?_, fun hbo => ih.boundOK fun y b hy => ?_, fun hi hlt => ih.inj ?_ ?_, fun hnd b hb => ?_⟩
   · have hne : y ≠ x := fun h => hy (by rw [h]; exact List.mem_cons_self ..)
     rw [ih.other y (fun h => hy (List.mem_cons_of_mem _ h))]

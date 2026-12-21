@@ -185,7 +185,7 @@ theorem conv_toUInt128_neg_ub (m m' : Mem) (v : Val) :
 /-! ### Compound assignment -/
 
 /-- 16 zero bytes, aligned to 16: the `__int128` `0`. -/
-def xObj : Mem := mem1 (blk0 16 16 (.object true) .unit none false)
+def xObj : Mem := mem1 (blk0 (fixTy (fxQ .int128)) 16 16 (.object true) .unit none false)
 
 def zeros16 : List (BitVec 8) := List.replicate 16 0
 
@@ -204,7 +204,7 @@ theorem load_x_det {al b off m₁ x} (h : xObj.LoadV (.int 16 true) al (.blk 0 0
     cases hr with
     | blk hb₀ =>
       simp only [xObj, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
-      have e : Mem.getBytes (blk0 16 16 (.object true) .unit none false) 0 (Chunk.int 16 true).size =
+      have e : Mem.getBytes (blk0 (fixTy (fxQ .int128)) 16 16 (.object true) .unit none false) 0 (Chunk.int 16 true).size =
           zeros16.map .int := rfl
       rw [e] at hd
       cases hd with
@@ -289,7 +289,7 @@ def retConv (src : String) : Except String (ConvKind × CType × CType) :=
     | some { body := some { body := .block _ ss, .. }, .. } =>
       match ss.toList.findSome? (fun | .ret (some e) => some e | _ => none : Ast.Stmt → Option Ast.Expr) with
       | some e => match e.node with
-        | .conv k x _ _ => .ok (k, x.ty.ty, e.ty.ty)
+        | .conv k x _ _ _ => .ok (k, x.ty.ty, e.ty.ty)
         | _ => .error "no conversion returned"
       | none => .error "no return"
     | _ => .error "no function f with a block body"

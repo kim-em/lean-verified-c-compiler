@@ -124,6 +124,10 @@ theorem exec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ρ' : Temps
       | (apply InstrStep.fconv <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.ptrAddDyn <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.ptrDiffDyn <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply InstrStep.aload <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply InstrStep.astore <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply InstrStep.armw <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | exact InstrStep.afence
 
 theorem vexec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ev : C.Event) (ρ' : Temps) (m' : C.Mem) :
     VolInstrStep X ρ (mapInstr k i) m ev ρ' m' ↔ VolInstrStep X ρ i m ev ρ' m' := by
@@ -163,14 +167,14 @@ theorem mapArgs_fst (k : (t : Sty) → Expr t → Expr t) (args : List AExpr) :
 
 @[simp] theorem mapEdge_target (k : (t : Sty) → Expr t → Expr t) (e : Edge) : (mapEdge k e).target = e.target := rfl
 
-theorem allocSlots_map (k : (t : Sty) → Expr t → Expr t) {f : Func} {σ m ss σ' m' bs} :
-    AllocSlots (mapFunc k f) σ m ss σ' m' bs ↔ AllocSlots f σ m ss σ' m' bs := by
+theorem allocSlots_map (k : (t : Sty) → Expr t → Expr t) {f : Func} {u σ m ss σ' m' bs} :
+    AllocSlots (mapFunc k f) u σ m ss σ' m' bs ↔ AllocSlots f u σ m ss σ' m' bs := by
   constructor <;> intro h <;> induction h with
   | nil => exact .nil
   | cons h₁ h₂ _ ih => exact .cons h₁ h₂ ih
 
-theorem bindParams_map (k : (t : Sty) → Expr t → Expr t) {f : Func} {σ m ps vs σ' m' bs} :
-    BindParams (mapFunc k f) σ m ps vs σ' m' bs ↔ BindParams f σ m ps vs σ' m' bs := by
+theorem bindParams_map (k : (t : Sty) → Expr t → Expr t) {f : Func} {u σ m ps vs σ' m' bs} :
+    BindParams (mapFunc k f) u σ m ps vs σ' m' bs ↔ BindParams f u σ m ps vs σ' m' bs := by
   constructor <;> intro h <;> induction h with
   | nil => exact .nil
   | cons h₁ h₂ h₃ _ ih => exact .cons h₁ h₂ h₃ ih
@@ -178,6 +182,8 @@ theorem bindParams_map (k : (t : Sty) → Expr t → Expr t) {f : Func} {σ m ps
 @[simp] theorem mapFunc_params (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).params = f.params := rfl
 @[simp] theorem mapFunc_sig (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).sig = f.sig := rfl
 @[simp] theorem mapFunc_slots (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).slots = f.slots := rfl
+
+@[simp] theorem mapFunc_tables (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).tables = f.tables := rfl
 @[simp] theorem mapFunc_dyns (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).dyns = f.dyns := rfl
 @[simp] theorem mapFunc_entry (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).entry = f.entry := rfl
 @[simp] theorem mapFunc_name (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).name = f.name := rfl
@@ -225,6 +231,15 @@ theorem edgeOk_map {f : Func} {e : Edge} : EdgeOk (mapFunc k f) (mapEdge k e) �
 theorem mapInst_slots (i : Inst) : (mapInst k i).slots = i.slots := by
   cases i <;> rfl
 
+theorem mapInst_allocSlots (i : Inst) : (mapInst k i).allocSlots = i.allocSlots := by
+  cases i <;> rfl
+
+theorem mapInst_dynSlots (i : Inst) : (mapInst k i).dynSlots = i.dynSlots := by
+  cases i <;> rfl
+
+theorem mapTerm_first (t : Term) : (mapTerm k t).first = t.first := by
+  cases t <;> rfl
+
 theorem funcOk_map {f : Func} (h : FuncOk f) : FuncOk (mapFunc k f) where
   labels := by rw [mapFunc_blocks_fst]; exact h.labels
   entry := by
@@ -237,6 +252,8 @@ theorem funcOk_map {f : Func} (h : FuncOk f) : FuncOk (mapFunc k f) where
     obtain ⟨e, he', rfl⟩ := he
     exact (edgeOk_map k).mpr (h.edges l blk hm' e he')
   slotIds := h.slotIds
+  dynIds := h.dynIds
+  disjoint := h.disjoint
   slots := by
     intro l blk' hm i hi s hs
     obtain ⟨blk, hm', rfl⟩ := (mem_mapFunc_blocks k).mp hm
@@ -244,6 +261,25 @@ theorem funcOk_map {f : Func} (h : FuncOk f) : FuncOk (mapFunc k f) where
     obtain ⟨i, hi', rfl⟩ := hi
     rw [mapInst_slots] at hs
     exact h.slots l blk hm' i hi' s hs
+  allocs := by
+    intro l blk' hm i hi s hs
+    obtain ⟨blk, hm', rfl⟩ := (mem_mapFunc_blocks k).mp hm
+    simp only [mapBlock, List.mem_map] at hi
+    obtain ⟨i, hi', rfl⟩ := hi
+    rw [mapInst_allocSlots] at hs
+    exact h.allocs l blk hm' i hi' s hs
+  dynAllocs := by
+    intro l blk' hm i hi s hs
+    obtain ⟨blk, hm', rfl⟩ := (mem_mapFunc_blocks k).mp hm
+    simp only [mapBlock, List.mem_map] at hi
+    obtain ⟨i, hi', rfl⟩ := hi
+    rw [mapInst_dynSlots] at hs
+    exact h.dynAllocs l blk hm' i hi' s hs
+  firsts := by
+    intro l blk' hm s hs
+    obtain ⟨blk, hm', rfl⟩ := (mem_mapFunc_blocks k).mp hm
+    simp only [mapBlock, mapTerm_first] at hs
+    exact h.firsts l blk hm' s hs
   params := h.params
   paramsNodup := h.paramsNodup
   sig := h.sig

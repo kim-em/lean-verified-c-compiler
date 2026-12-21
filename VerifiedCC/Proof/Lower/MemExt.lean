@@ -68,8 +68,8 @@ theorem MemEq.bindExt {mC mL : Mem} (h : MemEq mC mL) (sym u t knr) : MemEq (mC.
 variable (d : String → Option (Nat × Ast.FunType × Bool))
 
 theorem update_ext (m : Mem) (b blk) : (m.update b blk).withExt d = (m.withExt d).update b blk := rfl
-theorem alloc_ext (m : Mem) (n al v k o) :
-    ((m.alloc n al v k o).1.withExt d, (m.alloc n al v k o).2) = (m.withExt d).alloc n al v k o := rfl
+theorem alloc_ext (m : Mem) (n al ty v k o rl) :
+    ((m.alloc n al ty v k o rl).1.withExt d, (m.alloc n al ty v k o rl).2) = (m.withExt d).alloc n al ty v k o rl := rfl
 theorem free_ext (m : Mem) (b blk) : (m.free b blk).withExt d = (m.withExt d).free b blk := rfl
 theorem bumpAmb_ext (m : Mem) : m.bumpAmb.withExt d = (m.withExt d).bumpAmb := rfl
 theorem commit_ext (m : Mem) (p s) : (m.commit p s).withExt d = (m.withExt d).commit p s := by
@@ -114,11 +114,18 @@ theorem PtrToInt.ext {m m' : Mem} {p v} (h : PtrToInt m p m' v) : PtrToInt (m.wi
   | addr => exact .addr
   | amb h1 => exact .amb (h1.ext d)
 
+theorem RevealDead.ext {m m' : Mem} {p} (h : RevealDead m p m') : RevealDead (m.withExt d) p (m'.withExt d) := by
+  cases h with
+  | known h1 h2 h3 => exact .known h1 h2 h3
+  | fresh h1 h2 h3 h4 => exact .fresh h1 h2 h3 h4
+  | none h1 => exact .none h1
+  | other h1 => exact .other h1
+
 theorem ExposeFrags.ext {m m' : Mem} {bs} (h : ExposeFrags m bs m') : ExposeFrags (m.withExt d) bs (m'.withExt d) := by
   induction h with
   | nil => exact .nil
   | fragLive h1 h2 _ ih => exact .fragLive h1 (h2.ext d) ih
-  | fragDead h1 _ ih => exact .fragDead h1 ih
+  | fragDead h1 h2 _ ih => exact .fragDead h1 (h2.ext d) ih
   | other h1 _ ih => exact .other h1 ih
 
 theorem ExposeClosure.ext {roots} {m m' : Mem} (h : ExposeClosure roots m m') :
@@ -310,8 +317,8 @@ theorem Cfg.ToAbiRet.ext {m m' : Mem} {t v a} (h : Cfg.ToAbiRet m t v m' a) :
   | missing h => exact .missing h
   | missingFlt => exact .missingFlt
 
-theorem BindParams.ext {decls σ m ps vs σ' m' bs} (h : BindParams decls σ m ps vs σ' m' bs) :
-    BindParams decls σ (m.withExt d) ps vs σ' (m'.withExt d) bs := by
+theorem BindParams.ext {decls dt σ m ps vs σ' m' bs} (h : BindParams decls dt σ m ps vs σ' m' bs) :
+    BindParams decls dt σ (m.withExt d) ps vs σ' (m'.withExt d) bs := by
   induction h with
   | nil => exact .nil
   | cons h1 h2 h3 _ ih => exact .cons h1 h2 (h3.ext d) ih

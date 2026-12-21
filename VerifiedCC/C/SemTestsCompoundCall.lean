@@ -120,7 +120,7 @@ def popNode : ExprNode := .builtin (.popcount 32) ⟨[ex (.var (.local "x"))]⟩
 /-- An 8-byte `int` pair object, aligned to 4, whose first `int` is `v`
 (`v < 256`). -/
 def memI (v : BitVec 8) : Mem :=
-  mem1 { blk0 8 4 (.object true) .unit none false with contents := fun i => if i = 0 then .int v else .int 0 }
+  mem1 { blk0 (fxInts 2) 8 4 (.object true) .unit none false with contents := fun i => if i = 0 then .int v else .int 0 }
 
 /-- The accesses of `i++` on the `int` at block 0. -/
 def incFp : Footprint := [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]
@@ -529,7 +529,7 @@ def addOvfNode : ExprNode := .builtin (.overflow .add) ⟨[ex (.intConst 1), ex 
 /-- The integer promotion of a `_Bool` operand to `int`, as the frontend
 gives the right operand of `y += (y = 3, b)` with `b` a `_Bool` (only
 the operand's type matters to the rules). -/
-def boolToIntNode : ExprNode := .conv .intPromotion (.mk (.intConst 0) bTy .rvalue default) false false
+def boolToIntNode : ExprNode := .conv .intPromotion (.mk (.intConst 0) bTy .rvalue default) false false []
 
 /-- `x += (x = 3, __builtin_add_overflow(1, 2, &y))` (`Red.overflow`), in
 the frontend's shape: the builtin and the comma are `_Bool`, converted
@@ -796,9 +796,9 @@ theorem lhs_read_call_write_ub (m m' : Mem) (r' : RExpr) :
 /-- A pointer object at block 0 holding `&a[0]`, and the 4-`int` array
 `a` at block 1. -/
 def ptrMem : Mem :=
-  { blocks := fun b => if b = 0 then some { blk0 8 8 (.object true) .unit none false with
+  { blocks := fun b => if b = 0 then some { blk0 (fixTy (fxPtr (fxQ .int))) 8 8 (.object true) .unit none false with
         contents := fun i => if i < 8 then .frag (.blk 1 0) i else .int 0 }
-      else if b = 1 then some (blk0 16 4 (.object true) .unit none false) else none,
+      else if b = 1 then some (blk0 (fxInts 4) 16 4 (.object true) .unit none false) else none,
     next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `p += (p = q, 1)` with `q` and `p` both `&a[0]`: the write of `p` is

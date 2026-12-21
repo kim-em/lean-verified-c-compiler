@@ -34,7 +34,7 @@ theorem RevealFrags.ext {m m' : Mem} {bs} (h : RevealFrags m bs m') : RevealFrag
   induction h with
   | nil => exact .nil
   | fragLive h1 h2 _ ih => exact .fragLive h1 (h2.ext d) ih
-  | fragDead h1 _ ih => exact .fragDead h1 ih
+  | fragDead h1 h2 _ ih => exact .fragDead h1 (h2.ext d) ih
   | other h1 _ ih => exact .other h1 ih
 
 theorem Decode.ext {m m' : Mem} {c bs v} (h : Decode m c bs m' v) : Decode (m.withExt d) c bs (m'.withExt d) v := by
@@ -126,9 +126,9 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
     (h : InstrStep G ρ i m ρ' m') : InstrStep G ρ i (m.withExt d) ρ' (m'.withExt d) := by
   cases h with
   | set h1 => exact .set h1
-  | load h1 h2 => exact .load h1 (h2.ext d)
-  | store h1 h2 h3 => exact .store h1 h2 (h3.ext d)
-  | init h1 h2 h3 h4 => exact .init h1 h2 (h3.ext d) h4
+  | load h1 h2 h3 => exact .load h1 (h2.ext d) h3
+  | store h1 h2 h3 h4 => exact .store h1 h2 (h3.ext d) h4
+  | init h1 h2 h3 h4 h5 => exact .init h1 h2 (h3.ext d) h4 h5
   | ptrAdd h1 h2 hw h3 =>
     rw [commitAdd_ext]
     exact .ptrAdd h1 h2 (fun sz h => ⟨(hw sz h).1, (hw sz h).2.1.imp fun _ h => h.ext d, (hw sz h).2.2⟩) (h3.ext d)
@@ -141,15 +141,19 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
     simpa [norm_ext] using this
   | intToPtr h1 h2 => rw [bumpAmb_ext]; exact .intToPtr h1 (h2.ext d)
   | ptrTruth h1 h2 => exact .ptrTruth h1 (by rw [truth_ext]; exact h2)
-  | copy h0 h1 h2 h3 h4 h5 h6 h7 h8 =>
+  | copy h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
     rw [update_ext, commit_ext, commit_ext]
-    exact .copy h0 h1 h2 (h3.ext d) (h4.ext d) h5 h6 h7 h8
+    exact .copy h0 h1 h2 (h3.ext d) (h4.ext d) h5 h6 h7 h8 h9 h10
   | copyZero h1 h2 h3 h4 =>
     exact .copyZero h1 h2 (h3.ext d fun _ _ => ZeroDst.ext_iff d) (h4.ext d fun _ _ => ZeroArg.ext_iff d)
   | farith h1 h2 h3 => exact .farith h1 h2 h3
   | fconv h1 h2 => exact .fconv h1 h2
   | ptrAddDyn h1 h2 h3 h4 => rw [commitAdd_ext]; exact .ptrAddDyn h1 h2 h3 (h4.ext d)
   | ptrDiffDyn h1 h2 h3 h4 h5 h6 h7 => exact .ptrDiffDyn h1 h2 h3 (h4.ext d) h5 h6 h7
+  | aload h1 h2 h3 => exact .aload h1 (h2.ext d) h3
+  | astore h1 h2 h3 h4 => exact .astore h1 h2 (h3.ext d) h4
+  | armw h1 h2 h3 h4 h5 h6 => exact .armw h1 h2 (h3.ext d) h4 (h5.ext d) h6
+  | afence => exact .afence
 
 /-- The lowered memory's instruction step, from the C memory equal to it
 but for `extDefs`. -/

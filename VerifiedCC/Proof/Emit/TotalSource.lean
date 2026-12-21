@@ -145,6 +145,7 @@ theorem isyms_irSyms {i : IR.Instr} (h : Proof.Lower.ISyms G i) (hc : IRNotCall 
     | exact esyms_iff.1 h
     | exact fun g hg => hg.elim (esyms_iff.1 h.1 g) (esyms_iff.1 h.2 g)
     | exact fun g hg => hg.elim (fun hg => hg.elim (esyms_iff.1 h.1 g) (esyms_iff.1 h.2.1 g)) (esyms_iff.1 h.2.2 g)
+    | exact fun g hg => absurd hg List.not_mem_nil
     | exact hc.elim
 
 theorem selInstr_syms (opt : List Rules.Rule) (i : IR.Instr) (h : Proof.Lower.ISyms G i) (hc : IRNotCall i) (k : Nat) :
@@ -195,17 +196,20 @@ theorem mapM_some_length {α β : Type} {f : α → Option β} :
 open Proof.Lower (SymGood) in
 /-- A selected call: a direct call of a function `d` the unit declares
 (the first of that symbol), used by the unit's definitions (`S`),
-through a prototyped type `fty` compatible with `d`'s, with the widths
-of the signature of its call type (`Slice.callType fty args`: `fty`'s
-for a non-variadic `fty`, else its parameters followed by the trailing
-arguments' types), with at most `Slice.maxCallArgs` arguments if
+through a type `fty` compatible with `d`'s declared type
+(`C.funCompat d.type fty`) and with `Slice.CallDefOK` (both prototyped,
+or `d` a definition whose entry type, `Slice.defType`, is compatible
+with the call's, `Slice.callType`), two separate conditions, with the widths of the signature of its call type
+(`Slice.callType fty args`: `fty`'s for a prototyped non-variadic `fty`,
+else its parameters followed by the trailing arguments' types, all of
+them for a type without a prototype), with at most `Slice.maxCallArgs` arguments if
 variadic (`Typed.callArity`). A selected indirect call (fn-ptr F3a)
 passes at most `Slice.maxCallArgs` arguments, none of class SSE and
 with no result of class SSE. No other instruction is a call. -/
 def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
   | .call f rs ret => ∃ s ln d fty args sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
-      fty.prototyped = true ∧
+      Frontend.Slice.CallDefOK d fty args ∧
       Lower.sigOf? LeanCFrontend.Target.x86_64_linux (Frontend.Slice.callType fty args) true = some sig ∧
       Frontend.Typed.callArity fty args = true ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
@@ -239,14 +243,17 @@ variable {p : Ast.Program} {q : Lc.Unit}
 in a lowered unit: as `CallGood`, without the destination, which is no
 reference (selection takes the result's width from the signature,
 `selDst`, so a pass may drop a dead result's destination): a direct call
-of a function `d` the unit declares, through a prototyped function type
-`fty` compatible with `d`'s type, at the signature of
-`Slice.callType fty args` (for a variadic `fty`, its parameters followed
-by the trailing arguments' types), with `Typed.callArity`. -/
+of a function `d` the unit declares, through a function type `fty`
+compatible with `d`'s declared type (`C.funCompat d.type fty`) and with
+`Slice.CallDefOK` (both prototyped, or `d` a definition whose entry type
+is compatible with the call's), two separate conditions, at the signature of
+`Slice.callType fty args` (for a variadic `fty` or one without a
+prototype, its parameters followed by the trailing arguments' types),
+with `Typed.callArity`. -/
 def CallKey (P : Ast.Program) (S : List String) (f : SymRef) (sig : Sig) : Prop :=
   ∃ s ln d fty args, f = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
     P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
-    fty.prototyped = true ∧ sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) true = some sig ∧
+    Frontend.Slice.CallDefOK d fty args ∧ sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) true = some sig ∧
     Frontend.Typed.callArity fty args = true ∧ Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true = true
 
 /-- What an indirect call's signature satisfies (fn-ptr F2, F3a): it is
@@ -524,7 +531,7 @@ theorem refs_of_bi (fn : SymRef) {i : IR.Instr} (h : BI p i) : ∀ k ∈ instrRe
   | _ =>
     simp only [ISyms] at hs
     simp only [instrRefs, List.mem_append, or_imp, forall_and, ← esyms_iff_refs fn]
-    first | exact hs | exact ⟨hs.1, hs.2⟩ | exact ⟨⟨hs.1, hs.2.1⟩, hs.2.2⟩
+    first | exact hs | exact ⟨hs.1, hs.2⟩ | exact ⟨⟨hs.1, hs.2.1⟩, hs.2.2⟩ | exact fun _ h => absurd h List.not_mem_nil
 
 /-- An instruction whose references are good and that agrees with its
 signature (`Bridge.CallTyped`): `BI`. -/
@@ -558,7 +565,7 @@ theorem bi_of_refs (fn : SymRef) {i : IR.Instr} (hr : ∀ k ∈ instrRefs fn i, 
     simp only [instrRefs, List.mem_append, or_imp, forall_and, ← esyms_iff_refs fn] at hr
     refine ⟨⟨?_, trivial⟩, rfl⟩
     simp only [ISyms]
-    first | exact hr | exact ⟨hr.1, hr.2⟩ | exact ⟨hr.1.1, hr.1.2, hr.2⟩
+    all_goals first | exact hr | exact ⟨hr.1, hr.2⟩ | exact ⟨hr.1.1, hr.1.2, hr.2⟩
 
 theorem refs_of_inst (fn : SymRef) {i : Cfg.Inst} (h : InstGood p i) :
     ∀ k ∈ instRefs fn i, KeyGood p k := by

@@ -284,25 +284,63 @@ BOOL_INIT_MSG = (
     "index or that the names it uses are defined (6.9p5), so it could hide undefined "
     "behaviour; outside the verified subset (a _Bool's static initialiser may have only "
     "integer and character constants and operators; another integer object's, outside the "
-    "operand of sizeof or an alignof, no _Bool or typeof keyword (_Bool, C23 bool, typeof, "
-    "typeof_unqual, GNU __typeof__ or __typeof), no identifier but an enumeration constant not "
-    "spelled as a builtin (__builtin_...) or a file-scope typedef name of an integer type "
-    "other than _Bool or an enumerated type, neither declared by the unit as an object, "
-    "function, parameter or automatic object of a function definition or other typedef name "
-    "nor named, from the typedef keyword on, in a block-scope typedef declaration or one that "
-    "may name _Bool, no declarator name (a prototype's parameter), no ( after a type name, tag "
-    "or declarator * (a function or parenthesised declarator), no __attribute__, a tag or an "
-    "offsetof member with no index and no sizeof, alignof, _Generic or nested offsetof in its "
-    "type name, and no abstract pointer declarator but as a generic association's type, string "
-    "literal but a whole element or a comma operand, compound literal, statement expression, "
-    "nullptr, -> or label address (&&); in a unit with a tag defined inside parentheses or "
-    "brackets, a struct, union or enum keyword or a statement expression inside a _Generic or "
+    "operand of sizeof or an alignof as far as a lexical skip finds it, no _Bool or typeof "
+    "keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof), no "
+    "identifier but an enumeration constant not spelled as a builtin (__builtin_...) or a "
+    "file-scope typedef name of an integer type other than _Bool or an enumerated type, "
+    "neither declared by the unit as an object, function, parameter or automatic object of a "
+    "function definition or other typedef name nor named, from the typedef keyword on, in a "
+    "block-scope typedef declaration or one that may name _Bool, no declarator name (a "
+    "prototype's parameter), no ( after a type name, tag or declarator * (a function or "
+    "parenthesised declarator), no __attribute__, a tag or an offsetof member with no index "
+    "and no sizeof, alignof, _Generic or nested offsetof in its type name, and no abstract "
+    "pointer declarator but as a generic association's type, string literal but a whole "
+    "element or a comma operand, compound literal, statement expression, nullptr, -> or label "
+    "address (&&); in a unit with a tag defined inside parentheses or brackets, a struct, "
+    "union or enum keyword or a statement expression inside a _Generic or "
     "__builtin_constant_p, a tag defined after an attribute or _Alignas argument naming an "
     "identifier, or an enumeration whose constants have its type, no identifier and no "
     "offsetof at all, the operands of sizeof and alignof included, as the frontend can bind "
     "such a unit's names out of source order and give a defined expression another value; a "
-    "structure or union's none of those keywords and no typedef name of _Bool) "
-    "[driver.bool-init]")
+    "structure or union's, in summary (the exact rule is in Driver/BoolInit.lean's "
+    "docstrings): no _Bool or typeof keyword (any spelling above), no identifier spelled as "
+    "one the typedef scan collects from a typedef declaration with one of them or with a name "
+    "it collected (member designators and tags too), no compound literal as the whole "
+    "initialiser or a whole list element, and each array designator's index in its own lists "
+    "and each surviving initialiser of a member of an integer type other than _Bool as another "
+    "integer object's) [driver.bool-init]")
+# Issue #980's refusals of GNU folds the pinned frontend gets wrong
+# (Driver/GnuFold.lean), located like the two above.
+ALIGNOF_FUNCTION_MSG = (
+    "this __alignof__ of an expression that may designate a function declared with an aligned "
+    "attribute is outside the verified subset: the pinned frontend folds __alignof__ of a "
+    "function declared aligned (__alignof__(g), also through *&g) to 1, where GCC gives the "
+    "function's alignment, and the scan cannot rule that out here (issue #980; refused until "
+    "lean-c-frontend fixes it) [driver.alignof-function]")
+ALIGNOF_ASSIGN_MSG = (
+    "this __alignof__ of an indirection through a cast of an assignment's result is outside the "
+    "verified subset: the pinned frontend may fold it to a value other than GCC's (it takes what "
+    "an assignment's result points to as aligned to 1: __alignof__(*(char *)(p = q)) with long "
+    "*p, *q is 1, where GCC gives 8), and the scan cannot rule that out here (issue #980; "
+    "refused until lean-c-frontend fixes it) [driver.alignof-assign]")
+STMT_EXPR_DECL_MSG = (
+    "this statement expression, whose last block item, past null statements, static assertions, "
+    "pragmas and attribute statements (which GCC skips when it ignores the attribute), may be a "
+    "declaration that GCC skips (a typedef, one with the storage class of external linkage, one "
+    "with no declarator or one of functions only) after an "
+    "expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is outside "
+    "the verified subset: the pinned frontend gives such a statement expression the type void, "
+    "where GCC gives it the type of that expression, and the scan cannot rule that out here "
+    "(issue #980; refused until lean-c-frontend fixes it) [driver.stmt-expr-decl]")
+STMT_EXPR_ATTR_MSG = (
+    "this statement expression, whose last block item, past null statements, static assertions "
+    "and pragmas, is an attribute statement (__attribute__((fallthrough)); or another) after what "
+    "may be an expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is "
+    "outside the verified subset: the pinned frontend may take the attribute statement for a null "
+    "statement and give the statement expression the type of that expression, where GCC 14 gives "
+    "it the type void after a fallthrough or assume attribute statement, and the scan cannot rule "
+    "that out here (issue #997; refused until lean-c-frontend fixes it) [driver.stmt-expr-attr]")
+GNU_FOLD_MSGS = (ALIGNOF_FUNCTION_MSG, ALIGNOF_ASSIGN_MSG, STMT_EXPR_DECL_MSG, STMT_EXPR_ATTR_MSG)
 # The driver's refusals, after the frontend, of a function's address by
 # code model (Driver/FnAddr.lean, picRefusal and noPieRefusal), located
 # at FILE:L or FILE:L:C, of the function N: FN_ADDR_PIC_BEFORE N
@@ -403,8 +441,9 @@ def subset_reason(line, path):
     PATH? `lean-cc: PATH: ` and one of the overflow messages, the
     <threads.h> refusal of a C99 unit (`THREADS_C99`) or a hidden-library
     refusal (`hidden_lib_refusal`), or `lean-cc: FILE:L[:C]: ` (FILE
-    holding no ": ") and the folded-'%', _Bool-initialiser or
-    function-address message (`FN_ADDR`), to the end of the line."""
+    holding no ": ") and the folded-'%', _Bool-initialiser,
+    function-address (`FN_ADDR`) or one of issue #980's GNU-fold messages
+    (`GNU_FOLD_MSGS`), to the end of the line."""
     if not line.startswith("lean-cc: "):
         return False
     rest = line[len("lean-cc: "):]
@@ -416,7 +455,7 @@ def subset_reason(line, path):
     # FILE may be a #line name, but one holding ": " fails closed: every
     # other driver message starts `lean-cc: X: `, so its own text, with
     # a #line name it quotes, could otherwise pass for FILE.
-    for m in (FOLDED_REM_MSG, BOOL_INIT_MSG):
+    for m in (FOLDED_REM_MSG, BOOL_INIT_MSG) + GNU_FOLD_MSGS:
         loc = rest[:-len(m) - 2]
         if rest.endswith(": " + m) and ": " not in loc and POSITION.fullmatch(loc):
             return True

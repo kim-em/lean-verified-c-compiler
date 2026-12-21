@@ -1057,7 +1057,10 @@ guards. Whether the two source types are compatible is C's question,
 separately (C17 6.2.7p2, 6.5.2.2p9). Aggregates, `_Complex`, `long
 double` and a result of class MEMORY have no case, so no event with one
 matches: such calls are outside the domain (`C.SigCovered`,
-`C.DefCovered`). `long double` is excluded as a type, whatever the
+`C.DefCovered`), but a call in whose result `C.retInMem` puts in memory
+(since Quake Q5 PR C1a-i) matches as one of scalars: the C side passes
+the hidden address as an INTEGER argument and returns an INTEGER result
+(`C.InArgs.mem`, `C.Step.retOutMem`, `C.Step.retOutMemMissing`). `long double` is excluded as a type, whatever the
 profile (class X87 on the default target): under `-mlong-double-64` it has `double`'s format and GCC 11.5
 passes and returns it in `%xmm0` (a bare `ret` for `long double id(long
 double x) { return x; }`), and it is still a distinct type (C17
@@ -1577,11 +1580,16 @@ from C are empty (an `Mx` unit with `vload`s and `vstore`s emits a
 nonempty one, as the emission tests' does), and the lowering lowers no
 global object with a volatile part (`Lower.global`; the intake's
 `Bounds.checkGlobal` refuses one, `bounds.volatile`), so for programs
-compiled from C the boundary relation has no volatile range (the
-emission theorem's `IfaceMx.noVol`: `Open.volRangesOf` is empty), and
-every ordinary access is `skip`ped. (The backend simulation itself
-matches a volatile event of a hand-built `Mx` unit's `vload` or `vstore`
-with empty ranges.)
+compiled from C the boundary relation has no volatile range
+(`Main.ifaceOf_vols`: `Open.volRangesOf` is empty), and every
+ordinary access is `skip`ped. Since c-1c-iii the emission proof runs
+the source under the link's ranges (`Emit.layout`'s `vols` is
+`Open.volRangesOf`, and the boundary context is `ECtx.X`), and makes no
+assumption that they are empty: every access of an ordinary instruction
+is shown to avoid them (`WpA`, `OReachIn`), the stack's because no
+volatile byte lies in the stack (`Placed.volsOff`), so its memory label
+is matched to no source event (`ECtx.quiet`, issue #998). (The backend simulation itself matches a volatile event of a
+hand-built `Mx` unit's `vload` or `vstore`.)
 
 Tests: `Target/OpenVolTests.lean`, with mutations in
 docs/design/MUTATIONS.md (*The switch to machine events (decision 50, PR

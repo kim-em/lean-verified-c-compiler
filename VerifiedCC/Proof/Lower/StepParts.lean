@@ -93,6 +93,8 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (m : C.Mem
   pos : ObjPos m
   /-- The unit's table of structures and unions is the lowering's. -/
   comps : L.comps a.unit = X.P.composites
+  /-- Every block's volatile range list is empty (`InvAt.novol`), for `Lc`'s accesses (`NoVolHit`). -/
+  novol : NoVolMem m
 
 /-- **The steps of a node's own code**, for the node shapes `H`: every
 step of the first statement gives an `AdvAt`, and a first statement
@@ -190,9 +192,9 @@ theorem ptrAdd_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.
   | true, hb, h => (lowR_valOkT hT i hb (ptrAdd_idx h).1).1
 
 /-- The operand of a typed value conversion is typed. -/
-theorem conv_kid {fl : Bool} {Y : Typed.Ctx} {ck e cf fe ty c l}
+theorem conv_kid {fl : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (h : SrcTAt Y fl (.mk (.conv ck e cf fe) ty c l)) : Typed.expr Y e fl = true := by
+    (h : SrcTAt Y fl (.mk (.conv ck e cf fe rp) ty c l)) : Typed.expr Y e fl = true := by
   rcases h with h | h | h | h <;> rcases hck with rfl | rfl | rfl | rfl | rfl
   all_goals first
     | (simp [Typed.lvalue] at h; done)
@@ -205,9 +207,9 @@ theorem conv_kid {fl : Bool} {Y : Typed.Ctx} {ck e cf fe ty c l}
 
 /-- The lowered value of a floating conversion's operand has its type's
 scalar type, or its floating type's format (`lowR_valOkT`). -/
-theorem fltConv_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {ck e cf fe ty c l n code v n'}
+theorem fltConv_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {ck e cf fe rp ty c l n code v n'}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hb : LowRAt X true e n code (some v) n') (h : SrcTAt Y true (.mk (.conv ck e cf fe) ty c l)) :
+    (hb : LowRAt X true e n code (some v) n') (h : SrcTAt Y true (.mk (.conv ck e cf fe rp) ty c l)) :
     ValOk e.ty (some v) ∧ FltOk e.ty (some v) :=
   lowR_valOkT hT e hb (conv_kid hck h)
 
@@ -257,14 +259,14 @@ inductive CopyHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → 
         (some ⟨.ptr, pd⟩) n₁
   /-- A structure assignment's operands' code has run (`MRAt.assignAgg`
   with no code before the `copy`). -/
-  | agg {lv e cf fe rty c' l' ty kl n a n₁ b n₂ k sz} : lv.ty.ty = .composite k →
+  | agg {lv e cf fe rp rty c' l' ty kl n a n₁ b n₂ k sz} : lv.ty.ty = .composite k →
       MLAt X G ρ m fl kl n [] a n₁ → LowLAt X fl e n₁ [] b n₂ → AggCopy X k sz →
-      CopyHeadAt (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe) rty c' l')])
+      CopyHeadAt (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])
         n [.instr (.copy a b sz)] none n₂
   /-- The same, the right operand unfolded (`MRAt.assignAggOp`). -/
-  | aggOp {lv e cf fe rty c' l' ty kl ke n a n₁ b n₂ k sz} : lv.ty.ty = .composite k →
+  | aggOp {lv e cf fe rp rty c' l' ty kl ke n a n₁ b n₂ k sz} : lv.ty.ty = .composite k →
       MLAt X G ρ m fl kl n [] a n₁ → MLAt X G ρ m fl ke n₁ [] b n₂ → AggCopy X k sz →
-      CopyHeadAt (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe) rty [ke]])
+      CopyHeadAt (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])
         n [.instr (.copy a b sz)] none n₂
 
 end
@@ -351,10 +353,10 @@ structure StepPartsAt (fl : Bool) : Prop where
   copy : ∀ fl, HeadStepsAt fl (fun X G ρ m => CopyHeadAt X G ρ m fl)
   /-- A load with no lowered step. -/
   loadStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType}
-    {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr} {c : C.Chunk} {cf fe : Bool}, e.ty.quals.volatile = false →
+    {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr} {c : C.Chunk} {cf fe : Bool} {rp : List LeanCFrontend.Ast.ConvKind}, e.ty.quals.volatile = false →
     C.accessOf L.target e.ty = some (c, al) → ChunkR c t →
     CUL L a G ρ k m pa → (¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target e.ty)) m ρ' m') →
-    Wrongs L a (.op (.conv .lvalue e cf fe) ty [k]) m
+    NoVolMem m → Wrongs L a (.op (.conv .lvalue e cf fe rp) ty [k]) m
   /-- `-e`, `~e` with no lowered step. -/
   unaryStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : UnaryArith}
     {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat},
@@ -378,18 +380,18 @@ structure StepPartsAt (fl : Bool) : Prop where
     Wrongs L a (.op (.cmp op .pointer x y fe) ty [ka, kb]) m
   /-- An integer to pointer conversion with no lowered step. -/
   intToPtrStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr}
-    {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat} {q : QualType} {cf fe : Bool},
+    {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat} {q : QualType} {cf fe : Bool} {rp : List LeanCFrontend.Ast.ConvKind},
     ty.ty = .pointer q → (∀ f, q.ty ≠ .function f) →
-    C.NodeInSlice L.target (.conv .intToPointer e cf fe) ty → CU L a G ρ k m (some ⟨.int w s, v⟩) →
+    C.NodeInSlice L.target (.conv .intToPointer e cf fe rp) ty → CU L a G ρ k m (some ⟨.int w s, v⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ (.intToPtr ⟨n₁⟩ v) m ρ' m') →
-    Wrongs L a (.op (.conv .intToPointer e cf fe) ty [k]) m
+    Wrongs L a (.op (.conv .intToPointer e cf fe rp) ty [k]) m
   /-- An assignment with no lowered step. -/
   assignStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {lv rv : Ast.Expr}
     {ty : QualType} {kl kr : C.RExpr} {t : Sty} {pa : Expr .ptr} {v : Expr t} {al : Nat} {c : C.Chunk},
     lv.ty.quals.volatile = false → C.accessOf L.target lv.ty = some (c, al) → ChunkR c t →
     CUL L a G ρ kl m pa → CU L a G ρ kr m (some ⟨t, v⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ (.store pa v al) m ρ' m') →
-    Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m
+    NoVolMem m → Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m
 
 /-- `StepPartsAt` without the floats slice. -/
 abbrev StepParts := StepPartsAt false

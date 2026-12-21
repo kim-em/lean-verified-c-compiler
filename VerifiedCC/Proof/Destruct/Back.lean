@@ -163,10 +163,10 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     ∃ n s1, Step P FL (.windows FL) (.run a (i :: r) term stk m) lb s1 ∧ SR FL n t1 s1 := by
   cases ht with
   | @exec _ _ _ _ _ _ ρ' m' h =>
-    rw [exec_unit, accReserved_rel hs hstk] at h
-    have hrel := exec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+    rw [exec_unit, ordReserved_rel hs hstk] at h
+    have hrel := exec_agree P FL (R := ordReserved FL a stk) hs m (hpos.uses hrg)
     rw [h] at hrel
-    cases hsrc : exec P FL (accReserved FL a stk) a m i with
+    cases hsrc : exec P FL (ordReserved FL a stk) a m i with
     | ok p =>
       rcases p with ⟨ρ, m''⟩
       rw [hsrc] at hrel
@@ -175,18 +175,18 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     | wrong => rw [hsrc] at hrel; exact (hrel : False).elim
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
   | execWrong h =>
-    rw [exec_unit, accReserved_rel hs hstk] at h
-    have hrel := exec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+    rw [exec_unit, ordReserved_rel hs hstk] at h
+    have hrel := exec_agree P FL (R := ordReserved FL a stk) hs m (hpos.uses hrg)
     rw [h] at hrel
-    cases hsrc : exec P FL (accReserved FL a stk) a m i with
+    cases hsrc : exec P FL (ordReserved FL a stk) a m i with
     | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
     | wrong => exact ⟨_, _, Step.execWrong hsrc, .wrong⟩
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
   | @vol _ _ _ _ _ _ ev ρ' m' h =>
-    rw [vexec_unit, accReserved_rel hs hstk] at h
-    have hrel := vexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+    rw [vexec_unit, accReserved_rel hs hstk, ordReserved_rel hs hstk] at h
+    have hrel := vexec_agree P FL (R := accReserved FL a stk) (Ro := ordReserved FL a stk) hs m (hpos.uses hrg)
     rw [h] at hrel
-    cases hsrc : vexec P FL (accReserved FL a stk) a m i with
+    cases hsrc : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a m i with
     | ok p =>
       rcases p with ⟨ev', ρ, m''⟩
       rw [hsrc] at hrel
@@ -195,10 +195,10 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     | wrong => rw [hsrc] at hrel; exact (hrel : False).elim
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
   | volWrong h =>
-    rw [vexec_unit, accReserved_rel hs hstk] at h
-    have hrel := vexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+    rw [vexec_unit, accReserved_rel hs hstk, ordReserved_rel hs hstk] at h
+    have hrel := vexec_agree P FL (R := accReserved FL a stk) (Ro := ordReserved FL a stk) hs m (hpos.uses hrg)
     rw [h] at hrel
-    cases hsrc : vexec P FL (accReserved FL a stk) a m i with
+    cases hsrc : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a m i with
     | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
     | wrong => exact ⟨_, _, Step.volWrong hsrc, .wrong⟩
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
@@ -308,7 +308,7 @@ theorem br_edge {a' a : Act} {w : Bits} {c : Cond} {x : VReg} {y : Opnd} {e₁ e
       split <;> omega
 
 theorem takes_br {a : Act} {stk : List Frame} {m : FMem} {w : Bits} {c : Cond} {x : VReg} {y : Opnd} {e₁ e₂ : Edge}
-    {v : BitVec 64} (h : readOp FL (accReserved FL a stk) a m w y = .ok v) (j : Nat)
+    {v : BitVec 64} (h : readOp FL (ordReserved FL a stk) a m w y = .ok v) (j : Nat)
     (hj : j = if c.eval (low w (a.regs x)) (low w v) then 0 else 1) :
     Takes FL a stk m (.br w c x y e₁ e₂) (brEdge j e₁ e₂) :=
   ⟨v, h, by subst hj; unfold brEdge; split <;> simp⟩
@@ -335,7 +335,7 @@ theorem back_term {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {stk' st
     have hx : a'.regs x = a.regs x := hpos.tuses hrg x (by simp [Mx.Term.uses])
     cases ht with
     | @br _ _ _ _ _ _ _ _ _ v ρ' b' h1 h2 =>
-      rw [accReserved_rel hs hstk, readOp_agree FL hs hrg _ m w y hy] at h1
+      rw [ordReserved_rel hs hstk, readOp_agree FL hs hrg _ m w y hy] at h1
       rw [hx] at h2
       cases hc : c.eval (low w (a.regs x)) (low w v) with
       | true =>
@@ -345,7 +345,7 @@ theorem back_term {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {stk' st
         rw [hc] at h2
         exact br_edge P FL hs hfn hok hrg hpos hstk (j := 1) (by omega) (takes_br FL h1 1 (by simp [hc])) h2
     | brWrong h1 =>
-      rw [accReserved_rel hs hstk, readOp_agree FL hs hrg _ m w y hy] at h1
+      rw [ordReserved_rel hs hstk, readOp_agree FL hs hrg _ m w y hy] at h1
       exact ⟨_, _, .wrong, .inl (plus_one P FL (Step.brWrong h1))⟩
   | ret v =>
     rw [tailF_ne_jmp a.fn (by intro e h; cases h), dT_ret] at ht

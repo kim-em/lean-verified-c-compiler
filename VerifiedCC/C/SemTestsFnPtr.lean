@@ -149,12 +149,24 @@ theorem noFunExposed_revealPtr {m m' : Mem} {p} (h : NoFunExposed m) (hr : Mem.R
   | addr => exact h
   | amb hr => exact noFunExposed_reveal h hr
 
+theorem noFunExposed_revealDead {m m' : Mem} {q : Ptr} (h : NoFunExposed m) (hr : Mem.RevealDead m q m') :
+    NoFunExposed m' := by
+  cases hr with
+  | @fresh b _ blk _ hb _ _ _ =>
+    intro b' blk' hb' ho
+    simp only [Mem.update] at hb'
+    split at hb'
+    · cases hb'
+      exact h b blk hb ho
+    · exact h _ _ hb' ho
+  | _ => exact h
+
 theorem noFunExposed_revealFrags {m m' : Mem} {bs} (h : NoFunExposed m) (hr : Mem.RevealFrags m bs m') :
     NoFunExposed m' := by
   induction hr with
   | nil => exact h
   | fragLive _ hp _ ih => exact ih (noFunExposed_revealPtr h hp)
-  | fragDead _ _ ih => exact ih h
+  | fragDead _ hd _ ih => exact ih (noFunExposed_revealDead h hd)
   | other _ _ ih => exact ih h
 
 /-- **A function pointer rebuilt from bytes that are not one pointer's
@@ -193,7 +205,8 @@ call through it, its argument evaluated, goes `wrong` (`witness_call`). -/
 /-- `f`'s block: live, at `0x1000`, not exposed. -/
 def wBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x1000,
-    exposed := false, born := 0, died := none, kind := .function (some 0) "f", volatile := [] }
+    exposed := false, born := 0, died := none, kind := .function (some 0) "f", owner := .unit, volatile := [],
+    ty := .untyped }
 
 /-- The memory of the witness: `f`'s block alone. -/
 def wMem : Mem :=
@@ -354,8 +367,8 @@ theorem null_deref {X : Ctx} {e : Ast.Expr} {sb : Bool} {ty : QualType} {fp : Fo
     Red X (.op (.deref e sb) ty [.val (.ptr (.addr 0)) fp]) m (.loc (.addr 0) fp) m := .deref
 
 /-- **And its decay is the null pointer.** -/
-theorem null_deref_decay {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {fp : Footprint} {m : Mem} :
-    Red X (.op (.conv .functionDecay e cst fe) ty [.loc (.addr 0) fp]) m (.val (.ptr (.addr 0)) fp) m :=
+theorem null_deref_decay {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {fp : Footprint} {m : Mem} :
+    Red X (.op (.conv .functionDecay e cst fe rp) ty [.loc (.addr 0) fp]) m (.val (.ptr (.addr 0)) fp) m :=
   .funDecay
 
 /-- **The same for any bare address** (`(F)1UL`'s, where no function is):
@@ -363,9 +376,9 @@ theorem null_deref_decay {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {ty : QualType
 theorem addr_deref {X : Ctx} {e : Ast.Expr} {sb : Bool} {ty : QualType} {fp : Footprint} {m : Mem} (n : Nat) :
     Red X (.op (.deref e sb) ty [.val (.ptr (.addr n)) fp]) m (.loc (.addr n) fp) m := .deref
 
-theorem addr_deref_decay {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {fp : Footprint} {m : Mem}
+theorem addr_deref_decay {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {fp : Footprint} {m : Mem}
     (n : Nat) :
-    Red X (.op (.conv .functionDecay e cst fe) ty [.loc (.addr n) fp]) m (.val (.ptr (.addr n)) fp) m :=
+    Red X (.op (.conv .functionDecay e cst fe rp) ty [.loc (.addr n) fp]) m (.val (.ptr (.addr n)) fp) m :=
   .funDecay
 
 /-- A nonzero witness: the address 1. -/

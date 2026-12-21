@@ -45,6 +45,9 @@ the frontend's nodes for the same expressions.
   `fcompound_bool_back_total` (not when every result converts back),
   `fcompound_placement_ub` (`RedUB.placed`: a sum out of range for some
   placements; `memOf` objects hold given bytes).
+* stores to qualified floating objects (#870): `const_double_store` (a
+  declared-`const` `double` is read-only; a `double` is writable through
+  any view).
 -/
 
 namespace VerifiedCC.C.SemTestsFltCompound
@@ -76,7 +79,7 @@ def caN (o : ArithOp) (k : ArithKind) (lq ct : QualType) (tc : ConvKind := .usua
 def idN (pre inc : Bool) (k : ArithKind) (q : QualType) : ExprNode := .incDec pre inc (lvx q) k q false
 
 /-- 8 zero bytes, aligned to 8: `+0.0` as a `double`, `0` as an `int`. -/
-def dObj : Mem := mem1 (blk0 8 8 (.object true) .unit none false)
+def dObj : Mem := mem1 (blk0 (fixTy (.mk (.float .double) {} none)) 8 8 (.object true) .unit none false)
 
 def onePt5d : BitVec 64 := 0x3FF8000000000000   -- 1.5
 def three9 : BitVec 64 := 0x41E65A0BC0000000    -- 3e9
@@ -130,7 +133,7 @@ theorem load_i_det {al b off m₁ x} (h : dObj.LoadV (.int 4 true) al (.blk 0 0)
     cases hr with
     | blk hb₀ =>
       simp only [dObj, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
-      have e : Mem.getBytes (blk0 8 8 (.object true) .unit none false) 0 (Chunk.int 4 true).size =
+      have e : Mem.getBytes (blk0 (fixTy (.mk (.float .double) {} none)) 8 8 (.object true) .unit none false) 0 (Chunk.int 4 true).size =
           ([0, 0, 0, 0] : List (BitVec 8)).map .int := rfl
       rw [e] at hd
       cases hd with
@@ -152,7 +155,7 @@ theorem load_d_det {al b off m₁ x} (h : dObj.LoadV (.flt .f64) al (.blk 0 0) b
     cases hr with
     | blk hb₀ =>
       simp only [dObj, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
-      have e : Mem.getBytes (blk0 8 8 (.object true) .unit none false) 0 (Chunk.flt .f64).size =
+      have e : Mem.getBytes (blk0 (fixTy (.mk (.float .double) {} none)) 8 8 (.object true) .unit none false) 0 (Chunk.flt .f64).size =
           ([0, 0, 0, 0, 0, 0, 0, 0] : List (BitVec 8)).map .int := rfl
       rw [e] at hd
       cases hd with
@@ -223,7 +226,7 @@ theorem fcompound_int_trunc :
 
 def ucQT : QualType := .mk (.int .uchar) {} none
 /-- A never-written `unsigned char`, not `register`-like (block 0). -/
-def ucBlk : Block := blk0 1 1 (.object true) .unit none false .undef
+def ucBlk : Block := blk0 (fixTy ucQT) 1 1 (.object true) .unit none false .undef
 def ucObj : Mem := mem1 ucBlk
 
 /-- **`c += 1.5` on a never-written `unsigned char c` steps from the
@@ -575,7 +578,7 @@ theorem fincDec_edges :
 
 /-- An object of 8 bytes, aligned to 8, holding `bs` (then zeros). -/
 def memOf (bs : List (BitVec 8)) : Mem :=
-  mem1 { blk0 8 8 (.object true) .unit none false with contents := fun j => .int (bs.getD j 0) }
+  mem1 { blk0 (fixTy (.mk (.float .double) {} none)) 8 8 (.object true) .unit none false with contents := fun j => .int (bs.getD j 0) }
 
 theorem alOf (bs : List (BitVec 8)) (al : Nat) (h : al ∣ 8) : Mem.Aligned (memOf bs) (.blk 0 0) al :=
   aligned_of _ _ _ 0 al rfl h (Nat.dvd_zero al)
@@ -866,5 +869,35 @@ theorem fcompound_bool_back_total
     have h0 : namedObj ctxA (lvx bQT) = none := by rfl
     simp only [VolTouch, Option.bind_some, h0] at ht
     simp [VolHit, blk0] at ht
+
+/-! ### Stores to qualified floating objects (#870) -/
+
+/-- `const double`. -/
+def cdQT : QualType := .mk (.float .double) { const := true } none
+
+/-- **A declared-`const` floating object is read-only** (#870; Codex
+#1016 round 3; C17 6.7.3p7): an object of type `const double`, or an
+array of them, has a read-only block, static or automatic (`objKind`,
+`localKind`), and a `double` store to it is undefined, through any
+lvalue (a `(double *)` cast removing `const` included: `Mem.Store` sees
+the block, not the lvalue's type). The same store to a `double` object
+steps, however the pointer that reaches it was qualified on the way
+(`const double *cw = w; ((double *)cw)[3] = -0.5`). -/
+theorem const_double_store :
+    objKind cdQT = .object false ∧ localKind cdQT = .object false ∧
+      objKind (.mk (.array cdQT (.fixed 2)) {} none) = .object false ∧
+      localKind (.mk (.array cdQT (.fixed 2)) {} none) = .object false ∧
+      objKind dQT = .object true ∧ localKind dQT = .object true ∧
+      (∀ v b off m', ¬ (mem1 (blk0 (fixTy cdQT) 8 8 (objKind cdQT) .unit none false)).Store (.flt .f64) 8 (.blk 0 0)
+        (.f64 v) b off m') ∧
+      (∀ v, ∃ m', (mem1 (blk0 (fixTy dQT) 8 8 (objKind dQT) .unit none false)).Store (.flt .f64) 8 (.blk 0 0)
+        (.f64 v) 0 0 m') := by
+  refine ⟨by decide, by decide, by decide, by decide, by decide, by decide, fun v b off m' h => ?_, fun v => store_d v⟩
+  cases h with
+  | mk hr hb hw _ =>
+    cases hr with
+    | blk hb' =>
+      simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      simp [blk0, objKind, constObj, cdQT, Block.isWritable] at hw
 
 end VerifiedCC.C.SemTestsFltCompound

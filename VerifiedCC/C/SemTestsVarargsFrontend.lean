@@ -94,7 +94,7 @@ whether each is `ap` (or `aq`) decayed to a pointer to the structure. -/
 def nodeShape (e : Ast.Expr) : Option (String × Nat × Bool) :=
   let decayed (a : Ast.Expr) : Bool :=
     match a.node, a.ty.ty with
-    | .conv .arrayDecay _ _ _, .pointer (.mk (.composite 0) _ _) => true
+    | .conv .arrayDecay _ _ _ _, .pointer (.mk (.composite 0) _ _) => true
     | _, _ => false
   match e.node, kidsOf e.node with
   | .builtin .vaStart _ _ _, some ks => some ("vaStart", ks.length, ks.all decayed)
@@ -114,7 +114,7 @@ def shapesOf (ss : List Stmt) : List (String × Nat × Bool) :=
 /-- **The macros' nodes:** `va_start` has the one operand `ap` (no
 `parmN`), `va_copy` two, `va_end` one, `va_arg` one, of the type read;
 each operand is the `va_list` decayed to a pointer to the structure, as
-`Red.vaStart` ... `Red.vaArgOvf` take it. -/
+`Red.vaStart` ... `Red.vaArgSseOvf` take it. -/
 theorem frontend_va_nodes : True := by
   run_tac do
     expectOk (withProgram fun p => (stmtsOf p "f").map shapesOf)
@@ -129,7 +129,7 @@ def callShape (p : Ast.Program) : Except String (Nat × Bool × List (CType × B
   let call? : Stmt → Option (Nat × Bool × List (CType × Bool)) := fun
     | .ret (some (.mk (.call _ args fty _) _ _ _)) =>
       some (fty.params.length, fty.variadic, args.toList.map fun a =>
-        (a.ty.ty, match a.node with | .conv .defaultArgPromotion _ _ _ => true | _ => false))
+        (a.ty.ty, match a.node with | .conv .defaultArgPromotion _ _ _ _ => true | _ => false))
     | _ => none
   match ss.findSome? call? with
   | some r => .ok r
@@ -164,7 +164,7 @@ theorem frontend_va_call_type : True := by
         | .ret (some (.mk (.call _ args fty _) _ _ _)) =>
           let ct := VerifiedCC.Frontend.Slice.callType fty args
           some (ct.params.map (·.ty), ct.variadic, args.toList.map fun a =>
-            (a.ty.ty, match a.node with | .conv .defaultArgPromotion _ _ _ => true | _ => false))
+            (a.ty.ty, match a.node with | .conv .defaultArgPromotion _ _ _ _ => true | _ => false))
         | _ => none
       match ss.findSome? call? with
       | none => throwError "no call"
@@ -210,7 +210,7 @@ def src7 : String :=
 /-- The named parameters' register and stack bytes (`vaFixed`), as
 `CallStep.internalVa` computes them from the definition, and how many
 arguments past the parameters the call passes. -/
-def fixedOf (p : Ast.Program) : Except String (Option (Nat × Nat) × Nat) := do
+def fixedOf (p : Ast.Program) : Except String (Option (Nat × Nat × Nat) × Nat) := do
   let some f := p.functions.toList.find? (fun (f : FunctionDecl) => f.name == "h") | .error "no h"
   let some body := f.body | .error "h has no body"
   let ss ← stmtsOf p "k"
@@ -218,7 +218,7 @@ def fixedOf (p : Ast.Program) : Except String (Option (Nat × Nat) × Nat) := do
     | .ret (some (.mk (.call _ args fty _) _ _ _)) => some (args.size - fty.params.length)
     | _ => none
   let some n := ss.findSome? n? | .error "no call"
-  .ok (vaFixed Target.x86_64_linux 0 0 (body.params.toList.map (·.incoming.ty)), n)
+  .ok (vaFixed Target.x86_64_linux 0 48 0 (body.params.toList.map (·.incoming.ty.nonAtomic)), n)
 
 /-- **Seven named integer parameters take the six registers and 8 bytes
 of the stack** (`vaFixed` gives `gp_offset` 48 and the overflow cursor at
@@ -230,7 +230,7 @@ theorem frontend_va_seven_named : True := by
   run_tac do
     expectOk ((match parse src7 with
       | .error ids => .error s!"rejected: {ids}"
-      | .ok p => .ok p) >>= fixedOf) (some (48, 8), 2)
+      | .ok p => .ok p) >>= fixedOf) (some (48, 48, 8), 2)
   trivial
 
 end VerifiedCC.C.SemTestsVarargsFrontend

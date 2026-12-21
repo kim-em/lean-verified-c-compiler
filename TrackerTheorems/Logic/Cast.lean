@@ -18,14 +18,14 @@ open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
 
 variable {X : Ctx} {m m' : Mem} {e : Ast.Expr} {fe : Bool} {ty : QualType} {x : RExpr}
 
-theorem red_cast_src {cat : ValueCat} {loc : SrcPos} (h : Red X (.src (.mk (.conv .cast e true fe) ty cat loc)) m x m') :
-    x = .op (.conv .cast e true fe) ty [.src e] ∧ m' = m := by
+theorem red_cast_src {cat : ValueCat} {loc : SrcPos} (h : Red X (.src (.mk (.conv .cast e true fe []) ty cat loc)) m x m') :
+    x = .op (.conv .cast e true fe []) ty [.src e] ∧ m' = m := by
   cases h <;> simp_all [kidsOf, vmKids]
 
 /-- The steps of the cast's node, its operand not pending: the
 conversion of its value. -/
 theorem red_cast_op {k : RExpr} {k₁ k₂ : IntKind} (hk : ∀ st r, k ≠ .pend st r) (he : e.ty.ty = .int k₁)
-    (ht : ty.ty = .int k₂) (h : Red X (.op (.conv .cast e true fe) ty [k]) m x m') :
+    (ht : ty.ty = .int k₂) (h : Red X (.op (.conv .cast e true fe []) ty [k]) m x m') :
     ∃ v fp, k = .val (.int v) fp ∧ x = .val (.int (convInt X.L.target k₂ v)) fp ∧ m' = m := by
   cases h with
   | conv hc =>
@@ -43,7 +43,7 @@ theorem red_cast_op {k : RExpr} {k₁ k₂ : IntKind} (hk : ∀ st r, k ≠ .pen
 theorem inert_cast_op {L : Linked} {a : Act} {k : RExpr} {k₁ k₂ : IntKind} (hk : ∀ st r, k ≠ .pend st r)
     (hv : ∀ v fp, k = .val v fp → ∃ x, v = .int x) (hl : ∀ p fp, k ≠ .loc p fp) (he : e.ty.ty = .int k₁)
     (ht : ty.ty = .int k₂) :
-    Inert L a m (.op (.conv .cast e true fe) ty [k]) where
+    Inert L a m (.op (.conv .cast e true fe []) ty [k]) where
   notBuiltin := rfl
   notCall := by intros; simp
   notVol := by intro _ _ _ _ h; cases h
@@ -57,8 +57,8 @@ theorem inert_cast_op {L : Linked} {a : Act} {k : RExpr} {k₁ k₂ : IntKind} (
   notVolRMW := by intro _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
-    have hred : ∀ m₁, RedInSlice L.target (.op (.conv .cast e true fe) ty [k]) →
-        ∃ r' m', Red ⟨L, a⟩ (.op (.conv .cast e true fe) ty [k]) m₁ r' m' := by
+    have hred : ∀ m₁, RedInSlice L.target (.op (.conv .cast e true fe []) ty [k]) →
+        ∃ r' m', Red ⟨L, a⟩ (.op (.conv .cast e true fe []) ty [k]) m₁ r' m' := by
       intro m₁ hs
       simp only [RedInSlice, List.mem_singleton, forall_eq] at hs
       obtain ⟨hd, -⟩ := hs

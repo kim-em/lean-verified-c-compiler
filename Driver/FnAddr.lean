@@ -94,7 +94,7 @@ def exprAddrs : Expr → List (String × SrcPos)
 def nodeAddrs : ExprNode → List (String × SrcPos)
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => []
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprAddrs e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -105,7 +105,7 @@ def nodeAddrs : ExprNode → List (String × SrcPos)
   | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
   | .vmPtrCompoundAssign a b c _ =>
       exprAddrs a ++ exprAddrs b ++ exprAddrs c
-  | .call (.mk (.conv .functionDecay (.mk (.var (.global _ _)) _ _ _) _ _) _ _ _) args _ _ => exprArrAddrs args
+  | .call (.mk (.conv .functionDecay (.mk (.var (.global _ _)) _ _ _) _ _ _) _ _ _) args _ _ => exprArrAddrs args
   | .call f args _ _ => exprAddrs f ++ exprArrAddrs args
   | .builtin _ args _ _ => exprArrAddrs args
   | .compoundLit _ steps => stepArrAddrs steps

@@ -85,11 +85,11 @@ abbrev fdAct (u : Nat) (b : BlockId) : Act := bindFrom (Act.start u fdDecl fdBod
 
 /-- The rvalue of the pointer parameter `x` (`p` or `end`). -/
 abbrev rdP (x : String) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) tP .lvalue l₁) false false) tP .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local x)) tP .lvalue l₁) false false []) tP .rvalue l₂
 
 /-- The rvalue of the `int` parameter `v`. -/
 abbrev rdV (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "v")) tI .lvalue l₁) false false) tI .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local "v")) tI .lvalue l₁) false false []) tI .rvalue l₂
 
 /-- `p != end`. -/
 abbrev neEnd (l : List SrcPos) : Expr :=
@@ -97,7 +97,7 @@ abbrev neEnd (l : List SrcPos) : Expr :=
 
 /-- `*p`, read. -/
 abbrev rdStar (l : List SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.deref (rdP "p" l[0]! l[1]!) false) tI .lvalue l[2]!) false false) tI .rvalue l[3]!
+  .mk (.conv .lvalue (.mk (.deref (rdP "p" l[0]! l[1]!) false) tI .lvalue l[2]!) false false []) tI .rvalue l[3]!
 
 /-- `*p != v`. -/
 abbrev neV (l : List SrcPos) : Expr :=
@@ -164,7 +164,8 @@ theorem fdBody_params : ∃ p₁ p₂ p₃, fdBody.params.toList = [p₁, p₂, 
 
 /-- **The memory at `find`'s entry** from the caller's `m`: its
 parameters' cells pushed (`pushArgs`), holding `p`, `q` and `v`. -/
-abbrev fdEntry (m : Mem) (p q : Ptr) (v : Int) : Mem := pushArgs m fdBody.params.toList [.ptr p, .ptr q, .int v]
+abbrev fdEntry (L : Linked) (u : Nat) (m : Mem) (p q : Ptr) (v : Int) : Mem :=
+  pushArgs (L.declTy u) m fdBody.params.toList [.ptr p, .ptr q, .int v]
 
 theorem fdArgs_fit {T : Target} (hT : T = Target.x86_64_linux) {p q : Ptr} {v : Int} (hv : Fits true 4 v) :
     ArgsFit T fdBody.params.toList [.ptr p, .ptr q, .int v] := by
@@ -172,38 +173,41 @@ theorem fdArgs_fit {T : Target} (hT : T = Target.x86_64_linux) {p q : Ptr} {v : 
   obtain ⟨p₁, p₂, p₃, he, h₁, h₂, h₃⟩ := fdBody_params
   rw [he]; exact .ptr h₁ (.ptr h₂ (.int h₃ hv .nil))
 
-theorem memOK_fdEntry {m : Mem} (h : MemOK m) (p q : Ptr) {v : Int} (hv : Fits true 4 v) :
-    MemOK (fdEntry m p q v) := MemOK.pushArgs (fdArgs_fit rfl hv) h
+theorem memOK_fdEntry {L : Linked} {u : Nat} {m : Mem} (h : MemOK m) (p q : Ptr) {v : Int} (hv : Fits true 4 v) :
+    MemOK (fdEntry L u m p q v) := MemOK.pushArgs (fdArgs_fit rfl hv) h
 
 /-- **The binding's frame is `FindFrame`'s**: `find`'s entry memory from
 a sound `m` meets it. -/
-theorem findFrame_fdEntry {m : Mem} (hok : MemOK m) (p q : Ptr) {v : Int} (hv : Fits true 4 v) :
-    FindFrame m (fdEntry m p q v) p q v := by
+theorem findFrame_fdEntry {L : Linked} {u : Nat} {m : Mem} (hok : MemOK m) (p q : Ptr) {v : Int} (hv : Fits true 4 v) :
+    FindFrame m (fdEntry L u m p q v) p q v := by
   have hargs := fdArgs_fit (p := p) (q := q) rfl hv
-  have hp := pushArgs_pushed hargs m
-  have hokM := memOK_fdEntry hok p q hv
+  have hp := pushArgs_pushed (dt := L.declTy u) hargs m
+  have hokM := memOK_fdEntry (L := L) (u := u) hok p q hv
   obtain ⟨p₁, p₂, p₃, he, h₁, h₂, h₃⟩ := fdBody_params
-  have hM : fdEntry m p q v = pushCell (pushPtr (pushPtr m p) q) 4 v := by
+  have hM : fdEntry L u m p q v = pushCell (pushPtr (pushPtr m (L.declTy u p₁.var.type) p) (L.declTy u p₂.var.type) q) 4
+      (L.declTy u p₃.var.type) v := by
     simp only [fdEntry, he, pushArgs, pushVal, h₃.var.align]
-  have hn2 : (pushPtr (pushPtr m p) q).next = m.next + 2 := by simp only [pushPtr_next]
+  have hn2 : (pushPtr (pushPtr m (L.declTy u p₁.var.type) p) (L.declTy u p₂.var.type) q).next = m.next + 2 := by simp only [pushPtr_next]
   refine ⟨hp.next, hp.old, by rw [hp.clock]; omega, ?_, hok.fresh, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · have e := hp.rest
     conv => rhs; rw [← e]
     rw [hp.ext]
   · rw [hM]; unfold CellAt
-    have h1 : m.next ≠ (pushPtr (pushPtr m p) q).next := by rw [hn2]; simp
-    have h2 : m.next ≠ (pushPtr m p).next := by rw [pushPtr_next]; simp
+    have h1 : m.next ≠ (pushPtr (pushPtr m (L.declTy u p₁.var.type) p) (L.declTy u p₂.var.type) q).next := by
+      rw [hn2]; simp
+    have h2 : m.next ≠ (pushPtr m (L.declTy u p₁.var.type) p).next := by rw [pushPtr_next]; simp
     rw [pushCell_blocks_ne h1, pushPtr_blocks_ne h2]
-    exact pushPtr_cellAt m p
-  · simpa using (pushArgs_ptr hargs m 0 (by simp) rfl).1
+    exact pushPtr_cellAt m _ p
+  · simpa using (pushArgs_ptr (dt := L.declTy u) hargs m 0 (by simp) rfl).1
   · rw [hM]; unfold CellAt
-    have h1 : m.next + 1 ≠ (pushPtr (pushPtr m p) q).next := by rw [hn2]; simp
+    have h1 : m.next + 1 ≠ (pushPtr (pushPtr m (L.declTy u p₁.var.type) p) (L.declTy u p₂.var.type) q).next := by
+      rw [hn2]; simp
     rw [pushCell_blocks_ne h1]
-    have := pushPtr_cellAt (pushPtr m p) q
+    have := pushPtr_cellAt (pushPtr m (L.declTy u p₁.var.type) p) (L.declTy u p₂.var.type) q
     rwa [pushPtr_next] at this
-  · exact (pushArgs_ptr hargs m 1 (by simp) rfl).1
+  · exact (pushArgs_ptr (dt := L.declTy u) hargs m 1 (by simp) rfl).1
   · have hargs' : ArgsFit Target.x86_64_linux [p₁, p₂, p₃] [.ptr p, .ptr q, .int v] := .ptr h₁ (.ptr h₂ (.int h₃ hv .nil))
-    have := pushArgs_cell hargs' m 2 (by simp) rfl h₃
+    have := pushArgs_cell (dt := L.declTy u) hargs' m 2 (by simp) rfl h₃
     simpa [fdEntry, he] using this
   · intro c blk hc hb
     by_cases hlt : c < m.next + 3
@@ -235,7 +239,7 @@ def FindSpec (L : Linked) (E : EnvSpec) (u bt : Nat) : Prop :=
       Exec L E log Q (.ret (.ptr (.blk bt (4 * scan v))) k a' stk m₂)) →
     Exec L E log Q
       (.stmt fdBody.body (.endBlock (List.range' m.next 3) .stop) (fdAct u m.next) stk
-        (fdEntry m (.blk bt 0) (.blk bt 48) v))
+        (fdEntry L u m (.blk bt 0) (.blk bt 48) v))
 
 /-- **The hypothesis `main`'s proof takes**: `find`'s specification
 holds of every link with `FdLink`, in every environment. -/

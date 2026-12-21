@@ -74,7 +74,7 @@ theorem pureVal_digitV (hT : L.target = Target.x86_64_linux) (hc : cellVal m b 8
     rw [pureVal, pureVal_c10 hT, pureVal_lvV hT hc]
     simp [intTy_tULL, arithIntOf, Ast.Expr.ty, intArith_rem_unsigned]
   have hcast : pureVal (puCtx L u b) m (.mk (.conv .cast (.mk (.arith .rem (.unsigned 64) (lvV l[1]! l[2]!)
-      (c10 l[3]! l[4]!) false) tULL .rvalue l[5]!) true false) tInt .rvalue l[6]!) = some ((v % 10 : Nat) : Int) := by
+      (c10 l[3]! l[4]!) false) tULL .rvalue l[5]!) true false []) tInt .rvalue l[6]!) = some ((v % 10 : Nat) : Int) := by
     rw [pureVal]
     · rw [hrem]
       simp only [intConvKind, intTy_tULL, Ast.Expr.ty, Bool.and_self, ↓reduceIte, Option.map_some]
@@ -82,6 +82,7 @@ theorem pureVal_digitV (hT : L.target = Target.x86_64_linux) (hc : cellVal m b 8
       rw [convInt_int hT (by omega) (by omega)]
     · intro _ _ _ h; cases h
     · intro _ _ _ _ h; cases h
+    · intro _ _ _ _ _ h; cases h
   rw [pureVal, hcast]
   simp [intTy_tInt, arithIntOf, Ast.Expr.ty, pureVal]
   exact intArith_add_signed ⟨by omega, by omega⟩
@@ -142,7 +143,7 @@ theorem PBlocks.entry {bp bc : Nat} (h : PBlocks u bp bc m) (hf : VerifiedCC.Log
 
 theorem memOK_puEntry (h : MemOK m) (v : Int) : MemOK (puEntry L u m v) := by
   have h₁ := h.alloc (size := 8) (align := puParam.var.align)
-    (vr := volRanges L.target (L.comps (Act.start u puDecl puBody).unit) 8 puParam.var.type)
+    (ty := L.declTy (Act.start u puDecl puBody).unit puParam.var.type) (vr := volRanges L.target (L.comps (Act.start u puDecl puBody).unit) 8 puParam.var.type)
     (kd := localKind puParam.var.type) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
     (by rw [puParam_align]; decide)
   refine h₁.storeMem (fun blk hb => ?_) 8 v
@@ -187,7 +188,7 @@ theorem pu_callStep (hL : PLink L E u bp bc) (hu : a.unit = u) (hok : MemOK m) (
         (.internal (.hole [[], fpa].flatten) c kk a :: stk) (puEntry L u m x)) := by
   obtain ⟨⟨blk, hblk, hal, hkd⟩, -⟩ := hb
   have hok₁ := (hok.alloc (size := 8) (align := puParam.var.align)
-    (vr := volRanges L.target (L.comps (Act.start u puDecl puBody).unit) 8 puParam.var.type)
+    (ty := L.declTy (Act.start u puDecl puBody).unit puParam.var.type) (vr := volRanges L.target (L.comps (Act.start u puDecl puBody).unit) 8 puParam.var.type)
     (kd := localKind puParam.var.type) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
     (by rw [puParam_align]; decide))
   refine .internal .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defn rfl

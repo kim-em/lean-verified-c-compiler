@@ -44,12 +44,12 @@ theorem OwnAt.callHead {h n₀ c₀ r₀ n₀'} (ho : OwnAt X G ρ m fl h n₀ c
     ∃ fn args fty gen ty kf ks callee n₁ vs n₂ sig dst, h = .op (.call fn args fty gen) ty (kf :: ks) ∧
       i = .call dst callee sig vs ∧ c₀ = [.instr i] ∧ MCalleeAt X G ρ m fl kf n₀ [] callee n₁ ∧
       MArgsAt X G ρ m fl ks n₁ [] vs n₂ ∧ sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig ∧ CallRes sig dst n₂ r₀ n₀' ∧
-      ArgsTy fl args.toList vs := by
+      ArgsTy fl args.toList vs ∧ CalleeOf X fn callee := by
   cases ho
   case call =>
     simp only [List.cons_append, List.nil_append, List.cons.injEq, Lc.Stmt.instr.injEq] at he
     obtain ⟨rfl, -⟩ := he
-    exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl, rfl, rfl, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩
+    exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl, rfl, rfl, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩
   case cond hc =>
     exfalso
     cases hc
@@ -113,8 +113,8 @@ theorem MCalleeAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {fl : Bool} {kf n 
       · exact .inl ⟨v, fp, hs, hv.1⟩
       · exact .inr hw
     | @direct _ fn f _ ln hd hl =>
-      obtain ⟨ty₁, c₁, l₁, cf, fe, ty, c, l, rfl⟩ := directOf_some hd
-      have hk : C.kidsOf (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁) cf fe) =
+      obtain ⟨ty₁, c₁, l₁, cf, fe, rp, ty, c, l, rfl⟩ := directOf_some hd
+      have hk : C.kidsOf (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁) cf fe rp) =
           some [.mk (.var (.global f)) ty₁ c₁ l₁] := rfl
       obtain ⟨-, hes, -⟩ := ge_node (gr_src hg) hk
       have hgv := hes (.mk (.var (.global f)) ty₁ c₁ l₁) (by simp)
