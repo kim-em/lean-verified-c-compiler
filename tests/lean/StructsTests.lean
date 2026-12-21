@@ -362,8 +362,31 @@ def s13Lv : LocalVar := { name := "s", type := compTy 13, align := 4, loc := pos
 def u11Lv : LocalVar := { name := "u", type := compTy 11, align := 4, loc := pos0 }
 def u12ArrLv : LocalVar := { name := "a", type := .mk (.array (compTy 12) (.fixed 2)) {} none, align := 4, loc := pos0 }
 
+/-- `Slice.unionFull`: a union of `unsigned` and `float` (each of its 4
+bytes) covers all of it; one with an `int` beside a `long`, a member at
+an offset, a `_Bool` member, an unnamed member, a bit-field, a volatile
+member, an array member, a `nullptr_t` member or no member does not. -/
+def uMem (n : String) (t : CType) (q : Quals := {}) : Member :=
+  { name := some n, type := .mk t q none, offset := 0, align := 4 }
+def uComp (ms : Array Member) (size : Nat) : Composite := { comp ms size 4 with isUnion := true }
+theorem union_full :
+    Slice.unionFull (uComp #[uMem "i" (.int .uint), uMem "f" (.float .float)] 4) = true ∧
+      Slice.unionFull (uComp #[uMem "p" (.pointer intTy), uMem "l" (.int .long)] 8) = true ∧
+      Slice.unionFull (uComp #[uMem "i" (.int .int), uMem "l" (.int .long)] 8) = false ∧
+      Slice.unionFull (uComp #[uMem "i" (.int .uint), { uMem "j" (.int .uint) with offset := 4 }] 4) = false ∧
+      Slice.unionFull (uComp #[uMem "b" (.int .bool)] 1) = false ∧
+      Slice.unionFull (uComp #[{ uMem "i" (.int .uint) with name := none }] 4) = false ∧
+      Slice.unionFull (uComp #[{ uMem "i" (.int .uint) with bitField := some default }] 4) = false ∧
+      Slice.unionFull (uComp #[uMem "i" (.int .uint) { volatile := true }] 4) = false ∧
+      Slice.unionFull (uComp #[uMem "a" (.array intTy (.fixed 1))] 4) = false ∧
+      Slice.unionFull (uComp #[uMem "n" .nullptr] 8) = false ∧
+      Slice.unionFull ({ uComp #[uMem "i" (.int .uint)] 4 with complete := false }) = false ∧
+      Slice.unionFull (uComp #[] 4) = false := by
+  decide +kernel
+
 /-- An automatic structure, or an array of them, needs no initialiser
-(`Slice.checkCompInit`), unless it holds a union by value at any depth
+(`Slice.checkCompInit`), unless it holds by value at any depth a union
+whose members do not all cover it (`Slice.unionFull`)
 (11; 12, which holds 11; an array of 12) or is `register`-like (C17
 6.3.2.1p2, `c17-146`); with an initialiser each is admitted, and a
 scalar needs none. -/
@@ -395,6 +418,17 @@ theorem comp_init :
 #guard ids? "struct t { int k; union { int i; char c; } u; }; void g(struct t *); int f(void) { struct t v; g(&v); return v.k; }" == some ["slice.init"]
 #guard ids? "union u { int i; char c; }; int f(void) { union u v; v.c = 1; return v.c; }" == some ["slice.init"]
 #guard ids? "struct s { unsigned char c; }; int f(void) { struct s v; return v.c + 1; }" == some ["slice.init"]
+-- A union every member of which covers all of it (`Slice.unionFull`) is
+-- admitted without an initialiser, alone, inside a structure (glibc's
+-- `struct sigaction` handlers) and in an array; one with a narrower
+-- member, an array member, a `_Bool` member or a bit-field is not.
+#guard ids? "union u { unsigned i; float f; }; int f(void) { union u v; v.f = 1.0f; return (int)(v.i >> 23); }" == some []
+#guard ids? "union h { int *a; long *b; }; struct act { union h h; unsigned long m[2]; int fl; }; void g(struct act *); int f(void) { struct act v; g(&v); return v.fl; }" == some []
+#guard ids? "union w { long l; char *p; }; void g(union w *); long f(void) { union w v[2]; g(v); return v[1].l; }" == some []
+#guard ids? "union u { long l; int i; }; void g(union u *); long f(void) { union u v; g(&v); return v.l; }" == some ["slice.init"]
+#guard ids? "union u { unsigned i; unsigned char b[4]; }; void g(union u *); unsigned f(void) { union u v; g(&v); return v.i; }" == some ["slice.init"]
+#guard ids? "union u { unsigned i : 32; unsigned j; }; void g(union u *); unsigned f(void) { union u v; g(&v); return v.j; }" == some ["slice.init"]
+#guard ids? "union u { double d; struct { long l; } s; }; void g(union u *); double f(void) { union u v; g(&v); return v.d; }" == some ["slice.init"]
 -- A union held through a member array is held by value.
 #guard ids? "union u { int i; char c; }; struct o { union u a[2]; int k; }; void g(struct o *); int f(void) { struct o v; g(&v); return v.k; }" == some ["slice.init"]
 -- Intake only: a character view of the padding (in the semantics, on the

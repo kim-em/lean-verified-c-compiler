@@ -6198,6 +6198,29 @@ change admits.
 | `agg-a-union-shallow` | Frontend/Slice | checkCompInit: only the object's own entry asked to be no union | tests/lean/StructsTests `comp_init` | not measured |
 | `agg-a-reglike-unchecked` | Frontend/Slice | checkCompInit: a `register`-like structure needs no initialiser | tests/lean/StructsTests `comp_init` | not measured |
 
+## Aggregates: uninitialised unions whose members cover them (nauty's `struct sigaction`)
+
+`Slice.checkCompInit` also admits, without an initialiser, an object
+holding a union every member of which covers all of it
+(`Slice.unionFull`: named, at offset 0, neither a bit-field nor
+volatile, of an integer type other than `_Bool`, a pointer type,
+`float` or `double`, of the union's size; docs/C-SEMANTICS.md,
+`c17-13`, `c17-147`). `agg-a-union-unchecked` and `agg-a-union-shallow`
+were updated for the changed text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `agg-u-union-full-any` | Frontend/Slice | checkCompInit: every union counts as covered (`unionFull` ignored) | tests/lean/StructsTests `comp_init` | not measured |
+| `agg-u-union-full-size` | Frontend/Slice | unionFull: a member narrower than the union counts | tests/lean/StructsTests `union_full` | not measured |
+| `agg-u-union-full-offset` | Frontend/Slice | unionFull: a member at a nonzero offset counts | tests/lean/StructsTests `union_full` | not measured |
+| `agg-u-union-full-bitfield` | Frontend/Slice | unionFull: a bit-field member counts | tests/lean/StructsTests `union_full` | not measured |
+| `agg-u-union-full-unnamed` | Frontend/Slice | unionFull: an unnamed member counts | tests/lean/StructsTests `union_full` | not measured |
+| `agg-u-union-full-volatile` | Frontend/Slice | unionFull: a volatile member counts | tests/lean/StructsTests `union_full` | not measured |
+| `agg-u-union-full-bool` | Frontend/Slice | unionFull: a `_Bool` member counts | tests/lean/StructsTests `union_full` | not measured |
+| `agg-u-union-full-scalar` | Frontend/Slice | unionFull: a member of any type with a scalar size (`nullptr_t`) counts | tests/lean/StructsTests `union_full` | not measured |
+| `agg-u-union-full-empty` | Frontend/Slice | unionFull: a union with no member counts | tests/lean/StructsTests `union_full` | not measured |
+| `agg-u-union-full-complete` | Frontend/Slice | unionFull: an incomplete union counts | tests/lean/StructsTests `union_full` | not measured |
+
 ## Aggregates PR B: structure assignment
 
 The intake admits a structure assignment `l = r` where its value is

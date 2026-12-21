@@ -3662,6 +3662,22 @@ def stmtListInits : List Stmt → List String
   | st :: ss => stmtInits st ++ stmtListInits ss
 end
 
+/-- A union every member of which covers all of it (`checkCompInit`):
+complete and nonempty, its members all named, at offset 0, neither
+bit-fields nor volatile, each of an integer type other than `_Bool`, a
+pointer type, `float` or `double`, whose size (`C.scalarSize`) is the
+union's. A store to any member (`C.Mem.Store`) writes every byte of the
+union, so no byte corresponds to another member but not to the one
+stored (C17 6.2.6.1p7), and none is padding (p6). -/
+def unionFull (d : Composite) : Bool :=
+  d.complete && !d.members.isEmpty &&
+    d.members.all (fun mb => mb.name.isSome && mb.bitField.isNone && mb.offset == 0 &&
+      !mb.type.quals.volatile && !CType.boolHeld mb.type.ty &&
+      (match mb.type.ty with
+       | .int _ | .pointer _ | .float .float | .float .double => true
+       | _ => false) &&
+      VerifiedCC.C.scalarSize Target.x86_64_linux mb.type.ty == some d.size)
+
 /-- An automatic object of a structure or union type, or of an array of
 them, declared without an initialiser (`.init x #[]`). Reaching the
 declaration either zeroes it (`C.Step.initAgg`, which the compiler
@@ -3685,9 +3701,12 @@ While a byte still holds `.undef`:
   decodes them to `mixed`, a
   one-byte `_Bool` one to `undef` (a character one picks,
   `C.Mem.LoadChar`): an object that holds a union by value, at any depth
-  (`deepAll`), is refused here, and so is one for which the table lacks
-  a by-value entry (`deepAll` fails too; completeness is
-  `checkCompObj`'s);
+  (`deepAll`), is refused here, unless every member of the union covers
+  all of it (`unionFull`: then every member store writes every byte, so
+  no such bytes exist, and a member read before any store is the
+  never-stored case below, docs/C-SEMANTICS.md, `c17-147`), and so is one
+  for which the table lacks a by-value entry (`deepAll` fails too;
+  completeness is `checkCompObj`'s);
 * a plain multi-byte integer read (`C.Chunk.int n s` with `n > 1`: not
   a character, `_Bool` or enumerated type), or a floating read
   (`C.Chunk.flt`, since #692's S3b, of a floating member or, since #869,
@@ -3726,9 +3745,9 @@ def checkCompInit (cs : Array Composite) (fb : FunctionBody) (inits : List Strin
   match QualType.heldComp? v.type with
   | some c => if inits.contains v.name || isRangeTemp v then ok else
       let nm := if v.source.isEmpty then v.name else v.source
-      if !deepAll cs (fun d => !d.isUnion) c then
+      if !deepAll cs (fun d => !d.isUnion || unionFull d) c then
         reject "slice.init" v.loc
-          s!"'{nm}' in '{fn}' is a union, or a structure or array that holds one (or whose layout is not known to hold none), without an initialiser; such an object needs an initialiser in this step"
+          s!"'{nm}' in '{fn}' is a union, or a structure or array that holds one (or whose layout is not known to hold none), whose members do not all cover the whole union with a single integer, pointer, float or double of its size, without an initialiser; such an object needs an initialiser in this step"
       else if C.regLikeIn fb v then
         reject "slice.init" v.loc
           s!"'{nm}' in '{fn}' is a structure (or an array of them) without an initialiser whose address the function never takes, that it never assigns to and that has no alignment specifier (the intake classes it register-like, C17 6.3.2.1p2); such an object needs an initialiser in this step"
