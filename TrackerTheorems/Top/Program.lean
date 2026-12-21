@@ -15,9 +15,9 @@ For a whole program whose units are `units`, meant to write `output`
 with `putchar` from `int main(void)`, in the world `{}` (`putchar`'s
 contract, the hosted caller at `main`'s address), the full descriptions
 of the sample theorems, `c_run : CSpecOf units {} (Outcome {} output)`
-and `machine_run : MachineSpecOf units {} (Outcome {} output)`, follow
-from the program's facts (`Facts`), for every choice of options
-(`UnitOpts`):
+and `machine_run : MachineSpecOf units {} (Outcome {} output)`
+(`TrackerTheorems/Top/Full.lean`), follow from the program's facts
+(`Facts`), for every choice of options (`UnitOpts`):
 * its link: the world fits it (`WorldFits`, which gives `main`'s
   signature), `main`'s definition in unit `mainUnit` and its symbol's
   (`mainDef`, `mainDefs`), `main` not `_Noreturn` and its parameters not
@@ -48,9 +48,11 @@ response (`reach_returned`), unless the environment breaks its contract,
 stops at the top level, or idles in a call of `putchar` (`reach_init`);
 the behaviours are classified by `Top.outcome_of_reach`. The derivation's
 trace invariant names only calls of `putchar`, so every external call
-an execution reaches is one (`callsOK_of_reach`). `machine_run` is from
-`Main.compile_safe` and `reach_init` from the image's start, whose memory
-places `main`'s block at the link's address of `main`
+an execution reaches is one (`callsOK_of_reach`). One execution calls
+`main` in and returns with every call of `putchar` answered without
+error (`realizable`, `TrackerTheorems/Top/Realize.lean`). `machine_run`
+is from `Main.compile_safe` and `reach_init` from the image's start,
+whose memory places `main`'s block at the link's address of `main`
 (`symsAt_of_imageStart`).
 -/
 
@@ -69,6 +71,14 @@ theorem unitOpts_one {os : List Compile.Opts} {p : Ast.Program} (h : UnitOpts os
 theorem unitOpts_single (o : Compile.Opts) (p : Ast.Program) (ho : o.profile = C.Profile.ofStd .c17) :
     UnitOpts [o] [p] :=
   ⟨rfl, by simpa using ho, by simp⟩
+
+/-- **A fact of a single-unit row, for every choice of options**: from
+one stated for each option record of the C17 profile. A row's `Facts`
+fields over `os` are this of its facts over `linkOf [p] [o]`. -/
+theorem forOne {p : Ast.Program} {P : List Compile.Opts → Prop} (h : ∀ o, o.profile = C.Profile.ofStd .c17 → P [o]) :
+    ∀ os, UnitOpts os [p] → P os := fun _ ho => by
+  obtain ⟨o, rfl, hp⟩ := unitOpts_one ho
+  exact h o hp
 
 /-- **The facts of a whole program meant to write `output`** from which
 its full descriptions follow (module documentation). -/
@@ -135,8 +145,10 @@ theorem mainFits : MainFits (linkOf units os) := by
   exact h
 
 theorem main_sig : F.mainDecl.type.ret.ty.nonAtomic = .int .int ∧ F.mainBody.params.toList = [] ∧
-    F.mainDecl.linkage = .external := by
-  obtain ⟨u, d, body, hfil, hdef, hlk, -, -, -, hret, hpar⟩ := mainFits F ho
+    F.mainDecl.linkage = .external ∧ F.mainDecl.type.variadic = false ∧
+    DefCovered (linkOf units os).target ((linkOf units os).comps F.mainUnit) ((linkOf units os).enums F.mainUnit)
+      F.mainDecl.type F.mainBody = true := by
+  obtain ⟨u, d, body, hfil, hdef, hlk, -, hvar, hcov, hret, hpar⟩ := mainFits F ho
   have hd := F.mainDef os ho
   have hlt : F.mainUnit < (linkOf units os).units.length := by
     unfold Linked.funDefIn at hd
@@ -149,7 +161,7 @@ theorem main_sig : F.mainDecl.type.ret.ty.nonAtomic = .int .int ∧ F.mainBody.p
   rw [hfil, List.mem_singleton] at hmem
   subst hmem
   rw [hd] at hdef; cases hdef
-  exact ⟨hret, hpar, hlk⟩
+  exact ⟨hret, hpar, hlk, hvar, hcov⟩
 
 theorem ret_int : F.mainDecl.type.ret.ty.nonAtomic = .int .int := (main_sig F ho).1
 theorem params : F.mainBody.params.toList = [] := (main_sig F ho).2.1
@@ -438,7 +450,7 @@ def RetQ (log₀ : List Event) (c : State × List Event) : Prop :=
 omit F ho in
 theorem putW_not_top {c : State × List Event} (h : PutW c) : ∀ m, c.1 ≠ .wait [] m := by
   intro m hm
-  obtain ⟨⟨_, _, _, _, _, _, _, _, _, h⟩, -⟩ := h
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, h, -⟩, -⟩ := h
   rw [h] at hm; cases hm
 
 /-- **`main`'s run, in the world's environment**, from its entry after
@@ -510,7 +522,7 @@ theorem RunPrefix.extCall_putchar {tr : List Event} (h : RunPrefix {} output tr)
     {sp : Nat} (he : Event.extCall f args sp ∈ tr) : f = "putchar" := by
   obtain ⟨full, ⟨fa, ops, lo, top, outs, evs, sn, ops', hs, -, rfl⟩, hp⟩ := h
   have he' := hp.subset he
-  simp only [List.cons_append, List.mem_cons, List.mem_append, reduceCtorEq, false_or, or_false] at he'
+  simp only [List.cons_append, List.mem_cons, List.mem_append, reduceCtorEq, false_or] at he'
   rcases he' with he' | he'
   · exact Top.Seg.extCall_putchar hs he'
   · cases he'
@@ -539,120 +551,5 @@ theorem callsOK_of_reach {L : Linked} {syms : String → Nat} {A : Nat → Prop}
     · simp [openLTS] at he
   have := Top.RunPrefix.extCall_putchar hI (List.mem_append_right _ (List.mem_singleton_self _))
   exact ⟨.putchar, List.mem_singleton_self _, this.symm, trivial⟩
-
-/-! ### The full descriptions -/
-
-/-- **The full description**: the link is well formed, the world fits,
-the fact is not vacuous (`realizable`), no undefined behaviour, the
-library calls are the world's, and every behaviour is the run attempting
-every character of `output`, in order (each call answered as the
-contract allows, `EOF` included), or one of the environment's stops,
-breaches and idles after a prefix of it (`Common.Outcome`). -/
-theorem c_run (realizable : ∀ os, UnitOpts os units → Realizable (linkOf units os) {}) :
-    CSpecOf units {} (Outcome {} output) := by
-  intro os ho
-  refine ⟨F.wf os ho, F.worldFits os ho, realizable os ho, fun A c₀ syms hi hsy => ?_⟩
-  obtain ⟨_, hlog, m, hm, hst⟩ := hi
-  rcases hst with ⟨-, hs⟩ | ⟨hno, -⟩
-  · rcases c₀ with ⟨s, lg⟩
-    simp only at hs hlog; subst hs; subst hlog
-    obtain ⟨b, blk, hb, hblk, hadr⟩ := hsy m rfl "main" (by simp [World.names])
-    have hR := reach_init F ho (A := A) (syms := syms) hm (cs := m.constraints)
-      (fun c hc => by rw [hm.constraints] at hc; cases hc) hm.placed hb hblk hadr
-    have ⟨hsafe, hb'⟩ := outcome_of_reach rfl hR
-    exact ⟨hsafe, callsOK_of_reach hR, hb'⟩
-  · exact absurd (F.startupOK os ho m) hno
-
-omit F in
-/-- The image's placement facts name only the startup blocks of the
-symbols. -/
-theorem pins_below {us : List (Compile.Opts × Ast.Program)} (L : VerifiedCC.Target.Link.Linked) :
-    ∀ c ∈ pins Target.x86_64_linux us L,
-      PtrBelow ((srcOf Target.x86_64_linux us).syms.length + (srcOf Target.x86_64_linux us).strs.length) c.p ∧
-        PtrBelow ((srcOf Target.x86_64_linux us).syms.length + (srcOf Target.x86_64_linux us).strs.length) c.q := by
-  intro c hc
-  unfold pins at hc
-  obtain ⟨⟨s, b⟩, hsb, hc⟩ := List.mem_filterMap.1 hc
-  obtain ⟨l, -, hc⟩ := Option.bind_eq_some_iff.1 hc
-  obtain ⟨a, -, hc⟩ := Option.bind_eq_some_iff.1 hc
-  cases hc
-  have hlt := (List.mem_zipIdx hsb).2.1
-  rw [Linked.statics_length] at hlt
-  refine ⟨?_, trivial⟩
-  show b < (srcOf Target.x86_64_linux us).syms.length + (srcOf Target.x86_64_linux us).strs.length
-  omega
-
-omit F in
-open VerifiedCC.Target in
-/-- **`main`'s block is at the link's address of `main`** in the image's
-start: the startup memory reveals it (it is exported), and the image
-places each revealed block at its label's address (`ImageMem`). -/
-theorem symsAt_of_imageStart {os : List Compile.Opts} (hmain : (⟨none, "main"⟩ : Sym) ∈ (linkOf units os).syms)
-    {L : Link.Linked} {s₀ : MachineState} {c₀ : C.State × List C.Event}
-    (hs : ImageStart Target.x86_64_linux (os.zip units) L s₀ c₀) :
-    SymsAt (linkOf units os) {} c₀ (fun s => (Open.addrNat L s).getD 0) := by
-  obtain ⟨-, -, m, hm, hi, hst⟩ := hs
-  intro m' hm' s hs'
-  simp only [World.names, List.mem_singleton] at hs'; subst hs'
-  have hc : c₀.1 = .wait [] (pin Target.x86_64_linux (os.zip units) L m) := by
-    rcases hst with ⟨-, h⟩ | ⟨-, h⟩
-    · exact h
-    · rw [h] at hm'; cases hm'
-  rw [hc] at hm'; cases hm'
-  obtain ⟨b, hb⟩ := List.getElem?_of_mem hmain
-  obtain ⟨blk, hblk, -, -, -, -⟩ := hm.blocks b _ hb
-  have hsh : blk.shared = true := (hm.sharedIff b blk hblk).2 (.sym hb rfl)
-  have hrev := hm.revealed b blk hblk
-  rw [hsh] at hrev
-  obtain ⟨a, ha⟩ := Option.isSome_iff_exists.1 hrev
-  have hst : (linkOf units os).statics[b]? = some ⟨none, "main"⟩ := by
-    unfold Linked.statics; rw [List.getElem?_append_left (List.getElem?_eq_some_iff.1 hb).1]; exact hb
-  obtain ⟨l, hl, hal⟩ := hi.2.1 b _ blk a hst hblk ha
-  simp only [imageLabel, Option.some.injEq] at hl; subst hl
-  exact ⟨b, blk, hb, hblk, by rw [ha]; show some a = some ((Open.addrNat L "main").getD 0); rw [hal]; rfl⟩
-
-open VerifiedCC.Target in
-/-- **From every initial state matching the loaded image**, no undefined
-behaviour, the library calls are the world's, and every behaviour has
-the outcome `Common.Outcome {} output`. -/
-theorem image_outcome {os : List Compile.Opts} (ho : UnitOpts os units) {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : Label} {L : Link.Linked} {st : Link.Linked.Stack} {s₀ : MachineState}
-    {A : Nat → Prop} {c₀ : C.State × List C.Event} {prof : Link.Profile}
-    (hL : LinkedFrom Compile.compileObj (os.zip units) bases foreign envRet L prof)
-    (hld : Open.LinkLoaded L st (ifaceOf Target.x86_64_linux (os.zip units)) s₀ prof)
-    (hs : ImageStart Target.x86_64_linux (os.zip units) L s₀ c₀) :
-    Safe (C.openLTS (linkOf units os) (envW units os (fun s => (Open.addrNat L s).getD 0) A)) c₀ ∧
-      CallsOK (linkOf units os) {} (fun s => (Open.addrNat L s).getD 0) A c₀ ∧
-      ∀ b, Behaves (C.openLTS (linkOf units os) (envW units os (fun s => (Open.addrNat L s).getD 0) A)) c₀ b →
-        Outcome {} output b := by
-  obtain ⟨-, -, -, -, -, -, hmain, -⟩ := mainFits F ho
-  have hsy := symsAt_of_imageStart hmain hs
-  obtain ⟨hwf, hlog, m, hm, hi, hst⟩ := hs
-  rcases hst with ⟨-, hs⟩ | ⟨hno, -⟩
-  · rcases c₀ with ⟨s, lg⟩
-    simp only at hs hlog; subst hs; subst hlog
-    obtain ⟨b, blk, hb, hblk, hadr⟩ := hsy _ rfl "main" (by simp [World.names])
-    have hcs : ∀ c ∈ pins Target.x86_64_linux (os.zip units) L ++ m.constraints,
-        PtrBelow F.blocks c.p ∧ PtrBelow F.blocks c.q := by
-      intro c hc
-      rw [hm.constraints, List.append_nil] at hc
-      rw [← F.blocks_eq os ho]
-      exact pins_below L c hc
-    have hR := reach_init F ho (A := A) (syms := fun s => (Open.addrNat L s).getD 0) hm hcs
-      (Main.pin_consistent hL hwf hld hm hi) hb hblk hadr
-    have ⟨hsafe, hb'⟩ := outcome_of_reach rfl hR
-    exact ⟨hsafe, callsOK_of_reach hR, hb'⟩
-  · exact absurd (F.startupOK os ho _) hno
-
-open VerifiedCC.Target in
-/-- **The full description, for the machine code**: as `MachineSpecOf`,
-with the outcome `Common.Outcome {} output` for the fact. -/
-theorem machine_run : MachineSpecOf units {} (Outcome {} output) := by
-  intro os prof bases foreign envRet L st s₀ A ho hL hld hfp
-  obtain ⟨c₀, hst, hb⟩ := compile_safe prof (envW units os (fun s => (Open.addrNat L s).getD 0) A) (os.zip units)
-    bases foreign envRet L st s₀ hL (F.wf os ho) hld hfp fun _ hc => (image_outcome F ho hL hld hc).1
-  refine ⟨c₀, hst, (image_outcome F ho hL hld hst).2.1, fun bt hbt => ?_⟩
-  obtain ⟨bs, hbs, hrel⟩ := hb bt hbt
-  exact ⟨bs, hbs, (image_outcome F ho hL hld hst).2.2 bs hbs, hrel⟩
 
 end TrackerTheorems.Top

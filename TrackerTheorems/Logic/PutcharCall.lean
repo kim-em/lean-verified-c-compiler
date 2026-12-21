@@ -21,9 +21,11 @@ namespace VerifiedCC.Logic
 open VerifiedCC.C VerifiedCC.Sem TrackerTheorems.Run LeanCFrontend LeanCFrontend.Ast
 
 /-- **A state waiting in a call of `putchar`**, the call the last event
-of the trace. -/
+of the trace, its result an `int` and the call the whole of its operand
+(the hole). -/
 def PutW (c : State × List Event) : Prop :=
-  (∃ cv hist rt e c' k a stk m, c.1 = .wait (.pending "putchar" [.mk 32 cv] hist rt e c' k a :: stk) m) ∧
+  (∃ cv hist rt fp c' k a stk m, c.1 = .wait (.pending "putchar" [.mk 32 cv] hist rt (.hole fp) c' k a :: stk) m ∧
+    rt.ty.nonAtomic = .int .int) ∧
     ∃ p cv sp, c.2 = p ++ [.extCall "putchar" [.mk 32 cv] sp]
 
 /-- Integer arguments reach nothing. -/
@@ -117,7 +119,7 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
   rcases s with ⟨s, lg⟩
   simp only at hs1 hlog; subst hs1; subst hlog
   simp only [Option.toList_some]
-  refine .wait (hW _ ⟨⟨_, _, _, _, _, _, _, _, _, rfl⟩, _, _, _, rfl⟩) (hP₁ sp) (by simp [openLTS])
+  refine .wait (hW _ ⟨⟨_, _, _, _, _, _, _, _, _, rfl, hrt⟩, _, _, _, rfl⟩) (hP₁ sp) (by simp [openLTS])
     fun l s' hs' hn he => ?_
   obtain ⟨hs', hlog'⟩ := hs'
   rcases s' with ⟨s', lg'⟩

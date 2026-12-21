@@ -35,7 +35,7 @@ theorem envOf_contract (S : Linked) (syms : String → Nat) (A : Nat → Prop) (
   simp only [envOf, env]
   by_cases hf : f = "putchar"
   · subst hf; rfl
-  · rw [if_neg hf]
+  · simp only [hf, ↓reduceIte]
     cases h : LibFn.ofName? f with
     | none => rfl
     | some fn =>

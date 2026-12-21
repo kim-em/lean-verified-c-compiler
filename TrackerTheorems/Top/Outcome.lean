@@ -66,19 +66,19 @@ theorem top_no_silent {c c' : State × List Event} (h : TopW out c) : ¬ (openLT
   rintro ⟨h, -⟩; cases h
 
 theorem waitS_state {c : State × List Event} (h : WaitS out c) : ∃ stk m, c.1 = .wait stk m := by
-  rcases h with ⟨⟨_, _, _, _, _, _, _, _, _, h⟩, -⟩ | ⟨⟨m, h⟩, -⟩
+  rcases h with ⟨⟨_, _, _, _, _, _, _, _, _, h, -⟩, -⟩ | ⟨⟨m, h⟩, -⟩
   · exact ⟨_, _, h⟩
   · exact ⟨_, _, h⟩
 
 theorem putW_not_final {c : State × List Event} (h : PutW c) : ¬ (openLTS L E).final c := by
   rcases c with ⟨s, lg⟩
-  obtain ⟨⟨_, _, _, _, _, _, _, _, _, h⟩, -⟩ := h
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, h, -⟩, -⟩ := h
   simp only at h; subst h
   simp [openLTS]
 
 theorem putW_step {c : State × List Event} (h : PutW c) : (openLTS L E).step c none c := by
   rcases c with ⟨s, lg⟩
-  obtain ⟨⟨_, _, _, _, _, _, _, _, _, h⟩, -⟩ := h
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, h, -⟩, -⟩ := h
   simp only at h; subst h
   exact ⟨.envIdle, by simp⟩
 
