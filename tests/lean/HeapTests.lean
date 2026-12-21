@@ -340,7 +340,7 @@ def nxC : Expr := .mk (.cond (rdV "a" 183) (nextOf "a" 187) (rdV "b" 197)) tPN .
 section
 variable (hU : UnitN L a) {ba bb : BlockId} (hba : a.locals "a" = some ba) (hbb : a.locals "b" = some bb)
   (hda : declVol ⟨L, a⟩ (.local "a") = false) (hdb : declVol ⟨L, a⟩ (.local "b") = false)
-  {E : EnvSpec} [E.PreTrue] {log : List Event} {cc : ExprCont} {kk : Cont} {stk : List Frame}
+  {E : EnvSpec} {log : List Event} {cc : ExprCont} {kk : Cont} {stk : List Frame}
 include hU hba hbb hda hdb
 
 /-- **`a ? a : b` with `a` null is `b`.** -/
@@ -381,6 +381,40 @@ theorem nx_node (hc : NotAsm cc) {b : BlockId} {q : Ptr} (hpa : ptrCellAt m ba 0
       nextOf_val hU hba hda hpa hn hq, ⟨tN, rfl⟩⟩
 
 end
+
+/-! #### A converted pointer as an operand: `!(const struct node *)p` (`c_exec`) -/
+
+def srcV : String :=
+  "struct node { unsigned long key; struct node *next; }; int k(struct node *p) { return !(const struct node *)p; }"
+
+def tPCN : QualType := .mk (.pointer (.mk (.composite 1) { const := true } none)) {} none
+/-- `(const struct node *)p`. -/
+def cpE : Expr := .mk (.conv .pointerToPointer (rdV "p" 109) true false []) tPCN .rvalue (ph 109)
+/-- `!(const struct node *)p`. -/
+def vpC : Expr := .mk (.logNot cpE) tInt .rvalue (ph 87)
+
+#guard (match parse' "h.c" srcV with
+  | .ok p => ((p.functions.toList.find? (·.name == "k")).bind (·.body)).map (·.body)
+  | .error _ => none) == some (.block #[] #[.ret (some vpC)])
+
+/-- **`return !(const struct node *)p;` returns 0 for `p` a node**
+(`c_exec`, its operand a pointer conversion). -/
+theorem k_node_exec (hU : UnitN L a) {bp b : BlockId} (hbp : a.locals "p" = some bp)
+    (hd : declVol ⟨L, a⟩ (.local "p") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b 0))
+    (hn : NodeBlk listNode m b) {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} :
+    Exec L E log (fun st => ∃ m', st = .ret (.int 0) k a stk m') (.stmt (.ret (some vpC)) k a stk m) := by
+  obtain ⟨blk, hblk, hal, -⟩ := nodeBlk_fields hn
+  have hcast : ptrVal ⟨L, a⟩ m cpE = some (.blk b 0) := by
+    rw [cpE, ptrVal.eq_def]; simp only []
+    rw [rdV_val hU hbp hd hp]
+    simp [castPtr, rdV, tPN, tPCN, tN, Ast.Expr.ty, addsQuals, QualType.ty, QualType.quals, CType.same, Quals.includes]
+  have h1 : opVal ⟨L, a⟩ m cpE = some 1 := by
+    rw [opVal_ptr hcast rfl]; simp [ptrTruthVal, Mem.aliveB, hblk, hal]
+  simp only [opVal] at h1
+  have hv : condVal ⟨L, a⟩ m vpC = some 0 := by
+    rw [vpC, condVal.eq_def]; simp only []; rw [h1]; rfl
+  c_exec
+  all_goals first | exact .done ⟨_, by rw [cvalOf_eq hv]⟩ | simp [hv]
 
 /-! #### The call -/
 

@@ -15,8 +15,8 @@ as in `!p || !p->next` or `p && p->next`: its truth is its comparison
 with null (C17 6.5.3.3p5, 6.5.13p3, 6.5.14p3), 0 for a null pointer and
 1 for a pointer into a live block or a nonzero address (`ptrTruthVal`,
 `opTruth`); a pointer
-into a dead block, or a bare pointer as the whole condition, is outside
-`condVal`.
+into a dead block, or a bare pointer as the whole condition (#1154), is
+outside `condVal`.
 
 `p == q` and `p != q` (`Red.ptrEq`) are covered for two pointers into
 one live block (`Mem.PtrEq.sameBlock`): the outcome is the comparison of
@@ -204,7 +204,7 @@ pointers (`opTruth`: `!p`, `p && p->next`, C17 6.5.3.3p5, 6.5.13p3,
 and `||` is 0 or 1, and the second operand is not looked at when the
 first decides (6.5.13p4, 6.5.14p4). A pointer alone is no condition
 here: its evaluation ends in a pointer value, not an integer (`while
-(p)` is not covered). -/
+(p)` is not covered, #1154). -/
 def condVal (X : Ctx) (m : Mem) : Ast.Expr → Option Int
   | .mk (.cmp o .pointer a b _) _ _ _ =>
     if o = .eq ∨ o = .ne then

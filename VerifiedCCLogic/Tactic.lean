@@ -560,15 +560,19 @@ partial def pureShape (e : Expr) : MetaM Bool := do
   | _ => return false
 
 /-- Whether `e` may be a pointer operand of `!`, `&&` or `||` whose
-truth `opTruth` takes: a pointer `ptrShape` admits, or the read of a
-member (`p->next`), whose `ptrVal` the side condition decides. -/
+truth `opTruth` takes: a pointer `ptrShape` admits, `&x`, a pointer
+conversion or cast (`(void *)q`, `(char *)p`), or the read of a member
+(`p->next`). The side condition (`ptrVal`) decides each. -/
 def ptrOperandShape (e : Expr) : MetaM Bool := do
   if ← ptrShape (fun _ => pure true) e then return true
   let (h, args) ← headOf e
   unless h == ``LeanCFrontend.Ast.Expr.mk do return true
   let (nh, nargs) ← headOf (argN args 0)
+  if nh == ``LeanCFrontend.Ast.ExprNode.addrOf then return true
   unless nh == ``LeanCFrontend.Ast.ExprNode.conv do return false
   let (kh, _) ← headOf (argN nargs 0)
+  if kh == ``LeanCFrontend.Ast.ConvKind.pointerToPointer || kh == ``LeanCFrontend.Ast.ConvKind.cast then
+    return true
   unless kh == ``LeanCFrontend.Ast.ConvKind.lvalue || kh == .anonymous do return false
   let (lh, largs) ← headOf (argN nargs 1)
   unless lh == ``LeanCFrontend.Ast.Expr.mk do return true

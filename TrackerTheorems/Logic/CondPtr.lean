@@ -222,33 +222,53 @@ theorem CondFP.progress {k : RExpr} (h : CondFP X m c t e ty cat loc bc q k) (ho
   | val => simp [RExpr.done] at hd
 end
 
+theorem CondFP.not_plugRet_call {k x k' : RExpr} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen : Bool}
+    {ty' : QualType} {kids : List RExpr} (h : CondFP X m c t e ty cat loc bc q k)
+    (hp : PlugRet k (.op (.call fn args fty gen) ty' kids) x k') : False := by
+  cases h with
+  | src => cases (plugRet_src hp).1
+  | cnd hk =>
+    rcases plugRet_single hp with he | ⟨k₁, hp₁⟩
+    · cases he
+    · obtain ⟨e₀, he₀⟩ := plugRet_PE hp₁ hk; cases he₀
+  | br _ hk =>
+    rcases plugRet_seqd_inv hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩
+    · cases he
+    · obtain ⟨e₀, he₀⟩ := plugRet_PE hp₁ hk; cases he₀
+  | val => cases (plugRet_val hp).1
+
 /-- **`c ? t : e` of pointer type reaches the picked branch's pointer**
 (module documentation): every execution from its source evaluates the
 condition, then only the branch its truth `bc` picks, reaching that
-branch's value `q`, the memory unchanged. -/
-theorem exec_condP {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {cc : ExprCont} {kk : Cont}
+branch's value `q`, the memory unchanged. It makes no call, so it asks
+nothing of the environment. -/
+theorem exec_condP {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {cc : ExprCont} {kk : Cont}
     {stk : List Frame} (hc : NotAsm cc) (hok : CondOKP ⟨L, a⟩ m c t e ty bc q) :
     Exec L E log (fun s => ∃ fp, s = .expr (.val (.ptr q) fp) cc kk a stk m)
       (.expr (.src (.mk (.cond c t e) ty cat loc)) cc kk a stk m) := by
-  refine exec_calls (L := L) (E := E) (log := log) (c := cc) (k := kk) (a := a) (stk := stk)
-    (fun M k => M = m ∧ CondFP ⟨L, a⟩ m c t e ty cat loc bc q k) μ hc ?_ ?_ ?_ ?_ ?_ m _ ⟨rfl, .src⟩
-  · rintro M k ⟨rfl, h⟩ hd
-    obtain ⟨fp, hfp⟩ := Option.isSome_iff_exists.mp hd
-    obtain ⟨rfl, -⟩ := h.done hfp
-    exact .done ⟨fp, rfl⟩
-  · rintro M k ⟨rfl, h⟩ hd
-    have hrd := h.redexes hok
-    refine ⟨hrd.plug, hrd.plugRet, not_exprConflict_of_reads h.reads, ?_⟩
-    intro fn args fty gen ty' kids y e' hp _ _
-    exact (h.not_plug_call hp).elim
-  · rintro M k ⟨rfl, h⟩ hd
-    obtain ⟨r₀, y, r', hp, hb, hred⟩ := h.progress hok hd
-    exact step_of_red (not_exprConflict_of_reads h.reads) hb hp hred
-  · rintro M k ⟨rfl, h⟩ hd r₀ y r' m' hp _ hred
-    obtain ⟨rfl, h', hlt⟩ := h.step hok hp hred
-    exact ⟨⟨rfl, h'⟩, hlt⟩
-  · rintro M k ⟨rfl, h⟩ hd l s hcs
-    obtain ⟨fn, args, fty, gen, ty', kids, y, e', hp, -, -⟩ := callStep_plug hcs
-    exact (h.not_plug_call hp).elim
+  suffices h : ∀ n k, μ k = n → CondFP ⟨L, a⟩ m c t e ty cat loc bc q k →
+      Exec L E log (fun s => ∃ fp, s = .expr (.val (.ptr q) fp) cc kk a stk m) (.expr k cc kk a stk m) from
+    h _ _ rfl .src
+  intro n
+  induction n using Nat.strongRecOn with
+  | _ n ih =>
+    intro k hμ h
+    cases hd : k.done with
+    | some fp =>
+      obtain ⟨rfl, -⟩ := h.done hd
+      exact .done ⟨fp, rfl⟩
+    | none =>
+      have hrd := h.redexes hok
+      have hin : ∀ r₀ x r', Plug k r₀ x r' → Inert L a m r₀ := fun r₀ x r' hp =>
+        (hrd.plug _ _ _ hp).resolve_right fun ⟨_, _, _, _, _, _, he, _⟩ => by subst he; exact h.not_plug_call hp
+      have hinR : ∀ r₀ x r', PlugRet k r₀ x r' → Inert L a m r₀ := fun r₀ x r' hp =>
+        (hrd.plugRet _ _ _ hp).resolve_right fun ⟨_, _, _, _, _, _, he, _⟩ => by
+          subst he; exact h.not_plugRet_call hp
+      have hnc := not_exprConflict_of_reads h.reads
+      obtain ⟨r₀, y, r', hp, hb, hred⟩ := h.progress hok hd
+      refine .step (step_of_red hnc hb hp hred) (fun l s hs => (step_inert hin hinR hnc hd hc hs).1) fun s hs => ?_
+      obtain ⟨-, r₀, x, r', m', hp, hr, rfl⟩ := step_inert hin hinR hnc hd hc hs
+      obtain ⟨rfl, h', hlt⟩ := h.step hok hp hr
+      exact ih _ (hμ ▸ hlt) _ rfl h'
 
 end VerifiedCC.Logic
