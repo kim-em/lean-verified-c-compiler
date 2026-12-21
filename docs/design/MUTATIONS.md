@@ -2356,6 +2356,11 @@ loop (C17 6.8.6.2p1, 6.8.6.3p1).
 | `m4-dowhile-body` | Frontend/Typed | Typed.stmt: the body of a do statement is not typed | IR/Lc/LowerTests `typed_loop_parts` | not measured |
 | `m4-for-scalar` | Frontend/Typed | Typed.stmt: the condition of a for statement need not be scalar | IR/Lc/LowerTests `typed_loop_conds` | not measured |
 | `m4-for-step` | Frontend/Typed | Typed.stmt: the step of a for statement is not typed | IR/Lc/LowerTests `typed_loop_parts` | not measured |
+| `m4-dowhile-scalar-flt` | Frontend/Typed | Typed.stmt with floats: the condition of a do statement need not be scalar or floating | IR/Lc/LowerTests `typed_loop_conds_flt` | not measured |
+| `m4-dowhile-body-flt` | Frontend/Typed | Typed.stmt with floats: the body of a do statement is not typed | IR/Lc/LowerTests `typed_loop_parts_flt` | not measured |
+| `m4-for-scalar-flt` | Frontend/Typed | Typed.stmt with floats: the condition of a for statement need not be scalar or floating | IR/Lc/LowerTests `typed_loop_conds_flt` | not measured |
+| `m4-for-step-flt` | Frontend/Typed | Typed.stmt with floats: the step of a for statement is not typed | IR/Lc/LowerTests `typed_loop_parts_flt` | not measured |
+| `m4-for-body-flt` | Frontend/Typed | Typed.stmt with floats: the body of a for statement is not typed | IR/Lc/LowerTests `typed_loop_parts_flt` | not measured |
 | `m4-for-scoped` | Frontend/Typed | Typed.stmtScoped: the condition of a for statement is not scoped | IR/Lc/LowerTests `typed_loop_scoped` | not measured |
 | `m4-dowhile-scoped` | Frontend/Typed | Typed.stmtScoped: the condition of a do statement is not scoped | IR/Lc/LowerTests `typed_loop_scoped` | not measured |
 | `m4-slice1-dowhile-cond` | Frontend/Slice | Slice.checkStmt: the condition of a do statement is not checked | tests/lean/IntakeTests `doWhile_parts_checked` | not measured |
@@ -4577,8 +4582,9 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-alloca-ub` | C/Step | Step.allocaUB: an alloca that no placement holds is not undefined | VerifiedCC/C/SemTestsVla `alloca_huge_ub` | not measured |
 | `vla-alloca-ub-placeable` | C/Step | Step.allocaUB: an alloca that a placement holds may also be undefined | VerifiedCC/C/SemTestsVla `alloca_placeable_not_ub` | not measured |
 | `vla-alloca-unfold` | C/Expr | Red.allocaUnfold: alloca's operand is dropped | VerifiedCC/C/SemTestsVla `alloca_unfolds` | not measured |
-| `vla-isalloca` | C/Vla | IsAlloca: an embedder builtin named __builtin_alloca is alloca without its declaration | VerifiedCC/C/SemTestsVla `alloca_needs_decl` | not measured |
-| `vla-isalloca-first` | C/Vla | IsAlloca: any declaration of the name in the table counts, not the one the frontend used | VerifiedCC/C/SemTestsVla `alloca_first_decl` | not measured |
+| `vla-isalloca-embedder` | C/Vla | IsAlloca: an embedder builtin (one named __builtin_alloca, say) is alloca | VerifiedCC/C/SemTestsVla `alloca_boundary` | not measured |
+| `vla-isalloca-aligned` | C/Vla | IsAlloca: __builtin_alloca_with_align is alloca, its alignment ignored | VerifiedCC/C/SemTestsVla `alloca_boundary` | not measured |
+| `vla-dyn-alloca-node` | C/Vla | allocaNode: the plain alloca node is no dynamic allocation (the gate's predicate misses it) | VerifiedCC/C/SemTestsVla `dyn_alloca_node` | not measured |
 | `vla-extent-rows` | C/Expr | arrayExtent: a fixed-length array of VLA rows asks nothing, so a one-past designator decays | VerifiedCC/C/SemTestsVla `vla_rows_extent` | not measured |
 | `vla-bytes-min` | C/Vla | vlaBytes: a request of no bytes is a block of no bytes | VerifiedCC/C/SemTestsVla `alloca_zero_unique` | not measured |
 | `vla-extent-align` | C/Expr | arrayExtent: a fixed-length array of VLA rows asks no alignment | VerifiedCC/C/SemTestsVla `vla_rows_extent` | not measured |
@@ -4641,7 +4647,11 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-sizeknown` | C/Step | Step.vlaAllocUB: an allocation whose exact size nothing computes is undefined, not stuck | VerifiedCC/C/SemTestsVla `vla_alloc_unknown_stuck` | not measured |
 | `vla-exact-layout` | C/Expr | vlaExact: the innermost element is sized by the slice's scalars only, not the frontend's layout | VerifiedCC/C/SemTestsVla `vla_alloc_long_double_wrapped_ub` | not measured |
 | `vla-const-depth` | C/Vla | vlaConst: only the outermost element type's const counts | VerifiedCC/C/SemTestsVla `vla_alloc_const_2d` | not measured |
-| `vla-alloca-decl` | C/Vla | allocaDecl: alloca's operand is an int, not a size_t | VerifiedCC/C/SemTestsVlaFrontend `frontend_alloca` | not measured |
+| `vla-alloca-rmw` | C/Step | Step.alloca: alloca starts while a read-modify-write has made its read and not its store | VerifiedCC/C/SemTestsVla `alloca_waits_rmw` | not measured |
+| `vla-allocaub-rmw` | C/Step | Step.allocaUB: an unplaceable alloca is undefined while a read-modify-write has made its read and not its store | VerifiedCC/C/SemTestsVla `alloca_ub_after_rmw` | not measured |
+| `vla-callready-alloca` | C/Expr | CallReadyIn: a ready alloca is no call ready, so a held read is not given up for it | VerifiedCC/C/SemTestsVla `alloca_ready` | not measured |
+| `vla-earlyok-alloca-src` | C/EvalOrder | nodeEarlyOk: an alloca not yet reached forbids an early read, as a builtin does | VerifiedCC/C/SemTestsVla `alloca_arm_early_read` | not measured |
+| `vla-earlyok-alloca-op` | C/Expr | RExpr.earlyOk: an unfolded alloca forbids an early read, as a builtin does | VerifiedCC/C/SemTestsVla `alloca_arm_early_read` | not measured |
 | `vla-alloca-bycall` | C/Step | Step.alloca: the return settles the operand as a sequence point, not as a call's | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
 | `vla-addbase` | C/Step | Cont.addBase: the block is not added to the function's outermost block | VerifiedCC/C/SemTestsVla `alloca_survives_break` | not measured |
 | `vla-boundexpr-settle` | C/Expr | Red.vlaBoundL: the size's accesses are dropped once the bound is stored | VerifiedCC/C/SemTestsVla `vla_bound_expr_stores` | not measured |
@@ -4661,6 +4671,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-compound-stride-held` | C/Expr | Red.vmCompoundStrideHeld: the index is started as the element size | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_stride` | not measured |
 | `vla-compound-held-mem` | C/Expr | Red.vmCompoundHeld: the update reads the memory as it is now, not the held bytes | VerifiedCC/C/SemTestsVolRMW `vm_ptr_sub_held` | not measured |
 | `vla-compound-drop-keeps` | C/Expr | Red.vmCompoundDrop: the held read is kept when the element size has a call ready | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop` | not measured |
+| `vla-compound-drop-native` | C/Expr | Red.vmCompoundDrop: only an ordinary call ready in the element size gives the held read up, not a ready alloca | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop_alloca` | not measured |
 | `vla-heldread-stride` | C/Expr | heldRead: a held read with the element size started is not a read-modify-write in progress | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_open` | not measured |
 | `atom-volstep-exchange-event` | C/Step | AtomicVolStep.exchange: the event's read and written values swapped | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
 | `atom-volredex-exchange` | C/Atomic | AtomicVolRedex: a volatile exchange is not a volatile atomic redex (a silent step) | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
@@ -8229,3 +8240,29 @@ Registered and run once on the PR.
 | `c2a-revealdead-unrecorded` | C/Mem | Mem.RevealDead.fresh: the revealed address is not recorded, so intByte stays none (a character read gives undef) | C/SemTestsLostFrag `own_unplaced_reads` | not measured |
 | `c2a-expose-noreveal` | C/Mem | ExposeFrags.fragDead: a dead block with no address is not revealed, so intByte stays none (a character read gives undef) | C/SemTestsLostFrag `ownU_expose` | not measured |
 | `c2a-allplaced-live` | C/Asm | Mem.AllPlaced: only the live blocks need an address, so an asm entry can leave a dead block unplaced | C/SemTestsAsm `asm_entry_places_dead` | not measured |
+
+## An allocated `STT_COMMON` is an object; only an `STT_NOTYPE` label is made a function (#1068)
+
+The reader classifies an `STT_OBJECT` or allocated `STT_COMMON` row as an
+object (`Elf.objType`, `RawSym.obj`) on its static, dynamic and
+localised paths, and marks an `STT_NOTYPE` definition `RawSym.notype` in
+its static and dynamic definition conversions (a PLT entry it makes for
+an import is a function); `ImageCheck.modelWith` makes a contract's
+symbol a function only for an `STT_FUNC` or `STT_NOTYPE` row. Each
+mutation in the table undoes one of these, as its Change column says.
+Runs of 2026-12-21 on the PR (`scripts/mutation-check.sh -j 4`): these
+mutations and `so-locals-size` and `so-locals-type`, whose text the PR
+changed, 10/10 killed by their named test; then, with
+`contract_kind_paths` added, the four it now kills first, retargeted to
+it, 4/4 killed by it.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `img-contract-any-kind` | ImageCheck | modelWith: a contract makes a foreign symbol of any ELF type a function | ImageTests `contract_kind_by_type` | not measured |
+| `img-contract-not-obj` | ImageCheck | modelWith: a contract makes any symbol that is not an object a function (the rule before #1068) | ImageTests `contract_kind_by_type` | not measured |
+| `img-contract-uncontracted` | ImageCheck | modelWith: an `STT_NOTYPE` label is a function without a contract | ImageTests `contract_kind_by_type` | not measured |
+| `common-not-object` | Target/Elf | objType: an allocated STT_COMMON is not an object | ImageTests `contract_kind_paths` (ElfTests `common_is_object` too, after it) | not measured |
+| `common-local-dropped` | Target/Elf | localCandidate: a local STT_COMMON is not in a shared object's loader view | ImageTests `contract_kind_paths` (ElfTests `common_is_object` too, after it) | not measured |
+| `notype-static-lost` | Target/Elf | rawSymbols: a symbol-table row of no type is not marked notype | ImageTests `contract_kind_by_type` | not measured |
+| `notype-dyn-lost` | Target/Elf | dynDefSymbols: a dynamic row of no type is not marked notype | ImageTests `contract_kind_paths` (ElfTests `common_is_object` too, after it) | not measured |
+| `notype-dyn-broad` | Target/Elf | dynDefSymbols: a dynamic row of any type but a function's or an object's is marked notype | ImageTests `contract_kind_paths` (ElfTests `common_is_object` too, after it) | not measured |

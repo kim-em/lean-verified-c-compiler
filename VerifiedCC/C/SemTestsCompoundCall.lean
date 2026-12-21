@@ -736,7 +736,11 @@ theorem popcount_after_seq_no_unmarked_step (E : EnvSpec) (m' : Mem) :
     · cases hr
   | call _ hc =>
     cases hc <;> rcases popSeqE_pos ‹Plug _ _ _ _› with h | h | h | h | h <;> cases h
-  | alloca _ hP hA _ _ => cases hP; exact absurd hA.2 (by simp [unitA])
+  | alloca _ hb _ hp _ =>
+    -- `first`: `Plug` instead of `PlugRet` is the `vla-alloca-plugret` mutant.
+    have hp' := by first | exact plugRet_plug hp | exact plug_ex hp
+    obtain ⟨_, hp⟩ := hp'
+    rcases popSeqE_pos hp with h | h | h | h | h <;> cases h <;> simp [IsAlloca] at hb
   | atomic _ hp _ ha => rcases popSeqE_posRet hp with h | h | h | h | h <;> (subst h; cases ha)
 
 /-- `x += (x = 3) + __builtin_popcount(15u)`: as with a call

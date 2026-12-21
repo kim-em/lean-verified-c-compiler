@@ -344,8 +344,8 @@ example (us : List (Opts × Cfg.Unit)) (E : C.EnvSpec) (m₀ : C.Mem)
   (runOn_refines [refusing, seesSsa, idle] (by simp [refusing_correct, seesSsa_correct, idle_correct]) us E m₀
     hpre hssa hst).2.1
 
-/-- At `O0` the middle end is `middle`. -/
-example (o : Opts) (lc : Lc.Unit) (h : o.optLevel = .O0) : middleAt o lc = middle lc := by
+/-- At `O0` the middle end is `middle` and the prune. -/
+example (o : Opts) (lc : Lc.Unit) (h : o.optLevel = .O0) : middleAt o lc = prune (middle lc) := by
   simp [middleAt, Opt.run, h, passesAt_schedule_O0, runPasses]
 
 
