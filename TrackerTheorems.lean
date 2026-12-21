@@ -237,7 +237,8 @@ import TrackerTheorems.Lcg.Theorem
 import TrackerTheorems.Lcg.Machine
 import TrackerTheorems.Digits.Program
 import TrackerTheorems.Digits.Spec
-import TrackerTheorems.Digits.Output
+import TrackerTheorems.Digits.Model
+import TrackerTheorems.Digits.Math
 import TrackerTheorems.Digits.Body
 import TrackerTheorems.Digits.Facts
 import TrackerTheorems.Digits.Next

@@ -226,3 +226,5 @@ file = "TrackerTheorems/Digits/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "The squares below 100000 sum to 333328333350000"
 proofs = ["c_spec", "machine_spec"]
+math = "TrackerTheorems/Digits/Math.lean"
+fact = "output_line1"
