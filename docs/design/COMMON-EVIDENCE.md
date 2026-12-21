@@ -346,6 +346,19 @@ This is proved, not claimed:
   otherwise reads the inputs only in the order of those identities
   (`canonWitness`, a merge sort by `occ`), and two permutations of one
   list with distinct identities sort to one list (`canonInputs_perm`).
+* **`checkFileCommons_unassoc`**: for two witnesses `w`, `w'` with
+  distinct occurrence identities whose relevant inputs agree (less
+  their identities, in order), whose other inputs are a permutation of
+  each other, whose rows are a permutation with equal relevant rows,
+  and whose focused symbol rows, allocations and assignments agree:
+  the focused witnesses are equal (`focusOf`), the pre-model stage
+  passes for one exactly when it passes for the other (`preStage`),
+  and `checkFileCommons` accepts one exactly when it accepts the other.
+  Renumbering and interleaving the unassociated inputs, and moving
+  their rows anywhere, is a special case. When the check refuses, the
+  two refusals may name different problems (the weaker form settled
+  item 16 admits). Intake reads every input; every later phase reads
+  the focused witness only.
 * The physical order the check reads is the relevant occurrences' order
   in one `SORT`-free statement (`orderOf`, which keeps only the
   relevant occurrences' rows of that statement); the owner and
