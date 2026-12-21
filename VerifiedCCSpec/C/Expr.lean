@@ -268,13 +268,17 @@ read from an object records nothing of how its value was formed
 through a converted pointer (`(union u *)&((struct fake *)&g.i)->first`,
 6.5.2.3p4) or a call's result (`(union u *)&f()->b`), an integer
 converted to a pointer and any other form are not: their paths keep
-`lvRepr`'s flag. -/
+`lvRepr`'s flag. Nor is the decay of an array with no element, of
+length 0 (GNU C) or of no fixed length (a flexible array member, a
+variable length array): its decay points at no element whose members
+could be designated (C17 6.7.6.2p1, 6.7.2.1p18). -/
 def ptrRoot : Ast.Expr → Bool
   | .mk (.conv .pointerToPointer x _ _) .. => ptrRoot x
   | .mk (.conv .cast x _ _) .. => ptrRoot x
   | .mk (.conv .lvalue _ _ _) .. => true
   | .mk (.addrOf a) .. => !lvRepr a && lvBase a
-  | .mk (.conv .arrayDecay a _ _) .. => !lvRepr a && lvBase a
+  | .mk (.conv .arrayDecay a _ _) .. =>
+    !lvRepr a && lvBase a && (a.ty.ty matches .array _ (.fixed (_ + 1)))
   | _ => false
 /-- Whether the lvalue `a` is a variable, a compound literal, or a member
 of one, or of `*q` with `q` a `ptrRoot`, to any depth: the base an
