@@ -5452,7 +5452,7 @@ for dirpath_, _, files_ in os.walk(os.path.join(ROOT, "Driver")):
                 uses_[(rel_, u_)] = uses_.get((rel_, u_), 0) + 1
 refusal_src_ = open(os.path.join(ROOT, "Driver", "Refusal.lean"), encoding="utf-8").read()
 code_names_ = dict(re.findall(r'^  \| \.([A-Za-z]+) => "([a-z0-9-]+)"$', refusal_src_, re.M))
-# The refusal codes (12, used at 16 sites): where each code is used, and how
+# The refusal codes (13, used at 17 sites): where each code is used, and how
 # often.
 USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "overflowCheck"): 1,
@@ -5466,6 +5466,7 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "alignofAssign"): 1,
          (os.path.join("Driver", "Frontend.lean"), "stmtExprDecl"): 1,
          (os.path.join("Driver", "Frontend.lean"), "stmtExprAttr"): 1,
+         (os.path.join("Driver", "Frontend.lean"), "alignofExpr"): 1,
          (os.path.join("Driver", "Frontend.lean"), "alignofComma"): 1}
 check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
       + (f" (outside it: {codeless_})" if codeless_ else "")
@@ -5475,7 +5476,7 @@ check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose
                                         "visibility": "visibility", "hiddenLibrary": "hidden-library",
                                         "hiddenSysdef": "hidden-sysdef", "alignofFunction": "alignof-function",
                                         "alignofAssign": "alignof-assign", "stmtExprDecl": "stmt-expr-decl",
-                                        "stmtExprAttr": "stmt-expr-attr",
+                                        "stmtExprAttr": "stmt-expr-attr", "alignofExpr": "alignof-expr",
                                         "alignofComma": "alignof-comma"}
       and sorted(code_names_.values()) == sorted(collect.DRIVER_REFUSAL_CODES)
       and uses_ == USES_
@@ -5488,6 +5489,7 @@ DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "dr
              "driver.bool-init": "driver", "driver.visibility": "pic", "driver.hidden-library": "pic",
              "driver.hidden-sysdef": "pic", "driver.alignof-function": "gnu-ext",
              "driver.alignof-assign": "gnu-ext", "driver.stmt-expr-decl": "gnu-ext", "driver.stmt-expr-attr": "gnu-ext",
+             "driver.alignof-expr": "frontend",
              "driver.alignof-comma": "driver"}
 
 

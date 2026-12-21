@@ -15131,7 +15131,13 @@ refusal.
   fifth, issue #997: a statement expression ending in a GNU attribute
   statement after an expression statement has the expression's type
   (`sizeof (({ 1L; __attribute__((fallthrough)); }))` is 8, GCC 1),
-  refused on the source path (`driver.stmt-expr-attr`).
+  refused on the source path (`driver.stmt-expr-attr`). A sixth, older
+  than the pin (lean-c-frontend#462): GNU `__alignof__` of an
+  indirection through a pointer cast of a cast pointer offset
+  (`__alignof__(*(char *)(long *)((char *)p + 8))` with `long *p` is 1,
+  GCC 8) is refused by the driver, with every expression operand that
+  has a cast or another possible pointer conversion
+  (`driver.alignof-expr`, #899; docs/TRUST.md, *Known frontend defects*).
 
 * **Block-scope `const` compound literals stay distinct** (6.5.2.5p7,
   which lets literals with `const`-qualified types share storage). The

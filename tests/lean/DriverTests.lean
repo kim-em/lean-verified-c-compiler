@@ -1286,6 +1286,61 @@ theorem case_ranges : True := by
   run_tac expectEq (caseRangeLines "int g(int, ...);\nint a[4] = {[0 ... 3] = 1};\nint f(int u) {\n  switch (u) {\n  case 1 ? 2 : 3: return g(1, 2);\n  default: return 0;\n  }\n}") []
   trivial
 
+/-! Ledger 173 F: the pattern the pinned frontend miscompiles
+(`Driver.FrontendDefect`), refused until the pin that fixes it. -/
+
+/-- `src` elaborated (GNU C17), or `none` on an error. -/
+def defectElab? (src : String) : Option LeanCFrontend.Ast.Program :=
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull .default "test.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := LeanCFrontend.Elab.elaborate {} sys tu
+  if ds'.any (·.severity == .error) then none else some p
+
+/-- The refused `__alignof__` of `src` (GNU C17), by line and column. The
+typedef names `driver.alignof-expr` takes as types are those of `src`'s
+elaboration (none if it fails). -/
+def defectOf (src : String) : Option (Nat × Nat) :=
+  (FrontendDefect.alignofExprIn ({} : LeanCFrontend.Options).dialect "test.c" src
+    ((defectElab? src).getD default)).map fun q => (q.line, q.col)
+
+/-- A near miss: `src` elaborates, and nothing of it is refused. -/
+def nearMiss (src : String) : Bool :=
+  (defectElab? src).isSome && (defectOf src).isNone
+
+/-- The storage-class keyword of external linkage, spelt in pieces (the
+source names it nowhere, `scripts/audit_source.py`). -/
+def extKw : String := "ext" ++ "ern"
+
+/-- `driver.alignof-expr` (#899, lean-c-frontend#462): GNU `__alignof__`
+of an expression that may convert a pointer, in parentheses or not: a
+cast (to a type keyword's type, or to a name the scan does not take as a
+type), a compound literal, a `?`, an assignment or a call, and the
+postfix operators after a parenthesised operand. The near misses
+compile, each with GCC 14's value at the pin: a type name, a plain name,
+`*&a`, an indirection, a member, a subscript, and an operand followed by
+an operator outside it. An operand not in parentheses extends to the
+first `,`, `;`, closing bracket, `?`, `:` or assignment (as
+`driver.alignof-comma`'s), so a cast after it in the same expression is
+refused too. -/
+theorem defect_alignof_expr : True := by
+  run_tac expectEq (defectOf "long *p;\nint f(void) { return __alignof__(*(char *)(long *)((char *)p + 8)); }") (some (2, 22))
+  run_tac expectEq ((defectOf "long *p;\nint f(void) { return __alignof *(char *)p; }").isSome) true
+  run_tac expectEq ((defectOf "long x;\nint f(void) { typedef long *L; char *c = (char *)&x; return __alignof__(*(L)c); }").isSome) true
+  run_tac expectEq ((defectOf "long *p, *q;\nint f(void) { return __alignof__(*(1 ? p : q)) + __alignof__(*(p = q)); }").isSome) true
+  run_tac expectEq ((defectOf "long *g(void);\nint f(void) { return __alignof__(*g()); }").isSome) true
+  run_tac expectEq ((defectOf "long *p;\nint f(void) { return __alignof__((char *)p)[0]; }").isSome) true
+  -- A compound literal's type name (Codex round 1).
+  run_tac expectEq ((defectOf "int f(void) { return __alignof__(long){0}; }").isSome) true
+  -- #980's assignment form has a cast; its function designators are
+  -- #980's (`driver.alignof-function`, an earlier hook), not this scan's.
+  run_tac expectEq ((defectOf "long x, y;\nint f(void) { long *p = &x, *q = &y; return __alignof__(*(char *)(p = q)); }").isSome) true
+  run_tac expectEq (nearMiss "typedef long T;\nstruct S { char c; };\nint f(void) { return __alignof__(long long) + __alignof__(const int) + __alignof__(struct S) + __alignof__(T) + _Alignof(T); }") true
+  run_tac expectEq (nearMiss (extKw ++ " long a __attribute__((aligned(16)));\nstruct S { char c; long l; } s, *sp = &s;\nlong arr[4], *p = arr;\nint f(void) { return __alignof__(a) + __alignof__(*&a); }")) true
+  run_tac expectEq (nearMiss (extKw ++ " long a __attribute__((aligned(16)));\nstruct S { char c; long l; } s, *sp = &s;\nlong arr[4], *p = arr;\nint f(void) { return __alignof__(*p) + __alignof__(s.l) + __alignof__(sp->l); }")) true
+  run_tac expectEq (nearMiss (extKw ++ " long a __attribute__((aligned(16)));\nstruct S { char c; long l; } s, *sp = &s;\nlong arr[4], *p = arr;\nint f(void) { return __alignof__(p[1]) + (__alignof__(*p) - 1); }")) true
+  run_tac expectEq (nearMiss (extKw ++ " long a __attribute__((aligned(16)));\nstruct S { char c; long l; } s, *sp = &s;\nlong arr[4], *p = arr;\nint f(void) { return __alignof__ arr[1]; }")) true
+  trivial
+
 /-! Placement attributes the frontend drops (`Driver.PlacementAttr`,
 `[slice.placement-attribute]`). -/
 
@@ -1761,10 +1816,6 @@ theorem gnu_fold_alignof_assign : True := by
     "__alignof__(*(p + (value) + (l = 0)))", "__alignof__(*(p + (tg) + (l = 0)))"] none) true
   run_tac expectEq (gnuFoldAt gfPre2 "__alignof__(*(char *)(p = q))") (some (some ("alignof-assign", 5, 25)))
   trivial
-
-/-- The storage-class keyword of external linkage, spelt in pieces (the
-source names it nowhere, `scripts/audit_source.py`). -/
-def extKw : String := "ext" ++ "ern"
 
 -- `GnuFold.Scan.linkageKw` takes the keyword token `extKw` lexes to,
 -- and not the other storage classes.
