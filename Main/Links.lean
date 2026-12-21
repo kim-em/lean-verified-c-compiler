@@ -6,6 +6,10 @@ import Main.LinkOk
 import Main.DataImage
 import VerifiedCC.Proof.Emit.TotalUnit
 import VerifiedCC.Proof.Destruct.Names
+import VerifiedCC.Proof.Emit.SymPlace
+import VerifiedCC.Proof.Emit.SecAlign
+import VerifiedCC.Proof.Emit.EmitChecks
+import VerifiedCC.C.RetainedFacts
 
 /-!
 # The compiled objects link (Theorem 1's link conjunct)
@@ -1671,6 +1675,366 @@ theorem Setting.oursOk (hS : Setting units lcs objs bases) :
   regular c hc d hd := by
     obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc; exact (comp_contribution hA.emit hd).2
   unitContribs i c hc n := hS.unit_contribs hc n
+
+/-! ### Our definitions fit what the source asks of them -/
+
+theorem labelAt_of_dirs {p : Link.Piece} {A R : List Link.SDir} {l : String}
+    (h : p.dirs = A ++ ⟨.label l, 0⟩ :: R) : LabelAt p l (p.base + Proof.Emit.sizeOf A) :=
+  ⟨0, by rw [withAddrs_eq, h, addrsFrom_append]; simp [addrsFrom]⟩
+
+theorem not_two_labels {p : Link.Piece} (hnd : p.labels.Nodup) {l : String} {X M Y : List Link.SDir}
+    {x y : Link.SDir} (hx : x.directive = .label l) (hy : y.directive = .label l)
+    (h : p.dirs = X ++ x :: (M ++ y :: Y)) : False := by
+  have hs : [x, y].Sublist p.dirs := by
+    rw [h]
+    exact (List.cons_sublist_cons.mpr (List.singleton_sublist.mpr (by simp))).trans (List.sublist_append_right X _)
+  have h2 : List.Sublist (α := Kraken.Label) [l, l] p.labels := by
+    unfold Link.Piece.labels
+    refine List.Sublist.trans ?_ (hs.filterMap _)
+    simp [hx, hy]
+  have := hnd.sublist h2
+  simp at this
+
+theorem labelAt_unique {p : Link.Piece} {A R : List Link.SDir} {l : String} {a : Nat} (hnd : p.labels.Nodup)
+    (h : p.dirs = A ++ ⟨.label l, 0⟩ :: R) (ha : LabelAt p l a) : a = p.base + Proof.Emit.sizeOf A := by
+  obtain ⟨sz, hm⟩ := ha
+  rw [withAddrs_eq] at hm
+  obtain ⟨pre, post, hd, rfl⟩ := LinkOk.mem_addrsFrom hm
+  suffices hpa : pre = A by rw [hpa]
+  have hdd := h.symm.trans hd
+  rcases List.append_eq_append_iff.mp hdd with ⟨a', hpre, h2⟩ | ⟨c', hA, h2⟩
+  · cases a' with
+    | nil => simpa using hpre
+    | cons z M =>
+      simp only [List.cons_append, List.cons.injEq] at h2
+      obtain ⟨-, hR⟩ := h2
+      exact (not_two_labels hnd (x := ⟨.label l, 0⟩) (y := ⟨.label l, sz⟩) rfl rfl (by rw [h, hR])).elim
+  · cases c' with
+    | nil => simpa using hA.symm
+    | cons z M =>
+      simp only [List.cons_append, List.cons.injEq] at h2
+      obtain ⟨-, hR⟩ := h2
+      exact (not_two_labels hnd (x := ⟨.label l, sz⟩) (y := ⟨.label l, 0⟩) rfl rfl (by rw [hd, hR])).elim
+
+/-- Runs of distinct labels in one directive list are apart. -/
+theorem runs_apart {ds A G C A' G' C' : List Link.SDir} {l l' : String} (hne : l ≠ l')
+    (h : ds = A ++ ⟨.label l, 0⟩ :: (G ++ C)) (h' : ds = A' ++ ⟨.label l', 0⟩ :: (G' ++ C'))
+    (hG : ∀ d ∈ G, NoLabel d) (hG' : ∀ d ∈ G', NoLabel d) :
+    Proof.Emit.sizeOf A + Proof.Emit.sizeOf G ≤ Proof.Emit.sizeOf A' ∨
+      Proof.Emit.sizeOf A' + Proof.Emit.sizeOf G' ≤ Proof.Emit.sizeOf A := by
+  have hdd := h.symm.trans h'
+  rcases List.append_eq_append_iff.mp hdd with ⟨a', hA', hrest⟩ | ⟨c', hA, hrest⟩
+  · cases a' with
+    | nil =>
+      simp only [List.nil_append, List.cons.injEq, Kraken.Sized.mk.injEq, Kraken.Directive.label.injEq] at hrest
+      exact absurd hrest.1.1 hne
+    | cons x M =>
+      simp only [List.cons_append, List.cons.injEq] at hrest
+      obtain ⟨rfl, hR⟩ := hrest
+      exact .inl (run_before hA' hR hG)
+  · cases c' with
+    | nil =>
+      simp only [List.nil_append, List.cons.injEq, Kraken.Sized.mk.injEq, Kraken.Directive.label.injEq] at hrest
+      exact absurd hrest.1.1.symm hne
+    | cons x M =>
+      simp only [List.cons_append, List.cons.injEq] at hrest
+      obtain ⟨rfl, hR⟩ := hrest
+      exact .inr (run_before hA hR hG')
+
+theorem comp_piece_at {obj : Obj} {b : List Nat} (hb : b.length = obj.sections.length) {j : Nat} {s : ObjSection}
+    (hj : obj.sections[j]? = some s) : ∃ base, b[j]? = some base ∧
+      ({ foreign := false, kind := s.kind, base, dirs := s.dirs } : Link.Piece) ∈ (obj.toObject.component b).pieces := by
+  have hjl : j < obj.sections.length := (List.getElem?_eq_some_iff.mp hj).1
+  have hjb : j < b.length := hb ▸ hjl
+  refine ⟨b[j], List.getElem?_eq_getElem hjb, ?_⟩
+  simp only [Object.component, List.mem_map]
+  refine ⟨(s, b[j]), ?_, rfl⟩
+  rw [List.mem_iff_getElem?]
+  exact ⟨j, by rw [List.getElem?_zip_eq_some]; exact ⟨hj, List.getElem?_eq_getElem hjb⟩⟩
+
+theorem comp_def_cases {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} {obj : Obj} {b : List Nat}
+    (h : emit o m al = .ok obj) {d : Link.SymDef} (hd : d ∈ (obj.toObject.component b).defs) :
+    (∃ (f : Mx.Func) (fi : Nat), m.funcs[fi]? = some f ∧ f.name.internal = false ∧ d.name = f.name.name ∧ d.func = true) ∨
+      (∃ y ∈ uDefined m, y.1.name.internal = false ∧ d.name = y.1.name.name ∧ d.func = false ∧ d.size = y.1.size) := by
+  rw [comp_defs h] at hd
+  simp only [List.mem_append, List.mem_map, List.mem_filter, Bool.not_eq_true'] at hd
+  rcases hd with ⟨x, ⟨hx, hi⟩, rfl⟩ | ⟨y, ⟨hy, hi⟩, rfl⟩
+  · obtain ⟨q, hq, rfl⟩ := hx
+    have hq' : m.funcs[q.2]? = some q.1 := by
+      have := List.mem_zipIdx_iff_getElem?.mp hq; simpa using this
+    exact .inl ⟨q.1, q.2, hq', hi, rfl, rfl⟩
+  · exact .inr ⟨y, hy, hi, rfl, rfl, rfl⟩
+
+theorem symLabel_ext {o : Opts} {g : SymRef} (hi : g.internal = false) : symLabel o g = g.name := by
+  simp [symLabel, hi]
+
+/-- **A defined object's layout** in our piece of its kind. -/
+theorem obj_layout {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} {obj : Obj} {b : List Nat}
+    (h : emit o m al = .ok obj) (hb : b.length = obj.sections.length)
+    (hal : ∀ (k : Nat) (s : ObjSection) (base : Nat), obj.sections[k]? = some s → b[k]? = some base → base % s.align = 0)
+    {y : DTriple} (hy : y ∈ uDefined m) :
+    ∃ p ∈ (obj.toObject.component b).pieces, ∃ A G C, p.dirs = A ++ ⟨.label (symLabel o y.1.name), 0⟩ :: (G ++ C) ∧
+      (∀ d ∈ G, NoLabel d) ∧ y.1.size ≤ Proof.Emit.sizeOf G ∧ p.kind = y.2.2 ∧
+      (p.base + Proof.Emit.sizeOf A) % y.1.align = 0 ∧ 0 < y.1.align := by
+  obtain ⟨hy1, hyi, hyk, -⟩ := uDefined_mem hy
+  obtain ⟨s, hs, hk, hsa, pre, post, pad, hd, hpad⟩ := section_of_global o m al hy1 hyi
+  rw [← (emit_ok_eq h).2.1] at hs
+  obtain ⟨j, hjl, rfl⟩ := List.getElem_of_mem hs
+  obtain ⟨base, hbj, hp⟩ := comp_piece_at hb (List.getElem?_eq_getElem hjl)
+  have hpow := unitChecks_globals (emit_unitChecks h) y.1 hy1 y.2.1 hyi
+  have hbm := hal j _ base (List.getElem?_eq_getElem hjl) hbj
+  have hdv := secAlign_dvd hy1 hyi
+  rw [← hsa] at hdv
+  refine ⟨_, hp, pre ++ [Link.blank pad], globalSds o m y.1 y.2.1 (globalKind y.1 y.2.1 == .bss), post, ?_,
+    globalSds_noLabel _ _ _ _ _, ?_, by rw [hk, hyk], ?_, hpow.1⟩
+  · show obj.sections[j].dirs = _
+    rw [hd]; simp
+  · rw [sizeOf_globalSds]; omega
+  · show (base + Proof.Emit.sizeOf (pre ++ [Link.blank pad])) % y.1.align = 0
+    rw [← hpow.2, sizeOf_append]
+    have hbl : Proof.Emit.sizeOf [Link.blank pad] = pad := by simp [Proof.Emit.sizeOf, Link.blank]
+    rw [hbl]
+    exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans hdv (Nat.dvd_of_mod_eq_zero hbm))
+      (Nat.dvd_of_mod_eq_zero hpad))
+
+/-- **A function's layout** in our `.text` piece: its label, followed by
+at least one byte with no label. -/
+theorem fun_layout {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} {obj : Obj} {b : List Nat}
+    (h : emit o m al = .ok obj) (hb : b.length = obj.sections.length) {fi : Nat} {f : Mx.Func}
+    (hf : m.funcs[fi]? = some f) :
+    ∃ p ∈ (obj.toObject.component b).pieces, ∃ A G C, p.dirs = A ++ ⟨.label (symLabel o f.name), 0⟩ :: (G ++ C) ∧
+      0 < Proof.Emit.sizeOf G ∧ p.kind = .text := by
+  obtain ⟨s, hs, hk, -, pre, post, hd⟩ := section_of_func o m al hf
+  have hplace := unitChecks_dirs (emit_unitChecks h) s hs
+  rw [← (emit_ok_eq h).2.1] at hs
+  obtain ⟨j, hjl, rfl⟩ := List.getElem_of_mem hs
+  obtain ⟨base, hbj, hp⟩ := comp_piece_at hb (List.getElem?_eq_getElem hjl)
+  let c := sctxOf o (funcNames m) fi f (al f)
+  let G := sized (prologue c.toFCtx f.params f.pflt ++ jumpTo (blockLabel o fi f.entry))
+  let C := sized (blocksCode c 0 f.blocks ++ trampsCode c 0 f.blocks ++ [.label (endLabel o fi)]) ++ post
+  have hdirs : obj.sections[j].dirs = (⟨.label (startLabel o .text), 0⟩ :: pre ++
+      sized (aliasCode o fi f)) ++ ⟨.label (symLabel o f.name), 0⟩ :: (G ++ C) := by
+    rw [hd, emitFunc_eq]
+    simp only [G, C, c, entryLabels, sized_append, List.append_assoc, List.cons_append, sized_cons]
+    rfl
+  have hjmp : (⟨jmpR .r11, dirSize (jmpR .r11)⟩ : Link.SDir) ∈ G := by
+    simp only [G, sized_append, List.mem_append]
+    right; rw [jumpTo_eq]; simp [sized]
+  have hpos : 0 < dirSize (jmpR .r11) := by
+    have := hplace ⟨jmpR .r11, dirSize (jmpR .r11)⟩ (by rw [hdirs]; simp [hjmp])
+    obtain ⟨ii, hii⟩ : ∃ ii, jmpR .r11 = Kraken.Directive.instr ii := ⟨_, rfl⟩
+    unfold dirPlaceable at this
+    simp only [hii, decide_eq_true_eq] at this
+    rw [hii]; exact this
+  refine ⟨_, hp, _, G, C, hdirs, ?_, hk⟩
+  have := le_sizeOf_of_mem hjmp
+  simp only at this
+  omega
+
+theorem foldl_max_le' {α : Type} (f : α → Nat) (v : Nat) :
+    ∀ (l : List α) (acc : Nat), acc ≤ v → (∀ x ∈ l, f x ≤ v) → l.foldl (fun m x => max m (f x)) acc ≤ v
+  | [], _, h, _ => h
+  | x :: l, acc, h, hl => foldl_max_le' f v l _ (Nat.max_le.mpr ⟨h, hl x List.mem_cons_self⟩)
+      fun y hy => hl y (List.mem_cons_of_mem _ hy)
+
+theorem le_foldl_max' {α : Type} (f : α → Nat) :
+    ∀ (l : List α) (acc : Nat), acc ≤ l.foldl (fun m x => max m (f x)) acc ∧
+      ∀ x ∈ l, f x ≤ l.foldl (fun m x => max m (f x)) acc
+  | [], _ => ⟨Nat.le_refl _, fun _ h => absurd h List.not_mem_nil⟩
+  | x :: l, acc => by
+    obtain ⟨h1, h2⟩ := le_foldl_max' f l (max acc (f x))
+    refine ⟨Nat.le_trans (Nat.le_max_left _ _) h1, fun y hy => ?_⟩
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact Nat.le_trans (Nat.le_max_right _ _) h1
+    · exact h2 y hy
+
+theorem foldl_max_dvd {α : Type} (f : α → Nat) (A : Nat) :
+    ∀ (l : List α) (acc : Nat), (acc = 0 ∨ acc ∣ A) → (∀ x ∈ l, f x ∣ A) →
+      l.foldl (fun m x => max m (f x)) acc = 0 ∨ l.foldl (fun m x => max m (f x)) acc ∣ A
+  | [], _, h, _ => h
+  | x :: l, acc, h, hl => by
+    refine foldl_max_dvd f A l _ ?_ fun y hy => hl y (List.mem_cons_of_mem _ hy)
+    have hx := hl x List.mem_cons_self
+    rcases h with h | h
+    · subst h; exact .inr (by show max 0 (f x) ∣ A; rw [Nat.zero_max]; exact hx)
+    · rcases Nat.le_total acc (f x) with hle | hle
+      · exact .inr (by show max acc (f x) ∣ A; rw [Nat.max_eq_right hle]; exact hx)
+      · exact .inr (by show max acc (f x) ∣ A; rw [Nat.max_eq_left hle]; exact h)
+
+theorem foldl_max_self (v : Nat) :
+    ∀ (l : List Nat) (acc : Nat), acc ≤ v → (∀ x ∈ l, x = v) → v ∈ l → l.foldl max acc = v := by
+  intro l acc ha hl hv
+  have h1 := foldl_max_le' id v l acc ha fun x hx => Nat.le_of_eq (hl x hx)
+  have h2 := (le_foldl_max' id l acc).2 v hv
+  exact Nat.le_antisymm h1 h2
+
+/-- The source of a defined object of a compiled unit. -/
+theorem Setting.obj_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
+    {y : DTriple} (hy : y ∈ uDefined (mOf o U)) (hi : y.1.name.internal = false) :
+    ∃ g, (i, g) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs ⟨none, y.1.name.name⟩ ∧
+      (i, g) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, y.1.name.name⟩ ∧
+      (⟨none, y.1.name.name⟩ : C.Sym) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms ∧
+      Lower.global LeanCFrontend.Target.x86_64_linux P.composites g = .ok y.1 := by
+  have hP := hS.ps_get hA.unit
+  obtain ⟨hy1, hyi, -, -⟩ := uDefined_mem hy
+  rcases global_of_mem hA.lowU (mOf_globals o U ▸ hy1) with ⟨g, hg, hk, hgy⟩ | ⟨d, -, hd⟩
+  rotate_left
+  · rw [hd] at hi; cases hi
+  obtain ⟨hn, -, -, hst⟩ := global_ok hgy
+  have hst' : g.status ≠ .declaration := hst.mp (by rw [hyi]; rfl)
+  have hi' : (Lower.refOf g.symbol g.linkage).internal = false := by rw [← hn]; exact hi
+  have hext := refOf_internal.mp hi'
+  have hsym : C.symOf i g.symbol g.linkage = ⟨none, y.1.name.name⟩ := by
+    rw [hn]; simp [C.symOf, hext, Lower.refOf]
+  have hdec := hsym ▸ mem_objDecls hP hg
+  exact ⟨g, objDefs_of hdec hst' (noCommon_of_lower hA.low hg hst'), hdec,
+    hsym ▸ mem_syms hP (global_unitSyms hg hk), hgy⟩
+
+/-- **What the source asks of a defined object of a compiled unit**:
+storage of its size, at an alignment dividing its own, that no unit
+modifies when it is read-only. -/
+theorem Setting.need_obj (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
+    {y : DTriple} (hy : y ∈ uDefined (mOf o U)) (hi : y.1.name.internal = false) :
+    ∃ al w, need units y.1.name.name = some (.storage y.1.size al w) ∧ al ∣ y.1.align ∧
+      (y.1.readOnly = true → w = false) := by
+  obtain ⟨g, hdef, hdec, hsyms, hgy⟩ := hS.obj_src hA hy hi
+  obtain ⟨-, hsz, halg, -⟩ := global_ok hgy
+  have hpos := (unitChecks_globals (emit_unitChecks hA.emit) y.1 (uDefined_mem hy).1 y.2.1 (uDefined_mem hy).2.1).1
+  have hcomps : (srcOf LeanCFrontend.Target.x86_64_linux units).comps i = P.composites := by
+    unfold C.Linked.comps; simp only [srcOf]; rw [hS.ps_get hA.unit]
+  have hfun : (srcOf LeanCFrontend.Target.x86_64_linux units).funDecls ⟨none, y.1.name.name⟩ = [] := by
+    rcases hS.wf.oneKind _ hsyms with h | h
+    · rw [h] at hdec; cases hdec
+    · exact h
+  have hin : y.1.size ∈ (( srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, y.1.name.name⟩).filterMap
+      fun (x : Nat × Ast.GlobalVar) => C.objSize (srcOf LeanCFrontend.Target.x86_64_linux units).target
+        ((srcOf LeanCFrontend.Target.x86_64_linux units).comps x.1) x.2.type.ty :=
+    List.mem_filterMap.mpr ⟨(i, g), hdec, by rw [hcomps]; exact hsz⟩
+  have hall : ∀ x ∈ ((srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, y.1.name.name⟩).filterMap
+      (fun (x : Nat × Ast.GlobalVar) => C.objSize (srcOf LeanCFrontend.Target.x86_64_linux units).target
+        ((srcOf LeanCFrontend.Target.x86_64_linux units).comps x.1) x.2.type.ty), x = y.1.size := by
+    intro x hx
+    obtain ⟨d, hd, hdx⟩ := List.mem_filterMap.mp hx
+    exact (hS.wf.sameSize _ hsyms (i, g) hdec d hd y.1.size x (by rw [hcomps]; exact hsz) hdx).symm
+  have hdvd : ((srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, y.1.name.name⟩).foldl
+      (fun m d => max m d.2.align) 0 ∣ y.1.align := by
+    have hle := (le_foldl_max' (fun d : Nat × Ast.GlobalVar => d.2.align) _ 0).2 (i, g) hdec
+    rcases foldl_max_dvd (fun d : Nat × Ast.GlobalVar => d.2.align) y.1.align _ 0 (.inl rfl)
+      (fun d hd => halg ▸ hS.wf.alignDef _ hsyms (i, g) hdef d hd) with h | h
+    · simp only at hle; rw [h, ← halg] at hle; omega
+    · exact h
+  have hw : y.1.readOnly = true → ((srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, y.1.name.name⟩).any
+      (fun d => !C.constObj d.2.type) = false := by
+    intro hro
+    rw [global_readOnly hgy, Bool.and_eq_true] at hro
+    refine List.any_eq_false.mpr fun d hd => ?_
+    obtain ⟨hq, hct⟩ := hS.wf.sameObjType _ hsyms (i, g) hdec d hd
+    rw [← constObj_of_decls hq hct, hro.1]; decide
+  unfold need
+  simp only [hfun, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ite_false]
+  split
+  · next h => rw [h] at hin; cases hin
+  · next sz szs h =>
+    refine ⟨_, _, ?_, hdvd, hw⟩
+    rw [foldl_max_self y.1.size (sz :: szs) 0 (Nat.zero_le _) (h ▸ hall) (h ▸ hin)]
+
+/-- **What the source asks of a function of a compiled unit**: code. -/
+theorem Setting.need_fun (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
+    {f : Mx.Func} (hf : f ∈ (mOf o U).funcs) (hi : f.name.internal = false) :
+    need units f.name.name = some .code := by
+  have hd := hS.ext_src_fun hA hf hi
+  obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil _ hd
+  have hdec : _ ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).funDecls ⟨none, f.name.name⟩ := (funDefs_inv hx).1
+  have hne : ((srcOf LeanCFrontend.Target.x86_64_linux units).funDecls ⟨none, f.name.name⟩).isEmpty = false := by
+    cases h : (srcOf LeanCFrontend.Target.x86_64_linux units).funDecls ⟨none, f.name.name⟩ with
+    | nil => rw [h] at hdec; cases hdec
+    | cons _ _ => rfl
+  unfold need
+  simp only [hne, Bool.not_false, ite_true]
+
+theorem labels_sublist_flatMap {p : Link.Piece} : ∀ {l : List Link.Piece}, p ∈ l →
+    p.labels.Sublist (l.flatMap Link.Piece.labels)
+  | [], h => absurd h List.not_mem_nil
+  | q :: l, h => by
+    rw [List.flatMap_cons]
+    rcases List.mem_cons.mp h with rfl | h
+    · exact List.sublist_append_left _ _
+    · exact (labels_sublist_flatMap h).trans (List.sublist_append_right _ _)
+
+theorem label_mem_of_dirs {p : Link.Piece} {A R : List Link.SDir} {l : String}
+    (h : p.dirs = A ++ ⟨.label l, 0⟩ :: R) : l ∈ p.labels := by
+  unfold Link.Piece.labels
+  exact List.mem_filterMap.mpr ⟨⟨.label l, 0⟩, by rw [h]; simp, rfl⟩
+
+theorem piece_hi {p : Link.Piece} {A G C : List Link.SDir} {l : String}
+    (h : p.dirs = A ++ ⟨.label l, 0⟩ :: (G ++ C)) :
+    p.hi = p.base + Proof.Emit.sizeOf A + Proof.Emit.sizeOf G + Proof.Emit.sizeOf C := by
+  show p.base + Proof.Emit.sizeOf p.dirs = _
+  rw [h, sizeOf_append, sizeOf_cons, sizeOf_append]
+  simp only; omega
+
+/-- **Our definitions fit what the source asks of them**, and the storage
+of two of one piece is apart. -/
+theorem Setting.oursFit (hS : Setting units lcs objs bases)
+    (hal : ∀ (i : Nat) (o : Backend.X64.Object) (b : List Nat), (objs.map Obj.toObject)[i]? = some o → bases[i]? = some b →
+      b.length = o.sections.length ∧
+      ∀ (k : Nat) (s : Backend.X64.ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base →
+        base % s.align = 0) :
+    LinkOk.OursFit units (placedComps (objs.map Obj.toObject) bases) where
+  fit c hc d hd := by
+    obtain ⟨i, o, P, U, obj, b, hA, rfl, -⟩ := hS.at_of_mem hc
+    have hal' := (hal i obj.toObject b (by simp [List.getElem?_map, hA.hobj]) hA.base).2
+    rcases comp_def_cases hA.emit hd with ⟨f, fi, hf, hi, hdn, hdf⟩ | ⟨y, hy, hi, hdn, hdf, hds⟩
+    · obtain ⟨p, hp, A, G, C, hdirs, hG, hk⟩ := fun_layout hA.emit hA.len hf
+      rw [symLabel_ext hi, ← hdn] at hdirs
+      have hhi := piece_hi hdirs
+      refine ⟨p, hp, _, .code, labelAt_of_dirs hdirs, hdn ▸ hS.need_fun hA (List.mem_of_getElem? hf) hi,
+        hdf, hk, Nat.le_add_right _ _, by omega⟩
+    · obtain ⟨p, hp, A, G, C, hdirs, hG, hsz, hk, halign, hpos⟩ := obj_layout hA.emit hA.len hal' hy
+      rw [symLabel_ext hi, ← hdn] at hdirs
+      have hhi := piece_hi hdirs
+      obtain ⟨al, w, hneed, hdvd, hw⟩ := hS.need_obj hA hy hi
+      refine ⟨p, hp, _, .storage y.1.size al w, labelAt_of_dirs hdirs, hdn ▸ hneed, hdf,
+        Nat.mod_eq_zero_of_dvd (Nat.dvd_trans hdvd (Nat.dvd_of_mod_eq_zero halign)), by rw [hds]; exact Nat.le_refl _,
+        Nat.le_add_right _ _, by rw [hds]; omega, ?_⟩
+      obtain ⟨-, hyi, hyk, hnt⟩ := uDefined_mem hy
+      rw [hk]
+      cases hro : y.1.readOnly
+      · rcases globalKind_writable (items := y.2.1) hro with h | h
+        · exact .inl (hyk.trans h)
+        · exact .inr (.inl (hyk.trans h))
+      · have hw' := hw hro
+        cases hkk : y.2.2 with
+        | text => exact absurd hkk hnt
+        | rodata => exact .inr (.inr ⟨hw', rfl⟩)
+        | data => exact .inl rfl
+        | bss => exact .inr (.inl rfl)
+  apart c hc p hp d hd d' hd' hne a a' sz al w sz' al' w' hla hla' hk hk' := by
+    obtain ⟨i, o, P, U, obj, b, hA, rfl, -⟩ := hS.at_of_mem hc
+    have hal' := (hal i obj.toObject b (by simp [List.getElem?_map, hA.hobj]) hA.base).2
+    have hcl : ((obj.toObject.component b).pieces.flatMap Link.Piece.labels).Nodup :=
+      (comp_labels_perm hA.emit hA.len).nodup_iff.mpr (uLabels_nodup hA.ok hA.names.toNamesOk)
+    have hpl : p.labels.Nodup := hcl.sublist (labels_sublist_flatMap hp)
+    -- each of `d`, `d'` is an object laid out in `p`
+    have run : ∀ (e : Link.SymDef) (ea esz eal : Nat) (ew : Bool), e ∈ (obj.toObject.component b).defs →
+        LabelAt p e.name ea → need units e.name = some (.storage esz eal ew) →
+        ∃ A G C, p.dirs = A ++ ⟨.label e.name, 0⟩ :: (G ++ C) ∧ (∀ x ∈ G, NoLabel x) ∧
+          esz ≤ Proof.Emit.sizeOf G ∧ ea = p.base + Proof.Emit.sizeOf A := by
+      intro e ea esz eal ew he hla hk
+      rcases comp_def_cases hA.emit he with ⟨f, fi, hf, hi, hdn, -⟩ | ⟨y, hy, hi, hdn, -, -⟩
+      · rw [hdn, hS.need_fun hA (List.mem_of_getElem? hf) hi] at hk; cases hk
+      · obtain ⟨q, hq, A, G, C, hdirs, hG, hsz, -, -, -⟩ := obj_layout hA.emit hA.len hal' hy
+        rw [symLabel_ext hi, ← hdn] at hdirs
+        have hpq : p = q := LinkOk.eq_of_label hcl hp hq (LinkOk.labelAt_mem hla) (label_mem_of_dirs hdirs)
+        subst hpq
+        obtain ⟨al0, w0, hneed, -, -⟩ := hS.need_obj hA hy hi
+        rw [hdn, hneed, Option.some.injEq, Need.storage.injEq] at hk
+        exact ⟨A, G, C, hdirs, hG, hk.1 ▸ hsz, labelAt_unique hpl hdirs hla⟩
+    obtain ⟨A, G, C, hdirs, hG, hsz, rfl⟩ := run d a sz al w hd hla hk
+    obtain ⟨A', G', C', hdirs', hG', hsz', rfl⟩ := run d' a' sz' al' w' hd' hla' hk'
+    rcases runs_apart hne hdirs hdirs' hG hG' with h | h
+    · exact .inl (by omega)
+    · exact .inr (by omega)
 
 end setting
 
