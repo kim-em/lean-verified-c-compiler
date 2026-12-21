@@ -356,7 +356,7 @@ theorem pmem_bytes (a : Nat) (m' : Mem)
         | fresh hb₁ _ ha => simp [pmemAt, Mem.update] at hb₁; subst hb₁; cases ha
         | known hb₁ _ _ =>
           simp [pmemAt, Mem.update] at hb₁ hb'; subst hb₁; subst hb'
-          simp [Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.norm, Mem.update, SemTestsVolatile.bBlk1]
+          simp [Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.update, SemTestsVolatile.bBlk1]
 
 /-- With block 1 at `0x1001`, the object's low byte is 1: no null
 pointer's representation, so the read has no step. -/

@@ -64,7 +64,7 @@ mutations. The frontend's side (which C gives which node) is in
   nodes), `call_atomic_param` (a call of a function with an `_Atomic int`
   parameter is defined), `call_atomic_ldbl64_param` (an `_Atomic long
   double` one between the units, on the binary64 target),
-  `call_va_atomic_param`, `call_va_atomic_double_out`,
+  `call_va_atomic_param`, `call_va_atomic_long_double_out`,
   `call_va_atomic_not_out` (a variadic definition with an atomic named
   parameter), `atomic_enum_ret_read` (an atomic enumerated result read as its base),
   `ext_atomic_struct_ret` (an atomic structure result read as its base),
@@ -1918,6 +1918,14 @@ theorem reveal_alive {m m₁ : Mem} (h : Mem.RevealMore m m₁) {b : BlockId} {b
       · subst hbb; rw [hb] at hb₀; cases hb₀
         exact ih (blk := { blk with addr := some a' }) (by simp [Mem.update]) ha
       · exact ih (by simp [Mem.update, hbb, hb]) ha
+  | dead hr _ ih =>
+    cases hr with
+    | @fresh b' _ _ a' hb₀ =>
+      by_cases hbb : b = b'
+      · subst hbb; rw [hb] at hb₀; cases hb₀
+        exact ih (blk := { blk with addr := some a' }) (by simp [Mem.update]) ha
+      · exact ih (by simp [Mem.update, hbb, hb]) ha
+    | _ => exact ih hb ha
 
 /-- From `x++ + op(..)` with `x++`'s store pending (to a live object) and
 `op`'s operands evaluated, when `op` itself is no undefined redex of the
@@ -2700,18 +2708,18 @@ theorem bind_aN : ∃ a' bs, BindParams LAV (Act.start 0 fdVA bodyVA) SemTestsVa
       (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
 
 /-- **A variadic call to a definition with an atomic named parameter
-and a `double` argument is outside the domain** (`VaCallOut`), as for
-an `int n` (`SemTestsVarargs.call_va_double_out`): the named parameters
-are matched as their unqualified types (`CType.nonAtomic`). -/
-theorem call_va_atomic_double_out :
+and a `long double` argument is outside the domain** (`VaCallOut`), as
+for an `int n` (`SemTestsVarargs.call_va_long_double_out`): the named
+parameters are matched as their unqualified types (`CType.nonAtomic`). -/
+theorem call_va_atomic_long_double_out :
     VaCallOut LAV 0 SemTestsVarargs.mF
-      #[SemTestsVarargs.exI (.intConst 1), .mk (.intConst 0) SemTestsVarargs.dblTy .rvalue default] fVA
+      #[SemTestsVarargs.exI (.intConst 1), .mk (.intConst 0) SemTestsVarargs.ldblTy .rvalue default] fVA
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []] :=
   ⟨_, _, _, _, _, 0, "f", fdVA, bodyVA, rfl, SemTestsVarargs.noConflict_nil3, rfl, rfl, rfl,
     by simp [Passable, Val.Indet], rfl, rfl, rfl, Linked.compatTy_none (by decide),
     .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     let ⟨a', bs, h⟩ := bind_aN; ⟨a', mAN, bs, h⟩,
-    .inl ⟨.mk (.intConst 0) SemTestsVarargs.dblTy .rvalue default, by simp, rfl⟩⟩
+    .inr (.inl fun _ _ _ _ => rfl)⟩
 
 /-- **A variadic call to a definition with an atomic named parameter
 and laid-out arguments is not outside the domain** (`VaCallOut`):
@@ -2731,11 +2739,9 @@ theorem call_va_atomic_not_out :
   have hf : LAV.funDefIn 0 "f" = some (fdVA, bodyVA) := rfl
   rw [hf] at hd
   cases hd
-  rcases hor with ⟨x, hx, hf⟩ | ⟨q, hq, hf⟩ | ⟨c, hc⟩ | hl | hv
-  · simp [SemTestsVarargs.exI] at hx; rcases hx with rfl | rfl <;> cases hf
-  · simp [bodyVA] at hq; subst hq; cases hf
+  rcases hor with ⟨c, hc⟩ | hl | hv
   · cases hc
-  · exact absurd (hl 8 0 rfl) (by decide)
+  · exact absurd (hl 8 48 0 rfl) (by decide)
   · exact hv rfl
 
 /-- `_Atomic(struct S) f(int n, ...)`, as `SemTestsVarargs.fS` with an
@@ -2776,7 +2782,7 @@ theorem call_va_atomic_struct_ret_out :
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) []] :=
   ⟨_, _, _, _, _, 0, "f", fdSA, SemTestsVarargs.bodyV, rfl, SemTestsVarargs.noConflict_nil3, rfl, rfl, rfl,
     by simp [Passable, Val.Indet], rfl, rfl, rfl, compat_fSA, .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
-    bind_nSA, .inr (.inr (.inl ⟨0, rfl⟩))⟩
+    bind_nSA, .inl ⟨0, rfl⟩⟩
 
 /-- The unit that only declares `struct fwd`, with no declaration of `f`,
 so that completeness alone decides the result half. -/

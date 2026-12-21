@@ -289,11 +289,19 @@ theorem ptrToInt_live {m m' : Mem} {p : Ptr} {v : BitVec 64} (h : Mem.PtrToInt m
   | addr => trivial
   | amb he => exact expose_alive he
 
+theorem revealDead_grow {m m' : Mem} {p : Ptr} (h : Mem.RevealDead m p m') : Grow m m' := by
+  cases h with
+  | known => exact Grow.refl m
+  | none => exact Grow.refl m
+  | other => exact Grow.refl m
+  | @fresh _ _ blk a hb _ hnone _ =>
+    exact Grow.update_flags (addr' := some a) (e' := blk.exposed) (s' := blk.shared) hb (by simp [hnone]) id id
+
 theorem exposeFrags_grow {m m' : Mem} {bs : List AByte} (h : Mem.ExposeFrags m bs m') : Grow m m' := by
   induction h with
   | nil => exact Grow.refl _
   | fragLive _ hp _ ih => exact (ptrToInt_grow hp).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih => exact (revealDead_grow hd).trans ih
   | other _ _ ih => exact ih
 
 theorem revealPtr_grow {m m' : Mem} {p : Ptr} (h : Mem.RevealPtr m p m') : Grow m m' := by
@@ -306,7 +314,7 @@ theorem revealFrags_grow {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags m b
   induction h with
   | nil => exact Grow.refl _
   | fragLive _ hp _ ih => exact (revealPtr_grow hp).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih => exact (revealDead_grow hd).trans ih
   | other _ _ ih => exact ih
 
 theorem exposeClosure_grow {roots : List Val} {m m' : Mem} (h : Mem.ExposeClosure roots m m') : Grow m m' := by
@@ -470,6 +478,38 @@ theorem ptrToInt_exists (hI : MemInv ta m f) {p : Ptr} {t : Nat} (hp : PtrTgt ta
     rw [hta] at hta'; cases hta'
     exact ⟨m', .amb hE, hI', hg, by simp [Mem.ptrAddr, hb', hal', hadd]⟩
 
+/-- The source has a `Mem.RevealDead` step for a pointer that fails
+`Mem.LivePtr`, keeping `MemInv` and growing the memory (`Grow`); in the
+`fresh` case the address recorded is the target's. -/
+theorem revealDead_exists (hI : MemInv ta m f) {p : Ptr} (hl : ¬ Mem.LivePtr m p) :
+    ∃ m', Mem.RevealDead m p m' ∧ MemInv ta m' f ∧ Grow m m' := by
+  cases p with
+  | blk b off =>
+    cases hb : m.blocks b with
+    | none => exact ⟨m, .none hb, hI, Grow.refl m⟩
+    | some blk =>
+      have hal : blk.alive = false := by
+        cases h : blk.alive
+        · rfl
+        · exact absurd ⟨blk, hb, h⟩ hl
+      cases hadd : blk.addr with
+      | some a' => exact ⟨m, .known hb hal hadd, hI, Grow.refl m⟩
+      | none =>
+        obtain ⟨a, ha, h8, hpos, hlt⟩ := hI.placed b blk hb
+        have hr : Mem.RevealDead m (.blk b off) (m.update b { blk with addr := some a }) :=
+          .fresh hb hal hadd ⟨h8, hpos, hlt, taTot ta, hI.placement, by simp [taTot, ha]⟩
+        refine ⟨_, hr, hI.grow (revealDead_grow hr) (fun b' blk' a' h h' => ?_) (fun b' blk' h he => ?_),
+          revealDead_grow hr⟩
+        · by_cases hbb : b' = b
+          · subst hbb; rw [Mem.update_self] at h; cases h; simp at h'; subst h'; exact ha
+          · rw [Mem.update_ne _ _ hbb] at h; exact hI.revealed b' blk' a' h h'
+        · by_cases hbb : b' = b
+          · subst hbb; rw [Mem.update_self] at h; cases h
+            exact absurd (hI.exposed b' blk hb he) (by simp [hadd])
+          · rw [Mem.update_ne _ _ hbb] at h; exact hI.exposed b' blk' h he
+  | addr a => exact ⟨m, .other (by intro b off h; cases h), hI, Grow.refl m⟩
+  | amb b₁ b₂ i => exact ⟨m, .other (by intro b off h; cases h), hI, Grow.refl m⟩
+
 /-- Reading pointer fragments as integers: the source can expose every
 live fragment's block at its target address. -/
 theorem exposeFrags_exists : ∀ (bs : List AByte) {m : Mem}, MemInv ta m f →
@@ -490,11 +530,14 @@ theorem exposeFrags_exists : ∀ (bs : List AByte) {m : Mem}, MemInv ta m f →
         rcases List.mem_cons.1 hq with hq | hq
         · cases hq; simp [(hg₁.trans hg₂).norm, hg₂.ptrAddr hadd₁]
         · exact hrev q j hq (by rw [hg₁.norm]; exact (hg₁.livePtr_iff _).2 hlq)
-      · obtain ⟨m₂, hef, hI₂, hg₂, hrev⟩ := exposeFrags_exists bs hI fun q j hq => hwf q j (by simp [hq])
-        refine ⟨m₂, .fragDead hl hef, hI₂, hg₂, fun q j hq hlq => ?_⟩
+      · obtain ⟨m₁, hrd, hI₁, hg₁⟩ := hI.revealDead_exists hl
+        obtain ⟨m₂, hef, hI₂, hg₂, hrev⟩ := exposeFrags_exists bs hI₁ fun q j hq => by
+          obtain ⟨t, ht⟩ := hwf q j (by simp [hq])
+          exact ⟨t, (hg₁.memExt ta).ptrTgt ht⟩
+        refine ⟨m₂, .fragDead hl hrd hef, hI₂, hg₁.trans hg₂, fun q j hq hlq => ?_⟩
         rcases List.mem_cons.1 hq with hq | hq
         · cases hq; exact absurd hlq hl
-        · exact hrev q j hq hlq
+        · exact hrev q j hq (by rw [hg₁.norm]; exact (hg₁.livePtr_iff _).2 hlq)
     | undef | int _ =>
       obtain ⟨m₂, hef, hI₂, hg₂, hrev⟩ := exposeFrags_exists bs hI fun q j hq => hwf q j (by simp [hq])
       refine ⟨m₂, .other (by intro p i h; cases h) hef, hI₂, hg₂, fun q j hq hlq => ?_⟩
@@ -565,8 +608,11 @@ theorem revealFrags_exists : ∀ (bs : List AByte) {m : Mem}, MemInv ta m f →
           obtain ⟨t, ht⟩ := hwf q j (by simp [hq])
           exact ⟨t, (hg₁.memExt ta).ptrTgt ht⟩
         exact ⟨m₂, .fragLive hl hpi hef, hI₂, hg₁.trans hg₂⟩
-      · obtain ⟨m₂, hef, hI₂, hg₂⟩ := revealFrags_exists bs hI fun q j hq => hwf q j (by simp [hq])
-        exact ⟨m₂, .fragDead hl hef, hI₂, hg₂⟩
+      · obtain ⟨m₁, hrd, hI₁, hg₁⟩ := hI.revealDead_exists hl
+        obtain ⟨m₂, hef, hI₂, hg₂⟩ := revealFrags_exists bs hI₁ fun q j hq => by
+          obtain ⟨t, ht⟩ := hwf q j (by simp [hq])
+          exact ⟨t, (hg₁.memExt ta).ptrTgt ht⟩
+        exact ⟨m₂, .fragDead hl hrd hef, hI₂, hg₁.trans hg₂⟩
     | undef | int _ =>
       obtain ⟨m₂, hef, hI₂, hg₂⟩ := revealFrags_exists bs hI fun q j hq => hwf q j (by simp [hq])
       exact ⟨m₂, .other (by intro p i h; cases h) hef, hI₂, hg₂⟩

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import VerifiedCC.C.SemTestsVarargs
+import VerifiedCC.C.WritableFacts
 
 /-!
 # Tests: a structure result returned in memory (Quake Q5 PR C1a-i)
@@ -32,7 +33,8 @@ c; }` whose body is a bare return (a Lean body: C17 6.8.6.4p1 forbids
   `Step.envBad`, and the semantics asks nothing more of the units. Nor
   does a call in without the address read as one (`no_inArgs_nil`).
 * **A result object gone by the return is the environment's violation**
-  (`gone_envWrong`, `Step.retOutMemGone`).
+  (`gone_envWrong`, `Step.retOutMemGone`), and so is one with a `const`
+  bit, which the return cannot store into (`const_gone_envWrong`).
 * **With a result object, the return to the environment is the
   memory path** (`ret_dest_steps`): never `retOut`, `retOutUB` or
   `retOutShareUB`.
@@ -147,7 +149,7 @@ theorem good_callIn :
       (.stmt sBody.body (.endBlock [] .stop) aS (recordEv [] (.callIn 64 [.mk 64 4096] [] 0 0)) mGood.bumpAmb) :=
   .callIn trivial target_good s_covered .nil
     (.mem (by decide) (.ptr (fun _ h => nomatch h) (.one (v := 4096) buf_cand buf_only_cand)) rfl rfl
-      (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl
+      (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl (by writable_bytes)
       (by rintro ⟨-, _, h, -⟩; cases h) .nil)
     rfl .nil (Mem.not_envMeets_zero _ _)
 
@@ -290,6 +292,33 @@ theorem gone_envWrong {bs : List AByte} {k : Cont} : Step LS EnvSpec.any log (.r
     cases hr with
     | blk hb' =>
       simp [mBad, mem] at hb')
+
+/-- `const long[3]`, 24 bytes, every bit `const`. -/
+def cArr : QualType := .mk (.array (.mk (.int .long) { const := true } none) (.fixed 3)) {} none
+
+/-- `s` and, at 4096, a live object of the result's size whose declared
+type is `const long[3]`: storage (`object true`), but every bit `const`
+(`Block.ConstAt`). -/
+def mConst : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some { bufBlk with
+  ty := .declared { target := .x86_64_linux, unit := 0, comps := #[], enums := #[], type := cArr } } else none
+
+/-- **A return of `s` whose result object has a `const` bit is the
+environment's violation**, not stuck: `retOutMem`'s store
+(`Mem.StoreAgg`) needs the bytes writable (`Block.WritableBytes`), and
+`Step.retOutMemGone` asks exactly that no resolution of the address has
+them, so one of the two applies. -/
+theorem const_gone_envWrong {bs : List AByte} {k : Cont} :
+    Step LS EnvSpec.any log (.ret (.agg bs) k aS [] mConst) none .envWrong :=
+  .retOutMemGone (fun _ _ _ _ _ h => nomatch h) rfl (fun h => nomatch h) rfl rfl (by
+    rintro ⟨b, off, blk, hr, hb, hw⟩
+    cases hr with
+    | blk hb' =>
+      rw [hb'] at hb; cases hb
+      simp only [mConst, mem, ↓reduceIte, Option.some.injEq, reduceCtorEq] at hb'; subst hb'
+      refine Block.not_writableBytes_of_constAt (j := 0) (k := 0) (Nat.le_refl _) (by decide) (by decide) ?_ hw
+      refine ⟨by decide, ?_⟩
+      exact VerifiedCC.C.constAt_array1 (m := 3) (e := .mk (.int .long) { const := true } none) (qa := {}) (w := none)
+        rfl (by intro c h; cases h) (by intro e l h; cases h) (sz := 8) (by decide +kernel) rfl (by decide) (by decide))
 
 /-! ### The return to the environment, with a result object -/
 

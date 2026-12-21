@@ -13,8 +13,9 @@ docs/design/CHOICE-ORACLE.md, section 9; #267. A character read of a
 never-written byte of an object that is not `register`-like picks the
 byte and writes it back (`Mem.LoadChar.pick`): the read is an unspecified
 value, and later reads agree. A `register`-like object's byte stored as
-`.undef` still reads as `.undef` (C17 6.3.2.1p2), as does a `_Bool`'s and a dead pointer's
-fragment; a wider read reads the partly indeterminate `.mixed`.
+`.undef` still reads as `.undef` (C17 6.3.2.1p2), as does a `_Bool`'s and a
+fragment of a pointer into a block that does not exist; a wider read reads the partly
+indeterminate `.mixed`.
 `RedUB.picked` makes a redex undefined when some pick of the byte it reads
 leaves it no step, and only through the byte the redex reads.
 -/
@@ -172,14 +173,15 @@ def fMem : Mem := mem1 fBlk
 theorem fNotLive : ¬ Mem.LivePtr fMem (fMem.norm (.blk 5 0)) := by
   simp [Mem.LivePtr, Mem.norm, Mem.isAlive, fMem, mem1]
 
-/-- **A fragment of a pointer to no live object is no never-written
+/-- **A fragment of a pointer into a missing block is no never-written
 byte**: its character read is `Load`'s (`.undef`), not a pick. The
-fixture's block 5 does not exist; a pointer whose object has died is
-the C2 PR's case. -/
+fixture's block 5 does not exist (a fragment of `.addr 0`, by contrast,
+reads as a zero byte); a fragment of a pointer into a dead block is
+`SemTestsLostFrag`'s (`Mem.intByte`, the indeterminate-read fix's C2). -/
 theorem frag_read (s : Bool) : fMem.LoadV (.int 1 s) 1 (.blk 0 0) 0 0 fMem .undef :=
   .char (.undef (.mk (.blk rfl rfl rfl (by cases s <;> decide) (fun _ _ => Nat.mod_one _)) rfl
-    (.indet (by simp) (by simp) (.fragDead fNotLive .nil)
-      (by simp [Mem.intBytes, Mem.intByte, Mem.getBytes, Mem.ptrAddr, Mem.norm, fBlk, blk0, fMem, mem1, Chunk.size])))
+    (.indet (by simp) (by simp) (.fragDead fNotLive (.none rfl) .nil)
+      (by simp [Mem.intBytes, Mem.intByte, Mem.getBytes, Mem.fragAddr, Mem.norm, fBlk, blk0, fMem, mem1, Chunk.size])))
     rfl (by simp [fBlk, blk0]))
 
 theorem frag_read_only {s : Bool} {m' : Mem} {v : Val}
@@ -197,9 +199,15 @@ theorem frag_read_only {s : Bool} {m' : Mem} {v : Val}
         rw [hg] at he hi
         cases he with
         | fragLive hl => exact absurd hl fNotLive
-        | fragDead _ he =>
-          cases he
-          simp [Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.norm, Mem.commit, fMem, mem1] at hi
+        | fragDead _ hd he =>
+          change Mem.RevealDead fMem (.blk 5 0) _ at hd
+          cases hd with
+          | known hb => simp [fMem, mem1] at hb
+          | fresh hb => simp [fMem, mem1] at hb
+          | other hne => exact absurd rfl (hne _ _)
+          | none =>
+            cases he
+            simp [Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, fMem, mem1] at hi
         | other hne => exact absurd rfl (hne _ _)
       | indet => simp [Chunk.isByte, Chunk.size]
   cases h with
@@ -405,6 +413,18 @@ theorem revealMore_one {blk : Block} {m₁ : Mem} (h : Mem.RevealMore (mem1 blk)
           simp only [mem1, Mem.update, Mem.mk.injEq, and_true]; funext b'; split <;> simp_all)
         exact ⟨o, rfl⟩
       · simp [mem1, h0] at hb
+  | dead hr _ ih =>
+    subst hm
+    cases hr with
+    | @fresh b _ _ a hb _ _ _ =>
+      by_cases h0 : b = 0
+      · subst h0
+        simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+        obtain ⟨o, rfl⟩ := ih (blk := { blk with addr := some a }) (by
+          simp only [mem1, Mem.update, Mem.mk.injEq, and_true]; funext b'; split <;> simp_all)
+        exact ⟨o, rfl⟩
+      · simp [mem1, h0] at hb
+    | _ => exact ih rfl
 
 def boolTy : QualType := .mk (.int .bool) {} none
 /-- A `_Bool` read of the never-written byte. -/

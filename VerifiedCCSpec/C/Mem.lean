@@ -129,8 +129,8 @@ structure Block where
   any read does (`LoadChar.regLike`), whichever member's lvalue names the
   byte (C-SEMANTICS.md `c17-146`), where a byte stored as `.undef` in a
   block with `regLike = false` yields an unspecified byte
-  (`LoadChar.pick`); a byte holding anything else (a dead pointer's
-  fragment) is read as `Load` reads it. The default, `false`, is the more
+  (`LoadChar.pick`); a byte holding anything else (a pointer's
+  fragment, `intByte`) is read as `Load` reads it. The default, `false`, is the more
   defined side (docs/design/CHOICE-ORACLE.md, section 9, the
   indeterminate-read fix). -/
   regLike : Bool := false
@@ -331,12 +331,17 @@ structure Mem where
   areas of the variadic activations (`Mem.vaInstall`): the slot at offset
   `off` of block `b` holds an argument that the call from unit `u` passed
   with the promoted type `t`, and it is the next argument when the
-  `va_list`'s `gp_offset` is `gp` and its `overflow_arg_area` at offset `o`
-  of block `bo` (the call's overflow area), recorded as `(u, t, gp, bo, o)`. The semantics keeps this record so that
-  `va_arg` can check that it reads the next argument, in the call's order,
-  and its type against the argument's (C11 7.16.1.1p2). The bytes of the
+  `va_list`'s `gp_offset` is `gp`, its `fp_offset` `fp` and its
+  `overflow_arg_area` at offset `o` of block `bo` (the call's overflow
+  area), recorded as `(u, t, gp, fp, bo, o)`. The semantics keeps this record so that
+  `va_arg` can check that it reads the next argument of its class, in the call's order,
+  and its type against the argument's (C11 7.16.1.1p2). Every `va_arg`
+  rule reading a slot with a record, from the registers or the overflow
+  area, compares its own bank's
+  register offset and the overflow cursor, which the two classes share,
+  and ignores the other bank's register offset. The bytes of the
   argument are in the block itself. -/
-  vaSlots : BlockId → Nat → Option (Nat × LeanCFrontend.Ast.CType × Nat × BlockId × Nat)
+  vaSlots : BlockId → Nat → Option (Nat × LeanCFrontend.Ast.CType × Nat × Nat × BlockId × Nat)
   /-- The `va_list` structures that a `va_start` or `va_copy` initialised
   and no `va_end` has ended since: the one at offset `off` of block `b`.
   C makes that state abstract: after `ap` is passed to a function that
@@ -535,15 +540,36 @@ inductive Reveal (m : Mem) (b : BlockId) : Mem → Nat → Prop
   | fresh {blk a} : m.blocks b = some blk → blk.alive → blk.addr = none →
       ValidAddr m b blk a → Reveal m b (m.update b { blk with addr := some a }) a
 
-/-- `m'` is `m` with the addresses of some more live blocks revealed, each
-at an address valid for it (`Reveal.fresh`): a refinement of the
-placement, fixing part of a placement consistent with `m` in advance.
-The implementation chooses the placement (TS 6010, PNVI-ae-udi), so what
-a step would do in `m'` is what it may do in `m` in the executions with
-that placement (`RedUB.placed`). -/
+/-- The addresses `RevealDead.fresh` may give the dead block `b`. -/
+def DeadAddr (m : Mem) (b : BlockId) (blk : Block) (a : Nat) : Prop :=
+  a % blk.align = 0 ∧ 0 < a ∧ a + blk.size ≤ addrBound ∧ ∃ pl, Placement m pl ∧ pl b = a
+
+/-- Reveal the address of the dead block a fragment's normalised pointer
+designates, for a read of the fragment's byte as an integer byte
+(`ExposeFrags.fragDead`, `RevealFrags.fragDead`; part C2 of the
+indeterminate-read fix, docs/design/CHOICE-ORACLE.md, section 9), by
+the constructors (`fresh` takes a `DeadAddr`). For a fragment, the
+address determines only the byte's value (`intByte`); recording it
+neither exposes the block nor makes a use of the dead block valid (C17
+6.2.4p2). -/
+inductive RevealDead (m : Mem) : Ptr → Mem → Prop
+  | known {b off blk a} : m.blocks b = some blk → blk.alive = false → blk.addr = some a →
+      RevealDead m (.blk b off) m
+  | fresh {b off blk a} : m.blocks b = some blk → blk.alive = false → blk.addr = none →
+      DeadAddr m b blk a → RevealDead m (.blk b off) (m.update b { blk with addr := some a })
+  | none {b off} : m.blocks b = none → RevealDead m (.blk b off) m
+  | other {p} : (∀ b off, p ≠ .blk b off) → RevealDead m p m
+
+/-- `m'` is `m` with the addresses of some more blocks revealed
+(`Reveal`, `RevealDead`): an address refinement, fixing part of a
+placement in advance, as the implementation chooses the placement (TS
+6010, PNVI-ae-udi). `RedUB.placed` is a typical use; a
+step from `m'` need not be one from `m`. -/
 inductive RevealMore : Mem → Mem → Prop
   | refl {m} : RevealMore m m
   | step {m m₁ m₂ b a} : Reveal m b m₁ a → RevealMore m₁ m₂ → RevealMore m m₂
+  | dead {m m₁ m₂ p} : RevealDead m p m₁ → RevealMore m₁ m₂ → RevealMore m m₂
+
 
 /-- Reveal and expose a live block. -/
 inductive Expose (m : Mem) (b : BlockId) : Mem → Nat → Prop
@@ -790,13 +816,16 @@ def setBytes (blk : Block) (off : Nat) (bs : List AByte) : Block :=
   { blk with contents := fun j =>
       if off ≤ j ∧ j < off + bs.length then bs.getD (j - off) .undef else blk.contents j }
 
-/-- Expose the block of every live pointer fragment in `bs` (reading a
-pointer's representation as integers exposes it, TS 6010). -/
+/-- Prepare each pointer fragment in `bs` for a read as integer bytes,
+by `LivePtr` of its normalised pointer: `fragLive` takes a `PtrToInt`
+step (reading a pointer's representation as integers exposes it, TS
+6010), `fragDead` a `RevealDead` step (no exposure). -/
 inductive ExposeFrags : Mem → List AByte → Mem → Prop
   | nil {m} : ExposeFrags m [] m
   | fragLive {m m₁ m₂ p i bs v} : LivePtr m (m.norm p) → PtrToInt m (m.norm p) m₁ v → ExposeFrags m₁ bs m₂ →
       ExposeFrags m (.frag p i :: bs) m₂
-  | fragDead {m m' p i bs} : ¬ LivePtr m (m.norm p) → ExposeFrags m bs m' → ExposeFrags m (.frag p i :: bs) m'
+  | fragDead {m m₁ m₂ p i bs} : ¬ LivePtr m (m.norm p) → RevealDead m (m.norm p) m₁ → ExposeFrags m₁ bs m₂ →
+      ExposeFrags m (.frag p i :: bs) m₂
   | other {m m' b bs} : (∀ p i, b ≠ .frag p i) → ExposeFrags m bs m' → ExposeFrags m (b :: bs) m'
 
 /-- `PtrToInt`'s offset check (issue #309). -/
@@ -826,21 +855,46 @@ inductive RevealPtr (m : Mem) : Ptr → Mem → Prop
   | addr {a} : RevealPtr m (.addr a) m
   | amb {b₁ b₂ i m' a} : Reveal m b₂ m' a → RevealPtr m (.amb b₁ b₂ i) m'
 
-/-- Reveal, without exposing, the block of every live pointer fragment
-in `bs` (a pointer-typed load of bytes that are not one pointer's
-fragments in order; the spike's twentieth review). -/
+/-- Split by `LivePtr` as `ExposeFrags` is, without exposure: `fragLive`
+takes a `RevealPtr` step (which, unlike `PtrToInt`, has no offset
+check) and `fragDead` a `RevealDead` step (a pointer-typed load of bytes that are not one pointer's fragments in
+order; the spike's twentieth review). -/
 inductive RevealFrags : Mem → List AByte → Mem → Prop
   | nil {m} : RevealFrags m [] m
   | fragLive {m m₁ m₂ p i bs} : LivePtr m (m.norm p) → RevealPtr m (m.norm p) m₁ → RevealFrags m₁ bs m₂ →
       RevealFrags m (.frag p i :: bs) m₂
-  | fragDead {m m' p i bs} : ¬ LivePtr m (m.norm p) → RevealFrags m bs m' → RevealFrags m (.frag p i :: bs) m'
+  | fragDead {m m₁ m₂ p i bs} : ¬ LivePtr m (m.norm p) → RevealDead m (m.norm p) m₁ → RevealFrags m₁ bs m₂ →
+      RevealFrags m (.frag p i :: bs) m₂
   | other {m m' b bs} : (∀ p i, b ≠ .frag p i) → RevealFrags m bs m' → RevealFrags m (b :: bs) m'
 
+/-- The address a pointer fragment's byte is taken from (`intByte`):
+`ptrAddr` without its liveness check on a `.blk`. `Mem.free` keeps
+`Block.addr`, and `RevealDead` records one for a block that died with
+none, so a byte resolved while the block lived keeps its value after
+the block dies. -/
+def fragAddr (m : Mem) : Ptr → Option Nat
+  | .blk b off => match m.blocks b with
+    | some blk => blk.addr.map (· + off)
+    | none => none
+  | p => m.ptrAddr p
+
 /-- The integer value of an abstract byte, once its fragments are
-revealed. The fragment of a pointer to a dead object is indeterminate. -/
+revealed (`fragAddr` for a fragment). For a byte copied while the pointee lived into storage that does not
+then represent a pointer to the pointee (a detached copy), that is
+C17's (6.2.6.1p4, 7.24.1p3: a copy of a representation's byte keeps its
+value; 6.2.4p2 makes the pointer's value indeterminate, not a byte copied
+from it); for a detached copy made after the death (one byte of the
+pointer copied into an `unsigned char`, also when that member is later
+passed through `ToAbi.agg`), it is a byte of an indeterminate
+representation, kept stable, as for the pointer object's own bytes
+below (`c17-145`); for a byte of a pointer object whose represented pointer is
+to the dead pointee (its own, or a copy into another pointer object, made
+before or after the death), it is one of the bytes C17 allows, kept stable, more defined than this
+repository's reading of DR 451 (docs/C-SEMANTICS.md, `c17-145`). Part C2 of the indeterminate-read fix
+(docs/design/CHOICE-ORACLE.md, section 9). -/
 def intByte (m : Mem) : AByte → Option (BitVec 8)
   | .int v => some v
-  | .frag p i => (m.ptrAddr (m.norm p)).map fun a => (bytesOfInt 8 a).getD i 0
+  | .frag p i => (m.fragAddr (m.norm p)).map fun a => (bytesOfInt 8 a).getD i 0
   | .undef => none
 
 def intAByte (m : Mem) (x : AByte) : AByte :=
@@ -966,8 +1020,8 @@ and 9; docs/SOURCES.md). A `register`-like
 object's byte stored as `.undef` reads as an indeterminate value (`regLike`), which may be
 copied or discarded where no read or write needs a determinate value (a
 volatile access does, for its event), while a use that needs one goes
-`wrong` (6.3.2.1p2, `c17-2`). A dead pointer's fragment is read
-as `Load` reads it (`undef`; the choice-oracle plan's C2). -/
+`wrong` (6.3.2.1p2, `c17-2`). A pointer's fragment is read
+as `Load` reads it (`intByte`; the indeterminate-read fix's C2). -/
 inductive LoadChar (m : Mem) (s : Bool) (al : Nat) (p : Ptr) : BlockId → Nat → Mem → Val → Prop
   | load {b off m' v} : Load m (.int 1 s) al p b off m' v → v ≠ .undef → LoadChar m s al p b off m' v
   | regLike {b off blk m'} : Load m (.int 1 s) al p b off m' .undef → m.blocks b = some blk → blk.regLike →

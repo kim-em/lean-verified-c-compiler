@@ -1623,8 +1623,8 @@ def bsU : List AByte := [.int 7, .undef] ++ List.replicate 14 (.int 7)
 
 def bsF : List AByte := [.int 7, .frag (.blk 0 0) 0] ++ List.replicate 14 (.int 7)
 
-/-- Nor is a pointer fragment in padding (it would be indeterminate once
-its object dies). -/
+/-- Nor is a pointer fragment in padding: a kept padding byte must be an
+integer byte (`PadStore`), and a fragment is not one. -/
 theorem pad_store_no_frag : ¬ PadStore T cs2 (.composite 0) bsF bsF := by
   rintro ⟨_, _, h⟩
   rcases h 1 _ _ rfl rfl with ⟨-, h⟩ | ⟨-, v, h⟩
@@ -2142,7 +2142,7 @@ theorem call_va_named_agg_out :
     ⟨_, _, _, .consAgg (c := 0) (n := 16) rfl pt_novol rfl (by decide) ⟨_, VerifiedCC.C.SemTestsR1.small_consistent _ h₁⟩
         (padStore_refl (laidOut_flat rfl rfl) ones_def)
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil⟩,
-    .inr (.inr (.inr (.inl fun gp o h => nomatch h)))⟩
+    .inr (.inl fun gp fo o h => nomatch h)⟩
   intro v hv
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
   rcases hv with rfl | rfl <;> exact ⟨by simp [Passable, Val.Indet], nofun⟩
@@ -2367,7 +2367,7 @@ theorem call_missing_variadic_ub (E : EnvSpec) (log : List Event) (c : ExprCont)
         obtain ⟨rfl, rfl⟩ := hvals hv
         obtain ⟨rfl, rfl⟩ := lv_callee hn hb hk hd
         have hs : ∀ m, snapLens a m (.composite 0) = .composite 0 := fun _ => rfl
-        simp [vaArgsOf, vaLayout, vaWords, missingE, SemTestsVarargs.bodyV, Ast.Expr.ty, ptTy, QualType.ty, hs] at hl
+        simp [vaArgsOf, vaLayout, vaClass, vaWords, missingE, SemTestsVarargs.bodyV, Ast.Expr.ty, ptTy, QualType.ty, hs] at hl
       | kid hi hp' =>
         rename_i i _ _
         rcases i with _ | _ | _ | i <;> simp at hi <;> subst hi <;> cases hp'

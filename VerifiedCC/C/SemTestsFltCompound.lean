@@ -46,6 +46,9 @@ the frontend's nodes for the same expressions.
   `fcompound_bool_back_total` (not when every result converts back),
   `fcompound_placement_ub` (`RedUB.placed`: a sum out of range for some
   placements; `memOf` objects hold given bytes).
+* stores to qualified floating objects (#870): `const_double_store` (a
+  declared-`const` `double` is read-only; a `double` is writable through
+  any view).
 -/
 
 namespace VerifiedCC.C.SemTestsFltCompound
@@ -867,5 +870,33 @@ theorem fcompound_bool_back_total
     have h0 : namedObj ctxA (lvx bQT) = none := by rfl
     simp only [VolTouch, Option.bind_some, h0] at ht
     simp [VolHit, blk0] at ht
+
+/-! ### Stores to qualified floating objects (#870) -/
+
+/-- `const double`. -/
+def cdQT : QualType := .mk (.float .double) { const := true } none
+
+/-- **A declared-`const` floating object is read-only** (#870; Codex
+#1016 round 3; C17 6.7.3p6): an object of type `const double` has
+every bit `const` by its declared type (`Block.ConstAt`), whatever its
+block's kind, so a `double` store to it is undefined, through any
+lvalue (a `(double *)` cast removing `const` included: `Mem.Store` sees
+the block, not the lvalue's type). The same store to a `double` object
+steps, however the pointer that reaches it was qualified on the way
+(`const double *cw = w; ((double *)cw)[3] = -0.5`). -/
+theorem const_double_store :
+    (∀ v b off m', ¬ (mem1 (blk0 (fixTy cdQT) 8 8 (.object true) .unit none false)).Store (.flt .f64) 8 (.blk 0 0)
+        (.f64 v) b off m') ∧
+      (∀ v, ∃ m', (mem1 (blk0 (fixTy dQT) 8 8 (.object true) .unit none false)).Store (.flt .f64) 8 (.blk 0 0)
+        (.f64 v) 0 0 m') := by
+  refine ⟨fun v b off m' h => ?_, fun v => store_d v⟩
+  cases h with
+  | mk hr hb hw _ =>
+    cases hr with
+    | blk hb' =>
+      simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      exact Block.not_writableBytes_of_constAt (j := 0) (k := 0) (Nat.zero_le _) (by decide) (by decide)
+        (Block.constAt_scalar rfl (by intro c h; cases h) (by intro e l h; cases h) (s := 8) rfl rfl (by decide)
+          (by decide) (by decide)) hw
 
 end VerifiedCC.C.SemTestsFltCompound
