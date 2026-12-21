@@ -6672,7 +6672,13 @@ the intake and the semantics. Strict C17 rejects it at file scope
   expression's type and value (`sizeof` 8, also under `__alignof__`,
   `typeof` and `_Generic`, and as a value), where `a467f1b8` typed it
   `void`, a difference the driver refused on
-  the source path until #1135 (`driver.stmt-expr-decl`, #980). The frontend
+  the source path until #1135 (`driver.stmt-expr-decl`, #980). A
+  statement attribute `__attribute__((assume(...)));` follows GCC 14,
+  the reference for GNU extension values here (as GCC 13 and later do):
+  it is an attribute statement, not skipped, so a trailing one makes the
+  statement expression `void` (`sizeof (({ 1L; typedef int T;
+  __attribute__((assume(1))); }))` is 1), where GCC 11, which ignores
+  the attribute, gives 8 (#1135). The frontend
   also takes a trailing GNU attribute statement for a null statement
   (`sizeof (({ 1L; __attribute__((fallthrough)); }))` is 8; GCC, which
   does not skip it, gives `void`, 1): refused by the driver on the

@@ -1901,6 +1901,10 @@ theorem gnu_fold_stmt_expr_decl : True := by
   run_tac expectEq (gnuFoldAll gfPreNames ["sizeof (({ 1L; value; }))", "sizeof (({ 1L; fd; }))",
     "sizeof (({ 1L; tg; }))"] none) true
   run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; typedef int T; }))") (some none)
+  -- A declaration-only operand before an attribute witness: the scan
+  -- still reaches the second, under `driver.stmt-expr-attr`.
+  run_tac expectEq (gnuFoldAt "" ("sizeof (({ 1L; typedef int T; })) + " ++
+    "sizeof (({ 1L; __attribute__((fallthrough)); }))")) (some (some ("stmt-expr-attr", 2, 69)))
   trivial
 
 /-- Issue #997, `driver.stmt-expr-attr`: a statement expression that ends
