@@ -6702,12 +6702,14 @@ for tn in theorem-ast theorem-proofs; do
     targs=()
     if [ "$ast_rc" -ne 0 ]; then
       fail "theorems: theorem-proofs.py not run, since theorem-ast.py --check did not pass"; continue; fi
-    proofs_ran=1
     # A row whose module check was a SKIP on this host (its listed headers
     # absent) has its statements reported as a SKIP too, not checked
-    # against a module this host could not confirm.
-    while IFS= read -r sk; do targs+=(--skip "$sk"); done \
-      < <(sed -nE 's/^SKIP ([^:]+): .*/\1/p' "$out/theorem-ast.log")
+    # against a module this host could not confirm; the list read with
+    # its status checked (a partial list would check a SKIP row's proofs).
+    if ! sks=$(sed -nE 's/^SKIP ([^:]+): .*/\1/p' "$out/theorem-ast.log"); then
+      fail "theorems: theorem-proofs.py not run, since theorem-ast.py's SKIP rows could not be read"; continue; fi
+    while IFS= read -r sk; do [ -z "$sk" ] || targs+=(--skip "$sk"); done <<< "$sks"
+    proofs_ran=1
   fi
   TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/$tn.py" "${targs[@]}" > "$out/$tn.log" 2>&1; trc=$?
   grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log"
@@ -6823,6 +6825,17 @@ write("otherworld", ow, [x for r in ow for x in
 lc = [dict(r, world="TrackerTheorems/Text.lean", libc=["putchar", "memset"]) for r in proved][:1]
 write("libc", lc, [x for r in lc for x in fails(r, lambda i: "the row's libc lists memset, with no contract in this"
                                                  " revision (WorldFits: putchar only)")])
+# The first proved row with one proof broken, the other kept: the C
+# statement's proof the machine one (a FAIL), the machine statement's its
+# own (a PASS); then the reverse. One failing proof does not fail its
+# sibling.
+def passes(r, i):
+    ns = r["namespace"]
+    return f"PASS {r['program']}: {ns}.{r['proofs'][i]} proves {ns}.{r['statements'][i]}, with the standard axioms only\n"
+for name, k in (("mixedc", 0), ("mixedm", 1)):
+    mx = [dict(r, proofs=[r["proofs"][1 - k]] * 2) for r in proved[:1]]
+    write(name, mx, [x for r in mx for x in
+                     [fails(r, lambda i: "the proof's declared type is not the statement")[k], passes(r, 1 - k)]])
 # The verdicts each checker owes: one per row (theorem-ast.py), one per
 # statement (theorem-proofs.py).
 with open(sys.argv[4], "w", encoding="utf-8") as f:
@@ -6861,6 +6874,12 @@ done
 # literal only, a math module importing the interpreter's semantics,
 # and a C statement declared in a module other than the row's file.
 scr=Scratch$$
+# Removed however the area ends: a hangup, an interrupt or a termination
+# during a probe included (the trap removes them, then dies of the signal).
+scr_clean() { rm -rf "$root/TrackerTheorems/$scr" "$root/.lake/build/lib/lean/TrackerTheorems/$scr" \
+  "$root/.lake/build/ir/TrackerTheorems/$scr"; }
+scr_sig() { scr_clean; trap - HUP INT TERM EXIT; kill -"$1" $$; }
+trap 'scr_sig HUP' HUP; trap 'scr_sig INT' INT; trap 'scr_sig TERM' TERM; trap 'scr_clean' EXIT
 if ! python3 -I -B - "$root" "$scr" "$out" > "$out/theorems-scratch.log" 2>&1 <<'PY'
 import json, os, sys
 root, scr, out_dir = sys.argv[1:4]
@@ -6868,13 +6887,14 @@ base = os.path.join(root, "TrackerTheorems", scr)
 fib = "TrackerTheorems.Fib.program"
 
 
-def spec(ns, w, c_fact="39088169", m_fact="39088169", imports=(), c=True):
+def spec(ns, w, c_fact="39088169", m_fact="39088169", imports=(), c=True, m=True):
     say = lambda lit: f"(Common.Says {w} (Common.Piece '\\n' 38 \"{lit}\"))"
     lines = [f"import {m}" for m in ("TrackerTheorems.Fib.Program", "TrackerTheorems.Statements", *imports)]
     lines += [f"namespace {ns}", "open TrackerTheorems"]
     if c:
         lines.append(f"def CSpec : Prop := Common.CSpecOf [{fib}] {w} {say(c_fact)}")
-    lines.append(f"def MachineSpec : Prop := Common.MachineSpecOf [{fib}] {w} {say(m_fact)}")
+    if m:
+        lines.append(f"def MachineSpec : Prop := Common.MachineSpecOf [{fib}] {w} {say(m_fact)}")
     return "\n".join(lines + [f"end {ns}", ""])
 
 
@@ -6915,11 +6935,14 @@ case("Interp", lambda ns: f"the math module {ns}.Math imports the semantics",
                               f"end {ns}\n"},
      math="Math.lean", fact="fact")
 case("Owner", lambda ns: f"{ns}.CSpec: the statement is declared in {ns}.Defs, not {ns}.Spec",
-     lambda ns: {"Defs.lean": spec(ns, "{}").replace("def MachineSpec", "-- def MachineSpec"),
+     lambda ns: {"Defs.lean": spec(ns, "{}", m=False),
                  "Spec.lean": spec(ns, "{}", imports=(f"{ns}.Defs",), c=False)})
+case("OwnerM", lambda ns: f"{ns}.MachineSpec: the statement is declared in {ns}.Defs, not {ns}.Spec",
+     lambda ns: {"Defs.lean": spec(ns, "{}", c=False),
+                 "Spec.lean": spec(ns, "{}", imports=(f"{ns}.Defs",), m=False)})
 PY
 then fail "theorems: the scratch statements are written ($(tail -3 "$out/theorems-scratch.log"))"; fi
-for nn in Stdin Libc Fact Interp Owner; do
+for nn in Stdin Libc Fact Interp Owner OwnerM; do
   LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" \
     --toml "$out/theorems-scratch-$nn.toml" > "$out/theorem-proofs-scratch-$nn.log" 2>&1; src=$?
   sok=1
@@ -6930,7 +6953,22 @@ for nn in Stdin Libc Fact Interp Owner; do
     pass "theorems: a scratch row's statements are refused ($nn)"
   else fail "theorems: a scratch row's statements are refused ($nn; exit $src: $(tail -2 "$out/theorem-proofs-scratch-$nn.log"))"; fi
 done
-rm -rf "$root/TrackerTheorems/$scr" "$root/.lake/build/lib/lean/TrackerTheorems/$scr" "$root/.lake/build/ir/TrackerTheorems/$scr"
+trap - HUP INT TERM EXIT
+scr_clean
+# A row with one proof broken owes that FAIL and the other's PASS (exit
+# status 1).
+for nn in mixedc mixedm; do
+  if [ ! -s "$out/theorems-$nn.expect" ]; then
+    echo "SKIP theorems: one broken proof does not fail its sibling ($nn; no proved row)"; continue; fi
+  TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-$nn.toml" \
+    > "$out/theorem-proofs-$nn.log" 2>&1; src=$?
+  sok=1
+  while IFS= read -r want; do grep -Fxq -- "$want" "$out/theorem-proofs-$nn.log" || sok=0; done \
+    < "$out/theorems-$nn.expect"
+  if [ "$src" = 1 ] && [ "$sok" = 1 ] && [ "$(grep -cE '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-$nn.log")" = 2 ]; then
+    pass "theorems: one broken proof does not fail its sibling ($nn)"
+  else fail "theorems: one broken proof does not fail its sibling ($nn; exit $src: $(tail -2 "$out/theorem-proofs-$nn.log"))"; fi
+done
 # A row without its summary: the table is refused (exit status 2), before
 # any statement is checked.
 if ! python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorems-nosummary.toml" <<'PY'

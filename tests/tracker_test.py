@@ -2449,6 +2449,26 @@ try:
           and gen.theorem_of(thf_, dict(okp_, unit_sha256=["b" * 64])) is None
           and gen.theorem_of(thf_, dict(okp_, defs=["-DN=2"])) is None
           and gen.theorem_of(thf_, {k: v for k, v in okp_.items() if k != "defs"}) is None)
+    # Every registered row attaches to its program's result as collect.py
+    # records it (its real recipe, sources and digests, and the committed
+    # module's metadata), not only the representative rows below.
+    att_thms_ = gen.load_theorems()
+    att_progs_ = theoremrows.programs(os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
+    att_miss_ = []
+    for n_ in att_thms_:
+        ap_ = collect.Program(att_progs_[n_], br, "/c/bench")
+        ae_ = dict(name=n_, kind=ap_.spec["kind"], record=ap_.record, bench=list(ap_.spec.get("bench", [])),
+                   units=[collect.display_path(x_, ap_.roots) for x_ in ap_.srcs],
+                   defs=[collect.redact_arg(d_, ap_.roots) for d_ in ap_.defs],
+                   unit_sha256=[collect.file_sha256(x_) for x_ in ap_.srcs], build=ap_.describe())
+        if gen.theorem_of(att_thms_, ae_) is None:
+            att_miss_.append(n_)
+    check(f"theorem_of: each of the {len(att_thms_)} registered rows attaches to its program's result as collected",
+          len(att_thms_) == len(theoremrows.load(os.path.join(ROOT, "scripts", "tracker", "theorems.toml"),
+                                                 os.path.join(ROOT, "scripts", "tracker", "programs.toml")))
+          and len(att_thms_) > 0 and not att_miss_)
+    if att_miss_:
+        print(f"  not attached: {att_miss_}")
     thr_ = {"rgb": dict(bench=None, src="c/rgb.c", src_sha="a" * 64, defs=[])}
     # As collect.py records a build of this repository's c/rgb.c (source()).
     bld_ = dict(sources=[dict(repo="c/rgb.c", unit="c/rgb.c")], incs=[], defs=[], flags_str=False, libs=[], gen=[],
