@@ -423,19 +423,23 @@ theorem funBlocks_step
   | exprStep _ _ hr => cases hm'; exact funBlocks_red hr (hp _ rfl)
   | vol _ hpl hv =>
     -- No volatile access in the slice (`GR.not_volStep`).
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
+    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
+    · have := (Progress.SEPre.ok hse).plug hpl; cases hv <;> cases this
   | volRMW _ hpl hv =>
     -- Nor a volatile read-modify-write (`GR.not_volRMW`).
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
+    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
+    · have := (Progress.SEPre.ok hse).plug hpl.plug; cases hv <;> cases this
   | atomic _ hpl _ ha =>
     -- No atomic operation in the slice (`GR.not_atomicStep`).
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+    · have := (Progress.SEPre.ok hse).plugRet hpl; cases ha <;> cases this
   | atomicVol _ hpl hv =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+    · have := (Progress.SEPre.ok hse).plugRet hpl; cases hv <;> cases this
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
@@ -469,8 +473,9 @@ theorem funBlocks_step
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim
   | alloca _ hb _ hpl =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
+    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
+    · exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
+    · have := (Progress.SEPre.ok hse).plugRet hpl; cases this
   | gotoS _ _ _ hen =>
     cases hm'
     exact (Proof.CStep.Enter.allocs (P := fun a m => FunBlocks (srcL ps) m)

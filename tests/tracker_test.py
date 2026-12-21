@@ -280,6 +280,9 @@ check("compile_cmd: every compiler gets -std=gnu17",
 
 # --- generate.py: classification ----------------------------------------------
 ubs, rules = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
+check("classify: slice.stmt-expr and a refused statement expression are gnu-ext",
+      gen.classify("slice.stmt-expr", "a statement expression at statement position is in the slice only if ...", rules) == "gnu-ext"
+      and gen.classify("slice.expr", "a statement expression is outside the slice, except one at statement position with no objects and no value", rules) == "gnu-ext")
 check("classify: slice.placement-attribute is attributes",
       gen.classify("slice.placement-attribute", "the attribute 'retain' is outside the slice: GCC can flag ...", rules) == "attributes"
       and gen.classify("slice.placement-attribute", "the preprocessor query __has_attribute(noinit) is outside the slice: ...", rules) == "attributes")

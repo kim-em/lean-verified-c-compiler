@@ -1193,7 +1193,18 @@ def initPreL (X : SCtx) (s : SlotId) (ty : QualType) : LM (List Lc.Stmt) :=
 mutual
 /-- Lower a statement (with `floats`, the floats slice: `rvalue`). -/
 def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
-  | .expr e, fl => exprStmt X e fl
+  -- A statement expression at statement position (`Stmt.voidStmtExpr?`):
+  -- its statements, in sequence (`C.Step.stmtExprS`, its statements,
+  -- `C.Step.stmtExprVoid`; it has no objects, so no `scope`), when they
+  -- are of the forms the intake admits (`seStmtsOk`: no label, so no
+  -- jump finds one inside the lowered statements that the semantics'
+  -- `C.seek` does not).
+  | .expr e, fl =>
+    match h : Frontend.Stmt.voidStmtExpr? (.expr e) with
+    | some body =>
+      if Frontend.seStmtsOk body then stmts X body fl
+      else fail "a statement expression whose statements are outside the slice"
+    | none => exprStmt X e fl
   | .init x steps, fl => do
     let some s := X.E.slotOf x | fail s!"the initialised object '{x}' is not an object of the function"
     let some lv := X.vars.find? (·.name == x) | fail s!"the initialised object '{x}' has no declaration"
@@ -1250,15 +1261,19 @@ def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
     | none => fail s!"'goto {l}' has no label in the function"
   | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _ | .vmDecl _, _ | .vmStatic .., _
   | .asm .., _ | .pragma _, _ | .computedGoto _, _ => fail "a statement outside the lowering's scope"
+  termination_by s => sizeOf s
+  decreasing_by all_goals first | exact Frontend.Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
 
 def stmts (X : SCtx) : Array Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
   | ⟨ss⟩, fl => do pure (seqList (← stmtList X ss fl))
+  termination_by ss => sizeOf ss
 
 def stmtList (X : SCtx) : List Ast.Stmt → (floats : Bool := false) → LM (List Lc.Stmt)
   | [], _ => pure []
   | s :: ss, fl => do
     let s' ← stmt X s fl
     pure (s' :: (← stmtList (X.shift (nlabels s)) ss fl))
+  termination_by ss => sizeOf ss
 end
 
 /-! ### Functions and units -/

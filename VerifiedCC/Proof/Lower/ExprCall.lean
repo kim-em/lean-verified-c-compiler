@@ -95,11 +95,9 @@ theorem discard_handoff {i dst f sig args K a' stk' m' e k a stk m P X n r n'} (
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e .discard k a stk m, log)
         (.stmt (.instr (.call dst f sig args)) K a' stk' m') := by
   have hcu : CU (srcL ps) a (a'.ctx us) a'.temps e m r := by
-    obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
-    obtain ⟨⟨_, _, ht, _⟩, _⟩ := hinv.typed
     have hAt := hA.atomR hS.lower
     rw [← hX] at hAt
-    exact MRAt.catchUp hAt hm rfl hg ht
+    exact hinv.cu hAt hm
   rcases CU.run (E := E) (K := fun x => x) IsCtx.id (c := .discard) (kk := k) (stk := stk) (log := log) hcu with
     ⟨v, fp, -, hs⟩ | hb
   · refine .inr ⟨(.stmt .null k a stk m, log), hs.trans (cstep_plusD .discardV).star, ?_, ⟨_, _, _, _, _, rfl⟩, ?_⟩

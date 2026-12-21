@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Proof.Progress.StmtExpr
 import VerifiedCC.Proof.Progress.Goto
 import VerifiedCC.Proof.CStep.RetMem
 
@@ -23,7 +24,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC
 variable {L : Linked} {E : EnvSpec} {fl : Bool}
 
 theorem goodS_null {P : Program} {a : Act} {B : List String} : GoodSAt fl P a B .null :=
-  ⟨rfl, rfl, by simp [Typed.blockVars], by simp [Typed.blockVars], by simp [stmtRefs], by simp [Typed.gotoNames]⟩
+  ⟨by simp [Typed.stmt], by simp [scS], by simp [Typed.blockVars], by simp [Typed.blockVars], by simp [stmtRefs], by simp [Typed.gotoNames]⟩
 
 /-- A statement other than the end `.null` of a `.stop` continuation runs
 in a `GoodK` one. -/
@@ -33,8 +34,9 @@ theorem goodK_of {P : Program} {a : Act} {B : List String} {s : Stmt} {k : Cont}
 
 macro "nostop" : tactic => `(tactic| (rintro ⟨h1, h2⟩; first | (cases h1; done) | (cases h2; done)))
 
-/-- A good continuation has no statement expression, so a `goto` finds
-no label inside one (`Cont.seekIn`). -/
+/-- The statement expressions of a good continuation are at statement
+position, with no label (`seStmtListOk`), so a `goto` finds no label
+inside one (`Cont.seekIn`). -/
 theorem goodK_seekIn {P : Program} {a : Act} {l : String} :
     ∀ {B : List String} {k : Cont}, GoodKAt fl P a B k → k.seekIn l = none
   | _, .stop, _ => rfl
@@ -49,7 +51,9 @@ theorem goodK_seekIn {P : Program} {a : Act} {l : String} :
     obtain ⟨xs, B', -, -, h | h⟩ := h
     · rw [h.1]; rfl
     · exact goodK_seekIn (k := k) h
-  | _, .stmtExpr .., h => h.elim
+  | _, .stmtExpr _ _ body _ _ k, h => by
+    simp only [Cont.seekIn, seStmtListOk_seek h.2.2.2.2.1]
+    exact goodK_seekIn (k := k) h.2.2.2.2.2
 
 /-- A new full expression: `Typed`-typed, scoped, using the unit's
 globals. -/
@@ -303,8 +307,17 @@ theorem GoodStepAt.initCtx (hU : UnitsAt fl L) {P : Program} {a : Act} {B : List
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hsl
     exact ⟨flt_access hk, (flt?_inv hk).2.2⟩
 
-/-- **Preservation.** -/
-theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hs : SInvAt fl L s) :
+/-- `SInvAt` with the full expression of an expression state good
+(`GR`): a state other than one of a statement expression at statement
+position before its statements (`SEAt`, `SInvAt.step`). -/
+def SInvGR (fl : Bool) (L : Linked) : State → Prop
+  | .expr e c k a stk m => MemOKAt fl L m k.scopes stk ∧ ActOK L a m ∧
+      ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
+        GoodCAt fl L P a B c ∧ GoodKAt fl P a B k
+  | s => SInvAt fl L s
+
+/-- Preservation from a state of `SInvGR`. -/
+theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hs : SInvGR fl L s) :
     SInvAt fl L s' := by
   cases h with
   -- Statements.
@@ -329,22 +342,25 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hg, hk⟩ := goodK_of hk (by nostop)
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hg.doWhile.1
-    exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, hg, hk⟩
+    exact ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, hg, hk⟩
   | nullForStep =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hg, hk⟩ := goodK_of hk (by nostop)
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk (hg.for.2.1 _ rfl)
-    exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, hg, hk⟩
+    exact ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, hg, hk⟩
   | nullFor =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hg, hk⟩ := goodK_of hk (by nostop)
     exact ⟨hm, hact, P, B, hP, hg, .inl hk⟩
   | nullStop => exact ⟨hs.1, act_retNoAbi hU hs.2.1, act_retNotComp hU hs.2.1, hs.2.1.resDest⟩
-  | exprS =>
+  | @exprS e k a stk m =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
-    obtain ⟨h₁, h₂, -⟩ := src_ok hU hP hk hg.expr
-    exact ⟨hm, hact, P, B, hP, h₁, h₂, .inl rfl, trivial, hk⟩
+    cases hv : Stmt.voidStmtExpr? (.expr e) with
+    | none =>
+      obtain ⟨h₁, h₂, -⟩ := src_ok hU hP hk (hg.expr hv)
+      exact ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inl rfl, trivial, hk⟩
+    | some body => exact ⟨hm, hact, P, B, hP, .inr ⟨rfl, e, body, .src, hv, hg⟩, rfl, .inl rfl, trivial, hk⟩
   | @block xs body k a stk m a' m' bs hal =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
@@ -396,7 +412,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     rw [hU.target, comps_of_unit hP] at hsub
     obtain ⟨hsl, he⟩ := hst.store hsub
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk he
-    refine ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, ?_, fun st h => hsteps st (List.mem_cons_of_mem _ h), hb, hk⟩
+    refine ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, ?_, fun st h => hsteps st (List.mem_cons_of_mem _ h), hb, hk⟩
     show (accessOf L.target sty).isSome = true ∧ sty.quals.volatile = false
     rw [hU.target]
     rcases hsl with hsl | hsl
@@ -456,7 +472,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
       hsteps st (heq ▸ h)
     have hst := hrest _ (List.mem_append_right _ (List.mem_cons_self ..))
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk (hst.storeOK hU hP hok)
-    refine ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, ⟨fun sl hsl => ?_, hst, hb⟩, hk⟩
+    refine ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, ⟨fun sl hsl => ?_, hst, hb⟩, hk⟩
     rcases List.mem_append.1 hsl with hsl | hsl
     · obtain ⟨st, hst', rfl⟩ := List.mem_map.1 hsl
       exact hrest st (List.mem_append_left _ hst')
@@ -469,7 +485,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
       hsl sl (heq ▸ h)
     have hst : GoodStepAt fl P a B ty (.store path e) := hrest _ (List.mem_append_right _ (List.mem_cons_self ..))
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk (hst.storeOK hU hP hok)
-    refine ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, ⟨fun sl h => ?_, hst, hb⟩, hk⟩
+    refine ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, ⟨fun sl h => ?_, hst, hb⟩, hk⟩
     rcases List.mem_append.1 h with h | h
     · exact hrest sl (List.mem_append_left _ h)
     · exact hrest sl (List.mem_append_right _ (List.mem_cons_of_mem _ h))
@@ -492,7 +508,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hsl, hb, hk⟩ := goodK_of hk (by nostop)
     have hst : GoodStepAt fl P a B ty (.store path e) := hsl _ (List.mem_cons_self ..)
-    exact ⟨hm, hact, P, B, hP, .val, rfl, .inr trivial, hst.initCtx hU hP hsub,
+    exact ⟨hm, hact, P, B, hP, .inl .val, rfl, .inr trivial, hst.initCtx hU hP hsub,
       fun sl h => hsl sl (List.mem_cons_of_mem _ h), hb, hk⟩
   | @initSlotsHeldBF b ty path e v fp rest k a stk m off bf hbf =>
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
@@ -517,12 +533,12 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     replace hk := goodK_of hk (by nostop)
     obtain ⟨hc, ht, he⟩ := hg.ite
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hc
-    exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, ⟨ht, he⟩, hk⟩
+    exact ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, ⟨ht, he⟩, hk⟩
   | whileS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hg.while.1
-    exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, hg, hk⟩
+    exact ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, hg, hk⟩
   | doS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
@@ -531,7 +547,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk (hg.for.1 _ rfl)
-    exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, hg, hk⟩
+    exact ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, hg, hk⟩
   | forNone =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
@@ -554,7 +570,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hg.switch.1
-    exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, hg.switch.2, hk⟩
+    exact ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, hg.switch.2, hk⟩
   | caseS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
@@ -593,11 +609,18 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     | src he => cases he with
       | node hk => simp [kidsOf] at hk
   | stmtExprUB => trivial
-  | stmtExprEnd | stmtExprVoid =>
+  | stmtExprEnd =>
     obtain ⟨-, -, P, B, -, -, hk⟩ := hs
     rcases hk with hk | ⟨h, -⟩
-    · exact hk.elim
+    · cases hk.2.1
     · cases h
+  | stmtExprVoid hp =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    obtain ⟨rfl, -, rfl, hse, -, hk⟩ := goodK_of hk (by nostop)
+    have hh : _ = _ := hp.holes
+    rw [hse.holes] at hh
+    exact ⟨by simpa [Cont.scopes, Mem.freeAll] using hm, hact, P, B, hP, .inl (hse.fill hp).1,
+      by simp [RExpr.holes] at hh; omega, .inl rfl, trivial, hk⟩
   | stmtExprVal | stmtExprLoc =>
     obtain ⟨_, _, P, B, _, _, _, _, hc, _⟩ := hs
     exact hc.elim
@@ -619,14 +642,14 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hg.ret
-    exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, trivial, hk⟩
+    exact ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, trivial, hk⟩
   -- Expressions.
   | exprStep _ hp hred =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hc, hk⟩ := hs
     obtain ⟨hm', hkp⟩ := hm.pres (red_pres hred)
     obtain ⟨hr, hr'⟩ := plugRed_GR hp he
     have h₁ := hp.holes; have h₃ := hp.holes_zero hh; have h₂ := red_holes hred h₃
-    refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, hr' (red_GR hred hr), by omega, ?_, hc, hk⟩
+    refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, .inl (hr' (red_GR hred hr)), by omega, ?_, hc, hk⟩
     rcases hl with hl | hl
     · exact .inl hl
     · exact .inr (plugRed_notLv hp hl (red_notLv hred))
@@ -748,7 +771,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
       fun f hf => hfr f (List.mem_cons_of_mem _ hf)⟩
     obtain ⟨hm', hsk⟩ := MemOKAt.freeAll hm₁
     obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
-    exact ⟨hm', hact.sk hsk, P, B, hP, rest⟩
+    exact ⟨hm', hact.sk hsk, P, B, hP, .inl rest.1, rest.2⟩
   | retIndetUB => trivial
   | retOut _ _ hto hcl =>
     obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
@@ -778,7 +801,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm', hkp⟩ := hm₁.pres ((envOps_pres hops).trans (ofAbiRet_pres hof))
     obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
     exact ⟨hm', hact.sk (Keep.sizeKeep (by
-      obtain ⟨-, hk⟩ := ((envOps_pres hops).trans (ofAbiRet_pres hof)) hw; exact hk)), P, B, hP, rest⟩
+      obtain ⟨-, hk⟩ := ((envOps_pres hops).trans (ofAbiRet_pres hof)) hw; exact hk)), P, B, hP, .inl rest.1, rest.2⟩
   | callInVol _ ht _ _ _ hv =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     rw [def_noVolParam hU hdef] at hv; cases hv
@@ -800,13 +823,13 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | envPlaceUB => trivial
   -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
   | asmS =>
-    simp [SInvAt, GoodSAt, Typed.stmt] at hs
+    simp [SInvGR, SInvAt, GoodSAt, Typed.stmt] at hs
   | asmS0 =>
-    simp [SInvAt, GoodSAt, Typed.stmt] at hs
+    simp [SInvGR, SInvAt, GoodSAt, Typed.stmt] at hs
   | asmNext =>
-    simp [SInvAt, GoodCAt] at hs
+    simp [SInvGR, GoodCAt] at hs
   | asmEnter =>
-    simp [SInvAt, GoodCAt] at hs
+    simp [SInvGR, GoodCAt] at hs
   | asmConflictUB => trivial
   | asmUB => trivial
   | asmVolUB => trivial
@@ -820,6 +843,29 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | asmIdle => exact hs
   | asmBad | asmTrap => trivial
   | emitCons | emitNil => exact hs
+
+/-- Preservation from a full expression of a statement expression at
+statement position before its statements (`SEAt`). -/
+theorem sePre_pres {log : List Event} {e : RExpr} {k : Cont} {a : Act} {stk : List Frame}
+    {m : Mem} {l : Option Event} {s' : State} {P : Program} {B : List String} {E₀ : Ast.Expr} {body : Array Stmt}
+    (h : Step L E log (.expr e .discard k a stk m) l s') (hm : MemOKAt fl L m k.scopes stk) (hact : ActOK L a m)
+    (hP : L.units[a.unit]? = some P) (hpre : SEPre E₀ e) (hv : Stmt.voidStmtExpr? (.expr E₀) = some body)
+    (hg : GoodSAt fl P a B (.expr E₀)) (hk : GoodKAt fl P a B k) : SInvAt fl L s' := by
+  rcases sePre_step hpre hv h with rfl | ⟨-, e₂, rfl, hpre₂⟩ | ⟨-, e', rfl, hse⟩
+  · trivial
+  · exact ⟨hm, hact, P, B, hP, .inr ⟨rfl, E₀, body, hpre₂, hv, hg⟩, hpre₂.holes, .inl rfl, trivial, hk⟩
+  · obtain ⟨hbody, hok⟩ := hg.view hv
+    refine ⟨by simpa [Cont.scopes] using hm, hact, P, B, hP, goodS_null, .inl ⟨hbody, rfl, rfl, rfl, hse, hok, hk⟩⟩
+
+/-- **Preservation.** -/
+theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hs : SInvAt fl L s) :
+    SInvAt fl L s' := by
+  cases s with
+  | expr e c k a stk m =>
+    obtain ⟨hm, hact, P, B, hP, he | ⟨rfl, E₀, body, hpre, hv, hg⟩, hh, hn, hc, hk⟩ := hs
+    · exact SInvGR.step hU h ⟨hm, hact, P, B, hP, he, hh, hn, hc, hk⟩
+    · exact sePre_pres h hm hact hP hpre hv hg hk
+  | _ => exact SInvGR.step hU h hs
 
 /-- Every state reachable from one satisfying the invariant satisfies
 it. -/

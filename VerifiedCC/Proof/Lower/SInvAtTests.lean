@@ -59,7 +59,7 @@ theorem dblUnit_unitsAt : Progress.UnitsAt true (srcL [dblUnit]) where
     intro P hP
     simp only [List.mem_singleton] at hP; subst hP
     show Progress.Scoped.check dblUnit = true
-    decide
+    decide +kernel
 
 /-- And not at `false`. -/
 example : ¬ Progress.Units (srcL [dblUnit]) := fun h => by
@@ -82,7 +82,7 @@ example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
 
 /-- The start of `f`'s body has the statement facts at `true`. -/
 example : Progress.GoodSAt true dblUnit dblAct [] (.block #[] #[.ret (some oneD)]) := by
-  unfold Progress.GoodSAt; decide
+  unfold Progress.GoodSAt; decide +kernel
 
 /-- And no `SInv` without the flag: `return 1.0;` is untyped at `false`. -/
 example {a' : C.Act} (hu : a'.unit = 0) (hf : a'.fn = dblFn)
@@ -92,7 +92,7 @@ example {a' : C.Act} (hu : a'.unit = 0) (hf : a'.fn = dblFn)
   rw [hu] at hP; cases hP
   have he : Progress.ctxOf dblUnit a' = Progress.ctxOf dblUnit dblAct := by
     simp [Progress.ctxOf, hb, dblAct]
-  rw [he, hf] at h; revert h; decide
+  rw [he, hf] at h; revert h; decide +kernel
 
 /-- The floating constant `1.0` has the expression facts. -/
 example : Progress.GE (srcL [dblUnit]) dblAct oneD := .floatConst (fk := .double) rfl rfl rfl
@@ -297,7 +297,7 @@ the call (line 2). -/
 theorem dblFn_lowers : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit dblFn
     (jumpBody (.block #[] #[.ret (some oneD)])) true = .ok fn := by
   have hok : (Compile.Lower.func Target.x86_64_linux dblUnit dblFn
-      (jumpBody (.block #[] #[.ret (some oneD)])) true).isOk = true := by decide
+      (jumpBody (.block #[] #[.ret (some oneD)])) true).isOk = true := by decide +kernel
   cases h : Compile.Lower.func Target.x86_64_linux dblUnit dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true with
   | ok fn => exact ⟨fn, rfl⟩
   | error e => rw [h] at hok; cases hok

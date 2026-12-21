@@ -458,6 +458,7 @@ import VerifiedCC.Proof.CStep.Size
 import VerifiedCC.Proof.CStep.Sub
 import VerifiedCC.Proof.CStep.ConstCover
 import VerifiedCC.Proof.Progress.Frames
+import VerifiedCC.Proof.Progress.StmtExpr
 import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Progress.Step
 import VerifiedCC.Proof.Progress.Main

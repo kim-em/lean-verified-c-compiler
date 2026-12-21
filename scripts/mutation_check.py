@@ -6043,8 +6043,8 @@ MUTATIONS += [
     dict(id="wt-slice1-discarded-stmt",
          what="Slice.checkStmt: an expression statement may be an unconverted lvalue",
          file=SLICE,
-         hunks=[('  | .expr e, fl => checkDiscarded e ++ checkExpr e (discarded := true) (floats := fl)\n',
-                 '  | .expr e, fl => checkExpr e (discarded := true) (floats := fl)\n')],
+         hunks=[('    | none => checkDiscarded e ++ checkExpr e (discarded := true) (floats := fl)\n',
+                 '    | none => checkExpr e (discarded := true) (floats := fl)\n')],
          test=(INTAKE_TESTS, "discarded_lvalue_rejected")),
     dict(id="wt-slice1-discarded-for",
          what="Slice.checkStmt: a for statement's step may be an unconverted lvalue",
@@ -10301,6 +10301,47 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("      (∀ b ∈ bs, ∀ b' i, m.norm p ≠ .amb b b' i ∧ m.norm p ≠ .amb b' b i) →\n", "      (∀ b ∈ bs, ∀ b' i, p ≠ .amb b b' i ∧ p ≠ .amb b' b i) →\n")],
          test=(C_TESTS_CL, "stmt_expr_lvalue_resolved")),
+]
+
+# Statement expressions at statement position in the intake (gnu-ext PR 1:
+# Frontend.Stmt.voidStmtExpr?, seStmtOk; docs/C-SEMANTICS.md, *Compound
+# literals and statement expressions*).
+STMT_EXPR = "VerifiedCCSpec/Frontend/StmtExpr.lean"
+MUTATIONS += [
+    dict(id="se-view-locals",
+         what="Stmt.voidStmtExpr?: a statement expression with objects is taken at statement position",
+         file=STMT_EXPR,
+         hunks=[("  | .mk (.stmtExpr xs body none) ty _ _ => if xs.isEmpty && isVoidQ ty then some body else none",
+                 "  | .mk (.stmtExpr xs body none) ty _ _ => if isVoidQ ty then some body else none")],
+         test=(INTAKE_TESTS, "stmt_expr_stmt_refused")),
+    dict(id="se-block-objects",
+         what="seStmtOk: a block with objects is allowed among the statements of a statement expression at statement position",
+         file=STMT_EXPR,
+         hunks=[("  | .block xs body => xs.isEmpty && seStmtsOk body", "  | .block xs body => seStmtsOk body")],
+         test=(INTAKE_TESTS, "stmt_expr_stmt_refused")),
+    dict(id="se-view-comma-left",
+         what="Stmt.voidStmtExpr?: any expression converted to void is taken as glibc's comma's left operand",
+         file=STMT_EXPR,
+         hunks=[("  | .expr (.mk (.comma (.mk (.conv .toVoid (.mk (.sizeofType _ _ false) _ _ _) _ _ _) lty _ _)",
+                 "  | .expr (.mk (.comma (.mk (.conv .toVoid _ _ _ _) lty _ _)")],
+         test=(INTAKE_TESTS, "stmt_expr_stmt_refused")),
+    dict(id="se-body-break",
+         what="seStmtOk: a break may be among a statement expression's statements",
+         file=STMT_EXPR,
+         hunks=[("  | .expr _ | .null => true\n", "  | .expr _ | .null | .break => true\n"),
+                ("  | .init .. | .switch .. | .case .. | .default _ | .label .. | .goto _ | .computedGoto _ | .break | .continue\n",
+                 "  | .init .. | .switch .. | .case .. | .default _ | .label .. | .goto _ | .computedGoto _ | .continue\n")],
+         test=(INTAKE_TESTS, "stmt_expr_stmt_refused")),
+    dict(id="se-slice-body",
+         what="Slice.checkStmt: the statements of a statement expression at statement position are not checked by seStmtsOk",
+         file=SLICE,
+         hunks=[("      (if seStmtsOk body then ok else", "      (if true then ok else")],
+         test=(INTAKE_TESTS, "stmt_expr_stmt_refused")),
+    dict(id="se-slice-shell",
+         what="Slice.checkStmt: the expression around a statement expression at statement position is not checked",
+         file=SLICE,
+         hunks=[("      checkSEShell fl e ++ checkStmts e.loc body fl", "      checkStmts e.loc body fl")],
+         test=(INTAKE_TESTS, "stmt_expr_stmt_shell_checked")),
 ]
 
 # GNU extended inline assembly: the semantics of `asm` blocks

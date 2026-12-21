@@ -91,7 +91,7 @@ theorem scS_loops :
       scS [] (.for none (some readX) .null .none), scS [] (.for none none (.expr readX) .none),
       scS ["x"] (.for (some readX) (some readX) (.doWhile (.expr readX) readX) .none)) =
       (false, false, false, false, false, true) := by
-  decide
+  decide +kernel
 
 /-- The controlling expression and the body of a `switch`, and the
 statements of its labels, are scoped (`scS`). -/
@@ -99,13 +99,13 @@ theorem scS_switch :
     (scS [] (.switch readX .null), scS [] (.switch zero (.case 1 1 (.expr readX))),
       scS [] (.switch zero (.default (.expr readX))), scS ["x"] (.switch readX (.default (.expr readX)))) =
       (false, false, false, true) := by
-  decide
+  decide +kernel
 
 /-- The statement of a label is scoped (`scS`). -/
 theorem scS_label :
     (scS [] (.label "L" (.expr readX)), scS ["x"] (.label "L" (.expr readX)), scS [] (.goto "L")) =
       (false, true, true) := by
-  decide
+  decide +kernel
 
 /-- The operand of a builtin is scoped (`scN`). -/
 theorem scN_builtin :
