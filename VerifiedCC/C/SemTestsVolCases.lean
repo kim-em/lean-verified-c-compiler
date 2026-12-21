@@ -34,7 +34,8 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   is `u.i` too; `first_member_designation`: `*(int *)&u.s` is `u.s.x`,
   and `first_member_volatile`: `((struct fs *)&o)->x` is in a volatile `o.s`;
   `union_cast_ambiguous_not_touch`: `*(int *)(volatile int *)&u`, which
-  two members fit, is judged by the block's bits, and touches none;
+  two members fit, is judged by the block's bits, and touches none, and
+  `union_cast_ambiguous_bits`: touches them when they are volatile;
   `memcpy_union_cast_whole`: a `memcpy` operand `(int *)&u` names all of
   `u`, and touches no volatile bit of it;
   `sign_cast_designation`: `*(unsigned int *)&u.i` is `u.i`;
@@ -45,7 +46,8 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   leading zero-width bit-field is skipped; `named_block_mask`: a named
   object's volatile parts are judged by the block's volatile bits
   (`Block.VolBits`); `enum_compat_cast_not_touch`: `*(unsigned int *)&u.e`
-  is judged by the block's bits, and touches none;
+  is judged by the block's bits, and touches none, also when `u` is
+  declared `volatile` (`enum_compat_cast_volatile_parent`: not by `u`);
 * `array_compat_designation`: `(int (*)[])&uw.a` keeps designating
   `uw.a` (compatible array types, `sameObjTy`), so a copy from it
   touches no volatile object;
@@ -492,6 +494,15 @@ theorem union_cast_ambiguous_not_touch :
     ¬ VolTouch Xfs (some (.mk (.deref intOfVintOfU true) intTy .lvalue default)) (cB Xfs 4 fsuTy) 0 4 (fun _ => 255) :=
   Block.not_volBits_of_noVolBitsB (by decide +kernel)
 
+/-- **So it is the block's bits that judge it, not a member**: when the
+block's declared type (another unit's definition of `u`) is `volatile
+int`, the same access touches its volatile bits, though `u.s.x`, a
+member it could have been taken to designate, is not volatile. -/
+theorem union_cast_ambiguous_bits :
+    VolTouch Xfs (some (.mk (.deref intOfVintOfU true) intTy .lvalue default))
+      (SemTestsVolatile.uBT 4 (SemTests.fixTy SemTestsVolatile.vintTy)) 0 4 (fun _ => 255) :=
+  Block.volBits_255 0 (by decide) (by decide) (by decide +kernel)
+
 /-- `u` and `(int *)&u`. -/
 def varFsu : Ast.Expr := .mk (.var (.local "u")) fsuTy .lvalue default
 def intOfU : Ast.Expr := conv (.mk (.addrOf varFsu) (.mk (.pointer fsuTy) {} none) .rvalue default) ptrTy
@@ -665,6 +676,19 @@ of `u.v`'s it meets is also `u.e`'s, which is not volatile
 (`Block.VolatileAt`). The intake refuses enumerated members
 (`Slice.memberOk`). -/
 theorem enum_compat_cast_not_touch : ¬ VolTouch XE (some uintOfE) (cB XE 8 uevTy) 0 4 (fun _ => 255) :=
+  Block.not_volBits_of_noVolBitsB (by decide +kernel)
+
+/-- `XE` with `u` declared `volatile`. -/
+def XEv : Ctx :=
+  ⟨XE.L, { XE.act with body := { XE.act.body with
+    locals := #[{ name := "u", type := .mk (.composite 0) { volatile := true } none, align := 8, loc := default }] } }⟩
+
+/-- **The conversion does not designate the enclosing union**: with `u`
+declared `volatile` but its block of the plain union's type (another
+unit's definition), `*(unsigned int *)&u.e` is still judged by the
+block's bits, and touches none; designating `u` would make it touch
+`u`, declared `volatile`. -/
+theorem enum_compat_cast_volatile_parent : ¬ VolTouch XEv (some uintOfE) (cB XE 8 uevTy) 0 4 (fun _ => 255) :=
   Block.not_volBits_of_noVolBitsB (by decide +kernel)
 
 /-! ### `asm` register outputs -/
