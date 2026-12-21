@@ -679,7 +679,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     obtain ⟨h₁, h₂, -⟩ := expr_assignAgg ht hk
     have k₁ := lowL_ok hl h₁
     have k₂ := lowL_ok he h₂
-    have hi : ∀ n, IOk N (.copy a b n) := fun n => by
+    have hi : ∀ n, IOk N (.copy a b n []) := fun n => by
       refine ⟨rfl, fun s hs => ?_, rfl⟩
       simp only [instrSlots, List.mem_append] at hs
       rcases hs with hs | hs
@@ -736,7 +736,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     have k₃ := lowR_ok h₃ ht'.2.2
     have p₁ : SlotsLt N pd := k₁.2 _ rfl
     have p₂ : SlotsLt N ps := k₂.2 _ rfl
-    have hi : ∀ n, IOk N (.copy pd ps n) := fun n => by
+    have hi : ∀ n, IOk N (.copy pd ps n []) := fun n => by
       refine ⟨rfl, fun s hs => ?_, rfl⟩
       simp only [instrSlots, List.mem_append] at hs
       rcases hs with hs | hs

@@ -255,19 +255,19 @@ the operands' code has run (`MRAt.memcpy`, `MRAt.assignAgg`,
 inductive CopyHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | start {d s k ty ks n pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? k = some v →
       MArgsAt X G ρ m fl ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
-      CopyHeadAt (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)]
+      CopyHeadAt (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])]
         (some ⟨.ptr, pd⟩) n₁
   /-- A structure assignment's operands' code has run (`MRAt.assignAgg`
   with no code before the `copy`). -/
   | agg {lv e cf fe rp rty c' l' ty kl n a n₁ b n₂ k sz} : lv.ty.ty = .composite k →
       MLAt X G ρ m fl kl n [] a n₁ → LowLAt X fl e n₁ [] b n₂ → AggCopy X k sz →
       CopyHeadAt (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])
-        n [.instr (.copy a b sz)] none n₂
+        n [.instr (.copy a b sz [])] none n₂
   /-- The same, the right operand unfolded (`MRAt.assignAggOp`). -/
   | aggOp {lv e cf fe rp rty c' l' ty kl ke n a n₁ b n₂ k sz} : lv.ty.ty = .composite k →
       MLAt X G ρ m fl kl n [] a n₁ → MLAt X G ρ m fl ke n₁ [] b n₂ → AggCopy X k sz →
       CopyHeadAt (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])
-        n [.instr (.copy a b sz)] none n₂
+        n [.instr (.copy a b sz [])] none n₂
 
 end
 

@@ -401,7 +401,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | assignAgg {fl lv e cf fe rp rty c' l' ty kl n cl a n₁ ce b n₂ k sz} : lv.ty.ty = .composite k →
       MLAt fl kl n cl a n₁ → LowLAt X fl e n₁ ce b n₂ → AggCopy X k sz →
       MRAt fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])
-        n (cl ++ ce ++ [.instr (.copy a b sz)]) none n₂
+        n (cl ++ ce ++ [.instr (.copy a b sz [])]) none n₂
   /-- A structure assignment whose left designator's lowered code is
   exhausted (its C expression may still be unevaluated, as a named
   global's `.src x`, which C catches up on) and whose right operand's
@@ -409,7 +409,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | assignAggOp {fl lv e cf fe rp rty c' l' ty kl ke n a n₁ ce b n₂ k sz} : lv.ty.ty = .composite k →
       MLAt fl kl n [] a n₁ → MLAt fl ke n₁ ce b n₂ → AggCopy X k sz →
       MRAt fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])
-        n (ce ++ [.instr (.copy a b sz)]) none n₂
+        n (ce ++ [.instr (.copy a b sz [])]) none n₂
   | compound {fl op ak lv rv ct tc fc ty kl kr n cl a n₁ cr vr n₂ wl sl wc sc al er fe} :
       MLAt fl kl n cl a n₁ → MRAt fl kr n₁ cr (some vr) n₂ → Seq2 cl kr → styOf? X.T lv.ty.ty fl = some (.int wl sl) →
       styOf? X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T lv.ty.ty = some al → KindR ak (.int wc sc) →
@@ -468,7 +468,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   to right, then the `copy`. -/
   | memcpy {fl d s k ty ks n ca pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? k = some v →
       MArgsAt fl ks n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
-      MRAt fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n (ca ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)])
+      MRAt fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n (ca ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])])
         (some ⟨.ptr, pd⟩) n₁
   -- The floats slice (`fl = true`; `LowRAt`'s floating constructors,
   -- docs/design/FLOATS.md, *Status (floats PR 3b-2c)*).

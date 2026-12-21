@@ -191,10 +191,10 @@ theorem copy_aggLocs {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' 
     (hpad : ∀ o, ¬ C.PadAt L.target (L.comps a.unit) lv.ty.ty o)
     (hagl : AggOK L.target (L.comps a.unit) (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty)
     (hage : AggOK L.target (L.comps a.unit) (.conv .lvalue e cf fe rp) rty) (hnvm : NoVolMem m) :
-    (∀ ρ' m', InstrStep G ρ (.copy pa pb sz) m ρ' m' →
+    (∀ ρ' m', InstrStep G ρ (.copy pa pb sz []) m ρ' m' →
       CUm L a G ρ' (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
         [.loc ql f₁, .op (.conv .lvalue e cf fe rp) rty [.loc qe f₃]]) m m' none) ∧
-      ((¬ ∃ ρ' m', InstrStep G ρ (.copy pa pb sz) m ρ' m') →
+      ((¬ ∃ ρ' m', InstrStep G ρ (.copy pa pb sz []) m ρ' m') →
         Wrongs L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
           [.loc ql f₁, .op (.conv .lvalue e cf fe rp) rty [.loc qe f₃]]) m) := by
   have hK := isCtx_two_right (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty (.loc ql f₁)
@@ -271,10 +271,10 @@ theorem copy_aggSteps {fl : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : Q
     (ht : TRAt Y fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
     (hk : lv.ty.ty = .composite k) (hl : MLAt X G ρ m fl kl n [] pa n₁) (he : MLAt X G ρ m fl ke n₁ [] pb n₂)
     (hz : AggCopy X k sz) :
-    (∀ ρ' m', InstrStep G ρ (.copy pa pb sz) m ρ' m' →
+    (∀ ρ' m', InstrStep G ρ (.copy pa pb sz []) m ρ' m' →
       CUm L a G ρ' (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
         [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) m m' none) ∧
-      ((¬ ∃ ρ' m', InstrStep G ρ (.copy pa pb sz) m ρ' m') →
+      ((¬ ∃ ρ' m', InstrStep G ρ (.copy pa pb sz []) m ρ' m') →
         Wrongs L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
           [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) m) := by
   have hA := henv.atom
@@ -327,7 +327,7 @@ theorem copy_aggHeadOp {fl : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : 
     (hk : lv.ty.ty = .composite k) (hl : MLAt X G ρ m fl kl n [] pa n₁) (he : MLAt X G ρ m fl ke n₁ [] pb n₂)
     (hz : AggCopy X k sz) :
     HeadOKAt L a X G ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
-      [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) n (.instr (.copy pa pb sz)) [] none n₂ := by
+      [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) n (.instr (.copy pa pb sz [])) [] none n₂ := by
   obtain ⟨h1, h2⟩ := copy_aggSteps henv hg ht hk hl he hz
   exact HeadOKAt.instr rfl h1 RB.none (by have := (MLAt.bounds hl).1; have := (MLAt.bounds he).1; omega) h2
 
@@ -338,7 +338,7 @@ theorem copy_aggHead {fl : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : Qu
     (hk : lv.ty.ty = .composite k) (hl : MLAt X G ρ m fl kl n [] pa n₁) (he : LowLAt X fl e n₁ [] pb n₂)
     (hz : AggCopy X k sz) :
     HeadOKAt L a X G ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
-      [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]) n (.instr (.copy pa pb sz)) [] none n₂ := by
+      [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]) n (.instr (.copy pa pb sz [])) [] none n₂ := by
   obtain ⟨hg', ht'⟩ := assignAgg_unfold hg ht
   obtain ⟨h1, h2⟩ := copy_aggSteps henv hg' ht' hk hl (.src he) hz
   have hpre : RStar L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]) m

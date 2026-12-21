@@ -117,7 +117,7 @@ def renI (u d : ATemp → Nat) : Instr → Instr
   | .ptrToInt x p => .ptrToInt (renT d x) (renE u p)
   | .intToPtr x e => .intToPtr (renT d x) (renE u e)
   | .ptrTruth x p => .ptrTruth (renT d x) (renE u p)
-  | .copy dd s n => .copy (renE u dd) (renE u s) n
+  | .copy dd s n pad => .copy (renE u dd) (renE u s) n pad
   | .call dst f sig args => .call (dst.map fun x => ⟨x.1, ⟨d x⟩⟩) (renCallee u f) sig (args.map (renA u))
   | .farith x op a b => .farith (renT d x) op (renE u a) (renE u b)
   | .fconv x a => .fconv (renT d x) (renE u a)

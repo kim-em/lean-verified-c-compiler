@@ -454,7 +454,7 @@ def Pat.matchI : Pat → IR.Instr → Option Match
   | .ptrToInt w' s' pp, @IR.Instr.ptrToInt w s _ p => if w = w' ∧ s = s' then pp.matchE p else none
   | .intToPtr w' s' pe, @IR.Instr.intToPtr w s _ e => if w = w' ∧ s = s' then pe.matchE e else none
   | .ptrTruth pp, .ptrTruth _ p => pp.matchE p
-  | .copy pd ps, .copy d s n => withMeta [.nat n] (both (pd.matchE d) (ps.matchE s))
+  | .copy pd ps, .copy d s n _ => withMeta [.nat n] (both (pd.matchE d) (ps.matchE s))
   | .farith f' op' pa pb, @IR.Instr.farith f _ op a b =>
       if f = f' ∧ op = op' then both (pa.matchE a) (pb.matchE b) else none
   | .fconv f₁ f₂ pa, @IR.Instr.fconv f f' _ a => if f = f₁ ∧ f' = f₂ then pa.matchE a else none

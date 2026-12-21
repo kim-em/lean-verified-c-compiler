@@ -179,7 +179,7 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
   | ptrTruth x p =>
     cases h with
     | ptrTruth hp h1 => exact ⟨_, .ptrTruth (by rw [← eval_ren hu]; exact hp) h1, _, rfl, rfl⟩
-  | copy dd s n =>
+  | copy dd s n pad =>
     simp only [instrUses, List.mem_append] at hu
     cases h with
     | copy hn hd hs h1 h2 h3 h4 h5 h6 h7 h8 =>

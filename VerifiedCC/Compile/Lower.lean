@@ -649,7 +649,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
           let b ← lvalue X e fl
           match C.objSize X.T X.P.composites l.ty.ty with
           | some n =>
-            emitI (.copy a b n)
+            emitI (.copy a b n [])
             pure none
           | none => fail "a structure assignment of unknown size"
         else fail "a structure assignment of a structure the slice does not copy"
@@ -830,7 +830,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     | some v =>
       let pd ← asTy .ptr (← needVal (← rvalue X d fl))
       let ps ← asTy .ptr (← needVal (← rvalue X s fl))
-      emitI (.copy pd ps (BitVec.ofInt 64 v).toNat)
+      emitI (.copy pd ps (BitVec.ofInt 64 v).toNat [])
       pure (some ⟨.ptr, pd⟩)
   | .var _, _ => fail "a designator used as a value"
   | .deref .., _ => fail "a dereference used as a value"

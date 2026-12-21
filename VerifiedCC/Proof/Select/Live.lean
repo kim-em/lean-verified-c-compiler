@@ -197,7 +197,7 @@ theorem instr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S f
     refine ⟨_, ?_, hA.set_self x _⟩
     simp only [FAct.instr, ev p (fun u hu => by simpa [instrUses] using hu), hv,
       Option.bind_eq_bind, Option.bind_some]; rfl
-  | copy d s n =>
+  | copy d s n pad =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨v, hv, w, hw, m₁, hm, rfl, rfl⟩ := h

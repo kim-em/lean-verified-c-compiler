@@ -1108,7 +1108,7 @@ theorem copy_sound : RuleSound (.copy .reg .reg) none copyCode := by
   refine ⟨exprSound_of_instr rfl _ _, ?_⟩
   intro i m hm hacc hleg k os hs P FL R fa act mem h hh temps mem' hi
   cases i <;> simp only [Pat.matchI, reduceCtorEq] at hm
-  rename_i d sp n
+  rename_i d sp n _
   simp only [Pat.matchE, Pat.matchAt, withMeta, both, Option.bind_some, Option.map_some, Option.some.injEq] at hm
   subst hm
   obtain ⟨ra, ob, rfl, hra, hrbOK, hreg, hva, hvb⟩ := two_holes hs hh

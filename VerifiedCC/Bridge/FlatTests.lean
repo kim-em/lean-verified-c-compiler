@@ -987,14 +987,14 @@ byte-at-a-time tail (4 bytes), in its 8-byte loop (8 bytes), and in a
 copy below from the volatile range into a nonvolatile object, or from a
 nonvolatile object into it, goes wrong (defined with no volatile range)
 ... -/
-def copyFromIt : Inst := .op (.copy (Expr.sym ⟨"u", false⟩) (Expr.temp ⟨1⟩) 4)
-def copyToIt : Inst := .op (.copy (Expr.temp ⟨1⟩) (Expr.sym ⟨"u", false⟩) 4)
-def copy8FromIt : Inst := .op (.copy (Expr.sym ⟨"z", false⟩) (Expr.temp ⟨1⟩) 8)
-def copy8ToIt : Inst := .op (.copy (Expr.temp ⟨1⟩) (Expr.sym ⟨"z", false⟩) 8)
+def copyFromIt : Inst := .op (.copy (Expr.sym ⟨"u", false⟩) (Expr.temp ⟨1⟩) 4 [])
+def copyToIt : Inst := .op (.copy (Expr.temp ⟨1⟩) (Expr.sym ⟨"u", false⟩) 4 [])
+def copy8FromIt : Inst := .op (.copy (Expr.sym ⟨"z", false⟩) (Expr.temp ⟨1⟩) 8 [])
+def copy8ToIt : Inst := .op (.copy (Expr.temp ⟨1⟩) (Expr.sym ⟨"z", false⟩) 8 [])
 /-- `v` and `u` (12 bytes from `0x9030`) from `z` and `y8`'s first half,
 and the reverse. -/
-def copy12FromIt : Inst := .op (.copy (Expr.sym ⟨"v", false⟩) (Expr.sym ⟨"z", false⟩) 12)
-def copy12ToIt : Inst := .op (.copy (Expr.sym ⟨"z", false⟩) (Expr.sym ⟨"v", false⟩) 12)
+def copy12FromIt : Inst := .op (.copy (Expr.sym ⟨"v", false⟩) (Expr.sym ⟨"z", false⟩) 12 [])
+def copy12ToIt : Inst := .op (.copy (Expr.sym ⟨"z", false⟩) (Expr.sym ⟨"v", false⟩) 12 [])
 
 theorem copy_src_vol_only_wrong : OnlyWrong FLV (vsC copyFromIt 0x9034) :=
   ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
@@ -1023,7 +1023,7 @@ theorem copy_vol_ok_novol : (∃ s, (flatLTS [unitV] FLV0).step (vsC copyFromIt 
 copy the source's bytes: `v`'s lower half into `u` and back, `y8` into
 `z` and back, and a 12-byte copy under `FLV` (whose range it does not
 touch) of `[0x9050, 0x905C)` into `z` and `y8`'s first half. -/
-def copy12CtlIt : Inst := .op (.copy (Expr.sym ⟨"z", false⟩) (Expr.temp ⟨1⟩) 12)
+def copy12CtlIt : Inst := .op (.copy (Expr.sym ⟨"z", false⟩) (Expr.temp ⟨1⟩) 12 [])
 
 theorem copy_low_only_step : OnlyStep FLV (vsC copyFromIt 0x9030) none
       (fun s => memAt s 0x9038 = some 0x30 ∧ memAt s 0x903B = some 0x33 ∧ memAt s 0x9030 = some 0x30) ∧
@@ -1044,9 +1044,9 @@ theorem copy12_nonvol_only_step : OnlyStep FLV (vsC copy12CtlIt 0x9050) none
 volatile range it is defined and leaves the memory as it was; but its
 operands are still evaluated, so one whose source or destination is a
 symbol no unit or layout defines goes wrong. -/
-def copy0It : Inst := .op (.copy (Expr.temp ⟨1⟩) (Expr.temp ⟨1⟩) 0)
-def copy0SrcIt : Inst := .op (.copy (Expr.temp ⟨1⟩) (Expr.sym ⟨"nope", false⟩) 0)
-def copy0DstIt : Inst := .op (.copy (Expr.sym ⟨"nope", false⟩) (Expr.temp ⟨1⟩) 0)
+def copy0It : Inst := .op (.copy (Expr.temp ⟨1⟩) (Expr.temp ⟨1⟩) 0 [])
+def copy0SrcIt : Inst := .op (.copy (Expr.temp ⟨1⟩) (Expr.sym ⟨"nope", false⟩) 0 [])
+def copy0DstIt : Inst := .op (.copy (Expr.sym ⟨"nope", false⟩) (Expr.temp ⟨1⟩) 0 [])
 
 theorem copy0_vol_only_step : OnlyStep FLV (vsC copy0It 0x9034) none (fun s => memOfS s = some mC) :=
   ⟨_, .instr rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩

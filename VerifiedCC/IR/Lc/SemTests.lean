@@ -554,8 +554,8 @@ the destination (`Mem.ZeroPick.hi`), and the rule's premises normalise
 the source after it (`InstrStep.copyZero`); the theorem shows that the
 copy steps and that every step records exactly the upper choice. -/
 theorem lc_copyZero_pick :
-    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZ ρI (irZ.commit (.amb 0 1 0) true) ∧
-      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZ ρ' m' →
+    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZ ρI (irZ.commit (.amb 0 1 0) true) ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZ ρ' m' →
         m' = irZ.commit (.amb 0 1 0) true := by
   have hn : irZ.norm (.amb 0 1 0) = .amb 0 1 0 := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
@@ -589,8 +589,8 @@ destination (`Mem.ZeroPick.lo`), and the source, normalised after it, is
 just past block 0, a valid source under the model's one-past reading
 (`memcpy_zero_same_amb_lo`). -/
 theorem lc_copyZero_pick_lo :
-    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZlo ρI (irZlo.commit (.amb 0 1 0) false) ∧
-      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZlo ρ' m' →
+    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZlo ρI (irZlo.commit (.amb 0 1 0) false) ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZlo ρ' m' →
         m' = irZlo.commit (.amb 0 1 0) false := by
   have hn : irZlo.norm (.amb 0 1 0) = .amb 0 1 0 := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
@@ -618,8 +618,8 @@ between the writable blocks 1 and 2 and the source `p` the ambiguity
 both are valid under both candidates, so neither is picked and the
 memory is unchanged (`Red.memcpyZero`, `memcpy_zero_src_keeps_amb`). -/
 theorem lc_copyZero_src_keeps :
-    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ ρI irZ ∧
-      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ ρ' m' → m' = irZ := by
+    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ ρI irZ ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ ρ' m' → m' = irZ := by
   have hn : irZ.norm (.amb 0 1 0) = .amb 0 1 0 := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
   have h4 : irZ.norm (.amb 1 2 2) = .amb 1 2 2 := by
@@ -657,8 +657,8 @@ read-only blocks 0 and 1, valid under both and left unpicked
 (`memcpy_zero_src_keeps_amb` for a C step, `memcpy_zero_src_two_ro` for
 every step). -/
 theorem lc_copyZero_src_readonly :
-    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ2 ρI (irZ2.commit (.amb 1 2 2) true) ∧
-      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ2 ρ' m' →
+    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ2 ρI (irZ2.commit (.amb 1 2 2) true) ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ2 ρ' m' →
         m' = irZ2.commit (.amb 1 2 2) true := by
   have h4 : irZ2.norm (.amb 1 2 2) = .amb 1 2 2 := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]

@@ -421,7 +421,7 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   | .ptrTruth x p => do
       let v ← a.eval FL p
       pure (a.temps.set x (boolBits (v != 0)), m)
-  | .copy d s n => do
+  | .copy d s n _ => do
       let dv ← a.eval FL d
       let sv ← a.eval FL s
       let m' ← copyBytes R W dv sv n m

@@ -435,7 +435,7 @@ def _root_.VerifiedCC.IR.Instr.slotRefs : Instr → List SlotId
   | .load _ p _ _ | .ptrToInt _ p | .ptrTruth _ p => p.slotRefs
   | .store p v _ | .init p v _ => p.slotRefs ++ v.slotRefs
   | .ptrAdd _ p k _ _ => p.slotRefs ++ k.slotRefs
-  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => p.slotRefs ++ q.slotRefs
+  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ _ => p.slotRefs ++ q.slotRefs
   | .intToPtr _ e => e.slotRefs
   | .call _ f _ args => f.slotRefs ++ args.flatMap (·.2.slotRefs)
   | .farith _ _ a b => a.slotRefs ++ b.slotRefs
@@ -459,7 +459,7 @@ def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
   | .ptrToInt (w := w) (s := s) x p => (x.idx, .int w s) :: p.temps
   | .intToPtr x e => (x.idx, .ptr) :: e.temps
   | .ptrTruth x p => (x.idx, .cint) :: p.temps
-  | .copy d s _ => d.temps ++ s.temps
+  | .copy d s _ _ => d.temps ++ s.temps
   | .call dst f _ args => (dst.map fun d => (d.2.idx, d.1)).toList ++ f.temps ++ args.flatMap (·.2.temps)
   | .farith (f := f) x _ a b => (x.idx, .flt f) :: a.temps ++ b.temps
   | .fconv (f' := f') x a => (x.idx, .flt f') :: a.temps

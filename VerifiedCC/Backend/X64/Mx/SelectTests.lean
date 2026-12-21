@@ -963,7 +963,7 @@ def copyF : Cfg.Func :=
       (0, { params := [],
             body := [.op (.load pt (.slot 0) 8 .plain), .op (.load (⟨8⟩ : Temp .ptr) (.slot 1) 8 .plain),
               .op (.set (ti 2) (.bin .add (.temp (ti 0)) (.const 2))),
-              .op (.copy (.temp pt) (.temp ⟨8⟩) 13), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
+              .op (.copy (.temp pt) (.temp ⟨8⟩) 13 []), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
             term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
 
 #guard (scratchDefs (selFunc [] copyF)).length = 8

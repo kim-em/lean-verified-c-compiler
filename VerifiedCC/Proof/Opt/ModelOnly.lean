@@ -232,7 +232,7 @@ def instrOps : Instr → List AExpr
   | .ptrToInt _ p => [⟨_, p⟩]
   | .intToPtr _ e => [⟨_, e⟩]
   | .ptrTruth _ p => [⟨_, p⟩]
-  | .copy d s _ => [⟨_, d⟩, ⟨_, s⟩]
+  | .copy d s _ _ => [⟨_, d⟩, ⟨_, s⟩]
   | .call _ (.direct _) _ args => args
   | .call _ (.indirect p) _ args => ⟨_, p⟩ :: args
   | .farith _ _ a b => [⟨_, a⟩, ⟨_, b⟩]
