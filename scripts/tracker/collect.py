@@ -1148,7 +1148,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
                 fail_err = fail_err if fail_err is not None else err
             if rc != 0:
                 break
-            if not os.path.isfile(obj):
+            if not os.path.isfile(obj) or os.path.getsize(obj) == 0:
                 no_object = True
                 break
         if fail_err is not None and not failure_in(split(err)[0]):
@@ -1199,7 +1199,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
             # The collector's own reason for an objectless compile, marked a
             # failure, so the cap on other errors cannot drop it.
             if no_object:
-                other.append((True, f"{unit}: the compile exited 0 but wrote no object"))
+                other.append((True, f"{unit}: the compile exited 0 but wrote no object (or an empty one)"))
         objs.append(obj)
     res["compile_seconds"] = round(res["compile_seconds"], 4)
     units = list(res["units"].values())
@@ -1217,9 +1217,9 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
         around()
         # A link that exits 0 but writes no executable has not linked, and
         # nor has a lean-cc link that reports a failure (a panic) on the way.
-        written = rc == 0 and os.path.isfile(exe)
+        written = rc == 0 and os.path.isfile(exe) and os.path.getsize(exe) > 0
         if rc == 0 and not written:
-            err += "the link exited 0 but wrote no executable\n"
+            err += "the link exited 0 but wrote no executable (or an empty one)\n"
         # lean-cc's records as join_refusals reads them: a fragment of a
         # refusal a `#line` name split (`generated\nPANIC: worker.c`) is no
         # failure, a separate crash line still is.

@@ -4095,6 +4095,10 @@ try:
                '[ -n "$obj" ] || exit 0\n'
                'n=$(cat "' + work + '/nob-n" 2>/dev/null || echo 0); echo $((n + 1)) > "' + work + '/nob-n"\n'
                '[ "${OBJMODE:-}" = none ] && exit 0\n'
+               'case " $* " in *" -c "*) comp=1;; *) comp=;; esac\n'
+               '[ "${OBJMODE:-}" = empty ] && [ -n "$comp" ] && { : > "$obj"; exit 0; }\n'
+               '[ "${OBJMODE:-}" = emptyfirst ] && [ -n "$comp" ] && [ "$n" -eq 0 ] && { : > "$obj"; exit 0; }\n'
+               '[ "${OBJMODE:-}" = emptylink ] && [ -z "$comp" ] && { : > "$obj"; exit 0; }\n'
                'if [ "${OBJMODE:-}" = noisy ]; then i=0; while [ $i -lt 40 ]; do echo "a note $i" >&2; i=$((i + 1)); done;'
                ' exit 0; fi\n'
                '[ "${OBJMODE:-}" = once ] && [ "$n" -ge 1 ] && exit 0\n'
@@ -4142,6 +4146,20 @@ try:
         nobd_err_ = None
     except SystemExit as e:
         nobd_err_ = str(e)
+    # An empty object (every attempt's, or the first of two) is no object;
+    # an empty executable from a link that exits 0 is no link.
+    nob7_, nob8_ = run_nob("nob7.json", "empty"), run_nob("nob8.json", "emptyfirst", "2")
+    nobl_ = os.path.join(work, "nob-link-programs.toml")
+    with open(nobl_, "w") as f:
+        f.write('[[program]]\nname = "nob"\ntitle = "T"\nkind = "classic"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\nlink = true\n')
+    nob9_ = run_nob("nob9.json", "emptylink", "1", nobl_)
+    check("collect: an empty object, on any attempt, is a compile error with its reason published; an empty"
+          " executable from a link that exits 0 is a failed link",
+          [x_["results"]["lean-cc"]["-O1"]["status"] for x_ in (nob7_, nob8_)] == ["error", "error"]
+          and all(any("wrote no object" in y_ for y_ in x_.get("other_errors", [])) for x_ in (nob7_, nob8_))
+          and nob9_["results"]["lean-cc"]["-O1"].get("link") == "failed"
+          and nob9_["results"]["lean-cc"]["-O1"]["status"] == "link-failed")
     check("collect: the no-object reason is kept ahead of forty ordinary lines; two units shown under one name are"
           " refused",
           nob5_["results"]["lean-cc"]["-O1"]["status"] == "error"
