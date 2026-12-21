@@ -5,7 +5,6 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Select.Ok
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Bridge.Inv
-import VerifiedCC.Proof.Select.Sound
 
 /-!
 # Regression tests of selection's checks on floating code and volatile accesses
