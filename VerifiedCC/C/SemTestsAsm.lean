@@ -1460,6 +1460,15 @@ theorem asm_view_const (log : List Event) (k : Cont) (a : Act) :
   · rw [h0] at hs; cases hs
     exact absurd (hp _ rfl) (by decide)
 
+/-- **Read-only storage stays read-only in the view**: an untyped block
+of kind `object false` (a string literal's, C17 6.4.5p7) is read-only
+to an `asm` block's contract and to an external one (`Block.viewKind`,
+`Block.shKind`), though it has no `const` declared type. -/
+theorem view_readonly_storage :
+    (blkAt 16 (intBytes 7) (kind := .object false) (ty := .untyped)).viewKind = .object false ∧
+    (blkAt 16 (intBytes 7) (kind := .object false) (ty := .untyped)).shKind = .object false .unit :=
+  ⟨rfl, rfl⟩
+
 /-- `x` holds the first byte of a pointer to `y` (block 1, private and
 not exposed). -/
 def fmem : Mem :=

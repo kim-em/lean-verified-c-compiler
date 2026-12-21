@@ -8121,6 +8121,7 @@ retargeted mutants, `c-r4-extern-const` names
 | `wr-vaarg-reg-base` | C/Expr | Red.vaArgReg: gp_offset's bytes checked from the block's start | C/SemTestsWritableSteps `va_arg_reg_const_gp_no_step` | not measured |
 | `wr-vaarg-ovf-base` | C/Expr | Red.vaArgOvf: overflow_arg_area's bytes checked from the block's start | C/SemTestsWritableSteps `va_arg_ovf_const_gp` | not measured |
 | `wr-envview-kind` | C/Env | Mem.envView: a const declared type writable to an asm contract | C/SemTestsAsm `asm_view_const` | not measured |
+| `wr-viewkind-storage` | C/Env | Block.viewKind: read-only storage of no const type writable to a contract | C/SemTestsAsm `view_readonly_storage` | not measured |
 | `wr-shkind-const` | C/Env | Block.shKind: a const declared type writable to a contract | C/SemTestsWritable `shKind_const_obj` | not measured |
 | `wr-objenv-all` | C/Program | InitBlock.objEnv: writable only if no declaration is const | C/SemTestsWritable `objEnv_one_writable` | not measured |
 | `wr-bindparams-store` | C/Step | BindParams.cons: a parameter bound by a store | C/SemTestsWritable `const_param_binds` | not measured |
