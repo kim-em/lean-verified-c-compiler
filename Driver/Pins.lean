@@ -20,14 +20,14 @@ that way could be stale. `scripts/check-pins.sh` (run by
 namespace Driver.Pins
 
 /-- The contents of `lean-toolchain`, without the newline. -/
-def toolchain : String := "leanprover/lean4:v4.38.0-rc1"
+def toolchain : String := "leanprover/lean4:v4.38.0-rc2"
 
 /-- Each package of `lake-manifest.json` with its `rev`, in the
 manifest's order. -/
 def packages : List (String × String) := [
   ("lean-verified-asm", "4bd7a3c3a465d01d36b28b89a52d3391216a5658"),
-  ("hardwarefloat", "cc7213acfc97b9856cadf2565183914a0026baf9"),
-  ("LeanCFrontend", "a467f1b8b6975fa0af8ac5bdd4c585b0e120cc56"),
+  ("hardwarefloat", "c992de6c0d284a4b2f92db44bb7b18af6cf3260b"),
+  ("LeanCFrontend", "650ee9098637b396d621997fdb5c7d81a4559bd0"),
   ("Kraken", "ced3a53db983040c1c1d5966c343cbd983cd133a")]
 
 end Driver.Pins

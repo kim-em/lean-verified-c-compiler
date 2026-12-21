@@ -141,7 +141,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `a467f1b8` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `650ee909` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -12216,7 +12216,17 @@ the semantic rules of the expression it is (6.6p9, p11), so
 `(a + 3) - 2` for `int a[2]` and `(int *)(a + 1)` for an
 `_Alignas(16) char a[16]` are undefined although their flattened
 relocations `a + 4` and `a + 1` are within their objects
-(`static_init_ops_ub`). Otherwise (`StartupOK` fails) the program is
+(`static_init_ops_ub`). A pointer constant the frontend folded from an
+address converted to an integer and back (`ExprNode.conv`'s `replaced`,
+lean-c-frontend#451; only a `pointerToPointer` conversion in a static
+initialiser, which the frontend's `WellTyped` checker, run on every
+intake path, enforces) is evaluated as the `pointerToPointer`
+conversion it is in the AST, `replaced` ignored. Every integer on the
+folded path has the pointer's width, so the only check this skips is
+the source's `pointerToInt` range check (`RedUB.ptrToIntRange`, C17
+6.3.2.3p6: undefined if the address is not representable), which can
+fail only for a signed integer and an address at or above 2^63; the
+value is the flattened relocation's either way. Otherwise (`StartupOK` fails) the program is
 undefined from startup (`openInit` starts in `wrong`, `CStep.bootUB`;
 `static_addr_out_of_bounds_ub`).
 
@@ -15169,12 +15179,14 @@ refusal.
   statement after an expression statement has the expression's type
   (`sizeof (({ 1L; __attribute__((fallthrough)); }))` is 8, GCC 1),
   refused on the source path (`driver.stmt-expr-attr`). A sixth, older
-  than the pin (lean-c-frontend#462): GNU `__alignof__` of an
-  indirection through a pointer cast of a cast pointer offset
-  (`__alignof__(*(char *)(long *)((char *)p + 8))` with `long *p` is 1,
-  GCC 8) is refused by the driver, with every expression operand that
-  has a cast or another possible pointer conversion
-  (`driver.alignof-expr`, #899; docs/TRUST.md, *Known frontend defects*).
+  than the pin `a467f1b8` (lean-c-frontend#462, issue #899): GNU
+  `__alignof__` of an indirection through a pointer cast of a cast
+  pointer offset (`__alignof__(*(char *)(long *)((char *)p + 8))` with
+  `long *p` was 1, GCC 8), is fixed at the current pin by
+  lean-c-frontend#481, which gives GCC 14's value or refuses the operand
+  (`unsupported.alignof-expr`); the driver's refusal of such operands
+  (`driver.alignof-expr`) is gone (docs/TRUST.md, *Known frontend
+  defects*).
 
 * **Block-scope `const` compound literals stay distinct** (6.5.2.5p7,
   which lets literals with `const`-qualified types share storage). The

@@ -183,7 +183,7 @@ theorem intArith_mask {x : Nat} (hx : x < 2 ^ 64) :
 theorem pv_conv {X : Ctx} {M : Mem} {k : ConvKind} {e : Ast.Expr} {f₁ f₂ : Bool} {ty : QualType} {cat : ValueCat}
     {l : SrcPos} {k₂ : IntKind} {x : Int} (hnl : k ≠ .lvalue) (hk : intConvKind k = true) (he : intTy e.ty = true)
     (ht : ty.ty = .int k₂) (hv : pureVal X M e = some x) :
-    pureVal X M (.mk (.conv k e f₁ f₂) ty cat l) = some (convInt X.L.target k₂ x) := by
+    pureVal X M (.mk (.conv k e f₁ f₂ []) ty cat l) = some (convInt X.L.target k₂ x) := by
   cases k <;> first | exact absurd rfl hnl | simp [pureVal, hk, he, ht, hv]
 
 section
@@ -199,28 +199,28 @@ below 256 (module documentation). -/
 theorem pv_sumE {s c : Nat} (hs : s < 2 ^ 32) (hc : c < 256) (hsv : cellVal M (b + 1) 8 false 8 = some (s : Int))
     (l lb : List SrcPos) (hb : pureVal ⟨L, mA u b⟩ M (bufAt lb) = some (c : Int)) :
     pureVal ⟨L, mA u b⟩ M (sumE l lb) = some (((s * 31 + c) % 2 ^ 32 : Nat) : Int) := by
-  have h31 : pureVal ⟨L, mA u b⟩ M (.mk (.conv .usualArith (.mk (.intConst 31) tUInt .rvalue l[2]!) false false)
+  have h31 : pureVal ⟨L, mA u b⟩ M (.mk (.conv .usualArith (.mk (.intConst 31) tUInt .rvalue l[2]!) false false [])
       tULong .rvalue l[3]!) = some 31 := by
     rw [pv_conv (by decide) rfl rfl rfl rfl, convInt_ulong hT (by decide) (by decide)]
   have hmul : pureVal ⟨L, mA u b⟩ M (.mk (.arith .mul (.unsigned 64) (rdSum l[0]! l[1]!)
-      (.mk (.conv .usualArith (.mk (.intConst 31) tUInt .rvalue l[2]!) false false) tULong .rvalue l[3]!) false)
+      (.mk (.conv .usualArith (.mk (.intConst 31) tUInt .rvalue l[2]!) false false []) tULong .rvalue l[3]!) false)
       tULong .rvalue l[4]!) = some ((s * 31 : Nat) : Int) := by
     rw [pureVal]
     simp only [Ast.Expr.ty, intTy_tULong, Bool.and_self, ↓reduceIte, arithIntOf, pv_rdSum hT hsv, h31,
       intArith_mul_unsigned]
     congr 1; push_cast; exact Int.emod_eq_of_lt (by omega) (by omega)
   have hcast : pureVal ⟨L, mA u b⟩ M (.mk (.conv .usualArith (.mk (.conv .intPromotion (.mk (.conv .cast (bufAt lb)
-      true false) tUChar .rvalue l[5]!) false false) tInt .rvalue l[6]!) false false) tULong .rvalue l[7]!) =
+      true false []) tUChar .rvalue l[5]!) false false []) tInt .rvalue l[6]!) false false []) tULong .rvalue l[7]!) =
       some (c : Int) := by
     rw [pv_conv (by decide) rfl rfl rfl (pv_conv (by decide) rfl rfl rfl (pv_conv (by decide) rfl rfl rfl hb)),
       convInt_uchar hT (by omega) (by omega), convInt_int hT (by omega) (by omega),
       convInt_ulong hT (by omega) (by omega)]
   have hadd : pureVal ⟨L, mA u b⟩ M (.mk (.arith .add (.unsigned 64)
       (.mk (.arith .mul (.unsigned 64) (rdSum l[0]! l[1]!)
-        (.mk (.conv .usualArith (.mk (.intConst 31) tUInt .rvalue l[2]!) false false) tULong .rvalue l[3]!) false)
+        (.mk (.conv .usualArith (.mk (.intConst 31) tUInt .rvalue l[2]!) false false []) tULong .rvalue l[3]!) false)
         tULong .rvalue l[4]!)
-      (.mk (.conv .usualArith (.mk (.conv .intPromotion (.mk (.conv .cast (bufAt lb) true false) tUChar .rvalue l[5]!)
-        false false) tInt .rvalue l[6]!) false false) tULong .rvalue l[7]!) false) tULong .rvalue l[8]!) =
+      (.mk (.conv .usualArith (.mk (.conv .intPromotion (.mk (.conv .cast (bufAt lb) true false []) tUChar .rvalue l[5]!)
+        false false []) tInt .rvalue l[6]!) false false []) tULong .rvalue l[7]!) false) tULong .rvalue l[8]!) =
       some ((s * 31 + c : Nat) : Int) := by
     rw [pureVal]
     simp only [Ast.Expr.ty, intTy_tULong, Bool.and_self, ↓reduceIte, arithIntOf, hmul, hcast, intArith_add_unsigned]
@@ -234,7 +234,7 @@ theorem pv_sumE {s c : Nat} (hs : s < 2 ^ 32) (hc : c < 256) (hsv : cellVal M (b
 below 256 the byte holds. -/
 theorem pv_pcArg {c : Nat} (hc : c < 256) (lpb : List SrcPos) (l : SrcPos)
     (hb : pureVal ⟨L, mA u b⟩ M (bufAt lpb) = some (c : Int)) :
-    pureVal ⟨L, mA u b⟩ M (.mk (.conv .assign (bufAt lpb) false false) tInt .rvalue l) = some (c : Int) := by
+    pureVal ⟨L, mA u b⟩ M (.mk (.conv .assign (bufAt lpb) false false []) tInt .rvalue l) = some (c : Int) := by
   rw [pv_conv (by decide) rfl rfl rfl hb, convInt_int hT (by omega) (by omega)]
 
 /-- **`shown`'s condition**, `n <= 50 || n % 500 == 0 || n == 3999`, `n`
