@@ -149,7 +149,7 @@ theorem main_spec : MainSpecOK := by
   have hPc : P (log₀ ++ evs) := hP _ (WritesPre.done hw)
   obtain ⟨blkE₅, hbE₅, haE₅⟩ := hi.eblk
   obtain ⟨blkV₅, hbV₅, haV₅, -⟩ := hi.vblk
-  have hfin := hk evs M (.seq [ret0 r₂] (.endBlock [b, b + 1] (.endBlock [] .stop))) a hw ha.fn
+  have hfin := hk evs M (.seq [ret0 r₂] (.endBlock [b, b + 1] (.endBlock [] .stop))) a hw ha.fn ha.resDest
     (by simpa [Cont.scopes] using hi.ok.freeAll_two hbE₅ haE₅ hbV₅ haV₅ (by bomega))
   exact reach_of_rule (fun h => exec_nullSeqEnd (exec_nullEnd (exec_nullSeq (exec_ret rfl h)))) hPc hfin
 

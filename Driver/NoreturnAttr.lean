@@ -37,6 +37,13 @@ this module and `NoreturnBuiltins` are deleted: temporary until the
 frontend pin reaches lean-c-frontend d2e1ee74 (#379)).
 `[slice.noreturn-attribute]`.
 
+*Note (2026-12-21 AEDT, PR #978):* the pin now includes d2e1ee7 (since
+`a467f1b8`). The frontend clears `FunctionDecl.noreturn` where GCC
+ignores the promise, so the units this scan was written for now come
+without a promise and are admitted (`nr_ignored` in tests/run.sh). The
+deletion of this module and `NoreturnBuiltins` follows #978 as its own
+PR.
+
 The scan reads the tokens as `Driver.PlacementAttr` does (after
 `Syntax.liftPragmas`), and cuts them into pieces at every `;`, `{` and
 `}` at depth zero (`pieces`: outside parentheses and brackets and the

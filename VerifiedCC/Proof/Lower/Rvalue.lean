@@ -45,8 +45,8 @@ theorem node_intConst (hc : Compat X Y) {ty : QualType} {v : Int} (h : Typed.nod
   subst ht
   exact Succ.pure (valOk_sty hk _)
 
-theorem node_sizeofType (hc : Compat X Y) {ty : QualType} {t} {v : Nat} (h : Typed.node' Y ty (.sizeofType t v) fl = true) :
-    Succ (rvalueNode X ty (.sizeofType t v) fl) (ValOk ty) := by
+theorem node_sizeofType (hc : Compat X Y) {ty : QualType} {t} {v : Nat} {e} (h : Typed.node' Y ty (.sizeofType t v e) fl = true) :
+    Succ (rvalueNode X ty (.sizeofType t v e) fl) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   obtain ⟨k, hk⟩ := slice_intTy h.1
   rw [rvalueNode]
@@ -54,8 +54,8 @@ theorem node_sizeofType (hc : Compat X Y) {ty : QualType} {t} {v : Nat} (h : Typ
   subst ht
   exact Succ.pure (valOk_sty hk _)
 
-theorem node_alignofType (hc : Compat X Y) {ty : QualType} {t} {v : Nat} (h : Typed.node' Y ty (.alignofType t v) fl = true) :
-    Succ (rvalueNode X ty (.alignofType t v) fl) (ValOk ty) := by
+theorem node_alignofType (hc : Compat X Y) {ty : QualType} {t} {v : Nat} {e} (h : Typed.node' Y ty (.alignofType t v e) fl = true) :
+    Succ (rvalueNode X ty (.alignofType t v e) fl) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   obtain ⟨k, hk⟩ := slice_intTy h.1
   rw [rvalueNode]
