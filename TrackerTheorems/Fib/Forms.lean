@@ -26,7 +26,7 @@ abbrev ctx (L : Linked) (u : Nat) (b : BlockId) : Ctx := ⟨L, actOf u b⟩
 abbrev fnV (fnT : QualType) (ls : List SrcPos) : Expr := .mk (.var (.global "fib" none)) fnT .lvalue ls[0]!
 /-- `fib`, decayed. -/
 abbrev fnE (fnT pT : QualType) (ls : List SrcPos) : Expr :=
-  .mk (.conv .functionDecay (fnV fnT ls) false false) pT .rvalue ls[1]!
+  .mk (.conv .functionDecay (fnV fnT ls) false false []) pT .rvalue ls[1]!
 /-- `n - j`. -/
 abbrev argE (j : Int) (ls : List SrcPos) : Expr :=
   .mk (.arith .sub (.signed 32) (lvN ls[2]! ls[3]!) (.mk (.intConst j) tInt .rvalue ls[4]!) false) tInt .rvalue ls[5]!
@@ -34,7 +34,7 @@ abbrev argE (j : Int) (ls : List SrcPos) : Expr :=
 abbrev condC (l : List SrcPos) : Expr :=
   .mk (.cmp .lt (.signed 32) (lvN l[0]! l[1]!) (.mk (.intConst 2) tInt .rvalue l[2]!) false) tInt .rvalue l[3]!
 /-- `(long)n`. -/
-abbrev condT (l : List SrcPos) : Expr := .mk (.conv .usualArith (lvN l[4]! l[5]!) false false) tLong .rvalue l[6]!
+abbrev condT (l : List SrcPos) : Expr := .mk (.conv .usualArith (lvN l[4]! l[5]!) false false []) tLong .rvalue l[6]!
 /-- `fib(n - 1) + fib(n - 2)`. -/
 abbrev addE (fnT pT : QualType) (l ls₁ ls₂ : List SrcPos) : Expr :=
   .mk (.arith .add (.signed 64) (callFib fnT pT fibDecl.type 1 ls₁) (callFib fnT pT fibDecl.type 2 ls₂) false)

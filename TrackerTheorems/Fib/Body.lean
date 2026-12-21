@@ -38,18 +38,18 @@ abbrev tInt : QualType := .mk (.int .int) {} none
 abbrev tLong : QualType := .mk (.int .long) {} none
 
 /-- The rvalue of the parameter `n`. -/
-abbrev lvN (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (.mk (.var (.local "n")) tInt .lvalue l₁) false false) tInt .rvalue l₂
+abbrev lvN (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (.mk (.var (.local "n")) tInt .lvalue l₁) false false []) tInt .rvalue l₂
 
 /-- `fib(n - j)`, with the source positions `ls`. -/
 abbrev callFib (fnT pT : QualType) (fty : FunType) (j : Int) (ls : List SrcPos) : Expr :=
-  .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "fib" none)) fnT .lvalue ls[0]!) false false) pT .rvalue ls[1]!)
+  .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "fib" none)) fnT .lvalue ls[0]!) false false []) pT .rvalue ls[1]!)
     #[.mk (.arith .sub (.signed 32) (lvN ls[2]! ls[3]!) (.mk (.intConst j) tInt .rvalue ls[4]!) false) tInt .rvalue ls[5]!]
     fty false) tLong .rvalue ls[6]!
 
 theorem fibE_shape : ∃ (fnT pT : QualType) (fty : FunType) (l : List SrcPos) (l₁ l₂ : List SrcPos),
     fibE = .mk (.cond
       (.mk (.cmp .lt (.signed 32) (lvN l[0]! l[1]!) (.mk (.intConst 2) tInt .rvalue l[2]!) false) tInt .rvalue l[3]!)
-      (.mk (.conv .usualArith (lvN l[4]! l[5]!) false false) tLong .rvalue l[6]!)
+      (.mk (.conv .usualArith (lvN l[4]! l[5]!) false false []) tLong .rvalue l[6]!)
       (.mk (.arith .add (.signed 64) (callFib fnT pT fty 1 l₁) (callFib fnT pT fty 2 l₂) false) tLong .rvalue l[7]!))
       tLong .rvalue l[8]! :=
   ⟨_, _, _, [_, _, _, _, _, _, _, _, _], [_, _, _, _, _, _, _], [_, _, _, _, _, _, _], rfl⟩

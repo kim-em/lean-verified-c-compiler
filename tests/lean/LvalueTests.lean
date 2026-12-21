@@ -47,17 +47,17 @@ def tPUChar : QualType := .mk (.pointer tUChar) {} none
 
 /-- `p`, read. -/
 def rdPtr (x : String) (t : QualType) (c : Nat) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue (ps c)) false false) t .rvalue (ps c)
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue (ps c)) false false []) t .rvalue (ps c)
 /-- `p->b`, the lvalue: the frontend's `(*p).b`. -/
 def pb (c : Nat) : Expr := .mk (.member (.mk (.deref (rdPtr "p" tPS c) false) tS .lvalue (ps (c + 1))) 1 1) tLong .lvalue (ps (c + 1))
 /-- `return p->b;` -/
-def fE : Expr := .mk (.conv .lvalue (pb 59) false false) tLong .rvalue (ps 60)
+def fE : Expr := .mk (.conv .lvalue (pb 59) false false []) tLong .rvalue (ps 60)
 /-- `&p->b` and `*&p->b`. -/
 def gAddr : Expr := .mk (.addrOf (pb 98)) tPLong .rvalue (ps 97)
-def gE : Expr := .mk (.conv .lvalue (.mk (.deref gAddr false) tLong .lvalue (ps 96)) false false) tLong .rvalue (ps 96)
+def gE : Expr := .mk (.conv .lvalue (.mk (.deref gAddr false) tLong .lvalue (ps 96)) false false []) tLong .rvalue (ps 96)
 /-- `(unsigned char *)w` and `*(unsigned char *)w`. -/
-def hCast : Expr := .mk (.conv .pointerToPointer (rdPtr "w" tPUInt 162) true false) tPUChar .rvalue (ps 162)
-def hE : Expr := .mk (.conv .lvalue (.mk (.deref hCast false) tUChar .lvalue (ps 144)) false false) tUChar .rvalue (ps 144)
+def hCast : Expr := .mk (.conv .pointerToPointer (rdPtr "w" tPUInt 162) true false []) tPUChar .rvalue (ps 162)
+def hE : Expr := .mk (.conv .lvalue (.mk (.deref hCast false) tUChar .lvalue (ps 144)) false false []) tUChar .rvalue (ps 144)
 
 /-! The frontend's ASTs and layout. (Positions from its output.) -/
 
@@ -248,7 +248,7 @@ def bodyOf3 : Option FunctionBody := match parse' "s.c" src3 with
 def tR : QualType := .mk (.composite 1) {} none
 def tRs : QualType := .mk (.array tR (.fixed 2)) {} none
 def tD : QualType := .mk (.array tUInt (.fixed 3)) {} none
-def zeroE : Expr := .mk (.conv .assign (.mk (.intConst 0) tInt .rvalue (ps 72)) false false) tUInt .rvalue (ps 72)
+def zeroE : Expr := .mk (.conv .assign (.mk (.intConst 0) tInt .rvalue (ps 72)) false false []) tUInt .rvalue (ps 72)
 def rsSteps : Array InitStep :=
   #[.store #[.element 0, .member 1 0] zeroE, .zero #[.element 0, .member 1 1], .zero #[.element 1]]
 def lvRs : LocalVar := { name := "rs", source := "rs", type := tRs, align := 4, loc := ps 63 }
