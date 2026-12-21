@@ -469,10 +469,10 @@ output that cannot be read fails the link.
 program's and the manifest's); the frontend's `WellTyped` checker
 accepts the program; `Slice.prune` removes the system-header
 definitions its reference scan finds unused, by the classification
-below (the scan can miss a reference that only a typed static
-initializer keeps, `_Bool b = &hidden;` for a system header's
-`static int hidden;`, #503: the checker after pruning then refuses the
-unit, as a bug of the intake), and, whatever the
+below (the scan reads typed static initializers too, so `_Bool b =
+&hidden;` keeps a system header's `static int hidden;`, #922; a unit
+the checker refuses after pruning is refused as a bug of the intake),
+and, whatever the
 classification, the other names of the symbols it removes and the
 string literal objects no kept definition designates (`unit.strings`:
 `sizeof "abc"`'s literal, an unevaluated operand, C17 6.5.3.4p2, is

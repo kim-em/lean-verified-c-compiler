@@ -19,6 +19,11 @@ live instance.
 
 `switch_enter`: the same for the scopes a `switch` enters.
 
+The instances of the continuation's scopes end with the `alloca`
+blocks of the outermost scope (`KI.shape`), which no slot but a
+parameter has as its instance (`AX`), so the code decides by slots
+alone.
+
 Owner: lane B.
 -/
 
@@ -157,18 +162,91 @@ theorem keptPart_mono (a : Lc.Act) {keep keep' : List BlockId} (hk : ∀ b ∈ k
       rw [keptOf_none hk hn]
       exact h
 
+/-- Instances that no slot of the path has do not change what
+`keptPart` keeps (the instances of dynamic slots, `dynExit`). -/
+theorem keptOf_extra (a : Lc.Act) {E keep : List BlockId} : ∀ {ss : List SlotId},
+    (∀ x ∈ ss, ∀ b, a.slots x = some b → b ∉ E) → Lc.keptOf a (E ++ keep) ss = Lc.keptOf a keep ss
+  | [], _ => rfl
+  | s :: ss, h => by
+    have ih := keptOf_extra a (E := E) (keep := keep) (ss := ss) fun x hx => h x (List.mem_cons_of_mem _ hx)
+    simp only [Lc.keptOf, List.mapM_cons] at ih ⊢
+    rw [ih]
+    cases hs : a.slots s with
+    | none => rfl
+    | some b =>
+      have hb := h s (List.mem_cons_self ..) b hs
+      simp [hb]
+
+theorem keptPart_extra (a : Lc.Act) {E keep : List BlockId} :
+    ∀ {fs : List Lc.PathFrame} {k : Lc.Cont}, (∀ x ∈ (Lc.PathFrame.scopes fs).flatten, ∀ b, a.slots x = some b → b ∉ E) →
+      Lc.keptPart a (E ++ keep) fs k = Lc.keptPart a keep fs k
+  | [], _, _ => rfl
+  | .seq b :: fs, k, h => by simp only [Lc.keptPart]; exact keptPart_extra a h
+  | .block :: fs, k, h => by simp only [Lc.keptPart]; exact keptPart_extra a h
+  | .loop b :: fs, k, h => by simp only [Lc.keptPart]; exact keptPart_extra a h
+  | .scope ss :: fs, k, h => by
+    simp only [Lc.keptPart]
+    rw [keptOf_extra a fun x hx => h x (by simp [Lc.PathFrame.scopes, hx])]
+    split
+    · exact keptPart_extra a fun x hx => h x (by simp [Lc.PathFrame.scopes, hx])
+    · rfl
+
 /-! ### Enclosing scopes -/
 
 /-- The slots of the enclosing scopes and the parameters are distinct. -/
-theorem KI.nodup {F σ env k kt} (h : KI B F σ env k kt) (hp : (F.params.map (·.1)).Nodup) :
+theorem KI.nodup {F σ T Δ env k kt} (h : KI B F σ T Δ env k kt) (hp : (F.params.map (·.1)).Nodup) :
     (scopeSlots env ++ F.params.map (·.1)).Nodup := by
   induction h with
   | top => simpa [scopeSlots] using hp
-  | seq _ _ _ ih | jump _ _ _ ih => exact ih
-  | block _ _ ih | loop _ _ _ _ _ ih => simpa [scopeSlots] using ih
-  | @scope env k kt ss bs _ _ hn hd ih =>
+  | seq _ _ _ _ ih | jump _ _ _ ih => exact ih
+  | block _ _ ih | loop _ _ _ _ _ _ ih => simpa [scopeSlots] using ih
+  | @scope T Δ env k kt ss bs _ _ hn hd _ ih =>
     simp only [scopeSlots, List.append_assoc]
     exact List.nodup_append.2 ⟨hn, ih, fun x hx y hy he => hd x hx (he ▸ hy)⟩
+
+/-- The slots of the enclosing scopes are not dynamic. -/
+theorem KI.nodyn {F σ T Δ env k kt} (h : KI B F σ T Δ env k kt) :
+    ∀ x ∈ scopeSlots env, x ∉ F.dyns.map (·.id) := by
+  induction h with
+  | top => simp [scopeSlots]
+  | seq _ _ _ _ ih | jump _ _ _ ih => exact ih
+  | block _ _ ih | loop _ _ _ _ _ _ ih => simpa [scopeSlots] using ih
+  | scope _ _ _ _ hy ih =>
+    intro x hx
+    simp only [scopeSlots, List.mem_append] at hx
+    rcases hx with hx | hx
+    · exact hy x hx
+    · exact ih x hx
+
+/-- The instances of the outermost scope (the parameters' and the
+`alloca` blocks) are no slot's but a parameter's. -/
+def AX (F : Cfg.Func) (σ : Slots) (k : Lc.Cont) : Prop :=
+  ∀ y b, σ y = some b → b ∈ k.base.scopes → y ∈ F.params.map (·.1)
+
+theorem map_some_split {l : List BlockId} {M : List (Option BlockId)} {xs : List BlockId}
+    (h : l.map some = M ++ xs.map some) : ∃ l₁, l = l₁ ++ xs ∧ l₁.map some = M := by
+  obtain ⟨l₁, l₂, rfl, h1, h2⟩ := List.map_eq_append_iff.1 h
+  have : l₂ = xs := (List.map_inj_right (fun _ _ h => Option.some.inj h)).1 h2
+  exact ⟨l₁, by rw [this], h1⟩
+
+theorem filter_not_mem_shared {A A' xs : List BlockId} (hn : (A ++ xs).Nodup) :
+    (A ++ xs).filter (fun b => decide (b ∉ A' ++ xs)) = A.filter (fun b => decide (b ∉ A')) := by
+  have hd := (List.nodup_append.1 hn).2.2
+  have h1 : xs.filter (fun b => decide (b ∉ A' ++ xs)) = [] := List.filter_eq_nil_iff.2 fun b hb => by simp [hb]
+  rw [List.filter_append, h1, List.append_nil]
+  exact List.filter_congr fun b hb => by
+    have : b ∉ xs := fun h => hd b hb b h rfl
+    simp [this]
+
+theorem filter_mem_shared {A A' xs : List BlockId} (hn : (A ++ xs).Nodup) :
+    (A ++ xs).filter (fun b => decide (b ∈ A' ++ xs)) = A.filter (fun b => decide (b ∈ A')) ++ xs := by
+  have hd := (List.nodup_append.1 hn).2.2
+  have h1 : xs.filter (fun b => decide (b ∈ A' ++ xs)) = xs := List.filter_eq_self.2 fun b hb => by simp [hb]
+  rw [List.filter_append, h1]
+  congr 1
+  exact List.filter_congr fun b hb => by
+    have : b ∉ xs := fun h => hd b hb b h rfl
+    simp [this]
 
 /-- `Enter` changes only the slot instances. -/
 theorem enter_eq {a m fs k a' m' k'} (h : Lc.Enter a m fs k a' m' k') : a' = { a with slots := a'.slots } := by
@@ -213,27 +291,47 @@ theorem filter_mem_append {S P Q : List SlotId} (hSP : ∀ x ∈ S, x ∉ P) :
   congr 1
   exact List.filter_congr fun x hx => by simp [hSP x hx]
 
+/-- A labelled statement runs with its label's stack. -/
+theorem dyn_labelled {Λ : Nat → List SlotId} {T : List (List SlotId)} {Δ Δo : List SlotId} {t : Lc.Stmt} {l : Nat}
+    (ht : t.labelId = some l) (h : t.dyn Λ T Δ = some Δo) : Λ l = Δ := by
+  cases t with
+  | label l' b => simp only [Lc.Stmt.labelId, Option.some.injEq] at ht; subst ht; exact (dyn_label h).1
+  | case l' lo hi b => simp only [Lc.Stmt.labelId, Option.some.injEq] at ht; subst ht; exact (dyn_case h).1
+  | dflt l' b => simp only [Lc.Stmt.labelId, Option.some.injEq] at ht; subst ht; exact (dyn_dflt h).1
+  | _ => simp [Lc.Stmt.labelId] at ht
+
+/-- `Enter` keeps the end of the function body. -/
+theorem Enter.base {a m fs k a' m' k'} (h : Lc.Enter a m fs k a' m' k') {ys : List BlockId}
+    (hk : k.base = .scope ys .stop) : k'.base = .scope ys .stop := by
+  induction h with
+  | nil => exact hk
+  | seq _ ih | block _ ih | loop _ ih => exact ih hk
+  | scope _ _ ih => exact ih (by simp only [Lc.Cont.base, hk])
+
 /-- **What a `goto` does**, statically and dynamically: its target `t`
 (the label's statement) and path `fs₀`; the continuation `K` of the
 scopes it keeps and the frames `rest` it enters (`Lc.keptPart`), whose
-scopes are those its code allocates; the instances its code frees are
-those `Lc` frees, and the code of `t` implements it after the jump. -/
-theorem goto_spec {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slots) {env : List Ctl}
+scopes are those its code allocates, with no instance among `K`'s; the
+instances its code frees are those `Lc` frees, and the code of `t`
+implements it after the jump, run with its label's stack. -/
+theorem goto_spec {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slots) (hds : a.fn.DynScoped)
+    {T : List (List SlotId)} {Δ : List SlotId} {env : List Ctl}
     {k : Lc.Cont} {kt : Tail} {l : Nat} {path : List (List SlotId)}
-    (hk : KI a.fn.body (lineariseFunc a.fn) a.slots env k kt)
-    (hs : StmtOK a.fn.body (lineariseFunc a.fn) env (.goto l path)) :
+    (hk : KI a.fn.body (lineariseFunc a.fn) a.slots T Δ env k kt)
+    (hs : StmtOK a.fn.body (lineariseFunc a.fn) env (.goto l path))
+    (hax : AX (lineariseFunc a.fn) a.slots k) (hknd : k.scopes.Nodup) :
     ∃ fs₀ t K rest, Lc.seek (.label l) a.fn.body = some (fs₀, t) ∧
       Lc.keptPart a k.scopes fs₀ k.base = (K, rest) ∧ Lc.keptPart a K.scopes fs₀ K.base = (K, rest) ∧
-      t.labelId = some l ∧
+      (∀ E : List BlockId, (∀ b ∈ E, ∀ x, a.slots x = some b → x ∈ (lineariseFunc a.fn).dyns.map (·.id)) →
+        Lc.keptPart a (E ++ k.scopes) fs₀ k.base = (K, rest)) ∧
+      K.base = k.base ∧ (∀ b ∈ K.scopes, b ∈ k.scopes) ∧ t.labelId = some l ∧
       Lc.PathFrame.scopes rest = path.drop (Lc.keptScopes (scopeSlots env) path).length ∧
       (Lc.PathFrame.scopes rest).flatten.Nodup ∧
-      K.scopes.map some =
-        (Lc.keptSlots (scopeSlots env) path ++ (lineariseFunc a.fn).params.map (·.1)).map a.slots ∧
-      (∀ x ∈ (Lc.PathFrame.scopes rest).flatten,
-        x ∉ Lc.keptSlots (scopeSlots env) path ++ (lineariseFunc a.fn).params.map (·.1)) ∧
+      (∀ x ∈ (Lc.PathFrame.scopes rest).flatten, ∀ b, a.slots x = some b → b ∉ K.scopes) ∧
+      (∀ x ∈ (Lc.PathFrame.scopes rest).flatten, x ∉ (lineariseFunc a.fn).dyns.map (·.id)) ∧
       (∀ a' m m' k', Lc.Enter a m rest K a' m' k' →
-        ∃ env', SI a.fn.body (lineariseFunc a.fn) a'.slots env' t k' ([], goto l)) ∧
-      (cact a k.scopes).instances ((scopeSlots env).filter (· ∉ Lc.keptSlots (scopeSlots env) path)) =
+        ∃ env' T', SI a.fn.body (lineariseFunc a.fn) a'.slots T' (labs a.fn.body l) env' t k' ([], goto l)) ∧
+      ((scopeSlots env).filter (· ∉ Lc.keptSlots (scopeSlots env) path)).filterMap a.slots =
         k.scopes.filter (· ∉ K.scopes) ∧
       Cfg.eraseEach k.scopes (k.scopes.filter (· ∉ K.scopes)) = K.scopes ∧
       ((scopeSlots env).filter (· ∉ Lc.keptSlots (scopeSlots env) path) = [] ↔ ∀ b ∈ k.scopes, b ∈ K.scopes) := by
@@ -245,8 +343,9 @@ theorem goto_spec {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slot
   rename_i fs₀ t hseek
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, decide_eq_true_eq] at hg
   obtain ⟨⟨hpath, hord⟩, hin⟩ := hg
+  unfold AX at hax
   generalize hSdef : scopeSlots env = S at hord hin ⊢
-  generalize hPdef : (lineariseFunc a.fn).params.map (·.1) = P
+  generalize hPdef : (lineariseFunc a.fn).params.map (·.1) = P at hax
   obtain ⟨hl, -, -, hbuilt⟩ := lineariseFunc_spec hck
   have hB := body_binders hck
   have hmem := Lc.mem_of_seek hseek
@@ -255,16 +354,21 @@ theorem goto_spec {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slot
     (hB.1.sublist hsub).sublist (List.sublist_append_left _ _)
   have hfP : ∀ x ∈ (Lc.PathFrame.scopes fs₀).flatten, x ∉ P := fun x hx => by
     rw [← hPdef]; exact hB.2 x (hsub.subset (List.mem_append_left _ hx))
-  have hsc := hk.scopes_eq
-  rw [hSdef, hPdef] at hsc
-  obtain ⟨bs, hbase, hbs⟩ := hk.base
+  have hfD : ∀ x ∈ (Lc.PathFrame.scopes fs₀).flatten, x ∉ (lineariseFunc a.fn).dyns.map (·.id) := fun x hx =>
+    (stmtOK_body hck).nodyn x (hsub.subset (List.mem_append_left _ hx))
+  obtain ⟨bs, xs, A, hbase, hbs, hkA, hA⟩ := hk.shape
+  rw [hSdef, hPdef] at hA
   rw [hPdef] at hbs
   have hnd := hk.nodup (params_nodup hck)
   rw [hSdef, hPdef] at hnd
   have hSP : ∀ x ∈ S, x ∉ P := fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx x hx' rfl
-  have hdef := isSome_of_map hsc
-  have hks : k.scopes = (S ++ P).filterMap a.slots := (filterMap_of_map hsc.symm).symm
-  have hinK := inK_of_map hsc
+  have hdef := isSome_of_map hA
+  have hAf : A = (S ++ P).filterMap a.slots := (filterMap_of_map hA.symm).symm
+  have hinA := inK_of_map hA
+  have hinK : ∀ y ∈ S ++ P, ∀ b, a.slots y = some b → b ∈ k.scopes := fun y hy b hb => by
+    rw [hkA]; exact List.mem_append_left _ (hinA y hy b hb)
+  have hbsc : k.base.scopes = bs ++ xs := by rw [hbase]; simp [Lc.Cont.scopes]
+  have hAnd : (A ++ xs).Nodup := hkA ▸ hknd
   generalize hkp : Lc.keptPart a k.scopes fs₀ k.base = p
   obtain ⟨K, rest⟩ := p
   obtain ⟨pre, hfs, hbk, hKs, hfirst⟩ := keptPart_build a k.scopes hkp
@@ -272,25 +376,33 @@ theorem goto_spec {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slot
     intro b hb
     rcases hKs b hb with h | h
     · exact h
-    · rw [hbase] at h
-      simp only [Lc.Cont.scopes, List.append_nil] at h
-      obtain ⟨y, hy, hyb⟩ := of_inK hbs.symm b h
-      exact hinK y (List.mem_append_right _ hy) b hyb
-  have hK : K.scopes.map some = (frameSlots pre ++ P).map a.slots := by
-    rw [hbk.scopes, List.map_append, hbase, hbs]; simp [Lc.Cont.scopes]
+    · rw [hbsc] at h
+      rcases List.mem_append.1 h with h | h
+      · obtain ⟨y, hy, hyb⟩ := of_inK hbs.symm b h
+        exact hinK y (List.mem_append_right _ hy) b hyb
+      · rw [hkA]; exact List.mem_append_right _ h
+  have hKm : K.scopes.map some = (frameSlots pre ++ P).map a.slots ++ xs.map some := by
+    rw [hbk.scopes, hbase]; simp [Lc.Cont.scopes, hbs]
+  obtain ⟨A', hKA', hA'⟩ := map_some_split hKm
+  have hA'f : A' = (frameSlots pre ++ P).filterMap a.slots := (filterMap_of_map hA'.symm).symm
   have hpreF : ∀ x ∈ frameSlots pre, x ∈ (Lc.PathFrame.scopes fs₀).flatten := fun x hx => by
     rw [hfs, scopes_append, List.flatten_append]; exact List.mem_append_left _ (mem_frameSlots.1 hx)
   have hrestF : ∀ x ∈ (Lc.PathFrame.scopes rest).flatten, x ∈ (Lc.PathFrame.scopes fs₀).flatten := fun x hx => by
     rw [hfs, scopes_append, List.flatten_append]; exact List.mem_append_right _ hx
   have hpreS : ∀ x ∈ frameSlots pre, x ∈ S := by
     intro x hx
-    obtain ⟨b, hbx⟩ := Option.isSome_iff_exists.1 (isSome_of_map hK x (List.mem_append_left _ hx))
-    have hbK := inK_of_map hK x (List.mem_append_left _ hx) b hbx
-    obtain ⟨y, hy, hyb⟩ := of_inK hsc b (hKk b hbK)
-    have hxy := hinj x y b hbx hyb; subst hxy
-    rcases List.mem_append.1 hy with h | h
-    · exact h
-    · exact absurd h (hfP x (hpreF x hx))
+    obtain ⟨b, hbx⟩ := Option.isSome_iff_exists.1 (isSome_of_map hA' x (List.mem_append_left _ hx))
+    have hbK : b ∈ K.scopes := by
+      rw [hKA']; exact List.mem_append_left _ (inK_of_map hA' x (List.mem_append_left _ hx) b hbx)
+    have hbk' := hKk b hbK
+    rw [hkA] at hbk'
+    rcases List.mem_append.1 hbk' with h | h
+    · obtain ⟨y, hy, hyb⟩ := of_inK hA b h
+      have hxy := hinj x y b hbx hyb; subst hxy
+      rcases List.mem_append.1 hy with h | h
+      · exact h
+      · exact absurd h (hfP x (hpreF x hx))
+    · exact absurd (hax x b hbx (by rw [hbsc]; exact List.mem_append_right _ h)) (hfP x (hpreF x hx))
   have hpath' : path = Lc.PathFrame.scopes pre ++ Lc.PathFrame.scopes rest := by
     rw [← hpath, hfs, scopes_append]
   have hkeptS : Lc.keptScopes S path = Lc.PathFrame.scopes pre := by
@@ -318,46 +430,53 @@ theorem goto_spec {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slot
   have hdisj : ∀ x ∈ frameSlots pre, x ∉ (Lc.PathFrame.scopes rest).flatten := fun x hx hx' =>
     (List.nodup_append.1 hfnd').2.2 x (mem_frameSlots.1 hx) x hx' rfl
   have hKbase : K.base = k.base := by rw [hbk.base (by rw [hbase]; rfl), hbase]
-  have hKs' : K.scopes = (frameSlots pre ++ P).filterMap a.slots := (filterMap_of_map hK.symm).symm
   have hnot : k.scopes.filter (· ∉ K.scopes) = (S.filter (· ∉ frameSlots pre)).filterMap a.slots := by
+    rw [hkA, hKA', filter_not_mem_shared hAnd, hAf, hA'f]
     have e := filterMap_filter hinj (frameSlots pre ++ P) false hdef
     rw [filter_not_mem_append hSP] at e
-    rw [hks, hKs']
     refine Eq.trans (List.filter_congr fun b _ => decide_not_eq) (e.trans ?_)
     congr 1
-  have hknd : k.scopes.Nodup := hks ▸ nodup_filterMap hinj hnd
-  refine ⟨fs₀, t, K, rest, hseek, hkp, ?_, labelId_of_hits hmem.2, by rw [hrest, hkeptS], ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨fs₀, t, K, rest, hseek, hkp, ?_, fun E hE => ?_, hKbase, hKk, labelId_of_hits hmem.2, hrest,
+    (List.nodup_append.1 hfnd').2.1, ?_, fun x hx => hfD x (hrestF x hx), ?_, hnot.symm, ?_, ?_⟩
   · rw [hKbase]
     exact keptPart_mono a hKk hkp fun b hb => hb
-  · exact (List.nodup_append.1 hfnd').2.1
-  · exact hK
-  · intro x hx hx'
-    rcases List.mem_append.1 hx' with h | h
-    · exact hin x (by rw [← hrest]; exact hx) (hpreS x h)
-    · exact hfP x (hrestF x hx) h
+  · rw [keptPart_extra a fun x hx b hb hbE => hfD x hx (hE b hbE x hb)]; exact hkp
+  · intro x hx b hb hbK
+    rw [hKA'] at hbK
+    rcases List.mem_append.1 hbK with h | h
+    · obtain ⟨y, hy, hyb⟩ := of_inK hA' b h
+      have hxy := hinj x y b hb hyb; subst hxy
+      rcases List.mem_append.1 hy with h' | h'
+      · exact hdisj x h' hx
+      · exact hfP x (hrestF x hx) h'
+    · exact hfP x (hrestF x hx) (hax x b hb (by rw [hbsc]; exact List.mem_append_right _ h))
   · intro a' m m' k' hE
     obtain ⟨hbk', hout⟩ := enter_build hE (frameSlots_nodup (List.nodup_append.1 hfnd').2.1)
     have hbkpre : BuildK a'.slots pre k.base K := hbk.congr fun x hx => hout x fun h => hdisj x hx (mem_frameSlots.1 h)
     have hall := hbkpre.append hbk'
     rw [← hfs, hbase] at hall
-    have htop : KI a.fn.body (lineariseFunc a.fn) a'.slots [] (.scope bs .stop) ([], .ret none []) := by
-      refine .top ?_ hk.static
+    have htop : KI a.fn.body (lineariseFunc a.fn) a'.slots [] [] [] (.scope (bs ++ xs) .stop) ([], .ret none []) := by
+      refine .top ?_
       rw [hPdef, ← hbs]
       exact List.map_congr_left fun x hx => hout x fun h => hfP x (hrestF x (mem_frameSlots.1 h)) hx
-    obtain ⟨env', kt', st', hk', hs', hb'⟩ := cands_si hl a.fn.body htop (stmtOK_body hck hk.static) hbuilt hmem.1 hall
+    have hbd : a.fn.body.dyn (labs a.fn.body) [] [] = some [] := hds.1
+    obtain ⟨T', Δt, Δt', env', kt', st', hk', hs', hb', hd'⟩ :=
+      cands_si hl a.fn.body htop (stmtOK_body hck) hbd hbuilt hmem.1 hall
     obtain ⟨t₀, st₀, hcode, -⟩ := label_code hl (labelId_of_hits hmem.2) hb'
-    exact ⟨env', kt', st', hk', hs', hb', hcode.symm⟩
-  · rw [hnot]
-    simp only [Cfg.Act.instances, cact]
-    refine List.filter_eq_self.2 fun b hb => ?_
-    obtain ⟨y, hy, hyb⟩ := List.mem_filterMap.1 hb
-    exact decide_eq_true (hinK y (List.mem_append_left _ (List.mem_filter.1 hy).1) b hyb)
+    have hΔ := dyn_labelled (labelId_of_hits hmem.2) hd'
+    exact ⟨env', T', kt', st', Δt', hk', hs', hb', hcode.symm, by rw [hΔ]; exact hd'⟩
   · rw [eraseEach_nodup _ hknd]
+    have hfl : k.scopes.filter (fun b => decide (b ∉ k.scopes.filter (· ∉ K.scopes))) =
+        k.scopes.filter (fun b => decide (b ∈ K.scopes)) :=
+      List.filter_congr fun b hb => by simp [List.mem_filter, hb]
+    rw [hfl, hkA, hKA', filter_mem_shared hAnd]
+    congr 1
     have e := filterMap_filter hinj (frameSlots pre ++ P) true hdef
     rw [filter_mem_append hSP, hord] at e
-    rw [hKs', ← e, ← hks, ← hKs']
-    refine List.filter_congr fun b hb => ?_
-    simp [List.mem_filter, hb]
+    have e' : A.filter (fun b => decide (b ∈ A') == true) = A' := by rw [hAf, hA'f]; exact e
+    calc A.filter (fun b => decide (b ∈ A')) = A.filter (fun b => decide (b ∈ A') == true) :=
+          List.filter_congr fun b _ => by simp
+      _ = A' := e'
   · constructor
     · intro h b hb
       refine Classical.byContradiction fun hn => ?_
@@ -373,40 +492,91 @@ theorem goto_spec {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slot
 
 /-! ### `switch` -/
 
-/-- **What a `switch` enters**: at a labelled statement `t` of its body,
-through the frames `fs`, whose slots are bound once and are not those of
-an enclosing scope or a parameter; after `Lc` enters them, the code of
-`t` implements it. -/
-theorem switch_enter {a : Lc.Act} (hck : a.fn.check = true) {env : List Ctl} {k : Lc.Cont} {kt : Tail} {st : St}
+/-- A `switch`'s `case` labels run with the `switch`'s stack. -/
+theorem switchStacks_case {Λ : Nat → List SlotId} {Δ : List SlotId} {body : Lc.Stmt}
+    (h : body.switchStacks Λ Δ = true) {fs : List Lc.PathFrame} {l : Nat} {lo hi : Int} {b : Lc.Stmt}
+    (hm : (fs, .case l lo hi b) ∈ body.cands false) : Λ l = Δ := by
+  unfold Lc.Stmt.switchStacks at h
+  have := List.all_eq_true.1 (Bool.and_eq_true _ _ ▸ h).1 _ hm
+  simpa using this
+
+/-- The `default` a `switch` falls back to (`seek .dflt`, the target of
+`switchFallback`) runs with the `switch`'s stack. -/
+theorem switchStacks_dflt {Λ : Nat → List SlotId} {Δ : List SlotId} {body : Lc.Stmt}
+    (h : body.switchStacks Λ Δ = true) {fs : List Lc.PathFrame} {t : Lc.Stmt}
+    (hd : Lc.seek .dflt body = some (fs, t)) {l : Nat} (hl : t.labelId = some l) : Λ l = Δ := by
+  unfold Lc.Stmt.switchStacks at h
+  have := (Bool.and_eq_true _ _ ▸ h).2
+  rw [hd] at this
+  simp only [hl, Option.getD_some] at this
+  simpa using this
+
+/-- **The label a `switch` selects runs with the `switch`'s stack**: a
+`case` label (`switchStacks_case`), or the `default` it falls back to
+(`switchStacks_dflt`). -/
+theorem switchStacks_sel {Λ : Nat → List SlotId} {Δ : List SlotId} {body : Lc.Stmt}
+    (h : body.switchStacks Λ Δ = true) {n : Int} {fs : List Lc.PathFrame} {t : Lc.Stmt}
+    (hsel : Lc.selectCase n body = some (fs, t)) {l : Nat} (hl : t.labelId = some l) : Λ l = Δ := by
+  unfold Lc.selectCase at hsel
+  cases h1 : Lc.seek (.case n) body with
+  | some p =>
+    rw [h1] at hsel
+    simp only [Option.orElse_some, Option.some.injEq] at hsel
+    subst hsel
+    obtain ⟨hm, hh⟩ := Lc.mem_of_seek h1
+    cases t with
+    | case l' lo hi b =>
+      simp only [Lc.Stmt.labelId, Option.some.injEq] at hl
+      subst hl
+      exact switchStacks_case h hm
+    | _ => simp [Lc.JumpTo.hits] at hh
+  | none =>
+    rw [h1] at hsel
+    simp only [Option.orElse_none] at hsel
+    exact switchStacks_dflt h hsel hl
+
+/-- **What a `switch` enters**: at the label `t` it selects (`hsel`) in
+its body, through the frames `fs`, whose slots are bound once and are
+not those of an enclosing scope, a parameter or a dynamic slot; after
+`Lc` enters them, the code of `t` implements it, run with the
+`switch`'s stack. -/
+theorem switch_enter {a : Lc.Act} (hck : a.fn.check = true) {T : List (List SlotId)} {Δ : List SlotId}
+    {env : List Ctl} {k : Lc.Cont} {kt : Tail} {st : St}
     {w : Bits} {sg : Bool} {e : Expr (.int w sg)} {body : Lc.Stmt} {fs : List Lc.PathFrame} {t : Lc.Stmt}
-    (hk : KI a.fn.body (lineariseFunc a.fn) a.slots env k kt)
+    (hk : KI a.fn.body (lineariseFunc a.fn) a.slots T Δ env k kt)
     (hs : StmtOK a.fn.body (lineariseFunc a.fn) env (.switch e body))
+    (hd : (Lc.Stmt.switch e body).dyn (labs a.fn.body) T Δ = some Δ)
     (hb : Built (lineariseFunc a.fn) (go body (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2)
-    (hm : (fs, t) ∈ body.cands false) :
+    (hm : (fs, t) ∈ body.cands false) {n : Int} (hsel : Lc.selectCase n body = some (fs, t)) :
     ∃ l, t.labelId = some l ∧ (Lc.PathFrame.scopes fs).flatten.Nodup ∧
       (∀ x ∈ (Lc.PathFrame.scopes fs).flatten, x ∉ scopeSlots env ++ (lineariseFunc a.fn).params.map (·.1)) ∧
+      (∀ x ∈ (Lc.PathFrame.scopes fs).flatten, x ∉ (lineariseFunc a.fn).dyns.map (·.id)) ∧
       (∀ a' m m' k', Lc.Enter a m fs (.block k) a' m' k' →
-        ∃ env', SI a.fn.body (lineariseFunc a.fn) a'.slots env' t k' ([], goto l)) := by
+        ∃ env' T', SI a.fn.body (lineariseFunc a.fn) a'.slots T' Δ env' t k' ([], goto l)) := by
   obtain ⟨hl, -, -, -⟩ := lineariseFunc_spec hck
+  obtain ⟨hdb, hsw, -⟩ := dyn_switch hd
   obtain ⟨l, hlab, -⟩ := Lc.mem_cands_label hm
   have hsub := Lc.mem_cands_binders hm
   have hbnd : body.binders.Nodup := hs.nodup
   have hfnd : (Lc.PathFrame.scopes fs).flatten.Nodup := (hbnd.sublist hsub).sublist (List.sublist_append_left _ _)
+  have hxb : ∀ x ∈ (Lc.PathFrame.scopes fs).flatten, x ∈ (Lc.Stmt.switch e body).binders := fun x hx =>
+    hsub.subset (List.mem_append_left _ hx)
   have hout : ∀ x ∈ (Lc.PathFrame.scopes fs).flatten, x ∉ scopeSlots env ++ (lineariseFunc a.fn).params.map (·.1) := by
     intro x hx hx'
-    have hxb : x ∈ (Lc.Stmt.switch e body).binders := hsub.subset (List.mem_append_left _ hx)
     rcases List.mem_append.1 hx' with h | h
-    · exact hs.disj x hxb h
-    · exact hs.par x hxb h
-  refine ⟨l, hlab, hfnd, hout, fun a' m m' k' hE => ?_⟩
+    · exact hs.disj x (hxb x hx) h
+    · exact hs.par x (hxb x hx) h
+  refine ⟨l, hlab, hfnd, hout, fun x hx => hs.nodyn x (hxb x hx), fun a' m m' k' hE => ?_⟩
   obtain ⟨hbk, ho⟩ := enter_build hE (frameSlots_nodup hfnd)
-  have hk' : KI a.fn.body (lineariseFunc a.fn) a'.slots env k kt :=
+  have hk' : KI a.fn.body (lineariseFunc a.fn) a'.slots T Δ env k kt :=
     hk.slots (fun x hx => ho x fun h => hout x (mem_frameSlots.1 h) (List.mem_append_left _ hx))
       (fun x hx => ho x fun h => hout x (mem_frameSlots.1 h) (List.mem_append_right _ hx))
-  obtain ⟨env', kt', st', hk'', hs', hb'⟩ :=
-    cands_si hl body (.block hk' (mat_runs hl hb.go)) (hs.switch _) hb hm hbk
+  obtain ⟨T', Δt, Δt', env', kt', st', hk'', hs', hb', hd'⟩ :=
+    cands_si hl body (.block hk' (mat_runs hl hb.go)) (hs.switch _) hdb hb hm hbk
   obtain ⟨t₀, st₀, hcode, -⟩ := label_code hl hlab hb'
-  exact ⟨env', kt', st', hk'', hs', hb', hcode.symm⟩
+  have hΔt := dyn_labelled hlab hd'
+  have hΔ := switchStacks_sel hsw hsel hlab
+  exact ⟨env', T', kt', st', Δt', hk'', hs', hb', hcode.symm, by rw [← hΔ, hΔt]; exact hd'⟩
 
 /-! ### The shape of the code of a jump -/
 

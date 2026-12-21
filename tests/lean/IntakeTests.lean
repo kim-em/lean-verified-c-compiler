@@ -4569,3 +4569,141 @@ theorem alloca_node_refused :
       VerifiedCC.Frontend.Typed.check (allocaUnit (.alloca none none))) =
     ([("slice.builtin", some allocaLoc)], ["slice.builtin"], ["slice.builtin"], false) := by
   decide +kernel
+
+/-! ### #1034: refusals name what they refuse
+
+A pointer conversion whose chain start and destination differ only in
+what `Slice.sameButQuals` drops (qualifiers and the GNU alignment), one
+of them outside the slice, is no longer taken as type-changing by
+`startsTC` (`tcIn` still judges each intermediate conversion of the
+chain on its own), so it is no longer also refused as `slice.pun`, and
+the unit is still refused, by the type checks (and,
+where they apply, the conversion check): the set of refused units is
+unchanged. A byte member access through a conversion
+that changes the structure type is still `slice.pun`, and an admitted
+qualifier-only one (`const`) stays in. -/
+
+private def pairs? (src : String) : Option (List (String × String)) :=
+  (elab? src).map fun p => (check p).toList.map fun r => (r.id, r.message)
+
+private def puns : String := "struct S { char c; int i; }; struct S s; "
+
+#guard (ids? (puns ++ "int f(void) { return ((const volatile struct S *)&s)->c; }")).map
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
+#guard ids? (puns ++ "int f(void) { return ((const struct S *)&s)->c; }") == some []
+#guard ids? (puns ++ "struct T { char d; int j; }; int f(void) { return ((struct T *)&s)->d; }") ==
+  some ["slice.pun", "slice.pun"]
+#guard (ids? "int f(void) { double x = 1; return *(const volatile double *)&x > 0.0; }").map
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
+#guard (ids? "int f(void) { double x = 1; return ((const volatile double *)&x)[0] > 0.0; }").map
+    (fun l => (l.contains "slice.pun", !l.isEmpty)) == some (false, true)
+
+-- A pair of types the same but for qualifiers at every depth, and two
+-- that differ.
+#guard sameButQuals (.pointer (.mk (.float .double) {} none))
+  (.pointer (.mk (.float .double) { const := true, volatile := true } none))
+#guard !sameButQuals (.pointer (.mk (.float .double) {} none)) (.pointer (.mk (.float .float) {} none))
+#guard !sameButQuals (.pointer (.mk (.array (.mk (.float .double) {} none) (.fixed 2)) {} none))
+  (.pointer (.mk (.array (.mk (.float .double) {} none) (.fixed 3)) {} none))
+
+-- A refused operation names the type it is computed in: a compound
+-- assignment in `long double` (besides the type checks' refusals).
+#guard (pairs? "int f(long double x) { int y = 1; return y += x; }").map
+    (·.contains ("slice.expr", "a compound assignment computed in type 'long double', outside integer arithmetic and floating + - * /")) ==
+  some true
+-- An integer kind outside the slice is named by its type.
+#guard (pairs? "int f(int x) { int y = 1; return y += (__int128)x; }").map
+    (·.contains ("slice.expr", "a compound assignment computed in type '__int128', outside integer arithmetic and floating + - * /")) ==
+  some true
+
+-- An access through a volatile, or nested volatile, conversion of an
+-- in-slice object keeps exactly its type checks' refusals; and between
+-- types of the slice `identityConv` alone decides (`startsTC`), so the
+-- const forms stay in.
+#guard ids? "int f(void) { int x = 1; return *(volatile int *)&x; }" == some ["slice.type", "slice.type"]
+#guard ids? "int f(void) { int x = 1; int *p = &x; return **(int *volatile *)&p; }" == some ["slice.type", "slice.type"]
+#guard ids? "int f(void) { int x = 1; int *p = &x; return **(int *const *)&p + **(const int *const *)&p; }" == some []
+
+-- A conversion that changes only a GNU alignment (an aligned typedef of
+-- the structure), either way, is refused by the type checks (and the
+-- conversion check), not as `slice.pun`.
+private def alignedS : String :=
+  "typedef struct S { char c; int i; } S; typedef S SA __attribute__((aligned(16))); "
+#guard (ids? (alignedS ++ "S s; int f(void) { return ((SA *)&s)->c; }")).map
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
+#guard (ids? (alignedS ++ "SA t; int f(void) { return ((S *)&t)->c; }")).map
+    (fun l => (l.contains "slice.pun", l.contains "slice.type", l.contains "slice.conv",
+      l.all (fun i => i == "slice.type" || i == "slice.conv"))) ==
+  some (false, true, true, true)
+
+-- `sameButQuals` compares array elements as well as bounds, and ignores
+-- typedef names below the pointers and arrays (`CType.same`): two
+-- function types whose parameter is `int` written as `I` and as `int`.
+#guard sameButQuals (.pointer (.mk (.function (.mk intQ [.mk (.int .int) {} (some "I")] false true)) {} none))
+  (.pointer (.mk (.function (.mk intQ [intQ] false true)) {} none))
+#guard !sameButQuals (.pointer (.mk (.function (.mk intQ [intQ] false true)) {} none))
+  (.pointer (.mk (.function (.mk intQ [intQ, intQ] false true)) {} none))
+private def dQ (q : Quals := {}) : QualType := .mk (.float .double) q none
+#guard sameButQuals (.array (.mk (.pointer (dQ)) {} none) (.fixed 2))
+  (.array (.mk (.pointer (dQ { volatile := true })) { const := true } none) (.fixed 2))
+#guard !sameButQuals (.array (dQ) (.fixed 2)) (.array (.mk (.float .float) {} none) (.fixed 2))
+#guard !sameButQuals (.array (.mk (.pointer (dQ)) {} none) (.fixed 2)) (.array (.mk (.pointer intQ) {} none) (.fixed 2))
+
+-- `startsTC` itself: a qualifier-only conversion from an in-slice
+-- `int *` to `const int *` is not type-changing (`identityConv`), nor
+-- one to `const volatile double *` from `double *` (outside the slice,
+-- `sameButQuals`); one from `int *` to `double *` is.
+private def dpQ (q : Quals := {}) : QualType := .mk (.pointer (dQ q)) {} none
+#guard !startsTC cipQ (ex (.var (.local "p")) ipQ)
+#guard !startsTC (dpQ { const := true, volatile := true }) (ex (.var (.local "p")) (dpQ))
+#guard startsTC (dpQ) (ex (.var (.local "p")) ipQ)
+
+-- A complex compound assignment names its complex computation type,
+-- though the frontend converts the left operand to `double`.
+#guard (pairs? "int f(void) { double _Complex z = 1.0; int x = 1; return x += z; }").map
+    (·.contains ("slice.expr", "a compound assignment computed in type 'double _Complex', outside integer arithmetic and floating + - * /")) ==
+  some true
+
+-- A genuinely type-changing conversion with an endpoint outside the slice
+-- is still `slice.pun`, beside the type checks' refusals.
+#guard (ids? (puns ++ "struct T { char d; int j; }; struct T t; int f(void) { return ((volatile struct S *)&t)->c; }")).map
+    (fun l => (l.contains "slice.pun", l.contains "slice.type")) == some (true, true)
+
+-- The array shapes the tracker credits to aggregates (#1034), with the
+-- types the tracker reads: an incomplete or zero-length array of pointers
+-- to double is refused, one of a positive length is in; initialising a
+-- subobject pointing to an incomplete or zero-length array of double is
+-- refused, and one pointing to an array of one is in.
+#guard (pairs? "double **f(double *(*q)[]) { return *q; }").map
+    (·.any fun (i, m) => i == "slice.type" && (m.splitOn "has type 'pointer to array of pointer to double'").length == 2) == some true
+#guard ids? "double **f(double *(*q)[1]) { return *q; }" == some []
+#guard (pairs? "double *a[0]; double **f(void) { return a; }").map
+    (·.any fun (i, m) => i == "slice.type" && (m.splitOn "has type 'array of pointer to double'").length == 2) == some true
+#guard ids? "double *a[1]; double **f(void) { return a; }" == some []
+#guard (pairs? "int f(void) { struct S { double (*p)[]; } s = {0}; return s.p == 0; }").map
+    (·.contains ("slice.init", "an initialiser of a subobject of type 'pointer to array of double' is outside the slice")) == some true
+#guard (pairs? "int f(void) { struct S { double (*p)[0]; } s = {0}; return s.p == 0; }").map
+    (·.contains ("slice.init", "an initialiser of a subobject of type 'pointer to array of double' is outside the slice")) == some true
+#guard ids? "int f(void) { struct S { double (*p)[1]; } s = {0}; return s.p == 0; }" == some []
+
+-- The chain is followed through a `void *` hop (no `slice.pun`), while an
+-- intermediate conversion to `char *` is judged on its own (`slice.pun`);
+-- both units are refused by the type checks.
+#guard (ids? (puns ++ "int f(void) { return ((const volatile struct S *)(void *)&s)->c; }")).map
+    (fun l => (l.contains "slice.pun", l.contains "slice.type")) == some (false, true)
+#guard (ids? (puns ++ "int f(void) { return ((const volatile struct S *)(char *)&s)->c; }")).map
+    (fun l => (l.contains "slice.pun", l.contains "slice.type")) == some (true, true)
+
+-- Below the pointer and array layers `CType.same` decides: qualifiers
+-- inside a function's parameter, or inside an atomic type, still count.
+private def cipQ' : QualType := .mk (.pointer (.mk (.int .int) { const := true } none)) {} none
+#guard !sameButQuals (.pointer (.mk (.function (.mk intQ [ipQ] false true)) {} none))
+  (.pointer (.mk (.function (.mk intQ [cipQ'] false true)) {} none))
+#guard !sameButQuals (.pointer (.mk (.atomic (.pointer intQ) 8 8) {} none))
+  (.pointer (.mk (.atomic (.pointer (.mk (.int .int) { volatile := true } none)) 8 8) {} none))
+
+-- A bit-field's compound assignment and '++' name its type.
+#guard (pairs? "int f(void) { struct S { unsigned long b:40; } s = {1}; s.b += 1; s.b++; return 0; }").map
+    (fun l => (l.contains ("slice.expr", "a compound assignment computed in type 'unsigned 40-bit integer (of a bit-field)', outside integer arithmetic and floating + - * /"),
+      l.contains ("slice.expr", "'++' or '--' computed in type 'unsigned 40-bit integer (of a bit-field)', outside integer and floating arithmetic"))) ==
+  some (true, true)
