@@ -2293,7 +2293,7 @@ try:
           and no_sum_[1] is not None
           and all(r_[0] is not None and "summary must be" in r_[0] and r_[1] is not None for r_ in bad_sums_)
           and all(r_ == (None, None) for r_ in good_sums_)
-          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 3 and "json.dumps(v)}" not in runsh_)
+          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 2 and "json.dumps(v)}" not in runsh_)
     # The row fields of the generalised statements (docs/design/TRACKER-THEOREMS.md
     # section 3.6): ast as a list of units, world, libc, math and fact.
     def with_(**kv_):
@@ -2402,6 +2402,145 @@ try:
     check("theorem_of: a workload row's theorem is not shown for a result of no workload built by the plain recipe",
           gen.theorem_of(thf_, dict(okp_, kind="classic", record="repo", build=fbld_)) is not None
           and gen.theorem_of(thf_, dict(okp_, kind="classic", bench=[], record="repo", build=fbld_)) is None)
+    # A generated row (docs/design/TRACKER-THEOREMS.md section 3.6) is
+    # attached by its manifest's evidence alone (units_match).
+    import theoremunits
+    vs_ = theoremunits.value_sha256
+    mprog_ = dict(program="g", link=True, run=True, defs=["-DA"], args_given=False, args=[], libs=["-lm"],
+                  stdin_sha256="")
+    munit_ = [dict(program="g", index=i_, module=f"TrackerTheorems/Generated/G/U{i_}.lean",
+                   namespace=f"TrackerTheorems.G.U{i_}", source=f".cache/bench/r/u{i_}.c", source_sha256=c_ * 64,
+                   command=f"lean-cc -O1 u{i_}.c", document_sha256=d_ * 64, reads=[f"{'e' * 64}  h{i_}.h"],
+                   headers=[]) for i_, (c_, d_) in enumerate((("a", "b"), ("c", "d")))]
+    gt_ = {"g": dict(generated=dict(program=mprog_, units=munit_, record="r", asts=[u_["module"] for u_ in munit_]))}
+    gev_ = [dict(document_sha256=u_["document_sha256"], command=u_["command"], reads=u_["reads"], headers=[],
+                 object_same=True) for u_ in munit_]
+    gp_ = dict(name="g", bench=[], record="r", unit_sha256=["a" * 64, "c" * 64],
+               build=dict(link=True, run=True), results={"lean-cc": {"-O1": dict(status="ok", run="same")}},
+               theorem_inputs=dict(units=gev_, stable=True, defs_sha256=vs_(["-DA"]), args_sha256=vs_(None),
+                                   libs_sha256=vs_(["-lm"]), stdin_sha256=None))
+
+    def gmut_(f_):
+        q_ = json.loads(json.dumps(gp_))
+        f_(q_)
+        return gen.theorem_of(gt_, q_)
+    gmuts_ = [lambda q: q.update(bench=["g"]), lambda q: q.update(record="repo"),
+              lambda q: q["build"].update(run=False), lambda q: q["build"].update(link=False),
+              lambda q: q["results"]["lean-cc"]["-O1"].pop("run"),
+              lambda q: q["results"]["lean-cc"]["-O1"].update(status="refused"),
+              lambda q: q.update(unit_sha256=q["unit_sha256"][::-1]), lambda q: q.update(unit_sha256=["a" * 64]),
+              lambda q: q["theorem_inputs"].update(stable=False),
+              lambda q: q["theorem_inputs"]["units"][1].update(object_same=False),
+              lambda q: q["theorem_inputs"]["units"][0].update(document_sha256="f" * 64),
+              lambda q: q["theorem_inputs"]["units"][0].update(command="lean-cc -O2 u0.c"),
+              lambda q: q["theorem_inputs"]["units"][1].update(reads=[]),
+              lambda q: q["theorem_inputs"]["units"][1].update(headers=["x  /usr/include/a.h"]),
+              lambda q: q["theorem_inputs"].update(units=q["theorem_inputs"]["units"][::-1]),
+              lambda q: q["theorem_inputs"].update(defs_sha256=vs_(["-DB"])),
+              lambda q: q["theorem_inputs"].update(args_sha256=vs_([])),
+              lambda q: q["theorem_inputs"].update(libs_sha256=vs_([])),
+              lambda q: q["theorem_inputs"].update(stdin_sha256="0" * 64),
+              lambda q: q.pop("theorem_inputs")]
+    check("theorem_of: a generated row's result is attached when its build is the manifest's (record, build mode, a"
+          " run reached, units and their digests in order, each unit's document, command, read files and headers,"
+          " the recording's object, stable inputs, defines, arguments with their presence, link arguments, stdin),"
+          " and not when any of these differs",
+          gen.theorem_of(gt_, gp_) is not None and all(gmut_(f_) is None for f_ in gmuts_)
+          and gen.theorem_of({"g": dict(gt_["g"], generated=dict(gt_["g"]["generated"], program=None))}, gp_) is None)
+    # The manifest round trip, and what read_manifest refuses.
+    mpath_ = os.path.join(work, "Generated.toml")
+
+    def mread_(progs_, units_):
+        with open(mpath_, "w", encoding="utf-8") as f:
+            f.write(theoremunits.manifest_text(progs_, units_))
+        try:
+            return theoremunits.read_manifest(tomlsubset, mpath_)
+        except (theoremunits.UnitsError, ValueError) as e:
+            return str(e)
+    check("theoremunits: the manifest reads back as written", mread_([mprog_], munit_) == ([mprog_], munit_))
+    with open(mpath_, "w", encoding="utf-8") as f:
+        f.write("\n".join(theoremunits._table("unit", theoremunits.KEYS, munit_[0])))
+    try:
+        theoremunits.read_manifest(tomlsubset, mpath_)
+        orphan_ = None
+    except theoremunits.UnitsError as e:
+        orphan_ = str(e)
+    bad_man_ = [orphan_, mread_([mprog_], munit_[::-1]), mread_([mprog_, mprog_], munit_),
+                mread_([mprog_], [dict(munit_[0], index=1), munit_[1]])]
+    for extra_ in ("[[program]]\nx = 1", "[[other]]\nx = 1\n\n[[program]]"):
+        with open(mpath_, "w", encoding="utf-8") as f:
+            f.write(theoremunits.manifest_text([mprog_], munit_).replace("[[program]]", extra_, 1))
+        try:
+            theoremunits.read_manifest(tomlsubset, mpath_)
+            bad_man_.append(None)
+        except theoremunits.UnitsError as e:
+            bad_man_.append(str(e))
+    check("theoremunits: a unit without its program's table, units out of order, two tables of a program, and a"
+          " table with another key or an unknown table are refused",
+          all(isinstance(x_, str) for x_ in bad_man_))
+    check("theoremunits: an absent manifest has no rows", theoremunits.read_manifest(tomlsubset, mpath_ + ".no")
+          == ([], []))
+    # theorem-proofs.py's verdicts that need no Lean: a generated row whose
+    # modules are not written is a SKIP, or with --gate a FAIL reported as
+    # a missing prerequisite; a proved row needs its math module and fact,
+    # and its program to be run.
+    import importlib.util
+    tps_ = importlib.util.spec_from_file_location("theorem_proofs_", os.path.join(ROOT, "scripts", "tracker",
+                                                                                 "theorem-proofs.py"))
+    tpm_ = importlib.util.module_from_spec(tps_)
+    tps_.loader.exec_module(tpm_)
+    tpr_ = dict(program="g", namespace="TrackerTheorems.G", asts=["TrackerTheorems/Generated/NoSuch/U.lean"],
+                file="TrackerTheorems/G/Spec.lean", statements=["CSpec", "MachineSpec"], proofs=["c", "m"],
+                libc=["putchar"], math="TrackerTheorems/G/Math.lean", fact="fact")
+    tpv_ = [tpm_.row_verdicts(tpr_, dict(run=True), g_) for g_ in (False, True)]
+    tpn_ = tpm_.row_verdicts({k: v for k, v in dict(tpr_, asts=["TrackerTheorems/Fib/Program.lean"]).items()
+                              if k not in ("math", "fact")}, dict(run=True), False)
+    tpq_ = tpm_.row_verdicts(dict(tpr_, asts=["TrackerTheorems/Fib/Program.lean"]), dict(run=False), False)
+    check("theorem-proofs: a generated row whose modules are absent is a SKIP, with --gate a FAIL as a missing"
+          " prerequisite; a proved row without math and fact, or whose program is not run, is a FAIL",
+          [v_[0] for v_ in tpv_[0]] == ["SKIP", "SKIP"] and "not written on this host" in tpv_[0][0][3]
+          and [v_[0] for v_ in tpv_[1]] == ["FAIL", "FAIL"] and tpv_[1][0][3].startswith("a missing prerequisite")
+          and [v_[0] for v_ in tpn_] == ["FAIL", "FAIL"] and "math" in tpn_[0][3]
+          and [v_[0] for v_ in tpq_] == ["FAIL", "FAIL"] and "not run" in tpq_[0][3])
+    # The fixed spelling of a unit's paths (collect.py's fixed_path).
+    fpc_ = collect.Program.__new__(collect.Program)
+    fpc_.gendir, fpc_.cache = None, os.path.join(ROOT, ".cache", "bench")
+    other_cache_ = os.path.join(work, "other-cache")
+    os.makedirs(other_cache_, exist_ok=True)
+    fpo_ = collect.Program.__new__(collect.Program)
+    fpo_.gendir, fpo_.cache = None, other_cache_
+    check("collect: a unit's fixed path is its repository path, or .cache/bench/... under the repository's cache;"
+          " a cache elsewhere, a path outside the repository, or one into .cache by another name has none",
+          fpc_.fixed_path(os.path.join(ROOT, "c", "x.c")) == os.path.join("c", "x.c")
+          and fpc_.fixed_path(os.path.join(ROOT, ".cache", "bench", "r", "a.c")) == os.path.join(".cache", "bench", "r", "a.c")
+          and fpo_.fixed_path(os.path.join(other_cache_, "r", "a.c")) is None
+          and fpc_.fixed_path("/usr/include/stdio.h") is None
+          and fpo_.fixed_path(os.path.join(ROOT, ".cache", "bench", "r", "a.c")) is None
+          and fpc_.unfixed(".cache/bench/r/a.c") == os.path.join(ROOT, ".cache", "bench", "r", "a.c")
+          and collect.read_name("/home/u/.cache/cfrontend/include-0.1.0-ab/stddef.h") == "<cfrontend-include>/stddef.h"
+          and collect.read_name("/usr/include/stdio.h") == "/usr/include/stdio.h")
+    good_rec_ = {"unit": {"document": "d", "sha256": hashlib.sha256(b"d").hexdigest()},
+                 "source": {"reads": ["/usr/include/stdio.h"]}, "intakeInputs": {"systemFiles": ["/usr/include/stdio.h"]}}
+
+    def urec_(f_):
+        j_ = json.loads(json.dumps(good_rec_))
+        f_(j_)
+        try:
+            collect.unit_record(j_, "scripts/tracker/classics/wc.c")
+            return None
+        except ValueError as e:
+            return str(e)
+    check("collect: unit_record refuses a record whose document is not its digest's, with no read list (null),"
+          " a read file that does not exist, the unit's own source among its reads, or a system file neither"
+          " absolute nor read",
+          urec_(lambda j: None) is None
+          and all(urec_(f_) for f_ in (lambda j: j["unit"].update(document="e"),
+                                         lambda j: j["source"].update(reads=None),
+                                         lambda j: j["source"].update(reads=["/nonexistent-lvcc/x.h"]),
+                                         lambda j: j["source"].update(reads=["scripts/tracker/classics/wc.c",
+                                                                             "/usr/include/stdio.h"]),
+                                         lambda j: j["intakeInputs"].update(systemFiles=["<cfrontend-include>/q.h"]),
+                                         lambda j: j.pop("source"))))
     check("statement_lines: a plain comment is no doc comment; a blank line inside a body does not end it;"
           " the next top-level item does",
           gen.statement_lines(src_, "S", "x") == (2, 5) and gen.statement_lines(src_, "T", "x") == (7, 10))
@@ -3740,6 +3879,84 @@ try:
     check("collect: lean-cc's link of a program with a generation step gets the step's link arguments",
           rcl_ == 0 and pl_["status"] == "ok" and pl_["run"] == "same"
           and os.path.isfile(os.path.join(work, "gen-link")))
+    # Requirement 7 (docs/design/TRACKER-THEOREMS.md section 3.6): the
+    # digest list follows the units, the generated one's included.
+    check("collect: a generated unit's digest is recorded with the others, before the first build",
+          len(cl_["programs"][0]["unit_sha256"]) == len(cl_["programs"][0]["units"]) == 2
+          and all(isinstance(h_, str) and len(h_) == 64 for h_ in cl_["programs"][0]["unit_sha256"]))
+    # A theorem row's evidence (section 3.6, requirements 1 to 4): the
+    # recording compile, from the repository's root through fixed paths,
+    # gives the record, and the timed compiles are made the same way, so
+    # the objects can agree. The stand-in writes the record when asked,
+    # the object as the cwd and arguments make it (OBJMODE "rec" makes
+    # the recording's differ), and notes where it ran.
+    doc_ = "unit document"
+    rec_json_ = json.dumps({"unit": {"document": doc_, "sha256": hashlib.sha256(doc_.encode()).hexdigest()},
+                            "source": {"reads": ["scripts/tracker/classics/wc.input", "/usr/include/stdio.h"]},
+                            "intakeInputs": {"systemFiles": ["/usr/include/stdio.h"]}})
+    with open(os.path.join(work, "thm-rec.json"), "w") as f:
+        f.write(rec_json_)
+    thm_lean_ = ('if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
+                 'obj=; rec=; prev=\nfor a; do [ "$prev" = -o ] && obj=$a; case $a in -fvcc-ast-record=*) '
+                 'rec=${a#-fvcc-ast-record=};; esac; prev=$a; done\n'
+                 f'pwd >> "{work}/thm-cwd"\n'
+                 '[ -n "$obj" ] || exit 0\n'
+                 'if [ -n "$rec" ]; then cp "' + work + '/thm-rec.json" "$rec"; '
+                 '[ "${OBJMODE:-}" = rec ] && { echo other > "$obj"; exit 0; }; fi\n'
+                 'echo "$*" | sed "s/ -fvcc-ast-record=[^ ]*//; s/ -o [^ ]*//" > "$obj"\n')
+    thm_prog_ = os.path.join(work, "thm-programs.toml")
+    with open(thm_prog_, "w") as f:
+        f.write('[[program]]\nname = "thmrow"\ntitle = "T"\nkind = "classic"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\ndefs = ["-DX=1"]\n')
+    thm_toml_ = os.path.join(work, "thm-theorems.toml")
+    with open(thm_toml_, "w") as f:
+        f.write('[[theorem]]\nprogram = "thmrow"\n')
+
+    def run_thm(out, theorems=thm_toml_, objmode=None):
+        stand_in("lean-cc", thm_lean_)
+        stand_in("gcc", f'exec {host_gcc} "$@"\n')
+        for x_ in ("thm-cwd", out):
+            if os.path.exists(os.path.join(work, x_)):
+                os.remove(os.path.join(work, x_))
+        if objmode:
+            os.environ["OBJMODE"] = objmode
+        os.chdir(work)
+        try:
+            rc_ = collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
+                                "--programs", thm_prog_, "--theorems", theorems, "--out", out])
+        finally:
+            os.chdir(cwd)
+            os.environ.pop("OBJMODE", None)
+        with open(os.path.join(work, out)) as f:
+            j_ = json.load(f)
+        with open(os.path.join(work, "thm-cwd")) as f:
+            cwds_ = f.read().split()
+        return rc_, j_["programs"][0], cwds_
+    trc_, tp_, tcwd_ = run_thm("thm.json")
+    ti_ = tp_.get("theorem_inputs") or {}
+    tu_ev_ = (ti_.get("units") or [{}])[0]
+    import theoremunits
+    check("collect: a theorem row's lean-cc -O1 unit has a recording compile, from the repository's root through"
+          " fixed paths, and its timed compile is made the same way, so the recording's object is every attempt's;"
+          " the record's document digest, read files (named and digested) and system headers are its evidence",
+          trc_ == 0 and tcwd_ and all(os.path.realpath(c_) == os.path.realpath(ROOT) for c_ in tcwd_)
+          and tu_ev_.get("object_same") is True
+          and tu_ev_.get("document_sha256") == hashlib.sha256(doc_.encode()).hexdigest()
+          and tu_ev_.get("command") == "lean-cc -O1 -std=gnu17 -DX=1 -c -x c scripts/tracker/classics/wc.c"
+          and [x_.split("  ", 1)[1] for x_ in tu_ev_.get("reads", [])]
+              == ["/usr/include/stdio.h", "scripts/tracker/classics/wc.input"]
+          and [x_.split("  ", 1)[1] for x_ in tu_ev_.get("headers", [])] == ["/usr/include/stdio.h"]
+          and "object" not in tu_ev_ and ti_.get("stable") is True
+          and ti_.get("defs_sha256") == theoremunits.value_sha256(["-DX=1"])
+          and ti_.get("args_sha256") == theoremunits.value_sha256(None) != theoremunits.value_sha256([])
+          and ti_.get("libs_sha256") == theoremunits.value_sha256([]) and ti_.get("stdin_sha256") is None)
+    _, tp2_, _ = run_thm("thm2.json", objmode="rec")
+    _, tp3_, tcwd3_ = run_thm("thm3.json", theorems=os.path.join(work, "no-such-theorems.toml"))
+    check("collect: a recording whose object is not the timed attempts' says so; a row no theorem names has no"
+          " evidence, and its compiles are made as before",
+          ((tp2_.get("theorem_inputs") or {}).get("units") or [{}])[0].get("object_same") is False
+          and "theorem_inputs" not in tp3_ and tcwd3_
+          and all(os.path.realpath(c_) != os.path.realpath(ROOT) for c_ in tcwd3_))
     # Its published build: the step's link arguments, redacted, in order;
     # its page's Source row names the external and generated units as such.
     clb_ = cl_["programs"][0]["build"]

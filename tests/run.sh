@@ -6496,71 +6496,86 @@ for tn in theorem-ast theorem-proofs; do
   if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/$tn.log"; then
     fail "$tn.py exited $trc: $(tail -3 "$out/$tn.log")"; fi
 done
-python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorems-swapped.toml" \
-  "$out/theorems-swapped.expect" "$out/theorems-otherast.toml" "$out/theorems-otherast.expect" \
-  "$out/theorems-otherstmt.toml" "$out/theorems-otherstmt.expect" "$out/theorems-counts" <<'PY'
-import json, sys
+# The negative rows (docs/design/TRACKER-THEOREMS.md section 3.6): from the
+# table's rows, independent tables, one per rule of theorem-proofs.py
+# that a change of the table can break, each with the verdicts it owes.
+# A case with no row to perturb (a table of drafts only) is a SKIP.
+negs=(swapped:"a proof of another statement is refused"
+      otherast:"a proof about another module's program is refused"
+      otherstmt:"a statement other than its place's generic statement is refused"
+      nomath:"a proved row without its math module and fact is refused"
+      factelsewhere:"a fact not declared in the math module is refused"
+      impuremath:"a math module that imports the semantics is refused")
+python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out" "$out/theorems-counts" <<'PY'
+import json, os, sys
 sys.path.insert(0, sys.argv[1])
 import tomlsubset
 with open(sys.argv[2], encoding="utf-8") as f:
     rows = tomlsubset.loads(f.read()).get("theorem", [])
-out, expect = [], []
-for r in rows:
-    ps = r.get("proofs", [])
-    if len(ps) < 2:
-        continue
-    r = dict(r, proofs=ps[1:] + ps[:1])
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
-    ns = r["namespace"]
-    for st, p in zip(r["statements"], r["proofs"]):
-        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
-                      "the proof's declared type is not the statement\n")
-with open(sys.argv[3], "w", encoding="utf-8") as f:
-    f.write("\n".join(out))
-with open(sys.argv[4], "w", encoding="utf-8") as f:
-    f.write("".join(expect))
-# Each row with proofs, its program said to be in another module: the
-# next proved row's program module (the rows' modules rotated, so each
-# row names a different one, however many rows there are), or, for a
-# single proved row, a shared module of the library. Each proof is
-# refused, as about another module's program.
-proved = [r for r in rows if r.get("proofs")]
-if len(proved) >= 2:
-    wrong = [proved[(i + 1) % len(proved)]["ast"] for i in range(len(proved))]
-else:
-    wrong = ["TrackerTheorems/Common.lean"] * len(proved)
-out, expect = [], []
-for r, w in zip(proved, wrong):
-    r = dict(r, ast=w)
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
-    ns, mod = r["namespace"], w.removesuffix(".lean").replace("/", ".")
-    for st, p in zip(r["statements"], r["proofs"]):
-        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
-                      f"{ns}.program is not declared in {mod}\n")
-with open(sys.argv[5], "w", encoding="utf-8") as f:
-    f.write("\n".join(out))
-with open(sys.argv[6], "w", encoding="utf-8") as f:
-    f.write("".join(expect))
-# Each row with proofs, its statements (and proofs) in the other order:
-# each statement is refused, as not the generic statement of its place.
+out_dir = sys.argv[3]
 templates = ["TrackerTheorems.Common.CSpecOf", "TrackerTheorems.Common.MachineSpecOf"]
-out, expect = [], []
-for r in rows:
-    if len(r.get("proofs", [])) != 2:
-        continue
-    r = dict(r, statements=r["statements"][::-1], proofs=r["proofs"][::-1])
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
+
+
+def mod(path):
+    return path.removesuffix(".lean").replace("/", ".")
+
+
+def asts(r):
+    return [r["ast"]] if isinstance(r["ast"], str) else list(r["ast"])
+
+
+def write(name, table, expect):
+    with open(os.path.join(out_dir, f"theorems-{name}.toml"), "w", encoding="utf-8") as f:
+        f.write("\n".join("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n"
+                                                  for k, v in r.items()) for r in table))
+    with open(os.path.join(out_dir, f"theorems-{name}.expect"), "w", encoding="utf-8") as f:
+        f.write("".join(expect))
+
+
+def fails(r, why):
     ns = r["namespace"]
-    for st, p, t in zip(r["statements"], r["proofs"], templates):
-        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
-                      f"the statement is not {t} {ns}.program FACT\n")
-with open(sys.argv[7], "w", encoding="utf-8") as f:
-    f.write("\n".join(out))
-with open(sys.argv[8], "w", encoding="utf-8") as f:
-    f.write("".join(expect))
+    return [f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: {why(i)}\n"
+            for i, (st, p) in enumerate(zip(r["statements"], r["proofs"]))]
+
+
+proved = [r for r in rows if len(r.get("proofs", [])) == 2]
+# Each proved row's proofs swapped: each is refused, its type the other statement.
+write("swapped", [dict(r, proofs=r["proofs"][::-1]) for r in proved],
+      [x for r in proved for x in fails(dict(r, proofs=r["proofs"][::-1]),
+                                        lambda i: "the proof's declared type is not the statement")])
+# Each proved row's first unit said to be another module: the next proved
+# row's first unit (rotated, so no module is named twice), or, for a single
+# proved row, a shared module of the library. Each proof is refused, as
+# about another module's program.
+wrong = ([asts(proved[(i + 1) % len(proved)])[0] for i in range(len(proved))] if len(proved) >= 2
+         else ["TrackerTheorems/Common.lean"] * len(proved))
+oa = [dict(r, ast=[w] + asts(r)[1:]) for r, w in zip(proved, wrong)]
+write("otherast", oa, [x for r, w in zip(oa, wrong) for x in
+                       fails(r, lambda i, w=w: f"unit 1 of the statement is not a program declared in {mod(w)}")])
+# Each proved row's statements (and proofs) in the other order: each
+# statement is refused, as not the generic statement of its place.
+os_ = [dict(r, statements=r["statements"][::-1], proofs=r["proofs"][::-1]) for r in proved]
+write("otherstmt", os_, [x for r in os_ for x in
+                         fails(r, lambda i, r=r: f"the statement is not {templates[i]} UNITS W FACT")])
+# Each proved row without math and fact: refused, as a proved row must name them.
+nm = [{k: v for k, v in r.items() if k not in ("math", "fact")} for r in proved]
+write("nomath", nm, [x for r in nm for x in
+                     fails(r, lambda i: "a row with proofs names its math module and fact (math, fact)")])
+# Each proved row with math, its fact said to be its C proof, a theorem of
+# the proof module: refused, as not declared in the math module.
+withmath = [r for r in proved if "math" in r]
+fe = [dict(r, fact=r["proofs"][0]) for r in withmath]
+write("factelsewhere", fe, [x for r in fe for x in
+                            fails(r, lambda i, r=r: f"{r['namespace']}.{r['fact']} is not declared in {mod(r['math'])}")])
+# The first proved row with math, its math module said to be Common
+# (which imports the semantics), alone in its table so no module is named
+# twice: refused, as its math module imports the semantics.
+im = [dict(withmath[0], math="TrackerTheorems/Common.lean")] if withmath else []
+write("impuremath", im, [x for r in im for x in
+                         fails(r, lambda i: "the math module TrackerTheorems.Common imports the semantics")])
 # The verdicts each checker owes: one per row (theorem-ast.py), one per
 # statement (theorem-proofs.py).
-with open(sys.argv[9], "w", encoding="utf-8") as f:
+with open(sys.argv[4], "w", encoding="utf-8") as f:
     f.write(f"{len(rows)} {sum(len(r['statements']) for r in rows)}\n")
 PY
 read -r want_ast want_proofs < "$out/theorems-counts"
@@ -6569,12 +6584,11 @@ for tn in theorem-ast theorem-proofs; do
   got=$(grep -cE '^(PASS|FAIL|SKIP) ' "$out/$tn.log")
   if [ "$got" != "$want" ]; then fail "theorems: $tn.py gave $got verdicts, not $want"; fi
 done
-for neg in swapped:"a proof of another statement is refused" otherast:"a proof about another module's program is refused" \
-    otherstmt:"a statement other than its place's generic statement is refused"; do
+for neg in "${negs[@]}"; do
   nn=${neg%%:*}; nd=${neg#*:}; nd=${nd//\"/}
   if [ ! -s "$out/theorems-$nn.expect" ]; then
     # No proved row to perturb (a table of draft rows only): nothing to refuse.
-    echo "SKIP theorems: $nd (no row of theorems.toml names its proofs)"; continue; fi
+    echo "SKIP theorems: $nd (no row of theorems.toml to perturb)"; continue; fi
   TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-$nn.toml" \
     > "$out/theorem-proofs-$nn.log" 2>&1; src=$?
   sok=1
@@ -6585,6 +6599,25 @@ for neg in swapped:"a proof of another statement is refused" otherast:"a proof a
     pass "theorems: $nd"
   else fail "theorems: $nd (exit $src: $(tail -2 "$out/theorem-proofs-$nn.log"))"; fi
 done
+# A row without its summary: the table is refused (exit status 2), before
+# any statement is checked.
+python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorems-nosummary.toml" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import tomlsubset
+with open(sys.argv[2], encoding="utf-8") as f:
+    rows = tomlsubset.loads(f.read()).get("theorem", [])
+rows = [{k: v for k, v in r.items() if k != "summary"} if i == 0 else r for i, r in enumerate(rows)]
+with open(sys.argv[3], "w", encoding="utf-8") as f:
+    f.write("\n".join("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items())
+                      for r in rows))
+PY
+TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-nosummary.toml" \
+  > "$out/theorem-proofs-nosummary.log" 2>&1; src=$?
+if [ "$src" = 2 ] && grep -q "a row has the keys" "$out/theorem-proofs-nosummary.log" \
+    && ! grep -qE '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-nosummary.log"; then
+  pass "theorems: a row without its summary is refused"
+else fail "theorems: a row without its summary is refused (exit $src: $(tail -2 "$out/theorem-proofs-nosummary.log"))"; fi
 # theorem-ast.py's header list takes absolute paths only: a header line
 # whose path has lost its leading slash makes the list malformed (a FAIL),
 # not a header this host lacks (a SKIP).
