@@ -456,6 +456,18 @@ theorem objEnv_used_sized :
       InitBlock LUse ⟨none, "a"⟩ (envA (LUse.declTy 1 gAC.type)) :=
   ⟨by decide, by decide, objEnv_two (u := 0) (u' := 1) (.inl rfl) rfl rfl rfl rfl rfl⟩
 
+/-- **Every startup block of `LUse`'s `a` has the sized declaration's
+eight bytes** (`InitBlock.objEnv`'s size premise): a four-byte block of
+the right type is no startup block. -/
+theorem objEnv_used_size_eight (blk : Block) (h : InitBlock LUse ⟨none, "a"⟩ blk) : blk.size = 8 := by
+  cases h with
+  | fnUnit hd' => cases hd'
+  | fnEnv hd' => exact absurd rfl hd'
+  | objUnit hd' => cases hd'
+  | objEnv _ _ hsz =>
+    have hds : LUse.objDecls ⟨none, "a"⟩ = [(0, gAI), (1, gAC)] := rfl
+    exact hsz (1, gAC) (by rw [hds]; simp) 8 rfl
+
 /-- **And not the incomplete declaration's type, in either order**. -/
 theorem objEnv_incomplete_neither_order :
     ¬ InitBlock LIC ⟨none, "a"⟩ (envA (LIC.declTy 0 gAI.type)) ∧

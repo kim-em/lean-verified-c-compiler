@@ -405,6 +405,21 @@ theorem weak_array_null (m : Mem) :
         (.val (.ptr (.addr 0)) []) m ∧ truth m (.ptr (.addr 0)) = some false :=
   ⟨by decide, .conv .nullInt, by simp [truth, Mem.norm, Mem.ptrTruth]⟩
 
+/-- The same for `int xs[]` with `weak`, undefined: the decay is null
+(`nullArr` rewrites the decay whatever the bound; an unresolved weak
+symbol leaves the link, so `DeclTypeOK` never sees the declaration). -/
+def arrTyInc : QualType := .mk (.array intTy .incomplete) {} none
+
+def xsDeclInc : GlobalVar := { xsDecl with type := arrTyInc }
+
+def decayXsInc : Ast.Expr :=
+  .mk (.conv .arrayDecay (.mk (.var (.global "xs")) arrTyInc .lvalue default) false false []) ptrTy .rvalue default
+
+theorem weak_array_incomplete_null :
+    isNullConst (mainBodyOf ((LOf [unitOf #[xsDeclInc] #[mainFd { mainRet0 with body := .expr decayXsInc }]]).resolveWith
+      (undefEnv "xs") noInl)) = true := by
+  decide
+
 /-- `*&xs` designates the same array, and decays to a null pointer too. -/
 def derefAddrXs : Ast.Expr :=
   .mk (.conv .arrayDecay (.mk (.deref (.mk (.addrOf (.mk (.var (.global "xs")) arrTy .lvalue default))

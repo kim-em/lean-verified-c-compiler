@@ -152,9 +152,10 @@ theorem image_volRanges (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (
 /-- **The loader assumption on volatile extents** (`volsFit`; Codex's
 sixth review of PR #142): a volatile object (`w`, 4 bytes at offset 4 of
 `vfL`'s piece, or 12 bytes, to the piece's end) must be clear of the
-declared foreign object `v` (4 bytes at offset 12); an object's own
-declaration, an object the link does not place, and an interface with no
-volatile object need nothing. -/
+declared foreign object `v` (4 bytes at offset 12), and an 8-byte object
+`w` before a volatile `v`; extents that touch are clear, in either order;
+an object's own declaration, an object the link does not place (volatile
+or declared), and an interface with no volatile object need nothing. -/
 def vfL : Link.Linked :=
   { relro := [], profile := .exe,
     pieces := [{ Link.opaquePiece .data 0x1000 16 [("w", 4), ("v", 12)] with foreign := true }],
@@ -168,7 +169,15 @@ theorem vols_fit_placed :
       volsFit vfL { vfF with vols := [("w", 12)] } = false ∧
       volsFit vfL { vfF with vols := [("w", 12)], objs := [("w", 12, 4)] } = true ∧
       volsFit vfL { vfF with vols := [("nope", 100)] } = true ∧
-      volsFit vfL { vfF with vols := [] } = true := by
+      volsFit vfL { vfF with vols := [] } = true ∧
+      -- Touching extents, the volatile one first (`w`'s 8 bytes end at `v`).
+      volsFit vfL { vfF with vols := [("w", 8)] } = true ∧
+      volsFit vfL { vfF with vols := [("w", 9)] } = false ∧
+      -- The declared object first: `w`'s 8 bytes, then the volatile `v`.
+      volsFit vfL { vfF with objs := [("w", 8, 4)], vols := [("v", 4)] } = true ∧
+      volsFit vfL { vfF with objs := [("w", 9, 4)], vols := [("v", 4)] } = false ∧
+      -- A declared object the link does not place.
+      volsFit vfL { vfF with objs := [("v", 4, 4), ("nope", 100, 4)] } = true := by
   decide +kernel
 
 /-- The link's table is our components' (a foreign component's entries
