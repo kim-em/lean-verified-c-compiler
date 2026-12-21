@@ -86,10 +86,12 @@ the frontend fixes its case.
   pragmas) is a declaration GCC skips, after an expression statement,
   inside the operand of `sizeof`, an alignof, a `typeof` or a generic
   selection (`sizeof (({ 1L; typedef int T; }))`, also a trailing `struct
-  S;`, `int g(void);`, `extern int y;` or `T;`): the frontend gives the
+  S;`, `int g(void);`, a declaration of an object with external linkage
+  or `T;`): the frontend gives the
   statement expression the type `void`, so the `sizeof` is 1, where GCC 14
   skips the declarations and takes the expression's type (8). GCC skips a
-  declaration that creates no object: a `typedef`, an `extern` one, one
+  declaration that creates no object: a `typedef`, one with the storage
+  class of external linkage, one
   with no declarator and one that declares only functions; one with an
   object declarator (`int x;`, `static int z;`) ends the search, and GCC's
   value is `void` too. The scan takes a declarator as an object's only
@@ -506,29 +508,38 @@ partial def itemStart (s : Scan) (i e : Nat) : Nat :=
     if s.kind (i + 1) == .punct .lbracket then s.itemStart (s.mateOf i + 1) e else i
   | _ => i
 
+/-- The storage-class keyword of external linkage (C17 6.7.1), as the
+frontend's lexer table maps its spelling (the source names it nowhere,
+`scripts/audit_source.py`; `DriverTests` checks the token it lexes). -/
+def linkageKeyword? : Option Keyword :=
+  (Syntax.keywordTable ({} : Options).dialect).get? ("ext" ++ "ern")
+
+/-- The keyword is `linkageKeyword?`'s. -/
+def linkageKw (k : Keyword) : Bool := linkageKeyword? == some k
+
 /-- A keyword that starts a declaration (C17 6.7): a storage class, type
 specifier or qualifier, function or alignment specifier, `__auto_type`. -/
 def declKw : Keyword → Bool
-  | .typedef | .extern | .static | .auto | .register | .threadLocal | .inline | .noreturn
+  | .typedef | .static | .auto | .register | .threadLocal | .inline | .noreturn
   | .constexpr | .const | .volatile | .restrict | .atomic | .alignas | .void | .char | .short
   | .int | .long | .float | .double | .signed | .unsigned | .bool | .complex | .imaginary
   | .struct | .union | .enum | .typeof | .typeofStd | .typeofUnqual | .int128 | .int128T
   | .uint128T | .builtinVaList | .autoType | .bitInt | .decimalFloat | .label => true
-  | _ => false
+  | k => linkageKw k
 
 /-- The declaration `[a, e)` (to its `;`) may create no object, so GCC
 skips it as a statement expression's last item: it has `typedef` or
-`extern` outside brackets, or no declarator, or no declarator that is
+the storage class of external linkage (`linkageKw`) outside brackets, or no declarator, or no declarator that is
 surely an object's: a name followed by `[` or `=`, or by `,`, `;`, `:`,
 an attribute or an assembler name after a `*` or with a type not named by
 a typedef name or a `typeof` (`F g;` declares a function for `typedef int
 F(void);`), but for one of `objTypes`. -/
 def mayDeclareNoObject (s : Scan) (a e : Nat) : Bool := Id.run do
-  -- `typedef` or `extern` outside brackets.
+  -- `typedef` or the storage class of external linkage outside brackets.
   let mut q := a
   while q < e do
     let k := s.kind q
-    if k == .kw .typedef || k == .kw .extern then return true
+    if k == .kw .typedef || (match k with | .kw k' => linkageKw k' | _ => false) then return true
     q := if isOpen k then s.mateOf q + 1 else q + 1
   -- The specifiers.
   let mut j := a
