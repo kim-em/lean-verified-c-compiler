@@ -47,7 +47,7 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
     (hrun : ORunnable E.I ctl j (sized ((ectxOf E a.unit (fidx E a) a.fn).edge e)))
     (hms : MemShape E.I s.data.dmem) :
     ∃ ρ b', Mx.takeEdge a e = some (ρ, b') ∧
-      OReach E.I ctl h (fun t => Match E (.run t ctl h) (.run { a with regs := ρ } b'.body b'.term stk m))
+      OReachIn E.I E.X.volRanges ctl h (fun t => Match E (.run t ctl h) (.run { a with regs := ρ } b'.body b'.term stk m))
         ((ectxOf E a.unit (fidx E a) a.fn).edge e).length s := by
   have hmatch : Match E (.run ⟨s.data, E.addr (E.pl.body a.unit (fidx E a) l b.body.length)⟩ ctl h)
       (.run a [] b.term stk m) :=
@@ -94,8 +94,8 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
   have hargv : ∀ v ∈ e.args, v ∈ a.fn.vregs := fun v hv =>
     vreg_of_term hbm (edge_vregs he hv)
   have hparv : ∀ v ∈ b'.params, v ∈ a.fn.vregs := fun v hv => vreg_of_param hbm' hv
-  have hw := seq_edge (I := E.I.base) (F := fun _ => False) (c := c) (e := e) (xs := xs)
-    (P0 := E.I.base.exe.addrOf (j + (sized X).length))
+  have hw := seq_edge (I := E.I.base) (F := fun _ => False) (Av := SpanAvoid E.X.volRanges) (c := c) (e := e)
+    (xs := xs) (P0 := E.I.base.exe.addrOf (j + (sized X).length))
     (J := fun t => ∃ d, EdgePost c.toFCtx s.data d ((c.params e.target).zip e.args) xs ∧
       t = ⟨{ d with regs := d.regs.set64 .r11 (@Kraken.label! E.I.base.exe.labels (blockLabel c.o c.fi e.target)).toBitVec },
         @Kraken.label! E.I.base.exe.labels (blockLabel c.o c.fi e.target)⟩)
@@ -115,13 +115,13 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
         (by rw [hcpar, List.map_fst_zip (by omega)]; exact hnd) (fun q hq => hparv _ (hmemz q hq).1)
       rw [hcfr]; exact this)
     (by rw [hcfr]; exact edge_fits (c := fctx E a) (f := a.fn) rfl hbm he (c.params e.target))
-    (by rw [hcfr]; exact hFr)
+    (by rw [hcfr]; exact hFr) (by rw [hcfr]; exact frameAv_at hP hrest.frameOK hsp)
     (fun d hd => ⟨d, hd, rfl⟩)
   rw [hXdef] at hw
   have hlenE : (sized X).length + 1 = (c.edge e).length := by
     rw [← hXdef, edge_eq, sized_length]; simp
   rw [← hlenE]
-  refine ⟨ρ, b', htake, (oreach_of_seqJump hP.good (sized X) ⟨jmpR .r11, dirSize (jmpR .r11)⟩ rfl j s
+  refine ⟨ρ, b', htake, (oreach_of_seqJumpA hP.good (sized X) ⟨jmpR .r11, dirSize (jmpR .r11)⟩ rfl j s
     hplj hrunj hpc hw).mono ?_ (Nat.le_refl _)⟩
   rintro t ⟨d, hd, rfl⟩
   rw [hcfr] at hd
@@ -195,15 +195,16 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
 
 theorem ev_of_seqJump_then {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap}
     {σ : Type} {EM : Abi.X64Event → List C.Event → Prop} {S : LTS σ C.Event} {M : Open.OState → σ → Prop} {s₀ : σ}
-    {J Q : MachineState → Prop} {k : Nat} (hq : ∀ {l}, Quiet l → LblBy EM l []) (hG : ExeGood I.base)
+    {R : List (Nat × Nat)} {J Q : MachineState → Prop} {k : Nat} (hq : ∀ {l}, QuietIn R l → LblBy EM l [])
+    (hG : ExeGood I.base)
     (c0 : Kraken.Sized Directive) {i0 : _root_.Instr} (hi0 : c0.directive = .instr i0)
     (rest : List (Kraken.Sized Directive)) (c : Kraken.Sized Directive) {i : _root_.Instr} (hi : c.directive = .instr i)
     (j : Nat) (s : MachineState) (hP : PlacedAt I.base j (c0 :: rest ++ [c]))
     (hR : ORunnable I ctl j (c0 :: rest ++ [c])) (hpc : s.pc = I.base.exe.addrOf j)
-    (hw : SeqWp I.base (fun _ => False)
-      (JumpWp I.base (fun _ => False) (I.base.exe.addrOf (j + 1 + rest.length)) c J)
+    (hw : SeqWpA I.base (fun _ => False) (SpanAvoid R)
+      (JumpWpA I.base (fun _ => False) (SpanAvoid R) (I.base.exe.addrOf (j + 1 + rest.length)) c J)
       (I.base.exe.addrOf j) (c0 :: rest) s.data)
-    (hK : ∀ t, J t → OReach I ctl h Q k t)
+    (hK : ∀ t, J t → OReachIn I R ctl h Q k t)
     (hQ : ∀ t, Q t → ∃ s', Plus S s₀ [] s' ∧ M (.run t ctl h) s') :
     ∃ n, Ev EM (Open.lts I) S M s₀ n (.run s ctl h) := by
   rw [List.cons_append] at hP hR
@@ -214,13 +215,13 @@ theorem ev_of_seqJump_then {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap
     · rw [hi0] at hi'; cases hi'; exact hk
     · have := hG.instrSized c0 (List.mem_of_getElem? hc0) i0 hi0; omega
   have hnext := addrOf_succ_eq hc0
-  simp only [SeqWp, Step1] at hw
+  simp only [SeqWpA, Step1A] at hw
   rw [hnext] at hw
   refine ⟨_, ev_of_osteps hq (n := rest.length + 1 + k) hQ
-    (OSteps.instr (h := h) (P := OReach I ctl h Q (rest.length + 1 + k)) (F := fun _ => False) hG hk hpc
+    (OStepsIn.instrA (h := h) (P := OReachIn I R ctl h Q (rest.length + 1 + k)) (F := fun _ => False) hG hk hpc
       (fun f hf => hf.elim) ?_)⟩
   rw [← hi0, hpc]
-  exact WpF.mono (fun t ht => (oreach_of_seqJump hG rest c hi (j + 1) t hP' hR' ht.1 ht.2).trans hK) hw
+  exact WpA.mono (fun t ht => (oreach_of_seqJumpA hG rest c hi (j + 1) t hP' hR' ht.1 ht.2).trans hK) hw
 
 /-! ## `br` -/
 
@@ -331,6 +332,12 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
   have hyval := opVal_of_read hP hbody hMA w hyv hr
   rw [hcdef] at hyval
   have hxval : HomeVal c.toFCtx s.data x (a.regs x) := by rw [hcfr]; exact homeVal_of_body hbody hxv
+  have hyA : ∀ v ∈ y.vregs, HomeAv c.toFCtx (SpanAvoid E.X.volRanges) s.data v := fun v hv => by
+    rw [hcfr]; exact homeAv_of_body hP hbody hrest.frameOK.frameIn (hyv v hv)
+  have hxA : HomeAv c.toFCtx (SpanAvoid E.X.volRanges) s.data x := by
+    rw [hcfr]; exact homeAv_of_body hP hbody hrest.frameOK.frameIn hxv
+  have hym := opMemAv_of_read hP hbody w hyv (by rw [heq]; exact hr)
+  rw [hcdef] at hym
   have hsafe' : HomesSafe c.a a.fn.vregs := by rw [← hcdef]; exact hsafe
   have hokb : OpOK c y := by
     cases y with
@@ -353,13 +360,13 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
   let J : MachineState → Prop := fun t' => ∃ d, RegEffect s.data d [.r11, .r10, .rax, .rcx, .rdx] ∧
         t' = ⟨d, if cnd then @Kraken.label! E.I.base.exe.labels (c.edgeLabel t n)
           else @Kraken.label! E.I.base.exe.labels (c.edgeLabel f (n + 1))⟩
-  refine Or.inr (ev_of_seqJump_then (J := J) (Q := Q) (k := (c.edge t).length + (c.edge f).length) (fun h => ECtx.quietNil hP.quietVol h) hP.good c0 hi0 rest
+  refine Or.inr (ev_of_seqJump_then (J := J) (Q := Q) (k := (c.edge t).length + (c.edge f).length) (fun h => ECtx.quiet h) hP.good c0 hi0 rest
     ⟨jmpR .r11, dirSize (jmpR .r11)⟩ rfl j s hplj hrunj hpc ?_ ?_ fun t' ht' => ⟨_, hstep, ht'⟩)
   · rw [← hX, ← hXdef]
     rw [← hX, ← hXdef] at hS
     exact seq_br (J := J)
       hS hjex hyval hokb (hsafe'.opOut hyv (by simp [scratchRegs])) hxval
-      (hsafe'.homeOut (c := c.toFCtx) hxv (by simp [scratchRegs])) fun d hd => ⟨d, hd, by rw [hcond]⟩
+      (hsafe'.homeOut (c := c.toFCtx) hxv (by simp [scratchRegs])) hyA hym hxA fun d hd => ⟨d, hd, by rw [hcond]⟩
   · rintro t' ⟨d, hd, rfl⟩
     have hdfd : d.df = false := hd.df ▸ hdf
     have hMAd : MemAgree E h (Mx.accReserved E.FL a stk) d.dmem m := by rw [hd.dmem]; exact hMA
@@ -373,7 +380,7 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
     have hrd : Rest E d.dmem a (callerView E a d.regs.get64 d.dmem) stk ctl :=
       hrest.step hP.valid (fun y _ => by rw [hd.dmem]) (fun y _ => by rw [hd.dmem]) fun r hr' _ => hkr r hr'
     have hk : ∀ i, (i = 0 ∧ e = t ∨ i = 1 ∧ e = f) →
-        OReach E.I ctl h Q ((c.edge t).length + (c.edge f).length)
+        OReachIn E.I E.X.volRanges ctl h Q ((c.edge t).length + (c.edge f).length)
           ⟨d, @Kraken.label! E.I.base.exe.labels (c.edgeLabel e (n + i))⟩ := by
       intro i hi
       have hkle : (c.edge e).length ≤ (c.edge t).length + (c.edge f).length := by
@@ -410,7 +417,6 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
       have := hk 1 (.inr ⟨rfl, hef⟩)
       rw [hef] at this
       simpa [hc] using this
-
 
 /-- **The `br` field of `EmitSim`**, with the positions after a call in
 or a call (`EntryContSim`) as for `jmp`. -/
