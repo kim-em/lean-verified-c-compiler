@@ -719,11 +719,13 @@ def unitOfObj (name : String) (o : Backend.X64.Obj) : Target.ImageCheck.Compiled
   vols := o.vols
 
 /-- Does a unit among `us` have code or data that the linked-image check
-compares with the image (a piece with a directive of nonzero size)? A
-unit of declarations alone has none, so a check of it alone compares
-nothing (PR 61's second review). -/
+compares with the image (a piece with a directive of nonzero size, or a
+common definition, whose storage the common-aware check establishes:
+docs/design/COMMON-EVIDENCE.md, section 5.6)? A unit of declarations
+alone has none, so a check of it alone compares nothing (PR 61's second
+review). A common-only unit has no piece, and is checked all the same. -/
 def hasCheckedBytes (us : List Target.ImageCheck.CompiledUnit) : Bool :=
-  us.any fun u => u.pieces.any fun p => p.dirs.any (·.size > 0)
+  us.any fun u => u.pieces.any (fun p => p.dirs.any (·.size > 0)) || u.defs.any (·.form != .regular)
 
 /-- The foreign functions the units `ps` refer to, with their contracts:
 the prototyped declarations of external functions no unit defines, each

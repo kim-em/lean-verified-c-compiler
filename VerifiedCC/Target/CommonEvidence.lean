@@ -128,9 +128,6 @@ structure InputWitness where
   assigns : List Assign
   /-- The common table. -/
   allocs : List CommonRow
-  /-- `(component index, occurrence)`: section 4's association, checked,
-  not derived. -/
-  assoc : List (Nat × Nat)
   /-- The `LOAD` rows naming shared objects (diagnostics only). -/
   loads : List String
   /-- The image's direct dependencies, its `DT_NEEDED` entries. -/

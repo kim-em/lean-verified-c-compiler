@@ -815,6 +815,33 @@ def notesOfFile (path : String) :
     IO (Kind × List String) :=
   (fun (k, ns, _) => (k, ns)) <$> scanFile path
 
+/-- **Each record's owner, judged by `walk`** (settled item 22 of
+#1068, as amended by item 23): for the link input `path`, an object or
+an archive, each unit record its objects carry (`elfScan`), with `walk`
+of the bytes of the object that carries it (the file, or the archive's
+member): for the driver, whether its symbol table has a common row, or
+`none` when it cannot be read (`CheckImage.commonRowsOf`). A thin
+archive's member whose file is gone, or one not for the target, has no
+records and gives none here, as `memberNotes`. Read only for a link
+outside the check's scope. -/
+def scanCommons (path : String) (walk : ByteArray → Option Bool) : IO (List (String × Option Bool)) := do
+  let b ← IO.FS.readBinFile path
+  if isElf b then
+    return match elfScan b with
+      | .ok (ns, _) => ns.map (·, walk b)
+      | .error _ => []
+  match members b with
+  | .error _ => return []
+  | .ok ms =>
+    let mut out : List (String × Option Bool) := []
+    for m in ms do
+      if let some f := memberFile path m then
+        unless ← System.FilePath.pathExists f do continue
+      let data ← memberData path m
+      unless elfForTarget data do continue
+      if let .ok (ns, _) := elfScan data then out := out ++ ns.map (·, walk data)
+    return out
+
 /-- The descriptors of the notes `noteAsm` wrote into the assembly `text`
 (`lean-cc -S`'s output, assembled by the link that names it): each
 `.section` line of `sectionName` followed by `noteAsm`'s lines, its
@@ -1068,6 +1095,12 @@ structure Prescan where
   `ldDefaultDirs`), read for a `-shared` link or one with `-l`: where
   the toolchain's linker scripts (`libc.so`) are. -/
   toolDirs : List String := []
+  /-- Each record found, with its owner's verdict (`scanCommons`'s
+  `walk`), once per owner; a record of assembly this link assembles
+  (`notesOfAsm`) has no object, and `none`. Kept only when `prescan` is
+  given a `walk` (a link outside the check's scope: settled item 23 of
+  #1068). -/
+  owners : List (String × Option Bool) := []
 
 
 /-- **The pre-scan** (docs/DRIVER.md, *Checking separate links*): the unit
@@ -1093,8 +1126,10 @@ the library is foreign, part of the link's environment (PIC PR 6c,
 or read has no records here; the link's own map then decides
 (`Driver/Main.lean`): every record in the output must be one this scan
 found, and every record of an input the link included must be in the
-output. -/
-def prescan (o : Options) (static0 : Bool) : IO Prescan := do
+output. Given `walk` (only for a link outside the check's scope), it
+also keeps each record's owners' verdicts (`Prescan.owners`,
+`scanCommons`). -/
+def prescan (o : Options) (static0 : Bool) (walk : Option (ByteArray → Option Bool) := none) : IO Prescan := do
   -- C is compiled here (its units are known); assembly is assembled
   -- here, so its notes are read from its text (`notesOfAsm`).
   let compiledHere := (o.inputs.filter fun i => i.lang == .c || i.lang == .cpp_output).map (·.path)
@@ -1136,6 +1171,7 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
   let mut static := static0 || hasDriverFlag o.items "-static"
   let mut saved : List Bool := []
   let mut out : List String := []
+  let mut owners : List (String × Option Bool) := []
   let mut lto := false
   for a in ld do
     let file ← match a with
@@ -1190,7 +1226,9 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
     if asmHere.contains f then
       let some text := String.fromUTF8? (← IO.FS.readBinFile f)
         | throw (IO.userError s!"lean-cc: {f}: the assembly is not UTF-8 text")
-      out := out ++ notesOfAsm text; continue
+      out := out ++ notesOfAsm text
+      if walk.isSome then owners := owners ++ (notesOfAsm text).map (·, none)
+      continue
     if ← System.FilePath.isDir f then continue
     -- A shared library's records (a checked library's, or one `gcc
     -- -shared` made of recorded objects) stay in it: the library is
@@ -1203,11 +1241,13 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
     let (_, ns, l) ← scanFile f o.shared
     lto := lto || l
     out := out ++ ns
+    if let some w := walk then
+      unless ns.isEmpty do owners := owners ++ (← scanCommons f w)
   if let some why := unmodelled then
     -- A `-shared` link is always checked, its units compiled here or not.
     unless out.isEmpty && !o.shared do
       throw (IO.userError s!"lean-cc: the link has lean-cc's units, but which libraries it links cannot be known before it runs: {why}; not supported for a checked link")
-  return { found := out, lto, toolDirs := gccDirs ++ defaults }
+  return { found := out, lto, toolDirs := gccDirs ++ defaults, owners }
 
 /-! ## What the link included (its map) -/
 

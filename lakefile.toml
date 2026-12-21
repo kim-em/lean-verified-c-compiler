@@ -77,6 +77,15 @@ name = "vcc-frozen-fixture"
 srcDir = "tests/lean"
 root = "FrozenFixture"
 
+# The check of a link with our commons on structural units, for
+# tests/link-image/commons.sh (docs/design/COMMON-EVIDENCE.md, section 9):
+# a test tool, not `lean-cc`. Not a default target: tests/link-image.sh
+# builds it for the link-image area.
+[[lean_exe]]
+name = "vcc-common-evidence"
+srcDir = "tests/lean"
+root = "CommonEvidenceTool"
+
 # The pipeline's stages timed one by one, each middle-end pass with its
 # outcome counts (docs/design/OPT.md, section 2.3, *Reporting*): a
 # measurement tool, not `lean-cc`. Not a default target.
@@ -97,4 +106,4 @@ root = "LineRows"
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["DriverTests", "FrozenTests", "FrozenKernelTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "LogicTests", "CallInTests", "LvalueTests", "TrackerCommonTests", "SrcAtTests"]
+roots = ["DriverTests", "FrozenTests", "FrozenKernelTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "LogicTests", "CallInTests", "LvalueTests", "TrackerCommonTests", "CommonEvidenceTests", "SrcAtTests"]

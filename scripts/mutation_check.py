@@ -112,6 +112,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TRUSTED_DIRS = ("VerifiedCCSpec/", ".lake/packages/LeanCFrontend/")
 TRUSTED_FILES = frozenset((
     "VerifiedCC/Target/ImageCheck.lean",
+    "VerifiedCC/Target/ImageCommons.lean",
+    "VerifiedCC/Target/CommonEvidence.lean",
     "VerifiedCC/Target/ImageUnits.lean",
     "VerifiedCC/Target/LinkCheck.lean",
     "VerifiedCC/Target/Elf.lean",
@@ -4301,9 +4303,13 @@ MUTATIONS += [
          what="ImageCheck.model: the foreign component is linked before our units (fc :: ours), not in Main.LinkedFrom's order",
          file=IMGCHECK,
          hunks=[("symTypeProblems syms (ours ++ [fc]) ++", "symTypeProblems syms (fc :: ours) ++"),
-                ("  match link (ours ++ [fc]) envRet with", "  match link (fc :: ours) envRet with"),
+                ("  match lk (ours ++ [fc]) envRet with", "  match lk (fc :: ours) envRet with"),
                 ("      link (ours ++ [fc]) envRet = .ok L := by", "      link (fc :: ours) envRet = .ok L := by"),
-                ("        link (ours ++ [fc]) envRet = .ok L) ∧", "        link (fc :: ours) envRet = .ok L) ∧")],
+                # checkFile_nil and checkFile_nil_facts state the same conjunct: one hunk each, by its theorem
+                ('theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledUnit}\n    {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}\n    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :\n    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧\n      (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧\n        link (ours ++ [fc]) envRet = .ok L) ∧',
+                 'theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledUnit}\n    {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}\n    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :\n    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧\n      (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧\n        link (fc :: ours) envRet = .ok L) ∧'),
+                ('theorem checkFile_nil_facts {b : ByteArray} {listing : String} {units : List CompiledUnit}\n    {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}\n    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :\n    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧\n      (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧\n        link (ours ++ [fc]) envRet = .ok L) ∧',
+                 'theorem checkFile_nil_facts {b : ByteArray} {listing : String} {units : List CompiledUnit}\n    {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}\n    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :\n    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧\n      (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧\n        link (fc :: ours) envRet = .ok L) ∧')],
          test=(IMGTESTS, "model_linkedFrom_order")),
     dict(id="r8-elf-name-offsets",
          what="dynamicErrors: DT_NEEDED, DT_RPATH and DT_RUNPATH offsets need not name strings of the dynamic string table",

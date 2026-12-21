@@ -536,7 +536,13 @@ volatile accesses, which the check carries unchecked), and `CheckImage.postLink`
 and its callers in `Driver/Main.lean`, which choose the units, the
 foreign functions and the file the check reads. An adapter that passed
 the check other units than those linked, or another file than the one
-published, would weaken the check without failing it.
+published, would weaken the check without failing it. For a link to
+which a unit of ours contributes a common symbol the check is
+`ImageCommons.checkFileCommons` (`VerifiedCC/Target/ImageCommons.lean`),
+which reads an input witness whose types are
+`VerifiedCC/Target/CommonEvidence.lean`, collected by
+`Driver/CommonEvidence.lean`; all three are trusted in the same way,
+and *Links with common symbols of ours* below says what they rest on.
 
 The linked-image check carries each unit's table of volatile accesses
 (`CompiledUnit.vols`, set by `CUnit.unitOfObj` from `Obj.vols`, and put
@@ -4079,7 +4085,10 @@ into one or, by the driver's `-shared`, into a shared object. Not checked, and s
 an executable's link (under `-shared` each is refused): a
 static glibc (`-static`), lazy binding (`-z lazy`); a final link with no C
 compiled in the invocation and no record in its inputs; a link that
-includes none of the recorded units, or units with no code or data.
+includes none of the recorded units, or units with no code or data
+(declarations alone; a kept unit with a common definition and no code
+or data is a third case, which is checked, through the evidence of
+*Links with common symbols of ours* below).
 `-fvcc-require-image-check` refuses each of these (before the link
 where it can be decided from the options, `Driver.linkRefusal`; after it,
 from the units the image carries, `Driver/Main.lean`), so with it every
@@ -4220,6 +4229,15 @@ and checked); `-static` has no negation in GCC. For those the check is **not run
 error (`Driver.uncheckedNote`), never silently, and
 `-fvcc-require-image-check` refuses such a link before any step of the
 build runs (docs/DRIVER.md has the order).
+Neither is only noted when it may hold a unit with a common symbol
+(#1068, settled items 22 and 23): a unit compiled in the invocation or a
+recorded unit whose replay succeeds, with a common-form definition, is
+refused by name; a recorded unit whose replay fails is refused
+(`commonUnchecked`) unless every object of the inputs carrying its
+record has a readable symbol table with no `SHN_COMMON` row (a record in
+assembly the link assembles, or in no object, refuses). The trusted
+parts are the pre-scan's walk (`UnitRecord.scanCommons`) and the
+symbol-table reader it uses (`Driver.CommonEvidence.readRelObj`).
 (Were one of them missed, the check itself refuses the image: lazy
 binding and a static glibc's relocations are reader errors, so the
 build fails, it does not pass unchecked. A PIE is not missed: the
@@ -4251,7 +4269,9 @@ fails the link, as does an input the link included (by its map) whose
 record is not in the image (the map read by the columns GNU ld prints;
 a row that cannot be read fails the link). A link that includes none of
 the recorded units, or whose units have no code or data, checks nothing,
-which `-fvcc-require-image-check` refuses, as `-shared` always does. A record's options reach no
+which `-fvcc-require-image-check` refuses, as `-shared` always does. A
+kept unit whose only definitions are common symbols is not such a unit:
+its commons are checked (*Links with common symbols of ours* below). A record's options reach no
 subprocess unless the frontend takes them. What stays trusted is that an object without a record
 (gcc's, or a lean-cc object whose note was removed) is foreign (in an
 executable's link; under `-shared` such an object's input sections,
@@ -4285,6 +4305,179 @@ and its call reaches the compiled `main` of the checked model, so a
 `-Wl,--wrap=main` cannot make it call a foreign wrapper. glibc's startup
 (a link with the C library) is not checked this way.
 
+
+### Links with common symbols of ours (issue #1068)
+
+When a unit of ours contributes a common request to a link
+(`ImageCommons.ourCommonNames`: the names of the units' common-form
+definitions, taken over every recorded unit, kept or discarded whole),
+the image alone does not show how the link resolved those names. The
+check that applies is then the common-aware one,
+`ImageCommons.checkFileCommons` (docs/design/COMMON-EVIDENCE.md), and the
+driver dispatches to it on `ourCommonNames`. The legacy entry
+`ImageCheck.checkFile` refuses any unit with a common-form definition
+(`commonEntry`), so no common passes it as a regular definition. With
+no common of ours the check is the one above, unchanged: nothing it
+accepts is newly refused, and its `Link.linkWith []` witness is proved,
+not checked (`ImageOpaque.checkFile_nil_linkWith`).
+
+**What it reads and who reads it.** Beside the image, the listing and
+the replayed units, the common-aware check reads an input witness
+(`CommonEvidence.InputWitness`): the link's selected static inputs, by
+occurrence, with their own section and symbol tables, and GNU ld's map
+records about them (the input-section rows with the statement that
+selected each, the symbol rows, the active script assignments and the
+common table), and, for each unit, the replayed object's tables
+(`ImageCommons.UnitObj`), from the replay assembled with the driver's
+own assembler. The trusted tooling is:
+
+* `VerifiedCC/Target/CommonEvidence.lean`: the witness's types, and no
+  code;
+* `Driver/CommonEvidence.lean`: the collection. `readRelObj` reads an
+  input's section headers and `.symtab` (x86-64 `ET_REL` only),
+  `parseLinkMap` the map's records, by the columns GNU ld prints, and
+  `collectWitness` selects the inputs from the map's `LOAD` rows and
+  archive table, reads them from their files (against the directory the
+  link ran in), and adds the image's `DT_NEEDED` names. It collects and
+  does not judge: it fails only on a map line that fits none of its
+  records (`commonMapUnreadable`) and on an input it cannot read or
+  identify (`commonInputUnknown`). Like the adapters above, a collector
+  that read other inputs or rows than the link's would weaken the check
+  without failing it;
+* `VerifiedCC/Target/ImageCommons.lean`'s check: `checkFileCommons` and
+  the functions it runs (the intake, the association, the image row,
+  the placements and allocations, the model, the per-name comparisons
+  and the checks after the model), executed, as `ImageCheck.lean`'s
+  are.
+
+Untrusted, with proofs, adding nothing to trust:
+
+* `ImageCommons.checkFileCommons_nil`, what an accepted verdict
+  establishes: the image parses, `ours` is our units placed on it,
+  `Link.linkWith commons (ours ++ foreign) envRet = .ok L` with the
+  model-stage problems empty, `ImageFacts` of `L` (the facts
+  `checkFile_nil` states), the common evidence (`CommonEvidence`: for
+  each name of ours, the model's contributions are the witness's
+  through the association the checker derives, and the image's storage
+  and final row are the model's), the dynamic refusals' facts and the
+  witness's internal consistency (`WitnessValid`);
+  `checkFileCommons_unassoc_perm`, that the verdict is the same for any
+  order of the witness's inputs;
+* `VerifiedCC/Target/LinkWithFast.lean`: the check links with
+  `linkWithFast`, one resolution pass, and `linkWithFast_eq :
+  @linkWithFast = @Link.linkWith` proves it equal to the trusted
+  `Link.linkWith` on every input, errors included;
+* `VerifiedCC/Target/ImageOpaque.lean` (the opaque path's `linkWith []`
+  witness) and the transfer theorems of `LinkWithFacts.lean` it uses
+  (`linkWith_nil_of_link`, and `linkWith_nil_of_link_relro` for the RELRO
+  ranges).
+
+**The correspondence premise.** The verdict is about the witness it is
+given. That the witness is the real link's is a premise, stated here.
+On the driver's path the driver ran the link, so the map is the link's,
+and it reads the inputs right after the link: the premise is that they
+did not change in between, the premise that already covers the unit
+records. A standalone check (`lean-cc --check-image=FILE
+--link-map=MAP [--link-dir=DIR]`, docs/DRIVER.md, *Checking separate
+links*) rests on the **standalone correspondence premise**, in two
+halves:
+
+* **authenticity**: the map is the one GNU ld wrote for this image;
+* **retention**: each file it names still holds the bytes the link
+  read.
+
+Completeness of the map is checked, not assumed: an authentic map can
+omit rows (`--no-print-map-discarded` leaves out the discarded list), so
+each section the evidence reads, and each winning allocation's `COMMON`
+row, must have a row, else the image is refused (`commonMapIncomplete`).
+
+**What the interface assumes.** Two premises of the commons interface
+(docs/design/COMMONS.md, section 6) are trusted here:
+
+* **A shared object's other routes to our storage.** No shared object
+  binds a name of ours: the check refuses a shared-object image with our
+  commons (`commonShared`), any name of ours in the image's `.dynsym`
+  (`commonDynamic`), and an `R_X86_64_COPY` naming one or copying into a
+  common allocation (`commonCopy`). A library can still reach our
+  storage by another route, a pointer it is handed. Until entry to
+  `main` that is the premise of *Initializers and finalizers* (*The
+  dynamic loader* above): startup and initialisers preserve the visible
+  initial bytes. After it, it is the existing environment model, in
+  which a foreign access through an escaped pointer is an environment
+  step.
+* **A foreign object's static references resolve where the model's
+  resolution says.** The check establishes the resolution of our names
+  from the inputs' own tables and compares our references with the
+  image, but it does not follow each foreign reference. Ordinary ELF
+  precedence does not establish this premise: a `--wrap=x` link, for
+  example, redirects a foreign object's undefined reference to `x` to
+  `__wrap_x`, while our unit, which defines `x`, still matches the model.
+
+**Completeness limits.** These refuse links GNU ld accepts; each applies
+only to a link with a common of ours (docs/design/COMMON-EVIDENCE.md,
+section 8). They are refusals of the check, not departures of the
+source semantics (decision 72, PLAN.md, is about those):
+
+* **sorted input-section statements** (`commonOrderUnknown`): the input
+  order is read from the first `SORT`-free input-section statement that
+  lists every relevant occurrence once. A link whose covering statements
+  are all sorted, by its script's `SORT…` or by `--sort-section`, which
+  GNU ld 2.41 prints in the map as the effective `SORT_BY_…` selector
+  (probe P21), is refused, on the driver's path and the standalone one
+  alike;
+* **split foreign pieces** (`declsFit`): an evidence piece is cut out of
+  the opaque foreign piece that holds it, so a foreign declare-only
+  object whose recorded extent runs across an evidence piece's boundary
+  spans two foreign pieces, which `Open.declsFit` refuses;
+* **input forms** (`commonInputForm`): a non-local row of one of our
+  names that is `STB_GNU_UNIQUE`, `STT_TLS` or `STT_GNU_IFUNC`, a common
+  of type `STT_FUNC`, a weak common, absolute or at another reserved
+  index, in a section that is not allocated or is `SHF_MERGE`,
+  `SHF_STRINGS`, `SHF_COMPRESSED` or `SHF_GROUP`, or past its section's
+  end;
+* **visibility** (`visibility`): a default-visible common of ours whose
+  image row is `GLOBAL HIDDEN`, as GNU ld 2.41 writes it beside a foreign
+  hidden weak loser, a hidden strong override or a hidden undefined
+  reference (COMMONS.md, section 6);
+* **inputs the evidence cannot identify** (`commonInputUnknown`,
+  `commonInputAmbiguous`): a `--just-symbols` input, an LTO input, an
+  input that is not an x86-64 `ET_REL` object, an archive spelling that
+  names no member, several, or both a member and a direct object, and two
+  occurrences of one spelling (an object given twice) where ownership is
+  read;
+* **our unit's input** (`commonUnitInput`): an input carrying our unit's
+  note whose note, allocated sections or symbol rows differ from the
+  replayed object's, such as `ld -r -d` of the unit or a partial link of
+  two units;
+* **placement and allocation** (`commonInputSection`, `commonAllocation`,
+  `commonDiscarded`, `commonDiscardedUnit`): a regular row of our name in
+  two places of one input, or in a section the map resizes or lists twice;
+  an allocation in a `LARGE_COMMON` row; a kept allocation with no final
+  symbol (`--retain-symbols-file`, a stripped output); a common of ours,
+  or a section holding a regular row of our name, that `--gc-sections`
+  discards; and a unit discarded whole that has a common definition;
+* **the winner** (`commonProviderUnsized`, `commonProviderKind`): a
+  foreign regular winner whose input `st_size` is 0, and a function
+  winning over our object common;
+* **script assignments** (`commonAssigned`): an active assignment to our
+  name, an active `PROVIDE` included (GNU ld marks an inactive one
+  `[!provide]`, which is not an assignment);
+* **the final row** (`commonRow`): a final row of one of our names whose
+  address, size, binding or kind differs from the model's (the kind by
+  #1102's rule: an `STT_COMMON` row is an object's);
+* **dynamic binding** (`commonShared`, `commonDynamic`, `commonCopy`):
+  above;
+* **the check's inputs** (`commonNoMap`, `commonRegistered`): a
+  standalone check without `--link-map`, and a check with a registered
+  `--unit`.
+
+**"Nothing to check."** A kept unit whose only definitions are common
+symbols has no code or data in its pieces, but it is not "declarations
+alone": its common definitions are checked through the evidence above
+(`CUnit.hasCheckedBytes` counts a common definition), in the driver's
+checked link and in `--check-image`, on its explicit and recorded paths.
+So a link of such units is checked, not noted as unchecked, and
+`-fvcc-require-image-check` does not refuse it.
 
 ### Call frame information (issue #247, ledger 63:a)
 
