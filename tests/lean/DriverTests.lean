@@ -1990,11 +1990,12 @@ theorem bool_init_ptrs : True := by
 
 /-- The names `src`'s defined globals' typed static initialisers refer
 to (`C.staticInitRefs`) that `C.usedSyms` does not take from `src`'s one
-elaborated unit. Such a name gets no startup block when no linked unit
-defines it (a definition, a tentative one included, C17 6.9.2p2, gives
-one) or uses it otherwise (`Linked.resolve`), and then `InitExprsOK`
-holds vacuously for it (issue #922). `none` if the
-frontend rejects `src`. -/
+elaborated unit. Before issue #922 such a name got no startup block when
+no linked unit defined it (a definition, a tentative one included, C17
+6.9.2p2, gives one) or used it otherwise (`Linked.resolve`), and then
+`InitExprsOK` held vacuously for it; since #922 `usedSyms` counts the
+typed initialisers' references, so this is `[]` for every unit. `none`
+if the frontend rejects `src`. -/
 def typedOnlyRefs (src : String) : Option (List String) :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
   | .ok p => some (p.globals.toList.flatMap fun g =>
@@ -2014,38 +2015,38 @@ def initRefs (src name : String) : Option (List String × List String) :=
         i.flat.toList.filterMap fun | .addr s _ => some s | _ => none)
   | .error _ => none
 
-/-- Issue #922: `BoolInit` is one of the source path's guards against a
-static initialiser that names a symbol only its typed form keeps (the
-slice check is another: `__builtin_add_overflow_p(0, 0, x)` in a pointer
-member keeps `x` only there and is refused as `slice.builtin`, `ri-922-slice`
-in tests/run.sh; Codex round 10 on PR #848). A `_Bool`'s `a + 100`, whose
-flat form is the byte 1, is such a unit and is refused by `BoolInit` (here
-`a` is a tentative definition, which gets a block anyway as the unit
-defines it, but `usedSyms` still misses it; `ri-922` in tests/run.sh is
-#922's declaration-only form). These shapes, which RC-1b's structure and
-union scan admits or refuses, keep no such name: a pointer member's
-address is in the flat form (`{ a + 1 }`); an overridden member is
-dropped from the typed form (6.7.9p19, c17-848-1), and in an object
-holding only integers it is scanned and refused anyway. One does: a
-pointer member's or pointer object's pointer condition stays in the
-typed initialiser since the pin includes lean-c-frontend#367
-(`foldPtrConds` keeps it), so `(a + 1) ? &b : 0` keeps `a` there only.
-`BoolInit` admits it in a pointer member as main's driver admits it in
-a pointer object (neither is scanned beyond the aggregate-wide checks):
-#922's case, for its `usedSyms` fix. -/
+/-- Issue #922: a static initialiser may name a symbol only its typed form
+keeps, which `usedSyms` now counts, so no shape below leaves a typed
+reference out of it (`typedOnlyRefs` is `[]`), while each shape's typed
+form does name the symbol (`initRefs`): a `_Bool`'s `a + 100`, whose
+flat form is the byte 1 (a tentative definition of `a`, and a
+declaration-only symbol, a function's as Lean sources may not spell the
+storage class `ri-922` in tests/run.sh uses); a pointer member's or
+pointer object's pointer condition, which stays in the typed initialiser
+since the pin includes lean-c-frontend#367 (`foldPtrConds` keeps it), so
+`(a + 1) ? &b : 0` keeps `a` there only; and a pointer member's overflow
+predicate, `__builtin_add_overflow_p(0, 0, x)`, whose flat form is a
+null pointer. A pointer member's plain address is in the flat form too
+(`{ a + 1 }`), and an overridden member is dropped from the typed form
+(6.7.9p19, c17-848-1). `BoolInit` still refuses the `_Bool` forms and an
+object holding only integers (`boolInitCols`), and admits the pointer
+member, as the driver admits the pointer object; the slice refuses the
+overflow predicate (`slice.builtin`, `ri-922-slice` in tests/run.sh;
+Codex rounds 10, 11 and 14 on PR #848). -/
 theorem bool_init_typed_only_refs : True := by
-  run_tac expectEq (typedOnlyRefs "int a[2];\n_Bool f = a + 100;") (some ["a"])
-  -- A declaration-only symbol (Lean sources may not spell the storage
-  -- class `ri-922` uses, so a function's declaration stands in): its
-  -- typed-only reference, and the refusal (Codex round 14 on PR #848).
-  run_tac expectEq (typedOnlyRefs "int a(void);\n_Bool f = a;") (some ["a"])
+  run_tac expectEq (typedOnlyRefs "int a[2];\n_Bool f = a + 100;") (some [])
+  run_tac expectEq (initRefs "int a[2];\n_Bool f = a + 100;" "f") (some (["a"], []))
+  -- A declaration-only symbol (a function's declaration stands in for
+  -- `ri-922`'s storage class), and the refusal (Codex round 14 on PR #848).
+  run_tac expectEq (typedOnlyRefs "int a(void);\n_Bool f = a;") (some [])
+  run_tac expectEq (initRefs "int a(void);\n_Bool f = a;" "f") (some (["a"], []))
   run_tac expectEq (boolInitCols "int a(void);\n_Bool f = a;") (some [(2, 11)])
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = a + 100;") (some [(2, 11)])
   run_tac expectEq (typedOnlyRefs "int a[2];\nstruct { int *p; } s = { a + 1 };") (some [])
   run_tac expectEq (boolInitCols "int a[2];\nstruct { int *p; } s = { a + 1 };") (some [])
-  run_tac expectEq (typedOnlyRefs "int a[2];\nint b;\nstruct { int *p; } s = { (a + 1) ? &b : 0 };") (some ["a"])
+  run_tac expectEq (typedOnlyRefs "int a[2];\nint b;\nstruct { int *p; } s = { (a + 1) ? &b : 0 };") (some [])
   run_tac expectEq (boolInitCols "int a[2];\nint b;\nstruct { int *p; } s = { (a + 1) ? &b : 0 };") (some [])
-  run_tac expectEq (typedOnlyRefs "int a[2];\nint b;\nint *p = (a + 1) ? &b : 0;") (some ["a"])
+  run_tac expectEq (typedOnlyRefs "int a[2];\nint b;\nint *p = (a + 1) ? &b : 0;") (some [])
   -- Each representation on its own (Codex round 11 on PR #848): the
   -- address is in both; the condition's `a` is in the typed form only,
   -- the selected `b` in both.
@@ -2057,7 +2058,8 @@ theorem bool_init_typed_only_refs : True := by
   run_tac expectEq (typedOnlyRefs "int a[2];\nstruct { int x, y; } s = { .x = a + 100 != 0, .x = 1 };") (some [])
   run_tac expectEq (boolInitCols "int a[2];\nstruct { int x, y; } s = { .x = a + 100 != 0, .x = 1 };") (some [(2, 33)])
   -- A pointer member's operand the slice refuses, not `BoolInit`.
-  run_tac expectEq (typedOnlyRefs "int x;\nstruct { int *p; } s = { __builtin_add_overflow_p(0, 0, x) };") (some ["x"])
+  run_tac expectEq (typedOnlyRefs "int x;\nstruct { int *p; } s = { __builtin_add_overflow_p(0, 0, x) };") (some [])
+  run_tac expectEq (initRefs "int x;\nstruct { int *p; } s = { __builtin_add_overflow_p(0, 0, x) };" "s") (some (["x"], []))
   run_tac expectEq (boolInitCols "int x;\nstruct { int *p; } s = { __builtin_add_overflow_p(0, 0, x) };") (some [])
   trivial
 

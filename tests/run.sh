@@ -5189,20 +5189,20 @@ else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of
 # and nested braces (ri-agg-tls a thread-local union's, before its
 # thread-storage refusal; ri-agg-lit the earlier of a compound literal's
 # object and a later member's token).
-# ri-922 is issue #922's form: C.usedSyms takes no symbol from a typed
-# static initialiser, so a name the typed initialiser keeps and the flat
-# form drops (a _Bool's folded byte) would get no startup block and
-# InitExprsOK would hold vacuously; the scan refuses the name.
+# ri-922 is issue #922's form: a name the typed initialiser keeps and the
+# flat form drops (a _Bool's folded byte), which before #922 got no
+# startup block (C.usedSyms took no symbol from a typed static
+# initialiser), so InitExprsOK held vacuously; the scan refuses the name.
 # ri-agg-922 is the same name in an overridden member of an object
 # holding only integers (dropped from the typed initialiser too, c17-848-1),
 # refused as every element of such an object is scanned (but a string
 # literal, strElem, where no typed scalar is placed). DriverTests'
-# bool_init_typed_only_refs checks example shapes: a pointer member's
-# plain address and an overridden member keep no such name, but a
-# pointer condition does (lean-c-frontend#367 keeps it in the typed
-# form), which RC-1b admits in a pointer member as main admits it in a
-# pointer object: ri-922-cond (below) records both as admitted, #922's
-# case; ri-922-slice (below) is one the slice refuses.
+# bool_init_typed_only_refs checks that usedSyms leaves out no typed
+# reference of example shapes, among them a pointer condition
+# (lean-c-frontend#367 keeps it in the typed form), which RC-1b admits in
+# a pointer member as the driver admits it in a pointer object:
+# ri-922-cond (below) records both as admitted, #922's case; ri-922-slice
+# (below) is one the slice refuses.
 # ri-nested-td and ri-proto are scope-hazard units (a tag body in
 # parentheses), refused by the strict scan, and refused by the ordinary
 # scan too (ri-proto's P is a pointer typedef name, ri-nested-td's B a
@@ -5256,20 +5256,20 @@ if "$cc" -fsyntax-only "$out/ri-922-slice.c" 2>"$out/s1.err"; then fail "intake:
 else P="$out/ri-922-slice.c:2:50: error: the overflow predicates" awk \
     'index($0, ENVIRON["P"]) == 1 && / \[slice\.builtin\]$/ { f = 1 } END { exit !f }' "$out/s1.err" \
   && pass "intake: ri-922-slice.c refused at 2:50 (slice.builtin)" || fail "intake: ri-922-slice.c: $(head -3 "$out/s1.err")"; fi
-# Issue #922's open case, admitted today: a pointer condition stays in
-# the typed initialiser (lean-c-frontend#367) and names `a`, which the
-# flat form drops, so with `a` only declared it gets no startup block
-# and InitExprsOK does not reach the misaligned conversion (C17
-# 6.3.2.3p7). Both forms pass the full intake, in a structure's pointer
-# member and in a pointer object, as on main (Codex round 17 on PR #848,
-# ruled pre-existing: #922's fix). This records the behaviour; when
-# #922 lands it changes.
+# Issue #922's case, admitted: a pointer condition stays in the typed
+# initialiser (lean-c-frontend#367) and names `a`, which the flat form
+# drops. Since #922 `a`, though only declared, gets a startup block, so
+# InitExprsOK reaches the misaligned conversion (C17 6.3.2.3p7) and the
+# undefined behaviour is the semantics' (SemTestsR2's
+# typed_only_misaligned_ub). Both forms pass the full intake, in a
+# structure's pointer member and in a pointer object (Codex round 17 on
+# PR #848).
 for t in 'ri-922-cond|extern int a[2];\nint b;\nstruct { int *p; } s = { (int *)((char *)a + 1) ? &b : 0 };' \
          'ri-922-cond-obj|extern int a[2];\nint b;\nint *p = (int *)((char *)a + 1) ? &b : 0;'; do
   n=${t%%|*}; body=${t#*|}
   printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
-  if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then pass "intake: $n.c admitted (issue #922's open case)"
-  else fail "intake: $n.c: expected admission (issue #922's open case), got: $(head -3 "$out/s1.err")"; fi
+  if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then pass "intake: $n.c admitted (issue #922's case)"
+  else fail "intake: $n.c: expected admission (issue #922's case), got: $(head -3 "$out/s1.err")"; fi
 done
 # The overflow gate runs before BoolInit's: a member's overflow the
 # frontend reports (const.overflow) is refused as driver.overflow, not
