@@ -59,7 +59,7 @@ return 0 and `exit` may not be called; under C17, both are
 unconstrained. -/
 def editionSpec : EnvSpec :=
   { contract := fun f =>
-      if f = "f" then { allowed := fun std _ _ _ _ ev => std = .c17 ∨ ev = .extRet (some (.mk 32 0)) [] }
+      if f = "f" then { allowed := fun std _ _ _ _ _ ev => std = .c17 ∨ ev = .extRet (some (.mk 32 0)) [] }
       else if f = "exit" then { pre := fun std _ _ _ => std = .c17 }
       else Contract.any }
 
@@ -125,7 +125,7 @@ theorem response_c17_caller_no_violation (e : RExpr) (c : ExprCont) (k : Cont) (
 theorem main_ret_step (profile : Nat → Profile) (E : EnvSpec) :
     Step { target := T, profile, units := [unitA, unitB] } E log (.ret (.int 0) .stop actA [] Mem.empty)
       (some (.retOut (some (.mk 32 0)) (fun _ => none))) (.wait [] Mem.empty.recordRet) :=
-  .retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+  .retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
       (s := fun _ => none) (fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.empty] at hb)
 
@@ -147,7 +147,7 @@ theorem main_return_c99_no_exit (sp : Nat) (s' : CState) :
 /-- In the C17 unit, the same return calls `exit`. -/
 theorem main_return_c17_calls_exit :
     CStep Lswap editionSpec (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] 0))
-      (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0] 0])) :=
+      (.run (.wait [exitFrame (.mk 32 0) actA] { Mem.empty with handoffViews := Mem.empty.sharedView :: Mem.empty.sharedView :: Mem.empty.handoffViews.tail }) (log ++ [.extCall "exit" [.mk 32 0] 0])) :=
   .mainRet (main_ret_step log Lswap.profile editionSpec)
     (by simp [editionSpec, Lswap, actA, Act.start, Profile.base, Profile.ofStd])
 
@@ -158,10 +158,11 @@ theorem main_return_c17_no_ub (s' : CState) :
   cases h with
   | step hs =>
     cases hs with
-    | retOutUB _ _ _ hno => exact hno ⟨_, _, .val (.int rfl)⟩
-    | retOutShareUB _ _ _ hno =>
+    | retOutUB _ _ _ _ hno => exact hno ⟨_, _, .val (.int rfl)⟩
+    | retOutShareUB _ _ _ _ hno =>
       exact hno ⟨_, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb⟩
     | retNoreturnUB hn => exact (show ¬ Lswap.NoreturnFn actA.fn by unfold Linked.NoreturnFn; decide) hn
+    | retOutMemShareUB _ hd | retOutMemGone _ hd => cases hd
   | mainRetUB _ hpre => exact hpre (by simp [editionSpec, Lswap, actA, Act.start, Profile.base, Profile.ofStd])
 
 /-- The environment's operations during the call (`Step.envStep`), with
@@ -209,7 +210,7 @@ def actMain1 : Act := Act.start 1 (fd "main" .external .external none) addBody
 
 theorem main_return_unit1_c99_ub :
     CStep Lrev editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) none (.run .wrong log) :=
-  .mainRetUB (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+  .mainRetUB (.retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
       (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
       (s := fun _ => none) (fun _ _ _ _ ⟨hb, _⟩ => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
     (by simp [editionSpec, Lrev, actMain1, Act.start, Profile.ofStd])
@@ -228,8 +229,8 @@ def Lrev17 : Linked :=
 
 theorem main_return_unit1_c17_calls_exit :
     CStep Lrev17 editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] 0))
-      (.run (.wait [exitFrame (.mk 32 0) actMain1] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0] 0])) :=
-  .mainRet (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+      (.run (.wait [exitFrame (.mk 32 0) actMain1] { Mem.empty with handoffViews := Mem.empty.sharedView :: Mem.empty.sharedView :: Mem.empty.handoffViews.tail }) (log ++ [.extCall "exit" [.mk 32 0] 0])) :=
+  .mainRet (.retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
       (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
       (s := fun _ => none) (fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.empty] at hb))
     (by simp [editionSpec, Lrev17, actMain1, Act.start, Profile.base, Profile.ofStd])
@@ -240,10 +241,11 @@ theorem main_return_unit1_c17_no_ub (s' : CState) :
   cases h with
   | step hs =>
     cases hs with
-    | retOutUB _ _ _ hno => exact hno ⟨_, _, .val (.int rfl)⟩
-    | retOutShareUB _ _ _ hno =>
+    | retOutUB _ _ _ _ hno => exact hno ⟨_, _, .val (.int rfl)⟩
+    | retOutShareUB _ _ _ _ hno =>
       exact hno ⟨_, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb⟩
     | retNoreturnUB hn => exact (show ¬ Lrev17.NoreturnFn actMain1.fn by unfold Linked.NoreturnFn; decide) hn
+    | retOutMemShareUB _ hd | retOutMemGone _ hd => cases hd
   | mainRetUB _ hpre => exact hpre (by simp [editionSpec, Lrev17, actMain1, Act.start, Profile.base, Profile.ofStd])
 
 end VerifiedCC.C.SemTestsEdition

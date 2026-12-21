@@ -691,8 +691,9 @@ other two stopgaps.
 
 ### 4.3 Configuring under `CC=lean-cc`
 
-Autoconf's own probes are C programs, and four of them fail under
-`lean-cc` today, so a project configured with `CC=lean-cc` is
+Autoconf's own probes are C programs, and four of them failed under
+`lean-cc` before fn-ptr F3a (#752); three still do, and the fourth
+still does outside a PIE compile (its row), so a project configured with `CC=lean-cc` is
 misconfigured or stops:
 
 | Probe | The program's construct | Unblocker | Effect |
@@ -700,7 +701,7 @@ misconfigured or stops:
 | `AC_PROG_CC`'s C99 test (Autoconf 2.71) | `int dynamic_array[ni.number];`, a variable length array, unconditionally | vla (milestone 9) | the compiler is reported as not C99; Expat's `configure` then stops ("Expat requires a C99 compiler"), and others carry on |
 | `AC_C_CONST` | an uninitialised automatic structure | aggregates (PR A, #718) | `const` is defined away, and configure carries on |
 | `AC_CHECK_FUNCS` (Autoconf 2.71) | `char f ();` called as `f ()` | functions (unprototyped declarations) | every function is reported missing, and configure carries on |
-| the undeclared-builtins check of `AC_CHECK_DECLS` (Autoconf 2.70 on) | `(void) ac_decl;`, a function designator converted and discarded | fn-ptr (F3a, #752) | `configure` stops: "cannot make CC report undeclared builtins" (curl, CPython), hiding the probes after it |
+| the undeclared-builtins check of `AC_CHECK_DECLS` (Autoconf 2.70 on) | `(void) ac_decl;`, a function designator converted and discarded | fn-ptr (F3a, #752) for a PIE compile; pic (the GOT, #859) otherwise | before F3a, `configure` stopped: "cannot make CC report undeclared builtins" (curl, CPython), hiding the probes after it. Since F3a an explicit PIE compile (`-fPIE`) passes it; a `-fno-pie` compile, or an unflagged one where the host GCC's default is not PIE, gets `[driver.fn-addr-nopie]`, and `-fPIC` gets `[driver.fn-addr-pic]` (`int fclose(void *); int main(void) { (void)fclose; return 0; }`): the driver's address scan is conservative, though no address is emitted |
 
 Expat's row was checked on the current main's `lean-cc`: its configure
 is Autoconf 2.71's, and the first refusal in the decisive check, the
@@ -842,7 +843,7 @@ the table's last two rows are the option-only lanes (`-g`,
 | provenance | — | issue #361 | Redis (63), musl, CPython, SQLite, Expat | |
 | d72-unions | — | issues #435 (member addresses), #455 (member-aware access tracking) | SQLite (159 `slice.union-addr`, 11 `slice.union-unseq`), Redis, curl, musl, Lua | D4 |
 | d72-sequencing | — | issue #319 (`slice.builtin-rmw`), issue #786 (`slice.call-order`) | Lua, Redis, SQLite (13, all `slice.call-order`), zlib, curl, musl | the survey met `slice.call-order` (#786, C17 6.5.2.2p10), which #319 does not cover |
-| functions | 4 | semantics merged for a call without a prototype, checked against the definition (`docs/C-SEMANTICS.md`), and for a return from a function declared `_Noreturn` (#176); the intake admits `_Noreturn` functions (docs/design/SLICES.md, *`_Noreturn` functions*) and static functions without a prototype the unit defines, called directly (PR B, `gcdkr.c`; docs/design/SLICES.md, *Functions without a prototype*); external ones and the rest of the intake work for calls without a prototype remain | Autoconf (4.3), Redis (44 units), musl and CPython; in the survey also Lua (the `__noreturn__` `_longjmp`, 3.3), zlib's test programs and SQLite's `speedtest1.c` and testfixture (`exit`, `abort`, `Tcl_ExitThread`, 3.1, 3.2), for `_Noreturn` alone, which the admission of `_Noreturn` functions has cleared | RC-7 for unprototyped calls, and the intake work for external K&R definitions and for a K&R definition after a prototype (`int f(int); int f(x) int x; { return x; }`); the admission of `_Noreturn` (C17 6.7.4p8) is separate from the exclusion of the nonlocal transfer itself (7.13.2.1) |
+| functions | 4 | semantics merged for a call without a prototype, checked against the definition (`docs/C-SEMANTICS.md`), and for a return from a function declared `_Noreturn` (#176); the intake admits `_Noreturn` functions (docs/design/SLICES.md, *`_Noreturn` functions*) and functions without a prototype the unit defines, of any linkage, called directly or from another unit through a prototype (PR B, `gcdkr.c`, then `powkr.c`; docs/design/SLICES.md, *Functions without a prototype*); declarations without a prototype (#1153) and the rest of the intake work for calls without a prototype remain | Autoconf (4.3), Redis (44 units), musl and CPython; in the survey also Lua (the `__noreturn__` `_longjmp`, 3.3), zlib's test programs and SQLite's `speedtest1.c` and testfixture (`exit`, `abort`, `Tcl_ExitThread`, 3.1, 3.2), for `_Noreturn` alone, which the admission of `_Noreturn` functions has cleared | RC-7 for unprototyped calls, and the intake work for a K&R definition after a prototype (`int f(int); int f(x) int x; { return x; }`); the admission of `_Noreturn` (C17 6.7.4p8) is separate from the exclusion of the nonlocal transfer itself (7.13.2.1) |
 | gnu-ext | 4 | statement-expression semantics merged (#174; the survey does not say what share of the 104 that construct is) | SQLite's shell (104 diagnostics) and `speedtest1.c` (2: glibc's `assert` expansion), Redis (9), curl (2) | no PR here yet |
 | attributes | 4 | linkage-attribute semantics merged (#171); intake and checked linking remain | musl (166: `weak`, `alias`), Redis (1) | D3 for musl |
 | pragma | 4 | the no-op step of a retained function-body pragma merged (#176, `Step.pragmaS`); no `FENV_ACCESS` semantics | Redis (7: `#pragma` in a function body; 7: floating operations under `FENV_ACCESS ON`), musl | `FENV_ACCESS` is not implemented: those refusals stay (4.1) |
@@ -916,7 +917,7 @@ is accepted: D1 (a), D2 (a), D3 as a design document of its own, and D4
 routed separately (member addresses to #435 first, then the access guard
 to #455). The plan was written on these, so nothing else in it changes.
 The musl design document (D3) and the frontend request (D2) are the
-follow-ons.
+follow-ons: D3 is `docs/design/MUSL.md`, and D2 is lean-c-frontend#473.
 
 * **D1. `-g` before milestone 11** (decided: a). (a) The builds turn `-g`
   off with each build system's control (4.1), recorded as an exclusion

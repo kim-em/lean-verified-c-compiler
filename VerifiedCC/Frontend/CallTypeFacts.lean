@@ -76,9 +76,9 @@ def Slice.CallDefOK (d : FunctionDecl) (fty : FunType) (args : Array Expr) : Pro
     ∃ b, d.body = some b ∧ C.funCompat (Slice.defType d b) (Slice.callType fty args) = true
 
 theorem Slice.callDefOK_of {fs : Array FunctionDecl} {fty : FunType} {args : Array Expr} {f : String}
-    {ty₁ : QualType} {c₁ : ValueCat} {l₁ : SrcPos} {cf fe : Bool} {ty₂ : QualType} {c₂ : ValueCat}
+    {ty₁ : QualType} {c₁ : ValueCat} {l₁ : SrcPos} {cf fe : Bool} {rp} {ty₂ : QualType} {c₂ : ValueCat}
     {l₂ : SrcPos} {d : FunctionDecl}
-    (h : Slice.unprotoCallOk fs (.mk (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁) cf fe) ty₂ c₂ l₂)
+    (h : Slice.unprotoCallOk fs (.mk (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁) cf fe rp) ty₂ c₂ l₂)
       fty args = true)
     (hd : fs.toList.find? (·.symbol == f) = some d) : Slice.CallDefOK d fty args := by
   simp only [Slice.unprotoCallOk, hd, Bool.or_eq_true, Bool.and_eq_true] at h
@@ -93,9 +93,9 @@ theorem Slice.callDefOK_of {fs : Array FunctionDecl} {fty : FunType} {args : Arr
 declared with one: its type is compatible with `d`'s (`C.funCompat`), and
 without a prototype has no parameters. -/
 theorem Slice.unprotoCall_compat {fs : Array FunctionDecl} {fty : FunType} {args : Array Expr} {f : String}
-    {ty₁ : QualType} {c₁ : ValueCat} {l₁ : SrcPos} {cf fe : Bool} {ty₂ : QualType} {c₂ : ValueCat}
+    {ty₁ : QualType} {c₁ : ValueCat} {l₁ : SrcPos} {cf fe : Bool} {rp} {ty₂ : QualType} {c₂ : ValueCat}
     {l₂ : SrcPos} {d : FunctionDecl}
-    (h : Slice.unprotoCallOk fs (.mk (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁) cf fe) ty₂ c₂ l₂)
+    (h : Slice.unprotoCallOk fs (.mk (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁) cf fe rp) ty₂ c₂ l₂)
       fty args = true)
     (hd : fs.toList.find? (·.symbol == f) = some d) (hn : ¬ (d.type.prototyped = true ∧ fty.prototyped = true)) :
     (fty.prototyped = true ∨ fty.params = []) ∧ C.funCompat d.type fty = true := by

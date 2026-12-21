@@ -195,11 +195,11 @@ theorem Ev.mono {s : σ} : ∀ {n m : Nat} {t : τ}, n ≤ m → Ev EM T S M s n
 end Generic
 
 /-- A run to states that are `Ev` (of a later source step) is `Ev`. -/
-theorem ev_of_oreach' {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap}
+theorem ev_of_oreach' {I : Open.Image} {R : List (Nat × Nat)} {ctl : List Open.Ctl} {h : Open.Heap}
     {σ : Type} {EM : Abi.X64Event → List C.Event → Prop} {S : LTS σ C.Event} {M : Open.OState → σ → Prop}
-    {s₀ : σ} {Q : MachineState → Prop} {k : Nat} (hq : ∀ {l}, Quiet l → LblBy EM l [])
+    {s₀ : σ} {Q : MachineState → Prop} {k : Nat} (hq : ∀ {l}, QuietIn R l → LblBy EM l [])
     (hQ : ∀ t, Q t → Ev EM (Open.lts I) S M s₀ k (.run t ctl h)) :
-    ∀ {n : Nat} {t : MachineState}, OReach I ctl h Q n t → Ev EM (Open.lts I) S M s₀ (n + k) (.run t ctl h)
+    ∀ {n : Nat} {t : MachineState}, OReachIn I R ctl h Q n t → Ev EM (Open.lts I) S M s₀ (n + k) (.run t ctl h)
   | _, _, .done hq' => (hQ _ hq').mono (by omega)
   | _, t, .step (n := n) h₁ h₂ h₃ => by
     rw [show n + 1 + k = (n + k) + 1 by omega]

@@ -22,9 +22,10 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py"
+  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py"
   "tracker: tests/tracker_test.py"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
+  "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
   "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
@@ -99,15 +100,18 @@ fail() { fails=$((fails+1)); echo "FAIL $1"; }
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
-# sub_harness LABEL NAME LOG RC: the results of a sub-harness that wrote
-# LOG and exited RC: its PASS, FAIL and SKIP lines printed, its PASS and
+# sub_harness LABEL NAME LOG RC [TAG [notes]]: the results of a sub-harness that wrote
+# LOG and exited RC: its PASS, FAIL and SKIP lines printed (with TAG, a
+# fixed word, as "PASS TAG: ..."; with notes, its "# " note lines too, in
+# their place, uncounted, as "# TAG: ..."), its PASS and
 # FAIL lines counted; a failure for a non-zero exit with no FAIL line; and
 # a failure unless LOG's last line is the harness's completion trailer,
 # "NAME: N results", N >= 1 the number of its result lines (SKIPs
 # included), byte for byte and newline-ended: a harness that stopped early, or returned 0 having run
 # nothing, did not finish (#649). LABEL names it in the failures.
 sub_harness() {
-  local label=$1 name=$2 log=$3 rc=$4 n=0 p=0 f=0 l st=0
+  local label=$1 name=$2 log=$3 rc=$4 tag=${5-} notes=${6-} n=0 p=0 f=0 l st=0 pat='^(PASS|FAIL|SKIP) '
+  [ -z "$notes" ] || pat='^(PASS|FAIL|SKIP|#) '
   # A log that is missing or cannot be read (its redirection failed) is
   # the failure, before any count is read from it.
   if [ ! -f "$log" ] || [ ! -r "$log" ]; then fail "$label: its log $log is missing or cannot be read (exit $rc)"; return; fi
@@ -116,10 +120,11 @@ sub_harness() {
   # more is a read error, the failure (#649).
   # The lines are spooled to LOG.results and replayed from there, each as
   # the log has it (a NUL too; a last line without its newline gains one).
-  grep -aE '^(PASS|FAIL|SKIP) ' -- "$log" > "$log.results" || st=$?
+  grep -aE "$pat" -- "$log" > "$log.results" || st=$?
   if [ "$st" -gt 1 ]; then fail "$label: its log $log could not be read (grep exit $st; the harness's exit $rc)"; return; fi
-  cat -- "$log.results"
+  if [ -n "$tag" ]; then sed -E "s/^(PASS|FAIL|SKIP|#) /\1 $tag: /" -- "$log.results"; else cat -- "$log.results"; fi
   while IFS= read -r l; do
+    case $l in "# "*) continue ;; esac
     n=$((n + 1)); case $l in "PASS "*) p=$((p + 1)) ;; "FAIL "*) f=$((f + 1)) ;; esac
   done < "$log.results" 2>/dev/null
   passes=$((passes + p)); fails=$((fails + f))
@@ -679,6 +684,9 @@ shd="$out/shared"; mkdir -p "$shd"
 # The driver refuses -shared with the CRT search variables set; the
 # positive fixtures run without them (scc), and each refusal sets one.
 scc() { env -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH "$cc" "$@"; }
+# rej1 CMD...: CMD exits with status 1, a refusal (not a crash or a
+# signal, whose status is any other nonzero).
+rej1() { "$@"; [ $? -eq 1 ]; }
 shared_ok() { # NAME OUT ARGS...: lean-cc ARGS -o OUT links a checked shared object
   local name=$1 so=$2; shift 2
   rm -f "$so" "$shd/time.jsonl"
@@ -965,6 +973,221 @@ shref "-Wl,-r" "a partial link (-r)" -shared -Wl,-r "$shd/d1g.o"
 shref "-Xlinker --relocatable" "a partial link (-r)" -shared -Xlinker --relocatable "$shd/d1g.o"
 shref "a foreign link alone" "no lean-cc unit record" -shared "$shd/foreign.o"
 shref "the linker's -shared" "is linked by the driver's -shared" -fPIC -Wl,-shared "$shd/d1g.c"
+# The address of a function with external linkage (CODE-MODELS section 10,
+# Driver.FnAddr): refused in a PIC compile, each implicit form of it
+# separately (an initialiser '= f', an assignment, a static initialiser
+# naming it, and a function only declared in the unit, defined in
+# another); a direct call, a static function's address, and an
+# unevaluated one (sizeof &inc), are not.
+# '&f' and 'return f;' the slice refuses whatever the code model until
+# fn-ptr F3b (tests/intake/reject/fnptr-addr.c, funaddr.c).
+printf 'int inc(int x) { return x + 1; }\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-init.c"
+printf 'int inc(int x) { return x + 1; }\nint (*g)(int);\nint main(void) { g = inc; return g(0) - 1; }\n' > "$shd/fa-assign.c"
+printf 'int inc(int x) { return x + 1; }\nint (*const tab[1])(int) = {inc};\nint main(void) { return tab[0](0) - 1; }\n' > "$shd/fa-static.c"
+printf 'int inc(int x);\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-cross.c"
+printf 'int inc(int x) { return x + 1; }\nint main(void) { return inc(0) - 1; }\n' > "$shd/fa-call.c"
+printf 'static int inc(int x) { return x + 1; }\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-local.c"
+# The operand of sizeof is not evaluated (C17 6.5.3.4p2): no address is
+# taken, so a PIC compile admits it (its size checked at translation).
+printf 'int inc(int x) { return x + 1; }\n_Static_assert(sizeof &inc == 8, "a pointer");\nint main(void) { return (int)sizeof &inc - 8; }\n' > "$shd/fa-sizeof.c"
+for t in init:2 assign:3 static:2 cross:2; do
+  n=${t%%:*}; l=${t#*:}; rm -f "$shd/fa.o"
+  if rej1 scc -fPIC -c "$shd/fa-$n.c" -o "$shd/fa.o" 2>"$shd/err" && [ ! -e "$shd/fa.o" ] \
+     && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "the address of 'inc', a function with external linkage, taken in a PIC compile" < "$shd/err" \
+     && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
+     && has -F -- "or, if a unit of the executable defines it, compile as a PIE" < "$shd/err" && has -F -- "(#859)" < "$shd/err"; then
+    pass "shared: -fPIC -c refuses the address of an external function: fa-$n.c"
+  else fail "shared: -fPIC -c of fa-$n.c: $(head -3 "$shd/err")"; fi
+done
+# The standalone assembly path (CUnit.compileC) and -fsyntax-only apply
+# the same refusal, to each form.
+for t in init:2 assign:3 static:2 cross:2; do
+  n=${t%%:*}; l=${t#*:}; rm -f "$shd/fa.s"
+  if rej1 "$cc" --emit-c-unit="$shd/fa-$n.c" -fPIC -o "$shd/fa.s" 2>"$shd/err" && [ ! -e "$shd/fa.s" ] \
+     && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
+     && rej1 "$cc" -fsyntax-only -fPIC "$shd/fa-$n.c" 2>"$shd/err" \
+     && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
+    pass "shared: --emit-c-unit -fPIC and -fsyntax-only -fPIC refuse the address of an external function: fa-$n.c"
+  else fail "shared: --emit-c-unit or -fsyntax-only -fPIC of fa-$n.c: $(head -3 "$shd/err")"; fi
+done
+for t in init:2 assign:3 static:2 cross:2; do
+  n=${t%%:*}; l=${t#*:}; rm -f "$shd/r.so"
+  if rej1 scc -fpic -shared "$shd/fa-$n.c" -o "$shd/r.so" 2>"$shd/err" && [ ! -e "$shd/r.so" ] && [ ! -L "$shd/r.so" ] \
+     && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
+    pass "shared: refused: the address of an external function in a -shared compile: fa-$n.c"
+  else fail "shared: -fpic -shared of fa-$n.c: $(head -3 "$shd/err")"; fi
+done
+for n in call local sizeof; do
+  rm -f "$shd/fa.o"
+  if scc -fPIC -c "$shd/fa-$n.c" -o "$shd/fa.o" 2>"$shd/err" && [ -e "$shd/fa.o" ]; then
+    pass "shared: -fPIC -c accepts fa-$n.c (a direct call; a static function's address; sizeof &inc)"
+  else fail "shared: -fPIC -c of fa-$n.c: $(head -3 "$shd/err")"; fi
+done
+# A PIE build takes an external function's address (#187): explicitly
+# (-fPIE -pie), and by default under a host gcc defaulting to PIE (the
+# fake gcc of the code-model tests above); each link is a checked PIE.
+for t in explicit:-fPIE:-pie default:: ; do
+  n=${t%%:*}; r=${t#*:}; c1=${r%%:*}; c2=${r#*:}; rm -f "$shd/fa-pie" "$shd/time.jsonl"
+  if fp -pie scc $c1 $c2 -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-pie" --time-report="$shd/time.jsonl" 2>"$shd/err" \
+     && LC_ALL=C readelf -h "$shd/fa-pie" 2>&1 | has "Type: *DYN" \
+     && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$shd/time.jsonl" 2>/dev/null \
+     && "$shd/fa-pie"; then
+    pass "shared: a $n PIE build takes the address of an external function, checked, linked and run"
+  else fail "shared: $n PIE build of fa-init.c: $(head -3 "$shd/err")"; fi
+done
+# The default PIE compile, told from a non-PIE one: fa-cross.c only
+# declares inc, whose address a non-PIE compile refuses (fn-ptr F3a's
+# eighth review); fa-def.c defines it.
+printf 'int inc(int x) { return x + 1; }\n' > "$shd/fa-def.c"
+rm -f "$shd/fa-pie2"
+if fp -pie scc -fvcc-require-image-check "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-pie2" 2>"$shd/err" \
+   && LC_ALL=C readelf -h "$shd/fa-pie2" 2>&1 | has "Type: *DYN" && "$shd/fa-pie2"; then
+  pass "shared: a default PIE build takes the address of a function another unit defines (fa-cross.c, fa-def.c), checked, linked and run"
+else fail "shared: default PIE build of fa-cross.c with fa-def.c: $(head -3 "$shd/err")"; fi
+# The reconstruction of --check-image --c-unit (CUnit.compileCSrc) applies
+# the PIC refusal too: the same source, given as a -fPIC unit.
+if [ -x "$shd/fa-pie" ] && rej1 scc --check-image="$shd/fa-pie" --c-unit="$shd/fa-init.c" -fPIC 2>"$shd/err" \
+   && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
+  pass "shared: --check-image --c-unit -fPIC refuses the address of an external function"
+else fail "shared: --check-image --c-unit -fPIC of fa-init.c: $(head -3 "$shd/err")"; fi
+# The address of a shared library's function (CODE-MODELS section 2): in
+# a function body, ld refuses its PC-relative reference in a PIE; as an
+# address word in our data, what the link makes of the function decides:
+# given no address in the image (the word alone), the model's link has no
+# definition of it; given a PLT entry by a direct call, the loader writes
+# our word, a dynamic relocation the check refuses. A non-PIE build is
+# refused by the driver (Driver.FnAddr, fn-addr-nopie): our reference
+# would resolve to a PLT entry, which is the function's address only if
+# the link makes it canonical, so the library's own GOT can give it
+# another (fn-ptr F3a's sixth review, fa-grab below). A -fno-pie compile
+# refuses the address of a function the unit only declares; a -fPIE unit
+# linked -no-pie is refused at a checked link (not one outside the
+# check's scope, -static or -z lazy, which runs no check), for a function
+# no unit of the link defines.
+printf 'int putchar(int);\nint main(void) { int (*p)(int) = putchar; return p(88) != 88; }\n' > "$shd/fa-dso.c"
+printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { return p(88) != 88; }\n' > "$shd/fa-dso-data.c"
+printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { putchar(89); return p(88) != 88; }\n' > "$shd/fa-dso-mixed.c"
+printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { int (*q)(int) = putchar; return p == q && p(88) == 88 ? 0 : 1; }\n' > "$shd/fa-dso-canon.c"
+rm -f "$shd/fa-dso"
+if rej1 scc -fPIE -pie "$shd/fa-dso.c" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+   && has -F -- "relocation R_X86_64_PC32 against symbol \`putchar" < "$shd/err" && has -F -- "can not be used when making a PIE object" < "$shd/err"; then
+  pass "shared: ld refuses a PIE taking a shared library's function's address in a body"
+else fail "shared: -pie fa-dso.c: $(head -3 "$shd/err")"; fi
+for t in "data:declared foreign function putchar is not a function defined outside our units" \
+         "mixed:the dynamic loader writes"; do
+  n=${t%%:*}; want=${t#*:}
+  rm -f "$shd/fa-dso"
+  if rej1 scc -fPIE -pie "$shd/fa-dso-$n.c" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+     && has -F -- "the linked image does not match the compiled program" < "$shd/err" && has -F -- "$want" < "$shd/err" \
+     && { [ "$n" != data ] || has -F -- 'LinkError.undefinedRef 0 "putchar"' < "$shd/err"; }; then
+    pass "shared: the check refuses a shared library's function's address in our data (-fPIE -pie): fa-dso-$n.c"
+  else fail "shared: -fPIE -pie fa-dso-$n.c: $(head -3 "$shd/err")"; fi
+done
+# The provider of fn-ptr F3a's sixth review: a GCC library whose grab()
+# stores the address of its own inc. A non-PIE consumer comparing it with
+# its own address of inc got unequal pointers, checked; GCC's own
+# -fno-pie -no-pie consumer gets equal ones (its absolute reference makes
+# ld give inc a canonical PLT entry, a nonzero st_value in .dynsym).
+printf 'typedef int (*F)(int);\nint inc(int x) { return x + 1; }\nvoid grab(void *out) { F p = inc; __builtin_memcpy(out, &p, sizeof p); }\n' > "$shd/grab.c"
+# libgrab.so is also c17-151's referenced-import witness (fn-ptr F3a's
+# tenth review): `F p = 0; grab(&p); return p(41) != inc(41);` in a
+# checked PIE goes `wrong` in the model (the library's own body address
+# has no block; inc's is at the PLT entry). Not run here: the GOT model,
+# #859, gives the call its target and takes this as a regression.
+printf 'typedef int (*F)(int);\nint inc(int);\nvoid grab(void *);\nint main(void) { F p = inc, q = 0; grab(&q); return q == p ? 0 : 1; }\n' > "$shd/fa-grab.c"
+if gcc -fPIC -shared "$shd/grab.c" -o "$shd/libgrab.so" \
+   && gcc -fno-pie -no-pie "$shd/fa-grab.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab-gcc" && "$shd/fa-grab-gcc"; then
+  pass "shared: fa-grab's control: GCC's non-PIE consumer gets equal addresses of the library's function"
+else fail "shared: fa-grab's control (gcc -no-pie)"; fi
+for t in fa-dso:2 fa-dso-data:2 fa-dso-mixed:2 fa-dso-canon:3 fa-grab:4; do
+  n=${t%%:*}; l=${t#*:}
+  for m in "-fno-pie -no-pie:this unit only declares, taken in a non-PIE compile" "-fPIE -no-pie:no lean-cc C unit of the link defines with external linkage (another compiler's object does not count), taken by a unit linked into a non-PIE executable"; do
+    fl=${m%%:*}; want=${m#*:}; rm -f "$shd/fa-dso"
+    if rej1 scc $fl -fvcc-require-image-check "$shd/$n.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+       && has -F -- "$shd/$n.c:$l:" < "$shd/err" && has -F -- "$want" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+      pass "shared: a non-PIE build ($fl) refuses a shared library's function's address: $n.c"
+    else fail "shared: $fl $n.c: $(head -3 "$shd/err")"; fi
+  done
+done
+# --check-image refuses it too, of a -fPIE unit gcc linked -no-pie (its
+# records replayed, or the unit given), and -fsyntax-only -fno-pie.
+rm -f "$shd/fa-grab.o" "$shd/fa-grab"
+if scc -fPIE -c "$shd/fa-grab.c" -o "$shd/fa-grab.o" 2>"$shd/err" \
+   && gcc -no-pie -Wl,-z,now,--emit-relocs "$shd/fa-grab.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab" \
+   && rej1 scc --check-image="$shd/fa-grab" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc --check-image="$shd/fa-grab" --c-unit="$shd/fa-grab.c" -fPIE 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -fsyntax-only -fno-pie "$shd/fa-grab.c" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+  pass "shared: --check-image of a -no-pie image and -fsyntax-only -fno-pie refuse a shared library's function's address"
+else fail "shared: --check-image or -fsyntax-only of fa-grab.c: $(head -3 "$shd/err")"; fi
+# Not refused: a non-PIE build's address of a function its unit defines
+# (fa-init.c), and of one another unit of the link defines, the taking
+# unit compiled as a PIE (fa-cross.c with fa-def.c).
+printf 'int inc(int x) { return x + 1; }\n' > "$shd/fa-def.c"
+rm -f "$shd/fa-np"
+if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
+   && rm -f "$shd/fa-np" && scc -fPIE -c "$shd/fa-cross.c" -o "$shd/fa-cross.o" 2>"$shd/err" \
+   && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np"; then
+  pass "shared: a non-PIE build takes the address of a function a unit of the link defines, checked"
+else fail "shared: non-PIE fa-init.c or fa-cross.o with fa-def.c: $(head -3 "$shd/err")"; fi
+# The non-PIE compile refusal at its two other entry points (CUnit.compileC
+# and CUnit.compileCSrc): --emit-c-unit -fno-pie of fa-cross.c, and the
+# reconstruction of --check-image --c-unit -fno-pie, of a PIE image the
+# image guard does not refuse, so that only the compile guard can give the
+# code (fn-ptr F3a's twenty-second review).
+rm -f "$shd/fa.s" "$shd/fa-xpie"
+if rej1 scc --emit-c-unit="$shd/fa-cross.c" -fno-pie -o "$shd/fa.s" 2>"$shd/err" && [ ! -e "$shd/fa.s" ] \
+   && has -F -- "$shd/fa-cross.c:2:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -fPIE -pie "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-xpie" 2>"$shd/err" && "$shd/fa-xpie" \
+   && rej1 scc --check-image="$shd/fa-xpie" --c-unit="$shd/fa-cross.c" --c-unit="$shd/fa-def.c" -fno-pie 2>"$shd/err" \
+   && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+  pass "shared: --emit-c-unit -fno-pie and --check-image --c-unit -fno-pie refuse a declared function's address"
+else fail "shared: --emit-c-unit or --check-image --c-unit -fno-pie of fa-cross.c: $(head -3 "$shd/err")"; fi
+# A static function of the same name in another unit is another function
+# (C17 6.2.2p2, p3): it does not lift the link's refusal (fn-ptr F3a's
+# seventh review).
+printf 'static int inc(int x) { return x; }\nint helper(int x) { return inc(x); }\n' > "$shd/fa-static-inc.c"
+rm -f "$shd/fa-dso"
+if rej1 scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-grab.c" "$shd/fa-static-inc.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+  pass "shared: a -no-pie link refuses a shared library's function's address beside another unit's static function of its name"
+else fail "shared: -fPIE -no-pie fa-grab.c with fa-static-inc.c: $(head -3 "$shd/err")"; fi
+# A unit the link discards whole (--gc-sections) is no part of the checked
+# program: its address of a shared library's function is not refused.
+printf 'int main(void) { return 0; }\n' > "$shd/fa-gc-main.c"
+printf 'int putchar(int);\nint dead(void) { int (*p)(int) = putchar; return p(88); }\n' > "$shd/fa-gc-dead.c"
+rm -f "$shd/fa-dso"
+if scc -fPIE -no-pie -fvcc-require-image-check -ffunction-sections -fdata-sections -Wl,--gc-sections \
+     "$shd/fa-gc-main.c" "$shd/fa-gc-dead.c" -o "$shd/fa-dso" > "$shd/out" 2>"$shd/err" \
+   && has -F -- "discarded unit $shd/fa-gc-dead.c" < "$shd/out" && "$shd/fa-dso"; then
+  pass "shared: a -no-pie link checks the kept units alone: a discarded unit's address of a shared library's function is not refused"
+else fail "shared: -no-pie --gc-sections of fa-gc-dead.c: $(head -3 "$shd/err")"; fi
+# --check-image of a shared object a separate link made from a -fPIE unit
+# (-Bsymbolic-functions lets ld take its PC-relative reference) refuses
+# the address of a function with external linkage, as a PIC compile does
+# (fn-ptr F3a's seventh review): records replayed, or the unit given.
+printf 'static int (*g)(int);\nint inc(int x) { return x + 1; }\nint run(int x) { g = inc; return g(x); }\n' > "$shd/fa-shl.c"
+rm -f "$shd/fa-shl.o" "$shd/libfashl.so"
+if scc -fPIE -c "$shd/fa-shl.c" -o "$shd/fa-shl.o" 2>"$shd/err" \
+   && gcc -shared -Wl,-z,now,--emit-relocs,-Bsymbolic-functions "$shd/fa-shl.o" -o "$shd/libfashl.so" \
+   && rej1 scc --check-image="$shd/libfashl.so" 2>"$shd/err" && has -F -- "$shd/fa-shl.c:3:" < "$shd/err" \
+   && has -F -- "taken by a unit of a shared object" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
+   && has -F -- "link them into a PIE executable rather than a shared object" < "$shd/err" && ! has -F -- "compile as a PIE" < "$shd/err" \
+   && rej1 scc --check-image="$shd/libfashl.so" --c-unit="$shd/fa-shl.c" -fPIE 2>"$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
+  pass "shared: --check-image of a separately linked shared object refuses a -fPIE unit's address of an external function"
+else fail "shared: --check-image of libfashl.so: $(head -3 "$shd/err")"; fi
+# A static PIE (ET_DYN with DF_1_PIE and no program interpreter, which
+# Elf.File.isShared alone takes for a shared object) taking an external
+# function's address gets the check's static-PIE diagnostic, not the
+# shared-object refusal (`CheckImage.sharedImage` excludes DF_1_PIE;
+# fn-ptr F3a's twelfth review).
+printf '.globl _start\n_start:\n call main\n movl %%eax, %%edi\n movl $231, %%eax\n syscall\n hlt\n' > "$shd/spie-start.s"
+printf 'typedef int (*F)(int);\nint inc(int x) { return x + 1; }\nF p = inc;\nint main(void) { return p(41) != 42; }\n' > "$shd/fa-spie.c"
+rm -f "$shd/fa-spie.o" "$shd/fa-spie"
+if scc -fPIE -c "$shd/fa-spie.c" -o "$shd/fa-spie.o" 2>"$shd/err" \
+   && gcc -static-pie -nostdlib -nostartfiles "$shd/fa-spie.o" "$shd/spie-start.s" -o "$shd/fa-spie" 2>"$shd/err" \
+   && rej1 scc --check-image="$shd/fa-spie" 2>"$shd/err" && has -F -- "(a static PIE)" < "$shd/err" && ! has -F -- "[driver.fn-addr" < "$shd/err"; then
+  pass "shared: --check-image of a static PIE taking an external function's address gives the static-PIE diagnostic"
+else fail "shared: --check-image of fa-spie: $(head -3 "$shd/err")"; fi
 # D1's provenance: what a file with records places in the image's
 # allocated sections is its units' pieces alone, but for call frame
 # information the loader maps read-only (opaque foreign bytes), and the
@@ -1580,6 +1803,28 @@ elif grep -q "link it with -no-pie" "$out/fakepie/err" && [ ! -e "$out/fakepie/t
    && LC_ALL=C readelf -h "$out/fakepie/tts" > "$out/fakepie/tts.h" && grep -q "Type: *EXEC" "$out/fakepie/tts.h" && "$out/fakepie/tts"; then
   pass "code model: -pie at a fixed address (-Ttext-segment) is refused with a note to pass -no-pie, which links it checked"
 else fail "code model: -pie -Ttext-segment: $(head -3 "$out/fakepie/err")"; fi
+# ... and its fixed-address diagnostic is not preempted by the non-PIE
+# refusal of an imported function's address (`CheckImage.dynamicNonPie`
+# excludes DF_1_PIE; fn-ptr F3a's tenth review): a static initialiser
+# naming putchar.
+printf 'int putchar(int);\nstatic int (*g)(int) = putchar;\nint main(void) { return g(10) != 10; }\n' > "$out/fakepie/m2.c"
+"$cc" -fPIE -pie -Wl,-Ttext-segment=0x400000 "$out/fakepie/m2.c" -o "$out/fakepie/tts2" 2>"$out/fakepie/err2"; st=$?
+if [ "$st" = 0 ]; then
+  fail "code model: a -pie link at a fixed address with an imported function's address must be refused"
+elif [ "$st" = 1 ] && grep -q "link it with -no-pie" "$out/fakepie/err2" && ! grep -q "fn-addr-nopie" "$out/fakepie/err2"; then
+  pass "code model: -pie at a fixed address taking an imported function's address gets the fixed-address diagnostic, not the non-PIE refusal"
+else fail "code model: -pie -Ttext-segment with putchar's address: $(head -3 "$out/fakepie/err2")"; fi
+# ... and so for --check-image of one gcc linked from a lean-cc -fPIE
+# object (`CheckImage.dynamicNonPie`'s DF_1_PIE exclusion, on the
+# standalone path; fn-ptr F3a's sixteenth review).
+rm -f "$out/fakepie/m2.o" "$out/fakepie/tts3"
+if "$cc" -fPIE -c "$out/fakepie/m2.c" -o "$out/fakepie/m2.o" 2>"$out/fakepie/err3" \
+   && gcc -pie -Wl,-Ttext-segment=0x400000 "$out/fakepie/m2.o" -o "$out/fakepie/tts3" 2>>"$out/fakepie/err3" \
+   && LC_ALL=C readelf -h "$out/fakepie/tts3" | has "Type: *EXEC" \
+   && rej1 "$cc" --check-image="$out/fakepie/tts3" 2>"$out/fakepie/err3" \
+   && grep -q "DF_1_PIE in an ET_EXEC file" "$out/fakepie/err3" && ! grep -q "fn-addr" "$out/fakepie/err3"; then
+  pass "code model: --check-image of a fixed-address PIE taking an imported function's address gives the fixed-address diagnostic, not the non-PIE refusal"
+else fail "code model: --check-image of a fixed-address PIE with putchar's address: $(head -3 "$out/fakepie/err3")"; fi
 #     A link -fvcc-require-image-check refuses is refused with nothing
 #     written, and -fsyntax-only, which links nothing, is no refused link
 #     (#187's seventeenth and eighteenth reviews).
@@ -1991,8 +2236,8 @@ else fail "level: the compile at -O1 -fno-pie: $(head -3 "$out/stage.err")"; fi
 #     shim (gcc), which calls a's level-sensitive function (-O0) while
 #     main is suspended; main resumes after the foreign return into its
 #     own level-sensitive code (q[r], whose -S differs between the
-#     levels). (Indirect calls are outside the C slice: it has no
-#     function pointers.)
+#     levels). (The shim calls a directly: the test is of the levels,
+#     not of how the call reaches a.)
 printf 'long at_a(long *p, long i) { return p[i]; }\n' > "$lv/fa.c"
 printf 'long shim(long *p, long i);\nlong v[3] = { 1, 2, 3 };\nint main(void) {\n  long *q = v;\n  long r = shim(v, 1);\n  r = r + q[r];\n  return r == 5 ? 0 : 1;\n}\n' > "$lv/fb.c"
 printf 'long at_a(long *p, long i);\nlong shim(long *p, long i) { return at_a(p, i); }\n' > "$lv/shim.c"
@@ -3352,9 +3597,9 @@ for f in "$root"/tests/intake/accept/*.c; do
   # Two representative units whose code the optional rules (`Rules.opt`)
   # change, also at -O1, the level that selects them (others, memcpy.c
   # among them, have eligible accesses too; the -O1 harness over every
-  # fixture is PR 1b's), and float-arrays.c, whose floating element
-  # accesses (#869) the same rules see.
-  case $n in const-left|ptr-scaled|float-arrays)
+  # fixture is PR 1b's), and float-arrays.c and float-quals.c, whose
+  # floating element accesses (#869, #870) the same rules see.
+  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad)
     "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
       && check_run "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's (within 60 s)" "$o/dyn1" 60 \
       || fail "accept $n: -O1 link with the C library: $(head -3 "$o/dyn1.err")" ;;
@@ -3545,6 +3790,81 @@ if [ -x "$o/dyn" ]; then
   done
 else fail "accept-libc printf: no checked link to replay"; fi
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
+# An external old-style definition and another unit's prototype that does
+# not agree with its promoted parameter types (C17 6.7.6.3p15, 6.2.7p2):
+# the units do not link as C (C.Linked.WF.knrProto, the driver's link
+# check), for an empty identifier list against a parameter (`int f(int);`
+# against `int f() { ... }`) and for a K&R `int` parameter against a
+# prototype's `long`. tests/fixtures/knr-proto has prototypes that agree.
+o="$out/knr-proto-link"; mkdir -p "$o"
+printf 'int f(int);\nint main(void) { return f(1); }\n' > "$o/fa.c"
+printf 'int f() { return 0; }\n' > "$o/fb.c"
+printf 'int g(long);\nint main(void) { return g(1); }\n' > "$o/ga.c"
+printf 'int g(x) int x; { return x - 1; }\n' > "$o/gb.c"
+for pr in "fa fb" "ga gb"; do
+  set -- $pr
+  if "$cc" "$o/$1.c" "$o/$2.c" -o "$o/$1$2" 2>"$o/$1$2.err"; then
+    fail "knr-proto link: $1.c with $2.c must not link as C"
+  elif grep -q "the C units do not link: the declarations of '${1%a}' do not agree" "$o/$1$2.err" && [ ! -e "$o/$1$2" ]; then
+    pass "knr-proto link: $1.c with $2.c (a prototype that disagrees with an old-style definition) does not link as C"
+  else fail "knr-proto link: $1.c with $2.c: $(head -3 "$o/$1$2.err")"; fi
+done
+# Another unit's prototype against an external K&R definition whose
+# parameter the promotions change (C17 6.7.6.3p15: compatible only with
+# the promoted type). `int f(char);` or `int f(float);` against
+# `int f(c) char c;` / `int f(x) float x;` does not link as C
+# (DriverTests.link_compat_c17 pins C.Linked.WF.knrProto's refusal); the
+# intake refuses the definition before the link check, as a parameter
+# passed with another type. `int f(int);` against the `char` definition
+# is C: with the definition by gcc and the caller by lean-cc it runs as
+# gcc's. `int f(char *);` against `int f(p) char *p;` links and runs.
+printf 'int f(char);\nint main(void) { return f(3) - 4; }\n' > "$o/pca.c"
+printf 'int f(int);\nint main(void) { return f(3) - 4; }\n' > "$o/pia.c"
+printf 'int f(c) char c; { return c + 1; }\n' > "$o/pcb.c"
+printf 'int f(float);\nint main(void) { return f(3.0f) - 4; }\n' > "$o/pfa.c"
+printf 'int f(x) float x; { return (int)x + 1; }\n' > "$o/pfb.c"
+printf 'int f(char *);\nint main(void) { char s[] = "abc"; return f(s) - 98; }\n' > "$o/ppa.c"
+printf 'int f(p) char *p; { return p[1]; }\n' > "$o/ppb.c"
+for pr in "pca pcb" "pia pcb" "pfa pfb"; do
+  set -- $pr
+  if "$cc" "$o/$1.c" "$o/$2.c" -o "$o/$1$2" 2>"$o/$1$2.err"; then
+    fail "knr-proto link: $1.c with $2.c (a K&R parameter the promotions change) must be refused"
+  elif grep -q "a parameter of the function 'f' is passed with another type \[slice.function\]" "$o/$1$2.err" \
+       && [ ! -e "$o/$1$2" ]; then
+    pass "knr-proto link: $1.c with $2.c (a K&R parameter the promotions change) is refused"
+  else fail "knr-proto link: $1.c with $2.c: $(head -3 "$o/$1$2.err")"; fi
+done
+if gcc -std=c17 -O0 "$o/pia.c" "$o/pcb.c" -o "$o/gpiapcb" 2>"$o/gpiapcb.err" \
+   && gcc -std=c17 -O0 -c "$o/pcb.c" -o "$o/pcb.o" 2>>"$o/gpiapcb.err" \
+   && "$cc" -c "$o/pia.c" -o "$o/pia.o" 2>>"$o/gpiapcb.err" \
+   && gcc "$o/pia.o" "$o/pcb.o" -o "$o/lpiapcb" 2>>"$o/gpiapcb.err"; then
+  "$o/gpiapcb"; g=$?; "$o/lpiapcb"; l=$?
+  if [ "$g" = 0 ] && [ "$l" = "$g" ]; then
+    pass "knr-proto link: lean-cc's int f(int) caller of gcc's K&R char definition runs as gcc's"
+  else fail "knr-proto link: int f(int) against K&R char: gcc $g, lean-cc caller $l"; fi
+else fail "knr-proto link: int f(int) against K&R char: $(head -3 "$o/gpiapcb.err")"; fi
+if gcc -std=c17 -O0 "$o/ppa.c" "$o/ppb.c" -o "$o/gppappb" 2>"$o/ppappb.err" \
+   && "$cc" "$o/ppa.c" "$o/ppb.c" -o "$o/ppappb" 2>>"$o/ppappb.err"; then
+  "$o/gppappb"; g=$?; "$o/ppappb"; l=$?
+  if [ "$g" = 0 ] && [ "$l" = "$g" ]; then
+    pass "knr-proto link: int f(char *) against K&R char *p links and runs as gcc's"
+  else fail "knr-proto link: int f(char *) against K&R char *p: gcc $g, lean-cc $l"; fi
+else fail "knr-proto link: int f(char *) against K&R char *p: $(head -3 "$o/ppappb.err")"; fi
+# A gcc unit calling lean-cc's external definitions without a prototype
+# (`T f();`): a K&R one with a pointer, an `unsigned long` and a `double`
+# parameter (an SSE argument, `%al` set by gcc's call), and one with an
+# empty identifier list. The arguments arrive promoted, at the
+# definitions' incoming types (C.InArgs), as lean-cc's entry expects.
+printf 'unsigned long s();\ndouble h();\nint z();\nint main(void) { int k = 3; return s(5UL, &k) == 15 && h(2.5, 4L) == 10.0 ? z() : 1; }\n' > "$o/sa.c"
+printf 'unsigned long s(v, k) unsigned long v; int *k; { return v * (unsigned long)*k; }\ndouble h(x, n) double x; long n; { return x * (double)n; }\nint z() { return 0; }\n' > "$o/sb.c"
+if ! gcc -std=c17 -O0 -c "$o/sa.c" -o "$o/sa.o" 2>"$o/sa.err"; then
+  fail "knr-proto link: gcc -c of the caller without a prototype: $(head -3 "$o/sa.err")"
+elif ! "$cc" -c "$o/sb.c" -o "$o/sb.o" 2>"$o/sb.err"; then
+  fail "knr-proto link: lean-cc -c of the external definitions without a prototype: $(head -3 "$o/sb.err")"
+elif ! gcc "$o/sa.o" "$o/sb.o" -o "$o/sasb" 2>"$o/sasb.err"; then
+  fail "knr-proto link: gcc link of the caller without a prototype: $(head -3 "$o/sasb.err")"
+elif "$o/sasb"; then pass "knr-proto link: gcc calls without a prototype of lean-cc's external K&R and empty-list definitions"
+else fail "knr-proto link: gcc's calls without a prototype of lean-cc's definitions returned $?"; fi
 fi # intake
 
 if area driver; then
@@ -3770,7 +4090,8 @@ assert c(a[ua]) == [("fold", 1, 0, 0)] and c(b[ub]) == [("fold", 1, 1, 0)], (a, 
   python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert r["compilations"] == 2, r' "$out/time.jsonl" \
   && pass "time report: a stale replay recorded before its refusal" || fail "time report: stale replay: $(tail -1 "$out/tls.err")"
 rm -f "$out/time.jsonl"
-# The stage-by-stage timer runs the compiler's stages: its assembly is
+# The stage-by-stage timer runs the compiler's stages, the two prunes
+# at their places included: its assembly is
 # `compileUnit`'s, at each level, with the schedule's counts (at -O1,
 # constant folding's, timed as its own stage, with a.c's counts in its
 # own lean-cc report; none at -O0).
@@ -3784,7 +4105,7 @@ if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -
 rs = [json.loads(l) for l in open(sys.argv[1])]
 own = [{k: o[k] for k in ("pass", "changed", "noChange", "fallback")} for o in json.loads(open(sys.argv[3]).readline())["outcomes"]]
 mid = ["pass:fold"] if sys.argv[2] != "O0" else []
-want = ["lower","checkLowered","linearise","ssa"] + mid + ["checkLinearised","select","prepare","place","emit"]
+want = ["lower","checkLowered","linearise","prune:linearised","ssa"] + mid + ["prune:middle","checkLinearised","select","prepare","place","emit"]
 assert own == ([{"pass": "fold", "changed": 1, "noChange": 1, "fallback": 0}] if mid else []), own
 assert len(rs)==2 and all(r["agrees"] is True and r["outcomes"]==own and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==want and all(type(t["ns"]) is int and t["ns"] >= 0 for t in r["stages"]) for r in rs), rs' \
       "$out/opt-timer.jsonl" "${lvl#-}" "$out/ta.jsonl" && pass "opt-timer $lvl: the compiler's stages, timed, with lean-cc's counts" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
@@ -3946,7 +4267,9 @@ fixture_tool="$root/.lake/build/bin/vcc-frozen-fixture"
 fixture_built=
 for t in flags tooltables probes ast-record frozen-ast image-ast frozen-kernel; do
   if [ "$t" = frozen-ast ] || [ "$t" = image-ast ] || [ "$t" = frozen-kernel ]; then
-    # Not a default target (lakefile.toml): built here once, for these tests only.
+    # Not a default target (lakefile.toml): built here once, for these tests
+    # (scripts/intake-lean-h.py, in the intake area, builds it too when the
+    # host's headers match its fixture's).
     if [ -z "$fixture_built" ]; then
       if (cd "$root" && lake build vcc-frozen-fixture > "$out/driver-frozen-fixture-build.log" 2>&1) && [ -x "$fixture_tool" ]; then
         fixture_built=yes; else fixture_built=no; fi
@@ -3957,11 +4280,7 @@ for t in flags tooltables probes ast-record frozen-ast image-ast frozen-kernel; 
   else
     "$root/tests/driver/$t.sh" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
   fi
-  grep -E '^(PASS|FAIL|SKIP) ' "$out/driver-$t.log" | sed "s/^\(PASS\|FAIL\|SKIP\) /\1 driver-$t: /"
-  passes=$((passes + $(grep -c '^PASS ' "$out/driver-$t.log")))
-  fails=$((fails + $(grep -c '^FAIL ' "$out/driver-$t.log")))
-  if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/driver-$t.log"; then
-    fail "tests/driver/$t.sh exited $trc: $(tail -3 "$out/driver-$t.log")"; fi
+  sub_harness "tests/driver/$t.sh" "$t" "$out/driver-$t.log" "$trc" "driver-$t"
 done
 fi # driver
 
@@ -3975,11 +4294,7 @@ if area build-systems; then
 #     (PR 50's first review). Then its self-tests (selftest.sh).
 for t in run selftest; do
   CMAKE_GENERATOR=Ninja "$root/tests/build-systems/$t.sh" "$cc" "$out/build-systems-$t" > "$out/build-systems-$t.log" 2>&1; trc=$?
-  grep -E '^(PASS|FAIL|SKIP|#) ' "$out/build-systems-$t.log" | sed -E "s/^(PASS|FAIL|SKIP|#) /\1 build-systems-$t: /"
-  passes=$((passes + $(grep -c '^PASS ' "$out/build-systems-$t.log")))
-  fails=$((fails + $(grep -c '^FAIL ' "$out/build-systems-$t.log")))
-  if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/build-systems-$t.log"; then
-    fail "tests/build-systems/$t.sh exited $trc: $(tail -3 "$out/build-systems-$t.log")"; fi
+  sub_harness "tests/build-systems/$t.sh" "build-systems-$t" "$out/build-systems-$t.log" "$trc" "build-systems-$t" notes
 done
 fi # build-systems
 
@@ -4136,6 +4451,16 @@ python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log"
 if [ "$r" -eq 0 ] && has -m1 '^SKIP' < "$out/dep-pins-selftest.log"; then pass "dep-pins: the check fails on each kind of checkout drift it covers ($(grep -m1 '^SKIP' "$out/dep-pins-selftest.log"))"
 elif [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on each kind of checkout drift it covers"
 else fail "dep-pins selftest: exit $r: $(grep -m3 '^FAIL' "$out/dep-pins-selftest.log" || tail -n 3 "$out/dep-pins-selftest.log")"; fi
+# --- The goldens' merge driver merges per constant, falls back to git's
+#     text merge on input that is not the writer's, works through git with
+#     the documented config, and .gitattributes routes the goldens to it
+#     (scripts/golden_merge.py, docs/design/MERGE-GATE.md).
+python3 -I "$root/scripts/golden_merge.py" --selftest > "$out/golden-merge-selftest.log" 2>&1; r=$?
+gn=$(grep -c '^PASS golden_merge: ' "$out/golden-merge-selftest.log")
+if [ "$r" -eq 0 ] && [ "$gn" -gt 0 ] && ! grep -q '^FAIL' "$out/golden-merge-selftest.log" \
+   && tail -n 1 "$out/golden-merge-selftest.log" | cmp -s - <(printf 'golden_merge: 0 failed\n'); then
+  pass "golden_merge: its self-test's $gn cases pass (per-constant merges, the text fallback, git end to end, .gitattributes)"
+else fail "golden_merge selftest: exit $r: $(grep -m3 '^FAIL' "$out/golden-merge-selftest.log" || tail -n 3 "$out/golden-merge-selftest.log")"; fi
 # --- The documents' HTML anchors are unique in each file and every
 #     inline `(#c17-N)` or `(FILE.md#c17-N)` link names one (#721), and the check fails on planted
 #     duplicates and dangling links (scripts/doc_anchors.py --selftest,
@@ -4251,13 +4576,13 @@ else fail "intake: glibc const calls, compiled and linked: $(head -3 "$out/s1.er
 for f in "$root"/tests/intake/reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
-  why="outside the slice"; grep -q "expect: $id (frontend)" "$f" && why="rejected by lean-c-frontend"
+  why="outside the slice"; grep -qE "expect: $id \(frontend(, header)?\)" "$f" && why="rejected by lean-c-frontend"
   # `expect: ID (header)`: the refusal is in a header the fixture
   # includes (a used helper the intake keeps and checks), not in the file:
   # its diagnostic is located at a line and column of a `.h` file. The
   # fixture's own path is matched as a fixed string (it may hold regular
   # expression characters), the header location as a pattern.
-  at="$f:"; hdr=0; grep -q "expect: $id (header)" "$f" && { at='\.h:[0-9]+:[0-9]+: error: '; hdr=1; }
+  at="$f:"; hdr=0; grep -qE "expect: $id \((frontend, )?header\)" "$f" && { at='\.h:[0-9]+:[0-9]+: error: '; hdr=1; }
 
   # Each fixture's stderr is kept: the comparison check below reads the
   # same run.
@@ -4266,9 +4591,56 @@ for f in "$root"/tests/intake/reject/*.c; do
   "$cc" -fsyntax-only "$f" 2>"$e"; st=$?; echo "$st" > "$e.st"
   if [ "$st" = 0 ]; then fail "intake: rejects $n (it was accepted)"; rm -f -- "$e"
   elif { if [ "$hdr" = 1 ]; then grep -F -- "[$id]" "$e" | has -E -- "$at"; else grep -F -- "[$id]" "$e" | has -F -- "$at"; fi; } \
-       && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
+       && grep -q "lean-cc: .*: $why" "$e" && [ "$st" = 1 ]; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
+# alloca-redeclaration.c is refused by an error at the call (line 9), not
+# the declaration (line 8), and not by the profile class alloca: the
+# frontend's refusal of the use comes first (lean-c-frontend#482).
+e="$out/reject-alloca-redeclaration.c.err"
+if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
+   && has -E -- "alloca-redeclaration\.c:9:[0-9]+: error: .*\[unsupported\.builtin-redeclaration\]$" < "$e" \
+   && ! has -F -- "[profile.alloca]" < "$e"; then
+  pass "intake: alloca-redeclaration.c is refused by an error at the call, not by profile.alloca"
+else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
+# The refusals of _Bool read a volatile _Bool as _Bool (Slice.notBoolTy,
+# c-2a-iii-0): volatile-bool-compound.c, -incdec.c and -param.c each carry
+# the _Bool refusal and, beside it, the refusal of the volatile lvalue
+# ('*') or parameter ('b') at its own type; their controls,
+# volatile-int-rmw.c and volatile-int-param.c, carry the same subject's
+# refusal at 'volatile int' and none of the three _Bool refusals.
+vb_cmp="a compound assignment to a _Bool is outside the slice \\[slice\\.expr\\]$"
+vb_inc="'\\+\\+' or '--' of a _Bool is outside the slice \\[slice\\.expr\\]$"
+vb_par="a _Bool parameter of the function 'f' is outside the slice \\[slice\\.type\\]$"
+vt_tail=", outside the slice .*\\[slice\\.type\\]$"
+for c in "volatile-bool-compound.c|$vb_cmp|'\\*' has type 'volatile _Bool'" \
+         "volatile-bool-incdec.c|$vb_inc|'\\*' has type 'volatile _Bool'" \
+         "volatile-bool-param.c|$vb_par|'b' in 'f' has type 'volatile _Bool'"; do
+  n=${c%%|*}; rest=${c#*|}; re=${rest%%|*}; vt=${rest#*|}$vt_tail; e="$out/reject-$n.err"
+  if [ -f "$e" ] && has -E -- "$n:5:[0-9]+: error: $re" < "$e" && has -E -- "$n:5:[0-9]+: error: $vt" < "$e"; then
+    pass "intake: $n carries the _Bool refusal and the volatile type's"
+  else fail "intake: $n: expected the _Bool refusal and the volatile type's; $(head -3 "$e" 2>/dev/null)"; fi
+done
+# volatile-int-rmw.c's two lvalues, '*p += 256' and '(*p)++', at columns
+# 27 and 39, each carry the refusal.
+for c in "volatile-int-rmw.c|27 39|'\\*' has type 'volatile int'" "volatile-int-param.c|[0-9]+|'b' in 'f' has type 'volatile int'"; do
+  n=${c%%|*}; rest=${c#*|}; cols=${rest%%|*}; vt=${rest#*|}$vt_tail; e="$out/reject-$n.err"
+  ok=1; for col in $cols; do has -E -- "$n:5:$col: error: $vt" 2>/dev/null < "$e" || ok=0; done
+  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$ok" = 1 ] \
+     && ! has -E -- "$vb_cmp|$vb_inc|$vb_par" < "$e"; then
+    pass "intake: $n is refused for the volatile type, with no _Bool refusal"
+  else fail "intake: $n: expected the volatile type's refusal and no _Bool refusal; $(head -3 "$e" 2>/dev/null)"; fi
+done
+# extern-incomplete-array.c's three refusals (#1107): the decay of `a`
+# (slice.conv) and its type (slice.type) at the use, and the declaration
+# (slice.type).
+e="$out/reject-extern-incomplete-array.c.err"
+if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
+   && has -E -- "extern-incomplete-array\.c:8:22: error: an array-to-pointer decay .*\[slice\.conv\]$" < "$e" \
+   && has -E -- "extern-incomplete-array\.c:8:22: error: a variable has type .*\[slice\.type\]$" < "$e" \
+   && has -E -- "extern-incomplete-array\.c:7:12: error: the global 'a' has type .*\[slice\.type\]$" < "$e"; then
+  pass "intake: extern-incomplete-array.c refuses the decay, the use and the declaration"
+else fail "intake: extern-incomplete-array.c: expected slice.conv and slice.type at 8:22 and slice.type at 7:12; $(head -3 "$e" 2>/dev/null)"; fi
 # knr-later-proto.c's refusal names the merged-prototype restriction.
 e="$out/reject-knr-later-proto.c.err"
 if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
@@ -4295,36 +4667,72 @@ elif has -E -- "knr-merged-cp\.c:2:[0-9]+: error: a call without a prototype of 
   pass "intake: the merged-prototype advice for a call by 6.5.2.2p6's exception names the cast"
 else fail "intake: knr-merged-cp.c: $(head -3 "$out/s1.err")"; fi
 # The advised rewrites: with the prototype first and the definition in
-# prototype form, the character-pointer call needs its cast (without it
-# the frontend refuses the conversion) and the signed-for-unsigned call
-# does not; both rewrites, with the cast where needed, compile and run.
+# prototype form, the character-pointer call needs its cast in C17 (the
+# conversion without it violates 6.5.16.1p1) and the signed-for-unsigned
+# call does not; both rewrites, with the cast where needed, compile and
+# run. Note (2026-12-21 AEDT, PR #978): since the frontend pin a467f1b8
+# (lean-c-frontend#418, the character-pointer rule of ledger 176 (a)) the
+# call without the cast is accepted with the warning
+# conv.char-pointer-sign, as GCC accepts it, and elaborated as the explicit
+# cast, so it compiles and runs like the cast rewrite.
 printf 'static int f(unsigned char *p);\nint main(void) { char c = 0; return f((unsigned char *)&c); }\nstatic int f(unsigned char *p) { return *p; }\n' > "$out/knr-rw-cast.c"
 printf 'static int f(unsigned char *p);\nint main(void) { char c = 0; return f(&c); }\nstatic int f(unsigned char *p) { return *p; }\n' > "$out/knr-rw-nocast.c"
 printf 'static unsigned f(unsigned x);\nint main(void) { return f(1) != 1u; }\nstatic unsigned f(unsigned x) { return x; }\n' > "$out/knr-rw-uns.c"
 rm -f "$out/knr-rw"
 if "$cc" "$out/knr-rw-cast.c" -o "$out/knr-rw" 2>"$out/s1.err" && "$out/knr-rw" \
    && rm -f "$out/knr-rw" && "$cc" "$out/knr-rw-uns.c" -o "$out/knr-rw" 2>>"$out/s1.err" && "$out/knr-rw" \
-   && { "$cc" -fsyntax-only "$out/knr-rw-nocast.c" 2>"$out/s2.err"; [ $? -eq 1 ]; } \
-   && has -E -- "knr-rw-nocast\.c:2:[0-9]+: error: .*\[conv\.incompatible-pointer\]" < "$out/s2.err"; then
-  pass "intake: the advised prototype rewrites compile, the character-pointer one only with its cast (without it, conv.incompatible-pointer at the call)"
+   && rm -f "$out/knr-rw" && "$cc" "$out/knr-rw-nocast.c" -o "$out/knr-rw" 2>"$out/s2.err" && "$out/knr-rw" \
+   && has -E -- "knr-rw-nocast\.c:2:[0-9]+: warning: .*\[conv\.char-pointer-sign\]" < "$out/s2.err"; then
+  pass "intake: the advised prototype rewrites compile and run; the character-pointer call without its cast too, with the warning conv.char-pointer-sign, as GCC"
 else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # Every file in driver-reject/ is refused by the driver's own check after
-# elaboration (Driver/Refusal.lean), for the code its `expect:` line names.
+# elaboration (Driver/Refusal.lean), for the code its `expect:` line
+# names. Issue #980's (driver.alignof-function, driver.alignof-assign,
+# driver.stmt-expr-decl) and issue #997's (driver.stmt-expr-attr) are
+# refused at their one line marked
+# `/* trigger */` and by nothing else (exit 1, one refusal line, then the
+# summary); as gcc's program it exits 0, its trigger asserting GCC's value
+# (a known wrong value of the pinned frontend), and its NEIGHBOUR branch,
+# the closest program the frontend gets right, is accept/NAME-neighbour.c,
+# which includes it and is compared with gcc's program by the accept loop
+# above. Another names its control in its comment.
 for f in "$root"/tests/intake/driver-reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
-  if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
-  elif grep -F -- "[$id]" "$out/dr.err" | grep -F -- "$f" | has -F -- "outside the verified subset"; then
-    pass "intake: the driver refuses $n ($id)"
-  else fail "intake: the driver refuses $n: expected [$id], got: $(head -3 "$out/dr.err")"; fi
+  case $id in driver.alignof-function|driver.alignof-assign|driver.stmt-expr-decl|driver.stmt-expr-attr) strict=1 ;; *) strict=0 ;; esac
+  if [ "$strict" = 0 ]; then
+    loc=$f
+    if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
+    elif grep -F -- "[$id]" "$out/dr.err" | grep -F -- "$loc:" | has -F -- "outside the verified subset"; then
+      pass "intake: the driver refuses $n ($id)"
+    else fail "intake: the driver refuses $n: expected [$id], got: $(head -3 "$out/dr.err")"; fi
+    continue
+  fi
+  ln=$(grep -n '/\* trigger \*/' "$f" | cut -d: -f1)
+  case $ln in ''|*[!0-9]*) fail "intake: $n has no single /* trigger */ line"; continue ;; esac
+  rc=0; "$cc" -fsyntax-only "$f" 2>"$out/dr.err" || rc=$?
+  if [ "$rc" = 0 ]; then fail "intake: the driver refuses $n (it was accepted)"
+  elif [ "$rc" = 1 ] && [ "$(wc -l < "$out/dr.err")" = 2 ] && sed -n 2p "$out/dr.err" | has -xF "lean-cc: 1 of 1 C inputs rejected" \
+       && head -1 "$out/dr.err" | grep -F -- "lean-cc: $f:$ln:" | grep -F -- "[$id]" | has -F -- "outside the verified subset"; then
+    pass "intake: the driver refuses $n ($id) at its trigger, line $ln, and nothing else"
+  else fail "intake: the driver refuses $n: expected exit 1 and only [$id] at line $ln, got rc=$rc: $(head -3 "$out/dr.err")"; fi
+  if gcc -w "$f" -o "$out/dr-gcc" 2>"$out/dr-gcc.err" && "$out/dr-gcc"; then
+    pass "intake: $n as gcc's program exits 0 (its trigger has GCC's value)"
+  else fail "intake: $n as gcc's program does not exit 0: $(head -3 "$out/dr-gcc.err")"; fi
+  b=${f##*/}; nb="$root/tests/intake/accept/${b%.c}-neighbour.c"; ninc="../driver-reject/$b"
+  if [ -f "$nb" ] && has -xF "#include \"$ninc\"" < "$nb" && has -x '#define NEIGHBOUR 1' < "$nb" \
+     && gcc -w "$nb" -o "$out/dr-nb-gcc" && "$out/dr-nb-gcc"; then
+    pass "intake: $n has its neighbour, accept/${b%.c}-neighbour.c, which as gcc's program exits 0"
+  else fail "intake: $n has no accept/${b%.c}-neighbour.c including it with NEIGHBOUR defined"; fi
 done
 # Every file in driver-accept/ compiles and its program exits with the
-# status its `expect-exit:` line names: GCC 14's, where the host's gcc
-# (11) refuses the program, so the value is written down rather than
-# compared. Units that have several C names of one symbol and do not use
-# __builtin_constant_p are outside the driver's guard for
-# lean-c-frontend#382 (driver.asm-shared-fold), as is glibc's <signal.h>
-# under -std=c17, whose redirections give a symbol two C names.
+# status its `expect-exit:` line names, recorded rather than computed:
+# GCC 14's where the host's gcc (11) refuses the program, and GCC's
+# otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that
+# have several C names of one symbol, as glibc's <signal.h> under
+# -std=c17 does by its redirections, and use __builtin_constant_p are no
+# longer refused for it (lean-c-frontend#382, fixed in the pin); a
+# reference through the other name is still slice.asm-shared.
 for f in "$root"/tests/intake/driver-accept/*.c; do
   n=${f#"$root"/tests/}; want=$(sed -n 's/.*expect-exit: \([0-9]*\).*/\1/p' "$f")
   [ -n "$want" ] || { fail "intake: $n has no expect-exit: line"; continue; }
@@ -4334,15 +4742,9 @@ for f in "$root"/tests/intake/driver-accept/*.c; do
     else fail "intake: $n exits $st, expected $want"; fi
   else fail "intake: $n: $(head -3 "$out/da.err")"; fi
 done
-printf '#include <signal.h>\nint main(void) { return 0; }\n' > "$out/sig.c"
-if "$cc" -std=c17 -fsyntax-only "$out/sig.c" 2>"$out/sig.err"; then
-  pass "intake: <signal.h> under -std=c17 is outside the driver's guard for lean-c-frontend#382"
-else fail "intake: <signal.h> under -std=c17: $(head -3 "$out/sig.err")"; fi
 printf '#include <signal.h>\nint main(void) { return __builtin_constant_p(1); }\n' > "$out/sigcp.c"
 if "$cc" -std=c17 -fsyntax-only "$out/sigcp.c" 2>"$out/sig.err"; then
-  fail "intake: <signal.h> under -std=c17 with __builtin_constant_p must be refused (driver.asm-shared-fold)"
-elif grep -F -- "[driver.asm-shared-fold]" "$out/sig.err" | has -F -- "$out/sigcp.c"; then
-  pass "intake: <signal.h> under -std=c17 with __builtin_constant_p is refused (driver.asm-shared-fold)"
+  pass "intake: <signal.h> under -std=c17 with __builtin_constant_p is admitted (lean-c-frontend#382 fixed)"
 else fail "intake: <signal.h> under -std=c17 with __builtin_constant_p: $(head -3 "$out/sig.err")"; fi
 # A label's address in a static initialiser (lean-c-frontend#283) is
 # refused twice at the object, line 10: for the function it records
@@ -4358,7 +4760,8 @@ else fail "intake: label-address-static.c: expected the owner and item refusals 
 # call's own (Slice.checkVaArgs), at the call, beside whatever else the
 # unit gives, and a definition's message is not a call's. From the loop's
 # run.
-for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 'double', outside the slice" \
+for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has type 'long double', outside the slice" \
+         "variadic-sse-nine:7:slice.call:a call of the variadic function 'printf' passes 9 arguments of class SSE; the slice passes at most 8, all in registers" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
          "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes at most 22" \
          "variadic:6:slice.function:the function 'first' has a variadic definition; variadic definitions are a later slice"; do
@@ -4368,6 +4771,37 @@ for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# The F3b member refusals carry the marker the tracker routes to fn-ptr
+# ("until fn-ptr F3b", scripts/tracker/unblockers.toml) in the text they
+# emit, so a lost marker fails here and not only in tracker_test's samples
+# (#752 round 32). From the loop's run.
+for t in "fnptr-member-init-auto:slice.init" "fnptr-member-init-nested:slice.init" "fnptr-member-arr:slice.init" \
+         "fnptr-member:slice.member"; do
+  n=${t%%:*}; id=${t#*:}; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "[$id]" "$e" | has -F -- "until fn-ptr F3b"; then
+    pass "intake: $n.c's $id refusal names fn-ptr F3b"
+  else fail "intake: $n.c: expected a $id refusal naming 'until fn-ptr F3b'; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
+# Their wording (#752 round 33): a store into an element of an array
+# member is one into a subobject of a member; a block-scope static is
+# named by its name, not as a global; a value of type `F (*)[1]` holds a
+# function pointer through pointer and array layers.
+printf 'typedef int (*F)(int);\nstatic int f(int x) { return x; }\nstruct S { F a[1]; };\nint main(void) { struct S s = {{f}}; (void)s; return 0; }\n' > "$out/fm-sub.c"
+printf 'typedef int (*F)(int);\nstatic F table[1];\nstruct T { F (*pt)[1]; };\nint main(void) { static struct T t = { &table }; (void)t; return 0; }\n' > "$out/fm-deep.c"
+for t in "fm-sub:4:or into a subobject of one, other than as the direct conversion of a null pointer constant" \
+         "fm-deep:4:the initialiser of 't' stores a value of a type holding a pointer to a function, through any number of pointer and array layers, into a member of a structure or union, or into a subobject of one"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; msg=${r#*:}
+  if ! "$cc" -fsyntax-only "$out/$n.c" 2>"$out/$n.err" && grep -F -- "$out/$n.c:$ln:" "$out/$n.err" | grep -F -- "[slice.init]" | has -F -- "$msg"; then
+    pass "intake: $n.c's slice.init refusal reads: $msg"
+  else fail "intake: $n.c: expected at line $ln: $msg [slice.init]; got: $(head -3 "$out/$n.err")"; fi
+done
+# The va_copy of an environment's list (docs/C-SEMANTICS.md, c17-167) is
+# refused at the va_copy itself, line 11, not only at the va_end that
+# pairs it. From the loop's run.
+f="$root/tests/intake/reject/va-copy-env.c"; e="$out/reject-va-copy-env.c.err"
+if [ -f "$e" ] && grep -F -- "$f:11:" "$e" | has -F -- "the varargs builtins are outside the slice [slice.expr]"; then
+  pass "intake: va-copy-env.c is refused at its va_copy, line 11 (slice.expr)"
+else fail "intake: va-copy-env.c: expected the va_copy refusal at line 11; got: $(grep -F -- '[slice.expr]' "$e" 2>/dev/null | head -3)"; fi
 # main declared _Noreturn (C17 6.7.4p4): refused by its own message, at
 # the definition, from the loop's run; and with GNU's noreturn attribute,
 # which the frontend records as _Noreturn, the same way.
@@ -4395,6 +4829,31 @@ nr_refused() {  # NAME SOURCE (with backslash escapes, printf %b)
   elif has -F -- "[slice.noreturn-attribute]" < "$out/s1.err"; then pass "intake: $1 is refused (slice.noreturn-attribute)"
   else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
 }
+# Since lean-c-frontend d2e1ee7 (#379, in the pin since a467f1b8, PR
+# #978) the frontend records only the noreturn GCC 14 applies: where GCC
+# ignores the promise, so does the frontend, with GCC's warning, and the
+# unit has no promise to refuse. Such a unit is admitted; GCC (the host's)
+# warns the same, and a program with a main exits as GCC's does.
+nr_ignored() {  # NAME SOURCE (with backslash escapes, printf %b)
+  printf '%b' "$2" > "$out/nr-ign.c"
+  if ! "$cc" -fsyntax-only "$out/nr-ign.c" 2>"$out/s1.err"; then
+    fail "intake: $1 must be admitted (the frontend ignores the promise, as GCC does): $(head -3 "$out/s1.err")"; return
+  fi
+  if ! has "ignoring attribute 'noreturn'" < "$out/s1.err"; then
+    fail "intake: $1: the frontend does not say it ignores the promise: $(head -3 "$out/s1.err")"; return
+  fi
+  if ! gcc -fsyntax-only "$out/nr-ign.c" 2>&1 | has -E "ignoring attribute .{1,3}noreturn"; then
+    fail "intake: $1: GCC does not ignore the promise here"; return
+  fi
+  if grep -q 'int main' "$out/nr-ign.c"; then
+    rm -f "$out/nr-ign-l" "$out/nr-ign-g"
+    if "$cc" "$out/nr-ign.c" -o "$out/nr-ign-l" 2>"$out/s1.err" && gcc -w "$out/nr-ign.c" -o "$out/nr-ign-g"; then
+      local l=0 g=0; "$out/nr-ign-l" || l=$?; "$out/nr-ign-g" || g=$?
+      [ "$l" = "$g" ] && pass "intake: $1 is admitted, the promise ignored as GCC does (exit $l, as GCC's)" \
+        || fail "intake: $1: exits $l, GCC's program $g"
+    else fail "intake: $1: does not build: $(head -3 "$out/s1.err")"; fi
+  else pass "intake: $1 is admitted, the promise ignored as GCC does"; fi
+}
 nr_admitted() {  # NAME SOURCE (with backslash escapes, printf %b)
   printf '%b' "$2" > "$out/nr-attr.c"
   if "$cc" -fsyntax-only "$out/nr-attr.c" 2>"$out/s1.err"; then pass "intake: $1 is admitted"
@@ -4404,18 +4863,21 @@ for a in pure const returns_twice malloc warn_unused_result 'alloc_size(1)' 'all
   nr_refused "noreturn after $a" "int *g(int n) __attribute__(($a, noreturn));\n"
   nr_refused "noreturn before $a" "int *g(int n) __attribute__((__noreturn__, $a));\n"
 done
-nr_refused "a redeclaration with pure of a noreturn function" "int g(void) __attribute__((__pure__));\nint g(void) __attribute__((noreturn));\n"
+nr_ignored "a redeclaration with pure of a noreturn function" "int g(void) __attribute__((__pure__));\nint g(void) __attribute__((noreturn));\n"
 nr_refused "a redeclaration with const of a _Noreturn function" "_Noreturn int g(void);\nint g(void) __attribute__((const));\n"
 nr_refused "noreturn in a type position" "int (__attribute__((noreturn)) *f(void));\n"
-nr_refused "pure before a structure body in the declaration" "__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\n"
-nr_refused "noreturn on the built-in abs (const)" "__attribute__((noreturn)) int abs(int);\nint main(void) { return abs(-1) != 1; }\n"
+nr_ignored "pure before a structure body in the declaration" "__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\n"
+nr_ignored "noreturn on the built-in abs (const)" "__attribute__((noreturn)) int abs(int);\nint main(void) { return abs(-1) != 1; }\n"
 nr_refused "_Noreturn on the built-in strlen (pure)" "_Noreturn unsigned long strlen(const char *);\n"
-nr_refused "noreturn on the explicit built-in __builtin_abs (const)" "int __builtin_abs(int) __attribute__((noreturn));\nint __builtin_abs(int x) { return x < 0 ? -x : x; }\nint main(int argc, char **argv) { return __builtin_abs(-argc) != argc; }\n"
-nr_refused "pure beside a compound literal under sizeof in an array bound" "int g(void) {\n  int f(int a[sizeof ((int){0})]) __attribute__((pure));\n  return f(0);\n}\nint f(int *a) __attribute__((noreturn));\nint f(int *a) { return 4; }\nint main(void) { return g() != 4; }\n"
-nr_refused "pure beside a statement expression under __typeof__" "int g(void) {\n  int f(__typeof__(({ 0; })) a) __attribute__((pure));\n  return f(0);\n}\nint f(int a) __attribute__((noreturn));\nint f(int a) { return 4; }\nint main(void) { return g() != 4; }\n"
-nr_refused "pure before a compound literal in an array bound, inside brackets only" "int g(void) {\n  __attribute__((pure)) int a[sizeof (int){0}], f(void);\n  return f() + (int)sizeof a;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 20; }\n"
-nr_refused "pure before a union body in the declaration" "__attribute__((pure)) union U { int x; } *f(void);\nunion U *f(void) __attribute__((noreturn));\n"
-nr_refused "pure before a compound literal in an initialiser" "int g(void) {\n  __attribute__((pure)) int n = (int){0}, f(void);\n  return f() + n;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 4; }\n"
+# (A declaration of the builtin's name alone: since lean-c-frontend #482
+# a definition or use of a function with external linkage spelt as a
+# builtin is unsupported.builtin-redeclaration, reject/builtin-redeclaration.c.)
+nr_ignored "noreturn on the explicit built-in __builtin_abs (const)" "int __builtin_abs(int) __attribute__((noreturn));\nint main(int argc, char **argv) { return argc != 1; }\n"
+nr_ignored "pure beside a compound literal under sizeof in an array bound" "int g(void) {\n  int f(int a[sizeof ((int){0})]) __attribute__((pure));\n  return f(0);\n}\nint f(int *a) __attribute__((noreturn));\nint f(int *a) { return 4; }\nint main(void) { return g() != 4; }\n"
+nr_ignored "pure beside a statement expression under __typeof__" "int g(void) {\n  int f(__typeof__(({ 0; })) a) __attribute__((pure));\n  return f(0);\n}\nint f(int a) __attribute__((noreturn));\nint f(int a) { return 4; }\nint main(void) { return g() != 4; }\n"
+nr_ignored "pure before a compound literal in an array bound, inside brackets only" "int g(void) {\n  __attribute__((pure)) int a[sizeof (int){0}], f(void);\n  return f() + (int)sizeof a;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 20; }\n"
+nr_ignored "pure before a union body in the declaration" "__attribute__((pure)) union U { int x; } *f(void);\nunion U *f(void) __attribute__((noreturn));\n"
+nr_ignored "pure before a compound literal in an initialiser" "int g(void) {\n  __attribute__((pure)) int n = (int){0}, f(void);\n  return f() + n;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 4; }\n"
 nr_refused "noreturn on the built-in realloc (alloc_size, warn_unused_result)" "__attribute__((noreturn)) void *realloc(void *, unsigned long);\n"
 nr_refused "_Noreturn on the explicit built-in __builtin_realloc" "_Noreturn void *__builtin_realloc(void *, unsigned long);\n"
 nr_refused "noreturn through a typedef name with warn_unused_result" "typedef int Fn(void) __attribute__((warn_unused_result));\nFn f __attribute__((noreturn));\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
@@ -4424,8 +4886,8 @@ nr_refused "noreturn through __typeof__ of a pure function" "int orig(void) __at
 nr_refused "noreturn through __typeof__ of realloc" "void *realloc(void *, unsigned long);\n__typeof__(realloc) f __attribute__((noreturn));\n"
 # Feature queries on noreturn or a conflicting attribute: the frontend's
 # answer can differ from GCC's, hiding a conflict or adding a promise.
-nr_refused "a conflict selected by __has_attribute(pure)" "#if __has_attribute(pure)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
-nr_refused "a conflict selected by __has_attribute(__pure__)" "#if __has_attribute(__pure__)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\n"
+nr_ignored "a conflict selected by __has_attribute(pure)" "#if __has_attribute(pure)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
+nr_ignored "a conflict selected by __has_attribute(__pure__)" "#if __has_attribute(__pure__)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\n"
 nr_refused "a conflict selected by __has_c_attribute(gnu::pure)" "#if __has_c_attribute(gnu::pure)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\n"
 nr_refused "a promise selected by __has_c_attribute(noreturn)" "#if __has_c_attribute(noreturn)\n__attribute__((noreturn)) int f(void);\n#endif\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
 nr_refused "a promise selected by __has_attribute(noreturn) == 1" "#if __has_attribute(noreturn) == 1\n__attribute__((noreturn)) int f(void);\n#endif\nint f(void) { return 7; }\n"
@@ -4615,6 +5077,54 @@ if [ -f "$e" ] && grep -E -- '\[slice\.init\]$' "$e" > "$out/s2.err" && [ "$(cat
    && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
   pass "intake: string-init-volatile.c's slice.init is reported at the declaration's line"
 else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+# fnptr-qual-call.c's global declaration gives a slice.type of its own;
+# the call `p(1)` (line 9) must give one too, naming the qualified
+# function type (fn-ptr F3a's seventeenth review): since LeanCFrontend
+# 650ee909 the callee is `p`'s read converted to the unqualified type,
+# and the read's own slice.type names it (before, checkCallee's did).
+e="$out/reject-fnptr-qual-call.c.err"
+if [ -f "$e" ] && grep -F -- "$root/tests/intake/reject/fnptr-qual-call.c:9:" "$e" \
+     | grep -E -- ': error: the (called pointer|lvalue conversion) .*: it points to a qualified function type, .*\[slice\.type\]$' >/dev/null; then
+  pass "intake: fnptr-qual-call.c's call through the pointer is refused at line 9, naming the qualified function type"
+else fail "intake: fnptr-qual-call.c: no slice.type for the called pointer at line 9: $(head -3 "$e" 2>/dev/null)"; fi
+# The same for the use's or the declaration's own diagnostic in more
+# fixtures, each of which another diagnostic could otherwise satisfy
+# (fn-ptr F3a's twenty-first, twenty-third and twenty-fourth reviews):
+# FILE:LINE, then the pattern.
+while IFS='|' read -r fx ln pat; do
+  e="$out/reject-$fx.err"
+  if [ -f "$e" ] && grep -F -- "$root/tests/intake/reject/$fx:$ln:" "$e" | grep -E -- "$pat" >/dev/null; then
+    pass "intake: $fx is refused at line $ln with its own reason"
+  else fail "intake: $fx: no diagnostic matching '$pat' at line $ln: $(head -3 "$e" 2>/dev/null)"; fi
+done <<'PINS'
+fncast-blockstruct.c|13|: error: the called pointer has type .*its parameter 1 has type .*\[slice\.type\]$
+fnptr-variadic.c|8|: error: the called pointer has type .*it points to a variadic function type.*\[slice\.type\]$
+fnptr-memcpy.c|11|: error: a __builtin_memcpy operand converted from a pointer to a function .*pass its address \('&fp'\).*\[slice\.conv\]$
+fnptr-memcpy.c|12|: error: a __builtin_memcpy operand converted from a pointer to a function to 'pointer to void' .*pass its address \('&fp'\).*\[slice\.conv\]$
+fnptr-builtin-local.c|11|: error: a use of '__builtin_memcpy', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+fnptr-builtin-static.c|9|: error: a use of '__builtin_putchar', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+fnptr-builtin-table.c|10|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+fnptr-builtin-shared.c|14|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+fnptr-builtin-fold.c|13|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+fnptr-builtin-rename.c|9|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+builtin-shared-objptr.c|11|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+builtin-fold-objptr.c|10|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+builtin-rename-call.c|8|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+builtin-name-attr.c|8|: error: a definition of '__builtin_x' with external linkage is not supported .*\[unsupported\.builtin-redeclaration\]$
+builtin-name-constant-p-object.c|7|: error: called object is not a function or function pointer \[expr\.call\]$
+builtin-name-enum-call.c|7|: error: called object is not a function or function pointer \[expr\.call\]$
+builtin-name-param-call.c|7|: error: called object is not a function or function pointer \[expr\.call\]$
+PINS
+# The fixture refused in its system header, at the header's line
+# (fn-ptr F3a's twenty-fifth review): FILE|HEADER:LINE|pattern.
+while IFS='|' read -r fx at pat; do
+  e="$out/reject-$fx.err"
+  if [ -f "$e" ] && grep -F -- "$at:" "$e" | grep -E -- "^$at:[0-9]+$pat" >/dev/null; then
+    pass "intake: $fx is refused at $at with its own reason"
+  else fail "intake: $fx: no diagnostic matching '$pat' at $at: $(head -3 "$e" 2>/dev/null)"; fi
+done <<'HPINS'
+builtin-name-shared-sysheader.c|vendor.h:8|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+HPINS
 # The string fixtures' refusals end normally: status 1 and the driver's
 # summary last. The designated volatile one is refused by the driver
 # alone, before the slice check (one reason, no slice.init).
@@ -4658,6 +5168,82 @@ for d in -D__GCC_IEC_559=2 -U__GCC_IEC_559 -U__STDC_NO_THREADS__ "-D __STDC_NO_V
   else grep -q "says what the verified subset leaves out" "$out/s1.err" \
     && pass "intake: $d (a profile macro) is refused" || fail "intake: $d: $(head -3 "$out/s1.err")"; fi
 done
+# A -D of _FORTIFY_SOURCE with a -D of __OPTIMIZE__ is refused with C
+# input, conservatively, whatever the values (c17-1137-1,
+# Frontend.fortifyArg?): the driver's diagnostic.
+if "$cc" -fsyntax-only -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=2 "$out/prof/m.c" 2>"$out/s1.err"; then
+  fail "intake: -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=2 must be refused"
+else grep -q "'-D_FORTIFY_SOURCE=2' with a -D of __OPTIMIZE__ is not supported with C input" "$out/s1.err" \
+  && pass "intake: a -D of _FORTIFY_SOURCE with -D__OPTIMIZE__ is refused" || fail "intake: fortify: $(head -3 "$out/s1.err")"; fi
+if "$cc" -fsyntax-only -D_FORTIFY_SOURCE=2 "$out/prof/m.c" 2>"$out/s1.err"; then
+  pass "intake: -D_FORTIFY_SOURCE=2 alone is accepted (glibc does not fortify without __OPTIMIZE__)"
+else fail "intake: -D_FORTIFY_SOURCE=2 alone: $(head -3 "$out/s1.err")"; fi
+# A definition of a symbol GNU ld's script assigns (_edata) is refused at
+# every compile, so no link outside the image check's scope (-z lazy,
+# -static) makes one (issue #984, CUnit.ldAssignedSymbol); a static one
+# is the unit's own and stays accepted.
+mkdir -p "$out/ldassign"
+printf 'int x __asm__("_edata") = 5;\nint main(void) { return x; }\n' > "$out/ldassign/d.c"
+printf 'int x __asm__("_end");\nint main(void) { return x; }\n' > "$out/ldassign/t.c"
+printf 'static int x __asm__("_edata") = 5;\nint main(void) { return x != 5; }\n' > "$out/ldassign/s.c"
+for n in d t; do
+  if "$cc" -c "$out/ldassign/$n.c" -o "$out/ldassign/$n.o" 2>"$out/s1.err"; then fail "ldassign: $n.c must be refused"
+  elif [ -e "$out/ldassign/$n.o" ]; then fail "ldassign: $n.c was refused but wrote its object"
+  else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+    && pass "ldassign: a definition of an ld-assigned symbol ($n.c) is refused" || fail "ldassign: $n.c: $(head -3 "$out/s1.err")"; fi
+done
+if "$cc" --emit-c-unit="$out/ldassign/d.c" -o "$out/ldassign/d.s" 2>"$out/s1.err"; then fail "ldassign: --emit-c-unit of d.c must be refused"
+else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: --emit-c-unit of d.c is refused" || fail "ldassign: --emit-c-unit: $(head -3 "$out/s1.err")"; fi
+printf '__attribute__((visibility("hidden"))) int _DYNAMIC = 5;\nint f(void) { return _DYNAMIC; }\n' > "$out/ldassign/h.c"
+# The intake refuses it before the hidden-library check (whose visibility
+# advice would not resolve it) on every C path: -c, -S, -fsyntax-only and
+# --emit-c-unit each exit non-zero and write no output.
+for mode in -c -S -fsyntax-only --emit-c-unit; do
+  rm -f -- "$out/ldassign/h.out"
+  case $mode in
+    -fsyntax-only) args=(-fsyntax-only "$out/ldassign/h.c" -o "$out/ldassign/h.out") ;;
+    --emit-c-unit) args=("--emit-c-unit=$out/ldassign/h.c" -o "$out/ldassign/h.out") ;;
+    *) args=("$mode" "$out/ldassign/h.c" -o "$out/ldassign/h.out") ;;
+  esac
+  if "$cc" "${args[@]}" 2>"$out/s1.err"; then fail "ldassign: a hidden definition of _DYNAMIC must be refused ($mode)"
+  elif [ -e "$out/ldassign/h.out" ]; then fail "ldassign: h.c ($mode) was refused but wrote its output"
+  else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" && ! grep -q "hidden-library" "$out/s1.err" \
+    && pass "ldassign: a hidden definition of _DYNAMIC ($mode) gets the ld refusal, not visibility advice" || fail "ldassign: h.c ($mode): $(head -3 "$out/s1.err")"; fi
+done
+# The asm-labelled form with a visibility attribute gets the ld refusal
+# too, not visibility advice; a hidden declaration of such a name is
+# still the hidden-library check's; an inline-only definition emits no
+# symbol (C17 6.7.4p7) and is not the ld refusal's.
+printf '__attribute__((visibility("hidden"))) int x __asm__("_edata") = 5;\nint f(void) { return x; }\n' > "$out/ldassign/v.c"
+if "$cc" -fsyntax-only "$out/ldassign/v.c" 2>"$out/s1.err"; then fail "ldassign: v.c must be refused"
+else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" && ! grep -q "driver.visibility" "$out/s1.err" \
+  && pass "ldassign: a hidden asm-labelled _edata definition gets the ld refusal, not visibility advice" || fail "ldassign: v.c: $(head -3 "$out/s1.err")"; fi
+printf '__attribute__((visibility("hidden"))) extern int _DYNAMIC;\nint f(void) { return _DYNAMIC; }\n' > "$out/ldassign/hd.c"
+if "$cc" -fsyntax-only "$out/ldassign/hd.c" 2>"$out/s1.err"; then fail "ldassign: a hidden declaration of _DYNAMIC must be refused"
+else grep -q "driver.hidden-library" "$out/s1.err" && ! grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: a hidden declaration of _DYNAMIC is the hidden-library check's" || fail "ldassign: hd.c: $(head -3 "$out/s1.err")"; fi
+printf 'inline int f(void) __asm__("_edata");\ninline int f(void) { return 1; }\n' > "$out/ldassign/i.c"
+if "$cc" -fsyntax-only "$out/ldassign/i.c" 2>"$out/s1.err"; then fail "ldassign: i.c's inline-only body must be refused as outside the slice"
+else grep -q "slice.function" "$out/s1.err" && ! grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: an inline-only _edata body is the slice's refusal, not the ld check's" || fail "ldassign: i.c: $(head -3 "$out/s1.err")"; fi
+# Its external counterpart, under the same label, is the ld refusal's.
+printf 'int f(void) __asm__("_edata");\nint f(void) { return 1; }\n' > "$out/ldassign/ie.c"
+if "$cc" -fsyntax-only "$out/ldassign/ie.c" 2>"$out/s1.err"; then fail "ldassign: an external _edata function definition must be refused"
+else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: an external _edata function definition gets the ld refusal" || fail "ldassign: ie.c: $(head -3 "$out/s1.err")"; fi
+printf 'extern int x __asm__("_edata");\nint f(void) { return x; }\n' > "$out/ldassign/r.c"
+if "$cc" -c "$out/ldassign/r.c" -o "$out/ldassign/r.o" 2>"$out/s1.err"; then
+  pass "ldassign: a reference to an ld-assigned name (r.c) is not refused by the gate"
+else fail "ldassign: r.c: $(head -3 "$out/s1.err")"; fi
+rm -f -- "$out/ldassign/d"
+if "$cc" -Wl,-z,lazy "$out/ldassign/d.c" -o "$out/ldassign/d" 2>"$out/s1.err"; then fail "ldassign: d.c linked -z lazy must be refused"
+elif [ -e "$out/ldassign/d" ]; then fail "ldassign: d.c linked -z lazy was refused but wrote its executable"
+else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: d.c linked -z lazy (no image check) is refused" || fail "ldassign: -z lazy: $(head -3 "$out/s1.err")"; fi
+if "$cc" "$out/ldassign/s.c" -o "$out/ldassign/s" 2>"$out/s1.err" && "$out/ldassign/s"; then
+  pass "ldassign: a static object named _edata is the unit's own"
+else fail "ldassign: s.c: $(head -3 "$out/s1.err")"; fi
 # Complex types are not in the profile's rejected features, so <tgmath.h>
 # works for real arguments; a use of a complex type is the slice's.
 printf '#include <tgmath.h>\nint main(void) { return sizeof(sin(1)) == sizeof(double) ? 0 : 1; }\n' > "$out/prof/tg.c"
@@ -5111,10 +5697,29 @@ else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of
 # the frontend folds pointer arithmetic, its overflow and references to
 # undefined names without a check. Each form is refused at its token;
 # real code's forms pass (tests/intake/accept/static-int-idents.c).
+# The ri-agg cases are milestone 12's RC-1b (issue #807): a structure or
+# union's integer members are scanned the same way, through designators
+# and nested braces (ri-agg-tls a thread-local union's, before its
+# thread-storage refusal; ri-agg-lit the earlier of a compound literal's
+# object and a later member's token).
+# ri-922 is issue #922's form: a name the typed initialiser keeps and the
+# flat form drops (a _Bool's folded byte), which before #922 got no
+# startup block (C.usedSyms took no symbol from a typed static
+# initialiser), so InitExprsOK held vacuously; the scan refuses the name.
+# ri-agg-922 is the same name in an overridden member of an object
+# holding only integers (dropped from the typed initialiser too, c17-848-1),
+# refused as every element of such an object is scanned (but a string
+# literal, strElem, where no typed scalar is placed). DriverTests'
+# bool_init_typed_only_refs checks that usedSyms leaves out no typed
+# reference of example shapes, among them a pointer condition
+# (lean-c-frontend#367 keeps it in the typed form), which RC-1b admits in
+# a pointer member as the driver admits it in a pointer object:
+# ri-922-cond (below) records both as admitted, #922's case; ri-922-slice
+# (below) is one the slice refuses.
 # ri-nested-td and ri-proto are scope-hazard units (a tag body in
 # parentheses), refused by the strict scan, and refused by the ordinary
 # scan too (ri-proto's P is a pointer typedef name, ri-nested-td's B a
-# _Bool one): they pass under both; the fallback's own case is
+# _Bool one): both scans refuse them; the fallback's own case is
 # ri-hazard, and the typedef scan's depth fix is ri-struct-td's and
 # ri-block-td's. Since lean-c-frontend#357 the frontend refuses null and
 # out-of-bounds arithmetic itself, an overflowing index is its
@@ -5137,13 +5742,66 @@ for t in 'ri-null|enum { I = 0 };\nint x = (int)((char *)0 + I);|2:22' \
          'ri-struct-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 1) };|3:26' \
          'ri-block-td|typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 0); return x; }|2:70' \
          'ri-pragma|enum { I = 0 };\nint x = (int)((char *_Pragma("vendor"))0 + I);|2:39' \
+         'ri-agg-null|struct { int x; } s = { (int)((char *)0 + 0) };|1:38' \
+         'ri-agg-and|extern int missing;\nstruct { int x; } s[2] = { [1] = { .x = 0 && &missing } };|2:47' \
+         'ri-agg-obj|int x;\nstruct S { unsigned long n; } s = { (unsigned long)&x };|2:53' \
+         'ri-agg-tls|int x;\n_Thread_local union U { unsigned long n; } u = { .n = (unsigned long)&x };|2:71' \
+         'ri-agg-lit|struct S {int x;};\nstruct {struct S *p; int a;} s = { &(struct S){1}, (int)((int *)0) };|2:37' \
+         'ri-922|extern int a[2];\n_Bool f = a + 100;|2:11' \
+         'ri-agg-922|extern int a[2];\nstruct { int x, y; } s = { .x = a + 100 != 0, .x = 1 };|2:33' \
          'ri-hazard|enum { N = 1 };\nint f(void) {\n  enum { K = sizeof(char[sizeof(enum { N = 2 })][N]) };\n  static int x = K;\n  return x;\n}|4:18'; do
   n=${t%%|*}; r=${t#*|}; body=${r%|*}; at=${r##*|}
   printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
   if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then fail "intake: $n.c must be refused (driver.bool-init)"
-  else grep -q "^lean-cc: $out/$n.c:$at: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer.* \\[driver\\.bool-init\\]$" "$out/s1.err" \
+  # The path and position as a literal prefix (a checkout path may hold
+  # regex characters: Codex round 12 on PR #848), through ENVIRON, not awk
+  # -v, which would read escapes in the path (round 13), then the reason.
+  else P="lean-cc: $out/$n.c:$at: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer" awk \
+      'index($0, ENVIRON["P"]) == 1 && / \[driver\.bool-init\]$/ { f = 1 } END { exit !f }' "$out/s1.err" \
     && pass "intake: $n.c refused at $at (driver.bool-init)" || fail "intake: $n.c: $(head -3 "$out/s1.err")"; fi
 done
+# Issue #922's form behind the slice, not BoolInit: a pointer member's
+# overflow predicate keeps `x` only in the typed initialiser (the flat
+# form is a null pointer), and the full intake refuses it (slice.builtin;
+# Codex round 10 on PR #848).
+printf 'extern int x;\nstruct { int *p; } s = { __builtin_add_overflow_p(0, 0, x) };\nint main(void) { return 0; }\n' > "$out/ri-922-slice.c"
+if "$cc" -fsyntax-only "$out/ri-922-slice.c" 2>"$out/s1.err"; then fail "intake: ri-922-slice.c must be refused (slice.builtin)"
+else P="$out/ri-922-slice.c:2:50: error: the overflow predicates" awk \
+    'index($0, ENVIRON["P"]) == 1 && / \[slice\.builtin\]$/ { f = 1 } END { exit !f }' "$out/s1.err" \
+  && pass "intake: ri-922-slice.c refused at 2:50 (slice.builtin)" || fail "intake: ri-922-slice.c: $(head -3 "$out/s1.err")"; fi
+# Issue #922's case, admitted: a pointer condition stays in the typed
+# initialiser (lean-c-frontend#367) and names `a`, which the flat form
+# drops. Since #922 `a`, though only declared, gets a startup block, so
+# InitExprsOK reaches the misaligned conversion (C17 6.3.2.3p7) and the
+# undefined behaviour is the semantics' (SemTestsR2's
+# typed_only_misaligned_ub). Both forms pass the full intake, in a
+# structure's pointer member and in a pointer object (Codex round 17 on
+# PR #848).
+for t in 'ri-922-cond|extern int a[2];\nint b;\nstruct { int *p; } s = { (int *)((char *)a + 1) ? &b : 0 };' \
+         'ri-922-cond-obj|extern int a[2];\nint b;\nint *p = (int *)((char *)a + 1) ? &b : 0;'; do
+  n=${t%%|*}; body=${t#*|}
+  printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
+  if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then pass "intake: $n.c admitted (issue #922's case)"
+  else fail "intake: $n.c: expected admission (issue #922's case), got: $(head -3 "$out/s1.err")"; fi
+done
+# The overflow gate runs before BoolInit's: a member's overflow the
+# frontend reports (const.overflow) is refused as driver.overflow, not
+# driver.bool-init (Codex round 17 on PR #848; the unreported companion,
+# `(int)(void *)((2147483647 + 1) ? 0 : 0)`, is BoolInit's, in
+# DriverTests' bool_init_comp).
+printf 'struct { int x; } s = { (int)(void *)(2147483647 + 1) };\nint main(void) { return 0; }\n' > "$out/ri-agg-ovf.c"
+if "$cc" -fsyntax-only "$out/ri-agg-ovf.c" 2>"$out/s1.err"; then fail "intake: ri-agg-ovf.c must be refused (driver.overflow)"
+else grep -q '\[driver\.overflow\]$' "$out/s1.err" && ! grep -q 'driver\.bool-init' "$out/s1.err" \
+  && pass "intake: ri-agg-ovf.c refused as driver.overflow, before BoolInit" || fail "intake: ri-agg-ovf.c: $(head -3 "$out/s1.err")"; fi
+# The folded-remainder gate runs before BoolInit's (Driver/BoolInit.lean's
+# module doc): a member initialiser failing both is refused as
+# driver.folded-rem, at its `%` (Codex round 12 on PR #848).
+printf 'struct { int i; } s = { sizeof((_Bool)1) + 7 %% 3 };\nint main(void) { return 0; }\n' > "$out/ri-agg-rem.c"
+if "$cc" -fsyntax-only "$out/ri-agg-rem.c" 2>"$out/s1.err"; then fail "intake: ri-agg-rem.c must be refused (driver.folded-rem)"
+else P="lean-cc: $out/ri-agg-rem.c:1:46: a '%' (or '%=') that the program does not evaluate at run time" awk \
+    'index($0, ENVIRON["P"]) == 1 && / \[driver\.folded-rem\]$/ { f = 1 } END { exit !f }' "$out/s1.err" \
+  && ! grep -q 'driver\.bool-init' "$out/s1.err" \
+  && pass "intake: ri-agg-rem.c refused at 1:46 as driver.folded-rem, before BoolInit" || fail "intake: ri-agg-rem.c: $(head -3 "$out/s1.err")"; fi
 # The edition (docs/DRIVER.md, *Dialect*): C23 is refused with C input by
 # -c, -E, -M, -MM and -fsyntax-only, given directly, with -Wp, and with
 # -Xpreprocessor (the separate-link replay is tested at the helper
@@ -5686,6 +6344,29 @@ done
 "$cc" -fsyntax-only "$s1/reject/fpclassify.c" 2>"$out/s1.err" && fail "intake: fpclassify must be rejected" \
   || { grep -qE "/math\.h:[0-9]+:[0-9]+: error: a #pragma in a function body \('STDC FENV_ROUND FE_DYNAMIC'\) is outside the slice \[slice\.pragma\]" "$out/s1.err" && pass "intake: a used <math.h> helper is checked" \
        || fail "intake: fpclassify helper: $(head -3 "$out/s1.err")"; }
+# The lean.h unit of the kernel intake test (tests/lean/IntakeLeanHTests.lean,
+# issue #933): the committed tests/lean/IntakeLeanHUnit.lean is what
+# scripts/intake-lean-h.py regenerates now (with vcc-frozen-fixture, which
+# it builds only when the host's headers match the module's; it checks the
+# recorded inputs first). SKIP (printed with its reason) on a host whose Lean
+# toolchain's headers or system headers are not those the module lists; a
+# changed source, manifest or pin, or another Lean release selected by
+# `lean` (whose installation's Lake builds the tool, with no variable
+# selecting another Lean), fails on every host. Its output is exactly one result
+# line, consistent with its status.
+python3 -I "$root/scripts/intake-lean-h.py" --check > "$out/intake-lean-h.log" 2>&1; r=$?
+ilh=()
+if ! mapfile -t ilh < "$out/intake-lean-h.log"; then
+  fail "intake: scripts/intake-lean-h.py --check (exit $r): its log $out/intake-lean-h.log cannot be read"
+elif [ "${#ilh[@]}" -ne 1 ] || ! printf '%s\n' "${ilh[0]}" | cmp -s - "$out/intake-lean-h.log"; then
+  fail "intake: scripts/intake-lean-h.py --check (exit $r) printed ${#ilh[@]} lines, not one terminated line: $(tail -3 "$out/intake-lean-h.log")"
+else
+  case "$r:${ilh[0]}" in
+    "0:PASS intake-lean-h: "?*) pass "intake: ${ilh[0]#PASS }" ;;
+    "0:SKIP intake-lean-h: "?*) echo "${ilh[0]}" ;;
+    *) fail "intake: scripts/intake-lean-h.py --check (exit $r): ${ilh[0]}" ;;
+  esac
+fi
 fi # intake
 
 if area scripts; then
@@ -6176,20 +6857,103 @@ sh_got=$(passes=0 fails=0
 if [ "$sh_got" = "0 1" ] && [ "$(cat "$out/sub-harness/read-error.out")" = "FAIL case read-error: its log $out/sub-harness/read-error.log could not be read (grep exit 2; the harness's exit 0)" ]
 then pass "sub_harness: a log whose read fails after the file checks is a failure"
 else fail "sub_harness: a log read error: adds $sh_got (want 0 1): $(head -c 300 "$out/sub-harness/read-error.out")"; fi
-# Each of the six sub-harnesses' runs is checked by sub_harness with its
+# Each of the seven sub-harnesses' runs is checked by sub_harness with its
 # trailer name, on the next line, and its log is not read otherwise.
 if python3 -I -X utf8 - "$root/tests/run.sh" <<'PY'
 import re, sys
 t = open(sys.argv[1]).read()
 want = {"mutation_check_test.py": ("mutation-check", "mutation-check-test.log"), "tracker_test.py": ("tracker", "tracker-test.log"),
         "link-image.sh": ("link-image", "link-image.log"), "bench-smoke.sh": ("bench", "bench-smoke.log"),
-        "$h/quick.sh": ('"$h"', "$h-quick.log")}
+        "$h/quick.sh": ('"$h"', "$h-quick.log"),
+        "intake_lean_h_test.py": ("intake-lean-h-test", "intake-lean-h-test.log")}
 for prog, (name, log) in want.items():
     m = re.search(rf'^ *(?!#)(?:\S+ )*"\$root/tests/{re.escape(prog)}" > "\$out/{re.escape(log)}" 2>&1; (\w+)=\$\?\n *sub_harness "[^"]+" {re.escape(name)} "\$out/{re.escape(log)}" "\$\1"\n', t, re.M)
     assert m and t.count(f'"$out/{log}"') == 2, prog
 PY
-then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest and ABI runs are each checked by it"
+then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest, ABI and intake-lean-h unit-test runs are each checked by it"
 else fail "sub_harness: a sub-harness run not checked by sub_harness"; fi
+# With a TAG, each replayed line is relabelled "PASS TAG: ...", and only that.
+printf '%s\n' "PASS a" "# note" "SKIP b" "FAIL c" "tagged: 3 results" > "$out/sub-harness/tag.log"
+sh_got=$(passes=0 fails=0; sub_harness "case tag" tagged "$out/sub-harness/tag.log" 1 driver-x > "$out/sub-harness/tag.out"; echo "$passes $fails")
+if [ "$sh_got" = "1 1" ] && printf '%s\n' "PASS driver-x: a" "SKIP driver-x: b" "FAIL driver-x: c" | cmp -s - "$out/sub-harness/tag.out"
+then pass "sub_harness: a TAG relabels each replayed line, and the counts are the log's"
+else fail "sub_harness: with a TAG: adds $sh_got (want 1 1), replays $(head -c 300 "$out/sub-harness/tag.out" | tr '\n' '|')"; fi
+# With notes too, the "# " lines are replayed in their place, relabelled,
+# and not counted (the trailer's 3 holds).
+sh_got=$(passes=0 fails=0; sub_harness "case notes" tagged "$out/sub-harness/tag.log" 1 driver-x notes > "$out/sub-harness/notes.out"; echo "$passes $fails")
+if [ "$sh_got" = "1 1" ] && printf '%s\n' "PASS driver-x: a" "# driver-x: note" "SKIP driver-x: b" "FAIL driver-x: c" | cmp -s - "$out/sub-harness/notes.out"
+then pass "sub_harness: with notes, each note is replayed in its place, relabelled, and not counted"
+else fail "sub_harness: with notes: adds $sh_got (want 1 1), replays $(head -c 300 "$out/sub-harness/notes.out" | tr '\n' '|')"; fi
+# With notes and an empty TAG (as the regalloc run asks), each line as it is.
+sh_got=$(passes=0 fails=0; sub_harness "case notes, no tag" tagged "$out/sub-harness/tag.log" 1 "" notes > "$out/sub-harness/notes0.out"; echo "$passes $fails")
+if [ "$sh_got" = "1 1" ] && printf '%s\n' "PASS a" "# note" "SKIP b" "FAIL c" | cmp -s - "$out/sub-harness/notes0.out"
+then pass "sub_harness: with notes and no TAG, each note is replayed in its place, unchanged, and not counted"
+else fail "sub_harness: with notes, no TAG: adds $sh_got (want 1 1), replays $(head -c 300 "$out/sub-harness/notes0.out" | tr '\n' '|')"; fi
+# #773: the driver children, build-systems, visibility, emit smoke and
+# regalloc runs are each launched (an active line, the loops' children
+# all there) with their exit status captured on the same line and passed
+# to sub_harness, with the trailer name their script prints; their logs
+# are read nowhere else; each script's last lines are its trailer, then at
+# most its status; and difftest's quick.sh checks its unit tests' run.
+# A layout check only: that the trailer is reached is sub_harness's check
+# of each run's log. {O} is "$out/, so that this check holds no log path.
+if python3 -I -X utf8 - "$root" 2> "$out/sub-harness/773.err" <<'PY'
+import re, sys
+root = sys.argv[1]
+def src(p): return open(f"{root}/{p}").read()
+t = src("tests/run.sh")
+O = '"$out/'
+blocks = {
+  "the driver loop": ['for t in flags tooltables probes ast-record frozen-ast image-ast frozen-kernel; do'],
+  "the driver launches": [
+    '    if [ "$fixture_built" != yes ]; then',
+    '      fail "tests/driver/$t.sh: lake build vcc-frozen-fixture failed: $(tail -3 {O}driver-frozen-fixture-build.log")"; continue; fi',
+    '    "$root/tests/driver/$t.sh" "$cc" "$fixture_tool" {O}driver-$t" > {O}driver-$t.log" 2>&1; trc=$?',
+    '  else',
+    '    "$root/tests/driver/$t.sh" "$cc" {O}driver-$t" > {O}driver-$t.log" 2>&1; trc=$?',
+    '  fi',
+    '  sub_harness "tests/driver/$t.sh" "$t" {O}driver-$t.log" "$trc" "driver-$t"',
+    'done'],
+  "the build-systems loop": [
+    'for t in run selftest; do',
+    '  CMAKE_GENERATOR=Ninja "$root/tests/build-systems/$t.sh" "$cc" {O}build-systems-$t" > {O}build-systems-$t.log" 2>&1; trc=$?',
+    '  sub_harness "tests/build-systems/$t.sh" "build-systems-$t" {O}build-systems-$t.log" "$trc" "build-systems-$t" notes',
+    'done'],
+  "the visibility run": [
+    '"$root/tests/visibility/run.sh" > {O}visibility.log" 2>&1; vrc=$?',
+    'sub_harness "visibility tests" visibility {O}visibility.log" "$vrc"'],
+  "the emit smoke run": [
+    '  "$root/tests/emit/smoke.sh" > {O}emit-smoke.log" 2>&1; erc=$?',
+    '  sub_harness "emit smoke (tests/emit/smoke.sh)" "emit smoke" {O}emit-smoke.log" "$erc"'],
+  "the regalloc run": [
+    '  "$root/tests/regalloc-corpus.sh" > {O}regalloc-corpus.log" 2>&1; rrc=$?',
+    '  sub_harness "regalloc corpus (tests/regalloc-corpus.sh)" "regalloc corpus" {O}regalloc-corpus.log" "$rrc" "" notes'],
+}
+for what, b in blocks.items():
+    if "\n" + "\n".join(b).replace("{O}", O) + "\n" not in t: sys.exit(f"run.sh: {what} is not as checked")
+uses = {"driver-$t.log": 3, "build-systems-$t.log": 2, "visibility.log": 2, "emit-smoke.log": 2, "regalloc-corpus.log": 2}
+for log, n in uses.items():  # $out/LOG, ${out}/LOG, quoted or not
+    if len(re.findall(r"\$\{?out\}?/" + re.escape(log), t)) != n: sys.exit(f"run.sh: {log} is read other than by its launch and sub_harness")
+def ends(p, want):  # the script's last active lines are WANT, its first line the only one so
+    ls = [l for l in src(p).split("\n") if l.strip() and not l.lstrip().startswith("#")]
+    if ls[-len(want):] != want or ls.count(want[0]) != 1: sys.exit(f"{p}: does not end with its trailer, {want[0]}")
+for c in ("flags", "tooltables", "probes", "ast-record", "frozen-ast", "image-ast"):
+    ends(f"tests/driver/{c}.sh", [f'echo "{c}: $(wc -c < "$results" | tr -d \' \') results"', '[ "$fails" -eq 0 ]'])
+ends("tests/visibility/run.sh", ['echo "visibility: $(wc -c < "$results" | tr -d \' \') results"', '[ "$nfail" = 0 ]'])
+ends("tests/emit/smoke.sh", ['echo "emit smoke: 1 results"'])
+ends("tests/regalloc-corpus.sh", ['echo "regalloc corpus: 1 results"'])
+for c in ("run", "selftest"):
+    ends(f"tests/build-systems/{c}.sh", [f'finish_results build-systems-{c} "$outdir"'])
+q = src("tests/difftest/quick.sh")
+for line in ('py "$here/harness_test.py" > "$out/unit.log" 2>&1; urc=$?',
+             'why=$(unit_unfinished "$out/unit.log" "$urc"); [ -z "$why" ] || fail "$why"'):
+    if f"\n{line}\n" not in q: sys.exit(f"quick.sh: the unit tests' run is not checked: {line}")
+lib = src("tests/build-systems/lib.sh")
+body = lib.partition("\nfinish_results() {\n")[2].partition("\n}\n")[0]
+if not body.endswith('\n  echo "$1: $n results"\n  [ "$fails" -eq 0 ]'): sys.exit("lib.sh: finish_results does not end with the trailer")
+PY
+then pass "sub_harness: the driver children, build-systems, visibility, emit smoke and regalloc runs are each wired to it, their scripts' last lines the trailer (#773, layout)"
+else fail "sub_harness: a driver, build-systems, visibility, emit or regalloc run is not checked by sub_harness (#773): $(tail -n 1 "$out/sub-harness/773.err")"; fi
 fi # scripts
 
 if area scripts; then
@@ -6244,6 +7008,10 @@ elif cn=$(grep -c -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"); [ "$(tail -1
      || [ "$cn" -lt 1 ]; then
   # Its last line counts its tests: a run cut short, or with none, fails.
   fail "compile-caps unit tests did not finish: $(tail -3 "$out/compile-caps-test.log")"; fi
+# The verdicts of scripts/intake-lean-h.py --check, with stand-in inputs
+# (issue #933): on every host, whatever its headers.
+python3 -I "$root/tests/intake_lean_h_test.py" > "$out/intake-lean-h-test.log" 2>&1; ilrc=$?
+sub_harness "intake-lean-h unit tests" intake-lean-h-test "$out/intake-lean-h-test.log" "$ilrc"
 fi # scripts
 
 if area tracker; then
@@ -6292,23 +7060,21 @@ with open(sys.argv[3], "w", encoding="utf-8") as f:
     f.write("\n".join(out))
 with open(sys.argv[4], "w", encoding="utf-8") as f:
     f.write("".join(expect))
-# Each row with proofs, its program said to be in another module (one of
-# the library's shared modules, a different one for each row, so the
-# rows stay distinct): each proof is refused, as about another module's
-# program.
-taken = {r.get(k) for r in rows for k in ("ast", "file")}
-others = [m for m in ("Common", "Statements", "Run", "Writes", "Says", "Embed", "Place")
-          if f"TrackerTheorems/{m}.lean" not in taken]
+# Each row with proofs, its program said to be in another module: the
+# next proved row's program module (the rows' modules rotated, so each
+# row names a different one, however many rows there are), or, for a
+# single proved row, a shared module of the library. Each proof is
+# refused, as about another module's program.
+proved = [r for r in rows if r.get("proofs")]
+if len(proved) >= 2:
+    wrong = [proved[(i + 1) % len(proved)]["ast"] for i in range(len(proved))]
+else:
+    wrong = ["TrackerTheorems/Common.lean"] * len(proved)
 out, expect = [], []
-for r in rows:
-    if not r.get("proofs"):
-        continue
-    if not others:
-        sys.exit("theorems: more proved rows than shared modules to misname as their ast")
-    m = others.pop(0)
-    r = dict(r, ast=f"TrackerTheorems/{m}.lean")
+for r, w in zip(proved, wrong):
+    r = dict(r, ast=w)
     out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
-    ns, mod = r["namespace"], f"TrackerTheorems.{m}"
+    ns, mod = r["namespace"], w.removesuffix(".lean").replace("/", ".")
     for st, p in zip(r["statements"], r["proofs"]):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
                       f"{ns}.program is not declared in {mod}\n")
@@ -6431,6 +7197,62 @@ then pass "theorems: a classic of one repository source is its own source, its r
 else fail "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source, another kind or a path outside the repository is refused"; fi
 fi # theorems
 
+if area libc; then
+# --- The contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean,
+# #238). Each generated module is the unit lean-cc records now for its
+# library's header-only source (SKIP on a host whose system headers are not
+# those the module lists). Then the check is run on a scratch copy of the
+# repository's scripts and sources in which the module's document is one
+# byte off, and must fail: it compares the module, not only its header list.
+# Last, the same copy without a readable library source must say so.
+TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/libc/headers.py" --lean-cc "$cc" --check > "$out/libc-headers.log" 2>&1; lrc=$?
+grep -E '^(PASS|FAIL|SKIP) ' "$out/libc-headers.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/libc-headers.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/libc-headers.log")))
+if [ "$lrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/libc-headers.log"; then
+  fail "headers.py exited $lrc: $(tail -3 "$out/libc-headers.log")"; fi
+if [ "$(grep -c -E '^(PASS|FAIL|SKIP) ' "$out/libc-headers.log")" -lt 1 ]; then
+  fail "headers.py gave no verdict: $(tail -3 "$out/libc-headers.log")"; fi
+lscr=$(mktemp -d "${TMPDIR:-/var/tmp}/libc-headers.XXXXXX")
+mkdir -p "$lscr/scripts/tracker" "$lscr/scripts/libc" "$lscr/VerifiedCCSpec/C/Libc/Glibc"
+cp "$root/scripts/tracker/"*.py "$lscr/scripts/tracker/"
+cp "$root/scripts/libc/headers.py" "$root/scripts/libc/glibc.c" "$lscr/scripts/libc/"
+# The document's version field changed (its digest line kept): the module
+# no longer records the document its digest names.
+python3 -I -B - "$root/VerifiedCCSpec/C/Libc/Glibc/Headers.lean" "$lscr/VerifiedCCSpec/C/Libc/Glibc/Headers.lean" <<'PY'
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+key = '\\"version\\":1,'
+assert s.count(key) >= 1, "no version field in the document"
+open(sys.argv[2], "w", encoding="utf-8").write(s.replace(key, key.replace("1", "2"), 1))
+PY
+TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$lscr/scripts/libc/headers.py" --lean-cc "$cc" --check > "$out/libc-headers-tampered.log" 2>&1
+if grep -q '^FAIL glibc: VerifiedCCSpec/C/Libc/Glibc/Headers.lean has a document whose digest' "$out/libc-headers-tampered.log"; then
+  passes=$((passes+1)); echo "PASS libc: a tampered header module is refused"
+else fail "libc: a tampered header module is not refused: $(tail -3 "$out/libc-headers-tampered.log")"; fi
+# The library's source missing, then a directory in its place (the module
+# itself untouched): the check gives its one verdict, that it cannot read the
+# source, and exits 1, rather than stopping with a traceback (#1203).
+if ! cp "$root/VerifiedCCSpec/C/Libc/Glibc/Headers.lean" "$lscr/VerifiedCCSpec/C/Libc/Glibc/Headers.lean"; then
+  fail "libc: cannot restore the scratch header module"
+elif ! mv "$lscr/scripts/libc/glibc.c" "$lscr/scripts/libc/glibc.c.moved"; then
+  fail "libc: cannot move the scratch library source"
+else
+  for nosrc in missing directory; do
+    if [ "$nosrc" = directory ] && ! mkdir "$lscr/scripts/libc/glibc.c"; then
+      fail "libc: cannot make a directory at the scratch library source"; continue; fi
+    TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$lscr/scripts/libc/headers.py" --lean-cc "$cc" --check > "$out/libc-headers-nosrc-$nosrc.log" 2>&1; nrc=$?
+    if [ "$nrc" -eq 1 ] && [ "$(grep -c -E '^(PASS|FAIL|SKIP) ' "$out/libc-headers-nosrc-$nosrc.log")" -eq 1 ] \
+       && grep -q -F 'FAIL glibc: cannot read scripts/libc/glibc.c: ' "$out/libc-headers-nosrc-$nosrc.log" \
+       && [ "$(grep -c -F 'FAIL glibc: cannot read scripts/libc/glibc.c: ' "$out/libc-headers-nosrc-$nosrc.log")" -eq 1 ] \
+       && ! grep -q '^Traceback' "$out/libc-headers-nosrc-$nosrc.log"; then
+      passes=$((passes+1)); echo "PASS libc: an unreadable library source ($nosrc) is reported, not a traceback"
+    else fail "libc: an unreadable library source ($nosrc) is not reported (exit $nrc): $(tail -3 "$out/libc-headers-nosrc-$nosrc.log")"; fi
+  done
+fi
+rm -r "$lscr"
+fi # libc
+
 if area link-image; then
 # --- The linked-image check end to end (tests/link-image.sh).
 "$root/tests/link-image.sh" > "$out/link-image.log" 2>&1; lrc=$?
@@ -6552,14 +7374,7 @@ fi # unwind
 if area visibility; then
 # --- Symbol visibility end to end (tests/visibility/run.sh, #245).
 "$root/tests/visibility/run.sh" > "$out/visibility.log" 2>&1; vrc=$?
-grep -E '^(PASS|FAIL) ' "$out/visibility.log"
-passes=$((passes + $(grep -c '^PASS ' "$out/visibility.log")))
-fails=$((fails + $(grep -c '^FAIL ' "$out/visibility.log")))
-if [ "$vrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/visibility.log"; then
-  fail "visibility tests exited $vrc: $(tail -3 "$out/visibility.log")"; fi
-# The area has no skip path: a run with no result is a failure (round 15).
-if ! grep -qE '^(PASS|FAIL) ' "$out/visibility.log"; then
-  fail "visibility tests reported no result: $(tail -3 "$out/visibility.log")"; fi
+sub_harness "visibility tests" visibility "$out/visibility.log" "$vrc"
 fi # visibility
 
 if area emit; then
@@ -6569,8 +7384,8 @@ if area emit; then
 #     without GNU as, objdump or gcc (PR 21's first review).
 if command -v as > /dev/null && as --version 2>/dev/null | has "GNU assembler" \
    && command -v objdump > /dev/null && command -v gcc > /dev/null; then
-  if "$root/tests/emit/smoke.sh" > "$out/emit-smoke.log" 2>&1; then pass "emit smoke: $(tail -1 "$out/emit-smoke.log")"
-  else fail "emit smoke (tests/emit/smoke.sh): $(tail -3 "$out/emit-smoke.log")"; fi
+  "$root/tests/emit/smoke.sh" > "$out/emit-smoke.log" 2>&1; erc=$?
+  sub_harness "emit smoke (tests/emit/smoke.sh)" "emit smoke" "$out/emit-smoke.log" "$erc"
 else echo "SKIP emit smoke: needs GNU as, objdump and gcc"; fi
 fi # emit
 
@@ -6600,9 +7415,8 @@ if area regalloc; then
 # --- The register allocator on the intake corpus as it is now, and a
 #     C program compiled with it, run (tests/regalloc-corpus.sh).
 if command -v as > /dev/null && command -v gcc > /dev/null; then
-  if "$root/tests/regalloc-corpus.sh" > "$out/regalloc-corpus.log" 2>&1; then
-    pass "$(tail -2 "$out/regalloc-corpus.log" | paste -sd ';' -)"
-  else fail "regalloc corpus (tests/regalloc-corpus.sh): $(tail -3 "$out/regalloc-corpus.log")"; fi
+  "$root/tests/regalloc-corpus.sh" > "$out/regalloc-corpus.log" 2>&1; rrc=$?
+  sub_harness "regalloc corpus (tests/regalloc-corpus.sh)" "regalloc corpus" "$out/regalloc-corpus.log" "$rrc" "" notes
 else echo "SKIP regalloc corpus: needs GNU as and gcc"; fi
 fi # regalloc
 

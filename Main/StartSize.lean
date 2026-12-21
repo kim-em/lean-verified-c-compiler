@@ -29,7 +29,7 @@ variable {prof : VerifiedCC.Target.Link.Profile}
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.Lower (lower_ok unit_funcs unit_decls func_name srcL Profiles)
 open VerifiedCC.Proof.Iface (lower_get_left kept mem_of_global global_ok funcsOf_mem_left cfg_symOfRef_refOf
-  mem_objDecls objDecls_inv mem_funDecls funDecls_inv funDefs_inv objDefs_iff kept_of_def)
+  mem_objDecls objDecls_inv mem_funDecls funDecls_inv funDefs_inv objDefs_mem kept_of_def)
 
 section
 variable {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit} {os : List Opts}
@@ -175,7 +175,7 @@ theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
         exact decl_symsOf hl hP hf hb hk
   | objUnit hd hsz _ hsize =>
     rw [hsize]
-    obtain ⟨hdecl, hst⟩ := objDefs_iff.1 (hd ▸ List.mem_singleton_self _)
+    obtain ⟨hdecl, hst⟩ := objDefs_mem (hd ▸ List.mem_singleton_self _)
     obtain ⟨P, hP, hg, rfl⟩ := objDecls_inv hdecl
     rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP] at hsz
     exact global_symsOf hl hP hg (kept_of_def hst) hsz

@@ -178,14 +178,15 @@ example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} (F
 /-! ### A ready call at `true` -/
 
 /-- **A ready call at `true` relates its arguments at `true` and takes its
-signature from `sigOf?` at `true`.** -/
+signature from `sigOf?` at `true`** (its trailing arguments' C types
+aside, `Sig.vaTys`). -/
 example {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log dst f sig args K a' m'
       e c k a stk m}
     (h : CallReadyAt true EM ps us E log dst f sig args K a' m' e c k a stk m)
     (hb : ¬ SilentBad (C.openLTS (srcL ps) E) (.expr e c k a stk m, log)) :
     ∃ (tys : List CType) (fty : FunType) (cargs : Array Ast.Expr),
       Pw (AbiTyRAt true Target.x86_64_linux) tys (args.map (·.1)) ∧
-      sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) true = some sig := by
+      sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) true = some { sig with vaTys := [] } := by
   rcases h with h | ⟨-, -, -, cargs, fty, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpw, -, hsig, -⟩
   · exact absurd h hb
   · exact ⟨_, fty, cargs, hpw, hsig⟩
@@ -253,6 +254,26 @@ example {tb : Array Composite} {te : Array EnumInfo} {m m' : C.Mem} {v : C.Val} 
 example : Typed.funTypeOk dblFn true = true ∧ Typed.funTypeOk dblFn false = false ∧
     sigOf? Target.x86_64_linux dblFn true = some { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] } ∧
     sigOf? Target.x86_64_linux dblFn false = none := by decide
+
+/-- `const double (const float)`: a prototype whose AST keeps the
+qualifiers of its result and parameter. The pinned frontend strips a
+top-level result qualifier (C17 6.7.6.3p15 compares the unqualified
+types), so no C source reaches this case; the lowering takes it as
+written. -/
+def cdFn : FunType := .mk (.mk (.float .double) { const := true } none) [.mk (.float .float) { const := true } none] false true
+
+/-- **A qualified floating result and parameter are admitted and lowered
+as the unqualified ones** (#870; Codex #1016 round 5): `Typed.funTypeOk`
+at `true` only, the call's unqualified `double` result matches
+(`retMatches`), and `sigOf?` gives the SSE signature of `double (float)`,
+whose result is related at `true` (`retTyR_of_sig`). -/
+example : Typed.funTypeOk cdFn true = true ∧ Typed.funTypeOk cdFn false = false ∧
+    Typed.retMatches cdFn dblQ true = true ∧
+    sigOf? Target.x86_64_linux cdFn true = some { params := [.flt .f32], ret := some (.flt .f64), fnParams := [false] } ∧
+    sigOf? Target.x86_64_linux cdFn false = none := by decide
+
+example : RetTyRAt true Target.x86_64_linux cdFn.ret (some (.flt .f64)) :=
+  retTyR_of_sig (sig := { params := [.flt .f32], ret := some (.flt .f64), fnParams := [false] }) (by decide) (by decide)
 
 /-- **Its result is related at `true`** (`retTyR_of_sig`): a call's
 `double` result to the signature's binary64. -/
@@ -366,7 +387,7 @@ example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {f : String} {a
     {x : ATemp} {k : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {m m₁ : C.Mem} {ops} (b : BitVec 32)
     (hops : m.EnvOps (E.area log) ops m₁) (hbr : ¬ C.RetBreach log m₁) :
     Lc.Step us E log (.wait (.pending f args [ev] (some ⟨.flt .f32, false⟩) (some x) k a :: stk) m)
-        (some (.extRet (some (.sse 32 b)) ops)) (.stmt .skip k { a with temps := a.temps.set x (.f32 b) } stk m₁) ∧
+        (some (.extRet (some (.sse 32 b)) ops)) (.stmt .skip k { a with temps := a.temps.set x (.f32 b) } stk m₁.popView) ∧
       Lc.RetShape (.pending f args [ev] (some ⟨.flt .f32, false⟩) (some x) k a :: stk) (some (.sse 32 b)) :=
   ⟨.extRet hops (.val .f32) hbr, by simp [Lc.RetShape, Cfg.RetFits, Cfg.shapeOf, C.AbiVal.shape]⟩
 
@@ -466,6 +487,6 @@ example {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {argTys : List CTyp
       ∃ x ∈ L.funDecls ⟨none, "h"⟩, x.2.type.prototyped = true ∧ sigOf? Target.x86_64_linux x.2.type true = some d.sig ∧
         d.variadic = x.2.type.variadic) :
     Lc.ExtSigOK decls "h" { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } :=
-  Proof.Common.extSigOK_of_extCallOK (fl := true) Target.x86_64_linux h rfl (args := #[]) (by decide) decls hd
+  Proof.Common.extSigOK_of_extCallOK (fl := true) Target.x86_64_linux h rfl (args := #[]) (by decide) (fun _ => rfl) decls hd
 
 end VerifiedCC.Proof.Lower.StmtAtTests

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The freshness of tests/lean/FrozenKernelTests.lean's include_c fixture
-# (tests/lean/frozen-kernel/, issue #731). Lake does not trace the fixture's
-# files, so a changed file could leave the module's build reused and its
-# kernel checks run on the old literal. The module lists each file's
+# (tests/lean/frozen-kernel/, issue #731). Lake traces the fixture's bytes
+# (lakefile.toml, FrozenKernelFixtureTests; issue #1109); this test checks
+# the fixture independently of Lake. The module lists each file's
 # SHA-256 (`fixtureDigests`). This test checks that list against the
 # files: exactly the files listed, with those digests. It also checks the
 # expected record against a new elaboration (vcc-frozen-fixture, which
@@ -17,8 +17,11 @@ case $fx in */*) ;; *) fx=$(command -v "$fx") || { echo "frozen-kernel.sh: no co
 case $fx in /*) ;; *) fx=$(cd "$(dirname "$fx")" && pwd)/$(basename "$fx") ;; esac
 rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0
-pass() { passes=$((passes+1)); echo "PASS $1"; }
-fail() { fails=$((fails+1)); echo "FAIL $1"; }
+# The completion trailer tests/run.sh checks (#773): the last line printed
+# is "frozen-kernel: N results", N the number of result lines (none comes
+# from a subshell).
+pass() { passes=$((passes+1)); printf 'PASS %s\n' "$1"; }
+fail() { fails=$((fails+1)); printf 'FAIL %s\n' "$1"; }
 dir=$root/tests/lean/frozen-kernel
 mod=$root/tests/lean/FrozenKernelTests.lean
 # The fixture's root must be the directory itself: through a symbolic link,
@@ -112,6 +115,72 @@ if "$fx" "$dir/m.json" k.c "$out/k" > "$out/fixture.log" 2>&1 && cmp -s "$out/k.
 else
   fail "frozen-kernel: the expected record is not a new elaboration's ($(tail -2 "$out/fixture.log" | tr '\n' ' '))"
 fi
+# The second unit's (#1112): the frontend's own <math.h>, whose
+# #include_next finds the stub sys/math.h.
+# A failed setup (the log cannot be created), a failure of the tool, a
+# difference and a failed comparison each have their own message.
+if ! : > "$out/fixture-fm.log"; then
+  fail "frozen-kernel: setup: cannot create $out/fixture-fm.log, so fm.c's record is not checked"
+else
+  frc=0; "$fx" "$dir/m.json" fm.c "$out/fm" >> "$out/fixture-fm.log" 2>&1 || frc=$?
+  if [ "$frc" != 0 ]; then
+    fail "frozen-kernel: vcc-frozen-fixture failed on fm.c (exit $frc): $(tail -2 "$out/fixture-fm.log" | tr '\n' ' ')"
+  else
+    crc=0; cmp -s "$out/fm.record.json" "$dir/m.records/fm.c.json" || crc=$?
+    case $crc in
+      0) pass "frozen-kernel: the expected record of fm.c is a new elaboration's" ;;
+      1) fail "frozen-kernel: the expected record of fm.c differs from a new elaboration's ($(cmp "$dir/m.records/fm.c.json" "$out/fm.record.json" 2>&1 | head -1))" ;;
+      *) fail "frozen-kernel: the expected record of fm.c cannot be compared with a new elaboration's (cmp exit $crc)" ;;
+    esac
+  fi
+fi
+
+# vcc-frozen-fixture --system-files (scripts/intake-lean-h.py's): the
+# system files of the record under its manifest, one per line, and a
+# refusal, printing nothing, under another manifest (here with another
+# dialect).
+if "$fx" --system-files "$dir/m.json" "$dir/m.records/k.c.json" > "$out/sysfiles.txt" 2> "$out/sysfiles.err" \
+   && printf 'sys/inner.h\nsys/sh.h\n' | cmp -s - "$out/sysfiles.txt"; then
+  pass "frozen-kernel: --system-files prints the record's system files"
+else
+  fail "frozen-kernel: --system-files does not print sys/inner.h and sys/sh.h: $(head -3 "$out/sysfiles.txt" "$out/sysfiles.err" | tr '\n' ' ')"
+fi
+# The frontend's header by its presumed name (#1111), not its lookup path:
+# exactly the two lines, in order. The expected file, written first, must
+# hold them (so that two empty files cannot match), and both capture
+# files must be created before the tool runs. A mismatch shows both sides
+# as Python byte-string literals (`repr` of the bytes), so a missing or
+# extra newline, or any other byte, shows; `fail` prints its message
+# literally (`printf`, not `echo`), so the FAIL line stays one line.
+expect_fm='<cfrontend-include>/math.h
+sys/math.h'
+if ! printf '%s\n' "$expect_fm" > "$out/sysfiles-fm.expected" \
+   || ! printf '%s\n' "$expect_fm" | cmp -s - "$out/sysfiles-fm.expected"; then
+  fail "frozen-kernel: setup: cannot write $out/sysfiles-fm.expected, so fm.c's system files are not checked"
+elif ! : > "$out/sysfiles-fm.txt" || ! : > "$out/sysfiles-fm.err"; then
+  fail "frozen-kernel: setup: cannot create the capture files of --system-files on fm.c's record"
+else
+  src=0; "$fx" --system-files "$dir/m.json" "$dir/m.records/fm.c.json" >> "$out/sysfiles-fm.txt" 2>> "$out/sysfiles-fm.err" || src=$?
+  if [ "$src" != 0 ]; then
+    fail "frozen-kernel: --system-files failed on fm.c's record (exit $src): $(head -2 "$out/sysfiles-fm.err" | tr '\n' ' ')"
+  else
+    crc=0; cmp -s "$out/sysfiles-fm.expected" "$out/sysfiles-fm.txt" || crc=$?
+    case $crc in
+      0) pass "frozen-kernel: --system-files names the frontend's header of fm.c's record by its presumed name" ;;
+      1) fail "frozen-kernel: --system-files on fm.c's record prints $(python3 -I -c 'import sys; print(repr(open(sys.argv[1], "rb").read()))' "$out/sysfiles-fm.txt" 2>&1) instead of $(python3 -I -c 'import sys; print(repr(open(sys.argv[1], "rb").read()))' "$out/sysfiles-fm.expected" 2>&1)" ;;
+      *) fail "frozen-kernel: --system-files' output on fm.c's record cannot be compared (cmp exit $crc)" ;;
+    esac
+  fi
+fi
+sed 's/"dialect":"c17"/"dialect":"c99"/' "$dir/m.json" > "$out/other-m.json"
+# The refusal is exit 1 (not a crash or an abort after its message).
+src=0; "$fx" --system-files "$out/other-m.json" "$dir/m.records/k.c.json" > "$out/sysfiles2.txt" 2> "$out/sysfiles2.err" || src=$?
+if ! cmp -s "$dir/m.json" "$out/other-m.json" && [ "$src" = 1 ] \
+   && [ ! -s "$out/sysfiles2.txt" ] && grep -q ': the pinned record names the manifest ' "$out/sysfiles2.err"; then
+  pass "frozen-kernel: --system-files refuses a record under another manifest (exit 1)"
+else
+  fail "frozen-kernel: --system-files does not refuse a record under another manifest with exit 1 (exit $src): $(head -2 "$out/sysfiles2.err" | tr '\n' ' ')"
+fi
 
 control=no
 if cp -R "$dir" "$out/changed" && inventory "$out/changed" "$out/changed0.txt" 2>> "$out/inventory.err" \
@@ -141,4 +210,5 @@ fi
   || fail "frozen-kernel: control: an added regular file still matches the list, or the copy failed"
 
 echo "frozen-kernel: $passes passed, $fails failed"
+echo "frozen-kernel: $((passes + fails)) results"
 [ "$fails" -eq 0 ]

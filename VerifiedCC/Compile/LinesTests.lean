@@ -129,9 +129,10 @@ pass report), with line rows (`Compile.Opts.debugLines`). -/
 def compileLines (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj := do
   let lc ← lower p
   checkLowered p lc
-  let r := Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))
-  checkLinearised x64 r.1
-  X64.emit { o with debugLines := true } (X64.prepare (X64.selectFor o r.1)) X64.place
+  let r := Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (IR.Cfg.prune (linearise lc)))
+  let g := IR.Cfg.prune r.1
+  checkLinearised x64 g
+  X64.emit { o with debugLines := true } (X64.prepare (X64.selectFor o g)) X64.place
 
 def getObj (what : String) : Except CompileError X64.Obj → IO X64.Obj
   | .ok o => pure o

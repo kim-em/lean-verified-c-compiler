@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.CStep.EvalOrder
+import VerifiedCC.Frontend.MemberReprFacts
 
 /-!
 # A load's placement, fixed in advance
@@ -53,7 +54,8 @@ theorem fillAddr_blocks (m m' : Mem) (b : BlockId) :
 theorem mem_ext {m n : Mem} (h₁ : m.blocks = n.blocks) (h₂ : m.next = n.next) (h₃ : m.clock = n.clock)
     (h₄ : m.ambChoice = n.ambChoice) (h₅ : m.ambNext = n.ambNext) (h₆ : m.constraints = n.constraints)
     (h₇ : m.extDefs = n.extDefs) (h₈ : m.vaSlots = n.vaSlots) (h₉ : m.vaLive = n.vaLive)
-    (h₁₀ : m.ambRep = n.ambRep) (h₁₁ : m.retMasks = n.retMasks) : m = n := by
+    (h₁₀ : m.ambRep = n.ambRep) (h₁₁ : m.retMasks = n.retMasks)
+    (h₁₂ : m.handoffViews = n.handoffViews) : m = n := by
   cases m; cases n; simp_all
 
 
@@ -154,12 +156,12 @@ theorem fillAddr_commit (m X : Mem) (p : Ptr) (s : Bool) : (fillAddr m X).commit
 theorem fillAddr_bumpAmb (m X : Mem) : fillAddr m X.bumpAmb = fillAddr m X := rfl
 
 theorem fillAddr_self (m : Mem) : fillAddr m m = m := by
-  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, addrAt]
   cases m.blocks b <;> rfl
 
 theorem PlaceEq.fillAddr_self {m n : Mem} (h : PlaceEq m n) : fillAddr n m = n := by
-  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, addrAt]
   cases hn : n.blocks b with
   | none => rfl
@@ -171,7 +173,7 @@ theorem PlaceEq.fillAddr_self {m n : Mem} (h : PlaceEq m n) : fillAddr n m = n :
 /-- Changing one block's address does not change `fillAddr`. -/
 theorem fillAddr_update_addr (m X : Mem) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (a : Option Nat) :
     fillAddr (m.update b { blk with addr := a }) X = fillAddr m X := by
-  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, update_blocks]
   split
   · subst b'; rw [hb]; rfl
@@ -224,18 +226,29 @@ theorem revealPtr_addrKeep {m m' : Mem} {p : Ptr} (h : RevealPtr m p m') : AddrK
   | addr => exact AddrKeep.refl m
   | amb hr => exact (reveal_addrKeep hr).1
 
+theorem revealDead_addrKeep {m m' : Mem} {p : Ptr} (h : RevealDead m p m') : AddrKeep m m' := by
+  cases h with
+  | known => exact AddrKeep.refl m
+  | none => exact AddrKeep.refl m
+  | other => exact AddrKeep.refl m
+  | fresh hb _ hna _ =>
+    intro b' a' h
+    rw [addrAt_update]; split
+    · subst b'; simp [addrAt, hb, hna] at h
+    · exact h
+
 theorem exposeFrags_addrKeep {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m') : AddrKeep m m' := by
   induction h with
   | nil => exact AddrKeep.refl _
   | fragLive _ hp _ ih => exact (ptrToInt_addrKeep hp).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih => exact (revealDead_addrKeep hd).trans ih
   | other _ _ ih => exact ih
 
 theorem revealFrags_addrKeep {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') : AddrKeep m m' := by
   induction h with
   | nil => exact AddrKeep.refl _
   | fragLive _ hp _ ih => exact (revealPtr_addrKeep hp).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih => exact (revealDead_addrKeep hd).trans ih
   | other _ _ ih => exact ih
 
 /-! ### Fixing the addresses in advance -/
@@ -244,6 +257,7 @@ theorem revealMore_trans {m₁ m₂ m₃ : Mem} (h₁ : RevealMore m₁ m₂) (h
   induction h₁ with
   | refl => exact h₂
   | step hr _ ih => exact .step hr (ih h₂)
+  | dead hr _ ih => exact .dead hr (ih h₂)
 
 theorem PlaceEq.fwd {m n : Mem} (h : PlaceEq m n) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) :
     ∃ blk', n.blocks b = some blk' ∧ blkPlace blk = blkPlace blk' := by
@@ -303,6 +317,30 @@ theorem revealPtr_more {M M' N : Mem} {q : Ptr} (h : RevealPtr M q M') (hp : Pla
   | addr => exact ⟨N, .refl, hp, fun _ => rfl⟩
   | amb hr => obtain ⟨N', hr', hp', hf⟩ := reveal_more hr hp; exact ⟨N', .step hr' .refl, hp', hf⟩
 
+theorem PlaceEq.deadAddr {m n : Mem} (h : PlaceEq m n) {b : BlockId} {blk blk' : Block} {a : Nat}
+    (hp : (blkPlace blk) = (blkPlace blk')) (hv : DeadAddr m b blk a) : DeadAddr n b blk' a := by
+  obtain ⟨h1, h2, h3, pl, hc, hpl⟩ := hv
+  obtain ⟨e1, e2, -, -, -, -⟩ := place_eq hp
+  exact ⟨e2 ▸ h1, h2, e1 ▸ h3, pl, h.placement hc, hpl⟩
+
+theorem revealDead_more {M M' N : Mem} {q : Ptr} (h : RevealDead M q M') (hp : PlaceEq M N) :
+    ∃ N', RevealDead N q N' ∧ PlaceEq M' N' ∧ ∀ X, fillAddr N' X = fillAddr N X := by
+  cases h with
+  | known hb hal ha =>
+    obtain ⟨blk', hb', hq⟩ := hp.fwd hb
+    obtain ⟨-, -, e3, e4, -, -⟩ := place_eq hq
+    exact ⟨N, .known hb' (e3 ▸ hal) (e4 ▸ ha), hp, fun _ => rfl⟩
+  | @fresh b _ blk _ hb hal hna hv =>
+    obtain ⟨blk', hb', hq⟩ := hp.fwd hb
+    obtain ⟨-, -, e3, e4, -, -⟩ := place_eq hq
+    exact ⟨_, .fresh hb' (e3 ▸ hal) (e4 ▸ hna) (hp.deadAddr hq hv), hp.update b (blkPlace_addr hq _),
+      fun X => fillAddr_update_addr N X hb' _⟩
+  | @none b _ hb =>
+    have e := hp.blocks b
+    rw [hb] at e
+    exact ⟨N, .none (by cases h' : N.blocks b <;> simp_all), hp, fun _ => rfl⟩
+  | other hne => exact ⟨N, .other hne, hp, fun _ => rfl⟩
+
 theorem exposeFrags_more {M M₁ : Mem} {bs : List AByte} (h : ExposeFrags M bs M₁) :
     ∀ N, PlaceEq M N → RevealMore N (fillAddr N M₁) := by
   induction h with
@@ -311,7 +349,10 @@ theorem exposeFrags_more {M M₁ : Mem} {bs : List AByte} (h : ExposeFrags M bs 
     intro N hp
     obtain ⟨N', hr, hp', hf⟩ := ptrToInt_more hq hp
     exact revealMore_trans hr (hf _ ▸ ih N' hp')
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih =>
+    intro N hp
+    obtain ⟨N', hr, hp', hf⟩ := revealDead_more hd hp
+    exact .dead hr (hf _ ▸ ih N' hp')
   | other _ _ ih => exact ih
 
 theorem revealFrags_more {M M₁ : Mem} {bs : List AByte} (h : RevealFrags M bs M₁) :
@@ -322,7 +363,10 @@ theorem revealFrags_more {M M₁ : Mem} {bs : List AByte} (h : RevealFrags M bs 
     intro N hp
     obtain ⟨N', hr, hp', hf⟩ := revealPtr_more hq hp
     exact revealMore_trans hr (hf _ ▸ ih N' hp')
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih =>
+    intro N hp
+    obtain ⟨N', hr, hp', hf⟩ := revealDead_more hd hp
+    exact .dead hr (hf _ ▸ ih N' hp')
   | other _ _ ih => exact ih
 
 theorem decode_more {M M₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : Decode M c bs M₁ v) :
@@ -344,7 +388,7 @@ theorem decode_more {M M₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : 
 
 theorem fillAddr_update (M X : Mem) (b : BlockId) (B : Block) :
     fillAddr (M.update b B) X = (fillAddr M X).update b { B with addr := addrAt X b } := by
-  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, update_blocks]
   split
   · subst b'; rfl
@@ -415,6 +459,41 @@ theorem revealPtr_fill {M M' M₁ : Mem} {q : Ptr} (h : RevealPtr M q M') (hk : 
     obtain ⟨hf, -, hdet⟩ := reveal_fill hr hk
     cases h' with | amb hr' => rw [hf]; exact (hdet _ _ hr').1
 
+theorem revealDead_fill {M M' M₁ : Mem} {q : Ptr} (h : RevealDead M q M') (hk : AddrKeep M' M₁) :
+    fillAddr M' M₁ = fillAddr M M₁ ∧ ∀ N', RevealDead (fillAddr M M₁) q N' → N' = fillAddr M M₁ := by
+  cases h with
+  | @known b _ blk a hb hal ha =>
+    have ha₁ : addrAt M₁ b = some a := hk _ _ (by simp [addrAt, hb, ha])
+    refine ⟨rfl, fun N' h' => ?_⟩
+    have hF := fillAddr_some (X := M₁) hb
+    cases h' with
+    | known => rfl
+    | fresh hb' _ hna => rw [hF] at hb'; cases hb'; rw [ha₁] at hna; cases hna
+    | none hb' => rw [hF] at hb'
+    | other => rfl
+  | @fresh b _ blk a hb hal hna hv =>
+    have ha₁ : addrAt M₁ b = some a := hk _ _ (by rw [addrAt_update]; simp)
+    refine ⟨fillAddr_update_addr M M₁ hb _, fun N' h' => ?_⟩
+    have hF := fillAddr_some (X := M₁) hb
+    cases h' with
+    | known => rfl
+    | fresh hb' _ hna' => rw [hF] at hb'; cases hb'; rw [ha₁] at hna'; cases hna'
+    | none hb' => rw [hF] at hb'
+    | other => rfl
+  | @none b _ hb =>
+    refine ⟨rfl, fun N' h' => ?_⟩
+    have hF : (fillAddr M M₁).blocks b = none := by rw [fillAddr_blocks, hb]; rfl
+    cases h' with
+    | known hb' => simp [hF] at hb'
+    | fresh hb' => simp [hF] at hb'
+    | none => rfl
+    | other => rfl
+  | other hne =>
+    refine ⟨rfl, fun N' h' => ?_⟩
+    cases h' with
+    | other => rfl
+    | _ => exact absurd rfl (hne _ _)
+
 theorem exposeFrags_fill {M M₁ : Mem} {bs : List AByte} (h : ExposeFrags M bs M₁) :
     ∀ N₁, ExposeFrags (fillAddr M M₁) bs N₁ → N₁ = M₁ := by
   induction h with
@@ -428,11 +507,15 @@ theorem exposeFrags_fill {M M₁ : Mem} {bs : List AByte} (h : ExposeFrags M bs 
       exact ih _ hrest'
     | fragDead hl' => rw [fillAddr_norm, fillAddr_livePtr] at hl'; exact absurd hl hl'
     | other hne => exact absurd rfl (hne _ _)
-  | fragDead hl _ ih =>
+  | fragDead hl hd hrest ih =>
     intro N₁ h'
     cases h' with
     | fragLive hl' => rw [fillAddr_norm, fillAddr_livePtr] at hl'; exact absurd hl' hl
-    | fragDead _ hrest' => exact ih _ hrest'
+    | fragDead _ hd' hrest' =>
+      rw [fillAddr_norm] at hd'
+      obtain ⟨hf, hdet⟩ := revealDead_fill hd (by first | exact exposeFrags_addrKeep hrest | exact revealFrags_addrKeep hrest)
+      rw [hdet _ hd', ← hf] at hrest'
+      exact ih _ hrest'
     | other hne => exact absurd rfl (hne _ _)
   | other hne _ ih =>
     intro N₁ h'
@@ -454,11 +537,15 @@ theorem revealFrags_fill {M M₁ : Mem} {bs : List AByte} (h : RevealFrags M bs 
       exact ih _ hrest'
     | fragDead hl' => rw [fillAddr_norm, fillAddr_livePtr] at hl'; exact absurd hl hl'
     | other hne => exact absurd rfl (hne _ _)
-  | fragDead hl _ ih =>
+  | fragDead hl hd hrest ih =>
     intro N₁ h'
     cases h' with
     | fragLive hl' => rw [fillAddr_norm, fillAddr_livePtr] at hl'; exact absurd hl' hl
-    | fragDead _ hrest' => exact ih _ hrest'
+    | fragDead _ hd' hrest' =>
+      rw [fillAddr_norm] at hd'
+      obtain ⟨hf, hdet⟩ := revealDead_fill hd (by first | exact exposeFrags_addrKeep hrest | exact revealFrags_addrKeep hrest)
+      rw [hdet _ hd', ← hf] at hrest'
+      exact ih _ hrest'
     | other hne => exact absurd rfl (hne _ _)
   | other hne _ ih =>
     intro N₁ h'
@@ -560,11 +647,23 @@ theorem objPos_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') (hp : Obj
   | addr => exact hp
   | amb hr => exact objPos_reveal hr hp
 
+theorem objPos_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | known => exact hp
+  | none => exact hp
+  | other => exact hp
+  | @fresh b _ blk _ hb =>
+    intro b' blk' hb' hal hob
+    rw [update_blocks] at hb'
+    split at hb'
+    · subst b'; cases hb'; exact hp _ blk hb hal hob
+    · exact hp _ _ hb' hal hob
+
 theorem objPos_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') (hp : ObjPos m) : ObjPos m' := by
   induction h with
   | nil => exact hp
   | fragLive _ hq _ ih => exact ih (objPos_revealPtr hq hp)
-  | fragDead _ _ ih => exact ih hp
+  | fragDead _ hd _ ih => exact ih (objPos_revealDead hd hp)
   | other _ _ ih => exact ih hp
 
 theorem decode_fill {M M₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} (hw : MInv M) (hpos : ObjPos M)
@@ -808,6 +907,15 @@ theorem loadV_placed {m m₁ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockI
       | amb hb' ha => rw [hb] at hb'; cases hb'; exact ha
     exact ⟨_, .inr ⟨s, y, rfl, hres, .mk hb hal hr hu⟩, loadV_picked hl hb hu⟩
 
+/-- The memory a load is fixed in keeps every block's declared type and size, so
+the representation flag of the access (`MemberRepr`). -/
+theorem fixed_ty {m m₂ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat}
+    (hfix : RevealMore m m₂ ∨ ∃ s y, c = .int 1 s ∧ m.Resolve (m.norm p) 1 al b off ∧ PickAt m b off y m₂)
+    (b' : BlockId) : (m.blocks b').map Frontend.MemberReprFacts.tyz = (m₂.blocks b').map Frontend.MemberReprFacts.tyz := by
+  rcases hfix with hmore | ⟨_, _, _, _, hpick⟩
+  · exact Frontend.MemberReprFacts.revealMore_ty hmore b'
+  · exact Frontend.MemberReprFacts.pickAt_ty hpick b'
+
 /-- `RedUB.placed` or `RedUB.picked`, from a choice `loadV_placed` fixed
 for the redex's own read. -/
 theorem fixed_redUB {X : Ctx} {r : RExpr} {m m₂ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat}
@@ -840,6 +948,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
       | compound _ hacc' _ hl' hc₁ ha hi hc₂ hs hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _)] at hwc
         exact ht ⟨_, _, _, _, _, _, _, _, hc₁, ha, hi, hc₂, hs, hwc⟩
       | fcompound _ _ _ _ _ hf => cases k <;> simp [arithIntOf, arithFltOf] at hk hf
   ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ x} hw hpos hv hacc hnc hl ht := by
@@ -855,6 +964,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
       | ptrCompound _ hacc' _ hl' ha hs hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (Frontend.MemberReprFacts.revealMore_ty hmore _)] at hwc
         exact ht ⟨_, _, _, rfl, ha, hs, hwc⟩
   incDec {pre inc l k ct fe ty p fp m c al b off m₁ x} hw hpos hv hacc hk hkl hkc hl ht := by
     obtain ⟨_, hfix, hdet⟩ := loadV_placed hw hpos hl
@@ -868,6 +978,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
       | incDec _ hacc' hl₁ hc₁ ha hl' hi hs hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _)] at hwc
         exact ht ⟨_, _, _, _, _, _, _, hl₁, hc₁, ha, rfl, hi, hs, hwc⟩
       | fincDec _ _ hf => cases k <;> simp [arithIntOf, arithFltOf] at hk hf
   ptrIncDec {pre inc l sz ty p fp m al b off m₁ x} hw hpos hv hacc hl ht := by
@@ -882,6 +993,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
       | ptrIncDec _ hacc' hl' ha hs hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (Frontend.MemberReprFacts.revealMore_ty hmore _)] at hwc
         exact ht ⟨_, _, _, rfl, ha, hs, hwc⟩
   fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} hw hpos hv hacc hs hnc hl ht := by
     obtain ⟨_, hfix, hdet⟩ := loadV_placed hw hpos hl
@@ -899,6 +1011,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
       | fcompound _ hacc' hnc' hl' hc₁ hk' hfa hc₂ hst hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (fixed_ty hfix _)] at hwc
         exact ht ⟨_, _, _, _, _, _, _, hc₁, hk', hfa, hc₂, hst, hwc⟩
   fincDec {pre inc l k ct fe ty p fp m c al b off m₁ x} hw hpos hv hacc hs hl ht := by
     obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
@@ -915,6 +1028,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
       | fincDec _ hacc' hk' hl' hfa hst hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (Frontend.MemberReprFacts.revealMore_ty hmore _)] at hwc
         exact ht ⟨_, _, _, hk', hfa, hst, hwc⟩
 
 end VerifiedCC.Proof.CStep

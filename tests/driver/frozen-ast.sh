@@ -19,8 +19,22 @@ case $cc in /*) ;; *) cc=$(cd "$(dirname "$cc")" && pwd)/$(basename "$cc") ;; es
 case $fx in /*) ;; *) fx=$(cd "$(dirname "$fx")" && pwd)/$(basename "$fx") ;; esac
 rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0
-pass() { passes=$((passes+1)); echo "PASS $1"; }
-fail() { fails=$((fails+1)); echo "FAIL $1"; }
+# The completion trailer tests/run.sh checks (#773): each result line adds
+# a byte to this file (from a subshell too), and the last line printed is
+# "frozen-ast: N results", N the number of result lines (each one line: a
+# message's newlines become spaces).
+# Absolute (the harness may cd), and resolved before the counter is opened
+# (an unresolved OUTDIR is the failure, not a counter at /.results.count).
+# A newline in it is refused (command substitution would drop a trailing one).
+case $out in *$'\n'*) echo "FAIL refusing an output directory with a newline"; exit 2 ;; esac
+rdir=$(CDPATH= cd -- "$out" && pwd) && [ -d "$rdir" ] || { echo "FAIL cannot create or resolve the output directory $out"; exit 2; }
+results="$rdir/.results.count"; : > "$results" || { echo "FAIL cannot create $results"; exit 2; }
+# tally: one byte for a result; a counter that cannot be written is a
+# failure, reported (the trailer then disagrees with the result lines).
+tally() { printf . >> "$results" || { fails=$((fails+1)); echo "FAIL the result counter $results cannot be written"; }; }
+pass() { tally; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
+fail() { tally; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
+skip() { tally; printf 'SKIP %s\n' "${1//$'\n'/ }"; }
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 py() { python3 -I -X utf8 -c "$@"; }
 cd "$out" || exit 2
@@ -402,6 +416,28 @@ done
   -o r3.o -fvcc-ast-record=r3.o.vcc.json -fPIE > r3.log 2>&1 && fail "refuse: another manifest accepted" \
   || { has "names the manifest" < r3.log && [ ! -e r3.o ] && pass "refuse: a manifest other than the record's" \
        || fail "refuse: manifest: $(tail -1 r3.log)"; }
+# A document that does not declare the pinned encoder's capabilities (one
+# from an earlier frontend) is refused: the record would claim them.
+python3 -I -c 'import json, sys
+d = json.load(open(sys.argv[1])); d.pop("capabilities", None); json.dump(d, open(sys.argv[2], "w"))' fa.ast.json nocap.ast.json
+"$cc" --compile-frozen --ast=nocap.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o rc.o -fvcc-ast-record=rc.o.vcc.json -fPIE > rc.log 2>&1 && fail "refuse: a document without the capabilities accepted" \
+  || { has "does not declare the capabilities" < rc.log && [ ! -e rc.o ] && [ ! -e rc.o.vcc.json ] \
+       && pass "refuse: a document without the pinned encoder's capabilities, nothing written" \
+       || fail "refuse: capabilities: $(tail -1 rc.log)"; }
+# Each capability is required, not just one: a document keeping only the
+# other is refused, naming the missing one.
+for keep in sizeof-erased-vm used-externals; do
+  case $keep in sizeof-erased-vm) miss=used-externals ;; *) miss=sizeof-erased-vm ;; esac
+  python3 -I -c 'import json, sys
+d = json.load(open(sys.argv[1])); assert sys.argv[3] in d["capabilities"], d.get("capabilities")
+d["capabilities"] = [sys.argv[3]]; json.dump(d, open(sys.argv[2], "w"))' fa.ast.json "one-$keep.ast.json" "$keep"
+  rm -f rk.o rk.o.vcc.json
+  "$cc" --compile-frozen --ast="one-$keep.ast.json" --pinned-record=fa.record.json --manifest=a/m.json --package=pkg     -o rk.o -fvcc-ast-record=rk.o.vcc.json -fPIE > rk.log 2>&1 && fail "refuse: a document with only $keep accepted"     || { has -F -- "does not declare the capabilities [$miss] of" < rk.log \
+         && [ ! -e rk.o ] && [ ! -e rk.o.vcc.json ] \
+         && pass "refuse: a document with only $keep, naming $miss, nothing written" \
+         || fail "refuse: only $keep: $(tail -1 rk.log)"; }
+done
 # No output overwrites an input, or the other output through a hard link.
 cp fa.ast.json in.ast.json
 "$cc" --compile-frozen --ast=in.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
@@ -491,7 +527,7 @@ mkdir -p fk-gccmark; printf '%s\n' '#!/bin/sh' 'touch gcc-ran' 'exit 1' > fk-gcc
 ln -sfn lp.o lp.o; mkdir -p noacc; rm -f lp.rec gcc-ran
 # (The EACCES case only where the mode bits hold: a runner that bypasses
 # them, CAP_DAC_OVERRIDE, can search the directory anyway.)
-chmod 000 noacc; if [ -e noacc/. ]; then nacc=; echo "SKIP refuse: noacc: this runner can search a mode-000 directory"; else nacc=noacc/x.o; fi; chmod 755 noacc
+chmod 000 noacc; if [ -e noacc/. ]; then nacc=; skip "refuse: noacc: this runner can search a mode-000 directory"; else nacc=noacc/x.o; fi; chmod 755 noacc
 for o in lp.o $nacc; do
   [ "$o" = noacc/x.o ] && chmod 000 noacc
   PATH="$PWD/fk-gccmark:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
@@ -548,7 +584,7 @@ if timeout 10 unshare -Urpf true 2>/dev/null; then
   [ "$ns" -ne 0 ] && has "names one of the inputs" < r11.log && cmp -s ns.o fa.ast.json \
     && pass "refuse: the unlinked descriptor input, in a PID namespace whose /proc is another's" \
     || fail "refuse: unlinked descriptor input in a PID namespace: $(tail -1 r11.log)"
-else echo "SKIP refuse: no unprivileged PID namespace (unshare -Urpf)"; fi
+else skip "refuse: no unprivileged PID namespace (unshare -Urpf)"; fi
 # A streamed input (a pipe) aliases no output: a rebuild over existing
 # outputs (another valid pair, of PIE level 0) from a piped AST replaces
 # both, and the result replays.
@@ -633,7 +669,7 @@ if timeout 20 unshare -Urm sh -c 'mount -t tmpfs none /proc && test ! -e /proc/s
     && fail "refuse: a compile without procfs accepted" \
     || { has "/proc/self/exe is not available" < rq.log && [ ! -e np.o ] && [ ! -e np.rec ] && pass "refuse: without procfs, before anything is written" \
          || fail "refuse: no procfs: $(tail -1 rq.log)"; }
-else echo "SKIP refuse: no mount namespace with /proc masked (unshare -Urm)"; fi
+else skip "refuse: no mount namespace with /proc masked (unshare -Urm)"; fi
 # A record destination that is not a record is refused before the object
 # is written: a seeded object is left as it was.
 cp s0.o dp.o; echo 'not a record' > dp.rec
@@ -781,11 +817,12 @@ r["ast"]["document"]=d; r["ast"]["sha256"]=hashlib.sha256(d.encode()).hexdigest(
        && has "the record's AST: the frontend's checker rejects the program" < t1c.log && ! has "after pruning" < t1c.log \
        && pass "check: a pre-intake AST the checker rejects (a system helper the pruning removes, defined twice) is refused before the pruning" \
        || fail "check: pre-pruning checker: $(tail -1 t1c.log)"; }
-# The checker runs on the replayed intake after the pruning: the record of
-# a unit with `_Bool b = 1;` (and a system `static int hidden;`, pruned),
-# its AST replaced by that of `_Bool b = &hidden;` (#503: the reference
-# scan misses the typed initializer's, so the pruning removes `hidden`):
-# refused by the checker's diagnostic after pruning, before the comparison.
+# The record of a unit with `_Bool b = 1;` (and a system `static int
+# hidden;`, pruned), its AST replaced by that of `_Bool b = &hidden;`: the
+# pruning's reference scan reads the typed initializer (#922; it missed it
+# before, #503, and the checker after pruning refused the unit), so it
+# keeps `hidden`, the checker accepts the pruned unit, and the comparison
+# with the record's unit refuses it.
 mkpkg bh; printf 'static int hidden;\n' >> bh/sys/h.h; printf '_Bool b = 1;\n' >> bh/src/m.c
 cp -r bh bh2; sed -i 's/^_Bool b = 1;$/_Bool b = \&hidden;/' bh2/src/m.c
 if fixture bh fbh && frozen bh fbh pkg bh.o -fPIE > bh.log 2>&1 && fixture bh2 fbh2; then
@@ -793,10 +830,10 @@ if fixture bh fbh && frozen bh fbh pkg bh.o -fPIE > bh.log 2>&1 && fixture bh2 f
 r=json.load(open(sys.argv[1])); d=open(sys.argv[2]).read()
 r["ast"]["document"]=d; r["ast"]["sha256"]=hashlib.sha256(d.encode()).hexdigest()
 open(sys.argv[3],"w").write(json.dumps(r,separators=(",",":"))+"\n")' bh.o.vcc.json fbh2.ast.json t1d.json
-  "$cc" --check-ast-record=t1d.json bh.o > t1d.log 2>&1 && fail "check: a replayed intake the checker rejects after pruning accepted" \
-    || { has "the record's AST: the frontend's checker rejects the unit after pruning" < t1d.log && ! has "not the intake of its AST" < t1d.log \
-         && pass "check: a replayed intake the checker rejects after pruning is refused by that diagnostic, before the comparison" \
-         || fail "check: post-pruning checker: $(tail -1 t1d.log)"; }
+  "$cc" --check-ast-record=t1d.json bh.o > t1d.log 2>&1 && fail "check: another unit's AST accepted" \
+    || { has "not the intake of its AST" < t1d.log && ! has "rejects the unit after pruning" < t1d.log \
+         && pass "check: a system object only a typed initializer names is kept by the pruning, and the other unit is refused by the comparison" \
+         || fail "check: typed-only pruning: $(tail -1 t1d.log)"; }
 else fail "check: post-pruning fixture: $(cat fbh.fx.log bh.log fbh2.fx.log 2>/dev/null | tail -2)"; fi
 tamper 'r["config"]["unitTag"]["namespace"]="other@"+r["frozen"]["manifest"]' t2.json
 "$cc" --check-ast-record=t2.json a.o > t2.log 2>&1 && fail "check: another namespace accepted" \
@@ -1061,5 +1098,24 @@ printf 'INPUT(a.o)\n' > in.ld
        && pass "link: in a freestanding -z lazy link, the inventory refusal advises naming the object with its AST record" \
        || fail "link: linker script, freestanding: $(tail -1 l6.log)"; }
 
+# The non-PIE refusal of a declared function's address (Driver.FnAddr,
+# fn-ptr F3a's seventh review): a -fno-pie frozen compile refuses it as
+# -c does; a -fPIE one compiles it.
+mkpkg fn
+cat > fn/src/m.c <<'C'
+int ext(int);
+int f(int x) { int (*p)(int) = ext; return p(x); }
+C
+if fixture fn ffn; then
+  rm -f fn-np.o
+  frozen fn ffn pkg fn-np.o -fno-pie > fn1.log 2>&1; st=$?
+  if [ "$st" = 1 ] && [ ! -e fn-np.o ] && has -F -- "[driver.fn-addr-nopie]" < fn1.log \
+     && frozen fn ffn pkg fn-pie.o -fPIE > fn2.log 2>&1 && [ -s fn-pie.o ]; then
+    pass "compile: --compile-frozen -fno-pie refuses a declared function's address; -fPIE compiles it"
+  else fail "compile: frozen fn-addr: $(cat fn1.log fn2.log | head -3)"; fi
+else fail "fixture: the fn-addr package does not elaborate: $(tail -2 ffn.fx.log)"; fi
+
 echo "frozen-ast: $passes passed, $fails failed"
+wc -c < "$results" > /dev/null || { echo "FAIL the result counter $results cannot be read"; exit 2; }
+echo "frozen-ast: $(wc -c < "$results" | tr -d ' ') results"
 [ "$fails" -eq 0 ]

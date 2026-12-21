@@ -316,11 +316,7 @@ theorem exprCode_step (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : Setti
   have hAt := hx.act.atomR hS.lower
   rw [← hx.ctx] at hAt
   have hmi : C.MInv m := hinv.sinv.1.1
-  obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
-  obtain ⟨⟨P', hP', ht, -⟩, -⟩ := hinv.typed
-  rw [hx.act.prog] at hP'
-  cases hP'
-  rcases MRAt.decomp hAt hmr hne hg ht with hw | ⟨Kx, h, n₀, c₀, r₀, n₀', tail₀, hK, hrs, hc, hlo, ho, hgh, hth, hmc⟩ |
+  rcases hinv.decomp hAt hx.act.prog hmr hne with hw | ⟨Kx, h, n₀, c₀, r₀, n₀', tail₀, hK, hrs, hc, hlo, ho, hgh, hth, hmc⟩ |
     ⟨Kx, h, n₀, c₀, p₀, n₀', tail₀, hK, hrs, hc, hlo, ho, hgh, hth, hmc⟩
   · exact .inl (.inl hw.bad)
   rotate_left
@@ -361,8 +357,9 @@ theorem exprCode_step (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : Setti
   obtain ⟨s, rest, rfl, hsh⟩ := hho.cons
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
-  have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a m :=
-    ⟨hAt, rfl, hmi, hinv.pos m rfl, by rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl, hinv.novol m rfl⟩
+  have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a h m :=
+    ⟨hAt, rfl, hmi, hinv.pos m rfl, by rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl,
+      (hinv.volAcc.star hrs).ctx hK⟩
   have hok := own_headOK hP henv hgh hth ho hcomb (by rintro rfl; exact hsh)
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
   obtain ⟨rfl, hstep | ⟨hstuck, rfl⟩⟩ := lcStep_code hsh hnc hst

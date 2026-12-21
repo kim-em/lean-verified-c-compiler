@@ -71,15 +71,19 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
         · obtain ⟨m₁, r, m₃, hto, hcl⟩ := hcl
           obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
           obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
-          exact ⟨_, _, .retOut hne hto hcl (VerifiedCC.Proof.CStep.snapOK_snapOf ((exposeClosure_pres hcl) hm₂.1).1)⟩
-        · exact ⟨_, _, .retOutShareUB hne hs.2.1 hr hcl⟩
-      · exact ⟨_, _, .retOutUB hne (.inl hs.2.1) (fun t ht c hc => by
-          simp at ht; subst ht; exact absurd hc (hs.2.2 c)) hr⟩
+          exact ⟨_, _, .retOut hne hs.2.2.2 hto hcl (VerifiedCC.Proof.CStep.snapOK_snapOf ((exposeClosure_pres hcl) hm₂.1).1)⟩
+        · exact ⟨_, _, .retOutShareUB hne hs.2.2.2 hs.2.1 hr hcl⟩
+      · exact ⟨_, _, .retOutUB hne hs.2.2.2 (.inl hs.2.1) (fun t ht c hc => by
+          simp at ht; subst ht; exact absurd hc (hs.2.2.1 c)) hr⟩
   | expr e c k a stk m =>
     refine .inr (.inr (.inr (.inr ?_)))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs
+    rcases he with he | ⟨rfl, E₀, body, hpre, hv, -⟩
+    rotate_left
+    · exact sePre_progress hpre hv
     cases hd : e.done with
-    | none => exact expr_step E (fun h => def_noVariadic hU h) (units_paramsNotComp hU) (units_paramsNotEnum hU)
+    | none => exact expr_step E (fun h => def_retNotCompNA hU h) (fun h => def_vaFixed hU h)
+                (by rw [hU.target]; rfl) (units_paramsNotComp hU) (units_paramsNotEnum hU)
                 (units_paramsNotAtomicCplx hU) he hh hd
     | some fp₀ =>
       cases e with
@@ -198,7 +202,9 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
       | loopWhile => exact ⟨_, _, .nullWhile⟩
       | loopDo => exact ⟨_, _, .nullDo⟩
       | endSwitch => exact ⟨_, _, .nullSwitch⟩
-      | stmtExpr => exact hk.elim
+      | stmtExpr bs v body e c k =>
+        obtain ⟨rfl, rfl, rfl, hse, -, -⟩ := hk
+        exact seHole_progress hse
       | loopFor cond step body i k =>
         cases step with
         | some e => exact ⟨_, _, .nullForStep⟩

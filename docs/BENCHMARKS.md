@@ -468,8 +468,7 @@ default, named in the `TOTAL` row's status column as the level
 requested: a `--cc` wrapper must compile at the level it is given,
 adding or overriding no `-O` option, which the script does not check) compiles every C
 source under `tests/` (except `tests/out`, `tests/intake/reject`,
-`tests/intake/driver-reject` and the
-build-system fixtures `tests/build-systems`, whose `config.h` the build
+`tests/intake/driver-reject` and the build-system fixtures `tests/build-systems`, whose `config.h` the build
 systems generate) and the difftest generator's programs at seeds 1 to 50
 (`gen_slice.py`, default features, and `+loops,+switch,+goto`) with
 `lean-cc -c`, three times each (no `-std` flag, so the driver's

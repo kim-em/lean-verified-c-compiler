@@ -257,9 +257,16 @@ def failure_in(lines):
 # each built by Driver.subsetRefusal, Driver/Refusal.lean, whose codes
 # tests/tracker_test.py checks are these).
 DRIVER_REFUSAL_CODES = ("overflow", "overflow-check", "folded-rem", "bool-init", "visibility",
-                        "hidden-library", "hidden-sysdef", "asm-shared-fold")
+                        "hidden-library", "hidden-sysdef", "alignof-function", "alignof-assign",
+                        "stmt-expr-decl", "stmt-expr-attr", "alignof-comma", "fn-addr-pic",
+                        "fn-addr-nopie")
 DRIVER_CODED = r" \[(?P<dcode>driver\.(?:" + "|".join(DRIVER_REFUSAL_CODES) + r"))\]"
 DRIVER_CODED_LINE = re.compile(r"^lean-cc: .*" + DRIVER_CODED + r"$", re.S)
+# The non-PIE guard's refusal of the linked image (Driver/FnAddr.lean,
+# `linkNoPieRefusal`), located at the address, as `subsetRefusal` prints
+# it; a record join_refusals put back together too.
+LINK_NOPIE = re.compile(r"^lean-cc: .*: the address of '[A-Za-z_$][A-Za-z0-9_$]*', a function with external "
+                        r"linkage no lean-cc C unit of the link defines.*\[driver\.fn-addr-nopie\]$", re.S)
 REJECTED = re.compile(
     r"^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|"
     r": violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows|"
@@ -280,20 +287,29 @@ OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the v
                               r"\(checked in system headers too\) \[driver\.overflow\]$")
 
 
-# The endings only the driver's located refusals have (the folded '%' and
-# the _Bool initialiser, Driver/Frontend.lean): a line with one but no
+# The endings only the driver's located refusals have (the folded '%',
+# the _Bool initialiser and the GNU folds of issues #980 and #997,
+# Driver/Frontend.lean; a function's address in a PIC or non-PIE compile,
+# Driver/FnAddr.lean): a line with one but no
 # located start before it is a fragment of a `#line` name
 # (`part (as of sizeof), which is discarded [driver.folded-rem]\nlean-cc:
 # other.c`), not a
 # whole refusal.
 LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded \[driver\.folded-rem\]"
-                              r"|no typedef name of _Bool\) \[driver\.bool-init\])$")
+                              r"|as another integer object's\) \[driver\.bool-init\]"
+                              r"|\(issue #980; refused until lean-c-frontend fixes it\) "
+                              r"\[driver\.(?:alignof-function|alignof-assign|stmt-expr-decl)\]"
+                              r"|\(issue #997; refused until lean-c-frontend fixes it\) \[driver\.stmt-expr-attr\]"
+                              r"|which lean-cc does not emit yet \(#859\) \[driver\.fn-addr-(?:pic|nopie)\])$")
 
 
 # The known start of the driver's located refusals (DRIVER_LOCATED), after
 # the presumed name and its position: on the record's last line, since
 # their message holds no newline.
-LOCATED_REFUSAL_TAIL = re.compile(r":\d+:\d+: (?:a '%' \(or '%='\) that the program|this token of the initialiser )")
+LOCATED_REFUSAL_TAIL = re.compile(r":\d+:\d+: (?:a '%' \(or '%='\) that the program|this token of the initialiser "
+                                  r"|this __alignof__ of an (?:expression that may|indirection through)"
+                                  r"|this statement expression, whose last block item[ ,]"
+                                  r"|the address of '[^']*', a function with external linkage)")
 
 
 def join_refusals(lines, src=None):
@@ -552,11 +568,15 @@ def parse_manifest(path):
 # `:LINE:COL: `, so a file name may contain colons and spaces (`#line 7
 # "part: example.c"`); else the file is the prefix before the first `: `.
 DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>.*?):(?P<line>\d+):(?P<col>\d+): (?P<msg>.*)$", re.S)
-# The driver's located refusals (Driver/Frontend.lean, `{pos}`), matched
+# The driver's located refusals (Driver/Frontend.lean and
+# Driver/FnAddr.lean, `{pos}`), matched
 # against the known start of their message, so that the file (a `#line`
 # name may hold `:12:3: ` itself) is everything before the last location.
 DRIVER_LOCATED = re.compile(r"^lean-cc: (?P<file>.*):(?P<line>\d+):(?P<col>\d+): "
-                            r"(?P<msg>(?:a '%' \(or '%='\) that the program|this token of the initialiser ).*)$", re.S)
+                            r"(?P<msg>(?:a '%' \(or '%='\) that the program|this token of the initialiser "
+                            r"|this __alignof__ of an (?:expression that may|indirection through)"
+                            r"|this statement expression, whose last block item[ ,]"
+                            r"|the address of '[^']*', a function with external linkage).*)$", re.S)
 DRIVER_FILE_LINE = re.compile(r"^lean-cc: (?P<file>.+?): (?P<msg>.*)$", re.S)
 
 
@@ -1171,16 +1191,43 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
         written = rc == 0 and os.path.isfile(exe)
         if rc == 0 and not written:
             err += "the link exited 0 but wrote no executable\n"
-        if lean and failure_in(lines_of(err)):
+        # lean-cc's records as join_refusals reads them: a fragment of a
+        # refusal a `#line` name split (`generated\nPANIC: worker.c`) is no
+        # failure, a separate crash line still is.
+        recs = join_refusals(lines_of(err)) if lean else lines_of(err)
+        if lean and failure_in(recs):
             written = False
         res["link"] = "ok" if written else "failed"
         res["link_seconds"] = round(sec, 4)
         if not written:
             exe = None
             res["status"] = "link-failed"
+            # lean-cc's link refusing the program with a coded driver
+            # refusal as its last line, with no failure: the non-PIE guard
+            # on the linked image (Driver/FnAddr.lean, `linkNoPieRefusal`).
+            # It is a refusal, as a unit's is, credited by its code.
+            # Only that record of the link's own: a replayed unit's
+            # failure the link wraps (`... cannot be recompiled for the
+            # linked-image check: lean-cc: ... [driver.overflow]`) quotes
+            # another code and stays a failed link.
+            refusal = None
+            if lean and rc == 1 and not failure_in(recs):
+                last = [x for x in recs if x.strip()][-1:]
+                if last and LINK_NOPIE.match(last[0]):
+                    refusal = last[0]
+                    res["status"] = "refused"
             if keep_diags:
+                if refusal is not None:
+                    x = driver_refusal(refusal)
+                    if "file" in x:
+                        x["file"] = display_path(x["file"], prog.roots)
+                    x["message"] = strip_paths(x["message"], prog.roots)
+                    x["unit"] = "link"
+                    diags.append(x)
+                # From the records join_refusals made, as the refusal was
+                # read, so no line of one a `#line` name split is kept twice.
                 other += [(failure_line(line), f"link: {sanitise(line, prog.roots)}")
-                          for line in lines_of(err) if line.strip()]
+                          for line in recs if line.strip() and line != refusal]
     return res, exe, diags, other
 
 

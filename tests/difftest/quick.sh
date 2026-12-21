@@ -153,9 +153,39 @@ icc="python3 -I $here/fake_interp.py"
 # --- Unit tests.
 py "$here/harness_test.py" > "$out/unit.log" 2>&1; urc=$?
 grep -aE '^(PASS|FAIL|SKIP) ' "$out/unit.log" | sed 's/^\(PASS\|FAIL\|SKIP\) difftest unit: /\1 difftest: unit: /'
-head -c "$(grep -acE '^(PASS|FAIL|SKIP) ' "$out/unit.log")" /dev/zero | tr '\0' . >> "$results"
+# unit_count LOG: the number of result lines (PASS, FAIL and SKIP) in LOG.
+unit_count() { grep -acE '^(PASS|FAIL|SKIP) ' -- "$1"; }
+nunit=$(unit_count "$out/unit.log")
+head -c "$nunit" /dev/zero | tr '\0' . >> "$results"
 fails=$((fails + $(grep -ac '^FAIL ' "$out/unit.log")))
-[ "$urc" -ne 0 ] && ! grep -aq '^FAIL ' "$out/unit.log" && fail "unit tests exited $urc: $(tail -3 "$out/unit.log")"
+# unit_unfinished LOG RC: why the unit tests' run (LOG, exit RC, N
+# result lines, unit_count) did not finish, as tests/run.sh's sub_harness
+# asks of a sub-harness (#773), or nothing: a non-zero exit needs a FAIL
+# line, N >= 1 (SKIPs included), and LOG's last line is the completion
+# trailer, "difftest unit: N results".
+unit_unfinished() {
+  local log=$1 rc=$2 n
+  n=$(unit_count "$log")
+  if [ "$rc" -ne 0 ] && ! grep -aq '^FAIL ' "$log"; then echo "unit tests exited $rc: $(tail -3 "$log" | tr '\n\000' '  ')"
+  elif [ "$n" -lt 1 ]; then echo "unit tests ran nothing: no PASS, FAIL or SKIP line (exit $rc): $(tail -3 "$log" | tr '\n\000' '  ')"
+  elif ! printf 'difftest unit: %s results\n' "$n" | cmp -s - <(tail -n 1 -- "$log"); then
+    echo "unit tests did not finish: their last line is not \"difftest unit: $n results\": $(tail -3 "$log" | tr '\n\000' '  ')"; fi
+}
+why=$(unit_unfinished "$out/unit.log" "$urc"); [ -z "$why" ] || fail "$why"
+# Its cases: an empty exit 0, a trailer with no result, results with no
+# trailer, a miscounted trailer, a trailer with no newline, a crash with
+# no FAIL line fail; a finished run, SKIPs counted (alone too), passes,
+# and so does a finished one that failed (exit 1, its FAIL line).
+uu() { printf "$1" > "$out/uu.log"; [ -n "$(unit_unfinished "$out/uu.log" "$2")" ]; }
+if uu '' 0 && uu 'difftest unit: 0 results\n' 0 && uu 'PASS difftest unit: a\n' 0 \
+   && uu 'PASS difftest unit: a\ndifftest unit: 2 results\n' 0 \
+   && uu 'PASS difftest unit: a\ndifftest unit: 1 results\n' 2 \
+   && ! uu 'PASS difftest unit: a\nSKIP difftest unit: b\ndifftest unit: 2 results\n' 0 \
+   && ! uu 'SKIP difftest unit: b\ndifftest unit: 1 results\n' 0 \
+   && ! uu 'PASS difftest unit: a\nFAIL difftest unit: b\ndifftest unit: 2 results\n' 1 \
+   && uu 'PASS difftest unit: a\ndifftest unit: 1 results' 0; then
+  pass "unit tests: a run that ran nothing, stopped early, miscounts or crashed is unfinished; a finished one is not"
+else fail "unit tests: unit_unfinished misjudges a case"; fi
 
 # --- The compiler under test, and the slice check. The real slice check
 #     (lean-cc -fsyntax-only) is required as soon as lean-cc has a
@@ -179,7 +209,7 @@ if py "$here/check_slice.py" "$out"/slice/*.c > "$out/slice.log"; then pass "120
 else fail "generated programs leave the first slice: $(head -3 "$out/slice.log")"; fi
 py "$here/gen_slice.py" --seed 3 --features +fnptr > "$out/fnptr.c"
 if ! py "$here/check_slice.py" "$out/fnptr.c" >/dev/null && py "$here/check_slice.py" --allow fnptr "$out/fnptr.c" >/dev/null
-then pass "slice checker rejects function pointers (opt-in feature fnptr, outside the slice)"; else fail "slice checker on function pointers"; fi
+then pass "slice checker rejects function pointers (opt-in feature fnptr, outside the lexical first slice)"; else fail "slice checker on function pointers"; fi
 py "$here/gen_slice.py" --seed 3 --features +bits --size large > "$out/bits.c"
 if grep -q '__builtin_' "$out/bits.c" && ! py "$here/check_slice.py" "$out/bits.c" >/dev/null \
    && py "$here/check_slice.py" --allow bits "$out/bits.c" >/dev/null
@@ -324,10 +354,40 @@ if [ "$real_slice" -eq 1 ]; then
   else fail "generated programs fail the real slice check: $(grep -h -E '^(FAIL|difftest)' "$out"/real-slice-*.log | head -3)"; fi
   # A rejection, not any failure: exit 1, and the program counted as
   # outside the slice with no checker error.
+  # The cause checked too: a [slice.type] rejection located at dt_apply's
+  # declaration or call (its function-pointer parameter, F3b's), by the
+  # diagnostic's location and code, not its prose, which a configured
+  # checker may word differently (docs/TESTING.md). Seed 81 below is the
+  # positive control: function pointers themselves are admitted.
   dt slice --seeds 3:4 --features +fnptr > "$out/real-slice-fnptr.log" 2>&1; rc=$?
-  if [ "$rc" -eq 1 ] && grep -q "1 outside the slice, 0 slice checker errors" "$out/real-slice-fnptr.log"
-  then pass "the real slice check rejects the opt-in function pointers"
+  py "$here/gen_slice.py" --seed 3 --size medium --features +fnptr > "$out/fnptr3.c"
+  # The diagnostic from the checker `dt slice` used (harness.slice_argv:
+  # $SLICE_CHECK, else lean-cc), so the verdict and the cause are one
+  # checker's: the verdict, then the checker's whole standard error, run
+  # as slice_check runs it (slice_check's own text is cut for display).
+  # The second line is that run's own exit status, so the location and
+  # code below are read from a run that itself refused (exit 1).
+  py -c 'import sys; sys.path.insert(0, sys.argv[1]); import harness
+a = harness.slice_argv(); v, _ = harness.slice_check(a, sys.argv[2]); print(v)
+st, _, err = harness.run(a + ["-fsyntax-only", sys.argv[2]] + harness.CODE_MODEL_CC, timeout=120)
+print(st)
+print(err.decode(errors="replace") if isinstance(err, bytes) else err)' "$here" "$out/fnptr3.c" > "$out/fnptr3.err" 2>&1
+  if [ "$rc" -eq 1 ] && grep -q "1 outside the slice, 0 slice checker errors" "$out/real-slice-fnptr.log" \
+     && [ "$(head -n 1 "$out/fnptr3.err")" = out ] && [ "$(sed -n 2p "$out/fnptr3.err")" = 1 ] \
+     && dt_lines=$(grep -n 'dt_apply(' "$out/fnptr3.c" | cut -d: -f1) && [ -n "$dt_lines" ] \
+     && [ "$(for L in $dt_lines; do grep -F "$out/fnptr3.c:$L:" "$out/fnptr3.err" || true; done \
+           | grep -c ': error: .*\[slice\.type\]$')" -ge 1 ]
+  then pass "the real slice check rejects the opt-in function pointers at dt_apply's declaration or call, for its function-pointer parameter (medium seed 3)"
   else fail "the real slice check on function pointers (exit $rc): $(tail -1 "$out/real-slice-fnptr.log")"; fi
+  # ... and admits them as locals, called indirectly, dt_apply uncalled
+  # (fn-ptr F3a; medium seed 81, docs/TESTING.md): the source checked to
+  # have a function-pointer local and a call through one.
+  py "$here/gen_slice.py" --seed 81 --size medium --features +fnptr > "$out/fnptr81.c"
+  if grep -qE 'int \(\*fp[0-9]+\)\(int, int\) = ' "$out/fnptr81.c" && grep -qE '= fp[0-9]+\(' "$out/fnptr81.c" \
+     && [ "$(grep -c 'dt_apply(' "$out/fnptr81.c")" = 1 ] \
+     && dt slice --seeds 81:82 --features +fnptr > "$out/real-slice-fnptr81.log" 2>&1
+  then pass "the real slice check admits the opt-in function pointers as locals called indirectly, dt_apply uncalled (medium seed 81)"
+  else fail "the real slice check on local function pointers (medium seed 81): $(tail -1 "$out/real-slice-fnptr81.log" 2>/dev/null)"; fi
 else skip "real slice check of generated programs (lean-cc has no frontend yet: lexical check only)"; fi
 
 # --- Self-tests against gcc. The first run also validates every program

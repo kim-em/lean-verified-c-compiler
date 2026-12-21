@@ -127,7 +127,7 @@ def pd : Temp .ptr := ⟨0⟩
 def ps : Temp .ptr := ⟨1⟩
 
 /-- The tile of `*pd := *ps` for `n` bytes. -/
-def copyOf (n : Nat) : List Mx.Instr := (selInstr [] (.copy (.temp pd) (.temp ps) n) 0).1
+def copyOf (n : Nat) : List Mx.Instr := (selInstr [] (.copy (.temp pd) (.temp ps) n []) 0).1
 
 /-- One piece of width `w` at offset `o`, through scratch register `j`. -/
 def piece (w : Bits) (o j : Nat) : List Mx.Instr :=
@@ -157,7 +157,7 @@ def dummyF : Mx.Func :=
 def memFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0x100, top := 0x200, vols := [] }
 
 def dummyAct (ρ : Regs) : Act :=
-  { unit := 0, fn := dummyF, base := 0, frame := { size := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
+  { unit := 0, fn := dummyF, base := 0, frame := { size := 0, outArea := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
     heap := [] }
 
 /-- Run straight-line code from registers `ρ` and memory `m`. -/
@@ -538,7 +538,7 @@ private def slotTy : Nat → LeanCFrontend.Ast.QualType
 
 def fltF : Cfg.Func :=
   { name := { name := "h" }, sig := { params := [.flt .f32, .cint], ret := some (.flt .f32) },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }, { id := 1, size := 4, align := 4, volatile := [], type := slotTy 4 }],
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }, { id := 1, size := 4, align := 4, type := slotTy 4 }],
     params := [(0, .flt .f32), (1, .cint)], entry := 0, blocks := [(0, fltB)] }
 
 -- The selected function passes `Mx.Func.check` (evaluated: its entry

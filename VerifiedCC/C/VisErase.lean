@@ -104,10 +104,10 @@ theorem mapNode_triv {r : RefMap} (hr : r.Triv) (loc : SrcPos) : ∀ n : ExprNod
   | .floatConst v => by simp only [mapNode]
   | .complexConst a b => by simp only [mapNode]
   | .stringLit s => by simp only [mapNode]
-  | .sizeofType t v => by simp only [mapNode]
-  | .alignofType t v => by simp only [mapNode]
+  | .sizeofType t v e => by simp only [mapNode]
+  | .alignofType t v e => by simp only [mapNode]
   | .vlaSizeof t e => by simp only [mapNode, mapExpr_triv hr e]
-  | .conv k e a b => by
+  | .conv k e a b _ => by
       cases k <;> simp only [mapNode, mapExpr_triv hr e, nullArr_triv hr e, Bool.false_eq_true, ite_false]
   | .unary o k e => by simp only [mapNode, mapExpr_triv hr e]
   | .logNot e => by simp only [mapNode, mapExpr_triv hr e]
@@ -258,8 +258,10 @@ def Linked.eraseAttrs (L : Linked) : Linked := { L with units := L.units.map era
 not constrained) is a visibility, default or hidden
 (`SymbolAttrs.visOnly`), with no inline-only definition, and every
 flattened initialiser has its zero runs merged (as the frontend makes
-them, `DataItem.zeros`). Not excluded: a tentative (`common`) object,
-which `ResolveOK.noCommon` refuses. -/
+them, `DataItem.zeros`). Not excluded: a common object
+(`GlobalVar.common`), which resolution leaves common (it may erase its
+visibility) and `ResolveOK.commonWeak` refuses weak (`Linked.objDefs`
+keeps one of the common definitions of a name). -/
 structure Linked.VisOnly (L : Linked) : Prop where
   objAttrs : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.attrs.visOnly = true
   funAttrs : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.attrs.visOnly = true

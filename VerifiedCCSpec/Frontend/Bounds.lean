@@ -33,7 +33,8 @@ stores its stack arguments in its 128-byte outgoing argument area
 INTEGER arguments, and eight SSE ones, the bounds of a variadic call's arguments too
 (`Slice.maxCallArgs`, `Slice.checkVaArgs`, `Typed.callArity`). The bound
 on parameters is the same, so that every call of a function of the units
-can pass all of them. It is a limit of this verified subset, not one of
+can pass all of them, directly or through a pointer to a function (whose
+call type `Bounds.checkNode` bounds too). It is a limit of this verified subset, not one of
 C17's translation limits: C17 5.2.4.1p1 asks that an implementation
 translate and execute at least one program with 127 parameters in one
 function definition and 127 arguments in one call, among its other
@@ -84,7 +85,7 @@ def checkExpr : Expr → Array Rejection
 def checkNode (loc : SrcPos) : ExprNode → Array Rejection
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => #[]
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => checkExpr e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -117,7 +118,10 @@ mutual
 /-- The calls of a statement whose function type has too many
 parameters. -/
 def checkStmt : Stmt → Array Rejection
-  | .expr e => checkExpr e
+  | .expr e =>
+    match _h : Stmt.voidStmtExpr? (.expr e) with
+    | some body => checkStmts body
+    | none => checkExpr e
   | .init _ steps => steps.foldl (fun acc st => acc ++ checkInitStep st) #[]
   | .block _ body => checkStmts body
   | .ite c t e => checkExpr c ++ checkStmt t ++ checkStmt e
@@ -130,13 +134,17 @@ def checkStmt : Stmt → Array Rejection
   | .asm _ outs ins => checkArgs outs ++ checkArgs ins
   | .ret none | .null | .goto _ | .break | .continue | .vlaFree _ | .vmDecl _ | .vmStatic ..
   | .pragma _ => #[]
+  termination_by s => sizeOf s
+  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
 def checkStmts : Array Stmt → Array Rejection
   | ⟨ss⟩ => checkStmtList ss
+  termination_by ss => sizeOf ss
 
 def checkStmtList : List Stmt → Array Rejection
   | [] => #[]
   | s :: ss => checkStmt s ++ checkStmtList ss
+  termination_by ss => sizeOf ss
 end
 
 /-- The largest object size of the first slice, exclusive. -/

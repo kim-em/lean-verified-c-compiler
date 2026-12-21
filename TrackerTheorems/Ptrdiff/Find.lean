@@ -105,13 +105,16 @@ theorem fd_cond {bt o oe : Nat} {x v : Int} (hp : ptrCellAt M b 0 8 = some (.blk
     (l₁ l₂ : List SrcPos) (l : SrcPos) :
     condVal ⟨L, fdAct u b⟩ M (fdCond l₁ l₂ l) = some (if o = oe then 0 else if x = v then 0 else 1) := by
   have hn := fd_neEnd (u := u) hT hp he hal l₁
-  have e : condVal ⟨L, fdAct u b⟩ M (fdCond l₁ l₂ l) = (match condVal ⟨L, fdAct u b⟩ M (neEnd l₁) with
-      | some x => if x = 0 then some 0 else (condVal ⟨L, fdAct u b⟩ M (neV l₂)).map fun y => if y = 0 then 0 else 1
+  have e : condVal ⟨L, fdAct u b⟩ M (fdCond l₁ l₂ l) =
+      (match opTruth M (neEnd l₁).ty (condVal ⟨L, fdAct u b⟩ M (neEnd l₁)) (ptrVal ⟨L, fdAct u b⟩ M (neEnd l₁)) with
+      | some x => if x = 0 then some 0 else
+        (opTruth M (neV l₂).ty (condVal ⟨L, fdAct u b⟩ M (neV l₂)) (ptrVal ⟨L, fdAct u b⟩ M (neV l₂))).map
+          fun y => if y = 0 then 0 else 1
       | none => none) := by rfl
-  rw [e, hn]
+  rw [e, hn, opTruth_some]
   by_cases h : o = oe
   · simp [h]
-  · rw [condVal_of_pureVal (fd_neV (u := u) hT hp (hx h) hv l₂)]
+  · rw [condVal_of_pureVal (fd_neV (u := u) hT hp (hx h) hv l₂), opTruth_some]
     by_cases h' : x = v <;> simp [h, h']
 
 end

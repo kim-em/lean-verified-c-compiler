@@ -76,7 +76,10 @@ theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) 
         simp [hbt, termExtra] at hx
     | trap => exact item_trap hB
   | .alloc _ :: b, hB => itemOK_lift rfl Cfg.FStep.alloc (itemOK hgs hwf (hB.tail rfl))
-  | .free _ :: b, hB => itemOK_lift rfl Cfg.FStep.free (itemOK hgs hwf (hB.tail rfl))
+  | .free _ :: b, hB =>
+    itemOK_lift rfl (Cfg.FStep.free (by
+      simp [Cfg.FAct.dynOf, Cfg.FAct.isDynSlot, (fn_facts hgs hB.act.mem).2.dyns]))
+      (itemOK hgs hwf (hB.tail rfl))
   | .dynAlloc .. :: b, hB | .alloca .. :: b, hB => by
     -- `instExtra` refuses the dynamic allocations (milestone 9, interim).
     obtain ⟨l, blk, hlb, hib⟩ := hB.body.head

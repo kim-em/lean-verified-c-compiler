@@ -70,12 +70,16 @@ it (`Sem.RefinesBy`, `Sem/Match.lean`):
 The argument and result values are scalars here, of class INTEGER (an
 integer or pointer of 1, 2, 4, 8 or 16 bytes) or SSE (a `float` or
 `double`): an aggregate or another ABI value has no case (`abiTy`), so no
-event with one matches. The classifier is given no result type: a call to
-a function whose result is of class MEMORY (a structure returned through
-a hidden pointer) has no matching return, as its result is an aggregate
-(`RetAt`), and its arguments are checked as for a function without the
-hidden pointer: such a call is outside the guarantee (the intake refuses
-it), until the aggregates step adds the result type to the event.
+event with one matches. The classifier is given no result type. A
+call in whose result `C.retInMem` puts in memory matches as one of
+scalars: the C side passes the address itself and, on a return with a
+value, returns it (`C.InArgs.mem`, `C.Step.retOutMem`; a definition
+that reaches its `}` returns any INTEGER bits,
+`C.Step.retOutMemMissing`). A call out whose result is of
+class MEMORY has no matching return (`RetAt`), and its arguments are
+checked as for a function without the hidden pointer: such calls are
+outside the guarantee (the intake refuses them), until the aggregates
+step adds the result type to the event.
 -/
 
 namespace VerifiedCC.Target.Abi
@@ -110,8 +114,8 @@ the same supported widths (none at any other width), so that a call in's argumen
 the event's own shapes whatever the environment passed (`ArgsInAt`).
 The callee's definition is not consulted here. For a call in to a
 covered definition the C semantics may call in to (`C.CallInTarget`,
-`C.DefCovered`), `C.CallInShape` makes the shapes its parameters'
-incoming ones (`Param.incoming`: a K&R `float` parameter receives a
+`C.DefCovered`), `C.CallInShape` makes the shapes its incoming ones
+(`C.inShapes`, by `Param.incoming`: a K&R `float` parameter receives a
 `double`); a call in to no target admits any shape, and is matched by
 the canonical `callIn fa [] ops (inWitness d)`. -/
 def abiTy : AbiVal → Option VerifiedAsm.Call.CType
@@ -227,7 +231,7 @@ with `d` the machine data at the callee's first instruction and `top`
 the end of the geometric stack window (`Open.bound`): classified as for `ArgsAt` (an argument the
 environment did not pass, `AbiVal.unread`, by its class and width, so
 the list has the layout of its own shapes, which `C.CallInShape` makes
-a covered callee's incoming parameter shapes, `abiTy`), each passed argument is in a
+a covered callee's incoming shapes, `abiTy`, `C.inShapes`), each passed argument is in a
 readable slot (`Readable`) holding its bytes, and each `unread` one is
 in a slot that is not readable. The two are complementary, so given the
 machine event at most one argument list of a given shape matches. -/

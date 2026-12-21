@@ -34,7 +34,7 @@ theorem RevealFrags.ext {m m' : Mem} {bs} (h : RevealFrags m bs m') : RevealFrag
   induction h with
   | nil => exact .nil
   | fragLive h1 h2 _ ih => exact .fragLive h1 (h2.ext d) ih
-  | fragDead h1 _ ih => exact .fragDead h1 ih
+  | fragDead h1 h2 _ ih => exact .fragDead h1 (h2.ext d) ih
   | other h1 _ ih => exact .other h1 ih
 
 theorem Decode.ext {m m' : Mem} {c bs v} (h : Decode m c bs m' v) : Decode (m.withExt d) c bs (m'.withExt d) v := by
@@ -141,9 +141,9 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
     simpa [norm_ext] using this
   | intToPtr h1 h2 => rw [bumpAmb_ext]; exact .intToPtr h1 (h2.ext d)
   | ptrTruth h1 h2 => exact .ptrTruth h1 (by rw [truth_ext]; exact h2)
-  | copy h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
+  | copy h0 hp h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
     rw [update_ext, commit_ext, commit_ext]
-    exact .copy h0 h1 h2 (h3.ext d) (h4.ext d) h5 h6 h7 h8 h9 h10
+    exact .copy h0 hp h1 h2 (h3.ext d) (h4.ext d) h5 h6 h7 h8 h9 h10
   | copyZero h1 h2 h3 h4 =>
     exact .copyZero h1 h2 (h3.ext d fun _ _ => ZeroDst.ext_iff d) (h4.ext d fun _ _ => ZeroArg.ext_iff d)
   | farith h1 h2 h3 => exact .farith h1 h2 h3

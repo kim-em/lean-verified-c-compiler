@@ -81,6 +81,11 @@ structure FrameLayout where
   /-- The offset below the frame base of the start of each slot's range
   (`B - off s` is the slot's address). -/
   slotOff : SlotId → Option Nat
+  /-- The outgoing argument area's size `O`: the bytes `[sp, sp + O)` at
+  the bottom of the frame (docs/design/VLA.md section 4.4; the back
+  end's `Frame.outAreaOf`, `outAreaFor`). A dynamic allocation reserves
+  its block above a new area of this size. -/
+  outArea : Nat
 
 /-- The layout of a linked program in flat memory. -/
 structure FlatLayout where
@@ -151,37 +156,88 @@ def FlatLayout.Private (FL : FlatLayout) (syms : List (C.Sym × Nat)) (h : Flat.
 
 /-! ### Well-formedness -/
 
-/-- The function may call out of the units: it has an indirect call, or
-a direct call of a symbol of external linkage other than itself (the
-external-boundary cases of the back end's `Frame.callsOut`, which also
-gives the outgoing area to a direct call of more than six arguments; a
-call of another unit's function counts, as the unit cannot tell). -/
+/-- The function needs the outgoing argument area, by the back end's
+rule (`Frame.callsOut`): it may call out of the units (an indirect call,
+or a direct call of a symbol of external linkage other than itself; a
+call of another unit's function counts, as the unit cannot tell), or it
+has a direct call passing more than six arguments, whose INTEGER
+arguments past the sixth go in the area. -/
 def _root_.VerifiedCC.IR.Cfg.Func.callsOut (f : Cfg.Func) : Bool :=
   f.blocks.any fun (_, b) => b.body.any fun
-    | .op (.call _ (.direct g) _ _) => !g.internal && g != f.name
+    | .op (.call _ (.direct g) _ args) => (!g.internal && g != f.name) || decide (6 < args.length)
     | .op (.call _ (.indirect _) _ _) => true
     | _ => false
 
+/-- The outgoing argument area of a function, from whether it needs one
+(`Cfg.Func.callsOut`, the back end's `Frame.callsOut`): the argument
+window `Flat.argWindow` (128 bytes, a multiple of 16), or none. The
+back end's `Frame.outAreaOf` is this. (P4 adds the protection policy,
+whose failure call needs the area too.) -/
+def outAreaFor (callsOut : Bool) : Nat := if callsOut then Flat.argWindow else 0
+
+/-- The bytes of a frame's header, at its top: the return word `[B - 8,
+B)`, and in a function with a dynamic allocation (`dynAlloc` or
+`alloca`) the saved `%rbp` below it, `[B - 16, B - 8)`. Such a function
+anchors its frame on `%rbp` (its prologue's `push %rbp; mov %rsp, %rbp`,
+docs/design/VLA.md section 5.1), as its stack pointer moves, so no slot
+may occupy that word. The protection policy is off (P4 adds the canary's
+8 bytes below the saved `%rbp`). -/
+def _root_.VerifiedCC.IR.Cfg.Func.headerSize (f : Cfg.Func) : Nat :=
+  if f.blocks.any fun (_, b) => b.body.any Cfg.Inst.isDyn then 16 else 8
+
+theorem _root_.VerifiedCC.IR.Cfg.Func.eight_le_headerSize (f : Cfg.Func) : 8 ≤ f.headerSize := by
+  unfold Cfg.Func.headerSize; split <;> omega
+
 /-- A frame layout is well formed for the function `f`: a whole number of
-16-byte units (so that every frame base is 16-byte aligned, System V),
-with room for the return address at `B - 8`; every slot of `f` has an
-offset, lies inside the frame below the return address, is aligned to
-its alignment from every 16-byte-aligned base, and is disjoint from the
-other slots. A function that may call out (`Cfg.Func.callsOut`) keeps
-the bottom `Flat.argWindow` bytes of its frame free of slots and below
-its return address (the back end's outgoing argument area,
-`Frame.outArea`): while its call out is
-pending they are the environment's argument window (`Flat.inWindow`),
-where the environment may announce storage. -/
+16-byte units (so that every frame base is 16-byte aligned, System V);
+every slot of `f` has an offset, lies inside the frame below the header
+(`Cfg.Func.headerSize`: the return word, and the saved `%rbp` of a
+function with a dynamic allocation), is aligned to its alignment from
+every 16-byte-aligned base, and is disjoint from the other slots; and
+the outgoing argument area `[B - size, B - size + outArea)` (the back
+end's `Frame.outAreaOf`) lies inside the frame below the header and
+below every slot, is 0 or `Flat.argWindow` bytes (so a multiple of 16),
+and is the window for a function that needs it (`Cfg.Func.callsOut`):
+while its call out is pending those bytes are the environment's
+argument window (`Flat.inWindow`), where the environment may announce
+storage. -/
 structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
   size16 : fl.size % 16 = 0
-  retAddr : 8 ≤ fl.size
-  slot : ∀ d ∈ f.slots, ∃ o, fl.slotOff d.id = some o ∧ d.size + 8 ≤ o ∧ o ≤ fl.size ∧
+  slot : ∀ d ∈ f.slots, ∃ o, fl.slotOff d.id = some o ∧ d.size + f.headerSize ≤ o ∧ o ≤ fl.size ∧
     0 < d.align ∧ 16 % d.align = 0 ∧ o % d.align = 0
   disjoint : ∀ d ∈ f.slots, ∀ d' ∈ f.slots, d.id ≠ d'.id → ∀ o o', fl.slotOff d.id = some o →
     fl.slotOff d'.id = some o' → ¬ Meets (fl.size - o) d.size (fl.size - o') d'.size
-  out : f.callsOut = true → Flat.argWindow + 8 ≤ fl.size ∧
-    ∀ d ∈ f.slots, ∀ o, fl.slotOff d.id = some o → o + Flat.argWindow ≤ fl.size
+  /-- TODO(PR 5): this becomes `fl.outArea = outAreaFor f.callsOut` once
+  selection proves the selected function's call facts equal the `Cfg`
+  function's (docs/design/VLA.md section 4.4). -/
+  outSize : fl.outArea = 0 ∨ fl.outArea = Flat.argWindow
+  outCalls : f.callsOut = true → fl.outArea = Flat.argWindow
+  outHeader : fl.outArea + f.headerSize ≤ fl.size
+  outSlots : ∀ d ∈ f.slots, ∀ o, fl.slotOff d.id = some o → o + fl.outArea ≤ fl.size
+
+/-- The frame holds its return address at `B - 8`. -/
+theorem FrameLayout.WF.retAddr {fl : FrameLayout} {f : Cfg.Func} (h : fl.WF f) : 8 ≤ fl.size := by
+  have := h.outHeader; have := f.eight_le_headerSize; omega
+
+/-- The outgoing area is a multiple of 16 bytes. -/
+theorem FrameLayout.WF.out16 {fl : FrameLayout} {f : Cfg.Func} (h : fl.WF f) : fl.outArea % 16 = 0 := by
+  rcases h.outSize with e | e <;> rw [e] <;> decide
+
+/-- A function that may call out keeps the bottom `Flat.argWindow` bytes
+of its frame free of slots and below its return address. -/
+theorem FrameLayout.WF.out {fl : FrameLayout} {f : Cfg.Func} (h : fl.WF f) (hc : f.callsOut = true) :
+    Flat.argWindow + 8 ≤ fl.size ∧ ∀ d ∈ f.slots, ∀ o, fl.slotOff d.id = some o → o + Flat.argWindow ≤ fl.size := by
+  have e := h.outCalls hc
+  refine ⟨?_, fun d hd o ho => e ▸ h.outSlots d hd o ho⟩
+  have := h.outHeader; have := f.eight_le_headerSize; omega
+
+/-- A slot lies below the return address. -/
+theorem FrameLayout.WF.slot8 {fl : FrameLayout} {f : Cfg.Func} (h : fl.WF f) :
+    ∀ d ∈ f.slots, ∃ o, fl.slotOff d.id = some o ∧ d.size + 8 ≤ o ∧ o ≤ fl.size ∧
+      0 < d.align ∧ 16 % d.align = 0 ∧ o % d.align = 0 := by
+  intro d hd
+  obtain ⟨o, ho, h1, h2⟩ := h.slot d hd
+  exact ⟨o, ho, by have := f.eight_le_headerSize; omega, h2⟩
 
 /-- The layout is well formed for the units `gs`:
 * the stack `[stackLo, top)` is 16-byte aligned at both ends, with room

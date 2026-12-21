@@ -271,7 +271,7 @@ def _root_.VerifiedCC.Compile.Opts.TagOk (o : Opts) : Prop :=
 `Open.localLabel` of its unit's tag for a symbol of internal linkage or
 an anonymous object of the unit, a string literal (the labels emission
 gives the symbols, as `ifaceOf`'s entries, and the literals: a literal's
-symbol `.str.N` gives the label `tag..str.N`, #695). -/
+symbol `.str.owner.N` gives the label `tag..str.owner.N`, #695). -/
 def imageLabel (units : List (Opts × Ast.Program)) (s : C.Sym) : Option Label :=
   match s.unit with
   | none => some s.name
@@ -288,7 +288,7 @@ def imageLabel (units : List (Opts × Ast.Program)) (s : C.Sym) : Option Label :
 * a revealed block of a static object is at the address the link gives
   its label (`imageLabel`, `Open.addrNat`): a symbol's, or for an
   anonymous object of unit `u` the label `u`'s object gives it (a
-  string literal `.str.N` of the unit tagged `tag` is `tag..str.N`);
+  string literal `.str.owner.N` of the unit tagged `tag` is `tag..str.owner.N`);
 * each byte of an object of the environment (an object the units declare
   and no unit defines) is the loaded byte at its address, as an integer
   (`C.EnvBytes` allows it).
@@ -643,11 +643,11 @@ most 22 parameters of class INTEGER and 8 of class SSE, counted apart,
 per defined function, used declaration and called function type;
 objects and initialisers below
 `2 ^ 62` bytes; every global's alignment a positive power of two) and `Names` (every symbol, other than a string
-literal's `.str.N` an initialiser takes the address of, an ASCII
+literal's `.str.owner.N` an initialiser takes the address of, an ASCII
 identifier that is neither `_GLOBAL_OFFSET_TABLE_` nor starts with
 `__vcc_` (`Names.nameOk`; other identifiers C17 7.1.3 reserves are
 accepted), or a block-scope static object's
-`name.N` (`Names.blockStatic`: `name` taken by `Names.nameOk`, not `str`);
+`name.owner.N` (`Names.blockStatic`: `name` taken by `Names.nameOk`, not `str`);
 distinct symbols), compiles, under options satisfying `Opts.TagOk`, to
 the asm library's checked program; and the objects of such units, each
 under options satisfying `Opts.TagOk` and the tags distinct, that link

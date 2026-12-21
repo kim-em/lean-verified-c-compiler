@@ -62,10 +62,10 @@ theorem filterMap_symbol_sublist : ∀ l : List FunctionDecl,
 
 /-- The structure and union part of `Slice.check`. -/
 theorem check_comps {p : Program} (h : InSlice p) :
-    (checkComps p (fun s => (defsOf true p).refs.contains s) true).rejections.isEmpty = true := by
+    (checkComps p (fun s => (defsOf true p).refs.toList.contains s) true).rejections.isEmpty = true := by
   unfold InSlice check checkAt at h
   simp only [isEmpty_append] at h
-  exact h.1.1.2
+  exact h.1.1.1.2
 
 /-- An object the unit defines, or declares and uses, passes the slice's
 checks of objects: `checkGlobal` (by the definitions' part, or by the
@@ -75,29 +75,27 @@ theorem global_checked {p : Program} (h : InSlice p) {g : GlobalVar} (hg : g ∈
     (hc : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) :
     (checkGlobal g true).rejections.isEmpty = true ∧ (compGlobal p.composites p.functions g).rejections.isEmpty = true := by
   obtain ⟨hd, hdc⟩ := check_parts (fl := true) h
-  have hused : (g.status == .declaration) = true → (defsOf true p).refs.contains g.symbol = true := by
+  have hused : (g.status == .declaration) = true → (defsOf true p).refs.toList.contains g.symbol = true := by
     intro hdecl
     have hu : g.symbol ∈ C.usedSyms p := by
       simp only [Bool.or_eq_true, List.contains_iff_mem] at hc
       rcases hc with hc | hc
       · simp [bne, hdecl] at hc
       · exact hc
-    exact Array.contains_iff_mem.2 (used_refs (fl := true) h _ hu)
+    exact List.contains_iff_mem.2 (Array.mem_toList_iff.2 (used_refs (fl := true) h _ hu))
   constructor
   · by_cases hdecl : (g.status == .declaration) = true
     · unfold declsOf at hdc
       rw [rej_append, isEmpty_append] at hdc
       have hgs := hdc.1
-      rw [← Array.foldl_toList] at hgs
-      have := (foldl_empty _ (fun g => if g.status == .declaration && (defsOf true p).refs.contains g.symbol
+      have := (foldl_empty _ (fun g => if g.status == .declaration && (defsOf true p).refs.toList.contains g.symbol
         then (checkGlobal g true).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
       have hm : g.symbol ∈ (defsOf true p).refs := by simpa using hused hdecl
       rw [if_pos (by simp [hdecl, hm])] at this
       exact this
-    · unfold defsOf at hd
+    · unfold defsOf defs₀Of at hd
       rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hd
       have hgs := hd.1.1
-      rw [← Array.foldl_toList] at hgs
       have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal g true).rejections)
         (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
       simpa [hdecl] using this
@@ -105,10 +103,9 @@ theorem global_checked {p : Program} (h : InSlice p) {g : GlobalVar} (hg : g ∈
     unfold checkComps at hcc
     rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
     have hgs := hcc.1.1
-    rw [← Array.foldl_toList] at hgs
-    have := (foldl_empty _ (fun g => if g.status != .declaration || (defsOf true p).refs.contains g.symbol
+    have := (foldl_empty _ (fun g => if g.status != .declaration || (defsOf true p).refs.toList.contains g.symbol
       then (compGlobal p.composites p.functions g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
-    have hc' : (g.status != .declaration || (defsOf true p).refs.contains g.symbol) = true := by
+    have hc' : (g.status != .declaration || (defsOf true p).refs.toList.contains g.symbol) = true := by
       by_cases hdecl : (g.status == .declaration) = true
       · have hm : g.symbol ∈ (defsOf true p).refs := by simpa using hused hdecl
         simp [hm]
@@ -197,6 +194,11 @@ theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalV
     | none =>
       rw [hco] at hobj
       simp only at hobj
+      cases hfp : Slice.CType.fnPtrHeld g.type.ty
+      rotate_left
+      · rw [hfp] at hobj; simp [reject_ne] at hobj
+      rw [hfp] at hobj
+      simp only [Bool.false_eq_true, ↓reduceIte] at hobj
       split at hobj
       · rename_i hf
         obtain ⟨n, hn, hpos⟩ := flt_objSize (cs := cs) hf
@@ -218,6 +220,38 @@ theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalV
 
 /-! ### Declarations the unit uses -/
 
+/-- A checked parameter or result type is one of `Typed.sigTyOk`. -/
+theorem checkSigTy_ok {loc : SrcPos} {w : String} {q : QualType}
+    (h : (checkSigTy loc w q).rejections.isEmpty = true) : Typed.sigTyOk q = true := by
+  unfold checkSigTy at h
+  cases hf : Slice.CType.fnPtrHeld q.ty
+  · rw [hf] at h
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    unfold checkTy at h
+    split at h
+    · rename_i t ht; simp [Typed.sigTyOk, ht, hf]
+    · simp [hf, reject_ne] at h
+  · rw [hf] at h; simp [reject_ne] at h
+
+/-- A checked parameter or result type of the floats slice is one of
+`Typed.sigTyOk` or a floating type. -/
+theorem checkSigTy_okF {loc : SrcPos} {w : String} {q : QualType}
+    (h : (checkSigTy loc w q true).rejections.isEmpty = true) :
+    Typed.sigTyOk q = true ∨ (Slice.QualType.flt? q).isSome = true := by
+  unfold checkSigTy at h
+  cases hf : Slice.CType.fnPtrHeld q.ty
+  · rw [hf] at h
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    unfold checkTy at h
+    split at h
+    · rename_i t ht; exact .inl (by simp [Typed.sigTyOk, ht, hf])
+    · rw [hf] at h
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · exact .inr ‹_›
+      · simp [reject_ne] at h
+  · rw [hf] at h; simp [reject_ne] at h
+
 /-- A checked function type has a signature of the slice. -/
 theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
     (h : (checkFunType loc name f true).rejections.isEmpty = true) : Typed.sliceSig f true = true := by
@@ -228,24 +262,11 @@ theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
   constructor
   · rw [← List.foldl_toArray] at hps
     intro q hq
-    have := (foldl_empty _ (fun q => (checkTy loc s!"a parameter of '{name}'" q true).rejections)
-      (fun acc q => rfl) _ _ (by simpa using hps)).2 q hq
-    unfold checkTy at this
-    split at this
-    · rename_i t ht; simp [ht]
-    · simp only at this
-      split at this
-      · rename_i hf; simp [hf]
-      · simp [reject_ne] at this
+    exact checkSigTy_okF ((foldl_empty _ (fun q => (checkSigTy loc s!"a parameter of '{name}'" q true).rejections)
+      (fun acc q => rfl) _ _ (by simpa using hps)).2 q hq)
   · split at hr
     · rename_i hv; exact Or.inr hv
-    · unfold checkTy at hr
-      split at hr
-      · rename_i t ht; simp [ht]
-      · simp only at hr
-        split at hr
-        · rename_i hf; simp [hf]
-        · simp [reject_ne] at hr
+    · exact Or.inl (checkSigTy_okF hr)
 
 /-- **Every function the unit uses and does not define has a signature of
 the slice** (`Typed.usedDeclsOk`). -/

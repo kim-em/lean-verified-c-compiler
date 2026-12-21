@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsEvalOrder
 import VerifiedCC.C.SemTestsBitFoot
 import VerifiedCC.C.SemTestsSmallGapsFrontend
@@ -145,14 +146,18 @@ address `addr`, as an external object is (`InitMem`). -/
 def zeroBlk (n al addr : Nat) (ty : DeclTy) : Block :=
   { size := n, align := al, contents := fun i => (List.replicate n (.int 0 : AByte)).getD i .undef, alive := true,
     addr := some addr, exposed := true, born := 0, died := none, shared := true, kind := .object true,
-    owner := .unit, volatile := [], ty := ty }
+    owner := .unit, ty := ty }
 
 /-- `g` (block 0, `g.i` zero) and `a` (block 1, zeros). -/
 def gBlk : Block := zeroBlk 4 4 4096 (LW.declTy 0 wTy)
 def aBlk : Block := zeroBlk 16 16 8192 (LW.declTy 0 aTy)
-def m0 : Mem :=
-  { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some aBlk else none, next := 2, clock := 1, retMasks := [],
+def m0₀ : Mem :=
+  { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some aBlk else none, next := 2, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `m0₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def m0 : Mem := { m0₀ with handoffViews := [m0₀.sharedView] }
 
 /-- **`m0` is a startup memory of the unit** (`InitMem`): `g` and `a`
 zero-initialised, shared, exposed and at their load addresses. -/
@@ -161,28 +166,28 @@ theorem m0_init : InitMem LW m0 := by
   have hst : LW.strs = [] := by decide
   have hg : SemTestsMainArgv.Grid m0 := by
     intro b blk hb
-    rcases b with _ | _ | b <;> simp [m0, gBlk, aBlk, zeroBlk] at hb <;> subst hb <;> simp
+    rcases b with _ | _ | b <;> simp [m0, m0₀, gBlk, aBlk, zeroBlk] at hb <;> subst hb <;> simp
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | _ | b
     · cases h
-      exact ⟨gBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide) rfl, rfl, rfl, rfl⟩
+      exact ⟨gBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl⟩
     · cases h
-      exact ⟨aBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide) rfl, rfl, rfl, rfl⟩
+      exact ⟨aBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl⟩
     · simp at h
-  · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | _ | b <;> simp [m0] at h1 h2 <;> omega
-  · intro b h; rcases b with _ | _ | b <;> simp [m0] at h ⊢
-  · intro b blk h; rcases b with _ | _ | b <;> simp [m0, gBlk, aBlk, zeroBlk] at h <;> subst h <;> intro h <;> cases h
+  · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | _ | b <;> simp [m0, m0₀] at h1 h2 <;> omega
+  · intro b h; rcases b with _ | _ | b <;> simp [m0, m0₀] at h ⊢
+  · intro b blk h; rcases b with _ | _ | b <;> simp [m0, m0₀, gBlk, aBlk, zeroBlk] at h <;> subst h <;> intro h <;> cases h
   · intro b blk h
-    rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> simp only [gBlk, aBlk, zeroBlk, true_iff]
+    rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> simp only [gBlk, aBlk, zeroBlk, true_iff]
     · exact .sym (s := ⟨none, "g"⟩) (by rw [hs]; rfl) rfl
     · exact .sym (s := ⟨none, "a"⟩) (by rw [hs]; rfl) rfl
-  · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
-  · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
-  · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
-  · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> rfl
 
 def gV : Ast.Expr := ex (.var (.global "g")) wTy
 def aV : Ast.Expr := ex (.var (.global "a")) aTy
@@ -193,13 +198,13 @@ def incGiN : ExprNode := .incDec false true giE (.signed 32) intTy false
 /-- `g.b[g.i++]`: the decay of `g.b`, plus the index, its indirection, and
 the load, promoted to `int`. -/
 def gbE : Ast.Expr := ex (.member gV 1 1) (.mk (.array charTy (.fixed 4)) {} none)
-def decayGbN : ExprNode := .conv .arrayDecay gbE false false
+def decayGbN : ExprNode := .conv .arrayDecay gbE false false []
 def addGbN : ExprNode := .ptrAdd (rv decayGbN (ptrTo charTy)) (rv incGiN intTy) 1 false
 def derefGbN : ExprNode := .deref (rv addGbN (ptrTo charTy)) true
-def loadGbN : ExprNode := .conv .lvalue (ex derefGbN charTy) false false
-def promoN : ExprNode := .conv .intPromotion (rv loadGbN charTy) false false
+def loadGbN : ExprNode := .conv .lvalue (ex derefGbN charTy) false false []
+def promoN : ExprNode := .conv .intPromotion (rv loadGbN charTy) false false []
 /-- `a[g.b[g.i++]]++`. -/
-def decayAN : ExprNode := .conv .arrayDecay aV false false
+def decayAN : ExprNode := .conv .arrayDecay aV false false []
 def addAN : ExprNode := .ptrAdd (rv decayAN (ptrTo intTy)) (rv promoN intTy) 4 false
 def derefAN : ExprNode := .deref (rv addAN (ptrTo intTy)) true
 def incAN : ExprNode := .incDec false true (ex derefAN intTy) (.signed 32) intTy false
@@ -207,7 +212,7 @@ def incAN : ExprNode := .incDec false true (ex derefAN intTy) (.signed 32) intTy
 def zeroE : Ast.Expr := rv (.intConst 0) intTy
 def add0N : ExprNode := .ptrAdd (rv decayAN (ptrTo intTy)) zeroE 4 false
 def deref0N : ExprNode := .deref (rv add0N (ptrTo intTy)) true
-def load0N : ExprNode := .conv .lvalue (ex deref0N intTy) false false
+def load0N : ExprNode := .conv .lvalue (ex deref0N intTy) false false []
 /-- `a[g.b[g.i++]]++ + a[0]`. -/
 def plusN : ExprNode := .arith .add (.signed 32) (rv incAN intTy) (rv load0N intTy) false
 def fullE : Ast.Expr := rv plusN intTy
@@ -220,7 +225,7 @@ open Lean Elab Tactic VerifiedCC.C.SemTestsSmallGapsFrontend
 /-- `e` with its source positions dropped, for the nodes of `fullE`. -/
 partial def noLoc : Ast.Expr → Ast.Expr
   | .mk n ty cat _ => .mk (match n with
-    | .conv k e a b => .conv k (noLoc e) a b
+    | .conv k e a b _ => .conv k (noLoc e) a b []
     | .arith o k a b f => .arith o k (noLoc a) (noLoc b) f
     | .ptrAdd a b sz s => .ptrAdd (noLoc a) (noLoc b) sz s
     | .deref e s => .deref (noLoc e) s
@@ -319,13 +324,13 @@ theorem gb_member : Red XW (.op (.member gV 1 1) gbTy [gLoc]) m0 (.loc (.blk 0 0
     (.blk (blk := gBlk) (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
 
 theorem gb_decay : Red XW (.op decayGbN (ptrTo charTy) [gLoc]) m0 (.val (.ptr (.blk 0 0)) []) m0 :=
-  .arrayDecay rfl (resolveB (blk := gBlk) rfl rfl rfl 4 1 0 (by decide) (by decide) (by decide))
+  .arrayDecay rfl (resolveB (blk := gBlk) rfl rfl rfl 0 1 0 (by decide) (by decide) (by decide))
 
 theorem gi_inc : Red XW (.op incGiN intTy [gLoc]) m0 (.val (.int 0) [rI, wI]) incGMem :=
   .incDec (c := .int 4 true) (al := 4) (kl := .int) (kc := .int) (r := 1) (x := 0) rfl rfl rfl rfl rfl
     (.ofLoad (.mk (blk := gBlk) (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl
       (decode_ints [0, 0, 0, 0] (by decide))) (by simp))
-    (by decide) (.mk (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl rfl rfl)
+    (by decide) (.mk (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl)
     (by simp [WriteClash])
 
 /-- **`g.i++` reads 0 and its store is deferred** (`Red.defer`). -/
@@ -358,7 +363,7 @@ def ABlk (m : Mem) : Prop := ∃ blk, m.blocks 1 = some blk ∧ blk.alive = true
 theorem a_decay (m : Mem) (hb : ABlk m) :
     Red XW (.op decayAN (ptrTo intTy) [aLoc]) m (.val (.ptr (.blk 1 0)) []) m := by
   obtain ⟨blk, hb, hl, ho, hs, ha⟩ := hb
-  exact .arrayDecay rfl (resolveB hb hl ho 16 4 0 (by simp [hs]) (by simp [ha]) (by decide))
+  exact .arrayDecay rfl (resolveB hb hl ho 0 4 0 (by simp) (by simp [ha]) (by decide))
 
 theorem a_add (m : Mem) (hb : ABlk m) (n : ExprNode) (a i : Ast.Expr) (h : n = .ptrAdd a i 4 false)
     (fp : Footprint) : Red XW (.op n (ptrTo intTy) [.val (.ptr (.blk 1 0)) [], .val (.int 0) fp]) m
@@ -374,7 +379,7 @@ theorem a_inc : Red XW (.op incAN intTy [.loc (.blk 1 0) [rI, wI, rB]]) mF (.val
   .incDec (c := .int 4 true) (al := 4) (kl := .int) (kc := .int) (r := 1) (x := 0) rfl rfl rfl rfl rfl
     (.ofLoad (.mk (blk := aBlk) (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl
       (decode_ints [0, 0, 0, 0] (by decide))) (by simp))
-    (by decide) (.mk (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl rfl rfl)
+    (by decide) (.mk (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide)
 
 /-- **`a[0]` is read** (`Red.load`): 1, after the increment's store. -/

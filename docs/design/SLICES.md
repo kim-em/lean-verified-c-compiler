@@ -62,8 +62,12 @@ In order, each step checked before the next:
    for the new cases; the main theorems must stay proved with only the
    standard axioms.
 5. **Tests.** Accept and reject fixtures (`tests/intake/accept`,
-   `tests/intake/reject`, run end to end against gcc by `tests/run.sh`
-   and by `LowerTests`), mutations for the new intake rules
+   `tests/intake/reject`: `tests/run.sh` compiles the top-level accept
+   fixtures and compares them with gcc, and checks the top-level reject
+   fixtures' expected driver diagnostics; `SliceCorpusTests` reads every
+   fixture without a preprocessor, but for its exclusions, and checks
+   that an accepted one lowers and that a rejected one fails in the
+   frontend or the lowering), mutations for the new intake rules
    (`scripts/mutation_check.py`), difftest with the generator extended to
    the slice, ABI interop for anything passed across calls, Cerberus
    probes where Cerberus covers the construct.
@@ -96,8 +100,8 @@ model*).
   (`Slice.intToIntConv`; see *`_Bool`* below). The intake also accepts the tag
   `defaultArgPromotion` between integer types (`Slice.checkConv`, with
   the same meaning, `convInt`), which the frontend makes for the
-  arguments of a call without a prototype (in the slice for a static
-  definition: *Functions without a prototype*, below) and the
+  arguments of a call without a prototype (in the slice for a
+  definition of the unit: *Functions without a prototype*, below) and the
   trailing arguments of a variadic call (6.5.2.2p6, p7; in the slice
   since *Calls of variadic functions*, below).
 * Arithmetic, comparisons, compound assignment and `++`/`--` are in the
@@ -179,8 +183,8 @@ stays refused, and so does the alignment of an aligned typedef.
   "const or not, not volatile".
 * `const` changes no value, size, alignment or access (C17 6.2.5p26),
   and the semantics already reads it from the declared type: an object
-  defined with a `const` type is read-only (`C.objKind`,
-  `C.localKind`), a store to it is undefined (6.7.3p6, `Mem.Store`), and
+  defined with a `const` type is read-only (its block's declared type,
+  `C.Block.ConstAt`, `Block.WritableAt`), a store to it is undefined (6.7.3p6, `Mem.Store`), and
   its initialiser is an initialisation (`Mem.Initialise`), which a
   read-only object admits (docs/C-SEMANTICS.md, *Accesses*). The
   lowering already followed it: a `const` global is a read-only object
@@ -194,8 +198,8 @@ stays refused, and so does the alignment of an aligned typedef.
   relocation in `.data` instead of a copy relocation, and the checked
   link fails with `LinkError.undefinedRef` (docs/design/CODE-MODELS.md,
   section 1). A `const`
-  local's slot is read-only (`SlotDecl.writable`) and its initialiser an
-  `init`, not a `store`. Writing through a cast to a `const` object is
+  local's slot is read-only by its declared type (`SlotDecl.type`) and
+  its initialiser an `init`, not a `store`. Writing through a cast to a `const` object is
   undefined; the compiler does not detect it.
 * `restrict` is ignored by the semantics (docs/C-SEMANTICS.md: a
   violation is undefined, 6.7.3.1p4, so running the program as if the
@@ -242,7 +246,11 @@ semantics does not yet track `const` per member (docs/C-SEMANTICS.md,
 defined there, though C17 6.7.3p6 makes it undefined. A semantics PR
 for per-member `const` lifts the refusal. Also `volatile` at any level
 (`tests/intake/reject/volatile.c`; `volatile void *` and `const volatile
-void *`: VoidPtrTests `voidptr_qualified`) and qualified floating types.
+void *`: VoidPtrTests `voidptr_qualified`), `volatile` floating types
+among them (#1004). Since #870 `const` and `restrict` floating types are
+in, as the integer ones are (`Slice.QualType.flt?`, `elem?` and
+`object?` take `sliceQuals`); a `const` floating member is refused as
+every `const` member is.
 
 Tests: `tests/intake/accept/const.c` (replacing the rejection fixture
 `const.c`; with calls through prototypes whose parameters' qualifiers
@@ -303,8 +311,8 @@ as `while`'s was.
 The slice is done in three steps, each fully checked: layout and member
 access; copies and initialisers of whole structures; passing and
 returning by value under the ABI. The first step is in; of the second,
-structure assignment of structures with no padding byte is in (the
-aggregates unblocker's PR B, below), and initialisation from a
+structure assignment is in (the aggregates unblocker's PR B, below,
+and, for structures with padding, the nauty padding lift), and initialisation from a
 structure value is not yet.
 
 **Step 1: layout and member access.** The layout is the frontend's
@@ -326,8 +334,8 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   the zeroing (a byte copy from an uninitialised object, later or from
   one of the initialiser's own expressions, or a scalar store of an
   indeterminate value, can bring `.undef` bytes into it,
-  docs/C-SEMANTICS.md `c17-149`, and a character load of a copied
-  pointer fragment gives `undef` once its pointee dies, `c17-143`); one without an initialiser,
+  docs/C-SEMANTICS.md `c17-149`; a copied pointer fragment reads as
+  the byte of its pointer's address, `c17-143`); one without an initialiser,
   meeting the conditions above and the slice's other type and layout
   checks (`memberOk`: no const, volatile, enumerated, `_Bool`, atomic or complex member), is admitted unless it holds a union by
   value at any depth or is `register`-like
@@ -404,7 +412,8 @@ unblocker's PR B), structure parameters and results
 structures (`packed.c`), alignments above 16 (`struct-align.c`),
 member alignment specifiers (`struct-member-alignas.c`, refused by the
 driver on the syntax tree, `Driver.alignedMemberAt`, since the frontend
-keeps only the effective alignment), uninitialised automatic unions, structures holding one, and
+keeps only the effective alignment), uninitialised automatic unions, structures holding one (unless
+every member of the union covers all of it, `Slice.unionFull`), and
 `register`-like structures (`struct-union-uninit.c`,
 `struct-holds-union-uninit.c`, `struct-uninit-reglike.c`), `volatile` members (`struct-volatile-member.c`),
 enumerated members reached through a pointer member
@@ -434,7 +443,7 @@ its whole read; other reads of its operands may be unsequenced with that
 read, as in C17 without conflict), of a
 structure the slice copies (`Slice.copyOk`, `checkAggAssign`;
 `Typed.aggAssignOk`): of the slice (`compOk`), of 1 to 4096 bytes
-(`maxCopySize`), with no padding byte, and whose members at any depth
+(`maxCopySize`), padding bytes allowed (since the nauty padding lift), and whose members at any depth
 are only of integer, pointer, `float` and `double` (since #949), array (of a nonzero length) or such
 structure types, none a bit-field or `volatile` (so no union, `long double`,
 enumerated, atomic or complex member, and no flexible array member;
@@ -444,18 +453,21 @@ nests deeper is refused). Neither operand is `volatile`.
 The lowering takes both addresses and emits the IR's `copy` of the
 structure's size (`Lower.rvalueNode`), the instruction
 `__builtin_memcpy` uses, which now also runs on an exact overlap (`x =
-x`, defined by 6.5.16.1p3, where `Red.memcpy` has none); the proof is
+x`, defined by 6.5.16.1p3, where `Red.memcpy` has none), with the
+structure's padding offsets (`Compile.aggPad`; `__builtin_memcpy`
+passes none), at which the same instruction then writes 0 (the
+instruction selector's zeroing tail of byte stores); the proof is
 `ExprAggCopy.lean` (C's `Red.loadAgg` then `Red.assignAgg`, the
-padding rule `PadStore` keeping every byte since there is no padding).
+padding rule `PadStore` keeping every member byte and letting each
+padding byte be 0, `Frontend.padB_iff` proving the offsets are the
+padding bytes, `C.PadAt`; tests/intake/accept/struct-assign-pad.c).
 These rules are gates in addition to the slice's other refusals, which
 still apply. Each refusal (`tests/intake/reject/struct-assign.c`,
 `tests/lean/StructsTests.lean`) is an obscure corner or a later step:
 
-* a structure with a padding byte (6.2.6.1p6 lets the store change it,
-  `PadStore`, which stores a `.undef` padding byte as a concrete one, so
-  the byte copy, keeping the marker, would not be a store the semantics
-  has), a union (a slice restriction: whole-union assignment is
-  defined, 6.5.16.1p2), a
+* a union, at any depth (a slice restriction: whole-union assignment is
+  defined, 6.5.16.1p2, and its padding is where the member last stored
+  does not reach, 6.2.6.1p7, which the zeroing does not model), a
   bit-field member, a `long double`, enumerated, atomic or complex member, a
   `volatile` member or operand (the copy would access volatile objects,
   events), a flexible array member or an array of no element, or more
@@ -704,14 +716,15 @@ Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
 ### `__builtin_memcpy` (B-4b)
 
 `__builtin_memcpy(d, s, n)` is in the slice when `n` is, as the frontend
-gives it, an integer literal (possibly converted or cast to `size_t`) or a
-`sizeof`, from 0 to 4096; `d` and `s` are pointers of slice types,
+gives it, an integer literal (possibly converted or cast to `size_t`) or an
+unmarked `sizeof` (not `erasedVM`), from 0 to 4096; `d` and `s` are pointers of slice types,
 converted to `void *` and `const void *`; and its value is discarded.
 Its semantics is `Red.memcpy` and, for 0 bytes,
 `Red.memcpyZero` (*Builtins* in `docs/C-SEMANTICS.md`).
 
-* The size (`Slice.memcpyLen?`, `memcpySize?`): an `intConst` or a
-  `sizeofType` of type `size_t` (`unsigned long`: `16UL`, `sizeof x`), or
+* The size (`Slice.memcpyLen?`, `memcpySize?`): an `intConst` or an
+  unmarked `sizeofType` (`erasedVM` false; a marked one is `slice.vla`)
+  of type `size_t` (`unsigned long`: `16UL`, `sizeof x`), or
   an `intConst` under an assignment conversion or a cast to `size_t`, as
   the frontend gives a literal `16` (an `int`) or `(size_t)16`. This is a
   pattern on the builtin's third operand as the frontend elaborates it,
@@ -758,9 +771,9 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   granularity (`Mem.SameObj.ambLink`, `ambUpLow`, `ambLowUp`); a full expression with the copy and a `++`,
   `--` or compound assignment not at its root that the copy may reach is
   refused (`slice.builtin-rmw`); and the copy counts as a call for
-  `slice.call-order`, which refuses a call with a write not at the root
-  and another access unsequenced with it that may be to the same object
-  (a pair across the operands of a sequenced operator is exempt
+  `slice.call-order`, which refuses a write not at the root and another
+  access unsequenced with it that may be to the same object when a call
+  may run between them (conservatively, `Slice.NestedWrite`; a pair across the operands of a sequenced operator is exempt
   anywhere, so `return (x = 1, x) + h(1);` stays in; a pair a call
   orders, a write in its arguments against the update around it, is
   exempt only for the root's store and read, so a nested `x +=
@@ -816,7 +829,8 @@ size, and uses of the value.
 ## `void *` (milestone 4, decision 46)
 
 The intake now accepts `void *` and the conversions between it and the
-other pointer types of the slice (C17 6.3.2.3p1), so that programs using
+slice's object pointer types (C17 6.3.2.3p1; a function pointer's, J.5.7's
+extension, is refused, below), so that programs using
 the C library's allocation and memory functions compile. The conversion
 rule needed no change: `Conv.ptrToPtr` keeps a pointer value (its
 premises: see `Conv.ptrToPtr` and docs/C-SEMANTICS.md, *Alignment*), and `nullToPointer` gives the null pointer for
@@ -835,7 +849,10 @@ which changes which unsequenced accesses are undefined.
   the top-level `restrict` of their parameters). A pointer to `volatile
   void` is not (the qualifiers slice refuses `volatile`).
 * `Slice.ptrToPtrConv`: a `pointerToPointer` conversion between any two
-  pointer types of the slice, implicit (assignment, initialisation,
+  object or `void` pointer types of the slice (a `pointerToPointer`
+  conversion to or from a pointer to a function is refused, *Function
+  pointers* below; a null pointer constant converted to a function pointer
+  by `nullToPointer`, `F p = (void *)0;`, is in, C17 6.3.2.3p3), implicit (assignment, initialisation,
   argument passing, return, the result type of `?:` (C17 6.5.15p6), and
   the operands of a comparison) or cast (lean-c-frontend `docs/AST.md`, *Conversions*: a
   cast between different pointer types is `pointerToPointer` with
@@ -846,10 +863,10 @@ which changes which unsequenced accesses are undefined.
   result is the same either way: a conversion keeps the pointer's value,
   and one from `void *` checks no alignment (`fromVoidPtr`). For a
   structure or union pointer `p` the order matters to the intake:
-  `p == (0, v)` converts `v` to the structure pointer, a conversion
-  `Slice.checkBackCast` refuses (below), while `(0, v) == p` is in; a
-  null pointer constant (`p == NULL` with the host headers' `((void *)0)`) is in
-  in either order (`Slice.nullStart`). This is the slice's rule on the frontend's elaborated
+  `p == (0, v)` converts `v` to the structure pointer, while `(0, v) == p`
+  converts `p`; both are in (since #361's P2, which removed
+  `Slice.checkBackCast`, below), as is a null pointer constant (`p ==
+  NULL` with the host headers' `((void *)0)`) in either order. This is the slice's rule on the frontend's elaborated
 node: an implicit conversion still has to satisfy C's constraints, which
 the frontend checks first (`int *f(long *p) { return p; }`
 violates C17 6.8.6.4p3 and 6.5.16.1p1 and is refused
@@ -863,9 +880,9 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   longer refused by `Slice.checkBackCast` since #755 PR 2 (#221's round
   17 refused it by that size comparison); the other intake checks still
   apply (`(int *)g.bytes` of a union's byte array member stays
-  `slice.union-addr`), and a structure or union destination is judged by
-  `Slice.checkBackCast`'s recognised forms (`Slice.checkCompCast`, below,
-  is gone since #755 PR 3): `Conv.ptrToPtr` checks the
+  `slice.union-addr`), and a structure or union destination is refused
+  for no form (`Slice.checkCompCast` is gone since #755 PR 3,
+  `Slice.checkBackCast` since #361's P2, both below): `Conv.ptrToPtr` checks the
   destination's alignment in every placement the memory permits, so a
   value aligned in all of them converts and one misaligned in all of
   them is undefined, as in C17 (6.3.2.3p7); a value that some permitted
@@ -926,30 +943,23 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   representations, is a conditional outside its recognised forms). Subobject
   provenance (ledger decision 52) lifts the refusal.
 * `Slice.checkBackCast` (interim, Codex rounds 13 to 16 on #221;
-  decision 72): a conversion to a pointer to a structure or union is
-  accepted only in recognised forms, and refused (`slice.conv`)
-  otherwise. Recognised: a chain starting at a null pointer constant (`Slice.nullStart`:
-  `p == (void *)0`, whose right operand the frontend converts to the
-  type of `p`); a round trip, every start of its chain of that
-  type up to qualifiers (`Slice.startsTC`: `(union u *)(void *)&g`,
-  `(struct s *)(void *)&o.in`); a chain of conversions applied directly
-  to a pointer read from an object or returned by a call
-  (`Slice.directBase`: `(struct s *)malloc(n)`, `(struct s *)v`,
-  `(struct node *)n->next`). Refused: everything else, such as the address of
-  a member, or of an object, of another type, and pointer arithmetic
-  between the conversions that hides the chain's start (a literal `+ 0`
-  or `- 0` does not: for `struct s { int a; }` and a structure `struct
-  o { struct s in; int z; } g`, `(struct s *)((char *)(void *)&g.in +
-  0)` is a round trip, in since #755 PR 3 (`Slice.checkCompCast`
-  refused it, as `struct s`'s alignment 4 exceeds `char`'s), and with a
-  union `g` `slice.union-addr` refuses it) (`(union u *)&g.i`, `(union u *)(void
-  *)&g.i`, `(struct s *)g.b`, `(union u *)((unsigned char *)&g.i + 1 -
-  1)`, `((union u *)&h)`, `(struct s *)&x`). C17 6.7.2.1p15 and p16 make
-  many of these point to an enclosing or first-member object, so a
-  member access through them designates a declared member, which the
-  semantics classifies by syntax as a possible representation access
-  (`C.ptrCast`): a spurious unsequenced conflict. The list is
-  conservative; subobject provenance (ledger decision 52) widens it.
+  removed by #361's P2) refused a conversion to a pointer to a structure
+  or union outside recognised forms (a null pointer constant, a round
+  trip, a pointer read from an object or returned by a call), for fear
+  that a member access through it, which C17 6.7.2.1p15 and p16 can make
+  designate a declared member, is classified by syntax as a possible
+  representation access (`C.ptrCast`). It was redundant: the classifiers
+  feed only `Touch.repr`, `C.Conv.ptrToPtr` reads only the types, value
+  and memory, never the operand's syntax, and every access through such a
+  pointer is judged at its own node (`slice.pun`, `checkCondArms`; P1's
+  exemptions, `wideChunk` and `varView`, where the classification cannot
+  matter or is the model's), so the conversion alone adds no execution an
+  admitted spelling (the same value through a pointer variable) lacks.
+  Its removal admits, with no access, comparisons such as `p == (0, v)`,
+  conversions from an integer such as `(struct S *)(int *)n`, and the
+  bare decay `(struct S *)buf` of an `unsigned char buf[8]`, an added
+  spelling of `c17-129` (below; already reached through `unsigned char
+  *b = buf; (struct S *)b`).
 * `Slice.checkCompCast` (issue #418; decision 72; removed by #755 PR 3)
   refused a conversion to a pointer to a structure or union, or to an
   array (of arrays) of them, from a pointer to an object type other than
@@ -959,10 +969,9 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   alignments, not the value's, so it refused also a suitably aligned
   value, whose round trip C17 6.3.2.3p7 defines (issue #361). The two
   conversions shown are in now (tests/intake/accept/struct-from-bytes.c),
-  a pointer to an array of structures staying `slice.type`, and
-  `checkBackCast`'s recognised forms still applying (`(struct S *)(void
-  *)&x` for an `int x` is refused there, as is the bare decay `(struct
-  S *)buf` of an `unsigned char buf[8]`): `Conv.ptrToPtr` checks the value's alignment for
+  a pointer to an array of structures staying `slice.type` (`(struct S
+  *)(void *)&x` for an `int x`, and the bare decay `(struct S *)buf` of
+  an `unsigned char buf[8]`, are in too since #361's P2): `Conv.ptrToPtr` checks the value's alignment for
   the destination (`C.ptrAlign`) in every placement the memory permits,
   so a value some permitted placement misaligns has no step where C17
   defines the placements that align it (C-SEMANTICS `c17-129`, a class
@@ -982,15 +991,30 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   `((unsigned char *)p)[i]`, `*((int *)v + 1)`), which the semantics
   classifies as it does `*p`, or (since #440 PR 3b) to a conversion from
   an integer (`*(int *)n`, `Slice.punBase`; *Pointers and integers*
-  below). Round trips through `void *` alone
+  below); since #361 P1 with pointer arithmetic and `&*` anywhere in the
+  chain (`((const unsigned char *)src + 8)[1]`, `*&*(unsigned char *)n`;
+  `VerifiedCC/Frontend/PunFacts.lean`'s `punBase_repr`: still classified
+  as `*p`), or applied to the address of a variable of an integer type
+  (`*(unsigned char *)&endian`, `Slice.varView`; a byte view of the
+  variable is an access to it, the model choice of `Touch.Same`, and no
+  other declared object overlaps a variable). Since #361 P1 an access
+  whose type has a chunk other than a byte (`Slice.wideChunk`: an
+  integer wider than a character, a pointer, a floating value) is not
+  refused in any spelling: `Touch.Same` reads the classification only
+  for a byte access (`PunFacts`: `C.Touch.same_repr_left`,
+  `same_repr_right`, `wideChunk_size`), so `((struct s *)v)->a` for an
+  `int a`, `*(u64 *)&aData[i]` and `*(int *)&g` are in. Round trips through `void *` alone
   (`*(int *)(void *)p`, `((union u *)(void *)&g)->c`) and qualifier-only
   conversions (`*(int *const *)&p`, as main admitted) are no type
   change. Conservative: may refuse a round trip through an intermediate
-  object pointer type and an access whose `*` an `&` cancels (C17
+  object pointer type and a byte access whose `*` an `&` cancels (C17
   6.5.3.2p3) (see `Slice.goodPun`); both are listed in #361.
-  Refused: everything else, such as
+  Refused: every other byte access, such as
   type-punned accesses written inline (`*(unsigned char *)&g.i`,
-  `((unsigned char *)&x)[1]`), arithmetic or computed offsets between
+  `((unsigned char *)&s)[1]`, `((unsigned char *)&p)[0]` for a pointer
+  `p`, docs/C-SEMANTICS.md `c17-144`), a byte member through a
+  type-changing conversion (`((struct s *)v)->c`, until subobject
+  provenance, decision 52), arithmetic or computed offsets between
   or below the conversions (`((union u *)((unsigned char *)&g + 1 -
   1))->c`, `*(unsigned char *)(void *)(&g.s + (0 + 0))`), conditionals,
   and any member access through a type-changing conversion
@@ -1078,18 +1102,20 @@ type of the slice other than `_Bool`, and `Slice.intToPtrConv`, from an
 integer type of the slice to such a pointer, with `Typed.node'`'s
 matching rules (`pointerToInt`, `intToPointer`). The lowering already
 had both (`IR.Instr.ptrToInt`, `IR.Instr.intToPtr`). Function pointers
-stay out both ways, as the slice has no function pointer type. A member
+stay out both ways (`slice.conv`; fn-ptr F5). A member
 access through an inline conversion from an integer
-(`((struct S *)n)->a`) is refused by `slice.pun`, as one through a
+(`((struct S *)n)->c`, a byte member `c`) is refused by `slice.pun`, as one through a
 type-changing pointer conversion is (`Slice.tcIn`; `slice.expr` first
 where `Slice.mixedConv` applies); an element access through one
 (`*(int *)n`, `((unsigned char *)n)[i]`, `*((int *)n + 1)`, `*((int *)n - 1)`: a direct
 chain of conversions with at most one pointer offset outside it, as in
-`*(q + i)` and `*(q - i)`, so `*(const int *)((int *)n + 1)` is refused) is admitted (`Slice.punBase`;
-`*(k ? p : (int *)n)` stays refused), and `Slice.checkBackCast`'s
-forms are unchanged (`(struct S *)(int *)n` stays refused). A
+`*(q + i)` and `*(q - i)`; since #361 P1 any pointer arithmetic in the chain, `*(const unsigned char *)((unsigned char *)n + 1)`) is admitted (`Slice.punBase`;
+`*(k ? p : (unsigned char *)n)` stays refused; any access wider than a byte is admitted since #361 P1, `Slice.wideChunk`), and since #361's P2
+(`Slice.checkBackCast` removed) `(struct S *)(int *)n` is in too. A
 pointer-to-integer conversion the frontend retains in a static
-initializer is refused (`slice.init`, `Slice.checkStaticInit`; a numeric
+initializer is refused (`slice.init`, `Slice.checkStaticInit`, when
+`checkExpr` finds no reason in the whole scalar, else every reason it
+finds, such as `slice.conv`; a numeric
 value it folds is an integer constant), and neither conversion is pure
 for an automatic object's initialiser checks (`Expr.readsNothing`).
 Three cases follow. Retained stores out of layout order, with a
@@ -1104,10 +1130,9 @@ value with a conversion is `slice.range`'s. A static object's
 initializer is checked as its values (`checkStaticInit`). Through lean-cc, the driver's
 `Driver.BoolInit` refuses a scalar or integer-array static `unsigned
 long t = (unsigned long)&x;` (an object's name) and `long t = (long)(int
-*)0;` (a pointer declarator) before the slice check, while a structure
-or union member reaches it if the aggregate's token check passes and
-the conversion is retained, as `struct { unsigned long n; } s = {
-(unsigned long)&x };` does (issue #807) (docs/C-SEMANTICS.md, *Restrictions
+*)0;` (a pointer declarator) before the slice check, and a structure or
+union's member initialisers by the rule of `Driver.BoolInit.compInitBad`'s
+docstring (RC-1b, issue #807) (docs/C-SEMANTICS.md, *Restrictions
 of the supported domain*). The
 semantics and what the lift reaches are in docs/C-SEMANTICS.md, *Lifted
 by #440 PR 3b*. Tests: tests/intake/accept/ptr-int.c and the #440 PR 3b
@@ -1315,7 +1340,11 @@ number of SSE arguments (`Frame.alSet`, psABI 3.5.7): since #692's S3b
 the shipped C intake admits floating named parameters of a variadic
 call, so `v(2.5, 1)` against `int v(double, ...)` sets it to exactly 1
 (`Frame.alSet`), and with none it is 0; tests/abi/s3-22int-double
-checks the psABI's bound, from 1 to 8, at the callee.
+checks the psABI's bound, from 1 to 8, at the callee. Since #868 a
+`double` trailing argument is in too (`printf("%f", x)`; a `float` one
+reaches the call promoted to `double`), counted with the named ones
+against the eight SSE ones and passed, as they are, in the next vector
+register, `%al` counting it.
 
 * `Slice.checkVaArgs` refuses a variadic call passing more than 22
   INTEGER or more than eight SSE arguments (`Slice.intCount` counts every
@@ -1327,8 +1356,8 @@ checks the psABI's bound, from 1 to 8, at the callee.
   a floating named parameter takes a vector register and counts
   against the eight SSE ones, the shipped intake admitting them since
   #692's S3b), and a trailing argument whose type is not an integer or
-  pointer type of the slice (`slice.type`; a `double` trailing argument
-  is refused, #868, though it would go in a vector register). `Typed.callArity` states the count, which the
+  pointer type of the slice nor, since #868, `double` (`slice.type`,
+  `Slice.checkVaArgTy`: a `long double` or structure one, say). `Typed.callArity` states the count, which the
   emission proof needs (for a call through a variadic prototype,
   `Bounds` bounds only its fixed parameters; a call without a prototype
   it bounds at its arguments, `Slice.callType`, *Functions without a
@@ -1358,21 +1387,182 @@ its output and its library calls compared with gcc's), the Lean tests
 `variadic_call_checked`, `variadic_callType` and
 `variadic_definition_refused` (tests/lean/IntakeTests.lean) and
 `typed_callArity` (IR/Lc/LowerTests), with their mutations, `tests/intake/reject/variadic.c` (a
-definition), `variadic-many.c` (23 arguments), `variadic-double.c` and
-`variadic-struct.c`, and the ABI test's varargs calls
-(`tests/abi/varargs/`, TESTING.md, with stack arguments and a callee
-that overwrites them). Missing: calls passing more than 22 INTEGER or
+definition), `variadic-many.c` (23 arguments), `variadic-sse-nine.c`
+(nine SSE arguments), `variadic-long-double.c` and
+`variadic-struct.c`, `tests/intake/accept-libc/printf-double.c`
+(`double` and promoted `float` trailing arguments: one, two and eight,
+and two after integer stack arguments), and the ABI test's varargs calls
+(`tests/abi/varargs/`, TESTING.md, with stack arguments, a callee
+that overwrites them, and `double` trailing arguments read back by
+GCC's `va_arg` with `%al` checked, #868). Outside the compiler slice: calls passing more than 22 INTEGER or
 eight SSE arguments (`unclassified` on the tracker since `bounds` was
-retired, #755), floating
-and aggregate trailing arguments, and variadic definitions
+retired, #755), `long double` and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).
 
-## Functions without a prototype (the `functions` unblocker, PR B)
+## Function pointers (fn-ptr F3a)
+
+The intake accepts pointers to function types (`Slice.Ty.fn`, with its
+parameter list `Slice.TyList`): a pointer, unqualified or `const`, to a
+prototyped, non-variadic function type with plain qualifiers. Its
+result is `void` or a signature type, and its parameters are signature
+types: integer types or pointer chains ending in an integer type,
+unqualified `float` or `double`, or `void`, through arrays too (`int`,
+`long *`, `char **`, `const void *`, `int (*)[3]`, `double *`, `float
+(*)[4]`: a pointer to a floating type is a pointer value, and a floating
+scalar parameter or result is still refused; `Slice.Ty.fnSigOk`: no structure,
+union or function pointer at any depth, so `int (*)(struct S *)` is
+refused). A call through one passes at most `Slice.maxCallArgs` (22)
+arguments, and `Bounds` caps every call's type at the same 22 INTEGER
+parameters (`Bounds.maxParams`, stack arguments since #776). Admitted:
+
+* a function designator decaying to its address, as a value (C17
+  6.3.2.1p4): `int (*f)(int) = inc;`, `g = inc;`, `ops[i] = add;`, and a
+  static initialiser naming a function (`DataItem.addr`), such as rpn's
+  `static long (*const ops[4])(long, long) = {add, sub, mul, mod};`;
+* local, global and array objects of function-pointer type, loaded and
+  stored at `C.Chunk.fnPtr`: the lowering's load carries the
+  `LoadKind.fnPtr` marker, and its store is a pointer store, whose
+  encoding agrees with the C chunk's (`encode_fnPtr`);
+* a call through a function pointer (6.5.2.2p1): `fp(x)`, `ops[i](a,
+  b)`, `(*fp)(x)`, lowered to `Callee.indirect`; its type is the
+  pointee's (`Typed.calleeCompat`, `Typed.fnPtrTo`: equal as slice types,
+  which project away some pointed-to qualifiers; the frontend's `CallOK`,
+  through `WellTyped`, gives the exact type);
+* `==` and `!=` between function pointers (6.5.9p6), a null pointer
+  constant converted to a function pointer (6.3.2.3p3), a function
+  pointer as a condition (`toBool`) and as an operand of `?:`;
+* a function-pointer member reached through an object pointer, with no
+  `.member` node: a pointer to the structure or union converted to a
+  pointer to the member's type (C17 6.7.2.1p15, p16: `F *p = (F *)s;
+  (*p)(41)`, for `struct S { F cb; }` or a union holding an `F`), or a
+  character pointer to it advanced by the member's offset and converted
+  (6.3.2.3p7, 7.19p3: `(F *)((unsigned char *)s + offsetof(struct S,
+  cb))`). The first-member conversion may be applied inline to a
+  pointer read from an object or returned by a call (`(*(F *)s)(41)`,
+  `(*(F *)get_s())(41)`: `Slice.goodPun`); the offset form is held in an
+  `F *` object first (`F *q = (F *)(b + 8); *q = inc;`), since an
+  inline conversion of an arithmetic result (`*(F *)(b + 8)`) is
+  `slice.pun`, as any such type-changing access. Loads and stores through it alike are ordinary
+  F3a object accesses at `C.Chunk.fnPtr`, which the proofs cover
+  (tests/intake/accept/fnptr-member-cast.c, with the objects defined by
+  its foreign component). The aggregate itself is in the slice, as
+  before F3a: its objects, zero-initialised or with null members, its
+  other members' accesses (`p->tag`, `state->strm.avail_in`), its
+  assignment (`*p = *q`) and pointer arithmetic on a pointer to it
+  (tests/intake/accept/fnptr-member-held.c).
+
+Refused until fn-ptr F3b (`slice.type`, `slice.member`, `slice.conv`,
+`slice.expr`, each message naming F3b): a function-pointer parameter or
+result (`Slice.checkSigTy`, `CType.fnPtrHeld`; qsort's comparator), a
+variadic argument holding one (`Slice.checkVaArgs`), a member access
+whose type holds one (a pointer to a function, or an array of or
+pointer to one, `CType.fnPtrHeld`; not a structure or union holding
+one: `Slice.checkExpr`'s `.member`, `slice.member`: read, assigned,
+called through or addressed), an initialiser storing one, other than a
+null pointer constant, into a member, at any depth (`checkInitStep`,
+`StaticInit.fnMember`, `slice.init`; access through an object pointer,
+above, is F3a's), a
+pointer conversion
+between distinct function pointer types (`Slice.ptrToPtrConv`, C17
+6.3.2.3p8; an identity cast, `(F)f`, is refused as every identity
+pointer cast is, #808's, and F3b leaves it so), and `&f` (a
+designator decays without it). Refused, and not lifted by F3b
+(`slice.conv`, routed to gnu-ext): a conversion between a function
+pointer and an object pointer or `void *`, other than of `(void *)0`
+below, as slice policy, whatever the value: C17 defines a cast of a
+null pointer value alone (6.3.2.3p4, 6.5.4, as of `F p = 0; (void *)p`),
+and of any other value it is no C17 conversion (6.3.2.3p1, p8) but a
+common extension J.5.7 lists; an implicit one (`void *v = fp;`, `return
+p;` from a function returning `void *`) violates 6.5.16.1p1 whatever the
+value, a null one included, and gets this message only when it reaches
+the slice check: under `-std=c17` the frontend rejects it first
+(`[conv.incompatible-pointer]`, C17 6.7.9p11, 6.5.16.1p1), and under
+`-std=gnu17` it reaches the check; and with it a `__builtin_memcpy` operand converted
+from a function pointer (`Slice.checkMemcpyPtr`, whose message suggests
+`&fp`: a copy of a function pointer object's bytes passes its address,
+an object pointer, which F3a admits). The null pointer constant
+`(void *)0` compared with a function pointer, in either order, or cast
+to one (`p == (void *)0`, `(void *)0 == p`, so `p == NULL` with `<stddef.h>`'s
+`NULL` as the host's GCC defines it, `((void *)0)`, tests/intake/accept/funptr.c, and `(F)(void *)0`; C17 6.3.2.3p3) is admitted since the
+lean-c-frontend pin of #887, which converts it as a null pointer
+constant (`nullToPointer`; tests/intake/accept/funptr.c). An earlier
+frontend gave it as `pointerToPointer` between `void *` and the function
+pointer type, which the slice refused with a message naming F3b
+(`checkConv`'s `nullSrc`, `checkCmpR`); those refusals remain for such a
+frontend's output. `F q = (void *)0;`, `q = 0` and `q == 0` are
+admitted too. A known gap: the frontend folds a static initialiser's
+constant condition and keeps only the selected arm. The slice walks the
+retained typed initialiser, so `static F p = &f ? f : 0;` is refused
+(`slice.expr`, tests/intake/reject/fnptr-addr-cond.c), but a condition
+the frontend folds to arithmetic before the slice sees it, such as
+`(&f != 0) ? f : 0`, reaches no check of `&f` and is admitted, its
+value correct (#862, the frontend's kim-em/lean-c-frontend#367).
+A function the condition designates is still used: `static F p =
+missing ? impl : 0;` with `missing` static and never defined is refused
+(`slice.static`, C17 6.9p3, tests/intake/reject/fnptr-static-cond.c);
+behind an arithmetic condition, `(missing != 0) ? impl : 0`, which the
+frontend folds first, it is not, the same #862 gap. Refused for good or until
+fn-ptr F5: relational comparison (a constraint violation, 6.5.8p2; the
+frontend refuses it, `expr.type`), arithmetic (`slice.expr`), and
+conversions between function pointers and integers (`slice.conv`). A
+pointer to a variadic function type is refused (`slice.type`, its
+message naming the variadic type, under fn-ptr: a call through it is a
+later fn-ptr stage), and one to an unprototyped function type too (its
+message naming that, under `functions`). A refused type does not hide
+its operation's reason: arithmetic on, a conversion from or to, and
+`&f` of such a pointer also report their own (`Slice.refusedOpWhy`).
+The decay of `*p` (`F q = *p;`) is admitted and gives `p` back, for a
+null `p` (the null pointer) and for one holding any other address where
+no function is, *more defined than C17* (6.5.3.2p4: GCC's folding, as
+for a weak function's `*f`; it forbids eliminating such a path for the
+invalid indirection alone, docs/C-SEMANTICS.md, c17-158;
+`SemTestsFnPtr.null_deref`, `null_deref_decay`).
+Through lean-cc, a PIC compile refuses the address of a function with
+external linkage, by a conservative scan of the elaborated bodies and
+the flattened static initialisers (it refuses `(void)ext;`, whose
+address lowering drops, and does not see a static initialiser's
+condition the frontend folds: `static F p = ext ? impl : 0;` and `(&ext
+!= 0) ? impl : 0` are admitted under `-fPIC`, #862; `&ext ? impl : 0` the
+slice refuses) (`Driver.FnAddr`, `[driver.fn-addr-pic]`;
+docs/COMPLETENESS.md, CODE-MODELS.md §10; and, in `--check-image` of a
+shared object, whatever the units' code model). A non-PIE build refuses
+a declared function's address (`[driver.fn-addr-nopie]`, CODE-MODELS.md
+§2, #859) in two separate places. A `-fno-pie` compile refuses the
+address of a function with external linkage the unit only declares,
+whether or not another unit defines it (`FnAddr.noPieRefusal`). A
+dynamically linked non-PIE executable's check (the delivery link's and
+`--check-image`'s) refuses, in its kept C units, the address of a
+function no kept lean-cc unit of the link defines with external linkage
+(`FnAddr.linkNoPieRefusal`; another compiler's object does not count), which catches `-fPIE` units linked
+`-no-pie` at a checked link. A link outside the check's scope (`-static`,
+`-z lazy`: `Build.uncheckedReason`) runs no check and so not this guard.
+It gets the driver's unchecked note, and `-fvcc-require-image-check`
+refuses it.
+
+`Typed`'s `isPtr` and `qIsPtr` are object and `void` pointers only (C17 6.3.2.3p1); `isFnPtrE` and
+`qIsFnPtr` are the function-pointer predicates. The semantics is
+unchanged: a call through a pointer finds the function's block
+(`CallStep` needs the pointer's provenance to be that function block's:
+one with empty or object provenance at the function's address goes
+`wrong`, `c17-157`), and one through a pointer the environment supplies to a
+function the units neither refer to nor were given has no block and is
+undefined, `c17-151` in docs/C-SEMANTICS.md (not yet kept out,
+`SemTestsFnPtr.anon_call_wrong`). A function pointer rebuilt from a
+partly overwritten representation whose function was never exposed has
+empty provenance too, `c17-152` (not yet kept out, fn-ptr F5, #754).
+
+Tests: `tests/intake/accept/funptr.c` (an rpn-like table, globals, `==`,
+`!=`, `?:`, a local array, `(*fp)(6)`), `indirectcall.c`, the reject
+fixtures `tests/intake/reject/fnptr-*.c` and `funaddr.c`, and the
+driver's PIC refusal tests (tests/run.sh, *shared*).
+
+## Functions without a prototype (the `functions` unblocker, PR B and its successor)
 
 The intake admits a function without a prototype (C17 6.7.6.3p14: a K&R
 definition with an identifier list, or a definition `T f() { ... }`,
-6.9.1p7: neither gives a prototype) when it is a static function the unit
-defines, and a call through a type without a prototype when it is a
+6.9.1p7: neither gives a prototype) when the unit defines it, at any
+linkage (static ones since PR B, external ones since the definitions PR
+that followed), and a call through a type without a prototype when it is a
 direct call of such a definition, the function's type (merged over its
 declarations) having no prototype (`Slice.checkFunction`,
 `Slice.unprotoCallOk`, `slice.call`). The call must pass as many
@@ -1390,18 +1580,40 @@ exceptions. The call is typed at the arguments' types (`Typed.node'`,
 `Lower`, `Lower.sigOf?` of `Slice.callType`), which is the signature the
 definition is lowered at (`Lower.func`, `Lower.sigOf?` of
 `Slice.defType`), the two types being compatible. `scripts/tracker/classics/gcdkr.c`
-compiles.
+and `powkr.c` compile.
+
+Another unit, or the environment, may call an external definition
+without a prototype. Another unit of the program calls it through a
+prototype (a declaration without one is refused, below), which converts
+the arguments to its parameter types (6.5.2.2p7). C checks the call
+against the definition: the converted arguments must agree with the
+parameters' passed types, without the exceptions of 6.5.2.2p6, which
+need a call without a prototype (`C.ArgsOK` in `C.CallStep.internal`),
+and the link checks every prototype of the symbol against the promoted
+parameter types (6.7.6.3p15, 6.2.7p2; `C.Linked.WF.knrProto`, the
+driver's link check). The call is lowered at the prototype's signature
+and the definition at its parameters' declared types, which C's check
+makes the same signature (`Proof.Lower.call_sig_old`). The environment
+calls in at the parameters' passed types (`C.Step.callIn`, `InArgs`),
+the declared ones in the slice. `tests/fixtures/knr-proto` calls a K&R
+definition and one with an empty list from another unit, and
+`tests/run.sh` refuses the links of prototypes that disagree (`int
+f(int);` against `int f() { ... }`, `int g(long);` against a K&R `int`
+parameter). `int main() { ... }` and a K&R `main(argc, argv)` are taken
+(`tests/intake/accept/main-empty.c`, `accept-libc/main-knr.c`).
 
 Refused, with their C17 status:
 
-* an external function without a prototype, a declaration of a symbol
-  the unit uses or a definition the intake keeps (another unit or the
-  environment can call or define it, and the slice lowers such a call by
-  a prototype; an unused declaration, `int unused();`, skips this
-  intake prototype check, though it still takes part in the link's
-  compatibility check when its symbol is in the program, C17 6.2.7p2): defined by C17, a slice restriction
-  (`tests/intake/reject/knr.c`, `knr-empty-ext.c` for an external
-  definition with an empty list, `unproto.c`);
+* a function without a prototype that the unit uses and does not
+  define: external (another unit or the environment defines it, and the
+  slice lowers such a call by a prototype; an unused declaration,
+  `int unused();`, skips this intake prototype check, though it still
+  takes part in the link's compatibility check when its symbol is in
+  the program, C17 6.2.7p2): defined by C17, a slice restriction
+  (`unproto.c`; issue #1153 for calls through such a declaration);
+  static: not C17 (6.9p3, a constraint: the unit must define an
+  internal-linkage identifier it uses), refused by `checkStaticDecl`
+  too;
 * a call through a type without a prototype of a function whose type
   has one (`int f(); ... f(1) ... int f(int x) { ... }`): defined by C17
   when the promoted arguments are compatible with the parameters
@@ -1451,12 +1663,14 @@ every function block that exists, that it is the link's definition of
 its symbol or the environment's (`FunBlocks`, an invariant of `InvAt`,
 `InvAt.funs`, for every function symbol so that other callers can use
 it; that the blocks exist at startup is `InitMem`'s), and
-`Proof/Lower/CallTarget.lean` shows that for a static definition the
-definition the call reaches is the unit's own (`callTarget`), at the
-type the intake checked. Tests: `tests/intake/accept/knr-static.c` (K&R
+`Proof/Lower/CallTarget.lean` shows that for a definition of the
+caller's unit, of any linkage, the definition the call reaches is the
+unit's own (`callTarget`), at the type the intake checked. Tests:
+`tests/intake/accept/knr-static.c` (K&R
 and `()` definitions, an `int` passed a promoted `signed char`, an
 order-sensitive `long` pair beyond 32 bits, a pointer and no parameter,
-a typed null pointer, run against gcc), the reject fixtures above
+a typed null pointer, run against gcc), `tests/intake/accept/knr-ext.c`
+(external K&R and `()` definitions), the reject fixtures above
 (`knr-long-arg.c` with the call in an initialiser, `knr-int-zero.c` an
 integer zero for a pointer parameter, `knr-proto-after.c` the prototype
 after the definition), `tests/run.sh`'s parameter bounds of a K&R
@@ -1465,13 +1679,14 @@ seventh and 22nd observed, 23 refused at both), its K&R parameter
 refusals (a `volatile int` for its type alone, a `float` as passed
 with another type) and its admitted `double` parameter (compiled and
 run, a `2.5` argument observed), the merged-prototype
-diagnostic of `knr-later-proto.c`, `IntakeTests.unproto_call_checked` and `unproto_function_checked`,
+diagnostic of `knr-later-proto.c`, `IntakeTests.unproto_call_checked`, `unproto_call_message` and `unproto_function_checked`,
 and `VerifiedCC/Proof/Lower/SInvAtTests.lean`'s K&R `float` and `double`
 cases (a direct call passing a `float` as a `double` lowers at the
 flag, at `double` signatures; eight `double` parameters admitted, nine
-refused at the definition and the call). `scripts/tracker/classics/powkr.c`, with external K&R
-definitions, is the functions unblocker's only-blocker demo now that
-`gcdkr.c` compiles.
+refused at the definition and the call). `scripts/tracker/classics/fwdcall.c`, with calls
+through `T f();` declarations of later prototype-form definitions, is
+the functions unblocker's only-blocker demo now that `gcdkr.c` and
+`powkr.c` compile.
 
 ## `_Noreturn` functions (the `functions` unblocker)
 
@@ -1746,8 +1961,9 @@ arrays to a pointer to its first row (6.3.2.1p3), `p[i][j]`, `(*p)[j]`,
 row-pointer arithmetic, differences and comparisons (6.5.6, 6.5.8,
 6.5.9), `&m`, `sizeof`, and conversions between such pointers and
 `void *` or other object pointers, under the conversion guards of any
-pointer (`slice.pun`: `(*(int (*)[3])v)[0]` for a `void *v` is refused,
-while `int (*p)[3] = v; return (*p)[0];` is in). The semantics is unchanged: it had
+pointer (`slice.pun`: `(*(unsigned char (*)[3])v)[0]` for a `void *v` is refused,
+while `unsigned char (*p)[3] = v; return (*p)[0];` is in, and since #361
+P1 so is the `int` read `(*(int (*)[3])v)[0]`, `Slice.wideChunk`). The semantics is unchanged: it had
 arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
 
 * `Slice.Ty.arr t n`, an array of `n` elements of `t`, is a pointer's
@@ -1767,9 +1983,9 @@ arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
   target to be `elem?` of the array's element: `int [2][3]` decays to
   `int (*)[3]` only.
 * A conversion to a pointer to an array (`(state_t *)buf` from an
-  `unsigned char *`, `(int (*)[3])cp` from a `char *`) is not refused by
-  `Slice.checkBackCast` (since #755 PR 2 it refuses no stricter scalar
-  alignment either): `C.Conv.ptrToPtr` checks the element's alignment
+  `unsigned char *`, `(int (*)[3])cp` from a `char *`) is not refused
+  (`Slice.checkBackCast` refused no stricter scalar alignment since #755
+  PR 2, and is gone since #361's P2): `C.Conv.ptrToPtr` checks the element's alignment
   (`C.ptrAlign`, `rowAlign`) in every placement the memory permits, and
   a value some placement misaligns is `c17-129`'s case, as for a scalar
   destination.
@@ -1792,15 +2008,12 @@ arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
   g = {.n = 3};` is in; an automatic one with that initialiser
   is refused, `slice.init`: MultidimTests `multidim_programs`).
 
-Decision 72: one case admitted here is less defined than C17,
-c17-153 (#783): the decay of `*p` for a pointer to an array of fixed
-length that the compiled unit receives from foreign code (a result, an
-argument, shared storage or, where c17-154's rebuilt pointer gives a block, a startup value; no cast needed for a member
-`int rows[][3]`, docs/C-SEMANTICS.md, c17-153) designating an empty
-flexible array member, asks
-the row's bytes, where C17 6.7.2.1p18 defines it; it stays admitted until
-the semantic fix (`SemTestsMultidim.flex_row_decay_stuck` pins it). The
-others are more defined: row bounds are the whole object's (c17-17,
+Decision 72: the departures from C17 that the decay and row rules
+admit here are all more defined. The decay of `*p` for a pointer to an array asks no bytes (c17-160, since
+#783): a row one past the end of its object, or only partly in it,
+decays, as an empty flexible array member's as-if element may be there
+(C17 6.7.2.1p18; `SemTestsMultidim.flex_row_decay`, a pointer to such a
+member from foreign code); row bounds are the whole object's (c17-17,
 c17-104), and the decay of `*p` through an ambiguous pointer commits
 nothing (c17-108); a `register` array of arrays and an `int a[static
 2][3]` parameter reach the compiler as their one-dimensional forms did
@@ -1812,7 +2025,7 @@ Tests: tests/lean/MultidimTests.lean (`object_multidim`,
 `ptr_to_array_types` and `decay_row`, with their mutations, and the
 regressions `backcast_array`, `multidim_programs` and
 `multidim_outside`), VerifiedCC/C/SemTestsMultidim.lean
-(`frontend_row_stride`, `flex_row_decay_stuck`) and
+(`frontend_row_stride`, `flex_row_decay`, `row_decay_one_past`) and
 `tests/intake/accept/arrays2d.c` (its output compared with gcc's). Two
 reject tests, `ptr-to-array.c` and `matrix.c`, are accepted now and
 removed. Missing: automatic initialisers of arrays of arrays, arrays of

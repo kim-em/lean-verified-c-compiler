@@ -121,8 +121,12 @@ intake (the `hiddenLibrarySymbol` refusal of a library symbol under
 `-fvisibility=hidden`, tests/visibility) can still refuse a source that
 `-fsyntax-only` accepts. The slice checker
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
+It runs in the compiles' code model (`harness.CODE_MODEL_CC`, `-fno-pie`,
+given after the file), whatever the checker's default: the verdict
+depends on it, since a non-PIE compile refuses an imported function's
+address (`[driver.fn-addr-nopie]`) and `__PIE__` selects source.
 `harness.probe_slice` requires it to accept an in-slice probe and to
-reject an out-of-slice one (a `double` function) with a `[slice.*]`
+reject an out-of-slice one (a `long double` function) with a `[slice.*]`
 diagnostic. `--slice auto` (the default) uses it when it is available and
 otherwise falls back to `check_slice.py`, a lexical approximation
 (keywords, literals, punctuators, casts, function-pointer declarators);
@@ -143,7 +147,7 @@ the frontend's warnings and notes, if any, then exactly one
 refusal), then the summary `lean-cc: 1 of 1 C inputs rejected` (the
 harness gives the checker one C input). The line
 must be one of the driver's subset refusals, compared in full with its
-text in `Driver/Frontend.lean` (`harness.subset_reason`). The driver
+text in `Driver/Frontend.lean` or `Driver/FnAddr.lean` (`harness.subset_reason`). The driver
 does not print them as diagnostics. One comes before elaboration, and
 may follow a preprocessing error (an `#error` after the include, say),
 which then decides as the diagnostic rule below says:
@@ -154,11 +158,16 @@ which then decides as the diagnostic rule below says:
 The others are refusals of units that lean-c-frontend accepted
 (`frontendSlice`):
 - an overflowing constant, or an overflow check that could not be
-  completed, located at the input's path;
+  completed, or an explicit hidden visibility on a C library name
+  (`[driver.hidden-library]`, which `-c` also prints for a name hidden
+  otherwise), located at the input's path;
 - a folded `%`, or a static initialiser's token that
   `Driver.BoolInit` refuses (one that may form a pointer or convert one
   to `_Bool`, an identifier it does not admit, or any identifier or
-  `__builtin_offsetof` in a unit with a scope hazard), located
+  `__builtin_offsetof` in a unit with a scope hazard), or the address of
+  a function with external linkage in a PIC compile, or of one the unit
+  only declares in a non-PIE compile (`Driver.FnAddr`,
+  `[driver.fn-addr-pic]`, `[driver.fn-addr-nopie]`), located
   at `FILE:L` or `FILE:L:C`.
 
 The diagnostic rule comes first, unchanged from before: any
@@ -179,7 +188,13 @@ before the diagnostic rule). A diagnostic that only quotes such words,
 whether a frontend warning or an error at a `#line` name that starts
 `lean-cc: `, is not one. Those errors include a failed
 preprocessor probe, whose message may quote an `error:` diagnostic; the
-frontend's checker rejecting its own output; and an internal error. The startup probe's out-of-slice program must be
+frontend's checker rejecting its own output, unless the intake refuses the
+pruned program (since fn-ptr F3a the driver then reports the intake's
+diagnostics, `Compile.sourceCheck`'s, of Slice, Bounds and Names alike,
+`Driver/Frontend.lean`, a rejection like any other: `[slice.type]` for a
+qualified function type the frontend keeps, as in `typedef int FT(int);
+const FT *p;` with `p(1)`, C17 6.7.3p9; the qualifier it drops, in `extern const FT f;`,
+is c17-163's, lean-c-frontend#384); and an internal error. The startup probe's out-of-slice program must be
 rejected by the same rule, with a `[slice.` diagnostic, and so must the
 self-tests' function-pointer program (`slice` exits 1 for rejections and
 2 for checker errors). Any other failure of the checker (a
@@ -205,7 +220,8 @@ return type), one-dimensional `int` arrays (global and local, with
 initialisers), functions (up to eight parameters), `if`/`else`, `while`,
 `return`, globals (`static` and external, initialised or not, and global
 pointers initialised with addresses), and direct calls of named
-functions, including external ones. There is no function pointer, no
+functions, including external ones. There is no function pointer (the
+`+fnptr` feature below adds them), no
 other type, no
 cast, no pointer subtraction, no string, character or floating literal,
 and no varargs (the program defines no variadic function and calls
@@ -234,9 +250,16 @@ parameters (#755): it was on by default until generator version 3, when
 lean-cc began compiling C, and stays opt-in so that the default output
 keeps its meaning. The opt-in feature `+fnptr` adds
 function pointers (`int (*)(int, int)` locals, indirect calls,
-`dt_apply`), which are outside the slice; it is kept for later
-slices, and both slice checks reject its output (the lexical fallback
-checks the first slice whatever features were generated). The opt-in
+`dt_apply`), whose function-pointer parameters are outside the slice
+until fn-ptr F3b; it is kept for that slice. The lexical fallback, which
+checks the first slice whatever features were generated, rejects every
+`+fnptr` program. The real intake (since fn-ptr F3a) rejects one that
+calls `dt_apply`, whose prototype takes a function pointer, but accepts
+one whose function pointers are locals only, with `dt_apply` uncalled:
+medium seed 3 calls it, and is the rejected example of the driver tests
+(tests/difftest/quick.sh); medium seed 81, the accepted example there,
+does not, and has a function-pointer local called indirectly (medium
+seed 10 has locals but no indirect call). The opt-in
 feature `+loops` adds `do`-`while` and `for` loops (with and without a
 step, and `for (;;)` left by `break`) and guarded `break` and `continue`
 inside loop bodies, all in the first slice since milestone 4; every loop
@@ -876,9 +899,9 @@ only if it was derived from a third-party program.
   - writes through its value pointers;
   - calls back into the other unit: it calls each of its callbacks,
     named functions `cb_K_I` with up to 9 `int` parameters defined in
-    `caller.c`, with known arguments, and checks the result. The first
-    slice has no function pointers, so these are direct calls of
-    external functions, across the two units.
+    `caller.c`, with known arguments, and checks the result. The
+    slice has no function-pointer parameters until fn-ptr F3b, so these
+    are direct calls of external functions, across the two units.
 
   `callee_0` always has stack arguments, a value pointer on the stack,
   and a callback that itself takes stack arguments.
@@ -1008,7 +1031,14 @@ slot and count) stores the same fold in a global; and call 9, of
 seventh on the stack (narrow ones and pointers among them; call 14's
 one stack argument alone in its slot); call 16, of `vmix6`, has six
 named parameters, so that the callee's first `va_arg` reads the overflow
-area; and call 12, of `vclob`, passes
+area; calls 17 to 21 (#868) pass floating trailing arguments, which
+`vfold` (called by `vmix`, and by `vmixd` for call 21) reads with
+`va_arg` and records by position as their 64 bits (copied with
+`memcpy`), compared one by one as well as through the fold: one `double`, a `float`
+promoted to `double` and a negative one among integer arguments, eight
+(the most the slice passes), two after eight trailing INTEGER arguments
+(the seventh to ninth INTEGER operands on the stack), and, through
+`vmixd_al`, seven after a named `double` of `vmixd`; and call 12, of `vclob`, passes
 12, which the callee folds and then overwrites in its stack argument
 area (through GCC's `va_list`; check 15: it scribbled their 48 bytes);
 the caller then rereads the values it passed (check 13; their addresses
@@ -1020,11 +1050,18 @@ spills, saves and return address are above it. The caller
 checks each value (the fold is a polynomial in unsigned arithmetic, so
 a wrong register or wrong bits almost surely change it; a pointer is
 observed by its target, or by whether it is null), and, for each call
-through a shim (all but the direct calls 9 and 12, of `vmix2` and
-`vclob`), that `%al` is at most 8 (psABI 3.5.7) and that the call
-entered its own shim once and the other not at all, exiting for the failing call `n` with `n` for a
-wrong value, `100 + n` for a `%al` above 8 and `200 + n` for a call
-that missed its shim (13 if a value passed to `vclob` changed, 15 if
+through a shim (all but the direct calls 9, 12 and 16, of `vmix2`,
+`vclob` and `vmix6`), that `%al` is at most 8 (psABI 3.5.7), for calls
+17 to 21 also at least their number of floating arguments, and that the call
+entered its own shim once and the others not at all, exiting for the failing call `n` with `n` for a
+wrong value, `100 + n` for a `%al` above 8, `150 + n` for one below the
+floating count (calls 17 to 21 check `%al` before the value, since a
+GCC `-O0` callee here, entered with `%al` zero, skips saving the vector
+registers, so its `va_arg` may read stale bytes, which can happen to equal
+the expected ones, while one entered with a nonzero count too low saves
+the registers its `va_arg` reads, and only the count check sees it) and `200 + n` for a call
+that missed its shim or entered another (the three shims' entries are
+counted together) (13 if a value passed to `vclob` changed, 15 if
 `vclob` did not scribble its 48 bytes).
 That the frontend promotes a narrow trailing
 argument is not observable there (the emitter extends narrow arguments
@@ -1036,9 +1073,11 @@ compiler under test, and with lean-cc's checked link
 (`-fvcc-require-image-check`) of its caller and the GCC objects.
 
 Floats, aggregates, unions, packed types, the rest of varargs
-(floating and mixed-class arguments, calls of more than 22 arguments,
-and variadic definitions; the varargs test above covers integer and
-pointer arguments, in registers and on the stack) and function pointers
+(aggregate arguments, calls of more than 22 INTEGER or eight SSE
+arguments, and variadic definitions; `long double` stays outside by the
+slice's policy, PLAN.md; the varargs test above
+covers integer, pointer and `double` arguments, INTEGER ones in
+registers and on the stack) and function pointers
 (the rest of PLAN.md's item 2) belong to their own language slices.
 `gen_abi.py` gains those parameter kinds with them, and bumps
 `GENERATOR_VERSION`.
@@ -1051,7 +1090,11 @@ Each quick mode ends with a completion trailer, `difftest: N results`
 `tests/run.sh` fails a harness whose last line is not that trailer, so
 one that stopped early, or returned 0 having run nothing, is not a pass
 (#649; its other sub-harnesses, the mutation-check, tracker, link-image
-and bench tests, end the same way).
+and bench tests, end the same way, and since #773 so do the driver
+children under `tests/driver/`, `tests/build-systems/run.sh` and
+`selftest.sh`, `tests/visibility/run.sh`, `tests/emit/smoke.sh` and
+`tests/regalloc-corpus.sh`; `tests/difftest/quick.sh` checks the unit
+tests' own trailer, `difftest unit: N results`, the same way).
 The quick modes (`tests/difftest/quick.sh` and `tests/abi/quick.sh`, run
 by `tests/run.sh`) check:
 - the unit tests of `harness_test.py` (run by `tests/difftest/quick.sh`
@@ -1088,7 +1131,11 @@ by `tests/run.sh`) check:
   lexical check (240 differential programs, with single programs for the
   feature checks, and 50 ABI pairs) and, whenever `lean-cc` has the
   frontend, the real slice check (1,320 differential programs, 200 ABI
-  pairs); the opt-in function pointers are rejected by both;
+  pairs); the opt-in function pointers are rejected by the lexical
+  check, and by the real one where a function-pointer parameter is used
+  (medium seed 3: a `[slice.type]` error located at `dt_apply`'s
+  declaration or call), and admitted by the real one as locals called
+  indirectly (medium seed 81);
 - gcc against gcc agrees on every seed, through both links. For the
   differential harness the quick mode also checks gcc -O2, and clang -O1
   when it is installed, so the programs are not sensitive to the

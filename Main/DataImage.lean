@@ -32,9 +32,9 @@ at each symbol's address, its object's startup bytes
     the label `refLabel` gives `x`, plus `off`. That label is the one of the symbol
     the C semantics resolves `x` to (`refLabel_addr`: `refInternal`
     decides linkage as `C.declLinkage` does, `refInternal_eq`; a string
-    literal's symbol `.str.N`, which `C.Linked.resolve` takes to the
+    literal's symbol `.str.owner.N`, which `C.Linked.resolve` takes to the
     literal's object, is the unit's internal object of the literal,
-    `refInternal_lit`, labelled `tag..str.N`). The
+    `refInternal_lit`, labelled `tag..str.owner.N`). The
     offset is within the block, one past the end included, because the
     initialisers are defined (`C.InitAddrsOK`). The label has an
     address because the loaded word is the directive's bytes
@@ -356,7 +356,7 @@ theorem localDef_of {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) (hwf : (s
   cases ho : (srcL ps).objDefs ⟨some u, sym⟩ with
   | cons x xs =>
     have hx : x ∈ (srcL ps).objDefs ⟨some u, sym⟩ := by rw [ho]; exact List.mem_cons_self
-    obtain ⟨hd, hst⟩ := objDefs_iff.1 hx
+    obtain ⟨hd, hst⟩ := objDefs_mem hx
     obtain ⟨P', hP', hg, hsym⟩ := objDecls_inv hd
     obtain ⟨hl, rfl, rfl⟩ := symOf_some hsym
     rw [hP] at hP'; cases hP'
@@ -600,7 +600,7 @@ theorem used_of_addr {P : Ast.Program} {g : GlobalVar} (hg : g ∈ P.globals.toL
   unfold C.usedSyms
   refine List.mem_append_right _ (List.mem_flatMap.2 ⟨g, hg, ?_⟩)
   simp only [hst, ite_false, hini]
-  exact List.mem_filterMap.2 ⟨_, hm, rfl⟩
+  exact List.mem_append_left _ (List.mem_filterMap.2 ⟨_, hm, rfl⟩)
 
 end
 
@@ -751,7 +751,7 @@ theorem dataImagePiece : DataImagePiece := by
   cases hib with
   | fnUnit _ hk _ _ _ => simp [C.Block.isObject, hk] at hobj
   | fnEnv _ _ hk _ _ _ => simp [C.Block.isObject, hk] at hobj
-  | objEnv _ _ _ _ _ _ _ howner _ =>
+  | objEnv _ _ _ _ _ _ howner _ =>
     obtain ⟨a', w, ha', hw, hc⟩ := hsh.envBytes b s blk hs' hb howner hobj i hi
     rw [ha] at ha'; cases ha'
     exact ⟨w, hw, by rw [hc]; rfl⟩
@@ -760,7 +760,7 @@ theorem dataImagePiece : DataImagePiece := by
       show (u, g) ∈ (srcOf .x86_64_linux units).objDefs s
       rw [hdefs]; exact List.mem_singleton_self _
     have hsm : s ∈ (srcOf .x86_64_linux units).syms := List.mem_of_getElem? hs'
-    obtain ⟨hdd, hst⟩ := objDefs_iff.1 hdm
+    obtain ⟨hdd, hst⟩ := objDefs_mem hdm
     obtain ⟨P, hPu, hg, hsym⟩ := objDecls_inv hdd
     obtain ⟨U, hU, hPU⟩ := lower_get_left hlow hPu
     have hU' := (lower_ok hPU).2.2

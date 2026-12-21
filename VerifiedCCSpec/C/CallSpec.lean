@@ -108,7 +108,7 @@ announcement meets after the operations (`Mem.EnvMeets`) takes no
 `callIn` rule: it is the environment's violation (`envBad`, by the
 `.callIn` arm of `EnvViolation`) when the response meets `CallInShape`
 in that outcome (at the target `SymAddr` gives: a covered definition,
-`DefCovered`, and its parameters' argument shapes), which `CallInTotal`
+`DefCovered`, and its incoming shapes, `inShapes`), which `CallInTotal`
 excuses, and otherwise no step takes the event through it. It quantifies over every
 waiting configuration whose top frame is no internal one (`CallerStack`)
 and whose memory is well formed (`MInv`, which every state reachable
@@ -122,7 +122,7 @@ memory before the call's operations: the live shared revealed blocks,
 their defined integer bytes and their `va_list` records; the entry's
 operations take the waiting memory `m` to an
 outcome `m₁` (`EnvOps`; with no operations, `m₁ = m`), decoding the
-arguments takes `m₁` to `m₂` (`OfAbiList`, which may change it: a null
+arguments takes `m₁` to `m₂` (`InArgs`, which may change it: a null
 object-pointer argument bumps the ambiguity counter; a null function
 pointer leaves it), and the parameters are
 bound from `m₂` (`BindParams`)), from `Inv` (which may
@@ -138,7 +138,8 @@ are still private, in the memory the return step closes over; a scalar
 result that is no pointer to a block, a null pointer for one, exposes
 nothing; an aggregate result, once its padding is chosen
 (`PadStore`), exposes the live blocks its remaining pointer fragments
-point to, `ToAbi.agg`).
+point to, `ToAbi.agg`; see `Step.retOutMem` for a result returned in
+memory).
 
 There is no separate visibility configuration parameter: the per-unit
 profile is part of `Linked` (`srcOf` copies the units' ASTs and the
@@ -216,7 +217,10 @@ erased, `Event.eraseLog`), the arguments
 (`args`) and operations (`ops`) of its `callIn`, and the memory of the
 waiting state before those operations, as the contracts see it
 (`mem`: the shared view, `Mem.sharedView`, of the waiting memory, #237:
-no private block descriptor or byte, no block identifiers). The memory after the operations is not part of
+no private block descriptor or byte, no block identifiers), and the
+shared view when control last passed to the environment before the
+call (`last`: `Mem.lastView` of the waiting memory, #699, as the
+contracts receive it). The memory after the operations is not part of
 it: the operations constrain it (`EnvOps` relates the raw waiting
 memory, `extDefs` included, to every permitted outcome; `Inv` and
 `CallAdmits` are about the raw memories) but need not determine it
@@ -231,6 +235,7 @@ structure CallEntry where
   args : List AbiVal
   ops : List EnvOp
   mem : SharedView
+  last : SharedView
 
 /-- **A function specification.** -/
 structure CallSpec where
@@ -297,12 +302,12 @@ body). It is vacuous at a target `u d body` unless that target is a
 `CallInTarget` at `fa` in an outcome `m₁` of the operations
 (`Mem.EnvOps`; the target is judged after them, as the `callIn` steps
 judge it, #487), `DefCovered` holds of it, and the arguments decode in `m₁`
-(`OfAbiList`); it constrains such a target whether or not a call in is
+(`InArgs`); it constrains such a target whether or not a call in is
 taken there (the environment's contract may forbid it). `m₁` is the
 memory `Step.callIn`, `Step.callInVol` and `Step.callInUB` decode in:
 the outcome of the operations, which is `m` when they change nothing
 (no operations, `EnvOps.nil`) and can differ from it. Decoding is the
-`OfAbiList` derivation, which need not exist (a `_Bool` argument other
+`InArgs` derivation, which need not exist (a `_Bool` argument other
 than 0 or 1, or a missing argument), and the operations can change what
 binds (`p_admits_alloc` in `VerifiedCC/C/SemTestsCallSpec.lean`: a
 recorded address no parameter block can take before the environment's
@@ -310,14 +315,14 @@ allocation is taken by that allocation, so the condition holds there
 and fails with `m` in place of `m₁`). The binding depends on the whole
 source memory, private blocks included, which the contract's response
 check (`Contract.allowed`, `EnvSpec.topLevel`) does not see: it receives
-only the shared view (`Mem.sharedView`). As for `SymAddr`, the outcomes
+only the shared views (`Mem.lastView`, `Mem.sharedView`). As for `SymAddr`, the outcomes
 are those over the image's area, which include those over the area after
 any trace (`EnvSpec.area`). -/
 def CallAdmits (L : Linked) (E : EnvSpec) (m : Mem) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop :=
-  ∀ u d body m₁ m₂ vs, CallInTarget L m₁ fa u d body →
+  ∀ u d body m₁ m₂ vs dest, CallInTarget L m₁ fa u d body →
     DefCovered L.target (L.comps u) (L.enums u) d.type body = true → m.EnvOps E.imageArea ops m₁ →
-    OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
-    ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs
+    InArgs L m₁ u d body args m₂ vs dest →
+    ∃ a' m₃ bs, BindParams L (Act.startIn u d body dest) m₂ body.params.toList vs a' m₃ bs
 
 /-- A waiting stack the environment can be at: its top frame, if any, is
 no internal one (a waiting state's top frame is a pending external call
@@ -337,7 +342,8 @@ want of a placement (`Mem.EnvPlaceFail`) and have no outcome
 (`Mem.EnvOps`); `Step.envPlaceUB` takes such a step only where the
 contract also permits the response (`ContractOK`) and the response
 passes its validation (`EnvRespOK`: for a call in, its target,
-coverage, shape and decoding in `m`; for a return, its shape and
+coverage, shape and decoding in `m`, `InArgsDecode`, which does not
+look for a result object; for a return, its shape and
 decoding as the pending call's result; for an environment step, a
 pending call; nothing more for the other responses). The
 environment caused it: `safe` assigns the placement failure of a
@@ -382,19 +388,19 @@ structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List F
   the waiting state the return reaches. -/
   ret : ∀ t r sn c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t ++ [.retOut r sn]) c →
     invDepth 0 t = some 0 → c.1 = .wait stk' m' →
-    spec.post ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ r m'.sharedView
+    spec.post ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ r m'.sharedView
       (invView m'.retMasks log (.callIn fa args ops lo top) (t ++ [.retOut r sn]))
   /-- A process end during the call meets `ends`: the step `l` from `c₀`
   to it is the last, so the trace's projection takes the masks of `c₀`'s
   memory (a terminated state has none). -/
   halt : ∀ t c₀ l c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t) c₀ → (openLTS L E).step c₀ l c →
     InCall (t ++ l.toList) → c.1 = .halted →
-    spec.ends ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))
+    spec.ends ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))
   /-- A trap during the call meets `trap`, as `halt` with the masks of the
   state before it. -/
   trap : ∀ t c₀ l c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t) c₀ → (openLTS L E).step c₀ l c →
     InCall (t ++ l.toList) → c.1 = .trapped →
-    spec.trap ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))
+    spec.trap ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))
   /-- **No divergence**, under the environment-progress premise: no
   infinite execution after the entry stays inside the call while the
   environment makes progress (`Sem.InfExec.Progress`). An execution in
@@ -474,7 +480,7 @@ guarantee is about the executions through the permitted outcomes, and
 holds as soon as one exists. A permitted outcome whose layout witness
 a live announcement then meets (`Mem.EnvMeets`) leads to `envWrong`
 when the response meets `CallInShape` there (at the target: a covered
-definition, `DefCovered`, and its parameters' argument shapes; the
+definition, `DefCovered`, and its incoming shapes, `inShapes`; the
 `.callIn` arm of `EnvViolation`), and otherwise starts no execution, so
 the totality obligations about executions through it hold vacuously.
 `Inv` and `CallAdmits` remain obligations
@@ -495,7 +501,7 @@ def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) 
   ∀ stk m log fa args ops lo top, CallerStack stk → MInv m → (∀ m₁, m.EnvOps (E.area log) ops m₁ → Inv m₁) →
     SymAddr L E m ops sym fa →
     (∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops lo top)) →
-    spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ → CallAdmits L E m fa args ops →
+    spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ → CallAdmits L E m fa args ops →
     CallInTotal L E spec stk m log fa args ops lo top ∧ KeepsInv L E Inv stk m log fa args ops lo top
 
 /-- **The baseline invariant**: every block the environment can reach
@@ -522,6 +528,11 @@ def Mem.EnvClosed (m : Mem) : Prop :=
 
 /-- Recording a return's mask keeps `EnvClosed`. -/
 theorem Mem.EnvClosed.recordRet {m : Mem} (h : m.EnvClosed) : m.recordRet.EnvClosed := h
+
+/-- Pushing or popping a view at a handoff keeps `EnvClosed`. -/
+theorem Mem.EnvClosed.pushView {m : Mem} (h : m.EnvClosed) : m.pushView.EnvClosed := h
+
+theorem Mem.EnvClosed.popView {m : Mem} (h : m.EnvClosed) : m.popView.EnvClosed := h
 
 /-- **The units implement `spec` for `sym` in `E`**: `CImplementsFrom`
 with the baseline invariant `Mem.EnvClosed` only. With no invariant at

@@ -23,8 +23,8 @@ theorem pv_const {v : Int} {t : QualType} {cat : ValueCat} {l : SrcPos} :
     pureVal X m (.mk (.intConst v) t cat l) = some v := by
   simp [pureVal]
 
-theorem pv_load {r : VarRef} {t : QualType} {l₁ : SrcPos} {cst fe : Bool} {ty : QualType} {cat : ValueCat}
-    {l₂ : SrcPos} : pureVal X m (.mk (.conv .lvalue (.mk (.var r) t .lvalue l₁) cst fe) ty cat l₂) = readVal X m r t := by
+theorem pv_load {r : VarRef} {t : QualType} {l₁ : SrcPos} {cst fe : Bool} {rp} {ty : QualType} {cat : ValueCat}
+    {l₂ : SrcPos} : pureVal X m (.mk (.conv .lvalue (.mk (.var r) t .lvalue l₁) cst fe rp) ty cat l₂) = readVal X m r t := by
   simp [pureVal]
 
 theorem pv_arith {o : ArithOp} {k : ArithKind} {a b : Ast.Expr} {fe : Bool} {ty : QualType} {cat : ValueCat}
@@ -39,10 +39,10 @@ theorem pv_cmp {o : CmpOp} {k : CmpKind} {a b : Ast.Expr} {fe : Bool} {ty : Qual
     pureVal X m (.mk (.cmp o k a b fe) ty cat l) = some (if cmpNum o x y then 1 else 0) := by
   simp [pureVal, hk, ha, hb, hx, hy]
 
-theorem pv_conv {k : ConvKind} {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos}
+theorem pv_conv {k : ConvKind} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {cat : ValueCat} {l : SrcPos}
     {k₂ : IntKind} {x : Int} (hk : intConvKind k = true) (he : intTy e.ty = true) (hty : ty.ty = .int k₂)
     (hk' : k ≠ .lvalue) (hx : pureVal X m e = some x) :
-    pureVal X m (.mk (.conv k e cst fe) ty cat l) = some (convInt X.L.target k₂ x) := by
+    pureVal X m (.mk (.conv k e cst fe rp) ty cat l) = some (convInt X.L.target k₂ x) := by
   cases k <;> simp_all [pureVal, intConvKind]
 end
 
@@ -98,7 +98,7 @@ theorem pv_checkRhs (hL : Link L u bh bm bk N) {C f t : Nat} (hf : f < 3) (ht : 
     (hck : cellVal m bk 8 false 8 = some (C : Int)) (hcf : cellVal m (b + 1) 4 true 4 = some (f : Int))
     (hct : cellVal m (b + 2) 4 true 4 = some (t : Int)) (l lm : List SrcPos) :
     pureVal ⟨L, hAct u b⟩ m (checkRhs l lm) = some ((step C (f, t) : Nat) : Int) := by
-  have h31 : pureVal ⟨L, hAct u b⟩ m (.mk (.conv .usualArith (cI 31 l[2]!) false false) tULL .rvalue l[3]!) =
+  have h31 : pureVal ⟨L, hAct u b⟩ m (.mk (.conv .usualArith (cI 31 l[2]!) false false []) tULL .rvalue l[3]!) =
       some 31 := by
     rw [pv_conv rfl rfl rfl (by decide) pv_const, convInt_ull hT (by decide) (by decide)]
   have hmul := pv_arith (o := .mul) (k := .unsigned 64) (fe := false) (ty := tULL) (cat := .rvalue) (l := l[4]!) rfl rfl rfl

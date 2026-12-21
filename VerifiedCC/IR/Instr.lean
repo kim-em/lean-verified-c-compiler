@@ -93,8 +93,10 @@ inductive Instr where
   | ptrTruth (x : Temp .cint) (p : Expr .ptr)
   /-- `*d := *s` for `n` bytes (`__builtin_memcpy` with a constant size,
   C17 7.24.2.1): the bytes are copied as they are, pointer fragments and
-  indeterminate bytes included. -/
-  | copy (d s : Expr .ptr) (n : Nat)
+  indeterminate bytes included, except that each offset in `pad` (a
+  structure assignment's padding bytes, `C.PadStore`) is written as zero
+  instead. -/
+  | copy (d s : Expr .ptr) (n : Nat) (pad : List Nat)
   /-- `dst := f(args)` with the call's signature. -/
   | call (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr)
   -- The floats slice (docs/design/FLOATS.md, F14): the floating
@@ -159,8 +161,8 @@ def Instr.isAtomic : Instr → Bool
   | _ => false
 
 /-- The instruction is one of milestone 9's dynamic forms (`ptrAddDyn`,
-`ptrDiffDyn`), which the flat semantics and selection refuse until
-milestone 9's PRs 4a and 5 (docs/design/VLA.md section 10). -/
+`ptrDiffDyn`), which selection refuses until milestone 9's PR 5
+(docs/design/VLA.md section 10). -/
 def Instr.isDyn : Instr → Bool
   | .ptrAddDyn .. | .ptrDiffDyn .. => true
   | _ => false
