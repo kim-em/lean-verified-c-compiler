@@ -7178,14 +7178,12 @@ def child(start):
 
 def run(cmd, cwd, tmpdir=None):
     """CMD's exit status and output (stdout and stderr), run in CWD
-    (run_env), with TMPDIR set to TMPDIR if given, in a session of its own
-    (`child`). The output is read as UTF-8, an undecodable byte replaced
-    (U+FFFD)."""
-    env = run_env(cmd)
-    if tmpdir:
-        env = dict(env or os.environ, TMPDIR=tmpdir)
+    (run_env, child_env: TMPDIR is TMPDIR if given), in a session of its
+    own (`child`). The output is read as UTF-8, an undecodable byte
+    replaced (U+FFFD)."""
     with child(lambda: subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                        env=env, encoding="utf-8", errors="replace",  # a log: no failure
+                                        env=child_env(run_env(cmd), tmpdir), encoding="utf-8",
+                                        errors="replace",  # a log: no failure
                                         start_new_session=True)) as p:
         out, _ = p.communicate()
     return p.returncode, out
@@ -7219,11 +7217,54 @@ def pool_map(fn, items, workers):
 _SCRATCH = []  # the scratch directories scratch_dir made and remove_scratch has not removed
 
 
+SCRATCH_DEFAULT = "/var/tmp"  # disk-backed on the shared dev host, where /tmp is RAM (tmpfs); a run's copies are large
+
+
+def scratch_root():
+    """Where scratch directories go: None (left to tempfile) when TMPDIR,
+    TEMP or TMP is set and non-empty; otherwise SCRATCH_DEFAULT if it is a
+    directory this process can write and search, by its effective ids where
+    the platform allows (tempfile would usually pick /tmp on Linux), else
+    None."""
+    if any(os.environ.get(v) for v in ("TMPDIR", "TEMP", "TMP")):
+        return None
+    eff = os.access in os.supports_effective_ids
+    ok = os.path.isdir(SCRATCH_DEFAULT) and os.access(SCRATCH_DEFAULT, os.W_OK | os.X_OK, effective_ids=eff)
+    return SCRATCH_DEFAULT if ok else None
+
+
+# The directory for the children's temporary files (TMPDIR): main's
+# work/tmp once it is made, removed with the run's scratch. Its name, like
+# work/base, is reserved: no mutation may have it as its identifier.
+_CHILD_TMP = []
+RESERVED_IDS = {"base", "tmp"}
+
+
+def absolute(d):
+    """D made absolute against the working directory, its components kept
+    (no `..` collapsed, which a symbolic link before it would change)."""
+    return d if os.path.isabs(d) else os.path.join(os.getcwd(), d)
+
+
+def child_env(env=None, tmpdir=None):
+    """ENV (default os.environ) with TMPDIR set for a child process, so that
+    what it and its own children put in the temporary directory they are
+    given (Lake, Lean, the C compiler, a test) goes there: TMPDIR if
+    given, else the run's own directory (_CHILD_TMP), else where scratch
+    goes (scratch_root: /var/tmp when no TMPDIR, TEMP or TMP is set and it
+    is usable; otherwise tempfile's selection, with its cache and its
+    checks of the candidates). Every process this script starts gets its
+    environment from here."""
+    d = tmpdir or (_CHILD_TMP[-1] if _CHILD_TMP else (scratch_root() or tempfile.gettempdir()))
+    return dict(os.environ if env is None else env, TMPDIR=absolute(d))  # a child may run elsewhere
+
+
 def scratch_dir(prefix, keep=False):
-    """A new scratch directory (tempfile.mkdtemp), removed by remove_scratch
-    or, if a stop skips that (a signal at the entry to its `finally`), at
-    exit; unless KEEP (`--keep`)."""
-    d = tempfile.mkdtemp(prefix=prefix)
+    """A new scratch directory (tempfile.mkdtemp, under scratch_root). Unless
+    KEEP (`--keep`) it is registered once made, and remove_scratch tries to
+    remove it or, if a stop skips that (a signal at the entry to its
+    `finally`), the exit sweep of registered directories tries."""
+    d = absolute(tempfile.mkdtemp(prefix=prefix, dir=scratch_root()))  # TMPDIR=. gives a relative one
     if not keep:
         _SCRATCH.append(d)
     return d
@@ -7355,7 +7396,7 @@ def copied_files(root, env=None):
     directory), and a checkout whose files
     Git cannot list (a corrupt index, a malformed configuration, an owner
     Git distrusts), exit with Git's message."""
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, env=env)
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, env=child_env(env))
     out = top.stdout[:-1] if top.stdout.endswith(b"\n") else top.stdout
     if top.returncode != 0 or os.path.realpath(os.fsdecode(out)) != os.path.realpath(root):
         genv = os.environ if env is None else env
@@ -7366,7 +7407,7 @@ def copied_files(root, env=None):
                  "take it for that checkout:\n"
                  + top.stderr.decode("utf-8", "replace") + (f"(Git names {os.fsdecode(out)})" if out else ""))
     r = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=root, capture_output=True,
-                       env=env)
+                       env=child_env(env))
     if r.returncode != 0:
         sys.exit("mutation-check: git ls-files failed:\n" + r.stderr.decode("utf-8", "replace"))
     rels = (os.fsdecode(b) for b in r.stdout.split(b"\0") if b)
@@ -8181,7 +8222,7 @@ def git_env():
 
 def git_no_fetch_ok():
     """Git honours GIT_NO_LAZY_FETCH (2.45 or later)."""
-    r = subprocess.run(["git", "--version"], capture_output=True, text=True, env=git_env())
+    r = subprocess.run(["git", "--version"], capture_output=True, text=True, env=child_env(git_env()))
     m = re.search(r"(\d+)\.(\d+)", r.stdout)
     return r.returncode == 0 and m is not None and (int(m.group(1)), int(m.group(2))) >= (2, 45)
 
@@ -8209,7 +8250,8 @@ def pinned_source(pins, skipped, unpinned, copied=None):
     fetch_safe = git_no_fetch_ok()
 
     def git(gitdir, *args):
-        r = subprocess.run(["git", "--no-replace-objects", "--git-dir", gitdir, *args], capture_output=True, env=env)
+        r = subprocess.run(["git", "--no-replace-objects", "--git-dir", gitdir, *args], capture_output=True,
+                           env=child_env(env))
         if r.returncode != 0:
             raise SourceError(f"git {' '.join(args)} in {gitdir}: {r.stderr.decode('utf-8', 'replace').strip()}")
         return r.stdout
@@ -9285,10 +9327,15 @@ def main(argv):
     if not muts:
         print("mutation-check: no mutation selected")
         return 0
+    reserved = sorted({m["id"] for m in muts} & RESERVED_IDS)
+    if reserved:  # a mutant's copy is work/ID, beside these
+        sys.exit("mutation-check: a mutation may not be named " + ", ".join(reserved) + " (the run's own scratch names)")
     t0 = time.time()
     work = scratch_dir("vcc-mutation-", keep=keep)
     status = 0
     try:
+        os.mkdir(os.path.join(work, "tmp"))
+        _CHILD_TMP.append(os.path.join(work, "tmp"))
         base = os.path.join(work, "base")
         try:
             make_copy(base)
@@ -9336,6 +9383,7 @@ def main(argv):
         print(f"\n{n}/{len(results)} mutants killed by their named test "
               f"({time.time() - t0:.0f}s total; logs in {work if keep else 'removed scratch dir'})")
     finally:
+        _CHILD_TMP.clear()
         if not keep:
             remove_scratch(work)
     return status
