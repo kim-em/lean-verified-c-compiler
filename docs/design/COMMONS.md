@@ -70,7 +70,10 @@ end of each translation unit, after C17 6.9.2.
   * "Common" means the frontend's resolved decision, `GlobalVar.common`,
     which applies GCC's flag and attribute rules, `nocommon` included.
     The placement follows the unit's tentative definitions; an `extern`
-    declaration does not change it, and GCC 11.5 emits a common for
+    declaration does not change the common-selection flag, though it can
+    change the composite type and so the request's size (`int x[];
+    extern int x[3];` gives GCC 11.5's `.comm x,12,8`; C17 6.2.7p3-4,
+    6.9.2p2), and GCC 11.5 emits a common for
     `int x __attribute__((nocommon)); int x;` under `-fcommon`
     (conflicting-attribute diagnostics are a separate matter). PR 4 tests
     the frontend's decision against GCC 11.5 on these orders. The
@@ -82,7 +85,8 @@ end of each translation unit, after C17 6.9.2.
     `st_size = size` and `st_value = align`. The input has no allocated
     bytes for it.
 * **Everything else is ordinary.**
-  * A full definition, `int x = 0;` included, is an ordinary `STB_GLOBAL`
+  * A full definition of external linkage, `int x = 0;` included, is an
+    ordinary `STB_GLOBAL`
     definition in `.rodata`, `.data` or `.bss` (`globalKind`).
   * So is a tentative definition whose resolved `GlobalVar.common` is
     false (under `-fno-common` without the `common` attribute, or with
@@ -175,11 +179,16 @@ inductive Need
 
 def need (units : List (Opts × Ast.Program)) (n : Label) : Option Need
 
-/-- An input definition: the component, by its index in link order, and
-the name it defines. -/
+/-- An input definition: the component, by its index in link order, the
+name it defines, and the row of `Component.defs` (a component may carry
+several rows for one name, two weak ones or a weak then a strong, and
+the first row of the winning form wins, as `winner` picks it). One
+resolver, `Link.winningDef cs n`, selects the exact row; `providerFits`,
+`L.providerDef` and the arity premises all read it. -/
 structure InputDefId where
   comp : Nat
   name : Label
+  row : Nat
 
 inductive Resolution
   /-- The definition `provider` (the unique strong one, or the first weak
@@ -407,7 +416,12 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
     foreign `int *p = &x;` dereferenced by our code then reads the
     environment's `x` (C17 6.6p9, 6.5.3.2p4).
 
-  Its initial bytes are the loaded ones (`C.EnvBytes`). The rewrite is a
+  Its initial bytes are the loaded ones: `ImageMem` records them as
+  `.int` bytes, which meets `C.EnvBytes`, and a load of a foreign `int *p
+  = &x;` reconstructs its provenance from the candidate blocks, of which
+  the retained `x` is one. A foreign pointer object initialised to a
+  foreign private static keeps the existing startup-provenance
+  restriction (`Correctness.lean`). The rewrite is a
   plain function of `C.Linked`, not `C.Linked.Resolves`: it does not
   bring the attribute semantics' checks (`ResolveOK.ldRefs` and the
   rest) to units that only have commons.
@@ -622,8 +636,8 @@ cases:
   differently from the model.
   An *unsized* regular winner preempting a common of ours fits no
   storage need, and its output size is order-dependent in GNU ld 2.41
-  (it inherits a preceding common's or weak definition's size, not the
-  largest request), so it is refused (`providerFits`; the image check
+  (it inherits a common request's or a weak definition's size, which may
+  come before or after it, not the largest request), so it is refused (`providerFits`; the image check
   refuses it before comparing rows), and the model need not predict its
   row. The provider's own input definition is recorded as
   `L.providerDef n`, which the realiser and `CommonEvidence.provider`
@@ -695,8 +709,9 @@ refuses one that fails it. The resolution and
   included. Our compiled components' commons satisfy it by construction
   (section 4), so `badCommon` is outside the theorem's domain only
   through a foreign premise.
-* **`providerFits`** constrains interface names only; other names get
-  form validity and nothing more. For each interface name `n` whose
+* **`providerFits`** is the only premise limited to interface names;
+  other names still get every other premise (form validity, `arity`, a
+  valid base and the layout for a foreign `.comm scratch,8,8`). For each interface name `n` whose
   expected resolution is `regular ⟨j, n⟩` with `j` foreign, the winning
   component's definition must:
   * be a function exactly when `need units n` is `code`;
@@ -745,8 +760,13 @@ refuses one that fails it. The resolution and
 * **The label premises** are restated on the labels that survive the
   *combined* resolution (`expectedResolution` over `inputContributions`),
   not on the foreign components alone. This covers `keptLabels`,
-  `defLabels` (common definitions exempt), `definedLabels`,
-  `labelsNodup`, `labelsApart` and `envRetLabel`.
+  `definedLabels`, `labelsNodup`, `labelsApart` and `envRetLabel`.
+  `defLabels` is the exception: `linkWith`'s `defNotLabel` checks every
+  regular input definition before erasure, so the premise is that every
+  regular definition, the losers included (a foreign weak `x` beside our
+  `int x = 7;`), names a label of its component, and commons name none.
+  Only the collision and return-label premises read the surviving
+  labels.
   * A foreign strong `x` that wins over our common keeps its label.
   * The common pieces' labels are distinct from every surviving foreign
     label and, for an `.exe` link (where `envRet` is used, as the
@@ -774,6 +794,11 @@ refuses one that fails it. The resolution and
   section 4), refused by the existing `dynamicProblemsWith` rule;
 * an unsized regular definition preempting a common of ours (section 4;
   GNU ld accepts it with an order-dependent inherited size);
+* a link in which the output visibility of one of our common names
+  differs from the visibility our units give it, because a foreign
+  definition (a losing hidden weak `x`, or a hidden strong override)
+  supplies it: GNU ld 2.41 emits `GLOBAL HIDDEN` in either order, and
+  `visProblems` keeps deriving the expected visibility from our units;
 * a zero-size common (section 4);
 * two commons of one name in our units with a volatile part, surviving
   the rewrites (#979).
@@ -812,9 +837,11 @@ and how it reconstructs the inputs) are PR 2's design (#1068), written
 and reviewed with that PR against real GNU ld output (section 11). This
 section fixes only what the statements need from it.
 
-**What an accepted verdict establishes.** Today an accepted image is
-the model link of the checker's placed units and one opaque foreign
-component reconstructed from the image. Any foreign model consistent
+**What an accepted verdict establishes.** This is about the full
+linked-image check's model verdict (`--loader-only`, which builds no
+model link, is not in scope). Today an accepted image is the model link
+of the checker's placed units and one opaque foreign component
+reconstructed from the image. Any foreign model consistent
 with the image serves the refinement statements: they hold for every
 `LinkedFrom` witness. So for a name our units only declare, the opaque
 reconstruction stays sound whatever form the foreign definition had
@@ -824,6 +851,15 @@ split common pieces depend on it: the names to which a unit of ours
 contributes a common, `ourCommonNames units`. That set comes from the
 units (the replay), not from the reconstruction, so the reconstruction
 cannot empty it.
+
+**Every accepted verdict is a `linkWith` verdict.** `LinkedFrom` moves
+to `linkWith`, and `Linked` gains resolution, owner and provider fields,
+so the opaque path (empty `ourCommonNames`, today's links) must give a
+`linkWith [] cs = .ok L` witness too, not a `Link.link` one. PR 1 proves
+the transfer: when no component has a common-form definition, `linkWith
+[]` gives `Link.link`'s pieces and symbols, with the new fields
+determined, so the existing opaque reconstruction and check supply the
+new witness unchanged.
 
 For an accepted image with `ourCommonNames units` nonempty, the check
 establishes, over the checker's placed units (PR 2) and `linkWith`:
@@ -840,9 +876,14 @@ structure CommonEvidence (units : List CheckedUnit) (img : Elf.File) (w : InputW
   archive members; shared libraries are not contributions, their
   participation is section 9's), read from its ELF symbol table,
   preempted and merged common requests included, and only those in an
-  evidenced discard dropped. The physical inputs are mapped to model
-  component indices (our units by their unit notes, first; the foreign
-  inputs after them, in their relative physical order) before comparing. -/
+  evidenced discard dropped. Both lists are canonicalised by model
+  component index through one explicit association `w.assoc`, from
+  model components to physical inputs (our units by their unit notes,
+  first; the foreign static inputs after them, in their relative
+  physical order; a reconstructed opaque component maps to no input).
+  So a foreign weak object physically before our common compares equal.
+  `storage`, `provider`, `sized` and `needFits` read the same
+  association. -/
   contributions : ∀ n ∈ ourCommonNames units,
     (modelContributions units foreign).filter (·.name = n)
       = (effectiveContributions w).filter (·.name = n)
@@ -861,12 +902,12 @@ structure CommonEvidence (units : List CheckedUnit) (img : Elf.File) (w : InputW
   symbol's), its kind and binding are the input's, and its owner piece
   in `L` is input `i`'s section as placed. -/
   provider : ∀ n ∈ ourCommonNames units, ∀ i, L.resolution n = some (.regular ⟨i, n⟩) →
-    units.length ≤ i → ModelsInputSymbol w foreign (i - units.length) n
+    units.length ≤ i → ModelsInputSymbol w (w.assoc i) n
   /-- A foreign regular winner of such a name has a positive input
   `st_size`: an unsized one is refused here, before any symbol-row
   comparison, with its own diagnostic. -/
   sized : ∀ n ∈ ourCommonNames units, ∀ i, L.resolution n = some (.regular ⟨i, n⟩) →
-    units.length ≤ i → 0 < (inputSymbol w (i - units.length) n).size
+    units.length ≤ i → 0 < (inputSymbol w (w.assoc i) n).size
 
 /-- The source-relative extension (PR 3): the source need of each such
 name is met by the witnessed input extent of a foreign regular winner
@@ -876,7 +917,7 @@ input. -/
 structure CommonEvidenceSrc (units) (img) (w) (foreign) (commons) (L) (need : Label → Option Need) : Prop
     extends CommonEvidence units img w foreign commons L where
   needFits : ∀ n ∈ ourCommonNames units, ∀ i, L.resolution n = some (.regular ⟨i, n⟩) →
-    units.length ≤ i → InputExtentMeets w (i - units.length) n (need n)
+    units.length ≤ i → InputExtentMeets w (w.assoc i) n (need n)
 ```
 
 PR 2 establishes `CommonEvidence`, structural and source-free, its
@@ -892,6 +933,11 @@ second `.comm x,4,4` object, can give byte-identical executables (and in
 any case the same address, size and allocation for `x`). How PR 2 establishes `w` is
 its design; the standalone check's correspondence premise is that `w`
 is the real link's.
+
+A retained unit whose common allocation the map lists as discarded
+(`--gc-sections` kept its code and anchor, dropped its `COMMON`, and
+omitted `x`) is refused: its exact replay still contributes `x`, and
+accepting it would need a partial-unit `LinkedFrom` extension.
 
 A recorded unit whose only contribution is a common, preempted or not,
 enters this evidence checking: a retained common contribution counts as
@@ -938,15 +984,19 @@ The argument has three parts.
    `st_size` by the declared size; `declsFit` places the *source extent*
    `[addr, addr + sz)` in a foreign piece and checks alignment (by
    divisibility), kind and separation (it admits read-only data pieces);
-   and, for a writable declaration, `readOnlyObject` and RELRO. A symbol
+   and, for a writable declaration, `readOnlyObject` (a static-link
+   error) and the RELRO rules (link filtering and image-check policy). A symbol
    row larger than the piece can pass both for a smaller declaration;
    what the source reads is its own extent, which `declsFit` places. The foreign common's requested alignment, which the
    final image does not record, is never needed: the source reads `n` at
    its address, and the address's own alignment is what is checked.
 
 So the evidence is required only for `ourCommonNames units`, where
-`srcAt` (which commons are overridden) and the split common pieces (how
-far our extent goes) depend on what the foreign inputs contributed.
+`srcAt` (which commons are overridden) and the split common pieces
+depend on what the foreign inputs contributed: whether common storage
+wins, and so whether our prefix exists, and how long the foreign tail
+is (raising a foreign request from 4 to 16 beside our 4 leaves our
+prefix 4 bytes and lengthens the tail).
 
 **Refusal when the evidence is missing.** When `ourCommonNames units`
 is nonempty and the check cannot establish `CommonEvidence`, it refuses
@@ -978,9 +1028,12 @@ PR 2.
   not give it for every accepted GNU option: `--wrap=x` can redirect a
   foreign object's undefined reference while ours agrees with the
   model.
-* **Dynamic linking is refused for commons.** Static resolution and
-  runtime binding have different evidence, so the first implementation
-  refuses every case in which a common's binding would be dynamic. The
+* **Dynamic binding of our common names is refused.** A hosted PIE may
+  resolve our commons statically while dynamically linking libc; what is
+  limited is the dynamic binding of `ourCommonNames`, and those names in
+  `lib` links. Static resolution and runtime binding have different
+  evidence, so the first implementation refuses every case in which the
+  binding of one of those names would be dynamic. The
   refusals are at the image-check and driver layer, not in
   `Link.linkWith`, whose static resolution of a `lib` link is the same as
   an executable's. They are keyed by name, for every name in
@@ -1089,6 +1142,10 @@ behaviour:
 * TARGET-SEMANTICS.md's object-model description, and its restriction
   that the link model has no common symbols (kept for `Link.link`,
   lifted for `linkWith`, with PR 1);
+* IMAGE-CHECK.md's handoff section, which says a successful check always
+  compares compiled bytes: a common-only replay passes through
+  contribution evidence with no compiled bytes, and the common bases
+  enter `LinkedFrom` (with PR 2 and PR 3);
 * TRACKER.md's `common` unblocker row and summary, which point to the
   `driver.option` refusal of `-fcommon` (with PR 5);
 * C-SEMANTICS.md's placement-attribute paragraph that says the intake
@@ -1136,6 +1193,12 @@ obligation.
      regular winner, for an unmentioned name, divisible by 4 but not 64
      for the merge); overlapping allocations; `2 ^ 47 − 4` (alignment 4)
      reaching `tooHigh`; `2 ^ 47 − 8` linking (inclusive end).
+   * `linkWith` with our reference to a name with two labelled strong
+     definitions: `multiplyDefined`, not `undefinedRef`;
+   * the `linkWith []` transfer from `Link.link` with no common-form
+     definition (section 8);
+   * the exact winning row: a component with two weak rows for `x` (sizes
+     1 then 4) and one with a weak then a strong row;
    * `linkWith`'s arity errors with an earlier foreign common: a strong
      `f` of arity 7 (`arity`); one without metadata that we call, and
      one referenced only by address (`noArity`). (PR 3 tests the
@@ -1170,9 +1233,13 @@ obligation.
      after it (its input size); the same with weak definitions before
      and after it (rule confirmed by the probe, else refused); the
      all-common row in both input orders; an unsized winner crossed by a
-     two-request permutation in both orders, refused by `sized`'s own
-     diagnostic before row comparison (asserted on the diagnostic, with a
-     control whose rows agree so only `sized` can reject);
+     two-request permutation in both orders, refused with `sized`'s own
+     diagnostic asserted; and a direct checker test of the `sized` gate
+     alone, since the model leaves an unsized winner's row unspecified
+     and no real-link control can hold the row comparison fixed;
+   * a retained unit whose `COMMON` allocation is discarded, refused;
+   * a hidden foreign weak loser, and a hidden strong override, of a
+     default-visible common of ours, refused;
    * each evidence field and each refusal of sections 8 and 9.
 3. **Statement** (Kim reviews the text; needs PRs 1 and 2; #1076). The
    new `TotalStatement`; `ForeignFor` (`providerFits`, `providersApart`,
@@ -1193,8 +1260,14 @@ obligation.
    * retention without a direct use, under a real foreign override;
    * provider fit: kind both ways, input extent, alignment, need-extent
      disjointness, the exclusive code boundary (a function at `p.hi`
-     refused, at `p.hi − 1` accepted), and the inherited-size case
-     (`needFits`);
+     refused, at `p.hi − 1` accepted); `InputExtentMeets` tested
+     directly with a sized 2-byte input object against a 4-byte need
+     (refused) and a 4-byte control (inherited-size rejection is
+     `sized`'s, PR 2's);
+   * the two raw source gates replaced: the driver's
+     `CLinkCheck.problem` before `postLink` and the standalone replay's
+     raw verdict both become `wfCheck` on `srcAt`, computed after
+     resolution; the mixed pair passes through both entry points;
    * `ForeignFor.arity` and `hasArity` on the combined winner, with an
      earlier common: arity 7; no metadata, called; no metadata,
      referenced only by address;
@@ -1202,11 +1275,12 @@ obligation.
      tail but whose recorded symbol range reaches into it (refused, so
      source extents alone are not what is checked), and a foreign-only
      common witness (accepted, not a tail);
+   * `defLabels` before erasure: a foreign weak `x` with no label beside
+     our `int x = 7;` falls outside `ForeignFor`, and `linkWith` gives
+     `defNotLabel`;
    * `isCommonDef` and the `common → isCommonDef` invariant tested
      directly (the blanket common refusal still in place would hide
      them through intake);
-   * `linkWith` with our reference to a name with two labelled strong
-     definitions: `multiplyDefined`, not `undefinedRef`;
    * `hasArity` with a retained `(void)&f` that emission drops.
 4. **Emission and the J.5.11 source rule** (needs PRs 1, 2 and 3;
    #1077). `.comm` for common entries, kept beside another unit's
@@ -1224,8 +1298,9 @@ obligation.
    * the mixed pair through both the driver and the standalone replay,
      and with a `nocommon` strong provider;
    * the lowered half of block numbering;
-   * the checked C halves of PR 3's `wfCheck`, retention and
-     inherited-size cases;
+   * the checked C halves of PR 3's `wfCheck` and retention cases, and of
+     the inherited-size case, whose rejection is asserted on `sized`'s
+     diagnostic;
    * both `const` strong-provider cases;
    * `common_rejected` and `cfr-slice-common` retired and replaced;
    * the frontend's common decision against GCC 11.5 on declaration
