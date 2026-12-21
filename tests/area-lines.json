@@ -2134,7 +2134,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "4594ac262c46d12c2065bd94309cad134af3dbf13cab3ebc437119150c6036cb",
+  "digest": "f5349bdfd6aee59079db49e09e59da5d27cef3b3c58b9453fe1147ce4c1b5168",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2499,12 +2499,12 @@
    "# (outside .git and .lake), which a reader would block on or an",
    "PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|PYTHONDONTWRITEBYTECODE) gate_rec+=(\"$kv\") ;;",
    "# HOME, TMPDIR and LAKE_CACHE_DIR, when set, absolute: a relative one",
-   "# No default ACL on a directory there (outside .git and .lake): it",
    "HOME=*|TMPDIR=*|LAKE_CACHE_DIR=*) gate_extra+=\" ${kv%%=*}:not-absolute\" ;;",
    "HOME=/*|TMPDIR=/*|LAKE_CACHE_DIR=/*) ;;",
    "dirs[:] = [x for x in dirs if x not in (\".git\", \".lake\")]",
-   "gate_prune=( \\( -path \"$root_p/.git\" -o -path \"$root_p/.lake\" \\) -prune -o )",
-   "\"libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused\""
+   "\"libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused\"",
+   "# No default ACL on a directory there (outside .git, .lake and tests/out): it",
+   "gate_prune=( \\( -path \"$root_p/.git\" -o -path \"$root_p/.lake\" -o -path \"$root_p/tests/out\" \\) -prune -o )"
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",

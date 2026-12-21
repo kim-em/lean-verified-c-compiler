@@ -144,7 +144,7 @@ the artifact cache, and no package overrides file; it seeds each
 checkout's tracked files only, with replacement objects off, and the
 packages directory and each checkout must be real directories); failing
 any, genv=1 (`fresh=no: REASON`). Before anything runs, the gate also:
-unsets every inherited GIT_* variable (read from its environment as the
+unsets CDPATH and every inherited GIT_* variable (read from its environment as the
 kernel holds it) and verifies none remains, so every git command reads
 the worktree it is run in; requires `git rev-parse --show-toplevel` to
 equal the worktree's `pwd -P` (else exit 2); and refuses (exit 2) a
@@ -194,7 +194,10 @@ runs. tests/run.sh --gate --check-env is sampled after the build,
 before any check (the build moves the dependency checkouts to their
 pins), and once more after all the checks have finished, and both must exit 0 with the same
 state line; after the run the checkout holds the run's
-own tests/out/ and __pycache__/, which that check allows.
+own tests/out/ and __pycache__/, which that check allows: status allows
+them as ignored entries, and its special-file, permission and ACL scans
+skip tests/out/ (the run's probes leave a FIFO and default ACLs there;
+before the run, the gate's own scan covers it).
 
 What counts as a changed input of an entry:
   - tests/run.sh, for an area: any change (its blocks share setup,
