@@ -813,15 +813,15 @@ theorem bindParams_sim {u : Nat} (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0
         mod_sub (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h16) (Nat.dvd_of_mod_eq_zero hb16)))
           hoal (by omega)
       have hmapx : ∀ i, i < d.size → (f (base - o + i)).isSome := fun i hi => hmap _ (by omega) (by omega)
-      have hI₀ := hI.allocAt (al := d.align) (ty := fn.tables.declTy u d.type) (vol := d.volatile) (kind := .object true) (owner := .unit) (rl := false) hpos hal (by omega)
+      have hI₀ := hI.allocAt (al := d.align) (ty := fn.tables.declTy u d.type) (kind := .object true) (owner := .unit) (rl := false) hpos hal (by omega)
         (by omega) hclear hmapx
-      have hext₀ := hI.memExt_alloc (base - o) d.size d.align (fn.tables.declTy u d.type) d.volatile (.object true) .unit (rl := false)
-      have hk₀ := Kept.alloc hI d.size d.align (fn.tables.declTy u d.type) d.volatile (.object true) .unit (rl := false)
-      have hblk₀ : (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object true) .unit false).1.blocks m.next = some (newBlock m d.size d.align (fn.tables.declTy u d.type) d.volatile (.object true) .unit false) := by
+      have hext₀ := hI.memExt_alloc (base - o) d.size d.align (fn.tables.declTy u d.type) (.object true) .unit (rl := false)
+      have hk₀ := Kept.alloc hI d.size d.align (fn.tables.declTy u d.type) (.object true) .unit (rl := false)
+      have hblk₀ : (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1.blocks m.next = some (newBlock m d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false) := by
         simp [alloc_blocks]
-      have hp : PtrTgt (extTa ta m.next (base - o)) (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object true) .unit false).1 (.blk m.next 0) (base - o) :=
+      have hp : PtrTgt (extTa ta m.next (base - o)) (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1 (.blk m.next 0) (base - o) :=
         ⟨_, base - o, hblk₀, by simp [extTa], Nat.zero_le _, rfl⟩
-      have hS' : Mem.Initialise (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object true) .unit false).1 (Cfg.chunkOf t') d.align (.blk m.next 0) v m.next 0 m₂ := by
+      have hS' : Mem.Initialise (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1 (Cfg.chunkOf t') d.align (.blk m.next 0) v m.next 0 m₂ := by
         simpa using hS
       obtain ⟨f₁', hw', hI₂, hext₂⟩ := hI₀.init_n (chunk_ne_bool t') (width_eq t') hp (hv.ext hext₀).1 hS'
       rw [chunk_size] at hw'
@@ -837,7 +837,7 @@ theorem bindParams_sim {u : Nat} (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0
         by_cases hbb : b = m.next
         · exact .inl hbb
         · refine .inr ⟨hbb, ?_⟩
-          cases ha : (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object true) .unit false).1.blocks b with
+          cases ha : (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1.blocks b with
           | none => rw [hkS.gone b ha] at h; cases h
           | some blka =>
             obtain ⟨blk', h', f1, -, f3, -, -, -⟩ := hkS.kept b blka ha

@@ -659,7 +659,7 @@ def bytesQ : List AByte := (List.range 8).map fun i => .frag (.blk 1 0) i
 /-- A block of `LV`'s startup memory: shared, exposed, revealed at `a`. -/
 def vBlk (size align a : Nat) (contents : Nat → AByte) (kind : BlockKind) (ty : DeclTy) : Block :=
   { size, align, contents, alive := true, addr := some a, exposed := true, born := 0, died := none,
-    shared := true, kind, owner := .unit, volatile := [], ty }
+    shared := true, kind, owner := .unit, ty }
 
 def mV : Mem where
   blocks := fun b =>
@@ -780,7 +780,7 @@ theorem init_copy_read_picks {L : Linked} {m m' : Mem} {s : Bool} {al : Nat} {p 
 not `register`-like, beside `LV`'s startup memory `mV`. -/
 def cLocal : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 1,
-    died := none, shared := false, kind := .object true, owner := .unit, volatile := [],
+    died := none, shared := false, kind := .object true, owner := .unit,
     ty := LV.declTy 0 (.mk (.int .uchar) {} none) }
 def mC : Mem := { mV with blocks := fun b => if b = 4 then some cLocal else mV.blocks b, next := 5 }
 /-- `mC` after `__builtin_memcpy(&g, &c, 1)`: `g`'s byte 0 is now `.undef`. -/
@@ -996,7 +996,7 @@ theorem exported_tls_shared (m : Mem) (hm : InitMem LT m) :
 /-- An object of the environment holding a whole pointer to block `b`. -/
 def envPtrBlk (b : Nat) : Block :=
   { size := 8, align := 8, contents := fun i => .frag (.blk b 0) i, alive := true, addr := none,
-    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env, volatile := [], ty := .unknown }
+    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env, ty := .unknown }
 
 /-- **No startup pointer to an instance** (`EnvBytes`; C11 6.6p9,
 6.7.9p4): a foreign object's startup bytes cannot hold the address of
@@ -1059,7 +1059,7 @@ theorem resolveIn_other_thread :
 /-- The main thread's instance of `x`, holding 3, revealed at 16. -/
 def xBlk : Block :=
   { size := 4, align := 4, contents := fun i => bytes3.getD i .undef, alive := true, addr := some 16,
-    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, volatile := [],
+    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit,
     ty := LT.declTy 0 (gv "x" .external .definition true init3).type }
 
 def mX : Mem := { blocks := fun b => if b = 0 then some xBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -1080,7 +1080,7 @@ theorem revealInts (m : Mem) : ∀ l : List (BitVec 8), Mem.RevealFrags m (l.map
 the main thread's instance of `x` in `mX`. -/
 def envIntBlk : Block :=
   { size := 8, align := 8, contents := fun i => if i = 0 then .int 16 else .int 0, alive := true, addr := none,
-    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env, volatile := [], ty := .unknown }
+    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env, ty := .unknown }
 
 /-- **A startup integer may equal an instance's address** (`EnvBytes`
 refuses only pointer fragments to an instance; C11 6.6p9 allows an
@@ -1198,7 +1198,7 @@ theorem main_return_snapshot (E : EnvSpec) (a : Act) (r : Option AbiVal) (sn : S
 /-- An automatic `int` of `main`, block 1, born at its block's entry. -/
 def locBlk : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none,
-    exposed := false, born := 1, died := none, shared := false, kind := .object true, owner := .unit, volatile := [],
+    exposed := false, born := 1, died := none, shared := false, kind := .object true, owner := .unit,
     ty := LT.declTy 0 intTy }
 
 /-- `mX` with `main`'s automatic object alive. -/
@@ -1666,7 +1666,7 @@ theorem threadStart_after_change :
 space but its first byte. -/
 def fullBlk : Block :=
   { size := Mem.addrBound - 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 1,
-    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env, volatile := [], ty := .unknown }
+    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env, ty := .unknown }
 
 /-- A memory that meets every other premise of `ThreadStart` for `LV`
 (time 1, its next block past `LV`'s four startup blocks, no block born

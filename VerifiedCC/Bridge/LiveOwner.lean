@@ -276,7 +276,7 @@ theorem allocSlots {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Me
   | @cons σ m s ss d σ' m' bs _ _ _ ih =>
     obtain ⟨hk, hg⟩ := ih
     refine ⟨(OwnK.alloc _ _ _ _ _ _ _).trans hk, ?_⟩
-    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align _ d.volatile (.object true)).mono hk) hg
+    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align _ (.object true)).mono hk) hg
 
 theorem bindParams {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)} {vs : List Val}
     {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.BindParams f u σ m ps vs σ' m' bs) :
@@ -287,7 +287,7 @@ theorem bindParams {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Me
     obtain ⟨hk, hg⟩ := ih
     have hk' := (OwnK.initialise hS).trans hk
     refine ⟨(OwnK.alloc _ _ _ _ _ _ _).trans hk', ?_⟩
-    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align _ d.volatile (.object true)).mono hk') hg
+    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align _ (.object true)).mono hk') hg
 
 theorem stkLive_cons (fr : Cfg.Frame) (stk : List Cfg.Frame) :
     stkLive (fr :: stk) = (frameAct fr).live ++ stkLive stk := by
@@ -342,11 +342,11 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   | allocUB => exact good_nil _
   | @dynAlloc s n body term a stk m sz d _ _ _ =>
     show Good _ ([_] ++ (a.live ++ stkLive stk))
-    exact (good_alloc m (C.vlaBytes sz) DynDecl.align .untyped [] (.object true)).append
+    exact (good_alloc m (C.vlaBytes sz) DynDecl.align .untyped (.object true)).append
       (h.mono (OwnK.alloc _ _ _ _ _ _ _))
   | dynAllocUB => exact good_nil _
   | @alloca x n body term a stk m sz _ _ =>
-    refine Good.sub ?_ ((good_alloc m (C.vlaBytes sz) DynDecl.align .untyped [] (.object true)).append
+    refine Good.sub ?_ ((good_alloc m (C.vlaBytes sz) DynDecl.align .untyped (.object true)).append
       (h.mono (OwnK.alloc _ _ _ _ _ _ _)))
     intro y hy
     simp only [liveOf, IR.allocDyn, List.mem_append, List.mem_singleton] at hy ⊢

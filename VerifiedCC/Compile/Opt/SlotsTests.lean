@@ -68,7 +68,7 @@ private def slotTy : Nat → LeanCFrontend.Ast.QualType
   | 8 => .mk (.int .long) {} none
   | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
 
-def slot (i : Nat) : SlotDecl := { id := i, size := 4, align := 4, volatile := [], type := slotTy 4 }
+def slot (i : Nat) : SlotDecl := { id := i, size := 4, align := 4, type := slotTy 4 }
 
 def fn (params : List (SlotId × Sty)) (blocks : List (IR.Label × Block)) : Cfg.Func :=
   { name := { name := "t" }, sig := { params := params.map (·.2), ret := none }, slots := [slot 0, slot 1],

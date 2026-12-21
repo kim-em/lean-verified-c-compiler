@@ -691,7 +691,7 @@ theorem hMem2_target (b₁ : Block) : CallInTarget LH (hMem2 b₁) 64 0 hF hBody
 /-- A 16-byte buffer the environment announced at `0x7f00`. -/
 def stkBuf : Block :=
   { size := 16, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x7f00, exposed := true,
-    born := 0, died := none, shared := true, owner := .envHeap, volatile := [], kind := .object true, ty := .unknown }
+    born := 0, died := none, shared := true, owner := .envHeap, kind := .object true, ty := .unknown }
 
 theorem stkBuf_meets : (hMem2 stkBuf).EnvMeets 0x7000 0x8000 :=
   ⟨1, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩
@@ -890,7 +890,7 @@ theorem envPlace_needs_label : ¬ EnvPlaceStep {} (.wait [] SemTestsDeep.mFr, []
 /-- A shared `char` 0, at the fragment's address in `mFr`. -/
 def intSh : Block :=
   { size := 1, align := 1, contents := fun _ => .int 0, alive := true, addr := some (Mem.addrBound - 8),
-    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := fxChar }
+    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, ty := fxChar }
 
 /-- `mFr` with `intSh` as block 3, overlapping the fragment (a memory no
 placement makes consistent, which `EnvPlaceStep` is stated for). -/

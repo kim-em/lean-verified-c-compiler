@@ -195,7 +195,7 @@ theorem wobj_scalars (c : Nat) (d : Composite) (hd : (wobj c).comps[c]? = some d
 /-- A block of `size` bytes of declared type `O`, of kind `object true`. -/
 def wblk (O : ObjType) (size : Nat) (align : Nat := 4) : Block :=
   { size, align, contents := fun _ => .int 0, alive := true, addr := none, exposed := false, born := 0,
-    died := none, volatile := [], kind := .object true, owner := .unit, ty := .declared O }
+    died := none, kind := .object true, owner := .unit, ty := .declared O }
 
 theorem wblk_constAt {O : ObjType} {size align j k : Nat} :
     (wblk O size align).ConstAt j k ↔ j < size ∧ C.ConstAt O size j k := Iff.rfl

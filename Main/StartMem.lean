@@ -239,11 +239,11 @@ noncomputable def blockFor (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat →
   match S.funDefs s with
   | [(u, _, _)] =>
     { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := revealAt FL sh s, exposed := sh, born := 0,
-      died := none, shared := sh, kind := .function (some u) s.name, owner := .unit, volatile := [], ty := .untyped }
+      died := none, shared := sh, kind := .function (some u) s.name, owner := .unit, ty := .untyped }
   | _ =>
     if S.funDecls s ≠ [] then
       { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := revealAt FL sh s, exposed := sh, born := 0,
-        died := none, shared := sh, kind := .function none s.name, owner := .env, volatile := [], ty := .untyped }
+        died := none, shared := sh, kind := .function none s.name, owner := .env, ty := .untyped }
     else match S.objDefs s with
     | [(u, g)] =>
       let n := (C.objSize S.target (S.comps u) g.type.ty).getD 0
@@ -477,7 +477,7 @@ def litBlock (S : Linked) (FL : Bridge.FlatLayout) (sh : Bool) (u : Nat) (d : St
   { size := d.units.size * unitSize S.target d.elem, align := (S.target.intLayout d.elem).align,
     contents := fun i => (unitBytes (unitSize S.target d.elem) d.units.toList).getD i .undef, alive := true,
     addr := revealAt FL sh ⟨some u, d.symbol⟩, exposed := sh, born := 0, died := none, shared := sh,
-    kind := .object false, owner := .unit, volatile := [], ty := S.declTy u (strTy d) }
+    kind := .object false, owner := .unit, ty := S.declTy u (strTy d) }
 
 /-- The startup block of static object `b` (`Linked.statics`): a
 symbol's (`blockFor`), then a string literal's (`litBlock`). -/

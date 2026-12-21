@@ -1346,13 +1346,13 @@ def blkFr : Block := { blkB [] with contents := fun j => if j = 0 then .frag (.b
 /-- A revealed `char` array filling `[1, 2 ^ 47)`. -/
 def fillBlk : Block :=
   { size := Mem.addrBound - 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 1,
-    exposed := true, born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    exposed := true, born := 0, died := none, kind := .object true, owner := .unit,
     ty := fxBytes (Mem.addrBound - 1) }
 
 /-- A live `char` object, not revealed. -/
 def tgtBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := X.L.declTy 0 charTy }
+    born := 0, died := none, kind := .object true, owner := .unit, ty := X.L.declTy 0 charTy }
 
 def memFr : Mem :=
   { blocks := fun b => if b = 0 then some blkFr else if b = 1 then some fillBlk else if b = 2 then some tgtBlk

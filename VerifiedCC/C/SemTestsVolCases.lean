@@ -1553,7 +1553,7 @@ and the declared type `ty` (as `mem 8 seven`: `volatile int[2]`, or its
 plain `int[2]`), and block 1, `a`, not volatile. -/
 def avMem (vol : List (Nat × Nat)) (ty : DeclTy) : Mem :=
   { blocks := fun b => if b = 0 then some { blk 8 seven with volatile := vol, ty }
-      else if b = 1 then some { blk 4 with volatile := [], ty := SemTests.fixTy aIntTy } else none,
+      else if b = 1 then some { blk 4 with ty := SemTests.fixTy aIntTy } else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem avMem_resolve (vol : List (Nat × Nat)) (ty : DeclTy) : (avMem vol ty).Resolve (.blk 0 4) 4 4 0 4 :=
@@ -1572,7 +1572,7 @@ none (the object operand is not judged by its bytes, *Atomics*). That
 the rule then gives no undefined behaviour is
 `SemTestsAtomics.cas_weak_writable_no_ub`. -/
 theorem atomic_plain_expected_not_touch (a : Act) :
-    ¬ VolTouch ⟨L, a⟩ (some (lv intTy)) { blk 8 seven with volatile := [], ty := SemTests.fxInts 2 } 4 4 := by
+    ¬ VolTouch ⟨L, a⟩ (some (lv intTy)) { blk 8 seven with ty := SemTests.fxInts 2 } 4 4 := by
   intro h; obtain ⟨_, _, hm, _⟩ := h; cases hm
 
 end VerifiedCC.C.SemTestsVolCases

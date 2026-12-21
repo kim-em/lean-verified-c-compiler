@@ -314,7 +314,7 @@ theorem exposeFrags_noFrag {m m' : Mem} {bs : List AByte} (h : Mem.ExposeFrags m
 of a pointer to block 1, not yet placed; the other bytes are zero. -/
 def pBlk0 : Block :=
   { size := 8, align := 8, contents := fun i => if i = 0 then .frag (.blk 1 0) 0 else .int 0, alive := true,
-    addr := some 16, exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := fixTy npTy }
+    addr := some 16, exposed := false, born := 0, died := none, kind := .object true, owner := .unit, ty := fixTy npTy }
 
 def pmem : Mem :=
   { blocks := fun b => if b = 0 then some pBlk0 else if b = 1 then some SemTestsVolatile.bBlk1 else none,

@@ -67,7 +67,7 @@ def LF : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 /-- `f`'s function block (block 0). -/
 def fBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, volatile := [], kind := .function (some 0) "f", owner := .unit, ty := .untyped }
+    died := none, kind := .function (some 0) "f", owner := .unit, ty := .untyped }
 
 /-- The activation of `f` whose `n` is block `b`. -/
 def actOf (b : BlockId) : Act := (Act.start 0 fDecl fBody).bind "n" b
@@ -219,7 +219,7 @@ theorem recursion_diverges (E : EnvSpec) (log : List Event) {m : Mem} {b : Block
 /-- `n`'s block (`unsigned n`) holding 0. -/
 def nBlk : Block :=
   { size := 4, align := 4, contents := fun j => if j < 4 then .int 0 else .undef, alive := true, addr := none,
-    exposed := false, born := 1, died := none, volatile := [], kind := .object true, owner := .unit,
+    exposed := false, born := 1, died := none, kind := .object true, owner := .unit,
     ty := LF.declTy 0 uTy }
 
 /-- A synthetic memory of an activation of `f(0)`: `f`'s block, not

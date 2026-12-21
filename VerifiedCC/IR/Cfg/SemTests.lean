@@ -218,7 +218,7 @@ theorem ret_none_nonvoid_defined (E : EnvSpec) (m : Mem) (x : BitVec 32) :
 /-- Block 0 of `mem1`, as `Mem.alloc` makes it (`mem1_blocks_0`). -/
 def obj0 : C.Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, volatile := [], kind := .object true, owner := .unit, ty := ({} : ObjTables).declTy 0 intQ }
+    died := none, kind := .object true, owner := .unit, ty := ({} : ObjTables).declTy 0 intQ }
 
 theorem mem1_blocks_0 : mem1.blocks 0 = some obj0 := rfl
 
@@ -781,14 +781,14 @@ clock 1), then `x` (block 2, born at 2), each at the front of the live
 list, which is `[2, 1]`. -/
 def blkG : C.Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := some 64, exposed := true,
-    shared := true, born := 0, died := none, kind := .object true, owner := .unit, volatile := [],
+    shared := true, born := 0, died := none, kind := .object true, owner := .unit,
     ty := ({} : ObjTables).declTy 0 intQ }
 def blkV : C.Block :=
   { size := 4, align := DynDecl.align, contents := fun _ => .undef, alive := true, addr := some 32, exposed := true,
-    shared := true, born := 1, died := none, kind := .object true, owner := .unit, volatile := [], ty := .untyped }
+    shared := true, born := 1, died := none, kind := .object true, owner := .unit, ty := .untyped }
 def blkX : C.Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 2,
-    died := none, kind := .object true, owner := .unit, volatile := [], ty := ({} : ObjTables).declTy 0 intQ }
+    died := none, kind := .object true, owner := .unit, ty := ({} : ObjTables).declTy 0 intQ }
 
 def memOut : Mem :=
   { blocks := fun b => if b = 0 then some blkG else if b = 1 then some blkV else if b = 2 then some blkX else none,

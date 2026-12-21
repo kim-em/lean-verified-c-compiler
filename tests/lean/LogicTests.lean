@@ -1892,7 +1892,7 @@ def cfObj : ObjType :=
 
 def cfBlk : Block :=
   { size := 4, align := 4, contents := (fun j => .int (if j = 0 then 7 else 0)), alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    exposed := false, born := 0, died := none, kind := .object true, owner := .unit,
     ty := .declared cfObj }
 
 def cfMem : Mem :=

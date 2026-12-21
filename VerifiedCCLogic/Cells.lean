@@ -692,7 +692,7 @@ theorem cellAt_alloc {m : Mem} {size align : Nat} {ty : DeclTy} {owner : Owner} 
     (hsz : n ≤ size) (hal : al ∣ align) (hal0 : 0 < al) (hty : tyConstFree ty = true) :
     CellAt (m.alloc size align ty [] (.object true) owner rl).1 m.next n al :=
   ⟨{ size, align, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := m.clock,
-      died := none, kind := .object true, owner, volatile := [], regLike := rl, ty },
+      died := none, kind := .object true, owner, regLike := rl, ty },
     by simp [Mem.alloc, Mem.update], hn, rfl, rfl, hsz, hal, hal0, rfl, hty⟩
 
 theorem alloc_blocks_ne {m : Mem} {size align : Nat} {ty : DeclTy} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}

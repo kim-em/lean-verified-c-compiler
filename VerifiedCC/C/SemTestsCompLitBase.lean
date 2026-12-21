@@ -52,7 +52,7 @@ def litBlk (ty : QualType) (size : Nat) (bytes : Nat → AByte) (w : Bool := tru
 /-- `i`, block 1: an `int` of unit 0 of `L`, holding 0. -/
 def iBlk (L : Linked := LS) : Block :=
   { size := 4, align := 4, contents := fun _ => .int 0, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, volatile := [], owner := .unit, ty := L.declTy 0 intTy }
+    died := none, kind := .object true, owner := .unit, ty := L.declTy 0 intTy }
 
 /-- Block 0, the literal's `b0`; block 1, `i`. -/
 def memOf (b0 : Block) (L : Linked := LS) : Mem :=

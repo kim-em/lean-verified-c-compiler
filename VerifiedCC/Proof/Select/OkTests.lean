@@ -88,7 +88,7 @@ def dblQT : LeanCFrontend.Ast.QualType := .mk (.float .double) {} none
 /-- A one-block function returning `int`, with one 8-byte slot of
 declared type `ty`. -/
 def fn1 (body : List Cfg.Inst) (term : Cfg.Term) (ty : LeanCFrontend.Ast.QualType := slotTy 8) : Cfg.Func :=
-  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8, volatile := [], type := ty }], params := [],
+  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8, type := ty }], params := [],
     entry := 0, blocks := [(0, { params := [], body := body, term := term })] }
 
 /-- `g()`, its result kept in temporary 0 of type `t`. -/
@@ -141,7 +141,7 @@ type `t` the entry block's terminator `term` passes `x` (loaded into
 temporary 0) to. -/
 def edgeFnWith (t : Sty) (size : Nat) (term : Cfg.Term) (ty : LeanCFrontend.Ast.QualType) (al : Nat) : Cfg.Func :=
   { name := ⟨"f", false⟩, sig := { params := [t], ret := some t },
-    slots := [{ id := 0, size := size, align := al, volatile := [], type := ty }], params := [(0, t)], entry := 0,
+    slots := [{ id := 0, size := size, align := al, type := ty }], params := [(0, t)], entry := 0,
     blocks := [(0, { params := [], body := [.op (.load (t := t) ⟨0⟩ (.slot 0) (Mx.width t).bytes .plain)],
                      term := term }),
                (1, { params := [⟨t, ⟨1⟩⟩], body := [], term := .ret (some ⟨t, .temp ⟨1⟩⟩) })] }

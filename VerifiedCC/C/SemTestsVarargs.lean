@@ -113,7 +113,7 @@ def vaListTy : DeclTy :=
 callers allocate them), indeterminate. -/
 def blkOf (ty : DeclTy) (size align a : Nat) : Block :=
   { size, align, contents := undefs, alive := true, addr := some a, exposed := false, born := 0,
-    died := none, volatile := [], shared := false, kind := .object true, owner := .unit, ty }
+    died := none, shared := false, kind := .object true, owner := .unit, ty }
 
 /-- `ap` (0) at 16, the second `va_list` (3) at 48, the register save
 area (1) at 128, the overflow area (2) at 512: placed, all indeterminate,
@@ -1743,7 +1743,7 @@ def callF (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.
 /-- `f`'s function block, 0, unplaced. -/
 def fBlk : Block :=
   { size := 1, align := 1, contents := undefs, alive := true, addr := none, exposed := false, born := 0,
-    died := none, volatile := [], kind := .function (some 0) "f", owner := .unit, ty := .untyped }
+    died := none, kind := .function (some 0) "f", owner := .unit, ty := .untyped }
 
 def mF : Mem := { blocks := fun b => if b = 0 then some fBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -1783,7 +1783,7 @@ theorem consistent_fin (m : Mem) (N : Nat) (hN : N ≤ 1024) (hc : m.constraints
 /-- `n` bound. -/
 def nBlk : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 1,
-    died := none, volatile := [], kind := .object true, owner := .unit, ty := LV.declTy 0 intTy }
+    died := none, kind := .object true, owner := .unit, ty := LV.declTy 0 intTy }
 
 def mN : Mem :=
   ((mF.alloc 4 4 (LV.declTy 0 intTy) [] (.object true) .unit false).1.commit (.blk 1 0) true).update 1
@@ -1795,7 +1795,7 @@ def layF : List VaSlot :=
   | none => []
 
 /-- The memory once `f` is entered. -/
-def mE : Mem := ((mN.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc 1 16 .untyped [] (.object true) .unit false).1.vaInstall 2 3 layF
+def mE : Mem := ((mN.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc 1 16 .untyped (.object true) .unit false).1.vaInstall 2 3 layF
 
 /-- `f`'s named `int n` bound to 1, in `mN`. -/
 theorem bind_n : ∃ a' bs, BindParams LV (Act.start 0 fdV bodyV) mF bodyV.params.toList [.int 1] a' mN bs := by
@@ -1817,7 +1817,7 @@ theorem call_va_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont
         (.stmt s k' a' stk' mE) ∧
       a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ ∧ mE.vaSlots 2 8 = some (0, intTy.ty, 8, 3, 0) ∧
       bytesAt mE 2 8 4 = ([5, 0, 0, 0] : List (BitVec 8)).map .int := by
-  have hout : ∀ (m : Mem), m = (mF.alloc 4 4 (LV.declTy 0 intTy) [] (.object true) .unit false).1 ∨ m = ((mN.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc 1 16 .untyped [] (.object true) .unit false).1 →
+  have hout : ∀ (m : Mem), m = (mF.alloc 4 4 (LV.declTy 0 intTy) [] (.object true) .unit false).1 ∨ m = ((mN.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc 1 16 .untyped (.object true) .unit false).1 →
       ∀ b, 4 ≤ b → m.blocks b = none := by
     rintro m (rfl | rfl) b hb <;>
     · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb

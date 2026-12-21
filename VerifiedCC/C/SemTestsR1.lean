@@ -966,17 +966,17 @@ def LE : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 /-- `p`, the environment's, at 8192, holding the address 4096. -/
 def bp : Block :=
   { size := 8, align := 8, contents := fun i => .int ((bytesOfInt 8 4096).getD i 0), alive := true,
-    addr := some 8192, exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .env, ty := LE.declTy 0 gEP.type }
+    addr := some 8192, exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env, ty := LE.declTy 0 gEP.type }
 
 /-- `main`, at 12288. -/
 def bm : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 12288, exposed := true, born := 0,
-    died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
+    died := none, shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
 
 /-- The foreign component's private `x`, at 4096: no symbol of the units. -/
 def bx : Block :=
   { size := 4, align := 4, contents := fun _ => .int 7, alive := true, addr := some 4096, exposed := true, born := 0,
-    died := none, volatile := [], shared := true, kind := .object true, owner := .env, ty := .unknown }
+    died := none, shared := true, kind := .object true, owner := .env, ty := .unknown }
 
 def mE : Mem :=
   { blocks := fun b => match b with

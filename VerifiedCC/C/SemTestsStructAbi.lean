@@ -1690,7 +1690,7 @@ def ptParam : Param := { var := ptVar, incoming := ptTy }
 /-- The block `Mem.alloc` makes in the empty memory. -/
 def allocBlk (n al : Nat) (k : BlockKind) (ty : DeclTy) : Block :=
   { size := n, align := al, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := k, owner := .unit, volatile := [], ty }
+    died := none, kind := k, owner := .unit, ty }
 
 /-- A `struct pt` parameter: its 16-byte object, block 0, holds the
 bytes the argument's store writes (`PadStore`). -/

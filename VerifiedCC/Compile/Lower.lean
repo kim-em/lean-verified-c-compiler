@@ -1273,9 +1273,8 @@ def refOf (symbol : String) (l : Linkage) : SymRef := ⟨symbol, l != .external�
 
 /-- Lower a function definition. Its parameters and locals are slots
 `0, 1, …` in the order of the frontend's `params` and `locals`, a
-`const` object's bits read-only by its declared type, one with a volatile part
-volatile (`C.volRanges`, which looks only at the structures and unions
-the slot's type holds), one in C17 6.3.2.1p2's case `register`-like
+`const` object's bits read-only and a volatile one's volatile by its
+declared type, one in C17 6.3.2.1p2's case `register`-like
 (`C.regLikeIn`, which gives the condition), of the alignment of the
 object's block (`C.localAlign`), of its declared type with the unit's
 tables (`SlotDecl.type`, `Func.tables`, as `C.Linked.declTy`). -/
@@ -1284,7 +1283,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
     let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
-    pure ({ id := i, size, align := C.localAlign T P.composites v, volatile := C.volRanges T P.composites size v.type, regLike := C.regLikeIn body v,
+    pure ({ id := i, size, align := C.localAlign T P.composites v, regLike := C.regLikeIn body v,
                type := v.type } : SlotDecl)
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)

@@ -113,6 +113,6 @@ theorem small_store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) (b off 
 /-- The block of a parameter, fresh at clock `t`. -/
 def parBlk (t : Nat) (ty : DeclTy) : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := t,
-    died := none, volatile := [], kind := .object true, owner := .unit, ty }
+    died := none, kind := .object true, owner := .unit, ty }
 
 end VerifiedCC.C.SemTestsR1

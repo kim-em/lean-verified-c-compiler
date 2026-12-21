@@ -3487,7 +3487,7 @@ initialiser, shared at `0x1000`. -/
 def pBlk : Block :=
   { size := 8, align := 8, contents := fun i => (List.replicate 8 (.int 0 : AByte)).getD i .undef, alive := true,
     addr := some 4096, exposed := true, born := 0, died := none, shared := true, kind := .object true,
-    owner := .unit, volatile := [], ty := LP'.declTy 0 pW.type }
+    owner := .unit, ty := LP'.declTy 0 pW.type }
 
 def mP : Mem :=
   { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
@@ -3740,7 +3740,7 @@ def symBlk (L : Linked) (b : Nat) (s : Sym) : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true,
     addr := if s.unit.isNone then some (4096 * (b + 1)) else none, exposed := s.unit.isNone, born := 0,
     died := none, shared := s.unit.isNone, kind := .function ((L.funDefs s).head?.map (·.1)) s.name, owner := .unit,
-    volatile := [], ty := .untyped }
+    ty := .untyped }
 
 /-- A startup memory of such units: one block per symbol. -/
 def startMem (L : Linked) : Mem :=

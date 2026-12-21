@@ -389,9 +389,9 @@ function's `ObjTables.declTy` in its activation's unit). An object no placement 
 inductive AllocSlots (decls : List SlotDecl) (dt : LeanCFrontend.Ast.QualType → C.DeclTy) : Slots → Mem → List SlotId → Slots → Mem → List BlockId → Prop
   | nil {σ m} : AllocSlots decls dt σ m [] σ m []
   | cons {σ m s ss d σ' m' bs} : slotDecl decls s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align (dt d.type) d.volatile (.object true) .unit d.regLike).1 pl) →
-      AllocSlots decls dt (σ.bind s (m.alloc d.size d.align (dt d.type) d.volatile (.object true) .unit d.regLike).2) (m.alloc d.size d.align (dt d.type) d.volatile (.object true) .unit d.regLike).1 ss σ' m' bs →
-      AllocSlots decls dt σ m (s :: ss) σ' m' ((m.alloc d.size d.align (dt d.type) d.volatile (.object true) .unit d.regLike).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (dt d.type) (.object true) .unit d.regLike).1 pl) →
+      AllocSlots decls dt (σ.bind s (m.alloc d.size d.align (dt d.type) (.object true) .unit d.regLike).2) (m.alloc d.size d.align (dt d.type) (.object true) .unit d.regLike).1 ss σ' m' bs →
+      AllocSlots decls dt σ m (s :: ss) σ' m' ((m.alloc d.size d.align (dt d.type) (.object true) .unit d.regLike).2 :: bs)
 
 /-- Allocate the parameter slots and initialise them with the arguments,
 one parameter after the other (C11 6.9.1p10, 6.5.2.2p4; `Mem.Initialise`,
@@ -400,10 +400,10 @@ inductive BindParams (decls : List SlotDecl) (dt : LeanCFrontend.Ast.QualType �
     List BlockId → Prop
   | nil {σ m} : BindParams decls dt σ m [] [] σ m []
   | cons {σ m s t ps v vs d m₂ σ' m' bs} : slotDecl decls s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align (dt d.type) d.volatile (.object true) .unit false).1 pl) →
-      (m.alloc d.size d.align (dt d.type) d.volatile (.object true) .unit false).1.Initialise (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align (dt d.type) d.volatile (.object true) .unit false).2 0) v
-        (m.alloc d.size d.align (dt d.type) d.volatile (.object true) .unit false).2 0 m₂ →
-      BindParams decls dt (σ.bind s (m.alloc d.size d.align (dt d.type) d.volatile (.object true) .unit false).2) m₂ ps vs σ' m' bs →
-      BindParams decls dt σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (dt d.type) d.volatile (.object true) .unit false).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (dt d.type) (.object true) .unit false).1 pl) →
+      (m.alloc d.size d.align (dt d.type) (.object true) .unit false).1.Initialise (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 0) v
+        (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 0 m₂ →
+      BindParams decls dt (σ.bind s (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2) m₂ ps vs σ' m' bs →
+      BindParams decls dt σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 :: bs)
 
 end VerifiedCC.IR

@@ -146,7 +146,7 @@ address `addr`, as an external object is (`InitMem`). -/
 def zeroBlk (n al addr : Nat) (ty : DeclTy) : Block :=
   { size := n, align := al, contents := fun i => (List.replicate n (.int 0 : AByte)).getD i .undef, alive := true,
     addr := some addr, exposed := true, born := 0, died := none, shared := true, kind := .object true,
-    owner := .unit, volatile := [], ty := ty }
+    owner := .unit, ty := ty }
 
 /-- `g` (block 0, `g.i` zero) and `a` (block 1, zeros). -/
 def gBlk : Block := zeroBlk 4 4 4096 (LW.declTy 0 wTy)

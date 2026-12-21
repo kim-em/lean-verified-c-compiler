@@ -293,7 +293,7 @@ def cintQ : LeanCFrontend.Ast.QualType := .mk (.int .int) { const := true } none
 4. -/
 def arr : Block :=
   { size := 16, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    born := 0, died := none, kind := .object true, owner := .unit,
     ty := ({} : ObjTables).declTy 0 (.mk (.array intQ (.fixed 4)) {} none) }
 
 def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -997,7 +997,7 @@ theorem lc_extRet_unchecked (m : Mem) (a : Act) :
 /-- A live `int`, block 0, aligned to 4, at `addr` if revealed. -/
 def obj (addr : Option Nat) : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := ({} : ObjTables).declTy 0 intQ }
+    born := 0, died := none, kind := .object true, owner := .unit, ty := ({} : ObjTables).declTy 0 intQ }
 
 def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -1070,7 +1070,7 @@ def unitF : Lc.Unit := { target := "x86_64-linux", syms := [⟨"f", false⟩], g
 /-- `f`'s function block, shared, revealed at address 100. -/
 def blkF : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 100, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "f", owner := .unit, ty := .untyped }
+    born := 0, died := none, shared := true, kind := .function (some 0) "f", owner := .unit, ty := .untyped }
 
 def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 

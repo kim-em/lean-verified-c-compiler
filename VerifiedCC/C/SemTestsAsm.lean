@@ -56,7 +56,7 @@ def intOf : BlockKind → DeclTy
 def blkAt (addr : Nat) (contents : Nat → AByte) (shared : Bool := false) (alive : Bool := true)
     (kind : BlockKind := .object true) (ty : DeclTy := intOf kind) : Block :=
   { size := 4, align := 4, contents, alive, addr := some addr, exposed := shared, born := 0,
-    died := if alive then none else some 0, shared, kind, owner := .unit, volatile := [], ty }
+    died := if alive then none else some 0, shared, kind, owner := .unit, ty }
 
 /-- `x` (block 0), `y` (block 1), `g` (block 2, shared). `x` may be dead
 or read-only for the undefined cases. -/
@@ -864,7 +864,7 @@ the environment may (`Mem.AsmOps.alloc`, `Mem.EnvOps.alloc`), and then
 access the new object, which is the environment's and shared. -/
 theorem asm_memory_alloc_ok :
     ∃ m', Mem.AsmOps (fun _ => False) true [] Mem.empty [.alloc 0x1000 4, .write 0x1000 1] m' := by
-  have hc : Mem.Consistent (Mem.empty.alloc 4 1 .unknown [] (.object true) .envHeap false).1 (fun _ => 0x1000) := by
+  have hc : Mem.Consistent (Mem.empty.alloc 4 1 .unknown (.object true) .envHeap false).1 (fun _ => 0x1000) := by
     refine ⟨fun b blk hb => ?_, fun b b' _ _ hne hb hb' _ _ => ?_,
       fun c hc => by simp [Mem.alloc, Mem.update, Mem.empty] at hc⟩
     · simp only [Mem.alloc, Mem.update, Mem.empty] at hb
@@ -873,7 +873,7 @@ theorem asm_memory_alloc_ok :
       · simp [h] at hb
     · simp only [Mem.alloc, Mem.update, Mem.empty] at hb hb'
       by_cases h : b = 0 <;> by_cases h' : b' = 0 <;> simp_all
-  have hbd : Mem.Bounded (Mem.empty.alloc 4 1 .unknown [] (.object true) .envHeap false).1 (fun _ => 0x1000) := by
+  have hbd : Mem.Bounded (Mem.empty.alloc 4 1 .unknown (.object true) .envHeap false).1 (fun _ => 0x1000) := by
     intro b blk hb
     simp only [Mem.alloc, Mem.update, Mem.empty] at hb
     by_cases h : b = 0

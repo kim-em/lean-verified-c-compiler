@@ -78,7 +78,7 @@ def uQT : QualType := .mk (.int .uint) {} none
 /-- A live, writable `unsigned int` holding `bytes`, never placed. -/
 def obj4 (bytes : Nat → AByte) : Block :=
   { size := 4, align := 4, contents := bytes, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, volatile := [], owner := .unit, ty := fixTy uQT }
+    died := none, kind := .object true, owner := .unit, ty := fixTy uQT }
 
 /-- `x` after its bytes 1 to 3 are written: byte 0 never written. The
 fixture's known bytes are 1, 2 and 3 (the program writes zeros), so the

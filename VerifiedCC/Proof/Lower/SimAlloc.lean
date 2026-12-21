@@ -81,8 +81,8 @@ theorem allocSlots_allocLocals {L : C.Linked} {slotOf : String → Option SlotId
       | cons hd' hpl h =>
         rw [hd] at hd'; cases hd'
         rw [hdt, hty] at hpl h
-        have hr' := hr.bind hok.1 hs (m.alloc d.size d.align (L.declTy a.unit lv.type) d.volatile (.object true) .unit d.regLike).2
-        obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := allocSlots_allocLocals (xs := xs) (a := a.bind x (m.alloc d.size d.align (L.declTy a.unit lv.type) d.volatile (.object true) .unit d.regLike).2)
+        have hr' := hr.bind hok.1 hs (m.alloc d.size d.align (L.declTy a.unit lv.type) (.object true) .unit d.regLike).2
+        obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := allocSlots_allocLocals (xs := xs) (a := a.bind x (m.alloc d.size d.align (L.declTy a.unit lv.type) (.object true) .unit d.regLike).2)
           hdt (hok.bind _ _) hr' hx (fun y hy => hlv y (by simp [hy])) h
         refine ⟨a', ?_, hr'', hfn, hb, hu⟩
         have := C.AllocLocals.cons (L := L) (xs := xs) (a := a) (m := m) hlvx hsz (by rw [hvd, ← hal, ← hrl]; exact hpl)
@@ -111,7 +111,7 @@ theorem allocLocals_allocSlots {L : C.Linked} {slotOf : String → Option SlotId
       obtain ⟨d, hd, hsz', hal, hvd, hrl, hty⟩ := hok.2 x s lv hs hlv
       rw [hsz] at hsz'; cases hsz'
       rw [hvd, ← hal, ← hrl, ← hty] at hpl ih
-      obtain ⟨σ', h'⟩ := ih (σ := σ.bind s (m.alloc d.size d.align (L.declTy a.unit d.type) d.volatile (.object true) .unit d.regLike).2) hdt (hok.bind _ _) hx
+      obtain ⟨σ', h'⟩ := ih (σ := σ.bind s (m.alloc d.size d.align (L.declTy a.unit d.type) (.object true) .unit d.regLike).2) hdt (hok.bind _ _) hx
       exact ⟨σ', .cons hd (by rw [hdt]; exact hpl) (by rw [hdt]; exact h')⟩
 
 /-- The C block's objects have sizes, as `C.Step.blockUB` asks. -/

@@ -94,7 +94,7 @@ def volIntTy : QualType := .mk (.int .int) { volatile := true } none
 /-- `main`'s function block. -/
 def mainBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 4096, exposed := true, born := 0,
-    died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
+    died := none, shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
 
 /-- The startup memory: `main`'s function block (block 0), shared with
 the environment and at `0x1000`, as `main` has external linkage

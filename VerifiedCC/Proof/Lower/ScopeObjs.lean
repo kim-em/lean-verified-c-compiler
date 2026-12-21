@@ -634,21 +634,21 @@ variable {L : Linked} {E : EnvSpec} {log : List Event}
 blocks and the two areas are objects. -/
 theorem stateObjs_vaEntry {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs ks osz lay}
     (hs : ScopeObjs m ks) (hb : BindParams L a m ps vs a' m' bs) :
-    ScopeObjs (((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit false).1.vaInstall (m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).2
-        ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit false).2 lay)
-      ((bs ++ [(m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).2, ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit false).2]) ++ ks) := by
+    ScopeObjs (((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16 .untyped (.object true) .unit false).1.vaInstall (m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).2
+        ((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16 .untyped (.object true) .unit false).2 lay)
+      ((bs ++ [(m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).2, ((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16 .untyped (.object true) .unit false).2]) ++ ks) := by
   obtain ⟨hk, hn⟩ := bindParams_objs hb
-  have hk₁ : FunBack m' ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit false).1 :=
+  have hk₁ : FunBack m' ((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16 .untyped (.object true) .unit false).1 :=
     (funBack_alloc _ _ _ _ _ _ _ _).trans (funBack_alloc _ _ _ _ _ _ _ _)
-  have hk₂ := funBack_vaInstall ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).2) (((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit false).2)
-    lay ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit false).1
-  have hRO : ScopeObjs ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit false).1
-      [(m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).2, ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit false).2] := by
+  have hk₂ := funBack_vaInstall ((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).2) (((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16 .untyped (.object true) .unit false).2)
+    lay ((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16 .untyped (.object true) .unit false).1
+  have hRO : ScopeObjs ((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16 .untyped (.object true) .unit false).1
+      [(m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).2, ((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16 .untyped (.object true) .unit false).2] := by
     intro b hb blk hblk
     simp only [List.mem_cons, List.not_mem_nil, or_false, alloc_snd] at hb
     rw [alloc_blocks, alloc_blocks] at hblk
     rcases hb with rfl | rfl
-    · have hne : m'.next ≠ (m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.next := by simp [Mem.alloc]
+    · have hne : m'.next ≠ (m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.next := by simp [Mem.alloc]
       rw [if_neg hne, if_pos rfl] at hblk; cases hblk; rfl
     · rw [if_pos rfl] at hblk; cases hblk; rfl
   exact (((hn.back hk₁).append hRO).back hk₂).append (hs.back ((hk.trans hk₁).trans hk₂))

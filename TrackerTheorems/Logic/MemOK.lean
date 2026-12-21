@@ -232,10 +232,10 @@ theorem envOps_aux {A : Nat → Prop} {ops : List EnvOp} (he : Mem.EnvOps A m op
     intro hfr hcl hcons hex hwd
     have hcont : blk.contents = fun _ => .undef := by simp [Mem.alloc, Mem.update] at hb; rw [← hb]
     have hdied : blk.died = none := by simp [Mem.alloc, Mem.update] at hb; rw [← hb]
-    have hold : ∀ b', b' ≠ m₀.next → ((m₀.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m₀.next
+    have hold : ∀ b', b' ≠ m₀.next → ((m₀.alloc n 1 .unknown (.object true) .envHeap false).1.update m₀.next
         { blk with addr := some a, exposed := true, shared := true }).blocks b' = m₀.blocks b' := by
       intro b' hne; simp [Mem.alloc, Mem.update, hne]
-    have hnew : ((m₀.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m₀.next
+    have hnew : ((m₀.alloc n 1 .unknown (.object true) .envHeap false).1.update m₀.next
         { blk with addr := some a, exposed := true, shared := true }).blocks m₀.next =
         some { blk with addr := some a, exposed := true, shared := true } := by simp [Mem.update]
     have hlt : ∀ b' blk', m₀.blocks b' = some blk' → b' ≠ m₀.next := fun b' blk' h e => by

@@ -60,7 +60,7 @@ theorem pair_c_const {n j k : Nat} (hj1 : 4 ≤ j) (hj2 : j < 8) (hk : k < 8) : 
 /-- The pair, both members holding 5. -/
 def pairBlk : Block :=
   { size := 8, align := 4, contents := fun i => if i < 8 then (if i % 4 = 0 then .int 5 else .int 0) else .undef,
-    alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [],
+    alive := true, addr := none, exposed := false, born := 0, died := none,
     kind := .object true, owner := .unit, ty := .declared OPair }
 
 def pMem : Mem := aMem 5 3 0 (some pairBlk)

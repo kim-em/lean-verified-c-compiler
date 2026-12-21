@@ -172,8 +172,8 @@ theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls 
     | cons hd' hpl hst h =>
       rw [hd] at hd'; cases hd'
       rw [hdt, hty] at hpl hst h
-      have hr' := hr.bind hinj hs (m.alloc d.size d.align (L.declTy a.unit p.var.type) d.volatile (.object true) .unit false).2
-      obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := bindParams_lc (a := a.bind p.var.name (m.alloc d.size d.align (L.declTy a.unit p.var.type) d.volatile (.object true) .unit false).2)
+      have hr' := hr.bind hinj hs (m.alloc d.size d.align (L.declTy a.unit p.var.type) (.object true) .unit false).2
+      obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := bindParams_lc (a := a.bind p.var.name (m.alloc d.size d.align (L.declTy a.unit p.var.type) (.object true) .unit false).2)
         hdt hps hvs hinj hr' h
       refine ⟨a', ?_, hr'', hfn, hb, hu⟩
       have hev : C.entryVal L.target p.incoming.ty p.var.type.ty v = v := hv
@@ -209,7 +209,7 @@ theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls :
         rw [hvd, ← hal] at hpl hin ih
         rw [hev] at hin
         rw [← hty] at hpl hin ih
-        obtain ⟨σ', h'⟩ := ih (σ := σ.bind st.1 (m.alloc d.size d.align (L.declTy a.unit d.type) d.volatile (.object true) .unit false).2) hdt hps hvs
+        obtain ⟨σ', h'⟩ := ih (σ := σ.bind st.1 (m.alloc d.size d.align (L.declTy a.unit d.type) (.object true) .unit false).2) hdt hps hvs
         exact ⟨σ', .cons hd (by rw [hdt]; exact hpl) (by rw [hdt]; exact hin) (by rw [hdt]; exact h')⟩
   | consFlt _ _ _ hinc hty hne =>
     intro lps σ _ hp _

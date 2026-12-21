@@ -82,9 +82,9 @@ def getFrame : Frame := .pending "get" [] [] ptrTy (.hole []) .discard .stop Sem
 /-- The block `x` becomes. -/
 def xBlk : Block :=
   { size := 4, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, owner := .envHeap, volatile := [], ty := .unknown }
+    died := none, kind := .object true, owner := .envHeap, ty := .unknown }
 
-theorem alloc_x : (Mem.empty.alloc 4 1 .unknown [] (.object true) .envHeap false).1 = mem1 xBlk := rfl
+theorem alloc_x : (Mem.empty.alloc 4 1 .unknown (.object true) .envHeap false).1 = mem1 xBlk := rfl
 
 /-- The memory after the announcement's allocation, before its writes. -/
 def mA : Mem := (mem1 xBlk).update 0 { xBlk with addr := some 4096, exposed := true, shared := true }

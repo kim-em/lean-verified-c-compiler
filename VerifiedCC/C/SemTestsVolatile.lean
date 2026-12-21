@@ -204,7 +204,7 @@ def blkP : Block :=
 
 def blkX : Block :=
   { size := 4, align := 4, contents := zeros, alive := true, addr := some 32, exposed := false, born := 0,
-    died := none, volatile := [], kind := .object true, owner := .unit, ty := SemTests.fxInt }
+    died := none, kind := .object true, owner := .unit, ty := SemTests.fxInt }
 
 def memP : Mem :=
   { blocks := fun b => if b = 0 then some blkP else if b = 1 then some blkX else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -458,7 +458,7 @@ def bBlk0 (ty : DeclTy := SemTests.fixTy vboolTy) (vol : List (Nat × Nat) := [(
     born := 0, died := none, volatile := vol, kind := .object true, owner := .unit, ty }
 
 def bBlk1 : Block :=
-  { size := 1, align := 1, contents := zeros, alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := SemTests.fxChar }
+  { size := 1, align := 1, contents := zeros, alive := true, addr := none, exposed := false, born := 0, died := none, kind := .object true, owner := .unit, ty := SemTests.fxChar }
 
 def bmem (ty : DeclTy := SemTests.fixTy vboolTy) (vol : List (Nat × Nat) := [(0, 1)]) : Mem :=
   { blocks := fun b => if b = 0 then some (bBlk0 ty vol) else if b = 1 then some bBlk1 else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -1196,7 +1196,7 @@ def LK : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 /-- `g`'s block, shared with the environment, at 64. -/
 def gBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 0, alive := true, addr := some 64, exposed := true, born := 0,
-    died := none, shared := true, kind := .function (some 0) "g", owner := .unit, volatile := [], ty := .untyped }
+    died := none, shared := true, kind := .function (some 0) "g", owner := .unit, ty := .untyped }
 def mK : Mem := { blocks := fun b => if b = 0 then some gBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 def plK : BlockId → Nat := fun b => if b = 1 then 128 else 64
 
@@ -1363,7 +1363,7 @@ def nstore : RExpr := .op (.assign (lv intTy) (rv intTy)) intTy [.loc (.blk 0 4)
 /-- The same memory, with `v`'s block not volatile (plain `int`s, an
 `int[2]`). -/
 def memN : Mem :=
-  { blocks := fun b => if b = 0 then some { blk 8 seven vI2 with volatile := [], ty := SemTests.fxInts 2 } else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some { blk 8 seven vI2 with ty := SemTests.fxInts 2 } else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The read has a `Red` step (the bytes hold 7, an ordinary load would
 read it) ... -/
@@ -2179,7 +2179,7 @@ def mcUR : RExpr :=
 
 def mcUMem : Mem :=
   { blocks := fun b => if b = 0 then some { blk 4 with ty := LU.declTy 0 uTy }
-      else if b = 1 then some { blk 4 with volatile := [], ty := SemTests.fxBytes 4 } else none,
+      else if b = 1 then some { blk 4 with ty := SemTests.fxBytes 4 } else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **The copy from `&u.i` is not `RedUB.volCopy`**, though the bytes it

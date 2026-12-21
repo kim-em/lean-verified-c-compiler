@@ -41,10 +41,10 @@ would give 16, the 8-aligned one at 32 (4: 28), the 4-aligned one at 56
 def slotsFn : Mx.Func where
   name := { name := "slots" }
   sig := { params := [.cint], ret := some .cint }
-  slots := [{ id := 0, size := 1, align := 1, volatile := [], type := slotTy 1 }, { id := 5, size := 4, align := 2, volatile := [], type := charsTy 4 },
-    { id := 1, size := 11, align := 8, volatile := [], type := slotTy 11 },
-    { id := 2, size := 16, align := 16, volatile := [], type := slotTy 16 }, { id := 3, size := 5, align := 4, volatile := [], type := slotTy 5 },
-    { id := 4, size := 13, align := 32, volatile := [], type := slotTy 13 }]
+  slots := [{ id := 0, size := 1, align := 1, type := slotTy 1 }, { id := 5, size := 4, align := 2, type := charsTy 4 },
+    { id := 1, size := 11, align := 8, type := slotTy 11 },
+    { id := 2, size := 16, align := 16, type := slotTy 16 }, { id := 3, size := 5, align := 4, type := slotTy 5 },
+    { id := 4, size := 13, align := 32, type := slotTy 13 }]
   params := [(.b32, v 0)]
   entry := 0
   blocks := [(0, { params := [], body := [.store .b8 { base := .slot 0 } (.reg (v 0)),
@@ -59,7 +59,7 @@ def slotsFn : Mx.Func where
 def bigFn : Mx.Func where
   name := { name := "big" }
   sig := { params := [.cint], ret := some .cint }
-  slots := [{ id := 0, size := 10000, align := 16, volatile := [], type := slotTy 10000 }]
+  slots := [{ id := 0, size := 10000, align := 16, type := slotTy 10000 }]
   params := [(.b32, v 0)]
   entry := 0
   blocks := [(0, { params := [], body := [.store .b32 { base := .slot 0 } (.reg (v 0)),
