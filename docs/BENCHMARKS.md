@@ -51,8 +51,11 @@ Protocol changes:
   the fingerprints must agree; the fingerprints of other repository
   inputs are not compared (all are, when a file's flags add an include
   directory or file). What a workload reads is taken from the current
-  `bench/run.py` table and its `REPO_INPUTS`; a repository file that
-  neither names is not fingerprinted at all. It marks a runtime ratio that is not
+  `bench/run.py` table and its `REPO_INPUTS` (a Lua script's siblings
+  included, which it may load); a repository file that neither names is
+  not fingerprinted at all, and `run.sh` refuses to run when a header
+  (`.h`) or a subdirectory that is not one of `REPO_INPUTS` sits beside a
+  repository source, where a quoted `#include` searches first. It marks a runtime ratio that is not
   protocol-grade (a host that was not quiet, or a noisy runtime).
 
 The scripts are:
@@ -836,12 +839,14 @@ same `tests/MANIFEST` and repository inputs). Its steps are
 `bench/pinned.py`'s, each runnable on its own:
 
 1. `pinned-pick` (a hosted job, `actions: read`) picks the commit:
-   the newest successful CI run (`ci.yml`) of a push to `main` that still
-   has its `lean-cc` artefact, whose commit is on `main` (`bench/pinned.py
-   pick`). `ci.yml` uploads that artefact as its last step, after every
+   the newest successful CI run (`ci.yml`) on `main`, of a push or a
+   dispatch, that still has its `lean-cc` artefact, whose commit is on
+   `main` (`bench/pinned.py pick`; a run whose artefacts cannot be read
+   is skipped, with a warning, and an ancestry lookup that fails after
+   retries fails the job). `ci.yml` uploads that artefact as its last step, after every
    check has passed: the binary, the commit it was built from and its
-   sha256 (`bench/pinned.py stamp`; kept 7 days; a re-run of the job
-   replaces it). The compiler is built on the hosted CI runner, and runs
+   sha256 (`bench/pinned.py stamp`; kept 30 days; a re-run of the job
+   replaces it, and a dispatch of CI on `main` refreshes it). The compiler is built on the hosted CI runner, and runs
    on the pinned machine: Lake links `lean-cc` against the Lean release's
    bundled glibc, and a local build's dynamic symbols need glibc 2.17 at
    most (`getentropy`, of 2.25, is a weak reference), where the pinned
@@ -864,19 +869,25 @@ same `tests/MANIFEST` and repository inputs). Its steps are
    tracker marks its numbers as not protocol-grade even if the load fell
    to 1 by the time a configuration started.
 3. `measure` runs `bench/run.sh` for each configuration of the set, into
-   a new, empty directory, in target mode pinned to CPU 8 (a `lean-cc` refusal is a recorded
-   failure of that workload; a configuration without a results file
-   fails the job), and writes `pinned.json` (the set, the commit, the
+   a new, empty directory, in target mode pinned to CPU 8, with
+   `run.sh`'s defaults (`NIGHTLY_PROTOCOL`). A results file counts only
+   if it records an outcome for every workload and, unless sizes only,
+   the compile-time experiment; GCC's and Clang's (the baselines) only
+   with no failure; `lean-cc`'s with its refusals as recorded failures.
+   A configuration without such a file fails the job. `measure` writes `pinned.json` (the set, the commit, the
    workflow run, the artefact's CI run and the binary's sha256). Each
    results file also records its commit and workflow run (`source`).
    The files are uploaded as the artefact `bench-pinned-<run id>` (a
    re-run replaces it).
 
-The tracker reads the newest run whose `pinned` job succeeded (in any
-attempt) and whose artefact is a complete measurement of its set (every
-configuration's results file, each of its configuration and of
-`pinned.json`'s commit), and the newest full set's if that run measured
-only the index set (`scripts/tracker/fetch_pinned.py`), after the
+The tracker reads the newest run's artefact, by upload time, whose
+uploading `pinned` job (that attempt's) succeeded and which is a complete
+measurement of its set by the current recipe (every configuration's
+results file, each of its configuration, `NIGHTLY_PROTOCOL` and flags,
+measured at `pinned.json`'s commit in that workflow run, dated, with
+`pinned.json`'s idle verdict, and with well-formed outcomes; an
+artefact of an older recipe is skipped), and the newest full set's if
+that run measured only the index set (`scripts/tracker/fetch_pinned.py`), after the
 committed sample set, and
 shows where and when each file it compares was measured
 (docs/TRACKER.md). Measured on a shared host with the pinned machine's

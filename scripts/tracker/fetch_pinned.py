@@ -14,10 +14,15 @@ line, the full set's first, so that the newest run's files come last
 
 An artefact is read only if it is exactly what bench/pinned.py measure
 writes for its set: pinned.json (schema lvcc-bench-pinned/1, the set's
-configurations, none missing) and one results file per configuration, each
-a bench/run.py results file of that configuration measured at
-pinned.json's commit. Any other artefact is skipped, with a warning, and
-the next older run is tried.
+configurations, none missing, the run that made it, the idle wait's
+verdict) and one results file per configuration, each a bench/run.py
+results file of that configuration by the nightly's recipe (pinned.py
+NIGHTLY_PROTOCOL and the configuration's flags; an artefact of an older
+recipe is skipped), measured at pinned.json's commit in that run, dated,
+with that idle verdict, and with the fields the tracker reads well formed.
+Any other artefact is skipped, with a warning, and the next older run is
+tried. A run's artefact counts only if the pinned job that uploaded it (an
+attempt's) succeeded; runs are taken in the order of their artefacts' upload.
 
 Nothing found (or the API unreachable) prints nothing and a warning, and
 exits 0: the page then shows the committed set alone. GITHUB_TOKEN (read
@@ -57,6 +62,7 @@ PINNED_SCHEMA = "lvcc-bench-pinned/1"
 TRANSPORT = (urllib.error.URLError, ValueError, OSError, http.client.HTTPException)
 
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+SERVER = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
 WORKFLOW = "nightly.yml"
 JOB = "pinned"
 # The files a pinned artefact may hold (bench/pinned.py): results files
@@ -115,9 +121,40 @@ def expected_key(name):
     return comp, f"-O{lvl}", bool(size)
 
 
-def check_artifact(files):
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def check_outcomes(n, b, size):
+    """ValueError unless results file N's (B's) workload entries and
+    failures are what generate.py reads: each entry a dict, with its
+    runtime (unless SIZE, sizes only) or sizes, of numbers."""
+    for wn, w in b["workloads"].items():
+        if not isinstance(w, dict):
+            raise ValueError(f"{n}: workload {wn!r} is not a record")
+        rt = w.get("runtime")
+        if not size and not (isinstance(rt, dict) and _num(rt.get("median"))
+                             and all(_num(rt[k]) for k in ("min", "max", "rel_spread") if k in rt)
+                             and isinstance(rt.get("samples", []), list)
+                             and all(_num(x) for x in rt.get("samples", []))):
+            raise ValueError(f"{n}: workload {wn!r} has no well-formed runtime")
+        sz = w.get("size")
+        if sz is not None and not (isinstance(sz, dict) and all(
+                isinstance(part, dict) and all(isinstance(x, int) and not isinstance(x, bool) for x in part.values())
+                for part in sz.values())):
+            raise ValueError(f"{n}: workload {wn!r} has malformed sizes")
+        if size and sz is None:
+            raise ValueError(f"{n}: workload {wn!r} has no sizes")
+    if not b["workloads"]:
+        raise ValueError(f"{n} records no workload")
+    if not all(isinstance(v, str) for v in b.get("failures", {}).values()):
+        raise ValueError(f"{n}: its failures are malformed")
+
+
+def check_artifact(files, run_url=None):
     """pinned.json of FILES (unpack's) if FILES is a complete measurement
-    of its set (see the module's docstring); else ValueError."""
+    of its set (see the module's docstring) by workflow run RUN_URL (when
+    given); else ValueError."""
     prov = json.loads(files["pinned.json"])
     if not isinstance(prov, dict) or prov.get("schema") != PINNED_SCHEMA:
         raise ValueError(f"pinned.json is not {PINNED_SCHEMA}")
@@ -129,6 +166,13 @@ def check_artifact(files):
     commit = prov.get("commit")
     if not (isinstance(commit, str) and generate.SHA.fullmatch(commit)):
         raise ValueError("pinned.json records no commit")
+    run = prov.get("run")
+    if not (isinstance(run, str) and re.fullmatch(r"https://[^/]+/[^/]+/[^/]+/actions/runs/\d+", run)
+            and run_url in (None, run)):
+        raise ValueError(f"pinned.json's run {run!r} is not the workflow run {run_url}")
+    idle = prov.get("idle_wait")
+    if not (isinstance(idle, dict) and isinstance(idle.get("reached"), bool)):
+        raise ValueError("pinned.json records no idle-wait verdict")
     names = sorted(n for n in files if n != "pinned.json")
     if names != sorted(c + ".json" for c in SETS[st]):
         raise ValueError(f"results files {names} are not the set's")
@@ -143,10 +187,22 @@ def check_artifact(files):
         comp, lvl, size = expected_key(n)
         if generate.bench_key(b) != (comp, lvl) or bool((b.get("protocol") or {}).get("size_only")) != size:
             raise ValueError(f"{n} is not a results file of {comp} {lvl}{' (sizes only)' if size else ''}")
-        if b["protocol"].get("mode") != "target":
-            raise ValueError(f"{n} is not a target-mode run")
-        if (b.get("source") or {}).get("commit") != commit:
+        want = dict(PINNED.NIGHTLY_PROTOCOL)
+        got = {k: b["protocol"].get(k) for k in want}
+        flags = [f for f in PINNED.config(n[:-len(".json")], "lean-cc")[1] if f != "--size-only"]
+        if got != want or b.get("cflags") != flags or b.get("ldflags") != []:
+            raise ValueError(f"{n} is not by the nightly recipe ({got}, cflags {b.get('cflags')!r}, "
+                             f"ldflags {b.get('ldflags')!r})")
+        src = b.get("source")
+        if not isinstance(src, dict) or src.get("commit") != commit:
             raise ValueError(f"{n} was not measured at pinned.json's commit")
+        if src.get("run") != run:
+            raise ValueError(f"{n} was not measured in pinned.json's run")
+        if not (isinstance(b.get("date"), str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", b["date"])):
+            raise ValueError(f"{n} is not dated")
+        if b.get("pinned_idle_wait") != idle:
+            raise ValueError(f"{n}'s idle-wait verdict is not pinned.json's")
+        check_outcomes(n, b, size)
     return prov
 
 
@@ -168,10 +224,18 @@ def candidates(repo, get, per_page=30, pages=4, log=lambda m: None):
         runs += got
         if len(got) < per_page:
             break
-    # Newest measurement first: a run's latest attempt's start (a re-run of
-    # an older run measures again), else its creation.
-    for r in sorted(runs, key=lambda r: max(r.get("run_started_at") or "", r.get("created_at") or ""),
-                    reverse=True):
+    # Newest measurement first, by the artefact's upload. A run's artefact
+    # was uploaded before the run was last updated, so the runs are read in
+    # that order, and a run's artefact is yielded once no run not yet read
+    # can have a newer one.
+    def updated(r):
+        v = r.get("updated_at")
+        return v if isinstance(v, str) else ""
+
+    ready = []  # (upload time, run id, artefact id)
+    for r in sorted(runs, key=updated, reverse=True):
+        while ready and ready[-1][0] >= updated(r):
+            yield ready.pop()[1:]
         rid = r.get("id")
         if r.get("head_branch") != "main" or not isinstance(rid, int):
             continue
@@ -179,16 +243,23 @@ def candidates(repo, get, per_page=30, pages=4, log=lambda m: None):
             # filter=all: every attempt's jobs, so that a re-run of a hosted
             # job alone does not hide the earlier attempt's pinned job.
             jobs = get(f"/repos/{repo}/actions/runs/{rid}/jobs?filter=all&per_page=100").get("jobs") or []
-            if not any(j.get("name") == JOB and j.get("conclusion") == "success" for j in jobs):
-                continue
             arts = get(f"/repos/{repo}/actions/runs/{rid}/artifacts?per_page=100").get("artifacts") or []
-        except TRANSPORT + (AttributeError,) as e:
+            art = [a for a in arts if a.get("name") == f"bench-pinned-{rid}" and not a.get("expired")
+                   and isinstance(a.get("id"), int) and isinstance(a.get("created_at"), str)]
+            # The artefact's own attempt: the pinned job that was running
+            # when it was uploaded, which must have succeeded.
+            art = [a for a in art if any(
+                j.get("name") == JOB and j.get("conclusion") == "success"
+                and isinstance(j.get("started_at"), str) and isinstance(j.get("completed_at"), str)
+                and j["started_at"] <= a["created_at"] <= j["completed_at"] for j in jobs)]
+        except TRANSPORT + (AttributeError, TypeError) as e:
             log(f"fetch_pinned: run {rid}: skipped (its jobs or artefacts could not be read: {e})")
             continue
-        art = [a for a in arts if a.get("name") == f"bench-pinned-{rid}" and not a.get("expired")
-               and isinstance(a.get("id"), int)]
         if art:
-            yield rid, art[0]["id"]
+            ready.append((art[0]["created_at"], rid, art[0]["id"]))
+            ready.sort()
+    while ready:
+        yield ready.pop()[1:]
 
 
 def fetch(repo, out, get=http_get, log=lambda m: print(m, file=sys.stderr)):
@@ -200,7 +271,7 @@ def fetch(repo, out, get=http_get, log=lambda m: print(m, file=sys.stderr)):
     for rid, aid in candidates(repo, get, log=log):
         try:
             files = unpack(get(f"/repos/{repo}/actions/artifacts/{aid}/zip", raw=True))
-            prov = check_artifact(files)
+            prov = check_artifact(files, f"{SERVER}/{repo}/actions/runs/{rid}")
         except TRANSPORT + (KeyError, TypeError, AttributeError, zipfile.BadZipFile, zlib.error, EOFError) as e:
             log(f"fetch_pinned: run {rid}: skipped ({e})")
             continue

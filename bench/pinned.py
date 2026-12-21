@@ -70,6 +70,9 @@ CLANG = "clang-20"
 # levels, which the program pages compare.
 INDEX = ["gcc-O1", "clang-O1", "gcc-Os-size", "lean-cc-O1"]
 FULL = ([f"gcc-O{n}" for n in "0123"] + [f"clang-O{n}" for n in "0123"] + ["gcc-Os-size", "lean-cc-O1"])
+# The protocol fields of every nightly results file: run.sh's defaults
+# (measure passes no option but the configuration's).
+NIGHTLY_PROTOCOL = dict(mode="target", workloads="all", reps=5, warmup=1, compile_reps=3, compile_input=None)
 # The full set runs on Sundays (UTC) and when a dispatch asks for it.
 FULL_WEEKDAY = 6  # datetime.weekday(): Monday 0 ... Sunday 6
 
@@ -111,23 +114,47 @@ def choose_set(event, full, now):
 # or a dispatch on main (which refreshes the artefact when no push has
 # come for longer than it is kept).
 PICK_EVENTS = ("push", "workflow_dispatch")
+# The errors of one API request: an HTTP status, its transport, its body.
+API_ERRORS = (urllib.error.URLError, OSError, ValueError, http.client.HTTPException)
 
 
-def pick(repo, get, per_page=50, pages=4):
+def transient(e):
+    """Whether API error E may pass on retrying: not an HTTP 4xx (but 429)."""
+    return not isinstance(e, urllib.error.HTTPError) or e.code >= 500 or e.code == 429
+
+
+def retrying(get, path, tries=3, sleep=time.sleep):
+    """GET(PATH), retried after a transient error (up to TRIES in all,
+    2 s then 4 s apart); the last error is raised."""
+    for k in range(tries):
+        try:
+            return get(path)
+        except API_ERRORS as e:
+            if k == tries - 1 or not transient(e):
+                raise
+            sleep(2 * 2 ** k)
+
+
+def pick(repo, get, per_page=50, pages=4, log=lambda m: print(m, file=sys.stderr), sleep=time.sleep):
     """(head_sha, run_id) of the newest successful CI run on main of REPO
     (a push or a dispatch) that still has its lean-cc artefact and whose
     commit is on main; GET(path) reads the API. At most PAGES pages of
-    PER_PAGE runs are read, newest first."""
+    PER_PAGE runs are read, newest first. A run whose artefacts cannot be
+    read is skipped (LOG says so); a commit the API reports missing (404,
+    422) is not on main; any other failure of the ancestry lookup, after
+    retries, is an error."""
     runs = []
     for page in range(1, pages + 1):
         q = urllib.parse.urlencode({"branch": "main", "status": "success",
                                     "per_page": str(per_page), "page": str(page)})
         try:
-            got = get(f"/repos/{repo}/actions/workflows/{CI_WORKFLOW}/runs?{q}").get("workflow_runs") or []
-        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+            got = retrying(get, f"/repos/{repo}/actions/workflows/{CI_WORKFLOW}/runs?{q}",
+                           sleep=sleep).get("workflow_runs") or []
+        except API_ERRORS as e:
             if page == 1:
                 raise
-            break  # the pages already read stand
+            log(f"pinned: runs page {page} could not be read ({e}); the pages already read stand")
+            break
         runs += got
         if len(got) < per_page:
             break
@@ -138,13 +165,22 @@ def pick(repo, get, per_page=50, pages=4):
                 or not SHA.fullmatch(sha) or not isinstance(rid, int)
                 or (r.get("repository") or {}).get("full_name", repo) != repo):
             continue
-        arts = get(f"/repos/{repo}/actions/runs/{rid}/artifacts?per_page=100").get("artifacts") or []
+        try:
+            arts = retrying(get, f"/repos/{repo}/actions/runs/{rid}/artifacts?per_page=100",
+                            sleep=sleep).get("artifacts") or []
+        except (API_ERRORS + (AttributeError,)) as e:
+            log(f"pinned: CI run {rid}: skipped (its artefacts could not be read: {e})")
+            continue
         if not any(a.get("name") == ARTIFACT and not a.get("expired") for a in arts):
             continue
         try:
-            cmp = get(f"/repos/{repo}/compare/{sha}...main")
-        except urllib.error.HTTPError:
-            continue  # the commit no longer resolves (a rewritten history)
+            cmp = retrying(get, f"/repos/{repo}/compare/{sha}...main", sleep=sleep)
+        except urllib.error.HTTPError as e:
+            if e.code in (404, 422):
+                continue  # the commit no longer resolves (a rewritten history)
+            raise SystemExit(f"pinned: the GitHub API failed comparing {sha} with main: {e}")
+        except API_ERRORS as e:
+            raise SystemExit(f"pinned: the GitHub API failed comparing {sha} with main: {e}")
         if cmp.get("status") not in ("ahead", "identical"):
             continue  # not (or no longer) on main
         return sha, rid
@@ -230,17 +266,47 @@ def wait_idle(max_wait, poll, loadavg=os.getloadavg, sleep=time.sleep, clock=tim
         sleep(min(poll, deadline - now))
 
 
-def complete_results(path, rc):
-    """Whether PATH is a whole results file that run.sh exiting RC wrote:
-    exit 0, or exit 1 with the workload failures it records."""
+# The options measure passes on to run.sh (testing; the nightly passes
+# none), each with its value.
+MEASURE_EXTRA = ("--workloads", "--reps", "--warmup", "--cpu", "--compile-reps")
+
+
+def check_extra(extra):
+    """EXTRA, if it is pairs of MEASURE_EXTRA options and values; else exits."""
+    if len(extra) % 2 or any(o not in MEASURE_EXTRA or v.startswith("-") and o != "--cpu"
+                             for o, v in zip(extra[::2], extra[1::2])):
+        raise SystemExit(f"pinned: measure passes on only {', '.join(MEASURE_EXTRA)}, each with a value: "
+                         f"{' '.join(extra)!r}")
+    return extra
+
+
+def complete_results(path, rc, name, extra=()):
+    """Whether PATH is a whole results file of configuration NAME that
+    run.sh exiting RC wrote: every outcome the nightly's run (no EXTRA)
+    makes, each workload's a result or a recorded failure, and the
+    compile-time experiment's unless sizes only; GCC's and Clang's (the
+    baselines) with no failure and exit 0, lean-cc's exit 0, or exit 1
+    with the failures it records. With EXTRA (testing) the outcomes are
+    not counted."""
     try:
         with open(path, encoding="utf-8") as f:
             b = json.load(f)
     except (OSError, ValueError):
         return False
-    if not isinstance(b, dict) or b.get("schema") != bench_run.SCHEMA or not isinstance(b.get("workloads"), dict):
+    if not isinstance(b, dict) or b.get("schema") != bench_run.SCHEMA:
         return False
-    return rc == 0 or (rc == 1 and bool(b.get("failures")))
+    wl, fails = b.get("workloads"), b.get("failures", {})
+    if not (isinstance(wl, dict) and isinstance(fails, dict) and all(isinstance(v, dict) for v in wl.values())
+            and all(isinstance(v, str) for v in fails.values())):
+        return False
+    if not extra:
+        if any(w["name"] not in wl and w["name"] not in fails for w in bench_run.WORKLOADS):
+            return False
+        if not name.endswith("-size") and not (isinstance(b.get("compile_time"), dict) or "compile-time" in fails):
+            return False
+    if not name.startswith("lean-cc-"):
+        return rc == 0 and not fails
+    return rc == 0 or (rc == 1 and bool(fails))
 
 
 def mark_idle_wait(path, verdict):
@@ -260,6 +326,7 @@ def measure(names, lean_cc, out, extra, run_sh=None, log=print, idle_wait=None):
     names without a complete results file. IDLE_WAIT, the wait's verdict,
     is added to each results file."""
     run_sh = run_sh or os.path.join(REPO, "bench", "run.sh")
+    check_extra(extra)
     os.makedirs(out, exist_ok=True)
     if os.listdir(out):
         raise SystemExit(f"pinned: {out} is not empty (measure writes into a new or empty directory)")
@@ -276,7 +343,7 @@ def measure(names, lean_cc, out, extra, run_sh=None, log=print, idle_wait=None):
         # A workload that fails (lean-cc refusing it) is recorded in the
         # file and exits 1; any other exit, or a file that is not whole, is
         # a failed configuration.
-        if not complete_results(dest, rc):
+        if not complete_results(dest, rc, name, extra):
             log(f"pinned: {name}: no complete results file (exit {rc})")
             missing.append(name)
         elif idle_wait is not None:

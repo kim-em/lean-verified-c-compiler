@@ -114,6 +114,14 @@ def page2_err(path):
     return fake_api([], {98: art}, {A: "ahead"})[0](path)
 
 
+def raises_failure(f):
+    try:
+        f()
+    except run.Failure:
+        return True
+    return False
+
+
 def raises_any(f):
     try:
         f()
@@ -127,8 +135,42 @@ def page1_err(path):
 
 
 check("pinned pick: a later page that cannot be read keeps the pages already read; a first page that cannot is an error",
-      pinned.pick(REPO, page2_err, per_page=1, pages=3) == (A, 98)
-      and raises_any(lambda: pinned.pick(REPO, page1_err, per_page=1, pages=3)))
+      pinned.pick(REPO, page2_err, per_page=1, pages=3, log=lambda m: None, sleep=lambda s: None) == (A, 98)
+      and raises_any(lambda: pinned.pick(REPO, page1_err, per_page=1, pages=3, sleep=lambda s: None)))
+
+
+def flaky(fail_paths, code=502, times=99):
+    """fake_api's GET over runs 2 (B, newer) and 1 (A), where each path
+    matching FAIL_PATHS fails with CODE its first TIMES times."""
+    base, _ = fake_api([run_(1, A, "2026-12-20T01:00:00Z"), run_(2, B, "2026-12-20T02:00:00Z")], {1: art, 2: art},
+                       {A: "ahead", B: "ahead"})
+    seen = {}
+
+    def get(path):
+        if re.search(fail_paths, path):
+            seen[path] = seen.get(path, 0) + 1
+            if seen[path] <= times:
+                raise urllib.error.HTTPError(path, code, "err", {}, None)
+        return base(path)
+    return get, seen
+
+
+naps = []
+g_art, _ = flaky(r"/runs/2/artifacts")
+g_art404, _ = flaky(r"/runs/2/artifacts", code=404)
+g_once, seen_once = flaky(r"/compare/" + B, times=1)
+g_cmp, _ = flaky(r"/compare/" + B)
+g_gone, _ = flaky(r"/compare/" + B, code=404)
+plog = []
+check("pinned pick: a run whose artefacts cannot be read (after retries) is skipped with a diagnostic; a transient "
+      "error is retried; an ancestry lookup that keeps failing is an error, a commit the API reports missing is skipped",
+      pinned.pick(REPO, g_art, log=plog.append, sleep=naps.append) == (A, 1)
+      and any("CI run 2: skipped" in m for m in plog) and naps == [2, 4]
+      and pinned.pick(REPO, g_art404, log=plog.append, sleep=naps.append) == (A, 1) and naps == [2, 4]
+      and pinned.pick(REPO, g_once, log=plog.append, sleep=lambda s: None) == (B, 2)
+      and list(seen_once.values()) == [2]
+      and raises(lambda: pinned.pick(REPO, g_cmp, log=plog.append, sleep=lambda s: None))
+      and pinned.pick(REPO, g_gone, log=plog.append, sleep=lambda s: None) == (A, 1))
 get, _ = fake_api([run_(1, A, "x"), run_(2, B, "y", event="workflow_dispatch")], {1: art, 2: art},
                   {A: "ahead", B: "identical"})
 check("pinned pick: a dispatched CI run on main counts (it refreshes an expired artefact)",
@@ -240,8 +282,11 @@ check("pinned wait-idle: an idle reading first taken after the bound does not co
 
 # --- measure: one results file per configuration; a missing one fails.
 stub = os.path.join(SCRATCH, "stub-run.sh")
-GOOD = json.dumps({"schema": run.SCHEMA, "workloads": {}})
-FAILED = json.dumps({"schema": run.SCHEMA, "workloads": {}, "failures": {"x": "refused"}})
+# Whole files: an outcome for every workload and the compile-time experiment.
+ALL_W = [w["name"] for w in run.WORKLOADS]
+GOOD = json.dumps({"schema": run.SCHEMA, "workloads": {n: {"check": "ok"} for n in ALL_W}, "compile_time": {}})
+FAILED = json.dumps({"schema": run.SCHEMA, "workloads": {n: {"check": "ok"} for n in ALL_W[1:]},
+                     "failures": {ALL_W[0]: "compile failed (1)", "compile-time": "compile failed (1)"}})
 with open(stub, "w") as f:
     f.write('out=; while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done\n'
             f"case $out in *clang-O1.json) exit 2;; *lean-cc-O1.json) echo '{FAILED}' > \"$out\"; exit 1;; esac\n"
@@ -267,6 +312,39 @@ bad_missing = pinned.measure(pinned.INDEX, "/x/lean-cc", os.path.join(SCRATCH, "
                              log=log.append)
 check("pinned measure: a truncated file, an exit 1 that records no failure, and another exit are failed "
       "configurations", bad_missing == ["gcc-O1", "clang-O1", "lean-cc-O1"])
+# complete_results, one defect each, of the nightly's run (no extra options).
+cr_dir = os.path.join(SCRATCH, "cr")
+os.makedirs(cr_dir)
+
+
+def cr(name, b, rc=0, extra=()):
+    path = os.path.join(cr_dir, name + ".json")
+    with open(path, "w") as f:
+        f.write(b if isinstance(b, str) else json.dumps(b))
+    return pinned.complete_results(path, rc, name, extra)
+
+
+good_b, failed_b = json.loads(GOOD), json.loads(FAILED)
+size_b = dict(good_b)
+del size_b["compile_time"]
+check("pinned complete_results: a whole file is complete; one without every outcome, with a malformed outcome or "
+      "failure, or a baseline with a failure, is not",
+      cr("gcc-O1", good_b) and cr("lean-cc-O1", failed_b, 1) and cr("gcc-Os-size", size_b)
+      and cr("lean-cc-O1", good_b)
+      and not cr("gcc-O1", {"schema": run.SCHEMA, "workloads": {}})
+      and cr("gcc-O1", {"schema": run.SCHEMA, "workloads": {}}, extra=("--workloads", "fib"))
+      and not cr("gcc-O1", dict(good_b, workloads={n: {} for n in ALL_W[1:]}))
+      and not cr("gcc-O1", size_b)
+      and not cr("gcc-O1", dict(good_b, workloads=dict(good_b["workloads"], fib=None)))
+      and not cr("lean-cc-O1", dict(failed_b, failures=["x"]), 1)
+      and not cr("lean-cc-O1", dict(failed_b, failures={"x": 1}), 1)
+      and not cr("lean-cc-O1", dict(good_b, failures={}), 1)
+      and not cr("gcc-O1", failed_b, 1) and not cr("clang-O1", failed_b, 1) and not cr("gcc-O1", failed_b, 0))
+check("pinned measure: only the testing options (each with its value) are passed on; a --cc or --out is refused",
+      all(raises(lambda e=e: pinned.measure(["gcc-O1"], "/x/lean-cc", os.path.join(SCRATCH, "pin-x"), e,
+                                            run_sh=stub, log=log.append))
+          for e in (["--cc", "gcc"], ["--out", "/tmp/x"], ["--workloads"], ["--reps", "--cc"]))
+      and pinned.check_extra(["--cpu", "-1", "--reps", "1"]) == ["--cpu", "-1", "--reps", "1"])
 idle = dict(reached=False, waited_s=1200.0, max_wait_s=1200, loadavg=[1.5, 1.2, 1.0])
 pinned.measure(["gcc-O1"], "/x/lean-cc", os.path.join(SCRATCH, "pin-idle"), [], run_sh=stub, log=log.append,
                idle_wait=idle)
@@ -341,6 +419,28 @@ check("library workloads: nineteen, each named after its row, outside the target
       and "bench/libs/bench_lib.h" in run.REPO_INPUTS
       and sorted(os.listdir(os.path.join(ROOT, "bench", "libs")))
       == sorted([w["name"] + ".c" for w in libs] + ["bench_lib.h"]))
+# The quote-search directories hold only fingerprinted headers.
+qs = os.path.join(SCRATCH, "qs")
+for d in sorted({os.path.dirname(p) for w in run.WORKLOADS for r, p in w["srcs"] + w.get("incs", []) if r == "repo"}
+                | {w_[1] for w in run.WORKLOADS for w_ in w.get("incs", []) if w_[0] == "repo"}):
+    os.makedirs(os.path.join(qs, d), exist_ok=True)
+for p in run.REPO_INPUTS:
+    os.makedirs(os.path.join(qs, os.path.dirname(p)), exist_ok=True)
+    open(os.path.join(qs, p), "w").close()
+qs_ok = not raises_failure(lambda: run.check_repo_include_dirs(qs))
+open(os.path.join(qs, "scripts", "tracker", "classics", "other.c"), "w").close()
+qs_ok2 = not raises_failure(lambda: run.check_repo_include_dirs(qs))
+open(os.path.join(qs, "bench", "libs", "utf8.h"), "w").close()
+qs_hdr = raises_failure(lambda: run.check_repo_include_dirs(qs))
+os.remove(os.path.join(qs, "bench", "libs", "utf8.h"))
+os.makedirs(os.path.join(qs, "bench", "libs", "sub"))
+qs_dir = raises_failure(lambda: run.check_repo_include_dirs(qs))
+os.rmdir(os.path.join(qs, "bench", "libs", "sub"))
+open(os.path.join(qs, "scripts", "tracker", "classics", "x.h"), "w").close()
+qs_cls = raises_failure(lambda: run.check_repo_include_dirs(qs))
+check("run.py: a header or directory beside a repository source that is not fingerprinted is refused (a quoted "
+      "#include searches there first); other files there are not",
+      qs_ok and qs_ok2 and qs_hdr and qs_dir and qs_cls)
 out_ok = "kat: ok (3 checks)\npasses 3000 result 00ff buffer 0123abcd\n"
 check("library workloads: the output check takes the drivers' whole output and nothing else",
       re.search(run.LIB_OUTPUT, out_ok) is not None

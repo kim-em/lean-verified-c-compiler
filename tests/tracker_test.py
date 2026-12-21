@@ -6986,15 +6986,31 @@ sys.path.insert(0, os.path.join(ROOT, "scripts", "tracker"))
 import fetch_pinned as fp  # noqa: E402
 
 
-def fp_zip_(files_):
+# The run URL in a fixture's files: fp_api_ serves it as the URL of the run
+# whose artefact it is.
+FP_RUN_ = "https://github.com/o/r/actions/runs/0"
+
+
+class FpZip_(bytes):
+    """A zip of FILES (kept, so that fp_api_ can serve it as another run's)."""
+
+
+def fp_zip_(files_, run_=FP_RUN_):
     b_ = io.BytesIO()
     with zipfile.ZipFile(b_, "w") as z_:
         for n_, d_ in files_.items():
-            z_.writestr(n_, d_)
-    return b_.getvalue()
+            z_.writestr(n_, d_.replace(FP_RUN_, run_) if isinstance(d_, str) else d_)
+    z_ = FpZip_(b_.getvalue())
+    z_.files = files_
+    return z_
 
 
 def fp_api_(runs_, jobs_, arts_, blobs_):
+    """The API over RUNS_ (each run's artefacts uploaded at its creation
+    unless they say otherwise)."""
+    at_ = {r_["id"]: r_["created_at"] for r_ in runs_}
+    of_ = {a_["id"]: i_ for i_, as_ in arts_.items() for a_ in as_}
+
     def get_(path_, raw=False):
         if "/actions/workflows/nightly.yml/runs?" in path_:
             return {"workflow_runs": runs_}
@@ -7003,19 +7019,24 @@ def fp_api_(runs_, jobs_, arts_, blobs_):
             return {"jobs": jobs_.get(int(m_.group(1)), [])}
         m_ = re.search(r"/actions/runs/(\d+)/artifacts", path_)
         if m_:
-            return {"artifacts": arts_.get(int(m_.group(1)), [])}
+            i_ = int(m_.group(1))
+            return {"artifacts": [dict(dict(created_at=at_.get(i_, "")), **a_) for a_ in arts_.get(i_, [])]}
         m_ = re.search(r"/actions/artifacts/(\d+)/zip$", path_)
         if m_ and raw:
-            return blobs_[int(m_.group(1))]
+            b_ = blobs_[int(m_.group(1))]
+            if isinstance(b_, FpZip_):
+                return fp_zip_(b_.files, f"https://github.com/o/r/actions/runs/{of_[int(m_.group(1))]}")
+            return b_
         raise AssertionError(path_)
     return get_
 
 
 def fp_run_(i_, at_, **kw_):
-    return dict(dict(id=i_, head_branch="main", created_at=at_), **kw_)
+    return dict(dict(id=i_, head_branch="main", created_at=at_, updated_at=at_), **kw_)
 
 
-fp_ok_ = [{"name": "pinned", "conclusion": "success"}]
+# A pinned job of any attempt's time.
+fp_ok_ = [{"name": "pinned", "conclusion": "success", "started_at": "", "completed_at": "~"}]
 fp_art_ = lambda i_, a_, **kw_: [dict(dict(name=f"bench-pinned-{i_}", id=a_, expired=False), **kw_)]
 FP_C_ = "c" * 40
 FP_RES_ = {}
@@ -7028,17 +7049,21 @@ def fp_res_(name_, tag_, commit_=FP_C_, like_=None):
     if src_ not in FP_RES_:
         with open(os.path.join(ROOT, "bench", "results", src_ + ".json"), encoding="utf-8") as f:
             FP_RES_[src_] = json.load(f)
-    return json.dumps(dict(FP_RES_[src_], source={"commit": commit_, "clean": True, "run": None}, fp_tag=tag_))
+    return json.dumps(dict(FP_RES_[src_], source={"commit": commit_, "clean": True, "run": FP_RUN_}, fp_tag=tag_,
+                           pinned_idle_wait=FP_IDLE_))
+
+
+FP_IDLE_ = {"reached": True, "waited_s": 0.0, "max_wait_s": 1200, "loadavg": [0.5, 0.5, 0.5]}
 
 
 def fp_files_(set_, tag_, **prov_):
     f_ = {"pinned.json": json.dumps(dict(dict(schema="lvcc-bench-pinned/1", set=set_, configs=fp.SETS[set_],
-                                              missing=[], commit=FP_C_), **prov_))}
+                                              missing=[], commit=FP_C_, run=FP_RUN_, idle_wait=FP_IDLE_), **prov_))}
     f_.update({c_ + ".json": fp_res_(c_, tag_) for c_ in fp.SETS[set_]})
     return f_
 
 
-fp_fail_ = [{"name": "pinned", "conclusion": "failure"}]
+fp_fail_ = [{"name": "pinned", "conclusion": "failure", "started_at": "", "completed_at": "~"}]
 fp_runs_ = [fp_run_(10, "2026-12-14"), fp_run_(11, "2026-12-15"), fp_run_(12, "2026-12-16"),
             fp_run_(13, "2026-12-17"), fp_run_(14, "2026-12-18"), fp_run_(15, "2026-12-19", head_branch="x"),
             fp_run_(16, "2026-12-20"), fp_run_(17, "2026-12-21")]
@@ -7095,6 +7120,20 @@ def fp_mod_(name_, **proto_):
     return json.dumps(b_)
 
 
+def fp_top_(name_, **top_):
+    """Configuration NAME_'s valid results file with only these fields changed."""
+    return json.dumps(dict(json.loads(fp_res_(name_, "g")), **top_))
+
+
+def fp_wl_(name_, **wl_):
+    """Configuration NAME_'s valid results file with only these fields of
+    its first workload's entry changed."""
+    b_ = json.loads(fp_res_(name_, "g"))
+    k_ = next(iter(b_["workloads"]))
+    b_["workloads"][k_] = dict(b_["workloads"][k_], **wl_)
+    return json.dumps(b_)
+
+
 fp_full_good_ = fp_files_("full", "g")
 check("fetch_pinned: a timed file where the sizes file belongs is refused, its protocol otherwise unchanged",
       fp.check_artifact(fp.unpack(fp_zip_(fp_full_good_)))["set"] == "full"
@@ -7106,6 +7145,33 @@ fp_bad_ = {
     "a results file of another configuration": dict(fp_good_, **{"gcc-O1.json": fp_res_("gcc-O1", "g", like_="gcc-O2")}),
     "a sizes file where a timed one belongs": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", size_only=True)}),
     "a not-target-mode run": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", mode="host")}),
+    "a subset of the workloads": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", workloads=["fib"])}),
+    "another repetition count": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", reps=3)}),
+    "another warm-up count": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", warmup=0)}),
+    "another compile-time count": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", compile_reps=0)}),
+    "an extra flag": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", cflags=["-O1", "-march=native"])}),
+    "extra link flags": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", ldflags=["-static"])}),
+    "a runtime that is null": dict(fp_good_, **{"gcc-O1.json": fp_wl_("gcc-O1", runtime=None)}),
+    "a runtime median that is a string": dict(fp_good_, **{"gcc-O1.json": fp_wl_("gcc-O1", runtime={"median": "1"})}),
+    "samples that are not numbers": dict(fp_good_, **{"gcc-O1.json": fp_wl_("gcc-O1", runtime={"median": 1.0,
+                                                                                               "samples": ["x"]})}),
+    "sizes that are not numbers": dict(fp_good_, **{"gcc-O1.json": fp_wl_("gcc-O1", size={"exe": {"text": "x"}})}),
+    "sizes that are not a record": dict(fp_good_, **{"gcc-Os-size.json": fp_wl_("gcc-Os-size", size=[1])}),
+    "a workload entry that is not a record": dict(fp_good_, **{"gcc-O1.json": fp_top_(
+        "gcc-O1", workloads=dict(json.loads(fp_res_("gcc-O1", "g"))["workloads"], fib=1))}),
+    "no workloads": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", workloads={})}),
+    "a failure that is not text": dict(fp_good_, **{"lean-cc-O1.json": fp_top_("lean-cc-O1", failures={"fib": 1})}),
+    "a results file without a date": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", date=None)}),
+    "a results file of another run": dict(fp_good_, **{"gcc-O1.json": fp_top_(
+        "gcc-O1", source={"commit": FP_C_, "clean": True, "run": "https://github.com/o/r/actions/runs/9"})}),
+    "a results file without its run": dict(fp_good_, **{"gcc-O1.json": fp_top_(
+        "gcc-O1", source={"commit": FP_C_, "clean": True, "run": None})}),
+    "a results file without the idle verdict": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1",
+                                                                                       pinned_idle_wait=None)}),
+    "a results file whose idle verdict is not pinned.json's": dict(fp_good_, **{"pinned.json": json.dumps(dict(
+        json.loads(fp_good_["pinned.json"]), idle_wait=dict(FP_IDLE_, reached=False)))}),
+    "pinned.json without its run": fp_files_("index", "g", run=None),
+    "pinned.json without the idle verdict": fp_files_("index", "g", idle_wait=None),
     "a results file of another commit": dict(fp_good_, **{"lean-cc-O1.json": fp_res_("lean-cc-O1", "g", "d" * 40)}),
     "a configuration missing": {k_: v_ for k_, v_ in fp_good_.items() if k_ != "clang-O1.json"},
     "an extra configuration": dict(fp_good_, **{"gcc-O2.json": fp_res_("gcc-O2", "g")}),
@@ -7117,6 +7183,13 @@ fp_bad_ = {
 }
 fp_badres_ = {w_: raises(lambda f_=f_: fp.check_artifact(fp.unpack(fp_zip_(f_))), (ValueError, KeyError, TypeError))
               for w_, f_ in fp_bad_.items()}
+check("fetch_pinned: an artefact is read only as the workflow run that made it, and the nightly protocol is run.sh's "
+      "defaults (the committed results' recipe)",
+      fp.check_artifact(fp.unpack(fp_zip_(fp_good_)), FP_RUN_)["set"] == "index"
+      and raises(lambda: fp.check_artifact(fp.unpack(fp_zip_(fp_good_)), "https://github.com/o/r/actions/runs/1"),
+                 ValueError)
+      and all({k_: json.load(open(os.path.join(ROOT, "bench", "results", n_ + ".json")))["protocol"].get(k_)
+               for k_ in fp.PINNED.NIGHTLY_PROTOCOL} == fp.PINNED.NIGHTLY_PROTOCOL for n_ in fp.SETS["full"]))
 check("fetch_pinned: only a complete measurement of its set is read; each defect alone is refused "
       f"(not refused: {[w_ for w_, ok_ in fp_badres_.items() if not ok_]})",
       fp.check_artifact(fp.unpack(fp_zip_(fp_good_)))["set"] == "index" and all(fp_badres_.values()))
@@ -7214,15 +7287,41 @@ check("fetch_pinned: a runs page after the first that cannot be read keeps the r
       and any("page 2 could not be read" in l_ for l_ in fp_pglog_)
       and raises(lambda: list(fp.candidates("o/r", lambda p_, raw=False: (_ for _ in ()).throw(urllib.error.URLError("down")),
                                             log=fp_pglog_.append)), urllib.error.URLError))
-# A re-run of an older run measured last: its latest start orders it.
-fp_rr_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch-rr"),
-                  get=fp_api_([fp_run_(14, "2026-12-18T00:00:00Z"),
-                               fp_run_(13, "2026-12-17T00:00:00Z", run_started_at="2026-12-19T00:00:00Z")],
-                              {13: fp_ok_, 14: fp_ok_}, {13: fp_art_(13, 130), 14: fp_art_(14, 140)},
-                              {130: fp_zip_(fp_files_("index", "rerun")), 140: fp_zip_(fp_files_("index", "older"))}),
-                  log=fp_log_.append)
-check("fetch_pinned: runs are ordered by their latest attempt's start (a re-run of an older run is the newer measurement)",
-      {os.path.basename(os.path.dirname(x_)) for x_ in fp_rr_} == {"13"})
+# Runs 14 (of 18 December) and 13 (of 17 December), whose pinned job
+# re-ran on 19 December (RERUN_) or whose hosted job alone re-ran on 21
+# December (its artefact of 17 December).
+def fp_rerun_get_(rerun_):
+    t13_ = "2026-12-19T00:00:00Z" if rerun_ else "2026-12-17T00:00:00Z"
+    j13_ = [{"name": "pinned", "conclusion": "success", "started_at": t13_, "completed_at": t13_[:11] + "01:00:00Z"},
+            {"name": "slow", "conclusion": "success", "started_at": "2026-12-21T00:00:00Z",
+             "completed_at": "2026-12-21T01:00:00Z"}]
+    return fp_api_([fp_run_(14, "2026-12-18T00:00:00Z"),
+                    fp_run_(13, "2026-12-17T00:00:00Z", run_started_at="2026-12-21T00:00:00Z",
+                            updated_at="2026-12-21T01:00:00Z")],
+                   {13: j13_, 14: fp_ok_}, {13: fp_art_(13, 130, created_at=t13_), 14: fp_art_(14, 140)},
+                   {130: fp_zip_(fp_files_("index", "13")), 140: fp_zip_(fp_files_("index", "14"))})
+
+
+fp_rr_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch-rr"), get=fp_rerun_get_(True), log=fp_log_.append)
+fp_hr_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch-hr"), get=fp_rerun_get_(False), log=fp_log_.append)
+check("fetch_pinned: runs are ordered by their artefacts' upload: a re-run pinned job of an older run is the newer "
+      "measurement; a re-run of a hosted job alone is not",
+      {os.path.basename(os.path.dirname(x_)) for x_ in fp_rr_} == {"13"}
+      and {os.path.basename(os.path.dirname(x_)) for x_ in fp_hr_} == {"14"})
+# Attempt 1's pinned job succeeded; attempt 2's replaced the artefact and
+# is still running, or failed: the artefact is not counted.
+fp_att2_ = [{"name": "pinned", "conclusion": "success", "started_at": "2026-12-17T00:00:00Z",
+             "completed_at": "2026-12-17T01:00:00Z"}]
+fp_att2_run_ = fp_att2_ + [{"name": "pinned", "conclusion": None, "started_at": "2026-12-19T00:00:00Z",
+                            "completed_at": None}]
+fp_att2_fail_ = fp_att2_ + [{"name": "pinned", "conclusion": "failure", "started_at": "2026-12-19T00:00:00Z",
+                             "completed_at": "2026-12-19T02:00:00Z"}]
+fp_att_res_ = [list(fp.candidates("o/r", fp_api_([fp_run_(13, "2026-12-17T00:00:00Z", updated_at="2026-12-19T02:00:00Z")],
+                                                 {13: j_}, {13: fp_art_(13, 130, created_at=t_)}, {})))
+               for j_, t_ in ((fp_att2_run_, "2026-12-19T00:30:00Z"), (fp_att2_fail_, "2026-12-19T01:00:00Z"),
+                              (fp_att2_fail_, "2026-12-17T00:30:00Z"))]
+check("fetch_pinned: an artefact counts only if the pinned job that uploaded it succeeded (not another attempt's)",
+      fp_att_res_ == [[], [], [(13, 130)]])
 with open(os.path.join(ROOT, ".github", "workflows", "tracker.yml"), encoding="utf-8") as f:
     tw_ = f.read()
 check("tracker.yml: the build job reads the nightly pinned results (actions: read) and gives them to generate.py after "
