@@ -1049,12 +1049,37 @@ other unit fails; a module or source that changed during the check, from
 the bytes it validated, fails instead of either verdict). A program of
 several units, or of a fetched record's source, has its modules generated
 into the git-ignored `TrackerTheorems/Generated/` (third-party code is not
-committed), and `TrackerTheorems/Generated.toml` records each unit (its
-source and command, its document's SHA-256, the files its preprocessing
-read and its system headers, each with its SHA-256) and the row's build
-(defines, arguments, link arguments, stdin, build mode); `--check`
-compares all of them, SKIP where the record is not fetched
-(`theoremunits.py`; docs/design/TRACKER-THEOREMS.md section 3.6). The area
+committed; every generated module is written there, and a file there that
+is not the row's generated module is not overwritten), and
+`TrackerTheorems/Generated.toml` records each unit (its module, position
+and namespace, its source and command, its source's and its document's
+SHA-256, the files its preprocessing read and its system headers, each
+with its SHA-256) and the row's build (defines, arguments, link
+arguments, stdin, build mode); its one reader checks each field's type
+and each digest line's form (`theoremunits.py`;
+docs/design/TRACKER-THEOREMS.md section 3.6). The area runs
+`theorem-ast.py --replay`, which compares a row with the committed
+manifest and never rewrites it: first the build and the fields no host
+changes (the units' modules in order, namespaces, sources and commands,
+and the sources' digests now); then whether this host can replay it (a
+fetched record must be in `$BENCH_CACHE`, reached through the
+repository's `.cache/bench`, which the replay links there if absent, and
+pass `bench/fetch.sh --verify-only`; the system headers must be those
+the manifest lists); then it compiles each unit and compares its
+document, read files and system headers (the source sampled before and
+after the compile, the read files after it; a change undone in between
+is not seen).
+A mismatch, a source of this repository that is absent, a record that
+does not verify, or a row with a generation step (`gen`, `gen_srcs`; not
+replayed yet) is a FAIL; a record not fetched, or other system headers,
+is a SKIP, and with `TRACKER_THEOREM_GATE=1` (`--gate`, the merge gate's
+replay host) a FAIL reported as a missing prerequisite, and the manifest
+must be the one committed at `HEAD`. It writes exactly the modules of
+the rows that passed, from the documents it validated, and removes those
+of a row that did not; the area then builds `TrackerTheoremsGen` and
+audits the generated modules with it (`scripts/audit.sh` lists tracked
+files only), before the proofs are checked. `--check` is the same
+comparison, writing nothing. The area
 also checks that each statement is a definition of a proposition in the
 row's `file` whose value is, as written, the generic statement of its
 place applied to the row's units, its world and a fact, the same for both
@@ -1071,20 +1096,42 @@ closure has none of the semantics, and its `fact`, a theorem declared
 there that both proofs use, as written (`RUN.mono (Common.says_of_outcome
 _ fact)`); and each proof a theorem whose declared type is that
 statement, with the standard axioms only (`theorem-proofs.py`, checked
-for a row with no proofs named too; the area also runs it on tables
-broken one rule at a time, each refused for that rule's reason); the
-audit (`scripts/audit.sh`) covers the library as it covers every Lean
-file. When lean-cc's unit for a program changes, regenerate its module
-with `theorem-ast.py` and fix the proofs.
+for a row with no proofs named too, as are the world's parts `WorldFits`
+decides without the units: `putchar` the only function of its `libc`, and
+no `stdin`; whether the units define a fitting `main` is left to the
+proof; a row's own fields, `math` and `fact` and its programs.toml row,
+are checked before its generated modules' absence can make it a SKIP).
+The area also runs it on tables broken one rule at a time (a proof of
+the other statement, another module's program, the statements swapped,
+no math module, a fact not declared in the named math module, a fact the
+proofs do not use, a math module importing the semantics, another world
+and an unsupported `libc`), each refused for that rule's reason, and on a
+row whose generated modules are absent (a SKIP, and with `--gate` a
+FAIL); a Lean-dependent case takes only the rows whose modules are
+present. No case yet breaks only the units' order, the agreement of the
+C and machine facts, or a transitive import of the frontend's
+interpreter. The audit (`scripts/audit.sh`) covers the committed library
+as it covers every tracked Lean file. When lean-cc's unit for a program
+changes, regenerate its module with `theorem-ast.py` and fix the proofs.
 
 The page attaches a generated row's theorem to a collected program only
-if its build is the one the manifest records: collect.py's recording
-compile (lean-cc -O1 with an AST record, from the repository's root
-through fixed paths, as its timed compiles of a theorem's program are
-made) gives the same unit documents, read files and system headers, its
-object is every timed attempt's, every input it sampled kept its digest,
-and its units, defines, arguments, link arguments, stdin and build mode
-are the manifest's.
+if its build is the one the manifest records, and the manifest's units
+are the row's `ast` modules in order: collect.py's recording compile
+(lean-cc -O1 with an AST record, from the repository's root through
+fixed paths, as its timed compiles of a theorem's program are made) gives
+the same unit documents, read files and system headers, under the C17
+profile at -O1 as the record's own `config` states them (a record with
+another profile or level, with `CPATH` or `C_INCLUDE_PATH` set, or
+naming a file outside the repository, the bench cache, the frontend's
+headers and `/usr` gives no evidence), and its command's SHA-256 is the
+manifest command's; its object is every timed attempt's (each attempt
+writing its own); a second recording after the attempts gives the same
+evidence; every input it sampled kept its digest (each compiler's
+inventory learnt before each attempt and after the last, the stdin
+file sampled around every launch, timed ones included); a runnable row's
+lean-cc -O1 run was launched (not "not started"); and its units,
+defines, arguments, link arguments, stdin and build mode are the
+manifest's.
 
 ## Deployment and security
 
@@ -1264,6 +1311,9 @@ is published with the page (`results.json`) and is never committed to
   and the diagnostics with sanitised locations. They contain no machine
   identifier, user name or host path (system paths keep theirs, such as
   `/usr/include/stdio.h` or a file under `/usr/lib/gcc/`; Collecting).
+  A theorem row's evidence names only files of the repository, the bench
+  cache, the frontend's headers and `/usr`, and publishes its command,
+  its defines, arguments and link arguments as SHA-256s.
 
 Enabling Pages (Settings, Pages, Source: GitHub Actions) is a repository
 setting, done by a maintainer.
