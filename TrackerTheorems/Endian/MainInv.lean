@@ -233,8 +233,8 @@ theorem reach_putc (hH : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a : 
   refine only_exprS.reach hP₀ ?_
   refine Exec.reach (exec_call1 notAsm_discard (show refBlock ⟨L, a⟩ (.global "putchar" none) = some bc from
     hH.resolvePc) hv _ .src) hP₀ ?_
-  rintro _ ⟨fpa, hfa, rfl⟩
-  refine reach_putchar hW hH.contract hH.noret notAsm_discard hfa hpc rfl
+  rintro _ ⟨fpa, -, rfl⟩
+  refine reach_putchar hW hH.contract hH.noret notAsm_discard hpc rfl
     (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext.callOK hd₀ rfl _) hok.envClosed hP₀ ?_ ?_
   · intro sp
     rw [List.append_assoc, ← hx]
