@@ -35,7 +35,11 @@ source and check that it gives them:
   VLA type (C17 6.5.3.4p2) and not for the two that are not (a bound
   that cannot affect the result, as in `sizeof(int (*[n++])[m++])`'s
   `m++`, is evaluated by the model's choice, which 6.7.6.2p5 leaves
-  open: docs/C-SEMANTICS.md, c17-119); a compound literal of VLA type is
+  open: docs/C-SEMANTICS.md, c17-119); `sizeof *p` for a named pointer
+  `p` to a VLA type evaluates its operand, reading `p` and decaying `*p`
+  (`frontend_sizeof_deref_evaluates`; lean-c-frontend #219), while
+  `sizeof *(0 ? p : 0)` stays a bare `vlaSizeof`
+  (`frontend_sizeof_null_cond_elided`); a compound literal of VLA type is
   rejected, one of pointer-to-VLA type is not
   (`frontend_vla_compound_literal`);
 * a `goto` or `switch` into the scope of a variable length array is
@@ -298,6 +302,49 @@ theorem frontend_sizeof_vla_evaluates : True := by
       check (!(reprStr e).contains "ExprNode.incDec" && !(reprStr e).contains "vlaBoundExpr")
         s!"{src}: something is evaluated"
       check (match e.node with | .sizeofType _ v' _ => v' == v | _ => false) s!"{src}: not the constant {v}"
+  trivial
+
+/-- The operand of `sizeof *p` is evaluated (C17 6.5.3.4p2; lean-c-frontend
+#219's fix, decision 55, in the effective pin since #749, cd0ea7c50):
+for a named pointer `p` to a VLA type, discarded (`sizeof *p;`) or used
+(`return sizeof *p;`), the pinned frontend gives `(void)(*p decayed),
+vlaSizeof`, so `p` is read and `*p`'s designator decays
+(`SemTestsVla.vla_sizeof_deref_live` to `vla_sizeof_deref_short_ub`):
+with a parameter `p`; for `p` one past an inner array (`a[0] + 2` for
+`int a[2][2][n]`); and for the short-backing case of docs/design/VLA.md
+section 3.4 (`char a[2]; char (*p)[n] = (void *)&a;`). -/
+theorem frontend_sizeof_deref_evaluates : True := by
+  run_tac expectOk do
+    for src in ["int f(int n, int (*p)[n]) { sizeof *p; return 0; }",
+        "int f(int n) { int a[2][2][n]; int (*p)[n] = a[0] + 2; sizeof *p; return 0; }",
+        "unsigned long f(int n) { char a[2]; char (*p)[n] = (void *)&a; return sizeof *p; }"] do
+      let (_, b) ← fnOf {} "f" src
+      let ss : Array Stmt ← blockOf b.body
+      let es := ss.toList.filterMap fun
+        | .expr e | .ret (some e) => if e.node matches .comma .. then some e else none
+        | _ => none
+      let [e] := es | .error s!"{src}: not one comma statement"
+      let .comma (.mk (.conv .toVoid (.mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .lvalue
+          (.mk (.var (.local "p")) _ _ _) _ _) _ _ _) _) rt _ _) _ _) _ _ _) _ _) _ _ _) (.mk (.vlaSizeof t _) _ _ _) :=
+          e.node | .error s!"{src}: not (void)(*p decayed), vlaSizeof"
+      check (t == rt) s!"{src}: the vlaSizeof's type is not *p's"
+      check (rt.ty matches .array _ (.variable _)) s!"{src}: *p is not of a VLA type"
+  trivial
+
+/-- The retained, more defined elision: `sizeof *(0 ? p : 0)`, a null
+designator (C17 6.5.3.4p2 evaluates it, 6.5.3.2p4 makes the null
+dereference undefined), is still a bare `vlaSizeof` in the pinned
+frontend, with no decay and no read of `p` (`trivialSizeofOperand`), so
+it gives the size (`SemTestsVla.vla_sizeof_null_cond_elided`). -/
+theorem frontend_sizeof_null_cond_elided : True := by
+  run_tac expectOk do
+    let src := "int f(int n, int (*p)[n]) { (void)sizeof *(0 ? p : 0); return 0; }"
+    let (_, b) ← fnOf {} "f" src
+    let ss : Array Stmt ← blockOf b.body
+    let some (Stmt.expr e) := ss[1]? | .error "not an expression statement"
+    let .conv .toVoid (.mk (.vlaSizeof _ _) _ _ _) _ _ := e.node | .error "not (void) of a vlaSizeof"
+    check (!(reprStr e).contains "VarRef.local \"p\"") "p is read"
+    check (!(reprStr e).contains "ConvKind.arrayDecay") "a decay is evaluated"
   trivial
 
 /-- A compound literal of a pointer-to-VLA type, `(int (*)[n]){ 0 }`, is
