@@ -122,10 +122,9 @@ def argsOf (ts : Array Token) (o c : Nat) : Array (Array Token) := Id.run do
 
 /-- The enumeration constants of `p` whose name it declares as nothing
 else (an object, a function, a parameter or automatic object of a
-function definition, a file-scope typedef name), nor any `typedef`
-declaration of `ts` (from the keyword to its `;` outside brackets, at any
-depth: `p` records only the file-scope typedef names, and a block's may
-hide an enumeration constant), which a name of a hint may be. -/
+function definition), nor names after a `typedef` keyword of `ts` (to its
+`;` outside brackets, at any depth, which covers every typedef name, a
+block's too), which a name of a hint may be. -/
 def enumsOf (ts : Array Token) (p : Ast.Program) : Std.HashSet String := Id.run do
   let mut other : Std.HashSet String := {}
   let mut inTd := false
@@ -144,7 +143,6 @@ def enumsOf (ts : Array Token) (p : Ast.Program) : Std.HashSet String := Id.run 
     if let some b := f.body then
       for q in b.params do other := other.insert q.var.source
       for l in b.locals do other := other.insert l.source
-  for (n, _) in p.typedefs do other := other.insert n
   let mut s : Std.HashSet String := {}
   for e in p.enums do
     for (n, _) in e.enumerators do

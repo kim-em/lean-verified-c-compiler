@@ -302,12 +302,11 @@ BOOL_INIT_MSG = (
     "[driver.bool-init]")
 EXPECT_HINT_MSG = (
     "this call of __builtin_expect (or __builtin_expect_with_probability), whose expected value "
-    "(an argument after the first) is not built only from integer and character constants, "
-    "enumeration constants whose names the unit declares as nothing else and writes in no "
-    "typedef declaration, parentheses, sizeof and the alignofs, the arithmetic operators but "
-    "division and remainder, the bitwise, relational, equality and logical operators but a && "
-    "before a name, ?: and integer type keywords (or that is not a call), is outside the "
-    "verified subset: the pinned "
+    "(an argument after the first) this check cannot show free of side effects (it admits only "
+    "some expressions built from integer and character constants, enumeration constants, "
+    "parentheses, sizeof, the alignofs, integer type keywords and the arithmetic, bitwise, "
+    "relational, equality, logical and conditional operators: Driver/ExpectHint.lean), or that "
+    "is not a call, is outside the verified subset: the pinned "
     "frontend drops the expected value, where GCC evaluates it, so a side effect it has would be "
     "lost (issue #358; refused until lean-c-frontend fixes it, lean-c-frontend#400) "
     "[driver.expect-hint]")

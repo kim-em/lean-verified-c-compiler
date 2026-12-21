@@ -1624,6 +1624,7 @@ theorem expect_hint : True := by
     -- before a name (a label's address): refused, right or not.
     "__builtin_expect(x, 4 / 2)", "__builtin_expect(x, 1 / 0)", "__builtin_expect(x, 1 && E)"] true) []
   run_tac expectEq (expectHintMiss ["__builtin_expect(x, 1)", "__builtin_expect(x, 0L)",
+    "__builtin_expect(x, (1 >> 1) <= (2 ^ 3) >= +1 != (1 < 2))",
     "__builtin_expect(!!(x), 1)", "__builtin_expect(x, (long)1)", "__builtin_expect(x, -1)",
     "__builtin_expect(x, E)", "__builtin_expect(x, sizeof(int) == 4)",
     "__builtin_expect(x, 'a')", "__builtin_expect(x, 1 ? 2 : 3)", "(__builtin_expect)(x, 1)",
@@ -1638,6 +1639,8 @@ theorem expect_hint : True := by
   run_tac expectEq (expectHintAt "enum { P = 0 };\nlong fp(long x) { typedef volatile int *P; return __builtin_expect(x, *(P)0x1000); }" "0") (some [(2, 51)])
   run_tac expectEq (expectHintAt "enum { E3 = 0 };\nlong fq(volatile long E3) { return __builtin_expect(1, E3); }" "0") (some [(2, 36)])
   run_tac expectEq (expectHintAt "typedef long Q;\nlong fr(void) { enum { Q = 1 }; return Q; }" "__builtin_expect(1, (Q)1)") (some [(3, 25)])
+  -- An enumeration constant hidden by a function of the same name.
+  run_tac expectEq (expectHintAt "long g(void) { enum { F = 1 }; return F; }\nlong F(void);" "__builtin_expect(1, F())") (some [(3, 25)])
   -- An enumeration constant written in a typedef declaration (right, but
   -- refused), and one hidden by a block's static object.
   run_tac expectEq (expectHintAt "typedef enum { LIKELY = 1 } K;" "__builtin_expect(1, LIKELY)") (some [(2, 25)])
