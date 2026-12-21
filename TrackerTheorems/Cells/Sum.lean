@@ -84,7 +84,7 @@ include hT
 usual arithmetic conversions). -/
 theorem pv_cvL {a : Act} {k : ConvKind} (hk : k = .assign ∨ k = .usualArith) {v : Int} (h0 : -2 ^ 31 ≤ v)
     (h1 : v < 2 ^ 31) (l₁ l₂ : SrcPos) :
-    pureVal ⟨L, a⟩ M (.mk (.conv k (.mk (.intConst v) tI .rvalue l₁) false false) tL .rvalue l₂) = some v := by
+    pureVal ⟨L, a⟩ M (.mk (.conv k (.mk (.intConst v) tI .rvalue l₁) false false []) tL .rvalue l₂) = some v := by
   rcases hk with rfl | rfl <;>
   · simp only [pureVal, intConvKind, intTy, Ast.Expr.ty, QualType.ty, QualType.quals, Option.map_some]
     simp (config := { decide := true }) only [↓reduceIte]

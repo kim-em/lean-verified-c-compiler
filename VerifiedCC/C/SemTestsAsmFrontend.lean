@@ -184,7 +184,7 @@ theorem frontend_bitfield_operand : True := by
     | .error e => throwError m!"{e}"
     | .ok (_, outs, ins) =>
       check (outs.size == 0 && ins.size == 1 && ins[0]!.cat == .rvalue &&
-        (match ins[0]! with | .mk (.conv _ (.mk (.bitField ..) _ _ _) _ _) _ _ _ => true | _ => false)) "input"
+        (match ins[0]! with | .mk (.conv _ (.mk (.bitField ..) _ _ _) _ _ _) _ _ _ => true | _ => false)) "input"
   trivial
 
 /-- **`asm goto` is refused** by the frontend (`unsupported.asm-goto`):

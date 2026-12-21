@@ -1286,60 +1286,9 @@ theorem case_ranges : True := by
   run_tac expectEq (caseRangeLines "int g(int, ...);\nint a[4] = {[0 ... 3] = 1};\nint f(int u) {\n  switch (u) {\n  case 1 ? 2 : 3: return g(1, 2);\n  default: return 0;\n  }\n}") []
   trivial
 
-/-! Ledger 173 F: the pattern the pinned frontend miscompiles
-(`Driver.FrontendDefect`), refused until the pin that fixes it. -/
-
-/-- `src` elaborated (GNU C17), or `none` on an error. -/
-def defectElab? (src : String) : Option LeanCFrontend.Ast.Program :=
-  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull .default "test.c" src
-  if ds.any (·.severity == .error) then none else
-  let (p, ds') := LeanCFrontend.Elab.elaborate {} sys tu
-  if ds'.any (·.severity == .error) then none else some p
-
-/-- The refused `__alignof__` of `src` (GNU C17), by line and column. The
-typedef names `driver.alignof-expr` takes as types are those of `src`'s
-elaboration (none if it fails). -/
-def defectOf (src : String) : Option (Nat × Nat) :=
-  (FrontendDefect.alignofExprIn ({} : LeanCFrontend.Options).dialect "test.c" src
-    ((defectElab? src).getD default)).map fun q => (q.line, q.col)
-
-/-- A near miss: `src` elaborates, and nothing of it is refused. -/
-def nearMiss (src : String) : Bool :=
-  (defectElab? src).isSome && (defectOf src).isNone
-
 /-- The storage-class keyword of external linkage, spelt in pieces (the
 source names it nowhere, `scripts/audit_source.py`). -/
 def extKw : String := "ext" ++ "ern"
-
-/-- `driver.alignof-expr` (#899, lean-c-frontend#462): GNU `__alignof__`
-of an expression that may convert a pointer, in parentheses or not: a
-cast (to a type keyword's type, or to a name the scan does not take as a
-type), a compound literal, a `?`, an assignment or a call, and the
-postfix operators after a parenthesised operand. The near misses
-compile, each with GCC 14's value at the pin: a type name, a plain name,
-`*&a`, an indirection, a member, a subscript, and an operand followed by
-an operator outside it. An operand not in parentheses extends to the
-first `,`, `;`, closing bracket, `?`, `:` or assignment (as
-`driver.alignof-comma`'s), so a cast after it in the same expression is
-refused too. -/
-theorem defect_alignof_expr : True := by
-  run_tac expectEq (defectOf "long *p;\nint f(void) { return __alignof__(*(char *)(long *)((char *)p + 8)); }") (some (2, 22))
-  run_tac expectEq ((defectOf "long *p;\nint f(void) { return __alignof *(char *)p; }").isSome) true
-  run_tac expectEq ((defectOf "long x;\nint f(void) { typedef long *L; char *c = (char *)&x; return __alignof__(*(L)c); }").isSome) true
-  run_tac expectEq ((defectOf "long *p, *q;\nint f(void) { return __alignof__(*(1 ? p : q)) + __alignof__(*(p = q)); }").isSome) true
-  run_tac expectEq ((defectOf "long *g(void);\nint f(void) { return __alignof__(*g()); }").isSome) true
-  run_tac expectEq ((defectOf "long *p;\nint f(void) { return __alignof__((char *)p)[0]; }").isSome) true
-  -- A compound literal's type name (Codex round 1).
-  run_tac expectEq ((defectOf "int f(void) { return __alignof__(long){0}; }").isSome) true
-  -- #980's assignment form has a cast; its function designators are
-  -- #980's (`driver.alignof-function`, an earlier hook), not this scan's.
-  run_tac expectEq ((defectOf "long x, y;\nint f(void) { long *p = &x, *q = &y; return __alignof__(*(char *)(p = q)); }").isSome) true
-  run_tac expectEq (nearMiss "typedef long T;\nstruct S { char c; };\nint f(void) { return __alignof__(long long) + __alignof__(const int) + __alignof__(struct S) + __alignof__(T) + _Alignof(T); }") true
-  run_tac expectEq (nearMiss (extKw ++ " long a __attribute__((aligned(16)));\nstruct S { char c; long l; } s, *sp = &s;\nlong arr[4], *p = arr;\nint f(void) { return __alignof__(a) + __alignof__(*&a); }")) true
-  run_tac expectEq (nearMiss (extKw ++ " long a __attribute__((aligned(16)));\nstruct S { char c; long l; } s, *sp = &s;\nlong arr[4], *p = arr;\nint f(void) { return __alignof__(*p) + __alignof__(s.l) + __alignof__(sp->l); }")) true
-  run_tac expectEq (nearMiss (extKw ++ " long a __attribute__((aligned(16)));\nstruct S { char c; long l; } s, *sp = &s;\nlong arr[4], *p = arr;\nint f(void) { return __alignof__(p[1]) + (__alignof__(*p) - 1); }")) true
-  run_tac expectEq (nearMiss (extKw ++ " long a __attribute__((aligned(16)));\nstruct S { char c; long l; } s, *sp = &s;\nlong arr[4], *p = arr;\nint f(void) { return __alignof__ arr[1]; }")) true
-  trivial
 
 /-! Placement attributes the frontend drops (`Driver.PlacementAttr`,
 `[slice.placement-attribute]`). -/
@@ -1631,6 +1580,23 @@ def nValue (src : String) : Option Int :=
       | _ => none
   | .error _ => none
 
+/-- #899 (lean-c-frontend#462, fixed by lean-c-frontend#481 at the pin):
+GNU `__alignof__` of an indirection through a pointer cast of a cast
+pointer offset folds to GCC 14's value, the alignment of the inner
+pointer's target (GCC 11 gives the same), so the driver's refusal of
+such operands (`driver.alignof-expr`) is gone. The forms are those
+issue #899 and docs/TRUST.md recorded: `+ 8`, `- 8`, `&((char *)p)[8]`,
+a subscript, a `short *` and an `int *` outer cast, and the plain cast
+of tests/intake/accept/alignof-cast.c. -/
+theorem alignof_cast_gcc : True := by
+  run_tac expectEq (["__alignof__(*(char *)(long *)((char *)p + 8))", "__alignof__(*(char *)(long *)((char *)p - 8))",
+    "__alignof__(*(char *)(long *)&((char *)p)[8])", "__alignof__(((char *)(long *)((char *)p + 8))[0])",
+    "__alignof__(*(short *)(long *)((char *)p + 8))", "__alignof__(*(int *)(long *)((char *)p + 4))",
+    "__alignof__(*(char *)(void *)(long *)((char *)p + 8))", "__alignof__(*(char *)p)", "__alignof *(char *)p",
+    "__alignof__((char *)p)[0]", "__alignof__(long){0}"].map fun e =>
+      nValue ("long x[4];\nlong *p = x + 1;\nint n = " ++ e ++ ";")) (List.replicate 11 (some 8))
+  trivial
+
 /-- The scalar leaves of the typed initialiser of the global `name` of
 `src`, in order: `some v` for an integer constant `v`, `none` for any
 other scalar. `.zero` and `.string` nodes are left out, but scalar
@@ -1671,7 +1637,7 @@ def nPtrToIntRefs (src : String) : Option (List String) :=
   | .ok p => p.globals.toList.findSome? fun g =>
       if g.name != "n" then none else
       match g.init.map (·.typed) with
-      | some (LeanCFrontend.Ast.StaticInit.scalar e@(LeanCFrontend.Ast.Expr.mk (.conv .pointerToInt _ _ _) _ _ _)) =>
+      | some (LeanCFrontend.Ast.StaticInit.scalar e@(LeanCFrontend.Ast.Expr.mk (.conv .pointerToInt _ _ _ _) _ _ _)) =>
         some (VerifiedCC.C.exprRefs e)
       | _ => none
   | .error _ => none
@@ -1736,37 +1702,36 @@ def gfPre2 : String := "long x[4], y[4];\nlong *p = x, *q = y;\nlong l;\nlong *f
 /-- Issue #980, `driver.alignof-function`: GNU `__alignof__` of an
 expression that may designate a function declared `aligned` above 1
 (GCC: the function's alignment; the pinned frontend: 1) is refused,
-through parentheses, `*&`, `*`, a cast to the function's pointer type, a
-zero offset, `__extension__`, `_Generic` and an integer-cast offset
-(`*((int)0 + g)`); the rvalues (`&g`, `g()`,
-`0, g`, `g + 0`), an indirection through a cast to a pointer to a type
-spelled with keywords (`*(char *)g`, GCC's 1), a type name, and a
-function with no `aligned` above 1 are not. Each value was compared with
-GCC 11's. `*(0, g)` and `*(F *)g` are right (1) but refused: the scan
-does not tell them from `*(void (*)(void))g`. -/
+through parentheses, `*&`, `*`, a zero offset, `__extension__`,
+`_Generic` and an integer-cast offset (`*((int)0 + g)`); the rvalues
+(`&g`, `g()`, `0, g`, `g + 0`), an indirection through a cast to a
+pointer to a type spelled with keywords (`*(char *)g`, GCC's 1), a type
+name, and a function with no `aligned` above 1 are not. Each value was
+compared with GCC 11's. `*(0, g)` is right (1) but refused. An operand
+with a cast to a function pointer type (`*(void (*)(void))g`, `*(F *)g`)
+is refused by the pinned frontend itself (`unsupported.alignof-expr`). -/
 theorem gnu_fold_alignof_function : True := by
   run_tac expectEq (gnuFoldAll gfPre1 ["__alignof__(g)", "__alignof__ g", "__alignof__((g))",
     "__alignof__(*&g)", "__alignof__(*g)", "__alignof__(**g)", "__alignof__(*&*&g)",
-    "__alignof__(*(void (*)(void))g)", "__alignof__(*(void (*)(void))(long)g)", "__alignof(g)",
+    "__alignof(g)",
     "__alignof__(_Generic(0, int: g))", "__alignof__(*(g + 0))", "__alignof__(*(g + 1 - 1))",
     "__alignof__(__extension__ g)", "__alignof__(*__extension__ g)", "__alignof__(*(g))",
-    "__alignof__(h)", "__alignof__ g + 1", "__alignof__(*(0, g))", "__alignof__(*(F *)g)",
+    "__alignof__(h)", "__alignof__ g + 1", "__alignof__(*(0, g))",
     "__alignof__(*((int)0 + g))", "__alignof__(*((char)0 + g))", "__alignof__(*((long)0 + &g))",
-    "__alignof__(*((int)1 + g - 1))", "__alignof__ * __extension__ (void (*)(void)) g",
-    "__alignof__ * __extension__ (void (*)(void)) &g",
-    "({ typedef void (*K)(void); __alignof__ * (K) g; })",
-    "({ typedef void (*K)(void); __alignof__(*(K) &g); })",
-    "({ typedef long K; __alignof__ * (void (*)(void)) (K) g; })",
-    "__alignof__(*((char *)g - (char *)g + g))", "__alignof__(*((char *)0, g))",
-    "__alignof__(((char *)g)[1])", "__alignof__(0[(char *)g])", "__alignof__(_Generic(0, int: &g))", "__alignof__(*((char *)g - (char *)g + &g))"]
+    "__alignof__(*((int)1 + g - 1))", "__alignof__(*((char *)0, g))",
+    "__alignof__(((char *)g)[1])", "__alignof__(0[(char *)g])", "__alignof__(_Generic(0, int: &g))"]
     (some "alignof-function")) true
+  -- The pinned frontend refuses an operand with a cast to a function
+  -- pointer type (`unsupported.alignof-expr`, lean-c-frontend#462's
+  -- interim), so these never reach the scan.
+  run_tac expectEq ((["__alignof__(*(void (*)(void))g)", "__alignof__(*(void (*)(void))(long)g)", "__alignof__(*(F *)g)", "__alignof__ * __extension__ (void (*)(void)) g", "__alignof__ * __extension__ (void (*)(void)) &g", "({ typedef void (*K)(void); __alignof__ * (K) g; })", "({ typedef void (*K)(void); __alignof__(*(K) &g); })", "({ typedef long K; __alignof__ * (void (*)(void)) (K) g; })", "__alignof__(*((char *)g - (char *)g + g))", "__alignof__(*((char *)g - (char *)g + &g))"].map fun e => (e, frontendErrors ({} : LeanCFrontend.Options).dialect (gfPre1 ++ "\nint main(void) { return " ++ e ++ "; }\n"))).filter (·.2 != ["unsupported.alignof-expr"])) []
   -- Names of a file-scope typedef declaration other than its declarator
   -- (a member, a tag, a prototype's parameter) are no typedef names.
   run_tac expectEq (gnuFoldAll (gfPre1 ++ gfPreNames) ["__alignof__((fd) + g)",
     "__alignof__((value) + g)"] none) true
-  -- A file-scope typedef name that a local object hides elsewhere.
-  run_tac expectEq (gnuFoldAll (gfPre1 ++ "\ntypedef long K;\nvoid u(void) { int K; (void)K; }")
-    ["__alignof__ * (void (*)(void)) (K) g"] (some "alignof-function")) true
+  -- A file-scope typedef name that a local object hides elsewhere: the
+  -- cast is refused by the pinned frontend.
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect (gfPre1 ++ "\ntypedef long K;\nvoid u(void) { int K; (void)K; }\nint main(void) { return __alignof__ * (void (*)(void)) (K) g; }\n")) ["unsupported.alignof-expr"]
   run_tac expectEq (gnuFoldAll gfPre1 ["__alignof__(&g)", "__alignof__(&*g)", "__alignof__(*(char *)g)",
     "__alignof__(*(char *)&g)", "__alignof__(*(long *)g)", "__alignof__(*((char *)g + 1))",
     "__alignof__(*(void *)g)", "__alignof__(*(char *)(long)g)",
@@ -1914,15 +1879,20 @@ theorem gnu_fold_stmt_expr_attr : True := by
     "sizeof (({ 1L; if (p) { } 1L; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
   -- Through unary prefix operators; and a last item that may be a
   -- declaration through a typedef name (right, but refused).
-  run_tac expectEq (gnuFoldAll "long x;\ntypedef long T;" ["sizeof *({ &x; __attribute__((fallthrough)); })",
-    "__alignof__ *({ &x; __attribute__((fallthrough)); })",
+  run_tac expectEq (gnuFoldAll "long x;\ntypedef long T;" [
     "sizeof (({ 1L; T *p; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
+  -- A statement expression ending in an attribute statement has type
+  -- `void` in the pinned frontend (lean-c-frontend#457), as in GCC, so its
+  -- indirection is refused before the scan.
+  run_tac expectEq (["sizeof *({ &x; __attribute__((fallthrough)); })", "__alignof__ *({ &x; __attribute__((fallthrough)); })"].map fun e => frontendErrors ({} : LeanCFrontend.Options).dialect ("long x;\ntypedef long T;\nint main(void) { return " ++ e ++ "; }\n")) [["expr.deref"], ["expr.deref"]]
   run_tac expectEq (gnuFoldAll "" ["sizeof (({ __attribute__((fallthrough)); 1L; }))", "sizeof (({ 1L; ; }))",
     "sizeof (({ 1L; L: ; }))",
     "sizeof (({ 1L; int x; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; { } __attribute__((fallthrough)); }))"] none) true
-  -- Not in an observer's operand.
-  run_tac expectEq (gnuFoldAll "long x;" ["sizeof x * ({ 1L; __attribute__((fallthrough)); })"] none) true
+  -- Not in an observer's operand: such a statement expression has type
+  -- `void` in the pinned frontend (lean-c-frontend#457), as in GCC, so the
+  -- product is refused before the scan.
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "long x;\nint main(void) { return sizeof x * ({ 1L; __attribute__((fallthrough)); }); }\n") ["expr.type"]
   run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; __attribute__((fallthrough)); }))") (some (some ("stmt-expr-attr", 2, 33)))
   trivial
 
@@ -2390,13 +2360,15 @@ theorem bool_init_comp : True := by
   -- mixed aggregate.
   run_tac expectEq (boolInitCols "int g; struct T { int *p; int n; };\nstruct { struct T t; } s = { (struct T){ &g, (int)((char *)0 + 0) } };") (some [(2, 30)])
   run_tac expectEq (boolInitCols "typedef struct { int n; } T;\nstruct { T t; } s = { (T){7} };") (some [(2, 23)])
-  -- The pinned frontend's GNU expansion of an unknown-bound array
-  -- literal compares element types with qualifiers dropped, so
-  -- `(const int[]){7}` initialises an `int a[2]` member (its typed
-  -- member holds 7); the driver refuses the literal at its `(` (Codex
-  -- round 16 on PR #848).
-  run_tac expectEq (typedLeaves "struct { int a[2]; } s = { .a = (const int[]){7} };" "s") (some [some 7])
-  run_tac expectEq (boolInitCols "struct { int a[2]; } s = { .a = (const int[]){7} };") (some [(1, 33)])
+  -- `(const int[]){7}` as the initializer of an `int a[2]` member: the
+  -- pinned frontend no longer expands an array literal into the braced
+  -- list (lean-c-frontend#444) and refuses the decayed pointer, as GCC
+  -- 11.5 does ("not computable at load time"), so the driver's scan
+  -- (which refused the literal at its `(`, Codex round 16 on PR #848)
+  -- is not reached.
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "struct { int a[2]; } s = { .a = (const int[]){7} };") ["conv.pointer-to-int", "init.not-constant"]
+  run_tac expectEq (typedLeaves "struct { int a[2]; } s = { .a = (const int[]){7} };" "s") none
+  run_tac expectEq (boolInitCols "struct { int a[2]; } s = { .a = (const int[]){7} };") none
   run_tac expectEq (boolInitCols "struct S { char a[4]; } s = { (\"abc\") };") (some [])
   run_tac expectEq (boolInitCols "struct S { char a[4]; int *p; } s = { (\"abc\"), 0 };") (some [])
   run_tac expectEq (boolInitCols "struct S { int *p; } a[2] = { [__builtin_constant_p(1)] = { 0 } };") (some [(1, 32)])
@@ -3262,7 +3234,7 @@ def tlsRefUnit (tl : Bool) : LeanCFrontend.Ast.Program :=
   let tv : LeanCFrontend.Ast.Expr := .mk (.var (.global "t")) intTy .lvalue default
   let addr : LeanCFrontend.Ast.Expr := .mk (.addrOf tv) (.mk (.pointer intTy) {} none) .rvalue default
   let bInit : LeanCFrontend.Ast.GlobalInit :=
-    { typed := .scalar (.mk (.conv .toBool addr false false) boolTy .rvalue default), flat := #[.int 1 1] }
+    { typed := .scalar (.mk (.conv .toBool addr false false []) boolTy .rvalue default), flat := #[.int 1 1] }
   { (default : LeanCFrontend.Ast.Program) with
     target := "x86_64-linux",
     globals := #[
@@ -3291,7 +3263,7 @@ def tlsRefDefUnit (flatOnly : Bool) : LeanCFrontend.Ast.Program :=
   let pInit : LeanCFrontend.Ast.GlobalInit :=
     { typed := .scalar (.mk (.intConst 0) intTy .rvalue default), flat := #[.addr "t" 0] }
   let bInit : LeanCFrontend.Ast.GlobalInit :=
-    { typed := .scalar (.mk (.conv .toBool addr false false) boolTy .rvalue default), flat := #[.int 1 1] }
+    { typed := .scalar (.mk (.conv .toBool addr false false []) boolTy .rvalue default), flat := #[.int 1 1] }
   let bG : LeanCFrontend.Ast.GlobalVar :=
     if flatOnly then
       { (default : LeanCFrontend.Ast.GlobalVar) with

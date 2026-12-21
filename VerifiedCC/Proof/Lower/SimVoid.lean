@@ -121,7 +121,7 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
     rcases ht.2 with h | h
     · obtain ⟨⟨⟨h₁, -⟩, -⟩, h₂⟩ := h
       rw [← h₂] at h₁; cases h₁
-    · obtain ⟨_, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec h
+    · obtain ⟨_, _, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec h
       rw [hv] at hty; cases hty
   | _, _, _, _, _, _, .builtin (b := b) .., ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)

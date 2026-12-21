@@ -218,13 +218,13 @@ theorem noConflict_nil2 : NoConflict [[], []] := by
   rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
 
 def aVarM : Ast.Expr := .mk (.var (.local "a")) mat .lvalue default
-def decayM : Ast.Expr := .mk (.conv .arrayDecay aVarM false false) rowPtrTy .rvalue default
+def decayM : Ast.Expr := .mk (.conv .arrayDecay aVarM false false []) rowPtrTy .rvalue default
 /-- `a + i`, scaled by the row's size. -/
 def rowAdd : ExprNode := .ptrAdd decayM (ex (.intConst 0)) 12 false
 /-- `*(a + i)`, a row. -/
 def rowLv : Ast.Expr := .mk (.deref (.mk rowAdd rowPtrTy .rvalue default) true) row3 .lvalue default
 /-- The row's decay, to `int *`. -/
-def rowDecay : ExprNode := .conv .arrayDecay rowLv false false
+def rowDecay : ExprNode := .conv .arrayDecay rowLv false false []
 /-- `a[i] + j`, scaled by an `int`'s size. -/
 def elemAdd : ExprNode := .ptrAdd (.mk rowDecay ptrTy .rvalue default) (ex (.intConst 0)) 4 false
 
@@ -285,9 +285,9 @@ def row1PtrTy : QualType := .mk (.pointer row1) {} none
 gives the unary `*` of a local pointer (`.deref` not from a subscript,
 over the lvalue conversion of `p`), and its decay. -/
 def flexRowLv : Ast.Expr :=
-  .mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) row1PtrTy .lvalue default) false false)
+  .mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) row1PtrTy .lvalue default) false false [])
     row1PtrTy .rvalue default) false) row1 .lvalue default
-def flexRowDecay : ExprNode := .conv .arrayDecay flexRowLv false false
+def flexRowDecay : ExprNode := .conv .arrayDecay flexRowLv false false []
 
 /-- **c17-153, pinned: the decay of `*p` through a pointer to an empty
 flexible array member has no step.** A foreign unit returns
@@ -322,7 +322,7 @@ decays leave two fresh ambiguities, which `Mem.SameObj.ambLink` relates
 (SemTestsPtrBytes `sameObj_distinct_amb`: `p < q` is defined, as in C17
 6.5.8p5). -/
 theorem decay_commits_nothing {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {p : Ptr} {fp : Footprint}
-    {m m' : Mem} {r : RExpr} (h : Red ctxA (.op (.conv .arrayDecay e cst fe) ty [.loc p fp]) m r m') :
+    {m m' : Mem} {r : RExpr} (h : Red ctxA (.op (.conv .arrayDecay e cst fe []) ty [.loc p fp]) m r m') :
     r = .val (.ptr p) fp ∧ m' = m := by
   cases h with
   | arrayDecay => exact ⟨rfl, rfl⟩
@@ -531,9 +531,9 @@ partial def shape (e : Ast.Expr) : String :=
   | .var (.local x) | .var (.global x) => x
   | .intConst v => s!"{v}"
   | .sizeofType _ v _ => s!"sizeof={v}"
-  | .conv .lvalue x _ _ => s!"lv({shape x})"
-  | .conv .arrayDecay x _ _ => s!"decay({shape x}):{tyStr e.ty.ty}"
-  | .conv k x _ _ => s!"{(reprStr k).splitOn "." |>.getLast!}({shape x}):{tyStr e.ty.ty}"
+  | .conv .lvalue x _ _ _ => s!"lv({shape x})"
+  | .conv .arrayDecay x _ _ _ => s!"decay({shape x}):{tyStr e.ty.ty}"
+  | .conv k x _ _ _ => s!"{(reprStr k).splitOn "." |>.getLast!}({shape x}):{tyStr e.ty.ty}"
   | .deref x _ => s!"*({shape x}):{tyStr e.ty.ty}"
   | .addrOf x => s!"&({shape x})"
   | .ptrAdd a i sz sub => s!"{if sub then "sub" else "add"}{sz}({shape a}, {shape i})"
@@ -840,10 +840,10 @@ theorem frontend_static_one_past : True := by
 /-! ### At startup: `int a[2][3]; int *q = &a[2][0];` -/
 
 def aVarG : Ast.Expr := .mk (.var (.global "a")) mat .lvalue default
-def decayG : Ast.Expr := .mk (.conv .arrayDecay aVarG false false) rowPtrTy .rvalue default
+def decayG : Ast.Expr := .mk (.conv .arrayDecay aVarG false false []) rowPtrTy .rvalue default
 def rowAddG : Ast.Expr := .mk (.ptrAdd decayG (ex (.intConst 2)) 12 false) rowPtrTy .rvalue default
 def rowG : Ast.Expr := .mk (.deref rowAddG true) row3 .lvalue default
-def rowDecayG : ExprNode := .conv .arrayDecay rowG false false
+def rowDecayG : ExprNode := .conv .arrayDecay rowG false false []
 def elemG : Ast.Expr := .mk (.ptrAdd (.mk rowDecayG ptrTy .rvalue default) (ex (.intConst 0)) 4 false) ptrTy .rvalue default
 /-- `&a[2][0]`, as the frontend keeps it (`frontend_static_one_past`). -/
 def qExpr : Ast.Expr := .mk (.addrOf (.mk (.deref elemG true) intTy .lvalue default)) ptrTy .rvalue default
