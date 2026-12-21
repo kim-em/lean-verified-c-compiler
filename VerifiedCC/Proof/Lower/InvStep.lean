@@ -258,6 +258,9 @@ theorem objPos_step (hO : ObjsPos ps)
     | internalVa _ _ _ _ _ _ _ hdef hv => rw [hnv hdef] at hv; cases hv
     | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
       cases hm'; exact objPos_bindExt (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl))) _ _ _ _
+    | externalMem hpl _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+      obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+      exact absurd hr (by rw [C.retInMem_call_false (Progress.plug_GR hpl he).1.call_retNotComp]; decide)
   | initV _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
   | initNullptr _ _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
@@ -269,7 +272,8 @@ theorem objPos_step (hO : ObjsPos ps)
   | retInternal => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | retOutMem _ h | retOutMemMissing _ h => exact nomatch hinv.1.2.2.2.symm.trans h
   | retOut _ _ hr hx => cases hm'; exact objPos_recordRet (objPos_exposeClosure hx (objPos_freeAll _ (objPos_toAbiRet hr (hp _ rfl))))
-  | extRet _ hops hv _ => cases hm'; exact objPos_ofAbiRet hv (objPos_envOps hops (hp _ rfl))
+  | extRet _ hops hv _ =>
+    cases hm'; exact objPos_ofAbiRet (hv.ofAbiRet_of_outDest (hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest) (objPos_envOps hops (hp _ rfl))
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     cases hm'; exact objPos_bindParams hb (hO.params hdef) (objPos_inArgs hv (objPos_envOps hops (hp _ rfl)))
@@ -370,6 +374,9 @@ theorem noVolMem_step (hV : ObjsNoVol ps)
     | internalVa _ _ _ _ _ _ _ hdef hv => rw [hnv hdef] at hv; cases hv
     | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
       cases hm'; have h₁ := noVolMem_exposeClosure hx (noVolMem_toAbiList ht (hp _ rfl)); exact h₁
+    | externalMem hpl _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+      obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+      exact absurd hr (by rw [C.retInMem_call_false (Progress.plug_GR hpl he).1.call_retNotComp]; decide)
   | initV _ _ hi => cases hm'; exact noVolMem_initialise hi (hp _ rfl)
   | initNullptr _ _ _ hi => cases hm'; exact noVolMem_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact noVolMem_setBytes (hp _ rfl) hb _ _
@@ -381,7 +388,8 @@ theorem noVolMem_step (hV : ObjsNoVol ps)
   | retOutMem _ h | retOutMemMissing _ h => exact nomatch hinv.1.2.2.2.symm.trans h
   | retOut _ _ hr hx =>
     cases hm'; have h₁ := noVolMem_exposeClosure hx (noVolMem_freeAll _ (noVolMem_toAbiRet hr (hp _ rfl))); exact h₁
-  | extRet _ hops hv _ => cases hm'; exact noVolMem_ofAbiRet hv (noVolMem_envOps hops (hp _ rfl))
+  | extRet _ hops hv _ =>
+    cases hm'; exact noVolMem_ofAbiRet (hv.ofAbiRet_of_outDest (hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest) (noVolMem_envOps hops (hp _ rfl))
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     cases hm'; exact noVolMem_bindParams hb (hV.params hdef) (noVolMem_inArgs hv (noVolMem_envOps hops (hp _ rfl)))

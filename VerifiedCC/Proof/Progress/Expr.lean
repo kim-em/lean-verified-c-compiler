@@ -454,6 +454,18 @@ theorem not_GR_embedder {args nm fe ty kids} : ¬ GR L a (.op (.builtin .embedde
   cases h with
   | op hn => rcases hn with hn | ⟨_, _, _, hn⟩ | ⟨_, _, hn⟩ | hn <;> simp [NodeInSlice, bitWidthOk, AggOK] at hn
 
+/-- A call of the progress invariant (`GR`) returns no structure or union
+(`NodeOK`'s call clause). -/
+theorem GR.call_retNotComp {f args fty gen ty kids} (h : GR L a (.op (.call f args fty gen) ty kids)) :
+    ∀ c, fty.ret.ty ≠ .composite c := by
+  cases h with
+  | op hn =>
+    rcases hn with hn | ⟨_, _, _, _, he, -, -, -, hc⟩ | ⟨_, _, hn⟩ | hn
+    · simp [NodeInSlice] at hn
+    · cases he; exact hc
+    · cases hn
+    · simp [AggOK] at hn
+
 theorem plug_GR {e r r' e' : RExpr} (h : Plug e r r' e') (he : GR L a e) : GR L a r ∧ (GR L a r' → GR L a e') := by
   induction h with
   | here => exact ⟨he, id⟩
@@ -640,7 +652,7 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
     have hz := holesL_zero (by simpa [RExpr.holes] using hh)
     by_cases hall : ∀ k ∈ kids, k.done.isSome
     · refine ⟨_, fun _ => ⟨_, .here⟩, ?_⟩
-      rcases hn with hn | ⟨f, args, fty, g, rfl, ha, hac, hty⟩ | ⟨nm, fe, rfl⟩ | hn
+      rcases hn with hn | ⟨f, args, fty, g, rfl, ha, hac, hty, -⟩ | ⟨nm, fe, rfl⟩ | hn
       · exact .inr (.inl ⟨hall, hn⟩)
       · exact .inr (.inr (.inl ⟨f, args, fty, g, ty, kids, rfl, ha, hac, hty, hall⟩))
       · exact .inr (.inr (.inr (.inl ⟨ty, nm, fe, by rw [htk _ _ rfl]⟩)))

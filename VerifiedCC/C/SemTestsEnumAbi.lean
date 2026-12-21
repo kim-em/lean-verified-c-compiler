@@ -385,11 +385,12 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
     (hx : ExtCallOK L2e E m act1.unit sym fty (args.toList.map (·.ty.ty)) [.int 7] h t knr)
     (hr : noAbiTy L2e.target fty.ret.ty = false)
-    (hpre : (E.contract sym).pre (L2e.profile act1.unit).std (Event.eraseLog (m₂.histView log)) [m₂.argView (.int 7)] m₂.sharedView) (hcl : m.ExposeClosure [.int 7] m₂) :
+    (hpre : (E.contract sym).pre (L2e.profile act1.unit).std (Event.eraseLog (m₂.histView log)) [m₂.argView (.int 7)] m₂.sharedView) (hcl : m.ExposeClosure [.int 7] m₂)
+    (hrm : retInMem L2e.target (L2e.comps act1.unit) fty.ret.ty = false) :
     CallStep L2e E log e c k act1 stk m (some (.extCall sym [.mk 32 7] 0))
       (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₂.bindExt sym h t knr)) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs]; rintro ⟨_, h, c, rfl⟩; have := List.mem_of_mem_drop h; simp at this) hpre
-    (by rw [hargs]; exact .cons (.enum rfl rfl (.int (n := 4) rfl)) .nil) rfl hcl
+    (by rw [hargs]; exact .cons (.enum rfl rfl (.int (n := 4) rfl)) .nil) rfl hcl hrm
 
 /-- **The environment's `void take(enum u)` matches unit 1's declaration**
 (`ExtCallOK`: its definition read in unit 1's table, the call
@@ -423,7 +424,7 @@ theorem take_enum_step {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Fram
     CallStep L2e EnvSpec.any log e c k act1 stk m (some (.extCall "take" [.mk 32 7] 0))
       (.wait (.pending "take" [.mk 32 7] [] cbTy.ret e' c k act1 :: stk) (m₂.bindExt "take" 1 cbTy false)) :=
   extCall_enum_step log EnvSpec.any hargs hp hv hnc hn hb hal hk (by rw [hargs]; exact take_ext_call_ok m hm) rfl
-    trivial hcl
+    trivial hcl rfl
 
 /-- **`take(get())` passes on the bits `get` returned** (`void take(enum
 u)`, `enum u get(void)`, unit 1's `enum u` of compatible type `unsigned
@@ -471,7 +472,7 @@ theorem get_call_step {m m₂ : Mem} {fn fnG : Ast.Expr} {args : Array Ast.Expr}
     intro i j f g hij hf hg _
     rcases i with _ | i <;> rcases j with _ | j <;> simp at hf hg hij
   exact .external (fps := [[]]) (Plug.kid (i := 1) rfl .here) rfl hnc hn hb hal hk (get_ext_call_ok m hm) rfl
-    (by rintro ⟨_, h, _⟩; simp at h) trivial .nil rfl hcl
+    (by rintro ⟨_, h, _⟩; simp at h) trivial .nil rfl hcl rfl
 
 /-- **The trace of `take(get())` from unit 1**: with `get()` pending
 inside the call of `take` (its hole the second operand), `get`'s return

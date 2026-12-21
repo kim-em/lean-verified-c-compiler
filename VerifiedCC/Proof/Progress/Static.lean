@@ -824,7 +824,8 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
     obtain ⟨⟨⟨⟨⟨hf, hft⟩, hrm⟩, -⟩, hargs⟩, -⟩ := h₁
     refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, fun x hx => hc.target ▸ (argList_noAbiAt hargs x hx).1,
       fun x hx => (argList_noAbiAt hargs x hx).2,
-      hc.target ▸ (Frontend.Slice.callType_ret fty args ▸ (funType_noAbiAt hft).1)⟩)) (fun e he => ?_)
+      hc.target ▸ (Frontend.Slice.callType_ret fty args ▸ (funType_noAbiAt hft).1),
+      Frontend.Slice.callType_ret fty args ▸ (funType_noAbiAt hft).2⟩)) (fun e he => ?_)
       (by simp [seqRest])
     rcases List.mem_cons.1 he with rfl | he
     · exact ge_callee hc hf (refs_sub h₃).1

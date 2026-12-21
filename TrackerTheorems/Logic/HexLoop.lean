@@ -357,7 +357,7 @@ a call may first idle any finite number of steps and then return, after
 which the loop goes on (`Reach.wait`); `hk` is not reached when the
 environment instead idles in a call for ever (each state waiting there
 allowed by `W`) or breaks its contract. -/
-theorem hexLoop_spec (hL : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a : Act} (ha : a.unit = u)
+theorem hexLoop_spec (hL : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a : Act} (ha : a.unit = u) (hod : a.outDest = none)
     {x iv : String} {bv bi : BlockId} (hx : HexVars L a x iv bv bi) {n v : Nat} (hn : n ≤ 8)
     (Inv : Nat → Mem → Prop) (hinv : ∀ j M, Inv j M → HexFacts L E u bc bh bv bi n v j M)
     (hstep : ∀ j M hh t knr y, j < n → Inv j M → ExtCallOK L E M u "putchar" hxPcFty [.int .int] [.int y] hh t knr →
@@ -407,7 +407,7 @@ theorem hexLoop_spec (hL : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a 
     rintro _ ⟨fpa, hfa, rfl⟩
     have hch := (hxBytes_digit ((v >>> (4 * (n - 1 - j))) &&& 15) (Nat.lt_succ_of_le Nat.and_le_right)).2.2.2
     refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl
-      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hf.ext.callOK hd₀ rfl _) hf.ok.envClosed hP₀ ?_ ?_
+      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hf.ext.callOK hd₀ rfl _) hf.ok.envClosed hP₀ ?_ ?_ hod
     · intro sp
       rw [hch]
       have := hPl _ (WritesPre.call (sp := sp) (ch := hexAtN n v j) Writes.nil)

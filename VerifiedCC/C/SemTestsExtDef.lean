@@ -263,7 +263,7 @@ theorem ext_call_records (L : Linked) (log : List Event) (E : EnvSpec) (e : RExp
     (sp : Nat) (hs : CallStep L E log e c k a stk m (some (.extCall sym abis sp)) (.wait stk' m')) :
     ∃ fty argTys vs h t knr, ExtCallOK L E m a.unit sym fty argTys vs h t knr ∧ m'.extDefs sym = some (h, t, knr) := by
   cases hs with
-  | external _ _ _ _ _ _ _ hok => exact ⟨_, _, _, _, _, _, hok, by simp [Mem.bindExt]⟩
+  | external _ _ _ _ _ _ _ hok | externalMem _ _ _ _ _ _ _ hok => exact ⟨_, _, _, _, _, _, hok, by simp [Mem.bindExt]⟩
 
 /-- In unit 1's call, the argument `union u` (unit 1's entry 0) is not
 compatible with `int f(struct pt)` read in unit 0's table (C17 6.5.2.2p6),

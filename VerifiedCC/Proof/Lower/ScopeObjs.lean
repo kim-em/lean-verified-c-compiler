@@ -435,6 +435,17 @@ theorem funBack_ofAbiRet {L : Linked} {cs es} {m m' : Mem} {t r v} (h : OfAbiRet
   | void => exact .refl _
   | val h => exact funBack_ofAbi h
 
+theorem funBack_extRetVal {L : Linked} {m m' : Mem} {a rt r v} (h : ExtRetVal L m a rt r m' v) : FunBack m m' := by
+  unfold ExtRetVal at h
+  split at h
+  · obtain ⟨-, _, _, _, _, _, _, _, _, -, -, -, hl, hb, rfl, -⟩ := h
+    exact (funBack_loadAgg hl).trans (funBack_free hb)
+  · exact funBack_ofAbiRet h
+
+theorem funBack_allocEq {m m' : Mem} {n al v w o rl b} (h : m.alloc n al v (.object w) o rl = (m', b)) :
+    FunBack m m' := by
+  have := funBack_alloc m n al v w o rl; rw [h] at this; exact this
+
 /-- **The environment's operations** make no new non-object block: it
 allocates objects. -/
 theorem funBack_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') : FunBack m m' := by
@@ -703,8 +714,13 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     | internalVa _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       simpa [StateObjs, Cont.scopes, stkScopes_cons, Frame.scopes, List.append_assoc] using
         stateObjs_vaEntry (by simpa [StateObjs] using hs) hb
-    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
+    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx _ =>
       have := ScopeObjs.back hs ((funBack_toAbiList ht).trans (funBack_exposeClosure hx))
+      simp only [StateObjs, stkScopes_cons, Frame.scopes]
+      exact this
+    | externalMem _ _ _ _ _ _ _ _ _ _ _ ht _ hx _ _ _ hal hr hx' =>
+      have := ScopeObjs.back hs ((((funBack_toAbiList ht).trans (funBack_exposeClosure hx)).trans
+        (funBack_allocEq hal)).trans ((funBack_toAbi hr).trans (funBack_exposeClosure hx')))
       simp only [StateObjs, stkScopes_cons, Frame.scopes]
       exact this
   | initV _ _ hi => exact ScopeObjs.back hs (funBack_initialise hi)
@@ -729,7 +745,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     exact (hs.leave _).back (funBack_exposeClosure hx) |>.back (FunBack.refl _)
   | extRet _ hops hv _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
-    exact ScopeObjs.back hs ((funBack_envOps hops).trans (funBack_ofAbiRet hv))
+    exact ScopeObjs.back hs ((funBack_envOps hops).trans (funBack_extRetVal hv))
   | callIn _ _ _ hops hv _ hb | callInVol _ _ _ hops hv _ hb =>
     obtain ⟨hk, hn⟩ := bindParams_objs hb
     have := hn.append (ScopeObjs.back hs (((funBack_envOps hops).trans (funBack_inArgs hv)).trans hk))

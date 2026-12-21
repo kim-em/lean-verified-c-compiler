@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCLogic
 import VerifiedCCSpec.C.Libc
 import VerifiedCCSpec.C.CallSpec
+import VerifiedCC.Proof.CStep.RetMem
 
 /-!
 # Waiting for `putchar`
@@ -51,7 +52,7 @@ theorem erase_eq_extRet {ev : Event} {v : Option AbiVal} {ops : List EnvOp} :
 /-- **The steps of a pending `putchar` call** (module documentation). -/
 theorem step_putcharWait {L : Linked} {E : EnvSpec} {log : List Event} {cv : BitVec 32} {hist : List Event}
     {rt : QualType} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
-    (hE : E.contract "putchar" = Libc.putchar)
+    (hE : E.contract "putchar" = Libc.putchar) (hod : a.outDest = none)
     (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, "putchar"⟩, d.2.noreturn = true)
     {l : Option Event} {s : State}
     (hs : Step L E log (.wait (.pending "putchar" [.mk 32 cv] hist rt e c k a :: stk) m) l s) :
@@ -70,7 +71,12 @@ theorem step_putcharWait {L : Linked} {E : EnvSpec} {log : List Event} {cv : Bit
     obtain ⟨-, rfl⟩ := hc'
     cases he
     have := PutcharRet.envOps hr hops; subst this
-    exact .inr (.inr ⟨_, _, _, _, _, _, rfl, hr, hof, hp, rfl⟩)
+    have ha : { a with outDest := none } = a := by cases a; cases hod; rfl
+    unfold ExtRetVal at hof
+    split at hof
+    · obtain ⟨-, _, _, _, _, _, _, _, _, hp', -⟩ := hof
+      rw [hod] at hp'; cases hp'
+    · exact .inr (.inr ⟨_, _, _, _, _, _, rfl, hr, hof, hp, by rw [ha]⟩)
   | callIn hok => simp [ContractOK, hE, Libc.putchar] at hok
   | callInVol hok => simp [ContractOK, hE, Libc.putchar] at hok
   | callInUB hok => simp [ContractOK, hE, Libc.putchar] at hok
@@ -125,7 +131,8 @@ def CallsExternal (m : Mem) (r : RExpr) : Prop :=
   ∀ fn args fty gen ty kids x e' p vs fps b blk, Plug r (.op (.call fn args fty gen) ty kids) x e' →
     valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b 0 → m.blocks b = some blk →
     (∃ sym, blk.kind = .function none sym) ∧ (∀ v ∈ vs, ∃ x, v = .int x) ∧
-      ∀ tv ∈ (args.toList.map (·.ty.ty)).zip vs, (∃ ik, tv.1 = .int ik) ∧ ∃ x, tv.2 = .int x
+      (∀ tv ∈ (args.toList.map (·.ty.ty)).zip vs, (∃ ik, tv.1 = .int ik) ∧ ∃ x, tv.2 = .int x) ∧
+      ∀ c, fty.ret.ty ≠ .composite c
 
 /-- **A call to the environment** (`CallStep.external`) with integer
 arguments: its event, and the environment has control, the memory
@@ -148,8 +155,11 @@ theorem callStep_external {L : Linked} {E : EnvSpec} {log : List Event} {r : REx
   | internalVa hp hv _ hn hb _ hk =>
     obtain ⟨⟨sym, hk'⟩, -⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
     rw [hk] at hk'; cases hk'
-  | external hp hv _ hn hb _ _ _ _ _ _ hta _ hcl' =>
-    obtain ⟨-, hvs, hints⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
+  | externalMem hp hv _ hn hb _ _ _ _ _ _ _ _ _ hr =>
+    obtain ⟨-, -, -, hnc⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
+    rw [retInMem_of_notComp hnc] at hr; cases hr
+  | external hp hv _ hn hb _ _ _ _ _ _ hta _ hcl' _ =>
+    obtain ⟨-, hvs, hints, -⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
     have e₁ := toAbiList_ints hints hta; subst e₁
     have e₂ := exposeClosure_ints hvs hcl hcl'; subst e₂
     exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hp, hv, hta, rfl, rfl⟩

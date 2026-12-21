@@ -195,7 +195,7 @@ theorem enter_fun (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl
   have hfn : a'.fn = d := af.fn
   have hunit : a'.unit = u := af.unit
   refine ⟨hm', ⟨?_, af.boundOK (fun _ _ h => by cases h), ⟨sym, by rw [hunit, hfn, hbody]; exact hdef⟩,
-    af.inj (fun _ _ _ h => by cases h) (fun _ _ h => by cases h), af.resDest⟩, P, pnames body,
+    af.inj (fun _ _ _ h => by cases h) (fun _ _ h => by cases h), af.resDest, af.outDest⟩, P, pnames body,
     by rw [hunit]; exact hP, ?_, .inl ?_⟩
   · rw [hbody, hU.target, hunit, comps_of_unit hP]; exact hsizes
   · refine ⟨?_, facts.scope, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x hx rfl,
@@ -353,7 +353,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     have hm' := hm.enter af.minv af.keep af.nodup af.fresh af.live
     refine ⟨hm', ⟨by rw [af.body, af.unit]; exact hact.sizes, af.boundOK (hact.bound),
       by rw [af.unit, af.fn, af.body]; exact hact.defn, af.inj hact.inj (hact.lt_next hm.1),
-      af.resDest.trans hact.resDest⟩, P, xs.toList ++ B,
+      af.resDest.trans hact.resDest, af.outDest.trans hact.outDest⟩, P, xs.toList ++ B,
       by rw [af.unit]; exact hP, goodS_null, .inl ⟨fun s hs => (hbody s hs).congr af.body af.fn, xs.toList, B, rfl,
       af.bound, .inr (hk.congr af.body af.fn fun x hx => af.other x fun h => hfresh x h hx)⟩⟩
   | blockUB => trivial
@@ -664,7 +664,9 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
             · exact hsusp
             · exact hm.2.2 f hf⟩
       exact enter_fun hU hdef hm₁ hbind
-    | external hp _ _ _ _ _ _ _ _ _ _ hto _ hcl =>
+    | externalMem hp _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+      exact absurd hr (by rw [retInMem_call_false (plug_GR hp he).1.call_retNotComp]; decide)
+    | external hp _ _ _ _ _ _ _ _ _ _ hto _ hcl _ =>
       have hsusp := suspend hp hP hact he hh hl hgc hk
       obtain ⟨hm', hkp⟩ := hm.pres (((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans (bindExt_pres _ _ _ _ _))
       exact ⟨hm'.1, by simpa [stkScopes_cons, Frame.scopes] using hm'.2.1,
@@ -770,13 +772,15 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | retOutMemGone => trivial
   | trap => trivial
   -- The environment.
-  | extRet _ hops hof hp =>
+  | extRet _ hops hof' hp =>
     obtain ⟨hw, hsc, hfr⟩ := hs
     have hframe := hfr _ (List.mem_cons_self ..)
     have hm₁ : MemOKAt fl L _ _ _ := ⟨hw, by simpa [stkScopes_cons, Frame.scopes] using hsc,
       fun f hf => hfr f (List.mem_cons_of_mem _ hf)⟩
-    obtain ⟨hm', hkp⟩ := hm₁.pres ((envOps_pres hops).trans (ofAbiRet_pres hof))
     obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
+    have hof := hof'.ofAbiRet_of_outDest hact.outDest
+    rw [Act.outDest_none_eq hact.outDest]
+    obtain ⟨hm', hkp⟩ := hm₁.pres ((envOps_pres hops).trans (ofAbiRet_pres hof))
     exact ⟨hm', hact.sk (Keep.sizeKeep (by
       obtain ⟨-, hk⟩ := ((envOps_pres hops).trans (ofAbiRet_pres hof)) hw; exact hk)), P, B, hP, rest⟩
   | callInVol _ ht _ _ _ hv =>

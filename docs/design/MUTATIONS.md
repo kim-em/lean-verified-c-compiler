@@ -6261,6 +6261,47 @@ withdrawn.
 | `q5-retout-nodest` | C/Step | Step.retOut: a return with a result object may skip the store | C/SemTestsRetMem `ret_dest_steps` | not measured |
 | `q5-gone-wrong` | C/Step | Step.retOutMemGone: undefined, not the environment's violation | C/SemTestsRetMem `gone_envWrong` | not measured |
 
+## Quake Q5 PR C1a-ii: a call out whose result is returned in memory
+
+The rules mutated here are `C.CallStep.external` and
+`C.CallStep.externalMem`, `C.RetShape`, `C.ExtRetVal` and
+`C.Step.extRet`; see their definitions. The six mutations below are not
+yet run (the weekly hosted run takes them); each changes a rule one
+assertion of `VerifiedCC/C/SemTestsCallOutMem.lean` rejects.
+
+The same PR re-anchored 18 mutations whose hunks quoted text it changed,
+with unchanged tests:
+
+* `c-callext-defined`, `flt-ext-ret`, `c-r4-pre-log`,
+  `c-237-pre-after-share` and `m4sv-extcall-unit` quoted premises
+  `CallStep.externalMem` repeats; they mutate `CallStep.external` only,
+  their hunks widened to text only it has.
+* `c-contract-extret`, `extret-decode-before-ops`, `cc-extret-bycall`,
+  `cc-extret-plugret` and `c-extret-guard` quote `Step.extRet`, which
+  reads the result with `ExtRetVal` and resumes with no temporary.
+* `atom-extret-nonatomic` and `m4sv-extret-step-unit` mutate
+  `ExtRetVal`'s read of a result in registers, the `OfAbiRet` that
+  `Step.extRet`, `EnvViolation` and `EnvRespOK` now share.
+  `m4sv-envviolation-extret-unit` reads `EnvViolation`'s result as an
+  activation of unit 0's (`{ a with unit := 0 }`), and
+  `c1-envviol-extret-conv` and `rf-envresp-decode` drop the
+  `ExtRetVal` clause.
+* `c1-retshape-val` and `c1-retshape-unit` quote `RetShape`'s shape,
+  which asks INTEGER 64 bits for a result returned in memory;
+  `c1-retshape-unit` reads both the `retInMem` test and the shape with
+  unit 0's tables.
+* `m50-sig-proto` quotes `SigCovered`, which covers a call out whose
+  result is returned in memory.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `q5-ext-retinmem` | C/Step | CallStep.external: a result returned in memory with no temporary | C/SemTestsCallOutMem `call_out_mem` | not measured |
+| `q5-extmem-dest` | C/Step | CallStep.externalMem: the pending frame does not keep the temporary | C/SemTestsCallOutMem `call_out_mem` | not measured |
+| `q5-retshape-mem` | C/Step | RetShape: a result returned in memory answered in the result type's shape | C/SemTestsCallOutMem `retShape_mem` | not measured |
+| `q5-extretval-ofabiret` | C/Step | ExtRetVal: a result returned in memory read as OfAbiRet reads it | C/SemTestsCallOutMem `extRetVal_reads` | not measured |
+| `q5-extretval-nofree` | C/Step | ExtRetVal: the temporary not freed | C/SemTestsCallOutMem `extRetVal_frees` | not measured |
+| `q5-extret-reset` | C/Step | Step.extRet: the resumed activation keeps its temporary | C/SemTestsCallOutMem `extRet_outDest` | not measured |
+
 ## #440 PR 3b: conversions between pointers and integers
 
 The intake predicates `Slice.ptrToIntConv` and `Slice.intToPtrConv`,

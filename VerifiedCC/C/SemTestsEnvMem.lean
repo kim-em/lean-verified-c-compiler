@@ -422,10 +422,11 @@ theorem pre_sees_shared_buffer {L : Linked} {e e' : RExpr} {c : ExprCont} {k : C
     (hr : noAbiTy L.target fty.ret.ty = false) (hva : ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)))
     (hta : ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip [.ptr (.blk 7 0)])
       m₁ abis)
-    (hl : abis.length = 1) (hcl : m₁.ExposeClosure [.ptr (.blk 7 0)] m₂) (h7 : m₂.blocks 7 = some strBlk) :
+    (hl : abis.length = 1) (hcl : m₁.ExposeClosure [.ptr (.blk 7 0)] m₂) (h7 : m₂.blocks 7 = some strBlk)
+    (hrm : retInMem L.target (L.comps a.unit) fty.ret.ty = false) :
     CallStep L strlenE log e c k a stk m (some (.extCall "strlen" abis 0))
       (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₂.bindExt "strlen" h t knr)) := by
-  refine .external hp hv hnc hn hb hal hk hx hr hva ?_ hta hl hcl
+  refine .external hp hv hnc hn hb hal hk hx hr hva ?_ hta hl hcl hrm
   refine ⟨_, 0x1000, 2, ⟨0x1000, 3, .object true .unit⟩, rfl, ?_, ?_, by decide, by decide, strlen_two h7⟩
   · simp [Mem.ptrView, Mem.norm, Mem.shBlock?, Block.shKind, h7, strBlk, bytesBlk, blk0]
   · simp [Mem.ptrView, Mem.norm, Mem.shBlock?, h7, strBlk, bytesBlk, blk0, Block.shKind]

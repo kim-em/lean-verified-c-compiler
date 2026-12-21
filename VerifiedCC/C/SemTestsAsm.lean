@@ -1879,9 +1879,9 @@ gives (`Linked.comps`). -/
 theorem asm_struct_mem_in (log : List Event) (k : Cont) (fn : FunctionDecl) (body : FunctionBody)
     (locals : String → Option BlockId) :
     ∃ m', Step LP .any log (.expr (.loc (.blk 0 0) []) (.asmOp (mkInfo #[] #[iM]) #[] #[lv pTy] [none] 0) k
-        ⟨0, fn, body, locals, none, none⟩ [] smem)
+        ⟨0, fn, body, locals, none, none, none⟩ [] smem)
       (some (.asm (mkInfo #[] #[iM]) [some (.mk 64 16)]))
-      (.wait [.asm (mkInfo #[] #[iM]) [some (.mk 64 16)] [] [⟨0, 0, 8, false, false⟩] [] k ⟨0, fn, body, locals, none, none⟩] m') :=
+      (.wait [.asm (mkInfo #[] #[iM]) [some (.mk 64 16)] [] [⟨0, 0, 8, false, false⟩] [] k ⟨0, fn, body, locals, none, none, none⟩] m') :=
   ⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) (ws := []) rfl rfl
     (fun it hit => by
       simp [asmItems, mkInfo] at hit; subst hit

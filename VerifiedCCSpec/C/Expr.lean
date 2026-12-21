@@ -765,6 +765,11 @@ structure Act where
   the units start included (`Act.start`), whose return passes the value
   as it is (`Step.retInternal`). -/
   resDest : Option Ptr := none
+  /-- While a call out from this activation to a function whose result
+  is returned in memory (`retInMem`) is pending, the temporary the call
+  passed for the result (`CallStep.externalMem`); `Step.extRet` reads
+  the result from it and sets this back to `none`. -/
+  outDest : Option Ptr := none
 
 /-- The declaration of an automatic object of the activation. -/
 def Act.localVar (a : Act) (x : String) : Option LocalVar :=

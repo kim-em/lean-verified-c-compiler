@@ -85,9 +85,13 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty gen t
       (∀ k ∈ kids', k.done.isSome) → fn' = fn ∧ cargs' = cargs ∧ fty' = fty ∧ gen' = gen ∧ ty' = ty ∧ kids' = kids)
     (hv : C.valsOf kids = some (vp :: vs, fps))
     (hnv : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false)
+    (hrm : C.retInMem L.target (L.comps a.unit) fty.ret.ty = false)
     (h : C.CallStep L E log e₁ c k a stk m l s) :
     CInt L a m cargs fty vp vs fps ∨ CExt L E log a m cargs fty vp vs fps := by
   cases h with
+  | externalMem hp hv' _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
+    rw [hrm] at hr; cases hr
   | internalVa _ _ _ _ _ _ _ hdef hvar => rw [hnv hdef] at hvar; cases hvar
   | internal hp hv' hnc hn hb hal hk hdef _ hcomp hargs hpass _ hbind
   | internalVol hp hv' hnc hn hb hal hk hdef _ hcomp hargs hpass _ hbind =>
@@ -96,7 +100,7 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty gen t
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
     exact .inl ⟨_, _, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hdef, hcomp, hargs, hpass, hbind⟩
-  | external hp hv' hnc hn hb hal hk hext _ _ hpre hta hlen hx =>
+  | external hp hv' hnc hn hb hal hk hext _ _ hpre hta hlen hx _ =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
     rw [hv] at hv'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
@@ -286,7 +290,10 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
       (valsOf_done_kids hvals) hC hrmw,
       by simp⟩), .inl trivial⟩
   obtain ⟨_, _, hcs⟩ := hC
-  have hinfo := cstep_at huniq hvals (fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic) hcs
+  have hrm : C.retInMem (srcL ps).target ((srcL ps).comps a.unit) fty.ret.ty = false :=
+    C.retInMem_call_false (Frontend.Slice.callType_ret fty cargs ▸ (Progress.funType_noAbiAt hft).2)
+  have hinfo := cstep_at huniq hvals (fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic)
+    hrm hcs
   cases h with
   | instr hi => cases hi
   | instrUB hc _ _ => simp [Cfg.isCall] at hc
@@ -344,7 +351,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
         (sp := wL) hpe' hvals hncf hn hbk hal' hk hext
         (by rw [hS.units.target, ← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).1)
         (Progress.varAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2)) hpre hta'
-        hlen (hx.ext m₁.extDefs)) hrmw
+        hlen (hx.ext m₁.extDefs) hrm) hrmw
       exact .inr ⟨i, (_, log ++ [.extCall _ _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait
         (.cons (by rw [sigOf?_abiRet hsig, Frontend.Slice.callType_ret fty cargs]
                    exact .pending hsusp' (Frontend.Slice.callType_ret fty cargs ▸ retTyR_of_sig hft hsig)) hstk)

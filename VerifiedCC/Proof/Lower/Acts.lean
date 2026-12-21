@@ -108,7 +108,7 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
       rcases hf with rfl | hf
       · exact hs.1
       · exact hs.2 f hf
-    | external =>
+    | external | externalMem =>
       intro f hf
       simp only [List.mem_cons] at hf
       rcases hf with rfl | hf

@@ -132,6 +132,15 @@ theorem OfAbiRet.not_unread {L : Linked} {cs es m t r m' v} (h : OfAbiRet L cs e
     subst hb
     cases b <;> first | rfl | exact absurd h OfAbi.not_unread
 
+/-- An external call's result (`ExtRetVal`) is never `unread`. -/
+theorem ExtRetVal.not_unread {L : Linked} {m a rt r m' v} (h : ExtRetVal L m a rt r m' v) :
+    ∀ x ∈ r.toList, x.isUnread = false := by
+  unfold ExtRetVal at h
+  split at h
+  · obtain ⟨⟨w, rfl⟩, -⟩ := h
+    simp [AbiVal.isUnread]
+  · exact OfAbiRet.not_unread h
+
 /-- The shape rule refuses an `unread` result. -/
 theorem RetShape.not_unread {L : Linked} {stk r} (h : RetShape L stk r) : ∀ a ∈ r.toList, a.isUnread = false := by
   cases r with
@@ -231,9 +240,12 @@ theorem List.take_unitOK {evs : List Event} (h : ∀ ev ∈ evs, ev.UnitOK) (n :
 theorem CallStep.abiEvents {L E log e c k a stk m l s} (h : CallStep L E log e c k a stk m l s) :
     s.EmitsOK ∧ ∀ ev, l = some ev → ev.UnitOK := by
   cases h <;> simp_all [State.EmitsOK]
-  case external hta _ _ =>
+  case external hta _ _ _ =>
     refine ⟨by simp, by simp, ?_⟩
     simpa [Event.abiVals] using hta.not_unread
+  case externalMem hta _ _ _ _ _ _ hr _ =>
+    refine ⟨by simp, by simp, ?_⟩
+    simpa [Event.abiVals, hr.not_unread] using hta.not_unread
 
 /-- **One step of the C semantics.** From a state whose pending events are
 the units', a step reaches another; its event is never `forbidden`, no
@@ -251,7 +263,7 @@ theorem Step.abiEvents {L E log s l s'} (h : Step L E log s l s') (hs : s.EmitsO
     | (refine ⟨trivial, ?_⟩; rintro _ ⟨⟩; refine ⟨?_, ?_, ?_⟩ <;> simp [Event.abiVals, AbiVal.isUnread]; done)
     | (refine ⟨trivial, ?_⟩; rintro _ ⟨⟩; exact unit (VolStep.unitOK ‹_›))
     | (refine ⟨trivial, ?_⟩; rintro _ ⟨⟩; refine ⟨by simp, ?_, by simp⟩; simp only [Event.abiVals]
-       first | exact OfAbiRet.not_unread ‹_› | exact OfAbiList.not_unread ‹_›)
+       first | exact OfAbiRet.not_unread ‹_› | exact ExtRetVal.not_unread ‹_› | exact OfAbiList.not_unread ‹_›)
     | (refine ⟨trivial, ?_⟩; rintro _ ⟨⟩; exact unit (AtomicVolStep.unitOK ‹_›))
   case call =>
     obtain ⟨h₁, h₂⟩ := CallStep.abiEvents ‹_›

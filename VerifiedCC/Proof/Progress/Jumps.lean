@@ -383,7 +383,7 @@ theorem JInv.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Opt
         rcases List.mem_cons.1 hf with rfl | hf
         · exact ⟨hj.1, hj.2.1⟩
         · exact hj.2.2 f hf⟩
-    | external =>
+    | external | externalMem =>
       intro f hf
       rcases List.mem_cons.1 hf with rfl | hf
       · exact ⟨hj.1, hj.2.1⟩

@@ -42,6 +42,7 @@ structure AllocFacts (L : Linked) (a : Act) (m : Mem) (names : List String) (a' 
   fn : a'.fn = a.fn
   body : a'.body = a.body
   resDest : a'.resDest = a.resDest
+  outDest : a'.outDest = a.outDest
   other : ∀ x, x ∉ names → a'.locals x = a.locals x
   bound : ∀ x ∈ names, ∃ b ∈ bs, a'.locals x = some b
   nodup : bs.Nodup
@@ -69,6 +70,7 @@ theorem AllocFacts.nil {L : Linked} {a : Act} {m : Mem} (hw : MInv m) : AllocFac
   fn := rfl
   body := rfl
   resDest := rfl
+  outDest := rfl
   other _ _ := rfl
   bound _ h := by cases h
   nodup := List.nodup_nil
@@ -99,7 +101,7 @@ theorem AllocFacts.cons {L : Linked} {a : Act} {m : Mem} {x : String} {xs : List
   have hnew : ∃ blk, m₁.blocks m.next = some blk ∧ blk.alive = true ∧ blk.owner = .unit ∧ blk.size = n := by
     obtain ⟨blk', hb', hs, ho, ha⟩ := hk₁ m.next _ (alloc_new m n al _ _)
     exact ⟨blk', hb', ha rfl (by simp [newBlock]), by simpa [newBlock] using ho, by simpa [newBlock] using hs⟩
-  refine ⟨ih.minv, hk, ih.unit, ih.fn, ih.body, ih.resDest, fun y hy => ?_, fun y hy => ?_, ?_, fun b hb => ?_, ?_,
+  refine ⟨ih.minv, hk, ih.unit, ih.fn, ih.body, ih.resDest, ih.outDest, fun y hy => ?_, fun y hy => ?_, ?_, fun b hb => ?_, ?_,
     fun b hb => ?_, fun hbo => ih.boundOK fun y b hy => ?_, fun hi hlt => ih.inj ?_ ?_, fun hnd b hb => ?_⟩
   · have hne : y ≠ x := fun h => hy (by rw [h]; exact List.mem_cons_self ..)
     rw [ih.other y (fun h => hy (List.mem_cons_of_mem _ h))]

@@ -255,13 +255,15 @@ theorem extRet_atomic_result (L : Linked) (hT : L.target = T) (E : EnvSpec) {f a
 /-- **A structure result has the shape of its size**: a return of its 4
 bytes that the contract forbids is the environment's violation. -/
 theorem extRet_agg_violation (L : Linked) (E : EnvSpec) {f args hist e c k a stk m m₁ ops} (cid : Nat)
-    (hsz : objSize L.target (L.comps a.unit) (.composite cid) = some 4) (hops : m.EnvOps (E.area log) ops m₁)
+    (hsz : objSize L.target (L.comps a.unit) (.composite cid) = some 4)
+    (hrm : retInMem L.target (L.comps a.unit) (.composite cid) = false) (hops : m.EnvOps (E.area log) ops m₁)
     (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.agg [0, 0, 0, 0])) ops)) :
     EnvViolation L E log (.pending f args hist (.mk (.composite cid) {} none) e c k a :: stk) m
       (.extRet (some (.agg [0, 0, 0, 0])) ops) := by
   refine ⟨?_, .inr ⟨m₁, hops, .inr (.inl hc)⟩⟩
-  show tyShape L.target (L.comps a.unit) (L.enums a.unit) (.composite cid) = some (.agg 4)
-  simp [tyShape, hsz]
+  show (if retInMem L.target (L.comps a.unit) (.composite cid) then some (.int 64)
+    else tyShape L.target (L.comps a.unit) (L.enums a.unit) (.composite cid)) = some (.agg 4)
+  simp [hrm, tyShape, hsz]
 
 /-- **An incomplete enumerated type has no shape**: no return from a call
 of one is possible, not even a violation. -/

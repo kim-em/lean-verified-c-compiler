@@ -147,7 +147,7 @@ theorem ext_call_binds (L : Linked) (E : EnvSpec) (e : RExpr) (c : ExprCont) (k 
     (sp : Nat) (h : CallStep L E log e c k a stk m (some (.extCall sym abis sp)) (.wait stk' m')) :
     ∃ d, m'.extDefs sym = some d := by
   cases h with
-  | external => exact ⟨_, show (if sym = sym then _ else _) = _ from ite_eq_left rfl⟩
+  | external | externalMem => exact ⟨_, show (if sym = sym then _ else _) = _ from ite_eq_left rfl⟩
 
 /-! ### Preconditions with the trace: a second call -/
 
@@ -184,7 +184,7 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
       rename_i i _ _
       match i, hi with
       | 0, hi => cases hi; cases hp'
-  | external hp hv _ hn hb _ hk _ _ _ hpre =>
+  | external hp hv _ hn hb _ hk _ _ _ hpre | externalMem hp hv _ hn hb _ hk _ _ _ hpre =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv

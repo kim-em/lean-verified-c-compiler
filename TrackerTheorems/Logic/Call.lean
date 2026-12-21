@@ -182,7 +182,7 @@ theorem callStep_internal {L : Linked} {E : EnvSpec} {log : List Event} {r : REx
   | internalVa hp hv _ hn hb _ hk hf hva =>
     obtain ⟨u, sym, d, body, hk', hf', hva', -⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
     rw [hk] at hk'; cases hk'; rw [hf] at hf'; cases hf'; simp [hva'] at hva
-  | external hp hv _ hn hb _ hk =>
+  | external hp hv _ hn hb _ hk | externalMem hp hv _ hn hb _ hk =>
     obtain ⟨u, sym, d, body, hk', -⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
     rw [hk] at hk'; cases hk'
 /-- The block a parameter `p` gets, allocated in `m`. -/

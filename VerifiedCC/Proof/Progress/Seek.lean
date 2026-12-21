@@ -166,7 +166,7 @@ theorem enter_good {a : Act} {m : Mem} {fs : List PathFrame} {k : Cont} {a' : Ac
     have hm₁ : MemOKAt fl L m₁ (Cont.endBlock bs k).scopes stk := hm.enter af.minv af.keep af.nodup af.fresh af.live
     have hact₁ : ActOK L a₁ m₁ := ⟨by rw [af.body, af.unit]; exact hact.sizes, af.boundOK hact.bound,
       by rw [af.unit, af.fn, af.body]; exact hact.defn, af.inj hact.inj (hact.lt_next hm.1),
-      af.resDest.trans hact.resDest⟩
+      af.resDest.trans hact.resDest, af.outDest.trans hact.outDest⟩
     have hk₁ : GoodKAt fl P a₁ (xs ++ B) (.endBlock bs k) :=
       ⟨xs, B, rfl, af.bound, .inr (hk.congr af.body af.fn fun x hx => af.other x fun h => hp.1.2 x h hx)⟩
     obtain ⟨hm', hact', hu, hb, hf, rest⟩ := ih (hp.2.2.congr af.body af.fn) hk₁ hm₁ hact₁

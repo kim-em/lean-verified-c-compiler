@@ -177,7 +177,7 @@ theorem main_spec (hL : CkLink L u bb) (hH : HexLink L E u bc bh) (hrk : L.resol
     · rw [cellVal_storeMem_ne (by bomega)]; exact hs₇
     · rw [cellVal_storeMem' hW₇.ci, (mLV_i_int hT).wrap (by simp [Fits])]; rfl
   rw [show log₀ = log₀ ++ ([] : List Event) from (List.append_nil _).symm]
-  refine hexLoop_spec hH hW (mA_unit u b) hexVars_mA (n := 8) (v := sumTo 6) (by decide) Inv
+  refine hexLoop_spec hH hW (mA_unit u b) rfl hexVars_mA (n := 8) (v := sumTo 6) (by decide) Inv
     (fun j M hi => ⟨hi.1.ok, hi.1.ext, hi.2.2, hi.2.1, hi.1.pc, hi.1.table⟩)
     (fun j M hh t knr y hj hi hx => ⟨(hi.1.bindExt hx).storeMem hlt (by bomega) (by bomega) 4 _,
       by rw [cellVal_storeMem_ne (by bomega)]; exact hi.2.1,

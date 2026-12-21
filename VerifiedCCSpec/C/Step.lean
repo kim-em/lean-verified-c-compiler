@@ -805,6 +805,20 @@ inductive OfAbiRet (cs : Array Composite) (es : Array EnumInfo) : Mem → CType 
   | void {m} : OfAbiRet cs es m .void none m .void
   | val {m t a m' v} : OfAbi L.target cs es m t a m' v → OfAbiRet cs es m t (some a) m' v
 
+/-- **The value an external call returns** to the activation `a` that
+made it, with result type `rt`, read in `m` (giving `m₂`). A structure
+result returned in memory (`retInMem`) is read from the temporary the
+call passed (`a.outDest`, `CallStep.externalMem`), which is then freed;
+the result `r` must be INTEGER bits of 64, whose value is not read. Any
+other is `OfAbiRet`'s. -/
+def ExtRetVal (m : Mem) (a : Act) (rt : QualType) (r : Option AbiVal) (m₂ : Mem) (v : Val) : Prop :=
+  if retInMem L.target (L.comps a.unit) rt.ty then
+    (∃ w, r = some (.mk 64 w)) ∧
+    ∃ p n al b off m' bs blk, a.outDest = some p ∧ objSize L.target (L.comps a.unit) rt.ty = some n ∧
+      objAlign L.target (L.comps a.unit) rt.ty = some al ∧ Mem.LoadAgg m n al p b off m' bs ∧
+      m'.blocks b = some blk ∧ m₂ = m'.free b blk ∧ v = .agg bs
+  else OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v
+
 /-- A call from unit `u` through the function type `fty`, with arguments
 of types `argTys` and values `vs`, to a function the environment defines,
 of type `t` read in the table of unit `u'` (the definition's home unit,
@@ -1206,9 +1220,31 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
-      m₁.ExposeClosure vs m₂ →
+      m₁.ExposeClosure vs m₂ → retInMem L.target (L.comps a.unit) fty.ret.ty = false →
       CallStep log e c k a stk m (some (.extCall sym abis sp))
         (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr))
+  /-- As `external`, for a function whose result is returned in memory
+  (`retInMem`, psABI §3.2.3): after the arguments are shared, a fresh
+  temporary of the result's size and alignment is allocated, its
+  address converted (`ToAbi`, exposing it) and passed first, and its
+  block shared; the pending call's caller keeps it (`Act.outDest`) for
+  `Step.extRet`. Sketch; the premises are normative. -/
+  | externalMem {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂ sp n al m₂' bt m₃ r₀ m₄} :
+      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
+      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
+      m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
+      ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
+      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →
+      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
+      m₁.ExposeClosure vs m₂ → retInMem L.target (L.comps a.unit) fty.ret.ty = true →
+      objSize L.target (L.comps a.unit) fty.ret.ty = some n → objAlign L.target (L.comps a.unit) fty.ret.ty = some al →
+      m₂.alloc n al [] = (m₂', bt) →
+      ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₂' (.pointer fty.ret) (.ptr (.blk bt 0)) m₃ r₀ →
+      m₃.ExposeClosure [.ptr (.blk bt 0)] m₄ →
+      CallStep log e c k a stk m (some (.extCall sym (r₀ :: abis) sp))
+        (.wait (.pending sym (r₀ :: abis) [] fty.ret e' c k { a with outDest := some (.blk bt 0) } :: stk)
+          (m₄.bindExt sym h t knr))
 
 /-- The function at address `fa` that the environment may call: a live
 function block of the units revealed at `fa`, shared with the
@@ -1260,7 +1296,9 @@ def RetShape : List Frame → Option AbiVal → Prop
   | .pending _ _ _ rt _ _ _ a :: _, r =>
     match rt.ty.nonAtomic, r with
     | .void, none => True
-    | t, some v => tyShape L.target (L.comps a.unit) (L.enums a.unit) t = some v.shape
+    | t, some v =>
+      (if retInMem L.target (L.comps a.unit) rt.ty then some (.int 64)
+        else tyShape L.target (L.comps a.unit) (L.enums a.unit) t) = some v.shape
     | _, _ => False
   | _, _ => True
 
@@ -1315,7 +1353,7 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
         ¬ ContractOK L E log m stk (.extRet r ops) ∨
         (∃ f args hist rt e c k a stk', stk = .pending f args hist rt e c k a :: stk' ∧
-          ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v) ∨
+          ¬ ∃ m₂ v, ExtRetVal L m₁ a rt r m₂ v) ∨
         RetBreach log m₁))
   | .callIn f args ops lo top => (CallInShape L m f args ∧ m.EnvBadOps (E.area log) ops) ∨
       ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ CallInShape L m₁ f args ∧
@@ -1343,7 +1381,7 @@ memory after them (issue #487). So a call in needs `InArgsDecode`, not
 def EnvRespOK (stk : List Frame) (m : Mem) : Event → Prop
   | .extRet r _ => RetShape L stk r ∧ ∃ f args hist rt e c k a stk',
       stk = .pending f args hist rt e c k a :: stk' ∧
-      ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v
+      ∃ m₂ v, ExtRetVal L m a rt r m₂ v
   | .envStep _ => ∃ f args hist rt e c k a stk', stk = .pending f args hist rt e c k a :: stk'
   | .callIn f args _ _ _ => ∃ u d body, CallInTarget L m f u d body ∧
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true ∧
@@ -2261,9 +2299,10 @@ inductive Step : State → Option Event → State → Prop
   evaluated after (`PlugRet`), as for `retInternal`. -/
   | extRet {f args hist rt e c k a stk m r ops m₁ m₂ v fp e'} :
       (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet r ops) → m.EnvOps (E.area log) ops m₁ →
-      OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
+      ExtRetVal L m₁ a rt r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
       ¬ RetBreach log m₁ →
-      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) (.expr e' c k a stk m₂)
+      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops))
+        (.expr e' c k { a with outDest := none } stk m₂)
   /-- The environment calls a function shared with it, at the top level
   or as a callback during an external call or an `asm` block (one with
   `asmMemory`, `asmRespOK`), as `ContractOK` allows. The definition is in the ABI
