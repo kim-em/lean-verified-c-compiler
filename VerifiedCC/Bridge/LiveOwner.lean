@@ -315,14 +315,14 @@ theorem vaEntry {T : LeanCFrontend.Target} {u : Nat} {va : Option (Nat × Nat ×
   cases h with
   | plain => exact ⟨OwnK.refl _, hg⟩
   | @va gp fp o tys vs m bs lay osz =>
-    have h₁ := OwnK.alloc m vaRegSaveSize 16 .untyped [] (.object true) .unit (rl := false)
-    have h₂ := OwnK.alloc (m.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1 (max osz 1) 16 .untyped []
+    have h₁ := OwnK.alloc m vaRegSaveSize 16 .untyped (.object true) .unit (rl := false)
+    have h₂ := OwnK.alloc (m.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1 (max osz 1) 16 .untyped
       (.object true) .unit (rl := false)
     have h₃ := OwnK.vaInstall (vaAlloc m osz).1 (vaAlloc m osz).2.1 (vaAlloc m osz).2.2 ‹_›
     have hk : OwnK m (vaAlloc m osz).1 := h₁.trans h₂
     refine ⟨hk.trans h₃, Good.append ((hg.mono hk).mono h₃) (Good.append (L₁ := [_]) ?_ ?_)⟩
-    · exact ((good_alloc m vaRegSaveSize 16 .untyped [] (.object true)).mono h₂).mono h₃
-    · exact (good_alloc _ (max osz 1) 16 .untyped [] (.object true)).mono h₃
+    · exact ((good_alloc m vaRegSaveSize 16 .untyped (.object true)).mono h₂).mono h₃
+    · exact (good_alloc _ (max osz 1) 16 .untyped (.object true)).mono h₃
 
 theorem stkLive_cons (fr : Cfg.Frame) (stk : List Cfg.Frame) :
     stkLive (fr :: stk) = (frameAct fr).live ++ stkLive stk := by

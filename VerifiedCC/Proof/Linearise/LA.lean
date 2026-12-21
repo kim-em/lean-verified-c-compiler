@@ -340,13 +340,13 @@ theorem vaEntry_fresh {T : LeanCFrontend.Target} {u : Nat} {va : Option (Nat × 
   cases h with
   | plain => exact ⟨KeepA.refl _, hf⟩
   | @va gp fp o tys vs m bs lay osz =>
-    have h₁ := KeepA.alloc m vaRegSaveSize 16 .untyped [] (.object true) .unit (rl := false)
-    have h₂ := KeepA.alloc (m.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1 (max osz 1) 16 .untyped []
+    have h₁ := KeepA.alloc m vaRegSaveSize 16 .untyped (.object true) .unit (rl := false)
+    have h₂ := KeepA.alloc (m.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1 (max osz 1) 16 .untyped
       (.object true) .unit (rl := false)
     have h₃ := KeepA.vaInstall (vaAlloc m osz).1 (vaAlloc m osz).2.1 (vaAlloc m osz).2.2 lay
-    have hR := fresh_alloc (rl := false) m vaRegSaveSize 16 .untyped [] true
-    have hO := fresh_alloc (rl := false) (m.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1
-      (max osz 1) 16 .untyped [] true
+    have hR := fresh_alloc (rl := false) m vaRegSaveSize 16 .untyped true
+    have hO := fresh_alloc (rl := false) (m.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1
+      (max osz 1) 16 .untyped true
     have hRO : Fresh m (vaAlloc m osz).1 [(vaAlloc m osz).2.1, (vaAlloc m osz).2.2] := hR.cons hO h₂
     exact ⟨(h₁.trans h₂).trans h₃, hf.append hn (hRO.keep h₃) ((h₁.trans h₂).trans h₃)⟩
 

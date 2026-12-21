@@ -275,8 +275,8 @@ theorem enter_funVa (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDe
     {vs : List Val} {a' : Act} {bs : List BlockId}
     (hb : BindParams L (Act.start u d body) m body.params.toList vs a' m' bs) {osz : Nat} {lay : List VaSlot}
     {gp fo o : Nat}
-    (hc : ∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16
-      .untyped [] (.object true) .unit false).1 pl) :
+    (hc : ∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16
+      .untyped (.object true) .unit false).1 pl) :
     SInvAt fl L (.stmt body.body (.endBlock (bs ++ [m'.next, m'.next + 1]) .stop)
       { a' with va := some ⟨m'.next, m'.next + 1, gp, fo, o⟩ } stk (CStep.vaEntryMem m' osz lay)) := by
   obtain ⟨hm', hact, P, B, hP, hg, hk⟩ := enter_fun hU hdef hm hb

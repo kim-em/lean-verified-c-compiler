@@ -403,7 +403,7 @@ theorem noVolMem_step (hV : ObjsNoVol ps)
     | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       cases hm'
       exact noVolMem_vaInstall (noVolMem_alloc (noVolMem_alloc (noVolMem_bindParams hb (hV.params hdef) (hp _ rfl))
-        rfl) rfl) _ _ _
+        (t := .untyped) trivial) (t := .untyped) trivial) _ _ _
     | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
       cases hm'; have h₁ := noVolMem_exposeClosure hx (noVolMem_toAbiList ht (hp _ rfl)); exact h₁
   | initV _ _ hi => cases hm'; exact noVolMem_initialise hi (hp _ rfl)

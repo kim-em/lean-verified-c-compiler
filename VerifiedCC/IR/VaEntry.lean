@@ -33,8 +33,8 @@ open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
 in `m` as `C.CallStep.internalVa` allocates them: the memory after both
 allocations, and the two blocks. -/
 def vaAlloc (m : Mem) (osz : Nat) : Mem × BlockId × BlockId :=
-  let r := m.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false
-  let o := r.1.alloc (max osz 1) 16 .untyped [] (.object true) .unit false
+  let r := m.alloc vaRegSaveSize 16 .untyped (.object true) .unit false
+  let o := r.1.alloc (max osz 1) 16 .untyped (.object true) .unit false
   (o.1, r.2, o.2)
 
 /-- **The entry of a function's variadic arguments**, after its named
