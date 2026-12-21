@@ -284,6 +284,14 @@ theorem exec_nullFor {c : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk 
     Exec L E log Q (.stmt .null (.loopFor c none body i k) a stk m) :=
   Exec.det .nullFor (by intro l s hs; cases hs <;> simp_all) h
 
+/-- **`break`** (C17 6.8.6.3): execution continues after the innermost
+enclosing loop or `switch` (`Cont.breakOut`), the blocks of the scopes it
+leaves freed. -/
+theorem exec_break {k k' : Cont} {bs : List BlockId} {a stk m} (hb : k.breakOut = some (bs, k'))
+    (h : Exec L E log Q (.stmt .null k' a stk (m.freeAll bs))) :
+    Exec L E log Q (.stmt .break k a stk m) :=
+  Exec.det (.breakS hb) (by intro l s hs; cases hs; simp_all) h
+
 /-- **A `for` loop cut at its test**, as `exec_loop` cuts a `while`. -/
 theorem exec_loopFor {c : Option Ast.Expr} {st : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk}
     (inv : Mem → Prop) (μ : Mem → Nat)

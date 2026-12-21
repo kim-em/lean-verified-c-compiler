@@ -146,7 +146,7 @@ def arrTy : QualType := .mk (.array intTy (.fixed 2)) {} none
 
 def aVar : Ast.Expr := .mk (.var (.global "a")) arrTy .lvalue default
 
-def decayA : Ast.Expr := .mk (.conv .arrayDecay aVar false false) ptrTy .rvalue default
+def decayA : Ast.Expr := .mk (.conv .arrayDecay aVar false false []) ptrTy .rvalue default
 
 def plus3 : ExprNode := .ptrAdd decayA (ex (.intConst 3)) 4 false
 
@@ -339,7 +339,7 @@ theorem typed_only_aligned_steps (st : DefStatus) (m : Mem)
 
 def derefNull : Ast.Expr := .mk (.deref (ex (.intConst 0)) false) arrTy .lvalue default
 
-def decayNode : ExprNode := .conv .arrayDecay derefNull false false
+def decayNode : ExprNode := .conv .arrayDecay derefNull false false []
 
 /-- The decay of `*p` with `p` null has no step, and is in the slice, so
 it is undefined (C11 6.5.3.2p4), although no load follows. -/
@@ -501,7 +501,7 @@ theorem callIn_knr_ok : CallInTarget LH hMem 64 0 hF hBody := ⟨0, _, "h", rfl,
 
 /-! ### Pointer-to-integer conversion of an unrevealed object -/
 
-def ptrToIntNode : ExprNode := .conv .pointerToInt (.mk (.intConst 0) ptrTy .rvalue default) false false
+def ptrToIntNode : ExprNode := .conv .pointerToInt (.mk (.intConst 0) ptrTy .rvalue default) false false []
 
 /-- `(int)&x` with `x` not yet placed: the placement at `2 ^ 32` is
 consistent, and gives an address `int` cannot represent (C11 6.3.2.3p6),

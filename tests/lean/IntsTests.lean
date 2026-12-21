@@ -59,7 +59,7 @@ def ctx : Typed.Ctx :=
                            { name := "p", type := ptrQ .short, align := 8, loc := pos0 }] }
 
 def rd (x : String) (q : QualType) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) q .lvalue pos0) false false) q .rvalue pos0
+  .mk (.conv .lvalue (.mk (.var (.local x)) q .lvalue pos0) false false []) q .rvalue pos0
 def cst (v : Int) (k : IntKind) : Expr := .mk (.intConst v) (qt k) .rvalue pos0
 def typed1 (e : Expr) : Bool := Typed.expr ctx e
 

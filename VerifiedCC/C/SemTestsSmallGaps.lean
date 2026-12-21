@@ -216,7 +216,7 @@ def deadObj : Mem := mem1 { blk0 (fixTy npTy) 8 8 (.object true) .unit none fals
 
 def npVar : Ast.Expr := .mk (.var (.local "n")) npTy .lvalue default
 
-def npLoad : RExpr := .op (.conv .lvalue npVar false false) npTy [.loc (.blk 0 0) []]
+def npLoad : RExpr := .op (.conv .lvalue npVar false false []) npTy [.loc (.blk 0 0) []]
 
 def npE : Ast.Expr := .mk (.intConst 0) npTy .rvalue default
 
@@ -355,7 +355,7 @@ theorem pmem_bytes (a : Nat) (m' : Mem)
         | fresh hb₁ _ ha => simp [pmemAt, Mem.update] at hb₁; subst hb₁; cases ha
         | known hb₁ _ _ =>
           simp [pmemAt, Mem.update] at hb₁ hb'; subst hb₁; subst hb'
-          simp [Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.norm, Mem.update, SemTestsVolatile.bBlk1]
+          simp [Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.update, SemTestsVolatile.bBlk1]
 
 /-- With block 1 at `0x1001`, the object's low byte is 1: no null
 pointer's representation, so the read has no step. -/
@@ -884,7 +884,7 @@ def rLv : Ast.Expr := .mk (.var (.local "__range.0")) intTy .lvalue default
 def rSet : Ast.Expr := .mk (.assign rLv (ex (.intConst 5))) intTy .rvalue default
 
 /-- `__range.0`, read. -/
-def rGet : Ast.Expr := .mk (.conv .lvalue rLv false false) intTy .rvalue default
+def rGet : Ast.Expr := .mk (.conv .lvalue rLv false false []) intTy .rvalue default
 
 /-- `int a[4] = { [0 ... 1] = f() }`, as the frontend gives it: `a[0]`
 from the temporary's assignment, `a[1]` from the temporary. -/
@@ -937,7 +937,7 @@ def rLv1 : Ast.Expr := .mk (.var (.local "__range.1")) intTy .lvalue default
 
 def rSet1 : Ast.Expr := .mk (.assign rLv1 (ex (.intConst 6))) intTy .rvalue default
 
-def rGet1 : Ast.Expr := .mk (.conv .lvalue rLv1 false false) intTy .rvalue default
+def rGet1 : Ast.Expr := .mk (.conv .lvalue rLv1 false false []) intTy .rvalue default
 
 /-- `int a[4] = { [0 ... 1] = f(), [2 ... 3] = g() }`: two ranges, each
 with its own temporary. -/
