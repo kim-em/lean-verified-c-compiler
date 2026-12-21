@@ -2077,6 +2077,37 @@ theorem slice_sliceV_fnptr :
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*volatile p)(int) = g; return p(1); }" = some [false, true, false, false, false, true, false, false]
 #guard typedFlags "int g(volatile int *x) { return *x; } int f(volatile int *q) { int (*p)(volatile int *) = g; return p(q); }" = some [false, false, false, false, false, false, false, false]
 
+/-- `void (*volatile)(void)`: a volatile object holding a pointer to a
+function. -/
+def volFnPtrTy : Ast.QualType :=
+  .mk (.pointer (.mk (.function (.mk (.mk .void {} none) [] false true)) {} none)) { volatile := true } none
+
+/-- The source of `vol_fnptr_accesses`: a call through a volatile
+function pointer object `fp` (a read of it) and a store to it. -/
+def volFnPtrSrc : String :=
+  "void g(void){} void (* volatile fp)(void) = g; int main(void){ fp(); fp = g; return 0; }"
+
+-- At `vol := true` (and not `vla`) the program is typed; the frontend
+-- gives `fp` the volatile type `volFnPtrTy`.
+#guard typedFlags volFnPtrSrc = some [false, true, false, false, false, true, false, false]
+#guard (match parse volFnPtrSrc with
+  | .ok p => (p.globals.toList.find? (fun (g : Ast.GlobalVar) => g.symbol == "fp")).map (·.type)
+  | .error _ => none) = some volFnPtrTy
+
+/-- **Each access to a volatile function pointer object is a volatile
+access** (c-2a-iii-0, with fn-ptr F3a): the C semantics judges the read
+of `fp` (its lvalue conversion, the callee of `fp()`) and the store
+`fp = g` as `C.VolRedex`es, so they step only by `C.VolStep` (an event)
+or are undefined (`Step.volUB`), never a plain `Red.load`/`Red.assign`
+(which ask a non-volatile lvalue). -/
+theorem vol_fnptr_accesses (e l : Ast.Expr) (he : e.ty = volFnPtrTy) (hl : l.ty = volFnPtrTy) :
+    (∀ (a b c) (ty : Ast.QualType) p fp,
+      C.VolRedex Target.x86_64_linux (.op (.conv .lvalue e a b c) ty [.loc p fp])) ∧
+    (∀ (r : Ast.Expr) (ty : Ast.QualType) p fp v fv,
+      C.VolRedex Target.x86_64_linux (.op (.assign l r) ty [.loc p fp, .val v fv])) := by
+  refine ⟨fun a b c ty p fp => ?_, fun r ty p fp v fv => ?_⟩ <;>
+    simp only [C.VolRedex, he, hl] <;> exact ⟨rfl, by decide, by simp [volFnPtrTy, C.IsCplx, Ast.QualType.ty]⟩
+
 /-- **`Progress.convOk`'s body is the one it had before the flag `vol`**
 (c-2a-iii-0): its `Typed.isPtr e` now takes `vol := false` by default,
 which moves its statement-deps fingerprint; written out, at the strict
