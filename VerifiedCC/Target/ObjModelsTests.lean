@@ -393,6 +393,25 @@ def symX : Symbol := symF "x" .global .object (some (.common 8 16))
 /-- Its model definition: a common request of alignment 16 and size 8. -/
 def defX : Link.SymDef := { name := "x", func := false, size := 8, form := .common 16 }
 
+/-- `.weak x` with `.comm x,8,16`: a weak common symbol. -/
+def symWX : Symbol := symF "x" .weak .object (some (.common 8 16))
+
+/-- **A weak common is refused**, whatever the definitions: its model
+definition would be weak (`SymDef.Models.binding`), but a common request
+is not (`SymDef.FormModels`), and a regular definition does not model a
+common symbol. So a common symbol of a modelled object is global. -/
+theorem weakCommon_rejected (defs : List Link.SymDef) :
+    ¬ Object.Models { asmV with symbols := [symS, symWX] } [objA] defs :=
+  fun h => by
+    obtain ⟨d, hd, hn⟩ := h.globals symWX (by simp) (by simp [symWX, symF]) (by simp [symWX, symF])
+    obtain ⟨sym, hs, hm⟩ := h.syms d hd
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
+    rcases hs with rfl | rfl
+    · have := hm.name; simp [symS, symF] at this; rw [hn] at this; exact absurd this (by decide)
+    · have hb := hm.binding; have hf := hm.form
+      revert hb hf; unfold SymDef.FormModels
+      cases d.form <;> cases d.weak <;> simp [symWX, symF]
+
 /-- **A global common models**: `.comm x,8,16` beside the anchored
 section. -/
 theorem common_models : Object.Models { asmV with symbols := [symS, symX] } [objA] [defX] where

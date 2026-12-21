@@ -1463,6 +1463,66 @@ theorem relro_with_other_foreign_kept :
     relroOf (linkWith [] [unitA, { libc with relro := [(0x403000, 0x404000)] }] envRetL) = [] := by
   refine ⟨?_, ?_⟩ <;> decide +kernel
 
+/-! #### `Link.link` is its definition before this PR -/
+
+/-- `Linked.relroKept` as it was before this PR, when it computed its
+candidates (`relroCandidates`) itself. -/
+def relroKeptOld (cs : List Component) (L : Linked) : List (Nat × Nat) :=
+  match Linked.relroCandidates cs with
+  | [] => []
+  | rs =>
+    let ws := L.writableExtents cs
+    rs.filter fun (lo, hi) => ws.all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a
+
+/-- `Link.link` as it was before this PR, verbatim but for the name and
+`relroKeptOld` (origin/main at 29b9253fb). The `Linked` it builds takes
+the new fields' defaults (`inputs`, `owners`, `commonPieces`,
+`commonTails`, all empty), as before this PR's fields existed. -/
+def linkOld (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Except (List LinkError) Linked :=
+  let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups
+  let multi := names.filterMap fun l =>
+    if ((defsOf cs l).filter (!·.2.weak)).length ≤ 1 then none else some (LinkError.multiplyDefined l)
+  let undef := cs.zipIdx.flatMap fun (c, i) =>
+    if c.foreign then [] else (c.refs.eraseDups.filter fun l => (winner cs l).isNone).map (LinkError.undefinedRef i)
+  let notLabel := cs.zipIdx.flatMap fun (c, i) =>
+    (c.defs.filter fun d => d.name ∉ c.labels).map fun d => LinkError.defNotLabel i d.name
+  let pieces := sortBy (·.base) (cs.zipIdx.flatMap fun (c, i) => c.pieces.map fun p => erase cs i p c)
+  let wins := names.filterMap fun l => (winner cs l).map fun (i, d) => ((cs[i]?.map Component.foreign).getD true, d)
+  let L : Linked :=
+    { pieces
+      externs := wins.filterMap fun (f, d) => if f && d.func then d.arity.map (d.name, ·) else none
+      exported := wins.filterMap fun (f, d) => if !f && d.func then some d.name else none
+      envRet
+      symbols := wins.map (·.2)
+      vols := (cs.filter (!·.foreign)).flatMap Component.ownVols
+      relro := []
+      profile := prof }
+  let env := if prof == .lib || pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
+    else [LinkError.envRet envRet]
+  let noArity := ((cs.filter (!·.foreign)).flatMap Component.mentions).eraseDups.filterMap fun l =>
+    match winner cs l with
+    | some (i, d) =>
+      if (cs[i]?.map Component.foreign).getD true && d.func && d.arity.isNone then some (LinkError.noArity l) else none
+    | none => none
+  let roObj := if L.ofKind .rodata = [] then [] else
+    ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
+      match L.addr l with
+      | some a =>
+        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
+        else some (LinkError.readOnlyObject l)
+      | none => none
+  let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env ++ roObj
+  -- No check above reads `relro`.
+  if errs.isEmpty then
+    .ok { L with relro := relroKeptOld cs L, envRet := if prof == .lib then freshLabel L.exe.program else envRet }
+  else .error errs
+
+
+/-- **`Link.link` is unchanged**: it is its definition before this PR, on
+every input. -/
+theorem link_eq_old (cs : List Component) (envRet : Label) (prof : Profile) :
+    link cs envRet prof = linkOld cs envRet prof := rfl
+
 end Commons
 
 end VerifiedCC.Target.LinkTests

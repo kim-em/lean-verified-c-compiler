@@ -562,14 +562,15 @@ is gone: *Totality's link conjunct*, below):
   - the program names each section once (the assembler would
     concatenate two of one name), and each of its common symbols
     (`.comm`, which the model's sections do not hold: the linker
-    allocates their storage) is global or weak (`noLocalCommon`; a local
-    `.lcomm`-style common is refused) and names no label in a section
+    allocates their storage) is global and names no label in a section
     (`noCommonLabel`); a common symbol's model definition is a common
     request of its size and alignment (`SymDef.form = .common`, an
-    object of global binding; `SymDef.FormModels`), and a defined
-    symbol's is a regular one (docs/design/COMMONS.md, section 4). Our
-    compiler emits no common symbol, so its objects meet these
-    vacuously;
+    object, not weak; `SymDef.FormModels`), and a defined symbol's is a
+    regular one (docs/design/COMMONS.md, section 4). A local common is
+    refused by `noLocalCommon`, and a weak one because its definition
+    would have to be both weak (`SymDef.Models.binding`) and not
+    (`ObjModelsTests.weakCommon_rejected`). Our compiler emits no common
+    symbol, so its objects meet these vacuously;
   - each model section is the program section of the same index and
     kind, opened by its start label, which is a defined local symbol
     (so the assembler keeps it), and its alignment is the largest of its
