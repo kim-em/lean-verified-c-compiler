@@ -2729,6 +2729,14 @@ theorem range_float_op_rejected : True := by
 #guard (idsAt? true "int f(volatile double *p) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "double f(void) { volatile double x = 1.0; return x; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "volatile float a[2]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+-- The scalar `float` arm on its own (Codex #1016 round 6).
+#guard (idsAt? true "float f(void) { volatile float x = 1.0f; return x; }").map (·.contains "slice.type") == some true
+-- A store through a `const` floating lvalue is a constraint violation the
+-- frontend reports (C17 6.3.2.1p1, 6.5.16p2), whatever the pointee's
+-- object; through a plain one it elaborates (Codex #1016 round 6).
+#guard (elab? "void f(const double *p) { *p = 1.0; }").isNone
+#guard (elab? "void f(const float *p) { p[0] = 1.0f; }").isNone
+#guard (elab? "void f(double *p) { *p = 1.0; }").isSome
 #guard (idsAt? true "int f(const volatile double *p) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "typedef double ad __attribute__((aligned(16))); ad x; int f(void) { return 0; }").map (·.contains "slice.type") == some true
 -- Each of the four type messages names the GNU type-alignment
