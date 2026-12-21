@@ -47,6 +47,11 @@ structure Obj extends Object where
   the order they ran (`Opt.run`); `--time-report` prints them. Emission
   leaves it empty and the pipeline fills it (`Backend.report`). -/
   passes : List PassCount := []
+  /-- The labels of the sections are distinct (`emit` checks it), so
+  a definition's label is in one section only. -/
+  labelsNodup : (toObject.sections.flatMap fun s => s.dirs.filterMap fun d => match d.directive with
+    | .label l => some l
+    | _ => none).Nodup
 
 /-- `obj` with the middle end's outcome counts `cs`, one
 `(pass, changed, noChange, fallback)` per pass run (`Backend.report`). -/

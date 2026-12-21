@@ -39,7 +39,7 @@ theorem link_lib_of_ok {cs : List Component} {e e' : Label} {prof : Profile} {L 
   unfold link
   refine key _ _ _ ?_
   simp only [List.isEmpty_iff, List.append_eq_nil_iff] at he ⊢
-  exact ⟨⟨⟨⟨⟨he.1.1.1.1.1, he.1.1.1.1.2⟩, he.1.1.1.2⟩, he.1.1.2⟩, by simp⟩, he.2⟩
+  exact ⟨⟨⟨⟨⟨⟨he.1.1.1.1.1.1, he.1.1.1.1.1.2⟩, he.1.1.1.1.2⟩, he.1.1.1.2⟩, by simp⟩, he.1.2⟩, he.2⟩
 
 /-- **A link's profile is the one it was asked for.** -/
 theorem link_profile {cs : List Component} {envRet : Label} {prof : Profile} {L : Linked}

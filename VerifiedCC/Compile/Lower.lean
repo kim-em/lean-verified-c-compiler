@@ -1324,7 +1324,7 @@ def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileE
   let init := if g.status == .declaration then none else
     some ((g.init.map (·.flat)).getD #[.zeros size])
   let readOnly := C.constObj g.type && (g.readOnly || g.status == .declaration)
-  pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly, init }
+  pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly, init, common := g.common && g.status != .declaration }
 
 /-- The read-only global of a string literal (C11 6.4.5p6: an array of
 static storage duration; p7: modifying it is undefined): of the literal's

@@ -319,6 +319,10 @@ structure Global where
   readOnly : Bool
   /-- `none` for a declaration (defined elsewhere). -/
   init : Option (Array LeanCFrontend.Ast.DataItem)
+  /-- A common definition (`GlobalVar.common`): emitted as a weak
+  definition, which the first unit's in link order preempts
+  (`Link.winner`), as `C.Linked.objDefs` keeps the first. -/
+  common : Bool := false
   deriving Repr
 
 /-- A function the unit declares but does not define, with its

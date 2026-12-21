@@ -421,6 +421,11 @@ def startLabel (o : Opts) (k : Link.SecKind) : String := s!"__vcc_{secTag k}.Lv{
 
 def binding (g : SymRef) : VerifiedAsm.Binding := if g.internal then .local else .global
 
+/-- The binding of a defined object's symbol: weak for a common
+definition of external linkage (`Lc.Global.common`; the first in link
+order wins, `Link.winner`), else `binding`. -/
+def objBinding (g : Lc.Global) : VerifiedAsm.Binding := if g.common && !g.name.internal then .weak else binding g.name
+
 /-- The alignment of the unit's section of kind `k`: the largest
 `2 ^ Nat.log2 g.align` (the padding `emitGlobal` emits) of the objects
 the unit defines there, `1` if none. -/
@@ -571,7 +576,7 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
     { name := symLabel o f.name, binding := binding f.name, visibility := visOf o vi f.name true, type := .function,
       definition := some (.atLabel (.untilLabel (endLabel o fi))) }
   let objSyms : List Symbol := defined.map fun (g, _, _) =>
-    { name := symLabel o g.name, binding := binding g.name, visibility := visOf o vi g.name true, type := .object,
+    { name := symLabel o g.name, binding := objBinding g, visibility := visOf o vi g.name true, type := .object,
       definition := some (.atLabel (.bytes g.size) (Nat.log2 g.align)) }
   let startSyms : List Symbol := parts.map fun (k, _) =>
     { name := startLabel o k, binding := .local, type := .notype, definition := some (.atLabel (.bytes 0)) }
@@ -588,7 +593,7 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
     (codes.filter (!·.1.name.internal)).map (fun (f, c) =>
       { name := f.name.name, func := true, size := (c.map dirSize).sum }) ++
     (defined.filter (!·.1.name.internal)).map (fun (g, _, _) =>
-      { name := g.name.name, func := false, size := g.size })
+      { name := g.name.name, weak := g.common, func := false, size := g.size, common := g.common })
   { asm := { sections, symbols := funSyms ++ objSyms ++ startSyms ++ undefSyms, files := if o.debugLines then filesOf (lineTbl o u) textItems else [] }
     sections := model, defs
     frames := u.funcs.map fun f => (symLabel o f.name, frameOf f (alloc f))
@@ -1152,9 +1157,9 @@ theorem emitUnit_syms (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) 
       simp only [hi, Option.map_some, Option.some.injEq, Prod.mk.injEq] at he
       obtain ⟨rfl, rfl, rfl⟩ := he
       simp only [Bool.not_eq_true'] at hint
-      refine ⟨(⟨symLabel o g'.name, X64.binding g'.name, visOf o (visIndex u) g'.name true, .object,
+      refine ⟨(⟨symLabel o g'.name, objBinding g', visOf o (visIndex u) g'.name true, .object,
         some (.atLabel (.bytes g'.size) (Nat.log2 g'.align))⟩ : VerifiedAsm.Symbol), ?_,
-        by simp [symLabel, hint], by simp [binding, hint], rfl, rfl⟩
+        by simp [symLabel, hint], by cases hc : g'.common <;> simp [objBinding, binding, hint, hc], rfl, rfl⟩
       simp only [emitUnit, List.mem_append, List.mem_map]
       exact Or.inl (Or.inl (Or.inr ⟨(g', its, globalKind g' its), hg, rfl⟩))
 
@@ -1170,7 +1175,7 @@ theorem emitUnit_globals (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignmen
       ⟨List.mem_map.mpr ⟨(f, fi), hfi, rfl⟩, by simp [hint]⟩, rfl⟩, ?_⟩
     simp [symLabel, hint]
   · have hint : g.name.internal = false := by
-      cases h : g.name.internal <;> simp_all [binding]
+      cases h : g.name.internal <;> simp_all [objBinding, binding]
     refine ⟨_, Or.inr ⟨(g, items, k), List.mem_filter.mpr ⟨hg, by simp [hint]⟩, rfl⟩, ?_⟩
     simp [symLabel, hint]
   · exact absurd rfl hb
@@ -1279,6 +1284,12 @@ theorem emitUnit_models (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment
 
 end Models
 
+/-- The labels of the model's sections, in order. -/
+def secLabels (ss : List ObjSection) : List String :=
+  ss.flatMap fun s => s.dirs.filterMap fun d => match d.directive with
+    | .label l => some l
+    | _ => none
+
 /-- Emit one unit. The error branches: the asm library's checker
 rejects the program, the unit fails `unitChecks`, or a symbol
 definition is named twice (see `emitUnit_defNames`; `Object.Models`
@@ -1289,9 +1300,12 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
   if h : e.asm.check.isEmpty = true then
     if hu : unitChecks u e.sections = true then
       if hd : nodupB (e.defs.map (·.name)) ∅ = true then
-        .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs,
-              models := emitUnit_models o u alloc hu (nodupB_nodup hd), frames := e.frames,
-              tag := o.unitTag, writable := e.writable, vols := e.vols }
+        if hl : nodupB (secLabels e.sections) ∅ = true then
+          .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs,
+                models := emitUnit_models o u alloc hu (nodupB_nodup hd), frames := e.frames,
+                tag := o.unitTag, writable := e.writable, vols := e.vols, labelsNodup := nodupB_nodup hl }
+        else
+          .error (.internal "emit" "a label is defined twice in the model's sections (the asm library's checker rejects that)")
       else
         .error (.internal "emit" "a symbol is defined twice (the asm library's checker rejects that, emitUnit_defNames)")
     else
@@ -1308,7 +1322,9 @@ theorem emit_passes {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {o
   split at h
   · split at h
     · split at h
-      · cases h; rfl
+      · split at h
+        · cases h; rfl
+        · cases h
       · cases h
     · cases h
   · cases h

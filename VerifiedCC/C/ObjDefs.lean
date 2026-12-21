@@ -44,6 +44,20 @@ theorem mem_keepFirstCommon_of {x : Nat × GlobalVar} (hc : x.2.common = false) 
       · exact List.mem_filter.2 ⟨h, by simp [hc]⟩
       · exact mem_keepFirstCommon_of hc h
 
+/-- A list with a common entry keeps one. -/
+theorem exists_common_keepFirstCommon {x : Nat × GlobalVar} (hc : x.2.common = true) :
+    ∀ {l : List (Nat × GlobalVar)}, x ∈ l → ∃ y ∈ keepFirstCommon l, y.2.common = true
+  | [], h => nomatch h
+  | d :: ds, h => by
+    unfold keepFirstCommon
+    by_cases hd : d.2.common = true
+    · exact ⟨d, List.mem_cons_self, hd⟩
+    · rcases List.mem_cons.1 h with h | h
+      · subst h; exact absurd hc hd
+      · obtain ⟨y, hy, hyc⟩ := exists_common_keepFirstCommon hc h
+        refine ⟨y, List.mem_cons_of_mem _ ?_, hyc⟩
+        simp only [hd, Bool.false_eq_true, ite_false]; exact hy
+
 /-- A definition `objDefs` keeps is a declaration of the symbol that is
 not `.declaration`. -/
 theorem Linked.mem_objDefs {L : Linked} {s : Sym} {x : Nat × GlobalVar} (h : x ∈ L.objDefs s) :
@@ -59,6 +73,15 @@ theorem Linked.mem_objDefs {L : Linked} {s : Sym} {x : Nat × GlobalVar} (h : x 
 theorem Linked.mem_objDefs_of {L : Linked} {s : Sym} {x : Nat × GlobalVar} (hd : x ∈ L.objDecls s)
     (hs : x.2.status ≠ .declaration) (hc : x.2.common = false) : x ∈ L.objDefs s :=
   mem_keepFirstCommon_of hc (List.mem_filter.2 ⟨hd, by
+    obtain ⟨u, g⟩ := x
+    dsimp only at hs ⊢
+    revert hs; cases g.status <;> decide⟩)
+
+/-- A symbol with a common definition has a common definition that
+`objDefs` keeps (the first in link order). -/
+theorem Linked.objDefs_common {L : Linked} {s : Sym} {x : Nat × GlobalVar} (hd : x ∈ L.objDecls s)
+    (hs : x.2.status ≠ .declaration) (hc : x.2.common = true) : ∃ y ∈ L.objDefs s, y.2.common = true :=
+  exists_common_keepFirstCommon hc (List.mem_filter.2 ⟨hd, by
     obtain ⟨u, g⟩ := x
     dsimp only at hs ⊢
     revert hs; cases g.status <;> decide⟩)
@@ -116,5 +139,19 @@ theorem Linked.commonDefs_agree {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ 
   have he : n = n' := hwf.sameSize s hs d hd d' hd' n n' hn hn'
   subst he
   exact ⟨hst, hst', ha.symm, n, hn, hn', by simp [initBytes, hi], by simp [initBytes, hi'], hv.symm⟩
+
+/-- **`alignDef` of any definition**, common or not, that `objDefs` may
+drop: a later common definition has the alignment of the kept one
+(`Linked.WF.commons`). -/
+theorem Linked.alignDef_of_def {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms)
+    {x : Nat × GlobalVar} (hx : x ∈ L.objDecls s) (hst : x.2.status ≠ .declaration)
+    {d' : Nat × GlobalVar} (hd' : d' ∈ L.objDecls s) : d'.2.align ∣ x.2.align := by
+  cases hc : x.2.common
+  · exact hwf.alignDef s hs x (Linked.mem_objDefs_of hx hst hc) d' hd'
+  · obtain ⟨y, hy, hyc⟩ := Linked.objDefs_common hx hst hc
+    have h1 := hwf.alignDef s hs y hy d' hd'
+    obtain ⟨-, -, -, -, n, -, hal⟩ := hwf.commons s hs y (Linked.mem_objDefs hy).1 hyc
+    rw [(hal x hx hc).1]
+    exact h1
 
 end VerifiedCC.C

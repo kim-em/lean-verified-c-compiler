@@ -181,7 +181,7 @@ def sectionNames (p : Program x86_64) : List String :=
 def SymbolOk (p : Program x86_64) (s : Symbol) : Prop :=
   VerifiedAsm.Names.validName s.name = true ∧ s.name ∉ VerifiedAsm.Check.reservedNames ∧
     VerifiedAsm.Names.isLocalLabel s.name = false ∧ s.name ∉ sectionNames p ∧
-    (s.visibility = .default ∨ (s.visibility = .hidden ∧ s.binding = .global)) ∧ s.type ≠ .tlsObject ∧
+    (s.visibility = .default ∨ (s.visibility = .hidden ∧ s.binding ≠ .local)) ∧ s.type ≠ .tlsObject ∧
     match s.definition with
     | none => s.binding ≠ .local
     | some (.common ..) => False
@@ -312,9 +312,10 @@ structure NamesOk (o : Opts) (m : Mx.Unit) : Prop where
 programs pass the checker, emission succeeds whenever its program is
 `CheckOk`. -/
 theorem Emit.total_of_spec (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment}
-    (h : CheckOk (emitUnit o m al).asm) (hc : unitChecks m (emitUnit o m al).sections = true) :
+    (h : CheckOk (emitUnit o m al).asm) (hc : unitChecks m (emitUnit o m al).sections = true)
+    (hl : (secLabels (emitUnit o m al).sections).Nodup) :
     ∃ obj, emit o m al = .ok obj := by
-  rw [emit_ok_iff, hspec _ h]; exact ⟨rfl, hc, emitUnit_defNames o m al h.symbolsNodup⟩
+  rw [emit_ok_iff, hspec _ h]; exact ⟨rfl, hc, emitUnit_defNames o m al h.symbolsNodup, hl⟩
 
 /-! ## Parts of the specification, against the checker's code -/
 
@@ -1302,6 +1303,8 @@ structure EmitResidual (o : Opts) (m : Mx.Unit) (al : Mx.Func → Assignment) : 
       ∃ s ∈ (emitUnit o m al).asm.symbols, s.name = l ∧ ∃ size k, s.definition = some (.atLabel size k))
   symbolsNodup : ((emitUnit o m al).asm.symbols.map (·.name)).Nodup
   symbols : ∀ s ∈ (emitUnit o m al).asm.symbols, SymbolOk (emitUnit o m al).asm s
+  /-- The model's labels are distinct (`emit`'s label check). -/
+  secLabelsNodup : (secLabels (emitUnit o m al).sections).Nodup
 
 theorem checkOk_emitUnit {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} (hn : NamesOk o m)
     (hr : EmitResidual o m al) :
@@ -1330,6 +1333,6 @@ encoder's success on every emitted instruction). -/
 theorem Emit.total (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} (_hok : Mx.Unit.Ok m)
     (hn : NamesOk o m) (hr : EmitResidual o m al) (hc : unitChecks m (emitUnit o m al).sections = true) :
     ∃ obj, emit o m al = .ok obj :=
-  Emit.total_of_spec hspec (checkOk_emitUnit hn hr) hc
+  Emit.total_of_spec hspec (checkOk_emitUnit hn hr) hc hr.secLabelsNodup
 
 end VerifiedCC.Proof.Emit

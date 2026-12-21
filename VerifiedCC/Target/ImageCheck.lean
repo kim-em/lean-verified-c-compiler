@@ -2896,7 +2896,7 @@ theorem link_wf {cs : List Component} {envRet : Label} {L : Linked} (h : link cs
   unfold link at h
   obtain ⟨he, rfl⟩ := ite_ok h
   simp only [List.append_eq_nil_iff] at he
-  exact he.1.1.2
+  exact he.1.1.1.2
 
 theorem link_error_ne_nil {cs : List Component} {envRet : Label} {es : List LinkError}
     (h : link cs envRet = .error es) : es ≠ [] := by

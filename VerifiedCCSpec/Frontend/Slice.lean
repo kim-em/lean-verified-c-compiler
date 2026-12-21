@@ -74,8 +74,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   `volatile` or alignment (an aligned typedef, `Quals.align`); no
   structure or union with a `const` member (`memberOk`).
 * **Globals.** Objects of slice object type with their natural alignment, any
-  linkage and definition status, without thread storage, not common
-  symbols, and without symbol attributes (`section`, `alias`, `weak`,
+  linkage and definition status, without thread storage (a common
+  symbol included: `Linked.objDefs`, emitted weak, `Lc.Global.common`),
+  and without symbol attributes (`section`, `alias`, `weak`,
   `used`) but a visibility, the default or hidden (`protected` and
   `internal` are outside). An initialiser's folding evaluated no floating
   operation whose result C does not fix (`GlobalInit.freeFloat`), and
@@ -2794,11 +2795,6 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
   checkObjTy g.loc what g.type floats ++ checkAlign g.loc what g.type g.align floats ++ checkAttrs g.loc what g.attrs ++
   (if g.threadLocal then
     reject "slice.global" g.loc s!"{what} is thread-local; thread-local storage is a later slice" else ok) ++
-  -- A common symbol (GCC's `common` attribute): the semantics merges the
-  -- common definitions of a name (`Linked.objDefs`), but the compiler
-  -- emits no common symbol (`.comm`) yet.
-  (if g.common then
-    reject "slice.global" g.loc s!"{what} is a common symbol (the common attribute), outside the slice" else ok) ++
   -- GNU labels as values (lean-c-frontend#283): an object whose
   -- initialiser takes the address of a label (`GlobalVar.labelOwner`, the
   -- function that declares it), and the label addresses of its flattened

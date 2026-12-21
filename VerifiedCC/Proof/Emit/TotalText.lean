@@ -1443,7 +1443,7 @@ def uFunSyms : List Symbol := m.funcs.zipIdx.map fun (f, fi) =>
     definition := some (.atLabel (.untilLabel (endLabel o fi))) }
 
 def uObjSyms : List Symbol := (uDefined m).map fun (g, _, _) =>
-  { name := symLabel o g.name, binding := binding g.name, visibility := visOf o (visIndex m) g.name true, type := .object,
+  { name := symLabel o g.name, binding := objBinding g, visibility := visOf o (visIndex m) g.name true, type := .object,
     definition := some (.atLabel (.bytes g.size) (Nat.log2 g.align)) }
 
 def uStartSyms : List Symbol := (uParts o m a).map fun (k, _) =>
@@ -1585,6 +1585,26 @@ theorem emitUnit_labels : (labelsOf (emitUnit o m a).asm).map (·.1) =
   rw [labelsOf_eq, emitUnit_asm, List.flatMap_map]
   refine flatMap_congr' fun x hx => ?_
   rw [← labels_eraseLocs, ← labels_eraseCfi, uSection_erase _ _ _ hx]; rfl
+
+theorem secLabels_lower : ∀ (pos : Nat) (es : List EItem),
+    ((EItem.lower pos es).2.filterMap fun d => match d.directive with
+      | .label l => some l
+      | _ => none) = elabs es
+  | _, [] => rfl
+  | pos, e :: es => by
+    cases e with
+    | dir d =>
+      cases d <;> simp [EItem.lower, elabs, EItem.toItem, itemLabel] at * <;>
+        first | exact secLabels_lower _ es | simpa [elabs] using secLabels_lower _ es
+    | zero n => exact secLabels_lower _ es
+    | align k => exact secLabels_lower _ es
+
+/-- The model's labels are the program's (`emit`'s label check). -/
+theorem secLabels_emitUnit : secLabels (emitUnit o m a).sections = (labelsOf (emitUnit o m a).asm).map (·.1) := by
+  rw [emitUnit_labels]
+  simp only [emitUnit, secLabels, List.flatMap_map, uParts]
+  refine flatMap_congr' fun x _ => ?_
+  rw [secLabels_lower]; rfl
 
 theorem mem_zipIdx_fst {α : Type} {l : List α} {p : α × Nat} (h : p ∈ l.zipIdx) : p.1 ∈ l := by
   have := List.mem_map_of_mem (f := Prod.fst) h
@@ -1921,7 +1941,7 @@ theorem mem_funSyms {p : Mx.Func × Nat} (hp : p ∈ m.funcs.zipIdx) :
   exact .inl (.inl (.inl (List.mem_map.mpr ⟨p, hp, rfl⟩)))
 
 theorem mem_objSyms {x : DTriple} (hx : x ∈ uDefined m) :
-    ({ name := symLabel o x.1.name, binding := binding x.1.name, visibility := visOf o (visIndex m) x.1.name true, type := .object,
+    ({ name := symLabel o x.1.name, binding := objBinding x.1, visibility := visOf o (visIndex m) x.1.name true, type := .object,
         definition := some (.atLabel (.bytes x.1.size) (Nat.log2 x.1.align)) } : Symbol) ∈
         (emitUnit o m a).asm.symbols := by
   rw [emitUnit_asm]
@@ -2191,15 +2211,25 @@ theorem data_section {x : DTriple} (hx : x ∈ uDefined m) :
       List.nil_append, EItem.toItem]
 
 theorem visOf_ok (o : Opts) (u : Std.HashMap String Bool) (g : IR.SymRef) (d : Bool) :
-    visOf o u g d = .default ∨ (visOf o u g d = .hidden ∧ binding g = .global) := by
+    visOf o u g d = .default ∨ (visOf o u g d = .hidden ∧ binding g ≠ .local) := by
   unfold visOf binding
   by_cases hi : g.internal = true
   · simp [hi]
   · simp only [hi, Bool.false_eq_true, if_false]
     split <;> (try split) <;> simp
 
+theorem visOf_okObj (o : Opts) (u : Std.HashMap String Bool) (g : Lc.Global) (d : Bool) :
+    visOf o u g.name d = .default ∨ (visOf o u g.name d = .hidden ∧ objBinding g ≠ .local) := by
+  rcases visOf_ok o u g.name d with h | ⟨h, hb⟩
+  · exact .inl h
+  · refine .inr ⟨h, ?_⟩
+    unfold objBinding
+    split
+    · nofun
+    · exact hb
+
 theorem undefVis_ok (u : Std.HashMap String Bool) (r : Std.HashSet String) (n : String) :
-    undefVis u r n = .default ∨ (undefVis u r n = .hidden ∧ (VerifiedAsm.Binding.global) = .global) := by
+    undefVis u r n = .default ∨ (undefVis u r n = .hidden ∧ (VerifiedAsm.Binding.global) ≠ .local) := by
   unfold undefVis; split <;> simp
 
 theorem symType_ne {t : VerifiedAsm.SymType} (h : t = .function ∨ t = .object ∨ t = .notype) : t ≠ .tlsObject := by
@@ -2223,7 +2253,7 @@ theorem emitUnit_symbols (hn : NamesOk' o m) :
     obtain ⟨hsec, pre, post, hit⟩ := data_section (o := o) (a := a) hx
     obtain ⟨⟨j, hj, hj16⟩, hsz, -⟩ := hn.align g (uDefined_mem hx).1 _ (uDefined_mem hx).2.1
     have hl : Nat.log2 g.align = j := by rw [hj, Nat.log2_two_pow]
-    refine ⟨validName_of_plain hf.plain, hf.notReserved, hf.notLocal, not_mem_sectionNames hf.not_secLike, visOf_ok o (visIndex m) g.name true,
+    refine ⟨validName_of_plain hf.plain, hf.notReserved, hf.notLocal, not_mem_sectionNames hf.not_secLike, visOf_okObj o (visIndex m) g true,
       symType_ne (.inr (.inl rfl)), ⟨_, mem_labelsOf_of hsec (by rw [hit]; simp), fun h => nomatch h⟩,
       by rw [hl]; exact hj16, .inr ⟨_, hsec, pre, [], post, _, _, hit, Nat.le_refl _, fun _ h => nomatch h⟩, ?_⟩
     show g.size < 2 ^ 64
@@ -2251,6 +2281,7 @@ theorem emitResidual {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} (hok
   labels := emitUnit_labelsOk hn.toNamesOk
   symbolsNodup := emitUnit_symbolsNodup hn.toNamesOk
   symbols := emitUnit_symbols hn
+  secLabelsNodup := by rw [secLabels_emitUnit]; exact emitUnit_labelsNodup hok hn.toNamesOk
 
 /-- **`Emit.total`**: from the checker's specification on emission's
 fragment (`CheckSpec`, requested from the asm library), emission succeeds

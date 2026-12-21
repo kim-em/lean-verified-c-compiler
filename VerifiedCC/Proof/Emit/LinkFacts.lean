@@ -165,13 +165,14 @@ theorem sublist_map_flatMap {α β : Type} (h : α → β) (F : α → List β) 
 /-- **The labels of a unit's functions, in order, among its `.text`
 section's labels.** -/
 theorem text_labels (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) (hne : u.funcs ≠ []) :
-    ∃ s ∈ (emitUnit o u alloc).sections, (u.funcs.map fun f => symLabel o f.name).Sublist (dirLabels s.dirs) := by
+    ∃ s ∈ (emitUnit o u alloc).sections, s.kind = .text ∧
+      (u.funcs.map fun f => symLabel o f.name).Sublist (dirLabels s.dirs) := by
   obtain ⟨f0, hf0⟩ : ∃ f0, u.funcs[0]? = some f0 := by
     cases h : u.funcs with
     | nil => exact absurd h hne
     | cons f fs => exact ⟨f, rfl⟩
   obtain ⟨s, hs, hk, -, -⟩ := section_of_func o u alloc hf0
-  refine ⟨s, hs, ?_⟩
+  refine ⟨s, hs, hk, ?_⟩
   -- the `.text` section is the lowering of the functions' code
   have hsec : s.dirs = (EItem.lower 0 (.dir (.label (startLabel o .text)) ::
         (u.funcs.zipIdx.map fun (x : Mx.Func × Nat) => (x.1, emitFunc o (funcNames u) x.2 x.1 (alloc x.1))).flatMap
@@ -212,7 +213,7 @@ theorem text_labels (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) (h
 /-- A function's label is a label of its unit's object. -/
 theorem func_label_mem {o : Opts} {u : Mx.Unit} {obj : Obj} (h : emit o u al = .ok obj) {fn : Mx.Func}
     (hf : fn ∈ u.funcs) : symLabel o fn.name ∈ obj.labels := by
-  obtain ⟨s, hs, hsub⟩ := text_labels o u al (List.ne_nil_of_mem hf)
+  obtain ⟨s, hs, -, hsub⟩ := text_labels o u al (List.ne_nil_of_mem hf)
   have hsec := (emit_ok_eq h).2.1
   unfold Obj.labels
   rw [hsec, List.mem_flatMap]
@@ -289,7 +290,7 @@ theorem funcs_sub_compLabels {os : List Opts} {ms : List Mx.Unit} {objs : List O
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
   obtain ⟨b, hbu, hc⟩ := comps_get (foreign := foreign) hb ho
   refine ⟨_, hc, ?_⟩
-  obtain ⟨s, hs, hsub⟩ := text_labels (optsOf os u) un al hne
+  obtain ⟨s, hs, hsk, hsub⟩ := text_labels (optsOf os u) un al hne
   rw [← (emit_ok_eq heo).2.1] at hs
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
   have hjb : j < b.length := by have := hcover u o b ho hbu; omega
@@ -297,15 +298,15 @@ theorem funcs_sub_compLabels {os : List Opts} {ms : List Mx.Unit} {objs : List O
   have hpc : p ∈ (o.component b).pieces := by
     simp only [Object.component, List.mem_map]
     exact ⟨(o.sections[j], b[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
-  have hstrong : ∀ d ∈ (o.component b).defs, d.weak = false := emit_defs_strong heo
-  have herase : ((o.component b).pieces.map fun p => Link.erase (compsOf objs bases foreign) u p (o.component b)) =
-      (o.component b).pieces.map fun p => { p with foreign := false } := by
-    apply List.map_congr_left
-    intro q _
-    rw [erase_emitted hL hc hstrong]; rfl
+  have hj' : j < o.sections.length := by simpa using hj
+  have herase : Link.erase (compsOf objs bases foreign) u p (o.component b) = { p with foreign := false } :=
+    erase_of_labels hL hc p fun l hl' d hd' hn hw => absurd (hn ▸ hl') (emit_weak_not_text heo hd' hw hj' hsk)
   show List.Sublist _ (((o.component b).pieces.map _).flatMap _)
-  rw [herase, List.flatMap_map]
-  exact hsub.trans (sublist_flatMap_of_mem (f := fun q : Link.Piece => Link.Piece.labels { q with foreign := false }) hpc)
+  rw [List.flatMap_map]
+  have h2 := sublist_flatMap_of_mem (f := fun q : Link.Piece =>
+    Link.Piece.labels (Link.erase (compsOf objs bases foreign) u q (o.component b))) hpc
+  simp only [herase] at h2
+  exact hsub.trans h2
 
 /-- **The functions of the units have distinct labels**
 (`FuncLabelsDistinct`), from the link's `duplicateLabel` check: every
@@ -401,7 +402,7 @@ theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.L
   unfold Link.link at h
   obtain ⟨he, hL⟩ := key _ _ _ h
   simp only [List.isEmpty_iff, List.append_eq_nil_iff] at he
-  have hro := he.2
+  have hro := he.1.2
   subst hL
   have hmem : (l, n) ∈ (cs.filter (!·.foreign)).flatMap Link.Component.writable := List.mem_flatMap.mpr ⟨c, List.mem_filter.mpr ⟨hc, by simp [hf]⟩, hw⟩
   rw [relro_set_addr] at ha
@@ -438,7 +439,9 @@ theorem emit_writable {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} 
   split at h
   · split at h
     · split at h
-      · cases h; rfl
+      · split at h
+        · cases h; rfl
+        · cases h
       · cases h
     · cases h
   · cases h
@@ -522,7 +525,9 @@ theorem emit_vols_eq {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {
   split at h
   · split at h
     · split at h
-      · cases h; rfl
+      · split at h
+        · cases h; rfl
+        · cases h
       · cases h
     · cases h
   · cases h

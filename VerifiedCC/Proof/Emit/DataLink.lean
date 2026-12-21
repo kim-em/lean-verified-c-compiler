@@ -1012,7 +1012,7 @@ theorem link_multi {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.
   unfold Link.link at h
   have he := key _ _ _ h
   simp only [List.isEmpty_iff, List.append_eq_nil_iff] at he
-  have hm := he.1.1.1.1.1.1
+  have hm := he.1.1.1.1.1.1.1
   rw [List.filterMap_eq_nil_iff] at hm
   have := hm l (List.mem_eraseDups.mpr hl)
   revert this; split
@@ -1052,11 +1052,95 @@ theorem not_preempted {cs : List Link.Component} {envRet : Kraken.Label} {L : Li
 theorem def_of_external {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (hobj : emit o u alloc = .ok obj) {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem}
     (hg : g ∈ u.globals) (hi : g.init = some items) (hext : g.name.internal = false) :
-    ∃ d ∈ obj.defs, d.weak = false ∧ d.name = symLabel o g.name := by
+    ∃ d ∈ obj.defs, d.weak = g.common ∧ d.common = g.common ∧ d.name = symLabel o g.name := by
   rw [(emit_ok_eq hobj).2.2.1]
-  refine ⟨{ name := g.name.name, func := false, size := g.size }, ?_, rfl, by simp [symLabel, hext]⟩
+  refine ⟨{ name := g.name.name, weak := g.common, func := false, size := g.size, common := g.common }, ?_, rfl, rfl,
+    by simp [symLabel, hext]⟩
   simp only [emitUnit, List.mem_append, List.mem_map, List.mem_filter, List.mem_filterMap]
   refine Or.inr ⟨(g, items, globalKind g items), ⟨⟨g, hg, by simp [hi]⟩, by simp [hext]⟩, rfl⟩
+
+/-- A weak definition of an emitted unit is a common object's
+(`Lc.Global.common`). -/
+theorem emit_weak_def {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
+    (hobj : emit o u alloc = .ok obj) {d : Link.SymDef} (hd : d ∈ obj.defs) (hw : d.weak = true) :
+    ∃ g items, g ∈ u.globals ∧ g.init = some items ∧ g.common = true ∧ d.name = symLabel o g.name := by
+  rw [(emit_ok_eq hobj).2.2.1] at hd
+  simp only [emitUnit, List.mem_append, List.mem_map, List.mem_filter] at hd
+  rcases hd with ⟨⟨f, c⟩, ⟨-, -⟩, rfl⟩ | ⟨⟨g, items, k⟩, ⟨hg, hint⟩, rfl⟩
+  · cases hw
+  · obtain ⟨g', hg', he⟩ := List.mem_filterMap.mp hg
+    cases hi : g'.init with
+    | none => simp [hi] at he
+    | some its =>
+      simp only [hi, Option.map_some, Option.some.injEq, Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl, rfl⟩ := he
+      simp only [Bool.not_eq_true'] at hint
+      exact ⟨g', its, hg', hi, hw, by simp [symLabel, hint]⟩
+
+/-- Every definition of an emitted unit is weak exactly when it is a
+common one. -/
+theorem emit_defs_weak {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
+    (h : emit o u alloc = .ok obj) : ∀ d ∈ obj.defs, d.weak = d.common := by
+  rw [(emit_ok_eq h).2.2.1]
+  intro d hd
+  simp only [emitUnit, List.mem_append, List.mem_map, List.mem_filter] at hd
+  rcases hd with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
+
+/-- **Resolution leaves a piece alone** whose labels name no weak
+definition of its component that is preempted (a strong one never is,
+`not_preempted`). -/
+theorem erase_of_labels {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
+    (hl : Link.link cs envRet prof = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c) (p : Link.Piece)
+    (hp : ∀ l ∈ p.labels, ∀ d ∈ c.defs, d.name = l → d.weak = true → Link.preempted cs i l = false) :
+    Link.erase cs i p c = { p with foreign := c.foreign } := by
+  unfold Link.erase
+  congr 1
+  conv => rhs; rw [← List.map_id p.dirs]
+  apply List.map_congr_left
+  intro d hdm
+  split
+  · next l hdl =>
+    have : (c.defs.any (·.name == l) && Link.preempted cs i l) = false := by
+      cases hany : c.defs.any (·.name == l)
+      · rfl
+      · obtain ⟨d', hd', hn⟩ := List.any_eq_true.mp hany
+        have hn' : d'.name = l := by simpa using hn
+        cases hw : d'.weak
+        · have := not_preempted hl hc hd' hw
+          rw [hn'] at this; simp [this]
+        · have hlp : l ∈ p.labels := List.mem_filterMap.mpr ⟨d, hdm, by simp [hdl]⟩
+          simp [hp l hlp d' hd' hn' hw]
+    rw [this]; rfl
+  · rfl
+
+/-- **A label of an emitted object is in one of its sections**
+(`Obj.labelsNodup`). -/
+theorem label_section_unique {obj : Obj} {j j' : Nat} (hj : j < obj.sections.length) (hj' : j' < obj.sections.length)
+    {l : Kraken.Label} (h1 : l ∈ dirLabels obj.sections[j].dirs) (h2 : l ∈ dirLabels obj.sections[j'].dirs) : j = j' := by
+  have hnd := obj.labelsNodup
+  unfold List.Nodup at hnd
+  rw [List.pairwise_flatMap, List.pairwise_iff_getElem] at hnd
+  rcases Nat.lt_trichotomy j j' with h | h | h
+  · exact absurd rfl (hnd.2 j j' hj hj' h l h1 l h2)
+  · exact h
+  · exact absurd rfl (hnd.2 j' j hj' hj h l h2 l h1)
+
+/-- **No weak definition is labelled in an emitted unit's `.text`**: its
+label is its common object's, in a data section. -/
+theorem emit_weak_not_text {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
+    (hobj : emit o u alloc = .ok obj) {d : Link.SymDef} (hd : d ∈ obj.defs) (hw : d.weak = true)
+    {j : Nat} (hj : j < obj.sections.length) (hk : obj.sections[j].kind = .text) :
+    d.name ∉ dirLabels obj.sections[j].dirs := by
+  intro hl
+  obtain ⟨g, items, hg, hi, -, hn⟩ := emit_weak_def hobj hd hw
+  obtain ⟨s, hs, hsk, -, pre, post, pad, hsd, -⟩ := section_of_global o u alloc hg hi
+  rw [← (emit_ok_eq hobj).2.1] at hs
+  obtain ⟨j', hj', rfl⟩ := List.getElem_of_mem hs
+  have hl' : d.name ∈ dirLabels obj.sections[j'].dirs := by
+    rw [hsd, hn, dirLabels_append]; simp [dirLabels]
+  have := label_section_unique hj hj' hl hl'
+  subst this
+  exact globalKind_ne_text g items (hsk.symm.trans hk)
 
 /-- **`Emit.data`** (COMPILER-ARCH.md, section 3.5; for lane C's
 `Bridge.init`): under the loader assumption of a linked program
@@ -1082,7 +1166,11 @@ and an address of `.data`/`.bss` is not, given that it lies in no kept
 `globalKind_rodata_iff`): these are lemmas beside this theorem, not
 among its conclusions.
 
-The one hypothesis beyond the pipeline's: for a symbol of internal
+For a common definition (`Lc.Global.common`, emitted weak), the caller
+shows that it wins resolution (`hcom`): a later unit's common definition
+is preempted, and its label erased, so its symbol is the winner's.
+
+The other hypothesis beyond the pipeline's: for a symbol of internal
 linkage, no external symbol of the same unit is named as its label
 (`symLabel`, `tag.name`), so that resolving the unit's definitions
 cannot erase it; C identifiers have no `.`, so this holds of every unit
@@ -1093,16 +1181,19 @@ theorem Emit.data {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.L
     {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
     {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
-    (hint : g.name.internal = true → ∀ d ∈ obj.defs, d.name ≠ symLabel o g.name) :
+    (hint : g.name.internal = true → ∀ d ∈ obj.defs, d.name ≠ symLabel o g.name)
+    (hcom : g.common = true → Link.preempted cs i (symLabel o g.name) = false) :
     ∃ A, symNat L (symLabel o g.name) = some A ∧
       (globalKind g items ≠ .bss → ∀ bs, globalBytes (symNat L) o u g items = some bs →
         ∀ j (h : j < bs.length), X64.byte s₀.data.dmem (A + j) = some bs[j].toBitVec) ∧
       (globalKind g items = .bss → ∀ j, j < max (initLen items) g.size → X64.byte s₀.data.dmem (A + j) = some 0) := by
   have hkeep : (c.defs.any (·.name == symLabel o g.name) && Link.preempted cs i (symLabel o g.name)) = false := by
     cases hgi : g.name.internal
-    · obtain ⟨d, hd, hw, hn⟩ := def_of_external hobj hg hi hgi
-      have := not_preempted hl hc (d := d) (by rw [hcomp]; exact hd) hw
-      rw [hn] at this; simp [this]
+    · cases hgc : g.common
+      · obtain ⟨d, hd, hw, -, hn⟩ := def_of_external hobj hg hi hgi
+        have := not_preempted hl hc (d := d) (by rw [hcomp]; exact hd) (hw.trans hgc)
+        rw [hn] at this; simp [this]
+      · simp [hcom hgc]
     · have hno := hint hgi
       have : c.defs.any (·.name == symLabel o g.name) = false := by
         rw [hcomp]; simp only [Object.component, List.any_eq_false, beq_iff_eq]; exact hno

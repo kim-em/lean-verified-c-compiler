@@ -938,7 +938,22 @@ theorem link_ok {units : List (Opts × LeanCFrontend.Ast.Program)} {ours foreign
         simp [ours_idx hi, hO.notForeign c hc]
       · simp [hfn]
   simp only [List.isEmpty_iff, List.append_eq_nil_iff]
-  refine ⟨⟨⟨⟨⟨⟨?multi, ?undef⟩, ?notLabel⟩, ?noArity⟩, ?wf⟩, ?env⟩, ?ro⟩
+  refine ⟨⟨⟨⟨⟨⟨⟨?multi, ?undef⟩, ?notLabel⟩, ?noArity⟩, ?wf⟩, ?env⟩, ?ro⟩, ?cf⟩
+  case cf =>
+    apply List.flatMap_eq_nil_iff.mpr
+    intro c hc
+    split
+    · rfl
+    · rename_i hnf
+      apply List.filterMap_eq_nil_iff.mpr
+      intro d hd
+      have hco : c ∈ ours := by
+        rcases List.mem_append.mp hc with h | h
+        · exact h
+        · simp [hF.isForeign c h] at hnf
+      obtain ⟨i', c', d', hc', -, -, hw'⟩ := winner_defined hO hF (hO.defDefined c hco d (List.mem_filter.mp hd).1)
+      rw [hw']
+      simp [ours_idx hc', hO.notForeign c' (List.mem_of_getElem? hc')]
   case multi =>
     apply List.filterMap_eq_nil_iff.mpr
     intro l _

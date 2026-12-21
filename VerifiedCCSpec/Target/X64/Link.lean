@@ -171,6 +171,12 @@ structure SymDef where
   and one our units mention must have one (`LinkError.noArity`), until
   abi-match PR C3 removes the arity checks. -/
   arity : Option Nat := none
+  /-- For one of our units: the definition of a common symbol (C17
+  J.5.11, GCC's `-fcommon`), emitted weak, so that among our units the
+  first in link order wins (`winner`), the one `C.Linked.objDefs` keeps.
+  A foreign component's definition must not win it
+  (`LinkError.commonForeign`). Ignored for a foreign component. -/
+  common : Bool := false
   deriving DecidableEq, Repr
 
 /-- A volatile access one of our instructions makes (milestone 4,
@@ -306,6 +312,11 @@ inductive LinkError where
   marks it read-only (`Lower.global`, Integration A), so the units never
   store to it and a foreign `.rodata` definition of it links. -/
   | readOnlyObject (name : Label)
+  /-- A common definition of one of our units (`SymDef.common`) loses
+  resolution to a foreign component's definition: the storage would be
+  the foreign object's, where the semantics gives the units' common
+  symbol a block of their own (`C.Linked.objDefs`). -/
+  | commonForeign (name : Label)
   deriving DecidableEq, Repr
 
 /-- **The profile of a link** (PIC PR 5; docs/design/CODE-MODELS.md,
@@ -876,7 +887,8 @@ stuck). The names are all those mentioned (`Component.mentions`), not
 only the undefined ones (`Component.refs`): a unit's call of a weak
 function it defines itself binds to the foreign winner when that
 definition loses (PR 18's third review). No object our units may modify
-overlaps the `.rodata` hull (`LinkError.readOnlyObject`). A link that
+overlaps the `.rodata` hull (`LinkError.readOnlyObject`), and no common
+definition of theirs loses to a foreign one (`LinkError.commonForeign`). A link that
 succeeds keeps `Linked.relroKept` of the candidate ranges. Fails with
 every error found, including those of `Linked.wfErrors`. -/
 def link (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Except (List LinkError) Linked :=
@@ -905,6 +917,10 @@ def link (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Excep
     | some (i, d) =>
       if (cs[i]?.map Component.foreign).getD true && d.func && d.arity.isNone then some (LinkError.noArity l) else none
     | none => none
+  let commonForeign := cs.flatMap fun c => if c.foreign then [] else
+    (c.defs.filter (·.common)).filterMap fun d => match winner cs d.name with
+      | some (j, _) => if (cs[j]?.map Component.foreign).getD true then some (LinkError.commonForeign d.name) else none
+      | none => none
   let roObj := if L.ofKind .rodata = [] then [] else
     ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
       match L.addr l with
@@ -912,7 +928,7 @@ def link (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Excep
         if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
         else some (LinkError.readOnlyObject l)
       | none => none
-  let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env ++ roObj
+  let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env ++ roObj ++ commonForeign
   -- No check above reads `relro`.
   if errs.isEmpty then
     .ok { L with relro := Linked.relroKept cs L, envRet := if prof == .lib then freshLabel L.exe.program else envRet }

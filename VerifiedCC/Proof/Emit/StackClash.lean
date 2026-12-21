@@ -527,7 +527,9 @@ theorem emit_stackProbed {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignmen
   split at h
   · split at h
     · split at h
-      · cases h; exact emitUnit_stackProbed o u alloc ha
+      · split at h
+        · cases h; exact emitUnit_stackProbed o u alloc ha
+        · cases h
       · cases h
     · cases h
   · cases h

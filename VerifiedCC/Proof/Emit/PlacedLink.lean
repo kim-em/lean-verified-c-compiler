@@ -100,18 +100,12 @@ theorem emit_tag {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj 
   split at h
   · split at h
     · split at h
-      · cases h; rfl
+      · split at h
+        · cases h; rfl
+        · cases h
       · cases h
     · cases h
   · cases h
-
-/-- Every definition of an emitted unit is strong. -/
-theorem emit_defs_strong {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
-    (h : emit o u alloc = .ok obj) : ∀ d ∈ obj.defs, d.weak = false := by
-  rw [(emit_ok_eq h).2.2.1]
-  intro d hd
-  simp only [emitUnit, List.mem_append, List.mem_map, List.mem_filter] at hd
-  rcases hd with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
 
 /-! ## A function's code in its object -/
 
@@ -159,28 +153,13 @@ theorem section_of_func (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment
 
 /-! ## In the linked program -/
 
-/-- An emitted unit's pieces are not erased by resolution: its
-definitions are strong, so none is preempted. -/
+/-- A component's pieces are not erased by resolution when none of its
+weak definitions is preempted (a strong one never is). -/
 theorem erase_emitted {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
     (hl : Link.link cs envRet prof = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
-    (hstrong : ∀ d ∈ c.defs, d.weak = false) (p : Link.Piece) :
-    Link.erase cs i p c = { p with foreign := c.foreign } := by
-  unfold Link.erase
-  congr 1
-  conv => rhs; rw [← List.map_id p.dirs]
-  apply List.map_congr_left
-  intro d _
-  split
-  · next l _ =>
-    have : (c.defs.any (·.name == l) && Link.preempted cs i l) = false := by
-      cases hany : c.defs.any (·.name == l)
-      · rfl
-      · obtain ⟨d', hd', hn⟩ := List.any_eq_true.mp hany
-        have hn' : d'.name = l := by simpa using hn
-        have := not_preempted hl hc hd' (hstrong d' hd')
-        rw [hn'] at this; simp [this]
-    rw [this]; rfl
-  · rfl
+    (hk : ∀ d ∈ c.defs, d.weak = true → Link.preempted cs i d.name = false) (p : Link.Piece) :
+    Link.erase cs i p c = { p with foreign := c.foreign } :=
+  erase_of_labels hl hc p fun _ _ d hd hn hw => hn ▸ hk d hd hw
 
 /-- **A function's code in the linked program**: the `.text` piece of its
 unit holds it, after the unit's start label. -/
@@ -202,14 +181,16 @@ theorem linked_func {cs : List Link.Component} {envRet : Kraken.Label} {L : Link
     exact ⟨(obj.sections[j], bases[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
   have hci : (c, i) ∈ cs.zipIdx := by
     rw [List.mem_zipIdx_iff_getElem?]; simpa using hc
-  have hstrong : ∀ d ∈ c.defs, d.weak = false := by
-    rw [hcomp]; exact emit_defs_strong hobj
+  have hnt : ∀ l ∈ p.labels, ∀ d ∈ c.defs, d.name = l → d.weak = true → Link.preempted cs i l = false := by
+    intro l hl' d hd' hn hw
+    rw [hcomp] at hd'
+    exact absurd (hn ▸ hl') (emit_weak_not_text hobj hd' hw hj hk)
   have hfor : c.foreign = false := by rw [hcomp]; rfl
   refine ⟨p, ?_, rfl, hk, pre, post, hd⟩
   have hmem : Link.erase cs i p c ∈ L.pieces := by
     rw [link_pieces hl, mem_sortBy, List.mem_flatMap]
     exact ⟨(c, i), hci, List.mem_map.mpr ⟨p, hpc, rfl⟩⟩
-  rw [erase_emitted hl hc hstrong, hfor] at hmem
+  rw [erase_of_labels hl hc p hnt, hfor] at hmem
   exact hmem
 
 /-- The labels of a well-formed linked program are distinct. -/

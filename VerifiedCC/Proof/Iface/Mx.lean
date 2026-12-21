@@ -166,17 +166,7 @@ theorem objDefs_mem {x : Nat × GlobalVar} {s : C.Sym} (h : x ∈ (srcL ps).objD
     x ∈ (srcL ps).objDecls s ∧ x.2.status ≠ .declaration :=
   C.Linked.mem_objDefs h
 
-/-- An object a lowered unit defines is not a common symbol (the intake
-refuses one, `slice_noCommon`). -/
-theorem noCommon_of_lower {p : Ast.Program} {q : Lc.Unit} (h : lower p = .ok q) {g : GlobalVar}
-    (hg : g ∈ p.globals.toList) (hd : g.status ≠ .declaration) : g.common = false := by
-  obtain ⟨hs, -, -⟩ := lower_ok h
-  unfold sourceRejections at hs
-  rw [Proof.Lower.SliceCheck.isEmpty_append, Proof.Lower.SliceCheck.isEmpty_append] at hs
-  exact Proof.Lower.SliceRefs.slice_noCommon hs.1.1 hg hd
-
-/-- A definition that is not common (`GlobalVar.common`; a lowered unit has
-none, `noCommon_of_lower`) is one `objDefs` keeps. -/
+/-- A definition that is not common (`GlobalVar.common`) is one `objDefs` keeps. -/
 theorem objDefs_of {x : Nat × GlobalVar} {s : C.Sym} (hd : x ∈ (srcL ps).objDecls s)
     (hs : x.2.status ≠ .declaration) (hc : x.2.common = false) : x ∈ (srcL ps).objDefs s :=
   C.Linked.mem_objDefs_of hd hs hc
@@ -472,9 +462,7 @@ theorem alignDiv_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
   have h1 := mem_objDecls hP hg
   have h2 := mem_objDecls hP' hg'
   rw [← hsym] at h2
-  have hdef : (u', g') ∈ (srcL ps).objDefs (C.symOf u g.symbol g.linkage) :=
-    objDefs_of h2 (hini'.1 hi) (noCommon_of_lower hlow' hg' (hini'.1 hi))
-  have hd : g.align ∣ g'.align := hwf.alignDef _ hs _ hdef _ h1
+  have hd : g.align ∣ g'.align := C.Linked.alignDef_of_def hwf hs h2 (hini'.1 hi) h1
   rw [hal, hal']
   rw [hal'] at hpos
   exact ⟨Nat.pos_of_dvd_of_pos hd hpos, hd⟩
