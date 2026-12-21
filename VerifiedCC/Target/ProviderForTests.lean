@@ -25,7 +25,9 @@ source units (ASTs) and foreign components:
   merged to too few bytes (`common_short`) or too small an alignment
   (`common_underaligned`) do not fit; a declared function does not fit
   common storage of enough bytes (`common_for_code`); the exact-size,
-  aligned control does (`common_exact`);
+  aligned control does (`common_exact`); and a request of 8 bytes aligned
+  to 2 merged with one of 4 bytes aligned to 4 fits, in either order,
+  though neither alone does (`common_merged`);
 * **the common realiser pins the label to the base**: a common piece
   with its label of `n` four bytes in realises nothing at its base
   (`common_label_off_base`); and its pieces must be the link's: one
@@ -142,6 +144,24 @@ theorem common_exact : ProviderFor uA [fA 8 4] "a" := by
   unfold ProviderFor
   rw [hr]
   exact ⟨8, 4, true, need_a, by decide, by decide⟩
+
+/-- **The merged request**: 8 bytes aligned to 2 (`fA 8 2`, too small an
+alignment alone, `common_underaligned`) and 4 bytes aligned to 4 (`fA 4
+4`, too few bytes alone, `common_short`) merge to the largest size and
+alignment, 8 aligned to 4, which fits the eight-byte, four-aligned need,
+in either order. A provider that took one request would refuse both. -/
+theorem common_merged : ProviderFor uA [fA 8 2, fA 4 4] "a" ∧ ProviderFor uA [fA 4 4, fA 8 2] "a" := by
+  have hr : Link.expectedResolution (inputContributions uA [fA 8 2, fA 4 4]) "a" = some (.commonStorage 8 4) := by
+    decide +kernel
+  have hr' : Link.expectedResolution (inputContributions uA [fA 4 4, fA 8 2]) "a" = some (.commonStorage 8 4) := by
+    decide +kernel
+  constructor
+  · unfold ProviderFor
+    rw [hr]
+    exact ⟨8, 4, true, need_a, by decide, by decide⟩
+  · unfold ProviderFor
+    rw [hr']
+    exact ⟨8, 4, true, need_a, by decide, by decide⟩
 
 /-! ## The common realiser pins its label -/
 

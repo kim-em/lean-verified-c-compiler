@@ -37,9 +37,17 @@ import Driver.CLinkCheck
   (`ForeignFor.arity`, `ForeignFor.hasArity`): arity seven is refused,
   arity zero fits; with no metadata, an unreferenced `f` fits and one a
   unit calls is refused.
+* `arity_address_premise` (issue #1076): the same, for an `f` the unit
+  refers to only by address, by a discarded `(void)&f` (C17 6.8.3p2;
+  6.9p5) whose emission drops the reference, or by a stored `&f`: `f`
+  stays a foreign symbol of the units, and no metadata is refused.
 * `loser_labels_premise` (issue #1076): `ForeignFor.defLabels` reads the
   regular rows before erasure: a losing weak `x` with no label of its own
   is refused beside a labelled strong winner, and fits with its label.
+* `loser_labels_unit_winner` (issue #1076): the same when a compiled
+  unit's `int x = 7;` is the winner: without the foreign label the
+  premise refuses and the linker reports `defNotLabel` on the same
+  components; with it, both premises hold and the objects link.
 * `two_units` (PR #234's fourth review): two compiled units, the first
   calling `h`, which the second defines, and storing to `w`, which
   foreign code defines in `.data`. The units under the common rule link
@@ -56,7 +64,8 @@ import Driver.CLinkCheck
   which foreign code has only a common request. With `c`'s common base,
   both premises hold, the objects link, `c` resolves to the common
   storage at its base, and the link realises it as one foreign `.bss`
-  piece labelled `c`.
+  piece labelled `c`. `Placed` refuses no base, a duplicated base, a
+  base for a name with no request, and a base off the alignment.
 -/
 
 namespace VerifiedCC.Tests.LinkConjunct
@@ -535,6 +544,36 @@ theorem arity_combined_premise : True := by
     expectEq (decide (ForeignFor units (commonThenFn (some 0)) [] "__vcc_env_ret")) true
   trivial
 
+/-- A unit that refers to `f` only by address, in a discarded expression
+statement: C17 6.8.3p2 evaluates `(void)&f` as a void expression and
+discards its value, but 6.9p5 still asks for one definition of `f`, as
+the expression uses the identifier. The emitted code drops the
+reference; the source keeps it. -/
+def srcVoidAddrF : String := "void f(void);\nint g(void) { (void)&f; return 0; }\n"
+
+/-- A unit whose only reference to `f` is its address, stored in an
+object (no call). -/
+def srcStoreAddrF : String := "void f(void);\nvoid (*fp)(void) = &f;\nint g(void) { return 0; }\n"
+
+open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
+/-- **The winner's metadata, for a function referenced only by address**
+(`ForeignFor.hasArity`): `f` stays a foreign symbol of the units, from
+the source, with the earlier foreign common request kept; no metadata
+is refused, arity zero fits, arity seven is refused. The retained
+`(void)&f` reference counts though its emission drops it. -/
+theorem arity_address_premise : True := by
+  run_tac do
+    for s in [srcVoidAddrF, srcStoreAddrF] do
+      let p ← match IR.Lc.LowerTests.parse s with
+        | .ok p => pure p
+        | .error e => throw (.error .missing s!"{e}")
+      let units : List (Opts × LeanCFrontend.Ast.Program) := [(opts, p)]
+      expectEq (foreignSyms units) ["f"]
+      expectEq (decide (ForeignFor units (commonThenFn none) [] "__vcc_env_ret")) false
+      expectEq (decide (ForeignFor units (commonThenFn (some 7)) [] "__vcc_env_ret")) false
+      expectEq (decide (ForeignFor units (commonThenFn (some 0)) [] "__vcc_env_ret")) true
+  trivial
+
 /-! ### A losing regular row, before erasure (issue #1076) -/
 
 /-- A strong foreign `x` in `.data`, then a weak foreign `x` with the
@@ -553,6 +592,44 @@ theorem loser_labels_premise :
       decide (ForeignFor [] (strongThenWeak [Link.opaquePiece .data 0x5000 4 [("x", 0)]]) [] "__vcc_env_ret") = true ∧
       keptLabels [] (strongThenWeak [Link.opaquePiece .data 0x5000 4 [("x", 0)]]) = ["x", "__vcc_env_ret"] := by
   refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- A unit defining `x`, which wins over foreign code's weak `x`. -/
+def srcDefX : String := "int x = 7;\n"
+
+/-- A weak foreign `x` with the pieces `ps`, and the return label. -/
+def weakX (ps : List Link.Piece) : List Link.Component :=
+  [{ relro := [], foreign := true, pieces := ps, defs := [{ name := "x", weak := true, func := false, size := 4 }] },
+   envC]
+
+open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
+/-- **`ForeignFor.defLabels` reads a row a unit's definition beats**: the
+compiled `int x = 7;` wins `x`, so the weak foreign `x` loses. With no
+label of its own the premise refuses it and the linker reports
+`defNotLabel` of its component (index 1, after the unit's) on the same
+components; with its label (erased, as it loses) the premise and
+`Placed` hold and the objects link. -/
+theorem loser_labels_unit_winner : True := by
+  run_tac do
+    let p ← match IR.Lc.LowerTests.parse srcDefX with
+      | .ok p => pure p
+      | .error e => throw (.error .missing s!"{e}")
+    let units : List (Opts × LeanCFrontend.Ast.Program) := [(opts, p)]
+    expectEq (definedNames units) ["x"]
+    match compileObj opts p with
+    | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
+    | .ok o =>
+      let unl := weakX []
+      let lab := weakX [Link.opaquePiece .data 0x5000 4 [("x", 0)]]
+      expectEq (decide (ForeignFor units unl [] "__vcc_env_ret")) false
+      expectEq (decide (ForeignFor units lab [] "__vcc_env_ret")) true
+      expectEq (keptLabels units lab) ["__vcc_env_ret"]
+      expectEq (decide (Placed [o] (basesFor [o]) [] lab)) true
+      let errs (r : Except (List Link.LinkError) Link.Linked) : List Link.LinkError :=
+        match r with | .ok _ => [] | .error e => e
+      expectEq (errs (Link.linkWith [] (placedComps [o] (basesFor [o]) ++ unl) "__vcc_env_ret"))
+        [.defNotLabel 1 "x"]
+      expectEq (errs (Link.linkWith [] (placedComps [o] (basesFor [o]) ++ lab) "__vcc_env_ret")) []
+  trivial
 
 /-! ### Two compiled units -/
 
@@ -640,6 +717,11 @@ theorem foreign_common_unit : True := by
       expectEq (decide (ForeignFor units envC8 commons "__vcc_env_ret")) true
       expectEq (decide (Placed [o] (basesFor [o]) commons envC8)) true
       expectEq (decide (Placed [o] (basesFor [o]) [] envC8)) false
+      -- The premise's own base checks: a duplicated base, a base for a name with no common
+      -- request, and a base off the requested alignment (0x700004 for 8) are each refused.
+      expectEq (decide (Placed [o] (basesFor [o]) [("c", 0x700000), ("c", 0x700000)] envC8)) false
+      expectEq (decide (Placed [o] (basesFor [o]) [("c", 0x700000), ("d", 0x700100)] envC8)) false
+      expectEq (decide (Placed [o] (basesFor [o]) [("c", 0x700004)] envC8)) false
       match Link.linkWith commons (placedComps [o] (basesFor [o]) ++ envC8) "__vcc_env_ret" with
       | .error e => throw (.error .missing s!"the object does not link: {reprStr e}")
       | .ok L =>
