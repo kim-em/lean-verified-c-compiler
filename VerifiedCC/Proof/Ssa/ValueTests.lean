@@ -25,6 +25,9 @@ docs/design/OPT.md, section 2.3.
 * The exclusions: no equation has a floating destination, reads a
   floating temporary (a floating constant is allowed) or a slot's
   address.
+* A terminal state has no points (`track_trapped`).
+* `both`: integers renamed and floats kept in one function; its output
+  has `Cfg.SsaInt` and fails `Ssa.check`.
 -/
 
 namespace VerifiedCC.Proof.Ssa.ValueTests
@@ -106,7 +109,7 @@ def fz : Expr (.flt .f64) := .fconst 0
 
 /-- An integer destination reading a floating temporary, and one
 converting a floating constant. -/
-def vh : Func := fn 0 [(0, blk [] [.op (.set fx fz), .op (.set y (.ftoi (.temp fx))), .op (.set y (.ftoi fz))] vfTerm)]
+def vh : Func := fn 0 [(0, blk [] [.op (.set fx fz), .op (.set y (.ftoi (.temp fx))), .op (.set x (.ftoi fz))] vfTerm)]
 
 /-- No equation has a floating destination. -/
 example : ¬ Eqn vh fx fz 0 0 := fun h => absurd h.nf (by decide)
@@ -115,7 +118,47 @@ example : ¬ Eqn vh fx fz 0 0 := fun h => absurd h.nf (by decide)
 example : ¬ Eqn vh y (.ftoi (.temp fx)) 0 1 := fun h => absurd (h.ops ⟨.flt .f64, fx⟩ (by simp [exprVars])) (by decide)
 
 /-- A floating constant operand is allowed. -/
-example : Eqn vh y (.ftoi fz) 0 2 := ⟨⟨_, rfl, rfl⟩, rfl, fun _ h => by simp [fz, exprVars] at h, rfl⟩
+example : Eqn vh x (.ftoi fz) 0 2 := ⟨⟨_, rfl, rfl⟩, rfl, fun _ h => by simp [fz, exprVars] at h, rfl⟩
+
+/-! ### Terminal states
+
+A terminal state has no activations, so an execution reaching one has
+no points: a trap, from any point (`adv`), and any execution reaching
+`.trapped` (`track_trapped`). -/
+
+example (gs : List Cfg.Unit) (a : Act) (stk : List Frame) (m : C.Mem) (pts : List Pt) :
+    adv gs (.run [] .trap a stk m) pts .trapped = [] := rfl
+
+theorem track_trapped {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {E : C.EnvSpec} {m₀ : C.Mem}
+    {log : List C.Event} {pts : List Pt} (h : Track gs E m₀ (.trapped, log) pts) : pts = [] :=
+  track_at hgs h
+
+/-! ### Integers renamed, floats kept, in one function
+
+`x` and `fx` each defined twice, then used: construction renames `x`'s
+definitions apart and keeps `fx`'s two, so the output has
+`Cfg.SsaInt` (by `construct_ssaInt`, given `Cfg.Ok`) and not `Cfg.Ssa`. -/
+
+def both : Func :=
+  { fn 0
+      [(0, blk [] [.op (.set x (c 1)), .op (.load fx (.slot 0) 8 .plain)] (go 1)),
+       (1, blk [] [.op (.set x (.bin .add tx (c 1))), .op (.load fx (.slot 0) 8 .plain),
+          .op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, tx⟩)))]
+    with slots := floatTwice.slots }
+
+#guard Cfg.checkFunc both && !Ssa.check both && !Ssa.check (ssaOf both)
+/-- The integer definition sites' temporaries. -/
+def intSites (f : Func) : List ATemp := ((Ssa.defSites f).filter (·.1.1 == .cint)).map (·.1)
+
+#guard siteCount (ssaOf both) ⟨.flt .f64, fx⟩ == 2 && siteCount both ax == 2 &&
+  (intSites (ssaOf both)).length == 2 && (intSites (ssaOf both)).eraseDups.length == 2
+
+theorem both_ssaInt (hok : Cfg.Ok (unitOf both)) : Cfg.SsaInt (Compile.ssa (unitOf both)) :=
+  construct_ssaInt hok fun f hf lb hlb => by
+    simp only [unitOf, List.mem_singleton] at hf
+    subst hf
+    simp only [both, fn, List.mem_cons, List.not_mem_nil, or_false] at hlb
+    rcases hlb with rfl | rfl <;> exact List.nodup_nil
 
 /-- No equation reads a slot's address. -/
 example : ¬ Eqn (fn 0 [(0, blk [] [.op (.set (⟨5⟩ : Temp .ptr) (.slot 0))] vfTerm)]) (⟨5⟩ : Temp .ptr) (.slot 0) 0 0 :=

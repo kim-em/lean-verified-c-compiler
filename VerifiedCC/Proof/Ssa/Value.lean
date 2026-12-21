@@ -162,15 +162,17 @@ theorem Eqn.useAt {f : Func} {t : Sty} {x : Temp t} {e : Expr t} {l : IR.Label} 
   obtain ⟨b, hb, hj⟩ := h.site
   exact ⟨b, hb, .inl ⟨_, hj, by simpa [Inst.uses, instrUses] using hy⟩⟩
 
-/-- The block of a point in scope is reachable. -/
+/-- The block of a definition in scope at a point of a reachable block
+is reachable. -/
 theorem Scope.reachable {f : Func} {l' l : IR.Label} {j i : Nat} (hr : Reachable f l) (h : Scope f l' j l i) :
     Reachable f l' := by
   rcases h with ⟨rfl, _⟩ | ⟨_, hd⟩
   · exact hr
   · exact reachable_of_dom hr hd
 
-/-- A temporary defined at position `i` of reachable block `l` is no
-operand of an equation in scope there. -/
+/-- In SSA form of the non-floating temporaries, a temporary defined at
+position `i` of reachable block `l` is no operand of an equation in
+scope there. -/
 theorem not_operand {f : Func} (hs : SsaIntF f) {l : IR.Label} {i : Nat} (hr : Reachable f l) {y : ATemp}
     (hy : y.1.isFlt = false) (hd : DefAt f y l (some i)) {t : Sty} {x : Temp t} {e : Expr t} {l' : IR.Label}
     {j : Nat} (he : Eqn f x e l' j) (hsc : Scope f l' j l i) (hu : y ∈ exprVars e) : False := by
@@ -338,7 +340,8 @@ theorem length_recordEv : ∀ (stk : List Frame) (ev : C.Event), (recordEv stk e
 A point is a block label and a position in its body (`Pt`). Along an
 execution, `adv` gives the points of the new state's activations from
 the old state's (`Track`): the running activation's first, then each
-suspended caller's, innermost first, at its call. The point of an
+suspended caller's, innermost first, at its call; a terminal state has
+none. The point of an
 activation is the execution's, not the state's: two executions can
 reach one state with different points. -/
 
@@ -351,8 +354,10 @@ target, at 0, after a jump or the taken branch edge; a callee's entry,
 at 0, pushed in front of its caller's point (kept at its call) after an
 internal call or a callback; the caller's point dropped into its pending
 frame after an external call, and the returning activation's dropped
-after a return out. -/
+after a return out; none in a terminal state (undefined behaviour, the
+environment's breach, termination, a trap), which has no activations. -/
 def adv (gs : List Cfg.Unit) : State → List Pt → State → List Pt
+  | _, _, .wrong | _, _, .envWrong | _, _, .halted | _, _, .trapped => []
   | .run (_ :: _) _ _ stk _, (l, i) :: ps, .run _ _ a' stk' _ =>
     if stk'.length = stk.length then (l, i + 1) :: ps else (a'.fn.entry, 0) :: (l, i) :: ps
   | .run [] (.jump e) _ _ _, _ :: ps, .run _ _ _ _ _ => (e.target, 0) :: ps
@@ -412,12 +417,13 @@ inductive FramesAt (gs : List Cfg.Unit) : List Frame → List Pt → Prop
       FramesAt gs (fr :: stk) (p :: ps)
 
 /-- **The invariant** of a state with points `pts`: the running
-activation, then each suspended caller, at its point. -/
+activation, then each suspended caller, at its point; no point in a
+terminal state. -/
 def At (gs : List Cfg.Unit) : State → List Pt → Prop
   | .run body term a stk _, p :: ps => ActAt gs a body term p ∧ FramesAt gs stk ps
   | .run _ _ _ _ _, [] => False
   | .wait stk _, ps => FramesAt gs stk ps
-  | _, _ => True
+  | _, ps => ps = []
 
 theorem framesAt_recordEv {gs : List Cfg.Unit} : ∀ {stk : List Frame} {ps : List Pt} (ev : C.Event),
     FramesAt gs stk ps → FramesAt gs (recordEv stk ev) ps
@@ -572,7 +578,7 @@ theorem at_step {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {E : C.EnvSp
   | envStep =>
     cases hi with
     | cons hq hrest => exact FramesAt.cons hq hrest
-  | _ => trivial
+  | _ => simp only [adv, At]
 
 /-- **An execution's points carry the invariant.** -/
 theorem track_at {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {E : C.EnvSpec} {m₀ : C.Mem}

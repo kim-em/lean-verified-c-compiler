@@ -1098,8 +1098,9 @@ The SSA value lemma (`Proof.Ssa.ssa_value_at`, `Proof/Ssa/Value.lean`)
 is stated at an execution's points. `Track gs E m₀ c pts` holds when an
 execution from `(.wait [] m₀, [])` reaches `c`. `pts` lists the points
 of its activations, as `adv` computes them step by step: the running
-activation's first, then each suspended caller's, at its call. A point
-is a block label and a position.
+activation's first, then each suspended caller's, at its call; the list
+is empty in a terminal state (undefined behaviour, a breach, termination,
+a trap). A point is a block label and a position.
 
 For units all in `Cfg.SsaInt`, suppose the state runs an activation `a`
 at point `(l, i)`. Then:
@@ -1116,7 +1117,9 @@ at point `(l, i)`. Then:
   (`Scope`): `l' = l ∧ j < i`, or `l' ≠ l` and `l'` dominates `l`.
 
 A pass's proof that tracks the point it analyses in its own simulation
-takes it from `at_step`. `ssa_value` is the corollary for a reachable
+takes it from `at_step`, and must show that its own cursor agrees with
+the points `adv` computes (two executions can reach one state at
+different points). `ssa_value` is the corollary for a reachable
 state at some point.
 
 A slot address is excluded because a slot's instance changes within an
@@ -1542,10 +1545,11 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   into edge arguments; before B2 it is emitted with the present `cmov`
   sequence.
 * **M2** (done, #1024; section 2.3, *As implemented*): the SSA value
-  lemma's exact hypotheses (a non-floating destination, every temporary
-  read non-floating, no `.slot`, the definition strictly before a
-  reachable point of the execution), and `SsaInt` preserved by
-  every pass (`keepsSsa`), including passes that never consume it.
+  lemma's exact hypotheses (`Cfg.SsaInt` of every linked unit; a
+  non-floating destination, every temporary read non-floating, no
+  `.slot`, the definition strictly before a reachable point of the
+  execution), and `SsaInt` preserved by every pass on inputs with `Pre`
+  (`keepsSsa`), including passes that never consume it.
 * **M3**: writable slots only; parameter slots loaded once in a
   predecessor-free prologue; effect-free promoted loads; write-backs at
   calls and frees reproducing the source's bytes; the temporary related

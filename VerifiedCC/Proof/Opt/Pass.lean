@@ -201,8 +201,8 @@ structure _root_.VerifiedCC.Compile.Opt.Pass.Correct (P : Pass) : Prop where
   refs : ∀ g k, Refs (P.unit g) k → Refs g k
   /-- The foreign references present in the input are kept. -/
   imports : ∀ g k, Foreign g k → Foreign (P.unit g) k
-  /-- SSA of the non-floating temporaries (`Cfg.SsaInt`) is kept, by
-  every pass, including those that do not need it. -/
+  /-- SSA of the non-floating temporaries (`Cfg.SsaInt`) of an input with
+  `Pre` is kept, by every pass, including those that do not need it. -/
   keepsSsa : ∀ g, Pre g → Cfg.SsaInt g → Cfg.SsaInt (P.unit g)
   /-- **The new link of the chain**, for every mixture of levels. -/
   correct : ∀ gs gs' E m₀, (∀ g ∈ gs, Pre g) → Start gs m₀ → P.Some gs gs' →

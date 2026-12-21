@@ -40,7 +40,7 @@ theorem run_refs (o : Opts) {g : Cfg.Unit} {k : RefKey} (h : Refs (Opt.run o g).
   rw [run_eq_runOn] at h; exact runOn_refs schedule schedule_correct o h
 
 /-- **`Opt.run_ssaInt`**: the schedule keeps SSA of the non-floating
-temporaries. -/
+temporaries of an input with `Pre`. -/
 theorem run_ssaInt (o : Opts) {g : Cfg.Unit} (hp : Pre g) (h : Cfg.SsaInt g) : Cfg.SsaInt (Opt.run o g).1 := by
   rw [run_eq_runOn]; exact runOn_ssaInt schedule schedule_correct o hp h
 

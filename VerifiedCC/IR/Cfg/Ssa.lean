@@ -90,7 +90,7 @@ construction renames only those (docs/design/SSA.md, section 3.4), so
 its output has this form, for an input with `Cfg.Ok` and distinct block
 parameters, whatever its floating temporaries do
 (`Proof.Ssa.construct_ssaInt`); every middle-end pass keeps it
-(`Opt.Pass.Correct.keepsSsa`). -/
+(`Opt.Pass.Correct.keepsSsa`, of an input with `Opt.Pre`). -/
 structure SsaIntF (f : Func) : Prop where
   ok : FuncOk f
   params : ∀ l b, f.block l = some b → b.params.Nodup
