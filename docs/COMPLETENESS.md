@@ -292,6 +292,14 @@ A rejection (rows 1 and 2) is reported with its reasons and exit status
 status 1. Every unit of `tests/intake/accept` and of the fixtures
 compiles; no internal error occurs across the test suite.
 
+**Refused by the link check: common definitions with a volatile part**
+(#979). `Driver.CLinkCheck.commonsOKB` (with `volPartB`) checks a
+sufficient condition for `C.Linked.WF.commons`: links it refuses, such
+as two common `volatile int c;`, may satisfy it. Tests:
+`link_commons_vol`, `link_common_vol_alone` in
+`tests/lean/StructsTests.lean`. #979 records the exact comparison that
+would lift the limit.
+
 **Refused: a unit with two different explicit visibilities** (#245,
 `Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU
 `__attribute__((visibility(...)))` or C23 `[[gnu::visibility(...)]]`)

@@ -524,8 +524,8 @@ is gone: *Totality's link conjunct*, below):
   and symbols (`Object.Models`, `VerifiedCCSpec/Target/X64/Obj.lean`,
   decision 53):
   - the program names each section once (the assembler would
-    concatenate two of one name) and has no common symbols (whose
-    storage the assembler allocates outside its sections);
+    concatenate two of one name) and has no common symbols (`.comm`,
+    which the model's sections do not hold);
   - each model section is the program section of the same index and
     kind, opened by its start label, which is a defined local symbol
     (so the assembler keeps it), and its alignment is the largest of its
