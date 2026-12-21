@@ -6,6 +6,7 @@ import VerifiedCCLogic
 import TrackerTheorems.Logic.CompoundCallN
 import TrackerTheorems.Logic.CallOp
 import TrackerTheorems.Logic.CallValR
+import TrackerTheorems.Logic.KeepsPFrame
 import LeanCFrontend.Frontend
 
 /-! Tests of `VerifiedCCLogic` (milestone 14, #241): a scalar loop proved
@@ -2391,5 +2392,28 @@ block would overlap `s`'s. -/
 example : ¬ ((0 = 0 ∧ 4 = 0) ∨ (0 : Nat) ≠ 0 ∨ 4 + 8 ≤ 0 ∨ 0 + 8 ≤ 4) := by decide
 
 end AggRules
+
+/-! ### Frames kept but for placement constraints
+
+A callee's frame of two blocks pushed onto `m`, kept but for constraints
+(`KeepsP`, as after a condition that records placement constraints), a
+write into an old block made on both sides (`KeepsP.setMem`,
+`Pushed.setMem`), then the frame's blocks freed (`KeepsP.callN`): what is
+left keeps `m` with the write, but for constraints. -/
+
+namespace KeepsPFrames
+
+example {m m' m₂ : Mem} (hf : Mem.Fresh m) (hp : Pushed m m' 2) (h : KeepsP m' m₂) {b : BlockId}
+    (hb : b < m.next) (bs : List AByte) :
+    KeepsP (setMem m b 0 bs) ((setMem m₂ b 0 bs).freeAll (List.range' m.next 2)) := by
+  have := KeepsP.callN (fresh_setMem hf b 0 bs) (hp.setMem hb 0 bs) (h.setMem (by rw [hp.next]; bomega) 0 bs)
+  rwa [setMem_next] at this
+
+/-- Recorded constraints are forgotten: a memory observed after a kept
+one is still kept but for constraints. -/
+example {m m₂ m₃ : Mem} (h : Keeps m m₂) (ho : Observed m₂ m₃) : KeepsP m m₃ :=
+  (KeepsP.of_keeps h).of_observed ho
+
+end KeepsPFrames
 
 end VerifiedCC.LogicTests
