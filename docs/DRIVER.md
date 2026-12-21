@@ -1239,7 +1239,13 @@ macros that reflect the host compiler's own code-generation state
 `-mtune=`) are, in the checked translation unit, the frontend's own
 (`__NO_INLINE__` defined, the others not), the macros of what this
 compiler compiles: a known restriction, kept so that common build flags
-stay accepted. The code model's macros are GCC's (milestone 6,
+stay accepted. Since the frontend defines no `__OPTIMIZE__`, glibc's
+fortification (`<features.h>`'s `__USE_FORTIFY_LEVEL`) is reached from the
+command line only by a `-D` of `_FORTIFY_SOURCE` with a `-D` of
+`__OPTIMIZE__`, and that pair is refused with C input
+(`Frontend.fortifyArg?`): glibc's checking functions abort some calls C17
+defines, such as a `%n` through a writable format at level 2
+(docs/design/HARDENING.md, section 3). The code model's macros are GCC's (milestone 6,
 `Frontend.pieMacros`): `__pic__`, `__PIC__`, `__pie__` and `__PIE__`
 are 2 under `-fPIE`, 1 under `-fpie`; under `-fPIC` or `-fpic`,
 `__pic__` and `__PIC__` are 2 or 1 and `__pie__` and `__PIE__`

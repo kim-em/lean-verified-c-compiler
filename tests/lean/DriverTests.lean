@@ -1072,6 +1072,21 @@ theorem profile_macros : True := by
   run_tac expectEq (macroRefused ["-D__GCC_IEC_5590", "x.c"]) (some false)
   trivial
 
+/-- A `-D` of `_FORTIFY_SOURCE` beside a `-D` of `__OPTIMIZE__`, joined or
+separate, in either order and whatever the values, is refused
+(`fortifyArg?`): glibc's `<features.h>` would fortify the library calls,
+whose checks abort some calls C17 defines (docs/C-SEMANTICS.md,
+`c17-NNNN-1`). Either alone, or a `-U`, is not. -/
+theorem fortify_refused : True := by
+  run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "x.c"]) (some true)
+  run_tac expectEq (macroRefused ["-D", "_FORTIFY_SOURCE", "-D", "__OPTIMIZE__", "x.c"]) (some true)
+  run_tac expectEq (macroRefused ["-D_FORTIFY_SOURCE=0", "-D__OPTIMIZE__", "x.c"]) (some true)
+  run_tac expectEq (macroRefused ["-D_FORTIFY_SOURCE=2", "x.c"]) (some false)
+  run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "x.c"]) (some false)
+  run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "-U_FORTIFY_SOURCE", "x.c"]) (some false)
+  run_tac expectEq (fortifyArg? ["-D__OPTIMIZE__", "-D", "_FORTIFY_SOURCE=2"]) (some "-D_FORTIFY_SOURCE=2")
+  trivial
+
 /-- The code model's macros (`pieMacros`), as GCC's: `__pic__`, `__PIC__`,
 `__pie__` and `__PIE__` are 2 under `-fPIE`, 1 under `-fpie`; under
 `-fPIC` or `-fpic` `__pic__` and `__PIC__` alone are 2 or 1; all four

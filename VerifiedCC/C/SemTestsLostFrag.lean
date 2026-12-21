@@ -554,6 +554,58 @@ theorem snap_unplaced_any (v : BitVec 8) : bndDeadU.SnapOK (fun a => if a = 0x10
   have : bndDeadU.intByte (savedShared.contents (0x1010 - 0x1010)) = none := by decide +kernel
   rw [this] at hw; cases hw
 
+/-! ### A byte of a live pointer in shared memory (`c17-143`, the live case)
+
+`int x = 0; int *p = &x; __builtin_memcpy(&saved, &p, 1); host(&saved);`
+with `x` still live: C17 gives `saved` the determinate first byte of
+`&x`'s representation (6.2.6.1p4, 7.24.1p3). A lone byte is no whole
+pointer, so nothing makes `x` reachable (`Mem.Reachable`'s `WordReach`
+needs eight bytes in order), and a block no read placed has no address.
+`saved` is shared and placed; `x` (block 2) is live with no address. The
+shared view masks the byte, so an external precondition that asks for
+it is false (a call goes `wrong` by `Step.callPreUB`), and a return's
+snapshot may give it any byte. -/
+
+/-- `saved`, shared and placed at `0x1010`, holding the first fragment of
+`&x`, and `x` (block 2) live, never placed nor exposed. -/
+def liveU : Mem :=
+  { blocks := fun b => if b = 1 then some savedShared else if b = 2 then some (objN fxInt 4 4 fun _ => .int 0)
+      else none,
+    next := 3, clock := 3, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `x` is live and unreachable by the environment: the lone byte in the
+shared `saved` does not reach it. -/
+theorem live_unreachable : liveU.isAlive 2 ∧ ¬ liveU.Reachable [] 2 := by
+  refine ⟨⟨_, rfl, rfl⟩, ?_⟩
+  rintro ⟨-, ⟨blk, hb, he⟩ | ⟨v, hv, -⟩ | ⟨b', blk', i, hb', -, -, hi, -⟩⟩
+  · simp [liveU, objN] at hb; subst hb; simp at he
+  · simp at hv
+  · rcases b' with _ | _ | _ | b' <;> simp [liveU, savedShared, objN] at hb' <;> subst hb' <;> simp at hi
+
+/-- **The shared view masks the byte**: no value at `saved`'s address. -/
+theorem live_view_masked : ¬ ∃ v, (Mem.sharedView liveU).byte 0x1010 v := by
+  rintro ⟨v, b, blk, base, ⟨hb, -, -, -, hadr, h1, h2⟩, hv⟩
+  rcases b with _ | _ | _ | b <;> simp [liveU, objN] at hb <;> subst hb
+  · simp [savedShared] at hadr; subst hadr
+    have ha : (0x1010 : Nat) = 0x1010 := rfl
+    have hc : savedShared.contents (0x1010 - 0x1010) = .frag (.blk 2 0) 0 := rfl
+    rw [hc] at hv
+    have : liveU.intByte (.frag (.blk 2 0) 0) = none := by decide +kernel
+    rw [this] at hv; cases hv
+  · simp at hadr
+
+/-- **The snapshot may give the byte any value**. -/
+theorem live_snap_any (v : BitVec 8) : liveU.SnapOK (fun a => if a = 0x1010 then some v else none) := by
+  rintro a b blk base ⟨hb, -, -, -, hadr, h1, h2⟩
+  rcases b with _ | _ | _ | b <;> simp [liveU, objN] at hb <;> subst hb
+  · simp only [savedShared, Option.some.injEq] at hadr; subst hadr
+    have ha : a = 0x1010 := by simp [savedShared, objN] at h2; omega
+    subst ha
+    refine ⟨v, by simp, fun w hw => ?_⟩
+    have : liveU.intByte (savedShared.contents (0x1010 - 0x1010)) = none := by decide +kernel
+    rw [this] at hw; cases hw
+  · simp at hadr
+
 /-! ### The pointer object's own bytes (`c17-144`)
 
 `static int *p; unsigned char *q = (unsigned char *)&p; { int x; p = &x; }

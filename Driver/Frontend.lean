@@ -80,7 +80,10 @@ input until the frontend supports it, rather than dropped. So is a `-D`
 or `-U` of a macro that the frontend's force-included feature header
 defines (`__has_builtin`, `__has_feature`, `__has_extension` and its
 `__lean_cfront_has_builtin_…` table, `frontendFeatureMacros`): the header
-is read after the command line and would override it. The dependency
+is read after the command line and would override it. So is a `-D` of
+`_FORTIFY_SOURCE` beside a `-D` of `__OPTIMIZE__` (`fortifyArg?`): glibc
+would fortify the library calls, whose checks abort some calls C17
+defines. The dependency
 file (`-MD`, `-MMD`, `-MF`, ...) is written from the files this
 preprocessing reads (`Intake.reads`; `Driver/DepFile.lean`, issue #540);
 `-save-temps`' `.i` and `-H`'s include tree come from the host
@@ -279,6 +282,22 @@ def macroOperands (flag : String) (args : List String) : List String :=
 /-- The operands of the `-U` options in `args`. -/
 def undefOperands : List String → List String := macroOperands "-U"
 
+/-- The first `-D` of `_FORTIFY_SOURCE`, as written, where `args` also
+has a `-D` of `__OPTIMIZE__`, joined or separate, whatever their values
+and order and any `-U`. glibc's `<features.h>` fortifies the library
+calls (`__USE_FORTIFY_LEVEL`) only for a `_FORTIFY_SOURCE` and an
+`__OPTIMIZE__` above 0, and the frontend predefines no `__OPTIMIZE__`
+(docs/DRIVER.md), so the command line is the one route a program may
+take there without defining a reserved identifier itself (C17 7.1.3p2).
+A fortified call is a call of a checking function (`__printf_chk`),
+whose checks abort some calls C17 defines (docs/design/HARDENING.md,
+section 3): refused until those checks have exact contracts. -/
+def fortifyArg? (args : List String) : Option String :=
+  let ds := macroOperandsOf ["-D"] args
+  if ds.any (fun (_, v) => macroName v == "__OPTIMIZE__") then
+    (ds.find? fun (_, v) => macroName v == "_FORTIFY_SOURCE").map fun (_, v) => s!"-D{v}"
+  else none
+
 /-- The first `-D` or `-U` operand, in command-line order, with a newline
 or carriage return, with its option, which lean-cc refuses with C input:
 gcc's preprocessor reads the operand as lines, so that the rest after the
@@ -367,6 +386,8 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
     throw (rejectMsg "-ffreestanding" "lean-c-frontend predefines __STDC_HOSTED__ as 1 (a hosted implementation), so C input would be checked as another translation unit than -ffreestanding selects")
   if let some (a, n) := macroArgIn? profileMacroNames o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: '{n}' says what the verified subset leaves out (Annex F, C17 6.10.8.3), which lean-cc sets itself for both preprocessing passes"
+  if let some a := fortifyArg? o.cppArgs.toList then
+    throw s!"lean-cc: '{a}' with '-D__OPTIMIZE__' is not supported with C input: glibc's <features.h> then fortifies the library calls (printf becomes __printf_chk), and glibc's checks abort some calls C17 defines (a '%n' through a writable format at level 2, C17 7.21.6.1p8; docs/design/HARDENING.md)"
   if let some (f, v) := lineBreakOperand? o.cppArgs.toList then
     throw s!"lean-cc: {f} '{v.replace "\n" "\\n" |>.replace "\r" "\\r"}': a newline or carriage return in a macro operand is not supported with C input (gcc's preprocessor reads the operand as lines and lean-c-frontend does not, so the two can read it differently)"
   if let some v := (undefOperands o.cppArgs.toList).find? (macroOperandName · == "") then

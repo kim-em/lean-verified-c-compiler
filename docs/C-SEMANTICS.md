@@ -1071,7 +1071,28 @@ keeping the dead block out of its pointer provenance, the known gap between C2's
 where it is recorded. Where C17 itself makes the destination
 indeterminate (it holds a stored pointer to or just past an object
 whose lifetime has ended, 6.2.4p2), the case is `c17-144`'s. These are
-cases of the semantics whatever the intake admits. Since #870 the floating decodes include a load through a pointer to `const double` of a `double` into which a live pointer's bytes were copied (`double d; const double *p = &d;`, the copy made while the pointee lives, then `*p == *p` after it dies) (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept).
+cases of the semantics whatever the intake admits. <a id="c17-NNNN-2"></a>*Less defined than C17 (6.2.6.1p4,
+7.24.1p3): blocking* [#1132](https://github.com/kim-em/lean-verified-c-compiler/issues/1132),
+the same loss while the pointee is still live. A byte copied from a live
+pointer (`int x = 0; int *p = &x; __builtin_memcpy(&saved, &p, 1);
+host(&saved);`) is a lone fragment, no whole pointer, so it makes `x`
+neither reachable nor shared (`Mem.Reachable`'s `WordReach` asks for
+eight bytes in order), and a block no read placed has no address
+(`Block.addr` is `none` at allocation). The shared view then masks
+`saved`'s byte (`SharedView.byte`), so an external precondition that asks
+for it is false and the call goes `wrong` (`Step.callPreUB`), and a
+return's snapshot may give it any byte (`Mem.SnapOK`), while C17 gives
+it the determinate first byte of `&x`'s representation
+(`SemTestsLostFrag.live_unreachable`, `live_view_masked`,
+`live_snap_any`, over the raw predicates). An environment read
+(`Mem.ReadOK`) is not affected: its `Mem.ExposeFrags` places `x` first.
+No contract the repository defines (`C/Libc.lean`, `C/Builtins.lean`)
+reads `SharedView.byte` in its precondition, so the `wrong` call needs
+a contract the user supplies that does (the theorems hold for every
+`EnvSpec`); the snapshot's byte is in the trace whatever the contract. The fix is C2b's for the dead case, extended: resolve every
+determinate fragment the snapshot and the shared view observe, live
+pointee or dead, from the placement later observations use, keeping
+address fixation apart from exposure and sharing. Since #870 the floating decodes include a load through a pointer to `const double` of a `double` into which a live pointer's bytes were copied (`double d; const double *p = &d;`, the copy made while the pointee lives, then `*p == *p` after it dies) (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept).
 The intake refuses `&*(unsigned char *)&p` and `&((unsigned char
 *)&p)[0]` as the source (`slice.pun`), a bare `void *` destination
 and a bare `const void *` source, with no conversion to them
@@ -2155,6 +2176,30 @@ or from the width of its bit-field. Nothing is stored.
   this further check only. The size check stays (`os < n` still fires
   for `snprintf`), and so does the late abort of a check decided by
   memory with a known `os`.
+  <a id="c17-NNNN-1"></a>*Less defined than C17 (7.21.6.1p8,
+  7.21.6.5p2, 7.21.8.1p2–3): kept out by the driver* (`Frontend.fortifyArg?`;
+  tests/run.sh, *a -D of _FORTIFY_SOURCE with -D__OPTIMIZE__*). Where the
+  library calls are fortified, glibc's checks abort some calls C17
+  defines (`printf(fmt, &n)` with a `%n` in a writable format at level
+  2, `snprintf(buf, 8, "")` into a four-byte `buf`; docs/design/HARDENING.md,
+  section 3), and the checking contract allows the abort (`Contract.chk`,
+  `MayFire`). The frontend predefines no `__OPTIMIZE__`, which glibc's
+  `<features.h>` asks for with a positive `_FORTIFY_SOURCE` before it
+  fortifies (`__USE_FORTIFY_LEVEL`), so the one route that defines no
+  reserved identifier in the program (7.1.3p2) is the command line's
+  `-D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=2`: the driver refuses a `-D` of
+  `_FORTIFY_SOURCE` beside a `-D` of `__OPTIMIZE__` with C input,
+  whatever their values. With the host's glibc 2.34 the route is closed
+  before the refusal too: its fortified `<stdio.h>` and `<wchar.h>` bring
+  inline-only wrappers with `va_list` parameters and `__asm__`-label
+  aliases (`vprintf`, `fgets`, `__fgets_alias`) that the intake refuses
+  (`slice.function`, `slice.abi`, `slice.asm-shared`), so no fortified
+  `printf` reaches the semantics there; the driver's refusal does not
+  rely on that. A call the program writes to a checking function
+  (`__printf_chk(1, ...)`) is no call of a C17 library function.
+  The refusal is lifted by exact contracts for the checking functions
+  (milestone 11's F2c gate,
+  [#1066](https://github.com/kim-em/lean-verified-c-compiler/issues/1066)).
 - **The unchecked function's contract sees a consistent trace.** The trace
   that a contract is given contains the call of the checking function
   (`.extCall "__memcpy_chk"` with four arguments). `Contract.chk` passes
@@ -5861,6 +5906,46 @@ operand or the intake to refuse it (lean-c-frontend
   Likewise `*(flag ? &s.data : &s.data)`: `addrTarget` follows `&` and
   commas, not conditionals, so it asks one element where C17 6.7.2.1p18
   allows forming the pointer. Since #870 the rows include qualified floating rows (`const double rows[][3]`, reached through a `const double (*)[3]` that foreign code returns) (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept).
+  A related case is not fixed by #783's semantic fix. An empty flexible
+  member's hypothetical element can lie, at least in part, past its
+  block's end; the case below is where the required address or the
+  composite's fit exceeds the actual block. `Red.member` asks that a
+  structure fit within the block, and `Mem.PtrAdd` asks that a result
+  stay within it. Take a foreign `struct S { int n; struct E { int x, y; }
+  a[]; }` object with no elements, in a block that ends where `a`
+  starts, placed so that nothing starts where it ends, or with the
+  incoming pointer's recorded choice its lower block (an exposed
+  adjacent block would otherwise give an ambiguous pointer an upper
+  candidate, against which the probe can succeed). Two failures are
+  independent:
+  - member selection: handed `struct E *e = p->a` (or a `void *`), the
+    compiled unit's `&e->x` is undefined, since `struct E` does not fit
+    within the block (its address is the block's end, which `Mem.PtrAdd`
+    alone would admit; `&e->y` also lies past the end, like `q + 1`);
+  - arithmetic: handed `int *q = &p->a[0].x` by foreign code, the
+    compiled unit's `q + 1` is undefined, since the result lies past the
+    block's end.
+
+  For the hypothetical element, 6.7.2.1p18 forbids only accessing that
+  element and forming a pointer one past that element; `&e->x` and
+  `q + 1` form the address of, and one past, a member of it (6.5.6p7,
+  p8), which 6.7.2.1p18 allows (other rules, such as 6.5.6p8 for
+  `q + 2`, still apply). <a id="c17-1037-2"></a>*Less defined than C17 (6.7.2.1p18): blocking*
+  [#1061](https://github.com/kim-em/lean-verified-c-compiler/issues/1061).
+  The semantic fix has three parts. The fit rule changes: member
+  selection into the element must not ask that the whole `struct E` fit
+  within the block, which alone refuses `&e->x`, whose address is the
+  block's end and satisfies today's `PtrTgt` invariant (`off ≤
+  blk.size`). The source's arithmetic changes: `Mem.PtrAdd` must admit
+  `q + 1` and `&e->y`, whose addresses lie past the block's end. And the
+  bridge's `PtrTgt` invariant is widened, so that it can relate those
+  addresses. Until it lands the case stays admitted. Under the intake
+  as of 2026-12-21, which refuses every structure with a flexible array
+  member (`Slice.compOk`), the case needs foreign code to hand over the
+  pointer, as c17-153 does. The intake lifts of
+  [#1067](https://github.com/kim-em/lean-verified-c-compiler/issues/1067)
+  keep these formations refused until #1061 lands. (The row's name is
+  #1037's, where it was first written, so that one anchor names the case.)
 
 `alloca(n)` through glibc's `<alloca.h>`, a function-like macro for
 `__builtin_alloca`, expands to the embedder builtin once the embedder
@@ -13207,6 +13292,7 @@ that direction are under *Restrictions of the supported domain* and
 | Threads (planned, milestone 10) | 7.22.3p2 | blocking: #428. The model keeps the pinned glibc's `errno` accesses in `malloc`, `calloc`, `realloc`, `aligned_alloc` and `free` (`free(p)` and `realloc(p, 0)`'s restore after the allocator release, writes before an acquire, a failure's `ENOMEM`), so a race on a published `errno` slot with one is `wrong` (a race with a foreign access takes CONCURRENCY.md 3.3's attribution), where C17 leaves an allocator call's accesses outside its arguments out of race determination (CONCURRENCY.md 2.2) |
 | [Variadic functions (`va_copy` of a list whose `gp_offset` is indeterminate)](#c17-167) | 7.16.1.2p2 | `slice.expr` (tests/intake/reject/va-copy-env.c); fix: [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975) |
 | [Intake refusals for VLAs (an empty flexible array member's decay through a pointer to an array of fixed length, the pointer from foreign code)](#c17-153) | 6.7.2.1p18 | blocking: [#783](https://github.com/kim-em/lean-verified-c-compiler/issues/783), the semantic fix (a pointer's provenance remembering the flexible member); reached since #778 only where the compiled unit receives from foreign code a pointer designating the member (a result, a callback's argument, a write into shared pointer storage or, as far as c17-154's rebuilt pointer gives a block ending there, a foreign pointer object's startup value; a row pointer, which `s.rows` already is, or a `void *` either unit converts), decoded at the end of its object's block; `SemTestsMultidim.flex_row_decay_stuck` pins today's undefined decay |
+| [Intake refusals for VLAs (forming addresses inside the hypothetical element of an empty flexible array member at or past its block's end: `&e->x` at the end, refused by the composite fit alone, and `&e->y`, `q + 1` past it)](#c17-1037-2) | 6.7.2.1p18 | blocking: [#1061](https://github.com/kim-em/lean-verified-c-compiler/issues/1061), the semantic fix (a fit rule that does not ask the whole element within the block, which alone admits `&e->x` at the block's end; for addresses past the block's end such as `&e->y` and `q + 1`, `Mem.PtrAdd` admitting them and the bridge's `PtrTgt` widened); with the object placed so that nothing starts where it ends, or the pointer's recorded choice its block; reached only through a pointer from foreign code while the intake refuses flexible-array structures; [#1067](https://github.com/kim-em/lean-verified-c-compiler/issues/1067)'s lifts keep the formations refused |
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18, 6.7.6.2p5, 6.9.1p10 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; of the cases with no dedicated refusal (the list in *Lifting `slice.vla`*), these are less defined: a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and the outer bound's evaluation with every restriction of the model's expressions (an enumerated read, [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416); an x87 value; an indeterminate operand); the non-volatile `sizeof *p` elision (lean-c-frontend #219), also in that list, is more defined, not listed here |
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
@@ -13216,11 +13302,13 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
+| [The decision-72 refusals](#c17-162) (`&*E` for a call `E` of a function that reaches its closing brace without a value, the result discarded: the model evaluates the `*`, and the call's value is `.void`, so `Red.deref` has no step and the evaluation goes `wrong`, where C17 cancels `&*`, so `(void)&*make();` is `(void)make();`, defined since the value is unused) | 6.5.3.2p3, 6.9.1p12 | `slice.expr` (`Slice.derefCallCheck`; tests/intake/reject/addr-deref-call-obj.c and addr-deref-call-arm.c; *The decision-72 refusals*, *`&*` of a call reaching its closing brace*); lifted by cancelling `&*` before the dereference, [#908](https://github.com/kim-em/lean-verified-c-compiler/issues/908) |
 | [Environment objects of enumerated type](#c17-168) (an object no unit defines, declared only with an enumerated type: its block's size is unconstrained) | 6.2.7p2, 6.7.2.2p4 | `slice.type` (`CType.slice?` has no enumerated type); fix [#987](https://github.com/kim-em/lean-verified-c-compiler/issues/987) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
 | [Bytes and the uninitialised-read rule](#c17-146) (a character member read of an uninitialised `register`-like structure or union, on the path where its byte stays `.undef` (not `Step.initAgg`'s zero), loads `.undef`, with no pick, and a volatile member's read goes `wrong` for its event (`VolAbi`, 5.1.2.3p6); a use that needs its value is then undefined, where C17 gives an unspecified value, though copying or discarding it is not where no read or write in the operation needs a determinate value: a volatile member's read, or a copy into a volatile object, does, for its event, as under `c17-2`) | 6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1 | `slice.init` (`Slice.checkCompInit`, for a `register`-like object; tests/intake/reject/struct-uninit-reglike.c, `comp_init`'s `sRegLv` conjunct); `SemTestsIndet.regLike_member_read_only` pins today's `undef` |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet; since #755 PR 2 also the direct `(T *)q` between two pointer types of the slice, `q`'s pointee not `void` and `T` an integer or pointer type of a larger `Ty.size`, which `Slice.checkBackCast`'s scalar size check refused, since #869 `T` a floating type too (`(double *)buf`), and since #755 PR 3 the direct conversion to a structure or union pointer from a less aligned pointee, which `Slice.checkCompCast` refused, and since #361's P2 one `Slice.checkBackCast` refused, such as the bare decay `(struct S *)buf` of an `unsigned char buf[8]`, each with no step where some permitted placement misaligns the value) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism) and [#925](https://github.com/kim-em/lean-verified-c-compiler/issues/925) (choice-oracle alignment), the fix, the compiler's instance (`σ_gcc`) |
 | [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` or a structure assignment (`Red.loadAgg`, `Red.assignAgg`) copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, still holding the fragment once the pointee is dead: a return's snapshot (`Mem.SnapOK`) and the shared view (`SharedView.byte`) lose its value while the dead pointee has no recorded address (`SemTestsLostFrag.snap_unplaced_any`), and an aggregate argument's view (`byteView`) loses it, recorded or not, in a byte the argument must preserve (not `PadStore`'s padding, 6.2.6.1p6); and the pointer load of a pointer object whose bytes are not one pointer's fragments in order (`Mem.wholePtr` fails) but in C17 still represent a determinate pointer rebuilds the pointer from the bytes' integer values (`Mem.Decode.ptrInts`, `Mem.Decode.fnInts`), with provenance only from the live exposed candidates at the address, which can lose or change the provenance of the pointer C17 keeps; every read that interprets such a byte as an integer byte (a scalar load at any width, `_Bool` or floating, a bit-field access, an environment read) gets the byte of the pointer's address for its decode, while a structure or union value load and its assignment (`Mem.LoadAgg`, `Red.assignAgg`) copy the representation, the fragment kept outside the destination's padding (`PadStore`, 6.2.6.1p6), as `__builtin_memcpy` does (6.2.6.1p4, 6.5.16.1p2), and a later integer read resolves it; whose type and access checks still apply (a `_Bool` byte other than 0 or 1 has no step, 6.2.6.1p5), `Mem.intByte`, `Mem.RevealDead`, `SemTestsLostFrag.lost_frag_dead`, `wide_dead`, `bool_dead`, `float_dead`, `double_dead`, `bnd_read_only`, `SemTestsLostFragAgg.agg_frag_copy`) | 6.2.6.1p4, 7.24.1p3 | blocking: C2's second PR (C2b) of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9) for the snapshot and the two views, the known gap between C2's two PRs; [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) for the reloaded pointer's provenance (*Subtraction in the intake*); for `__builtin_memcpy`, the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule for `__builtin_memcpy` is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards; a structure assignment (since the aggregates unblocker's PR B, 6.2.6.1p4, 6.5.16.1p2) is admitted by its own rules, `Slice.aggAssignShape`, `Slice.copyOk`, its value discarded (`Slice.checkExpr`) and `Slice.checkAggPlaced`, as `out = u.b` over a union's pointer member (tests/lean/StructsTests.lean `agg_frag_intake`); a structure result returned in memory to the environment (`Step.retOutMem`, since Quake Q5 PR C1a-i; its stored bytes reach the return's snapshot, `Mem.SnapOK`, where this row and `c17-144` apply to them as to any snapshot) is this row's snapshot path at the boundary, which C2b covers as any snapshot ([#555](https://github.com/kim-em/lean-verified-c-compiler/issues/555) stays open for structure parameters and results of 16 bytes or less passed by value, which stay refused), and is not reachable from source until PR C1b lifts the slice's refusal of structure results (tests/lean/StructsTests.lean `sretIntake`) |
+| [Pointers through bytes](#c17-NNNN-2) (a byte `__builtin_memcpy` copied from a live pointer's fragment into shared memory, the pointee still live and never placed: the lone fragment makes the pointee neither reachable nor shared (`Mem.Reachable`, `WordReach`), so the shared view masks the byte (`SharedView.byte`; an external precondition asking for it is false, `Step.callPreUB`) and a return's snapshot may give it any byte (`Mem.SnapOK`); `SemTestsLostFrag.live_unreachable`, `live_view_masked`, `live_snap_any`) | 6.2.6.1p4, 7.24.1p3 | blocking: [#1132](https://github.com/kim-em/lean-verified-c-compiler/issues/1132), C2b's resolution of observed fragments extended to a live pointee; admitted by the same intake rules as `c17-143`'s copies; no contract the repository defines reads `SharedView.byte`, a user's may |
 | [Pointers through bytes](#c17-144) (a byte of a pointer object, still the pointer's fragment, after its pointee's lifetime ends, or of a copy of it `__builtin_memcpy` or a structure assignment made then, while the copy still holds the fragment: the snapshot and the two views lose its value as in `c17-143`'s row (`Mem.SnapOK`, `SharedView.byte`, `byteView`); every read that interprets the byte as an integer byte, and a pointer decode of bytes that are not one pointer's fragments in order, gets the byte of the pointer's address for its decode (`Mem.intByte`), whose checks still apply, while a load of the pointer object whose bytes are still its eight fragments in order decodes as the dangling pointer itself (`Mem.Decode.ptrWhole`), resolving no byte, and its uses that need a live pointer fail (6.2.4p2), `Mem.RevealDead`, `SemTestsLostFrag.own_bytes_dead`, `own_unplaced_every`, `own_copy_dead`, `SemTestsLostFragAgg.agg_frag_copy_dead`) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2's second PR (C2b) of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 3 for `indet.charRead`, section 9 for the fix, section 10 for the C2a/C2b split), with `c17-143`, [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not, nor, since #440 PR 3 lifted `slice.ptr-bytes` (*Lifted by #440 PR 3*), a read through a union's character member over the pointer member, `u.bytes[0]` over `u.p`, or a wider one, `u.n` over `u.p`, or a direct copy, `__builtin_memcpy(&saved, &p, 1)`, nor a structure assignment out of a union's structure member over the pointer member, `out = u.d` (admitted by `Slice.aggAssignShape`, `Slice.copyOk`, its value discarded and `Slice.checkAggPlaced`; tests/lean/StructsTests.lean `agg_frag_intake`) |
 | [Foreign startup pointers](#c17-154) (a use that needs a live pointer, such as an equality comparison, a test against null or for truth, a conversion to an integer or passing or returning it, of a foreign startup pointer to or just past a foreign private object, once the block that a unit's load rebuilt it into, as normalised at the use, has died) | 6.2.4p2, 6.5.9p6, 6.2.6.1p4 | blocking: [#818](https://github.com/kim-em/lean-verified-c-compiler/issues/818) (`SemTestsRebuiltNull.rebuilt_null_after_death_stuck`); intake cannot see it (the pointer is in foreign bytes); outside the theorems by TRUST's premises for foreign startup pointers |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
@@ -14560,6 +14648,31 @@ the first entry, from the environment, never had a refusal.
   `void *base = &u; int **slot = base;`); a guard on the relational comparison itself
   would leave those conversions available.
 
+
+<a id="c17-162"></a>*Less defined than C17 (6.5.3.2p3, 6.9.1p12): kept
+out by* `slice.expr` (`Slice.derefCallCheck`, in `Slice.checkNode`'s
+`.addrOf` arm; tests/intake/reject/addr-deref-call-obj.c and
+addr-deref-call-arm.c) (*`&*` of a call reaching its closing brace*;
+[#908](https://github.com/kim-em/lean-verified-c-compiler/issues/908)).
+`static int *make(void) { called = 1; } ... (void)&*make();` is
+`(void)make();` in C17 (6.5.3.2p3: neither `&` nor `*` is evaluated),
+and reaching `make`'s closing brace is defined, the value being
+discarded (6.9.1p12). The model evaluates the `*`: the call's value is
+`.void` (`Step.nullStop`, `Step.retInternal`), `Red.deref` needs a
+pointer, and the evaluation goes `wrong` (`Step.exprUB`). The intake
+refuses `&*E` for every `E` whose value may be a call's, whatever the
+pointer type (`Expr.callValued`, over the elaborated tree: a call, a
+comma whose right operand is one, or a conditional with an arm that is
+one). It stops at any other node, a conversion included: in `flag ?
+make() : &c` with `const int c`, the arm is the call's value converted
+to `const int *`, a use of the value that 6.9.1p12 makes undefined
+when `make` reaches its closing brace, so the model's `wrong` there is
+C17's. No tracker program has such a site (measured over the
+preprocessed sources for fn-ptr F3b-i, #782). The fix cancels `&*`
+before the dereference, evaluating the operand and its side effects
+only, which lifts the refusal (#908); its regression must be the whole
+discarded `(void)&*make()`, since the fix bypasses the `*` of `.void`
+rather than giving it a step.
 
 **Not yet kept out.** These entries are less defined than their
 baseline for programs the intake accepts (C17, unless the entry names

@@ -533,6 +533,36 @@ def isVoidTy : QualType → Bool
   | .mk .void q _ => plainQuals q
   | _ => false
 
+/-- Whether `t` is a pointer to a function type, admitted or not (for
+the messages). -/
+def CType.isFnPtr : CType → Bool
+  | .pointer (.mk (.function _) _ _) => true
+  | _ => false
+
+/-- An expression whose value may be a function call's result, in the
+elaborated tree: a call, a comma whose right operand is one, or a
+conditional with an arm that is one. It stops at any other node, a
+conversion included: in `flag ? make() : &c` with `const int c` the arm
+is the call's value converted to `const int *`, a use of the value
+(C17 6.9.1p12), so not this. -/
+def Expr.callValued : Expr → Bool
+  | .mk (.call ..) _ _ _ => true
+  | .mk (.comma _ b) _ _ _ => Expr.callValued b
+  | .mk (.cond _ a b) _ _ _ => Expr.callValued a || Expr.callValued b
+  | _ => false
+
+/-- The operand of `&` is not `*E` for a call `E` (`Expr.callValued`), of
+any pointer type: the model evaluates the `*` that C17 6.5.3.2p3
+cancels, so a call reaching its closing brace, defined when its value is
+discarded (6.9.1p12), leaves the `*` no value (c17-162, #908). -/
+def derefCallCheck (loc : SrcPos) (e : Expr) : Result :=
+  match e.node with
+  | .deref p _ =>
+    if Expr.callValued p then
+      reject "slice.expr" loc s!"'&*' of a function call's result, {if CType.isFnPtr p.ty.ty then "a pointer to a function" else "a pointer"}, is outside the slice until the semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no value to dereference, defined when the value is discarded, 6.9.1p12; #908)"
+    else ok
+  | _ => ok
+
 /-- Check that `q` is a slice type, for `what`; with `floats`, also a
 floating type (`QualType.flt?`). -/
 def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
@@ -1684,7 +1714,13 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .cond c a b, fl => checkExpr c (floats := fl) ++ checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   -- Whether `*e` is a subscript (its flag) does not change what it does.
   | .deref e _, fl => checkCondArms .elem loc ty e ++ checkExpr e (floats := fl)
-  | .addrOf e, fl => checkExpr e (floats := fl)
+  -- Not `&*E` for a call `E` (or a comma or conditional that gives a
+  -- call's value unconverted, `Expr.callValued`), of any pointer type
+  -- (`derefCallCheck`):
+  -- the model evaluates the `*` that C17 6.5.3.2p3 cancels, so a call
+  -- reaching its closing brace, defined when the value is discarded
+  -- (6.9.1p12), has no value to dereference (c17-162, #908).
+  | .addrOf e, fl => derefCallCheck loc e ++ checkExpr e (floats := fl)
   -- The operand designates a structure or union (`Typed.lvalue`); the
   -- member exists, and its structure or union is in the slice
   -- (`checkComps`).

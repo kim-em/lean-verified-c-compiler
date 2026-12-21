@@ -161,6 +161,33 @@ def checkHiddenLibrary (path : String) (ob : Backend.X64.Obj) : Except String Ba
   | some n => .error (hiddenLibraryRefusal path n)
   | none => .ok ob
 
+/-- **A definition GNU ld's script assigns over** (issue #984): a symbol
+the object `ob` defines, not local, named as `C.ldAssigned` lists
+(`_edata`, `_end`, `__bss_start`, ...). GNU ld's default scripts assign
+these names, and the assignment wins over the object's definition, so
+`int x __asm__("_edata") = 5;` reads ld's address, not 5. The source
+semantics refuses such a definition only in a link that is not plain
+(`ResolveOK.ldAssign`), and a plain link's mismatch is found by the
+linked-image check alone, which an executable linked `-static` or
+`-z lazy` does not get (`Driver.uncheckedReason`). So every compile
+refuses it, whatever the link (a restriction): run by `compileToAsm` and
+`Frozen.compile`, the two paths that make an object. A local definition
+(`static`) is not refused: the unit's references bind to it, and ld's
+symbol is another. -/
+def ldAssignedSymbol (ob : Backend.X64.Obj) : Option String :=
+  ob.asm.symbols.findSome? fun s =>
+    if s.binding != .local && s.definedHere && VerifiedCC.C.ldAssigned.contains s.name then some s.name else none
+
+/-- The refusal of `ldAssignedSymbol`, for the unit `path`. -/
+def ldAssignedRefusal (path n : String) : String :=
+  s!"lean-cc: {path}: the unit defines the symbol {n}, which GNU ld's linker script assigns over any definition (C.ldAssigned: __bss_start, _edata, _end, _DYNAMIC, _GLOBAL_OFFSET_TABLE_, __GNU_EH_FRAME_HDR), so the unit's object would not be the one its references reach (issue #984); give it another name, or internal linkage"
+
+/-- `ldAssignedSymbol` as a check. -/
+def ldAssignedGate (path : String) (ob : Backend.X64.Obj) : Except String Unit :=
+  match ldAssignedSymbol ob with
+  | some n => .error (ldAssignedRefusal path n)
+  | none => .ok ()
+
 /-- **The dynamic-allocation gate** (docs/design/HARDENING.md section 5,
 S2a; docs/DRIVER.md, *The rule*): the refusal of the
 unit `p` of the C file `path` compiled under `-fstack-clash-protection`

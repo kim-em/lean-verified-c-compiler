@@ -3952,6 +3952,23 @@ where it can be decided from the options, `Driver.linkRefusal`; after it,
 from the units the image carries, `Driver/Main.lean`), so with it every
 executable `lean-cc` produces from C is checked, or the build fails.
 
+A link outside the check's scope gets no comparison of the image with
+the units, so a disagreement only the image check finds would go
+unreported there. One such is known and refused at every compile
+instead (issue #984): a definition, not local, of a symbol GNU ld's
+default scripts assign over any definition (`C.ldAssigned`: `_edata`,
+`_end`, `__bss_start`, `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`,
+`__GNU_EH_FRAME_HDR`). In a plain link the source semantics gives
+`int x __asm__("_edata") = 5;` its own block (`C.Linked.ResolveOK.ldAssign`
+applies only to links that are not plain), so `return x;` is 5 there,
+while ld's assignment wins and the executable returns 0. A checked link
+refuses the image (a decoder displacement mismatch); a `-z lazy` or
+`-static` link made one before this refusal. The driver refuses an
+object that defines such a symbol (`CUnit.ldAssignedSymbol`, in
+`compileToAsm` and `Frozen.compile`, the paths that make an object), so
+no lean-cc object, and no link of one, has it. The fix in the source
+semantics is #984's (`Linked.WF` refusing the definition for every link).
+
 A recorded unit a `--gc-sections` link discarded whole is no unit of the
 checked program: once the discard is established (with a retained local
 anchor as the witness that the image's local anchors were not all

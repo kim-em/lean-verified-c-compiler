@@ -705,9 +705,14 @@ metadata that assumption does not cover.
     before the ruling. Today's forced route is separate: with
     `-D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=2`, a `printf` call can expand to
     `__printf_chk`, an ordinary external call with no object-size node
-    (section 6), so a writable `%n` format can already reach glibc's
-    abort; F2c's gate (a `__*_chk` call without an installed exact
-    contract refused) closes that route;
+    (section 6), so a writable `%n` format could reach glibc's abort
+    (with the host's glibc 2.34 the intake refuses the fortified
+    `<stdio.h>`'s inline wrappers first: `vprintf`'s `va_list`,
+    `fgets`'s `__asm__`-label alias); the driver refuses that pair of
+    `-D`s with C input
+    (`Frontend.fortifyArg?`, 21 December 2026), and F2c's gate (a
+    `__*_chk` call without an installed exact contract refused) is
+    what lifts that refusal;
   - the `%n` verdict depends on glibc's own classification of the
     format's mapping (it asks the loader, `_dl_readonly_area`, and may
     fall back to `/proc/self/maps`), not on `Image.perms`, so the
