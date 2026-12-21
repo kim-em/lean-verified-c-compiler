@@ -6,7 +6,7 @@ import VerifiedCC.Target.LinkWithFast
 
 /-! Measurement for #1068 settled item 17: `LinkWithFast.linkWithFast` against
 `Link.link` (and `Link.linkWith` on small inputs) on the same components.
-Built and run by hand (bench/linkwith/README.md); not a module of any library. -/
+The executable `vcc-linkwith-bench` (bench/linkwith/README.md). -/
 
 open VerifiedCC VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Target.Link VerifiedCC.Target.ImageCheck
 

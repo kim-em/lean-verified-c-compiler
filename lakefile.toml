@@ -86,6 +86,12 @@ name = "vcc-common-evidence"
 srcDir = "tests/lean"
 root = "CommonEvidenceTool"
 
+[[lean_exe]]
+# The obligation-(b) measurement of #1068 (bench/linkwith/README.md): not a
+# default target, built by hand with `lake build vcc-linkwith-bench`.
+name = "vcc-linkwith-bench"
+root = "bench.linkwith.LinkWithBench"
+
 # The pipeline's stages timed one by one, each middle-end pass with its
 # outcome counts (docs/design/OPT.md, section 2.3, *Reporting*): a
 # measurement tool, not `lean-cc`. Not a default target.

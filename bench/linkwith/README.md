@@ -3,28 +3,24 @@
 Settled item 17: the checker resolves a link with commons in one pass, through
 `LinkWithFast.linkWithFast` (`linkWithFast_eq : @linkWithFast = @Link.linkWith`),
 at most twice the cost of `Link.link` on the same components.
-`Bench.lean` times `Link.link`, `linkWithFast []`, `linkWithFast commons` and,
+`LinkWithBench.lean` times `Link.link`, `linkWithFast []`, `linkWithFast commons` and,
 on small inputs, `Link.linkWith`, on one list of components each. The real-image
 mode reads a linked image's unit records, recompiles them and builds
 `ours ++ [fc]` as `ImageCheck.modelWith` does. The synthetic modes build N units
 of D functions each, with weak rows, commons, or both (`common-heavy`: the
 20000 + 2000 link of COMMON-EVIDENCE.md section 7).
 
-`Bench.lean` is no module of any library (`scripts/audit.sh` skips `bench/`).
-Build it compiled, from a built checkout (`TC` the toolchain of `lean-toolchain`):
+`LinkWithBench.lean` is the lake executable `vcc-linkwith-bench` (not a
+default target):
 
 ```
-LP=$(lake env printenv LEAN_PATH)
-env LEAN_PATH="$LP" $TC/bin/lean -c Bench.c --root=bench/linkwith bench/linkwith/Bench.lean
-$TC/bin/leanc -c -O3 -DNDEBUG Bench.c -o Bench.o
-grep -v MAIN_OBJ .lake/build/bin/lean-cc.rsp > link.rsp   # MAIN_OBJ: the line of lean-cc's own main object
-$TC/bin/leanc -o bench Bench.o @link.rsp
-./bench image IMAGE --ref         # a linked image with lean-cc's unit records
-bench/linkwith/run.sh ./bench     # the synthetic shapes
+lake build vcc-linkwith-bench
+.lake/build/bin/vcc-linkwith-bench image IMAGE --ref   # a linked image with lean-cc's unit records
+bench/linkwith/run.sh .lake/build/bin/vcc-linkwith-bench  # the synthetic shapes
 ```
 
-(lean-cc's `main` object in `lean-cc.rsp` must be left out of `link.rsp`, since
-`Bench.lean` defines its own `main`.)
+The results below were taken with the same program built by hand with
+`leanc -O3`; lake's executable build is the same compiled code.
 
 ## Results (22 Dec 2026, this repository at 598d24fec; median of 3, ms)
 
