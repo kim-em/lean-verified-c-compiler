@@ -122,16 +122,24 @@ def expected_key(name):
     return comp, f"-O{lvl}", bool(size)
 
 
+def _finite(v):
+    """A finite number a float holds: an int or a finite float, of
+    magnitude under 10^12 (compared exactly, so a huge int does not
+    overflow; no recorded time, size or load comes near it)."""
+    return (((isinstance(v, int) and not isinstance(v, bool)) or (isinstance(v, float) and math.isfinite(v)))
+            and -10**12 < v < 10**12)
+
+
 def _pos(v):
     """A finite number above 0."""
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0
+    return _finite(v) and v > 0
 
 
 def _size(sz):
     """Sizes as bench/run.py records them: the executable's (load_memsz
     among them) and the objects', each a map of nonnegative integers."""
     return (isinstance(sz, dict) and set(sz) == {"exe", "obj"}
-            and all(isinstance(p, dict) and p and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0
+            and all(isinstance(p, dict) and p and all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x < 10**12
                                                        for x in p.values()) for p in sz.values())
             and _pos(sz["exe"].get("load_memsz")))
 
@@ -168,7 +176,7 @@ def check_outcomes(n, b, size, comp, roster, reps):
         rt = w.get("runtime")
         sp = rt.get("rel_spread") if isinstance(rt, dict) else None
         if not (isinstance(rt, dict) and all(_pos(rt.get(k)) for k in ("median", "min", "max"))
-                and isinstance(sp, (int, float)) and not isinstance(sp, bool) and math.isfinite(sp) and sp >= 0
+                and _finite(sp) and sp >= 0
                 and isinstance(rt.get("samples"), list) and len(rt["samples"]) == reps
                 and all(_pos(x) for x in rt["samples"])):
             raise ValueError(f"{n}: workload {wn!r} has no well-formed runtime of {reps} samples")
@@ -196,6 +204,9 @@ def check_artifact(files, run_url=None):
     idle = prov.get("idle_wait")
     if not (isinstance(idle, dict) and isinstance(idle.get("reached"), bool)):
         raise ValueError("pinned.json records no idle-wait verdict")
+    la = idle.get("loadavg", [])
+    if not (isinstance(la, list) and len(la) <= 3 and all(_finite(x) and abs(x) < 1e6 for x in la)):
+        raise ValueError(f"pinned.json's idle-wait readings {la!r} are not load averages")
     roster = prov.get("workloads")
     if not (isinstance(roster, list) and roster and all(isinstance(x, str) for x in roster)
             and len(set(roster)) == len(roster)):
@@ -219,6 +230,9 @@ def check_artifact(files, run_url=None):
         flags = [f for f in PINNED.config(n[:-len(".json")], "lean-cc")[1] if f != "--size-only"]
         cc = {"gcc": [PINNED.GCC], "clang": [PINNED.CLANG]}.get(comp)
         argv = b.get("cc_argv")
+        if comp in PINNED.BASELINE_BANNER and not (isinstance(b.get("cc_version"), str)
+                                                   and PINNED.BASELINE_BANNER[comp].match(b["cc_version"])):
+            raise ValueError(f"{n}: not the pinned {comp} ({b.get('cc_version')!r})")
         if comp == "lean-cc" and not (isinstance(b.get("cc_version"), str)
                                       and b["cc_version"].startswith(PINNED.LEAN_CC_BANNER)):
             raise ValueError(f"{n}: lean-cc did not answer its version probe ({b.get('cc_version')!r})")
@@ -319,7 +333,7 @@ def fetch(repo, out, get=http_get, log=lambda m: print(m, file=sys.stderr)):
             files = unpack(get(f"/repos/{repo}/actions/artifacts/{aid}/zip", raw=True))
             prov = check_artifact(files, f"{SERVER}/{repo}/actions/runs/{rid}")
         except TRANSPORT + (KeyError, TypeError, AttributeError, zipfile.BadZipFile, zlib.error, EOFError,
-                            NotImplementedError, RuntimeError) as e:
+                            NotImplementedError, RuntimeError, OverflowError) as e:
             # (NotImplementedError: a compression method zipfile cannot
             # read; RuntimeError: an encrypted member.)
             log(f"fetch_pinned: run {rid}: skipped ({e})")

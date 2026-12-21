@@ -284,7 +284,10 @@ check("pinned wait-idle: an idle reading first taken after the bound does not co
 stub = os.path.join(SCRATCH, "stub-run.sh")
 # Whole files: an outcome for every workload and the compile-time experiment.
 ALL_W = [w["name"] for w in run.WORKLOADS]
-GOOD = json.dumps({"schema": run.SCHEMA, "workloads": {n: {"check": "ok"} for n in ALL_W}, "compile_time": {}})
+GCC_V = "gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7)"
+CLANG_V = "clang version 20.1.8 (AWS 20.1.8-4.amzn2023.0.1)"
+GOOD = json.dumps({"schema": run.SCHEMA, "cc_version": GCC_V, "workloads": {n: {"check": "ok"} for n in ALL_W},
+                   "compile_time": {}})
 FAILED = json.dumps({"schema": run.SCHEMA, "cc_version": "lean-cc 0.1.0 (lean-verified-c-compiler)",
                      "workloads": {n: {"check": "ok"} for n in ALL_W[1:]},
                      "failures": {ALL_W[0]: "compile failed (1)", "compile-time": "compile failed (1)"}})
@@ -333,7 +336,7 @@ check("pinned complete_results: a whole file is complete; one without every outc
       cr("gcc-O1", good_b) and cr("lean-cc-O1", failed_b, 1) and cr("gcc-Os-size", size_b)
       and cr("lean-cc-O1", dict(good_b, cc_version=failed_b["cc_version"]))
       and not cr("gcc-O1", {"schema": run.SCHEMA, "workloads": {}})
-      and cr("gcc-O1", {"schema": run.SCHEMA, "workloads": {}}, extra=("--workloads", "fib"))
+      and cr("gcc-O1", {"schema": run.SCHEMA, "cc_version": GCC_V, "workloads": {}}, extra=("--workloads", "fib"))
       and not cr("gcc-O1", dict(good_b, workloads={n: {} for n in ALL_W[1:]}))
       and not cr("gcc-O1", size_b)
       and not cr("gcc-O1", dict(good_b, workloads=dict(good_b["workloads"], fib=None)))
@@ -341,6 +344,13 @@ check("pinned complete_results: a whole file is complete; one without every outc
       and not cr("lean-cc-O1", dict(failed_b, failures=dict(failed_b["failures"], **{ALL_W[0]: 1})), 1)
       and not cr("lean-cc-O1", dict(good_b, failures={}, cc_version=failed_b["cc_version"]), 1)
       and not cr("gcc-O1", failed_b, 1) and not cr("clang-O1", failed_b, 0) and not cr("gcc-O1", failed_b, 0))
+check("pinned complete_results: a baseline is the pinned toolchain's by its version banner (not another major, "
+      "not 'unknown')",
+      cr("clang-O1", dict(good_b, cc_version=CLANG_V)) and not cr("clang-O1", good_b)
+      and not cr("gcc-O1", dict(good_b, cc_version="gcc14-gcc (GCC) 13.3.1"))
+      and not cr("gcc-O1", dict(good_b, cc_version="unknown"))
+      and not cr("clang-O1", dict(good_b, cc_version="clang version 19.1.7"))
+      and not cr("gcc-O1", {k: v for k, v in good_b.items() if k != "cc_version"}))
 check("pinned complete_results: a lean-cc file whose compiler did not answer its version probe (a binary the "
       "loader refused: every workload failed) is not a measurement",
       not cr("lean-cc-O1", dict(failed_b, cc_version="unknown"), 1)

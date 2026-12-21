@@ -875,7 +875,8 @@ same `tests/MANIFEST` and repository inputs). Its steps are
    `run.sh`'s defaults (`NIGHTLY_PROTOCOL`). A results file counts only
    if it records an outcome for every workload and, unless sizes only,
    the compile-time experiment; GCC's and Clang's (the baselines) only
-   with no failure; `lean-cc`'s with its refusals as recorded failures.
+   with no failure and the pinned toolchain's version banner (GCC 14,
+   Clang 20; `BASELINE_BANNER`, also required by the tracker); `lean-cc`'s with its refusals as recorded failures.
    A configuration without such a file fails the job. `measure` writes `pinned.json` (the set, the commit, the
    workflow run, the artefact's CI run and the binary's sha256). Each
    results file also records its commit and workflow run (`source`).

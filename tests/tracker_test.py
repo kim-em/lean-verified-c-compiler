@@ -7342,6 +7342,20 @@ fp_bad_ = {
     "a result without its arguments": dict(fp_good_, **{"gcc-O1.json": fp_wl_("gcc-O1", args=None)}),
     "another protocol version": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", version=4)}),
     "another GCC command": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", cc_argv=["gcc"])}),
+    "a GCC of another major under the pinned name": dict(fp_good_, **{"gcc-O1.json": fp_top_(
+        "gcc-O1", cc_version="gcc14-gcc (GCC) 13.3.1 20240611")}),
+    "a GCC whose version is unknown": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", cc_version="unknown")}),
+    "a Clang of another major": dict(fp_good_, **{"clang-O1.json": fp_top_(
+        "clang-O1", cc_version="clang version 19.1.7")}),
+    "another metric": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", metric="cpu time")}),
+    "another statistic": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", statistic="mean")}),
+    "a median too large for a float": dict(fp_good_, **{"gcc-O1.json": fp_rt_("gcc-O1", median=10**400)}),
+    "a sample too large for a float": dict(fp_good_, **{"gcc-O1.json": fp_rt_(
+        "gcc-O1", samples=lambda xs_: xs_[:-1] + [10**400])}),
+    "a spread too large for a float": dict(fp_good_, **{"gcc-O1.json": fp_rt_("gcc-O1", rel_spread=10**400)}),
+    "a size too large for a float": dict(fp_good_, **{"gcc-O1.json": fp_size_("gcc-O1", load_memsz=10**400)}),
+    "idle readings too large for a float": fp_same_("index", idle_wait=dict(FP_IDLE_, reached=False,
+                                                                            loadavg=[10**400, 1.0, 1.0])),
     "a lean-cc that did not answer its version probe": dict(fp_good_, **{"lean-cc-O1.json": fp_top_(
         "lean-cc-O1", cc_version="unknown")}),
     "another CPU": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", host=dict(
@@ -7565,6 +7579,9 @@ og_quiet_ = gen.origin_html(dict(og_b_, pinned_idle_wait={"reached": True, "load
 og_unread_ = gen.grade_problem(dict(og_b_, pinned_idle_wait={"reached": False,
                                                              "note": "the wait's record could not be read"}))
 og_junk_ = gen.grade_problem(dict(og_b_, pinned_idle_wait={"reached": False}))
+og_huge_ = gen.grade_problem(dict(og_b_, pinned_idle_wait={"reached": False, "loadavg": [10**400, 1.5, float("nan")]}))
+check("generate: idle readings a float cannot hold (a huge integer, NaN) are shown as ?, not a crash",
+      og_huge_ == "the nightly run's wait for a quiet host timed out (load averages ?, 1.50, ?)")
 check("generate: an idle wait without a measured verdict (its record unreadable or malformed) is not protocol-grade, "
       "and says so, not that the wait timed out",
       og_unread_ == "the nightly run's idle wait has no verdict (the wait's record could not be read)"

@@ -379,7 +379,9 @@ a protocol-grade result has none, docs/BENCHMARKS.md, *Variance*), the
 noisy workloads named in the mark's title, and every runtime ratio from a
 file that does not record GCC's search-path variables removed
 (`protocol.unset_env`, docs/BENCHMARKS.md; the committed sample predates
-that record). A Lua runtime is compared only
+that record). These are the only conditions of the protocol the tracker
+checks (`bench/compare.py --targets` checks the rest); a file given to
+`generate.py --bench` by hand is graded on them alone. A Lua runtime is compared only
 when both files record Lua's startup variables removed (below).
 
 ## What the runtimes measure

@@ -23,6 +23,7 @@ import hashlib
 import html
 import importlib.util
 import json
+import math
 import os
 import re
 import shlex
@@ -610,6 +611,18 @@ def grade_mark(reasons, anchor):
     return f'<sup title="not protocol-grade: {esc("; ".join(reasons))}"><a href="#{anchor}">†</a></sup>'
 
 
+def loadavg_text(x):
+    """A recorded load average, to two places; "?" for anything else (a
+    huge integer included, which a float cannot hold)."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return "?"
+    try:
+        v = float(x)
+    except OverflowError:
+        return "?"
+    return f"{v:.2f}" if math.isfinite(v) else "?"
+
+
 def grade_problem(b):
     """Why results file B is not protocol-grade as to the quiet host (its
     recorded load averages, bench/run.py idle_problem; and, for a nightly
@@ -625,8 +638,7 @@ def grade_problem(b):
             note = w.get("note") if isinstance(w, dict) and isinstance(w.get("note"), str) else None
             late = f"the nightly run's idle wait has no verdict ({note or 'its record is malformed'})"
         elif isinstance(w.get("loadavg"), list):
-            late += " (load averages " + ", ".join(f"{x:.2f}" if isinstance(x, (int, float)) else "?"
-                                                   for x in w["loadavg"]) + ")"
+            late += " (load averages " + ", ".join(loadavg_text(x) for x in w["loadavg"]) + ")"
         why = f"{why}; {late}" if why else late
     return why
 
@@ -1814,9 +1826,11 @@ def index_bench_files_html(progs, bench, repo):
         return ""
     return (f'<p id="{BENCH_FILES_ID}">For each workload, the runtime columns compare the last results file of '
             "each configuration that attempted it: the newest nightly pinned run's, else the newest nightly full "
-            "set's, else the committed sample set's. A ratio from a file that is not protocol-grade (a host that was "
-            f"not quiet, a noisy runtime of any workload, spread over {NOISY_SPREAD:.0%}, or GCC's search-path "
-            "variables not recorded as removed) is marked †. The files read:</p><ul class=\"small\">"
+            "set's, else the committed sample set's. A ratio is marked † when a file it comes from had a host that "
+            "was not quiet (its recorded load averages, or a nightly run's wait for a quiet host), a noisy runtime "
+            f"of any workload (spread over {NOISY_SPREAD:.0%}), or does not record GCC's search-path variables "
+            "removed; the tracker checks no other condition of the protocol (bench/compare.py --targets does). "
+            "The files read:</p><ul class=\"small\">"
             + "".join(items) + "</ul>")
 
 

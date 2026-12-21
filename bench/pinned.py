@@ -72,7 +72,11 @@ INDEX = ["gcc-O1", "clang-O1", "gcc-Os-size", "lean-cc-O1"]
 FULL = ([f"gcc-O{n}" for n in "0123"] + [f"clang-O{n}" for n in "0123"] + ["gcc-Os-size", "lean-cc-O1"])
 # The protocol fields of every nightly results file: run.sh's defaults
 # (measure passes no option but the configuration's).
-NIGHTLY_PROTOCOL = dict(mode="target", workloads="all", reps=5, warmup=1, compile_reps=3, compile_input=None)
+NIGHTLY_PROTOCOL = dict(mode="target", workloads="all", reps=5, warmup=1, compile_reps=3, compile_input=None,
+                        metric="wall-clock seconds of the whole process", statistic="median")
+# The baselines' version banners (bench/run.py cc_version) as the pinned
+# toolchain prints them: GCC and Clang of GCC's and CLANG's majors.
+BASELINE_BANNER = {"gcc": re.compile(r"\S+ \(GCC\) 14\.\d"), "clang": re.compile(r"clang version 20\.\d")}
 CPU = 8  # run.sh's default --cpu, which the nightly measures on (host.pinned_cpu)
 # The full set runs on Sundays (UTC) and when a dispatch asks for it.
 FULL_WEEKDAY = 6  # datetime.weekday(): Monday 0 ... Sunday 6
@@ -308,7 +312,11 @@ def complete_results(path, rc, name, extra=()):
         if not name.endswith("-size") and not (isinstance(b.get("compile_time"), dict) or "compile-time" in fails):
             return False
     if not name.startswith("lean-cc-"):
-        return rc == 0 and not fails
+        # The pinned toolchain's banner: a runner whose toolchain drifted
+        # (or a compiler that printed none, "unknown") is not the baseline.
+        comp = name.split("-")[0]
+        return (rc == 0 and not fails and isinstance(b.get("cc_version"), str)
+                and BASELINE_BANNER[comp].match(b["cc_version"]) is not None)
     # lean-cc answered run.py's version probe (bench/run.py cc_version):
     # a binary that never ran (a loader refusing it) fails every workload,
     # which is not a measurement of it.
