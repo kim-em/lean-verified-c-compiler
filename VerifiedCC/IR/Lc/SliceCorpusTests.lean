@@ -10,7 +10,8 @@ import VerifiedCC.IR.Lc.LowerTests
 Every program of `tests/intake/accept` satisfies `Typed` and lowers to a
 well-formed unit (`Lc.Ok`) whose symbols are the C semantics'
 (`C.unitSyms`), and every program of `tests/intake/reject` is rejected,
-but for the exclusions `checkSlice` lists. Read while this module
+but for the exclusions `checkSlice` lists (directives, driver-only
+markers, `profileOnly`). Read while this module
 elaborates: it is the root of lakefile.toml's `IntakeFixtureTests`, whose
 inputs are those files (issue #1109). No module of the `VerifiedCC`
 library imports it.
@@ -25,8 +26,12 @@ without it, is in the slice. -/
 def profileOnly : List String := ["atomic-lock-free.c", "atomic-struct.c"]
 
 /-- Lower every accepted program (well formed, with the C symbols) and
-reject every rejected one but `profileOnly`'s; an exception fails the
-build. -/
+reject every rejected one (a frontend error or the intake's refusal),
+of the C files under tests/intake/accept and tests/intake/reject at any
+depth; an exception fails the build. Skipped: a file with a
+preprocessing directive or a driver-only `expect:` marker (left to
+tests/run.sh's driver loops, which read the top level of each directory
+only), and `profileOnly`'s two files. -/
 def checkSlice : IO PUnit := do
   let dir : System.FilePath := "tests/intake"
   for (sub, accept) in [("accept", true), ("reject", false)] do
@@ -36,7 +41,8 @@ def checkSlice : IO PUnit := do
       let src ← IO.FS.readFile f
       -- `parse` reads the text without a preprocessor: a program with a
       -- preprocessing directive (`#include`, `#define`, `#if`, ...) is
-      -- the driver's test (`tests/run.sh`), which preprocesses it.
+      -- the driver's test (`tests/run.sh`, at the top level of each
+      -- directory), which preprocesses it.
       if hasDirective src then continue
       -- So is a program the driver refuses on the syntax tree, before the
       -- intake (`Driver.alignedMemberAt`).

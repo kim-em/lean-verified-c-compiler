@@ -112,20 +112,24 @@ roots = ["FrozenTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests
 # the modules another trace, which Lake elaborates unless it has a result
 # for that trace already. Lake gives a module the last declared library
 # that has it, so these come after `VerifiedCC`; `Tests` no longer has
-# their roots. They are default targets, and no module of another
-# library imports theirs (the `VerifiedCC.lean` root does not), so the
-# libraries' imports have no cycle (`:shared` follows them) and each
-# library's `:static` has the modules its own need. A module that comes
+# their roots. They are default targets. No module of `VerifiedCC`
+# imports theirs (the `VerifiedCC.lean` root does not), and `Tests`
+# (CompiledLoadedTests, LinkConjunctTests) imports LinkPipelineTests,
+# whose library imports nothing of `Tests`: the libraries' imports have
+# no cycle (`:shared` follows them), and `VerifiedCC:static` needs none
+# of their objects. A module that comes
 # to read another file needs it added here, in a library of this kind.
 #
 # Hashes are of the bytes (`text = false`): the frontend reads a CRLF
 # file otherwise than its LF form. An `input_dir` trace is its files'
 # hashes in path order, not their names, so a reader of a directory
 # reads all of its C files at any depth (`LowerTests.cFilesUnder`), as
-# the `input_dir` does, and a file a test opens or treats by its name (by
-# its exact path: SliceCorpusTests's `profileOnly`) is an `input_file`,
-# whose build fails when it is renamed away. The inputs are assumed not
-# to change while Lake builds.
+# the `input_dir` does. A file a test needs and opens or treats by its
+# name (by its exact path: SliceCorpusTests's `profileOnly`) is an
+# `input_file`, whose build fails when it is renamed away; an optional
+# file read by name if present is an `input_dir` filtered on that name
+# (frozen-kernel-binding). The inputs are assumed not to change while
+# Lake builds.
 
 [[input_dir]]
 name = "intake-accept"
@@ -225,12 +229,21 @@ path = "tests/link-units/md-decl-swapped.c"
 name = "link-unit-md-inc-rows"
 path = "tests/link-units/md-inc-rows.c"
 
-# Every file of the directory, so that one added there (an optional
-# binding file, `m.local.json`, which `include_c` reads if present)
-# changes the trace.
+# Every file of the directory, so that a file added there changes the
+# trace.
 [[input_dir]]
 name = "frozen-kernel"
 path = "tests/lean/frozen-kernel"
+
+# The optional binding file, which `include_c` reads if it is present
+# (`m.local.json`, beside the manifest): the files of that name, none
+# while it is absent, so that a file renamed to it, its bytes kept,
+# changes the trace too. (An empty directory of that name, which
+# `include_c` refuses, has no files and is not seen.)
+[[input_dir]]
+name = "frozen-kernel-binding"
+path = "tests/lean/frozen-kernel"
+filter.fileName = ["m.local.json"]
 
 [[input_file]]
 name = "frozen-kernel-m-json"
@@ -292,4 +305,4 @@ needs = ["link-image-rw-main", "link-image-unused-decl", "link-unit-ai8-g-decl",
 name = "FrozenKernelFixtureTests"
 srcDir = "tests/lean"
 roots = ["FrozenKernelTests"]
-needs = ["frozen-kernel", "frozen-kernel-m-json", "frozen-kernel-m-records-k-c-json", "frozen-kernel-src-k-c", "frozen-kernel-src-local-h", "frozen-kernel-sys-inner-h", "frozen-kernel-sys-sh-h"]
+needs = ["frozen-kernel", "frozen-kernel-binding", "frozen-kernel-m-json", "frozen-kernel-m-records-k-c-json", "frozen-kernel-src-k-c", "frozen-kernel-src-local-h", "frozen-kernel-sys-inner-h", "frozen-kernel-sys-sh-h"]

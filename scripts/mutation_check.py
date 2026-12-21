@@ -8136,9 +8136,9 @@ EVAL_WORDS = ("run_cmd", "run_elab", "run_meta", "#eval")
 EVAL_EXEMPT = {
     ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 978, "#eval show CoreM _root_.Unit from do"):
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
-    ("VerifiedCC/Compile/PipelineTests.lean", 99, "#eval checkPipeline"):
+    ("VerifiedCC/Compile/PipelineTests.lean", 100, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/SliceCorpusTests.lean", 82, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/SliceCorpusTests.lean", 88, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/C/SemTestsRestriction1.lean", 340, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
@@ -8150,7 +8150,7 @@ EVAL_EXEMPT = {
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 76, "#eval checkGap"):
         "an IO check of one program that throws on a failure; adds no declaration",
-    ("tests/lean/FrozenKernelTests.lean", 156, "#eval show CoreM Unit from do"):
+    ("tests/lean/FrozenKernelTests.lean", 158, "#eval show CoreM Unit from do"):
         "reads the environment's SystemFiles constants (no well-founded recursion, no other implementation) "
         "and throws if one is; adds nothing",
     ("tests/lean/LogicTests.lean", 1367, "run_elab do"):

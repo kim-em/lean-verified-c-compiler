@@ -59,7 +59,8 @@ def checkPipeline : IO PUnit := do
   for f in cs do
     let src ← IO.FS.readFile f
     -- Read without a preprocessor: a program with a preprocessing
-    -- directive is the driver's test (`tests/run.sh`).
+    -- directive is the driver's test (`tests/run.sh`, which reads the
+    -- top level of tests/intake/accept only).
     if Lc.LowerTests.hasDirective src then continue
     match Lc.LowerTests.parse src with
     | .error e => throw (IO.userError s!"{f}: {e}")

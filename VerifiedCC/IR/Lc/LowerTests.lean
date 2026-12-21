@@ -19,8 +19,9 @@ Build-time tests, on C sources parsed and elaborated by the frontend
 * the source predicates: a unit outside the slice or with a
   function of 23 parameters is rejected with its reasons (`Slice`,
   `Bounds`);
-* the intake corpus (`tests/intake`) is checked in
-  `SliceCorpusTests`, a module of a fixture library (lakefile.toml).
+* the intake corpus (`tests/intake/accept` and `tests/intake/reject`)
+  is checked in `SliceCorpusTests`, a module of a fixture library
+  (lakefile.toml).
 
 Owner: lane A.
 -/
