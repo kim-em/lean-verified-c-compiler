@@ -264,6 +264,7 @@ def evalPrep (g : MVarId) (h : Option FVarId) (target : Bool) :
     pure ls
   let base ← [``VerifiedCC.Logic.condVal, ``VerifiedCC.Logic.pureVal, ``VerifiedCC.Logic.cvalOf,
       ``VerifiedCC.Logic.valOf, ``VerifiedCC.Logic.condVal_eq_pureVal, ``VerifiedCC.Logic.condPure,
+      ``VerifiedCC.Logic.opTruth_some,
       ``LeanCFrontend.Ast.Expr.ty, ``Option.getD_some, ``Option.getD_none, ``Option.map_some,
       ``Option.map_none, ``Option.isSome_some, ``Option.isSome_none, ``ne_eq, ``not_true_eq_false,
       ``Bool.and_true, ``Bool.true_and, ``Bool.and_self].mapM fun n =>
@@ -558,12 +559,29 @@ partial def pureShape (e : Expr) : MetaM Bool := do
   | .anonymous => return true
   | _ => return false
 
+/-- Whether `e` may be a pointer operand of `!`, `&&` or `||` whose
+truth `opTruth` takes: a pointer `ptrShape` admits, or the read of a
+member (`p->next`), whose `ptrVal` the side condition decides. -/
+def ptrOperandShape (e : Expr) : MetaM Bool := do
+  if ← ptrShape (fun _ => pure true) e then return true
+  let (h, args) ← headOf e
+  unless h == ``LeanCFrontend.Ast.Expr.mk do return true
+  let (nh, nargs) ← headOf (argN args 0)
+  unless nh == ``LeanCFrontend.Ast.ExprNode.conv do return false
+  let (kh, _) ← headOf (argN nargs 0)
+  unless kh == ``LeanCFrontend.Ast.ConvKind.lvalue || kh == .anonymous do return false
+  let (lh, largs) ← headOf (argN nargs 1)
+  unless lh == ``LeanCFrontend.Ast.Expr.mk do return true
+  let (mh, _) ← headOf (argN largs 0)
+  return mh == ``LeanCFrontend.Ast.ExprNode.member || mh == .anonymous
+
 /-- Whether `e` may be a condition `condVal` evaluates: a pointer
-comparison of two operands `ptrVal` may evaluate, `!` of a condition,
-`&&` or `||` whose left operand is a condition, or a pure expression
-(`pureShape`). The right operand of `&&` or `||` is not screened: it
-may be skipped (C17 6.5.13p4, 6.5.14p4), as in `p != q && p++`, and
-whether it is needed is the side condition's (`condVal`). -/
+comparison of two operands `ptrVal` may evaluate, `!` of a condition or
+a pointer (`ptrOperandShape`), `&&` or `||` whose left operand is a
+condition or a pointer, or a pure expression (`pureShape`). The right
+operand of `&&` or `||` is not screened: it may be skipped (C17
+6.5.13p4, 6.5.14p4), as in `p != q && p++`, and whether it is needed is
+the side condition's (`condVal`). -/
 partial def condShape (e : Expr) : MetaM Bool := do
   let (h, args) ← headOf e
   unless h == ``LeanCFrontend.Ast.Expr.mk do return true
@@ -575,9 +593,10 @@ partial def condShape (e : Expr) : MetaM Bool := do
     -- Not `<` and the like: `condVal` of those is `none` by evaluation,
     -- which the side condition's check finds (`decidedFalse`).
     return (← ptrShape pureShape (argN nargs 2)) && (← ptrShape pureShape (argN nargs 3))
-  | ``LeanCFrontend.Ast.ExprNode.logNot => condShape (argN nargs 0)
+  | ``LeanCFrontend.Ast.ExprNode.logNot =>
+    return (← condShape (argN nargs 0)) || (← ptrOperandShape (argN nargs 0))
   | ``LeanCFrontend.Ast.ExprNode.logAnd | ``LeanCFrontend.Ast.ExprNode.logOr =>
-    condShape (argN nargs 0)
+    return (← condShape (argN nargs 0)) || (← ptrOperandShape (argN nargs 0))
   | _ => pureShape e
 
 /-- `rule` if the expression `e` may be pure (`pureShape`). -/
