@@ -18,8 +18,9 @@ units, each a plain function of `Linked`, turn some common definitions
   definition is the object, and the commons are its declarations (C17
   6.9p5 allows one external definition; J.5.11 is the context of the
   multiple-definition extension, not this precedence).
-  The source is attribute-free (`WF.noObjAttrs`): the rewrite reads no
-  binding, so a weak definition would count as strong here. A `static int x = 7;` elsewhere is
+  The rewrite assumes ordinary binding, as `WF.noObjAttrs` gives (which
+  admits only default and hidden visibility): it reads no binding, so a
+  weak definition would count as strong here. A `static int x = 7;` elsewhere is
   another object (C17 6.2.2p2-3) and shadows nothing.
 * `Linked.overrideCommons names`: the commons of the names `names`, which
   the statements take to be those a foreign regular definition provides
@@ -63,9 +64,10 @@ def Linked.rewriteCommons (L : Linked) (names : List String) : Linked :=
 
 /-- The names of the common definitions of `L` that a strong external
 object definition of the same linked symbol shadows: some unit defines
-the name by an external object definition that is not common. Of
-attribute-free source (`WF.noObjAttrs`): a weak definition, which the
-common would win against, is not told apart. -/
+the name by an external object definition that is not common. It
+assumes ordinary binding, as `WF.noObjAttrs` gives (default and hidden
+visibility only): a weak definition, which the common would win
+against, is not told apart. -/
 def Linked.shadowedCommons (L : Linked) : List String :=
   ((L.units.flatMap fun P => (P.globals.toList.filter (·.isCommonDef)).map (·.symbol)).filter fun n =>
     L.units.any fun P => P.globals.any fun g =>

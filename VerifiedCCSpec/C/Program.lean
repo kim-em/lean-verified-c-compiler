@@ -44,7 +44,9 @@ structure Linked where
   rewrite of the linked source made a declaration
   (`Linked.dropShadowedCommons`, `Linked.overrideCommons`) stays a symbol
   of the link at its own position (`unitSyms`), so the symbols' order,
-  and so the numbering of the startup blocks, is unchanged, and an entity
+  and so the numbering of the startup blocks, is unchanged (for a unit
+  with one global entry per symbol, as the frontend's: retaining a
+  symbol keeps every entry of it), and an entity
   no unit names (a foreign `int *p = &x;` read through by our code) keeps
   its block. None for the units as elaborated (`srcOf`). -/
   retained : Nat → List String := fun _ => []

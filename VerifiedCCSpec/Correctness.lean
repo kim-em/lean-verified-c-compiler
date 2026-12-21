@@ -146,9 +146,10 @@ binds a library's calls to functions it defines to its own definitions
 (D1), whatever an executable's lookup would find for the same name. A
 shared object's caller may announce its own stack's objects (#645 PR
 C2b; of a shared object's stack, the footprint's stack term keeps only
-the 16 bytes below it). The abstract shared-object link admits commons;
-the image check refuses a checked `.lib` image when one of our units
-contributes a common (docs/design/COMMONS.md, section 9).
+the 16 bytes below it). The abstract shared-object link admits commons.
+The common-aware image check is to refuse a checked `.lib` image when one
+of our units contributes a common (docs/design/COMMONS.md, section 9,
+planned); in this draft the intake refuses our commons before emission.
 
 **What the traces cover** (PR 21's seventh review). The environment's
 memory operations and I/O are events during an external call
@@ -407,8 +408,8 @@ def ImageStart (units : List (Opts × Ast.Program)) (S : C.Linked) (L : Link.Lin
 `L` with the stack `st`: the link's symbol addresses
 (`Open.addrNat`), where a call out to the function `f` must go, and the
 byte ranges of the objects with static storage duration whose type has a
-volatile part that the units define, or declare and use
-(`Open.volRangesOf`), which an access of our instructions that performs
+volatile part that the units define, or declare and use, or retain
+(`C.Linked.retained`; `Open.volRangesOf`), which an access of our instructions that performs
 no source volatile access touches only by ending its block with
 `forbidden` (`Abi.AccsMatch`). -/
 def abiCtx (F : Open.Iface) (L : Link.Linked) (st : Link.Linked.Stack) : Abi.Ctx :=
@@ -539,10 +540,12 @@ alignment as the frontend gives it (`GlobalVar.align`). Declarations
 contribute nothing. The contributions are each unit's own, fixed before
 the link (C17 6.9.2p1-2 classify each unit's definitions): a unit's
 common is a request whether or not another unit defines the name
-strongly. The classification is of the attribute-free source
-(`C.Linked.WF`'s `noObjAttrs`, the slice's): it reads no binding, so a
-weak definition (`__attribute__((weak))`) would be `strong` here; a
-caller over attributed source needs a binding-aware one. -/
+strongly. The classification assumes ordinary binding, as
+`C.Linked.WF` gives (`noObjAttrs` for objects, `noFunAttrs` for
+functions; both admit only default and hidden visibility): it reads no
+binding, so a weak object or function definition
+(`__attribute__((weak))`) would be `strong` here; a caller over
+attributed source needs a binding-aware one. -/
 def sourceContributions (units : List (Opts × Ast.Program)) (i : Nat) : List Link.Contribution :=
   match units[i]? with
   | none => []
@@ -615,9 +618,10 @@ def interfaceNames (units : List (Opts × Ast.Program)) : List Label :=
 unit has a common definition (`GlobalVar.isCommonDef`) of `n`, and `n`'s
 expected resolution is a regular provider of a foreign component. -/
 def overriddenCommons (units : List (Opts × Ast.Program)) (foreign : List Link.Component) : List Label :=
-  let ics := inputContributions units foreign
+  -- The contributions are computed once, at the first common name, if any.
+  let ics : Thunk (List (Link.InputDefId × Link.Contribution)) := Thunk.mk fun _ => inputContributions units foreign
   ((units.flatMap fun u => (u.2.globals.toList.filter (·.isCommonDef)).map (·.symbol)).eraseDups).filter fun n =>
-    match expectedResolution ics n with
+    match expectedResolution ics.get n with
     | some (.regular x) => decide (units.length ≤ x.comp)
     | _ => false
 
@@ -659,10 +663,10 @@ the address `a`.**
   definition fits the need (`ProviderFits`).
 * Under `commonStorage size align`: `a` is the allocation's base, a
   multiple of `align`; its pieces (`Link.Linked.commonPieces`, the
-  linker's) are `.bss` pieces, contiguous, exactly covering `[a, a +
-  size)`, the first labelled `n` at `a` (a label directive of `n` at
-  `a`, `LabelAt`, so the realiser alone pins the label to the base) and
-  the others unlabelled, and no
+  linker's) are pieces of the link (`L.pieces`) and `.bss` pieces,
+  contiguous, exactly covering `[a, a + size)`, the first labelled `n`
+  only, by a label directive at its start `a` (`LabelAt`), and the
+  others unlabelled, and no
   other piece of `L` carries `n`; the need is storage, met by the first
   piece: no more bytes than it has, and an alignment dividing `a`. (When
   our units contribute the common, that piece is our source extent; the
@@ -671,8 +675,8 @@ def RealizesStorageOrCode (L : Link.Linked) (n : Label) (k : Need) : Link.Resolu
   | .regular x, a => ∃ d, Link.winningRow L.inputs n = some (x, d) ∧
       ∃ (i : Nat) (p : Link.Piece), L.pieces[i]? = some p ∧ L.owners[i]? = some (some x.comp) ∧ LabelAt p n a ∧ ProviderFits k d p a
   | .commonStorage size align, a => a % align = 0 ∧
-      ∃ p ps, (p :: ps) <:+: L.commonPieces ∧ (∀ q ∈ p :: ps, q.kind = .bss) ∧ p.base = a ∧ p.labels = [n] ∧
-        LabelAt p n a ∧
+      ∃ p ps, (p :: ps) <:+: L.commonPieces ∧ (∀ q ∈ p :: ps, q ∈ L.pieces ∧ q.kind = .bss) ∧ p.base = a ∧
+        p.labels = [n] ∧ LabelAt p n a ∧
         (∀ q ∈ ps, q.labels = []) ∧
         (∀ (i : Nat) q q', (p :: ps)[i]? = some q → (p :: ps)[i + 1]? = some q' → q.hi = q'.base) ∧
         ((p :: ps).map Link.Piece.size).sum = size ∧ (∀ q ∈ L.pieces, n ∈ q.labels → q = p) ∧
@@ -728,11 +732,12 @@ def Placed (objs : List Backend.X64.Object) (bases : List (List Nat)) (commons :
     (∀ p ∈ ps, p.hi ≤ 2 ^ 47) ∧ ps.Pairwise Apart
 
 /-- `keepsLabel` over the contributions `ics` of a link whose foreign
-components start at index `off`. -/
-def keepsLabelIn (ics : List (Link.InputDefId × Link.Contribution)) (off j : Nat) (c : Link.Component)
+components start at index `off`, computed only for a label of a
+regular row. -/
+def keepsLabelIn (ics : Thunk (List (Link.InputDefId × Link.Contribution))) (off j : Nat) (c : Link.Component)
     (l : Label) : Bool :=
   !(c.defs.any fun d => d.name == l && d.form == .regular) ||
-    match expectedResolution ics l with
+    match expectedResolution ics.get l with
     | some (.regular x) => x.comp == off + j
     | _ => false
 
@@ -741,13 +746,14 @@ combined resolution: it defines `l` by no regular row, or its row of `l`
 is the provider (`expectedResolution` over `inputContributions`). -/
 def keepsLabel (units : List (Opts × Ast.Program)) (foreign : List Link.Component) (j : Nat)
     (c : Link.Component) (l : Label) : Bool :=
-  keepsLabelIn (inputContributions units foreign) units.length j c l
+  keepsLabelIn (Thunk.mk fun _ => inputContributions units foreign) units.length j c l
 
 /-- **The foreign labels that survive resolution**: the labels of the
 foreign components that the combined resolution keeps (`keepsLabel`),
 over the units' contributions and the foreign components' together. -/
 def keptLabels (units : List (Opts × Ast.Program)) (foreign : List Link.Component) : List Label :=
-  let ics := inputContributions units foreign
+  -- The contributions are computed once, at the first label of a regular row, if any.
+  let ics : Thunk (List (Link.InputDefId × Link.Contribution)) := Thunk.mk fun _ => inputContributions units foreign
   foreign.zipIdx.flatMap fun (c, j) => c.labels.filter (keepsLabelIn ics units.length j c)
 
 /-- The winning foreign definition of `n` under the combined resolution,
@@ -783,8 +789,11 @@ def ProviderFor (units : List (Opts × Ast.Program)) (foreign : List Link.Compon
 
 /-- **Foreign components fit for the units** (with `commons` the common
 bases, `envRet` the label the link model requires in foreign code of an
-executable, `Link.linkWith`, and `prof` the link's profile): what each
-check of the model's linker asks of foreign code, a field per check.
+executable, `Link.linkWith`, and `prof` the link's profile): what the
+checks of the model's linker ask of foreign code (a field per check, or
+several for one, as for `duplicateLabel`), and, in `providerFits` and
+`providersApart`, what the totality conclusion's provider fit and
+disjointness ask.
 Where the check reads the link after resolution, so does the field: it
 reads the combined resolution of the units' contributions and the
 foreign components' (`inputContributions`, `expectedResolution`,

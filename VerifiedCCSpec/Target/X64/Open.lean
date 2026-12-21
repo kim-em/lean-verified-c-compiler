@@ -204,7 +204,9 @@ structure Iface where
   where it compares that extent with a volatile object's (`volsFit`).
   For an object that
   only these declarations declare (none gives it a size, so `objs` does
-  not list it), `declsFit` checks only the address's alignment, (d), and
+  not list it), `declsFit` checks only the address's alignment, (d), and,
+  when the link has a split common tail, that the address is at or past
+  every tail's end, (f), and
   `objsFit` nothing: its block's size is the environment's choice, not
   tied to the symbol's extent (whenever volatile ranges are selected,
   `volsFit` checks the symbol's extent, whether or not the object is
@@ -213,7 +215,8 @@ structure Iface where
   case). -/
   objAligns : List (Label × Nat × Nat)
   /-- The globals whose type has a volatile part (`C.hasVolatile`) that
-  our units define, or declare and use, by label (`volsOf`; it does not
+  our units define, or declare and use, or retain (`C.Linked.retained`),
+  by label (`volsOf`; it does not
   look at storage duration, and these are objects of static storage
   duration because the slice refuses `_Thread_local`), with their
   extent (`VolExtent`: the size their type gives them,
@@ -775,13 +778,15 @@ its size is the symbol table's. The check asks:
   (`objRanges`, the ranges of `Image.visible` besides our pieces). A tail
   is the environment's storage outside the interface, which it may change
   unlisted; a symbol whose recorded size reaches into one is refused even
-  when its source extent ends before it. When the link has a tail, every
-  entry of `F.objAligns` must also be an entry of `F.objs`: a declaration
-  of no size anywhere (`extern int y[];`) has no checked source extent,
-  while the C semantics gives its object a block of positive size
-  (`C.InitBlock.objEnv`), so such a block could reach into a tail with
-  its recorded range empty. A link with no common allocation has no tail
-  and the clause holds at once (it builds neither list).
+  when its source extent ends before it. When the link has a tail, the
+  label of every entry of `F.objAligns` must have a sized declaration
+  (an entry of `F.objs`), or an address at or past the end of every
+  tail: a declaration of no size anywhere (`extern int y[];`) has no
+  checked source extent, while the C semantics gives its object a block
+  of positive size (`C.InitBlock.objEnv`), so such a block before a tail
+  could reach into it with its recorded range empty. A link with no
+  common allocation has no tail and the clause holds at once (it builds
+  neither list).
 
 An image failing it is rejected, which is sound, since the theorems
 assume it. The check is the loader model's restriction, on symbol kinds,
@@ -820,7 +825,10 @@ def declsFit (L : Link.Linked) (F : Iface) : Bool :=
     | none => false) &&
   (ourMentionsOf L).all (fun l => (addrNat L l).isSome) &&
   (L.commonTails.isEmpty ||
-    F.objAligns.all (fun (l, _, _) => F.objs.any (·.1 == l)) &&
+    F.objAligns.all (fun (l, _, _) => F.objs.any (·.1 == l) ||
+      match addrNat L l with
+      | some a => L.commonTails.all fun (_, thi) => decide (thi ≤ a)
+      | none => false) &&
     ((F.objs.filterMap fun (l, n, _) => (addrNat L l).map fun a => (a, a + n)) ++ objRanges L F.declares).all
       fun (lo, hi) => L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo))
 
@@ -1062,9 +1070,12 @@ the array, as `C.InitBlock.objEnv` reads it, `C.scalarSize` (`1` for an
 element of no scalar size): `VolExtent.elems`; Codex's second and fourth
 reviews of PR #142). `tags` are the units' tags, in order. -/
 def volsOf (S : C.Linked) (tags : List String) : List (Label × VolExtent) :=
-  (S.units.zip tags).zipIdx.flatMap fun ((P, tag), u) => P.globals.toList.filterMap fun g =>
+  (S.units.zip tags).zipIdx.flatMap fun ((P, tag), u) =>
+    -- The unit's retained list is computed once, at its first unused volatile declaration, if any.
+    let keep : Thunk (List String) := Thunk.mk fun _ => S.retained u
+    P.globals.toList.filterMap fun g =>
     if C.hasVolatile g.type &&
-        (g.status != .declaration || (C.usedSyms P).contains g.symbol || (S.retained u).contains g.symbol) then
+        (g.status != .declaration || (C.usedSyms P).contains g.symbol || keep.get.contains g.symbol) then
       some (if g.linkage == .external then g.symbol else localLabel tag g.symbol,
         match (C.objSize S.target P.composites g.type.ty).or
             (if g.linkage == .external then completeSize S g.symbol else none) with
