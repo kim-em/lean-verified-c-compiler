@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import Main.StartSize
+import Main.StartVols
 
 /-!
 # Piece 2: the startup memory is of the shape of the units after the passes (`startBlocksPiece`)
