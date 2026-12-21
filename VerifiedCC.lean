@@ -320,6 +320,7 @@ import VerifiedCC.Proof.Linearise.Catchup
 import VerifiedCC.Proof.Linearise.Sim
 import VerifiedCC.Proof.Linearise.Correct
 import VerifiedCC.Proof.Linearise.Fresh
+import VerifiedCC.Proof.Linearise.LA
 import VerifiedCC.Proof.Ssa.Rename
 import VerifiedCC.Proof.Ssa.Consistent
 import VerifiedCC.Proof.Ssa.Rel

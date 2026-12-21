@@ -18,16 +18,17 @@ Two invariants give it.
 * Every reachable state is related to an `Lc` state (`reach`): so an
   `alloc ss` is the code of a scope of the function body, under the
   enclosing scopes `env` of the relation, and its slots are distinct and
-  none of `env`'s or a parameter (`StmtOK`). The live list is the `Lc`
-  continuation's scopes, each a scope of `env` or the parameters, with
-  those slots' instances (`KI`).
+  none of `env`'s, a parameter or a dynamic slot (`StmtOK`). A live
+  block is the instance of a dynamic slot (`LR`) or a block of the `Lc`
+  continuation's scopes, which only slots of `env` or the parameters
+  have as instance (`KI.owner`).
 * In every reachable state, each activation's slot instances are below
   the memory's next block identifier and are distinct for distinct slots
   (`SV`, a property of the block semantics alone): allocation takes new
   identifiers.
 
-So a slot of `ss` whose instance is live would share it with a slot of
-`env` or a parameter, which it is not.
+So a slot of `ss` whose instance is live would share it with a dynamic
+slot, a slot of `env` or a parameter, which it is not.
 
 Owner: lane B.
 -/
@@ -121,12 +122,12 @@ theorem go_alloc : ∀ (s : Lc.Stmt) (env : List Ctl) (kt : Tail) (st : St) {ss 
         exact List.mem_of_mem_drop this
     · cases hg
 
-theorem ki_alloc {F σ env k kt} (h : KI B F σ env k kt) : ∀ {ss b}, kt.1 = .alloc ss :: b →
+theorem ki_alloc {F σ T Δ env k kt} (h : KI B F σ T Δ env k kt) : ∀ {ss b}, kt.1 = .alloc ss :: b →
     ∃ s, StmtOK B F env s ∧ (ss.Sublist s.binders ∨ GotoAlloc env s ss) := by
   intro ss b hb
   induction h generalizing b with
   | top => cases hb
-  | seq _ hs _ ih =>
+  | seq _ hs _ _ ih =>
     rcases go_alloc _ _ _ _ hb with h1 | ⟨_, h1⟩ | h1
     · exact ⟨_, hs, .inl h1⟩
     · exact ih h1
@@ -136,55 +137,26 @@ theorem ki_alloc {F σ env k kt} (h : KI B F σ env k kt) : ∀ {ss b}, kt.1 = .
   | scope => cases hb
   | jump => cases hb
 
-theorem mem_of_map_some {σ : Slots} {xs : List SlotId} {bs : List BlockId} (h : xs.map σ = bs.map some)
-    {b : BlockId} (hb : b ∈ bs) : ∃ y ∈ xs, σ y = some b := by
-  have : some b ∈ xs.map σ := h ▸ List.mem_map_of_mem hb
-  simpa using this
-
-/-- Every instance of the continuation's scopes is the instance of a
-slot of an enclosing scope or of a parameter. -/
-theorem ki_scopes {F σ env k kt} (h : KI B F σ env k kt) :
-    ∀ b ∈ k.scopes, ∃ y ∈ scopeSlots env ++ F.params.map (·.1), σ y = some b := by
-  induction h with
-  | top hm =>
-    intro b hb
-    simp only [Lc.Cont.scopes, List.append_nil] at hb
-    obtain ⟨y, hy, he⟩ := mem_of_map_some hm hb
-    exact ⟨y, by simp only [scopeSlots, List.nil_append]; exact hy, he⟩
-  | seq _ _ _ ih => exact ih
-  | block _ _ ih => exact fun b hb => by simpa [scopeSlots] using ih b hb
-  | loop _ _ _ _ _ ih => exact fun b hb => by simpa [scopeSlots] using ih b hb
-  | scope _ hm _ _ ih =>
-    intro b hb
-    simp only [Lc.Cont.scopes, List.mem_append] at hb
-    rcases hb with hb | hb
-    · obtain ⟨y, hy, he⟩ := mem_of_map_some hm hb
-      exact ⟨y, by simp [scopeSlots, hy], he⟩
-    · obtain ⟨y, hy, he⟩ := ih b hb
-      refine ⟨y, ?_, he⟩
-      simp only [scopeSlots, List.mem_append] at hy ⊢
-      rcases hy with hy | hy <;> simp [hy]
-  | jump _ _ _ ih => exact ih
-
 /-- At a related `alloc ss`, the slots are distinct and none has a live
 instance, if distinct slots have distinct instances. -/
 theorem rel_alloc {us : List Lc.Unit} {i T s} (h : Rel us i T s) {ss body term a stk m}
     (he : T = .run (.alloc ss :: body) term a stk m) (hinj : SlotsInj a.slots) :
     ss.Nodup ∧ ∀ x ∈ ss, a.instances [x] = [] := by
   cases h with
-  | @run t s₀ k a₀ stk₀ stk₀' m₀ env hck hsi hsuf hstk =>
+  | @run t s₀ k a₀ stk₀ stk₀' m₀ env T Δ L hck _ hsi hLR hax hsuf hstk =>
     simp only [Cfg.State.run.injEq] at he
     obtain ⟨h1, -, rfl, -, -⟩ := he
-    obtain ⟨kt, st, hk, hs, -, rfl⟩ := hsi
+    obtain ⟨kt, st, Δ', hk, hs, -, rfl, -⟩ := hsi
     obtain ⟨s', hs', hsub⟩ : ∃ s', StmtOK a₀.fn.body (lineariseFunc a₀.fn) env s' ∧
         (ss.Sublist s'.binders ∨ GotoAlloc env s' ss) := by
       rcases go_alloc _ _ _ _ h1 with h2 | ⟨_, h2⟩ | h2
       · exact ⟨_, hs, .inl h2⟩
       · exact ki_alloc hk h2
       · exact ⟨_, hs, .inr h2⟩
-    have hfresh : ss.Nodup ∧ ∀ x ∈ ss, x ∉ scopeSlots env ++ (lineariseFunc a₀.fn).params.map (·.1) := by
+    have hfresh : ss.Nodup ∧ (∀ x ∈ ss, x ∉ scopeSlots env ++ (lineariseFunc a₀.fn).params.map (·.1)) ∧
+        ∀ x ∈ ss, x ∉ (lineariseFunc a₀.fn).dyns.map (·.id) := by
       rcases hsub with hsub | hg
-      · refine ⟨hs'.nodup.sublist hsub, fun x hx hx' => ?_⟩
+      · refine ⟨hs'.nodup.sublist hsub, fun x hx hx' => ?_, fun x hx => hs'.nodyn x (hsub.subset hx)⟩
         rcases List.mem_append.1 hx' with h | h
         · exact hs'.disj x (hsub.subset hx) h
         · exact hs'.par x (hsub.subset hx) h
@@ -193,7 +165,7 @@ theorem rel_alloc {us : List Lc.Unit} {i T s} (h : Rel us i T s) {ss body term a
         have hm := Lc.mem_cands_binders (Lc.mem_of_seek hseek).1
         have hsub' : ss.Sublist a₀.fn.body.binders :=
           ((List.sublist_flatten_of_mem hss).trans (List.sublist_append_left _ _)).trans hm
-        refine ⟨hB.1.sublist hsub', fun x hx hx' => ?_⟩
+        refine ⟨hB.1.sublist hsub', fun x hx hx' => ?_, fun x hx => (stmtOK_body hck).nodyn x (hsub'.subset hx)⟩
         rcases List.mem_append.1 hx' with h | h
         · exact hnot x hx h
         · exact hB.2 x (hsub'.subset hx) h
@@ -205,12 +177,15 @@ theorem rel_alloc {us : List Lc.Unit} {i T s} (h : Rel us i T s) {ss body term a
       simp only [cact, hσ, List.filter_cons, List.filter_nil]
       split
       · rename_i hb
-        obtain ⟨y, hy, hσy⟩ := ki_scopes hk b (of_decide_eq_true hb)
-        have hxy := hinj x y b (by simpa [cact] using hσ) (by simpa [cact] using hσy)
-        subst hxy
-        exact absurd hy (hfresh.2 x hx)
+        have hσ' : a₀.slots x = some b := hσ
+        rcases hLR.mem b (of_decide_eq_true hb) with ⟨y, hy, hσy⟩ | hbk
+        · have hxy := hinj x y b (by simpa [cact] using hσ) (by simpa [cact] using hσy)
+          subst hxy
+          exact absurd (hLR.dyn x hy) (hfresh.2.2 x hx)
+        · exact absurd (hk.owner hax (by simpa [cact] using hinj) b hbk x hσ') (hfresh.2.1 x hx)
       · rfl
-  | @enter s₀ k a₀ stk₀ stk₀' m₀ fs K t l done rs σ₁ m₁ L Ys hck hj hl hfs hA hent hsuf hstk hkK hY hnd hout =>
+  | @enter s₀ k a₀ stk₀ stk₀' m₀ fs K t l done rs σ₁ m₁ L LK Δt hck _ hj hl hfs hA hent hsuf hstk hLR hax hKb hnd
+      hfr hdy =>
     simp only [Cfg.State.run.injEq] at he
     obtain ⟨h1, -, rfl, -, -⟩ := he
     cases rs with
@@ -218,7 +193,7 @@ theorem rel_alloc {us : List Lc.Unit} {i T s} (h : Rel us i T s) {ss body term a
     | cons r rs =>
       simp only [allocs, List.map_cons, List.cons.injEq, Cfg.Inst.alloc.injEq] at h1
       obtain ⟨rfl, -⟩ := h1
-      simp only [List.flatten_cons] at hnd hout
+      simp only [List.flatten_cons] at hnd hfr
       refine ⟨(List.nodup_append.1 hnd).1, fun x hx => ?_⟩
       simp only [Cfg.Act.instances, List.filterMap_cons, List.filterMap_nil]
       cases hσ : σ₁ x with
@@ -227,12 +202,9 @@ theorem rel_alloc {us : List Lc.Unit} {i T s} (h : Rel us i T s) {ss body term a
         simp only [cact, hσ, List.filter_cons, List.filter_nil]
         split
         · rename_i hb
-          obtain ⟨y, hy, hσy⟩ := of_inK hY b (of_decide_eq_true hb)
-          have hxy := hinj x y b (by simpa [cact] using hσ) (by simpa [cact] using hσy)
-          subst hxy
-          exact absurd hy (hout x (List.mem_append_left _ hx))
+          exact absurd (of_decide_eq_true hb) (hfr x (List.mem_append_left _ hx) b hσ)
         · rfl
-  | @chain w sg e body k a₀ stk₀ stk₀' m₀ env kt st pre cs hck _ _ _ _ _ _ _ hne =>
+  | @chain w sg e body k a₀ stk₀ stk₀' m₀ env kt st pre cs T Δ L hck _ _ _ _ _ _ _ _ _ _ _ hne =>
     obtain ⟨c', tl, fl, hsh⟩ := chain_shape (cs.map (caseEntry e)) (switchFallback body (mat kt st).1)
       (go body (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2 (by simpa using hne)
     simp only [Cfg.State.run.injEq] at he
@@ -246,11 +218,11 @@ theorem rel_alloc {us : List Lc.Unit} {i T s} (h : Rel us i T s) {ss body term a
 
 /-- **No `alloc` of the linearised units allocates a slot whose instance
 is live, or a slot twice** (`Bridge.FreshAllocs'`), if every unit is
-well formed. -/
-theorem freshAllocs {us : List Lc.Unit} (hok : ∀ U ∈ us, OkS U) (E : EnvSpec) (m₀ : Mem) :
+well formed and dynamically scoped. -/
+theorem freshAllocs {us : List Lc.Unit} (hok : ∀ U ∈ us, OkD U) (E : EnvSpec) (m₀ : Mem) :
     Bridge.FreshAllocs' (us.map linearise) E m₀ := by
   intro tr ss body term a stk m lg h
-  obtain ⟨i, s, hr⟩ := reach hok h (Rel.wait .nil) (fun _ h => by cases h)
+  obtain ⟨i, s, hr⟩ := reach hok h (Rel.wait .nil) (fun _ h => by cases h) ⟨List.nodup_nil, fun _ h => by cases h⟩
   have hsv : SV (.run (.alloc ss :: body) term a stk m) := sv_star h (fun _ h => by cases h)
   exact rel_alloc hr rfl hsv.1.2
 

@@ -369,12 +369,15 @@ the target of its simulation).
 * **Statement** (`Proof/Linearise/Correct.lean`, proved):
 
   ```lean
-  theorem Linearise.correct (us : List Lc.Unit) (E : C.EnvSpec) (hok : ∀ U ∈ us, Lc.Ok U) (m₀ : C.Mem) :
+  theorem Linearise.correct (us : List Lc.Unit) (E : C.EnvSpec) (hok : ∀ U ∈ us, Lc.Ok U)
+      (hds : ∀ U ∈ us, U.DynScoped) (m₀ : C.Mem) :
       Refines (Cfg.lts (us.map linearise) E) (.wait [] m₀, []) (Lc.lts us E) (.wait [] m₀, [])
   ```
 
-  For the composition (`Chain.refines`) this adds the premise
-  `∀ U ∈ lcs, Lc.Ok U`, since Theorem 2 has no `Accepted` premise (see
+  For the composition (`Chain.refines`) this adds the premises
+  `∀ U ∈ lcs, Lc.Ok U` and `∀ U ∈ lcs, U.DynScoped` (the latter from
+  `Linearise.dynScoped_of_static`, the lowering making no dynamic
+  statement), since Theorem 2 has no `Accepted` premise (see
   `RefinesAt` for its premises). The composition takes it from the
   pipeline's check (`Compile.checkLowered`, through `checkLowered_ok`
   and `compileUnit_ok`); independently, `lower p = .ok q → Lc.Ok q` is
@@ -382,8 +385,9 @@ the target of its simulation).
 * **Relation** (`Proof/Linearise/Sim.lean`, `Linearise.Rel`). Equal
   memories; the `Cfg` activation is the `Lc` one (`cact`: same unit,
   linearised function, slot instances and temporaries), and its live
-  instances are the instances of the open scopes of the `Lc`
-  continuation (`Lc.Cont.scopes`); the `Cfg` code is what `go` produced
+  list holds the instances of the dynamic slots on the stack and, in
+  order, those of the open scopes of the `Lc` continuation
+  (`Lc.Cont.scopes`, the `alloca` blocks last; `LR`); the `Cfg` code is what `go` produced
   for the `Lc` statement and continuation (`SI`, `KI`, in
   `Proof/Linearise/Static.lean`), and is the rest of a block of the
   function (`Suffix`); call-stack frames correspond in the same way. The
