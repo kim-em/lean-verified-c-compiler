@@ -5235,6 +5235,12 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
   | .error e => e == "an AST record of another version than this lean-cc's (6)" | .ok _ => false)
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1.0}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "an AST record of another version" | .ok _ => false)
+-- `source.reads` as the writer prints it: each read once, sorted, even
+-- when the host reader lists one twice (the frontend's cache hides that
+-- from tests/driver/ast-record.sh); the reader refuses a repeat.
+#guard Driver.AstRecord.readsJson (some ["z.h", "a.h", "z.h"]) ==
+  LeanCFrontend.Json.arr #[.str "a.h", .str "z.h"]
+#guard Driver.AstRecord.readsCanonical ["a.h", "z.h"] && !Driver.AstRecord.readsCanonical ["a.h", "a.h"]
 -- A repeated member, nested, is refused by `checkWith` before the format
 -- and producer are checked (the CLI reads the files first).
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":6,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
