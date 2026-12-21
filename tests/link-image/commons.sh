@@ -488,7 +488,7 @@ unck "a stale record whose note is in assembly this link assembles (no object)" 
 # An object with the record and no symbol table (objcopy --strip-all
 # keeps the note): its table cannot be read, refused (P2-6).
 objcopy --strip-all drv/f.o drv/fs.o || fail "objcopy --strip-all"
-if readelf -S drv/fs.o | grep -qF .note.vcc.unit && ! readelf -S drv/fs.o | grep -qF .symtab; then
+if readelf -S drv/fs.o | has -F .note.vcc.unit && ! readelf -S drv/fs.o | has -F .symtab; then
   unck "a stale record carried by an object with no symbol table" "the symbol table of an object carrying its record cannot be read" drv/u.o drv/fs.o
 else fail "objcopy --strip-all did not keep the note and drop .symtab"; fi
 # The records judged are the inputs' (settled item 25 of #1068, P2-4),
@@ -533,7 +533,7 @@ for shape in "-Wl,-z,lazy" "-static -Ldrv/fakelibc"; do
   rm -f drv/mapdir/app.map drv/dir-user.map
   "$LCC" -v $shape drv/u.o drv/f.o drv/libfc.a -Wl,-Map=drv/mapdir -o drv/app > drv/app.out 2>&1
   cmd=$(grep -F -- '"-Wl,-Map=drv/mapdir"' drv/app.out | grep -F '"gcc"' | head -1)
-  if [ -f drv/mapdir/app.map ] && [ -n "$cmd" ] && ! printf '%s' "$cmd" | grep -qF '"-Xlinker" "-Map='; then
+  if [ -f drv/mapdir/app.map ] && [ -n "$cmd" ] && ! printf '%s' "$cmd" | has -F '"-Xlinker" "-Map='; then
     mv drv/mapdir/app.map drv/dir-user.map
     if eval "$cmd" > /dev/null 2>&1 && cmp -s drv/dir-user.map drv/mapdir/app.map; then
       pass "unchecked scope ($shape): -Map=DIR: no private map, and the map ld writes there is the host link's"
