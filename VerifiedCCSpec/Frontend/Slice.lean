@@ -809,7 +809,7 @@ def QualType.compObject? : QualType → Option (Nat × Nat)
 /-- The element type of an array of unknown length whose elements are
 of an object type of the slice that is no structure or union
 (`QualType.object?`: a scalar, or a fixed array of them), with the
-slice's qualifiers: the type of a declaration `extern T a[];` that is
+slice's qualifiers: the type of a declaration `T a[];` that is
 no definition (C17 6.7.6.2p4; issue #1207). The array stays incomplete
 in the unit; its extent is its definition's in another unit
 (`C.Linked.WF.envSized`, `C.Linked.WF.elemDiv`). Its decay (`a`,
@@ -1462,7 +1462,7 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
     -- and the result a pointer to its element: a slice type, or since
     -- aggregates PR C an array of them (`QualType.elem?`: `int a[2][3]`
     -- decays to `int (*)[3]`, C17 6.3.2.1p3). An array of unknown length
-    -- (`extern int a[];`, `QualType.incArrElem?`, issue #1207) decays
+    -- (a non-defining `int a[];`, `QualType.incArrElem?`, issue #1207) decays
     -- likewise to a pointer to its element.
     match QualType.incArrElem? src, QualType.slice? dst with
     | some e, some (.ptr e') => if QualType.elem? e == some e' then ok else
@@ -2236,7 +2236,7 @@ def refusedOpWhy (loc : SrcPos) (ty : QualType) : ExprNode → Result
   | .addrOf e =>
     match e.ty.ty with
     | .array _ .incomplete => reject "slice.expr" loc
-        s!"the address of an array of unknown size ('&a', of type '{QualType.show ty}') is outside the slice (issue #1220); its decay ('a', 'a[i]') is in it"
+        s!"the address of an array of unknown size ('&a', of type '{QualType.show ty}') is outside the slice (issue #1220)"
     | _ => ok
   | _ => ok
 
@@ -3686,7 +3686,7 @@ end
 
 def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
   let what := s!"the global '{g.name}'"
-  -- A declaration of an array of unknown length (`extern int a[];`,
+  -- A declaration of an array of unknown length (a non-defining `int a[];`,
   -- `QualType.incArrElem?`, issue #1207), whose extent is its definition's.
   (if g.status == .declaration && (QualType.incArrElem? g.type).isSome then ok else checkObjTy g.loc what g.type floats) ++
     checkAlign g.loc what g.type g.align floats ++ checkAttrs g.loc what g.attrs ++
@@ -6150,7 +6150,11 @@ with internal linkage of an incomplete type (C17 6.9.2p3, undefined), is
 refused where a use sees its incomplete type, also when a later
 definition in the unit completes it. The frontend merges the two (or
 completes a lone one with one element, as GCC does); whether to give it
-that meaning is #1234's question. The function bodies' designators and
+that meaning is #1234's question. An initialized internal array named in
+its own initializer (`static void *a[] = {a};`, defined C: the type is
+completed at the end of its initializer list, C17 6.7.9p22) is refused
+too, the same completeness limit. GCC completes the tentative one only
+outside `-pedantic-errors`. The function bodies' designators and
 those of the static initialisers' scalar expressions are looked at. -/
 def checkIncArrLinkage (p : Program) : Result :=
   let uses := p.functions.toList.flatMap (fun f => match f.body with
@@ -6161,7 +6165,7 @@ def checkIncArrLinkage (p : Program) : Result :=
       | none => [])
   p.globals.toList.foldl (fun acc g =>
     if g.linkage != .external && uses.contains g.symbol then acc ++ reject "slice.expr" g.loc
-      s!"the array '{g.name}' is used with a type of unknown size but has no external linkage (a tentative definition 'static T a[];' of incomplete type, C17 6.9.2p3), outside the slice (issue #1234)"
+      s!"the array '{g.name}' has no external linkage and is used where its type is an array of unknown size (as after a declaration 'static T a[];' before its definition, or in its own initializer), outside the slice (issue #1234)"
     else acc) ok
 
 /-- **No incomplete entry with members**: in the table the frontend saves

@@ -188,21 +188,21 @@ theorem linked_wf : (linked o).WF where
   objTypes := by
     intro s hs d hd _
     refine .inl ?_
-    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> 
+    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       simp only [objSize_buf o, objSize_len o, objSize_pend o] <;> rfl
   elemDiv := by
     intro s hs d hd _ _ _ e _ he _
     refine absurd he (VerifiedCC.C.incElemSize_ne_some ?_)
-    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> 
+    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       simp only [objSize_buf o, objSize_len o, objSize_pend o] <;> rfl
   envSized := by
     intro s hs _ d hd _
-    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> 
+    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       simp only [objSize_buf o, objSize_len o, objSize_pend o] <;> rfl
   volSized := by
     intro s hs d hd _ he
     refine absurd he (VerifiedCC.C.not_incElem ?_)
-    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> 
+    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       simp only [objSize_buf o, objSize_len o, objSize_pend o] <;> rfl
   defTypes := by
     intro s hs d hd

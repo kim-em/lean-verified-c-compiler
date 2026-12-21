@@ -2804,7 +2804,10 @@ restrictions remain, each a refusal, not a meaning:
 - a use of incomplete array type of a global without external linkage,
   as `static T a[];` before its definition in the unit (a tentative
   definition of incomplete type, undefined by C17 6.9.2p3; GCC completes
-  it): the intake refuses it (`Slice.checkIncArrLinkage`, #1234).
+  it outside `-pedantic-errors`), or an initialized one named in its own
+  initializer (`static void *a[] = {a};`, defined C: 6.7.9p22 completes
+  the type at the end of the initializer list): the intake refuses it
+  (`Slice.checkIncArrLinkage`, #1234).
 Arrays of variable
 length are the VLA slice's.
 <a id="c17-168"></a>*Less defined than C17 (6.2.7p2, 6.7.2.2p4): kept out by* `slice.type` (an enumerated type is no type of the slice, `CType.slice?`, so a used declaration of one is refused; an unused one is never accessed by the units). `InitBlock.objEnv` sizes an environment object's block only from `objSize` of its declarations, which gives no size for an enumerated type, so an object no unit defines declared only as `extern enum E a[4];` may have a block of any positive size, 4 bytes say, and an access to `a[3]` would be undefined; fix: size it by `typedSize` ([#987](https://github.com/kim-em/lean-verified-c-compiler/issues/987)).

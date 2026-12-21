@@ -1434,7 +1434,7 @@ def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileE
   -- the intake refuses one (`Slice.checkObjTy`), and the open process's
   -- volatile ranges (`Open.volsOf`) are then empty.
   let _ ← liftOpt s!"the global '{g.name}' has a volatile part" (if C.hasVolatile g.type then none else some ())
-  -- A declaration of an array of unknown length (`extern int a[];`,
+  -- A declaration of an array of unknown length (a non-defining `int a[];`,
   -- `C.incElemSize`, #1207) has size 0 here: its extent is its
   -- definition's, in another unit, whose global carries it (the layout's
   -- symbol extents keep only positive sizes, `Bridge.unitSymSizes`).

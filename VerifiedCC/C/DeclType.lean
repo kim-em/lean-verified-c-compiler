@@ -11,7 +11,7 @@ A used declaration has a size (`objSize`) or is an array of unknown
 length of elements with a positive size (`incElemSize`). These lemmas
 give `Linked.WF`'s clauses for incomplete arrays (`elemDiv`, `envSized`)
 of a link in which every used declaration has a size, as every link
-without an `extern T a[];` has.
+without a used declaration of an array of unknown length has.
 -/
 
 namespace VerifiedCC.C

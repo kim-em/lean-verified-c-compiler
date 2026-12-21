@@ -4937,11 +4937,11 @@ done
 # C.Linked.WF.volSized's (DriverTests.link_check_multidim); the address of
 # the whole array is the intake's (extern-incomplete-array-addr.c, #1220).
 o="$out/extern-incomplete"; mkdir -p "$o"
-printf 'extern int a[];\nextern int m[][3];\nint main(void) { return a[9] + m[1][2] + m[0][0] - 23; }\n' > "$o/use.c"
-printf 'int a[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};\nint m[2][3] = {{7, 1, 2}, {3, 4, 6}};\n' > "$o/def.c"
+printf 'extern int a[];\nextern int m[][3];\nextern int t[];\nextern int b[];\nint main(void) {\n  if (a[9] != 10) return 1;\n  if (m[1][2] != 6) return 2;\n  if (m[0][0] != 7) return 3;\n  if (t[1] != 0) return 4;\n  t[1] = 42;\n  if (t[1] != 42) return 5;\n  if (b[1] != 9) return 6;\n  return 0;\n}\n' > "$o/use.c"
+printf 'int a[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};\nint m[2][3] = {{7, 1, 2}, {3, 4, 6}};\nint t[2];\nint b[] = {5, 9};\n' > "$o/def.c"
 if gcc "$o/use.c" "$o/def.c" -o "$o/gcc-run" && "$o/gcc-run"; then
   if "$cc" "$o/use.c" "$o/def.c" -o "$o/run" 2>"$o/run.err" && "$o/run"; then
-    pass "extern arrays of unknown size: 'a[9]' and 'm[1][2]' read the other unit's definitions, as gcc's build"
+    pass "extern arrays of unknown size: reads and a store through 'a', 'm', 't' and 'b' reach the other unit's definitions (initialized, tentative and initializer-sized), as gcc's build"
   else fail "extern arrays of unknown size: lean-cc's build: $? $(head -3 "$o/run.err")"; fi
 else fail "extern arrays of unknown size: gcc's build of use.c and def.c does not return 0"; fi
 printf 'extern int a[];\nint main(void) { return a[1]; }\n' > "$o/env.c"
@@ -4961,14 +4961,29 @@ else fail "extern arrays of unknown size: env.c: $(head -3 "$o/env.err")"; fi
 printf 'static const unsigned char tab[];\nint main(void) { return tab[2] - 3; }\nstatic const unsigned char tab[] = {1, 2, 3};\n' > "$o/fwd.c"
 if "$cc" -fsyntax-only "$o/fwd.c" 2>"$o/fwd.err"; then
   fail "extern arrays of unknown size: a forward 'static' array of unknown size must be refused (#1234)"
-elif grep -q "has no external linkage.*issue #1234).*\[slice.expr\]" "$o/fwd.err"; then
+elif grep -q "has no external linkage and is used where its type is an array of unknown size.*issue #1234).*\[slice.expr\]" "$o/fwd.err"; then
   pass "extern arrays of unknown size: a forward 'static' array of unknown size is refused (#1234)"
 else fail "extern arrays of unknown size: fwd.c: $(head -3 "$o/fwd.err")"; fi
+# The same use in a local initializer and in a static initializer.
+printf 'static const unsigned char tab[];\nint main(void) { int x = tab[2]; return x - 3; }\nstatic const unsigned char tab[] = {1, 2, 3};\n' > "$o/fwd-init.c"
+printf 'static const unsigned char tab[];\nstatic const unsigned char *p = tab + 1;\nint main(void) { return *p - 2; }\nstatic const unsigned char tab[] = {1, 2, 3};\n' > "$o/fwd-static.c"
+for n in fwd-init fwd-static; do
+  if "$cc" -fsyntax-only "$o/$n.c" 2>"$o/$n.err"; then
+    fail "extern arrays of unknown size: $n.c: a forward 'static' array of unknown size must be refused (#1234)"
+  elif grep -q "has no external linkage and is used where its type is an array of unknown size.*issue #1234).*\[slice.expr\]" "$o/$n.err"; then
+    pass "extern arrays of unknown size: $n.c: a forward 'static' array of unknown size is refused (#1234)"
+  else fail "extern arrays of unknown size: $n.c: $(head -3 "$o/$n.err")"; fi
+done
+# extern-incomplete-array-addr.c's refusal includes the '&a' one (#1220).
+e="$out/reject-extern-incomplete-array-addr.c.err"
+if [ -f "$e" ] && grep -q "the address of an array of unknown size.*issue #1220).*\[slice.expr\]" "$e"; then
+  pass "extern arrays of unknown size: '&a' is refused by its own diagnostic (#1220)"
+else fail "extern arrays of unknown size: extern-incomplete-array-addr.c: expected the #1220 refusal; $(head -3 "$e" 2>/dev/null)"; fi
 # A block-scope `extern int a[];` naming a file-scope `static int a[4]`
 # (internal linkage, C17 6.2.2p4) has the composite type `int[4]`
 # (6.2.7p4), so the use is of complete type and checkIncArrLinkage does
 # not refuse it: it runs as gcc's build.
-printf 'static int a[4] = {1, 2, 3, 4};\nint main(void) {\n  extern int a[];\n  return a[3] + a[0] - 5;\n}\n' > "$o/blk.c"
+printf 'static int a[4] = {1, 2, 3, 4};\nint main(void) {\n  extern int a[];\n  if (a[3] != 4) return 1;\n  if (a[0] != 1) return 2;\n  return 0;\n}\n' > "$o/blk.c"
 if gcc "$o/blk.c" -o "$o/gcc-blk" && "$o/gcc-blk"; then
   if "$cc" "$o/blk.c" -o "$o/blk" 2>"$o/blk.err" && "$o/blk"; then
     pass "extern arrays of unknown size: a block-scope 'extern int a[];' naming a file-scope static runs as gcc's build"

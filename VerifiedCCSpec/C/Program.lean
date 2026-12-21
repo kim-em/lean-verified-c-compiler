@@ -437,9 +437,9 @@ def incElemSize (T : Target) (cs : Array Composite) : CType → Option Nat
 /-- A type an object may be declared with: one of the slice, with a
 size (`objSize`, structures and unions of its unit's table `cs`
 included), or an array of unknown length of elements with a positive
-size (`incElemSize`: `extern int a[];`, `extern int m[][3];`, C17
-6.7.6.2p4). Such an array's type stays incomplete in the declaring
-unit; the object's extent is that of the definition the link resolves
+size (`incElemSize`: non-defining `int a[];`, `int m[][3];`, C17
+6.7.6.2p4). Such an array's type stays incomplete at a use that sees
+no complete declaration of it (C17 6.2.7p4); the object's extent is that of the definition the link resolves
 it to (`InitBlock.objUnit`, whose size is the definition's; the
 definition's type is complete, `Linked.WF.defTypes`), and its elements
 divide it (`Linked.WF.elemDiv`). An object no unit defines still needs
@@ -581,11 +581,10 @@ structure Linked.WF (L : Linked) : Prop where
   localDef : ∀ s ∈ L.syms, s.unit.isSome → (L.objDefs s).length + (L.funDefs s).length = 1
   /-- Objects are declared with a type of the slice: a scalar, a
   structure or union, or an array of fixed length of any of these, arrays
-  of arrays included (`objSize`; the compiler's intake still refuses
-  arrays of arrays), or an array of unknown length of elements of
+  of arrays included (`objSize`), or an array of unknown length of elements of
   positive size (`DeclTypeOK`, `incElemSize`; C17 6.7.6.2p4, 6.2.7p2:
-  `extern int a[];` in one unit and `int a[10];` in another declare one
-  object); a definition's type is complete. A declaration its unit does not use
+  a non-defining `int a[];` in one unit and `int a[10];` in another
+  declare one object); a definition's type is complete. A declaration its unit does not use
   (`Linked.DeclUsed`) need not have such a type: a unit that declares
   `g` of the incomplete type `struct s`, with no definition, and never
   names it (C11 6.7.2.3p8; tests/link-units/inc-decl.c) is completed by
@@ -603,14 +602,14 @@ structure Linked.WF (L : Linked) : Prop where
     incElemSize L.target (L.comps d.1) d.2.type.ty = some e →
     objSize L.target (L.comps d'.1) d'.2.type.ty = some n → e ∣ n
   /-- A used declaration of an object no unit defines has a size
-  (`objSize`): an `extern T a[];` that no unit defines, completed only by
+  (`objSize`): a non-defining `T a[];` that no unit defines, completed only by
   a foreign definition, is refused (a model restriction, issue #1207:
   nothing ties the environment's block of an object no declaration sizes
   to its foreign definition's size yet, #1107). -/
   envSized : ∀ s ∈ L.syms, L.objDefs s = [] → ∀ d ∈ L.objDecls s, L.DeclUsed d →
     (objSize L.target (L.comps d.1) d.2.type.ty).isSome
   /-- A used declaration of an array of unknown length has no volatile
-  part (`hasVolatile`): `extern volatile uint32_t regs[];` is refused (a
+  part (`hasVolatile`): a non-defining `volatile uint32_t regs[];` is refused (a
   model restriction, issue #1207: the volatile bytes of such an object,
   and the boundary's volatile ranges, are not yet taken from its
   definition's extent). -/

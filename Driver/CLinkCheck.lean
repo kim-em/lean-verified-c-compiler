@@ -888,11 +888,12 @@ theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
           have k2 := key _ hm'
           exact ⟨k2.1.trans k1.1.symm, k2.2.trans k1.2.symm⟩
 
-/-- `C.Linked.WF.elemDiv` and `C.Linked.WF.envSized` on one symbol,
-decided: the element size of each used declaration of an array of
-unknown length divides every declared size of the object, and an object
-no unit defines has a size in each of its used declarations (issue
-#1207). -/
+/-- `C.Linked.WF.elemDiv`, `C.Linked.WF.envSized` and
+`C.Linked.WF.volSized` on one symbol, decided: the element size of each
+used declaration of an array of unknown length divides every declared
+size of the object, an object no unit defines has a size in each of its
+used declarations, and no used declaration of an array of unknown length
+of elements of positive size has a volatile part (issue #1207). -/
 def incArrOKB (L : Linked) (s : Sym) : Bool :=
   (L.objDecls s).all (fun d => !declUsedB L d ||
     match incElemSize L.target (L.comps d.1) d.2.type.ty with
@@ -1460,16 +1461,16 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
       else if !commonsBaseB L s then
         s!"the common definitions of '{s.name}' differ in alignment, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
       -- A used declaration whose type the semantics gives no size and
-      -- that is no array of unknown size of sized elements
+      -- that is no array of unknown size of elements of positive size
       -- (`C.DeclTypeOK`): not a disagreement between declarations.
       else if (L.objDecls s).any (fun d => declUsedB L d && !declTypeOKB L.target (L.comps d.1) d.2.type.ty) then
-        s!"a used declaration of '{s.name}' has a type the C semantics gives no size, and is no array of unknown size of elements with one (a model restriction: C.DeclTypeOK, C.Linked.WF.objTypes)"
+        s!"a used declaration of '{s.name}' has a type the C semantics gives no size, and is no array of unknown size of elements of positive size (a model restriction: C.DeclTypeOK, C.Linked.WF.objTypes)"
       -- An array of unknown size with a volatile part (`volSized`), an
       -- array of unknown size that no unit defines (`envSized`), or one
       -- whose element size does not divide the object's (`elemDiv`).
       else if (L.objDecls s).any (fun d => declUsedB L d &&
           (incElemSize L.target (L.comps d.1) d.2.type.ty).isSome && hasVolatile d.2.type) then
-        s!"a used declaration of '{s.name}' is an array of unknown size with a volatile part, such as 'extern volatile T a[]': the C semantics does not yet take the volatile bytes of such an array from its definition (a model restriction, #1207: C.Linked.WF.volSized)"
+        s!"a used declaration of '{s.name}' is an array of unknown size with a volatile part, such as a non-defining 'volatile T a[];': the C semantics does not yet take the volatile bytes of such an array from its definition (a model restriction, #1207: C.Linked.WF.volSized)"
       else if (L.objDefs s).isEmpty &&
           (L.objDecls s).any (fun d => declUsedB L d && (objSize L.target (L.comps d.1) d.2.type.ty).isNone) then
         s!"a used declaration of '{s.name}' is an array of unknown size, and no C unit compiled here defines it: the C semantics takes the extent of such an array from its definition in a C unit, not yet from one outside them, such as a C library's, an assembly file's or another compiler's (a model restriction, #1207: C.Linked.WF.envSized)"
