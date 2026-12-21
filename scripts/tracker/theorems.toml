@@ -193,6 +193,8 @@ file = "TrackerTheorems/Crc32/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "The CRC-32 of 123456789 is cbf43926"
 proofs = ["c_spec", "machine_spec"]
+math = "TrackerTheorems/Crc32/Math.lean"
+fact = "output_line0"
 
 [[theorem]]
 program = "endian"

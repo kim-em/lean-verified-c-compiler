@@ -340,7 +340,8 @@ import TrackerTheorems.Isqrt.Theorem
 import TrackerTheorems.Isqrt.Machine
 import TrackerTheorems.Crc32.Program
 import TrackerTheorems.Crc32.Spec
-import TrackerTheorems.Crc32.Output
+import TrackerTheorems.Crc32.Model
+import TrackerTheorems.Crc32.Math
 import TrackerTheorems.Crc32.Start
 import TrackerTheorems.Crc32.Body
 import TrackerTheorems.Crc32.Facts
