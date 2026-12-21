@@ -320,7 +320,7 @@ theorem gb_member : Red XW (.op (.member gV 1 1) gbTy [gLoc]) m0 (.loc (.blk 0 0
     (.blk (blk := gBlk) (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
 
 theorem gb_decay : Red XW (.op decayGbN (ptrTo charTy) [gLoc]) m0 (.val (.ptr (.blk 0 0)) []) m0 :=
-  .arrayDecay rfl (resolveB (blk := gBlk) rfl rfl rfl 4 1 0 (by decide) (by decide) (by decide))
+  .arrayDecay rfl (resolveB (blk := gBlk) rfl rfl rfl 0 1 0 (by decide) (by decide) (by decide))
 
 theorem gi_inc : Red XW (.op incGiN intTy [gLoc]) m0 (.val (.int 0) [rI, wI]) incGMem :=
   .incDec (c := .int 4 true) (al := 4) (kl := .int) (kc := .int) (r := 1) (x := 0) rfl rfl rfl rfl rfl
@@ -359,7 +359,7 @@ def ABlk (m : Mem) : Prop := ∃ blk, m.blocks 1 = some blk ∧ blk.alive = true
 theorem a_decay (m : Mem) (hb : ABlk m) :
     Red XW (.op decayAN (ptrTo intTy) [aLoc]) m (.val (.ptr (.blk 1 0)) []) m := by
   obtain ⟨blk, hb, hl, ho, hs, ha⟩ := hb
-  exact .arrayDecay rfl (resolveB hb hl ho 16 4 0 (by simp [hs]) (by simp [ha]) (by decide))
+  exact .arrayDecay rfl (resolveB hb hl ho 0 4 0 (by simp) (by simp [ha]) (by decide))
 
 theorem a_add (m : Mem) (hb : ABlk m) (n : ExprNode) (a i : Ast.Expr) (h : n = .ptrAdd a i 4 false)
     (fp : Footprint) : Red XW (.op n (ptrTo intTy) [.val (.ptr (.blk 1 0)) [], .val (.int 0) fp]) m

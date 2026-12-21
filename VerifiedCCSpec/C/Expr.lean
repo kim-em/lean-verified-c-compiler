@@ -935,16 +935,21 @@ def rowSize (T : Target) (P : Program) : CType → Option Nat
   | t => (objSize T P.composites t).orElse fun _ => LeanCFrontend.Check.sizeOfTy T P t
   termination_by structural t => t
 
-/-- The size and alignment that an array designator must have for its
-decay (`Red.arrayDecay`), at the alignment of the innermost element
-and of the element types' kept alignments (`rowAlign`, `Quals.align`): the size of the array type when its rows have a static
+/-- The size and alignment of an array type for its decay
+(`Red.arrayDecay`, `decayExtent`): `decayExtent` asks this size only for
+a type with a run-time length at some depth (`runtimeArray`: `int[n]`,
+`int[2][n]`, `int[][n]`), as the fallback where the saved bounds give no
+exact size; for every other array type it asks no bytes (an empty
+flexible array member's as-if element, C17 6.7.2.1p18, `c17-160`) and
+only the alignment here. The alignment is that of the innermost element
+and of the element types' kept alignments (`rowAlign`, `Quals.align`).
+The size is the array type's when its rows have a static
 size (`rowSize`: elements, structures or unions of the unit's table
 `cs`, or arrays of fixed length of them); for an array of variable or
 unknown length, the size of one row (its length is unknown here, but an
-array object has at least one element, C11 6.2.5p20, 6.7.6.2p1: a
-designator one past the end of an object, as `*p` for `int (*p)[] = &a +
-1`, designates no array, 6.5.6p8), and at least one byte, for rows of no
-static size or of size 0 (a GNU extension). An array of fixed length whose rows have a run-time length
+array object has at least one element, C11 6.2.5p20, 6.7.6.2p1), and at
+least one byte, for rows of no static size or of size 0 (a GNU
+extension). An array of fixed length whose rows have a run-time length
 (`int[2][n]`) asks one byte (none for length 0): enough that a
 designator one past the end of the object, which designates no array,
 does not decay (docs/C-SEMANTICS.md, *Variable length arrays and
@@ -1157,69 +1162,61 @@ def vlaExact (T : Target) (P : Program) (a : Act) (m : Mem) : CType → Option N
   | t => LeanCFrontend.Check.sizeOfTy T P t
   termination_by structural t => t
 
-mutual
-/-- The designator `*&e` is `e` (C17 6.5.3.2p3: `&` and `*` cancel), at
-any depth: `*(&s.data)` designates the member `s.data`, and so does
-`*((void)0, &s.data)` and `*((void)0, ((void)0, &s.data))`, the
-address as a comma expression's value, through any right-hand chain of
-commas (6.5.17p2; `addrTarget`). A conversion between them (`*(int
-(*)[])&s.data`) is kept. -/
-def derefAddr : Expr → Expr
-  | e@(.mk (.deref p _) ..) => (addrTarget p).getD e
-  | e => e
-/-- The designator whose address the pointer `p` is, `*&` cancelled in
-it (`derefAddr`): `x` for `&x`, and for a comma expression its right
-operand's. -/
-def addrTarget : Expr → Option Expr
-  | .mk (.addrOf x) .. => some (derefAddr x)
-  | .mk (.comma _ r) .. => addrTarget r
-  | .mk (.vlaBoundExpr _ _ r) .. => addrTarget r
-  | _ => none
-end
-
 /-- The extent a decay of the designator `e` checks in the activation
-`a` (`Red.arrayDecay`). A member of a structure of incomplete array type,
-the flexible array member (C11 6.7.2.1p3, p18), asks no size: it
-designates the array that the object it is in has room for, possibly of
-no element, and it behaves then as if it had one, so that a pointer to
-its first element may be formed; the member's start is checked by
-`Red.member`, and an access of an element by the access. For an array
+`a` (`Red.arrayDecay`). For an array type with no run-time length (of
+fixed length, or of incomplete length with rows of static size), no
+size: the decay reads nothing (6.3.2.1p3), and the designator may be an
+empty flexible array member's as-if element (C11 6.7.2.1p18: a
+structure's member of incomplete array type with no element behaves as
+if it had one, and only an access of that element or a pointer one past
+it is undefined), wherever a pointer to it puts it: at the end of the
+structure's block (`int (*p)[1]` for `struct S { long tag; int data[];
+}`), or a few bytes before the end of an allocation too small for one
+element. No pointer value records that it points into such a member,
+so the decay checks only what every such designator meets: a live
+object, in it or one past its end, aligned (`Mem.Resolve` of 0 bytes).
+More defined than C17 for a designator one past an object or with only
+part of its row in the object (`a[2]` for `int a[2][3]`, 6.5.6p8,
+6.5.3.2p4: docs/C-SEMANTICS.md, `c17-160`); an access of an element
+through the resulting pointer is checked by the access. For an array
 type with a run-time length, its exact size from the saved bounds
 (`vlaExact`; C11 6.3.2.1p1: the designator must designate an object of
-that size), when known, and otherwise, for an array of incomplete or
+that size, checked as a range of that many bytes, not that an array
+starts there), when known, and otherwise, for an array of incomplete or
 unknown length (`[]`, a callee's `[*]` or a bound not known here) whose
 rows have a run-time length, the exact size of one row when known (an
 array object has at least one element, 6.2.5p20, 6.7.6.2p1); in both, at least one byte,
 so that a designator one past the end of an object does not decay even
 when the size is 0 (rows of no size, a GNU extension; the block of such
-an array has a byte, `vlaBytes`). Otherwise `arrayExtent`. The
-alignment is the designator type's natural one in every case:
-`arrayExtent`'s, and at least the one the frontend keeps on the type
-(`Quals.align`, an `aligned` typedef). **Refused:** a designator that a
+an array has a byte, `vlaBytes`); otherwise `arrayExtent`'s size. Less
+defined than C17 for an empty flexible member's as-if element designated
+through a pointer to a variable length array (`int (*p)[n]` with `n`
+1 for `int data[]`), refused with VLAs (docs/C-SEMANTICS.md,
+*Intake refusals for VLAs*, and case 6 of *Lifting `slice.vla`*). The alignment is the designator type's
+natural one in every case: `arrayExtent`'s, and at least the one the
+frontend keeps on the type (`Quals.align`, an `aligned` typedef).
+**Refused:** a designator that a
 packed or under-aligned member places below that alignment (GCC places
 `R a[1]` for `typedef char R[32] __attribute__((aligned(32)))` at offset
 1 after a `char` in a packed structure) is not modelled: its decay asks
 the natural alignment, so it is undefined here where GCC reads it
 (docs/C-SEMANTICS.md, *Variable length arrays and `alloca`*, packed
-members); the intake refuses packed structures and VLAs. A designator
-`*&e` is `e`'s (C17 6.5.3.2p3; `derefAddr`), so `*(&s.data)` decays as
-`s.data` does. -/
+members); the intake refuses packed structures and VLAs. Only the
+designator's type matters, so `*(&s.data)`, `*((void)0, &s.data)` and
+`*(flag ? &s.data : &s.data)` decay as `s.data` does (C17 6.5.17p2 and
+6.5.15p4 give the address, 6.5.3.2p3, p4 the designator). -/
 def decayExtent (L : Linked) (a : Act) (m : Mem) (e : Expr) : Nat × Nat :=
-  let e := derefAddr e
   let P := L.prog a.unit
   let t := e.ty.ty
   let al := max e.ty.quals.align (arrayExtent L.target P t).2
-  match e.node, t with
-  | .member .., .array _ .incomplete => (0, al)
-  | _, _ =>
-    if runtimeArray t then
-      match vlaExact L.target P a m t, t with
-      | some s, _ => (max s 1, al)
-      | none, .array (.mk r _ _) _ => match vlaExact L.target P a m r with
-        | some s => (max s 1, al)
-        | none => ((arrayExtent L.target P t).1, al)
-      | none, _ => ((arrayExtent L.target P t).1, al)
-    else ((arrayExtent L.target P t).1, al)
+  if runtimeArray t then
+    match vlaExact L.target P a m t, t with
+    | some s, _ => (max s 1, al)
+    | none, .array (.mk r _ _) _ => match vlaExact L.target P a m r with
+      | some s => (max s 1, al)
+      | none => ((arrayExtent L.target P t).1, al)
+    | none, _ => ((arrayExtent L.target P t).1, al)
+  else (0, al)
 
 /-- The footprint of the initialisation of the bit-field `bf` of a
 compound literal (`Red.litStoreBF` to `Red.litZeroBF`): a store's
@@ -1399,12 +1396,18 @@ format has no rule). -/
       m.LoadV c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKind c e⟩ →
       Red X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKind c e⟩])) m'
   /-- Array-to-pointer decay (C11 6.3.2.1p3): a pointer to the initial
-  element, which has the array's address. The array must be an object:
-  the designator of an evaluated `*e` of array type (as in `*p` for
-  `int (*p)[2]`) is not checked by any access, so the decay checks it
-  (`decayExtent`, `arrayExtent`, `Mem.Resolve`): a null, dangling, out-of-bounds or
-  misaligned designator is an invalid indirection (6.5.3.2p4, 6.5.6p8: a
-  pointer one past the end is not the operand of an evaluated `*`).
+  element, which has the array's address. The designator of an
+  evaluated `*e` of array type (as in `*p` for `int (*p)[2]`) is not
+  checked by any access, so the decay checks it (`decayExtent`,
+  `Mem.Resolve`): a null, dangling, misaligned designator, or one beyond
+  one past the end of its object, is an invalid indirection (6.5.3.2p4).
+  For an array type with no run-time length it asks no bytes, so a
+  designator one past the end of an object decays (an empty flexible
+  array member's as-if element may be there, 6.7.2.1p18; more defined
+  than C17's 6.5.6p8 otherwise, docs/C-SEMANTICS.md, `c17-160`); for a
+  type with a run-time length it asks the byte extent `decayExtent`
+  gives (the exact size when the saved bounds give it, otherwise a row's
+  or a fallback), a range of bytes, not that an array starts there.
   `&*e` is not a decay, and stays defined (6.5.3.2p3, `Red.addrOf`). -/
   | arrayDecay {e cst fe ty p fp m n al b off rp} : decayExtent X.L X.act m e = (n, al) →
       m.Resolve (m.norm p) n al b off →
@@ -2744,8 +2747,9 @@ has a volatile member. -/
   array (C11 6.5.6p8), scaled by the element size computed at run time
   (the third operand, from the saved bounds): as `ptrAdd`, defined in the
   object and one past its end, undefined beyond. A pointer one past the
-  end of the whole block is not dereferenced or decayed (`Mem.Resolve`,
-  `arrayExtent`); one past the end of an inner array that the block
+  end of the whole block is not dereferenced, nor decayed where the
+  decay asks a positive extent (`Mem.Resolve`, `decayExtent`: the GNU
+  `int[0][n]` with no saved bound asks none); one past the end of an inner array that the block
   extends beyond (`a[0] + 2` in `int a[2][2][n]`) may decay, as the
   bounds are the whole object's (docs/C-SEMANTICS.md, *Known
   imprecisions*). The stride is the computed `size_t` value, wrapped or

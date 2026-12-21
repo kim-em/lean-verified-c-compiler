@@ -186,7 +186,7 @@ theorem pv_crcStep (hu : L.units[u]? = some program) {bt : BlockId} (hres : L.re
     (el := tU) (len := .fixed 256) (q := {}) (an := none) (pt := tPU) (pt' := tPU) (ty := tU) (cat := .rvalue)
     (l := lt[0]!) (l₁ := lt[1]!) (l₂ := lt[2]!) (l₃ := lt[3]!) (l₄ := lt[4]!) (f₁ := false) (f₂ := false)
     (f₃ := false) (f₄ := false) (rp := []) (rp₂ := []) (sb := true) (sz := 4) hu rfl rfl rfl rfl rfl hres hbk
-    (by rw [decayExtent_tbl hT]; exact hok) hidx (by omega) (by rw [hsz]; omega) rfl (access_tU hT)
+    (by rw [decayExtent_tbl hT]; exact ⟨hok.1, hok.2.1, Nat.zero_le _, hok.2.2.2⟩) hidx (by omega) (by rw [hsz]; omega) rfl (access_tU hT)
   rw [show (((c ^^^ bs[j]) &&& 255 : Nat) * (4 : Nat) : Int).toNat = 4 * ((c ^^^ bs[j]) &&& 255) by omega,
     htb _ hlt] at ht
   have hs := pv_opU (o := .shr) (l := ls[3]!) (pv_crC (u := u) hT hc ls[0]! ls[1]!)

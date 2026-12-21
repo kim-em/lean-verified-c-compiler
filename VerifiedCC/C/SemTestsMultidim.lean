@@ -11,8 +11,9 @@ import Lean.Elab.Tactic
 
 Arrays whose elements are arrays, to any depth (C11 6.7.6.2p3,
 6.5.2.1p3; docs/C-SEMANTICS.md, *Arrays of arrays*): their sizes and
-alignments (`objSize`, `objAlign`), the extent of a row's decay
-(`arrayExtent`), the paths of initialisers into them (`subobject`),
+alignments (`objSize`, `objAlign`), the layout extent of an array type
+(`arrayExtent`) and the bytes a row's decay checks (`decayExtent`: none
+for these types, only the alignment), the paths of initialisers into them (`subobject`),
 `const` at any depth (`constObj`) and the zeroing of arrays of arrays of
 structures (`holdsComp`); entering the block of a local `int a[2][3]`
 (`block_enters`); indexing, row decay, pointer arithmetic and
@@ -87,9 +88,11 @@ theorem layout :
       objSize T #[] incMat.ty = none ∧ objSize T #[] badMat.ty = none ∧ objAlign T #[] badMat.ty = none := by
   decide
 
-/-- **The extent an array designator's decay checks** (`arrayExtent`):
-the whole of `int [2][3]`, one row of `int [3]` (`a[i]`), and one row for
-an array of rows of unknown length (`*p` for `int (*p)[][3]`). -/
+/-- **The extent `arrayExtent` gives an array type**: the whole of `int
+[2][3]`, one row of `int [3]` (`a[i]`), and one row for an array of rows
+of unknown length (`int (*p)[][3]`). A decay asks this size only for a
+type with a run-time length (`decayExtent`); for these types it asks no
+bytes, only the alignment (`row_decay_one_past`, `flex_row_decay`). -/
 theorem extent :
     arrayExtent T default mat.ty = (24, 4) ∧ arrayExtent T default row3.ty = (12, 4) ∧
       arrayExtent T default incMat.ty = (12, 4) ∧
@@ -258,23 +261,44 @@ pointer has its address. -/
 theorem row_decay : Red ctxA (decayR (.blk 0 12)) matObj (.val (.ptr (.blk 0 12)) []) matObj :=
   .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_mat 12 (by decide)))
 
-/-- **`a[2]`, one past the last row, does not decay**: no row is there
-(C11 6.5.6p8: the result of `a + 2` is not the operand of an evaluated
-`*`; 6.5.3.2p4), so `a[2][0]` is undefined even as `&a[2][0]`. A
-designator 16 bytes in has no whole row either. -/
-theorem row_decay_one_past_ub (r' : RExpr) (m' : Mem) :
-    ¬ Red ctxA (decayR (.blk 0 24)) matObj r' m' ∧ ¬ Red ctxA (decayR (.blk 0 16)) matObj r' m' := by
-  constructor <;> intro h <;> cases h with
+/-- **`a[2]`, one past the last row, decays**, and so does a designator
+16 bytes in, whose row only partly fits: a decay of an array type with
+no run-time length asks no bytes (`decayExtent`), as an empty flexible
+array member's as-if element, at the member's offset, can be at the end
+of its object or have too little room there for a whole element (C17
+6.7.2.1p18; `flex_row_decay`). More defined than C17 (6.5.6p8, the
+result of `a + 2` is not the operand of an evaluated `*`; 6.5.3.2p4:
+docs/C-SEMANTICS.md, `c17-160`); `a[2][0]` is still undefined, as its
+access is checked. A designator 28 bytes in, beyond one past the end,
+does not decay. -/
+theorem row_decay_one_past : Red ctxA (decayR (.blk 0 24)) matObj (.val (.ptr (.blk 0 24)) []) matObj ∧
+    Red ctxA (decayR (.blk 0 16)) matObj (.val (.ptr (.blk 0 16)) []) matObj :=
+  ⟨.arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_mat 24 (by decide))),
+    .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_mat 16 (by decide)))⟩
+
+/-- **`a[2][0]` read is undefined**, although `a[2]` decays: the load of
+the `int` 24 bytes into `a`, one past its end, has no 4 bytes there
+(`Mem.Load`; C17 6.5.6p8, 6.3.2.1p2). -/
+theorem row_one_past_load_ub : ¬ ∃ b off m' v, matObj.Load (.int 4 true) 4 (.blk 0 24) b off m' v := by
+  rintro ⟨b, off, m', v, h⟩
+  cases h with
+  | mk hr =>
+    cases hr with
+    | blk hb _ _ hsz => simp [matObj, mem1] at hb; subst hb; simp [blk0, Chunk.size] at hsz
+
+theorem row_decay_past_one_past_ub (r' : RExpr) (m' : Mem) : ¬ Red ctxA (decayR (.blk 0 28)) matObj r' m' := by
+  intro h
+  cases h with
   | defer hs => cases hs
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arrayDecay hext hr =>
-    have : decayExtent ctxA.L ctxA.act matObj rowLv = (12, 4) := rfl
+    have : decayExtent ctxA.L ctxA.act matObj rowLv = (0, 4) := rfl
     rw [this] at hext; cases hext
     cases hr with
     | blk hb _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
 
 /-- The block of the foreign `static struct S { long tag; int data[]; } s;`
-of c17-153: 8 bytes, 8-aligned, its flexible member `data` empty, at
+of `flex_row_decay`: 8 bytes, 8-aligned, its flexible member `data` empty, at
 offset 8. The private static of a unit outside the link has no symbol
 in it, so the block is the environment's (`.env`), of a type the link
 cannot name (`.unknown`). -/
@@ -290,30 +314,49 @@ def flexRowLv : Ast.Expr :=
     row1PtrTy .rvalue default) false) row1 .lvalue default
 def flexRowDecay : ExprNode := .conv .arrayDecay flexRowLv false false []
 
-/-- **c17-153, pinned: the decay of `*p` through a pointer to an empty
-flexible array member has no step.** A foreign unit returns
-`(int (*)[1])(void *)&s.data`, offset 8 of `s`'s 8-byte block, and the
-compiled `int f(void) { int (*p)[1] = row(); return p != 0 && *p != 0; }`
-decays `*p` (C17 6.3.2.1p3). C17 defines that decay (6.7.2.1p18: the
-empty member behaves as one element, and only an access to it, or a
-pointer past it, is undefined), but `decayExtent` asks the row's 4 bytes,
-which the block does not have there, so the source is undefined: less
-defined than C17 (docs/C-SEMANTICS.md, c17-153, the fix tracked in its
-issue). A redex-only test: it starts from the decay with the pointer
-already in hand, after the foreign handoff (the result's decoding,
-`OfAbi.ptr`, is the ABI's for any pointer, and is not what c17-153 is
-about). When the fix lands, this test is to be inverted. -/
-theorem flex_row_decay_stuck (r' : RExpr) (m' : Mem) :
-    ¬ Red ctxA (.op flexRowDecay ptrTy [.loc (.blk 0 8) []]) flexObj r' m' := by
-  intro h
-  cases h with
-  | defer hs => cases hs
-  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-  | arrayDecay hext hr =>
-    have : decayExtent ctxA.L ctxA.act flexObj flexRowLv = (4, 4) := rfl
-    rw [this] at hext; cases hext
-    cases hr with
-    | blk hb _ _ hle => simp [flexObj, mem1] at hb; subst hb; exact absurd hle (by decide)
+/-- **The decay of `*p` through a pointer to an empty flexible array
+member** (#783). A foreign unit returns `(int (*)[1])(void *)&s.data`,
+offset 8 of `s`'s 8-byte block, and the compiled `int f(void) { int
+(*p)[1] = row(); return p != 0 && *p != 0; }` decays `*p` (C17
+6.3.2.1p3). C17 defines that decay (6.7.2.1p18: the empty member behaves
+as one element, and only an access to it, or a pointer past it, is
+undefined), and so does the semantics: `decayExtent` asks no bytes for
+an array type with no run-time length, so the designator, one past the
+end of `s`'s block, decays to `p` itself; an access of `(*p)[0]` is
+checked by the access (`Mem.Load`). A redex-only test: it starts from
+the decay with the pointer already in hand, after the foreign handoff
+(the result's decoding, `OfAbi.ptr`, is the ABI's for any object
+pointer or `void *` result). -/
+theorem flex_row_decay :
+    Red ctxA (.op flexRowDecay ptrTy [.loc (.blk 0 8) []]) flexObj (.val (.ptr (.blk 0 8)) []) flexObj :=
+  .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_of _ 0 _ 8 4 rfl (by decide) (by decide)))
+
+/-- `s`'s block, exposed at 4096 (announced to the environment), and no
+other object: the memory in which the foreign `row` returns. -/
+def flexExp : Mem := mem1 (blk0 .unknown 8 8 (.object true) .env (some 4096) true)
+
+/-- **The foreign handoff of `flex_row_decay`**: `row`'s result, the
+address 4104 one past `s`'s 8 bytes at 4096, decodes (`OfAbi.ptr`,
+`Mem.IntToPtr.one`: `s` is the only candidate) as the pointer to the end
+of `s`'s block, and its `*p` decays there to that pointer (C17
+6.7.2.1p18). -/
+theorem flex_row_decay_from_abi :
+    OfAbi ctxA.L.target #[] #[] flexExp (.pointer row1) (.mk 64 (BitVec.ofNat 64 4104)) flexExp.bumpAmb
+        (.ptr (.blk 0 8)) ∧
+      Red ctxA (.op flexRowDecay ptrTy [.loc (.blk 0 8) []]) flexExp.bumpAmb (.val (.ptr (.blk 0 8)) [])
+        flexExp.bumpAmb := by
+  have hc : Mem.Cand flexExp (BitVec.ofNat 64 4104).toNat 0 (blk0 .unknown 8 8 (.object true) .env (some 4096) true) 4096 :=
+    ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
+  have hi : flexExp.IntToPtr (BitVec.ofNat 64 4104) (.blk 0 ((BitVec.ofNat 64 4104).toNat - 4096)) :=
+    .one hc fun b' blk' a' h => by
+      obtain ⟨hb, -⟩ := h
+      by_cases hne : b' = 0
+      · exact hne
+      · simp [flexExp, mem1, hne] at hb
+  have h8 : (BitVec.ofNat 64 4104).toNat - 4096 = 8 := by decide
+  rw [h8] at hi
+  refine ⟨OfAbi.ptr (fun _ h => nomatch h) hi, ?_⟩
+  exact .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_of _ 0 _ 8 4 rfl (by decide) (by decide)))
 
 /-- **A decay commits nothing (c17-108)**: whatever its operand, a decay's
 step gives back the designator's pointer, an unresolved ambiguous one
@@ -343,7 +386,9 @@ def twoObj : Mem :=
 
 /-- **The decay of a row through an unresolved ambiguous pointer steps,
 and keeps the ambiguity (c17-108)**: the row `*p` is the upper candidate's
-(`Mem.Resolve.amb`: 12 bytes of `b` at its start, aligned for `int`), the
+(`Mem.Resolve.amb`: `b` at its start, aligned for `int`; the decay asks
+no bytes, so any live upper object aligned for `int` would do, even one
+smaller than a row), the
 result is the same ambiguous pointer, and the memory is unchanged, no
 choice recorded (C17 6.3.2.1p3). -/
 theorem amb_row_decay :
@@ -355,7 +400,7 @@ evaluates neither operator, and `a + 2` is the one-past pointer of
 6.5.6p8): `*(a + 2)` designates without any access, and `&` gives the
 pointer back; no decay is evaluated (`frontend_index`: the frontend gives
 `&a[2]` as `&*(a + 2)` with no row decay, and `&a[2][0]` with one, which
-`row_decay_one_past_ub` makes undefined). -/
+`row_decay_one_past` steps). -/
 theorem row_addr_one_past :
     Red ctxA (.op rowLv.node row3 [.val (.ptr (.blk 0 24)) []]) matObj (.loc (.blk 0 24) []) matObj ∧
       Red ctxA (.op (.addrOf rowLv) rowPtrTy [.loc (.blk 0 24) []]) matObj (.val (.ptr (.blk 0 24)) []) matObj :=
@@ -686,7 +731,7 @@ row `*r`; `sizeof a` is 24 and `sizeof a[0]` 12, folded (6.5.3.4p2);
 `r - a` counts rows of 12 bytes (6.5.6p9); `&a[2]` is `&*(a + 2)` with no
 row decay, `&a[2][0]` decays the row `*(a + 2)` (6.5.3.2p3). Each node is
 one the steps above take (`row_add`, `row_decay`, `elem_add`, `row_diff`,
-`row_addr_one_past`, `row_decay_one_past_ub`). -/
+`row_addr_one_past`, `row_decay_one_past`). -/
 theorem frontend_index : True := by
   run_tac do
     let want := ["add12(decay(a):ptr([3]int), 1)",
@@ -821,10 +866,11 @@ def src4 : String := "int a[2][3]; int (*p)[3] = &a[2]; int *q = &a[2][0];"
 flattens `&a[2]` and `&a[2][0]` to the same relocation, `a + 24`, so the
 flattened items alone (`InitAddrsOK`) cannot tell them apart; the typed
 initialisers it keeps, which `InitExprsOK` evaluates (C17 6.6p9), differ
-as at block scope: `&*(a + 2)` with no row decay, defined
-(`row_addr_one_past`), and `&*(*(a + 2) + 0)`, which decays the row one
-past the end, undefined (`row_decay_one_past_ub`; the rules are the same
-in the static context, `staticCtx`, which has no activation). -/
+as at block scope: `&*(a + 2)` with no row decay (`row_addr_one_past`),
+and `&*(*(a + 2) + 0)`, which decays the row one past the end
+(`row_decay_one_past`, more defined than C17 6.5.6p8, `c17-160`; the
+rules are the same in the static context, `staticCtx`, which has no
+activation: `static_row_one_past_decays`). -/
 theorem frontend_static_one_past : True := by
   run_tac do
     match parse src4 with
@@ -856,19 +902,21 @@ def unitQ : Program :=
   { target := "x86_64-linux", composites := #[], enums := #[], strings := #[], globals := #[gMat, gQ], functions := #[] }
 def LQ : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitQ] }
 
-/-- **`int *q = &a[2][0];` is undefined at startup** (C17 6.6p9, 6.5.6p8):
-its typed initialiser evaluates `a + 2`, one past the last row, then
-decays the row there, which has no step (`row_decay_one_past_ub`), so
-`InitExprsOK` fails in the startup memory where `a` is its 24-byte block,
-although its flattened relocation `a + 24` is the one `&a[2]` has, which
-is defined (`row_addr_one_past`). -/
-theorem static_row_one_past_ub : ¬ InitExprsOK LQ matObj := by
-  intro h
-  have hd : LQ.objDefs ⟨none, "q"⟩ = [(0, gQ)] := rfl
+/-- **`int *q = &a[2][0];` at startup** (C17 6.6p9): its typed
+initialiser evaluates `a + 2`, one past the last row, then decays the
+row there, which steps in the static context (`staticCtx`, which has no
+activation) as at block scope (`row_decay_one_past`): the decay asks no
+bytes, so `*(a + 2) + 0` and `&` give the pointer 24 bytes into `a`, the
+relocation the frontend flattens it to and the one `&a[2]` has
+(`row_addr_one_past`). An evaluation of the whole initialiser to that
+value (a witness, not `InitExprsOK`, which quantifies over every
+evaluation). More defined than C17 6.5.6p8 (docs/C-SEMANTICS.md,
+`c17-160`). -/
+theorem static_row_one_past_decays :
+    ∃ fp m', RedStar (staticCtx LQ 0) (.src qExpr) matObj (.val (.ptr (.blk 0 24)) fp) m' := by
   have hres : LQ.resolve 0 "a" = some 0 := by decide
   have hb : matObj.blocks 0 = some (blk0 (fixTy mat) 24 16 (.object true) .unit none false) := rfl
-  refine h ⟨none, "q"⟩ (by decide) (0, gQ) (by rw [hd]; exact List.mem_singleton_self _) _ rfl _
-    (List.mem_singleton_self _) ⟨_, _, _, .hole [], _,
+  exact ⟨_, _,
       .step .here (.unfold rfl)
       (.step (.kid (i := 0) rfl .here) (.unfold rfl)
       (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here)) (.unfold rfl)
@@ -888,18 +936,12 @@ theorem static_row_one_past_ub : ¬ InitExprsOK LQ matObj := by
       (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))))
         (.ptrAdd noConflict_nil2 (.blk hb rfl rfl (by decide) (by decide) (by decide)))
       (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))) .deref
-        .refl))))))))))),
-      .kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)), .inl ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩⟩
-  rintro ⟨_, _, h₀⟩
-  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' hr hnp => ?_) _ _ h₀
-  cases hr with
-  | defer => exact hnp _ _ rfl
-  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-  | arrayDecay hext hr =>
-    have : arrayExtent T default row3.ty = (12, 4) := rfl
-    cases hext
-    cases hr with
-    | blk hb' _ _ hle =>
-      simp [matObj, mem1, Mem.commitAdd, Mem.commit] at hb'; subst hb'; exact absurd hle (by decide)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
+        (.arrayDecay rfl (.blk hb rfl rfl (by decide) (aligned_mat 24 (by decide))))
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))) .intConst
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+        (.ptrAdd noConflict_nil2 (.blk hb rfl rfl (by decide) (by decide) (by decide)))
+      (.step (.kid (i := 0) rfl .here) .deref
+      (.step .here .addrOf .refl))))))))))))))))⟩
 
 end VerifiedCC.C.SemTestsMultidim

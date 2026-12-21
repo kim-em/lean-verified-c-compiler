@@ -129,10 +129,10 @@ section
 variable {L : Linked} {a : Act} {M : Mem} {bt : BlockId} (hT : L.target = Target.x86_64_linux)
 include hT
 
-/-- The extent the decay of `table` checks: its 48 bytes, at `int`'s
+/-- The extent the decay of `table` checks: no bytes, at `int`'s
 alignment. -/
 theorem decayExtent_table (l : SrcPos) :
-    decayExtent L a M (.mk (.var (.global "table" none)) tArr .lvalue l) = (48, 4) := by
+    decayExtent L a M (.mk (.var (.global "table" none)) tArr .lvalue l) = (0, 4) := by
   rw [decayExtent_arrayVar rfl]
   have e := arrayExtent_int (T := L.target) (P := L.prog a.unit) (k := .int) (q := {}) (an := none)
     (n := 12) (sz := 4) (al := 4) (by rw [hT]; rfl) (by rw [hT]; rfl)
@@ -146,7 +146,7 @@ theorem ptrVal_tableE (hr : refBlock (mX L a) (.global "table" none) = some bt) 
   refine ptrVal_decay rfl hr hb ?_
   show DecayOK blk (decayExtent L a M _).1 (decayExtent L a M _).2
   rw [decayExtent_table hT]
-  exact ⟨hin.alive, by simp [Block.isObject, hk], by rw [hin.size]; exact Nat.le_refl _, by rw [hal]; decide⟩
+  exact ⟨hin.alive, by simp [Block.isObject, hk], Nat.zero_le _, by rw [hal]; decide⟩
 
 /-- **`table + 12`**: 48 bytes on, one past its last element. -/
 theorem ptrVal_endE (hr : refBlock (mX L a) (.global "table" none) = some bt) (htb : TableBlock bt M)

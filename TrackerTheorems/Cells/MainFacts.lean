@@ -126,10 +126,10 @@ variable {L : Linked} {u : Nat} {b bp : BlockId} {M : Mem} (hT : L.target = Targ
   (hr : refBlock (mX L u b) (.global "pool" none) = some bp) (hp : PoolBlock bp M)
 
 include hT hpr in
-/-- The extent the decay of `pool` checks: its 1024 bytes, at the
+/-- The extent the decay of `pool` checks: no bytes, at the
 alignment 8 of `struct cell`. -/
 theorem decayExtent_pool (l : SrcPos) :
-    decayExtent L (mA u b) M (.mk (.var (.global "pool" none)) tArr .lvalue l) = (1024, 8) := by
+    decayExtent L (mA u b) M (.mk (.var (.global "pool" none)) tArr .lvalue l) = (0, 8) := by
   rw [decayExtent_arrayVar rfl]
   simp only [mA_unit, hpr, hT]
   rfl

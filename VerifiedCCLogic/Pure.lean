@@ -1900,7 +1900,7 @@ time does not read memory. -/
 theorem decayExtent_var (L : Linked) (a : Act) (m₁ m : Mem) {r : VarRef} {t : QualType} {l : SrcPos}
     (ht : runtimeArray t.ty = false) :
     decayExtent L a m₁ (.mk (.var r) t .lvalue l) = decayExtent L a m (.mk (.var r) t .lvalue l) := by
-  simp [decayExtent, derefAddr, Ast.Expr.ty, ht]
+  simp [decayExtent, Ast.Expr.ty, ht]
 
 theorem decayPtr_liveAlike {X : Ctx} {m₁ m : Mem} (h : LiveAlike m₁ m) (a : Ast.Expr) :
     decayPtr X m₁ a = decayPtr X m a := by

@@ -179,8 +179,10 @@ theorem condOK_step {c : Nat} (hc : cellVal M (b + 2) 4 false 4 = some (c : Int)
     simp only [polyStep, ne_eq, e, not_false_eq_true, ↓reduceIte]
 end
 
+/-- The extent the decay of `table` checks: no bytes, at `unsigned`'s
+alignment. -/
 theorem decayExtent_tbl {L : Linked} (hT : L.target = Target.x86_64_linux) (a : Act) (M : Mem) (l : SrcPos) :
-    decayExtent L a M (.mk (.var (.global "table" none)) tTbl .lvalue l) = (1024, 4) := by
+    decayExtent L a M (.mk (.var (.global "table" none)) tTbl .lvalue l) = (0, 4) := by
   rw [decayExtent_arrayVar rfl]
   have e := arrayExtent_int (T := L.target) (P := L.prog a.unit) (k := .uint) (q := {}) (an := none)
     (n := 256) (sz := 4) (al := 4) (by rw [hT]; rfl) (by rw [hT]; rfl)
@@ -196,7 +198,7 @@ theorem ptrVal_tblAdd {L : Linked} {a : Act} {M : Mem} (hT : L.target = Target.x
       some (.blk bt (4 * j)) := by
   obtain ⟨blk, hb, hok, hs⟩ := hA.decay (n' := 1024) (al := 4) (Nat.le_refl _) (by decide)
   have hd : ptrVal ⟨L, a⟩ M (decayG "table" tTbl tPU l[0]! l[1]!) = some (.blk bt 0) :=
-    ptrVal_decay rfl hres hb (by rw [decayExtent_tbl hT]; exact hok)
+    ptrVal_decay rfl hres hb (by rw [decayExtent_tbl hT]; exact ⟨hok.1, hok.2.1, Nat.zero_le _, hok.2.2.2⟩)
   rw [ptrVal_ptrAdd hd he hb hok.1 hok.2.1 (Nat.zero_le _) (by omega) (by rw [hs]; omega)]
   congr 2; omega
 

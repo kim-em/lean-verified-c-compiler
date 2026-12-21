@@ -133,10 +133,10 @@ theorem pureVal_ltC {j : Nat} (hi : cellVal M (b + 2) 4 true 4 = some (j : Int))
   rw [pureVal, pureVal_rdI hT hi, show pureVal ⟨L, mA u b⟩ M (cI 8 lc[3]!) = some 8 by simp [pureVal]]
   simp (config := { decide := true }) [cmpNum, cmpIsInt, intTy, Ast.Expr.ty, QualType.ty, QualType.quals]
 
-/-- The extent the decay of `data` checks: its 32 bytes, at `unsigned`'s
+/-- The extent the decay of `data` checks: no bytes, at `unsigned`'s
 alignment. -/
 theorem decayExtent_data (a : Act) (l : SrcPos) :
-    decayExtent L a M (.mk (.var (.local "data")) tData .lvalue l) = (32, 4) := by
+    decayExtent L a M (.mk (.var (.local "data")) tData .lvalue l) = (0, 4) := by
   rw [decayExtent_arrayVar rfl]
   have e := arrayExtent_int (T := L.target) (P := L.prog a.unit) (k := .uint) (q := {}) (an := none)
     (n := 8) (sz := 4) (al := 4) (by rw [hT]; rfl) (by rw [hT]; rfl)
@@ -146,11 +146,11 @@ theorem decayExtent_data (a : Act) (l : SrcPos) :
 /-- **`data`, decayed**: the start of its block. -/
 theorem ptrVal_dataD (hD : CellAt M b 32 16) {f₁ f₂ : Bool} {rp} {pt : QualType} {cat : ValueCat} (l l' : SrcPos) :
     ptrVal ⟨L, mA u b⟩ M (.mk (.conv .arrayDecay (lvV "data" tData l) f₁ f₂ rp) pt cat l') = some (.blk b 0) := by
-  obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, -⟩ := hD
+  obtain ⟨blk, hb, h0, hal, hkd, -, hdv, -, -⟩ := hD
   refine ptrVal_decay rfl (mA_data u b) hb ?_
   show DecayOK blk (decayExtent L (mA u b) M _).1 (decayExtent L (mA u b) M _).2
   rw [decayExtent_data hT]
-  exact ⟨hal, by simp [Block.isObject, hkd], hsz, Nat.dvd_trans (by decide) hdv⟩
+  exact ⟨hal, by simp [Block.isObject, hkd], Nat.zero_le _, Nat.dvd_trans (by decide) hdv⟩
 
 /-- **`data[i]`**, `i = j < 8`: `4 j` bytes into `data`'s block. -/
 theorem locVal_elemD (hD : CellAt M b 32 16) {j : Nat} (hj : j < 8)

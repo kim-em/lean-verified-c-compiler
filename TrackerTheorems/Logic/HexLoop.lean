@@ -195,7 +195,7 @@ theorem hxTable_of {bh : BlockId} {m : Mem} {blk : Block} (hb : m.blocks bh = so
     rw [hc d (by omega)]; exact (hxBytes_digit d hd).1⟩
 
 theorem decayExtent_hxHex {L : Linked} (hT : L.target = Target.x86_64_linux) (a : Act) (M : Mem) (l : SrcPos) :
-    decayExtent L a M (.mk (.var (.global "hex" none)) hxHex .lvalue l) = (17, 1) := by
+    decayExtent L a M (.mk (.var (.global "hex" none)) hxHex .lvalue l) = (0, 1) := by
   rw [decayExtent_arrayVar rfl]
   have e := arrayExtent_int (T := L.target) (P := L.prog a.unit) (k := .char) (q := { const := true }) (an := none)
     (n := 17) (sz := 1) (al := 1) (by rw [hT]; rfl) (by rw [hT]; rfl)
@@ -291,7 +291,7 @@ theorem pureVal_hxDigit {P : Program} {g : GlobalVar} {bh : BlockId} (hu : L.uni
   have hrd := pureVal_globalElem (X := ⟨L, a⟩) (m := M) (sz := 1) (sb := true) (el := hxCC) (t := hxHex)
     (pt := hxPCC) (pt' := hxPCC) (ty := hxC) (cat := .rvalue) (f₁ := false) (f₂ := false) (f₃ := false) (f₄ := false) (rp := []) (rp₂ := [])
     (n := 1) (sg := true) (al := 1) (l := l[0]!) (l₁ := l[1]!) (l₂ := l[2]!) (l₃ := l[3]!) (l₄ := l[4]!)
-    hu hg hgt rfl rfl rfl hres hb (by rw [decayExtent_hxHex hT]; exact hok)
+    hu hg hgt rfl rfl rfl hres hb (by rw [decayExtent_hxHex hT]; exact ⟨hok.1, hok.2.1, Nat.zero_le _, hok.2.2.2⟩)
     (pureVal_hxIdx hT hx hv hi hi32 (l.drop 6)) (by omega) (by omega) rfl (by rw [hT]; rfl)
   have hcell := cellValAt_oneByte (s := true) hb hok.1 hok.2.1 (k := (v >>> i) &&& 15) (by omega) hvol (hc _ hd)
   have e : ((((v >>> i) &&& 15 : Nat) : Int) * (1 : Nat)).toNat = (v >>> i) &&& 15 := by omega

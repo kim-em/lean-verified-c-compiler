@@ -422,22 +422,24 @@ def a2Body? : Option Stmt :=
 #guard a2Body? == some (.block #[] #[.ret (some a2E)])
 
 /-- `a[2]` reads the integer at offset 8 of `a`'s block: the hypotheses
-are the unit's declaration of `a` (for `volFree`), its block, which
-decays (`DecayOK`, at `int[3]`'s 12 bytes and alignment 4), and the
-integer there. -/
+are the unit's declaration of `a` (for `volFree`), its block, live and
+aligned to 4 with `int[3]`'s 12 bytes (`DecayOK`; the decay itself asks
+no bytes, its read of `a[2]` the 4 at offset 8), and the integer
+there. -/
 theorem a2_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {P : Program}
     {g : GlobalVar} {b : BlockId} {blk : Block} (hu : L.units[a.unit]? = some P)
     (hg : P.globals.toList.find? (·.symbol == "a") = some g) (hgt : g.type = tArr3)
     (hres : L.resolve a.unit "a" = some b) (hb : m.blocks b = some blk) (hok : DecayOK blk 12 4)
     {v : Int} (hc : cellValAt m b 8 4 true 4 = some v) :
     pureVal ⟨L, a⟩ m a2E = some v := by
-  have hx : decayExtent L a m aV = (12, 4) := by
-    simp [decayExtent, aV, derefAddr, tArr3, tInt, QualType.ty, QualType.quals, Ast.Expr.ty, Ast.Expr.node,
+  have hx : decayExtent L a m aV = (0, 4) := by
+    simp [decayExtent, aV, tArr3, tInt, QualType.ty, QualType.quals, Ast.Expr.ty,
       runtimeArray, lenRuntime, arrayExtent, rowSize, objSize, scalarSize, rowAlign, hT]
-    exact ⟨rfl, rfl⟩
+    rfl
   simp only [aV] at hx
+  have hok0 : DecayOK blk 0 4 := ⟨hok.1, hok.2.1, Nat.zero_le _, hok.2.2.2⟩
   have hd : ptrVal ⟨L, a⟩ m (.mk (.conv .arrayDecay aV false false []) tPInt .rvalue (posA 44)) = some (.blk b 0) := by
-    simp [ptrVal, decayPtr, aV, refBlock, hres, hx, hb, hok]
+    simp [ptrVal, decayPtr, aV, refBlock, hres, hx, hb, hok0]
     rfl
   have hp : ptrVal ⟨L, a⟩ m (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false []) tPInt .rvalue (posA 44))
       (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) = some (.blk b 8) := by
