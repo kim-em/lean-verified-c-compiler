@@ -152,8 +152,8 @@ failure-shaped line before a line that begins `lean-cc: `
 its output is exactly that of a real panic between two of the driver's
 messages, and the tracker reads it as the failure, not as a refusal. A
 `lean-cc: ` line that ends like one of the located refusals (`(as of
-sizeof), which is discarded [driver.folded-rem]`, `no typedef name of
-_Bool) [driver.bool-init]`) but has no located start is not a refusal of
+sizeof), which is discarded [driver.folded-rem]`, `as another integer
+object's) [driver.bool-init]`) but has no located start is not a refusal of
 its own but the start of a name (`part (as of sizeof), which is discarded
 [driver.folded-rem]\nlean-cc: other.c`), and is
 read as an incomplete line. Nor is a rejection with no located start
@@ -791,7 +791,10 @@ back to a pointer to a structure of a stricter alignment
 S3b), by `dsum.c`, an array of `double` and the pointer to `double` its
 subscript takes, and `dsum.c`, once the slice took those (#869), by
 `dnorm.c`, a pointer to `const double` (a qualified floating type,
-#870); and `bytes.c`, the `provenance` demo until the intake took a
+#870), and `dnorm.c`, once the slice took those (#870), by `dprint.c`,
+a `double` passed as a trailing argument of `printf` (#868), and
+`dprint.c`, once the slice took those (#868), by `dfold.c`, a static
+initialiser that folds `0.0 / 0.0`, whose NaN C does not fix (#1036); and `bytes.c`, the `provenance` demo until the intake took a
 byte view of an integer variable written inline (#361 P1,
 `Slice.varView`), by `bytetype.c`, a byte member read through a
 type-changing pointer conversion written inline, as expat's
