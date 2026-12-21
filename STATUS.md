@@ -61,8 +61,8 @@ Heads are the live PR heads at about 23:30. "Draft" is marked; every other
 PR is ready for review.
 
 **Merge process.** PRs merge in gated batches. Batch 4 has landed (#955,
-#1096). Batch 5 is being assembled on main `993c53d08`. After it lands,
-#1043 resumes, then lean-c-frontend pin bump 4.
+#1096). Batch 5 is being assembled on main `993c53d08`. #1043 resumes
+after #1030 lands, in batch 6.
 
 **Batch 5**, in merge order:
 
@@ -100,11 +100,6 @@ PR is ready for review.
 - #1104 (`4c6d91dee`, draft): Q7 PR 1, the link and object models for
   common symbols (#1075, TRUSTED).
 - #872 (`1841544aa`): the views at the last handoffs (#699, TRUSTED).
-- #1030 (`22880fe88`): choice oracle C2b, the handovers resolve shared dead
-  fragments (TRUSTED).
-- #1008 (`96228d75d`): c17-profile PR 3c, writability per bit (TRUSTED).
-- #1048 (`26a7035b6`, draft): c17-profile PR 3d, volatility per bit
-  (TRUSTED).
 - #1015 (`25690ed4e`): typed static initialisers' references are used
   symbols (#922, TRUSTED).
 - #1025 (`3b0cdb7c2`): GNU statement expressions at statement position
@@ -113,6 +108,14 @@ PR is ready for review.
   `slice.call-order` (TRUSTED).
 - #1113 (`ba04866e1`): no objects of incomplete array type (#1107,
   TRUSTED).
+
+**Batch 6 (next)**, first in it:
+
+- #1030 (`22880fe88`): choice oracle C2b, the handovers resolve shared dead
+  fragments (TRUSTED).
+- #1008 (`96228d75d`): c17-profile PR 3c, writability per bit (TRUSTED).
+- #1048 (`26a7035b6`, draft): c17-profile PR 3d, volatility per bit
+  (TRUSTED).
 
 **In review.**
 
@@ -137,7 +140,7 @@ PR is ready for review.
 
 **Open, not in a batch.** #782 (`f273eb450`, draft, fn-ptr F3b-i, stacked
 on #752); #1043 (`7addcf906`, draft, Quake Q5 C1a-ii, resumes after batch
-5); #1055 (`92f89194a`, draft, the driver accepts `-fcommon`); #1079 (`805a67a4f`, volatile c-2a-i); #1101 (`98c2560fb`,
+6); #1055 (`92f89194a`, draft, the driver accepts `-fcommon`); #1079 (`805a67a4f`, volatile c-2a-i); #1101 (`98c2560fb`,
 tracker theorems isqrt and crc32, proved).
 
 **Follow-ups filed.** #1112 (the frontend-header pruning test on a real
@@ -181,9 +184,9 @@ blocks Quake compiling:
 - **Q4, floating trailing arguments of variadic calls.** Q4-0 (#946) and
   Q4-1 (#965) are merged.
 - **Q5, structure assignment with `float` and `double` members.** C1a-ii
-  is #1043 (draft), resuming after batch 5.
+  is #1043 (draft), resuming after batch 6.
 - **Q6, subobject provenance.** 3c (#1008) and 3d (#1048, draft) are in
-  batch 5. The subobject pointer redesign is #1037.
+  batch 6. The subobject pointer redesign is #1037.
 - **Q8, small refusals.** Qualified floating types (#1016) are merged.
 
 ## Issues of interest
