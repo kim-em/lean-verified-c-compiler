@@ -137,7 +137,7 @@ def nodeRefs : ExprNode → List String
   -- A label's address (GNU `&&label`) names a function's label, not a
   -- symbol the program links; outside the slice (`Slice`, `slice.label-address`).
   | .labelAddr .. => []
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprRefs e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -862,7 +862,8 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   `register`-like either), and C17 6.3.2.1p2's `register` case covers
   only objects of automatic storage duration, so a character read of a
   byte of one stored as `.undef` picks a byte (`Mem.LoadChar.pick`; a
-  dead pointer's fragment is not `.undef`, and reads as `undef`). -/
+  pointer's fragment is not `.undef`, and reads as its address byte,
+  `Mem.intByte`). -/
   notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = false
   /-- No byte holds a stored effective-type tag (`Block.eff`:
   representation only, set by no rule; a declared object's effective type

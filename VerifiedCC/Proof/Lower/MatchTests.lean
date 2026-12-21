@@ -224,9 +224,9 @@ example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.
     {ak e ty x xty kl n p n₁ f al cf fe}
     (hl : MLAt X G ρ m true kl n [] p n₁) (hs : styOf? X.T xty.ty true = some (.flt f))
     (hal : C.alignOf X.T x.ty.ty = some al) (hk : C.arithFltOf X.T ak = some f)
-    (hg : Progress.GR L a (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe) xty [kl]]))
-    (ht : TRAt Y true (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe) xty [kl]])) :
-    DecompAt L a X G Y ρ m true (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe) xty [kl]]) n
+    (hg : Progress.GR L a (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]))
+    (ht : TRAt Y true (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]])) :
+    DecompAt L a X G Y ρ m true (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]) n
       ([] ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al (readKind X.T x.ty))] ++
         [.instr (.set (⟨n₁ + 1⟩ : Temp (.flt f)) (.fneg (.temp ⟨n₁⟩)))])
       (MRPAt X G true n (some ⟨.flt f, .temp ⟨n₁ + 1⟩⟩) (n₁ + 2)) :=
@@ -296,7 +296,7 @@ def five : Ast.Expr := .mk (.intConst 5) ulongQ .rvalue default
 /-- `(double)5ul` with its operand lowered unsigned matches as `itof`. -/
 example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} (hT : X.T = Target.x86_64_linux) {fp n}
     (hv : ValR G ρ (.int 5) (some ⟨.int .b64 false, constOf .b64 false 5⟩)) :
-    MRAt X G ρ m true (.op (.conv .cast five false false) dblQ [.val (.int 5) fp]) n
+    MRAt X G ρ m true (.op (.conv .cast five false false []) dblQ [.val (.int 5) fp]) n
       [.instr (.set (⟨n⟩ : Temp (.flt .f64)) (.itof (constOf .b64 false 5)))] (some ⟨.flt .f64, .temp ⟨n⟩⟩) (n + 1) :=
   .fltConv (.inr (.inr (.inr (.inr rfl)))) (.val hv (.some .const) (Nat.le_refl _)) (by rw [hT]; decide)
     (fun h => by cases h) .itof ⟨fun τ hτ => ⟨_, rfl, by cases hτ; rfl⟩, fun k hk => by cases hk⟩
@@ -305,7 +305,7 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} (hT : X.T = Target
 conversion's match asks the operand's `ValOk`, of the unsigned type. -/
 example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {k : C.RExpr} {n r n'}
     {x : Expr (.int .b64 true)} :
-    ¬ MRAt X G ρ m true (.op (.conv .cast five false false) dblQ [k]) n
+    ¬ MRAt X G ρ m true (.op (.conv .cast five false false []) dblQ [k]) n
       [.instr (.set (⟨n⟩ : Temp (.flt .f64)) (.itof x))] r n' := by
   intro h
   generalize hc : [Lc.Stmt.instr (.set (⟨n⟩ : Temp (.flt .f64)) (.itof x))] = c at h
@@ -852,10 +852,10 @@ unsettled write in the designator's footprint, C17 6.5p2), and a `load`
 with no step makes C go wrong. -/
 example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ : Cfg.Temps} {m : C.Mem} {e ty k n p n₁ al cf fe} (henv : NodeEnv X G L a m)
-    (hg : GR L a (.op (.conv .lvalue e cf fe) ty [k]))
-    (ht : TRAt Y true (.op (.conv .lvalue e cf fe) ty [k])) (hl : MLAt X G ρ m true k n [] p n₁)
+    (hg : GR L a (.op (.conv .lvalue e cf fe []) ty [k]))
+    (ht : TRAt Y true (.op (.conv .lvalue e cf fe []) ty [k])) (hl : MLAt X G ρ m true k n [] p n₁)
     (hs : styOf? X.T ty.ty true = some (.flt .f64)) (hal : C.alignOf X.T e.ty.ty = some al) :
-    HeadOKAt L a X G ρ m true (.op (.conv .lvalue e cf fe) ty [k]) n
+    HeadOKAt L a X G ρ m true (.op (.conv .lvalue e cf fe []) ty [k]) n
       (.instr (.load (⟨n₁⟩ : Temp (.flt .f64)) p al (readKind X.T e.ty))) [] (some ⟨.flt .f64, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
   own_headOK hP henv hg ht (.load hl hs hal) id (by simp)
 
@@ -880,9 +880,9 @@ floating value (C17 6.3.1.4p1), so it has no rule and goes wrong. This
 is how `head_convInt` handles an integer conversion head facing the
 floating typing at the flag. -/
 example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {k : C.RExpr}
-    {v : Expr (.int .b32 true)} (hn : C.NodeInSlice L.target (.conv .cast dblE false false) intQ)
+    {v : Expr (.int .b32 true)} (hn : C.NodeInSlice L.target (.conv .cast dblE false false []) intQ)
     (hk : CU L a G ρ k m (some ⟨.int .b32 true, v⟩)) :
-    Wrongs L a (.op (.conv .cast dblE false false) intQ [k]) m :=
+    Wrongs L a (.op (.conv .cast dblE false false []) intQ [k]) m :=
   conv_flt_wrongs (.inr (.inr (.inr (.inr rfl)))) hn rfl rfl hk
 
 /-- A synthetic `double` comparison whose operands caught up to integer
@@ -903,7 +903,7 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty
     {cf fe : Bool} (h : MRAt X G ρ m true k n [] (some ⟨.flt .f64, x⟩) n₁) (hs : styOf? X.T ty.ty true = some (.int .b32 true))
     (hnb : ty.ty ≠ .int .bool) (hv : ValOk e.ty (some ⟨.flt .f64, x⟩) ∧ FltOk e.ty (some ⟨.flt .f64, x⟩)) :
     HeadOf [.instr (.set (⟨n₁⟩ : Temp (.int .b32 true)) (.ftoi x))] := by
-  rcases OwnAt.headOf (.fltConv (cf := cf) (fe := fe) (.inr (.inr (.inr (.inr rfl)))) h hs hnb .ftoi hv) with
+  rcases OwnAt.headOf (.fltConv (cf := cf) (fe := fe) (rp := []) (.inr (.inr (.inr (.inr rfl)))) h hs hnb .ftoi hv) with
     h | ⟨_, _, _, hk, _⟩
   · exact h
   · cases hk

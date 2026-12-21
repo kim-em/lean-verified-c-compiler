@@ -197,13 +197,13 @@ def incGiN : ExprNode := .incDec false true giE (.signed 32) intTy false
 /-- `g.b[g.i++]`: the decay of `g.b`, plus the index, its indirection, and
 the load, promoted to `int`. -/
 def gbE : Ast.Expr := ex (.member gV 1 1) (.mk (.array charTy (.fixed 4)) {} none)
-def decayGbN : ExprNode := .conv .arrayDecay gbE false false
+def decayGbN : ExprNode := .conv .arrayDecay gbE false false []
 def addGbN : ExprNode := .ptrAdd (rv decayGbN (ptrTo charTy)) (rv incGiN intTy) 1 false
 def derefGbN : ExprNode := .deref (rv addGbN (ptrTo charTy)) true
-def loadGbN : ExprNode := .conv .lvalue (ex derefGbN charTy) false false
-def promoN : ExprNode := .conv .intPromotion (rv loadGbN charTy) false false
+def loadGbN : ExprNode := .conv .lvalue (ex derefGbN charTy) false false []
+def promoN : ExprNode := .conv .intPromotion (rv loadGbN charTy) false false []
 /-- `a[g.b[g.i++]]++`. -/
-def decayAN : ExprNode := .conv .arrayDecay aV false false
+def decayAN : ExprNode := .conv .arrayDecay aV false false []
 def addAN : ExprNode := .ptrAdd (rv decayAN (ptrTo intTy)) (rv promoN intTy) 4 false
 def derefAN : ExprNode := .deref (rv addAN (ptrTo intTy)) true
 def incAN : ExprNode := .incDec false true (ex derefAN intTy) (.signed 32) intTy false
@@ -211,7 +211,7 @@ def incAN : ExprNode := .incDec false true (ex derefAN intTy) (.signed 32) intTy
 def zeroE : Ast.Expr := rv (.intConst 0) intTy
 def add0N : ExprNode := .ptrAdd (rv decayAN (ptrTo intTy)) zeroE 4 false
 def deref0N : ExprNode := .deref (rv add0N (ptrTo intTy)) true
-def load0N : ExprNode := .conv .lvalue (ex deref0N intTy) false false
+def load0N : ExprNode := .conv .lvalue (ex deref0N intTy) false false []
 /-- `a[g.b[g.i++]]++ + a[0]`. -/
 def plusN : ExprNode := .arith .add (.signed 32) (rv incAN intTy) (rv load0N intTy) false
 def fullE : Ast.Expr := rv plusN intTy
@@ -224,7 +224,7 @@ open Lean Elab Tactic VerifiedCC.C.SemTestsSmallGapsFrontend
 /-- `e` with its source positions dropped, for the nodes of `fullE`. -/
 partial def noLoc : Ast.Expr → Ast.Expr
   | .mk n ty cat _ => .mk (match n with
-    | .conv k e a b => .conv k (noLoc e) a b
+    | .conv k e a b _ => .conv k (noLoc e) a b []
     | .arith o k a b f => .arith o k (noLoc a) (noLoc b) f
     | .ptrAdd a b sz s => .ptrAdd (noLoc a) (noLoc b) sz s
     | .deref e s => .deref (noLoc e) s

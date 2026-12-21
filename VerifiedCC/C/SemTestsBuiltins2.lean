@@ -390,7 +390,7 @@ def exprsOf (src : String) : Except String (List Ast.Expr) :=
 
 /-- `e` without the conversions around it. -/
 def strip : Ast.Expr → Ast.Expr
-  | .mk (.conv _ e _ _) _ _ _ => strip e
+  | .mk (.conv _ e _ _ _) _ _ _ => strip e
   | e => e
 
 def firstExpr (src : String) : TacticM Ast.Expr :=
@@ -524,7 +524,7 @@ operand (`x++` leaves no node). -/
 theorem frontend_expect_constant_p : True := by
   run_tac do
     match exprsOf "long f(int x) { return __builtin_expect(x, 1); }" with
-    | .ok [.mk (.conv _ (.mk (.conv .lvalue (.mk (.var (.local _)) _ _ _) _ _) _ _ _) _ _) ty _ _] =>
+    | .ok [.mk (.conv _ (.mk (.conv .lvalue (.mk (.var (.local _)) _ _ _) _ _ _) _ _ _) _ _ _) ty _ _] =>
       unless ty.ty == .int .long do throwError m!"type {repr ty}"
     | r => throwError m!"__builtin_expect: {repr (r.map (·.map (·.node)))}"
     for (src, want) in [("int f(int x) { return __builtin_constant_p(x); }", 0),

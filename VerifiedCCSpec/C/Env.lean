@@ -528,8 +528,8 @@ and their bytes, masked where the source has no integer value, and the
 def sharedView (m : Mem) : SharedView where
   blocks B := ∃ b, m.shBlock? b = some B
   byte a v := ∃ b blk base, m.SharedAt a b blk base ∧ intByte m (blk.contents (a - base)) = some v
-  vaSlot a s := ∃ b B off u t gp bo o, m.shBlock? b = some B ∧ a = B.base + off ∧
-    m.vaSlots b off = some (u, t, gp, bo, o) ∧ s = ⟨u, t, gp, (m.shBlock? bo).map (·.base + o)⟩ ∧
+  vaSlot a s := ∃ b B off u t gp fp bo o, m.shBlock? b = some B ∧ a = B.base + off ∧
+    m.vaSlots b off = some (u, t, gp, fp, bo, o) ∧ s = ⟨u, t, gp, fp, (m.shBlock? bo).map (·.base + o)⟩ ∧
     off < B.size ∧ B.kind ≠ .function
   vaLive a := ∃ b B off, m.shBlock? b = some B ∧ a = B.base + off ∧ m.vaLive b off = true ∧
     off + 24 ≤ B.size ∧ B.kind ≠ .function

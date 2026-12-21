@@ -301,15 +301,19 @@ theorem expose_ints_done {m} {roots : List Val} (hr : ∀ v ∈ roots, ∃ n, v 
     Mem.ExposeClosure roots m m :=
   .done fun b blk h hb => hi b blk (reach_ints hr h) hb
 
-/-- Once every live block has a recorded address (`AllPlaced`),
-revealing more changes nothing. -/
+/-- Once every block, live or dead, has a recorded address
+(`AllPlaced`), revealing more changes nothing. -/
 theorem revealMore_placed {m m₀} (hp : m.AllPlaced) (h : Mem.RevealMore m m₀) : m₀ = m := by
   induction h with
   | refl => rfl
   | step hr _ ih =>
     cases hr with
     | known => exact ih hp
-    | fresh hb ha hn => have := hp _ _ hb ha; simp [hn] at this
+    | fresh hb _ hn => have := hp _ _ hb; simp [hn] at this
+  | dead hr _ ih =>
+    cases hr with
+    | fresh hb _ hn _ => have := hp _ _ hb; simp [hn] at this
+    | _ => exact ih hp
 
 /-! ### A nested callback
 
@@ -366,7 +370,7 @@ theorem pqMem_block {b : BlockId} {blk : Block} (h : pqMem.blocks b = some blk) 
 theorem pqMem_closed : Mem.EnvClosed pqMem := fun _ _ _ hb => by
   rcases pqMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
-theorem pqMem_placed : pqMem.AllPlaced := fun _ _ hb _ => by
+theorem pqMem_placed : pqMem.AllPlaced := fun _ _ hb => by
   rcases pqMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
 /-- A snapshot of `pqMem`: its only shared object is `dBlk`, at 96. -/
@@ -1142,10 +1146,10 @@ theorem dSet_closed : Mem.EnvClosed dSet := fun b blk _ hb => by
   · rfl
   · rcases pqMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
-theorem dSet_placed : dSet.AllPlaced := fun b blk hb _ => by
+theorem dSet_placed : dSet.AllPlaced := fun b blk hb => by
   rcases dSet_block hb with ⟨rfl, rfl⟩ | ⟨-, hb⟩
   · rfl
-  · exact pqMem_placed b blk hb (by rcases pqMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl)
+  · exact pqMem_placed b blk hb
 
 /-- After `p`'s call has returned (`pq_to_ret`), a second call of `p`,
 whose entry operations (the environment's) write 1 at 96, reaches its
@@ -1514,7 +1518,7 @@ def wLoop : InfExec (openLTS LW wE) (wS 0, [hCall]) where
       rintro ⟨n, ty, kids, r', e', hp, -⟩
       cases hp
     · exact Step.whileV (b := true) rfl
-    · refine Step.asmS0 rfl .refl (fun b blk hb _ => ?_) ?_ trivial
+    · refine Step.asmS0 rfl .refl (fun b blk hb => ?_) ?_ trivial
       · obtain ⟨rfl, rfl⟩ := fnMem_block hb; rfl
       · exact asmMemory_nop ▸ .memory (expose_ints_done (by simp) (fnMem_closed _))
     · exact Step.asmRet (m₃ := (fnMem "w").pushView) rfl .nil .nil .nil
@@ -1686,7 +1690,7 @@ theorem pgMem_block {b : BlockId} {blk : Block} (h : pgMem.blocks b = some blk) 
 theorem pgMem_closed : Mem.EnvClosed pgMem := fun _ _ _ hb => by
   rcases pgMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
-theorem pgMem_placed : pgMem.AllPlaced := fun _ _ hb _ => by
+theorem pgMem_placed : pgMem.AllPlaced := fun _ _ hb => by
   rcases pgMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
 def gAct : Act := Act.start 0 gF gBody

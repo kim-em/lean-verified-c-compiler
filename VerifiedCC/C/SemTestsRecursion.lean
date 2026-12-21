@@ -33,13 +33,13 @@ def fPtrQ : QualType := .mk (.pointer fnQ) {} none
 
 /-- `n`, `n` read, `1u`, `n + 1u`. -/
 def nLv : Ast.Expr := .mk (.var (.local "n")) uTy .lvalue default
-def nRv : Ast.Expr := .mk (.conv .lvalue nLv false false) uTy .rvalue default
+def nRv : Ast.Expr := .mk (.conv .lvalue nLv false false []) uTy .rvalue default
 def oneE : Ast.Expr := .mk (.intConst 1) uTy .rvalue default
 def succE : Ast.Expr := .mk (.arith .add (.unsigned 32) nRv oneE false) uTy .rvalue default
 
 /-- `f`, decayed to a pointer. -/
 def fVar : Ast.Expr := .mk (.var (.global "f")) fnQ .lvalue default
-def fDec : Ast.Expr := .mk (.conv .functionDecay fVar false false) fPtrQ .rvalue default
+def fDec : Ast.Expr := .mk (.conv .functionDecay fVar false false []) fPtrQ .rvalue default
 
 /-- `f(n + 1u)`. -/
 def callN : ExprNode := .call fDec #[succE] fTy false

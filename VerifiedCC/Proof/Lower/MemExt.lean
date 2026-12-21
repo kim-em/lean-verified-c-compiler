@@ -122,11 +122,18 @@ theorem PtrToInt.ext {m m' : Mem} {p v} (h : PtrToInt m p m' v) : PtrToInt (m.wi
   | addr => exact .addr
   | amb h1 => exact .amb (h1.ext d)
 
+theorem RevealDead.ext {m m' : Mem} {p} (h : RevealDead m p m') : RevealDead (m.withExt d) p (m'.withExt d) := by
+  cases h with
+  | known h1 h2 h3 => exact .known h1 h2 h3
+  | fresh h1 h2 h3 h4 => exact .fresh h1 h2 h3 h4
+  | none h1 => exact .none h1
+  | other h1 => exact .other h1
+
 theorem ExposeFrags.ext {m m' : Mem} {bs} (h : ExposeFrags m bs m') : ExposeFrags (m.withExt d) bs (m'.withExt d) := by
   induction h with
   | nil => exact .nil
   | fragLive h1 h2 _ ih => exact .fragLive h1 (h2.ext d) ih
-  | fragDead h1 _ ih => exact .fragDead h1 ih
+  | fragDead h1 h2 _ ih => exact .fragDead h1 (h2.ext d) ih
   | other h1 _ ih => exact .other h1 ih
 
 theorem ExposeClosure.ext {roots} {m m' : Mem} (h : ExposeClosure roots m m') :
