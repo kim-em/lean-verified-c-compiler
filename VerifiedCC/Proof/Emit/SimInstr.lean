@@ -479,6 +479,17 @@ theorem Rest.withRegsHeapVa0 {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 �
   | internal hok hra hcs hra' hb hh hr => exact .internal (hok.withVa0 r hp) hra hcs hra' hb hh hr
   | env hok hra hni hsv hsp hout hfr hbo hp' => exact .env (hok.withVa0 r hp) hra hni hsv hsp hout hfr hbo hp'
 
+theorem FrameOK.withVa {E : ECtx} {a : Mx.Act} {n : Nat} (hok : FrameOK E a) (hn : n ≤ outAreaOf a.fn) :
+    FrameOK E { a with vaOut := n } :=
+  ⟨hok.1, hok.2.1, ⟨hok.2.2.1.1, hn⟩, hok.2.2.2⟩
+
+theorem Rest.withVa {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec 64} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} {n : Nat} (hn : n ≤ outAreaOf a.fn) (h : Rest E M a ρ stk ctl) :
+    Rest E M { a with vaOut := n } ρ stk ctl := by
+  cases h with
+  | internal hok hra hcs hra' hb hh hr => exact .internal (hok.withVa hn) hra hcs hra' hb hh hr
+  | env hok hra hni hsv hsp hout hfr hbo hp' => exact .env (hok.withVa hn) hra hni hsv hsp hout hfr hbo hp'
+
 /-- Clearing `vaOut` only adds reserved bytes. -/
 theorem Mx.Act.reserved_va0 {a : Mx.Act} (r : Mx.Regs) (hp : Bridge.Flat.Heap) {x : Nat}
     (h : a.reserved x = true) : ({ a with regs := r, heap := hp, vaOut := 0 } : Mx.Act).reserved x = true := by
