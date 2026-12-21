@@ -776,7 +776,8 @@ def load_lines(s, label):
     of the script's bytes as reviewed (refresh-lines writes it). EDGES is a
     space-separated list: none, all,
     default (a bare `lake build`), target:T (a Lake target's roots),
-    module:M, lean:P (a tracked .lean file: it counts, and its imports),
+    module:M (M's closure, and the roots of a target named M, as Lake reads
+    a bare operand), lean:P (a tracked .lean file: it counts, and its imports),
     script:P (a tracked file it runs, sources or reads as code: followed).
     A line is its text with each physical line stripped of the blanks
     around it (units)."""
@@ -1015,8 +1016,14 @@ def auto_roots(repo, graph, area, trace=None):
                         x = target_name(x)
                         roots |= mods if x in globbed or x not in targets else set(targets[x])
                     elif kind == "module":
+                        # A bare `lake build M` is M's target first, if one has that name (Lake's
+                        # resolution): its roots count too. A module only another revision has: all.
                         x = target_name(x)
                         roots |= {x} if x in here else mods
+                        if x in globbed:
+                            roots |= mods
+                        elif x in targets:
+                            roots |= set(targets[x])
                     elif kind == "lean":
                         if x in tree:
                             named.add(x)
@@ -1270,7 +1277,15 @@ def cmd_refresh(repo, files, out=sys.stdout):
     checked its listed lines. Prints, per file, its trigger lines that are
     not listed and its listed lines it no longer has (names from the
     working tree's inventory: its tracked and untracked files, as they are
-    on disk); exits 1 if there are any, 0 if none. Never run by a gate."""
+    on disk); exits 1 if there are any, 0 if none. Never run by a gate.
+
+    Concurrency, as guaranteed: runs of refresh-lines are serialised (a
+    lock in the git directory), so none loses another's update. A writer
+    that does not take that lock (an editor) is not serialised: its save
+    is detected and kept, with nothing written and exit 2, if it lands
+    before refresh-lines' final byte comparison; a save in the moment
+    between that comparison and the rename is replaced. So edit the file
+    while no refresh-lines runs."""
     top = repo.path
     lp = os.path.join(top, LINES)
     if os.path.islink(lp):
@@ -1283,8 +1298,9 @@ def cmd_refresh(repo, files, out=sys.stdout):
 
 
 def refresh_locked(top, lp, files, out):
-    with open(lp, encoding="utf-8") as f:
-        raw = f.read()
+    with open(lp, "rb") as f:
+        raw_bytes = f.read()
+    raw = raw_bytes.decode("utf-8")
     listed, _ = load_lines(raw, LINES)
     d = json.loads(raw)
     names = inventory_of(worktree_texts(top))
@@ -1305,12 +1321,13 @@ def refresh_locked(top, lp, files, out):
                 if not nm & auto:
                     lines[a - 1:b] = [""] * (b - a + 1)
             tt = "\n".join(lines)
-        every = {k for _, k in units(rel, tt)}
-        have = {k for k in every if TRIGGER.search(k) or (names is not None and names.search(k))}
+        every = {k for _, k in units(rel, t)}  # what the file has (gone is against this)
+        reach = {k for _, k in units(rel, tt)}  # what closure_auto reads of it
+        have = {k for k in reach if TRIGGER.search(k) or (names is not None and names.search(k))}
         mine = listed.get(rel, {})
         new = [k for k in sorted(have) if k not in mine]
         gone = [k for k in mine if k not in every]
-        quiet = [k for k in mine if k in every and k not in have]
+        quiet = [k for k in mine if k in reach and k not in have]
         bad += len(new) + len(gone)
         grp = {k: v for k, v in d.get(rel, {}).items() if k != "digest"}
         d[rel] = dict({"digest": digest(t)}, **grp)
@@ -1327,8 +1344,8 @@ def refresh_locked(top, lp, files, out):
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(json.dumps(d, indent=1) + "\n")
         os.chmod(tmp, os.stat(lp).st_mode & 0o7777)
-        with open(lp, encoding="utf-8") as f:
-            if f.read() != raw:  # edited while this ran (by hand): keep that edit, write nothing
+        with open(lp, "rb") as f:
+            if f.read() != raw_bytes:  # edited while this ran (by hand): keep that edit, write nothing
                 raise PlanError(f"{LINES} changed while refresh-lines ran; nothing written, run it again")
         os.replace(tmp, lp)  # the old file stays whole until the new one is complete
     except BaseException as e:
@@ -1359,8 +1376,8 @@ def worktree_texts(top):
             continue
         try:
             st = os.lstat(fp)
-        except FileNotFoundError:
-            continue  # deleted in the working tree
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # deleted in the working tree (or its directory replaced by a file)
         except OSError as e:
             raise PlanError(f"{p}: {e}")
         if not stat.S_ISREG(st.st_mode):
@@ -1395,7 +1412,6 @@ def reviewed_problems(repo, r):
     imports listed with no edge that name a module beside their file."""
     tree = repo.tree(r)
     listed, digests = load_lines(repo.show(r, LINES) or "{}", LINES)
-    names = inventory(repo, r)
     stale, unnamed = [], []
     for p, ls in sorted(listed.items()):
         t = repo.show(r, p) if p in tree else None
@@ -1458,7 +1474,7 @@ def py_imports(x):
 def check_reviewed(repo, r, check, label):
     check(f"{LINES} ({label}): present, a regular file", repo.tree(r).get(LINES, ("",))[0] in ("100644", "100755"))
     stale, unnamed = reviewed_problems(repo, r)
-    check(f"{LINES} ({label}): every listed line is a trigger line of its file" + (": stale " + "; ".join(stale[:8]) if stale else ""),
+    check(f"{LINES} ({label}): every listed line is a unit of its file, and every listed file's digest is its text's" + (": stale " + "; ".join(stale[:8]) if stale else ""),
           not stale)
     check(f"{LINES} ({label}): a Python import listed with no edge names no module beside its file"
           + (": " + "; ".join(unnamed[:8]) if unnamed else ""), not unnamed)
@@ -1969,6 +1985,11 @@ def selftest_repo(scratch, check):
     m_hd = auto("m-hd", {RUNSH: hd_rs}, {RUNSH: {"script:tests/tool.sh": [RUN_LINE]}})
     check("area blocks: `if area` inside a here-document is not a block, so its text is not blanked (round 10 F04)",
           not any(n == {"lint"} and a < 12 for n, a, _ in area_bodies(hd_rs)) and at(m_hd, "driver")[3] == ["$(lake build Xtra)"])
+    m_sh = auto("m-sh", dict(tool("lake build Solo\n", "module:Solo")[0],
+                             **{"lakefile.toml": PLANT_LAKE + '\n[[lean_lib]]\nname = "Solo"\nroots = ["Solo", "Tool.U"]\n'}),
+                tool("lake build Solo\n", "module:Solo")[1])
+    pcheck("plan: closure_auto: a module edge also counts the roots of a target of that name (a bare `lake build M` "
+           "is the target first) (round 13 F01-F03)", not at(m_sh)[0] and {"Solo", "Tool.U"} <= at(m_sh)[1])
     # A listed unit's edges apply even when it no longer holds a trigger word (round 11 F01).
     cal = {"tests/tool.sh": 'bash "$root/tests/help.sh"\n', "tests/help.sh": "lake build Xtra\n"}
     cal_ent = {"tests/tool.sh": {"script:tests/help.sh": ['bash "$root/tests/help.sh"']},

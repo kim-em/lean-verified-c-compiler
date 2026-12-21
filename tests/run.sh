@@ -63,8 +63,31 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ "$list" = 1 ]; then
-  [ "$only_set" = 0 ] || { echo "run.sh: --list takes no other option; $usage" >&2; exit 2; }
+  [ "$only_set" = 0 ] && [ "$gate" = 0 ] || { echo "run.sh: --list takes no other option; $usage" >&2; exit 2; }
   printf '%s\n' "${area_list[@]}"; exit $?
+fi
+# --gate: the merge gate's run. scripts/regate_plan.py skips an area only
+# for a run in the gate's fixed environment (its docstring's contract):
+# `env -i` with only PATH, HOME, TMPDIR, LANG, LEAN_NUM_THREADS,
+# LAKE_ARTIFACT_CACHE and LAKE_CACHE_DIR, and the marker VCC_GATE_ENV=1.
+# Without the marker, or with any other exported variable (but those
+# bash sets itself, and this script's self-test marker), or with an
+# exported function (BASH_FUNC_*, which compgen -e does not list), --only
+# is ignored, before its list is read, and every area runs, so a skip is
+# never taken outside that environment.
+if [ "$gate" = 1 ]; then
+  gate_extra=
+  for v in $(compgen -e); do
+    case $v in
+      PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|VCC_GATE_ENV|PWD|OLDPWD|SHLVL|_|VCC_RUN_SH_SELFTEST) ;;
+      *) gate_extra+=" $v" ;;
+    esac
+  done
+  for v in $(declare -Fx | sed 's/^declare -fx //'); do gate_extra+=" function:$v"; done
+  if [ "${VCC_GATE_ENV:-}" != 1 ] || [ -n "$gate_extra" ]; then
+    echo "run.sh --gate: not the gate's environment (VCC_GATE_ENV=${VCC_GATE_ENV:-unset}; other variables:${gate_extra:- none}): every area runs" >&2
+    only_set=0; only=; only_areas=()
+  fi
 fi
 if [ "$only_set" = 1 ]; then
   # One line of comma-separated area names, nothing else (no empty name,
@@ -77,27 +100,6 @@ if [ "$only_set" = 1 ]; then
     known=0; for e in "${area_list[@]}"; do [ "${e%%:*}" = "$a" ] && known=1; done
     [ "$known" = 1 ] || { echo "run.sh: unknown area '$a' (tests/run.sh --list)" >&2; exit 2; }
   done
-fi
-# --gate: the merge gate's run. scripts/regate_plan.py skips an area only
-# for a run in the gate's fixed environment (its docstring's contract):
-# `env -i` with only PATH, HOME, TMPDIR, LANG, LEAN_NUM_THREADS,
-# LAKE_ARTIFACT_CACHE and LAKE_CACHE_DIR, and the marker VCC_GATE_ENV=1.
-# Without the marker, or with any other exported variable (but those
-# bash sets itself, and this script's self-test marker), --only is
-# ignored and every area runs, so a skip is never taken outside that
-# environment.
-if [ "$gate" = 1 ]; then
-  gate_extra=
-  for v in $(compgen -e); do
-    case $v in
-      PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|VCC_GATE_ENV|PWD|OLDPWD|SHLVL|_|VCC_RUN_SH_SELFTEST) ;;
-      *) gate_extra+=" $v" ;;
-    esac
-  done
-  if [ "${VCC_GATE_ENV:-}" != 1 ] || [ -n "$gate_extra" ]; then
-    echo "run.sh --gate: not the gate's environment (VCC_GATE_ENV=${VCC_GATE_ENV:-unset}; other variables:${gate_extra:- none}): every area runs" >&2
-    only_set=0; only=; only_areas=()
-  fi
 fi
 # area NAME: whether this run includes area NAME. A NAME area_list does
 # not list (as --list prints it, read here) stops the whole run, even from
@@ -5670,15 +5672,24 @@ done
 # --gate: --only holds only in the gate's environment (env -i, the
 # allowlist, VCC_GATE_ENV=1); without the marker, or with another
 # variable, every area runs.
-gate_run() { env -i PATH="$PATH" HOME="$HOME" "$@" VCC_RUN_SH_SELFTEST=1 timeout 20 bash "$root/tests/run.sh" \
-  --selftest-areas --gate --only scripts 2>/dev/null | paste -sd, -; }
+# gate_run ONLY VAR=VALUE...: the areas run.sh --gate --only ONLY selects
+# under env -i with PATH, HOME and the VARs, comma-separated, then ":" and
+# its exit status.
+gate_run() { local o=$1 r; shift
+  r=$(env -i PATH="$PATH" HOME="$HOME" "$@" VCC_RUN_SH_SELFTEST=1 timeout 20 bash "$root/tests/run.sh" \
+    --selftest-areas --gate --only="$o" 2>/dev/null | paste -sd, -; exit "${PIPESTATUS[0]}")
+  echo "$r:$?"; }
 all_areas=$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | paste -sd, -)
-g_in=$(gate_run VCC_GATE_ENV=1); g_nomark=$(gate_run); g_extra=$(gate_run VCC_GATE_ENV=1 CC_UNDER_TEST=x)
-if [ "$g_in" = scripts ] && [ "$g_nomark" = "$all_areas" ] && [ "$g_extra" = "$all_areas" ]; then
-  pass "run.sh --gate: --only holds in the gate's environment; without VCC_GATE_ENV=1, or with another variable, every area runs"
-else fail "run.sh --gate: in [$g_in] no marker [$g_nomark] extra [$g_extra]"; fi
-# The blocks themselves: every top-level `if area NAME; then` names a
-# listed area and is closed by its own `fi # NAME` before the next block
+g_in=$(gate_run scripts VCC_GATE_ENV=1); g_nomark=$(gate_run scripts); g_extra=$(gate_run scripts VCC_GATE_ENV=1 CC_UNDER_TEST=x)
+g_fn=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_gcc%%=() {  command gcc "$@"; }')
+g_stale=$(gate_run not-an-area); g_bad=$(gate_run not-an-area VCC_GATE_ENV=1)
+if [ "$g_in" = scripts:0 ] && [ "$g_nomark" = "$all_areas:0" ] && [ "$g_extra" = "$all_areas:0" ] \
+    && [ "$g_fn" = "$all_areas:0" ] && [ "$g_stale" = "$all_areas:0" ] && [ "$g_bad" = ":2" ]; then
+  pass "run.sh --gate: --only holds in the gate's environment; without VCC_GATE_ENV=1, with another variable or an exported function, every area runs (an --only list is then not read); in it, an unknown area is refused"
+else fail "run.sh --gate: in [$g_in] no marker [$g_nomark] extra [$g_extra] function [$g_fn] stale [$g_stale] bad [$g_bad]"; fi
+# The blocks themselves, by the textual convention (lines that are exactly
+# `if area NAME; then` and `fi # NAME`, from column 0; not shell parsing):
+# each such NAME is a listed area, closed by its own line before the next
 # opens, and every listed area has one. Other guard spellings (indented,
 # compound, in a substitution) are not read here: the runner's own guard
 # stops a run that reaches one naming an unlisted area.
@@ -5700,7 +5711,7 @@ PY
 blocks=$(python3 -I -c "$blocks_py" "$root/tests/run.sh")
 want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | sort | paste -sd' ' -) | "
 if [ "$blocks" = "$want_blocks" ]; then
-  pass "run.sh: every top-level \`if area NAME; then\` block is a listed area, closed by its own fi, and every listed area has one"
+  pass "run.sh: every line that is exactly \`if area NAME; then\` (from column 0; a textual convention, not shell parsing) names a listed area and is closed by its own \`fi # NAME\` line, and every listed area has one"
 else fail "run.sh: area blocks: $blocks (want $want_blocks)"; fi
 
 # --- The completeness census (docs/COMPLETENESS.md) of emission's error

@@ -1923,7 +1923,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "5152c63e88956d0dcc56aa52b0c948340be1e22c0aa8567ef295d31808a52171",
+  "digest": "d85b86d69934f468866b122af8fdc6ebfb864bfa746b3e4d84bb498f1053da86",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -1945,7 +1945,7 @@
    "[ \"$only_set\" = 0 ] || { echo \"run.sh: --only given twice (name the areas in one comma-separated list); $usage\" >&2; exit 2; }",
    "[ $# -ge 2 ] || { echo \"run.sh: --only needs AREA[,AREA...]\" >&2; exit 2; }",
    "*) echo \"run.sh: unknown argument '$1'; $usage\" >&2; exit 2 ;;",
-   "[ \"$only_set\" = 0 ] || { echo \"run.sh: --list takes no other option; $usage\" >&2; exit 2; }",
+   "[ \"$only_set\" = 0 ] && [ \"$gate\" = 0 ] || { echo \"run.sh: --list takes no other option; $usage\" >&2; exit 2; }",
    "[[ \"$only\" =~ $only_re ]] || { echo \"run.sh: --only takes AREA[,AREA...], comma-separated area names: '$only'\" >&2; exit 2; }",
    "[ \"$known\" = 1 ] || { echo \"run.sh: unknown area '$a' (tests/run.sh --list)\" >&2; exit 2; }",
    "# so the merge gate (scripts/regate_plan.py) could not schedule it.",
