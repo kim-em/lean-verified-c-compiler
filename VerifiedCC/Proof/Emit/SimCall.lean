@@ -1328,22 +1328,21 @@ theorem stack_window {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) (hco : callsOut
   simp at hjl; show _ ≤ _; unfold Open.argWindow at hra; omega
 
 /-- **The arguments at the callee's first instruction**, after the push
-of the return address `RA`, for a call of a function that may call out
-(`callsOut`, so the stack arguments are in its outgoing area). -/
+of the return address `RA` (the stack arguments below the top,
+`CallState.stackTop`). -/
 theorem CallState.argsAt {E : ECtx} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame} {ctl : List Open.Ctl}
     {m : Mx.FMem} {args : List Mx.Arg} {d : MachineData} (hst : CallState E h a stk ctl m args d)
-    (hlo : E.I.base.stackLo + 8 ≤ a.sp) (hco : callsOut a.fn = true) (hlen : (intArgs args).length ≤ maxArgs)
-    (hsse : (sseArgs args).length ≤ maxSse) (hw : ∀ x ∈ args, sseWidthOk x.flt x.w = true) (RA : BitVec 64) :
+    (hlo : E.I.base.stackLo + 8 ≤ a.sp) (hsse : (sseArgs args).length ≤ maxSse)
+    (hw : ∀ x ∈ args, sseWidthOk x.flt x.w = true) (RA : BitVec 64) :
     Abi.ArgsAt (Mx.abiArgs a.regs args) (pushed d RA) E.I.base.top ∧
       Abi.AlOk (Mx.abiArgs a.regs args) (pushed d RA) := by
   have hsp8 : (d.regs.get64 .rsp).toNat = (a.sp - 8) + 8 := by rw [hst.rsp]; omega
   have hrsp' : ((pushed d RA).regs.get64 .rsp).toNat = a.sp - 8 := pushed_rsp _ _ hsp8
-  have hok := hst.rest.frameOK
   obtain ⟨hargs, hall⟩ := argsAt_abiArgs a.regs (pushed d RA) E.I.base.top args (sp := a.sp) hw hsse
     (by rw [hrsp']; omega)
     (fun q hq => by rw [pushed_reg _ _ (argRegs_ne_rsp' (List.of_mem_zip hq).2)]; exact hst.low q hq)
     (fun q hq => hst.xlow q hq)
-    fun j x hj => ⟨stack_window hok hco hlen hj,
+    fun j x hj => ⟨hst.stackTop j x hj,
       (hst.stack j x hj).congr fun i hi => pushed_out _ _ hsp8 (.inr (by omega))⟩
   refine ⟨hargs, AbiClassify.alOk_of_al hall ?_ ?_⟩
   · rw [clsOf_abiArgs, ← sseArgs_length]; simpa [maxSse, xmmRegs] using hsse
@@ -1546,8 +1545,8 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
       (fun h => ECtx.quiet h) ?_
     rintro t' rfl
     have hrsp' : ((pushed t.data RA).regs.get64 .rsp).toNat = a.sp - 8 := pushed_rsp _ _ hsp8
-    obtain ⟨hlenI, hlenS, hwd⟩ := callIn_args hP hcall
-    obtain ⟨hargs, hal⟩ := hst.argsAt hlo (hco hint hfd) hlenI hlenS hwd RA
+    obtain ⟨-, hlenS, hwd⟩ := callIn_args hP hcall
+    obtain ⟨hargs, hal⟩ := hst.argsAt hlo hlenS hwd RA
     refine .inr (ev_extAt (t := ⟨pushed t.data RA, pc0⟩) (ra := RA)
       (s' := .wait (.pending a ret is term :: stk) m a.sp a.heap)
       hX hours hnr haddr hargs hal ?_
@@ -2018,8 +2017,8 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
   · -- foreign
     obtain ⟨haddr, hours, hnr⟩ := hX.indirect _ _ _ _ _ _ hcall hsym hfd hun hdf
     have hrsp' : ((pushed t.data RA).regs.get64 .rsp).toNat = a.sp - 8 := pushed_rsp _ _ hsp8
-    obtain ⟨hlenI, hlenS, hwd⟩ := callIndIn_args hP hcall
-    obtain ⟨hargs, hal⟩ := hst.argsAt hlo hco hlenI hlenS hwd RA
+    obtain ⟨-, hlenS, hwd⟩ := callIndIn_args hP hcall
+    obtain ⟨hargs, hal⟩ := hst.argsAt hlo hlenS hwd RA
     refine .inr (ev_extAt (t := ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩) (ra := RA)
       (s' := .wait (.pending a ret is term :: stk) m a.sp a.heap)
       hX hours (fun ra hra => by rw [Int64.toBitVec_ofBitVec]; exact hnr ra hra) haddr hargs hal ?_
