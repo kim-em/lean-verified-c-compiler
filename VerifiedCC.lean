@@ -6,6 +6,7 @@ import VerifiedCC.C.SemTestsR2
 import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
+import VerifiedCC.C.SemTestsHostedTopAt
 import VerifiedCC.C.SemTestsEnvMem
 import VerifiedCC.C.SemTestsStackOwn
 import VerifiedCC.C.SemTestsStackOwnCall
@@ -342,6 +343,7 @@ import VerifiedCC.Proof.Ssa.Form
 import VerifiedCC.Proof.Ssa.Value
 import VerifiedCC.Proof.Ssa.ValueTests
 import VerifiedCC.IR.Cfg.LtsTests
+import VerifiedCC.IR.Cfg.SemAgreeTests
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.SymsUnique
 import VerifiedCC.Proof.Lower.MatchCont
