@@ -553,7 +553,7 @@ theorem zeroH_of_obj (hS : SettingAt fl ps us)
   subst hnn
   refine ⟨_, .initZero hsub' hnv hn hblk hal hle, fun code B S K hc => ?_⟩
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzr hb hm hblk hal hob
-    (block_size_le hmo.1 hblk) hle (hinv.novol _ rfl _ _ hblk)
+    (block_size_le hmo.1 hblk) hle (hinv.scopeNoVol hb'm _ hblk)
   exact ⟨_, hF S K hc⟩
 
 /-- **C's step of a zero initialisation** (`C.Step.initZero`): the
@@ -613,7 +613,7 @@ theorem zrun_cstar (hS : SettingAt fl ps us) {log : List C.Event} {a' : Lc.Act} 
   | off, es, _, _, m, blk, @ZRun.cons _ _ _ _ path sty kk zs K hsub hz hzr, hinv, hb, _ => by
     obtain ⟨blk₀, hb₀, -, -, hle₀, hst⟩ := zero_cstep (log := log) (rest := zs ++ rest) hS hA hX hinv hsub hz
     rw [hb] at hb₀; cases hb₀
-    have hinv₁ := InvAt.cstep hS.units hS.objs hS.novol hst hinv
+    have hinv₁ := InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hst hinv
     have hb₁ : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))).blocks b =
         some (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0))) := update_self _ _ _
     obtain ⟨hle', hstar⟩ := zrun_cstar hS hA hX hzr hinv₁ hb₁ (by simpa using hle₀)
@@ -636,7 +636,7 @@ elements to the same memory (`zgood_zero`). -/
 theorem zeroRunH (hS : SettingAt fl ps us) : ZeroRunHAt fl ps us E := by
   intro log a' X P s b ty path zs rest k a stk m m' off sty kk es K co base n n₁ cs n₂ hA hX hb hinv hm hsub hz hzr ho hzl
   obtain ⟨blk, hblk, hal, hob, hle₀, hst⟩ := zero_cstep (log := log) hS hA hX hinv hsub hz
-  have hinv₁ := InvAt.cstep hS.units hS.objs hS.novol hst hinv
+  have hinv₁ := InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hst hinv
   have hb₁ : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))).blocks b =
       some (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0))) := update_self _ _ _
   obtain ⟨hle', hstar⟩ := zrun_cstar (log := log) (rest := rest) hS hA hX hzr hinv₁ hb₁ (by simpa using hle₀)
@@ -654,10 +654,10 @@ theorem zeroRunH (hS : SettingAt fl ps us) : ZeroRunHAt fl ps us E := by
       (.stmt .null (.initRest b ty rest k) a stk
         (m.update b (C.Mem.setBytes blk off (List.replicate ((kk + K) * es) (.int 0)))), log) := by
     simpa using Plus.step (L := C.openLTS (srcL ps) E) (s := (_, log)) (s' := (_, log)) (l := none) ⟨hst, by simp⟩ hstar
-  refine ⟨_, hpl, InvAt.star hS.units hS.objs hS.novol hpl.star hinv, fun code B S K hc => ?_⟩
+  refine ⟨_, hpl, InvAt.star hS.units hS.objs (SettingAt.novol hS) hpl.star hinv, fun code B S K hc => ?_⟩
   obtain ⟨hmo, -⟩ := hinv.sinv
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzl hb hm hblk hal hob
-    (block_size_le hmo.1 hblk) (by rw [Nat.add_mul]; omega) (hinv.novol _ rfl _ _ hblk)
+    (block_size_le hmo.1 hblk) (by rw [Nat.add_mul]; omega) (hinv.initRestNoVol _ hblk)
   exact ⟨_, hF S K hc⟩
 
 /-- **The start of the initialisation of a structure or union**
@@ -685,7 +685,7 @@ theorem zeroAggH (hS : SettingAt fl ps us) : ZeroAggHAt fl ps us E := by
   have hnn : blk.size = kk * es := zeroSize_size hz (by rw [hTX, hCX]; exact hsz)
   refine ⟨_, .initAgg hb hlv' hco hw hsz hblk hal (Nat.le_refl _), fun code B S K hc => ?_⟩
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzr hslot hm hblk hal hob
-    (block_size_le hmo.1 hblk) (by omega) (hinv.novol _ rfl _ _ hblk)
+    (block_size_le hmo.1 hblk) (by omega) (hinv.scopeNoVol hb'm _ hblk)
   rw [← hnn] at hF
   exact ⟨_, hF S K hc⟩
 

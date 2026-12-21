@@ -64,17 +64,20 @@ theorem Ent.pre {k k₁ : C.RExpr} {P : C.RExpr → Prop} (hs : RStar L a k m k�
   | .inr ⟨h', hs', hp⟩ => .inr ⟨h', hs.trans hs', hp⟩
 
 theorem Ent.op1L {n ty k p} {P : C.RExpr → Prop} (hk : CUL L a G ρ k m p)
-    (h : ∀ q fp, p.eval G ρ = some (.ptr q) → Ent L a (.op n ty [.loc q fp]) m P) : Ent L a (.op n ty [k]) m P := by
+    (h : ∀ q fp, p.eval G ρ = some (.ptr q) → RStar L a (.op n ty [k]) m (.op n ty [.loc q fp]) m →
+      Ent L a (.op n ty [.loc q fp]) m P) : Ent L a (.op n ty [k]) m P := by
   rcases hk with ⟨q, fp, hs, hq⟩ | hw
-  · exact Ent.pre (hs.ctx (isCtx_one n ty)) (h q fp hq)
+  · exact Ent.pre (hs.ctx (isCtx_one n ty)) (h q fp hq (hs.ctx (isCtx_one n ty)))
   · exact .inl (hw.ctx (isCtx_one n ty))
 
 theorem Ent.op2L {n ty ka kb pa rb} {P : C.RExpr → Prop} (ha : CUL L a G ρ ka m pa) (hb : CU L a G ρ kb m rb)
-    (h : ∀ q fx y fy, pa.eval G ρ = some (.ptr q) → ValR G ρ y rb → Ent L a (.op n ty [.loc q fx, .val y fy]) m P) :
+    (h : ∀ q fx y fy, pa.eval G ρ = some (.ptr q) → ValR G ρ y rb →
+      RStar L a (.op n ty [ka, kb]) m (.op n ty [.loc q fx, .val y fy]) m → Ent L a (.op n ty [.loc q fx, .val y fy]) m P) :
     Ent L a (.op n ty [ka, kb]) m P := by
   rcases ha with ⟨q, fx, hsa, hq⟩ | hw
   · rcases hb with ⟨y, fy, hsb, hy⟩ | hw
-    · exact Ent.pre ((hsa.ctx (isCtx_two_left n ty kb)).trans (hsb.ctx (isCtx_two_right n ty _))) (h q fx y fy hq hy)
+    · have hs := (hsa.ctx (isCtx_two_left n ty kb)).trans (hsb.ctx (isCtx_two_right n ty _))
+      exact Ent.pre hs (h q fx y fy hq hy hs)
     · exact .inl (Wrongs.pre (hsa.ctx (isCtx_two_left n ty kb)) (hw.ctx (isCtx_two_right n ty _)))
   · exact .inl (hw.ctx (isCtx_two_left n ty kb))
 
@@ -85,6 +88,13 @@ theorem Ent.wrongs {k : C.RExpr} (h : Ent L a k m (fun _ => False)) : Wrongs L a
 
 theorem Wrongs.of_redWrong {x : C.RExpr} (h : C.RedWrong ⟨L, a⟩ x m) : Wrongs L a x m :=
   ⟨fun x => x, x, m, IsCtx.id, .refl, .inl h⟩
+
+/-- C goes wrong at an undefined redex; so it suffices to go wrong at
+one that is not (where `VolAccAt.here` applies). -/
+theorem Wrongs.of_ub_or {x : C.RExpr} (h : ¬ C.RedUB ⟨L, a⟩ x m → Wrongs L a x m) : Wrongs L a x m := by
+  by_cases hu : C.RedUB ⟨L, a⟩ x m
+  · exact Wrongs.of_ub hu
+  · exact h hu
 
 /-- What the load of a combined redex gives, at the redex with its
 operands' values. -/
@@ -105,7 +115,8 @@ theorem enter_compound {fl fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n�
     (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩) (hvr : ReadsBelow n₂ vr.2)
     (hra : ReadsBelow n₂ a') (hn₀ : n₀ ≤ n₂)
     (hns : C.NodeInSlice L.target (.compoundAssign op ak lv rv ct tc fc fe) ty)
-    (hq : a'.eval G ρ = some (.ptr q)) (hy : ValR G ρ yv (some vr)) (hm : MemEq m mL) (hnv : NoVolMem m) :
+    (hq : a'.eval G ρ = some (.ptr q)) (hy : ValR G ρ yv (some vr)) (hm : MemEq m mL)
+    (hva : VolAccAt L a (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [.loc q f₁, .val yv f₂]) m) :
     EnterOK L a G ρ m mL fl (.load (⟨n₂⟩ : Temp (.int wl sl)) a' al (readKind Target.x86_64_linux lv.ty)) n₀ (compSets n₂ a' al (wl := wl) (sl := sl) er)
       (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
       (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [.loc q f₁, .val yv f₂]) := by
@@ -129,7 +140,10 @@ theorem enter_compound {fl fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n�
       compound_load (L := L) (A := a) (o := op) (r := rv) (ty := ty) (f₁ := f₁) (f₂ := f₂) (y := y) hT hty hal hv hq hsC
     · exact .inr ⟨_, .refl, .compound hty hv hacc' hnc hl har hvr hy.1 hq hra hn₀ .s₁ hmC⟩
     · exact .inl (Wrongs.of_redWrong hwr)
-  · refine Wrongs.of_nored (inSlice2 rfl rfl hns) ?_
+  · have hacc₀ := hacc
+    rw [← hT] at hacc₀
+    refine Wrongs.of_ub_or fun hu => ?_
+    refine Wrongs.of_nored (inSlice2 rfl rfl hns) ?_
     refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m' hr hnp => ?_)
     cases hr with
     | defer => exact hnp _ _ rfl
@@ -137,7 +151,8 @@ theorem enter_compound {fl fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n�
     | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
     | compound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
-      exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl') (hnv.hit _ _ _)⟩
+      exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
+        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu)⟩
     | fcompound _ _ _ _ _ hf =>
       have hk := kindR_arith hty.kind
       cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
@@ -145,7 +160,8 @@ theorem enter_compound {fl fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n�
 theorem enter_incDec {fl fe : Bool} {pre inc lv ak ct ty q fp n₀ a' al n₁ wl sl wc sc kl kc mL}
     (hT : L.target = Target.x86_64_linux) (hty : IncTy Target.x86_64_linux ak lv ct wl wc sl sc kl kc)
     (hv : lv.ty.quals.volatile = false) (hal : C.alignOf Target.x86_64_linux lv.ty.ty = some al)
-    (hra : ReadsBelow n₁ a') (hn₀ : n₀ ≤ n₁) (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL) (hnv : NoVolMem m) :
+    (hra : ReadsBelow n₁ a') (hn₀ : n₀ ≤ n₁) (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL)
+    (hva : VolAccAt L a (.op (.incDec pre inc lv ak ct fe) ty [.loc q fp]) m) :
     EnterOK L a G ρ m mL fl (.load (⟨n₁⟩ : Temp (.int wl sl)) a' al (readKind Target.x86_64_linux lv.ty)) n₀
       (compSets n₁ a' al (wl := wl) (sl := sl) (incEr inc n₁ wc sc))
       (some (if pre then ⟨.int wl sl, .temp ⟨n₁ + 3⟩⟩ else ⟨.int wl sl, .temp ⟨n₁⟩⟩)) (n₁ + 4)
@@ -158,6 +174,9 @@ theorem enter_incDec {fl fe : Bool} {pre inc lv ak ct ty q fp n₀ a' al n₁ wl
   · have hns : C.NodeInSlice L.target (.incDec pre inc lv ak ct fe) ty := by
       rw [hT]
       exact ⟨hv, by rw [hacc]; rfl, .inl ⟨by rw [kindR_arith hty.kind]; rfl, ⟨_, hty.hl⟩, ⟨_, hty.hct⟩⟩⟩
+    have hacc₀ := hacc
+    rw [← hT] at hacc₀
+    refine Wrongs.of_ub_or fun hu => ?_
     refine Wrongs.of_nored (inSlice1 rfl hns) ?_
     refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m' hr hnp => ?_)
     cases hr with
@@ -165,7 +184,8 @@ theorem enter_incDec {fl fe : Bool} {pre inc lv ak ct ty q fp n₀ a' al n₁ wl
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | incDec _ hacc' _ _ _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
-      exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl') (hnv.hit _ _ _)⟩
+      exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
+        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu)⟩
     | fincDec _ _ hf =>
       have hk := kindR_arith hty.kind
       cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
@@ -176,7 +196,8 @@ theorem enter_ptrCompound {fl : Bool} {lv i sz sub ty q f₁ yv f₂ n₀ a' al 
     (hx : PtrAddR (.temp ⟨n₂⟩) sz ⟨.int w s, ek⟩ sub (n₂ + 1) cx xr n₃) (hsz : 0 < sz) (hw : C.MInv m)
     (hek : ReadsBelow n₂ ek) (hra : ReadsBelow n₂ a') (hn₀ : n₀ ≤ n₂)
     (hns : C.NodeInSlice L.target (.ptrCompoundAssign lv i sz sub) ty)
-    (hq : a'.eval G ρ = some (.ptr q)) (hy : ValR G ρ yv (some ⟨.int w s, ek⟩)) (hm : MemEq m mL) (hnv : NoVolMem m) :
+    (hq : a'.eval G ρ = some (.ptr q)) (hy : ValR G ρ yv (some ⟨.int w s, ek⟩)) (hm : MemEq m mL)
+    (hva : VolAccAt L a (.op (.ptrCompoundAssign lv i sz sub) ty [.loc q f₁, .val yv f₂]) m) :
     EnterOK L a G ρ m mL fl (.load (⟨n₂⟩ : Temp .ptr) a' al .plain) n₀ (cx ++ [.instr (.store a' xr al)]) (some ⟨.ptr, xr⟩) n₃
       (.op (.ptrCompoundAssign lv i sz sub) ty [.loc q f₁, .val yv f₂]) := by
   by_cases hyi : ∃ y, yv = .int y
@@ -209,7 +230,10 @@ theorem enter_ptrCompound {fl : Bool} {lv i sz sub ty q f₁ yv f₂ n₀ a' al 
         (ptrCompound_start (a := a') (al := al) (x := x) (m₁ := mL'.withExt m.extDefs) hx hye hek hf) hmC
         ⟨cx, rfl⟩ hxr (by omega)⟩
     · exact .inl (Wrongs.of_redWrong (ptrCompound_conflict hT hv hacc hl hnc))
-  · refine Wrongs.of_nored (inSlice2 rfl rfl hns) ?_
+  · have hacc₀ := hacc
+    rw [← hT] at hacc₀
+    refine Wrongs.of_ub_or fun hu => ?_
+    refine Wrongs.of_nored (inSlice2 rfl rfl hns) ?_
     refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m' hr hnp => ?_)
     cases hr with
     | defer => exact hnp _ _ rfl
@@ -217,14 +241,16 @@ theorem enter_ptrCompound {fl : Bool} {lv i sz sub ty q f₁ yv f₂ n₀ a' al 
     | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
     | ptrCompound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
-      exact instrStuck_memEq hm hn ⟨_, _, .load hq hl' (hnv.hit _ _ _)⟩
+      exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'
+        (hva.here (.scalar rfl hv hacc₀ (resolve_of_load hl') (inSlice2 rfl rfl hns)) hu)⟩
 
 theorem enter_ptrIncDec {fl : Bool} {pre inc lv sz ty q fp n₀ a' al n₁ mL}
     (hT : L.target = Target.x86_64_linux) (hv : lv.ty.quals.volatile = false)
     (hacc : C.accessOf Target.x86_64_linux lv.ty = some (.ptr, al))
     (hra : ReadsBelow n₁ a') (hn₀ : n₀ ≤ n₁)
     (hns : C.NodeInSlice L.target (.ptrIncDec pre inc lv sz) ty)
-    (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL) (hnv : NoVolMem m) :
+    (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL)
+    (hva : VolAccAt L a (.op (.ptrIncDec pre inc lv sz) ty [.loc q fp]) m) :
     EnterOK L a G ρ m mL fl (.load (⟨n₁⟩ : Temp .ptr) a' al .plain) n₀
       [.instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
         .instr (.store a' (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)]
@@ -234,14 +260,18 @@ theorem enter_ptrIncDec {fl : Bool} {pre inc lv sz ty q fp n₀ a' al n₁ mL}
   · obtain ⟨hsC, hmC⟩ := hs.memEq hm
     obtain ⟨b, off, x, rfl, hl⟩ := load_inv hq hsC
     exact .inr ⟨_, .refl, .ptrIncDec hv hacc hl hq hra hn₀ (ptrIncDec_start inc) hmC ⟨[_], rfl⟩⟩
-  · refine Wrongs.of_nored (inSlice1 rfl hns) ?_
+  · have hacc₀ := hacc
+    rw [← hT] at hacc₀
+    refine Wrongs.of_ub_or fun hu => ?_
+    refine Wrongs.of_nored (inSlice1 rfl hns) ?_
     refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m' hr hnp => ?_)
     cases hr with
     | defer => exact hnp _ _ rfl
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | ptrIncDec _ hacc' hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
-      exact instrStuck_memEq hm hn ⟨_, _, .load hq hl' (hnv.hit _ _ _)⟩
+      exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'
+        (hva.here (.scalar rfl hv hacc₀ (resolve_of_load hl') (inSlice1 rfl hns)) hu)⟩
 
 theorem enter_fcompound {fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀ a' al n₂ tl f fo cy cz mL}
     {er : Expr (.flt f)} (hT : L.target = Target.x86_64_linux)
@@ -249,7 +279,8 @@ theorem enter_fcompound {fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀
     (hal : C.alignOf Target.x86_64_linux lv.ty.ty = some al)
     (hcy : FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) cy) (hcz : FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) cz)
     (hrd : ReadsBelow n₂ er) (hra : ReadsBelow n₂ a') (hn₀ : n₀ ≤ n₂)
-    (hq : a'.eval G ρ = some (.ptr q)) (hy : ValR G ρ yv (some ⟨.flt f, er⟩)) (hm : MemEq m mL) (hnv : NoVolMem m) :
+    (hq : a'.eval G ρ = some (.ptr q)) (hy : ValR G ρ yv (some ⟨.flt f, er⟩)) (hm : MemEq m mL)
+    (hva : VolAccAt L a (fcompRedex op ak lv rv ct tc fc fe ty q f₁ yv f₂) m) :
     EnterOK L a G ρ m mL true (.load (⟨n₂⟩ : Temp tl) a' al (readKind Target.x86_64_linux lv.ty)) n₀ (fcompSets n₂ a' al tl fo er cy cz)
       (some ⟨tl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4) (fcompRedex op ak lv rv ct tc fc fe ty q f₁ yv f₂) := by
   have hacc := accessOf_styT hty.sl hty.nbl (fltConvR_noPtr hcy).1 hal
@@ -262,6 +293,9 @@ theorem enter_fcompound {fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀
     · exact .inl (Wrongs.of_redWrong hwr)
   · have hns : C.NodeInSlice L.target (.compoundAssign op ak lv rv ct tc fc fe) ty := by
       rw [hT]; exact ⟨hv, by rw [hacc]; rfl, .inr hty.slice⟩
+    have hacc₀ := hacc
+    rw [← hT] at hacc₀
+    refine Wrongs.of_ub_or fun hu => ?_
     refine Wrongs.of_nored (inSlice2 rfl rfl hns) ?_
     refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) fun r' m' hr hnp => ?_
     cases hr with
@@ -271,14 +305,16 @@ theorem enter_fcompound {fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀
     | compound _ _ _ _ _ hk' => exact fcomp_not_int hty.slice hk'
     | fcompound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
-      exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl') (hnv.hit _ _ _)⟩
+      exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
+        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu)⟩
 
 theorem enter_fincDec {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL}
     (hT : L.target = Target.x86_64_linux) (hv : lv.ty.quals.volatile = false)
     (hacc : C.accessOf Target.x86_64_linux lv.ty = some (.flt f, al))
     (hk : C.arithFltOf Target.x86_64_linux ak = some f)
     (hs : C.FltIncDecInSlice Target.x86_64_linux ak lv.ty.ty ct.ty)
-    (hra : ReadsBelow n₁ a') (hn₀ : n₀ ≤ n₁) (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL) (hnv : NoVolMem m) :
+    (hra : ReadsBelow n₁ a') (hn₀ : n₀ ≤ n₁) (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL)
+    (hva : VolAccAt L a (.op (.incDec pre inc lv ak ct fe) ty [.loc q fp]) m) :
     EnterOK L a G ρ m mL true (.load (⟨n₁⟩ : Temp (.flt f)) a' al (readKind Target.x86_64_linux lv.ty)) n₀ (fincSets n₁ a' al f inc)
       (some (if pre then ⟨.flt f, .temp ⟨n₁ + 1⟩⟩ else ⟨.flt f, .temp ⟨n₁⟩⟩)) (n₁ + 2)
       (.op (.incDec pre inc lv ak ct fe) ty [.loc q fp]) := by
@@ -288,6 +324,9 @@ theorem enter_fincDec {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL
     exact .inr ⟨_, .refl, .fincDec hv hacc hk hs ((loadAt_readKind hacc hl).load_of_nonChar (by simp)) hq hra hn₀ .s₁ hmC⟩
   · have hns : C.NodeInSlice L.target (.incDec pre inc lv ak ct fe) ty := by
       rw [hT]; exact ⟨hv, by rw [hacc]; rfl, .inr hs⟩
+    have hacc₀ := hacc
+    rw [← hT] at hacc₀
+    refine Wrongs.of_ub_or fun hu => ?_
     refine Wrongs.of_nored (inSlice1 rfl hns) ?_
     refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) fun r' m' hr hnp => ?_
     cases hr with
@@ -296,7 +335,8 @@ theorem enter_fincDec {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL
     | incDec _ _ _ _ hk' => cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk' hk
     | fincDec _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
-      exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc (C.Mem.LoadV.other (c := .flt f) (by simp) hl')) (hnv.hit _ _ _)⟩
+      exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc (C.Mem.LoadV.other (c := .flt f) (by simp) hl'))
+        (hva.here (.scalar rfl hv hacc₀ (resolve_of_load hl') (inSlice1 rfl hns)) hu)⟩
 
 /-! ### At the head -/
 
@@ -347,7 +387,7 @@ load, and each step of it gives C going wrong or the stage beginning
 (after C catches up on the operands); no step makes C go wrong. -/
 theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a)
     (hT : L.target = Target.x86_64_linux) (hg : GR L a h) (ht : TRAt Y fl h) (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀')
-    (hcomb : CombinedHead h) (hm : MemEq m mL) (hw : C.MInv m) (hnv : NoVolMem m) :
+    (hcomb : CombinedHead h) (hm : MemEq m mL) (hw : C.MInv m) (hva : VolAccAt L a h m) :
     ∃ i rest, c₀ = .instr i :: rest ∧ Cfg.isCall i = false ∧ Cfg.isVol i = false ∧
       (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → Ent L a h m (fun h' => MidHAt G ρ m fl h' n₀ ρ' mL' rest r₀ n₀')) ∧
       ((¬ ∃ ρ' mL', InstrStep G ρ i mL ρ' mL') → Wrongs L a h m) := by
@@ -376,10 +416,12 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
       ⟨hkl, hkc, by rw [← hkl]; exact h₁, by rw [← hkc]; exact h₂, hk, hnbl, hnbc, hconv⟩
     simp only [hXT]
     refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
-    · exact Ent.op2L hcl hcr fun q fx y fy hq hy =>
-        (enter_compound hT hct hv hal har (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hns hq hy hm hnv).1 ρ' mL' hs
-    · exact (Ent.op2L (P := fun _ => False) hcl hcr fun q fx y fy hq hy => .inl
-        ((enter_compound (fl := fl) hT hct hv hal har (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hns hq hy hm hnv).2
+    · exact Ent.op2L hcl hcr fun q fx y fy hq hy hs₀ =>
+        (enter_compound hT hct hv hal har (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hns hq hy hm
+          (hva.star hs₀)).1 ρ' mL' hs
+    · exact (Ent.op2L (P := fun _ => False) hcl hcr fun q fx y fy hq hy hs₀ => .inl
+        ((enter_compound (fl := fl) hT hct hv hal har (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hns hq hy hm
+          (hva.star hs₀)).2
           hn)).wrongs
   | incDec hl h₁ h₂ hal hk =>
     have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
@@ -402,9 +444,9 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
       ⟨hkl, hkc, by rw [← hkl]; exact h₁, by rw [← hkc]; exact h₂, hk, hnbl, hnbc⟩
     simp only [hXT]
     refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
-    · exact Ent.op1L hcl fun q fp hq => (enter_incDec (fl := fl) hT hit hv hal bl.2.2 bl.1 hq hm hnv).1 ρ' mL' hs
-    · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq => .inl
-        ((enter_incDec (fl := fl) hT hit hv hal bl.2.2 bl.1 hq hm hnv).2 hn)).wrongs
+    · exact Ent.op1L hcl fun q fp hq hs₀ => (enter_incDec (fl := fl) hT hit hv hal bl.2.2 bl.1 hq hm (hva.star hs₀)).1 ρ' mL' hs
+    · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq hs₀ => .inl
+        ((enter_incDec (fl := fl) hT hit hv hal bl.2.2 bl.1 hq hm (hva.star hs₀)).2 hn)).wrongs
   | @ptrCompound _ _ _ _ _ _ _ _ _ _ _ vi _ _ _ _ _ hl hr hal hx hvi =>
     have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have hcr := MRAt.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
@@ -423,12 +465,12 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     rw [hcr.eq (by simp [sty])] at hacc
     obtain ⟨w, sg, ek, rfl⟩ : ∃ w sg ek, vi = (⟨.int w sg, ek⟩ : AExpr) := by cases hx <;> exact ⟨_, _, _, rfl⟩
     refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
-    · exact Ent.op2L hcl hcr fun q fx y fy hq hy =>
+    · exact Ent.op2L hcl hcr fun q fx y fy hq hy hs₀ =>
         (enter_ptrCompound hT hv hacc hx hsz hw (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1)
-          ⟨hv, by rw [hT, hacc]; rfl⟩ hq hy hm hnv).1 ρ' mL' hs
-    · exact (Ent.op2L (P := fun _ => False) hcl hcr fun q fx y fy hq hy => .inl
+          ⟨hv, by rw [hT, hacc]; rfl⟩ hq hy hm (hva.star hs₀)).1 ρ' mL' hs
+    · exact (Ent.op2L (P := fun _ => False) hcl hcr fun q fx y fy hq hy hs₀ => .inl
         ((enter_ptrCompound (fl := fl) hT hv hacc hx hsz hw (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1)
-          ⟨hv, by rw [hT, hacc]; rfl⟩ hq hy hm hnv).2 hn)).wrongs
+          ⟨hv, by rw [hT, hacc]; rfl⟩ hq hy hm (hva.star hs₀)).2 hn)).wrongs
   | ptrIncDec hl hal =>
     have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl
@@ -443,10 +485,10 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     obtain ⟨c, hacc, hcr⟩ := slice_access rfl hτ (styOf?_slice hτ) hal hsome
     rw [hcr.eq (by simp [sty])] at hacc
     refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
-    · exact Ent.op1L hcl fun q fp hq =>
-        (enter_ptrIncDec hT hv hacc bl.2.2 bl.1 ⟨hv, by rw [hT, hacc]; rfl⟩ hq hm hnv).1 ρ' mL' hs
-    · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq => .inl
-        ((enter_ptrIncDec (fl := fl) hT hv hacc bl.2.2 bl.1 ⟨hv, by rw [hT, hacc]; rfl⟩ hq hm hnv).2 hn)).wrongs
+    · exact Ent.op1L hcl fun q fp hq hs₀ =>
+        (enter_ptrIncDec hT hv hacc bl.2.2 bl.1 ⟨hv, by rw [hT, hacc]; rfl⟩ hq hm (hva.star hs₀)).1 ρ' mL' hs
+    · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq hs₀ => .inl
+        ((enter_ptrIncDec (fl := fl) hT hv hacc bl.2.2 bl.1 ⟨hv, by rw [hT, hacc]; rfl⟩ hq hm (hva.star hs₀)).2 hn)).wrongs
   | fcompound hl hr h₁ h₂ hnb hal hk ho hy hz =>
     have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have hcr := MRAt.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
@@ -463,12 +505,12 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     have hty : FCompTy Target.x86_64_linux _ _ _ _ _ _ _ _ _ := ⟨h₁, h₂, hnb, hk, ho, htc, hfc, hflt⟩
     simp only [hXT]
     refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
-    · exact Ent.op2L hcl hcr fun q fx y fy hq hy' =>
+    · exact Ent.op2L hcl hcr fun q fx y fy hq hy' hs₀ =>
         (enter_fcompound hT hty hv hal hy hz (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hq hy'
-          hm hnv).1 ρ' mL' hs
-    · exact (Ent.op2L (P := fun _ => False) hcl hcr fun q fx y fy hq hy' => .inl
+          hm (hva.star hs₀)).1 ρ' mL' hs
+    · exact (Ent.op2L (P := fun _ => False) hcl hcr fun q fx y fy hq hy' hs₀ => .inl
         ((enter_fcompound hT hty hv hal hy hz (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hq hy'
-          hm hnv).2 hn)).wrongs
+          hm (hva.star hs₀)).2 hn)).wrongs
   | fincDec hl h₁ h₂ hal hk =>
     have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl
@@ -481,9 +523,9 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     have hacc := accessOf_styT h₁ (by rw [hfk]; exact fun h => by cases h) (fun h => by cases h) hal
     simp only [hXT]
     refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
-    · exact Ent.op1L hcl fun q fp hq => (enter_fincDec hT hv hacc hk hflt bl.2.2 bl.1 hq hm hnv).1 ρ' mL' hs
-    · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq => .inl
-        ((enter_fincDec hT hv hacc hk hflt bl.2.2 bl.1 hq hm hnv).2 hn)).wrongs
+    · exact Ent.op1L hcl fun q fp hq hs₀ => (enter_fincDec hT hv hacc hk hflt bl.2.2 bl.1 hq hm (hva.star hs₀)).1 ρ' mL' hs
+    · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq hs₀ => .inl
+        ((enter_fincDec hT hv hacc hk hflt bl.2.2 bl.1 hq hm (hva.star hs₀)).2 hn)).wrongs
   | cond hc => cases hc <;> exact hcomb.elim
   | ptrConv hc => cases hc <;> exact hcomb.elim
   | ovf hc => cases hc <;> exact hcomb.elim
@@ -500,7 +542,8 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
     hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
   have hAt := hx.act.atomR hS.lower
   rw [← hx.ctx] at hAt
-  obtain ⟨i₀, rest, rfl, hic, hiv, hstep, hstuck⟩ := own_enter hAt hS.units.target hgh hth ho hcomb hx.mem hinv.sinv.1.1 (hinv.novol _ rfl)
+  obtain ⟨i₀, rest, rfl, hic, hiv, hstep, hstuck⟩ := own_enter hAt hS.units.target hgh hth ho hcomb hx.mem hinv.sinv.1.1
+    ((hinv.volAcc.star hrs).ctx hK)
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have hlt : meas .skip K < i := by have := hx.meas; simp only [meas, stSize] at *; omega
