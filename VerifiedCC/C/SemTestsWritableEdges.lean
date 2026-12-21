@@ -211,6 +211,7 @@ theorem bf_writable_e_b : eBlk.BFWritable (bfL 4 6 4) 0 := by
   refine ⟨rfl, fun j k h1 h2 hm ⟨_, hc⟩ => ?_⟩
   have hk := bf_mask_bit hm
   have hcov : bfCoverOff (bfL 4 6 4) = 4 ∧ bfCoverLen (bfL 4 6 4) = 2 := by decide
+  simp only [bfMask] at hm
   rw [hcov.1, Nat.zero_add] at h1 h2 hm; rw [hcov.2] at h2
   have key : ∀ j < 6, ∀ k < 8, 4 ≤ j → (BitVec.ofNat 8 (bfByteMask (bfL 4 6 4) (j - 4))).getLsbD k = true →
       38 ≤ j * 8 + k ∧ j * 8 + k < 42 := by decide

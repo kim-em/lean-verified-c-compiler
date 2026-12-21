@@ -1715,7 +1715,7 @@ theorem bind_agg_param (a' : Act) (m' : Mem) (bs : List BlockId) (h : BindParams
 
 /-- The placement at 4096 of one block allocated in the empty memory. -/
 theorem consistent_alloc (n al : Nat) (ty : DeclTy) (k : BlockKind) (hal : 4096 % al = 0) (hn : 4096 + n ≤ Mem.addrBound) :
-    (Mem.empty.alloc n al ty [] k .unit false).1.Consistent (fun _ => 4096) := by
+    (Mem.empty.alloc n al ty k .unit false).1.Consistent (fun _ => 4096) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [Mem.alloc, Mem.update, Mem.empty] at hc⟩
   · by_cases h0 : b = 0 <;> simp [Mem.alloc, Mem.update, Mem.empty, h0] at hb
     subst hb; exact Block.placed_of_le hal (by show 0 < 4096; decide) hn fun _ h => by cases h
@@ -1979,8 +1979,7 @@ theorem init_agg_value_bytes (E : EnvSpec) (log : List Event) (k : Cont) (stk : 
 
 /-- The block of `volatile struct b o` (12 bytes, all volatile). -/
 def mVb : Mem :=
-  mem1 { objWith 12 (.object true) (.int 7) (L.declTy 0 (.mk (.composite 8) { volatile := true } none)) with
-    volatile := [(0, 12)] }
+  mem1 (objWith 12 (.object true) (.int 7) (L.declTy 0 (.mk (.composite 8) { volatile := true } none)))
 
 /-- `volatile struct b o = { .s = v };`: the member `s` has volatile type
 (C11 6.5.2.3p3) though its declared type has no qualifier, so its whole
@@ -2250,8 +2249,7 @@ theorem assign_enum_missing_node (r : Ast.Expr) :
 
 /-- The block of `const struct vs s` (4 bytes, `v` volatile). -/
 def mVs : Mem :=
-  mem1 { objWith 4 (.object false) (.int 7) (L.declTy 0 (.mk (.composite 6) { const := true } none)) with
-    volatile := [(0, 4)] }
+  mem1 (objWith 4 (.object false) (.int 7) (L.declTy 0 (.mk (.composite 6) { const := true } none)))
 
 /-- `const struct vs s = f();`, for `struct vs { volatile int v; }` and `f`
 falling off its end, is undefined too (C11 6.9.1p12): the missing value
