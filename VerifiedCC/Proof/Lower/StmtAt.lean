@@ -82,14 +82,14 @@ theorem msAt_reach {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us)
         dsimp only at he hms₂; subst he
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
-        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs hS.novol hs₂ hinv) h)
+        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) h)
     · rcases exprMatch_call (E := E) (log := log) hS hms hinv with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, -⟩
       · exact call_reach hS hms hinv hr h
       · obtain ⟨c₂, l₂⟩ := s₂
         dsimp only at he hms₂; subst he
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
-        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs hS.novol hs₂ hinv) h)
+        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) h)
   | ret hA hk hrv hstk hd hm =>
     exact Matched.reach (ret_step (i := i) hS.units hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm) hinv h)
   | wait hstk hd hm =>
@@ -148,7 +148,8 @@ theorem settingAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Un
     (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) : SettingAt fl ps us := by
   obtain ⟨hD, hR, hO⟩ := sliceFacts_setting hl
   have ht := SF.lowerAt_units hl
-  exact ⟨hl, ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2⟩, hD, hR, hO, hwf, objsNoVol_of_lower hl⟩
+  exact ⟨hl, ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2,
+    fun P hP _ hd _ hb => SF.defIncomingFlAt hl hP hd hb⟩, hD, hR, hO, hwf, objsNoVol_of_lower hl⟩
 
 /-- **The lowering at the flag `fl` refines its C sources**: units that
 lower at `fl` and link, run from a startup memory of their C sources

@@ -267,12 +267,4 @@ theorem callee_decl {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr} {f : String}
   · exact ⟨_, ‹_›, Slice.callDefOK_of hu ‹_›⟩
   · cases h
 
-/-- A callee `Typed.calleeCompat` takes is a function's name. -/
-theorem directOf_of_calleeCompat {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr} (h : Typed.calleeCompat Y fty fn = true) :
-    ∃ g, directOf fn = some g := by
-  unfold Typed.calleeCompat at h
-  split at h
-  · exact ⟨_, rfl⟩
-  · cases h
-
 end VerifiedCC.Proof.Lower

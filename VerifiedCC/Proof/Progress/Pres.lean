@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Progress.StmtExpr
 import VerifiedCC.Proof.Progress.Goto
 import VerifiedCC.Proof.CStep.RetMem
+import VerifiedCC.Proof.CStep.VaEntry
 
 /-!
 # Every step keeps the progress invariant
@@ -168,13 +169,68 @@ theorem act_retNoAbi (hU : UnitsAt fl L) {a : Act} {m : Mem} (h : ActOK L a m) :
   have ⟨_, hdef⟩ := h.defn
   def_retNoAbi hU hdef
 
-/-- A function of the units is not variadic. -/
-theorem def_noVariadic (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
-    (hdef : L.funDefIn u sym = some (d, body)) : d.type.variadic = false := by
+/-- The result of a definition of the units is no structure or union,
+nor an atomic one (`VaCallOut`'s first clause). -/
+theorem def_retNotCompNA (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+    (hdef : L.funDefIn u sym = some (d, body)) : ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
-  exact Typed.func_noVariadicAt (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
+  have h := funType_retNotCompNA (func_funType (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func)
+  rwa [Frontend.Slice.defType_ret] at h
+
+/-- The received type of a parameter of a definition of the units is of
+the slice, or floating at `true`: it has a `va_list` class. -/
+theorem param_incoming (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+    (hdef : L.funDefIn u sym = some (d, body)) :
+    ∀ p ∈ body.params.toList, (vaClass Target.x86_64_linux p.incoming.ty.nonAtomic).isSome = true := by
+  obtain ⟨P, hP⟩ := funDefIn_unit hdef
+  have hPm : P ∈ L.units := List.mem_of_getElem? hP
+  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
+  have hf := (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
+  intro p hp
+  obtain ⟨hs, hfl⟩ := hU.incoming P hPm d hd body hbd p hp
+  have key : ∀ q : QualType, ((Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) →
+      (vaClass Target.x86_64_linux q.ty.nonAtomic).isSome = true := by
+    intro q hq
+    rcases hq with h | h
+    · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+      obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
+      have := (slice_va h).1
+      rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> exact this
+    · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+      obtain ⟨ht, hk', -⟩ := flt?_inv hk
+      rw [ht]; rcases hk' with rfl | rfl <;> rfl
+  refine key _ ?_
+  cases fl with
+  | false =>
+    simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at hf
+    exact .inl (hs ▸ hf.1.1.1.1.1.1.1.2 p hp)
+  | true =>
+    rcases func_paramTy hf p hp with h | h
+    · exact .inl (hs ▸ h)
+    · exact .inr ((hfl rfl) ▸ h)
+
+/-- So its named parameters have a `va_list` layout (`vaFixed`). -/
+theorem def_vaFixed (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+    (hdef : L.funDefIn u sym = some (d, body)) :
+    (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true := by
+  rw [hU.target]
+  have h := param_incoming hU hdef
+  have key : ∀ (ts : List CType), (∀ t ∈ ts, (vaClass Target.x86_64_linux t).isSome = true) →
+      ∀ gp fp o, (vaFixed Target.x86_64_linux gp fp o ts).isSome = true := by
+    intro ts
+    induction ts with
+    | nil => intro _ _ _ _; rfl
+    | cons t ts ih =>
+      intro ht gp fp o
+      obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 (ht t (List.mem_cons_self ..))
+      simp only [vaFixed, hk]
+      exact ih (fun q hq => ht q (List.mem_cons_of_mem _ hq)) _ _ _
+  exact key _ (fun t ht => by
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.1 ht
+    exact h p hp) _ _ _
+
 /-- Nor a structure or union. -/
 theorem act_retNotComp (hU : UnitsAt fl L) {a : Act} {m : Mem} (h : ActOK L a m) : ∀ c, a.fn.type.ret.ty ≠ .composite c :=
   have ⟨_, hdef⟩ := h.defn
@@ -199,7 +255,9 @@ theorem enter_fun (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl
   have hfn : a'.fn = d := af.fn
   have hunit : a'.unit = u := af.unit
   refine ⟨hm', ⟨?_, af.boundOK (fun _ _ h => by cases h), ⟨sym, by rw [hunit, hfn, hbody]; exact hdef⟩,
-    af.inj (fun _ _ _ h => by cases h) (fun _ _ h => by cases h), af.resDest⟩, P, pnames body,
+    af.inj (fun _ _ _ h => by cases h) (fun _ _ h => by cases h), af.resDest,
+    fun b hb => by simp [vaBlocks, af.va, Act.start] at hb, fun _ b _ hb => by simp [vaBlocks, af.va, Act.start] at hb⟩,
+    P, pnames body,
     by rw [hunit]; exact hP, ?_, .inl ?_⟩
   · rw [hbody, hU.target, hunit, comps_of_unit hP]; exact hsizes
   · refine ⟨?_, facts.scope, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x hx rfl,
@@ -207,7 +265,73 @@ theorem enter_fun (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl
     · unfold ctxOf; rw [hbody, hfn]; exact hst
     · rw [hbody]; exact (func_gotos facts.func)
   · exact ⟨pnames body, [], (List.append_nil _).symm, af.bound, .inl ⟨rfl, by rw [hbody]; rfl, rfl,
-    af.onto (List.nodup_append.1 hnd).1⟩⟩
+    fun b hb => .inl (af.onto (List.nodup_append.1 hnd).1 b hb)⟩⟩
+
+/-- **Entering a variadic function** (`CallStep.internalVa`): as
+`enter_fun`, with the register save area and the overflow area after the
+parameters' blocks, in the function's own scope. -/
+theorem enter_funVa (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+    (hdef : L.funDefIn u sym = some (d, body)) {m m' : Mem} {stk : List Frame} (hm : MemOKAt fl L m [] stk)
+    {vs : List Val} {a' : Act} {bs : List BlockId}
+    (hb : BindParams L (Act.start u d body) m body.params.toList vs a' m' bs) {osz : Nat} {lay : List VaSlot}
+    {gp fo o : Nat}
+    (hc : ∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16
+      .untyped (.object true) .unit false).1 pl) :
+    SInvAt fl L (.stmt body.body (.endBlock (bs ++ [m'.next, m'.next + 1]) .stop)
+      { a' with va := some ⟨m'.next, m'.next + 1, gp, fo, o⟩ } stk (CStep.vaEntryMem m' osz lay)) := by
+  obtain ⟨hm', hact, P, B, hP, hg, hk⟩ := enter_fun hU hdef hm hb
+  obtain ⟨hw', ⟨hnd, hal⟩, hfr⟩ := hm'
+  simp only [Cont.scopes, List.append_nil] at hnd hal
+  obtain ⟨hw'', hk''⟩ := CStep.vaEntry_pres (lay := lay) hw' hc hw'
+  have hR := CStep.vaEntry_reg (lay := lay) hw' hc
+  have hO := CStep.vaEntry_ovf (lay := lay) hw' hc
+  have hlt : ∀ b ∈ bs ++ stkScopes stk, b < m'.next := fun b hb => by
+    obtain ⟨blk, h1, -⟩ := hal b hb; exact hw'.lt_next h1
+  have hva : vaBlocks a' = [] := by
+    have := (bindParams_facts hb hm.1 (fun p hp => by
+      obtain ⟨P', hP'⟩ := funDefIn_unit hdef
+      obtain ⟨hd, hbd⟩ := funDefIn_mem hP' hdef
+      have facts := defFacts (hU.typed P' (List.mem_of_getElem? hP')) (hU.scope P' (List.mem_of_getElem? hP')) hd hbd
+      obtain ⟨hnames, -, -, -⟩ := func_facts facts.func
+      exact find_name hnames (List.mem_append_left _ (List.mem_map_of_mem hp)))).va
+    simp [vaBlocks, this, Act.start]
+  refine ⟨⟨hw'', ⟨?_, fun b hb => ?_⟩, fun f hf => (hfr f hf).sk (Keep.sizeKeep hk'')⟩, ?_, P, B, hP,
+    hg.congr rfl rfl, ?_⟩
+  · simp only [Cont.scopes, List.append_nil, List.append_assoc, List.cons_append, List.nil_append]
+    have hperm : (bs ++ m'.next :: (m'.next + 1) :: stkScopes stk).Perm (m'.next :: (m'.next + 1) :: (bs ++ stkScopes stk)) :=
+      List.perm_middle.trans (List.Perm.cons _ List.perm_middle)
+    refine hperm.nodup_iff.2 (List.nodup_cons.2 ⟨fun h => ?_, List.nodup_cons.2 ⟨fun h => ?_, hnd⟩⟩)
+    · rcases List.mem_cons.1 h with h | h
+      · exact Nat.succ_ne_self _ h.symm
+      · exact Nat.lt_irrefl _ (hlt _ h)
+    · exact Nat.lt_irrefl _ (Nat.lt_trans (Nat.lt_succ_self _) (hlt _ h))
+  · simp only [Cont.scopes, List.append_nil, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hb
+    rcases hb with (hb | rfl | rfl) | hb
+    · exact keep_alive_unit hk'' (hal b (List.mem_append_left _ hb))
+    · exact hR
+    · exact hO
+    · exact keep_alive_unit hk'' (hal b (List.mem_append_right _ hb))
+  · have ha := hact.sk (Keep.sizeKeep hk'')
+    refine ⟨ha.sizes, ha.bound, ha.defn, ha.inj, ha.resDest, fun b hb => ?_, fun x b hx hb => ?_⟩
+    · simp only [vaBlocks, List.mem_cons, List.not_mem_nil, or_false] at hb
+      rcases hb with rfl | rfl
+      · obtain ⟨blk, h, -⟩ := hR; exact ⟨blk, h⟩
+      · obtain ⟨blk, h, -⟩ := hO; exact ⟨blk, h⟩
+    · have := hact.lt_next hw' x b hx
+      simp only [vaBlocks, List.mem_cons, List.not_mem_nil, or_false] at hb
+      rcases hb with rfl | rfl
+      · exact Nat.lt_irrefl _ this
+      · exact Nat.lt_irrefl _ (Nat.lt_trans (Nat.lt_succ_self _) this)
+  · rcases hk with ⟨xs, B', hB, hxs, (⟨-, hxs', hB', hon⟩ | hk')⟩ | ⟨h, -⟩
+    · refine .inl ⟨xs, B', hB, fun x hx => ?_, .inl ⟨rfl, hxs', hB', fun b hb => ?_⟩⟩
+      · obtain ⟨b, hb, he⟩ := hxs x hx; exact ⟨b, List.mem_append_left _ hb, he⟩
+      · rcases List.mem_append.1 hb with hb | hb
+        · rcases hon b hb with h | h
+          · exact .inl h
+          · rw [hva] at h; cases h
+        · exact .inr (by simpa [vaBlocks] using hb)
+    · exact hk'.elim
+    · cases h
 
 theorem hasVolatile_of_volatile {t : QualType} (h : t.quals.volatile = true) : hasVolatile t = true := by
   obtain ⟨t, q, w⟩ := t
@@ -369,9 +493,9 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     have hm' := hm.enter af.minv af.keep af.nodup af.fresh af.live
     refine ⟨hm', ⟨by rw [af.body, af.unit]; exact hact.sizes, af.boundOK (hact.bound),
       by rw [af.unit, af.fn, af.body]; exact hact.defn, af.inj hact.inj (hact.lt_next hm.1),
-      af.resDest.trans hact.resDest⟩, P, xs.toList ++ B,
+      af.resDest.trans hact.resDest, (hact.va_af hm.1 af).1, (hact.va_af hm.1 af).2⟩, P, xs.toList ++ B,
       by rw [af.unit]; exact hP, goodS_null, .inl ⟨fun s hs => (hbody s hs).congr af.body af.fn, xs.toList, B, rfl,
-      af.bound, .inr (hk.congr af.body af.fn fun x hx => af.other x fun h => hfresh x h hx)⟩⟩
+      af.bound, .inr (hk.congr af.body af.fn af.va fun x hx => af.other x fun h => hfresh x h hx)⟩⟩
   | blockUB => trivial
   -- Variable length arrays and `alloca` are outside the slice.
   | vlaBoundS | vlaAllocS | vlaFreeS | vlaExitS | vmDeclS | vmStaticS =>
@@ -677,7 +801,16 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hgc, hk⟩ := hs
     cases hc with
     | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv _ => rw [def_noVolParam hU hdef] at hv; cases hv
-    | internalVa _ _ _ _ _ _ _ hdef hv => rw [def_noVariadic hU hdef] at hv; cases hv
+    | internalVa hp _ _ _ _ _ _ hdef _ _ _ _ _ hbind _ _ hc _ =>
+      have hsusp := suspend hp hP hact he hh hl hgc hk
+      have hm₁ : MemOKAt fl L _ [] (.internal _ _ _ _ :: _) :=
+        ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
+          fun f hf => by
+            rcases List.mem_cons.1 hf with rfl | hf
+            · exact hsusp
+            · exact hm.2.2 f hf⟩
+      rw [def_noVolParam hU hdef]
+      exact enter_funVa hU hdef hm₁ hbind hc
     | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ hbind =>
       have hsusp := suspend hp hP hact he hh hl hgc hk
       have hm₁ : MemOKAt fl L _ [] (.internal _ _ _ _ :: _) :=
