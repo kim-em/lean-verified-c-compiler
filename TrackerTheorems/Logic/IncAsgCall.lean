@@ -698,6 +698,9 @@ theorem exec_asgIncCall [E.PreTrue] {m₀ : Mem} {ec : ExprCont} {k : Cont} {stk
         · obtain ⟨mb', hg₁, rfl⟩ := hR₁ _ _ hg₀ hR hok'
           obtain ⟨hO, -⟩ := hag _ _ hg (hG₁ _ hg₁)
           exact ⟨mb', true, hG₁ _ hg₁, .node (hL.rebase1 hO (hne _ hg) rfl) .val, (fun h => nomatch h), fun _ => hg₁⟩
+      -- Unreachable in the semantics: with the increment's store pending (`incPend`, `rmw = true`),
+      -- `RExpr.rmwOpen` blocks `Step.call`, so no call step starts from this form (C17 6.5.2.2p10).
+      -- `exec0` asks every `CallStep` to be handled, so the case is discharged all the same.
       · refine ⟨⟨_, .pend (.kid (i := 1) rfl .here)⟩, fun M' fp e'' hR hok' hpr => ?_⟩
         cases hpr with
         | pend hpr =>

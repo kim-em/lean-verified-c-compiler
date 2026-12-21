@@ -30,8 +30,6 @@ startup blocks, not shared and owned by the unit, kept
 
 namespace TrackerTheorems.Digits
 
-set_option linter.unusedSimpArgs false
-
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Main VerifiedCC.Logic LeanCFrontend
   LeanCFrontend.Ast
 
@@ -69,6 +67,9 @@ theorem objDecls_main : (linked o).objDecls ⟨none, "main"⟩ = [] := by rfl
 theorem objDefs_main : (linked o).objDefs ⟨none, "main"⟩ = [] := by rfl
 theorem funDecls_main : (linked o).funDecls ⟨none, "main"⟩ = [(0, mainDecl)] := by rfl
 theorem funDefs_main : (linked o).funDefs ⟨none, "main"⟩ = [(0, mainDecl, mainBody)] := by rfl
+
+-- The link's tables of the unit's symbols, for `simp` in the proofs below.
+attribute [local simp] objDecls_buf objDefs_buf funDecls_buf funDefs_buf objDecls_len objDefs_len funDecls_len funDefs_len objDecls_pend objDefs_pend funDecls_pend funDefs_pend objDecls_putchar objDefs_putchar funDecls_putchar funDefs_putchar objDecls_nd objDefs_nd funDecls_nd funDefs_nd objDecls_pu objDefs_pu funDecls_pu funDefs_pu objDecls_main objDefs_main funDecls_main funDefs_main
 
 theorem pcDecl_type : pcDecl.type = pcFty := by rfl
 
@@ -143,13 +144,13 @@ theorem funDefIn_main {u : Nat} {f : String} {d : FunctionDecl} {body : Function
 theorem objDefs_cases {s : Sym} (hs : s ∈ (linked o).syms) {d : Nat × GlobalVar} (hd : d ∈ (linked o).objDefs s) :
     (s = ⟨some 0, "buf"⟩ ∧ d = (0, staticDef "buf")) ∨ (s = ⟨some 0, "len"⟩ ∧ d = (0, staticDef "len")) ∨
       (s = ⟨some 0, "pending"⟩ ∧ d = (0, staticDef "pending")) := by
-  rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [objDecls_buf, objDefs_buf, funDecls_buf, funDefs_buf, objDecls_len, objDefs_len, funDecls_len, funDefs_len, objDecls_pend, objDefs_pend, funDecls_pend, funDefs_pend, objDecls_putchar, objDefs_putchar, funDecls_putchar, funDefs_putchar, objDecls_nd, objDefs_nd, funDecls_nd, funDefs_nd, objDecls_pu, objDefs_pu, funDecls_pu, funDefs_pu, objDecls_main, objDefs_main, funDecls_main, funDefs_main] at hd ⊢ <;> exact hd
+  rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp at hd ⊢ <;> exact hd
 
 /-- The objects' declarations: the same. -/
 theorem objDecls_cases {s : Sym} (hs : s ∈ (linked o).syms) {d : Nat × GlobalVar} (hd : d ∈ (linked o).objDecls s) :
     (s = ⟨some 0, "buf"⟩ ∧ d = (0, staticDef "buf")) ∨ (s = ⟨some 0, "len"⟩ ∧ d = (0, staticDef "len")) ∨
       (s = ⟨some 0, "pending"⟩ ∧ d = (0, staticDef "pending")) := by
-  rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [objDecls_buf, objDefs_buf, funDecls_buf, funDefs_buf, objDecls_len, objDefs_len, funDecls_len, funDefs_len, objDecls_pend, objDefs_pend, funDecls_pend, funDefs_pend, objDecls_putchar, objDefs_putchar, funDecls_putchar, funDefs_putchar, objDecls_nd, objDefs_nd, funDecls_nd, funDefs_nd, objDecls_pu, objDefs_pu, funDecls_pu, funDefs_pu, objDecls_main, objDefs_main, funDecls_main, funDefs_main] at hd ⊢ <;> exact hd
+  rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp at hd ⊢ <;> exact hd
 
 /-- The startup is defined: no object has an initialiser. -/
 theorem startupOK (m : Mem) : StartupOK (linked o) m := by
@@ -162,27 +163,27 @@ theorem linked_wf : (linked o).WF where
     intro P hP; rw [linked_units] at hP; simp only [List.mem_singleton] at hP; subst hP; rfl
   oneDef := by
     intro s hs
-    rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [objDecls_buf, objDefs_buf, funDecls_buf, funDefs_buf, objDecls_len, objDefs_len, funDecls_len, funDefs_len, objDecls_pend, objDefs_pend, funDecls_pend, funDefs_pend, objDecls_putchar, objDefs_putchar, funDecls_putchar, funDefs_putchar, objDecls_nd, objDefs_nd, funDecls_nd, funDefs_nd, objDecls_pu, objDefs_pu, funDecls_pu, funDefs_pu, objDecls_main, objDefs_main, funDecls_main, funDefs_main]
+    rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp
   oneKind := by
     intro s hs
-    rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [objDecls_buf, objDefs_buf, funDecls_buf, funDefs_buf, objDecls_len, objDefs_len, funDecls_len, funDefs_len, objDecls_pend, objDefs_pend, funDecls_pend, funDefs_pend, objDecls_putchar, objDefs_putchar, funDecls_putchar, funDefs_putchar, objDecls_nd, objDefs_nd, funDecls_nd, funDefs_nd, objDecls_pu, objDefs_pu, funDecls_pu, funDefs_pu, objDecls_main, objDefs_main, funDecls_main, funDefs_main]
+    rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp
   sameObjType := by
     intro s hs d hd d' hd'
-    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [objDecls_buf, objDefs_buf, funDecls_buf, funDefs_buf, objDecls_len, objDefs_len, funDecls_len, funDefs_len, objDecls_pend, objDefs_pend, funDecls_pend, funDefs_pend, objDecls_putchar, objDefs_putchar, funDecls_putchar, funDefs_putchar, objDecls_nd, objDefs_nd, funDecls_nd, funDefs_nd, objDecls_pu, objDefs_pu, funDecls_pu, funDefs_pu, objDecls_main, objDefs_main, funDecls_main, funDefs_main] at hd' <;> subst hd' <;>
+    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp at hd' <;> subst hd' <;>
       exact ⟨rfl, Linked.compatTy_none rfl⟩
   sameFunType := by
     intro s hs d hd d' hd'
     rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-      simp only [objDecls_buf, objDefs_buf, funDecls_buf, funDefs_buf, objDecls_len, objDefs_len, funDecls_len, funDefs_len, objDecls_pend, objDefs_pend, funDecls_pend, funDefs_pend, objDecls_putchar, objDefs_putchar, funDecls_putchar, funDefs_putchar, objDecls_nd, objDefs_nd, funDecls_nd, funDefs_nd, objDecls_pu, objDefs_pu, funDecls_pu, funDefs_pu, objDecls_main, objDefs_main, funDecls_main, funDefs_main, List.mem_singleton, List.not_mem_nil] at hd hd' <;>
+      simp at hd hd' <;>
       subst hd hd' <;> exact Linked.compatTy_none rfl
   knrProto := by
     intro s hs d hd hk
     rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-      simp only [objDecls_buf, objDefs_buf, funDecls_buf, funDefs_buf, objDecls_len, objDefs_len, funDecls_len, funDefs_len, objDecls_pend, objDefs_pend, funDecls_pend, funDefs_pend, objDecls_putchar, objDefs_putchar, funDecls_putchar, funDefs_putchar, objDecls_nd, objDefs_nd, funDecls_nd, funDefs_nd, objDecls_pu, objDefs_pu, funDecls_pu, funDefs_pu, objDecls_main, objDefs_main, funDecls_main, funDefs_main, List.mem_singleton, List.not_mem_nil] at hd <;>
+      simp at hd <;>
       subst hd <;> (exfalso; rcases hk with h | h <;> revert h <;> decide)
   localDef := by
     intro s hs hu
-    rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first | (simp [objDecls_buf, objDefs_buf, funDecls_buf, funDefs_buf, objDecls_len, objDefs_len, funDecls_len, funDefs_len, objDecls_pend, objDefs_pend, funDecls_pend, funDefs_pend, objDecls_putchar, objDefs_putchar, funDecls_putchar, funDefs_putchar, objDecls_nd, objDefs_nd, funDecls_nd, funDefs_nd, objDecls_pu, objDefs_pu, funDecls_pu, funDefs_pu, objDecls_main, objDefs_main, funDecls_main, funDefs_main]; done) | cases hu
+    rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first | (simp; done) | cases hu
   objTypes := by
     intro s hs d hd _
     rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> unfold VerifiedCC.C.DeclTypeOK <;>
@@ -192,11 +193,11 @@ theorem linked_wf : (linked o).WF where
     rcases objDefs_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp only [objSize_buf o, objSize_len o, objSize_pend o] <;> rfl
   sameSize := by
     intro s hs d hd d' hd' n n' h h'
-    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [objDecls_buf, objDefs_buf, funDecls_buf, funDefs_buf, objDecls_len, objDefs_len, funDecls_len, funDefs_len, objDecls_pend, objDefs_pend, funDecls_pend, funDefs_pend, objDecls_putchar, objDefs_putchar, funDecls_putchar, funDefs_putchar, objDecls_nd, objDefs_nd, funDecls_nd, funDefs_nd, objDecls_pu, objDefs_pu, funDecls_pu, funDefs_pu, objDecls_main, objDefs_main, funDecls_main, funDefs_main] at hd' <;> subst hd' <;>
+    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp at hd' <;> subst hd' <;>
       rw [h] at h' <;> cases h' <;> rfl
   tlsAgree := by
     intro s hs d hd d' hd'
-    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [objDecls_buf, objDefs_buf, funDecls_buf, funDefs_buf, objDecls_len, objDefs_len, funDecls_len, funDefs_len, objDecls_pend, objDefs_pend, funDecls_pend, funDefs_pend, objDecls_putchar, objDefs_putchar, funDecls_putchar, funDefs_putchar, objDecls_nd, objDefs_nd, funDecls_nd, funDefs_nd, objDecls_pu, objDefs_pu, funDecls_pu, funDefs_pu, objDecls_main, objDefs_main, funDecls_main, funDefs_main] at hd' <;> subst hd' <;> rfl
+    rcases objDecls_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp at hd' <;> subst hd' <;> rfl
   tlsNoAddr := by
     intro s hs d hd i hi sym off hm
     exact absurd hm (noInitAddrs_addr (noInitAddrs_linked o) hs hd hi)
@@ -219,7 +220,7 @@ theorem linked_wf : (linked o).WF where
   noFunAttrs := by
     intro s hs d hd
     rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-      simp only [objDecls_buf, objDefs_buf, funDecls_buf, funDefs_buf, objDecls_len, objDefs_len, funDecls_len, funDefs_len, objDecls_pend, objDefs_pend, funDecls_pend, funDefs_pend, objDecls_putchar, objDefs_putchar, funDecls_putchar, funDefs_putchar, objDecls_nd, objDefs_nd, funDecls_nd, funDefs_nd, objDecls_pu, objDefs_pu, funDecls_pu, funDefs_pu, objDecls_main, objDefs_main, funDecls_main, funDefs_main, List.mem_singleton, List.not_mem_nil] at hd <;>
+      simp at hd <;>
       subst hd <;> rfl
   visDef := by
     intro s hs hu hv
@@ -235,11 +236,11 @@ theorem linked_wf : (linked o).WF where
   noInlineOnly := by
     intro s hs d hd
     rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-      simp only [objDecls_buf, objDefs_buf, funDecls_buf, funDefs_buf, objDecls_len, objDefs_len, funDecls_len, funDefs_len, objDecls_pend, objDefs_pend, funDecls_pend, funDefs_pend, objDecls_putchar, objDefs_putchar, funDecls_putchar, funDefs_putchar, objDecls_nd, objDefs_nd, funDecls_nd, funDefs_nd, objDecls_pu, objDefs_pu, funDecls_pu, funDefs_pu, objDecls_main, objDefs_main, funDecls_main, funDefs_main, List.mem_singleton, List.not_mem_nil] at hd <;>
+      simp at hd <;>
       subst hd <;> decide
   alignDef := by
     intro s hs d hd d' hd'
-    rcases objDefs_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [objDecls_buf, objDefs_buf, funDecls_buf, funDefs_buf, objDecls_len, objDefs_len, funDecls_len, funDefs_len, objDecls_pend, objDefs_pend, funDecls_pend, funDefs_pend, objDecls_putchar, objDefs_putchar, funDecls_putchar, funDefs_putchar, objDecls_nd, objDefs_nd, funDecls_nd, funDefs_nd, objDecls_pu, objDefs_pu, funDecls_pu, funDefs_pu, objDecls_main, objDefs_main, funDecls_main, funDefs_main] at hd' <;> subst hd' <;> exact Nat.dvd_refl _
+    rcases objDefs_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp at hd' <;> subst hd' <;> exact Nat.dvd_refl _
   initOK := by
     intro s hs d hd n hn
     rcases objDefs_cases o hs hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
