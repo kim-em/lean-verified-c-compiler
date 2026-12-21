@@ -364,23 +364,6 @@ def commonInputs (units : List (CompiledUnit × ReplaySrc)) (b : ByteArray) (map
     | .error e => return .error [.commonUnitInput u.name e]
   return .ok (w, objs.toList)
 
-/-- The image and the model `checkFileCommons` accepted (section 5.7: the
-driver keeps the accepted pair, for the freestanding start-call check,
-since `ImageCheck.model`'s `Link.link` has no common): the stages of the
-check (`ImageCommons.commonStage`) run again on the same inputs. `none`
-when they do not pass. -/
-def commonsAccepted (b : ByteArray) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : String)
-    (protos : List ForeignFn) (w : VerifiedCC.Target.CommonEvidence.InputWitness)
-    (objs : List VerifiedCC.Target.ImageCommons.UnitObj) :
-    Option (VerifiedCC.Target.Elf.File × VerifiedCC.Target.Link.Linked) :=
-  match VerifiedCC.Target.Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
-  | .error _ => none
-  | .ok (f, R) =>
-    match VerifiedCC.Target.ImageCommons.commonStage f R units foreign envRet protos
-        (VerifiedCC.Target.ImageCommons.canonWitness w) objs with
-    | .ok (_, M) => some (f, M.L)
-    | .error _ => none
-
 /-- **The common-aware discard classification** (section 5.6) of the
 units `units`, all of them, before any is filtered out, in an image with
 the symbol tables `syms` and `dynsyms` (`ImageCheck.discardsOf`'s):
@@ -445,7 +428,9 @@ def uncheckedOwnersRefusal (out why unit e : String) (owners : List (Option Bool
     s!"lean-cc: {out}: commonUnchecked: the link is outside the linked-image check's scope ({why}), and the lean-cc unit {unit} it includes cannot be replayed ({e}), and {w}, so it may contribute a common symbol; a link that may hold a unit with a common symbol is checked or refused, never only noted"
 
 /-- `checkPath`, with the image and model a link with our commons was
-accepted with (`commonsAccepted`; `none` for any other link). When a unit
+accepted with (`ImageCommons.checkFileCommonsWith`'s, from the run that
+gave the verdict, `checkFileCommons_accepted`; `none` for any other
+link). When a unit
 contributes a common (`ourCommonNames units` nonempty) the check is
 `checkFileCommons`, with the evidence `commons` (`commonInputs`; none
 given: `commonNoMap`); otherwise it is `checkFile`, as before. -/
@@ -469,9 +454,8 @@ def checkPathWith (path : String) (units : List CompiledUnit) (foreign : List Fo
   match commons.getD (.error [.commonNoMap]) with
   | .error ps => return (err ++ ps.map toString, none)
   | .ok (w, objs) =>
-    let ps := VerifiedCC.Target.ImageCommons.checkFileCommons b lst units foreign envRet start iface protos w objs
-    let acc := if err.isEmpty && ps.isEmpty then commonsAccepted b units foreign envRet protos w objs else none
-    return (err ++ ps.map toString, acc)
+    let (ps, acc) := VerifiedCC.Target.ImageCommons.checkFileCommonsWith b lst units foreign envRet start iface protos w objs
+    return (err ++ ps.map toString, if err.isEmpty then acc else none)
 
 /-- Check the linked file `path`, with the `--start` option `start`
 (`startFor`); the problems, as lines. Without a

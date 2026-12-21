@@ -1193,15 +1193,24 @@ def commonStage (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (contr
   need (phase4Problems f R units w g M.L (labelMap M.L) (modelIndex M.L))
   pure (g, M)
 
-/-- `checkFileCommons` of the parsed file `f`, its loader view `R`, and
-the witness in canonical order. -/
+/-- `checkFileCommonsWith` of the parsed file `f`, its loader view `R`,
+and the witness `w`: the problems, and, when there are none, the model
+the stages built and the checks after it passed on (`M.L`). -/
+def checkParsedWith (f : Elf.File) (R : RawImage) (listing : String) (units : List CompiledUnit)
+    (contracts : List ForeignFn) (envRet : Label) (start : Option Label) (iface : Option Open.Iface)
+    (protos : List ForeignFn) (w : InputWitness) (objs : List UnitObj) : List Problem × Option Linked :=
+  match commonStage f R units contracts envRet protos w objs with
+  | .error ps => (if ps.isEmpty then [.commonInputUnknown "the common check failed without a diagnostic"] else ps, none)
+  | .ok (_, M) =>
+    let ps := postProblems f R M.L (labelMap M.L) listing start iface protos contracts units
+      (commonAligns M.L (modelIndex M.L))
+    (ps, if ps.isEmpty then some M.L else none)
+
+/-- `checkParsedWith`'s problems. -/
 def checkParsed (f : Elf.File) (R : RawImage) (listing : String) (units : List CompiledUnit)
     (contracts : List ForeignFn) (envRet : Label) (start : Option Label) (iface : Option Open.Iface)
     (protos : List ForeignFn) (w : InputWitness) (objs : List UnitObj) : List Problem :=
-  match commonStage f R units contracts envRet protos w objs with
-  | .error ps => if ps.isEmpty then [.commonInputUnknown "the common check failed without a diagnostic"] else ps
-  | .ok (_, M) => postProblems f R M.L (labelMap M.L) listing start iface protos contracts units
-      (commonAligns M.L (modelIndex M.L))
+  (checkParsedWith f R listing units contracts envRet start iface protos w objs).1
 
 /-! ## The relevant inputs (section 4, settled item 16) -/
 
@@ -1277,18 +1286,31 @@ common-aware discard classification, `commonDiscardProblems`, runs
 first, on every unit), `objs` their replayed objects, in order;
 `contracts` the declared foreign contracts. The witness is read in the
 canonical order of its occurrences (`canonWitness`); intake reads every
-input (`preStage`), and the rest only the relevant ones (`focusOf`). -/
+input (`preStage`), and the rest only the relevant ones (`focusOf`).
+
+With no problem, `checkFileCommonsWith` also gives the image and the
+model the checks passed on, from the one run (`checkFileCommons_accepted`:
+the pair `checkFileCommons_nil` is about), for the driver's freestanding
+start-call check; no second model is built. -/
+def checkFileCommonsWith (b : ByteArray) (listing : String) (units : List CompiledUnit) (contracts : List ForeignFn)
+    (envRet : Label) (start : Option Label) (iface : Option Open.Iface) (protos : List ForeignFn)
+    (w : InputWitness) (objs : List UnitObj) : List Problem × Option (Elf.File × Linked) :=
+  if !occDistinct w then ([.commonInputUnknown "two selected inputs have one occurrence identity"], none) else
+  match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+  | .error e => ([.elf e], none)
+  | .ok (f, R) =>
+    match preStage f units (canonWitness w) objs with
+    | .error ps => (if ps.isEmpty then [.commonInputUnknown "the intake failed without a diagnostic"] else ps, none)
+    | .ok () =>
+      let r := checkParsedWith f R listing units contracts envRet start iface protos
+        (focusOf units objs (canonWitness w)) objs
+      (r.1, r.2.map (f, ·))
+
+/-- **The common check's verdict**: `checkFileCommonsWith`'s problems. -/
 def checkFileCommons (b : ByteArray) (listing : String) (units : List CompiledUnit) (contracts : List ForeignFn)
     (envRet : Label) (start : Option Label) (iface : Option Open.Iface) (protos : List ForeignFn)
     (w : InputWitness) (objs : List UnitObj) : List Problem :=
-  if !occDistinct w then [.commonInputUnknown "two selected inputs have one occurrence identity"] else
-  match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
-  | .error e => [.elf e]
-  | .ok (f, R) =>
-    match preStage f units (canonWitness w) objs with
-    | .error ps => if ps.isEmpty then [.commonInputUnknown "the intake failed without a diagnostic"] else ps
-    | .ok () => checkParsed f R listing units contracts envRet start iface protos (focusOf units objs (canonWitness w))
-        objs
+  (checkFileCommonsWith b listing units contracts envRet start iface protos w objs).1
 
 end VerifiedCC.Target.ImageCommons
 
@@ -1296,6 +1318,38 @@ namespace VerifiedCC.Target.ImageCommons
 
 open VerifiedCC.Target.X64 VerifiedCC.Target.Link VerifiedCC.Target.LinkCheck VerifiedCC.Target.ImageCheck
 open VerifiedCC.Target.CommonEvidence
+
+theorem checkParsed_eq {f : Elf.File} {R : RawImage} {listing : String} {units : List CompiledUnit}
+    {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
+    {protos : List ForeignFn} {w : InputWitness} {objs : List UnitObj} :
+    checkParsed f R listing units contracts envRet start iface protos w objs =
+      match commonStage f R units contracts envRet protos w objs with
+      | .error ps => if ps.isEmpty then [.commonInputUnknown "the common check failed without a diagnostic"] else ps
+      | .ok (_, M) => postProblems f R M.L (labelMap M.L) listing start iface protos contracts units
+          (commonAligns M.L (modelIndex M.L)) := by
+  unfold checkParsed checkParsedWith
+  split <;> rfl
+
+theorem checkFileCommons_eq {b : ByteArray} {listing : String} {units : List CompiledUnit}
+    {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
+    {protos : List ForeignFn} {w : InputWitness} {objs : List UnitObj} :
+    checkFileCommons b listing units contracts envRet start iface protos w objs =
+      if !occDistinct w then [.commonInputUnknown "two selected inputs have one occurrence identity"] else
+      match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+      | .error e => [.elf e]
+      | .ok (f, R) =>
+        match preStage f units (canonWitness w) objs with
+        | .error ps => if ps.isEmpty then [.commonInputUnknown "the intake failed without a diagnostic"] else ps
+        | .ok () => checkParsed f R listing units contracts envRet start iface protos
+            (focusOf units objs (canonWitness w)) objs := by
+  unfold checkFileCommons checkFileCommonsWith
+  split
+  · rfl
+  · split
+    · rfl
+    · split
+      · rfl
+      · rfl
 
 /-! ## The verdict does not read where the inputs sit (section 3.1, settled item 16) -/
 
@@ -1350,7 +1404,7 @@ theorem checkFileCommons_unassoc_perm {b : ByteArray} {listing : String} {units 
     intro hn
     unfold canonWitness
     rw [canonInputs_perm hperm hn, ← hrest]
-  unfold checkFileCommons
+  rw [checkFileCommons_eq, checkFileCommons_eq]
   rw [hd]
   by_cases hn : (w.inputs.map (·.occ)).Nodup
   · rw [hc hn]
@@ -1955,7 +2009,7 @@ theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List Co
       ImageFacts f R L listing start iface protos contracts units ∧
       CommonEvidence units objs f R (focusOf units objs (canonWitness w)) g L ∧ DynamicFacts f units L ∧
       WitnessValid units objs (focusOf units objs (canonWitness w)) ∧ preStage f units (canonWitness w) objs = .ok () := by
-  unfold checkFileCommons at h
+  rw [checkFileCommons_eq] at h
   by_cases hd : occDistinct w = true
   · simp only [hd, Bool.not_true, Bool.false_eq_true, ite_false] at h
     cases hp : Elf.parse b with
@@ -1970,7 +2024,7 @@ theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List Co
       · cases h
       · rename_i hne; subst h; simp at hne
     rename_i hpre
-    unfold checkParsed at h
+    rw [checkParsed_eq] at h
     split at h
     · split at h
       · cases h
@@ -2204,7 +2258,7 @@ theorem checkFileCommons_unassoc {b : ByteArray} {listing : String} {units : Lis
     exact ⟨fun ⟨a, b, c, d⟩ => ⟨a, ho hall hrows b, c, forms_perm hall d⟩,
       fun ⟨a, b, c, d⟩ => ⟨a, ho hall.symm hrows.symm b, c, forms_perm hall.symm d⟩⟩
   refine ⟨hfoc, hpre, ?_⟩
-  unfold checkFileCommons
+  rw [checkFileCommons_eq, checkFileCommons_eq]
   simp only [hd, hd', Bool.not_true, Bool.false_eq_true, ite_false]
   cases hp : (Elf.parse b >>= fun f => f.toRawImage.map (f, ·)) with
   | error e => exact Iff.rfl
@@ -2228,4 +2282,83 @@ theorem checkFileCommons_unassoc {b : ByteArray} {listing : String} {units : Lis
       simp only
       rw [hfoc]
 
+
+/-- **The accepted pair is the verdict's** (section 5.7): when
+`checkFileCommonsWith` gives an image and a model, the verdict is
+empty, the image is the parsed `b`, and the model is the link
+`checkFileCommons_nil` is about, from the same run: every fact it
+states holds of that `f` and `L`. -/
+theorem checkFileCommons_accepted {b : ByteArray} {listing : String} {units : List CompiledUnit}
+    {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
+    {protos : List ForeignFn} {w : InputWitness} {objs : List UnitObj} {f : Elf.File} {L : Linked}
+    (h : (checkFileCommonsWith b listing units contracts envRet start iface protos w objs).2 = some (f, L)) :
+    checkFileCommons b listing units contracts envRet start iface protos w objs = [] ∧ Elf.parse b = .ok f ∧
+    ∃ R ours foreign commons g M, f.toRawImage = .ok R ∧
+      units.mapM (place f.sections f.definedSymbols) = .ok ours ∧
+      Link.linkWith commons (ours ++ foreign) envRet = .ok L ∧
+      gather f units (Std.HashSet.ofList (contracts.map (·.name) ++ protos.map (·.name))) (focusOf units objs (canonWitness w)) objs =
+        .ok g ∧
+      modelCommons f R units contracts envRet (focusOf units objs (canonWitness w)) g = .ok ([], M) ∧
+      M.ours = ours ∧ M.foreign = foreign ∧ M.commons = commons ∧ M.L = L ∧
+      ImageFacts f R L listing start iface protos contracts units ∧
+      CommonEvidence units objs f R (focusOf units objs (canonWitness w)) g L ∧ DynamicFacts f units L ∧
+      WitnessValid units objs (focusOf units objs (canonWitness w)) ∧ preStage f units (canonWitness w) objs = .ok () := by
+  -- The run that gave the pair.
+  have hrun : ∃ R g M, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ occDistinct w = true ∧
+      preStage f units (canonWitness w) objs = .ok () ∧
+      commonStage f R units contracts envRet protos (focusOf units objs (canonWitness w)) objs = .ok (g, M) ∧
+      postProblems f R M.L (labelMap M.L) listing start iface protos contracts units
+        (commonAligns M.L (modelIndex M.L)) = [] ∧ M.L = L := by
+    unfold checkFileCommonsWith at h
+    split at h
+    · simp at h
+    rename_i hd
+    split at h
+    · simp at h
+    rename_i f' R' hpr
+    split at h
+    · simp at h
+    rename_i hpre
+    simp only at h
+    unfold checkParsedWith at h
+    split at h
+    · simp at h
+    rename_i g M hst
+    simp only at h
+    split at h
+    · rename_i hps
+      simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      cases hp : Elf.parse b with
+      | error e => simp [hp, bind, Except.bind] at hpr
+      | ok f₀ =>
+        cases hr : f₀.toRawImage with
+        | error e => simp [hp, hr, bind, Except.bind, Except.map] at hpr
+        | ok R₀ =>
+          simp only [hp, hr, bind, Except.bind, Except.map, Except.ok.injEq, Prod.mk.injEq] at hpr
+          obtain ⟨rfl, rfl⟩ := hpr
+          simp only [Bool.not_eq_true', Bool.not_eq_false] at hd
+          exact ⟨R₀, g, M, rfl, hr, by simpa using hd, hpre, hst, List.isEmpty_iff.mp hps, rfl⟩
+    · simp at h
+  obtain ⟨R, g, M, hp, hr, hd, hpre, hst, hpost, hL⟩ := hrun
+  have h0 : checkFileCommons b listing units contracts envRet start iface protos w objs = [] := by
+    rw [checkFileCommons_eq]
+    simp only [hd, Bool.not_true, Bool.false_eq_true, ite_false, hp, hr, bind, Except.bind, Except.map, hpre]
+    rw [checkParsed_eq]
+    simp only [hst]
+    exact hpost
+  obtain ⟨f₁, R₁, ours, foreign, commons, L₁, g₁, M₁, hp1, hr1, hpl, hlk, hg1, hm1, ho, hf, hc, hL1, rest⟩ :=
+    checkFileCommons_nil h0
+  rw [hp] at hp1
+  cases hp1
+  rw [hr] at hr1
+  cases hr1
+  obtain ⟨hg, hm, -⟩ := commonStage_ok hst
+  rw [hg] at hg1
+  cases hg1
+  rw [hm] at hm1
+  cases hm1
+  have e : L₁ = L := hL1.symm.trans hL
+  subst e
+  exact ⟨h0, hp, R, ours, foreign, commons, g, M, hr, hpl, hlk, hg, hm, ho, hf, hc, hL1, rest⟩
 end VerifiedCC.Target.ImageCommons

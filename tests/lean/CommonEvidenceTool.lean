@@ -224,16 +224,17 @@ def main (args : List String) : IO UInt32 := do
     | .error e => return ← fail s!"independent disassembler: {e}"
   let us := kept.map (·.1)
   let os := kept.map (·.2)
-  let ps := ImageCommons.checkFileCommons b lst us foreign.toList er st none protos.toList w os
+  let (ps, acc) := ImageCommons.checkFileCommonsWith b lst us foreign.toList er st none protos.toList w os
   if ps.isEmpty then
-    if let some (f, L) := Driver.CheckImage.commonsAccepted b us foreign.toList er protos.toList w os then
+    if let some (f, L) := acc then
       for n in printR do IO.println s!"resolution {n} {repr (L.resolution n)}"
       if printO then
         match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
         | .ok (f, R) =>
           let fnNames : Std.HashSet Label := Std.HashSet.ofList (foreign.toList.map (·.name) ++ protos.toList.map (·.name))
-          match ImageCommons.gather f us fnNames (ImageCommons.canonWitness w) os with
-          | .ok g => IO.println s!"order {" ".intercalate (g.assoc.filterMap fun (_, o) => (w.inputs.find? (·.occ == o)).map (·.name))}"
+          let fw := ImageCommons.focusOf us os (ImageCommons.canonWitness w)
+          match ImageCommons.gather f us fnNames fw os with
+          | .ok g => IO.println s!"order {" ".intercalate (g.assoc.filterMap fun (_, o) => (fw.inputs.find? (·.occ == o)).map (·.name))}"
           | .error _ => IO.println "order unavailable"
         | .error _ => IO.println "order unavailable"
       if startCall then
