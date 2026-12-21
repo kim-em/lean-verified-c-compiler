@@ -31,7 +31,8 @@ theorem tailOk_rw (A : IR.Label → List SlotId) (N : Nat) (phi : IR.Label → L
   | D, σ, n, .op i :: is => by simp only [rwBody, rwInst, tailOk]; exact tailOk_rw A N phi σ' t D _ _ is
   | D, σ, n, .alloc ss :: is => by simp only [rwBody, rwInst, tailOk]; rw [tailOk_rw A N phi σ' t]
   | D, σ, n, .free ss :: is => by simp only [rwBody, rwInst, tailOk]; exact tailOk_rw A N phi σ' t _ _ _ is
-  | D, σ, n, .dynAlloc .. :: is | D, σ, n, .alloca .. :: is => by simp only [rwBody, rwInst, tailOk]
+  | D, σ, n, .dynAlloc .. :: is | D, σ, n, .alloca .. :: is => by
+    simp only [rwBody, rwInst, tailOk]; exact tailOk_rw A N phi σ' t _ _ _ is
 
 theorem funcDisc_pre {f : Func} (hf : FuncOk f) (h : FuncDisc f) : FuncDisc (pre f) := by
   obtain ⟨A, hA⟩ := h
